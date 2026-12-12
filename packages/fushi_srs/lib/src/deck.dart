@@ -497,6 +497,7 @@ class SrsDeckView {
     required this.maxIntervalDays,
     this.autoplayAudio = true,
     this.replayQuestionAudio = true,
+    this.ttsFillFields = const <String>{},
     this.rwkvQueue = const SrsRwkvQueueSettings(),
     this.newCardOrder = SrsNewCardOrder.frequency,
     this.reviewCardOrder = SrsReviewCardOrder.retrievability,
@@ -588,6 +589,11 @@ class SrsDeckView {
   /// 答案面重播时先播问题音频（Anki 默认；false = 「重播答案时跳过问题」）。
   /// 只看 own 祖先上的值。
   final bool replayQuestionAudio;
+
+  /// 复习时这些音频字段（规范名）没有音频就出朗读键（[SrsFieldKeys.deckTtsFill]；空 = 不出）。
+  /// 只看 own 祖先上的值（[SrsDeckTree.paramsOwner]）。认哪些字段名由渲染方（fushi_engine
+  /// `srs_card_tts.dart`）筛。
+  final Set<String> ttsFillFields;
 
   /// RWKV-Instant 排队设置。只看 own 祖先上的值（[SrsDeckTree.paramsOwner]）。
   final SrsRwkvQueueSettings rwkvQueue;

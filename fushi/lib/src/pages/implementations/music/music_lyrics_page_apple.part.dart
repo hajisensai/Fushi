@@ -2,7 +2,7 @@ part of 'music_lyrics_page.dart';
 
 // ---------------------------------------------------------------------------
 // Apple 设计系统下的歌词 / 正在播放页（用户 2026-11-24：「看看布局抄一下」，参考
-// macOS Apple Music 全屏歌词）。只在 isGlassDesign 下由 build 分派进来；M3E 的
+// macOS Apple Music 全屏歌词）。只在 Apple 下由 build 经 FushiSkinSwitch 分派进来；M3E 的
 // 分栏 / 舞台 / 唱片三种布局不经过这里。
 //
 // 宽窗：左列（约三分之一宽，竖直居中）= 大封面 → 标题 + 「艺人 — 专辑」与右侧 ☆ ⋯
@@ -12,32 +12,6 @@ part of 'music_lyrics_page.dart';
 // 窄窗 / iOS 档：iPhone Apple Music 的两态——封面态（大封面 + 同一套控件）与歌词态
 // （顶部小封面 + 标题、歌词、底部进度与传输行），沿用 [_showLyrics] 与顶栏切换键。
 // ---------------------------------------------------------------------------
-
-/// Apple 下歌词区的外观：左对齐大号粗体、当前行停在视口约 1/3 高处，已唱 = label、
-/// 未唱 = label 35%，注音 / 罗马音 / 翻译副行 secondaryLabel；非当前行按与当前行的
-/// 距离递增模糊、递减不透明度（[KaraokeLyricsView] 自己按距离分级，[blur] 跟随
-/// 「非当前行模糊」偏好）。翻译 / 罗马音 / 注音三条副行的显隐跟 M3E 同一组偏好。
-KaraokeLyricsAppearance musicAppleLyricsAppearance(
-  FushiAppleColors apple, {
-  required bool blur,
-  bool showTranslation = true,
-  bool showRomanization = true,
-  bool showRuby = true,
-}) => KaraokeLyricsAppearance(
-  fontSize: 34,
-  fontWeight: FontWeight.w800,
-  activeColor: apple.label,
-  inactiveColor: apple.label.withValues(alpha: 0.35),
-  secondaryColor: apple.secondaryLabel,
-  blurInactive: blur,
-  showTranslation: showTranslation,
-  showRomanization: showRomanization,
-  showRuby: showRuby,
-  anchor: 1 / 3,
-  rowSpacing: 38,
-  horizontalPadding: 8,
-  inactiveOpacity: 0.5,
-);
 
 /// Apple 下拉菜单与窗口边缘的安全距离：放不下就翻到按钮上方，而不是贴边。
 const double _kAppleMenuSafeMargin = 16;
@@ -179,7 +153,10 @@ class _AppleVolumeRowState extends State<_AppleVolumeRow> {
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
-    final double v = (_dragging ?? widget.appModel.musicVolume).clamp(0, 100);
+    final double v = (_dragging ?? widget.appModel.prefsRepo.musicVolume).clamp(
+      0,
+      100,
+    );
     return Row(
       key: const ValueKey<String>('music_lyrics_apple_volume'),
       children: <Widget>[
@@ -207,7 +184,7 @@ class _AppleVolumeRowState extends State<_AppleVolumeRow> {
                     inactiveColor: apple.fill,
                     onChanged: (double next) {
                       setState(() => _dragging = next);
-                      unawaited(widget.appModel.setMusicVolume(next));
+                      unawaited(widget.appModel.musicHost.setMusicVolume(next));
                     },
                     onChangeEnd: (_) => setState(() => _dragging = null),
                   ),
@@ -427,7 +404,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
 
   /// ☆ / ★：在线平台的「喜欢」（原 ♥），只有声明了收藏能力的插件曲目才出现。
   Widget _buildAppleStarButton() {
-    final MusicSession session = appModelNoUpdate.musicSession;
+    final MusicSession session = appModelNoUpdate.musicHost.musicSession;
     return ListenableBuilder(
       listenable: session,
       builder: (BuildContext context, _) {
@@ -459,12 +436,13 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
     final MusicPlayItem? item = _engine.current;
     final String? quality = item != null && musicItemQualitySelectable(item)
         ? musicPluginQualityLabel(
-            appModelNoUpdate.musicPluginQualityFor(item.path),
+            appModelNoUpdate.musicHost.musicPluginQualityFor(item.path),
           )
         : null;
-    final bool effectsOn = appModelNoUpdate.musicAudioEffects.isActive;
-    final String effects = appModelNoUpdate.musicAudioEffects.enabled
-        ? musicEqPresetLabel(appModelNoUpdate.musicEqPreset)
+    final bool effectsOn =
+        appModelNoUpdate.musicHost.musicAudioEffects.isActive;
+    final String effects = appModelNoUpdate.musicHost.musicAudioEffects.enabled
+        ? musicEqPresetLabel(appModelNoUpdate.musicHost.musicEqPreset)
         : t.music_eq_off;
     Widget value(String text) => Text(
       text,
@@ -540,7 +518,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
           FushiIcons.highQuality,
           t.music_quality_title,
           () => unawaited(
-            showMusicQualitySheet(_themedContext, appModelNoUpdate),
+            showMusicQualitySheet(_themedContext, appModelNoUpdate.musicHost),
           ),
           trailing: quality,
         ),
@@ -556,7 +534,7 @@ extension _MusicLyricsAppleLayout on _MusicLyricsPageState {
         toggle(
           'music_lyrics_desktop_menu',
           t.music_desktop_lyrics_title,
-          appModel.musicDesktopLyrics,
+          appModel.prefsRepo.musicDesktopLyrics,
           () => unawaited(_toggleDesktopLyrics()),
         ),
       action(

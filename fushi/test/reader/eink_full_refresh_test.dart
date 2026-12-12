@@ -2,7 +2,8 @@
 // 以及小说三种 view mode、漫画、根 Stack、Android 通道的接线。
 import 'dart:async';
 
-import 'package:analyzer/dart/ast/ast.dart' show IfStatement, Statement;
+import 'package:analyzer/dart/ast/ast.dart'
+    show BlockFunctionBody, IfStatement, Statement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
@@ -278,17 +279,30 @@ void main() {
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       );
       // 限定在真实所在的方法里：挪进一个不会被调用的函数不算数。
+      // 翻页跨章的墨水屏计页挂起在 ReaderPageTurnController.beginNavigation 里置位，
+      // _beginNavigation 必须调它。
+      expect(
+        callsNamed(nav.body('_beginNavigation'), 'beginNavigation'),
+        hasLength(1),
+      );
+      final DartSource pageTurn = dart(
+        'lib/src/pages/implementations/reader_fushi/controllers/reader_page_turn_controller.dart',
+      );
       expect(
         hasAssignment(
-          nav.body('_beginNavigation'),
-          '_einkTurnPendingOnContentReady',
-          '_navigationFromPageTurn',
+          pageTurn.body('beginNavigation'),
+          '_einkTurnPending',
+          'fromPageTurn',
         ),
         isTrue,
       );
       expect(
         hasStatement(nav.body('_onRestoreComplete'), '_noteEinkPageTurn();'),
         isTrue,
+      );
+      expect(
+        callsNamed(nav.body('_onRestoreComplete'), 'takeEinkTurnPending'),
+        hasLength(1),
       );
       expect(
         hasStatement(
@@ -312,12 +326,20 @@ void main() {
       expect(js, contains("fushiBridge.emit('onEinkScrollPage')"));
     });
 
-    test('漫画：只在真翻页处计，开章 / 切布局写 _pageNotifier 不计', () {
+    test('漫画：只在真翻页处计，开章 / 切布局写当前页通知不计', () {
       final DartSource manga = dart(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       );
+      // 翻页 / 换章归 MangaReaderNavigator，窗口装载收尾归
+      // MangaWindowDocumentLoader（L4 第三轮 2/2）；计数经导航宿主口回页面。
+      final DartSource nav = dart(
+        'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+      );
+      final DartSource window = dart(
+        'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
+      );
 
-      // _pageNotifier 的监听不计数：开章 / 切单双页 / 切布局都会给它赋值。
+      // 当前页通知的监听不计数：开章 / 切单双页 / 切布局都会给它赋值。
       expect(
         countExpressions(
           manga.body('_onReaderPageChanged'),
@@ -328,22 +350,22 @@ void main() {
       expect(
         countExpressions(manga.unit, 'appModel.einkFullRefresh.notePageTurn()'),
         1,
-        reason: '唯一计数入口是 _noteEinkPageTurn',
+        reason: '唯一计数入口是 navHostNotePageTurn',
       );
       expect(
         countExpressions(
-          manga.body('_noteEinkPageTurn'),
+          manga.body('navHostNotePageTurn'),
           'appModel.einkFullRefresh.notePageTurn()',
         ),
         1,
       );
       for (final String turn in <String>[
-        '_commitMangaSpread',
+        'commitSpread',
         '_jumpToPageAnchor',
-        '_onMangaScroll',
+        'onScroll',
       ]) {
         expect(
-          hasStatement(manga.body(turn), '_noteEinkPageTurn();'),
+          hasStatement(nav.body(turn), '_host.navHostNotePageTurn();'),
           isTrue,
           reason: turn,
         );
@@ -352,7 +374,7 @@ void main() {
       // （BUG-5729：错误边界），挂起要落在它转发到的真实现里。
       expect(
         containsIdentifierCall(
-          manga.bodyCode('_onReachedChapterEdge'),
+          nav.bodyCode('_onReachedChapterEdge'),
           '_onReachedChapterEdgeUnguarded',
         ),
         isTrue,
@@ -360,20 +382,26 @@ void main() {
       );
       expect(
         hasAssignment(
-          manga.body('_onReachedChapterEdgeUnguarded'),
+          nav.body('_onReachedChapterEdgeUnguarded'),
           '_einkTurnPendingOnWindowReady',
           'true',
         ),
         isTrue,
       );
-      // 窗口 ready 落定之后紧跟着消费挂起：清标记、计一页。
+      // 窗口 ready 落定之后紧跟着交给导航器的 windowReady，它第一步就消费挂起：
+      // 清标记、计一页。
       final Statement ready = singleStatement(
-        manga.unit,
-        '_windowGate.complete(ticket, MangaWindowLoadOutcome.ready);',
+        window.unit,
+        '_gate.complete(ticket, MangaWindowLoadOutcome.ready);',
       );
       final List<Statement> after = statementsAfter(ready);
       expect(after, isNotEmpty);
-      final Statement consume = after.first;
+      expect(
+        sameCode(after.first.toSource(), '_navigator.windowReady();'),
+        isTrue,
+      );
+      final Statement consume =
+          (nav.body('windowReady') as BlockFunctionBody).block.statements.first;
       expect(
         consume is IfStatement &&
             sameCode(
@@ -385,9 +413,10 @@ void main() {
               '_einkTurnPendingOnWindowReady',
               'false',
             ) &&
-            hasStatement(consume.thenStatement, '_noteEinkPageTurn();'),
+            hasStatement(consume.thenStatement, '_host.navHostNotePageTurn();'),
         isTrue,
-        reason: 'ready 之后应紧跟 if (_einkTurnPendingOnWindowReady) { 清标记; 计一页 }',
+        reason:
+            'windowReady 应先 if (_einkTurnPendingOnWindowReady) { 清标记; 计一页 }',
       );
     });
 

@@ -7,7 +7,7 @@ step() {
   local name="$1"; shift
   local out; out="$("$@" 2>&1)"; local rc=$?
   echo "STEP $name exit=$rc"
-  printf '%s\n' "$out" | head -n "${LINES_MAX:-10}" | cut -c1-220
+  printf '%s\n' "$out" | sed -n "1,${LINES_MAX:-10}p" | cut -c1-220
   echo
   if [ -n "${SHOT_DIR:-}" ]; then
     sleep 1
@@ -46,7 +46,7 @@ step manga-next    cli reader next
 sleep 1
 step manga-status2 cli reader status
 
-VKEY="$(./fushi_cli library ls 2>/dev/null | awk '/^video:/{print $1; exit}')"
+VKEY="$(./fushi_cli library ls 2>/dev/null | awk '/^video:/ && !n++ {print $1}')"
 echo "video key: $VKEY"
 step video-open    cli library open "$VKEY"
 sleep 6

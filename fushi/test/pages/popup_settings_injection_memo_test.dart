@@ -6,6 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/creator/mining_tts_fallback.dart'
+    show MiningTtsFallbackVoice, setMiningTtsFallbackVoice;
+import 'package:fushi/src/lookup/lookup_audio_playback.dart'
+    show kLookupTtsFallbackAudioEntry;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
@@ -20,9 +24,14 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -386,7 +395,7 @@ void main() {
     });
   });
 
-  // 「调整上下文」按钮的 Apple 口径挂在 html.fushi-glass-host.fushi-apple 上：设计系统
+  // 「调整上下文」按钮的 Apple 口径挂在 html.fushi-apple:not(.eink) 上：设计系统
   // 只能从主题的 FushiAppleColors 扩展读出来，注入串必须真 toggle 这个 class。
   group('fushi-apple class 注入', () {
     test('Apple 主题（带 FushiAppleColors）→ toggle 成 true', () {
@@ -409,7 +418,37 @@ void main() {
       expect(js.head, contains("classList.toggle('fushi-apple', false)"));
     });
 
-    test('墨水屏不是玻璃宿主 → 即使是 Apple 主题也 false', () {
+    // 用户 2026-11-29「浏览器、全局、app 内查词样式统一，区分 Material / Cupertino」：
+    // 桌面全局查词窗不是玻璃宿主，但设计系统层只看设计系统——Apple 下它也挂 fushi-apple，
+    // Material 下挂 fushi-m3e（此前 Apple 下两层都不挂、落回基础样式）。
+    test('桌面全局查词窗：Apple 主题也挂 fushi-apple（不随玻璃宿主）', () {
+      final MemoAppModel appModel = MemoAppModel();
+      final PopupStaticSettingsJs js = build(
+        appModel,
+        options: const PopupSettingsOptions(globalLookup: true),
+        theme: ThemeData(
+          brightness: Brightness.light,
+          extensions: <ThemeExtension<dynamic>>[
+            FushiAppleColors.of(Brightness.light, const Color(0xFF0A84FF)),
+          ],
+        ),
+      );
+      expect(js.head, contains("classList.toggle('fushi-glass-host', false)"));
+      expect(js.head, contains("classList.toggle('fushi-apple', true)"));
+      expect(js.head, contains("classList.toggle('fushi-m3e', false)"));
+    });
+
+    test('桌面全局查词窗：MD3 主题挂 fushi-m3e、不挂 fushi-apple', () {
+      final MemoAppModel appModel = MemoAppModel();
+      final PopupStaticSettingsJs js = build(
+        appModel,
+        options: const PopupSettingsOptions(globalLookup: true),
+      );
+      expect(js.head, contains("classList.toggle('fushi-apple', false)"));
+      expect(js.head, contains("classList.toggle('fushi-m3e', true)"));
+    });
+
+    test('墨水屏 → 即使是 Apple 主题也 false', () {
       final MemoAppModel appModel = MemoAppModel();
       final PopupStaticSettingsJs js = build(
         appModel,
@@ -971,6 +1010,101 @@ void main() {
       );
       expect(staticAfter.head, contains('CQkJCQ=='));
     });
+
+    // BUG-6036：界面文案节点（data-fushi-ui）走软件界面字体。纯函数测试钉不住「注入侧真的
+    // 接上了」——这里走 dictionaryFontStyleJs 本体：appUi 字体的 @font-face、界面规则、
+    // 关合成加粗都要进同一个 <style>，且换界面字体要失效 memo。
+    test('软件界面字体（appUi）进注入串：@font-face + [data-fushi-ui] 规则，'
+        '换界面字体重建 memo', () async {
+      final String before = dictionaryFontStyleJs(appModel);
+      expect(before, contains('[data-fushi-ui]'));
+      expect(before, isNot(contains('UiMemoFont')));
+
+      final File uiFont = File('${fontFile.parent.path}/UiMemoFont.ttf');
+      await uiFont.writeAsBytes(<int>[0x07, 0x07, 0x07, 0x07]); // BwcHBw==
+      await ReaderFushiSource.readerSettings!.addFontForTarget(
+        FontTarget.appUi,
+        name: 'UiMemoFont',
+        path: uiFont.path,
+      );
+
+      final String after = dictionaryFontStyleJs(appModel);
+      expect(
+        identical(before, after),
+        isFalse,
+        reason: '界面字体变了必须换 memo 键重建，否则弹窗里界面串仍是旧字体',
+      );
+      expect(after, contains('BwcHBw=='), reason: '界面字体文件的 @font-face 要内联进来');
+      final String styleCss =
+          jsonDecode(
+                RegExp(
+                  r'el\.textContent = ("(?:[^"\\]|\\.)*");',
+                ).firstMatch(after)!.group(1)!,
+              )
+              as String;
+      final String uiRule = styleCss
+          .split('\n')
+          .firstWhere((String l) => l.startsWith('[data-fushi-ui]'));
+      expect(uiRule, contains('"UiMemoFont"'), reason: '界面规则链首是用户的界面字体');
+      expect(uiRule, isNot(contains('"MemoFont"')), reason: '界面规则不带词典字体');
+      expect(
+        uiRule,
+        contains('font-synthesis-weight: none'),
+        reason: '导入的界面字体只有常规字面时，粗体界面串不能合成加粗',
+      );
+      expect(
+        styleCss.indexOf('[data-fushi-ui]'),
+        greaterThan(styleCss.lastIndexOf(':lang(')),
+        reason: '界面规则必须排在 :lang() 之后才赢',
+      );
+    });
+  });
+
+  // BUG-5944：popup.js 只在 window.audioSources 非空时渲染 ♪、触发自动朗读。以前只注入
+  // 已启用音频源——源全关、只选了 TTS 兜底声音时 ♪ 整颗消失，兜底永远够不着。
+  group('window.audioSources 含 TTS 兜底声音（BUG-5944）', () {
+    test('没有启用的音频源、也没选兜底声音 → 空列表（不渲染 ♪）', () {
+      final MemoAppModel appModel = MemoAppModel();
+      expect(build(appModel).combined, contains('window.audioSources = []'));
+    });
+
+    test('没有启用的音频源但选了兜底声音 → 带兜底项（渲染 ♪），memo 随之失效', () async {
+      final MemoAppModel appModel = MemoAppModel();
+      final PopupStaticSettingsJs before = build(appModel);
+      expect(before.combined, contains('window.audioSources = []'));
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.preset('edge-zh'),
+      );
+      expect(
+        build(appModel).combined,
+        contains('window.audioSources = ["$kLookupTtsFallbackAudioEntry"]'),
+      );
+    });
+
+    test('兜底项排在已启用音频源之后（与解析顺序一致）', () async {
+      final MemoAppModel appModel = MemoAppModel()
+        ..enabledAudioSourcesValue = const <String>['jpod101'];
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.system(),
+      );
+      expect(
+        build(appModel).combined,
+        contains(
+          'window.audioSources = ["jpod101","$kLookupTtsFallbackAudioEntry"]',
+        ),
+      );
+    });
+
+    test('选了「不使用」→ 不带兜底项', () async {
+      final MemoAppModel appModel = MemoAppModel();
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.none(),
+      );
+      expect(build(appModel).combined, contains('window.audioSources = []'));
+    });
   });
 }
 
@@ -978,8 +1112,16 @@ void main() {
 /// 真 getter 会抛 Null check），可变字段供失效用例翻转。
 class MemoAppModel extends AppModel {
   MemoAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _MemoAppModelTheme
+        ? theme
+        : (_MemoAppModelTheme(theme, this)..onPreferencesLoaded()),
+  );
 
   // 每个可变字段恰好对应 _PopupStaticSettingsMemo 的一个比较项，供「逐字段失效」
   // 用例只翻一个输入（这样删掉某一行比较就只有它对应的用例会红）。
@@ -1006,48 +1148,134 @@ class MemoAppModel extends AppModel {
   Directory? appDirectoryOverride;
 
   @override
-  double get appUiScale => appUiScaleValue;
-  @override
-  double get popupUiScaleFactor => popupUiScaleFactorValue;
-  @override
-  double get dictionaryFontSize => dictionaryFontSizeValue;
-  @override
-  double get popupWheelSpeed => popupWheelSpeedValue;
-  @override
-  int get popupDictionaryColumns => popupDictionaryColumnsValue;
-  @override
-  int get popupAutoExpandDictionaries => popupAutoExpandDictionariesValue;
-  @override
-  bool get deduplicatePitchAccents => deduplicatePitchAccentsValue;
-  @override
-  bool get harmonicFrequency => harmonicFrequencyValue;
-  @override
-  bool get showExpressionTags => showExpressionTagsValue;
-  @override
-  bool get collapseDictionaries => collapseDictionariesValue;
-  @override
-  bool get popupInstantScroll => popupInstantScrollValue;
-  @override
-  double get popupInstantScrollWheelStep => popupInstantScrollWheelStepValue;
-  @override
-  double get popupInstantScrollTouchStep => popupInstantScrollTouchStepValue;
-  @override
-  bool get compactGlossaries => compactGlossariesValue;
-  @override
-  bool get dictionaryUnifiedStyle => true;
-  @override
-  List<Dictionary> get dictionaries => dictionariesValue;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(
+        this,
+        columns: () => popupDictionaryColumnsValue,
+        autoExpandRows: () => popupAutoExpandDictionariesValue,
+      );
   // 折叠 / 展开名单读的是 lookupViewDictionaries（作品会话视图或激活配置）；
   // 62a2ac1320 起它在词典仓库未就绪时回空表，而这个替身不起 dictRepo，
   // 所以直接给出替身的词典表（无作品会话 = 激活配置口径）。
   @override
   List<Dictionary> get lookupViewDictionaries => dictionariesValue;
   @override
-  Map<String, String> get customDictCSS => customDictCSSValue;
-  @override
-  String get globalDictCSS => globalDictCSSValue;
-  @override
   List<String> get enabledAudioSources => enabledAudioSourcesValue;
   @override
   Directory get appDirectory => appDirectoryOverride ?? super.appDirectory;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MemoAppModelPrefs
+            ? prefsRepo
+            : _MemoAppModelPrefs(prefsRepo, this),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _MemoAppModelDict _unwiredDict = _MemoAppModelDict(
+    unwiredTestDatabase(),
+    this,
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _MemoAppModelDict(
+          db,
+          this,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [MemoAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MemoAppModelTheme extends ThemeNotifier {
+  _MemoAppModelTheme(super.base, this._app) : super.sharing();
+
+  final MemoAppModel _app;
+
+  @override
+  double get appUiScale => _app.appUiScaleValue;
+}
+
+/// [MemoAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MemoAppModelPrefs extends PreferencesRepository {
+  _MemoAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final MemoAppModel _app;
+
+  @override
+  double get dictionaryFontSize => _app.dictionaryFontSizeValue;
+
+  @override
+  double get popupWheelSpeed => _app.popupWheelSpeedValue;
+
+  @override
+  bool get deduplicatePitchAccents => _app.deduplicatePitchAccentsValue;
+
+  @override
+  bool get harmonicFrequency => _app.harmonicFrequencyValue;
+
+  @override
+  bool get showExpressionTags => _app.showExpressionTagsValue;
+
+  @override
+  bool get collapseDictionaries => _app.collapseDictionariesValue;
+
+  @override
+  bool get popupInstantScroll => _app.popupInstantScrollValue;
+
+  @override
+  double get popupInstantScrollWheelStep =>
+      _app.popupInstantScrollWheelStepValue;
+
+  @override
+  double get popupInstantScrollTouchStep =>
+      _app.popupInstantScrollTouchStepValue;
+
+  @override
+  bool get compactGlossaries => _app.compactGlossariesValue;
+
+  @override
+  bool get dictionaryUnifiedStyle => true;
+
+  @override
+  Map<String, String> get customDictCSS => _app.customDictCSSValue;
+
+  @override
+  String get globalDictCSS => _app.globalDictCSSValue;
+
+  @override
+  double get popupUiScale => _app.popupUiScaleFactorValue;
+}
+
+/// [MemoAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _MemoAppModelDict extends DictionaryRepository {
+  _MemoAppModelDict(
+    super.db,
+    this._app, {
+    super.onHistoryLoaded,
+    super.isLowMemory,
+  });
+
+  final MemoAppModel _app;
+
+  @override
+  List<Dictionary> get dictionaries => _app.dictionariesValue;
+
+  // 真仓库从装载缓存推导改名投影；替身的词典表是覆写的，投影跟着它推（没装载不读缓存）。
+  @override
+  Map<String, String> get displayNameOverrides =>
+      dictionaryDisplayNameOverridesOf(dictionaries);
 }

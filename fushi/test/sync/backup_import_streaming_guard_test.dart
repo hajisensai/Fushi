@@ -10,8 +10,10 @@
 // 态画红色错误图标。本文件用源码扫描锁住这些接线。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'backup_service_source_corpus.dart';
 
 void main() {
@@ -26,8 +28,8 @@ void main() {
       // B1 分家：恢复 / 合并路径搬进了 restore.part.dart。两类断言的数据源**不同**，
       // 不能像最初那样拼成一个串喂给两边：
       //   · 正向（「流式基础设施在场」）只认恢复侧那一个文件。拼起来扫等于把锁松成
-      //     「库里某处有流式就行」——今天导出侧用的是 `Isolate.run(` 而不是
-      //     `Isolate.spawn(`，所以还没假绿，但那是巧合不是保证。
+      //     「库里某处有流式就行」——今天导出侧用的是 `runIsolateWithRoots(` 而不是
+      //     `spawnJobScopedIsolate(`，所以还没假绿，但那是巧合不是保证。
       //   · 负向（「不得 materialize 整条目」）要扫**整份合并语料**（主壳 + 全部
       //     part），否则谁把裸 writeAsBytes 写进新加的 part，这几条就真空通过。
       final String restoreSrc = read(
@@ -53,9 +55,9 @@ void main() {
       );
       // 流式 + 后台 isolate 基础设施必须在**恢复侧**在场。
       expect(restoreSrc.contains('_extractEntriesStreaming'), isTrue);
-      // 后台 isolate 走共享包的一次性任务（进度消息 + 失败带回原错误对象，BUG-5640）。
+      // 后台 isolate 走共享包一次性任务的带根入口（进度消息 + 失败带回原错误对象，BUG-5640；带根见 BUG-5814）。
       expect(
-        restoreSrc.contains('runIsolateJob<'),
+        restoreSrc.contains('runIsolateJobWithRoots<'),
         isTrue,
         reason: '重解压/落盘必须在后台 isolate，避免冻结 UI isolate（进度卡死）',
       );
@@ -115,31 +117,33 @@ void main() {
     });
 
     test('backup.part：导入失败走 failBackupImport（不再 completeBackupImport 显成功）', () {
-      final String src = read(
-        'lib/src/sync/sync_settings_schema/backup.part.dart',
+      // 设置页「导入备份」的 _import 只做选文件 + 防重入，编排主体在库级
+      // runBackupImportFlowForFile（与新手引导共用）。按语法树取（BUG-5876）。
+      final DartSource schema = DartSource.library(
+        'lib/src/sync/sync_settings_schema.dart',
       );
-      final int importIdx = src.indexOf('Future<void> _import()');
-      final int nextTop = src.indexOf(
-        'Future<_BackupImportChoice?>',
-        importIdx,
-      );
-      expect(importIdx, greaterThan(0));
-      expect(nextTop, greaterThan(importIdx));
-      final String importBody = src.substring(importIdx, nextTop);
-      final int catchIdx = importBody.indexOf('} catch (e) {');
-      expect(catchIdx, greaterThan(0));
-      // catch 分支（失败）必须切失败态。
       expect(
-        importBody.substring(catchIdx).contains('appModel.failBackupImport('),
+        schema.bodyCode('_import', owner: '_BackupImportWidgetState'),
+        contains('runBackupImportFlowForFile('),
+      );
+      // runBackupImportFlowForFile 只占恢复流程再委托，整段编排在 _runBackupImportFlow。
+      final FunctionBody flow = schema.body('_runBackupImportFlow');
+      // catch 分支（失败）必须切失败态（validate 阶段的 catch 不重启、不算，要求至少一个
+      // catch 里调 failBackupImport）。
+      expect(
+        nodesOf<CatchClause>(flow).any(
+          (CatchClause c) => callsNamed(c.body, 'failBackupImport').isNotEmpty,
+        ),
         isTrue,
         reason: '导入失败必须切 failed 态，根治「失败却显绿✓成功」',
       );
-      // 成功路径仍显成功文案。G11-4 起与「有复习数据没并入」的文案三元二选一，正则里的词边界让带后缀的
+      // 成功路径仍显成功文案。G11-4 起与「有复习数据没并入」的文案三元二选一，词边界让带后缀的
       // 那条不算数。
       expect(
-        RegExp(
-          r'completeBackupImport\(\s*[^;]*\bt\.backup_import_success\b[^;]*\);',
-        ).hasMatch(importBody),
+        callsNamed(flow, 'completeBackupImport').any(
+          (Expression c) =>
+              RegExp(r'\bt\.backup_import_success\b').hasMatch(c.toSource()),
+        ),
         isTrue,
       );
     });

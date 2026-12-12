@@ -486,13 +486,16 @@ void main() {
       File('$home/slot.sh').deleteSync();
       // The update begins right after the shim's `updating` check: df (its
       // disk check, the next step) starts it.
-      final File df = File('$fakeBin/df')
-        ..writeAsStringSync(
-          '#!/usr/bin/env bash\n'
-          'mkdir -p "\$FUSHI_WORKER_HOME/update/lock"\n'
-          'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
-          'echo "x 1 1 999999999 1% /"\n',
-        );
+      final File df = File('$fakeBin/df');
+      GitHttpsServer.writeFakeCommand(
+        df.path,
+        bash: bash,
+        script:
+            '#!/usr/bin/env bash\n'
+            'mkdir -p "\$FUSHI_WORKER_HOME/update/lock"\n'
+            'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
+            'echo "x 1 1 999999999 1% /"\n',
+      );
       final ProcessResult turned = await shim('lock 1 20261025-120000-aaaa');
       df.deleteSync();
       expect(turned.exitCode, 75, reason: '${turned.stdout}${turned.stderr}');
@@ -527,14 +530,14 @@ void main() {
     final ProcessResult r = await shim(
       null,
       args: <String>['update'],
-      extra: <String, String>{'UPDATE_SMOKE_MAX_S': '3'},
+      extra: <String, String>{'UPDATE_SMOKE_MAX_S': '1'},
     );
     expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
-    expect('${r.stderr}', contains('did not answer hello within 3s'));
+    expect('${r.stderr}', contains('did not answer hello within 1s'));
     expect(took.elapsed, lessThan(const Duration(seconds: 90)));
     expect(installedBytes(), before);
     expect(Directory('$home/update/lock').existsSync(), isFalse);
-    expect((await hello())['update_error'], contains('within 3s'));
+    expect((await hello())['update_error'], contains('within 1s'));
     // The hung shim and the sleep it started are gone.
     final List<String> started = File(
       pids,
@@ -558,10 +561,15 @@ void main() {
     final String started = '$home/smoke.started';
     publish(<String, String?>{
       'worker_slot.sh': '${_slot()}# v2\n',
-      // Its hello answers, slowly: time for the takeover.
+      // Its hello answers once the takeover happened (the test writes the
+      // new owner below), as one that took longer than UPDATE_STALE_MIN
+      // would. Waits for the event, not a fixed time a slow test might
+      // overrun; UPDATE_SMOKE_MAX_S bounds it.
       'worker_shim.sh': _shimWith(
         '[ "\${SSH_ORIGINAL_COMMAND:-}" = hello ] && '
-        '{ touch \'$started\'; sleep 8; }',
+        '{ touch \'$started\'; '
+        'until grep -q "someone else" \'$home/update/lock/owner\'; '
+        'do sleep 0.1; done; }',
       ),
     });
     final Future<ProcessResult> update = shim(

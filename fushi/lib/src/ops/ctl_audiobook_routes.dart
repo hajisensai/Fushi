@@ -8,8 +8,11 @@ import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show
         AudiobookAlignmentMessages,
         AudiobookAlignmentResult,
+        AudiobookAudioReplacement,
         alignAndPersistAudiobook,
         replaceAudiobookAudio;
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
+    show CueFileSplitFailed;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.dart'
@@ -243,28 +246,46 @@ class _AudiobookHandlers {
     }
 
     // 先把会失败的判据全部同步做完（参数错直接 4xx），任务里只剩真正的执行。
+    // 分派只看有声书身份（[SrtBook.textBookKey]）：独立字幕书走字幕书重新导入；配对行
+    // （EPUB / 漫画有声书的第二份登记）与书键一样按正文书处理。不按「有没有 audiobooks
+    // 行」判——只剩配对行的有声书没有那一行，却仍是正文书的配音（v183 I1 复审）。
     final SrtBookRepository srtRepo = SrtBookRepository(_db);
-    String bookKey;
-    SrtBook? srt;
+    final String bookKey;
+    SrtBook? standaloneSrt;
     if (key.store == LibraryCtlStore.srt) {
-      srt = await srtRepo.findByUid(key.id);
+      final SrtBook? srt = await srtRepo.findByUid(key.id);
       if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-      bookKey = srt.bookKey;
+      final String? textBookKey = srt.textBookKey;
+      if (textBookKey == null) standaloneSrt = srt;
+      bookKey = textBookKey ?? '';
     } else {
-      bookKey = key.id;
+      // book:<独立字幕书由 cue 生成的正文>（BUG-4197）是那本字幕书，不是一本能另挂
+      // 有声书的正文：按身份换算回字幕书，与 srt:<uid> 同一条路径，不给生成正文再造一个
+      // `bk:` 身份。
+      standaloneSrt = await AudiobookRepository(
+        _db,
+      ).standaloneSrtForGeneratedBody(key.id);
+      bookKey = standaloneSrt == null ? key.id : '';
     }
     final AudiobookRepository audiobookRepo = AudiobookRepository(_db);
-    final Audiobook? existing = bookKey.isEmpty
-        ? null
-        : await audiobookRepo.findByBookKey(bookKey);
-    // 正在播的就是这本时先停：换音频会删 / 换持久目录里的文件，句柄不放掉必失败。
-    Future<void> stopPlayback() => _app.audiobookSession.stopIfPlayingAny(
-      <String>[key.id, if (bookKey.isNotEmpty) bookKey],
+    // 正文书现有的有声书登记（只剩配对行时是配对行上的那份）；下游换音频 / 对齐用同一个
+    // 读口判存在，两处不会对同一本书给出不同答案。
+    final Audiobook? existing = await audiobookRepo.registrationForBook(
+      bookKey,
     );
+    // 正在播的就是这本时先停：换音频会删 / 换持久目录里的文件，句柄不放掉必失败。
+    final List<String> playingKeys = <String>[
+      key.id,
+      if (bookKey.isNotEmpty) bookKey,
+      if (standaloneSrt != null && standaloneSrt.uid != key.id)
+        standaloneSrt.uid,
+    ];
+    Future<void> stopPlayback() =>
+        _app.audiobookHost.audiobookSession.stopIfPlayingAny(playingKeys);
 
-    if (srt != null && existing == null) {
-      // 播放侧读 SrtBooks 的字幕书：交给字幕书重新导入（换字幕连带重建正文）。
-      final String uid = srt.uid;
+    if (standaloneSrt != null) {
+      // 独立字幕书：交给字幕书重新导入（换字幕连带重建正文）。
+      final String uid = standaloneSrt.uid;
       return _startTask(
         call,
         kind: 'attach',
@@ -295,6 +316,7 @@ class _AudiobookHandlers {
             'subtitleReplaced': outcome.subtitleReplaced,
             'bodyRebuilt': outcome.bodyRebuilt,
             if (outcome.subtitleReplaced) 'cues': outcome.cueCount,
+            ..._cuesNotSplitFields(outcome.cuesNotSplit),
           };
         },
       );
@@ -325,18 +347,20 @@ class _AudiobookHandlers {
             ..report(phase: 'copying');
           await stopPlayback();
           // 与服务端有声书库根重扫补音频同一个引擎入口：连配对 SrtBook 的音频一起换。
-          final List<String> persisted = await replaceAudiobookAudio(
-            db: _db,
-            bookKey: bookKey,
-            audioPaths: audio,
-            onProgress: (int copied, int total) =>
-                task.report(progress: total > 0 ? copied / total : null),
-          );
+          final AudiobookAudioReplacement replaced =
+              await replaceAudiobookAudio(
+                db: _db,
+                bookKey: bookKey,
+                audioPaths: audio,
+                onProgress: (int copied, int total) =>
+                    task.report(progress: total > 0 ? copied / total : null),
+              );
           _refreshShelf();
           return <String, Object?>{
             'key': key.wire,
             'mode': 'audio_replace',
-            'audioFiles': persisted.length,
+            'audioFiles': replaced.persistedAudioPaths.length,
+            ..._cuesNotSplitFields(replaced.cuesNotSplit),
           };
         },
       );
@@ -392,10 +416,22 @@ class _AudiobookHandlers {
           'health': result.health.kind.name,
           if (result.health.reason != null)
             'healthReason': result.health.reason,
+          ..._cuesNotSplitFields(result.cuesNotSplit),
         };
       },
     );
   }
+
+  /// BUG-5957：cue 没能分到各音频文件（有文件探不出时长）时，任务结果里带上探不出
+  /// 的文件名，调用方（CLI / AI 助手）据此告诉用户第 2 个文件起的句子对不上。
+  static Map<String, Object?> _cuesNotSplitFields(
+    CueFileSplitFailed? failure,
+  ) => failure == null
+      ? const <String, Object?>{}
+      : <String, Object?>{
+          'cuesNotSplitFiles': failure.unprobedFileNames,
+          'cuesNotSplitReason': failure.reason,
+        };
 
   // ── 重新匹配 ─────────────────────────────────────────────────────────
 
@@ -405,12 +441,12 @@ class _AudiobookHandlers {
     if (key.store == LibraryCtlStore.srt) {
       final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
       if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-      bookKey = srt.bookKey;
+      // 只有绑定正文书的有声书能重新匹配；独立字幕书（含 cue 生成的正文）没有可匹配的正文。
+      bookKey = srt.textBookKey ?? '';
     }
     final AudiobookRepository repo = AudiobookRepository(_db);
-    final Audiobook? ab = bookKey.isEmpty
-        ? null
-        : await repo.findByBookKey(bookKey);
+    // 存在性与 attach 同一读口：只剩配对行的书照样能重新匹配。
+    final Audiobook? ab = await repo.registrationForBook(bookKey);
     if (ab == null) {
       throw const CtlFailure.rejected('只有挂在书正文（EPUB / PDF）上的有声书才能重新匹配');
     }
@@ -418,7 +454,7 @@ class _AudiobookHandlers {
       throw const CtlFailure.rejected('SMIL / JSON 对齐自带时间锚点，不需要重新匹配');
     }
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    if (row == null || row.extractDir.isEmpty) {
+    if (row == null || rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) {
       throw const CtlFailure.rejected('这本有声书没有绑定正文，无法重新匹配');
     }
     final int? window = call.optInt('window');
@@ -458,6 +494,7 @@ class _AudiobookHandlers {
           'rate': (outcome.result.matchRate * 10000).round() / 100,
           'window': outcome.searchWindow,
           'threshold': outcome.similarityThreshold,
+          ..._cuesNotSplitFields(outcome.cuesNotSplit),
         };
       },
     );
@@ -583,12 +620,24 @@ class _AudiobookHandlers {
     if (key.store == LibraryCtlStore.srt) {
       final SrtBook? srt = await SrtBookRepository(_db).findByUid(key.id);
       if (srt == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-      if (srt.bookKey.isEmpty) {
+      // 按身份绑定判（与 attach / rematch 同一判据）：独立字幕书哪怕有 cue 生成的正文
+      // （BUG-4197），转录进那本正文也会给同一个书架条目再造一个 `bk:` 身份。
+      final String? textBookKey = srt.textBookKey;
+      if (textBookKey == null) {
         throw const CtlFailure.rejected(
           '纯字幕书没有正文可对齐；换字幕用 audiobook attach --subtitle',
         );
       }
-      bookKey = srt.bookKey;
+      bookKey = textBookKey;
+    } else if (await AudiobookRepository(
+          _db,
+        ).standaloneSrtForGeneratedBody(bookKey) !=
+        null) {
+      // book:<独立字幕书生成的正文> 同理：那是字幕书，不是能另挂有声书的正文。
+      throw const CtlFailure.rejected(
+        '这本是纯字幕书由字幕生成的正文，没有另外的正文可对齐；'
+        '换字幕用 audiobook attach --subtitle',
+      );
     }
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
     if (row == null) throw CtlFailure.notFound('书架里没有 book:$bookKey');

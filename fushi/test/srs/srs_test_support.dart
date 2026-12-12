@@ -19,10 +19,13 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
-import 'package:flutter_test/flutter_test.dart' show WidgetTester, addTearDown;
+import 'package:flutter_test/flutter_test.dart'
+    show WidgetTester, addTearDown, fail;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
 ///
@@ -40,28 +43,60 @@ import '../helpers/test_platform_services.dart';
 ///
 /// 读命令在查询工作 isolate 上跑（store/reads.rs），每次往返都要一段真实时间；页面一次加载串着好几次读，
 /// 固定轮数在慢机器上不够（G5 删掉 srs.db 的同步 Drift 读之后）。
+///
+/// 界面上有常驻动画（运行中的不定进度条等）时帧永远排着，「没有排着的帧」等不到：这类调用传
+/// [untilFramesIdle] = false，只等内核往返落地（之后照样至少推进 [minRounds] 轮，让切换动画走完）。
 Future<void> srsSettle(
   WidgetTester tester, {
   int minRounds = 12,
   int maxRounds = 400,
   Duration real = const Duration(milliseconds: 5),
   Duration frame = const Duration(milliseconds: 60),
+  bool untilFramesIdle = true,
 }) async {
   int quiet = 0;
   for (int i = 0; i < maxRounds; i++) {
     await tester.runAsync(() => Future<void>.delayed(real));
     await tester.pump(frame);
-    quiet = SrsOpLedger.inflightCount == 0 && !tester.binding.hasScheduledFrame
+    quiet =
+        SrsOpLedger.inflightCount == 0 &&
+            !(untilFramesIdle && tester.binding.hasScheduledFrame)
         ? quiet + 1
         : 0;
     if (i + 1 >= minRounds && quiet >= 3) return;
   }
+  // 轮数用完还没静下来不能静默放过——那样每次等待都空转满 [maxRounds] 轮，用例照绿、只是慢几十倍。
+  // 还有在途的内核操作：要么内核真没回包，要么账本里留着别处漏记的令牌（例如上一条用例停在已丢弃
+  // FakeAsync zone 里的往返，flutter_test_config 的 installPerTestSrsOpLedger 每条用例前清）。
+  // 只是帧一直排着：界面上有常驻动画，这次调用该传 untilFramesIdle: false。
+  fail(
+    SrsOpLedger.inflightCount > 0
+        ? '$maxRounds 轮内 SRS 内核往返没有全部落地（在途 '
+              '${SrsOpLedger.inflightCount}）：${SrsOpLedger.takeSummary()}'
+        : '$maxRounds 轮内帧一直排着（界面有常驻动画）：这次等待传 '
+              'untilFramesIdle: false，只等内核往返落地',
+  );
 }
 
 class SrsTestAppModel extends AppModel {
   SrsTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     shortcutRegistry.loadDefaults(TargetPlatform.windows);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is SrsTestAppModelPrefs
+            ? prefsRepo
+            : SrsTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [SrsTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。子类替身要再覆写
+/// 偏好时继承它（覆写版不叠套：`sharing` 只共用底下那份偏好，不转调外层对象）。
+class SrsTestAppModelPrefs extends PreferencesRepository {
+  SrsTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get srsSync2MergeConfirmed => true;

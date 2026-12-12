@@ -129,7 +129,13 @@ class VideoDownloadPathMapping {
       caseSensitive: localCaseSensitive,
     );
     if (suffix == null) return null;
-    return suffix.isEmpty ? remoteRoot : '$remoteRoot/$suffix';
+    if (suffix.isEmpty) return remoteRoot;
+    // 远端根是文件系统根 `/`（POSIX 本机未配映射时的恒等映射就是它）：直接接后缀。
+    // 照常插一个 `/` 会拼出 `//tmp/…`——POSIX 上碰巧还指向同一处，但它是 UNC 形，
+    // 入库按路径形态规范化（`canonicalExternalPath`）后成了 `\\tmp\…` 网络路径。
+    return remoteRoot.endsWith('/')
+        ? '$remoteRoot$suffix'
+        : '$remoteRoot/$suffix';
   }
 
   static String _normalizeRemoteRoot(String value) {

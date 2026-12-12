@@ -2,12 +2,14 @@
 // tests-for-changes: packages/fushi_engine/lib/**
 // tests-for-changes: packages/fushi_server/lib/**
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/utils/net/app_user_agent.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 对外 User-Agent 守卫：app **以自己的身份**发出去的 UA 不得再报旧名。
@@ -52,21 +54,19 @@ void main() {
 
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final FileSystemEntity entity in <FileSystemEntity>[
-      for (final String rel in scanRoots)
-        if (Directory(rel).existsSync())
-          ...Directory(rel).listSync(recursive: true),
+    for (final SourceFile entity in <SourceFile>[
+      for (final String corpusRoot in scanRoots)
+        ...dartSourcesUnder(corpusRoot),
     ]) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
       scanned++;
-      final String relative = entity.path.replaceAll(r'\', '/');
+      final String relative = entity.path;
       final String key = relative.substring(relative.indexOf('lib/'));
       if (browserImpersonationFiles.contains(key)) continue;
       // 注释讲的是历史，不是发出去的字节：走共享原语等长掩码（字符串字面量原样
       // 保留，故 UA 本体不受影响；行号与原文一致，取证仍回原行切片）。手写
       // startsWith 只跳整行注释，会放过块注释与行尾注释——source_guard_adoption
       // 那条守卫就是为此立的。
-      final List<String> raw = entity.readAsLinesSync();
+      final List<String> raw = const LineSplitter().convert(entity.text);
       final List<String> masked = maskComments(raw.join('\n')).split('\n');
       for (int i = 0; i < masked.length && i < raw.length; i++) {
         final String line = masked[i];

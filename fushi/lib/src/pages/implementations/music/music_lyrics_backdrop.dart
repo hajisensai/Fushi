@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -9,11 +8,13 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
     show lyricVisualizerCoverProvider;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart'
     show MusicEmbeddedCoverImage;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 // 歌词页流体背景（参照 QPlayer / Apple Music-like Lyrics 的三种背景思路，实现是
 // 本仓自写的 Canvas 版，不含上游代码）：
@@ -56,6 +57,24 @@ enum MusicLyricsBackdropStyle {
     }
     return defaultStyle;
   }
+}
+
+/// 歌词页背景「放什么」的三选一（设置 › 音乐 › 歌词「背景」与歌词页快捷面板）。不是一个
+/// 新偏好：由存量两键派生——MV = `music_lyrics_mv_backdrop` 开；流体 = MV 关 + 流体样式
+/// 不是经典；封面 = MV 关 + 样式经典（经典样式就是铺满的模糊封面）。选 MV 时没有 MV 的
+/// 曲目照旧用流体样式那一键的背景。
+enum MusicLyricsBackdropKind {
+  mv,
+  fluid,
+  cover;
+
+  /// 从两键的当前值读出。
+  static MusicLyricsBackdropKind of({
+    required bool mvBackdrop,
+    required MusicLyricsBackdropStyle style,
+  }) => mvBackdrop
+      ? mv
+      : (style == MusicLyricsBackdropStyle.classic ? cover : fluid);
 }
 
 /// 背景饱和度下限 / 上限 / 默认（倍数；设置页按 % 显示）。
@@ -793,11 +812,11 @@ Future<ui.FragmentProgram?> _pixiProgram() => _pixiProgramLoad ??=
       },
     );
 
-class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop> {
+class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop>
+    with StateResourceScope<MusicLyricsBackdrop> {
   _BackdropSource? _source;
   int _loadToken = 0;
   bool _loadedOnce = false;
-  ImageStream? _pendingStream;
   ImageStreamListener? _pendingListener;
 
   @override
@@ -827,9 +846,8 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop> {
   }
 
   void _cancelPending() {
-    final ImageStreamListener? listener = _pendingListener;
-    if (listener != null) _pendingStream?.removeListener(listener);
-    _pendingStream = null;
+    // 只经槽位摘：清单收尾还会再摘，流已销毁时重复 removeListener 会抛。
+    releaseSlot(#coverStream);
     _pendingListener = null;
   }
 
@@ -869,9 +887,8 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop> {
     late final ImageStreamListener listener;
     listener = ImageStreamListener(
       (ImageInfo info, bool synchronousCall) {
-        stream.removeListener(listener);
+        releaseSlot(#coverStream);
         if (identical(_pendingListener, listener)) {
-          _pendingStream = null;
           _pendingListener = null;
         }
         final ui.Image image = info.image.clone();
@@ -879,9 +896,8 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop> {
         unawaited(_finishLoad(token, image));
       },
       onError: (Object error, StackTrace? stackTrace) {
-        stream.removeListener(listener);
+        releaseSlot(#coverStream);
         if (!mounted || token != _loadToken) return;
-        _pendingStream = null;
         _pendingListener = null;
         // 封面解码失败：退回主题色 mesh（与封面缺失同一路径）。
         _replaceSource(
@@ -890,8 +906,9 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop> {
         );
       },
     );
-    _pendingStream = stream;
     _pendingListener = listener;
+    // 先登记再挂：缓存命中时 addListener 里就同步回调，回调经槽位摘掉自己。
+    onTeardown(() => stream.removeListener(listener), slot: #coverStream);
     stream.addListener(listener);
   }
 
@@ -899,7 +916,7 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop> {
     final (MusicBackdropPalette palette, ui.Image? texture) = await _analyse(
       image,
     );
-    if (!mounted || token != _loadToken) {
+    if (!mounted || resourcesReleased || token != _loadToken) {
       image.dispose();
       texture?.dispose();
       return;
@@ -960,7 +977,10 @@ Future<(MusicBackdropPalette, ui.Image?)> _analyse(ui.Image image) async {
   final Uint8List rgba = Uint8List.fromList(
     bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
   );
-  final (MusicBackdropPalette palette, Uint8List texel) = await Isolate.run(
+  final (
+    MusicBackdropPalette palette,
+    Uint8List texel,
+  ) = await runIsolateWithRoots(
     () => (
       extractMusicBackdropPalette(rgba, side, side),
       musicMeshTextureFromCover(Uint8List.fromList(rgba), side),

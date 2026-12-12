@@ -31,6 +31,7 @@ import 'package:analyzer/dart/ast/ast.dart'
         VariableDeclarationList;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 
 // BUG-4991 / BUG-5007 守卫：互联 host 启动时收走已死的文件箱书文件夹，但同步根下的**保留命名空间**
 // 是别的设备 / host 自己还在读的共享数据，一个都不能被当成书文件夹删掉。
@@ -39,35 +40,39 @@ import '../helpers/dart_decl_ast.dart';
 /// `static const String namespace = '…'`）。
 Set<String> _declaredNamespaces() {
   final Set<String> names = <String>{};
-  for (final String dir in <String>['lib', '../packages']) {
-    for (final FileSystemEntity e in Directory(
-      dir,
-    ).listSync(recursive: true, followLinks: false)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String norm = e.path.replaceAll(r'\', '/');
-      if (norm.contains('/test/') ||
-          norm.contains('/.dart_tool/') ||
-          norm.contains('/build/') ||
-          norm.endsWith('.g.dart')) {
-        continue;
-      }
-      // 按语法树认 `const String k…Namespace = '…'` / `static const String
-      // namespace = '…'`（注释掉的不算）。
-      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
-        DartSource(e.readAsStringSync()).unit,
-      )) {
-        final String n = v.name.lexeme;
-        final AstNode? list = v.parent;
-        if ((n == 'namespace' ||
-                n.startsWith('k') && n.endsWith('Namespace')) &&
-            list is VariableDeclarationList &&
-            list.isConst &&
-            list.type?.toSource() == 'String' &&
-            v.initializer is SimpleStringLiteral) {
-          names.add((v.initializer! as SimpleStringLiteral).value);
-        }
+  void collect(String norm, String text) {
+    if (norm.contains('/test/') ||
+        norm.contains('/.dart_tool/') ||
+        norm.contains('/build/') ||
+        norm.endsWith('.g.dart')) {
+      return;
+    }
+    // 按语法树认 `const String k…Namespace = '…'` / `static const String
+    // namespace = '…'`（注释掉的不算）。
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+      DartSource(text).unit,
+    )) {
+      final String n = v.name.lexeme;
+      final AstNode? list = v.parent;
+      if ((n == 'namespace' || n.startsWith('k') && n.endsWith('Namespace')) &&
+          list is VariableDeclarationList &&
+          list.isConst &&
+          list.type?.toSource() == 'String' &&
+          v.initializer is SimpleStringLiteral) {
+        names.add((v.initializer! as SimpleStringLiteral).value);
       }
     }
+  }
+
+  for (final SourceFile src in dartSourcesUnder('lib')) {
+    collect(src.path, src.text);
+  }
+  // `../packages` 整层（含各包的 example / 平台工程）不是源码语料的范围，照旧自己列。
+  for (final FileSystemEntity e in Directory(
+    '../packages',
+  ).listSync(recursive: true, followLinks: false)) {
+    if (e is! File || !e.path.endsWith('.dart')) continue;
+    collect(e.path.replaceAll(r'\', '/'), e.readAsStringSync());
   }
   return names;
 }

@@ -84,12 +84,15 @@ void main() {
     final String check = File(
       'lib/src/updates/app_update_check.dart',
     ).readAsStringSync();
-    expect(check, contains('channel ?? appUpdateChannelOf(appModel)'));
+    expect(check, contains('channel ?? appUpdateChannelOf(host)'));
     expect(
       check,
       contains('debugChannel: effectiveChannel == UpdateChannel.debug'),
       reason: '显式通道必须一路传到 scheduleCheck，不能又读回设置',
     );
-    expect(check, isNot(contains('debugChannel: appModel.updateDebugChannel')));
+    expect(
+      check,
+      isNot(contains('debugChannel: appModel.prefsRepo.updateDebugChannel')),
+    );
   });
 }

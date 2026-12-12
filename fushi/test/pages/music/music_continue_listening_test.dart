@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,7 +18,9 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import '../../helpers/test_music_host.dart';
 import '../../helpers/popup_mining_target_overrides.dart';
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
@@ -87,9 +90,10 @@ class _AppModel extends AppModel {
     required Directory dir,
     required this.backend,
   }) : super(testPlatformServices()) {
+    themeNotifier = _AppModelTheme();
     wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir);
     wireDatabaseForTesting(db);
-    wireMusicPluginManagerForTesting(
+    musicHost.wireMusicPluginManagerForTesting(
       MusicPluginManager(
         ensureWritable: (String _) {},
         rootDir: Directory('${dir.path}/no-plugins'),
@@ -106,14 +110,17 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: () => backend),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
   );
 
   @override
-  MusicSession get musicSession => _session;
+  MusicHost createMusicHost() => TestMusicHost(this, session: () => _session);
+}
 
+/// [_AppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppModelTheme extends Fake implements ThemeNotifier {
   // 播放页（BaseSourcePage）的查词层读界面缩放；测试替身没跑 initialise、没有主题。
   @override
   double get appUiScale => 1.0;
@@ -121,7 +128,7 @@ class _AppModel extends AppModel {
 
 MusicTracksCompanion _track(String uid, int no) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: 'Song $uid',
   albumUid: const Value<String?>('al'),
   artistCredit: const Value<String?>('Singer'),
@@ -171,7 +178,10 @@ Future<({MusicPlayerEngine engine, _Backend backend})> _pumpLibrary(
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     app = _AppModel(db: db, prefs: prefs, dir: dir, backend: backend);
-    await before?.call(app.musicSession.engine);
+    await before?.call(app.musicHost.musicSession.engine);
+    // 准备里开播的那首：播放事件轮换与动态封面查询是真 IO，落定后再挂页（挂页后的假时钟
+    // 推不动它们，曲库页读库会排在后面读不到）。
+    await app.musicHost.musicSession.playEventWorkIdle;
   });
 
   LocaleSettings.setLocale(AppLocale.en);
@@ -196,7 +206,7 @@ Future<({MusicPlayerEngine engine, _Backend backend})> _pumpLibrary(
     ),
   );
   await tester.pumpAndSettle();
-  return (engine: app.musicSession.engine, backend: backend);
+  return (engine: app.musicHost.musicSession.engine, backend: backend);
 }
 
 /// 让真 IO（数据库、播放页读歌词）落地，再推几帧走完转场。
@@ -269,6 +279,76 @@ void main() {
     expect(engine.current?.trackUid, 't2');
     expect(backend.plays, 1, reason: '暂停着就接着放');
     expect(engine.isPlaying, isTrue);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _settle(tester);
+  });
+
+  testWidgets('「继续收听」在曲库各分区是列表首块、随内容一起滚，不钉在列表上方', (WidgetTester tester) async {
+    await _pumpLibrary(tester);
+    Finder verticalScrollerOf(Finder child) => find.ancestor(
+      of: child,
+      matching: find.byWidgetPredicate(
+        (Widget w) =>
+            w is Scrollable &&
+            axisDirectionToAxis(w.axisDirection) == Axis.vertical,
+      ),
+    );
+
+    // 有条目的分区（默认停在「专辑」）：主卡与条目在同一个纵向滚动视图里、排在
+    // 条目前面，跟着一起滚。艺人分区没有条目，主卡照样是它滚动视图的首块。
+    final List<(String?, String?)> scrolling = <(String?, String?)>[
+      (null, 'Night Album'),
+      (t.music_section_songs, 'Song t1'),
+      (t.music_section_artists, null),
+    ];
+    for (final (String? tab, String? itemText) in scrolling) {
+      if (tab != null) {
+        await tester.tap(find.text(tab).first);
+        await tester.pumpAndSettle();
+      }
+      expect(_hero, findsOneWidget, reason: '分区 $tab');
+      final Finder scroller = verticalScrollerOf(_hero);
+      expect(scroller, findsWidgets, reason: '分区 $tab：主卡在分区的滚动视图里');
+      if (itemText != null) {
+        // 主卡自己也写着曲名 / 专辑名：只认主卡外面的条目。
+        final Set<Element> inHero = find
+            .descendant(of: _hero, matching: find.text(itemText))
+            .evaluate()
+            .toSet();
+        final Finder item = find.descendant(
+          of: scroller.first,
+          matching: find.byElementPredicate(
+            (Element e) =>
+                !inHero.contains(e) &&
+                e.widget is Text &&
+                (e.widget as Text).data == itemText,
+          ),
+        );
+        expect(item, findsWidgets, reason: '分区 $tab：条目与主卡同一个滚动视图');
+        expect(
+          tester.getRect(_hero).bottom,
+          lessThanOrEqualTo(tester.getRect(item.first).top),
+          reason: '分区 $tab：主卡排在条目前面',
+        );
+      }
+    }
+
+    // 空态分区（没有歌单 / 作品）：没有滚动视图，主卡排在最上面、占位语在下方。
+    final List<(String, String)> empty = <(String, String)>[
+      (t.music_section_playlists, t.music_playlists_empty),
+      (t.music_section_works, t.music_works_empty),
+    ];
+    for (final (String tab, String placeholder) in empty) {
+      await tester.tap(find.text(tab).first);
+      await tester.pumpAndSettle();
+      expect(_hero, findsOneWidget, reason: '分区 $tab');
+      expect(
+        tester.getRect(_hero).bottom,
+        lessThan(tester.getRect(find.text(placeholder)).top),
+        reason: '分区 $tab',
+      );
+    }
 
     await tester.pumpWidget(const SizedBox.shrink());
     await _settle(tester);

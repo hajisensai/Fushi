@@ -430,7 +430,9 @@ class _LibraryCtlHandlers {
         final LibraryCtlKind kind = LibraryCtlKind.forBookFormat(format);
         final MediaItem? item = await ReaderFushiSource.instance
             .mediaItemForBookKey(key.id);
-        final SrtBook? srt = await SrtBookRepository(_db).findByBookKey(key.id);
+        final SrtBook? srt = (await AudiobookRepository(
+          _db,
+        ).resolveReaderBook(key.id))?.srtBook;
         return <String, Object?>{
           'key': key.wire,
           'kind': kind.wireName,
@@ -449,7 +451,7 @@ class _LibraryCtlHandlers {
           'chapterCount': row.chapterCount,
           'importedAt': row.importedAt,
           if (row.language != null) 'language': row.language,
-          'extractDir': row.extractDir,
+          'extractDir': rootRegistry.tryResolveNullable(row.extractDir),
           if (row.sourceId != null) 'sourceId': row.sourceId,
           if (srt != null)
             'audiobookKey': '${LibraryCtlStore.srt.prefix}:${srt.uid}',
@@ -485,8 +487,11 @@ class _LibraryCtlHandlers {
           ..._videoEntry(row).toJson(),
           // 看完时刻（撤销「标记已看 / 未看」原样恢复用）。
           'completedAt': row.completedAt?.millisecondsSinceEpoch,
-          'videoPath': row.videoPath,
-          if (row.subtitleSource != null) 'subtitleSource': row.subtitleSource,
+          'videoPath': rootRegistry.tryResolveNullable(row.videoPath),
+          // 本机文本形态；本机解析不了的字幕文件不发（与 videoPath 同一规则）。
+          if (row.subtitleSource case final StoredSubtitleSource source)
+            if (localSubtitleSourceText(source) case final String text)
+              'subtitleSource': text,
           'currentEpisode': row.currentEpisode,
           'hasPlaylist': row.playlistJson != null,
           if (row.sourceId != null) 'sourceId': row.sourceId,
@@ -545,12 +550,14 @@ class _LibraryCtlHandlers {
     if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
     if (decision.deleteLocalFiles) {
       // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
-      await _app.audiobookSession.stopIfPlayingAny(<String>[key.id]);
+      await _app.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+        key.id,
+      ]);
     }
     final DeleteBookResult result = await ReaderFushiSource.instance.deleteBook(
       db: _db,
       bookKey: key.id,
-      appModel: _app,
+      thumbnailsDirectory: _app.thumbnailsDirectory,
       scope: decision.scope,
       deleteLocalFiles: decision.deleteLocalFiles,
       deleteStatistics: decision.deleteStatistics,
@@ -577,7 +584,7 @@ class _LibraryCtlHandlers {
       throw const CtlFailure.rejected('纯字幕书不支持连同统计一起删（会连坐同名书的统计）');
     }
     if (decision.deleteLocalFiles) {
-      await _app.audiobookSession.stopIfPlayingAny(<String>[
+      await _app.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
         book.uid,
         if (book.bookKey.isNotEmpty) book.bookKey,
       ]);
@@ -590,7 +597,7 @@ class _LibraryCtlHandlers {
         .deleteSrtShelfBook(
           db: _db,
           book: book,
-          appModel: _app,
+          thumbnailsDirectory: _app.thumbnailsDirectory,
           scope: decision.scope,
           deleteLocalFiles: decision.deleteLocalFiles,
           deleteStatistics: decision.deleteStatistics,
@@ -616,7 +623,7 @@ class _LibraryCtlHandlers {
       result = await deleteVideoBooksWithDecision(
         repo: repo,
         database: _db,
-        pipeline: _app.videoDownloadPipelineService,
+        pipeline: _app.downloadCenter.videoDownloadPipelineService,
         bookUids: <String>[key.id],
         decision: decision,
       );
@@ -1004,24 +1011,22 @@ class _LibraryCtlHandlers {
 
   // ── sources / scan ───────────────────────────────────────────────────
 
-  /// 来源库种类（`MediaSources.mediaKind`）→ 可见性模块。
-  bool _sourceKindVisible(String mediaKind) =>
-      switch (SourceLibraryKind.tryParse(mediaKind)) {
-        SourceLibraryKind.book => _kindOn(LibraryCtlKind.book),
-        SourceLibraryKind.video => _kindOn(LibraryCtlKind.video),
-        SourceLibraryKind.manga => _kindOn(LibraryCtlKind.manga),
-        // ctl 没有音乐 / 游戏库命令（见 ctl_library_manage_routes 的加来源分支），不列出；
-        // 有声书来源 app 上没接（种类登记），也不列。
-        SourceLibraryKind.music ||
-        SourceLibraryKind.game ||
-        SourceLibraryKind.audiobook ||
-        null => false,
-      };
+  /// 来源库种类（`MediaSources.mediaKind`）→ 可见性模块。ctl 不收的种类（音乐 / 游戏，
+  /// 见 [libraryCtlKindOfSource]）与未知串不列出。
+  bool _sourceKindVisible(String mediaKind) {
+    final SourceLibraryKind? kind = SourceLibraryKind.tryParse(mediaKind);
+    final LibraryCtlKind? ctl = kind == null
+        ? null
+        : libraryCtlKindOfSource(kind);
+    return ctl != null && _kindOn(ctl);
+  }
 
   Future<List<MediaSourceRow>> _sources(CtlCall call) async {
     final String? kind = call.optString('kind');
-    if (kind != null && SourceLibraryKind.tryParse(kind) == null) {
-      throw CtlFailure.badRequest('来源种类只能是 book / video / manga，收到「$kind」');
+    if (kind != null && !kCtlSourceKindWireNames.contains(kind)) {
+      throw CtlFailure.badRequest(
+        '来源种类只能是 ${kCtlSourceKindWireNames.join(' / ')}，收到「$kind」',
+      );
     }
     final List<MediaSourceRow> rows = kind == null
         ? await _db.getAllMediaSources()
@@ -1042,7 +1047,7 @@ class _LibraryCtlHandlers {
         'transport': row.transport,
         'path': row.rootPath,
         'mediaCount': row.mediaCount,
-        // 只列 [_sourceKindVisible] 放行的书 / 视频 / 漫画来源，种类必然解析得出。
+        // 只列 [_sourceKindVisible] 放行的来源（[kCtlSourceKinds]），种类必然解析得出。
         'totalCount': await _db.countMediaBySourceId(
           row.id,
           SourceLibraryKind.tryParse(row.mediaKind)!,

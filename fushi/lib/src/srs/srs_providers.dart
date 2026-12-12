@@ -6,8 +6,10 @@
 ///   `NativeLibraryUnavailableError`，没有「排程内核不可用」这种运行状态）。测试里覆写成假引擎。
 /// - [srsStorageProvider]：进程级 SRS 存储（`srs.db`，[AppModel.srsStorage]）；模块关着时为 null，
 ///   不打开文件。非主进程在主进程完成首次搬迁之前也为 null（见 `SrsStorageHost`）。
-/// - [srsStoreProvider]：按当前 profile 打开的 [SrsDbStore]；切 profile 时随
-///   `activeProfileId` 重建（profile 的全局身份由 `FushiDatabase.profileUidOf` 给出）。
+/// - [srsStoreProvider]：复习页此刻看的那份复习库（[SrsLibraries.viewedUid]：默认 = 激活配置按组合
+///   `srs.library` 解析出的库，共享库或独立库；复习页可切）的 [SrsDbStore]。
+/// - [srsLibraryStore]：激活配置制卡落的那份库（[SrsLibraries.activeUid]）的副本——复习页切到别的库时
+///   制卡、制卡落点选项仍落激活配置的库。
 /// - [srsStoreChangeFeedProvider]：库自己发的变更流（[SrsDbStore.changes]）在 app 里的入口；
 ///   [srsRevisionProvider]（列表 / 计数的重读信号）与 [srsLocalWriteProvider]（互联推送信号）都只读、由它派生。
 ///   **写入方不通知任何人**：写命令落库，库发事件，订阅方重读。消费方仍按数据自己判断要不要真重算：整库扫一遍的
@@ -15,11 +17,13 @@
 ///   （[_srsMemoByContent]），评分只落日志，不重扫它们。
 library;
 
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart'
+    show ResultSetImplementation, TableUpdateQuery;
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,15 +39,21 @@ import 'package:fushi_engine/srs/srs_rwkv_service.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/models/preference_keys.dart'
     show kSrsLapisMigrationReminderPrefKey;
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
+import 'package:fushi/src/srs/srs_card_tts_audio.dart';
 import 'package:fushi/src/srs/srs_device_view.dart';
+import 'package:fushi/src/srs/srs_library.dart';
 import 'package:fushi/src/srs/srs_persisted_ids.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
@@ -51,13 +61,24 @@ import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
+import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/prefs/pref_providers.dart' show prefRawProvider;
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/srs/srs_run_logged.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 
 export 'package:fushi_engine/srs/srs_unavailable.dart';
+export 'package:fushi/src/srs/srs_mining_choices.dart';
+export 'package:fushi/src/srs/srs_run_logged.dart'
+    show
+        SrsActionFailureSink,
+        debugSrsActionFailureSink,
+        srsActionFailureMessage,
+        srsRunLogged;
 
 /// 复习模块此刻是否可见（用户意愿 + 平台判据的唯一合成，见 [ModuleVisibility]）。
 final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
@@ -67,6 +88,14 @@ final Provider<bool> srsModuleEnabledProvider = Provider<bool>(
     ),
   ),
 );
+
+/// 读一项偏好并随 [AppModel] 的变更通知重算：偏好仓库经 [preferencesRepositoryProvider] 取
+/// （不经 `AppModel` 直取域服务，见 app_model_domain_access_ratchet_test），偏好改动由
+/// AppModel 转发的通知驱动 `select` 重读。
+T _watchPref<T>(Ref ref, T Function(PreferencesRepository prefs) read) {
+  final PreferencesRepository prefs = ref.watch(preferencesRepositoryProvider);
+  return ref.watch(appProvider.select((AppModel _) => read(prefs)));
+}
 
 /// 本机制卡此刻落到哪里（唯一解析函数 [resolveMiningDestination]；与
 /// [AppModel.miningDestination] 同一组输入，这里模块开关读 [srsModuleEnabledProvider]——Riverpod
@@ -80,15 +109,29 @@ final Provider<MiningDestination> miningDestinationProvider =
       (Ref ref) => resolveMiningDestination(
         MiningInputs(
           srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
-          target: ref.watch(
-            appProvider.select((AppModel app) => app.srsMiningTarget),
+          target: _watchPref(
+            ref,
+            (PreferencesRepository p) => p.srsMiningTarget,
           ),
-          forwardToPairedHost: ref.watch(
-            appProvider.select((AppModel app) => app.mineToServerEnabled),
-          ),
+          forwardToPairedHost: ref.watch(mineToServerForwardsProvider),
         ),
       ),
     );
+
+/// 制卡此刻是否真的转发给已配对主机（[mineToServerForwards]：开关开着、且本机是互联 client——
+/// 互联模块可见、互联开着、有已配对的 host，#4911）。互联开关与配对列表经 `SyncRepository`
+/// 直接写库，不走 AppModel 的变更通知，所以判据读的键各自按键监听，任一生效值变了就重算。
+final Provider<bool> mineToServerForwardsProvider = Provider<bool>((Ref ref) {
+  final PreferencesRepository prefs = ref.watch(preferencesRepositoryProvider);
+  final ModuleVisibility modules = ref.watch(
+    appProvider.select((AppModel app) => app.moduleVisibility),
+  );
+  ref.watch(prefRawProvider(PreferencesRepository.mineToServerKey));
+  for (final String key in SyncRepository.interconnectRolePrefKeys) {
+    ref.watch(prefRawProvider(key));
+  }
+  return mineToServerForwards(modules, prefs);
+});
 
 /// 本机落卡、不转发给已配对设备时落到哪里：挖词目标与 [miningDestinationProvider] 同一份（叠
 /// 本机作品会话），只是「制卡到已配对设备」不参与（[MiningInputs.forwardToPairedHost] = false）。
@@ -99,8 +142,9 @@ final Provider<MiningDestination> localMiningDestinationProvider =
       (Ref ref) => resolveMiningDestination(
         MiningInputs(
           srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
-          target: ref.watch(
-            appProvider.select((AppModel app) => app.srsMiningTarget),
+          target: _watchPref(
+            ref,
+            (PreferencesRepository p) => p.srsMiningTarget,
           ),
           forwardToPairedHost: false,
         ),
@@ -122,28 +166,11 @@ final Provider<MiningDestination> hostMiningDestinationProvider =
       ),
     );
 
-/// 制卡设置里「Fushi 复习」分组的数据：可选牌组 / 笔记类型 + 当前偏好解析后的落地
-/// 位置（含被删回落）。
-class SrsMiningChoices {
-  const SrsMiningChoices({
-    required this.decks,
-    required this.noteTypes,
-    required this.resolved,
-    required this.lapisNoteTypeId,
-  });
-
-  /// (牌组 id, 「父::子」全名)，按全名排。
-  final List<(String, String)> decks;
-  final List<SrsNoteTypeView> noteTypes;
-  final SrsResolvedMiningDestination resolved;
-  final String lapisNoteTypeId;
-}
-
 /// 复习卡面外观（按 profile 的偏好；改动即时生效，卡面经 `__fushiSrsSetTheme` 原地换）。
 final Provider<SrsCardAppearance> srsCardAppearanceProvider =
     Provider<SrsCardAppearance>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsCardAppearance),
+        appProvider.select((AppModel app) => app.prefsRepo.srsCardAppearance),
       ),
     );
 
@@ -175,7 +202,7 @@ final Provider<List<String>> srsCardFontFamiliesProvider =
 /// hideHardAndEasy；键盘 2/4 仍有效）。
 final Provider<bool> srsReviewHideHardEasyProvider = Provider<bool>(
   (Ref ref) => ref.watch(
-    appProvider.select((AppModel app) => app.srsReviewHideHardEasy),
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewHideHardEasy),
   ),
 );
 
@@ -183,7 +210,7 @@ final Provider<bool> srsReviewHideHardEasyProvider = Provider<bool>(
 final Provider<SrsReviewGestureMap> srsReviewGesturesProvider =
     Provider<SrsReviewGestureMap>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewGestures),
+        appProvider.select((AppModel app) => app.prefsRepo.srsReviewGestures),
       ),
     );
 
@@ -191,7 +218,9 @@ final Provider<SrsReviewGestureMap> srsReviewGesturesProvider =
 final Provider<SrsReviewReplayButton> srsReviewReplayButtonProvider =
     Provider<SrsReviewReplayButton>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewReplayButton),
+        appProvider.select(
+          (AppModel app) => app.prefsRepo.srsReviewReplayButton,
+        ),
       ),
     );
 
@@ -199,14 +228,14 @@ final Provider<SrsReviewReplayButton> srsReviewReplayButtonProvider =
 final Provider<SrsReviewImageSize> srsReviewImageSizeProvider =
     Provider<SrsReviewImageSize>(
       (Ref ref) => ref.watch(
-        appProvider.select((AppModel app) => app.srsReviewImageSize),
+        appProvider.select((AppModel app) => app.prefsRepo.srsReviewImageSize),
       ),
     );
 
 /// 评分按钮是否显示下次间隔（按 profile 偏好，默认显示）。
 final Provider<bool> srsReviewShowIntervalsProvider = Provider<bool>(
   (Ref ref) => ref.watch(
-    appProvider.select((AppModel app) => app.srsReviewShowIntervals),
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewShowIntervals),
   ),
 );
 
@@ -214,33 +243,58 @@ final Provider<bool> srsReviewShowIntervalsProvider = Provider<bool>(
 /// 唤出，与小说、漫画阅读器一致）。
 final Provider<bool> srsReviewChromeFloatingProvider = Provider<bool>(
   (Ref ref) => ref.watch(
-    appProvider.select((AppModel app) => app.srsReviewChromeFloating),
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewChromeFloating),
   ),
 );
 
 /// 复习页页头是否显示剩余卡数（按 profile 偏好，默认显示；对齐 Anki「显示剩余卡片数量」）。
 final Provider<bool> srsReviewShowCountsProvider = Provider<bool>(
-  (Ref ref) =>
-      ref.watch(appProvider.select((AppModel app) => app.srsReviewShowCounts)),
+  (Ref ref) => ref.watch(
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewShowCounts),
+  ),
 );
 
 /// 复习时直接编辑（按 profile 偏好，默认关；反馈 cbzyXZlK-t / yrXhexdOaR）：开着时答案面底栏多一排
 /// 编辑键（加粗 / 高亮 / 清除格式 / 字段 AI 改写），作用于卡面上选中的文字所在的字段。
 final Provider<bool> srsReviewInlineEditProvider = Provider<bool>(
-  (Ref ref) =>
-      ref.watch(appProvider.select((AppModel app) => app.srsReviewInlineEdit)),
+  (Ref ref) => ref.watch(
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewInlineEdit),
+  ),
 );
+
+/// 复习朗读（按 profile 偏好，srs_review_tts.dart）：`{{tts}}`、选中朗读、没有音频的字段出朗读键。
+final Provider<SrsReviewTts> srsReviewTtsProvider = Provider<SrsReviewTts>(
+  (Ref ref) => SrsReviewTts.decode(
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository prefs) => prefs.srsReviewTts,
+      ),
+    ),
+  ),
+);
+
+/// 复习卡面朗读键的合成与落盘缓存（srs_card_tts_audio.dart），全应用一份（进行中的合成按它去重）。
+final Provider<SrsCardTtsAudio> srsCardTtsAudioProvider =
+    Provider<SrsCardTtsAudio>((Ref ref) {
+      final AppModel app = ref.read(appProvider);
+      return SrsCardTtsAudio.of(
+        prefs: ref.read(preferencesRepositoryProvider),
+        dictionaryLanguages: () => app.installedDictionarySourceLanguages,
+      );
+    });
 
 /// 复习卡面音频音量（0–1，按 profile 偏好，默认 1）：卡面点播与自动连播都按它播。
 final Provider<double> srsReviewVolumeProvider = Provider<double>(
-  (Ref ref) =>
-      ref.watch(appProvider.select((AppModel app) => app.srsReviewVolume)),
+  (Ref ref) => ref.watch(
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewVolume),
+  ),
 );
 
 /// 复习页卡面缩放倍率（Ctrl / ⌘ + 滚轮、Ctrl + 加减号 / 0），按 profile 偏好。
 final Provider<double> srsReviewZoomProvider = Provider<double>(
-  (Ref ref) =>
-      ref.watch(appProvider.select((AppModel app) => app.srsReviewZoom)),
+  (Ref ref) => ref.watch(
+    appProvider.select((AppModel app) => app.prefsRepo.srsReviewZoom),
+  ),
 );
 
 /// 卡面可供给的导入字体目录（app 字体库目录；测试覆写）。null = 不供给导入字体。
@@ -256,25 +310,46 @@ final Provider<String?> srsCardFontRootProvider = Provider<String?>((Ref ref) {
 });
 
 /// 订阅 [srsRevisionProvider] 与制卡去向偏好；store 不可用时为 null。
-final FutureProvider<SrsMiningChoices?> srsMiningChoicesProvider =
-    FutureProvider<SrsMiningChoices?>((Ref ref) async {
-      ref.watch(srsRevisionProvider);
-      final SrsMiningDestination destination = ref.watch(
-        appProvider.select((AppModel app) => app.srsMiningDestination),
-      );
-      final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
-      if (store == null) return null;
-      final SrsDeckTree tree = await store.deckTree();
-      final List<(String, String)> decks = <(String, String)>[
-        for (final SrsDeckView d in tree.decks) (d.id, tree.fullName(d.id)),
-      ]..sort(((String, String) a, (String, String) b) => a.$2.compareTo(b.$2));
-      return SrsMiningChoices(
-        decks: decks,
-        noteTypes: await store.noteTypes(),
-        resolved: await resolveSrsMiningDestination(store, destination),
-        lapisNoteTypeId: store.lapisNoteTypeId,
-      );
-    });
+final FutureProvider<SrsMiningChoices?>
+srsMiningChoicesProvider = FutureProvider<SrsMiningChoices?>((Ref ref) async {
+  ref.watch(srsRevisionProvider);
+  final SrsMiningDestination destination = ref.watch(
+    appProvider.select((AppModel app) => app.srsMiningDestination),
+  );
+  // 落点选项列的是制卡要落的那份库（激活配置解析出的），不是复习页此刻切到的那份。
+  final String libraryUid = await ref.watch(
+    srsLibrariesProvider.selectAsync((SrsLibraries l) => l.activeUid),
+  );
+  ref.watch(srsStoreProvider);
+  final SrsDbStore? store = await srsLibraryStore(ref, libraryUid: libraryUid);
+  if (store == null) return null;
+  final SrsDeckTree tree = await store.deckTree();
+  final List<(String, String)> decks = <(String, String)>[
+    for (final SrsDeckView d in tree.decks) (d.id, tree.fullName(d.id)),
+  ]..sort(((String, String) a, (String, String) b) => a.$2.compareTo(b.$2));
+  final List<SrsNoteTypeView> noteTypes = await store.noteTypes();
+  final SrsResolvedMiningDestination resolved =
+      await resolveSrsMiningDestination(store, destination);
+  final SrsMiningDestination canonical = resolved.destination ?? destination;
+  final Map<String, List<SrsSchemeField>> schemeFields =
+      <String, List<SrsSchemeField>>{
+        for (final SrsNoteTypeView type in noteTypes)
+          if (type.deletedAt == null)
+            type.id: srsMiningSchemeFieldsFor(store, type, canonical),
+      };
+  // 内置 Lapis 不一定有类型记录（落点解析里 null = Lapis），字段照样要列得出来。
+  schemeFields.putIfAbsent(
+    store.lapisNoteTypeId,
+    () => srsMiningSchemeFieldsFor(store, null, canonical),
+  );
+  return SrsMiningChoices(
+    decks: decks,
+    noteTypes: noteTypes,
+    resolved: resolved,
+    lapisNoteTypeId: store.lapisNoteTypeId,
+    schemeFieldsByType: schemeFields,
+  );
+});
 
 /// FSRS 排程内核。原生库加载不了抛 `NativeLibraryUnavailableError`（带库名与试过的路径）。
 final Provider<FsrsEngine> srsEngineProvider = Provider<FsrsEngine>(
@@ -304,7 +379,89 @@ final Provider<SrsProfileStores> srsProfileStoresProvider =
       );
     });
 
-/// 当前 profile 的 SRS 副本；模块关着时为 null。
+/// 复习库解析结果。`profiles` / `profile_settings` 有写入（建 / 删组合、拆 `srs.library`、迁移定
+/// 下共享库）时现算一遍，**结果不变就不通知**——下游用 `selectAsync` 只在 uid 真变了时重建。
+final AsyncNotifierProvider<SrsLibrariesNotifier, SrsLibraries>
+srsLibrariesProvider =
+    AsyncNotifierProvider<SrsLibrariesNotifier, SrsLibraries>(
+      SrsLibrariesNotifier.new,
+    );
+
+class SrsLibrariesNotifier extends AsyncNotifier<SrsLibraries> {
+  /// 每次发起现算（build 或某次写入后的 [_refresh]）领一个序号，只有**最后发起**的那次结果算数。
+  ///
+  /// 现算是几条异步查询，结果可能乱序回来：切激活配置时先快照旧配置（写 `profile_settings`，触发一次按
+  /// **旧**激活 id 的 [_refresh]），再改激活 id 让 provider 重建；那次旧的现算若晚于重建回来，会把
+  /// 「旧配置的库」写回 state，`srsStoreProvider` 就打开错库，直到下一次写入才纠正。切库选择同理。
+  int _ticket = 0;
+
+  /// 正在算的 build 个数：期间的写入只领序号、不自己写 state，由 build 发现序号变了再算一遍。
+  int _buildsInFlight = 0;
+
+  @override
+  Future<SrsLibraries> build() async {
+    // 配置装载完再读激活 id（装载期间是初值 -1，见 `ProfileViewModel.loaded`）。
+    await ref.watch(profileViewModelProvider.notifier).loaded;
+    final int activeId = ref.watch(
+      profileViewModelProvider.select((ProfileUiState s) => s.activeProfileId),
+    );
+    final String? choice = ref.watch(srsLibraryChoiceProvider);
+    final FushiDatabase db = ref.read(appProvider).database;
+    bool disposed = false;
+    final StreamSubscription<void> changes = db
+        .tableUpdates(
+          TableUpdateQuery.onAllTables(
+            <ResultSetImplementation<dynamic, dynamic>>[
+              db.profiles,
+              db.profileSettings,
+            ],
+          ),
+        )
+        .listen((_) => unawaited(_refresh(db, activeId, choice)));
+    ref.onDispose(() {
+      disposed = true;
+      unawaited(changes.cancel());
+    });
+    _buildsInFlight++;
+    try {
+      while (true) {
+        final int ticket = ++_ticket;
+        final SrsLibraries value = await compute(db, activeId, choice);
+        // 算的期间有写入（或已被新的 build 取代）：已作废的 build 直接交差（Riverpod 不用它的结果），
+        // 否则按最新的表再算一遍，保证交出去的不早于最后一次写入。
+        if (disposed || ticket == _ticket) return value;
+      }
+    } finally {
+      _buildsInFlight--;
+    }
+  }
+
+  Future<void> _refresh(FushiDatabase db, int activeId, String? choice) async {
+    final int ticket = ++_ticket;
+    if (_buildsInFlight > 0) return;
+    final SrsLibraries next;
+    try {
+      next = await compute(db, activeId, choice);
+    } on Object {
+      // 读表失败（库正在关）：保持现状，下一次写入再算。
+      return;
+    }
+    // 之后又发起过现算（再一次写入，或换了激活配置 / 切库重建）：这次的结果已过时。
+    if (ticket != _ticket) return;
+    if (state.valueOrNull == next) return;
+    state = AsyncData<SrsLibraries>(next);
+  }
+
+  /// 按此刻的表算一遍（测试可覆写来控制返回时机）。
+  @visibleForTesting
+  Future<SrsLibraries> compute(
+    FushiDatabase db,
+    int activeProfileId,
+    String? choice,
+  ) => computeSrsLibraries(db, activeProfileId, choice);
+}
+
+/// 复习页此刻看的那份复习库（[SrsLibraries.viewedUid]）的 SRS 副本；模块关着时为 null。
 ///
 /// 经 [srsProfileStoresProvider] 打开：浏览器扩展之前为这个配置开过的副本先作废，同一个 uid 不会
 /// 同时有两份活副本（见 [SrsProfileStores.activate]）。
@@ -318,20 +475,24 @@ srsStoreProvider = FutureProvider<SrsDbStore?>((Ref ref) async {
   }
   // 配置装载完再读激活 id：装载期间它是初值 -1，读了就会在装载完成（-1 → 真实 id）时整个重建一遍。
   await ref.watch(profileViewModelProvider.notifier).loaded;
-  final int activeProfileId = ref.watch(
+  // 切配置照旧重建一次（同一份库就地复用副本，见 [SrsProfileStores.activate]）：新配置的制卡落点 id
+  // 要随重建再归一一遍（[srsNormalizeStoreIds]）。
+  ref.watch(
     profileViewModelProvider.select((ProfileUiState s) => s.activeProfileId),
   );
   final FsrsEngine engine = ref.watch(srsEngineProvider);
   final AppModel app = ref.read(appProvider);
-  final int profileId = activeProfileId > 0
-      ? activeProfileId
-      : await app.database.resolveActiveProfileId();
-  final String profileUid = await app.database.profileUidOf(profileId);
+  // 打开哪份复习库由组合的 `srs.library` 解析（design-srs-shared-library 方案 a，srs_library.dart）：
+  // 默认共享库；切到拆出独立库的组合、或复习页切了库时换成那一份。只在 uid 真变了时重建。
+  final String profileUid = await ref.watch(
+    srsLibrariesProvider.selectAsync((SrsLibraries l) => l.viewedUid),
+  );
+  if (profileUid.isEmpty) return null;
   final String deviceId = await SyncRepository(
     app.database,
   ).getOrCreateDeviceId();
   final Directory support = await ref.watch(srsSupportRootProvider)();
-  int rolloverHour() => app.statDayResetHour;
+  int rolloverHour() => app.prefsRepo.statDayResetHour;
   bool reused = false;
   final SrsDbStore store = await stores.activate(
     profileUid,
@@ -378,8 +539,11 @@ srsStoreProvider = FutureProvider<SrsDbStore?>((Ref ref) async {
   ref.onDispose(() => disposed = true);
   bool shouldStop() => disposed || store.isWindingDown;
   // 偏好里存的牌组 / 笔记类型 / 字段映射 ID 与内置实体 ID 换成规范 ID（G9-6，srs_persisted_ids.dart）：补盐 / 并入后
-  // 旧盐算出的成员 ID 在牌组树里查不到。归一不到的原样保留。
+  // 旧盐算出的成员 ID 在牌组树里查不到。归一不到的原样保留。偏好里的落点属于激活配置制卡落的那份库：复习页
+  // 切到别的库时不拿那份库的规范 ID 去改写它（组合阶段 4）。
   srsRunLogged('srsNormalizeStoreIds', () async {
+    final SrsLibraries libraries = await ref.read(srsLibrariesProvider.future);
+    if (libraries.activeUid != profileUid) return;
     await srsNormalizeStoreIds(
       store: store,
       prefs: app.prefsRepo,
@@ -507,6 +671,23 @@ final Provider<Future<Directory> Function()> srsSupportRootProvider =
     Provider<Future<Directory> Function()>(
       (Ref ref) => AppPaths.supportRootDirectory,
     );
+
+/// 复习库 [libraryUid] 的副本：就是复习页正看的那份（[srsStoreProvider]）时直接用它，否则经
+/// [srsProfileStoresProvider] 取（必要时打开）那份库的扩展副本。复习模块关着 / [libraryUid] 为空时 null；
+/// 库在换代途中原样抛出代际异常（与 [srsStoreProvider] 同一契约）。
+Future<SrsDbStore?> srsLibraryStore(
+  Ref ref, {
+  required String libraryUid,
+}) async {
+  if (libraryUid.isEmpty) return null;
+  final SrsDbStore? viewed = await ref.read(srsStoreProvider.future);
+  if (viewed == null) return null;
+  if (viewed.profileUid == libraryUid) return viewed;
+  final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
+  return ref
+      .read(srsProfileStoresProvider)
+      .storeFor(libraryUid, fallbackRolloverHour: () => prefs.statDayResetHour);
+}
 
 /// 当前 profile 的 SRS 媒体目录（`<support>/srs_media/<profileUid>/`）；模块关着时为 null。
 final FutureProvider<SrsMediaStore?> srsMediaStoreProvider =
@@ -1143,20 +1324,4 @@ void retrySrsStoreOpen(WidgetRef ref) {
   if (ref.read(srsCollectionProvider).hasError) {
     ref.invalidate(srsCollectionProvider);
   }
-}
-
-/// 把一个 Future 交给后台跑并记录失败（按钮回调里用）。
-///
-/// 用 `then(onError:)` 而不是 `catchError`：[body] 实际返回的可能是 `Future<bool>` 之类（`Future<void>`
-/// 收得下任何 Future），`catchError` 的处理函数返回 null 时 Dart 会再抛一个「error handler must return a
-/// value of the future's type」的未处理错误。
-void srsRunLogged(String where, Future<void> Function() body) {
-  unawaited(
-    body().then<void>(
-      (_) {},
-      onError: (Object e, StackTrace stack) {
-        ErrorLogService.instance.log(where, e, stack);
-      },
-    ),
-  );
 }

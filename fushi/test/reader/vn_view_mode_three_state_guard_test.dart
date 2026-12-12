@@ -7,6 +7,7 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-909 源码守卫。
@@ -68,11 +69,9 @@ void main() {
         r"""(viewMode|readerViewMode)\s*[!=]=\s*'(continuous|vn|paginated)'""",
       );
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        final String code = _stripLineComments(e.readAsStringSync());
+      // 守的是手写代码里不裸比 viewMode 字符串；生成文件语料默认不收。
+      for (final SourceFile e in dartSourcesUnder('lib')) {
+        final String code = _stripLineComments(e.text);
         if (bare.hasMatch(code)) offenders.add(e.path);
       }
       expect(offenders, isEmpty, reason: 'compare ReaderViewMode values');

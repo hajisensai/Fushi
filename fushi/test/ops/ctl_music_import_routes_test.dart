@@ -29,13 +29,30 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_music_import.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 Matcher _status(int status) => throwsA(
   isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', status),
 );
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool moduleEnabled(ModuleId module) => true;
@@ -275,7 +292,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'Song $uid',
           addedAt: 1,
           fileMtimeAt: 1,
@@ -730,14 +747,16 @@ void main() {
 
   group('音频 CD', () {
     Future<Map<String, Object?>> settle() async {
-      for (int i = 0; i < 50; i++) {
-        final Map<String, Object?> s = asMap(
-          await call('GET', '$kMusicCtlRoot/audio-cd'),
-        );
-        if (s['status'] != 'running') return s;
-        await Future<void>.delayed(Duration.zero);
-      }
-      fail('抓轨任务没结束');
+      late Map<String, Object?> last;
+      await untilRealAsync(
+        () async {
+          last = asMap(await call('GET', '$kMusicCtlRoot/audio-cd'));
+          return last['status'] != 'running';
+        },
+        what: '抓轨任务结束',
+        interval: Duration.zero,
+      );
+      return last;
     }
 
     test('后台抓轨后导入曲库；不是音频 CD 422、抓不了 501、相对路径 400', () async {

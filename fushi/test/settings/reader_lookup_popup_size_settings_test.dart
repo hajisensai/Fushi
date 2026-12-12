@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/lookup_popup_size_preview.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -74,7 +74,6 @@ Widget _readerLookupHarness(
             builder: (BuildContext context, WidgetRef ref, _) {
               final SettingsContext sctx = SettingsContext(
                 context: context,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () => setState(() {}),
@@ -196,8 +195,8 @@ void main() {
         height.onChanged(sctx, 480);
         await tester.pump(const Duration(milliseconds: 50));
 
-        expect(appModel.popupMaxWidth, 620);
-        expect(appModel.popupMaxHeight, 480);
+        expect(appModel.prefsRepo.popupMaxWidth, 620);
+        expect(appModel.prefsRepo.popupMaxHeight, 480);
         expect(await db.getPref('popup_max_width'), isNotNull);
         expect(await db.getPref('popup_max_height'), isNotNull);
 
@@ -217,8 +216,8 @@ void main() {
             tester.view.physicalSize / tester.view.devicePixelRatio;
         final Rect expected = lookupPopupPreviewRect(
           screen: screen,
-          maxWidth: 620 * appModel.appUiScale,
-          maxHeight: 480 * appModel.appUiScale,
+          maxWidth: 620 * appModel.themeNotifier.appUiScale,
+          maxHeight: 480 * appModel.themeNotifier.appUiScale,
           bottomDocked: false,
           verticalWriting: ReaderFushiSource.instance.readerWritingMode
               .startsWith('vertical'),
@@ -244,7 +243,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 100));
 
-        expect(appModel.popupBottomDocked, isFalse);
+        expect(appModel.prefsRepo.popupBottomDocked, isFalse);
         final Finder books = _switchRow(t.popup_bottom_docked_books);
         expect(tester.widget<AdaptiveSettingsSwitchRow>(books).value, isFalse);
 

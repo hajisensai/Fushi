@@ -27,6 +27,7 @@ import 'package:fushi_audio/fushi_audio.dart'
         AudiobookRepository,
         SubtitleRematchCodec,
         TextLeadsPageBounds;
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/library_fixture.dart'
@@ -271,7 +272,7 @@ void main() {
           await audio.replaceAlignment(
             bookKey: bookKey,
             format: 'srt',
-            path: audioFile.path,
+            path: rootRegistry.toStored(audioFile.path),
           );
           await audio.replaceAudio(
             bookKey: bookKey,
@@ -279,7 +280,8 @@ void main() {
           );
           await audio.saveCues(bookKey: bookKey, cues: cues);
           await audio.updateFollowAudio(bookKey: bookKey, value: true);
-          await audio.updateImagePauseSec(bookKey: bookKey, sec: 0);
+          // 「图片暂停」是全局设置（拍板台 SKqOPc00k6），不再按书存。
+          await appModel.prefsRepo.setAudiobookImagePauseSec(0);
           await audio.updatePositionMs(bookKey: bookKey, positionMs: 0);
 
           final List<String> failures = <String>[];
@@ -295,7 +297,7 @@ void main() {
           for (int i = 0; i < 80; i++) {
             await tester.pump(const Duration(milliseconds: 500));
             final AudiobookPlayerController? c =
-                appModel.audiobookSession.controller;
+                appModel.audiobookHost.audiobookSession.controller;
             if (c != null && c.chapterCueCount > 0) {
               found = c;
               break;

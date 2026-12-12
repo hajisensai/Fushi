@@ -26,6 +26,7 @@ import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
 
 import 'dictionary_host_test.dart' show importTestDictionary;
+import 'support/poll_until.dart';
 
 /// 整个 [HeadlessHost] 起来之后，互联的查词 / 历史 / 游戏串流路由与 capabilities
 /// 是否如实：查词恒接线（libfushidicts_ffi 是硬依赖，真查一次），游戏串流
@@ -193,7 +194,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
         ),
       );
     }
@@ -285,10 +286,14 @@ void main() {
     expect(body['popupJson'], contains('to eat'));
     // record: true → 查词历史落服务端 DB（写入是排队的，等一拍）。
     List<DictionaryHistoryRow> rows = const <DictionaryHistoryRow>[];
-    for (int i = 0; i < 50 && rows.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      rows = await db.getAllDictionaryHistory();
-    }
+    await pollUntil(
+      () async {
+        rows = await db.getAllDictionaryHistory();
+        return rows.isNotEmpty;
+      },
+      reason: '查词历史落库',
+      interval: const Duration(milliseconds: 20),
+    );
     expect(rows, hasLength(1));
     expect(jsonDecode(rows.single.resultJson)['searchTerm'], '食べた');
   });

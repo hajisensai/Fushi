@@ -20,7 +20,14 @@
 ///   [TorrentBackend] 读顶层时，按种子的能力最多表现为「不支持」，不会张冠李戴；
 /// - 列种子合并全部持有者（[holders]）的结果，落点那一台一旦建过也算在内；
 /// - 对单个种子的操作（文件列表、改名、移动、暂停、删除、详情……）分派到它所在的
-///   那一台（[backendOf]），哪台都不认识时交给落点那一台按它自己的契约答。
+///   那一台（[backendOf]），问遍了、确实哪台都没有时交给落点那一台按它自己的契约答。
+///
+/// 连不上（[TorrentBackendUnreachable]，[TorrentBackend.listTorrents] 的类型化失败）按
+/// 台记，不拖垮整个视图：一台连不上时其余持有者照样列、照样分派；但连不上的那台不能替
+/// 自己作证——它上面有没有某颗种子是**未知**，不是「没有」。所以
+/// [listTorrentsByBackend] 把连不上的几台随结果一起交出（[RoutedTorrentListing]），
+/// 视图自己的 [listTorrents] 只在结果完整时返回（不完整抛，空列表仍只代表「确实没有」），
+/// 问遍了找不到又有连不上的，[backendOf] 抛、单颗操作不落到落点那一台去。
 ///
 /// 持有者只是配置容得下、此刻可用且配好了的后端（[classifyTorrentBackendClaim]）；
 /// 内置引擎里一个种子都没有时不算持有者（不为列个表去建会话，BUG-1053）。配置容得
@@ -31,6 +38,8 @@
 library;
 
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart'
+    show UnavailableTorrentBackend;
 
 /// [RoutedTorrentBackend] 里的一台后端：具体后端名 + 第一次用到时才建的实例。
 final class RoutedTorrentBackendMember {
@@ -54,8 +63,53 @@ final class RoutedTorrentBackendMember {
 /// 列种子时带上它所在的后端（[RoutedTorrentBackend.listTorrentsByBackend]）。
 typedef RoutedTorrentSnapshot = ({String backend, TorrentSnapshot torrent});
 
-/// 一台持有者的连接探测结果（[RoutedTorrentBackend.probeHolders]）。
-typedef RoutedTorrentProbe = ({String backend, TorrentProbeOutcome outcome});
+/// 列种子时连不上的一台：具体后端名 + 它报的原因（[TorrentBackendUnreachable.reason]）。
+typedef RoutedTorrentUnreachable = ({String backend, String reason});
+
+/// [RoutedTorrentBackend.listTorrentsByBackend] 的结果：问到的那几台列出的种子，与
+/// 连不上的那几台（它们上面有什么是未知的，调用方不能把没列出来当成没有）。
+typedef RoutedTorrentListing = ({
+  List<RoutedTorrentSnapshot> torrents,
+  List<RoutedTorrentUnreachable> unreachable,
+});
+
+/// 一颗种子在视图里的归属（[RoutedTorrentBackend._ownershipOf]）。
+sealed class _Ownership {
+  const _Ownership();
+}
+
+/// 在 [member] 上。
+final class _Owned extends _Ownership {
+  const _Owned(this.member);
+
+  final RoutedTorrentBackendMember member;
+}
+
+/// 问遍了全部持有者，确实哪台都没有。
+const _Ownership _absent = _Absent();
+
+final class _Absent extends _Ownership {
+  const _Absent();
+}
+
+/// 问到的那几台都没有，但有连不上的：它可能在连不上的某一台上。
+final class _Unknown extends _Ownership {
+  const _Unknown(this.unreachable);
+
+  final List<({RoutedTorrentBackendMember member, String reason})> unreachable;
+
+  TorrentBackendUnreachable get failure => TorrentBackendUnreachable(
+    _describeUnreachable(<RoutedTorrentUnreachable>[
+      for (final u in unreachable)
+        (backend: u.member.backend, reason: u.reason),
+    ]),
+  );
+}
+
+String _describeUnreachable(List<RoutedTorrentUnreachable> unreachable) =>
+    unreachable
+        .map((RoutedTorrentUnreachable u) => '${u.backend}: ${u.reason}')
+        .join('; ');
 
 /// 见库注释。由 [TorrentBackendFactory.routed] 构造；调用方用完 `close()`。
 final class RoutedTorrentBackend implements TorrentBackend {
@@ -120,32 +174,58 @@ final class RoutedTorrentBackend implements TorrentBackend {
 
   static String _key(String torrentId) => torrentId.trim().toLowerCase();
 
-  /// [torrentId] 所在的那台后端（具体后端名）；有几台持有者却哪台都不认识 → null。
+  /// [torrentId] 所在的那台后端（具体后端名）；问遍了全部持有者、确实哪台都没有 →
+  /// null。问到的那几台都没有、又有连不上的 → 抛 [TorrentBackendUnreachable]（在不在、
+  /// 在哪台都说不清，调用方不能按「没有」或按落点那一台处理）。
   Future<String?> backendOf(String torrentId) async =>
-      (await _ownerOf(torrentId))?.backend;
+      switch (await _ownershipOf(torrentId)) {
+        _Owned(:final RoutedTorrentBackendMember member) => member.backend,
+        _Absent() => null,
+        final _Unknown unknown => throw unknown.failure,
+      };
 
-  Future<RoutedTorrentBackendMember?> _ownerOf(String torrentId) async {
+  Future<_Ownership> _ownershipOf(String torrentId) async {
     final String id = _key(torrentId);
-    if (id.isEmpty) return null;
+    if (id.isEmpty) return _absent;
     final RoutedTorrentBackendMember? known = _owners[id];
-    if (known != null) return known;
+    if (known != null) return _Owned(known);
     final List<RoutedTorrentBackendMember> members = _members;
     // 只有一台时种子只可能在它上面，不必去问。
-    if (members.length == 1) return members.single;
+    if (members.length == 1) return _Owned(members.single);
+    final List<({RoutedTorrentBackendMember member, String reason})>
+    unreachable = <({RoutedTorrentBackendMember member, String reason})>[];
     for (final RoutedTorrentBackendMember m in members) {
-      if (await findTorrentByHash(m._connection, id) != null) {
-        return _owners[id] = m;
+      try {
+        if (await findTorrentByHash(m._connection, id) != null) {
+          _owners[id] = m;
+          return _Owned(m);
+        }
+      } on TorrentBackendUnreachable catch (e) {
+        // 一台连不上不拖垮其余几台：接着问，它上面有没有记为未知。
+        unreachable.add((member: m, reason: e.reason));
       }
     }
-    return null;
+    return unreachable.isEmpty ? _absent : _Unknown(unreachable);
   }
 
-  /// 单个种子的操作落到哪台：它所在的那台；哪台都不认识时落点那一台（按它自己的
-  /// 契约答「没有这颗」）。
+  /// 单个种子的操作落到哪台：它所在的那台；问遍了确实哪台都没有时落点那一台（按它
+  /// 自己的契约答「没有这颗」）。问到的都没有、连不上的只有一台：种子只可能在那台上
+  /// （或哪儿都没有），交给它按自己的容错契约答（此刻连不上就是失败值）；连不上的
+  /// 不止一台：说不清在哪台，交给 [UnavailableTorrentBackend]——操作一律答失败值、
+  /// 能力位为空，不落到落点那一台去。
   Future<TorrentBackend> _routeTo(String torrentId) async =>
-      (await _ownerOf(torrentId))?._connection ?? _enqueue;
+      switch (await _ownershipOf(torrentId)) {
+        _Owned(:final RoutedTorrentBackendMember member) => member._connection,
+        _Absent() => _enqueue,
+        _Unknown(:final unreachable) when unreachable.length == 1 =>
+          unreachable.single.member._connection,
+        final _Unknown unknown => UnavailableTorrentBackend(
+          unknown.failure.reason,
+        ),
+      };
 
-  /// [torrentId] 所在那台后端的连接；哪台都不认识时落点那一台（新任务就投在那里）。
+  /// [torrentId] 所在那台后端的连接；问遍了确实哪台都没有时落点那一台（新任务就投在
+  /// 那里）；说不清在哪台时见 [_routeTo]。
   ///
   /// 针对某一颗种子要读能力位或会话状态（种子详情的详情能力 / DHT / 本机会话诊断
   /// 横幅）一律从这里取：本视图顶层的 [capabilities] 不含按种子的能力位，
@@ -158,32 +238,38 @@ final class RoutedTorrentBackend implements TorrentBackend {
       (await _routeTo(torrentId)).capabilities;
 
   /// 列全部持有者的种子并带上所在后端；同一颗种子只记第一台（落点那一台在前）。
-  Future<List<RoutedTorrentSnapshot>> listTorrentsByBackend({
+  ///
+  /// 连不上的那台（[TorrentBackendUnreachable]）记进结果的 `unreachable`，其余几台照样
+  /// 列：要对「列表是不是完整」下结论的调用方（整理文件名核对做种）看它，不把没列出来
+  /// 当成没有。不抛 [TorrentBackendUnreachable]。
+  Future<RoutedTorrentListing> listTorrentsByBackend({
     String? category,
     Set<String>? hashes,
   }) async {
     final List<RoutedTorrentSnapshot> out = <RoutedTorrentSnapshot>[];
+    final List<RoutedTorrentUnreachable> unreachable =
+        <RoutedTorrentUnreachable>[];
     final Set<String> seen = <String>{};
     for (final RoutedTorrentBackendMember m in _members) {
-      for (final TorrentSnapshot torrent in await m._connection.listTorrents(
-        category: category,
-        hashes: hashes,
-      )) {
+      final List<TorrentSnapshot> listed;
+      try {
+        listed = await m._connection.listTorrents(
+          category: category,
+          hashes: hashes,
+        );
+      } on TorrentBackendUnreachable catch (e) {
+        unreachable.add((backend: m.backend, reason: e.reason));
+        continue;
+      }
+      for (final TorrentSnapshot torrent in listed) {
         final String id = _key(torrent.hash);
         if (!seen.add(id)) continue;
         _owners[id] = m;
         out.add((backend: m.backend, torrent: torrent));
       }
     }
-    return out;
+    return (torrents: out, unreachable: unreachable);
   }
-
-  /// 逐台探测持有者的连接。`listTorrents` 按容错契约在连不上时返回空列表，要对
-  /// 「列表是不是完整」下结论的调用方先看这里。
-  Future<List<RoutedTorrentProbe>> probeHolders() async => <RoutedTorrentProbe>[
-    for (final RoutedTorrentBackendMember m in _members)
-      (backend: m.backend, outcome: await m._connection.probeConnection()),
-  ];
 
   // ── 投递 / 会话级：问落点那一台 ──
 
@@ -249,17 +335,31 @@ final class RoutedTorrentBackend implements TorrentBackend {
 
   // ── 已有内容：合并 / 按所在后端分派 ──
 
+  /// 合并列表，按 [TorrentBackend.listTorrents] 的契约只交完整结果：有连不上的那台时，
+  /// 只有按 [hashes] 问、且每一颗都在问到的那几台上找到了才算完整；否则抛
+  /// [TorrentBackendUnreachable]（空列表 / 缺了几颗不能代表「没有」）。要部分结果的调用
+  /// 方用 [listTorrentsByBackend]。
   @override
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
-  }) async => <TorrentSnapshot>[
-    for (final RoutedTorrentSnapshot s in await listTorrentsByBackend(
+  }) async {
+    final RoutedTorrentListing listing = await listTorrentsByBackend(
       category: category,
       hashes: hashes,
-    ))
-      s.torrent,
-  ];
+    );
+    final List<TorrentSnapshot> torrents = <TorrentSnapshot>[
+      for (final RoutedTorrentSnapshot s in listing.torrents) s.torrent,
+    ];
+    if (listing.unreachable.isEmpty) return torrents;
+    if (hashes != null) {
+      final Set<String> found = <String>{
+        for (final TorrentSnapshot t in torrents) _key(t.hash),
+      };
+      if (hashes.every((String h) => found.contains(_key(h)))) return torrents;
+    }
+    throw TorrentBackendUnreachable(_describeUnreachable(listing.unreachable));
+  }
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
@@ -280,7 +380,7 @@ final class RoutedTorrentBackend implements TorrentBackend {
   ) async => (await _routeTo(torrentId)).moveStorage(torrentId, newSavePath);
 
   @override
-  Future<bool> addTrackers(
+  Future<TorrentTrackerAddResult> addTrackers(
     String torrentId,
     Iterable<String> trackerUrls,
   ) async => (await _routeTo(torrentId)).addTrackers(torrentId, trackerUrls);

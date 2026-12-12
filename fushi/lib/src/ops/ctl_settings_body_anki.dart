@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_settings_actions.dart';
@@ -13,31 +14,15 @@ import 'package:fushi/src/anki/ankiconnect_port_repair.dart'
 import 'package:fushi/src/anki/lapis_style_editor_page.dart'
     show LapisVisualEditorResult, applyLapisVisualEditorResult;
 import 'package:fushi/src/anki/lapis_template_service.dart';
-import 'package:fushi/src/anki/mining_media_quality_labels.dart';
-import 'package:fushi/src/mining/gal_mining_settings.dart';
-import 'package:fushi/src/mining/gal_mining_settings_text.dart';
-import 'package:fushi/src/mining/video_online_mining_mode.dart';
-import 'package:fushi/src/mining/sentence_audio_source_text.dart';
-import 'package:fushi_engine/mining/sentence_audio_source.dart'
-    show SentenceAudioSourcePick;
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
-import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FrequencyAggregate;
-import 'package:fushi_engine/mining/immersion_mining_request.dart'
-    show
-        MiningAnimatedFormat,
-        MiningClipFormat,
-        MiningStillFormat,
-        VideoMiningImageMode;
-import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
-    show kMiningPadMaxMs;
 import 'package:fushi/src/platform/host_platform.dart';
 
 /// Anki 设置页（`SettingsDestination.body` 逃生口，正文自绘 widget）在控制通道上的条目。
@@ -74,7 +59,6 @@ List<CtlBodyPage> buildCtlAnkiBodyPages() => <CtlBodyPage>[
   _deckPage(),
   _tagsPage(),
   _lapisPage(),
-  _mediaPage(),
   _maintenancePage(),
   _fieldsPage(),
 ];
@@ -148,21 +132,21 @@ CtlBodyPage _overviewPage() => CtlBodyPage(
           label: t.srs_mining_target_srs,
         ),
       ],
-      selected: (SettingsContext c) => c.appModel.srsMiningTarget,
+      selected: (SettingsContext c) => c.prefs.srsMiningTarget,
       onChanged: (SettingsContext c, SrsMiningTarget v) =>
-          c.appModel.setSrsMiningTarget(v),
+          c.prefs.setSrsMiningTarget(v),
       // 复习模块（默认关）开着时才出现，与页面一致。
-      visible: (SettingsContext c) => c.ref.read(srsModuleEnabledProvider),
+      requiresModules: const <ModuleId>[ModuleId.srs],
     ),
     // 反馈 Rl00Di264R：复习目标的「后台制卡」，与页面「Fushi 复习」分组同一个偏好。
     SettingsSwitchItem(
       id: _id('srs_mining_background'),
       title: t.srs_mining_background_title,
       subtitle: t.srs_mining_background_hint,
-      value: (SettingsContext c) => c.appModel.srsMiningBackground,
+      value: (SettingsContext c) => c.prefs.srsMiningBackground,
       onChanged: (SettingsContext c, bool v) =>
-          c.appModel.setSrsMiningBackground(v),
-      visible: (SettingsContext c) => c.ref.read(srsModuleEnabledProvider),
+          c.prefs.setSrsMiningBackground(value: v),
+      requiresModules: const <ModuleId>[ModuleId.srs],
     ),
   ],
 );
@@ -394,10 +378,10 @@ CtlBodyPage _deckPage() => CtlBodyPage(
       id: _id('tag_char_position'),
       title: t.anki_char_position_misc_info,
       subtitle: t.anki_char_position_misc_info_hint,
-      value: (SettingsContext c) => c.appModel.autoAddCharPositionToTags,
+      value: (SettingsContext c) => c.prefs.autoAddCharPositionToTags,
       onChanged: (SettingsContext c, bool v) {
-        if (c.appModel.autoAddCharPositionToTags != v) {
-          c.appModel.toggleAutoAddCharPositionToTags();
+        if (c.prefs.autoAddCharPositionToTags != v) {
+          c.prefs.toggleAutoAddCharPositionToTags();
         }
       },
     ),
@@ -405,17 +389,16 @@ CtlBodyPage _deckPage() => CtlBodyPage(
       id: _id('notice_success'),
       title: t.card_creation_notice_success,
       subtitle: t.card_creation_notice_success_hint,
-      value: (SettingsContext c) => c.appModel.mineNoticeSuccess,
-      onChanged: (SettingsContext c, bool v) =>
-          c.appModel.setMineNoticeSuccess(v),
+      value: (SettingsContext c) => c.prefs.mineNoticeSuccess,
+      onChanged: (SettingsContext c, bool v) => c.prefs.setMineNoticeSuccess(v),
     ),
     SettingsSwitchItem(
       id: _id('notice_duplicate'),
       title: t.card_creation_notice_duplicate,
       subtitle: t.card_creation_notice_duplicate_hint,
-      value: (SettingsContext c) => c.appModel.mineNoticeDuplicate,
+      value: (SettingsContext c) => c.prefs.mineNoticeDuplicate,
       onChanged: (SettingsContext c, bool v) =>
-          c.appModel.setMineNoticeDuplicate(v),
+          c.prefs.setMineNoticeDuplicate(v),
     ),
     _action(
       id: 'backup_import',
@@ -474,10 +457,10 @@ CtlBodyPage _tagsPage() => CtlBodyPage(
     SettingsSwitchItem(
       id: _id('tag_book_name'),
       title: t.auto_add_book_name_to_tags,
-      value: (SettingsContext c) => c.appModel.autoAddBookNameToTags,
+      value: (SettingsContext c) => c.prefs.autoAddBookNameToTags,
       onChanged: (SettingsContext c, bool v) {
-        if (c.appModel.autoAddBookNameToTags != v) {
-          c.appModel.toggleAutoAddBookNameToTags();
+        if (c.prefs.autoAddBookNameToTags != v) {
+          c.prefs.toggleAutoAddBookNameToTags();
         }
       },
     ),
@@ -582,267 +565,6 @@ CtlBodyPage _lapisPage() => CtlBodyPage(
     ),
   ],
 );
-
-CtlBodyPage _mediaPage() {
-  final List<String> imageTiers = miningImageQualityTierNames();
-  final List<String> audioTiers = miningAudioQualityTierNames();
-  return CtlBodyPage(
-    breadcrumb: _crumb(t.settings_anki_media),
-    items: <SettingsItem>[
-      SettingsSliderItem(
-        id: _id('mining_image_quality'),
-        title: t.mining_image_quality,
-        subtitle: t.mining_image_quality_hint,
-        min: 0,
-        max: (imageTiers.length - 1).toDouble(),
-        divisions: imageTiers.length - 1,
-        step: 1,
-        label: (double v) {
-          final int tier = v.round().clamp(0, imageTiers.length - 1);
-          return '${imageTiers[tier]} · ${miningImageQualityTierDetail(tier)}';
-        },
-        value: (SettingsContext c) => c.appModel.miningImageQuality
-            .clamp(0, imageTiers.length - 1)
-            .toDouble(),
-        onChanged: (SettingsContext c, double v) =>
-            c.appModel.setMiningImageQuality(v.round()),
-      ),
-      SettingsSliderItem(
-        id: _id('mining_audio_quality'),
-        title: t.mining_audio_quality,
-        subtitle: t.mining_audio_quality_hint,
-        min: 0,
-        max: (audioTiers.length - 1).toDouble(),
-        divisions: audioTiers.length - 1,
-        step: 1,
-        label: (double v) {
-          final int tier = v.round().clamp(0, audioTiers.length - 1);
-          return '${audioTiers[tier]} · ${miningAudioQualityTierDetail(tier)}';
-        },
-        value: (SettingsContext c) => c.appModel.miningAudioQuality
-            .clamp(0, audioTiers.length - 1)
-            .toDouble(),
-        onChanged: (SettingsContext c, double v) =>
-            c.appModel.setMiningAudioQuality(v.round()),
-      ),
-      _padSlider(
-        id: 'mining_audio_head_pad',
-        title: t.mining_audio_head_pad,
-        subtitle: t.mining_audio_head_pad_hint,
-        read: (SettingsContext c) => c.appModel.miningAudioHeadPadMs,
-        write: (SettingsContext c, int ms) =>
-            c.appModel.setMiningAudioHeadPadMs(ms),
-      ),
-      _padSlider(
-        id: 'mining_audio_tail_pad',
-        title: t.mining_audio_tail_pad,
-        subtitle: t.mining_audio_tail_pad_hint,
-        read: (SettingsContext c) => c.appModel.miningAudioTailPadMs,
-        write: (SettingsContext c, int ms) =>
-            c.appModel.setMiningAudioTailPadMs(ms),
-      ),
-      SettingsSwitchItem(
-        id: _id('mining_audio_follow_playback_speed'),
-        title: t.mining_audio_follow_playback_speed,
-        subtitle: t.mining_audio_follow_playback_speed_hint,
-        value: (SettingsContext c) => c.appModel.miningAudioFollowPlaybackSpeed,
-        onChanged: (SettingsContext c, bool v) {
-          if (c.appModel.miningAudioFollowPlaybackSpeed != v) {
-            c.appModel.toggleMiningAudioFollowPlaybackSpeed();
-          }
-        },
-      ),
-      SettingsSwitchItem(
-        id: _id('mining_audio_follow_playback_volume'),
-        title: t.mining_audio_follow_playback_volume,
-        subtitle: t.mining_audio_follow_playback_volume_hint,
-        value: (SettingsContext c) =>
-            c.appModel.miningAudioFollowPlaybackVolume,
-        onChanged: (SettingsContext c, bool v) {
-          if (c.appModel.miningAudioFollowPlaybackVolume != v) {
-            c.appModel.toggleMiningAudioFollowPlaybackVolume();
-          }
-        },
-      ),
-      _choice<SentenceAudioSourcePick>(
-        id: 'video_mining_audio_source',
-        title: t.video_mining_audio_source,
-        subtitle: t.video_mining_audio_source_hint,
-        options: <SettingsSegmentOption<SentenceAudioSourcePick>>[
-          for (final SentenceAudioSourcePick pick
-              in sentenceAudioSourceSettingChoices())
-            SettingsSegmentOption<SentenceAudioSourcePick>(
-              value: pick,
-              label: sentenceAudioSourceLabel(pick),
-            ),
-        ],
-        selected: (SettingsContext c) => c.appModel.videoMiningAudioSource,
-        onChanged: (SettingsContext c, SentenceAudioSourcePick v) =>
-            c.appModel.setVideoMiningAudioSource(v),
-      ),
-      _choice<VideoMiningImageMode>(
-        id: 'video_mining_image_mode',
-        title: t.video_mining_image_mode,
-        options: <SettingsSegmentOption<VideoMiningImageMode>>[
-          SettingsSegmentOption<VideoMiningImageMode>(
-            value: VideoMiningImageMode.gif,
-            label: t.video_mining_image_mode_gif,
-          ),
-          SettingsSegmentOption<VideoMiningImageMode>(
-            value: VideoMiningImageMode.videoClip,
-            label: t.video_mining_image_mode_video_clip,
-          ),
-          SettingsSegmentOption<VideoMiningImageMode>(
-            value: VideoMiningImageMode.currentFrame,
-            label: t.video_mining_image_mode_current_frame,
-          ),
-          SettingsSegmentOption<VideoMiningImageMode>(
-            value: VideoMiningImageMode.subtitleStart,
-            label: t.video_mining_image_mode_subtitle_start,
-          ),
-        ],
-        selected: (SettingsContext c) => c.appModel.videoMiningImageMode,
-        onChanged: (SettingsContext c, VideoMiningImageMode v) =>
-            c.appModel.setVideoMiningImageMode(v),
-      ),
-      _clipFormatChoice(
-        id: 'video_mining_clip_format',
-        title: t.video_mining_clip_format,
-        read: (SettingsContext c) => c.appModel.videoMiningClipFormat,
-        write: (SettingsContext c, MiningClipFormat v) =>
-            c.appModel.setVideoMiningClipFormat(v),
-      ),
-      _animatedFormatChoice(
-        id: 'video_mining_animated_format',
-        title: t.video_mining_animated_format,
-        read: (SettingsContext c) => c.appModel.videoMiningAnimatedFormat,
-        write: (SettingsContext c, MiningAnimatedFormat v) =>
-            c.appModel.setVideoMiningAnimatedFormat(v),
-      ),
-      SettingsSwitchItem(
-        id: _id('mining_animated_play_once'),
-        title: t.mining_animated_play_once,
-        subtitle: t.mining_animated_play_once_hint,
-        value: (SettingsContext c) => c.appModel.miningAnimatedPlayOnce,
-        onChanged: (SettingsContext c, bool v) =>
-            c.appModel.setMiningAnimatedPlayOnce(v),
-      ),
-      _stillFormatChoice(
-        id: 'video_mining_still_format',
-        title: t.video_mining_still_format,
-        subtitle: t.video_mining_still_format_hint,
-        read: (SettingsContext c) => c.appModel.videoMiningStillFormat,
-        write: (SettingsContext c, MiningStillFormat v) =>
-            c.appModel.setVideoMiningStillFormat(v),
-      ),
-      _choice<VideoOnlineMiningMode>(
-        id: 'video_online_mining_mode',
-        title: t.video_online_mining_mode,
-        options: <SettingsSegmentOption<VideoOnlineMiningMode>>[
-          SettingsSegmentOption<VideoOnlineMiningMode>(
-            value: VideoOnlineMiningMode.background,
-            label: t.video_online_mining_mode_background,
-          ),
-          SettingsSegmentOption<VideoOnlineMiningMode>(
-            value: VideoOnlineMiningMode.deferred,
-            label: t.video_online_mining_mode_deferred,
-          ),
-        ],
-        selected: (SettingsContext c) => c.appModel.videoOnlineMiningMode,
-        onChanged: (SettingsContext c, VideoOnlineMiningMode v) =>
-            c.appModel.setVideoOnlineMiningMode(v),
-      ),
-      // galgame 制卡（页面里只在 Windows 出现）。
-      _choice<VideoMiningImageMode>(
-        id: 'gal_mining_image_mode',
-        title: t.gal_mining_image_mode,
-        visible: (SettingsContext _) => hostPlatform.isWindows,
-        options: <SettingsSegmentOption<VideoMiningImageMode>>[
-          SettingsSegmentOption<VideoMiningImageMode>(
-            value: VideoMiningImageMode.gif,
-            label: t.video_mining_image_mode_gif,
-          ),
-          SettingsSegmentOption<VideoMiningImageMode>(
-            value: VideoMiningImageMode.currentFrame,
-            label: t.gal_mining_image_mode_screenshot,
-          ),
-          SettingsSegmentOption<VideoMiningImageMode>(
-            value: VideoMiningImageMode.videoClip,
-            label: t.gal_mining_image_mode_video_clip,
-          ),
-        ],
-        // 历史值可能是 subtitleStart（与视频项共用枚举）：与页面一致，按 isStill
-        // 归到静态截图。
-        selected: (SettingsContext c) {
-          final VideoMiningImageMode current = c.appModel.galMiningImageMode;
-          return current.isVideoClip
-              ? VideoMiningImageMode.videoClip
-              : current.isStill
-              ? VideoMiningImageMode.currentFrame
-              : VideoMiningImageMode.gif;
-        },
-        onChanged: (SettingsContext c, VideoMiningImageMode v) =>
-            c.appModel.setGalMiningImageMode(v),
-      ),
-      _clipFormatChoice(
-        id: 'gal_mining_clip_format',
-        title: t.gal_mining_clip_format,
-        visible: (SettingsContext _) => hostPlatform.isWindows,
-        read: (SettingsContext c) => c.appModel.galMiningClipFormat,
-        write: (SettingsContext c, MiningClipFormat v) =>
-            c.appModel.setGalMiningClipFormat(v),
-      ),
-      _animatedFormatChoice(
-        id: 'gal_mining_animated_format',
-        title: t.gal_mining_animated_format,
-        visible: (SettingsContext _) => hostPlatform.isWindows,
-        read: (SettingsContext c) => c.appModel.galMiningAnimatedFormat,
-        write: (SettingsContext c, MiningAnimatedFormat v) =>
-            c.appModel.setGalMiningAnimatedFormat(v),
-      ),
-      _stillFormatChoice(
-        id: 'gal_mining_still_format',
-        title: t.gal_mining_still_format,
-        visible: (SettingsContext _) => hostPlatform.isWindows,
-        read: (SettingsContext c) => c.appModel.galMiningStillFormat,
-        write: (SettingsContext c, MiningStillFormat v) =>
-            c.appModel.setGalMiningStillFormat(v),
-      ),
-      _choice<GalMiningAudioMode>(
-        id: 'gal_mining_audio_mode',
-        title: t.gal_mining_audio_mode,
-        subtitle: t.gal_mining_audio_mode_hint,
-        visible: (SettingsContext _) => hostPlatform.isWindows,
-        options: <SettingsSegmentOption<GalMiningAudioMode>>[
-          for (final GalMiningAudioMode mode in GalMiningAudioMode.values)
-            SettingsSegmentOption<GalMiningAudioMode>(
-              value: mode,
-              label: galMiningAudioModeLabel(mode),
-            ),
-        ],
-        selected: (SettingsContext c) => c.appModel.galMiningAudioMode,
-        onChanged: (SettingsContext c, GalMiningAudioMode v) =>
-            c.appModel.setGalMiningAudioMode(v),
-      ),
-      SettingsSliderItem(
-        id: _id('gal_mining_audio_seconds'),
-        title: t.gal_mining_audio_seconds,
-        subtitle: t.gal_mining_audio_seconds_hint,
-        visible: (SettingsContext _) => hostPlatform.isWindows,
-        min: kGalMiningAudioSecondsMin.toDouble(),
-        max: kGalMiningAudioSecondsMax.toDouble(),
-        divisions: kGalMiningAudioSecondsMax - kGalMiningAudioSecondsMin,
-        step: 1,
-        label: (double v) =>
-            t.gal_mining_audio_seconds_readout(seconds: v.round()),
-        value: (SettingsContext c) =>
-            c.appModel.galMiningAudioSeconds.toDouble(),
-        onChanged: (SettingsContext c, double v) =>
-            c.appModel.setGalMiningAudioSeconds(v.round()),
-      ),
-    ],
-  );
-}
 
 CtlBodyPage _maintenancePage() => CtlBodyPage(
   breadcrumb: _crumb(t.anki_dedup_section),
@@ -983,6 +705,7 @@ SettingsSegmentedItem<T> _choice<T extends Object>({
   required SettingsValueChanged<T> onChanged,
   String? subtitle,
   SettingsVisibility? visible,
+  List<ModuleId> requiresModules = const <ModuleId>[],
 }) => SettingsSegmentedItem<T>(
   id: _id(id),
   title: title,
@@ -991,6 +714,7 @@ SettingsSegmentedItem<T> _choice<T extends Object>({
   selected: selected,
   onChanged: onChanged,
   visible: visible,
+  requiresModules: requiresModules,
 );
 
 SettingsCustomItem _customValue({
@@ -1023,112 +747,6 @@ SettingsCustomItem _namedPick({
     help: help,
     options: names,
   ),
-);
-
-SettingsSliderItem _padSlider({
-  required String id,
-  required String title,
-  required String subtitle,
-  required int Function(SettingsContext c) read,
-  required void Function(SettingsContext c, int ms) write,
-}) {
-  const int step = 50;
-  return SettingsSliderItem(
-    id: _id(id),
-    title: title,
-    subtitle: subtitle,
-    min: 0,
-    max: kMiningPadMaxMs.toDouble(),
-    divisions: kMiningPadMaxMs ~/ step,
-    step: step.toDouble(),
-    label: (double v) => t.mining_audio_pad_readout(ms: v.round()),
-    value: (SettingsContext c) => read(c).clamp(0, kMiningPadMaxMs).toDouble(),
-    onChanged: (SettingsContext c, double v) =>
-        write(c, (v / step).round() * step),
-  );
-}
-
-SettingsSegmentedItem<MiningClipFormat> _clipFormatChoice({
-  required String id,
-  required String title,
-  required MiningClipFormat Function(SettingsContext c) read,
-  required void Function(SettingsContext c, MiningClipFormat v) write,
-  SettingsVisibility? visible,
-}) => _choice<MiningClipFormat>(
-  id: id,
-  title: title,
-  subtitle: t.mining_clip_format_hint,
-  visible: visible,
-  options: <SettingsSegmentOption<MiningClipFormat>>[
-    SettingsSegmentOption<MiningClipFormat>(
-      value: MiningClipFormat.webmVp9,
-      label: t.mining_clip_format_webm_vp9,
-    ),
-    SettingsSegmentOption<MiningClipFormat>(
-      value: MiningClipFormat.webmAv1,
-      label: t.mining_clip_format_webm_av1,
-    ),
-    SettingsSegmentOption<MiningClipFormat>(
-      value: MiningClipFormat.mp4H264,
-      label: t.mining_clip_format_mp4_h264,
-    ),
-  ],
-  selected: read,
-  onChanged: write,
-);
-
-SettingsSegmentedItem<MiningAnimatedFormat> _animatedFormatChoice({
-  required String id,
-  required String title,
-  required MiningAnimatedFormat Function(SettingsContext c) read,
-  required void Function(SettingsContext c, MiningAnimatedFormat v) write,
-  SettingsVisibility? visible,
-}) => _choice<MiningAnimatedFormat>(
-  id: id,
-  title: title,
-  visible: visible,
-  options: <SettingsSegmentOption<MiningAnimatedFormat>>[
-    SettingsSegmentOption<MiningAnimatedFormat>(
-      value: MiningAnimatedFormat.avif,
-      label: t.mining_animated_format_avif,
-    ),
-    SettingsSegmentOption<MiningAnimatedFormat>(
-      value: MiningAnimatedFormat.webp,
-      label: t.mining_animated_format_webp,
-    ),
-    SettingsSegmentOption<MiningAnimatedFormat>(
-      value: MiningAnimatedFormat.gif,
-      label: t.mining_animated_format_gif,
-    ),
-  ],
-  selected: read,
-  onChanged: write,
-);
-
-SettingsSegmentedItem<MiningStillFormat> _stillFormatChoice({
-  required String id,
-  required String title,
-  required MiningStillFormat Function(SettingsContext c) read,
-  required void Function(SettingsContext c, MiningStillFormat v) write,
-  String? subtitle,
-  SettingsVisibility? visible,
-}) => _choice<MiningStillFormat>(
-  id: id,
-  title: title,
-  subtitle: subtitle,
-  visible: visible,
-  options: <SettingsSegmentOption<MiningStillFormat>>[
-    SettingsSegmentOption<MiningStillFormat>(
-      value: MiningStillFormat.jpg,
-      label: t.mining_still_format_jpg,
-    ),
-    SettingsSegmentOption<MiningStillFormat>(
-      value: MiningStillFormat.png,
-      label: t.mining_still_format_png,
-    ),
-  ],
-  selected: read,
-  onChanged: write,
 );
 
 // ── 参数辅助 ────────────────────────────────────────────────────────────────

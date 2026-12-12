@@ -12,49 +12,83 @@ import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 class PopupTestAppModel extends AppModel {
   PopupTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _PopupTestAppModelTheme
+        ? theme
+        : (_PopupTestAppModelTheme(theme)..onPreferencesLoaded()),
+  );
 
   @override
   int get maximumTerms => 10;
 
   @override
-  double get popupMaxWidth => 400;
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => 1.0;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _PopupTestAppModelPrefs
+            ? prefsRepo
+            : _PopupTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [PopupTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _PopupTestAppModelPrefs extends PreferencesRepository {
+  _PopupTestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 400;
+
+  @override
+  double get dictionaryFontSize => 16;
+}
+
+/// [PopupTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _PopupTestAppModelTheme extends ThemeNotifier {
+  _PopupTestAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
 }
 
 Widget buildTestApp({required AppModel appModel, required Widget home}) {
@@ -150,7 +184,9 @@ void main() {
       ),
     );
 
-    unawaited(appModel.openPopupDictionaryLookup(searchTerm: 'search'));
+    unawaited(
+      appModel.popupDictionary.openPopupDictionaryLookup(searchTerm: 'search'),
+    );
     await tester.pump();
     await tester.pump();
 
@@ -181,7 +217,9 @@ void main() {
       ),
     );
 
-    unawaited(appModel.openPopupDictionaryLookup(searchTerm: 'search'));
+    unawaited(
+      appModel.popupDictionary.openPopupDictionaryLookup(searchTerm: 'search'),
+    );
     await tester.pump();
     await tester.pump();
 

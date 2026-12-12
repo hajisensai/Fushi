@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/media/video/subtitle_style_preview.dart';
@@ -73,7 +74,6 @@ ThemeData videoQuickSettingsCompactTheme(ThemeData base) {
 /// 仍是 app 主色，见 video_m3e_panel_theme.dart）；Apple 是液态玻璃厚档。
 class VideoQuickSettingsSheet extends StatefulWidget {
   const VideoQuickSettingsSheet({
-    required this.appModel,
     required this.ref,
     required this.host,
     this.initialCategory,
@@ -95,10 +95,11 @@ class VideoQuickSettingsSheet extends StatefulWidget {
   /// 本面板展示的分组；只有一个时不画顶部页签（字幕 / 音频面板）。
   final List<VideoGroup> groups;
 
-  final AppModel appModel;
-
   /// Riverpod ref from the video page, forwarded to the schema-projected
-  /// settings so [SettingsContext] always has a real [WidgetRef].
+  /// settings so [SettingsContext] always has a real [WidgetRef]. The
+  /// [AppModel] is derived from it ([SettingsContext.appModel] reads the
+  /// scope's `appProvider`); the sheet takes no second AppModel, so the panel
+  /// can never read prefs from a different model than the one its rows write.
   final WidgetRef ref;
 
   /// 播放页能力槽：schema 投影项经它读页面权威值 / 回调持久化 + 实时应用。
@@ -122,7 +123,8 @@ class VideoQuickSettingsSheet extends StatefulWidget {
 class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
     with
         SettingsContextHost<VideoQuickSettingsSheet>,
-        TickerProviderStateMixin<VideoQuickSettingsSheet> {
+        TickerProviderStateMixin<VideoQuickSettingsSheet>,
+        StateResourceScope<VideoQuickSettingsSheet> {
   /// 当前分类 id；null = 默认（playback）。TODO-1351：初值取 [VideoQuickSettingsSheet.initialCategory]，让「音频轨/字幕轨」
   /// 按钮直接把面板开在对应分类。
   late String? _subPage = widget.initialCategory;
@@ -175,9 +177,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _firstFrameShown = true,
-    );
+    schedulePostFrame((_) => _firstFrameShown = true);
     // TODO-1350：直接开在「字幕」分类（如「字幕轨」按钮驱动 initialCategory=='subtitle'）时，
     // 挂载即触发一次字幕源加载回调（延后到帧后，避免在 initState 阶段同步触发父页 setState）。
     if (widget.initialCategory == 'subtitle') {
@@ -214,7 +214,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   void _notifySubtitleCategoryShownAfterFrame() {
     final VoidCallback? cb = widget.host.onSubtitleCategoryShown;
     if (cb == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) cb();
     });
   }
@@ -357,12 +357,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   Widget _buildPageHint(String selectedId) {
     final VideoGroup? group = _groupFor(selectedId);
     if (group == null) return const SizedBox.shrink();
-    final ThemeData theme = Theme.of(context);
-    final TextStyle? style = isGlassDesign(context)
-        ? FushiAppleMetrics.of(context).footnoteStyle(context)
-        : theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          );
+    final TextStyle? style = settingsHintTextStyle(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(
@@ -432,11 +427,7 @@ class _VideoQuickSettingsSheetState extends State<VideoQuickSettingsSheet>
   /// 面板项的 [SettingsContext]：挂上视频能力槽（host），schema 投影项据此走
   /// 页面回调实时应用；refresh 恒为本面板 setState（值 getter 重读 host/pref）。
   SettingsContext _settingsContext() {
-    return createSettingsContext(
-      appModel: widget.appModel,
-      ref: widget.ref,
-      video: widget.host,
-    );
+    return createSettingsContext(ref: widget.ref, video: widget.host);
   }
 
   /// 某分类的详情内容（不含返回页头）：把分类 id 映射到 [VideoGroup]，经

@@ -15,6 +15,7 @@ import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/pump_real_until.dart';
 
 Uint8List _epubBytes({required String? title}) {
   final Archive archive = Archive();
@@ -82,17 +83,13 @@ Future<void> _pumpUntil(
   WidgetTester tester,
   Future<bool> Function() condition,
 ) async {
-  for (int attempt = 0; attempt < 300; attempt += 1) {
-    final bool done =
-        await tester.runAsync<bool>(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          return condition();
-        }) ??
-        false;
-    await tester.pump();
-    if (done) return;
-  }
-  fail('Timed out waiting for condition');
+  await pumpRealUntilAsync(
+    tester,
+    () async => await tester.runAsync<bool>(() async => condition()) ?? false,
+    what: '导入对话框条件',
+    realStep: const Duration(milliseconds: 10),
+  );
+  await tester.pump();
 }
 
 void main() {

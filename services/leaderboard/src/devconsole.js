@@ -14,6 +14,7 @@
 //   POST /dev/f/:id  {status,reply}
 //   GET  /dev/project             项目数据：GitHub star / fork / Release 下载与官网访问量的每日快照（project_stats.js）
 //   POST /dev/project/refresh     立即重新取一遍外部数据（不等定时任务的节流间隔）
+//   GET  /dev/usage               AI 用量：总 Token / 折算费用 / 缓存命中率 / 冷启动，按设备 / harness / 模型 / 项目 / 身份（子代理）归因（ai_usage_detail.js）
 //   GET  /dev/stats               安装统计（读定时快照，迁移 0021）：日活 / 周活 / 月活、近 30 天每日活跃与新增、平台 / 通道 / 版本分布（installs.js）
 //   GET  /dev/stats.json          同一份数据的 JSON（安装统计快照 + computedAt），给维护者自己的看板（Fushi Pulse）取数；没有会话 → 401 JSON
 //   POST /dev/stats/refresh       立即重算安装统计快照（距上次不足 15 分钟则不重算）
@@ -56,8 +57,9 @@ import {
   feedbackById,
   newSessionToken,
 } from './feedback.js';
-import { PING_PLATFORMS, loadInstallStats, refreshInstallStatsSnapshot, versionIncludes } from './installs.js';
-import { RELEASE_PLATFORMS, projectStats, refreshProjectStats } from './project_stats.js';
+import { INSTALL_LIMITS, PING_PLATFORMS, loadInstallStats, refreshInstallStatsSnapshot, versionIncludes } from './installs.js';
+import { PROJECT_LIMITS, RELEASE_PLATFORMS, projectStats, refreshProjectStats } from './project_stats.js';
+import { USAGE_STYLE, loadUsageView, normalizeProjectParam, renderUsage } from './ai_usage_detail.js';
 import {
   DECISIONS_STYLE, DECISION_LIMITS, decisionItem, decisionStageParam, decisionsPayload, decisionsSig, getDecision,
   DECISION_UPLOAD_BODY_MAX, ORIGINAL_IMAGE_ORIGINS, decisionFileResponse, revokeDecisionFileShare, shareDecisionFile, uploadDecisionFiles, listDecisions, renderDecisions, submitDecision,
@@ -153,7 +155,7 @@ function fmtBytes(n) {
 function layout(title, body, { signedIn = false, triage = false } = {}) {
   const links = triage
     ? '<a href="/dev">反馈</a><a href="/dev/keys">密钥</a>'
-    : '<a href="/dev">反馈</a><a href="/dev/decisions">拍板</a><a href="/dev/stats">统计</a><a href="/dev/project">项目</a><a href="/dev/notices">公告</a><a href="/dev/keys">密钥</a>';
+    : '<a href="/dev">反馈</a><a href="/dev/decisions">拍板</a><a href="/dev/stats">统计</a><a href="/dev/project">项目</a><a href="/dev/usage">用量</a><a href="/dev/notices">公告</a><a href="/dev/keys">密钥</a>';
   const logout = signedIn
     ? `<nav class="top">${links}`
       + '<form method="post" action="/dev/logout" class="inline"><button class="link">退出</button></form></nav>'
@@ -166,7 +168,7 @@ function layout(title, body, { signedIn = false, triage = false } = {}) {
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>${esc(title)} · Fushi 反馈处理台</title>
-<style>${STYLE}${DECISIONS_STYLE}${LIGHTBOX_STYLE}</style>
+<style>${STYLE}${DECISIONS_STYLE}${LIGHTBOX_STYLE}${USAGE_STYLE}</style>
 </head>
 <body>
 <header><a class="brand" href="/dev">Fushi 反馈处理台</a>${logout}</header>
@@ -532,14 +534,26 @@ ${rows.map((r) => `<tr><td>${esc(r.day)}${r.seeded ? ' <span class="muted">起�
 }
 
 const TRACK_LABEL = { '': '正式', beta: '测试', debug: '调试' };
+const trackLabel = (t) => (t === null ? '认不出轨道' : TRACK_LABEL[t] ?? t);
 
-/** 版本升级进度：该版本在同轨道 7 日活跃里的覆盖率。 */
-function adoptionTable(rows) {
-  if (!rows.length) return '<p class="muted">还没有数据。</p>';
-  return `<table class="grid"><tr><th>版本</th><th>轨道</th><th>首次出现</th><th>已装到该版本或更新</th><th>正好在该版本</th></tr>
-${rows.map((r) => `<tr><td>${esc(r.version)}</td><td>${esc(r.track === null ? '?' : TRACK_LABEL[r.track] ?? r.track)}</td>`
-    + `<td>${esc(r.firstDay)}</td><td>${pctText(r.reached, r.peers)} <span class="muted">${r.reached}/${r.peers}</span></td>`
-    + `<td>${pctText(r.exact, r.peers)} <span class="muted">${r.exact}</span></td></tr>`).join('')}</table>`;
+/** 版本分布：每个发布轨道一张表，组内比例，超出前 N 的并成「其余版本」一行。 */
+function versionGroups(groups) {
+  if (!groups.length) return '<div class="card"><p class="muted">还没有数据。</p></div>';
+  return groups.map((g) => {
+    const rows = g.other ? [...g.rows, { key: '其余版本', n: g.other }] : g.rows;
+    return `<h3>${esc(trackLabel(g.track))} <span class="muted">${g.total} 个安装</span></h3>`
+      + `<div class="card">${distTable(rows)}</div>`;
+  }).join('\n');
+}
+
+/** 版本升级进度：每个轨道一张表，该版本在同轨道 7 日活跃里的覆盖率。 */
+function adoptionTables(groups) {
+  if (!groups.length) return '<div class="card"><p class="muted">还没有数据。</p></div>';
+  return groups.map((g) => `<h3>${esc(trackLabel(g.track))} <span class="muted">7 日活跃 ${g.peers}</span></h3>
+<div class="card"><table class="grid"><tr><th>版本</th><th>首次出现</th><th>已装到该版本或更新</th><th>正好在该版本</th></tr>
+${g.rows.map((r) => `<tr><td>${esc(r.version)}</td><td>${esc(r.firstDay)}</td>`
+    + `<td>${pctText(r.reached, g.peers)} <span class="muted">${r.reached}/${g.peers}</span></td>`
+    + `<td>${pctText(r.exact, g.peers)} <span class="muted">${r.exact}</span></td></tr>`).join('')}</table></div>`).join('\n');
 }
 
 /** 分国家日活趋势：日期 × 前几个国家 + 其它。 */
@@ -595,7 +609,9 @@ async function statsPage(env, now) {
 <div class="card">${daily ? `<table class="grid">${head}${daily}</table>` : '<p class="muted">还没有心跳。</p>'}</div>
 <h2>平台</h2><div class="card">${distTable(st.platforms)}</div>
 <h2>通道</h2><div class="card">${distTable(st.channels, (k) => CHANNEL_LABEL[k] || k)}</div>
-<h2>版本（前 20）</h2><div class="card">${distTable(st.versions)}</div>
+<h2>版本</h2>
+<p class="muted">按发布轨道分开，各列人数最多的前 ${INSTALL_LIMITS.topVersionsPerTrack} 个版本，比例按轨道内算（调试包每天一个版本号，混排会把正式版挤掉）。</p>
+${versionGroups(st.versions)}
 <h2>国家 / 地区</h2>
 <p class="muted">Cloudflare 按心跳连接 IP 判出的国家 / 地区（只存两位码，不存 IP）；走代理 / VPN 的安装记到出口所在地。</p>
 <div class="card">${distTable(st.countries, countryLabel)}</div>
@@ -606,8 +622,8 @@ async function statsPage(env, now) {
 心跳只在 App 打开时发，留存反映的是「还在打开」，不是「还装着」。</p>
 <div class="card">${retentionTable(st.retention)}</div>
 <h2>版本升级进度</h2>
-<p class="muted">分母是同一发布轨道（正式 / 测试 / 调试）近 7 日活跃的已验证安装；「已装到该版本或更新」按与修复追踪相同的版本判据。</p>
-<div class="card">${adoptionTable(st.adoption)}</div>
+<p class="muted">每个发布轨道列版本号最新的 ${INSTALL_LIMITS.adoptionVersionsPerTrack} 个版本；分母是该轨道近 7 日活跃的已验证安装；「已装到该版本或更新」按与修复追踪相同的版本判据。</p>
+${adoptionTables(st.adoption)}
 <h2>CPU 架构</h2><div class="card">${distTable(byPlatform(st.archs, archLabel))}</div>
 <h2>系统版本</h2><div class="card">${distTable(byPlatform(st.osVersions, osVersionLabel))}</div>
 <h2>安装来源</h2><div class="card">${distTable(byPlatform(st.sources, sourceLabel))}</div>`, { signedIn: true }));
@@ -720,8 +736,11 @@ ${kpis}
 <details class="card"><summary>近期 App Release 下载</summary>${releases}</details>`;
 }
 
-async function projectPage(env, now) {
-  const st = await projectStats(env, now);
+async function projectPage(env, now, url) {
+  // 官网图的范围：?site=30（默认）/ 90 / all。
+  const siteParam = url.searchParams.get('site') || '';
+  const siteDays = siteParam === 'all' ? null : (PROJECT_LIMITS.siteRanges.find((n) => String(n) === siteParam) || PROJECT_LIMITS.trendDays);
+  const st = await projectStats(env, now, { siteDays });
   const today = new Date(now).toISOString().slice(0, 10);
   const kpi = (label, v) => `<div class="kpi"><span class="muted">${esc(label)}</span><b>${v}</b></div>`;
   // App 用户：与 /dev/stats 同口径（只数已验证安装），这里只放总数和每日走势。
@@ -738,14 +757,20 @@ async function projectPage(env, now) {
   let site = '<p class="muted">官网访问量未配置（CF_ANALYTICS_TOKEN / CF_ZONE_ID）。</p>';
   if (s.configured) {
     const days = [...s.days].reverse().filter((d) => d.day < today);
-    site = `${sourceError('官网', s.status)}
+    const span = siteDays ? `近 ${siteDays} 天` : '全部';
+    const ranges = [...PROJECT_LIMITS.siteRanges.map((n) => [String(n), `近 ${n} 天`]), ['all', '全部']];
+    const cur = siteDays ? String(siteDays) : 'all';
+    const rangeTabs = `<div class="tabs" id="site">${ranges.map(([k, label]) => `<a${k === cur ? ' class="on"' : ''} href="/dev/project${k === String(PROJECT_LIMITS.trendDays) ? '' : `?site=${k}`}#site">${esc(label)}</a>`).join('')}</div>`;
+    // 「全部」能回到哪天取决于 Cloudflare 肯给多久以前的（按套餐）；回补停在哪里、为什么停，在这里说一句。
+    const hist = !siteDays && days.length ? `<p class="muted">最早一天 ${esc(days[0].day)}${s.history?.error ? `；更早的 Cloudflare 没给（${esc(s.history.error)}）` : ''}。</p>` : '';
+    site = `${sourceError('官网', s.status)}${rangeTabs}
 <div class="kpis">${kpi('昨日浏览', fmtInt(s.yesterday?.page_views ?? null))}${kpi('昨日访客', fmtInt(s.yesterday?.visitors ?? null))}`
-      + `${kpi('近 30 天浏览', fmtInt(s.totals.pageViews))}${kpi('近 30 天流量', esc(fmtVolume(s.totals.bytes)))}</div>
+      + `${kpi(`${span}浏览`, fmtInt(s.totals.pageViews))}${kpi(`${span}流量`, esc(fmtVolume(s.totals.bytes)))}</div>
 <div class="card">${lineChart('官网每日访问', days.map((d) => d.day), [
         { label: '浏览', values: days.map((d) => d.pageViews) },
         { label: '访客', values: days.map((d) => d.visitors) },
-      ])}</div>
-${s.countries.length ? `<details class="card"><summary>请求来源国家 / 地区（近 30 天）</summary>${distTable(s.countries, countryLabel)}</details>` : ''}`;
+      ])}</div>${hist}
+${s.countries.length ? `<details class="card"><summary>请求来源国家 / 地区（${span}）</summary>${distTable(s.countries, countryLabel)}</details>` : ''}`;
   }
   return html(layout('项目', `<div class="title"><h1>项目数据</h1>
 <form method="post" action="/dev/project/refresh" class="inline"><button class="small">刷新</button></form></div>
@@ -1142,7 +1167,8 @@ export const DEV_CONSOLE_ROUTES = Object.freeze([
     method: 'GET', path: '/dev/decisions', ...devOnly, doc: '拍板台',
     handler: async (c) => {
       const stage = decisionStageParam(c.url.searchParams.get('stage'));
-      const [rows, sig] = await Promise.all([listDecisions(c.env), decisionsSig(c.env)]);
+      const sig = await decisionsSig(c.env);
+      const rows = await listDecisions(c.env, sig);
       return html(layout('拍板台', renderDecisions(rows, stage, {
         sig, script: DECISIONS_SCRIPT_URL, conflict: c.url.searchParams.get('conflict') === '1',
       }), { signedIn: true }),
@@ -1258,7 +1284,11 @@ export const DEV_CONSOLE_ROUTES = Object.freeze([
       return redirect('/dev/keys');
     },
   },
-  { method: 'GET', path: '/dev/project', ...devOnly, doc: '项目数据', handler: (c) => projectPage(c.env, c.now) },
+  { method: 'GET', path: '/dev/project', ...devOnly, doc: '项目数据', handler: (c) => projectPage(c.env, c.now, c.url) },
+  {
+    method: 'GET', path: '/dev/usage', ...devOnly, doc: 'AI 用量（ai_usage_detail.js）',
+    handler: async (c) => html(layout('用量', renderUsage(await loadUsageView(c.env, normalizeProjectParam(c.url.searchParams), c.now), c.now), { signedIn: true })),
+  },
   {
     method: 'POST', path: '/dev/project/refresh', ...devOnly, doc: '立即重取项目外部数据',
     handler: async (c) => {

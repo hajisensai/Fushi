@@ -5,12 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show fallbackMimeType;
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show isValidFontData;
+import 'package:fushi/src/reader/reader_settings.dart'
+    show ReaderCustomFontCss, isValidFontData;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -42,11 +42,11 @@ const String kPopupDocumentScheme = 'fushi-popup';
 
 /// [kPopupDocumentScheme] 下的弹窗文档 URL 前缀。
 const String kPopupDocumentUrlPrefix =
-    '$kPopupDocumentScheme://${ReaderFushiSource.kHost}/popup.html';
+    '$kPopupDocumentScheme://${ReaderCustomFontCss.kReaderResourceHost}/popup.html';
 
 /// 与弹窗文档**同源**的字体 URL 前缀（iOS / macOS）。
 const String kDictionaryFontSchemeUrlPrefix =
-    '$kPopupDocumentScheme://${ReaderFushiSource.kHost}/dictfonts/';
+    '$kPopupDocumentScheme://${ReaderCustomFontCss.kReaderResourceHost}/dictfonts/';
 
 /// 本平台的 in-app 弹窗文档是否从 [kPopupDocumentScheme] 加载。
 ///
@@ -149,7 +149,8 @@ Future<WebResourceResponse?> dictionaryFontWebResourceResponse(
   if (font == null) return null;
   final Uint8List? data = font.data;
   if (data == null) return _fontDenied();
-  return WebResourceResponse(
+  // CJK 字体十几 MB：经 [webViewResponse]，Android 上不走平台通道（BUG-5671）。
+  return webViewResponse(
     contentType: font.contentType,
     statusCode: 200,
     reasonPhrase: 'OK',
@@ -217,7 +218,7 @@ Future<_FontLookup?> _lookupDictionaryFont(
     return const _FontLookup.denied();
   }
 
-  final String? safePath = ReaderFushiSource.safeCustomFontPath(
+  final String? safePath = ReaderCustomFontCss.safeFontPath(
     requested,
     allowedRoots: allowedRoots,
   );
@@ -268,7 +269,7 @@ CustomSchemeResponse? popupDocumentCustomSchemeResponse(
   required String? Function(String themeAttr, String bgHex) buildHtml,
 }) {
   if (url.scheme != kPopupDocumentScheme ||
-      url.host != ReaderFushiSource.kHost ||
+      url.host != ReaderCustomFontCss.kReaderResourceHost ||
       url.path != '/popup.html') {
     return null;
   }
@@ -317,11 +318,10 @@ void _logFontDenial(String reason) {
 /// 语义与内部三道校验的拒绝完全一致：403 而不是 null，理由见 [_fontDenied]。
 WebResourceResponse dictionaryFontDeniedResponse() => _fontDenied();
 
-WebResourceResponse _fontDenied() => WebResourceResponse(
+WebResourceResponse _fontDenied() => webViewEmptyResponse(
   contentType: 'text/plain',
   statusCode: 403,
   reasonPhrase: 'Forbidden',
-  data: Uint8List(0),
 );
 
 /// 制卡前把 JS 负载里的词典媒体（gaiji 外字等）字节落盘到 Anki 媒体缓存目录，
@@ -415,7 +415,7 @@ Future<WebResourceResponse?> dictionaryMediaWebResourceResponse(Uri url) async {
   );
   if (response == null) return null;
 
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: response.contentType,
     contentEncoding: response.contentEncoding,
     statusCode: response.statusCode,
@@ -440,44 +440,21 @@ Future<CustomSchemeResponse?> dictionaryMediaCustomSchemeResponse(
 }
 
 Future<_DictionaryMediaResponse?> _dictionaryMediaResponse(Uri url) async {
-  if (url.scheme == 'image') {
-    final String dictName = url.queryParameters['dictionary'] ?? '';
-    final String mediaPath = normalizeDictionaryMediaPath(
-      url.queryParameters['path'] ?? '',
-    );
-    if (dictName.isEmpty || mediaPath.isEmpty) {
-      return _DictionaryMediaResponse.notFound();
-    }
-    // 引擎命令的失败（装不了词典）原样抛，不并进「这份媒体取不到」。
-    final Uint8List? data = await FushiDicts.mediaFile(dictName, mediaPath);
-    if (data == null) return _DictionaryMediaResponse.notFound();
-    final String mime = dictionaryMediaMimeType(mediaPath);
-    return _DictionaryMediaResponse.ok(
-      data: data,
-      contentType: mime,
-      contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
-    );
-  }
-
-  if (url.scheme == 'dictmedia') {
-    final String dictName = url.queryParameters['dictionary'] ?? '';
-    final String mediaPath = normalizeDictionaryMediaPath(
-      Uri.decodeComponent(url.host),
-    );
-    if (dictName.isEmpty || mediaPath.isEmpty) {
-      return _DictionaryMediaResponse.notFound();
-    }
-    final Uint8List? data = await FushiDicts.mediaFile(dictName, mediaPath);
-    if (data == null) return _DictionaryMediaResponse.notFound();
-
-    return _DictionaryMediaResponse.ok(
-      data: data,
-      contentType: 'text/css',
-      contentEncoding: 'utf-8',
-    );
-  }
-
-  return null;
+  if (!isDictionaryMediaUrl(url)) return null;
+  final DictionaryMediaRequest? request = parseDictionaryMediaUrl(url);
+  if (request == null) return _DictionaryMediaResponse.notFound();
+  // 引擎命令的失败（装不了词典）原样抛，不并进「这份媒体取不到」。
+  final Uint8List? data = await FushiDicts.mediaFile(
+    request.dictionary,
+    request.path,
+  );
+  if (data == null) return _DictionaryMediaResponse.notFound();
+  final String mime = request.contentType;
+  return _DictionaryMediaResponse.ok(
+    data: request.finish(data),
+    contentType: mime,
+    contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
+  );
 }
 
 /// 结果来自别的设备时的词典媒体拦截（[DictionaryPopupResourceSource]）：URL 形状与
@@ -490,7 +467,7 @@ Future<WebResourceResponse?> remoteDictionaryMediaWebResourceResponse(
   final _DictionaryMediaResponse? response =
       await _remoteDictionaryMediaResponse(url, source);
   if (response == null) return null;
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: response.contentType,
     contentEncoding: response.contentEncoding,
     statusCode: response.statusCode,
@@ -518,27 +495,21 @@ Future<_DictionaryMediaResponse?> _remoteDictionaryMediaResponse(
   Uri url,
   DictionaryPopupResourceSource source,
 ) async {
-  final bool stylesheet = url.scheme == 'dictmedia';
-  if (url.scheme != 'image' && !stylesheet) return null;
-  final String dictName = url.queryParameters['dictionary'] ?? '';
-  final String mediaPath = normalizeDictionaryMediaPath(
-    stylesheet
-        ? Uri.decodeComponent(url.host)
-        : url.queryParameters['path'] ?? '',
-  );
-  if (dictName.isEmpty || mediaPath.isEmpty) {
-    return _DictionaryMediaResponse.notFound();
-  }
+  if (!isDictionaryMediaUrl(url)) return null;
+  final DictionaryMediaRequest? request = parseDictionaryMediaUrl(url);
+  if (request == null) return _DictionaryMediaResponse.notFound();
   try {
     final DictionaryPopupMedia? media = await source.mediaFile(
-      dictName,
-      mediaPath,
+      request.dictionary,
+      request.path,
     );
     if (media == null) return _DictionaryMediaResponse.notFound();
     // dictmedia:// 只承载词典样式表（与本机路径同口径强制 text/css）。
-    final String mime = stylesheet ? 'text/css' : media.contentType;
+    final String mime = request.isStylesheet ? 'text/css' : media.contentType;
+    // 着色在本机做：对端只给原始字节（POST /api/lookup/dictionary/media 不带 ink），
+    // 由这里与本机路径走同一个 finish 出口，旧版对端也能着色。
     return _DictionaryMediaResponse.ok(
-      data: media.bytes,
+      data: request.finish(media.bytes),
       contentType: mime,
       contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
     );

@@ -1,0 +1,9 @@
+## BUG-6008 · 在线源外挂音轨制卡不经中继导致 required audio missing
+- **报告**：2026-12-09（应用内反馈 8OMfE31tl3、MvAdeotHAK、PzJ3y1FuNT：在线源 / 扩展流制卡报 `required audio missing (ffmpeg exit 183 … Error opening input files: Invalid data found when processing input)`，macOS 捆绑 ffmpeg 退 183、Android ffmpeg-kit 退 1；两条明说「有多条音轨时」必现）
+- **真实性**：✅ 真 bug（读码确认的结构缺口；未在真机上用反馈人的同一条流复现）。
+  - 播放器挂扩展的可选外挂音轨（`Video.audioTracks`）时经本机中继：`video_player_controller.dart` 的 `buildExternalAudioAddCommands(..., nativeUri: nativePlaybackUri)`。选中外挂音轨后 `miningAudioSource` 指向这条音轨的**原地址**（`video_player_controller.dart:1110`）。
+  - 制卡的 ffmpeg 输入出口 `_ffmpegPlaybackInput`（`lookup_mining.part.dart:46`）只把视频 `mediaSource` 改走中继，`audioSource: controller.miningAudioSource` 原样直连；引擎 `audioSrc = req.audioSource ?? src`（`immersion_mining_engine.dart:985`）也只对视频取登记的替代地址。于是外挂音轨既不剥 PNG 前缀、也不放开 hls 分片扩展名白名单（BUG-2642 那两道归一化都只在中继上）。扩展给的音轨常是分片伪装成图片的 HLS：FFmpeg 7.1 的扩展名白名单拒掉 `.jpg` 分片 / ffmpeg-kit 把带 PNG 前缀的分片认成图片，打开输入即 `AVERROR_INVALIDDATA`，句子音频为空 → 整张卡中止。
+  - 同一机制的另外两处：无字幕时间的人声检测（`untimed_audio.part.dart`）注释写明「纯音频源直连」；整集音频现取（`subtitle.part.dart` `_prepareStreamWholeAudio`）对纯音频地址登记时硬写 `isHls: false`，HLS 外挂音轨同样读不出。
+- **[x] ① 已修复** — `_ffmpegPlaybackInput` 把外挂音轨与视频走同一个中继登记入口（同一判据 `videoMiningInputUsesPlaybackRelay`，登记信号合并进 `routeReady`；引擎自己用 Dart 分片物化的 googlevideo 纯音频流除外）；`relayFfmpegRemoteInput` 的 `isHls` 改成必填可空，null = 调用方不知道容器，由登记时经中继读开头按正文判（`looksLikeHlsPlaylist`，与中继自己判播放列表同一判据），不是播放列表立刻断开；引擎对独立音频源同样取 `ffmpegRemoteInputFor`；人声检测与整集音频现取改用同一口径。
+- **[x] ② 已加自动化测试** — `fushi/test/utils/net/ffmpeg_relay_route_e2e_test.dart`「外挂音轨不知容器」（真随包 FFmpeg + 真中继：无 `.m3u8` 后缀、非 mpegurl Content-Type、分片伪装成图片的 HLS 音轨按正文判出 HLS 并抽出句子音频；普通 mpegts 音轨不加 hls 私有选项也抽得出）；`fushi/test/mining/remote_mining_relay_route_test.dart`（引擎对外挂音轨取登记的替代地址；源码守卫钉外挂音轨与视频同一个改道入口）。
+- **备注**：真机未复现（无反馈人的扩展与流），反馈 8OMfE31tl3 没写是否多音轨，若装上修复后仍报同样错误，需要那条流的扩展名 / 来源与 ffmpeg 完整 stderr。同类遗留（自动对轴 / 波形截音频不认外挂音轨）见 BUG-6009。

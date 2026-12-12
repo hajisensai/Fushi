@@ -27,6 +27,9 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/source_corpus.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -69,10 +72,14 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(uid),
-        videoPath: Value(path),
-        lastPlayedAt: Value(playedAt),
-        lastPositionMs: Value(positionMs),
+        videoPath: Value(rootRegistry.toStored(path)),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: positionMs,
+      playedAt: playedAt,
     );
     await db.addToCollection(collectionId, MediaKind.video, uid);
   }
@@ -245,7 +252,7 @@ void main() {
       final AppModel appModel = AppModel(testPlatformServices())
         ..wireDatabaseForTesting(db)
         ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: store);
-      expect(appModel.videoDiscOpenMenuByDefault, isFalse);
+      expect(appModel.prefsRepo.videoDiscOpenMenuByDefault, isFalse);
       await addMember('d1', mpls('Disc 1'), playedAt: 100);
       await addMember('d2', mpls('Disc 2'), playedAt: 500);
       await tester.pumpWidget(
@@ -517,11 +524,9 @@ void main() {
 
   test('every route into the detail page gets the disc entry', () {
     // 原盘入口是详情页自身能力：没有可漏传的回调参数。
+    // 生成文件（strings.g.dart 等）是译文 / 生成器输出，不会出现回调参数名，不收。
     final String lib = <String>[
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (f is File && f.path.endsWith('.dart')) f.readAsStringSync(),
+      for (final SourceFile f in dartSourcesUnder('lib')) f.text,
     ].join('\n');
     expect(lib, isNot(contains('onOpenDiscMenu')));
     final String page = File(

@@ -95,7 +95,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/show-01'),
         title: const Value<String>('Show - 01'),
-        videoPath: Value<String>('${tempDir.path}/Show - 01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('${tempDir.path}/Show - 01.mkv'),
+        ),
       ),
     );
     final VideoBookRepository repo = VideoBookRepository(db);
@@ -151,7 +153,7 @@ void main() {
     expect(persisted, hasLength(1));
     expect(persisted.single.$1, 'video/show-01');
     final VideoBookRow? saved = await repo.getByBookUid('video/show-01');
-    expect(saved?.subtitleSource, persisted.single.$2);
+    expect(localSubtitleSourceText(saved?.subtitleSource), persisted.single.$2);
     expect(File(persisted.single.$2).existsSync(), isTrue);
   });
 
@@ -162,7 +164,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/show-01'),
         title: const Value<String>('Show - 01'),
-        videoPath: Value<String>('${tempDir.path}/Show - 01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('${tempDir.path}/Show - 01.mkv'),
+        ),
       ),
     );
     final VideoBookRepository repo = VideoBookRepository(db);
@@ -227,7 +231,7 @@ void main() {
 
     expect(appliedLate, hasLength(1));
     final VideoBookRow? saved = await repo.getByBookUid('video/show-01');
-    expect(saved?.subtitleSource, appliedLate.single);
+    expect(localSubtitleSourceText(saved?.subtitleSource), appliedLate.single);
   });
 
   group('WorkbenchCollectionPersistRouter', () {

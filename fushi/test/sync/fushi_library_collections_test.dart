@@ -60,7 +60,7 @@ void main() {
           bookKey: 'BookA',
           title: 'BookA',
           epubPath: '/tmp/BookA.epub',
-          extractDir: '/tmp/BookA',
+          extractDir: rootRegistry.toStored('/tmp/BookA'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -98,7 +98,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: '/tmp/$title.cbz',
-          extractDir: '/tmp/$title',
+          extractDir: rootRegistry.toStored('/tmp/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -168,7 +168,7 @@ void main() {
           bookKey: 'Bare',
           title: 'Bare',
           epubPath: '/tmp/Bare.epub',
-          extractDir: '/tmp/Bare',
+          extractDir: rootRegistry.toStored('/tmp/Bare'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -185,7 +185,7 @@ void main() {
           bookKey: 'Multi',
           title: 'Multi',
           epubPath: '/tmp/Multi.epub',
-          extractDir: '/tmp/Multi',
+          extractDir: rootRegistry.toStored('/tmp/Multi'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -217,7 +217,7 @@ void main() {
           bookKey: 'WindowBook',
           title: 'WindowBook',
           epubPath: '/tmp/WindowBook.epub',
-          extractDir: '/tmp/WindowBook',
+          extractDir: rootRegistry.toStored('/tmp/WindowBook'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -249,7 +249,7 @@ void main() {
           bookKey: 'AudioVol1',
           title: 'AudioVol1',
           epubPath: '/tmp/AudioVol1.epub',
-          extractDir: '/tmp/AudioVol1',
+          extractDir: rootRegistry.toStored('/tmp/AudioVol1'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -259,7 +259,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_AudioVol1',
           title: 'AudioVol1',
-          srtPath: '/tmp/AudioVol1.srt',
+          srtPath: rootRegistry.toStored('/tmp/AudioVol1.srt'),
           importedAt: 0,
           bookKey: const Value('AudioVol1'),
         ),
@@ -292,7 +292,7 @@ void main() {
           bookKey: 'LoneAudio',
           title: 'LoneAudio',
           epubPath: '/tmp/LoneAudio.epub',
-          extractDir: '/tmp/LoneAudio',
+          extractDir: rootRegistry.toStored('/tmp/LoneAudio'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -302,7 +302,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srtbook_epub_LoneAudio',
           title: 'LoneAudio',
-          srtPath: '/tmp/LoneAudio.srt',
+          srtPath: rootRegistry.toStored('/tmp/LoneAudio.srt'),
           importedAt: 0,
           bookKey: const Value('LoneAudio'),
         ),
@@ -318,7 +318,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep1',
           title: 'Ep1',
-          videoPath: '/tmp/ep1.mp4',
+          videoPath: rootRegistry.toStored('/tmp/ep1.mp4'),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -351,7 +351,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/probe',
           title: 'Probe',
-          videoPath: video.path,
+          videoPath: rootRegistry.toStored(video.path),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -459,7 +459,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: base, enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );
@@ -680,7 +680,7 @@ void main() {
             bookKey: title,
             title: title,
             epubPath: '/tmp/$title.epub',
-            extractDir: '/tmp/$title',
+            extractDir: rootRegistry.toStored('/tmp/$title'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1000,
@@ -758,7 +758,7 @@ void main() {
           bookKey: '吾輩は猫である',
           title: '吾輩は猫である',
           epubPath: '/tmp/neko.epub',
-          extractDir: '/tmp/neko',
+          extractDir: rootRegistry.toStored('/tmp/neko'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -845,7 +845,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: base, enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );
@@ -961,7 +961,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: base, enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );

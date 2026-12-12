@@ -14,9 +14,9 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import 'srs_test_support.dart';
-import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 const String _uidA = 'profile-a-uid';
 const String _uidB = 'profile-b-uid';

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -18,6 +19,7 @@ import 'package:fushi_core/fushi_core.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 书架侧（EPUB + SRT 混合库）批量合集三档组合 / 解散 widget 测试。
 ///
@@ -98,7 +100,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -137,6 +139,7 @@ void main() {
       appProvider.overrideWith((ref) => appModel),
       // 覆写「读」provider 为受控列表：避免 getBooksFromDb 的封面 File.exists 真 I/O
       // 在假时钟下卡死书架加载态。「写」路径（组合 / 解散）仍打真 DB。
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),
@@ -152,7 +155,7 @@ void main() {
               child ?? const SizedBox.shrink(),
           home: Scaffold(
             body: ReaderFushiHistoryPage(
-              remoteBookClientLoader: () async => null,
+              remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
             ),
           ),
         ),

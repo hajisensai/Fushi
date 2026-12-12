@@ -14,6 +14,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 /// BUG-3528：互联推送「写入已落地、确认丢失」被误判成冲突。
 ///
 /// 实测时间线（手机 → 电脑 host）：15:39 读到第 87 页，15:40 sweep 推给 host，
@@ -82,7 +84,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
       bookKey: 'shino2',
       title: 'shino2',
       epubPath: '/tmp/shino2/original.epub',
-      extractDir: '/tmp/shino2',
+      extractDir: rootRegistry.toStored('/tmp/shino2'),
       chapterCount: 1,
       chaptersJson: '["c"]',
       importedAt: 0,
@@ -223,8 +225,8 @@ void main() {
     tearDown(() => db.close());
 
     Future<void> setLocal(int positionMs, int at) async {
-      await db.setPrefTyped<int>(videoRemotePositionPrefKey('v'), positionMs);
-      await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('v'), at);
+      await setTestVideoPositionMs(db, 'v', positionMs);
+      await setTestVideoPositionAt(db, 'v', at);
     }
 
     test('sweep 推送确认丢失 → 下一轮推送而不是冲突', () async {

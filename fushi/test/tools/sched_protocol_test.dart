@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+import '../../tool/test_flow/dist_plan.dart' show DistPlatform, DistToolchain;
 import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart';
@@ -858,7 +858,629 @@ const Map<String, String> _released = <String, String>{
       'superseded:id;'
       'unplaceable:id,noNode,stalled,units,why;'
       'welcome:generation,hash,pid,proto,session',
+  '1/29':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/30':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/31':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/32':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/33':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/34':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/35':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/36':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/37':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/38':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:generation,hash,pid,proto,session',
+  '1/40':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:delegate,generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:delegate,generation,hash,pid,proto,session',
+  '1/41':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:delegate,generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:delegate,generation,hash,pid,proto,session',
+  '1/42':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:delegate,generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:delegate,generation,hash,pid,proto,session',
+  '1/43':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:delegate,generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:delegate,generation,hash,pid,proto,session',
+  '1/44':
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'granted:env,hold,id,slot,waitedMs;'
+      'hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+      'hopeless:etaMs,id,waitedMs;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'lease:bookMb,bookMeasured,capMb,cwd,id,kind,label,light,runKey,via,'
+      'waitMaxMs,worktreeExclusive,worktreeRoot;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'refuse:delegate,generation,proto,why;'
+      'release:exitCode,id,peakMb,ranMs;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retire:generation;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'priority,runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'superseded:id;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      'welcome:delegate,generation,hash,pid,proto,session',
 };
+
+/// The delegate wire of every kSchedDelegateProtocol ever released: the
+/// delegate messages' fields, the delegate hello's, and the shapes of what
+/// they carry ([_delegateSurface]). A client of any generation hands the
+/// shared daemon its jobs over this, so a change of it -- a field, a
+/// nested key -- must come with a new kSchedDelegateProtocol and a new
+/// entry here; editing an existing entry is the mistake this catches.
+const Map<int, String> _releasedDelegate = <int, String>{
+  1:
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      '~hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+      '~refuse:delegate,generation,proto,why;'
+      '~welcome:delegate,generation,hash,pid,proto,session;'
+      '~snapshot:base,commit,repoRoot,tree;'
+      '~unit:capabilities,id,path,platforms,weightMs;'
+      '~work.analyze:dir,options,paths,tool,type;'
+      '~work.build:args,tool,toolchain,type;'
+      '~work.test:concurrency,coverage,flutterArgs,itest,memScope,package,'
+      'type',
+  2:
+      'cancel:id;'
+      'cancelLocal:id,task;'
+      'failed:id,retiring,why;'
+      'jobDone:id,seq;'
+      'jobEnded:etaMs,id,limitMs,reason,waitedMs,why;'
+      'localDone:exitCode,id,infra,peakMb,ranMs,task;'
+      'more:avoid,id,seq,units;'
+      'note:id,text;'
+      'placeable:capMb,flutterVersion,id,kind,nodes,works;'
+      'placeableReply:id,nodes;'
+      'queued:ahead,etaMs,id,why;'
+      'remoteDone:exitCode,id,node,ranMs,task;'
+      'remoteLine:id,line,task;'
+      'remoteLost:id,node,task,why;'
+      'remoteStarted:id,node,slot,task,units;'
+      'retiring:pid;'
+      'runLocal:env,hold,id,slot,task,units;'
+      'status:id;'
+      'statusReply:id,lines;'
+      'submit:cwd,flutterVersion,id,kind,label,light,localAllowed,'
+      'localBookMb,localBookMeasured,localCapMb,maxRunMs,nodes,prepareKey,'
+      'priority,runKey,snapshot,'
+      'units,waitMaxMs,work,worktreeExclusive,worktreeRoot;'
+      'unplaceable:id,noNode,stalled,units,why;'
+      '~hello:delegate,distConfig,generation,pid,proto,purpose,token;'
+      '~refuse:delegate,generation,proto,why;'
+      '~welcome:delegate,generation,hash,pid,proto,session;'
+      '~snapshot:base,commit,repoRoot,tree;'
+      '~unit:capabilities,id,path,platforms,weightMs;'
+      '~work.analyze:dir,options,paths,tool,type;'
+      '~work.build:args,tool,toolchain,type;'
+      '~work.test:concurrency,coverage,flutterArgs,itest,memScope,package,'
+      'type',
+};
+
+/// The delegate wire as it is now: [kSchedDelegateMessages] with their
+/// fields, the hello / refuse / welcome that open a delegate session, and
+/// the keys of everything a job carries (each optional key present).
+String _delegateSurface() {
+  String keys(Map<String, Object?> j) => (j.keys.toList()..sort()).join(',');
+  final String r = Directory.systemTemp.absolute.path;
+  return <String>[
+    _canonical(<String, List<String>>{
+      for (final String t in kSchedDelegateMessages) t: kSchedMessageFields[t]!,
+    }),
+    for (final String t in <String>['hello', 'refuse', 'welcome'])
+      '~$t:${(List<String>.of(kSchedMessageFields[t]!)..sort()).join(',')}',
+    '~snapshot:${keys(SchedSnapshot(repoRoot: r, commit: 'c', base: 'b', tree: 't').toJson())}',
+    '~unit:${keys(schedUnitToJson(const SchedUnit(id: 1, path: 'a', weightMs: 1, platforms: <DistPlatform>{DistPlatform.linux}, capabilities: <String>{'golden'})))}',
+    '~work.analyze:${keys(const SchedAnalyzeWork(options: <String>[], paths: <String>['lib']).toJson())}',
+    '~work.build:${keys(const SchedBuildWork(tool: 'flutter', args: <String>[], toolchain: DistToolchain.android).toJson())}',
+    '~work.test:${keys(const SchedTestWork(package: 'fushi', memScope: 'm').toJson())}',
+  ].join(';');
+}
 
 /// Types sorted, each with its fields sorted: `type:f1,f2;type2:...`.
 String _canonical(Map<String, List<String>> table) {
@@ -908,6 +1530,36 @@ void main() {
           'the message fields changed but kSchedProtocol / kSchedGeneration '
           'did not: bump kSchedGeneration (and kSchedProtocol if an older '
           'peer could no longer parse it) and record the new table',
+    );
+  });
+
+  test('the delegate wire changes only with a new delegate protocol', () {
+    final String? pinned = _releasedDelegate[kSchedDelegateProtocol];
+    final String now = _delegateSurface();
+    expect(
+      pinned,
+      isNotNull,
+      reason:
+          'delegate protocol $kSchedDelegateProtocol has no recorded '
+          'surface: add\n  $kSchedDelegateProtocol: \'$now\',\nto '
+          '_releasedDelegate',
+    );
+    expect(
+      now,
+      pinned,
+      reason:
+          'what a delegating client sends or receives changed but '
+          'kSchedDelegateProtocol did not: a shared daemon of another '
+          'generation would misread it. Bump kSchedDelegateProtocol '
+          '(sched_protocol.dart) and record the new surface',
+    );
+    for (final String t in kSchedDelegateMessages) {
+      expect(kSchedMessageFields, contains(t));
+    }
+    expect(
+      kSchedDelegateMessages.intersection(<String>{'lease', 'release'}),
+      isEmpty,
+      reason: 'leases stay with the checkout\'s own daemon',
     );
   });
 
@@ -967,6 +1619,7 @@ void main() {
       runKey: 'rk',
       waitMax: Duration(minutes: 10),
       maxRun: Duration(minutes: 30),
+      priority: SchedPriority.gate,
     );
     final Map<String, Object?> j = w.toJson();
     expect(
@@ -980,6 +1633,50 @@ void main() {
     expect((back.work as SchedTestWork).coverage, isTrue);
     expect(back.snapshot!.tree, 't1');
     expect(back.maxRun, const Duration(minutes: 30));
+  });
+
+  test('a submit without priority (an older client) is normal; a priority '
+      'that names no class fails the request', () {
+    final String r = Directory.systemTemp.absolute.path.replaceAll(r'\', '/');
+    final Map<String, Object?> j = SchedSubmitWire(
+      id: 'j1',
+      kind: SchedJobKind.test,
+      label: 'job',
+      cwd: r,
+      worktreeRoot: r,
+      units: const <SchedUnit>[
+        SchedUnit(id: 0, path: 'test/a_test.dart', weightMs: 1),
+      ],
+      work: const SchedTestWork(package: 'fushi'),
+      localBookMb: 1,
+      localCapMb: 1,
+      localAllowed: true,
+      snapshot: null,
+      flutterVersion: null,
+      prepareKey: null,
+      nodes: null,
+      light: false,
+      worktreeExclusive: false,
+      runKey: null,
+      waitMax: null,
+      maxRun: null,
+    ).toJson();
+    expect(j.containsKey('priority'), isFalse, reason: 'normal is unsaid');
+    expect(SchedSubmitWire.fromJson(j).priority, SchedPriority.normal);
+    expect(
+      SchedSubmitWire.fromJson(<String, Object?>{
+        ...j,
+        'priority': 'gate',
+      }).priority,
+      SchedPriority.gate,
+    );
+    expect(
+      () => SchedSubmitWire.fromJson(<String, Object?>{
+        ...j,
+        'priority': 'urgent',
+      }),
+      throwsFormatException,
+    );
   });
 
   test('a lease and a job of one checkout, spelled differently, are one '

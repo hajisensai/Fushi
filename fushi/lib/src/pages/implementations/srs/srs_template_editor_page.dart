@@ -35,6 +35,7 @@ import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_template_duplicates.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/ai/ai_saved_prompt_picker.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
@@ -71,7 +72,6 @@ import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -160,7 +160,8 @@ class SrsTemplateEditorPage extends ConsumerStatefulWidget {
       _SrsTemplateEditorPageState();
 }
 
-class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
+class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
+    with StateResourceScope<SrsTemplateEditorPage> {
   final TextEditingController _front = TextEditingController();
   final TextEditingController _back = TextEditingController();
   final TextEditingController _css = TextEditingController();
@@ -212,7 +213,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
       _back,
       _css,
     ]) {
-      c.addListener(_onEdited);
+      listenTo(c, _onEdited);
     }
     unawaited(_load());
   }
@@ -220,6 +221,8 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    // 先摘监听再释放输入框控制器。
+    releaseResources();
     _front.dispose();
     _back.dispose();
     _css.dispose();
@@ -365,8 +368,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
     final SrsVisualCompileContext? ctx = _visualCtx;
     if (type == null || ctx == null) return null;
     final AiProviderConfig? provider = ref
-        .read(appProvider)
-        .prefsRepo
+        .read(preferencesRepositoryProvider)
         .resolveAiFeatureProvider(AiFeature.srsTemplate);
     // 没有可用提供商就一个请求都不发（BUG-2694）。
     if (provider == null) return t.ai_assist_no_provider;
@@ -745,7 +747,6 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final String title = _template?.name ?? t.srs_note_types_template_edit;
     return PopScope<Object?>(
@@ -756,8 +757,8 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
       child: FushiPageScaffold(
         title: title,
         masthead: true,
-        header: apple ? null : _buildTopBar(context, title),
-        actions: apple || masthead
+        header: _buildTopBar(context, title),
+        actions: masthead
             ? <Widget>[
                 for (final FushiToolbarItem item in <FushiToolbarItem>[
                   ?_aiItem,
@@ -1198,6 +1199,8 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage> {
                       showingAnswer: _previewAnswer,
                       bodyHtml: _previewAnswer ? shown.answer : shown.question,
                       css: _css.text,
+                      mediaAliases:
+                          _type?.mediaAliases ?? SrsMediaAliases.empty,
                       languageCode: language.isEmpty ? null : language,
                       fushiCard: _type?.builtinKey == kSrsBuiltinFushiCardKey,
                       onBridgeKey: (_) {},

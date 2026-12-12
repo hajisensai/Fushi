@@ -75,8 +75,8 @@ Future<VideoSheetHarness> _pumpSheet(
   // 旧 _sheet 默认 initialVideoFitMode=cover / initialImmersiveMode=lookupOnly；
   // schema 行现在从 prefs 读初值（prefs 默认 contain / fallback=shortcutAndLookup），
   // 先写穿 appModel 复现旧初值。
-  await harness.appModel.setVideoFitMode(initialVideoFitMode);
-  await harness.appModel.setVideoImmersiveMode(initialImmersiveMode);
+  await harness.appModel.prefsRepo.setVideoFitMode(initialVideoFitMode);
+  await harness.appModel.prefsRepo.setVideoImmersiveMode(initialImmersiveMode);
   final Widget sheet = buildVideoSheetUnderTest(
     harness: harness,
     host: buildTestVideoHost(
@@ -361,9 +361,11 @@ void main() {
         selectedTier = tier;
         selectedHq = hq;
         final VideoMpvConfig next = VideoMpvConfig.decode(
-          h.appModel.videoMpvConfig,
+          h.appModel.prefsRepo.videoMpvConfig,
         ).copyWith(highQuality: hq);
-        unawaited(h.appModel.setVideoMpvConfig(VideoMpvConfig.encode(next)));
+        unawaited(
+          h.appModel.prefsRepo.setVideoMpvConfig(VideoMpvConfig.encode(next)),
+        );
       },
     );
 

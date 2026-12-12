@@ -45,8 +45,10 @@ fi
 # registers them (tool/setup_worktree.ps1 and tool/bootstrap.sh both run this
 # script); guard: fushi/test/tools/git_merge_driver_registration_guard_test.dart.
 # Without a registration git falls back to its built-in line merge for the file.
-#   fushi-i18n-json   fushi/lib/i18n/*.i18n.json, merged by key
 #   fushi-bugs-index  docs/BUGS.md, merged by index row (count line regenerated)
+# (The UI strings had a key-level driver, fushi-i18n-json, until their source
+# was split by domain into fushi/i18n_src/; older refs' installers still
+# register it, which is harmless -- no attribute of this tree names it.)
 #
 # `git config` rewrites the whole shared config file on every write (through
 # config.lock and a rename), so installers running side by side (parallel
@@ -55,19 +57,13 @@ fi
 # literally: the guards read them from this file).
 config_differs() { [ "$(git config --get "$1" || true)" != "$2" ]; }
 if [ "$mode" = install ]; then
-if config_differs merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"; then
-  git config merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"
-fi
-if config_differs merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"; then
-  git config merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"
-fi
 if config_differs merge.fushi-bugs-index.name "Fushi BUGS.md index row-level merge"; then
   git config merge.fushi-bugs-index.name "Fushi BUGS.md index row-level merge"
 fi
 if config_differs merge.fushi-bugs-index.driver "sh tool/git_hooks/bugs_index_merge_driver.sh %O %A %B"; then
   git config merge.fushi-bugs-index.driver "sh tool/git_hooks/bugs_index_merge_driver.sh %O %A %B"
 fi
-echo "OK merge drivers registered (fushi-i18n-json, fushi-bugs-index)"
+echo "OK merge drivers registered (fushi-bugs-index)"
 fi
 
 hooks=$(git rev-parse --path-format=absolute --git-path hooks)
@@ -91,9 +87,13 @@ hooks=$(git rev-parse --path-format=absolute --git-path hooks)
 # registered below, one line per version and hook: the sha256 of the block as
 # written -- begin marker to end marker, LF, the version line left out. The
 # guard installs the blocks and fails when the text it gets is not the one
-# registered for block_version. Changing a block: bump block_version and ADD
-# the new lines (the guard prints them); a registered line is never edited or
-# removed, and two versions never register the same text.
+# registered for block_version. Changing a block: bump block_version, ADD
+# the new lines (the guard prints them) and save each new block as written to
+# tool/git_hooks/block_snapshots/v<version>/<hook>.block. Every registered line
+# must have that snapshot and equal its sha256, and every snapshot must be
+# registered, so a registered line cannot be edited or removed without the
+# guard going red; snapshots are only ever added. Two versions never register
+# the same text.
 #   fushi-hook-block-sha256 2 post-checkout bcaff1adc85c5aa5b39c0699c833c12ed1d61aaf20a61e71957b2cc7df708a64
 #   fushi-hook-block-sha256 2 post-merge 005a1a55b2af614bf963555e2cfd85ddc6bd2a0a401a0f1f88520928d71e6308
 #   fushi-hook-block-sha256 2 pre-commit e55523053898fc6ca885064491ad860f82354b448bc0058701ce28949f1f0c7c

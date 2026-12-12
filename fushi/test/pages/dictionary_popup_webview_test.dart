@@ -219,17 +219,22 @@ void main() {
       expect(source, contains('Future<void> _pushInstantScrollPreference()'));
       expect(
         source,
-        contains(
-          'final bool enabled = ref.read(appProvider).popupInstantScroll',
+        matches(
+          RegExp(
+            r'final bool enabled = ref\s*\.read\(preferencesRepositoryProvider\)'
+            r'\s*\.popupInstantScroll',
+          ),
         ),
         reason:
             'Theme/dependency changes must re-push the current preference '
             'into the already-loaded popup WebView.',
       );
-      expect(source, contains('appModel.popupInstantScroll'));
+      expect(source, contains('appModel.prefsRepo.popupInstantScroll'));
       expect(
         source,
-        contains('final bool popupInstantScroll = appModel.popupInstantScroll'),
+        contains(
+          'final bool popupInstantScroll = appModel.prefsRepo.popupInstantScroll',
+        ),
       );
       expect(
         source,
@@ -968,38 +973,24 @@ void main() {
         source,
         'Future<void> _showWindowsContextMenu(',
       );
-      // BUG-261/260 锚点范式：取 showMenu 所用 Overlay 的 RenderBox，把右键点映射到该
-      // Overlay 坐标系（吃掉界面大小 FittedBox 缩放残差），再据 Overlay 尺寸算 RelativeRect。
+      // BUG-261/260 → 反馈 LfgX1EKRTa / 1gDCLJDr8C：锚点换算收进统一右键菜单
+      // showFushiContextMenu（菜单路由在它自己所在的 Overlay 里把全局坐标映射过去，
+      // 吃掉界面大小 FittedBox 缩放残差），本方法不再自己算 RelativeRect。
+      final String masked = maskComments(body);
       expect(
-        // 版式无关（容忍 `dart format` 补的尾逗号与换行）；先掩注释，免得注释里的
-        // 同文字假绿。
-        RegExp(
-          r'Overlay\.of\(\s*context\s*,?\s*\)\s*\.context\s*\.findRenderObject\(\s*\)',
-        ).hasMatch(maskComments(body)),
+        masked.contains('showFushiContextMenu<_PopupContextMenuAction>('),
         isTrue,
-        reason: '锚点须落在 showMenu 所用 Overlay 坐标系（取该 Overlay 的 RenderBox）',
+        reason: '右键菜单走统一入口 showFushiContextMenu（指针处、M3E 菜单行）',
       );
       expect(
-        body.contains('overlayObject.globalToLocal(globalPosition)'),
+        masked.contains('globalPosition: globalPosition'),
         isTrue,
-        reason: '右键 globalPosition 沿真实渲染链映射到 Overlay 空间（吸收缩放残差）',
+        reason: '按下处全局坐标原样交给统一入口换算',
       );
       expect(
-        body.contains('RelativeRect.fromLTRB('),
-        isTrue,
-        reason: '右键位置转 RelativeRect 作菜单锚点',
-      );
-      expect(
-        body.contains('overlaySize.width - anchor.dx'),
-        isTrue,
-        reason: 'right/bottom 以 Overlay 尺寸算，与 anchor 同系（缩放画布空间）',
-      );
-      // 设计系统重做后 Flutter showMenu 换成共享的 showFushiMenu（同样吃
-      // RelativeRect 锚点、在同一 Overlay 里弹出），守卫钉新入口。
-      expect(
-        body.contains('showFushiMenu<_PopupContextMenuAction>('),
-        isTrue,
-        reason: '用 Flutter 菜单（showFushiMenu）弹 Fushi 自绘菜单',
+        masked.contains('RelativeRect'),
+        isFalse,
+        reason: '调用点不再手算 RelativeRect（守卫 context_menu_unified_guard_test）',
       );
     });
 

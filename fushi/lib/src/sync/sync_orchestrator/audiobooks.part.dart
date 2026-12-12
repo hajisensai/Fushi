@@ -6,29 +6,27 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
   /// 互联有声书播放进度 live 双向同步（BUG-471）。
   ///
   /// 与视频 [_syncVideoProgressLive] 完全对称（共享模板 [_syncPositionsLive]）。
-  /// client 听的远端有声书进度落 `audiobook_pos_<bookKey>` +
-  /// `audiobook_pos_at_<bookKey>` prefs（见 [AudiobookRepository.updatePositionMs]），
-  /// 但互联角色非对称：host 只跑 server，从不回灌自己的 `audiobook_pos_` pref，
-  /// 故「立即同步」点了进度不过去（云后端经 SyncManager 双向文件箱正常，互联缺这一段）。
+  /// client 听的远端有声书进度落 `audiobook_progress` 行（[AudiobookStateStore]），
+  /// 但互联角色非对称：host 只跑 server，从不回灌自己的进度，故「立即同步」点了
+  /// 进度不过去（云后端经 SyncManager 双向文件箱正常，互联缺这一段）。
   ///
-  /// 同步基底 = 「本地有 `audiobook_pos_<key>` prefs 的 bookKey」∪「本地 Audiobooks
-  /// 行的 bookKey」，只对 host 也有的 bookKey 同步（host 无该有声书时其 PUT 端点
-  /// 404 / 闸门 no-op，且 GET 无真相可拉，跳过省一次网络）。本地进度真相 =
-  /// `audiobook_pos_<bookKey>`（位置）+ `audiobook_pos_at_<bookKey>`（时间戳，
-  /// 旧数据无记 0）；写回落同一 prefs 键空间（同 resume/播放写）。
+  /// 同步基底 = 「本地有进度行的 progress key」∪「本地 Audiobooks 行的 bookKey」，只对
+  /// host 也有的身份同步（host 无该有声书时其 PUT 端点 404 / 闸门 no-op，且 GET 无真相
+  /// 可拉，跳过省一次网络）。本地进度真相 = 进度行的位置与戳（时刻未知记 0）；写回
+  /// 落同一行（同 resume / 播放写）。
   Future<void> _syncAudiobookProgressLive(
     SyncRunReport report,
     InterconnectSyncBackend backend,
   ) async {
-    // 同步基底：本地 Audiobooks 行 ∪ 本地有 audiobook_pos_<key> prefs 的 bookKey。
+    // 同步基底：本地 Audiobooks 行 ∪ 本地有进度行的 progress key。
+    final AudiobookStateStore state = AudiobookStateStore(_db);
+    final Map<String, AudiobookPosition> localPositions = await state
+        .allPositions();
+    final List<AudiobookRow> audiobookRows = await _db.getAllAudiobooks();
     final Set<String> localKeys = <String>{
-      for (final AudiobookRow ab in await _db.getAllAudiobooks()) ab.bookKey,
+      for (final AudiobookRow ab in audiobookRows) ab.bookKey,
+      ...localPositions.keys,
     };
-    final Map<String, String> allPrefs = await _db.getAllPrefs();
-    for (final String key in allPrefs.keys) {
-      final String? bookKey = audiobookKeyFromPositionPrefKey(key);
-      if (bookKey != null) localKeys.add(bookKey);
-    }
     if (localKeys.isEmpty) return;
 
     // 有声书进度是 host-truth 模型：只对 host 也有的有声书同步。先取 host 有声书
@@ -36,7 +34,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     //
     // 键必须用 [RemoteAudiobookInfo.identity]（srt-backed=bookKey；纯 SRT=uid），
     // 不能用裸 bookKey：纯 SRT standalone 的 bookKey 恒空串，用它建交集会让这类书
-    // 的 `audiobook_pos_<uid>` 永远落不进 hostKeys → 听书进度跨设备完全不同步——
+    // 的进度行（键 = uid）永远落不进 hostKeys → 听书进度跨设备完全不同步——
     // 而 host 端 get/putAudiobookPosition 本就按 identity（bookKey ∪ SrtBooks.uid）
     // 命中（BUG-1637）。空 identity（异常行）跳过不进集合。
     final Map<String, RemoteAudiobookInfo> hostById =
@@ -45,31 +43,57 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               in await backend.listRemoteAudiobooks())
             if (info.identity.isNotEmpty) info.identity: info,
         };
-    if (hostById.isEmpty) return;
+    // host 没有、但可以请 host 记 progress-only 记录的本地有声书：host 支持就把它们并进
+    // 本轮，从批量读出的记录取 host 侧（设计稿 2026-11-28 §6.2）。
+    final Set<String> progressOnlyCandidates = <String>{
+      for (final AudiobookRow ab in audiobookRows)
+        if (progressOnlyEligibleAudiobook(ab) &&
+            !hostById.containsKey(ab.bookKey))
+          ab.bookKey,
+    };
+    final Map<String, PlaybackPosition>? progressOnly =
+        await _progressOnlyPositionsForSweep(
+          report,
+          backend,
+          kind: ProgressOnlyPositionKind.audiobook,
+          candidates: progressOnlyCandidates,
+          localProgress: <String>{
+            for (final String key in progressOnlyCandidates)
+              if (_hasPlaybackProgress(
+                localPositions[key] ?? (positionMs: 0, updatedAtMs: 0),
+              ))
+                key,
+          },
+        );
+    if (hostById.isEmpty && progressOnly == null) return;
 
     final InterconnectPlaybackPositionSync sync =
         InterconnectPlaybackPositionSync(
           db: _db,
           backend: backend,
           kind: PlaybackPositionKind.audiobook,
+          progressOnlyKeys: progressOnly?.keys.toSet() ?? const <String>{},
         );
     await _syncPositionsLive(
       report,
       sync: sync,
-      // 与 [InterconnectPlaybackPositionSync.localPosition] 同口径，读上面已取来
-      // 的偏好快照，零查询。
+      // 与 [InterconnectPlaybackPositionSync.localValue] 同口径，读上面已取来
+      // 的进度快照，零查询。
       localFromSnapshot: (String identity) =>
-          sync.localPositionFromPrefs(identity, prefs: allPrefs),
+          localPositions[identity] ?? (positionMs: 0, updatedAtMs: 0),
       errorLabel: 'live audiobook progress',
       localKeys: localKeys,
-      hostKeys: hostById.keys.toSet(),
+      hostKeys: <String>{...hostById.keys, ...?progressOnly?.keys},
       titleOf: (String identity) {
         final String? title = hostById[identity]?.title;
         return title == null || title.isEmpty ? identity : title;
       },
       // 新 host 清单已内联断点（互联完整支持批次）→ 免逐本 GET；旧 host 清单无此
       // 字段（0@0）→ 退回逐本 GET（真无进度的书多打一次也无害，幂等）。
+      // progress-only 记录取上面那次批量读。
       readHost: (String bookKey) async {
+        final PlaybackPosition? record = progressOnly?[bookKey];
+        if (record != null) return record;
         final RemoteAudiobookInfo info = hostById[bookKey]!;
         if (info.positionUpdatedAtMs > 0) {
           return (
@@ -84,26 +108,18 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     // 有声书调轴双向收敛（互联完整支持批次；与视频 delay sweep 同范式）。
     // 「严格较新时间戳者胜」；两侧都无戳（旧数据/从未调过）无事可做。旧 host 无
     // /delay 端点 → push 404 静默吞（best-effort，不刷 report 噪音）。
+    final Map<String, AudiobookDelay> delaySnapshot = await state.allDelays();
     for (final String identity in localKeys) {
       final RemoteAudiobookInfo? info = hostById[identity];
       if (info == null) continue;
       try {
-        // 快照里两端调轴戳相等（既不推也不写回）→ 跳过，免每本每轮 2 次偏好
-        // 查询；否则照旧重读本地再判定、落地（快照只用来跳过，从不用来写）。
-        final String? snapshotAtRaw =
-            allPrefs[audiobookDelayAtPrefKey(identity)];
-        final int snapshotAt = snapshotAtRaw == null
-            ? 0
-            : PrefCodec.decode<int>(snapshotAtRaw, 0);
+        // 快照里两端调轴戳相等（既不推也不写回）→ 跳过，免每本每轮一次查询；
+        // 否则照旧重读本地再判定、落地（快照只用来跳过，从不用来写）。
+        final int snapshotAt = delaySnapshot[identity]?.updatedAtMs ?? 0;
         if (snapshotAt == info.delayUpdatedAtMs) continue;
-        final int localDelay = await _db.getPrefTyped<int>(
-          audiobookDelayPrefKey(identity),
-          0,
-        );
-        final int localAt = await _db.getPrefTyped<int>(
-          audiobookDelayAtPrefKey(identity),
-          0,
-        );
+        final AudiobookDelay local = await state.delay(identity);
+        final int localDelay = local.delayMs;
+        final int localAt = local.updatedAtMs;
         // 推 / 拉判定与落地原语同一判据（[syncStampNewer]：两侧毒戳按 0，BUG-3367 /
         // BUG-5716）：本机存着毒戳时不再每轮推它，远端是毒戳时不再每轮白进拉取分支；
         // 推上去的戳截到未来余量内。
@@ -123,11 +139,10 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           }
         } else if (syncStampNewer(info.delayUpdatedAtMs, localAt, nowMs: now)) {
           // 比较与写入同一事务（BUG-5610）：本轮清单是拉取前的快照，期间本机调轴
-          // 写下的更新值不能被它盖掉；值与戳一次提交。
-          await _db.applyStampedIntPrefIfNewer(
-            valueKey: audiobookDelayPrefKey(identity),
-            stampKey: audiobookDelayAtPrefKey(identity),
-            value: info.delayMs,
+          // 写下的更新值不能被它盖掉；值与戳同一行一次写下。
+          await state.applyDelayIfNewer(
+            identity,
+            delayMs: info.delayMs,
             stampMs: info.delayUpdatedAtMs,
           );
         }
@@ -175,7 +190,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     for (final AudiobookRow ab in localAudiobooks) {
       if (await audiobookAudioIsIntact(
         audioPathsJson: ab.audioPathsJson,
-        audioRoot: ab.audioRoot,
+        audioRoot: rootRegistry.tryResolveNullable(ab.audioRoot),
       )) {
         localKeys.add(ab.bookKey);
       }
@@ -236,7 +251,13 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           );
       if (hostTombstones != null) {
         for (final String key in diff.toPush) {
-          final SrtBookRow? srt = await _db.getSrtBookByBookKey(key);
+          // key 是 wire 身份（srt-backed 有声书 = 正文 bookKey）：经单一身份换算出它名下的
+          // 配对行（v183 I1），不按 book_key 猜。
+          final SrtBookRow? srt =
+              (await loadAudiobookIdentityRowsByWireIdentity(
+                _db,
+                key,
+              ))?.srtBook;
           if (_hostVetoesPush(
             hostTombstones,
             kinds: const <SyncTombstoneKind>[

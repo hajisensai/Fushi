@@ -1,0 +1,6 @@
+## BUG-5914 · heavy-dart-test-outside-repo-crash
+- **报告**：2026-12-07（合并任务观察：`cd fushi && dart tool/heavy.dart -- dart test ...` 跑 fushi/ 之外的包测试时 heavy.dart 自身抛 `FormatException: Missing extension byte`，未留堆栈）
+- **真实性**：❌ 未复现（2026-12-07，base a76e4a3e20）。已试：worktree 与主 checkout 里 `flutter test ../packages/fushi_core/test/book_key_guard_test.dart --no-pub`（含中文 GBK 的 OS 错误输出，透传正常，exit 1 为测试本身预期红）；`cd packages/fushi_core|fushi_engine && dart ../../fushi/tool/heavy.dart -- dart test test/...`（经 dist 调度，PASSED）；仓库外临时包 `dart test`（exit 0）。`cd fushi && dart tool/heavy.dart -- dart test ../packages/...` 在 fushi/ 下被 heavy 的 Flutter SDK 守卫直接拒绝（给出 flutter test 写法），到不了崩溃处。
+- **[ ] ① 未修复** — 无堆栈无法定根因。`Missing extension byte` 是严格 `utf8.decode` / `utf8.decoder` 的信息（allowMalformed 的路径不会抛）。严格解码的候选点（child 输出 / git 输出按 UTF-8 严格解，而来源可能是 GBK 本地化文本或非 UTF-8 文件名）：`fushi/tool/heavy.dart:585,589`（analyze 拆分子进程 stdout/stderr）、`fushi/tool/sched/sched_dist_job.dart:342,383,384`（`git show` / `hash-object` 输出）、`fushi/tool/sched/sched_exes.dart:125`（Chrome 探测）、`fushi/tool/sched/sched_protocol.dart:667`（调度器 socket 行）。主 checkout 里存在文件名为 GBK 乱码的未跟踪文件（`services/leaderboard/decision-files/...`、`services/leaderboard/nul`），`git add -A` 在那里报错，疑与「主 checkout 下跑」有关。下次再现时请保留完整堆栈（heavy 的 stderr）再定位，不要用 allowMalformed 掩盖。
+- **[ ] ② 未加自动化测试** — 同上，待根因。
+- **备注**：本条为验真结果，未改任何代码。

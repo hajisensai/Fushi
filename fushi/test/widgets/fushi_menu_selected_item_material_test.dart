@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuPointerPosition, showFushiMenu;
 import 'package:material_ui/material_ui.dart';
 
 /// MD3 菜单的当前项（initialValue）底色必须由 [Material] 承载：此前用 DecoratedBox
@@ -28,7 +28,7 @@ void main() {
     );
     showFushiMenu<int>(
       context: host,
-      position: const RelativeRect.fromLTRB(20, 20, 300, 300),
+      positionBuilder: fushiMenuPointerPosition(const Offset(20, 20)),
       initialValue: 1,
       items: const <PopupMenuEntry<int>>[
         PopupMenuItem<int>(value: 0, child: ListTile(title: Text('Alpha'))),

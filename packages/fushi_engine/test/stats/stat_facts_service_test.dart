@@ -9,6 +9,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:test/test.dart';
 
+import '../../../fushi_core/test/support/file_test_database.dart';
+
 const int _profile = 1;
 
 int _seq = 0;
@@ -62,10 +64,10 @@ void main() {
   Future<StatFacts> load({StatFactsScope scope = StatFactsScope.all}) =>
       loadStatFacts(db, activityLimit: 0, profileId: _profile, scope: scope);
 
-  test('releaseCached 放掉缓存：之后同一请求重读', () async {
+  test('releaseAllCached 放掉缓存：之后同一请求重读（不经库实例）', () async {
     final StatFacts first = await load();
     expect(identical(await load(), first), isTrue);
-    StatFactsService.of(db).releaseCached();
+    StatFactsService.releaseAllCached();
     final StatFacts again = await load();
     expect(identical(again, first), isFalse);
     expect(_chars(again), 100);
@@ -150,8 +152,12 @@ void main() {
   test('别的连接（别的进程）提交的写入作废缓存', () async {
     final Directory dir = await Directory.systemTemp.createTemp('stat_facts_');
     final File file = File('${dir.path}/main.db');
-    final FushiDatabase a = FushiDatabase.forTesting(NativeDatabase(file));
-    final FushiDatabase b = FushiDatabase.forTesting(NativeDatabase(file));
+    final FushiDatabase a = FushiDatabase.forTesting(
+      fileTestNativeDatabase(file),
+    );
+    final FushiDatabase b = FushiDatabase.forTesting(
+      fileTestNativeDatabase(file),
+    );
     try {
       await _addSegment(a, chars: 10);
       final StatFacts first = await loadStatFacts(

@@ -139,9 +139,9 @@ ModuleId? moduleOfSettingsDestination(SettingsDestinationId id) => switch (id) {
   SettingsDestinationId.interconnect => ModuleId.sync,
 };
 
-/// 某个设置一级分类此刻是否该出现。挂给 `SettingsDestination.visible` 即可同时
-/// 满足「列表看不见 + 搜索搜不到 + 主从详情不可选」——三条渲染路径共用
-/// `isVisible`。
+/// 某个设置一级分类此刻是否该出现。`SettingsDestination.isVisible` 按分类 id 自动读它，
+/// 同时满足「列表看不见 + 搜索搜不到 + 主从详情不可选」——三条渲染路径共用 `isVisible`，
+/// 各分类不再手写模块门。
 bool isSettingsDestinationVisible(
   SettingsDestinationId id,
   ModuleVisibility visibility,

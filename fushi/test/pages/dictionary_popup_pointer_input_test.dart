@@ -143,7 +143,7 @@ void main() {
                   onTextSelected: (_, __, ___, ____) {},
                   onLinkClick: (_, __) {},
                   onMineEntry: (_) async => const MinePopupResult(),
-                  onDuplicateCheck: (_, __) async => false,
+                  onDuplicateCheck: (_, __, _) async => false,
                   inputSpec: spec,
                   onHostInputToken: tokens.add,
                   debugHostOwnsPointer: hostOwnsPointer,
@@ -301,7 +301,7 @@ void main() {
                     onTextSelected: (_, __, ___, ____) {},
                     onLinkClick: (_, __) {},
                     onMineEntry: (_) async => const MinePopupResult(),
-                    onDuplicateCheck: (_, __) async => false,
+                    onDuplicateCheck: (_, __, _) async => false,
                     inputSpec: spec,
                     onHostInputToken: tokens.add,
                     // 平台视图（WebView）在弹窗里持有的那个 Flutter 焦点节点。
@@ -370,7 +370,7 @@ void main() {
                 onTextSelected: (_, __, ___, ____) {},
                 onLinkClick: (_, __) {},
                 onMineEntry: (_) async => const MinePopupResult(),
-                onDuplicateCheck: (_, __) async => false,
+                onDuplicateCheck: (_, __, _) async => false,
                 inputSpec: const DictionaryPopupInputSpec(
                   keyTokens: <String>['ArrowLeft', 'ArrowRight', 'Escape'],
                 ),

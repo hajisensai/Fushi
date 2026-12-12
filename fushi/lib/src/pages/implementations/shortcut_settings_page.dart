@@ -43,6 +43,8 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -63,7 +65,9 @@ import 'package:fushi/src/shortcuts/visual/gamepad_button_widget.dart';
 import 'package:fushi/src/shortcuts/visual/gamepad_glyphs.dart';
 import 'package:fushi/src/shortcuts/visual/gamepad_layout_view.dart';
 import 'package:fushi/src/shortcuts/visual/keyboard_layout_view.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'shortcut_settings/action_tile.part.dart';
 part 'shortcut_settings/binding_edit_dialog.part.dart';
 part 'shortcut_settings/shortcut_browser.part.dart';
@@ -125,21 +129,14 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
     _hotKeyBackendKind =
         GlobalLookupController.instance.hotKeyStatus.value?.kind ??
         GlobalLookupController.platformHotKeyBackendKind;
-    GlobalLookupController.instance.hotKeyStatus.addListener(
+    listenTo(
+      GlobalLookupController.instance.hotKeyStatus,
       _onHotKeyStatusChanged,
     );
     _gamepadBrand = ReaderFushiSource.instance.gamepadGlyphBrand;
     // Surface the hint only on a gamepad-related surface (this settings page),
     // never as a startup popup — a mouse/keyboard-only user is not nagged.
     unawaited(_checkGameInputAvailability());
-  }
-
-  @override
-  void dispose() {
-    GlobalLookupController.instance.hotKeyStatus.removeListener(
-      _onHotKeyStatusChanged,
-    );
-    super.dispose();
   }
 
   /// TODO-1223: asks the platform whether the controller backend is available
@@ -159,7 +156,10 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
   }
 
   Future<void> _save() async {
-    await saveShortcutRegistry(_registry, ReaderFushiSource.instance);
+    await saveShortcutRegistry(
+      _registry,
+      ref.read(preferencesRepositoryProvider).core,
+    );
   }
 
   Future<void> _confirmResetScope(ShortcutScope scope) async {
@@ -487,7 +487,9 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-      child: FushiInlineNotice(message: t.shortcut_gamepad_unavailable_hint),
+      child: FushiInlineNotice(
+        message: t.shortcut_gamepad_gameinput_missing_hint,
+      ),
     );
   }
 
@@ -558,7 +560,8 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
           icon: FushiIcons.info,
           showIcon: true,
         ),
-      // 纯弹窗内滚轮触发，用户看不到「在哪儿按」时会以为没生效，故给一行说明。
+      // 查词弹窗：讲清「弹窗开着时生效、指针不必在弹窗上」，否则用户会以为要先把
+      // 鼠标挪进弹窗才能按。
       // 手柄查词模式：键只在模式开启时生效，进入方式在通用设置里选，讲清楚在哪儿按。
       if (scope == ShortcutScope.controllerLookup)
         AdaptiveSettingsRow(
@@ -568,7 +571,7 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
         ),
       if (scope == ShortcutScope.dictionaryPopup)
         AdaptiveSettingsRow(
-          title: t.shortcut_scope_dictionary_popup_note,
+          title: t.shortcut_scope_dictionary_popup_open_note,
           icon: FushiIcons.info,
           showIcon: true,
         ),
@@ -605,9 +608,9 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
           subtitle: t.shortcut_global_external_enabled_hint,
           icon: FushiIcons.keyboard,
           showIcon: true,
-          value: appModel.appExternalHotkeysEnabled,
+          value: appModel.prefsRepo.appExternalHotkeysEnabled,
           onChanged: (bool value) async {
-            await appModel.setAppExternalHotkeysEnabled(value);
+            await appModel.prefsRepo.setAppExternalHotkeysEnabled(value);
             await GlobalLookupController.instance
                 .applyAppExternalTriggersEnabled();
             if (mounted) setState(() {});
@@ -630,9 +633,9 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
           subtitle: t.shortcut_lookup_page_escape_minimize_hint,
           icon: Icons.minimize_outlined,
           showIcon: true,
-          value: appModel.lookupPageEscapeMinimizesWindow,
+          value: appModel.prefsRepo.lookupPageEscapeMinimizesWindow,
           onChanged: (bool value) async {
-            await appModel.setLookupPageEscapeMinimizesWindow(value);
+            await appModel.prefsRepo.setLookupPageEscapeMinimizesWindow(value);
             if (mounted) setState(() {});
           },
         ),
@@ -723,7 +726,6 @@ class _ShortcutSettingsPageState extends BasePageState<ShortcutSettingsPage> {
   Widget build(BuildContext context) {
     final SettingsContext settingsContext = SettingsContext(
       context: context,
-      appModel: appModel,
       ref: ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {

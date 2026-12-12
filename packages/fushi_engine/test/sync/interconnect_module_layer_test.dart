@@ -42,7 +42,9 @@ const String _peerToken = 'peer-token-1';
 
 /// 迁移前（815279ce19，即 develop d095b87a48 + 设计稿）的服务器在 [_startFull] 同样装配下 `/api/capabilities` 的原文，
 /// 加上之后新增、与模块层无关的能力位（`liveLibrary.onlineItems`，在线源条目同步 1037455d2a；
-/// `liveLibrary.videoSidecarAudio`，远端外挂音轨 1f681d0624 / BUG-5509）。
+/// `liveLibrary.videoSidecarAudio`，远端外挂音轨 1f681d0624 / BUG-5509；`liveLibrary.progressOnly`，
+/// host 替 client 记进度，外部 PR #4665；`liveLibrary.progressOnlyMangaChapters`，在线源漫画章状态的
+/// progress-only 记录，外部 PR #4666）。
 /// `torrentEngine.features`：测试桩只给 supported、不给能力，能力单层化后「未知」
 /// 按全套宣告（真实 host 引擎未起时本来就宣告全套 + 两个 null 位，wire 不变）。
 const String _kLegacyCapabilitiesJson =
@@ -66,7 +68,7 @@ const String _kLegacyCapabilitiesJson =
     'tleDvd":false,"videoClipAudioDiscTitleDvdAngle":false,"videoSubtitle'
     'Backfill":false,"videoGraphicSubtitleTrack":false,"videoMetadataOrde'
     'ring":false,"serviceConfig":false,"sourceShare":false,"pluginRelay":'
-    'false,"profileTransfer":false},"tls":{"enabled":false},"pairing":{"v'
+    'false,"profileTransfer":false,"bookFinishMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false},"tls":{"enabled":false},"pairing":{"v'
     '2":true}}';
 
 class _OcrService implements MangaOcrService {
@@ -1995,6 +1997,10 @@ void main() {
       'music: GET /api/library/music/**? → credential @music.videoMatch',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
       'music: * /api/library/music/** → credential @music',
+      // 限时远程调试（拍板台 Q-VhIhw-1v）：拉日志要本机窗口开着（功能 = 窗口），收件箱只要宿主接了。
+      'remoteDebug: GET /api/debug/status → pairedPeer @remoteDebugFeed',
+      'remoteDebug: GET /api/debug/logs → pairedPeer @remoteDebugFeed',
+      'remoteDebug: POST /api/debug/inbox → pairedPeer @remoteDebugInbox',
       'mangaChapterProgress: * /api/library/manga-chapter-progress/** → credential @mangaChapterProgress',
       'lookup: GET/HEAD /api/lookup/audio/file → ticket(查词音频短时 id)',
       'lookup: POST /api/lookup/dictionary → credential @lookup',
@@ -2023,6 +2029,7 @@ void main() {
       'libraryDictionaries: * /api/library/dictionaries/** → credential @library',
       'libraryBooks: * /api/library/book-progress → credential @bookProgressBatch',
       'libraryBooks: * /api/library/books/** → credential @library',
+      'libraryProgressOnly: GET /api/library/progress-only-positions → credential @progressOnly',
       'libraryLocalAudio: * /api/library/localaudio/** → credential @library',
       'libraryAudiobooks: * /api/library/audiobooks/** → credential @library',
       'libraryVideos: GET /api/library/videos/**? → ticket(视频流 token) @library',
@@ -2036,6 +2043,7 @@ void main() {
       'libraryVideoMetadata: * /api/library/metadata/** → credential @videoMetadata',
       'libraryTags: * /api/library/tags → credential @tags',
       'libraryMediaLinks: * /api/library/media-links → credential @mediaLinks',
+      'libraryBookFinishMarks: * /api/library/book-finish-marks → credential @bookFinishMarks',
       'libraryOnlineItems: * /api/library/online-items → credential @onlineItems',
       'tombstones: * /api/tombstones → credential @tombstones',
       'libraryState: * /api/library/aggregate → credential @library',

@@ -31,7 +31,6 @@ import 'package:fushi/src/utils/net/github_mirrors.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -39,10 +38,11 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_primary_action.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -1160,7 +1160,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
             families: families,
             script: _script,
             subtitleStyle: VideoSubtitleStyle.decode(
-              appModel.videoSubtitleStyle,
+              appModel.prefsRepo.videoSubtitleStyle,
             ),
           ),
         ],
@@ -1389,14 +1389,14 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     await adaptiveModalSheet<void>(
       context: context,
       builder: (BuildContext sheetContext) {
-        final bool apple = isGlassDesign(sheetContext);
+        final _FontDetailSheetStyle style = _FontDetailSheetStyle.of(
+          sheetContext,
+        );
         return Material(
-          color: apple
-              ? appleColorsOf(sheetContext).secondaryGroupedBackground
-              : Theme.of(sheetContext).colorScheme.surfaceContainerLow,
+          color: style.background,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.vertical(
-              top: Radius.circular(apple ? 12 : 28),
+              top: Radius.circular(style.topRadius),
             ),
           ),
           clipBehavior: Clip.antiAlias,
@@ -1419,33 +1419,19 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     );
   }
 
-  /// 右键 / 长按 / 「更多」钮的上下文菜单。坐标经 Overlay globalToLocal 消掉
-  /// FushiAppUiScale 缩放（BUG-781 同族纪律）。
+  /// 右键 / 长按 / 「更多」钮的上下文菜单。锚点换算由 [showFushiContextMenu]
+  /// 在菜单路由的 Overlay 里做（BUG-781 同族收口）。
   Future<void> _showFontMenu(int index, Offset globalPosition) async {
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    final Offset anchor = overlay.globalToLocal(globalPosition);
     final CustomFontCatalogRow row = _fonts[index];
-    PopupMenuItem<String> item(String value, IconData icon, String label) =>
-        PopupMenuItem<String>(
-          value: value,
-          child: Row(
-            children: <Widget>[
-              FushiIcon(icon, size: 20),
-              const SizedBox(width: 12),
-              Flexible(child: Text(label)),
-            ],
-          ),
-        );
+    FushiPopupMenuItem<String> item(
+      String value,
+      IconData icon,
+      String label,
+    ) => FushiPopupMenuItem<String>(value: value, icon: icon, label: label);
     final Map<FontTarget, String> unsupported = _unsupportedTargetsFor(row);
-    final String? action = await showFushiMenu<String>(
+    final String? action = await showFushiContextMenu<String>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(anchor, anchor),
-        Offset.zero & overlay.size,
-      ),
+      globalPosition: globalPosition,
       items: <PopupMenuEntry<String>>[
         item('details', FushiIcons.info, t.font_library_details),
         const PopupMenuDivider(),
@@ -1485,34 +1471,17 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   }
 
   Future<void> _showAddMenu(BuildContext anchorContext) async {
-    final RenderObject? box = anchorContext.findRenderObject();
-    final Offset at = box is RenderBox && box.hasSize
-        ? box.localToGlobal(box.size.bottomRight(Offset.zero))
-        : Offset.zero;
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    final Offset anchor = overlay.globalToLocal(at);
-    PopupMenuItem<VoidCallback> item(
+    FushiPopupMenuItem<VoidCallback> item(
       IconData icon,
       String label,
       VoidCallback run,
-    ) => PopupMenuItem<VoidCallback>(
-      value: run,
-      child: Row(
-        children: <Widget>[
-          FushiIcon(icon, size: 20),
-          const SizedBox(width: 12),
-          Flexible(child: Text(label)),
-        ],
-      ),
-    );
+    ) => FushiPopupMenuItem<VoidCallback>(value: run, icon: icon, label: label);
     final VoidCallback? run = await showFushiMenu<VoidCallback>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(anchor, anchor),
-        Offset.zero & overlay.size,
+      // 锚在按钮右下角这一点（与改造前同位），换算交给菜单路由。
+      positionBuilder: fushiMenuAnchorPosition(
+        anchorContext,
+        rect: (Size size) => Rect.fromLTWH(size.width, size.height, 0, 0),
       ),
       items: <PopupMenuEntry<VoidCallback>>[
         item(
@@ -1889,7 +1858,16 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   @override
   Widget build(BuildContext context) {
     _ensureResolved();
-    final bool apple = isGlassDesign(context);
+    // 「导入字体文件」是主操作：MD3 挂扩展 FAB；Apple 没有 FAB，它已是页头「+」
+    // 菜单的首项（iOS / macOS 的添加动作在导航栏），不另挂导航栏钮。
+    final FushiPrimaryAction importFile = FushiPrimaryAction(
+      icon: FushiIcons.importFile,
+      label: t.font_library_import_fab,
+      tooltip: t.custom_fonts_import_file,
+      fabKey: const ValueKey<String>('font-library-import-fab'),
+      onPressed: _fontsLoading ? null : _importFontFile,
+      inNavBar: false,
+    );
     return SettingsKitScaffold(
       // 带作用域进来时把用途写进标题：用户从「设置·游戏·Hook 文本字体」点进来，
       // 看到的是同一个全量字体库，不说明的话没法知道自己新导入的字体会挂到哪。
@@ -1931,17 +1909,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
           ),
         ),
       ],
-      // Apple 没有 FAB：「导入字体文件」已是页头「+」菜单的首项（iOS / macOS
-      // 的添加动作在导航栏），MD3 才另挂扩展 FAB。
-      floatingActionButton: apple
-          ? null
-          : FushiFab(
-              key: const ValueKey<String>('font-library-import-fab'),
-              icon: const FushiIcon(FushiIcons.importFile),
-              label: Text(t.font_library_import_fab),
-              tooltip: t.custom_fonts_import_file,
-              onPressed: _fontsLoading ? null : _importFontFile,
-            ),
+      floatingActionButton: importFile.fab(context),
       // 字体库正文（CustomScrollView）首个 sliver 吃页头让位，滚到页头底下。
       bodyConsumesTopPadding: true,
       bodyBuilder:
@@ -2006,19 +1974,13 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
                                 child: SizedBox(
                                   width: _detailPanelWidth,
                                   child: Material(
-                                    color: apple
-                                        ? appleColorsOf(
-                                            context,
-                                          ).secondaryGroupedBackground
-                                        : Theme.of(
-                                            context,
-                                          ).colorScheme.surfaceContainerLow,
+                                    color: _FontDetailSheetStyle.of(
+                                      context,
+                                    ).background,
                                     shape: RoundedRectangleBorder(
-                                      borderRadius: apple
-                                          ? const BorderRadius.all(
-                                              Radius.circular(12),
-                                            )
-                                          : FushiM3eShape.containerLargeRadius,
+                                      borderRadius: _FontDetailSheetStyle.of(
+                                        context,
+                                      ).sideRadius,
                                     ),
                                     clipBehavior: Clip.antiAlias,
                                     child: _detailPanelFor(
@@ -2271,4 +2233,39 @@ class _RecommendedFontsPageState extends State<RecommendedFontsPage> {
       ],
     );
   }
+}
+
+/// 窄屏字体详情 sheet 的样式契约：MD3 surfaceContainerLow + 28 顶圆角；Apple
+/// secondaryGroupedBackground + 12 顶圆角。
+@immutable
+class _FontDetailSheetStyle implements FushiSkinStyle {
+  const _FontDetailSheetStyle({
+    required this.background,
+    required this.topRadius,
+    required this.sideRadius,
+  });
+
+  factory _FontDetailSheetStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_FontDetailSheetStyle>(
+        context,
+        material: () => _FontDetailSheetStyle(
+          background: Theme.of(context).colorScheme.surfaceContainerLow,
+          topRadius: 28,
+          sideRadius: FushiM3eShape.containerLargeRadius,
+        ),
+        apple: () => _FontDetailSheetStyle(
+          background: appleColorsOf(context).secondaryGroupedBackground,
+          topRadius: 12,
+          sideRadius: const BorderRadius.all(Radius.circular(12)),
+        ),
+      );
+
+  /// sheet 底色。
+  final Color background;
+
+  /// sheet 顶部圆角。
+  final double topRadius;
+
+  /// 宽屏侧栏面板圆角。
+  final BorderRadius sideRadius;
 }

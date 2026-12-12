@@ -24,6 +24,13 @@ import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 
+import '../helpers/video_progress_seed.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 排序交互重设计层次 A（spec 2026-07-12）：视频库「排序方式」菜单端到端接线。
 ///
 /// 锁死三件事：①默认「最近观看」= watch-stats 最新者在前、无记录退导入时间
@@ -117,17 +124,17 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/beta'),
         title: const Value('Beta'),
-        videoPath: const Value('/abs/beta.mp4'),
-        lastPositionMs: const Value(60000),
+        videoPath: Value(rootRegistry.toStored('/abs/beta.mp4')),
         importedAt: Value(DateTime(2026, 1, 2).millisecondsSinceEpoch),
       ),
     );
+    await seedVideoProgress(db, 'video/beta', positionMs: 60000);
     // Alpha 第10话：导入最新（1/3），无观看记录。
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value('video/a10'),
         title: const Value('Alpha 第10话'),
-        videoPath: const Value('/abs/a10.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/a10.mp4')),
         importedAt: Value(DateTime(2026, 1, 3).millisecondsSinceEpoch),
       ),
     );
@@ -136,7 +143,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/a9'),
         title: const Value('Alpha 第9话'),
-        videoPath: const Value('/abs/a9.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/a9.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
@@ -151,7 +158,7 @@ void main() {
         title: 'Beta',
         startAt: watchedAt.millisecondsSinceEpoch - 1000,
         endAt: watchedAt.millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(watchedAt),
+        dateKey: _kCal.dateKeyOf(watchedAt),
         hour: watchedAt.hour,
         durationMs: const Value(1000),
         chars: const Value(1),

@@ -17,6 +17,11 @@ import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 class _Backend implements MusicOutputBackend {
   final StreamController<MusicBackendEvent> controller =
       StreamController<MusicBackendEvent>.broadcast(sync: true);
@@ -133,6 +138,7 @@ void main() {
           toggleFloatingLyricStream: Stream<void>.empty(),
         ),
         database: () => null,
+        statCalendar: () => _kCal,
         studyIdleTimeout: () => const Duration(minutes: 10),
       ),
       database: () => db,

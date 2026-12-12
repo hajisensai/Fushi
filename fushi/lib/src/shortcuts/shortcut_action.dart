@@ -262,26 +262,37 @@ enum ShortcutScope {
       // 鼠标本轮接上，**两条腿**——因为本页正文是原生 WebView，指针归谁按平台不同
       // （见 `hostOwnsWebViewPointerInput`）：指针归宿主时走页面根 [Listener] 的
       // `_handleMangaPointerDown`；归 WebView 时走页内 JS 鼠标桥
-      // （`onMangaMouseButton`）回传 `_handleNativeNavigationKey`。两条互斥安装，
-      // 且都汇进与键盘/手柄同一个 `_executeReaderInputAction`。
+      // （`onMangaMouseButton`）回传 `MangaReaderInputController.handleBridgeToken`。两条互斥安装，
+      // 且都汇进与键盘/手柄同一个 `MangaReaderInputController.execute`。
       case manga:
         return const <ShortcutChannel>{
           ShortcutChannel.keyboard,
           ShortcutChannel.gamepad,
           ShortcutChannel.mouse,
         };
-      // 查词弹窗：滚轮（上/下一个词条）+ 键盘（制卡）+ 手柄。滚轮/键盘不经
-      // resolve —— 绑定由 popup_settings_injection 序列化后注入给 popup.js，
-      // 命中判定在 JS 侧（弹窗内容是 WebView，输入事件先到它的 JS）；键盘通道的
-      // 取用点同样是 `bindingsFor(popupMineEntry).keyboardBindings`。
-      // 手柄（P2）走 Dart 侧：GamepadService 在页面 Actions 未消费后按
-      // `resolve(ShortcutSurface.dictionaryPopup, ...)` 解析，经
-      // DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS（词条导航/制卡/发音）。
+      // 查词弹窗：滚轮（上/下一个词条）+ 键盘 + 手柄，四个动作每条通道都可绑。
+      // 滚轮两条腿，按指针落点互斥：指针在弹窗矩形之内时滚轮先到弹窗 WebView，绑定由
+      // popup_settings_injection 注入给 popup.js、命中判定在 JS 侧；指针在弹窗矩形之外
+      // （字幕 / 正文上）时滚轮落到 LookupDismissBarrier，经
+      // `resolveDictionaryPopupWheelAction(WheelShortcutInput)` 按宿主界面计划里的弹窗
+      // 覆盖层解析，命中经 DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS。
+      // 键盘与手柄在 app 内走 Dart 侧：弹窗是每个界面分派计划里的条件覆盖层，页面
+      // 处理器经 surface_shortcut_dispatch.dart 的共享入口解析，命中经
+      // DictionaryPopupGamepadRegistry 的钩子调进弹窗 JS（BUG-5968 之前键盘只有视频页
+      // 手接的制卡一个键可达）。app 外的裸 WebView2 表面没有 Dart 宿主，键盘绑定注入
+      // 给 popup.js 自己判定（window.__fushiPopupKeyBindings）。
+      // 鼠标（中键 / 右键 / 侧键，只在 app 内）：弹窗可见时一次按下只有两个落点，两半都
+      // 经 `routeDictionaryPopupInputToken` 按宿主界面计划里的弹窗覆盖层解析——弹窗矩形
+      // 之外是 LookupDismissBarrier 的非主键回调（宿主 `onDismissBarrierNonPrimaryButton`），
+      // 之内是弹窗表面回传的 `Mouse<n>` token（Windows 宿主 Listener / 其余平台 JS 桥）；
+      // 两处都没认领的按下落到 app 根 `_handleGlobalPointerDown`，它先问弹窗覆盖层。
+      // 出厂表不给弹窗动作配鼠标键。app 外的裸弹窗表面没有鼠标通道（不注入）。
       case dictionaryPopup:
         return const <ShortcutChannel>{
           ShortcutChannel.wheel,
           ShortcutChannel.keyboard,
           ShortcutChannel.gamepad,
+          ShortcutChannel.mouse,
         };
     }
   }
@@ -345,7 +356,7 @@ enum ShortcutAction {
   readerOpenGallery(ShortcutScope.reader, 'reader_open_gallery'),
   readerOpenStatistics(ShortcutScope.reader, 'reader_open_statistics'),
   readerOpenAudiobook(ShortcutScope.reader, 'reader_open_audiobook'),
-  // 一键停 / 续阅读统计计时（执行体 = _toggleStudyClockManualPause，与状态行 /
+  // 一键停 / 续阅读统计计时（执行体 = ReaderStudyClockController.toggleManualPause，与状态行 /
   // 播放条内联读数里那颗 [ReaderStudyClockButton] 同一入口）。此前停表只能用指针
   // 点那颗键，键盘 / 手柄用户中途离开得先唤出底栏再找按钮。默认键盘 P（reader+
   // audiobook 界面内未被占用；video 的 P 在另一个界面）。手柄留空，用户可自绑。
@@ -430,6 +441,11 @@ enum ShortcutAction {
   // wrapWithGlobalNavigation 的键盘 / Android 手柄键事件 / 鼠标，桌面手柄经
   // GamepadService 的 global 兜底），都交给 [runGlobalCommandAction]。三平台默认空绑定。
   globalOpenPendingCards(ShortcutScope.global, 'global_open_pending_cards'),
+  // 卡顿黑匣子「标记刚才卡了」（用户 2026-11-29）：把最近 30 s 的采样、操作轨迹与深度
+  // 归因冻结成一条记录（jank_black_box.dart），给工具没判成卡顿、但用户觉得不顺的情形。
+  // 执行体与「打开待发卡片」同一条路（[runGlobalCommandAction]），不依赖导航与模块，
+  // 总是认领。默认桌面 Ctrl+Shift+J（macOS ⌘⇧J），手柄留空。
+  globalMarkJank(ShortcutScope.global, 'global_mark_jank'),
 
   // 「唤出上下文菜单（右键菜单）」的**按钮归属声明**。它不进任何执行回调表——菜单的
   // 执行体分散在各卡片 / 各媒体表面自己的 `showMenu`，本动作只回答一件事：这次按下的
@@ -854,7 +870,7 @@ enum ShortcutAction {
   // 执行体同样登记在 GlobalLookupController._osHotKeyActions（本 scope 的动作一律由
   // 它读绑定注册进 hotkey_manager / GlobalShortcuts portal，不经页面派发）；播放控制
   // 落到 app 级 `AudiobookSession.controller`（悬浮窗按钮走的同一个控制器），显隐落到
-  // `AppModel.setFloatingLyricEnabled`（设置页开关的同一个置位入口，窗与意图 pref
+  // `AudiobookSessionHost.setFloatingLyricEnabled`（设置页开关的同一个置位入口，窗与意图 pref
   // 原子同步）。没有活动的有声书会话时什么都不做（记日志），不偷偷改 pref。
   //
   // 键盘-only，理由同 globalExternalOpenLookupPage。桌面默认**不绑键**：OS 级热键
@@ -915,10 +931,12 @@ enum ShortcutAction {
   // 常返回多个词条（.entry），这两个动作把弹窗的词条级焦点（蓝三角 .entry-current）
   // 移到相邻词条并滚进视口。默认 Alt+滚轮下 / Alt+滚轮上，与 Yomitan 手感一致。
   //
-  // 执行体不在 Dart 侧：弹窗内容是 WebView，滚轮事件先到 popup.js，故
-  // popup_settings_injection 把这两个动作的滚轮绑定注入成
-  // `window.__fushiEntryWheelBindings`，popup.js 的 wheel 监听命中即调
-  // `fushiFocusDictionaryEntryMove('next'|'prev')`（TODO-1325 #5 part1 已有的能力，
+  // 指针在弹窗上时执行体不在 Dart 侧：弹窗内容是 WebView，滚轮事件先到 popup.js，故
+  // popup_settings_injection 把本 scope 全部动作（含制卡 / 发音）的滚轮绑定注入成
+  // `window.__fushiPopupWheelBindings`，popup.js 的 wheel 监听命中即调
+  // `fushiPopupRunAction('next'|'prev'|'mine'|'audio')`。指针在弹窗矩形之外时滚轮落到
+  // LookupDismissBarrier，按宿主界面的分派计划解析，执行同一个 JS 函数（钩子
+  // `entryMove`）。（TODO-1325 #5 part1 已有的能力，
   // 此前只有阅读器选字光标模式下的硬编码 `.` / `,` 能触发，既不可改键也不覆盖
   // 视频/首页/全局查词的弹窗）。
   popupNextEntry(ShortcutScope.dictionaryPopup, 'popup_next_entry'),
@@ -930,9 +948,11 @@ enum ShortcutAction {
   // dictionaryPopup scope，一个绑定覆盖三处，而不是给每个页面各开一个「制卡」动作。
   //
   // 执行分工（按**键盘焦点归属**切开，三条路径互斥、绝不双触发 = 绝不重复制卡）：
-  //   · app 内（焦点在 Flutter 页）：Dart 侧派发。阅读器沿用既有的
-  //     readerCreateCardFromPopup（Never break userspace，默认键与本动作一致）；视频页读
-  //     本动作的键盘绑定（见 video_fushi_page 的 _buildVideoShortcuts）。
+  //   · app 内：Dart 侧派发，与本 scope 另外三个动作同一条路——弹窗是每个界面分派计划
+  //     里的条件覆盖层（surface_shortcut_dispatch.dart，BUG-5968）；弹窗自己持焦时按键
+  //     经弹窗回传 token 交回宿主、按同一张计划解析。阅读器另有既有的
+  //     readerCreateCardFromPopup（Never break userspace，默认键与本动作一致，弹窗可见时
+  //     覆盖层先命中，执行的是同一个按钮）。
   //   · app 外（焦点在裸 WebView2 表面）：绑定经 popup_settings_injection 注入成
   //     window.__fushiPopupKeyBindings，由 popup.js 自己判定。
   //   · 浏览器扩展：没有注入通道，吃 popup.js 里的同款内置默认值。

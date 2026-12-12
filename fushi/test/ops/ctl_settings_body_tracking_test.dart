@@ -221,8 +221,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'Local Game',
-        exePath: '/g/1.exe',
-        workdir: '/g',
+        exePath: rootRegistry.toStored('/g/1.exe'),
+        workdir: rootRegistry.toStored('/g'),
         addedAt: 0,
       ),
     );
@@ -236,12 +236,12 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

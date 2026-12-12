@@ -28,6 +28,8 @@ import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -46,13 +48,6 @@ import '../helpers/test_platform_services.dart';
 ///   （`packages/fushi_lints/lib/src/ledger/preferences_via_prefs_core.dart`）。
 ///
 /// Tests run with CWD = `fushi/`.
-Iterable<File> _dartFiles(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'));
-
-String _rel(File f) => f.path.replaceAll('\\', '/');
-
 /// 掩掉注释后的源码（守卫只看代码，文档里可以提旧名字）。
 String _code(File f) => maskComments(f.readAsStringSync());
 
@@ -122,14 +117,14 @@ void main() {
         final ReaderSettings reader = ReaderSettings(db);
         final ReaderFushiSource source = ReaderFushiSource.instance;
 
-        await theme.setDesignSystem('material');
+        await theme.designSystemPreference.setDesignSystem('material');
         await repo.setStatDayResetHour(0);
         await reader.setFontSize(20);
         await source.setPreference<bool>(
           key: 'hover_auto_lookup',
           value: false,
         );
-        expect(FushiDatabase.statDayResetHour, 0);
+        expect(repo.statCalendar.dayResetHour, 0);
 
         int repoNotified = 0;
         int themeNotified = 0;
@@ -145,20 +140,23 @@ void main() {
           'src:reader_fushi:hover_auto_lookup': PrefCodec.encode(true),
         });
         // 行换了、事件还没发：缓存按设计不知道（绕开写入口的批量替换必须发事件）。
-        expect(theme.designSystem, 'material');
+        expect(theme.designSystemPreference.designSystem, 'material');
 
         // 调用方只做这一件事。
         await repo.refreshFromDb(cause);
 
         expect(events.single.cause, cause);
-        expect(theme.designSystem, 'glass');
+        expect(theme.designSystemPreference.designSystem, 'glass');
         expect(repo.statDayResetHour, 4);
-        expect(FushiDatabase.statDayResetHour, 4, reason: '登记的镜像被重放');
+        expect(
+          repo.statCalendar.dayResetHour,
+          4,
+          reason: '统计历法从同一份缓存现读（没有进程级镜像），整表替换后即是新值',
+        );
         expect(reader.fontSize, 28);
         expect(source.hoverAutoLookup, isTrue);
         expect(repoNotified, greaterThan(0));
         expect(themeNotified, greaterThan(0));
-        FushiDatabase.statDayResetHour = 0;
       });
     }
 
@@ -255,39 +253,57 @@ void main() {
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        () => app.workProfileScopeSettled,
+        () => app.prefsRepo.core.settled,
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.statDayResetHour, throwsA(isA<PrefsNotLoadedError>()));
       expect(
-        () => app.mineToServerEnabled,
+        () => app.prefsRepo.statDayResetHour,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.prefsRepo.mineToServerSwitch,
         throwsA(isA<PrefsNotLoadedError>()),
       );
       // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
       // 查词样式、音乐音效……拿默认值冒充用户设置是 BUG-207 一类）。
       expect(
-        () => app.moduleEnabled(ModuleId.video),
+        () => app.prefsRepo.moduleEnabled(ModuleId.video),
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.moduleOrder, throwsA(isA<PrefsNotLoadedError>()));
-      expect(() => app.moduleSettingsSlot, throwsA(isA<PrefsNotLoadedError>()));
       expect(
-        () => app.popupBottomDockedIn(ModuleId.video),
+        () => app.prefsRepo.moduleOrder,
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.qbConnectionConfig, throwsA(isA<PrefsNotLoadedError>()));
-      expect(() => app.btSites, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.prefsRepo.moduleSettingsSlot,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.prefsRepo.popupBottomDockedIn(ModuleId.video),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.prefsRepo.qbConnectionConfig,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(() => app.prefsRepo.btSites, throwsA(isA<PrefsNotLoadedError>()));
       expect(() => app.dictStyleRules, throwsA(isA<PrefsNotLoadedError>()));
       expect(
         () => app.effectiveLookupImeLanguage,
         throwsA(isA<PrefsNotLoadedError>()),
       );
-      expect(() => app.musicAudioEffects, throwsA(isA<PrefsNotLoadedError>()));
-      expect(() => app.musicEqPreset, throwsA(isA<PrefsNotLoadedError>()));
+      expect(
+        () => app.musicHost.musicAudioEffects,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
+      expect(
+        () => app.musicHost.musicEqPreset,
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
       // 制卡提示过滤同样直接读开关：AnkiMobile 回跳在初始化完成前只入队（main.dart），
       // 装载前不会有制卡结果提示。
       expect(
-        () => app.mineNoticeFilter(MineToastStatus.added),
+        () => app.prefsRepo.mineNoticeShown(MineToastStatus.added),
         throwsA(isA<PrefsNotLoadedError>()),
       );
       // 建了没装载的仓库交不进去——「门已放行、缓存还没装载」这一态不存在。
@@ -325,8 +341,8 @@ void main() {
             .map((InputBinding b) => b.key),
         <LogicalKeyboardKey>[LogicalKeyboardKey.keyG],
       );
-      expect(app.mineNoticeFilter(MineToastStatus.added), isTrue);
-      expect(app.statDayResetHour, 0);
+      expect(app.prefsRepo.mineNoticeShown(MineToastStatus.added), isTrue);
+      expect(app.prefsRepo.statDayResetHour, 0);
     });
 
     test('AppModel 承载的镜像：登记表里每一份都按自己的来源重放，派生状态跟着换', () async {
@@ -441,7 +457,6 @@ void main() {
       listenable.removeListener(onChanged);
       await repo.setStatDayResetHour(5);
       expect(notified, 1);
-      FushiDatabase.statDayResetHour = 0;
     });
   });
 
@@ -449,10 +464,10 @@ void main() {
     test('连接上的 PrefsCore 只经 appPrefsCore 取（否则读写绕开作品叠加层）', () {
       final RegExp direct = RegExp(r'\.prefsCore\b');
       final List<String> offenders = <String>[
-        for (final File f in _dartFiles('lib'))
-          if (_rel(f) != 'lib/src/models/prefs_core_access.dart' &&
-              direct.hasMatch(_code(f)))
-            _rel(f),
+        for (final SourceFile f in dartSourcesUnder('lib'))
+          if (f.path != 'lib/src/models/prefs_core_access.dart' &&
+              direct.hasMatch(f.masked))
+            f.path,
       ];
       expect(
         offenders,
@@ -468,8 +483,8 @@ void main() {
         r'WorkProfileScope\.instance\s*\.\s*(write|overlayRaw|covers|overlaySnapshot)\(',
       );
       final List<String> offenders = <String>[
-        for (final File f in _dartFiles('lib'))
-          if (bypass.hasMatch(_code(f))) _rel(f),
+        for (final SourceFile f in dartSourcesUnder('lib'))
+          if (bypass.hasMatch(f.masked)) f.path,
       ];
       expect(
         offenders,
@@ -545,7 +560,9 @@ void main() {
         ),
         isTrue,
       );
-      // 登记点只有这几处：登记表、偏好仓库（统计日界 / 弹幕配置）、主题、服务端。
+      // 登记点只有这几处：登记表、偏好仓库（弹幕配置）、主题。统计日界 / 周起始日不是
+      // 镜像（按值经 StatCalendar 传，拍板 design-widget-profile-stat-window），服务端
+      // 也就没有登记点。
       final Map<String, int> registrations = _scan(
         RegExp(r'\.registerMirror\('),
       );
@@ -553,38 +570,30 @@ void main() {
         'lib/src/models/app_pref_mirrors.dart': 1,
         'lib/src/models/preferences_repository.dart': 1,
         'lib/src/models/theme_notifier.dart': 1,
-        '../packages/fushi_server/lib/src/server_prefs.dart': 1,
       });
       final String repo = _code(
         File('lib/src/models/preferences_repository.dart'),
       );
-      for (final String name in <String>[
-        "name: 'stats.dayBoundary'",
-        "name: 'video.danmakuConfig'",
-      ]) {
+      for (final String name in <String>["name: 'video.danmakuConfig'"]) {
         expect(repo.contains(name), isTrue, reason: name);
       }
     });
 
     test('「偏好整体换了一份」没有手写刷新名单', () {
-      final String app = _code(File('lib/src/models/app_model.dart'));
-      // 入口就是发事件这一步。
-      expect(
-        RegExp(
-          r'Future<void> refreshPrefCache\(\[\s*PrefsSnapshotCause cause = '
-          r'PrefsSnapshotCause\.reload,\s*\]\) => prefsRepo\.refreshFromDb\(cause\);',
-        ).hasMatch(app),
-        isTrue,
-        reason:
-            'refreshPrefCache 只发事件；从偏好派生的状态在 _registerPrefMirrors '
-            '（或各自的消费方）登记成 PrefMirror，不要往这里加「还要刷新谁」。',
+      // 入口就是发事件这一步（偏好仓库自己的 refreshFromDb；AppModel 上的
+      // refreshPrefCache / refreshPrefCacheIfChanged 转发已删，调用方直接用仓库）。
+      final String prefsRepoSrc = _code(
+        File('lib/src/models/preferences_repository.dart'),
       );
       expect(
         RegExp(
-          r'Future<bool> refreshPrefCacheIfChanged\(\) =>\s*'
-          r'prefsRepo\.refreshFromDbIfChanged\(\);',
-        ).hasMatch(app),
+          r'Future<void> refreshFromDb\(\[\s*PrefsSnapshotCause cause = '
+          r'PrefsSnapshotCause\.reload,\s*\]\) => _load\(cause\);',
+        ).hasMatch(prefsRepoSrc),
         isTrue,
+        reason:
+            'refreshFromDb 只重载并发事件；从偏好派生的状态在 _registerPrefMirrors '
+            '（或各自的消费方）登记成 PrefMirror，不要往这里加「还要刷新谁」。',
       );
       // 旧名单的入口都不在了。
       for (final String gone in <String>[
@@ -596,10 +605,11 @@ void main() {
         '_lastSeenPrefsVersion',
         'invalidateAnkiStateAfterPrefsChange',
         'notifyWorkProfileScopeChanged',
+        'refreshPrefCache',
       ]) {
         final List<String> hits = <String>[
-          for (final File f in _dartFiles('lib'))
-            if (_code(f).contains(gone)) _rel(f),
+          for (final SourceFile f in dartSourcesUnder('lib'))
+            if (f.masked.contains(gone)) f.path,
         ];
         expect(hits, isEmpty, reason: '$gone 是已删除的手工刷新入口');
       }
@@ -607,13 +617,13 @@ void main() {
       final String vm = _code(File('lib/src/profile/profile_view_model.dart'));
       expect(vm.contains('ref.invalidate('), isFalse);
       expect(
-        vm.contains('refreshPrefCache(PrefsSnapshotCause.profileSwitch)'),
+        vm.contains('refreshFromDb(PrefsSnapshotCause.profileSwitch)'),
         isTrue,
       );
-      // 设置同步导入同一条路。
+      // 设置同步导入同一条路（同步后刷新在互联域装配里）。
       expect(
-        'refreshPrefCache(PrefsSnapshotCause.settingsImport)'
-            .allMatches(app)
+        '_prefs.refreshFromDb(PrefsSnapshotCause.settingsImport)'
+            .allMatches(_code(File('lib/src/sync/sync_host_assembly.dart')))
             .length,
         2,
       );
@@ -642,9 +652,9 @@ void main() {
 
       // 逐文件核对：这张表就是 F3 逐页迁移的待迁清单。
       final Map<String, int> actual = <String, int>{};
-      for (final File f in _dartFiles('lib')) {
-        final int n = 'ref.watch(appProvider)'.allMatches(_code(f)).length;
-        if (n > 0) actual[_rel(f)] = n;
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        final int n = 'ref.watch(appProvider)'.allMatches(f.masked).length;
+        if (n > 0) actual[f.path] = n;
       }
       final List<String> grown = <String>[
         for (final MapEntry<String, int> e in actual.entries)
@@ -668,22 +678,13 @@ void main() {
   });
 }
 
-/// 守卫扫描面：app 的 `lib/` 与每个包的 `lib/`（键是相对 `fushi/` 的路径）。
-List<String> _scanRoots() => <String>[
-  'lib',
-  for (final FileSystemEntity e in Directory('../packages').listSync())
-    if (e is Directory && Directory('${e.path}/lib').existsSync())
-      '${_rel(File(e.path))}/lib',
-]..sort();
-
 /// 扫描面里每个文件命中 [pattern] 的次数（只看代码，不看整行注释）。
 Map<String, int> _scan(RegExp pattern) {
   final Map<String, int> hits = <String, int>{};
-  for (final String root in _scanRoots()) {
-    for (final File f in _dartFiles(root)) {
-      final int n = pattern.allMatches(_code(f)).length;
-      if (n > 0) hits[_rel(f)] = n;
-    }
+  // 守卫扫描面：app 的 `lib/` 与每个包的 `lib/`（键是相对 `fushi/` 的路径）。
+  for (final SourceFile f in productDartSources()) {
+    final int n = pattern.allMatches(f.masked).length;
+    if (n > 0) hits[f.path] = n;
   }
   return hits;
 }
@@ -699,7 +700,6 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/floating_ball/app_floating_ball_host.dart': 1,
   'lib/src/media/audiobook/now_listening_mini_bar.dart': 1,
   'lib/src/media/manga/discovery/manga_discovery_page.dart': 1,
-  'lib/src/media/manga/manga_ocr_settings_page.dart': 1,
   'lib/src/media/manga/online/mokuro_moe_catalog_page.dart': 1,
   'lib/src/media/manga/online/mokuro_moe_source_row.dart': 1,
   'lib/src/media/sources/reader_fushi_source.dart': 5,
@@ -729,9 +729,8 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/music/music_now_playing_bar.dart': 1,
   'lib/src/pages/implementations/music/music_plugin_pages.dart': 1,
   'lib/src/pages/implementations/opds_server_settings_section.dart': 1,
-  'lib/src/pages/implementations/srs/srs_field_ai_action.dart': 1,
   'lib/src/pages/implementations/srs/srs_field_info_page.dart': 1,
-  'lib/src/pages/implementations/srs/srs_history_page.dart': 2,
+  'lib/src/pages/implementations/srs/srs_history_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_remote_review_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_template_editor_page.dart': 2,
   'lib/src/pages/implementations/tag_filter_sheet.dart': 11,

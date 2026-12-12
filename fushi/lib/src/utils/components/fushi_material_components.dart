@@ -6,6 +6,8 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // SelectedContent 住在 rendering 层（selection.dart），material 不转出它。
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, BoxParentData, RenderShiftedBox, SelectedContent;
@@ -64,6 +66,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadRole,
         fushiMastheadCompact,
         fushiMastheadRoleOf,
+        fushiPageTitleTextStyle,
         kFushiMastheadActionExtent,
         kFushiMastheadActionGap;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -85,6 +88,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // ── 「玻璃」设计系统的共享原语 ────────────────────────────────────────────
 //
@@ -283,7 +287,7 @@ class FushiCard extends StatefulWidget {
 }
 
 class _FushiCardState extends State<FushiCard>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, StateResourceScope<FushiCard> {
   late final FushiFocusId _fallbackFocusId = FushiFocusId(
     'fushi-card-${identityHashCode(this)}',
   );
@@ -350,9 +354,8 @@ class _FushiCardState extends State<FushiCard>
     if (oldWidget.selected != widget.selected && _spring != null) {
       // didUpdateWidget 在构建期：弹簧重定向挪到帧后（直接改 controller 会在
       // 构建中把子孙标脏），并补一帧确保回调真的跑。
-      SchedulerBinding.instance
-        ..addPostFrameCallback((_) => _retarget())
-        ..ensureVisualUpdate();
+      schedulePostFrame((_) => _retarget());
+      SchedulerBinding.instance.ensureVisualUpdate();
     }
   }
 
@@ -421,7 +424,7 @@ class _FushiCardState extends State<FushiCard>
       ),
     );
     final Widget card = isGlassDesign(context)
-        ? _buildGlassCard(context, content)
+        ? _buildGlassCard(context, content, toneColors: toneColors)
         : ContextMenuTrigger(
             // 右键菜单不再硬绑鼠标次按钮：改由绑定表决定哪个鼠标键唤出（默认仍是右键），
             // 用户把右键绑给页面动作时菜单自动让位。InkWell 只留 tap / longPress。
@@ -560,8 +563,22 @@ class _FushiCardState extends State<FushiCard>
   /// 点击面是 [FushiAppleRow]（同 MD3 的 InkWell）：没有 FushiFocusRoot 时它
   /// 自己就是 Tab 停靠点（Enter / 手柄 A → onTap，强调色焦点描边）；有焦点根时
   /// 交给外层 FushiFocusTarget，行自身不再取焦点（一卡一个停靠点）。
-  Widget _buildGlassCard(BuildContext context, Widget content) {
+  Widget _buildGlassCard(
+    BuildContext context,
+    Widget content, {
+    required FushiCardColors? toneColors,
+  }) {
     final FushiAppleColors apple = appleColorsOf(context);
+    // 配色变体（[FushiCard.tone]）的淡染底叠在实色组底上（不直接透到页面
+    // 背景），调用点显式 color 仍优先；neutral 交回组底默认色。
+    final Color? surfaceColor =
+        widget.color ??
+        (toneColors == null
+            ? null
+            : Color.alphaBlend(
+                toneColors.container,
+                apple.secondaryGroupedBackground,
+              ));
     final BorderRadius radius =
         widget.borderRadius ?? FushiAppleMetrics.of(context).groupBorderRadius;
     final bool interactive = widget.onTap != null || widget.onLongPress != null;
@@ -608,7 +625,7 @@ class _FushiCardState extends State<FushiCard>
               !widget.grouped &&
               (widget.onTap != null || widget.onLongPress != null),
           child: FushiAppleGroupSurface(
-            color: widget.color,
+            color: surfaceColor,
             borderRadius: radius,
             clipBehavior: widget.clipBehavior,
             child: body,
@@ -1325,6 +1342,9 @@ class FushiSearchField extends StatelessWidget {
         onEditingComplete: _finishSubmit,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
+        selectionControls: fushiTextSelectionHandleControls(context),
+        contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+        magnifierConfiguration: fushiTextMagnifierConfiguration(context),
       ),
     );
   }
@@ -1449,6 +1469,9 @@ class FushiSearchField extends StatelessWidget {
               onEditingComplete: _finishSubmit,
               onChanged: onChanged,
               onSubmitted: onSubmitted,
+              selectionControls: fushiTextSelectionHandleControls(context),
+              contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+              magnifierConfiguration: fushiTextMagnifierConfiguration(context),
             ),
           );
         },
@@ -2002,7 +2025,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
       maxLength: widget.maxLength,
       inputFormatters: widget.inputFormatters,
       contextMenuBuilder:
-          widget.contextMenuBuilder ?? fushiDefaultTextContextMenuBuilder,
+          widget.contextMenuBuilder ?? fushiEditableTextContextMenuBuilder,
       contentInsertionConfiguration: widget.contentInsertionConfiguration,
       autocorrect: widget.autocorrect,
       keyboardType: widget.keyboardType,
@@ -2192,28 +2215,22 @@ class FushiFieldFocusReveal extends StatefulWidget {
   State<FushiFieldFocusReveal> createState() => _FushiFieldFocusRevealState();
 }
 
-class _FushiFieldFocusRevealState extends State<FushiFieldFocusReveal> {
+class _FushiFieldFocusRevealState extends State<FushiFieldFocusReveal>
+    with StateResourceScope<FushiFieldFocusReveal> {
   bool _selfFocused = false;
 
   @override
   void initState() {
     super.initState();
-    widget.fieldFocus.addListener(_onFieldFocus);
+    listenTo(widget.fieldFocus, _onFieldFocus, slot: #fieldFocus);
   }
 
   @override
   void didUpdateWidget(FushiFieldFocusReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.fieldFocus != widget.fieldFocus) {
-      oldWidget.fieldFocus.removeListener(_onFieldFocus);
-      widget.fieldFocus.addListener(_onFieldFocus);
+      listenTo(widget.fieldFocus, _onFieldFocus, slot: #fieldFocus);
     }
-  }
-
-  @override
-  void dispose() {
-    widget.fieldFocus.removeListener(_onFieldFocus);
-    super.dispose();
   }
 
   void _onFieldFocus() {
@@ -4059,12 +4076,16 @@ class FushiPageHeader extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 // 玻璃设计系统：GlassLargeTitle 的大标题观感（更重、略收字距）。
-                style: isGlassDesign(context)
-                    ? tokens.type.pageTitle.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.4,
-                      )
-                    : tokens.type.pageTitle,
+                // 根页大标题叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
+                style: fushiPageTitleTextStyle(
+                  context,
+                  isGlassDesign(context)
+                      ? tokens.type.pageTitle.copyWith(
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                        )
+                      : tokens.type.pageTitle,
+                ),
               ),
             if (resolvedSubtitle != null)
               Padding(
@@ -5063,8 +5084,10 @@ Widget? fushiAppleNavLeading(Widget? leading) {
 ///
 /// iOS 27 / macOS 27：移动 17 / 桌面 15 semibold（[fushiAppleInlineTitleStyle]，
 /// macOS 工具栏标题不再用 20 bold 的窗口大字）。
+///
+/// 它是推出页的页名，叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
 TextStyle fushiAppleNavTitleStyle(BuildContext context) =>
-    fushiAppleInlineTitleStyle(context);
+    fushiPageTitleTextStyle(context, fushiAppleInlineTitleStyle(context));
 
 /// Apple 导航栏的标题块：单行标题（+ 可选单行副标题，13pt secondaryLabel），
 /// 移动端居中、桌面靠前。
@@ -5239,9 +5262,7 @@ Widget _headerOverflowMenuButton(List<FushiIconButton> collapsed) {
     key: kFushiHeaderOverflowMenuKey,
     builder: (BuildContext anchorContext) => FushiIconButton(
       // Apple：iOS 导航栏的「更多」是横向 ⋯。
-      icon: isGlassDesign(anchorContext)
-          ? FushiIcons.moreHoriz
-          : FushiIcons.more,
+      icon: FushiRoleIcons.of(anchorContext).more,
       tooltip: t.common_more_actions,
       // Apple：收进来的动作带角标（如待确认身份数）时 ⋯ 也亮红点，不让提醒随
       // 收起消失（设计稿 v5）。M3E 不变。
@@ -5257,23 +5278,12 @@ Future<void> _showHeaderOverflowMenu(
   BuildContext anchorContext,
   List<FushiIconButton> collapsed,
 ) async {
-  final RenderBox button = anchorContext.findRenderObject()! as RenderBox;
-  final RenderBox overlay =
-      Navigator.of(anchorContext).overlay!.context.findRenderObject()!
-          as RenderBox;
-  final RelativeRect position = RelativeRect.fromRect(
-    Rect.fromPoints(
-      button.localToGlobal(Offset.zero, ancestor: overlay),
-      button.localToGlobal(
-        button.size.bottomRight(Offset.zero),
-        ancestor: overlay,
-      ),
-    ),
-    Offset.zero & overlay.size,
+  final PopupMenuPositionBuilder position = fushiMenuAnchorPosition(
+    anchorContext,
   );
   final FushiIconButton? choice = await showFushiMenu<FushiIconButton>(
     context: anchorContext,
-    position: position,
+    positionBuilder: position,
     items: <PopupMenuEntry<FushiIconButton>>[
       for (final FushiIconButton action in collapsed)
         PopupMenuItem<FushiIconButton>(
@@ -5311,6 +5321,7 @@ Future<void> _showHeaderOverflowMenu(
 class FushiShellHeaderActions extends StatefulWidget {
   const FushiShellHeaderActions({
     required this.actions,
+    this.appleDesktopActions = const <Widget>[],
     this.appleFloating = false,
     this.search,
     this.menuAnchor,
@@ -5318,6 +5329,11 @@ class FushiShellHeaderActions extends StatefulWidget {
   });
 
   final List<Widget> actions;
+
+  /// 只在 Apple macOS 档（Apple 设计系统且 [fushiAppleUsesMacMetrics]）排在
+  /// [actions] 最前的动作：macOS 工具栏惯例放进工具栏的动作（如推荐页「刷新」），
+  /// iOS 走下拉刷新、M3E 放在内容段头，那两处不出现。
+  final List<Widget> appleDesktopActions;
 
   /// 这份动作所属页头的菜单锚点（见 [FushiPageHeader.menuAnchor]）：铺满本
   /// 动作组，菜单从外壳浮动工具栏胶囊里的触发按钮下方弹出。
@@ -5330,6 +5346,16 @@ class FushiShellHeaderActions extends StatefulWidget {
   /// Apple 设计系统下画成悬浮工具栏胶囊（库页外壳的浮动工具栏行：
   /// `FushiToolbar(floating: true)`，横滑视口不裁投影）。MD3 不受影响。
   final bool appleFloating;
+
+  /// 这一档实际排出的动作列表（唯一实现）：Apple macOS 档把
+  /// [appleDesktopActions] 排在 [actions] 最前，其余档只有 [actions]。
+  /// 排版（[_FushiShellHeaderActionsState]）与换组身份
+  /// （[FushiFloatingActionsPill]）都从这里取，两处看到的是同一组按钮。
+  List<Widget> resolvedActions(BuildContext context) => <Widget>[
+    if (isGlassDesign(context) && fushiAppleUsesMacMetrics(context))
+      ...appleDesktopActions,
+    ...actions,
+  ];
 
   @override
   State<FushiShellHeaderActions> createState() =>
@@ -5349,6 +5375,7 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
   }
 
   Widget _buildActions(BuildContext context, bool apple) {
+    final List<Widget> actions = widget.resolvedActions(context);
     // 库页「页头大字」顶栏（重设计外壳，MD3 与 Apple 都生效）：每个动作一枚
     // 连体按钮。收进「⋯」的判定照旧，只是每颗按钮更宽（48 + 间隙 3，估算口径
     // 一颗约 44），预算按比例收紧，免得估算放得下、实际排不下。
@@ -5361,12 +5388,12 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
           context,
           actions: masthead && apple && widget.search != null
               ? <Widget>[
-                  for (final Widget action in widget.actions)
+                  for (final Widget action in actions)
                     if (action.key !=
                         const ValueKey<String>('fushi-header-search-button'))
                       action,
                 ]
-              : widget.actions,
+              : actions,
           budget: masthead
               ? (constraints.maxWidth - 16) *
                     (44 /
@@ -5495,6 +5522,7 @@ class FushiPageScaffold extends StatefulWidget {
     this.headerCompact,
     this.extendBodyBehindHeader = true,
     this.header,
+    this.materialHeader,
     this.headerTitle,
     this.revealTitleAfterScroll,
     this.masthead,
@@ -5534,6 +5562,16 @@ class FushiPageScaffold extends StatefulWidget {
   /// [headerBottom] 不再生效，返回键由 [header] 自己画。[title] 仍作页面名
   /// 进无障碍语义。
   final Widget? header;
+
+  /// 只在 M3E（含墨水屏）下生效的 [header]：Apple 设计系统的二级页走标准导航栏
+  /// （由 [title] / [actions] / [headerBottom] 组成），不画页面自绘的整条页头。
+  /// 「M3E 是自绘悬浮顶栏、Apple 是系统导航栏」的页面传它，不在页面里按皮肤
+  /// 挑 [header]。[header] 非 null 时以 [header] 为准。
+  final Widget? materialHeader;
+
+  /// 当前设计系统下实际生效的整条页头（[header]，否则 M3E 下的 [materialHeader]）。
+  Widget? headerOf(BuildContext context) =>
+      header ?? (isGlassDesign(context) ? null : materialHeader);
   final String? subtitle;
   final Widget body;
 
@@ -5693,12 +5731,13 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     // Apple（Cupertino）的二级页默认是 iOS 27 / macOS 27 导航栏（下面的
     // [FushiPageHeader] 导航行），不走页头大字；显式 `masthead: true`（库页等）
     // 照旧。
+    final Widget? pageHeader = widget.headerOf(context);
     final bool masthead =
-        widget.masthead ?? (widget.header == null && !isGlassDesign(context));
+        widget.masthead ?? (pageHeader == null && !isGlassDesign(context));
     if (masthead && shellRedesignActive(context)) {
       return _buildMasthead(context);
     }
-    if (widget.header is FushiStaticMasthead && shellRedesignActive(context)) {
+    if (pageHeader is FushiStaticMasthead && shellRedesignActive(context)) {
       return _buildModuleMasthead(context);
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -5710,12 +5749,12 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     Widget buildHeader(bool? titleRevealed) => FushiScrollAwayChrome(
       controller: _chrome,
       enabled: floatingChrome,
-      child: widget.header != null
+      child: pageHeader != null
           ? Semantics(
               label: widget.title,
               container: true,
               explicitChildNodes: true,
-              child: widget.header,
+              child: pageHeader,
             )
           : widget.headerTitle != null
           ? FushiPageHeader.customTitle(
@@ -5888,7 +5927,7 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
                 label: widget.title,
                 container: true,
                 explicitChildNodes: true,
-                child: widget.header,
+                child: widget.headerOf(context),
               ),
               child: NotificationListener<ScrollNotification>(
                 onNotification: (ScrollNotification notification) {
@@ -7047,18 +7086,10 @@ class _FushiLogPanelState extends State<FushiLogPanel> {
       ),
     ];
     // BUG-1438（与 BUG-129/261/381/781 同族）：[_lastPointerDownGlobalPosition] 是
-    // 真实屏幕坐标，而本 toolbar 由 SelectionOverlay 挂进根 Overlay——后者落在全局
-    // FushiAppUiScale 的 FittedBox 缩放画布内，锚点被当画布坐标解读。界面大小≠100%
-    // 时工具条会偏到「右键点 × scale」处（离屏幕原点越远偏得越多）。经 Overlay 的
-    // RenderBox 沿真实渲染变换链换算，缩放被 render transform 自动吸收；scale=1 时
-    // 为单位阵，逐像素等价。
-    final Offset rawAnchor = _lastPointerDownGlobalPosition ?? Offset.zero;
-    final RenderBox? overlayBox =
-        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
-    final Offset anchor = overlayBox != null && overlayBox.hasSize
-        ? overlayBox.globalToLocal(rawAnchor)
-        : rawAnchor;
-    return AdaptiveTextSelectionToolbar.buttonItems(
+    // 窗口坐标；换算到菜单所在 Overlay 的本地坐标由 [FushiTextContextMenu] 统一做
+    // （`textContextMenuAnchorsInOverlay`），这里只给窗口坐标，不再自己换算一遍。
+    final Offset anchor = _lastPointerDownGlobalPosition ?? Offset.zero;
+    return FushiTextContextMenu(
       // TODO-1380/BUG-694：锚点自持（[_lastPointerDownGlobalPosition]），不读
       // selectableRegionState.contextMenuAnchors——其 glyph 回退路径对选区端点
       // 空断言，toolbar 重建即崩。null 分支不可达（菜单必由面板内 pointer down
@@ -7103,8 +7134,8 @@ class _FushiLogPanelState extends State<FushiLogPanel> {
                     onPointerUp: (_) => _scrollController.endPointerSelection(),
                     onPointerCancel: (_) =>
                         _scrollController.endPointerSelection(),
-                    child: SelectionArea(
-                      key: _selectionAreaKey,
+                    child: FushiSelectionArea(
+                      selectionAreaKey: _selectionAreaKey,
                       contextMenuBuilder: _buildContextMenu,
                       // BUG-1582：记住「当前有没有选区」，供
                       // [_dropStaleSelectionOnUserScroll] 短路。不进 setState——
@@ -7387,6 +7418,9 @@ class FushiEditorPanel extends StatelessWidget {
                 focusedBorder: InputBorder.none,
                 contentPadding: EdgeInsets.all(tokens.spacing.card),
               ),
+              selectionControls: fushiTextSelectionHandleControls(context),
+              contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+              magnifierConfiguration: fushiTextMagnifierConfiguration(context),
             ),
             Positioned(
               top: tokens.spacing.gap,
@@ -7404,6 +7438,15 @@ class FushiEditorPanel extends StatelessWidget {
     );
   }
 }
+
+/// 浮层面板（[FushiPopupSurface]）实际呈现的底色：Apple 下面板是系统材质
+/// （secondarySystemGroupedBackground 色系），M3E 下就是调用方给的 [material]。浮层
+/// 里要与面板同色的不透明盖板、WebView 首帧底色取它，深色下才不会一块纯黑
+/// （systemGroupedBackground）压在面板上闪一下。
+Color fushiPopupPanelColor(BuildContext context, Color material) =>
+    isGlassDesign(context)
+    ? appleColorsOf(context).secondaryGroupedBackground
+    : material;
 
 class FushiPopupSurface extends StatelessWidget {
   const FushiPopupSurface({
@@ -8163,6 +8206,11 @@ class FushiCompactSearchRow extends StatelessWidget {
                 textInputAction: TextInputAction.search,
                 hintLocales: hintLocales,
                 onSubmitted: (_) => _submit(),
+                selectionControls: fushiTextSelectionHandleControls(context),
+                contextMenuBuilder: fushiEditableTextContextMenuBuilder,
+                magnifierConfiguration: fushiTextMagnifierConfiguration(
+                  context,
+                ),
               ),
             ),
             if (keyboardSuffix != null) keyboardSuffix,
@@ -8331,28 +8379,22 @@ class _AppleHeaderSearchField extends StatefulWidget {
       _AppleHeaderSearchFieldState();
 }
 
-class _AppleHeaderSearchFieldState extends State<_AppleHeaderSearchField> {
+class _AppleHeaderSearchFieldState extends State<_AppleHeaderSearchField>
+    with StateResourceScope<_AppleHeaderSearchField> {
   FocusNode get _focus => widget.controller.fieldFocusNode;
 
   @override
   void initState() {
     super.initState();
-    _focus.addListener(_onFocus);
+    listenTo(_focus, _onFocus, slot: #focus);
   }
 
   @override
   void didUpdateWidget(_AppleHeaderSearchField oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.fieldFocusNode.removeListener(_onFocus);
-      _focus.addListener(_onFocus);
+      listenTo(_focus, _onFocus, slot: #focus);
     }
-  }
-
-  @override
-  void dispose() {
-    _focus.removeListener(_onFocus);
-    super.dispose();
   }
 
   void _onFocus() {

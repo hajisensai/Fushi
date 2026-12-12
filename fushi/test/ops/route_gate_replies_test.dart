@@ -61,8 +61,8 @@ enum _Change {
   /// 「需要确认」，于是模块门在「模块全关」「两者同时」下露出来；「只读」不变。
   moduleBeforeConfirm,
 
-  /// ④ 迁到 OpSpec 的下载任务（C3）带必填参数的操作（新建要 `target`、改优先级要
-  /// `priority`）：HTTP 直连先按声明解析参数（[CtlRoute] 唯一入口在直连面上的顺序：
+  /// ④ 迁到 OpSpec 的带必填参数的操作（下载任务 C3：新建要 `target`、改优先级要
+  /// `priority`；视频发现：搜作品要 `q`、入队要 `id`）：HTTP 直连先按声明解析参数（[CtlRoute] 唯一入口在直连面上的顺序：
   /// 先 prepare 再判可用性），本用例不带这些参数，于是三种状态都回同一个 400、与基准
   /// 无差；develop 的手写处理器先判模块门。参数带齐时模块门照旧（下载契约测试管）。
   paramsBeforeModule,
@@ -70,6 +70,10 @@ enum _Change {
   /// ⑤ 分支新增的路由（develop 上没有，基线里自然没有它）：与同组路由一样挂模块门，
   /// 「模块全关」「两者同时」回模块关闭，「只读」与基准无差。
   newRoute,
+
+  /// ⑥ 分支新增的写路由（develop 上没有）：挂模块门 + 存储只读门——「模块全关」「两者同时」
+  /// 回模块关闭（模块门在前），「只读」回只读。
+  newWriteRoute,
 }
 
 const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
@@ -111,7 +115,24 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'DELETE /api/admin/subscriptions/:id': _Change.moduleBeforeConfirm,
   'POST /api/admin/downloads': _Change.paramsBeforeModule,
   'POST /api/admin/downloads/:id/priority': _Change.paramsBeforeModule,
+  // 视频发现迁到 OpSpec（拍板台 q0otHl9KCO，`VideoDiscoveryOps`）：搜作品要 `q`、入队要
+  // `id`（body），本用例不带，三种状态都回同一个 400；资源搜索的 `id` 在路径里，门照旧。
+  'GET /api/admin/video/discovery/search': _Change.paramsBeforeModule,
+  'POST /api/admin/video/discovery/acquire': _Change.paramsBeforeModule,
   'GET /api/admin/downloads/:id/subtitles': _Change.newRoute,
+  // 第 3 批把「改名 / 移动」接到下载管线任务上（f1f27590e3，`downloads.job.relocate`），
+  // 与同表其余任务操作同一道「浏览」模块门。
+  'POST /api/admin/downloads/:id/relocate': _Change.newRoute,
+  // 第 7 批接回「边下边播」（拍板台 design-b3-n1-play-while-dl，
+  // `downloads.job.import-early`），同上。
+  'POST /api/admin/downloads/:id/import-early': _Change.newRoute,
+  'GET /api/admin/tts/studio/voices': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key/status': _Change.newRoute,
+  'GET /api/admin/tts/studio/books/:key/unvoiced': _Change.newRoute,
+  'POST /api/admin/tts/studio/books/:key/render': _Change.newWriteRoute,
+  'POST /api/admin/tts/studio/books/:key/render/cancel': _Change.newWriteRoute,
+  'POST /api/admin/tts/studio/books/:key/render/retry': _Change.newWriteRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
@@ -170,6 +191,12 @@ String? _shapeMismatch(
       for (final String state in <String>['modulesOff', 'both']) {
         if (!isModuleOff(branch[state])) return '$state 不是回模块关闭';
       }
+    case _Change.newWriteRoute:
+      if (develop.isNotEmpty) return 'develop 已有门的回包';
+      if (branch['readonly'] != readonlyReply) return '只读状态不是回只读';
+      for (final String state in <String>['modulesOff', 'both']) {
+        if (!isModuleOff(branch[state])) return '$state 不是回模块关闭';
+      }
   }
   return null;
 }
@@ -220,9 +247,6 @@ class _GateApp implements AppModel {
 
   @override
   bool get isInitialised => true;
-
-  @override
-  bool moduleEnabled(ModuleId module) => modulesOn;
 
   @override
   ModuleVisibility get moduleVisibility => ModuleVisibility.resolve(

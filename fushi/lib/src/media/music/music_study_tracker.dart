@@ -11,8 +11,8 @@
 /// 时钟在走的时候，带时间轴歌词的当前句被播走（自然播完 / 点下一行 / 拖进度 / 换曲）那一刻，
 /// 把这句的字数（[countStudyChars]）经 [StudyClock.addChars] 入账；时钟停着（D4 判不计、
 /// 暂停）字数一并不计，也不记成「已计」。去重 = **每首每句一辈子只计一次**：按曲目把已计
-/// 句子的曲目时间窗并成 [IntervalCoverage]，存数据库偏好 `music_lyric_coverage_<trackUid>`
-/// （与视频 `video_watch_coverage_<uid>` 同一种存放形态，跨会话保留），一句的时间窗过半已在
+/// 句子的曲目时间窗并成 [IntervalCoverage]，存 `media_play_coverage`（`media_type = music`）
+/// （与视频覆盖并集同一张表，跨会话保留），一句的时间窗过半已在
 /// 并集里就不再计（换歌词来源 / 调偏移带来的轴抖动不重计）。只有在这句上真实播放够停留门
 /// （[shouldCountCueDwell]，与视频字幕同一判据）才算播过：拖进度从这句擦过去不计。歌词
 /// 不依赖歌词页：时钟可能走的时候请 [MusicLyricsLive] 在后台解析当前曲目的歌词。
@@ -41,12 +41,6 @@ import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/interval_coverage.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-
-/// 每曲「已计字的歌词句」曲目时间窗并集的偏好键前缀（值 = [IntervalCoverage.toJson]）。
-const String kMusicLyricCoveragePrefPrefix = 'music_lyric_coverage_';
-
-String musicLyricCoveragePrefKey(String trackUid) =>
-    '$kMusicLyricCoveragePrefPrefix$trackUid';
 
 /// 纯函数：曲目时间窗 `[startMs, endMs)` 这句是否已经计过字——时间窗过半已在 [counted]
 /// 里即算计过。零长窗按 1 ms 处理。不改 [counted]。
@@ -119,16 +113,19 @@ class _LyricLineVisit {
 typedef MusicStudyClockFactory =
     StudyClock Function({
       required FushiDatabase database,
+      required StatCalendar Function() calendar,
       required MusicPlayItem item,
       required Duration? idleTimeout,
     });
 
 StudyClock _defaultClock({
   required FushiDatabase database,
+  required StatCalendar Function() calendar,
   required MusicPlayItem item,
   required Duration? idleTimeout,
 }) => StudyClock(
   database: database,
+  calendar: calendar,
   mediaKind: kActivityMediaMusic,
   mediaKey: item.trackUid,
   title: item.title,
@@ -155,6 +152,7 @@ class MusicStudyTracker {
   MusicStudyTracker({
     required MusicPlayerEngine engine,
     required FushiDatabase? Function() database,
+    required StatCalendar Function() statCalendar,
     required bool Function() listeningCountsAsStudy,
     required Duration Function() idleTimeout,
     LyricTimeline? Function(String trackUid)? lyricsFor,
@@ -163,6 +161,7 @@ class MusicStudyTracker {
     DateTime Function()? now,
   }) : _engine = engine,
        _database = database,
+       _statCalendar = statCalendar,
        _countsAsStudy = listeningCountsAsStudy,
        _idleTimeout = idleTimeout,
        _lyricsFor = lyricsFor,
@@ -173,6 +172,9 @@ class MusicStudyTracker {
   }
 
   final MusicPlayerEngine _engine;
+
+  /// 时钟段 dateKey 的统计历法（激活配置的偏好，每次派生现取）。
+  final StatCalendar Function() _statCalendar;
   final FushiDatabase? Function() _database;
   final bool Function() _countsAsStudy;
   final Duration Function() _idleTimeout;
@@ -258,6 +260,7 @@ class MusicStudyTracker {
     if (db == null) return;
     final StudyClock clock = _clock ??= _clockFactory(
       database: db,
+      calendar: _statCalendar,
       item: item,
       idleTimeout: counts ? null : _idleTimeout(),
     );
@@ -352,7 +355,7 @@ class MusicStudyTracker {
     String json,
   ) async {
     try {
-      await db.setPref(musicLyricCoveragePrefKey(trackUid), json);
+      await db.setMediaPlayCoverage(kMediaPlayCoverageMusic, trackUid, json);
     } on Object catch (e, st) {
       ErrorLogService.instance.log('MusicStudyTracker.saveCoverage', e, st);
     }
@@ -371,7 +374,7 @@ class MusicStudyTracker {
   Future<void> _loadCoverage(FushiDatabase db, String uid) async {
     String? json;
     try {
-      json = await db.getPref(musicLyricCoveragePrefKey(uid));
+      json = await db.getMediaPlayCoverage(kMediaPlayCoverageMusic, uid);
     } on Object catch (e, st) {
       ErrorLogService.instance.log('MusicStudyTracker.loadCoverage', e, st);
     }

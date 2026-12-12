@@ -8,14 +8,25 @@ library;
 
 import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/widgets.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/update_check_cache.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
+
+/// 手动检查更新与生效通道从宿主读的东西（AppModel 实现）：版本元数据与偏好。窄接口让更新
+/// 编排（以及只要它的互联 host 自更新）不经 import 链连到 AppModel。
+abstract interface class AppUpdateCheckHost {
+  /// 本机版本元数据（初始化后可读）。
+  PackageInfo get packageInfo;
+
+  /// 当前这一代的偏好仓库（更新通道、代理、检查缓存）。
+  PreferencesRepository get prefsRepo;
+}
 
 /// TODO-898：手动「立即检查更新」防连点旗标（模块级）。UI 重入保护真正靠它——
 /// UpdateChecker 内部的 `_activeCheckCancellation` 是「中断」语义、不挡重入。
@@ -34,11 +45,10 @@ bool _manualCheckInFlight = false;
 /// 调试版」，按钮就不能拿 stable manifest 去比、回一句「已是最新」）。
 Future<void> checkAppUpdateNow(
   BuildContext context,
-  AppModel appModel, {
+  AppUpdateCheckHost host, {
   UpdateChannel? channel,
 }) async {
-  final UpdateChannel effectiveChannel =
-      channel ?? appUpdateChannelOf(appModel);
+  final UpdateChannel effectiveChannel = channel ?? appUpdateChannelOf(host);
   if (revealDownloadForManualCheck(explicitChannel: channel)) return;
   if (_manualCheckInFlight) {
     // 更新中心条目 / 系统通知也从这里进来：在飞时静默早退等于「点了没反应」。
@@ -53,9 +63,9 @@ Future<void> checkAppUpdateNow(
   // BUG-1836：同 home_page，半更新态下 exe 版本资源谎报新版本，
   // 据它比较会永判「已是最新」，用户困在旧代码里没有出路。
   final String currentVersion = resolveCurrentAppVersion(
-    appModel.packageInfo.version,
+    host.packageInfo.version,
   );
-  final String currentBuildNumber = appModel.packageInfo.buildNumber;
+  final String currentBuildNumber = host.packageInfo.buildNumber;
   // BUG-846「谁后用谁」：缓存乐观比较用本机 release sequence（无后缀 `X.Y.Z` 正式版包 /
   // beta/debug 包都能取到），与网络路径 scheduleCheck 同源。远端 seq 从缓存的 latestTag 串
   // 自取（beta/debug 带尾号；正式版无 → 保守走基版本比较，网络刷新随后收口）。
@@ -64,7 +74,7 @@ Future<void> checkAppUpdateNow(
     buildNumber: currentBuildNumber,
   );
   final UpdateCheckCacheEntry? cached = cachedEntryForChannel(
-    appModel.updateCheckCache,
+    host.prefsRepo.updateCheckCache,
     effectiveChannel,
   );
   if (cached != null) {
@@ -92,9 +102,9 @@ Future<void> checkAppUpdateNow(
       autoInstall: false,
       betaChannel: effectiveChannel == UpdateChannel.beta,
       debugChannel: effectiveChannel == UpdateChannel.debug,
-      customProxy: appModel.updateCustomProxy,
+      customProxy: host.prefsRepo.updateCustomProxy,
       // 网络刷新跑完写回缓存，下次手动检查直接乐观显示（恒快）。
-      cacheWriter: appModel.setUpdateCheckCache,
+      cacheWriter: host.prefsRepo.setUpdateCheckCache,
       onUpToDate: () => FushiToast.show(
         msg: t.update_already_latest,
         severity: ToastSeverity.info,
@@ -125,10 +135,10 @@ bool revealDownloadForManualCheck({UpdateChannel? explicitChannel}) =>
 
 /// 当前生效的更新通道：安装方式绑定了通道（Flatpak 的 branch）时用它，否则用设置
 /// （与 [UpdateChecker.scheduleCheck] 内的 debug > beta > stable 优先级一致）。
-UpdateChannel appUpdateChannelOf(AppModel appModel) {
+UpdateChannel appUpdateChannelOf(AppUpdateCheckHost host) {
   final UpdateChannel? installed = updaterForCurrentPlatform().installedChannel;
   if (installed != null) return installed;
-  if (appModel.updateDebugChannel) return UpdateChannel.debug;
-  if (appModel.updateBetaChannel) return UpdateChannel.beta;
+  if (host.prefsRepo.updateDebugChannel) return UpdateChannel.debug;
+  if (host.prefsRepo.updateBetaChannel) return UpdateChannel.beta;
   return UpdateChannel.stable;
 }

@@ -3,6 +3,8 @@
 // 单独成文件是因为 `packages/*` 的纯 Dart 测试也要用同一套掩码（它们不能导入
 // flutter_test）；带 `fail` 的窗口原语留在 source_guard.dart，那边整份转出本文件。
 
+import 'dart:typed_data';
+
 // ---------------------------------------------------------------------------
 // 最小词法扫描：把注释（可选：字符串字面量）替换成**等长空白**
 // ---------------------------------------------------------------------------
@@ -42,59 +44,68 @@ final RegExp sourceIdentifierChar = RegExp(r'[A-Za-z0-9_$]');
 int _scanStringLiteral(
   String src,
   int i,
-  StringBuffer out, {
+  _Units out, {
   required bool mask,
   required bool raw,
   List<List<int>>? tripleSpans,
 }) {
   final int n = src.length;
-  final String quote = src[i];
-  final bool triple = i + 2 < n && src[i + 1] == quote && src[i + 2] == quote;
+  final int quote = src.codeUnitAt(i);
+  final bool triple =
+      i + 2 < n &&
+      src.codeUnitAt(i + 1) == quote &&
+      src.codeUnitAt(i + 2) == quote;
   final int quoteLen = triple ? 3 : 1;
   for (int k = 0; k < quoteLen; k++) {
-    _emit(out, quote, mask);
+    out.emit(quote, mask);
   }
   i += quoteLen;
   final int contentStart = i;
   while (i < n) {
-    final String c = src[i];
-    if (!raw && c == r'\' && i + 1 < n) {
-      _emit(out, c, mask);
-      _emit(out, src[i + 1], mask);
+    final int c = src.codeUnitAt(i);
+    if (!raw && c == _backslash && i + 1 < n) {
+      out.emit(c, mask);
+      out.emit(src.codeUnitAt(i + 1), mask);
       i += 2;
       continue;
     }
-    if (!triple && c == '\n') {
+    if (!triple && c == _newline) {
       // 单行串没闭合（源码本就不该出现）：就地收口，绝不把文件剩余部分吞成串。
-      out.write('\n');
+      out.add(_newline);
       return i + 1;
     }
     if (c == quote) {
       if (!triple) {
-        _emit(out, c, mask);
+        out.emit(c, mask);
         return i + 1;
       }
-      if (i + 2 < n && src[i + 1] == quote && src[i + 2] == quote) {
+      if (i + 2 < n &&
+          src.codeUnitAt(i + 1) == quote &&
+          src.codeUnitAt(i + 2) == quote) {
         for (int k = 0; k < 3; k++) {
-          _emit(out, quote, mask);
+          out.emit(quote, mask);
         }
         tripleSpans?.add(<int>[contentStart, i]);
         return i + 3;
       }
     }
-    if (!raw && c == r'$' && i + 1 < n && src[i + 1] == '{') {
-      _emit(out, c, mask);
-      _emit(out, '{', mask);
+    if (!raw &&
+        c == _dollar &&
+        i + 1 < n &&
+        src.codeUnitAt(i + 1) == _openBrace) {
+      out.emit(c, mask);
+      out.emit(_openBrace, mask);
       i += 2;
       int depth = 1;
       while (i < n && depth > 0) {
-        final String d = src[i];
-        if (d == "'" || d == '"') {
+        final int d = src.codeUnitAt(i);
+        if (d == _singleQuote || d == _doubleQuote) {
           // 插值里的原始串（`${v.replaceAll(r'\', '/')}`）同样不认反斜杠转义：按普通串扫会把
           // `r'\'` 的闭引号当成被转义，一路吞到下一个引号，后面的花括号配对全部错位。
+          final int before = src.codeUnitAt(i - 1);
           final bool nestedRaw =
-              (src[i - 1] == 'r' || src[i - 1] == 'R') &&
-              (i < 2 || !sourceIdentifierChar.hasMatch(src[i - 2]));
+              (before == _lowerR || before == _upperR) &&
+              (i < 2 || !_isIdentifierUnit(src.codeUnitAt(i - 2)));
           i = _scanStringLiteral(
             src,
             i,
@@ -105,20 +116,69 @@ int _scanStringLiteral(
           );
           continue;
         }
-        if (d == '{') depth++;
-        if (d == '}') depth--;
-        _emit(out, d, mask);
+        if (d == _openBrace) depth++;
+        if (d == _closeBrace) depth--;
+        out.emit(d, mask);
         i++;
       }
       continue;
     }
-    _emit(out, c, mask);
+    out.emit(c, mask);
     i++;
   }
   return i;
 }
 
-String _mask(
+const int _newline = 0x0A;
+const int _space = 0x20;
+const int _doubleQuote = 0x22;
+const int _dollar = 0x24;
+const int _singleQuote = 0x27;
+const int _star = 0x2A;
+const int _slash = 0x2F;
+const int _upperR = 0x52;
+const int _backslash = 0x5C;
+const int _lowerR = 0x72;
+const int _openBrace = 0x7B;
+const int _closeBrace = 0x7D;
+
+/// [sourceIdentifierChar] 的码元版：`[A-Za-z0-9_$]`。
+bool _isIdentifierUnit(int u) =>
+    (u >= 0x61 && u <= 0x7A) ||
+    (u >= 0x41 && u <= 0x5A) ||
+    (u >= 0x30 && u <= 0x39) ||
+    u == 0x5F ||
+    u == _dollar;
+
+/// 掩码输出：按 UTF-16 码元写（不逐字符造 `String`），最后一次性拼回串。
+///
+/// 掩码对全仓源码（app + test + 包，一亿多码元）跑，逐字符 `source[i]` / `StringBuffer.write`
+/// 每个字符都要分配一个单字符串，整仓一遍要十几秒；码元数组是同一份输出、没有分配。
+final class _Units {
+  _Units(int capacity) : _buf = Uint16List(capacity < 16 ? 16 : capacity);
+
+  Uint16List _buf;
+  int _length = 0;
+
+  void add(int unit) {
+    if (_length == _buf.length) {
+      _buf = Uint16List(_buf.length * 2)..setRange(0, _length, _buf);
+    }
+    _buf[_length++] = unit;
+  }
+
+  /// [mask] 时换成空白（换行保留），否则原样。
+  void emit(int unit, bool mask) =>
+      add(!mask || unit == _newline ? unit : _space);
+
+  /// 写出到目前为止的内容（掩码保证与输入等长，所以下标与原文一一对应）。
+  Uint16List get units => Uint16List.sublistView(_buf, 0, _length);
+
+  @override
+  String toString() => String.fromCharCodes(_buf, 0, _length);
+}
+
+_Units _maskUnits(
   String source, {
   required bool lineComments,
   required bool stringLiterals,
@@ -126,53 +186,63 @@ String _mask(
   bool nestedBlockComments = true,
   List<List<int>>? tripleSpans,
 }) {
-  final StringBuffer out = StringBuffer();
   final int n = source.length;
+  final _Units out = _Units(n);
   int i = 0;
   while (i < n) {
-    final String c = source[i];
-    if (lineComments && c == '/' && i + 1 < n && source[i + 1] == '/') {
-      while (i < n && source[i] != '\n') {
-        out.write(' ');
+    final int c = source.codeUnitAt(i);
+    if (lineComments &&
+        c == _slash &&
+        i + 1 < n &&
+        source.codeUnitAt(i + 1) == _slash) {
+      while (i < n && source.codeUnitAt(i) != _newline) {
+        out.add(_space);
         i++;
       }
       continue;
     }
-    if (c == '/' && i + 1 < n && source[i + 1] == '*') {
+    if (c == _slash && i + 1 < n && source.codeUnitAt(i + 1) == _star) {
       // Dart 的块注释**可嵌套**，按深度收口；CSS / JS 的**不嵌套**，首个 `*/` 就收口。
       // 拿 Dart 规则去扫 CSS 会在「注释掉一段本身含注释的规则」时把文件剩余部分整段
       // 吞掉（深度永远回不到 0）——那之后所有断言都对着空串跑，静默全绿。
       int depth = 0;
       while (i < n) {
+        final int d = source.codeUnitAt(i);
         if (nestedBlockComments &&
-            source[i] == '/' &&
+            d == _slash &&
             i + 1 < n &&
-            source[i + 1] == '*') {
+            source.codeUnitAt(i + 1) == _star) {
           depth++;
-          out.write('  ');
+          out
+            ..add(_space)
+            ..add(_space);
           i += 2;
           continue;
         }
         if (!nestedBlockComments && depth == 0) {
           depth = 1;
-          out.write('  ');
+          out
+            ..add(_space)
+            ..add(_space);
           i += 2;
           continue;
         }
-        if (source[i] == '*' && i + 1 < n && source[i + 1] == '/') {
+        if (d == _star && i + 1 < n && source.codeUnitAt(i + 1) == _slash) {
           depth--;
-          out.write('  ');
+          out
+            ..add(_space)
+            ..add(_space);
           i += 2;
           if (depth <= 0) break;
           continue;
         }
-        out.write(source[i] == '\n' ? '\n' : ' ');
+        out.add(d == _newline ? _newline : _space);
         i++;
       }
       continue;
     }
     if (stringLiterals) {
-      if (c == "'" || c == '"') {
+      if (c == _singleQuote || c == _doubleQuote) {
         i = _scanStringLiteral(
           source,
           i,
@@ -183,27 +253,44 @@ String _mask(
         );
         continue;
       }
-      if ((c == 'r' || c == 'R') &&
-          i + 1 < n &&
-          (source[i + 1] == "'" || source[i + 1] == '"') &&
-          (i == 0 || !sourceIdentifierChar.hasMatch(source[i - 1]))) {
-        _emit(out, c, maskStringContent);
-        i = _scanStringLiteral(
-          source,
-          i + 1,
-          out,
-          mask: maskStringContent,
-          raw: true,
-          tripleSpans: tripleSpans,
-        );
-        continue;
+      if ((c == _lowerR || c == _upperR) && i + 1 < n) {
+        final int next = source.codeUnitAt(i + 1);
+        if ((next == _singleQuote || next == _doubleQuote) &&
+            (i == 0 || !_isIdentifierUnit(source.codeUnitAt(i - 1)))) {
+          out.emit(c, maskStringContent);
+          i = _scanStringLiteral(
+            source,
+            i + 1,
+            out,
+            mask: maskStringContent,
+            raw: true,
+            tripleSpans: tripleSpans,
+          );
+          continue;
+        }
       }
     }
-    out.write(c);
+    out.add(c);
     i++;
   }
-  return out.toString();
+  return out;
 }
+
+String _mask(
+  String source, {
+  required bool lineComments,
+  required bool stringLiterals,
+  required bool maskStringContent,
+  bool nestedBlockComments = true,
+  List<List<int>>? tripleSpans,
+}) => _maskUnits(
+  source,
+  lineComments: lineComments,
+  stringLiterals: stringLiterals,
+  maskStringContent: maskStringContent,
+  nestedBlockComments: nestedBlockComments,
+  tripleSpans: tripleSpans,
+).toString();
 
 /// 把 Dart / C++ / JS 源码里的 `//` 行注释与 `/* */` 块注释换成等长空白，
 /// **字符串字面量原样保留**（`'https://x'` 里的 `//` 不会被当注释）。
@@ -576,19 +663,6 @@ String maskJsComments(String source) =>
 String maskJsCommentsAndStrings(String source) =>
     _maskJs(source, maskLiteralContent: true);
 
-/// 取 [src] 里所有**三引号串的内容区间** `[起, 止)`。
-List<List<int>> _tripleQuotedSpans(String src) {
-  final List<List<int>> spans = <List<int>>[];
-  _mask(
-    src,
-    lineComments: true,
-    stringLiterals: true,
-    maskStringContent: false,
-    tripleSpans: spans,
-  );
-  return spans;
-}
-
 /// [maskComments] 的超集，专供**「Dart 文件里用三引号串装 JS/CSS」**这种语料：
 /// 先按 Dart 词法掩码，再对每个三引号串的内容按 **JS 词法**掩一遍。
 ///
@@ -606,22 +680,56 @@ List<List<int>> _tripleQuotedSpans(String src) {
 /// （`/* note */`）现在都掩得掉，而模板串与正则字面量里的 `//` 不再被误砍。为了
 /// 绝不比旧版**放松**，整行 `//` 那一遍仍然保留（取并集）。
 String maskCommentsAndScriptLines(String source) {
-  final List<String> chars = maskComments(source).split('');
-  for (final List<int> span in _tripleQuotedSpans(source)) {
+  // 同一遍 Dart 掩码同时给出 [maskComments] 的结果与三引号串的内容区间（`[起, 止)`，
+  // 不含引号本身），不再各扫一遍。
+  final List<List<int>> spans = <List<int>>[];
+  final Uint16List units = _maskUnits(
+    source,
+    lineComments: true,
+    stringLiterals: true,
+    maskStringContent: false,
+    tripleSpans: spans,
+  ).units;
+  for (final List<int> span in spans) {
     final String masked = maskJsComments(source.substring(span[0], span[1]));
     for (int k = 0; k < masked.length; k++) {
       // JS 掩码只会把字符变空白，不会引入新内容：原本已被 Dart 掩掉的位置保持空白。
-      if (masked[k] == ' ' || masked[k] == '\n') chars[span[0] + k] = masked[k];
+      final int u = masked.codeUnitAt(k);
+      if (u == _space || u == _newline) units[span[0] + k] = u;
     }
   }
-  final List<String> masked = chars.join().split('\n');
-  final List<String> original = source.split('\n');
-  for (int i = 0; i < masked.length; i++) {
-    if (original[i].trimLeft().startsWith('//')) {
-      masked[i] = ' ' * masked[i].length;
+  // 整行 `//`（按原文判：行首空白之后是 `//`）整行掩成空白。掩码等长、换行位置不变，
+  // 原文的行与掩码串的行逐一对齐。
+  final int n = source.length;
+  int lineStart = 0;
+  while (lineStart <= n) {
+    int lineEnd = source.indexOf('\n', lineStart);
+    if (lineEnd < 0) lineEnd = n;
+    if (_startsWithLineComment(source, lineStart, lineEnd)) {
+      units.fillRange(lineStart, lineEnd, _space);
     }
+    lineStart = lineEnd + 1;
   }
-  return masked.join('\n');
+  return String.fromCharCodes(units);
+}
+
+/// 原文 `[start, end)` 这一行去掉行首空白（[String.trimLeft] 的口径）后以 `//` 开头。
+bool _startsWithLineComment(String source, int start, int end) {
+  int i = start;
+  while (i < end) {
+    final int u = source.codeUnitAt(i);
+    if (u == _space || u == 0x09) {
+      i++;
+      continue;
+    }
+    // 行首空白之后第一个是可见 ASCII：trimLeft 也停在这里。
+    if (u > _space && u < 0x7F) {
+      return u == _slash && i + 1 < end && source.codeUnitAt(i + 1) == _slash;
+    }
+    // 别的空白（`\r`、全角空格、BOM……）交给 trimLeft 本身判。
+    return source.substring(start, end).trimLeft().startsWith('//');
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 
 /// 守卫：原生线程回调 Dart 只有一条通道——`Dart_PostCObject` 往 Dart 端口发消息。
@@ -65,13 +67,14 @@ void main() {
   });
 
   test('Dart：第一方代码不建跨 isolate 的原生回调，postCObject 只有一个出口', () {
-    final Map<String, String> dart = collect(<String>[
-      'fushi/lib',
-      for (final Directory pkg in Directory(
-        p.join(repo, 'packages'),
-      ).listSync().whereType<Directory>())
-        p.relative(p.join(pkg.path, 'lib'), from: repo),
-    ], '.dart');
+    // app 的 lib 与各包的 lib 走共享语料（键：相对仓库根的路径；生成文件不看）。
+    final Map<String, String> dart = <String, String>{
+      for (final SourceFile f in productDartSources())
+        (f.path.startsWith('../')
+                ? f.path.substring('../'.length)
+                : 'fushi/${f.path}'):
+            f.masked,
+    };
     final RegExp callback = RegExp(
       r'\bNativeCallable\s*(?:<[^>]*>)?\s*\.|\bPointer\s*\.\s*fromFunction\b',
     );

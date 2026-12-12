@@ -66,7 +66,7 @@ void main() {
             onLinkClick: (String query, Rect rect) {},
             onMineEntry: (Map<String, String> fields) async =>
                 const MinePopupResult(),
-            onDuplicateCheck: (String expression, String reading) async =>
+            onDuplicateCheck: (String expression, String reading, _) async =>
                 false,
           ),
         ),
@@ -323,6 +323,7 @@ void main() {
       return buildTestApp(
         SizedBox.expand(
           child: LookupDismissBarrier(
+            shortcutSurface: null,
             onTapDismiss: (_) {},
             onSwipeDismiss: onSwipeDismiss,
             swipeEnabled: swipeEnabled,

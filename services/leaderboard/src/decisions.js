@@ -1,6 +1,6 @@
 // 拍板台（迁移 0020）：AI 代理写入待拍事项，开发者在处理台 /dev/decisions 拍板，代理按结果执行后结单。
 //
-//   GET  /dev/decisions?stage=todo|explain|exec|later|never|closed|all   列表（默认 todo = 待拍）
+//   GET  /dev/decisions?stage=todo|explain|exec|wait|later|never|closed|all   列表（默认 todo = 待拍）
 //   GET  /dev/decisions.json?sig=…   客户端同步：签名没变回 {same:true}，变了回全部卡片 HTML
 //   GET  /dev/decisions.js           客户端脚本（decisions_client.js）
 //   POST /dev/d/:id   {v, text, back}   拍板并 / 或留言：v ∈ VERDICTS | choice:<key> | clear | note
@@ -13,6 +13,10 @@
 //   do 做（有 choices 时换成 choice:<key>） / skip 不做 / later 以后 / never 永远不做（进功能黑名单）
 //   explain 没看懂（代理留 claude 留言解释，之后回到待拍） / mockup 要设计图（代理画 html 设计图附上来并留言，之后回到待拍）
 //   / delegate 你定（代理按自己的判断做）
+//
+// 等待中（迁移 0033）：待执行的事项卡在别人身上时，代理用 CLI `block` 记下等谁（blocked_on）——
+// 追问维护者（`--ask` 自动建一条待拍子事项）、等另一条已有事项（`--on`）、等外部（`--external`）。
+// stage 推导成 wait，不在代理的默认动作列表里；子事项结单 / 撤回时同一批 SQL 里自动解除父项并留言，父项回到待执行。
 
 import { HttpError, b64urlEncode } from './util.js';
 import { DEVELOPER_ROLES_SQL } from './roles.js';
@@ -26,11 +30,11 @@ export const DECISION_VERDICTS = {
 };
 export const DECISION_STATES = ['open', 'done', 'dropped'];
 export const DECISION_STAGES = [
-  ['todo', '待拍'], ['explain', '等解释'], ['exec', '待执行'], ['later', '以后'], ['never', '永远不做'], ['closed', '已结'], ['all', '全部'],
+  ['todo', '待拍'], ['explain', '等解释'], ['exec', '待执行'], ['wait', '等待中'], ['later', '以后'], ['never', '永远不做'], ['closed', '已结'], ['all', '全部'],
 ];
 export const DECISION_LIMITS = {
   idMax: 40, titleMax: 200, askMax: 6000, prosConsMax: 2000, sourceMax: 500, originalMax: 8000, noteMax: 4000, resolutionMax: 4000,
-  choicesMax: 6, choiceLabelMax: 60, listMax: 500, fileMax: 10 * 1024 * 1024, filesMax: 10, fileNameMax: 120,
+  choicesMax: 6, choiceLabelMax: 60, listMax: 500, fileMax: 10 * 1024 * 1024, filesMax: 10, fileNameMax: 120, blockWhoMax: 200,
 };
 export const DECISION_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const CHOICE_KEY_RE = /^[a-z0-9]{1,8}$/;
@@ -67,12 +71,21 @@ export function normalizeDecision(input) {
   const rec = input.rec ?? 'weigh';
   if (!(rec in DECISION_RECS)) throw new Error(`${id}: rec 不合法：${rec}`);
   let choices = null;
-  if (input.choices !== undefined && input.choices !== null) {
-    if (!Array.isArray(input.choices) || input.choices.length < 2 || input.choices.length > DECISION_LIMITS.choicesMax) {
+  // 导出的行（list --raw / show）里 choices 是库里存的 JSON 文本，回灌时按同一份文本解析。
+  let rawChoices = input.choices;
+  if (typeof rawChoices === 'string') {
+    try {
+      rawChoices = JSON.parse(rawChoices);
+    } catch {
+      throw new Error(`${id}: choices 不是合法 JSON`);
+    }
+  }
+  if (rawChoices !== undefined && rawChoices !== null) {
+    if (!Array.isArray(rawChoices) || rawChoices.length < 2 || rawChoices.length > DECISION_LIMITS.choicesMax) {
       throw new Error(`${id}: choices 要 2–${DECISION_LIMITS.choicesMax} 项`);
     }
     const seen = new Set();
-    const list = input.choices.map((c) => {
+    const list = rawChoices.map((c) => {
       const key = c && typeof c.key === 'string' ? c.key.trim() : '';
       if (!CHOICE_KEY_RE.test(key) || seen.has(key)) throw new Error(`${id}: choice key 不合法或重复：${c && c.key}`);
       seen.add(key);
@@ -92,6 +105,30 @@ export function normalizeDecision(input) {
     original: clean(input.original, DECISION_LIMITS.originalMax, `${id}: original`),
     rec,
   };
+}
+
+/**
+ * 写入方给的一条事项里的迁移字段（verdict / choice / verdictAt / notes）。`list --raw` / `show` 导出的行
+ * 自带 `verdict: null`、`notes: []`，原样回灌 `add` 是常见用法：null / 空数组一律等于「没给」，
+ * 不能当成非法决定把整批卡死；导出行的列名 `verdict_at` / 留言的 `created_at` 与手写的 `verdictAt` / `at` 等价。
+ * @param {Record<string, unknown>} input
+ * @returns {{verdict: string|null, choice: string|null, verdictAt: number|null,
+ *   notes: Array<{author: unknown, body: unknown, at: number|null}>}}
+ */
+export function decisionMigrationFields(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  const safeInt = (v) => (Number.isSafeInteger(v) ? v : null);
+  const verdict = raw.verdict === undefined || raw.verdict === null ? null : String(raw.verdict);
+  const choice = raw.choice === undefined || raw.choice === null ? null : String(raw.choice);
+  const verdictAt = safeInt(raw.verdictAt) ?? safeInt(raw.verdict_at);
+  if (raw.notes !== undefined && raw.notes !== null && !Array.isArray(raw.notes)) {
+    throw new Error(`${raw.id}: notes 必须是数组`);
+  }
+  const notes = (Array.isArray(raw.notes) ? raw.notes : []).map((n) => {
+    const note = n && typeof n === 'object' ? n : {};
+    return { author: note.author, body: note.body, at: safeInt(note.at) ?? safeInt(note.created_at) };
+  });
+  return { verdict, choice, verdictAt, notes };
 }
 
 // ---- 附件（迁移 0023） ----
@@ -414,14 +451,316 @@ export const ADD_NOTE_SQL = `INSERT INTO decision_notes (decision_id, author, ac
 
 export const CLOSE_DECISION_SQL = `UPDATE decisions SET state = ?2, resolution = ?3, updated_at = ?4 WHERE id = ?1`;
 
+// ---- 等待中（迁移 0033） ----
+//
+// 写操作（结单、挂等待、解除等待）都先由下面的 *Plan 函数算成一串语句（DecisionStmt[]），Worker 用 DB.batch、
+// CLI 的 wrangler 模式内联成同一个 SQL 文件执行——两种后端是同一份 SQL、同一个事务里的同一组语句。
+// 需要先读库才能给出明确报错的（本条在不在、是不是待执行、子事项成不成环），读查询经 DecisionRead 注入；
+// 写语句自身也带同样的条件，读完到写之间被别人改了也不会写坏（条件不命中 → 调用方按 check 判冲突）。
+
+/** blocked_on 里外部等待的前缀：'external:<谁 / 哪里>'；其余值都是子事项 id。 */
+export const DECISION_EXTERNAL_PREFIX = 'external:';
+
+/**
+ * @typedef {string|number|null} DecisionSqlArg
+ * @typedef {[string, DecisionSqlArg[]]} DecisionStmt 一条 SQL + 参数（?N 占位）
+ * @typedef {(sql: string, args: DecisionSqlArg[]) => Promise<Array<Record<string, any>>>} DecisionRead 只读查询，两种后端各给一个实现
+ * @typedef {{on: unknown}|{external: unknown}|{ask: {title?: unknown, choices?: unknown}}} DecisionBlockTarget
+ *   on = 等一条已有事项；external = 等外部（谁 / 哪里）；ask = 追问维护者（新建待拍子事项并等它）
+ * @typedef {{plan: DecisionStmt[], check: number, expect: string|null}} DecisionWritePlan
+ *   check = plan 里那条必须恰好改到 1 行的语句下标（不命中 = 读完之后被别人抢先改了）；
+ *   expect = 执行后本条 blocked_on 应有的值（CLI 的 wrangler 模式拿不到 changes，执行完回读核对）
+ */
+
+/**
+ * blocked_on → 结构化。
+ * @param {{blocked_on?: string|null}} row
+ * @returns {{kind: 'child', id: string}|{kind: 'external', who: string}|null}
+ */
+export function decisionBlock(row) {
+  const b = row && row.blocked_on;
+  if (!b) return null;
+  return b.startsWith(DECISION_EXTERNAL_PREFIX)
+    ? { kind: 'external', who: b.slice(DECISION_EXTERNAL_PREFIX.length) }
+    : { kind: 'child', id: b };
+}
+
+/**
+ * blocking 列（json_group_array 文本：仍在等这条的未结父项）→ [{id, title}]；坏数据当没有。
+ * @param {unknown} raw
+ * @returns {Array<{id: string, title: string}>}
+ */
+export function parseBlocking(raw) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list.filter((p) => p && typeof p.id === 'string' && typeof p.title === 'string');
+}
+
+/** 从 ?2（要等的事项）顺着 blocked_on 往上走，走到 ?1（本条）就成环。最多 50 层。 */
+const BLOCK_CHAIN_SQL = `WITH RECURSIVE up(x, n) AS (SELECT ?2, 0 UNION SELECT c.blocked_on, up.n + 1 FROM decisions c JOIN up ON c.id = up.x
+    WHERE c.blocked_on IS NOT NULL AND up.n < 50)
+  SELECT 1 AS hit FROM up WHERE x = ?1 LIMIT 1`;
+
+/** 挂等待：只挂在未结、没在等的事项上。?2 = blocked_on，?3 = now，?4 = 说明。 */
+const BLOCK_EXTERNAL_SQL = `UPDATE decisions SET blocked_on = ?2, blocked_at = ?3, blocked_note = ?4, updated_at = ?3
+  WHERE id = ?1 AND state = 'open' AND blocked_on IS NULL`;
+
+/** 等另一条事项：它必须存在且未结、不是自己、不成环。 */
+const BLOCK_ON_SQL = `${BLOCK_EXTERNAL_SQL} AND ?2 <> ?1
+  AND EXISTS (SELECT 1 FROM decisions c WHERE c.id = ?2 AND c.state = 'open')
+  AND NOT EXISTS (${BLOCK_CHAIN_SQL})`;
+
+/** 时间线留言：只在本批真的挂上了（blocked_on = ?5 且 blocked_at = ?4）才记。 */
+const BLOCK_NOTE_SQL = `INSERT INTO decision_notes (decision_id, author, account_id, body, created_at)
+  SELECT ?1, 'claude', ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM decisions WHERE id = ?1 AND blocked_on = ?5 AND blocked_at = ?4)`;
+
+/** 追问子事项：父项仍未结且没在等时才建（同 id 已存在直接报错、整批回滚，不会挂到别人的事项上）。?12 = 父项 id。 */
+const INSERT_ASK_SQL = `INSERT INTO decisions
+  (id, kind, title, ask, pros, cons, choices, source, rec, state, created_at, updated_at, original)
+  SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', ?10, ?10, ?11
+  WHERE EXISTS (SELECT 1 FROM decisions p WHERE p.id = ?12 AND p.state = 'open' AND p.blocked_on IS NULL)`;
+
+/** 解除等待的留言（先于解除执行；只在仍等着 ?5 时记）。 */
+const UNBLOCK_NOTE_SQL = `INSERT INTO decision_notes (decision_id, author, account_id, body, created_at)
+  SELECT ?1, 'claude', ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM decisions WHERE id = ?1 AND blocked_on = ?5)`;
+
+/** 手动解除：仍等着读到的那个目标（?2）才清。 */
+const UNBLOCK_SQL = `UPDATE decisions SET blocked_on = NULL, blocked_at = NULL, blocked_note = NULL, updated_at = ?3
+  WHERE id = ?1 AND blocked_on = ?2`;
+
+/** 子事项结单：给每个还在等它的未结父项记一条 Claude 留言（先于解除执行）。 */
+const CHILD_CLOSED_NOTE_SQL = `INSERT INTO decision_notes (decision_id, author, account_id, body, created_at)
+  SELECT p.id, 'claude', ?2, ?3, ?4 FROM decisions p WHERE p.blocked_on = ?1 AND p.state = 'open'`;
+
+/** 子事项结单：解除所有等它的未结父项，父项回到待执行。 */
+const RELEASE_PARENTS_SQL = `UPDATE decisions SET blocked_on = NULL, blocked_at = NULL, blocked_note = NULL, updated_at = ?2
+  WHERE blocked_on = ?1 AND state = 'open'`;
+
+/** 本条结单前刷新它所等的那条：那张卡上的「阻塞着」要跟着消失（卡片版本靠 updated_at）。 */
+const TOUCH_BLOCKER_SQL = `UPDATE decisions SET updated_at = ?2 WHERE id = (SELECT blocked_on FROM decisions WHERE id = ?1)`;
+
+/** 判断能不能挂等待要看的列（stage 推导要 claude_at）。 */
+const BLOCK_ROW_SQL = `SELECT d.id, d.kind, d.state, d.verdict, d.verdict_at, d.blocked_on,
+    (SELECT MAX(n.created_at) FROM decision_notes n WHERE n.decision_id = d.id AND n.author = 'claude') AS claude_at
+  FROM decisions d WHERE d.id = ?1`;
+
+/** 追问子事项 id 一次试这么多个序号。 */
+const ASK_SEQ_TRY = 20;
+
+/**
+ * 追问子事项的 id：`<父 id>-ask<n>`；超过 40 字时截短父 id 前缀。
+ * （不用 `~`：id 字符集 [A-Za-z0-9_-] 是路由、DOM id 与 CLI 共用的契约。）
+ * @param {string} id
+ * @param {number} n
+ * @returns {string}
+ */
+export function askChildId(id, n) {
+  const suffix = `-ask${n}`;
+  return id.slice(0, DECISION_LIMITS.idMax - suffix.length) + suffix;
+}
+
+/** 校验里抛的普通 Error → 400 invalid（带原因）。 */
+function invalidInput(fn) {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, 'invalid', e.message);
+  }
+}
+
+/**
+ * 子事项结单时给父项的留言。
+ * @param {string} childId
+ * @param {'done'|'dropped'} state
+ * @param {string} resolution
+ * @returns {string}
+ */
+export function childClosedNote(childId, state, resolution) {
+  const head = `子事项 #${childId} 已${state === 'dropped' ? '撤回' : '结'}：`;
+  const tail = '。回到待执行';
+  const room = DECISION_LIMITS.noteMax - head.length - tail.length;
+  const body = resolution.length > room ? `${resolution.slice(0, room - 1)}…` : resolution;
+  return head + body + tail;
+}
+
+/**
+ * 结单 / 撤回（API、CLI 两种后端唯一的结单路径）：同一批里先给等着本条的父项记留言、解除它们的等待，
+ * 刷新本条所等的那条，再结单。
+ * @param {string} id
+ * @param {unknown} state 'done' | 'dropped'
+ * @param {unknown} text 处理结果
+ * @param {number} now
+ * @param {string|null} [accountId] 记在留言上的账户（HTTP 模式 = 密钥所属开发者；wrangler 模式 null）
+ * @returns {DecisionStmt[]}
+ */
+export function closeDecisionPlan(id, state, text, now, accountId = null) {
+  if (!DECISION_ID_RE.test(id)) throw new HttpError(404, 'not_found');
+  if (state !== 'done' && state !== 'dropped') throw new HttpError(400, 'bad_state');
+  const body = invalidInput(() => cleanDecisionText(text, DECISION_LIMITS.resolutionMax, '处理结果'));
+  if (!body) throw new HttpError(400, 'invalid', '结单要写处理结果');
+  return [
+    [CHILD_CLOSED_NOTE_SQL, [id, accountId, childClosedNote(id, state, body), now]],
+    [RELEASE_PARENTS_SQL, [id, now]],
+    [TOUCH_BLOCKER_SQL, [id, now]],
+    [CLOSE_DECISION_SQL, [id, state, body, now]],
+  ];
+}
+
+/**
+ * 挂等待（`block`）。三种目标恰好给一个：
+ *  - on：等一条已有的未结事项（不能是自己、不能成环），它结单时自动解除；
+ *  - external：等外部（谁 / 哪里），只能 unblock 手动解除；
+ *  - ask：追问维护者——新建一条待拍子事项（id `<父 id>-ask<n>`，kind 沿用父项，source 指回父项，
+ *    ask = text，可带 choices），本条等它；维护者在「待拍」里看到并回答，代理据此结掉子事项后本条回到待执行。
+ * 只有待执行（stage = exec）且没在等的事项能挂。
+ * @param {DecisionRead} read
+ * @param {string} id
+ * @param {DecisionBlockTarget|null} target
+ * @param {unknown} text on / external：等待说明；ask：子事项的问题正文
+ * @param {number} now
+ * @param {string|null} [accountId]
+ * @returns {Promise<DecisionWritePlan & {blockedOn: string, child: string|null}>}
+ */
+export async function blockDecisionPlan(read, id, target, text, now, accountId = null) {
+  const t = target && typeof target === 'object' ? target : {};
+  const given = ['on', 'external', 'ask'].filter((k) => t[k] !== undefined && t[k] !== null && t[k] !== false);
+  if (given.length !== 1) throw new HttpError(400, 'bad_block_target', 'on / external / ask 恰好给一个');
+  if (!DECISION_ID_RE.test(id)) throw new HttpError(404, 'not_found');
+  const [row] = await read(BLOCK_ROW_SQL, [id]);
+  if (!row) throw new HttpError(404, 'not_found');
+  if (row.state !== 'open') throw new HttpError(409, 'decision_closed');
+  if (row.blocked_on) throw new HttpError(409, 'already_blocked', `已在等 ${row.blocked_on}，先 unblock`);
+  const stage = decisionStage(row);
+  if (stage !== 'exec') throw new HttpError(409, 'not_exec', `只有待执行的事项能挂等待（这条是 ${stage}）`);
+
+  if (given[0] === 'ask') {
+    const ask = t.ask && typeof t.ask === 'object' ? t.ask : {};
+    const candidates = Array.from({ length: ASK_SEQ_TRY }, (_, i) => askChildId(id, i + 1));
+    const taken = new Set((await read(`SELECT id FROM decisions WHERE id IN (${candidates.map((_, i) => `?${i + 1}`).join(', ')})`,
+      candidates)).map((r) => r.id));
+    const cid = candidates.find((c) => !taken.has(c));
+    if (!cid) throw new HttpError(409, 'too_many_asks', `#${id} 已有 ${ASK_SEQ_TRY} 条追问`);
+    const child = invalidInput(() => normalizeDecision({
+      id: cid, kind: row.kind, title: ask.title, ask: text, choices: ask.choices ?? null, source: id, rec: 'weigh',
+    }));
+    return {
+      plan: [
+        [INSERT_ASK_SQL, [...insertDecisionArgs(child, now), id]],
+        [BLOCK_ON_SQL, [id, cid, now, child.title]],
+        [BLOCK_NOTE_SQL, [id, accountId, `追问维护者，等子事项 #${cid}：${child.title}`, now, cid]],
+      ],
+      check: 1,
+      expect: cid,
+      blockedOn: cid,
+      child: cid,
+    };
+  }
+
+  const note = invalidInput(() => cleanDecisionText(text, DECISION_LIMITS.noteMax, '等待说明'));
+  if (!note) throw new HttpError(400, 'invalid', '要写等待说明（等什么、为什么）');
+  if (given[0] === 'on') {
+    const cid = typeof t.on === 'string' ? t.on.trim() : '';
+    if (!DECISION_ID_RE.test(cid)) throw new HttpError(400, 'invalid', `子事项 id 不合法：${t.on}`);
+    if (cid === id) throw new HttpError(400, 'invalid', '不能等自己');
+    const [c] = await read('SELECT id, state FROM decisions WHERE id = ?1', [cid]);
+    if (!c) throw new HttpError(404, 'not_found', `没有这条：${cid}`);
+    if (c.state !== 'open') throw new HttpError(409, 'child_closed', `#${cid} 已结单，不用等`);
+    if ((await read(BLOCK_CHAIN_SQL, [id, cid])).length) throw new HttpError(409, 'block_cycle', `#${cid} 本身在（间接）等 #${id}`);
+    return {
+      plan: [
+        [BLOCK_ON_SQL, [id, cid, now, note]],
+        [BLOCK_NOTE_SQL, [id, accountId, `等子事项 #${cid}：${note}`, now, cid]],
+        [TOUCH_DECISION_SQL, [cid, now]],
+      ],
+      check: 0,
+      expect: cid,
+      blockedOn: cid,
+      child: cid,
+    };
+  }
+  const who = invalidInput(() => clean(t.external, DECISION_LIMITS.blockWhoMax, '外部等待对象', { required: true }));
+  if (who.includes('\n')) throw new HttpError(400, 'invalid', '外部等待对象不能换行');
+  const blockedOn = DECISION_EXTERNAL_PREFIX + who;
+  return {
+    plan: [
+      [BLOCK_EXTERNAL_SQL, [id, blockedOn, now, note]],
+      [BLOCK_NOTE_SQL, [id, accountId, `等外部（${who}）：${note}`, now, blockedOn]],
+    ],
+    check: 0,
+    expect: blockedOn,
+    blockedOn,
+    child: null,
+  };
+}
+
+/**
+ * 解除等待（`unblock`）：外部等待只能这样解除；等子事项的也可以不等了直接解除。
+ * @param {DecisionRead} read
+ * @param {string} id
+ * @param {unknown} text 为什么解除（等到了什么）
+ * @param {number} now
+ * @param {string|null} [accountId]
+ * @returns {Promise<DecisionWritePlan & {was: string}>}
+ */
+export async function unblockDecisionPlan(read, id, text, now, accountId = null) {
+  if (!DECISION_ID_RE.test(id)) throw new HttpError(404, 'not_found');
+  const [row] = await read(BLOCK_ROW_SQL, [id]);
+  if (!row) throw new HttpError(404, 'not_found');
+  if (row.state !== 'open') throw new HttpError(409, 'decision_closed');
+  const b = decisionBlock(row);
+  if (!b) throw new HttpError(409, 'not_blocked', `#${id} 没在等`);
+  const note = invalidInput(() => cleanDecisionText(text, DECISION_LIMITS.noteMax, '解除说明'));
+  if (!note) throw new HttpError(400, 'invalid', '要写解除说明（等到了什么）');
+  const was = row.blocked_on;
+  const desc = b.kind === 'child' ? `等子事项 #${b.id}` : `等外部（${b.who}）`;
+  const plan = [
+    [UNBLOCK_NOTE_SQL, [id, accountId, `不再${desc}：${note}`, now, was]],
+    [UNBLOCK_SQL, [id, was, now]],
+  ];
+  if (b.kind === 'child') plan.push([TOUCH_DECISION_SQL, [b.id, now]]);
+  return { plan, check: 1, expect: null, was };
+}
+
+/**
+ * Worker 端执行一个写计划（一个 batch = 一个事务）。
+ * @param {object} env
+ * @param {DecisionStmt[]} plan
+ * @returns {Promise<Array<{meta?: {changes?: number}}>>}
+ */
+export function runDecisionPlan(env, plan) {
+  return env.DB.batch(plan.map(([sql, args]) => env.DB.prepare(sql).bind(...args)));
+}
+
+/**
+ * Worker 端的 DecisionRead。
+ * @param {object} env
+ * @returns {DecisionRead}
+ */
+export function decisionReader(env) {
+  return async (sql, args) => (await env.DB.prepare(sql).bind(...args).all()).results || [];
+}
+
 /**
  * 一条事项的完整列：拍板人昵称、最近一条 claude 留言的时刻，以及反馈类事项联表取到的用户原文
  * 与附件（feedback_id / feedback_title / feedback_body / feedback_attachments；id 或 source 就是反馈 id）。列表与单条共用。
+ * 等待（迁移 0033）：blocked_title = 所等子事项的标题；blocking = 仍在等本条的未结父项 [{id, title}]（JSON 文本，走部分索引）。
  */
 const DECISION_COLUMNS_SQL = `SELECT d.*, a.nickname AS verdict_nick,
     (SELECT MAX(n.created_at) FROM decision_notes n WHERE n.decision_id = d.id AND n.author = 'claude') AS claude_at,
-    f.id AS feedback_id, f.title AS feedback_title, f.body AS feedback_body, f.attachments AS feedback_attachments
+    f.id AS feedback_id, f.title AS feedback_title, f.body AS feedback_body, f.attachments AS feedback_attachments,
+    b.title AS blocked_title,
+    (SELECT json_group_array(json_object('id', p.id, 'title', p.title)) FROM decisions p
+      WHERE p.blocked_on = d.id AND p.state = 'open') AS blocking
   FROM decisions d LEFT JOIN accounts a ON a.id = d.verdict_by
+  LEFT JOIN decisions b ON b.id = d.blocked_on
   LEFT JOIN feedback f ON f.id = (SELECT x.id FROM feedback x WHERE d.kind = 'feedback' AND x.id IN (d.id, d.source) LIMIT 1)`;
 
 /** 列表：最近的 listMax 条。 */
@@ -433,9 +772,9 @@ export const LIST_NOTES_SQL = `SELECT n.*, a.nickname AS nick FROM decision_note
   ORDER BY n.created_at, n.id`;
 
 /**
- * 一条事项在流程里的位置。
- * @param {{state: string, verdict: string|null, verdict_at: number|null, claude_at: number|null}} row
- * @returns {'todo'|'explain'|'exec'|'later'|'closed'}
+ * 一条事项在流程里的位置。wait = 本该是待执行、但挂着等待（blocked_on，迁移 0033）。
+ * @param {{state: string, verdict: string|null, verdict_at: number|null, claude_at: number|null, blocked_on?: string|null}} row
+ * @returns {'todo'|'explain'|'exec'|'wait'|'later'|'closed'}
  */
 export function decisionStage(row) {
   if (row.state !== 'open') return 'closed';
@@ -445,7 +784,7 @@ export function decisionStage(row) {
     return (row.claude_at || 0) > (row.verdict_at || 0) ? 'todo' : 'explain';
   }
   if (row.verdict === 'later') return 'later';
-  return 'exec';
+  return row.blocked_on ? 'wait' : 'exec';
 }
 
 /** 某个筛选页是否包含这条（never 页 = 所有拍成永远不做的，含已结，是长期黑名单）。 */
@@ -466,7 +805,53 @@ export function parseChoices(text) {
 
 // ---- Worker 端 ----
 
-export async function listDecisions(env) {
+/**
+ * 列表缓存（2026-12-07）：整表列表一次读 ~6500 行（事项 + 每条的 claude_at 子查询 + 留言 + 分享），
+ * 处理台每次打开、每个开着的标签页在任何写入后轮询、每个代理经 CLI 拉列表都现算一遍，一天 300+ 次、
+ * 占 D1 免费读额度（500 万行 / 天）的六成。列表只是签名的函数（所有写入都会改签名，见 decisionsSig），
+ * 所以按签名存进 Cache API（不占 D1），签名不变的读取一律命中；签名变了键就变了，旧条目自然作废。
+ * TTL 兜住签名覆盖不到的外部变化（拍板人改昵称、反馈原文被改、分享签发人被降权）。
+ * 改了列表行的形状（DECISION_COLUMNS_SQL / 留言 / 分享）就把 LIST_CACHE_VERSION 加一，免得新代码读到旧形状。
+ */
+const LIST_CACHE_VERSION = 2;
+const LIST_CACHE_SECONDS = 600;
+
+/** @param {string} sig @returns {string} */
+function listCacheKey(sig) {
+  return `https://decisions-cache.fushi.internal/v${LIST_CACHE_VERSION}/${encodeURIComponent(sig)}`;
+}
+
+/** 列表行 → 可 JSON 化（shares 是 Map<file_key, token>）。 */
+function encodeRows(rows) {
+  return JSON.stringify(rows.map((r) => ({ ...r, shares: [...r.shares] })));
+}
+
+/** encodeRows 的逆。 */
+function decodeRows(text) {
+  return JSON.parse(text).map((r) => ({ ...r, shares: new Map(r.shares) }));
+}
+
+/**
+ * 最近 listMax 条事项（含留言与有效分享），按签名缓存。
+ * @param {object} env
+ * @param {string|null} [sig] 调用方已经取过的 decisionsSig；不传就现取一次
+ * @returns {Promise<Array<object>>}
+ */
+export async function listDecisions(env, sig = null) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  if (!cache) return loadDecisions(env);
+  const key = listCacheKey(sig ?? await decisionsSig(env));
+  const hit = await cache.match(key);
+  if (hit) return decodeRows(await hit.text());
+  const rows = await loadDecisions(env);
+  await cache.put(key, new Response(encodeRows(rows), {
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${LIST_CACHE_SECONDS}` },
+  }));
+  return rows;
+}
+
+/** 不经缓存从 D1 现读列表。 */
+async function loadDecisions(env) {
   const [items, notes, shares] = await Promise.all([
     env.DB.prepare(LIST_DECISIONS_SQL).all(),
     env.DB.prepare(LIST_NOTES_SQL).all(),
@@ -651,7 +1036,40 @@ function originalHtml(row) {
     shots ? `<div class="dshots">${shots}</div>` : ''}${links}</details>`;
 }
 
-const STAGE_LABEL = { todo: '待拍', explain: '等 Claude 解释', mockup: '等 Claude 画设计图', exec: '等 Claude 执行', later: '挂着', closed: '已结' };
+const STAGE_LABEL = {
+  todo: '待拍', explain: '等 Claude 解释', mockup: '等 Claude 画设计图', exec: '等 Claude 执行', wait: '等待中', later: '挂着', closed: '已结',
+};
+
+/**
+ * 指向另一张卡的链接：无脚本时去「全部」栏定位；有脚本时 decisions_client.js 按 data-goto 切到那张卡所在的栏。
+ * @param {string} id
+ * @param {string} label
+ * @returns {string}
+ */
+function gotoLink(id, label) {
+  return `<a href="/dev/decisions?stage=all#d-${esc(id)}" class="dgoto" data-goto="${esc(id)}">${esc(label)}</a>`;
+}
+
+/**
+ * 等待徽章：「等：<子事项标题>」（可点）或「等外部：<谁>」；鼠标悬停看等待说明。没在等返回 ''。
+ * 只在 stage = wait 时显示（挂着等待但被改了决定的事项不显示，免得和 stage 徽章打架）。
+ * @param {Record<string, any>} row
+ * @param {string} stage
+ * @returns {string}
+ */
+function waitBadge(row, stage) {
+  const b = decisionBlock(row);
+  if (!b || stage !== 'wait') return '';
+  const tip = `${row.blocked_note || ''}${row.blocked_at ? `（${fmtTime(row.blocked_at)} 起）` : ''}`;
+  const what = b.kind === 'child' ? `等：${gotoLink(b.id, row.blocked_title || `#${b.id}`)}` : `等外部：${esc(b.who)}`;
+  return `<span class="badge stage-wait" title="${esc(tip)}">${what}</span>`;
+}
+
+/** 子事项卡上的「阻塞着 <父项>」（每个还在等它的未结父项一个）。 */
+function blockingBadges(row) {
+  return parseBlocking(row.blocking)
+    .map((p) => `<span class="badge dblocking">阻塞着 ${gotoLink(p.id, p.title)}</span>`).join('');
+}
 
 /** 决定按钮：值、文案、样式、快捷键。「做」/ 方案的快捷键是数字 1…6。 */
 const VERDICT_BUTTONS = [
@@ -711,13 +1129,14 @@ function card(row, back, { hidden = false } = {}) {
 <span class="muted">也可以把文件拖到这张卡上，或在留言框里粘贴截图（html / md / txt / 图片，单个 ≤ 10 MB）</span>
 <noscript><button class="vb">上传</button></noscript>
 </form>`;
-  return `<article class="card dcard st-${esc(row.verdict || 'none')}${closed ? ' closed' : ''}" id="d-${esc(row.id)}" data-id="${
+  return `<article class="card dcard st-${esc(row.verdict || 'none')}${closed ? ' closed' : ''}${stage === 'wait' ? ' waiting' : ''}" id="d-${esc(row.id)}" data-id="${
     esc(row.id)}" data-stage="${esc(stage)}" data-never="${row.verdict === 'never' ? 1 : 0}" data-verdict="${esc(current)}" data-v="${
     esc(decisionVersion(row))}" tabindex="-1"${hidden ? ' hidden' : ''}>
 <div class="dhead"><span class="badge">${esc(DECISION_KINDS[row.kind] || row.kind)}</span>
 <span class="badge rec-${esc(row.rec)}">${esc(DECISION_RECS[row.rec] || row.rec)}</span>
-<span class="badge stage-${esc(stage)}${reexplained ? ' re' : ''}">${esc(reexplained ? (row.verdict === 'mockup' ? '设计图已附上，请重拍' : '已补充解释，请重拍')
-    : STAGE_LABEL[stage === 'explain' && row.verdict === 'mockup' ? 'mockup' : stage])}</span>
+${waitBadge(row, stage) || `<span class="badge stage-${esc(stage)}${reexplained ? ' re' : ''}">${esc(reexplained
+    ? (row.verdict === 'mockup' ? '设计图已附上，请重拍' : '已补充解释，请重拍')
+    : STAGE_LABEL[stage === 'explain' && row.verdict === 'mockup' ? 'mockup' : stage])}</span>`}${blockingBadges(row)}
 <span class="muted">${sourceHtml(row.source)}</span> <span class="muted">#${esc(row.id)}</span></div>
 <h3>${esc(row.title)}</h3>
 <div class="body">${esc(row.ask)}</div>
@@ -727,6 +1146,8 @@ ${row.pros || row.cons ? `<div class="pc">${row.pros ? `<div><b class="up">好�
     row.cons ? `<div><b class="err">代价</b> ${esc(row.cons)}</div>` : ''}</div>` : ''}
 ${row.resolution ? `<div class="card ai"><b>处理结果（${esc(row.state === 'dropped' ? '撤回' : '已结')}）</b><div class="body">${esc(row.resolution)}</div></div>` : ''}
 ${row.verdict ? `<p class="muted dverdict">${esc(row.verdict_nick || '开发者')} 定为${esc(verdictText(row))} · ${esc(fmtTime(row.verdict_at))}</p>` : ''}
+${stage === 'wait' && row.blocked_note ? `<p class="dwait"><b>等待说明</b> ${esc(row.blocked_note)} <span class="muted">· ${
+    esc(fmtTime(row.blocked_at))} 起</span></p>` : ''}
 ${notes}
 ${form}
 </article>`;
@@ -753,12 +1174,13 @@ export async function getDecision(env, id) {
 }
 
 /**
- * 整个拍板台的变化签名：事项条数 + 最晚 updated_at + 最大留言 id。任何写入（新事项、拍板、留言、结单）都会改变它。
- * 客户端轮询时带上次的签名，没变就不回列表。
+ * 整个拍板台的变化签名：最大事项 rowid + 最晚 updated_at + 最大留言 id。任何写入（新事项、拍板、留言、结单、
+ * 附件、分享）都会改变它（事项与留言都不删；新事项 rowid 递增，其余写入都刷新 updated_at）。
+ * 客户端轮询时带上次的签名，没变就不回列表；它也是列表缓存的键。三项都走索引（迁移 0032），每次只读几行。
  * @returns {Promise<string>}
  */
 export async function decisionsSig(env) {
-  const r = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM decisions) AS n,
+  const r = await env.DB.prepare(`SELECT (SELECT COALESCE(MAX(rowid), 0) FROM decisions) AS n,
       (SELECT COALESCE(MAX(updated_at), 0) FROM decisions) AS u,
       (SELECT COALESCE(MAX(id), 0) FROM decision_notes) AS m`).first();
   return `${r.n}.${r.u}.${r.m}`;
@@ -768,7 +1190,7 @@ export async function decisionsSig(env) {
 export async function decisionsPayload(env, sig) {
   const now = await decisionsSig(env);
   if (sig && sig === now) return { sig: now, same: true };
-  return { sig: now, items: (await listDecisions(env)).map(decisionItem) };
+  return { sig: now, items: (await listDecisions(env, now)).map(decisionItem) };
 }
 
 export const DECISIONS_STYLE = `
@@ -804,6 +1226,14 @@ kbd{display:inline-block;min-width:1.4em;padding:0 4px;margin-left:6px;border:1p
 .badge.stage-todo.re{background:var(--accent);color:#fff}
 .badge.stage-explain{border-color:var(--c2);color:var(--c2)}
 .badge.stage-exec{border-color:var(--ok);color:var(--ok)}
+:root{--wait:#9a6700}
+@media (prefers-color-scheme:dark){:root{--wait:#e3b341}}
+.badge.stage-wait{border-color:var(--wait);color:var(--wait);white-space:normal}
+.badge.stage-wait a,.badge.dblocking a{color:inherit;text-decoration:underline}
+.badge.dblocking{border-style:dashed;border-color:var(--wait);color:var(--wait);white-space:normal}
+.dcard.waiting{border-left-color:var(--wait)}
+.dwait{margin:6px 0 0;font-size:14px}
+.dwait b{color:var(--wait)}
 .pc{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 12px;margin-top:8px;font-size:14px}
 .msg.claude{border-color:var(--c2)}
 .dorig{margin-top:8px;padding:6px 10px;border:1px dashed var(--line);border-radius:8px;font-size:14px}
@@ -865,7 +1295,7 @@ export function renderDecisions(rows, stage, { sig = '', script = '', conflict =
   const shown = rows.filter((r) => inDecisionStage(r, stage)).length;
   const empty = stage === 'todo' ? '没有待拍的了。' : '这一栏是空的。';
   return `<div class="dtop"><h1>拍板台</h1><span id="dsync" class="muted"></span></div>
-<p class="muted">Claude 把要你拍板的 PR 取舍、反馈建议、issue、审查发现写在这里。点一个决定即可，想补充就先在框里写再点；点「没看懂」后 Claude 会回一条解释、点「要设计图」后 Claude 会画设计图附上来，这条都回到待拍。点完不刷新页面，可以撤销。</p>
+<p class="muted">Claude 把要你拍板的 PR 取舍、反馈建议、issue、审查发现写在这里。点一个决定即可，想补充就先在框里写再点；点「没看懂」后 Claude 会回一条解释、点「要设计图」后 Claude 会画设计图附上来，这条都回到待拍。Claude 执行途中要问你的，会作为一条新的待拍事项（标「阻塞着」原事项）出现；原事项进「等待中」，你答完、Claude 结掉那条后自动回到待执行。点完不刷新页面，可以撤销。</p>
 <details class="legend muted"><summary>决定含义与快捷键</summary>
 <div><span><b>做 / 方案</b> 照建议做</span><span><b>不做</b> 这次不做、关单</span><span><b>以后</b> 先挂着</span><span><b>永远不做</b> 拉黑，以后不再提</span><span><b>没看懂</b> 让 Claude 再解释</span><span><b>要设计图</b> 交互想象不出来，让 Claude 画设计图再拍</span><span><b>你定</b> 按 Claude 的判断做</span></div>
 <div><span><kbd>J</kbd><kbd>K</kbd>下一条 / 上一条</span><span><kbd>1</kbd>…<kbd>6</kbd>做 / 选方案</span><span><kbd>X</kbd>不做</span><span><kbd>L</kbd>以后</span><span><kbd>N</kbd>永远不做</span><span><kbd>E</kbd>没看懂</span><span><kbd>D</kbd>要设计图</span><span><kbd>Y</kbd>你定</span><span><kbd>C</kbd>写留言</span><span><kbd>U</kbd>撤销决定</span><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd>只发留言</span><span><kbd>Esc</kbd>离开输入框</span></div>

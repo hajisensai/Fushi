@@ -282,6 +282,38 @@ void main() {
     });
   });
 
+  group('matchesVideoSeriesFilter 已挂作品的特典（iq5LGY1BWp）', () {
+    test('挂到作品的花絮不进散片档、进系列内档', () {
+      expect(
+        matchesVideoSeriesFilter(
+          filter: VideoSeriesFilter.standalone,
+          inSeries: false,
+          isAttachedExtra: true,
+        ),
+        isFalse,
+      );
+      expect(
+        matchesVideoSeriesFilter(
+          filter: VideoSeriesFilter.inSeries,
+          inSeries: false,
+          isAttachedExtra: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('未挂作品的普通散片仍在散片档', () {
+      expect(
+        matchesVideoSeriesFilter(
+          filter: VideoSeriesFilter.standalone,
+          inSeries: false,
+          isAttachedExtra: false,
+        ),
+        isTrue,
+      );
+    });
+  });
+
   group('BUG-2835 「全部视频」筛选判据', () {
     test('系列档位偏好：脏值 / 空值退回默认「非系列」', () {
       expect(videoSeriesFilterFromName('inSeries'), VideoSeriesFilter.inSeries);
@@ -665,6 +697,60 @@ void main() {
         expect(hero(members), 1);
         expect(nextEpisodeAfterLatestPlayed(members), 2);
       });
+    });
+
+    // BUG-5923：首页「继续观看」「下一集」与详情大卡同样跳过锚点之后已标看完的集。
+    test('看完第 2 集、第 3～9 集只标了已看 → 三处都落在第 10 集', () {
+      final List<VideoSeriesPlaybackState> members = <VideoSeriesPlaybackState>[
+        const VideoSeriesPlaybackState(
+          lastWatchedAtMs: 100,
+          positionMs: 0,
+          completed: true,
+        ),
+        const VideoSeriesPlaybackState(
+          lastWatchedAtMs: 200,
+          positionMs: 0,
+          completed: true,
+        ),
+        for (int i = 2; i < 9; i++)
+          const VideoSeriesPlaybackState(
+            lastWatchedAtMs: 0,
+            positionMs: 0,
+            completed: true,
+          ),
+        for (int i = 9; i < 34; i++)
+          const VideoSeriesPlaybackState(
+            lastWatchedAtMs: 0,
+            positionMs: 0,
+            completed: false,
+          ),
+      ];
+      expect(continueWatchingSeriesIndex(members), 9, reason: '继续观看');
+      expect(nextEpisodeAfterLatestPlayed(members), 9, reason: '下一集');
+      expect(
+        continueMemberIndex(<CollectionMemberProgress>[
+          for (final VideoSeriesPlaybackState m in members) m.progress,
+        ]),
+        9,
+        reason: '详情大卡',
+      );
+    });
+
+    test('锚点之后全部已标看完 → 继续观看 / 下一集不占行', () {
+      const List<VideoSeriesPlaybackState> members = <VideoSeriesPlaybackState>[
+        VideoSeriesPlaybackState(
+          lastWatchedAtMs: 200,
+          positionMs: 0,
+          completed: true,
+        ),
+        VideoSeriesPlaybackState(
+          lastWatchedAtMs: 0,
+          positionMs: 0,
+          completed: true,
+        ),
+      ];
+      expect(continueWatchingSeriesIndex(members), isNull);
+      expect(nextEpisodeAfterLatestPlayed(members), isNull);
     });
 
     test('最后一集之后没有下一集', () {

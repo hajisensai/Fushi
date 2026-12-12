@@ -24,8 +24,8 @@ void main() {
     GalgamesCompanion.insert(
       id: id,
       name: id,
-      exePath: '/games/$id/$id.exe',
-      workdir: '/games/$id',
+      exePath: rootRegistry.toStored('/games/$id/$id.exe'),
+      workdir: rootRegistry.toStored('/games/$id'),
       addedAt: 0,
     ),
   );
@@ -169,15 +169,15 @@ void main() {
   // 与学习段同一语义；此前调用方按日历日自算，重置整点不为 0 时凌晨的游玩落到
   // 日历「今天」，而同一次游玩的 hook 字数段在统计「昨天」。
   group('日键 = 时刻所属的统计日（BUG-5700）', () {
-    late int savedResetHour;
-    setUp(() {
-      savedResetHour = FushiDatabase.statDayResetHour;
-      FushiDatabase.statDayResetHour = 4;
-    });
-    tearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    // 写入侧历法现读激活配置的偏好表（resolveActiveStatCalendar），不经进程级静态量。
+    Future<FushiDatabase> openDb4() async {
+      final FushiDatabase db = await openDb();
+      await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(4));
+      return db;
+    }
 
     test('insertGalgameSession：凌晨 02:30 结束的会话记到前一个统计日', () async {
-      final FushiDatabase db = await openDb();
+      final FushiDatabase db = await openDb4();
       await addGame(db, 'a');
       final int endMs = DateTime(2026, 9, 15, 2, 30).millisecondsSinceEpoch;
       await addSession(
@@ -194,7 +194,7 @@ void main() {
     });
 
     test('updateStudySession：改起止后骨架行日键按新结束时刻重派生', () async {
-      final FushiDatabase db = await openDb();
+      final FushiDatabase db = await openDb4();
       await addGame(db, 'a');
       final int endMs = DateTime(2026, 9, 15, 12).millisecondsSinceEpoch;
       await addSession(
@@ -217,7 +217,7 @@ void main() {
     });
 
     test('addActivityEvent：日键按 timestampMs 所属统计日派生', () async {
-      final FushiDatabase db = await openDb();
+      final FushiDatabase db = await openDb4();
       await db.addActivityEvent(
         eventType: kActivityAdded,
         mediaType: kActivityMediaBook,
@@ -398,7 +398,11 @@ void main() {
 
     await db.setGalgamePlayStatus('a', 3); // 在玩
     await db.setGalgameCustomData('a', '{"userRating":8.5}');
-    await db.setGalgameCoverPath('a', '/covers/a.png');
+    await db.setGalgameCover(
+      'a',
+      path: rootRegistry.toStored('/covers/a.png'),
+      origin: GalgameCoverOrigin.userFile,
+    );
     await db.setGalgameScrapeResult(
       'a',
       primarySource: 'bgm',
@@ -409,12 +413,13 @@ void main() {
     expect(row, isNotNull);
     expect(row!.playStatus, 3);
     expect(row.customDataJson, '{"userRating":8.5}');
-    expect(row.coverPath, '/covers/a.png');
+    expect(rootRegistry.resolveNullable(row.coverPath), '/covers/a.png');
+    expect(row.coverOrigin, GalgameCoverOrigin.userFile);
     expect(row.primarySource, 'bgm');
     expect(row.releaseDate, '2020-01-31');
     // 本地字段没被这些定点更新踩坏。
     expect(row.name, 'a');
-    expect(row.exePath, '/games/a/a.exe');
+    expect(rootRegistry.resolveNullable(row.exePath), '/games/a/a.exe');
 
     // 清空自定义数据回落 null（展示回落到刮削值/本地默认名）。
     await db.setGalgameCustomData('a', null);

@@ -1,10 +1,16 @@
 import 'dart:io';
 
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 // BUG-893：阅读统计「收藏语句」计数恒为 0。根因——reader 书内收藏写入端不带 dateKey，
 // 读取端又用 `dateKey != null` 过滤，把所有书内收藏滤光。修复：写入补 dateKey +
@@ -27,8 +33,8 @@ StatActivityBuckets bucketFavoritedSentences(
   return bucketActivityByDateKey(
     StatCounterFacts(
       favoriteSentences: _statRows(favSentences),
-    ).favoriteSentenceEvents(source: StatSourceKind.book),
-    now,
+    ).favoriteSentenceEvents(_kCal, source: StatSourceKind.book),
+    StatWindow(now, _kCal),
   );
 }
 
@@ -40,8 +46,8 @@ StatActivityBuckets bucketVideoFavoritedSentences(
   return bucketActivityByDateKey(
     StatCounterFacts(
       favoriteSentences: _statRows(favSentences),
-    ).favoriteSentenceEvents(source: StatSourceKind.video),
-    now,
+    ).favoriteSentenceEvents(_kCal, source: StatSourceKind.video),
+    StatWindow(now, _kCal),
   );
 }
 
@@ -121,7 +127,7 @@ void main() {
                   s.source != kFavoriteSentenceSourceVideo && s.dateKey != null,
             )
             .map((s) => (s.dateKey!, 1)),
-        now,
+        StatWindow(now, _kCal),
       );
       expect(oldBuckets.all, 0, reason: '旧逻辑漏掉无 dateKey 收藏');
       // 新逻辑修好。
@@ -171,8 +177,8 @@ void main() {
       final StatActivityBuckets all = bucketActivityByDateKey(
         StatCounterFacts(
           favoriteSentences: _statRows(favs),
-        ).favoriteSentenceEvents(),
-        now,
+        ).favoriteSentenceEvents(_kCal),
+        StatWindow(now, _kCal),
       );
       expect(
         all.all,
@@ -195,11 +201,16 @@ void main() {
       // 锚定构造赋值（`= FavoriteSentence(`），避开方法名本身含 "FavoriteSentence("。
       final int ctor = src.indexOf('= FavoriteSentence(', def);
       expect(ctor, greaterThanOrEqualTo(0));
-      // 构造块内（下一处 `);` 之前）出现 dateKey: statTodayKey()。
+      // 构造块内（下一处 `);` 之前）出现 dateKey，取写入侧激活配置的统计日
+      // （`FushiDatabase.resolveActiveStatDateKey`，与 DB 层派生 dateKey 同一来源）。
       final int ctorEnd = src.indexOf(');', ctor);
-      final String region = src.substring(ctor, ctorEnd);
+      final String region = src
+          .substring(ctor, ctorEnd)
+          .replaceAll(RegExp(r'\s+'), '');
       expect(
-        region.contains('dateKey: statTodayKey()'),
+        region.contains(
+          'dateKey:awaitappModel.database.resolveActiveStatDateKey(',
+        ),
         isTrue,
         reason: 'BUG-893 回归：书内收藏不带 dateKey → 统计恒 0',
       );
@@ -213,7 +224,7 @@ void main() {
             '../packages/fushi_engine/lib/stats/stat_facts.dart',
           ).readAsStringSync();
       expect(
-        src.contains('s.dateKey ?? FushiDatabase.statDateKeyOf(s.createdAt)'),
+        src.contains('s.dateKey ?? calendar.dateKeyOf(s.createdAt)'),
         isTrue,
         reason: 'BUG-893：读取端须回退 createdAt，兼容已存无 dateKey 收藏',
       );

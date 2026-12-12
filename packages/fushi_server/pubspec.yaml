@@ -19,6 +19,9 @@ executables:
   fushi_server: fushi_server
 
 dependencies:
+  # 全应用 TLS 信任根与 HttpClient 的唯一构造点（BUG-5994）。
+  fushi_net_trust:
+    path: ../fushi_net_trust
   fushi_ffi_view:
     path: ../fushi_ffi_view
   # 只取 kFushiTorrentSpec（产物文件名 / 环境变量的唯一定义）；原生库由下载宿主按路径加载。
@@ -49,9 +52,8 @@ dependencies:
   # 版本由根 pubspec.yaml 的 dependency_overrides 统一钉；fushi_asr_onnx_ffi 是纯 Dart FFI 的 ONNX Runtime
   # 后端（CPU / CUDA / DirectML），服务端的 OCR 与 ASR 会话工厂都用它。
   #
-  # app 侧不引 fushi_asr_onnx_ffi（Flutter 端走 flutter_onnxruntime 插件后端），
-  # 只有无头服务端需要进程内的纯 Dart ONNX；它对 `archive` 的约束比本仓紧，
-  # 处理见根 pubspec.yaml 的 dependency_overrides。
+  # app 桌面三端也走同一个包（移动端才用 flutter_onnxruntime 插件）；它对 `archive`
+  # 的约束比本仓紧，处理见根 pubspec.yaml 的 dependency_overrides。
   fushi_asr_core: any
   fushi_asr_onnx_ffi: any
   # 服务端整机备份的 zip 读写（与 fushi_engine 同钉；条目内容走引擎 native_zip）。

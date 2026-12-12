@@ -18,14 +18,15 @@ import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/ctl_srs_mined_import_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_routes.dart';
+import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
 import 'package:fushi/src/ops/ctl_download_job_routes.dart';
 import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
-import 'package:fushi/src/ops/ctl_anime_download_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
+import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
 import 'package:fushi/src/ops/ctl_game_hook_code_routes.dart';
@@ -33,6 +34,8 @@ import 'package:fushi/src/ops/ctl_library_routes.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
+import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
+import 'package:fushi/src/ops/ctl_video_discovery_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -109,20 +112,26 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
   final List<CtlRoute> routes = <CtlRoute>[
     ...buildLibraryCtlRoutes(context),
     ...buildDictionaryCtlRoutes(context),
+    ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),
+    ..._routesOf(buildProfileComboOps(context)),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
     ..._routesOf(buildDownloadJobOps(context)),
     ..._routesOf(buildDownloadSubscriptionOps(context)),
+    ..._routesOf(buildRestorePointOps(context)),
     ...buildOnlineCtlRoutes(context),
     ...buildVideoCtlRoutes(context),
+    ..._routesOf(buildVideoDiscoveryOps(kit)),
     ...buildGameCtlRoutes(context),
+    ..._routesOf(buildGameOcrOps(context)),
     ...buildGameHookCodeCtlRoutes(context),
     ...buildMusicCtlRoutes(context),
     ...buildMusicImportCtlRoutes(context),
     ...buildSrsCtlRoutes(context),
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),
+    ..._routesOf(buildTtsStudioOps(kit)),
     ...buildBookMetadataCtlRoutes(context),
     ...buildMediaLinksCtlRoutes(context),
     ...buildDiscCtlRoutes(context),
@@ -131,7 +140,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildWebSearchOps(kit)),
     ...buildFeedbackCtlRoutes(context),
     ..._routesOf(buildLeaderboardOps(kit)),
-    ..._routesOf(buildAnimeDownloadOps(kit)),
+    ..._routesOf(buildRemoteDebugOps(kit)),
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);

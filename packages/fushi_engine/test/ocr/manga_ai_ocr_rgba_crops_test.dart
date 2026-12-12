@@ -74,7 +74,7 @@ void main() {
     });
   }
 
-  test('坐标非有限照旧抛 UnsupportedError', () {
+  test('坐标非有限：内核按输入拒收，抛 FormatException', () {
     expect(
       () => cropMangaAiOcrBlocksRgba(
         _rgbaOf(synthImage(60, 40, 3, 83)),
@@ -82,7 +82,7 @@ void main() {
         pageHeight: 40,
         boxes: const <MokuroRect>[MokuroRect.fromLTRB(double.nan, 0, 10, 10)],
       ),
-      throwsUnsupportedError,
+      throwsFormatException,
     );
   });
 

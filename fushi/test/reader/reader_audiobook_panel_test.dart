@@ -24,6 +24,7 @@ ReaderAudiobookPanel _panel({
   VoidCallback? onImport,
   VoidCallback? onPickAlignment,
   VoidCallback? onTranscribe,
+  VoidCallback? onOpenStudio,
 }) => ReaderAudiobookPanel(
   controller: null,
   toc: toc,
@@ -35,6 +36,7 @@ ReaderAudiobookPanel _panel({
   onAudioImport: onImport,
   onPickAlignment: onPickAlignment,
   onTranscribe: onTranscribe,
+  onOpenAudiobookStudio: onOpenStudio,
 );
 
 void main() {
@@ -117,6 +119,65 @@ void main() {
       find.byKey(const ValueKey<String>('fushi_audiobook_panel_transcribe')),
       findsNothing,
     );
+  });
+
+  testWidgets('工具卡的「有声书工作室」按回调显隐，点了先关面板再开（BUG-5827）', (tester) async {
+    final Finder studio = find.byKey(
+      const ValueKey<String>('fushi_audiobook_panel_studio'),
+    );
+    await tester.pumpWidget(_host(_panel(onImport: () {})));
+    await tester.pumpAndSettle();
+    expect(studio, findsNothing, reason: '没有回调（不能进工作室）就不画');
+
+    int opened = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (BuildContext context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                key: const ValueKey<String>('push_panel'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Scaffold(
+                      body: SizedBox(
+                        width: 400,
+                        height: 800,
+                        child: _panel(onOpenStudio: () => opened++),
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey<String>('push_panel')));
+    await tester.pumpAndSettle();
+    expect(find.text(t.reader_audiobook_section_tools), findsOneWidget);
+    expect(studio, findsOneWidget);
+    expect(
+      find.descendant(
+        of: studio,
+        matching: find.text(t.audiobook_studio_title),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) =>
+            w is Semantics &&
+            w.properties.identifier == 'fushi.reader.audiobook.studio',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(studio);
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+    expect(studio, findsNothing, reason: '先关面板再开工作室');
   });
 
   testWidgets('矮视口（整块面板单滚动）：手指落在章节列表上一路拖到底，末章完整可见 '

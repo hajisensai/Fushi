@@ -153,7 +153,7 @@ class PdfImporter {
         restore: (EpubBookRow existing) async {
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(stagedDir!),
-            targetDir: existing.extractDir,
+            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -203,7 +203,8 @@ class PdfImporter {
                 srcDir: Directory(stagedDir!),
                 targetDir: await EpubStorage.bookPath(bookKey),
                 liveExtractDirs: liveBooks.map(
-                  (EpubBookMeta b) => b.extractDir,
+                  (EpubBookMeta b) =>
+                      rootRegistry.localPathOrEmpty(b.extractDir),
                 ),
               );
               placedDir = bookDir;
@@ -255,11 +256,16 @@ class PdfImporter {
           engineLog.log('PdfImporter.rollbackDelete', rollbackError, stack);
         }
       }
-      for (final String? own in <String?>[placedDir, stagedDir]) {
-        if (own == null) continue;
+      // 行已插成的：上面删掉那一行，账本把落位的书目录交给回收器（受管区域只有回收器
+      // 删，BUG-5825），这里不删第二遍。
+      for (final (String? own, WriteResidueKind kind)
+          in <(String?, WriteResidueKind)>[
+            if (inserted == null) (placedDir, WriteResidueKind.uncommitted),
+            (stagedDir, WriteResidueKind.staging),
+          ]) {
+        if (own == null || (inserted != null && own == placedDir)) continue;
         try {
-          final Directory dir = Directory(own);
-          if (dir.existsSync()) dir.deleteSync(recursive: true);
+          deleteWriteResidueSync(Directory(own), kind);
         } catch (cleanupError, stack) {
           engineLog.log('PdfImporter.rollbackDir', cleanupError, stack);
         }
@@ -331,8 +337,7 @@ class PdfImporter {
       return coverRel;
     } catch (_) {
       try {
-        final Directory dir = Directory(staging);
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
+        deleteWriteResidueSync(Directory(staging), WriteResidueKind.staging);
       } catch (cleanupError, stack) {
         engineLog.log('PdfImporter.rebuildInPlace', cleanupError, stack);
       }
@@ -356,7 +361,7 @@ class PdfImporter {
       title: title,
       coverPath: coverRel != null ? Value(coverRel) : const Value.absent(),
       epubPath: kPdfFileName,
-      extractDir: bookDir,
+      extractDir: rootRegistry.toStored(bookDir),
       chapterCount: pageCount,
       chaptersJson: '[]',
       importedAt: importedAt,

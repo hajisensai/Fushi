@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart'
-    show debugMusicAppleLyricsCover, musicAppleLyricsAppearance;
-import 'package:fushi/src/models/theme_notifier.dart';
+    show debugMusicAppleLyricsCover;
+import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart'
+    show musicAppleLyricsAppearance;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -165,7 +167,9 @@ void main() {
 
   test('lyrics page wires its Apple ⋯ to the top-bar pull-down', () {
     final String page = _page();
-    expect(page, contains('menu: apple'));
+    // 顶栏差异收在 _LyricsTopBarStyle：Apple 分支开 sourceActionsInMenu。
+    expect(page, contains('sourceActionsInMenu: true'));
+    expect(page, contains('menu: menuActions'));
     expect(page, contains('_sourceActionOptions()'));
     expect(page, contains("? const ValueKey<String>('music_lyrics_more')"));
   });
@@ -307,26 +311,38 @@ void main() {
     expect(fushiAppleTrackPlayedColor(apple, 1), apple.label);
   });
 
-  test('Apple lyrics appearance: label colours, anchor at 1/3, blur on', () {
-    final FushiAppleColors apple = FushiAppleColors.of(
-      Brightness.dark,
-      const Color(0xFF0A84FF),
-    );
-    final KaraokeLyricsAppearance a = musicAppleLyricsAppearance(
-      apple,
-      blur: true,
-    );
-    expect(a.activeColor, apple.label);
-    expect(a.secondaryColor, apple.secondaryLabel);
-    expect(a.anchor, closeTo(1 / 3, 1e-9));
-    expect(a.blurInactive, isTrue);
-    expect(a.fontWeight, FontWeight.w800);
-    expect(
-      musicAppleLyricsAppearance(apple, blur: false).blurInactive,
-      isFalse,
-      reason: '跟随「非当前行模糊」偏好',
-    );
-  });
+  test(
+    'Apple lyrics appearance: label colours, anchor at 1/3, blur by default',
+    () {
+      final FushiAppleColors apple = FushiAppleColors.of(
+        Brightness.dark,
+        const Color(0xFF0A84FF),
+      );
+      final KaraokeLyricsAppearance a = musicAppleLyricsAppearance(apple);
+      expect(a.activeColor, apple.label);
+      expect(a.secondaryColor, apple.secondaryLabel);
+      expect(a.anchor, closeTo(1 / 3, 1e-9));
+      expect(a.blurInactive, isTrue);
+      expect(a.fontWeight, FontWeight.w800);
+      expect(
+        a
+            .withDisplay(
+              const KaraokeLyricsDisplay(
+                inactiveLines: KaraokeInactiveLines.clear,
+                fontScale: 1.2,
+              ),
+            )
+            .blurInactive,
+        isFalse,
+        reason: '跟随「非当前行」偏好',
+      );
+      expect(
+        a.withDisplay(const KaraokeLyricsDisplay(fontScale: 1.2)).fontSize,
+        closeTo(a.fontSize * 1.2, 1e-9),
+        reason: '字号倍数乘在 Apple 布局自己的基准上',
+      );
+    },
+  );
 
   testWidgets('Apple lyrics: current line sharp, other lines blurred', (
     WidgetTester tester,
@@ -344,7 +360,6 @@ void main() {
               playing: false,
               appearance: musicAppleLyricsAppearance(
                 FushiAppleColors.of(Brightness.dark, const Color(0xFF0A84FF)),
-                blur: true,
               ),
             ),
           ),
@@ -425,19 +440,29 @@ void main() {
     expect(more, contains('t.music_lyrics_offset_value('));
   });
 
-  test('M3E layouts are untouched and Apple is gated on isGlassDesign', () {
+  test('M3E layouts are untouched and Apple goes through FushiSkinSwitch', () {
     final String page = _page();
-    expect(page, contains('when apple && l != MusicLyricsLayout.disc'));
-    for (final String m3e in <String>[
-      '(MusicLyricsLayout.split, true) => _buildSplit(',
-      '(MusicLyricsLayout.stage, true) => _buildStage(',
+    // 分栏 / 舞台：Apple 分支是 Apple Music 布局，M3E 分支照旧三种；唱片两套共用。
+    expect(
+      page,
+      contains(
+        RegExp(
+          r'apple: \(BuildContext context\) => w\s+\? _buildAppleWide\(context, item\)'
+          r'\s+: _buildAppleNarrow\(context, item\)',
+        ),
+      ),
+    );
+    for (final Pattern m3e in <Pattern>[
+      RegExp(r'\(MusicLyricsLayout\.split, true\) =>\s+_buildSplit\('),
+      RegExp(r'\(MusicLyricsLayout\.stage, true\) =>\s+_buildStage\('),
       '(MusicLyricsLayout.disc, _) => _buildDisc(',
-      '(_, false) => _buildNarrow(context, item)',
+      '_ => _buildNarrow(context, item)',
       'FushiExpressivePlayButton(',
       'color: liked ? const Color(0xFFFF4D6D) : null',
     ]) {
-      expect(page, contains(m3e), reason: m3e);
+      expect(page, contains(m3e), reason: '$m3e');
     }
-    expect(page, contains('final bool apple = isGlassDesign(context);'));
+    // O2：页面不再自己读皮肤判据，分派一律经 FushiSkinSwitch。
+    expect(page, isNot(contains('isGlassDesign(')));
   });
 }

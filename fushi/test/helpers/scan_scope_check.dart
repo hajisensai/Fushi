@@ -20,7 +20,33 @@ typedef UnscopedListing = ({int sites, String reason});
 typedef BroadScope = ({Set<String> globs, String reason});
 
 /// 判定结果。
-typedef ScanScopeReport = ({List<String> problems, int scanned, int scanning});
+///
+/// [corpusUsers]：经共享语料（[checkScanScopes] 的 `sharedCorpus`）扫整棵源码树的测试数；
+/// 不查共享语料时恒为 0。
+typedef ScanScopeReport = ({
+  List<String> problems,
+  int scanned,
+  int scanning,
+  int corpusUsers,
+});
+
+/// 整棵源码树的根（仓库根相对）：app 的 `fushi/lib`、`fushi/lib/src`，各包的
+/// `packages/<包>/lib`（含 `packages/*/lib` 这种按包枚举出的根）。递归列它们的只许是共享语料
+/// （`test/helpers/source_corpus.dart`）。
+bool isWholeSourceTreeRoot(String root) =>
+    root == 'fushi/lib' ||
+    root == 'fushi/lib/src' ||
+    RegExp(r'^packages/[^/]+/lib$').hasMatch(root);
+
+/// 这处列目录是不是「扫整棵源码树」：根是 [isWholeSourceTreeRoot]，且递归列（或按跨目录的
+/// 模式列：带 `**` 的 glob、git pathspec）。只列根下一层的不算（读的是十几个文件，不是整树）。
+bool isWholeSourceTreeScan(DirectoryScan s) {
+  final String? root = s.root;
+  if (root == null || !isWholeSourceTreeRoot(root)) return false;
+  final String? pattern = s.pattern;
+  if (pattern == null) return s.recursive;
+  return s.pathspec || pattern.contains('**');
+}
 
 /// 宽泛声明：一段字面段（不含通配的段）都没有的（`**`、`**/*.ps1`、`*`、`*/*`——仓库根下
 /// 改什么都跑它），或带 `**`、字面段只有 `fushi` / `packages` 一段的（`fushi/**`、
@@ -86,6 +112,44 @@ List<String> scanProbes(
   ];
 }
 
+/// [file] 顶上声明的 [globs] 里的死声明：仓库里一个文件都匹配不到（[repoFiles]，仓库根相对），
+/// 也不盖住 [file] 自己写出根的任何一处列目录的探针。[scans] 只在有 glob 匹配不到文件时才取
+/// （追根要读整个 import 闭包）。
+///
+/// 「声明」只有这一份判据：[checkScanScopes] 要求写出根的文件的声明盖住 [scanProbes] 造的
+/// 探针（建议的 glob 也按探针给），这里把盖住同一批探针的 glob 判成活的（它管的是「以后根下
+/// 出现这类文件也选中」，眼下一个都没有不算死）。扫描面守卫要求写的声明，tests_for_changes
+/// 守卫就不会判它死——以前那边只认按模式列目录的探针，非递归列目录而子目录下没有直接文件
+/// 时，扫描面守卫要的 `<根>/*/*` 被判成死声明，两边互相矛盾。
+List<String> deadDeclarations(
+  String file, {
+  required Iterable<String> globs,
+  required List<DirectoryScan> Function() scans,
+  required Iterable<String> repoFiles,
+  required List<String> Function(String root) filesUnder,
+}) {
+  List<String>? probes;
+  return <String>[
+    for (final String glob in globs)
+      if (!_declarationIsLive(
+        globToRegExp(glob),
+        repoFiles,
+        () => probes ??= <String>[
+          for (final DirectoryScan s in scans())
+            if (s.origin == file && s.root != null)
+              ...scanProbes(s, filesUnder),
+        ],
+      ))
+        glob,
+  ];
+}
+
+bool _declarationIsLive(
+  RegExp glob,
+  Iterable<String> repoFiles,
+  List<String> Function() probes,
+) => repoFiles.any(glob.hasMatch) || probes().any(glob.hasMatch);
+
 /// 跑一遍判定。[tests] 是要查的测试（仓库根相对）；[unscoped] / [broad] 是豁免账本；
 /// [summaries] 是测试经 `package:` 引到的产品代码里列目录函数的形参摘要（[listingSummaries]）；
 /// [parsed] 是与生成摘要共用的语法树缓存（不给就自建一份）。
@@ -98,6 +162,8 @@ ScanScopeReport checkScanScopes({
   required Map<String, BroadScope> broad,
   ListingSummaries summaries = const <String, List<ListingSummary>>{},
   Map<String, CompilationUnit?>? parsed,
+  String? sharedCorpus,
+  Map<String, UnscopedListing> treeListings = const <String, UnscopedListing>{},
 }) {
   final Map<String, String?> sources = <String, String?>{};
   String? cachedRead(String p) => sources.putIfAbsent(p, () => read(p));
@@ -114,6 +180,9 @@ ScanScopeReport checkScanScopes({
   final Map<String, Set<int>> untraced = <String, Set<int>>{};
   int scanned = 0;
   int scanning = 0;
+  int corpusUsers = 0;
+  // 不经共享语料、自己递归列整棵源码树的列目录：文件 → 行。
+  final Map<String, Set<int>> ownTreeListings = <String, Set<int>>{};
   for (final String test in tests) {
     final List<DirectoryScan> scans = repoDirectoryScans(
       test,
@@ -125,6 +194,18 @@ ScanScopeReport checkScanScopes({
     scanned++;
     if (scans.isEmpty) continue;
     scanning++;
+    if (sharedCorpus != null) {
+      bool viaCorpus = false;
+      for (final DirectoryScan s in scans) {
+        if (!isWholeSourceTreeScan(s)) continue;
+        if (s.file == sharedCorpus) {
+          viaCorpus = true;
+        } else {
+          ownTreeListings.putIfAbsent(s.file, () => <int>{}).add(s.line);
+        }
+      }
+      if (viaCorpus) corpusUsers++;
+    }
     for (final DirectoryScan s in scans) {
       final String? root = s.root;
       if (root == null) {
@@ -193,6 +274,32 @@ ScanScopeReport checkScanScopes({
       problems.add('kUnscopedListings 里的 $file 已经没有追不到根的列目录：删掉这条');
     }
   }
+  // 自己递归列整棵源码树的：处数与豁免账本逐文件对齐（棘轮：新增红、减少了要把账本改小）。
+  if (sharedCorpus != null) {
+    for (final MapEntry<String, Set<int>> e in ownTreeListings.entries) {
+      final UnscopedListing? entry = treeListings[e.key];
+      final List<int> lines = e.value.toList()..sort();
+      if (entry == null) {
+        problems.add(
+          '${e.key} 自己递归列了整棵源码树（行 ${lines.join('、')}）：改用共享语料 '
+          '$sharedCorpus 的 dartSourcesUnder（进程内只读一次、'
+          '默认不读生成文件），或登记进 kWholeTreeListings 写明为什么不能用',
+        );
+      } else if (entry.sites != lines.length) {
+        problems.add(
+          '${e.key} 自己递归列整棵源码树的现在是 ${lines.length} 处（行 ${lines.join('、')}），'
+          'kWholeTreeListings 记的是 ${entry.sites}：新增的改用共享语料，减少的把账本改小',
+        );
+      } else if (entry.reason.trim().isEmpty) {
+        problems.add('kWholeTreeListings 里 ${e.key} 没写理由');
+      }
+    }
+    for (final String file in treeListings.keys) {
+      if (!ownTreeListings.containsKey(file)) {
+        problems.add('kWholeTreeListings 里的 $file 已经不自己列整棵源码树了：删掉这条');
+      }
+    }
+  }
   // 宽泛声明：被查到的文件里的每条宽泛 glob 都要在账本里，账本不留过期条目。
   final Map<String, Set<String>> seenBroad = <String, Set<String>>{};
   for (final MapEntry<String, CompilationUnit?> e in units.entries) {
@@ -233,6 +340,7 @@ ScanScopeReport checkScanScopes({
     problems: problems.toList()..sort(),
     scanned: scanned,
     scanning: scanning,
+    corpusUsers: corpusUsers,
   );
 }
 

@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
@@ -71,9 +73,10 @@ void main() {
       }
     });
 
-    test('形状兜底只有两条：凭据、不可移植设置（后者只收紧同步）', () {
+    test('形状兜底只有三条：凭据、设备通道（不同步也不随 Profile）、不可移植设置（只收紧同步）', () {
       expect(kFushiPrefRegistry.shapeRules, <PrefShapeRule>[
         PrefKeyRegistry.credentialShapeRule,
+        kDeviceChannelShapeRule,
         kNonPortableSettingShapeRule,
       ]);
       final PrefPolicy p = kFushiPrefRegistry.policyOf('some_window_size');
@@ -82,6 +85,43 @@ void main() {
       expect(p.backedUp, isTrue);
       expect(p.backup, PrefBackup.settings);
       expect(p.redacted, isFalse);
+    });
+
+    // BUG-5990：设备通道前缀下的键（未登记的靠形状兜底，登记的靠构造期「声明不得比名字
+    // 宽」）一个都不随 Profile——否则切到一个没开过同步的 Profile，剪枝就把本机的同步 /
+    // 互联开关删回默认。按类守：真实登记表里每个这样的名字、每个前缀造的新名字都查。
+    test('BUG-5990：设备通道前缀下的键全部不随 Profile、不跨设备同步、照旧进备份', () {
+      final List<String> keys = <String>[
+        for (final String key in sampleKeys())
+          if (kDeviceChannelShapeRule.matches(key)) key,
+        for (final String prefix in DeviceChannelShapeRule.prefixes)
+          '${prefix}brand_new_switch',
+      ];
+      expect(keys.length, greaterThan(50));
+      for (final String key in keys) {
+        final PrefPolicy policy = kFushiPrefRegistry.policyOf(key);
+        expect(policy.profileScoped, isFalse, reason: key);
+        expect(ProfileKeys.isExcludedPref(key), isTrue, reason: key);
+        expect(policy.syncable, isFalse, reason: key);
+      }
+      // 不是凭据 / 设备本地的通道键仍随备份设置类恢复（策略 = unscoped）。
+      for (final String key in <String>[
+        'sync_interconnect_enabled',
+        'sync_auto_enabled',
+        'interconnect_sync_content',
+        'backup_brand_new_switch',
+      ]) {
+        expect(kFushiPrefRegistry.policyOf(key), PrefPolicy.unscoped);
+      }
+      // 只挪前缀，不挪切词：Anki / 窗口这类切词命中的设置仍随 Profile。
+      expect(
+        kFushiPrefRegistry.policyOf('anki_deck_name').profileScoped,
+        isTrue,
+      );
+      expect(
+        kFushiPrefRegistry.policyOf('some_window_size').profileScoped,
+        isTrue,
+      );
     });
 
     // BUG-5618：形状兜底以前不看登记，键族的运行时段（书的标识、书名、视频名）撞上
@@ -122,18 +162,8 @@ void main() {
         }
       });
 
-      test('听书进度键、改名键：进备份、不打码、类别不变', () {
+      test('改名键等内容键族：进备份、不打码、类别不变', () {
         for (final String id in ids) {
-          for (final String key in <String>[
-            'audiobook_pos_$id',
-            'audiobook_pos_at_$id',
-          ]) {
-            expect(
-              kFushiPrefRegistry.policyOf(key),
-              PrefPolicy.progress,
-              reason: key,
-            );
-          }
           final String rename =
               'src:reader_fushi:override_title://fushi://book/$id';
           expect(
@@ -141,62 +171,30 @@ void main() {
             PrefPolicy.content,
             reason: rename,
           );
-          for (final String key in <String>[
-            'audiobook_pos_$id',
-            'audiobook_pos_at_$id',
-            'audiobook_speed_$id',
-            'audiobook_delay_$id',
-            rename,
-            'video_watch_coverage_$id',
-            'video_volume_$id',
-            'video_speed_$id',
-            'video_remote_position_$id',
-            'video_remote_position_at_$id',
-            'video_duration_ms_$id',
-            'spread_match:$id',
-            'tts_resume_$id',
-            'bookmarks_$id',
-          ]) {
-            expect(
-              kFushiPrefRegistry.has(key, PrefTrait.notBackedUp),
-              isFalse,
-              reason: '$key 应进备份',
-            );
-            expect(
-              PrefRedactionPolicy.isDeviceLocalOrCredential(key),
-              isFalse,
-              reason: '$key 不该打码',
-            );
-          }
+          expect(
+            kFushiPrefRegistry.has(rename, PrefTrait.notBackedUp),
+            isFalse,
+            reason: '$rename 应进备份',
+          );
+          expect(
+            PrefRedactionPolicy.isDeviceLocalOrCredential(rename),
+            isFalse,
+            reason: '$rename 不该打码',
+          );
         }
       });
 
-      test('随 Profile 可同步的内容键族：名字里带 Windows / server / path 的那一条照样同步', () {
-        for (final String id in ids) {
-          for (final String key in <String>[
-            'video_watch_coverage_$id',
-            'video_volume_$id',
-            'video_speed_$id',
-            'video_remote_position_$id',
-            'video_duration_ms_$id',
-            'music_lyric_coverage_$id',
-            'tts_resume_$id',
-          ]) {
-            expect(PortableSettingsPolicy.isPortable(key), isTrue, reason: key);
-          }
-        }
-      });
-
-      test('运行时段是本机路径的键族整族声明成不同步（不靠形状切出 exe）', () {
+      test('v183 I1 退役的 srt_book_* 两族：按设备本地登记、不出境', () {
         for (final String key in <String>[
-          r'gal_capture_memory::d:\games\yurialice\yurialice.exe',
-          r'gal_capture_memory::d:\games\no extension here',
-          r'gal_lookup_surface_v1::c:\games\atri\atri.exe',
           'srt_book_audio_missing_dismissed_book-1',
           'srt_book_detached_audio_paths_book-1',
         ]) {
-          final PrefPolicy p = kFushiPrefRegistry.policyOf(key);
-          expect(p, PrefPolicy.profileUnsynced, reason: key);
+          expect(isV183RetiredPrefKey(key), isTrue, reason: key);
+          expect(
+            kFushiPrefRegistry.policyOf(key),
+            PrefPolicy.local,
+            reason: key,
+          );
           expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
         }
       });
@@ -251,7 +249,7 @@ void main() {
     test('备份 SQL 条件由登记表拼出，文本与迁移前逐字一致（持久化行为不变）', () {
       expect(
         settingsPrefPredicate,
-        "key NOT LIKE 'audiobook_pos_%' AND key NOT IN ("
+        'key NOT IN ('
         "'favorite_sentences', 'local_audio_dbs', 'audio_source_configs', "
         "'src:reader_fushi:font_catalog', 'src:reader_fushi:custom_fonts', "
         "'src:reader_fushi:app_ui_fonts', 'src:reader_fushi:dict_fonts', "
@@ -261,18 +259,43 @@ void main() {
         "'src:reader_fushi:srs_card_fonts') "
         "AND instr(key, 'override_title://') = 0",
       );
-      expect(progressPrefPredicate, "key LIKE 'audiobook_pos_%'");
+    });
+
+    // 名字没命中不可移植形状、以前按普通设置同步 / 随 Profile 的设备角色键（与
+    // `mine_to_server` 同类，#4911）：点名登记后的生效策略。
+    test('设备角色键：本机对外开的服务设备本地，通道开关不同步不随 Profile', () {
+      for (final String key in <String>[
+        PreferencesRepository.fushiApiServerEnabledKey,
+        PreferencesRepository.fushiApiPortKey,
+        PreferencesRepository.fushiApiAccessModeKey,
+        PreferencesRepository.fushiApiAllowedNetworksKey,
+      ]) {
+        expect(kFushiPrefRegistry.policyOf(key), PrefPolicy.local, reason: key);
+        expect(kKnownPreferenceKeys, isNot(contains(key)), reason: key);
+      }
+      for (final String key in <String>[
+        'leaderboard_follow_paired_login',
+        'srs_sync_auto',
+      ]) {
+        expect(
+          kFushiPrefRegistry.policyOf(key),
+          PrefPolicy.unscoped,
+          reason: key,
+        );
+        expect(ProfileKeys.isExcludedPref(key), isTrue, reason: key);
+        expect(kKnownPreferenceKeys, isNot(contains(key)), reason: key);
+      }
     });
   });
 
   group('prefSelectionSql（合成登记表）', () {
     PrefKeyRegistry build(List<PrefKeyDef> defs) => PrefKeyRegistry(defs);
 
-    test('进度类固定键：排除出设置类别，并归进度类处理', () {
+    test('内容类固定键：排除出设置类别', () {
       final PrefKeyRegistry r = build(<PrefKeyDef>[
         PrefKey.untyped(
           'reading_streak_position',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKey.untyped(
@@ -282,7 +305,7 @@ void main() {
         ),
         PrefKeyFamily.untyped(
           prefix: 'pos_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
       ]);
@@ -295,8 +318,12 @@ void main() {
         "('reading_streak_position', 'favorite_things')",
       );
       expect(
-        prefSelectionSql(r.select(PrefTrait.progressBackup), matching: true),
-        "key LIKE 'pos_%' OR key IN ('reading_streak_position')",
+        prefSelectionSql(
+          r.select(PrefTrait.outsideSettingsBackup),
+          matching: true,
+        ),
+        "key LIKE 'pos_%' OR key IN "
+        "('reading_streak_position', 'favorite_things')",
       );
       expect(
         r.has('reading_streak_position', PrefTrait.outsideSettingsBackup),
@@ -308,12 +335,12 @@ void main() {
       final PrefKeyRegistry r = build(<PrefKeyDef>[
         PrefKeyFamily.untyped(
           prefix: 'pos_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKeyFamily.untyped(
           prefix: 'pos_at_',
-          policy: PrefPolicy.progress,
+          policy: PrefPolicy.content,
           kind: PrefKind.state,
         ),
         PrefKeyFamily.untyped(
@@ -341,7 +368,7 @@ void main() {
     test('空选择：matching 恒假 / 取反恒真', () {
       final PrefKeySelection none = build(
         <PrefKeyDef>[],
-      ).select(PrefTrait.progressBackup);
+      ).select(PrefTrait.outsideSettingsBackup);
       expect(prefSelectionSql(none, matching: true), '0');
       expect(prefSelectionSql(none, matching: false), '1');
     });
@@ -354,10 +381,10 @@ void main() {
             PrefKeyFamily.untyped(
               prefix: 'a_',
               suffix: '_pos',
-              policy: PrefPolicy.progress,
+              policy: PrefPolicy.content,
               kind: PrefKind.state,
             ),
-          ]).select(PrefTrait.progressBackup),
+          ]).select(PrefTrait.outsideSettingsBackup),
           matching: true,
         ),
         throwsA(isA<ContractError>()),

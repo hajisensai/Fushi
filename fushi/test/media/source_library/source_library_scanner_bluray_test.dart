@@ -21,8 +21,6 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
-    show clearCollectionOwnCover;
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show loadCollectionOwnCoverCandidates;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -183,7 +181,9 @@ void main() {
         c.id,
       )) {
         final VideoBookRow? row = await repo.getByBookUid(item.entryKey);
-        if (row != null) paths.add(p.normalize(row.videoPath));
+        if (row != null) {
+          paths.add(p.normalize(rootRegistry.localPathOrEmpty(row.videoPath)));
+        }
       }
       result[c.name] = paths;
     }
@@ -282,7 +282,7 @@ void main() {
       expect(rescan.succeeded, isTrue, reason: rescan.error ?? '');
       final List<VideoBookRow> onBonus = <VideoBookRow>[
         for (final VideoBookRow b in await VideoBookRepository(db).listAll())
-          if (p.equals(b.videoPath, bonus)) b,
+          if (p.equals(rootRegistry.localPathOrEmpty(b.videoPath), bonus)) b,
       ];
       expect(onBonus, hasLength(1));
       expect(onBonus.single.sourceId, source.id);
@@ -324,7 +324,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/other',
           title: 'other',
-          videoPath: p.join(tmp.path, 'other.mkv'),
+          videoPath: rootRegistry.toStored(p.join(tmp.path, 'other.mkv')),
           importedAt: const Value<int?>(1),
         ),
       );
@@ -572,7 +572,7 @@ void main() {
       final List<String> planned = <String>[
         for (final VideoSourceScrapeWork work in works)
           for (final VideoBookRow member in work.members)
-            p.normalize(member.videoPath),
+            p.normalize(rootRegistry.localPathOrEmpty(member.videoPath)),
       ];
       expect(planned, <String>[p.normalize(mpls(disc, '00001'))]);
     });
@@ -630,7 +630,7 @@ void main() {
         <String>[
           for (final VideoSourceScrapeWork work in works)
             for (final VideoBookRow member in work.members)
-              p.normalize(member.videoPath),
+              p.normalize(rootRegistry.localPathOrEmpty(member.videoPath)),
         ],
         <String>[p.normalize(mpls(disc, '00002'))],
       );
@@ -670,7 +670,7 @@ void main() {
           db,
         ).plan(source))
           for (final VideoBookRow member in work.members)
-            p.normalize(member.videoPath),
+            p.normalize(rootRegistry.localPathOrEmpty(member.videoPath)),
       };
       for (final String id in <String>[
         '00001',
@@ -697,7 +697,7 @@ void main() {
       final Set<String> planned = <String>{
         for (final VideoSourceScrapeWork work in works)
           for (final VideoBookRow member in work.members)
-            p.normalize(member.videoPath),
+            p.normalize(rootRegistry.localPathOrEmpty(member.videoPath)),
       };
       for (final String id in <String>['00001', '00002', '00003']) {
         expect(planned, contains(p.normalize(mpls(series, id))));
@@ -742,7 +742,7 @@ void main() {
     Future<String?> discImage(int collectionId, MediaImageKind kind) async =>
         (await db.getMediaImagesForCollection(collectionId))
             .where((MediaImageRow r) => r.kind == kind.dbValue)
-            .map((MediaImageRow r) => r.path)
+            .map((MediaImageRow r) => rootRegistry.resolve(r.path))
             .firstOrNull;
 
     Future<List<String>> ownCandidates() async =>
@@ -888,16 +888,22 @@ void main() {
 
       final String picked = p.join(tmp.path, 'picked.jpg');
       File(picked).writeAsBytesSync(jpeg(3, 5));
-      await db.updateMediaCollectionCoverPath(id, picked);
+      await db.updateMediaCollectionCoverPath(
+        id,
+        rootRegistry.toStored(picked),
+      );
       final SourceLibraryScanner scanner = SourceLibraryScanner(
         db,
         transcribeAudiobook: null,
       );
       expect((await scanner.scan(source)).succeeded, isTrue);
-      expect((await discCollection()).coverPath, picked);
+      expect(
+        rootRegistry.resolveNullable((await discCollection()).coverPath),
+        picked,
+      );
       expect(await ownCandidates(), <String>[picked, tall]);
 
-      await clearCollectionOwnCover(db, id);
+      await db.updateMediaCollectionCoverPath(id, null);
       expect((await scanner.scan(source)).succeeded, isTrue);
       expect((await discCollection()).coverPath, isNull, reason: '不写回');
       expect(await ownCandidates(), <String>[tall], reason: '回落盘面竖图');

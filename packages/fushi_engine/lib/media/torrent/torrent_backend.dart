@@ -39,6 +39,37 @@ class TorrentMetainfoPayload extends TorrentAddPayload {
   final String? v2InfoHash;
 }
 
+/// [TorrentBackend.addTrackers] 的结果。只有 [added] 是成功。
+enum TorrentTrackerAddResult {
+  /// 已追加（含「全都已存在，新增 0 条」）。
+  added,
+
+  /// 私有种子：拒绝，未加。
+  privateTorrent,
+
+  /// 元数据未到、尚不知是否私有：本次未加；引擎已挂起，元数据到达后私有则
+  /// 丢弃、公开则追加（内置引擎）。
+  pendingMetadata,
+
+  /// 无法确认非私有（元数据未到且引擎不能代为挂起，或 qBittorrent 版本太旧
+  /// 不报 is_private）：按私有处理，未加。
+  unverifiable,
+
+  /// 种子不存在 / 参数为空 / 引擎不可达等。
+  failed;
+
+  /// 互联线上的取值（枚举名）。
+  String toWire() => name;
+
+  /// 解析互联线上的取值；旧 host 只回 `ok` 时按 [legacyOk] 兜底。
+  static TorrentTrackerAddResult fromWire(Object? wire, {bool? legacyOk}) {
+    for (final TorrentTrackerAddResult r in values) {
+      if (r.name == wire) return r;
+    }
+    return legacyOk == true ? added : failed;
+  }
+}
+
 /// 某一时刻单个种子任务的快照（后端无关）。
 class TorrentSnapshot {
   const TorrentSnapshot({
@@ -443,12 +474,26 @@ class TorrentFileEntry {
   final int index;
 }
 
+/// 后端此刻列不出种子（连不上、认证失败、对端报错）：[TorrentBackend.listTorrents]
+/// 的类型化失败。[reason] 是可读原因（后端 / 客户端原文）。
+///
+/// 只有列种子需要它：「后端里有没有这颗种子」是认领、核对、释放的判据，空列表必须
+/// 只代表「连上了，确实没有」，连不上不能折叠成空——否则调用方会把离线判成丢失。
+final class TorrentBackendUnreachable implements Exception {
+  const TorrentBackendUnreachable(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'TorrentBackendUnreachable: $reason';
+}
+
 /// 种子下载后端接口：唯一的一层。所有方法都在这里，后端是否真的具备某项
 /// 可选能力只由 [capabilities] 回答（运行期事实：DLL 符号组、qB 版本、远端
 /// 宣告），调用方不对后端做类型探测。
 ///
-/// 所有方法容错：异常 / 失败 / 能力缺席一律返回 null / false / 空列表，绝不抛
-/// （与现有 qb 客户端契约一致）。
+/// 除 [listTorrents] 外所有方法容错：异常 / 失败 / 能力缺席一律返回 null / false /
+/// 空列表，绝不抛（与现有 qb 客户端契约一致）。
 abstract interface class TorrentBackend {
   /// 此刻具备的可选能力。
   TorrentBackendCapabilities get capabilities;
@@ -481,6 +526,9 @@ abstract interface class TorrentBackend {
   /// （小写；空集合 = 一个都不列）。按 hash 观察的调用方必须带 [hashes]：后端在
   /// 自己那一侧过滤（qB `?hashes=`、内置引擎在 worker 内），不把全量列表搬过来
   /// 再挑一颗。
+  ///
+  /// 空列表 = 连上了、确实没有；列不出来（连不上 / 认证失败 / 对端报错）抛
+  /// [TorrentBackendUnreachable]，不折叠成空列表。
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
@@ -527,7 +575,17 @@ abstract interface class TorrentBackend {
   });
 
   /// [TorrentEngineFeature.trackers]：给已有种子追加 tracker。
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls);
+  ///
+  /// **私有种子（BEP 27 info.private=1）一律拒绝**：私有种子只许用自带
+  /// tracker，追加任何外部 tracker 都等于把 PT 种子 / passkey 泄露到公网
+  /// （PT 站规直接封号）。判据在各引擎里只写一次：内置引擎在原生
+  /// `ht_add_trackers`（互联 host 路由、宿主附加 tracker 都经它），qBittorrent
+  /// 在 `QBittorrentClient.addTrackers`。调用方（订阅自动追加、将来的手动入口）
+  /// 只看返回的 [TorrentTrackerAddResult]，不自己判断私有与否。
+  Future<TorrentTrackerAddResult> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  );
 
   /// [TorrentEngineFeature.removal]：真实取消 / 删除种子。
   Future<bool> removeTorrent(String torrentId, {bool deleteFiles = false});
@@ -627,10 +685,10 @@ mixin TorrentBackendWithoutOptionalOps implements TorrentBackend {
   }) async => false;
 
   @override
-  Future<bool> addTrackers(
+  Future<TorrentTrackerAddResult> addTrackers(
     String torrentId,
     Iterable<String> trackerUrls,
-  ) async => false;
+  ) async => TorrentTrackerAddResult.failed;
 
   @override
   Future<bool> removeTorrent(

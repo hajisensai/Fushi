@@ -39,7 +39,7 @@ printf '' | xcrun simctl pbcopy "$UDID"
 pkill -f "test-without-building -xctestrun" 2>/dev/null || true
 
 # 放行器只需编一次（xcodegen 生成工程 → build-for-testing → xctestrun）。
-TAPRUN="$(ls "$TAPPER_DIR"/dd/Build/Products/AlertTapper_iphonesimulator*.xctestrun 2>/dev/null | head -1)"
+TAPRUN="$(ls "$TAPPER_DIR"/dd/Build/Products/AlertTapper_iphonesimulator*.xctestrun 2>/dev/null | sed -n 1p)"
 if [ -z "$TAPRUN" ]; then
   if ! command -v xcodegen >/dev/null 2>&1; then
     echo "xcodegen 不在 PATH（brew install xcodegen）；没有它放行不了系统弹窗，测试会卡在「允许粘贴」。" >&2
@@ -47,7 +47,7 @@ if [ -z "$TAPRUN" ]; then
     (cd "$TAPPER_DIR" && xcodegen generate >/dev/null && xcodebuild build-for-testing \
       -project AlertTapper.xcodeproj -scheme AlertTapper -destination "id=$UDID" \
       -derivedDataPath "$TAPPER_DIR/dd" 2>&1 | grep -E "error|BUILD")
-    TAPRUN="$(ls "$TAPPER_DIR"/dd/Build/Products/AlertTapper_iphonesimulator*.xctestrun 2>/dev/null | head -1)"
+    TAPRUN="$(ls "$TAPPER_DIR"/dd/Build/Products/AlertTapper_iphonesimulator*.xctestrun 2>/dev/null | sed -n 1p)"
   fi
 fi
 

@@ -1,8 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
 import 'dart:async';
-import 'dart:io';
-
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +11,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart';
+
+import '../../helpers/source_corpus.dart';
 
 /// BUG-4647: a finished / watched mark set by hand (shelf menu, batch
 /// action, CLI) reaches media tracking like the reader's end of book does.
@@ -125,7 +125,7 @@ void main() {
       bookKey: bookKey,
       title: bookKey,
       epubPath: '/tmp/$bookKey',
-      extractDir: '/tmp/$bookKey',
+      extractDir: rootRegistry.toStored('/tmp/$bookKey'),
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: 1,
@@ -218,7 +218,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'ep-03',
         title: 'Ajin 03',
-        videoPath: '/anime/Ajin/03.mkv',
+        videoPath: rootRegistry.toStored('/anime/Ajin/03.mkv'),
       ),
     );
     await repository.saveMapping(
@@ -253,15 +253,9 @@ void main() {
   test('every hand-set finished mark goes through setBooksFinished', () {
     // Source guard: a direct write would skip tracking again.
     final List<String> offenders = <String>[
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (entity is File &&
-            entity.path.endsWith('.dart') &&
-            !entity.path
-                .replaceAll(r'\', '/')
-                .endsWith('lib/src/media/library_finish_marks.dart') &&
-            entity.readAsStringSync().contains('.setEpubBookCompleted('))
+      for (final SourceFile entity in dartSourcesUnder('lib'))
+        if (!entity.path.endsWith('lib/src/media/library_finish_marks.dart') &&
+            entity.text.contains('.setEpubBookCompleted('))
           entity.path,
     ];
     expect(offenders, isEmpty);

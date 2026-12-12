@@ -1,7 +1,5 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -9,7 +7,7 @@ import 'package:fushi/src/storage/scratch_root_sweep.dart';
 
 import '../helpers/product_source_roots.dart';
 import '../helpers/scratch_root_reach.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// D5 守卫：Fushi 的临时文件只落在专属临时根（fushi_core `scratchRootDirectory()`）下。
 ///
@@ -24,26 +22,18 @@ void main() {
   const String entry = '../packages/fushi_core/lib/src/utils/scratch_root.dart';
 
   /// 全部产品代码（app 与各个包的 lib）。
-  List<File> productSources() => <File>[
-    for (final String root in productSourceRoots())
-      for (final FileSystemEntity e in Directory(
-        root,
-      ).listSync(recursive: true))
-        if (e is File &&
-            e.path.endsWith('.dart') &&
-            !e.path.endsWith('.g.dart') &&
-            // analyzer 插件自己：规则实现与账本里写着这个名字。
-            !e.path.replaceAll(r'\', '/').contains('/fushi_lints/'))
-          e,
+  List<SourceFile> productSources() => <SourceFile>[
+    for (final SourceFile e in productDartSources())
+      // analyzer 插件自己：规则实现与账本里写着这个名字。
+      if (!e.path.contains('/fushi_lints/')) e,
   ];
 
-  String normalized(File f) => f.path.replaceAll(r'\', '/');
+  String normalized(SourceFile f) => f.path;
 
   test('产品代码不直接用 Directory.systemTemp（唯一入口是 scratch_root.dart）', () {
     final List<String> hits = <String>[
-      for (final File f in productSources())
-        if (normalized(f) != entry &&
-            maskComments(f.readAsStringSync()).contains('Directory.systemTemp'))
+      for (final SourceFile f in productSources())
+        if (normalized(f) != entry && f.masked.contains('Directory.systemTemp'))
           normalized(f),
     ];
     expect(
@@ -58,18 +48,14 @@ void main() {
 
   test('操作系统临时目录本身（systemTempRootDirectory）的调用点逐个登记', () {
     final Set<String> callers = <String>{
-      for (final File f in productSources())
+      for (final SourceFile f in productSources())
         if (normalized(f) != entry &&
-            maskComments(
-              f.readAsStringSync(),
-            ).contains('systemTempRootDirectory('))
+            f.masked.contains('systemTempRootDirectory('))
           normalized(f),
     };
     expect(
       callers,
       <String>{
-        // iOS 文件选择器把选中的文件拷进 `<沙盒>/tmp`：要认得那个目录才能清。
-        'lib/src/engine_bindings.dart',
         // 全局查词宿主（原生）按 GetTempPath 写的日志。
         'lib/src/lookup/global_lookup_log.dart',
         // 语音 hook DLL（原生）按 GetTempPath 落的 wav。
@@ -119,11 +105,11 @@ void main() {
     // 子句不算。
     final RegExp showClause = RegExp(r'\bshow\s[^;]*;');
     final Set<String> callers = <String>{
-      for (final File f in productSources())
+      for (final SourceFile f in productSources())
         if (normalized(f) != entry &&
-            RegExp(r'\bscratchRootDirectory\b').hasMatch(
-              maskComments(f.readAsStringSync()).replaceAll(showClause, ''),
-            ))
+            RegExp(
+              r'\bscratchRootDirectory\b',
+            ).hasMatch(f.masked.replaceAll(showClause, '')))
           normalized(f),
     };
     expect(

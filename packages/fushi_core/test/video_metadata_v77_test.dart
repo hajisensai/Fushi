@@ -5,8 +5,27 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/common.dart' show CommonDatabase;
-
 import 'support/real_schema_seed.dart';
+
+/// v77 一步建出的全部表（与 database.dart 里 `from < 77` 那一步逐项相同）：从真实 v75 库
+/// 升上来后逐张在场。
+const List<String> _v77Tables = <String>[
+  'video_sidecar_artifacts',
+  'video_source_scrape_runs',
+  'video_source_scrape_settings',
+  'video_metadata_extras',
+  'video_metadata_images',
+  'video_metadata_credits',
+  'video_metadata_work_terms',
+  'video_metadata_terms',
+  'video_metadata_raw_snapshots',
+  'video_metadata_provider_identities',
+  'video_metadata_characters',
+  'video_metadata_people',
+  'video_metadata_episodes',
+  'video_metadata_seasons',
+  'video_metadata_works',
+];
 
 FushiDatabase _freshDatabase() => FushiDatabase.forTesting(
   NativeDatabase.memory(
@@ -30,7 +49,7 @@ Future<void> _insertVideo(FushiDatabase db, String bookUid, {int? sourceId}) =>
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: 'D:/Videos/$bookUid.mkv',
+        videoPath: StoredPath.external('D:/Videos/$bookUid.mkv'),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -385,7 +404,7 @@ void main() {
         );
         expect((await db.getVideoSourceScrapeRun(runId))!.status, 'completed');
 
-        const String path = r'D:\Videos\Movie.nfo';
+        final StoredPath path = StoredPath.external(r'D:\Videos\Movie.nfo');
         final int artifactId = await db.upsertVideoSidecarArtifact(
           VideoSidecarArtifactsCompanion.insert(
             sourceId: Value<int?>(sourceId),
@@ -540,6 +559,18 @@ void main() {
         );
     expect(version, db.schemaVersion);
     expect(db.schemaVersion, greaterThanOrEqualTo(77));
+    for (final String table in _v77Tables) {
+      expect(
+        await db
+            .customSelect(
+              "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+              variables: <Variable<Object>>[Variable<String>(table)],
+            )
+            .get(),
+        hasLength(1),
+        reason: '$table is created by the v77 step',
+      );
+    }
 
     final int workId = await db.upsertVideoMetadataWork(
       VideoMetadataWorksCompanion.insert(
@@ -729,7 +760,7 @@ void main() {
         await db.upsertShelfOrder(MediaKind.video, uid, 1);
         await db.upsertVideoFileSpec(
           VideoFileSpecsCompanion.insert(
-            filePath: 'D:/Videos/$uid.mkv',
+            filePath: StoredPath.external('D:/Videos/$uid.mkv'),
             fileSizeBytes: 1,
             fileModifiedAt: 1,
             probedAt: 1,
@@ -764,7 +795,10 @@ void main() {
         expect(await db.getVideoBookByBookUid(uid), isNull);
         expect(await db.getCuesForBook(uid), isEmpty);
         expect(await db.getShelfEntry(MediaKind.video, uid), isNull);
-        expect(await db.videoFileSpec('D:/Videos/$uid.mkv'), isNull);
+        expect(
+          await db.videoFileSpec(StoredPath.external('D:/Videos/$uid.mkv')),
+          isNull,
+        );
       }
       expect(await db.getVideoMetadataExtras(workId), isEmpty);
       final List<TagAssignmentRow> tags = await db.getAllTagAssignments();
@@ -786,8 +820,69 @@ void main() {
       expect(await db.getVideoBookByBookUid('keep'), isNotNull);
       expect(await db.getCuesForBook('keep'), hasLength(1));
       expect(await db.getShelfEntry(MediaKind.video, 'keep'), isNotNull);
-      expect(await db.videoFileSpec('D:/Videos/keep.mkv'), isNotNull);
+      expect(
+        await db.videoFileSpec(StoredPath.external('D:/Videos/keep.mkv')),
+        isNotNull,
+      );
       expect(await db.customSelect('PRAGMA foreign_key_check').get(), isEmpty);
+    });
+
+    test('播放列表里有读不出的集也删得掉：好集的规格缓存照常清，坏集不进清单', () async {
+      final FushiDatabase db = _freshDatabase();
+      addTearDown(db.close);
+      await db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: 'pl',
+              title: 'pl',
+              videoPath: StoredPath.external('D:/Videos/main.mkv'),
+            ),
+          );
+      // 第 2 集的路径是空串、第 3 集不是对象：读成 UnreadablePathElement（坏一集不坏整列）。
+      await db.customStatement(
+        'UPDATE video_books SET playlist_json = ? WHERE book_uid = ?',
+        <Object?>[
+          '[{"title":"1","path":"fushi-ext:D:/Videos/a.mkv"},'
+              '{"title":"2","path":""},"junk"]',
+          'pl',
+        ],
+      );
+      for (final String name in <String>['main', 'a', 'other']) {
+        await db.upsertVideoFileSpec(
+          VideoFileSpecsCompanion.insert(
+            filePath: StoredPath.external('D:/Videos/$name.mkv'),
+            fileSizeBytes: 1,
+            fileModifiedAt: 1,
+            probedAt: 1,
+            probeVersion: 1,
+          ),
+        );
+      }
+      final VideoBookRow row = (await db.getVideoBookByBookUid('pl'))!;
+      expect(row.playlistJson, hasLength(3));
+      expect(videoBookFilePaths(row), <StoredPath>[
+        StoredPath.external('D:/Videos/main.mkv'),
+        StoredPath.external('D:/Videos/a.mkv'),
+      ], reason: '读不出的集不指向任何文件，类型上就进不了按值删除的清单');
+
+      final List<VideoBookRow> deleted = await db.deleteVideoBooks(<String>[
+        'pl',
+      ]);
+
+      expect(deleted.map((VideoBookRow r) => r.bookUid), <String>['pl']);
+      expect(await db.getVideoBookByBookUid('pl'), isNull);
+      for (final String name in <String>['main', 'a']) {
+        expect(
+          await db.videoFileSpec(StoredPath.external('D:/Videos/$name.mkv')),
+          isNull,
+          reason: name,
+        );
+      }
+      expect(
+        await db.videoFileSpec(StoredPath.external('D:/Videos/other.mkv')),
+        isNotNull,
+      );
     });
 
     test('deleteVideoBooks chunks past the SQLite variable limit', () async {
@@ -801,7 +896,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: uid,
               title: uid,
-              videoPath: 'D:/Videos/$uid.mkv',
+              videoPath: StoredPath.external('D:/Videos/$uid.mkv'),
             ),
           );
         }

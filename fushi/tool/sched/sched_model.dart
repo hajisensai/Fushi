@@ -10,9 +10,16 @@
 // state; the policy turns it into [SchedPlacement]s; `--replay` builds worlds
 // from history and runs the same policy.
 
-import '../test_flow/dist_plan.dart' show DistPlatform, distAnalyzeScopeParent;
+import '../test_flow/dist_plan.dart'
+    show
+        DistPlatform,
+        distAnalyzeScopeParent,
+        kDistMemHeavySuiteMb,
+        kDistTestBatchBaseMb;
 import '../test_flow/heavy_budget.dart'
     show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
+import '../test_flow/heavy_history.dart'
+    show heavyBookFromPeaks, kHeavyMeasuredMaxSamples;
 import '../test_flow/heavy_worktree_key.dart';
 
 /// The name of this machine's node. Every other node is a dist worker slot
@@ -36,6 +43,59 @@ extension type const SchedWorktree._(String key) {
 /// any eligible node; the others are a single unit.
 enum SchedJobKind { test, itest, analyze, build, other }
 
+/// A job's priority class. Placement orders jobs by class first (higher
+/// first) and only then by the fairness rules within a class, so a job of a
+/// higher class never waits behind one of a lower class for a slot that
+/// frees; a running batch is never preempted. A [gate] job also holds this
+/// machine's memory for itself the moment memory is what keeps it off here
+/// (sched_policy.dart, memory reservation), instead of after
+/// kSchedReserveAfter like a [normal] one, and a [normal] job's
+/// reservation never holds memory against it.
+///
+/// [gate] is the merge gate's (tool/local_gate.dart starts every
+/// dist_test.dart with [kSchedPriorityEnv]`=gate`; nothing else asks,
+/// which test/tools/sched_priority_test.dart keeps so): the check that decides
+/// whether develop may move, which every agent waits for. 2026-12-09: a
+/// gate run took 80 min of wall time of which its batches ran 33 min; the
+/// rest it queued behind ordinary dev-session test / analyze jobs ("7
+/// job(s) ahead, about 469 min"). Ordinary heavy.dart runs are [normal] and
+/// have no way to ask for more.
+enum SchedPriority {
+  normal,
+  gate;
+
+  /// The wire / command-line spelling ([name]); null for anything else.
+  static SchedPriority? parse(String text) {
+    for (final SchedPriority p in values) {
+      if (p.name == text) return p;
+    }
+    return null;
+  }
+}
+
+/// The environment variable a dist_test.dart client takes its
+/// [SchedPriority] from when no `--priority=` is given.
+///
+/// An environment variable and not only the flag because the merge gate
+/// runs the merge base's own dist_test.dart too, which may predate any
+/// option the head added: 2026-12-09 every base run of a gate exited 64 on
+/// `--priority=gate` (a base without the option), so no red had a baseline
+/// and 2300 old reds counted as new. A variable an older client does not
+/// know it ignores (its job queues as normal) instead of refusing the run.
+const String kSchedPriorityEnv = 'FUSHI_SCHED_PRIORITY';
+
+/// How a slot is named in every log line, note and status: the node and
+/// the slot counted from 1 (`self-linux#1`), the way a worker numbers its
+/// checkouts (`work`, `work-2`; the shim's `lock 1 ...`). Slots are 0-based
+/// everywhere in code; this is the one place they are shown.
+/// (2026-12-04, review of #4869: the daemon wrote `self-linux#0`, the
+/// remote node's messages inside the same line `self-linux#1`, for one
+/// slot.)
+String schedSlotLabel(String node, int slot) => '$node${schedSlotMark(slot)}';
+
+/// [slot] alone as [schedSlotLabel] shows it (`#1`).
+String schedSlotMark(int slot) => '#${slot + 1}';
+
 /// One machine. A remote node with `slots: 2` in workers.local.json is ONE
 /// node with [slots] = 2, not two nodes.
 class SchedNode {
@@ -46,6 +106,7 @@ class SchedNode {
     required this.slots,
     this.lightSlots = 0,
     this.memBudgetMb,
+    this.memRoomMb,
     this.speed = 1.0,
     this.healthy = true,
     this.unhealthyWhy,
@@ -57,7 +118,7 @@ class SchedNode {
     this.foreignLanes = const <int>{},
     this.busySlots = const <int>{},
     this.measuredMb = const <String, int>{},
-    this.memShortWhy,
+    this.trialOnly = false,
   });
 
   final String name;
@@ -84,6 +145,31 @@ class SchedNode {
   /// slots 2) ran a full analyze next to a test batch and the kernel's OOM
   /// killer took the analysis server (flutter analyze exit 247 = -9).
   final int? memBudgetMb;
+
+  /// A remote node only: what its worker's admission could grant now with
+  /// no fushi work on the machine ([schedRemoteRoomMb] of the
+  /// `mem_idle_mb` its last probe reported), never more than
+  /// [memBudgetMb]; null when not known (a shim, older worker files, no
+  /// fresh probe). The admission's own reading of the machine, so a batch
+  /// asked for no more than it is admitted on the machine idle -- where
+  /// [memBudgetMb], from the RAM alone, may say more than the admission
+  /// ever grants (2026-12-08: self-mac's limit 13056 MB, 11.5 GB available
+  /// idle; an unmeasured analyze asked for the limit and was refused every
+  /// time, BUG-5969). It moves with what the owner's other programs take,
+  /// so it is never a reason a job cannot run there ([memBudgetMb] is):
+  /// what an unmeasured job books there is held to it ([schedBookMbOn]),
+  /// what a batch is estimated to take is held to it (sched_daemon
+  /// _remoteMemory), and a job whose smallest batch needs more waits for
+  /// the node as unavailable (sched_daemon _jobView, SchedJob.memShortWhy).
+  final int? memRoomMb;
+
+  /// [memBudgetMb] held to [memRoomMb]: what an estimate there may say.
+  int? get memRoomOrBudgetMb {
+    final int? budget = memBudgetMb;
+    final int? room = memRoomMb;
+    if (room == null) return budget;
+    return budget == null || room < budget ? room : budget;
+  }
 
   /// Wall ms per weight ms (DistSpeed.factor); lower is faster.
   final double speed;
@@ -126,17 +212,19 @@ class SchedNode {
   /// stayed busy, for six minutes.
   final Set<int> busySlots;
 
-  /// Remote nodes: per memory key ([schedMemKey]: the kind, and the scope
-  /// of an analyze), what one batch needs here by its measured peaks
+  /// Per memory key ([schedMemKey]: the kind, and the scope of an analyze),
+  /// what one batch needs here (this machine too, since BUG-5976) by its measured peaks
   /// (sched_stats.dart schedMeasuredBookMb) -- or more, when a batch of it
   /// was ended past this node's limit (sched_daemon.dart _measuredOn). A
   /// key without such a measurement is not in the map ([schedBookMbOn]).
   final Map<String, int> measuredMb;
 
-  /// Set while the node's worker recently found the machine short of memory
-  /// for a batch (SchedRemoteFailureKind.memory): why; no task goes here
-  /// until the backoff ends.
-  final String? memShortWhy;
+  /// A remote node coming out of quarantine (sched_remote_nodes.dart
+  /// SchedQuarantineState.trialOpen): healthy, but its next batch is a
+  /// single unit, so a node that still fails holds one unit, not a batch
+  /// cut for a working node (BUG-5975: wight-win took batches of up to 120
+  /// suites and failed every one).
+  final bool trialOnly;
 }
 
 /// One unit of work: a test suite (path relative to the package), an itest
@@ -149,6 +237,7 @@ class SchedUnit {
     required this.weightMs,
     this.platforms,
     this.capabilities = const <String>{},
+    this.memHeavy = false,
   });
 
   /// Unique within its job.
@@ -162,6 +251,11 @@ class SchedUnit {
   /// Null: any platform.
   final Set<DistPlatform>? platforms;
   final Set<String> capabilities;
+
+  /// Its tester alone takes dist_plan.dart kDistMemHeavySuiteMb
+  /// (DistUnit.memHeavy): a batch holds no more of them than its ceiling
+  /// does (sched_policy.dart schedMemHeavyMost).
+  final bool memHeavy;
 
   /// Only some nodes can take it (dist_plan DistUnit.pinned): batched first.
   bool get pinned => platforms != null || capabilities.isNotEmpty;
@@ -217,7 +311,11 @@ int? schedMeasuredOrPrior(Map<String, int> measuredMb, List<String> keys) {
 ///
 /// Measured: this machine -- the client's booking [memMb] when it is a
 /// measurement of runs here ([memMeasured], heavy_history
-/// heavyMeasuredBookMb / heavyPastCapMb); another machine -- what batches of
+/// heavyMeasuredBookMb / heavyPastCapMb), else what this scheduler's
+/// batches of the job's memory key took here ([SchedNode.measuredMb] of
+/// this machine, the same rule as another's: BUG-5976, dist_test sent the
+/// test ceiling for every batch and they booked 12288 MB at a median peak
+/// of 1-5 GB); another machine -- what batches of
 /// the job's own memory key, the first of [keys] ([schedMemKeyChain]),
 /// measured there ([SchedNode.measuredMb]: p95 + 10% of the peaks its
 /// worker reported, heavy_history heavyBookFromPeaks, or more once one was
@@ -244,14 +342,38 @@ int schedBookMbOn(
   required SchedNode node,
 }) {
   final int? measured = node.local
-      ? (memMeasured ? memMb : null)
+      ? (memMeasured ? memMb : node.measuredMb[keys.first])
       : node.measuredMb[keys.first];
   if (measured != null) return measured;
   final int prior = node.local
       ? memMb
       : schedMeasuredOrPrior(node.measuredMb, keys.skip(1).toList()) ?? capMb;
-  final int? budget = node.memBudgetMb;
+  final int? budget = node.memRoomOrBudgetMb;
   return budget != null && budget < prior ? budget : prior;
+}
+
+/// What a batch taking [mb] ([SchedJob.memMbOn]) books against [node]'s
+/// budget: [mb], held to the node's room ([SchedNode.memRoomMb]) when that
+/// is known and above 0. The room is all a remote node's worker could
+/// grant with no fushi work there, which is also the budget there
+/// ([SchedNode.memRoomOrBudgetMb]); a booking past it would not fit even
+/// with nothing booked, so the job would wait for memory that never frees.
+/// Whether a batch of the job fits the room at all is judged elsewhere, by
+/// what its worker is asked for (the batch's size class, sched_daemon
+/// _remoteMemory / _roomOf): no fit makes the node unavailable to the job,
+/// a wait bounded by kSchedStalledFor. A room of 0 admits nothing and is
+/// that judgment's to say, not a 0 MB booking's. This machine has no room:
+/// [mb] as is.
+///
+/// BUG-6031 (2026-12-10): self-mac's room was 9444 MB and the `test` key
+/// measured 9984 MB over batches of every size; a 1-suite batch of 3
+/// Mac-only suites needed less than the room, so the node was available,
+/// yet booked at the key's 9984 MB it never fit "0/9444 MB booked" and a
+/// local_gate waited over an hour on it -- a wait for memory, which no
+/// stall clock bounds because other work there is expected to end.
+int schedRoomBookMb(int mb, SchedNode node) {
+  final int? room = node.memRoomMb;
+  return room != null && room > 0 && room < mb ? room : mb;
 }
 
 /// The ceiling a remote worker holds one batch to (DIST_MEM_CAP_MB,
@@ -315,6 +437,24 @@ int schedRemoteLimitMb(
   return budget < admissible ? budget : admissible;
 }
 
+/// A remote node's room: what its worker's admission (worker_proc.sh
+/// wp_mem_admit: available - held - floor >= need) could grant with no
+/// fushi work on the machine -- [idleMb], what the node reported it would
+/// have available so (`mem_idle_mb`, wp_mem_idle_mb), less what it keeps
+/// free ([schedRemoteReserveMb]) -- held to its limit [limitMb]
+/// ([schedRemoteLimitMb]) and to 0. The admission's own measure of the
+/// machine, so a batch estimated within it is admitted once the machine has
+/// no other fushi work; SchedNode.memRoomMb says how the scheduler uses it.
+int schedRemoteRoomMb(
+  int idleMb, {
+  required int? memTotalMb,
+  required int limitMb,
+}) {
+  final int room = idleMb - schedRemoteReserveMb(memTotalMb);
+  if (room < 0) return 0;
+  return room < limitMb ? room : limitMb;
+}
+
 /// What one batch is estimated to take on a remote node, for its worker's
 /// admission (DIST_MEM_NEED_MB, worker_proc.sh wp_mem_admit): what batches
 /// of the kind measured there ([measuredMb]), else the client's own booking
@@ -323,14 +463,103 @@ int schedRemoteLimitMb(
 /// checks the estimate against what the machine really has, and its sampler
 /// ends a batch that outgrows it once the machine runs short -- reported,
 /// its peak measured, so the next estimate is the measurement.
+/// [heavyMb]: what the batch's heavy suites take at least
+/// ([schedMemHeavyNeedMb]), a floor under the measurement.
 int schedRemoteNeedMb({
   required int? measuredMb,
   required int memMb,
   required int capMb,
+  int heavyMb = 0,
 }) {
-  final int need = measuredMb ?? memMb;
+  final int sized = measuredMb ?? memMb;
+  // What its heavy suites take (schedMemHeavyNeedMb) is a floor whatever
+  // its size class measured (BUG-5993).
+  final int need = sized < heavyMb ? heavyMb : sized;
   return need < capMb ? need : capMb;
 }
+
+/// The smaller of two measurements; either alone when the other is null.
+int? schedLeastMeasured(int? a, int? b) =>
+    a == null ? b : (b == null || a <= b ? a : b);
+
+/// How many peaks per node and memory key a daemon keeps: the newest
+/// kHeavyMeasuredMaxSamples of every size book the key, and each size class
+/// ([schedBatchMeasuredMb]) needs enough of its own among them.
+const int kSchedPeakSamplesKept = 4 * kHeavyMeasuredMaxSamples;
+
+/// One remote batch's measured peak and how many units it ran (null: not
+/// recorded, sched_peaks.dart before units were).
+typedef SchedPeakSample = ({int mb, int? units});
+
+/// The size class of a batch of [units]: the next power of two (1, 2, 4,
+/// 8, ...). A batch is booked by the batches of its class and the smaller
+/// ones ([schedBatchMeasuredMb]).
+int schedUnitsClass(int units) {
+  int c = 1;
+  while (c < units) {
+    c *= 2;
+  }
+  return c;
+}
+
+/// What a test batch of [units] needs on a node by what batches of no more
+/// than its size class ([schedUnitsClass]) took there ([samples], oldest
+/// first): p95 + 10% of their peaks (heavyBookFromPeaks, as
+/// sched_stats.dart schedMeasuredBookMb), null with too
+/// few of them -- then the key's measurement over every size stands.
+///
+/// Why by size (BUG-5917, 2026-12-07): a key's p95 is set by its fattest
+/// batches. self-mac's `test` key booked 7680 MB, so with a 16 GB machine's
+/// 8.5 GB available and 2 GB kept free, no batch was ever admitted there --
+/// not even the 2 suites only a Mac may run, so every PR selecting them
+/// stalled. Measured over 14 days (8141 test batches on 4 nodes) a batch's
+/// peak grows with its size: self-mac p95 5.3 GB for 1-2 suites against
+/// 7.3-9.2 GB for 32+, local 5.8 against 9.5 GB. Peaks do not shrink with
+/// size below one suite's, so the class takes the smaller batches in too.
+///
+/// A batch never books more than a bigger class does: with few samples
+/// per class a smaller class's p95 can land above a bigger one's (self-mac:
+/// 1 suite 6400, up to 2 suites 6144 MB), or a small class has too few
+/// of its own; the least booking of its class and every bigger one with
+/// enough samples stands.
+int? schedBatchMeasuredMb(List<SchedPeakSample> samples, int units) {
+  int most = 0;
+  for (final SchedPeakSample s in samples) {
+    if (s.units != null && s.units! > most) most = s.units!;
+  }
+  int? least;
+  for (int c = schedUnitsClass(units); ; c *= 2) {
+    least = schedLeastMeasured(
+      least,
+      heavyBookFromPeaks(<int>[
+        for (final SchedPeakSample s in samples)
+          if (s.units != null && s.units! <= c) s.mb,
+      ]),
+    );
+    if (c >= most) return least;
+  }
+}
+
+/// How many [SchedUnit.memHeavy] suites one test batch may hold under a
+/// ceiling of [ceilingMb] (the batch's DIST_MEM_CAP_MB there, or this
+/// machine's kind ceiling): what is left after kDistTestBatchBaseMb, at
+/// kDistMemHeavySuiteMb each, and always one -- a node that cannot hold even
+/// that ends it past its ceiling, and its peak books the key from then on.
+/// The count, not the batch's size, is what takes such a batch past its
+/// ceiling (BUG-5993: five whole-repo AST guards in one `--concurrency=5`
+/// batch on self-mac's 12 GB, booked by its size class like any other).
+int schedMemHeavyMost(int ceilingMb) {
+  final int most = (ceilingMb - kDistTestBatchBaseMb) ~/ kDistMemHeavySuiteMb;
+  return most < 1 ? 1 : most;
+}
+
+/// What a test batch holding [heavy] [SchedUnit.memHeavy] suites takes at
+/// least, in MB (0 for none: its size class's measurement stands alone).
+int schedMemHeavyNeedMb(int heavy) =>
+    heavy <= 0 ? 0 : kDistTestBatchBaseMb + heavy * kDistMemHeavySuiteMb;
+
+/// Half a refused batch of [units], at least one (SchedJob.memShortUnits).
+int schedHalfBatch(int units) => units > 1 ? units ~/ 2 : 1;
 
 /// A job as the policy sees it.
 class SchedJob {
@@ -344,6 +573,7 @@ class SchedJob {
     this.runningSpeculative = 0,
     this.localAllowed = true,
     this.remoteAllowed = false,
+    this.remoteWhy,
     this.nodes,
     this.avoid = const <String, Set<int>>{},
     required this.memMb,
@@ -356,6 +586,10 @@ class SchedJob {
     this.prepareKey,
     this.blockedSinceUs,
     this.runningUnits = const <SchedUnit>[],
+    this.memShortWhy = const <String, String>{},
+    this.memShortUnits = const <String, int>{},
+    this.memShortCongested = const <String>{},
+    this.priority = SchedPriority.normal,
   });
 
   final String id;
@@ -375,6 +609,11 @@ class SchedJob {
 
   final bool localAllowed;
   final bool remoteAllowed;
+
+  /// With ![remoteAllowed]: why, when it is something other than the job's
+  /// own (no snapshot): a private daemon's (sched_daemon.dart
+  /// kSchedPrivateRemoteWhy).
+  final String? remoteWhy;
 
   /// Null: every node; else only these node names (dist_test --workers).
   final Set<String>? nodes;
@@ -410,7 +649,9 @@ class SchedJob {
   /// ([schedMemKeyChain]).
   List<String> get memKeys => schedMemKeyChain(kind, memScope);
 
-  /// What one batch of this job books on [node] ([schedBookMbOn]).
+  /// What one batch of this job takes on [node] ([schedBookMbOn]): the
+  /// structural number its limit judges (sched_policy.dart
+  /// _memoryLimitBar).
   int memMbOn(SchedNode node) => schedBookMbOn(
     memKeys,
     memMb: memMb,
@@ -418,6 +659,12 @@ class SchedJob {
     capMb: capMb,
     node: node,
   );
+
+  /// What one batch of this job books against [node]'s budget now
+  /// ([memMbOn] held to the node's room, [schedRoomBookMb]): what slot
+  /// placement fits and a placement books (sched_policy.dart _slotBar,
+  /// start).
+  int bookMbOn(SchedNode node) => schedRoomBookMb(memMbOn(node), node);
 
   /// Analyze: may use a light lane.
   final bool light;
@@ -444,6 +691,43 @@ class SchedJob {
   /// speculative copy of a running batch; a running task with a unit id
   /// missing here is never copied.
   final List<SchedUnit> runningUnits;
+
+  /// Node name -> why that node's worker recently turned a batch of this
+  /// job down for memory (SchedRemoteFailureKind.memory): no batch of this
+  /// job goes there until its backoff ends -- unavailable for now, never a
+  /// "cannot" (its budget there is held to what the worker could ever
+  /// admit, sched_model.dart schedRemoteLimitMb). A fact of this job's need
+  /// against the room the machine had, so only this job rests there: other
+  /// jobs, whose batches need what they need, still go (BUG-5969: a refusal
+  /// was the node's, shared by every scheduler of this machine through its
+  /// record, and one fat job's 13 GB batches on a 16 GB Mac kept the Mac off
+  /// for every job of every scheduler most of a night).
+  final Map<String, String> memShortWhy;
+
+  /// Node name -> the most units the next batch of this job takes there
+  /// since that node's worker refused one of its batches for memory, until
+  /// a batch of it runs there again; a node not in the map: no limit. Units
+  /// only some nodes may run go first (sched_policy.dart _cut). A batch's
+  /// need follows its size (schedBatchMeasuredMb), so a machine short for
+  /// one batch fits a smaller one: the daemon sets the most whose need fits
+  /// the room the worker reported, 1 when none does, half the refused batch
+  /// ([schedHalfBatch]) when the worker did not say (BUG-5917: a 16 GB Mac
+  /// refused every fat batch, and the 5 Mac-only suites always rode in
+  /// one, until they stalled out as not run). Per job like [memShortWhy]:
+  /// the need is this job's.
+  final Map<String, int> memShortUnits;
+
+  /// The nodes of [memShortWhy] whose refusal was congestion: when the
+  /// worker turned the batch down, other admitted work held part of the
+  /// machine's memory (its `held` > 0) or other runs were on the node, so
+  /// the room comes back as they end. A refusal with nothing else there
+  /// says the machine has no room for the batch even idle, and is not
+  /// (SchedOutlet.congested).
+  final Set<String> memShortCongested;
+
+  /// Its class (see [SchedPriority]): placement serves every job of a
+  /// higher class before any of a lower one.
+  final SchedPriority priority;
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
@@ -524,6 +808,6 @@ class SchedPlacement {
 
   @override
   String toString() =>
-      'SchedPlacement($job -> $node#$slot units=$units mem=$memMb est=$estMs'
+      'SchedPlacement($job -> ${schedSlotLabel(node, slot)} units=$units mem=$memMb est=$estMs'
       '${light ? ' light' : ''}${duplicateOf == null ? '' : ' dup=$duplicateOf'})';
 }

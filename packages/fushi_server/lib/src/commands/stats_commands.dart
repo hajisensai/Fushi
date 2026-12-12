@@ -65,12 +65,16 @@ enum StatShowKind {
 }
 
 /// 窗口起点 dateKey（含）；全部历史返回 null。与 app `StatWindow` 同一判据：
-/// `statDateKeyPlusDays(statDateKeyOf(now), -(n - 1))`。
-String? statShowWindowFromKey(DateTime now, StatShowWindow window) {
+/// `statDateKeyPlusDays(calendar.dateKeyOf(now), -(n - 1))`。
+String? statShowWindowFromKey(
+  DateTime now,
+  StatShowWindow window,
+  StatCalendar calendar,
+) {
   final int? days = window.days;
   if (days == null) return null;
   return FushiDatabase.statDateKeyPlusDays(
-    FushiDatabase.statDateKeyOf(now),
+    calendar.dateKeyOf(now),
     -(days - 1),
   );
 }
@@ -123,12 +127,13 @@ Map<String, Object?> buildStatShowReport(
   StatFacts facts, {
   required DateTime now,
   required StatShowWindow window,
+  required StatCalendar calendar,
   StatShowKind? kind,
   int sessionLimit = 10,
   int mediaLimit = 20,
 }) {
-  final String todayKey = FushiDatabase.statDateKeyOf(now);
-  final String? fromKey = statShowWindowFromKey(now, window);
+  final String todayKey = calendar.dateKeyOf(now);
+  final String? fromKey = statShowWindowFromKey(now, window, calendar);
   bool inWindow(String dateKey) =>
       (fromKey == null || dateKey.compareTo(fromKey) >= 0) &&
       dateKey.compareTo(todayKey) <= 0;
@@ -172,7 +177,7 @@ Map<String, Object?> buildStatShowReport(
         (StudySession s) =>
             kindMatches(s.mediaKind) &&
             inWindow(
-              FushiDatabase.statDateKeyOf(
+              calendar.dateKeyOf(
                 DateTime.fromMillisecondsSinceEpoch(s.startAt),
               ),
             ),
@@ -184,7 +189,7 @@ Map<String, Object?> buildStatShowReport(
     'from': fromKey,
     'to': todayKey,
     'kind': kind?.arg ?? 'all',
-    'dayResetHour': FushiDatabase.statDayResetHour,
+    'dayResetHour': calendar.dayResetHour,
     'totals': <String, Object?>{
       ...total.toJson(),
       'activeDays': days.length,
@@ -407,11 +412,13 @@ stats show [--window today|7d|30d|all] [--kind read|watch|play] [--json]
       );
     }
     return ctx.withRuntime((ServerRuntime rt) async {
+      final StatCalendar calendar = rt.prefs.statCalendar;
       final StatFacts facts = await loadStatFacts(rt.db, activityLimit: 0);
       final Map<String, Object?> report = buildStatShowReport(
         facts,
         now: (clock ?? DateTime.now)(),
         window: window,
+        calendar: calendar,
         kind: kind,
         sessionLimit: sessionLimit,
         mediaLimit: mediaLimit,

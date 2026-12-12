@@ -19,6 +19,8 @@ packages/flutter_inappwebview_linux/** -whitespace
 # 第三方许可原文逐字保留（上游文件自带行尾空白 / 末尾空行 / 形似冲突标记的 ==== 下划线），见 native/third_party_licenses/manifest.json。
 native/third_party_licenses/** -whitespace conflict-marker-size=200
 fushi/assets/licenses/native/** -whitespace conflict-marker-size=200
+# FFmpegKitNext 随 xcframework 附带的上游许可原文（如 LICENSE.LAME，lame 3.100 COPYING 原样）同理逐字保留。
+third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/**/LICENSE* -whitespace conflict-marker-size=200
 
 # 二进制文件不做行尾转换
 *.bmp   binary
@@ -56,12 +58,14 @@ fushi/assets/attribution/tmdb/blue_square_1.svg binary
 
 # 自定义合并驱动的命令都由 tool/git_hooks/install.sh 写进 git config（setup_worktree.ps1 /
 # bootstrap.sh 调它）。只对本地合并生效，GitHub 网页合并不认；没注册时 git 退回按行合并。
-# i18n json 按 key 三方合并（fushi/tool/i18n_merge_driver.dart）。
-fushi/lib/i18n/*.i18n.json merge=fushi-i18n-json
+# （界面文案不再需要合并驱动：真相源按域拆在 fushi/i18n_src/<域>/<语言>.json，
+# 不同域的改动落在不同文件里，见 fushi/tool/i18n_source.dart。）
 
-# docs/BUGS.md 是生成的索引表：按索引行（文件名）三方合并，行序与计数行重新生成
-# （`tool/bug.dart merge-index`）。不能按行合并：以前的 merge=union 两边各加一条就把两边的
-# 计数行都留下、两边都带进同一条就重复那一行（develop 上一度 16 行计数、BUG-5653 两行）。
+# docs/BUGS.md 是生成的索引表，只有一个写入方：develop 上的 bug-number-settle.yml（2026-12-08）。
+# PR 不改索引区，所以 PR 与 develop 两边至多一边改它，GitHub 的按行合并就不冲突——不靠本驱动
+# （GitHub 不认它）。本驱动只兜本地合并里两边都改过索引的情况（旧流程留下的分支）：按索引行
+# （文件名）三方合并，行序与计数行重新生成（`tool/bug.dart merge-index`）。不能按行合并：以前的
+# merge=union 两边各加一条就把两边的计数行都留下、两边都带进同一条就重复那一行。
 docs/BUGS.md merge=fushi-bugs-index
 # ci/patches/hosted 下是对 pub 包源文件的整文件覆盖，逐字保留上游（含行尾空白），升级时才能直接 diff 出本仓改动。
 ci/patches/hosted/** -whitespace

@@ -11,10 +11,11 @@
 ///   （`tts_render_mix.dart`）。
 /// - 逐句音频在 TTS 缓存里，缓存上限 512 MB，整本书可能超过：只在一章合成到编码
 ///   完成之间 pin 住这一章的键，绝不 pin 整本书。
-/// - 已编码的章落在任务工作目录（`<tts_render>/<job.id>/tts_NNN.m4a` + 同名
-///   `.json` 记录按序键与每句时长），重跑时键序一致的章直接跳过合成与编码。
-/// - 入库只收本次渲染的章：`job.sections` 只选了部分章时，成品有声书就只含这些章
-///   （替换这本书原有的有声书音频与 cue），没选的章没有音频。
+/// - 已编码的章落在任务工作目录（`<tts_render>/<job.id>/tts_sNNNN.m4a`，按 spine
+///   下标命名，+ 同名 `.json` 记录按序键与每句时长），重跑时键序一致的章直接跳过合成
+///   与编码。
+/// - 入库是合并（`tts_chapter_set.dart`）：本次做的章换掉同一章的旧成品，这本书已有的
+///   其它制作出来的章原样保留，整组按 spine 顺序排；现有有声书是导入的时整组替换。
 /// - 某句合成失败（重试用尽）不让整章失败：成品里放占位静音、记进这本书的未配音
 ///   账本（`tts_render_unvoiced.dart`），任务结果带上句数，之后在制作台补回。整个
 ///   引擎不可用（连续失败熔断）才让任务失败。
@@ -23,7 +24,8 @@
 ///   种子的引擎生效，缓存键只含生效的字段）；跑过选角标注的章按「转场基础值 + 一拍」
 ///   插句间停顿（`tts_cast_timing.dart`，与漫画共用转场判定）。
 /// - 入库时每章的清单也存进持久目录（`<stem>.tts-chapter.json`）：之后的新任务里键序
-///   没变的章直接沿用已入库的成品，只重编受影响的章（补回、换某个角色的声音时）。
+///   没变的章直接沿用已入库的成品（按章认，与这次选了哪几章无关），只重编受影响的章
+///   （补回、换某个角色的声音时）。清单是「这本有声书有哪几章」的唯一记录。
 /// - 工作目录保留到入库成功，成功后删除；失败 / 取消的任务目录归队列管（被同一本书
 ///   的新任务取代或被移除时删，启动时清孤儿，见 [TtsRenderQueue]）。
 library;
@@ -47,12 +49,9 @@ import 'package:fushi_asr_core/asr_core.dart'
         AsrTranscriptionService;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
-    show serializeAudioCuesToSrt;
 import 'package:fushi_engine/epub/epub_book.dart';
-import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
-    show FfmpegBackend, FfmpegRunResult, resolveFfmpegBackend;
+    show resolveFfmpegBackend;
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
@@ -71,8 +70,10 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_chapter_sort.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_keying.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_verify.dart';
@@ -84,9 +85,6 @@ import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-
-/// 入库后持久目录里的单时间轴字幕文件名。
-const String kTtsRenderSrtFileName = 'tts_audiobook.srt';
 
 /// 工作目录里「重新生成的缓存已丢弃」的标记：续跑同一任务时不再丢第二次（否则会把
 /// 已经重新合成好的音频又删掉）。
@@ -134,6 +132,18 @@ String ttsRenderFailureCodeFor(TtsRenderJob job, TtsFailure failure) =>
     ? 'rate_limited_paused'
     : 'tts_${failure.code.name}';
 
+/// 合成失败 → 任务失败（码见 [ttsRenderFailureCodeFor]）。参数不被支持时 detail 只放
+/// 服务端指认的参数名（白名单 ASCII），没指认就留空：界面按它拼「不支持某参数」、决定
+/// 给不给「关闭语气指令」（`ttsPresetsNeedingDeliveryOff`），不能把 `HTTP 400` 这类
+/// 诊断当成参数名。
+TtsRenderFailure ttsRenderFailureFor(TtsRenderJob job, TtsFailure failure) =>
+    TtsRenderFailure(
+      ttsRenderFailureCodeFor(job, failure),
+      failure.code == TtsFailureCode.unsupportedParameter
+          ? failure.param
+          : failure.detail,
+    );
+
 class AppTtsRenderRunner implements TtsRenderRunner {
   AppTtsRenderRunner({required this.appModel});
 
@@ -162,6 +172,12 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       job.bookKey,
     );
     if (loaded == null) throw const TtsRenderFailure('book_missing');
+    // 独立字幕书由字幕生成的正文不能另配有声书：合成前就拒，不白跑整本再在落库时被拒。
+    try {
+      await AudiobookRepository(appModel.database).requireBodyBook(job.bookKey);
+    } on AudiobookOnGeneratedBodyException {
+      throw const TtsRenderFailure('generated_body');
+    }
     // 选角表 + 系列档案先读：系列用词替换表要改写这次实际念的文字与 cue 文本（文字
     // 变了缓存键 / 章清单键跟着变，受影响的章自然重做）。
     final TtsCastBundle bundle = await loadTtsCastBundle(appModel, job.bookKey);
@@ -177,11 +193,15 @@ class AppTtsRenderRunner implements TtsRenderRunner {
 
     // 每句的声音：单句指定 → 角色（本书 → 系列）→ 任务默认声音。用到的每份预设各
     // 解析一次。任务默认声音不可用如实失败；角色 / 单句的声音缺失 / 不可用 / 不完整
-    // 时，那些句子占位记账（不悄悄换成别的声音），其余照常生成。
+    // 时，那些句子占位记账（不悄悄换成别的声音），其余照常生成。引擎实例先建：每句
+    // 实际下发的演出参数（种子）取决于引擎声明的能力，缓存键要跟着它算。
     final TtsCast cast = bundle.cast;
     final CastVoicingStore voicingStore = ttsVoicingStoreFor(appModel);
     final CastVoicingLedger ledger = await voicingStore.load(job.bookKey);
-    final Map<int, String> presetOf = resolveTtsSentencePresets(
+    final TtsRenderKeying keying = await TtsRenderKeying.open(
+      tts: tts,
+      // 声音预设 + 声音包（`pack:<packId>/<group>`）：选角表里两类 id 都可能出现。
+      presets: ttsProductionPresets(tts, appModel),
       sentences: plan.sentences,
       indices: <int>[
         for (final TtsRenderChapter c in chapters) ...c.planIndices,
@@ -189,35 +209,8 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       cast: cast,
       defaultPresetId: job.presetId,
     );
-    // 声音预设 + 声音包（`pack:<packId>/<group>`）：选角表里两类 id 都可能出现。
-    final List<TtsVoicePreset> productionPresets = ttsProductionPresets(
-      tts,
-      appModel,
-    );
-    final Map<String, TtsRenderVoice> voices = <String, TtsRenderVoice>{};
-    final Map<String, TtsRenderFailure> unavailable =
-        <String, TtsRenderFailure>{};
-    for (final String presetId in presetOf.values.toSet()) {
-      try {
-        voices[presetId] = resolveTtsRenderVoice(
-          tts,
-          presetId,
-          presets: productionPresets,
-        );
-      } on TtsRenderFailure catch (e) {
-        if (presetId == job.presetId) rethrow;
-        unavailable[presetId] = e;
-      }
-    }
-    cancel.throwIfCancelled();
-
-    // 引擎实例先建：每句实际下发的演出参数（种子）取决于引擎声明的能力，缓存键要
-    // 跟着它算。
-    final Map<String, TtsProvider> providers = <String, TtsProvider>{};
     try {
-      voices.forEach((String presetId, TtsRenderVoice voice) {
-        providers[presetId] = voice.descriptor.create(voice.preset, tts.host);
-      });
+      cancel.throwIfCancelled();
       return await _runWithProviders(
         job: job,
         loaded: loaded,
@@ -226,30 +219,18 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         cast: cast,
         ledger: ledger,
         voicingStore: voicingStore,
-        presetOf: presetOf,
-        voices: voices,
-        unavailable: unavailable,
-        providers: providers,
+        keying: keying,
         tts: tts,
         onProgress: onProgress,
         cancel: cancel,
       );
     } finally {
-      await _disposeProviders(providers);
+      await keying.disposeProviders();
     }
   }
 
-  /// 释放并清空引擎实例（可重复调用：合成完就释放，不占着本地引擎跑校对 / 入库）。
-  Future<void> _disposeProviders(Map<String, TtsProvider> providers) async {
-    final List<TtsProvider> all = providers.values.toList();
-    providers.clear();
-    for (final TtsProvider provider in all) {
-      await provider.dispose();
-    }
-  }
-
-  /// 引擎实例建好之后的整段流程（调用方兜底释放 [providers]；合成一结束这里就先
-  /// 释放）。
+  /// 引擎实例建好之后的整段流程（调用方兜底释放 [keying] 的引擎；合成一结束这里
+  /// 就先释放）。
   Future<({bool verified, List<TtsRenderFlag> flags})> _runWithProviders({
     required TtsRenderJob job,
     required ({EpubBookRow row, EpubBook book}) loaded,
@@ -258,39 +239,20 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     required TtsCast cast,
     required CastVoicingLedger ledger,
     required CastVoicingStore voicingStore,
-    required Map<int, String> presetOf,
-    required Map<String, TtsRenderVoice> voices,
-    required Map<String, TtsRenderFailure> unavailable,
-    required Map<String, TtsProvider> providers,
+    required TtsRenderKeying keying,
     required TtsServices tts,
     required TtsRenderProgress onProgress,
     required TtsRenderCancelToken cancel,
   }) async {
-    String textOf(int planIndex) =>
-        ttsSentenceSpokenText(cast, plan.sentences[planIndex]);
-    // 这句实际下发的演出参数：种子按选角表（单句 → 作品默认），只留引擎支持的字段。
-    TtsDirection directionOf(int planIndex) {
-      final TtsProvider? provider = providers[presetOf[planIndex]!];
-      if (provider == null) return TtsDirection.none;
-      return ttsSentenceDirection(
-        support: ttsDirectionSupportOf(provider),
-        cast: cast,
-        sentence: plan.sentences[planIndex],
-      );
-    }
+    final Map<int, String> presetOf = keying.presetOf;
+    final Map<String, TtsRenderVoice> voices = keying.voices;
+    final Map<String, TtsProvider> providers = keying.providers;
+    final String Function(int planIndex) textOf = keying.textOf;
+    final String Function(int planIndex) keyOf = keying.keyOf;
 
-    String keyOf(int planIndex) {
-      final String presetId = presetOf[planIndex]!;
-      return ttsSentenceCacheKey(
-        voiceIdentity:
-            voices[presetId]?.identity ??
-            <String, Object?>{'unavailable': presetId},
-        direction: directionOf(planIndex),
-        text: textOf(planIndex),
-      );
-    }
-
-    final Directory persistDir = await AudiobookStorage.ensurePersistDir(
+    // 只取路径不建目录：渲染可能跑好几个小时，书的有声书行要到入库才落库，空的持久目录
+    // 先建出来会被对账当成未登记的孤儿收走（BUG-5825 复审）；入库（[_import]）时才建。
+    final Directory persistDir = await AudiobookStorage.persistDirOf(
       job.bookKey,
     );
     final TtsAudioCache cache = await tts.cache();
@@ -307,14 +269,10 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     // 如实记下跳过，不算失败。
     final bool loudnorm =
         job.normalizeLoudness &&
-        await _ffmpegHasLoudnorm(resolveFfmpegBackend());
+        await ttsFfmpegHasLoudnorm(resolveFfmpegBackend());
     job.loudnessSkipped = job.normalizeLoudness && !loudnorm;
 
-    final ({
-      List<List<AudioCue>> cues,
-      List<int> fileDurationsMs,
-      List<TtsUnvoicedLine> unvoiced,
-    })
+    final ({List<TtsRenderedChapter> chapters, List<TtsUnvoicedLine> unvoiced})
     rendered = await _renderChapters(
       job: job,
       plan: plan,
@@ -322,9 +280,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       chapters: chapters,
       keyOf: keyOf,
       textOf: textOf,
-      directionOf: directionOf,
+      directionOf: keying.directionOf,
       presetIdOf: (int planIndex) => presetOf[planIndex]!,
-      unavailableOf: (int planIndex) => unavailable[presetOf[planIndex]],
+      unavailableOf: (int planIndex) => keying.unavailable[presetOf[planIndex]],
       persistDir: persistDir,
       voiceOf: (int planIndex) {
         final String presetId = presetOf[planIndex]!;
@@ -349,8 +307,10 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       ttsCancel: ttsCancel,
     );
     // 合成结束：本地引擎（Irodori 等）别占着显存 / 进程跑后面的语音识别校对。
-    await _disposeProviders(providers);
-    final List<List<AudioCue>> chapterCues = rendered.cues;
+    await keying.disposeProviders();
+    final List<List<AudioCue>> chapterCues = <List<AudioCue>>[
+      for (final TtsRenderedChapter c in rendered.chapters) c.cues,
+    ];
 
     final ({bool verified, List<TtsRenderFlag> flags}) check = await _verify(
       job: job,
@@ -374,12 +334,13 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     onProgress(TtsRenderJobPhase.importing, 0, 1);
     await _import(
       job: job,
-      chapters: chapters,
-      chapterCues: chapterCues,
-      fileDurationsMs: rendered.fileDurationsMs,
+      rendered: ttsRenderedWithVerification(
+        rendered.chapters,
+        verified: check.verified,
+        flags: check.flags,
+      ),
       workDir: workDir,
       persistDir: persistDir,
-      check: check,
     );
     // 账本在入库成功后才落盘：入库失败时旧成品还在，账本得和它对得上。
     reconcileTtsVoicingLedger(
@@ -408,14 +369,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     return check;
   }
 
-  Future<bool> _ffmpegHasLoudnorm(FfmpegBackend backend) async {
-    final FfmpegRunResult result = await backend.runQuery(const <String>[
-      '-hide_banner',
-      '-filters',
-    ], const Duration(seconds: 20));
-    return result.isSuccess && ffmpegFiltersListHas(result.output, 'loudnorm');
-  }
-
   /// 「重新生成」：开始前丢掉这些句的缓存音频（按各句自己的声音算键；不在本次渲染
   /// 范围内的句不处理——丢了也不会被重新合成）。被朗读会话 pin 住的删不掉，如实
   /// 失败（静默跳过等于没重新生成，用户却以为换过了）。
@@ -438,13 +391,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     await marker.writeAsString('', flush: true);
   }
 
-  Future<
-    ({
-      List<List<AudioCue>> cues,
-      List<int> fileDurationsMs,
-      List<TtsUnvoicedLine> unvoiced,
-    })
-  >
+  Future<({List<TtsRenderedChapter> chapters, List<TtsUnvoicedLine> unvoiced})>
   _renderChapters({
     required TtsRenderJob job,
     required TtsBookPlan plan,
@@ -472,57 +419,53 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       totalSentences += c.planIndices.length;
     }
     int done = 0;
-    final List<List<AudioCue>> cues = <List<AudioCue>>[];
-    final List<int> fileDurations = <int>[];
+    final List<TtsRenderedChapter> rendered = <TtsRenderedChapter>[];
     final List<TtsUnvoicedLine> unvoiced = <TtsUnvoicedLine>[];
     final TtsUnvoicedBreaker breaker = TtsUnvoicedBreaker();
     final Set<int> regenerate = job.regenerate.toSet();
+    // 已编好的章按 spine 下标认（清单里的 section），与它在哪次任务里排第几无关：
+    // 先只做第 2、3 章、再做全书时，2、3 两章直接沿用。
+    final Map<int, TtsStoredChapter> workSet = ttsStoredChaptersBySection(
+      readTtsStoredChapters(workDir, manifestSuffix: kTtsWorkManifestSuffix),
+    );
+    final Map<int, TtsStoredChapter> persistedSet = ttsStoredChaptersBySection(
+      readTtsStoredChapters(
+        persistDir,
+        manifestSuffix: kTtsPersistedManifestSuffix,
+      ),
+    );
     for (final TtsRenderChapter chapter in chapters) {
       cancel.throwIfCancelled();
-      final List<String> keys = <String>[
-        for (final int i in chapter.planIndices) keyOf(i),
-      ];
-      final String outputPath = p.join(workDir.path, '${chapter.stem}.m4a');
-      final List<int> gaps = ttsChapterGapsMs(
+      final TtsChapterExpectation expected = ttsChapterExpectation(
         sentences: plan.sentences,
         chapter: chapter,
-        preset: pause,
+        keyOf: keyOf,
+        pause: pause,
         cast: cast,
       );
-      // 旧 sidecar 没记停顿：它编码时插的是只按预设算的那一份。
-      final List<int> legacyGaps = ttsChapterGapsMs(
-        sentences: plan.sentences,
-        chapter: chapter,
-        preset: pause,
+      final List<String> keys = expected.keys;
+      final List<int> gaps = expected.gapsMs;
+      final String outputPath = p.join(workDir.path, '${chapter.stem}.m4a');
+      // 本任务已编过这章（续跑）就用它；否则键序没变（且没被要求重新生成）就沿用
+      // 已入库的成品。
+      final TtsStoredChapter? reuse = findTtsReusableChapter(
+        section: chapter.section,
+        work: workSet,
+        persisted: persistedSet,
+        upToDate: (TtsChapterManifest m) => ttsChapterUpToDate(
+          m,
+          chapter: chapter,
+          expected: expected,
+          pause: pause,
+          loudnorm: loudnorm,
+        ),
+        regenerate: chapter.planIndices.any(regenerate.contains),
       );
-      bool reusable(TtsChapterManifest? m) =>
-          m != null &&
-          m.matches(
-            chapter.section,
-            keys,
-            pausePreset: pause.name,
-            loudnorm: loudnorm,
-            gapsMs: gaps,
-            legacyGapsMs: legacyGaps,
-          );
-      TtsChapterManifest? manifest = await readTtsChapterManifest(
-        workDir,
-        chapter,
-      );
-      // 本任务还没编过这章：键序没变（且没被要求重新生成）就沿用已入库的成品。
-      if (!reusable(manifest) &&
-          !chapter.planIndices.any(regenerate.contains)) {
-        final TtsChapterManifest? persisted = await readTtsPersistedChapter(
-          persistDir,
-          chapter,
-        );
-        if (reusable(persisted)) {
-          await adoptTtsPersistedChapter(persistDir, workDir, chapter);
-          manifest = persisted;
-        }
-      }
+      if (reuse != null) await adoptTtsStoredChapter(reuse, workDir);
       final List<int> durations;
-      if (manifest != null && reusable(manifest)) {
+      final TtsChapterManifest manifest;
+      if (reuse != null) {
+        manifest = reuse.manifest;
         durations = manifest.durationsMs;
         done += keys.length;
         onProgress(TtsRenderJobPhase.synthesizing, done, totalSentences);
@@ -661,22 +604,21 @@ class AppTtsRenderRunner implements TtsRenderRunner {
             onFailure: logFailure,
             loudnorm: loudnorm,
           );
-          await File(
-            p.join(workDir.path, '${chapter.stem}.json'),
-          ).writeAsString(
-            TtsChapterManifest(
-              section: chapter.section,
-              keys: ttsChapterManifestKeys(
-                keys: keys,
-                failures: synth.failures.keys.toSet(),
-              ),
-              durationsMs: durations,
-              pausePreset: pause.name,
-              loudnorm: loudnorm,
-              gapsMs: gaps,
-            ).encode(),
-            flush: true,
+          manifest = TtsChapterManifest(
+            section: chapter.section,
+            keys: ttsChapterManifestKeys(
+              keys: keys,
+              failures: synth.failures.keys.toSet(),
+            ),
+            durationsMs: durations,
+            pausePreset: pause.name,
+            loudnorm: loudnorm,
+            gapsMs: gaps,
+            presetId: job.presetId,
           );
+          await File(
+            p.join(workDir.path, '${chapter.stem}$kTtsWorkManifestSuffix'),
+          ).writeAsString(manifest.encode(), flush: true);
         } finally {
           for (final String key in keys) {
             cache.unpin(key);
@@ -688,18 +630,23 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         chapter.fileIndex + 1,
         chapters.length,
       );
-      cues.add(
-        buildTtsChapterCues(
-          bookKey: job.bookKey,
-          sentences: plan.sentences,
-          chapter: chapter,
-          durationsMs: durations,
-          gapsMs: gaps,
+      rendered.add(
+        TtsRenderedChapter(
+          section: chapter.section,
+          audioPath: outputPath,
+          manifest: manifest,
+          cues: buildTtsChapterCues(
+            bookKey: job.bookKey,
+            sentences: plan.sentences,
+            chapter: chapter,
+            durationsMs: durations,
+            gapsMs: gaps,
+          ),
+          fileDurationMs: ttsChapterFileDurationMs(durations, gaps),
         ),
       );
-      fileDurations.add(ttsChapterFileDurationMs(durations, gaps));
     }
-    return (cues: cues, fileDurationsMs: fileDurations, unvoiced: unvoiced);
+    return (chapters: rendered, unvoiced: unvoiced);
   }
 
   /// 合成一章（同键只合成一次）。每种声音各自一个工作池、不超过它引擎的并发上限，
@@ -866,10 +813,14 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     final Object? error = firstError;
     if (error != null) {
       if (error is TtsFailure) {
-        throw TtsRenderFailure(
-          ttsRenderFailureCodeFor(job, error),
-          error.detail,
+        ErrorLogService.instance.log(
+          'TtsRender.synth',
+          'job=${job.id} code=${error.code.name}'
+              '${error.param != null ? ' param=${error.param}' : ''}'
+              '${error.detail != null ? ' detail=${error.detail}' : ''}',
+          firstStack,
         );
+        throw ttsRenderFailureFor(job, error);
       }
       Error.throwWithStackTrace(error, firstStack ?? StackTrace.current);
     }
@@ -1011,14 +962,13 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     return done.srtPath;
   }
 
+  /// 入库：现有有声书与本次做的章合并（[planTtsChapterCommit]），整组换进持久目录
+  /// 与库（[commitTtsChapterPlan]）。
   Future<void> _import({
     required TtsRenderJob job,
-    required List<TtsRenderChapter> chapters,
-    required List<List<AudioCue>> chapterCues,
-    required List<int> fileDurationsMs,
+    required List<TtsRenderedChapter> rendered,
     required Directory workDir,
     required Directory persistDir,
-    required ({bool verified, List<TtsRenderFlag> flags}) check,
   }) async {
     final FushiDatabase db = appModel.database;
     // 渲染期间书被删了：不给不存在的书落一本有声书。
@@ -1026,71 +976,31 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     if (row == null) throw const TtsRenderFailure('book_missing');
 
     // 先停掉这本书的播放：句柄不放，持久目录里的旧音频删不掉 / 换不掉。
-    await appModel.audiobookSession.stopIfPlayingAny(<String>[job.bookKey]);
-    // 同步语义：持久目录里不在这组里的音频（这本书之前的有声书）一并清掉。
-    final List<String> persistedAudio = await AudiobookStorage.syncAudioFiles(
-      persistDir,
-      <String>[
-        for (final TtsRenderChapter c in chapters)
-          p.join(workDir.path, '${c.stem}.m4a'),
-      ],
-    );
-
-    await persistTtsChapterManifests(
-      workDir: workDir,
-      persistDir: persistDir,
-      chapters: chapters,
-    );
-
-    final List<AudioCue> cues = <AudioCue>[
-      for (final List<AudioCue> list in chapterCues) ...list,
-    ];
-    final String srtPath = p.join(persistDir.path, kTtsRenderSrtFileName);
-    final File srtPart = File('$srtPath.part');
-    await srtPart.writeAsString(
-      serializeAudioCuesToSrt(
-        // 文件起点按真实文件时长（含章尾静音）累加，与音频对得上。
-        ttsCuesOnSingleTimeline(cues, fileDurationsMs: fileDurationsMs),
-      ),
-      flush: true,
-    );
-    final File srt = File(srtPath);
-    if (await srt.exists()) await srt.delete();
-    await srtPart.rename(srtPath);
-
-    final int total = cues.length;
-    final AudiobookHealth health = check.verified
-        ? AudiobookHealth.fromRatePct(
-            ratePct: total == 0
-                ? 0
-                : ((total - check.flags.length) * 100 / total).round(),
-            reason:
-                '${total - check.flags.length}/$total sentences passed '
-                'ASR check (tts render)',
-          )
-        : AudiobookHealth.fromRatePct(
-            ratePct: 100,
-            reason: 'tts render, not verified',
-          );
-
-    final AudiobookRepository repo = AudiobookRepository(db);
-    await repo.ensureAudiobook(job.bookKey);
-    await repo.replaceAlignment(
+    await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+      job.bookKey,
+    ]);
+    // 持久目录到这一步才建（见渲染开头）：之后马上写成品、落库。
+    await AudiobookStorage.ensurePersistDir(job.bookKey);
+    final TtsExistingAudiobook existing = await readTtsExistingAudiobook(
+      db: db,
       bookKey: job.bookKey,
-      format: 'srt',
-      path: srtPath,
+      persistDir: persistDir,
     );
-    await repo.replaceAudio(bookKey: job.bookKey, audioPaths: persistedAudio);
-    await repo.writeHealth(bookKey: job.bookKey, health: health);
-    await writeEpubBackedSrtBook(
+    final List<AudioCue> existingCues = existing.isGenerated
+        ? await AudiobookRepository(db).cuesForBook(job.bookKey)
+        : const <AudioCue>[];
+    await commitTtsChapterPlan(
       db: db,
       bookKey: job.bookKey,
       title: row.title,
       author: row.author,
-      srtPath: srtPath,
-      audioPaths: persistedAudio,
+      persistDir: persistDir,
+      workDir: workDir,
+      plan: planTtsChapterCommit(
+        existing: existing,
+        existingCues: existingCues,
+        rendered: rendered,
+      ),
     );
-    await repo.saveCues(bookKey: job.bookKey, cues: cues);
-    await repo.updateHealthOverlay(bookKey: job.bookKey, health: health);
   }
 }

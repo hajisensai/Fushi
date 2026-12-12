@@ -22,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 多端库联合视图 §2.3 任务10：远端书占位卡的合集归属。host 下发的
 /// [RemoteBookInfo.collection] 经统一收养服务写入本地合集与占位成员；
@@ -77,6 +78,7 @@ void main() {
   Widget buildApp(RemoteBookClient client) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),
@@ -92,7 +94,7 @@ void main() {
               child ?? const SizedBox.shrink(),
           home: Scaffold(
             body: ReaderFushiHistoryPage(
-              remoteBookClientLoader: () async => client,
+              remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
             ),
           ),
         ),

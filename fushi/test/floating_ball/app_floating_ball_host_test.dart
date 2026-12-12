@@ -41,21 +41,27 @@ import 'package:http/testing.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart'
-    show MainWindowPlacement, MainWindowPresentation;
+    show DesktopLookupService, MainWindowPlacement, MainWindowPresentation;
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/real_until.dart';
 
 class _ReadyAppModel extends AppModel {
-  _ReadyAppModel() : super(testPlatformServices());
+  _ReadyAppModel() : super(testPlatformServices()) {
+    themeNotifier = _ReadyAppModelTheme();
+  }
 
   @override
   bool get isInitialised => true;
+}
 
+/// [_ReadyAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ReadyAppModelTheme extends Fake implements ThemeNotifier {
   // 桩没有主题子系统；宿主读它决定球要不要动画。
   @override
   bool get einkMode => false;
@@ -110,6 +116,7 @@ void main() {
     LocaleSettings.setLocale(AppLocale.en);
     FloatingBallSceneRegistry.instance.debugReset();
     FloatingLyricLookupNotifier.instance.debugReset();
+    DesktopLookupService.instance.clearPending();
     // 通道回调是进程级一次性安装：不重置的话后面的用例里原生消息会打到前一个
     // 用例已销毁的宿主上。
     FloatingBallChannel.debugResetHandler();
@@ -325,11 +332,9 @@ void main() {
     await expand(tester);
     await tester.tap(byKey('floating_ball_action_clipboard'));
     await tester.pump();
-    final FloatingLyricLookupRequest? request = FloatingLyricLookupNotifier
-        .instance
-        .consume();
-    expect(request?.text, '猫');
-    expect(request?.index, 0);
+    // 整段文字走主窗查词页（源文本条显示全文），不是下标 0 的单词查词。
+    expect(DesktopLookupService.instance.pendingText, '猫');
+    expect(FloatingLyricLookupNotifier.instance.consume(), isNull);
   });
 
   testWidgets('立即同步走与设置页同一个手动同步入口（已有同步在跑时只提示）', (WidgetTester tester) async {
@@ -489,7 +494,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(pendingExternalLookup.value, isNull);
-    expect(FloatingLyricLookupNotifier.instance.consume()?.text, '犬');
+    expect(DesktopLookupService.instance.pendingText, '犬');
   });
 
   testWidgets('关闭键只收起这一页：弹对话框仍收着，离开再回来自动恢复，不改设置', (WidgetTester tester) async {
@@ -1531,15 +1536,17 @@ void main() {
         expect(target.log, <String>['selection']);
       });
 
-      testWidgets('剪贴板：锚点按物理像素交给覆盖窗（不当逻辑像素再乘 DPR）', (
+      testWidgets('剪贴板：整段文字走覆盖窗整句路径，锚点按物理像素交出（不当逻辑像素再乘 DPR）', (
         WidgetTester tester,
       ) async {
-        mockClipboard(tester, ' 猫 ');
+        mockClipboard(tester, ' 猫が好き ');
         await pumpHost(tester);
         await tapAction(tester, 'clipboard');
-        expect(target.log, <String>['lookupText']);
+        // 拍板 design-clipboard-overlay-whole：整段文字交给覆盖窗的整句入口（卡片顶部
+        // 源文本条显示全文），不是按「已分好的词」查的 lookupText。
+        expect(target.log, <String>['lookupWholeText']);
         final _LookupTextCall call = target.lookups.single;
-        expect(call.text, '猫');
+        expect(call.text, '猫が好き');
         expect(call.anchorScreenRect, isNull, reason: '逻辑像素通道不得带锚点');
         expect(
           call.physicalPlacement?.anchorScreenRect,
@@ -1548,15 +1555,20 @@ void main() {
         // 拍板 design-cross-app-audio-desktop：应用外的剪贴板文字，查词这一刻钉住
         // 其他应用刚播的声音，默认制卡路径据此带句子音频。
         expect(call.sentenceAudio, isNotNull);
+        // 应用外不抢前台：不唤起主窗，也不进主窗查词页。
+        expect(DesktopLookupService.instance.pendingText, isNull);
       });
 
-      testWidgets('剪贴板：覆盖窗不可用时退回主窗查词弹窗', (WidgetTester tester) async {
+      testWidgets('剪贴板：覆盖窗不可用时退回主窗，走整句查词路径', (WidgetTester tester) async {
         target.overlayAvailable = false;
-        mockClipboard(tester, '犬');
+        mockClipboard(tester, ' 猫が好き ');
         await pumpHost(tester);
         await tapAction(tester, 'clipboard');
         expect(target.log, <String>['front']);
-        expect(FloatingLyricLookupNotifier.instance.consume()?.text, '犬');
+        expect(target.lookups, isEmpty);
+        // 整段文字进主窗查词页（源文本条显示全文），不是下标 0 的单词查词。
+        expect(DesktopLookupService.instance.pendingText, '猫が好き');
+        expect(FloatingLyricLookupNotifier.instance.consume(), isNull);
       });
 
       testWidgets('立即同步：唤起主窗再走手动同步入口（结果提示在主窗里）', (WidgetTester tester) async {
@@ -2700,6 +2712,24 @@ class _RecordingActionTarget extends DesktopSystemBallActionTarget {
 
   @override
   Future<void> lookupSelection() async => log.add('selection');
+
+  @override
+  Future<bool> lookupWholeText(
+    String text, {
+    GlobalLookupPhysicalPlacement? physicalPlacement,
+    Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  }) async {
+    log.add('lookupWholeText');
+    lookups.add(
+      _LookupTextCall(
+        text,
+        null,
+        physicalPlacement,
+        sentenceAudio: sentenceAudio,
+      ),
+    );
+    return true;
+  }
 
   @override
   Future<bool> lookupText(

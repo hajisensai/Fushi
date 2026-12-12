@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_audio/fushi_audio.dart' show StudyClock;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, kActivityMediaBook;
+    show FushiDatabase, StatCalendar, kActivityMediaBook;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/startup/exit_flush_registry.dart';
@@ -24,11 +24,13 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 class StudyClockWebPort implements WebStudyClockPort {
   StudyClockWebPort({
     required FushiDatabase database,
+    required StatCalendar Function() calendar,
     required String mediaKey,
     required String title,
     required Duration idleTimeout,
   }) : _clock = StudyClock(
          database: database,
+         calendar: calendar,
          mediaKind: kActivityMediaBook,
          mediaKey: mediaKey,
          title: title,

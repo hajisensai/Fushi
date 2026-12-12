@@ -1,8 +1,8 @@
 import 'dart:async' show scheduleMicrotask, unawaited;
-import 'dart:isolate' show Isolate;
 
 import 'package:flutter/foundation.dart'
     show ErrorDescription, FlutterError, FlutterErrorDetails;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 两份输入是否「同一份」（同一份就复用已算好的结果，不再派活）。
 typedef DerivationInputEquals<I> = bool Function(I a, I b);
@@ -156,7 +156,7 @@ class BackgroundKeyedDerivation<K, I, V> {
   static Future<_BatchResult<K, V>> _computeBatch<K, I, V>(
     Map<K, I> batch,
     V Function(I input) compute,
-  ) => Isolate.run<_BatchResult<K, V>>(() {
+  ) => runIsolateWithRoots<_BatchResult<K, V>>(() {
     final Map<K, V> values = <K, V>{};
     final Map<K, String> errors = <K, String>{};
     for (final MapEntry<K, I> entry in batch.entries) {

@@ -8,12 +8,14 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/migration_page.dart';
 import 'package:fushi/src/pages/implementations/game_stream_join_page.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_page.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show openInterconnectNetworkCheckPage;
 import 'package:fushi/src/pages/implementations/migration_import_page.dart';
 import 'package:fushi/src/pages/implementations/external_reader_import_page.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
@@ -48,20 +50,47 @@ import 'package:fushi/src/sync/desktop_oauth_wait_dialog.dart';
 import 'package:fushi/src/sync/dropbox_sync_backend.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/interconnect_host_update_tile.dart';
+import 'package:fushi/src/sync/remote_debug_settings.dart';
+import 'package:fushi/src/sync/interconnect_host_channel.dart'
+    show InterconnectRoute, probeInterconnectRouteCredential;
 import 'package:fushi/src/updates/host_self_update_service.dart'
     show hostRemoteUpdatePlatformSupported;
 import 'package:fushi/src/sync/interconnect_source_share_items.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_book_client.dart' show RemoteBookClient;
 import 'package:fushi/src/sync/hidden_remote_books.dart'
-    show resolveShelfRemoteBookClient;
+    show resolveShelfRemoteBookSources;
 import 'package:fushi/src/sync/remote_book_source_host.dart'
     show remoteBookSourceHost;
 import 'package:fushi/src/pages/implementations/hidden_remote_books_page.dart';
+import 'package:fushi/src/pages/implementations/activity_feed.dart'
+    show formatActivityRelativeTime;
+import 'package:fushi/src/pages/implementations/library_recovery_page.dart'
+    show openRestorePointsPage;
+import 'package:fushi/src/storage/storage_usage_service.dart'
+    show formatStorageBytes;
+import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
+    show AutoBackupOutcome;
+import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart'
+    show autoBackupErrorText;
+import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart'
+    show isAutoBackupOverdue;
+import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart';
+import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart'
+    show RestorePointUiFlows;
+import 'package:fushi/src/sync/auto_backup/auto_backup_status.dart'
+    show AutoBackupStatus;
+import 'package:fushi/src/utils/components/fushi_date_time_picker.dart'
+    show showFushiTimePicker;
+import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
+import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/sync/mine_to_server_target_picker.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -101,6 +130,13 @@ import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/sync/sync_message_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show
+        kCloudAutoSyncApplicability,
+        kInterconnectClientApplicability,
+        kInterconnectRemoteDebugApplicability,
+        kManualSyncApplicability;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:fushi/src/sync/webdav_sync_backend.dart';
@@ -131,11 +167,11 @@ import 'package:fushi_platform/fushi_platform.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// [summarizeSyncReport] 的实现搬去了 manual_sync_ui.dart（媒体页下拉同步共用），
 /// 这里再导出一次以保持既有导入点（test/sync/sync_summary_test.dart）不变。
@@ -147,17 +183,12 @@ part 'sync_settings_schema/interconnect.part.dart';
 part 'sync_settings_schema/interconnect_link.part.dart';
 part 'sync_settings_schema/actions.part.dart';
 part 'sync_settings_schema/backup.part.dart';
+part 'sync_settings_schema/auto_backup.part.dart';
 part 'sync_settings_schema/data_root.part.dart';
 
 SettingsDestination buildSyncBackupDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.syncBackup,
-    // 「功能模块」门控：关掉本模块 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选
-    // （三条渲染路径共用 isVisible）。归属表见 module_registry.dart，别在此另写判据。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.syncBackup,
-      c.appModel.moduleVisibility,
-    ),
     title: t.settings_destination_sync_backup,
     summary: t.settings_sync_summary_cloud_backup,
     icon: FushiIcons.sync,
@@ -389,14 +420,12 @@ SettingsDestination buildSyncBackupDestination() {
             subtitle: t.sync_auto_sync_cloud_hint,
             icon: FushiIcons.sync,
             // Auto-sync is an OUTBOUND switch: it triggers app-open/background/
-            // book-close pushes through the resolved backend. Outbound only
-            // vanishes when the selected sync method IS the interconnect and
-            // this device is the host (clients pull from / push to it, BUG-084).
-            // A cloud backend keeps its outbound regardless of hosting — hiding
-            // on host identity alone blanked Google Drive users' toggle
-            // (BUG-1088).
-            visible: (SettingsContext ctx) =>
-                _cloudSyncOn(ctx) && !_cloudOutboundUnavailable(ctx),
+            // book-close pushes through the cloud slot. Outbound only vanishes
+            // when the selected sync method IS the interconnect and this device
+            // only hosts (clients pull from / push to it, BUG-084). A cloud
+            // backend keeps its outbound regardless of hosting (BUG-1088). The
+            // auto-sync runtime reads the same applicability.
+            applicability: kCloudAutoSyncApplicability,
             value: (SettingsContext ctx) => _syncSettings(ctx).autoSync,
             onChanged: (SettingsContext ctx, bool value) async {
               _syncSettings(ctx).autoSync = value;
@@ -405,14 +434,37 @@ SettingsDestination buildSyncBackupDestination() {
               ).setAutoSyncEnabled(value);
             },
           ),
-          // Sync-method-is-interconnect + hosting has no OUTBOUND sync: the host
-          // is a passive data source that connected clients pull from / push to,
-          // so "sync now" / "compare" would misleadingly say "set up sync
-          // first". Hide them for that combination only and explain instead
-          // (BUG-084); a cloud backend keeps outbound while hosting (BUG-1088).
+          // 反馈 VNz9dsLeIy：复习数据自己的自动同步（默认开）。常规同步轮次的开关只管轮次，复习数据
+          // 另有几处后台触发（常规同步通道之后的复习步骤、复习后的推送、互联快速通道、本机作为主机收到
+          // 写入）——关掉这一项就只剩牌组列表「立即同步」与进复习页的节流同步。
+          // 它对云通道与互联通道（含本机当主机）都起作用，所以放在恒显示的「何时同步」里、只挂复习
+          // 模块（拍板台 review-setting-visible-vs-effective）：以前摆在互联页「与已配对设备共享」区，
+          // 互联关着或本机当主机时整区藏起来，云通道的复习自动同步却照样读它。
+          SettingsSwitchItem(
+            id: 'sync.srs_auto_sync',
+            title: t.srs_sync_auto,
+            subtitle: t.srs_sync_auto_hint,
+            icon: FushiIcons.cloudSync,
+            requiresModules: const <ModuleId>[ModuleId.srs],
+            value: (SettingsContext ctx) => _syncSettings(ctx).srsAutoSync,
+            onChanged: (SettingsContext ctx, bool value) async {
+              _syncSettings(ctx).srsAutoSync = value;
+              await SyncRepository(
+                ctx.appModel.database,
+              ).setSrsAutoSyncEnabled(value);
+            },
+          ),
+          // Sync-method-is-interconnect + host-only (not also a client of another
+          // host) has no OUTBOUND sync: the host is a passive data source that
+          // connected clients pull from / push to, so "sync now" / "compare"
+          // would misleadingly say "set up sync first". Hide them for that
+          // combination only and explain instead (BUG-084); a cloud backend keeps
+          // outbound while hosting (BUG-1088). runManualFullSync reads the same
+          // applicability and answers the same way.
           SettingsStatusItem(
             id: 'sync.server_mode_note',
-            visible: (SettingsContext ctx) => _cloudOutboundUnavailable(ctx),
+            visible: (SettingsContext ctx) =>
+                !settingApplies(kManualSyncApplicability, ctx),
             title: t.sync_server_mode_active,
             subtitle: t.sync_server_mode_clients_drive,
             icon: FushiIcons.server,
@@ -420,7 +472,7 @@ SettingsDestination buildSyncBackupDestination() {
           SettingsCustomItem(
             id: 'sync.sync_now',
             icon: FushiIcons.sync,
-            visible: (SettingsContext ctx) => !_cloudOutboundUnavailable(ctx),
+            applicability: kManualSyncApplicability,
             builder: (SettingsContext ctx) =>
                 _SyncNowWidget(settingsContext: ctx),
           ),
@@ -429,7 +481,7 @@ SettingsDestination buildSyncBackupDestination() {
             title: t.sync_compare,
             subtitle: t.settings_sync_compare_hint,
             icon: FushiIcons.swap,
-            visible: (SettingsContext ctx) => !_cloudOutboundUnavailable(ctx),
+            applicability: kManualSyncApplicability,
             // 列出差异与默认选择；逐条选择后提交走 sync.compare_apply
             // （`fushi_cli sync compare` / `sync compare-apply`，sync_compare_cli.dart）。
             cli: SettingsCliAction(
@@ -622,6 +674,8 @@ SettingsDestination buildSyncBackupDestination() {
             ),
         ],
       ),
+      // ── Group 5b: Automatic backup (restore points) ─────────────────
+      _autoBackupSection(),
     ],
   );
 }
@@ -718,24 +772,18 @@ SettingsDestination buildInterconnectDestination() {
       _syncSettings(ctx).interconnectEnabled;
   return SettingsDestination(
     id: SettingsDestinationId.interconnect,
-    // 「功能模块」门控：关掉本模块 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选
-    // （三条渲染路径共用 isVisible）。归属表见 module_registry.dart，别在此另写判据。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.interconnect,
-      c.appModel.moduleVisibility,
-    ),
     title: t.settings_destination_interconnect,
     summary: t.interconnect_summary,
     icon: FushiIcons.devices,
     sections: <SettingsSection>[
       // 互联总开关（独立于云备份后端，二者可并存）。开关常显；关闭时下方配置区隐藏，
       // 副标题说明互联与云同步互不排斥。footer 用一句话讲清角色模型（哪台开服务器、
-      // 哪台连接、角色互斥）——此前整页没有任何地方交代这一点，用户面对平铺的
-      // client/host 两大区不知道该在哪台设备上动哪个开关。
+      // 哪台连接、两种角色可以同时担任）——此前整页没有任何地方交代这一点，用户面对
+      // 平铺的 client/host 两大区不知道该在哪台设备上动哪个开关。
       SettingsSection(
         id: 'interconnect.enabled.section',
         presentation: SettingsSectionPresentation.alwaysExpanded,
-        footer: t.interconnect_enable_footer,
+        footer: t.interconnect_enable_footer_roles,
         items: <SettingsItem>[
           SettingsSwitchItem(
             id: 'interconnect.enabled',
@@ -783,6 +831,22 @@ SettingsDestination buildInterconnectDestination() {
             icon: FushiIcons.server,
             child: _buildInterconnectHostPage,
           ),
+          // 网络检测：哪条地址通、IPv6 / 公网 IPv4 / P2P、在外面能不能连回家，
+          // 以及手输地址失效时的「换成新地址」与固定 IP / 开 IPv6 的指南。
+          SettingsActionItem(
+            id: 'interconnect.network_check',
+            title: t.interconnect_netcheck_title,
+            subtitle: t.interconnect_netcheck_settings_hint,
+            icon: FushiIcons.lan,
+            cli: const SettingsCliAction.unsupported(
+              '网络检测是交互页面：实时探测已配对设备与本机网络，并在页面里给出换地址确认与'
+              '处理指南',
+            ),
+            onTap: (SettingsContext ctx) => openInterconnectNetworkCheckPage(
+              ctx.context,
+              services: ctx.ref.read(interconnectNetworkCheckServicesProvider),
+            ),
+          ),
         ],
       ),
       // 互联功能：不是配置而是「用互联能做的事」（看下载任务、加入串流），和设备
@@ -827,8 +891,10 @@ SettingsDestination buildInterconnectDestination() {
                     ctx.appModel.prefsRepo.gameStreamVideoSettings,
                 writeSettings:
                     ctx.appModel.prefsRepo.setGameStreamVideoSettings,
-                dictionaryConfigFor:
-                    ctx.appModel.remoteLookupDictionaryConfigFor,
+                dictionaryConfigFor: ctx
+                    .appModel
+                    .dictionaryLookup
+                    .remoteLookupDictionaryConfigFor,
                 readLookupLayout: () =>
                     ctx.appModel.prefsRepo.gameStreamLookupLayout,
                 writeLookupLayout:
@@ -856,8 +922,7 @@ SettingsDestination buildInterconnectDestination() {
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.interconnect_share_section,
         footer: t.interconnect_share_section_footer,
-        visible: (SettingsContext ctx) =>
-            interconnectActive(ctx) && !_isHostingInterconnect(ctx),
+        applicability: kInterconnectClientApplicability,
         items: <SettingsItem>[
           SettingsSwitchItem(
             id: 'interconnect.share_statistics',
@@ -907,37 +972,20 @@ SettingsDestination buildInterconnectDestination() {
               ).setInterconnectAutoSyncEnabled(value);
             },
           ),
-          // 反馈 VNz9dsLeIy：复习数据自己的自动同步（默认开）。上面两个开关只管常规同步轮次，复习数据
-          // 另有几处后台触发（常规同步通道之后的复习步骤、复习后的推送、互联快速通道、本机作为主机收到
-          // 写入）——关掉这一项就只剩牌组列表「立即同步」与进复习页的节流同步。复习模块开着才显示。
-          SettingsSwitchItem(
-            id: 'sync.srs_auto_sync',
-            title: t.srs_sync_auto,
-            subtitle: t.srs_sync_auto_hint,
-            icon: FushiIcons.cloudSync,
-            visible: (SettingsContext ctx) =>
-                ctx.appModel.moduleVisibility.isEnabled(ModuleId.srs),
-            value: (SettingsContext ctx) => _syncSettings(ctx).srsAutoSync,
-            onChanged: (SettingsContext ctx, bool value) async {
-              _syncSettings(ctx).srsAutoSync = value;
-              await SyncRepository(
-                ctx.appModel.database,
-              ).setSrsAutoSyncEnabled(value);
-            },
-          ),
         ],
       ),
       // BUG-988：上传到互联对端——互联通道专属的「本设备内容要不要上传给对端」分项开关，
       // 独立于云备份的同名开关（那套只管云通道），也独立于上面的「启用互联」连接开关。
       // 默认全关：用户开互联只为远端看/读时不会被自动上传裹挟，想传哪类自己勾。与云备份
-      // 上传开关同为 OUTBOUND，host 模式（本机做服务端，client 往它推）无 outbound → 隐藏。
+      // 上传开关同为 OUTBOUND，只在本机是互联 client（有已配对的 host）时起作用；本机同时当
+      // 主机不影响它（角色可并存，拍板台 review-interconnect-role-single-source）。显隐与互联
+      // 通道的分资产开关读同一个 [kInterconnectClientApplicability]。
       SettingsSection(
         id: 'interconnect.upload.section',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.interconnect_upload_section,
         footer: t.interconnect_upload_section_footer,
-        visible: (SettingsContext ctx) =>
-            interconnectActive(ctx) && !_isHostingInterconnect(ctx),
+        applicability: kInterconnectClientApplicability,
         items: <SettingsItem>[
           SettingsSwitchItem(
             id: 'interconnect.upload_content',
@@ -1066,15 +1114,15 @@ SettingsDestination buildInterconnectDestination() {
         ],
       ),
       // 使用主机的能力：把某类工作交给对端主机、或从主机拿配置与更新。只有 client 角色
-      // 讲得通（host 没有「对端」可交），故与上传区同门控——互联启用且本机不在 host 模式。
+      // 讲得通，故与上传区同一个判据（[kInterconnectClientApplicability]）——本机同时当主机
+      // 也照样显示、照样生效（角色可并存）。
       // 「制卡到已配对设备」的开关属于制卡的去向，由制卡分类通过 [buildMineToServerItems]
       // 摆放。
       SettingsSection(
         id: 'interconnect.delegate.section',
         presentation: SettingsSectionPresentation.collapsed,
         title: t.interconnect_section_delegate,
-        visible: (SettingsContext ctx) =>
-            interconnectActive(ctx) && !_isHostingInterconnect(ctx),
+        applicability: kInterconnectClientApplicability,
         items: <SettingsItem>[
           SettingsCustomItem(
             id: 'interconnect.backup_backend',
@@ -1194,6 +1242,33 @@ SettingsDestination buildInterconnectDestination() {
           ),
         ],
       ),
+      // 限时远程调试（拍板台 Q-VhIhw-1v）：本机的调试窗口（用户手动开、到点强制关，开着时
+      // 已配对设备可只读看本机日志；本机当 client 时自动推给所连 host），与看别的设备日志的
+      // 入口。host / client 两种角色都讲得通：至少担任一种时显示，推送也读同一个判据
+      // （[kInterconnectRemoteDebugApplicability]）。
+      SettingsSection(
+        id: 'interconnect.remote_debug.section',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.interconnect_remote_debug_title,
+        applicability: kInterconnectRemoteDebugApplicability,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'interconnect.remote_debug',
+            searchTitle: t.interconnect_remote_debug_title,
+            icon: FushiIcons.timer,
+            builder: (SettingsContext ctx) => RemoteDebugWindowTile(
+              repository: SyncRepository(ctx.appModel.database),
+            ),
+          ),
+          SettingsNavigationItem(
+            id: 'interconnect.remote_debug_viewer',
+            title: t.interconnect_remote_debug_viewer,
+            subtitle: t.interconnect_remote_debug_viewer_hint,
+            icon: FushiIcons.code,
+            child: _buildRemoteDebugViewerPage,
+          ),
+        ],
+      ),
     ],
   );
 }
@@ -1216,26 +1291,19 @@ Future<void> openInterconnectPairingPage(SettingsContext ctx) async {
 
 /// 「制卡到已配对设备」两项（开关 + 目标）。它们的前置条件、目标设备、失效条件都由
 /// 互联决定，所以定义留在本文件（私有状态与 helper 在此），由制卡分类的「卡片去向」
-/// 摆放。分类 / 分区上原有的门控（互联模块开着、互联已启用、本机不是 host）下放到
-/// 每一项，保证挪走后可见性语义不变。
+/// 摆放。显隐与制卡是否真的转发读同一个判据 [kMineToServerApplicability]（本机是互联 client：
+/// 互联模块开着、互联已启用、有已配对的 host）：开关藏起来的时候它也不起作用（#4911）。
 List<SettingsItem> buildMineToServerItems() {
-  bool available(SettingsContext ctx) =>
-      isSettingsDestinationVisible(
-        SettingsDestinationId.interconnect,
-        ctx.appModel.moduleVisibility,
-      ) &&
-      _syncSettings(ctx).interconnectEnabled &&
-      !_isHostingInterconnect(ctx);
   return <SettingsItem>[
     SettingsSwitchItem(
       id: 'interconnect.mine_to_server',
       title: t.anki_mine_to_server,
       subtitle: t.anki_mine_to_server_hint,
       icon: FushiIcons.ankiCard,
-      visible: available,
-      value: (SettingsContext ctx) => ctx.appModel.mineToServerEnabled,
+      applicability: kMineToServerApplicability,
+      value: (SettingsContext ctx) => ctx.appModel.prefsRepo.mineToServerSwitch,
       onChanged: (SettingsContext ctx, bool value) =>
-          ctx.appModel.setMineToServer(value),
+          ctx.appModel.prefsRepo.setMineToServer(value),
     ),
     // §4.8（所有者 2026-11-06）：手机选卡落到主机的哪里——主机默认（只带本机当前 profile，由主机
     // 自己的设置决定）/ 主机的某份复习 profile 与牌组 / 主机的 Anki 牌组。按主机存在本机。
@@ -1243,8 +1311,9 @@ List<SettingsItem> buildMineToServerItems() {
       id: 'interconnect.mine_to_server_target',
       title: t.anki_mine_to_server_target,
       icon: FushiIcons.ankiCard,
+      applicability: kMineToServerApplicability,
       visible: (SettingsContext ctx) =>
-          available(ctx) && ctx.appModel.mineToServerEnabled,
+          ctx.appModel.prefsRepo.mineToServerSwitch,
       subtitleBuilder: (SettingsContext ctx) =>
           mineToServerTargetSubtitle(_mineTargetAccess(ctx.appModel)),
       onTap: (SettingsContext ctx) async {
@@ -1299,6 +1368,31 @@ SettingsDestination _buildInterconnectDevicesPage() {
             icon: FushiIcons.wifi,
             builder: (SettingsContext ctx) =>
                 _LanDiscoveryWidget(settingsContext: ctx),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 「查看远程调试日志」子页：所连主机 + 推到本机的各设备，点进去看那一路日志。
+/// 看日志的 CLI 入口是 `fushi_cli debug host-logs / peers / peer-logs`（-f 跟随）。
+SettingsDestination _buildRemoteDebugViewerPage() {
+  return SettingsDestination(
+    id: SettingsDestinationId.interconnect,
+    title: t.interconnect_remote_debug_viewer,
+    icon: FushiIcons.code,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'interconnect.remote_debug_viewer.section',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'interconnect.remote_debug_viewer.sources',
+            icon: FushiIcons.code,
+            builder: (SettingsContext ctx) => RemoteDebugSourcesList(
+              repository: SyncRepository(ctx.appModel.database),
+            ),
           ),
         ],
       ),
@@ -1535,10 +1629,10 @@ SettingsItem buildHiddenRemoteBooksItem() {
       (_) => HiddenRemoteBooksPage(
         prefs: ctx.appModel.prefsRepo,
         // 只读核对：不在远端建同步根（BUG-3245）。
-        remoteClientLoader: () => resolveShelfRemoteBookClient(
+        remoteSourcesLoader: () async => (await resolveShelfRemoteBookSources(
           ctx.appModel.database,
           createRootFolder: false,
-        ),
+        )).sources,
         sourceHostResolver: (RemoteBookClient client) =>
             remoteBookSourceHost(ctx.appModel.database, client),
       ),
@@ -1568,24 +1662,6 @@ void resetSyncSettingsStateForTest() {
   _activeSyncState = null;
   _activeSyncOwner = null;
 }
-
-/// Whether this device is actively HOSTING a Fushi interconnect server — the
-/// only role with no outbound "sync now" / "compare" (BUG-084). Requires BOTH
-/// the persisted host flag AND interconnect being enabled: a stale serverEnabled
-/// left over from a past interconnect session must NOT gate manual sync when
-/// interconnect is off (observed in the wild: serverEnabled=true while the user
-/// only uses a cloud backend, which would otherwise hide sync-now on the cloud).
-bool _isHostingInterconnect(SettingsContext ctx) =>
-    _syncSettings(ctx).serverEnabled && _syncSettings(ctx).interconnectEnabled;
-
-/// 云备份通道此刻是否真的没有出站同步（BUG-1088）：仅当「同步方式」本身选的是互联、
-/// 且本机正在做互联 host——host 是被动数据源，client 从它拉/往它推，它自己无出站
-/// （BUG-084）。云后端（Google Drive/WebDAV/...）的出站与互联 host 身份无关：host
-/// 设备照样往云盘备份。旧门控只看 host 身份，把云通道的上传开关、自动同步、立即
-/// 同步整排藏掉，是互联还与云备份互斥时代遗留的错误特例。
-bool _cloudOutboundUnavailable(SettingsContext ctx) =>
-    _syncSettings(ctx).backendType == SyncBackendType.fushiServer &&
-    _isHostingInterconnect(ctx);
 
 /// 云备份通道总开关（`sync.cloud_enabled`）开着。关着时云通道专属的配置 / 上传 /
 /// 自动同步 / 资产传输行全部隐藏——它们在这台设备上已经不会生效。
@@ -1706,17 +1782,18 @@ class _SyncSettingsState {
 
   Future<void> _reloadPeerCount() async {
     final int count = interconnectPeerRepresentatives(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
     ).length;
     if (peerCount == count) return;
     peerCount = count;
     _settingsContext.refresh();
   }
 
-  /// Mutual-exclusion role state for the Fushi interconnect: a device may be a
-  /// host (server on, others connect to it) OR a client (connected outward to a
-  /// peer), never both. The two flags below are the shared truth the server and
-  /// client widgets read to gate each other; [roleRevision] notifies on change.
+  /// 设置页里互联两种角色的内存态：[serverEnabled]（主机开关）与 [hasClientConnection]（有没有
+  /// 已配对的 host）。两种角色可以并存（拍板台 review-interconnect-role-single-source 选 B），
+  /// 这里不再互相上锁；它们只驱动页内 widget 的局部状态（[roleRevision] 通知）。各区的显隐与
+  /// 运行时读的是派生判据（`interconnect_role.dart`，从偏好缓存读同一批键），两份不会分叉：
+  /// 写入口改完存值都会刷新可见性谓词。
   bool serverEnabled = false;
   bool hasClientConnection = false;
   final ValueNotifier<int> roleRevision = ValueNotifier<int>(0);
@@ -1726,8 +1803,8 @@ class _SyncSettingsState {
     serverEnabled = value;
     roleRevision.value++;
     // Re-evaluate section/item visibility predicates (the manual-sync actions
-    // are gated on serverEnabled, BUG-084) so toggling the host role re-gates
-    // them live, not just on the next page open.
+    // follow the host role, BUG-084) so toggling the host role re-gates them
+    // live, not just on the next page open.
     _settingsContext.refresh();
   }
 
@@ -1735,6 +1812,9 @@ class _SyncSettingsState {
     if (hasClientConnection == value) return;
     hasClientConnection = value;
     roleRevision.value++;
+    // 有没有已配对的 host 决定 client 角色：client 各区（共享 / 上传 / 使用主机的能力）跟着
+    // 重新判显隐。
+    _settingsContext.refresh();
   }
 
   /// 切换互联总开关并持久化，随后刷新可见性谓词（互联各 section 门控于此），让开关
@@ -1824,9 +1904,10 @@ class _SyncSettingsState {
           .isInterconnectRemoteUpdateEnabled();
       serverEnabled = await _repo.isServerEnabled();
       serverPort = await _repo.getServerPort();
-      final List<FushiClientUrl> urls = await _repo.getFushiClientUrls();
-      hasClientConnection = urls.isNotEmpty;
-      peerCount = interconnectPeerRepresentatives(urls).length;
+      final HostIdentityBook<FushiClientUrl> book = await _repo
+          .getHostIdentityBook();
+      hasClientConnection = book.rows.isNotEmpty;
+      peerCount = interconnectPeerRepresentatives(book).length;
       _loaded = true;
       _settingsContext.refresh();
     } finally {
@@ -1838,8 +1919,9 @@ class _SyncSettingsState {
 /// 「保存到」用到的 AppModel 能力（选择器不直接 import AppModel，见 [MineToServerTargetAccess]）。
 MineToServerTargetAccess _mineTargetAccess(AppModel appModel) =>
     MineToServerTargetAccess(
-      targets: () => appModel.mineToServerTargets,
-      labels: () => appModel.mineToServerTargetLabels,
-      askHost: () => appModel.createRemoteMiningClient().miningTargets(),
-      save: appModel.setMineToServerTarget,
+      targets: () => appModel.prefsRepo.mineToServerTargets,
+      labels: () => appModel.prefsRepo.mineToServerTargetLabels,
+      askHost: () =>
+          appModel.syncHost.createRemoteMiningClient().miningTargets(),
+      save: appModel.prefsRepo.setMineToServerTarget,
     );

@@ -39,6 +39,7 @@ import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/poll_until.dart';
 
 // ── 以下全局状态都活在**工作 isolate**里。──────────────────────────────────
 
@@ -239,14 +240,11 @@ void main() {
   List<String> calls() =>
       callLog().existsSync() ? callLog().readAsLinesSync() : const <String>[];
 
-  Future<void> waitForCall(bool Function(List<String> calls) done) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 10));
-    while (DateTime.now().isBefore(deadline)) {
-      if (done(calls())) return;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    fail('expected native call never arrived; got ${calls()}');
-  }
+  Future<void> waitForCall(bool Function(List<String> calls) done) => pollUntil(
+    () => done(calls()),
+    reason: 'expected native call',
+    interval: const Duration(milliseconds: 20),
+  );
 
   Future<ServerDownloadHost> build() async {
     final ServerConfig config = ServerConfig.defaults(

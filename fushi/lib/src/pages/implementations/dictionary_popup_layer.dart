@@ -3,14 +3,14 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_anki/fushi_anki.dart' show AnkiOpenWordOutcome;
-import 'package:flutter/scheduler.dart' show SchedulerBinding;
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
     show UnderlayInputRegion;
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show
         kLookupPopupDefaultHeight,
         kLookupPopupDefaultWidth,
@@ -44,12 +44,13 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // BUG-2953：根 Overlay 查词浮层的自带导航层；宿主经本文件取用，故此处 re-export。
 export 'package:fushi/src/lookup/lookup_overlay_navigator.dart'
     show LookupOverlayNavigator;
@@ -64,7 +65,7 @@ Rect calcPopupPosition({
   double padding = 6.0,
   double maxWidth = kLookupPopupDefaultWidth,
   // 默认与单一真相源（kLookupPopupDefaultWidth/Height）对齐；两个真实调用方都显式
-  // 传 appModel.popupMaxWidth/Height，此默认仅兜底/测试用。
+  // 传 appModel.prefsRepo.popupMaxWidth/Height，此默认仅兜底/测试用。
   double maxHeight = kLookupPopupDefaultHeight,
   double bottomReserve = 0.0,
   double topReserve = 0.0,
@@ -581,28 +582,22 @@ class DictionaryPopupEntryBinding extends StatefulWidget {
 }
 
 class _DictionaryPopupEntryBindingState
-    extends State<DictionaryPopupEntryBinding> {
+    extends State<DictionaryPopupEntryBinding>
+    with StateResourceScope<DictionaryPopupEntryBinding> {
   Widget? _lastBuilt;
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onControllerChanged);
+    listenTo(widget.controller, _onControllerChanged, slot: #controller);
   }
 
   @override
   void didUpdateWidget(DictionaryPopupEntryBinding oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onControllerChanged);
-      widget.controller.addListener(_onControllerChanged);
+      listenTo(widget.controller, _onControllerChanged, slot: #controller);
     }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_onControllerChanged);
-    super.dispose();
   }
 
   void _onControllerChanged() {
@@ -810,6 +805,9 @@ Widget parkedRealmPopupLayer({
     child: DictionaryPopupLayer(
       result: kPopupSearchingPlaceholderResult,
       webViewKey: webViewKey,
+      // 停驻 realm 属于 controller 的栈：接管它的嵌套层同样是 stack，GlobalKey 搬家时
+      // 路由不变，不会在登记处进出一次。
+      shortcutRouting: DictionaryPopupShortcutRouting.stack,
       keepWebViewWarm: true,
       isDark: isDark,
       overrideFillColor: overrideFillColor,
@@ -824,7 +822,7 @@ Widget parkedRealmPopupLayer({
       onLinkClick: (String query, Rect localRect) {},
       onMineEntry: (Map<String, String> fields) async =>
           const MinePopupResult(),
-      onDuplicateCheck: (String expression, String reading) async => false,
+      onDuplicateCheck: (String expression, String reading, _) async => false,
     ),
   );
 }
@@ -936,7 +934,9 @@ class _PopupEntranceFade extends StatefulWidget {
 }
 
 class _PopupEntranceFadeState extends State<_PopupEntranceFade>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        StateResourceScope<_PopupEntranceFade> {
   // 在 initState 里建，不能写成 `late final` 懒初始化：停在屏外、从没可见过的层
   // （热槽 / 停驻 realm）会拖到 dispose 才第一次建 controller，那时已不能查祖先
   // （TickerMode），直接断言失败。
@@ -972,7 +972,7 @@ class _PopupEntranceFadeState extends State<_PopupEntranceFade>
   void _scheduleSettledReport() {
     if (widget.onSettledChanged == null || _settledReportScheduled) return;
     _settledReportScheduled = true;
-    SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+    schedulePostFrame((Duration _) {
       _settledReportScheduled = false;
       if (!mounted) return;
       final bool settled = _settled;
@@ -1173,7 +1173,7 @@ BoxConstraints dictionaryPopupTopActionConstraints() {
 /// A−/A+ / Ctrl+滚轮改的就是词典字号），夹到 [0.8, 1.5]：再小点不中，再大顶栏会吃掉
 /// 正文高度。弹窗处在界面缩放中和器之下（净缩放 1），界面大小只能由这里乘进来——此前
 /// 只有阅读器 header 自己乘了界面大小，左右两簇没乘，于是中间的收藏按钮与两侧大小不一。
-/// 反馈 2jGkpD-iD6：[appUiScale] 传的是弹窗生效缩放 `AppModel.popupUiScale`（界面大小 ×
+/// 反馈 2jGkpD-iD6：[appUiScale] 传的是弹窗生效缩放 `PopupDictionaryEntry.popupUiScale`（界面大小 ×
 /// 弹窗缩放系数），与正文 zoom 同源。
 double dictionaryPopupTopBarScale({
   required double appUiScale,
@@ -1267,10 +1267,69 @@ const double _kTopBarInset = 6;
 /// [DictionaryPopupToolGroup] 胶囊的左右内边距。
 const double _kToolGroupHorizontalPadding = 2;
 
-/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色；玻璃设计系统与墨水屏不铺色（null）。
-Color? dictionaryPopupToolGroupColor(BuildContext context) {
-  if (isGlassDesign(context) || isEinkTheme(context)) return null;
-  return Theme.of(context).colorScheme.surfaceContainerHigh;
+/// 查词弹窗顶栏按钮组 / 关闭圆钮的 tonal 底色（[_PopupToolGroupSkin.fill]）；
+/// null = 不铺。
+Color? dictionaryPopupToolGroupColor(BuildContext context) =>
+    _PopupToolGroupSkin.of(context).fill(context);
+
+/// 查词弹窗顶栏按钮组的两套实现（样式契约）：按钮组外观与 tonal 底色出自同一套。
+sealed class _PopupToolGroupSkin implements FushiSkinStyle {
+  const _PopupToolGroupSkin();
+
+  static _PopupToolGroupSkin of(BuildContext context) =>
+      fushiStyleBySkin<_PopupToolGroupSkin>(
+        context,
+        material: () => const _PopupToolGroupMaterialSkin(),
+        apple: () => const _PopupToolGroupAppleSkin(),
+      );
+
+  /// 按钮组胶囊 / 关闭圆钮的底色；null = 不铺。
+  Color? fill(BuildContext context);
+
+  /// 托住一组按钮（[row]）的那一层。
+  Widget group(BuildContext context, Widget row);
+}
+
+/// M3E：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号图标按钮；墨水屏不铺色、
+/// 改 1px 描边胶囊（灰阶抖动下色块读不出来）。
+final class _PopupToolGroupMaterialSkin extends _PopupToolGroupSkin {
+  const _PopupToolGroupMaterialSkin();
+
+  @override
+  Color? fill(BuildContext context) => isEinkTheme(context)
+      ? null
+      : Theme.of(context).colorScheme.surfaceContainerHigh;
+
+  @override
+  Widget group(BuildContext context, Widget row) {
+    final bool eink = isEinkTheme(context);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: fill(context),
+        shape: StadiumBorder(
+          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: _kToolGroupHorizontalPadding,
+        ),
+        child: row,
+      ),
+    );
+  }
+}
+
+/// Apple：沿用原生玻璃按钮，不再套一层底。
+final class _PopupToolGroupAppleSkin extends _PopupToolGroupSkin {
+  const _PopupToolGroupAppleSkin();
+
+  @override
+  Color? fill(BuildContext context) => null;
+
+  @override
+  Widget group(BuildContext context, Widget row) => row;
 }
 
 /// 查词弹窗顶栏的 M3E 按钮组：一枚 surfaceContainerHigh 全圆角胶囊托住一组小号
@@ -1286,23 +1345,7 @@ class DictionaryPopupToolGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget row = Row(mainAxisSize: MainAxisSize.min, children: children);
-    if (isGlassDesign(context)) return row;
-    final bool eink = isEinkTheme(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: dictionaryPopupToolGroupColor(context),
-        shape: StadiumBorder(
-          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: _kToolGroupHorizontalPadding,
-        ),
-        child: row,
-      ),
-    );
+    return _PopupToolGroupSkin.of(context).group(context, row);
   }
 }
 
@@ -1418,10 +1461,15 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onRefineQuery,
     this.refineSource = '',
     this.refineTokenizer = defaultLookupRefineTokenizer,
+    this.shortcutRouting = DictionaryPopupShortcutRouting.webView,
     super.key,
   });
 
   final DictionarySearchResult? result;
+
+  /// 透传给 [DictionaryPopupWebView.shortcutRouting]：谁把这层登记为查词弹窗动作的执行体。
+  /// controller 管的层传 [DictionaryPopupShortcutRouting.stack]。
+  final DictionaryPopupShortcutRouting shortcutRouting;
   final bool isSearching;
 
   /// 拍板台 Um72dWD9Cz（方案 B）：「查不到」时的词块 / 修改框换词入口
@@ -1492,7 +1540,11 @@ class DictionaryPopupLayer extends StatelessWidget {
 
   /// 查重（词条渲染时问 Anki「这张卡已经有了吗」）。**可空**：与 [onMineEntry] 同
   /// 进同退——制卡不可用时传 null，弹窗既不画 ✓ 也不发查重探测。
-  final Future<bool> Function(String expression, String reading)?
+  final Future<bool> Function(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  )?
   onDuplicateCheck;
 
   /// TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id（多张取最近），
@@ -1713,14 +1765,11 @@ class DictionaryPopupLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final fillColor = overrideFillColor ?? colorScheme.surface;
-    // Apple 设计系统：面板是玻璃（[FushiPopupSurface] 把 colorScheme.surface 换成
-    // secondarySystemGroupedBackground 材质色）。搜索中 / 空结果的不透明盖板要与
-    // 玻璃同色系，否则深色下是一块纯黑（systemGroupedBackground）压在 #1C1C1E
-    // 玻璃上，切换时闪一下。MD3 不变。
+    // 搜索中 / 空结果的不透明盖板与面板实际底色同色系（[fushiPopupPanelColor]）。
     final Color coverColor =
         coverFillColor ??
-        (overrideFillColor == null && isGlassDesign(context)
-            ? appleColorsOf(context).secondaryGroupedBackground
+        (overrideFillColor == null
+            ? fushiPopupPanelColor(context, fillColor)
             : fillColor);
 
     final Widget? topBar = _buildTopBar(context);
@@ -2258,8 +2307,9 @@ class DictionaryPopupLayer extends StatelessWidget {
       // 页面的 `window.lookupPending`：查询状态（宿主传入的 isSearching = 控制器条目
       // 状态）× 本层此刻是否在屏上。停驻 / seed / 复位 ⇒ false，页面不起循环加载动画；
       // 复用热槽激活查词 ⇒ true（占位单例不变也会推，见 DictionaryPopupWebView）。
+      final bool layerOnScreen = _PopupLayerVisibility.of(context);
       final bool lookupPending = popupLookupPending(
-        layerVisible: _PopupLayerVisibility.of(context),
+        layerVisible: layerOnScreen,
         isSearching: isSearching,
         result: result,
       );
@@ -2305,6 +2355,8 @@ class DictionaryPopupLayer extends StatelessWidget {
               onRenderError: onRenderError,
               inputSpec: inputSpec,
               onHostInputToken: onHostInputToken,
+              shortcutRouting: shortcutRouting,
+              layerOnScreen: layerOnScreen,
             ),
           ),
           // 搜索期且还没有词条时，用一层不透明主题色盖板（带进度条）盖住 WebView。

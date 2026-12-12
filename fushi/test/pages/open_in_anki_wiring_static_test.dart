@@ -5,7 +5,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/source_corpus.dart';
 
 /// TODO-1360 / BUG-2051：「已制卡的词旁 ↗『在 Anki 中打开卡片』按钮」可达性链路的
 /// 顶层函数体的结束位置：从 [from] 起找**列 0 的 `}`**。
@@ -157,18 +158,10 @@ void main() {
   });
 
   test('BUG-2051 仓库层：↗ 与查重同源，且查询串里不放名字', () {
-    final repo = read(
+    // 方法按语法树取（BUG-5876；不按「下一个 @override」切，邻居改了不影响）。
+    final String body = DartSource.library(
       '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart',
-    );
-    final int openWordAt = repo.indexOf(
-      'Future<AnkiOpenWordOutcome> openWordInAnki(',
-    );
-    expect(openWordAt, greaterThan(-1));
-    // 方法体 = 到下一个 @override 为止（不用固定窗口：那会随代码长短漂移，
-    // 要么切掉半个方法、要么把邻居的实现算进来，两头都让断言失去判别力）。
-    final int nextOverride = repo.indexOf('\n  @override', openWordAt);
-    expect(nextOverride, greaterThan(openWordAt));
-    final String body = repo.substring(openWordAt, nextOverride);
+    ).declarationCode('openWordInAnki', owner: 'AnkiConnectRepository');
     // 判命中：与查重共用的 dupe 构造器。
     expect(body.contains('ankiDuplicateSearchQuery('), isTrue);
     expect(
@@ -234,23 +227,11 @@ void main() {
   // 用仓库的 maskComments 而不是手写 startsWith('//')——后者只认行注释、放过
   // /* ... */ 块注释，而且 source_guard_adoption_test 明令禁止手写这一套。
 
-  List<String> dartFilesUnder(String dir) {
-    final Directory root = Directory(dir);
-    expect(root.existsSync(), isTrue, reason: 'missing $dir');
-    return root
-        .listSync(recursive: true)
-        .whereType<File>()
-        // Windows 上 listSync 给的是反斜杠路径；白名单用正斜杠写，两边先归一化，
-        // 否则本机绿、CI（Linux）也绿，但白名单永远匹配不上 = 恒红/恒空。
-        .map((File f) => f.path.replaceAll(Platform.pathSeparator, '/'))
-        .where((String p) => p.endsWith('.dart'))
-        .toList();
-  }
-
   Set<String> filesWhere(String dir, bool Function(String code) predicate) {
     return <String>{
-      for (final String path in dartFilesUnder(dir))
-        if (predicate(maskComments(File(path).readAsStringSync()))) path,
+      // 语料给的路径已是正斜杠（白名单用正斜杠写，Windows 上也能匹配）。
+      for (final SourceFile src in dartSourcesUnder(dir))
+        if (predicate(src.masked)) src.path,
     };
   }
 
@@ -268,10 +249,10 @@ void main() {
       'lib/src/anki/delegating_anki_repository.dart',
       // Issue #1409 / BUG-2698：浏览器扩展车道。扩展弹窗跑在浏览器里、够不着
       // overlay bridge，只能经本机 API（`POST /api/anki/open`）进来；
-      // `_AppModelRemoteLookupService.openWordInAnki` 是那条端点的服务实现，
+      // `_HostRemoteLookupService.openWordInAnki` 是那条端点的服务实现，
       // 与 overlay bridge 同一 `repo.openWordInAnki(expression, reading)` 一行，
       // 不另拼判据。
-      'lib/src/models/app_model.dart',
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
     };
     expect(
       filesWhere('lib', (String code) => code.contains('.openWordInAnki(')),
@@ -281,13 +262,10 @@ void main() {
   });
 
   test('BUG-2051 没有第二处自制的「按词 → note id → 打开」拼装', () {
-    // 白名单两处都是**按 note id** 的既有车道，不是按词打开：
-    // - action sheet：已经知道是哪张卡，查候选是为了列面板给用户挑；
-    // - overlay bridge：note id 那条 handler 与 openWordInAnki 那条并列，各管各的。
+    // 只减不增。action sheet 与 overlay bridge 原先在白名单里（按 note id 的既有车道），
+    // 它们已不再在同一文件里反查候选，随之移出。剩下的一处：
     const Set<String> idLanes = <String>{
-      'lib/src/anki/anki_mined_card_action_sheet.dart',
-      'lib/src/lookup/overlay_bridge_handlers.dart',
-      // 同上：纯委派层两个方法都要转发，凑巧落进「既反查又打开」的形状，
+      // 纯委派层两个方法都要转发，凑巧落进「既反查又打开」的形状，
       // 但它自己不拼装任何链路——两处都只是 `=> inner.xxx(...)` 一行。
       'lib/src/anki/delegating_anki_repository.dart',
     };

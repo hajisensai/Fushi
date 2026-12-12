@@ -150,7 +150,7 @@ class UpdateChecker {
     void Function(String version, String? releaseUrl)? onUpdateAvailable,
     // TODO-1024 / BUG-479：缓存优先 + 后台静默刷新。`cacheWriter` 在一次成功网络检查
     // 拿到最新 tag 后把结果写回缓存（供下次「检查更新」乐观即时反馈）。乐观读由调用方
-    // 直接读 `appModel.updateCheckCache`（不经此参数）。默认 null = 不接缓存（旧调用零变化）。
+    // 直接读 `appModel.prefsRepo.updateCheckCache`（不经此参数）。默认 null = 不接缓存（旧调用零变化）。
     UpdateCheckCacheWriter? cacheWriter,
     // TODO-898 必修2：仅测试注入 fake「拉 release」函数指针，生产恒 null。
     @visibleForTesting
@@ -364,7 +364,7 @@ class UpdateChecker {
     _activeCheckCancellation = cancellation;
     try {
       await _cleanupOldApks(currentVersion);
-      client = HttpClient();
+      client = createTrustedHttpClient();
       // TODO-808：检查阶段建连超时同步压到 10s（与下载一致），死镜像更快判死、回退更快。
       client.connectionTimeout = const Duration(seconds: 10);
       // 走系统/环境代理：用户开着 clash/v2ray 时检查请求经其出口直连 api.github.com
@@ -1284,7 +1284,7 @@ class UpdateChecker {
   /// 更新检查 / 下载用的出站 client（TODO-808：建连超时从 30s 压到 10s——死镜像 TCP
   /// 连不上时更快判死、串行回退更快）。本机 UI 流与互联远程触发
   /// （update_checker_headless.dart）共用；代理由调用方 `applyAppProxy` 现场接上。
-  static HttpClient _newUpdateHttpClient() => HttpClient()
+  static HttpClient _newUpdateHttpClient() => createTrustedHttpClient()
     ..connectionTimeout = const Duration(seconds: 10)
     ..idleTimeout = const Duration(seconds: 60);
 
@@ -1856,7 +1856,7 @@ Future<List<Map<String, dynamic>>> fetchAllGitHubReleases({
   String customProxy = '',
   int perPage = 30,
 }) async {
-  final HttpClient client = HttpClient()
+  final HttpClient client = createTrustedHttpClient()
     ..connectionTimeout = const Duration(seconds: 10);
   try {
     await applyAppProxy(client, userProxy: customProxy);
@@ -1880,7 +1880,7 @@ Future<List<Map<String, dynamic>>> fetchAllGitHubReleases({
 /// 管线：直连 + 镜像并发竞速、系统 / 自定义代理、每候选超时。全失败返回 null（调用方
 /// 显示「拉取失败」），异常收敛为 null 并记日志。
 Future<String?> fetchDebugPulseBody({String customProxy = ''}) async {
-  final HttpClient client = HttpClient()
+  final HttpClient client = createTrustedHttpClient()
     ..connectionTimeout = const Duration(seconds: 10);
   try {
     await applyAppProxy(client, userProxy: customProxy);

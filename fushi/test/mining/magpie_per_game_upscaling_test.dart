@@ -25,7 +25,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/pref_entry_points.dart';
-import '../helpers/source_mask.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -272,12 +273,15 @@ void main() {
 
     test('不得再有全局超分偏好读写或 UI/AppModel 入口', () async {
       const String obsoleteKey = 'galgame_magpie_upscaling_mode';
+      const List<String> obsoleteConstants = <String>[
+        'kObsoleteGalgameUpscalingModePrefKey',
+      ];
       // 扫描面跟着偏好读写入口走（唯一清单 test/helpers/pref_entry_points.dart），不跟着
       // 某个方法名：`getPref` / `prefOf` / `prefOrNull` / `setPref` / 删除 / 监听，键写成
       // 字面量或经引擎里的旧键常量都算。
       final RegExp anyAccess = prefKeyCall(
         obsoleteKey,
-        constantNames: <String>['kObsoleteGalgameUpscalingModePrefKey'],
+        constantNames: obsoleteConstants,
       );
       // 自检：扫描式认得出各种读写写法，免得它塌了以后照样绿。
       for (final String probe in <String>[
@@ -288,20 +292,17 @@ void main() {
       ]) {
         expect(anyAccess.hasMatch(probe), isTrue, reason: probe);
       }
+      // 生成文件不收：偏好读写入口只出现在手写代码里（slang 文案、drift 表定义的生成物
+      // 不调 getPref / setPref）。
       final List<String> hits = <String>[
-        for (final Directory root in <Directory>[
-          Directory('lib'),
-          for (final Directory pkg in Directory(
-            '../packages',
-          ).listSync().whereType<Directory>())
-            Directory('${pkg.path}/lib'),
-        ])
-          if (root.existsSync())
-            for (final File f
-                in root.listSync(recursive: true).whereType<File>())
-              if (f.path.endsWith('.dart') &&
-                  anyAccess.hasMatch(maskComments(f.readAsStringSync())))
-                f.path,
+        for (final SourceFile f in productDartSources())
+          if (mayHavePrefKeyCall(
+                f.masked,
+                obsoleteKey,
+                constantNames: obsoleteConstants,
+              ) &&
+              anyAccess.hasMatch(f.masked))
+            f.path,
       ];
       expect(
         hits,

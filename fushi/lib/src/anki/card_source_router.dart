@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
@@ -163,9 +165,9 @@ Future<RemoteCardSourceLookup> resolveRemoteCardSourceVideo(
     hostUnreadable: false,
   );
   final SyncRepository syncRepo = SyncRepository(app.database);
-  if (!await syncRepo.isInterconnectEnabled()) return unavailable;
-  final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-  if (!await backend.restoreAuth(syncRepo)) return unavailable;
+  final InterconnectSyncBackend? backend =
+      await authenticatedInterconnectClient(syncRepo);
+  if (backend == null) return unavailable;
   try {
     final RemoteLibraryCache cache = ref.read(remoteLibraryCacheProvider);
     final String sourceId = backend.remoteLibrarySourceId;
@@ -367,7 +369,7 @@ Future<void> _openCardSource({
   if (link.kind == CardSourceKind.video) {
     final VideoBookRow? localRow = await videos.getByBookUid(link.uid);
     final CardSourceLocalVideoCheck local = await checkLocalCardSourceVideo(
-      videoPath: localRow?.videoPath,
+      videoPath: rootRegistry.tryResolveNullable(localRow?.videoPath),
       linkFingerprint: link.fingerprint,
       fingerprints: VideoSourceFingerprint.instance,
     );
@@ -438,7 +440,7 @@ Future<void> _openCardSource({
   }
   // A background audiobook must finish its normal final write before the
   // review installs temporary persistence callbacks on a new controller.
-  await app.audiobookSession.stop();
+  await app.audiobookHost.audiobookSession.stop();
   if (!navigator.mounted) return;
 
   // 出处笔记住在哪（本机复习 / 本机 Anki / 已配对设备）由制卡目标决定（`miningChainBase`）。
@@ -459,7 +461,7 @@ Future<void> _openCardSource({
         previousReturn ??
         () => ExternalMediaNavigation.instance.navigate(() async {
           if (!await ExternalMediaNavigation.instance.closeActive()) return;
-          await app.audiobookSession.stop();
+          await app.audiobookHost.audiobookSession.stop();
           if (!navigator.mounted) return;
           if (previousVideoUid != null) {
             final VideoBookRow? previous = await videos.getByBookUid(

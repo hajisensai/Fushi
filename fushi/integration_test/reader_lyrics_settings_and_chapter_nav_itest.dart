@@ -78,7 +78,7 @@ Future<AudiobookPlayerController> _waitForActiveAudiobook(
   for (int i = 0; i < 80; i++) {
     await tester.pump(const Duration(milliseconds: 500));
     final AudiobookPlayerController? controller =
-        appModel.audiobookSession.controller;
+        appModel.audiobookHost.audiobookSession.controller;
     if (controller != null && controller.chapterCueCount > 0) {
       return controller;
     }
@@ -180,7 +180,7 @@ void main() {
           );
 
           final AppModel appModel = await readyAppModel(tester);
-          await appModel.setExperimentalFocusNavigationEnabled(true);
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
           for (int i = 0; i < 8; i++) {
             await tester.pump(const Duration(milliseconds: 250));
           }

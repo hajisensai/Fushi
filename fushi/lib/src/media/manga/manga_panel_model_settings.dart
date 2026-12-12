@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -12,6 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart'
     show ModelAssetCancelled;
+import 'package:fushi_engine/utils/net/download_failure.dart';
 
 class MangaPanelModelSettings extends StatefulWidget {
   const MangaPanelModelSettings({super.key});
@@ -21,9 +23,9 @@ class MangaPanelModelSettings extends StatefulWidget {
       _MangaPanelModelSettingsState();
 }
 
-class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings> {
+class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings>
+    with StateResourceScope<MangaPanelModelSettings> {
   MangaPanelModelStatus? _status;
-  StreamSubscription<int>? _download;
   int _received = 0;
   bool _busy = false;
 
@@ -42,7 +44,7 @@ class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings> {
   @override
   void dispose() {
     // 只摘监听：离开设置页下载照跑（要停用「取消」）。
-    unawaited(_download?.cancel());
+    // （订阅经 ownSubscription 登记，随 super.dispose 取消。）
     super.dispose();
   }
 
@@ -61,27 +63,36 @@ class _MangaPanelModelSettingsState extends State<MangaPanelModelSettings> {
   }
 
   void _listen(Stream<int> progress) {
-    _download = progress.listen(
-      (int value) {
-        if (mounted) setState(() => _received = value);
-      },
-      onError: (Object error) {
-        if (!mounted) return;
-        setState(() => _busy = false);
-        // 用户点的「取消」：不当失败提示。
-        if (error is ModelAssetCancelled) return;
-        final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-        messenger.showSnackBar(
-          FushiSnackBar(
-            content: Text(t.manga_panel_model_download_failed(error: '$error')),
-          ),
-        );
-      },
-      onDone: () async {
-        if (!mounted) return;
-        setState(() => _busy = false);
-        await _refresh();
-      },
+    ownSubscription(
+      progress.listen(
+        (int value) {
+          if (mounted) setState(() => _received = value);
+        },
+        onError: (Object error) {
+          if (!mounted) return;
+          setState(() => _busy = false);
+          // 用户点的「取消」：不当失败提示。
+          if (error is ModelAssetCancelled) return;
+          final ScaffoldMessengerState messenger = ScaffoldMessenger.of(
+            context,
+          );
+          messenger.showSnackBar(
+            FushiSnackBar(
+              content: Text(
+                t.manga_panel_model_download_failed(
+                  error: describeDownloadFailure(error),
+                ),
+              ),
+            ),
+          );
+        },
+        onDone: () async {
+          if (!mounted) return;
+          setState(() => _busy = false);
+          await _refresh();
+        },
+      ),
+      slot: #download,
     );
   }
 

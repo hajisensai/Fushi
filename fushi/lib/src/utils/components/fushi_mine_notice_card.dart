@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/notice_dwell.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 制卡结果卡片上的一颗动作按钮（撤销 / 重试 / 仍要添加 / 查看队列…）。
 @immutable
@@ -476,7 +477,10 @@ class _FushiMineNoticeCardState extends State<FushiMineNoticeCard>
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 200),
               child: SingleChildScrollView(
-                child: SelectableText(widget.message, style: supportingStyle),
+                child: FushiSelectableText(
+                  widget.message,
+                  style: supportingStyle,
+                ),
               ),
             ),
           ),

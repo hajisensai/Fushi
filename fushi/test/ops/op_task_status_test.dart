@@ -3,16 +3,20 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
+import 'package:fushi/src/ops/ctl_video_discovery_routes.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_routes.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+
+import '../helpers/memory_prefs.dart';
 
 /// longRunning 操作的状态读数（spec §6.1）：真实描述 + 真实目录装配，状态路由换成
 /// 内存替身（同 METHOD + pattern）。每种状态来源验「进行中 → 非终态」「完成 →
@@ -21,11 +25,19 @@ import 'package:fushi/src/ops/op_routes.dart';
 
 class _FakeApp implements AppModel {
   @override
-  bool moduleEnabled(ModuleId module) => true;
-
-  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('状态测试不应访问 AppModel.${invocation.memberName}');
+
+  @override
+  late final PreferencesRepository prefsRepo = _FakeAppPrefs(fixedTestPrefs());
+}
+
+/// [_FakeApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppPrefs extends PreferencesRepository {
+  _FakeAppPrefs(super.base) : super.sharing();
+
+  @override
+  bool moduleEnabled(ModuleId module) => true;
 }
 
 class _FakeRef implements WidgetRef {
@@ -89,15 +101,25 @@ void main() {
     world = _World();
     final OpContext context = OpContext(ref: _FakeRef());
     final Map<String, _Handler> fakes = world.handlers();
+    // 已迁到 OpSpec 的操作，状态读数经 `kit.invoke` 按声明对象找目标；那个 kit 在
+    // buildDomainOpRoutes 里挂的是替换前的路由表。这些操作对着替换后的表重建一份，
+    // 读数才落到替身上（生产里两张表是同一张）。
+    final OpDescribeKit kit = OpDescribeKit(context);
+    final Map<OpSpec, FushiOp> rebuilt = <OpSpec, FushiOp>{
+      for (final FushiOp op in buildVideoDiscoveryOps(kit)) op.decl: op,
+    };
     final List<CtlRoute> routes = <CtlRoute>[
       for (final CtlRoute route in buildDomainOpRoutes(context))
         if (fakes['${route.method} ${route.pattern}'] case final _Handler fake)
           CtlRoute(route.method, route.pattern, fake)
         else if (identical(route.op?.decl, AppDownloadOps.getOne))
           world.downloadGet().route
+        else if (rebuilt[route.op?.decl] case final FushiOp op)
+          op.route
         else
           route,
     ];
+    kit.attach(routes);
     final Set<String> registered = <String>{
       for (final CtlRoute r in routes) '${r.method} ${r.pattern}',
     };

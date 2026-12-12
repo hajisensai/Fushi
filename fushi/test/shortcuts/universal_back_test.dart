@@ -479,8 +479,15 @@ void main() {
     });
 
     test('漫画：globalBack 有弹窗关弹窗、无弹窗退出（此前 Esc 是死键）', () {
-      const String path = 'lib/src/media/manga/reader/manga_fushi_page.dart';
-      final String code = maskComments(File(path).readAsStringSync());
+      // 输入解析归 MangaReaderInputController，门控纯函数在 manga_reader_input.dart。
+      const String path =
+          'lib/src/media/manga/reader/page/manga_reader_input_controller.dart';
+      final String code = maskComments(
+        File(path).readAsStringSync() +
+            File(
+              'lib/src/media/manga/reader/page/manga_reader_input.dart',
+            ).readAsStringSync(),
+      );
       expect(
         code.contains('MangaReaderInputAction.backOrExit'),
         isTrue,
@@ -501,14 +508,16 @@ void main() {
       // 同阅读器：手柄解析经共享入口由计划守卫管，这里钉存在与界面。
       expect(
         RegExp(
-              r'resolve\(\s*ShortcutSurface\.manga,\s*KeyboardShortcutInput\(',
+              // 键盘经共享入口（BUG-5968：弹窗覆盖层随计划参与）。
+              r'resolveSurfaceShortcutAction\(\s*[\w.]+,\s*ShortcutSurface\.manga,'
+              r'\s*KeyboardShortcutInput\(',
             ).hasMatch(code) &&
             RegExp(
               r'resolveSurfaceGamepadButton\(\s*[\w.]+,\s*ShortcutSurface\.manga,',
             ).hasMatch(code),
         isTrue,
         reason:
-            '键盘 (_resolveMangaKeyAction) 与手柄 (_resolveMangaGamepadAction) '
+            '键盘 (_resolveKeyAction) 与手柄 (_resolveGamepadAction) '
             '都必须按漫画分派计划解析；少一处就有一条通道退不出漫画'
             '（手柄那条缺席时 B 会走全局 maybePop 兜底，弹窗开着直接退页）',
       );

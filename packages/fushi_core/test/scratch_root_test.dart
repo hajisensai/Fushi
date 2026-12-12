@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
-import 'dart:isolate';
+
+import 'package:ffi/ffi.dart';
 
 import 'package:fushi_core/scratch_root.dart';
 import 'package:fushi_core/src/utils/process_start_stamp.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 import 'support/dart_executable.dart';
 
@@ -25,6 +28,12 @@ void main() {
   });
 
   String sessionsRoot() => p.join(scratch.path, kScratchSessionsDirectoryName);
+
+  /// 本进程锁住的会话目录（[scratchSessionDirectory] 给的是它里面的工作子目录）。
+  String ownSession() => p.join(sessionsRoot(), scratchSessionName());
+
+  /// 会话 [session] 的工作子目录。
+  String workOf(String session) => p.join(session, kProcessDirectoryWorkName);
 
   /// 造一个「别的进程留下的」会话：目录里一个文件，没人锁着；旁边一个旧布局留下的
   /// 锁文件（跟着会话一起删）。
@@ -108,7 +117,7 @@ void main() {
       final String name = scratchSessionName();
       expect(name, startsWith('p$pid-'));
       expect(name, scratchSessionName());
-      expect(await Isolate.run(scratchSessionName), name);
+      expect(await runIsolateWithRoots(scratchSessionName), name);
     });
 
     test('/proc/self/stat 的 starttime：进程名里带空格和括号也取对', () {
@@ -125,9 +134,11 @@ void main() {
     test('认领之后：会话目录被本进程锁着，没有认领中的临时名', () {
       claimScratchSession();
       final Directory own = scratchSessionDirectory();
-      expect(own.path, p.join(sessionsRoot(), scratchSessionName()));
+      expect(own.path, workOf(ownSession()));
       expect(own.existsSync(), isTrue);
-      expect(lockedHere(own.path), isTrue);
+      expect(lockedHere(ownSession()), isTrue);
+      // 在途文件放在工作子目录里：它本身没人锁着（见下面 BUG-6007 的用例）。
+      expect(lockedHere(own.path), isFalse);
       expect(entriesOf(scratchSessionName()), <String>[scratchSessionName()]);
       // 同一个进程再认领不会多挂一个。
       claimScratchSession();
@@ -146,8 +157,8 @@ void main() {
 
     test('没认领就用会话目录：自己先认领，没有「没人持锁」的共用目录', () {
       final Directory own = scratchSessionDirectory();
-      expect(own.path, p.join(sessionsRoot(), scratchSessionName()));
-      expect(lockedHere(own.path), isTrue);
+      expect(own.path, workOf(ownSession()));
+      expect(lockedHere(ownSession()), isTrue);
       scratchSessionDirectory();
       expect(
         Directory(
@@ -160,13 +171,13 @@ void main() {
     test('后台 isolate 用会话目录：同一个会话，本进程已经持锁就不另挂', () async {
       claimScratchSession();
       final String root = scratch.path;
-      final String background = await Isolate.run(() {
+      final String background = await runIsolateWithRoots(() {
         debugScratchRootOverride = Directory(root);
         return scratchSessionDirectory().path;
       });
       expect(background, scratchSessionDirectory().path);
       expect(entriesOf(scratchSessionName()), <String>[scratchSessionName()]);
-      expect(lockedHere(background), isTrue);
+      expect(lockedHere(p.dirname(background)), isTrue);
     });
 
     test('测试换临时根（含设回 null）：旧根上的锁放掉，旧根删得掉', () {
@@ -206,22 +217,24 @@ void main() {
     // `testOn:` 的单条用例。
     test('第三方删会话目录：删掉后再取会重新认领、仍被锁着', () {
       claimScratchSession();
-      final String own = scratchSessionDirectory().path;
-      File(p.join(own, 'inflight.bin')).writeAsBytesSync(<int>[1]);
+      final String own = ownSession();
+      File(
+        p.join(scratchSessionDirectory().path, 'inflight.bin'),
+      ).writeAsBytesSync(<int>[1]);
       try {
         Directory(own).deleteSync(recursive: true);
       } on FileSystemException {
         // Windows：锁着的目录不共享删除（下一条用例单独钉住）。
       }
-      expect(scratchSessionDirectory().path, own);
-      expect(Directory(own).existsSync(), isTrue);
+      expect(scratchSessionDirectory().path, workOf(own));
+      expect(Directory(workOf(own)).existsSync(), isTrue);
       expect(lockedHere(own), isTrue);
       expect(entriesOf(scratchSessionName()), <String>[scratchSessionName()]);
     });
 
     test('Windows：锁着的会话目录删不掉', () {
       claimScratchSession();
-      final String own = scratchSessionDirectory().path;
+      final String own = ownSession();
       expect(
         () => Directory(own).deleteSync(recursive: true),
         throwsA(isA<FileSystemException>()),
@@ -232,10 +245,41 @@ void main() {
 
     test('POSIX：第三方能整个删掉会话目录（所以持有方要按锁身份核对）', () {
       claimScratchSession();
-      final String own = scratchSessionDirectory().path;
+      final String own = ownSession();
       Directory(own).deleteSync(recursive: true);
       expect(Directory(own).existsSync(), isFalse);
     }, testOn: '!windows');
+
+    // BUG-6007：在途文件以前直接放在锁住的会话目录里。Windows 上锁句柄带 DELETE、不共享
+    // 删除，改名 / 拷入时系统按 FILE_ADD_FILE、只共享读写打开目标的父目录就撞上它报
+    // errno 32——互联主机读 v4/meta.json（File.copy 进会话目录）、截帧封面发布（会话目录里
+    // 改名）恒失败。
+    test('在途文件的目录里拷入、改名、拷出都成（全平台）', () async {
+      claimScratchSession();
+      final Directory work = scratchSessionDirectory();
+      final File source = File(p.join(tmp.path, 'meta.json'))
+        ..writeAsStringSync('{"v":4}');
+      final File copied = await source.copy(p.join(work.path, 'fushi_srs2_1'));
+      final File renamed = await copied.rename(p.join(work.path, 'cover.jpg'));
+      expect(await renamed.readAsString(), '{"v":4}');
+      final File staged = File(p.join(tmp.path, 'staged.jpg'))
+        ..writeAsStringSync('x');
+      await staged.rename(p.join(work.path, 'moved.jpg'));
+      await renamed.rename(p.join(tmp.path, 'published.jpg'));
+      expect(File(p.join(tmp.path, 'published.jpg')).existsSync(), isTrue);
+    });
+
+    test('Windows：改名目标父目录那样的打开（FILE_ADD_FILE、只共享读写）撞锁住的会话目录，'
+        '不撞在途文件的工作子目录', () {
+      claimScratchSession();
+      final Directory work = scratchSessionDirectory();
+      expect(
+        _openLikeRenameTarget(ownSession()),
+        32,
+        reason: '锁句柄带 DELETE 不共享删除：不共享删除的数据访问打开都撞（这就是在途文件不能直接放在这里的原因）',
+      );
+      expect(_openLikeRenameTarget(work.path), 0);
+    }, testOn: 'windows');
 
     test('判定：自己的在用；没人锁着的目录、只剩临时名的、旧布局的残留文件都已死', () {
       claimScratchSession();
@@ -295,7 +339,7 @@ void main() {
         <String>[scratchSessionName()],
       );
       expect(mine.existsSync(), isTrue);
-      expect(lockedHere(mine.parent.path), isTrue);
+      expect(lockedHere(ownSession()), isTrue);
       // 再跑一次什么都不剩。
       expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
     });
@@ -345,8 +389,11 @@ void main() {
           'held',
         )!;
         try {
-          expect(lock.path, p.join(parent, 'held'));
-          expect(lockedHere(lock.path), isTrue);
+          expect(lock.lockedPath, p.join(parent, 'held'));
+          expect(lockedHere(lock.lockedPath), isTrue);
+          // 工作子目录随认领一起建好，没人锁着。
+          expect(lock.workDirectory()!.path, workOf(lock.lockedPath));
+          expect(lockedHere(workOf(lock.lockedPath)), isFalse);
           // 没有留下认领中的临时名。
           expect(
             Directory(
@@ -374,10 +421,11 @@ void main() {
           tmp.path,
           'doomed',
         )!;
-        Directory(p.join(lock.path, 'a', 'b')).createSync(recursive: true);
-        File(p.join(lock.path, 'a', 'b', 'x.bin')).writeAsBytesSync(<int>[1]);
-        File(p.join(lock.path, 'y.bin')).writeAsBytesSync(<int>[2]);
-        final String path = lock.path;
+        final String work = lock.workDirectory()!.path;
+        Directory(p.join(work, 'a', 'b')).createSync(recursive: true);
+        File(p.join(work, 'a', 'b', 'x.bin')).writeAsBytesSync(<int>[1]);
+        File(p.join(work, 'y.bin')).writeAsBytesSync(<int>[2]);
+        final String path = lock.lockedPath;
         lock.deleteAndRelease();
         expect(lock.held, isFalse);
         expect(Directory(path).existsSync(), isFalse);
@@ -438,7 +486,7 @@ void main() {
           final String dir = p.join(sessionsRoot(), session);
           try {
             expect(session, isNot(scratchSessionName()));
-            expect(File(p.join(dir, 'work.bin')).existsSync(), isTrue);
+            expect(File(p.join(workOf(dir), 'work.bin')).existsSync(), isTrue);
             // 一个进程一个会话目录，不论几个 isolate 用过会话；没有残留的临时名。
             expect(entriesOf(session), <String>[session]);
             expect(lockedHere(dir), isTrue);
@@ -481,12 +529,15 @@ void main() {
           // 别的进程（这里）的清扫：不回收活会话。
           expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
           // 持有方照常再用会话：同一个目录，仍被它锁着，只有一个会话、没有临时名残留。
-          expect(await command(process, lines, 'touch again.bin'), 'ok $dir');
-          expect(File(p.join(dir, 'again.bin')).existsSync(), isTrue);
+          expect(
+            await command(process, lines, 'touch again.bin'),
+            'ok ${workOf(dir)}',
+          );
+          expect(File(p.join(workOf(dir), 'again.bin')).existsSync(), isTrue);
           expect(entriesOf(session), <String>[session]);
           expect(lockedHere(dir), isTrue);
           expect(reclaimDeadScratchSessionsSync(scratch), isEmpty);
-          expect(File(p.join(dir, 'again.bin')).existsSync(), isTrue);
+          expect(File(p.join(workOf(dir), 'again.bin')).existsSync(), isTrue);
         } finally {
           await exitChild(process);
         }
@@ -580,4 +631,51 @@ void main() {
       testOn: '!windows',
     );
   });
+}
+
+/// Windows：按 `IopOpenLinkOrRenameTarget` 打开改名目标父目录的方式（`FILE_ADD_FILE |
+/// SYNCHRONIZE`、只共享读写、`FILE_FLAG_BACKUP_SEMANTICS`）打开 [directory]；成功返回 0，
+/// 失败返回 `GetLastError()`。
+int _openLikeRenameTarget(String directory) {
+  final DynamicLibrary kernel32 = DynamicLibrary.open('kernel32.dll');
+  final int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)
+  createFile = kernel32
+      .lookupFunction<
+        IntPtr Function(
+          Pointer<Utf16>,
+          Uint32,
+          Uint32,
+          Pointer<Void>,
+          Uint32,
+          Uint32,
+          IntPtr,
+        ),
+        int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)
+      >('CreateFileW');
+  final int Function() getLastError = kernel32
+      .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
+  final int Function(int) closeHandle = kernel32
+      .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+  const int fileAddFile = 0x2;
+  const int synchronize = 0x100000;
+  const int shareReadWrite = 0x1 | 0x2;
+  const int openExisting = 3;
+  const int backupSemantics = 0x02000000;
+  final Pointer<Utf16> name = directory.toNativeUtf16();
+  try {
+    final int handle = createFile(
+      name,
+      fileAddFile | synchronize,
+      shareReadWrite,
+      nullptr,
+      openExisting,
+      backupSemantics,
+      0,
+    );
+    if (handle == -1) return getLastError();
+    closeHandle(handle);
+    return 0;
+  } finally {
+    malloc.free(name);
+  }
 }

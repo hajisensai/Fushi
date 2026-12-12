@@ -4,112 +4,18 @@ import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
-/// 词典、推荐包与 Anki 的操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
-/// §4）。路由见 `ctl_dictionary_routes.dart` / `ctl_dictionary_pack_routes.dart`。
+/// 词典与 Anki 的操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
+/// §4）。路由见 `ctl_dictionary_routes.dart`。
 ///
 /// 撤销形态：
 /// * 词典启停 / 排序 / 显示名 / 内容语言 / 汉字部分 = 快照：执行前从 `dict.list`
 ///   读这一本（及所在分区的顺序），撤销经同一个 PUT 写回；
 /// * 导入 / 安装推荐词典 = 删掉这次新增的那几本（名字取自结果 / 执行前后差集）；
-/// * 推荐包下载 ↔ 取消下载互为反向；取消词典任务的撤销 = 按原目标重新发起。
-/// * 删除词典（删词典数据目录）、在线更新（旧版本不保留）、推荐包导入（覆盖 /
-///   合并数据后重启）、Anki 制卡 / 同步 / 待发队列（写到外部 Anki、无删卡路由）= 不可逆。
+/// * 取消词典任务的撤销 = 按原目标重新发起。
+/// * 删除词典（删词典数据目录）、在线更新（旧版本不保留）、Anki 制卡 / 同步 / 待发队列（写到外部 Anki、无删卡路由）= 不可逆。
 ///
 /// 查词不受模块门控（`ModuleId.lookup` 只关查词页入口），这里也不挂可用性谓词。
 List<OpDescription> describeDictionaryOps(OpDescribeKit kit) => <OpDescription>[
-  // ── 推荐包 ───────────────────────────────────────────────────────────────
-  const OpDescription(
-    id: 'dict.pack.status',
-    method: 'GET',
-    pattern: '/api/admin/dictionary-pack',
-    summary:
-        'Status of the recommended pack (dictionaries + pronunciation audio, '
-        'about 9.5 GB): download stage, progress, whether it is ready to import.',
-  ),
-  OpDescription(
-    id: 'dict.pack.download',
-    method: 'POST',
-    pattern: '/api/admin/dictionary-pack/download',
-    summary:
-        'Start (or resume) downloading the recommended pack in the background; '
-        'poll dict.pack.status. Undo cancels the download (the partial file is '
-        'kept for resuming).',
-    risk: OpRisk.write,
-    params: const <OpParam>[
-      OpParam.boolean(
-        'wait',
-        description: 'Block until the download finishes (can take hours).',
-      ),
-    ],
-    undo: kit.inverseRouteUndo(
-      payloadOf: (CtlCall call, Object? result) => const <String, Object?>{},
-      inverse: (Map<String, Object?> payload) =>
-          kit.callRoute('POST', '/api/admin/dictionary-pack/cancel'),
-      describe: (Map<String, Object?> payload) => 'downloading',
-    ),
-  ),
-  OpDescription(
-    id: 'dict.pack.cancel',
-    method: 'POST',
-    pattern: '/api/admin/dictionary-pack/cancel',
-    summary:
-        'Pause the recommended pack download (the partial file is kept). Undo '
-        'resumes it.',
-    risk: OpRisk.write,
-    undo: kit.inverseRouteUndo(
-      payloadOf: (CtlCall call, Object? result) => const <String, Object?>{},
-      inverse: (Map<String, Object?> payload) =>
-          kit.callRoute('POST', '/api/admin/dictionary-pack/download'),
-      describe: (Map<String, Object?> payload) => 'paused',
-    ),
-  ),
-  // 不可逆：删除盘上的半截下载文件（可能几个 GB），只能重新下载。
-  const OpDescription(
-    id: 'dict.pack.discard',
-    method: 'DELETE',
-    pattern: '/api/admin/dictionary-pack',
-    summary:
-        'Delete the paused, partially downloaded recommended pack file from '
-        'disk.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[
-      OpParam.userGate(
-        'confirm',
-        description: 'User confirmed deleting the partial download.',
-      ),
-    ],
-  ),
-  // 不可逆：按备份导入编排把整包导入（replace 覆盖现有数据），完成后 app 重启。
-  const OpDescription(
-    id: 'dict.pack.import',
-    method: 'POST',
-    pattern: '/api/admin/dictionary-pack/import',
-    summary:
-        'Import the downloaded recommended pack (a Fushi backup) by merging or '
-        'replacing data; the app restarts when done.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[
-      OpParam.string(
-        'mode',
-        description: 'merge keeps existing data; replace overwrites it.',
-        required: true,
-        enumValues: <String>['merge', 'replace'],
-      ),
-      OpParam.stringList(
-        'categories',
-        description: 'Backup categories to import; default all in the pack.',
-      ),
-      OpParam.boolean(
-        'importSettings',
-        description: 'Also import settings from the pack.',
-      ),
-      OpParam.userGate(
-        'confirm',
-        description: 'User confirmed importing the pack.',
-      ),
-    ],
-  ),
-
   // ── 词典仓库 ─────────────────────────────────────────────────────────────
   const OpDescription(
     id: 'dict.list',

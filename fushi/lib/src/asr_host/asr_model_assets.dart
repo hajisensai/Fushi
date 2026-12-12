@@ -11,8 +11,11 @@
 ///   （BUG-5292：不能按歌曲档此刻的推荐变体重下整套识别权重）。
 library;
 
+import 'dart:async';
+
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart'
     show createAsrTranscriptionService, openAsrModelStoreForPack;
@@ -84,6 +87,14 @@ class AsrPackAsset extends ModelAsset {
                )).variant;
            yield* service.downloadModel(language: language, variant: v);
          },
+         files: () async =>
+             asrModelPackFor(language, profile: service.audioProfile).filesFor(
+               variant ??
+                   (await service.plan(
+                     language: language,
+                     preference: preference,
+                   )).variant,
+             ),
          gpuRuntime: gpuRuntime,
        );
 
@@ -101,6 +112,7 @@ class AsrPackAsset extends ModelAsset {
          download: () async* {
            yield* (await openStore(pack)).download(variant);
          },
+         files: () async => pack.filesFor(variant),
          gpuRuntime: gpuRuntime,
        );
 
@@ -108,14 +120,19 @@ class AsrPackAsset extends ModelAsset {
     required this.packId,
     required Future<AsrModelStatus> Function() status,
     required Stream<ModelDownloadEvent> Function() download,
+    required Future<List<AsrModelFile>> Function() files,
     required Future<GpuRuntimeStore?> Function() gpuRuntime,
   }) : _status = status,
        _download = download,
+       _files = files,
        _gpuRuntime = gpuRuntime;
 
   final String packId;
   final Future<AsrModelStatus> Function() _status;
   final Stream<ModelDownloadEvent> Function() _download;
+
+  /// 这一轮要下的整套文件（按下载顺序）：失败时据此认出是哪个文件、哪些候选主机。
+  final Future<List<AsrModelFile>> Function() _files;
   final Future<GpuRuntimeStore?> Function() _gpuRuntime;
 
   @override
@@ -126,8 +143,68 @@ class AsrPackAsset extends ModelAsset {
 
   @override
   @visibleForOverriding
-  Stream<ModelAssetItemProgress> install() =>
-      _download().where((ModelDownloadEvent e) => !e.done).map(_item);
+  Stream<ModelAssetItemProgress> install() {
+    // 上游下载器对每个文件（含已在盘的）完成时报一次满额事件，所以「第一个还没报
+    // 过满额的文件」就是失败时正在取的那个。
+    //
+    // 不能写成 async* + await for：async* 的取消只在下一个 yield 处生效，上游卡在
+    // 连接 / 握手里不出事件时，取消订阅会一直挂住（下载取消必须立刻生效）。这里手接
+    // 控制器，取消直接转给上游订阅。
+    final Set<String> completed = <String>{};
+    late final StreamSubscription<ModelDownloadEvent> sub;
+    // 上游已经结束时不再取消它：控制器关闭时也会走 onCancel，而结束事件要等 onCancel
+    // 返回的 future 完成才发给监听方；对已结束的 async* 订阅取消会让结束事件迟到。
+    bool upstreamDone = false;
+    final StreamController<ModelAssetItemProgress> out =
+        StreamController<ModelAssetItemProgress>(
+          onPause: () => sub.pause(),
+          onResume: () => sub.resume(),
+          onCancel: () => upstreamDone ? null : sub.cancel(),
+        );
+    out.onListen = () {
+      sub = _download().listen(
+        (ModelDownloadEvent e) {
+          if (e.done) return;
+          if (e.totalBytes > 0 && e.receivedBytes >= e.totalBytes) {
+            completed.add(e.fileName);
+          }
+          out.add(_item(e));
+        },
+        onError: (Object error, StackTrace stackTrace) async {
+          // BUG-5995：握手 / 连接异常的文本不含地址；一个包的文件来自不同主机
+          // （huggingface.co / github.com / 镜像），要在这里写明是哪个文件、试过哪些源。
+          // 标注是异步的：先挂起上游，错误带着标注发完再放行结束事件。
+          sub.pause();
+          await _tagFailingFile(error, completed);
+          if (!out.isClosed) out.addError(error, stackTrace);
+          sub.resume();
+        },
+        onDone: () {
+          upstreamDone = true;
+          out.close();
+        },
+      );
+    };
+    return out.stream;
+  }
+
+  Future<void> _tagFailingFile(Object error, Set<String> completed) async {
+    try {
+      for (final AsrModelFile file in await _files()) {
+        if (completed.contains(file.fileName)) continue;
+        tagDownloadFailure(
+          error,
+          DownloadFailureOrigin.fromUrls(
+            asrModelUrlCandidates(file),
+            fileName: file.fileName,
+          ),
+        );
+        return;
+      }
+    } on Object {
+      // 标注是诊断增强：取不到文件清单时保持原异常，不盖住真正的失败原因。
+    }
+  }
 
   /// 模型下完顺带装这台机器显卡对应的 GPU 运行时（Windows；已装 / 显卡不行 /
   /// 偏好关时没有）。它失败不算模型失败——模型照样能按 CPU 转录。

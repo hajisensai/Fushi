@@ -12,7 +12,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_asr_core/asr_core.dart'
@@ -167,7 +166,9 @@ Future<bool> isDuplicateDiscoveryAudiobookContent(
   String contentPath,
 ) async {
   final String proposed = contentPath.toLowerCase().endsWith('.epub')
-      ? (await Isolate.run(() => EpubParser.readTitleSync(contentPath))) ??
+      ? (await runIsolateWithRoots(
+              () => EpubParser.readTitleSync(contentPath),
+            )) ??
             discoveryImportStem(contentPath)
       : discoveryImportStem(contentPath);
   final String key = sanitizeTtuFilename(proposed);
@@ -186,14 +187,20 @@ Future<String?> importDiscoverySubtitleAudiobook({
   String? title,
 }) async {
   try {
-    final SrtBook book = await importStandaloneSubtitleBook(
-      db: db,
-      repo: srtBookRepo,
-      title: title ?? discoveryImportStem(plan.subtitlePath),
-      subtitlePath: plan.subtitlePath,
-      audioPaths: plan.audioPaths,
-      policy: const DuplicatePolicy.skip(),
-    );
+    final StandaloneSubtitleBookImport imported =
+        await importStandaloneSubtitleBook(
+          db: db,
+          repo: srtBookRepo,
+          title: title ?? discoveryImportStem(plan.subtitlePath),
+          subtitlePath: plan.subtitlePath,
+          audioPaths: plan.audioPaths,
+          policy: const DuplicatePolicy.skip(),
+        );
+    final SrtBook book = imported.book;
+    // BUG-5957：`imported.cuesNotSplit` 非 null（cue 没能分到各音频文件）时
+    // `importStandaloneSubtitleBook` 已记诊断；发现页任务结果（`DiscoveryImportOutcome`）
+    // 没有「导入降级」位、字幕书也没有健康度列，这条路径上用户还看不到提示（待决策
+    // 缺口，见 BUG-5957 备注）。
     return book.bookKey.isEmpty ? book.uid : book.bookKey;
   } on DuplicateImportCancelledException {
     return null;

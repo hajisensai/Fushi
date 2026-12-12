@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_core/fushi_core.dart' show EpubBookRow;
+import 'package:fushi_core/fushi_core.dart' show EpubBookRow, rootRegistry;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/opened_epub_book.dart';
@@ -45,11 +45,12 @@ void main() {
     author: 'Stored Author',
     coverPath: coverPath,
     epubPath: '/x.epub',
-    extractDir: dir.path,
+    extractDir: rootRegistry.toStored(dir.path),
     chapterCount: 2,
     chaptersJson: chaptersJson,
     tocJson: tocJson,
     importedAt: 1,
+    completedStampAt: 0,
     format: 'epub',
   );
 

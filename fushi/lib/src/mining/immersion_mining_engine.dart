@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
@@ -981,7 +982,12 @@ class ImmersionMiningEngine {
     // catchError 把异常暂存后照常在末尾重抛：不这样的话，封面阶梯若先抛出，这个已在
     // 途的 Future 就成了 unhandled async error（Flutter 下直接上报成崩溃）。暂存 +
     // 重抛保持与串行版逐字一致的抛出语义。
-    final String? audioSrc = req.audioSource ?? src;
+    //
+    // 独立音频源与 [src] 同一口径取登记的替代地址（外挂音轨也经中继登记，是 HLS master
+    // 时同样解析成选中的那一档，见 [ffmpegRemoteInputFor]）。
+    final String? audioSrc = req.audioSource == null
+        ? src
+        : ffmpegRemoteInputFor(req.audioSource!);
     // 本地同源且音轨明确时，直接把原音轨与画面一起裁出，省掉 AAC 中间文件。
     // 未知默认轨仍交给原音频提取器选择；远端裁切、分离音频和外部音频保留原流程。
     final int? selectedAudio = resolveAudioMapIndex(
@@ -1206,6 +1212,7 @@ class ImmersionMiningEngine {
       sourceLink: sourceLink,
       sentence: req.sentence,
       cueSentence: req.cueSentence,
+      subtitleTracks: req.subtitleTracks,
       documentTitle: req.documentTitle,
       coverPath: coverPath,
       sentenceAudioPath: audioPath,
@@ -1249,7 +1256,7 @@ class ImmersionMiningEngine {
       return _writeBytes(
         tempDir,
         req.providedAudioName ??
-            'immersion_audio.${immersionMiningAudioExtension()}',
+            'immersion_audio.${compression.audioFormat.extension}',
         req.providedAudioBytes!,
       );
     }
@@ -1286,7 +1293,7 @@ class ImmersionMiningEngine {
     // host 端裁未命中（非互联 host / 老 host 无 clipaudio 端点 / 裁切失败）时回退现有
     // ffmpeg-over-URL 抽取（YouTube 物化 + 直连 ffmpeg 抽取，含 BUG-891 的 tls pin）。
     if (audioPath != null) {
-      return _applyAudioGainToLocalClip(
+      return _finalizeLocalClip(
         req,
         clipPath: audioPath,
         compression: compression,
@@ -1323,7 +1330,8 @@ class ImmersionMiningEngine {
       inputPath: cutInput,
       startMs: req.clipStartMs - audioOffsetMs,
       endMs: req.clipEndMs - audioOffsetMs,
-      outputPath: '$tempDir/immersion_audio.${immersionMiningAudioExtension()}',
+      outputPath:
+          '$tempDir/immersion_audio.${compression.audioFormat.extension}',
       audioStreamIndex: req.audioStreamIndex,
       audioStreamCount: req.audioStreamCount,
       audioChannels: compression.audioChannels,
@@ -1344,42 +1352,52 @@ class ImmersionMiningEngine {
     return audioPath;
   }
 
-  /// 互联 host 端裁回来的片段（[clipPath]，本机文件）补上跟随播放音量的增益
-  /// （[ImmersionMiningRequest.audioGainDb]）：host 的 `clipaudio` 端点只裁不调增益，
-  /// 新老 host 都一样，所以在本机对这几十 KB 的成品再走一遍同一个抽取器（`-af volume`），
-  /// 而不是另开一条只有新 host 才认的协议参数。不需要增益时原样返回 [clipPath]（现状）。
+  /// 互联 host 端裁回来的片段（[clipPath]，本机文件）落成本次卡片要的句子音频：
   ///
-  /// 补增益失败不丢卡：片段本身是好的，只是没跟上音量——记诊断日志后用原片段落卡。
-  Future<String> _applyAudioGainToLocalClip(
+  /// - 补上跟随播放音量的增益（[ImmersionMiningRequest.audioGainDb]）：host 的
+  ///   `clipaudio` 端点只裁不调增益，新老 host 都一样；
+  /// - 转成本次媒体档的句子音频格式（[MiningMediaCompression.audioFormat]）：`clipaudio`
+  ///   的 wire 格式固定是 ADTS `.aac`（协议契约，新老 host 都一样），而用户可能选了 MP3
+  ///   （拍板 KVaud-OVEf），iOS 默认也要 `.m4a`（AnkiMobile 不收裸 `.aac`，BUG-644）。
+  ///
+  /// 两件事都在本机对这几十 KB 的成品再走一遍同一个抽取器，而不是另开一条只有新 host
+  /// 才认的协议参数。都不需要时原样返回 [clipPath]（现状）。
+  ///
+  /// 失败不丢卡：片段本身是好的，只是没跟上音量 / 格式——记诊断日志后用原片段落卡。
+  Future<String> _finalizeLocalClip(
     ImmersionMiningRequest req, {
     required String clipPath,
     required MiningMediaCompression compression,
     required String tempDir,
   }) async {
-    if (buildFfmpegVolumeFilter(req.audioGainDb) == null) return clipPath;
+    final String targetExtension = compression.audioFormat.extension;
+    final bool needsGain = buildFfmpegVolumeFilter(req.audioGainDb) != null;
+    final bool needsFormat =
+        p.extension(clipPath).toLowerCase() != '.$targetExtension';
+    if (!needsGain && !needsFormat) return clipPath;
     String? failure;
-    final String? gained = await _audio(
+    final String? finalized = await _audio(
       inputPath: clipPath,
       startMs: 0,
       endMs: req.clipEndMs - req.clipStartMs,
-      outputPath:
-          '$tempDir/immersion_audio_gain.${immersionMiningAudioExtension()}',
+      outputPath: '$tempDir/immersion_audio_final.$targetExtension',
       audioChannels: compression.audioChannels,
       audioBitrate: compression.audioBitrate,
       onFailure: (String summary) => failure ??= summary,
-      gainDb: req.audioGainDb,
+      gainDb: needsGain ? req.audioGainDb : null,
     );
-    if (gained == null) {
+    if (finalized == null) {
       engineLog.logDiagnostic(
-        'Anki.remoteAudioClipGain',
-        'gain ${req.audioGainDb} dB not applied: ${failure ?? 'unknown'}',
+        'Anki.remoteAudioClipFinalize',
+        'gain ${req.audioGainDb} dB / format .$targetExtension not applied: '
+            '${failure ?? 'unknown'}',
       );
       return clipPath;
     }
     try {
       File(clipPath).deleteSync();
     } catch (_) {}
-    return gained;
+    return finalized;
   }
 
   /// 中置声道 FC 的句子音频；取不到返回 null 并经 [onAudioSourceFallback] 说明原因。
@@ -1426,7 +1444,8 @@ class ImmersionMiningEngine {
       inputPath: audioSrc,
       startMs: req.clipStartMs - audioOffsetMs,
       endMs: req.clipEndMs - audioOffsetMs,
-      outputPath: '$tempDir/immersion_audio.${immersionMiningAudioExtension()}',
+      outputPath:
+          '$tempDir/immersion_audio.${compression.audioFormat.extension}',
       audioStreamIndex: req.audioStreamIndex,
       audioStreamCount: req.audioStreamCount,
       audioChannels: 1,

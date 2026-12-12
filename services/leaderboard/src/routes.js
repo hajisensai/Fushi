@@ -34,9 +34,11 @@ import { FEEDBACK_API_ROUTES, feedbackKeyAccount } from './feedback_api.js';
 import { DECISION_SHARE_PATH, sharedFileResponse } from './decisions.js';
 import { recordPing } from './installs.js';
 import { USAGE_LIMITS, recordAiUsage } from './ai_usage.js';
+import { DETAIL_LIMITS, recordUsageDetail } from './ai_usage_detail.js';
 import { NOTICE_LIMITS, handleNotices } from './notices.js';
 import { SRS_DONATION_ROUTES } from './srs_donations.js';
 import { checkRouteCredentials, requireEnvToken } from './credentials.js';
+import { echoClientIp } from './ip_echo.js';
 
 const JSON_BODY_MAX = 16 * 1024;
 /** 心跳体很小（installId + 版本 + 平台 + 通道）。 */
@@ -76,6 +78,11 @@ const HEAD_ROUTES = [
     handler: () => json({ ok: true }),
   },
   {
+    method: 'GET', path: '/v1/ip', limiter: 'read', cache: 'none', auth: 'none',
+    doc: '回显来源 IP（App 互联网络检测；不落库、不记日志、不缓存）',
+    handler: (c) => echoClientIp(c.request),
+  },
+  {
     method: ANY, path: { prefix: '/admin/api/' }, limiter: 'none', cache: 'none', auth: 'basicAdmin',
     doc: '管理接口（admin.js / notices.js handleNoticesAdmin）',
     handler: async (c) => {
@@ -98,6 +105,11 @@ const HEAD_ROUTES = [
   {
     method: 'POST', path: '/v1/ci/usage', limiter: 'auth', cache: 'none', auth: 'usageToken', body: USAGE_LIMITS.maxBodyBytes,
     doc: '上传 AI 额度消耗日汇总（ai_usage.js）', handler: async (c) => json(await recordAiUsage(c.env, body(c), c.now)),
+  },
+  {
+    method: 'POST', path: '/v1/ci/usage/detail', limiter: 'auth', cache: 'none', auth: 'usageToken', body: DETAIL_LIMITS.maxBodyBytes,
+    doc: '上传一台机器若干天的用量明细（ai_usage_detail.js；处理台 /dev/usage）',
+    handler: async (c) => json(await recordUsageDetail(c.env, body(c), c.now)),
   },
   {
     method: 'GET', path: '/v1/musickit/token', limiter: 'read', cache: 'none', auth: 'none',

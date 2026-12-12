@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-1210 守卫：**每一个查词表面都必须明确声明它接不接自动朗读**。
 ///
@@ -17,7 +18,7 @@ import '../helpers/scan_scale.dart';
 ///
 /// 当初判成「唯一漏接」是因为**扫的方向反了**：从 `autoRead` 符号侧去找调用点，只能看见
 /// 「已经调了朗读的地方」，天生看不见「没调的路径」——那是循环论证。正确的方向是从
-/// **查词结果的产生侧**穷举：所有查词表面最终都经 `AppModel.lookup(`，把它的
+/// **查词结果的产生侧**穷举：所有查词表面最终都经 `DictionaryLookupService.lookup(`，把它的
 /// 全部调用点列出来，逐个要求声明。本守卫把这个方向固化下来。
 ///
 /// 守的是：**新增一个查词表面时，必须在下面两张表之一里显式声明**，否则测试红。
@@ -59,10 +60,10 @@ void main() {
     '../packages/fushi_engine/lib/sync/lookup_query.dart':
         '不是查词表面：FushiRemoteLookupService 上「只要完整结果」的简写扩展'
         '（searchDictionary → lookup），调用它的表面各自声明接不接朗读。',
+    'lib/src/models/dictionary_lookup_service.dart':
+        '查词服务本身：① 首帧后的查词管线预热（warmUpAfterFirstFrame，没有任何 UI '
+        '呈现）；② _searchRemoteDictionary 是 lookup 自己的远端分支，不是独立入口。',
     'lib/src/models/app_model.dart':
-        '三类都不是查词表面：① 启动与切 profile 时的预热（Future.wait 里的 '
-        'searchDictionary，没有任何 UI 呈现）；② _searchRemoteDictionary 是 '
-        'searchDictionary 自己的远端分支，不是独立入口；③ '
         '_setupFloatingDictHandlers.onSearch 是 Android 悬浮词典的 native 通道 '
         'handler。用户已明确决定「不用接」自动朗读：该窗浮在别的 app 上层，'
         '查词后突然出声会打扰当前应用，故保持静音；剪贴板面板的主动查词路径不受此豁免影响。',
@@ -117,14 +118,16 @@ void main() {
     final Set<String> hits = <String>{};
     scannedFiles = 0;
     // 互联远程查词服务已抽到 fushi_engine：两棵树都在扫描面里，rel 路径与表键同形。
-    for (final FileSystemEntity e in <Directory>[
-      Directory('lib'),
-      Directory('../packages/fushi_engine/lib'),
-    ].expand((Directory d) => d.listSync(recursive: true))) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
+    for (final SourceFile e in <SourceFile>[
+      for (final String corpusRoot in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+      ])
+        ...dartSourcesUnder(corpusRoot),
+    ]) {
       scannedFiles++;
-      final String rel = e.path.replaceAll('\\', '/');
-      final String source = e.readAsStringSync();
+      final String rel = e.path;
+      final String source = e.text;
       // 便宜的预筛：掩码只会**减少**命中、绝不会新增，所以整文件连这个符号都没有
       // 就不必逐字符扫（lib/ 有好几 MB，全量词法掩码会明显拖慢这条守卫）。
       if (!source.contains('searchDictionary(') &&
@@ -133,7 +136,7 @@ void main() {
       }
       // 注释里的同名文本不算调用点（maskComments 是词法扫描：行注释、行尾注释、
       // 块注释一并换成等长空白）。调用可能被格式化成多行，所以按整份源码匹配。
-      if (lookupCall.hasMatch(maskComments(source))) hits.add(rel);
+      if (lookupCall.hasMatch(e.masked)) hits.add(rel);
     }
     return hits;
   }

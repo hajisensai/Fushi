@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_observation_hub.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
 TorrentSnapshot _snap(String hash) => TorrentSnapshot(
@@ -349,8 +350,6 @@ void main() {
     // 的函数库私有，外部拿不到。
     const Map<String, int> baseline = <String, int>{
       // 后端实现 / 协议两端。
-      'packages/fushi_engine/lib/media/torrent/embedded_torrent_backend.dart':
-          1,
       'packages/fushi_engine/lib/media/torrent/embedded_torrent_host.dart': 1,
       'packages/fushi_engine/lib/media/torrent/embedded_torrent_host_client.dart':
           1,
@@ -359,6 +358,9 @@ void main() {
       // 合成视图 RoutedTorrentBackend 逐台向持有者列种子（listTorrentsByBackend
       // 的扇出；它自己的 listTorrents 只是转发 listTorrentsByBackend，不带点不计）。
       'packages/fushi_engine/lib/media/torrent/routed_torrent_backend.dart': 1,
+      // v182 旧计划导入（宿主步骤 `n1/legacy_plans_final`）：每个旧分类列一次、
+      // 一次性，不是轮询。
+      'fushi/lib/src/media/torrent/video_download_legacy_importer.dart': 1,
       // findTorrentByHash 本身。
       'packages/fushi_engine/lib/media/torrent/torrent_backend.dart': 1,
       // 总线里库私有的 _listEntireBackend（观测方拉全量的唯一一处）+ 写操作
@@ -368,11 +370,6 @@ void main() {
       // listTorrentsByBackend），不是轮询。
       'packages/fushi_engine/lib/media/video/organize/video_filename_organize_service.dart':
           1,
-      // 旧 JSON 计划轮询（N1 收编后删）：按 hash 集合过滤，不列全量。
-      'fushi/lib/src/media/torrent/anime_download_service.dart': 1,
-      // 暂停闸门先按 hash 集合定出各颗所在后端（listTorrentsByBackend(hashes:)），
-      // 一次性，不列全量。
-      'fushi/lib/src/media/torrent/torrent_pause_control.dart': 1,
     };
 
     test('统计口径：调用与 tear-off 都算，注释不算', () {
@@ -416,23 +413,21 @@ void a(TorrentBackend b) {
     });
 
     test('lib 里 listTorrents 调用点与基线逐文件相等', () {
-      final Directory repo = Directory.current.parent;
       final Map<String, int> actual = <String, int>{};
-      for (final String root in <String>[
-        'fushi/lib',
-        'packages/fushi_engine/lib',
-        'packages/fushi_server/lib',
+      for (final SourceFile e in <SourceFile>[
+        for (final String corpusRoot in <String>[
+          'lib',
+          '../packages/fushi_engine/lib',
+          '../packages/fushi_server/lib',
+        ])
+          ...dartSourcesUnder(corpusRoot),
       ]) {
-        final Directory dir = Directory(p.join(repo.path, root));
-        for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-          if (e is! File || !e.path.endsWith('.dart')) continue;
-          final int count = _listTorrentsReferences
-              .allMatches(maskComments(e.readAsStringSync()))
-              .length;
-          if (count == 0) continue;
-          actual[p.relative(e.path, from: repo.path).replaceAll(r'\', '/')] =
-              count;
-        }
+        final int count = _listTorrentsReferences.allMatches(e.masked).length;
+        if (count == 0) continue;
+        actual[e.path.startsWith('../')
+                ? e.path.substring(3)
+                : 'fushi/${e.path}'] =
+            count;
       }
       expect(
         actual,

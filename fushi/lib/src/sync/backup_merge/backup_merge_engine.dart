@@ -7,6 +7,8 @@ import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi/src/models/audio_source_config.dart' show AudioSourceKind;
 import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey, kWorkProfileSessionPrefKey;
+import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
+    show fushiSettingsTree, normalizeLegacySettingKey;
 import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart'
     show joinPrefTag, splitPrefTag;
@@ -18,14 +20,17 @@ import 'package:fushi_audio/fushi_audio.dart'
         AdoptedProgressWrite,
         FavoriteSentence,
         ReaderCharAnchor,
+        ReaderProgressGuard,
         SourceNewer;
 import 'package:fushi_core/fushi_core.dart'
     show
+        MangaChapterStateRow,
         MediaCollectionRow,
         MediaKind,
         MediaLinkKind,
         MediaPrivacyClock,
         SyncDeletionTombstoneRow,
+        StoredPath,
         SyncTombstoneKind,
         TagHostKind,
         capFutureSyncStampSql,
@@ -45,6 +50,14 @@ import 'package:fushi_engine/media/video/strm_file.dart'
         isNetworkOnlyVideoPath,
         kNetworkStreamSchemes,
         kSourceLibrarySftpScheme;
+import 'package:fushi_engine/profile/combo/combo_rows.dart'
+    show ComboRole, decodeComboRows, kComboRoleKey;
+import 'package:fushi_engine/profile/combo/combo_share.dart'
+    show mergeComboProfileRows;
+import 'package:fushi_engine/profile/profile_document.dart'
+    show uniqueProfileNameAmong;
+import 'package:fushi_engine/profile/combo/settings_tree.dart'
+    show SettingKey, SettingsTree, kComboSyntheticCategory;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart'
     show AggregateMergeService;
 import 'package:fushi_engine/sync/collection_book_identity_index.dart'
@@ -63,6 +76,7 @@ import 'package:fushi_engine/sync/game_identity_index.dart'
         GameIdentityUnknown;
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
     show
+        BookFinishMarksManifestKind,
         CollectionsManifestKind,
         HostedManifestKind,
         ManifestKind,
@@ -71,6 +85,8 @@ import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
         TagsManifestKind;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKind, SyncKindId, kSyncKinds;
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show kLocalAudioCopyDbName;
 import 'package:fushi_engine/sync/media_link_sync.dart'
     show
         MediaLinkManifest,
@@ -93,7 +109,7 @@ class BackupMergePreviewer {
   BackupMergePreviewer(
     BackupMergeReader reader, {
     String srcAlias = 'mergesrc',
-    Set<String> carriedVideoSourcePaths = const <String>{},
+    Set<StoredPath> carriedVideoSourcePaths = const <StoredPath>{},
     bool fillMissingOnly = false,
     Set<String> excludedBookKeys = const <String>{},
   }) : _reader = reader,
@@ -133,17 +149,21 @@ class BackupMergePreviewer {
     excluded: jsonEncode(_excludedBookKeys.toList(growable: false)),
   );
 
-  /// Source-device absolute video paths whose file actually travelled inside the
-  /// backup (= `BackupMeta.videoFiles.keys`). A merged `video_books` row is only
-  /// materialised when it is REACHABLE on this device: either a streaming book
-  /// (its `video_path` is a network stream URL — http(s) / rtsp … —
+  /// The `video_books.video_path` values (as [StoredPath], compared against the
+  /// source DB's stored text) whose file actually travelled inside the backup
+  /// (= the packed video entries of `BackupMeta.externalFiles`, normalised by
+  /// the restore service — format-1 `videoFiles` mapped through the same
+  /// converter as the blob's v183, `fushi-src://` re-keyed onto this device —
+  /// or the snapshot's still-reachable videos). A merged `video_books` row is
+  /// only materialised when it is REACHABLE on this device: either a streaming
+  /// book (its `video_path` is a network stream URL — http(s) / rtsp … —
   /// self-contained, re-opens by URL) or a local-file book whose file is in this
-  /// set (so `_copyTreeIfAbsent` lands it and `_rebaseVideoPaths` re-points
+  /// set (so `_copyTreeIfAbsent` lands it and `_relocatePackedPaths` re-points
   /// it). A local video whose file never
   /// travelled would otherwise import as a dead "empty video" shell that can
   /// never play (TODO-1261). The preview counter applies the SAME predicate so
   /// the confirm dialog's "will add N" matches what the merge actually inserts.
-  final Set<String> _carriedVideoSourcePaths;
+  final Set<StoredPath> _carriedVideoSourcePaths;
 
   /// SQL fragment (on the src alias `s`) selecting only REACHABLE video rows —
   /// streaming URLs plus local files carried by the backup. Empty carried set →
@@ -179,7 +199,24 @@ class BackupMergePreviewer {
   /// Positional args matching the `?` placeholders in [_reachableVideoPredicate]
   /// (the carried local-file paths, in a stable order). Same order as the set is
   /// iterated when the predicate's placeholders are built.
-  List<String> get _reachableVideoArgs => _carriedVideoSourcePaths.toList();
+  ///
+  /// The predicate runs on the source DB's raw `video_path` column, so the args
+  /// are the stored text ([StoredPath.encode]) — a local absolute path never
+  /// equals it (BUG-5788 class: raw SQL on a path column).
+  List<String> get _reachableVideoArgs => <String>[
+    for (final StoredPath path in _carriedVideoSourcePaths) path.encode(),
+  ];
+
+  /// 本次预览 / 合并比较时间戳用的「现在」（毫秒）。只取一次，预览计数与合并的 LWW 语句同一口径。
+  late final int _nowMs = DateTime.now().millisecondsSinceEpoch;
+
+  /// 备份合并的 LWW 判据（BUG-5612）：src 行的戳 [srcStamp] 严格新于目标行的戳
+  /// [targetStamp]（两者都是 SQL 列表达式）。就是同步侧 [syncStampNewer] 的 SQL 版
+  /// [syncStampNewerSql]——超出未来余量的毒戳（时钟走快的设备写下的）按 0 比较：备份
+  /// 里的毒戳不会压住本机真实的较新值，本机已有的毒戳也会被备份里的正常值盖掉
+  /// （自愈）；平局保留本机。
+  String _srcStampNewer(String srcStamp, String targetStamp) =>
+      syncStampNewerSql(srcStamp, targetStamp, nowMs: _nowMs);
 
   /// Read-only estimate of what [BackupMergeEngine.merge] would change, for the import confirm
   /// dialog (TODO-1195 part B). Runs no mutations and opens no transaction, so
@@ -199,7 +236,9 @@ class BackupMergePreviewer {
       'book_key',
       skipBookTombstones: true,
     );
-    final int positions = await _countReaderPositionChanges();
+    final int positions =
+        await _countReaderPositionChanges() +
+        await _countMangaChapterStateChanges();
     return BackupMergePreview(
       newEpubBooks: epub,
       newVideoBooks: video,
@@ -272,6 +311,49 @@ class BackupMergePreviewer {
   Future<int> _countReaderPositionChanges() async =>
       _reader.countReaderPositionLandings(await _srcReaderPositionWrites());
 
+  /// 漫画章状态的合并会落几章：章状态仓对 [_srcMangaChapterStates] 的裁决（只算不写），与
+  /// [BackupMergeEngine._mergeMangaChapterStates] 同一套分派与裁决。
+  Future<int> _countMangaChapterStateChanges() async =>
+      _reader.countMangaChapterLandings(
+        await _srcMangaChapterStates(),
+        guard: _progressGuard,
+      );
+
+  /// 进度类外来写入的落地条件：「只补缺」合并只落本机没有的，否则备份那份严格较新才落。
+  ReaderProgressGuard get _progressGuard =>
+      _fillMissingOnly ? const AbsentLocally() : const SourceNewer();
+
+  /// src 库的漫画章状态，book_uid 经 [_srcBookUidRekey] 换成本库 uid，交给章状态仓（BUG-5841：
+  /// 裁决、按书的形态分派与落地广播只在仓里）。删除墓碑与用户在导入对话框里排除的书一律
+  /// 不落（[_notBlockedBookKey]，与阅读位置同一个阻挡集合）。戳原值交出，截断在仓里。
+  Future<List<MangaChapterStateRow>> _srcMangaChapterStates() async {
+    final ({String sql, String excluded}) guard = _notBlockedBookKey(
+      _srcBookKeyForTombstone,
+    );
+    final List<QueryRow> rows = await _reader
+        .select(
+          'SELECT $_srcBookUidRekey AS book_uid, s.chapter_key, s.last_page, '
+          's.last_fraction, s.page_count, s.read_at, s.updated_at, s.viewed_at '
+          'FROM $_srcAlias.manga_chapter_states AS s '
+          'WHERE ${guard.sql}',
+          variables: <Variable<Object>>[Variable<String>(guard.excluded)],
+        )
+        .get();
+    return <MangaChapterStateRow>[
+      for (final QueryRow r in rows)
+        MangaChapterStateRow(
+          bookUid: r.read<String>('book_uid'),
+          chapterKey: r.read<String>('chapter_key'),
+          lastPage: r.read<int>('last_page'),
+          lastFraction: r.read<int>('last_fraction'),
+          pageCount: r.read<int?>('page_count'),
+          readAt: r.read<int?>('read_at'),
+          updatedAt: r.read<int>('updated_at'),
+          viewedAt: r.read<int?>('viewed_at'),
+        ),
+    ];
+  }
+
   /// src 库的阅读位置，逐行换成交给进度仓的外来写入（BUG-5655：裁决只在进度仓）。
   ///
   /// v82 起 book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）；删除墓碑
@@ -302,7 +384,7 @@ class BackupMergePreviewer {
               ? ReaderCharAnchor.exact(r.read<int>('char_offset'))
               : ReaderCharAnchor.none,
           sourceStamp: r.read<int>('updated_at'),
-          guard: _fillMissingOnly ? const AbsentLocally() : const SourceNewer(),
+          guard: _progressGuard,
         ),
     ];
   }
@@ -411,17 +493,6 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 「不动本机设置」。
   final bool _mergePortableSettings;
 
-  /// 本次合并比较时间戳用的「现在」（毫秒）。一次合并只取一次，所有 LWW 语句同一口径。
-  late final int _nowMs = DateTime.now().millisecondsSinceEpoch;
-
-  /// 备份合并的 LWW 判据（BUG-5612）：src 行的戳 [srcStamp] 严格新于目标行的戳
-  /// [targetStamp]（两者都是 SQL 列表达式）。就是同步侧 [syncStampNewer] 的 SQL 版
-  /// [syncStampNewerSql]——超出未来余量的毒戳（时钟走快的设备写下的）按 0 比较：备份
-  /// 里的毒戳不会压住本机真实的较新值，本机已有的毒戳也会被备份里的正常值盖掉
-  /// （自愈）；平局保留本机。
-  String _srcStampNewer(String srcStamp, String targetStamp) =>
-      syncStampNewerSql(srcStamp, targetStamp, nowMs: _nowMs);
-
   /// src 行落进本库时写的戳：截到 [capFutureSyncStampSql]，毒戳不随合并扩散进本库。
   String _landedStamp(String srcStamp) =>
       capFutureSyncStampSql(srcStamp, nowMs: _nowMs);
@@ -505,9 +576,15 @@ class BackupMergeEngine extends BackupMergePreviewer {
       if (_wants('games')) {
         await _insertMissingGalgames();
       }
-      if (_wants('progress')) await _mergeReaderPositions();
-      // v105：Profile 先于统计并入——段 / 游玩会话按 Profile **名字**落到本机
-      // 同名 Profile，src 独有的 Profile 得先按名建出来，统计才有归属可落。
+      if (_wants('progress')) {
+        await _mergeReaderPositions();
+        // 排在 [_insertMissingVideoBooks] 之后：新插入的视频行由触发器建了零值进度
+        // 行，这里按戳盖上备份里的断点 / 看完标记。
+        await _mergeVideoProgress();
+        await _mergeMangaChapterStates();
+      }
+      // v105：Profile 先于统计并入——段 / 游玩会话经 [_profileMapTable] 落到本机
+      // 对应的 Profile，src 独有的 Profile 得先建出来，统计才有归属可落。
       await _mergeProfilesAndChildren();
       if (_wants('statistics')) {
         await _mergeReadingStatistics();
@@ -555,7 +632,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
       await _insertMissing(BackupMergeTable.ankiMappings, 'label');
       if (_wants('progress')) {
         await _mergeBookmarks();
-        await _mergeAudiobookPositionPrefs();
+        await _mergeAudiobookProgress();
         await _mergeWebBrowserHistory();
         await _mergeWebBrowserBookmarks();
       }
@@ -573,7 +650,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
       if (_mergePortableSettings && _wants('settings')) {
         await _mergePortableSettingsFromSource();
       }
-      if (_adoptSourcePreferences) await _adoptMissingPreferences();
+      if (_adoptSourcePreferences) {
+        await _adoptMissingPreferences();
+        await _adoptMissingAudiobookPlaybackSettings();
+      }
       // 本机曲库并掉过重复曲目（v145）：合进来的歌单项 / 歌词 / 播放记录 / 收藏句可能
       // 还挂着败者 uid（别的设备或旧备份），按别名表改指胜者。放在全部合并之后。
       await _target.applyMusicTrackUidAliases();
@@ -590,6 +670,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
       await _target.dropScratch(BackupMergeScratchTable.gameMap);
       await _target.dropScratch(BackupMergeScratchTable.gameAmbiguous);
       await _target.dropScratch(BackupMergeScratchTable.sourceMap);
+      await _target.dropScratch(BackupMergeScratchTable.profileMap);
     });
   }
 
@@ -697,6 +778,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
           );
         case OnlineLibraryManifestKind():
           throw StateError('online library is not merged from backups');
+        case BookFinishMarksManifestKind():
+          throw StateError('book finish marks are not merged from backups');
       }
     }
   }
@@ -777,7 +860,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 不搬它；但 `epub_books` / `video_books` 的 `source_id` 是指向它的**自增整数**
   /// 外键，两库的 id 互不相干，原样搬进来就挂到本机碰巧同号的另一个来源上（或
   /// 悬空）。来源的跨库身份是 `(media_kind, transport, root_path)`——与覆盖导入
-  /// 回填下载任务目标来源（`_insertVideoDownloadJobsFromBak`）同一判据；
+  /// 回填下载任务目标来源（`BackupRestoreService._reboundSourceIdSql`）同一判据；
   /// `root_path` 落库时已按 `normalizeSourceRootPath` 归一，直接比字符串。多个本机
   /// 候选取最小 id，结果确定。映射不到的 src 来源不进表，行上的 `source_id` 落 NULL
   /// （见 [_mappedSourceIdSql]）。
@@ -918,6 +1001,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// dropped at the end of [merge].
   static final String _gameMapTable = BackupMergeScratchTable.gameMap.sql;
 
+  /// TEMP table `(src_id, dst_id, is_new)`：src `profiles.id` → 本机对应的 Profile id
+  /// （[_buildProfileMap]）。Profile 的绑定、设置与统计归属都只经它落，不再各自按名字连。
+  static final String _profileMapTable = BackupMergeScratchTable.profileMap.sql;
+
   /// TEMP table `(src_id)` of the src games whose identity is ambiguous on this
   /// device ([GameIdentityAmbiguous]: no key hits exactly one local game, some
   /// key hits several — the user has the work in the library more than once).
@@ -983,8 +1070,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// matches any src id that already exists here, so it is free), extends the
   /// map with the identity mapping for the rows that now exist here, then unions `galgame_sources` under the remapped game id
   /// (the target keeps its own snapshot for a `(game, source)` it already has).
-  /// `cover_path` is inserted verbatim (source-device path) and re-homed by the
-  /// caller's `_rebaseGameCoverPaths` after the covers are copied in.
+  /// `cover_path` is inserted verbatim: it is a logical path
+  /// (`fushi-root://documents/game_covers/<id>.<ext>`) and the cover tree lands
+  /// in this device's same area, so it resolves as-is (the kept src id keeps
+  /// the file name valid).
   Future<void> _insertMissingGalgames() async {
     await _assertIntegerForeignKeysRemapped('galgames');
     final List<String> cols = await _allColumns('galgames');
@@ -1028,10 +1117,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// sessions whose game has no host on this device are skipped (never a
   /// dangling `game_id`).
   ///
-  /// v105：`profile_id` 经 [_profileMapJoin] 按 Profile 名落到本机 id；src 里没有
+  /// v105：`profile_id` 经 [_profileMapJoin] 落到本机对应 Profile 的 id；src 里没有
   /// 归属（0）的行落进当前激活 Profile。
   Future<void> _mergeGalgameSessions() async {
-    final String profileId = await _mappedProfileId('s', 'sp', 'tp');
+    final String profileId = await _mappedProfileId('pm');
     await _target.write(
       BackupMergeTable.galgameSessions,
       'INSERT INTO galgame_sessions '
@@ -1040,26 +1129,25 @@ class BackupMergeEngine extends BackupMergePreviewer {
       '$profileId '
       'FROM $_srcAlias.galgame_sessions AS s '
       'JOIN $_gameMapTable AS m ON m.src_id = s.game_id '
-      '${_profileMapJoin('s', 'sp', 'tp')}'
+      '${_profileMapJoin('s', 'pm')}'
       'WHERE NOT EXISTS (SELECT 1 FROM galgame_sessions AS t '
       'WHERE t.game_id = m.dst_id AND t.start_ms = s.start_ms '
       'AND t.end_ms = s.end_ms)',
     );
   }
 
-  /// v105：把 src 行（别名 [s]，列 `profile_id`）的 Profile 经名字映射到本机
-  /// `profiles.id` 的 LEFT JOIN 片段：src profiles 别名 [sp]、本机 profiles 别名
-  /// [tp]。src 里 profile_id = 0 / Profile 已删的行两侧都 NULL。
-  String _profileMapJoin(String s, String sp, String tp) =>
-      'LEFT JOIN $_srcAlias.profiles AS $sp ON $sp.id = $s.profile_id '
-      'LEFT JOIN profiles AS $tp ON $tp.name = $sp.name ';
+  /// v105：把 src 行（别名 [s]，列 `profile_id`）的 Profile 经 [_profileMapTable]
+  /// 映射到本机 `profiles.id` 的 LEFT JOIN 片段（映射表别名 [pm]）。src 里
+  /// profile_id = 0 / Profile 已删 / 合并后被删掉的孤儿匿名组合的行 [pm] 侧为 NULL。
+  static String _profileMapJoin(String s, String pm) =>
+      'LEFT JOIN $_profileMapTable AS $pm ON $pm.src_id = $s.profile_id ';
 
-  /// v105：配合 [_profileMapJoin] 的目标 profile_id 表达式——映射到了用本机同名
-  /// Profile，否则落当前激活 Profile（`_mergeProfilesAndChildren` 已先按名建出
-  /// src 独有的 Profile，所以只有 src 无归属的行会走兜底）。
-  Future<String> _mappedProfileId(String s, String sp, String tp) async {
+  /// v105：配合 [_profileMapJoin] 的目标 profile_id 表达式——映射到了用映射的本机
+  /// Profile，否则落当前激活 Profile（`_mergeProfilesAndChildren` 已先建出 src 独有的
+  /// Profile，所以只有 src 无归属的行会走兜底）。
+  Future<String> _mappedProfileId(String pm) async {
     final int active = await _target.resolveActiveProfileId();
-    return 'COALESCE($tp.id, $active)';
+    return 'COALESCE($pm.dst_id, $active)';
   }
 
   /// SQL fragment (src alias [s]) resolving a `media_kind`/`media_key` pair to
@@ -1255,9 +1343,11 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// carried.
   /// A local-file video whose file never travelled is skipped so it never lands
   /// as a dead "empty video" shell that can't play (TODO-1261). `video_books`
-  /// has no autoincrement id (PK is `book_uid`), so every column travels —
+  /// has no autoincrement id (PK is `book_uid`), so its columns travel as-is —
   /// except `source_id`, an integer FK into the device-local `media_sources`,
   /// which is remapped by source identity ([_buildSourceIdMap], BUG-5392).
+  /// The playback progress is NOT on this row (第 3 批 H1：`video_progress`）：
+  /// it merges under the progress category in [_mergeVideoProgress].
   Future<void> _insertMissingVideoBooks() async {
     await _assertIntegerForeignKeysRemapped(
       'video_books',
@@ -1368,6 +1458,129 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// capped) and broadcasts each landing; no LWW of its own here.
   Future<void> _mergeReaderPositions() async {
     await _target.commitReaderPositions(await _srcReaderPositionWrites());
+  }
+
+  /// 视频进度（第 3 批 H1，`video_progress`）按 `(video_uid, episode_index)` 合并。
+  ///
+  /// 断点按 `position_at`、看完标记按 `completed_stamp_at` 各自 LWW，与
+  /// `VideoProgressStore.mergePosition` / `mergeCompleted` 同一口径：严格较新者胜；
+  /// 断点平局取较大位置（戳不动）。比较用 [_srcStampNewer] 的可信戳，落地戳截到
+  /// [_landedStamp]。播放时刻（`played_at`）随断点走：src 断点胜出就连同它的播放时刻
+  /// 一起落（截到同一未来余量），平局不动——与 `VideoProgressStore.mergeFrom` 同口径，
+  /// 合集续播锚点不会因合并错位（BUG-1542）。片长是文件事实，本机未知时补上。
+  ///
+  /// 只并「能落到本机的」进度：src 里有视频行的 uid（本地视频）要本机也有这行视频
+  /// （[_insertMissingVideoBooks] 没落下来的视频不留孤儿进度）；src 里没有视频行的
+  /// uid 是远端条目，照并。
+  ///
+  /// [_fillMissingOnly]：只补缺——本机没有的行插入，本机「空白」的行（触发器建的
+  /// 零值行：无断点、无播放时刻、无看完标记、两个戳都是 0）按 src 整行补上，其余既有行
+  /// 不动。
+  Future<void> _mergeVideoProgress() async {
+    const String match =
+        's.video_uid = video_progress.video_uid '
+        'AND s.episode_index = video_progress.episode_index';
+    final String eligible =
+        '(NOT EXISTS (SELECT 1 FROM $_srcAlias.video_books AS sb '
+        'WHERE sb.book_uid = s.video_uid) '
+        'OR EXISTS (SELECT 1 FROM video_books AS tb '
+        'WHERE tb.book_uid = s.video_uid))';
+    String fromSrc(String expr) =>
+        '(SELECT $expr FROM $_srcAlias.video_progress AS s WHERE $match)';
+    final String landedPositionAt = _landedStamp('s.position_at');
+    final String landedCompletedStamp = _landedStamp('s.completed_stamp_at');
+    final String landedPlayedAt = _landedStamp('s.played_at');
+
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'INSERT INTO video_progress (video_uid, episode_index, position_ms, '
+      'position_at, played_at, duration_ms, completed_at, completed_stamp_at) '
+      'SELECT s.video_uid, s.episode_index, s.position_ms, $landedPositionAt, '
+      '$landedPlayedAt, s.duration_ms, s.completed_at, $landedCompletedStamp '
+      'FROM $_srcAlias.video_progress AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM video_progress AS t '
+      'WHERE t.video_uid = s.video_uid AND t.episode_index = s.episode_index) '
+      'AND $eligible',
+    );
+
+    if (_fillMissingOnly) {
+      await _target.write(
+        BackupMergeTable.videoProgress,
+        'UPDATE video_progress SET '
+        'position_ms = ${fromSrc('s.position_ms')}, '
+        'position_at = ${fromSrc(landedPositionAt)}, '
+        'played_at = ${fromSrc(landedPlayedAt)}, '
+        'duration_ms = COALESCE(duration_ms, ${fromSrc('s.duration_ms')}), '
+        'completed_at = ${fromSrc('s.completed_at')}, '
+        'completed_stamp_at = ${fromSrc(landedCompletedStamp)} '
+        'WHERE position_ms = 0 AND position_at = 0 AND played_at IS NULL '
+        'AND completed_at IS NULL AND completed_stamp_at = 0 '
+        'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+        'WHERE $match AND $eligible)',
+      );
+      return;
+    }
+
+    // 断点：src 严格较新 → 位置、戳与播放时刻一起落。
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'UPDATE video_progress SET '
+      'position_ms = ${fromSrc('s.position_ms')}, '
+      'position_at = ${fromSrc(landedPositionAt)}, '
+      'played_at = ${fromSrc(landedPlayedAt)} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible '
+      'AND ${_srcStampNewer('s.position_at', 'video_progress.position_at')})',
+    );
+    // 断点平局：取较大位置，戳不动（newestVideoPosition 的平局规则）。
+    final String trustedSrcAt = trustedStoredSyncStampSql(
+      's.position_at',
+      nowMs: _nowMs,
+    );
+    final String trustedTargetAt = trustedStoredSyncStampSql(
+      'video_progress.position_at',
+      nowMs: _nowMs,
+    );
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'UPDATE video_progress SET position_ms = ${fromSrc('s.position_ms')} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND $trustedSrcAt = $trustedTargetAt '
+      'AND s.position_ms > video_progress.position_ms)',
+    );
+    // 看完标记（含显式取消）：src 的标记戳严格较新 → 看完时刻与戳一起落。
+    final String completedNewer = _srcStampNewer(
+      's.completed_stamp_at',
+      'video_progress.completed_stamp_at',
+    );
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'UPDATE video_progress SET '
+      'completed_at = ${fromSrc('s.completed_at')}, '
+      'completed_stamp_at = ${fromSrc(landedCompletedStamp)} '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND $completedNewer)',
+    );
+    // 片长：文件事实，本机未知时补上。
+    await _target.write(
+      BackupMergeTable.videoProgress,
+      'UPDATE video_progress SET duration_ms = ${fromSrc('s.duration_ms')} '
+      'WHERE duration_ms IS NULL '
+      'AND EXISTS (SELECT 1 FROM $_srcAlias.video_progress AS s '
+      'WHERE $match AND $eligible AND s.duration_ms IS NOT NULL)',
+    );
+  }
+
+  /// 漫画章状态（v183 起漫画的进度只在章状态上，随「进度」类别走）经章状态仓落地
+  /// （BUG-5841）：章节式作品经它的按章落地、单章作品那一章转交书级进度仓，裁决（备份那一章
+  /// 严格较新 / 「只补缺」时本机没有）、截戳与向开着的阅读器会话广播落地都在仓里——合并时
+  /// 开着的那一章收到落地，关书 flush 不会把并进来的更新章状态盖回去。与
+  /// [_mergeReaderPositions] 同一纪律，没有自己的 LWW SQL。
+  Future<void> _mergeMangaChapterStates() async {
+    await _target.commitMangaChapterStates(
+      await _srcMangaChapterStates(),
+      guard: _progressGuard,
+    );
   }
 
   /// ReadingStatistics MAX-union per {title, dateKey} bucket. Grouping is by
@@ -1737,15 +1950,15 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 对应游戏；没有宿主的游戏行跳过（不造悬空键）。
   /// 旧备份（v92 前）没有这两张表：ATTACH 前已迁到当前 schema，两侧必有表。
   ///
-  /// v105：段与碑都带 `profile_id`，经 [_profileMapJoin] 按 Profile 名落到本机
+  /// v105：段与碑都带 `profile_id`，经 [_profileMapJoin] 落到本机对应 Profile 的
   /// id（src 无归属的落当前激活 Profile）；LWW 覆盖**不改**已有段的归属（与 DAO
   /// `upsertStudySegmentsIfNewer` 同律）；碑只压同 Profile 的段。
   Future<void> _mergeStudySegments() async {
     final String key = _mappedMediaKey('s', 'm');
     final String join = _gameMapJoin('s', 'm');
     final String hasHost = _hasHost('s', 'm');
-    final String profileJoin = _profileMapJoin('s', 'sp', 'tp');
-    final String profileId = await _mappedProfileId('s', 'sp', 'tp');
+    final String profileJoin = _profileMapJoin('s', 'pm');
+    final String profileId = await _mappedProfileId('pm');
     // 只补缺：不引入源库的删除碑（会删掉本机既有段）。
     if (!_fillMissingOnly) {
       // 几个 src 游戏可能映射到同一个本机游戏 → 同 (profile, kind, key) 多条碑，取最新
@@ -1896,58 +2109,319 @@ class BackupMergeEngine extends BackupMergePreviewer {
     );
   }
 
-  /// Profiles UNION by name (device keeps its own profile + id on a name clash),
-  /// then the three child tables with src profile_id REMAPPED to the target id
-  /// resolved by profile name (necessary because Profiles.id is autoincrement --
-  /// FK children would otherwise dangle / cross).
+  /// 每份 src Profile 的 `profile_settings` 落到 [_profileMapTable] 映射到的本机那份（组合阶段 6 的备份合并规则，设计
+  /// `docs/specs/2026-11-23-combo-settings-tree-design.md` §4.4，规则本体在引擎
+  /// [mergeComboProfileRows]）：本机默认组合保持默认；对端的默认组合 / 整份快照按本机默认组合
+  /// diff 成普通组合；两边同名的组合单独设置的叶子取并集、都拆了的叶子整组以本机为准（叶子是
+  /// 原子的，不逐键混拼）；对端的共享复习库指针不带进来。本机还不是组合格式（迁移前）时照旧
+  /// 「本机有的键保留、缺的键补」。映射到合并时新建的那份（`is_new`）按本机没有对应的落。
+  ///
+  /// 本机默认组合的值取它的行（它是激活配置时行是上次切走 / 快照时的值）：只用来判对端哪些
+  /// 叶子与本机默认不同，不改本机任何设置值。
+  Future<void> _mergeProfileSettings() async {
+    final SettingsTree tree = fushiSettingsTree;
+    final Map<int, Map<SettingKey, String>> srcRows =
+        <int, Map<SettingKey, String>>{};
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT profile_id, category, "key", "value" '
+              'FROM $_srcAlias.profile_settings',
+            )
+            .get()) {
+      (srcRows[r.read<int>('profile_id')] ??=
+          <SettingKey, String>{})[SettingKey(
+        r.read<String>('category'),
+        r.read<String>('key'),
+      )] = r.read<String>(
+        'value',
+      );
+    }
+    int? localDefaultId;
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT profile_id FROM profile_settings '
+              'WHERE category = ? AND "key" = ? AND "value" = ?',
+              variables: <Variable<Object>>[
+                Variable<String>(kComboSyntheticCategory),
+                Variable<String>(kComboRoleKey),
+                Variable<String>(ComboRole.defaults.wire),
+              ],
+            )
+            .get()) {
+      final int id = r.read<int>('profile_id');
+      if (localDefaultId == null || id < localDefaultId) localDefaultId = id;
+    }
+    final bool comboWorld = localDefaultId != null;
+    Future<Map<SettingKey, String>> localRowsOf(int id) async =>
+        _normalizedProfileRows(<SettingKey, String>{
+          for (final QueryRow r
+              in await _target
+                  .select(
+                    'SELECT category, "key", "value" FROM profile_settings '
+                    'WHERE profile_id = ?',
+                    variables: <Variable<Object>>[Variable<int>(id)],
+                  )
+                  .get())
+            SettingKey(r.read<String>('category'), r.read<String>('key')): r
+                .read<String>('value'),
+        }, comboWorld: comboWorld);
+    final Map<SettingKey, String>? localDefaultValues = localDefaultId == null
+        ? null
+        : decodeComboRows(tree, await localRowsOf(localDefaultId)).values;
+
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT m.src_id, m.dst_id, m.is_new, s.uid '
+              'FROM $_profileMapTable AS m '
+              'JOIN $_srcAlias.profiles AS s ON s.id = m.src_id',
+            )
+            .get()) {
+      final int targetId = r.read<int>('dst_id');
+      final Map<SettingKey, String>? merged = mergeComboProfileRows(
+        tree: tree,
+        local: r.read<int>('is_new') != 0 ? null : await localRowsOf(targetId),
+        incoming: _normalizedProfileRows(
+          srcRows[r.read<int>('src_id')] ?? const <SettingKey, String>{},
+          comboWorld: comboWorld,
+        ),
+        incomingUid: r.readNullable<String>('uid'),
+        localDefaultValues: localDefaultValues,
+      );
+      if (merged == null) continue;
+      await _target.write(
+        BackupMergeTable.profileSettings,
+        'DELETE FROM profile_settings WHERE profile_id = ?',
+        args: <Object?>[targetId],
+      );
+      for (final MapEntry<SettingKey, String> e in merged.entries) {
+        await _target.write(
+          BackupMergeTable.profileSettings,
+          'INSERT INTO profile_settings (profile_id, category, "key", "value") '
+          'VALUES (?, ?, ?, ?)',
+          args: <Object?>[targetId, e.key.category, e.key.key, e.value],
+        );
+      }
+    }
+  }
+
+  /// 组合格式的库里，存量快照的旧 category（`dictionary` / `reader`）换成今天落到的 pref 键再比较
+  /// （与 `ComboRepository.rowsOf` 同一映射，撞键时新式行优先）；迁移前的库原样保留行。
+  static Map<SettingKey, String> _normalizedProfileRows(
+    Map<SettingKey, String> rows, {
+    required bool comboWorld,
+  }) {
+    if (!comboWorld) return rows;
+    final Map<SettingKey, String> modern = <SettingKey, String>{};
+    final Map<SettingKey, String> legacy = <SettingKey, String>{};
+    for (final MapEntry<SettingKey, String> e in rows.entries) {
+      final SettingKey k = normalizeLegacySettingKey(e.key);
+      (identical(k, e.key) ? modern : legacy)[k] = e.value;
+    }
+    return <SettingKey, String>{...legacy, ...modern};
+  }
+
+  /// Profile 与三张绑定表并入：先由 [_buildProfileMap] 定下每份 src Profile 落到本机哪份（需要
+  /// 新建的先建出来），设置与绑定再一律经 [_profileMapTable] 换成本机 id（Profiles.id 是自增的，
+  /// 不换的话子表会悬空 / 串到别的 Profile 上）。
   Future<void> _mergeProfilesAndChildren() async {
-    await _target.write(
-      BackupMergeTable.profiles,
-      'INSERT INTO profiles (name, created_at, updated_at) '
-      'SELECT name, created_at, updated_at FROM $_srcAlias.profiles AS s '
-      'WHERE NOT EXISTS (SELECT 1 FROM profiles AS t WHERE t.name = s.name)',
-    );
-    await _target.write(
-      BackupMergeTable.profileSettings,
-      'INSERT INTO profile_settings (profile_id, category, "key", "value") '
-      'SELECT tp.id, sps.category, sps."key", sps."value" '
-      'FROM $_srcAlias.profile_settings AS sps '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = sps.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
-      'WHERE NOT EXISTS (SELECT 1 FROM profile_settings AS m '
-      'WHERE m.profile_id = tp.id AND m.category = sps.category '
-      'AND m."key" = sps."key")',
-    );
+    await _buildProfileMap();
+    await _mergeProfileSettings();
     await _target.write(
       BackupMergeTable.mediaTypeProfiles,
       'INSERT INTO media_type_profiles (media_type, profile_id) '
-      'SELECT smtp.media_type, tp.id '
+      'SELECT smtp.media_type, pm.dst_id '
       'FROM $_srcAlias.media_type_profiles AS smtp '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = smtp.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
+      'JOIN $_profileMapTable AS pm ON pm.src_id = smtp.profile_id '
       'WHERE NOT EXISTS (SELECT 1 FROM media_type_profiles AS m '
       'WHERE m.media_type = smtp.media_type)',
     );
     await _target.write(
       BackupMergeTable.bookProfiles,
       'INSERT INTO book_profiles (book_key, profile_id) '
-      'SELECT sbp.book_key, tp.id '
+      'SELECT sbp.book_key, pm.dst_id '
       'FROM $_srcAlias.book_profiles AS sbp '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = sbp.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
+      'JOIN $_profileMapTable AS pm ON pm.src_id = sbp.profile_id '
       'WHERE NOT EXISTS (SELECT 1 FROM book_profiles AS m '
       'WHERE m.book_key = sbp.book_key)',
     );
     await _target.write(
       BackupMergeTable.languageProfiles,
       'INSERT INTO language_profiles (language_tag, profile_id) '
-      'SELECT slp.language_tag, tp.id '
+      'SELECT slp.language_tag, pm.dst_id '
       'FROM $_srcAlias.language_profiles AS slp '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = slp.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
+      'JOIN $_profileMapTable AS pm ON pm.src_id = slp.profile_id '
       'WHERE NOT EXISTS (SELECT 1 FROM language_profiles AS m '
       'WHERE m.language_tag = slp.language_tag)',
     );
+    await _dropUnboundWorkLocalCombos();
+  }
+
+  /// 建 [_profileMapTable]：每份 src Profile 对上本机哪份，对不上的按名字新建（重名加后缀）。
+  ///
+  /// * 作品上的匿名组合（`role = work_local`）**不按名字对**——它的名字只是建它时取的显示名，
+  ///   两部不同作品的匿名组合完全可能同名。它按自己挂的作品（`book_profiles.book_key`）对：本机
+  ///   同一部作品挂着匿名组合就是同一份（设置按叶子规则合并），否则新建一份（与本机同名时改名
+  ///   去重）。新建的那份所挂作品在本机已挂别的组合时绑定落空，由 [_dropUnboundWorkLocalCombos]
+  ///   删掉。
+  /// * 其它 Profile（命名组合、默认组合、迁移前的存量快照）照旧按名字对上本机同名的那份；
+  ///   同名的只有本机的匿名组合时不并进去（同样新建、改名去重），不把一部作品的匿名组合变成
+  ///   别处也在用的组合。
+  Future<void> _buildProfileMap() async {
+    await _target.createScratch(BackupMergeScratchTable.profileMap);
+    String roleJoin(String settingsTable) =>
+        'LEFT JOIN $settingsTable AS r ON r.profile_id = p.id '
+        'AND r.category = ? AND r."key" = ? ';
+    final List<Variable<Object>> roleVars = <Variable<Object>>[
+      Variable<String>(kComboSyntheticCategory),
+      Variable<String>(kComboRoleKey),
+    ];
+    final String workLocal = ComboRole.workLocal.wire;
+
+    final Set<String> takenNames = <String>{};
+    final Map<String, int> localNamedIdByName = <String, int>{};
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT p.id, p.name, r."value" AS role FROM profiles AS p '
+              '${roleJoin('profile_settings')}',
+              variables: roleVars,
+            )
+            .get()) {
+      final String name = r.read<String>('name');
+      takenNames.add(name);
+      if (r.readNullable<String>('role') != workLocal) {
+        localNamedIdByName[name] = r.read<int>('id');
+      }
+    }
+    final Map<String, int> localWorkLocalIdByBook = <String, int>{
+      for (final QueryRow r
+          in await _target
+              .select(
+                'SELECT b.book_key, b.profile_id FROM book_profiles AS b '
+                'JOIN profile_settings AS r ON r.profile_id = b.profile_id '
+                'AND r.category = ? AND r."key" = ? AND r."value" = ?',
+                variables: <Variable<Object>>[
+                  ...roleVars,
+                  Variable<String>(workLocal),
+                ],
+              )
+              .get())
+        r.read<String>('book_key'): r.read<int>('profile_id'),
+    };
+    final Map<int, List<String>> srcBooksOf = <int, List<String>>{};
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT book_key, profile_id FROM $_srcAlias.book_profiles '
+              'ORDER BY book_key',
+            )
+            .get()) {
+      (srcBooksOf[r.read<int>('profile_id')] ??= <String>[]).add(
+        r.read<String>('book_key'),
+      );
+    }
+
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT p.id, p.name, p.created_at, p.updated_at, '
+              'r."value" AS role FROM $_srcAlias.profiles AS p '
+              '${roleJoin('$_srcAlias.profile_settings')}'
+              'ORDER BY p.id',
+              variables: roleVars,
+            )
+            .get()) {
+      final int srcId = r.read<int>('id');
+      final String name = r.read<String>('name');
+      int? dstId;
+      if (r.readNullable<String>('role') == workLocal) {
+        for (final String book in srcBooksOf[srcId] ?? const <String>[]) {
+          dstId = localWorkLocalIdByBook[book];
+          if (dstId != null) break;
+        }
+      } else {
+        dstId = localNamedIdByName[name];
+      }
+      final bool isNew = dstId == null;
+      if (dstId == null) {
+        final String landed = uniqueProfileNameAmong(takenNames, name);
+        takenNames.add(landed);
+        await _target.write(
+          BackupMergeTable.profiles,
+          'INSERT INTO profiles (name, created_at, updated_at) '
+          'VALUES (?, ?, ?)',
+          args: <Object?>[
+            landed,
+            r.read<int>('created_at'),
+            r.read<int>('updated_at'),
+          ],
+        );
+        dstId =
+            (await _target
+                    .select(
+                      'SELECT id FROM profiles WHERE name = ?',
+                      variables: <Variable<Object>>[Variable<String>(landed)],
+                    )
+                    .getSingle())
+                .read<int>('id');
+      }
+      await _target.write(
+        BackupMergeScratchTable.profileMap,
+        'INSERT INTO $_profileMapTable (src_id, dst_id, is_new) '
+        'VALUES (?, ?, ?)',
+        args: <Object?>[srcId, dstId, if (isNew) 1 else 0],
+      );
+    }
+  }
+
+  /// 作品上直接拆出的匿名组合（`role = work_local`）只靠绑定存在：它不进配置列表
+  /// （引擎 `listedComboProfiles`），没有绑定就看不见也删不掉。三张绑定表都按「本机已有的路由键为准」
+  /// 合并，对端那份所挂的作品在本机已挂别的组合时它就落空——绑定合完后，没有任何绑定行引用的
+  /// 匿名组合一并删掉（与 `ProfileRepository` 撤绑时删孤儿同一判据；在合并事务里，排在经
+  /// [_profileMapTable] 落统计之前，删掉的那份同时移出映射表）。
+  Future<void> _dropUnboundWorkLocalCombos() async {
+    final List<int> orphans = <int>[
+      for (final QueryRow r
+          in await _target
+              .select(
+                'SELECT ps.profile_id FROM profile_settings AS ps '
+                'WHERE ps.category = ? AND ps."key" = ? AND ps."value" = ? '
+                'AND NOT EXISTS (SELECT 1 FROM book_profiles AS b '
+                'WHERE b.profile_id = ps.profile_id) '
+                'AND NOT EXISTS (SELECT 1 FROM media_type_profiles AS m '
+                'WHERE m.profile_id = ps.profile_id) '
+                'AND NOT EXISTS (SELECT 1 FROM language_profiles AS l '
+                'WHERE l.profile_id = ps.profile_id)',
+                variables: <Variable<Object>>[
+                  Variable<String>(kComboSyntheticCategory),
+                  Variable<String>(kComboRoleKey),
+                  Variable<String>(ComboRole.workLocal.wire),
+                ],
+              )
+              .get())
+        r.read<int>('profile_id'),
+    ];
+    for (final int id in orphans) {
+      await _target.write(
+        BackupMergeTable.profileSettings,
+        'DELETE FROM profile_settings WHERE profile_id = ?',
+        args: <Object?>[id],
+      );
+      await _target.write(
+        BackupMergeTable.profiles,
+        'DELETE FROM profiles WHERE id = ?',
+        args: <Object?>[id],
+      );
+      // 映射到它的 src Profile 名下的统计改落兜底（当前激活 Profile），不挂到删掉的 id 上。
+      await _target.write(
+        BackupMergeScratchTable.profileMap,
+        'DELETE FROM $_profileMapTable WHERE dst_id = ?',
+        args: <Object?>[id],
+      );
+    }
   }
 
   /// Bookmarks dedupe-union by {book_uid, section_index, norm_char_offset,
@@ -2249,48 +2723,46 @@ class BackupMergeEngine extends BackupMergePreviewer {
     );
   }
 
-  /// Preferences are device settings -> kept (non-merge by default). The single
-  /// exception is audiobook positions (per-book content): UNION push-only so the
-  /// backup positions for books the device lacks are added, without clobbering
-  /// the device's existing positions.
+  /// 有声书播放位置（`audiobook_progress`，逐本的内容，不是设备设置）：UNION
+  /// push-only——本机没有的书补上备份里的位置，本机已有的位置不动（v182 合并偏好行
+  /// 的同一语义）。
   ///
   /// 与书库行同一道「这本书不得落进本库」闸（[_notBlockedBookKey]：删除墓碑 +
   /// `excludedBookKeys`）：被挡住的书，它的进度也不落，否则恢复后留下没有书的孤儿
-  /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。
-  Future<void> _mergeAudiobookPositionPrefs() async {
+  /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。progress key 对普通有声书
+  /// 就是 bookKey，对字幕书是 `srt_books.uid`，经源库 `srt_books` 换成该行的
+  /// `book_key` 再比。
+  Future<void> _mergeAudiobookProgress() async {
     final ({String sql, String excluded}) guard = _notBlockedBookKey(
-      _audiobookPositionBookKey,
+      'COALESCE((SELECT sb.book_key FROM $_srcAlias.srt_books AS sb '
+      'WHERE sb.uid = s.progress_key), s.progress_key)',
     );
     await _target.write(
-      BackupMergeTable.preferences,
-      'INSERT INTO preferences ("key", "value") '
-      'SELECT "key", "value" FROM $_srcAlias.preferences AS s '
-      "WHERE s.\"key\" LIKE 'audiobook_pos_%' "
-      'AND NOT EXISTS (SELECT 1 FROM preferences AS t WHERE t."key" = s."key") '
+      BackupMergeTable.audiobookProgress,
+      'INSERT INTO audiobook_progress (progress_key, position_ms, position_at) '
+      'SELECT s.progress_key, s.position_ms, ${_landedStamp('s.position_at')} '
+      'FROM $_srcAlias.audiobook_progress AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM audiobook_progress AS t '
+      'WHERE t.progress_key = s.progress_key) '
       'AND ${guard.sql}',
       args: <Object?>[guard.excluded],
     );
   }
 
-  /// `audiobook_pos_<身份>` / `audiobook_pos_at_<身份>`（位置与它的 LWW 时间戳孪生
-  /// 键）行 `s` 所属书的 bookKey。身份对普通有声书就是 bookKey
-  /// （`AudiobookRepository`），对字幕书是 `srt_books.uid`（`SrtBookRepository`），
-  /// 经源库 `srt_books` 换成该行的 `book_key` 再比。
-  static const String _audiobookPositionIdentity =
-      "CASE WHEN substr(s.\"key\", 1, 17) = 'audiobook_pos_at_' "
-      'THEN substr(s."key", 18) ELSE substr(s."key", 15) END';
-
-  String get _audiobookPositionBookKey =>
-      'COALESCE((SELECT sb.book_key FROM $_srcAlias.srt_books AS sb '
-      'WHERE sb.uid = $_audiobookPositionIdentity), '
-      '$_audiobookPositionIdentity)';
+  /// 有声书逐本播放设置（`audiobook_playback_settings`）是设备设置：与偏好表同一律，
+  /// 平时不合并；只有同机换包名的迁移（[_adoptSourcePreferences]）补本机没有的行
+  /// （v182 时这些是偏好键，走的正是 [_adoptMissingPreferences] 的 insert-if-absent）。
+  Future<void> _adoptMissingAudiobookPlaybackSettings() => _insertMissing(
+    BackupMergeTable.audiobookPlaybackSettings,
+    'progress_key',
+  );
 
   /// 用户给书改的名字（BUG-1488）。
   ///
   /// 改名不写 `epub_books.title`（那一列派生主键 `bookKey`，改列 = 换身份），而是
   /// 往 `preferences` 写一行 `…override_title://fushi://book/<bookKey>` 覆盖。
   /// 于是它撞上了本引擎「preferences 是设备设置 → 不合并」的默认律：母设备改过名
-  /// 的书合并到子设备后，子设备显示的仍是导入时的原始书名。它和 `audiobook_pos_%`
+  /// 的书合并到子设备后，子设备显示的仍是导入时的原始书名。它和有声书播放位置
   /// 一样是**内容**（跟着书走，不是这台设备的偏好），必须合并。
   ///
   /// 裁决 last-write-wins（BUG-1502），与 [_mergeReaderPositions] /
@@ -2346,8 +2818,11 @@ class BackupMergeEngine extends BackupMergePreviewer {
   ///   `local_audio_*.db` files yet never registered them — the pack's
   ///   pronunciation audio silently never worked.
   ///
-  /// [BackupService] re-homes the embedded paths onto this device's support dir
-  /// afterwards (by filename), for adopted and appended entries alike.
+  /// The paths need no re-homing here: a format-2 blob stores logical paths
+  /// (`fushi-root://support/local_audio/<name>`, resolved on this device), and
+  /// a format-1 (v182) blob was converted by the single v182 → v183 rule when
+  /// it was migrated (`_migrateBackupBlob` → `V182LocalAudioCopies`), before
+  /// this merge reads it.
   Future<void> _mergeAudioSourcePrefs() async {
     for (final String key in _audioSourcePrefKeys) {
       final String? src = await _readPrefValue(key, isSrc: true);
@@ -2369,13 +2844,12 @@ class BackupMergeEngine extends BackupMergePreviewer {
     }
   }
 
-  /// Internal local-audio copies are named `local_audio_<digits>.db` and land
-  /// flat in the support dir with the SAME name on every device, so the
-  /// filename is their identity across machines (timestamp + pid naming makes
-  /// two different files with one name practically impossible).
-  static final RegExp _internalLocalAudioName = RegExp(
-    r'^local_audio_\d+\.db$',
-  );
+  /// Internal local-audio copies are named `local_audio_<digits>.db`
+  /// ([kLocalAudioCopyDbName]) and land in the library directory with the SAME
+  /// name on every device, so the filename is their identity across machines
+  /// (timestamp + pid naming makes two different files with one name
+  /// practically impossible).
+  static final RegExp _internalLocalAudioName = kLocalAudioCopyDbName;
 
   /// Identity of a local-audio registry entry's [path]: the filename for an
   /// internal copy (paths differ per device, the name does not), the full path
@@ -2610,7 +3084,8 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.mangaChapterProgress => const BackupMergeOwnStep(
-    'chapter states live in the book rows carried by bookContent',
+    'manga_chapter_states through MangaProgressStore.adoptBackupStates '
+    '(per-shape owner verdict and landing broadcast, BUG-5841)',
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.dictionaries => const BackupMergeOwnStep(
@@ -2629,11 +3104,11 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
     'push-only union of reachable video_books (+ carried files)',
   ),
   SyncKindId.videoProgress => const BackupMergeOwnStep(
-    'positions ride on the video_books rows (bookContent-style union)',
+    'video_progress position / completed LWW (_mergeVideoProgress)',
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.audiobookProgress => const BackupMergeOwnStep(
-    'audiobook position prefs union (_mergeAudiobookPositionPrefs)',
+    'audiobook_progress union (_mergeAudiobookProgress)',
     kernelPending: 'BUG-5721',
   ),
   SyncKindId.aggregate => const BackupMergeOwnStep(
@@ -2652,6 +3127,12 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
   SyncKindId.collections => const BackupMergeViaKernel(),
   SyncKindId.tags => const BackupMergeViaKernel(),
   SyncKindId.mediaLinks => const BackupMergeViaKernel(),
+  SyncKindId.bookFinishMarks => const BackupMergeExcluded(
+    'the mark pair (completed_at + completed_stamp_at) lives on epub_books, '
+    'which bookContent copies row-wise for books this device lacks; books '
+    'both sides already have keep their local mark (the kernel lands into '
+    'epub_books, the direct-write table bookContent owns)',
+  ),
   SyncKindId.videoMetadata => const BackupMergeOwnStep(
     'scrape metadata rides on the video_books rows',
   ),
@@ -2730,6 +3211,8 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       // v172：本地 MV 自动匹配缓存——本机文件算出来的，必须本机重算。
       'music_video_prints',
       'music_video_match_checks',
+      // v185：自动导入歌单的列表文件指纹——本机那份文件的事实，设备本地。
+      'music_playlist_file_imports',
       // v135：游戏 VNDB 配音表缓存——本机取得的缓存，按需重取。
       'game_voice_casts',
       // v133：音乐刮削三表（键含本机路径派生的 track_uid），设备本地。
@@ -2741,6 +3224,12 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       // v137：字幕书与远端音频的绑定。服务器配置 id 只在本机设置里有意义，合并进来
       // 只会造出指向不存在服务器的绑定。
       'remote_audio_bindings',
+      // v187：互联 host 的 progress-only 记录——client 重建，合并进来会给本机种下别处
+      // host 替别的 client 记的进度。
+      'progress_only_books',
+      'progress_only_positions',
+      'progress_only_manga_series',
+      'progress_only_manga_chapters',
       // v153：服务器托管词典的本机目录。键含本机配对的 hostId（老配对是本机记的服务器
       // 地址），目录列由本机刷新建立；顺序 / 开关随配置快照走，不靠备份合并。
       'remote_dictionary_metadata',

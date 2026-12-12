@@ -48,6 +48,12 @@ import io.flutter.plugin.common.MethodChannel;
  */
 public final class ProcessExitChannel {
     private static final String METHOD_CONSUME = "consumeExitReports";
+    /**
+     * Java 堆当前用量（Dart 门面 {@code lib/src/diagnostics/java_heap_probe.dart}）：内存采样的
+     * {@code java=…MB} 项。BUG-5938：WebView 拦截响应的页图字节经平台通道在 Java 堆里各拷一份，
+     * 堆顶到 256 MB 就 OutOfMemoryError，而采样里只有 RSS / malloc，看不出涨的是 Java 堆。
+     */
+    private static final String METHOD_JAVA_HEAP = "javaHeap";
     private static final String PREFS = "fushi_process_exit";
     private static final String KEY_LAST_EXIT_TS = "last_reported_exit_ts";
     private static final String KEY_TRIMS = "trim_events";
@@ -159,6 +165,10 @@ public final class ProcessExitChannel {
         registerTrimCallbacks(appContext);
         final Handler main = new Handler(Looper.getMainLooper());
         return (call, result) -> {
+            if (METHOD_JAVA_HEAP.equals(call.method)) {
+                result.success(javaHeap());
+                return;
+            }
             if (!METHOD_CONSUME.equals(call.method)) {
                 result.notImplemented();
                 return;
@@ -176,6 +186,16 @@ public final class ProcessExitChannel {
                 }
             });
         };
+    }
+
+    /** 已用 = 已向系统要的堆减其中的空闲；max = 堆上限（largeHeap 与否由清单决定）。 */
+    @NonNull
+    static Map<String, Object> javaHeap() {
+        final Runtime runtime = Runtime.getRuntime();
+        final Map<String, Object> out = new HashMap<>();
+        out.put("used", runtime.totalMemory() - runtime.freeMemory());
+        out.put("max", runtime.maxMemory());
+        return out;
     }
 
     private static synchronized void registerTrimCallbacks(Context appContext) {

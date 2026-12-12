@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show TableUpdateQuery, TableInfo;
@@ -269,7 +268,7 @@ class LibraryCorpusService {
     }();
   }
 
-  static Future<int> _openInBackground(String dir) => Isolate.run(
+  static Future<int> _openInBackground(String dir) => runIsolateWithRoots(
     () => FushiCorpusIndex.open(dir).address,
     debugName: 'fushi-corpus-open',
   );
@@ -287,7 +286,7 @@ class LibraryCorpusService {
   static Future<T> _inIsolate<T>(
     int address,
     T Function(FushiCorpusIndex index) body,
-  ) => Isolate.run(() => body(FushiCorpusIndex.attach(address)));
+  ) => runIsolateWithRoots(() => body(FushiCorpusIndex.attach(address)));
 
   static List<CorpusDocInfo> Function(FushiCorpusIndex) _docsOp(
     CorpusSourceKind kind, [
@@ -545,7 +544,7 @@ class LibraryCorpusService {
     Uint8List raw,
     String hint,
     int? durationMs,
-  ) => Isolate.run(
+  ) => runIsolateWithRoots(
     () => FushiLyrics.parse(raw, hint: hint, durationMs: durationMs),
   );
 

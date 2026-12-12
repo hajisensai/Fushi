@@ -53,6 +53,11 @@ abstract final class BackupMergeDatabaseHandle {
       'kProfileFallbackIdPrefKey',
       'kWorkProfileSessionPrefKey',
     },
+    // 组合阶段 6 的备份合并规则：设置树（不可变值）与旧 category → pref 键的纯映射。
+    'package:fushi/src/profile/combo/fushi_settings_tree.dart': <String>{
+      'fushiSettingsTree',
+      'normalizeLegacySettingKey',
+    },
     'package:fushi/src/sync/backup_path_rebase.dart': <String>{
       'joinPrefTag',
       'splitPrefTag',
@@ -67,13 +72,16 @@ abstract final class BackupMergeDatabaseHandle {
       'AdoptedProgressWrite',
       'FavoriteSentence',
       'ReaderCharAnchor',
+      'ReaderProgressGuard',
       'SourceNewer',
     },
     'package:fushi_core/fushi_core.dart': <String>{
+      'MangaChapterStateRow',
       'MediaCollectionRow',
       'MediaKind',
       'MediaLinkKind',
       'MediaPrivacyClock',
+      'StoredPath',
       'SyncDeletionTombstoneRow',
       'SyncTombstoneKind',
       'TagHostKind',
@@ -96,6 +104,22 @@ abstract final class BackupMergeDatabaseHandle {
       'isNetworkOnlyVideoPath',
       'kNetworkStreamSchemes',
       'kSourceLibrarySftpScheme',
+    },
+    'package:fushi_engine/profile/combo/combo_rows.dart': <String>{
+      'ComboRole',
+      'decodeComboRows',
+      'kComboRoleKey',
+    },
+    'package:fushi_engine/profile/combo/combo_share.dart': <String>{
+      'mergeComboProfileRows',
+    },
+    'package:fushi_engine/profile/combo/settings_tree.dart': <String>{
+      'SettingKey',
+      'SettingsTree',
+      'kComboSyntheticCategory',
+    },
+    'package:fushi_engine/profile/profile_document.dart': <String>{
+      'uniqueProfileNameAmong',
     },
     'package:fushi_engine/sync/aggregate_merge_service.dart': <String>{
       'AggregateMergeService',
@@ -121,6 +145,7 @@ abstract final class BackupMergeDatabaseHandle {
       'GameIdentityUnknown',
     },
     'package:fushi_engine/sync/kinds/manifest_kind.dart': <String>{
+      'BookFinishMarksManifestKind',
       'CollectionsManifestKind',
       'HostedManifestKind',
       'ManifestKind',
@@ -132,6 +157,9 @@ abstract final class BackupMergeDatabaseHandle {
       'SyncKind',
       'SyncKindId',
       'kSyncKinds',
+    },
+    'package:fushi_engine/sync/local_audio_library_store.dart': <String>{
+      'kLocalAudioCopyDbName',
     },
     'package:fushi_engine/sync/media_link_sync.dart': <String>{
       'MediaLinkManifest',

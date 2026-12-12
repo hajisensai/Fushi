@@ -159,7 +159,7 @@ void main() {
     expect(
       containsCodeLine(
         refresh,
-        'if (_controller == null || _restoreInFlight || _lyricsMode) return;',
+        'if (_controller == null || _restoreInFlight || _lyrics.mode) return;',
       ),
       isTrue,
     );
@@ -167,7 +167,7 @@ void main() {
     // 取样在飞期间进了歌词模式：晚到的正文快照不得 arrive。
     expect(
       refreshCode.indexOf(
-        'if (_lyricsMode) return;',
+        'if (_lyrics.mode) return;',
         refreshCode.indexOf('await _takeStableProgressSnapshot('),
       ),
       isNonNegative,

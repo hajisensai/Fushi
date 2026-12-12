@@ -373,10 +373,11 @@ mixin _HostServiceEndpoints on _InterconnectSession
   /// 非 2xx / 握手失败 / 网络异常抛出，由 [RemoteCoverImage] 转占位图。
   /// 磁盘封面缓存命名空间 = 当前对端的**配对凭据**哈希：换 IP 不变（同一对端、
   /// 封面没变，不重下，BUG-847）；换对端 / 重新配对（token 必换）→ 新命名空间，
-  /// 上一台对端的同名条目封面不再串味。未解析会话时回退全局 token。
+  /// 上一台对端的同名条目封面不再串味。未解析会话时没有凭据可用（v185 起没有全局
+  /// 回落凭据），落空命名空间。
   @override
   String get coverCacheNamespace {
-    final String identity = _activeToken ?? _token ?? '';
+    final String identity = _activeToken ?? '';
     return 'ic${identity.hashCode.toRadixString(16)}';
   }
 

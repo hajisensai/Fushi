@@ -12,6 +12,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
@@ -393,7 +394,7 @@ void main() {
     addTearDown(db.close);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     final _FakeBrowser browser = _FakeBrowser();
     await _pump(
       tester,
@@ -429,7 +430,7 @@ void main() {
 
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     expect(() => app.prefsRepo, throwsStateError);
     await expectLater(loadMusicServerBrowsers(app), throwsStateError);
     await expectLater(loadMixedServerAlbums(app), throwsStateError);
@@ -487,7 +488,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
 
     expect(
       (await loadMusicServerBrowsers(app)).whereType<YoutubeMusicClient>(),
@@ -510,7 +511,10 @@ void main() {
       ),
     );
     expect(item.path, 'fushi-music-youtube://video/dQw4w9WgXcQ');
-    expect(item.coverPath, 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+    expect(
+      item.coverPath,
+      'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+    );
     await prefs.setMusicYoutubeEnabled(false);
     expect(
       (await loadMusicServerBrowsers(app)).whereType<YoutubeMusicClient>(),
@@ -532,7 +536,7 @@ void main() {
       final AppModel app = AppModel(testPlatformServices())
         ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
         ..wireDatabaseForTesting(db)
-        ..wireMusicPluginManagerForTesting(_noPlugins());
+        ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
       expect(identical(app.prefsRepo, prefs), isTrue);
 
       expect(

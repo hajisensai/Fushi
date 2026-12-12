@@ -596,7 +596,7 @@ void main() {
           // 第 9 项「Enter 进正文光标查词」属于焦点导航（实验开关），与
           // reader_vn_lookup_jump_itest 一样先打开、finally 里还原。
           final bool baseFocusNavigation =
-              appModel.experimentalFocusNavigationEnabled;
+              appModel.prefsRepo.experimentalFocusNavigationEnabled;
           await enableFocusNavigation(tester);
           expect(await seedDictionary(tester), isTrue);
           final ReaderFushiSource source = ReaderFushiSource.instance;
@@ -633,7 +633,7 @@ void main() {
             await _close(tester);
             await source.setReaderViewMode(baseViewMode);
             await source.setReaderWritingMode(baseWritingMode);
-            await appModel.setExperimentalFocusNavigationEnabled(
+            await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(
               baseFocusNavigation,
             );
           }

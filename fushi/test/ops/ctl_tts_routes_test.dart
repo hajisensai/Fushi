@@ -28,7 +28,6 @@ import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show registerMangaAudio;
@@ -47,11 +46,14 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_tts.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import '../helpers/real_until.dart';
 
 /// 只覆盖漫画有声路由用到的 AppModel 面：库、数据目录、模块门、只读态。
 class _TtsTestModel extends AppModel {
-  _TtsTestModel(this._db, this._dir) : super(testPlatformServices());
+  _TtsTestModel(this._db, this._dir) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final FushiDatabase _db;
   final Directory _dir;
@@ -64,7 +66,22 @@ class _TtsTestModel extends AppModel {
   Directory get databaseDirectory => _dir;
 
   @override
-  bool moduleEnabled(ModuleId module) => !disabled.contains(module);
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TtsTestModelPrefs
+            ? prefsRepo
+            : _TtsTestModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TtsTestModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TtsTestModelPrefs extends PreferencesRepository {
+  _TtsTestModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TtsTestModel _app;
+
+  @override
+  bool moduleEnabled(ModuleId module) => !_app.disabled.contains(module);
 }
 
 class _Ref implements WidgetRef {
@@ -281,7 +298,7 @@ void main() {
         bookKey: bookKey,
         title: '第1巻',
         epubPath: 'manga.json',
-        extractDir: volDir.path,
+        extractDir: rootRegistry.toStored(volDir.path),
         // 漫画卷的 chapterCount 是页数（MangaImporter 落库约定）。
         chapterCount: 3,
         chaptersJson: '[]',
@@ -294,7 +311,7 @@ void main() {
         bookKey: 'novel',
         title: '小説',
         epubPath: 'x.epub',
-        extractDir: '/x/novel',
+        extractDir: rootRegistry.toStored('/x/novel'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -767,6 +784,7 @@ void main() {
     expect(consent, isTrue);
     expect(result, containsPair('taskId', wire));
     expect(result, containsPair('status', 'running'));
+    // 屏障：标注进度在标注器那次调用返回后才记一页。
     await until(() => tasks.taskFor(bookKey)?.progressDone == 1);
     expect(annotator.calls, 1);
 
@@ -942,6 +960,7 @@ void main() {
         (await call('POST', '$item/render'))! as Map<String, Object?>;
     expect(queued['taskId'], wire);
     expect(queued['render'], containsPair('voice', 'v1'));
+    // 屏障：生成器已开跑这一份，同一卷再提交应回「已在排」。
     await until(() => renderRunner.runs == 1);
     final Map<String, Object?> again =
         (await call('POST', '$item/render'))! as Map<String, Object?>;
@@ -969,6 +988,7 @@ void main() {
     final (_, Future<OpUndoOutcome> Function() undo) = await runOp(
       'tts.manga.render-cancel',
     );
+    // 屏障：op 的任务状态由队列里这份作业派生。
     await until(
       () => queue.latestFor(bookKey)!.status == TtsRenderJobStatus.cancelled,
     );
@@ -978,6 +998,7 @@ void main() {
     await expectLater(call('POST', '$item/render/cancel'), failure(404));
 
     expect((await undo()).status, OpUndoStatus.done);
+    // 屏障：撤销重新排上的作业已开跑（生成器第二次起跑），此刻不该是终态。
     await until(() => renderRunner.runs == 2);
     expect(queue.latestFor(bookKey)!.isTerminal, isFalse);
   });
@@ -1081,7 +1102,10 @@ void main() {
     expect(r1, containsPair('durationMs', 2001));
     AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
     expect(row!.alignmentFormat, kMangaAlignmentFormat);
-    expect(row.alignmentPath, first.absolute.path);
+    expect(
+      rootRegistry.resolveNullable(row.alignmentPath),
+      first.absolute.path,
+    );
     expect(await db.getCuesForBook(bookKey), hasLength(2));
 
     final File second = await writeExternalManifest(
@@ -1093,7 +1117,9 @@ void main() {
       coded(409, 'manga_audio_exists', first.absolute.path),
     );
     expect(
-      (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      rootRegistry.resolveNullable(
+        (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
+      ),
       first.absolute.path,
     );
 
@@ -1114,8 +1140,11 @@ void main() {
 
     expect((await undoSecond()).status, OpUndoStatus.done);
     row = await db.getAudiobookByBookKey(bookKey);
-    expect(row!.alignmentPath, first.absolute.path);
-    expect(jsonDecode(row.audioPathsJson!) as List<dynamic>, hasLength(2));
+    expect(
+      rootRegistry.resolveNullable(row!.alignmentPath),
+      first.absolute.path,
+    );
+    expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), hasLength(2));
     final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
     expect(cues.map((AudioCueRow c) => c.cueText), <String>[
       'line 0',
@@ -1362,7 +1391,7 @@ void main() {
     expect(rows.map((AudioCueRow c) => c.endMs), <int>[1500, 1200, 1500]);
     final Audiobook? book = await AudiobookRepository(
       db,
-    ).findByBookKey(bookKey);
+    ).registrationForBook(bookKey);
     expect(book!.audioPaths![0], endsWith(l0.file));
     // 断点原在第 3 句（p1b0）的 600 ms 处；第 1 句换了不归零，第 3 句自己也换了 →
     // 从第 3 句开头接着听。
@@ -1416,7 +1445,7 @@ void main() {
       Future<MangaRenderManifest> extManifest() async =>
           (await MangaRenderManifest.load(external))!;
       Future<Audiobook> book() async =>
-          (await AudiobookRepository(db).findByBookKey(bookKey))!;
+          (await AudiobookRepository(db).registrationForBook(bookKey))!;
 
       // 换本地音频：外部清单这句换成整形后的文件，写在外部目录里，登记仍指向外部清单。
       final (
@@ -1627,6 +1656,7 @@ void main() {
       params: <String, String>{'key': wire, 'name': '太郎'},
     );
     expect(r1, containsPair('taskId', wire));
+    // 屏障：生成器开跑时作业的逐句请求已经定了。
     await until(() => renderRunner.runs == 1);
     final TtsRenderJob job1 = queue.latestFor(bookKey)!;
     expect(job1.lineRequests.single.lineId, 'p0b0');

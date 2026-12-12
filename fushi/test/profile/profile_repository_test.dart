@@ -264,6 +264,90 @@ void main() {
       );
     });
 
+    // BUG-5990：同步 / 互联开关是这台设备的通道状态。以前它们随 Profile 走，切到一个
+    // 从没开过同步的 Profile（快照里没有这些键）时 apply 的剪枝把它们删回默认（关）：
+    // 配对还在，开关却关了。
+    const Map<String, String> deviceChannelPrefs = <String, String>{
+      'sync_interconnect_enabled': 'b:true',
+      'sync_server_enabled': 'b:true',
+      'sync_auto_enabled': 'b:true',
+      'interconnect_sync_auto': 'b:true',
+      'interconnect_sync_content': 'b:true',
+      'interconnect_sync_manga_content': 'b:true',
+      'backup_merge_import_settings': 'b:true',
+      'network_proxy_mode': 's:system',
+      'update_auto_install': 'b:true',
+      'desktop_close_to_tray': 'b:true',
+    };
+
+    test('BUG-5990: switching to a profile that never had sync on keeps this '
+        "device's sync / interconnect switches", () async {
+      final db = await _openDb();
+      final repo = _repo(db);
+      // 老 Profile 建于开同步之前：快照里只有普通设置。
+      final older = await repo.createProfile('Older');
+      await db.setPref('font_size', '16');
+      await repo.snapshotCurrentSettings(older);
+
+      for (final MapEntry<String, String> e in deviceChannelPrefs.entries) {
+        await db.setPref(e.key, e.value);
+      }
+      final current = await repo.createProfile('Current');
+      await repo.snapshotCurrentSettings(current);
+      expect(
+        (await _prefKeys(
+          db,
+          current,
+        )).intersection(deviceChannelPrefs.keys.toSet()),
+        isEmpty,
+        reason: '设备通道键不进 Profile 快照',
+      );
+
+      await repo.applyProfile(older);
+
+      for (final MapEntry<String, String> e in deviceChannelPrefs.entries) {
+        expect(
+          await db.getPref(e.key),
+          e.value,
+          reason: '${e.key} 被切 Profile 剪回了默认',
+        );
+      }
+      expect(await db.getPref('font_size'), '16', reason: '普通设置照常随 Profile');
+    });
+
+    test('BUG-5990: a snapshot captured before the fix cannot write its stale '
+        'sync switch values back', () async {
+      final db = await _openDb();
+      final repo = _repo(db);
+      final pid = await repo.createProfile('Legacy');
+      // 修复前的快照：那时设备通道键随 Profile，快照里存着「关」。
+      await db.replaceProfileSettings(pid, <ProfileSettingsCompanion>[
+        for (final String key in deviceChannelPrefs.keys)
+          ProfileSettingsCompanion.insert(
+            profileId: pid,
+            category: 'pref',
+            key: key,
+            value: 'b:false',
+          ),
+        ProfileSettingsCompanion.insert(
+          profileId: pid,
+          category: 'pref',
+          key: 'font_size',
+          value: '20',
+        ),
+      ]);
+      for (final MapEntry<String, String> e in deviceChannelPrefs.entries) {
+        await db.setPref(e.key, e.value);
+      }
+
+      await repo.applyProfile(pid);
+
+      for (final MapEntry<String, String> e in deviceChannelPrefs.entries) {
+        expect(await db.getPref(e.key), e.value, reason: e.key);
+      }
+      expect(await db.getPref('font_size'), '20');
+    });
+
     test(
       'BUG-1019: audiobook progress/speed + override_title survive a '
       'profile switch (not snapshotted, not pruned, not restored stale)',
@@ -274,9 +358,12 @@ void main() {
             'src:reader_fushi:override_title://reader_fushi/'
             'reader_fushi/fushi://book/我的书';
 
+        // v183 起有声书位置 / 倍速在 audiobook_progress / audiobook_playback_settings
+        // 里，Profile 快照只碰偏好表，结构上就带不走它们。
+        final AudiobookStateStore state = AudiobookStateStore(db);
         final pid = await repo.createProfile('A');
-        await db.setPref('audiobook_pos_bookA', '111');
-        await db.setPref('audiobook_speed_bookA', '2.0');
+        await state.putPosition('bookA', positionMs: 111, stampMs: 1);
+        await state.setSpeed('bookA', 2.0);
         await db.setPref(overrideTitleKey, '"新书名"');
         await db.setPref('font_size', '16');
         await repo.snapshotCurrentSettings(pid);
@@ -284,35 +371,27 @@ void main() {
         // 1) snapshot never contains progress/override keys.
         final keys = await _prefKeys(db, pid);
         expect(keys, contains('font_size'));
-        expect(keys, isNot(contains('audiobook_pos_bookA')));
-        expect(keys, isNot(contains('audiobook_speed_bookA')));
         expect(keys, isNot(contains(overrideTitleKey)));
 
         // 2) live progress written AFTER the snapshot survives the apply —
         //    neither pruned (the old "progress reset to 0") nor overwritten.
-        await db.setPref('audiobook_pos_bookA', '999');
-        await db.setPref('audiobook_speed_bookA', '1.25');
+        await state.putPosition('bookA', positionMs: 999, stampMs: 2);
+        await state.setSpeed('bookA', 1.25);
         await repo.applyProfile(pid);
-        expect(await db.getPref('audiobook_pos_bookA'), '999');
-        expect(await db.getPref('audiobook_speed_bookA'), '1.25');
+        expect((await state.position('bookA')).positionMs, 999);
+        expect((await state.playbackPrefs('bookA')).speed, 1.25);
         expect(await db.getPref(overrideTitleKey), '"新书名"');
       },
     );
 
-    test('BUG-1019: stale excluded keys inside an OLD snapshot are neither '
-        'restored nor allowed to delete live values', () async {
+    test('BUG-1019: applying a profile neither prunes nor overwrites live '
+        'audiobook state', () async {
+      // v182 旧快照里抓到的 `audiobook_speed_*` 行由 v183 `i2/state` 段删掉；
+      // 应用 Profile 只碰偏好表，有声书状态在自己的表里。
       final db = await _openDb();
       final repo = _repo(db);
       final pid = await repo.createProfile('Old');
-
-      // Simulate a pre-fix snapshot that captured progress/speed rows.
       await db.replaceProfileSettings(pid, <ProfileSettingsCompanion>[
-        ProfileSettingsCompanion.insert(
-          profileId: pid,
-          category: 'pref',
-          key: 'audiobook_speed_bookA',
-          value: '3.0', // months-old stale speed
-        ),
         ProfileSettingsCompanion.insert(
           profileId: pid,
           category: 'pref',
@@ -321,14 +400,14 @@ void main() {
         ),
       ]);
 
-      await db.setPref('audiobook_speed_bookA', '1.5'); // live truth
-      await db.setPref('audiobook_pos_bookA', '4242'); // live progress
+      final AudiobookStateStore state = AudiobookStateStore(db);
+      await state.setSpeed('bookA', 1.5); // live truth
+      await state.putPosition('bookA', positionMs: 4242, stampMs: 1);
       await repo.applyProfile(pid);
 
-      // Stale snapshot speed must NOT clobber the live one ("速度飞快" symptom)
-      // and the live position must NOT be pruned ("进度 0" symptom).
-      expect(await db.getPref('audiobook_speed_bookA'), '1.5');
-      expect(await db.getPref('audiobook_pos_bookA'), '4242');
+      // 「速度飞快」「进度 0」两个症状都不会出现。
+      expect((await state.playbackPrefs('bookA')).speed, 1.5);
+      expect((await state.position('bookA')).positionMs, 4242);
       expect(await db.getPref('font_size'), '20'); // normal restore still works
     });
 

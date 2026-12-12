@@ -10,6 +10,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -304,8 +305,7 @@ void main() {
       );
       expect(
         await DictionaryRepository.adoptCatalogPlacement(
-          db,
-          hostId: 'h1',
+          HostKeyedScope.forTesting(db, 'h1'),
           name: 'R',
         ),
         isTrue,
@@ -318,8 +318,7 @@ void main() {
       // 没有目录行的 host：不动。
       expect(
         await DictionaryRepository.adoptCatalogPlacement(
-          db,
-          hostId: 'h9',
+          HostKeyedScope.forTesting(db, 'h9'),
           name: 'R',
         ),
         isFalse,
@@ -448,9 +447,9 @@ void main() {
       expect(placement['h1/Y'], 'order=4 hidden=false');
     });
 
-    test('AppModel 的删除入口（单本 / 全部）都接上这一步', () {
+    test('词典维护服务的删除入口（单本 / 全部）都接上这一步', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/models/dictionary_maintenance_service.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
       String body(String signature) {
         final int start = src.indexOf(signature);
@@ -461,19 +460,19 @@ void main() {
       final String single = body('Future<void> deleteDictionary(Dictionary');
       expect(
         single.indexOf('catalogHandoverOf('),
-        lessThan(single.indexOf('dictRepo.deleteDictionaryMeta(')),
+        lessThan(single.indexOf('_dictRepo.deleteDictionaryMeta(')),
         reason: '本机行的位置与开关要在删行之前取',
       );
       expect(
         single.indexOf('releaseCatalogRowsOf('),
-        greaterThan(single.indexOf('dictRepo.deleteDictionaryMeta(')),
+        greaterThan(single.indexOf('_dictRepo.deleteDictionaryMeta(')),
       );
       final String all = body('Future<void> deleteDictionaries() async {');
       expect(
         all.indexOf('catalogHandoverOf('),
-        lessThan(all.indexOf('dictRepo.clearDictionaryMetadata()')),
+        lessThan(all.indexOf('_dictRepo.clearDictionaryMetadata()')),
       );
-      expect(all, contains('dictRepo.releaseCatalogRowsOf(released)'));
+      expect(all, contains('_dictRepo.releaseCatalogRowsOf(released)'));
     });
   });
 

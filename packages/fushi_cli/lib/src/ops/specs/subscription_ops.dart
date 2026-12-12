@@ -14,9 +14,9 @@
 /// 三个面一致。声明都是 `const`：CLI 命令按对象引用（`CtlCommandSpec.op`）。
 library;
 
-import '../../ctl_routes.dart' show CtlCall;
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ctl_routes.dart' show CtlCall;
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 订阅能力的操作种类（每个挂载面各一条 [OpSpec]）。
 enum SubscriptionOpKind {

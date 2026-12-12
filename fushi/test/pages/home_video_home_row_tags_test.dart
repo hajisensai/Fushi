@@ -33,6 +33,8 @@ import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// BUG-1808：视频首页（[VideoLibrarySection.home]）横滚行卡必须画用户标签。
 ///
 /// series-first 拆分把墙格从首页移去「系列 / 全部视频」后，首页只剩 hero + 三条
@@ -139,14 +141,16 @@ void main() {
   }
 
   /// 有播放痕迹（未看完）→ 进首屏继续观看区（FushiContinueSpotlight）。
-  Future<void> seedInProgress(String uid, String title) => db.upsertVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
-      lastPositionMs: const Value<int>(60000),
-    ),
-  );
+  Future<void> seedInProgress(String uid, String title) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(title),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
+      ),
+    );
+    await seedVideoProgress(db, uid, positionMs: 60000);
+  }
 
   /// 一部最近刚播放（`lastPlayedAt` = 现在）的在看合集：它是继续观看的第一项、
   /// 占首屏主卡，其余在看条目落到首屏小卡。返回合集 id。
@@ -159,10 +163,16 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/hero-decoy'),
         title: const Value<String>('HeroDecoy Ep1'),
-        videoPath: const Value<String>('/abs/hero-decoy.mp4'),
-        lastPositionMs: const Value<int>(60000),
-        lastPlayedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/hero-decoy.mp4'),
+        ),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      'video/hero-decoy',
+      positionMs: 60000,
+      playedAt: DateTime.now().millisecondsSinceEpoch,
     );
     await db.addToCollection(cid, MediaKind.video, 'video/hero-decoy');
     return cid;
@@ -244,7 +254,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/fresh'),
         title: const Value<String>('Fresh Show'),
-        videoPath: const Value<String>('/abs/fresh.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/fresh.mp4')),
         importedAt: Value<int>(nowMs),
       ),
     );
@@ -279,16 +289,24 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/next-ep1'),
         title: const Value<String>('NextShow Ep1'),
-        videoPath: const Value<String>('/abs/next-ep1.mp4'),
-        lastPositionMs: const Value<int>(60000),
-        completedAt: Value<DateTime>(DateTime.now()),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/next-ep1.mp4'),
+        ),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      'video/next-ep1',
+      positionMs: 60000,
+      completedAt: DateTime.now(),
     );
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value<String>('video/next-ep2'),
         title: const Value<String>('NextShow Ep2'),
-        videoPath: const Value<String>('/abs/next-ep2.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/next-ep2.mp4'),
+        ),
       ),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/next-ep1');
@@ -323,7 +341,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/fresh-ep1'),
         title: const Value<String>('FreshShow Ep1'),
-        videoPath: const Value<String>('/abs/fresh-ep1.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/fresh-ep1.mp4'),
+        ),
         importedAt: Value<int>(nowMs),
       ),
     );

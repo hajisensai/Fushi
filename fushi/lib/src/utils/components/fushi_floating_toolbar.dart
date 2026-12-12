@@ -208,6 +208,30 @@ fushiFloatingToolbarPalette(
 double fushiAppleFloatingExtent(BuildContext context) =>
     fushiAppleCompact(context) ? 36 * fushiAppleMacScale(context) : 44;
 
+/// [FushiFloatingToolbar] 单行按钮的水平几何：[slot] 是一颗按钮连同它后面那道缝占的
+/// 宽度，[chrome] 是胶囊两端内边距扣掉最后一道缝之后的宽度（n 颗按钮的胶囊宽 =
+/// `chrome + n × slot`）。MD3 = 48dp 按钮 + 4 缝、胶囊两端各 8，再整体乘胶囊缩放
+/// [kFushiFloatingCapsuleScale]；Apple = bar button 边长（[fushiAppleFloatingExtent]）
+/// 无缝、两端各 4。给页面算「平铺几颗、其余收进⋯」用。
+({double slot, double chrome}) fushiFloatingToolbarRowGeometry(
+  BuildContext context,
+) => isGlassDesign(context)
+    ? (slot: fushiAppleFloatingExtent(context), chrome: 8)
+    : (
+        slot:
+            (kMinInteractiveDimension + kFushiFloatingToolbarItemGap) *
+            kFushiFloatingCapsuleScale,
+        chrome:
+            (2 * kFushiFloatingToolbarPadding - kFushiFloatingToolbarItemGap) *
+            kFushiFloatingCapsuleScale,
+      );
+
+/// 页头工具钮（含头像钮）的边长：M3E 最小触控边长；Apple 悬浮胶囊按钮边长
+/// （[fushiAppleFloatingExtent]）。
+double fushiHeaderToolExtent(BuildContext context) => isGlassDesign(context)
+    ? fushiAppleFloatingExtent(context)
+    : kMinInteractiveDimension;
+
 /// 悬浮胶囊的装饰：全圆角 + 阴影（MD3 Elevation 3 的两层投影 / Apple 柔和单层投影
 /// + 发丝描边）。墨水屏不画阴影，改一圈 outline 切出轮廓。
 ShapeDecoration fushiFloatingPillDecoration(

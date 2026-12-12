@@ -198,10 +198,14 @@ class _FakeLibraryService
   ) async {
     final RemoteBookProgress current =
         bookProgress[bookKey] ?? RemoteBookProgress.empty;
-    bookProgress[bookKey] = resolveBookProgressSync(
-      local: current,
-      remote: progress,
-    );
+    // 与真 host 同一判定（`putBookProgress` 即无前置条件的 `resolveRegisterWrite`）。
+    bookProgress[bookKey] = resolveRegisterWrite(
+      kBookProgressRegister,
+      current: current,
+      incoming: progress,
+      expected: null,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    ).next;
   }
 
   @override
@@ -294,6 +298,7 @@ class _FakeLibraryService
       localUpdatedAtMs: current.updatedAtMs,
       remotePositionMs: positionMs < 0 ? 0 : positionMs,
       remoteUpdatedAtMs: updatedAtMs,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 }
@@ -316,7 +321,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
 
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String url, String tok) async => true,
@@ -504,7 +509,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken('wrong-token');
+    await repo.applyManualFushiClientToken('wrong-token');
 
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
@@ -655,7 +660,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: tlsBase, enabled: true, fingerprintSha256: fp),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String u, String t) async => true,
       );

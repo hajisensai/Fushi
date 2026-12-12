@@ -1,4 +1,5 @@
 // tests-for-changes: tool/git_hooks/*
+// tests-for-changes: tool/git_hooks/block_snapshots/**
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,6 +21,11 @@ import 'package:test/test.dart';
 ///     （`# fushi-hook-block-sha256 <版本> <钩子> <hex>`），本测试按安装器实际写出
 ///     的块算指纹，与 `block_version` 下登记的比对。改了块正文却没调版本号就红，
 ///     否则停在旧 ref、同为该版本的安装器会把新正文换回旧正文，`--check` 也看不出。
+///  5. 「已登记的行不改不删」同样由机器钉住（dist 节点没有 git 历史，不能读
+///     merge-base 比对）：每个已发布版本的块正文按原样存成快照
+///     `tool/git_hooks/block_snapshots/v<版本>/<钩子>.block`，只增不改；每行登记的
+///     指纹必须等于对应快照的 sha256，每份快照也必须有登记。改 / 删一行登记、改 /
+///     删一份快照，任何一边单独动都红。
 void main() {
   final String repoRoot = Directory('..').absolute.path;
   final String installer = File(
@@ -56,14 +62,13 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('fushi_hook_version_');
     repo = '${tmp.path}/repo'.replaceAll('\\', '/');
-    for (final FileSystemEntity f in Directory(
+    // 只拷钩子目录下一层的文件（block_snapshots/ 子目录由快照用例另读）。
+    for (final File f in Directory(
       '$repoRoot/tool/git_hooks',
-    ).listSync()) {
-      if (f is File) {
-        File('$repo/tool/git_hooks/${f.uri.pathSegments.last}')
-          ..createSync(recursive: true)
-          ..writeAsStringSync(f.readAsStringSync().replaceAll('\r\n', '\n'));
-      }
+    ).listSync().whereType<File>()) {
+      File('$repo/tool/git_hooks/${f.uri.pathSegments.last}')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(f.readAsStringSync().replaceAll('\r\n', '\n'));
     }
     final ProcessResult init = git(<String>['init', '-q', '-b', 'main']);
     expect(init.exitCode, 0, reason: '${init.stdout}${init.stderr}');
@@ -151,13 +156,101 @@ void main() {
       if (want[name] != got) {
         problems.add(
           '$name 的块正文与 block_version=$v 登记的不符：块正文改了就把 '
-          'block_version 调到 ${v + 1}，并在 install.sh 里新增一行 '
-          '`#   fushi-hook-block-sha256 ${v + 1} $name $got`（已登记的行不改不删）',
+          'block_version 调到 ${v + 1}，在 install.sh 里新增一行 '
+          '`#   fushi-hook-block-sha256 ${v + 1} $name $got`，并把装出来的块正文存成 '
+          'tool/git_hooks/block_snapshots/v${v + 1}/$name.block（已登记的行与快照不改不删）',
         );
       }
     }
     return problems;
   }
+
+  /// 快照目录 [dir]（`block_snapshots`）下的块正文：版本 → 钩子 → 正文（LF）。
+  Map<int, Map<String, String>> snapshots(Directory dir) {
+    final Map<int, Map<String, String>> out = <int, Map<String, String>>{};
+    if (!dir.existsSync()) return out;
+    for (final FileSystemEntity e in dir.listSync(recursive: true)) {
+      if (e is! File) continue;
+      final List<String> parts = e.uri.pathSegments;
+      final RegExpMatch? v = RegExp(
+        r'^v(\d+)$',
+      ).firstMatch(parts[parts.length - 2]);
+      final RegExpMatch? hook = RegExp(r'^(.+)\.block$').firstMatch(parts.last);
+      expect(
+        v != null && hook != null,
+        isTrue,
+        reason: '快照目录里有不认识的文件：${e.path}（只放 v<版本>/<钩子>.block）',
+      );
+      out.putIfAbsent(int.parse(v![1]!), () => <String, String>{})[hook![1]!] =
+          e.readAsStringSync().replaceAll('\r\n', '\n');
+    }
+    return out;
+  }
+
+  /// 登记行与快照对不上的地方（空 = 一一对应且指纹相等）。
+  List<String> snapshotProblems(
+    Map<int, Map<String, String>> table,
+    Map<int, Map<String, String>> snaps,
+  ) {
+    final List<String> problems = <String>[];
+    table.forEach((int v, Map<String, String> byHook) {
+      byHook.forEach((String hook, String hex) {
+        final String? text = snaps[v]?[hook];
+        if (text == null) {
+          problems.add('登记了 v$v $hook，却没有快照 block_snapshots/v$v/$hook.block');
+        } else if (sha256.convert(utf8.encode(text)).toString() != hex) {
+          problems.add('v$v $hook 的登记指纹与快照不符：已登记的行与快照都不许改');
+        }
+      });
+    });
+    snaps.forEach((int v, Map<String, String> byHook) {
+      for (final String hook in byHook.keys) {
+        if (table[v]?[hook] == null) {
+          problems.add('快照 block_snapshots/v$v/$hook.block 没有登记行：已登记的行不许删');
+        }
+      }
+    });
+    return problems;
+  }
+
+  test('已登记的行不改不删：每行登记都有该版本块正文的快照，指纹相等', () {
+    final Map<int, Map<String, String>> table = registered(installer);
+    final Map<int, Map<String, String>> snaps = snapshots(
+      Directory('$repoRoot/tool/git_hooks/block_snapshots'),
+    );
+    expect(snapshotProblems(table, snaps), isEmpty);
+    // 当前版本的每个钩子都登记了、都有快照。
+    expect(table[version]?.keys.toSet(), hookNames.toSet());
+    // 当前版本的快照就是安装器实际写出的块正文。
+    final String hooks = installOk();
+    for (final String name in hookNames) {
+      expect(
+        sha256.convert(utf8.encode(snaps[version]![name]!)).toString(),
+        blockFingerprint(File('$hooks/$name').readAsStringSync()),
+        reason: '$name：v$version 的快照不是安装器写出的块正文',
+      );
+    }
+
+    // 自检：改一行登记、删一行登记、改一份快照、删一份快照，都红。
+    Map<int, Map<String, String>> copy(Map<int, Map<String, String>> m) =>
+        <int, Map<String, String>>{
+          for (final MapEntry<int, Map<String, String>> e in m.entries)
+            e.key: <String, String>{...e.value},
+        };
+    final String some = hookNames.first;
+    final Map<int, Map<String, String>> editedLine = copy(table);
+    editedLine[version]![some] = '0' * 64;
+    expect(snapshotProblems(editedLine, snaps), isNotEmpty);
+    final Map<int, Map<String, String>> droppedLine = copy(table);
+    droppedLine[version]!.remove(some);
+    expect(snapshotProblems(droppedLine, snaps), isNotEmpty);
+    final Map<int, Map<String, String>> editedSnap = copy(snaps);
+    editedSnap[version]![some] = '${editedSnap[version]![some]}# edited\n';
+    expect(snapshotProblems(table, editedSnap), isNotEmpty);
+    final Map<int, Map<String, String>> droppedSnap = copy(snaps);
+    droppedSnap[version]!.remove(some);
+    expect(snapshotProblems(table, droppedSnap), isNotEmpty);
+  });
 
   test('每个块紧跟开始标记带版本行，值就是 block_version', () {
     final String hooks = installOk();
@@ -253,7 +346,7 @@ void main() {
       reason: '${fresh.stdout}',
     );
     expect(
-      (git(<String>['config', '--get', 'merge.fushi-i18n-json.driver']).stdout
+      (git(<String>['config', '--get', 'merge.fushi-bugs-index.driver']).stdout
               as String)
           .trim(),
       isEmpty,

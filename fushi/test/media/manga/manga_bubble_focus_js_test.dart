@@ -7,12 +7,12 @@ import 'package:fushi/src/media/manga/manga_bubble_focus_js.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart';
 
 /// 逐格读（聚焦模式）+ 文字条 / 台词栏（方案 C）：跑生成文档里**真实的**脚本片段
 /// （聚焦几何、跳气泡 / 跨页、手势归属、滚轮 / Tab、文字条换气泡与命中范围），
@@ -488,7 +488,7 @@ _bridge=function(){ return {callHandler:function(){
         bool control = false,
         bool alt = false,
         bool meta = false,
-      }) => MangaFushiPage.bubbleFocusTabStep(
+      }) => mangaBubbleFocusTabStep(
         key,
         focusActive: active,
         shift: shift,
@@ -813,7 +813,7 @@ assert.equal(fcKey,'0:3');
       for (final bool dictionaryShown in <bool>[false, true]) {
         for (final MangaReadingMode mode in MangaReadingMode.values) {
           expect(
-            MangaFushiPage.inputActionForShortcut(
+            mangaInputActionForShortcut(
               action: ShortcutAction.mangaToggleBubbleFocus,
               crossPageStep: false,
               dictionaryShown: dictionaryShown,
@@ -824,10 +824,10 @@ assert.equal(fcKey,'0:3');
         }
       }
       expect(
-        MangaFushiPage.commandKeyActions,
+        kMangaCommandKeyActions,
         contains(ShortcutAction.mangaToggleBubbleFocus),
       );
-      expect(MangaFushiPage.commandKeyBridgeTokens(registry), contains('KeyZ'));
+      expect(mangaCommandKeyBridgeTokens(registry), contains('KeyZ'));
     });
   });
 }

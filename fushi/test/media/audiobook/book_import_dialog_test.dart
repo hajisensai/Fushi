@@ -85,7 +85,7 @@ void main() {
         'lib/src/media/audiobook/book_import_dialog.dart',
       ).readAsStringSync();
       final int dialogStart = dialog.indexOf(
-        'Future<void> _importSubtitleBook(',
+        'Future<StandaloneSubtitleBookImport> _importSubtitleBook(',
       );
       expect(
         dialogStart,
@@ -106,7 +106,7 @@ void main() {
       ).readAsStringSync();
 
       final int start = source.indexOf(
-        'Future<SrtBook> importStandaloneSubtitleBook(',
+        'Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook(',
       );
       expect(
         start,

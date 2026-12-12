@@ -33,7 +33,7 @@ Future<InterconnectSyncBackend> _offlineBackend(FushiDatabase db) async {
   await repo.setFushiClientUrls(<FushiClientUrl>[
     const FushiClientUrl(url: 'http://127.0.0.1:9', enabled: true),
   ]);
-  await repo.setFushiClientToken('peer-offline-token');
+  await repo.applyManualFushiClientToken('peer-offline-token');
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => false,
   );

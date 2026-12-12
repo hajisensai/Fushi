@@ -25,4 +25,9 @@ class AndroidLifecycleService implements PlatformLifecycleService {
   @override
   Future<void> moveTaskToBack() async =>
       FushiChannels.lifecycle.invokeMethod<void>('moveTaskToBack');
+
+  /// 原生侧（`DatabaseHolderProcesses.kt`）结束 `:popup` / `:second_screen` 并等到它们退出。
+  @override
+  Future<void> stopDatabaseHolderProcesses() async =>
+      FushiChannels.lifecycle.invokeMethod<void>('stopDatabaseHolderProcesses');
 }

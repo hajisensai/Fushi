@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// 守卫：**推迟赋值的 `final` 局部变量在 `switch` 语句里赋值、之后又被闭包捕获**
 /// ——这个形状在 Dart 3.14.0 的 AOT 编译器里会崩（dart-lang/sdk#64917）。
 ///
@@ -130,42 +132,36 @@ class Picker {
   });
 
   test('进 AOT 的代码里没有「推迟赋值 final + switch 赋值 + 闭包捕获」（#64917）', () {
-    final List<Directory> roots = <Directory>[
-      Directory('lib'),
-      Directory('integration_test'),
-    ];
+    final List<String> roots = <String>['lib', 'integration_test'];
     for (final String parent in <String>['../packages', '../third_party']) {
       final Directory dir = Directory(parent);
       expect(dir.existsSync(), isTrue, reason: dir.absolute.path);
       for (final FileSystemEntity entity in dir.listSync()) {
         if (entity is Directory) {
-          final Directory lib = Directory('${entity.path}/lib');
-          if (lib.existsSync()) roots.add(lib);
+          final String lib = '${entity.path}/lib';
+          if (Directory(lib).existsSync()) roots.add(lib);
         }
       }
     }
-    expect(roots.first.existsSync() && roots[1].existsSync(), isTrue);
+    expect(
+      Directory(roots.first).existsSync() && Directory(roots[1]).existsSync(),
+      isTrue,
+    );
     expect(
       roots.where(
-        (Directory d) =>
-            d.path.replaceAll(r'\', '/').startsWith('../third_party/'),
+        (String d) => d.replaceAll(r'\', '/').startsWith('../third_party/'),
       ),
       isNotEmpty,
       reason: 'vendored 插件同样编进 release AOT，必须在扫描范围内',
     );
     int scanned = 0;
     final List<String> offenders = <String>[];
-    for (final Directory root in roots) {
-      for (final FileSystemEntity entity in root.listSync(recursive: true)) {
-        if (entity is! File) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
-        if (!path.endsWith('.dart') || path.endsWith('.g.dart')) continue;
-        scanned++;
-        for (final String name in findDeferredFinalSwitchCaptures(
-          entity.readAsStringSync(),
-        )) {
-          offenders.add('$path: $name');
-        }
+    for (final SourceFile src in <SourceFile>[
+      for (final String corpusRoot in roots) ...dartSourcesUnder(corpusRoot),
+    ]) {
+      scanned++;
+      for (final String name in findDeferredFinalSwitchCaptures(src.text)) {
+        offenders.add('${src.path}: $name');
       }
     }
     expect(scanned, greaterThan(3000), reason: '扫描根目录找错了');

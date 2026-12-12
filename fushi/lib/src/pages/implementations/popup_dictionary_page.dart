@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
@@ -9,7 +10,7 @@ import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show
         LookupSize,
         kLookupPopupEmptyHeight,
@@ -47,6 +48,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 class PopupDictionaryPage extends ConsumerStatefulWidget {
   const PopupDictionaryPage({
@@ -151,7 +153,7 @@ class PopupDictionaryPage extends ConsumerStatefulWidget {
 }
 
 class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
-    with DictionaryPageMixin {
+    with DictionaryPageMixin, StateResourceScope<PopupDictionaryPage> {
   /// 独立查词页（外部弹窗）不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;
@@ -226,7 +228,8 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
 
   // 弹窗词典页只在宿主初始化完成（偏好已装载）后出现：直接读用户的字号。
   double get _dictionaryHeadwordScale =>
-      appModel.dictionaryFontSize / appModel.defaultDictionaryFontSize;
+      appModel.prefsRepo.dictionaryFontSize /
+      appModel.prefsRepo.defaultDictionaryFontSize;
 
   @override
   void initState() {
@@ -249,11 +252,11 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     // TODO-951 症状C：开页 seed 一个常驻隐藏热槽，弹窗 WebView 冷加载一次后全程复用
     // （与 reader/video/首页查词同范式），消除「每次查词重建 WebView 露白屏一瞬」。
     // 本页只在 AppModel 初始化完成后才挂载（独立查词窗的根组件在那之前只画加载态）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _seedWarmPopup();
     });
     if (widget.autoSearchOnOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (!mounted) return;
         _lookupWidgetSource();
       });
@@ -401,7 +404,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// 内部早退。与 home_dictionary_page._seedWarmPopup 同范式。
   void _seedWarmPopup() {
     if (!mounted) return;
-    _popup.lowMemory = appModel.lowMemoryMode;
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
 
@@ -429,7 +432,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     _sourceTextCollapsed = widget.sourceTextCollapsed;
     // 热复用下的新请求独占原文视口：即便原文与上次相同也从头开始，再由原文条把被点的字
     // 滚进视口（[SourceLookupTextPanel.revealHighlight]）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted && _sourceScrollController.hasClients) {
         _sourceScrollController.jumpTo(0);
       }
@@ -447,7 +450,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     if (trimmed.isEmpty) {
       // 悬浮球「查词」/ 剪贴板为空：宿主有意推来空词，常驻热页回到只有搜索栏的
       // 初始态（隐藏上一次的结果、清空搜索框与源文本条），否则用户看到的是上一个词。
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (!mounted || widget.searchTerm.trim().isNotEmpty) return;
         setState(() {
           _popup.dismissAt(0);
@@ -459,7 +462,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       });
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       _lookupWidgetSource();
     });
@@ -764,8 +767,8 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   /// 弹窗盒子尺寸的缩放 = 界面大小（[AppModel.appUiScale]）。本页整树在
   /// [FushiAppUiScaleNeutralizer] 下（净缩放 = 1），基准常量 / 设置值必须由宿主自己乘，
   /// 与 base_source_page、global_lookup_controller 同一约定；弹窗缩放系数只放大内容与
-  /// 顶栏（[AppModel.popupUiScale]），不进盒子尺寸。
-  double get _popupBoxScale => appModel.appUiScale;
+  /// 顶栏（`PopupDictionaryEntry.popupUiScale`），不进盒子尺寸。
+  double get _popupBoxScale => appModel.themeNotifier.appUiScale;
 
   /// 驱动卡片高度的层：栈里最上面一个可见层（嵌套层与基础层一样满卡渲染、盖住下层，
   /// 用户看到的就是它）。其按内容测得的外壳高度（或「未找到」空态高度）决定卡片收到
@@ -903,17 +906,38 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     FushiDesignTokens tokens, {
     required double fullCardHeight,
     required double webViewOverflowHeight,
-  }) {
+  }) => FushiSkinSwitch(
     // M3E 顶部区域（MD3 设计系统；Apple 与墨水屏维持各自原样）：关闭钮并进搜索栏
     // 同一枚 tonal 胶囊，顶栏与源文本条之间不再画硬分隔线、改用间距区分，源文本条
     // 命中高亮走 primaryContainer。见 [_buildM3eSearchToolbar]。
-    final bool m3e = !isGlassDesign(context) && !isEinkTheme(context);
+    material: (BuildContext context) => _buildCardBody(
+      tokens,
+      fullCardHeight: fullCardHeight,
+      webViewOverflowHeight: webViewOverflowHeight,
+      tonalChrome: !isEinkTheme(context),
+    ),
+    apple: (_) => _buildCardBody(
+      tokens,
+      fullCardHeight: fullCardHeight,
+      webViewOverflowHeight: webViewOverflowHeight,
+      tonalChrome: false,
+    ),
+  );
+
+  /// [tonalChrome]：M3E tonal 顶部区域（关闭钮并进搜索胶囊、无硬分隔线、源文本
+  /// tonal 高亮、移动端浮卡投影）；否则是关闭钮 + 搜索栏 + 发丝分隔线的原样。
+  Widget _buildCardBody(
+    FushiDesignTokens tokens, {
+    required double fullCardHeight,
+    required double webViewOverflowHeight,
+    required bool tonalChrome,
+  }) {
     // 移动端的 app 外查词窗是全屏透明窗里的一张浮卡，投影不会被窗边裁掉：M3E 浮动
     // 表面用投影托起、去掉发丝描边。桌面独立窗贴着窗边，投影会被裁掉，仍靠描边勾
     // 轮廓（BUG-2166 / BUG-818），不动。
     final TargetPlatform platform = Theme.of(context).platform;
     final bool floatingSurface =
-        m3e &&
+        tonalChrome &&
         (platform == TargetPlatform.android || platform == TargetPlatform.iOS);
     final Widget? miningTarget = _buildMiningTargetButton();
     final Widget card = FushiPopupSurface(
@@ -928,7 +952,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
           // 关闭 X 渲染在 [SwipeDismissWrapper] 之外（不在其 Listener 子树内）——点 X 永远
           // 直接 [_close]（无滑出动画），不会因 X 落在可滑区里被横拖手势误判/连带播放滑动
           // 特效。横滑只裹搜索栏本体（拖它仍可滑出关闭，那是滑动这一触发行为本身的动画）。
-          if (widget.showSearchBar && m3e)
+          if (widget.showSearchBar && tonalChrome)
             _buildM3eSearchToolbar(tokens, miningTarget)
           else if (widget.showSearchBar)
             Row(
@@ -951,7 +975,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                 _buildCloseButton(),
               ],
             ),
-          if (m3e)
+          if (tonalChrome)
             const SizedBox(height: 4)
           else
             FushiDividerControl(
@@ -974,7 +998,6 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
                             (widget.embedded
                                 ? kInAppSourceViewportFraction
                                 : kExternalSourceViewportFraction),
-                        tonalHighlight: m3e,
                       ),
                     Expanded(
                       child: _buildStack(
@@ -1046,16 +1069,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     );
   }
 
-  Widget _buildSourceRegion({
-    required double maxHeight,
-    required bool tonalHighlight,
-  }) {
+  Widget _buildSourceRegion({required double maxHeight}) {
     // key 只随请求代数变：同一原文的新请求（热复用）重建本条以重新露出被点的字；窗口
     // 尺寸变化不重建（本条订阅窗口尺寸自己重排 reveal），免得缩放窗口时逐帧重建整条。
     final Widget source = SourceLookupTextPanel(
       key: ValueKey<int>(widget.searchGeneration),
       text: _sourceLookupText,
-      tonalHighlight: tonalHighlight,
       coordinateSpaceKey: _resultStackKey,
       dictionaryHeadwordScale: _dictionaryHeadwordScale,
       highlight: _sourceHighlight,
@@ -1207,6 +1226,12 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
         (appModel.overrideDictionaryTheme ?? Theme.of(context)).brightness ==
         Brightness.dark;
     final Widget layer = DictionaryPopupLayer(
+      // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
+      shortcutRouting: DictionaryPopupShortcutRouting.stack,
+      // 弹窗持焦时它自己四个动作的键经回传桥交回 Dart（app 内 popup.js 的键盘判定是关的，
+      // BUG-5968），与本 mixin 建的嵌套层同一个入口（含对话框期间不落地的门）。
+      inputSpec: dictionaryPopupInputSpec,
+      onHostInputToken: routeDictionaryPopupHostInputToken,
       // TODO-1065：独立查词窗（popup_main 宿主 / 悬浮字幕外部弹窗）跑在透明浮动窗里，
       // 圆角卡由 Flutter FushiPopupSurface 画；令弹窗 WebView `<html>` 透明，消除
       // documentElement 不透明填充铺满整窗的泛白（in-app 与桌面 global-lookup 不受影响）。
@@ -1223,8 +1248,8 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       hasChildPopup: index < _popup.entries.length - 1,
       isDark: isDark,
       topBarScale: dictionaryPopupTopBarScale(
-        appUiScale: appModel.popupUiScale,
-        dictionaryFontSize: appModel.dictionaryFontSize,
+        appUiScale: appModel.popupDictionary.popupUiScale,
+        dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
       ),
       showBorder: false,
       swipeDismissible: !isBase,

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
@@ -12,11 +12,14 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart'
     show FushiDividerControl;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// BUG-3225 同一 PR 的顶部区域 M3E 化（app 外查词窗 popup_dictionary_page）：
 /// - MD3：关闭钮并进搜索栏同一枚 tonal 胶囊（仍在横滑包装之外、点它直接关）、
@@ -25,6 +28,7 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// - Apple 设计系统：维持原布局（独立 × + 搜索胶囊 + 分隔线）。
 class _TopBarAppModel extends AppModel {
   _TopBarAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
 
@@ -32,28 +36,45 @@ class _TopBarAppModel extends AppModel {
   int get maximumTerms => 10;
 
   @override
-  double get popupMaxWidth => 400;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
     return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TopBarAppModelPrefs
+            ? prefsRepo
+            : _TopBarAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TopBarAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TopBarAppModelPrefs extends PreferencesRepository {
+  _TopBarAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 400;
 }
 
 ThemeData _theme({
@@ -166,10 +187,12 @@ void main() {
       findsNothing,
       reason: '顶栏与正文之间用间距与层级区分，不画硬分隔线',
     );
-    final SourceLookupTextPanel panel = tester.widget(
-      find.byType(SourceLookupTextPanel),
+    expect(
+      SourceLookupTextPanel.tonalHighlightOf(
+        tester.element(find.byType(SourceLookupTextPanel)),
+      ),
+      isTrue,
     );
-    expect(panel.tonalHighlight, isTrue);
 
     final FushiPopupSurface card = _outerCard(tester);
     expect(card.showBorder, isFalse, reason: '移动端 M3E 浮动表面靠投影托起');
@@ -226,10 +249,12 @@ void main() {
       ),
       findsOneWidget,
     );
-    final SourceLookupTextPanel panel = tester.widget(
-      find.byType(SourceLookupTextPanel),
+    expect(
+      SourceLookupTextPanel.tonalHighlightOf(
+        tester.element(find.byType(SourceLookupTextPanel)),
+      ),
+      isFalse,
     );
-    expect(panel.tonalHighlight, isFalse);
     expect(_outerCard(tester).showBorder, isTrue);
   });
 
@@ -243,7 +268,6 @@ void main() {
           body: SourceLookupTextPanel(
             text: 'こもる',
             onLookup: (_, __, ___) {},
-            tonalHighlight: true,
             highlight: const SourceLookupHighlight(start: 0, length: 2),
           ),
         ),

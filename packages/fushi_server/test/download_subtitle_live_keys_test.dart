@@ -25,6 +25,7 @@ import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/poll_until.dart';
 
 /// 下载管线的字幕来源跟着运行期的偏好走：服务端起来之后才写进来的 key（互联 / WebUI /
 /// ctl 写的都是同一张 preferences 表），下一个任务的字幕阶段就用上；删掉 key 就不再用；
@@ -151,7 +152,9 @@ void main() {
         originalRelativePath: p.basename(video.path),
         currentRelativePath: p.basename(video.path),
         targetRelativePath: Value<String?>(p.basename(video.path)),
-        finalAbsolutePath: Value<String?>(video.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(video.path),
+        ),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(2),
@@ -180,6 +183,8 @@ void main() {
         subtitlePolicy: const Value<String>('bestEffort'),
         lifecycle: const Value<String>(VideoDownloadJobLifecycle.active),
         stage: const Value<String>(VideoDownloadJobStage.subtitle),
+        // 整理阶段落库的发布载荷（v184）：散装。
+        releasePayload: const Value<String?>('loose'),
         createdAt: now,
         updatedAt: now,
       ),
@@ -189,18 +194,15 @@ void main() {
 
   /// 等任务离开 subtitle 阶段（字幕阶段跑完，或任务本身停了）。
   Future<void> waitPastSubtitleStage(String jobId) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (DateTime.now().isBefore(deadline)) {
-      final VideoDownloadJobRow? row = await db.getVideoDownloadJob(jobId);
-      if (row != null &&
-          (row.stage != VideoDownloadJobStage.subtitle ||
-              row.lifecycle != VideoDownloadJobLifecycle.active)) {
-        return;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    throw TimeoutException(
-      'job $jobId stuck: ${await db.getVideoDownloadJob(jobId)}',
+    await pollUntil(
+      () async {
+        final VideoDownloadJobRow? row = await db.getVideoDownloadJob(jobId);
+        return row != null &&
+            (row.stage != VideoDownloadJobStage.subtitle ||
+                row.lifecycle != VideoDownloadJobLifecycle.active);
+      },
+      reason: '任务 $jobId 离开 subtitle 阶段',
+      interval: const Duration(milliseconds: 20),
     );
   }
 
@@ -256,10 +258,11 @@ void main() {
     await prefs.setPref(kJimakuApiKeyPref, 'k');
     searchGate = Completer<void>();
     final String jobId = await seedSubtitleStageJob('job-in-flight');
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (searched().isEmpty && DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await pollUntil(
+      () => searched().isNotEmpty,
+      reason: '字幕搜索开始',
+      interval: const Duration(milliseconds: 20),
+    );
     final _RecordingSubtitleProvider inFlight = searched().single;
 
     await prefs.setPref(kJimakuApiKeyPref, '');
@@ -328,10 +331,11 @@ void main() {
     await prefs.setPref(kDefaultContentLanguagePref, 'ja');
     searchGate = Completer<void>();
     final String jobId = await seedSubtitleStageJob('job-lang-in-flight');
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (searched().isEmpty && DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await pollUntil(
+      () => searched().isNotEmpty,
+      reason: '字幕搜索开始',
+      interval: const Duration(milliseconds: 20),
+    );
 
     await prefs.setPref(kDefaultContentLanguagePref, 'en');
     current = current.copyWith(subtitleLanguage: 'en');

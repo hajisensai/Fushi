@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:bonsoir/bonsoir.dart' show BonsoirBroadcast, BonsoirService;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/platform/desktop/desktop_device_info_service.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart'
+    show ExtensionPopupAppearance;
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
@@ -30,7 +32,13 @@ import 'package:fushi/src/sync/interconnect_p2p_app.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show InterconnectRoles, loadInterconnectRoles;
+import 'package:fushi/src/sync/sync_module_gate.dart' show syncModuleGate;
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/sync/remote_debug_service.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart'
+    show RemoteDebugHost;
 import 'package:fushi/src/sync/sync_root_migration.dart';
 import 'package:fushi/src/sync/sync_utils.dart' show kSyncRootFolderName;
 import 'package:path/path.dart' as p;
@@ -52,12 +60,11 @@ export 'package:fushi_engine/sync/interconnect_host_runtime.dart'
 
 /// app 当 host 时共用的一份图形字幕整轨抽取（`FushiSyncServer.graphicSubtitleTrackExporter`
 /// 在 app 上的生产实现，与无头服务端同一个引擎类）：导出缓存落登记的
-/// [HostSubsystemArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
+/// [EngineStorageArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
 final InterconnectGraphicSubtitleExporter _appGraphicSubtitleExporter =
     InterconnectGraphicSubtitleExporter(
-      locateExportDirectory: () => AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.graphicSubTracks],
-      ),
+      locateExportDirectory: () =>
+          AppPaths.areaDirectory(EngineStorageArea.graphicSubTracks),
     );
 
 /// Runs before a game stream session opens. [gameId] is the library id of a
@@ -186,6 +193,12 @@ class FushiSyncServerController extends ChangeNotifier {
       );
   static const HostSlot<HostAiRelayClientFactory> _kAiRelayClientFactorySlot =
       HostNotApplicable<HostAiRelayClientFactory>('用引擎默认的 AiChatClient');
+  // 浏览器扩展连的是 app 自己的扩展端口（FushiApiServer，AppModel.browserExtensionThemeColors
+  // 带成品色），不经互联 host（BUG-5905 那条路只给无头服务端）。
+  static const HostSlot<ExtensionPopupAppearance>
+  _kExtensionPopupAppearanceSlot = HostNotApplicable<ExtensionPopupAppearance>(
+    '浏览器扩展连 app 自己的扩展端口（FushiApiServer），主题 / 语言 / 弹窗尺寸在那里下发',
+  );
 
   /// app 这一侧的互联钩子表：[AppHostServices] 的每个槽位，加上控制器自己明说不适用的那几个。
   /// `docs/agent/server-parity-gaps.md` 里 app 那张表从它生成（`app_host_assembly_parity_doc_test.dart`）。
@@ -196,6 +209,10 @@ class FushiSyncServerController extends ChangeNotifier {
     const HostSlotEntry('trustedProxiesProvider', _kTrustedProxiesSlot),
     const HostSlotEntry('pairedPeerTokensProvider', _kPairedPeerTokensSlot),
     const HostSlotEntry('aiRelayClientFactory', _kAiRelayClientFactorySlot),
+    const HostSlotEntry(
+      'extensionPopupAppearance',
+      _kExtensionPopupAppearanceSlot,
+    ),
   ];
 
   /// 库换代了（切档案 / 恢复备份 / 重试开库）：互联服务不随之重启；从库派生的状态按连接身份自己失效，
@@ -595,6 +612,11 @@ class FushiSyncServerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    if (_followingHostingRole) {
+      SyncRepository.interconnectEnabledRevision.removeListener(
+        _onInterconnectSwitchChanged,
+      );
+    }
     unawaited(_clientSyncWrites.close());
     unawaited(_clientUploads.close());
     final List<LanDiscoveryService> discoveries = _activeDiscoveries.toList(
@@ -671,11 +693,72 @@ class FushiSyncServerController extends ChangeNotifier {
 
   SyncRepository get _repo => SyncRepository(_database());
 
-  /// Start the host on launch iff the user previously enabled it. Fire-and-
-  /// forget friendly: any bind failure self-disables + is reported via the
-  /// returned outcome (callers at init just log it).
-  Future<FushiServerStartOutcome> startIfEnabled() async {
-    if (!await _repo.isServerEnabled()) return const FushiServerStarted();
+  /// Start the host on launch iff this device holds the hosting role
+  /// ([InterconnectRoles.hosting]: interconnect master switch on AND host switch
+  /// on — a stale `serverEnabled=true` under a switched-off interconnect no
+  /// longer brings the server up, review-interconnect-role-single-source).
+  /// Fire-and-forget friendly: any bind failure is reported via the returned
+  /// outcome (callers at init just log it).
+  ///
+  /// From the first call on, the controller also follows the interconnect master
+  /// switch ([SyncRepository.interconnectEnabledRevision]): switching it off
+  /// stops a running host (the host intent stays persisted, so switching it back
+  /// on resumes hosting), switching it on starts the host if the host switch is
+  /// on. Both sides read the same derived role.
+  Future<FushiServerStartOutcome> startIfEnabled() {
+    _followHostingRole();
+    return _reconcileHostingRole();
+  }
+
+  bool _followingHostingRole = false;
+
+  void _followHostingRole() {
+    if (_followingHostingRole || _disposed) return;
+    _followingHostingRole = true;
+    SyncRepository.interconnectEnabledRevision.addListener(
+      _onInterconnectSwitchChanged,
+    );
+  }
+
+  void _onInterconnectSwitchChanged() {
+    if (_disposed) return;
+    unawaited(_reconcileAfterSwitchChange());
+  }
+
+  /// 只兜业务异常（`on Exception`）：原生库加载失败是 `Error`，不在这里吞掉。
+  Future<void> _reconcileAfterSwitchChange() async {
+    try {
+      final FushiServerStartOutcome outcome = await _reconcileHostingRole();
+      final String? failure = switch (outcome) {
+        FushiServerStarted() => null,
+        FushiServerPortInUse(:final int port) => 'port $port in use',
+        FushiServerStartError(:final String message) => message,
+      };
+      if (failure != null) {
+        ErrorLogService.instance.log(
+          'FushiSyncServerController.followHostingRole',
+          failure,
+          StackTrace.current,
+        );
+      }
+    } on Exception catch (e, s) {
+      ErrorLogService.instance.log(
+        'FushiSyncServerController.followHostingRole',
+        e,
+        s,
+      );
+    }
+  }
+
+  /// 让主机服务的运行状态跟上互联角色：不当主机就停（不改存着的主机开关），当主机就起。
+  /// 同步模块关着时不新拉起（与启动时的模块门一致：会话中途关模块不停已在跑的主机）。
+  Future<FushiServerStartOutcome> _reconcileHostingRole() async {
+    final InterconnectRoles roles = await loadInterconnectRoles(_repo);
+    if (!roles.hosting) {
+      if (isRunning || _starting != null) await stop();
+      return const FushiServerStarted();
+    }
+    if (!syncModuleGate.isOpen) return const FushiServerStarted();
     return start();
   }
 
@@ -862,6 +945,7 @@ class FushiSyncServerController extends ChangeNotifier {
       dictionaryStylesProvider: HostProvided<HostDictionaryStylesProvider>(
         () => FushiDicts.dictionaryStyles,
       ),
+      extensionPopupAppearance: _kExtensionPopupAppearanceSlot,
       // 本会话 PIN 由 server 生成，经 [FushiPairRequest.pin] 随审批请求交给弹窗显示。
       onPairRequest: HostProvided<HostPairApproval>(_promptPairApproval),
       onPairPinGenerated: _kPinSupplierSlot,
@@ -904,6 +988,11 @@ class FushiSyncServerController extends ChangeNotifier {
       // 远程更新本机（反馈 Pp8XPyve0N）：开关 / 平台门在实现里按请求实时判。
       hostSelfUpdater: services.hostSelfUpdater.map(
         (HostSelfUpdater Function() make) => make(),
+      ),
+      // 限时远程调试（拍板台 Q-VhIhw-1v）：窗口是进程级的（跨互联服务重启存活，用户开一次
+      // 管到点），开没开由窗口自己判，端点表据此 404。
+      remoteDebug: HostProvided<RemoteDebugHost>(
+        AppRemoteDebugService.instance,
       ),
       // 已配对设备跟随本机账户自动登录（开关在实现里按请求实时读）。
       leaderboardLinkHost: services.leaderboardLinkHost.map(
@@ -990,7 +1079,7 @@ class FushiSyncServerController extends ChangeNotifier {
           _services.mangaOcrModelServicesFactory.valueOrNull?.call() ??
           const <String, MangaOcrService>{},
       jobRoot: Directory(
-        kAppHostAreas[HostSubsystemArea.mangaOcrJobs].pathUnder(_syncDataDir()),
+        EngineStorageArea.mangaOcrJobs.pathUnder(_syncDataDir()),
       ),
       runAfter: _lastMangaOcrJobs?.whenExecutorsStopped,
     );
@@ -1006,9 +1095,7 @@ class FushiSyncServerController extends ChangeNotifier {
   ScreenOcrHost _buildScreenOcrHost(MangaOcrService Function() factory) {
     return ScreenOcrHost(
       service: factory(),
-      workDir: Directory(
-        kAppHostAreas[HostSubsystemArea.screenOcr].pathUnder(_syncDataDir()),
-      ),
+      workDir: Directory(EngineStorageArea.screenOcr.pathUnder(_syncDataDir())),
       externalEngine: _selectScreenOcrEngine,
     );
   }

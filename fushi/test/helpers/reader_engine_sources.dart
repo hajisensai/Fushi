@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// 引擎源码文件 `assets/reader_engine/<name>.js` 的内容（套件在
 /// `flutter_test_config.dart` 里已从磁盘装好 [ReaderEngineAssets]）。
@@ -45,33 +46,69 @@ String readerEngineModeJs(ReaderViewMode mode) {
   ].join('\n');
 }
 
-/// 测试夹具用：一段 `<script>`，定义 `window.__fushiInstallShell(C)`——跑与生产相同的
-/// shell 阶段模块（学习单位、有声书 cue 归属 / 重定位、core、共用片段、[mode] 的模块），
-/// 然后按 `C.viewMode` 装 mode。不含 install.js 的手势层与 Dart 提供的跨宿主片段。
-String readerEngineShellScript(ReaderViewMode mode) {
+/// install.js 在装 mode **之前**按序调用的共用模块（`M.<name>(C, K);`，止于
+/// `window.__fushiEngineModeModules.forEach`），从 install.js 源码直接派生：测试装 shell
+/// 阶段的唯一清单，不在测试侧另写一份模块表（手写表漏了 `selection`，core 委托
+/// `fushiSelection` 的正文判据后整批真 Chrome 夹具红，BUG-5750 之后）。
+List<String> readerEngineShellStageModules() {
   final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
+  final String install = ReaderEngineAssets.file(manifest.entry);
+  final int modeStart = install.indexOf(
+    'window.__fushiEngineModeModules.forEach',
+  );
+  if (modeStart < 0) {
+    throw StateError('install.js no longer runs __fushiEngineModeModules');
+  }
   final List<String> names = <String>[
-    'study_unit',
-    'sentence_audio_ownership',
-    'sentence_audio_relocation',
-    'core',
-    'part_ruby_gap',
-    ...manifest.modes[mode]!,
+    for (final RegExpMatch m in RegExp(
+      r'^\s*M\.(\w+)\(C, K\);',
+      multiLine: true,
+    ).allMatches(install.substring(0, modeStart)))
+      m.group(1)!,
   ];
-  final StringBuffer out = StringBuffer()
-    ..writeln('<script>')
-    ..writeln(
-      'window.__fushiEngineK = ${jsonEncode(ReaderEngineConstants.values)};',
-    )
-    ..writeln('window.__fushiInstallShell = function(C) {')
-    ..writeln('  var K = window.__fushiEngineK;');
   for (final String name in names) {
+    if (!manifest.modules.contains(name)) {
+      throw StateError('install.js calls M.$name, not in manifest modules');
+    }
+  }
+  if (!names.contains('core')) {
+    throw StateError('install.js shell stage has no M.core: $names');
+  }
+  return names;
+}
+
+/// shell 阶段的 JS 语句：[readerEngineShellStageModules] 与 [mode] 的模块，按生产顺序各包成
+/// `(function(C, K) {<name>.js})(C, K);`。嵌入处须让 `C`、`K` 在作用域里（见
+/// [readerEngineShellScript]）；跑完后 `window.__fushiInstallShell(C)` 可用。
+String readerEngineShellStageJs(ReaderViewMode mode) {
+  final StringBuffer out = StringBuffer();
+  for (final String name in <String>[
+    ...readerEngineShellStageModules(),
+    ...ReaderEngineAssets.manifest.modes[mode]!,
+  ]) {
     out
       ..writeln('  (function(C, K) {')
       ..writeln(ReaderEngineAssets.file(name))
       ..writeln('  })(C, K);');
   }
-  out
+  return out.toString();
+}
+
+/// 测试夹具用：一段 `<script>`，定义 `window.__fushiInstallShell(C)`——跑与生产相同的
+/// shell 阶段模块（[readerEngineShellStageJs]：selection、学习单位、有声书 cue 归属 /
+/// 重定位、core、共用片段、[mode] 的模块），然后按 `C.viewMode` 装 mode。不含 install.js 的
+/// 手势层与 Dart 提供的跨宿主片段。开头先装生产注入批的第一段——事件发送口
+/// `window.fushiBridge`（install.js 的前置条件；不带信封的形态，页面已装过就不重装）。
+String readerEngineShellScript(ReaderViewMode mode) {
+  final StringBuffer out = StringBuffer()
+    ..writeln('<script>')
+    ..writeln(webViewEventBridgeScript())
+    ..writeln(
+      'window.__fushiEngineK = ${jsonEncode(ReaderEngineConstants.values)};',
+    )
+    ..writeln('window.__fushiInstallShell = function(C) {')
+    ..writeln('  var K = window.__fushiEngineK;')
+    ..write(readerEngineShellStageJs(mode))
     ..writeln('  return window.__fushiInstallShell(C);')
     ..writeln('};')
     ..writeln('</script>');

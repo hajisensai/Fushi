@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fushi_cli/src/ctl_endpoint.dart';
 import 'package:fushi_cli/src/ctl_protocol.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 
 /// 控制通道请求失败。[code] 取服务端的 `error` 字段；连不上时为 [kCtlErrorUnreachable]。
 class CtlException implements Exception {
@@ -29,7 +30,7 @@ class CtlClient {
   CtlClient(this.endpoint, {HttpClient? httpClient, this.onIgnoredParams})
     : _http =
           httpClient ??
-          (HttpClient()
+          (createTrustedHttpClient()
             ..connectionTimeout = const Duration(seconds: 3)
             // 控制通道只在 127.0.0.1：永远直连。默认的 findProxy 读
             // HTTP_PROXY / HTTPS_PROXY，用户开着全局代理又没配 NO_PROXY 时，

@@ -1,5 +1,3 @@
-// tests-for-changes: fushi/lib/i18n/**
-
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +11,7 @@ import 'package:fushi/src/pages/implementations/browser_extension_page.dart';
 import 'package:fushi/src/pages/implementations/web_hub_page.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import '../../tool/i18n_source.dart';
 
 /// 浏览器扩展半自动安装引导（分步图文）的 widget 测试。
 ///
@@ -374,29 +373,24 @@ void main() {
     });
 
     test('contradictory dead i18n keys stay removed across all locales', () {
-      final Directory dir = Directory('lib/i18n');
-      final List<File> files = dir
-          .listSync()
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.i18n.json'))
-          .toList();
-      expect(files, isNotEmpty);
-      for (final File f in files) {
-        final String content = f.readAsStringSync();
+      final List<String> locales = appI18nLocales();
+      expect(locales, isNotEmpty);
+      for (final String locale in locales) {
+        final String content = appI18nText(locale);
         expect(
           content.contains('"browser_extension_install_steps"'),
           isFalse,
-          reason: '死 key browser_extension_install_steps 应删除：${f.path}',
+          reason: '死 key browser_extension_install_steps 应删除：$locale',
         );
         expect(
           content.contains('"browser_extension_folder_label"'),
           isFalse,
-          reason: '死 key browser_extension_folder_label 应删除：${f.path}',
+          reason: '死 key browser_extension_folder_label 应删除：$locale',
         );
         expect(
           content.contains('"browser_extension_mobile_unsupported"'),
           isTrue,
-          reason: '手机提示 key 应存在于所有语言：${f.path}',
+          reason: '手机提示 key 应存在于所有语言：$locale',
         );
       }
     });

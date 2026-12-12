@@ -30,7 +30,8 @@ class TtsRenderChapter {
     required this.planIndices,
   });
 
-  /// 成品音频列表里的下标（= cue 的 `audioFileIndex`）。
+  /// 本次任务里的章序（进度显示用；入库时成品里的下标由合并结果重排，见
+  /// `tts_chapter_set.dart`）。
   final int fileIndex;
 
   /// EPUB spine 下标。
@@ -39,12 +40,27 @@ class TtsRenderChapter {
   /// 本章各句在整书计划里的下标（计划顺序）。
   final List<int> planIndices;
 
-  /// 工作目录 / 持久目录里的文件名主干（`tts_000`）。
-  String get stem => ttsRenderFileStem(fileIndex);
+  /// 工作目录 / 持久目录里的文件名主干：按 spine 下标命名（[ttsChapterFileStem]），
+  /// 与这次任务选了哪几章无关。
+  String get stem => ttsChapterFileStem(section);
 }
 
-String ttsRenderFileStem(int fileIndex) =>
-    'tts_${fileIndex.toString().padLeft(3, '0')}';
+/// 一章成品的文件名主干：`tts_s` + 四位补零的 spine 下标（`tts_s0003`）。
+///
+/// 章的身份是 spine 下标，不是它在某次任务里的位置：只做部分章、之后再做别的章时，
+/// 同一章永远落在同一个名字上（沿用、合并都按章认）。补零让纯字典序与自然排序
+/// （`compareAudioFilePath`：同步打包、批量制卡、旧目录模式都按文件名重排）都等于
+/// spine 顺序；超过 9999 的下标自然排序仍按数值比。
+String ttsChapterFileStem(int section) =>
+    'tts_s${section.toString().padLeft(4, '0')}';
+
+/// 旧版按任务内位置命名的主干（`tts_000`）：只用来认旧成品，新成品不再这样命名。
+final RegExp kTtsLegacyChapterStem = RegExp(r'^tts_\d+$');
+
+/// [stem] 是不是一章成品的主干（新的按章命名或旧的按位置命名）。
+bool isTtsChapterStem(String stem) =>
+    RegExp(r'^tts_s\d+$').hasMatch(stem) ||
+    kTtsLegacyChapterStem.hasMatch(stem);
 
 /// 计划 → 按章分组（保持计划顺序）。[sections] 为空 = 全书，否则只留这些章。
 List<TtsRenderChapter> groupTtsRenderChapters(
@@ -294,6 +310,11 @@ List<AudioCue> ttsCuesOnSingleTimeline(
 /// 这时可能早被淘汰了，时长只能从这里取）；换停顿预设 / 响度开关、或演出稿改了
 /// 停顿（类型 / 一拍 / 说话人）都会重编码——cue 时间轴按本次算的停顿累加，成品里的
 /// 静音必须是同一份。
+///
+/// 另带两项不参与「是不是同一章」判断的记录（旧版本解码时忽略多出的字段，版本号
+/// 不变）：[presetId] = 编这章的任务默认声音（补回未配音句时按章取，而不是取最近
+/// 一个任务的），[verification] = 这章入库时的语音识别校对结果（合并后的有声书按章
+/// 汇总 health）。
 class TtsChapterManifest {
   const TtsChapterManifest({
     required this.section,
@@ -302,6 +323,8 @@ class TtsChapterManifest {
     required this.pausePreset,
     required this.loudnorm,
     this.gapsMs,
+    this.presetId,
+    this.verification,
   });
 
   static const int _version = 2;
@@ -317,6 +340,30 @@ class TtsChapterManifest {
   /// 编码时实际插的停顿（[ttsChapterGapsMs]）；null = 旧 sidecar（那时停顿只由
   /// 预设决定）。
   final List<int>? gapsMs;
+
+  /// 编这章的任务默认声音（预设 id）；null = 旧 sidecar。
+  final String? presetId;
+
+  /// 入库时这章的校对结果；null = 没校对过（或旧 sidecar）。
+  final TtsChapterVerification? verification;
+
+  /// 这章成品文件的总时长（句音频 + 停顿）；旧 sidecar 没记停顿时为 null。
+  int? get fileDurationMs {
+    final List<int>? gaps = gapsMs;
+    return gaps == null ? null : ttsChapterFileDurationMs(durationsMs, gaps);
+  }
+
+  TtsChapterManifest withVerification(TtsChapterVerification? verification) =>
+      TtsChapterManifest(
+        section: section,
+        keys: keys,
+        durationsMs: durationsMs,
+        pausePreset: pausePreset,
+        loudnorm: loudnorm,
+        gapsMs: gapsMs,
+        presetId: presetId,
+        verification: verification,
+      );
 
   /// [gapsMs] 是这次要插的停顿；[legacyGapsMs] 是只按预设算的停顿，用来认旧 sidecar
   /// （它没记停顿，编码时插的就是这一份）。
@@ -353,6 +400,8 @@ class TtsChapterManifest {
     'pause': pausePreset,
     'loudnorm': loudnorm,
     if (gapsMs != null) 'gaps': gapsMs,
+    if (presetId != null) 'preset': presetId,
+    if (verification != null) 'asr': verification!.toJson(),
   });
 
   /// 解析失败 / 版本不符 / 长度不一致返回 null（调用方当作没编码过）。
@@ -395,6 +444,7 @@ class TtsChapterManifest {
       ];
       if (g.length != gaps.length || g.length != k.length + 1) return null;
     }
+    final Object? preset = json['preset'];
     return TtsChapterManifest(
       section: section,
       keys: k,
@@ -402,84 +452,40 @@ class TtsChapterManifest {
       pausePreset: pause,
       loudnorm: loudnorm,
       gapsMs: g,
+      presetId: preset is String && preset.isNotEmpty ? preset : null,
+      verification: TtsChapterVerification.fromJson(json['asr']),
     );
   }
 }
 
-/// 读一章已编码成品的 sidecar；成品或 sidecar 缺失 / 损坏返回 null。
-Future<TtsChapterManifest?> readTtsChapterManifest(
-  Directory workDir,
-  TtsRenderChapter chapter,
-) async {
-  final File audio = File(p.join(workDir.path, '${chapter.stem}.m4a'));
-  final File sidecar = File(p.join(workDir.path, '${chapter.stem}.json'));
-  if (!await audio.exists() || await audio.length() == 0) return null;
-  if (!await sidecar.exists()) return null;
-  return TtsChapterManifest.decode(await sidecar.readAsString());
+/// 一章入库时的语音识别校对结果：[checked] = 这章的句数（占位 / 纯标点句也算，
+/// 与以前整本 health 同一口径），[flagged] = 被标出的句数。
+class TtsChapterVerification {
+  const TtsChapterVerification({required this.checked, required this.flagged});
+
+  final int checked;
+  final int flagged;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'n': checked,
+    'flagged': flagged,
+  };
+
+  static TtsChapterVerification? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final Object? n = raw['n'], flagged = raw['flagged'];
+    if (n is! int || flagged is! int || n < 0 || flagged < 0 || flagged > n) {
+      return null;
+    }
+    return TtsChapterVerification(checked: n, flagged: flagged);
+  }
 }
 
 /// 已入库成品里一章的清单 sidecar 后缀（持久目录里与 `<stem>.m4a` 同名）。
 const String kTtsPersistedManifestSuffix = '.tts-chapter.json';
 
-/// 读已入库成品（持久目录）里一章的清单；成品或清单缺失 / 损坏返回 null。
-Future<TtsChapterManifest?> readTtsPersistedChapter(
-  Directory persistDir,
-  TtsRenderChapter chapter,
-) async {
-  final File audio = File(p.join(persistDir.path, '${chapter.stem}.m4a'));
-  final File sidecar = File(
-    p.join(persistDir.path, '${chapter.stem}$kTtsPersistedManifestSuffix'),
-  );
-  if (!await audio.exists() || await audio.length() == 0) return null;
-  if (!await sidecar.exists()) return null;
-  return TtsChapterManifest.decode(await sidecar.readAsString());
-}
-
-/// 把已入库的一章（成品 + 清单）拷进任务工作目录，当作本任务编好的章（校对、入库
-/// 都按工作目录里的路径走）。
-Future<void> adoptTtsPersistedChapter(
-  Directory persistDir,
-  Directory workDir,
-  TtsRenderChapter chapter,
-) async {
-  await workDir.create(recursive: true);
-  final File audio = File(p.join(workDir.path, '${chapter.stem}.m4a'));
-  final File part = File('${audio.path}.part');
-  await File(p.join(persistDir.path, '${chapter.stem}.m4a')).copy(part.path);
-  await part.rename(audio.path);
-  await File(
-    p.join(persistDir.path, '${chapter.stem}$kTtsPersistedManifestSuffix'),
-  ).copy(p.join(workDir.path, '${chapter.stem}.json'));
-}
-
-/// 入库时把本次每章的清单存进持久目录，删掉不属于这次成品的旧清单。
-Future<void> persistTtsChapterManifests({
-  required Directory workDir,
-  required Directory persistDir,
-  required List<TtsRenderChapter> chapters,
-}) async {
-  final Set<String> keep = <String>{
-    for (final TtsRenderChapter c in chapters)
-      '${c.stem}$kTtsPersistedManifestSuffix',
-  };
-  if (await persistDir.exists()) {
-    await for (final FileSystemEntity e in persistDir.list()) {
-      final String name = p.basename(e.path);
-      if (e is File &&
-          name.endsWith(kTtsPersistedManifestSuffix) &&
-          !keep.contains(name)) {
-        await e.delete();
-      }
-    }
-  }
-  for (final TtsRenderChapter c in chapters) {
-    final File source = File(p.join(workDir.path, '${c.stem}.json'));
-    if (!await source.exists()) continue;
-    await source.copy(
-      p.join(persistDir.path, '${c.stem}$kTtsPersistedManifestSuffix'),
-    );
-  }
-}
+/// 任务工作目录里一章清单的后缀（`<stem>.json`）。
+const String kTtsWorkManifestSuffix = '.json';
 
 /// 成品统一的采样率 / 声道。每章都一样，导出 M4B 时才能 `-c copy` 直接拼（多声优
 /// 时各章的中间采样率可能不同）；44.1 kHz 单声道也是 ACX 接受的有声书格式。
@@ -502,6 +508,16 @@ bool ffmpegFiltersListHas(String filtersOutput, String filter) => RegExp(
   '(^|\\s)${RegExp.escape(filter)}\\s',
   multiLine: true,
 ).hasMatch(filtersOutput);
+
+/// 本机 ffmpeg 有没有 loudnorm（桌面捆绑的精简版可能没编进去）。制作流程据此决定实际
+/// 做不做响度归一化（记进章清单），制作台据此判断已有的章是否还是最新的。
+Future<bool> ttsFfmpegHasLoudnorm(FfmpegBackend backend) async {
+  final FfmpegRunResult result = await backend.runQuery(const <String>[
+    '-hide_banner',
+    '-filters',
+  ], const Duration(seconds: 20));
+  return result.isSuccess && ffmpegFiltersListHas(result.output, 'loudnorm');
+}
 
 /// 一章编码的 ffmpeg 参数。旧桌面 ffmpeg-min 没有 ipod 封装器，`.m4a` 显式
 /// `-f mp4`（统一 FFmpeg 已含 ipod；该写法也兼容 Linux 系统 ffmpeg / 用户指定的外部 ffmpeg，保留）。

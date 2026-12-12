@@ -10,7 +10,12 @@ environment:
   sdk: ">=3.8.0 <4.0.0"
 
 dependencies:
+  # 全应用 TLS 信任根与 HttpClient 的唯一构造点（BUG-5994）。
+  fushi_net_trust:
+    path: ../fushi_net_trust
   args: ^2.4.0
+  fushi_subtitle_ref:
+    path: ../fushi_subtitle_ref
   path: ^1.9.0
   shelf: ^1.4.0
 

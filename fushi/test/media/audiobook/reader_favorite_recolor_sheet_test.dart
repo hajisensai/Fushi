@@ -4,12 +4,13 @@ import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart';
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -64,6 +65,11 @@ void main() {
     final List<(String, String)> recolored = <(String, String)>[];
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -75,7 +81,6 @@ void main() {
                     readerProgress: const (1, 2),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: _testAppModel(),
                     ref: ref,
                     favoriteSentences: <FavoriteSentence>[fav],
                     onJumpToFavorite: (_) async {},
@@ -98,7 +103,7 @@ void main() {
         .widget<ReaderQuoteCard>(
           find.byKey(const ValueKey<String>('in_book_favorite_hl_recolor')),
         )
-        .accent!;
+        .railColor!;
     expect(accent(), isNot(const Color(0xFFFF4081)));
 
     final Finder pink = find.byKey(
@@ -124,6 +129,11 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => _testAppModel()),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -135,7 +145,6 @@ void main() {
                     readerProgress: const (1, 2),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: _testAppModel(),
                     ref: ref,
                     favoriteSentences: <FavoriteSentence>[
                       FavoriteSentence(

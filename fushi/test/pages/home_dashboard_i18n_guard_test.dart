@@ -1,9 +1,7 @@
-// tests-for-changes: fushi/lib/i18n/**
-
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-2966 守卫：首页（dashboard + 展示件 + 更新横幅）用到的每个 i18n key，
 /// 在每种非英文语言里都必须有真译文，不能是英文原值占位。
@@ -63,27 +61,13 @@ void main() {
     }
     expect(keys, contains('stat_goal_set'), reason: '扫描面失效');
 
-    final Map<String, dynamic> en =
-        jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
-    final List<File> locales = Directory('lib/i18n')
-        .listSync()
-        .whereType<File>()
-        .where(
-          (File f) => RegExp(
-            r'strings_[A-Za-z-]+\.i18n\.json$',
-          ).hasMatch(f.path.replaceAll(r'\', '/')),
-        )
-        .toList();
+    final Map<String, dynamic> en = appI18nTable('en');
+    final List<String> locales = appI18nLocales()..remove('en');
     expect(locales.length, greaterThanOrEqualTo(16));
 
     final List<String> untranslated = <String>[];
-    for (final File f in locales) {
-      final String locale = RegExp(
-        r'strings_([A-Za-z-]+)\.i18n\.json$',
-      ).firstMatch(f.path.replaceAll(r'\', '/'))!.group(1)!;
-      final Map<String, dynamic> values =
-          jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+    for (final String locale in locales) {
+      final Map<String, dynamic> values = appI18nTable(locale);
       for (final String key in keys) {
         final Object? enValue = en[key];
         // 非叶子（嵌套 / 复数表）与英文里本就没有字母的值不在本守卫面。

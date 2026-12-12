@@ -44,10 +44,9 @@ import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
@@ -135,48 +134,30 @@ class _AudiobookshelfItemPageState
   ) async {
     final AudiobookshelfEpisode episode = episodes[index];
     final bool finished = _progressOf(episode.id)?.isFinished ?? false;
-    final _EpisodeMark? choice = await showAppDialog<_EpisodeMark>(
+    final _EpisodeMark? choice = await showFushiActionMenu<_EpisodeMark>(
       context: context,
-      builder: (BuildContext dialogContext) => FushiAlertDialog(
-        title: Text(
-          episode.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+      title: episode.title,
+      actions: <FushiMenuAction<_EpisodeMark>>[
+        FushiMenuAction<_EpisodeMark>(
+          value: finished ? _EpisodeMark.unfinished : _EpisodeMark.finished,
+          icon: finished ? FushiIcons.visibilityOff : FushiIcons.check,
+          label: finished
+              ? t.audiobookshelf_mark_unfinished
+              : t.audiobookshelf_mark_finished,
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            FushiListItem(
-              leading: FushiIcon(
-                finished ? FushiIcons.visibilityOff : FushiIcons.check,
-              ),
-              title: Text(
-                finished
-                    ? t.audiobookshelf_mark_unfinished
-                    : t.audiobookshelf_mark_finished,
-              ),
-              onTap: () => Navigator.pop(
-                dialogContext,
-                finished ? _EpisodeMark.unfinished : _EpisodeMark.finished,
-              ),
-            ),
-            if (userConfiguredServersAvailable)
-              FushiListItem(
-                leading: const FushiIcon(FushiIcons.download),
-                title: Text(t.audiobookshelf_item_download),
-                onTap: () =>
-                    Navigator.pop(dialogContext, _EpisodeMark.download),
-              ),
-            if (index < episodes.length - 1)
-              FushiListItem(
-                leading: const FushiIcon(FushiIcons.checklist),
-                title: Text(t.audiobookshelf_mark_finished_through),
-                onTap: () => Navigator.pop(dialogContext, _EpisodeMark.through),
-              ),
-          ],
-        ),
-      ),
+        if (userConfiguredServersAvailable)
+          FushiMenuAction<_EpisodeMark>(
+            value: _EpisodeMark.download,
+            icon: FushiIcons.download,
+            label: t.audiobookshelf_item_download,
+          ),
+        if (index < episodes.length - 1)
+          FushiMenuAction<_EpisodeMark>(
+            value: _EpisodeMark.through,
+            icon: FushiIcons.checklist,
+            label: t.audiobookshelf_mark_finished_through,
+          ),
+      ],
     );
     if (choice == null || !mounted) return;
     if (choice == _EpisodeMark.download) {

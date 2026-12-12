@@ -49,8 +49,8 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/a',
           title: 'A',
-          videoPath: p.join(tmp.path, 'a.mp4'),
-          coverPath: Value(cover.path),
+          videoPath: rootRegistry.toStored(p.join(tmp.path, 'a.mp4')),
+          coverPath: Value(rootRegistry.toStored(cover.path)),
         ),
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -66,8 +66,10 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/gone',
           title: 'Gone',
-          videoPath: p.join(tmp.path, 'g.mp4'),
-          coverPath: Value(p.join(tmp.path, 'missing.jpg')),
+          videoPath: rootRegistry.toStored(p.join(tmp.path, 'g.mp4')),
+          coverPath: Value(
+            rootRegistry.toStored(p.join(tmp.path, 'missing.jpg')),
+          ),
         ),
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -86,7 +88,7 @@ void main() {
           bookKey: 'book-key-1',
           title: 'Book Title',
           epubPath: p.join(extract.path, 'original.epub'),
-          extractDir: extract.path,
+          extractDir: rootRegistry.toStored(extract.path),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

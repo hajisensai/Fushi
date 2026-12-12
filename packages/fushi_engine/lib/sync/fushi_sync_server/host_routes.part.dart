@@ -144,6 +144,18 @@ final class _HostFeatures {
         () => _m?.bookProgressBatch.valueOrNull,
       );
 
+  late final InterconnectFeature<ProgressOnlyHost> progressOnly =
+      InterconnectFeature<ProgressOnlyHost>(
+        'progressOnly',
+        () => _m?.progressOnly.valueOrNull,
+      );
+
+  late final InterconnectFeature<ProgressOnlyMangaChapterHost>
+  progressOnlyMangaChapters = InterconnectFeature<ProgressOnlyMangaChapterHost>(
+    'progressOnlyMangaChapters',
+    () => _m?.progressOnlyMangaChapters.valueOrNull,
+  );
+
   late final InterconnectFeature<MangaLibraryHost> manga =
       InterconnectFeature<MangaLibraryHost>(
         'manga',
@@ -169,6 +181,12 @@ final class _HostFeatures {
       InterconnectFeature<MediaLinkSyncHost>(
         'mediaLinks',
         () => _m?.mediaLinks.valueOrNull,
+      );
+
+  late final InterconnectFeature<BookFinishMarkSyncHost> bookFinishMarks =
+      InterconnectFeature<BookFinishMarkSyncHost>(
+        'bookFinishMarks',
+        () => _m?.bookFinishMarks.valueOrNull,
       );
 
   late final InterconnectFeature<OnlineLibrarySyncHost> onlineItems =
@@ -582,6 +600,11 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             (InterconnectRequest r) async => _handleExtensionStatus(),
             methods: _kPost,
           ),
+          _route(
+            const InterconnectPath.exact(kExtensionPopupSizePath),
+            (InterconnectRequest r) => _handleExtensionPopupSize(r.raw),
+            methods: _kPost,
+          ),
         ],
       ),
       // 制卡（含 Anki 笔记类型 / 来源笔记 / 媒体去重 / 查重）。
@@ -748,6 +771,33 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             f.library,
             (InterconnectRequest r, FushiLibraryHostService svc) =>
                 _handleLibraryBooks(r.raw, r.upperMethod, r.path, svc),
+          ),
+        ],
+      ),
+      // 替 client 记住 host 库里没有的书 / 有声书 / 视频的进度（progress-only 记录，设计稿
+      // docs/specs/2026-11-28-progress-only-books-design.md）。老 host 无此能力位 → client 不把本机独有的
+      // 有声书 / 视频算进进度 sweep，并提示升级对端。书的记录走逐本 / 批量书进度端点，这里只有有声书 /
+      // 视频位置记录的批量读。
+      _HostModule(
+        'libraryProgressOnly',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(const <String>[
+            kLiveLibraryProgressOnlyCapability,
+          ], f.progressOnly),
+          // 在线源章节式漫画的每章状态（同一设计稿 §7）：记录读写走章级进度模块的同一条路由
+          // （[kMangaChapterProgressPath]），这里只声明能力位。老 host 无此位 → client 不对本机的
+          // 在线源漫画发章级请求，并提示升级对端。
+          _liveFeature(const <String>[
+            kLiveLibraryProgressOnlyMangaChaptersCapability,
+          ], f.progressOnlyMangaChapters),
+        ],
+        routes: <InterconnectRoute<Object?>>[
+          _of(
+            const InterconnectPath.exact(kProgressOnlyPositionsPath),
+            f.progressOnly,
+            (InterconnectRequest r, ProgressOnlyHost host) =>
+                _handleProgressOnlyPositions(r.raw, host),
+            methods: _kGet,
           ),
         ],
       ),
@@ -1028,6 +1078,30 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                   kMediaLinksManifestKind,
                   read: host.getMediaLinkManifest,
                   merge: host.mergeMediaLinkManifest,
+                ),
+          ),
+        ],
+      ),
+      // 书的读完标记清单（BUG-5948）。老 host 没有这条路由 → client 记「对端版本过旧」。
+      _HostModule(
+        'libraryBookFinishMarks',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(
+            _syncCapability(SyncKindId.bookFinishMarks),
+            f.bookFinishMarks,
+          ),
+        ],
+        routes: <InterconnectRoute<Object?>>[
+          _of(
+            _syncPath(SyncKindId.bookFinishMarks),
+            f.bookFinishMarks,
+            (InterconnectRequest r, BookFinishMarkSyncHost host) =>
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kBookFinishMarksManifestKind,
+                  read: host.getBookFinishMarkManifest,
+                  merge: host.mergeBookFinishMarkManifest,
                 ),
           ),
         ],
@@ -1342,9 +1416,11 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                 _handlePing(),
             methods: _kGet,
           ),
-          _route(
+          _gated(
             const InterconnectPath.exact('/api/capabilities'),
-            (InterconnectRequest r) => _capabilitiesRoute(r.raw),
+            InterconnectGate.credential(),
+            (InterconnectRequest r, InterconnectCaller caller) =>
+                _capabilitiesRoute(r.raw, caller),
             methods: _kGet,
           ),
           _of(
@@ -1523,11 +1599,34 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
     headers: const <String, String>{'Content-Type': 'application/json'},
   );
 
-  shelf.Response _handleExtensionStatus() => jsonResponse(<String, dynamic>{
-    'app': 'fushi',
-    'ready': true,
-    'port': port,
-    // BUG-4394：能力位——扩展见到它才把词典图片 URL 的 token 换成派生 key。
-    'dictionaryMediaKey': kDictionaryMediaKeyScheme,
-  });
+  shelf.Response _handleExtensionStatus() {
+    final ExtensionPopupAppearance? appearance = _extensionPopupAppearance;
+    return jsonResponse(<String, dynamic>{
+      'app': 'fushi',
+      'ready': true,
+      'port': port,
+      // BUG-4394：能力位——扩展见到它才把词典图片 URL 的 token 换成派生 key。
+      'dictionaryMediaKey': kDictionaryMediaKeyScheme,
+      // 扩展界面语言跟随 host（与 app FushiApiServer 的 `locale` 同一字段）。
+      if (appearance != null) 'locale': appearance.appLocale,
+    });
+  }
+
+  /// `POST /api/extension/popup-size {maxWidth, maxHeight}`：扩展拖角 / 设置页改弹窗尺寸后
+  /// 回写（与 app `FushiExtensionApiCore` 同一请求 / 响应形状）。下次查词的 `theme` 带回新值。
+  Future<shelf.Response> _handleExtensionPopupSize(
+    shelf.Request request,
+  ) async {
+    final ExtensionPopupAppearance? appearance = _extensionPopupAppearance;
+    if (appearance == null) return shelf.Response.notFound('Not found');
+    final Map<String, dynamic>? body = await readJsonObjectBody(request);
+    if (body == null) return shelf.Response(400, body: 'Invalid JSON');
+    final Object? w = body['maxWidth'];
+    final Object? h = body['maxHeight'];
+    if (w is! num || h is! num) {
+      return shelf.Response(400, body: 'Missing maxWidth/maxHeight');
+    }
+    await appearance.applyPopupSize(w.toDouble(), h.toDouble());
+    return jsonResponse(<String, dynamic>{'ok': true});
+  }
 }

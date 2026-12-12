@@ -85,6 +85,7 @@ void main() {
     );
     final OverlayEntry barrierEntry = OverlayEntry(
       builder: (BuildContext context) => LookupDismissBarrier(
+        shortcutSurface: null,
         onTapDismiss: (Offset _) {},
         onSwipeDismiss: () {},
         swipeEnabled: false,
@@ -345,7 +346,7 @@ void main() {
       onTextSelected: (_, __, ___, ____) {},
       onLinkClick: (_, __) {},
       onMineEntry: (_) async => const MinePopupResult(),
-      onDuplicateCheck: (_, __) async => false,
+      onDuplicateCheck: (_, __, _) async => false,
       inputSpec: spec,
       onHostInputToken: tokens.add,
       debugHostOwnsPointer: true,

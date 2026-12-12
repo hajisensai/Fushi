@@ -174,7 +174,7 @@ void main() {
     test('全语料恰两处落定入账：正文的页（_refreshProgress）与歌词的句（_settleLyricsCue）', () {
       // 2026-11-10 歌词模式是独立模式（取代 10-04 的「覆盖层 + 正文在下面按页入账」）：
       // 歌词模式的单元是当前句，换句即 arrive；正文在歌词模式期间不采样
-      // （_refreshProgress 首条门挡 _lyricsMode），两处互斥、不会轮流 arrive。
+      // （_refreshProgress 首条门挡 _lyrics.mode），两处互斥、不会轮流 arrive。
       // 两处都经 arriveReadUnitThroughStartGate(ledger: _readLedger)（BUG-3100）。
       expect(
         'arriveReadUnitThroughStartGate('.allMatches(masked),
@@ -191,7 +191,7 @@ void main() {
       expect(
         containsCodeLine(
           methodBody(corpus, 'Future<void> _refreshProgress()'),
-          'if (_controller == null || _restoreInFlight || _lyricsMode) return;',
+          'if (_controller == null || _restoreInFlight || _lyrics.mode) return;',
         ),
         isTrue,
         reason: '歌词模式期间正文那页不采样，否则与当前句轮流 arrive、账本来回撤回',
@@ -200,31 +200,34 @@ void main() {
   });
 
   group('账本构造：结算直接记进 StudyClock 当前段', () {
-    test('onCredit → _ensureStudyClock().addChars(readUnitsLength(fresh))', () {
-      expect(
-        containsCodeLine(
-          corpus,
-          'late final ReadUnitLedger _readLedger = ReadUnitLedger(',
-        ),
-        isTrue,
-      );
-      expect(
-        containsCodeLine(
-          corpus,
-          '_ensureStudyClock().addChars(readUnitsLength(fresh)),',
-        ),
-        isTrue,
-        reason: '字数与时长同一段（v92），停表期间由 StudyClock.addChars 丢弃',
-      );
-      expect(
-        containsCodeLine(
-          corpus,
-          '_ensureStudyClock().retractChars(readUnitsLength(retracted)),',
-        ),
-        isTrue,
-        reason: '回翻撤回对称接到 retractChars（会话级夹 0 由 StudyClock 保证）',
-      );
-    });
+    test(
+      'onCredit → _studyClock.ensure().addChars(readUnitsLength(fresh))',
+      () {
+        expect(
+          containsCodeLine(
+            corpus,
+            'late final ReadUnitLedger _readLedger = ReadUnitLedger(',
+          ),
+          isTrue,
+        );
+        expect(
+          containsCodeLine(
+            corpus,
+            '_studyClock.ensure().addChars(readUnitsLength(fresh)),',
+          ),
+          isTrue,
+          reason: '字数与时长同一段（v92），停表期间由 StudyClock.addChars 丢弃',
+        );
+        expect(
+          containsCodeLine(
+            corpus,
+            '_studyClock.ensure().retractChars(readUnitsLength(retracted)),',
+          ),
+          isTrue,
+          reason: '回翻撤回对称接到 retractChars（会话级夹 0 由 StudyClock 保证）',
+        );
+      },
+    );
   });
 
   group('leave：离开当前单元只在离开那一刻（BUG-2225 / BUG-2226）', () {
@@ -390,7 +393,9 @@ void main() {
         methodBody(corpus, 'void _switchOnlineChapterCharCounts('),
         contains('_readLedger.reset();'),
       );
-      final int review = masked.indexOf('void _onSourceReviewChanged() {');
+      final int review = masked.indexOf(
+        'void _onSourceReviewChanged(bool ended) {',
+      );
       expect(review, isNonNegative);
       final String body = masked.substring(
         review,
@@ -433,13 +438,29 @@ void main() {
 
     test('dispose：只 detach 停表（零 DB IO），不结算站着的页', () {
       final String body = methodBody(corpus, 'void dispose()');
+      expect(containsCodeLine(body, '_studyClock.dispose();'), isTrue);
+      final String clockDispose = methodBody(
+        corpus,
+        'void dispose() {\n    _coverWatch.dispose();',
+      );
       expect(
-        containsCodeLine(body, '_studyClock?.detach();'),
+        containsCodeLine(clockDispose, '_clock?.detach();'),
         isTrue,
         reason:
             'dispose 是同步的：停表必须走 detach（内部零 IO，'
             '攒下的写交给 ExitFlushRegistry.defer），不许自己起事务',
       );
+      for (final String forbidden in <String>[
+        '_clock?.dispose();',
+        'unawaited(_clock?.stop());',
+        'flushNow(',
+      ]) {
+        expect(
+          clockDispose.contains(forbidden),
+          isFalse,
+          reason: '阅读计时 dispose 不得发起无人 await 的 DB 写：$forbidden',
+        );
+      }
       expect(
         containsIdentifier(body, '_readLedger'),
         isFalse,
@@ -449,10 +470,8 @@ void main() {
       // （widget 测试的 FakeAsync 下必挂，生产退出是同一形状的竞态）。
       for (final String forbidden in <String>[
         '_syncAndFlushPosition();',
-        '_flushReadingStats();',
+        '_studyClock.flush();',
         'unawaited(_flushPosition());',
-        '_studyClock?.dispose();',
-        'unawaited(_studyClock?.stop());',
       ]) {
         expect(
           body.contains(forbidden),
@@ -484,7 +503,7 @@ void main() {
         isFalse,
         reason: 'BUG-2264：关书那页此刻不结算（开关一次涨一次的根因就是这里的 leave）',
       );
-      expect(containsCodeLine(body, 'await _flushReadingStats();'), isTrue);
+      expect(containsCodeLine(body, 'await _studyClock.flush();'), isTrue);
     });
 
     test('进程退出 flush：不碰账本，只写穿时钟', () {
@@ -497,16 +516,13 @@ void main() {
         isFalse,
         reason: '退出 / 退后台不是翻走（BUG-2264）；旧 settle 已随之删除',
       );
-      expect(containsCodeLine(body, 'await _flushReadingStats();'), isTrue);
+      expect(containsCodeLine(body, 'await _studyClock.flush();'), isTrue);
     });
 
-    test('_flushReadingStats 体保持只委托 flushNow（不碰账本）', () {
-      final String body = methodBody(
-        corpus,
-        'Future<void> _flushReadingStats() async',
-      );
+    test('阅读计时 flush 体保持只委托 flushNow（不碰账本）', () {
+      final String body = methodBody(corpus, 'Future<void> flush() async');
       expect(containsIdentifier(body, '_readLedger'), isFalse);
-      expect(containsCodeLine(body, 'await _studyClock?.flushNow();'), isTrue);
+      expect(containsCodeLine(body, 'await _clock?.flushNow();'), isTrue);
     });
 
     test('leave 恰十处：跳句 + _beginNavigation + 五个同章跳转入口 + 无缝衔接换章 + '
@@ -532,7 +548,8 @@ void main() {
       );
       // BUG-2264：关书不是翻走。dispose 只 detach() 停表；`settle` 已从账本删除，
       // 任何形式的「关书结算当前页」回潮都会让开关一次涨一次。
-      expect('_studyClock?.detach();'.allMatches(masked), hasLength(1));
+      expect('_studyClock.dispose();'.allMatches(masked), hasLength(1));
+      expect('_clock?.detach();'.allMatches(masked), hasLength(1));
       expect(
         masked.contains('_readLedger.settle'),
         isFalse,

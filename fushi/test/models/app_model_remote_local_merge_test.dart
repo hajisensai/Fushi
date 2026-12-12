@@ -5,17 +5,18 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-
-import '../helpers/test_platform_services.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 
+import '../helpers/test_platform_services.dart';
+
 /// 用户拍板（2026-11-09）：本机与服务器查词结果**合并**，不再远端优先独占。
-/// 走真实的 `AppModel.lookup`：本机那份经查词结果缓存命中，服务器那份由
+/// 走真实的 `DictionaryLookupService.lookup`：本机那份经查词结果缓存命中，服务器那份由
 /// 回环地址上的假 host 应答（真 HTTP、真远端查词客户端）。
 void main() {
   // V-B4：带 hostId 的明文地址拿凭据前要当场 ping 核对；这里的对端是 MockClient / 本机
@@ -156,8 +157,9 @@ void main() {
     };
   }
 
-  Future<DictionarySearchResult> search() =>
-      app.lookup(LookupQuery(rawTerm: term, maxTerms: maxTerms));
+  Future<DictionarySearchResult> search() => app.dictionaryLookup.lookup(
+    LookupQuery(rawTerm: term, maxTerms: maxTerms),
+  );
 
   List<String> popupDictionaries(DictionarySearchResult r) => <String>[
     for (final dynamic group
@@ -207,7 +209,7 @@ void main() {
     expect(merged.headwordCount, 1);
 
     // 合并结果不进缓存：本机缓存里仍是本机那份。
-    final DictionarySearchResult localOnly = await app.lookup(
+    final DictionarySearchResult localOnly = await app.dictionaryLookup.lookup(
       LookupQuery(rawTerm: term, maxTerms: maxTerms),
       allowRemoteLookup: false,
     );
@@ -259,15 +261,19 @@ void main() {
   // 用户拍板（2026-11-09）：没有全局「远程查词」开关了，总闸由配对 host 的「用这台
   // 服务器查词典」派生；拨 host 开关（词典管理页卡片的写入口）立刻反映到总闸。
   test('remoteLookupEnabled 由 host 开关派生：关掉唯一一台 ⇒ 关，再打开 ⇒ 开', () async {
-    expect(app.remoteLookupEnabled, isTrue, reason: '配对了一台默认开着查词的 host');
+    expect(
+      app.dictRepo.remoteLookupEnabled,
+      isTrue,
+      reason: '配对了一台默认开着查词的 host',
+    );
     await app.setRemoteDictionaryHostLookupEnabled('srv', false);
-    expect(app.remoteLookupEnabled, isFalse);
+    expect(app.dictRepo.remoteLookupEnabled, isFalse);
     expect(
       (await SyncRepository(db).getFushiClientUrls()).single.lookupEnabled,
       isFalse,
     );
     await app.setRemoteDictionaryHostLookupEnabled('srv', true);
-    expect(app.remoteLookupEnabled, isTrue);
+    expect(app.dictRepo.remoteLookupEnabled, isTrue);
     // 停用这条地址同样让它退出查词（isDictionaryLookupCandidate = enabled && lookupEnabled）。
     await SyncRepository(db).updateFushiClientUrls(
       (List<FushiClientUrl> urls) => <FushiClientUrl>[
@@ -275,7 +281,7 @@ void main() {
       ],
     );
     await dictRepo.reloadRemoteDictionaries();
-    expect(app.remoteLookupEnabled, isFalse);
+    expect(app.dictRepo.remoteLookupEnabled, isFalse);
   });
 
   test('服务器没有结果 ⇒ 原样返回本机那份', () async {

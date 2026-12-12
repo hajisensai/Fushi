@@ -1,22 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart'
     show
         createScratchTemp,
+        ProgressOnlyPositionKind,
         SyncTombstoneKind,
         fushiDebugPrint,
-        mimeTypeForFilePath;
+        mimeTypeForFilePath,
+        runIsolateWithRoots;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_remote_title.dart';
 import 'package:fushi_engine/media/video/live_transcode.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
@@ -78,6 +80,7 @@ import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/library_media_relay.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/music_library_host_module.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
@@ -97,6 +100,7 @@ import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
@@ -110,6 +114,7 @@ import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:meta/meta.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -168,7 +173,7 @@ const int _kGzipOffloadMinBytes = 256 * 1024;
 /// 在一次性 isolate 里 gzip [plain]。必须是顶层函数：闭包只捕获 [plain]，不把
 /// 中间件作用域里的请求 / 响应（含不可发送的流）带进 `Isolate.run`。
 Future<List<int>> _gzipInIsolate(Uint8List plain) =>
-    Isolate.run(() => gzip.encode(plain), debugName: 'gzip-response');
+    runIsolateWithRoots(() => gzip.encode(plain), debugName: 'gzip-response');
 
 /// 请求上下文里标记信任区的键：P2P 隧道监听口进来的请求为 `'p2p'`。
 const String kFushiRequestZone = 'fushi.zone';
@@ -574,7 +579,7 @@ final class _ListenAddressNic implements NetworkInterface {
 /// app 在 `<support>` 下（登记为 `AppStorageArea.interconnectSyncData`）。
 const String kInterconnectSyncDataDirName = 'sync-data';
 
-/// 互联 host 基目录下的视频来源指纹表文件名（[HostSubsystemArea.videoFingerprints]，
+/// 互联 host 基目录下的视频来源指纹表文件名（[EngineStorageArea.videoFingerprints]，
 /// 两个宿主的落点表都引用它）。
 const String kInterconnectVideoFingerprintsFileName = 'video_fingerprints.json';
 
@@ -675,11 +680,14 @@ class FushiSyncServer {
          HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
          HostAssistantInterconnectModule(host.assistant.valueOrNull),
          MusicLibraryHostModule(host.musicLibrary.valueOrNull),
+         RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
          ...host.modules,
          // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
          // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。
          MangaChapterProgressInterconnectModule(
            host.library.valueOrNull?.mangaChapterProgress.valueOrNull,
+           progressOnly:
+               host.library.valueOrNull?.progressOnlyMangaChapters.valueOrNull,
          ),
        ],
        _now = internals.now {
@@ -776,6 +784,11 @@ class FushiSyncServer {
   /// 装了也可能是另一个版本。null = 端点 404（老调用方 / 单测不接线）。
   HostDictionaryStylesProvider? get _dictionaryStylesProvider =>
       host.dictionaryStylesProvider.valueOrNull;
+
+  /// 浏览器扩展直连本 host 时的弹窗外观（主题 / 语言 / 尺寸回写）。null = 字段省略、
+  /// `/api/extension/popup-size` 404。
+  ExtensionPopupAppearance? get _extensionPopupAppearance =>
+      host.extensionPopupAppearance.valueOrNull;
 
   /// `/api/lookup/dictionary` 的 `stylesRevision` 门控用的样式快照（BUG-3425），按
   /// [_dictionaryStylesProvider] 返回的 map **身份**复用：词典集合不变就不重算指纹。
@@ -1437,8 +1450,14 @@ class FushiSyncServer {
         final shelf.Response innerResponse = await innerHandler(request);
         final String type = (innerResponse.headers['content-type'] ?? '')
             .toLowerCase();
+        // 只认 JSON 与 XML 文档类型本身（WebDAV 207 是 application/xml）。`image/svg+xml`
+        // 这类 `+xml` 后缀的是媒体文件（词典外字 SVG 走 /api/media/dictionary），按上面
+        // 「文件流一律不碰」不压：拿子串 `xml` 判会把它也压了。
+        final String mime = type.split(';').first.trim();
         final bool compressible =
-            (type.contains('application/json') || type.contains('xml')) &&
+            (type.contains('application/json') ||
+                mime == 'application/xml' ||
+                mime == 'text/xml') &&
             innerResponse.headers['content-encoding'] == null;
         if (!compressible) return innerResponse;
         // 表示随 Accept-Encoding 变（RFC 9110 §12.5.5）：发不发 gzip 都声明，缓存
@@ -1813,6 +1832,9 @@ ByteRange? parseByteRange(String? rangeHeader, int fileLength) {
 /// `If-Range`，必须照常 206；而带了 `If-Range` 的下载续传仍按验证器精确匹配，
 /// 不匹配（host 上文件已被替换）照样 200 全量（RFC 7233 §3.2 的原本语义）。
 ///
+/// [playback]：送的是播放字节（视频 / 音轨 / 原盘 / 音乐），送的期间算媒体播放会话，见
+/// [_maybePlaybackBody]。封面、漫画页、导出包等不传。
+///
 /// [reprDigest]：整份表示（不是本次 Range 片段）的 RFC 9530 `Repr-Digest` 头值
 /// （`sha-256=:<base64>:`）。200 / 206 都带：续传的 client 把各段拼完后据它做整体
 /// 校验，判定「拼出来的就是 host 那份字节」（Sn4fYseBt4）。
@@ -1824,6 +1846,7 @@ Future<shelf.Response> serveFileWithRange(
   String? etag,
   bool ifRangeRequired = true,
   String? reprDigest,
+  bool playback = false,
 }) async {
   // 一次 async stat 同时拿存在性与长度：视频流 / 漫画页 / 导出包都经这里，源文件
   // 可能在网络盘上，同步 existsSync + lengthSync 会冻结 host 所在 isolate（BUG-3756）。
@@ -1857,7 +1880,7 @@ Future<shelf.Response> serveFileWithRange(
   // 无 Range 头：200 全量
   if (range == null) {
     return shelf.Response.ok(
-      file.openRead(),
+      _maybePlaybackBody(file.openRead(), file.path, playback),
       headers: <String, String>{
         'Content-Type': contentType,
         'Content-Length': '$fileLength',
@@ -1884,7 +1907,11 @@ Future<shelf.Response> serveFileWithRange(
   final int rangeLength = range.length;
   return shelf.Response(
     206,
-    body: file.openRead(range.start, range.end + 1),
+    body: _maybePlaybackBody(
+      file.openRead(range.start, range.end + 1),
+      file.path,
+      playback,
+    ),
     headers: <String, String>{
       'Content-Type': contentType,
       'Content-Length': '$rangeLength',
@@ -1894,6 +1921,27 @@ Future<shelf.Response> serveFileWithRange(
       if (reprDigest != null) kReprDigestHeader: reprDigest,
     },
   );
+}
+
+/// [serveFileWithRange] 的 `playback`：这是在给另一台设备送**播放**字节（视频 / 音轨 /
+/// 原盘 / 音乐），送的期间算一个媒体播放会话（[MediaPlaybackActivity]），送完再续一个
+/// 活动窗口盖住 seek / 下一个 Range 之间的空隙。客户端暂停时连接通常还挂着、body 没读完，
+/// 照样算在播。网络卷上的整文件哈希据此让路（BUG-5890）。
+Stream<List<int>> _maybePlaybackBody(
+  Stream<List<int>> body,
+  String path,
+  bool playback,
+) => playback ? _playbackBody(body, path) : body;
+
+Stream<List<int>> _playbackBody(Stream<List<int>> body, String path) async* {
+  final MediaPlaybackActivity activity = MediaPlaybackActivity.instance;
+  final void Function() end = activity.begin();
+  try {
+    yield* body;
+  } finally {
+    activity.touch(path);
+    end();
+  }
 }
 
 /// 视频源文件的强验证器（`"vid-<size>-<mtimeMs>"`），给 `/stream` 的 ETag /

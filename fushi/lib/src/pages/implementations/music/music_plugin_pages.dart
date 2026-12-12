@@ -21,8 +21,6 @@ import 'package:intl/intl.dart' show Intl, NumberFormat;
 import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
 
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
@@ -120,7 +118,10 @@ import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiRefreshIndicator;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 part 'apple/apple_music_recommend_layout.part.dart';
 part 'music_plugin_actions.dart';
 part 'music_plugin_browse_pages.dart';
@@ -160,7 +161,7 @@ class _MusicPluginManagementPage extends StatelessWidget {
     title: t.music_plugins_title,
     // 整个页面体是 .fushiplug 的拖放落点（BUG-4712），与「安装」按钮同一条流程。
     body: (BuildContext context) => MusicPluginDropTarget(
-      manager: appModel.musicPluginManager,
+      manager: appModel.musicHost.musicPluginManager,
       child: SingleChildScrollView(
         padding: musicBrowsePagePadding(context),
         child: MusicPluginSettingsBody(appModel: appModel),
@@ -204,7 +205,10 @@ void _playTracks(
     FushiToast.show(msg: t.music_plugin_unplayable);
     return;
   }
-  final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+  final MusicPlayerEngine engine = ref
+      .read(musicHostProvider)
+      .musicSession
+      .engine;
   unawaited(
     engine.playQueue(
       items,
@@ -353,7 +357,7 @@ class _TrackRow extends StatelessWidget {
             : Consumer(
                 builder: (BuildContext context, WidgetRef ref, Widget? _) {
                   final MusicPlayerEngine engine = ref
-                      .read(appProvider)
+                      .read(musicHostProvider)
                       .musicSession
                       .engine;
                   final String uid = musicPluginTrackUid(plugin, track.id);
@@ -376,71 +380,78 @@ class _TrackRow extends StatelessWidget {
       ?track.albumTitle,
       if (!track.playable) t.music_plugin_unplayable else ?track.note,
     ].join(' · ');
-    if (block == null && isGlassDesign(context)) {
-      return _buildApple(context, subtitle);
-    }
-    if (musicTrackRowSurfaceActive(context)) {
-      final FushiCoverBlockSize? size = block;
-      return size == null
-          ? _buildSurface(context, subtitle)
-          : _buildBlock(context, subtitle, size);
-    }
-    return Opacity(
-      opacity: track.playable ? 1 : 0.5,
-      child: musicWithContextMenu(
-        menu,
-        FushiPressScale(
-          child: FushiGroupedListItem(
-            key: ValueKey<String>('music-plugin-track-${track.id}'),
-            index: index,
-            count: count,
-            onTap: track.playable ? onTap : null,
-            child: FushiListItem(
-              leading: leadingNumber
-                  ? SizedBox(
-                      width: 28,
-                      child: Text(
-                        '${track.trackNo ?? index + 1}',
-                        textAlign: TextAlign.end,
-                        style: context.fushiType.bodySmall,
+    Widget buildMaterial(BuildContext context) {
+      if (musicTrackRowSurfaceActive(context)) {
+        final FushiCoverBlockSize? size = block;
+        return size == null
+            ? _buildSurface(context, subtitle)
+            : _buildBlock(context, subtitle, size);
+      }
+      return Opacity(
+        opacity: track.playable ? 1 : 0.5,
+        child: musicWithContextMenu(
+          menu,
+          FushiPressScale(
+            child: FushiGroupedListItem(
+              key: ValueKey<String>('music-plugin-track-${track.id}'),
+              index: index,
+              count: count,
+              onTap: track.playable ? onTap : null,
+              child: FushiListItem(
+                leading: leadingNumber
+                    ? SizedBox(
+                        width: 28,
+                        child: Text(
+                          '${track.trackNo ?? index + 1}',
+                          textAlign: TextAlign.end,
+                          style: context.fushiType.bodySmall,
+                        ),
+                      )
+                    : _thumb(track.coverUrl),
+                title: Text(
+                  track.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: subtitle.isEmpty
+                    ? null
+                    : Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    )
-                  : _thumb(track.coverUrl),
-              title: Text(
-                track.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: subtitle.isEmpty
-                  ? null
-                  : Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (onPlayMv case final VoidCallback playMv)
-                    FushiIconButton(
-                      key: ValueKey<String>(
-                        'music-plugin-track-mv-${track.id}',
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (onPlayMv case final VoidCallback playMv)
+                      FushiIconButton(
+                        key: ValueKey<String>(
+                          'music-plugin-track-mv-${track.id}',
+                        ),
+                        icon: FushiIcons.video,
+                        tooltip: t.music_mv_play,
+                        onTap: playMv,
                       ),
-                      icon: FushiIcons.video,
-                      tooltip: t.music_mv_play,
-                      onTap: playMv,
+                    Text(
+                      formatMusicDuration(track.durationMs),
+                      style: context.fushiType.bodySmall,
                     ),
-                  Text(
-                    formatMusicDuration(track.durationMs),
-                    style: context.fushiType.bodySmall,
-                  ),
-                  ?menu?.button(),
-                ],
+                    ?menu?.button(),
+                  ],
+                ),
               ),
             ),
           ),
         ),
-      ),
+      );
+    }
+
+    if (block != null) return buildMaterial(context);
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        return _buildApple(context, subtitle);
+      },
+      material: buildMaterial,
     );
   }
 }
@@ -491,7 +502,7 @@ class _MusicPluginBrowsePageState extends ConsumerState<MusicPluginBrowsePage> {
   ];
 
   MusicPluginSource get _source =>
-      ref.read(appProvider).musicPluginManager.source(widget.manifest.id);
+      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
 
   @override
   void initState() {
@@ -833,30 +844,31 @@ class _EntityRow extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => isGlassDesign(context)
-      // Cupertino：与 Apple 曲目行同一种列表行（封面 / 圆形头像 + ›）。
-      ? AppleMusicEntityRow(
-          title: title,
-          subtitle: subtitle,
-          cover: cover,
-          circular: roundCover,
-          extra: extra,
-          separator: index < count - 1,
-          onTap: onTap,
-        )
-      : musicTrackRowSurfaceActive(context)
-      // 与曲目行混排在同一列表（搜索结果 / 推荐段）里：同一种圆角条，悬停铺
-      // 封面取色。
-      ? MusicTrackRowSurface(
-          title: title,
-          subtitle: subtitle,
-          subtitleWidget: _subtitleWithExtra(context),
-          coverPath: cover,
-          leading: _thumb(cover, round: roundCover),
-          onTap: onTap,
-          trailing: const <Widget>[FushiIcon(FushiIcons.chevronRight)],
-        )
-      : _buildClassic(context);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Cupertino：与 Apple 曲目行同一种列表行（封面 / 圆形头像 + ›）。
+    apple: (BuildContext context) => AppleMusicEntityRow(
+      title: title,
+      subtitle: subtitle,
+      cover: cover,
+      circular: roundCover,
+      extra: extra,
+      separator: index < count - 1,
+      onTap: onTap,
+    ),
+    material: (BuildContext context) => musicTrackRowSurfaceActive(context)
+        // 与曲目行混排在同一列表（搜索结果 / 推荐段）里：同一种圆角条，悬停铺
+        // 封面取色。
+        ? MusicTrackRowSurface(
+            title: title,
+            subtitle: subtitle,
+            subtitleWidget: _subtitleWithExtra(context),
+            coverPath: cover,
+            leading: _thumb(cover, round: roundCover),
+            onTap: onTap,
+            trailing: const <Widget>[FushiIcon(FushiIcons.chevronRight)],
+          )
+        : _buildClassic(context),
+  );
 
   Widget _buildClassic(BuildContext context) => FushiPressScale(
     child: FushiGroupedListItem(
@@ -1541,9 +1553,9 @@ class MusicPluginHomeSectionPage extends StatelessWidget {
     final MusicViewKind kind = items.firstOrNull is MusicPluginAlbum
         ? MusicViewKind.albums
         : MusicViewKind.playlists;
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Cupertino：平封面网格（Apple Music「查看全部」），没有样式切换。
-      return musicBrowseScaffold(
+      apple: (BuildContext context) => musicBrowseScaffold(
         context,
         title: section.title,
         body: (BuildContext context) => items.isEmpty
@@ -1565,53 +1577,58 @@ class MusicPluginHomeSectionPage extends StatelessWidget {
                       musicPluginItemTile(context, ref, manifest, items, i),
                 ),
               ),
-      );
-    }
-    return MusicViewStyleBuilder(
-      kind: kind,
-      fallback: MusicViewStyle.blocks,
-      builder: (BuildContext context, MusicViewStyle style) =>
-          musicBrowseScaffold(
-            context,
-            title: section.title,
-            actions: <FushiToolbarItem>[
-              if (musicViewStyleSwitchable(context))
-                musicViewStyleToggle(kind, style),
-            ],
-            body: (BuildContext context) {
-              final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-              if (items.isEmpty) {
-                return Center(
-                  child: FushiPlaceholderMessage(
-                    icon: FushiIcons.music,
-                    message: t.music_plugin_home_empty,
-                  ),
-                );
-              }
-              // 色块：封面网格布局下是原有的唱片网格卡，色块布局下（拼贴 / 规整）
-              // 与曲库专辑网格同一套色块；列表：单列行（与搜索结果同一种行）。
-              return MusicStyledCollection(
-                scrollKey: ValueKey<String>(
-                  'music-plugin-section-grid-${manifest.id}-${section.id}',
-                ),
-                style: style,
-                itemCount: items.length,
-                padding: withBottomSafeInset(
-                  context,
-                  EdgeInsets.fromLTRB(
-                    tokens.spacing.page,
-                    MediaQuery.paddingOf(context).top + tokens.spacing.gap,
-                    tokens.spacing.page,
-                    tokens.spacing.section,
-                  ),
-                ),
-                gridMaterial: ShelfCoverMaterial.glossyAlbum,
-                gridDelegate: musicAlbumGridDelegate,
-                gridCardBuilder: (BuildContext context, int i) =>
-                    _PluginGridCard(manifest: manifest, item: items[i]),
-                blockBuilder:
-                    (BuildContext context, int i, FushiCoverBlockSize size) =>
-                        _PluginCoverBlockCard(
+      ),
+      material: (BuildContext context) {
+        return MusicViewStyleBuilder(
+          kind: kind,
+          fallback: MusicViewStyle.blocks,
+          builder: (BuildContext context, MusicViewStyle style) =>
+              musicBrowseScaffold(
+                context,
+                title: section.title,
+                actions: <FushiToolbarItem>[
+                  if (musicViewStyleSwitchable(context))
+                    musicViewStyleToggle(kind, style),
+                ],
+                body: (BuildContext context) {
+                  final FushiDesignTokens tokens = FushiDesignTokens.of(
+                    context,
+                  );
+                  if (items.isEmpty) {
+                    return Center(
+                      child: FushiPlaceholderMessage(
+                        icon: FushiIcons.music,
+                        message: t.music_plugin_home_empty,
+                      ),
+                    );
+                  }
+                  // 色块：封面网格布局下是原有的唱片网格卡，色块布局下（拼贴 / 规整）
+                  // 与曲库专辑网格同一套色块；列表：单列行（与搜索结果同一种行）。
+                  return MusicStyledCollection(
+                    scrollKey: ValueKey<String>(
+                      'music-plugin-section-grid-${manifest.id}-${section.id}',
+                    ),
+                    style: style,
+                    itemCount: items.length,
+                    padding: withBottomSafeInset(
+                      context,
+                      EdgeInsets.fromLTRB(
+                        tokens.spacing.page,
+                        MediaQuery.paddingOf(context).top + tokens.spacing.gap,
+                        tokens.spacing.page,
+                        tokens.spacing.section,
+                      ),
+                    ),
+                    gridMaterial: ShelfCoverMaterial.glossyAlbum,
+                    gridDelegate: musicAlbumGridDelegate,
+                    gridCardBuilder: (BuildContext context, int i) =>
+                        _PluginGridCard(manifest: manifest, item: items[i]),
+                    blockBuilder:
+                        (
+                          BuildContext context,
+                          int i,
+                          FushiCoverBlockSize size,
+                        ) => _PluginCoverBlockCard(
                           key: ValueKey<String>(
                             'music-plugin-grid-card-'
                             '${_pluginCoverTarget(manifest, items[i])!.id}',
@@ -1620,13 +1637,22 @@ class MusicPluginHomeSectionPage extends StatelessWidget {
                           item: items[i],
                           size: size,
                         ),
-                rowBuilder: (BuildContext context, int i) => Consumer(
-                  builder: (BuildContext context, WidgetRef ref, Widget? _) =>
-                      musicPluginItemTile(context, ref, manifest, items, i),
-                ),
-              );
-            },
-          ),
+                    rowBuilder: (BuildContext context, int i) => Consumer(
+                      builder:
+                          (BuildContext context, WidgetRef ref, Widget? _) =>
+                              musicPluginItemTile(
+                                context,
+                                ref,
+                                manifest,
+                                items,
+                                i,
+                              ),
+                    ),
+                  );
+                },
+              ),
+        );
+      },
     );
   }
 }
@@ -1643,9 +1669,9 @@ class _PluginGridCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final _PluginCoverTarget? target = _pluginCoverTarget(manifest, item);
     if (target == null) return const SizedBox.shrink();
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // Cupertino：平封面卡（宽度跟格子走），去处 / 实体菜单与原卡同一套。
-      return musicWithContextMenu(
+      apple: (BuildContext context) => musicWithContextMenu(
         musicPluginEntityMenu(context, ref, manifest, item),
         AppleMusicAutoCoverTile(
           key: ValueKey<String>('music-plugin-grid-card-${target.id}'),
@@ -1655,30 +1681,32 @@ class _PluginGridCard extends ConsumerWidget {
           circular: item is MusicPluginArtist,
           onTap: () => unawaited(_push(context, target.page)),
         ),
-      );
-    }
-    return musicWithContextMenu(
-      musicPluginEntityMenu(context, ref, manifest, item),
-      FushiHoverLift(
-        key: ValueKey<String>('music-plugin-grid-card-${target.id}'),
-        scale: kMusicHoverLiftScale,
-        builder: (BuildContext context, bool _) => shelfCoverCard(
-          onTap: () => unawaited(_push(context, target.page)),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              AspectRatio(
-                aspectRatio: kShelfAlbumAspectRatio,
-                child: ShelfCoverFrame(
-                  child: MusicCover(coverPath: target.cover),
-                ),
-              ),
-              ShelfCardMeta(title: target.title, subtitle: target.subtitle),
-            ],
-          ),
-        ),
       ),
+      material: (BuildContext context) {
+        return musicWithContextMenu(
+          musicPluginEntityMenu(context, ref, manifest, item),
+          FushiHoverLift(
+            key: ValueKey<String>('music-plugin-grid-card-${target.id}'),
+            scale: kMusicHoverLiftScale,
+            builder: (BuildContext context, bool _) => shelfCoverCard(
+              onTap: () => unawaited(_push(context, target.page)),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  AspectRatio(
+                    aspectRatio: kShelfAlbumAspectRatio,
+                    child: ShelfCoverFrame(
+                      child: MusicCover(coverPath: target.cover),
+                    ),
+                  ),
+                  ShelfCardMeta(title: target.title, subtitle: target.subtitle),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1753,7 +1781,9 @@ class _MusicPluginRecommendViewState
   bool _refreshing = false;
 
   Future<List<_HomeResult>> _load({bool refresh = false}) {
-    final MusicPluginManager manager = ref.read(appProvider).musicPluginManager;
+    final MusicPluginManager manager = ref
+        .read(musicHostProvider)
+        .musicPluginManager;
     return Future.wait(<Future<_HomeResult>>[
       for (final MusicPluginManifest m in widget.sources)
         // 只声明了 browse 的插件没有推荐段，只露浏览入口（[MusicPluginBrowseBar]）。
@@ -1794,7 +1824,7 @@ class _MusicPluginRecommendViewState
 
   Future<void> _loadRelayVia() async {
     final List<InstalledMusicPlugin> plugins = await ref
-        .read(appProvider)
+        .read(musicHostProvider)
         .musicPluginManager
         .list();
     if (!mounted) return;
@@ -2165,50 +2195,54 @@ class _MusicPluginRecommendViewState
         if (snap.hasData) _shown = snap.data;
         final List<_HomeResult>? data = snap.data ?? _shown;
         // Cupertino：Apple Music「主页」式独立布局（方案 A），数据与动作同一份。
-        if (isGlassDesign(context)) {
-          return _AppleMusicRecommendLayout(
-            data: data,
-            generation: _generation,
-            sources: widget.sources,
-            onRefresh: _refreshAll,
-            showRecent: widget.showPersonal,
-            showGroups: widget.sources.length > 1 || widget.trailing != null,
-            relayVia: _relayVia,
-            leading: widget.leading,
-            trailing: widget.trailing,
-          );
-        }
-        if (data == null) return const FushiLoadingView();
-        if (musicRecommendPosterMode(context)) {
-          return _buildPoster(context, data);
-        }
-        final List<Widget> blocks = <Widget>[
-          ?widget.leading,
-          // 不按刷新代数换 key：换 key 会重建、加载期间整行塌成 0 高，下面所有
-          // 内容先上跳再落回（用户 2026-10-29 录屏「刷新抖动」）。
-          if (widget.showPersonal) ...<Widget>[
-            _LikedMusic(
-              key: const ValueKey<String>('music-liked'),
-              sources: widget.sources,
-            ),
-            _RecentPlays(
-              key: const ValueKey<String>('music-recent-plays'),
+        return FushiSkinSwitch(
+          apple: (BuildContext context) {
+            return _AppleMusicRecommendLayout(
+              data: data,
               generation: _generation,
               sources: widget.sources,
-            ),
-          ],
-          for (final _HomeResult r in data) ..._pluginBlocks(context, r),
-          ...?widget.trailing?.call(false),
-        ];
-        return FushiEntranceScope(
-          child: ListView.builder(
-            key: const ValueKey<String>('music-plugin-recommend'),
-            padding: musicBrowsePagePadding(context),
-            itemCount: blocks.length,
-            itemBuilder: fushiStaggeredItemBuilder(
-              (BuildContext context, int i) => blocks[i],
-            ),
-          ),
+              onRefresh: _refreshAll,
+              showRecent: widget.showPersonal,
+              showGroups: widget.sources.length > 1 || widget.trailing != null,
+              relayVia: _relayVia,
+              leading: widget.leading,
+              trailing: widget.trailing,
+            );
+          },
+          material: (BuildContext context) {
+            if (data == null) return const FushiLoadingView();
+            if (musicRecommendPosterMode(context)) {
+              return _buildPoster(context, data);
+            }
+            final List<Widget> blocks = <Widget>[
+              ?widget.leading,
+              // 不按刷新代数换 key：换 key 会重建、加载期间整行塌成 0 高，下面所有
+              // 内容先上跳再落回（用户 2026-10-29 录屏「刷新抖动」）。
+              if (widget.showPersonal) ...<Widget>[
+                _LikedMusic(
+                  key: const ValueKey<String>('music-liked'),
+                  sources: widget.sources,
+                ),
+                _RecentPlays(
+                  key: const ValueKey<String>('music-recent-plays'),
+                  generation: _generation,
+                  sources: widget.sources,
+                ),
+              ],
+              for (final _HomeResult r in data) ..._pluginBlocks(context, r),
+              ...?widget.trailing?.call(false),
+            ];
+            return FushiEntranceScope(
+              child: ListView.builder(
+                key: const ValueKey<String>('music-plugin-recommend'),
+                padding: musicBrowsePagePadding(context),
+                itemCount: blocks.length,
+                itemBuilder: fushiStaggeredItemBuilder(
+                  (BuildContext context, int i) => blocks[i],
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -2235,7 +2269,7 @@ class _MusicPluginLibrarySectionState
   /// null = 未登录。
   Future<List<MusicPluginPlaylist>?> _load() async {
     final MusicPluginSource src = ref
-        .read(appProvider)
+        .read(musicHostProvider)
         .musicPluginManager
         .source(widget.manifest.id);
     if (!(await src.account()).loggedIn) return null;
@@ -2259,8 +2293,8 @@ class _MusicPluginLibrarySectionState
       'music-plugin-library-refresh-${m.id}',
     );
     final String title = t.music_plugin_library_title(name: m.name);
-    if (isGlassDesign(context)) {
-      return AppleMusicListSectionHeader(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => AppleMusicListSectionHeader(
         title: title,
         actions: <Widget>[
           ?create,
@@ -2271,39 +2305,44 @@ class _MusicPluginLibrarySectionState
             onPressed: _reload,
           ),
         ],
-      );
-    }
-    return _SectionHeader(
-      title: title,
-      group: true,
-      actions: <Widget>[
-        ?create,
-        FushiPressScale(
-          child: FushiIconButton(
-            key: refreshKey,
-            tooltip: t.refresh,
-            icon: FushiIcons.refresh,
-            onTap: _reload,
-          ),
-        ),
-      ],
+      ),
+      material: (BuildContext context) {
+        return _SectionHeader(
+          title: title,
+          group: true,
+          actions: <Widget>[
+            ?create,
+            FushiPressScale(
+              child: FushiIconButton(
+                key: refreshKey,
+                tooltip: t.refresh,
+                icon: FushiIcons.refresh,
+                onTap: _reload,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
   /// 单行说明（出错 / 未登录 / 空）：Apple 是 secondaryLabel 脚注行。
   Widget _note(BuildContext context, String text, {Widget? trailing}) {
-    if (isGlassDesign(context)) {
-      return AppleMusicListNote(text, trailing: trailing);
-    }
-    final Widget label = Text(text, style: context.fushiType.bodySmall);
-    return trailing == null
-        ? label
-        : Row(
-            children: <Widget>[
-              Expanded(child: label),
-              trailing,
-            ],
-          );
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          AppleMusicListNote(text, trailing: trailing),
+      material: (BuildContext context) {
+        final Widget label = Text(text, style: context.fushiType.bodySmall);
+        return trailing == null
+            ? label
+            : Row(
+                children: <Widget>[
+                  Expanded(child: label),
+                  trailing,
+                ],
+              );
+      },
+    );
   }
 
   @override
@@ -3180,13 +3219,12 @@ class _RecentPlaysState extends ConsumerState<_RecentPlays> {
   Future<_Recent> _load() async {
     final AppModel app = ref.read(appProvider);
     final List<MusicRecentPlaySource> sources =
-        (await app.musicSession.recentSources(
+        (await app.musicHost.musicSession.recentSources(
           limit: _max,
           kinds: _kinds,
         )).where(_reachable).toList();
-    final List<MusicRecentTrack> tracks = await app.musicSession.recentTracks(
-      limit: _max,
-    );
+    final List<MusicRecentTrack> tracks = await app.musicHost.musicSession
+        .recentTracks(limit: _max);
     return (sources: sources, tracks: tracks);
   }
 
@@ -3252,7 +3290,10 @@ class _RecentPlaysState extends ConsumerState<_RecentPlays> {
   }
 
   void _playTrack(List<MusicRecentTrack> tracks, int i) {
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     unawaited(
       engine.playQueue(<MusicPlayItem>[
         for (final MusicRecentTrack t in tracks) t.item,
@@ -3456,53 +3497,69 @@ class _RecentPlaysState extends ConsumerState<_RecentPlays> {
         builder: (BuildContext context, AsyncSnapshot<_Recent> snap) {
           if (snap.hasData) _shown = snap.data;
           final _Recent? r = snap.data ?? _shown;
-          if (r == null || (r.sources.isEmpty && r.tracks.isEmpty)) {
-            return widget.sliver || isGlassDesign(context)
+          final _Recent? shown =
+              r == null || (r.sources.isEmpty && r.tracks.isEmpty) ? null : r;
+          return FushiSkinSwitch(
+            // Apple 版恒为 sliver（平封面网格），空时也给 sliver 占位。
+            apple: (BuildContext context) => shown == null
                 ? const SliverToBoxAdapter(child: SizedBox.shrink())
-                : const SizedBox.shrink();
-          }
-          final List<_RecentEntry> entries = _entries(r, discArt);
-          if (isGlassDesign(context)) return _buildApple(context, entries);
-          if (widget.sliver) return _buildSliver(context, entries);
-          final List<Widget> tiles = <Widget>[
-            for (final _RecentEntry e in entries)
-              _QuickTile(
-                key: e.key,
-                title: e.title,
-                subtitle: e.subtitle,
-                cover: e.cover,
-                tinted: true,
-                onTap: e.onTap,
-                playOnTap: e.play,
-              ),
-          ];
-          final double gap = FushiDesignTokens.of(context).spacing.gap;
-          return LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints c) {
-              final int cols = _quickTileColumns(c.maxWidth);
-              final double w = (c.maxWidth - gap * (cols - 1)) / cols;
-              // 推荐页只露一行（窄屏就是一首），其余进「查看全部」。
-              final int shown = widget.full ? tiles.length : cols;
-              final Widget grid = Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: <Widget>[
-                  for (final Widget tile in tiles.take(shown))
-                    SizedBox(width: w, child: tile),
-                ],
-              );
-              if (widget.full) return grid;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  _header(context, more: tiles.length > shown),
-                  grid,
-                ],
-              );
-            },
+                : _buildApple(context, _entries(shown, discArt)),
+            material: (BuildContext context) =>
+                _buildMaterial(context, shown, discArt),
           );
         },
       );
+
+  Widget _buildMaterial(
+    BuildContext context,
+    _Recent? r,
+    Map<String, String> discArt,
+  ) {
+    if (r == null) {
+      return widget.sliver
+          ? const SliverToBoxAdapter(child: SizedBox.shrink())
+          : const SizedBox.shrink();
+    }
+    final List<_RecentEntry> entries = _entries(r, discArt);
+    if (widget.sliver) return _buildSliver(context, entries);
+    final List<Widget> tiles = <Widget>[
+      for (final _RecentEntry e in entries)
+        _QuickTile(
+          key: e.key,
+          title: e.title,
+          subtitle: e.subtitle,
+          cover: e.cover,
+          tinted: true,
+          onTap: e.onTap,
+          playOnTap: e.play,
+        ),
+    ];
+    final double gap = FushiDesignTokens.of(context).spacing.gap;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints c) {
+        final int cols = _quickTileColumns(c.maxWidth);
+        final double w = (c.maxWidth - gap * (cols - 1)) / cols;
+        // 推荐页只露一行（窄屏就是一首），其余进「查看全部」。
+        final int shown = widget.full ? tiles.length : cols;
+        final Widget grid = Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: <Widget>[
+            for (final Widget tile in tiles.take(shown))
+              SizedBox(width: w, child: tile),
+          ],
+        );
+        if (widget.full) return grid;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            _header(context, more: tiles.length > shown),
+            grid,
+          ],
+        );
+      },
+    );
+  }
 }
 
 /// 「最近播放」二级页：全部来源与单曲。
@@ -3516,34 +3573,39 @@ class _RecentPlaysPage extends StatelessWidget {
   Widget build(BuildContext context) => musicBrowseScaffold(
     context,
     title: t.music_recent_plays_title,
-    body: (BuildContext context) =>
-        musicRecommendPosterMode(context) || isGlassDesign(context)
-        // 色块版式：与推荐页同一套封面色块，按库页布局排全部（Apple：平封面网格）。
-        ? FushiEntranceScope(
-            child: CustomScrollView(
-              slivers: <Widget>[
-                SliverPadding(
-                  padding: musicBrowsePagePadding(context),
-                  sliver: _RecentPlays(
-                    generation: generation,
-                    sources: sources,
-                    full: true,
-                    sliver: true,
-                  ),
+    body: (BuildContext context) => FushiSkinSwitch(
+      // Apple：平封面网格，与 M3E 色块版式同一套 sliver 排法。
+      apple: _buildBlocks,
+      material: (BuildContext context) => musicRecommendPosterMode(context)
+          ? _buildBlocks(context)
+          : SingleChildScrollView(
+              padding: musicBrowsePagePadding(context),
+              child: FushiEntranceScope(
+                child: _RecentPlays(
+                  generation: generation,
+                  sources: sources,
+                  full: true,
                 ),
-              ],
-            ),
-          )
-        : SingleChildScrollView(
-            padding: musicBrowsePagePadding(context),
-            child: FushiEntranceScope(
-              child: _RecentPlays(
-                generation: generation,
-                sources: sources,
-                full: true,
               ),
             ),
+    ),
+  );
+
+  /// 色块版式：与推荐页同一套封面色块，按库页布局排全部。
+  Widget _buildBlocks(BuildContext context) => FushiEntranceScope(
+    child: CustomScrollView(
+      slivers: <Widget>[
+        SliverPadding(
+          padding: musicBrowsePagePadding(context),
+          sliver: _RecentPlays(
+            generation: generation,
+            sources: sources,
+            full: true,
+            sliver: true,
           ),
+        ),
+      ],
+    ),
   );
 }
 
@@ -3611,7 +3673,8 @@ class _LikedMusic extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel app = ref.watch(appProvider);
-    final MusicPluginFavorites? favorites = app.musicSession.favorites;
+    final MusicPluginFavorites? favorites =
+        app.musicHost.musicSession.favorites;
     if (favorites == null) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: favorites,

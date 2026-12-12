@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -183,7 +185,6 @@ void main() {
     expect(pos.normCharOffset, 3000);
     expect(pos.charOffset, 250);
     expect(pos.updatedAt, greaterThan(0));
-    expect(pos.id, isNotNull);
   });
 
   test('normCharOffset boundary: chapter start (0)', () async {
@@ -416,6 +417,101 @@ void main() {
         ? ReaderCharAnchor.unmeasured
         : ReaderCharAnchor.exact(row.charOffset!);
 
+    // BUG-5966：没有别的写者时，开书不翻页就关的 flush 不写、不换戳。戳同时是跨设备
+    // 新者胜判据与「最近阅读」排序键，原样再存换新戳会让只打开过的设备盖掉别的设备
+    // 更远的进度。首次打开（没有行）照常落库；真的动了照常写并换戳。
+    test(
+      'unmoved flush with no other writer keeps the row and its stamp',
+      () async {
+        final ReaderPosition opened = await seed('p', 3, 1000);
+        final ReaderProgressSession session = repo.openSession(
+          'p',
+          opened: opened,
+          anchorOf: novelAnchor,
+        );
+        final ReaderProgressOutcome flush = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(7),
+        );
+        expect(flush, isA<ReaderProgressAligned>());
+        expect(flush.written, isFalse);
+        final ReaderPosition kept = (await repo.findByBookUid('p'))!;
+        expect(kept.updatedAt, 1000);
+        expect(kept.charOffset, 7);
+        expect(session.base.updatedAt, 1000);
+
+        final ReaderProgressOutcome moved = await session.commit(
+          sectionIndex: 4,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(7),
+        );
+        expect(moved.written, isTrue);
+        expect((await repo.findByBookUid('p'))!.updatedAt, greaterThan(1000));
+        await session.close();
+      },
+    );
+
+    test('first open without a row still lands', () async {
+      final ReaderProgressSession session = repo.openSession(
+        'n',
+        opened: null,
+        anchorOf: novelAnchor,
+      );
+      final ReaderProgressOutcome first = await session.commit(
+        sectionIndex: 0,
+        normCharOffset: 0,
+        charAnchor: const ReaderCharAnchor.exact(0),
+      );
+      expect(first.written, isTrue);
+      expect(await repo.findByBookUid('n'), isNotNull);
+      await session.close();
+    });
+
+    test(
+      'measured anchor on an unanchored row fills only the anchor',
+      () async {
+        // 别的写者（同步 / Kavita）只给了分数，开书量出了精确锚：同一个位置多一项坐标，
+        // 补上锚，戳原样。
+        await repo.commit(
+          const AdoptedProgressWrite(
+            bookUid: 'u',
+            sectionIndex: 3,
+            normCharOffset: 500,
+            charAnchor: ReaderCharAnchor.none,
+            sourceStamp: 1000,
+            guard: SourceNewer(),
+          ),
+        );
+        final ReaderPosition opened = (await repo.findByBookUid('u'))!;
+        expect(opened.charOffset, isNull);
+        final ReaderProgressSession session = repo.openSession(
+          'u',
+          opened: opened,
+          anchorOf: novelAnchor,
+        );
+        final ReaderProgressOutcome flush = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 500,
+          charAnchor: const ReaderCharAnchor.exact(1234),
+        );
+        expect(flush, isA<ReaderProgressAligned>());
+        final ReaderPosition filled = (await repo.findByBookUid('u'))!;
+        expect(filled.charOffset, 1234);
+        expect(filled.updatedAt, 1000);
+        expect(session.base.charOffset, 1234);
+        // 再关一次：锚已在，原样不写。
+        final ReaderProgressOutcome again = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 500,
+          charAnchor: const ReaderCharAnchor.exact(1234),
+        );
+        expect(again, isA<ReaderProgressAligned>());
+        expect((await repo.findByBookUid('u'))!.updatedAt, 1000);
+        await session.close();
+      },
+    );
+
     test('unmoved flush never overwrites a newer external landing', () async {
       final ReaderPosition opened = await seed('s', 3, 1000);
       final ReaderProgressSession session = repo.openSession(
@@ -627,6 +723,57 @@ void main() {
   // 精确偏移）。不换到阅读器坐标就拿库里的列比，开在无锚行上、一页没翻的会话会被判成
   // 「动过」：不跟外部落地，关书 flush 还把它盖回去。会话经 anchorOf 统一坐标后，四种
   // 阅读器在这种行上没动过都判 keepCurrent。
+  // BUG-5966：裁决规则本身（纯函数）。
+  group('decideSessionWrite', () {
+    ReaderSessionVerdict decide({
+      required int base,
+      required int? current,
+      required bool atBase,
+      bool atCurrent = false,
+    }) => decideSessionWrite(
+      baseStamp: base,
+      currentStamp: current,
+      currentAtSession: () => atCurrent,
+      baseAtSession: () => atBase,
+    );
+
+    test('no other writer, session unmoved: aligned (no write)', () {
+      expect(
+        decide(base: 1000, current: 1000, atBase: true, atCurrent: true),
+        ReaderSessionVerdict.aligned,
+      );
+    });
+
+    test('no other writer, session moved: keepSession', () {
+      expect(
+        decide(base: 1000, current: 1000, atBase: false),
+        ReaderSessionVerdict.keepSession,
+      );
+    });
+
+    test('no row yet (first open): keepSession even at the empty base', () {
+      expect(
+        decide(base: 0, current: null, atBase: true),
+        ReaderSessionVerdict.keepSession,
+      );
+    });
+
+    test('other writer: unchanged rules', () {
+      expect(
+        decide(base: 1000, current: 2000, atBase: true),
+        ReaderSessionVerdict.keepCurrent,
+      );
+      expect(
+        decide(base: 1000, current: 2000, atBase: false),
+        ReaderSessionVerdict.keepSession,
+      );
+      expect(
+        decide(base: 1000, current: 2000, atBase: true, atCurrent: true),
+        ReaderSessionVerdict.aligned,
+      );
+    });
+  });
+
   group('reader-domain anchors on an unanchored base row', () {
     int webtoonOffset(int? stored) =>
         stored == null || stored <= 0 ? 0 : stored.clamp(0, 1000);
@@ -839,6 +986,195 @@ void main() {
   });
 
   // BUG-5655 复审：外来时间戳的未来截断收进进度仓（BUG-3367 / BUG-5612 同一口径）。
+  // 合并收口：书级进度仓对外只有一个入口，单章漫画（本地卷、互联单卷）的书级进度落它那
+  // 一章的章状态（设计 §3.9），裁决 / 落地广播 / 阅读器会话与文字书同一套（BUG-5655 在
+  // 漫画阅读器上的等价能力）；章节式漫画没有书级进度。
+  group('single-volume manga lands on its chapter state', () {
+    Future<String> insertManga(String key, {String? sourceMetadata}) async {
+      await db
+          .into(db.epubBooks)
+          .insert(
+            EpubBooksCompanion.insert(
+              bookKey: key,
+              uid: Value<String>('u-$key'),
+              title: key,
+              epubPath: 'manga.json',
+              extractDir: StoredPath.external('/m/$key'),
+              chapterCount: 1,
+              chaptersJson: '[]',
+              importedAt: 1,
+              format: const Value<String>('manga'),
+              sourceMetadata: Value<String?>(sourceMetadata),
+            ),
+          );
+      return 'u-$key';
+    }
+
+    Future<MangaChapterStateRow?> volumeState(String uid) => db
+        .getMangaChapterState(bookUid: uid, chapterKey: kLocalVolumeChapterKey);
+
+    /// 漫画翻页模式的坐标：页就是位置。
+    ReaderCharAnchor pagedAnchor(ReaderPosition _) =>
+        const ReaderCharAnchor.exact(0);
+
+    test(
+      'adopted write lands on the chapter state, not reader_positions',
+      () async {
+        final String uid = await insertManga('vol');
+        final ReaderProgressOutcome outcome = await repo.commit(
+          AdoptedProgressWrite(
+            bookUid: uid,
+            sectionIndex: 7,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(320),
+            sourceStamp: 1000,
+            guard: const SourceNewer(),
+          ),
+        );
+        expect(outcome.written, isTrue);
+        final MangaChapterStateRow row = (await volumeState(uid))!;
+        expect(row.lastPage, 7);
+        expect(row.lastFraction, 320);
+        expect(row.updatedAt, 1000);
+        expect(await db.getAllReaderPositions(), isEmpty);
+        final ReaderPosition pos = (await repo.findByBookUid(uid))!;
+        expect(pos.sectionIndex, 7);
+        expect(pos.charOffset, 320);
+      },
+    );
+
+    test(
+      'unmoved reader flush keeps an external landing; the session hears it',
+      () async {
+        final String uid = await insertManga('vol');
+        await repo.commit(
+          LocalProgressWrite(
+            bookUid: uid,
+            sectionIndex: 3,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(0),
+            atMs: 1000,
+          ),
+        );
+        final List<ReaderPosition> heard = <ReaderPosition>[];
+        final ReaderProgressSession session = repo.openSession(
+          uid,
+          opened: await repo.findByBookUid(uid),
+          anchorOf: pagedAnchor,
+          onExternalLanding: heard.add,
+        );
+        // 会话开着时互联 / host 收 PUT 落了另一台设备读到的页。
+        await repo.commit(
+          AdoptedProgressWrite(
+            bookUid: uid,
+            sectionIndex: 9,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(0),
+            sourceStamp: 2000,
+            guard: const DecidedAgainst(1000),
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(heard.map((ReaderPosition p) => p.sectionIndex), <int>[9]);
+        expect(
+          session.reconcile(
+            heard.single,
+            sectionIndex: 3,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(0),
+          ),
+          ReaderSessionVerdict.keepCurrent,
+          reason: '没翻过的阅读器跟到外部落地',
+        );
+        bool extentWritten = false;
+        final ReaderProgressOutcome flush = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+          alongside: () async => extentWritten = true,
+        );
+        expect(flush, isA<ReaderProgressKept>());
+        expect(extentWritten, isFalse, reason: '位置被挡下时附带写入一并不写');
+        expect((await volumeState(uid))!.lastPage, 9);
+        await session.close();
+      },
+    );
+
+    test(
+      'a moved reader lands with its extent in the same transaction',
+      () async {
+        final String uid = await insertManga('vol');
+        final ReaderProgressSession session = repo.openSession(
+          uid,
+          opened: null,
+          anchorOf: pagedAnchor,
+        );
+        final ReaderProgressOutcome outcome = await session.commit(
+          sectionIndex: 11,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(0),
+          alongside: () => db.updateMangaChapterExtent(
+            bookUid: uid,
+            chapterKey: kLocalVolumeChapterKey,
+            pageCount: 12,
+            readAt: 4242,
+          ),
+        );
+        expect(outcome.written, isTrue);
+        final MangaChapterStateRow row = (await volumeState(uid))!;
+        expect(row.lastPage, 11);
+        expect(row.pageCount, 12);
+        expect(row.readAt, 4242);
+        expect(row.viewedAt, row.updatedAt, reason: '阅读器落位置就是一次阅读');
+        await session.close();
+      },
+    );
+
+    test('interconnect volume lands on the peer book key chapter', () async {
+      final String uid = await insertManga(
+        'ic',
+        sourceMetadata: _onlineDescriptor(runtime: 'interconnect', key: 'p-1'),
+      );
+      await repo.commit(
+        AdoptedProgressWrite(
+          bookUid: uid,
+          sectionIndex: 2,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.none,
+          sourceStamp: 500,
+          guard: const SourceNewer(),
+        ),
+      );
+      final MangaChapterStateRow row = (await db.getMangaChapterState(
+        bookUid: uid,
+        chapterKey: 'p-1',
+      ))!;
+      expect(row.lastPage, 2);
+      expect(row.lastFraction, -1, reason: 'none 写 -1（重置标记口径与文字书同列）');
+    });
+
+    test('chaptered manga has no book-level progress to commit', () async {
+      final String uid = await insertManga(
+        'ch',
+        sourceMetadata: _onlineDescriptor(runtime: 'mihon', key: '/m/1'),
+      );
+      expect(await repo.findByBookUid(uid), isNull);
+      await expectLater(
+        repo.commit(
+          AdoptedProgressWrite(
+            bookUid: uid,
+            sectionIndex: 1,
+            normCharOffset: 0,
+            charAnchor: ReaderCharAnchor.none,
+            sourceStamp: 1,
+            guard: const SourceNewer(),
+          ),
+        ),
+        throwsArgumentError,
+      );
+    });
+  });
+
   group('poisoned future stamps', () {
     final int year = const Duration(days: 365).inMilliseconds;
 
@@ -1023,3 +1359,21 @@ typedef _AnchorCase = ({
   int norm,
   ReaderCharAnchor unmoved,
 });
+
+/// 在线漫画描述符（`OnlineMangaLibraryEntry` 的落库形状，形态判据见 `BookProgressShape.of`）。
+String _onlineDescriptor({required String runtime, required String key}) =>
+    jsonEncode(<String, Object?>{
+      'type': 'hibiki-online-manga',
+      'version': 3,
+      'runtime': runtime,
+      'extensionPackage': 'pkg',
+      'sourceId': 'src',
+      'series': <String, Object?>{
+        'key': key,
+        'title': 'T',
+        'raw': <String, Object?>{},
+      },
+      'chapters': <Object?>[
+        <String, Object?>{'key': key, 'name': ''},
+      ],
+    });

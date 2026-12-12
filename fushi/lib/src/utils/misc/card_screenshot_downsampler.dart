@@ -1,10 +1,10 @@
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:image/image.dart' as img;
-import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, runIsolateWithRoots;
 
 /// TODO-646 近无损压缩：制卡截图降采样。
 ///
@@ -165,7 +165,7 @@ Future<Uint8List> transcodeCardScreenshotAsync(
   int quality = 90,
 }) {
   if (bytes.isEmpty) return Future<Uint8List>.value(bytes);
-  return Isolate.run<Uint8List>(
+  return runIsolateWithRoots<Uint8List>(
     () => transcodeCardScreenshot(bytes, encoding: encoding, quality: quality),
   );
 }
@@ -188,7 +188,7 @@ Future<Uint8List> downsampleCardScreenshotAsync(
   CardScreenshotEncoding encoding = CardScreenshotEncoding.jpeg,
 }) {
   if (bytes.isEmpty) return Future<Uint8List>.value(bytes);
-  return Isolate.run<Uint8List>(
+  return runIsolateWithRoots<Uint8List>(
     () => downsampleCardScreenshot(
       bytes,
       maxLongEdge: maxLongEdge,

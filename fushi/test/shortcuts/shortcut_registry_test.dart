@@ -25,7 +25,7 @@ void main() {
     test('resolve(reader, keyboard) finds readerPageForward with PageDown', () {
       final result = registry.resolve(
         ShortcutSurface.reader,
-        KeyboardShortcutInput(LogicalKeyboardKey.pageDown, modifiers: {}),
+        KeyboardShortcutInput(LogicalKeyboardKey.pageDown, modifiers: const {}),
       );
       expect(result, ShortcutAction.readerPageForward);
     });
@@ -37,7 +37,7 @@ void main() {
         ShortcutSurface.reader,
         KeyboardShortcutInput(
           LogicalKeyboardKey.escape,
-          modifiers: {},
+          modifiers: const {},
           physicalKey: PhysicalKeyboardKey.pageDown,
         ),
       );
@@ -47,7 +47,7 @@ void main() {
     test('resolve(reader, keyboard) returns null for unbound key', () {
       final result = registry.resolve(
         ShortcutSurface.reader,
-        KeyboardShortcutInput(LogicalKeyboardKey.f12, modifiers: {}),
+        KeyboardShortcutInput(LogicalKeyboardKey.f12, modifiers: const {}),
       );
       expect(result, isNull);
     });
@@ -59,7 +59,7 @@ void main() {
           ShortcutSurface.reader,
           KeyboardShortcutInput(
             LogicalKeyboardKey.digit1,
-            modifiers: {ModifierKey.ctrl},
+            modifiers: const {ModifierKey.ctrl},
           ),
         );
         expect(result, isNull);
@@ -71,7 +71,7 @@ void main() {
         ShortcutSurface.home,
         KeyboardShortcutInput(
           LogicalKeyboardKey.digit1,
-          modifiers: {ModifierKey.ctrl},
+          modifiers: const {ModifierKey.ctrl},
         ),
       );
       expect(result, ShortcutAction.homeTabBooks);
@@ -92,12 +92,12 @@ void main() {
       registry.updateBinding(ShortcutAction.readerPageForward, newBindings);
       final result = registry.resolve(
         ShortcutSurface.reader,
-        KeyboardShortcutInput(LogicalKeyboardKey.keyN, modifiers: {}),
+        KeyboardShortcutInput(LogicalKeyboardKey.keyN, modifiers: const {}),
       );
       expect(result, ShortcutAction.readerPageForward);
       final oldResult = registry.resolve(
         ShortcutSurface.reader,
-        KeyboardShortcutInput(LogicalKeyboardKey.pageDown, modifiers: {}),
+        KeyboardShortcutInput(LogicalKeyboardKey.pageDown, modifiers: const {}),
       );
       expect(oldResult, isNull);
     });
@@ -111,7 +111,7 @@ void main() {
         expect(
           registry.resolve(
             ShortcutSurface.reader,
-            KeyboardShortcutInput(LogicalKeyboardKey.keyM, modifiers: {}),
+            KeyboardShortcutInput(LogicalKeyboardKey.keyM, modifiers: const {}),
           ),
           ShortcutAction.readerToggleChrome,
         );
@@ -131,7 +131,7 @@ void main() {
         expect(
           registry.resolve(
             ShortcutSurface.reader,
-            KeyboardShortcutInput(LogicalKeyboardKey.keyM, modifiers: {}),
+            KeyboardShortcutInput(LogicalKeyboardKey.keyM, modifiers: const {}),
           ),
           ShortcutAction.readerToggleFurigana,
         );
@@ -372,14 +372,14 @@ void main() {
       expect(
         reg.resolve(
           ShortcutSurface.reader,
-          KeyboardShortcutInput(LogicalKeyboardKey.keyN, modifiers: {}),
+          KeyboardShortcutInput(LogicalKeyboardKey.keyN, modifiers: const {}),
         ),
         ShortcutAction.readerPageForward,
       );
       expect(
         reg.resolve(
           ShortcutSurface.reader,
-          KeyboardShortcutInput(LogicalKeyboardKey.pageUp, modifiers: {}),
+          KeyboardShortcutInput(LogicalKeyboardKey.pageUp, modifiers: const {}),
         ),
         ShortcutAction.readerPageBackward,
       );
@@ -393,7 +393,10 @@ void main() {
       expect(
         registry.resolve(
           ShortcutSurface.reader,
-          KeyboardShortcutInput(LogicalKeyboardKey.pageDown, modifiers: {}),
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.pageDown,
+            modifiers: const {},
+          ),
         ),
         isNull,
       );
@@ -401,7 +404,10 @@ void main() {
       expect(
         registry.resolve(
           ShortcutSurface.reader,
-          KeyboardShortcutInput(LogicalKeyboardKey.pageDown, modifiers: {}),
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.pageDown,
+            modifiers: const {},
+          ),
         ),
         ShortcutAction.readerPageForward,
       );
@@ -420,14 +426,20 @@ void main() {
         expect(
           registry.resolve(
             ShortcutSurface.reader,
-            KeyboardShortcutInput(LogicalKeyboardKey.escape, modifiers: {}),
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.escape,
+              modifiers: const {},
+            ),
           ),
           ShortcutAction.globalBack,
         );
         expect(
           registry.resolve(
             ShortcutSurface.appRoot,
-            KeyboardShortcutInput(LogicalKeyboardKey.escape, modifiers: {}),
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.escape,
+              modifiers: const {},
+            ),
           ),
           ShortcutAction.globalBack,
         );
@@ -439,7 +451,7 @@ void main() {
       () {
         final result = registry.resolve(
           ShortcutSurface.reader,
-          KeyboardShortcutInput(LogicalKeyboardKey.keyM, modifiers: {}),
+          KeyboardShortcutInput(LogicalKeyboardKey.keyM, modifiers: const {}),
         );
         expect(result, ShortcutAction.readerToggleChrome);
       },
@@ -513,7 +525,7 @@ void main() {
       expect(
         registry.resolve(
           ShortcutSurface.reader,
-          KeyboardShortcutInput(LogicalKeyboardKey.keyN, modifiers: {}),
+          KeyboardShortcutInput(LogicalKeyboardKey.keyN, modifiers: const {}),
         ),
         ShortcutAction.readerPageForward,
       );
@@ -524,14 +536,17 @@ void main() {
       expect(
         registry.resolve(
           ShortcutSurface.reader,
-          KeyboardShortcutInput(LogicalKeyboardKey.keyN, modifiers: {}),
+          KeyboardShortcutInput(LogicalKeyboardKey.keyN, modifiers: const {}),
         ),
         isNull,
       );
       expect(
         registry.resolve(
           ShortcutSurface.reader,
-          KeyboardShortcutInput(LogicalKeyboardKey.pageDown, modifiers: {}),
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.pageDown,
+            modifiers: const {},
+          ),
         ),
         ShortcutAction.readerPageForward,
       );

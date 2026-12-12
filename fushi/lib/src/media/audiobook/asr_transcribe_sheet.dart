@@ -30,6 +30,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_complete
     show SubtitleAiRequestFailure;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/asr_host/asr_ai_hosts.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
@@ -55,7 +56,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -64,8 +64,6 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsSection;
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
-    show FushiAppleColors, appleColorsOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -74,6 +72,7 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 打开转录弹层。返回生成的 SRT 绝对路径；用户关闭 / 暂停 / 失败时返回 null。
 ///
@@ -127,8 +126,8 @@ Future<String?> showAsrTranscribeSheet({
   }
   if (appModel != null) {
     final AppModel model = appModel;
-    getter = languageGetter ?? () => model.asrTranscribeLanguage;
-    setter = languageSetter ?? model.setAsrTranscribeLanguage;
+    getter = languageGetter ?? () => model.prefsRepo.asrTranscribeLanguage;
+    setter = languageSetter ?? model.prefsRepo.setAsrTranscribeLanguage;
   }
   // 「在互联 host 上运行」：已配对 host 宣告 jobs.kinds 含 asr 时面板多一个运行位置。
   final InterconnectJobClient? remote =
@@ -811,7 +810,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
     // 按 AI 模块同一份映射给文案，不把 `AiChatFailure: unauthorized` 原样甩给用户。
     final String text = error is AiChatFailure
         ? aiFailureText(error.message)
-        : '$error';
+        : describeDownloadFailure(error);
     if (!_modelDiscarded && isOnnxUnreadableModelFailure(text)) {
       _modelDiscarded = true;
       _refreshPlan();
@@ -866,7 +865,9 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
   }
 
   void _toastGpuFailed(Object error) => FushiToast.show(
-    msg: t.audiobook_transcribe_gpu_failed(reason: '$error'),
+    msg: t.audiobook_transcribe_gpu_failed(
+      reason: describeDownloadFailure(error),
+    ),
     severity: ToastSeverity.warning,
   );
 
@@ -2015,20 +2016,16 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
     // ③ 状态块：阶段轨 + 状态行 + 覆盖率 + 进度条。MD3 是随阶段换色的色块（见
     // [_statusColors]）；Apple 与上面两组一样是 inset grouped 分组卡，不画块色，
     // 文字取系统标签色，只有状态图标按阶段着色（失败红 / 完成绿 / 其余强调色）。
-    final bool glass = isGlassDesign(context);
     final FushiCoverBlockColors statusColors = _statusColors(context);
-    final Color? statusForeground = glass ? null : statusColors.onContainer;
-    final Color statusIconColor;
-    if (glass) {
-      final FushiAppleColors apple = appleColorsOf(context);
-      statusIconColor = switch (_phase) {
-        _Phase.error => apple.destructive,
-        _Phase.finished => apple.success,
-        _ => apple.accent,
-      };
-    } else {
-      statusIconColor = statusColors.onContainer;
-    }
+    final Color? statusForeground = fushiBlockForeground(context, statusColors);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color statusIconColor =
+        statusForeground ??
+        switch (_phase) {
+          _Phase.error => roles.destructive,
+          _Phase.finished => roles.success,
+          _ => roles.accent,
+        };
     final Widget statusContent = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2092,30 +2089,31 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
     );
     final Widget statusCard = FushiStaggeredEntrance(
       index: 2,
-      child: glass
-          ? AdaptiveSettingsSection(
-              key: const ValueKey<String>('asr-transcribe-status-card'),
-              children: <Widget>[
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: FushiAppleMetrics.of(context).rowHorizontal,
-                    vertical: FushiAppleMetrics.of(context).rowHorizontal,
-                  ),
-                  child: statusContent,
-                ),
-              ],
-            )
-          : AnimatedContainer(
-              key: const ValueKey<String>('asr-transcribe-status-card'),
-              duration: fushiMotionDuration(context, FushiMotion.medium),
-              curve: FushiMotion.standard,
-              decoration: ShapeDecoration(
-                color: statusColors.container,
-                shape: fushiCoverBlockShape(context, FushiCoverBlockSize.half),
+      child: FushiSkinSwitch(
+        apple: (BuildContext context) => AdaptiveSettingsSection(
+          key: const ValueKey<String>('asr-transcribe-status-card'),
+          children: <Widget>[
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: FushiAppleMetrics.of(context).rowHorizontal,
+                vertical: FushiAppleMetrics.of(context).rowHorizontal,
               ),
-              padding: const EdgeInsets.all(14),
               child: statusContent,
             ),
+          ],
+        ),
+        material: (BuildContext context) => AnimatedContainer(
+          key: const ValueKey<String>('asr-transcribe-status-card'),
+          duration: fushiMotionDuration(context, FushiMotion.medium),
+          curve: FushiMotion.standard,
+          decoration: ShapeDecoration(
+            color: statusColors.container,
+            shape: fushiCoverBlockShape(context, FushiCoverBlockSize.half),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: statusContent,
+        ),
+      ),
     );
     // 屏幕够高时状态块钉在底栏、不随正文滚动：选项多时正文区要滚，状态块曾被
     // 滚动区截掉一半、看着像压在按钮下面（10-16）。矮屏（手机横屏、小窗）
@@ -2228,7 +2226,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
                     ? null
                     : (_downloadReceived / _downloadTotal).clamp(0.0, 1.0),
                 // Apple 分组卡里没有块色，百分比取系统标签色。
-                foreground: isGlassDesign(context) ? null : colors.onContainer,
+                foreground: fushiBlockForeground(context, colors),
               ),
             ],
           ],

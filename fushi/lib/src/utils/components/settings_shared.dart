@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_backdrop_frost.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -25,6 +26,8 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart'
+    show settingsGlassDetailHorizontalInset;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
@@ -33,6 +36,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
@@ -44,7 +48,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuAnchorPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiAppleSwitch, FushiSegmentedButton;
@@ -164,7 +168,14 @@ const double kSettingsPickerMinInlineWidth = 120;
 /// the screen edge. Short option sets keep the inline control.
 const int kSettingsPickerInlineLimit = 8;
 
-enum SettingsSectionTitlePlacement { outside, inside }
+enum SettingsSectionTitlePlacement {
+  outside,
+  inside,
+
+  /// 按设计系统：Apple 的不可折叠分组标题在卡片上方（iOS inset grouped / macOS
+  /// 系统设置的分组标题），可折叠分组与 MD3 把标题（披露头）放在卡片里。
+  adaptive,
+}
 
 class AdaptiveSettingsSurface extends StatelessWidget {
   const AdaptiveSettingsSurface({
@@ -428,8 +439,12 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
   Widget _buildSection(BuildContext context) {
     final bool glassDesign = isGlassDesign(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool titleInside =
-        widget.titlePlacement == SettingsSectionTitlePlacement.inside;
+    final bool titleInside = switch (widget.titlePlacement) {
+      SettingsSectionTitlePlacement.inside => true,
+      SettingsSectionTitlePlacement.outside => false,
+      SettingsSectionTitlePlacement.adaptive =>
+        !glassDesign || widget.collapsible,
+    };
     final bool collapsible =
         widget.collapsible &&
         titleInside &&
@@ -473,18 +488,13 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
                   style: tokens.type.metadata,
                 ),
               ),
-            AnimatedRotation(
-              // 玻璃：iOS 披露箭头 chevron_forward 展开时转到朝下（1/4 圈）。
-              turns: expanded ? (glassDesign ? 0.25 : 0.5) : 0.0,
+            FushiDisclosureChevron(
+              expanded: expanded,
               // eink 下动画归零（连续重绘=残影），箭头直接跳到目标朝向。
               duration: fushiMotionDuration(context, FushiMotion.short),
-              child: glassDesign
-                  ? const FushiAppleChevron()
-                  : FushiIcon(
-                      Icons.expand_more,
-                      size: 22,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+              materialIcon: Icons.expand_more,
+              materialSize: 22,
+              materialColor: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ],
         ),
@@ -696,8 +706,16 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
           // 不可折叠分组的标题一律在组上方（内嵌位置在分段形态下没有「卡内
           // 顶部」可放）。
           if (hasTitle && !collapsible)
-            _Md3SegmentedTitle(title: title, tokens: tokens, theme: theme),
+            _withTitleTrailing(
+              _Md3SegmentedTitle(title: title, tokens: tokens, theme: theme),
+            ),
           group,
+          // 与玻璃 / 单卡形态同一契约：footer 贴在分组下方（此前分段形态漏画，
+          // MD3 下所有调用点的说明文字都不显示）。
+          if (widget.footer case final Widget footer) ...<Widget>[
+            const SizedBox(height: 6),
+            footer,
+          ],
         ],
       ),
     );
@@ -866,6 +884,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.controlBelow = false,
+    this.actionBelowOnTouch = false,
     this.trailingFlexible = false,
     this.trailingWidth,
     this.titleMaxLines,
@@ -952,6 +971,11 @@ class AdaptiveSettingsRow extends StatelessWidget {
   final VoidCallback? onTap;
   final bool controlBelow;
 
+  /// [trailing] 是状态行的动作按钮：iOS「设置」触屏档把它换到标题下方；macOS 系统
+  /// 设置（Apple 桌面档）与 MD3（Android 16 设置）留在行右侧（窄到放不下时行照常
+  /// 自己堆叠）。按设计系统换位由本组件定，调用方只声明「这是动作按钮」。
+  final bool actionBelowOnTouch;
+
   /// When true (and [controlBelow] is false), [trailing] is hosted as a
   /// `Flexible(fit: loose)` child of the inline Row instead of a non-flex one,
   /// so it receives BOUNDED main-axis constraints. Use this for an intrinsically
@@ -974,6 +998,11 @@ class AdaptiveSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool controlBelow =
+        this.controlBelow ||
+        (actionBelowOnTouch &&
+            isGlassDesign(context) &&
+            !FushiAppleMetrics.of(context).desktop);
     // 「玻璃」：分组里一行「标题 + 输入框」的设置行就是 iOS / macOS 的表单行——
     // 标题交给字段（iOS 写法① 当占位 / 写法② 左标题；macOS 左标题 + 右输入框），
     // 说明排在行内下方，不再是「标题在上 + 下面一个填充框」的 M3E 表单写法。
@@ -1619,21 +1648,46 @@ class AdaptiveSettingsSwitchRow extends StatelessWidget {
       showIcon: showIcon,
       horizontalPadding: horizontalPadding,
       trailingWidth: trailingWidth,
-      trailing: isGlassDesign(context)
-          ? glassSettingsSwitch(
-              context: context,
-              value: value,
-              onChanged: onChanged,
-            )
-          : adaptiveSwitch(
-              context: context,
-              value: value,
-              onChanged: onChanged,
-            ),
+      trailing: adaptiveSettingsSwitch(
+        context: context,
+        value: value,
+        onChanged: onChanged,
+      ),
       onTap: onChanged == null ? null : () => onChanged!(!value),
     );
   }
 }
+
+/// 设置详情类页面（含手写的设置式子页）正文的水平内边距，两套设计系统：Apple =
+/// macOS 详情窗格 / iOS inset grouped 的留白（[settingsGlassDetailHorizontalInset]），
+/// M3E = 页面边距 [FushiSpacingTokens.page]。
+double settingsDetailHorizontalInset(BuildContext context) =>
+    isGlassDesign(context)
+    ? settingsGlassDetailHorizontalInset(context)
+    : FushiDesignTokens.of(context).spacing.page;
+
+/// 设置式面板里的说明 / 提示小字：Apple 是脚注字阶（[FushiAppleMetrics.footnoteStyle]）；
+/// M3E 是 bodySmall + onSurfaceVariant。
+TextStyle? settingsHintTextStyle(BuildContext context) {
+  if (isGlassDesign(context)) {
+    return FushiAppleMetrics.of(context).footnoteStyle(context);
+  }
+  final ThemeData theme = Theme.of(context);
+  return theme.textTheme.bodySmall?.copyWith(
+    color: theme.colorScheme.onSurfaceVariant,
+  );
+}
+
+/// 设置行同款开关（两套设计系统）：Apple 是 [glassSettingsSwitch]（iOS 27 设置页开关），
+/// M3E 是 [adaptiveSwitch]。设置行以外、要与设置行同一枚开关的地方（行内列表开关）也用它，
+/// 不在页面里自己按皮肤挑。
+Widget adaptiveSettingsSwitch({
+  required BuildContext context,
+  required bool value,
+  required ValueChanged<bool>? onChanged,
+}) => isGlassDesign(context)
+    ? glassSettingsSwitch(context: context, value: value, onChanged: onChanged)
+    : adaptiveSwitch(context: context, value: value, onChanged: onChanged);
 
 /// 「玻璃」设计系统设置行的开关：与 [FushiSwitch] 的 Apple 分支同一枚
 /// [FushiAppleSwitch]（库 `GlassSwitch`，iOS 27 的 63×28 全胶囊轨 + 横向白色
@@ -2450,25 +2504,17 @@ class _SettingsChoiceMenuRowState extends State<SettingsChoiceMenuRow> {
     if (_open || widget.labels.isEmpty) return;
     final BuildContext? anchor = _rowKey.currentContext;
     if (anchor == null) return;
-    final RenderBox box = anchor.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // 菜单盖在行的标题位置上展开（Android 设置的 ListPreference 弹出形态）。
-    final Offset origin = box.localToGlobal(
-      Offset(tokens.spacing.rowHorizontal, 0),
-      ancestor: overlay,
-    );
+    final double inset = tokens.spacing.rowHorizontal;
     _open = true;
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        origin &
-            Size(
-              box.size.width - 2 * tokens.spacing.rowHorizontal,
-              box.size.height,
-            ),
-        Offset.zero & overlay.size,
+      // 菜单盖在行的标题位置上展开（Android 设置的 ListPreference 弹出形态）；
+      // 换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        anchor,
+        rect: (Size size) =>
+            Rect.fromLTWH(inset, 0, size.width - 2 * inset, size.height),
       ),
       initialValue: widget.selectedIndex,
       semanticLabel: widget.title,
@@ -2599,20 +2645,15 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
     final BuildContext? anchor = _anchorKey.currentContext;
     if (anchor == null) return;
     final RenderBox box = anchor.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-    final Offset topLeft = box.localToGlobal(
-      Offset(0, box.size.height + 4),
-      ancestor: overlay,
-    );
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final List<IconData?>? icons = widget.icons;
     _open = true;
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        topLeft & Size(box.size.width, 0),
-        Offset.zero & overlay.size,
+      // 锚在行下沿 4px（与改造前同位），换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        anchor,
+        rect: (Size size) => Rect.fromLTWH(0, size.height + 4, size.width, 0),
       ),
       initialValue: widget.selectedIndex,
       semanticLabel: widget.semanticLabel,
@@ -2933,7 +2974,8 @@ class _SegmentedStripScroller extends StatefulWidget {
       _SegmentedStripScrollerState();
 }
 
-class _SegmentedStripScrollerState extends State<_SegmentedStripScroller> {
+class _SegmentedStripScrollerState extends State<_SegmentedStripScroller>
+    with StateResourceScope<_SegmentedStripScroller> {
   final ScrollController _controller = ScrollController();
 
   /// 让相邻段露出一截的余量：既是视觉提示（还有前/后段），也抵消估宽误差。
@@ -2943,9 +2985,7 @@ class _SegmentedStripScrollerState extends State<_SegmentedStripScroller> {
   void initState() {
     super.initState();
     // 首帧后定位（jump 不动画）：打开页面时选中段就在可视区内。
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _ensureSelectedVisible(animate: false),
-    );
+    schedulePostFrame((_) => _ensureSelectedVisible(animate: false));
   }
 
   @override
@@ -3246,23 +3286,12 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
   }
 
   Future<void> _showCompactMenu(BuildContext anchorContext) async {
-    final RenderBox button = anchorContext.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(anchorContext).overlay!.context.findRenderObject()!
-            as RenderBox;
-    final RelativeRect position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        button.localToGlobal(Offset.zero, ancestor: overlay),
-        button.localToGlobal(
-          button.size.bottomRight(Offset.zero),
-          ancestor: overlay,
-        ),
-      ),
-      Offset.zero & overlay.size,
+    final PopupMenuPositionBuilder position = fushiMenuAnchorPosition(
+      anchorContext,
     );
     final int? picked = await showFushiMenu<int>(
       context: anchorContext,
-      position: position,
+      positionBuilder: position,
       items: <PopupMenuEntry<int>>[
         for (int i = 0; i < options.length; i++)
           PopupMenuItem<int>(value: i, child: Text(options[i].label)),
@@ -3564,6 +3593,37 @@ class SettingsFormField extends StatelessWidget
       ),
     );
   }
+}
+
+/// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 下不加
+/// 内边距——直接作分组一行时由分组排成表单行（[FushiAppleFormRowScope]，无填充框、
+/// 行间分隔线）；M3E 按设置行内边距排。
+class SettingsGroupField extends StatelessWidget
+    implements FushiAppleFormRowField {
+  const SettingsGroupField({
+    required this.field,
+    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 8),
+    super.key,
+  });
+
+  /// 输入框（通常是 [FushiTextField]）。
+  final Widget field;
+
+  /// M3E 下的行内边距。
+  final EdgeInsets padding;
+
+  /// 分组里自成一行的任意子节点：文本输入组件（[FushiAppleFormRowField]）交给
+  /// [SettingsGroupField]（Apple 排成表单行）；其余组合行（带开关 / 删除钮）两套
+  /// 设计系统都按 [padding] 排在自己的一行里。分组只认**直接**子节点的类型，所以
+  /// 这里按子节点类型分派，页面不各写一遍。
+  static Widget row(Widget child, {required EdgeInsets padding}) =>
+      child is FushiAppleFormRowField
+      ? SettingsGroupField(padding: padding, field: child)
+      : Padding(padding: padding, child: child);
+
+  @override
+  Widget build(BuildContext context) =>
+      isGlassDesign(context) ? field : Padding(padding: padding, child: field);
 }
 
 class AdaptiveSettingsStepperRow extends StatelessWidget {

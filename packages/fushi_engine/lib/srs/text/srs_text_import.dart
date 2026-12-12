@@ -15,7 +15,6 @@
 /// 不支持 Anki 的「笔记类型列」（每行各自的笔记类型）：一次导入一个笔记类型，文件头的 `#notetype:` 只用来预选。
 library;
 
-import 'dart:isolate';
 import 'dart:math' show min;
 
 import 'package:fushi_srs/fushi_srs.dart';
@@ -23,7 +22,8 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_card_gate.dart';
-import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
+import 'package:fushi_core/fushi_core.dart'
+    show parseUntrusted, runIsolateWithRoots;
 
 /// 文本导入能选的文件扩展名（文件选择器用）。
 const Set<String> kSrsTextImportExtensions = <String>{'csv', 'tsv', 'txt'};
@@ -179,7 +179,7 @@ Future<SrsTextFile> parseSrsTextFile(
   int? limit,
 }) async {
   final String? libraryPath = FushiFsrs.instance.libraryPath;
-  final Map<String, Object?> raw = await Isolate.run(() {
+  final Map<String, Object?> raw = await runIsolateWithRoots(() {
     final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
     return engine.textImportParse(
       path,
@@ -426,11 +426,12 @@ Future<SrsImportReport> runSrsTextImport({
         if (r.guid.isNotEmpty) r.guid: store.kernelIds.note(r.guid),
     };
     if (idOfGuid.isNotEmpty) {
-      final Map<String, SrsNoteView?> found = await store.notes(
+      // 只看删除与类型：读笔记缓存行，不物化笔记（BUG-6013）。
+      final Map<String, SrsNoteState> found = await store.noteStates(
         idOfGuid.values,
       );
       for (final MapEntry<String, String> e in idOfGuid.entries) {
-        final SrsNoteView? n = found[e.value];
+        final SrsNoteState? n = found[e.value];
         if (n == null) continue;
         if (n.deletedAt == null && n.noteTypeId == type.id) {
           guidNote[e.key] = e.value;
@@ -448,9 +449,10 @@ Future<SrsImportReport> runSrsTextImport({
       ...guidNote.values,
     },
   };
-  final Map<String, SrsNoteView?> existing = toUpdate.isEmpty
-      ? const <String, SrsNoteView?>{}
-      : await store.notes(toUpdate);
+  // 只要现有标签：读笔记缓存行，不物化笔记（BUG-6013：以前整批读视图连同修改记录）。
+  final Map<String, SrsNoteState> existing = toUpdate.isEmpty
+      ? const <String, SrsNoteState>{}
+      : await store.noteStates(toUpdate);
 
   // 3. 逐行决定：新增 / 更新 / 跳过。只和导入前库里的笔记匹配（上面一次查齐），同一份文件里的行互不匹配。
   final bool matching = options.dupeMode != SrsTextDupeMode.duplicate;
@@ -546,7 +548,7 @@ Future<SrsImportReport> runSrsTextImport({
         continue;
       }
       for (final String id in hits) {
-        final SrsNoteView? n = existing[id];
+        final SrsNoteState? n = existing[id];
         if (n != null) updateExisting(id, n.tags.toSet(), r);
       }
       continue;

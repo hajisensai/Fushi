@@ -31,7 +31,6 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -192,27 +191,30 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
     );
   }
 
+  /// 单词字段：显式选一个字段，或「自动」= 内置类型的默认、其余按字段名认（[SrsNoteTypeView.effectiveTermFieldId]，
+  /// BUG-5943）。
   Future<void> _pickTermField(SrsNoteTypeView type) async {
-    const String none = '';
+    const String auto = '';
+    final String current = type.termFieldId ?? auto;
     final String? id = await showFushiChoiceDialog<String>(
       context: context,
       title: t.srs_note_types_term_field,
       message: t.srs_note_types_term_field_hint,
       icon: FushiIcons.lookup,
-      selected: type.termFieldId ?? none,
+      selected: current,
       options: <FushiChoiceOption<String>>[
         FushiChoiceOption<String>(
-          value: none,
-          label: t.srs_note_types_term_field_none,
+          value: auto,
+          label: t.srs_note_types_term_field_auto,
         ),
         for (final SrsFieldDef f in type.fields)
           FushiChoiceOption<String>(value: f.id, label: _fieldTitle(f)),
       ],
     );
-    if (id == null || id == (type.termFieldId ?? none)) return;
+    if (id == null || id == current) return;
     _run(
       'SrsNoteTypeEditor.termField',
-      (SrsDbStore s) => s.setTermField(type.id, id == none ? null : id),
+      (SrsDbStore s) => s.setTermField(type.id, id == auto ? null : id),
     );
   }
 
@@ -753,12 +755,11 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final String title = _type?.name ?? t.srs_note_types_title;
     return FushiPageScaffold(
       title: title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context, title),
+      header: _buildTopBar(context, title),
       body: Builder(builder: _buildBody),
     );
   }
@@ -824,7 +825,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
   Widget _buildOverview(BuildContext context, SrsNoteTypeView type) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final SrsFieldDef? term = type.fields
-        .where((SrsFieldDef f) => f.id == type.termFieldId)
+        .where((SrsFieldDef f) => f.id == type.effectiveTermFieldId)
         .firstOrNull;
     final SrsFieldDef? freq = type.fields
         .where((SrsFieldDef f) => f.id == type.effectiveFreqFieldId)
@@ -1139,7 +1140,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
         title: _fieldTitle(f),
         subtitle: _fieldSubtitle(f),
         tags: <Widget>[
-          if (f.id == type.termFieldId)
+          if (f.id == type.effectiveTermFieldId)
             FushiTag(
               text: t.srs_note_types_field_term_tag,
               tone: FushiTagTone.accent,

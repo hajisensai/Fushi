@@ -84,6 +84,7 @@ abstract final class StatFactReads {
     'getAllFavoriteWords': '收藏词本身（生词本 / 查词共用），事实面只数条数',
     'legacyStatsVisibleTo': 'legacy 可见性判据（清空统计也用）',
     'resolveActiveProfileId': '当前 Profile',
+    'resolveActiveStatCalendar': '激活配置的统计历法（日界 / 周起始日）：读偏好表，不读统计行',
     'getOrCreateStudyDeviceId': '段的设备身份（写入方用）',
     'backgroundConnection': '后台 isolate 接同一个库',
     'close': '后台 isolate 用完关掉自己那份连接',
@@ -140,18 +141,29 @@ abstract final class StatFactReads {
     'insertFavoriteSentenceRow': _favoriteSentence,
     'replaceAllFavoriteSentenceRows': _favoriteSentence,
     'updateFavoriteSentenceColor': _favoriteSentence,
+    'getFavoriteSentenceRowsAnchoredInBook': _favoriteSentence,
+    'updateFavoriteSentenceAnchor': _favoriteSentence,
     'deleteAllFavoriteSentences': _favoriteSentence,
     'deleteFavoriteSentenceById': _favoriteSentence,
     // 变更信号 / 迁移。
     'watchDashboardDataChanges': _changeSignal,
     'watchFavoriteSentencesChanged': _changeSignal,
     'migration': 'schema 迁移（建表 / 改列 / 回填）',
+    // v187 台阶（段 7–9 加列 / 建表，#5049 / #5062 / #5063）：按名字的传递闭包经建表 / 表存在性探测
+    // 连到统计表，本身不读统计行。
+    'runV187Upgrade': 'schema 迁移：v187 台阶（加列 / 建表，不读统计行）',
     // 库体检 / 修复（database_check.dart）：设置页「检查数据库」的完整性检查与乱码
     // 书名修复，按行改写统计表（写）。
     'runDatabaseCheck': '库体检入口：完整性检查并调起统计行修复（写）',
     'repairLatin1MojibakeStatistics': '乱码书名修复：统计行逐字段 MAX 回剥层后的原桶（写）',
     // 名字与表同名的偏好键（v166 前收藏句存在偏好里），指的是偏好不是表。
     'kFavoriteSentencesPrefKey': '收藏句旧版偏好键名（与表同名，只给迁移阶梯与旧备份读偏好）',
+    // 云同步的本地变更戳：没有书级进度的书（章节式漫画）按统计行最新修改时刻判「本书
+    // 动没动过」，只取时刻、不出任何统计数。
+    'getReadingStatisticsLatestModifiedByTitle':
+        '云同步逐书变更戳：每个书名最新的统计修改时刻（不出统计数）',
+    // v183 路径列盘点：登记不承载文件引用的文本列（表名 / 列名 + 理由），不读行。
+    'kNotStoredPathTextColumns': '路径列盘点：列出不承载文件引用的文本列（只登记表名 / 列名，不读行）',
   };
 
   static const String _write = '写入面：计时器 / 计数器落一条事实（写）';
@@ -465,30 +477,6 @@ abstract final class StatFactReads {
       'fushi/lib/src/sync/backup_service/restore.part.dart',
       'favorite_sentences',
       3,
-      _backupRestore,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'mining_statistics',
-      1,
-      _backupRestore,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'reading_statistics',
-      1,
-      _backupRestore,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'study_segments',
-      1,
-      _backupRestore,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_service/restore.part.dart',
-      'video_watch_statistics',
-      1,
       _backupRestore,
     ),
     Allowance(

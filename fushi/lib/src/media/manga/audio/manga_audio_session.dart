@@ -2,7 +2,7 @@
 /// 静音条目）、对应的内存 cue、换算过口径的进度读写，以及随会话同生共死的
 /// [MangaAudioPlaybackDriver]。
 ///
-/// 阅读器（`manga_fushi/read_aloud.part.dart`）与后台入口（`AudiobookSessionLauncher`
+/// 阅读器（`reader/page/manga_read_aloud_support.dart`）与后台入口（`AudiobookSessionLauncher`
 /// 遇到 [kMangaAlignmentFormat] 的书时）都走 [resolveMangaAudioSessionRequest]，所以
 /// 无论从哪里起播，播放列表、进度口径与纯听跳过规则都是同一份。
 library;
@@ -82,8 +82,6 @@ SessionPersistCallbacks mangaAudioPersistCallbacks(
       repo.updateSpeed(bookKey: bookKey, speed: speed),
   onVolumePersist: (double volume) =>
       repo.updateVolume(bookKey: bookKey, volume: volume),
-  onImagePausePersist: (int sec) =>
-      repo.updateImagePauseSec(bookKey: bookKey, sec: sec),
   onFollowAudioPersist: (bool value) =>
       repo.updateFollowAudio(bookKey: bookKey, value: value),
 );
@@ -151,7 +149,6 @@ Future<AudiobookSessionStartRequest> resolveMangaAudioSessionRequest(
       delayMs: prefs[0] as int,
       speed: prefs[1] as double,
       positionMs: plan.fromLinePositionMs(prefs[2] as int),
-      imagePauseSec: 0,
       volume: prefs[3] as double,
     ),
     persist: mangaAudioPersistCallbacks(repo, bookKey, plan),

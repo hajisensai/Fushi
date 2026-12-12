@@ -11,6 +11,7 @@ import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/video/video_m3e_panel_theme.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/video/video_subtitle_list_layout.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/shortcuts/platform_modifier_state.dart';
 import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
@@ -36,8 +37,10 @@ import 'package:fushi/src/media/video/video_clip_subtitle_image.dart'
     show buildClipSubtitleStyledSpan;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 export 'subtitle_transcript_text.dart';
+export 'video_subtitle_list_layout.dart';
 
 String formatCueTimestamp(int startMs) =>
     FushiTimeFormat.clock(Duration(milliseconds: startMs < 0 ? 0 : startMs));
@@ -607,11 +610,6 @@ class VideoSubtitleListHitTester {
       _impl?.call(globalPos, exactOnly: exactOnly);
 }
 
-/// 字幕列表的版式。[auto] = 按设计系统：M3E（非 Apple、非墨水屏）走中性深色浮动
-/// 面板 + 分段列表卡，否则走经典行（[SubtitleTranscriptRow]，Apple / 墨水屏的生产
-/// 路径）。[classic] / [m3e] 显式钉死一种（经典行的几何守卫测试钉 [classic]）。
-enum VideoSubtitleListLayout { auto, m3e, classic }
-
 /// 字幕列表页签（全部 / 收藏）。[Enum.name] 是持久化值（偏好键
 /// `video_subtitle_list_filter`），冻结不改名。
 enum VideoSubtitleListFilter { all, favorites }
@@ -666,14 +664,18 @@ class VideoSubtitleJumpPanel extends StatefulWidget {
   /// 见 [VideoSubtitleListLayout]。
   final VideoSubtitleListLayout layout;
 
-  /// 本面板走不走 M3E 贴边列（与 [colorScheme] 一起决定底色），测量与渲染同源。
-  static bool usesM3eColumn(
+  /// 本面板实际用的列表排法（[VideoSubtitleListLayout.m3e] 贴边列或
+  /// [VideoSubtitleListLayout.classic]；与 [colorScheme] 一起决定底色），测量与
+  /// 渲染同源。`auto` 交给当前设计系统的面板契约
+  /// （[VideoPanelSkin.defaultSubtitleListLayout]）。
+  static VideoSubtitleListLayout resolvedListLayout(
     BuildContext context, {
     VideoSubtitleListLayout layout = VideoSubtitleListLayout.auto,
   }) => switch (layout) {
-    VideoSubtitleListLayout.m3e => true,
-    VideoSubtitleListLayout.classic => false,
-    VideoSubtitleListLayout.auto => videoM3ePanelNeutral(context),
+    VideoSubtitleListLayout.m3e || VideoSubtitleListLayout.classic => layout,
+    VideoSubtitleListLayout.auto => VideoPanelSkin.of(
+      context,
+    ).defaultSubtitleListLayout,
   };
 
   /// 面板整列的不透明底色（唯一真相源）。面板外的东西要「看起来还是这块面板」时用它，
@@ -682,9 +684,13 @@ class VideoSubtitleJumpPanel extends StatefulWidget {
     BuildContext context, {
     required ColorScheme colorScheme,
     VideoSubtitleListLayout layout = VideoSubtitleListLayout.auto,
-  }) => usesM3eColumn(context, layout: layout)
-      ? Theme.of(context).colorScheme.surfaceContainer
-      : colorScheme.surface;
+  }) => switch (resolvedListLayout(context, layout: layout)) {
+    VideoSubtitleListLayout.m3e => Theme.of(
+      context,
+    ).colorScheme.surfaceContainer,
+    VideoSubtitleListLayout.auto ||
+    VideoSubtitleListLayout.classic => colorScheme.surface,
+  };
 
   final VideoPlayerController controller;
   final void Function(AudioCue cue) onTapCue;
@@ -832,7 +838,8 @@ class VideoSubtitleJumpPanel extends StatefulWidget {
   State<VideoSubtitleJumpPanel> createState() => _VideoSubtitleJumpPanelState();
 }
 
-class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
+class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
+    with StateResourceScope<VideoSubtitleJumpPanel> {
   late final ScrollController _scrollController;
 
   /// BUG-1907：搜索框是否展开（收起时不占高度，也不影响过滤）。
@@ -867,8 +874,9 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
   /// 走到它们（BUG-2040 之后列表只在用户把焦点带进来时才有焦点）。
   int _focusWithinIndex = -1;
 
-  /// 本帧是否走 M3E 中性深色面板（[videoM3ePanelNeutral]），测量与渲染同源。
-  bool _m3e = false;
+  /// 本帧的列表排法（[VideoSubtitleJumpPanel.resolvedListLayout]；
+  /// [VideoSubtitleListLayout.m3e] 是 M3E 中性深色贴边列），测量与渲染同源。
+  VideoSubtitleListLayout _listLayout = VideoSubtitleListLayout.classic;
   late bool _autoScroll = widget.initialAutoScroll;
 
   /// 「点字幕查词」当前开关（见 [VideoSubtitleJumpPanel.initialTapLookup]）。
@@ -995,7 +1003,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
 
   /// 行内字幕文本列的可用宽度（与 [_buildRow] 的实际布局同源，见 [subtitleRowTextWidth]）。
   double _rowTextWidth(double rowWidth, {bool favorited = false}) {
-    if (_m3e) {
+    if (_listLayout == VideoSubtitleListLayout.m3e) {
       final double width =
           rowWidth -
           _kM3eRowPadLeft -
@@ -1016,8 +1024,9 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
   /// 列表行实际拿到的宽度（与 `itemExtentBuilder` 的 crossAxisExtent 同源）：M3E 列表
   /// 左右内缩 [_kM3eListPaddingH]（右侧安全区不在 [VideoSubtitleJumpPanel.width] 里）。
   /// 自动滚动的估算必须用同一个宽度，否则行高缓存会在两种宽度之间来回作废。
-  double get _listRowWidth =>
-      _m3e ? widget.width - 2 * _kM3eListPaddingH : widget.width;
+  double get _listRowWidth => _listLayout == VideoSubtitleListLayout.m3e
+      ? widget.width - 2 * _kM3eListPaddingH
+      : widget.width;
 
   /// M3E 收藏星的尺寸（收藏行右上角常驻，正文右侧为它让位）。
   double get _m3eStarSize => _effectiveFontSize - 1;
@@ -1090,13 +1099,15 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
       timestampColumnWidth: _timestampColumnWidth,
     ));
     // M3E：收藏行在时间戳胶囊下多一颗星，行高可能变高——收藏态进缓存键。
-    final bool favorited = _m3e && widget.isCueFavorited(cue);
+    final bool favorited =
+        _listLayout == VideoSubtitleListLayout.m3e &&
+        widget.isCueFavorited(cue);
     // 特效着色（粗体 / 斜体会改字宽）进键：同文本的纯文本行与着色行各量各的。
     final String effectKey = effectSpan == null
         ? ''
         : 'e${effectSpan.hashCode}';
     final String key =
-        '${_m3e ? 'm' : 'c'}${bold ? 1 : 0}${favorited ? 1 : 0}$effectKey\u0000${cue.text}';
+        '${_listLayout == VideoSubtitleListLayout.m3e ? 'm' : 'c'}${bold ? 1 : 0}${favorited ? 1 : 0}$effectKey\u0000${cue.text}';
     final double? cached = _rowExtentCache[key];
     if (cached != null) return cached;
     final double extent = _measureRowExtent(
@@ -1191,7 +1202,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
           style: TextStyle(fontSize: _effectiveFontSize - 1),
           maxWidth: double.infinity,
         );
-    if (_m3e) {
+    if (_listLayout == VideoSubtitleListLayout.m3e) {
       // M3E 行：行高 = max(时间戳胶囊高, 正文高, 收藏星) + 内边距；动作是叠层，
       // 不占行高。胶囊高按渲染同款样式真量（[_m3eChipTextStyle]）。
       final double chip =
@@ -1287,8 +1298,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     _retainRowKeyFor(_scrollTargetRawIndex);
     // 滚动控制器在首次 [didChangeDependencies] 里建：初始偏移要按**真实**的行形态
     // （M3E / 经典）与排版环境估算，这些只能从 context 读。
-    widget.controller.addListener(_onControllerChanged);
-    widget.searchRequests?.addListener(_onSearchRequested);
+    listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    _listenSearchRequests();
     // PR#1032 审查 B1：挂载即对齐水位线。Ctrl+F 在列表关着时按下，页面会先开列表再立刻 +1，
     // 而面板要到下一帧才 mount —— 那一刻 notifier 上零监听者。只靠 addListener 的边沿
     // 通知必然丢掉这次请求（症状：第一次 Ctrl+F 只把列表开出来，要再按一次才出搜索框）。
@@ -1297,6 +1308,9 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     _syncSearchRequests(duringInit: true);
     // BUG-878：跟踪 Ctrl / ⌘ 键状态，供 Ctrl+滚轮缩字号时把列表滚动物理切成禁滚。
     HardwareKeyboard.instance.addHandler(_handleHardwareKey);
+    onTeardown(
+      () => HardwareKeyboard.instance.removeHandler(_handleHardwareKey),
+    );
     _scheduleScrollToCurrentCue();
   }
 
@@ -1323,7 +1337,10 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     _textDirection = Directionality.of(context);
     _textScaler = MediaQuery.textScalerOf(context);
     // 行高缓存 key 带 M3E / 经典前缀，切换形态不必作废。
-    _m3e = VideoSubtitleJumpPanel.usesM3eColumn(context, layout: widget.layout);
+    _listLayout = VideoSubtitleJumpPanel.resolvedListLayout(
+      context,
+      layout: widget.layout,
+    );
   }
 
   /// BUG-878：同步 Ctrl / ⌘ 修饰键状态（纯观察、恒返回 false 不消费按键，不干扰任何快捷键
@@ -1394,8 +1411,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
   void didUpdateWidget(covariant VideoSubtitleJumpPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onControllerChanged);
-      widget.controller.addListener(_onControllerChanged);
+      listenTo(widget.controller, _onControllerChanged, slot: #controller);
       _lastControllerCueIndex = _followCueIndex();
       _lastSubtitleCuesLoading = widget.controller.isSubtitleCuesLoading;
       _lastScrolledIndex = -1;
@@ -1409,8 +1425,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     }
     // PR#1032 审查 B1：换了请求通道就重挂监听并重新对齐水位线（新通道可能已经有未服务的请求）。
     if (oldWidget.searchRequests != widget.searchRequests) {
-      oldWidget.searchRequests?.removeListener(_onSearchRequested);
-      widget.searchRequests?.addListener(_onSearchRequested);
+      _listenSearchRequests();
       _handledSearchRequests = 0;
       _syncSearchRequests();
     }
@@ -1423,9 +1438,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     widget.hitTester?.unbind();
     // BUG-2093：回落定时器随面板一起死，否则到点 setState 打到已 dispose 的 State。
     _copyFeedbackTimer?.cancel();
-    HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
-    widget.controller.removeListener(_onControllerChanged);
-    widget.searchRequests?.removeListener(_onSearchRequested);
+    releaseResources();
     _scrollController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -1499,7 +1512,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     if (!_autoScroll) return;
     if (_scrollPostFrameScheduled) return;
     _scrollPostFrameScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       _scrollPostFrameScheduled = false;
       if (mounted) _scrollToCurrentCueIfNeeded();
     });
@@ -1674,6 +1687,16 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
   /// BUG-1907：页面层（整表快捷键）请求打开搜索。
   void _onSearchRequested() => _syncSearchRequests();
 
+  /// 挂 / 换搜索请求通道；没有时用空撤销顶掉旧槽位。
+  void _listenSearchRequests() {
+    final Listenable? requests = widget.searchRequests;
+    if (requests != null) {
+      listenTo(requests, _onSearchRequested, slot: #searchRequests);
+    } else {
+      onTeardown(() {}, slot: #searchRequests);
+    }
+  }
+
   /// PR#1032 审查 B1：把面板对齐到页面层的搜索请求水位线。
   ///
   /// 水位比自己服务过的高就进入搜索态并重新抢焦点（连按两次 Ctrl+F 也要每次重聚焦），
@@ -1713,7 +1736,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
 
   /// 搜索框要等这一帧布局出来才存在，焦点请求必须排到帧后。
   void _focusSearchAfterFrame() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _searchFocusNode.requestFocus();
     });
   }
@@ -1923,7 +1946,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     _rowHitCues.clear();
     // BUG-1034：行高测量必须用与渲染一致的排版环境（文字缩放 / 书写方向）。
     _syncLayoutEnvironment(context);
-    if (_m3e) {
+    if (_listLayout == VideoSubtitleListLayout.m3e) {
       // M3E：贴边布局列，读 app 自己的主题（2026-10-14 用户反馈「不要发黑」）。
       // 它不是浮在画面上的 chrome（那些才用无色相中性深色 + 86% 透明——压在黑
       // 画面上整块发黑），而是把画面挤窄后的一列页面布局，跟页面同一套表面色。
@@ -3337,78 +3360,38 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel> {
     int rawIndex,
     Offset globalPosition,
   ) async {
-    final RenderObject? overlay = Overlay.maybeOf(
-      context,
-    )?.context.findRenderObject();
-    if (overlay is! RenderBox) return;
-    final Offset local = overlay.globalToLocal(globalPosition);
     final bool favorited = widget.isCueFavorited(cue);
     final bool canEdit = widget.onEditCue != null;
     final bool canRestore =
         widget.onRestoreCue != null && cue.uneditedCue != null;
-    final int? choice = await showFushiMenu<int>(
+    final int? choice = await showFushiContextMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(local.dx, local.dy, 0, 0),
-        Offset.zero & overlay.size,
-      ),
+      globalPosition: globalPosition,
       items: <PopupMenuEntry<int>>[
-        PopupMenuItem<int>(
+        FushiPopupMenuItem<int>(
           value: 0,
-          child: Row(
-            children: <Widget>[
-              const FushiIcon(FushiIcons.play, size: 20),
-              const SizedBox(width: 12),
-              Flexible(child: Text(t.video_subtitle_list_jump)),
-            ],
-          ),
+          icon: FushiIcons.play,
+          label: t.video_subtitle_list_jump,
         ),
-        PopupMenuItem<int>(
-          value: 1,
-          child: Row(
-            children: <Widget>[
-              const FushiIcon(FushiIcons.copy, size: 20),
-              const SizedBox(width: 12),
-              Flexible(child: Text(t.copy)),
-            ],
-          ),
-        ),
-        PopupMenuItem<int>(
+        FushiPopupMenuItem<int>(value: 1, icon: FushiIcons.copy, label: t.copy),
+        FushiPopupMenuItem<int>(
           value: 2,
-          child: Row(
-            children: <Widget>[
-              FushiIcon(
-                favorited
-                    ? FushiIcons.filled(FushiIcons.star)
-                    : FushiIcons.star,
-                size: 20,
-              ),
-              const SizedBox(width: 12),
-              Flexible(child: Text(t.collection_sentence)),
-            ],
-          ),
+          icon: favorited
+              ? FushiIcons.filled(FushiIcons.star)
+              : FushiIcons.star,
+          label: t.collection_sentence,
         ),
         if (canEdit)
-          PopupMenuItem<int>(
+          FushiPopupMenuItem<int>(
             value: 3,
-            child: Row(
-              children: <Widget>[
-                const FushiIcon(FushiIcons.edit, size: 20),
-                const SizedBox(width: 12),
-                Flexible(child: Text(t.video_subtitle_list_edit)),
-              ],
-            ),
+            icon: FushiIcons.edit,
+            label: t.video_subtitle_list_edit,
           ),
         if (canRestore)
-          PopupMenuItem<int>(
+          FushiPopupMenuItem<int>(
             value: 4,
-            child: Row(
-              children: <Widget>[
-                const FushiIcon(FushiIcons.undo, size: 20),
-                const SizedBox(width: 12),
-                Flexible(child: Text(t.video_subtitle_list_edit_restore)),
-              ],
-            ),
+            icon: FushiIcons.undo,
+            label: t.video_subtitle_list_edit_restore,
           ),
       ],
     );

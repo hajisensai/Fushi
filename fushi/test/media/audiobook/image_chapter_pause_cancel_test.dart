@@ -1,11 +1,20 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        AwaitExpression,
+        Expression,
+        ForEachParts,
+        ForElement,
+        ForStatement;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// TODO-2389 / TODO-2369：`AudiobookPlayerController.awaitImageChapterPause`
@@ -40,7 +49,7 @@ void main() {
   group('TODO-2389 awaitImageChapterPause 在每个取消点都必须返回', () {
     test('对照组：无人取消 → 停留到点 → 恢复播放 → Future 完成', () async {
       final _Harness h = await _Harness.create();
-      h.controller.imagePauseSec.value = 1;
+      h.controller.imagePauseSecReader = () => 1;
       h.platform.playCalls = 0;
 
       bool done = false;
@@ -54,7 +63,7 @@ void main() {
 
     test('取消点 pause()：用户在插图停留期按暂停', () async {
       final _Harness h = await _Harness.create();
-      h.controller.imagePauseSec.value = 1;
+      h.controller.imagePauseSecReader = () => 1;
 
       bool done = false;
       unawaited(h.controller.awaitImageChapterPause().then((_) => done = true));
@@ -74,7 +83,7 @@ void main() {
 
     test('取消点 stopPlayback()：退出阅读器', () async {
       final _Harness h = await _Harness.create();
-      h.controller.imagePauseSec.value = 1;
+      h.controller.imagePauseSecReader = () => 1;
 
       bool done = false;
       unawaited(h.controller.awaitImageChapterPause().then((_) => done = true));
@@ -90,7 +99,7 @@ void main() {
 
     test('取消点 play()：用户在停留期按播放', () async {
       final _Harness h = await _Harness.create();
-      h.controller.imagePauseSec.value = 1;
+      h.controller.imagePauseSecReader = () => 1;
 
       bool done = false;
       unawaited(h.controller.awaitImageChapterPause().then((_) => done = true));
@@ -104,7 +113,7 @@ void main() {
 
     test('取消点 load()：停留期换书', () async {
       final _Harness h = await _Harness.create();
-      h.controller.imagePauseSec.value = 1;
+      h.controller.imagePauseSecReader = () => 1;
 
       bool done = false;
       unawaited(h.controller.awaitImageChapterPause().then((_) => done = true));
@@ -123,7 +132,7 @@ void main() {
 
     test('取消点 dispose()：控制器销毁', () async {
       final _Harness h = await _Harness.create();
-      h.controller.imagePauseSec.value = 1;
+      h.controller.imagePauseSecReader = () => 1;
 
       bool done = false;
       unawaited(h.controller.awaitImageChapterPause().then((_) => done = true));
@@ -142,7 +151,7 @@ void main() {
 
     test('取消点 awaitImageChapterPause 自身重入：上一轮停留必须被放行', () async {
       final _Harness h = await _Harness.create();
-      h.controller.imagePauseSec.value = 1;
+      h.controller.imagePauseSecReader = () => 1;
 
       bool firstDone = false;
       bool secondDone = false;
@@ -173,7 +182,7 @@ void main() {
   group('TODO-2369 停留结束不得阻塞到播放停止', () {
     test('平台 play 请求永不解析时，awaitImageChapterPause 仍准时返回', () async {
       final _Harness h = await _Harness.create();
-      h.controller.imagePauseSec.value = 1;
+      h.controller.imagePauseSecReader = () => 1;
       // 模拟 just_audio `play()` Future 永不完成的那一类寻常路径（音频会话激活
       // 被拒 / play 请求被 defensive-return 丢掉 completer）。
       h.platform.hangPlay = true;
@@ -265,11 +274,27 @@ void main() {
       expect(body, isNot(contains('_player.play(')));
       // 只许等两样：主播放器的暂停落地（与放行竞速——停留在窗口里被作废时不干等
       // 平台），以及状态机的放行。播放激活一律不等（TODO-2369）。
+      // 按语法树取方法体里每个 await 的操作数与 `await for` 的迭代对象（注释 / 字符串里的
+      // `await` 不算），源码顺序。
+      final DartSource source = DartSource.file(
+        'lib/src/media/audiobook/audiobook_controller.dart',
+      );
       final List<String> awaited = <String>[
-        for (final RegExpMatch m in RegExp(
-          r'await\s+([^;]+);',
-        ).allMatches(body))
-          m.group(1)!.replaceAll(RegExp(r'\s+'), ''),
+        for (final AstNode n in nodesOf<AstNode>(
+          source.body('awaitImageChapterPause'),
+        ))
+          if (n case AwaitExpression(:final Expression expression))
+            normalizeCode(source.code(expression))
+          else if (n case ForStatement(
+            awaitKeyword: _?,
+            forLoopParts: ForEachParts(:final Expression iterable),
+          ))
+            'for ${normalizeCode(source.code(iterable))}'
+          else if (n case ForElement(
+            awaitKeyword: _?,
+            forLoopParts: ForEachParts(:final Expression iterable),
+          ))
+            'for ${normalizeCode(source.code(iterable))}',
       ];
       expect(awaited, <String>[
         'Future.any<void>(<Future<void>>[_holdPause,release.future])',

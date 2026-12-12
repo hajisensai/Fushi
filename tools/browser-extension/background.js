@@ -1039,6 +1039,20 @@ const FUSHI_YT_KEEPALIVE_MS = 20000;
  * @param {object} q 队列项（site:'youtube'）
  * @returns {Promise<{ok: boolean, status?: number, data?: object|null, error?: string}>}
  */
+/**
+ * `/api/mine` 的 `subtitleTracks` 片段（拍板台 design-di6Ket2Np7-web-queue）：制卡句时间窗内
+ * 主 / 副字幕原文，app 渲染 `{primary-subtitle}` / `{secondary-subtitle}`。扩展只跟一条字幕
+ * 流（= 主字幕），没有副字幕流。三条发送路（立即出卡 / Netflix 回放 / YouTube 批量）都只经
+ * 这一处拼，空串不发（旧 app 忽略这个键）。
+ * @param {string|undefined} primary 主字幕原文
+ * @returns {object} 要展开进请求体的片段
+ */
+function fushiSubtitleTracksBody(primary) {
+  return typeof primary === 'string' && primary
+    ? { subtitleTracks: { primary: primary } }
+    : {};
+}
+
 async function fushiMineYoutubeItem(q) {
   try {
     const { response: r } = await fushiFetch(({ base, token, profileId }) => fetch(base + '/api/mine', {
@@ -1048,6 +1062,7 @@ async function fushiMineYoutubeItem(q) {
         fields: q.fields, sentence: q.sentence || '',
         youtubeVideoId: q.youtubeId,
         clipStartMs: q.startV, clipEndMs: q.endV,
+        ...fushiSubtitleTracksBody(q.primarySubtitle),
         // 入队那一刻冻结的统计身份（content.js fushiEnqueue）：批量生成时不在视频页，
         // 只能靠它把成功的卡记到那条视频名下（反馈 PtsjrnVmH9）。旧队列项没有就不带。
         ...(q.study && typeof q.study.mediaKey === 'string' && q.study.mediaKey
@@ -1779,25 +1794,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         // BUG-726：先回结果再检查自更新（reload 杀 SW，绝不能挡在 sendResponse 前面）。
         maybeSelfReload(data);
       } else if (msg.type === 'lookupAudio') {
-        // 单词音频：POST /api/lookup/audio {expression,reading}（Basic auth）→ server 用
-        // 与 app 同一 lookupAudio（本地音频库）解析出音频字节，回 {url,contentType}，url 是
+        // 单词音频：POST /api/lookup/audio，请求体 = popup.js 的 wordAudioRequestOf(entry)
+        // （msg.request，原样转发，BUG-5946；app 侧由 WordAudioRequest.fromJson 解析）→ server 用
+        // 与 app 同一 lookupAudio 解析出音频字节，回 {url,contentType}，url 是
         // 免鉴权短命 /api/lookup/audio/file?id=。content-script 的 HTML5 Audio 直接播该 url。
         const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/lookup/audio', {
           method: 'POST',
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
-          body: JSON.stringify({ expression: msg.expression || '', reading: msg.reading || '' }),
+          body: JSON.stringify(msg.request || {}),
         }));
         if (!r.ok) { sendResponse({ ok: false, status: r.status, url: null }); return; }
         const data = await r.json();
         sendResponse({ ok: !!(data && data.url), url: (data && data.url) || null, contentType: (data && data.contentType) || null });
       } else if (msg.type === 'lookupAudioList') {
-        // 「选择音频源」菜单：POST /api/lookup/audio/list {expression,reading}（Basic auth）→
+        // 「选择音频源」菜单：POST /api/lookup/audio/list，请求体同上（msg.request 原样转发）→
         // {audioSources:[{name, variant, url}]}，url 同为免鉴权短命 /api/lookup/audio/file?id=。
         // 旧 app 无该端点 → !r.ok → 空列表（popup.js 按「暂无发音」处理）。
         const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/lookup/audio/list', {
           method: 'POST',
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
-          body: JSON.stringify({ expression: msg.expression || '', reading: msg.reading || '' }),
+          body: JSON.stringify(msg.request || {}),
         }));
         if (!r.ok) { sendResponse({ ok: false, status: r.status, audioSources: [] }); return; }
         const data = await r.json();
@@ -1965,6 +1981,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(typeof msg.clipSourcePart === 'number'
               ? { clipSourcePart: msg.clipSourcePart } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...fushiSubtitleTracksBody(msg.primarySubtitle),
             // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
             ...(mineStudy ? { study: mineStudy } : {}),
           }),
@@ -2097,6 +2114,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               ? { clipStartMs: msg.clipStartMs, clipEndMs: msg.clipEndMs } : {}),
             ...(typeof msg.mineAtMs === 'number' ? { mineAtMs: msg.mineAtMs } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
+            ...fushiSubtitleTracksBody(msg.primarySubtitle),
             ...(clipStudy ? { study: clipStudy } : {}),
           }),
         }));
@@ -2165,6 +2183,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         connection,
       });
     }
-  })();
+  })().catch((e) => {
+    // catch 分支自身（连接诊断 / 记 perf）再抛时兜底：仍给页面回一个失败结果，消息通道不挂住
+    // （sendResponse 已回过时，重复调用由 Chrome 忽略）。
+    sendResponse({ ok: false, error: String(e) });
+  });
   return true;
 });

@@ -76,7 +76,7 @@ class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
         ),
         if (StoreRestrictedCapability.externalDiscovery.isAvailable ||
             userServerDiscoverViewAvailable(
-              appModel.mediaDiscoveryService,
+              appModel.discoveryHost.mediaDiscoveryService,
               _bookDiscoveryKinds,
             ))
           MediaLibraryViewSpec(

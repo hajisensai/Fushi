@@ -54,15 +54,19 @@
 //   dart tool/tests_for_changes.dart --scope-guards   # 合并后必跑的目录枚举型守卫
 //   dart tool/tests_for_changes.dart --scope-guards=all   # 声明了扫描面的全部测试
 //
-// 输出是可直接喂给 `flutter test` 的、相对 `fushi/` 的测试路径，每行一个：
+// 输出是相对 `fushi/` 的测试路径，每行一个，经管道交给 dist_test 的清单入口：
 //
-//   cd fushi && dart tool/flutter_test_failures.dart --no-pub \
-//     --output-dir=../.codex-test/flutter-test-trigger \
-//     $(dart tool/tests_for_changes.dart --base=origin/develop)
+//   cd fushi && dart tool/tests_for_changes.dart --base=origin/develop \
+//     | dart tool/dist_test.dart --files-from=-
+//
+// 不用 `$(…)` 展开到命令行：Windows 上的 `dart` 是 dart.bat，cmd.exe 一条命令
+// 8191 字符封顶，几百条路径在那一层就「命令行太长」（test_flow/path_list_file.dart）。
 //
 // ignore_for_file: avoid_print
 
 import 'dart:io';
+
+import 'test_flow/git_changed_paths.dart';
 
 /// 仓库根相对路径，一律 POSIX 分隔符、无前导 `./`。
 typedef RepoPath = String;
@@ -345,7 +349,7 @@ List<String> extractDeclaredTriggerGlobs(String source) {
 ///
 /// 与上面的触发声明方向相反。典型是 `bug_tool_*_test.dart`：它们在临时 git
 /// 仓库里写 `docs/BUGS.md` 当 fixture，字面量恰好与真仓库的索引文件同名，于是
-/// 每个走 BUG 流程的 PR（reindex 必改 `docs/BUGS.md`）都会把这两套起 git 子进程、
+/// 每个走 BUG 流程的 PR（必加 `docs/bugs/` 下的文件）都会把这两套起 git 子进程、
 /// 单跑近 5 分钟的测试拉进来。它们真正守的是 `tool/bug.dart`，那条引用不受影响。
 ///
 /// 忽略只作用于**触发**，不改提取结果（[TestTriggerFace.referencedPaths] 照旧），
@@ -665,15 +669,11 @@ List<RepoPath> _changedFromGit(Directory root, String base) {
   final String diffBase = mergeBase.exitCode == 0
       ? (mergeBase.stdout as String).trim()
       : base;
-  final ProcessResult diff = Process.runSync('git', <String>[
-    'diff',
-    '--name-only',
-    diffBase,
-  ], workingDirectory: root.path);
-  if (diff.exitCode != 0) {
-    throw StateError('git diff --name-only $diffBase 失败：${diff.stderr}');
+  try {
+    out.addAll(gitChangedPathsBetween(root.path, diffBase));
+  } on ProcessException catch (e) {
+    throw StateError('git diff $diffBase 失败：${e.message}');
   }
-  out.addAll(_lines(diff.stdout as String));
   final ProcessResult untracked = Process.runSync('git', <String>[
     'ls-files',
     '--others',

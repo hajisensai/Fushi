@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/video/video_shader_downloader.dart'
+    show anime4kManifestFileNames;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/ops/settings_flow_ops_storage.dart';
@@ -16,21 +18,19 @@ import 'package:path/path.dart' as p;
 import '../helpers/test_platform_services.dart';
 
 /// 存储页的控制通道条目：列出占用、按明细删除（真删临时目录里的文件）、只读
-/// 明细拒删、Anime4K 删除需确认。
+/// 明细拒删；Anime4K 预设是着色器类目里一条普通明细，经 `entries rm` 删。
 void main() {
   late Directory tempRoot;
   late Directory docs;
   late Directory support;
   late SettingsContext sc;
   late List<String> deletedBooks;
-  late List<String> anime4kDeleted;
 
   setUp(() {
     tempRoot = Directory.systemTemp.createTempSync('ctl_storage_test');
     docs = Directory(p.join(tempRoot.path, 'docs'))..createSync();
     support = Directory(p.join(tempRoot.path, 'support'))..createSync();
     deletedBooks = <String>[];
-    anime4kDeleted = <String>[];
   });
 
   tearDown(() {
@@ -75,11 +75,6 @@ void main() {
       failures: <String, String>{},
     ),
     deleteFiles: deleteStorageDerivedFiles,
-    anime4kBytesProvider: () async => 4096,
-    anime4kDelete: () async {
-      anime4kDeleted.add('Anime4K_Clamp_Highlights.glsl');
-      return anime4kDeleted;
-    },
   );
 
   List<SettingsItem> items() =>
@@ -95,12 +90,16 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith(
+            (Ref ref) => AppModel(testPlatformServices()),
+          ),
+        ],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: AppModel(testPlatformServices()),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -113,9 +112,7 @@ void main() {
     );
   }
 
-  testWidgets('categories 列出各类目字节数，Anime4K 占用挂在着色器类目上', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('categories 列出各类目字节数，没有按数据种类加的专用列', (WidgetTester tester) async {
     writeFile(p.join(docs.path, 'thumbnails', 'a.png'), 2048);
     writeFile(p.join(docs.path, 'mpv_shaders', 'x.glsl'), 100);
     await pumpContext(tester);
@@ -131,7 +128,8 @@ void main() {
       final Map<String, Object?> shaders = rows.singleWhere(
         (Map<String, Object?> r) => r['id'] == 'shaders',
       );
-      expect(shaders['anime4kBytes'], 4096);
+      expect(shaders.containsKey('anime4kBytes'), isFalse);
+      expect(shaders['bytes'], 100);
       expect(rows.first['id'], 'covers', reason: '按体积降序');
     });
   });
@@ -193,22 +191,46 @@ void main() {
     });
   });
 
-  testWidgets('anime4k_delete 是破坏性动作，执行后回报删除清单', (WidgetTester tester) async {
+  testWidgets('Anime4K 预设是着色器类目的一条聚合明细：entries rm 只删清单内文件', (
+    WidgetTester tester,
+  ) async {
+    final List<String> manifest = anime4kManifestFileNames();
+    final String presetA = p.join(docs.path, 'mpv_shaders', manifest[0]);
+    final String presetB = p.join(docs.path, 'mpv_shaders', manifest[1]);
+    final String own = p.join(docs.path, 'mpv_shaders', 'my_own.glsl');
+    writeFile(presetA, 10);
+    writeFile(presetB, 20);
+    writeFile(own, 30);
     await pumpContext(tester);
-    final SettingsActionItem item =
-        items().singleWhere(
-              (SettingsItem i) =>
-                  i.id == '${kCtlStorageIdPrefix}anime4k_delete',
-            )
-            as SettingsActionItem;
-    expect(item.cli!.confirm, isTrue);
-    expect(item.destructive, isTrue);
     await tester.runAsync(() async {
-      final Map<String, Object?> result =
-          await item.cli!.run!(sc, const <String, String>{})
-              as Map<String, Object?>;
-      expect(result['deleted'], <String>['Anime4K_Clamp_Highlights.glsl']);
-      expect(result['freedBytes'], 4096);
+      final SettingsCliList entries = list('entries');
+      final List<Map<String, Object?>> shaders = <Map<String, Object?>>[
+        for (final Map<String, Object?> r in await entries.list(sc))
+          if (r['category'] == 'shaders') r,
+      ];
+      final Map<String, Object?> presets = shaders.singleWhere(
+        (Map<String, Object?> r) => r['kind'] == 'anime4kPresets',
+      );
+      expect(presets['id'], 'shaders:anime4k-presets');
+      expect(presets['bytes'], 30);
+      expect(presets['deletable'], isTrue);
+      // 用户自导入的着色器不归预设所有者：照旧是只读子项。
+      final Map<String, Object?> ownRow = shaders.singleWhere(
+        (Map<String, Object?> r) => r['kind'] == 'readOnly',
+      );
+      expect(ownRow['label'], 'mpv_shaders/my_own.glsl');
+
+      await entries.remove!(sc, presets['id']! as String);
+      expect(File(presetA).existsSync(), isFalse);
+      expect(File(presetB).existsSync(), isFalse);
+      expect(File(own).existsSync(), isTrue, reason: '非清单文件绝不能被删');
+      expect(
+        items().any(
+          (SettingsItem i) => i.id == '${kCtlStorageIdPrefix}anime4k_delete',
+        ),
+        isFalse,
+        reason: '专用动作已收编进明细删除',
+      );
     });
   });
 

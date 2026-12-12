@@ -75,7 +75,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: epubPath,
-        extractDir: bookDir,
+        extractDir: rootRegistry.toStored(bookDir),
         chapterCount: chapterCount,
         chaptersJson: chaptersJson,
         importedAt: 1700000000000,
@@ -126,7 +126,11 @@ void main() {
     expect(after.chaptersJson, '[]');
     expect(after.coverPath, payload.images.first.url);
     expect(after.mangaReadingMode, isNull, reason: 'null = 跟随页图比例自动判定');
-    expect(after.extractDir, bookDir, reason: '三种格式共用同一个书目录');
+    expect(
+      rootRegistry.resolveNullable(after.extractDir),
+      bookDir,
+      reason: '三种格式共用同一个书目录',
+    );
     expect(after.author, '作者');
   });
 
@@ -225,9 +229,12 @@ void main() {
     // ② 书架恰好一条（书架列的就是 EpubBooks 行）。
     expect(await db.getAllEpubBooks(), hasLength(1));
     // ③ 进度与最后阅读时刻不丢。
-    final ReaderPositionRow posAsManga = (await db.getReaderPosition(bookUid))!;
+    // L1：漫画的书级进度是本地卷那一章状态的投影，页码 / 页内偏移 / 时刻逐位搬过去；
+    // 章内比例（normCharOffset）是文字书独有的坐标，漫画没有这一维。
+    expect(await db.getReaderPosition(bookUid), isNull);
+    final BookPosition posAsManga = (await db.getBookPosition(bookUid))!;
     expect(posAsManga.sectionIndex, 3);
-    expect(posAsManga.normCharOffset, 4200);
+    expect(posAsManga.normCharOffset, 0);
     expect(posAsManga.charOffset, 777);
     expect(posAsManga.updatedAt, 1712345678901);
     // ④ 跳回原文进正确阅读器。
@@ -257,6 +264,13 @@ void main() {
       identifierBefore,
     );
     expect(await db.getAllEpubBooks(), hasLength(1), reason: '②往返后仍恰好一条');
+    expect(
+      await db.getMangaChapterState(
+        bookUid: bookUid,
+        chapterKey: kLocalVolumeChapterKey,
+      ),
+      isNull,
+    );
     final ReaderPositionRow posAsBook = (await db.getReaderPosition(bookUid))!;
     expect(posAsBook.sectionIndex, 3);
     expect(posAsBook.charOffset, 777);

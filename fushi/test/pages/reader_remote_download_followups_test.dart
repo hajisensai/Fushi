@@ -86,7 +86,7 @@ void main() {
           bookKey: 'Vol1 (2)',
           title: 'Vol1',
           epubPath: 'x.epub',
-          extractDir: 'x',
+          extractDir: rootRegistry.toStored('x'),
           chapterCount: 1,
           chaptersJson: '["a"]',
           importedAt: 1,
@@ -167,7 +167,7 @@ void main() {
         bookKey: key,
         title: title,
         epubPath: file.path,
-        extractDir: extract.path,
+        extractDir: rootRegistry.toStored(extract.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -193,7 +193,7 @@ void main() {
           theme: gridShellTheme(),
           home: Scaffold(
             body: ReaderFushiHistoryPage(
-              remoteBookClientLoader: () async => client,
+              remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
               remoteBookDownloadDestination: (RemoteBookInfo book) async =>
                   File('${pathProviderDir.path}/${book.title}.epub'),
               remoteBookImporter: importAs,
@@ -387,7 +387,7 @@ void main() {
         bookKey: 'Local',
         title: 'Local',
         epubPath: '${localExtract.path}/x.epub',
-        extractDir: localExtract.path,
+        extractDir: rootRegistry.toStored(localExtract.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 10,

@@ -11,7 +11,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
-import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-3537：本机落 `reader_positions` / 播放断点的出站写口（云导入、互联 client
 /// 落地）在「读本地 → 等网络 → 写本地」之间不持任何与 host PUT 共享的锁，且是
@@ -52,7 +53,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
       bookKey: _key,
       title: _key,
       epubPath: '/tmp/$_key.epub',
-      extractDir: '/tmp/$_key',
+      extractDir: rootRegistry.toStored('/tmp/$_key'),
       chapterCount: _pageCount,
       chaptersJson: '[]',
       importedAt: 1,
@@ -63,20 +64,20 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
     AudiobooksCompanion.insert(
       bookKey: _key,
       alignmentFormat: 'srt',
-      alignmentPath: '/tmp/$_key.srt',
+      alignmentPath: rootRegistry.toStored('/tmp/$_key.srt'),
     ),
   );
   return (await db.getEpubBook(_key))!;
 }
 
 Future<void> _setLocal(FushiDatabase db, EpubBookRow book, int page, int at) =>
-    db.upsertReaderPosition(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: Value(page),
-        normCharOffset: const Value(0),
-        charOffset: const Value(0),
-        updatedAt: Value(at),
+    db.putBookPosition(
+      BookPosition(
+        bookUid: book.uid,
+        sectionIndex: page,
+        normCharOffset: 0,
+        charOffset: 0,
+        updatedAt: at,
       ),
     );
 
@@ -225,7 +226,7 @@ void main() {
   final int now = DateTime.now().millisecondsSinceEpoch;
   final int phoneAt = now - 60000;
 
-  group('进度仓的比较后写入（DecidedAgainst）', () {
+  group('书级进度的比较后写入（进度仓 DecidedAgainst，单卷漫画）', () {
     late FushiDatabase db;
     late EpubBookRow book;
 
@@ -235,71 +236,47 @@ void main() {
     });
     tearDown(() => db.close());
 
-    Future<bool> landIfUnchanged(
-      int page,
-      int at, {
-      required int expectedUpdatedAt,
-    }) async => (await ReaderProgressStore(db).commit(
-      AdoptedProgressWrite(
-        bookUid: book.uid,
-        sectionIndex: page,
-        normCharOffset: 0,
-        charAnchor: ReaderCharAnchor.none,
-        sourceStamp: at,
-        guard: DecidedAgainst(expectedUpdatedAt),
-      ),
-    )).written;
+    // 漫画卷的书级进度是本地卷那一章状态的投影（设计 §3.9），比较后写入经书级进度仓
+    // 落在章状态上（与文字书同一个入口、同一条裁决）。
+    Future<bool> land(int page, int at, {required int expected}) async =>
+        (await ReaderProgressStore(db).commit(
+          AdoptedProgressWrite(
+            bookUid: book.uid,
+            sectionIndex: page,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(0),
+            sourceStamp: at,
+            guard: DecidedAgainst(expected),
+          ),
+        )).written;
 
     test('时间戳仍等于期望值才写', () async {
       await _setLocal(db, book, 10, 1000);
-      expect(await landIfUnchanged(20, 2000, expectedUpdatedAt: 1000), isTrue);
-      expect((await db.getReaderPosition(book.uid))!.sectionIndex, 20);
+      expect(await land(20, 2000, expected: 1000), isTrue);
+      expect((await db.getBookPosition(book.uid))!.sectionIndex, 20);
+      expect(
+        (await db.getMangaChapterState(
+          bookUid: book.uid,
+          chapterKey: kLocalVolumeChapterKey,
+        ))!.lastPage,
+        20,
+      );
+      expect(await db.getAllReaderPositions(), isEmpty);
     });
 
     test('时间戳已被改写则放弃，行保持原样', () async {
       await _setLocal(db, book, 10, 1500);
-      expect(await landIfUnchanged(20, 2000, expectedUpdatedAt: 1000), isFalse);
-      final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
+      expect(await land(20, 2000, expected: 1000), isFalse);
+      final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 10);
       expect(row.updatedAt, 1500);
     });
 
     test('无行按 0 比较：期望 0 可插入，期望非 0 不插入', () async {
-      expect(await landIfUnchanged(5, 2000, expectedUpdatedAt: 1000), isFalse);
-      expect(await db.getReaderPosition(book.uid), isNull);
-      expect(await landIfUnchanged(5, 2000, expectedUpdatedAt: 0), isTrue);
-      expect((await db.getReaderPosition(book.uid))!.sectionIndex, 5);
-    });
-
-    test('偏好时间戳 CAS：一致才执行写入，不一致不执行', () async {
-      const String stamp = 'audiobook_pos_at_x';
-      bool wrote = false;
-      Future<void> write() async {
-        wrote = true;
-        await db.setPrefTyped<int>('audiobook_pos_x', 42);
-      }
-
-      await db.setPrefTyped<int>(stamp, 700);
-      expect(
-        await db.runIfIntPrefUnchanged(
-          stampKey: stamp,
-          expectedStamp: 600,
-          write: write,
-        ),
-        isFalse,
-      );
-      expect(wrote, isFalse);
-      expect(await db.getPrefTyped<int>('audiobook_pos_x', 0), 0);
-
-      expect(
-        await db.runIfIntPrefUnchanged(
-          stampKey: stamp,
-          expectedStamp: 700,
-          write: write,
-        ),
-        isTrue,
-      );
-      expect(await db.getPrefTyped<int>('audiobook_pos_x', 0), 42);
+      expect(await land(5, 2000, expected: 1000), isFalse);
+      expect(await db.getBookPosition(book.uid), isNull);
+      expect(await land(5, 2000, expected: 0), isTrue);
+      expect((await db.getBookPosition(book.uid))!.sectionIndex, 5);
     });
   });
 
@@ -332,7 +309,7 @@ void main() {
       await seedBaseline(backend);
       final SyncBookResult r = await _cloudSync(db, backend, book);
       expect(r.direction, SyncResult.imported);
-      expect((await db.getReaderPosition(book.uid))!.sectionIndex, 50);
+      expect((await db.getBookPosition(book.uid))!.sectionIndex, 50);
       expect(await db.getSyncBaseline(_key, dim), 5000);
     });
 
@@ -348,7 +325,7 @@ void main() {
       final SyncBookResult r = await _cloudSync(db, backend, book);
 
       expect(r.direction, SyncResult.skipped);
-      final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
+      final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 120, reason: '对端新进度必须保留');
       expect(row.updatedAt, phoneAt);
       // host 回给对端的仍是对端那份，对端下一轮不会 applyRemote 倒退。
@@ -359,8 +336,8 @@ void main() {
     });
 
     test('有声书断点：拉取期间对端 PUT 了新断点，不被云端旧断点盖掉', () async {
-      await db.setPrefTyped<int>(audiobookPositionPrefKey(_key), 1000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey(_key), 100);
+      await db.seedAudiobookPosition(_key, 1000);
+      await db.seedAudiobookPositionStamp(_key, 100);
       final _CloudBackend backend = _CloudBackend(
         remotePage: 50,
         remoteAt: 5000,
@@ -378,8 +355,8 @@ void main() {
     });
 
     test('有声书断点对照：无插队时照常导入', () async {
-      await db.setPrefTyped<int>(audiobookPositionPrefKey(_key), 1000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey(_key), 100);
+      await db.seedAudiobookPosition(_key, 1000);
+      await db.seedAudiobookPositionStamp(_key, 100);
       final _CloudBackend backend = _CloudBackend(
         remotePage: 50,
         remoteAt: 5000,
@@ -389,10 +366,7 @@ void main() {
 
       await _cloudSync(db, backend, book, syncAudioBook: true);
 
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionPrefKey(_key), 0),
-        30000,
-      );
+      expect(await db.audiobookPositionOr(_key, 0), 30000);
     });
   });
 
@@ -428,7 +402,7 @@ void main() {
       await localHost.putBookProgress(_key, _page(120, phoneAt));
 
       expect(await sync.applyRemote(book, remote, local: local), isFalse);
-      final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
+      final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 120);
       expect(row.updatedAt, phoneAt);
       expect(
@@ -442,7 +416,7 @@ void main() {
       final RemoteBookProgress local = await sync.localValue(book);
       final RemoteBookProgress remote = await sync.remoteValue(book);
       expect(await sync.applyRemote(book, remote, local: local), isTrue);
-      expect((await db.getReaderPosition(book.uid))!.sectionIndex, 80);
+      expect((await db.getBookPosition(book.uid))!.sectionIndex, 80);
       expect((await sync.baseline(book))!.matches(remote), isTrue);
     });
 
@@ -458,7 +432,7 @@ void main() {
 
       await sync.pushLocal(book, local: local, remote: remote, nowMs: 3000);
 
-      final ReaderPositionRow row = (await db.getReaderPosition(book.uid))!;
+      final BookPosition row = (await db.getBookPosition(book.uid))!;
       expect(row.sectionIndex, 120);
       expect(row.updatedAt, phoneAt);
     });
@@ -480,8 +454,8 @@ void main() {
         kind: PlaybackPositionKind.audiobook,
       );
       localHost = _appWiredHost(db);
-      await db.setPrefTyped<int>(audiobookPositionPrefKey(_key), 1000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey(_key), 100);
+      await db.seedAudiobookPosition(_key, 1000);
+      await db.seedAudiobookPositionStamp(_key, 100);
       await sync.recordBaseline(_key, 1000);
       remoteHost.audio[_key] = (positionMs: 5000, updatedAtMs: 200);
     });

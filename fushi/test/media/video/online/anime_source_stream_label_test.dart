@@ -27,10 +27,9 @@ void main() {
   VideoBookRow row(String uid, String videoPath) => VideoBookRow(
     bookUid: uid,
     title: uid,
-    videoPath: videoPath,
+    videoPath: rootRegistry.toStored(videoPath),
     lastPositionMs: 0,
     currentEpisode: 0,
-    delayMs: 0,
   );
 
   MangaOnlineSourceRow source(String package, String id, String name) =>
@@ -118,7 +117,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>(uid),
-            videoPath: Value<String>(path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
           ),
         );
       }

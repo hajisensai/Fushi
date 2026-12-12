@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// TODO-1251 — app 外查词覆盖窗（也含 in-app 弹窗）点音频按钮时，若该词本来就没有
 /// 配置音频源（resolveWordAudio 返回 null），旧行为只把 ♪ 瞬间闪成 ✕ 再静默恢复，
@@ -118,7 +119,6 @@ void main() {
   });
 
   test('i18n key popup_no_audio_available 存在于基准语言文件', () {
-    final String base = read('lib/i18n/strings.i18n.json');
-    expect(base.contains('"popup_no_audio_available"'), isTrue);
+    expect(appI18nTable('en').containsKey('popup_no_audio_available'), isTrue);
   });
 }

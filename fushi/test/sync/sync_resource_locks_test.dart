@@ -14,6 +14,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_task_board.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'interconnect_role_fixture.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -244,12 +245,13 @@ void main() {
       ];
       final SyncRepository repo = SyncRepository(db);
       await repo.setAutoSyncEnabled(true);
+      await becomeInterconnectClient(repo);
       await db.insertEpubBook(
         EpubBooksCompanion.insert(
           bookKey: 'BookA',
           title: 'BookA',
           epubPath: '/fake/BookA.epub',
-          extractDir: '/fake/BookA',
+          extractDir: rootRegistry.toStored('/fake/BookA'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,

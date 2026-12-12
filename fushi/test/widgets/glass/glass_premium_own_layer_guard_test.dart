@@ -26,6 +26,7 @@ import 'package:analyzer/dart/ast/ast.dart'
 import 'package:test/test.dart';
 
 import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_corpus.dart';
 
 /// 返回 `GlassContainer(` 调用的实参文本（括号配平）。
 List<({int line, String args})> _glassContainerCalls(String source) {
@@ -107,11 +108,8 @@ Iterable<String> _valuesAssignedTo(String name, String source) sync* {
 void main() {
   test('premium-capable GlassContainers declare useOwnLayer', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final String source = entity.readAsStringSync();
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String source = entity.text;
       for (final ({int line, String args}) call in _glassContainerCalls(
         source,
       )) {

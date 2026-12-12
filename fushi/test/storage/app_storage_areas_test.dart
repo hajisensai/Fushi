@@ -2,7 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        ManagedArea,
+        ManagedAreaTable,
+        fushiDatabaseFileName,
+        kDatabaseOpenLockFileName,
+        kRestorePointsDirName,
+        managedLedgerAreaIds;
 import 'package:fushi/src/storage/export_directory.dart'
     show kLegacyExportDirectoryName;
 
@@ -262,6 +269,11 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 改下载根搬内容的进行中记录（启动恢复靠它判提交没提交，删了就认不出半截搬移）。
+      'download_root_move.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'srs_rwkv': (StorageCategoryId.models, StorageEntryDeletability.no),
       'gpt_sovits': (StorageCategoryId.models, StorageEntryDeletability.no),
       'irodori_tts': (StorageCategoryId.models, StorageEntryDeletability.no),
@@ -276,6 +288,10 @@ void main() {
         StorageEntryDeletability.no,
       ),
       'srs_backups': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'combo_migration_backups': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'sync-data': (StorageCategoryId.database, StorageEntryDeletability.no),
       'backups': (StorageCategoryId.database, StorageEntryDeletability.no),
       'gpu_runtime': (StorageCategoryId.models, StorageEntryDeletability.no),
@@ -285,6 +301,8 @@ void main() {
         StorageCategoryId.models,
         StorageEntryDeletability.no,
       ),
+      // 汉字笔顺数据（KanjiVG）：删除走外观页「笔顺数据」行。
+      'kanji_strokes': (StorageCategoryId.models, StorageEntryDeletability.no),
       'music_analysis_models': (
         StorageCategoryId.models,
         StorageEntryDeletability.no,
@@ -296,6 +314,14 @@ void main() {
       'tts_cache': (StorageCategoryId.cache, StorageEntryDeletability.no),
       'tts_cast': (StorageCategoryId.database, StorageEntryDeletability.no),
       'tts_render': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'srs_card_loopback_port': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'srs_donation_pending': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'tts_render_jobs.json': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
@@ -384,6 +410,9 @@ void main() {
         'fushi.db.merge-src',
         'fushi.db.merge-src-srs',
         'fushi.db.merge-preview-src',
+        'fushi.db.restore-src',
+        'fushi.db.restore-local',
+        'fushi.db.restore-point-src',
         'fushi.db.restore-probe',
         'fushi.db.merge-src.probe',
         'srs.db.restore-new',
@@ -436,6 +465,11 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 主库与复习库的还原点（回滚 / 保留策略归还原点自己的流程，存储页只读）。
+      kRestorePointsDirName: (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       // 复习库（当前协议 4 的库与封存的协议 3 库）。
       'srs4.db': (StorageCategoryId.database, StorageEntryDeletability.no),
       'srs.db': (StorageCategoryId.database, StorageEntryDeletability.no),
@@ -443,10 +477,20 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 开库 / 换库锁（fushi_core `database_swap.dart`）。
+      kDatabaseOpenLockFileName: (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       // 互联 host 的子系统（两个宿主都有，声明在引擎，这里是 app 上的落点）。
       'sync-tls': (StorageCategoryId.database, StorageEntryDeletability.no),
       'video_fingerprints.json': (
         StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      // 本地音频库（两个宿主同一落点，引擎声明）。
+      'local_audio': (
+        StorageCategoryId.dictionaries,
         StorageEntryDeletability.no,
       ),
       // 请求在跑时占着：归缓存类目，但不进一键清缓存。
@@ -480,55 +524,52 @@ void main() {
   });
 
   test('平台 support 目录下每个区域的类目与区域级可删性', () {
-    expect(
-      under(StorageRootId.platformSupport),
-      <String, (StorageCategoryId, StorageEntryDeletability)>{
-        'camera': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'copyCrop': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'crop': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'audioRecorder': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'imagePicker': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'visualizer_assets': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'widget_covers': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'anki_mined_expression_cache': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'voice_hook_runtime': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'logs': (StorageCategoryId.database, StorageEntryDeletability.no),
-        'fushi-browser-extension': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'srs_starter_packs': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'shared_preferences.json': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'ankimobile_imported_expressions.json': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'window_icon_custom.png': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        // 下载到一半的安装包：安装交接时还要用，不进一键清缓存。
-        'updates': (StorageCategoryId.cache, StorageEntryDeletability.no),
-      },
-    );
+    expect(under(StorageRootId.platformSupport), <
+      String,
+      (StorageCategoryId, StorageEntryDeletability)
+    >{
+      'camera': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'copyCrop': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'crop': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'audioRecorder': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'imagePicker': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'visualizer_assets': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'widget_covers': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'anki_mined_expression_cache': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'voice_hook_runtime': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'logs': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'fushi-browser-extension': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'srs_starter_packs': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'shared_preferences.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'ankimobile_imported_expressions.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'window_icons': (StorageCategoryId.database, StorageEntryDeletability.no),
+      // 下载到一半的安装包：安装交接时还要用，不进一键清缓存。
+      'updates': (StorageCategoryId.cache, StorageEntryDeletability.no),
+    });
   });
 
   test('缓存根下登记的区域都是纯缓存', () {
@@ -595,6 +636,10 @@ void main() {
           StorageEntryDeletability.cacheBulk,
         ),
         'srs_remote_media': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'fushi_webview_body': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
@@ -691,6 +736,22 @@ void main() {
             ? StorageRootId.documents
             : anyOf(StorageRootId.support, StorageRootId.platformSupport),
         reason: a.id,
+      );
+    }
+  });
+
+  test('受管文件账本声明的区域都在本宿主的受管区域表里，且不被更深的区域遮住（第 3 批 D3）', () {
+    final ManagedAreaTable table = kAppStorageAreas.managedAreas;
+    // 账本列声明的区域加按书键派生的持久目录所在区域（BUG-5825）。
+    final Set<String> declared = managedLedgerAreaIds();
+    expect(declared, isNotEmpty);
+    for (final String id in declared) {
+      final ManagedArea? area = table.byId[id];
+      expect(area, isNotNull, reason: '$id 不在受管根上：账本永远登记不到它');
+      expect(
+        table.areaOf(area!.root, '${area.relativePath}/probe.bin')?.id,
+        id,
+        reason: '$id 里的文件被认成了别的区域：账本列只收它声明的区域',
       );
     }
   });

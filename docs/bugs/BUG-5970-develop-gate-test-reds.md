@@ -1,0 +1,12 @@
+## BUG-5970 · develop 门既有红：首页海报路径断言、节流墙钟断言、library_map POSIX 路径
+- **报告**：2026-12-08（PR #5008 / #5005 的本机门 `local_gate` 同样红出；合并任务登记）
+- **真实性**：✅ 真红（测试层，产品行为正确）：① `fushi/test/pages/home_dashboard_page_test.dart` 三条海报用例拿临时目录拼的原样字符串比，v187 / BUG-5878 起根外路径存规范形（`canonicalExternalPath`，Windows 盘符路径收成反斜杠，`packages/fushi_core/lib/src/storage/stored_path.dart`），解出来的路径分隔符不同；② `dlsite_client_test`「限速跨实例生效」/ `book_catalog_parsers_test`「节流」按墙钟量请求间隔，负载下前一个定时器晚醒、后一个准点，真实时间差低于间隔（gate 实测 93ms < 100ms），与实现对错无关；③ `packages/fushi_engine/test/media/library_agent/library_map_test.dart` 在 POSIX 上种 `D:/Anime/...`，那不是绝对路径，`toStored` 认不出根外文件，`folder` 落空（只在 Linux 节点红）。
+- **[x] ① 已修复** — ① 期望值经 `canonicalExternalPath` 取规范形（临时目录不在任何应用根里，按根外路径规范化是对的，产品代码不改）；② `DlsiteClient._reserveSlot` / `BookCatalogHttp._reserveSlot` 读时刻改走 `package:clock`（生产即墙钟），两条测试在 `fake_async` 虚拟时间里断言排出来的时刻恰好相隔一个间隔，不再依赖墙钟阈值；③ 视频目录用本平台绝对路径（Windows `D:/Anime`、POSIX `/Anime`）。
+- **[x] ② 已加自动化测试** — 即上面三处用例本身（改成确定性断言）。
+- **备注**：`NyaaClient` 的限速走单调时钟并有「醒来改记实际放行时刻」，没有墙钟阈值测试，不在本单范围。#5017 首轮门另见 `fushi/test/sync/backup_restore_column_order_test.dart` 在内存吃紧的 self-linux 节点上撞 30s 默认超时（随后临时目录被拆，`columnsOf` 开库报 SqliteException 14），本机复跑通过（调度器判 only red on self-linux）；属负载下超时伪红，未改，若再现再按根因查该用例为何逼近 30s。
+- **同类第四处（#5017 合入后补记）**：`fushi/test/mining/galgame_scrape_dialog_test.dart` 4 条封面路径断言与 ① 同因（期望值是临时目录拼的混合分隔符原样路径），同口径改为 `canonicalExternalPath(...)`（含两条 `isNot` 断言，免得在 Windows 上恒真），已在 develop（204c1b48df）；Windows 本机 `heavy --here --no-cache` 16/16 通过。
+- **#5017 各轮门的节点侧伪红（均与本单改动无关、换节点复跑绿）**：
+  - self-linux `stat_facts_service_test`「别的连接提交的写入作废缓存」30s 超时（两轮）→ 根因是 BUG-5971（worker 的 TMPDIR 落在带 discard 挂载的检出盘，fsync 重的测试慢 3～8 倍，#5018 修），不算新 flaky；
+  - self-mac `srs_sync4_folder_test` 会话临时目录在跑时被删（PathNotFoundException）、另一批 harness 无 done 中止；`magpie_per_game_upscaling_test`「源码守卫」30s 超时（两轮，全仓同步扫描 + 生成大文件，已转守卫扫描面那条线）；一批 harness 无 done 中止（8 个套件本机复跑绿）；
+  - #5018 合入后 self-linux `/tmp` 报 `Disk quota exceeded`（kernel .dill 写不进、gen4 store disk I/O error），同批两条被分类器判 redOnBoth，实为 self-mac 复跑流中途断（已跑用例全 success），已转调度器那条线；
+  - self-mac 内存不足 / wight-mac 不可达导致 macOS-only 套件 `ocr_kernels_regression_test` 无节点可跑（exit 75 NOT RUN）。

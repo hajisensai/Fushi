@@ -7,7 +7,6 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
-import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -142,11 +141,13 @@ void main() {
   testWidgets('Escape is captured, not treated as a dialog dismiss', (
     WidgetTester tester,
   ) async {
-    // popupNextEntry lives on the dictionary popup surface, which never
-    // bubbles to the app root, so Escape is free there and gets recorded rather
-    // than rejected as a conflict — this isolates the "Escape must not leak to
-    // the dismiss intent" behaviour. (On every page surface Escape reaches
-    // globalBack, so binding it there is a conflict.)
+    // Escape 必须被录成候选键，而不是漏给对话框的 dismiss intent。
+    //
+    // BUG-5968 起查词弹窗覆盖层在每个界面都接键盘：弹窗可见时 Esc 若绑给
+    // popupNextEntry，会先于「返回上一级」（globalBack，Esc 的出厂键）命中，弹窗开着时
+    // Esc 就关不掉弹窗了——这是真遮蔽，录入时必须报冲突（不能再假设弹窗层「不冒泡、
+    // Esc 在它那儿是空的」）。跨 scope 冲突给「两者都保留」：选它之后 Esc 照样录进草稿。
+    // 冲突框弹出本身就证明 Esc 被捕获区接住、送进了冲突检测；对话框始终还在。
     await pumpDialog(
       tester,
       buildRegistry(),
@@ -155,6 +156,16 @@ void main() {
     await startCapture(tester);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ShortcutBindingEditDialog), findsOneWidget);
+    expect(
+      find.text(
+        t.shortcut_conflict_replace_confirm(s: t.shortcut_action_global_back),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(t.shortcut_conflict_keep_both));
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(FushiTagChip, 'Escape'), findsOneWidget);

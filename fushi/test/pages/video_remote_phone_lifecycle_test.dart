@@ -26,44 +26,49 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/noop_search_history.dart';
 import '../helpers/pump_real_until.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 弹框布局读到的那几项偏好；本机词典查询在遥控页里必须一次都不发生。
 class _RemotePageAppModel extends AppModel {
-  _RemotePageAppModel() : super(testPlatformServices());
+  _RemotePageAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _RemotePageAppModelTheme
+        ? theme
+        : (_RemotePageAppModelTheme(theme)..onPreferencesLoaded()),
+  );
 
   int localSearches = 0;
 
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
-  @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
   @override
-  Future<DictionarySearchResult> lookup(
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
     LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
@@ -71,6 +76,42 @@ class _RemotePageAppModel extends AppModel {
     localSearches++;
     return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _RemotePageAppModelPrefs
+            ? prefsRepo
+            : _RemotePageAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_RemotePageAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _RemotePageAppModelPrefs extends PreferencesRepository {
+  _RemotePageAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [_RemotePageAppModel] 覆写的 [ThemeNotifier] 成员。
+class _RemotePageAppModelTheme extends ThemeNotifier {
+  _RemotePageAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
 }
 
 void main() {
@@ -126,6 +167,7 @@ void main() {
             home: VideoRemotePage(
               repository: repository,
               peer: peer,
+              hostKey: peer.hostId ?? '',
               httpClient: host.client,
             ),
           ),
@@ -700,6 +742,42 @@ void main() {
       unawaited(state.nextRow());
       await _wait(tester, () => host.commands.isNotEmpty);
       expect(host.commands.single['cueId'], 'primary-2');
+      await close(tester);
+    },
+  );
+
+  testWidgets(
+    'BUG-5935: dual subtitles pair once per subtitle load, not on every host '
+    'state push',
+    (WidgetTester tester) async {
+      host.dualTrack = true;
+      await open(tester);
+      await _wait(tester, () => page(tester).currentRowIndex >= 0);
+      await _wait(tester, () => count('events') > 0);
+      // The cue load lands in a setState; build that frame before reading.
+      await tester.pump();
+      List<VideoRemoteTranscriptLine> lines() => tester
+          .widget<VideoRemoteScaffold>(find.byType(VideoRemoteScaffold))
+          .lines;
+      final List<VideoRemoteTranscriptLine> before = lines();
+      // Primary lines only; the secondary line hangs under the one it overlaps.
+      expect(before.map((VideoRemoteTranscriptLine l) => l.id), <String>[
+        'primary-1',
+        'primary-2',
+      ]);
+      expect(before.first.secondaryText, 'Translated sentence');
+      expect(before.last.secondaryText, isNull);
+
+      // The computer pushes playback state about once a second (and on every
+      // cue / caret move). Same session and subtitles: the phone must hand
+      // the transcript the very same list, not re-pair both tracks and make
+      // the list look like a new transcript (row keys dropped, jump-recenter).
+      final int polls = count('events');
+      host.publish(available: true, section: 0);
+      // The page applies the pushed state, then long-polls again.
+      await _wait(tester, () => count('events') > polls);
+      await tester.pump();
+      expect(identical(lines(), before), isTrue);
       await close(tester);
     },
   );

@@ -17,6 +17,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 import 'package:fushi_engine/srs/apkg/srs_apkg_export.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -122,7 +123,7 @@ class _RssSampler {
 
   static Future<_RssSampler> start() async {
     final ReceivePort rp = ReceivePort();
-    final Isolate iso = await Isolate.spawn(_run, rp.sendPort);
+    final Isolate iso = await spawnJobScopedIsolate(_run, rp.sendPort);
     final StreamIterator<Object?> it = StreamIterator<Object?>(rp);
     await it.moveNext();
     return _RssSampler._(iso, it.current! as SendPort, it);
@@ -216,7 +217,7 @@ void main() {
       });
       final Directory mediaDir = Directory('${tmp.path}/media')..createSync();
       final Directory storedMedia = Directory('${cache.path}/media');
-      Future<String> storeMedia(String name, Uint8List b) async {
+      Future<String> storeMedia(String name, Uint8List b, String _) async {
         File('${mediaDir.path}/$name').writeAsBytesSync(b);
         return name;
       }
@@ -257,7 +258,7 @@ void main() {
         await importAnkiPackageFile(
           store: s,
           file: legacy,
-          storeMedia: (String name, Uint8List b) async {
+          storeMedia: (String name, Uint8List b, String _) async {
             File('${storedMedia.path}/$name').writeAsBytesSync(b);
             return name;
           },

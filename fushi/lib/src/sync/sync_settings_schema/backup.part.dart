@@ -184,6 +184,20 @@ bool backupCategoryShownInExport(
 const Set<BackupCategory> importMergeSelectableCategories =
     importSelectableCategories;
 
+/// 还原点动作（补回 / 替换）要走的两段 UI 流程：重启与定时备份 zip 的覆盖导入（导入设置）。
+RestorePointUiFlows restorePointUiFlowsFor(AppModel appModel) =>
+    RestorePointUiFlows(
+      restart: () => backupImportRestart(appModel),
+      overwriteImportArchive: (String zipPath) => runBackupImportFlowForFile(
+        appModel: appModel,
+        filePath: zipPath,
+        preset: const BackupImportPreset(
+          mode: BackupImportMode.overwrite,
+          importSettings: true,
+        ),
+      ),
+    );
+
 /// TODO-1151：备份导入完成后的重启。DB 已在导入期 `closeDatabase()`，必须重启才能重载
 /// 新数据。既作为 [BackupImportOverlayView]「立即重启」按钮的手动出口，也在导入**成功**后由
 /// [_BackupImportWidgetState._import] 延时自动调用（用户诉求「导入完自动重启，不再手动重开」）。
@@ -242,32 +256,7 @@ class _BackupExportWidgetState extends State<_BackupExportWidget> {
     // 守不住重入（折叠再展开就是一个全新的 State，标志位归零）。
     final AppModel appModel = widget.settingsContext.appModel;
     if (appModel.backupExportActive) return;
-    final BackupService service = BackupService(
-      db: appModel.database,
-      dbDirectory: appModel.databaseDirectory.path,
-      dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
-      appVersion: appModel.packageInfo.version,
-      // Full-data backup: pack the book + audiobook content trees too. Roots
-      // are derived the same way the app lays them out under the documents
-      // dir (fushi_books / audiobooks).
-      booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
-        appModel.appDirectory.path,
-      ),
-      audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
-        appModel.appDirectory.path,
-      ),
-      // BUG-183: pack the imported custom fonts so they travel with their
-      // config; otherwise the restored config points at files that never
-      // crossed over and the fonts silently never apply.
-      fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-        appModel.appDirectory.path,
-      ),
-      // Game covers travel with the `games` category (rows + cover files).
-      srsStorage: appModel.srsStorageForBackup,
-      gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
-        appModel.appDirectory.path,
-      ),
-    );
+    final BackupService service = appModel.createBackupService();
     // TODO-1358: summarize what is on this device so the category picker shows
     // per-category counts (the database itself is always included).
     final BackupContentSummary summary = await service.summarizeLiveContent();
@@ -823,8 +812,8 @@ Future<void> runBackupExportFlow({
   Set<String>? bookKeys,
   Set<String>? videoKeys,
 }) async {
-  if (appModel.backupExportActive) return;
-  appModel.beginBackupExport();
+  final Object? exportLock = appModel.beginBackupExport();
+  if (exportLock == null) return;
   String? failure;
   bool cancelled = false;
   // BUG-2193：打包时被跳过的词典（元数据在、磁盘资源缺失）。以前这种情况让**全部**
@@ -871,7 +860,7 @@ Future<void> runBackupExportFlow({
   } catch (e) {
     failure = friendlySyncErrorDetail(e);
   } finally {
-    appModel.endBackupExport();
+    appModel.endBackupExport(exportLock);
   }
   if (cancelled) return;
   // 结果提示走全局 navigator：发起导出的那一行此刻可能已经被折叠掉了。
@@ -919,20 +908,27 @@ class BackupImportPreset {
   final bool importSettings;
 }
 
-/// 本模式下确认框里可勾选的分类集。
-Set<BackupCategory> backupImportSelectableCategories(BackupImportMode mode) =>
-    mode == BackupImportMode.overwrite
-    ? importSelectableCategories
+/// 本模式下确认框里可勾选的分类集。[fullDatabase]（整库备份 = 定时还原点导出的包，
+/// [BackupMeta.fullDatabase]）覆盖导入时只有文件类别可挑：整库换入，数据类别恒恢复。
+Set<BackupCategory> backupImportSelectableCategories(
+  BackupImportMode mode, {
+  bool fullDatabase = false,
+}) => mode == BackupImportMode.overwrite
+    ? (fullDatabase
+          ? importSelectableCategories.intersection(kBackupFileCategories)
+          : importSelectableCategories)
     : importMergeSelectableCategories;
 
 /// 确认框收口时的分类计算（单一实现，确认框与 [BackupImportPreset] 共用）：本模式
 /// 不可勾选的分类恒恢复，可勾选的只留 [selected] 里的。
 Set<BackupCategory> backupImportCategoriesFor(
   BackupImportMode mode,
-  Set<BackupCategory> selected,
-) {
+  Set<BackupCategory> selected, {
+  bool fullDatabase = false,
+}) {
   final Set<BackupCategory> modeSelectable = backupImportSelectableCategories(
     mode,
+    fullDatabase: fullDatabase,
   );
   return BackupCategory.values
       .where(
@@ -946,14 +942,19 @@ Set<BackupCategory> backupImportCategoriesFor(
 /// 可勾选分类出开关，所以勾选集同样先与 [summary] 求交；null 预设 = 默认全勾。
 Set<BackupCategory> backupImportPresetCategories(
   BackupImportPreset preset,
-  BackupContentSummary summary,
-) {
+  BackupContentSummary summary, {
+  bool fullDatabase = false,
+}) {
   final Set<BackupCategory> selected = <BackupCategory>{
     for (final BackupCategory c
         in preset.categories ?? BackupCategory.values.toSet())
       if (summary.has(c)) c,
   };
-  return backupImportCategoriesFor(preset.mode, selected);
+  return backupImportCategoriesFor(
+    preset.mode,
+    selected,
+    fullDatabase: fullDatabase,
+  );
 }
 
 /// The user's choices from the import confirm dialog: which [mode] to apply and
@@ -1046,12 +1047,45 @@ class _BackupImportWidgetState extends State<_BackupImportWidget> {
 /// [confirmInitialMode] 是确认框打开时预选的导入方式（[preset] 非 null 时不弹框，
 /// 它不起作用）：缺省「覆盖」保持设置页「导入备份」的既有行为；推荐包传「合并」——
 /// 推荐包只带词典 / 音频资源，照默认点「覆盖」会整库被包里的库替换（BUG-4698）。
+///
+/// 有备份正在导出（手动 / 控制通道 / 自动备份）时直接提示并返回，什么都不动；开始之后整个流程
+/// 占住 [AppModel.beginRestoreFlow]，自动备份这期间不开跑（它会在关库之后对着关掉的库失败）。
+/// 查导出锁与占流程之间没有 await，与自动备份的「查库可用 + 拿锁」互斥。
 Future<void> runBackupImportFlowForFile({
   required AppModel appModel,
   required String filePath,
   Future<void> Function()? onImportSucceeded,
   BackupImportPreset? preset,
   BackupImportMode confirmInitialMode = BackupImportMode.overwrite,
+}) async {
+  if (appModel.backupExportActive) {
+    FushiToast.show(
+      msg: t.backup_import_export_running,
+      severity: ToastSeverity.warning,
+    );
+    return;
+  }
+  final void Function() endFlow = appModel.beginRestoreFlow();
+  try {
+    await _runBackupImportFlow(
+      appModel: appModel,
+      filePath: filePath,
+      onImportSucceeded: onImportSucceeded,
+      preset: preset,
+      confirmInitialMode: confirmInitialMode,
+    );
+  } finally {
+    endFlow();
+  }
+}
+
+/// [runBackupImportFlowForFile] 占住恢复流程之后的整段编排（参数同名同义）。
+Future<void> _runBackupImportFlow({
+  required AppModel appModel,
+  required String filePath,
+  required Future<void> Function()? onImportSucceeded,
+  required BackupImportPreset? preset,
+  required BackupImportMode confirmInitialMode,
 }) async {
   // appModel 驱动全程遮罩，此后不依赖任何页面 `mounted`/context；确认对话框由全局
   // [AppModel.navigatorKey] 宿主弹出。
@@ -1086,6 +1120,15 @@ Future<void> runBackupImportFlowForFile({
     if (!appModel.isBackupValidatingCurrent(validatingToken)) return;
     if (validated == null) {
       await _endValidatingThenSnack(appModel, overlay, t.backup_import_invalid);
+      return;
+    }
+    // 格式版本比本版新（第 3 批设计 §4.1）：与 schema 更新同一类拒绝，提示写明是格式。
+    if (validated.formatVersion > kBackupFormatVersion) {
+      await _endValidatingThenSnack(
+        appModel,
+        overlay,
+        t.backup_format_newer(version: validated.formatVersion.toString()),
+      );
       return;
     }
     if (validated.schemaVersion > appModel.database.schemaVersion) {
@@ -1171,7 +1214,11 @@ Future<void> runBackupImportFlowForFile({
           importSettings:
               preset.mode == BackupImportMode.overwrite &&
               preset.importSettings,
-          categories: backupImportPresetCategories(preset, summary),
+          categories: backupImportPresetCategories(
+            preset,
+            summary,
+            fullDatabase: meta.fullDatabase,
+          ),
         )
       : await _showBackupImportConfirmDialog(
           rootCtx,
@@ -1202,22 +1249,6 @@ Future<void> runBackupImportFlowForFile({
     );
   }
 
-  final String booksRoot = EngineStorageArea.epubBooks.pathUnder(
-    appModel.appDirectory.path,
-  );
-  final String audiobooksRoot = EngineStorageArea.audiobooks.pathUnder(
-    appModel.appDirectory.path,
-  );
-  final String fontsRoot = AppStorageArea.customFonts.pathUnder(
-    appModel.appDirectory.path,
-  );
-  final String videosRoot = AppStorageArea.restoredVideos.pathUnder(
-    appModel.appDirectory.path,
-  );
-  final String gameCoversRoot = AppStorageArea.gameCovers.pathUnder(
-    appModel.appDirectory.path,
-  );
-
   try {
     // TODO-1151: 用户已确认 → 上屏全屏「正在导入备份，请勿关闭」遮罩（running 相位），
     // 再关库解压。beginBackupImport notifyListeners → 根 widget 切到 running 遮罩（调用
@@ -1234,66 +1265,54 @@ Future<void> runBackupImportFlowForFile({
     final bool mergeSettings =
         choice.mode == BackupImportMode.merge &&
         await SyncRepository(appModel.database).isBackupMergeSettingsEnabled();
-    await appModel.closeDatabase();
     // 合并里没落的复习数据（要确认而没确认：用户在上面答了否，或预设 / 控制通道不替用户确认）：不能当作全部成功报，
     // 完成提示里写明有几份没并入、要再导一次并确认。
     int srsDeclined = 0;
-    if (choice.mode == BackupImportMode.merge) {
-      // TODO-888 merge: keep this device's library + settings, only ADD what
-      // the backup carries (row-level upsert + copy-if-absent content trees).
-      // Never overwrites/deletes existing data, so importSettings is moot.
-      final List<SrsBackupMergeResult> srsResults =
-          await BackupRestoreService.mergeRestoreBackup(
-            dbDirectory: appModel.databaseDirectory.path,
-            zipPath: filePath,
-            // Per-category merge selection (merge mode now honours the dialog's
-            // toggles): an unticked category adds neither rows nor files.
-            categories: choice.categories,
-            dictionaryResourceDirectory:
-                appModel.dictionaryResourceDirectory.path,
-            booksRootDirectory: booksRoot,
-            audiobooksRootDirectory: audiobooksRoot,
-            fontsRootDirectory: fontsRoot,
-            videosRootDirectory: videosRoot,
-            gameCoversRootDirectory: gameCoversRoot,
-            // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
-            onProgress: appModel.reportBackupImportProgress,
-            mergePortableSettings: mergeSettings,
-            srsConfirmed: srsConfirmed,
+    // 换库的唯一入口：关本进程的库、让别的进程（Android `:popup` 等）交出库，交不出就整体
+    // 拒绝（DatabaseSwapBusyException → 下面的失败遮罩），什么都不动。
+    await appModel.swapDatabaseFiles<void>((DatabaseSwapLease _) async {
+      if (choice.mode == BackupImportMode.merge) {
+        // TODO-888 merge: keep this device's library + settings, only ADD what
+        // the backup carries (row-level upsert + copy-if-absent content trees).
+        // Never overwrites/deletes existing data, so importSettings is moot.
+        final List<SrsBackupMergeResult>
+        srsResults = await BackupRestoreService.mergeRestoreBackup(
+          dbDirectory: appModel.databaseDirectory.path,
+          zipPath: filePath,
+          // Per-category merge selection (merge mode now honours the dialog's
+          // toggles): an unticked category adds neither rows nor files.
+          categories: choice.categories,
+          // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
+          onProgress: appModel.reportBackupImportProgress,
+          mergePortableSettings: mergeSettings,
+          srsConfirmed: srsConfirmed,
+        );
+        srsDeclined = srsResults
+            .where(
+              (SrsBackupMergeResult r) =>
+                  r.action == SrsBackupMergeAction.declined,
+            )
+            .length;
+        if (srsDeclined > 0) {
+          ErrorLogService.instance.log(
+            'backupImport.srsDeclined',
+            'merge left $srsDeclined review data unit(s) unmerged: they need '
+                'the user to confirm (preset=${preset != null})',
           );
-      srsDeclined = srsResults
-          .where(
-            (SrsBackupMergeResult r) =>
-                r.action == SrsBackupMergeAction.declined,
-          )
-          .length;
-      if (srsDeclined > 0) {
-        ErrorLogService.instance.log(
-          'backupImport.srsDeclined',
-          'merge left $srsDeclined review data unit(s) unmerged: they need '
-              'the user to confirm (preset=${preset != null})',
+        }
+      } else {
+        await BackupRestoreService.restoreBackup(
+          dbDirectory: appModel.databaseDirectory.path,
+          zipPath: filePath,
+          importSettings: choice.importSettings,
+          categories: choice.categories,
+          // 全量恢复：内容树落回各自的存储区域（[BackupArchiveTree]），库里是逻辑路径，
+          // 落点就是值解析到的地方。
+          // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
+          onProgress: appModel.reportBackupImportProgress,
         );
       }
-    } else {
-      await BackupRestoreService.restoreBackup(
-        dbDirectory: appModel.databaseDirectory.path,
-        zipPath: filePath,
-        importSettings: choice.importSettings,
-        categories: choice.categories,
-        dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
-        // Full-data restore: extract the content trees and rebase the DB's
-        // absolute paths onto this device's roots.
-        booksRootDirectory: booksRoot,
-        audiobooksRootDirectory: audiobooksRoot,
-        // BUG-183: restore the custom-font files and rebase the stored font
-        // config paths onto this device's root.
-        fontsRootDirectory: fontsRoot,
-        videosRootDirectory: videosRoot,
-        gameCoversRootDirectory: gameCoversRoot,
-        // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
-        onProgress: appModel.reportBackupImportProgress,
-      );
-    }
+    });
 
     // TODO-1151: 导入成功。不再「延迟 500ms 后突然 exit」——那会让用户以为崩溃/失败。
     // 切到确认视图（导入完成 → 立即重启），并在其可见 ~1s 后自动重启（用户诉求「导入完
@@ -1452,7 +1471,10 @@ Future<_BackupImportChoice?> _showBackupImportConfirmDialog(
           .where((BackupCategory c) => selectable.contains(c) && summary.has(c))
           .toList();
   final List<BackupCategory> overwriteSelectablePresent = presentFor(
-    importSelectableCategories,
+    backupImportSelectableCategories(
+      BackupImportMode.overwrite,
+      fullDatabase: meta.fullDatabase,
+    ),
   );
   final List<BackupCategory> mergeSelectablePresent = presentFor(
     importMergeSelectableCategories,
@@ -1629,6 +1651,7 @@ Future<_BackupImportChoice?> _showBackupImportConfirmDialog(
   final Set<BackupCategory> categories = backupImportCategoriesFor(
     mode,
     selectedRestore,
+    fullDatabase: meta.fullDatabase,
   );
   return _BackupImportChoice(
     mode: mode,

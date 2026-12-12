@@ -10,6 +10,7 @@ library;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show
         HostDownloadAddRequest,
@@ -101,7 +102,7 @@ Future<CtlDownloadDevice> _resolveCtlDownloadDeviceWith(
   if (selector == 'local') return const CtlDownloadDeviceLocal();
   final HostDownloadTarget? target = matchDownloadHost(
     await client.probeAll(),
-    await repo.getFushiClientUrls(),
+    await repo.getHostIdentityBook(),
     selector,
   );
   if (target == null) {
@@ -307,13 +308,16 @@ class RemoteDownloadOpFacade implements DownloadOpFacade {
     if (!hostDownloadJobFinished(job)) {
       throw CtlFailure.conflict('任务还没结束，先 dl cancel（当前：${job.lifecycle}）');
     }
-    await mapCtlHostErrors(
+    final DownloadDeleteOutcome reply = await mapCtlHostErrors(
       _target,
       () => _client.delete(_target, id, deleteFiles: supported ? wanted : null),
     );
+    // host 删了任务但有文件被占用没删掉（BUG-5864）：原样转述它的回包。
+    if (reply.undeletedFiles.isNotEmpty) return reply;
     return (
       // 老 host：删不删由它决定、这里分不出是哪种 → null，如实说明。
       deletedFiles: supported ? wanted : null,
+      undeletedFiles: const <String>[],
       message: supported
           ? '已删除 host「${_target.label}」上的任务'
                 '${wanted ? '，并删除了已下载文件' : '，已下载文件保留'}'
@@ -328,16 +332,17 @@ class RemoteDownloadOpFacade implements DownloadOpFacade {
       mapCtlHostErrors(_target, () => _client.retry(_target, id));
 
   @override
-  Future<void> discard(String id) async {
+  Future<List<String>> discard(String id) async {
     final HostDownloadJob job = await _job(id);
     if (!hostDownloadJobFinished(job)) {
       await mapCtlHostErrors(_target, () => _client.cancel(_target, id));
     }
     final bool supported = _target.deleteFilesParam;
-    await mapCtlHostErrors(
+    final DownloadDeleteOutcome outcome = await mapCtlHostErrors(
       _target,
       () => _client.delete(_target, id, deleteFiles: supported ? true : null),
     );
+    return outcome.undeletedFiles;
   }
 
   @override
@@ -347,14 +352,12 @@ class RemoteDownloadOpFacade implements DownloadOpFacade {
 /// `dl targets`：视频任务可投的目标库 + 当前执行设备偏好 + 在线且能代下载的 host。
 Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
   final SyncRepository repo = SyncRepository(appModel.database);
-  final List<FushiClientUrl> paired = await repo.getFushiClientUrls();
-  final List<MediaSourceRow> sources = await appModel
+  final HostIdentityBook<FushiClientUrl> paired = await repo
+      .getHostIdentityBook();
+  final List<MediaSourceRow> sources = await appModel.downloadCenter
       .getManagedVideoDownloadSources();
-  final int? preferred = appModel.prefsRepo.videoDownloadTargetSourceId;
   final int? defaultId =
-      preferred != null && sources.any((MediaSourceRow s) => s.id == preferred)
-      ? preferred
-      : sources.firstOrNull?.id;
+      (await appModel.downloadCenter.defaultVideoDownloadSource())?.id;
   final String executionUrl = appModel.prefsRepo.downloadExecutionHostUrl;
   final InterconnectDownloadClient client = InterconnectDownloadClient(
     repo: repo,
@@ -366,7 +369,7 @@ Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
     client.close();
   }
   return <String, Object?>{
-    'localBackend': appModel.readyVideoDownloadBackend ?? 'none',
+    'localBackend': appModel.downloadCenter.readyVideoDownloadBackend ?? 'none',
     'executionDevice': executionUrl.isEmpty ? 'local' : executionUrl,
     'sources': <Map<String, Object?>>[
       for (final MediaSourceRow s in sources)

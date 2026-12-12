@@ -85,6 +85,17 @@ const String kStatMediaReview = 'review';
 /// 复习事实的 [StatFact.mediaKey]：一个 Profile 的复习是一个整体（不按牌组拆）。
 const String kStatReviewMediaKey = 'srs';
 
+/// [loadStatFacts] 的复习来源：哪份 srs.db（[srs]）+ 按哪份配置的统计日界分桶
+/// （[dayResetHour]，取自所读那份配置的 [StatCalendar]）。两者成对传入，复习不会
+/// 按别的配置的日界落到「今天」（拍板 design-widget-profile-stat-window）。
+final class StatReviewSource {
+  StatReviewSource({required this.srs, required StatCalendar calendar})
+    : dayResetHour = calendar.dayResetHour;
+
+  final SrsCore srs;
+  final int dayResetHour;
+}
+
 /// 「查词 / 制卡 / 收藏词 / 收藏句」四类计数事实（学习事实面之外的**计数面**）。
 ///
 /// 与 [StatFact] 严格分列：这四类行没有时长 / 字数 / 页数，粒度是
@@ -167,30 +178,32 @@ class StatCounterFacts {
   /// 与它的域分支必须同时改，否则恒等式静默破掉（`stat_counter_facts_test` 钉死）。
   ///
   /// BUG-893：dateKey 缺失（写入端补 dateKey 之前的老条目）回退按 createdAt 归日，
-  /// 否则老收藏全被滤掉、统计恒 0。
-  Iterable<(String, int)> favoriteSentenceEvents({StatSourceKind? source}) =>
-      favoriteSentences
-          .where(
-            (FavoriteSentenceStatRow s) => switch (source) {
-              null => true,
-              // 浏览器扩展网页视频的收藏句（KGC1ifR1a3）计入视频域。
-              StatSourceKind.video =>
-                s.source == kFavoriteSentenceSourceVideo ||
-                    s.source == kFavoriteSentenceSourceWeb,
-              StatSourceKind.game => s.source == kFavoriteSentenceSourceGame,
-              // 音乐（v130）还没有收藏句来源值（歌词收藏句随 P1 歌词页一起加）；
-              // 加的时候阅读域分支要同时把它排除，否则恒等式破掉。
-              StatSourceKind.music => false,
-              StatSourceKind.book =>
-                s.source != kFavoriteSentenceSourceVideo &&
-                    s.source != kFavoriteSentenceSourceWeb &&
-                    s.source != kFavoriteSentenceSourceGame,
-            },
-          )
-          .map(
-            (FavoriteSentenceStatRow s) =>
-                (s.dateKey ?? FushiDatabase.statDateKeyOf(s.createdAt), 1),
-          );
+  /// 否则老收藏全被滤掉、统计恒 0。回退按所读配置的 [calendar] 归统计日。
+  Iterable<(String, int)> favoriteSentenceEvents(
+    StatCalendar calendar, {
+    StatSourceKind? source,
+  }) => favoriteSentences
+      .where(
+        (FavoriteSentenceStatRow s) => switch (source) {
+          null => true,
+          // 浏览器扩展网页视频的收藏句（KGC1ifR1a3）计入视频域。
+          StatSourceKind.video =>
+            s.source == kFavoriteSentenceSourceVideo ||
+                s.source == kFavoriteSentenceSourceWeb,
+          StatSourceKind.game => s.source == kFavoriteSentenceSourceGame,
+          // 音乐（v130）还没有收藏句来源值（歌词收藏句随 P1 歌词页一起加）；
+          // 加的时候阅读域分支要同时把它排除，否则恒等式破掉。
+          StatSourceKind.music => false,
+          StatSourceKind.book =>
+            s.source != kFavoriteSentenceSourceVideo &&
+                s.source != kFavoriteSentenceSourceWeb &&
+                s.source != kFavoriteSentenceSourceGame,
+        },
+      )
+      .map(
+        (FavoriteSentenceStatRow s) =>
+            (s.dateKey ?? calendar.dateKeyOf(s.createdAt), 1),
+      );
 }
 
 /// 库表按 title 分桶（BUG-2216：legacy 阅读行只有 title，反查库表补身份时同名
@@ -477,7 +490,7 @@ const String kStatFactsIsolateDebugName = 'stat-facts';
 /// Profile 维度，只在 [profileId] 是 legacy 归属 Profile
 /// （[FushiDatabase.getStatLegacyProfileId]，无归属 = 所有人）时装载，否则整批为空。
 ///
-/// [reviewsFrom]（srs.db）：把该 Profile 的 SRS 复习时长按 (统计日, 小时) 并进 [StatFacts.daily] /
+/// [reviewsFrom]（srs.db + 日界，[StatReviewSource]）：把该 Profile 的 SRS 复习时长按 (统计日, 小时) 并进 [StatFacts.daily] /
 /// [StatFacts.hourly]（[kStatMediaReview]，见 [_loadStatReviewGrid]）。只给统计中心总览用，
 /// 且调用方只在复习模块开着时传；三个域 tab / 首页 / 活动流都不要它。
 ///
@@ -497,7 +510,7 @@ Future<StatFacts> loadStatFacts(
   int activityLimit = 200,
   bool includeCounters = false,
   int? profileId,
-  SrsCore? reviewsFrom,
+  StatReviewSource? reviewsFrom,
   StatFactsScope scope = StatFactsScope.all,
 }) => StatFactsService.of(db).load(
   activityLimit: activityLimit,
@@ -525,7 +538,9 @@ Future<StatFacts> loadStatFacts(
 /// 戳在发出读取**之前**取：读取期间有新写入时，缓存条目挂在旧戳上，下一次取用就会
 /// 因戳不同而重读，不会把半新半旧的结果当成新戳的结果。
 final class StatFactsService {
-  StatFactsService._(this._db);
+  StatFactsService._(this._db) {
+    _live.add(WeakReference<StatFactsService>(this));
+  }
 
   static final Expando<StatFactsService> _ofDb = Expando<StatFactsService>(
     'StatFactsService',
@@ -535,13 +550,17 @@ final class StatFactsService {
   static StatFactsService of(FushiDatabase db) =>
       _ofDb[db] ??= StatFactsService._(db);
 
+  /// 还活着的全部服务（弱引用：不延长库实例 / 服务的寿命），供 [releaseAllCached] 遍历。
+  static final List<WeakReference<StatFactsService>> _live =
+      <WeakReference<StatFactsService>>[];
+
   /// 同一个库戳下最多留多少份不同请求的结果（统计页三个 tab + 单书 / 单视频浮层 +
   /// 首页 / 小组件 / 伴屏的几种组合，远小于此）。
   ///
   /// **常驻上限**：库空闲（没有写入）时缓存不会自己作废，最多这么多份事实面一直
   /// 留着，其中可能有全域全历史的组合（`activityLimit: 0` 的段 / 会话 / 日面）和
   /// 大 `activityLimit` 的整份活动行——量级等于「同时打开这么多统计视图」各自持有
-  /// 的那一份，没有共享时它们也会各自常驻。系统要内存时由宿主调 [releaseCached]
+  /// 的那一份，没有共享时它们也会各自常驻。系统要内存时由宿主调 [releaseAllCached]
   /// 整份放掉（app：根 widget 的 `didHaveMemoryPressure`），下一次取用重读。
   static const int maxEntries = 16;
 
@@ -550,11 +569,19 @@ final class StatFactsService {
   final Map<_StatFactsKey, _StatFactsEntry> _entries =
       <_StatFactsKey, _StatFactsEntry>{};
 
-  /// 放掉缓存的全部事实面（内存压力时调；在途的请求照常交给已在等的调用方）。之后
-  /// 每个请求重读一次。
-  void releaseCached() {
-    _entries.clear();
-    _stamp = null;
+  /// 放掉每个还活着的服务缓存的全部事实面（内存压力时调；在途的请求照常交给已在等的
+  /// 调用方）。之后每个请求重读一次。
+  ///
+  /// 不经库实例找服务：内存压力随时会来（初始化前、换库窗口、关库之后），放缓存这件事
+  /// 与库开没开无关——没有服务就没有缓存，什么也不做，调用方不用先问装载状态。
+  static void releaseAllCached() {
+    _live.removeWhere((WeakReference<StatFactsService> ref) {
+      final StatFactsService? service = ref.target;
+      if (service == null) return true;
+      service._entries.clear();
+      service._stamp = null;
+      return false;
+    });
   }
 
   /// 见 [loadStatFacts]。
@@ -562,15 +589,15 @@ final class StatFactsService {
     int activityLimit = 200,
     bool includeCounters = false,
     int? profileId,
-    SrsCore? reviewsFrom,
+    StatReviewSource? reviewsFrom,
     StatFactsScope scope = StatFactsScope.all,
   }) async {
     final StatFactsChangeStamp stamp = await StatFactsChangeStamp.read(_db);
     final int profile = profileId ?? await _db.resolveActiveProfileId();
-    final SrsCore? srs = reviewsFrom;
-    final StatReviewGrid? reviews = srs == null
+    final StatReviewSource? source = reviewsFrom;
+    final StatReviewGrid? reviews = source == null
         ? null
-        : await _loadStatReviewGrid(_db, srs, profileId: profile);
+        : await _loadStatReviewGrid(_db, source, profileId: profile);
     if (stamp != _stamp) {
       _entries.clear();
       _stamp = stamp;
@@ -583,7 +610,6 @@ final class StatFactsService {
       mediaKey: scope.mediaKey,
       title: scope.title,
       fromDateKey: scope.fromDateKey,
-      dayResetHour: FushiDatabase.statDayResetHour,
       inline: debugStatFactsInline,
     );
     final _StatFactsEntry? hit = _entries.remove(key);
@@ -661,8 +687,6 @@ typedef _StatFactsKey = ({
   String? mediaKey,
   String? title,
   String? fromDateKey,
-  // 统计日界是 isolate 静态量，不在库里：换了它（设置页「今日重置整点」）也要重算。
-  int dayResetHour,
   // 执行位置（[StatFacts.derivedOnIsolate] 是结果的一部分；只有测试会切换）。
   bool inline,
 });
@@ -749,7 +773,7 @@ final class _StatLoad {
 Future<StatFacts> _loadStatFactsInBackground(
   FushiSharedConnection connection,
   _StatLoad request,
-) => Isolate.run<StatFacts>(
+) => runIsolateWithRoots<StatFacts>(
   () => _loadStatFactsOnConnection(connection, request),
   debugName: kStatFactsIsolateDebugName,
 );
@@ -973,20 +997,21 @@ Future<List<ReadingStatisticRow>> _readingStatisticsForBook(
 /// - **身份**：统计域按主库 `profiles.id` 分区，SRS 按全局 `profiles.uid`；先在主库 [db] 把 id
 ///   换成 uid，再到 [srs] 里按 uid 聚合（两个库，两次读）。该 Profile 还没有 uid（从没用过复习）
 ///   = 没有复习。
-/// - **日界**：用统计域的 [FushiDatabase.statDayResetHour]（「今日」重置整点），不用 SRS
+/// - **日界**：用所读配置统计历法的 [StatReviewSource.dayResetHour]（「今日」重置整点），不用 SRS
 ///   自己的翻日时刻（dayContext / Profile 同步设置），这样总览里复习与阅读 / 观看落在同一个
 ///   「今天」。本地时刻按**日志自己记下的 UTC 偏移**算（与段的 dateKey / hour 在写入时按
 ///   写入端本地时间定同一语义；旅行不改历史复习落在几点）。差别：段的 dateKey 写入时
 ///   定死，复习是读时算，改「今日」重置整点会重分桶历史复习、不重分桶历史段。
-///   `statDayResetHour` 是本 isolate 的静态镜像，所以这一步在调用方 isolate 读，不进后台。
+///   日界按值随 [StatReviewSource] 传入；格子按值进缓存比较，换日界即重派生。
 /// - **刷新 / 删除**：读时现算，不落 `study_segments`、不进同步 wire；复习日志被 undo /
 ///   同步覆盖 / 删除牌组物理清理后投影随卡片缓存重算，下次加载即反映。总览的「清空统计」
 ///   不碰复习（复习数据归 SRS 管）。
 Future<StatReviewGrid> _loadStatReviewGrid(
   FushiDatabase db,
-  SrsCore srs, {
+  StatReviewSource source, {
   required int profileId,
 }) async {
+  final SrsCore srs = source.srs;
   final QueryRow? profile = await db
       .customSelect(
         'SELECT uid FROM profiles WHERE id = ?',
@@ -1001,7 +1026,7 @@ Future<StatReviewGrid> _loadStatReviewGrid(
     srs,
     uid,
     'review_grid',
-    <String, Object?>{'resetMs': FushiDatabase.statDayResetHour * hourMs},
+    <String, Object?>{'resetMs': source.dayResetHour * hourMs},
   )).table;
   Int64List column(String name) {
     final SrsIntColumn col = c.ints(name);

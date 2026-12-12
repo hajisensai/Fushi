@@ -19,12 +19,17 @@ import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi_core/fushi_core.dart' show PrefsSnapshotCause;
 import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/profile/combo/combo_repository.dart' show ComboScope;
+import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
 import 'package:fushi/src/profile/work_profile_anki_settings_store.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
+import 'package:fushi_engine/srs/srs_mining_target.dart'
+    show SrsMiningDestination;
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
@@ -335,6 +340,23 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
       ),
     );
     state = state.copyWith(settings: updated);
+  }
+
+  /// 「Anki 应用」：指定制卡发到哪一份 AnkiDroid（[packageName] 为 `null` = 自动）。
+  ///
+  /// 选择由 native 持有（每次 provider 调用当场解析），这里只把它交过去。牌组 / 笔记
+  /// 类型属于那一份的收藏，切完立刻 [fetchConfiguration]：它先申请新那份自己的读写
+  /// 权限，再按 id → 名称对上已存的牌组 / 笔记类型（两份收藏经 AnkiWeb 同步过时 id
+  /// 相同，否则按名称），设置页随即显示对上的结果。离线已制卡缓存按应用分作用域
+  /// （[AnkiRepository.minedCacheScope]），不用清。待发队列按当前设置重放，跟着走。
+  Future<void> chooseAnkiDroidApp(String? packageName) async {
+    try {
+      await AnkiRepository.chooseApp(packageName);
+    } on PlatformException catch (e) {
+      state = state.copyWith(errorMessage: e.message ?? e.code);
+      return;
+    }
+    await fetchConfiguration();
   }
 
   Future<LapisSetupResult> createLapisSetup() async {
@@ -854,7 +876,9 @@ MiningLayerDeps _miningLayerDeps(
     ),
     review: ReviewLayerDeps(
       miner: () => _readSrsMiner(ref, followWorkSession: followWorkSession),
-      backgroundMining: background ? () => appModel.srsMiningBackground : null,
+      backgroundMining: background
+          ? () => appModel.prefsRepo.srsMiningBackground
+          : null,
       onBackgroundOutcome: background ? showSrsBackgroundMineOutcome : null,
       // 只读打开复习库的辅助进程（Android `:popup` 查词窗 / 第二块屏面板）里，写入转交主进程执行（BUG-5542）。
       writer: appModel.srsNoteWriter,
@@ -864,7 +888,7 @@ MiningLayerDeps _miningLayerDeps(
           _openSrsNote(ref, noteId, followWorkSession: followWorkSession),
     ),
     pairedHost: PairedHostBaseDeps(
-      client: appModel.createRemoteMiningClient,
+      client: appModel.syncHost.createRemoteMiningClient,
       // 「保存到」被主机退回默认时的提示跟着制卡结果走（RemoteMiningAnkiRepository 填
       // MineOutcome.notice）：单独弹一条会被紧随其后的结果提示顶掉（BUG-4287）。
       targetResetNotice: () => t.anki_mine_to_server_target_reset,
@@ -957,44 +981,47 @@ String repositionSnapshotFolderFor(BaseAnkiRepository repo) {
   }
 }
 
-/// 当前 profile 的 SRS 制卡器（store / 媒体目录打不开时为 null，并留痕；库在换代途中原样抛出代际异常）。
-/// [followWorkSession] 见 [_miningLayerDeps]。
+/// 本机制卡要落的那份复习库的 SRS 制卡器（store / 媒体目录打不开时为 null，并留痕；库在换代途中原样抛出
+/// 代际异常）。[followWorkSession] 见 [_miningLayerDeps]。
 Future<SrsMiner?> _readSrsMiner(
   Ref ref, {
   required bool followWorkSession,
 }) async {
   try {
-    // 反馈 kEFPY4cuKZ：打开的作品带着作品级配置时，卡落进**那份配置**的复习副本（牌组 /
-    // 笔记类型 id 带它的 uid）；落点（[AppModel.srsMiningDestination]）读的就是作品会话。
-    // 绑定的就是激活配置时没有会话，走下面的激活副本。
-    // 组合模型下取复习落点（牌组 / 笔记类型叶子）的来源组合（[WorkProfileSession.miningProfileId]）；
-    // 落点都继承默认组合时同样走激活副本。
-    final int? miningProfileId = followWorkSession
-        ? WorkProfileScope.instance.active?.miningProfileId
-        : null;
-    if (miningProfileId != null) {
-      final AppModel app = ref.read(appProvider);
-      return await ref
-          .read(srsProfileStoresProvider)
-          .minerFor(
-            profileUid: await app.database.profileUidOf(miningProfileId),
-            destination: app.srsMiningDestination,
-            fallbackRolloverHour: () => app.statDayResetHour,
-          );
-    }
-    final SrsDbStore? store = await ref.read(srsStoreProvider.future);
-    final SrsMediaStore? media = await ref.read(srsMediaStoreProvider.future);
-    if (store == null || media == null) return null;
-    // 落地位置每次制卡现读：改牌组 / 笔记类型 / 映射不必重建整条装饰链。替对端制卡读激活
-    // 配置的落点（不叠本机作品会话）。
     final AppModel app = ref.read(appProvider);
-    return SrsMiner(
-      store: store,
-      media: media,
-      destination: followWorkSession
-          ? app.srsMiningDestination
-          : app.hostSrsMiningDestination,
+    // 卡落哪份复习库由组合的 `srs.library` 解析（design-srs-shared-library 方案 a，组合阶段 4，
+    // srs_library_resolver.dart）：默认共享库——作品绑了别的组合也照样落共享库，牌组 / 笔记类型 id 在
+    // 同一份库里都认得；作品会话的绑定层或激活配置拆出了独立库时落那一份（反馈 kEFPY4cuKZ 的「落进那份
+    // 配置的复习」由此按库表达）。落点（[AppModel.srsMiningDestination]）读的是作品会话；替对端制卡读
+    // 激活配置的落点、不叠本机作品会话。
+    // 先看复习副本本身：srs.db 打不开 / 在换代途中对每份库都一样，不必先解析落哪份（换代异常原样抛出）。
+    final SrsDbStore? viewed = await ref.read(srsStoreProvider.future);
+    if (viewed == null) return null;
+    final WorkProfileSession? session = followWorkSession
+        ? WorkProfileScope.instance.active
+        : null;
+    final String libraryUid = await resolveSrsLibraryUid(
+      app.database,
+      layers: session?.layers ?? const <ComboScope, int>{},
     );
+    if (libraryUid.isEmpty) return null;
+    // 落点每次制卡现读：改牌组 / 笔记类型 / 映射不必重建整条装饰链。
+    final SrsMiningDestination destination = followWorkSession
+        ? app.srsMiningDestination
+        : app.hostSrsMiningDestination;
+    if (viewed.profileUid == libraryUid) {
+      final SrsMediaStore? media = await ref.read(srsMediaStoreProvider.future);
+      if (media == null) return null;
+      return SrsMiner(store: viewed, media: media, destination: destination);
+    }
+    // 复习页此刻看的是别的库：制卡照样落解析出的那份（经登记处取它的副本，不抢复习页的激活副本）。
+    return await ref
+        .read(srsProfileStoresProvider)
+        .minerFor(
+          profileUid: libraryUid,
+          destination: destination,
+          fallbackRolloverHour: () => app.prefsRepo.statDayResetHour,
+        );
   } on Exception catch (e, stack) {
     // 库在换代途中不是「打不开」：原样交给 [SrsMiningAnkiRepository]，制卡失败据它提示去复习页完成升级
     // （BUG-5085，[SrsMinerResolver] 的契约）。
@@ -1067,6 +1094,23 @@ AnkiAutoRepositionScheduler _autoRepositionScheduler(
   ref.onDispose(scheduler.dispose);
   return scheduler;
 }
+
+/// 这台设备上装着的 AnkiDroid API 应用与用户的选择（设置里的「Anki 应用」行）。
+/// 状态在 native，autoDispose：每次进设置页重新问一次，切换后由调用方 invalidate。
+/// 非 Android 没有 AnkiDroid，不问。
+final AutoDisposeFutureProvider<AnkiDroidApps> ankiDroidAppsProvider =
+    FutureProvider.autoDispose<AnkiDroidApps>((Ref ref) async {
+      if (!hostPlatform.isAndroid) return AnkiDroidApps.none;
+      return AnkiRepository.listApps();
+    });
+
+/// [ankiDroidAppsProvider] 的当前值，没取到（取数中 / 出错）时为 [AnkiDroidApps.none]。
+/// 设置行与它的可见性判据都读这一个同步值，取数中时不闪出一行空选择。
+final AutoDisposeProvider<AnkiDroidApps> ankiDroidAppsSnapshotProvider =
+    Provider.autoDispose<AnkiDroidApps>(
+      (AutoDisposeProviderRef<AnkiDroidApps> ref) =>
+          ref.watch(ankiDroidAppsProvider).valueOrNull ?? AnkiDroidApps.none,
+    );
 
 final ankiViewModelProvider = StateNotifierProvider<AnkiViewModel, AnkiUiState>(
   (ref) {

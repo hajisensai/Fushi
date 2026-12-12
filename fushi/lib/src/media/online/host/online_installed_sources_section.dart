@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
+
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/online/host/online_host_load_error_notice.dart';
@@ -146,7 +148,8 @@ class OnlineInstalledSourcesSection<T, G> extends StatefulWidget {
 }
 
 class _OnlineInstalledSourcesSectionState<T, G>
-    extends State<OnlineInstalledSourcesSection<T, G>> {
+    extends State<OnlineInstalledSourcesSection<T, G>>
+    with StateResourceScope<OnlineInstalledSourcesSection<T, G>> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
@@ -170,7 +173,7 @@ class _OnlineInstalledSourcesSectionState<T, G>
   @override
   void initState() {
     super.initState();
-    widget.host.addListener(_changed);
+    listenTo(widget.host, _changed, slot: #host);
     _awaitReady();
   }
 
@@ -196,15 +199,13 @@ class _OnlineInstalledSourcesSectionState<T, G>
   void didUpdateWidget(covariant OnlineInstalledSourcesSection<T, G> old) {
     super.didUpdateWidget(old);
     if (identical(old.host, widget.host)) return;
-    old.host.removeListener(_changed);
-    widget.host.addListener(_changed);
+    listenTo(widget.host, _changed, slot: #host);
     _ready = false;
     _awaitReady();
   }
 
   @override
   void dispose() {
-    widget.host.removeListener(_changed);
     _searchController.dispose();
     super.dispose();
   }

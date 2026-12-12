@@ -27,7 +27,6 @@ void secondScreenMain() {
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
       installTopLevelErrorHooks(
-        onFlutterError: FlutterError.presentError,
         onPlatformError: (Object error, StackTrace stack) => false,
       );
       // This engine never runs main(): install the engine host bindings

@@ -762,6 +762,10 @@ class GalAttachedLookupHitV19 {
 /// surface itself always owns geometry as the attached provider (4, 11).
 const String galAttachedMeasuredSourceTyranoDom = 'tyrano_dom';
 
+/// OCR game mode (BUG-5299 ②): glyph boxes come from the recognizer's line /
+/// word boxes, mapped back onto the source client by the mining layer.
+const String galAttachedMeasuredSourceScreenOcr = 'screen_ocr';
+
 /// `layoutSource` values reported in attached surface snapshots.
 const String galAttachedLayoutSourceCalibrated = 'calibrated';
 const String galAttachedLayoutSourceMeasured = 'measured';
@@ -1270,6 +1274,9 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
   static GalHookTextEventHandler? _onTogglePassThrough;
   static GalHookTextEventHandler? _onToggleTransparency;
   static GalHookTextEventHandler? _onOpenWorkbench;
+  // OCR 游戏模式槽表（kGalOcrSlotActions）的两颗 OCR 键。
+  static GalHookTextEventHandler? _onToggleOcrPause;
+  static GalHookTextEventHandler? _onAdjustOcrRegion;
   static GalHookTextEventHandler? _onCopyLine;
   static GalHookTextEventHandler? _onClose;
   // native 的 HWND 生命周期终点（WM_NCDESTROY）。消费端的可见性镜像靠它被动
@@ -1297,6 +1304,8 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     GalHookTextEventHandler? onTogglePassThrough,
     GalHookTextEventHandler? onToggleTransparency,
     GalHookTextEventHandler? onOpenWorkbench,
+    GalHookTextEventHandler? onToggleOcrPause,
+    GalHookTextEventHandler? onAdjustOcrRegion,
     GalHookTextEventHandler? onCopyLine,
     GalHookTextEventHandler? onClose,
     GalHookTextEventHandler? onOverlayDestroyed,
@@ -1320,6 +1329,8 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     _onTogglePassThrough = onTogglePassThrough;
     _onToggleTransparency = onToggleTransparency;
     _onOpenWorkbench = onOpenWorkbench;
+    _onToggleOcrPause = onToggleOcrPause;
+    _onAdjustOcrRegion = onAdjustOcrRegion;
     _onCopyLine = onCopyLine;
     _onClose = onClose;
     _onOverlayDestroyed = onOverlayDestroyed;
@@ -1346,6 +1357,8 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     _onTogglePassThrough = null;
     _onToggleTransparency = null;
     _onOpenWorkbench = null;
+    _onToggleOcrPause = null;
+    _onAdjustOcrRegion = null;
     _onCopyLine = null;
     _onClose = null;
     _onOverlayDestroyed = null;
@@ -1363,6 +1376,7 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     _onAttachedCalibrationCommitted = null;
     _onAttachedCalibrationCancelled = null;
     _onGalLookupAdmission = null;
+    _noticeTap = null;
     _instance.channel.setMethodCallHandler(null);
   }
 
@@ -1399,6 +1413,12 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       case 'openWorkbench':
         await _onOpenWorkbench?.call();
         break;
+      case 'toggleOcrPause':
+        await _onToggleOcrPause?.call();
+        break;
+      case 'adjustOcrRegion':
+        await _onAdjustOcrRegion?.call();
+        break;
       case 'copyLine':
         await _onCopyLine?.call();
         break;
@@ -1422,6 +1442,9 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       // 复位）。合成一条就会让「窗口被外部销毁」被当成用户不想要它。
       case 'overlayDestroyed':
         await _onOverlayDestroyed?.call();
+        break;
+      case 'noticeTapped':
+        _dispatchNoticeTap(args['id']);
         break;
       case 'lockChanged':
         await _onLockChanged?.call(args['locked'] == true);
@@ -1534,16 +1557,18 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     List<String>? slotTooltips,
     List<String>? slotLabels,
     bool toolbarLabels = false,
+    bool ocrToolbar = false,
+    bool ocrPaused = false,
   }) {
     return _instance.showImpl(<String, Object?>{
       'fontSize': fontSize,
       'fontFamily': fontFamily,
-      // 工具条 9 槽悬停提示，下标与 native hook_toolbar::kSlotActions 严格对齐。
-      // 不传 = native 侧无提示（老 payload 行为），工具条本身照常可点。
-      if (slotTooltips != null && slotTooltips.isNotEmpty)
-        'slotTooltips': slotTooltips,
-      // 图标下方短标签（同下标）。不传 = native 不画文字，只有图标。
-      if (slotLabels != null && slotLabels.isNotEmpty) 'slotLabels': slotLabels,
+      ..._toolbarModeArgs(
+        ocrToolbar: ocrToolbar,
+        ocrPaused: ocrPaused,
+        slotTooltips: slotTooltips,
+        slotLabels: slotLabels,
+      ),
       // 工具条文字说明开关；浮窗比整排窄时 native 自行退回纯图标。
       'toolbarLabels': toolbarLabels,
       if (fontPath != null) 'fontPath': fontPath,
@@ -1656,6 +1681,44 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     });
   }
 
+  /// 工具条槽表与它的文案 / OCR 暂停态（show 载荷与 [setToolbarMode] 同一组字段）。
+  ///
+  /// [ocrToolbar] = OCR 游戏模式槽表（native `hook_toolbar::kGalOcrSlotActions`，比 hook
+  /// 表多「暂停识别 / 调整识别区域」两颗），否则 hook 槽表。[slotTooltips] / [slotLabels]
+  /// 与所选槽表**严格同下标**，按 locale 下发（native 不持有 i18n）；不传 = 无提示 /
+  /// 只画图标。
+  static Map<String, Object?> _toolbarModeArgs({
+    required bool ocrToolbar,
+    required bool ocrPaused,
+    List<String>? slotTooltips,
+    List<String>? slotLabels,
+  }) => <String, Object?>{
+    'toolbarProfile': ocrToolbar ? 'ocr' : 'hook',
+    'ocrPaused': ocrPaused,
+    if (slotTooltips != null && slotTooltips.isNotEmpty)
+      'slotTooltips': slotTooltips,
+    if (slotLabels != null && slotLabels.isNotEmpty) 'slotLabels': slotLabels,
+  };
+
+  /// 浮窗开着时换工具条槽表（会话换成 / 换出 OCR 游戏模式）或推 OCR 暂停态。
+  static Future<void> setToolbarMode({
+    required bool ocrToolbar,
+    required bool ocrPaused,
+    required List<String> slotTooltips,
+    required List<String> slotLabels,
+  }) async {
+    if (!_instance.isSupported) return;
+    await _instance.channel.invokeMethod<void>(
+      'setToolbarMode',
+      _toolbarModeArgs(
+        ocrToolbar: ocrToolbar,
+        ocrPaused: ocrPaused,
+        slotTooltips: slotTooltips,
+        slotLabels: slotLabels,
+      ),
+    );
+  }
+
   static Future<void> setFollowing(bool following) async {
     if (!_instance.isSupported) return;
     await _instance.channel.invokeMethod<void>(
@@ -1689,6 +1752,58 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
           'autoSpeak': autoSpeak,
         });
   }
+
+  /// 在台词浮窗上闪一条提示（拍板台 pr4413-mine-fail-closed-card 选 b）：游戏全屏时
+  /// 主窗 toast 看不见、发起制卡的查词卡又已关掉，台词浮窗是屏上唯一还在的 Fushi 表面。
+  ///
+  /// native 在正文窗底部画一枚胶囊：[enterMs] 淡入并上移、停 [holdMs]、[exitMs] 淡出
+  /// （时长由 Dart 按动效 token 与「减弱动态」算好，0 = 瞬间到位）；点它即收起，给了
+  /// [onTap] 时同一下还会回调它（一次性：native 只回报一次，新的一条顶掉旧的一条后
+  /// 旧回调作废）。浮窗没显示时 native 不存这条（这一刻看不见的提示，过后再冒出来只会
+  /// 误导）。颜色是 ARGB。
+  static Future<void> flashNotice({
+    required String text,
+    required int backgroundColor,
+    required int textColor,
+    required int enterMs,
+    required int holdMs,
+    required int exitMs,
+    VoidCallback? onTap,
+  }) async {
+    if (!_instance.isSupported || text.isEmpty) return;
+    final int id = ++_noticeSeq;
+    _noticeTap = onTap == null ? null : (id: id, onTap: onTap);
+    await _instance.channel.invokeMethod<void>('flashNotice', <String, Object?>{
+      'text': text,
+      'bgColor': backgroundColor,
+      'textColor': textColor,
+      'enterMs': enterMs,
+      'holdMs': holdMs,
+      'exitMs': exitMs,
+      // 0 = 点了只收起，native 不回报。
+      'id': onTap == null ? 0 : id,
+    });
+  }
+
+  /// 最近一条 [flashNotice] 的序号与点按回调（只留一条：native 也只显示一条）。
+  static int _noticeSeq = 0;
+  static ({int id, VoidCallback onTap})? _noticeTap;
+
+  /// native 回报胶囊被点（`noticeTapped {id}`）：只认当前那一条，取走即作废。
+  static void _dispatchNoticeTap(Object? rawId) {
+    final ({int id, VoidCallback onTap})? pending = _noticeTap;
+    if (pending == null || _finiteWireInt(rawId) != pending.id) return;
+    _noticeTap = null;
+    pending.onTap();
+  }
+
+  /// 测试用：模拟 native 回报胶囊被点。
+  @visibleForTesting
+  static void debugNoticeTapped(int id) => _dispatchNoticeTap(id);
+
+  /// 测试用：最近一条带回调的提示的序号（没有 = null）。
+  @visibleForTesting
+  static int? get debugPendingNoticeTapId => _noticeTap?.id;
 
   /// 「悬停即查词」live 下发（设置项 `hover_auto_lookup`）：开着浮窗时改设置立刻生效，
   /// 不必等下一局游戏。关掉时浮窗退回「按住 Shift 悬停才查词」。

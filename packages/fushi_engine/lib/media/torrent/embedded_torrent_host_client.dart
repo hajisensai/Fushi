@@ -332,16 +332,43 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
     R fallback,
     EmbeddedTorrentCommand<R> Function(int viewId) build,
   ) async {
-    if (_closed) return fallback;
+    try {
+      return await _onViewOrThrow<R>(operation, build);
+    } on TorrentBackendUnreachable {
+      return fallback;
+    }
+  }
+
+  /// 在视图上执行一条命令；宿主不可用 / 已关（含工作 isolate 死亡）/ 命令以业务
+  /// 失败（`Exception`）结束时抛 [TorrentBackendUnreachable]（业务失败先记日志）。
+  /// 命令以 `Error` 结束（原生库加载失败、程序错误）原样抛给调用方。[listTorrents] 用它：列不出来
+  /// 不能折叠成空列表（[TorrentBackend.listTorrents] 的契约）。
+  Future<R> _onViewOrThrow<R>(
+    String operation,
+    EmbeddedTorrentCommand<R> Function(int viewId) build,
+  ) async {
+    if (_closed) {
+      throw const TorrentBackendUnreachable(
+        'the embedded torrent backend view is closed',
+      );
+    }
     try {
       final (EmbeddedTorrentHostClient, int)? view = await _ensureView();
-      if (view == null) return fallback;
+      if (view == null) {
+        throw const TorrentBackendUnreachable(
+          'the embedded torrent engine is unavailable',
+        );
+      }
       return await view.$1._run(build(view.$2));
     } on EmbeddedTorrentWorkerClosed {
-      return fallback;
+      throw const TorrentBackendUnreachable(
+        'the embedded torrent worker is closed',
+      );
+    } on TorrentBackendUnreachable {
+      rethrow;
     } on Exception catch (e, s) {
       engineLog.log('EmbeddedTorrentBackendProxy.$operation', e, s);
-      return fallback;
+      throw TorrentBackendUnreachable('embedded torrent worker failed: $e');
     }
   }
 
@@ -451,11 +478,14 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
   }
 
   @override
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls) {
+  Future<TorrentTrackerAddResult> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  ) {
     final List<String> urls = trackerUrls.toList(growable: false);
-    return _onView<bool>(
+    return _onView<TorrentTrackerAddResult>(
       'addTrackers',
-      false,
+      TorrentTrackerAddResult.failed,
       (int v) => _addTrackers(v, torrentId, urls),
     );
   }
@@ -464,9 +494,8 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
-  }) => _onView<List<TorrentSnapshot>>(
+  }) => _onViewOrThrow<List<TorrentSnapshot>>(
     'listTorrents',
-    const <TorrentSnapshot>[],
     (int v) => _listTorrents(v, category, hashes),
   );
 
@@ -756,7 +785,7 @@ EmbeddedTorrentCommand<String?> _addTorrentMetainfoPaused(
           savePath: savePath,
         );
 
-EmbeddedTorrentCommand<bool> _addTrackers(
+EmbeddedTorrentCommand<TorrentTrackerAddResult> _addTrackers(
   int viewId,
   String torrentId,
   List<String> urls,

@@ -25,7 +25,8 @@ void main() {
       );
       final int routed = select.indexOf('_routeLookupToCompanion(data');
       final int pause = select.indexOf(
-        '_pauseForLookup(PlaybackHoldReason.lookup);',
+        '_audiobook.pauseForLookup(\n        PlaybackHoldReason.lookup,\n'
+        '        pause: ReaderFushiSource.instance.pauseOnLookup,',
       );
       expect(routed, isNonNegative);
       expect(pause, greaterThan(routed), reason: 'popup path after routing');
@@ -33,42 +34,50 @@ void main() {
 
       final String entry = methodBody(
         src,
-        'void _pauseForLookup(PlaybackHoldReason reason) {',
+        'void pauseForLookup(PlaybackHoldReason reason, {required bool pause}) {',
       );
-      expect(entry, contains('ReaderFushiSource.instance.pauseOnLookup'));
-      expect(entry, contains('_lookupHolds.acquire('));
+      expect(entry, contains('_lookupHolds.acquire(reason, pause: pause)'));
 
       final String opened = methodBody(src, 'void lookupOpened() {');
       expect(
         opened,
-        contains('_state._pauseForLookup(PlaybackHoldReason.companionLookup)'),
+        contains(
+          '_state._audiobook.pauseForLookup(\n'
+          '        PlaybackHoldReason.companionLookup,\n'
+          '        pause: ReaderFushiSource.instance.pauseOnLookup,',
+        ),
       );
     });
 
     test('each surface releases its own hold; the set resumes on the last', () {
-      final String popupClosed = methodBody(src, 'void _clearLookupState() {');
+      final String popupClosed = methodBody(
+        src,
+        'void onAllPopupsDismissed() {',
+      );
       expect(
         popupClosed,
         contains(
-          '_releaseLookupPause(PlaybackHoldReason.lookup, resume: true)',
+          '_audiobook.releaseLookupPause(PlaybackHoldReason.lookup, '
+          'resume: true)',
         ),
       );
 
       final String companionClosed = methodBody(
         src,
-        'void _companionLookupClosed({required bool resume}) {',
+        'void lookupClosed({required bool resume}) {',
       );
       expect(
         companionClosed,
         contains(
-          '_releaseLookupPause(PlaybackHoldReason.companionLookup, '
-          'resume: resume)',
+          '_state._audiobook.releaseLookupPause(\n'
+          '      PlaybackHoldReason.companionLookup,\n'
+          '      resume: resume,',
         ),
       );
 
       final String release = methodBody(
         src,
-        'void _releaseLookupPause(PlaybackHoldReason reason, {required bool resume}) {',
+        'void releaseLookupPause(PlaybackHoldReason reason, {required bool resume}) {',
       );
       expect(release, contains('_lookupHolds.release(reason, resume: resume)'));
       // The resume keeps the in-flight hold the lyrics overlay reads.
@@ -84,17 +93,25 @@ void main() {
   group('video', () {
     final String src = maskComments(readVideoFushiSource());
 
-    test('popup, caret and companion share the pause entry', () {
+    test('popup and companion share the pause entry; the caret always '
+        'holds', () {
       final String lookupAt = methodBody(src, 'Future<int> _lookupAt(');
       expect(
         lookupAt.indexOf('_pauseForLookup(PlaybackHoldReason.lookup);'),
         greaterThan(lookupAt.indexOf('routeCompanionLookup(')),
       );
+      // The caret pauses whatever "Pause on lookup" says: subtitles moving on
+      // under it would lose its anchor (BUG-5934 keeps it out of the setting).
       final String caret = methodBody(
         src,
         'void _enterSubtitleCaret(VideoPlayerController controller) {',
       );
-      expect(caret, contains('_pauseForLookup(PlaybackHoldReason.caret);'));
+      expect(
+        caret,
+        contains(
+          '_playbackHolds.acquire(PlaybackHoldReason.caret, pause: true);',
+        ),
+      );
       final String opened = methodBody(src, 'void lookupOpened() {');
       expect(
         opened,

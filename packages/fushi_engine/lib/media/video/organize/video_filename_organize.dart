@@ -21,9 +21,9 @@ import 'package:fushi_core/fushi_core.dart' show platformPathKey;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/media_extensions.dart' show kVideoExtensions;
+import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show sidecarSubtitlesForDeletedVideo;
-import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 
 /// 整理的布局。

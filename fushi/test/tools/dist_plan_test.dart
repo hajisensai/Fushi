@@ -117,11 +117,97 @@ void main() {
       );
     });
   });
+  group('suites --exclude-tags leaves nothing of', () {
+    test('the library tags are the leading @Tags strings, every one', () {
+      expect(
+        distSuiteLibraryTags(
+          "$_tags(<String>['$_goldenTag', 'slow'])\nlibrary;\nvoid main() {}\n",
+        ),
+        <String>{_goldenTag, 'slow'},
+      );
+      // A test's own `tags:` and text in a string are no library tag.
+      expect(
+        distSuiteLibraryTags(
+          "// $_tags(['$_goldenTag'])\nvoid main() { test('x', () {}, $_tagsArg '$_goldenTag'); }\n",
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      '--exclude-tags / -x / =: a plain list; a selector excludes no tag',
+      () {
+        expect(
+          distExcludedTags(<String>['--exclude-tags', _goldenTag]),
+          <String>{_goldenTag},
+        );
+        expect(distExcludedTags(<String>['-x', 'a,b']), <String>{'a', 'b'});
+        expect(distExcludedTags(<String>['--exclude-tags=golden']), <String>{
+          _goldenTag,
+        });
+        expect(distExcludedTags(<String>['--exclude-tags', 'a && b']), isEmpty);
+        expect(distExcludedTags(<String>['--tags', _goldenTag]), isEmpty);
+        expect(distExcludedTags(const <String>[]), isEmpty);
+      },
+    );
+
+    test('a suite is excluded whole only by a tag of its library', () {
+      const String golden =
+          "$_tags(<String>['$_goldenTag'])\nlibrary;\nvoid main() {}\n";
+      expect(distSuiteExcludedWhole(golden, <String>{_goldenTag}), isTrue);
+      expect(distSuiteExcludedWhole(golden, <String>{}), isFalse);
+      expect(distSuiteExcludedWhole(golden, <String>{'slow'}), isFalse);
+      // One test tagged: the rest of the suite still runs.
+      expect(
+        distSuiteExcludedWhole(
+          "void main() { test('x', () {}, $_tagsArg '$_goldenTag'); }\n",
+          <String>{_goldenTag},
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('scanSuiteRequirement', () {
     test('no gate: anywhere', () {
       final SuiteRequirement r = scanSuiteRequirement('void main() {}');
       expect(r.platforms, isEmpty);
       expect(r.capabilities, isEmpty);
+    });
+
+    test('a suite tagged mem-heavy carries its memory weight, not a '
+        'capability: any node runs it, batches count it (BUG-5993)', () {
+      final SuiteRequirement r = scanSuiteRequirement(
+        "@Tags(<String>['$kDistMemHeavyTag'])\nlibrary;\nvoid main() {}",
+      );
+      expect(r.memHeavy, isTrue);
+      expect(r.capabilities, isEmpty);
+      expect(r.platforms, isEmpty);
+      expect(scanSuiteRequirement('void main() {}').memHeavy, isFalse);
+      // In a string it is text, not a tag.
+      expect(
+        scanSuiteRequirement(
+          "const String s = '@Tags([\\'mem-heavy\\'])';",
+        ).memHeavy,
+        isFalse,
+      );
+      // A manual pin keeps it; units carry it.
+      expect(
+        applyDistPin(r, <DistPlatform>{DistPlatform.macos}).memHeavy,
+        isTrue,
+      );
+      expect(
+        distUnits(
+          weights: const <String, int>{'test/a_test.dart': 1000},
+          requirements: <String, SuiteRequirement>{'test/a_test.dart': r},
+        ).single.memHeavy,
+        isTrue,
+      );
+      // The tag is declared, so flutter test knows it.
+      expect(
+        File('dart_test.yaml').readAsStringSync(),
+        contains('\n  $kDistMemHeavyTag:\n'),
+      );
     });
 
     test('platform checks pin to those platforms', () {
@@ -137,6 +223,80 @@ void main() {
       );
       expect(scanSuiteRequirement('${_platform}isLinux').platforms, isEmpty);
     });
+
+    // BUG-5917: onnx_desktop_ffi_backend_guard_test's
+    // `isWindows || isLinux || isMacOS` pinned it to macOS, though the value
+    // is the same on every worker -- with no Mac free, the local gate stalled.
+    test(
+      'a check with the same value on every worker platform pins nowhere',
+      () {
+        Set<DistPlatform> pins(String src) =>
+            scanSuiteRequirement(src).platforms;
+        expect(
+          pins(
+            'final bool desktop = ${_platform}isWindows || '
+            '${_platform}isLinux || ${_platform}isMacOS;',
+          ),
+          isEmpty,
+        );
+        // Mobile names in the chain do not change that.
+        expect(
+          pins(
+            'x = ${_platform}isAndroid || ${_platform}isMacOS || '
+            '${_platform}isWindows || ${_platform}isLinux;',
+          ),
+          isEmpty,
+        );
+        // The negation: false on every worker.
+        expect(
+          pins(
+            'x = !${_platform}isWindows && !${_platform}isLinux && '
+            '!${_platform}isMacOS;',
+          ),
+          isEmpty,
+        );
+        // A chain that leaves a worker platform out still tells them apart.
+        expect(
+          pins('x = ${_platform}isWindows || ${_platform}isLinux;'),
+          <DistPlatform>{DistPlatform.windows},
+        );
+        expect(
+          pins('x = ${_platform}isMacOS || ${_platform}isLinux;'),
+          <DistPlatform>{DistPlatform.macos},
+        );
+        // Mixed operators are not an invariant chain.
+        expect(
+          pins(
+            'x = ${_platform}isWindows && ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        // `&&` / `!` against an end takes part of the chain's term.
+        expect(
+          pins(
+            'x = a && ${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        expect(
+          pins(
+            'x = !${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        // An invariant chain elsewhere does not hide a real check.
+        expect(
+          pins(
+            'a = ${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS; if (${_platform}isMacOS) {}',
+          ),
+          <DistPlatform>{DistPlatform.macos},
+        );
+      },
+    );
 
     test('test-on selectors', () {
       expect(
@@ -247,14 +407,14 @@ void main() {
       const DistPlatform m = DistPlatform.macos;
       const DistPlatform l = DistPlatform.linux;
       // A function wrapping the check: unreadable.
-      final String wrapped =
-          "bool _onWindows() => ${_platform}isWindows;\n"
+      const String wrapped =
+          'bool _onWindows() => ${_platform}isWindows;\n'
           "test('a', () {}, skip: _onWindows() ? 'no' : null);";
       expect(distTestGates(wrapped).single.admits, isNull);
       // A getter, and a function with a block body.
       expect(
         distTestGates(
-          "bool get _win => ${_platform}isWindows;\n"
+          'bool get _win => ${_platform}isWindows;\n'
           "String? _why() { return ${_platform}isMacOS ? 'no' : null; }\n"
           "test('a', () {}, skip: _win);\n"
           "test('b', () {}, skip: _why());\n"
@@ -263,8 +423,8 @@ void main() {
         <Set<DistPlatform>?>[null, null, null],
       );
       // Variables set from variables: read through, to the end.
-      final String nested =
-          "final bool onWindows = ${_platform}isWindows;\n"
+      const String nested =
+          'final bool onWindows = ${_platform}isWindows;\n'
           "final String? why = onWindows ? 'no' : null;\n"
           "test('a', () {}, skip: why);";
       expect(distTestGates(nested).single.admits, <DistPlatform>{m, l});
@@ -272,7 +432,7 @@ void main() {
       // A name given two values, one of them by the host: unreadable.
       expect(
         distTestGates(
-          "String? why = null;\n"
+          'String? why = null;\n'
           "void f() { why = ${_platform}isWindows ? 'no' : null; }\n"
           "test('a', () {}, skip: why);",
         ).single.admits,
@@ -281,8 +441,8 @@ void main() {
       // One that names itself.
       expect(
         distTestGates(
-          "final bool a = b && ${_platform}isLinux;\n"
-          "final bool b = a;\n"
+          'final bool a = b && ${_platform}isLinux;\n'
+          'final bool b = a;\n'
           "test('a', () {}, skip: a);",
         ).single.admits,
         isNull,

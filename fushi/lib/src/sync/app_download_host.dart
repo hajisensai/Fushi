@@ -53,11 +53,11 @@ class AppDownloadHost with PipelineHostDownloadJobs {
   final FushiDatabase Function() _database;
   final VideoDownloadPipelineService? Function() _pipeline;
 
-  /// 本机当前的后端落点（`AppModel.currentVideoDownloadBackendTarget`）。
+  /// 本机当前的后端落点（`DownloadCenterHost.currentVideoDownloadBackendTarget`）。
   final Future<VideoDownloadBackendTarget> Function() _backendTarget;
 
   /// 就绪的后端名 `embedded` / `qbittorrent`，null = 本机没配好下载后端
-  /// （`AppModel.readyVideoDownloadBackend`，与下载页「添加任务」同一判据）。
+  /// （`DownloadCenterHost.readyVideoDownloadBackend`，与下载页「添加任务」同一判据）。
   final String? Function() _readyBackend;
 
   /// 视频任务的落地来源：用户在本机选的默认受管视频来源；null = 一个都没有。
@@ -69,7 +69,7 @@ class AppDownloadHost with PipelineHostDownloadJobs {
   final Future<bool> Function(int sourceId) _isManagedVideoSource;
 
   /// 后端配置档（任务行 `backendProfileId`）的下载路径映射：没有管线时删任务文件，按
-  /// 任务自己那台后端的映射解释它记下的路径（`AppModel.downloadPathMappingsForProfile`）。
+  /// 任务自己那台后端的映射解释它记下的路径（`DownloadCenterHost.downloadPathMappingsForProfile`）。
   final List<VideoDownloadPathMapping> Function(String? profileId)
   _pathMappings;
 
@@ -133,12 +133,9 @@ class AppDownloadHost with PipelineHostDownloadJobs {
         );
       }
     }
-    final VideoDownloadBackendTarget target;
-    try {
-      target = await _backendTarget();
-    } on VideoDownloadBackendUnavailable catch (error) {
-      throw VideoDownloadPipelineActionRequired(error.message);
-    }
+    // 后端没配好（[VideoDownloadBackendUnavailable]）原样上抛：操作层的下载域映射表
+    // （`downloadCtlFailure`）把它换成 409 `action_required`。
+    final VideoDownloadBackendTarget target = await _backendTarget();
     return pipeline.enqueueManual(
       request.toEnqueueRequest(
         backendTarget: target,

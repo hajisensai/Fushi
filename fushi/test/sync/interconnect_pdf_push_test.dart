@@ -46,7 +46,7 @@ Future<void> _seedPdf({
       bookKey: sanitizeTtuFilename(title),
       title: title,
       epubPath: 'document.pdf',
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 2,
       chaptersJson: '[]',
       importedAt: 1,
@@ -83,7 +83,7 @@ Future<void> _seedEpub({
       bookKey: title,
       title: title,
       epubPath: 'original.epub',
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: 1,
@@ -100,7 +100,7 @@ Future<InterconnectSyncBackend> _clientBackend(
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );

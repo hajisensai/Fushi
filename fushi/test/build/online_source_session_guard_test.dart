@@ -6,6 +6,7 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 在线源的「取数」只经 [OnlineSourceSession]（架构重构 M3，审计 ops-reimplements-catalog）。
@@ -29,7 +30,7 @@ import '../helpers/source_guard.dart';
 void main() {
   /// 完整运行时类型（带取目录方法）：三个接口及 `lib/src` 里一切（间接）实现它们的类型。
   final Set<String> fullRuntimeTypes = fullRuntimeTypeClosure(
-    Directory('lib/src'),
+    'lib/src',
     const <String>{'MihonRuntime', 'AnimeMihonRuntime', 'LnReaderRuntime'},
   );
   final RegExp fullRuntimeType = RegExp(
@@ -48,7 +49,8 @@ void main() {
     'media/novel/online/lnreader_runtime.dart': '类型定义与 WebView 实现',
     'media/novel/online/lnreader_manager.dart': '持有完整运行时，对外只给窄类型',
     'media/novel/online/lnreader_source_session.dart': 'manager 的 part，唯一取目录处',
-    'models/app_model.dart': '装配：造共享运行时交给 manager（_sharedMihonRuntime）',
+    'models/online_sources_host.dart':
+        '装配：造共享运行时交给 manager（_sharedMihonRuntime；F7 第二轮从 AppModel 拆出）',
   };
 
   test('完整类型集合自动含（间接）实现类', () {
@@ -79,15 +81,10 @@ void main() {
 
   test('完整运行时类型（带列表 / 搜索 / 筛选）只在实现、装配与 Session 里出现', () {
     final List<String> offenders = <String>[];
-    for (final File file in Directory(
-      'lib/src',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!file.path.endsWith('.dart')) continue;
-      final String rel = file.path
-          .replaceAll(r'\', '/')
-          .replaceFirst('lib/src/', '');
+    for (final SourceFile file in dartSourcesUnder('lib/src')) {
+      final String rel = file.path.replaceFirst('lib/src/', '');
       if (allowed.containsKey(rel)) continue;
-      final String code = maskComments(file.readAsStringSync());
+      final String code = file.masked;
       for (final RegExpMatch m in fullRuntimeType.allMatches(code)) {
         final int line = '\n'.allMatches(code.substring(0, m.start)).length + 1;
         offenders.add('$rel:$line ${m.group(0)}');
@@ -233,9 +230,8 @@ Set<String> fullRuntimeTypeClosureOf(
   return closure;
 }
 
-/// [fullRuntimeTypeClosureOf] 作用于 [dir] 下全部 `.dart`（每个文件各自解析）。
-Set<String> fullRuntimeTypeClosure(Directory dir, Set<String> roots) =>
+/// [fullRuntimeTypeClosureOf] 作用于 [root] 下全部 `.dart`（每个文件各自解析）。
+Set<String> fullRuntimeTypeClosure(String root, Set<String> roots) =>
     fullRuntimeTypeClosureOf(<String>[
-      for (final File file in dir.listSync(recursive: true).whereType<File>())
-        if (file.path.endsWith('.dart')) file.readAsStringSync(),
+      for (final SourceFile file in dartSourcesUnder(root)) file.text,
     ], roots);

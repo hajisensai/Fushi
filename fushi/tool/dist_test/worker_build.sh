@@ -6,7 +6,8 @@
 # Targets, options and tasks are checked against the same fixed lists as
 # test_flow/dist_plan.dart (distBuildOf); anything else is refused (exit 2).
 # Nothing built here leaves this machine: stdout is the build's log, the exit
-# code the build's. Exit 78: part of the toolchain is missing, nothing was
+# code the build's (once the build has started, its last stdout line is
+# `::fushi-dist exit:: <nonce> <code>[ <fields>]`, worker_proc.sh wp_exit). Exit 78: part of the toolchain is missing, nothing was
 # built (the coordinator tries another machine; it is not a red build).
 #
 # An Android release build needs a signing key and the app's Rust libraries
@@ -26,6 +27,7 @@ DIST_CHECKOUT=$(pwd)
 export DIST_CHECKOUT
 # shellcheck source=worker_proc.sh
 . "$WD/worker_proc.sh"
+wp_use_sdk_entry "$DIST_CHECKOUT" || exit 2
 root=$(pwd)
 # .git/fushi-dist in a worker checkout; also right in a git worktree.
 state="$(git rev-parse --absolute-git-dir)/fushi-dist"
@@ -159,7 +161,7 @@ case "$need" in
     sdk=$(android_sdk) || lack "the Android SDK (ANDROID_HOME)"
     export ANDROID_HOME="$sdk"
     ndk_version=$(sed -n "s/^[[:space:]]*ndkVersion[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" \
-      fushi/android/app/build.gradle | head -1)
+      fushi/android/app/build.gradle | sed -n 1p)
     ndk="$sdk/ndk/$ndk_version"
     [ -n "$ndk_version" ] && [ -d "$ndk" ] || lack "Android NDK $ndk_version"
     cargo ndk --version > /dev/null 2>&1 || lack "cargo-ndk (cargo install cargo-ndk)"
@@ -172,7 +174,7 @@ esac
 # The holder record and the heartbeat of the checkout lock, as in
 # worker_run.sh (worker_proc.sh).
 pid=
-trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; exit 143' TERM INT HUP
+trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; wp_exit 143' TERM INT HUP
 wp_work_begin "$state" build
 
 # Everything goes to a file, printed at the end: Gradle and the Flutter tool
@@ -188,20 +190,24 @@ run_child() {
   wp_wait "$pid"
   status=$?
   wp_reap "$pid" 2>> "$log"
+  # Ended past its memory ceiling: no later step runs, the exit line says so.
+  wp_over && finish "$status"
   return "$status"
 }
 finish() {
   if [ "$need" = android ]; then
-    # The Gradle daemon would sit on the owner's memory for hours.
+    # The Gradle daemon would sit on the owner's memory for hours. From
+    # $root: finish also runs from inside a step (run_child, ended past its
+    # ceiling) whose cwd is fushi/ or fushi/android.
     if [ -n "$windows" ]; then
-      (cd fushi/android && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
     else
-      (cd fushi/android && sh ./gradlew --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && sh ./gradlew --stop) > /dev/null 2>&1
     fi
   fi
   wp_work_end "$state" "$1"
   cat "$log"
-  exit "$1"
+  wp_exit "$1"
 }
 
 if [ "$need" = android ]; then
@@ -217,11 +223,11 @@ if [ "$need" = android ]; then
   # The registry's non-optional Android Rust crates (native/crates.json, same list
   # as tool/native_libs.ps1 -Android); the source key folds in the registry's
   # external_sources (BUG-4988), same function as worker_prepare.sh.
-  py=python3
-  python3 -c '' >/dev/null 2>&1 || py=python
-  android_crates="$("$py" tool/native_crates.py list --android-local | tr '\n' ' ')" || finish 3
+  py_cmd=$(wp_python) || { echo "error: no Python 3 on this worker (tried python3, python, py -3)" >> "$log"; finish 3; }
+  read -r -a py <<< "$py_cmd"
+  android_crates="$("${py[@]}" tool/native_crates.py list --android-local | tr '\n' ' ')" || finish 3
   for crate in $android_crates; do
-    key="$("$py" tool/native_crates.py key "$crate")$abis" || finish 3
+    key="$("${py[@]}" tool/native_crates.py key "$crate")$abis" || finish 3
     stamp="$state/android-$crate.key"
     have=1
     for abi in $abis; do
@@ -293,7 +299,7 @@ if [ "$status" -ne 0 ] && [ "$need" = windows ]; then
   {
     echo "==> plugin links after the build"
     cmd.exe //c "chcp 65001 > nul & dir /AL $(cygpath -w "$links")" 2>&1 |
-      grep '<' | head -3
+      grep '<' | sed -n '1,3p'
     for l in "$links"/*; do
       cmd.exe //c "if exist $(cygpath -w "$l")\\windows (exit 0) else (exit 1)" \
         > /dev/null 2>&1 &&

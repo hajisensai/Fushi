@@ -13,15 +13,15 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/torrent/download_relocate_service.dart';
-import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/data_root_migrator.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/test_storage_roots.dart';
 
 /// 只实现改名 / 移动 / 列文件三条路径的后端：恒成功。
 class _OkBackend
@@ -74,7 +74,9 @@ Future<int> _seedJobFile(
       fingerprint: 'fp-$jobId',
       torrentHash: Value<String?>(torrentHash),
       backendTaskId: Value<String?>(torrentHash),
-      observedSavePath: Value<String?>(observedSavePath),
+      observedSavePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(observedSavePath),
+      ),
       lifecycle: const Value<String>(VideoDownloadJobLifecycle.completed),
       stage: const Value<String>(VideoDownloadJobStage.scrape),
       createdAt: 1,
@@ -88,7 +90,9 @@ Future<int> _seedJobFile(
       originalRelativePath:
           currentRelativePath ?? p.basename(finalAbsolutePath),
       currentRelativePath: currentRelativePath ?? p.basename(finalAbsolutePath),
-      finalAbsolutePath: Value<String?>(finalAbsolutePath),
+      finalAbsolutePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(finalAbsolutePath),
+      ),
       kind: const Value<String>('video'),
       status: const Value<String>(VideoDownloadJobFileStatus.imported),
       createdAt: 1,
@@ -99,7 +103,9 @@ Future<int> _seedJobFile(
 }
 
 Future<String?> _jobPath(FushiDatabase db, String jobId) async =>
-    (await db.getVideoDownloadJobFiles(jobId)).single.finalAbsolutePath;
+    rootRegistry.resolveNullable(
+      (await db.getVideoDownloadJobFiles(jobId)).single.finalAbsolutePath,
+    );
 
 Future<VideoBookRow> _book(FushiDatabase db, String uid) async =>
     (await db.allVideoBooks()).firstWhere((VideoBookRow r) => r.bookUid == uid);
@@ -130,12 +136,19 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep01',
           title: 'ep01',
-          videoPath: p.join(root, 'Show', 'ep01.mkv'),
+          videoPath: rootRegistry.toStored(p.join(root, 'Show', 'ep01.mkv')),
           // Fushi 下载后放在视频旁的字幕：不在种子里，引擎不搬。
-          subtitleSource: Value<String?>(p.join(root, 'Show', 'ep01.zh.srt')),
-          // 种子里自带的字幕：引擎一起搬。
-          secondarySubtitleSource: Value<String?>(
-            p.join(root, 'Show', 'ep01.ja.ass'),
+          subtitleSource: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(p.join(root, 'Show', 'ep01.zh.srt')),
+          ),
+        ),
+      );
+      // 种子里自带的字幕（副字幕源，在逐条播放设置里）：引擎一起搬。
+      await db.patchVideoPlaybackSettings(
+        'video/ep01',
+        VideoPlaybackSettingsCompanion(
+          secondarySubtitle: Value<StoredSubtitleSource?>(
+            storedSubtitleSourceOrNull(p.join(root, 'Show', 'ep01.ja.ass')),
           ),
         ),
       );
@@ -182,9 +195,9 @@ void main() {
       expect(outcome.status, RelocateStatus.success);
       final String renamed = p.join(root, 'Show', 'Show - 01.mkv');
       final VideoBookRow book = await _book(db, 'video/ep01');
-      expect(book.videoPath, renamed);
+      expect(rootRegistry.resolveNullable(book.videoPath), renamed);
       expect(
-        book.subtitleSource,
+        localSubtitleSourceText(book.subtitleSource),
         p.join(root, 'Show', 'ep01.zh.srt'),
         reason: '改名只动那一个文件，字幕原地不动',
       );
@@ -237,14 +250,19 @@ void main() {
       expect(outcome.rowsMigrated, 1, reason: '返回值仍只计库行');
 
       final VideoBookRow book = await _book(db, 'video/ep01');
-      expect(book.videoPath, p.join(moved, 'Show', 'ep01.mkv'));
       expect(
-        book.subtitleSource,
+        rootRegistry.resolveNullable(book.videoPath),
+        p.join(moved, 'Show', 'ep01.mkv'),
+      );
+      expect(
+        localSubtitleSourceText(book.subtitleSource),
         p.join(root, 'Show', 'ep01.zh.srt'),
         reason: 'BUG-3538：sidecar 不在种子里、引擎不搬，库不能改到没有文件的新位置',
       );
       expect(
-        book.secondarySubtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoPlaybackSettings('video/ep01'))?.secondarySubtitle,
+        ),
         p.join(moved, 'Show', 'ep01.ja.ass'),
         reason: '种子自带的字幕被引擎一起搬走，库跟着改',
       );
@@ -262,19 +280,24 @@ void main() {
       );
       for (final String jobId in <String>['job-ep01', 'job-ep02']) {
         expect(
-          (await db.getVideoDownloadJob(jobId))!.observedSavePath,
-          expectedRemote,
+          rootRegistry.resolveNullable(
+            (await db.getVideoDownloadJob(jobId))!.observedSavePath,
+          ),
+          // 入库按路径形态存规范形（v187，BUG-5878）。
+          canonicalExternalPath(expectedRemote!),
           reason: 'BUG-3540：任务记的后端保存位置必须换成移动后的位置',
         );
       }
       expect(
-        (await db.getVideoDownloadJob('job-other'))!.observedSavePath,
+        rootRegistry.resolveNullable(
+          (await db.getVideoDownloadJob('job-other'))!.observedSavePath,
+        ),
         p.dirname(elsewhere),
       );
     });
   });
 
-  group('数据根迁移：任务路径按搬移作用域 rebase', () {
+  group('数据根迁移：任务路径随根解析（库不改写，第 3 批 D2）', () {
     late Directory tmp;
     late Directory oldDocs;
     late Directory oldSupport;
@@ -285,16 +308,21 @@ void main() {
         ..createSync(recursive: true);
       oldSupport = Directory(p.join(tmp.path, 'support'))
         ..createSync(recursive: true);
+      // 按生产宿主登记受管根：开库写路径时是旧根，迁移后按新根再登记（模拟重启）。
+      registerTestStorageRoots(
+        documents: oldDocs.path,
+        support: oldSupport.path,
+      );
     });
     tearDown(() {
+      restoreEmptyTestStorageRoots();
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
     // BUG-3542：observed_save_path 是后端坐标的保存根。内置引擎默认下载根在数据根
-    // 内，随根搬走后必须改写；远端 qBittorrent 坐标、用户外部下载根原样。
+    // 内，随根解析到新位置；远端 qBittorrent 坐标、用户外部下载根原样。
     Future<Map<String, String?>> observedAfterRebase({
       required String newDocs,
-      int runs = 1,
     }) async {
       const String remote = '/srv/qbittorrent/downloads';
       final String external = p.join(tmp.path, 'external', 'downloads');
@@ -326,15 +354,8 @@ void main() {
       } finally {
         await seed.close();
       }
-      for (int i = 0; i < runs; i++) {
-        await const DataRootMigrator().rebaseDatabasePathsForTesting(
-          dbDirectory: oldSupport.path,
-          oldDocumentsRoot: oldDocs.path,
-          newDocumentsRoot: newDocs,
-          newSupportRoot: oldSupport.path,
-          documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
-        );
-      }
+      // 迁移只搬文件；重启后宿主按新根登记。
+      registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
       final FushiDatabase post = FushiDatabase(oldSupport.path);
       try {
         return <String, String?>{
@@ -343,7 +364,9 @@ void main() {
             'job-remote',
             'job-external',
           ])
-            id: (await post.getVideoDownloadJob(id))!.observedSavePath,
+            id: rootRegistry.resolveNullable(
+              (await post.getVideoDownloadJob(id))!.observedSavePath,
+            ),
           'remote': remote,
           'external': external,
         };
@@ -360,7 +383,7 @@ void main() {
       expect(
         got['job-embedded'],
         p.join(newDocs, 'anime_downloads', 'content'),
-        reason: '内置引擎默认下载根随数据根搬走，不改写就停在旧根',
+        reason: '内置引擎默认下载根随数据根搬走，按新根解析',
       );
       expect(
         got['job-remote'],
@@ -370,22 +393,7 @@ void main() {
       expect(got['job-external'], got['external'], reason: '用户自选的外部下载根不随数据根走');
     });
 
-    test('任务 observed_save_path：新根落在旧根内部时连跑两次也只改一次', () async {
-      final String newDocs = p.join(oldDocs.path, 'Fushi', 'data');
-      final Map<String, String?> got = await observedAfterRebase(
-        newDocs: newDocs,
-        runs: 2,
-      );
-      expect(
-        got['job-embedded'],
-        p.join(newDocs, 'anime_downloads', 'content'),
-        reason: '幂等：已改写路径首段是 Fushi（不在白名单），第二次跳过',
-      );
-      expect(got['job-remote'], got['remote']);
-      expect(got['job-external'], got['external']);
-    });
-
-    test('默认下载根（数据根内）下的任务视频与字幕被 rebase，外部下载根不动', () async {
+    test('默认下载根（数据根内）下的任务视频与字幕随根解析，外部下载根不动', () async {
       final String inside = p.join(
         oldDocs.path,
         'anime_downloads',
@@ -406,13 +414,7 @@ void main() {
       }
 
       final String newDocs = p.join(tmp.path, 'newroot', 'Documents');
-      await const DataRootMigrator().rebaseDatabasePathsForTesting(
-        dbDirectory: oldSupport.path,
-        oldDocumentsRoot: oldDocs.path,
-        newDocumentsRoot: newDocs,
-        newSupportRoot: oldSupport.path,
-        documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
-      );
+      registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
 
       final FushiDatabase post = FushiDatabase(oldSupport.path);
       try {
@@ -431,10 +433,22 @@ void main() {
                   in await post.select(post.videoDownloadJobSubtitles).get())
                 row.jobId: row,
             };
-        expect(subs['job-in']!.finalPath, p.setExtension(rebased, '.ja.srt'));
-        expect(subs['job-in']!.stagedPath, p.setExtension(rebased, '.ja.srt'));
-        expect(subs['job-out']!.finalPath, outsideSub);
-        expect(subs['job-out']!.stagedPath, outsideSub);
+        expect(
+          rootRegistry.resolveNullable(subs['job-in']!.finalPath),
+          p.setExtension(rebased, '.ja.srt'),
+        );
+        expect(
+          rootRegistry.resolveNullable(subs['job-in']!.stagedPath),
+          p.setExtension(rebased, '.ja.srt'),
+        );
+        expect(
+          rootRegistry.resolveNullable(subs['job-out']!.finalPath),
+          outsideSub,
+        );
+        expect(
+          rootRegistry.resolveNullable(subs['job-out']!.stagedPath),
+          outsideSub,
+        );
       } finally {
         await post.close();
       }
@@ -459,8 +473,12 @@ Future<void> _seedJobWithSubtitle(
       jobId: Value<String>(jobId),
       jobFileId: Value<int?>(fileId),
       provider: const Value<String>('auto'),
-      stagedPath: Value<String?>(subtitlePath),
-      finalPath: Value<String?>(subtitlePath),
+      stagedPath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(subtitlePath),
+      ),
+      finalPath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(subtitlePath),
+      ),
       status: const Value<String>(VideoDownloadJobSubtitleStatus.placed),
       createdAt: const Value<int>(1),
       updatedAt: const Value<int>(1),

@@ -3,7 +3,7 @@
 ///
 /// - Dart：按**静态类型**认——`create` / `createSync` 的接收者（含变量、字段、
 ///   级联、`Link.fromUri(...)`、tear-off）的静态类型是 dart:io 的 `Link`（或其子类型）。
-///   要带类型解析（`AnalysisContextCollection`），所以只解析同时出现 `Link` 与
+///   要带类型解析（各包共用的分析上下文，analysis_collections.dart），所以只解析同时出现 `Link` 与
 ///   `create` 字样的文件。另外按下面的脚本规则扫 Dart 的代码 token（不含注释），
 ///   认出经子进程建链接的写法（`Process.run('cmd', ['/c', 'mklink', '/J', ...])`）。
 ///   已知边界：一个文件里不出现 `Link` 字样、却拿到别处 API
@@ -20,7 +20,6 @@ library;
 
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/token.dart';
@@ -29,7 +28,7 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:path/path.dart' as p;
 
-import 'sdk_dart_executable.dart';
+import 'analysis_collections.dart';
 
 final RegExp _scriptLinkCreation = RegExp(
   r'mklink'
@@ -86,18 +85,12 @@ Future<Set<String>> dartFilesCreatingLinks(Iterable<String> paths) async {
       candidates.add(abs);
     }
   }
-  if (candidates.isEmpty) return out;
-  final AnalysisContextCollection collection = AnalysisContextCollection(
-    includedPaths: candidates,
-    // Under flutter_tester the analyzer would infer the SDK from the running
-    // executable (engine artifacts), which is not a Dart SDK.
-    sdkPath: File(sdkDartExecutable()).parent.parent.path,
-  );
   for (final String path in candidates) {
-    final SomeResolvedUnitResult r = await collection
-        .contextFor(path)
-        .currentSession
-        .getResolvedUnit(path);
+    // 与其它带类型解析的守卫共用每个包的分析上下文与落盘的链接结果
+    // （analysis_collections.dart）。
+    final SomeResolvedUnitResult r = await analysisCollectionFor(
+      packageRootOf(p.dirname(path)),
+    ).contextFor(path).currentSession.getResolvedUnit(path);
     if (r is! ResolvedUnitResult) {
       throw StateError('could not resolve $path: $r');
     }
@@ -110,7 +103,27 @@ Future<Set<String>> dartFilesCreatingLinks(Iterable<String> paths) async {
 
 bool _mayCreateLink(String text) =>
     RegExp(r'\bLink\b').hasMatch(text) &&
-    RegExp(r'\bcreate(Sync)?\b').hasMatch(text);
+    RegExp(r'\bcreate(Sync)?\b').hasMatch(text) &&
+    _namesCreate(text);
+
+/// [text] 的词法记号里有名为 `create` / `createSync` 的标识符（注释与串内容不是记号，串插值里的
+/// 名字是）。[_LinkCreationFinder] 认的三种节点（方法调用、前缀标识符、属性访问）的成员名都是
+/// 这样一个记号，所以这是它命中的必要条件：原文里只在注释或串里出现（内嵌 JS 的
+/// `Object.create(`）的文件不必解析——解析 app 库的一个 part 文件要把整个 app 的元素模型建
+/// 出来，要几十秒。
+bool _namesCreate(String text) {
+  for (
+    Token t = parseString(
+      content: text,
+      throwIfDiagnostics: false,
+    ).unit.beginToken;
+    !t.isEof;
+    t = t.next!
+  ) {
+    if (_createNames.contains(t.lexeme)) return true;
+  }
+  return false;
+}
 
 const Set<String> _createNames = <String>{'create', 'createSync'};
 

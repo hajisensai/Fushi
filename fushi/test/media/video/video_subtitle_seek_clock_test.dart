@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-import '../../helpers/best_known_position.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show resolveMiningCueForPosition;
 import 'package:fushi_audio/fushi_audio.dart';
+
+import '../../helpers/best_known_position.dart';
 import '../../helpers/fake_seek_backend.dart';
 
 /// BUG-3313：ASS 字幕跳转后位置 / 时间错乱。

@@ -26,11 +26,11 @@
 //      `decodeImageFromPixels` / `instantiateImageCodec` / `ImageByteFormat` / `toByteData(`），
 //      也不出现旧函数名 renderPagePng / bgraToPng；
 //   ③ pdf_raster.dart 的编码走 bgraEncode 且在 Isolate.run 里。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 const String kEnginePdfDir = 'packages/fushi_engine/lib/pdf/';
 const String kEnginePdfInternalDir = 'packages/fushi_engine/lib/pdf/src/';
@@ -48,28 +48,21 @@ const Set<String> kEngineImportAllowlist = <String>{
 const Set<String> kViewerAllowlist = <String>{
   'fushi/lib/src/pages/implementations/reader_pdf_page.dart',
   'fushi/lib/src/pdf/pdf_engine.dart',
+  // viewer 的视口参数（锁定横向滚动），不渲染、不读文本层。
+  'fushi/lib/src/pdf/pdf_horizontal_scroll_lock.dart',
   'fushi/lib/src/pdf/pdf_page_ready.dart',
   'fushi/lib/src/pdf/pdf_text_search.dart',
 };
 
 /// 仓库根相对路径 → 去掉注释后的源码。
 Map<String, String> _dartSources() {
-  final List<Directory> roots = <Directory>[
-    Directory('lib'),
-    ...Directory('../packages').listSync().whereType<Directory>().map(
-      (Directory d) => Directory('${d.path}/lib'),
-    ),
-  ];
   final Map<String, String> out = <String, String>{};
-  for (final Directory root in roots.where((Directory d) => d.existsSync())) {
-    for (final File f in root.listSync(recursive: true).whereType<File>()) {
-      if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
-      final String norm = f.path.replaceAll('\\', '/');
-      final String rel = norm.startsWith('../')
-          ? norm.substring(3)
-          : 'fushi/$norm';
-      out[rel] = maskComments(f.readAsStringSync());
-    }
+  for (final SourceFile f in productDartSources()) {
+    final String norm = f.path;
+    final String rel = norm.startsWith('../')
+        ? norm.substring(3)
+        : 'fushi/$norm';
+    out[rel] = f.masked;
   }
   return out;
 }
@@ -197,7 +190,13 @@ void main() {
   test('pdf_raster.dart 在后台 isolate 里交 Rust 编码', () {
     final String src = sources[kRasterOwner]!;
     expect(src.contains('bgraEncode('), isTrue);
-    expect(src.contains('Isolate.run'), isTrue);
+    // 后台 isolate 经带根入口起（第 3 批：裸 Isolate.run 起的 isolate 没有根登记，lint
+    // fushi_isolate_with_roots 禁用）。
+    expect(
+      RegExp(r'\brunIsolateWithRoots\(').hasMatch(src),
+      isTrue,
+      reason: '编码必须经 runIsolateWithRoots 在后台 isolate 里跑',
+    );
     expect(src.contains('package:flutter'), isFalse);
     expect(src.contains('dart:ui'), isFalse);
   });

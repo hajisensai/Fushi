@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show PrefCodec, PrefsOverlay;
+import 'package:fushi_core/fushi_core.dart' show PrefsOverlay;
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show
         dbSourcePrefKey,
@@ -10,15 +10,19 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
         kReaderSourcePersistedKey,
         kShortcutBindingsPrefShortKey;
 
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preference_keys.dart'
-    show kWorkProfileSessionPrefKey;
+    show kMiningTtsFallbackVoicePref, kWorkProfileSessionPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
+import 'package:fushi/src/profile/combo/combo_editing.dart'
+    show WorkComboContext;
 import 'package:fushi/src/profile/combo/combo_repository.dart'
     show ComboScope, SettingKey;
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
-    show FushiComboNode, fushiSettingsTree;
+    show fushiSettingsTree;
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
@@ -26,6 +30,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 export 'package:fushi/src/models/preference_keys.dart'
     show kWorkProfileSessionPrefKey;
+export 'package:fushi/src/profile/combo/combo_editing.dart'
+    show WorkComboContext;
 
 /// 把一条作品级配置设置写回它所属配置（Profile）的持久层；[raw] 为 null = 删除。
 typedef WorkProfilePrefWriter =
@@ -90,7 +96,9 @@ Map<ComboScope, int> parseWorkProfileSessionLayers(String raw) {
 /// * 视频字幕样式：[WorkProfileScope.videoSubtitleStylePrefKeys]；
 /// * 复习制卡目标：[WorkProfileScope.srsMiningPrefKeys]（目标 / 牌组 / 笔记类型 / 字段映射）；
 /// * Anki 制卡设置：牌组 / 笔记类型 / 字段映射 / 标签 / 查重范围（[ankiOverrides]）；
-/// * 查词：词典启用 / 顺序过滤（[view] 的 `lookupFilters`）。
+/// * 查词：词典启用 / 顺序过滤（[view] 的 `lookupFilters`）；
+/// * 按配置停放的设备本地键里随作品走的那些（[WorkProfileScope.workParkedDeviceLocalPrefKeys]：
+///   查词 / 制卡发音兜底声音）：读绑定配置停放的值，会话内写入落到它的停放键。
 ///
 /// 会话期间对这些设置的写入落到组合自己的行，离开作品时会话整个丢掉，读回落到全局——没有
 /// 任何「切回去」的写入，崩溃 / 杀进程也不会把全局配置留在作品配置上。
@@ -117,7 +125,7 @@ class WorkProfileSession {
            : Map<String, int?>.of(leafSources),
        prefs = <String, String>{
          for (final MapEntry<String, String> e in view.prefsMap.entries)
-           if (WorkProfileScope.isWorkScopedPrefKey(e.key)) e.key: e.value,
+           if (WorkProfileScope.coversPrefKey(e.key)) e.key: e.value,
        },
        ankiOverrides = view.ankiSnapshot.isEmpty
            ? null
@@ -171,45 +179,6 @@ class WorkProfileSession {
     sources[leaf] = target;
   }
 
-  /// 会话期间制卡落进哪份 Profile 的复习副本（过渡规则，阶段 4 改由 `srs.library` 叶子解析出
-  /// 的集合决定，届时替换这里）；null = 落激活配置的副本。
-  ///
-  /// 复习落点的牌组 id（`mining.deck` 叶子）与笔记类型 id（`mining.note_type` 叶子）只在
-  /// 它们所在那份副本里有意义，两个叶子可以来自不同的层：只看牌组叶子时，「牌组用默认、笔记
-  /// 类型是绑定配置自建的」会落进激活副本，自建笔记类型在那里找不到，静默回落 Lapis。所以先看
-  /// 用户明确选过（id 非空）的那几个落点的来源；都没选过再看两个叶子的来源；多个候选取优先级
-  /// 最高的层（作品 > 媒体类型 > 语言）。
-  int? get miningProfileId {
-    final ({int? deck, int? noteType}) sources = (
-      deck: sourceProfileIdOf(FushiComboNode.miningDeck),
-      noteType: sourceProfileIdOf(FushiComboNode.miningNoteType),
-    );
-    final Set<int> chosen = <int>{
-      if (_srsIdChosen(_kSrsMiningDeckIdKey) && sources.deck != null)
-        sources.deck!,
-      if (_srsIdChosen(_kSrsMiningNoteTypeIdKey) && sources.noteType != null)
-        sources.noteType!,
-    };
-    final Set<int> candidates = chosen.isNotEmpty
-        ? chosen
-        : <int>{?sources.deck, ?sources.noteType};
-    if (candidates.isEmpty) return null;
-    for (final ComboScope s in ComboScope.bindingLayers) {
-      final int? id = layers[s];
-      if (id != null && candidates.contains(id)) return id;
-    }
-    return candidates.first;
-  }
-
-  static const String _kSrsMiningDeckIdKey = 'srs_mining_deck_id';
-  static const String _kSrsMiningNoteTypeIdKey = 'srs_mining_note_type_id';
-
-  /// 会话生效值里复习落点 [key] 是否选过具体 id（空串 = 默认牌组 / 内置卡片，任何副本都有）。
-  bool _srsIdChosen(String key) {
-    final String? raw = prefs[key];
-    return raw != null && PrefCodec.decode<String>(raw, '').isNotEmpty;
-  }
-
   /// 会话期间生效的作品级键（原始编码值，键同 `preferences` 表）。会话内写入只改这里 +
   /// 绑定配置的快照。
   final Map<String, String> prefs;
@@ -247,6 +216,11 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
 
   /// 已发起进入、视图尚未解析完的持有者：解析期间持有者就离开了，迟到的视图不得再装上。
   final Set<Object> _pending = Set<Object>.identity();
+
+  /// 持有者 → 它进入作品会话时的解析入参（[enterCombos] 给了才有）。会话为 null（作品没有不同于
+  /// 激活配置的绑定）时也留着：「本作品配置」此时显示跟随默认，生效值表照样按它打开。
+  final Map<Object, WorkComboContext> _contexts =
+      Map<Object, WorkComboContext>.identity();
 
   /// [leaveWhen] 挂的结束监听（持有者 → 撤监听）。
   final Map<Object, VoidCallback> _endWatchers =
@@ -289,7 +263,8 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   };
 
   /// 挖词目标 = Fushi 复习时的制卡目标：目标本身 + 牌组 / 笔记类型 / 字段映射。牌组与笔记
-  /// 类型 id 带配置 uid，会话期间制卡落进绑定配置自己的复习副本（`_readSrsMiner`）。
+  /// 类型 id 属于某一份复习库；会话期间制卡落进作品绑定层 + 激活配置按 `srs.library` 解析出的那份库
+  /// （默认共享库，`_readSrsMiner` / `srs_library_resolver.dart`）。
   static const Set<String> srsMiningPrefKeys = <String>{
     PreferencesRepository.srsMiningTargetKey,
     'srs_mining_deck_id',
@@ -307,13 +282,44 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     }
     // 窗口矩形 `floating_lyric_window_rect` 是设备本地键，第一行已经挡掉，不用点名。
     if (key.startsWith('floating_lyric_')) return true;
+    // 查词弹窗词条头按钮排布（#4448，拍板台 b1JDe8McbS）：每一层都能单独设置，作品层也算。
+    if (key == kPopupHeaderButtonsPrefKey) return true;
     return videoSubtitleStylePrefKeys.contains(key) ||
         srsMiningPrefKeys.contains(key) ||
         ThemeNotifier.isProfileThemePrefKey(key);
   }
 
+  /// 按配置停放的设备本地键（`ProfileRepository.perProfileDeviceLocalPrefs`）里**随作品会话走**
+  /// 的那些（反馈 6ofWIkd6O1 / BUG-6006）：会话期间读绑定配置停放的值（视图
+  /// `ProfileRepository.loadWorkComboView` 已按最高绑定层取好），写入落到最高绑定层的停放键
+  /// （`ProfileRepository.writeWorkScopedPref`）——全局 live 值不动。
+  ///
+  /// 兜底声音：有声书指定了配置，查词 ♪ / 自动发音 / 制卡单词音频 / 复习卡 TTS 的兜底声音都要
+  /// 跟着那份配置走；所有消费方照常经 `prefsRepo` 读，由覆盖层统一接管，不各自去问作品视图。
+  /// 页面背景图片（同为停放键）暂不在列：它的孤儿图片清扫按 live / 停放键扫，接进会话前要
+  /// 先改清扫口径（BUG-6006 ③）。
+  static const Set<String> workParkedDeviceLocalPrefKeys = <String>{
+    kMiningTtsFallbackVoicePref,
+  };
+
+  /// 作品会话覆盖层接管的全部偏好键：作品级键（[isWorkScopedPrefKey]）+ 随作品走的停放键
+  /// （[workParkedDeviceLocalPrefKeys]）。
+  static bool coversPrefKey(String key) =>
+      isWorkScopedPrefKey(key) || workParkedDeviceLocalPrefKeys.contains(key);
+
   /// 当前生效的会话；null = 没有打开的作品带着作品级配置。
   WorkProfileSession? get active => _sessions.isEmpty ? null : _sessions.last;
+
+  /// [owner] 进入作品会话时登记的解析入参；没进过 / 已离开时 null。
+  WorkComboContext? contextOf(Object owner) => _contexts[owner];
+
+  /// [owner] 的会话（不一定是最近进入、此刻生效的那层）；作品跟随默认时 null。
+  WorkProfileSession? sessionOf(Object owner) {
+    for (final WorkProfileSession s in _sessions) {
+      if (identical(s.owner, owner)) return s;
+    }
+    return null;
+  }
 
   /// 本机查词应按哪份配置的视图过滤词典；null = App 当前生效的词典设置。
   ProfileSettingsView? get lookupView => active?.view;
@@ -324,7 +330,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   bool get isActive => active != null;
 
   @override
-  bool covers(String key) => isWorkScopedPrefKey(key);
+  bool covers(String key) => coversPrefKey(key);
 
   /// 会话里 [key] 的原始编码值；null = 没有会话，或绑定配置里没有这个键（按默认值，与切到
   /// 该配置后的行为一致）。
@@ -354,9 +360,15 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     } else {
       session.prefs[key] = raw;
     }
-    final SettingKey settingKey = SettingKey(ProfileKeys.categoryPref, key);
-    final int target = session.targetProfileIdFor(settingKey);
-    session._markWritten(settingKey, target);
+    final int target;
+    if (workParkedDeviceLocalPrefKeys.contains(key)) {
+      // 停放键不属于任何组合叶子：读的是最高绑定层的停放值，写也落到那一层。
+      target = session._topProfileId;
+    } else {
+      final SettingKey settingKey = SettingKey(ProfileKeys.categoryPref, key);
+      target = session.targetProfileIdFor(settingKey);
+      session._markWritten(settingKey, target);
+    }
     try {
       await session._writer(target, key, raw);
     } catch (e, stack) {
@@ -442,8 +454,10 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     required Object owner,
     required ProfileRepository repository,
     required Future<Map<ComboScope, int>> Function() resolveLayers,
+    WorkComboContext? context,
   }) async {
     begin(owner);
+    if (context != null) _contexts[owner] = context;
     WorkProfileSession? session;
     try {
       final WorkComboView? combo = await repository.loadWorkComboView(
@@ -523,6 +537,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   /// [owner] 离开作品：撤掉它的会话（不在栈顶也照撤）。
   void leave(Object owner) {
     _pending.remove(owner);
+    _contexts.remove(owner);
     final VoidCallback? unwatch = _endWatchers.remove(owner);
     unwatch?.call();
     final WorkProfileSession? before = active;
@@ -551,6 +566,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     }
     _endWatchers.clear();
     _pending.clear();
+    _contexts.clear();
     final bool hadSession = _sessions.isNotEmpty;
     _sessions.clear();
     writeRevision.value = 0;

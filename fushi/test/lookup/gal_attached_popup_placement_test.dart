@@ -3,22 +3,71 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 class _LookupAppModel extends AppModel {
   _LookupAppModel()
-    : super(testPlatformServices(isWindows: true, isDesktop: true));
+    : super(testPlatformServices(isWindows: true, isDesktop: true)) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _LookupAppModelTheme();
+  }
 
   @override
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
+
+  @override
+  LookupSize get overlayLookupEffectiveSize => const LookupSize(420.0, 600.0);
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _LookupAppModelPrefs
+            ? prefsRepo
+            : _LookupAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_LookupAppModel] 覆写的 [ThemeNotifier] 成员。
+class _LookupAppModelTheme extends Fake implements ThemeNotifier {
+  @override
   double get appUiScale => 1.0;
+}
+
+/// [_LookupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _LookupAppModelPrefs extends PreferencesRepository {
+  _LookupAppModelPrefs(super.base) : super.sharing();
 
   @override
   int get maximumTerms => 10;
@@ -44,12 +93,6 @@ class _LookupAppModel extends AppModel {
   double get popupInstantScrollTouchStep => 0.5;
 
   @override
-  int get popupDictionaryColumns => 1;
-
-  @override
-  int get popupAutoExpandDictionaries => 0;
-
-  @override
   bool get deduplicatePitchAccents => false;
 
   @override
@@ -63,35 +106,18 @@ class _LookupAppModel extends AppModel {
 
   @override
   bool get compactGlossaries => false;
+
   @override
   bool get dictionaryUnifiedStyle => true;
 
   @override
-  LookupSize get overlayLookupEffectiveSize => const LookupSize(420.0, 600.0);
-
-  @override
   bool get lookupBlockCapture => false;
-
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
 
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
 
   @override
   String get globalDictCSS => '';
-
-  @override
-  Future<DictionarySearchResult> lookup(
-    LookupQuery query, {
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: query.rawTerm);
-  }
 }
 
 Map<String, Object?> _mapArguments(MethodCall call) {

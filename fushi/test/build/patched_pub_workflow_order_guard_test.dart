@@ -330,11 +330,28 @@ runs:
         'flutter pub get',
       );
       final String prepare = read('fushi/tool/dist_test/worker_prepare.sh');
+      // pub_key=$(git ls-files -s -- … | git hash-object --stdin)：取这条命令
+      // 本身（可跨行续写），看它把两套补丁机制的实现都算进去。
+      final RegExpMatch? keyMatch = RegExp(
+        r'pub_key=\$\(git ls-files(?:(?!git hash-object).)*git hash-object',
+        dotAll: true,
+      ).firstMatch(prepare);
       expect(
-        prepare,
-        contains('fushi/tool/patched_pub.dart | git hash-object'),
-        reason: 'pub.key 要随补丁机制本身变',
+        keyMatch,
+        isNotNull,
+        reason: 'worker_prepare.sh 的 pub_key 要经 git hash-object 算',
       );
+      final String keyCmd = keyMatch![0]!;
+      for (final String mechanism in <String>[
+        'fushi/tool/patched_pub.dart',
+        'fushi/tool/flutter_sdk_store.dart',
+      ]) {
+        expect(
+          keyCmd,
+          contains(mechanism),
+          reason: 'pub.key 要随补丁机制本身变（$mechanism）',
+        );
+      }
       final String bundle = _code(
         read('packages/fushi_server/tool/build_linux_bundle.sh'),
       );

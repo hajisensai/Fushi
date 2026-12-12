@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show
@@ -24,12 +25,12 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 歌词模式插图的画法（两套设计系统共用；逻辑见 lyrics_illustrations.dart）。
 //
@@ -264,11 +265,11 @@ class _IllustrationCard extends StatefulWidget {
   State<_IllustrationCard> createState() => _IllustrationCardState();
 }
 
-class _IllustrationCardState extends State<_IllustrationCard> {
+class _IllustrationCardState extends State<_IllustrationCard>
+    with StateResourceScope<_IllustrationCard> {
   /// 插图宽高比；解码前按常见竖版插图 0.7。
   double _aspect = 0.7;
   ImageStream? _stream;
-  ImageStreamListener? _listener;
 
   ImageProvider get _image {
     final int cache =
@@ -319,14 +320,13 @@ class _IllustrationCardState extends State<_IllustrationCard> {
       },
     );
     _stream = next..addListener(listener);
-    _listener = listener;
+    onTeardown(() => next.removeListener(listener), slot: #stream);
   }
 
   void _detach() {
-    final ImageStreamListener? listener = _listener;
-    if (listener != null) _stream?.removeListener(listener);
+    // 只经槽位摘：清单收尾还会再摘，流已销毁时重复 removeListener 会抛。
+    releaseSlot(#stream);
     _stream = null;
-    _listener = null;
   }
 
   @override
@@ -356,7 +356,6 @@ class _IllustrationCardState extends State<_IllustrationCard> {
   Widget build(BuildContext context) {
     final LyricsIllustrationController c = widget.controller;
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final double boxW = widget.width;
     final double boxH = widget.height;
     // contain：宽高比比框更宽就贴宽，否则贴高。
@@ -392,9 +391,9 @@ class _IllustrationCardState extends State<_IllustrationCard> {
             borderRadius: widget.borderRadius,
             boxShadow: <BoxShadow>[
               BoxShadow(
-                color: (glass ? Colors.black : cs.shadow).withValues(
-                  alpha: 0.28,
-                ),
+                color: FushiRoleColors.of(
+                  context,
+                ).shadow.withValues(alpha: 0.28),
                 blurRadius: 24,
                 offset: const Offset(0, 12),
               ),
@@ -799,7 +798,8 @@ class LyricsIllustrationViewer extends StatefulWidget {
       _LyricsIllustrationViewerState();
 }
 
-class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
+class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer>
+    with StateResourceScope<LyricsIllustrationViewer> {
   late final PageController _pages = PageController(
     initialPage: widget.initialIndex,
   );
@@ -816,15 +816,14 @@ class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onControllerChanged);
+    listenTo(widget.controller, _onControllerChanged, slot: #controller);
   }
 
   @override
   void didUpdateWidget(covariant LyricsIllustrationViewer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onControllerChanged);
-      widget.controller.addListener(_onControllerChanged);
+      listenTo(widget.controller, _onControllerChanged, slot: #controller);
     }
   }
 
@@ -843,7 +842,6 @@ class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onControllerChanged);
     _pages.dispose();
     for (final TransformationController z in _zoom.values) {
       z.dispose();
@@ -1244,18 +1242,10 @@ Widget _illustrationContextMenu(
   );
 }
 
-/// 插图工具按钮的悬浮面底色：悬浮面实色，不再半透明（Apple 2026-10-13 拍板：
-/// 系统材质实色；MD3：不透明 secondaryContainer）。
-Color _illustrationControlBg(BuildContext context) {
-  if (isGlassDesign(context)) return fushiGlassPlatformViewFallback(context);
-  return Theme.of(context).colorScheme.secondaryContainer;
-}
+/// 插图工具按钮的悬浮面底色（见 [fushiPlatformViewControlColors]）。
+Color _illustrationControlBg(BuildContext context) =>
+    fushiPlatformViewControlColors(context).background;
 
 /// 与 [_illustrationControlBg] 配对的前景色。
-Color _illustrationControlFg(BuildContext context) {
-  final ColorScheme cs = Theme.of(context).colorScheme;
-  if (isGlassDesign(context)) {
-    return cs.brightness == Brightness.dark ? Colors.white : Colors.black87;
-  }
-  return cs.onSecondaryContainer;
-}
+Color _illustrationControlFg(BuildContext context) =>
+    fushiPlatformViewControlColors(context).foreground;

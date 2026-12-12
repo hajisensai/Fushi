@@ -55,7 +55,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '/fake/$bookKey.epub',
-        extractDir: '/fake/$bookKey',
+        extractDir: rootRegistry.toStored('/fake/$bookKey'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -382,7 +382,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );
@@ -430,7 +430,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );

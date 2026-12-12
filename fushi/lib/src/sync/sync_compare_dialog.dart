@@ -9,6 +9,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
+    show kRestorePointReasonSyncDownload, takePreOperationRestorePoint;
 import 'package:fushi/src/sync/book_change_gate.dart'
     show publishOwnBookManifestAfterBookSync;
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
@@ -24,6 +26,8 @@ import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/paged_book_sync_position.dart';
 import 'package:fushi/src/sync/position_converter.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
@@ -64,6 +68,7 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/sync/synced_book_import.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
@@ -109,11 +114,10 @@ class SyncCompareEntry {
   /// `/api/library/books/<title>`，不能交给 [importRemoteBookFolder]。
   final String? remoteLiveTitle;
 
-  /// 这一行的书级进度是否参与同步（BUG-5359）。互联通道上与 sweep / 退出书同步
-  /// 同一个判据 [InterconnectBookProgressSync.syncsBookProgress]：章节式互联漫画的
-  /// `reader_positions` 只是「当前章第几页」，没有可与 host 对齐的书级进度。为
-  /// false 时书级进度不判方向、不报冲突（[hasConflict] / [isSynced] /
-  /// [autoDirection]），「应用」也不碰书级端点；有声书断点照常走它自己的维度。
+  /// 这一行的书级进度是否参与同步（BUG-5359）。两个通道、sweep、退出书同步同一个判据
+  /// [BookProgressShape.hasBookLevel]：章节式漫画没有书级进度（设计 §3.9）。为 false
+  /// 时书级进度不判方向、不报冲突（[hasConflict] / [isSynced] / [autoDirection]），
+  /// 「应用」也不碰书级端点；有声书断点照常走它自己的维度。
   final bool syncsBookProgress;
 
   /// 该远端文件夹是否含可下载的书内容（`.epub` / `.manga.zip`）。仅对「远端独有」书有意义：为 false
@@ -282,6 +286,21 @@ Future<bool> _remoteFolderHasContent(
   }
 }
 
+/// host 是否宣告 progress-only 记录（`liveLibrary.progressOnly`）。能力表读不到时按不支持
+/// 处理、记诊断：这只决定对比弹窗多不多列几行 live 行，与 bind 失败同纪律。
+Future<bool> _hostKeepsProgressOnly(InterconnectSyncBackend backend) async {
+  try {
+    return (await backend.hostCapabilities()).has(HostCapability.progressOnly);
+  } catch (e) {
+    developer.log(
+      'Failed to read host capabilities for progress-only rows',
+      error: e,
+      name: 'SyncCompare',
+    );
+    return false;
+  }
+}
+
 /// Test seam for [_fetchCompareData] (the production builder is private).
 @visibleForTesting
 Future<List<SyncCompareEntry>> fetchCompareDataForTest(
@@ -396,11 +415,22 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
         name: 'SyncCompare',
       );
     }
+    // host 没有的书：host 宣告了 progress-only（设计稿 2026-11-28 §6.4）时，可记录的书
+    // （[progressOnlyEligibleBook]）照样按 live 行判定——两台设备首次同步前各读过一段，
+    // 那份冲突只在这里能解；不列的话 sweep 报了冲突、弹窗里却什么都没有。
+    final bool progressOnly =
+        bound &&
+        localBooks.any(
+          (EpubBookRow b) =>
+              !liveByTitle.containsKey(b.title) && progressOnlyEligibleBook(b),
+        ) &&
+        await _hostKeepsProgressOnly(host);
     final List<EpubBookRow> liveJobs = <EpubBookRow>[
       if (bound)
         for (final EpubBookRow b in localBooks)
-          if (liveByTitle.containsKey(b.title) &&
-              _rowSyncsBookProgress(backend, b))
+          if ((liveByTitle.containsKey(b.title) ||
+                  (progressOnly && progressOnlyEligibleBook(b))) &&
+              b.progressShape.hasBookLevel)
             b,
     ];
     for (var i = 0; i < liveJobs.length; i += batchSize) {
@@ -446,7 +476,7 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
 
     if (local != null) {
       try {
-        final pos = await db.getReaderPosition(local.uid);
+        final BookPosition? pos = await db.getBookPosition(local.uid);
         if (pos != null) {
           if (isPagedSyncBook(local)) {
             // 漫画 / PDF：sectionIndex 是页码，字符表为空（按字符折算恒 0%）。
@@ -479,7 +509,9 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
           ).localValue(liveAudioKey);
           localAudioMs = liveLocalAudio.positionMs;
         } else {
-          localAudioMs = await repo.getAudiobookPosition(local.bookKey);
+          localAudioMs = (await AudiobookStateStore(
+            db,
+          ).position(local.bookKey)).positionMs;
         }
         if (localAudioMs == 0) localAudioMs = null;
       } catch (e) {
@@ -561,8 +593,7 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
         bookKey: local?.bookKey,
         remoteFolderId: remote?.id,
         remoteLiveTitle: live?.title,
-        syncsBookProgress:
-            local == null || _rowSyncsBookProgress(backend, local),
+        syncsBookProgress: local == null || local.progressShape.hasBookLevel,
         remoteHasContent: remoteHasContent,
         remoteAudioBookId: remoteData?.audioBookId,
         remoteLiveAudiobookKey: local == null
@@ -1129,6 +1160,8 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
           if (imported) applied++;
         } on DuplicateImportCancelledException {
           // 良性：本机已有同名书，跳过。
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } catch (e, stack) {
           errors.add(entry.title);
           failureReasons[entry.title] = friendlySyncErrorDetail(e);
@@ -1262,13 +1295,6 @@ Future<SyncCompareApplyResult> applySyncCompareChoices({
   });
 }
 
-/// 对比表这一行的书级进度是否参与同步：加载（live 探测、方向 / 冲突判定）与「应用」
-/// 共用这一个判据（BUG-5359）。互联通道按 [InterconnectBookProgressSync.syncsBookProgress]
-/// （sweep / 退出书同步同一判据）；云通道恒参与。
-bool _rowSyncsBookProgress(SyncRemote backend, EpubBookRow book) =>
-    liveHostOf(backend) == null ||
-    InterconnectBookProgressSync.syncsBookProgress(book);
-
 /// 互联通道上应用一本书的选择：书进度按选择经 live 端点落地；有声书断点走它自己的
 /// 三方判定（[_applyLiveAudioChoice]，BUG-4433），不跟随书的选择。
 ///
@@ -1285,9 +1311,9 @@ Future<SyncApplyOutcome> _applyLiveChoice({
   required bool syncAudioBook,
 }) async {
   bool wrote = false;
-  // 书级进度资格与加载期同一个判据（[_rowSyncsBookProgress]，BUG-5359）：章节式
+  // 书级进度资格与加载期同一个判据（[BookProgressShape.hasBookLevel]，BUG-5359）：章节式
   // 互联漫画没有书级进度，走到 host 读写会抛 ArgumentError，连带短路下面的有声书。
-  if (_rowSyncsBookProgress(backend, book) &&
+  if (book.progressShape.hasBookLevel &&
       (entry.liveAction != null || entry.remoteLiveTitle != null)) {
     wrote = await _applyLiveProgressChoice(
       db: db,
@@ -1727,6 +1753,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           await _applyChoices();
         }
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       if (mounted) setState(() => _error = friendlySyncError(e));
     }
@@ -1769,6 +1797,10 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     // Only the books the user chose to sync count toward progress.
     final actionable = entries.where(_isActionable).toList();
     final total = actionable.length;
+    // 「用远端」会拿远端的进度 / 内容覆盖本机：先拍一个操作前还原点，覆盖错了能从还原点页回去。
+    final bool overwritesLocal = actionable.any(
+      (SyncCompareEntry e) => _choices[e.title] == SyncChoice.useRemote,
+    );
 
     setState(() {
       _applying = true;
@@ -1776,6 +1808,9 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
       _progressLabel = null;
     });
     try {
+      if (overwritesLocal) {
+        await takePreOperationRestorePoint(kRestorePointReasonSyncDownload);
+      }
       // Apply runs real network writes (downloads/uploads/deletes) on the shared
       // singleton backend, so it is serialized against any in-flight sync inside
       // [applySyncCompareChoices] (BUG-083).
@@ -1809,6 +1844,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
         }
         Navigator.pop(context, result.applied);
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -1855,6 +1892,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
           _progressLabel = null;
         });
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -2225,7 +2264,7 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     final Widget chip = FushiFilterChip(
       label: Text('${t.sync_compare_only_conflicts} · $_conflictCount'),
       selected: _filterConflicts,
-      accentColor: isGlassDesign(context) ? null : theme.colorScheme.error,
+      tone: FushiFilterChipTone.alert,
       onSelected: (bool value) => setState(() => _filterConflicts = value),
     );
     if (FushiFocusRoot.maybeControllerOf(context) == null) return chip;
@@ -2298,9 +2337,8 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
   }) {
     final ColorScheme cs = theme.colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final Color accent = isConflict
-        ? (apple ? appleColorsOf(context).destructive : cs.error)
+        ? (FushiRoleColors.of(context).destructive)
         : cs.primary;
     return SliverPersistentHeader(
       pinned: true,
@@ -2376,9 +2414,6 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     // Apple：iOS 不铺粉色错误底块——冲突条目只用 destructive 细描边 + 标题旁
     // 单色警示图标区分。M3E：分段卡片（组内首尾大圆角、行间 2px），冲突行
     // errorContainer 描边 + 警示徽标。
-    final FushiAppleColors? apple = isGlassDesign(context)
-        ? appleColorsOf(context)
-        : null;
     final bool? winnerLocal = _winnerIsLocal(entry);
     return FushiCard(
       grouped: true,
@@ -2389,7 +2424,7 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       borderColor: !isConflict
           ? null
-          : (apple?.destructive.withValues(alpha: 0.45) ?? cs.errorContainer),
+          : FushiRoleColors.of(context).conflictOutline,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2415,7 +2450,7 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
                   child: FushiIcon(
                     FushiIcons.warning,
                     size: 18,
-                    color: apple?.destructive ?? cs.error,
+                    color: FushiRoleColors.of(context).destructive,
                   ),
                 ),
               if (entry.remoteFolderId != null ||
@@ -2593,33 +2628,41 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
   /// 行首方向徽标：36 见方的 tonal 圆块 + 方向图标，颜色随方向 / 裁决弹簧过渡。
   Widget _directionIcon(SyncCompareEntry entry, ThemeData theme) {
     final cs = theme.colorScheme;
-    final bool apple = isGlassDesign(context);
-    // Apple：tertiary 映射成系统橙（警示色），上传不是警示——两个方向都用强调色，
-    // 靠图标形状区分；MD3 保持 primary / tertiary 两色。
-    final Color uploadColor = apple
-        ? appleColorsOf(context).accent
-        : cs.tertiary;
+    final _DirectionGlyphStyle style = fushiStyleBySkin<_DirectionGlyphStyle>(
+      context,
+      // MD3：tonal 圆块上的 on-container 色。
+      material: () => _DirectionGlyphStyle(
+        upload: cs.onTertiaryContainer,
+        download: cs.onPrimaryContainer,
+      ),
+      // Apple：tertiary 映射成系统橙（警示色），上传不是警示——上传用强调色、下载用
+      // primary，靠图标形状区分。
+      apple: () => _DirectionGlyphStyle(
+        upload: appleColorsOf(context).accent,
+        download: cs.primary,
+      ),
+    );
     final choice = _choices[entry.title] ?? SyncChoice.skip;
     final IconData icon;
     final Color color;
     final Color container;
     if (choice == SyncChoice.useLocal) {
       icon = FushiIcons.cloudUpload;
-      color = apple ? uploadColor : cs.onTertiaryContainer;
+      color = style.upload;
       container = cs.tertiaryContainer;
     } else if (choice == SyncChoice.useRemote) {
       icon = FushiIcons.cloudDownload;
-      color = apple ? cs.primary : cs.onPrimaryContainer;
+      color = style.download;
       container = cs.primaryContainer;
     } else {
       switch (entry.autoDirection) {
         case SyncDirection.importFromTtu:
           icon = FushiIcons.cloudDownload;
-          color = apple ? cs.primary : cs.onPrimaryContainer;
+          color = style.download;
           container = cs.primaryContainer;
         case SyncDirection.exportToTtu:
           icon = FushiIcons.cloudUpload;
-          color = apple ? uploadColor : cs.onTertiaryContainer;
+          color = style.upload;
           container = cs.tertiaryContainer;
         case SyncDirection.synced:
           icon = FushiIcons.success;
@@ -2628,16 +2671,22 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
       }
     }
     final Widget glyph = FushiIcon(icon, size: 18, color: color);
-    if (apple || isEinkTheme(context)) return glyph;
-    final FushiMotionScheme motion = context.fushiMotion;
-    return AnimatedContainer(
-      duration: motion.effectsDefault.duration,
-      curve: motion.effectsDefault.curve,
-      width: 32,
-      height: 32,
-      decoration: BoxDecoration(color: container, shape: BoxShape.circle),
-      alignment: Alignment.center,
-      child: glyph,
+    // Apple 与墨水屏只画字形；M3E 落在随方向弹簧过渡的 tonal 圆块里。
+    return FushiSkinSwitch(
+      apple: (_) => glyph,
+      material: (BuildContext context) {
+        if (isEinkTheme(context)) return glyph;
+        final FushiMotionScheme motion = context.fushiMotion;
+        return AnimatedContainer(
+          duration: motion.effectsDefault.duration,
+          curve: motion.effectsDefault.curve,
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(color: container, shape: BoxShape.circle),
+          alignment: Alignment.center,
+          child: glyph,
+        );
+      },
     );
   }
 
@@ -2767,21 +2816,30 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
     final FushiMotionScheme motion = context.fushiMotion;
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
     final Color container;
     final Color onContainer;
     if (highlighted) {
-      container = eink
-          ? cs.surface
-          : apple
-          ? appleColorsOf(context).accent.withValues(alpha: 0.15)
-          : cs.primaryContainer;
-      onContainer = eink
-          ? cs.onSurface
-          : apple
-          ? appleColorsOf(context).accent
-          : cs.onPrimaryContainer;
+      final _PickedBlockStyle picked = fushiStyleBySkin<_PickedBlockStyle>(
+        context,
+        // M3E：primaryContainer 色块；墨水屏纸色底 + 正文色。
+        material: () => eink
+            ? _PickedBlockStyle(fill: cs.surface, ink: cs.onSurface)
+            : _PickedBlockStyle(
+                fill: cs.primaryContainer,
+                ink: cs.onPrimaryContainer,
+              ),
+        // Apple：强调色 15% 淡染 + 强调色字。
+        apple: () {
+          final Color accent = appleColorsOf(context).accent;
+          return _PickedBlockStyle(
+            fill: accent.withValues(alpha: 0.15),
+            ink: accent,
+          );
+        },
+      );
+      container = picked.fill;
+      onContainer = picked.ink;
     } else {
       container = eink ? cs.surface : cs.surfaceContainerHigh;
       onContainer = cs.onSurfaceVariant;
@@ -2958,4 +3016,22 @@ class _CompareSectionHeaderDelegate extends SliverPersistentHeaderDelegate {
   @override
   bool shouldRebuild(_CompareSectionHeaderDelegate oldDelegate) =>
       oldDelegate.child != child || oldDelegate.height != height;
+}
+
+/// 行首方向徽标的字形色（上传 / 下载）。
+@immutable
+final class _DirectionGlyphStyle implements FushiSkinStyle {
+  const _DirectionGlyphStyle({required this.upload, required this.download});
+
+  final Color upload;
+  final Color download;
+}
+
+/// 被选中（将要采用的）一侧分段块的底与字色。
+@immutable
+final class _PickedBlockStyle implements FushiSkinStyle {
+  const _PickedBlockStyle({required this.fill, required this.ink});
+
+  final Color fill;
+  final Color ink;
 }

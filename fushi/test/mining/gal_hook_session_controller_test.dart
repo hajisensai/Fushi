@@ -30,6 +30,11 @@ import 'package:path/path.dart' as p;
 import '../helpers/source_guard.dart';
 import '../helpers/real_until.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 void main() {
   // BUG-1027 音轨快照自动刷新会在会话激活后触发（未 mock 的）voice_hook channel 的
   // listAudioTracks——必须先初始化 binding，让调用以 MissingPluginException 收敛为
@@ -1850,9 +1855,11 @@ void main() {
         reason: 'retained engine helper must still accept Luna thread choices',
       );
 
+      // 等这一行的回环取音落定（取到切片 → 标 fallback → 人声检测改写 reason）：
+      // grabRecentCalls 在 grabRecent 一被调用就涨，那时行还停在 pending。
       await untilReal(
-        () => loopback.grabRecentCalls != 0,
-        what: 'loopback.grabRecentCalls != 0',
+        () => _loopbackVoiceSettled(service),
+        what: '回环语音落定到唯一一行',
       );
       expect(service.entries, hasLength(1));
       expect(service.entries.single.text, 'やめろ化け物め！');
@@ -2014,11 +2021,11 @@ void main() {
         const ExternalWindowInfo(hwnd: 7, pid: 19332, title: 'manosaba'),
       );
       expect(await controller.selectTextThread(99), isTrue);
+      // 等人声检测改写完 reason（不是等 grabRecent 被调用、再睡 5ms 猜它写完了）。
       await untilReal(
-        () => loopback.grabRecentCalls != 0,
-        what: 'loopback.grabRecentCalls != 0',
+        () => _loopbackVoiceSettled(service),
+        what: '回环语音落定到唯一一行',
       );
-      await Future<void>.delayed(const Duration(milliseconds: 5));
       expect(
         service.entries.single.fallbackReason,
         kGalLoopbackVoiceUnverifiedReason,
@@ -2189,8 +2196,8 @@ void main() {
         () => service.entries.isNotEmpty,
         what: 'service.entries.isNotEmpty',
       );
-      expect(card['audio_backend'], 'resource_audio');
       expect(service.entries.single.audioBackend, 'game_resource');
+      expect(card['audio_backend'], 'resource_audio');
       expect(
         service.entries.single.audioStatus,
         TexthookerLineAudioStatus.matched,
@@ -2760,9 +2767,14 @@ void main() {
       ],
     );
     // 统计日边界 4 点、当前 02:30 → 段应记到「昨日」的 dateKey。
-    final int savedResetHour = FushiDatabase.statDayResetHour;
-    FushiDatabase.statDayResetHour = 4;
-    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    final int savedResetHour = _kCal.dayResetHour;
+    _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
+    addTearDown(
+      () => _kCal = StatCalendar(
+        dayResetHour: savedResetHour,
+        weekStartDay: _kCal.weekStartDay,
+      ),
+    );
     final DateTime now = DateTime(2026, 9, 16, 2, 30);
     final GalHookSessionController controller = _buildAttachedLibraryController(
       service: service,
@@ -2857,7 +2869,8 @@ void main() {
     await controller.startOcrCapture(
       const ExternalWindowInfo(hwnd: 8, pid: 909, title: '窗口标题'),
       region: GalOcrRegion.defaultDialogue,
-      recognize: (Uint8List rgba, int width, int height) async => '',
+      recognize: (Uint8List rgba, int width, int height) async =>
+          const GalOcrRecognition(''),
     );
     emitLine('今日はとても'); // 6 字
     emitLine('今日はとてもいい天気ですね'); // 整句 13 字
@@ -2919,7 +2932,7 @@ void main() {
       endpointListenable: endpoints,
       endpointStatusLoader: () => const <TexthookerEndpointStatus>[],
     );
-    controller.attachActivityDatabase(() => db);
+    controller.attachActivityDatabase(() => db, calendar: () => _kCal);
 
     await controller.startAttachedCapture(
       const ExternalWindowInfo(hwnd: 8, pid: 909, title: 'サノバウィッチ'),
@@ -2993,7 +3006,7 @@ void main() {
       endpointListenable: endpoints,
       endpointStatusLoader: () => const <TexthookerEndpointStatus>[],
     );
-    controller.attachActivityDatabase(() => db);
+    controller.attachActivityDatabase(() => db, calendar: () => _kCal);
 
     final GalHookLaunchResult result = await controller.launchGame(
       r'D:\Games\LegacyName.exe',
@@ -3282,7 +3295,7 @@ void _playTrackerLaunchWiring() {
             );
           },
     );
-    controller.attachActivityDatabase(() => db);
+    controller.attachActivityDatabase(() => db, calendar: () => _kCal);
     return (
       controller: controller,
       probe: probe,
@@ -3298,8 +3311,8 @@ void _playTrackerLaunchWiring() {
       GalgamesCompanion.insert(
         id: 'galgame-row-42',
         name: '统一后的显示名',
-        exePath: gameExe,
-        workdir: gameDir,
+        exePath: rootRegistry.toStored(gameExe),
+        workdir: rootRegistry.toStored(gameDir),
         addedAt: 0,
       ),
     );
@@ -3317,10 +3330,18 @@ void _playTrackerLaunchWiring() {
   test('P4 B1：库页启动接线游玩计时，游戏进程退出自动结算落库', () async {
     // 重置整点设成 23：除 23 点那一小时外，统计日都比日历日早一天，按日历日写的
     // 日键会和 statDateKeyOf 对不上（BUG-5700）。
-    final int savedResetHour = FushiDatabase.statDayResetHour;
-    FushiDatabase.statDayResetHour = 23;
-    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    final int savedResetHour = _kCal.dayResetHour;
+    _kCal = StatCalendar(dayResetHour: 23, weekStartDay: _kCal.weekStartDay);
+    addTearDown(
+      () => _kCal = StatCalendar(
+        dayResetHour: savedResetHour,
+        weekStartDay: _kCal.weekStartDay,
+      ),
+    );
     final FushiDatabase db = await openDbWithGame();
+    // 游玩会话行的日键由 DB 按激活配置的偏好派生（resolveActiveStatCalendar），时钟段按
+    // 注入的历法——两边是同一份设置。
+    await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(23));
     final harness = buildHarness(db);
 
     final GalHookLaunchResult result = await harness.controller.launchGame(
@@ -3356,9 +3377,7 @@ void _playTrackerLaunchWiring() {
     expect(
       session.dateKey,
       // 与学习段同一语义：endMs 所属的统计日（跟随重置整点，BUG-5700）。
-      FushiDatabase.statDateKeyOf(
-        DateTime.fromMillisecondsSinceEpoch(session.endMs),
-      ),
+      _kCal.dateKeyOf(DateTime.fromMillisecondsSinceEpoch(session.endMs)),
     );
 
     // v92：游玩时长只落 galgame_sessions 这一张事实表；首页活动流 / 热力图从它
@@ -3697,7 +3716,7 @@ void _playTrackerAttachWiring() {
             );
           },
     );
-    controller.attachActivityDatabase(() => db);
+    controller.attachActivityDatabase(() => db, calendar: () => _kCal);
     return (
       controller: controller,
       probe: probe,
@@ -3714,8 +3733,8 @@ void _playTrackerAttachWiring() {
         GalgamesCompanion.insert(
           id: 'galgame-attached-7',
           name: '附着的游戏',
-          exePath: gameExe,
-          workdir: gameDir,
+          exePath: rootRegistry.toStored(gameExe),
+          workdir: rootRegistry.toStored(gameDir),
           addedAt: 0,
         ),
       );
@@ -3829,8 +3848,8 @@ void _playTrackerAttachWiring() {
       GalgamesCompanion.insert(
         id: 'galgame-launched-1',
         name: '先启动的游戏',
-        exePath: p.join(gameDir, 'launched.exe'),
-        workdir: gameDir,
+        exePath: rootRegistry.toStored(p.join(gameDir, 'launched.exe')),
+        workdir: rootRegistry.toStored(gameDir),
         addedAt: 0,
       ),
     );
@@ -4106,17 +4125,12 @@ void _bug950Guard() {
     /// 等某个会话事件出现（重试走真实计时器，固定睡眠在忙机器上会假失败）。
     Future<void> waitForEvent(
       GalHookSessionController controller,
-      String code, {
-      Duration timeout = const Duration(seconds: 5),
-    }) async {
-      final DateTime deadline = DateTime.now().add(timeout);
-      while (DateTime.now().isBefore(deadline)) {
-        if (controller.events.any((GalHookEvent e) => e.code == code)) return;
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      fail(
-        '等不到会话事件 $code；实际事件：'
-        '${controller.events.map((GalHookEvent e) => e.code).toList()}',
+      String code,
+    ) async {
+      await untilReal(
+        () => controller.events.any((GalHookEvent e) => e.code == code),
+        what: '会话事件 $code',
+        interval: const Duration(milliseconds: 10),
       );
     }
 
@@ -5166,16 +5180,17 @@ void _bug950Guard() {
       int threadId,
       int lines,
     ) async {
-      for (int i = 0; i < 200; i++) {
+      TexthookerTextThread? reached;
+      await untilReal(() {
         final Iterable<TexthookerTextThread> found = service.textThreads.where(
           (TexthookerTextThread t) => t.nativeThreadId == threadId,
         );
         if (found.isNotEmpty && found.first.observedLineCount >= lines) {
-          return found.first;
+          reached = found.first;
         }
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      fail('thread $threadId never reached $lines lines');
+        return reached != null;
+      }, what: 'thread $threadId 到达 $lines 行');
+      return reached!;
     }
 
     test(
@@ -5816,8 +5831,8 @@ Future<FushiDatabase> _openDbWithLibraryGame() async {
     GalgamesCompanion.insert(
       id: _kLiveGameId,
       name: _kLiveGameName,
-      exePath: _kLiveGameExe,
-      workdir: r'C:\Games\Live',
+      exePath: rootRegistry.toStored(_kLiveGameExe),
+      workdir: rootRegistry.toStored(r'C:\Games\Live'),
       addedAt: 0,
     ),
   );
@@ -5871,7 +5886,7 @@ GalHookSessionController _buildAttachedLibraryController({
           isWindows: false,
         ),
   );
-  controller.attachActivityDatabase(() => db);
+  controller.attachActivityDatabase(() => db, calendar: () => _kCal);
   return controller;
 }
 
@@ -6212,6 +6227,15 @@ Future<void> _until(bool Function() condition) async {
   await untilReal(condition, what: 'condition()');
 }
 
+/// 唯一一行的回环取音已落定：取到切片标成 fallback，且人声检测已把「检测中」改写成
+/// 结论（[GalHookSessionController] 的 `_classifyLoopbackLineVoice`）。
+bool _loopbackVoiceSettled(TexthookerService service) {
+  final TexthookerLineEntry? line = service.entries.singleOrNull;
+  return line != null &&
+      line.audioStatus == TexthookerLineAudioStatus.fallback &&
+      line.fallbackReason != kGalLoopbackVoiceCheckingReason;
+}
+
 void _tyranoDomSessionTests() {
   group('TyranoScript DOM source wiring', () {
     late TexthookerService service;
@@ -6435,8 +6459,9 @@ void _tyranoDomSessionTests() {
           threadId: 5,
         ),
       );
+      // 屏障：轮询串行，以 seq 2 为起点的下一轮 poll 发出时，含 seq 2 的那批已整批
+      // 消费完（_consumeTextLane 持 _pollInFlight 同步走完一批）。
       await _until(() => engine.pollCursors.contains(2));
-      await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(
         service.entries.map((TexthookerLineEntry e) => e.text),
         isNot(contains('synthetic engine line two')),
@@ -6750,6 +6775,7 @@ void _tyranoDomVoiceTests() {
       // 同一原件在同一句里重放不算第二条语音。
       dom.emitVoice(_voiceEvent('./data/sound/vo/lily/3.ogg', lineSeq: 3));
       dom.emit(_voicedFrame('synthetic three', generation: 1, lineSeq: 3));
+      // 屏障：两条语音都已落库（voice_stored ×2），两次取件必已完成。
       await _until(
         () =>
             service.entries.isNotEmpty &&
@@ -6872,6 +6898,7 @@ void _tyranoDomVoiceTests() {
       sources.single.emit(
         _voicedFrame('synthetic bad', generation: 1, lineSeq: 5),
       );
+      // 屏障：记下 voice_unpaired 诊断即这一句的配对已判定为不配。
       await _until(
         () => controller.events.any(
           (GalHookEvent e) => e.code == 'tyrano_dom.voice_unpaired',

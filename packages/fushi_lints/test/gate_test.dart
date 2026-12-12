@@ -726,10 +726,19 @@ plugins:
       write('packages/fushi_core/analysis_options.yaml', mounted);
       write('packages/fushi_core/lib/b.dart', '');
       final List<RatchetedRule> rules = fushiRules();
-      // 作用域只盖一个子目录 / 一个文件的规则：在它的作用域里放一个文件。
+      // 作用域只盖一个子目录 / 一个文件的规则：在它的作用域里放一个文件；作用域在别的包里的
+      // 规则（只管命令行 / 服务端包的 fushi_exit_code_from_table 等），那个包也挂上插件。
       for (final RatchetedRule rule in rules) {
-        if (!rule.ledger.scope.first.startsWith('fushi/')) continue;
         final String place = rule.ledger.scope.first;
+        final RegExpMatch? package = RegExp(r'^packages/([^/]+)/')
+            .firstMatch(place);
+        if (package != null) {
+          final String root = 'packages/${package.group(1)}';
+          write('$root/pubspec.yaml', 'name: ${package.group(1)}\n');
+          write('$root/analysis_options.yaml', mounted);
+        } else if (!place.startsWith('fushi/')) {
+          continue;
+        }
         write(place.endsWith('.dart') ? place : '${place}a.dart', '');
       }
       final MountSurvey survey = check(rules);

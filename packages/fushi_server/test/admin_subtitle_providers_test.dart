@@ -36,6 +36,7 @@ import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
 import 'support/shelf_admin_invoke.dart';
+import 'support/poll_until.dart';
 
 /// 在线字幕来源的设置入口（WebUI「设置」页 / `PUT /api/admin/settings` /
 /// `ctl settings`）：写与 app 同名的偏好键；key / 密码永不回显；留空 = 不改、
@@ -558,7 +559,9 @@ void main() {
         originalRelativePath: p.basename(video.path),
         currentRelativePath: p.basename(video.path),
         targetRelativePath: Value<String?>(p.basename(video.path)),
-        finalAbsolutePath: Value<String?>(video.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(video.path),
+        ),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(2),
@@ -585,18 +588,22 @@ void main() {
         targetSourceId: Value<int?>(sourceId),
         organizationPolicy: const Value<String>('library'),
         subtitlePolicy: const Value<String>('bestEffort'),
+        // 发布载荷（v184）：字幕阶段按它判有没有散装视频，缺了任务直接 needsAttention。
+        releasePayload: const Value<String?>('loose'),
         lifecycle: const Value<String>(VideoDownloadJobLifecycle.active),
         stage: const Value<String>(VideoDownloadJobStage.subtitle),
         createdAt: now,
         updatedAt: now,
       ),
     );
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (DateTime.now().isBefore(deadline)) {
-      final VideoDownloadJobRow? row = await db.getVideoDownloadJob(jobId);
-      if (row != null && row.stage != VideoDownloadJobStage.subtitle) break;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    await pollUntil(
+      () async {
+        final VideoDownloadJobRow? row = await db.getVideoDownloadJob(jobId);
+        return row != null && row.stage != VideoDownloadJobStage.subtitle;
+      },
+      reason: '任务离开 subtitle 阶段',
+      interval: const Duration(milliseconds: 20),
+    );
     final List<_RecordingProvider> searched = <_RecordingProvider>[
       for (final _RecordingProvider p in built)
         if (p.searchCalls > 0) p,

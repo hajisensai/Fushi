@@ -20,6 +20,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 
 void main() {
@@ -28,24 +30,19 @@ void main() {
   /// 各包 `lib/`（加服务端 / CLI 的 `bin/`）下的全部 Dart 源码，相对仓库根的 posix 路径。
   Map<String, String> sources() {
     final Map<String, String> out = <String, String>{};
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(root, 'fushi', 'lib')),
-      for (final FileSystemEntity e in Directory(
-        p.join(root, 'packages'),
-      ).listSync())
-        if (e is Directory) ...<Directory>[
-          Directory(p.join(e.path, 'lib')),
-          Directory(p.join(e.path, 'bin')),
-        ],
+    final List<String> binRoots = <String>[
+      for (final FileSystemEntity e in Directory('../packages').listSync())
+        if (e is Directory && Directory('${e.path}/bin').existsSync())
+          '${e.path.replaceAll(r'\', '/')}/bin',
     ];
-    for (final Directory dir in roots) {
-      if (!dir.existsSync()) continue;
-      for (final FileSystemEntity f in dir.listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        if (f.path.endsWith('.g.dart')) continue;
-        out[p.posix.joinAll(p.split(p.relative(f.path, from: root)))] = f
-            .readAsStringSync();
-      }
+    for (final SourceFile f in <SourceFile>[
+      ...productDartSources(),
+      ...<SourceFile>[
+        for (final String corpusRoot in binRoots)
+          ...dartSourcesUnder(corpusRoot),
+      ],
+    ]) {
+      out[_repoRel(f.path)] = f.text;
     }
     return out;
   }
@@ -278,14 +275,19 @@ void main() {
     // 宿主的 spec 派生落定。去掉这一等（F4 的变异）这里就红。
     expect('_send<T>(command)'.allMatches(isolate).length, 3);
     expect(isolate, contains('Future<T> request<T>(_ControlCmd command) =>'));
-    final int content = isolate.indexOf(
-      'Future<T> content<T>(_ContentCmd command) {',
-    );
-    expect(content, greaterThan(0));
-    final String body = isolate.substring(
-      content,
-      isolate.indexOf('\n  }\n', content),
-    );
+    // 按语法树取（BUG-5876）：引擎库 = fushidicts.dart 主壳 + engine_isolate.dart 等 part。
+    final String body = DartSource.library(
+      p.join(
+        root,
+        'packages',
+        'fushi_dictionary',
+        'lib',
+        'src',
+        'engine',
+        'fushidicts.dart',
+      ),
+    ).declarationCode('content', owner: '_EngineClient');
+    expect(body, startsWith('Future<T> content<T>(_ContentCmd command) {'));
     expect(body, contains('FushiDicts._specDerivation == null'));
     expect(body, contains('FushiDicts._derivationSettled().then('));
     // 门面上的内容命令一律经 _content（参数类型是 _ContentCmd，传控制命令编不过）。
@@ -300,32 +302,43 @@ void main() {
   });
 
   test('app 的元数据写入不同步盘点磁盘，装载 spec 只在一处派生', () {
-    final String app = File(
-      p.join(root, 'fushi', 'lib', 'src', 'models', 'app_model.dart'),
-    ).readAsStringSync();
+    // 装载排期在查词服务里；AppModel 只是装配（两份一起算「app 里只在一处派生」）。
+    final String app =
+        <String>['app_model.dart', 'dictionary_lookup_service.dart']
+            .map(
+              (String name) => File(
+                p.join(root, 'fushi', 'lib', 'src', 'models', name),
+              ).readAsStringSync(),
+            )
+            .join('\n');
     final String code = codeOf(app);
     // 元数据写入的回调体里不许出现任何同步盘点（`*Sync(`）：它只登记一次异步派生。
-    final int rebuild = code.indexOf('void _rebuildDictPathsCache() {');
-    expect(rebuild, greaterThan(0));
-    final String rebuildBody = code.substring(
-      rebuild,
-      code.indexOf('\n  }\n', rebuild),
+    // 两个入口都按语法树在查词服务里取（BUG-5876）。
+    final DartSource service = DartSource.library(
+      p.join(
+        root,
+        'fushi',
+        'lib',
+        'src',
+        'models',
+        'dictionary_lookup_service.dart',
+      ),
+    );
+    final String rebuildBody = service.declarationCode(
+      'requestEngineReschedule',
+      owner: 'DictionaryLookupService',
     );
     expect(
       RegExp(r'\w+Sync\(').allMatches(rebuildBody).map((m) => m.group(0)),
       isEmpty,
-      reason: '_rebuildDictPathsCache 在元数据写入那一帧里跑，不得读盘',
+      reason: 'requestEngineReschedule 在元数据写入那一帧里跑，不得读盘',
     );
-    expect(rebuildBody, contains('_scheduleDictPathsAsync()'));
+    expect(rebuildBody, contains('scheduleEngine()'));
     // 派生有界（F7）：盘点套预算，且无论超时 / 抛异常都让登记给引擎的那份落定——
     // 否则之后的每一次查词都跟着挂起。
-    final int derive = code.indexOf(
-      'Future<bool> _scheduleDictPathsAsync() async {',
-    );
-    expect(derive, greaterThan(0));
-    final String deriveBody = code.substring(
-      derive,
-      code.indexOf('\n  }\n', derive),
+    final String deriveBody = service.declarationCode(
+      'scheduleEngine',
+      owner: 'DictionaryLookupService',
     );
     expect(
       deriveBody,
@@ -351,71 +364,96 @@ void main() {
     );
   });
 
-  group('本机用户查词只有 AppModel.lookup(LookupQuery) 一个入口', () {
-    test('AppModel 不再有 searchDictionary 一族；公开的查词入口恰好一个', () {
-      // 按语法树取 AppModel 的方法声明：返回类型是 `Future<DictionarySearchResult>`（可空也算）的
-      // 就是查词入口。
-      final CompilationUnit unit = DartSource.file(
-        'lib/src/models/app_model.dart',
-      ).unit;
-      final List<MethodDeclaration> entries = <MethodDeclaration>[
-        for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit))
-          if (ownerOf(m) == 'AppModel' &&
-              !m.isGetter &&
-              !m.isSetter &&
-              _isLookupResultFuture(m.returnType))
-            m,
-      ];
+  group('本机用户查词只有 DictionaryLookupService.lookup(LookupQuery) 一个入口', () {
+    test('查词入口只在查词服务上：本机用户一个、替对端一个，都只收 LookupQuery', () {
+      // 按语法树取方法声明：返回类型是 `Future<DictionarySearchResult>`（可空也算）的就是
+      // 查词入口。
+      List<MethodDeclaration> entriesOf(String path, String owner) =>
+          <MethodDeclaration>[
+            for (final MethodDeclaration m in nodesOf<MethodDeclaration>(
+              DartSource.file(path).unit,
+            ))
+              if (ownerOf(m) == owner &&
+                  !m.isGetter &&
+                  !m.isSetter &&
+                  _isLookupResultFuture(m.returnType))
+                m,
+          ];
+      expect(
+        entriesOf('lib/src/models/app_model.dart', 'AppModel'),
+        isEmpty,
+        reason: '查词入口归查词服务（F7），AppModel 上不再有查词方法',
+      );
+      final List<MethodDeclaration> entries = entriesOf(
+        'lib/src/models/dictionary_lookup_service.dart',
+        'DictionaryLookupService',
+      );
       expect(
         <String>[
           for (final MethodDeclaration m in entries)
             if (!m.name.lexeme.startsWith('_')) m.name.lexeme,
         ],
-        <String>['lookup'],
+        <String>['lookup', 'lookupForRequester'],
         reason:
-            '多一个维度就给 LookupQuery 加字段，不给 AppModel 加第二个查词入口'
+            '多一个维度就给 LookupQuery 加字段，不加第三个查词入口'
             '（此前是 searchDictionary / searchDictionaryWithRuby / '
-            'searchDictionaryForUser 三个，各带一截参数）',
+            'searchDictionaryForUser 三个，各带一截参数）。lookup = 本机用户，'
+            'lookupForRequester = 替对端 / 浏览器扩展（只查本机词典、不叠作品配置）',
       );
-      final MethodDeclaration lookup = entries.singleWhere(
-        (MethodDeclaration m) => m.name.lexeme == 'lookup',
-      );
-      final TypeArgumentList? resultType =
-          (lookup.returnType! as NamedType).typeArguments;
-      expect(
-        (resultType!.arguments.single as NamedType).question,
-        isNull,
-        reason: '唯一入口的结果不可空',
-      );
-      final FormalParameter first = lookup.parameters!.parameters.first;
-      expect(first.isPositional, isTrue);
-      expect(first.name?.lexeme, 'query');
-      expect(
-        nodesOf<NamedType>(first).map((NamedType t) => t.name.lexeme),
-        contains('LookupQuery'),
-      );
+      for (final String name in <String>['lookup', 'lookupForRequester']) {
+        final MethodDeclaration entry = entries.singleWhere(
+          (MethodDeclaration m) => m.name.lexeme == name,
+        );
+        final TypeArgumentList? resultType =
+            (entry.returnType! as NamedType).typeArguments;
+        expect(
+          (resultType!.arguments.single as NamedType).question,
+          isNull,
+          reason: '$name 的结果不可空',
+        );
+        final FormalParameter first = entry.parameters!.parameters.first;
+        expect(first.isPositional, isTrue, reason: name);
+        expect(first.name?.lexeme, 'query', reason: name);
+        expect(
+          nodesOf<NamedType>(first).map((NamedType t) => t.name.lexeme),
+          contains('LookupQuery'),
+          reason: name,
+        );
+      }
+    });
+
+    test('lookupForRequester 只由互联域装配的远端查词服务调', () {
+      final List<String> callers = <String>[
+        for (final SourceFile e in dartSourcesUnder('lib'))
+          if (codeOf(e.text).contains('.lookupForRequester(')) e.path,
+      ];
+      expect(callers, <String>[
+        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+      ]);
     });
 
     test('lib 里没有按旧入口名发起的本机查词', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        final String raw = e.readAsStringSync();
+      for (final SourceFile e in dartSourcesUnder('lib')) {
+        final String raw = e.text;
         if (!raw.contains('searchDictionary')) continue;
         final String source = codeOf(raw);
         if (RegExp(
           r'\bsearchDictionary(WithRuby|ForUser)\b|'
           r'\bsearchDictionary\(\s*searchTerm:',
         ).hasMatch(source)) {
-          offenders.add(e.path.replaceAll('\\', '/'));
+          offenders.add(e.path);
         }
       }
       expect(offenders, isEmpty);
     });
   });
 }
+
+/// 语料路径（相对 `fushi/`）→ 仓库相对 posix 路径。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
 
 String _repoRoot() {
   Directory dir = Directory.current;

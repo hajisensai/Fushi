@@ -58,6 +58,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 从当前 cwd 向上找含 docs/BUGS.md 的仓库根。
 Directory _repoRoot() {
@@ -77,15 +78,15 @@ Directory _repoRoot() {
 /// （media/tracking、media/discovery、media/video/metadata 等 20+ 个文件），
 /// 扫描面不跟着搬，断言②「禁止拿 MediaKind.name 落库/拼键」对它们就是瞎的。
 const List<String> _libRoots = <String>[
-  'fushi/lib',
-  'packages/fushi_engine/lib',
-  'packages/fushi_server/lib',
-  'packages/fushi_core/lib',
-  'packages/fushi_dictionary/lib',
-  'packages/fushi_anki/lib',
-  'packages/fushi_audio/lib',
-  'packages/fushi_platform/lib',
-  'packages/fushi_torrent/lib',
+  'lib',
+  '../packages/fushi_engine/lib',
+  '../packages/fushi_server/lib',
+  '../packages/fushi_core/lib',
+  '../packages/fushi_dictionary/lib',
+  '../packages/fushi_anki/lib',
+  '../packages/fushi_audio/lib',
+  '../packages/fushi_platform/lib',
+  '../packages/fushi_torrent/lib',
 ];
 
 /// 手写复合键字面量：以**字面种类串紧跟 `|`** 开头的字符串。
@@ -138,8 +139,11 @@ const int kFrozenMigrationMarkerWindow = 12;
 /// 光写个 `// frozen-migration-literal` 不算登记——登记的价值全在那句理由上。
 const int kFrozenMigrationReasonChars = 40;
 
-/// 迁移阶梯步的形态：`if (from < 83 …)`。
-final RegExp _migrationStepGate = RegExp(r'\bfrom\s*<\s*\d+');
+/// 迁移阶梯步的形态：`if (due(83) …)`。台阶头只有这一种合法写法——`due(N)` =
+/// `from < N && N <= to`（测试可把阶梯停在旧版，BUG-5790），裸 `if (from < N` 由
+/// `schema_doc_version_matches_migration_guard_test.dart` 报红；这里不认裸形态，免得
+/// 豁免挂在一个那条守卫不认的台阶上。
+final RegExp _migrationStepGate = RegExp(r'\bdue\(\s*\d+\s*\)');
 
 /// `onUpgrade` 之外的迁移回调。从违规行往上找阶梯步时先撞见它，说明这行压根
 /// 不在升级阶梯里（`onCreate` 建的是当前版本的库，没有「历史串」一说）。
@@ -291,24 +295,13 @@ CompositeKeyScan scanCompositeKeyLiterals(String rel, String source) {
 }
 
 /// 收集扫描根下的全部 .dart 文件（跳过生成物 `.g.dart` / `.freezed.dart`）。
-List<File> _dartFiles(Directory root) {
-  final List<File> files = <File>[];
-  for (final String rel in _libRoots) {
-    final Directory dir = Directory('${root.path}/$rel');
-    if (!dir.existsSync()) continue;
-    for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-      if (e is! File) continue;
-      final String path = e.path.replaceAll('\\', '/');
-      if (!path.endsWith('.dart')) continue;
-      if (path.endsWith('.g.dart') || path.endsWith('.freezed.dart')) continue;
-      files.add(e);
-    }
-  }
-  return files;
-}
+List<SourceFile> _dartFiles() => <SourceFile>[
+  for (final String corpusRoot in _libRoots) ...dartSourcesUnder(corpusRoot),
+];
 
-String _relative(Directory root, File f) =>
-    f.path.substring(root.path.length + 1).replaceAll('\\', '/');
+/// 语料路径（相对 `fushi/`：`lib/...`、`../packages/...`）→ 仓库根相对路径。
+String _relative(SourceFile f) =>
+    f.path.startsWith('../') ? f.path.substring(3) : 'fushi/${f.path}';
 
 // ---------------------------------------------------------------------------
 // 合成语料（判据自校验专用，与磁盘枚举零共享）
@@ -325,7 +318,7 @@ const String _kRuntimePath =
 /// 合成一段「迁移体里写着 `'epub|'` 前缀」的源码。
 ///
 /// [comment] 是插在 `customStatement(` 之上的注释行；[insideStep] 为 false 时
-/// 去掉 `if (from < 83)` 这层版本门（模拟「标记贴在非迁移代码上」）。
+/// 去掉 `if (due(83))` 这层版本门（模拟「标记贴在非迁移代码上」）。
 String _migrationCorpus({
   required List<String> comment,
   bool insideStep = true,
@@ -333,7 +326,7 @@ String _migrationCorpus({
   final List<String> lines = <String>[
     'MigrationStrategy get migration => MigrationStrategy(',
     '      onUpgrade: (m, from, to) async {',
-    if (insideStep) '        if (from < 83) {',
+    if (insideStep) '        if (due(83)) {',
     ...comment,
     '          await customStatement($_q3',
     "          UPDATE media_collections SET cover_source = 'epub|' ||",
@@ -364,10 +357,10 @@ void main() {
   CompositeKeyScan scanAll() {
     final List<String> violations = <String>[];
     final List<String> exemptions = <String>[];
-    for (final File f in _dartFiles(root)) {
+    for (final SourceFile f in _dartFiles()) {
       final CompositeKeyScan scan = scanCompositeKeyLiterals(
-        _relative(root, f),
-        f.readAsStringSync(),
+        _relative(f),
+        f.text,
       );
       violations.addAll(scan.violations);
       exemptions.addAll(scan.exemptions);
@@ -377,7 +370,7 @@ void main() {
 
   test('扫描规模哨兵：6 个生产 lib 根确实都被枚举到了', () {
     expectScanScale(
-      _dartFiles(root).length,
+      _dartFiles().length,
       what: '6 个生产 lib 根下的 .dart（已排除生成物）',
       atLeast: 1220,
       measured: 1528,
@@ -414,13 +407,10 @@ void main() {
 
   test('冻结迁移豁免：登记文件不得虚挂（必须真的还有生效豁免）', () {
     final Map<String, int> byFile = <String, int>{};
-    for (final File f in _dartFiles(root)) {
-      final String rel = _relative(root, f);
+    for (final SourceFile f in _dartFiles()) {
+      final String rel = _relative(f);
       if (!kFrozenMigrationLiteralFiles.containsKey(rel)) continue;
-      byFile[rel] = scanCompositeKeyLiterals(
-        rel,
-        f.readAsStringSync(),
-      ).exemptions.length;
+      byFile[rel] = scanCompositeKeyLiterals(rel, f.text).exemptions.length;
     }
     for (final String path in kFrozenMigrationLiteralFiles.keys) {
       expect(
@@ -547,12 +537,12 @@ final String key = '${row.mediaType}|${row.entryKey}';
 
   test('lib/ 不得对 MediaKind 取 .name 落库或拼键（只用 dbValue）', () {
     final List<String> violations = <String>[];
-    for (final File f in _dartFiles(root)) {
-      final String rel = _relative(root, f);
+    for (final SourceFile f in _dartFiles()) {
+      final String rel = _relative(f);
       // 这一条此前压根没剥注释：`media_kind.dart` 文件头一旦把「`MediaKind.epub.name`
       // 当前恰好等于 dbValue」这句反例写成代码形态，守卫就会对着自己的文档报违规。
       // 统一走等长掩码，把注释这个洞一次堵死。
-      final String content = maskCommentsAndScriptLines(f.readAsStringSync());
+      final String content = maskCommentsAndScriptLines(f.text);
       if (!content.contains('MediaKind')) continue;
 
       for (final RegExpMatch m in _enumMemberDotName.allMatches(content)) {

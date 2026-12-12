@@ -106,7 +106,7 @@ void main() {
           ShortcutSurface.appRoot,
           KeyboardShortcutInput(
             LogicalKeyboardKey.keyJ,
-            modifiers: <ModifierKey>{ModifierKey.ctrl},
+            modifiers: const <ModifierKey>{ModifierKey.ctrl},
           ),
         ),
         ShortcutAction.globalOpenAiAssistant,
@@ -116,7 +116,7 @@ void main() {
           ShortcutSurface.home,
           KeyboardShortcutInput(
             LogicalKeyboardKey.keyJ,
-            modifiers: <ModifierKey>{ModifierKey.ctrl},
+            modifiers: const <ModifierKey>{ModifierKey.ctrl},
           ),
         ),
         ShortcutAction.globalOpenAiAssistant,

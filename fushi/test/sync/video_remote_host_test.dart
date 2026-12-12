@@ -5,11 +5,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/sync/video_remote_host.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 
 import '../helpers/fake_seek_backend.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 void main() {
   late FushiDatabase db;
@@ -19,6 +25,8 @@ void main() {
   late DateTime now;
   late Map<String, Object?> snapshot;
   int serial = 0;
+  // The desktop's "Pause on lookup" setting (BUG-5934).
+  bool pauseOnLookupSetting = true;
 
   Future<Map<String, Object?>> call(
     String operation, [
@@ -35,7 +43,12 @@ void main() {
     favorites = _BlockingFavorites(db);
     now = DateTime(2026, 10, 12);
     player = _Player();
-    host = VideoRemoteHost(favorites: () => favorites, now: () => now);
+    pauseOnLookupSetting = true;
+    host = VideoRemoteHost(
+      favorites: () => favorites,
+      pauseOnLookup: () => pauseOnLookupSetting,
+      now: () => now,
+    );
     host.register(player.binding);
     snapshot = await host.handle('snapshot', <String, dynamic>{}, 'phone');
   });
@@ -68,6 +81,22 @@ void main() {
     });
     expect(player.playing, false);
     expect(player.commands, <String>['pause', 'play']);
+  });
+
+  test('with "Pause on lookup" off a lookup leaves playback running '
+      '(BUG-5934)', () async {
+    pauseOnLookupSetting = false;
+    final Map<String, Object?> lookup = await call(
+      'lookupBegin',
+      <String, dynamic>{'cueId': 'primary'},
+    );
+    expect(player.playing, isTrue);
+    expect(player.commands, isEmpty);
+    await call('lookupEnd', <String, dynamic>{
+      'contextId': lookup['contextId'],
+    });
+    expect(player.playing, isTrue);
+    expect(player.commands, isEmpty);
   });
 
   test(
@@ -464,6 +493,28 @@ void main() {
       },
     );
 
+    test('with "Pause on lookup" off the first audition takes the player and '
+        'closing puts it back where the audition took it (BUG-5934)', () async {
+      pauseOnLookupSetting = false;
+      player.seekMs = 1500;
+      final String id = await begin('p1');
+      expect(player.playing, isTrue);
+      expect(player.commands, isEmpty);
+      // The video plays on while the phone reads the entry.
+      player.seekMs = 4000;
+      await context(id, 'previewAudio');
+      expect(player.commands, <String>['pause']);
+      expect(player.previews, <String>['p1:1000-1900']);
+      // The audition stops by itself at the span end.
+      player.playing = false;
+      player.seekMs = 1900;
+      player.commands.clear();
+      await call('lookupEnd', <String, dynamic>{'contextId': id});
+      expect(player.commands, <String>['seek', 'play']);
+      expect(player.seekMs, 4000);
+      expect(player.playing, isTrue);
+    });
+
     test(
       'closing mid-audition stops it and keeps a paused video paused',
       () async {
@@ -623,6 +674,7 @@ void main() {
     final _Player restartedPlayer = _Player();
     final VideoRemoteHost restarted = VideoRemoteHost(
       favorites: () => favorites,
+      pauseOnLookup: () => true,
       now: () => now,
     );
     addTearDown(restarted.dispose);
@@ -983,6 +1035,39 @@ void main() {
     expect(stored.originLocator, isNull);
   });
 
+  test('手机收藏冻结那一行的主 / 副字幕原文（v187，收藏批量制卡带双字幕）', () async {
+    final List<String> asked = <String>[];
+    player.subtitleTracks = (VideoRemoteCue cue) {
+      asked.add(cue.id);
+      return const SubtitleTrackTexts(
+        primary: '一番の言葉',
+        secondary: 'First words',
+      );
+    };
+    await call('favoriteSet', <String, dynamic>{
+      'cueId': 'primary',
+      'favorited': true,
+    });
+    final FavoriteSentence stored = (await FavoriteSentenceRepository(
+      db,
+    ).getAll()).single;
+    expect(asked, <String>['primary'], reason: '按被收藏的那一行取');
+    expect(stored.primarySubtitle, '一番の言葉');
+    expect(stored.secondarySubtitle, 'First words');
+  });
+
+  test('播放器没有字幕流：手机收藏两列留空', () async {
+    await call('favoriteSet', <String, dynamic>{
+      'cueId': 'primary',
+      'favorited': true,
+    });
+    final FavoriteSentence stored = (await FavoriteSentenceRepository(
+      db,
+    ).getAll()).single;
+    expect(stored.primarySubtitle, isNull);
+    expect(stored.secondarySubtitle, isNull);
+  });
+
   test('在线视频源：手机收藏同时记下那一集的重开规格（v180）', () async {
     player.originSourceId = 'anime-source:ext:42';
     player.originLocator = (String bookUid) => '{"kind":"spec-of-$bookUid"}';
@@ -1040,7 +1125,7 @@ void main() {
       expect(stored.single.bookKey, 'book-one');
       expect(stored.single.source, kFavoriteSentenceSourceVideo);
       expect(stored.single.normCharOffset, 1000);
-      expect(stored.single.dateKey, FushiDatabase.statDateKeyOf(now));
+      expect(stored.single.dateKey, _kCal.dateKeyOf(now));
       final Map<String, Object?> list = await call(
         'favorites',
         <String, dynamic>{'query': '一番'},
@@ -1157,6 +1242,9 @@ final class _Player {
 
   /// 播放器给出的重开规格（在线视频源，v180）；null = 没有。
   String? Function(String bookUid)? originLocator;
+
+  /// 播放器按行取的主 / 副字幕原文（v187）；null = 没有字幕流。
+  SubtitleTrackTexts? Function(VideoRemoteCue cue)? subtitleTracks;
   int sectionIndex = 0;
   bool playing = true;
   int controlRevision = 0;
@@ -1237,6 +1325,7 @@ final class _Player {
         anchor?.call(startMs) ?? (bookUid: 'book-one', ms: startMs),
     originSourceId: () => originSourceId,
     originLocator: (String bookUid) => originLocator?.call(bookUid),
+    favoriteSubtitleTracks: (VideoRemoteCue cue) => subtitleTracks?.call(cue),
     addListener: listeners.add,
     removeListener: listeners.remove,
   );

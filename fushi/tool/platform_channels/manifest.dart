@@ -275,6 +275,22 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     androidEngines: _mainEngine,
   ),
   ChannelSpec(
+    'subtitleFontFallback',
+    'app.fushi.reader/subtitle_font_fallback',
+    doc:
+        '字幕缺字体回退：按 libass 各平台字体提供者的 `get_fallback` 向系统查每个字符落到的\n'
+        '回退字体与字重（拍板台 design-ass-missing-font-fallback / design-ass-font-fallback-mac-linux）。\n'
+        '实现：Windows DirectWrite `windows/runner/subtitle_font_fallback*.cpp`；macOS CoreText\n'
+        '`macos/Runner/FushiSubtitleFontFallback.swift`；Linux fontconfig\n'
+        '`linux/runner/subtitle_font_fallback*.cc`。',
+    platforms: <ChannelPlatform>[
+      ChannelPlatform.macos,
+      ChannelPlatform.windows,
+      ChannelPlatform.linux,
+    ],
+    methods: <ChannelMethod>[ChannelMethod('resolveFallbackFaces')],
+  ),
+  ChannelSpec(
     'saf',
     'app.fushi.reader/saf',
     doc: 'Android SAF 目录 / 文件选择；iOS 目录导入（`FushiDirectoryImport.swift`）。',
@@ -708,9 +724,16 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     platforms: <ChannelPlatform>[
       ChannelPlatform.macos,
       ChannelPlatform.windows,
+      ChannelPlatform.linux,
     ],
     methods: <ChannelMethod>[
-      ChannelMethod('showStartupWindow'),
+      ChannelMethod(
+        'showStartupWindow',
+        platforms: <ChannelPlatform>[
+          ChannelPlatform.macos,
+          ChannelPlatform.windows,
+        ],
+      ),
       ChannelMethod('beginStartupWindowPreparation', platforms: _windows),
       ChannelMethod('endStartupWindowPreparation', platforms: _windows),
       ChannelMethod('setCaptionColors', platforms: _windows),
@@ -718,8 +741,18 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
       ChannelMethod('clearTaskbarFlash', platforms: _windows),
       ChannelMethod('setFullscreen', platforms: _windows),
       ChannelMethod('isFullscreen', platforms: _windows),
+      ChannelMethod('setContentOpaque', platforms: _windows),
+      ChannelMethod('fullscreenTrace', platforms: _windows),
       ChannelMethod('reportRasterizedFrameSize', platforms: _windows),
-      ChannelMethod('dartHeartbeat', platforms: _windows),
+      // Windows / Linux runner 的卡顿看门狗吃这条心跳（BUG-2588 / BUG-5625）；Linux 的
+      // `app.fushi/window` 只实现它一个。
+      ChannelMethod(
+        'dartHeartbeat',
+        platforms: <ChannelPlatform>[
+          ChannelPlatform.windows,
+          ChannelPlatform.linux,
+        ],
+      ),
       ChannelMethod('setWindowIcon', platforms: _windows),
       ChannelMethod('setShortcutIcon', platforms: _windows),
       ChannelMethod('setCaptionMaxButtonRect', platforms: _windows),

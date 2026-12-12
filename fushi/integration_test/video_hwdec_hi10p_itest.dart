@@ -17,6 +17,8 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import 'test_helpers.dart';
 
+import '../test/helpers/video_progress_seed.dart';
+
 /// BUG-3315 真机 E2E：Windows 上 H.264 High 10（D3D11VA 无此解码配置）在**真实 app
 /// 进程**里按显卡能力选解码路径，且整段播放不崩：
 /// - 启动装配判定显卡能硬解（NVIDIA Blackwell 及以后）→ 走 `nvdec-copy`、播放期零掉帧；
@@ -58,10 +60,12 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('hwdec hi10p probe'),
-          videoPath: Value(File(videoPath!).absolute.path),
-          lastPositionMs: const Value(60000),
+          videoPath: Value(
+            rootRegistry.toStored(File(videoPath!).absolute.path),
+          ),
         ),
       );
+      await seedVideoProgress(appModel.database, _kBookUid, positionMs: 60000);
 
       final NavigatorState navigator = tester.state<NavigatorState>(
         find.byType(Navigator).first,

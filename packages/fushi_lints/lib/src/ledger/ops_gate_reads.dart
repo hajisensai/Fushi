@@ -74,26 +74,8 @@ abstract final class OpsGateReads {
     Allowance(
       'fushi/lib/src/ops/ctl_settings_body_anki.dart',
       platform,
-      12,
+      6,
       '设置项可见性：哪些 Anki 设置项在本平台出现',
-    ),
-    Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_downloads.dart',
-      module,
-      1,
-      '设置项可见性（哪些设置项此刻在设置页里）',
-    ),
-    Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_music_effects.dart',
-      module,
-      1,
-      '设置项可见性',
-    ),
-    Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_video_providers.dart',
-      module,
-      2,
-      '设置项可见性',
     ),
     Allowance(
       'fushi/lib/src/ops/ctl_settings_body_video_providers.dart',
@@ -120,10 +102,11 @@ abstract final class OpsGateReads {
       '`settings modules` 回显模块在本平台有没有（4）；快捷键默认值按平台（3）',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_video_routes.dart',
+      'fushi/lib/src/ops/ctl_video_discovery_routes.dart',
       store,
       1,
-      '视频设置回显：外部发现源可不可用',
+      '视频发现服务装配（与发现页同一份 `VideoDiscoveryService.production`）：'
+          '外部发现源可不可用；拒绝调用的合规门在路由上另行声明',
     ),
     Allowance(
       'fushi/lib/src/ops/settings_flow_ops_dialogs.dart',

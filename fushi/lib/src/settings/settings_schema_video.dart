@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -16,6 +17,7 @@ import 'package:fushi/src/media/video/video_screenshot_destination.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_orientation_policy.dart'
     show VideoEntryOrientation;
+import 'package:fushi/src/media/video/video_remote_control_layout.dart';
 import 'package:fushi/src/media/video/video_resume.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/media/video/video_settings_cli.dart';
@@ -32,11 +34,12 @@ import 'package:fushi/src/media/video/metadata/video_scrape_cleanup_service.dart
     show VideoScrapeCleanupBusyException, VideoScrapeCleanupResult;
 import 'package:fushi_engine/media/video/scraper/scrape_identifier_words.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/shortcut_settings_page.dart';
+import 'package:fushi/src/pages/implementations/video_remote/video_remote_control_editor.dart'
+    show VideoRemoteControlEditor;
 import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutScope;
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
@@ -66,12 +69,6 @@ import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dar
 SettingsDestination buildVideoDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.video,
-    // 「功能模块」门控：关掉本模块 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选
-    // （三条渲染路径共用 isVisible）。归属表见 module_registry.dart，别在此另写判据。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.video,
-      c.appModel.moduleVisibility,
-    ),
     title: t.settings_destination_video,
     summary: t.video_settings_summary,
     // 图标与底栏 / 侧栏同一真值（homeNavItemFor），不在设置里另写一份。
@@ -96,9 +93,11 @@ SettingsDestination buildVideoDestination() {
             title: t.video_setting_auto_play_next,
             icon: Icons.playlist_play_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoAutoPlayNext,
+                settingsContext.appModel.prefsRepo.videoAutoPlayNext,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoAutoPlayNext(value);
+              await settingsContext.appModel.prefsRepo.setVideoAutoPlayNext(
+                value,
+              );
             },
             defaultValue: true,
           ),
@@ -124,7 +123,8 @@ SettingsDestination buildVideoDestination() {
               ),
             ],
             defaultValue: VideoResumeMode.all,
-            selected: (SettingsContext c) => c.appModel.videoResumeMode,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.videoResumeMode,
             onChanged: (SettingsContext c, VideoResumeMode v) =>
                 c.appModel.setVideoResumeMode(v),
           ),
@@ -149,13 +149,14 @@ SettingsDestination buildVideoDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoPlaylistOrder,
+                settingsContext.appModel.prefsRepo.videoPlaylistOrder,
             onChanged:
                 (
                   SettingsContext settingsContext,
                   VideoPlaylistOrder order,
                 ) async {
-                  await settingsContext.appModel.setVideoPlaylistOrder(order);
+                  await settingsContext.appModel.prefsRepo
+                      .setVideoPlaylistOrder(order);
                 },
             defaultValue: VideoPlaylistOrder.fallback,
           ),
@@ -167,9 +168,10 @@ SettingsDestination buildVideoDestination() {
             subtitle: t.video_setting_theme_song_auto_skip_hint,
             icon: FushiIcons.skipNext,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoThemeSongAutoSkip,
+                settingsContext.appModel.prefsRepo.videoThemeSongAutoSkip,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoThemeSongAutoSkip(value);
+              await settingsContext.appModel.prefsRepo
+                  .setVideoThemeSongAutoSkip(value);
             },
             defaultValue: false,
           ),
@@ -184,9 +186,11 @@ SettingsDestination buildVideoDestination() {
             subtitle: t.video_setting_slim_progress_bar_hint,
             icon: Icons.linear_scale_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSlimProgressBar,
+                settingsContext.appModel.prefsRepo.videoSlimProgressBar,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoSlimProgressBar(value);
+              await settingsContext.appModel.prefsRepo.setVideoSlimProgressBar(
+                value,
+              );
             },
             defaultValue: false,
           ),
@@ -206,7 +210,7 @@ SettingsDestination buildVideoDestination() {
                 SettingsSegmentOption<int>(value: height, label: '${height}p'),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.youtubeQualityTargetHeight,
+                settingsContext.appModel.prefsRepo.youtubeQualityTargetHeight,
             // 播放中经页面回调：网页档（Windows 上 YouTube 走站点播放器）当场重选画质。
             onChanged: (SettingsContext settingsContext, int height) async {
               await setYoutubeQualityTargetHeightDual(settingsContext, height);
@@ -254,7 +258,7 @@ SettingsDestination buildVideoDestination() {
                 ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoImmersiveMode,
+                settingsContext.appModel.prefsRepo.videoImmersiveMode,
             onChanged:
                 (
                   SettingsContext settingsContext,
@@ -273,9 +277,10 @@ SettingsDestination buildVideoDestination() {
             icon: FushiIcons.touch,
             video: VideoPlacement(group: VideoGroup.playback, order: 72),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoImmersiveTapReveal,
+                settingsContext.appModel.prefsRepo.videoImmersiveTapReveal,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoImmersiveTapReveal(value);
+              await settingsContext.appModel.prefsRepo
+                  .setVideoImmersiveTapReveal(value);
             },
             defaultValue: true,
           ),
@@ -329,9 +334,10 @@ SettingsDestination buildVideoDestination() {
             // 移动端视频页全程横屏沉浸，没有窗口全屏这回事。
             visible: (_) => isDesktopPlatform,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoDiscAutoFullscreen,
+                settingsContext.appModel.prefsRepo.videoDiscAutoFullscreen,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoDiscAutoFullscreen(value);
+              await settingsContext.appModel.prefsRepo
+                  .setVideoDiscAutoFullscreen(value);
             },
             defaultValue: true,
           ),
@@ -341,9 +347,10 @@ SettingsDestination buildVideoDestination() {
             subtitle: t.settings_video_disc_launch_animation_hint,
             icon: FushiIcons.animation,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoDiscLaunchAnimation,
+                settingsContext.appModel.prefsRepo.videoDiscLaunchAnimation,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoDiscLaunchAnimation(value);
+              await settingsContext.appModel.prefsRepo
+                  .setVideoDiscLaunchAnimation(value);
             },
             defaultValue: true,
           ),
@@ -353,11 +360,10 @@ SettingsDestination buildVideoDestination() {
             subtitle: t.video_setting_disc_open_menu_by_default_hint,
             icon: FushiIcons.menuOpen,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoDiscOpenMenuByDefault,
+                settingsContext.appModel.prefsRepo.videoDiscOpenMenuByDefault,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoDiscOpenMenuByDefault(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setVideoDiscOpenMenuByDefault(value);
             },
             defaultValue: true,
           ),
@@ -604,6 +610,25 @@ SettingsDestination buildVideoDestination() {
             },
             defaultValue: VideoAsbplayerConfig.defaults.longPressSpeed,
           ),
+          // 键盘长按快进键（默认 →）临时倍速，倍速取上面的「长按倍速」。全平台可见：
+          // 平板外接键盘、电视遥控器的方向键右也走这条键盘通道。
+          SettingsSwitchItem(
+            id: 'video.playback.hold_seek_forward_speed',
+            title: t.video_setting_hold_seek_forward_speed,
+            subtitle: t.video_setting_hold_seek_forward_speed_hint,
+            icon: FushiIcons.keyboard,
+            video: VideoPlacement(group: VideoGroup.playback, order: 61),
+            value: (SettingsContext settingsContext) =>
+                currentVideoAsbConfig(settingsContext).holdSeekForwardSpeed,
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await commitVideoAsbConfig(
+                settingsContext,
+                (VideoAsbplayerConfig c) =>
+                    c.copyWith(holdSeekForwardSpeed: value),
+              );
+            },
+            defaultValue: VideoAsbplayerConfig.defaults.holdSeekForwardSpeed,
+          ),
           SettingsStepperItem(
             id: 'video.playback.seek_seconds',
             title: t.video_setting_seek_seconds,
@@ -727,6 +752,17 @@ SettingsDestination buildVideoDestination() {
           ),
           // 「重置控件布局」原独占一个「控件」section（仅此一项）；单项撑一个分区
           // 是欠填充结构，并入「控制与手势」尾部。面板里归「控制」分类、排在拖拽编辑器后。
+          // 不在播放器里时（设置页）也能改控制条布局：host-less 编辑器收在子页，
+          // 「设置 › 外观 › 自定义布局」链到同一子页（反馈 JONk4qmF8V）。播放中面板
+          // 里仍是就地编辑器（video.player.controls_editor，改动当场生效）。
+          SettingsNavigationItem(
+            id: 'video.controls.open_control_layout',
+            title: t.settings_custom_layouts_video_controls,
+            subtitle: t.settings_custom_layouts_video_controls_hint,
+            icon: FushiIcons.dashboardCustomize,
+            visible: (SettingsContext c) => !videoHostVisible(c),
+            child: buildVideoControlLayoutSettingsDestination,
+          ),
           SettingsActionItem(
             id: 'video.controls.reset_layout',
             title: t.video_control_reset_layout,
@@ -773,7 +809,7 @@ SettingsDestination buildVideoDestination() {
             icon: Icons.forum_outlined,
             video: VideoPlacement(group: VideoGroup.danmaku, order: 10),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoDanmakuEnabled,
+                settingsContext.appModel.prefsRepo.videoDanmakuEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await setVideoDanmakuEnabledDual(settingsContext, value);
             },
@@ -781,26 +817,31 @@ SettingsDestination buildVideoDestination() {
           ),
           SettingsSwitchItem(
             id: 'video.danmaku.online',
-            visible: (SettingsContext c) => c.appModel.videoDanmakuEnabled,
+            visible: (SettingsContext c) =>
+                c.appModel.prefsRepo.videoDanmakuEnabled,
             title: t.video_setting_danmaku_online,
             subtitle: t.video_setting_danmaku_online_hint,
             icon: Icons.cloud_sync_outlined,
             video: VideoPlacement(group: VideoGroup.danmaku, order: 20),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoDanmakuOnlineEnabled,
+                settingsContext.appModel.prefsRepo.videoDanmakuOnlineEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await setVideoDanmakuOnlineEnabledDual(settingsContext, value);
             },
           ),
           SettingsStepperItem(
             id: 'video.danmaku.max_active',
-            visible: (SettingsContext c) => c.appModel.videoDanmakuEnabled,
+            visible: (SettingsContext c) =>
+                c.appModel.prefsRepo.videoDanmakuEnabled,
             title: t.video_setting_danmaku_max_active,
             subtitle: t.video_setting_danmaku_max_active_hint,
             icon: Icons.speed_outlined,
             video: VideoPlacement(group: VideoGroup.danmaku, order: 40),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoDanmakuMaxActive.toDouble(),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .videoDanmakuMaxActive
+                .toDouble(),
             step: 10,
             min: 10,
             max: kMaxVideoDanmakuActive.toDouble(),
@@ -820,9 +861,11 @@ SettingsDestination buildVideoDestination() {
             icon: FushiIcons.forum,
             video: VideoPlacement(group: VideoGroup.danmaku, order: 100),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoLiveChatAutoOpen,
+                settingsContext.appModel.prefsRepo.videoLiveChatAutoOpen,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoLiveChatAutoOpen(value);
+              await settingsContext.appModel.prefsRepo.setVideoLiveChatAutoOpen(
+                value,
+              );
             },
             defaultValue: false,
           ),
@@ -833,9 +876,10 @@ SettingsDestination buildVideoDestination() {
             icon: FushiIcons.person,
             video: VideoPlacement(group: VideoGroup.danmaku, order: 110),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoLiveChatShowAuthor,
+                settingsContext.appModel.prefsRepo.videoLiveChatShowAuthor,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoLiveChatShowAuthor(value);
+              await settingsContext.appModel.prefsRepo
+                  .setVideoLiveChatShowAuthor(value);
             },
             defaultValue: true,
           ),
@@ -866,15 +910,14 @@ SettingsDestination buildVideoDestination() {
                 ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoScreenshotDestination,
+                settingsContext.appModel.prefsRepo.videoScreenshotDestination,
             onChanged:
                 (
                   SettingsContext settingsContext,
                   VideoScreenshotDestination destination,
                 ) async {
-                  await settingsContext.appModel.setVideoScreenshotDestination(
-                    destination,
-                  );
+                  await settingsContext.appModel.prefsRepo
+                      .setVideoScreenshotDestination(destination);
                   settingsContext.refresh();
                 },
             defaultValue: VideoScreenshotDestination.ask,
@@ -887,6 +930,7 @@ SettingsDestination buildVideoDestination() {
             subtitleBuilder: (SettingsContext settingsContext) {
               final String dir = settingsContext
                   .appModel
+                  .prefsRepo
                   .videoScreenshotDirectory
                   .trim();
               return dir.isEmpty ? t.video_screenshot_directory_not_set : dir;
@@ -906,7 +950,7 @@ SettingsDestination buildVideoDestination() {
                 if (!Directory(dir).existsSync()) {
                   throw ArgumentError('目录不存在：$dir');
                 }
-                await c.appModel.setVideoScreenshotDirectory(dir);
+                await c.appModel.prefsRepo.setVideoScreenshotDirectory(dir);
                 return <String, Object?>{'directory': dir};
               },
             ),
@@ -918,16 +962,19 @@ SettingsDestination buildVideoDestination() {
                 appModel: settingsContext.appModel,
                 dialogTitle: t.video_setting_screenshot_directory,
                 initialDirectory:
-                    settingsContext.appModel.videoScreenshotDirectory
+                    settingsContext.appModel.prefsRepo.videoScreenshotDirectory
                         .trim()
                         .isEmpty
                     ? null
-                    : settingsContext.appModel.videoScreenshotDirectory.trim(),
+                    : settingsContext
+                          .appModel
+                          .prefsRepo
+                          .videoScreenshotDirectory
+                          .trim(),
               );
               if (picked == null || picked.isEmpty) return;
-              await settingsContext.appModel.setVideoScreenshotDirectory(
-                picked,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setVideoScreenshotDirectory(picked);
               settingsContext.refresh();
             },
           ),
@@ -946,14 +993,15 @@ SettingsDestination buildVideoDestination() {
             max: kVideoClipExportVideoBitrateMaxKbps,
             suffixText: t.unit_kbps,
             video: VideoPlacement(group: VideoGroup.playback, order: 111),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoClipExportVideoBitrateKbps,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .videoClipExportVideoBitrateKbps,
             resetValue: (SettingsContext settingsContext) =>
                 kVideoClipExportVideoBitrateFollowSource,
             onChanged: (SettingsContext settingsContext, num value) async {
-              await settingsContext.appModel.setVideoClipExportVideoBitrateKbps(
-                value.toInt(),
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setVideoClipExportVideoBitrateKbps(value.toInt());
               settingsContext.refresh();
             },
           ),
@@ -976,12 +1024,13 @@ SettingsDestination buildVideoDestination() {
             title: t.video_library_scrape_auto_backfill,
             subtitle: t.video_library_scrape_auto_backfill_hint,
             icon: Icons.auto_fix_high_outlined,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoLibraryAutoBackfillScrape,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .videoLibraryAutoBackfillScrape,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoLibraryAutoBackfillScrape(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setVideoLibraryAutoBackfillScrape(value);
             },
             defaultValue: true,
           ),
@@ -1097,7 +1146,7 @@ SettingsDestination buildVideoDestination() {
                   limit.$1,
                   v.round(),
                 );
-                await settingsContext.appModel
+                await settingsContext.appModel.downloadCenter
                     .reloadVideoDownloadPipelineRuntime();
               },
             ),
@@ -1115,7 +1164,7 @@ SettingsDestination buildVideoDestination() {
                 kVideoMetadataStaffImagesPref,
                 value,
               );
-              await settingsContext.appModel
+              await settingsContext.appModel.downloadCenter
                   .reloadVideoDownloadPipelineRuntime();
             },
           ),
@@ -1213,7 +1262,7 @@ SettingsDestination buildVideoDestination() {
             title: t.video_setting_mpv_lua_scripts_import,
             subtitle: t.video_setting_mpv_lua_scripts_import_hint,
             subtitleBuilder: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoMpvLuaCapability ==
+                settingsContext.appModel.prefsRepo.videoMpvLuaCapability ==
                     MpvLuaCapability.unavailable
                 ? '${t.video_setting_mpv_lua_scripts_unavailable}\n'
                       '${t.video_setting_mpv_lua_scripts_import_hint}'
@@ -1638,6 +1687,101 @@ SettingsDestination buildVideoDestination() {
   );
 }
 
+/// 「视频 › 控制条布局」子页（不在播放器里时用）：编辑器直接读写偏好，下次打开
+/// 视频生效。子页共用父分类 id。
+SettingsDestination buildVideoControlLayoutSettingsDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.video,
+    title: t.settings_custom_layouts_video_controls,
+    summary: t.settings_custom_layouts_video_controls_hint,
+    icon: FushiIcons.dashboardCustomize,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'video.section.control_layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'video.controls.layout_editor',
+            searchTitle: t.settings_custom_layouts_video_controls,
+            cliValue: videoControlLayoutCli,
+            builder: buildVideoControlLayoutSettingsEditor,
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 「视频 › 沉浸模式按钮」子页（不在播放器里时用，「外观 › 自定义布局」链入）：
+/// 编辑器直接读写偏好，下次打开视频生效。子页共用父分类 id。
+SettingsDestination buildVideoImmersiveLayoutSettingsDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.video,
+    title: t.video_control_immersive_layout_title,
+    summary: t.settings_custom_layouts_video_immersive_hint,
+    icon: FushiIcons.dashboardCustomize,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'video.section.immersive_layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'video.controls.immersive_layout_editor',
+            searchTitle: t.video_control_immersive_layout_title,
+            cliValue: videoImmersiveControlLayoutCli,
+            builder: buildVideoImmersiveControlLayoutSettingsEditor,
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 「视频 › 遥控器按钮」子页（「外观 › 自定义布局」链入）：遥控页控制卡的按钮
+/// 布局，与遥控页 ⋯ 菜单「自定义按钮」同一个编辑器、同一份偏好
+/// `video_remote_control_layout`。子页共用父分类 id。
+SettingsDestination buildVideoRemoteLayoutSettingsDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.video,
+    title: t.settings_custom_layouts_video_remote,
+    summary: t.video_remote_control_editor_hint,
+    icon: FushiIcons.dashboardCustomize,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'video.section.remote_layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'video.remote.control_layout_editor',
+            searchTitle: t.settings_custom_layouts_video_remote,
+            builder: buildVideoRemoteControlLayoutSettingsEditor,
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 遥控器按钮布局编辑器（设置页版）：直接读写偏好，开着的遥控页经偏好通知重建。
+/// 与遥控页 sheet 同一写法：本地先换布局再异步落盘。
+Widget buildVideoRemoteControlLayoutSettingsEditor(SettingsContext context) {
+  final PreferencesRepository prefs = context.prefs;
+  VideoRemoteControlLayout current = prefs.videoRemoteControlLayout;
+  return StatefulBuilder(
+    builder: (BuildContext buildContext, StateSetter setState) {
+      return VideoRemoteControlEditor(
+        layout: current,
+        isTouchControls: !isDesktopPlatform,
+        onLayoutChanged: (VideoRemoteControlLayout next) {
+          if (next == current) return;
+          setState(() => current = next);
+          unawaited(prefs.setVideoRemoteControlLayout(next));
+        },
+      );
+    },
+  );
+}
+
 /// 「视频 › 画面与画质」子页：画面填充、画质增强 / 解码、HDR、色彩四组。零参、
 /// 构造期只读 i18n 常量（schema 树按 locale 缓存）；子页共用父分类 id。
 SettingsDestination buildVideoPictureDestination() {
@@ -1677,7 +1821,7 @@ SettingsDestination buildVideoPictureDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoFitMode,
+                settingsContext.appModel.prefsRepo.videoFitMode,
             onChanged:
                 (SettingsContext settingsContext, VideoFitMode mode) async {
                   await setVideoFitModeDual(settingsContext, mode);
@@ -1692,7 +1836,7 @@ SettingsDestination buildVideoPictureDestination() {
             visible: (_) => isDesktopPlatform,
             video: VideoPlacement(group: VideoGroup.playback, order: 40),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoLockWindowAspectRatio,
+                settingsContext.appModel.prefsRepo.videoLockWindowAspectRatio,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await setVideoLockWindowAspectRatioDual(settingsContext, value);
             },
@@ -1723,10 +1867,12 @@ SettingsDestination buildVideoPictureDestination() {
             ],
             selected: (SettingsContext settingsContext) =>
                 VideoEntryOrientation.fromStorage(
-                  settingsContext.appModel.videoEntryOrientation,
+                  settingsContext.appModel.prefsRepo.videoEntryOrientation,
                 ).storageValue,
             onChanged: (SettingsContext settingsContext, String value) async {
-              await settingsContext.appModel.setVideoEntryOrientation(value);
+              await settingsContext.appModel.prefsRepo.setVideoEntryOrientation(
+                value,
+              );
             },
             defaultValue: VideoEntryOrientation.landscape.storageValue,
           ),
@@ -1738,11 +1884,10 @@ SettingsDestination buildVideoPictureDestination() {
             visible: (_) => isMobilePlatform,
             video: VideoPlacement(group: VideoGroup.playback, order: 42),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoPortraitSubtitleList,
+                settingsContext.appModel.prefsRepo.videoPortraitSubtitleList,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoPortraitSubtitleList(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setVideoPortraitSubtitleList(value);
             },
             defaultValue: true,
           ),
@@ -1756,9 +1901,11 @@ SettingsDestination buildVideoPictureDestination() {
             visible: (_) => isMobilePlatform,
             video: VideoPlacement(group: VideoGroup.playback, order: 44),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoBackgroundPlay,
+                settingsContext.appModel.prefsRepo.videoBackgroundPlay,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoBackgroundPlay(value);
+              await settingsContext.appModel.prefsRepo.setVideoBackgroundPlay(
+                value,
+              );
             },
             defaultValue: false,
           ),
@@ -1770,9 +1917,10 @@ SettingsDestination buildVideoPictureDestination() {
             visible: (_) => isMobilePlatform,
             video: VideoPlacement(group: VideoGroup.playback, order: 43),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoRememberOrientation,
+                settingsContext.appModel.prefsRepo.videoRememberOrientation,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setVideoRememberOrientation(value);
+              await settingsContext.appModel.prefsRepo
+                  .setVideoRememberOrientation(value);
             },
             defaultValue: false,
           ),
@@ -2079,7 +2227,7 @@ SettingsDestination buildVideoPictureDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoHdrOutputMode,
+                settingsContext.appModel.prefsRepo.videoHdrOutputMode,
             onChanged:
                 (
                   SettingsContext settingsContext,
@@ -2489,7 +2637,7 @@ SettingsDestination buildVideoSubtitleDestination() {
               section: t.video_setting_subtitle_appearance,
             ),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoRespectAssStyle,
+                settingsContext.appModel.prefsRepo.videoRespectAssStyle,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await setVideoRespectAssStyleDual(settingsContext, value);
               settingsContext.refresh();
@@ -2680,10 +2828,12 @@ SettingsDestination buildVideoSubtitleDestination() {
             icon: FushiIcons.language,
             placeholder: 'jpn, ja, japanese',
             value: (SettingsContext c) =>
-                c.appModel.videoSubtitlePreferredLanguages,
+                c.appModel.prefsRepo.videoSubtitlePreferredLanguages,
             resetValue: (SettingsContext c) => '',
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setVideoSubtitlePreferredLanguages(value);
+              await c.appModel.prefsRepo.setVideoSubtitlePreferredLanguages(
+                value,
+              );
               c.refresh();
             },
           ),
@@ -2695,12 +2845,11 @@ SettingsDestination buildVideoSubtitleDestination() {
             icon: FushiIcons.subtitles,
             placeholder: 'chs, chi, zh, eng',
             value: (SettingsContext c) =>
-                c.appModel.videoSecondarySubtitlePreferredLanguages,
+                c.appModel.prefsRepo.videoSecondarySubtitlePreferredLanguages,
             resetValue: (SettingsContext c) => '',
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setVideoSecondarySubtitlePreferredLanguages(
-                value,
-              );
+              await c.appModel.prefsRepo
+                  .setVideoSecondarySubtitlePreferredLanguages(value);
               c.refresh();
             },
           ),
@@ -2733,7 +2882,7 @@ SettingsDestination buildVideoSubtitleDestination() {
                 ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSubtitleObscureMode,
+                settingsContext.appModel.prefsRepo.videoSubtitleObscureMode,
             onChanged:
                 (
                   SettingsContext settingsContext,
@@ -2758,7 +2907,7 @@ SettingsDestination buildVideoSubtitleDestination() {
               section: t.section_video_subtitle_behavior,
             ),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSubtitleObscureReveal,
+                settingsContext.appModel.prefsRepo.videoSubtitleObscureReveal,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await setVideoSubtitleObscureRevealDual(settingsContext, value);
               settingsContext.refresh();
@@ -2785,8 +2934,10 @@ SettingsDestination buildVideoSubtitleDestination() {
                   label: _videoSubtitleObscureModeLabel(mode),
                 ),
             ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSecondarySubtitleObscureMode,
+            selected: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .videoSecondarySubtitleObscureMode,
             onChanged:
                 (
                   SettingsContext settingsContext,
@@ -2809,8 +2960,10 @@ SettingsDestination buildVideoSubtitleDestination() {
               order: 56,
               section: t.section_video_subtitle_behavior,
             ),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSecondarySubtitleObscureReveal,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .videoSecondarySubtitleObscureReveal,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await setVideoSecondarySubtitleObscureRevealDual(
                 settingsContext,
@@ -2841,11 +2994,11 @@ SettingsDestination buildVideoSubtitleDestination() {
               section: t.video_setting_subtitle_mask,
             ),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSubtitleMask.enabled,
+                settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
               final AppModel m = settingsContext.appModel;
-              await m.setVideoSubtitleMask(
-                m.videoSubtitleMask.copyWith(enabled: value),
+              await m.prefsRepo.setVideoSubtitleMask(
+                m.prefsRepo.videoSubtitleMask.copyWith(enabled: value),
               );
               settingsContext.refresh();
             },
@@ -2874,15 +3027,15 @@ SettingsDestination buildVideoSubtitleDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSubtitleMask.mode,
+                settingsContext.appModel.prefsRepo.videoSubtitleMask.mode,
             onChanged:
                 (
                   SettingsContext settingsContext,
                   VideoSubtitleMaskMode mode,
                 ) async {
                   final AppModel m = settingsContext.appModel;
-                  await m.setVideoSubtitleMask(
-                    m.videoSubtitleMask.copyWith(mode: mode),
+                  await m.prefsRepo.setVideoSubtitleMask(
+                    m.prefsRepo.videoSubtitleMask.copyWith(mode: mode),
                   );
                   settingsContext.refresh();
                 },
@@ -2908,15 +3061,15 @@ SettingsDestination buildVideoSubtitleDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSubtitleMask.style,
+                settingsContext.appModel.prefsRepo.videoSubtitleMask.style,
             onChanged:
                 (
                   SettingsContext settingsContext,
                   VideoSubtitleMaskStyle style,
                 ) async {
                   final AppModel m = settingsContext.appModel;
-                  await m.setVideoSubtitleMask(
-                    m.videoSubtitleMask.copyWith(style: style),
+                  await m.prefsRepo.setVideoSubtitleMask(
+                    m.prefsRepo.videoSubtitleMask.copyWith(style: style),
                   );
                   settingsContext.refresh();
                 },
@@ -2937,13 +3090,14 @@ SettingsDestination buildVideoSubtitleDestination() {
             label: (double v) => '${(v * 100).round()}%',
             value: (SettingsContext settingsContext) => settingsContext
                 .appModel
+                .prefsRepo
                 .videoSubtitleMask
                 .strength
                 .clamp(0.1, 1.0),
             onChanged: (SettingsContext settingsContext, double v) async {
               final AppModel m = settingsContext.appModel;
-              await m.setVideoSubtitleMask(
-                m.videoSubtitleMask.copyWith(strength: v),
+              await m.prefsRepo.setVideoSubtitleMask(
+                m.prefsRepo.videoSubtitleMask.copyWith(strength: v),
               );
             },
           ),
@@ -2978,7 +3132,9 @@ SettingsDestination buildVideoSubtitleDestination() {
                 }
 
                 final AppModel m = c.appModel;
-                final VideoSubtitleMaskConfig next = m.videoSubtitleMask
+                final VideoSubtitleMaskConfig next = m
+                    .prefsRepo
+                    .videoSubtitleMask
                     .copyWith(
                       rect: Rect.fromLTWH(
                         arg('left'),
@@ -2987,7 +3143,7 @@ SettingsDestination buildVideoSubtitleDestination() {
                         arg('height'),
                       ),
                     );
-                await m.setVideoSubtitleMask(next);
+                await m.prefsRepo.setVideoSubtitleMask(next);
                 final Rect r = next.rect;
                 return <String, double>{
                   'left': r.left,
@@ -3034,13 +3190,14 @@ SettingsDestination buildVideoSubtitleDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoPauseOcrScope,
+                settingsContext.appModel.prefsRepo.videoPauseOcrScope,
             onChanged:
                 (
                   SettingsContext settingsContext,
                   VideoPauseOcrScope scope,
                 ) async {
-                  await settingsContext.appModel.setVideoPauseOcrScope(scope);
+                  await settingsContext.appModel.prefsRepo
+                      .setVideoPauseOcrScope(scope);
                   settingsContext.refresh();
                 },
             defaultValue: VideoPauseOcrScope.defaultScope,
@@ -3070,11 +3227,10 @@ SettingsDestination buildVideoSubtitleDestination() {
             subtitle: t.video_setting_subtitle_reference_sync_hint,
             icon: Icons.sync_alt_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.subtitleReferenceSyncEnabled,
+                settingsContext.appModel.prefsRepo.subtitleReferenceSyncEnabled,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setSubtitleReferenceSyncEnabled(
-                value,
-              );
+              await settingsContext.appModel.prefsRepo
+                  .setSubtitleReferenceSyncEnabled(value);
             },
             defaultValue: true,
           ),
@@ -3091,8 +3247,10 @@ SettingsDestination buildVideoSubtitleDestination() {
             title: t.video_setting_subtitle_backfill,
             subtitle: t.video_setting_subtitle_backfill_hint,
             icon: FushiIcons.subtitles,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSubtitleBackfillAfterScrape,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .videoSubtitleBackfillAfterScrape,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await settingsContext.appModel
                   .setVideoSubtitleBackfillAfterScrape(value);
@@ -3107,8 +3265,10 @@ SettingsDestination buildVideoSubtitleDestination() {
             title: t.video_setting_subtitle_auto_upload_to_host,
             subtitle: t.video_setting_subtitle_auto_upload_to_host_hint,
             icon: Icons.cloud_upload_outlined,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.videoSubtitleAutoUploadToHost,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .videoSubtitleAutoUploadToHost,
             onChanged: (SettingsContext settingsContext, bool value) async {
               await settingsContext.appModel.setVideoSubtitleAutoUploadToHost(
                 value,

@@ -5,6 +5,7 @@
 // 真 MusicSession + 真引擎 + 可卡住取流 / 起播的假后端。
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +19,11 @@ import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart'
     show MediaPlayIntent;
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 class _Backend implements MusicOutputBackend {
   /// 卡住下一次 [openPair]（取流中）。
@@ -130,6 +136,7 @@ AudiobookSession _audiobook() => AudiobookSession(
     toggleFloatingLyricStream: Stream<void>.empty(),
   ),
   database: () => null,
+  statCalendar: () => _kCal,
   studyIdleTimeout: () => const Duration(minutes: 10),
 );
 
@@ -185,7 +192,10 @@ void main() {
       final (Completer<void> hold, Future<void> queued) =
           await openWhileStopped();
       expect(
-        session.holds.acquire(PlaybackHoldReason.audioInterruption),
+        session.holds.acquire(
+          PlaybackHoldReason.audioInterruption,
+          pause: true,
+        ),
         isTrue,
         reason: '取流中的打开也要按住、欠续播',
       );
@@ -333,7 +343,10 @@ void main() {
         expect(engine().playIntent, isTrue, reason: '按下播放那一刻意图就是「要播」');
 
         expect(
-          session.holds.acquire(PlaybackHoldReason.audioInterruption),
+          session.holds.acquire(
+            PlaybackHoldReason.audioInterruption,
+            pause: true,
+          ),
           isTrue,
           reason: '起播在途也要按住、欠续播',
         );
@@ -411,7 +424,10 @@ void main() {
       expect(engine().isPlaying, isFalse);
       expect(engine().playIntent, isFalse);
       expect(
-        session.holds.acquire(PlaybackHoldReason.audioInterruption),
+        session.holds.acquire(
+          PlaybackHoldReason.audioInterruption,
+          pause: true,
+        ),
         isFalse,
         reason: '已经停了，不欠续播：放开时不能替用户播起来',
       );

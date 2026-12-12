@@ -54,9 +54,11 @@ void main() {
       'lib/src/media/audiobook/pointer_seek.dart',
       'lib/src/shortcuts/gamepad_service.dart',
       'lib/src/shortcuts/reader_space_override.dart',
-      // 漫画阅读器：inputActionForShortcut 把注册表解析出的动作落成翻页/关词典，
-      // 键盘与 WebView 键桥两条路径共用（见 _resolveMangaKeyAction）。
+      // 漫画阅读器：mangaInputActionForShortcut 把注册表解析出的动作落成翻页/关词典，
+      // 键盘与 WebView 键桥两条路径共用（见 MangaReaderInputController._resolveKeyAction）。
       'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'lib/src/media/manga/reader/page/manga_reader_input.dart',
+      'lib/src/media/manga/reader/page/manga_reader_input_controller.dart',
       // 漫画左右方向键的跨页方向校正（与 reader_space_override 同类）。
       'lib/src/shortcuts/manga_arrow_override.dart',
       // TODO-1066: the app-external global lookup hotkey's executor. It reads
@@ -72,10 +74,10 @@ void main() {
       // 的唯一映射（focusNavigationDirectionOf），键盘 wrapper 与 GamepadService
       // 共用它派发移焦；focusActivate 的执行体在上面两个文件里。
       'lib/src/shortcuts/focus_navigation_shortcuts.dart',
-      // 查词弹窗「上/下一个词条」（popupNextEntry / popupPrevEntry）的执行体：弹窗
-      // 内容是 WebView，滚轮事件先到 popup.js，故这里把注册表里的滚轮绑定序列化成
-      // window.__fushiEntryWheelBindings 注入过去，popup.js 命中即调
-      // fushiFocusDictionaryEntryMove。它与 globalExternalLookup 同类——不经页面
+      // 查词弹窗 scope 全部动作（上/下一个词条、制卡、发音）在弹窗上的滚轮执行体：
+      // 弹窗内容是 WebView，滚轮事件先到 popup.js，故这里把注册表里的滚轮绑定序列化成
+      // window.__fushiPopupWheelBindings 注入过去，popup.js 命中即调
+      // fushiPopupRunAction。它与 globalExternalLookup 同类——不经页面
       // _executeShortcutAction 派发，但绝不是死项。
       'lib/src/pages/implementations/popup_settings_injection.dart',
       // globalContextMenu（「唤出右键菜单」）的判据与触发口。它同样不经页面

@@ -25,7 +25,8 @@ import '../test_flow/dist_snapshot.dart';
 import '../test_flow/heavy_budget.dart'
     show HeavyKind, heavyNeedFor, testMemScope;
 import '../test_flow/heavy_exit_codes.dart';
-import '../test_flow/heavy_job.dart' show withHeavyWorktreeForRun;
+import '../test_flow/heavy_job.dart'
+    show heavyLocalJobCapMb, withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/suite_timings.dart';
@@ -35,7 +36,10 @@ import 'sched_local_runner.dart';
 import 'sched_local_task.dart';
 import 'sched_model.dart';
 import 'sched_proc.dart' show kLocalMaxCommandChars;
+import 'sched_suites.dart';
 import 'sched_work.dart';
+
+export 'sched_suites.dart';
 
 /// Exit code of a job the scheduler would not admit in time (heavy's 75).
 const int kSchedHopelessExit = kHeavyHopelessExit;
@@ -100,6 +104,7 @@ class SchedTestJobSpec {
     this.maxRun,
     this.outputDir,
     this.memScope,
+    this.priority = SchedPriority.normal,
   });
 
   /// The checkout root (forward slashes).
@@ -147,6 +152,9 @@ class SchedTestJobSpec {
   /// Default `<repoRoot>/.codex-test/dist/<runId>`.
   final String? outputDir;
 
+  /// Its class (SchedJobRequest.priority).
+  final SchedPriority priority;
+
   /// The shape its batches' memory is classed by (heavy_budget.dart
   /// testMemScope; heavy.dart knows the import closure); null: a whole
   /// directory run of [concurrency] processes.
@@ -173,6 +181,7 @@ class SchedSingleJobSpec {
     this.maxRun,
     this.weightMs = 60000,
     this.outputDir,
+    this.priority = SchedPriority.normal,
   });
 
   /// [SchedJobKind.analyze], [SchedJobKind.build] or [SchedJobKind.other].
@@ -201,6 +210,9 @@ class SchedSingleJobSpec {
   /// Expected wall time on a speed-1.0 node.
   final int weightMs;
   final String? outputDir;
+
+  /// Its class (SchedJobRequest.priority).
+  final SchedPriority priority;
 }
 
 /// What remote batches of a job run: the snapshot, the Flutter version it
@@ -407,19 +419,19 @@ String schedRunId() {
       '${two(n.hour)}${two(n.minute)}${two(n.second)}-$tail';
 }
 
-/// A request that cannot be planned.
-class SchedPlanError implements Exception {
-  const SchedPlanError(this.message);
-  final String message;
-  @override
-  String toString() => message;
-}
-
 /// What a test job runs: every placement, and the weight of every suite.
 class SchedTestPlan {
-  const SchedTestPlan({required this.units, required this.weights});
+  const SchedTestPlan({
+    required this.units,
+    required this.weights,
+    this.excluded = const <String>[],
+  });
 
   final List<DistUnit> units;
+
+  /// Suites the run's `--exclude-tags` leaves nothing of
+  /// ([distSuiteExcludedWhole]): not placed, not requested.
+  final List<String> excluded;
 
   /// Suite path -> weight (also the set of known suites for timings).
   final Map<String, int> weights;
@@ -491,9 +503,28 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
       'Dart package)',
     );
   }
-  final Map<String, int> bytes = schedDiscoverSuites(packageDir, spec.paths);
-  if (bytes.isEmpty) {
+  final Map<String, int> found = schedDiscoverSuites(packageDir, spec.paths);
+  if (found.isEmpty) {
     throw SchedPlanError('no *_test.dart under ${spec.paths.join(', ')}');
+  }
+  final Set<String> excludedTags = distExcludedTags(spec.flutterArgs);
+  final Map<String, String> sources = <String, String>{
+    for (final String p in found.keys)
+      p: File('$packageDir/$p').readAsStringSync(),
+  };
+  final List<String> excluded = <String>[
+    for (final String p in found.keys)
+      if (distSuiteExcludedWhole(sources[p]!, excludedTags)) p,
+  ]..sort();
+  final Map<String, int> bytes = <String, int>{
+    for (final MapEntry<String, int> e in found.entries)
+      if (!excluded.contains(e.key)) e.key: e.value,
+  };
+  if (bytes.isEmpty) {
+    throw SchedPlanError(
+      'every suite under ${spec.paths.join(', ')} is excluded whole by '
+      '--exclude-tags ${excludedTags.join(',')}: nothing to run',
+    );
   }
   final List<String> unsafe = <String>[
     for (final String p in bytes.keys)
@@ -520,50 +551,13 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
       : <String, Set<DistPlatform>>{};
   final Map<String, SuiteRequirement> requirements = <String, SuiteRequirement>{
     for (final String p in bytes.keys)
-      p: applyDistPin(
-        scanSuiteRequirement(File('$packageDir/$p').readAsStringSync()),
-        pins[p],
-      ),
+      p: applyDistPin(scanSuiteRequirement(sources[p]!), pins[p]),
   };
   return SchedTestPlan(
     units: distUnits(weights: weights, requirements: requirements),
     weights: weights,
+    excluded: excluded,
   );
-}
-
-/// `*_test.dart` under [paths] (files or directories inside `test/` of the
-/// package at [base]) -> bytes, keyed by their path relative to [base].
-/// Throws [SchedPlanError].
-Map<String, int> schedDiscoverSuites(String base, List<String> paths) {
-  final Map<String, int> bytes = <String, int>{};
-  for (final String raw in paths) {
-    final String path = raw.endsWith('/')
-        ? raw.substring(0, raw.length - 1)
-        : raw;
-    if (path != 'test' && !path.startsWith('test/')) {
-      throw SchedPlanError('only paths under test/ can be distributed: $raw');
-    }
-    final File file = File('$base/$path');
-    if (file.existsSync()) {
-      bytes[path] = file.lengthSync();
-      continue;
-    }
-    final Directory dir = Directory('$base/$path');
-    if (!dir.existsSync()) throw SchedPlanError('no such test path: $raw');
-    final int strip = dir.path.length - path.length;
-    for (final FileSystemEntity e in dir.listSync(
-      recursive: true,
-      followLinks: false,
-    )) {
-      if (e is File && e.path.endsWith('_test.dart')) {
-        bytes[e.path.substring(strip).replaceAll(r'\', '/')] = e.lengthSync();
-      }
-    }
-  }
-  // Path order, whatever order the file system lists them in.
-  return <String, int>{
-    for (final String p in bytes.keys.toList()..sort()) p: bytes[p]!,
-  };
 }
 
 /// Prints and journals one job's run: every line to the caller and to
@@ -740,6 +734,13 @@ Future<int> runSchedTestJob(
       return kSchedUsageExit;
     }
     _printPlan(log, plan.units);
+    if (plan.excluded.isNotEmpty) {
+      log.say(
+        '${plan.excluded.length} suite(s) not run: --exclude-tags excludes '
+        'every test of them (their library tags): '
+        '${plan.excluded.join(', ')}',
+      );
+    }
     log.say('logs: ${dir.absolute.path}');
     final SchedJobSource? src = spec.remoteAllowed
         ? await source(spec.repoRoot, log.say)
@@ -781,7 +782,9 @@ Future<int> runSchedTestJob(
           SchedLocalRunner(
             repoRoot: spec.repoRoot,
             work: work,
-            capMb: spec.localCapMb,
+            // This machine's Job ceiling, not the kind's: the kind's goes
+            // to the scheduler for the other machines (BUG-5862).
+            capMb: heavyLocalJobCapMb(spec.localCapMb),
           ),
       log: log,
     ).run();
@@ -827,6 +830,7 @@ class _Unit {
     weightMs: unit.weightMs,
     platforms: unit.platform == null ? null : <DistPlatform>{unit.platform!},
     capabilities: unit.capabilities,
+    memHeavy: unit.memHeavy,
   );
 }
 
@@ -934,6 +938,7 @@ class _TestJob {
         runKey: spec.runKey,
         waitMax: spec.waitMax,
         maxRun: spec.maxRun,
+        priority: spec.priority,
       ),
     );
     final StreamSubscription<SchedJobEvent> sub = _handle.events.listen(
@@ -996,7 +1001,7 @@ class _TestJob {
         );
         _remote[e.task] = t;
         log.say(
-          '[${e.node}#${e.slot}] batch ${t.batch}: ${e.units.length} suite(s)',
+          '[${schedSlotLabel(e.node, e.slot)}] batch ${t.batch}: ${e.units.length} suite(s)',
         );
       case SchedRemoteLine():
         _remote[e.task]?.lines.add(e.line);
@@ -1281,7 +1286,7 @@ class _TestJob {
       exitCode: exitCode,
       outcome: !live
           ? 'ignored'
-          : infraError != null
+          : r.infraError != null
           ? 'infra'
           : failure == null
           ? 'ok'
@@ -1298,7 +1303,7 @@ class _TestJob {
       for (final int id in ids) {
         if (!_pending.remove(id)) continue;
         final _Unit u = _units[id]!;
-        final DistRerunOutcome outcome = infraError != null
+        final DistRerunOutcome outcome = r.infraError != null
             ? DistRerunOutcome.rerunInfra
             : failure != null && failedSuitesOf(r).contains(u.unit.path)
             ? DistRerunOutcome.redOnBoth
@@ -1322,7 +1327,7 @@ class _TestJob {
     final bool firstTry = ids.every(
       (int id) => _units[id]!.purpose == _Purpose.first,
     );
-    if (infraError != null && firstTry) {
+    if (r.infraError != null && firstTry) {
       // No fair run here (timed out, could not start): once more on another
       // node, as dist_test requeued such a batch once.
       final List<_Unit> retries = <_Unit>[
@@ -1333,7 +1338,7 @@ class _TestJob {
       for (final _Unit u in retries) {
         _heldByRetry[u.id] = held;
       }
-      log.say('[$node] batch $batch requeued on another node: $infraError');
+      log.say('[$node] batch $batch requeued on another node: ${r.infraError}');
       _handle.more(
         <SchedUnit>[for (final _Unit u in retries) u.sched],
         avoid: <int, String>{for (final _Unit u in retries) u.id: node},
@@ -1839,6 +1844,7 @@ Future<_SingleOutcome> _singleRound(
       runKey: spec.runKey,
       waitMax: spec.waitMax,
       maxRun: spec.maxRun,
+      priority: spec.priority,
     ),
   );
   final Completer<_SingleOutcome> done = Completer<_SingleOutcome>();

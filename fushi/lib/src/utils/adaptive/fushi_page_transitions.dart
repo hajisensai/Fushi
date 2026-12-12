@@ -133,6 +133,28 @@ class FushiSharedAxisPageTransitionsBuilder extends PageTransitionsBuilder {
   @override
   Duration get reverseTransitionDuration => FushiMotion.longReverse;
 
+  /// 被盖住的那页来自别的转场类型（如 Apple 设计系统下推入
+  /// `FushiMaterialTransitionPageRoute`）时，也只做本转场的「原地压暗」，不让
+  /// 它按自己的转场（Cupertino 视差左移）动。与同类型路由叠放时它走自己的
+  /// secondaryAnimation，观感相同。
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition => _coveredTransition;
+
+  static Widget? _coveredTransition(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    bool allowSnapshotting,
+    Widget? child,
+  ) {
+    if (child == null) return null;
+    return FushiSharedAxisTransition(
+      animation: kAlwaysCompleteAnimation,
+      secondaryAnimation: secondaryAnimation,
+      child: child,
+    );
+  }
+
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -207,6 +229,60 @@ class FushiSharedAxisTransition extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Zero-motion route transition for e-ink displays: pushing/popping a page
+/// swaps content in a single frame instead of animating, so the panel does a
+/// single refresh rather than smearing through a fade/slide.
+class EinkNoPageTransitionsBuilder extends PageTransitionsBuilder {
+  const EinkNoPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    return child;
+  }
+}
+
+/// E-ink route transition for the platforms whose *only* way back out of a
+/// pushed page is the Cupertino edge-swipe gesture (iOS has no system back
+/// button, and every page there is a plain [MaterialPageRoute] whose gesture
+/// comes solely from this [PageTransitionsTheme] entry).
+///
+/// [EinkNoPageTransitionsBuilder] returns `child` verbatim, which never
+/// installs Flutter's back-gesture detector — turning on e-ink mode therefore
+/// used to strip swipe-back from the whole app on iOS/macOS, stranding users on
+/// any page whose chrome is hidden. This builder keeps the detector by
+/// delegating to [CupertinoRouteTransitionMixin.buildPageTransitions], and
+/// still refreshes the panel exactly once by feeding it settled animations
+/// whenever no drag is in flight: pages swap in a single frame as before, and
+/// only a real finger drag gets the live, finger-following animation.
+class EinkCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
+  const EinkCupertinoPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final bool dragging = route.popGestureInProgress;
+    return CupertinoRouteTransitionMixin.buildPageTransitions<T>(
+      route,
+      context,
+      dragging ? animation : kAlwaysCompleteAnimation,
+      dragging ? secondaryAnimation : kAlwaysDismissedAnimation,
+      // 页面 `PopScope` 否决返回时侧滑转成 maybePop（墨水屏下不做阻尼位移）。
+      VetoedBackSwipe(route: route, child: child),
     );
   }
 }

@@ -6,9 +6,23 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_menu_presence.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuPointerPosition, showFushiMenu;
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../helpers/source_corpus.dart';
+
+/// 页面库拆成子对象后，「菜单盖在 WebView 上」的宿主跨了几个文件：页面库构造
+/// WebView 并注入遮罩脚本，子对象弹菜单 / attach 遮罩桥。这里登记宿主库 → 子对象
+/// 文件，发现规则把它们并成一个宿主判。
+const Map<String, List<String>> _splitHostFiles = <String, List<String>>{
+  // L4 第三轮：右键菜单归 MangaPageActionsController，遮罩桥 attach 归
+  // MangaWebViewBridge。
+  'lib/src/media/manga/reader/manga_fushi_page.dart': <String>[
+    'lib/src/media/manga/reader/page/manga_page_actions_controller.dart',
+    'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+  ],
+};
 
 /// 反馈 U_8sCB0h_f：macOS 上盖在 WebView 上的右键菜单点 WebView 关不掉、每次右键再
 /// 叠一层。过去只有漫画阅读器用页面私有的「单菜单句柄」补；现在由 showFushiMenu
@@ -36,7 +50,7 @@ void main() {
   Future<String?> openMenu(BuildContext context, String label) =>
       showFushiMenu<String>(
         context: context,
-        position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+        positionBuilder: fushiMenuPointerPosition(const Offset(10, 10)),
         items: <PopupMenuEntry<String>>[
           PopupMenuItem<String>(value: label, child: Text(label)),
         ],
@@ -176,22 +190,30 @@ assert.deepEqual(calls,['${WebViewMenuDismissBridge.handlerName}'],'只回报一
     String norm(String path) => File(path).absolute.uri.normalizePath().path;
     final Map<String, String> libraries = <String, String>{};
     final RegExp partOf = RegExp(r"^part of '([^']+)';", multiLine: true);
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final String source = entity.readAsStringSync();
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String source = entity.text;
       final RegExpMatch? owner = partOf.firstMatch(source);
       final String lib = owner == null
           ? norm(entity.path)
-          : norm('${entity.parent.path}/${owner.group(1)}');
+          : norm('${entity.file.parent.path}/${owner.group(1)}');
       libraries[lib] = <String>[?libraries[lib], source].join('\n');
     }
+    // 页面库拆出的子对象文件并入宿主库一起判（菜单 / 遮罩桥不必与 WebView 同文件）。
+    _splitHostFiles.forEach((String owner, List<String> files) {
+      final String key = norm(owner);
+      expect(libraries.containsKey(key), isTrue, reason: '路径过期：$owner');
+      for (final String file in files) {
+        final String? source = libraries.remove(norm(file));
+        expect(source, isNotNull, reason: '路径过期：$file');
+        libraries[key] = '${libraries[key]}\n$source';
+      }
+    });
     final RegExp webView = RegExp(r'(?<![A-Za-z_])InAppWebView\(');
     final List<String> hosts = <String>[];
     final List<String> missing = <String>[];
     libraries.forEach((String lib, String source) {
-      if (!webView.hasMatch(source) || !source.contains('showFushiMenu<')) {
+      if (!webView.hasMatch(source) ||
+          !RegExp(r'showFushi(Context)?Menu<').hasMatch(source)) {
         return;
       }
       hosts.add(lib);

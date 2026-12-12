@@ -1,5 +1,6 @@
-// What remote nodes measured, one file per machine, shared by every
-// scheduler daemon on it (2026-12-02, review of #4794).
+// What the nodes measured -- the remote ones and, since BUG-5976, this
+// machine -- one file per machine, shared by every scheduler daemon on it
+// (2026-12-02, review of #4794).
 //
 // A daemon books a batch on a remote node by what batches of its memory key
 // took there (sched_daemon.dart _measuredOn): their peaks, and the most one
@@ -14,13 +15,30 @@
 //
 // The file is <heavyDir>/remote_peaks.jsonl, next to the slots and grants
 // every daemon of the machine shares. One line per measured remote batch:
-// `{"node", "memKey", "peakMb", "overCapMb"?, "endedUs"}`. Writers append
+// `{"node", "memKey", "peakMb", "overCapMb"?, "units"?, "endedUs"}`.
+//
+// `units` (2026-12-07, BUG-5917): how many suites the batch ran. A test
+// batch's need is booked by the batches of its own size and smaller
+// (sched_model.dart schedBatchMeasuredMb), not by the key's fattest ones:
+// self-mac (16 GB) never admitted a 2-suite batch booked at the 7680 MB of
+// its 40-suite batches. The first file (remote_peaks.jsonl) had no units;
+// this one starts again from the journals, which always had them. Writers append
 // under remote_peaks.lock (an exclusive file lock: the same for every daemon
 // and account of the machine) and halve the file past
 // [kSchedPeaksMaxBytes]; readers re-read the whole file whenever its size or
 // modification time changed. A machine without the file yet starts it from
 // the journals the daemons kept before (the shared daemon's and every
 // private one's), once.
+//
+// `node: local` (2026-12-08, BUG-5976): this machine's batches too. A
+// dist_test job books this machine by the client's number, and dist_test
+// sends the test ceiling (12288 MB) whatever the suites: 1154 local batches
+// in 7 days booked 12288 MB while their peaks were 4.9 GB (test:dir) and
+// 1.0 GB (test:dart) at the median, so a 48 GB budget held three of them
+// and left the slots idle (occupancy 0.27). They now book what batches of
+// their memory key took here (sched_model.dart schedBookMbOn), like every
+// other node. The file before this (remote_peaks_v2.jsonl) had no local
+// lines; this one starts again from the journals, which always had them.
 import 'dart:convert';
 import 'dart:io';
 
@@ -28,18 +46,19 @@ import '../test_flow/bounded_log.dart';
 import 'sched_stats.dart' show SchedTaskRecord, readSchedTasks;
 
 /// The shared file, under the heavy state directory.
-const String kSchedPeaksFile = 'remote_peaks.jsonl';
+const String kSchedPeaksFile = 'node_peaks_v3.jsonl';
 
 /// Past this the oldest half of the file goes (about 20 000 lines).
 const int kSchedPeaksMaxBytes = 2 * 1024 * 1024;
 
-/// One remote batch's measurement: its peak, and [overCapMb] when its
+/// One batch's measurement (a remote node's or this machine's): its peak, and [overCapMb] when its
 /// worker ended it at that ceiling ([peakMb] then is what it had reached).
 typedef SchedPeak = ({
   String node,
   String memKey,
   int peakMb,
   int? overCapMb,
+  int? units,
   int endedUs,
 });
 
@@ -48,6 +67,7 @@ Map<String, Object?> _toJson(SchedPeak p) => <String, Object?>{
   'memKey': p.memKey,
   'peakMb': p.peakMb,
   if (p.overCapMb != null) 'overCapMb': p.overCapMb,
+  if (p.units != null) 'units': p.units,
   'endedUs': p.endedUs,
 };
 
@@ -63,11 +83,13 @@ SchedPeak? _fromJson(Object? j) {
   // A peak of 0 or less measured nothing (sched_stats.dart).
   if (peak <= 0) return null;
   final Object? over = j['overCapMb'];
+  final Object? units = j['units'];
   return (
     node: node,
     memKey: key,
     peakMb: peak,
     overCapMb: over is int ? over : null,
+    units: units is int && units > 0 ? units : null,
     endedUs: ended,
   );
 }
@@ -117,7 +139,7 @@ class SchedPeakStore {
         final StringBuffer b = StringBuffer();
         for (final SchedTaskRecord r in records) {
           final int? peak = r.peakMb;
-          if (peak == null || r.node == 'local') continue;
+          if (peak == null) continue;
           b.writeln(
             jsonEncode(
               _toJson((
@@ -125,6 +147,7 @@ class SchedPeakStore {
                 memKey: r.memKey,
                 peakMb: peak,
                 overCapMb: r.overCapMb,
+                units: r.units,
                 endedUs: r.endedUs,
               )),
             ),

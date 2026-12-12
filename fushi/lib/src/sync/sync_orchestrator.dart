@@ -5,12 +5,16 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
 import 'package:fushi/src/epub/book_css_repository.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
@@ -35,15 +39,18 @@ import 'package:fushi_engine/sync/pdf_sync_package.dart'
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/deletion_tombstone_bundle.dart';
 import 'package:fushi/src/sync/book_change_gate.dart';
 import 'package:fushi/src/sync/book_content_recovery.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
 import 'package:fushi/src/sync/font_sync.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/online_library_items.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart'
@@ -100,7 +107,11 @@ import 'package:fushi_engine/sync/online_novel_book.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/video_manifest.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show FavoriteSentence, FavoriteSentenceRepository;
+    show
+        FavoriteSentence,
+        FavoriteSentenceRepository,
+        loadAudiobookIdentityRowsByWireIdentity,
+        ownsSrtbookTombstone;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -431,6 +442,11 @@ class SyncRunReport {
   /// [needsLocalLibraryRefresh]。
   int onlineLibraryItemsApplied = 0;
 
+  /// 本轮从对端落到本机的书「读完标记」数（标记或取消标记，BUG-5948，
+  /// `book_finish_mark_sync.dart`）。书架的「已读完」角标 / 筛选与首页要刷新，计入
+  /// [needsLocalLibraryRefresh]。落地不报给追番（那是对端标记时已报过的事）。
+  int bookFinishMarksApplied = 0;
+
   /// 7c：本轮从互联 host 落到本地的视频刮削元数据作品数（`applyRemoteVideoMetadata`）。
   /// >0 时合集详情页 / 视频卡的简介、评分、分集名会变，计入 [needsLocalLibraryRefresh]。
   int videoMetadataUpdated = 0;
@@ -557,6 +573,21 @@ class SyncRunReport {
   bool hasPeerGap(SyncPeerGapDimension dimension) =>
       peerGaps.any((SyncPeerGap g) => g.dimension == dimension);
 
+  /// 本轮 host 以「progress-only 记录已满」拒建过记录（`progressOnlyLimitReached`，设计稿
+  /// 2026-11-28 progress-only §6.3）。类型留给 UI：手动同步摘要据此提示去 host 清理。
+  bool progressOnlyLimitReached = false;
+
+  /// 记一次「host 的 progress-only 记录已满」：每轮只记一条 [errors] 行
+  /// （[kSyncProgressOnlyLimitReachedMessage]，任务面板经 `localizedSyncTaskError`
+  /// 换成本地化说明）。
+  void noteProgressOnlyLimitReached() {
+    if (progressOnlyLimitReached) return;
+    progressOnlyLimitReached = true;
+    (errors as _ObservedErrorList).addFailure(
+      const SyncFailure.raw(kSyncProgressOnlyLimitReachedMessage),
+    );
+  }
+
   /// 本轮已经按能力位判过的维度——不论判下来记没记、能力表读没读到。同一维度在
   /// 一轮里可能走不通很多次（删除推送逐条墓碑），判定与「能力表读不到」的错误行
   /// 每轮每维度都只该出一次（`_notePeerGapLive`）。
@@ -573,7 +604,7 @@ class SyncRunReport {
 
   /// 本轮消费远端删除标记算出的 deleteLocal 候选（远端已删 ∧ 本地仍在库，且
   /// deletedAt > 本设备删除墓碑消费基线）。orchestrator 无 BuildContext 不直接删，
-  /// 塞进本列表经 onReport 回调（[AppModel.presentDeletionCandidates]）弹逐条确认框，
+  /// 塞进本列表经 onReport 回调（`SyncHostAssembly.presentDeletionCandidates`）弹逐条确认框，
   /// 用户勾选后才删本地。与 [conflicts] 同律：既非导入也非失败，不进任何计数。
   final List<DeletionPropagationCandidate> deletionCandidates =
       <DeletionPropagationCandidate>[];
@@ -615,6 +646,7 @@ class SyncRunReport {
       videoMetadataUpdated > 0 ||
       streamVideosPulled > 0 ||
       onlineLibraryItemsApplied > 0 ||
+      bookFinishMarksApplied > 0 ||
       serviceConfigsImported > 0 ||
       sourcesShared > 0 ||
       settingsImported > 0;
@@ -645,6 +677,7 @@ class SyncRunReport {
     tagsUpdated += other.tagsUpdated;
     mediaLinksUpdated += other.mediaLinksUpdated;
     onlineLibraryItemsApplied += other.onlineLibraryItemsApplied;
+    bookFinishMarksApplied += other.bookFinishMarksApplied;
     videoMetadataUpdated += other.videoMetadataUpdated;
     streamVideosPulled += other.streamVideosPulled;
     streamVideosPushed += other.streamVideosPushed;
@@ -663,6 +696,8 @@ class SyncRunReport {
     for (final SyncPeerGap g in other.peerGaps) {
       if (!hasPeerGap(g.dimension)) peerGaps.add(g);
     }
+    progressOnlyLimitReached =
+        progressOnlyLimitReached || other.progressOnlyLimitReached;
     conflicts.addAll(other.conflicts);
     deletionCandidates.addAll(other.deletionCandidates);
     // 逐槽位取 max：两条通道的复核时刻各归各的轴，绝不折成一个标量（那会用一条
@@ -1250,13 +1285,14 @@ class SyncOrchestrator {
     return report;
   }
 
-  /// [runCollectionsOnly] 的选集：合集 + 标签 + 作品图谱（标签增删与合集变更由同一个
-  /// 观察者触发，见 installCollectionsSyncWatcher）。刮削元数据整库拉取留给完整 sweep
+  /// [runCollectionsOnly] 的选集：合集 + 标签 + 作品图谱 + 书的读完标记（标签增删、合集
+  /// 变更与读完标记的改动由同一个观察者触发，见 installCollectionsSyncWatcher）。刮削元数据整库拉取留给完整 sweep
   /// （审查 #4）。
   static const Set<SyncKindId> collectionsOnlyKinds = <SyncKindId>{
     SyncKindId.collections,
     SyncKindId.tags,
     SyncKindId.mediaLinks,
+    SyncKindId.bookFinishMarks,
   };
 
   /// 只跑**一类资产、一个方向**的轻量传输 —— 设置页「词典 / 本地音频数据库」两行
@@ -1844,20 +1880,26 @@ class SyncOrchestrator {
         // （BUG-3756）。下面按字节上传，只认路径本身装着全部媒体字节的单文件
         // （video_member_file.dart 第 3 种问法）：网络流 / `.strm` / 原盘成员一律
         // 按缺失处理。
-        if (!await hasLocalSingleMediaFile(v.videoPath)) {
+        if (!await hasLocalSingleMediaFile(
+          rootRegistry.localPathOrEmpty(v.videoPath),
+        )) {
           report.errors.add(
-            'video "${v.title}": local file missing: ${v.videoPath}',
+            'video "${v.title}": local file missing: '
+            '${rootRegistry.tryResolveNullable(v.videoPath)}',
           );
           index++;
           continue;
         }
-        final File file = File(v.videoPath);
+        final File file = File(rootRegistry.localPathOrEmpty(v.videoPath));
         final int size = await file.length();
-        final String assetName = videoAssetName(v.bookUid, v.videoPath);
+        final String assetName = videoAssetName(
+          v.bookUid,
+          rootRegistry.localPathOrEmpty(v.videoPath),
+        );
 
         // 封面（可选、独立资产）：本地有文件且远端尚无同名资产才上传。
         String? coverAsset;
-        final String? coverPath = v.coverPath;
+        final String? coverPath = rootRegistry.tryResolveNullable(v.coverPath);
         if (coverPath != null &&
             coverPath.isNotEmpty &&
             await File(coverPath).exists()) {
@@ -2091,11 +2133,13 @@ class SyncOrchestrator {
           outcome == SingleDictionaryTransferOutcome.transferred) {
         remote = await b.listRemoteDictionaries();
       }
-      await RemoteDictionaryCatalogService.reconcileHost(
-        _db,
-        hostId: await b.connectedHostIdentity(),
-        infos: remote,
-        now: DateTime.now().millisecondsSinceEpoch,
+      await SyncRepository(_db).updateHostKeyedState(
+        await b.connectedHostIdentity(),
+        (HostKeyedScope scope) => RemoteDictionaryCatalogService.reconcileHost(
+          scope,
+          infos: remote,
+          now: DateTime.now().millisecondsSinceEpoch,
+        ),
       );
     } catch (e) {
       _noteDimensionError(report, 'refresh server dictionary catalog', e);
@@ -2437,11 +2481,14 @@ class SyncOrchestrator {
       final AudiobookRow? ab = audiobookByKey[book.bookKey];
       if (ab == null) continue;
       try {
-        final SrtBookRow? srt = await _db.getSrtBookByBookKey(book.bookKey);
+        final SrtBookRow? srt = (await loadAudiobookIdentityRowsByWireIdentity(
+          _db,
+          book.bookKey,
+        ))?.srtBook;
         if (srt == null) continue;
         if (!await audiobookAudioIsIntact(
           audioPathsJson: ab.audioPathsJson,
-          audioRoot: ab.audioRoot,
+          audioRoot: rootRegistry.tryResolveNullable(ab.audioRoot),
         )) {
           continue;
         }
@@ -2689,7 +2736,7 @@ Future<void> _applyRemoteBookFolderCss(
   final List<({String relativePath, String content, bool deleted})> changed =
       await db.mergeRemoteBookCss(book.uid, remote);
   if (changed.isEmpty) return;
-  final String extractDir = book.extractDir;
+  final String extractDir = rootRegistry.localPathOrEmpty(book.extractDir);
   if (extractDir.isEmpty) return;
   final BookCssRepository repo = BookCssRepository(extractDir);
   final Map<String, CssFileEntry> byRel = <String, CssFileEntry>{

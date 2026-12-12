@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
@@ -13,6 +12,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 class DictionaryImportManager {
   DictionaryImportManager({
@@ -302,7 +302,9 @@ class DictionaryImportManager {
       // MB），若在主 isolate 同步跑会卡死 UI（TODO-082）。参数都是 String 路径，
       // 可安全丢进后台 isolate，让 UI 在打包期保持响应。native FFI 导入本就在
       // 自己的 isolate（FushiDicts.importDictionary）。
-      await Isolate.run(() => packDirectoryToZip(directory.path, tempZipPath));
+      await runIsolateWithRoots(
+        () => packDirectoryToZip(directory.path, tempZipPath),
+      );
 
       try {
         final tempOutputDir = Directory(
@@ -568,7 +570,7 @@ class DictionaryImportManager {
             for (final Directory d in yomitanRoots)
               if (path.isWithin(root, d.path)) d.path,
           };
-          await Isolate.run(
+          await runIsolateWithRoots(
             () => packDirectoryToZip(root, packed, skipPaths: skipPaths),
           );
           dictionaries.add(File(packed));
@@ -579,7 +581,7 @@ class DictionaryImportManager {
         // 一个 zip 交 native，格式由它判，判不出照常报错。
         final String packed = path.join(work.path, '_bundle_dict_all.zip');
         final String root = work.path;
-        await Isolate.run(() => packDirectoryToZip(root, packed));
+        await runIsolateWithRoots(() => packDirectoryToZip(root, packed));
         dictionaries.add(File(packed));
       }
       dictionaries.sort((File a, File b) => a.path.compareTo(b.path));

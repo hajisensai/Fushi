@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -22,17 +23,27 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/epub/book_file_location.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_launch_refusal.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
+import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
+import 'package:fushi/src/pdf/pdf_horizontal_scroll_lock.dart';
 import 'package:fushi/src/pdf/pdf_page_ready.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kPdfLockHorizontalScrollPref;
+import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/pdf/pdf_search_sheet.dart';
 import 'package:fushi/src/pdf/pdf_text_search.dart';
 import 'package:fushi_engine/pdf/pdf_raster.dart' show renderPdfPage;
@@ -127,6 +138,40 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// （与 `ReaderPositions.sectionIndex` 的 EPUB 章 index 口径一致）。
   int _currentPageIndex = 0;
 
+  /// Discord 动态的「在读这本书」来源（`presence_hub.dart`）；空闲判定靠本页
+  /// StudyClock 的 touch（studyMediaKey = bookKey）。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 把动态对齐到当前书与页（页级粒度；重复内容由 hub 去重）。PDF 的「章」就是页，
+  /// 不当章报，只报全书进度。
+  void _syncPresence() {
+    final EpubBookRow? row = _bookRow;
+    if (row == null) {
+      _presence.update(null);
+      return;
+    }
+    final int pageCount = row.chapterCount;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.book,
+        subject: PresenceBookSubject(widget.bookKey),
+        title: displayTitleForBook(
+          bookKey: widget.bookKey,
+          rawTitle: row.title,
+        ),
+        progress: PresenceReadingProgress(
+          fraction: pageCount > 0
+              ? ((_currentPageIndex + 1) / pageCount).clamp(0.0, 1.0)
+              : null,
+        ),
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaBook,
+        studyMediaKey: widget.bookKey,
+      ),
+    );
+  }
+
   /// 桌面控制通道遥控面（见 [_PdfPageSessionRemote]）。
   late final _PdfPageSessionRemote _sessionRemote = _PdfPageSessionRemote(this);
   int _lastSavedPageIndex = -1;
@@ -213,10 +258,20 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// **不做分词**——与视频字幕查词（取到句尾逐字查）同构。
   static const int _kLookupWindow = 30;
 
+  /// 学习时钟段 dateKey 的统计历法读取器（激活配置，绑在 ProviderContainer 上）：
+  /// initState 里取一次，时钟在页面卸载后的收尾 flush 照样能调。
+  late final StatCalendar Function() _activeStatCalendar;
+
   @override
   void initState() {
     super.initState();
+    _activeStatCalendar = activeStatCalendarReader(
+      ProviderScope.containerOf(context, listen: false),
+    );
+    // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
+    onTeardown(_presence.close);
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     // 进程退出兜底：把未落盘的页码 + 学习段 flush 掉（与 EPUB 阅读器同纪律）。
     ExitFlushRegistry.instance.register(_flushForExit);
     // 桌面控制通道（`fushi_cli reader ...`）的遥控面；dispose 注销。
@@ -227,13 +282,12 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   void dispose() {
     ExitFlushRegistry.instance.unregister(_flushForExit);
     readerSessionRemotes.unregister(_sessionRemote);
-    WidgetsBinding.instance.removeObserver(this);
     _saveDebounce?.cancel();
     unawaited(_progressSession?.close());
     // 有声书：解绑本页回调（会话可能比本页活得久，后台续播）；没开「退出后续播」
     // 时一并停掉。正常退出已在 onSourcePagePop 停过，这里是硬拆栈的兜底，二次 stop
     // 对已清空的会话是 no-op。
-    appModel.audiobookSession.detachReader(this);
+    appModel.audiobookHost.audiobookSession.detachReader(this);
     _stopAudiobookUnlessBackground('ReaderPdf.disposeStopAudiobook');
     // 崩溃 / 异常拆栈的兜底（正常退出走 onSourcePagePop 的 await 路径）：dispose
     // 是同步的，这里**一笔 DB 写都不许发起**——无人 await 的事务与随后的
@@ -329,17 +383,19 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // v92：唯一时钟（同 EPUB 侧）；空闲门 + 生命周期前台门只对阅读面生效。
     _studyClock ??= StudyClock(
       database: db,
+      calendar: _activeStatCalendar,
       mediaKind: kActivityMediaBook,
       mediaKey: widget.bookKey,
       title: row.title,
       format: BookFormat.pdf.dbValue,
-      idleTimeout: appModel.readingIdleTimeout,
+      idleTimeout: appModel.prefsRepo.readingIdleTimeout,
       onWriteError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('StudyClock.write(pdf)', e, st),
       deferWrite: ExitFlushRegistry.instance.defer,
     );
     // 建表时已在后台 / 已被盖住就不起表（BUG-3994）。
     _studyClockGate.sync();
+    _syncPresence();
     // 本书挂了有声书就接上会话（不等它：文档先渲染，播放条随后出现）。
     unawaited(_resolveAudiobookSession());
     return _PdfBookLoad(path: path, row: row);
@@ -367,6 +423,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // 同段同 uid）；本页要等下次翻走才计。
     _readLedger.arrive(pageIndex, pageIndex + 1);
     _currentPageIndex = pageIndex;
+    _syncPresence();
     // 500ms debounce（与 EPUB 阅读器同口径）：连续翻页只落最后一次。
     if (pageIndex == _lastSavedPageIndex) return;
     _saveDebounce?.cancel();
@@ -809,10 +866,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     if (bookUid == null) return;
     List<Bookmark> bookmarks;
     try {
-      // legacyBookKey：`bookmarks_<bookKey>` 遗留偏好一次性迁进 DB（键换 uid）。
       bookmarks = await BookmarkRepository(
         appModel.database,
-      ).getBookmarks(bookUid, legacyBookKey: widget.bookKey);
+      ).getBookmarks(bookUid);
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.getBookmarks', e, stack);
       return;
@@ -894,14 +950,24 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   Future<void> _resolveAudiobookSession() async {
     if (!appModel.moduleVisibility.isEnabled(ModuleId.listening)) return;
     try {
-      final AudiobookSessionStartRequest? req = await appModel
-          .newAudiobookSessionLauncher()
-          .resolve(widget.bookKey);
-      if (req == null || !mounted) return;
-      // 会话挂媒体通知与控制流前要等 audio_service 就绪（同 EPUB 阅读器）。
-      await appModel.initialiseAudioHandler();
+      final AudiobookSessionStartRequest req;
+      switch (await appModel.newAudiobookSessionLauncher().resolve(
+        widget.bookKey,
+      )) {
+        case AudiobookLaunchReady(:final AudiobookSessionStartRequest request):
+          req = request;
+        case AudiobookLaunchNoAudio():
+          return;
+        case final AudiobookLaunchAudioIncomplete refusal:
+          // 登记的音频缺文件：不起会话（BUG-6019），告诉用户缺哪个、怎么修。
+          if (mounted) showAudiobookAudioIncomplete(refusal);
+          return;
+      }
       if (!mounted) return;
-      final AudiobookSession session = appModel.audiobookSession;
+      // 会话挂媒体通知与控制流前要等 audio_service 就绪（同 EPUB 阅读器）。
+      await appModel.audioCtrl.initialiseHandler();
+      if (!mounted) return;
+      final AudiobookSession session = appModel.audiobookHost.audiobookSession;
       final AudiobookPlayerController? existing = session.controller;
       AudiobookPlayerController? controller;
       if (existing != null && session.book?.bookKey == req.info.bookKey) {
@@ -923,7 +989,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       if (controller == null) return;
       if (!mounted) {
         // 会话起来时本页已经退了：按「退出后续播」偏好决定留不留。
-        if (!appModel.audiobookBackgroundPlay &&
+        if (!appModel.prefsRepo.audiobookBackgroundPlay &&
             identical(session.controller, controller)) {
           await session.stop();
         }
@@ -946,8 +1012,10 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 没开「退出后续播」时停掉本页接管的会话（fire-and-forget，见 onSourcePagePop）。
   void _stopAudiobookUnlessBackground(String logTag) {
     final AudiobookPlayerController? controller = _audiobookController;
-    if (controller == null || appModel.audiobookBackgroundPlay) return;
-    final AudiobookSession session = appModel.audiobookSession;
+    if (controller == null || appModel.prefsRepo.audiobookBackgroundPlay) {
+      return;
+    }
+    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
     if (!identical(session.controller, controller)) return;
     unawaited(
       session.stop().catchError((Object e, StackTrace s) {
@@ -985,7 +1053,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   Future<void> onCueCrossChapter(int sectionIndex) async {
     // attachReader 先于本页记下控制器（setState 在其后），回执对象以会话为准。
     final AudiobookPlayerController? controller =
-        _audiobookController ?? appModel.audiobookSession.controller;
+        _audiobookController ??
+        appModel.audiobookHost.audiobookSession.controller;
     bool landed = false;
     try {
       if (mounted &&
@@ -1178,7 +1247,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
                             controller: controller,
                             skipActionSeconds:
                                 ReaderFushiSource.instance.skipActionSeconds,
-                            reversed: appModel.reverseReaderBottomBar,
+                            reversed: appModel.prefsRepo.reverseReaderBottomBar,
                             invertSkip: ReaderFushiSource
                                 .instance
                                 .invertAudiobookSkipDirection,
@@ -1253,7 +1322,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         coverPath: coverPath,
         sentenceOffset: _lastSentenceOffset,
         source: AnkiMiningSource.book,
-        bookTitleTag: appModel.autoAddBookNameToTags
+        bookTitleTag: appModel.prefsRepo.autoAddBookNameToTags
             ? BaseAnkiRepository.sanitizeTitleTag(_bookRow?.title)
             : null,
       );
@@ -1361,6 +1430,11 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   @override
   Widget build(BuildContext context) {
     final String title = widget.item?.title ?? _bookRow?.title ?? '';
+    // 「锁定横向滚动」按键订阅（拍板台 bL6GJbaxsI）：只在本 build 里 watch 一次，
+    // 顶栏开关与 pdfrx 视口参数都吃这一份值。
+    final bool horizontalScrollLocked = ref.watch(
+      prefProvider(kPdfLockHorizontalScrollPref),
+    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, dynamic result) {
@@ -1388,8 +1462,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         backgroundColor: const Color(0xFF3A3A3A),
         body: Stack(
           children: <Widget>[
-            Positioned.fill(child: _buildViewer()),
-            _buildFloatingHeader(title),
+            Positioned.fill(child: _buildViewer(horizontalScrollLocked)),
+            _buildFloatingHeader(title, horizontalScrollLocked),
             _buildFloatingPager(),
             // 查词弹窗层：必须在树里，否则 searchDictionaryResult 查到也不显示。
             buildDictionary(),
@@ -1400,7 +1474,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   }
 
   /// 顶部悬浮栏：返回 + 书名（副标题是页码）+ 书签 / 目录按钮组。
-  Widget _buildFloatingHeader(String title) {
+  Widget _buildFloatingHeader(String title, bool horizontalScrollLocked) {
     final EdgeInsets viewPadding = MediaQuery.viewPaddingOf(context);
     return Positioned(
       key: const ValueKey<String>('pdf_floating_header'),
@@ -1430,6 +1504,11 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
                 titleTooltip: t.pdf_outline,
                 onTitleTap: () => unawaited(_showOutline()),
                 actions: <List<FushiToolbarItem>>[
+                  // 放大到比视口宽、真能横滚时才露出锁按钮（拍板台 bL6GJbaxsI）。
+                  if (_overflowsHorizontally())
+                    <FushiToolbarItem>[
+                      _horizontalScrollLockItem(horizontalScrollLocked),
+                    ],
                   <FushiToolbarItem>[
                     FushiToolbarItem(
                       key: const ValueKey<String>('pdf_search'),
@@ -1458,6 +1537,30 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
             );
           },
         ),
+      ),
+    );
+  }
+
+  /// 页面是否放大到比视口宽（横向还有可滚余量）。文档未就绪时 false。
+  bool _overflowsHorizontally() {
+    if (!_pdfController.isReady) return false;
+    return pdfOverflowsHorizontally(
+      documentWidth: _pdfController.documentSize.width,
+      visibleWidth: _pdfController.visibleRect.width,
+    );
+  }
+
+  /// 「锁定横向滚动」开关：选中态 = 已锁。写偏好即生效（[build] 按键订阅）。
+  FushiToolbarItem _horizontalScrollLockItem(bool locked) {
+    return FushiToolbarItem(
+      key: const ValueKey<String>('pdf_horizontal_scroll_lock'),
+      icon: locked ? FushiIcons.lock : FushiIcons.lockOpen,
+      label: t.pdf_horizontal_scroll_lock,
+      selected: locked,
+      onPressed: () => unawaited(
+        ref
+            .read(preferencesRepositoryProvider)
+            .set(kPdfLockHorizontalScrollPref, !locked),
       ),
     );
   }
@@ -1577,7 +1680,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     return '$page / ${_pdfController.pageCount}';
   }
 
-  Widget _buildViewer() {
+  Widget _buildViewer(bool horizontalScrollLocked) {
     return FutureBuilder<_PdfBookLoad?>(
       future: _loadFuture,
       builder: (BuildContext context, AsyncSnapshot<_PdfBookLoad?> snapshot) {
@@ -1588,11 +1691,18 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         if (load == null) {
           return Center(child: Text(t.book_file_not_found));
         }
+        // 锁定横向滚动：手势 / 滚轮 / 方向键三条平移入口一起从同一份锁派生。
+        final PdfHorizontalScrollLock scrollLock = PdfHorizontalScrollLock(
+          locked: horizontalScrollLocked,
+        );
         return PdfViewer.file(
           load.path,
           controller: _pdfController,
           params: PdfViewerParams(
             backgroundColor: const Color(0xFF3A3A3A),
+            panAxis: scrollLock.panAxis,
+            interactionDelegateProvider: scrollLock.interactionDelegateProvider,
+            onKey: scrollLock.onKey,
             onViewerReady: (_, __) => _onViewerReady(),
             onPageChanged: _onPageChanged,
             // 有声书字幕句高亮画在页面上（随缩放 / 滚动由 pdfrx 一起重绘）。

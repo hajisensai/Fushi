@@ -29,7 +29,7 @@ export const FEEDBACK_WIRE = Object.freeze({
   screenshotMaxPixels: 40_000_000,
   logMaxBytes: 2 * 1024 * 1024,
   statusBatch: 50,
-  attachWindowMs: 24 * HOUR,
+  attachWindowMs: 7 * 24 * HOUR,
   videoMaxBytes: 100 * 1000 * 1000,
   videoSlot: 'v0',
   files: 3,
@@ -98,7 +98,9 @@ export const FEEDBACK_WIRE_DOCS = Object.freeze({
   screenshotMaxPixels: '截图总像素上限。',
   logMaxBytes: '日志附件（gzip 后）字节上限。',
   statusBatch: '`POST /v1/feedback/status` 一批最多几条。',
-  attachWindowMs: '提交后还能补传附件的时长。',
+  attachWindowMs:
+    '提交后还能补传附件的时长。提交时网络中断留在本机待传区的附件由 app 自动补传，窗口要盖住「几天没开 app」；'
+    + '超了服务端回 403 `attach_window_closed`，本机字节随之丢弃（#9XCCWWj6qw：24 小时时截图因此永久丢失）。',
   videoMaxBytes:
     '视频附件（槽位 videoSlot，每条反馈最多一个）上限：100 MB（十进制 1e8 字节）。取十进制是因为请求体进 '
     + 'Worker 前先过 Cloudflare 边缘的请求体上限（Free / Pro 100 MB，没写进制），1e8 在两种口径下都过得去。'

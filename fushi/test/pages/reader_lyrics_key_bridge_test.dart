@@ -276,7 +276,7 @@ void main() {
       // controller 门控只属于 seek 分支：无有声书控制器时也要能派发关词典等动作。
       expect(
         body.substring(0, seek),
-        isNot(contains('_audiobookController')),
+        isNot(contains('_audiobook.controller')),
         reason: '入口不得因 controller 为 null 早退',
       );
     });
@@ -288,8 +288,8 @@ void main() {
       expect(start, greaterThanOrEqualTo(0));
       final String body = src.substring(start, src.indexOf('\n  }', start));
       expect(body, contains('readerCanOwnFocus('));
-      expect(body, contains('lyricsMode: _lyricsMode'));
-      expect(src, isNot(contains('_lyricsMode ? false : isDictionaryShown')));
+      expect(body, contains('lyricsMode: _lyrics.mode'));
+      expect(src, isNot(contains('_lyrics.mode ? false : isDictionaryShown')));
     });
   });
 }

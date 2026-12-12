@@ -18,15 +18,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
-    show deleteMediaCollectionWithAssets;
 import 'package:fushi_engine/media/manga/manga_importer.dart';
-import 'package:fushi_engine/media/manga/manga_storage.dart' show MangaStorage;
+import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
@@ -263,7 +260,7 @@ Future<List<MangaPackageLocalVolume>> _localVolumes(
       continue;
     }
     final MokuroPayload? payload = await _readPayload(
-      File(p.join(row.extractDir, row.epubPath)),
+      File(p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath)),
     );
     if (payload == null) continue;
     out.add(
@@ -282,7 +279,7 @@ Future<MokuroPayload?> _readPayload(File mangaJson) async {
   if (!await mangaJson.exists()) return null;
   try {
     final String raw = await mangaJson.readAsString();
-    return await Isolate.run(() => parseMangaJson(raw));
+    return await runIsolateWithRoots(() => parseMangaJson(raw));
   } on Object {
     return null;
   }
@@ -562,7 +559,14 @@ Future<void> _importVolume(
       final EpubBookRow? row = await db.getEpubBook(bookKey);
       final MokuroPayload? payload = row == null
           ? null
-          : await _readPayload(File(p.join(row.extractDir, row.epubPath)));
+          : await _readPayload(
+              File(
+                p.join(
+                  rootRegistry.localPathOrEmpty(row.extractDir),
+                  row.epubPath,
+                ),
+              ),
+            );
       if (payload == null ||
           payload.images.length != volume.pageCount ||
           mangaPayloadContentSignature(payload) != volume.content) {
@@ -650,7 +654,9 @@ Future<void> _importVolume(
           details: check.missingFiles,
         );
       }
-      await host.audiobookSession.stopIfPlayingAny(<String>[bookKey]);
+      await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+        bookKey,
+      ]);
       await registerMangaAudio(
         db,
         bookKey: bookKey,
@@ -682,12 +688,15 @@ Future<void> _importVolume(
   }
 }
 
-/// 回滚 / 撤销时删掉这次新建的书（库行 + 书目录）。
+/// 回滚 / 撤销时删掉这次新建的书（库行 + 派生插图表缓存）。书目录由受管文件账本
+/// 回收：删行触发器释放 `extract_dir` 的引用，唯一回收器 `ManagedFileKeeper` 删。
 Future<void> _deleteCreatedBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row == null) return;
   await db.deleteEpubBook(bookKey);
-  await MangaStorage.deleteBookDir(row.extractDir);
+  await deleteEpubImageIndexCache(
+    rootRegistry.localPathOrEmpty(row.extractDir),
+  );
 }
 
 Future<void> _restoreScript(File target, File? backup) async {
@@ -878,7 +887,9 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
       keptVolumes.add(bookKey);
       continue;
     }
-    await host.audiobookSession.stopIfPlayingAny(<String>[bookKey]);
+    await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+      bookKey,
+    ]);
     final Map<String, Object?> dirs = v['dirs'] is Map
         ? Map<String, Object?>.from(v['dirs']! as Map)
         : const <String, Object?>{};
@@ -971,7 +982,7 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
     final Object? created = s['createdCollection'];
     if (created is num &&
         (await db.getCollectionItems(created.toInt())).isEmpty) {
-      await deleteMediaCollectionWithAssets(db, created.toInt());
+      await db.deleteMediaCollection(created.toInt());
     }
   }
 

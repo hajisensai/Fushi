@@ -28,17 +28,18 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   late String src;
 
   setUpAll(() {
-    final File f = File('lib/src/models/app_model.dart');
-    expect(
-      f.existsSync(),
-      isTrue,
-      reason: 'app_model.dart not found at ${f.absolute.path}',
-    );
-    src = f.readAsStringSync();
+    // 引擎排期 / 类型自愈在查词服务，导入删除在词典维护服务，装配在 AppModel。
+    src = <String>[
+      'lib/src/models/app_model.dart',
+      'lib/src/models/dictionary_lookup_service.dart',
+      'lib/src/models/dictionary_maintenance_service.dart',
+    ].map((String path) => File(path).readAsStringSync()).join('\n');
   });
 
   /// Extracts the body of a method/function named [name] using relative brace
@@ -60,7 +61,7 @@ void main() {
     fail('unbalanced braces scanning $name');
   }
 
-  test('_scheduleDictPathsAsync (async rebuild) skips hidden dictionaries when '
+  test('scheduleEngine (async rebuild) skips hidden dictionaries when '
       'collecting freq/pitch paths', () {
     final String body = bodyOf(
       'Future<bool> _deriveEngineLoadSpecAndSchedule(',
@@ -80,17 +81,9 @@ void main() {
   // `_engineLoadStates` → `DictionaryRepository.engineLoadStatesOf` 判，
   // isHidden 落在后者里（下面单独钉）。
   test('engineLoadStatesOf derives hidden from isHidden of every view', () {
-    final String repo = File(
+    final String body = DartSource.library(
       'lib/src/models/dictionary_repository.dart',
-    ).readAsStringSync();
-    final int start = repo.indexOf('_engineLoadStateOf(\n    Dictionary live,');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '_engineLoadStateOf not found',
-    );
-    final int end = repo.indexOf('\n  }\n', start);
-    final String body = repo.substring(start, end);
+    ).declarationCode('_engineLoadStateOf', owner: 'DictionaryRepository');
     expect(body, contains('live.isTermHidden'));
     expect(body, contains('overlay.isTermHidden'));
     expect(

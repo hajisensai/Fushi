@@ -175,6 +175,7 @@ void main() {
     final File src = writeSource('c.mp4', 'c');
     nativeGate = Completer<void>();
     final Future<bool> first = FushiShare.shareFiles(<XFile>[XFile(src.path)]);
+    // 屏障：首个分享已进到原生侧（被 nativeGate 卡住），此刻重复分享应被防重入门丢弃。
     await pumpEventQueueUntil(() => fushiCalls.isNotEmpty);
     expect(await FushiShare.shareFiles(<XFile>[XFile(src.path)]), isFalse);
     nativeGate!.complete();

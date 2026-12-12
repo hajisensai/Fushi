@@ -10,6 +10,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import '../helpers/lookup_pause_host_scan.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/source_corpus.dart';
 
 /// 拍板台 8ldy3d8XFA（取代用户建议 q16Apecgbg 的全局开关）：「制卡后行为」按模块
 /// 单选——留弹窗 / 关弹窗不续播 / 关弹窗并续播，视频默认关弹窗并续播。
@@ -292,15 +293,10 @@ void main() {
       // 只写注释的空体、`=> null`、多个注解都不影响判断。
       final List<String> hosts = <String>[];
       final List<String> emptyBodied = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final List<LookupPauseHost> found = scanLookupPauseHosts(
-          entity.readAsStringSync(),
-        );
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final List<LookupPauseHost> found = scanLookupPauseHosts(entity.text);
         if (found.isEmpty) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
+        final String path = entity.path;
         hosts.add(path);
         for (final LookupPauseHost host in found) {
           expect(
@@ -342,7 +338,7 @@ void main() {
         'lib/src/media/manga/reader/manga_fushi_page.dart',
       ).readAsStringSync();
       final String readAloud = File(
-        'lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+        'lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
       ).readAsStringSync();
       expect(
         page,
@@ -357,23 +353,38 @@ void main() {
     });
 
     test('悬浮歌词查词请求带来源模块：音乐桌面歌词归音乐', () {
+      // 音乐域（MusicHost）把来源模块交给 AppModel 的悬浮字幕查词路由，路由把它原样带进
+      // 应用内查词卡请求；撤暂停标记信号经 [MusicContext.listenFloatingLyricLookupEnds] 订阅。
+      final String music = File(
+        'lib/src/models/music_host.dart',
+      ).readAsStringSync();
       final String model = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
       expect(
         RegExp(
-          r'lookupStarted\(\);\s*'
-          r'FloatingLyricLookupNotifier\.instance\.requestLookup\([\s\S]{0,300}?'
-          r'hostModule: ModuleId\.music,',
-        ).hasMatch(model),
+          r'_context\.routeFloatingLyricLookup\([\s\S]{0,120}?'
+          r'hostModule: ModuleId\.music,\s*onShown: lookupStarted,',
+        ).hasMatch(music),
         isTrue,
       );
       expect(
         RegExp(
-          r'lookupPauseDropped\.addListener\(\s*lookupHolds\.surrender,',
+          r'FloatingLyricLookupNotifier\.instance\.requestLookup\([\s\S]{0,300}?'
+          r'hostModule: hostModule,',
         ).hasMatch(model),
         isTrue,
+      );
+      expect(
+        music,
+        contains('onPauseDropped: lookupHolds.surrender,'),
         reason: '音乐查词暂停方要订阅「撤暂停标记」信号',
+      );
+      expect(
+        RegExp(
+          r'lookupPauseDropped\.addListener\(\s*onPauseDropped,',
+        ).hasMatch(model),
+        isTrue,
       );
     });
 

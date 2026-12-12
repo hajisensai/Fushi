@@ -120,7 +120,7 @@ void main() {
         '</head><body><p>$p1</p>'
         '${backdrop ? '<p class="bd">${p2.replaceFirst('窓の外', '<span class="mk">窓の外</span>')}</p>' : '<p>$p2</p>'}'
         '<p>$p3</p>'
-        '<script>${ReaderSelectionScripts.source()}</script>$engine'
+        '$engine'
         '<script>window.__fushiInstallShell(${jsonEncode(config)});</script>'
         '</body></html>';
   }

@@ -1,7 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/media/video/subtitle_delay_input_debounce.dart';
@@ -22,6 +20,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// TODO-413：「自动对轴」按钮的功能开关。音频能量互相关自动对轴（TODO-701 阶段1）算法
 /// 管线已完整落地（抽包络 + 互相关 + 置信门控 + 写穿 delayMs），TODO-742 曾因「真机未验、
@@ -57,7 +57,8 @@ class VideoSubtitleSyncRow extends StatefulWidget {
   State<VideoSubtitleSyncRow> createState() => _VideoSubtitleSyncRowState();
 }
 
-class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow> {
+class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow>
+    with StateResourceScope<VideoSubtitleSyncRow> {
   /// 调轴 clamp 上界（±600 s，与 VideoPlayerController 一致）。滑条可拖范围不再钉死
   /// ±10 s，而是按已落盘值扩展（[subtitleDelaySliderRangeMs]，反馈 pHsnXu5YSg）。
   static const int _subtitleSyncClampMs = kSubtitleDelayClampMs;
@@ -116,7 +117,17 @@ class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow> {
   @override
   void initState() {
     super.initState();
-    widget.host.subtitlePositionListenable?.addListener(_syncDelayFromHost);
+    _bindHostPosition();
+  }
+
+  /// 宿主字幕位置通知：槽位化，换宿主时重挂；没有通知器时空撤销顶掉旧槽位。
+  void _bindHostPosition() {
+    final Listenable? listenable = widget.host.subtitlePositionListenable;
+    if (listenable == null) {
+      onTeardown(() {}, slot: #hostPosition);
+      return;
+    }
+    listenTo(listenable, _syncDelayFromHost, slot: #hostPosition);
   }
 
   @override
@@ -124,10 +135,7 @@ class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow> {
     super.didUpdateWidget(oldWidget);
     final Listenable? previous = oldWidget.host.subtitlePositionListenable;
     final Listenable? current = widget.host.subtitlePositionListenable;
-    if (!identical(previous, current)) {
-      previous?.removeListener(_syncDelayFromHost);
-      current?.addListener(_syncDelayFromHost);
-    }
+    if (!identical(previous, current)) _bindHostPosition();
     _syncDelayFromHost(rebuild: false);
   }
 
@@ -156,7 +164,7 @@ class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow> {
 
   @override
   void dispose() {
-    widget.host.subtitlePositionListenable?.removeListener(_syncDelayFromHost);
+    releaseResources();
     _delayInput.dispose();
     _delayController.dispose();
     _secondaryDelayInput.dispose();
@@ -736,21 +744,13 @@ class _DelayReadoutFieldState extends State<_DelayReadoutField> {
     final FushiSpringSpec spring = context.fushiMotion.effectsFast;
     final TextStyle digits = context.fushiType.titleMediumEmphasized.tabular;
     final bool lit = _editing || widget.active;
-    // Apple：读数是 tertiaryFill 中性圆角框，非零 / 编辑中换强调色淡底 + 强调色
-    // 数字、编辑描边强调色；不用 M3E 的 secondaryContainer / surfaceContainer。
-    final FushiAppleColors? apple = isGlassDesign(context)
-        ? appleColorsOf(context)
-        : null;
-    final Color fill = apple != null
-        ? (lit ? apple.accent.withValues(alpha: 0.16) : apple.tertiaryFill)
-        : (lit ? cs.secondaryContainer : cs.surfaceContainer);
-    final Color foreground = apple != null
-        ? (lit ? apple.accent : apple.label)
-        : (lit ? cs.onSecondaryContainer : cs.onSurfaceVariant);
-    final BorderRadius radius = apple != null
-        ? FushiAppleRadii.of(context).fieldRadius
-        : FushiM3eShape.cardRadius;
-    final Color ring = apple?.accent ?? cs.primary;
+    final _SyncReadoutStyle style = _SyncReadoutSkin.of(
+      context,
+    ).style(context, cs, lit: lit);
+    final Color fill = style.fill;
+    final Color foreground = style.foreground;
+    final BorderRadius radius = style.radius;
+    final Color ring = style.ring;
     final Widget content = _editing
         ? FushiTextFieldControl(
             key: widget.fieldKey,
@@ -815,6 +815,68 @@ class _DelayReadoutFieldState extends State<_DelayReadoutField> {
                 ),
               ),
       ),
+    );
+  }
+}
+
+typedef _SyncReadoutStyle = ({
+  Color fill,
+  Color foreground,
+  BorderRadius radius,
+  Color ring,
+});
+
+/// 延迟读数框的外观契约：M3E 是 surfaceContainer 卡档圆角框，非零 / 编辑中换
+/// secondaryContainer；Apple 是 tertiaryFill 中性圆角框（输入框圆角），非零 / 编辑中
+/// 换强调色淡底 + 强调色数字、编辑描边强调色，不用 M3E 的 tonal 色块。
+sealed class _SyncReadoutSkin implements FushiSkinStyle {
+  const _SyncReadoutSkin();
+
+  static _SyncReadoutSkin of(BuildContext context) =>
+      fushiStyleBySkin<_SyncReadoutSkin>(
+        context,
+        material: () => const _MaterialSyncReadoutSkin(),
+        apple: () => const _AppleSyncReadoutSkin(),
+      );
+
+  _SyncReadoutStyle style(
+    BuildContext context,
+    ColorScheme cs, {
+    required bool lit,
+  });
+}
+
+final class _MaterialSyncReadoutSkin extends _SyncReadoutSkin {
+  const _MaterialSyncReadoutSkin();
+
+  @override
+  _SyncReadoutStyle style(
+    BuildContext context,
+    ColorScheme cs, {
+    required bool lit,
+  }) => (
+    fill: lit ? cs.secondaryContainer : cs.surfaceContainer,
+    foreground: lit ? cs.onSecondaryContainer : cs.onSurfaceVariant,
+    radius: FushiM3eShape.cardRadius,
+    ring: cs.primary,
+  );
+}
+
+final class _AppleSyncReadoutSkin extends _SyncReadoutSkin {
+  const _AppleSyncReadoutSkin();
+
+  @override
+  _SyncReadoutStyle style(
+    BuildContext context,
+    ColorScheme cs, {
+    required bool lit,
+  }) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return (
+      fill: lit ? apple.accent.withValues(alpha: 0.16) : apple.tertiaryFill,
+      foreground: lit ? apple.accent : apple.label,
+      radius: FushiAppleRadii.of(context).fieldRadius,
+      ring: apple.accent,
     );
   }
 }

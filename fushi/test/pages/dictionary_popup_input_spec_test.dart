@@ -53,8 +53,10 @@ void main() {
     expect(spec.mouseButtons, <int>[3]);
   });
 
-  test('恒减去 dictionaryPopup scope 已占用的键（弹窗内动作优先于宿主）', () {
-    // 用户把视频的某个动作和弹窗「上一个词条」绑到了同一个键 / 同一个鼠标键。
+  test('恒带上弹窗自己的键：撞键时谁赢交给计划，不在表里做减法（BUG-5968）', () {
+    // 用户把视频的某个动作和弹窗「上一个词条」绑到了同一个键。app 内 popup.js 的键盘
+    // 判定是关的，弹窗持焦时它的键只能经这张表回到宿主；旧实现把它减掉，弹窗一持焦
+    // 「上一个词条」就成了死键。
     final FushiShortcutRegistry registry = registryWith(
       <ShortcutAction, ShortcutBindingSet>{
         ShortcutAction.videoTogglePlayPause: const ShortcutBindingSet(
@@ -62,13 +64,12 @@ void main() {
             InputBinding(key: LogicalKeyboardKey.arrowLeft),
             InputBinding(key: LogicalKeyboardKey.escape),
           ],
-          mouseBindings: <MouseBinding>[MouseBinding(3), MouseBinding(4)],
+          mouseBindings: <MouseBinding>[MouseBinding(3)],
         ),
         ShortcutAction.popupPrevEntry: const ShortcutBindingSet(
           keyboardBindings: <InputBinding>[
             InputBinding(key: LogicalKeyboardKey.arrowLeft),
           ],
-          mouseBindings: <MouseBinding>[MouseBinding(4)],
         ),
       },
     );
@@ -79,9 +80,10 @@ void main() {
     );
 
     expect(spec.keyTokens, <String>[
+      'ArrowLeft',
       'Escape',
-    ], reason: 'ArrowLeft 被弹窗的「上一个词条」占着，宿主不得抢走');
-    expect(spec.mouseButtons, <int>[3], reason: '鼠标侧同理：4 号键归弹窗，只留 3');
+    ], reason: '弹窗动作在前，同一 token 只出现一次');
+    expect(spec.mouseButtons, <int>[3]);
   });
 
   test('注册表未装载时抛 PrefsNotLoadedError（空表与「用户清空」分不开，不下发）', () {
@@ -111,7 +113,7 @@ void main() {
         registry: registry,
         token: 'Escape',
         surface: ShortcutSurface.reader,
-      ),
+      )?.action,
       ShortcutAction.readerDismissDict,
     );
     expect(
@@ -119,7 +121,7 @@ void main() {
         registry: registry,
         token: 'Mouse3',
         surface: ShortcutSurface.reader,
-      ),
+      )?.action,
       ShortcutAction.readerDismissDict,
       reason: '弹窗回传的鼠标 token 形如 Mouse<n>，须能被 MouseBinding 吃下',
     );

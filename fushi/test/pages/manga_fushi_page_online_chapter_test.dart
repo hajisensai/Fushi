@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -22,15 +23,20 @@ import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import '../helpers/real_until.dart';
 
 /// 在线书架条目在阅读器里的三条路（设计稿 2026-09-12 §5「阅读器」+ 2026-09-26
@@ -97,6 +103,8 @@ class _FakeAdapter implements OnlineMangaRuntimeAdapter {
 class _MangaTestAppModel extends AppModel {
   _MangaTestAppModel(this._db, this._library, this._temp)
     : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _MangaTestAppModelTheme();
     // 偏好与来源偏好（覆盖标题、阅读器设置）落在同一份内存库上；调用方先装载
     // `db.prefsCore`。生产里两者由初始化接好（偏好装载 + 库会话接来源）。
     wirePreferencesForTesting(PreferencesRepository(_db));
@@ -121,31 +129,54 @@ class _MangaTestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  OnlineMangaLibraryService onlineMangaLibraryService(
-    OnlineMangaRuntimeKind runtime,
-  ) => _library;
+  OnlineSourcesHost createOnlineSources() =>
+      _FixedLibraryOnlineSources(this, _library);
+
+  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
+  @override
+  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
+      MangaControlLayout.defaults;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _MangaTestAppModelPrefs
+            ? prefsRepo
+            : _MangaTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_MangaTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _MangaTestAppModelPrefs extends PreferencesRepository {
+  _MangaTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get lowMemoryMode => false;
+
   @override
   double get popupMaxWidth => 360;
 
   @override
   double get dictionaryFontSize => 16;
+
   @override
   double get popupMaxHeight => 360;
+
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
+
   @override
   String get mangaSpreadPreference => 'auto';
+
   @override
   String get mangaReadingDirection => 'rtl';
+
   @override
   int get mangaZoomPercent => 100;
+
   @override
   int get mangaZoomSensitivity => kMangaZoomSensitivityDefault;
+
   @override
   String get mangaPageAnimation => MangaPageAnimation.slide.key;
 
@@ -158,6 +189,7 @@ class _MangaTestAppModel extends AppModel {
   @override
   double get mangaSwipePageTurnSensitivity =>
       kMangaSwipePageTurnSensitivityDefault;
+
   @override
   bool get mangaTapZonePaging => true;
 
@@ -165,14 +197,10 @@ class _MangaTestAppModel extends AppModel {
   @override
   bool get mangaChromeFloating => false;
 
-  // 工具栏布局走 prefsRepo（测试里为 null）：给出厂布局。
-  @override
-  MangaControlLayout mangaControlLayoutFor({required bool compact}) =>
-      MangaControlLayout.defaults;
   @override
   bool get mangaVolumeKeyPaging => false;
 
-  // 进入即整卷 OCR（_maybeStartVolumeOcr）开书就读这三项：测试里 prefsRepo 是
+  // 进入即整卷 OCR（MangaReaderOcrController.maybeStartVolume）开书就读这三项：测试里 prefsRepo 是
   // null，不覆写就在开书后抛 _TypeError。与 manga_fushi_page_test 同口径显式走
   // manual，免得 widget 测试去碰原生 OCR 后端。
   @override
@@ -184,6 +212,12 @@ class _MangaTestAppModel extends AppModel {
 
   @override
   String get mangaOcrLensLanguage => 'ja';
+}
+
+/// [_MangaTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MangaTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 /// 本平台没有内置 OCR：任何识别入口探测下来都是「没有可用引擎」。
@@ -300,13 +334,15 @@ Future<void> _writeDownloadedChapter(String bookDir, String chapterKey) async {
   );
 }
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+  () async {
+    if (finder.evaluate().isNotEmpty) return true;
     await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
-  }
-}
+    return finder.evaluate().isNotEmpty;
+  },
+  what: 'finder 出现',
+  interval: const Duration(milliseconds: 20),
+);
 
 void main() {
   late Directory root;
@@ -345,7 +381,10 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       // 新读者从最旧一话（列表末尾 = Chapter 1）开始。
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
 
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
@@ -412,6 +451,71 @@ void main() {
       )!.currentChapter?.key,
       '/chapter/1',
     );
+  });
+
+  // BUG-5655 的章级等价物：章节式作品的当前章开着时，互联按章 LWW 落进来的更新章状态——
+  // 阅读器没翻过就跟过去，关书 flush 不把它盖回去（各章进度归章状态仓的章会话）。
+  testWidgets('章节式作品开着某章时外部落地：没翻过就跟过去，关书不盖回', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(600, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final _MangaTestAppModel appModel = _MangaTestAppModel(db, library, root);
+    const String chapterKey = '/chapter/1';
+    final Finder currentPage = find.byKey(
+      const ValueKey<String>('manga_slider_current_page'),
+    );
+
+    await tester.runAsync(() async {
+      final EpubBookRow row = await library.add(_entry());
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        chapterKey,
+      );
+      final int opened = DateTime.now().millisecondsSinceEpoch - 60000;
+      Future<void> land(int page, int stamp) async => expect(
+        await landMangaChapterStates(
+          db,
+          bookUid: row.uid,
+          incoming: <String, RemoteMangaChapterState>{
+            chapterKey: RemoteMangaChapterState(
+              lastPage: page,
+              lastFraction: 0,
+              pageCount: 2,
+              readAt: null,
+              updatedAtMs: stamp,
+            ),
+          },
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+        <String>[chapterKey],
+      );
+      // 本机上次读到这一章第 2 页。
+      await land(1, opened);
+
+      await tester.pumpWidget(_harness(appModel, row.bookKey));
+      await _pumpUntil(
+        tester,
+        find.byKey(const ValueKey<String>('manga_content_ready')),
+      );
+      await tester.pump();
+      expect(tester.widget<Text>(currentPage).data, '2');
+
+      // 另一台设备把这一章读回第 1 页，经互联按章 LWW 落到本机。
+      await land(0, DateTime.now().millisecondsSinceEpoch + 1000);
+      await untilRealAsync(() async {
+        await tester.pump();
+        return tester.widget<Text>(currentPage).data == '1';
+      }, what: 'reader followed the external chapter landing to page 1');
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await ExitFlushRegistry.instance.flushAll();
+      expect(
+        (await MangaProgressStore(
+          db,
+        ).chapter(bookUid: row.uid, chapterKey: chapterKey))?.page,
+        0,
+      );
+    });
   });
 
   testWidgets('在线条目 + 当前章未下载且直读失败 → 「本章未下载」态：入队按钮在、返回键在', (
@@ -484,7 +588,7 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
-      bookDir = row.extractDir;
+      bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,
@@ -507,7 +611,10 @@ void main() {
     // runAsync 里跑，FakeAsync 区里 await 它会永远挂住。
     final EpubBookRow after = (await db.getEpubBook(bookKey))!;
     final bool downloaded = (await tester.runAsync(
-      () => isChapterDownloaded(after.extractDir, '/chapter/1'),
+      () => isChapterDownloaded(
+        rootRegistry.localPathOrEmpty(after.extractDir),
+        '/chapter/1',
+      ),
     ))!;
     expect(downloaded, isFalse);
     expect(
@@ -533,7 +640,7 @@ void main() {
   });
 
   // 漫画朗读（Vfy9mU3-OV）：手动触发模式下的直读章，点「朗读」也要起页级识别。
-  // 修复前 `_maybeStartStreamingOcr` 的 manual 门把朗读挡在门外，识别器根本没起，
+  // 修复前直读识别启动（现 `MangaReaderOcrController.maybeStartStreaming`）的 manual 门把朗读挡在门外，识别器根本没起，
   // 朗读只能以笼统的「本页文字未能识别」停下；修复后识别真的启动，探测到没有
   // 引擎时给出「没有可用的 OCR 引擎」。
   testWidgets('手动触发 + 直读章：点「朗读」起页级识别（无引擎时如实报无引擎）', (WidgetTester tester) async {
@@ -607,25 +714,26 @@ void main() {
   // 菜单、widget 层断言不稳，所以在源码层钉住每个入口的门。
   test('在线直读章：阅读器内每个整卷 OCR 入口都过 _noChapterOcr 门', () {
     final String source = File(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart',
     ).readAsStringSync();
     expect(
       source,
       contains(
-        'bool get _noChapterOcr => _chapterNotDownloaded || _streamingChapter;',
+        'bool get _noChapterOcr =>\n'
+        '      _host.ocrHostChapterNotDownloaded || _host.ocrHostStreamingChapter;',
       ),
     );
     for (final String head in <String>[
-      'bool get _showManualVolumeOcrAction =>',
-      'bool get _showRerunVolumeOcrAction =>',
-      'Future<void> _rerunVolumeOcr() async {',
-      'void _syncVolumeOcrJob() {',
-      'Future<void> _maybeStartVolumeOcr({bool userInitiated = false}) async {',
+      'bool get showManualVolumeAction =>',
+      'bool get showRerunVolumeAction =>',
+      'Future<void> rerunVolume() async {',
+      'void _syncVolumeJob() {',
+      'Future<void> maybeStartVolume({bool userInitiated = false}) async {',
     ]) {
       final int start = source.indexOf(head);
       expect(start, isNonNegative, reason: head);
       expect(
-        source.substring(start, start + 400),
+        source.substring(start, start + 600),
         contains('_noChapterOcr'),
         reason: '$head 必须挡住在线直读章',
       );
@@ -634,22 +742,44 @@ void main() {
     // （BUG-2822）。
     final int tail = source.indexOf('    if (streaming) {');
     expect(tail, isNonNegative);
-    final String rest = source.substring(tail, tail + 900);
+    final String rest = source.substring(tail, tail + 1200);
     final int streamingReturn = rest.indexOf('return;');
     expect(streamingReturn, isNonNegative);
     expect(
       rest.substring(0, streamingReturn),
-      contains('_maybeStartStreamingOcr()'),
+      contains('maybeStartStreaming()'),
       reason: '直读章就绪时要起边看边识别',
     );
     expect(
-      rest.indexOf('_recoverIncrementalOcrCache('),
+      rest.indexOf('_recoverIncrementalCache('),
       greaterThan(streamingReturn),
       reason: '整卷缓存恢复必须在直读分支 return 之后',
     );
+    expect(rest.indexOf('maybeStartVolume()'), greaterThan(streamingReturn));
+    // 页面换上装好的一章（loaderHostAdoptChapter）尾部把这一段整体交给 OCR controller。
     expect(
-      rest.indexOf('_maybeStartVolumeOcr()'),
-      greaterThan(streamingReturn),
+      File(
+        'lib/src/media/manga/reader/manga_fushi_page.dart',
+      ).readAsStringSync(),
+      contains(
+        '_ocr.onChapterPresented(\n'
+        '      row: chapter.row,\n'
+        '      payload: payload,\n'
+        '      streaming: chapter.streaming,\n'
+        '    );',
+      ),
     );
   });
+}
+
+/// 在线源域替身：书架服务一律给测试那份。
+class _FixedLibraryOnlineSources extends OnlineSourcesHost {
+  _FixedLibraryOnlineSources(super.context, this._library);
+
+  final OnlineMangaLibraryService _library;
+
+  @override
+  OnlineMangaLibraryService onlineMangaLibraryService(
+    OnlineMangaRuntimeKind runtime,
+  ) => _library;
 }

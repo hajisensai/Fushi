@@ -167,11 +167,12 @@ void main() {
     // v13：采集期不再按选定线程丢行，过滤挪到消费期，
     // 「选了哪条线程」因此成了本用例的显式前提。
     await controller.selectTextThread(5);
+    // 屏障：两句都上屏后再定时观察 120ms 收敛窗口——旧句的重取次数断言的是这段
+    // 观察期里的上界（否定结论，没有完成信号可等）。
     await untilReal(
       () => !(service.entries.length < 2),
       what: '!(service.entries.length < 2)',
     );
-    // 给足收敛时间，再断言旧句没有被继续重取。
     await Future<void>.delayed(const Duration(milliseconds: 120));
 
     // BUG-1475 契约变更：收手时**允许且只允许**再抓一次「封口 grab」，而且那一次

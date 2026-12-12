@@ -91,12 +91,12 @@ void main() {
       expect(plan, contains(guard));
     }
     // full() 同时打开包测试（全量 = 主应用单测 + 包测试都跑）。
-    final String fullFn = plan.substring(
-      plan.indexOf('full() {'),
-      plan.indexOf('exit 0'),
-    );
-    expect(fullFn, contains('echo "full=true"'));
-    expect(fullFn, contains('echo "packages=true"'));
+    final RegExpMatch? fullFn = RegExp(
+      r'full\(\) \{[\s\S]*?exit 0',
+    ).firstMatch(plan);
+    expect(fullFn, isNotNull, reason: 'plan 缺 full() 函数');
+    expect(fullFn![0], contains('echo "full=true"'));
+    expect(fullFn[0], contains('echo "packages=true"'));
   });
 
   test('plan 的全量 pattern 是 R8 门 pattern 的超集', () {
@@ -232,5 +232,293 @@ void main() {
         r'--file-shard=${{ matrix.part }}/4',
       ),
     );
+  });
+
+  // main.yml 的汇总 job ci-required（2026-12-07）：托管 CI 的一个结论，合并任务读它作参考（develop
+  // ruleset 必过的是 commit status gate，托管侧由下面的 gate-status 在它绿后写，docs/agent/rules-detail.md「合并走集成 PR」）。
+  // 它仍须每个 PR 都上报、不被矩阵名 / 跳过冒充通过，以后要再设必过时不用返工。
+  group('必过检查 ci-required', () {
+    test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
+      final String on = mainWorkflow.substring(
+        mainWorkflow.indexOf('\non:\n'),
+        mainWorkflow.indexOf('\npermissions:\n'),
+      );
+      final Iterable<String> keys = on
+          .split('\n')
+          .where((String l) => !l.trimLeft().startsWith('#'))
+          .where(
+            (String l) => RegExp(r'^\s*(paths|paths-ignore):').hasMatch(l),
+          );
+      expect(
+        keys,
+        isEmpty,
+        reason:
+            '被 paths 过滤掉的 PR 根本不建 run，ci-required 永远停在等待上报、PR 合不进去；'
+            '输入清单放进 plan 的 FUSHI_PATH_FILTER',
+      );
+      expect(
+        on,
+        contains("  pull_request:\n    branches: ['main', 'develop']\n"),
+      );
+    });
+
+    test('plan 的 relevant 判定 fail safe，且是 plan 的第一步', () {
+      final String plan = job('plan');
+      expect(
+        plan,
+        contains('relevant: \${{ steps.relevant.outputs.relevant }}'),
+      );
+      expect(
+        plan.indexOf('id: relevant'),
+        lessThan(plan.indexOf('id: decide')),
+      );
+      expect(plan, contains('FUSHI_PATH_FILTER: |'));
+      for (final String guard in <String>[
+        r'[ "$EVENT_NAME" = "pull_request" ] || relevant true ',
+        'relevant true "could not list the changed files of this PR"',
+        r'[ -n "$changed" ] || relevant true ',
+        '-lt 3000 ] || relevant true ',
+        r'*) relevant true "path matcher failed',
+      ]) {
+        expect(plan, contains(guard));
+      }
+    });
+
+    test('干活的 job 在改动不碰本 workflow 时跳过', () {
+      for (final String name in <String>[
+        'build',
+        'unit-tests',
+        'affected-tests',
+      ]) {
+        expect(
+          job(name),
+          contains("needs.plan.outputs.relevant == 'true'"),
+          reason: name,
+        );
+      }
+    });
+
+    test(
+      'ci-required needs 本 workflow 其余每个 job、always() 且只认 success / skipped',
+      () {
+        final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
+        final List<String> ids = <String>[
+          for (final RegExpMatch m in RegExp(
+            r'^  ([a-z][a-z0-9-]*):$',
+            multiLine: true,
+          ).allMatches(mainWorkflow.substring(jobsAt)))
+            m.group(1)!,
+        ];
+        expect(ids, contains('ci-required'));
+        final String gate = job('ci-required');
+        final RegExpMatch? needs = RegExp(
+          r'^    needs: \[([^\]]*)\]$',
+          multiLine: true,
+        ).firstMatch(gate);
+        expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
+        final Set<String> needed = needs!
+            .group(1)!
+            .split(',')
+            .map((String s) => s.trim())
+            .toSet();
+        expect(
+          needed,
+          <String>{...ids}
+            ..remove('ci-required')
+            ..remove('gate-status'),
+          reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
+        );
+        expect(gate, contains(r'if: ${{ always() }}'));
+        expect(gate, contains('result not in ("success", "skipped")'));
+        expect(gate, contains('sys.exit(1)'));
+      },
+    );
+    test('需要 ci-required 的 job 不用 success() 判上游：快门跳过的 job 会让它整条链判假', () {
+      final List<String> jobs = RegExp(
+        r'^  ([a-z][a-z0-9-]*):$',
+        multiLine: true,
+      ).allMatches(mainWorkflow).map((Match m) => m.group(1)!).toList();
+      // 自检：认得出 gate-status，免得扫描塌了照样绿。
+      expect(jobs, contains('gate-status'));
+      for (final String name in jobs) {
+        final String body = job(name);
+        if (!RegExp(
+          r'^    needs: .*\bci-required\b',
+          multiLine: true,
+        ).hasMatch(body)) {
+          continue;
+        }
+        expect(
+          RegExp(
+            r'^    if: \$\{\{ success\(\)',
+            multiLine: true,
+          ).hasMatch(body),
+          isFalse,
+          reason: '$name 的 job 级 if 用了 success()，ci-required 绿了它也会被跳过',
+        );
+      }
+    });
+    test('gate-status：ci-required 绿了才跑、只给 PR 头提交写 gate=success，fork 跳过', () {
+      final String g = job('gate-status');
+      expect(g, contains('    needs: [ci-required]'));
+      expect(
+        g,
+        contains(
+          r"if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}",
+        ),
+      );
+      expect(g, contains('statuses: write'));
+      expect(
+        g,
+        contains(
+          r'HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}',
+        ),
+      );
+      expect(g, contains('-f state=success -f context=gate'));
+      // gate 只写 success：写 pending / failure 会盖掉本机门先到的绿。
+      expect(
+        RegExp(r'state=(?!success)').hasMatch(g),
+        isFalse,
+        reason: 'gate-status 只许写 state=success',
+      );
+    });
+  });
+
+  // 全量单测的工作单元与本机门分摊（2026-12-09，fushi/tool/test_flow/unit_status.dart）：
+  // 单元状态只写 success、两边按同一张钉住的表分片、gate 只在每个单元同一 digest 全绿时写。
+  group('全量单测的工作单元', () {
+    const String headSha =
+        r'HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}';
+
+    test('unit-plan 钉表，各分片按它取表；只在全量时跑，进 ci-required', () {
+      final String plan = job('unit-plan');
+      expect(plan, contains('    needs: [plan]'));
+      expect(
+        plan,
+        contains(
+          "if: needs.plan.outputs.full == 'true' && "
+          "needs.plan.outputs.relevant == 'true'",
+        ),
+      );
+      expect(plan, contains('statuses: write'));
+      expect(plan, contains('dart fushi/tool/unit_status_ci.dart pin '));
+      expect(
+        plan,
+        contains(r'PICKED: ${{ needs.plan.outputs.suite_timings }}'),
+      );
+      expect(plan, contains(headSha));
+      final String unit = job('unit-tests');
+      expect(unit, contains('    needs: [plan, host-test-libs, unit-plan]'));
+      // 各片取同一份钉住的表，不各自用 plan 的 pick（本机门可能先钉了另一份）。
+      expect(
+        unit,
+        contains(
+          r'SUITE_TIMINGS: ${{ needs.unit-plan.outputs.suite_timings }}',
+        ),
+      );
+      expect(unit, isNot(contains('needs.plan.outputs.suite_timings')));
+    });
+
+    test('分片：先查单元、绿了跳过；测头提交；跑绿才写 success', () {
+      final String unit = job('unit-tests');
+      // 检出 PR 头提交（status 挂在头提交上，本机门测的也是它），fork 照旧；不留凭据。
+      expect(
+        unit,
+        contains(
+          r'ref: ${{ github.event.pull_request.head.repo.fork != true && '
+          "github.event.pull_request.head.sha || '' }}",
+        ),
+      );
+      expect(unit, contains('persist-credentials: false'));
+      final CiStep check = stepOf(
+        'unit-tests',
+        'Is this unit already green on the commit',
+      );
+      expect(
+        check.script.join('\n'),
+        contains(
+          'tool/unit_status_ci.dart check --file-shard=\${{ matrix.shard }}/\${{ strategy.job-total }}',
+        ),
+      );
+      final CiStep run = stepOf(
+        'unit-tests',
+        r'Run unit tests (main app, file shard ${{ matrix.shard }}/${{ strategy.job-total }})',
+      );
+      expect(run.condition, contains("steps.unit.outputs.run == 'true'"));
+      // 准备步骤在单元已绿时省掉（除非第 0 片还要跑 GPU 测试，由 --setup-anyway 并进 setup）。
+      for (final String step in <String>[
+        'Provide baked-in secret stubs',
+        'Flutter pub get',
+        'Generate i18n',
+      ]) {
+        expect(
+          stepOf('unit-tests', step).condition,
+          contains("steps.unit.outputs.setup == 'true'"),
+          reason: step,
+        );
+      }
+      final CiStep post = stepOf(
+        'unit-tests',
+        'Mark this unit green on the commit',
+      );
+      expect(post.condition, contains("steps.tests.outcome == 'success'"));
+      expect(post.condition, contains('success()'));
+      expect(
+        post.condition,
+        contains('github.event.pull_request.head.repo.fork != true'),
+      );
+      expect(
+        post.script.join('\n'),
+        contains(
+          'tool/unit_status_ci.dart post --file-shard=\${{ matrix.shard }}/\${{ strategy.job-total }}',
+        ),
+      );
+      expect(post.script.join('\n'), contains(r'"--digest=$DIGEST"'));
+      // 单元只经 unit_status_ci.dart 写（它只写 success）；workflow 里不手写 unit-tests/ 的 status。
+      expect(
+        RegExp(r'context=unit-tests').hasMatch(mainWorkflow),
+        isFalse,
+        reason: '单元 status 只许经 unit_status_ci.dart 写 success',
+      );
+      // 分片数只在矩阵写一次：--file-shard 分母取 strategy.job-total，units-green 从 workflow
+      // 读矩阵（parseUnitShardCount），不再另写一个总数。
+      expect(
+        job('units-green'),
+        contains(
+          'unit_status_ci.dart gate --workflow=.github/workflows/main.yml',
+        ),
+      );
+      expect(job('units-green'), isNot(contains('--total=')));
+      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5]'));
+    });
+
+    test('units-green：按 status 核每个单元同一 digest 全绿，进 ci-required，gate 才能写', () {
+      final String u = job('units-green');
+      // unit-tests 跳过（快门）或红时它也跳过；只在本仓（非 fork）的全量上核。
+      expect(u, contains('    needs: [plan, unit-tests]'));
+      expect(
+        u,
+        contains(
+          r'if: ${{ success() && github.event.pull_request.head.repo.fork != true }}',
+        ),
+      );
+      expect(u, contains('statuses: read'));
+      expect(u, isNot(contains('write')), reason: '只读 token');
+      expect(u, contains(headSha));
+      final CiStep step = stepOf(
+        'units-green',
+        'Every unit of the full suite is green on this commit',
+      );
+      expect(
+        step.script.join('\n'),
+        contains(
+          'dart fushi/tool/unit_status_ci.dart gate '
+          '--workflow=.github/workflows/main.yml',
+        ),
+      );
+      // 它红 -> ci-required 红 -> gate-status 不写 gate。
+      expect(job('ci-required'), contains('units-green'));
+      expect(job('gate-status'), contains('    needs: [ci-required]'));
+    });
   });
 }

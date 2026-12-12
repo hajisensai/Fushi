@@ -15,6 +15,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/feedback/feedback_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_page.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
@@ -217,10 +218,7 @@ void main() {
     final Finder labels = find.text(t.feedback_compose_paste_image);
     expect(labels, findsNWidgets(2));
     await tester.tap(
-      find.descendant(
-        of: find.byType(AdaptiveTextSelectionToolbar),
-        matching: labels,
-      ),
+      find.descendant(of: find.byType(FushiTextContextMenu), matching: labels),
     );
     await settle(tester, () => shotCount() == 1);
     expect(shotCount(), 1);

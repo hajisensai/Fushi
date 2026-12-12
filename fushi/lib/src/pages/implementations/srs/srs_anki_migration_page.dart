@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:external_app_launcher/external_app_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki.dart' show activeAnkiDroidPackageOrMain;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -28,6 +30,8 @@ import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart'
     show srsImportFailureMessage;
 import 'package:fushi/src/srs/srs_anki_migration.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
+    show kRestorePointReasonSrsMigration, takePreOperationRestorePoint;
 import 'package:fushi/src/srs/srs_import_entry.dart' show srsImportReportLines;
 import 'package:fushi/src/srs/srs_import_task.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -40,7 +44,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -57,6 +60,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 快照失败 → 给人看的一句话。
 String srsAnkiSnapshotErrorText(AnkiSnapshotFailure reason) => switch (reason) {
@@ -90,7 +94,7 @@ class SrsAnkiMigrationPage extends ConsumerStatefulWidget {
 }
 
 class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<SrsAnkiMigrationPage> {
   final bool _canScan = srsAnkiMigrationCanScan(Platform.operatingSystem);
   bool _scanning = true;
   bool _busy = false;
@@ -107,13 +111,8 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     unawaited(_scan());
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
   }
 
   /// 用户常是看到「Anki 正开着」后切出去关 Anki 再回来：回到前台时静默重扫，
@@ -208,7 +207,9 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
 
   Future<void> _openAnkiDroid() async {
     await LaunchApp.openApp(
-      androidPackageName: 'com.ichi2.anki',
+      androidPackageName: await activeAnkiDroidPackageOrMain(
+        FushiChannels.anki,
+      ),
       openStore: true,
     );
   }
@@ -292,7 +293,7 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     required String summary,
     bool sourceProbablyOpen = false,
   }) async {
-    final PrefStore prefs = ref.read(appProvider).prefsRepo;
+    final PrefStore prefs = ref.read(preferencesRepositoryProvider);
     final SrsAnkiMigrationSettings? settings =
         await openSrsAnkiMigrationSetupPage(
           context,
@@ -353,8 +354,8 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
     final AppModel app = ref.read(appProvider);
     // 迁移完成后切卡片去向：任务可能在本页关掉之后才结束，偏好写入口在入队时就绑好。
     final SrsCardTargetSwitch cardTargetSwitch = SrsCardTargetSwitch(
-      setMiningTarget: app.setSrsMiningTarget,
-      setMineToServer: app.setMineToServer,
+      setMiningTarget: app.prefsRepo.setSrsMiningTarget,
+      setMineToServer: app.prefsRepo.setMineToServer,
     );
     final SrsImportTask task = ref
         .read(srsImportControllerProvider)
@@ -372,6 +373,10 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
                 cardTargetSwitch: cardTargetSwitch,
                 onProgress: onProgress,
                 shouldStop: shouldStop,
+                // 迁移前拍操作前还原点（主库 + 复习库），设置页提示里说的「用还原点撤回」靠它。
+                beforeImport: () => takePreOperationRestorePoint(
+                  kRestorePointReasonSrsMigration,
+                ),
               ),
           cleanup: cleanup,
         );
@@ -445,13 +450,12 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_anki_migrate,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               for (final FushiToolbarItem a in _actions)
                 FushiIconButton(

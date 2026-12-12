@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// iOS 版按 App Store 审核指南剔除三类能力：内置外部发现源与各库页的发现视图、
@@ -195,7 +196,7 @@ void main() {
         reader,
         contains(
           'if(StoreRestrictedCapability.externalDiscovery.isAvailable||'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_bookDiscoveryKinds,))'
           'MediaLibraryViewSpec(kind:MediaLibraryViewKind.discover,',
         ),
@@ -251,7 +252,7 @@ void main() {
         contains(
           'finalbooluserServerDiscover='
           '!builtInDiscover&&ref.watch(appProvider.select((AppModelappModel)=>'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_userServerKinds,),),);',
         ),
         reason: 'iOS 的漫画发现视图只在没有内置源时、为用户服务器出现。',
@@ -342,7 +343,7 @@ void main() {
           reader,
           entry,
           'if(StoreRestrictedCapability.externalDiscovery.isAvailable||'
-          'userServerDiscoverViewAvailable(appModel.mediaDiscoveryService,'
+          'userServerDiscoverViewAvailable(appModel.discoveryHost.mediaDiscoveryService,'
           '_bookDiscoveryKinds,))',
         );
         // 漫画：恰一处发现入口（BUG-1710），过内置发现门或用户服务器门。
@@ -414,7 +415,7 @@ void main() {
       // 判据落在建注册表的那一处，而不是各个源自己判——源是列表字面量里的元素，
       // 逐个加判据只要漏掉一个就是漏掉一整个内容索引站。
       final String appModel = compactCode(
-        read('lib/src/models/app_model.dart'),
+        read('lib/src/models/discovery_host.dart'),
       );
       expect(
         appModel,
@@ -571,13 +572,14 @@ void main() {
         contains('boolget_canAiAcquire=>$gates;'),
       );
 
-      // 设置分类：section 级 visible，正文 / 主从详情 / 搜索索引三条路径共用。
+      // 设置分类：section 级 visible（合规两道门）+ 浏览模块归属，正文 / 主从详情 / 搜索
+      // 索引三条路径共用。
       expect(
         compactCode(read('lib/src/settings/settings_schema_ai.dart')),
         contains(
           "id:'ai.video_download',title:t.ai_video_download_section,"
-          'visible:(SettingsContextc)=>$gates&&'
-          'c.appModel.moduleVisibility.isEnabled(ModuleId.browse),',
+          'requiresModules:const<ModuleId>[ModuleId.browse],'
+          'visible:(SettingsContextc)=>$gates,',
         ),
       );
 
@@ -890,7 +892,7 @@ void main() {
         sources,
         contains(
           'MihonManager?get_animeManager=>'
-          'OnlineSourceKind.anime.isAvailable?_appModel.animeMihonManager:null;',
+          'OnlineSourceKind.anime.isAvailable?_appModel.onlineSourcesHost.animeMihonManager:null;',
         ),
         reason: '浏览页取 animeMihonManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
@@ -924,7 +926,8 @@ void main() {
       const String gate =
           'if(!OnlineSourceKind.anime.isAvailable){'
           'throwconstAnimeSourceLaunchUnavailable(';
-      const String use = 'manager:appModel.animeMihonManager,';
+      const String use =
+          'manager:appModel.onlineSourcesHost.animeMihonManager,';
       expect(page, contains(gate));
       expect(page, contains(use));
       expect(
@@ -1020,7 +1023,7 @@ void main() {
         sources,
         contains(
           'LnReaderManager?get_novelManager=>'
-          'OnlineSourceKind.novel.isAvailable?_appModel.lnReaderManager:null;',
+          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.lnReaderManager:null;',
         ),
         reason: '浏览页取 lnReaderManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
@@ -1244,8 +1247,13 @@ void main() {
       // 设置 › 音乐：不再挂插件管理（来源管理只在曲库「来源」页，与其他媒体一致），
       // 歌词来源那行（含插件歌词来源）整行 visible 走「能用」门：经中继用 host 歌词插件的
       // iOS 也要能启停 / 排序；安装（拖放落点 + 安装按钮）仍只在本机能跑插件时出现。
+      expect(
+        compactCode(read('lib/src/settings/settings_schema_music.dart')),
+        isNot(contains('MusicPluginSettingsBody')),
+      );
+      // 歌词来源行住在 设置 › 音乐 › 歌词 子页（settings_schema_music_lyrics.dart）。
       final String musicSettings = compactCode(
-        read('lib/src/settings/settings_schema_music.dart'),
+        read('lib/src/settings/settings_schema_music_lyrics.dart'),
       );
       expect(musicSettings, isNot(contains('MusicPluginSettingsBody')));
       expect(
@@ -1288,7 +1296,7 @@ void main() {
         ),
         contains(
           'if(isMusicPluginSourcesUsable){'
-          'for(finalInstalledMusicPluginpinawaitapp.musicPluginManager.list()){',
+          'for(finalInstalledMusicPluginpinawaitapp.musicHost.musicPluginManager.list()){',
         ),
       );
       expect(
@@ -1302,15 +1310,18 @@ void main() {
       );
       // 插件曲目的播放项会随队列 / 历史恢复到 iOS：取流装配点与歌词来源都挂在门后，没装配时
       // resolveMusicPluginStream 按不可播放处理。
-      final String app = compactCode(read('lib/src/models/app_model.dart'));
+      final String music = compactCode(read('lib/src/models/music_host.dart'));
+      final String app = compactCode(
+        read('lib/src/sync/sync_host_assembly.dart'),
+      );
       expect(
-        app,
+        music,
         contains('if(isMusicPluginSourcesUsable){musicPluginPlaybackHost='),
       );
-      expect(app, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
+      expect(music, contains('pluginLyrics:isMusicPluginSourcesUsable?'));
       // 中继只在本机跑不了插件时装配；替别人代跑只在本机自己能跑时接线。
       expect(
-        app,
+        music,
         contains('relay:_musicPluginRelay=isMusicPluginRelayClient?'),
       );
       expect(
@@ -1386,21 +1397,15 @@ void main() {
       );
       expect(appModel, contains('builtInBangumi:!isBangumiServedByPlugin,'));
       final List<String> askers = <String>[
-        for (final FileSystemEntity entity in Directory(
-          'lib',
-        ).listSync(recursive: true))
-          if (entity is File &&
-              entity.path.endsWith('.dart') &&
-              !entity.path
-                  .replaceAll(r'\', '/')
-                  .endsWith(
-                    'media/tracking/plugin/tracking_plugin_gate.dart',
-                  ) &&
+        for (final SourceFile entity in dartSourcesUnder('lib'))
+          if (!entity.path.endsWith(
+                'media/tracking/plugin/tracking_plugin_gate.dart',
+              ) &&
               RegExp(
                 r'^(?!\s*///).*\bisBangumiServedByPlugin\b',
                 multiLine: true,
-              ).hasMatch(entity.readAsStringSync()))
-            entity.path.replaceAll(r'\', '/'),
+              ).hasMatch(entity.text))
+            entity.path,
       ];
       expect(askers, <String>['lib/src/models/app_model.dart']);
       final List<String> offenders = <String>[
@@ -1426,14 +1431,8 @@ void main() {
             '第三方 WASM 源」这条能力接回来，必须先过 onlineMangaSource 合规门。',
       );
       final List<String> offenders = <String>[
-        for (final FileSystemEntity entity in Directory(
-          'lib',
-        ).listSync(recursive: true))
-          if (entity is File &&
-              entity.path.endsWith('.dart') &&
-              entity.readAsStringSync().contains(
-                'package:fushi/src/media/manga/aidoku/',
-              ))
+        for (final SourceFile entity in dartSourcesUnder('lib'))
+          if (entity.text.contains('package:fushi/src/media/manga/aidoku/'))
             entity.path,
       ];
       expect(offenders, isEmpty);
@@ -1557,18 +1556,15 @@ void main() {
 
     test('外部打赏链接常量只在设置 schema 里被引用（新入口必须过同一道门）', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        final String normalized = e.path.replaceAll(r'\', '/');
+      for (final SourceFile e in dartSourcesUnder('lib')) {
+        final String normalized = e.path;
         if (normalized.endsWith('lib/src/utils/misc/official_links.dart') ||
             normalized.endsWith(
               'lib/src/settings/settings_schema_system.dart',
             )) {
           continue;
         }
-        final String src = e.readAsStringSync();
+        final String src = e.text;
         if (src.contains('kGitHubSponsorsUrl') ||
             src.contains('kKoFiUrl') ||
             src.contains('ko-fi.com') ||

@@ -9,6 +9,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/mining/mining_playback_volume_gain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/prefs_access.dart';
 
 /// 反馈 d7mXlstcv9（issue #3405）：制卡句子音频跟随播放音量，默认开。
 ///
@@ -274,9 +275,12 @@ void main() {
       ).readAsStringSync();
       expect(
         src,
-        contains('followPlayback: appModel.miningAudioFollowPlaybackVolume'),
+        readsPrefs(
+          'miningAudioFollowPlaybackVolume',
+          prefix: 'followPlayback: ',
+        ),
       );
-      expect(src, contains('volume: _audiobookController?.volume'));
+      expect(src, contains('volume: _audiobook.controller?.volume'));
       expect(src, contains('gainDb: sentenceAudioGainDb,'));
     });
 
@@ -284,26 +288,37 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
       ).readAsStringSync();
-      expect(src, contains('videoMiningClipGainDb('));
+      expect(src, contains('_driver.miningClipGainDb('));
       expect(
         src,
-        contains('followPlayback: appModel.miningAudioFollowPlaybackVolume'),
+        readsPrefs(
+          'miningAudioFollowPlaybackVolume',
+          prefix: 'followPlayback: ',
+        ),
       );
       expect(
         src,
         contains('volume: controller.muted ? 0 : controller.requestedVolume'),
       );
-      expect(src, contains('webBackend: controller.isWebBackend'));
       expect(src, contains('audioGainDb: audioGainDb,'));
+      // 音量刻度按来源换算：本机播放器是 mpv 刻度，网页档是站点 0..100 线性刻度。
+      final String driver = File(
+        'lib/src/pages/implementations/video_fushi/playback_driver.part.dart',
+      ).readAsStringSync();
+      final String web = File(
+        'lib/src/pages/implementations/video_fushi/web_source.part.dart',
+      ).readAsStringSync();
+      expect(driver, contains('webBackend: false,'));
+      expect(web, contains('webBackend: true,'));
     });
 
     test('有声漫画制卡：朗读中的播放器音量，否则本卷记住的有声音量', () {
       final String src = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync();
       expect(src, contains('audiobookMiningClipGainDb('));
       expect(src, contains('liveVolume: miningAudioVolume,'));
-      expect(src, contains(').readVolume(widget.bookKey)'));
+      expect(src, contains(').readVolume(bookKey)'));
       expect(src, contains('curve: audiobookPlaybackVolumeCurve,'));
       expect(src, contains('gainDb: gainDb,'));
     });
@@ -316,26 +331,26 @@ void main() {
       expect(src, contains('gainDb: gainDb,'));
     });
 
-    test('设置页开关行、搜索条目、操作目录三处都挂上', () {
+    // 设置页、设置搜索、操作目录都从这一行 schema 声明派生（拍板项
+    // design-card-media-panel-to-schema）；旧 ctl 键经别名解析到它。
+    test('设置页开关行只在 schema 声明一次，旧 ctl 键有别名', () {
       const String id =
           'card_creation.anki.mining_audio_follow_playback_volume';
-      final String page = File(
-        'lib/src/pages/implementations/anki_settings_page.dart',
-      ).readAsStringSync();
-      expect(page, contains("id: '$id'"));
-      expect(page, contains('value: appModel.miningAudioFollowPlaybackVolume'));
-      expect(
-        page,
-        contains('appModel.toggleMiningAudioFollowPlaybackVolume()'),
-      );
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();
       expect(schema, contains("id: '$id'"));
-      final String ctl = File(
-        'lib/src/ops/ctl_settings_body_anki.dart',
+      expect(schema, readsPrefs('miningAudioFollowPlaybackVolume'));
+      expect(schema, readsPrefs('toggleMiningAudioFollowPlaybackVolume'));
+      final String index = File(
+        'lib/src/ops/settings_index.dart',
       ).readAsStringSync();
-      expect(ctl, contains("_id('mining_audio_follow_playback_volume')"));
+      expect(
+        index,
+        contains(
+          "'card_creation.anki.cli.mining_audio_follow_playback_volume'",
+        ),
+      );
     });
 
     test('统一 FFmpeg 能力清单编入 volume', () {

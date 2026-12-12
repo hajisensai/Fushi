@@ -24,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// BUG-1693 批审计 P1（BUG-1561 书侧补齐）：远端书 / 纯 SRT 有声书下载此前挂在书架页
 /// State（`_downloadingBooks`），失败反馈只有一条被 `if (!mounted) return;` 守着的
@@ -75,6 +76,7 @@ void main() {
     container = ProviderContainer(
       overrides: <Override>[
         appProvider.overrideWith((ref) => appModel),
+        completedEpubBookKeysOneShotOverride(),
         fushiBooksProvider.overrideWith(
           (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
         ),
@@ -107,7 +109,7 @@ void main() {
 
   ReaderFushiHistoryPage buildPage(RemoteBookClient client) =>
       ReaderFushiHistoryPage(
-        remoteBookClientLoader: () async => client,
+        remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
         remoteBookDownloadDestination: (RemoteBookInfo book) async =>
             File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
         remoteBookImporter: (File file) async => null,

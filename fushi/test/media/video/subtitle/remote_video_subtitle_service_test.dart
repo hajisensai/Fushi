@@ -1024,10 +1024,19 @@ void main() {
 
     test('只问放视频的那台 host；老 host 返回空 kinds（区分「不支持」与连不上）', () async {
       final SyncRepository repo = SyncRepository(db);
-      await repo.setFushiClientToken('tok');
+      // 两台不同的 host 各自签发配对凭据（行内凭据）。不带 hostId 的老条目共用同一份
+      // 凭据时，唯一身份口径（HostIdentity.of）把它们认作同一台 host。
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: 'http://host-a.invalid:8080', deviceName: 'A'),
-        FushiClientUrl(url: 'http://host-b.invalid:8080', deviceName: 'B'),
+        FushiClientUrl(
+          url: 'http://host-a.invalid:8080',
+          deviceName: 'A',
+          token: 'issued-by-a',
+        ),
+        FushiClientUrl(
+          url: 'http://host-b.invalid:8080',
+          deviceName: 'B',
+          token: 'issued-by-b',
+        ),
       ]);
       final List<String> asked = <String>[];
       final InterconnectJobClient client = InterconnectJobClient(

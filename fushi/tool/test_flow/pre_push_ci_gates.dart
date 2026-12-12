@@ -35,6 +35,10 @@ enum LocalGate {
   /// history-guard.yml: no baked-in secret tracked (tool/git_hooks/secret_guard.sh).
   trackedSecretsGuard,
 
+  /// history-guard.yml: the regex guard's ledger and exemption table only grow
+  /// with the criterion (tool/test_flow/regex_ledger_monotonic.dart).
+  regexLedgerMonotonic,
+
   /// `bash tool/rust_format.sh check`.
   rustFormat,
 
@@ -213,6 +217,13 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.trackedSecretsGuard,
     ),
   },
+  'history-guard.yml/regex-ledger-monotonic': <String, GateCoverage>{
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
+    'Flutter pub get': _setup,
+    'Regex ledger only grows with the criterion': GateCoverage.local(
+      LocalGate.regexLedgerMonotonic,
+    ),
+  },
   'leaderboard-worker.yml/test': <String, GateCoverage>{
     'run: npm ci --no-audit --no-fund --ignore-scripts': GateCoverage.local(
       LocalGate.leaderboardWorkerTests,
@@ -325,6 +336,26 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
   'main.yml/plan':
       'decides fast gate vs full suite from the pull request (labels, fork, '
       'changed files); it checks nothing',
+  'main.yml/ci-required':
+      'folds the results of the other main.yml jobs into the one check the '
+      'develop ruleset requires; it checks nothing itself',
+  'main.yml/gate-status':
+      'marks the pull request head commit `gate` = success once ci-required '
+      'is green (the hosted side of the develop ruleset gate); locally '
+      'tool/local_gate.dart sets the same status',
+  'main.yml/merge-permission':
+      'checks the pull request author against the merge allowlist (or the '
+      'merge-approved label) from the live pull request; locally '
+      'tool/local_gate.dart --pr applies the same rule before it runs '
+      'anything',
+  'main.yml/unit-plan':
+      'pins the timing table the work units of the full suite are partitioned by '
+      '(commit status unit-tests/table); it checks nothing, and '
+      'tool/local_gate.dart pins / adopts the same status',
+  'main.yml/units-green':
+      'reads the unit-tests/<i>-of-<n> statuses: every work '
+      'unit of the full suite green for one partition digest; locally '
+      'tool/local_gate.dart judges the same before it sets gate',
   'main.yml/host-test-libs':
       'builds the Linux host test libraries for the other jobs; a local '
       'checkout gets its own from tool/bootstrap',
@@ -343,8 +374,6 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'full Windows release build (15+ min); `dart tool/heavy.dart '
       '--check-only -- flutter build windows` on demand',
   'native-compute-gate.yml/subtitle-parity-arm64': 'runs on an arm64 runner',
-  'native-onnx-plugin-gate.yml/teardown-msvc':
-      'builds the plugin teardown test with MSVC',
   'native-torrent-gate.yml/bridge-linux':
       'builds libtorrent and the bridge on Linux and checks its exported ABI',
   'pr-merge-gate.yml/author-allowlist':

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/media/display_title.dart';
@@ -8,7 +10,6 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/pages/implementations/galgame_detail_page.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/pages/implementations/stat_delete_confirm_dialog.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_dashboard.dart';
@@ -59,7 +60,10 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
 
   /// **本轮加载时**的统计窗口：日历 / 范围卡与时段卡谓词同一个
   /// （BUG-2219）；跨午夜由 [_midnightReload] 整页重聚合。
-  StatWindow _window = StatWindow(DateTime.now());
+  late StatWindow _window = StatWindow(
+    DateTime.now(),
+    ref.read(activeStatCalendarProvider),
+  );
   Timer? _midnightReload;
 
   /// 游戏域日面事实行（loadStatFacts 的 dailyGames 切片：galgame_sessions 时长
@@ -100,20 +104,28 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
   StatRange get _range => StatRange.resolve(
     _rangeSelection.value,
     todayKey: _window.todayKey,
+    calendar: _window.calendar,
     earliestKey: earliestStatDateKey(_byDay.keys),
   );
 
   @override
   void initState() {
     super.initState();
-    _rangeSelection.addListener(_onRangeChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
+    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
+    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
+      StatCalendar? previous,
+      StatCalendar next,
+    ) {
+      if (previous != next && mounted) unawaited(_load());
+    });
+    listenTo(_rangeSelection, _onRangeChanged);
+    schedulePostFrame((_) => _load());
   }
 
   @override
   void dispose() {
     _midnightReload?.cancel();
-    _rangeSelection.removeListener(_onRangeChanged);
     if (widget.rangeSelection == null) _rangeSelection.dispose();
     super.dispose();
   }
@@ -153,7 +165,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
   /// 到下一个本地午夜整页重聚合（每次加载重新排一次；页面已卸载则不动）。
   void _armMidnightReload(DateTime now) {
     _midnightReload?.cancel();
-    _midnightReload = Timer(StatWindow.untilNextStatDayBoundary(now), () {
+    _midnightReload = Timer(_window.untilNextBoundary(now), () {
       if (mounted) unawaited(_load());
     });
   }
@@ -172,7 +184,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
       final List<GalgameEntry> games = await _repo.load();
       final FushiDatabase db = appModelNoUpdate.database;
       final DateTime now = DateTime.now();
-      _window = StatWindow(now);
+      _window = StatWindow(now, ref.read(activeStatCalendarProvider));
       _armMidnightReload(now);
       // 时段明细要 per-game × per-day 事实行：统一事实面是唯一读取入口
       // （legacy hook 字数行 + galgame_sessions 段都在里面归一）。计数面与事实面
@@ -199,7 +211,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
           .favoriteWordEvents(source: StatSourceKind.game)
           .toList();
       _favoritedSentenceEvents = counterFacts
-          .favoriteSentenceEvents(source: StatSourceKind.game)
+          .favoriteSentenceEvents(_window.calendar, source: StatSourceKind.game)
           .toList();
       _gameFacts = facts.dailyGames.toList();
       _byDay = sumStatDaysByKey(_gameFacts);
@@ -210,6 +222,10 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
           c.id: c.name,
       };
       _primaryCollectionByEntry = await db.getPrimaryCollectionIdByEntry();
+    } on PrefsNotLoadedError {
+      // 偏好没装载是生命周期错误，不是「加载失败」：不当错误态展示、不吞（窗口的
+      // 统计历法读自偏好）。
+      rethrow;
     } catch (error, stack) {
       ErrorLogService.instance.log('GameStatisticsPage.load', error, stack);
       _error = error.toString();
@@ -248,8 +264,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
     final Widget hero = buildStatRangeCalendarSection(
       context,
       byDay: _byDay,
-      now: _window.now,
-      weekKeys: _window.lastDayKeys(7),
+      window: _window,
       onDaySelected: (String dateKey) => _rangeSelection.value =
           StatRangeSelection(mode: StatRangeMode.day, anchorKey: dateKey),
     );
@@ -360,7 +375,7 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
     final StatRange range = _range;
     int sessions = 0;
     for (final StudySession s in _sessions) {
-      final String key = FushiDatabase.statDateKeyOf(
+      final String key = _window.calendar.dateKeyOf(
         DateTime.fromMillisecondsSinceEpoch(s.startAt),
       );
       if (range.contains(key)) sessions++;
@@ -400,7 +415,9 @@ class _GameStatisticsPageState extends BasePageState<GameStatisticsPage>
     final GalgameEntry? game = row.entry;
     final String lastPlayed = game == null || game.lastPlayedMs <= 0
         ? '-'
-        : statDateKey(DateTime.fromMillisecondsSinceEpoch(game.lastPlayedMs));
+        : _window.calendar.dateKeyOf(
+            DateTime.fromMillisecondsSinceEpoch(game.lastPlayedMs),
+          );
     return buildStatMediaRow(
       context,
       icon: Icons.sports_esports_outlined,

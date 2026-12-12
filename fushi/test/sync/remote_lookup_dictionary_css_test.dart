@@ -35,10 +35,8 @@ class _StubLookup implements FushiRemoteLookupService {
   }) async => DictionarySearchResult(searchTerm: term, bestLength: term.length);
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 RemotePopupDictionaryCss _css({
@@ -164,9 +162,11 @@ void main() {
     test(
       'app 侧把 CSS 尾段供给器接到扩展 server 上（app_model → manager → server → handler）',
       () {
-        final String appModel = File(
-          'lib/src/models/app_model.dart',
-        ).readAsStringSync();
+        final String appModel =
+            (File('lib/src/models/app_model.dart').readAsStringSync() +
+            File(
+              'lib/src/models/browser_extension_host.dart',
+            ).readAsStringSync());
         expect(
           appModel,
           contains('popupDictionaryCssProvider:'),

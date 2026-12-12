@@ -7,6 +7,11 @@ import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 // 会话编辑（用户 2026-09-10：「里面的每个会话做成可编辑，日期和字符都能编辑」）的
 // 端到端契约。唯一入口是 `applyStudySessionEdit`，本测试从真库出发、经
 // `deriveStudySessions` 派生会话、编辑、再读回库：
@@ -47,7 +52,7 @@ Future<void> _putSegment(
     title: 'T',
     startAt: start.millisecondsSinceEpoch,
     endAt: end.millisecondsSinceEpoch,
-    dateKey: FushiDatabase.statDateKeyOf(start),
+    dateKey: _kCal.dateKeyOf(start),
     hour: start.hour,
     durationMs: Value(ms),
     chars: Value(chars),
@@ -72,8 +77,8 @@ Future<void> _putGame(FushiDatabase db, String id) => db.upsertGalgame(
   GalgamesCompanion.insert(
     id: id,
     name: 'G',
-    exePath: '$id.exe',
-    workdir: '.',
+    exePath: rootRegistry.toStored('$id.exe'),
+    workdir: rootRegistry.toStored('.'),
     addedAt: 0,
   ),
 );
@@ -102,6 +107,7 @@ Future<List<StudySegmentsCompanion>> _tickOnce(
     deviceId: () async => 'dev',
     now: () => now,
     uidFactory: () => uid,
+    calendar: () => _kCal,
   );
   addTearDown(clock.stop);
   clock.start();
@@ -158,7 +164,7 @@ void main() {
         final DateTime start = DateTime.fromMillisecondsSinceEpoch(
           after[uid]!.startAt,
         );
-        expect(after[uid]!.dateKey, FushiDatabase.statDateKeyOf(start));
+        expect(after[uid]!.dateKey, _kCal.dateKeyOf(start));
         expect(after[uid]!.hour, start.hour, reason: '段不跨小时的不变式仍成立');
         expect(after[uid]!.chars, before[uid]!.chars, reason: '只改日期不动字数');
         expect(after[uid]!.durationMs, before[uid]!.durationMs);

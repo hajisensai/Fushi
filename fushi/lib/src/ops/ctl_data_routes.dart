@@ -10,6 +10,8 @@ import 'package:fushi_core/fushi_core.dart'
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
+        kRestorePointMetaFileName,
+        RestorePoint,
         VideoBookRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
@@ -28,9 +30,14 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_status.dart';
+import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart';
+import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/backup_archive_name.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
@@ -64,6 +71,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart'
         DataRootMigrationRunOutcome,
         interconnectPairFailureMessage,
         planDataRootMigration,
+        restorePointUiFlowsFor,
         runBackupImportFlowForFile,
         runDataRootMigration,
         runInterconnectLinkPairingFlow;
@@ -121,29 +129,215 @@ void _runDetached(String label, Future<Object?> Function() body) {
   );
 }
 
+// ── 还原点 / 自动备份（docs/specs/2026-11-25-auto-backup-restore-points.md）──
+
+/// 还原点与自动备份的操作实现（声明见
+/// `packages/fushi_cli/lib/src/ops/specs/restore_point_ops.dart`，CLI 是 `fushi_cli backup points` /
+/// `point-restore` / `auto` / `auto-run`）。
+List<FushiOp> buildRestorePointOps(OpContext context) {
+  return <FushiOp>[
+    // 列出全部还原点（更新前 / 回滚前 / 定时 / 操作前，加覆盖前快照与检查数据库的备份）。
+    RestorePointOps.list.bind(
+      handler: (OpArgs args) async => <String, Object?>{
+        'points': <Map<String, Object?>>[
+          for (final RestorePointEntry e in _restorePointEntries(
+            context.appModel,
+          ))
+            _restorePointEntryToWire(e),
+        ],
+      },
+    ),
+    // 自动备份的设置与状态（与设置页状态行同源）。
+    RestorePointOps.autoStatus.bind(
+      handler: (OpArgs args) async {
+        final AppModel appModel = context.appModel;
+        final AutoBackupSettings settings = appModel.autoBackup.settings;
+        final AutoBackupStatus status = appModel.autoBackup.status.value;
+        final List<RestorePoint> kept = appModel.autoBackup.scheduledPoints(
+          settings,
+        );
+        return <String, Object?>{
+          'interval': settings.interval.name,
+          'preferredMinuteOfDay': ?settings.preferredMinuteOfDay,
+          'categories': <String>[
+            for (final BackupCategory c in settings.categories) c.name,
+          ],
+          'srsMedia': settings.includeSrsMedia,
+          'folder': appModel.autoBackup.scheduledStore(settings).root,
+          'running': appModel.autoBackup.running,
+          'lastResult': ?status.lastResult?.name,
+          'lastSuccessAt': ?status.lastSuccessMs,
+          'lastSuccessBytes': ?status.lastSuccessBytes,
+          'lastError': ?status.lastError,
+          if (status.missingData.isNotEmpty) 'missingData': status.missingData,
+          'overdue': isAutoBackupOverdue(
+            settings: settings,
+            now: DateTime.now(),
+            lastSatisfied: status.lastSatisfied,
+          ),
+          'kept': kept.length,
+          'keptBytes': kept.fold<int>(
+            0,
+            (int sum, RestorePoint point) => sum + point.totalBytes,
+          ),
+        };
+      },
+    ),
+    // 立即自动备份：与设置页「立即备份」同一个 [AutoBackupController.backUpNow]（不看到期、不因
+    // 没变化跳过）。已有备份在跑时 409。撤销删掉它建的那个还原点。
+    RestorePointOps.autoRun.bind(
+      handler: (OpArgs args) async {
+        final AppModel appModel = context.appModel;
+        if (appModel.backupExportActive || appModel.autoBackup.running) {
+          throw const CtlFailure.conflict('已有一个备份在进行中');
+        }
+        final AutoBackupOutcome outcome = await appModel.autoBackup.backUpNow();
+        if (outcome == AutoBackupOutcome.busy) {
+          throw const CtlFailure.conflict('已有一个备份在进行中，或正在恢复数据');
+        }
+        final AutoBackupStatus status = appModel.autoBackup.status.value;
+        if (outcome == AutoBackupOutcome.failed) {
+          throw CtlFailure.rejected(
+            '自动备份失败：${redactCtlSecrets(status.lastError ?? '')}',
+          );
+        }
+        final RestorePoint? point = outcome == AutoBackupOutcome.created
+            ? appModel.autoBackup
+                  .scheduledPoints()
+                  .where((RestorePoint p) => p.id == status.lastSuccessPointId)
+                  .firstOrNull
+            : null;
+        return <String, Object?>{
+          'outcome': outcome.name,
+          'id': ?point?.id,
+          'path': ?point?.directory,
+          'bytes': ?point?.totalBytes,
+        };
+      },
+      undo: _createdRestorePointUndo(),
+    ),
+    // 从还原点恢复：fill = 只补缺合并（已有的行不动），replace = 先拍操作前还原点再整体换回。
+    // 两种都关库、走全屏遮罩并重启，与还原点页同一套动作；需要用户表态（与恢复备份同一道门）。
+    RestorePointOps.restore.bind(
+      handler: (OpArgs args) async {
+        final String id = args.requiredText(RestorePointOps.restoreId);
+        final String mode = args.requiredText(RestorePointOps.restoreMode);
+        final AppModel appModel = context.appModel;
+        if (appModel.backupExportActive) {
+          throw const CtlFailure.conflict('备份导出进行中，先等它结束');
+        }
+        final RestorePointEntry? entry = _restorePointEntries(
+          appModel,
+        ).where((RestorePointEntry e) => e.id == id).firstOrNull;
+        if (entry == null) throw CtlFailure.notFound('没有这个还原点：$id');
+        if (mode == 'fill') {
+          if (!entry.canFillIn) {
+            throw const CtlFailure.rejected('这个还原点不能补回内容（版本不兼容或没有主库副本）');
+          }
+          await _uiContext(context);
+          _runDetached(
+            'backup.restore-point.fill',
+            () => fillInFromRestorePoint(
+              appModel,
+              entry,
+              restorePointUiFlowsFor(appModel),
+            ),
+          );
+        } else {
+          // mode 的取值（fill / replace）由声明的 enumValues 在进实现之前校验过。
+          if (!entry.canReplace) {
+            throw const CtlFailure.rejected('这个还原点不能用来替换（版本不兼容或不是还原点）');
+          }
+          await _uiContext(context);
+          // 查锁、钉住目标点、拍操作前还原点：任何一步不成都在动任何东西之前抛出，同步等到
+          // 这一步，失败直接回终端。
+          final RestorePointReplaceTicket ticket;
+          try {
+            ticket = await prepareRestorePointReplace(appModel, entry);
+          } on RestorePointBusyException {
+            throw const CtlFailure.conflict('备份导出进行中，先等它结束');
+          }
+          _runDetached(
+            'backup.restore-point.replace',
+            () => runRestorePointReplace(
+              appModel,
+              ticket,
+              restorePointUiFlowsFor(appModel),
+            ),
+          );
+        }
+        return <String, Object?>{
+          'ok': true,
+          'started': true,
+          'id': id,
+          'mode': mode,
+          'message': '已开始恢复，完成后 app 会自动重启',
+        };
+      },
+      gates: <OpParam, OpGateRule>{
+        RestorePointOps.restoreConfirm: OpGateRule(
+          refusal: () =>
+              const CtlFailure.badRequest('从还原点恢复 需要确认（confirm: true）'),
+        ),
+      },
+    ),
+  ];
+}
+
+/// 「立即自动备份」的撤销：删掉它建的那个还原点目录（目录已不在 / 不是还原点 = superseded）。
+OpUndo _createdRestorePointUndo() => OpUndo(
+  record: (OpArgs call, Map<String, Object?> before, Object? result) {
+    final Object? path = result is Map ? result['path'] : null;
+    return OpUndoRecord(
+      payload: <String, Object?>{'path': path is String ? path : null},
+      after: path is String ? path : null,
+    );
+  },
+  revert: (Map<String, Object?> payload) async {
+    final Object? path = payload['path'];
+    if (path is! String) return const OpUndoOutcome.superseded('这次没有新建还原点');
+    if (!await File(p.join(path, kRestorePointMetaFileName)).exists()) {
+      return const OpUndoOutcome.superseded('还原点已不在');
+    }
+    await Directory(path).delete(recursive: true);
+    return const OpUndoOutcome.done();
+  },
+);
+
 // ── 备份 ─────────────────────────────────────────────────────────────
 
-/// 与设置页「导出备份」同一份构造（`backup.part.dart` 的 `_export`）：数据根下的
-/// 书 / 有声书 / 字体 / 游戏封面树一起打包。
-BackupService _backupServiceFor(AppModel appModel) => BackupService(
-  db: appModel.database,
-  dbDirectory: appModel.databaseDirectory.path,
-  dictionaryResourceDirectory: appModel.dictionaryResourceDirectory.path,
-  appVersion: appModel.packageInfo.version,
-  booksRootDirectory: EngineStorageArea.epubBooks.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  audiobooksRootDirectory: EngineStorageArea.audiobooks.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  gameCoversRootDirectory: AppStorageArea.gameCovers.pathUnder(
-    appModel.appDirectory.path,
-  ),
-  srsStorage: appModel.srsStorageForBackup,
-);
+/// 与设置页「导出备份」同一份构造（[AppModel.createBackupService]）：按树打包的内容
+/// （词典、书、有声书、字体、游戏封面……）由 [BackupArchiveTree] 从存储区域登记表派生。
+BackupService _backupServiceFor(AppModel appModel) =>
+    appModel.createBackupService();
+
+/// 还原点一行的 wire 形态（`restore-points` 列表）。
+Map<String, Object?> _restorePointEntryToWire(RestorePointEntry e) =>
+    <String, Object?>{
+      'id': e.id,
+      'kind': e.kindName,
+      'createdAt': e.createdAt.millisecondsSinceEpoch,
+      'bytes': e.sizeBytes,
+      'path': e.path,
+      'schema': ?e.schema,
+      'appVersion': ?e.point?.appVersion,
+      'reason': ?e.point?.reason,
+      'categories': ?e.point?.categories,
+      'srsMedia': ?e.point?.includesSrsMedia,
+      'canFillIn': e.canFillIn,
+      'canReplace': e.canReplace,
+    };
+
+/// 当前的全部还原点（含自定义文件夹里的定时还原点与存量整库副本）。
+List<RestorePointEntry> _restorePointEntries(AppModel appModel) {
+  final String? folder = appModel.autoBackup.settings.effectiveFolder(
+    supportsCustomFolder: autoBackupSupportsCustomFolder,
+  );
+  return listRestorePointEntries(
+    dbDirectory: appModel.databaseDirectory.path,
+    extraRoots: <String>[?folder],
+  );
+}
 
 /// ctl 备份导出的类别里去掉「要先升级才能导出」的（[BackupContentSummary.needsUpgrade]，目前只有复习：本机只有协议 3
 /// 的复习库、还没迁移成新代时打不开，整份导出会失败）。
@@ -225,8 +419,9 @@ List<CtlRoute> _backupRoutes(
       'path': path,
       'bytes': await File(path).length(),
       ...backupMetaToWire(meta),
-      'newerThanApp':
-          meta.schemaVersion > context.appModel.database.schemaVersion,
+      'newerThanApp': meta.isFromNewerApp(
+        context.appModel.database.schemaVersion,
+      ),
       'counts': backupSummaryToWire(summary),
     };
   }),
@@ -295,7 +490,11 @@ List<CtlRoute> _backupRoutes(
     );
     final Set<BackupCategory>? finalCategories = resolved.categories;
     final bool wait = call.optBool('wait') ?? true;
-    appModel.beginBackupExport();
+    // 上面的检查与这里之间有 await：拿锁失败（这期间别的导出 / 自动备份拿走了）照样 409。
+    final Object? exportLock = appModel.beginBackupExport();
+    if (exportLock == null) {
+      throw const CtlFailure.conflict('已有一个备份导出在进行中');
+    }
     Future<Map<String, Object?>> export() async {
       List<String> skippedDictionaries = const <String>[];
       final BackupMeta meta;
@@ -316,7 +515,7 @@ List<CtlRoute> _backupRoutes(
         } catch (_) {}
         rethrow;
       } finally {
-        appModel.endBackupExport();
+        appModel.endBackupExport(exportLock);
       }
       return <String, Object?>{
         'path': outputPath,
@@ -400,6 +599,11 @@ List<CtlRoute> _backupRoutes(
     if (preset != null) {
       final BackupMeta? meta = await BackupRestoreService.validateBackup(path);
       if (meta == null) throw const CtlFailure.rejected('不是有效的 Fushi 备份包');
+      if (meta.formatVersion > kBackupFormatVersion) {
+        throw CtlFailure.rejected(
+          '备份来自更新版本的 Fushi（备份格式 ${meta.formatVersion}），先升级 app',
+        );
+      }
       if (meta.schemaVersion > appModel.database.schemaVersion) {
         throw CtlFailure.rejected(
           '备份来自更新版本的 Fushi（schema ${meta.schemaVersion}），先升级 app',
@@ -632,7 +836,8 @@ List<CtlRoute> _mediaServerRoutes(OpContext context) => <CtlRoute>[
 // ── 互联 ─────────────────────────────────────────────────────────────
 
 Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
-  final FushiSyncServerController controller = appModel.syncServerController;
+  final FushiSyncServerController controller =
+      appModel.syncHost.syncServerController;
   final SyncRepository repo = SyncRepository(appModel.database);
   return <String, Object?>{
     'running': controller.isRunning,
@@ -672,14 +877,16 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.post('/api/admin/peers/host/start', (CtlCall call) async {
     final AppModel appModel = context.appModel;
     final SyncRepository repo = SyncRepository(appModel.database);
-    // 角色锁（设置页 `lockedByClient`）：本机已作为 client 连着别的 host 时不能
-    // 同时当 host。
-    if (!await repo.isServerEnabled() &&
-        (await repo.getFushiClientUrls()).isNotEmpty) {
-      throw const CtlFailure.rejected('本机已作为客户端连接了 host，不能同时当 host');
+    // 两种角色可以并存（拍板台 review-interconnect-role-single-source 选 B）：本机连着别的
+    // host 时照样能当 host，不再拒绝。互联总开关关着时主机服务不跑（与设置页「主机服务」
+    // 入口随总开关藏起来、启动时不拉起同一个判据），先开总开关。
+    if (!await repo.isInterconnectEnabled()) {
+      throw const CtlFailure.rejected('互联没有开启：先开互联总开关再启动主机服务');
     }
     await repo.applyFirstHostingTlsDefault();
-    final FushiServerStartOutcome outcome = await appModel.syncServerController
+    final FushiServerStartOutcome outcome = await appModel
+        .syncHost
+        .syncServerController
         .start();
     switch (outcome) {
       case FushiServerStarted():
@@ -692,7 +899,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   CtlRoute.post('/api/admin/peers/host/stop', (CtlCall call) async {
     final AppModel appModel = context.appModel;
-    await appModel.syncServerController.stop(persistDisabled: true);
+    await appModel.syncHost.syncServerController.stop(persistDisabled: true);
     return _hostStatus(appModel);
   }),
   // 配对链接。缺省经 app 的确认框（链接可能来自任何网页）：拉起
@@ -729,7 +936,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
           if (reassignedFromHostId != null) {
             await reconcileDownloadExecutionHostAfterReassign(
               appModel.prefsRepo,
-              await repo.getFushiClientUrls(),
+              await repo.getHostIdentityBook(),
               url: baseUrl,
               previousHostId: reassignedFromHostId,
             );
@@ -769,7 +976,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   // 就是要交给对方设备的东西，所以原样回给终端（二维码里本来也是它）。
   CtlRoute.post('/api/admin/peers/pair-link', (CtlCall call) async {
     final FushiSyncServerController controller =
-        context.appModel.syncServerController;
+        context.appModel.syncHost.syncServerController;
     final FushiPairLink? link = await controller.createPairLink();
     if (link == null) {
       throw const CtlFailure.conflict('本机互联 host 没在运行（peer host start）');
@@ -791,7 +998,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   // 作废当前配对票据（= 关掉二维码窗口），凭它开出、还没确认的会话一并作废。
   CtlRoute.delete('/api/admin/peers/pair-link', (CtlCall call) async {
-    context.appModel.syncServerController.revokePairTicket();
+    context.appModel.syncHost.syncServerController.revokePairTicket();
     return const <String, Object?>{'ok': true, 'revoked': true};
   }),
   // 吊销一台已配对到本机 host 的设备：与设置页「移除已配对设备」同一入口
@@ -799,15 +1006,15 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.delete('/api/admin/peers/clients/:peerId', (CtlCall call) async {
     _requireConfirm(call, '吊销已配对设备');
     final String peerId = call.params['peerId']!;
-    final bool revoked = await context.appModel.syncServerController.revokePeer(
-      peerId,
-    );
+    final bool revoked = await context.appModel.syncHost.syncServerController
+        .revokePeer(peerId);
     if (!revoked) throw CtlFailure.notFound('没有这台已配对设备：$peerId（peer ls 查看）');
     return <String, Object?>{'ok': true, 'peerId': peerId};
   }),
   // 忘记本机作为 client 记住的一台 host：与设置页地址行「删除」同一变换
   // [withoutInterconnectHost]，经 [SyncRepository.updateFushiClientUrls] 串行写库
-  // （与后台地址学习、链接配对互斥）。按 hostId 认：同一台 host 的全部地址一起删。
+  // （与后台地址学习、链接配对互斥）。按行上记的 hostId 认：同一 hostId 的全部地址一起删；
+  // hostId 在写入前解析好显式传入，解析出的那一行在写入前被地址学习删掉也照删其余地址。
   CtlRoute.delete('/api/admin/peers/hosts/:host', (CtlCall call) async {
     _requireConfirm(call, '忘记 host');
     final SyncRepository repo = SyncRepository(context.appModel.database);

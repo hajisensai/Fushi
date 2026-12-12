@@ -50,6 +50,8 @@ $cases
 </script></body>''');
         final ProcessResult result = await Process.run(chrome!, <String>[
           '--headless',
+          // 管理员（提权）shell 下 Windows Chrome 会降权自重启、原进程立即 exit 0（BUG-5891）。
+          '--do-not-de-elevate',
           '--no-sandbox',
           '--disable-gpu',
           '--no-first-run',
@@ -151,7 +153,7 @@ $cases
     test('source review banner is an overlay counted in the top inset', () {
       expect(
         page,
-        isNot(contains('appBar: _sourceReviewSession')),
+        isNot(contains('appBar: _mining.review')),
         reason:
             'Scaffold.appBar 把 WebView 压矮一个横幅，而 dartPageHeight 仍是全窗 '
             'MediaQuery 高度，页底那一条排到 WebView 之外（「底下文字看不见」）',

@@ -15,18 +15,13 @@ import '../helpers/test_platform_services.dart';
 
 /// 「今日」重置时刻从「阅读」设置页挪到统计中心（用户 2026-09-18），2026-10-09 起
 /// 收进统计设置弹窗（页头只剩一颗设置按钮）：
-///  * 弹窗本体：标题 / 说明文案 / `HH:00` 外显齐全，点 + 即写穿偏好并镜像到
-///    `FushiDatabase.statDayResetHour`（dateKey 派生的唯一输入）；
+///  * 弹窗本体：标题 / 说明文案 / `HH:00` 外显齐全，点 + 即写穿偏好；写入侧
+///    （`FushiDatabase.resolveActiveStatCalendar`，dateKey 派生的唯一输入）现读即是新值；
 ///  * 清空统计在同一弹窗里，交给当前 tab；
 ///  * 结构守卫：阅读设置 schema 不再保留该项（挪走不是复制，否则两处各改一份）。
 void main() {
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
-    FushiDatabase.statDayResetHour = 0;
-  });
-
-  tearDown(() {
-    FushiDatabase.statDayResetHour = 0;
   });
 
   Future<(FushiDatabase, AppModel, Directory)> harness() async {
@@ -72,51 +67,52 @@ void main() {
     expect(find.text(t.dialog_close), findsOneWidget);
   });
 
-  testWidgets('stepping writes through to prefs and FushiDatabase mirror', (
-    WidgetTester tester,
-  ) async {
-    final (FushiDatabase db, AppModel appModel, Directory tmpDir) =
-        await harness();
-    addTearDown(() async {
-      await db.close();
-      tmpDir.deleteSync(recursive: true);
-    });
+  testWidgets(
+    'stepping writes through to prefs and the DB write-side calendar',
+    (WidgetTester tester) async {
+      final (FushiDatabase db, AppModel appModel, Directory tmpDir) =
+          await harness();
+      addTearDown(() async {
+        await db.close();
+        tmpDir.deleteSync(recursive: true);
+      });
 
-    await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(body: StatSettingsDialog(appModel: appModel)),
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(body: StatSettingsDialog(appModel: appModel)),
+          ),
         ),
-      ),
-    );
-    await tester.pump();
+      );
+      await tester.pump();
 
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pumpAndSettle();
-    expect(find.text('01:00'), findsOneWidget);
-    expect(appModel.statDayResetHour, 1);
-    expect(
-      FushiDatabase.statDayResetHour,
-      1,
-      reason: '弹窗写穿必须走 AppModel.setStatDayResetHour，镜像到 DB 静态量',
-    );
+      await tester.tap(find.byIcon(Icons.add));
+      await tester.pumpAndSettle();
+      expect(find.text('01:00'), findsOneWidget);
+      expect(appModel.prefsRepo.statDayResetHour, 1);
+      expect(
+        (await db.resolveActiveStatCalendar()).dayResetHour,
+        1,
+        reason: '弹窗写穿必须走 AppModel.setStatDayResetHour，写入侧现读即是新值',
+      );
 
-    // 真落库：新建仓储重读同一个 DB 得到同一值。
-    final PreferencesRepository reread = PreferencesRepository(db);
-    await reread.loadFromDb();
-    expect(reread.statDayResetHour, 1);
+      // 真落库：新建仓储重读同一个 DB 得到同一值。
+      final PreferencesRepository reread = PreferencesRepository(db);
+      await reread.loadFromDb();
+      expect(reread.statDayResetHour, 1);
 
-    await tester.tap(find.byIcon(Icons.remove));
-    await tester.pumpAndSettle();
-    expect(find.text('00:00'), findsOneWidget);
-    expect(appModel.statDayResetHour, 0);
+      await tester.tap(find.byIcon(Icons.remove));
+      await tester.pumpAndSettle();
+      expect(find.text('00:00'), findsOneWidget);
+      expect(appModel.prefsRepo.statDayResetHour, 0);
 
-    // 下限夹紧：0 再减仍是 0。
-    await tester.tap(find.byIcon(Icons.remove));
-    await tester.pumpAndSettle();
-    expect(find.text('00:00'), findsOneWidget);
-    expect(appModel.statDayResetHour, 0);
-  });
+      // 下限夹紧：0 再减仍是 0。
+      await tester.tap(find.byIcon(Icons.remove));
+      await tester.pumpAndSettle();
+      expect(find.text('00:00'), findsOneWidget);
+      expect(appModel.prefsRepo.statDayResetHour, 0);
+    },
+  );
 
   testWidgets('opens through showStatSettingsDialog without layout errors', (
     WidgetTester tester,
@@ -155,7 +151,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.text('01:00'), findsOneWidget);
-    expect(appModel.statDayResetHour, 1);
+    expect(appModel.prefsRepo.statDayResetHour, 1);
 
     await tester.tap(find.text(t.dialog_close));
     await tester.pumpAndSettle();

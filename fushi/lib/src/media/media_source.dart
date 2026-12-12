@@ -259,6 +259,11 @@ abstract class MediaSource {
   /// return type is contract-compatible.
   Widget buildLaunchPage({MediaItem? item, Bookmark? initialBookmarkJump});
 
+  /// [AppModel.openMedia] 推媒体页时是否不论设计系统都按 Material 设计系统的
+  /// 转场进出（`FushiMaterialTransitionPageRoute`）。默认 false：跟随当前设计系统
+  /// （`adaptivePageRoute`）。
+  bool get launchesWithMaterialTransition => false;
+
   /// If this is not null, this action is executed when the user taps on the
   /// search bar. Sources that do not have a search action should have this
   /// defined.
@@ -562,23 +567,40 @@ abstract class MediaSource {
   String getOverrideThumbnailFilename({
     required AppModel appModel,
     required MediaItem item,
-  }) => _overrideThumbnailPath(
-    appModel,
-    '${item.mediaIdentifier}/override_thumbnail',
-  );
+  }) => _overrideThumbnailFilenameIn(appModel.thumbnailsDirectory, item);
 
   /// BUG-1317 之前的旧封面文件名（把源键烧进 hashCode）。只用于读取期回退与清除。
   String legacyOverrideThumbnailFilename({
     required AppModel appModel,
     required MediaItem item,
     required String sourceId,
-  }) => _overrideThumbnailPath(
-    appModel,
+  }) => _legacyOverrideThumbnailFilenameIn(
+    appModel.thumbnailsDirectory,
+    item,
+    sourceId,
+  );
+
+  /// override 封面文件只住在缩略图目录下：存取它们只要这一个目录（删书收尾经
+  /// [clearOverrideValues] 只收目录，不收整个宿主）。
+  String _overrideThumbnailFilenameIn(
+    Directory thumbnailsDirectory,
+    MediaItem item,
+  ) => _overrideThumbnailPath(
+    thumbnailsDirectory,
+    '${item.mediaIdentifier}/override_thumbnail',
+  );
+
+  String _legacyOverrideThumbnailFilenameIn(
+    Directory thumbnailsDirectory,
+    MediaItem item,
+    String sourceId,
+  ) => _overrideThumbnailPath(
+    thumbnailsDirectory,
     '${item.mediaIdentifier}/$sourceId/override_thumbnail',
   );
 
-  String _overrideThumbnailPath(AppModel appModel, String key) =>
-      path.join(appModel.thumbnailsDirectory.path, key.hashCode.toString());
+  String _overrideThumbnailPath(Directory thumbnailsDirectory, String key) =>
+      path.join(thumbnailsDirectory.path, key.hashCode.toString());
 
   /// Given a [MediaItem], return its override display title.
   String? getOverrideTitleFromMediaItem(MediaItem item) {
@@ -688,16 +710,16 @@ abstract class MediaSource {
   }
 
   /// 删除一个条目全部旧文件名形态的 override 封面（BUG-1317 清理）。
-  void _deleteLegacyOverrideThumbnails({
-    required AppModel appModel,
-    required MediaItem item,
-  }) {
+  void _deleteLegacyOverrideThumbnails(
+    Directory thumbnailsDirectory,
+    MediaItem item,
+  ) {
     for (final MediaSource legacy in legacyOverrideStores) {
       final File legacyFile = File(
-        legacyOverrideThumbnailFilename(
-          appModel: appModel,
-          item: item,
-          sourceId: legacy.uniqueKey,
+        _legacyOverrideThumbnailFilenameIn(
+          thumbnailsDirectory,
+          item,
+          legacy.uniqueKey,
         ),
       );
       if (legacyFile.existsSync()) {
@@ -833,10 +855,23 @@ abstract class MediaSource {
     required MediaItem item,
     required File? file,
     required bool clearOverrideImage,
+  }) => _writeOverrideThumbnail(
+    appModel.thumbnailsDirectory,
+    item: item,
+    file: file,
+    clearOverrideImage: clearOverrideImage,
+  );
+
+  /// [setOverrideThumbnailFromMediaItem] 的落盘本体：只碰缩略图目录。
+  Future<void> _writeOverrideThumbnail(
+    Directory thumbnailsDirectory, {
+    required MediaItem item,
+    required File? file,
+    required bool clearOverrideImage,
   }) async {
-    String filename = getOverrideThumbnailFilename(
-      appModel: appModel,
-      item: item,
+    final String filename = _overrideThumbnailFilenameIn(
+      thumbnailsDirectory,
+      item,
     );
 
     // BUG-1018 (附带): only touch the disk when there is an actual change. The
@@ -873,7 +908,7 @@ abstract class MediaSource {
     // BUG-1317: 无论清除还是换图，旧文件名（源键烧进 hash）都必须一起清掉——
     // 清除时留着会被 [resolveOverrideThumbnailFile] 的回退「复活」，换图时留着
     // 只是永不再读的孤儿文件。
-    _deleteLegacyOverrideThumbnails(appModel: appModel, item: item);
+    _deleteLegacyOverrideThumbnails(thumbnailsDirectory, item);
 
     // 统一封面服务不变量（P3）：override 缩略图是「同路径覆盖写/删除」——filename
     // 由 hashCode 派生、换图不换路径，而 ImageCache 按 (path, scale) 而非内容缓存
@@ -886,13 +921,16 @@ abstract class MediaSource {
   }
 
   /// Used to clear override values of a [MediaItem] upon deletion.
+  ///
+  /// override 书名在源偏好里、override 封面文件在 [thumbnailsDirectory] 下：只收这一个目录，
+  /// 互联 host 删书收尾（不持有整个宿主）也能调。
   Future<void> clearOverrideValues({
-    required AppModel appModel,
+    required Directory thumbnailsDirectory,
     required MediaItem item,
   }) async {
     await clearOverrideTitle(item);
-    await setOverrideThumbnailFromMediaItem(
-      appModel: appModel,
+    await _writeOverrideThumbnail(
+      thumbnailsDirectory,
       item: item,
       file: null,
       clearOverrideImage: true,

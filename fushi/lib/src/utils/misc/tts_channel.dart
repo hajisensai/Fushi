@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +18,7 @@ import 'package:fushi/src/utils/misc/local_audio_db.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart';
 import 'package:fushi/src/utils/misc/system_tts_voices.dart';
 import 'package:fushi_engine/tts/tts_types.dart' show TtsVoice;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_platform/fushi_channels.dart';
 
 /// 一个本地音频库推给查询层的配置：库路径 + 启用子来源的优先级序。
@@ -205,7 +205,7 @@ class TtsChannel {
           if (i >= 0) LocalAudioDb.waitForPendingIndexing(configs[i].path),
       ]);
       try {
-        return await Isolate.run(() {
+        return await runIsolateWithRoots(() {
           for (int i = start; i < end && i < configs.length; i++) {
             if (i < 0) continue;
             final ({String path, List<String> order}) cfg = configs[i];
@@ -269,7 +269,7 @@ class TtsChannel {
       // 同 [queryLocalAudio]：排在自家绑定期建索引之后（BUG-1365）。
       await LocalAudioDb.waitForPendingIndexing(path);
       try {
-        return await Isolate.run(
+        return await runIsolateWithRoots(
           () => <Map<String, dynamic>>[
             for (final ({String file, String source}) meta
                 in LocalAudioDb.queryMetaAll(
@@ -329,7 +329,7 @@ class TtsChannel {
       // ＝已查到词条却「音频提取失败」（BUG-1365）。
       await LocalAudioDb.waitForPendingIndexing(dbPath);
       try {
-        return await Isolate.run(
+        return await runIsolateWithRoots(
           () => LocalAudioDb.extractBlob(
             dbPath: dbPath,
             file: file,
@@ -633,7 +633,7 @@ Future<AudioMetadata?> readAudioMetadataViaMusicCore(String audioPath) async {
   if (!File(audioPath).existsSync()) return null;
   final Map<MusicTagField, String> fields;
   try {
-    fields = await Isolate.run(
+    fields = await runIsolateWithRoots(
       () => MusicTagFieldsIo.instance.read(audioPath),
       debugName: 'audio-tag-read',
     );

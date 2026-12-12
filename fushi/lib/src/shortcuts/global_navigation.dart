@@ -6,9 +6,12 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:macos_window_utils/macos_window_utils.dart'
     show WindowManipulator;
 import 'package:window_manager/window_manager.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart'
+    show markJankFromUser;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
+import 'package:fushi/src/platform/desktop/window_fullscreen_lease.dart';
 
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/shortcuts/focus_navigation_shortcuts.dart';
@@ -20,6 +23,8 @@ import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
     show keyTypesIntoFocusedTextField;
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show tryDictionaryPopupShortcut;
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
@@ -489,7 +494,7 @@ typedef GlobalOpenAiAssistant = bool Function();
 /// 同一个落点；测试直接注入。
 typedef GlobalOpenPendingCards = bool Function();
 
-/// app 根「直接做一件事」的 global 动作（窗口全屏、呼出 AI 助手、打开待发卡片）的唯一
+/// app 根「直接做一件事」的 global 动作（窗口全屏、呼出 AI 助手、打开待发卡片、标记刚才卡了）的唯一
 /// 执行体，键盘 / Android 手柄键事件（[_handleGlobalCommand]）、鼠标
 /// （[_executeGlobalMouseAction]）、桌面手柄（`GamepadService.runGlobalCommand`，main.dart
 /// 装上）三条入口共用。返回是否认领：执行面没装 / 不认领（AI 模块关着）时 false，调用方
@@ -510,6 +515,9 @@ bool runGlobalCommandAction(
       return openAiAssistant?.call() ?? false;
     case ShortcutAction.globalOpenPendingCards:
       return openPendingCards?.call() ?? false;
+    case ShortcutAction.globalMarkJank:
+      unawaited(markJankFromUser());
+      return true;
     default:
       return false;
   }
@@ -528,7 +536,8 @@ KeyEventResult _handleGlobalCommand(
   // 改绑成裸字母时，在输入框里打这个字母是打字，不是呼出 AI / 打开列表。
   if (keyTypesIntoFocusedTextField(event)) return KeyEventResult.ignored;
   if (action != ShortcutAction.globalOpenAiAssistant &&
-      action != ShortcutAction.globalOpenPendingCards) {
+      action != ShortcutAction.globalOpenPendingCards &&
+      action != ShortcutAction.globalMarkJank) {
     return KeyEventResult.ignored;
   }
   return runGlobalCommandAction(
@@ -617,6 +626,17 @@ void _handleGlobalPointerDown(
   GlobalOpenAiAssistant? openAiAssistant,
   GlobalOpenPendingCards? openPendingCards,
 ) {
+  // app 根计划里查词弹窗覆盖层排在最前（与键盘兜底的 tryDictionaryPopupShortcut 同
+  // 口径）：弹窗可见、而更内层（barrier / 弹窗表面 / 页面）都没认领的按下，先问弹窗
+  // 动作。更内层已认领时 dispatchClaimedMouseAction 直接让路，不会二次执行。
+  final int? button = domMouseButtonFromPointerButtons(event.buttons);
+  if (button != null &&
+      dispatchClaimedMouseAction(
+        event,
+        () => tryDictionaryPopupShortcut(registry, MouseShortcutInput(button)),
+      )) {
+    return;
+  }
   final ShortcutAction? action = resolveMouseBindingAction(
     registry: registry,
     buttons: event.buttons,
@@ -688,6 +708,7 @@ bool _executeGlobalMouseAction(
       return true;
     case ShortcutAction.globalOpenAiAssistant:
     case ShortcutAction.globalOpenPendingCards:
+    case ShortcutAction.globalMarkJank:
       // 与键盘同一个执行面；不认领（AI 模块关着 / 导航还没起来）时同一按钮上其它层的
       // 绑定照常。
       return runGlobalCommandAction(
@@ -838,6 +859,9 @@ Future<bool?> _resolveWindowsFullscreen(bool fullscreen) async {
 /// Sets the desktop window fullscreen state through the platform's single
 /// native-window owner and returns the resulting state. Mobile returns null.
 Future<bool?> setDesktopWindowFullscreen(bool fullscreen) async {
+  // BUG-6025：租约之外改了窗口全屏，视频页的全屏租约就此放手——此后视频页退全屏不再
+  // 把窗口切回去（窗口态归这次写入方，见 [WindowFullscreenLease]）。
+  WindowFullscreenLease.supersede();
   try {
     if (Platform.isMacOS) {
       final bool current = await WindowManipulator.isWindowFullscreened();
@@ -963,6 +987,25 @@ Widget wrapWithGlobalNavigation({
             tryDictionaryPopupGamepadButton(registry, nativeButton)) {
           return KeyEventResult.handled;
         }
+      }
+      // BUG-5968：同一层的键盘一侧——app 根层表里查词弹窗覆盖层排在最前，没有页面处理
+      // 器的界面（设置 / 书架 / 对话框……）与页面让路的键都在这里问它。要打进文本框的
+      // 字符键不问（用户把弹窗动作绑成裸字母后，在输入框里打字不能翻词条）。
+      if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+          GamepadButton.fromKeyEvent(event) == null &&
+          !keyTypesIntoFocusedTextField(event) &&
+          tryDictionaryPopupShortcut(
+            registry,
+            KeyboardShortcutInput(
+              event.logicalKey,
+              modifiers: _pressedModifiers(),
+              physicalKey: focusedEditableText() == null
+                  ? event.physicalKey
+                  : null,
+            ),
+            isRepeat: event is KeyRepeatEvent,
+          )) {
+        return KeyEventResult.handled;
       }
       // app 根兜底：按分派计划 [ShortcutSurface.appRoot] 逐层解析（返回上一级 →
       // 焦点导航 → 整页滚动 → global 命令），与桌面手柄 `GamepadService` 同一张表、

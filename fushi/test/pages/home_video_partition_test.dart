@@ -25,6 +25,11 @@ import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 去碎片方案 A（spec 2026-07-12 分区拍板）+ 封面卡形态（用户拍板 2026-07-22）
 /// + TODO-2486 混排墙形态（用户拍板设计稿 2026-08-01）：
 /// 构造「最近」模式下散卡 A > 合集 > 散卡 B 的排序局面，锁死两条不变量：
@@ -80,7 +85,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/ep1'),
         title: const Value('第1集'),
-        videoPath: const Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
         importedAt: Value(DateTime(2026, 1, 4).millisecondsSinceEpoch),
       ),
     );
@@ -88,7 +93,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/ep2'),
         title: const Value('第2集'),
-        videoPath: const Value('/abs/ep2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep2.mp4')),
         importedAt: Value(DateTime(2026, 1, 2).millisecondsSinceEpoch),
       ),
     );
@@ -106,7 +111,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/looseA'),
         title: const Value('Loose New'),
-        videoPath: const Value('/abs/loose_a.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/loose_a.mp4')),
         importedAt: Value(DateTime(2026, 1, 5).millisecondsSinceEpoch),
       ),
     );
@@ -121,7 +126,7 @@ void main() {
         title: 'Loose New',
         startAt: watchedAt.millisecondsSinceEpoch - 1000,
         endAt: watchedAt.millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(watchedAt),
+        dateKey: _kCal.dateKeyOf(watchedAt),
         hour: watchedAt.hour,
         durationMs: const Value(1000),
         chars: const Value(1),
@@ -134,7 +139,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/looseB'),
         title: const Value('Loose Old'),
-        videoPath: const Value('/abs/loose_b.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/loose_b.mp4')),
         importedAt: Value(DateTime(2026, 1, 3).millisecondsSinceEpoch),
       ),
     );

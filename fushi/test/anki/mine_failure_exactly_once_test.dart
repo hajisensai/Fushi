@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CompilationUnit, Expression, MethodInvocation;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,10 +16,16 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
-import '../helpers/fake_platform_services.dart';
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/mining_app_model.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 // BUG-3652 续（PR #2438 审查遗留）：#2438 让弹窗发起的制卡失败只在弹窗里说一次、宿主
 // 不再弹 toast。可回包回来时弹窗若已经不在（阅读器制卡排队 / AnkiConnect 慢，用户先关
@@ -47,56 +55,97 @@ MinePopupResult _failure({bool duplicate = false}) => MinePopupResult.failed(
 // ---------------------------------------------------------------------------
 
 class _AppModel extends AppModel {
-  _AppModel() : super(testPlatformServices());
+  _AppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _AppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
-  @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<String> get enabledAudioSources => const <String>[];
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppModelPrefs ? prefsRepo : _AppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _AppModelDict();
+}
+
+/// [_AppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _AppModelPrefs extends PreferencesRepository {
+  _AppModelPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
   double get dictionaryFontSize => 16;
+
   @override
   double get popupWheelSpeed => 1.0;
+
   @override
   bool get popupInstantScroll => false;
+
   @override
   double get popupInstantScrollWheelStep => 0.5;
+
   @override
   double get popupInstantScrollTouchStep => 0.25;
+
   @override
   bool get compactGlossaries => false;
+
   @override
   bool get dictionaryUnifiedStyle => true;
-  @override
-  int get popupDictionaryColumns => 1;
-  @override
-  int get popupAutoExpandDictionaries => 0;
+
   @override
   bool get deduplicatePitchAccents => false;
+
   @override
   bool get harmonicFrequency => false;
+
   @override
   bool get showExpressionTags => false;
+
   @override
   bool get collapseDictionaries => false;
-  @override
-  List<Dictionary> get dictionaries => const <Dictionary>[];
+
   @override
   Map<String, String> get customDictCSS => const <String, String>{};
+
   @override
   String get globalDictCSS => '';
+}
+
+/// [_AppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_AppModel] 覆写的 [DictionaryRepository] 成员。
+class _AppModelDict extends Fake implements DictionaryRepository {
+  @override
+  List<Dictionary> get dictionaries => const <Dictionary>[];
 }
 
 final DictionarySearchResult _hit = DictionarySearchResult(
@@ -177,7 +226,7 @@ _startMine(DictionaryPopupWebViewState state) {
 // ---------------------------------------------------------------------------
 
 class _FailingAnkiRepo extends BaseAnkiRepository {
-  _FailingAnkiRepo({super.settingsStore});
+  _FailingAnkiRepo();
 
   @override
   Future<MineOutcome> mineEntry({
@@ -213,8 +262,7 @@ class _FailingAnkiRepo extends BaseAnkiRepository {
   Future<bool> createDeck(String name) async => false;
 }
 
-AppModel _desktopModel() =>
-    AppModel(fakePlatformServices(ankiRepositoryFactory: _FailingAnkiRepo.new));
+AppModel _desktopModel() => appModelMiningTo(_FailingAnkiRepo());
 
 /// 把一条 popup.js 的 overlay 桥消息喂给生产 handler，等它经 resolveBridge 回包。
 Future<Map<String, Object?>> _overlayRoundTrip(
@@ -496,20 +544,47 @@ void main() {
     });
 
     test('覆盖窗控制器按发起时的查词 route 判卡还在不在', () {
-      final String src = File(
+      // 判据只有一处：[GlobalLookupController.mineOriginOnScreen]（gal 台词浮窗的后台
+      // 写卡也读它）。桥的 isOriginOnScreen 经 _mineOriginProbe 委托给它，不另抄一份。
+      const String owner = 'GlobalLookupController';
+      final DartSource src = DartSource.library(
         'lib/src/lookup/global_lookup_controller.dart',
-      ).readAsStringSync();
+      );
+      final List<MethodInvocation> bridges = <MethodInvocation>[
+        for (final CompilationUnit unit in src.units)
+          for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+            if (call.methodName.name == 'maybeHandleOverlayDeferredBridge' &&
+                ownerOf(call) == owner)
+              call,
+      ];
+      expect(bridges, hasLength(1), reason: '覆盖窗控制器应恰有一处转交共享桥');
+      final Expression? probe = namedArgumentsOf(
+        bridges.single,
+      )['isOriginOnScreen'];
+      expect(probe, isNotNull, reason: '覆盖窗转交共享桥时没接 isOriginOnScreen');
       expect(
-        src.contains(
-          'isOriginOnScreen: _mineOriginProbe(GlobalLookupChannel.currentRoute)',
+        sameCode(
+          probe!.toSource(),
+          '_mineOriginProbe(GlobalLookupChannel.currentRoute)',
         ),
         isTrue,
+        reason: 'isOriginOnScreen 应按派发时的查词 route 取探针，实际：$probe',
       );
       expect(
-        src.contains(
-          '() => origin == _activeRoute && GlobalLookupChannel.isRouteValid(origin)',
+        sameCode(
+          src.arrowExpression('_mineOriginProbe', owner: owner).toSource(),
+          '() => mineOriginOnScreen(origin)',
         ),
         isTrue,
+        reason: '_mineOriginProbe 应只委托 mineOriginOnScreen，不另写判据',
+      );
+      expect(
+        sameCode(
+          src.arrowExpression('mineOriginOnScreen', owner: owner).toSource(),
+          'origin == _activeRoute && GlobalLookupChannel.isRouteValid(origin)',
+        ),
+        isTrue,
+        reason: '卡还在 ⇔ 发起时的 route 仍是当前 route 且未作废（关窗、换词都会作废它）',
       );
     });
   });

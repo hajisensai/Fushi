@@ -36,6 +36,41 @@ pub fn anki_source_hlc(origin: &str, kind: &str, anki_id: Option<i64>, at: i64) 
 /// （`srs_apkg_import.dart` `_remapExtLog`）带 `"foreignLog": true`。
 pub const FOREIGN_LOG_KEY: &str = "foreignLog";
 
+/// 重映射日志的原日志 ID 的键（日志 JSON 的顶层键，新代与 [FOREIGN_LOG_KEY] 一样落在 `Log4.extra` 里）：fushi-ext 导入到
+/// 别的 profile 时日志 ID 重映射成 `gen4_ids::rules::remapped_log(新卡, 原日志 ID)`（Dart `_remapExtLog`），原 ID 随日志带着，
+/// 别名层才能按公式验它（`gen4_ids/alias.rs` `derived_logs`，BUG-5768）。Dart 的对应常量是 `srsRemapOfKey`。
+pub const REMAP_OF_KEY: &str = "remapOf";
+
+/// [extra]（日志 JSON 里不认识的键，对象原文）里 [REMAP_OF_KEY] 的文本值；没有、不是文本 = None。只是验算的输入：
+/// 值是导入文件给的、不可信，别名层只在 `remapped_log(卡, 值) == 日志 ID` 时才认。先按子串筛，绝大多数日志不必解析。
+pub fn remap_origin(extra: &str) -> Option<String> {
+    match extra_value(extra, REMAP_OF_KEY)? {
+        serde_json::Value::String(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// 已删除 Anki 卡的来源卡 id 的键（日志 JSON 顶层键，落在 `Log4.extra`）：来源包里卡已删、revlog 还在的复习挂在
+/// `gen4_ids::rules::deleted_anki_card(默认牌组, 来源卡 id)` 上（Dart `_importDeletedCardChunk`，BUG-4657），来源卡 id
+/// 随日志带着，别名层才能按公式验这张卡（`gen4_ids/alias.rs` `deleted_cards`）。Dart 的对应常量是 `srsAnkiDeletedCardKey`。
+pub const ANKI_DELETED_CARD_KEY: &str = "ankiDeletedCard";
+
+/// [extra] 里 [ANKI_DELETED_CARD_KEY] 的整数值；没有、不是整数 = None。同 [remap_origin]：只是验算的输入，不可信。
+pub fn deleted_card_origin(extra: &str) -> Option<i64> {
+    extra_value(extra, ANKI_DELETED_CARD_KEY)?.as_i64()
+}
+
+/// [extra]（日志 JSON 里不认识的键，对象原文）里键 [key] 的值。先按子串筛，绝大多数日志不必解析。
+fn extra_value(extra: &str, key: &str) -> Option<serde_json::Value> {
+    if !extra.contains(key) {
+        return None;
+    }
+    match serde_json::from_str::<serde_json::Value>(extra).ok()? {
+        serde_json::Value::Object(mut m) => m.remove(key),
+        _ => None,
+    }
+}
+
 /// 日志的派生排序 HLC（新代投影与写回包的唯一入口，`store/gen4/cache.rs` `log_body`、`cmd/writes.rs` `logHlcs`）；
 /// None = 用那条操作自己的 HLC。
 ///
@@ -137,6 +172,41 @@ mod tests {
             derived_log_hlc("anki", "review", Some(at), at + 5, marked, at + 5),
             anki_source_hlc("anki", "review", Some(at), at + 5)
         );
+    }
+
+    /// 重映射来源只认 `remapOf` 的文本值；没有、不是文本、只在别的值里出现这个词的都没有来源。
+    #[test]
+    fn remap_origin_reads_only_the_text_value() {
+        assert_eq!(
+            remap_origin(r#"{"foreignLog":true,"remapOf":"a-b"}"#).as_deref(),
+            Some("a-b")
+        );
+        for extra in [
+            "{}",
+            r#"{"remapOf":1}"#,
+            r#"{"remapOf":null}"#,
+            r#"{"note":"remapOf"}"#,
+            "not json remapOf",
+        ] {
+            assert_eq!(remap_origin(extra), None, "{extra}");
+        }
+    }
+
+    /// 已删除卡的来源卡 id 只认整数值。
+    #[test]
+    fn deleted_card_origin_reads_only_an_integer() {
+        assert_eq!(
+            deleted_card_origin(r#"{"ankiDeletedCard":1500000000001}"#),
+            Some(1_500_000_000_001)
+        );
+        for extra in [
+            "{}",
+            r#"{"ankiDeletedCard":"1500000000001"}"#,
+            r#"{"ankiDeletedCard":1.5}"#,
+            r#"{"note":"ankiDeletedCard"}"#,
+        ] {
+            assert_eq!(deleted_card_origin(extra), None, "{extra}");
+        }
     }
 
     /// 发生时刻晚于载着它的操作的外来日志不派生（回落到操作 HLC）：`at` 来自导入文件，未来时刻不能把它排到此后本机的

@@ -31,6 +31,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
+        DatabaseSwapLease,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
@@ -38,6 +39,7 @@ import 'package:fushi_core/fushi_core.dart'
         UnsupportedLegacySchemaException;
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 「从 Hibiki 导入」页（改名迁移计划 P2-2/P2-3，Fushi 侧）。
 ///
@@ -70,7 +72,7 @@ Future<Directory> migrationTransferDir() async {
 }
 
 class _MigrationImportPageState extends State<MigrationImportPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<MigrationImportPage> {
   static const MigrationImporter _importer = MigrationImporter();
   static const MigrationTargetChannel _channel = MigrationTargetChannel();
 
@@ -91,13 +93,8 @@ class _MigrationImportPageState extends State<MigrationImportPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     unawaited(_rescan());
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
   }
 
   @override
@@ -210,64 +207,61 @@ class _MigrationImportPageState extends State<MigrationImportPage>
     });
     final AppModel appModel = widget.appModel;
     final Directory transferDir = await migrationTransferDir();
+    // 有备份正在导出（自动备份 / 手动导出）：这时关库会让它对着关掉的库失败。与下面的
+    // beginBackupImport 之间没有 await，查完就上遮罩，自动备份不会再插进来。
+    if (appModel.backupExportActive) {
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _error = t.backup_import_export_running;
+        });
+      }
+      return;
+    }
     try {
       // 与备份导入同一遮罩协议：上遮罩 → 等首帧 → 关库 → 逐批合并 → 重启。
       appModel.beginBackupImport();
       await WidgetsBinding.instance.endOfFrame;
-      await appModel.closeDatabase();
-      final String booksRoot = EngineStorageArea.epubBooks.pathUnder(
-        appModel.appDirectory.path,
-      );
-      final String audiobooksRoot = EngineStorageArea.audiobooks.pathUnder(
-        appModel.appDirectory.path,
-      );
-      final String fontsRoot = AppStorageArea.customFonts.pathUnder(
-        appModel.appDirectory.path,
-      );
-      final String videosRoot = AppStorageArea.restoredVideos.pathUnder(
-        appModel.appDirectory.path,
-      );
-      final String gameCoversRoot = AppStorageArea.gameCovers.pathUnder(
-        appModel.appDirectory.path,
-      );
-      for (final MigrationImportBatch batch in scan.ready) {
-        // **不能裸调 setState**：beginBackupImport() 上的是全屏遮罩，本页已被
-        // 移出 widget 树（State 进入 defunct）。循环第一句就会抛
-        // 「called after dispose」→ 落进下面的 catch → 2 秒后
-        // System.exit 重启，于是 mergeRestoreBackup 一次都没被调用过——用户看到
-        // 的是「校验全过、导入却瞬间失败、中转文件原封不动、库还是空的」。
-        // 进度归遮罩管（reportBackupImportProgress 已在下面传给它）；本页的
-        // _status 只在页面还活着时有意义。
-        if (mounted) {
-          setState(
-            () => _status = t.migration_import_running(
-              batch: _batchLabel(batch.batch),
-            ),
+      // 每批合并源（迁到当前 schema 的包内库副本）的行数：合并后校验的下限从这里来，
+      // 不从清单来（清单是导出方按旧 schema 数的，见 aggregateExpectedCounts）。
+      final List<Map<String, int>> mergeSourceCounts = <Map<String, int>>[];
+      // 换库的唯一入口：关本进程的库、让别的进程（Android `:popup` 等）交出库，整批合并持着
+      // 同一份换库租约（批与批之间别的进程开不了库）；交不出就整体拒绝，什么都不动。
+      await appModel.swapDatabaseFiles<void>((DatabaseSwapLease _) async {
+        for (final MigrationImportBatch batch in scan.ready) {
+          // **不能裸调 setState**：beginBackupImport() 上的是全屏遮罩，本页已被
+          // 移出 widget 树（State 进入 defunct）。循环第一句就会抛
+          // 「called after dispose」→ 落进下面的 catch → 2 秒后
+          // System.exit 重启，于是 mergeRestoreBackup 一次都没被调用过——用户看到
+          // 的是「校验全过、导入却瞬间失败、中转文件原封不动、库还是空的」。
+          // 进度归遮罩管（reportBackupImportProgress 已在下面传给它）；本页的
+          // _status 只在页面还活着时有意义。
+          if (mounted) {
+            setState(
+              () => _status = t.migration_import_running(
+                batch: _batchLabel(batch.batch),
+              ),
+            );
+          }
+          await BackupRestoreService.mergeRestoreBackup(
+            dbDirectory: appModel.databaseDirectory.path,
+            zipPath: batch.archivePath,
+            onProgress: appModel.reportBackupImportProgress,
+            // 同机换包名：用户期望「一切原样搬过来」，而 merge 默认只搬内容、
+            // 不搬设置（那是给「另一台设备的备份」用的语义）。不开这个开关，
+            // 迁移完成后阅读器/视频/Anki/快捷键/界面/互联/同步后端全是默认值。
+            adoptSourcePreferences: true,
+            // 复习数据同理：同机换包名就是要把旧包的复习库整份搬过来（另一个复习库的认领 / 旧档案标识都是本人的），
+            // 不确认的话内核对还没绑定的 profile 回「要确认」、复习数据一份都不落，用户却看到迁移成功。
+            srsConfirmed: true,
+            onSourceMigrated: (String migratedSourceDbPath) => mergeSourceCounts
+                .add(MigrationImporter.countMergeSource(migratedSourceDbPath)),
           );
         }
-        await BackupRestoreService.mergeRestoreBackup(
-          dbDirectory: appModel.databaseDirectory.path,
-          zipPath: batch.archivePath,
-          dictionaryResourceDirectory:
-              appModel.dictionaryResourceDirectory.path,
-          booksRootDirectory: booksRoot,
-          audiobooksRootDirectory: audiobooksRoot,
-          fontsRootDirectory: fontsRoot,
-          videosRootDirectory: videosRoot,
-          gameCoversRootDirectory: gameCoversRoot,
-          onProgress: appModel.reportBackupImportProgress,
-          // 同机换包名：用户期望「一切原样搬过来」，而 merge 默认只搬内容、
-          // 不搬设置（那是给「另一台设备的备份」用的语义）。不开这个开关，
-          // 迁移完成后阅读器/视频/Anki/快捷键/界面/互联/同步后端全是默认值。
-          adoptSourcePreferences: true,
-          // 复习数据同理：同机换包名就是要把旧包的复习库整份搬过来（另一个复习库的认领 / 旧档案标识都是本人的），
-          // 不确认的话内核对还没绑定的 profile 回「要确认」、复习数据一份都不落，用户却看到迁移成功。
-          srsConfirmed: true,
-        );
-      }
-      // 合并后聚合校验：逐表行数不得低于各批清单最大值。
+      });
+      // 合并后聚合校验：逐表行数不得低于各批合并源的最大值。
       final Map<String, int> expected =
-          MigrationImporter.aggregateExpectedCounts(scan.ready);
+          MigrationImporter.aggregateExpectedCounts(mergeSourceCounts);
       // 合并导入落到的是活库 fushi.db。改名前的 legacy hibiki.db 已不再被改名：
       // 门槛以下的库（含目录里只有 hibiki.db 的情形）在 mergeRestoreBackup 开库前
       // 就以 UnsupportedLegacySchemaException 拒绝，走不到这里。

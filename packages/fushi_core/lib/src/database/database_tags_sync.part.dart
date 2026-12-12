@@ -409,18 +409,22 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   /// 给合集加标签（幂等；清同名移除墓碑）。
   Future<void> addTagToCollection(int collectionId, int tagId) =>
-      _addTagClocked(
-        TagHostKind.collection,
-        collectionTagEntryKey(collectionId),
-        tagId,
+      _writableCollectionId(collectionId).then(
+        (int collectionId) => _addTagClocked(
+          TagHostKind.collection,
+          collectionTagEntryKey(collectionId),
+          tagId,
+        ),
       );
 
   /// 从合集移除标签（写移除墓碑，经互联标签同步传播到对端）。
   Future<void> removeTagFromCollection(int collectionId, int tagId) =>
-      _removeTagClocked(
-        TagHostKind.collection,
-        collectionTagEntryKey(collectionId),
-        tagId,
+      _writableCollectionId(collectionId).then(
+        (int collectionId) => _removeTagClocked(
+          TagHostKind.collection,
+          collectionTagEntryKey(collectionId),
+          tagId,
+        ),
       );
 
   /// 合集清单（`CollectionManifestEntry.tagNames`）带来的标签名弱并入：清单只有
@@ -736,23 +740,25 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     String entryKey,
     bool private, {
     int? at,
-  }) => transaction(() async {
-    final int wall = DateTime.now().millisecondsSinceEpoch;
-    final int now = at ?? wall;
-    // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
-    // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
-    int? kept(int? stamp) =>
-        stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
-    final MediaPrivacyClock current = await mediaPrivacyClock(kind, entryKey);
-    await into(mediaPrivacyFlags).insertOnConflictUpdate(
-      MediaPrivacyFlagsCompanion.insert(
-        mediaKind: kind.dbValue,
-        entryKey: entryKey,
-        privateAt: Value(private ? now : kept(current.privateAt)),
-        clearedAt: Value(private ? kept(current.clearedAt) : now),
-      ),
-    );
-  });
+  }) => _writableHostEntryKey(kind, entryKey).then(
+    (String entryKey) => transaction(() async {
+      final int wall = DateTime.now().millisecondsSinceEpoch;
+      final int now = at ?? wall;
+      // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
+      // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
+      int? kept(int? stamp) =>
+          stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
+      final MediaPrivacyClock current = await mediaPrivacyClock(kind, entryKey);
+      await into(mediaPrivacyFlags).insertOnConflictUpdate(
+        MediaPrivacyFlagsCompanion.insert(
+          mediaKind: kind.dbValue,
+          entryKey: entryKey,
+          privateAt: Value(private ? now : kept(current.privateAt)),
+          clearedAt: Value(private ? kept(current.clearedAt) : now),
+        ),
+      );
+    }),
+  );
 
   /// 宿主当前的私密时钟（没有行 = 两只戳都为 null）。
   Future<MediaPrivacyClock> mediaPrivacyClock(
@@ -837,23 +843,25 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     String entryKey,
     bool nsfw, {
     int? at,
-  }) => transaction(() async {
-    final int wall = DateTime.now().millisecondsSinceEpoch;
-    final int now = at ?? wall;
-    // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
-    // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
-    int? kept(int? stamp) =>
-        stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
-    final MediaNsfwClock current = await mediaNsfwClock(kind, entryKey);
-    await into(mediaNsfwFlags).insertOnConflictUpdate(
-      MediaNsfwFlagsCompanion.insert(
-        mediaKind: kind.dbValue,
-        entryKey: entryKey,
-        nsfwAt: Value(nsfw ? now : kept(current.nsfwAt)),
-        clearedAt: Value(nsfw ? kept(current.clearedAt) : now),
-      ),
-    );
-  });
+  }) => _writableHostEntryKey(kind, entryKey).then(
+    (String entryKey) => transaction(() async {
+      final int wall = DateTime.now().millisecondsSinceEpoch;
+      final int now = at ?? wall;
+      // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
+      // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
+      int? kept(int? stamp) =>
+          stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
+      final MediaNsfwClock current = await mediaNsfwClock(kind, entryKey);
+      await into(mediaNsfwFlags).insertOnConflictUpdate(
+        MediaNsfwFlagsCompanion.insert(
+          mediaKind: kind.dbValue,
+          entryKey: entryKey,
+          nsfwAt: Value(nsfw ? now : kept(current.nsfwAt)),
+          clearedAt: Value(nsfw ? kept(current.clearedAt) : now),
+        ),
+      );
+    }),
+  );
 
   /// 自动来源的「默认 NSFW」（如 R-18 作品的分级）：只在宿主的 NSFW 标记**从没被
   /// 决定过**（无行，或两只时钟都空）时标上 [at]；用户 / 对端设过或取消过就一律不动。
@@ -966,23 +974,25 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     String entryKey,
     bool locked, {
     int? at,
-  }) => transaction(() async {
-    final int wall = DateTime.now().millisecondsSinceEpoch;
-    final int now = at ?? wall;
-    // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
-    // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
-    int? kept(int? stamp) =>
-        stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
-    final MediaLockClock current = await mediaLockClock(kind, entryKey);
-    await into(mediaLockedFlags).insertOnConflictUpdate(
-      MediaLockedFlagsCompanion.insert(
-        mediaKind: kind.dbValue,
-        entryKey: entryKey,
-        lockedAt: Value(locked ? now : kept(current.lockedAt)),
-        clearedAt: Value(locked ? kept(current.clearedAt) : now),
-      ),
-    );
-  });
+  }) => _writableHostEntryKey(kind, entryKey).then(
+    (String entryKey) => transaction(() async {
+      final int wall = DateTime.now().millisecondsSinceEpoch;
+      final int now = at ?? wall;
+      // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
+      // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
+      int? kept(int? stamp) =>
+          stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
+      final MediaLockClock current = await mediaLockClock(kind, entryKey);
+      await into(mediaLockedFlags).insertOnConflictUpdate(
+        MediaLockedFlagsCompanion.insert(
+          mediaKind: kind.dbValue,
+          entryKey: entryKey,
+          lockedAt: Value(locked ? now : kept(current.lockedAt)),
+          clearedAt: Value(locked ? kept(current.clearedAt) : now),
+        ),
+      );
+    }),
+  );
 
   /// 宿主当前的上锁时钟（没有行 = 两只戳都为 null）。
   Future<MediaLockClock> mediaLockClock(
@@ -1559,6 +1569,33 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<String?> _prefValueOf(String key) =>
       (this as FushiDatabase).getPref(key);
 
+  /// 写入侧的统计历法：**激活配置**的「今日」重置整点与周起始日，与
+  /// [resolveActiveProfileId] 一样现读偏好表（偏好表 = 激活配置的 live 值），不经任何
+  /// 进程级静态镜像，也不要求本连接的偏好缓存已装载——后台 isolate 连接、无头进程、
+  /// 纯 DB 测试里的写入同样按库里那份设置派生 dateKey。
+  ///
+  /// DB 层派生 dateKey 的写入口（`addActivityEvent` / `insertGalgameSession` /
+  /// `recordMiningEvent` / 编辑会话）一律经它：这些行盖的 `profile_id` 也是激活配置，
+  /// 日界与归属出自同一张表。
+  Future<StatCalendar> resolveActiveStatCalendar() async {
+    Object? decoded(String? raw) =>
+        raw == null ? null : PrefCodec.decodeUntyped(raw);
+    return StatCalendar(
+      dayResetHour: StatCalendar.normalizeDayResetHour(
+        decoded(await _prefValueOf(kStatDayResetHourPrefKey)),
+      ),
+      weekStartDay: StatCalendar.normalizeWeekStartDay(
+        decoded(await _prefValueOf(kStatWeekStartPrefKey)),
+      ),
+    );
+  }
+
+  /// [at] 按激活配置的统计历法所属的统计日（[resolveActiveStatCalendar] 的 dateKey）。
+  /// 只有库句柄的写入方（查词计数、制卡历史、收藏）记「今天」时用它，与 DB 层自己派生
+  /// dateKey 的写入口同一个来源。
+  Future<String> resolveActiveStatDateKey(DateTime at) async =>
+      (await resolveActiveStatCalendar()).dateKeyOf(at);
+
   /// 当前激活的 Profile id（统计分区键的**唯一**解析点）。
   ///
   /// 读 `active_profile_id` 偏好并验证该 Profile 还在；不在 / 缺失时退到最早建的
@@ -1603,6 +1640,18 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<List<ProfileSettingRow>> getProfileSettings(int profileId) => (select(
     profileSettings,
   )..where((t) => t.profileId.equals(profileId))).get();
+
+  /// 所有 Profile 在 ([category], [key]) 这一行上的值：Profile id → value（没有这一行的
+  /// Profile 不在结果里）。组合格式检测（`combo/role`）用它一次查全库，不逐个读整份快照。
+  Future<Map<int, String>> profileSettingValuesOf(
+    String category,
+    String key,
+  ) async => <int, String>{
+    for (final ProfileSettingRow r in await (select(
+      profileSettings,
+    )..where((t) => t.category.equals(category) & t.key.equals(key))).get())
+      r.profileId: r.value,
+  };
 
   Future<void> upsertProfileSetting(ProfileSettingsCompanion s) =>
       into(profileSettings).insert(
@@ -1688,6 +1737,10 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   )..where((t) => t.languageTag.equals(languageTag))).go();
 
   // ── book profiles ────────────────────────────────────────────────
+  /// 全部作品级配置绑定（组合迁移报告统计「某组合挂在多少部作品上」用）。
+  Future<List<BookProfileRow>> getAllBookProfiles() =>
+      select(bookProfiles).get();
+
   Future<BookProfileRow?> getBookProfile(String bookKey) => (select(
     bookProfiles,
   )..where((t) => t.bookKey.equals(bookKey))).getSingleOrNull();
@@ -1746,4 +1799,13 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
             (t) => t.assetKey.equals(assetKey) & t.dimension.equals(dimension),
           ))
           .go();
+}
+
+/// 合集宿主的条目键是合集 id 的十进制串；负 id 是视频库叠加出的虚拟合集（BUG-5601），
+/// 用户给它设隐私 / NSFW / 上锁时先物化，键换成真合集 id（[_writableCollectionId]）。
+Future<String> _writableHostEntryKey(TagHostKind kind, String entryKey) async {
+  if (kind != TagHostKind.collection) return entryKey;
+  final int? id = collectionIdOfTagEntryKey(entryKey);
+  if (id == null || id > 0) return entryKey;
+  return collectionTagEntryKey(await _writableCollectionId(id));
 }

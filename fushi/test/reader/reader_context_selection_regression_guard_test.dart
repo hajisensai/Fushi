@@ -20,7 +20,7 @@ String _between(String source, String start, String end) {
 void main() {
   test('Windows right-click menu is single-flight and above popup WebView', () {
     final String state = File(
-      'lib/src/pages/implementations/reader_fushi_page.dart',
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
     ).readAsStringSync();
     final String chrome = File(
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
@@ -30,12 +30,26 @@ void main() {
       'Future<void> _showReaderTextContextMenu(',
       'Future<void> _handleSelectionMenu(',
     );
-    expect(state, contains('bool _readerTextContextMenuActive = false;'));
-    final int gate = body.indexOf('_readerTextContextMenuActive = true;');
+    // 单飞门归 ReaderSelectionController：已在途返回 false，否则占住。
+    final String begin = _between(
+      state,
+      'bool beginTextContextMenu() {',
+      'void endTextContextMenu()',
+    );
+    expect(begin, contains('if (_textContextMenuActive) return false;'));
+    expect(begin, contains('_textContextMenuActive = true;'));
+    expect(
+      state,
+      contains('void endTextContextMenu() => _textContextMenuActive = false;'),
+    );
+    final int gate = body.indexOf(
+      'if (!_selection.beginTextContextMenu()) return;',
+    );
+    expect(gate, isNonNegative);
     final int jsAwait = body.indexOf('evaluateJavascript(');
     final int prune = body.indexOf('_webviewPrunePopupStack(0);');
-    final int menu = body.indexOf('showFushiMenu<String>(');
-    final int reset = body.lastIndexOf('_readerTextContextMenuActive = false;');
+    final int menu = body.indexOf('showFushiContextMenu<String>(');
+    final int reset = body.lastIndexOf('_selection.endTextContextMenu();');
     expect(jsAwait, greaterThan(gate));
     expect(prune, greaterThan(jsAwait));
     expect(menu, greaterThan(prune));

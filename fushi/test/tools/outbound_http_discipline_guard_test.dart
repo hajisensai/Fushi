@@ -54,21 +54,22 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 扫描根：本仓自有的 Dart 生产源码树。**不含** `third_party/` 与 vendored 插件 fork
 /// （`flutter_inappwebview_windows` / `gamepads_*`）——上游产物不归我们管，给它们记账
 /// 只会让每次上游同步都要改这份清单。
 const List<String> kScanRoots = <String>[
-  'fushi/lib',
-  'packages/fushi_engine/lib',
-  'packages/fushi_server/lib',
-  'packages/fushi_core/lib',
-  'packages/fushi_dictionary/lib',
-  'packages/fushi_anki/lib',
-  'packages/fushi_audio/lib',
-  'packages/fushi_platform/lib',
-  'packages/fushi_torrent/lib',
+  'lib',
+  '../packages/fushi_engine/lib',
+  '../packages/fushi_server/lib',
+  '../packages/fushi_core/lib',
+  '../packages/fushi_dictionary/lib',
+  '../packages/fushi_anki/lib',
+  '../packages/fushi_audio/lib',
+  '../packages/fushi_platform/lib',
+  '../packages/fushi_torrent/lib',
 ];
 
 /// **装配点自身**：它们的存在意义就是「建一个配好出口的 client」，当然要碰裸构造。
@@ -142,6 +143,11 @@ const Map<String, String> kBareOutboundRegistry = <String, String>{
       '（https 走指纹钉扎，http 需显式允许），与 interconnect_host_channel 同一理由。',
   'packages/fushi_engine/lib/sync/pairing/fushi_ping_client.dart':
       '配对 peer 存活 ping：目标是 mDNS 发现出来的局域网地址。',
+  'fushi/lib/src/sync/interconnect_network_probe.dart':
+      '互联「网络检测」：① 公网出口回显（Fushi 自己的 /v1/ip）故意 findProxy 钉死 DIRECT，'
+      '并按 A / AAAA 各连一次——测的就是本机真实出口 IPv4 / IPv6，走用户代理测到的是代理'
+      '的出口地址，判定（大内网 / 公网 / IPv6 是否出得去）全错；信任根经 createTrustedHttpClient。'
+      '② UPnP GetExternalIPAddress 打局域网里路由器的 SSDP LOCATION，走代理到不了路由器。',
   'fushi/lib/src/sync/interconnect_peer_addresses.dart':
       '互联地址学习（/api/host/addresses）：目标恒为已配对 host 的某条地址（LAN / IPv6 / '
       '组网 / P2P 本地转发口 127.0.0.1），与 interconnect_host_channel 同一理由；隧道口走代理必然取不到。',
@@ -149,7 +155,7 @@ const Map<String, String> kBareOutboundRegistry = <String, String>{
 
 /// 登记在案的文件总数（装配点 + 豁免）。**这是自校验用的哨兵**：改清单必须同步改这个数，
 /// 光靠「新增未登记即红」挡不住「悄悄多登记一条」。
-const int kRegisteredOutboundFileCount = 23;
+const int kRegisteredOutboundFileCount = 24;
 
 /// 裸出站构造的判据。
 ///
@@ -160,12 +166,18 @@ const int kRegisteredOutboundFileCount = 23;
 ///
 /// 容忍 `dart format` 折行：`\s*` 跨行匹配 `http\n    .Client(`。
 ///
+/// `createTrustedHttpClient(`（`fushi_net_trust`，BUG-5994）与裸 `HttpClient(` 同判：
+/// 它是全应用唯一的 `HttpClient` 构造点，只装 TLS 信任根、**不装代理**——对代理纪律而言
+/// 它就是裸构造（`tls_trust_single_factory_guard_test.dart` 保证产品代码里不再有字面的
+/// `HttpClient(`）。
+///
 /// `http.<verb>(`：`package:http` 顶层便捷函数（按惯用前缀 `http` 认）。左边界同样排除
 /// 成员访问（`client.http.get(`）与更长的标识符（`_http.get(` / `myhttp.get(`）；名叫
 /// `http` 的**局部变量 / 参数**调 `.get(` 会被一并抓到——那种写法本身就让人分不清是不是
 /// 顶层函数，改个名字即可。
 const Map<String, String> kBareOutboundPatterns = <String, String>{
-  'HttpClient(': r'(?<![A-Za-z0-9_$.])HttpClient\s*\(',
+  'HttpClient(':
+      r'(?<![A-Za-z0-9_$.])(?:HttpClient|createTrustedHttpClient)\s*\(',
   'http.Client(': r'(?<![A-Za-z0-9_$])http\s*\.\s*Client\s*\(',
   'IOClient(': r'(?<![A-Za-z0-9_$.])IOClient\s*\(',
   'Dio(': r'(?<![A-Za-z0-9_$.])Dio\s*\(',
@@ -178,26 +190,15 @@ const Map<String, String> kBareOutboundPatterns = <String, String>{
 Directory _repoRoot() => Directory('..').absolute;
 
 /// 枚举扫描面（与 [findBareOutboundFiles] 共用，好让规模哨兵断言**同一条**扫描路径）。
-List<File> scannedDartFiles() {
-  final String root = _repoRoot().path;
-  final List<File> out = <File>[];
-  for (final String rel in kScanRoots) {
-    final Directory dir = Directory('$root/$rel');
-    if (!dir.existsSync()) continue;
-    for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-      if (e is File && e.path.endsWith('.dart')) out.add(e);
-    }
-  }
-  return out;
-}
+List<SourceFile> scannedDartFiles() => <SourceFile>[
+  for (final String corpusRoot in kScanRoots) ...dartSourcesUnder(corpusRoot),
+];
 
-/// 把绝对路径归一成 `fushi/lib/...` 形式的仓库相对路径。
-String _relativeToRepo(String absolutePath) {
-  final String root = _repoRoot().path.replaceAll(r'\', '/');
-  final String p = absolutePath.replaceAll(r'\', '/');
-  final String prefix = root.endsWith('/') ? root : '$root/';
-  return p.startsWith(prefix) ? p.substring(prefix.length) : p;
-}
+/// 把语料路径（相对 `fushi/`：`lib/...`、`../packages/...`）归一成 `fushi/lib/...` 形式
+/// 的仓库相对路径。
+String _relativeToRepo(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
 
 /// 扫出「含裸出站构造」的文件 → 命中的模式名集合。
 ///
@@ -211,8 +212,8 @@ Map<String, Set<String>> findBareOutboundFiles() {
         MapEntry<String, RegExp>(name, RegExp(source, multiLine: true)),
   );
   final Map<String, Set<String>> hits = <String, Set<String>>{};
-  for (final File f in scannedDartFiles()) {
-    final String code = maskCommentsAndScriptLines(f.readAsStringSync());
+  for (final SourceFile f in scannedDartFiles()) {
+    final String code = maskCommentsAndScriptLines(f.text);
     final Set<String> found = <String>{};
     patterns.forEach((String name, RegExp re) {
       if (re.hasMatch(code)) found.add(name);
@@ -323,6 +324,11 @@ void main() {
       // （第五种判据 `http.<verb>(` 见下一条。）
       expect(
         _matchedPatternsIn('final c = HttpClient();'),
+        contains('HttpClient('),
+      );
+      // 唯一构造点只装信任根不装代理：对代理纪律仍是裸构造。
+      expect(
+        _matchedPatternsIn('final c = createTrustedHttpClient();'),
         contains('HttpClient('),
       );
       expect(

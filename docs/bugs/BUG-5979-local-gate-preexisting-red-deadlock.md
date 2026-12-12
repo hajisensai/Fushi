@@ -1,0 +1,15 @@
+## BUG-5979 · local_gate 合并门被 develop 既有红死锁、head 一变全项重跑
+- **报告**：2026-12-08（合并任务实测：#5013 一轮本机门 356 分钟、12931 个测试、22 个红 suite，其中 17 个是 develop 自己的红；#5017 因为补一行 BUG 备注就要整门重跑而不敢提交）
+- **真实性**：✅ 真 bug，两处根因都在门的判定契约里：
+  - `fushi/tool/local_gate.dart:934`（修复前，`final bool green = o.items.every((String i) => verdicts[i]?.ok ?? false);`）与 `judgeDistTest` / `judgeDistAnalyze`（同文件 352、376 行）：一项里只要有红就判该项红，红是不是 merge-base 已有的从不区分。develop 带着既有红时任何集成 PR 都拿不到 `gate`（develop 唯一必过检查），修这些红的 PR 本身也被其余既有红挡住——死锁。
+  - 同文件 702–924 行（修复前）：每次都对新 head 从头建 worktree、五项全跑，没有任何「这一项依赖的输入没变」的记录，head 只改文档也要重跑 analyze 与上万个测试。
+- **[x] ① 已修复** — 分支 `fix/local-gate-baseline`。
+  - 契约：`gate` 的含义定为「这次改动不带进新红」，两个写入方同一含义（本机门做基线比较；托管 `gate-status` 要全绿，是更严的证明），写进 `local_gate.dart` 文件头、`main.yml` gate-status 注释、`CLAUDE.md` 与 `docs/agent/rules-detail.md`「合并走集成 PR」。
+  - 基线（`fushi/tool/test_flow/local_gate_baseline.dart`）：tests / packages 只把 head 上红的 suite 在 merge-base 临时 worktree 上、在它红的那台节点上复跑（`dist_test --workers=<节点> --files-from`），按失败测试逐条比；读 dist_test 自己的输出目录（`batches.jsonl` + `batch-N.<节点>.jsonl` + `run.log`），不改调度器。新红判据保守：suite 在 merge-base 不存在、merge-base 复跑没跑完、换了节点、失败挂不到具体测试或 suite 没起来、该测试在 merge-base 绿，一律是新红；head 在分型复跑里换节点变绿的（节点伪红 / 偶发）不论 merge-base 如何都算新红，不洗成既有红（实测旧门日志 `02bf96cdf012`：self-linux 上 20 个 suite 无事件、换 local 全绿，这类按新判据挡下、不进登记）；加载失败按去掉路径 / 行列号的编译错误比。analyze 按诊断（严重度 / 文件 / 规则 / 消息）多重集比。head 那次跑本身不完整（基础设施失败、被交回未跑、超时）不比较，照旧判红。
+  - 既有红的登记处：开着的 BUG 文件（`[ ] ①`，口径复用 `tool/bug.dart` `statusIcons`），点名 suite 路径（analyze：文件 + 规则）；head 或 base 分支任一边有即可。没登记的既有红让该项照样红并逐条列出，保证不被悄悄放过。
+  - 复用（`fushi/tool/test_flow/local_gate_reuse.dart`）：format / browser-extension / analyze 按「该项实际读的 git 树条目 + 工具链」做键，键同且绿就复用；tests / packages 按 suite 复用，前提是从已记录的那次运行到新 head 只改了 `docs/`、`.github/`、`.claude/`、根目录 `*.md`，读这些文件的测试由 `tests_for_changes` 的索引选出重跑，包按自身源码的路径字面量 / 声明扫描面判。改了代码就整项重跑（快门选测在 Dart 一侧只认直接 import，不能拿来推断代码改动影响面）。新红永不复用；带既有红的结果只对同一 merge-base 复用。
+  - 审查修正（同分支）：packages 按 suite 复用时要跑的集合以包在 head 上的 suite 全集（`schedDiscoverSuites`，与 `dist_test --package` 同一枚举）为准，记录只含公平跑完的 suite，基础设施失败 / 交回未排 / 批次崩溃没进 `batches.jsonl` 的 suite 不再被当成「已复用完」；tests 与 packages 共用 `planGateSuites`，`runSuites` 一律传显式清单，红结果也按全集核「每个 suite 都有着落」。记录带门自身代码（`local_gate.dart` 及其相对 import 闭包）的内容哈希，判定逻辑一变旧记录就不再复用；analyze 在 merge-base 上钉同一节点复跑；BUG 登记按完整路径 / 规则名边界匹配，不再子串误中；文件头写明「同名测试换一种失败方式看不出」的盲区。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/local_gate_baseline_test.dart`（读 dist 输出目录、新红判红、既有红放行、merge-base 缺 suite、换节点 / 无 merge-base 结果 / 无法归因 / 无事件一律新红、head 换节点变绿的节点伪红不洗白、加载失败指纹、analyze 多重集、BUG 登记匹配）；`fushi/test/tools/local_gate_reuse_test.dart`（输入键：BUG 备注不改任何键、代码改 analyze/format 键、asset 里的 md 改 analyze 键；记录读写；按键复用命中 / 不命中；按 suite 复用命中 / 代码改动不命中 / 既有红跨 merge-base 不复用；包输入判定；两条守卫：没有 import / pubspec 伸进被排除的文档目录、扩展测试读的文件都在输入集里）；`fushi/test/tools/local_gate_test.dart`（`verdictFromReds`、`withRegistry`、`git cat-file --batch` 解析）。
+- **备注**：
+  - 未在真实集成 PR 上端到端跑一轮（要几小时，交合并任务第一次使用时观察）；基线复跑依赖 dist_test 输出目录的格式（`sched_dist_job.dart` `_RunLog`），格式变了会被判成「不可比较」从而照旧判红，不会误放。
+  - format / browser-extension 仍要求全绿（develop 上这两项由托管 dart-format / browser-extension 守着，没有既有红的问题）。

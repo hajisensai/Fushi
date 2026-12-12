@@ -8,15 +8,21 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ShortcutBindingScope;
+import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// TODO-716: desktop aligns with mobile swipe-to-close. On mobile only the popup
 /// top bar is swipeable (SwipeDismissWrapper); desktop defaults swipe OFF so a
@@ -40,10 +46,50 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// needed) so nested layers become visible in the unit harness and the barrier
 /// renders (hasVisiblePopup).
 class BarrierSwipeAppModel extends AppModel {
-  BarrierSwipeAppModel() : super(testPlatformServices());
+  BarrierSwipeAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _BarrierSwipeAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(searchTerm: query.rawTerm);
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BarrierSwipeAppModelPrefs
+            ? prefsRepo
+            : _BarrierSwipeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [BarrierSwipeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BarrierSwipeAppModelPrefs extends PreferencesRepository {
+  _BarrierSwipeAppModelPrefs(super.base) : super.sharing();
 
   @override
   double get popupMaxWidth => 360;
@@ -56,29 +102,15 @@ class BarrierSwipeAppModel extends AppModel {
 
   @override
   bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
 
   @override
   bool get lowMemoryMode => false;
+}
 
+/// [BarrierSwipeAppModel] 覆写的 [ThemeNotifier] 成员。
+class _BarrierSwipeAppModelTheme extends Fake implements ThemeNotifier {
   @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> lookup(
-    LookupQuery query, {
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(searchTerm: query.rawTerm);
-  }
+  double get appUiScale => 1.0;
 }
 
 class BarrierSwipeHostPage extends BaseSourcePage {
@@ -150,7 +182,13 @@ Widget buildBarrierSwipeApp({
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        builder: (context, child) => child ?? const SizedBox.shrink(),
+        // 与真 app 一样挂注册表（`wrapWithGlobalNavigation` 恒挂）：barrier 在滚轮到达时
+        // 读它解析查词弹窗动作。
+        builder: (context, child) => ShortcutBindingScope(
+          registry: FushiShortcutRegistry()
+            ..loadDefaults(TargetPlatform.windows),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: Scaffold(body: BarrierSwipeHostPage(key: hostKey)),
       ),
     ),

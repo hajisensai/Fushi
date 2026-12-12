@@ -4,17 +4,13 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
-import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi/src/media/torrent/torrent_network_issue_banner.dart';
-import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -38,29 +34,16 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 /// 影响；文件优先级下拉只在详情能力可用时出现。
 ///
 /// 能力位与会话读数（详情能力、DHT / 会话统计、本机会话诊断横幅）问的是**这颗
-/// 种子所在的那台**后端（[RoutedTorrentBackend.backendFor]），不是新任务落点那一台：
-/// `auto` 落点翻转后，落点是内置引擎、种子在 qB 上时，qB 任务不套内置引擎的能力位
-/// 与会话诊断，也不为读能力位去拉起内置会话。
+/// 种子所在的那台**后端——调用方按任务行持久化的后端身份解析好传入的那一台，不是
+/// 新任务落点那一台：`auto` 落点翻转后，落点是内置引擎、种子在 qB 上时，qB 任务不套
+/// 内置引擎的能力位与会话诊断，也不为读能力位去拉起内置会话。
 ///
 /// 轮询：对话框自持一份后端视图（qb = 独立 http 客户端；内置 = 常驻
 /// session 的短命视图，close 不连累会话），每 2s 刷当前 tab 需要的数据，
 /// 切 tab 立即补一轮 —— 不给不可见的 tab 白拉数据。
 class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
-  TorrentTaskDetailDialog({
-    required AnimeDownloadPlan plan,
-    super.key,
-    this.networkIssue,
-    @visibleForTesting this.backendOverride,
-  }) : torrentId = plan.id,
-       title = plan.seriesTitle,
-       torrentTitle = plan.torrentTitle,
-       initialSnapshot = null,
-       initialFiles = null,
-       liveDataAbsence = VideoDownloadLiveDataAbsence.none,
-       resolveBackendFromAppModel = true;
-
-  /// Durable download jobs use the same real backend detail surface without
-  /// manufacturing a legacy [AnimeDownloadPlan].
+  /// 下载任务的详情。后端由调用方按任务行持久化的后端身份解析好再传入（可能是
+  /// 另一台 qBittorrent 实例），本对话框从不按「当前设置」自己取后端。
   const TorrentTaskDetailDialog.task({
     required this.torrentId,
     required this.title,
@@ -71,14 +54,14 @@ class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
     required this.liveDataAbsence,
     this.networkIssue,
     super.key,
-  }) : resolveBackendFromAppModel = false;
+  });
 
   final String torrentId;
   final String title;
   final String torrentTitle;
 
-  /// 仅测试用：注入假后端，跳过 AppModel 的真实后端工厂（widget 测试
-  /// 不必拉起整个应用模型）。注入的后端由**调用方**负责 close。
+  /// 任务自己那台后端（按任务行持久化的后端身份解析；null = 此刻解析不到，见
+  /// [liveDataAbsence]）。由**调用方**负责 close。
   final TorrentBackend? backendOverride;
   final TorrentSnapshot? initialSnapshot;
   final List<TorrentFileEntry>? initialFiles;
@@ -86,12 +69,7 @@ class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
   /// 没有实时数据时的**定性结论**（由管线服务给出，UI 不再自己猜）。
   final VideoDownloadLiveDataAbsence liveDataAbsence;
 
-  /// Legacy plan dialogs may resolve the currently configured backend. Durable
-  /// job dialogs must never do that because their persisted backend identity
-  /// can refer to another qBittorrent instance.
-  final bool resolveBackendFromAppModel;
-
-  /// BUG-2950：内置引擎会话级网络诊断（通常是 `AppModel.torrentNetworkIssue`）。
+  /// BUG-2950：内置引擎会话级网络诊断（通常是 `DownloadCenterHost.torrentNetworkIssue`）。
   /// 只在本任务走内置引擎时展示在「网络」区顶部；null = 不展示。
   final ValueListenable<TorrentNetworkIssue>? networkIssue;
 
@@ -102,24 +80,19 @@ class TorrentTaskDetailDialog extends ConsumerStatefulWidget {
 
 class _TorrentTaskDetailDialogState
     extends ConsumerState<TorrentTaskDetailDialog>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        StateResourceScope<TorrentTaskDetailDialog> {
   static const Duration _pollInterval = Duration(seconds: 2);
 
   late final TabController _tabController;
 
-  /// 这颗种子所在那台后端的连接（注入的后端原样用）；数据、能力位、会话读数都问它。
+  /// 这颗种子所在那台后端的连接（调用方按任务行持久化的后端身份解析好传入，由调用方
+  /// close）；数据、能力位、会话读数都问它。
   TorrentBackend? _backend;
 
-  /// 本状态自建的后端视图（dispose 时 close，[_backend] 归它所有）；注入后端时为 null
-  /// （注入的后端由调用方 close）。
-  RoutedTorrentBackend? _routed;
-
-  /// 正在定这颗种子所在的那台（定出来之前各 tab 转圈，不报「后端不可用」）。
-  bool _resolvingBackend = false;
-
-  /// 详情能力：种子所在那台后端的运行时能力位（见类 doc）。
+  /// 详情能力：任务所在那台后端的运行时能力位（见类 doc）。
   bool _detailCapable = false;
-  Timer? _timer;
   bool _snapshotRefreshing = false;
   bool _snapshotRefreshPending = false;
   final Set<int> _refreshingTabs = <int>{};
@@ -164,49 +137,14 @@ class _TorrentTaskDetailDialogState
     if (override != null) {
       _backend = override;
       _detailCapable = override.capabilities.has(TorrentEngineFeature.detail);
-    } else if (widget.resolveBackendFromAppModel) {
-      final AppModel appModel = ref.read(appProvider);
-      if (torrentBackendReady(appModel)) {
-        final RoutedTorrentBackend routed = appModel.createTorrentBackend(
-          effectiveTorrentConfig(appModel.qbConnectionConfig),
-        );
-        _routed = routed;
-        _resolvingBackend = true;
-        unawaited(_resolveBackend(routed));
-      }
     }
     unawaited(_refresh());
-    _timer = Timer.periodic(_pollInterval, (_) => unawaited(_refresh()));
-  }
-
-  /// 定出这颗种子所在的那台（不认识时按落点答），之后数据、能力位、会话读数都问它。
-  Future<void> _resolveBackend(RoutedTorrentBackend routed) async {
-    TorrentBackend? owner;
-    try {
-      owner = await routed.backendFor(widget.torrentId);
-    } on Object catch (error, stack) {
-      // 定不出来就按「后端不可用」显示（与快照失败同一口径），不留在转圈。
-      ErrorLogService.instance.log(
-        'TorrentTaskDetailDialog.resolveBackend',
-        error,
-        stack,
-      );
-    }
-    if (!mounted) return;
-    setState(() {
-      _resolvingBackend = false;
-      _backend = owner;
-      _detailCapable =
-          owner?.capabilities.has(TorrentEngineFeature.detail) ?? false;
-    });
-    unawaited(_refresh());
+    ownTimer(Timer.periodic(_pollInterval, (_) => unawaited(_refresh())));
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _tabController.dispose();
-    _routed?.close();
     super.dispose();
   }
 
@@ -459,7 +397,7 @@ class _TorrentTaskDetailDialogState
     VideoDownloadLiveDataAbsence.backendOffline =>
       t.download_detail_backend_offline,
     VideoDownloadLiveDataAbsence.none =>
-      !widget.resolveBackendFromAppModel && _backend == null
+      _backend == null
           ? t.download_detail_backend_offline
           : t.download_detail_backend_unsupported,
   };
@@ -477,7 +415,6 @@ class _TorrentTaskDetailDialogState
     String? absentMessage,
   }) {
     if (_backend == null) {
-      if (_resolvingBackend) return const FushiLoadingView();
       return _buildEmptyNote(theme, _backendUnavailableMessage);
     }
     if (!state.attempted) {

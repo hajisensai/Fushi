@@ -28,6 +28,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/poll_until.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 const String kHostId = 'server-srs-rwkv-test-host';
@@ -108,12 +109,8 @@ void main() {
     return cards;
   }
 
-  Future<void> until(bool Function() done, String what) async {
-    for (int i = 0; i < 2000 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(done(), isTrue, reason: 'timed out waiting for $what');
-  }
+  Future<void> until(bool Function() done, String what) =>
+      pollUntil(done, reason: what, interval: const Duration(milliseconds: 5));
 
   /// 连续「出下一张 → 答 Good」直到没卡（或 [max] 步）。
   Future<List<String>> study(SrsDbStore s, {int max = 20}) async {

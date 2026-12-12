@@ -51,8 +51,11 @@ import '../../tool/test_flow/pre_push_ci_gates.dart';
 /// 新增一条 = 在这里加一行，评审看得见；删掉的也要从这里删（快照与实际必须完全一致）。
 const Set<String> kDeclaredRoleSnapshot = <String>{
   r'actions/native-artifact-store: Restore native artifact (${{ inputs.name }}) [read]',
-  'dev-activity.yml/update-dev-activity: Generate development activity SVG [read]',
   'leaderboard-worker-deploy.yml/deploy: Show deploy target [read]',
+  // 全量单测的工作单元（2026-12-09）：分片 job 要写 unit-tests/<i>-of-4，token 因此能写；取钉住的
+  // 耗时表、查本单元是否已绿只读（gh api GET）。
+  'main.yml/unit-tests: Fetch the suite timing table [read]',
+  'main.yml/unit-tests: Is this unit already green on the commit [read]',
   'mirror-releases.yml/mirror: Read current R2 ledger [read]',
   'release-desktop.yml/macos: Notarize and staple macOS app [sign]',
   'release-desktop.yml/macos: Sign and notarize macOS dmg [sign]',
@@ -65,7 +68,6 @@ const Set<String> kDeclaredRoleSnapshot = <String>{
   'release.yml/build: Debug pulse (run start) [report]',
   'release.yml/build: Verify Android Dart symbols match APKs [diagnostic]',
   'release.yml/publish-android: Debug pulse (publish result) [report]',
-  'star-history.yml/update-star-history: Generate star history SVG [read]',
 };
 
 /// [kCiTokenFreeActions] 的键与「会不会执行调用方给的脚本」标记（棘轮）：往免 token 名单里
@@ -451,9 +453,9 @@ void main() {
           file: 'ci-config-gate.yml',
           text: mutate(
             'ci-config-gate.yml',
-            "      - name: Build the host test libraries (native/crates.json)\n"
+            '      - name: Build the host test libraries (native/crates.json)\n'
                 "        if: \${{ !cancelled() && steps.vendored.outcome == 'success' }}\n",
-            "      - name: Build the host test libraries (native/crates.json)\n"
+            '      - name: Build the host test libraries (native/crates.json)\n'
                 '        id: hostlibs\n'
                 r'        if: ${{ success() }}'
                 '\n',

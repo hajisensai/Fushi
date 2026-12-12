@@ -13,7 +13,7 @@
 # 绑定默认让 iOS 平台视图收不到任何真实触摸）。每次触摸后抓一张真屏到 $SHOTS。
 set -u
 export LANG=en_US.UTF-8
-UDID=${1:-$(xcrun simctl list devices booted | grep -Eo '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | head -1)}
+UDID=${1:-$(xcrun simctl list devices booted | grep -Eo '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sed -n 1p)}
 if [ -z "$UDID" ]; then
   echo "没有指定模拟器 UDID，也没有已启动的模拟器：传 udid 参数，或先 xcrun simctl boot <udid>" >&2
   exit 2
@@ -36,12 +36,12 @@ caffeinate -u -t 2 || true
 xcrun simctl uninstall "$UDID" app.fushi.reader 2>/dev/null || true
 pkill -f "test-without-building -xctestrun.*TouchTapper" 2>/dev/null || true
 
-TAPRUN="$(ls "$TAPPER_DIR"/dd/Build/Products/TouchTapper_iphonesimulator*.xctestrun 2>/dev/null | grep -v '/run.xctestrun' | head -1)"
+TAPRUN="$(ls "$TAPPER_DIR"/dd/Build/Products/TouchTapper_iphonesimulator*.xctestrun 2>/dev/null | grep -v '/run.xctestrun' | sed -n 1p)"
 if [ -z "$TAPRUN" ]; then
   (cd "$TAPPER_DIR" && xcodegen generate >/dev/null && xcodebuild build-for-testing \
     -project TouchTapper.xcodeproj -scheme TouchTapper -destination "id=$UDID" \
     -derivedDataPath "$TAPPER_DIR/dd" 2>&1 | grep -E "error|BUILD")
-  TAPRUN="$(ls "$TAPPER_DIR"/dd/Build/Products/TouchTapper_iphonesimulator*.xctestrun 2>/dev/null | grep -v '/run.xctestrun' | head -1)"
+  TAPRUN="$(ls "$TAPPER_DIR"/dd/Build/Products/TouchTapper_iphonesimulator*.xctestrun 2>/dev/null | grep -v '/run.xctestrun' | sed -n 1p)"
 fi
 [ -n "$TAPRUN" ] || { echo "tapper 编不出来（xcodegen 在 PATH 吗？）" >&2; exit 2; }
 

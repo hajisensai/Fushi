@@ -14,7 +14,7 @@
 /// GET    /api/downloads/<id>/subtitles   {subtitles: [...]}
 /// POST   /api/downloads/<id>/cancel      {ok}
 /// POST   /api/downloads/<id>/retry       {ok}
-/// DELETE /api/downloads/<id>[?deleteFiles=true|false]   {ok, jobId, deletedFiles}
+/// DELETE /api/downloads/<id>[?deleteFiles=true|false]   {ok, jobId, deletedFiles, undeletedFiles}
 /// ```
 ///
 /// `deleteFiles` 缺省 = 旧客户端，host 按各自的历史缺省处理（BUG-3437）。错误体沿用这条

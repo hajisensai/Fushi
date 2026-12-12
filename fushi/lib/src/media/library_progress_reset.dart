@@ -112,25 +112,42 @@ Future<void> resetBookReadingState({
   if (bookKey.isEmpty) return;
   final EpubBookRow? book = await db.getEpubBook(bookKey);
   final String uid = book?.uid ?? '';
+  // 书级进度一律经书级进度仓写（BUG-5655）：存放处按形态由数据层分派（文字书 / PDF 在
+  // `reader_positions`，单章漫画是它那一章的状态）；章节式漫画没有书级进度，这里不动它
+  // 的章状态。「第 0 段 / 页 + 精确锚缺席」是重置标记（[isPageBasedResetPosition]）。时间戳
+  // 由进度仓定：现在且严格新于旧行（云通道按时间戳三方判定）。
   if (uid.isNotEmpty) {
+    final BookProgressShape shape = book!.progressShape;
+    if (shape.hasBookLevel) {
+      await ReaderProgressStore(db).commit(
+        LocalProgressWrite(
+          bookUid: uid,
+          sectionIndex: 0,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.none,
+          onlyIfPresent: true,
+          atMs: nowMs,
+        ),
+        // 单章漫画那一章的「读完」标记随位置一起撤掉（读完与否和位置同属这一章的状态），
+        // 同一个事务：位置没落（本来没有）就不动。
+        alongside: switch (shape) {
+          MangaVolumeProgress(:final String chapterKey) =>
+            () => db.updateMangaChapterExtent(
+              bookUid: uid,
+              chapterKey: chapterKey,
+              unread: true,
+            ),
+          _ => null,
+        },
+      );
+    }
     // 从没留过位置 = 本来就是未读，不凭空造一行（否则它会顶进「最近阅读」排序）。
-    // 时间戳由进度仓定：现在且严格新于旧行（云通道按时间戳三方判定）。
-    await ReaderProgressStore(db).commit(
-      LocalProgressWrite(
-        bookUid: uid,
-        sectionIndex: 0,
-        normCharOffset: 0,
-        charAnchor: ReaderCharAnchor.none,
-        onlyIfPresent: true,
-        atMs: nowMs,
-      ),
-    );
   }
   await clearBooksFinished(db: db, bookKeys: <String>[bookKey]);
   // 带有声书时首次按播放正文会跟到音频位置（BUG-3430），只回写阅读位置会被音频位置
   // 原样拉回去、再被阅读器落库成「在读」；音频位置一并归零（带时间戳，互联 LWW 随之推送）。
   final AudiobookRepository audiobooks = AudiobookRepository(db);
-  if (await audiobooks.findByBookKey(bookKey) != null) {
+  if (await audiobooks.registrationForBook(bookKey) != null) {
     await audiobooks.updatePositionMs(bookKey: bookKey, positionMs: 0);
   }
 

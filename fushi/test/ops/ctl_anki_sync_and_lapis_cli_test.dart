@@ -115,6 +115,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
+            appProvider.overrideWith((Ref ref) => app),
             platformServicesProvider.overrideWithValue(_services(session)),
           ],
           child: MaterialApp(
@@ -122,7 +123,6 @@ void main() {
               builder: (BuildContext context, WidgetRef ref, Widget? _) {
                 settings = SettingsContext(
                   context: context,
-                  appModel: app,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},

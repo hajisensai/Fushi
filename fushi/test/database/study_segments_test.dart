@@ -5,6 +5,11 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 // v92 统计域重构：study_segments 是学习统计的唯一事实表。本测试锁定 DAO 契约：
 // 按 uid 幂等 upsert（绝对值覆盖，永不 +=）、窗口查询、按身份删除 + 墓碑、按种类清空。
 // BUG-2214 / BUG-2220 / BUG-2215：墓碑语义 = 「删除 startAt < deletedAt 的段」，碑戳只增
@@ -225,8 +230,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'g1',
-          exePath: '/g/g1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/g1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
@@ -504,7 +509,7 @@ void main() {
           bookKey: key,
           title: title,
           epubPath: '/tmp/$key.epub',
-          extractDir: '/tmp/$key',
+          extractDir: rootRegistry.toStored('/tmp/$key'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 1,
@@ -581,8 +586,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'G',
-        exePath: 'g.exe',
-        workdir: '.',
+        exePath: rootRegistry.toStored('g.exe'),
+        workdir: rootRegistry.toStored('.'),
         addedAt: 0,
       ),
     );
@@ -628,8 +633,8 @@ void main() {
         GalgamesCompanion.insert(
           id: id,
           name: 'G',
-          exePath: '$id.exe',
-          workdir: '.',
+          exePath: rootRegistry.toStored('$id.exe'),
+          workdir: rootRegistry.toStored('.'),
           addedAt: 0,
         ),
       );
@@ -777,7 +782,7 @@ void main() {
       expect(game.endMs, 94000);
       expect(
         game.dateKey,
-        FushiDatabase.statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(94000)),
+        _kCal.dateKeyOf(DateTime.fromMillisecondsSinceEpoch(94000)),
         reason: '骨架行日键由 DB 按新的结束时刻派生（BUG-5700）',
       );
     });

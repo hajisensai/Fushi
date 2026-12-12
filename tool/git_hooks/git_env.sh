@@ -1,7 +1,7 @@
 # Sourced (`. "$(dirname "$0")/git_env.sh"`) by every script git itself runs
 # for this repository -- the post-checkout / post-merge hook target
-# (gen_i18n.sh) and the merge drivers (i18n_merge_driver.sh,
-# bugs_index_merge_driver.sh, both through run_repo_dart.sh). Not executable
+# (gen_i18n.sh) and the merge driver (bugs_index_merge_driver.sh, through
+# run_repo_dart.sh). Not executable
 # on its own. The hook block install.sh writes drops the same variables itself
 # before it calls gen_i18n.sh, so a checked-out ref whose script predates this
 # file is covered too.
@@ -48,7 +48,7 @@ fushi_drop_git_env() {
 fushi_pub_flutter_root() {
   _fushi_cfg="$1/.dart_tool/package_config.json"
   [ -f "$_fushi_cfg" ] || return 0
-  sed -n 's|.*"flutterRoot": *"file://\([^"]*\)".*|\1|p' "$_fushi_cfg" | head -n 1 |
+  sed -n 's|.*"flutterRoot": *"file://\([^"]*\)".*|\1|p' "$_fushi_cfg" | sed -n 1p |
     sed -e 's|%20| |g' -e 's|^/\([A-Za-z]:\)|\1|'
 }
 

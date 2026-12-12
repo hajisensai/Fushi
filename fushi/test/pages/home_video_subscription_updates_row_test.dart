@@ -23,6 +23,8 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 视频首页「已更新未看」行（订阅的番剧「更新了就看，跟收菜一样」）的行为门：
 ///
 /// * 订阅（Drift `video_download_subscriptions`）经条目 → 任务 → 合集落到库里的
@@ -133,13 +135,19 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('video/ep$ep'),
           title: Value<String>('Ep$ep'),
-          videoPath: Value<String>('/abs/ep$ep.mp4'),
-          importedAt: Value<int?>(nowMs - (4 - ep) * 1000),
-          lastPlayedAt: Value<int?>(watched ? nowMs - (4 - ep) * 500 : null),
-          completedAt: Value<DateTime?>(
-            watched ? DateTime.fromMillisecondsSinceEpoch(nowMs) : null,
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/abs/ep$ep.mp4'),
           ),
+          importedAt: Value<int?>(nowMs - (4 - ep) * 1000),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        'video/ep$ep',
+        playedAt: watched ? nowMs - (4 - ep) * 500 : null,
+        completedAt: watched
+            ? DateTime.fromMillisecondsSinceEpoch(nowMs)
+            : null,
       );
       await db.addToCollection(cid, MediaKind.video, 'video/ep$ep');
     }

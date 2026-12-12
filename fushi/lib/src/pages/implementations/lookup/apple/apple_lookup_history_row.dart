@@ -8,7 +8,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuAnchorPosition, fushiMenuPointerPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -62,30 +62,14 @@ class _AppleLookupHistoryRowState extends State<AppleLookupHistoryRow> {
   bool _menuOpen = false;
 
   Future<void> _openMenu(BuildContext anchorContext, {Offset? at}) async {
-    final RenderObject? box = anchorContext.findRenderObject();
-    final RenderObject? overlayBox = Navigator.of(
-      anchorContext,
-    ).overlay?.context.findRenderObject();
-    if (box is! RenderBox || overlayBox is! RenderBox) return;
-    final Rect anchor = at != null
-        ? Rect.fromLTWH(
-            overlayBox.globalToLocal(at).dx,
-            overlayBox.globalToLocal(at).dy,
-            0,
-            0,
-          )
-        : Rect.fromPoints(
-            box.localToGlobal(Offset.zero, ancestor: overlayBox),
-            box.localToGlobal(
-              box.size.bottomRight(Offset.zero),
-              ancestor: overlayBox,
-            ),
-          );
     final FushiAppleColors apple = appleColorsOf(anchorContext);
     setState(() => _menuOpen = true);
     final _HistoryAction? picked = await showFushiMenu<_HistoryAction>(
       context: anchorContext,
-      position: RelativeRect.fromRect(anchor, Offset.zero & overlayBox.size),
+      // 右键 = 指针点，否则锚在行 / 「⋯」自身；换算交给菜单路由的 Overlay。
+      positionBuilder: at != null
+          ? fushiMenuPointerPosition(at)
+          : fushiMenuAnchorPosition(anchorContext),
       items: <PopupMenuEntry<_HistoryAction>>[
         FushiPopupMenuItem<_HistoryAction>(
           key: const ValueKey<String>('lookup_history_apple_menu_favorite'),

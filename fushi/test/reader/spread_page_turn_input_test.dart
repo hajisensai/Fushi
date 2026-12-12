@@ -12,6 +12,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
         resolveSpreadKeyBridgeAction,
         spreadKeyBridgeTokens;
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -34,6 +35,23 @@ import '../helpers/reader_js_event_source.dart';
 /// （`onWheelPaginate` / `onSwipe` / 新的 `onSpreadKey`），Dart 侧不新增翻页语义——
 /// 节流、跨章冷却、虚拟页翻页仍是 `_paginate` → `_handlePageTurnLimit` 那一份。
 void main() {
+  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5968），每条用例结束都清掉。
+  tearDown(DictionaryPopupGamepadRegistry.debugClear);
+
+  /// 登记一个可见弹窗（钩子空实现：本文件只测解析）。
+  void pushVisiblePopup() => DictionaryPopupGamepadRegistry.push(
+    DictionaryPopupGamepadHooks(
+      hasVisiblePopup: () => true,
+      entryMove: (bool forward) async {},
+      mineFirstEntry: () async {},
+      playFirstAudio: () async {},
+      scrollBy: (double dy) async {},
+    ),
+  );
+
+  bool isPopupAction(ShortcutAction a) =>
+      a.scope == ShortcutScope.dictionaryPopup;
+
   const String leftUrl = 'fushi.local/OEBPS/img/left.png';
   const String rightUrl = 'fushi.local/OEBPS/img/right.png';
 
@@ -159,19 +177,38 @@ void main() {
 
       // 表里的每个 token 都必须能反解析回本表声明的动作之一——否则 Dart 侧
       // onSpreadKey 收到后解析得到别的动作（或 null），键桥形同虚设。
-      for (final String token in tokens) {
-        final InputBinding? binding = InputBinding.deserialize(token);
-        expect(binding, isNotNull, reason: '$token 不是合法 InputBinding token');
-        final ShortcutAction? action = resolveSpreadKeyBridgeAction(
-          registry,
-          binding!,
-        );
-        expect(
-          kSpreadBridgedActions.contains(action),
-          isTrue,
-          reason: '$token 解析成 $action，不在 spread 声明的动作集里',
-        );
+      // 查词弹窗动作的键只在弹窗可见时才属于它们（覆盖层是条件层，BUG-5968），所以
+      // 按「弹窗可见」的计划反解析；非弹窗动作的键在弹窗关着时也必须解析回声明集。
+      final Set<String> pageTokens = <String>{
+        for (final ShortcutAction a in kSpreadBridgedActions)
+          if (!isPopupAction(a))
+            for (final InputBinding b
+                in registry.bindingsFor(a).keyboardBindings)
+              b.serialize(),
+      };
+      void expectRoundTrip({required bool popupVisible}) {
+        for (final String token in tokens) {
+          if (!popupVisible && !pageTokens.contains(token)) continue;
+          final InputBinding? binding = InputBinding.deserialize(token);
+          expect(binding, isNotNull, reason: '$token 不是合法 InputBinding token');
+          final ShortcutAction? action = resolveSpreadKeyBridgeAction(
+            registry,
+            binding!,
+          );
+          expect(
+            kSpreadBridgedActions.contains(action),
+            isTrue,
+            reason:
+                '$token 解析成 $action（弹窗可见=$popupVisible），'
+                '不在 spread 声明的动作集里',
+          );
+        }
       }
+
+      expectRoundTrip(popupVisible: false);
+      pushVisiblePopup();
+      expectRoundTrip(popupVisible: true);
+      DictionaryPopupGamepadRegistry.debugClear();
 
       // 翻页是本 bug 的主诉，必须真的在表里（默认绑定含方向键）。
       final Set<ShortcutAction> covered = tokens
@@ -331,8 +368,16 @@ void main() {
     test('spread 专属键（翻页/唤栏/退书）解析结果一字不变', () {
       final FushiShortcutRegistry registry = loadedRegistry();
       // 默认绑定下逐个动作的每条键盘绑定都必须解析回它自己（裸 Space 那条走
-      // onSpaceKey 桥，不在本表，故按同一规则跳过）。
-      for (final ShortcutAction action in kSpreadBridgedActions) {
+      // onSpaceKey 桥，不在本表，故按同一规则跳过）。查词弹窗动作只在弹窗可见时由
+      // 覆盖层解析（BUG-5968），故它们在登记了可见弹窗之后验；页面动作在弹窗关着时验。
+      for (final ShortcutAction action in <ShortcutAction>[
+        ...kSpreadBridgedActions.where((ShortcutAction a) => !isPopupAction(a)),
+        ...kSpreadBridgedActions.where(isPopupAction),
+      ]) {
+        if (isPopupAction(action) &&
+            DictionaryPopupGamepadRegistry.current == null) {
+          pushVisiblePopup();
+        }
         for (final InputBinding binding
             in registry.bindingsFor(action).keyboardBindings) {
           if (binding.key == LogicalKeyboardKey.space &&
@@ -565,11 +610,12 @@ assert(calls.length === 0, 'zero delta must not turn a page');
 
 // ── 横扫：阈值 44px / 快速短滑 22px + 900px/s ────────────────────────
 function touchStart(x, y) {
-  fire('touchstart', {touches: [{clientX: x, clientY: y}]});
+  const t = {identifier: 0, clientX: x, clientY: y};
+  fire('touchstart', {touches: [t], changedTouches: [t]});
 }
 function touchEnd(x, y) {
   fire('touchend', {
-    changedTouches: [{clientX: x, clientY: y}],
+    changedTouches: [{identifier: 0, clientX: x, clientY: y}],
     preventDefault() {}
   });
 }

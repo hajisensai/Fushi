@@ -5,6 +5,7 @@ import 'rules/episode_session_threading.dart';
 import 'rules/exit_code_from_table.dart';
 import 'rules/host_assembly_shape.dart';
 import 'rules/import_section_order.dart';
+import 'rules/isolate_with_roots.dart';
 import 'rules/manga_chapter_navigation_boundary.dart';
 import 'rules/no_dynamic_calls.dart';
 import 'rules/no_legacy_design_import.dart';
@@ -21,8 +22,12 @@ import 'rules/raw_pref_access.dart';
 import 'rules/reader_position_single_writer.dart';
 import 'rules/remote_json_parse.dart';
 import 'rules/seek_landing_guess.dart';
+import 'rules/source_root_via_registry.dart';
 import 'rules/stat_fact_reads_via_service.dart';
 import 'rules/storage_write_access.dart';
+import 'rules/stored_path_compare_by_value.dart';
+import 'rules/stored_path_expect_mismatch.dart';
+import 'rules/stored_path_untyped_leak.dart';
 import 'rules/sync_stage_error_boundary.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
 import 'rules/video_rows_via_intake.dart';
@@ -49,12 +54,17 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ExitCodeFromTableRule(),
   SeekLandingGuessRule(),
   SeekTargetUnwrapRule(),
+  StoredPathCompareByValue(),
+  StoredPathExpectMismatch(),
+  StoredPathUntypedLeak(),
   StorageWriteAccessRule(),
   OpsGateReadsRule(),
   RawPrefAccessRule(),
   ReaderPositionSingleWriter(),
   TreeBytesViaStorageWalk(),
   VideoRowsViaIntakeRule(),
+  SourceRootViaRegistryRule(),
   ImportSectionOrderRule(),
   NoDynamicCallsRule(),
+  IsolateWithRootsRule(),
 ];

@@ -29,8 +29,17 @@ enum LivePushStatus {
   /// 远端确认停在上报值：调用方可以记基线。
   confirmed,
 
-  /// 远端没采纳（较新戳胜出 / 条目不存在 / 回执不可识别）：不记基线。
+  /// 远端没采纳（较新戳胜出 / 回执不可识别）：不记基线。
   rejected,
+
+  /// 远端没有这个条目、也没有它的 progress-only 记录，这次也没建（没请求
+  /// `createProgressOnly`，或远端不认识这项能力）：同 [rejected] 处理（不记基线），
+  /// 调用方据此判断「对端缺这本书」而不是「对端拒收了旧值」。
+  hostMissing,
+
+  /// 请求了 `createProgressOnly`，但远端的 progress-only 记录已到上限
+  /// （`progressOnlyLimitReached`）：同 [rejected] 处理，并在同步报告里提示。
+  hostLimitReached,
 
   /// 远端此刻的值已不是判定时读到的那份（对端在判定后又写过）：不写、不记基线，
   /// 交给下一轮按新事实重新判定。
@@ -498,8 +507,9 @@ base class RegisterSyncKernel<K, V, B> {
   /// 两端位置一致、只是时间戳（或同一位置上的精确锚）不同：把较新的一份对齐到另一端，
   /// 记基线。返回本端是否被改写。
   ///
-  /// 比较用远端的可信戳（[registerWithTrustedStamp]）：远端的超限毒戳按 0，本端胜出、
-  /// 把本端戳推给远端，本端不会被对齐成毒戳。同戳时本端胜；同戳而本端带着远端没有的
+  /// 比较按两端的可信戳（[compareRegisterLww]）：任一端的超限毒戳都按 0。远端的毒戳输给
+  /// 本端真实的戳、把本端戳推给远端；本端的毒戳输给远端真实的戳，本端被对齐到远端——
+  /// 落到本端的是远端的可信戳（[registerWithTrustedStamp]），本端不会被对齐成毒戳。同戳时本端胜；同戳而本端带着远端没有的
   /// 精确锚，也推给远端。远端判定后被改写（superseded）则这次判定作废，不记基线；
   /// 远端拒收（rejected）不影响「两端位置一致」这一事实，基线照记。[expected] 同
   /// [pushLocal]。
@@ -515,13 +525,14 @@ base class RegisterSyncKernel<K, V, B> {
       return false;
     }
     await bind();
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final V trustedRemote = registerWithTrustedStamp(
       semantics,
       remote,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
+      nowMs: nowMs,
     );
     final bool remoteWins =
-        compareRegisterLww(semantics, trustedRemote, local) > 0;
+        compareRegisterLww(semantics, trustedRemote, local, nowMs: nowMs) > 0;
     final V winner = remoteWins ? trustedRemote : local;
     if (!remoteWins &&
         (semantics.stampOf(local) > semantics.stampOf(trustedRemote) ||

@@ -21,10 +21,16 @@
 /// **画质缩放**（漫画阅读器「画质缩放」开关，默认开；设计见
 /// `docs/specs/2026-11-20-manga-upscale-design.md`）：开着时缩放不再交给 WebView 的双线性 /
 /// mipmap，也不只在「省得多」时才转——
-/// - 只要显示宽度与原图差出 [kMangaEnhancedTolerance] 就由内核按显示尺寸重采样
-///   （`ffc_image_fit_jpeg_hq`，缩小用按比例放宽的面积平均 [kMangaEnhancedDownFilter]）。
-///   实测（设计文档「① 默认档」）WebView 的 mipmap + 双线性缩到 0.45 倍时 OCR 读字错误率
-///   比面积平均高 20%～65%，网点混叠也最重；
+/// - 只要显示宽度与原图不同就由内核按**精确的显示物理像素宽**重采样
+///   （`ffc_image_fit_jpeg_hq`，缩小用按比例放宽的 Lanczos3 [kMangaEnhancedDownFilter]），
+///   页面 JS 再让这张图按 1:1 点对点上屏（`image-rendering: pixelated`，见
+///   `manga_overlay_html.dart` 的 `_updateCrisp`）——画面只经过内核这一次重采样。
+///   BUG（2026-12-01 用户反馈「比别的阅读器糊」）的根因有三层，都在这里收口：
+///   ① 旧实现把宽度向上取整到 32 px 档、差 3% 以内给原图，WebView 还要再缩一遍；
+///   ② 就算宽度正好，Chromium 在非整数 DPR（1.25 / 1.5 / 1.75 / 2.625）或带小数平移时
+///   仍按双线性重采样一遍，1 px 细节只剩 0%～44%（本机 Chromium 实测，见 bug 文件）；
+///   ③ 缩小核用面积平均、框外再做线性光 Gamma——为 OCR 代理指标选的，线条发灰变淡。
+///   显示用的页图只给人看（OCR 读原图），默认取人眼最清楚的 Lanczos3、Gamma 校正默认关；
 /// - 低清源显示得比原图大时也由内核预放大（[kMangaEnhancedUpFilter]，至多
 ///   [kMangaEnhancedMaxUpscale] 倍、[kMangaEnhancedMaxPixels] 像素），比 WebView 的双线性锐；
 /// - 「Gamma 校正」子开关（[MangaFitQuality.enhancedTextGamma]，默认开）做**文字感知**的 Gamma
@@ -33,17 +39,17 @@
 ///   羽化遮罩混合。没有 OCR 数据的页整页 sRGB——不知道字在哪就不冒险。框由 [mangaTextBoxesOf]
 ///   从本页 OCR 块取，签名 [mangaTextBoxSignature] 挂在 URL（`tb=`）与缓存键上，后台 OCR 补上
 ///   文字框后页图会按新框重转；
-/// - 文档侧取整档从 128 px 收到 [kMangaEnhancedFitStep]，WebView 自己再缩的余量不到 3%。
+/// - 文档侧不再取整档：画质档按屏上精确物理像素宽要图（标准档仍按 128 px 取整）。
 library;
 
 import 'dart:async';
 import 'dart:collection';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 降采样输出的 JPEG 质量（4:4:4）。显示分辨率下与原图肉眼无差，放大时另取高档。
 const int kMangaFitJpegQuality = 90;
@@ -51,21 +57,16 @@ const int kMangaFitJpegQuality = 90;
 /// 画质缩放输出的 JPEG 质量：重采样后的细线 / 网点要尽量少吃块效应。
 const int kMangaEnhancedJpegQuality = 94;
 
-/// 画质缩放：显示宽度与原图相差不到这个比例就给原图（WebView 1:1 附近的缩放肉眼无差，
-/// 转一遍 JPEG 反而多一代损失）。
-const double kMangaEnhancedTolerance = 0.03;
-
 /// 画质缩放：每边最多预放大的倍数。再大交给 WebView（放大层 / 深度缩放看局部时）。
 const int kMangaEnhancedMaxUpscale = 2;
 
 /// 画质缩放：预放大结果的像素上限（解码后约 64 MB RGBA，与 BUG-4704 的内存预算同量级）。
 const int kMangaEnhancedMaxPixels = 16 << 20;
 
-/// 画质缩放：文档侧按显示宽度取整的档距（px）。
-const int kMangaEnhancedFitStep = 32;
-
-/// 画质缩放缩小用的核：面积平均（按比例放宽）。Lanczos 笔画更黑但振铃让小字读错更多。
-const FfcResampleFilter kMangaEnhancedDownFilter = FfcResampleFilter.box;
+/// 画质缩放缩小用的核：Lanczos3（按比例放宽）。2026-12-01 实测（4 套真书 × 0.45～0.8 倍）
+/// 笔画对比度、线条黑度、边缘锐度都是几种核里最好的，网点没有可见振铃；面积平均是旧选择
+/// （OCR 代理指标略优），画面明显发灰，而显示图不喂 OCR。
+const FfcResampleFilter kMangaEnhancedDownFilter = FfcResampleFilter.lanczos3;
 
 /// 画质缩放放大用的核（评测结论见设计文档「① 默认档」）。
 const FfcResampleFilter kMangaEnhancedUpFilter = FfcResampleFilter.catmullRom;
@@ -182,8 +183,8 @@ int? mangaFitWidthOf(Uri url) {
 }
 
 /// 纯函数：画质缩放下源图按需要的像素宽 [fitWidth] 重采样后的尺寸（等比、高四舍五入）。
-/// 与原图相差不到 [kMangaEnhancedTolerance] 给原图（null）；放大至多
-/// [kMangaEnhancedMaxUpscale] 倍且不超过 [kMangaEnhancedMaxPixels]，封顶后若已贴近原图
+/// 宽度与原图完全相同才给原图（null）——差一个像素也重采样，页面才能 1:1 点对点上屏；放大至多
+/// [kMangaEnhancedMaxUpscale] 倍且不超过 [kMangaEnhancedMaxPixels]，封顶后若正好等于原图宽
 /// 同样给原图。
 ({int width, int height})? mangaEnhancedFitTarget({
   required int sourceWidth,
@@ -195,7 +196,7 @@ int? mangaFitWidthOf(Uri url) {
   final double aspect = sourceHeight / sourceWidth;
   final int byPixels = math.sqrt(kMangaEnhancedMaxPixels / aspect).floor();
   width = math.min(width, byPixels);
-  if ((width - sourceWidth).abs() <= sourceWidth * kMangaEnhancedTolerance) {
+  if (width == sourceWidth) {
     return null;
   }
   return (width: width, height: math.max(1, (width * aspect).round()));
@@ -320,7 +321,7 @@ Future<Uint8List?> _transcodeInIsolate(
   int fitWidth, {
   required MangaFitQuality quality,
   Float32List? textBoxes,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => mangaFitPageBytes(
     bytes,
     fitWidth,
@@ -407,7 +408,7 @@ class MangaPageFitter {
   }
 
   /// 先读头分流（manga-6）：按 [quality] 档的判据不需要转的页（标准档：原图已够小 /
-  /// 省得不多；画质档：与显示宽度差不到 [kMangaEnhancedTolerance]；以及 GIF）当场定为
+  /// 省得不多；画质档：原图宽正好等于显示宽度；以及 GIF）当场定为
   /// 「给原图」，不进转码队列、不起 isolate，也就不用排在别的页的整张转码后面。
   /// 读原图放在队列外：排队的只是编码后的字节（几 MB），峰值仍由串行转码约束。
   Future<Uint8List?> _resolve(

@@ -197,7 +197,7 @@ void main() {
       expect(
         containsCodeLine(
           src,
-          'appProvider.select((AppModel m) => m.appUiScale)',
+          'appProvider.select((AppModel m) => m.themeNotifier.appUiScale),',
         ),
         isTrue,
         reason: '必须用 ref.listen + select 只监听 appUiScale 标量变化（TODO-693）',

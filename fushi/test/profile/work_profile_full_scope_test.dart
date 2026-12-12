@@ -16,7 +16,9 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/profile/combo/settings_tree.dart' show ComboScope;
+import 'package:fushi_engine/profile/combo/settings_tree.dart'
+    show ComboScope, SettingKey;
+import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
@@ -53,19 +55,15 @@ void main() {
   final WorkProfileScope scope = WorkProfileScope.instance;
   final Object reader = Object();
 
+  /// 作品配置单独设置一个键（组合格式：所属叶子按此刻生效值拆出来再改这个键）。
   Future<void> putSnapshot(
     int profileId,
     String category,
     String key,
     String value,
-  ) => db.upsertProfileSetting(
-    ProfileSettingsCompanion.insert(
-      profileId: profileId,
-      category: category,
-      key: key,
-      value: value,
-    ),
-  );
+  ) => repo.combos.writeSettings(profileId, <SettingKey, String?>{
+    SettingKey(category, key): value,
+  });
 
   Future<String?> snapshotValue(
     int profileId,
@@ -151,14 +149,18 @@ void main() {
     );
     final ThemeNotifier theme = ThemeNotifier(db, () => const TextTheme());
     await theme.refreshFromDb();
-    expect(theme.designSystem, 'material');
+    expect(theme.designSystemPreference.designSystem, 'material');
 
     await openBook();
     await appPrefsCore(db).settled;
-    expect(theme.designSystem, 'glass', reason: '进书主题跟作品配置');
+    expect(
+      theme.designSystemPreference.designSystem,
+      'glass',
+      reason: '进书主题跟作品配置',
+    );
 
-    await theme.setDesignSystem('auto');
-    expect(theme.designSystem, 'auto');
+    await theme.designSystemPreference.setDesignSystem('auto');
+    expect(theme.designSystemPreference.designSystem, 'auto');
     expect(
       await snapshotValue(boundId, ProfileKeys.categoryPref, 'design_system'),
       PrefCodec.encode('auto'),
@@ -170,7 +172,11 @@ void main() {
     );
 
     vm.leaveWorkSession(reader);
-    expect(theme.designSystem, 'material', reason: '退出会话恢复全局');
+    expect(
+      theme.designSystemPreference.designSystem,
+      'material',
+      reason: '退出会话恢复全局',
+    );
     theme.dispose();
   });
 
@@ -441,11 +447,14 @@ void main() {
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     await openBook();
-    expect(prefs.srsMiningTarget, 'anki');
+    expect(prefs.srsMiningTarget, SrsMiningTarget.anki);
     expect(prefs.srsMiningDeckId, 'bound-deck');
-    expect(prefs.withoutWorkScope(() => prefs.srsMiningTarget), 'srs');
+    expect(
+      prefs.withoutWorkScope(() => prefs.srsMiningTarget),
+      SrsMiningTarget.srs,
+    );
     expect(prefs.withoutWorkScope(() => prefs.srsMiningDeckId), 'global-deck');
-    expect(prefs.srsMiningTarget, 'anki', reason: '只在回调期间绕开会话');
+    expect(prefs.srsMiningTarget, SrsMiningTarget.anki, reason: '只在回调期间绕开会话');
   });
 
   test('writeWorkScopedAnkiSettings：非激活配置写快照，激活配置写 live', () async {
@@ -635,9 +644,9 @@ void main() {
     );
     expect(resolve, greaterThan(0));
     expect(
-      video
-          .substring(resolve, resolve + 2500)
-          .contains('VideoSubtitleStyle.decode(appModel.videoSubtitleStyle)'),
+      RegExp(
+        r'VideoSubtitleStyle\.decode\(\s*appModel\.prefsRepo\.videoSubtitleStyle,?\s*\)',
+      ).hasMatch(video.substring(resolve, resolve + 2500)),
       isTrue,
     );
   });

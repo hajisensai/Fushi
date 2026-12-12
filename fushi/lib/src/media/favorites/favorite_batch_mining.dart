@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -8,6 +9,8 @@ import 'package:fushi/src/media/favorites/favorite_batch_mining_runner.dart';
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
+    show DictionaryPopupShortcutRouting;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -68,7 +71,8 @@ class FavoriteBatchMiningPage extends ConsumerStatefulWidget {
 }
 
 class _FavoriteBatchMiningPageState
-    extends ConsumerState<FavoriteBatchMiningPage> {
+    extends ConsumerState<FavoriteBatchMiningPage>
+    with StateResourceScope<FavoriteBatchMiningPage> {
   final GlobalKey<DictionaryPopupWebViewState> _popupKey =
       GlobalKey<DictionaryPopupWebViewState>();
 
@@ -88,7 +92,7 @@ class _FavoriteBatchMiningPageState
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_run()));
+    schedulePostFrame((_) => unawaited(_run()));
   }
 
   @override
@@ -158,10 +162,10 @@ class _FavoriteBatchMiningPageState
   ) async {
     final DictionarySearchResult result;
     try {
-      result = await appModel.lookup(
+      result = await appModel.dictionaryLookup.lookup(
         LookupQuery(rawTerm: item.expression, maxTerms: appModel.maximumTerms),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('FavoriteBatchMining.search', e, stack);
       return FavoriteBatchMineOutcome(
         FavoriteBatchItemResult(
@@ -372,6 +376,11 @@ class _FavoriteBatchMiningPageState
                         child: FushiAppUiScaleNeutralizer(
                           child: DictionaryPopupWebView(
                             key: _popupKey,
+                            // 同一个理由也不接弹窗动作：这是批量流程的渲染目标，键盘 /
+                            // 手柄的制卡 / 发音 / 切词条会与批量抢同一张卡、打乱它
+                            // 正在取字段的词条（也没有制卡回调可接）。
+                            shortcutRouting:
+                                DictionaryPopupShortcutRouting.none,
                             result: popupResult,
                             onRendered: _onPopupRendered,
                             onRenderError: _onPopupRenderError,

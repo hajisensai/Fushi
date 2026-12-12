@@ -14,6 +14,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 「右键菜单」纳入绑定表（[ShortcutAction.globalContextMenu]）之后的三条不变式：
@@ -410,11 +411,8 @@ void main() {
     // 注释替换成等长空白，偏移原样保留。
     test('lib/ 里不再有 onSecondaryTapDown / onSecondaryTapUp 的手势入口', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String source = maskComments(entity.readAsStringSync());
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String source = entity.masked;
         if (source.contains('onSecondaryTapDown') ||
             source.contains('onSecondaryTapUp')) {
           offenders.add(entity.path);
@@ -430,8 +428,9 @@ void main() {
     });
 
     test('漫画页 WebView 那一路也过归属判据（JS 侧仍硬判 e.button === 2）', () {
+      // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮拆漫画页 State）。
       final File file = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
       );
       expect(file.existsSync(), isTrue, reason: '路径过期请更新守卫');
       final String source = maskComments(file.readAsStringSync());
@@ -497,11 +496,8 @@ void main() {
         'GestureDetector(',
       ];
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String source = maskComments(entity.readAsStringSync());
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String source = entity.masked;
         for (final String widget in rawGestureWidgets) {
           int at = source.indexOf(widget);
           while (at >= 0) {

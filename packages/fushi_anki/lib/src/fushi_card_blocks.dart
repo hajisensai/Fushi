@@ -175,8 +175,15 @@ const String kFushiOptExpand = 'expand';
 /// 词频 / 来源：标签文字。
 const String kFushiOptLabel = 'label';
 
+/// 词条：旁边画汉字笔顺格（KanjiVG，拍板台 MrB2IVwbj_）。默认关。写进模板，所以导出到
+/// Anki 同样生效（Anki 里没有宿主的外观开关）；app 里与外观「汉字笔顺」任一开着就画。
+const String kFushiOptStrokes = 'strokes';
+
 /// 内置区块 [block]（[FushiCardBlock] 或 [FushiCardFrontBlock]）可调的选项。
 List<FushiCardBlockOption> fushiCardBlockOptions(Enum block) => switch (block) {
+  FushiCardBlock.term => <FushiCardBlockOption>[
+    _toggle(kFushiOptStrokes, on: false),
+  ],
   FushiCardBlock.reading => <FushiCardBlockOption>[
     _toggle(kFushiOptPitch),
     _toggle(kFushiOptAudio),

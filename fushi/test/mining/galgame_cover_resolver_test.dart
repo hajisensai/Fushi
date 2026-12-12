@@ -158,7 +158,7 @@ void main() {
       expect(decoded!.width, 64);
     });
 
-    test('换封面时清掉该游戏的旧封面文件（不同扩展名也不残留）', () async {
+    test('换封面的写口只落新图、不删旧图（受管文件只由账本回收器删）', () async {
       final String jpg = p.join(gameDir.path, 'old.jpg');
       File(
         jpg,
@@ -180,10 +180,16 @@ void main() {
         coverDirectory: coverDir,
       );
 
-      expect(second, isNotNull);
+      expect(second, p.join(coverDir.path, 'g4.png'));
+      // 旧的 g4.jpg 还是库里指针指着的那份，直到 replaceCover 改写指针：由库触发器释放、
+      // 回收器删（engine `managed_file_keeper_test` 的游戏封面用例）。写口先删的话，新图
+      // 写失败时指针就指着一个已经没了的文件。
       expect(
-        coverDir.listSync().map((FileSystemEntity e) => p.basename(e.path)),
-        <String>['g4.png'],
+        coverDir
+            .listSync()
+            .map((FileSystemEntity e) => p.basename(e.path))
+            .toSet(),
+        <String>{'g4.jpg', 'g4.png'},
       );
     });
 

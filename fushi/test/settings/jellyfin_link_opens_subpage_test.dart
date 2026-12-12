@@ -125,7 +125,6 @@ Widget _harness({
           builder: (BuildContext context, WidgetRef ref, _) => builder(
             SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

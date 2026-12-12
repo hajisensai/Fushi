@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -74,7 +75,7 @@ class MangaOcrWizardDialog extends ConsumerStatefulWidget {
   ///
   /// 拆成一个对象而不是四个可选参数，是因为「某个入口漏传某个 runner」编译期
   /// 无痕、运行期只表现为选项少一个（BUG-1418）。生产装配一律走
-  /// [MangaOcrWizardEngines.resolve]。
+  /// [resolveMangaOcrWizardEngines]。
   final MangaOcrWizardEngines engines;
 
   /// 目标数据库（漫画行写入此处；导入器读取须为同一实例）。
@@ -121,7 +122,8 @@ typedef MangaOcrImportRunner =
 /// 向导所处阶段。
 enum _WizardStage { pick, configure, running, importing }
 
-class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
+class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
+    with StateResourceScope<MangaOcrWizardDialog> {
   final TextEditingController _titleCtrl = TextEditingController();
 
   _WizardStage _stage = _WizardStage.pick;
@@ -180,20 +182,24 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     if (_offersModelChoice) {
       _downloads = ref.read(mangaOcrModelDownloadsProvider);
       _modelWasDownloading = _modelDownloading;
-      _downloads!.addListener(_onModelDownloadsChanged);
+      listenTo(_downloads!, _onModelDownloadsChanged);
     }
     final EpubBookRow? existingBook = widget.existingBook;
     if (existingBook != null) {
-      _imageDir = existingBook.extractDir;
-      _managedImageDir = existingBook.extractDir;
+      _imageDir = rootRegistry.tryResolveNullable(existingBook.extractDir);
+      _managedImageDir = rootRegistry.tryResolveNullable(
+        existingBook.extractDir,
+      );
       _createdBookKey = existingBook.bookKey;
       _titleCtrl.text = existingBook.title;
-      _folderStatus = checkOcrFolder(existingBook.extractDir);
+      _folderStatus = checkOcrFolder(
+        rootRegistry.localPathOrEmpty(existingBook.extractDir),
+      );
       _stage = _folderStatus == MangaOcrFolderStatus.valid
           ? _WizardStage.configure
           : _WizardStage.pick;
       if (_folderStatus == MangaOcrFolderStatus.valid) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           unawaited(_refreshEngines());
         });
       }
@@ -207,7 +213,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
           ? _WizardStage.configure
           : _WizardStage.pick;
       if (_folderStatus == MangaOcrFolderStatus.valid) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           unawaited(_refreshEngines());
         });
       }
@@ -249,7 +255,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
 
   @override
   void dispose() {
-    _downloads?.removeListener(_onModelDownloadsChanged);
     _runSub?.cancel();
     _titleCtrl.dispose();
     super.dispose();
@@ -441,8 +446,8 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
       throw InvariantError('Imported manga row was not found');
     }
     _createdBookKey = bookKey;
-    _managedImageDir = row.extractDir;
-    return row.extractDir;
+    _managedImageDir = rootRegistry.tryResolveNullable(row.extractDir);
+    return rootRegistry.localPathOrEmpty(row.extractDir);
   }
 
   Future<void> _importWithoutOcr() async {
@@ -700,7 +705,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
         tone: ImportTone.violet,
         icon: FushiIcons.books,
         title: book.title,
-        subtitle: p.basename(book.extractDir),
+        subtitle: p.basename(storedPathNamingText(book.extractDir)),
         selected: true,
       );
     }

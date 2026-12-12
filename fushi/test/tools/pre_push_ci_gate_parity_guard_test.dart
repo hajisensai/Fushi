@@ -669,6 +669,23 @@ jobs:
             'packageAnalyze 的 CI 步骤不再用「$command」列挂载点：'
             '同步改 pre_push_selection.dart 的 kListLintMountsArgs',
       );
+      // 全部挂载点交给一次 dart analyze：分析服务每起一次都要重载整个 workspace 与
+      // 插件（实测每包约 5 分钟），逐包循环起会把 build job 拖过 120 分钟上限。
+      for (final CiGateStep s in analyze) {
+        final List<String> lines = s.step.commands;
+        final int at = lines.indexWhere(
+          (String l) =>
+              RegExp(r'(?:^|[(&;])\s*dart analyze\b').hasMatch(l.trimLeft()),
+        );
+        if (at < 0) continue;
+        expect(
+          lines
+              .skip(at + 1)
+              .any((String l) => RegExp(r'^\s*done\b').hasMatch(l)),
+          isFalse,
+          reason: '${s.step.name} 在循环里逐包起 dart analyze：改成一次带上全部目录',
+        );
+      }
       // 列表的解析：只取 packages/<名>，fushi/ 归 flutter analyze。
       expect(
         separatelyAnalyzedPackagesOf(
@@ -750,6 +767,7 @@ jobs:
         LocalGate.oldHistoryGuard,
         LocalGate.shallowFetchGuard,
         LocalGate.trackedSecretsGuard,
+        LocalGate.regexLedgerMonotonic,
       });
     });
 

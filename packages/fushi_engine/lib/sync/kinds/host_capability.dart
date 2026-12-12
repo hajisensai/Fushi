@@ -17,6 +17,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show
         kLiveLibraryDeletionTombstonesCapability,
         kLiveLibraryLocalAudioContentIdCapability,
+        kLiveLibraryProgressOnlyCapability,
         kLiveLibraryVideoDeletionCapability,
         kVideoClipAudioDiscTitleAngleCapability,
         kVideoClipAudioDiscTitleCapability,
@@ -29,6 +30,8 @@ import 'package:fushi_engine/sync/interconnect_plugin_relay.dart'
     show kInterconnectPluginRelayFeature;
 import 'package:fushi_engine/sync/interconnect_source_share.dart'
     show kInterconnectSourceShareFeature;
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'
+    show kLiveLibraryProgressOnlyMangaChaptersCapability;
 import 'package:fushi_engine/sync/online_library_sync.dart'
     show kLiveLibraryOnlineItemsCapability;
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
@@ -73,7 +76,15 @@ enum HostCapability {
   serviceConfig('serviceConfig'),
   sourceShare(kInterconnectSourceShareFeature),
   pluginRelay(kInterconnectPluginRelayFeature),
-  profileTransfer('profileTransfer');
+  profileTransfer('profileTransfer'),
+  bookFinishMarks('bookFinishMarks'),
+
+  /// host 替配对 client 记住它库里没有的书 / 有声书 / 视频的进度（`ProgressOnlyHost`）。
+  progressOnly(kLiveLibraryProgressOnlyCapability),
+
+  /// host 替配对 client 记住它库里没有的在线源章节式漫画的每章状态
+  /// （`ProgressOnlyMangaChapterHost`）。
+  progressOnlyMangaChapters(kLiveLibraryProgressOnlyMangaChaptersCapability);
 
   const HostCapability(this.wireKey);
 

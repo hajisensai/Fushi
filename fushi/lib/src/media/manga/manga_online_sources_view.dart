@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
@@ -40,7 +41,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 /// （keiyoushi 有 1900+ 条），只有 sliver 才能懒建。
 ///
 /// 平台差异只在**内容**：没有 Mihon 扩展宿主的平台渲染不可用提示。
-/// `AppModel.mihonManager` 在这些平台会抛 [UnsupportedError]，故一切读它的路径
+/// `OnlineSourcesHost.mihonManager` 在这些平台会抛 [UnsupportedError]，故一切读它的路径
 /// 都必须先过 [OnlineSourceKind.manga] 的 [OnlineSourceKind.isAvailable]。iOS 上整个「浏览」模块不存在
 /// （[StoreRestrictedCapability.onlineMangaSource]），这里再判一次只是纵深防御。
 class MangaOnlineSourcesView extends ConsumerStatefulWidget {
@@ -54,24 +55,20 @@ class MangaOnlineSourcesView extends ConsumerStatefulWidget {
       _MangaOnlineSourcesViewState();
 }
 
-class _MangaOnlineSourcesViewState
-    extends ConsumerState<MangaOnlineSourcesView> {
+class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
+    with StateResourceScope<MangaOnlineSourcesView> {
   MihonManager? _manager;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!OnlineSourceKind.manga.isAvailable) return;
-    final MihonManager manager = ref.read(appProvider).mihonManager;
+    final MihonManager manager = ref
+        .read(onlineSourcesHostProvider)
+        .mihonManager;
     if (identical(manager, _manager)) return;
-    _manager?.removeListener(_changed);
-    _manager = manager..addListener(_changed);
-  }
-
-  @override
-  void dispose() {
-    _manager?.removeListener(_changed);
-    super.dispose();
+    _manager = manager;
+    listenTo(manager, _changed, slot: #manager);
   }
 
   void _changed() {

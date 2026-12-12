@@ -27,9 +27,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/path_matchers.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/shell_tab.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// 合集封面卡渲染守卫（用户拍板 2026-07-22：视频页合集从全宽横排行改回封面卡，
 /// 「一进去就是封面，跟小说那种一样，一眼认出是哪部」）：
@@ -112,13 +115,17 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(title),
-        videoPath: Value('/abs/$uid.mp4'),
-        coverPath: Value(coverPath),
-        completedAt: Value(completedAt),
-        lastPositionMs: Value(lastPositionMs),
-        lastPlayedAt: Value(lastPlayedAt),
+        videoPath: Value(rootRegistry.toStored('/abs/$uid.mp4')),
+        coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: lastPositionMs,
+      playedAt: lastPlayedAt,
+      completedAt: completedAt,
     );
   }
 
@@ -251,7 +258,11 @@ void main() {
     final FileImage fileImage =
         (provider is ResizeImage ? provider.imageProvider : provider)
             as FileImage;
-    expect(fileImage.file.path, cover.path, reason: '封面必须借用组内首个有封面的本地成员（ep2）');
+    expect(
+      fileImage.file.path,
+      samePath(cover.path),
+      reason: '封面必须借用组内首个有封面的本地成员（ep2）',
+    );
     // 有封面时不显示占位图标。
     expect(
       find.descendant(
@@ -272,7 +283,10 @@ void main() {
     await seedEpisode('video/ep1', '第1集', coverPath: memberCover.path);
     await seedEpisode('video/ep2', '第2集');
     final int cid = await seedCollection(<String>['video/ep1', 'video/ep2']);
-    await db.updateMediaCollectionCoverPath(cid, ownCover.path);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(ownCover.path),
+    );
 
     await pumpPage(tester);
 
@@ -286,13 +300,15 @@ void main() {
             as FileImage;
     expect(
       fileImage.file.path,
-      ownCover.path,
+      samePath(ownCover.path),
       reason: '合集卡必须显示合集自有封面，而不是借来的成员封面',
     );
     // 成员那张封面一个字节没动（换合集封面绝不写成员）。
     expect(
-      (await VideoBookRepository(db).getByBookUid('video/ep1'))?.coverPath,
-      memberCover.path,
+      rootRegistry.resolveNullable(
+        (await VideoBookRepository(db).getByBookUid('video/ep1'))?.coverPath,
+      ),
+      samePath(memberCover.path),
     );
   });
 
@@ -316,7 +332,7 @@ void main() {
     final FileImage fileImage =
         (provider is ResizeImage ? provider.imageProvider : provider)
             as FileImage;
-    expect(fileImage.file.path, memberCover.path);
+    expect(fileImage.file.path, samePath(memberCover.path));
   });
 
   // 悬空路径（overwrite 备份恢复会把源机绝对路径原样带过来，备份不打包 video_covers/）：
@@ -330,7 +346,7 @@ void main() {
     final int cid = await seedCollection(<String>['video/ep1']);
     await db.updateMediaCollectionCoverPath(
       cid,
-      '${storeDir.path}/does_not_exist.png',
+      rootRegistry.toStored('${storeDir.path}/does_not_exist.png'),
     );
 
     await pumpPage(tester);
@@ -343,7 +359,7 @@ void main() {
     final FileImage fileImage =
         (provider is ResizeImage ? provider.imageProvider : provider)
             as FileImage;
-    expect(fileImage.file.path, memberCover.path);
+    expect(fileImage.file.path, samePath(memberCover.path));
   });
 
   testWidgets('无封面 → 占位图标；封面无角标；默认副行「已看完 0/N」', (WidgetTester tester) async {
@@ -404,11 +420,11 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/ep2'),
         title: const Value('第2集'),
-        videoPath: const Value('/abs/video/ep2.mp4'),
-        completedAt: Value(DateTime(2026, 1, 3)),
+        videoPath: Value(rootRegistry.toStored('/abs/video/ep2.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
+    await seedVideoProgress(db, 'video/ep2', completedAt: DateTime(2026, 1, 3));
     HomeVideoPage.debugRefreshVideos?.call();
     await tester.pumpAndSettle();
     expect(
@@ -576,7 +592,10 @@ void main() {
       ..writeAsBytesSync(onePixelPng);
     await seedEpisode('video/ep1', '第1集', coverPath: memberCover.path);
     final int cid = await seedCollection(<String>['video/ep1']);
-    await db.updateMediaCollectionCoverPath(cid, netPoster);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(netPoster),
+    );
 
     final List<String> syncCalls = <String>[];
     final List<String> asyncProbes = <String>[];
@@ -597,7 +616,7 @@ void main() {
     expect(syncCalls, isEmpty, reason: 'build 路径不得对网络盘封面做同步文件调用');
     // 首探一次；书架行重取（回填结束刷新）时「已知不在」的路径会 revalidateMissing
     // 再探一次。关键是全走 async，且不随每次 build 重探。
-    expect(asyncProbes.toSet(), <String>{netPoster});
+    expect(asyncProbes.toSet(), samePathSet(<String>[netPoster]));
     expect(
       asyncProbes.length,
       lessThanOrEqualTo(2),
@@ -611,7 +630,7 @@ void main() {
     final FileImage fileImage =
         (provider is ResizeImage ? provider.imageProvider : provider)
             as FileImage;
-    expect(fileImage.file.path, memberCover.path);
+    expect(fileImage.file.path, samePath(memberCover.path));
   });
 }
 

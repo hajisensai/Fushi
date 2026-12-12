@@ -126,6 +126,14 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
     helpers: <String>{'helpers/native_registry.dart'},
   ),
   DistHostExecutable(
+    capability: 'dbus-daemon',
+    programs: <String>{'dbus-daemon'},
+  ),
+  DistHostExecutable(
+    capability: 'xdg-dbus-proxy',
+    programs: <String>{'xdg-dbus-proxy'},
+  ),
+  DistHostExecutable(
     capability: 'chrome',
     programs: <String>{'chrome', 'chrome.exe', 'chromium', 'google-chrome'},
     probe: DistExeProbe.headlessChrome,
@@ -139,6 +147,9 @@ const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
 
 /// Programs tests start by name that every worker of the platform the test
 /// runs them on has (the toolchain and the OS's own tools): no capability.
+/// A shell's own commands count as the OS's tools: `echo` is cmd's and sh's
+/// builtin and /bin/echo, wherever a test runs it (with runInShell on
+/// Windows; step_processes_test.dart, 2026-12-04).
 const Set<String> kDistBaselinePrograms = <String>{
   'attrib',
   'bash',
@@ -147,6 +158,7 @@ const Set<String> kDistBaselinePrograms = <String>{
   'cmd.exe',
   'conhost.exe',
   'dart',
+  'echo',
   'explorer',
   'flutter',
   'git',
@@ -174,11 +186,34 @@ final Set<String> kDistCapabilityTags = <String>{
   for (final DistHostExecutable e in kDistHostExecutables) e.capability,
 };
 
+/// The tag of a suite whose own tester takes several GB (a guard that
+/// parses the whole repo's sources into syntax trees), declared in
+/// dart_test.yaml. Not a capability -- any node runs it -- but its memory
+/// weight ([SuiteRequirement.memHeavy], [kDistMemHeavySuiteMb]): batches
+/// are cut so that no more of them than the node's ceiling holds run in
+/// one `flutter test` (sched_policy.dart schedMemHeavyMost). BUG-5993: five
+/// such guards in one `--concurrency=5` batch took it past the 12 GB
+/// ceiling on self-mac every time, since a batch was booked by its size
+/// alone.
+const String kDistMemHeavyTag = 'mem-heavy';
+
+/// What one [kDistMemHeavyTag] suite adds to its batch while it runs, in
+/// MB (BUG-5993, self-mac 2026-12-07..09: a batch holding one of the five
+/// whole-repo AST guards peaked at 7-9 GB, against ~3.5 GB of flutter_tools
+/// and light testers: 4-5.5 GB each).
+const int kDistMemHeavySuiteMb = 5120;
+
+/// What a test batch takes with no [kDistMemHeavyTag] suite in it, in MB:
+/// flutter_tools and its frontend (~3.3 GB, heavy_budget.dart) and the
+/// light testers beside it.
+const int kDistTestBatchBaseMb = 4096;
+
 /// Where one suite has to run, derived from its source text.
 class SuiteRequirement {
   const SuiteRequirement({
     this.platforms = const <DistPlatform>{},
     this.capabilities = const <String>{},
+    this.memHeavy = false,
   });
 
   /// Empty: once, on any worker. Otherwise once on *each* listed platform
@@ -187,6 +222,10 @@ class SuiteRequirement {
 
   /// Every one of these must be among the worker's capabilities.
   final Set<String> capabilities;
+
+  /// The suite carries [kDistMemHeavyTag]: its tester alone takes
+  /// [kDistMemHeavySuiteMb].
+  final bool memHeavy;
 }
 
 /// Reads the platform gates and capability tags out of a test file.
@@ -223,6 +262,9 @@ SuiteRequirement scanSuiteRequirement(String source) {
   final Set<int> gated = <int>{
     for (final _Gate g in gates)
       if (g.admits != null) ...g.used,
+    // A check whose value is the same on every worker platform cannot tell
+    // the platforms apart, so it pins to none of them (BUG-5917).
+    ..._platformInvariantChecks(toks),
   };
   for (int i = 0; i + 2 < toks.length; i++) {
     if (gated.contains(i)) continue;
@@ -266,12 +308,14 @@ SuiteRequirement scanSuiteRequirement(String source) {
       ..addAll(narrowed.isEmpty ? admitted : narrowed);
   }
   final Set<String> capabilities = <String>{};
+  bool memHeavy = false;
   void addTags(Iterable<_Tok> value) {
     for (final _Tok t in value) {
       final String? tag = t.string;
       if (tag != null && kDistCapabilityTags.contains(tag)) {
         capabilities.add(tag);
       }
+      if (tag == kDistMemHeavyTag) memHeavy = true;
     }
   }
 
@@ -301,7 +345,11 @@ SuiteRequirement scanSuiteRequirement(String source) {
     }
   }
   capabilities.addAll(_hostExecutablesStarted(toks));
-  return SuiteRequirement(platforms: platforms, capabilities: capabilities);
+  return SuiteRequirement(
+    platforms: platforms,
+    capabilities: capabilities,
+    memHeavy: memHeavy,
+  );
 }
 
 /// One test's own platform gate: a `testOn:` or a `skip:` named argument,
@@ -420,6 +468,91 @@ bool _isPlatformCheck(List<_Tok> toks, int i) =>
     );
   }
   return null;
+}
+
+/// The token indices (of the `Platform` word) of platform checks whose value
+/// is the same on every [DistPlatform]: a `||` chain of `Platform.isX` that
+/// names every worker platform (`isWindows || isLinux || isMacOS`, maybe with
+/// mobile ones: true on every worker), and its negation, an `&&` chain of
+/// `!Platform.isX` naming all of them (false on every worker).
+///
+/// BUG-5917 (2026-12-07): onnx_desktop_ffi_backend_guard_test's
+/// `desktop = isWindows || isLinux || isMacOS` pinned the file to macOS,
+/// where the result is the same as on Windows / Linux; with no Mac free,
+/// every PR's local gate stalled on it and went red with 597 / 598 run.
+Set<int> _platformInvariantChecks(List<_Tok> toks) {
+  // `Platform.isX` at [i] (after an optional `!` when [negated]): the
+  // platform named and the index after it, or null.
+  ({String name, int from, int next})? term(int i, {required bool negated}) {
+    int j = i;
+    if (negated) {
+      if (j >= toks.length || !toks[j].isPunct('!')) return null;
+      j++;
+    }
+    if (j + 2 >= toks.length ||
+        !toks[j].isWord('Platform') ||
+        !toks[j + 1].isPunct('.')) {
+      return null;
+    }
+    final String name = toks[j + 2].text;
+    if (!name.startsWith('is') || toks[j + 2].punct) return null;
+    return (name: name, from: j, next: j + 3);
+  }
+
+  bool joiner(int i, String c) =>
+      i + 1 < toks.length && toks[i].isPunct(c) && toks[i + 1].isPunct(c);
+
+  const Map<String, DistPlatform> named = <String, DistPlatform>{
+    'isWindows': DistPlatform.windows,
+    'isMacOS': DistPlatform.macos,
+    'isLinux': DistPlatform.linux,
+  };
+  final Set<int> out = <int>{};
+  for (final (bool negated, String op) in <(bool, String)>[
+    (false, '|'),
+    (true, '&'),
+  ]) {
+    int i = 0;
+    while (i < toks.length) {
+      final ({String name, int from, int next})? first = term(
+        i,
+        negated: negated,
+      );
+      if (first == null) {
+        i++;
+        continue;
+      }
+      final List<int> words = <int>[first.from];
+      final Set<DistPlatform> covered = <DistPlatform>{
+        if (named[first.name] != null) named[first.name]!,
+      };
+      int k = first.next;
+      while (joiner(k, op)) {
+        final ({String name, int from, int next})? more = term(
+          k + 2,
+          negated: negated,
+        );
+        if (more == null) break;
+        words.add(more.from);
+        final DistPlatform? p = named[more.name];
+        if (p != null) covered.add(p);
+        k = more.next;
+      }
+      // `&&` binds tighter than `||`: an `||` chain with an `&&` (or a `!`)
+      // against either end only has part of a term (`a && isW || isL ...`
+      // is `(a && isW) || ...`, not the same everywhere).
+      final bool bound =
+          !negated &&
+          ((first.from > 0 && toks[first.from - 1].isPunct('!')) ||
+              (first.from > 1 && joiner(first.from - 2, '&')) ||
+              joiner(k, '&'));
+      if (!bound && covered.length == DistPlatform.values.length) {
+        out.addAll(words);
+      }
+      i = k > i ? k : i + 1;
+    }
+  }
+  return out;
 }
 
 /// The host [os] names (`Platform.operatingSystem`).
@@ -940,6 +1073,56 @@ Set<String> _hostExecutablesStarted(
   };
 }
 
+/// The tags of a test file's library: every string of its leading `@Tags`
+/// annotations (package:test reads the tags of the whole file there), not
+/// only the capability ones [scanSuiteRequirement] keeps.
+Set<String> distSuiteLibraryTags(String source) => <String>{
+  for (final (String name, List<_Tok> args) in _leadingAnnotations(
+    _dartTokens(source),
+  ))
+    if (name == 'Tags')
+      for (final _Tok t in args)
+        if (t.string != null) t.string!,
+};
+
+/// The tags `--exclude-tags` / `-x` in [testArgs] exclude (`a,b`, the
+/// option repeated, `--exclude-tags=a`). A value that is a boolean selector
+/// (`a && b`, `!a`) excludes no tag here: only a plain list says for certain
+/// that a tag drops every test carrying it.
+Set<String> distExcludedTags(List<String> testArgs) {
+  final Set<String> out = <String>{};
+  void add(String value) {
+    final List<String> tags = <String>[
+      for (final String t in value.split(',')) t.trim(),
+    ];
+    if (tags.every((String t) => RegExp(r'^[A-Za-z_][\w-]*$').hasMatch(t))) {
+      out.addAll(tags);
+    }
+  }
+
+  for (int i = 0; i < testArgs.length; i++) {
+    final String a = testArgs[i];
+    if ((a == '--exclude-tags' || a == '-x') && i + 1 < testArgs.length) {
+      add(testArgs[++i]);
+    } else if (a.startsWith('--exclude-tags=')) {
+      add(a.substring('--exclude-tags='.length));
+    }
+  }
+  return out;
+}
+
+/// Whether excluding [excluded] leaves nothing of the suite [source] to run:
+/// its library carries one of them, so every test of it is excluded and
+/// `flutter test` reports no event for it at all. Such a suite is not
+/// planned (sched_dist_job.dart) and is in no CI unit (suite_timings.dart
+/// [appTestFilePartition]): 2026-12-09 the full gate placed the two golden
+/// suites under `--exclude-tags golden`, they ran nothing, and "produced no
+/// events" made their batch -- and with it a whole unit -- red.
+bool distSuiteExcludedWhole(String source, Set<String> excluded) =>
+    excluded.isNotEmpty &&
+    source.contains('@Tags') &&
+    distSuiteLibraryTags(source).any(excluded.contains);
+
 /// The `@TestOn` selectors of a test file: those of its leading (library)
 /// annotations, never text in a string or a comment.
 List<String> distSuiteTestOn(String source) =>
@@ -1324,7 +1507,11 @@ SuiteRequirement applyDistPin(
   Set<DistPlatform>? pin,
 ) => pin == null
     ? scanned
-    : SuiteRequirement(platforms: pin, capabilities: scanned.capabilities);
+    : SuiteRequirement(
+        platforms: pin,
+        capabilities: scanned.capabilities,
+        memHeavy: scanned.memHeavy,
+      );
 
 /// Cost model of one suite inside a `flutter test` process, in "weight"
 /// milliseconds: its CI-measured run time plus the compile + tester start-up
@@ -1341,6 +1528,7 @@ class DistUnit {
     required this.weightMs,
     this.platform,
     this.capabilities = const <String>{},
+    this.memHeavy = false,
   });
 
   /// Suite path relative to `fushi/` (`test/...`).
@@ -1350,6 +1538,9 @@ class DistUnit {
   /// Null: any platform.
   final DistPlatform? platform;
   final Set<String> capabilities;
+
+  /// [SuiteRequirement.memHeavy].
+  final bool memHeavy;
 
   bool get pinned => platform != null || capabilities.isNotEmpty;
 
@@ -1379,6 +1570,7 @@ List<DistUnit> distUnits({
         weightMs: weights[path]! + kDistSuiteOverheadMs,
         platform: platform,
         capabilities: requirements[path]?.capabilities ?? const <String>{},
+        memHeavy: requirements[path]?.memHeavy ?? false,
       ),
 ];
 
@@ -1597,19 +1789,6 @@ bool isSafeDistTestPath(String path) =>
     (kDistTestPathPattern.hasMatch(path) ||
         kDistItestPathPattern.hasMatch(path)) &&
     !path.split('/').contains('..');
-
-/// The path form of a generation-11 analyze request (relative to fushi/,
-/// lib/ test/ tool/ ... only). A generation-12 daemon still sends it, in
-/// that form, for a client of generation 11, whose snapshot's
-/// worker_analyze.sh reads nothing else ([SchedAnalyzeWork.legacy]). A
-/// registered compatibility layer (docs/bugs/BUG-5737): dropped with it once
-/// tasks.jsonl has no `legacyAnalyzeFrom` line for 7 days in a row.
-final RegExp kDistAnalyzePathPattern = RegExp(
-  r'^(lib|test|tool|integration_test|test_driver|bin)(/[A-Za-z0-9_.-]+)*/?$',
-);
-
-bool isSafeDistAnalyzePath(String path) =>
-    kDistAnalyzePathPattern.hasMatch(path) && !path.split('/').contains('..');
 
 /// A path an analyze job may name, relative to the checkout root: a dist
 /// package directory ([isDistPackageDir]) or a file / directory inside it,

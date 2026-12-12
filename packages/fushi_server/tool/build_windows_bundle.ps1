@@ -36,7 +36,6 @@ function Invoke-Checked {
 }
 
 function Invoke-Prepare {
-    $flutter = if ($env:FUSHI_FLUTTER) { $env:FUSHI_FLUTTER } else { 'flutter' }
     $bash = Resolve-GitBash
     Write-Host "==> patched packages + pub get (workspace) (bash: $bash)"
     Push-Location $root
@@ -49,6 +48,11 @@ function Invoke-Prepare {
     finally {
         Pop-Location
     }
+    # pub get (and every later step in this process) on the checkout's Flutter SDK entry
+    # (fushi/tool/flutter_sdk_store.dart; FUSHI_FLUTTER only picks the installed SDK it is
+    # built from), never the installed SDK itself.
+    . (Join-Path $root 'tool/flutter_sdk_env.ps1')
+    $flutter = Use-FushiFlutterSdk -RepoRoot $root
     Push-Location (Join-Path $root 'fushi')
     try {
         Invoke-Checked 'flutter pub get' { & $flutter pub get }

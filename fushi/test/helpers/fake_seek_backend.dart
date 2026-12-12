@@ -1,8 +1,9 @@
 import 'dart:async';
 
-import 'best_known_position.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+
+import 'best_known_position.dart';
 
 /// 测试里扮演播放后端的 [SeekEventSource]：单测不起 Player（宿主没有 libmpv），控制器
 /// 的 seek 收场只听后端事件，所以由测试自己回报「落地 / 没发生」。

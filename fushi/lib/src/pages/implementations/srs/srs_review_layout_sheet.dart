@@ -8,13 +8,23 @@
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/creator/mining_tts_fallback.dart';
+import 'package:fushi/src/creator/mining_tts_fallback_picker.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_gestures_page.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_review_tts_sheet.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
+import 'package:fushi/src/srs/srs_card_tts_audio.dart'
+    show srsTtsCacheBytes, srsTtsClearCache;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
+import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -41,7 +51,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel app = ref.read(appProvider);
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     final SrsReviewReplayButton replay = ref.watch(
       srsReviewReplayButtonProvider,
     );
@@ -90,7 +100,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
               ),
             ],
             onChanged: (SrsReviewReplayButton v) =>
-                app.setSrsReviewReplayButton(v),
+                prefs.setSrsReviewReplayButton(v),
           ),
           AdaptiveSettingsSliderRow(
             key: const ValueKey<String>('srs-review-layout-volume'),
@@ -101,21 +111,21 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             value: volume,
             divisions: 20,
             readout: '${(volume * 100).round()}%',
-            onChanged: (double v) => app.setSrsReviewVolume(v),
+            onChanged: (double v) => prefs.setSrsReviewVolume(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-intervals'),
             title: t.srs_review_layout_show_intervals,
             subtitle: t.srs_review_layout_show_intervals_hint,
             value: intervals,
-            onChanged: (bool v) => app.setSrsReviewShowIntervals(v),
+            onChanged: (bool v) => prefs.setSrsReviewShowIntervals(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-counts'),
             title: t.srs_review_layout_show_counts,
             subtitle: t.srs_review_layout_show_counts_hint,
             value: counts,
-            onChanged: (bool v) => app.setSrsReviewShowCounts(v),
+            onChanged: (bool v) => prefs.setSrsReviewShowCounts(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-inline-edit'),
@@ -123,21 +133,48 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
             subtitle: t.srs_review_inline_edit_hint,
             subtitleMaxLines: 3,
             value: inlineEdit,
-            onChanged: (bool v) => app.setSrsReviewInlineEdit(v),
+            onChanged: (bool v) => prefs.setSrsReviewInlineEdit(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-hide-hard-easy'),
             title: t.srs_review_hide_hard_easy,
             subtitle: t.srs_review_hide_hard_easy_hint,
             value: hideHardEasy,
-            onChanged: (bool v) => app.setSrsReviewHideHardEasy(v),
+            onChanged: (bool v) => prefs.setSrsReviewHideHardEasy(v),
           ),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-review-layout-floating-top-bar'),
             title: t.srs_review_layout_floating_top_bar,
             subtitle: t.srs_review_layout_floating_top_bar_hint,
             value: floating,
-            onChanged: (bool v) => app.setSrsReviewChromeFloating(v),
+            onChanged: (bool v) => prefs.setSrsReviewChromeFloating(v),
+          ),
+          AdaptiveSettingsNavigationRow(
+            key: const ValueKey<String>('srs-review-layout-tts'),
+            title: t.srs_review_tts_title,
+            subtitle: t.srs_review_tts_hint,
+            icon: FushiIcons.volumeUp,
+            showIcon: true,
+            onTap: () => showSrsReviewTtsSheet(
+              context,
+              initial: SrsReviewTts.decode(prefs.srsReviewTts),
+              onChanged: (SrsReviewTts v) => prefs.setSrsReviewTts(v.encode()),
+              voiceSummary: () => _ttsVoiceSummary(prefs),
+              pickVoice: (BuildContext context) =>
+                  _pickTtsVoice(context, prefs),
+              cacheBytes: () async {
+                final SrsMediaStore? media = await ref.read(
+                  srsMediaStoreProvider.future,
+                );
+                return media == null ? 0 : srsTtsCacheBytes(media);
+              },
+              clearCache: () async {
+                final SrsMediaStore? media = await ref.read(
+                  srsMediaStoreProvider.future,
+                );
+                if (media != null) await srsTtsClearCache(media);
+              },
+            ),
           ),
           AdaptiveSettingsNavigationRow(
             key: const ValueKey<String>('srs-review-layout-gestures'),
@@ -164,9 +201,9 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
                 label: Text(t.srs_review_layout_image_large),
               ),
             ],
-            onChanged: (SrsReviewImageSize v) => app.setSrsReviewImageSize(v),
+            onChanged: (SrsReviewImageSize v) => prefs.setSrsReviewImageSize(v),
           ),
-          if (showDesignSkin) _designSkinRow(ref, app),
+          if (showDesignSkin) _designSkinRow(ref, prefs),
         ],
       ),
     );
@@ -174,7 +211,7 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
 
   /// 「卡面跟随设计系统」：写进卡面外观偏好，当前卡面经外观监听原地换主题、立即生效
   /// （与卡面外观页里同一项是同一个偏好）。
-  Widget _designSkinRow(WidgetRef ref, AppModel app) {
+  Widget _designSkinRow(WidgetRef ref, PreferencesRepository prefs) {
     final SrsCardAppearance a = ref.watch(srsCardAppearanceProvider);
     return AdaptiveSettingsSwitchRow(
       key: const ValueKey<String>('srs-review-layout-design-skin'),
@@ -182,7 +219,35 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
       subtitle: t.srs_card_appearance_design_skin_hint,
       value: a.designSkin,
       onChanged: (bool v) =>
-          app.setSrsCardAppearance(a.copyWith(designSkin: v)),
+          prefs.setSrsCardAppearance(a.copyWith(designSkin: v)),
     );
   }
+}
+
+/// 「朗读」面板里朗读声音一行的摘要：卡面朗读键用 TTS 兜底声音念，那项设成「不使用」时按系统
+/// 语音念（srs_card_tts_audio.dart 的 `srsTtsPlanOf`），这里照实显示；另起一行说明是共用的一项。
+String _ttsVoiceSummary(PrefStore prefs) {
+  final TtsServices services = TtsServices.of(prefs);
+  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(prefs);
+  final MiningTtsFallbackVoice effective =
+      configured.kind == MiningTtsFallbackKind.none
+      ? const MiningTtsFallbackVoice.system()
+      : configured;
+  final String summary = miningTtsFallbackSummary(
+    choice: effective,
+    presets: services.store.loadPresets(),
+    descriptorOf: (String id) => services.registry[id],
+    systemEngineName: systemTtsEngineName(),
+  );
+  return '$summary\n${t.srs_review_tts_voice_shared}';
+}
+
+/// 选朗读声音（与查词 / 制卡的 TTS 兜底声音同一个选择器、同一项偏好）。
+Future<void> _pickTtsVoice(BuildContext context, PrefStore prefs) async {
+  final MiningTtsFallbackVoice? picked = await showMiningTtsFallbackVoicePicker(
+    context,
+    TtsServices.of(prefs),
+    current: miningTtsFallbackVoiceOf(prefs),
+  );
+  if (picked != null) await setMiningTtsFallbackVoice(prefs, picked);
 }

@@ -39,27 +39,21 @@ abstract final class StorageWriteAccessLedger {
       '开主库时把同一个判据装给受管文件写入口',
     ),
     Allowance(
-      'fushi/lib/src/storage/data_root_migrator.dart',
-      exemptOpen,
-      1,
-      '数据目录搬家：独占已关的库在新位置上改写路径（迁移临时库）',
-    ),
-    Allowance(
       'fushi/lib/src/sync/backup_service.dart',
       exemptOpen,
       10,
       _backup,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_service/path_rebase.part.dart',
+      'fushi/lib/src/sync/backup_service/blob_paths.part.dart',
       exemptOpen,
-      5,
+      4,
       _backup,
     ),
     Allowance(
       'fushi/lib/src/sync/backup_service/restore.part.dart',
       exemptOpen,
-      19,
+      18,
       _backup,
     ),
     Allowance(

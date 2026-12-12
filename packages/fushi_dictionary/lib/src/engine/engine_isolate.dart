@@ -52,10 +52,18 @@ class EngineSnapshot {
 /// 一本词典的目录维护 / 探测（[_CmdMaintain]）。都在引擎 isolate 起的维护 isolate 里
 /// 跑、登记在借用账本里（期间映射 / 打开着词典文件，释放映射要等它）：
 ///
-/// * [redirectFlag] / [upgrade] / [tidy]：改写 / 补写词典目录（返回原生返回码）；
+/// * [redirectFlag] / [upgrade] / [tidy] / [headwordIndex]：改写 / 补写词典目录（返回
+///   原生返回码）；
 /// * [probeContent]：原生内容探测（`fushidicts_probe_dict_content`，返回位掩码）；
 /// * [metaType]：读记录文件头的 meta mode 串（返回 `(type: DictionaryType?)`）。
-enum _Maintenance { redirectFlag, upgrade, tidy, probeContent, metaType }
+enum _Maintenance {
+  redirectFlag,
+  upgrade,
+  tidy,
+  headwordIndex,
+  probeContent,
+  metaType,
+}
 
 /// 宿主发往引擎 isolate 的命令。
 sealed class _Cmd {
@@ -143,6 +151,84 @@ class _CmdBorrowedJob extends _ContentCmd {
   const _CmdBorrowedJob(this.job, this.scanLength);
   final Object? Function(FushiCorpusTermsFn terms) job;
   final int scanLength;
+}
+
+// ── 词典翻阅（读引擎内容，spec docs/specs/2026-12-10-mdx-browse-mode.md §5.2）──
+//
+// 都是内容命令：先装完待装集合再执行（新导入的词典立刻可翻）。原生调用在
+// headword_engine.dart；引擎里没有集合时给空结果。
+
+class _CmdHeadwordSearch extends _ContentCmd {
+  const _CmdHeadwordSearch({
+    required this.query,
+    required this.match,
+    required this.dictionaries,
+    required this.hidden,
+    required this.rowsPerDictionary,
+    required this.channel,
+    required this.ticket,
+  });
+  final String query;
+  final int match;
+  final List<String> dictionaries;
+
+  /// 与 [dictionaries] 等长（或为空 = 都不隐藏）。
+  final List<List<String>> hidden;
+  final int rowsPerDictionary;
+
+  /// 取消通道（< 0 不可取消）与宿主在发出前领到的票据。
+  final int channel;
+  final int ticket;
+}
+
+class _CmdHeadwordWindow extends _ContentCmd {
+  const _CmdHeadwordWindow(
+    this.dictionary,
+    this.rank,
+    this.before,
+    this.after,
+    this.hidden,
+  );
+  final String dictionary;
+  final int rank;
+  final int before;
+  final int after;
+  final List<String> hidden;
+}
+
+class _CmdHeadwordLocate extends _ContentCmd {
+  const _CmdHeadwordLocate(this.dictionary, this.key, this.hidden);
+  final String dictionary;
+  final String key;
+  final List<String> hidden;
+}
+
+class _CmdHeadwordSections extends _ContentCmd {
+  const _CmdHeadwordSections(this.dictionary, this.hidden);
+  final String dictionary;
+  final List<String> hidden;
+}
+
+class _CmdHeadwordSpecialKeys extends _ContentCmd {
+  const _CmdHeadwordSpecialKeys(this.dictionary, this.hidden);
+  final String dictionary;
+  final List<String> hidden;
+}
+
+class _CmdHeadwordRecords extends _ContentCmd {
+  const _CmdHeadwordRecords(this.dictionary, this.key);
+  final String dictionary;
+  final String key;
+}
+
+class _CmdHeadwordDescription extends _ContentCmd {
+  const _CmdHeadwordDescription(this.dictionary);
+  final String dictionary;
+}
+
+class _CmdHeadwordStates extends _ContentCmd {
+  const _CmdHeadwordStates(this.dictionaries);
+  final List<String> dictionaries;
 }
 
 class _CmdMaintain extends _ControlCmd {
@@ -500,6 +586,27 @@ class _EngineOwner {
         );
       case _CmdBorrowedJob():
         return _lend(command);
+      case _CmdHeadwordSearch():
+        return _engine?.headwordSearch(command) ?? HeadwordSearchResult.empty;
+      case _CmdHeadwordWindow():
+        return _engine?.headwordWindow(command) ?? const <HeadwordRow>[];
+      case _CmdHeadwordLocate():
+        return _engine?.headwordLocate(command);
+      case _CmdHeadwordSections():
+        return _engine?.headwordSections(command) ?? const <HeadwordSection>[];
+      case _CmdHeadwordSpecialKeys():
+        return _engine?.headwordSpecialKeys(command) ??
+            const <SpecialKeyGroup>[];
+      case _CmdHeadwordRecords():
+        return _engine?.headwordRecords(command) ?? const <String>[];
+      case _CmdHeadwordDescription():
+        return _engine?.headwordDescription(command);
+      case _CmdHeadwordStates(:final List<String> dictionaries):
+        return _engine?.headwordStates(command) ??
+            <String, HeadwordIndexState>{
+              for (final String d in dictionaries)
+                d: HeadwordIndexState.unsupported,
+            };
       case _CmdMaintain():
         // 作用域检查与登记账本之间没有 await：hold 到达时一定等得到这次扫描。
         if (_holds > 0) return null;
@@ -508,10 +615,11 @@ class _EngineOwner {
         final _Maintenance kind = command.kind;
         return _Deferred(
           _borrows.track<Object?>(
-            Isolate.run<Object?>(
+            runIsolateWithRoots<Object?>(
               _maintainEntry(libraryPath, kind, dir),
               debugName: switch (kind) {
                 _Maintenance.redirectFlag => kRedirectFlagIsolateName,
+                _Maintenance.headwordIndex => kHeadwordIndexIsolateName,
                 _Maintenance.upgrade ||
                 _Maintenance.tidy => kDictUpgradeIsolateName,
                 _Maintenance.probeContent ||
@@ -564,7 +672,7 @@ class _EngineOwner {
     final Completer<void> returned = Completer<void>();
     _borrows.track<void>(returned.future);
     final Future<Object?> running =
-        Isolate.run<Object?>(
+        runIsolateWithRoots<Object?>(
           _borrowedJobEntry(address, libraryPath, scanLength, job),
           debugName: kCorpusIngestIsolateName,
         ).whenComplete(() {
@@ -636,6 +744,10 @@ Object _maintainIn(String? libraryPath, _Maintenance kind, String dir) {
       _Maintenance.tidy => _required(
         lookupTidyDictionary(),
         'fushidicts_tidy_dictionary',
+      )(p),
+      _Maintenance.headwordIndex => _required(
+        lookupEnsureHeadwordIndex(),
+        'fushidicts_ensure_headword_index',
       )(p),
       _Maintenance.probeContent =>
         (FushiDictsEngine._bindings ??= FushidictsFfiBindings())

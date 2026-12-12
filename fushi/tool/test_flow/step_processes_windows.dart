@@ -29,6 +29,13 @@
 // (sdk runtime/bin/process_win.cc, lib/_internal/vm/bin/process_patch.dart):
 // the same argument quoting, `cmd.exe /c` for runInShell, CREATE_NO_WINDOW
 // for a process with its own stdio, the exit code as a signed 32-bit value.
+// One difference: an inherited-stdio process also gets CREATE_NO_WINDOW when
+// this process has no console to share ([processHasConsole]). Windows gives a
+// console program started without a console to attach to a console of its
+// own, with a visible window -- a Windows Terminal tab that takes the focus
+// when that is the default terminal -- so a console-less caller (a daemon,
+// a GUI) would pop one window per step. With a console (an interactive
+// shell, an agent's windowless one) the step shares it, output included.
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
@@ -63,6 +70,31 @@ int _hold(int handle) {
 void _release(int handle) {
   _held--;
   _closeHandle(handle);
+}
+
+/// The CreateProcessW flags of a step: [ownStdio] (piped) or not
+/// (inherited), and whether this process [hasConsole] for an inherited one to
+/// share. Without one, CREATE_NO_WINDOW: the step gets a console with no
+/// window (which what it starts in turn shares) instead of a visible one.
+int stepCreationFlags({required bool ownStdio, required bool hasConsole}) =>
+    _kExtendedStartupInfoPresent |
+    _kCreateUnicodeEnvironment |
+    (ownStdio || !hasConsole ? _kCreateNoWindow : 0);
+
+/// True off Windows, and on Windows when this process is attached to a
+/// console (visible or not) that a child with inherited stdio would share.
+/// `GetConsoleWindow` cannot tell "no console" from "a console without a
+/// window" (CREATE_NO_WINDOW, what agent shells use; it is null for both),
+/// `GetConsoleProcessList` can: it returns 0 only without a console.
+bool processHasConsole() {
+  if (!Platform.isWindows) return true;
+  final Pointer<Uint32> buffer = calloc<Uint32>(16);
+  try {
+    // The count comes back even when it exceeds the buffer.
+    return _getConsoleProcessList(buffer, 16) > 0;
+  } finally {
+    calloc.free(buffer);
+  }
 }
 
 /// Starts [executable] with [arguments] inside the Job Object [job] (a
@@ -171,10 +203,10 @@ Process startProcessInJob(
         ..hStdError = childStd[2]
         ..lpAttributeList = list;
       final Pointer<_ProcessInformation> pi = arena<_ProcessInformation>();
-      final int flags =
-          _kExtendedStartupInfoPresent |
-          _kCreateUnicodeEnvironment |
-          (ownStdio ? _kCreateNoWindow : 0);
+      final int flags = stepCreationFlags(
+        ownStdio: ownStdio,
+        hasConsole: ownStdio || processHasConsole(),
+      );
       final int ok = _createProcess(
         nullptr,
         commandLine.toNativeUtf16(allocator: arena),
@@ -1094,6 +1126,12 @@ final int Function(int) _closeHandle = _kernel32
 
 final int Function() _getLastError = _kernel32
     .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
+
+final int Function(Pointer<Uint32>, int) _getConsoleProcessList = _kernel32
+    .lookupFunction<
+      Uint32 Function(Pointer<Uint32>, Uint32),
+      int Function(Pointer<Uint32>, int)
+    >('GetConsoleProcessList');
 
 final int Function(int) _getStdHandle = _kernel32
     .lookupFunction<IntPtr Function(Uint32), int Function(int)>('GetStdHandle');

@@ -19,6 +19,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -52,7 +53,7 @@ Future<InterconnectSyncBackend> _buildClientBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -87,6 +88,11 @@ void main() {
 
   setUp(() async {
     work = await Directory.systemTemp.createTemp('delete_push_');
+    // host 删有声书会回收它的持久目录（AudiobookRepository.deleteAudiobookIdentity），
+    // 与真实宿主一样要装配文档根（服务端 host_bindings / app 启动各装一次）。
+    final Directory hostDocuments = Directory(p.join(work.path, 'host_docs'))
+      ..createSync(recursive: true);
+    AudiobookStorage.documentsRootResolver = () async => hostDocuments;
     hostDb = _memDb();
     hostUploads = Directory(p.join(work.path, 'host_uploads'))
       ..createSync(recursive: true);
@@ -111,6 +117,7 @@ void main() {
   });
 
   tearDown(() async {
+    AudiobookStorage.documentsRootResolver = null;
     await server.stop();
     await hostDb.close();
     if (work.existsSync()) await work.delete(recursive: true);
@@ -122,7 +129,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
 
@@ -177,7 +184,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
 
@@ -220,7 +227,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
     final FushiDatabase localDb = _memDb();
@@ -254,7 +261,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/mine',
         title: 'Mine Again',
-        videoPath: hostOwnVideo.path,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
       ),
     );
     final SyncRunReport second = SyncRunReport();
@@ -399,7 +406,7 @@ void main() {
         bookKey: 'bk-1',
         title: 'Book One',
         epubPath: p.join(extractDir, 'original.epub'),
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -428,7 +435,7 @@ void main() {
         bookKey: 'bk-rev',
         title: 'Book Rev',
         epubPath: p.join(work.path, 'x.epub'),
-        extractDir: '',
+        extractDir: null,
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -469,14 +476,14 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'ab-1',
         alignmentFormat: 'srt',
-        alignmentPath: p.join(work.path, 'ab-1.srt'),
+        alignmentPath: rootRegistry.toStored(p.join(work.path, 'ab-1.srt')),
       ),
     );
     await hostDb.upsertSrtBook(
       SrtBooksCompanion.insert(
-        uid: 'srt-of-ab-1',
+        uid: 'srtbook_epub_ab-1',
         title: 'AB One',
-        srtPath: p.join(work.path, 'ab-1.srt'),
+        srtPath: rootRegistry.toStored(p.join(work.path, 'ab-1.srt')),
         importedAt: 0,
         bookKey: const Value<String>('ab-1'),
       ),
@@ -494,7 +501,7 @@ void main() {
     // 关联 SRT 书身份是 bookKey，已由 audiobook 墓碑覆盖；再写 srtbook 会让
     // 对端弹两条重复确认（srt_book_repository standalone 判据）。
     expect(
-      await hostTombstoneCount(SyncTombstoneKind.srtbook, 'srt-of-ab-1'),
+      await hostTombstoneCount(SyncTombstoneKind.srtbook, 'srtbook_epub_ab-1'),
       0,
     );
   });
@@ -504,7 +511,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-solo',
         title: 'Solo',
-        srtPath: p.join(work.path, 'solo.srt'),
+        srtPath: rootRegistry.toStored(p.join(work.path, 'solo.srt')),
         importedAt: 0,
       ),
     );

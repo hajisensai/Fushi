@@ -238,7 +238,9 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
     final List<VideoBookRow> onDisc = <VideoBookRow>[];
     for (final VideoBookRow book in books) {
       byUid[book.bookUid] = book;
-      if (!_onDisc(book.videoPath, root)) continue;
+      if (!_onDisc(rootRegistry.localPathOrEmpty(book.videoPath), root)) {
+        continue;
+      }
       onDisc.add(book);
     }
     final Set<String> targets = <String>{
@@ -248,8 +250,9 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
         sourceId ??
         onDisc
             .where(
-              (VideoBookRow b) =>
-                  !targets.contains(normalizeVideoPath(b.videoPath)),
+              (VideoBookRow b) => !targets.contains(
+                normalizeVideoPath(rootRegistry.localPathOrEmpty(b.videoPath)),
+              ),
             )
             .map((VideoBookRow b) => b.sourceId)
             .firstWhere((int? id) => id != null, orElse: () => null);
@@ -342,7 +345,8 @@ Future<int?> _discCollectionId(
     if (collection?.collectionType != 'playlist') continue;
     final bool allOnDisc = byCollection[id]!.every((MediaCollectionItemRow i) {
       final VideoBookRow? row = booksByUid[i.entryKey];
-      return row == null || isDiscMemberPath(row.videoPath);
+      return row == null ||
+          isDiscMemberPath(rootRegistry.localPathOrEmpty(row.videoPath));
     });
     if (allOnDisc) return id;
   }
@@ -350,10 +354,21 @@ Future<int?> _discCollectionId(
 }
 
 /// 盘特典的删除墓碑键：盘合集自然键下的成员墓碑，entryKey 取特典的稳定基身份
-/// （[coreSingleVideoBookUid]，与合集重扫对齐 [VideoLibraryIntake.reconcileSplitPlaylist]
-/// 同一身份口径；一张盘内 MPLS 号唯一）。
+/// （[coreSingleVideoBookUid]，原盘成员 = 「盘名 - 标题号」，与合集重扫对齐
+/// [VideoLibraryIntake.reconcileSplitPlaylist] 同一身份口径）。一个盘合集可以收同一
+/// 发布的几张盘，所以键必须带盘名：只取标题号时 Disc 1 删掉的 `00003` 会把 Disc 2 的
+/// `00003` 一起挡掉。
 String blurayExtraTombstoneKey(String playlistPath) =>
     coreSingleVideoBookUid(playlistPath);
+
+/// [playlistPath] 这条特典是否已被用户删掉（[deleted] 是该盘合集名下的墓碑键）。
+///
+/// 除 [blurayExtraTombstoneKey] 外也认只取标题号的旧口径（[coreFileNameVideoBookUid]）：
+/// 盘名进身份之前记下的墓碑就是这个形状，继续尊重，不让用户删过的特典重扫复活。
+/// 旧墓碑在多盘合集里会多挡同号的别张盘特典——那是旧口径本来的行为，新删除不再产生。
+bool isBlurayExtraDeleted(Set<String> deleted, String playlistPath) =>
+    deleted.contains(blurayExtraTombstoneKey(playlistPath)) ||
+    deleted.contains(coreFileNameVideoBookUid(playlistPath));
 
 /// 一条待写的特典删除墓碑。
 typedef BlurayExtraDeletionTombstone = ({
@@ -378,7 +393,7 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
   final List<VideoBookRow> targets = <VideoBookRow>[
     for (final VideoBookRow row in await db.getVideoBooksByBookUids(bookUids))
       // 蓝光与 DVD 的特典同一套墓碑（盘合集自然键 + 成员基身份）。
-      if (isDiscMemberPath(row.videoPath)) row,
+      if (isDiscMemberPath(rootRegistry.localPathOrEmpty(row.videoPath))) row,
   ];
   if (targets.isEmpty) return const <BlurayExtraDeletionTombstone>[];
   final List<MediaCollectionItemRow> items = await db.getAllCollectionItems();
@@ -398,7 +413,9 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
   final List<BlurayExtraDeletionTombstone> result =
       <BlurayExtraDeletionTombstone>[];
   for (final VideoBookRow row in extras) {
-    final String? discRoot = discRootForMemberPath(row.videoPath);
+    final String? discRoot = discRootForMemberPath(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     if (discRoot == null) continue;
     final String root = normalizeVideoPath(discRoot);
     if (!collectionNameByRoot.containsKey(root)) {
@@ -406,7 +423,8 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
         db,
         <String>{
           for (final VideoBookRow b in byUid.values)
-            if (_onDisc(b.videoPath, root)) b.bookUid,
+            if (_onDisc(rootRegistry.localPathOrEmpty(b.videoPath), root))
+              b.bookUid,
         },
         byUid,
         root,
@@ -420,7 +438,9 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
     result.add((
       bookUid: row.bookUid,
       collectionName: name,
-      entryKey: blurayExtraTombstoneKey(row.videoPath),
+      entryKey: blurayExtraTombstoneKey(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      ),
     ));
   }
   return result;

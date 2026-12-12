@@ -784,6 +784,35 @@ function fushiPageSentence() {
 }
 window.fushiPageSentence = fushiPageSentence;
 
+// 本次查词是不是「词在页面正文里」（YouTube 评论区、网页文章），而不是在字幕里。
+//
+// 用户报（YouTube 评论区取词制卡，例句成了视频字幕）：制卡上下文的 window / 例句来源按「此刻
+// 播放到哪一句」取，与词在哪儿无关——有视频的页面上，评论区里的词也配上了当前字幕行。判据是
+// 命中点的区域：精确窗（面板行 / 悬停原生字幕行 / 悬停覆盖层行）非空 = 字幕；命中点落在原生字幕
+// 区域或自绘覆盖层里（整轨对不上那一行，退 DOM 采样）= 仍是字幕；其余有页面锚点的命中 = 页面正文。
+// 侧栏直发词（无锚点）不是页面命中，保持旧行为。
+function fushiLookupIsPageOrigin() {
+  if (fushiPendingCueWindow) return false;
+  const anchor = fushiPendingLookupAnchor;
+  if (!anchor || !anchor.node) return false;
+  try {
+    if (typeof window.fushiSubtitleOverlayContainsNode === 'function' &&
+        window.fushiSubtitleOverlayContainsNode(anchor.node)) return false;
+    if (fushiNodeInNativeSubtitleLayer(anchor.node)) return false;
+  } catch (_) { return false; /* 判不了区域：按字幕处理，保持旧行为 */ }
+  return true;
+}
+
+// 本次查词的「来源」三件套（精确窗 / 页面锚点 / 页面句缓存）只经这里整体刷新：每个查词 / 制卡
+// 入口（页面命中、面板行、Side Panel）都必须同时重置三者。精确窗与锚点是 fushiLookupIsPageOrigin
+// 的两条判据，只刷新其中一个（旧的 Side Panel 入口只设精确窗）会让上一次页面查词的锚点跟到
+// Side Panel 的这一次上，把字幕制卡误判成页面正文、例句换成上一个词的页面句。
+function fushiSetLookupSource(cueWindow, lookupAnchor, pageSentence) {
+  fushiPendingCueWindow = cueWindow || null;
+  fushiPendingLookupAnchor = lookupAnchor && lookupAnchor.node ? lookupAnchor : null;
+  fushiPendingPageSentence = typeof pageSentence === 'string' ? pageSentence : null;
+}
+
 let fushiYtCaptionsFetchedFor = null; // 已请求过的 videoId（防重复请求；SPA 切视频后 id 变即重取）
 let fushiYtDirectBridgeStartedAt = 0;
 let fushiYtDirectBridgeVideoId = null;
@@ -932,6 +961,8 @@ function fushiCtxCount(n) {
 // 当前句在整轨里的位置（{cues, idx}）。面板行精确窗优先（按起止匹配），否则按播放时刻；
 // 只有 DOM 采样窗（live 伪轨）时 null——没有整轨就没有「上一句/下一句」可言。
 function fushiCurrentCueLocation() {
+  // 页面正文里的词没有「当前句 / 上一句 / 下一句」字幕可言（调整上下文也据此得空）。
+  if (fushiLookupIsPageOrigin()) return null;
   const cw = fushiPendingCueWindow;
   if (cw) {
     return typeof fushiFullTrackCueMatching === 'function'
@@ -1286,10 +1317,12 @@ window.fushiMineContext = function () {
   // TODO-1219 P3：若本次查词来自字幕面板行（fushiPendingCueWindow 非空），用该行整集拦截的精确
   // [startMs,endMs] 窗（稳过 DOM 采样）；否则回落 fushiCurrentCueWindowV 的 DOM 采样窗。
   const cw = fushiPendingCueWindow;
+  const pageOrigin = fushiLookupIsPageOrigin();
   // 面板行查词带来的精确窗最强（用户显式点了那一行）；否则按当前播放时间到整轨里查
   // ——此前这里直接回落 DOM 采样窗，整轨明明已在内存里却没人查，画面上直接查词制卡
   // 拿到的一直是抖动窗。整轨查不中（间隙/未到达）才退 DOM 采样。
-  const w = cw
+  // 页面正文里的词（pageOrigin）：没有当前字幕行——例句取页面所在句，不借用此刻的字幕。
+  const w = pageOrigin ? null : cw
       ? { text: cw.text || '', startV: cw.startMs, endV: cw.endMs }
       : (fushiFullTrackWindowAt() || fushiCurrentCueWindowV());
   // BUG-1416：**制卡那一刻**的视频时间就地采样并随队列项持久化。用户拍板「按制卡时候的时间来」，
@@ -1312,6 +1345,10 @@ window.fushiMineContext = function () {
   const composed = fushiComposedContext();
   return {
     window: w,
+    // 主字幕原文（`{primary-subtitle}`，拍板台 design-di6Ket2Np7-web-queue）：扩展只跟一条
+    // 字幕流，它就是主字幕；取制卡句时间窗内这条流的原文——多句合一时是合成句，否则是当前
+    // 字幕行。没有当前字幕行（普通网页 / 间隙）为空串。扩展没有副字幕流，不发 secondary。
+    primarySubtitle: composed ? composed.sentence : (w ? (w.text || '') : ''),
     site: site,
     clip: clip,
     youtubeId: clip && clip.kind === 'youtube' ? clip.id : null,
@@ -1323,6 +1360,8 @@ window.fushiMineContext = function () {
     // 普通网页的所在句（惰性算，见 fushiPageSentence）。字幕来源都空时才轮到它，
     // 所以有字幕的页面行为逐字不变。
     pageSentence: fushiPageSentence(),
+    // 词在页面正文里：bridge-shim 据此让页面句压过字幕来源，且不带字幕剪辑 / 视频帧。
+    pageOrigin: pageOrigin,
   };
 };
 // 上下文草稿入队即清空，按钮状态按当前句身份查询真实队列，不能再用草稿合成句回查。
@@ -1377,6 +1416,8 @@ window.fushiEnqueue = async function (fields, sentence) {
     youtubeId: youtubeId,
     netflixId: netflixId,
     documentTitle: documentTitle,
+    // 入队那一刻冻结的主字幕原文（生成时随 /api/mine 的 subtitleTracks 发出）。
+    primarySubtitle: ctx.primarySubtitle || '',
     ...(study ? { study: study } : {}),
   };
   // TODO-1222：已在队列（同词同句同片）→ 不重复入队，返回 duplicate 让弹窗提示「已在队列中」。
@@ -1610,6 +1651,8 @@ async function fushiRunNetflixBatch(introGate) {
                 clipStartMs: (typeof q.cueStartV === 'number' ? q.cueStartV : null),
                 clipEndMs: (typeof q.cueEndV === 'number' ? q.cueEndV : null),
                 mineAtMs: (typeof q.mineAtV === 'number' ? q.mineAtV : null),
+                // 入队时冻结的主字幕原文（旧队列项没有 → 不发）。
+                primarySubtitle: q.primarySubtitle || '',
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
                 documentTitle: q.documentTitle || (typeof netflixDocumentTitle === 'function' ? netflixDocumentTitle() : '') },
@@ -2020,6 +2063,16 @@ function fushiNativeSubtitleSelectors() {
     '.libassjs-canvas-parent',       // ASS/SSA 渲染层
     '.bilibili-player-video-subtitle', // B站网页播放器的自绘字幕层
   ];
+}
+// 节点是否落在站点原生字幕渲染层里（只判区域，不要求整轨对得上那一行）。制卡取句据此区分
+// 「词在字幕里」与「词在页面正文里」（YouTube 评论区、网页文章，fushiLookupIsPageOrigin）。
+// 区域判据只认上面这一份渲染层登记：遮蔽字幕与判「词在不在字幕里」是同一个问题，另立一份
+// 选择器表会漏站点（B 站自绘字幕层不在 DOM 采样表里，悬停它制卡会被误判成页面正文）。
+function fushiNodeInNativeSubtitleLayer(node) {
+  let el = node || null;
+  if (el && el.nodeType !== 1) el = el.parentElement || el.parentNode || null;
+  if (!el || typeof el.closest !== 'function') return false;
+  return fushiNativeSubtitleSelectors().some((sel) => !!el.closest(sel));
 }
 // 扩展自绘覆盖层（subtitle-panel.js 的 #fushi-subtitle-overlay）。
 function fushiOwnSubtitleSelectors() {
@@ -3008,12 +3061,7 @@ function fushiSendLookup(term, anchorRect, cueWindow, fromSidePanel, lookupAncho
   if (window.fushiNestedPopups) window.fushiNestedPopups.clear();
   // TODO-1219 P3：每次查词刷新精确窗——面板行查词传 cueWindow（该行精确 [startMs,endMs]），
   // mousemove 划词不传则清空，使后续制卡回落 DOM 采样窗（live 视频 hover 取当前句）。
-  fushiPendingCueWindow = cueWindow || null;
-  // 页面句锚点与精确窗同一契约：每次查词都刷新，不传即清空（侧栏把词直接交回来的那条路没有
-  // 页面命中点），绝不让上一次查词的句子跟到下一个词的卡上。
-  fushiPendingLookupAnchor =
-      lookupAnchor && lookupAnchor.node ? lookupAnchor : null;
-  fushiPendingPageSentence = typeof pageSentence === 'string' ? pageSentence : null;
+  fushiSetLookupSource(cueWindow || null, lookupAnchor, pageSentence);
   fushiOcrHighlightRects = Array.isArray(ocrRects) && ocrRects.length ? ocrRects : null;
   fushiLookupFromSidePanel = fromSidePanel === true; // 关窗回执只发给真正的侧栏路径
   if (!term || !term.trim()) return;
@@ -3245,7 +3293,7 @@ window.fushiLookupAtPoint = function (clientX, clientY, cueWindow, options) {
 // 原生 Side Panel 自己请求并渲染词典，视频页只保留精确 cue 窗（制卡媒体）以及可选的
 // “查词时暂停”。这里不创建弹窗、不读/写宿主 Selection，也不修改任何宿主文本节点。
 window.fushiPrepareLookupFromSidePanel = function (cueWindow) {
-  fushiPendingCueWindow = cueWindow && typeof cueWindow === 'object' ? cueWindow : null;
+  fushiSetLookupSource(cueWindow && typeof cueWindow === 'object' ? cueWindow : null, null);
   if (fushiPauseOnLookup) {
     // Side Panel 现在有关闭回调（fushiSubtitleSidePanelLookupClosed → fushiLookupClosedFromSidePanel），
     // 与页面弹窗同语义：暂停并记录，面板关闭即恢复；手动播放（fushiArmPlayDismiss）即关浮层。
@@ -3302,7 +3350,7 @@ window.fushiLookupClosedFromSidePanel = function () {
   return true;
 };
 window.fushiMineFromSidePanel = function (fields, cueWindow) {
-  fushiPendingCueWindow = cueWindow && typeof cueWindow === 'object' ? cueWindow : null;
+  fushiSetLookupSource(cueWindow && typeof cueWindow === 'object' ? cueWindow : null, null);
   const sentence = fushiPendingCueWindow ? String(fushiPendingCueWindow.text || '') : '';
   return typeof window.fushiEnqueue === 'function'
     ? window.fushiEnqueue(fields || {}, sentence)
@@ -3692,7 +3740,7 @@ function fushiApplyTheme(c, theme, applyBox) {
   // 扩展选了预设 / 自定义调色板（theme.js extensionPalette 非 fushi/app）时，弹窗的 --md-* 等
   // 颜色项按同一款调色板覆盖，与设置页 / 侧边栏 / 字幕覆盖层同色；跟随 Fushi 时照旧吃 app 的。
   if (window.fushiTheme && typeof window.fushiTheme.applyPopupPalette === 'function') {
-    window.fushiTheme.applyPopupPalette(c, effective);
+    window.fushiTheme.applyPopupPalette(c, effective, theme);
   }
   // 多列词典（masonry）根因修：popup.js 的 dictColumns() 与 updateEffectiveDictColumns()
   // 都从 document.documentElement 读 --dict-columns（in-app 时 documentElement 就是弹窗自身

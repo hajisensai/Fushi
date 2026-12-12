@@ -130,6 +130,31 @@ List<String> srsBrowseFieldNames(List<SrsNoteTypeView> noteTypes) {
   return out;
 }
 
+/// 一行主卡的到期状态（[SrsBrowseRow.due]）。浏览页的到期列、状态标签与检查器的「下次复习」都按它穷举分支：
+/// 「没有到期天数」不再是一个 null，按 RWKV 回忆率排队的复习卡有自己的分支，不会被当成今天到期。
+sealed class SrsBrowseDue {
+  const SrsBrowseDue();
+}
+
+/// 没有到期：新卡，或这一行的卡在取行之前已被删掉。
+final class SrsBrowseDueNone extends SrsBrowseDue {
+  const SrsBrowseDueNone();
+}
+
+/// 按到期日排队（FSRS 复习卡、学习 / 重学卡；RWKV 不可用时的 RWKV 牌组也是）：[days] = 距今天的天数，
+/// ≤ 0 = 今天到期或已逾期（Anki 浏览器的「到期」列口径）。
+final class SrsBrowseDueInDays extends SrsBrowseDue {
+  const SrsBrowseDueInDays(this.days);
+  final int days;
+}
+
+/// 按 RWKV-Instant 此刻回忆率排队的复习卡：没有到期日；[dueNow] = RWKV 此刻会出它（回忆率到今天结束会降到
+/// 目标保留率以下，与 `is:due` / 复习页同口径），否则要等回忆率降下来。
+final class SrsBrowseDueByRecall extends SrsBrowseDue {
+  const SrsBrowseDueByRecall({required this.dueNow});
+  final bool dueNow;
+}
+
 /// 浏览列表的一行（列表 / 预览要显示的列）。卡片模式是一张卡；笔记模式是一条笔记，主卡 [cardId] 是命中
 /// 搜索的第一张，[cardCount] 是该笔记的全部可见卡数。
 class SrsBrowseRow {
@@ -143,7 +168,7 @@ class SrsBrowseRow {
     required this.templateName,
     required this.templateCount,
     required this.queue,
-    required this.dueInDays,
+    required this.due,
     required this.flag,
     required this.isSuspended,
     required this.isBuried,
@@ -189,8 +214,15 @@ class SrsBrowseRow {
   /// 主卡的队列；null = 这一行的卡在取行之前已被删掉（列表下次刷新时消失）。
   final SrsQueue? queue;
 
+  /// 主卡的到期状态：显示一律按它穷举（[SrsBrowseDueByRecall] 不是「今天到期」）。
+  final SrsBrowseDue due;
+
   /// 到期天数（Anki 浏览器的「到期」列口径）；null = 没有到期日（新卡 / 按此刻回忆率排队的复习卡）。
-  final int? dueInDays;
+  /// 只给要裸天数的出口（ctl JSON）；显示用 [due]。
+  int? get dueInDays => switch (due) {
+    SrsBrowseDueInDays(:final int days) => days,
+    SrsBrowseDueNone() || SrsBrowseDueByRecall() => null,
+  };
   final int flag;
   final bool isSuspended;
   final bool isBuried;
@@ -204,14 +236,17 @@ class SrsBrowseRow {
   final int reps;
   final int lapses;
 
-  /// 主卡当前间隔（天）；新卡 null（学习中的卡为 0）。
+  /// 主卡当前间隔（天）；新卡 null（学习中的卡为 0）。按 RWKV 回忆率排队的复习卡也是 null：存下的间隔是 FSRS
+  /// 排的，RWKV 不按它出卡（[SrsBrowseDueByRecall]）。
   final int? intervalDays;
 
   /// 主卡的 FSRS 难度（内核口径 1..10；显示成百分比用 `(d - 1) / 9`）；没有记忆状态 null。
   final double? difficulty;
 
   /// 主卡此刻的可提取度（0..1）：FSRS 遗忘曲线（卡所在牌组排程配置的记忆算法与参数）× 距上次复习的天数。
-  /// 新卡、没有稳定度或没有上次复习时刻 null。按 RWKV 回忆率排队的复习卡也给 FSRS 的值。
+  /// 新卡、没有稳定度或没有上次复习时刻 null。按 RWKV 回忆率排队的复习卡（[due] 是 [SrsBrowseDueByRecall]）给 RWKV
+  /// 此刻的回忆率（浏览内核按需向库要，按 RWKV 日志版本 + 1 分钟时间桶缓存，见 `SrsDbStore.browseCommand`；与统计页
+  /// 同一来源，决定它出不出的是这个数），RWKV 打不了分时 null。
   final double? retention;
 
   /// 笔记添加时刻（毫秒）。
@@ -433,7 +468,8 @@ class SrsBrowseResultGone implements Exception {
 
 /// 浏览会话查询的上下文：笔记类型（字段、别名、模板）、牌组有效全名与是否按 RWKV 回忆率排队、此刻与日界、
 /// RWKV 此刻会出的卡（[rwkvInstant] 为假时不带：`is:due` 照存下的到期日，AnkiConnect 的口径）。只与笔记类型 /
-/// 牌组数有关（RWKV 那份与它的到期卡数有关）。影响原生语料结构的部分（笔记类型、牌组名与排队方式）两种口径
+/// 牌组数有关（RWKV 那份与它的到期卡数有关）。**不带** RWKV 此刻的回忆率：那份由浏览内核在真用到保持率时按需向库
+/// 要（[SrsCollection.browseCommand]，BUG-5999），取上下文不打分。影响原生语料结构的部分（笔记类型、牌组名与排队方式）两种口径
 /// 相同，浏览页与 AnkiConnect 交替查询不会让语料重建。
 Future<Map<String, Object?>> srsBrowseContext(
   SrsCollection store, {
@@ -710,7 +746,12 @@ class SrsBrowseSession {
             templateName: t[6]! as String,
             templateCount: t[15]! as int,
             queue: q < 0 ? null : SrsQueue.values[q],
-            dueInDays: due == none ? null : due,
+            // 位 8 = 按 RWKV 回忆率排队（没有到期天数），位 16 = 其中 RWKV 此刻会出（内核 `browse.rs` rows）。
+            due: bits & 8 != 0
+                ? SrsBrowseDueByRecall(dueNow: bits & 16 != 0)
+                : due == none
+                ? const SrsBrowseDueNone()
+                : SrsBrowseDueInDays(due),
             flag: at(2),
             isSuspended: bits & 1 != 0,
             isBuried: bits & 2 != 0,

@@ -5,7 +5,7 @@
 ///
 /// - 渲染：pdfrx_engine 的 `PdfPage.render`（PDFium 调用在 pdfrx 自己的 worker isolate 里）。
 /// - 编码：`ffc_image_bgra_encode`（Rust，一次跨 FFI 完成换通道 + JPEG / PNG 编码），放进
-///   [Isolate.run] 的后台 isolate 跑，调用方所在的 isolate（app 里是 UI isolate）只转交像素。
+///   [runIsolateWithRoots] 的后台 isolate 跑，调用方所在的 isolate（app 里是 UI isolate）只转交像素。
 /// - 整本：[rasterizeDocumentToJpegs] 边渲染边把编码 + 落盘交给后台 isolate，最多
 ///   [kPdfRasterMaxInFlight] 页同时在编（一页 1600 宽的 BGRA 约 14 MB，并发度即内存上限）。
 ///
@@ -21,6 +21,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart'
     show FfcBgraEncoding, FushiComputeImage;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
 import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
 import 'package:meta/meta.dart';
@@ -235,13 +236,13 @@ Future<Uint8List> _encodeInBackground(
   _RenderedPixels pixels,
   FfcBgraEncoding encoding,
   int quality,
-) => Isolate.run(() => _encode(pixels, encoding, quality));
+) => runIsolateWithRoots(() => _encode(pixels, encoding, quality));
 
 Future<void> _encodeFileInBackground(
   _RenderedPixels pixels,
   int quality,
   String dest,
-) => Isolate.run(() => _encodeToFile(pixels, quality, dest));
+) => runIsolateWithRoots(() => _encodeToFile(pixels, quality, dest));
 
 Uint8List _encode(_RenderedPixels pixels, FfcBgraEncoding encoding, int q) =>
     FushiComputeImage.instance.bgraEncode(

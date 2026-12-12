@@ -309,7 +309,9 @@ void main() {
   });
 
   test('生产接线守卫：异步重建经 _dictResources 探测、先探后排期再装载', () {
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
+    final String src = File(
+      'lib/src/models/dictionary_lookup_service.dart',
+    ).readAsStringSync();
     final String body = maskCommentsAndStrings(
       methodBody(
         src,
@@ -338,20 +340,24 @@ void main() {
     );
 
     final String rebuild = maskCommentsAndStrings(
-      methodBody(src, 'Future<void> _rebuildDictPathsCacheAsync() async {'),
+      methodBody(src, 'Future<void> reloadEngine() async {'),
     );
-    final int sched = rebuild.indexOf('await _scheduleDictPathsAsync();');
+    final int sched = rebuild.indexOf('await scheduleEngine();');
     final int load = rebuild.indexOf('FushiDicts.loadPendingAsync(');
     expect(sched, greaterThanOrEqualTo(0));
     expect(load, greaterThan(sched));
 
     // 启动看门狗只罩「数据根 IO」那一段，不罩逐本让出的装载（BUG-4510）。
-    final String code = maskComments(src);
+    final String code = maskComments(
+      File('lib/src/models/app_model.dart').readAsStringSync(),
+    );
     expect(
       code,
-      contains("_guardInitIo('rebuild-dict-paths', _scheduleDictPathsAsync())"),
+      contains(
+        "_guardInitIo('rebuild-dict-paths', dictionaryLookup.scheduleEngine())",
+      ),
     );
-    expect(code, isNot(contains('_rebuildDictPathsCacheAsync());')));
+    expect(code, isNot(contains('dictionaryLookup.reloadEngine());')));
 
     final String migrateBody = maskCommentsAndStrings(
       methodBody(src, 'Future<void> _migrateDictionaryTypes() async {'),
@@ -366,13 +372,15 @@ void main() {
   test('生产接线守卫：元数据写入的重排只登记请求，盘点与排期只有异步那一条', () {
     // 元数据写入（隐藏 / 语言开关 / 导入每本）触发的重排此前自己同步盘点一遍
     // （逐本 existsSync + statSync，再凭「没探过就放行」把目录排进引擎）。现在它只
-    // 登记请求，盘点一律走 _scheduleDictPathsAsync——物化探测的结论因此对每一次
+    // 登记请求，盘点一律走 scheduleEngine——物化探测的结论因此对每一次
     // 排期都生效，UI isolate 上也不再有同步的磁盘盘点（架构重构 J3）。
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
+    final String src = File(
+      'lib/src/models/dictionary_lookup_service.dart',
+    ).readAsStringSync();
     final String body = maskCommentsAndStrings(
-      methodBody(src, 'void _rebuildDictPathsCache() {'),
+      methodBody(src, 'void requestEngineReschedule() {'),
     );
-    expect(body, contains('_scheduleDictPathsAsync()'));
+    expect(body, contains('scheduleEngine()'));
     expect(
       RegExp(r'Sync\(|FushiDicts\.|dictPathEntryOf\(').hasMatch(body),
       isFalse,

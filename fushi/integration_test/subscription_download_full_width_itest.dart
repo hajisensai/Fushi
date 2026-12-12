@@ -239,6 +239,7 @@ void main() {
                 videoGroupingMode: 'series',
                 isPrivate: false,
                 autoScan: false,
+                lastScanId: 0,
                 sortOrder: 0,
                 createdAt: 1,
               ),

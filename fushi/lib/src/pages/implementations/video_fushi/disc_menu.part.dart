@@ -211,7 +211,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
   bool get _wantsDiscAutoFullscreen =>
       widget.openBlurayMenu &&
       !isMobilePlatform &&
-      appModel.videoDiscAutoFullscreen;
+      appModel.prefsRepo.videoDiscAutoFullscreen;
 
   /// 原盘会话里「返回」此刻落在哪一级（页面浮层、全屏已由调用方先处理）；不是原盘会话
   /// 或已在退出时为 null。层级：正片全屏 → 正片窗口 → 盘自己的菜单 → 详情页。
@@ -375,6 +375,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       _watchTracker?.dispose();
       _watchTracker = null;
       _watchTrackerCoverageKey = null;
+      _presenceUid = null;
+      _presence.clear();
       _miningDraft.clear();
       _lastLookupCue = null;
       _lastLookupSentence = '';
@@ -790,7 +792,7 @@ extension _VideoDiscMenu on _VideoFushiPageState {
     final ImageProvider? cover = widget.discLaunchCover;
     if (!widget.openBlurayMenu ||
         cover == null ||
-        !appModel.videoDiscLaunchAnimation) {
+        !appModel.prefsRepo.videoDiscLaunchAnimation) {
       return child;
     }
     return Stack(
@@ -914,14 +916,8 @@ extension _VideoDiscMenu on _VideoFushiPageState {
           },
         ),
     ];
-    return BlurayDiscMenuChrome(
-      visible: _discMenuChromeVisible,
-      transitionDuration: _videoControlsTransitionDuration,
-      slideEnabled: !_appleChrome,
-      hiddenOffset: Offset(0, -24 * _videoUiScale),
-      margin: EdgeInsets.zero,
-      onHoverChanged: _setDiscMenuChromeHovered,
-      onFocusChanged: _setDiscMenuChromeFocused,
+    return _chromeSkin.discMenuChrome(
+      this,
       child: ValueListenableBuilder<String?>(
         valueListenable: _titleNotifier,
         builder: (BuildContext _, String? title, __) => FushiFloatingTopBar(
@@ -944,6 +940,20 @@ extension _VideoDiscMenu on _VideoFushiPageState {
       ),
     );
   }
+
+  /// 原盘菜单独立顶栏的外壳（[_VideoChromeSkin.discMenuChrome]）：[slide] = 随显隐
+  /// 弹簧滑入（M3E）；Apple 只淡入淡出。
+  Widget _discMenuChromeShell({required bool slide, required Widget child}) =>
+      BlurayDiscMenuChrome(
+        visible: _discMenuChromeVisible,
+        transitionDuration: _videoControlsTransitionDuration,
+        slideEnabled: slide,
+        hiddenOffset: Offset(0, -24 * _videoUiScale),
+        margin: EdgeInsets.zero,
+        onHoverChanged: _setDiscMenuChromeHovered,
+        onFocusChanged: _setDiscMenuChromeFocused,
+        child: child,
+      );
 
   /// 原盘提供的可选音轨（去掉 auto / no 占位）。
   List<AudioTrack> _discAudioTracks(VideoPlayerController controller) =>

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
@@ -664,6 +665,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
     this.shape = FushiExpressiveShape.cookie9,
     this.size = 64,
     this.color,
+    this.appleGlyphColor,
   }) : assert(icon != null || child != null);
 
   final IconData? icon;
@@ -677,6 +679,10 @@ class FushiDialogHeroIcon extends StatelessWidget {
   /// 调用方显式给的前景色（如 `iconColor: cs.error`）：底色取它的 16% 淡染，
   /// 优先于 [tone]。
   final Color? color;
+
+  /// 只给 Apple 外观的单色字形色（优先于 [color] 与 [tone] 推导）：iOS alert 的
+  /// 状态字形用系统色（完成 = 系统绿……），M3E 的装饰底仍按 [tone] 取色。
+  final Color? appleGlyphColor;
 
   (Color, Color) _colors(ColorScheme cs) {
     if (color != null) {
@@ -702,6 +708,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
         data: IconThemeData(
           size: 28,
           color:
+              appleGlyphColor ??
               color ??
               (tone == FushiHeroTone.destructive
                   ? appleColorsOf(context).destructive
@@ -933,26 +940,21 @@ class _FushiDialogActionCountdown extends StatefulWidget {
 }
 
 class _FushiDialogActionCountdownState
-    extends State<_FushiDialogActionCountdown> {
+    extends State<_FushiDialogActionCountdown>
+    with StateResourceScope<_FushiDialogActionCountdown> {
   late int _remaining = (widget.delay.inMilliseconds / 1000).ceil();
-  Timer? _timer;
-
   @override
   void initState() {
     super.initState();
     if (_remaining > 0) {
-      _timer = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
-        if (!mounted) return;
-        setState(() => _remaining--);
-        if (_remaining <= 0) timer.cancel();
-      });
+      ownTimer(
+        Timer.periodic(const Duration(seconds: 1), (Timer timer) {
+          if (!mounted) return;
+          setState(() => _remaining--);
+          if (_remaining <= 0) timer.cancel();
+        }),
+      );
     }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
   }
 
   @override
@@ -1560,13 +1562,18 @@ class _FushiProgressDialog extends StatefulWidget {
   State<_FushiProgressDialog> createState() => _FushiProgressDialogState();
 }
 
-class _FushiProgressDialogState extends State<_FushiProgressDialog> {
+class _FushiProgressDialogState extends State<_FushiProgressDialog>
+    with StateResourceScope<_FushiProgressDialog> {
   @override
   void initState() {
     super.initState();
-    widget.handle._dismiss = _pop;
+    final FushiProgressDialogHandle handle = widget.handle;
+    onTeardown(() {
+      if (handle._dismiss == _pop) handle._dismiss = null;
+    }, slot: #dismiss);
+    handle._dismiss = _pop;
     if (widget.handle.isClosed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _pop());
+      schedulePostFrame((_) => _pop());
       WidgetsBinding.instance.ensureVisualUpdate();
     }
   }
@@ -1587,12 +1594,6 @@ class _FushiProgressDialogState extends State<_FushiProgressDialog> {
   void _cancel() {
     widget.onCancel?.call();
     widget.handle.close();
-  }
-
-  @override
-  void dispose() {
-    widget.handle._dismiss = null;
-    super.dispose();
   }
 
   @override

@@ -15,16 +15,32 @@
 #                                      toolchains for compile checks; with
 #                                      arguments also `exes=` (slot.sh `exes`:
 #                                      the host executables this machine has)
-#   lock <slot> <runId> [wait]         take checkout <slot> now or turn the
+#   lock <slot> <runId> [wait] [handover]
+#                                      take checkout <slot> now or turn the
 #                                      request down busy (slot.sh `take`;
-#                                      [wait] is accepted and ignored)
+#                                      [wait] is accepted and ignored;
+#                                      handover: the lock may go to another
+#                                      run while nobody works on it, and the
+#                                      caller sends its steps as `as`)
 #   git-receive-pack '<work|work-N>'   receive the run's snapshot commit
+#                                      (never as `as`: what it writes is the
+#                                      run's own ref and objects, never the
+#                                      work tree -- see cmd_receive)
 #   prepare <slot> <sha>               check it out, pub get, native libraries
+#                                      (worker_prepare.sh <sha>, the checkout
+#                                      its first phase under worker_watch.sh)
 #   run <slot> <concurrency> [args]    one batch; test files on stdin
 #   analyze <slot> [--[no-]fatal-*]    flutter / dart analyze; `<tool> <dir>`
 #                                      then paths on stdin (worker_analyze.sh)
 #   build <slot> flutter|gradle ...    compile check (worker_build.sh); only
 #                                      its log comes back, never what it built
+#   as <runId> prepare|run|analyze|build ...
+#                                      that step, refused unless <runId>
+#                                      still holds the slot's lock
+#   exit-line <nonce> run|analyze|build|prepare|as ...
+#                                      that step, its work ending with the
+#                                      exit line under <nonce> (16-64 hex;
+#                                      worker_proc.sh wp_exit, BUG-5974)
 #   kill <slot>                        stop that slot's batch / analyze / build
 #   finish <slot> <runId>              drop the run's ref and lock
 #   update                             only with the owner's AUTO_UPDATE=1:
@@ -62,7 +78,7 @@
 # HTTPS_PROXY / https_proxy for pub / cargo / Gradle downloads, or
 # ANDROID_HOME / JAVA_HOME; a line that is not KEY=value is ignored and
 # hello / `status` say which (`prepare_env_ignored=`). Of it, `update` uses
-# the proxy variables only (sgit). The requester can set none of them.
+# the proxy variables only (safe_git). The requester can set none of them.
 #
 # The scripts a step runs (worker_files.txt: worker_prepare.sh,
 # worker_run.sh, ... and what they source) are the installed copies in
@@ -179,9 +195,25 @@ check_run_id() {
 }
 
 # The lock this run took in `lock`; every later step needs it.
+# The checkout is locked -- by $as_run when the step came as `as <runId>
+# <verb>`: a lock taken with `handover` may have gone to another run while
+# nobody worked on it (slot.sh), and a step of the run that had it must not
+# run on the other's checkout. A step of its owner refreshes the heartbeat.
+# $tenure: the run the step is for, handed on to the worker script as
+# DIST_TENURE -- it checks the lock again once it is the checkout's holder
+# (worker_proc.sh wp_claim), since the lock may change hands in between.
+as_run=
+tenure=
 check_owner() {
-  [ "$(cat "$1/.git/fushi-dist/lock/owner" 2>/dev/null)" != "" ] ||
-    die "slot is not locked; call lock first"
+  local owner
+  owner=$(cat "$1/.git/fushi-dist/lock/owner" 2>/dev/null)
+  [ -n "$owner" ] || die "slot is not locked; call lock first"
+  if [ -n "$as_run" ]; then
+    [ "$owner" = "$as_run" ] ||
+      die "slot is not locked by $as_run (it is $owner's now); call lock first"
+    touch -c "$1/.git/fushi-dist/lock"
+  fi
+  tenure=$owner
 }
 
 # flutter test options the requester may pass: --name or --name=value with a
@@ -290,7 +322,7 @@ build_toolchains() {
 
 cmd_hello() {
   echo "os=$(os_kind)"
-  echo "flutter=$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | head -1)"
+  echo "flutter=$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | sed -n 1p)"
   echo "cores=$(cores)"
   echo "free_mem_mb=$(free_mem_mb)"
   echo "mem_total_mb=$(total_mem_mb)"
@@ -301,6 +333,10 @@ cmd_hello() {
   echo "paused=$(paused && echo yes || echo no)"
   echo "analyze=yes"
   echo "queue=$([ -f "$W/slot.sh" ] && echo yes || echo no)"
+  # `lock ... handover` and `as <runId> <verb>` (BUG-5831).
+  echo "handover=yes"
+  # `exit-line <nonce> <step>` (BUG-5974).
+  echo "exit_line=yes"
   # With the owner's prepare.env, which a build runs under too.
   echo "build=$(
     load_prepare_env
@@ -332,11 +368,12 @@ cmd_hello() {
 }
 
 cmd_lock() {
-  [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: lock <slot> <runId> [wait]"
+  [ $# -ge 2 ] && [ $# -le 4 ] || die "usage: lock <slot> <runId> [wait] [handover]"
   check_slot "$1"
   check_run_id "$2"
-  local wait=${3:-0}
+  local wait=${3:-0} handover=${4:-}
   case "$wait" in ''|*[!0-9]*) die "bad wait '$wait'" ;; esac
+  case "$handover" in ''|handover) ;; *) die "bad lock mode '$handover'" ;; esac
   paused && busy "paused by the owner"
   updating && busy "updating its worker scripts"
   local disk need
@@ -379,7 +416,7 @@ cmd_lock() {
   # (FUSHI_DIST_UPDATE_LOCK: the lock is given back, busy).
   if [ -f "$W/slot.sh" ]; then
     export FUSHI_DIST_UPDATE_LOCK="$W/update/lock"
-    exec bash "$W/slot.sh" take "$dir" "$2" "$wait"
+    exec bash "$W/slot.sh" take "$dir" "$2" "$wait" $handover
   fi
   if ! mkdir .git/fushi-dist/lock 2>/dev/null; then
     if [ -n "$(find .git/fushi-dist/lock -maxdepth 0 -mmin +$STALE_MIN)" ]; then
@@ -402,6 +439,15 @@ cmd_lock() {
   echo "locked $dir"
 }
 
+# Not checked against a tenure (the push comes as git sends it, no `as`),
+# and it need not be: a push writes objects and the refs the scheduler names
+# in it -- refs/dist/<its tenure>, its own, and refs/dist/base, a hint for
+# the next push's negotiation that any commit serves -- never the work tree,
+# the index, HEAD or the lock. A run whose lock went to another run between
+# batches pushes into its own ref at most; its next step (`as <tenure>
+# prepare`) is refused, so nothing it pushed is ever checked out, and the
+# other run's checkout and refs are not touched (receive-pack takes git's own
+# ref locks; no gc runs inside it).
 cmd_receive() {
   # git push sends: git-receive-pack 'work' (or 'work-N').
   local rel
@@ -416,105 +462,6 @@ cmd_receive() {
   exec git -c receive.autogc=false receive-pack "$dir"
 }
 
-checkout_snapshot() {
-  git checkout -q --detach --force "$1" &&
-    git clean -qfd -e 'native/*/prebuilt/' -e 'native/*/target/'
-}
-
-# Process $1 and every descendant of it, one pid per line (Git Bash has no
-# pgrep; its msys processes say their parent in /proc/<pid>/ppid).
-tree_of() {
-  local child f pp
-  echo "$1"
-  if command -v pgrep > /dev/null 2>&1; then
-    for child in $(pgrep -P "$1" 2>/dev/null); do
-      tree_of "$child"
-    done
-    return 0
-  fi
-  for f in /proc/[0-9]*/ppid; do
-    pp=
-    read -r pp 2>/dev/null < "$f" || true
-    [ "$pp" = "$1" ] || continue
-    f=${f%/ppid}
-    tree_of "${f#/proc/}"
-  done
-}
-
-# Runs <command...> (a shell function; the checkout's directory is the
-# current one), a step that prints nothing while it works and has no watch
-# in front of it. So the step is bound here, like a prepare is by its
-# watch:
-#   * every DIST_ALIVE_EVERY seconds (30) one line says it is still at it --
-#     the coordinator's silence limit counts from that line on, and a write
-#     that fails means the coordinator is gone;
-#   * after DIST_CHECKOUT_MAX seconds (900, the ceiling the same step has
-#     for a trusted worker) it has hung.
-# Either way the step is killed, the run's lock is given up, and the shim
-# leaves with 76 `stalled: ...` / 77. Otherwise: the command's exit code.
-quiet_step() { # <what> <command...>
-  local what=$1 max=${DIST_CHECKOUT_MAX:-900} every=${DIST_ALIVE_EVERY:-30}
-  local state=.git/fushi-dist owner pid dog rc why winpid victims v
-  shift
-  owner=$(cat "$state/lock/owner" 2>/dev/null)
-  rm -f "$state/step.ended"
-  "$@" < /dev/null &
-  pid=$!
-  (
-    trap '' PIPE
-    t=0
-    # The sleep has no part of the session: it may outlive this loop.
-    while sleep "$every" > /dev/null 2>&1; do
-      t=$((t + every))
-      if [ "$t" -ge "$max" ]; then
-        echo stalled > "$state/step.ended"
-      elif ! echo "    .. $what: ${t}s in" 2> /dev/null; then
-        echo session > "$state/step.ended"
-      else
-        continue
-      fi
-      # Gathered before the first signal: a parent that dies hands its
-      # children on. On Windows each msys descendant's Windows tree goes too
-      # (git.exe and what it starts are only there; an exec'd msys program
-      # only in the msys tree) -- `taskkill.exe` by its full name, a stray
-      # file called `taskkill` on the PATH would be run instead.
-      victims=$(tree_of "$pid")
-      if [ "$(os_kind)" = windows ]; then
-        for v in $victims; do
-          winpid=$(cat "/proc/$v/winpid" 2>/dev/null) &&
-            taskkill.exe //F //T //PID "$winpid" > /dev/null 2>&1
-        done
-      fi
-      # shellcheck disable=SC2086 # one pid per word
-      kill -TERM $victims 2>/dev/null
-      sleep 2 > /dev/null 2>&1
-      # shellcheck disable=SC2086
-      kill -KILL $victims 2>/dev/null
-      exit 0
-    done
-  ) < /dev/null &
-  dog=$!
-  # bash 3.2 (macOS) reports a child a signal ended from inside `wait`, on
-  # the step's stderr; the builtin writes nothing else (worker_proc.sh
-  # wp_wait, which this standalone script does not source).
-  wait "$pid" 2>/dev/null
-  rc=$?
-  why=$(cat "$state/step.ended" 2>/dev/null)
-  if [ -z "$why" ]; then
-    kill "$dog" 2>/dev/null
-    return "$rc"
-  fi
-  # The watchdog ended the step: let it finish (KILL after TERM).
-  wait "$dog" 2>/dev/null
-  rm -f "$state/step.ended"
-  if [ -n "$owner" ] && [ "$(cat "$state/lock/owner" 2>/dev/null)" = "$owner" ]; then
-    rm -rf "$state/lock"
-  fi
-  [ "$why" = stalled ] || exit 77
-  echo "stalled: $what ran past its ${max}s ceiling and was killed" >&2
-  exit 76
-}
-
 cmd_prepare() {
   [ $# -eq 2 ] || die "usage: prepare <slot> <sha>"
   check_slot "$1"
@@ -525,15 +472,17 @@ cmd_prepare() {
   cd "$dir" || die "no checkout"
   local prepare
   prepare=$(installed_script worker_prepare.sh) || exit "$EX_REFUSED"
-  quiet_step checkout checkout_snapshot "$2" || die "checkout $2 failed"
   load_prepare_env
   local -a env=(${prep_env[@]+"${prep_env[@]}"})
   [ "$1" != 1 ] && env+=("DIST_NATIVE_PEER=$W/work")
-  # The prepare runs in front of this connection under worker_watch.sh: the
-  # watch passes the output on as it comes, keeps the command's own output
-  # (and any daemon it leaves behind) on a file, and ends the prepare once
-  # the connection is gone.
-  exec env ${env[@]+"${env[@]}"} DIST_CHECKOUT="$dir" bash "$prepare" < /dev/null
+  # The prepare -- the checkout its first phase -- runs in front of this
+  # connection under worker_watch.sh: the watch is the checkout's holder from
+  # its first command on, passes the output on as it comes, keeps the
+  # command's own output (and any daemon it leaves behind) on a file, ends
+  # the prepare once a phase stalls or the connection is gone, and then
+  # gives the lock up.
+  exec env ${env[@]+"${env[@]}"} DIST_TENURE="$tenure" DIST_CHECKOUT="$dir" \
+    bash "$prepare" "$2" < /dev/null
 }
 
 cmd_run() {
@@ -563,7 +512,7 @@ cmd_run() {
   cd "$dir" || die "no checkout"
   # worker_run.sh reads the test files from stdin and accepts only
   # test/<...>_test.dart paths that exist in this checkout.
-  DIST_CHECKOUT="$dir" exec bash "$script" "$concurrency" "$@"
+  DIST_TENURE="$tenure" DIST_CHECKOUT="$dir" exec bash "$script" "$concurrency" "$@"
 }
 
 cmd_analyze() {
@@ -592,7 +541,7 @@ cmd_analyze() {
   # the paths from stdin, and accepts only existing paths inside fushi/ or
   # packages/<name>/ of this checkout (dist_plan.dart
   # kDistAnalyzeRepoPathPattern).
-  DIST_CHECKOUT="$dir" exec bash "$script" "$@"
+  DIST_TENURE="$tenure" DIST_CHECKOUT="$dir" exec bash "$script" "$@"
 }
 
 cmd_build() {
@@ -619,7 +568,8 @@ cmd_build() {
   script=$(installed_script worker_build.sh) || exit "$EX_REFUSED"
   cd "$dir" || die "no checkout"
   load_prepare_env
-  exec env ${prep_env[@]+"${prep_env[@]}"} DIST_CHECKOUT="$dir" bash "$script" "$@"
+  exec env ${prep_env[@]+"${prep_env[@]}"} DIST_TENURE="$tenure" DIST_CHECKOUT="$dir" \
+    bash "$script" "$@"
 }
 
 cmd_kill() {
@@ -700,7 +650,7 @@ GIT_ENV_KEEP='PATH SYSTEMROOT WINDIR TEMP TMP'
 GIT_ENV_PROXY='HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY'
 
 # $1 (a variable name) is one of GIT_ENV_PROXY, in any case. No process
-# per call: sgit asks it of every variable of the environment.
+# per call: safe_git asks it of every variable of the environment.
 proxy_env_name() {
   local p hit=1 was=
   shopt -q nocasematch && was=1
@@ -712,7 +662,7 @@ proxy_env_name() {
   return $hit
 }
 
-sgit() {
+safe_git() {
   local -a keep=()
   local v kv
   for v in $GIT_ENV_KEEP; do
@@ -774,7 +724,7 @@ scripts_version_of() { # <dir> <manifest>
     [ -n "$dest" ] && [ -f "$1/$dest" ] && present+=("$1/$dest")
   done <<< "$entries"
   if [ ${#present[@]} -gt 0 ]; then
-    out=$(sgit --git-dir=/dev/null hash-object --no-filters -- "${present[@]}" 2>/dev/null < /dev/null) ||
+    out=$(safe_git --git-dir=/dev/null hash-object --no-filters -- "${present[@]}" 2>/dev/null < /dev/null) ||
       { echo unreadable; return 0; }
     # No mapfile: macOS's /bin/bash is 3.2.
     while IFS= read -r line; do blobs+=("$line"); done <<< "$out"
@@ -789,7 +739,7 @@ scripts_version_of() { # <dir> <manifest>
       lines+="$dest missing"$'\n'
     fi
   done <<< "$entries"
-  printf '%s' "$lines" | sgit --git-dir=/dev/null hash-object --stdin
+  printf '%s' "$lines" | safe_git --git-dir=/dev/null hash-object --stdin
 }
 
 # A checkout lock someone holds now: its heartbeat is younger than the
@@ -834,14 +784,19 @@ update_failed() {
 # everything it started (macOS has no `timeout`). Redirect the call; the
 # command inherits.
 limited() { # <seconds> <command...>
-  local max=$1 pid t=0 winpid
+  # Looked at every tenth of a second: a command that ends at once (a shim
+  # answering hello) is not held to a whole second. The deadline is on the
+  # clock ($SECONDS), not a count of looks, so what each look costs (a
+  # `sleep` process; tens of ms in Git Bash) does not stretch it; the +1
+  # makes it at least <seconds> whatever fraction of a second has passed.
+  local end=$((SECONDS + $1 + 1)) pid winpid
   shift
   set -m
   "$@" &
   pid=$!
   set +m
   while kill -0 "$pid" 2>/dev/null; do
-    if [ "$t" -ge "$max" ]; then
+    if [ "$SECONDS" -ge "$end" ]; then
       if [ "$(os_kind)" = windows ]; then
         winpid=$(cat "/proc/$pid/winpid" 2>/dev/null) &&
           taskkill.exe //F //T //PID "$winpid" > /dev/null 2>&1
@@ -851,8 +806,7 @@ limited() { # <seconds> <command...>
       wait "$pid" 2>/dev/null
       return 124
     fi
-    sleep 1
-    t=$((t + 1))
+    sleep 0.1
   done
   wait "$pid" 2>/dev/null
 }
@@ -897,14 +851,14 @@ do_update() { # <force>
   # Only the trees of develop's tip, then the few files: a few MB. A
   # transfer that stalls for a minute is given up (macOS has no `timeout`).
   local repo="$tmp/repo"
-  sgit clone --quiet --bare --depth 1 --filter=blob:none --single-branch \
+  safe_git clone --quiet --bare --depth 1 --filter=blob:none --single-branch \
     --branch "$UPDATE_BRANCH" "$UPDATE_URL" "$repo" < /dev/null > "$tmp/git.log" 2>&1 ||
     update_failed "fetching $UPDATE_URL $UPDATE_BRANCH failed: $(tail -1 "$tmp/git.log" | tr -d '\r')"
   local commit
-  commit=$(sgit --git-dir="$repo" rev-parse --verify -q 'HEAD^{commit}' < /dev/null) ||
+  commit=$(safe_git --git-dir="$repo" rev-parse --verify -q 'HEAD^{commit}' < /dev/null) ||
     update_failed "$UPDATE_BRANCH has no commit"
   mkdir "$tmp/new" || update_failed "no temp dir"
-  sgit --git-dir="$repo" show "$commit:$UPDATE_DIR/$UPDATE_MANIFEST" \
+  safe_git --git-dir="$repo" show "$commit:$UPDATE_DIR/$UPDATE_MANIFEST" \
     > "$tmp/manifest" 2> "$tmp/git.log" < /dev/null ||
     update_failed "$UPDATE_BRANCH $commit has no $UPDATE_DIR/$UPDATE_MANIFEST"
   local entries src dest
@@ -915,7 +869,7 @@ do_update() { # <force>
     update_failed "$UPDATE_MANIFEST at $commit does not list the shim and itself"
   fi
   while read -r src dest; do
-    sgit --git-dir="$repo" show "$commit:$UPDATE_DIR/$src" > "$tmp/new/$dest" \
+    safe_git --git-dir="$repo" show "$commit:$UPDATE_DIR/$src" > "$tmp/new/$dest" \
       2> "$tmp/git.log" < /dev/null ||
       update_failed "$commit has no $UPDATE_DIR/$src"
     case "$dest" in
@@ -997,6 +951,19 @@ grep -Eq '^[A-Za-z0-9_ ,.:=+-]+$' <<< "$request" ||
 read -r -a words <<< "$request"
 verb=${words[0]:-}
 args=("${words[@]:1}")
+# The nonce of the step's exit line, for worker_proc.sh (which takes it out
+# of the environment before the work starts); only on a step that works.
+if [ "$verb" = exit-line ]; then
+  [ ${#args[@]} -ge 2 ] && [[ "${args[0]}" =~ ^[0-9a-f]{16,64}$ ]] ||
+    die "usage: exit-line <nonce> <step> ..."
+  case "${args[1]}" in
+    prepare|run|analyze|build|as) ;;
+    *) die "not allowed with an exit line: ${args[1]}" ;;
+  esac
+  export DIST_EXIT_NONCE="${args[0]}"
+  verb=${args[1]}
+  args=("${args[@]:2}")
+fi
 case "$verb" in
   hello) cmd_hello ${args[@]+"${args[@]}"} ;;
   lock) cmd_lock ${args[@]+"${args[@]}"} ;;
@@ -1007,6 +974,20 @@ case "$verb" in
   kill) cmd_kill ${args[@]+"${args[@]}"} ;;
   finish) cmd_finish ${args[@]+"${args[@]}"} ;;
   update) cmd_update ${args[@]+"${args[@]}"} ;;
+  as)
+    # A step of the run that holds the lock: refused unless it still does.
+    [ ${#args[@]} -ge 2 ] || die "usage: as <runId> <verb> ..."
+    check_run_id "${args[0]}"
+    as_run=${args[0]}
+    rest=("${args[@]:2}")
+    case "${args[1]}" in
+      prepare) cmd_prepare ${rest[@]+"${rest[@]}"} ;;
+      run) cmd_run ${rest[@]+"${rest[@]}"} ;;
+      analyze) cmd_analyze ${rest[@]+"${rest[@]}"} ;;
+      build) cmd_build ${rest[@]+"${rest[@]}"} ;;
+      *) die "not allowed as a step: ${args[1]}" ;;
+    esac
+    ;;
   *) die "not allowed: $verb" ;;
 esac
 # Nothing below: `update` may have replaced this file while it ran.

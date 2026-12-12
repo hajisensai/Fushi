@@ -408,6 +408,9 @@ class SourceReviewDraftStore {
       <String, dynamic>{
         'sentence': context.sentence,
         'cueSentence': context.cueSentence,
+        if (context.subtitleTracks case final SubtitleTrackTexts tracks
+            when !tracks.isEmpty)
+          'subtitleTracks': tracks.toJson(),
         'documentTitle': context.documentTitle,
         'coverPath': context.coverPath,
         'sentenceAudioPath': context.sentenceAudioPath,
@@ -436,6 +439,7 @@ class SourceReviewDraftStore {
     return AnkiMiningContext(
       sentence: json['sentence'] as String,
       cueSentence: json['cueSentence'] as String?,
+      subtitleTracks: SubtitleTrackTexts.fromJson(json['subtitleTracks']),
       documentTitle: json['documentTitle'] as String?,
       coverPath: json['coverPath'] as String?,
       sentenceAudioPath: json['sentenceAudioPath'] as String?,

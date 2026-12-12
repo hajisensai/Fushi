@@ -1,5 +1,5 @@
 /// 清单类同步种类（架构重构 B2，manifest-kind-kernel）：一份能整份交换的规范化 JSON
-/// 清单——合集、标签、作品图谱、在线源条目。
+/// 清单——合集、标签、作品图谱、在线源条目、书的读完标记。
 ///
 /// 「编解码、host 上存的形状、云盘上按设备分文件的命名、本机清单怎么读、LWW 种类怎么并」
 /// **只在这里写一遍**：
@@ -15,6 +15,7 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart'
     show loadLocalCollectionManifest;
@@ -103,6 +104,11 @@ sealed class HostedManifestKind<M extends CanonicalJsonManifest>
 
   /// 本机此刻的清单（host GET 与 client 推送用同一份）。
   Future<M> loadLocal(FushiDatabase db);
+
+  /// host 回给 client 的那份（GET 与 POST 并入后的读回）。默认就是 [loadLocal]；
+  /// 需要额外告诉 client「host 这边的事实」的种类覆写（读完标记带 host 库里有哪些书，
+  /// [BookFinishMarksManifestKind]）。host 的对象接口与后台报文体两条路径都只从这里取。
+  Future<M> loadHostView(FushiDatabase db) => loadLocal(db);
 
   /// 本种类的落地函数写的表（SQL 名）——同步内核的表。全仓只在这里写一次：备份合并的
   /// 门面（app 的 `BackupMergeTarget`）可直写的表与它们不相交（测试守），这些表只经落地
@@ -230,6 +236,50 @@ final class MediaLinksManifestKind extends LwwManifestKind<MediaLinkManifest> {
       mediaLinkManifestCovers(remote, local);
 }
 
+/// 书的读完标记（`book_finish_mark_sync.dart`，BUG-5948）：每本书一对（标记，戳），逐书
+/// 「严格较新的戳胜」，取消同样收敛。漫画卷、PDF 是同一张表的行，一并覆盖。
+final class BookFinishMarksManifestKind
+    extends LwwManifestKind<BookFinishMarkManifest> {
+  const BookFinishMarksManifestKind();
+
+  @override
+  SyncKindId get id => SyncKindId.bookFinishMarks;
+
+  @override
+  String get fileStem => 'book-finish-marks';
+
+  @override
+  String get liveStageLabel => 'book finish marks live sync';
+
+  @override
+  String get cloudStageLabel => 'book finish marks cloud sync';
+
+  @override
+  bool isEmpty(BookFinishMarkManifest manifest) => manifest.marks.isEmpty;
+
+  @override
+  Future<BookFinishMarkManifest> loadLocal(FushiDatabase db) =>
+      loadLocalBookFinishMarkManifest(db);
+
+  /// host 的回包另带库里全部书的 wire 书键（[BookFinishMarkManifest.heldKeys]）：client
+  /// 只推 host 落得了地的标记（[bookFinishMarkManifestCovers]）。
+  @override
+  Future<BookFinishMarkManifest> loadHostView(FushiDatabase db) =>
+      loadLocalBookFinishMarkManifest(db, withHeldBooks: true);
+
+  /// 只写 `epub_books` 的读完标记那一对列（经 `landEpubBookCompleted`）。
+  @override
+  Set<String> get landingTables => const <String>{'epub_books'};
+
+  @override
+  Future<int> apply(FushiDatabase db, BookFinishMarkManifest remote) =>
+      applyBookFinishMarkManifest(db, remote);
+
+  @override
+  bool covers(BookFinishMarkManifest remote, BookFinishMarkManifest local) =>
+      bookFinishMarkManifestCovers(remote, local);
+}
+
 /// 合集（`collection_sync_engine.dart`）：成员并集 + 移出 / 删除墓碑按因果基线裁决 + 手动序
 /// 整合集 LWW。并入要基线，不是 LWW（client 的轮次与 host 的两步合并各自持基线）。
 final class CollectionsManifestKind
@@ -302,6 +352,8 @@ const CollectionsManifestKind kCollectionsManifestKind =
     CollectionsManifestKind();
 const OnlineLibraryManifestKind kOnlineLibraryManifestKind =
     OnlineLibraryManifestKind();
+const BookFinishMarksManifestKind kBookFinishMarksManifestKind =
+    BookFinishMarksManifestKind();
 
 /// 登记表里全部清单类种类（[SyncKind.manifest] 不为空的那些，按表序）。
 List<ManifestKind<CanonicalJsonManifest>> get kManifestKinds =>
@@ -321,6 +373,9 @@ extension ManifestKindCodec<M extends CanonicalJsonManifest>
             MediaLinksManifestKind() => MediaLinkManifest.fromJson(json),
             CollectionsManifestKind() => CollectionManifest.fromJson(json),
             OnlineLibraryManifestKind() => OnlineLibraryManifest.fromJson(json),
+            BookFinishMarksManifestKind() => BookFinishMarkManifest.fromJson(
+              json,
+            ),
           }
           as M;
 

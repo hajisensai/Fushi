@@ -3,7 +3,9 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/specs/download_job_ops.dart';
 import 'package:fushi_cli/src/ops/specs/download_ops.dart';
+import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
     show plexLoginCommands, syncCompareCommands;
@@ -50,6 +52,38 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         configure: _configureBackupRestore,
         build: _backupRestore,
         render: _renderMessage,
+      ),
+      CtlCommandSpec(
+        name: 'points',
+        summary: '列出还原点（更新前 / 回滚前 / 自动备份 / 操作前，加覆盖前快照与检查数据库的备份）',
+        op: RestorePointOps.list,
+        call: _callBackupPoints,
+        render: _renderBackupPoints,
+      ),
+      CtlCommandSpec(
+        name: 'point-restore',
+        summary:
+            '从还原点恢复（--fill 只补回缺的、其余不动；--replace 先拍一份操作前还原点再整体换回；'
+            '完成后 app 重启）',
+        usage: '<id>',
+        configure: _configurePointRestore,
+        op: RestorePointOps.restore,
+        call: _callBackupPointRestore,
+        render: _renderMessage,
+      ),
+      CtlCommandSpec(
+        name: 'auto',
+        summary: '自动备份的设置与最近一次结果（间隔、时间、带哪些文件、文件夹、是否超期）',
+        op: RestorePointOps.autoStatus,
+        call: _callBackupAutoStatus,
+        render: _renderBackupAutoStatus,
+      ),
+      CtlCommandSpec(
+        name: 'auto-run',
+        summary: '立即做一份自动备份还原点（同设置页「立即备份」）',
+        op: RestorePointOps.autoRun,
+        call: _callBackupAutoRun,
+        render: _renderBackupAutoRun,
       ),
     ],
   ),
@@ -170,6 +204,25 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         op: AppDownloadOps.priority,
         call: _callDlPriority,
         render: _renderDlJob,
+      ),
+      CtlCommandSpec(
+        name: 'relocate',
+        summary:
+            '改名 / 移动已完成任务下好的内容（经下载引擎改，做种不断；库路径跟着迁）：'
+            '--to <目录> 移动整个任务，或 --file <下标> --name <新名> 改一个文件',
+        usage: '<jobId>',
+        configure: _configureDlRelocate,
+        op: DownloadJobOps.relocate,
+        call: _callDlRelocate,
+      ),
+      CtlCommandSpec(
+        name: 'import-early',
+        summary:
+            '边下边播：不等下完，把下载中的视频任务提前整理进视频来源并入库'
+            '（没下到的集显示缺失，下完照常补字幕 / 刮削；只对本机任务）',
+        usage: '<jobId>',
+        op: DownloadJobOps.importEarly,
+        call: _callDlImportEarly,
       ),
       CtlCommandSpec(
         name: 'rm',
@@ -578,6 +631,109 @@ CtlRequestSpec _backupRestore(CtlCommandContext c) {
   );
 }
 
+// ── 还原点 / 自动备份 ─────────────────────────────────────────────────
+
+CtlOpCall _callBackupPoints(CtlCommandContext c) => const CtlOpCall();
+
+String _renderBackupPoints(Object? data) => renderCtlTable(
+  data is Map
+      ? <Map<String, Object?>>[
+          for (final Object? row in (data['points'] as List<Object?>? ?? []))
+            if (row is Map)
+              <String, Object?>{
+                ...row.cast<String, Object?>(),
+                'time': row['createdAt'] is int
+                    ? DateTime.fromMillisecondsSinceEpoch(
+                        row['createdAt'] as int,
+                      ).toLocal().toString().substring(0, 16)
+                    : '',
+                'size': _bytes(row['bytes']),
+                'can': <String>[
+                  if (row['canFillIn'] == true) 'fill',
+                  if (row['canReplace'] == true) 'replace',
+                ].join(','),
+              },
+        ]
+      : null,
+  const <(String, String)>[
+    ('id', 'id'),
+    ('类型', 'kind'),
+    ('时间', 'time'),
+    ('大小', 'size'),
+    ('可做', 'can'),
+  ],
+  empty: '（没有还原点）',
+);
+
+void _configurePointRestore(ArgParser parser) {
+  _configureYes(parser);
+  parser
+    ..addFlag('fill', negatable: false, help: '只补回当前数据缺的，已有的不动')
+    ..addFlag(
+      'replace',
+      negatable: false,
+      help: '让数据回到这个还原点（先自动拍一份当前数据的操作前还原点）',
+    );
+}
+
+CtlOpCall _callBackupPointRestore(CtlCommandContext c) {
+  final String id = c.positional(0, 'id');
+  final bool fill = c.flag('fill');
+  final bool replace = c.flag('replace');
+  if (fill == replace) {
+    throw const CtlUsageError('--fill 与 --replace 必须且只能给一个');
+  }
+  _requireYes(c, '从还原点恢复');
+  return CtlOpCall(
+    args: <String, Object?>{
+      RestorePointOps.restoreId.name: id,
+      RestorePointOps.restoreMode.name: fill ? 'fill' : 'replace',
+      RestorePointOps.restoreConfirm.name: true,
+    },
+  );
+}
+
+CtlOpCall _callBackupAutoStatus(CtlCommandContext c) => const CtlOpCall();
+
+String _renderBackupAutoStatus(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? minute = data['preferredMinuteOfDay'];
+  final Object? lastAt = data['lastSuccessAt'];
+  final List<Object?> files =
+      data['categories'] as List<Object?>? ?? const <Object?>[];
+  return <String>[
+    '间隔：${data['interval']}'
+        '${minute is int ? '（${(minute ~/ 60).toString().padLeft(2, '0')}:'
+                  '${(minute % 60).toString().padLeft(2, '0')}）' : ''}',
+    '内容：整库 + 文件 ${files.isEmpty ? '（无）' : files.join(',')}'
+        '${data['srsMedia'] == true ? ' + 复习媒体' : ''}',
+    '文件夹：${data['folder']}',
+    if (data['running'] == true) '正在备份',
+    if (lastAt is int)
+      '上次成功：${DateTime.fromMillisecondsSinceEpoch(lastAt).toLocal().toString().substring(0, 16)}'
+          '（${_bytes(data['lastSuccessBytes'])}）',
+    if (data['lastResult'] != null) '上次结果：${data['lastResult']}',
+    if (data['lastError'] != null) '上次错误：${data['lastError']}',
+    if (data['missingData'] case final List<Object?> missing
+        when missing.isNotEmpty)
+      '上次未含：${missing.join(', ')}（复习库待升级时不含复习数据）',
+    '保留：${data['kept']} 份（${_bytes(data['keptBytes'])}）',
+    if (data['overdue'] == true) '已超期，下一次检查时会补做',
+  ].join('\n');
+}
+
+CtlOpCall _callBackupAutoRun(CtlCommandContext c) => const CtlOpCall();
+
+String _renderBackupAutoRun(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  return switch (data['outcome']) {
+    'created' =>
+      '已建还原点 ${data['id']}：${data['path']}（${_bytes(data['bytes'])}）',
+    'skippedNoChanges' => '数据没有变化，没新建还原点',
+    final Object? other => '结果：$other',
+  };
+}
+
 // ── sync ─────────────────────────────────────────────────────────────
 
 CtlRequestSpec _syncLs(CtlCommandContext c) =>
@@ -929,6 +1085,46 @@ String _renderDlTargets(Object? data) {
     ], empty: '（无在线 host）'),
   ].join('\n');
 }
+
+void _configureDlRelocate(ArgParser parser) {
+  parser
+    ..addOption('to', help: '移动：目标目录（app 那台设备上的绝对路径，原样交给 app）')
+    ..addOption('file', help: '改名：种子内文件下标（dl detail 里看）')
+    ..addOption('name', help: '改名：该文件在种子内的新路径（/ 分隔）');
+}
+
+CtlOpCall _callDlRelocate(CtlCommandContext c) {
+  final String? to = c.option('to');
+  final String? file = c.option('file');
+  final String? name = c.option('name');
+  if ((to != null) == (file != null || name != null)) {
+    throw CtlUsageError('要么 --to <目录>，要么 --file <下标> --name <新名>');
+  }
+  final int? index = file == null ? null : int.tryParse(file.trim());
+  if (file != null && (index == null || index < 0)) {
+    throw CtlUsageError('--file 要非负整数：$file');
+  }
+  if (to == null && name == null) throw CtlUsageError('改名要同时给 --name');
+  // --to 是 app 那台设备上的目录：CLI 可能连着另一台 host，不能按 CLI 的工作目录解析，
+  // 原样交过去，由 app 按它自己的平台判是不是绝对路径。
+  if (to != null && to.trim().isEmpty) throw CtlUsageError('--to 不能为空');
+  return CtlOpCall(
+    pathArgs: <String, String>{
+      DownloadJobOps.id.name: c.positional(0, 'jobId').trim(),
+    },
+    args: <String, Object?>{
+      if (to != null) DownloadJobOps.moveTo.name: to.trim(),
+      DownloadJobOps.fileIndex.name: ?index,
+      DownloadJobOps.name.name: ?name,
+    },
+  );
+}
+
+CtlOpCall _callDlImportEarly(CtlCommandContext c) => CtlOpCall(
+  pathArgs: <String, String>{
+    DownloadJobOps.id.name: c.positional(0, 'jobId').trim(),
+  },
+);
 
 void _configureDlRm(ArgParser parser) {
   _configureYes(parser);

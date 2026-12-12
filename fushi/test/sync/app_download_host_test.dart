@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart'
     show VideoDownloadPathMapping;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -108,7 +109,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', deviceName: 'PC'),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     return server;
   }
 
@@ -165,8 +166,8 @@ void main() {
     expect(job, isNotNull);
     expect(job!.title, 'A Novel');
     expect(
-      job.organizationPolicy,
-      manualDiscoveryOrganizationPolicy(DiscoveryMediaKind.novel),
+      job.organization,
+      const DiscoveryImportOrganization(DiscoveryMediaKind.novel),
     );
     expect(job.targetSourceId, isNull, reason: '非视频域不需要受管视频来源');
     expect(
@@ -295,7 +296,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: p.basename(downloaded.path),
         currentRelativePath: p.basename(downloaded.path),
-        finalAbsolutePath: Value<String?>(downloaded.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(downloaded.path),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -343,7 +346,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: p.basename(downloaded.path),
           currentRelativePath: p.basename(downloaded.path),
-          finalAbsolutePath: Value<String?>(downloaded.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(downloaded.path),
+          ),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
           createdAt: now,

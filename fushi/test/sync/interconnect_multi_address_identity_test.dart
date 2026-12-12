@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,10 @@ import 'package:http/testing.dart';
 FushiDatabase _testDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
+/// 只看这一行时的身份（单测里没有别的配对行可认领）。
+HostIdentity? _own(FushiClientUrl row) =>
+    HostIdentity.of(row, <FushiClientUrl>[row]);
+
 void main() {
   setUp(resetInterconnectRaceCache);
 
@@ -32,10 +37,15 @@ void main() {
         token: 'T',
         hostId: 'A',
       );
-      expect(sourcePeerPairingIdentity(lan), sourcePeerPairingIdentity(v6));
       expect(
-        sourcePeerPairingIdentity(lan),
-        isNot(sourcePeerPairingIdentity(lan.copyWith(token: 'OTHER'))),
+        sourcePeerPairingIdentity(lan, _own(lan)),
+        sourcePeerPairingIdentity(v6, _own(v6)),
+      );
+      expect(
+        sourcePeerPairingIdentity(lan, _own(lan)),
+        isNot(
+          sourcePeerPairingIdentity(lan.copyWith(token: 'OTHER'), _own(lan)),
+        ),
       );
     });
 
@@ -45,11 +55,11 @@ void main() {
         token: 'T',
       );
       expect(
-        sourcePeerPairingIdentity(legacy),
+        sourcePeerPairingIdentity(legacy, _own(legacy)),
         legacySourcePeerPairingIdentity(legacy),
       );
       expect(
-        sourcePeerPairingIdentity(legacy.copyWith(hostId: 'A')),
+        sourcePeerPairingIdentity(legacy, const HostIdentity.hostId('A')),
         isNot(legacySourcePeerPairingIdentity(legacy)),
         reason: '学到 hostId 后 v2 不同——续草稿时两种都要认',
       );

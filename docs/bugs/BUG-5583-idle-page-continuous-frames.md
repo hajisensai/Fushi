@@ -4,3 +4,4 @@
 - **[ ] ① 未修复** — 下一步：生产 binding（`FushiWidgetsFlutterBinding`）的要帧归因 `fcb=` / `fvis=` 在 itest 的 binding 下不生效，要在真 app（状态监测）或给 itest 补等价钩子拿到要帧来源再修。
 - **[ ] ② 未加自动化测试** —
 - **备注**：BUG-5582 的转场快照不受影响（快照期间子树重绘不重拍）。
+- **同类证据（2026-11-30，BUG-5625 复现时）**：Linux Flatpak `ce37fe5`，Mesa llvmpipe（Xvfb 与嵌套 Niri 都一样）：引导页、主页静止时整个进程每 10 秒吃 75～84 秒 CPU（llvmpipe 线程持续光栅化），说明主页 / 引导页静止时也在持续出帧，不只视频库页。软件渲染下这直接让界面发卡。

@@ -15,7 +15,7 @@ import 'package:fushi_core/fushi_core.dart' show BookTagRow;
 import 'package:fushi_engine/media/collections/shelf_sort.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_layout.dart';
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_scope_bar.dart';
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_title_menu.dart';

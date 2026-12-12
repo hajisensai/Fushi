@@ -7,13 +7,13 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/providers/openai_compatible_tts_provider.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -27,17 +27,22 @@ import 'package:fushi_engine/tts/tts_reject_split.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/cast_substitutions_page.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_lines_page.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_run.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_chapter_audio.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_rate_limit_panel.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
@@ -52,8 +57,6 @@ import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
@@ -63,7 +66,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -71,11 +73,11 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 export 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 
@@ -107,17 +109,8 @@ class TtsStudioPage extends StatefulWidget {
   State<TtsStudioPage> createState() => _TtsStudioPageState();
 }
 
-/// 计划里一章的统计（只列有句子的章）。
-class _StudioChapter {
-  _StudioChapter(this.section, this.label);
-
-  final int section;
-  final String label;
-  int sentences = 0;
-  int chars = 0;
-}
-
-class _TtsStudioPageState extends State<TtsStudioPage> {
+class _TtsStudioPageState extends State<TtsStudioPage>
+    with StateResourceScope<TtsStudioPage> {
   late final TtsServices _tts = TtsServices.of(widget.appModel.prefsRepo);
   late final TtsRenderQueue _queue = ttsRenderQueueFor(widget.appModel);
 
@@ -126,10 +119,27 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
 
   ({EpubBookRow row, EpubBook book})? _loaded;
   bool _bookMissing = false;
-  bool _hasAudiobook = false;
+
+  /// 这本书现有的有声书（制作出来的按章认，见 `tts_chapter_set.dart`）。
+  TtsExistingAudiobook _existing = const TtsExistingAudiobook.none();
+
+  /// 各章的音频状态（只有制作出来的有声书才按章算）；[_audioStatesGeneration] 丢掉
+  /// 过时的结果。
+  Map<int, TtsChapterAudioState> _audioStates =
+      const <int, TtsChapterAudioState>{};
+  int _audioStatesGeneration = 0;
+
+  /// 本机 ffmpeg 有没有 loudnorm（打开制作台时查一次）。
+  late final Future<bool> _loudnormAvailable = ttsStudioLoudnormAvailable()
+      .catchError((Object _) => false);
+
+  bool get _hasAudiobook => _existing.kind != TtsExistingAudiobookKind.none;
+
+  /// 这次制作会原样保留的、已有音频的章数（没选的那些）。
+  int get _keptCount => ttsChaptersKeptByRun(_existing, _selected).length;
 
   TtsBookPlan? _plan;
-  List<_StudioChapter> _chapters = const <_StudioChapter>[];
+  List<TtsStudioChapter> _chapters = const <TtsStudioChapter>[];
   bool _planning = false;
   bool _planFailed = false;
   int _planGeneration = 0;
@@ -142,7 +152,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   bool _starting = false;
 
   /// 文本处理规则（与设置页同一份）变了：发音词典 / 合成前替换改了合成文本，重建计划。
-  StreamSubscription<TtsTextRuleKind>? _textRulesSub;
 
   /// 在线声音的限流参数（沿用本书上一次任务的选择）：null = 声音预设自己的并发。
   int? _onlineConcurrency;
@@ -197,9 +206,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   TtsPausePreset _pause = TtsPausePreset.standard;
   bool _loudness = true;
 
-  bool _exporting = false;
-  double? _exportProgress;
-
   /// 当前显示的步骤：本书已有任务时直接落到「结果」，否则从「内容」开始。
   late TtsStudioStep _step = _queue.latestFor(widget.bookKey) == null
       ? TtsStudioStep.content
@@ -208,25 +214,26 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   @override
   void initState() {
     super.initState();
-    final TtsRenderJob? last = _queue.latestFor(widget.bookKey);
-    if (last != null) {
-      _pause = TtsPausePreset.parse(last.pausePreset);
-      _loudness = last.normalizeLoudness;
-      _onlineConcurrency = last.onlineConcurrency;
-      _sentenceGapMs = last.sentenceGapMs;
-      _rateLimitAction = last.rateLimitAction;
-    }
+    final TtsStudioRenderOptions last = TtsStudioRenderOptions.fromLastJob(
+      _queue.latestFor(widget.bookKey),
+    );
+    _pause = last.pause;
+    _loudness = last.normalizeLoudness;
+    _onlineConcurrency = last.onlineConcurrency;
+    _sentenceGapMs = last.sentenceGapMs;
+    _rateLimitAction = last.rateLimitAction;
     _reloadPresets(preferJobPreset: true);
-    _textRulesSub = _tts.textRules.changes.listen((TtsTextRuleKind kind) {
-      if (kind == TtsTextRuleKind.postRecognition || !mounted) return;
-      unawaited(_rebuildPlan());
-    });
+    ownSubscription(
+      _tts.textRules.changes.listen((TtsTextRuleKind kind) {
+        if (kind == TtsTextRuleKind.postRecognition || !mounted) return;
+        unawaited(_rebuildPlan());
+      }),
+    );
     unawaited(_loadBook());
   }
 
   @override
   void dispose() {
-    unawaited(_textRulesSub?.cancel());
     _annotateCancelled = true;
     _previewCancel?.cancel();
     unawaited(_releasePreview());
@@ -243,11 +250,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
 
   bool get _voiceUsable {
     final TtsVoicePreset? preset = _preset;
-    final TtsProviderDescriptor? descriptor = _descriptor;
-    return preset != null &&
-        descriptor != null &&
-        descriptor.isAvailable &&
-        descriptor.validate(preset).isEmpty;
+    return preset != null && ttsVoiceCheck(_tts, preset).usable;
   }
 
   void _reloadPresets({bool preferJobPreset = false}) {
@@ -256,18 +259,14 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       _tts,
       widget.appModel,
     );
-    String? id = _presetId;
-    if (preferJobPreset) {
-      id = _queue.latestFor(widget.bookKey)?.presetId;
-    }
-    if (id == null || !presets.any((TtsVoicePreset p) => p.id == id)) {
-      id = _tts.store.activePreset()?.id;
-    }
-    if (id == null || !presets.any((TtsVoicePreset p) => p.id == id)) {
-      id = presets.isEmpty ? null : presets.first.id;
-    }
     _presets = presets;
-    _presetId = id;
+    _presetId = ttsStudioDefaultPresetId(
+      presets: presets,
+      preferredPresetId: preferJobPreset
+          ? _queue.latestFor(widget.bookKey)?.presetId
+          : _presetId,
+      activePresetId: _tts.store.activePreset()?.id,
+    );
   }
 
   Future<void> _loadBook() async {
@@ -276,9 +275,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       db,
       widget.bookKey,
     );
-    final Audiobook? existing = await AudiobookRepository(
-      db,
-    ).findByBookKey(widget.bookKey);
+    final TtsExistingAudiobook existing = await _readExisting();
     final TtsCastBundle bundle = await _loadCastBundle();
     final int unvoiced = await _loadUnvoicedCount();
     if (!mounted) return;
@@ -292,9 +289,62 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       }
       _loaded = loaded;
       _bookMissing = loaded == null;
-      _hasAudiobook = existing != null;
+      _existing = existing;
     });
     await _rebuildPlan();
+  }
+
+  /// 读这本书现有的有声书（与 `tts.studio.*` 操作同一个判据）。
+  Future<TtsExistingAudiobook> _readExisting() =>
+      readTtsStudioExistingAudiobook(widget.appModel.database, widget.bookKey);
+
+  /// 任务做完后重读现有有声书与各章状态；用户没动过选择时按新的状态重选默认章。
+  Future<void> _reloadExisting() async {
+    final TtsExistingAudiobook existing = await _readExisting();
+    if (!mounted) return;
+    setState(() {
+      _existing = existing;
+      if (!_selectionTouched && _chapters.isNotEmpty) {
+        _selected = ttsStudioDefaultSelection(
+          sections: <int>[
+            for (final TtsStudioChapter c in _chapters) c.section,
+          ],
+          existing: existing,
+        );
+      }
+    });
+    await _refreshAudioStates();
+  }
+
+  /// 按现在的计划 / 默认声音 / 停顿 / 响度 / 选角表重算各章的音频状态。
+  Future<void> _refreshAudioStates() async {
+    final TtsBookPlan? plan = _plan;
+    final String? presetId = _presetId;
+    final int generation = ++_audioStatesGeneration;
+    if (plan == null || presetId == null || !_existing.isGenerated) {
+      if (_audioStates.isNotEmpty) {
+        setState(() => _audioStates = const <int, TtsChapterAudioState>{});
+      }
+      return;
+    }
+    try {
+      final Map<int, TtsChapterAudioState> states =
+          await loadTtsStudioChapterStates(
+            appModel: widget.appModel,
+            tts: _tts,
+            existing: _existing,
+            basePlan: plan,
+            bundle: (cast: _cast, series: _series),
+            defaultPresetId: presetId,
+            pause: _pause,
+            normalizeLoudness: _loudness,
+            loudnormAvailable: await _loudnormAvailable,
+          );
+      if (!mounted || generation != _audioStatesGeneration) return;
+      setState(() => _audioStates = states);
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('TtsStudio.chapterStates', e, stack);
+    }
   }
 
   Future<void> _rebuildPlan() async {
@@ -308,18 +358,26 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     try {
       final TtsBookPlan plan = await buildStudioPlan(loaded.book, _tts);
       if (!mounted || generation != _planGeneration) return;
-      final List<_StudioChapter> chapters = _chaptersOf(loaded.book, plan);
+      final List<TtsStudioChapter> chapters = ttsStudioChapters(
+        loaded.book,
+        plan,
+      );
       final Set<int> sections = <int>{
-        for (final _StudioChapter c in chapters) c.section,
+        for (final TtsStudioChapter c in chapters) c.section,
       };
       setState(() {
         _plan = plan;
         _chapters = chapters;
+        // 没动过选择时：已有制作出来的章就只选还没有音频的章，否则全选。
         _selected = _selectionTouched
             ? _selected.intersection(sections)
-            : sections;
+            : ttsStudioDefaultSelection(
+                sections: sections,
+                existing: _existing,
+              );
         _planning = false;
       });
+      unawaited(_refreshAudioStates());
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.buildPlan', e, stack);
       if (!mounted || generation != _planGeneration) return;
@@ -328,38 +386,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
         _planFailed = true;
       });
     }
-  }
-
-  static List<_StudioChapter> _chaptersOf(EpubBook book, TtsBookPlan plan) {
-    final Map<int, String> tocLabels = <int, String>{};
-    void walk(List<EpubTocItem> items) {
-      for (final EpubTocItem item in items) {
-        final int index = book.chapterIndexForHref(item.href);
-        final String label = item.label.trim();
-        if (index >= 0 && label.isNotEmpty) {
-          tocLabels.putIfAbsent(index, () => label);
-        }
-        walk(item.children);
-      }
-    }
-
-    walk(book.toc);
-    final Map<int, _StudioChapter> bySection = <int, _StudioChapter>{};
-    for (final TtsPlanSentence s in plan.sentences) {
-      final _StudioChapter chapter = bySection.putIfAbsent(
-        s.section,
-        () => _StudioChapter(
-          s.section,
-          tocLabels[s.section] ?? t.auto_chapter(n: bySection.length + 1),
-        ),
-      );
-      chapter
-        ..sentences += 1
-        ..chars += s.text.length;
-    }
-    return bySection.values.toList()..sort(
-      (_StudioChapter a, _StudioChapter b) => a.section.compareTo(b.section),
-    );
   }
 
   /// 声音选择弹窗的候选（声音预设 + 声音包）。
@@ -393,6 +419,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     );
     if (picked == null || !mounted) return;
     setState(() => _presetId = picked);
+    unawaited(_refreshAudioStates());
   }
 
   Future<void> _openVoiceSettings() async {
@@ -415,7 +442,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     setState(() {
       _selectionTouched = true;
       _selected = all
-          ? <int>{for (final _StudioChapter c in _chapters) c.section}
+          ? <int>{for (final TtsStudioChapter c in _chapters) c.section}
           : <int>{};
     });
   }
@@ -424,7 +451,9 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     final TtsVoicePreset? preset = _preset;
     final ({EpubBookRow row, EpubBook book})? loaded = _loaded;
     if (preset == null || loaded == null || _selected.isEmpty) return;
-    if (_hasAudiobook) {
+    // 只有导入的有声书会被整组替换；制作出来的有声书只换这次做的章（其余保留，
+    // 见 [ttsChaptersKeptByRun]，制作步骤里有提示）。
+    if (_existing.kind == TtsExistingAudiobookKind.imported) {
       final bool confirmed = await showFushiConfirmDialog(
         context: context,
         title: t.audiobook_studio_title,
@@ -434,23 +463,31 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       );
       if (!confirmed || !mounted) return;
     }
-    final bool all = _selected.length == _chapters.length;
     setState(() => _starting = true);
     try {
-      await _queue.enqueue(
+      await enqueueTtsStudioRender(
+        queue: _queue,
         bookKey: widget.bookKey,
-        title: loaded.row.title.isEmpty ? loaded.book.title : loaded.row.title,
-        presetId: preset.id,
-        sections: all ? const <int>[] : (_selected.toList()..sort()),
-        verify: _verify && isAsrSupported,
-        pausePreset: _pause.name,
-        normalizeLoudness: _loudness,
-        onlineConcurrency: _onlineConcurrency,
-        sentenceGapMs: _sentenceGapMs,
-        rateLimitAction: _rateLimitAction,
+        title: ttsStudioBookTitle(loaded.row, loaded.book),
+        voice: ttsVoiceCheck(_tts, preset),
+        chapters: _chapters,
+        selected: _selected,
+        verify: _verify,
+        verifySupported: isAsrSupported,
+        options: TtsStudioRenderOptions(
+          pause: _pause,
+          normalizeLoudness: _loudness,
+          onlineConcurrency: _onlineConcurrency,
+          sentenceGapMs: _sentenceGapMs,
+          rateLimitAction: _rateLimitAction,
+        ),
       );
       // 排进队列后切到「结果」看进度。
       if (mounted) setState(() => _step = TtsStudioStep.result);
+    } on TtsStudioStartRejected catch (e) {
+      // 开始按钮已按同一组条件置灰，走到这里是状态在按下前一刻变了（别处排了任务、
+      // 声音被删掉……）。
+      FushiToast.show(msg: ttsRenderFailureText(e.code));
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -459,11 +496,16 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   Future<void> _regenerate(TtsRenderJob job) async {
     if (_regenSelected.isEmpty) return;
     await _reseedSelected();
+    final TtsBookPlan? plan = _plan;
+    // 只重做含这些句子的章，其余章入库时原样保留（合并）。
+    final List<int> sections = plan == null
+        ? job.sections
+        : ttsSectionsOfSentences(plan.sentences, _regenSelected);
     await _queue.enqueue(
       bookKey: job.bookKey,
       title: job.title,
       presetId: job.presetId,
-      sections: job.sections,
+      sections: sections,
       verify: job.verify,
       regenerate: _regenSelected.toList()..sort(),
       pausePreset: job.pausePreset,
@@ -525,6 +567,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       _series = bundle.series;
       _unvoicedCount = unvoiced;
     });
+    unawaited(_refreshAudioStates());
   }
 
   Future<int> _loadUnvoicedCount() async {
@@ -572,24 +615,15 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   }
 
   /// 默认声音或任一角色的声音走在线服务。
-  bool get _usesOnlineVoice {
-    final Set<String> ids = <String>{
-      if (_presetId case final String id) id,
-      ..._cast.voices.values,
-      for (final TtsCastLine line in _cast.lines.values) ?line.voice,
-      ...?_series?.voices.byCharacter.values,
-      ?_series?.voices.narrationVoice,
-      ?_series?.voices.defaultVoice,
-    };
-    for (final TtsVoicePreset p in _presets) {
-      if (!ids.contains(p.id)) continue;
-      if (_tts.productionDescriptor(p.providerId)?.category ==
-          TtsProviderCategory.online) {
-        return true;
-      }
-    }
-    return false;
-  }
+  bool get _usesOnlineVoice => ttsStudioOnlineVoices(
+    ids: ttsStudioRenderVoiceIds(
+      defaultPresetId: _presetId,
+      cast: _cast,
+      series: _series,
+    ),
+    presets: _presets,
+    check: (TtsVoicePreset p) => ttsVoiceCheck(_tts, p),
+  ).isNotEmpty;
 
   Future<void> _annotate({required bool again}) async {
     final TtsBookPlan? plan = _plan;
@@ -921,11 +955,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       widget.appModel,
     ).load(widget.bookKey);
     final TtsCastBundle bundle = await _loadCastBundle();
-    final Map<String, TtsPlanSentence> byId = <String, TtsPlanSentence>{
-      for (final TtsPlanSentence s
-          in _plan?.sentences ?? const <TtsPlanSentence>[])
-        ttsSentenceLineId(s): s,
-    };
     if (mounted) {
       setState(() {
         _cast = bundle.cast;
@@ -933,16 +962,11 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
         _unvoicedCount = ledger.length;
       });
     }
-    return <TtsUnvoicedLineView>[
-      for (final CastVoicingEntry e in ledger.entries.values)
-        if (byId[e.lineId] case final TtsPlanSentence s)
-          (
-            lineId: e.lineId,
-            text: bundle.cast.sayFor(s.section, s.matchStart) ?? s.text,
-            code: e.lastAttempt?.code,
-            attempts: e.attempts.length,
-          ),
-    ];
+    return ttsUnvoicedLineViews(
+      ledger: ledger,
+      cast: bundle.cast,
+      sentences: _plan?.sentences ?? const <TtsPlanSentence>[],
+    );
   }
 
   Future<TtsBackfillResult> _backfill(
@@ -994,36 +1018,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   String get _bookTitle {
     final ({EpubBookRow row, EpubBook book})? loaded = _loaded;
     if (loaded == null) return '';
-    return loaded.row.title.isEmpty ? loaded.book.title : loaded.row.title;
-  }
-
-  /// 导出为 M4B（流程与「已附加有声书」对话框共用，见 [runAudiobookM4bExport]）。
-  Future<void> _export() async {
-    if (_exporting) return;
-    try {
-      await runAudiobookM4bExport(
-        database: widget.appModel.database,
-        bookKey: widget.bookKey,
-        title: _bookTitle,
-        onStart: () {
-          if (!mounted) return;
-          setState(() {
-            _exporting = true;
-            _exportProgress = null;
-          });
-        },
-        onProgress: (double progress) {
-          if (mounted) setState(() => _exportProgress = progress);
-        },
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _exporting = false;
-          _exportProgress = null;
-        });
-      }
-    }
+    return ttsStudioBookTitle(loaded.row, loaded.book);
   }
 
   Future<void> _pickPause() async {
@@ -1042,6 +1037,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     );
     if (picked == null || !mounted) return;
     setState(() => _pause = picked);
+    unawaited(_refreshAudioStates());
   }
 
   /// 「不明」的台词一次性全指给某个角色（或新名字）。
@@ -1103,7 +1099,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     final TtsBookPlan? plan = _plan;
     if (plan == null || _chapters.isEmpty) return;
     int initial = _chapters
-        .map((_StudioChapter c) => c.section)
+        .map((TtsStudioChapter c) => c.section)
         .firstWhere(_selected.contains, orElse: () => _chapters.first.section);
     if (reviewOnly) {
       // 直接落到第一处有待复核行的章。
@@ -1119,7 +1115,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
         builder: (_) => TtsCastLinesPage(
           plan: plan,
           chapters: <({int section, String label})>[
-            for (final _StudioChapter c in _chapters)
+            for (final TtsStudioChapter c in _chapters)
               (section: c.section, label: c.label),
           ],
           initialSection: initial,
@@ -1226,7 +1222,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   /// 选中章节的句数 / 字数合计。
   ({int sentences, int chars}) get _selectedTotals {
     int sentences = 0, chars = 0;
-    for (final _StudioChapter c in _chapters) {
+    for (final TtsStudioChapter c in _chapters) {
       if (!_selected.contains(c.section)) continue;
       sentences += c.sentences;
       chars += c.chars;
@@ -1247,7 +1243,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       );
     }
     final int annotated = ttsCastAnnotatedCount(_cast, <int>[
-      for (final _StudioChapter c in _chapters) c.section,
+      for (final TtsStudioChapter c in _chapters) c.section,
     ]);
     final int review = _cast.reviewCount;
     return <String>[
@@ -1317,6 +1313,8 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   void _selectStep(TtsStudioStep step) {
     if (step == _step) return;
     setState(() => _step = step);
+    // 选角步骤里改过声音 / 标注后回到章节：按新的选角表重算各章状态。
+    if (step == TtsStudioStep.content) unawaited(_refreshAudioStates());
   }
 
   @override
@@ -1376,9 +1374,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-        final double inset = isGlassDesign(context)
-            ? GlassSettingsRenderer.detailHorizontalInset(context)
-            : tokens.spacing.page;
+        final double inset = settingsDetailHorizontalInset(context);
         final bool roomy = constraints.maxWidth >= 600;
         final List<Widget> slivers = switch (_step) {
           TtsStudioStep.content => _contentSlivers(context),
@@ -1539,9 +1535,14 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   }
 
   /// 章节格：整格可聚焦、Enter 切换；复选框只作展示，不另占焦点位。
-  Widget _chapterTile(BuildContext context, _StudioChapter c) {
+  Widget _chapterTile(BuildContext context, TtsStudioChapter c) {
     final bool checked = _selected.contains(c.section);
     final ThemeData theme = Theme.of(context);
+    final TtsChapterAudioState? audio = ttsStudioChapterAudioState(
+      existing: _existing,
+      states: _audioStates,
+      section: c.section,
+    );
     return FushiCard(
       key: ValueKey<String>('tts-studio-chapter-${c.section}'),
       selected: checked,
@@ -1568,9 +1569,15 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
                   style: theme.textTheme.titleSmall,
                 ),
                 Text(
-                  t.audiobook_studio_chapter_count(
-                    n: c.sentences,
-                    chars: c.chars,
+                  <String>[
+                    t.audiobook_studio_chapter_count(
+                      n: c.sentences,
+                      chars: c.chars,
+                    ),
+                    if (audio != null) ttsChapterAudioStateText(audio),
+                  ].join(' · '),
+                  key: ValueKey<String>(
+                    'tts-studio-chapter-audio-${c.section}-${audio?.name}',
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1632,7 +1639,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             showIcon: true,
             title: t.audiobook_tts_voice_settings,
             onTap: () => unawaited(_openVoiceSettings()),
-            trailing: _chevron(context),
+            trailing: const FushiRowChevron(),
           ),
         ],
       ),
@@ -1681,6 +1688,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     );
     if (picked == null || !mounted) return;
     setState(() => _presetId = picked);
+    unawaited(_refreshAudioStates());
   }
 
   /// 「只做选中的章节」：滚到章节分组，挑要做的章。
@@ -1712,14 +1720,6 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     onSelectedChaptersOnly: _revealChapters,
   );
 
-  Widget _chevron(BuildContext context) => isGlassDesign(context)
-      ? const FushiAppleChevron()
-      : FushiIcon(
-          FushiIcons.chevronRight,
-          size: 20,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        );
-
   // ② 角色与配音：标注控制 + 旁白 / 不明 / 待复核入口 + 角色表。
 
   List<Widget> _castSlivers(BuildContext context, {required bool table}) {
@@ -1727,7 +1727,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     // 计划还没好 / 失败 / 空书：与章节步骤同一套占位。
     if (plan == null || plan.isEmpty) return _chaptersSlivers(context);
     final List<int> sections = <int>[
-      for (final _StudioChapter c in _chapters) c.section,
+      for (final TtsStudioChapter c in _chapters) c.section,
     ];
     final int annotatedAll = ttsCastAnnotatedCount(_cast, sections);
     final int annotatedSelected = ttsCastAnnotatedCount(_cast, _selected);
@@ -1739,7 +1739,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       speakers,
     );
     final int reviewCount = _cast.reviewCount;
-    final Widget chevron = _chevron(context);
+    const Widget chevron = FushiRowChevron();
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return <Widget>[
       _box(_seriesSection(context)),
@@ -1939,7 +1939,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
           title: series == null ? t.audiobook_studio_series_none : series.title,
           subtitle: t.audiobook_studio_series_link,
           onTap: _castLocked ? null : () => unawaited(_linkSeries()),
-          trailing: _chevron(context),
+          trailing: const FushiRowChevron(),
         ),
         if (series != null)
           AdaptiveSettingsSegmentedRow<TtsVoiceScope>(
@@ -1974,7 +1974,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             title: t.tts_substitutions_title,
             subtitle: castSubstitutionsSummary(series.substitutions),
             onTap: _castLocked ? null : () => unawaited(_editSubstitutions()),
-            trailing: _chevron(context),
+            trailing: const FushiRowChevron(),
           ),
         if (series != null)
           AdaptiveSettingsRow(
@@ -2183,7 +2183,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
   List<Widget> _generateSlivers(BuildContext context) {
     final TtsVoicePreset? preset = _preset;
     final ({int sentences, int chars}) totals = _selectedTotals;
-    final Widget chevron = _chevron(context);
+    const Widget chevron = FushiRowChevron();
     return <Widget>[
       _box(
         AdaptiveSettingsSection(
@@ -2255,17 +2255,29 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
               title: t.audiobook_studio_loudness,
               subtitle: t.audiobook_studio_loudness_hint,
               value: _loudness,
-              onChanged: (bool v) => setState(() => _loudness = v),
+              onChanged: (bool v) {
+                setState(() => _loudness = v);
+                unawaited(_refreshAudioStates());
+              },
             ),
           ],
         ),
       ),
-      if (_hasAudiobook)
+      // 导入的有声书整组被替换；制作出来的有声书没选的章保留，写明保留几章。
+      if (_existing.kind == TtsExistingAudiobookKind.imported)
         _box(
           _notice(
             'tts-studio-replace-warning',
             t.audiobook_studio_replace_warning,
             FushiNoticeSeverity.warning,
+          ),
+        ),
+      if (_keptCount > 0)
+        _box(
+          _notice(
+            'tts-studio-chapters-kept',
+            t.audiobook_studio_chapters_kept(n: _keptCount),
+            FushiNoticeSeverity.info,
           ),
         ),
     ];
@@ -2295,6 +2307,8 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     final String syncKey = '${job.id}:${job.status.name}';
     if (job.isTerminal && _unvoicedSyncKey != syncKey) {
       _unvoicedSyncKey = syncKey;
+      // 任务结束（做完入库 / 失败）：有声书的章可能变了。
+      unawaited(_reloadExisting());
       unawaited(
         _loadUnvoicedCount().then((int n) {
           if (mounted && n != _unvoicedCount) {
@@ -2317,7 +2331,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
                 title: t.audiobook_studio_unvoiced_count(n: _unvoicedCount),
                 subtitle: t.audiobook_studio_unvoiced_hint,
                 onTap: () => unawaited(_openUnvoiced()),
-                trailing: _chevron(context),
+                trailing: const FushiRowChevron(),
               ),
             ],
           ),
@@ -2339,27 +2353,12 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     final bool available =
         _hasAudiobook || job?.status == TtsRenderJobStatus.done;
     if (!available || _loaded == null) return const SizedBox.shrink();
-    final double inset = FushiDesignTokens.of(context).spacing.rowHorizontal;
-    return AdaptiveSettingsSection(
-      key: const ValueKey<String>('tts-studio-export'),
-      children: <Widget>[
-        AdaptiveSettingsRow(
-          key: const ValueKey<String>('tts-studio-export-run'),
-          icon: FushiIcons.download,
-          showIcon: true,
-          title: t.audiobook_studio_export,
-          subtitle: _exporting
-              ? t.audiobook_studio_export_running
-              : t.audiobook_studio_export_hint,
-          onTap: _exporting ? null : () => unawaited(_export()),
-        ),
-        if (_exporting)
-          Padding(
-            key: const ValueKey<String>('tts-studio-export-progress'),
-            padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
-            child: FushiLinearProgressIndicator(value: _exportProgress),
-          ),
-      ],
+    // 流程与「已附加有声书」对话框共用（[AudiobookM4bExportSection]）。
+    return AudiobookM4bExportSection(
+      database: widget.appModel.database,
+      bookKey: widget.bookKey,
+      keyPrefix: 'tts-studio-export',
+      title: _bookTitle,
     );
   }
 
@@ -2439,6 +2438,13 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     final bool retryable =
         job.status == TtsRenderJobStatus.failed ||
         job.status == TtsRenderJobStatus.cancelled;
+    final List<TtsVoicePreset> deliveryOffTargets =
+        ttsPresetsNeedingDeliveryOff(
+          job: job,
+          allPresets: _presets,
+          cast: _cast,
+          series: _series,
+        );
     final Color statusColor = switch (job.status) {
       TtsRenderJobStatus.failed => fushiStatusColor(
         context,
@@ -2485,6 +2491,19 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             title: t.audiobook_studio_cancel,
             onTap: () => unawaited(_queue.cancel(job.id)),
           ),
+        if (deliveryOffTargets.isNotEmpty)
+          AdaptiveSettingsRow(
+            key: const ValueKey<String>(
+              'tts-studio-job-disable-delivery-instructions',
+            ),
+            icon: FushiIcons.settings,
+            showIcon: true,
+            title: t.audiobook_studio_disable_delivery_instructions,
+            subtitle: t.audiobook_studio_disable_delivery_instructions_hint,
+            onTap: () => unawaited(
+              _disableDeliveryInstructionsAndRetry(job, deliveryOffTargets),
+            ),
+          ),
         if (retryable)
           AdaptiveSettingsRow(
             key: const ValueKey<String>('tts-studio-job-retry'),
@@ -2497,6 +2516,37 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
           ),
       ],
     );
+  }
+
+  Future<void> _disableDeliveryInstructionsAndRetry(
+    TtsRenderJob job,
+    List<TtsVoicePreset> targets,
+  ) async {
+    final Set<String> targetIds = <String>{
+      for (final TtsVoicePreset p in targets) p.id,
+    };
+    final List<TtsVoicePreset> stored = _tts.store.loadPresets();
+    final List<TtsVoicePreset> updated = <TtsVoicePreset>[
+      for (final TtsVoicePreset p in stored)
+        if (targetIds.contains(p.id))
+          p.copyWith(
+            params: <String, String>{
+              ...p.params,
+              OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey:
+                  OpenAiCompatibleTtsDescriptor.deliveryOff,
+            },
+          )
+        else
+          p,
+    ];
+    await _tts.store.savePresets(updated);
+    if (mounted) {
+      setState(_reloadPresets);
+      FushiToast.show(
+        msg: t.audiobook_studio_disable_delivery_instructions_done,
+      );
+    }
+    await _queue.retry(job.id);
   }
 
   void _toggleRegen(int sentence) {

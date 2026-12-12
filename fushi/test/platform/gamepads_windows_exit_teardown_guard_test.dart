@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-2167：Windows 每次退出 fail-fast 崩溃 `0xc0000409`。
 ///
 /// 根因不在更新链上，但整条应用内更新链都挂在它下面，所以守卫放在这里：
@@ -73,12 +75,7 @@ void main() {
     });
 
     test('析构函数处置 reaper_thread，且不阻塞在 stop() 上', () {
-      final int start = source.indexOf('Gamepads::~Gamepads()');
-      expect(start, greaterThan(-1));
-      final int bodyStart = source.indexOf('{', start);
-      final int bodyEnd = source.indexOf('\n}', bodyStart);
-      expect(bodyEnd, greaterThan(bodyStart));
-      final String body = source.substring(bodyStart, bodyEnd);
+      final String body = methodBody(source, 'Gamepads::~Gamepads()');
 
       expect(
         body,
@@ -104,6 +101,24 @@ void main() {
         reason:
             '退出路径上调 stop() 会 UnregisterCallback(5s) 并 join 可能'
             '停在 GameInput 锁里的轮询线程 —— 那是把崩溃换成卡死。',
+      );
+    });
+
+    test('XInput 线程（OnotMzNmJ-）同样在析构里处置，且走「只停不发」档', () {
+      // xinput_thread 也是这个全局对象的 std::thread 成员，而且它不依赖
+      // GameInput.dll —— 只要 init() 跑过就一定 joinable，漏处置就是同一个崩溃。
+      expect(header, contains('std::thread xinput_thread;'));
+      final String body = methodBody(source, 'Gamepads::~Gamepads()');
+      expect(body, contains('xinput_thread'));
+      expect(
+        body,
+        contains('kXInputStopExit'),
+        reason: '退出期 CRT 已在拆解，XInput 线程不能再补发松开 / 碰 event_emitter',
+      );
+      expect(
+        body,
+        isNot(contains('xinput_shutdown')),
+        reason: 'xinput_shutdown 会补发事件',
       );
     });
   });

@@ -56,7 +56,6 @@ void main() {
                       onPressed: () => showVideoScrapeIdentifierWordsDialog(
                         SettingsContext(
                           context: inner,
-                          appModel: appModel,
                           ref: ref,
                           readerSource: ReaderFushiSource.instance,
                           refresh: () {},

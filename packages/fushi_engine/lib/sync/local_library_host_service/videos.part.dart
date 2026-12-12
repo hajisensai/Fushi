@@ -26,7 +26,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     required LibraryVideoCoverExtractor videoCoverExtractor,
     required String Function() videoSubtitleExplicitLanguage,
     required String Function() videoDefaultContentLanguage,
+    required LocalProgressOnlyHost progressOnly,
   }) : _uploadedVideoRoot = uploadedVideoRoot,
+       _progressOnly = progressOnly,
        _videoCoversDirectory = videoCoversDirectory,
        _extractVideoCover = videoCoverExtractor,
        _videoSubtitleExplicitLanguage = videoSubtitleExplicitLanguage,
@@ -40,6 +42,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
 
   /// 全局默认内容语言（现读，空串 = 没设）。
   final String Function() _videoDefaultContentLanguage;
+
+  /// 视频不在库时整条（第 0 集）的断点记录（progress-only，与书 / 有声书模块共用一个）。
+  final LocalProgressOnlyHost _progressOnly;
 
   /// client→host 上传视频的落盘根目录。生产传 `<documents>/remote_videos`
   /// （[AppPaths.remoteVideosDirectory] 同目录，与 client 下载远端视频落点一致）。
@@ -83,8 +88,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         (await VideoLibraryProjection.of(_db).rows())
             .where(
               (VideoBookRow row) =>
-                  !isAnimeSourceVideoPath(row.videoPath) &&
-                  !isMediaServerVideoPath(row.videoPath),
+                  !isAnimeSourceVideoPath(
+                    rootRegistry.tryResolveNullable(row.videoPath),
+                  ) &&
+                  !isMediaServerVideoPath(
+                    rootRegistry.tryResolveNullable(row.videoPath),
+                  ),
             )
             .toList();
     // 按 importedAt 降序（null 排最后）
@@ -106,11 +115,18 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     collections = await _primaryCollectionData();
     final Map<String, RemoteCollectionMembership> membership =
         collections.membership;
-    // 批量预取：位置 prefs / 标签 LWW 时钟 / 移除墓碑各一趟查询，sidecar 同目录只扫
+    // 批量预取：进度 / 播放设置 / 标签 LWW 时钟 / 移除墓碑各一趟查询，sidecar 同目录只扫
     // 一次。旧实现逐行 2~3 次 prefs 读 + 1 次行重查 + 2 次标签查询 + 1 次全目录
     // listSync——500 行清单一次 ≈ 2500 次 DB 往返 + 500 次目录扫描，且封面端点每张
     // 封面重跑整份清单时按 N² 放大（见 [videoCoverPath]）。
-    final Map<String, String> allPrefs = await _db.getAllPrefs();
+    final Map<VideoProgressKey, VideoProgress> progressByKey =
+        await VideoProgressStore.of(
+          _db,
+        ).readMany(<String>[for (final VideoBookRow row in rows) row.bookUid]);
+    final Map<String, VideoPlaybackSettingsRow> playbackRows =
+        await VideoPlaybackSettingsStore(
+          _db,
+        ).rows(<String>[for (final VideoBookRow row in rows) row.bookUid]);
     final Map<String, Map<String, int>> tagAddedAtByUid = await _db
         .allVideoTagAddedAtByName();
     final Map<String, Map<String, int>> tagTombByUid = await _db
@@ -122,7 +138,8 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // 整批派生（[collectionGroupKeysForPaths]）：切了集的原盘上，分集进第 1 季、
     // 整条标题进 PV·特典（BUG-5391）。
     final List<String> derivedSections = collectionGroupKeysForPaths(<String>[
-      for (final VideoBookRow row in rows) row.videoPath,
+      for (final VideoBookRow row in rows)
+        rootRegistry.localPathOrEmpty(row.videoPath),
     ]);
     final Map<String, CollectionSectionResolution> sections =
         await loadCollectionSections(_db, <String, String>{
@@ -163,7 +180,11 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           collection: membership[MediaKind.video.compositeKey(row.bookUid)],
           collectionRow: collections
               .collectionByEntry[MediaKind.video.compositeKey(row.bookUid)],
-          prefs: allPrefs,
+          progress: VideoProgressStore.pick(
+            progressByKey,
+            VideoProgressKey(row.bookUid),
+          ),
+          playbackRow: playbackRows[row.bookUid],
           tagsAddedAt: tagAddedAtByUid[row.bookUid] ?? const <String, int>{},
           tagTombstones: tagTombByUid[row.bookUid] ?? const <String, int>{},
           sectionKey: sections[row.bookUid]?.groupKey,
@@ -185,7 +206,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     Map<String, Future<List<String>?>> sidecarDirCache,
     String subtitleLanguageTag,
   ) async {
-    final String videoPath = row.videoPath;
+    final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
     int? sizeBytes;
     bool hasSubtitle = false;
     String? subtitleFileName;
@@ -243,7 +264,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       fileName: fileName,
       hasSubtitle: hasSubtitle,
       subtitleFileName: subtitleFileName,
-      coverPath: await _existingFilePathAsync(row.coverPath),
+      coverPath: await _existingFilePathAsync(
+        rootRegistry.tryResolveNullable(row.coverPath),
+      ),
     );
   }
 
@@ -253,7 +276,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   Future<String?> videoCoverPath(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     if (row == null) return null;
-    return _existingFilePathAsync(row.coverPath);
+    return _existingFilePathAsync(
+      rootRegistry.tryResolveNullable(row.coverPath),
+    );
   }
 
   /// 构建单条 [RemoteVideoInfo]（内部辅助，纯同步、零 IO：DB 数据与文件系统事实
@@ -261,7 +286,8 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   RemoteVideoInfo _videoInfoFromRow(
     VideoBookRow row, {
     required _VideoFileFacts fileFacts,
-    required Map<String, String> prefs,
+    required VideoProgress progress,
+    required VideoPlaybackSettingsRow? playbackRow,
     required Map<String, int> tagsAddedAt,
     required Map<String, int> tagTombstones,
     List<String> tags = const <String>[],
@@ -275,97 +301,18 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final String? fileName = fileFacts.fileName;
     final String? coverPath = fileFacts.coverPath;
     // TODO-653: 把 host 端记录的播放断点带进清单条目，供 client 跨设备恢复。
-    // 语义与 [getVideoPosition]\(id, episodeIndex: 0\) 完全一致（同一个
-    // [_hostVideoPositionOf]）：prefs 断点（本机/远端播放统一键）与旧
-    // `VideoBooks.lastPositionMs`（戳取 importedAt）取较新——只是行已在手、prefs 已
-    // 批量预取，不再逐行发查询。
-    // 系列级播放偏好（schema v52 同系列共享）：合集成员的无戳基底 = 系列级 ?? 本集
-    // row 值（与本机播放页 [effectiveSeriesDelayMs] 同一决议）。此前只读 row，host
-    // 在合集里调的轴远端永远看不到。
-    // 播放偏好带戳状态（播放偏好同步泛化批）：语义与 [getVideoPlayback] 完全一致
-    // ——无戳基底（系列级 ?? row）与带戳 prefs 逐字段严格较新者胜；prefs 已批量
-    // 预取，不逐行发查询。
-    String? nullableStr(String? raw) {
-      if (raw == null) return null;
-      final String decoded = PrefCodec.decode<String>(raw, '');
-      return decoded.isEmpty ? null : decoded;
-    }
-
-    final VideoPlaybackSyncState playback = VideoPlaybackSyncState.merge(
-      VideoPlaybackSyncState(
-        delayMs: effectiveSeriesDelayMs(
-          collectionRow?.subtitleDelayMs,
-          row.delayMs,
-        ),
-        audioTrackId: effectiveSeriesAudioTrackId(
-          collectionRow?.audioTrackId,
-          row.audioTrackId,
-        ),
-        secondarySubtitleSource: row.secondarySubtitleSource,
-        secondaryDelayMs: effectiveSeriesSecondaryDelayMs(
-          collectionRow?.secondarySubtitleDelayMs,
-          row.secondaryDelayMs,
-        ),
-        completedAt: row.completedAt?.millisecondsSinceEpoch,
-      ),
-      VideoPlaybackSyncState(
-        delayMs: PrefCodec.decode<int>(
-          prefs[videoRemoteDelayPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        delayAt: PrefCodec.decode<int>(
-          prefs[videoRemoteDelayAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        audioTrackId: nullableStr(
-          prefs[videoRemoteAudioTrackPrefKey(row.bookUid)],
-        ),
-        audioTrackAt: PrefCodec.decode<int>(
-          prefs[videoRemoteAudioTrackAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        secondarySubtitleSource: nullableStr(
-          prefs[videoRemoteSecondarySubtitlePrefKey(row.bookUid)],
-        ),
-        secondarySubtitleAt: PrefCodec.decode<int>(
-          prefs[videoRemoteSecondarySubtitleAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        secondaryDelayMs: int.tryParse(
-          nullableStr(prefs[videoRemoteSecondaryDelayPrefKey(row.bookUid)]) ??
-              '',
-        ),
-        secondaryDelayAt: PrefCodec.decode<int>(
-          prefs[videoRemoteSecondaryDelayAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        completedAt: _completedAtFromPref(
-          PrefCodec.decode<int>(
-            prefs[videoRemoteCompletedPrefKey(row.bookUid)] ?? '',
-            0,
-          ),
-        ),
-        completedMarkedAt: PrefCodec.decode<int>(
-          prefs[videoRemoteCompletedAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-      ),
+    // 与 [getVideoPosition] `(id, episodeIndex: 0)` 同一行（`video_progress` 的
+    // `(id, 0)`），只是整批预取、不逐行发查询（BUG-4430：清单、GET 与 PUT 判定对同一
+    // 断点给出同一对 (位置, 戳)）。
+    // 播放设置：与本机播放、[getVideoPlayback] 同一决议
+    // （[VideoPlaybackSettingsStore.resolve]）；设置行已批量预取，不逐行发查询。
+    final VideoPlaybackSyncState playback = VideoPlaybackSettingsStore.resolve(
+      playbackRow,
       nowMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    // BUG-4430：与 [getVideoPosition] 同一个派生函数（行位置戳取 importedAt），清单、
-    // GET 与 PUT 判定对同一断点给出同一对 (位置, 戳)。整书键与第 0 集键是同一个
-    // （[videoRemotePositionEpisodePrefKey] 对 episodeIndex<=0 回退整书键）。
-    final ({int positionMs, int updatedAtMs}) progress = _hostVideoPositionOf(
-      prefsPositionMs: PrefCodec.decode<int>(
-        prefs[videoRemotePositionPrefKey(row.bookUid)] ?? '',
-        0,
-      ),
-      prefsUpdatedAtMs: PrefCodec.decode<int>(
-        prefs[videoRemotePositionAtPrefKey(row.bookUid)] ?? '',
-        0,
-      ),
-      rowPositionMs: row.lastPositionMs,
-      rowImportedAtMs: row.importedAt ?? 0,
+      series: collectionRow,
+      baseCompletedAt: progress.completedAt,
+      completedAt: progress.completedAt,
+      completedMarkedAt: progress.completedStampAt,
     );
     // TODO-885: 解析 playlistJson → 远端剧集（只 index+title，绝不带 host path）。
     final List<RemoteVideoEpisode> episodes = _episodesFromRow(row);
@@ -383,7 +330,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       hasCover: coverPath != null,
       coverPath: coverPath,
       positionMs: progress.positionMs,
-      positionUpdatedAtMs: progress.updatedAtMs,
+      positionUpdatedAtMs: progress.positionAt,
       // 播放偏好随清单下发（BUG-996 调轴起步，播放偏好同步泛化批扩展为全字段）：
       // client 起播据带戳字段做逐字段 LWW 决议，sweep 免逐视频 GET。
       delayMs: playback.delayMs,
@@ -411,12 +358,17 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       importedAt: row.importedAt,
       fileName: fileName,
       sectionKey: sectionKey,
-      peerPlayable: _hostServesVideoBytes(row.videoPath),
+      peerPlayable: _hostServesVideoBytes(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      ),
       // 流媒体书带上重开信息，对端据此落同 uid 的行（拍板台 Z2OhxAjKVv）。
       stream:
-          isSyncableStreamVideo(bookUid: row.bookUid, videoPath: row.videoPath)
+          isSyncableStreamVideo(
+            bookUid: row.bookUid,
+            videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+          )
           ? RemoteStreamVideoEntry(
-              url: row.videoPath.trim(),
+              url: rootRegistry.localPathOrEmpty(row.videoPath).trim(),
               streamSpecJson: row.streamSpecJson,
               addedAt: row.localAddedAt ?? row.importedAt,
             )
@@ -441,19 +393,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 时另有沿用规则，按集下标下发会把它错配到别的集上——这类行维持原来只看 sidecar。
   /// 值来自 host 自己的 DB（不接受外部路径），扩展名再过一道字幕白名单。
   Future<String?> _persistedExternalSubtitlePath(VideoBookRow row) async {
-    final String persisted;
-    switch (SubtitleTrackRef.parse(row.subtitleSource)) {
-      case SubtitleTrackFile(:final String path, hasParseableExtension: true):
-        persisted = path;
-      case SubtitleTrackFile() ||
-          SubtitleTrackOff() ||
-          SubtitleTrackEmbedded() ||
-          SubtitleTrackHostSidecar() ||
-          SubtitleTrackUnrecognized() ||
-          null:
-        return null;
+    // 库内值是本机字幕文件（[localSubtitleFileOf]：host 侧外挂等非路径态不是）、且是可解析
+    // 扩展名的字幕档才下发。
+    final String? persisted = localSubtitleFileOf(row.subtitleSource);
+    if (persisted == null ||
+        !SubtitleTrackFile(persisted).hasParseableExtension) {
+      return null;
     }
-    if (_parsePlaylistEntries(row.playlistJson).length > 1) return null;
+    if (playlistEpisodeCount(row.playlistJson) > 1) return null;
     if (isNetworkOnlyVideoPath(persisted)) return null;
     return _existingFilePathAsync(persisted);
   }
@@ -462,30 +409,13 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// （≤1 集）返回空列表 = 单视频语义（向后兼容）。**只取 index+title**，host 端
   /// 文件 path 留在 host（client 用 episodeIndex 反查），绝不进 [RemoteVideoEpisode]。
   List<RemoteVideoEpisode> _episodesFromRow(VideoBookRow row) {
-    final List<PlaylistEntry> entries = _parsePlaylistEntries(row.playlistJson);
+    final List<StoredPlaylistEntry> entries =
+        row.playlistJson ?? const <StoredPlaylistEntry>[];
     if (entries.length <= 1) return const <RemoteVideoEpisode>[];
     return <RemoteVideoEpisode>[
       for (int i = 0; i < entries.length; i++)
         RemoteVideoEpisode(index: HostEpisodeIndex(i), title: entries[i].title),
     ];
-  }
-
-  /// 纯解析 `playlistJson` 为 [PlaylistEntry] 列表（坏 JSON 返回空）。下标与
-  /// [videoBookEpisodePath]（按集反查文件）一致。
-  List<PlaylistEntry> _parsePlaylistEntries(String? playlistJson) {
-    if (playlistJson == null || playlistJson.isEmpty) {
-      return const <PlaylistEntry>[];
-    }
-    try {
-      final dynamic decoded = jsonDecode(playlistJson);
-      if (decoded is! List) return const <PlaylistEntry>[];
-      return <PlaylistEntry>[
-        for (final dynamic e in decoded)
-          if (e is Map) PlaylistEntry.fromJson(e.cast<String, dynamic>()),
-      ];
-    } catch (_) {
-      return const <PlaylistEntry>[];
-    }
   }
 
   /// 按 (bookUid=[id], [episodeIndex]) 从 host DB 反查该集真实视频文件路径（TODO-885）。
@@ -499,7 +429,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     if (row == null) return null;
     return videoBookEpisodePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
       episodeIndex: episodeIndex,
     );
@@ -526,8 +456,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   @override
   Future<String?> resolveVideoDiscRoot(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
-    if (row == null || row.videoPath.isEmpty) return null;
-    final String? root = discRootForMemberPath(row.videoPath);
+    if (row == null || rootRegistry.localPathOrEmpty(row.videoPath).isEmpty) {
+      return null;
+    }
+    final String? root = discRootForMemberPath(
+      rootRegistry.localPathOrEmpty(row.videoPath),
+    );
     if (root == null) return null;
     // 异步 stat：盘根可能在网络盘上，host 端点不在 isolate 上同步卡 IO（BUG-3756）。
     final FileSystemEntityType type = await FileSystemEntity.type(root);
@@ -543,12 +477,15 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       for (final VideoBookRow row in await VideoLibraryProjection.of(
         _db,
       ).rows())
-        if (discRootForMemberPath(row.videoPath) case final String root
-            when p.equals(p.normalize(root), target))
+        if (discRootForMemberPath(rootRegistry.localPathOrEmpty(row.videoPath))
+            case final String root when p.equals(p.normalize(root), target))
           (
             id: row.bookUid,
             path: p
-                .relative(row.videoPath, from: target)
+                .relative(
+                  rootRegistry.localPathOrEmpty(row.videoPath),
+                  from: target,
+                )
                 .split(p.separator)
                 .join('/'),
           ),
@@ -703,7 +640,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     if (row == null) return null;
     final String? path = videoBookDiscTitlePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       discTitle: discTitle,
     );
     if (path == null || !await hasLocalMediaFile(path)) return null;
@@ -790,39 +727,32 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
 
   /// 读 host 端 [id] 视频的播放断点（TODO-653 / TODO-816 断点②）。
   ///
-  /// 真相源是 `video_remote_position_<bookUid>` + `video_remote_position_at_<bookUid>`
-  /// prefs（host 本机播放与远端 resume 路径统一写此键空间，见 video_fushi_page
-  /// `_persistPosition` / `_persistRemotePosition`）。
-  ///
-  /// 向后兼容：TODO-816 之前 host 本机播放只写 `VideoBooks.lastPositionMs`、不写 prefs，
-  /// 那部分旧进度在 prefs 里缺失。故 prefs 无记录时回退查 `VideoBooks.lastPositionMs`
-  /// （旧数据无独立时间戳记 0），与 prefs 经 [resolvePositionLww] 取较新——既能读
-  /// 出旧本机播放进度（client 跨设备恢复），又不让无时间戳的旧值盖过更新的 prefs 进度。
+  /// 真相源是 `video_progress` 的 `(id, episodeIndex)`（[VideoProgressStore]）：host
+  /// 本机播放、client 上报与远端回灌都落这一行。整条（第 0 集）在库时读前先收养同 uid 的
+  /// progress-only 记录（[ProgressOnlyHost]）；不在库的记录由端点经 [ProgressOnlyHost] 读。
   @override
   Future<({int positionMs, int updatedAtMs})> getVideoPosition(
     String id, {
     int episodeIndex = 0,
   }) async {
-    final int prefsPos = await _db.getPrefTyped<int>(
-      videoRemotePositionEpisodePrefKey(id, episodeIndex),
-      0,
-    );
-    final int prefsAt = await _db.getPrefTyped<int>(
-      videoRemotePositionEpisodeAtPrefKey(id, episodeIndex),
-      0,
-    );
-    // 旧 host 本机播放只写 VideoBooks.lastPositionMs（整书一个值，无按集语义）；只在
-    // episodeIndex<=0（当前集 / 单视频）回退它，避免给某集错配整书的旧进度。
-    final VideoBookRow? row = episodeIndex <= 0
-        ? await _db.getVideoBookByBookUid(id)
-        : null;
-    return _hostVideoPositionOf(
-      prefsPositionMs: prefsPos,
-      prefsUpdatedAtMs: prefsAt,
-      rowPositionMs: row?.lastPositionMs ?? 0,
-      rowImportedAtMs: row?.importedAt ?? 0,
+    if (episodeIndex > 0) return _videoPositionOf(id, episodeIndex);
+    await _progressOnly._ensureAdopted();
+    return _syncStateLocked(
+      () => _db.transaction(() async {
+        if (await _db.getVideoBookByBookUid(id) != null) {
+          await _progressOnly._adoptVideo(id);
+        }
+        return _videoPositionOf(id, 0);
+      }),
     );
   }
+
+  Future<({int positionMs, int updatedAtMs})> _videoPositionOf(
+    String id,
+    int episodeIndex,
+  ) async => (await VideoProgressStore.of(
+    _db,
+  ).read(VideoProgressKey(id, episodeIndex: episodeIndex))).position;
 
   /// 把 client 上报的 [id] 视频断点写入 host（TODO-653）。旧口径（无前置条件、
   /// 丢弃回执），等价于 [putVideoPositionChecked]`(expectedPositionsMs: null)`。
@@ -842,15 +772,21 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   }
 
   /// 带回执与可选前置条件的视频断点写入（BUG-4431，[LivePositionWriteHost]）。判定
-  /// 口径只在 [resolveRegisterWrite] 一处；host 当前值取 [getVideoPosition]
-  /// （与清单同一派生函数，BUG-4430）。存在性闸门在端点（404），这里不重复。
+  /// 口径只在 [resolveRegisterWrite] 一处；host 当前值取 [getVideoPosition] 同一份读
+  /// （与清单同一派生函数，BUG-4430）。分集的存在性闸门在端点（404），这里不重复。
+  ///
+  /// 整条（第 0 集）：视频在库 → 先收养同 uid 的 progress-only 记录再写；不在库 → 写这个 uid
+  /// 的记录（已有就照常更新；没有且 [createProgressOnly] → 新建，受上限约束；否则 missing，
+  /// 规则见 [ProgressOnlyHost]）。
   Future<LivePositionWriteOutcome> putVideoPositionChecked(
     String id,
     int positionMs,
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) async {
+    if (episodeIndex <= 0) await _progressOnly._ensureAdopted();
     // 读-比较-写在同步状态窄锁内（与 [putBookProgress] 同纪律）：两个对端并发上报
     // 不会互相用旧值盖掉对方；不用 _runExclusive，免得排在本机整轮同步后面超时。
     // 同时放进一个 DB 事务（BUG-3537）：本机出站同步落地在事务里比较后写入，这里
@@ -859,8 +795,22 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     late LivePositionWriteOutcome outcome;
     await _runSyncStateExclusive(
       () => _db.transaction(() async {
+        if (episodeIndex <= 0) {
+          if (await _db.getVideoBookByBookUid(id) == null) {
+            outcome = await _progressOnly._putPosition(
+              ProgressOnlyPositionKind.video,
+              id,
+              positionMs: positionMs,
+              updatedAtMs: updatedAtMs,
+              expectedPositionsMs: expectedPositionsMs,
+              createProgressOnly: createProgressOnly,
+            );
+            return;
+          }
+          await _progressOnly._adoptVideo(id);
+        }
         final ({int positionMs, int updatedAtMs}) current =
-            await getVideoPosition(id, episodeIndex: episodeIndex);
+            await _videoPositionOf(id, episodeIndex);
         // BUG-3367：上报戳截到 host 当前时刻 + 余量；已存的超限毒戳按 0 比较以便自愈。
         final ({
           LiveWriteResult result,
@@ -886,35 +836,19 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     return outcome;
   }
 
+  /// 胜者落 `(id, episodeIndex)`。戳是**对端的** updatedAtMs（绝不是 now）：传 now
+  /// 会把对方三天前看的冒充成本机刚看的，钉死合集续播锚点（BUG-1542）。host 自己的
+  /// UI（继续观看 / 下一集 / 合集续播锚点）读同一行，对端进度不再需要另行镜像
+  /// （BUG-1731）。
   Future<void> _writeVideoPositionWinner(
     String id,
     int episodeIndex,
     ({int positionMs, int updatedAtMs}) winner,
-  ) async {
-    await _db.setPrefTyped<int>(
-      videoRemotePositionEpisodePrefKey(id, episodeIndex),
-      winner.positionMs,
-    );
-    await _db.setPrefTyped<int>(
-      videoRemotePositionEpisodeAtPrefKey(id, episodeIndex),
-      winner.updatedAtMs,
-    );
-    // BUG-1731：prefs 键空间只被「下发清单给子端」消费，host 自己的 UI（继续观看
-    // / 下一集 / 合集续播锚点）读的是 VideoBooks.lastPositionMs / lastPlayedAt。
-    // 子端上报只写 prefs 会让 host 端 UI 永远看不到对端进度——胜者来自对端时镜像
-    // 写行，与 client 侧 sync_orchestrator 的 writeBackLocal 同纪律。playedAt 用
-    // **对端的** updatedAtMs（绝不是 now）：传 now 会把对方三天前看的冒充成本机刚
-    // 看的，钉死合集续播锚点（BUG-1542）。仅 episodeIndex<=0（合集每集一行 / 单
-    // 视频）镜像；episodeIndex>0 是 host-playlist 单行多集形态，行级
-    // lastPositionMs 无按集语义，写它会把某一集的进度错配成整行进度。
-    if (episodeIndex <= 0 && await _db.getVideoBookByBookUid(id) != null) {
-      await _db.updateVideoBookPosition(
-        id,
-        winner.positionMs,
-        playedAt: winner.updatedAtMs,
-      );
-    }
-  }
+  ) => VideoProgressStore.of(_db).putPosition(
+    VideoProgressKey(id, episodeIndex: episodeIndex),
+    positionMs: winner.positionMs,
+    at: winner.updatedAtMs,
+  );
 
   /// [id] 视频的主归属合集行（无归属 / 未知 id 返回 null）。系列级播放偏好
   /// （`subtitleDelayMs`）解析用，与清单侧 [_primaryCollectionData] 同折叠语义
@@ -927,77 +861,26 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     return _db.getMediaCollectionById(cid);
   }
 
-  /// prefs 里的可空字符串字段读数：缺失/空串 → null（「未设」与「显式清除」由
-  /// at 键区分：at>0 且值空 = 显式清除）。
-  @rawPrefAccess
-  Future<String?> _readNullableStringPref(String key) async {
-    final String raw = await _db.getPrefTyped<String>(key, '');
-    return raw.isEmpty ? null : raw;
-  }
-
   /// 读 host 端视频 [id] 的播放偏好带戳状态（[VideoPlaybackSyncHost]）。
   ///
-  /// 无戳基底 = 本机播放读的同一决议（系列级 ?? row，[effectiveSeriesDelayMs] 族），
-  /// 与带戳 prefs 逐字段「严格较新者胜」合并：旧数据无 prefs 时行为与本机播放完全
-  /// 一致（向后兼容）。
+  /// 与本机播放同一决议：[VideoPlaybackSettingsStore.resolve]（系列级 ?? 逐条值作无戳
+  /// 基底，与带戳字段逐字段「严格较新者胜」）。
   @override
   Future<VideoPlaybackSyncState> getVideoPlayback(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     final MediaCollectionRow? col = row == null
         ? null
         : await _primaryVideoCollectionRow(id);
-    final VideoPlaybackSyncState base = VideoPlaybackSyncState(
-      delayMs: effectiveSeriesDelayMs(col?.subtitleDelayMs, row?.delayMs ?? 0),
-      audioTrackId: effectiveSeriesAudioTrackId(
-        col?.audioTrackId,
-        row?.audioTrackId,
-      ),
-      secondarySubtitleSource: row?.secondarySubtitleSource,
-      secondaryDelayMs: effectiveSeriesSecondaryDelayMs(
-        col?.secondarySubtitleDelayMs,
-        row?.secondaryDelayMs,
-      ),
-      completedAt: row?.completedAt?.millisecondsSinceEpoch,
-    );
-    final VideoPlaybackSyncState stamped = VideoPlaybackSyncState(
-      delayMs: await _db.getPrefTyped<int>(videoRemoteDelayPrefKey(id), 0),
-      delayAt: await _db.getPrefTyped<int>(videoRemoteDelayAtPrefKey(id), 0),
-      audioTrackId: await _readNullableStringPref(
-        videoRemoteAudioTrackPrefKey(id),
-      ),
-      audioTrackAt: await _db.getPrefTyped<int>(
-        videoRemoteAudioTrackAtPrefKey(id),
-        0,
-      ),
-      secondarySubtitleSource: await _readNullableStringPref(
-        videoRemoteSecondarySubtitlePrefKey(id),
-      ),
-      secondarySubtitleAt: await _db.getPrefTyped<int>(
-        videoRemoteSecondarySubtitleAtPrefKey(id),
-        0,
-      ),
-      secondaryDelayMs: int.tryParse(
-        await _db.getPrefTyped<String>(
-          videoRemoteSecondaryDelayPrefKey(id),
-          '',
-        ),
-      ),
-      secondaryDelayAt: await _db.getPrefTyped<int>(
-        videoRemoteSecondaryDelayAtPrefKey(id),
-        0,
-      ),
-      completedAt: _completedAtFromPref(
-        await _db.getPrefTyped<int>(videoRemoteCompletedPrefKey(id), 0),
-      ),
-      completedMarkedAt: await _db.getPrefTyped<int>(
-        videoRemoteCompletedAtPrefKey(id),
-        0,
-      ),
-    );
-    return VideoPlaybackSyncState.merge(
-      base,
-      stamped,
+    final VideoProgress progress = await VideoProgressStore.of(
+      _db,
+    ).read(VideoProgressKey(id));
+    return VideoPlaybackSettingsStore.resolve(
+      await VideoPlaybackSettingsStore(_db).row(id),
       nowMs: DateTime.now().millisecondsSinceEpoch,
+      series: col,
+      baseCompletedAt: progress.completedAt,
+      completedAt: progress.completedAt,
+      completedMarkedAt: progress.completedStampAt,
     );
   }
 
@@ -1006,8 +889,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 存在性闸门：host 无该 id 的 VideoBooks 行 → no-op（防任意 id 写脏 prefs，与
   /// [putVideoPosition] 同语义）。调轴类字段越界 clamp
   /// ±[kVideoSubtitleDelayLimitMs]；各字段时间戳截到 host 当前时刻 + 5 分钟时钟
-  /// 偏差余量——未来戳会永久锁死后续所有端的正常覆盖。胜出字段同时写穿
-  /// row/系列级列，使 host 本机播放立即跟随（只写 row 会被非 null 系列级值遮蔽）。
+  /// 偏差余量——未来戳会永久锁死后续所有端的正常覆盖。胜出字段写进逐条
+  /// 播放设置（本机播放读的同一张表），合集成员再写穿系列级列（不写会被非 null 系列级
+  /// 值遮蔽）。
   @override
   Future<void> putVideoPlayback(
     String id,
@@ -1043,28 +927,20 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     );
     if (merged == held) return; // host 已存更新或相等，no-op。
     final MediaCollectionRow? col = await _primaryVideoCollectionRow(id);
+    final VideoPlaybackSettingsStore playback = VideoPlaybackSettingsStore(_db);
 
     if (merged.delayAt > 0 && merged.delayAt != held.delayAt) {
-      await _db.setPrefTyped<int>(videoRemoteDelayPrefKey(id), merged.delayMs);
-      await _db.setPrefTyped<int>(
-        videoRemoteDelayAtPrefKey(id),
-        merged.delayAt,
-      );
-      await _db.updateVideoBookDelayMs(id, merged.delayMs);
+      await playback.stampDelay(id, merged.delayMs, atMs: merged.delayAt);
       if (col != null) {
         await _db.updateMediaCollectionSubtitleDelayMs(col.id, merged.delayMs);
       }
     }
     if (merged.audioTrackAt > 0 && merged.audioTrackAt != held.audioTrackAt) {
-      await _db.setPrefTyped<String>(
-        videoRemoteAudioTrackPrefKey(id),
-        merged.audioTrackId ?? '',
+      await playback.stampAudioTrack(
+        id,
+        merged.audioTrackId,
+        atMs: merged.audioTrackAt,
       );
-      await _db.setPrefTyped<int>(
-        videoRemoteAudioTrackAtPrefKey(id),
-        merged.audioTrackAt,
-      );
-      await _db.updateVideoBookAudioTrackId(id, merged.audioTrackId);
       if (col != null) {
         await _db.updateMediaCollectionAudioTrackId(
           col.id,
@@ -1074,30 +950,24 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     }
     if (merged.secondarySubtitleAt > 0 &&
         merged.secondarySubtitleAt != held.secondarySubtitleAt) {
-      await _db.setPrefTyped<String>(
-        videoRemoteSecondarySubtitlePrefKey(id),
-        merged.secondarySubtitleSource ?? '',
-      );
-      await _db.setPrefTyped<int>(
-        videoRemoteSecondarySubtitleAtPrefKey(id),
-        merged.secondarySubtitleAt,
-      );
-      await _db.updateVideoBookSecondarySubtitleSource(
+      await playback.stampSecondarySubtitle(
         id,
-        merged.secondarySubtitleSource,
+        switch (merged.secondarySubtitleSource) {
+          final String source when source.isNotEmpty => storedSubtitleSourceOf(
+            source,
+          ),
+          _ => null,
+        },
+        atMs: merged.secondarySubtitleAt,
       );
     }
     if (merged.secondaryDelayAt > 0 &&
         merged.secondaryDelayAt != held.secondaryDelayAt) {
-      await _db.setPrefTyped<String>(
-        videoRemoteSecondaryDelayPrefKey(id),
-        merged.secondaryDelayMs?.toString() ?? '',
+      await playback.stampSecondaryDelay(
+        id,
+        merged.secondaryDelayMs,
+        atMs: merged.secondaryDelayAt,
       );
-      await _db.setPrefTyped<int>(
-        videoRemoteSecondaryDelayAtPrefKey(id),
-        merged.secondaryDelayAt,
-      );
-      await _db.updateVideoBookSecondaryDelayMs(id, merged.secondaryDelayMs);
       if (col != null) {
         await _db.updateMediaCollectionSecondarySubtitleDelayMs(
           col.id,
@@ -1105,23 +975,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         );
       }
     }
-    // 看完标记：对端手动标记 / 取消已看（严格较新）→ 镜像键 + 行同时落地，host
-    // 本机库页与之后下发给其它 client 的清单都跟着变。
+    // 看完标记：对端手动标记 / 取消已看（严格较新）→ 落进度表，host 本机库页与之后
+    // 下发给其它 client 的清单都跟着变。
     if (merged.completedMarkedAt > 0 &&
         merged.completedMarkedAt != held.completedMarkedAt) {
-      await _db.setPrefTyped<int>(
-        videoRemoteCompletedPrefKey(id),
-        merged.completedAt ?? 0,
-      );
-      await _db.setPrefTyped<int>(
-        videoRemoteCompletedAtPrefKey(id),
-        merged.completedMarkedAt,
-      );
-      await _db.updateVideoBookCompletedAt(
+      await VideoProgressStore.of(_db).mergeCompleted(
         id,
-        merged.completedAt == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(merged.completedAt!),
+        completedAt: merged.completedAt,
+        stampAt: merged.completedMarkedAt,
       );
     }
   }
@@ -1178,7 +1039,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       p.join(root.path, _sanitizeVideoIdForPath(row.bookUid)),
     );
     if (!await owned.exists()) return;
-    if (!p.isWithin(owned.path, row.videoPath)) return;
+    if (!p.isWithin(owned.path, rootRegistry.localPathOrEmpty(row.videoPath))) {
+      return;
+    }
     try {
       await owned.delete(recursive: true);
     } catch (_) {
@@ -1240,11 +1103,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           );
           if (!await store.allowsAutoFrameWrite(id)) return;
           final String? coverPath = await _extractVideoCover(
-            videoPath: row.videoPath,
+            videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
             bookUid: id,
           );
           if (coverPath != null && coverPath.isNotEmpty) {
-            await _db.updateVideoBookCover(id, coverPath);
+            await _db.updateVideoBookCover(
+              id,
+              rootRegistry.toStored(coverPath),
+            );
             final bool committed = await store.markAutoFrameAfterWrite(id);
             if (!committed) {
               engineLog.log(
@@ -1335,7 +1201,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       await _placeVideoSubtitleSidecar(
         subtitleFile,
         row: row,
-        suffix: await _ownedSidecarSuffixFor(row.videoPath, suffix),
+        suffix: await _ownedSidecarSuffixFor(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+          suffix,
+        ),
       );
     });
   }
@@ -1368,8 +1237,15 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         langCode: languageTag,
       )!;
       if (episodeIndex == 0) {
-        placed = await _ownedSidecarSuffixFor(row.videoPath, suffix);
-        await _displaceSidecarsFor(row.videoPath, placed, languageTag);
+        placed = await _ownedSidecarSuffixFor(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+          suffix,
+        );
+        await _displaceSidecarsFor(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+          placed,
+          languageTag,
+        );
         await _placeVideoSubtitleSidecar(
           subtitleFile,
           row: row,
@@ -1381,7 +1257,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       // （[resolveVideoSubtitle] 只对第 0 集读它），这里不碰；第 N 集的默认字幕由
       // sidecar 优先级决定，让位规则与第 0 集相同。
       final String? episodePath = videoBookEpisodePath(
-        videoPath: row.videoPath,
+        videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
         playlistJson: row.playlistJson,
         episodeIndex: episodeIndex,
       );
@@ -1433,23 +1309,50 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
       if (row == null) throw StateError('unknown video: $id');
       final Map<String, String?> cleared = <String, String?>{};
+      final List<String> clearedUnresolvable = <String>[];
       final Set<String> toBackUp = <String>{};
       if (which.clearsPrimary) {
-        cleared['primary'] = row.subtitleSource;
-        final String? own = _ownSidecarPath(row.videoPath, row.subtitleSource);
-        if (own != null) toBackUp.add(own);
-      }
-      if (which.clearsSecondary) {
-        cleared['secondary'] = row.secondarySubtitleSource;
+        _recordClearedSource(
+          'primary',
+          row.subtitleSource,
+          cleared: cleared,
+          unresolvable: clearedUnresolvable,
+        );
         final String? own = _ownSidecarPath(
-          row.videoPath,
-          row.secondarySubtitleSource,
+          rootRegistry.localPathOrEmpty(row.videoPath),
+          localSubtitleFileOf(row.subtitleSource),
         );
         if (own != null) toBackUp.add(own);
       }
-      final String dir = p.dirname(row.videoPath);
-      final String stem = p.basenameWithoutExtension(row.videoPath);
-      if (allSidecars && !isNetworkOnlyVideoPath(row.videoPath)) {
+      final VideoPlaybackSettingsStore playback = VideoPlaybackSettingsStore(
+        _db,
+      );
+      if (which.clearsSecondary) {
+        final StoredSubtitleSource? secondary = (await playback.row(
+          id,
+        ))?.secondarySubtitle;
+        _recordClearedSource(
+          'secondary',
+          secondary,
+          cleared: cleared,
+          unresolvable: clearedUnresolvable,
+        );
+        final String? own = _ownSidecarPath(
+          rootRegistry.localPathOrEmpty(row.videoPath),
+          localSubtitleFileOf(secondary),
+        );
+        if (own != null) toBackUp.add(own);
+      }
+      final String dir = p.dirname(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
+      final String stem = p.basenameWithoutExtension(
+        storedPathNamingText(row.videoPath),
+      );
+      if (allSidecars &&
+          !isNetworkOnlyVideoPath(
+            rootRegistry.tryResolveNullable(row.videoPath),
+          )) {
         for (final String name in listSidecarSubtitles(
           stem,
           await _listDirFileNamesAsync(dir) ?? const <String>[],
@@ -1474,7 +1377,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
             await _db.replaceCuesForBook(id, const <AudioCuesCompanion>[]);
           }
           if (which.clearsSecondary) {
-            await _db.updateVideoBookSecondarySubtitleSource(id, null);
+            // 清副字幕是一次真实选择：带戳写，互联对端同样收敛（只清值不盖戳会被
+            // 先前更晚的带戳值盖回去）。
+            await playback.stampSecondarySubtitle(id, null);
           }
         });
       } on Object {
@@ -1483,8 +1388,12 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       }
       result = VideoSubtitleClearResult(
         clearedSources: cleared,
+        clearedUnresolvableSources: clearedUnresolvable,
         backedUpFiles: backedUp,
-        remainingSidecars: isNetworkOnlyVideoPath(row.videoPath)
+        remainingSidecars:
+            isNetworkOnlyVideoPath(
+              rootRegistry.tryResolveNullable(row.videoPath),
+            )
             ? const <String>[]
             : listSidecarSubtitles(
                 stem,
@@ -1542,7 +1451,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   Future<VideoBookRow> _videoRowWithLocalFile(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     if (row == null) throw StateError('unknown video: $id');
-    final String videoPath = row.videoPath;
+    final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
     if (videoPath.isEmpty || lacksLocalMediaFile(videoPath)) {
       throw StateError('video has no local file: $id');
     }
@@ -1628,7 +1537,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     required String suffix,
   }) async {
     final String id = row.bookUid;
-    final String videoPath = row.videoPath;
+    final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
     final File dest = File(
       p.join(
         p.dirname(videoPath),
@@ -1657,7 +1566,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     }
     await _db.updateVideoBookPrimarySubtitle(
       id,
-      subtitleSource: preferred,
+      subtitleSource: StoredSubtitleSource.file(
+        rootRegistry.toStored(preferred),
+      ),
       subtitleFormat: ext,
       embeddedSubtitleTrack: const Value<int?>(null),
     );
@@ -1666,25 +1577,6 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     }
   }
 }
-
-/// host 视频播放断点的唯一派生口径（BUG-4430）：清单条目、`GET .../position` 与
-/// `PUT .../position` 的判定都经它，同一条视频永远给出同一对 (位置, 戳)。
-///
-/// prefs 断点（本机 / 远端播放统一键）与旧 `VideoBooks.lastPositionMs` 经
-/// [resolvePositionLww] 取较新。BUG-996：行位置列无时间戳，用 importedAt 作「进度至少
-/// 和导入一样旧」的下界戳——client 真更近才看过仍会赢，但 client 无有效断点时 host
-/// 能续上；行位置为 0 时戳也记 0。
-({int positionMs, int updatedAtMs}) _hostVideoPositionOf({
-  required int prefsPositionMs,
-  required int prefsUpdatedAtMs,
-  required int rowPositionMs,
-  required int rowImportedAtMs,
-}) => resolvePositionLww(
-  localPositionMs: prefsPositionMs,
-  localUpdatedAtMs: prefsUpdatedAtMs,
-  remotePositionMs: rowPositionMs,
-  remoteUpdatedAtMs: rowPositionMs > 0 ? rowImportedAtMs : 0,
-);
 
 /// [clipVideoAudio] 的 ffmpeg 超时：句子片段沿用 120s；整集音轨（client 远端对轴 /
 /// 重定时拉整条音轨）按「至少 10 倍速转码」放大，两小时电影给到 12 分钟。
@@ -1762,6 +1654,23 @@ Future<List<String>?> _listDirFileNamesAsync(String dir) async {
   }
 }
 
+/// 把清掉的字幕来源 [source] 记进清字幕结果：本机文本形态进 [cleared]（null = 本来就空）；
+/// 本机解析不了的字幕文件只把 [key] 记进 [unresolvable]——它确实被清掉了，不能报成
+/// 「本来就空」，也不把库内的逻辑路径文本当本机路径发出去。
+void _recordClearedSource(
+  String key,
+  StoredSubtitleSource? source, {
+  required Map<String, String?> cleared,
+  required List<String> unresolvable,
+}) {
+  final String? local = localSubtitleSourceText(source);
+  if (source != null && local == null) {
+    unresolvable.add(key);
+  } else {
+    cleared[key] = local;
+  }
+}
+
 /// [source] 是不是 [videoPath] **自己的** sidecar 字幕文件：与视频同目录、文件名是
 /// `<视频 stem><字幕后缀>`。是则返回规范化路径，否则（别处的文件、`embedded:<n>`、
 /// `off:`、网络路径、空）返回 null——清字幕时只有这一种文件可以动。
@@ -1829,6 +1738,3 @@ Future<void> _moveFileInto(File src, File dest) async {
     }
   }
 }
-
-/// `video_remote_completed_` 镜像键的值 → 看完时刻（0 / 负数 = 未看完）。
-int? _completedAtFromPref(int raw) => raw > 0 ? raw : null;

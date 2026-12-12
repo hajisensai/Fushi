@@ -7,6 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/prefs_access.dart';
 
 /// 有声书倍速制卡：「句子音频跟随播放倍速」开关守卫。
 ///
@@ -90,10 +91,10 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/reader_fushi/mining.part.dart',
       ).readAsStringSync();
-      expect(src, contains('appModel.miningAudioFollowPlaybackSpeed'));
+      expect(src, readsPrefs('miningAudioFollowPlaybackSpeed'));
       expect(
         src,
-        contains('? _audiobookController?.speed'),
+        contains('? _audiobook.controller?.speed'),
         reason:
             '读的必须是控制器当前实时倍速（用户刚拨的倍速就是这次制卡的倍速），'
             '不是落库偏好',
@@ -116,17 +117,7 @@ void main() {
       expect(src, isNot(contains('miningAudioFollowPlaybackSpeed')));
     });
 
-    test('Anki 设置页：开关行 + 搜索条目，wire 到 AppModel', () {
-      final String page = File(
-        'lib/src/pages/implementations/anki_settings_page.dart',
-      ).readAsStringSync();
-      expect(
-        page,
-        contains("id: 'card_creation.anki.mining_audio_follow_playback_speed'"),
-      );
-      expect(page, contains('value: appModel.miningAudioFollowPlaybackSpeed'));
-      expect(page, contains('appModel.toggleMiningAudioFollowPlaybackSpeed()'));
-
+    test('卡片媒体页：schema 开关行，wire 到偏好', () {
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();
@@ -134,6 +125,8 @@ void main() {
         schema,
         contains("id: 'card_creation.anki.mining_audio_follow_playback_speed'"),
       );
+      expect(schema, readsPrefs('miningAudioFollowPlaybackSpeed'));
+      expect(schema, readsPrefs('toggleMiningAudioFollowPlaybackSpeed'));
     });
 
     test('统一 FFmpeg 能力清单编入 atempo', () {

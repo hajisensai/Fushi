@@ -45,7 +45,6 @@ Android / iOS / macOS / Windows / Linux 五端出包。项目介绍、下载、�
 
 1. 在上游拿目标提交：`git ls-remote https://github.com/hajisensai/fushi-subtitles.git main`。
 2. 先看两个 sha 之间 `packages/asr_core/lib` 的 diff，找公共 API 变化（枚举加值、接口方法加参数、包名/入口文件改名），再对照本仓消费方（`grep -rn "package:fushi_asr_core/" lib test tool integration_test`）。若包名变了，依赖名和所有 `import 'package:…'` 一起改。
-   注意 `test/onnx/onnxruntime_device_memory_guard_test.dart` 按包名在 `package_config.json` 里找源码，包名变了它会直接抛 `StateError`。
 3. 仓库根跑 `dart fushi/tool/bump_git_dep.dart fushi-subtitles <sha>`：一次改补丁目录名、Cargo rev、`cargo update -p` 两份 lock、重建补丁副本（补丁不再适用会当场失败）、重跑原生许可证；然后把 `ci/patches/git/`、`native/*/Cargo.*`、`assets/licenses/native/` 一起提交。守卫 `test/build/git_dep_sha_single_source_guard_test.dart` 与该命令共用同一个解析器核对各处。
 4. `flutter analyze`，再定向跑 `flutter test --no-pub test/asr test/onnx test/media/audiobook/asr_* test/build/git_dep_sha_single_source_guard_test.dart`。
 

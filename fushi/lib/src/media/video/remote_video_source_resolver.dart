@@ -1,26 +1,30 @@
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/cloud_remote_video_client.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/jellyfin_library_scope.dart';
 import 'package:fushi/src/sync/jellyfin_video_client.dart';
+import 'package:fushi/src/sync/own_library_remote_sources.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 
-/// 当前可用的远端视频来源，按优先级排好（TODO-2119 / 反馈 k5Ey2AglAf）。只解析
-/// 来源、不取清单。
+/// 当前可用的远端视频来源，按优先级排好（TODO-2119 / 反馈 k5Ey2AglAf / 拍板台
+/// pr4581-remote-sources）。只解析来源、不取清单。
 ///
-/// 两条独立的轴：
-///  * **本机库的远端**：互联 host live 库优先，没有（关着 / 未配对）才回退云盘目录
-///    ——与书架同一条判据（`resolveShelfRemoteBookClient`）。云盘目录是各端上传的
-///    备份，host 的库与它大面积重叠，互联能给的（流播 / 续传 / 跨端断点）是它的超集。
+/// 三个来源**并存**，能用的全部列出：
+///  * **本机库的远端**：互联 host live 库与云盘目录各自独立解析、同时可用
+///    （[resolveOwnLibraryRemoteSources]，与书架 `resolveShelfRemoteBookSources`
+///    同一条规则）。此前是「有互联就只用互联，没有才回退云盘」，同时配了两边的人
+///    云盘上 host 没有的视频在视频库里看不到。
 ///  * **媒体服务器**（Jellyfin / Emby）：开了「显示在视频库」（`jellyfin_show_in_library`）
-///    就**混入**，与上一条并存，不顶替它。此前这里是「互联 > Jellyfin > 云盘」三选一，
-///    开了 Jellyfin 混排的用户云盘视频整批从视频库消失，与开关说明「混入」矛盾。
+///    就混入。
 ///
-/// 调用方把各来源的清单按返回顺序合并（`mergeRemoteVideoListings`：同一 id 只留
-/// 优先级最高的来源那一条），每条视频按归属来源开播 / 下载 / 取封面。
+/// 优先级：互联 > 媒体服务器 > 云盘（互联能流播 / 续传 / 跨端断点，云盘只能整片下载
+/// 或按块流播）。调用方把各来源的清单按返回顺序合并（`mergeRemoteVideoListings`：
+/// 同一 id 只留优先级最高的来源那一条），每条视频按归属来源开播 / 下载 / 取封面；
+/// 跨来源合集的连播按成员各自的来源取流（`openRemoteVideoStream` 的 `memberClients`）。
 ///
 /// 这条规则只写在这里：视频库页的取数 / 打开合集与「同一作品」卡片的远端海报
 /// 都经它，不会出现「库页认 Jellyfin、别处认云盘」的分叉。
@@ -36,35 +40,34 @@ Future<List<RemoteVideoSource>> resolveRemoteVideoSources({
   Future<JellyfinVideoClient?> Function()? jellyfin,
   Future<CloudRemoteVideoClient?> Function()? cloud,
 }) async {
-  Future<RemoteVideoSource?> ownLibrary() async {
-    final RemoteVideoClient? live = interconnect != null
-        ? await interconnect()
-        : await resolveInterconnectVideoClient(database: database);
-    if (live != null) return live;
-    return cloud != null
-        ? cloud()
-        : resolveCloudRemoteVideoClient(database: database);
-  }
-
-  // 两条轴互不依赖，并行解析（各自要做一次鉴权恢复）。
-  final List<RemoteVideoSource?> resolved =
-      await Future.wait(<Future<RemoteVideoSource?>>[
-        ownLibrary(),
-        if (prefs.jellyfinShowInLibrary)
-          jellyfin != null
-              ? jellyfin()
-              : resolveJellyfinLibraryClient(
-                  prefs: prefs,
-                  syncRepo: SyncRepository(database),
-                ),
-      ]);
-  final RemoteVideoSource? own = resolved.first;
-  final RemoteVideoSource? server = resolved.length > 1 ? resolved[1] : null;
-  // 优先级：互联 > 媒体服务器 > 云盘（互联能流播 / 续传 / 跨端断点，云盘只能整片下载）。
+  // 各来源互不依赖，并行解析（各自要做一次鉴权恢复）。
+  final Future<OwnLibraryRemoteSources<RemoteVideoSource>> ownFuture =
+      resolveOwnLibraryRemoteSources<RemoteVideoSource>(
+        interconnect:
+            interconnect ??
+            () => resolveInterconnectVideoClient(database: database),
+        cloud: cloud ?? () => resolveCloudRemoteVideoClient(database: database),
+      );
+  final Future<JellyfinVideoClient?> serverFuture = !prefs.jellyfinShowInLibrary
+      ? Future<JellyfinVideoClient?>.value()
+      : jellyfin != null
+      ? jellyfin()
+      : resolveJellyfinLibraryClient(
+          prefs: prefs,
+          syncRepo: SyncRepository(database),
+        );
+  // ownFuture 自身不抛（各来源的错误收进 failures），先等可能抛错的 serverFuture。
+  final RemoteVideoSource? server = await serverFuture;
+  // 视频侧两个来源的解析都只读本机配置（不发网络请求），抛错即真异常：原样抛出。
+  final List<RemoteVideoSource> own = (await ownFuture).sourcesOrThrow();
+  // 优先级：互联 > 媒体服务器 > 云盘。own 已按互联 > 云盘排好，媒体服务器插在
+  // 互联（live 流）之后、其它（云盘目录）之前。
   return <RemoteVideoSource>[
-    if (own is RemoteVideoClient) own,
+    for (final RemoteVideoSource s in own)
+      if (s is RemoteVideoClient) s,
     ?server,
-    if (own != null && own is! RemoteVideoClient) own,
+    for (final RemoteVideoSource s in own)
+      if (s is! RemoteVideoClient) s,
   ];
 }
 
@@ -86,11 +89,7 @@ Future<List<RemoteVideoSource>> resolveVisibleRemoteVideoSources({
 Future<RemoteVideoClient?> resolveInterconnectVideoClient({
   required FushiDatabase database,
 }) async {
-  final SyncRepository syncRepo = SyncRepository(database);
-  if (!await syncRepo.isInterconnectEnabled()) return null;
-  final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-  if (!await backend.restoreAuth(syncRepo)) return null;
-  return backend;
+  return authenticatedInterconnectClient(SyncRepository(database));
 }
 
 /// 云盘分支（多端库联合视图 §2.2/§2.6）：把 `resolveSyncBackend` 的产物（含解混淆

@@ -204,7 +204,12 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
     _volumePersistDebounce?.cancel();
     _volumePersistDebounce = null;
     _pendingVolumePersist = null;
-    await appModel.prefsRepo.setPref(_volumePrefKey, pending);
+    // 作为播放列表合集某一集打开时写**系列**（全系列共享），单视频写本条目。
+    await _playbackSettings.setVolume(
+      videoUid: _activeBookUid,
+      collectionId: widget.playlistCollectionId,
+      value: pending,
+    );
   }
 
   /// 键盘音量键 / 滚轮调音量：交给 controller 的 [VideoPlayerController.adjustVolume]
@@ -369,79 +374,81 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
   /// 查词都不受影响）。其下是制卡结果队列（[_mineNotices]，小号卡）：只有卡片本身
   /// 吃指针（撤销 / 重试 / 悬停暂停）。整层跟着顶栏显隐上下（[_followTopChrome]），
   /// 窗口与全屏复用。
+  ///
+  /// 返回**未定位**的子树，由挂载方定位（controls Stack 里 `Positioned.fill`，网页档露出站点
+  /// 页面时 [WebVideoSurfaceLayers] 把它放在返回条下面）。BUG-5894：原来这里自带
+  /// `Positioned.fill`，网页档又在外面套一层 `Positioned`，两层叠在同一个 RenderObject 上。
   Widget _buildOsdOverlay() {
-    return Positioned.fill(
-      child: SafeArea(
-        child: _followTopChrome(
-          (BuildContext context, double top) => Align(
-            alignment: Alignment.topLeft,
-            child: Padding(
-              padding: EdgeInsets.only(left: 16, right: 16, top: top),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  ValueListenableBuilder<_VideoOsdMessage?>(
-                    valueListenable: _osdNotifier,
-                    builder: (BuildContext _, _VideoOsdMessage? osd, __) {
-                      return IgnorePointer(
-                        child: AnimatedSwitcher(
-                          // eink 下归零（墨水屏残影，UI 巡检 PR-4）。
-                          duration: fushiMotionDuration(
-                            context,
-                            FushiMotion.short,
-                          ),
-                          // M3E 进场（与底部 FushiToast 同一手感）：淡入 + 从左上角
-                          // 锚点由 0.86 弹到 1（spatialFast 带一点过冲）；退场反向。
-                          // Apple 的通知是玻璃 HUD：淡入淡出走玻璃安全通道（不让
-                          // Opacity 压在玻璃上），缩放声明成自缩放（背景不随之缩）。
-                          transitionBuilder:
-                              (Widget child, Animation<double> animation) {
-                                return FushiChromeFadeTransition(
-                                  opacity: CurvedAnimation(
-                                    parent: animation,
-                                    curve: FushiMotion.enter,
-                                    reverseCurve: FushiMotion.exit,
-                                  ),
-                                  child: ScaleTransition(
-                                    alignment: Alignment.topLeft,
-                                    scale: Tween<double>(begin: 0.86, end: 1)
-                                        .animate(
-                                          CurvedAnimation(
-                                            parent: animation,
-                                            curve: FushiMotion.release,
-                                            reverseCurve: FushiMotion.exit,
-                                          ),
-                                        ),
-                                    child: fushiGlassSelfScale(
-                                      context,
-                                      scaling: true,
-                                      child: child,
-                                    ),
-                                  ),
-                                );
-                              },
-                          child: osd == null
-                              ? const SizedBox.shrink()
-                              : Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: _buildOsdCard(osd),
-                                ),
+    return SafeArea(
+      child: _followTopChrome(
+        (BuildContext context, double top) => Align(
+          alignment: Alignment.topLeft,
+          child: Padding(
+            padding: EdgeInsets.only(left: 16, right: 16, top: top),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                ValueListenableBuilder<_VideoOsdMessage?>(
+                  valueListenable: _osdNotifier,
+                  builder: (BuildContext _, _VideoOsdMessage? osd, __) {
+                    return IgnorePointer(
+                      child: AnimatedSwitcher(
+                        // eink 下归零（墨水屏残影，UI 巡检 PR-4）。
+                        duration: fushiMotionDuration(
+                          context,
+                          FushiMotion.short,
                         ),
-                      );
-                    },
+                        // M3E 进场（与底部 FushiToast 同一手感）：淡入 + 从左上角
+                        // 锚点由 0.86 弹到 1（spatialFast 带一点过冲）；退场反向。
+                        // Apple 的通知是玻璃 HUD：淡入淡出走玻璃安全通道（不让
+                        // Opacity 压在玻璃上），缩放声明成自缩放（背景不随之缩）。
+                        transitionBuilder:
+                            (Widget child, Animation<double> animation) {
+                              return FushiChromeFadeTransition(
+                                opacity: CurvedAnimation(
+                                  parent: animation,
+                                  curve: FushiMotion.enter,
+                                  reverseCurve: FushiMotion.exit,
+                                ),
+                                child: ScaleTransition(
+                                  alignment: Alignment.topLeft,
+                                  scale: Tween<double>(begin: 0.86, end: 1)
+                                      .animate(
+                                        CurvedAnimation(
+                                          parent: animation,
+                                          curve: FushiMotion.release,
+                                          reverseCurve: FushiMotion.exit,
+                                        ),
+                                      ),
+                                  child: fushiGlassSelfScale(
+                                    context,
+                                    scaling: true,
+                                    child: child,
+                                  ),
+                                ),
+                              );
+                            },
+                        child: osd == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: _buildOsdCard(osd),
+                              ),
+                      ),
+                    );
+                  },
+                ),
+                FushiMineNoticeStack(
+                  controller: _mineNotices,
+                  anchor: MineNoticeStackAnchor.top,
+                  compact: true,
+                  maxWidth: math.min(
+                    360,
+                    MediaQuery.sizeOf(context).width - 32,
                   ),
-                  FushiMineNoticeStack(
-                    controller: _mineNotices,
-                    anchor: MineNoticeStackAnchor.top,
-                    compact: true,
-                    maxWidth: math.min(
-                      360,
-                      MediaQuery.sizeOf(context).width - 32,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -484,38 +491,54 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
   // 亮度被动小角标。TODO-1254：任何变体都不居中（居中会遮挡画面、干扰观看）。
   // 制卡结果不走这里，走 [_mineNotices]。
   Widget _buildOsdCard(_VideoOsdMessage osd) {
-    final ColorScheme cs = _videoChromeColorScheme(context);
-    final bool prominent = osd.prominent;
-    // 语义（severity）只落在前置图标上：OSD 压在画面上，整块饱和色既挡视线又和
-    // 全应用的 M3E 通知长得不一样。
-    // 调用点自带配色时照它的颜色画、不配语义图标（与底部 toast 同一约定）。
-    final ({Color background, Color foreground, IconData icon})? palette =
-        osd.hasCustomColors ? null : toastSeverityPalette(osd.severity);
-    final bool apple = _appleChrome;
-    // 图标：调用点给的 > 语义图标（e-ink / 灰阶下形状是唯一区分手段）> 突出变体
-    // 的勾。
-    final IconData? leadingIcon =
-        osd.icon ?? palette?.icon ?? (prominent ? Icons.check_circle : null);
-    final double maxWidth = math.min(
-      440,
-      MediaQuery.sizeOf(context).width - 32,
-    );
     // 自带配色在玻璃 HUD 上表达不了（玻璃本身不着色），两套设计系统都用通知胶囊照色画。
-    if (!apple || osd.hasCustomColors) {
-      // Material：与底部 [FushiToast] 同一副 M3E 通知胶囊（全胶囊 + 语义图标色块），
-      // 表面换成播放器浮层色，和顶栏 / 底栏胶囊同一族。M3E 进场：淡入 + 从 0.86
-      // 弹到 1（见 [_buildOsdOverlay] 的 transitionBuilder）。
-      return FushiToastCapsule(
-        key: ValueKey<String>(osd.message),
-        message: osd.message,
-        icon: leadingIcon,
-        severity: osd.hasCustomColors ? ToastSeverity.neutral : osd.severity,
-        surfaceColor: osd.backgroundColor ?? _osdSurfaceColor(cs),
-        foregroundColor: osd.textColor ?? _osdTextColor(cs),
-        progress: osd.progress,
-        maxWidth: maxWidth,
-      );
-    }
+    if (osd.hasCustomColors) return _osdCapsuleCard(osd);
+    return _chromeSkin.osdCard(this, osd);
+  }
+
+  // 语义（severity）只落在前置图标上：OSD 压在画面上，整块饱和色既挡视线又和
+  // 全应用的 M3E 通知长得不一样。
+  // 调用点自带配色时照它的颜色画、不配语义图标（与底部 toast 同一约定）。
+  ({Color background, Color foreground, IconData icon})? _osdPalette(
+    _VideoOsdMessage osd,
+  ) => osd.hasCustomColors ? null : toastSeverityPalette(osd.severity);
+
+  // 图标：调用点给的 > 语义图标（e-ink / 灰阶下形状是唯一区分手段）> 突出变体
+  // 的勾。
+  IconData? _osdLeadingIcon(_VideoOsdMessage osd) =>
+      osd.icon ??
+      _osdPalette(osd)?.icon ??
+      (osd.prominent ? Icons.check_circle : null);
+
+  double get _osdCardMaxWidth =>
+      math.min(440, MediaQuery.sizeOf(context).width - 32);
+
+  /// Material：与底部 [FushiToast] 同一副 M3E 通知胶囊（全胶囊 + 语义图标色块），
+  /// 表面换成播放器浮层色，和顶栏 / 底栏胶囊同一族。M3E 进场：淡入 + 从 0.86
+  /// 弹到 1（见 [_buildOsdOverlay] 的 transitionBuilder）。
+  Widget _osdCapsuleCard(_VideoOsdMessage osd) {
+    final ColorScheme cs = _videoChromeColorScheme(context);
+    final IconData? leadingIcon = _osdLeadingIcon(osd);
+    final double maxWidth = _osdCardMaxWidth;
+    return FushiToastCapsule(
+      key: ValueKey<String>(osd.message),
+      message: osd.message,
+      icon: leadingIcon,
+      severity: osd.hasCustomColors ? ToastSeverity.neutral : osd.severity,
+      surfaceColor: osd.backgroundColor ?? _osdSurfaceColor(cs),
+      foregroundColor: osd.textColor ?? _osdTextColor(cs),
+      progress: osd.progress,
+      maxWidth: maxWidth,
+    );
+  }
+
+  /// Apple：一枚深色液态玻璃胶囊（iOS 26 系统 HUD），白字。
+  Widget _osdGlassHudCard(_VideoOsdMessage osd) {
+    final bool prominent = osd.prominent;
+    final ({Color background, Color foreground, IconData icon})? palette =
+        _osdPalette(osd);
+    final IconData? leadingIcon = _osdLeadingIcon(osd);
+    final double maxWidth = _osdCardMaxWidth;
     const Color textColor = videoChromeNeutralForeground;
     final Color iconColor = palette != null ? palette.background : textColor;
     final double fontSize = prominent ? 18 : 14;

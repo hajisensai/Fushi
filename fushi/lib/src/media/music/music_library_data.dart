@@ -85,14 +85,29 @@ class MusicLibrarySnapshot {
   }
 
   /// 曲库里某首本地曲目的音频路径（[musicPlayItemOf] 的 `trackPathOf`）；不在曲库为 null。
-  String? trackPathOf(String trackUid) => _trackByUid[trackUid]?.path;
+  String? trackPathOf(String trackUid) =>
+      rootRegistry.tryResolveNullable(_trackByUid[trackUid]?.path);
 
-  /// 某张专辑的曲目，按碟号 / 轨号排。
-  List<MusicTrackRow> tracksOfAlbum(String albumUid) =>
-      sortAlbumTracks(<MusicTrackRow>[
-        for (final MusicTrackRow t in tracks)
-          if (t.albumUid == albumUid) t,
-      ]);
+  /// 某张专辑的曲目，按碟号 / 轨号排（新列表，调用方可改）。
+  ///
+  /// 专辑墙每建一格都要取一次：按专辑分好、排好的表在快照上只建一次，不再每格扫一遍
+  /// 全库曲目再排序（BUG-5897：曲目多的库滚专辑墙时每滚进一行就扫几遍全库）。
+  List<MusicTrackRow> tracksOfAlbum(String albumUid) => List<MusicTrackRow>.of(
+    _tracksByAlbum[albumUid] ?? const <MusicTrackRow>[],
+  );
+
+  late final Map<String, List<MusicTrackRow>> _tracksByAlbum = () {
+    final Map<String, List<MusicTrackRow>> byAlbum =
+        <String, List<MusicTrackRow>>{};
+    for (final MusicTrackRow t in tracks) {
+      final String? album = t.albumUid;
+      if (album != null) (byAlbum[album] ??= <MusicTrackRow>[]).add(t);
+    }
+    return <String, List<MusicTrackRow>>{
+      for (final MapEntry<String, List<MusicTrackRow>> e in byAlbum.entries)
+        e.key: sortAlbumTracks(e.value),
+    };
+  }();
 
   /// 去掉 [hiddenAlbum] 判为藏起来的专辑与它们的曲目（上锁且未解锁的专辑，
   /// 拍板台 qiqSbvdxrk；判据由调用方经 `MediaVisibility.hidesMusicAlbum` 给）。没有
@@ -389,7 +404,8 @@ typedef MusicTrackPathOf = String? Function(String trackUid);
 /// [tracks] 的 uid → 路径查表（同一张专辑的曲目列表常用来查封面曲目）。
 MusicTrackPathOf musicTrackPathsOf(Iterable<MusicTrackRow> tracks) {
   final Map<String, String> byUid = <String, String>{
-    for (final MusicTrackRow t in tracks) t.trackUid: t.path,
+    for (final MusicTrackRow t in tracks)
+      t.trackUid: rootRegistry.localPathOrEmpty(t.path),
   };
   return (String uid) => byUid[uid];
 }
@@ -410,7 +426,7 @@ MusicCoverSource musicLocalCoverSourceOf(
     albumEmbeddedPath: coverUid == null
         ? null
         : coverUid == track.trackUid
-        ? track.path
+        ? rootRegistry.localPathOrEmpty(track.path)
         : trackPathOf?.call(coverUid),
   );
 }
@@ -433,7 +449,7 @@ MusicPlayItem musicPlayItemOf(
       : coverPath;
   return MusicPlayItem(
     trackUid: track.trackUid,
-    path: track.path,
+    path: rootRegistry.localPathOrEmpty(track.path),
     title: track.title,
     startMs: track.cueStartMs,
     endMs: track.cueEndMs,

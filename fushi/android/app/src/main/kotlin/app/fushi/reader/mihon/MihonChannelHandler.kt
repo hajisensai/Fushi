@@ -18,15 +18,10 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.InjektModule
-import uy.kohesive.injekt.api.InjektRegistrar
 import uy.kohesive.injekt.api.InjektScope
-import uy.kohesive.injekt.api.addSingleton
-import uy.kohesive.injekt.api.addSingletonFactory
 import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.registry.default.DefaultRegistrar
 import java.io.File
@@ -57,21 +52,7 @@ class MihonChannelHandler(private val app: Application) {
     init {
         CloudflareChallengeCoordinator.initialize(app)
         Injekt = InjektScope(DefaultRegistrar())
-        Injekt.importModule(
-            object : InjektModule {
-                override fun InjektRegistrar.registerInjectables() {
-                    addSingleton(app)
-                    addSingletonFactory { NetworkHelper(app) }
-                    addSingletonFactory {
-                        Json {
-                            ignoreUnknownKeys = true
-                            explicitNulls = false
-                            coerceInputValues = true
-                        }
-                    }
-                }
-            },
-        )
+        Injekt.importModule(MihonInjektModule(app))
     }
 
     /** 拿到生成代码（FushiEngineChannels）按清单名建好的 mihon 通道，交回它的 handler。 */
@@ -526,8 +507,12 @@ class MihonChannelHandler(private val app: Application) {
     private fun clearSourceData(arguments: Map<String, Any?>) {
         val loaded = loader.load(arguments.requiredString("packageName"))
         val source = loaded.source(arguments.requiredString("sourceId"))
-        if (source is ConfigurableSource) source.getSourcePreferences().edit().clear().commit()
-        if (source is ConfigurableAnimeSource) source.getSourcePreferences().edit().clear().commit()
+        if (source is ConfigurableSource) {
+            MihonPreferenceBridge.clear(app, sourceId(source), source.getSourcePreferences())
+        }
+        if (source is ConfigurableAnimeSource) {
+            MihonPreferenceBridge.clear(app, sourceId(source), source.getSourcePreferences())
+        }
         if (source is HttpSource || source is AnimeHttpSource) {
             val network = Injekt.get<NetworkHelper>()
             val (_, _, baseUrl) = httpSurface(source)
@@ -551,12 +536,16 @@ class MihonChannelHandler(private val app: Application) {
         return loaded.source(sourceId)
     }
 
+    /**
+     * 让源读到库里的偏好快照。按台账写（[MihonPreferenceBridge.applySnapshot]）：同一份快照随每次请求
+     * （含逐张页图）重复到达时只做比较、不落盘。
+     */
     private fun applyPreferences(source: Any, arguments: Map<String, Any?>) {
         when (source) {
             is ConfigurableSource ->
-                MihonPreferenceBridge.apply(app, source, arguments.mapList("preferences"))
+                MihonPreferenceBridge.applySnapshot(app, source, arguments.mapList("preferences"))
             is ConfigurableAnimeSource ->
-                MihonPreferenceBridge.apply(app, source, arguments.mapList("preferences"))
+                MihonPreferenceBridge.applySnapshot(app, source, arguments.mapList("preferences"))
             else -> Unit
         }
     }

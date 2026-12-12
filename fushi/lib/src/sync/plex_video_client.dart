@@ -27,6 +27,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
@@ -234,6 +236,7 @@ class PlexVideoClient
     implements
         RemoteVideoClient,
         RemoteCoverFetcher,
+        DerivedSeriesGroupingSource,
         RemoteVideoDetailFetch,
         RemoteVideoPlaybackSession,
         RemoteVideoCollectionIsWork,
@@ -384,9 +387,7 @@ class PlexVideoClient
     if (number == null || number <= 0) return null;
     final int? seasonNumber = item.parentIndex;
     final String name = (item.grandparentTitle ?? show?.title ?? '').trim();
-    final String where = seasonNumber == null
-        ? 'E$number'
-        : 'S${seasonNumber}E$number';
+    final String where = videoEpisodeToken(seasonNumber, number);
     final int? seasonCount = season?.leafCount;
     return RemoteAnimeEpisode(
       mediaKey: mediaKey,
@@ -414,6 +415,7 @@ class PlexVideoClient
     final int? leafCount = m.leafCount;
     final int? viewedLeafCount = m.viewedLeafCount;
     final int? duration = m.durationMs;
+    final String? logoOwner = m.clearLogoRatingKey;
     return MediaServerItem(
       id: m.ratingKey,
       name: m.title,
@@ -452,7 +454,14 @@ class PlexVideoClient
       hasBackdrop: m.art != null,
       // 集的 thumb 就是 16:9 截图；电影 / 剧没有单独的横版缩略图。
       hasThumb: isEpisode && m.thumb != null,
-      hasLogo: m.hasClearLogo,
+      // 集的 Image 列表报的是剧的 clearLogo（地址挂在剧的 ratingKey 上）：那是上级
+      // logo，不是集自己的——拿集的 id 去拼 clearLogo 地址取不到。
+      hasLogo:
+          m.hasClearLogo && (logoOwner == null || logoOwner == m.ratingKey),
+      parentLogoItemId:
+          m.hasClearLogo && logoOwner != null && logoOwner != m.ratingKey
+          ? logoOwner
+          : null,
       parentBackdropItemId: isEpisode
           ? (m.grandparentArt != null ? m.grandparentRatingKey : null)
           : (isSeason && m.parentArt != null ? m.parentRatingKey : null),
@@ -759,6 +768,11 @@ class PlexVideoClient
     durationMs: item.durationMs,
     hasCover: item.hasCover,
     coverUrl: coverUrl(item),
+    workBackdropItemId: mediaServerWorkImageItemId(
+      item,
+      MediaServerImageKind.backdrop,
+    ),
+    workLogoItemId: mediaServerWorkImageItemId(item, MediaServerImageKind.logo),
     positionMs: item.positionMs,
     positionUpdatedAtMs: item.lastPlayedAtMs,
     collection: mediaServerCollectionOf(item),

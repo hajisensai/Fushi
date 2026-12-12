@@ -123,61 +123,73 @@ void main() {
       );
     });
 
-    test('replaceItemImagesOfKind：按序落 position、返回被换掉的旧路径', () async {
-      List<String> dropped = await db.replaceItemImagesOfKind(
+    test('replaceItemImageSlot：按序落 position、整格换掉旧行', () async {
+      bool written = await db.replaceItemImageSlot(
         mediaType: MediaKind.game,
         entryKey: 'g1',
         kind: MediaImageKind.backdrop,
-        images: const <({String path, String? sourceUrl})>[
-          (path: '/a.jpg', sourceUrl: 'https://x/a'),
-          (path: '/b.jpg', sourceUrl: null),
+        images: <({StoredPath path, String? sourceUrl})>[
+          (path: rootRegistry.toStored('/a.jpg'), sourceUrl: 'https://x/a'),
+          (path: rootRegistry.toStored('/b.jpg'), sourceUrl: null),
         ],
+        userChosen: false,
+        yieldToUserChosen: false,
       );
-      expect(dropped, isEmpty);
+      expect(written, isTrue);
       final List<ItemImageRow> rows = await db.getItemImages(
         MediaKind.game,
         'g1',
       );
       expect(
-        rows.map((ItemImageRow r) => (r.position, r.path)),
+        rows.map(
+          (ItemImageRow r) => (r.position, rootRegistry.resolve(r.path)),
+        ),
         <(int, String)>[(0, '/a.jpg'), (1, '/b.jpg')],
       );
-      dropped = await db.replaceItemImagesOfKind(
+      written = await db.replaceItemImageSlot(
         mediaType: MediaKind.game,
         entryKey: 'g1',
         kind: MediaImageKind.backdrop,
-        images: const <({String path, String? sourceUrl})>[
-          (path: '/b.jpg', sourceUrl: null),
+        images: <({StoredPath path, String? sourceUrl})>[
+          (path: rootRegistry.toStored('/b.jpg'), sourceUrl: null),
         ],
+        userChosen: false,
+        yieldToUserChosen: false,
       );
-      expect(dropped, <String>['/a.jpg']);
+      expect(written, isTrue);
       expect(
-        () => db.replaceItemImagesOfKind(
+        () => db.replaceItemImageSlot(
           mediaType: MediaKind.game,
           entryKey: 'g1',
           kind: MediaImageKind.logo,
-          images: const <({String path, String? sourceUrl})>[
-            (path: '/l1.png', sourceUrl: null),
-            (path: '/l2.png', sourceUrl: null),
+          images: <({StoredPath path, String? sourceUrl})>[
+            (path: rootRegistry.toStored('/l1.png'), sourceUrl: null),
+            (path: rootRegistry.toStored('/l2.png'), sourceUrl: null),
           ],
+          userChosen: false,
+          yieldToUserChosen: false,
         ),
         throwsArgumentError,
         reason: '只有 backdrop 允许多张',
       );
       expect(
-        (await db.getItemImagesOfKind(MediaImageKind.backdrop)).single.path,
+        rootRegistry.resolveNullable(
+          (await db.getItemImagesOfKind(MediaImageKind.backdrop)).single.path,
+        ),
         '/b.jpg',
       );
     });
 
     Future<void> seedImage(MediaKind kind, String key) =>
-        db.replaceItemImagesOfKind(
+        db.replaceItemImageSlot(
           mediaType: kind,
           entryKey: key,
           kind: MediaImageKind.backdrop,
-          images: <({String path, String? sourceUrl})>[
-            (path: '/img/$key.jpg', sourceUrl: null),
+          images: <({StoredPath path, String? sourceUrl})>[
+            (path: rootRegistry.toStored('/img/$key.jpg'), sourceUrl: null),
           ],
+          userChosen: false,
+          yieldToUserChosen: false,
         );
 
     test('删书 / 删字幕书 / 删游戏同事务清行，别的条目不动', () async {
@@ -186,7 +198,7 @@ void main() {
           bookKey: 'bk',
           title: 'B',
           epubPath: '/x/b.epub',
-          extractDir: '/x/b',
+          extractDir: rootRegistry.toStored('/x/b'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -197,7 +209,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 's1',
           title: 'S',
-          srtPath: '/abs/s.srt',
+          srtPath: rootRegistry.toStored('/abs/s.srt'),
           importedAt: 1,
         ),
       );
@@ -205,8 +217,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
@@ -240,7 +252,9 @@ void main() {
       await db.upsertItemScrapeMeta(meta(MediaKind.srt, 's2'));
       await seedImage(MediaKind.srt, 's2');
       expect(
-        await db.deleteItemScrapeDataFor(MediaKind.srt, <String>['s2']),
+        (await db.deleteItemScrapeDataFor(MediaKind.srt, <String>[
+          's2',
+        ])).map(rootRegistry.resolve),
         <String>['/img/s2.jpg'],
       );
       expect(await db.getItemScrapeMeta(MediaKind.srt, 's2'), isNull);

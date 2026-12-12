@@ -228,8 +228,14 @@ Expression? _stringBuilderBody(AstNode f) {
 ///    （`'$kFooPrefix$id'`）或另一个键构造函数（`'${fooKey(id)}~'`）就继续解析下去；
 ///  - 键构造函数 / getter（`fooKey(id)`、`_key(legacy)`）：返回类型 `String`、体是单个表达式
 ///    或单条 `return`。本文件的优先，跨文件按写法收窄（见 [_buildersNamed]）；
-///  - 局部变量：本文件里调用点之前最近的一次 `String x = …` 声明的初值。
-/// 解析不出任何写死部分的（参数原样转发、字段、`'${base}__$id'`）不产出模式。
+///  - 裸名字的变量：按 [_variableBindingOf] 顺着值不会变的那条声明取初值再拆——作用域内
+///    由内向外最近的局部绑定，其次所在类型声明的同名字段，再其次本文件的同名顶层变量；只有
+///    `final` / `const` 且带初值的才取（[_fixedInitializerOf]，与 [resolvePrefKeyArgument]
+///    同一口径），所以带插值初值的 final 字段（`final String _k = 'audiobook_pos_$id';`）
+///    照样拆得出模式。
+/// 解析不出任何写死部分的不产出模式：参数原样转发、形参 / 循环变量 / 模式变量、`var` 或
+/// 非 final 的局部变量与字段（可重新赋值）、作用域外的同名局部变量，以及开头的插值拆不出
+/// 写死前缀、后缀又不够长的（`'${base}__$id'`，`base` 是形参或可重新赋值的变量）。
 ///
 /// 只看库层的读写入口（`getPref*` / `setPref*` / `prefOf` / `prefOrNull` / `deletePref*` /
 /// `removePref*` / `watchPref*`，清单见 [isPrefLibraryEntry]）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
@@ -253,9 +259,17 @@ final class DynamicPrefKeyScanner {
       ]) {
         final Expression? body = _stringBuilderBody(f);
         if (body == null) continue;
+        // 调用只认带参数表的声明、不带括号的访问只认 getter（[_builderKey]）：字段读
+        // `family.prefix` 不能被认成同名函数 `prefix(...)` 的调用。
         final String name = switch (f) {
-          FunctionDeclaration() => f.name.lexeme,
-          MethodDeclaration() => f.name.lexeme,
+          FunctionDeclaration() => _builderKey(
+            f.name.lexeme,
+            isCall: f.functionExpression.parameters != null,
+          ),
+          MethodDeclaration() => _builderKey(
+            f.name.lexeme,
+            isCall: f.parameters != null,
+          ),
           _ => '',
         };
         final String code = body.toSource();
@@ -518,8 +532,9 @@ final class DynamicPrefKeyScanner {
     required String? receiver,
     required bool isCall,
   }) {
-    final List<String>? local = _fileBuilders[path]?[name];
-    final List<String> global = _globalBuilders[name] ?? const <String>[];
+    final String key = _builderKey(name, isCall: isCall);
+    final List<String>? local = _fileBuilders[path]?[key];
+    final List<String> global = _globalBuilders[key] ?? const <String>[];
     final List<String> picked =
         local ??
         (receiver == null
@@ -529,6 +544,11 @@ final class DynamicPrefKeyScanner {
             : const <String>[]);
     return <Expression>[for (final String code in picked) _bodyNode(code)];
   }
+
+  /// 键构造函数表的键：带参数表的函数 / 方法（只有调用 `name(...)` 能用到）与 getter
+  /// （只有不带括号的访问 `name` / `x.name` 能用到）分开登记，同名也不串。
+  static String _builderKey(String name, {required bool isCall}) =>
+      isCall ? '$name()' : name;
 
   /// 键构造函数体（[DynamicPrefKeyScanner] 构造时存下的源码）重新解析成表达式节点。
   Expression _bodyNode(String code) => _parsedBodies.putIfAbsent(code, () {
@@ -761,6 +781,21 @@ String? _defaultLiteralOf(MethodInvocation call) {
             : dynamicKey;
       case StringInterpolation() || MethodInvocation():
         return dynamicKey;
+      // 批量写（`setPrefs({k1: v1, k2: v2})`）：每一项都是普通条目、键都解析成常量时，
+      // 整个字面量就是这几个常量键；有展开 / `if` / `for` 元素或解析不出的键就不透明。
+      // 未解析的语法树上 `isMap` 恒为 false，按元素认：每一项都是 `k: v` 才是 Map。
+      case SetOrMapLiteral(:final NodeList<CollectionElement> elements)
+          when elements.isNotEmpty:
+        final List<String> keys = <String>[];
+        for (final CollectionElement element in elements) {
+          if (element is! MapLiteralEntry) return opaque;
+          final ({PrefKeyOrigin origin, List<String> keys}) key = resolve(
+            element.key,
+          );
+          if (key.origin != PrefKeyOrigin.constant) return opaque;
+          keys.addAll(key.keys);
+        }
+        return keys.isEmpty ? opaque : constant(keys);
       case SimpleIdentifier(:final String name):
         switch (_localBindingOf(e, name)) {
           case _LocalVariable(:final VariableDeclaration declaration):

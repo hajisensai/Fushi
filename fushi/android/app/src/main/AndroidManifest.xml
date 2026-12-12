@@ -117,6 +117,24 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="fushi" android:host="leaderboard" />
             </intent-filter>
+            <!-- 官网年度总结页（fushi.moe/wrapped）的「用 Fushi 打开」：
+                 fushi://wrapped?year=<年份>&return=<官网页>（Dart 解析 year_wrapped_link.dart）。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fushi" android:host="wrapped" />
+            </intent-filter>
+            <!-- 浏览器扩展「在 Fushi 中生成字幕」（拍板台 Cw5paA2akm）：
+                 fushi://subtitles/generate?url=<观看页>&lang=<字幕轨语言>&title=<标题>
+                 （Dart 解析 subtitle_generate_link.dart）。收哪些 host 由
+                 FushiIncomingLinkKind.android 派生、source_url_native_contract_test 对齐。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fushi" android:host="subtitles" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -430,8 +448,13 @@
             android:name="flutterEmbedding"
             android:value="2" />
         <!-- Home-screen widgets (Jetpack Glance, Material You colors). -->
+        <!-- Each widget receiver is exported (the launcher's AppWidgetService must reach it) but
+             requires BIND_APPWIDGET, which only the system holds, so other apps cannot send it
+             forged APPWIDGET_* broadcasts. Updates from the app itself (Glance updateAll) are
+             same-UID and unaffected. Guard: android/widget_receiver_permission_guard_test.dart. -->
         <receiver android:name=".widgets.ContinueReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_continue_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -441,6 +464,7 @@
         </receiver>
         <receiver android:name=".widgets.TodayReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_today_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -450,6 +474,7 @@
         </receiver>
         <receiver android:name=".widgets.SrsReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_srs_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -457,8 +482,19 @@
             <meta-data android:name="android.appwidget.provider"
                 android:resource="@xml/widget_srs_info" />
         </receiver>
+        <receiver android:name=".widgets.SrsSmallReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
+            android:label="@string/widget_srs_small_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/widget_srs_small_info" />
+        </receiver>
         <receiver android:name=".widgets.ShelfReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_shelf_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -468,6 +504,7 @@
         </receiver>
         <receiver android:name=".widgets.WeekReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_week_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -477,6 +514,7 @@
         </receiver>
         <receiver android:name=".widgets.ShortcutsReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_shortcuts_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -486,6 +524,7 @@
         </receiver>
         <receiver android:name=".widgets.GoalsReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_goals_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -495,6 +534,7 @@
         </receiver>
         <receiver android:name=".widgets.StreakReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_streak_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -504,6 +544,7 @@
         </receiver>
         <receiver android:name=".widgets.VocabReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_vocab_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -513,6 +554,7 @@
         </receiver>
         <receiver android:name=".widgets.NowPlayingReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_nowplaying_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -522,6 +564,7 @@
         </receiver>
         <receiver android:name=".widgets.DownloadsReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_downloads_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -531,6 +574,7 @@
         </receiver>
         <receiver android:name=".widgets.OnDeckReceiver"
             android:exported="true"
+            android:permission="android.permission.BIND_APPWIDGET"
             android:label="@string/widget_on_deck_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

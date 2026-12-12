@@ -13,6 +13,8 @@ import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:just_audio/just_audio.dart'
@@ -20,6 +22,11 @@ import 'package:just_audio/just_audio.dart'
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import '../../helpers/real_until.dart';
 import '../../helpers/best_known_position.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// TODO-291 阶段2 行为守卫：[AudiobookSession] 是进程级常驻控制器持有者。
 /// 钉住：
@@ -86,8 +93,12 @@ void main() {
     FushiDatabase? db,
     FushiAudioHandler? handler,
     bool Function()? showMediaNotification,
+    PresenceHub? presenceHub,
+    int Function()? imagePauseSec,
   }) {
     return AudiobookSession(
+      presenceHub: presenceHub,
+      imagePauseSec: imagePauseSec ?? () => 0,
       audioHandler: () => handler,
       showFloatingLyric: () => false,
       showMediaNotification: showMediaNotification ?? () => false,
@@ -113,6 +124,7 @@ void main() {
       // BUG-2558：库给 null = 不建后台听书时钟（默认装置不碰统计）；只有验统计的
       // 用例传内存库进来。
       database: () => db,
+      statCalendar: () => _kCal,
       studyIdleTimeout: () => const Duration(minutes: 10),
     );
   }
@@ -122,7 +134,6 @@ void main() {
     delayMs: 0,
     speed: 1.0,
     positionMs: 0,
-    imagePauseSec: 0,
     volume: 1.0,
   );
 
@@ -131,7 +142,6 @@ void main() {
     onDelayPersist: (_) async {},
     onSpeedPersist: (_) async {},
     onVolumePersist: (_) async {},
-    onImagePausePersist: (_) async {},
     onFollowAudioPersist: (_) async {},
   );
 
@@ -142,12 +152,15 @@ void main() {
     FushiDatabase? db,
     FushiAudioHandler? handler,
     bool Function()? showMediaNotification,
+    PresenceHub? presenceHub,
+    bool srtBook = false,
   }) async {
     installPlatform();
     final AudiobookSession session = makeSession(
       db: db,
       handler: handler,
       showMediaNotification: showMediaNotification,
+      presenceHub: presenceHub,
     );
     addTearDown(session.dispose);
     await session.start(
@@ -156,6 +169,7 @@ void main() {
         audiobook: ab(key),
         title: 'Book $key',
         mediaIdentifier: 'fushi://book/$key',
+        isSrtBookSource: srtBook,
       ),
       audioFiles: <File>[makeFile('fushi-session-$key.mp3')],
       prefs: SessionPrefs(
@@ -163,7 +177,6 @@ void main() {
         delayMs: 0,
         speed: 1.0,
         positionMs: positionMs,
-        imagePauseSec: 0,
         volume: 1.0,
       ),
       persist: persist(),
@@ -171,6 +184,37 @@ void main() {
     );
     return session;
   }
+
+  // 拍板台 SKqOPc00k6：「图片暂停」是全局设置，不随书走、也不在会话里另存一份。
+  test('图片暂停：每本书的控制器都现读会话注入的全局值，换书不重置、改值即时生效', () async {
+    installPlatform();
+    int global = 7;
+    final AudiobookSession session = makeSession(imagePauseSec: () => global);
+    addTearDown(session.dispose);
+    Future<AudiobookPlayerController> open(String key) async =>
+        (await session.start(
+          info: SessionBookInfo(
+            bookKey: key,
+            audiobook: ab(key),
+            title: 'Book $key',
+            mediaIdentifier: 'fushi://book/$key',
+          ),
+          audioFiles: <File>[makeFile('fushi-session-pause-$key.mp3')],
+          prefs: prefs(),
+          persist: persist(),
+        ))!;
+
+    final AudiobookPlayerController a = await open('a');
+    expect(a.imagePauseSec, 7);
+    global = 12;
+    expect(a.imagePauseSec, 12, reason: '设置改了，正在播的书下一张图就按新值停');
+    global = 999;
+    expect(a.imagePauseSec, 60, reason: '越界存值读出时规整');
+
+    global = 3;
+    final AudiobookPlayerController b = await open('b');
+    expect(b.imagePauseSec, 3, reason: '换书沿用同一个全局值，没有逐书覆盖');
+  });
 
   test('start holds a live controller and book metadata', () async {
     final AudiobookSession session = await startedSession('a');
@@ -684,7 +728,6 @@ void main() {
           delayMs: 0,
           speed: 1.0,
           positionMs: 13000,
-          imagePauseSec: 0,
           volume: 1.0,
         ),
         persist: SessionPersistCallbacks(
@@ -692,7 +735,6 @@ void main() {
           onDelayPersist: (_) async {},
           onSpeedPersist: (_) async {},
           onVolumePersist: (_) async {},
-          onImagePausePersist: (_) async {},
           onFollowAudioPersist: (_) async {},
         ),
         cues: <AudioCue>[fileCue(0, 0, 10000), fileCue(1, 1, 20000)],
@@ -758,7 +800,6 @@ void main() {
         delayMs: 0,
         speed: 1.0,
         positionMs: 13000,
-        imagePauseSec: 0,
         volume: 1.0,
       ),
       persist: SessionPersistCallbacks(
@@ -766,7 +807,6 @@ void main() {
         onDelayPersist: (_) async {},
         onSpeedPersist: (_) async {},
         onVolumePersist: (_) async {},
-        onImagePausePersist: (_) async {},
         onFollowAudioPersist: (_) async {},
       ),
       cues: oldCues,
@@ -794,6 +834,69 @@ void main() {
           'the live controller adopts the new cues before any stop, so '
           'periodic writes are encoded with the new per-file durations',
     );
+  });
+
+  group('Discord 动态：后台听书来源', () {
+    PresenceHub hub() {
+      final PresenceHub h = PresenceHub();
+      addTearDown(h.dispose);
+      return h;
+    }
+
+    test('无 reader 时报有声书事实；只在出声时生效；reader 在场交给阅读页', () async {
+      final PresenceHub h = hub();
+      final AudiobookSession session = await startedSession(
+        'a',
+        presenceHub: h,
+      );
+      final PresenceActivity? idle = session.debugPresenceActivity;
+      expect(idle, isNotNull);
+      expect(idle!.kind, PresenceKind.audiobook);
+      expect(idle.subject, const PresenceBookSubject('a'));
+      expect(idle.title, 'Book a');
+      expect(idle.playing, isFalse);
+      expect(idle.studyMediaKey, 'a');
+      expect(h.current, isNull, reason: '没在播放的有声书不生效');
+
+      final AudiobookPlayerController c = session.controller!;
+      await c.play();
+      await pumpEventQueue();
+      expect(h.current?.playing, isTrue);
+      expect(h.current?.subject, const PresenceBookSubject('a'));
+
+      final _FakeReader reader = _FakeReader(section: 0);
+      session.attachReader(reader);
+      expect(session.debugPresenceActivity, isNull, reason: '阅读页自己报「在读这本书」');
+      expect(h.current, isNull);
+
+      session.detachReader(reader);
+      expect(h.current?.kind, PresenceKind.audiobook);
+
+      await c.pause();
+      await pumpEventQueue();
+      expect(h.current, isNull);
+      expect(session.debugPresenceActivity?.playing, isFalse);
+    });
+
+    test('字幕书按 srt_books uid 判隐私；停会话清空、释放会话关槽', () async {
+      final PresenceHub h = hub();
+      // 先登记、后执行：teardown 逆序跑，这条在会话 dispose 之后才断言。
+      addTearDown(() => expect(h.debugSlotCount, 0, reason: '释放会话要关掉动态槽位'));
+      final AudiobookSession session = await startedSession(
+        'srt-uid',
+        presenceHub: h,
+        srtBook: true,
+      );
+      expect(
+        session.debugPresenceActivity?.subject,
+        const PresenceSrtBookSubject('srt-uid'),
+      );
+      expect(h.debugSlotCount, 1);
+
+      await session.stop();
+      expect(session.debugPresenceActivity, isNull);
+      expect(h.current, isNull);
+    });
   });
 
   group('remote (streaming) audio', () {
@@ -1027,7 +1130,7 @@ void main() {
         expect(c.isPlaying, isTrue, reason: '片段没起来，主播放器按意图恢复');
 
         // 阶段若卡在片段里，之后的自动恢复会被全部记成「片段后恢复」、永不续播。
-        c.imagePauseSec.value = 60;
+        c.imagePauseSecReader = () => 60;
         c.triggerImagePause();
         await pumpEventQueue();
         expect(c.isPlaying, isFalse, reason: '前提：插图停留暂停了主播放器');

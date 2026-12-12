@@ -7,7 +7,6 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
-import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 反馈 vTpcneuvAm：「截屏识字」的全局快捷键
 /// （[ShortcutAction.globalExternalScreenOcr]）。执行体与桌面应用外悬浮球的「截屏
@@ -96,11 +95,17 @@ void main() {
     final String host = File(
       'lib/src/floating_ball/app_floating_ball_host.dart',
     ).readAsStringSync();
+    // 装到单例上（经局部 lookup 引用），并在 teardown 里仅当还是自己时才清掉。
     expect(
       host,
       contains(
-        'GlobalLookupController.instance.screenOcrHandler = _screenOcrFromHotKey;',
+        'final GlobalLookupController lookup = GlobalLookupController.instance;',
       ),
+    );
+    expect(host, contains('lookup.screenOcrHandler = _screenOcrFromHotKey;'));
+    expect(
+      host,
+      contains('if (lookup.screenOcrHandler == _screenOcrFromHotKey) {'),
     );
     expect(host, contains('await _desktopScreenOcr(null);'));
 

@@ -455,18 +455,10 @@ class AnkiSettings {
   /// 可达的机器上跑 AnkiConnect 时可以显式切过去，Lapis 样式客制化等能力随之可用。
   /// 缺键恒 false，升级不会凭空改道。
   ///
-  /// 这是**用户意图**，不是「此刻能不能用」——后者见 [ankiConnectUsableOnMobile]。
+  /// 开关本身就是后端选择，与 [ankiConnectApiKey] 是否为空无关：要不要 key 由插件
+  /// 配置决定，设置页打开开关时用 `AnkiConnectService.probe` 当场问插件（BUG-5899）。
   /// 持久化键名仍是 `useAnkiConnectOnAndroid`（存量偏好键冻结，见 fromJson/toJson）。
   final bool useAnkiConnectOnMobile;
-
-  /// 移动端此刻**真能不能**走 AnkiConnect 的唯一判据：开关打开 **且** API key 非空。
-  ///
-  /// 移动端的 AnkiConnect 走局域网明文 HTTP，所以强制要求 API key（见设置页文案）。
-  /// 判据必须只有这一份：UI 门控、[PlatformServices] 的运行时后端选择、启动期的
-  /// 存量状态修复三处各写一遍必然漂开，而漂开的表现就是「设置里显示开着、运行时
-  /// 却回落原生后端」这种用户无从察觉的静默不一致（BUG-1608）。
-  bool get ankiConnectUsableOnMobile =>
-      useAnkiConnectOnMobile && ankiConnectApiKey.trim().isNotEmpty;
 
   /// Lapis 卡片字号整体缩放百分比（100 = 原样）。只影响 Fushi 推送的
   /// styling 用户区段，不写卡片数据。
@@ -621,6 +613,81 @@ class AnkiSettings {
               (t) => t.name == selectedNoteTypeName,
             )
           : null);
+
+  /// 一次制卡请求**实际**用的设置：把这一次的制卡方案（[MiningRequestOverrides] 的
+  /// 笔记类型与字段模板，拍板台 b1JDe8McbS）叠到设置上。制卡、覆写、查重、反查同词卡
+  /// 都从这一份出发，于是「这张卡用哪个笔记类型、哪套映射」只在这里算一次，渲染里按映射
+  /// 判定的规则（视频片段、句子音频字段……）看到的也是同一份。
+  ///
+  /// * 没有方案（或方案只调音频 / 画面）→ 原样返回。
+  /// * 方案换笔记类型且 [availableNoteTypes] 里按名命中 → 选中它；它的每个字段取
+  ///   方案模板 → 当前映射里同名字段 → 按字段名推的出厂默认（[NoteTypePresets]），都
+  ///   没有就留空串（新建时不写这个字段）。
+  /// * 名字找不到 → 留在设置的笔记类型上（不新建，与卡组覆盖同一纪律），只叠字段模板。
+  /// * 卡组不在这里换：由后端的 `resolveTargetDeck` 按同一份覆盖项决定。
+  AnkiSettings forRequest(MiningRequestOverrides? overrides) {
+    if (overrides == null ||
+        (overrides.noteTypeName == null && overrides.fieldTemplates.isEmpty)) {
+      return this;
+    }
+    final String? wanted = overrides.noteTypeName;
+    final AnkiNoteType? current = selectedNoteType;
+    final AnkiNoteType? target = wanted == null || wanted == current?.name
+        ? null
+        : availableNoteTypes.firstWhereOrNull((t) => t.name == wanted);
+    if (target == null) {
+      return copyWith(
+        fieldMappings: overrides.applyFieldTemplates(fieldMappings),
+      );
+    }
+    final Map<String, String> presets = NoteTypePresets.applyDefaults(
+      target,
+      const <String, String>{},
+    );
+    return copyWith(
+      selectedNoteTypeId: target.id,
+      selectedNoteTypeName: target.name,
+      fieldMappings: <String, String>{
+        for (final String field in target.fields)
+          field:
+              overrides.fieldTemplates[field] ??
+              fieldMappings[field] ??
+              presets[field] ??
+              '',
+      },
+    );
+  }
+
+  /// 查重 / 反查同词卡时拿去比的**第一字段值**：本设置叠上这一次的制卡方案
+  /// （[forRequest]）之后，卡上第一字段会是什么。
+  ///
+  /// 一键「+」（方案没动第一字段的笔记类型与模板）沿用一贯口径：第一字段 = 词形
+  /// [expression]。方案把第一字段换了模板（「假名」按钮写 `{reading}`）或换了笔记
+  /// 类型时，卡上的第一字段就不再一定是词形，必须按那份模板渲染出来再比——否则「+假名」
+  /// 永远查不到自己制过的卡。渲染只喂词形与读音（查重时手上只有这两样），模板里别的
+  /// 占位符渲染为空；整段渲染为空时退回词形。
+  String duplicateKeyFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) {
+    final AnkiSettings effective = forRequest(overrides);
+    if (identical(effective, this)) return expression;
+    final AnkiNoteType? noteType = effective.selectedNoteType;
+    if (noteType == null || noteType.fields.isEmpty) return expression;
+    final String firstField = noteType.fields.first;
+    final String? template = effective.fieldMappings[firstField];
+    final bool unchanged =
+        selectedNoteType?.name == noteType.name &&
+        fieldMappings[firstField] == template;
+    if (template == null || unchanged) return expression;
+    final String rendered = AnkiHandlebarRenderer.render(
+      template,
+      AnkiMiningPayload(expression: expression, reading: reading),
+      const AnkiMiningContext(sentence: ''),
+    ).trim();
+    return rendered.isEmpty ? expression : rendered;
+  }
 
   AnkiSettings copyWith({
     int? selectedDeckId,
@@ -1042,10 +1109,76 @@ enum AnkiMiningSource {
   manga,
 }
 
+/// 制卡句时间窗内主 / 副两条字幕流各自的原文（反馈 di6Ket2Np7：主字幕、副字幕分别映射到
+/// Anki 字段，对齐 asbplayer 的「按字幕轨映射字段」）。渲染 `{primary-subtitle}` /
+/// `{secondary-subtitle}` 用。
+///
+/// 取法的唯一实现在主 app 的 `subtitleStreamTextInWindow`（与制卡句同一时间窗、按重叠
+/// 取 cue）；本类只是落卡链路上的载体，随 [AnkiMiningContext] 走转发 / 暂存 / 回看草稿，
+/// wire 形状见 [toJson]。某条流没开、没有字幕或窗内没有重叠 cue 时对应字段为 null，
+/// 渲染成空串。
+class SubtitleTrackTexts {
+  const SubtitleTrackTexts({this.primary, this.secondary});
+
+  /// 主字幕流（字幕设置里的「主字幕」）在制卡句时间窗内的原文。
+  final String? primary;
+
+  /// 副字幕流在制卡句时间窗内的原文。
+  final String? secondary;
+
+  /// 两条都没有内容：调用方据此不带这份载体（wire 上整键省略）。
+  bool get isEmpty =>
+      (primary?.isEmpty ?? true) && (secondary?.isEmpty ?? true);
+
+  /// wire 形状（转发 payload / 暂存 meta / 回看草稿共用）：`{"primary": ..., "secondary": ...}`，
+  /// 空的一侧省略。
+  Map<String, String> toJson() => <String, String>{
+    if (primary case final String p when p.isNotEmpty) 'primary': p,
+    if (secondary case final String s when s.isNotEmpty) 'secondary': s,
+  };
+
+  /// 从持久化的两列（网页档队列 `web_mine_queue`、收藏句 / 收藏词的 `primary_subtitle` /
+  /// `secondary_subtitle`）还原：空串当没有，两侧都没有内容时回 null（v187 之前的存量行）。
+  /// 各表的读取点都经它，不各拼一份。
+  static SubtitleTrackTexts? ofStored({String? primary, String? secondary}) {
+    final SubtitleTrackTexts texts = SubtitleTrackTexts(
+      primary: primary == null || primary.isEmpty ? null : primary,
+      secondary: secondary == null || secondary.isEmpty ? null : secondary,
+    );
+    return texts.isEmpty ? null : texts;
+  }
+
+  /// [toJson] 的逆。不是对象、或两侧都没有字符串内容时回 null（老 payload 没有这个键）。
+  static SubtitleTrackTexts? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final Object? primary = json['primary'];
+    final Object? secondary = json['secondary'];
+    final SubtitleTrackTexts texts = SubtitleTrackTexts(
+      primary: primary is String && primary.isNotEmpty ? primary : null,
+      secondary: secondary is String && secondary.isNotEmpty ? secondary : null,
+    );
+    return texts.isEmpty ? null : texts;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SubtitleTrackTexts &&
+      other.primary == primary &&
+      other.secondary == secondary;
+
+  @override
+  int get hashCode => Object.hash(primary, secondary);
+
+  @override
+  String toString() =>
+      'SubtitleTrackTexts(primary: $primary, secondary: $secondary)';
+}
+
 class AnkiMiningContext {
   const AnkiMiningContext({
     required this.sentence,
     this.cueSentence,
+    this.subtitleTracks,
     this.documentTitle,
     this.coverPath,
     this.sentenceAudioPath,
@@ -1063,6 +1196,10 @@ class AnkiMiningContext {
   });
   final String sentence;
   final String? cueSentence;
+
+  /// 制卡句时间窗内主 / 副字幕流的原文（`{primary-subtitle}` / `{secondary-subtitle}`）。
+  /// 只有带字幕流的来源（视频页）有值；其余来源为 null，两个占位符渲染成空串。
+  final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final String? coverPath;
   final String? sentenceAudioPath;
@@ -1143,6 +1280,7 @@ class AnkiMiningContext {
   AnkiMiningContext withSourceLink(CardSourceLink? value) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverPath,
     sentenceAudioPath: sentenceAudioPath,
@@ -1175,6 +1313,7 @@ class AnkiMiningContext {
   }) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverRef,
     sentenceAudioPath: sentenceAudioRef,
@@ -1214,6 +1353,8 @@ enum AnkiHandlebar {
   popupSelectionHtml('{popup-selection-html}'),
   sentence('{sentence}'),
   cueSentence('{cue-sentence}'),
+  primarySubtitle('{primary-subtitle}'),
+  secondarySubtitle('{secondary-subtitle}'),
   frequencies('{frequencies}'),
   frequencyHarmonicRank('{frequency-harmonic-rank}'),
   pitchAccentPositions('{pitch-accent-positions}'),
@@ -1324,6 +1465,10 @@ class AnkiHandlebarRenderer {
         return _sentenceValue(payload, context);
       case AnkiHandlebar.cueSentence:
         return _cueSentenceValue(payload, context);
+      case AnkiHandlebar.primarySubtitle:
+        return _boldMatched(context.subtitleTracks?.primary ?? '', payload);
+      case AnkiHandlebar.secondarySubtitle:
+        return _boldMatched(context.subtitleTracks?.secondary ?? '', payload);
       case AnkiHandlebar.frequencies:
         return payload.frequenciesHtml;
       case AnkiHandlebar.frequencyHarmonicRank:
@@ -1581,8 +1726,13 @@ class AnkiHandlebarRenderer {
     AnkiMiningContext context,
   ) {
     final String text = context.cueSentence ?? context.sentence;
+    return _boldMatched(text, payload);
+  }
+
+  /// 把查的词在 [text] 里第一次出现处加粗（字幕原文类占位符共用；词不在文本里时原样）。
+  static String _boldMatched(String text, AnkiMiningPayload payload) {
     final String matched = payload.matched;
-    if (matched.isEmpty) return text;
+    if (matched.isEmpty || text.isEmpty) return text;
     return text.replaceFirst(matched, '<b>$matched</b>');
   }
 }

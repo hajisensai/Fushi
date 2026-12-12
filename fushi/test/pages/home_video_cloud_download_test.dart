@@ -40,6 +40,9 @@ import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
 
+import '../helpers/video_progress_seed.dart';
+import '../helpers/real_until.dart';
+
 /// 多端库联合视图 §2.2/§2.6：云后端「上传视频文件」推上去的 `__videos__` 资产，经
 /// [CloudRemoteVideoClient] 适配成主网格云视频占位卡（云角标 ☁）+ 点击下载整文件入库。
 /// 断言：① 云视频清单条目混排进主网格散卡区带云角标；② 下载写穿 VideoBooks（真 DB 行）。
@@ -122,8 +125,9 @@ void main() {
               section: VideoLibrarySection.allVideos,
               // 互联 client 缺省 → _resolveRemoteVideoClient 返 null，走云后端分支。
               cloudRemoteVideoClientLoader: () async => cloud,
-              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async => File(
+                '${pathProviderDir.path}${Platform.pathSeparator}${v.id.hashCode}.mp4',
+              ),
             ),
           ),
         ),
@@ -143,14 +147,15 @@ void main() {
     ).read(interconnectDownloadManagerProvider);
     await tester.runAsync(() async {
       await tester.tap(trigger);
-      final Stopwatch sw = Stopwatch()..start();
-      while (sw.elapsed < const Duration(seconds: 30)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        final InterconnectDownloadTask? task = manager.tasks['cloud/vid1'];
-        if (task != null && task.status != InterconnectDownloadStatus.running) {
-          return;
-        }
-      }
+      await untilReal(
+        () {
+          final InterconnectDownloadTask? task = manager.tasks['cloud/vid1'];
+          return task != null &&
+              task.status != InterconnectDownloadStatus.running;
+        },
+        what: '云视频下载任务离开 running',
+        interval: const Duration(milliseconds: 10),
+      );
     });
     await tester.pump();
   }
@@ -161,10 +166,10 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -256,8 +261,9 @@ void main() {
     expect(row, isNotNull, reason: '云视频下载后必须建 VideoBooks 行');
     expect(row!.title, 'Cloud Vid');
     expect(
-      row.videoPath,
-      '${pathProviderDir.path}/${'cloud/vid1'.hashCode}.mp4',
+      rootRegistry.resolveNullable(row.videoPath),
+      '${pathProviderDir.path}${Platform.pathSeparator}'
+      '${'cloud/vid1'.hashCode}.mp4',
     );
     // 下载委托 client.getRemoteVideo 拉整文件（勿双重导入：只建单行）。
     expect(cloud.downloadedUids, contains('cloud/vid1'));
@@ -491,13 +497,11 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     // 流播时播放页按云端条目 uid 落的断点（键与临期直链 / 本地端口无关）。
-    await prefs.setPref(
-      videoRemotePositionEpisodePrefKey('cloud/vid1', 0),
-      42000,
-    );
-    await prefs.setPref(
-      videoRemotePositionEpisodeAtPrefKey('cloud/vid1', 0),
-      1700000000000,
+    await seedVideoProgress(
+      db,
+      'cloud/vid1',
+      positionMs: 42000,
+      playedAt: 1700000000000,
     );
 
     await tester.pumpWidget(

@@ -35,7 +35,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/audio/flac_encoder.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider_display_name.dart';
@@ -45,6 +44,7 @@ import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
 import 'package:fushi/src/pdf/pdf_engine.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart' show PdfiumInitializer;
+import 'package:fushi_net_trust/fushi_net_trust.dart' show ensureAppTlsTrust;
 
 /// `AppPaths` 静态便捷层 → 引擎 [EnginePaths]。各根逐一委派，区域目录由引擎基类
 /// 的 `areaDirectory` 按同一份登记（`StorageArea`）派生，与 `AppPaths.areaDirectory`
@@ -65,22 +65,6 @@ class AppPathsEngineBridge extends EnginePaths {
   @override
   Future<Directory> hostRootDirectory(StorageRootId root) =>
       AppPaths.rootDirectory(root);
-
-  /// iOS：file_picker 把选中文件搬进 `NSTemporaryDirectory()`（容器 `tmp/`，iOS
-  /// 把 `TMPDIR` 设成它，即 `systemTempRootDirectory()`）。注意它**不是**
-  /// [tempRootDirectory]——path_provider 在 iOS 上给的是 `Library/Caches`。
-  /// 新导入的副本已在落库前挪进 [pickedVideoCopiesDirectory]（基类默认项），
-  /// `tmp/` 只为回收修复前落库的存量条目。
-  ///
-  /// iOS「文件」App 收件箱收进来的视频（`<documents>/inbox_imports`，拍板台
-  /// nLXhu0d7gV）同理：用户已经把它交给了 Fushi（收件箱随之清空），删库条目时一并回收，
-  /// 否则「删了视频还占储存」且用户在「文件」App 里也找不到它。
-  @override
-  Future<List<Directory>> pickerImportCopyDirectories() async => <Directory>[
-    if (Platform.isIOS) systemTempRootDirectory(),
-    if (Platform.isIOS) await AppPaths.inboxImportsDirectory(),
-    ...await super.pickerImportCopyDirectories(),
-  ];
 }
 
 /// 写后驱逐：与 `MediaCoverService` 历来的收口同一份双键 evict（裸 FileImage +
@@ -114,10 +98,13 @@ FfmpegBackend _platformFfmpegBackend() {
 /// `main` 在 `runApp` 之前调用：副 engine（Android `:popup` / `:second_screen` 进程、
 /// 主进程里的无界面复习写入引擎、workmanager 的后台引擎）不跑 `main()`，各自调这一个
 /// 函数。入口必经这里由 analyzer 规则 `fushi_process_entry_claims_scratch_session`
-/// 守（BUG-4940）。
+/// 守（BUG-4940）。紧接着装本 isolate 的 TLS 信任根（[ensureAppTlsTrust]，BUG-5994）。
 void installEntryPointHostBindings() {
   // 先于一切：之后的装配与入口代码落的在途文件都在有锁保护的会话里。
   claimScratchSession();
+  // 本 isolate 的默认 TLS 上下文追加随包 Mozilla 根（BUG-5994）：第三方库自己建的默认
+  // client（http.Client()、WebSocket.connect、NetworkImage……）也要认得系统存储里缺的根。
+  ensureAppTlsTrust();
   installEngineHostBindings();
   installAsrHostBindings();
 }
@@ -161,9 +148,10 @@ EngineHostBindings appEngineHostBindings() => EngineHostBindings(
   // PDF（栅格化 / 文本层 / 导入）都在引擎里；app 只交 PDFium 的 Flutter 初始化
   // （Windows 钉 pdfium.dll 路径并在主 isolate 试载）。
   pdfium: const HostProvided<PdfiumInitializer>(PdfEngine.ensureInitialized),
-  // 漫画 OCR 整卷任务的后台 isolate：插件后端会话工厂 + MethodChannel 引导。
+  // 漫画 OCR 整卷任务的后台 isolate：本平台 ONNX 后端的会话工厂（桌面 FFI / 移动端插件）
+  // + 移动端插件要的 MethodChannel 引导。
   ocrSessionFactory: const HostProvided<OcrSessionFactory Function()>(
-    buildOrtOcrFactory,
+    buildAppOcrFactory,
   ),
   ocrIsolateBootstrap: HostProvided<OcrIsolateBootstrapBinding>(
     OcrIsolateBootstrapBinding(

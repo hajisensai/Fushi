@@ -117,7 +117,7 @@ class _HostShellState extends State<_HostShell> {
             onTextSelected: (_, __, ___, ____) {},
             onLinkClick: (_, __) {},
             onMineEntry: (_) async => const MinePopupResult(),
-            onDuplicateCheck: (_, __) async => false,
+            onDuplicateCheck: (_, __, ___) async => false,
             inputSpec: widget.spec,
             onHostInputToken: _onHostInputToken,
             // 平台视图（WebView）在弹窗里持有的那个 Flutter 焦点节点：真实产品路径是
@@ -148,7 +148,7 @@ class _HostShellState extends State<_HostShell> {
       registry: widget.registry,
       token: token,
       surface: ShortcutSurface.reader,
-    );
+    )?.action;
     if (action == ShortcutAction.readerDismissDict) _closePopup();
   }
 

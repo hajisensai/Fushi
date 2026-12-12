@@ -5,8 +5,6 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
-    show clearCollectionOwnCover;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:path/path.dart' as p;
@@ -336,7 +334,7 @@ class _LibraryManageHandlers {
     final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
     if (row == null) throw CtlFailure.notFound('没有 id=$id 的合集');
     if (call.optBool('reset') == true) {
-      await clearCollectionOwnCover(_db, id);
+      await _db.updateMediaCollectionCoverPath(id, null);
       _refreshShelf();
       return <String, Object?>{'id': id, 'cover': null};
     }
@@ -725,7 +723,9 @@ class _LibraryManageHandlers {
       case LibraryCtlStore.book:
         final EpubBookRow? row = await _db.getEpubBook(key.id);
         if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
-        final SrtBook? srt = await SrtBookRepository(_db).findByBookKey(key.id);
+        final SrtBook? srt = (await AudiobookRepository(
+          _db,
+        ).resolveReaderBook(key.id))?.srtBook;
         await resetBookReadingState(
           db: _db,
           bookKey: key.id,
@@ -796,26 +796,17 @@ class _LibraryManageHandlers {
     final String kindRaw = call.requireString('kind');
     final SourceLibraryKind? kind = SourceLibraryKind.tryParse(kindRaw);
     if (kind == null) {
-      throw CtlFailure.badRequest('来源种类只能是 book / video / manga，收到「$kindRaw」');
+      throw CtlFailure.badRequest(
+        '来源种类只能是 ${kCtlSourceKindWireNames.join(' / ')}，收到「$kindRaw」',
+      );
     }
-    final LibraryCtlKind ctlKind = switch (kind) {
-      SourceLibraryKind.book => LibraryCtlKind.book,
-      SourceLibraryKind.video => LibraryCtlKind.video,
-      SourceLibraryKind.manga => LibraryCtlKind.manga,
-      // 命令行控制通道还没有音乐库命令（列条目 / 打开 / 删除都不认 music），只开
-      // 「加来源」会造出一个 ctl 自己管不了的库，如实拒绝。
-      SourceLibraryKind.music => throw CtlFailure.badRequest(
-        '命令行暂不支持音乐来源，请在 app 的音乐库里添加',
-      ),
-      // 同上：ctl 没有游戏库命令，游戏来源只在 app 的游戏「导入」页添加。
-      SourceLibraryKind.game => throw CtlFailure.badRequest(
-        '命令行暂不支持游戏来源，请在 app 的游戏库「导入」页添加',
-      ),
-      // 种类登记里 app 侧没接：app 的有声书放进书籍来源，随书挂载。
-      SourceLibraryKind.audiobook => throw CtlFailure.badRequest(
-        'app 不收独立的有声书来源：把有声书放进书籍来源，随书挂载',
-      ),
-    };
+    final LibraryCtlKind? ctlKind = libraryCtlKindOfSource(kind);
+    if (ctlKind == null) {
+      // 命令行控制通道没有这种库的命令（见 [libraryCtlKindOfSource]），如实拒绝。
+      throw CtlFailure.badRequest(
+        '命令行暂不支持${kind.dbValue}来源，请在 app 对应模块的「导入」页添加',
+      );
+    }
     return (kind: kind, ctl: ctlKind);
   }
 
@@ -859,7 +850,7 @@ class _LibraryManageHandlers {
         sourceId: id,
         migrateVideoDownloadsTo: migrateTo,
         disableVideoDownloadSubscriptions: migrateTo == null,
-        videoDownloadPipeline: _app.videoDownloadPipelineService,
+        videoDownloadPipeline: _app.downloadCenter.videoDownloadPipelineService,
       );
     } on ArgumentError {
       throw CtlFailure.badRequest('migrateTo=$migrateTo 不是另一个视频来源');

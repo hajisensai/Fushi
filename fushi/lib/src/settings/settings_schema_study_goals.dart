@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/pages/implementations/study_goal_edit_sheet.dart';
 import 'package:fushi/src/pages/implementations/study_goal_visuals.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart'
@@ -30,7 +32,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsRow;
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StatCalendar;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
 
@@ -63,10 +65,10 @@ SettingsDestination buildStudyGoalsDestination() {
             searchTitle: t.settings_study_goals_section_list,
             searchKeywords: (SettingsContext c) => <String>[
               t.settings_study_goals_add,
-              for (final StudyGoal g in c.appModel.studyGoals)
-                studyGoalRowTitle(g, c.appModel.readingGoalTextUnit),
+              for (final StudyGoal g in c.appModel.prefsRepo.studyGoals)
+                studyGoalRowTitle(g, c.appModel.prefsRepo.readingGoalTextUnit),
               for (final StudyGoalGroup group in groupStudyGoals(
-                c.appModel.studyGoals,
+                c.appModel.prefsRepo.studyGoals,
               ))
                 studyGoalGroupTitle(group),
             ],
@@ -100,9 +102,10 @@ SettingsDestination buildStudyGoalsDestination() {
                 label: t.widget_goal_words,
               ),
             ],
-            selected: (SettingsContext c) => c.appModel.readingGoalTextUnit,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.readingGoalTextUnit,
             onChanged: (SettingsContext c, StudyGoalUnitChoice v) async {
-              await c.appModel.setReadingGoalTextUnit(v);
+              await c.appModel.prefsRepo.setReadingGoalTextUnit(v);
               c.refresh();
             },
           ),
@@ -204,7 +207,9 @@ List<Widget> buildStudyGoalRows(
     appModel,
   );
   return <Widget>[
-    for (final StudyGoalGroup group in groupStudyGoals(appModel.studyGoals))
+    for (final StudyGoalGroup group in groupStudyGoals(
+      appModel.prefsRepo.studyGoals,
+    ))
       StudyGoalGroupBlock(
         key: ValueKey<String>('study-goal-group-${group.id}'),
         group: group,
@@ -275,7 +280,7 @@ class _StudyGoalGroupBlockState extends State<StudyGoalGroupBlock> {
     if (from == to || to < 0 || to >= goals.length) return;
     final List<String> ids = reorderStudyGoalsInGroup(
       allIds: <String>[
-        for (final StudyGoal g in widget.appModel.studyGoals) g.id,
+        for (final StudyGoal g in widget.appModel.prefsRepo.studyGoals) g.id,
       ],
       groupIds: <String>[for (final StudyGoal g in goals) g.id],
       from: from,
@@ -285,7 +290,7 @@ class _StudyGoalGroupBlockState extends State<StudyGoalGroupBlock> {
     moved.insert(to, moved.removeAt(from));
     setState(() => _pending = moved);
     try {
-      await widget.appModel.reorderStudyGoals(ids);
+      await widget.appModel.prefsRepo.reorderStudyGoals(ids);
     } finally {
       // 落库失败也清掉乐观顺序：列表回到偏好真值，不显示一个没存上的顺序。
       if (mounted) setState(() => _pending = null);
@@ -419,7 +424,10 @@ class _StudyGoalGroupBlockState extends State<StudyGoalGroupBlock> {
               progress: p,
               loaded: widget.progress.loaded,
             ),
-            title: studyGoalRowTitle(goal, appModel.readingGoalTextUnit),
+            title: studyGoalRowTitle(
+              goal,
+              appModel.prefsRepo.readingGoalTextUnit,
+            ),
             subtitle: lines.isEmpty ? null : lines.join('\n'),
             subtitleMaxLines: reviewsHidden != null ? 4 : 2,
             trailing: Row(
@@ -478,7 +486,7 @@ class _StudyGoalGroupBlockState extends State<StudyGoalGroupBlock> {
 }
 
 /// 一周从星期几开始（周一 / 周日 / 周六）：每周目标、首页「今日」格与统计的「本周」
-/// 共用（[StatWindow.weekStartDay]）。
+/// 共用（[StatCalendar.weekStartDay]，`PreferencesRepository.statCalendar`）。
 SettingsSegmentedItem<int> _weekStartItem() {
   return SettingsSegmentedItem<int>(
     id: 'study_goals.week_start',
@@ -500,9 +508,9 @@ SettingsSegmentedItem<int> _weekStartItem() {
         label: t.settings_study_goals_week_saturday,
       ),
     ],
-    selected: (SettingsContext c) => c.appModel.statWeekStart,
+    selected: (SettingsContext c) => c.appModel.prefsRepo.statWeekStart,
     onChanged: (SettingsContext c, int day) async {
-      await c.appModel.setStatWeekStart(day);
+      await c.appModel.prefsRepo.setStatWeekStart(day);
       c.refresh();
     },
   );
@@ -526,9 +534,9 @@ SettingsSegmentedItem<StudyGoalTodayLayout> _todayLayoutItem() {
         label: t.settings_study_goals_today_layout_overview,
       ),
     ],
-    selected: (SettingsContext c) => c.appModel.homeTodayLayout,
+    selected: (SettingsContext c) => c.appModel.prefsRepo.homeTodayLayout,
     onChanged: (SettingsContext c, StudyGoalTodayLayout v) async {
-      await c.appModel.setHomeTodayLayout(v);
+      await c.appModel.prefsRepo.setHomeTodayLayout(v);
       c.refresh();
     },
   );
@@ -536,7 +544,7 @@ SettingsSegmentedItem<StudyGoalTodayLayout> _todayLayoutItem() {
 
 /// 主目标与左右滑只对聚焦版式有意义（总览列出全部目标）。
 bool _todayFocusLayout(SettingsContext c) =>
-    c.appModel.homeTodayLayout == StudyGoalTodayLayout.focus;
+    c.appModel.prefsRepo.homeTodayLayout == StudyGoalTodayLayout.focus;
 
 /// 「今日」格的主目标：从记录里选（存记录 id；'' = 第一个目标）。
 SettingsSegmentedItem<String> _mainGoalItem() {
@@ -554,13 +562,13 @@ SettingsSegmentedItem<String> _mainGoalItem() {
       ),
     ],
     optionsBuilder: (SettingsContext c) {
-      final StudyGoalUnitChoice unit = c.appModel.readingGoalTextUnit;
+      final StudyGoalUnitChoice unit = c.appModel.prefsRepo.readingGoalTextUnit;
       return <SettingsSegmentOption<String>>[
         SettingsSegmentOption<String>(
           value: '',
           label: t.settings_study_goals_main_first,
         ),
-        for (final StudyGoal g in c.appModel.studyGoals)
+        for (final StudyGoal g in c.appModel.prefsRepo.studyGoals)
           SettingsSegmentOption<String>(
             value: g.id,
             label: studyGoalLabel(g, unitChoice: unit),
@@ -568,11 +576,13 @@ SettingsSegmentedItem<String> _mainGoalItem() {
       ];
     },
     selected: (SettingsContext c) {
-      final String id = c.appModel.homeTodayMainGoal;
-      return c.appModel.studyGoals.any((StudyGoal g) => g.id == id) ? id : '';
+      final String id = c.appModel.prefsRepo.homeTodayMainGoal;
+      return c.appModel.prefsRepo.studyGoals.any((StudyGoal g) => g.id == id)
+          ? id
+          : '';
     },
     onChanged: (SettingsContext c, String id) async {
-      await c.appModel.setHomeTodayMainGoal(id);
+      await c.appModel.prefsRepo.setHomeTodayMainGoal(id);
       c.refresh();
     },
   );
@@ -597,9 +607,9 @@ SettingsSegmentedItem<StudyGoalSwipeScope> _swipeItem() {
         label: t.settings_study_goals_swipe_all,
       ),
     ],
-    selected: (SettingsContext c) => c.appModel.homeTodaySwipeGoals,
+    selected: (SettingsContext c) => c.appModel.prefsRepo.homeTodaySwipeGoals,
     onChanged: (SettingsContext c, StudyGoalSwipeScope v) async {
-      await c.appModel.setHomeTodaySwipeGoals(v);
+      await c.appModel.prefsRepo.setHomeTodaySwipeGoals(v);
       c.refresh();
     },
   );
@@ -626,6 +636,9 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
       Expando<StudyGoalSettingsProgress>('study-goal-settings-progress');
 
   final AppModel _appModel;
+
+  /// 目标与历法所属配置的偏好（激活配置）：目标记录、统计历法、目标的语言范围都从这一份读。
+  PreferencesRepository get _prefs => _appModel.prefsRepo;
   StatWindow? _window;
   List<StatFact> _daily = const <StatFact>[];
   Map<String, String> _media = const <String, String>{};
@@ -639,7 +652,7 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
 
   Future<void> _load() async {
     final FushiDatabase db = _appModel.database;
-    final StatWindow window = StatWindow(DateTime.now());
+    final StatWindow window = StatWindow(DateTime.now(), _prefs.statCalendar);
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
     final Map<String, String> media = await loadStudyGoalMediaLanguages(db);
     final Map<String, int> mined = await loadStudyMinedByDay(db, window);
@@ -654,15 +667,20 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
   /// [goal] 今天（它自己的周期窗口）的进度；还没加载完、或是复习目标但复习数不可得
   /// 时为 null。
   StudyGoalProgress? progressOf(StudyGoal goal, BuildContext context) {
-    final StatWindow? window = _window;
-    if (window == null) return null;
-    final List<StudyGoal> goals = _appModel.studyGoals;
-    // 周起始日也进键：改了「一周从星期几开始」，每周目标的窗口跟着变。
-    final String key = '${StatWindow.weekStartDay}|${encodeStudyGoals(goals)}';
+    final StatWindow? loaded = _window;
+    if (loaded == null) return null;
+    final List<StudyGoal> goals = _prefs.studyGoals;
+    // 历法也进键：改了「一周从星期几开始」/ 日界，每周目标的窗口跟着变——窗口按加载时刻
+    // 与此刻的历法重建（目标与历法同一份配置）。
+    final StatCalendar calendar = _prefs.statCalendar;
+    final StatWindow window = loaded.calendar == calendar
+        ? loaded
+        : StatWindow(loaded.now, calendar);
+    final String key = '$calendar|${encodeStudyGoals(goals)}';
     if (key != _goalsKey) {
       _goalsKey = key;
       final WidgetGoalsInput input = buildStudyGoalsInput(
-        prefs: _appModel.prefsRepo,
+        prefs: _prefs,
         goals: goals,
         mediaLanguages: _media,
         daily: _daily,

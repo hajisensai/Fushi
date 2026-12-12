@@ -55,6 +55,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 连接阶段失败（探测不通）：页面按 [cause] 给出「无法连接 / 被服务器拒绝」文案。
 class JellyfinConnectFailure implements Exception {
@@ -645,7 +646,7 @@ class _JellyfinConfigWidgetState extends State<JellyfinConfigWidget> {
           tone: FushiHeroTone.destructive,
         ),
         title: Text(title),
-        content: SelectableText(message),
+        content: FushiSelectableText(message),
         actions: <Widget>[
           FushiTextButton(
             onPressed: () => Navigator.of(context).pop(),

@@ -16,7 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart'
@@ -39,8 +39,10 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart'
     show kSrsBuiltinLapisKey, srsLapisFieldId;
+import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_edit_history.dart';
+import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_remote_generation.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
@@ -213,6 +215,20 @@ class _HostRwkv implements SrsRwkvScheduling, SrsRwkvStatusSource {
     List<SrsRwkvCandidate> cards, {
     required int nowMs,
   }) async => ready ? List<double>.filled(cards.length, 0.1) : null;
+
+  @override
+  Future<List<List<double>>?> currentRetrievabilityAt(
+    List<SrsRwkvCandidate> cards, {
+    required List<int> atMs,
+  }) async {
+    final List<List<double>> out = <List<double>>[];
+    for (final int at in atMs) {
+      final List<double>? r = await currentRetrievability(cards, nowMs: at);
+      if (r == null) return null;
+      out.add(r);
+    }
+    return out;
+  }
 
   @override
   Future<void> onAnswered(String cardId, SrsReviewLog log) async {}
@@ -457,8 +473,9 @@ void main() {
       contains(kSrsHomePairedCachePrefKey),
       reason: '描述的是这台设备配对的主机，不随备份 / 同步 / Profile 走',
     );
+    // 偏好层没接上的宿主（SrsTestAppModel 默认接一份固定偏好，这里要的正是「没装载」）。
     final SrsRemoteHostConnector connector = SrsRemoteHostConnector(
-      SrsTestAppModel(),
+      AppModel(testPlatformServices()),
       FfiFsrsEngine.create(),
     );
     expect(connector.readHomeCache, throwsStateError);
@@ -748,6 +765,44 @@ void main() {
       hostNote = (await host.store.note(note))!;
       expect(hostNote.deletedAt, isNull);
 
+      // BUG-6013：改标签只读主机的笔记缓存行（noteStates），批量改字段的条件写比对按块读视图。
+      final SrsNoteState state = (await remote.noteStates(<String>[
+        note,
+        'no-such-note',
+      ])).values.single;
+      expect(state.tags, hostNote.tags);
+      expect(state.deletedAt, isNull);
+      expect(state.noteTypeId, hostNote.noteTypeId);
+      final SrsBatchOutcome tagged = await srsBatchEditTags(
+        remote,
+        <String>[note],
+        add: <String>['bulk'],
+      );
+      expect((await host.store.note(note))!.tags, <String>['remote', 'bulk']);
+      await tagged.revert!(remote);
+      expect((await host.store.note(note))!.tags, <String>['remote']);
+      final SrsNoteFieldApplied applied = await srsApplyNoteFieldPlan(
+        remote,
+        await srsPlanSetField(remote, <String>[note], 'Expression', '狸'),
+      );
+      expect((applied.noteCount, applied.conflicts), (1, 0));
+      expect((await host.store.note(note))!.field(exprId), '狸');
+      // notes() 只收一块（BUG-6013）；成批走 forEachNoteViews，远程上每块一次往返。
+      expect(
+        (await remote.notes(SrsNoteIdChunk.one(note)))[note]?.field(exprId),
+        '狸',
+      );
+      final List<String> seen = <String>[];
+      await remote.forEachNoteViews(<String>[note, 'missing'], (
+        Map<String, SrsNoteView?> chunk,
+      ) {
+        seen.addAll(<String>[
+          for (final MapEntry<String, SrsNoteView?> e in chunk.entries)
+            '${e.key}:${e.value != null}',
+        ]);
+      });
+      expect(seen, <String>['$note:true', 'missing:false']);
+
       final ({int newCards, int reviews}) ext = await remote.extendTodayLimits(
         host.store.defaultDeckId,
         newCards: 5,
@@ -758,11 +813,32 @@ void main() {
           .previewNoteTypeChange(
             noteIds: <String>[note],
             targetTypeId: host.store.lapisNoteTypeId,
-            fieldMap: const <String, String?>{},
+            templateMap: const <String, String?>{},
+          );
+      final SrsNoteTypeChangePreview local = await host.store
+          .previewNoteTypeChange(
+            noteIds: <String>[note],
+            targetTypeId: host.store.lapisNoteTypeId,
             templateMap: const <String, String?>{},
           );
       expect(preview.from.id, host.store.lapisNoteTypeId);
-      expect(preview.plans, hasLength(1));
+      expect(preview.droppedCards, local.droppedCards);
+      expect(preview.linkedCards, local.linkedCards);
+      // 认源类型经远程库与主机本机同一口径（BUG-5940：只回类型引用，不把笔记视图整批搬过来）。
+      expect(
+        (await remote.sourceTypeOf(<String>[note])).id,
+        (await host.store.sourceTypeOf(<String>[note])).id,
+      );
+      expect(
+        () => remote.sourceTypeOf(<String>[note, 'missing-note']),
+        throwsA(
+          isA<ArgumentError>().having(
+            (ArgumentError e) => e.invalidValue,
+            'invalidValue',
+            'missing-note',
+          ),
+        ),
+      );
       row = (await host.store.cardRow(card))!;
       expect(row.suspended, isFalse);
       expect(host.writes, greaterThanOrEqualTo(7));
@@ -1748,7 +1824,7 @@ void main() {
 
     const Key pairedSection = ValueKey<String>('srs-home-paired');
 
-    testWidgets('关掉互联总开关 / 本机切成服务端后再进首页：分区消失、不再向主机发请求；重新打开后重新发现', (
+    testWidgets('关掉互联总开关后再进首页：分区消失、不再向主机发请求；重新打开后重新发现；本机同时当主机不影响', (
       WidgetTester tester,
     ) async {
       final (_Host host, SrsDbStore local, _CountingConnector connector) =
@@ -1781,12 +1857,15 @@ void main() {
       expect(connector.opens, 2, reason: '移除时会话作废，重新发现后重新握手');
       expect(pairedHeaderText(t.srs_home_deck_cards(n: 2)), findsOneWidget);
 
-      // 本机切成服务端：同样不显示、不发请求。
+      // 本机同时当主机：两种角色并存（拍板台 review-interconnect-role-single-source 选 B），
+      // 照样连着已配对的这台主机。
       await tester.runAsync(() => host.repository.setServerEnabled(true));
-      final int opsBeforeServer = host.ops.length;
       await reopen(tester, shown);
-      expect(find.byKey(pairedSection), findsNothing, reason: '本机做互联主机时不连出去');
-      expect(host.ops.length, opsBeforeServer);
+      expect(
+        find.byKey(pairedSection),
+        findsOneWidget,
+        reason: '本机当主机不妨碍它连别的主机',
+      );
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));

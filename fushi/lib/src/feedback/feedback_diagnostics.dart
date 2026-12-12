@@ -16,6 +16,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/feedback/feedback_gal_lookup_log.dart';
+import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/feedback/feedback_log_redaction.dart';
 import 'package:fushi/src/feedback/feedback_video_diag_log.dart';
@@ -315,11 +316,11 @@ Future<Map<String, Object?>> _deviceModel() async {
 ///
 /// 闪退自动报告传 `includeDebugLog: false`（[FeedbackDraft.includeDebugLog]）：用户只
 /// 同意了发错误日志与退出摘要，调试日志是整段 `debugPrint` 原文，不随之发出。
-String collectFeedbackLogText({required bool includeDebugLog}) {
+Future<String> collectFeedbackLogText({required bool includeDebugLog}) async {
   final StringBuffer buf = StringBuffer();
   for (final FeedbackLogSection section in kFeedbackLogSections) {
     if (section.debugOptIn && !includeDebugLog) continue;
-    final String? body = section.body();
+    final String? body = await section.body();
     if (body == null || body.isEmpty) continue;
     if (buf.isNotEmpty) buf.writeln();
     buf
@@ -344,8 +345,9 @@ class FeedbackLogSection {
   /// true = 与调试日志同一道用户开关（提交页「附调试日志」），闪退报告不带。
   final bool debugOptIn;
 
-  /// 本节正文（自带结尾换行）；null / 空 = 本次没有这一节。同步：在汇总点里调用。
-  final String? Function() body;
+  /// 本节正文（自带结尾换行）；null / 空 = 本次没有这一节。汇总点会等待异步读取，
+  /// 避免日志文件系统卡住反馈提交所在的 UI isolate。
+  final FutureOr<String?> Function() body;
 }
 
 /// 反馈日志的全部分节，按出现顺序。新增一种随反馈上传的诊断日志只在这里加一项。
@@ -370,9 +372,12 @@ final List<FeedbackLogSection> kFeedbackLogSections = <FeedbackLogSection>[
   FeedbackLogSection(
     title: 'game lookup diagnostics',
     debugOptIn: true,
-    body: () {
+    body: () async {
       if (!galLookupLogSupported()) return null;
-      final List<String> lines = readGalLookupDiagnosticLines();
+      final List<String> lines = await readGalLookupDiagnosticLines().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => const <String>[],
+      );
       return lines.isEmpty ? null : '${lines.join('\n')}\n';
     },
   ),
@@ -396,6 +401,20 @@ final List<FeedbackLogSection> kFeedbackLogSections = <FeedbackLogSection>[
     title: 'study diagnostics',
     debugOptIn: true,
     body: () => StudyDiagLog.instance.readFeedbackTailSync(),
+  ),
+  // 卡顿黑匣子（用户 2026-11-29，默认开）：卡顿段 / 用户标记连同页面、操作轨迹与深度归因
+  // 只写在 jank_log.txt，不摘进来用户「刚才卡了」的现场就到不了开发者手里。只含页面类型名、
+  // 操作种类与坐标、耗时，不含输入文字。开关状态写在节头。
+  FeedbackLogSection(
+    title: 'jank black box',
+    debugOptIn: true,
+    body: () {
+      final String jank = JankBlackBox.instance.readTailSync();
+      if (jank.trim().isEmpty) return null;
+      return 'jank-black-box-enabled: ${JankBlackBox.instance.enabled} '
+          'deep-attribution: ${JankBlackBox.instance.deepAttribution}\n'
+          '$jank${jank.endsWith('\n') ? '' : '\n'}';
+    },
   ),
   // BUG-5490：数据位置取证环（书库根判定 / 重定位 / 迁移 / 词典文件缺失，跨运行保留）
   // 放在最末尾：超出上传上限时 [buildFeedbackLogGzip] 只留尾部，它最后才被丢。闪退报告

@@ -4,7 +4,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/scan_scale.dart';
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart' show compactCode;
 
 /// TODO-949 守卫：安卓「导入视频文件夹/选单个视频」改走**系统原生 SAF 选择器**
@@ -28,6 +30,10 @@ const List<String> kRealPathFileEntries = <String>[
   'pickRealFilePathDetailed(',
 ];
 
+final DartSource _view = DartSource.library(
+  'lib/src/pages/implementations/media_sources_view.dart',
+);
+
 void main() {
   group('source guards: import folder uses unified real-path picker', () {
     test('media_sources_view.addLocalFolder calls pickRealDirectoryPath', () {
@@ -43,16 +49,12 @@ void main() {
       );
       // 直接的 getDirectoryPath 不该再出现在来源主入口里。
       // TODO-817 M1c 把来源管理抽成共享内容体后，_addLocalFolder 改为公开的
-      // addLocalFolder（「导入」视图快速导入区也直接调它）。
-      final int idx = src.indexOf('Future<void> addLocalFolder()');
-      expect(
-        idx,
-        isNonNegative,
-        reason: '来源视图必须保留 addLocalFolder 入口（选目录 → 落库 → 扫描）',
+      // addLocalFolder（「导入」视图快速导入区也直接调它）；一个视图收多种来源后它带
+      // 可选的 `kind`（缺省 = 本视图主种类）。按语法树取方法体，签名怎么演进都认得出。
+      final String body = _view.bodyCode(
+        'addLocalFolder',
+        owner: 'MediaSourcesViewState',
       );
-      final int end = src.indexOf('Future<', idx + 10);
-      expect(end, isNonNegative, reason: 'addLocalFolder 之后必须还有下一个方法声明作切片终点');
-      final String body = src.substring(idx, end);
       // BUG-3697：选目录收口到 `_pickSourceFolder`（iOS 建安全作用域书签，其它平台
       // 走统一真实路径入口），addLocalFolder 只调它。
       expect(
@@ -96,10 +98,12 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/media_sources_view.dart',
       ).readAsStringSync();
-      final String body = _methodBody(src, 'Future<void> addSource()');
-      expect(body, isNotEmpty, reason: '来源视图必须保留公开的 addSource 入口');
+      final String body = compactCode(
+        _view.bodyCode('addSource', owner: 'MediaSourcesViewState'),
+      );
       expect(body, contains('showImportChoiceDialog<_AddSourceChoice>'));
-      expect(body, contains('await addLocalFolder()'));
+      // 本地文件夹入口仍在对话框内可达：选了本地就按所选种类调 addLocalFolder。
+      expect(body, contains('awaitaddLocalFolder(kind:choice.kind)'));
       // 网络传输集只在种类登记 SourceLibraryKind.networkTransports 定义一次
       // （BUG-4858 / IM10；E2 起从 import_surface_spec.dart 收进 fushi_core）：
       // 直接读登记的值，不锚定它住在哪个文件、写成什么字面量。
@@ -305,15 +309,11 @@ void main() {
     test(
       'production code never opens iOS media library via FileType.audio',
       () {
-        final Directory libDir = Directory('lib');
         final List<String> offenders = <String>[];
         int scanned = 0;
-        for (final FileSystemEntity entity in libDir.listSync(
-          recursive: true,
-        )) {
-          if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        for (final SourceFile entity in dartSourcesUnder('lib')) {
           scanned++;
-          final String src = entity.readAsStringSync();
+          final String src = entity.text;
           if (src.contains('FileType.audio')) offenders.add(entity.path);
         }
 

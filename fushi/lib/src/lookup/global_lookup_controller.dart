@@ -7,7 +7,7 @@
 // is Esc / click-outside, handled natively).
 //
 // The main Dart engine owns the dictionary, so this controller does the lookup
-// (AppModel.lookup -> popupJson), pushes it to the native overlay
+// (DictionaryLookupService.lookup -> popupJson), pushes it to the native overlay
 // (GlobalLookupChannel), resolves gaiji bytes (image:// via FushiDicts) and the
 // deferred audio bridge calls (resolveWordAudio / queryLocalAudio).
 
@@ -22,7 +22,7 @@ import 'package:fushi/src/lookup/main_window_excursion.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/lookup/overlay_auto_read.dart';
 import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/gal_lookup_latency_trace.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
@@ -31,6 +31,9 @@ import 'package:fushi/src/lookup/global_lookup_layout.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
+import 'package:fushi/src/lookup/lookup_match_measure.dart'
+    show lookupHighlightCharCount;
+import 'package:fushi/src/lookup/source_lookup_strip.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show linuxSessionIsX11;
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
@@ -39,7 +42,11 @@ import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/selection_capture_ffi.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
+import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart'
+    show FloatingLyricLookupNotifier;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
@@ -49,7 +56,6 @@ import 'package:fushi/src/pages/implementations/popup_settings_injection.dart'
         PopupSettingsOptions,
         PopupStaticSettingsJs,
         buildPopupStaticSettingsJs;
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show popupSideSwipeDismissAllowed, popupTopPullDismissAllowed;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
@@ -71,8 +77,10 @@ import 'package:fushi/src/storage/legacy_support_dir_migration.dart'
     show kFushiLinuxApplicationId;
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceGame, mimeTypeForFilePath;
+    show FushiDatabase, kStatSourceBook, kStatSourceGame;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
+    show DictionaryMediaRequest, parseDictionaryMediaUrl;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/lookup_query.dart';
 
@@ -105,6 +113,47 @@ class GlobalLookupPhysicalPlacement {
                 !viewport.isEmpty &&
                 viewport.intersect(anchorScreenRect) == anchorScreenRect));
   }
+}
+
+({int chars, String? term}) _jsPayloadDiagnostics(Object? value) {
+  int chars = 0;
+  String? term;
+
+  void visit(Object? node) {
+    if (node == null) return;
+    if (node is String) {
+      chars += node.length;
+      return;
+    }
+    if (node is num || node is bool) {
+      chars += node.toString().length;
+      return;
+    }
+    if (node is Iterable<Object?>) {
+      for (final Object? child in node) {
+        visit(child);
+      }
+      return;
+    }
+    if (node is Map<Object?, Object?>) {
+      for (final MapEntry<Object?, Object?> entry in node.entries) {
+        final String key = entry.key.toString();
+        chars += key.length;
+        if (term == null && key == 'expression' && entry.value is String) {
+          final String expression = (entry.value! as String).trim();
+          term = expression.length > 120
+              ? '${expression.substring(0, 120)}…'
+              : expression;
+        }
+        visit(entry.value);
+      }
+      return;
+    }
+    chars += node.toString().length;
+  }
+
+  visit(value);
+  return (chars: chars, term: term);
 }
 
 /// Single global overlay per process.
@@ -359,11 +408,20 @@ class GlobalLookupController {
   // BUG-730). The card itself never renders it. Empty when no sentence was
   // captured. Reset per lookup in _lookupExternal.
   String _currentSentence = '';
+  // 拍板 design-clipboard-overlay-whole：整段文字（剪贴板 / 选区，没有被点字位置）查词时
+  // 根卡顶部的源文本条状态；其他根查词为 null。每次根查词重置（_lookupExternal），
+  // 条上点字（sourceStripLookup）换起点后更新。
+  SourceLookupStrip? _rootSourceStrip;
   // 拍板台 rf--UcsGta-overlay：这次根查词「抓取上下文」切好的前后句（热键查词开了抓取
   // 上下文才有）。唯一用途是卡上「高级制卡」转交主窗时随词带过去，让主窗的高级制卡
   // 对话框能加减前后句。每次根查词重置（_lookupExternal）。
   CapturedSentenceContext? _currentCapturedContext;
   OverlayMiningHandler? _currentMiningHandler;
+  // 拍板台 8ldy3d8XFA（反馈 9Jp-BAvUxp）：这次根查词的宿主模块——由发起查词的调用方声明
+  // （[lookupText] 的 hostModule；热键 / 悬浮球 / 截屏识字等不属于任何模块的为 null）。
+  // 唯一用途是「制卡后行为」按它归行（[_afterMineAcceptedFor]）。每次根查词重置
+  // （_lookupExternal），关卡清空。
+  ModuleId? _currentHostModule;
   // 拍板 design-cross-app-audio-desktop：本次**应用外**查词那一刻钉住的最近一段其他 app
   // 声音（跨应用语音缓存开着才有；调用方没给的表面——应用内文字、galgame——为 null）。
   // 默认制卡 / 覆写据此截出查词前最后一句语音当句子音频，查词卡的「调整句子音频」面板
@@ -502,7 +560,9 @@ class GlobalLookupController {
     // 覆盖此后每次弹出；pref 变更时设置页经 [applyBlockCapture] 即时重推。
     // best-effort：失败不打断启动链（热键注册等）。
     try {
-      await GlobalLookupChannel.setBlockCapture(appModel.lookupBlockCapture);
+      await GlobalLookupChannel.setBlockCapture(
+        appModel.prefsRepo.lookupBlockCapture,
+      );
     } on Exception catch (e) {
       glog('start: setBlockCapture FAILED (non-fatal): $e');
     }
@@ -528,8 +588,10 @@ class GlobalLookupController {
         model,
         dpr,
       );
-      final int w = (overlaySize.width * model.appUiScale * dpr).round();
-      final int h = (overlaySize.height * model.appUiScale * dpr).round();
+      final int w = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
+          .round();
+      final int h = (overlaySize.height * model.themeNotifier.appUiScale * dpr)
+          .round();
       await GlobalLookupChannel.prewarmWebView(width: w, height: h);
       glog('start: overlay prewarm requested w=$w h=$h');
     } on Exception catch (e) {
@@ -674,7 +736,7 @@ class GlobalLookupController {
     Future<void> Function(AudiobookPlayerController controller) run,
   ) async {
     final AudiobookPlayerController? controller =
-        _appModel?.audiobookSession.controller;
+        _appModel?.audiobookHost.audiobookSession.controller;
     if (controller == null) {
       glog('audiobookHotKey: $what — no active audiobook session, ignored');
       return;
@@ -683,7 +745,7 @@ class GlobalLookupController {
   }
 
   /// [ShortcutAction.globalExternalFloatingLyricToggle] 的执行体：显示 / 隐藏有声书
-  /// 悬浮字幕。走 [AppModel.setFloatingLyricEnabled]——设置页开关的同一个「置位」
+  /// 悬浮字幕。走 [AudiobookSessionHost.setFloatingLyricEnabled]——设置页开关的同一个「置位」
   /// 入口，原生窗显隐与意图 pref 原子同步（书内翻转与设置页不会再反相，TODO-1069）。
   ///
   /// 只在有活动会话时动作：没在听书时悬浮窗本来就不在，热键若只悄悄翻转意图 pref，
@@ -691,12 +753,12 @@ class GlobalLookupController {
   /// 权限 / 原生窗建不出来）记错误日志，不静默吞掉。
   Future<void> toggleAudiobookFloatingLyric() async {
     final AppModel? model = _appModel;
-    if (model == null || !model.audiobookSession.isActive) {
+    if (model == null || !model.audiobookHost.audiobookSession.isActive) {
       glog('audiobookHotKey: floatingLyric — no active audiobook session');
       return;
     }
-    final bool target = !model.showFloatingLyric;
-    final bool ok = await model.setFloatingLyricEnabled(target);
+    final bool target = !model.prefsRepo.showFloatingLyric;
+    final bool ok = await model.audiobookHost.setFloatingLyricEnabled(target);
     if (!ok) {
       ErrorLogService.instance.log(
         'GlobalLookupController.toggleAudiobookFloatingLyric',
@@ -753,7 +815,7 @@ class GlobalLookupController {
   /// OS 热键、鼠标侧键 RawInput 监听、手柄触发三条 app 外触发源全部撤掉；
   /// 查词卡覆盖窗本身（galgame 点词、系统悬浮球要用）不受影响。
   bool get _appExternalTriggersEnabled =>
-      _appModel?.appExternalHotkeysEnabled ?? true;
+      _appModel?.prefsRepo.appExternalHotkeysEnabled ?? true;
 
   /// 设置页切换总开关后调用：按当前 pref 装上 / 撤掉全部 app 外触发源。
   /// 未 start（移动端 / 平台不支持）时什么都不做。
@@ -1159,7 +1221,7 @@ class GlobalLookupController {
       // the foreground window's ACTIVE / FOCUSED state, which raising Fushi
       // takes away. Reading it needs no focus and touches no selection.
       final bool contextFirst =
-          Platform.isLinux && model.globalContextCaptureEnabled;
+          Platform.isLinux && model.prefsRepo.globalContextCaptureEnabled;
       ForegroundSelectionContext? earlyContext;
       if (contextFirst) {
         earlyContext = await SelectionCapture.captureForegroundContext();
@@ -1181,7 +1243,7 @@ class GlobalLookupController {
       String text = '';
       String sentence = '';
       CapturedSentenceContext? sentences;
-      if (model.globalContextCaptureEnabled) {
+      if (model.prefsRepo.globalContextCaptureEnabled) {
         final ForegroundSelectionContext? ctx = contextFirst
             ? earlyContext
             : await SelectionCapture.captureForegroundContext();
@@ -1230,9 +1292,13 @@ class GlobalLookupController {
         glog('hotkey: empty selection — abort');
         return;
       }
-      // 整句只进制卡 `{sentence}` 兜底（sentenceContext），卡上不显示。
+      // 选区与剪贴板同属「没有被点字位置的整段文字」：卡片顶部源文本条显示选区全文、
+      // 从头查（选区就是一个词时条与词头重复，不显示），与主窗出口（上面的
+      // queueExternalLookup）同一形态。抓到的前台句只进制卡 `{sentence}` 兜底。
+      final SourceLookupStrip? selectionStrip = SourceLookupStrip.at(text, 0);
       shown = await _lookupExternal(
-        text,
+        selectionStrip?.scan.query ?? text,
+        sourceStrip: selectionStrip,
         sentence: sentence,
         physicalPlacement: null,
         autoRead: true,
@@ -1411,13 +1477,67 @@ class GlobalLookupController {
         ? _physicalCap
         : null;
     if (cap == null) return size;
-    final double factor = model.appUiScale * dpr;
+    final double factor = model.themeNotifier.appUiScale * dpr;
     if (factor <= 0) return size;
     final double physW = size.width * factor;
     final double physH = size.height * factor;
     if (physW <= cap.w && physH <= cap.h) return size;
     final double scale = math.min(cap.w / physW, cap.h / physH);
     return LookupSize(size.width * scale, size.height * scale);
+  }
+
+  /// 制卡 `{sentence}` 兜底：调用方给的句子（UIA 前台句 / 台词行）优先；整段文字查词
+  /// 没给句子时取源文本条上高亮所在的那一句（与应用内查词页同一判据，见
+  /// [SourceLookupStrip.miningSentence]）。
+  String get _miningSentence {
+    if (_currentSentence.isNotEmpty) return _currentSentence;
+    return _rootSourceStrip?.miningSentence ?? '';
+  }
+
+  /// 根卡要显示的源文本条：整段就是命中的那个词时不显示（与应用内同一判据）。
+  SourceLookupStrip? get _visibleRootSourceStrip {
+    final SourceLookupStrip? strip = _rootSourceStrip;
+    return strip == null || strip.redundant ? null : strip;
+  }
+
+  @visibleForTesting
+  SourceLookupStrip? get debugRootSourceStrip => _rootSourceStrip;
+
+  /// 在覆盖窗里查一段**没有被点字位置**的整段文字（剪贴板、托盘剪贴板）：与应用内
+  /// 查词页同一条整句路径——卡片顶部源文本条显示全文，从第 [charIndex] 个字（源文本
+  /// 条的字素簇下标，默认 0 = 从头）起查，点条上任意字在这张卡里原地重查。
+  ///
+  /// 不唤起主窗、不抢前台；其余参数与 [lookupText] 同义（[sentenceAudio] 照旧带跨应用
+  /// 句子音频）。文字为空、覆盖窗不可用时返回 false，调用方退回主窗的整句路径
+  /// （[AppModel.queueExternalLookup]）。
+  ///
+  /// 已分好词、带被点字位置的入口（台词浮窗、截屏识字、悬浮歌词）仍走 [lookupText]。
+  Future<bool> lookupWholeText(
+    String text, {
+    int charIndex = 0,
+    Rect? anchorScreenRect,
+    GlobalLookupPhysicalPlacement? physicalPlacement,
+    Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  }) async {
+    final SourceLookupStrip? strip = SourceLookupStrip.at(text, charIndex);
+    if (strip == null) return false;
+    final GlobalLookupRoute route = GlobalLookupRoute.desktop(
+      lookupEpoch: ++_desktopLookupEpoch,
+    );
+    return GlobalLookupChannel.runWithRoute(
+      route,
+      () => _lookupTextRouted(
+        strip.scan.query,
+        sentence: '',
+        hostModule: null,
+        anchorScreenRect: anchorScreenRect,
+        physicalPlacement: physicalPlacement,
+        autoRead: true,
+        miningHandler: null,
+        sentenceAudio: sentenceAudio,
+        sourceStrip: strip,
+      ),
+    );
   }
 
   /// [consumeOutsideClicksOwnerHwnd]：attached 校准字形表面（galgame 通用回退）
@@ -1427,9 +1547,14 @@ class GlobalLookupController {
   ///
   /// [sentenceAudio]：调用方在查词那一刻钉住的跨应用语音快照（只有查的是**其他应用**
   /// 里的文字时才给，见 [CrossAppAudioCapture.snapshot]）；默认制卡路径据此带句子音频。
+  ///
+  /// [hostModule]：发起这次查词的宿主模块（galgame 台词浮窗 = 游戏、网页视频 = 视频、
+  /// 音乐桌面歌词 = 音乐……），「制卡后行为」按它那一行处理这张卡；null = 不属于任何
+  /// 模块的查词（归「查词」那行）。游戏内查词卡（galCard 路由）恒归游戏。
   Future<bool> lookupText(
     String text, {
     String sentence = '',
+    ModuleId? hostModule,
     Rect? anchorScreenRect,
     GlobalLookupPhysicalPlacement? physicalPlacement,
     bool autoRead = true,
@@ -1448,6 +1573,7 @@ class GlobalLookupController {
       () => _lookupTextRouted(
         text,
         sentence: sentence,
+        hostModule: hostModule,
         anchorScreenRect: anchorScreenRect,
         physicalPlacement: physicalPlacement,
         autoRead: autoRead,
@@ -1463,6 +1589,7 @@ class GlobalLookupController {
   Future<bool> _lookupTextRouted(
     String text, {
     required String sentence,
+    required ModuleId? hostModule,
     required Rect? anchorScreenRect,
     required GlobalLookupPhysicalPlacement? physicalPlacement,
     required bool autoRead,
@@ -1471,6 +1598,7 @@ class GlobalLookupController {
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     Future<CrossAppAudioSnapshot?>? sentenceAudio,
     OverlayExcursionContext? excursion,
+    SourceLookupStrip? sourceStrip,
   }) async {
     final String term = text.trim();
     if (!isSupported || !_started || _appModel == null || term.isEmpty) {
@@ -1514,6 +1642,7 @@ class GlobalLookupController {
       shown = await _lookupExternal(
         term,
         sentence: sentence,
+        hostModule: hostModule,
         anchorScreenRect: anchorScreenRect,
         physicalPlacement: physicalPlacement,
         autoRead: autoRead,
@@ -1523,6 +1652,7 @@ class GlobalLookupController {
         pendingSearch: search,
         sentenceAudio: sentenceAudio,
         excursion: excursion,
+        sourceStrip: sourceStrip,
       );
       return shown;
     } finally {
@@ -1537,13 +1667,14 @@ class GlobalLookupController {
     String text,
     List<FushiRubySpan> rubySpans,
   ) {
-    final Future<DictionarySearchResult> search = _appModel!.lookup(
-      LookupQuery(
-        rawTerm: text,
-        maxTerms: _appModel!.maximumTerms,
-        rubySpans: rubySpans,
-      ),
-    );
+    final Future<DictionarySearchResult> search = _appModel!.dictionaryLookup
+        .lookup(
+          LookupQuery(
+            rawTerm: text,
+            maxTerms: _appModel!.maximumTerms,
+            rubySpans: rubySpans,
+          ),
+        );
     search.ignore();
     return search;
   }
@@ -1597,11 +1728,50 @@ class GlobalLookupController {
     return route == _activeRoute && GlobalLookupChannel.isRouteValid(route);
   }
 
+  /// 「制卡后行为」（拍板台 8ldy3d8XFA）在顶层查词窗口上的出口：[origin] 那张卡收下后，
+  /// 按它所属模块那一行的设置关窗。游戏内查词卡（galCard）恒归「游戏」行；其余按发起
+  /// 查词的调用方声明的 [hostModule]（galgame 台词浮窗 = 游戏、网页视频 = 视频、音乐
+  /// 桌面歌词 = 音乐），不属于任何模块的（热键 / 悬浮球 / 截屏识字等）归「查词」行——与
+  /// app 内弹窗栈同一判据（[afterMiningPopupModuleFor]）。卡已关 / 换了词就不动（别把
+  /// 后来的查词关掉）。「关闭、不续播」先撤查词暂停标记（音乐桌面歌词的暂停方听
+  /// [FloatingLyricLookupNotifier.lookupPauseDropped]，与 app 内悬浮歌词宿主同一信号），
+  /// 关窗后的 hidden 回调就不续播。
+  VoidCallback _afterMineAcceptedFor(
+    GlobalLookupRoute origin,
+    ModuleId? hostModule,
+  ) => () {
+    if (!mineOriginOnScreen(origin)) return;
+    applyAfterMiningPopupAction(
+      ReaderFushiSource.instance.afterMiningPopupAction(
+        afterMiningRowFor(origin, hostModule),
+      ),
+      dropPauseMark:
+          FloatingLyricLookupNotifier.instance.notifyLookupPauseDropped,
+      closeAll: () => unawaited(GlobalLookupChannel.hide()),
+    );
+  };
+
+  /// 顶层查词窗口里 [origin] 那张卡听「制卡后行为」的哪一行：galCard 恒归游戏，其余按
+  /// 调用方声明的 [hostModule] 经 [afterMiningPopupModuleFor] 归行（null → 查词）。
+  @visibleForTesting
+  static ModuleId afterMiningRowFor(
+    GlobalLookupRoute origin,
+    ModuleId? hostModule,
+  ) => afterMiningPopupModuleFor(
+    origin.source == 'galCard' ? ModuleId.games : hostModule,
+  );
+
   /// BUG-3652 续：制卡回包时「发起它的那张卡还在不在」——[origin] 是派发时捕获的
   /// 查词 route；真正关窗（[_onOverlayHidden]）与下一次查词（[_activateRoute]）都会
   /// 作废它，所以「仍是当前 route 且有效」就是这张卡还在屏上。
   MineOriginOnScreen _mineOriginProbe(GlobalLookupRoute origin) =>
-      () => origin == _activeRoute && GlobalLookupChannel.isRouteValid(origin);
+      () => mineOriginOnScreen(origin);
+
+  /// [origin]（某次制卡派发时捕获的查词 route）那张卡此刻还在不在屏上，判据同
+  /// [_mineOriginProbe]。后台写卡落地时用（pr4413-mine-fail-closed-card）：卡已关
+  /// 就把失败提示改报到别处（gal 台词浮窗），而不是推进一张没人看的卡。
+  bool mineOriginOnScreen(GlobalLookupRoute origin) =>
+      origin == _activeRoute && GlobalLookupChannel.isRouteValid(origin);
 
   void _notifyRevealed(
     int width,
@@ -1640,6 +1810,7 @@ class GlobalLookupController {
   Future<bool> _lookupExternal(
     String text, {
     required String sentence,
+    ModuleId? hostModule,
     Rect? anchorScreenRect,
     required GlobalLookupPhysicalPlacement? physicalPlacement,
     required bool autoRead,
@@ -1650,6 +1821,9 @@ class GlobalLookupController {
     Future<CrossAppAudioSnapshot?>? sentenceAudio,
     CapturedSentenceContext? capturedContext,
     OverlayExcursionContext? excursion,
+    // 整段文字查词的源文本条（[lookupWholeText] / 热键选区）；[text] 恰是它的
+    // `scan.query`。其余查词为 null。
+    SourceLookupStrip? sourceStrip,
   }) async {
     final AppModel? model = _appModel;
     if (model == null) {
@@ -1686,8 +1860,10 @@ class GlobalLookupController {
         if (!_isCurrentRoute) return false;
       }
       _currentSentence = sentence;
+      _rootSourceStrip = sourceStrip;
       _currentCapturedContext = capturedContext;
       _currentMiningHandler = miningHandler;
+      _currentHostModule = hostModule;
       // 默认制卡路径据此带句子音频；带委托的表面（截屏识字、galgame、网页视频）由委托
       // 自己决定（截屏识字的委托拿的是同一份快照）。查词卡的「调整句子音频」面板两种
       // 表面都读它（拍板 design-cross-app-audio-trim-ui）——调用方不给就没有面板。
@@ -1725,6 +1901,7 @@ class GlobalLookupController {
       // path is retired). A no-result lookup still seeds a root frame so
       // its iframe shows popup.js's own no-results card (see _resetStackRoot).
       _resetStackRoot(text, result);
+      _settleRootSourceStrip(model, result);
       _recordLookupCount();
 
       // TODO-1095 — a fresh lookup must reset the host route/bbox/content gate.
@@ -1755,8 +1932,8 @@ class GlobalLookupController {
         model,
         dpr,
       );
-      final double cardW = overlaySize.width * model.appUiScale;
-      final double cardH = overlaySize.height * model.appUiScale;
+      final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
+      final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
       _layoutBoundsW = cardW * kGlobalLookupLayoutBoundsWidthFactor;
       _layoutBoundsH = cardH * kGlobalLookupLayoutBoundsHeightFactor;
       final int w0 = (_layoutBoundsW * dpr).round();
@@ -1837,7 +2014,7 @@ class GlobalLookupController {
                   '${effectiveAnchor.left},${effectiveAnchor.top},'
                   '${effectiveAnchor.width}x${effectiveAnchor.height})'} '
         'anchorSpace=${usePhysicalAnchor ? 'physical' : 'logical'} '
-        'dpr=$dpr appUiScale=${model.appUiScale} '
+        'dpr=$dpr appUiScale=${model.themeNotifier.appUiScale} '
         'showAt=(${effectiveAnchor == null ? 'cursor' : '$showX,$showY'}) '
         'cardCss=${overlaySize.width}x${overlaySize.height} '
         'cap=(${capW}x$capH @$capX,$capY) '
@@ -2059,7 +2236,8 @@ class GlobalLookupController {
   /// path in different positions, so parsing is scheme-aware (see
   /// [resolveGlobalLookupMedia]). The Content-Type is derived natively from the
   /// URL (see global_lookup_window.cpp MediaContentTypeHeader); this side only
-  /// supplies the bytes.
+  /// supplies the bytes (monochrome SVGs recoloured to the URL's `ink`, the
+  /// same [DictionaryMediaRequest.finish] exit the in-app WebView uses).
   Future<Uint8List> _resolveMedia(String url) async {
     // 大结果词条的取回（同一条拦截通道，见 [GlobalLookupEntriesStore]）。地址里带宿主键，
     // 只有登记它的那个宿主的 store 认得。
@@ -2067,19 +2245,15 @@ class GlobalLookupController {
       final Uint8List? entries = store.bytesFor(url);
       if (entries != null) return entries;
     }
-    final GlobalLookupMediaRequest? request;
-    try {
-      request = resolveGlobalLookupMedia(url);
-    } catch (_) {
-      return Uint8List(0);
-    }
+    final DictionaryMediaRequest? request = resolveGlobalLookupMedia(url);
     if (request == null) return Uint8List(0);
     // 引擎命令不包进 try：装不了词典（待装集合在这条命令里结算）不是「这张图取不到」。
     final Uint8List? bytes = await FushiDicts.mediaFile(
       request.dictionary,
       request.path,
     );
-    return bytes ?? Uint8List(0);
+    // 与 app 内同一个出口：单色 SVG 按 URL 上的 ink 重涂。
+    return bytes == null ? Uint8List(0) : request.finish(bytes);
   }
 
   bool _acceptsRoute(GlobalLookupRoute route) {
@@ -2143,6 +2317,7 @@ class GlobalLookupController {
     _originFloorLeft = 0;
     _originFloorTop = 0;
     _currentMiningHandler = null;
+    _currentHostModule = null;
     _currentCapturedContext = null;
     _currentExcursion = null;
     glog('overlayHidden: dismissed — reveal state reset');
@@ -2207,14 +2382,14 @@ class GlobalLookupController {
       deltaPhysWidth: physW - startW,
       deltaPhysHeight: physH - startH,
       dpr: dpr,
-      uiScale: model.appUiScale,
+      uiScale: model.themeNotifier.appUiScale,
     );
-    unawaited(model.setOverlayLookupIndependentSize(true));
-    model.setOverlayLookupMaxWidth(size.width);
-    model.setOverlayLookupMaxHeight(size.height);
+    unawaited(model.prefsRepo.setOverlayLookupIndependentSize(true));
+    model.prefsRepo.setOverlayLookupMaxWidth(size.width);
+    model.prefsRepo.setOverlayLookupMaxHeight(size.height);
     glog(
       'overlay resized -> unlock independent, ${size.width}x${size.height} '
-      '(phys=${physW}x$physH dpr=$dpr uiScale=${model.appUiScale})',
+      '(phys=${physW}x$physH dpr=$dpr uiScale=${model.themeNotifier.appUiScale})',
     );
     // 松手即时填充（2026-07-13）— setPref 同步更新 prefCache，故此刻
     // [AppModel.overlayLookupEffectiveSize] 已是新尺寸；立即重排当前卡，复用嵌套卡
@@ -2234,7 +2409,13 @@ class GlobalLookupController {
         handler != 'popupRendered' &&
         handler != 'favoriteCheck' &&
         handler != 'duplicateCheck') {
-      glog('js: handler=$handler args=${message['args']}');
+      final ({int chars, String? term}) payload = _jsPayloadDiagnostics(
+        message['args'],
+      );
+      glog(
+        'js: handler=$handler term=${payload.term ?? '-'} '
+        'payloadChars=${payload.chars}',
+      );
     }
     if (handler == 'popupEntriesFetchFailed') {
       // 与 in-app 同一回退：**这个**应用外宿主取不回词条（拦截没接住 / 跨源被拒），
@@ -2470,7 +2651,7 @@ class GlobalLookupController {
       resolveBridge: GlobalLookupChannel.resolveBridge,
       // UIA 捕获的前台句即句子上下文：制卡 `{sentence}` 用它兜底（JS 不发
       // sentence）。与句子横幅同一 `_currentSentence`（嵌套子查词无句 → ''）。
-      sentenceContext: _currentSentence,
+      sentenceContext: _miningSentence,
       miningHandler: _currentMiningHandler,
       sentenceAudio: _currentSentenceAudio,
       // BUG-3652 续：本消息在发起它的查词 route 的 zone 里派发；回包时这张卡还在屏上
@@ -2482,6 +2663,10 @@ class GlobalLookupController {
           _preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute)
           ? _editMineSentenceInMainWindow
           : null,
+      onMineAccepted: _afterMineAcceptedFor(
+        GlobalLookupChannel.currentRoute,
+        _currentHostModule,
+      ),
     )) {
       return;
     }
@@ -2552,6 +2737,13 @@ class GlobalLookupController {
     //     case.
     if (handler == 'onLinkClick' || handler == 'textSelected') {
       _dispatchNestedLookup(message);
+      return;
+    }
+    // 拍板 design-clipboard-overlay-whole：根卡源文本条上点了第 args[0] 个字（字素簇
+    // 下标）。与应用内查词页点源文本条同义——Yomitan 式扫描：条上整段不动，根卡结果
+    // 原地换成从该字起查的结果，高亮跟着挪；不压嵌套子卡。
+    if (handler == 'sourceStripLookup') {
+      _dispatchSourceStripLookup(message);
       return;
     }
     // BUG-2868 — popup.js hands every http(s) dictionary link (Pixiv
@@ -2708,11 +2900,14 @@ class GlobalLookupController {
     // best-effort：连同同步阶段（[AppModel.database] late 字段 getter 在 DB 未初始化时
     // 会抛 LateInitializationError）一起吞掉——查词计数是旁路埋点，绝不打断查词回复。
     try {
+      final FushiDatabase db = model.database;
+      final String sourceType = overlayStatSourceType();
       unawaited(
-        model.database
-            .addLookupCount(
-              sourceType: overlayStatSourceType(),
-              dateKey: statTodayKey(),
+        db
+            .resolveActiveStatDateKey(DateTime.now())
+            .then(
+              (String dateKey) =>
+                  db.addLookupCount(sourceType: sourceType, dateKey: dateKey),
             )
             .catchError((Object e, StackTrace st) {
               glog('lookup-count: EXCEPTION $e\n$st');
@@ -2749,9 +2944,8 @@ class GlobalLookupController {
     }
     try {
       _recordLookupCount();
-      final Future<DictionarySearchResult> search = model.lookup(
-        LookupQuery(rawTerm: query, maxTerms: model.maximumTerms),
-      );
+      final Future<DictionarySearchResult> search = model.dictionaryLookup
+          .lookup(LookupQuery(rawTerm: query, maxTerms: model.maximumTerms));
       // Keep the old physical descendants mounted while the dictionary Future
       // is in flight, although the authoritative Dart stack is already pruned.
       // A successful ancestor replacement can then commit old -> new child in
@@ -2851,6 +3045,74 @@ class GlobalLookupController {
         }
       }
       glog('nested: EXCEPTION $e\n$st');
+    }
+  }
+
+  /// 根查词结果回来后，把源文本条的高亮落成引擎真正吃下去的那几个字（与应用内查词
+  /// 页 `_applyScanHighlight` 同一组纯函数，见 [SourceLookupStrip.settle]）。
+  void _settleRootSourceStrip(AppModel model, DictionarySearchResult result) {
+    final SourceLookupStrip? strip = _rootSourceStrip;
+    if (strip == null) return;
+    _rootSourceStrip = strip.settle(
+      matchedUnits: lookupHighlightCharCount(
+        result: result,
+        searchTerm: strip.scan.query,
+        language: JapaneseLanguage.instance,
+      ),
+      leadingStripUnits: model.lookupLeadingStripUnits(strip.scan.query),
+    );
+  }
+
+  /// 源文本条点字：只认根卡发来的、且这次根查词确实有条的消息；下标由
+  /// [SourceLookupStrip.tapAt] 换成新的起点（越界 / 落在空白尾巴上时忽略）。
+  void _dispatchSourceStripLookup(Map<String, Object?> message) {
+    final SourceLookupStrip? strip = _rootSourceStrip;
+    if (_appModel == null || strip == null) return;
+    if (message['__frameId'] != kGlobalLookupRootFrameId) return;
+    final int? index = _firstIntArg(message);
+    if (index == null) return;
+    final SourceLookupStrip? tapped = strip.tapAt(index);
+    if (tapped == null) return;
+    // 与嵌套查词共用一个代数：点条作废还在飞的嵌套查词，反之亦然；迟到的结果只认
+    // 最后一次点击。
+    final int generation = ++_nestedLookupGeneration;
+    unawaited(_lookupFromSourceStrip(tapped, generation));
+  }
+
+  /// 在同一张根卡里按 [tapped] 的起点重查：不 hide / 不重新 showAt（窗口不动、不抢
+  /// 前台），根帧 id 不变，宿主复用同一个 iframe 原地重渲，尺寸照常经 overlaySize
+  /// 回报。嵌套子卡随根结果一起换掉。
+  Future<void> _lookupFromSourceStrip(
+    SourceLookupStrip tapped,
+    int generation,
+  ) async {
+    final AppModel? model = _appModel;
+    if (model == null) return;
+    try {
+      _recordLookupCount();
+      final DictionarySearchResult result = await _startSearch(
+        tapped.scan.query,
+        const <FushiRubySpan>[],
+      );
+      if (!_isCurrentRoute || generation != _nestedLookupGeneration) return;
+      _rootSourceStrip = tapped;
+      _resetStackRoot(tapped.scan.query, result);
+      // _resetStackRoot 自己推进了代数：记下这次重渲落定时的代数，渲染往返期间再点
+      // 条 / 点正文嵌套查词 / 关卡都会推进它——那时这次结果已被取代，不再朗读（与
+      // [_lookupNested] 渲染后的复核同口径）。
+      final int committed = _nestedLookupGeneration;
+      _settleRootSourceStrip(model, result);
+      _lastSentWidth = -1;
+      _lastSentHeight = -1;
+      await _renderStack();
+      if (!_isCurrentRoute || committed != _nestedLookupGeneration) return;
+      glog(
+        'sourceStrip: start=${tapped.scan.charIndex} '
+        'entries=${result.entries.length}',
+      );
+      _autoReadFirstEntry(model, result);
+    } on Exception catch (e, st) {
+      glog('sourceStrip: EXCEPTION $e\n$st');
     }
   }
 
@@ -3001,6 +3263,10 @@ class GlobalLookupController {
           frame: frame,
           result: result,
           anchorRect: _frameAnchors[frame.id],
+          // 源文本条只挂在根卡上（嵌套子卡查的是释义里点的词，没有整段原文）。
+          sourceStrip: frame.id == kGlobalLookupRootFrameId
+              ? _visibleRootSourceStrip
+              : null,
         ),
       );
     }
@@ -3015,8 +3281,8 @@ class GlobalLookupController {
       model,
       dpr,
     );
-    final double cardW = overlaySize.width * model.appUiScale;
-    final double cardH = overlaySize.height * model.appUiScale;
+    final double cardW = overlaySize.width * model.themeNotifier.appUiScale;
+    final double cardH = overlaySize.height * model.themeNotifier.appUiScale;
     // TODO-893 — screenWidth/screenHeight MUST be the real monitor work area
     // (CSS px), NOT the off-screen measurement canvas (_layoutBounds*). The
     // canvas is only ~2x the card, so computeFrameRect's showBelow (spaceBelow
@@ -3169,7 +3435,7 @@ class GlobalLookupController {
       stack: _stack,
       frameId: message['__frameId'] as String?,
       captured: _currentCapturedContext,
-      sentence: _currentSentence,
+      sentence: _miningSentence,
     );
     if (source == null) {
       glog('advancedMining handoff: source layer gone');
@@ -3471,8 +3737,10 @@ class GlobalLookupController {
   /// somehow reports the scalar form still sizes correctly.
   void _applyOverlayScalar(AppModel model, double dpr, double physH) {
     final LookupSize overlaySize = _effectiveLookupSizeForCurrentRoute(model);
-    final int width = (overlaySize.width * model.appUiScale * dpr).round();
-    final double maxHeight = overlaySize.height * model.appUiScale * dpr;
+    final int width = (overlaySize.width * model.themeNotifier.appUiScale * dpr)
+        .round();
+    final double maxHeight =
+        overlaySize.height * model.themeNotifier.appUiScale * dpr;
     final int height = (physH > maxHeight ? maxHeight : physH).round();
     final int geometryEpoch = _fallbackGeometryEpochForCurrentRoute();
     if (!_revealed) {
@@ -3610,91 +3878,28 @@ bool globalLookupGeometryChanged({
     dy != lastDy ||
     geometryEpoch != lastGeometryEpoch;
 
-/// A parsed dictionary-media request from the overlay WebView2.
+/// Parses an overlay media [url] (`image://` / `dictmedia://`) into a
+/// [DictionaryMediaRequest].
 ///
 /// The overlay (app-external global lookup) registers the SAME two custom
-/// schemes the in-app InAppWebView does (see
-/// `dictionary_webview_media.dart` `dictionaryMediaCustomSchemes`):
-///   - `image://?dictionary=<name>&path=<path>` — gaiji / <img> bytes; the
-///     Content-Type is the image type for the path's extension.
-///   - `dictmedia://<encoded-path>?dictionary=<name>` — a dictionary's <link>
-///     stylesheet (and its relative font/bg resources); the path lives in the
-///     URL **host** (percent-encoded) and the Content-Type is `text/css`.
-///
-/// This is a pure, dependency-free parse so it can be unit-tested directly.
-class GlobalLookupMediaRequest {
-  const GlobalLookupMediaRequest({
-    required this.dictionary,
-    required this.path,
-    required this.contentType,
-  });
-
-  final String dictionary;
-  final String path;
-
-  /// The HTTP Content-Type the resource should be served as. Mirrors the in-app
-  /// `dictionary_webview_media.dart` MIME logic and the native overlay's
-  /// `MediaContentTypeHeader`, so the same bytes get the same type on every
-  /// surface.
-  final String contentType;
-}
-
-/// Normalises a dictionary media path the same way the in-app
-/// `dictionary_webview_media.dart` `_normalizeMediaPath` does: trims, converts
-/// back-slashes to forward, and strips any leading slashes.
-String _normalizeGlobalLookupMediaPath(String path) {
-  return path.trim().replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
-}
-
-/// Returns the image MIME type for [path]'s extension.
-///
-/// 命名统一轮 G8：查 fushi_core 单一 MIME 映射表 [mimeTypeForFilePath]（旧本地
-/// switch 副本之一），与 app 内 `dictionary_media_types.dart` 自动同源。
-String _globalLookupImageMime(String path) => mimeTypeForFilePath(path);
-
-/// Parses an overlay media [url] into (dictionary, path, contentType),
-/// scheme-aware, matching the in-app `dictionary_webview_media.dart` parsing
-/// exactly. Returns null when the scheme is unsupported or the required fields
-/// are missing/empty (the caller then serves a 404 by returning no bytes).
-GlobalLookupMediaRequest? resolveGlobalLookupMedia(String url) {
+/// schemes the in-app InAppWebView does (see `dictionary_webview_media.dart`
+/// `dictionaryMediaCustomSchemes`), so it parses them through the SAME single
+/// parser [parseDictionaryMediaUrl] — scheme-aware path position (query for
+/// image://, host for dictmedia://), MIME and the monochrome-SVG `ink`
+/// parameter can never drift between surfaces. Returns null when the scheme is
+/// unsupported, the URL is malformed, or required fields are missing/empty
+/// (the caller then serves a 404 by returning no bytes).
+DictionaryMediaRequest? resolveGlobalLookupMedia(String url) {
   final Uri uri;
   try {
     uri = Uri.parse(url);
-  } catch (_) {
+  } on FormatException {
     return null;
   }
-
-  if (uri.scheme == 'image') {
-    final String dictionary = uri.queryParameters['dictionary'] ?? '';
-    final String path = _normalizeGlobalLookupMediaPath(
-      uri.queryParameters['path'] ?? '',
-    );
-    if (dictionary.isEmpty || path.isEmpty) {
-      return null;
-    }
-    return GlobalLookupMediaRequest(
-      dictionary: dictionary,
-      path: path,
-      contentType: _globalLookupImageMime(path),
-    );
+  try {
+    return parseDictionaryMediaUrl(uri);
+  } on ArgumentError {
+    // Malformed percent-encoding in the dictmedia:// host.
+    return null;
   }
-
-  if (uri.scheme == 'dictmedia') {
-    final String dictionary = uri.queryParameters['dictionary'] ?? '';
-    // The path is the percent-encoded URL host (matching the in-app
-    // `Uri.decodeComponent(url.host)` parse).
-    final String path = _normalizeGlobalLookupMediaPath(
-      Uri.decodeComponent(uri.host),
-    );
-    if (dictionary.isEmpty || path.isEmpty) {
-      return null;
-    }
-    return GlobalLookupMediaRequest(
-      dictionary: dictionary,
-      path: path,
-      contentType: 'text/css',
-    );
-  }
-
-  return null;
 }

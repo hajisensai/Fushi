@@ -62,7 +62,9 @@ void main() {
         backendFileIndex: Value<int?>(index),
         originalRelativePath: p.basename(file.path),
         currentRelativePath: p.basename(file.path),
-        finalAbsolutePath: Value<String?>(file.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(file.path),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -73,7 +75,11 @@ void main() {
 
   Future<void> insertVideo(String uid, String path) =>
       repo.database.upsertVideoBook(
-        VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: path),
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: uid,
+          videoPath: rootRegistry.toStored(path),
+        ),
       );
 
   group('reconcileVideoDownloadJobsAfterLocalDelete', () {
@@ -122,7 +128,9 @@ void main() {
           jobId: 'job',
           jobFileId: Value<int?>(e1RowId),
           provider: 'jimaku',
-          finalPath: Value<String?>(sub.path),
+          finalPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(sub.path),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.placed),
           createdAt: now,
           updatedAt: now,
@@ -251,7 +259,9 @@ void main() {
           originalRelativePath: target,
           currentRelativePath: target,
           targetRelativePath: Value<String?>(target),
-          finalAbsolutePath: Value<String?>(file.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(file.path),
+          ),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
           createdAt: now,
           updatedAt: now,

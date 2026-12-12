@@ -401,9 +401,32 @@ void main() {
   });
 
   // 2026-11-29：杀进程树曾有四份实现（heavy、dist 的本机 worker、dist 的准备步骤、
-  // 这里），POSIX 上三份只杀根进程。现在工具只有 killProcessTree 一份。
-  group('killProcessTree 是 fushi/tool 下杀进程树的唯一实现', () {
+  // 这里），POSIX 上三份只杀根进程。2026-12-02 起步骤进程改由
+  // test_flow/step_processes.dart 收：Windows 建进程即入 kill-on-close Job，
+  // POSIX 每步一个进程组、结束时对整组 SIGTERM → 宽限 → SIGKILL（kill(-pgid)）。
+  // 所以 fushi/tool 下杀进程只有这两处机制，别处不得自己杀。
+  group('fushi/tool 下杀进程只走 killProcessTree 与 StepProcesses 两处机制', () {
+    // 每处登记都写明它是哪一种机制；新增一处等于新增一种杀法，要先说清为什么
+    // 不能收进这两处。
+    const Map<String, String> sanctioned = <String, String>{
+      'test_flow/suite_load_stall.dart':
+          'killProcessTree：按当下的进程树杀（sched_exes 收掉卡死的套件）',
+      'test_flow/step_processes.dart':
+          'StepProcesses：步骤自己的进程组 / Job，结束时整组 SIGKILL',
+    };
     test('别处不再自己调 taskkill / 发 SIGKILL', () {
+      for (final String path in sanctioned.keys) {
+        // 登记项不留空壳：文件没了或不再杀进程，就从表里删掉。
+        final File f = File('tool/$path');
+        expect(f.existsSync(), isTrue, reason: '登记的 $path 不存在');
+        final String code = maskComments(f.readAsStringSync());
+        expect(
+          _startsKiller.hasMatch(code) ||
+              code.contains('ProcessSignal.sigkill'),
+          isTrue,
+          reason: '登记的 $path 已不再杀进程，删掉这条登记',
+        );
+      }
       final List<String> own = <String>[];
       for (final File f
           in Directory('tool')
@@ -411,7 +434,7 @@ void main() {
               .whereType<File>()
               .where((File f) => f.path.endsWith('.dart'))) {
         final String path = f.path.replaceAll(r'\', '/');
-        if (path.endsWith('test_flow/suite_load_stall.dart')) continue;
+        if (sanctioned.keys.any(path.endsWith)) continue;
         // Comments masked; what counts is starting a killer, not naming
         // one (dist_plan.dart kDistBaselinePrograms lists taskkill as a
         // program tests may start: a registry, not a kill).
@@ -425,7 +448,7 @@ void main() {
         own,
         isEmpty,
         reason:
-            '这些文件自己杀进程：改用 test_flow/suite_load_stall.dart 的 killProcessTree',
+            '这些文件自己杀进程：改用 killProcessTree 或经 StepProcesses 起步骤进程（$sanctioned）',
       );
     });
 

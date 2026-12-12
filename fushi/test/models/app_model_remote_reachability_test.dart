@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
@@ -12,13 +13,13 @@ import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-4692：查词与服务器词典目录服务共用一份可达性。
 ///
-/// 走真实的 `AppModel.lookup` 与真实的目录服务：服务器是回环地址上的假
+/// 走真实的 `DictionaryLookupService.lookup` 与真实的目录服务：服务器是回环地址上的假
 /// host，「掉线」时收到请求就直接掐断连接（客户端拿不到任何 HTTP 响应 = 传输层失败）。
 /// 本机结果经查词结果缓存命中。
 void main() {
@@ -140,7 +141,7 @@ void main() {
   });
 
   tearDown(() async {
-    app.remoteDictionaryReachabilityForTesting.dispose();
+    app.dictionaryLookup.remoteDictionaryReachability.dispose();
     await host.close(force: true);
     dictRepo.dispose();
     await db.close();
@@ -150,7 +151,7 @@ void main() {
   });
 
   Future<List<String>> searchDictionaries() async {
-    final DictionarySearchResult r = await app.lookup(
+    final DictionarySearchResult r = await app.dictionaryLookup.lookup(
       LookupQuery(rawTerm: term, maxTerms: maxTerms),
     );
     return r.entries.map((DictionaryEntry e) => e.dictionaryName).toList();
@@ -159,10 +160,9 @@ void main() {
   RemoteDictionaryCatalogService catalogSharingAppReachability() {
     final SyncRepository repo = SyncRepository(db);
     return RemoteDictionaryCatalogService(
-      db: db,
       syncRepository: repo,
       transport: InterconnectHostFanout(repo: repo),
-      reachability: app.remoteDictionaryReachabilityForTesting,
+      reachability: app.dictionaryLookup.remoteDictionaryReachability,
     );
   }
 
@@ -170,7 +170,7 @@ void main() {
     hostDown = true;
     expect(await searchDictionaries(), <String>['JMdict-local']);
     expect(lookupRequests(), 1, reason: '首次发现照常问一次');
-    expect(app.isRemoteDictionaryInFailureCooldown, isTrue);
+    expect(app.dictionaryLookup.isRemoteDictionaryInFailureCooldown, isTrue);
 
     expect(await searchDictionaries(), <String>['JMdict-local']);
     expect(await searchDictionaries(), <String>['JMdict-local']);
@@ -188,12 +188,15 @@ void main() {
   test('host 回来：目录刷新成功后的下一次查词立刻合并服务器结果，不等冷却', () async {
     hostDown = true;
     await searchDictionaries();
-    expect(app.isRemoteDictionaryInFailureCooldown, isTrue);
+    expect(app.dictionaryLookup.isRemoteDictionaryInFailureCooldown, isTrue);
 
     hostDown = false;
     await catalogSharingAppReachability().refresh();
-    expect(app.remoteDictionaryHostReachability['srv']!.reachable, isTrue);
-    expect(app.isRemoteDictionaryInFailureCooldown, isFalse);
+    expect(
+      app.dictionaryLookup.remoteDictionaryHostReachability['srv']!.reachable,
+      isTrue,
+    );
+    expect(app.dictionaryLookup.isRemoteDictionaryInFailureCooldown, isFalse);
 
     expect(
       await searchDictionaries(),

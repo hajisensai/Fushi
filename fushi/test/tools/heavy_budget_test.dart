@@ -339,4 +339,25 @@ void main() {
       isNull,
     );
   });
+
+  group('heavyLocalCeilingMb (BUG-5862)', () {
+    test('every kind is held to the machine limit here, not its own '
+        'ceiling', () {
+      final int limit = defaultHeavyBudgetMb(65156);
+      for (final HeavyKind k in HeavyKind.values) {
+        final int kindCap = heavyNeedFor(k).capMb;
+        expect(kindCap, lessThan(limit), reason: '$k');
+        expect(
+          heavyLocalCeilingMb(kindCapMb: kindCap, limitMb: limit),
+          limit,
+          reason: '$k',
+        );
+      }
+    });
+
+    test('RAM unknown, or an explicit cap above the limit: that cap', () {
+      expect(heavyLocalCeilingMb(kindCapMb: 16384, limitMb: null), 16384);
+      expect(heavyLocalCeilingMb(kindCapMb: 65536, limitMb: 48640), 65536);
+    });
+  });
 }

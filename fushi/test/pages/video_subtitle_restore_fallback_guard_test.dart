@@ -80,11 +80,20 @@ void main() {
 
   test('本行没有选择时沿用兄弟集最近的选择：排在本行选择之后、自动探测之前（BUG-5464）', () {
     final String code = compactCode(body);
-    // 只有本行自己没有选择（null / 空；`off:` 也是自己的选择）时才沿用。
+    // 只有本行自己没有选择时才沿用（`off:` 也是自己的选择）。第 3 批起字幕来源列是
+    // 类型化的 StoredSubtitleSource：空串在列转换器（StoredSubtitleSourceConverter.fromSql）
+    // 就读成 null，「没有选择」只剩 null 这一态；本机解析不了的字幕文件仍是本行的选择。
+    expect(
+      code.contains(
+        'finalStoredSubtitleSource?ownSubtitleChoice=row.subtitleSource;',
+      ),
+      isTrue,
+      reason: '本行自己的选择必须直接取本行的字幕来源列',
+    );
     expect(
       code.contains(
         'finalInheritedSubtitleIntent?inheritedSubtitle='
-        '(ownSubtitleChoice==null||ownSubtitleChoice.isEmpty)&&'
+        'ownSubtitleChoice==null&&'
         'siblingChoice!=null?inheritedSubtitleIntent(siblingChoice):null;',
       ),
       isTrue,

@@ -3,12 +3,13 @@
 ///
 /// ## isolate 结构（设计决策）
 ///
-/// `flutter_onnxruntime` 是 MethodChannel 插件（native 侧注册在 root engine）。
 /// 整卷任务把**全部 Dart 侧重活**（图片解码、预处理像素循环、解码记账）
-/// 放进 `Isolate.spawn` 的后台 isolate，靠
+/// 放进 `Isolate.spawn` 的后台 isolate。桌面 / 服务端的 FFI 后端直接在该 isolate
+/// 调 ORT C API（推理走 `RunAsync`，不阻塞 isolate 事件循环）；移动端的
+/// `flutter_onnxruntime` 是 MethodChannel 插件，靠
 /// `BackgroundIsolateBinaryMessenger.ensureInitialized(RootIsolateToken)`
-/// 让插件的 MethodChannel 调用从后台 isolate 直达 root engine 的 platform
-/// 线程——ORT native 推理本就跑在 platform/native 线程，UI isolate 全程零负担。
+/// 让 MethodChannel 调用从后台 isolate 直达 root engine 的 platform 线程。
+/// 两条路 UI isolate 都全程零负担。
 /// 取消经 control SendPort 送进 isolate 置位 [OcrCancelToken]，页/块边界停。
 ///
 /// 阅读器「边看边 OCR」走**常驻页级会话**（[IsolateMangaOcrPageSessionRunner]）：
@@ -1494,7 +1495,7 @@ class MangaOcrServiceImpl
   /// 去设置下载模型 → 设置里根本没有下载按钮」的死循环，已下一半的几百 MB 既下不完
   /// 也删不掉（BUG-1780）。一个概念一个真相源，这类特殊情况才不会再长出来。
   ///
-  /// macOS 是 2026-08 随 flutter_onnxruntime fork 重新接上 Apple native 后开的：
+  /// macOS 是 2026-08 接上 Apple native ORT 后开的（今走 FFI 后端 + 随包 onnxruntime pod）：
   /// 它就是桌面，和 Windows / Linux 同一档重活预算。
   ///
   /// iOS 一并开——整卷是重活，但 iPhone/iPad 上既没有外部 mokuro CLI 也没有桌面

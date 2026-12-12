@@ -1,31 +1,71 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/mining_media_quality_labels.dart'
+    show
+        miningAudioFormatLabel,
+        miningAudioFormatSelectable,
+        miningAudioFormatSubtitle,
+        miningAudioQualityTierDetail,
+        miningAudioQualityTierNames,
+        miningClipFormatLabel,
+        miningImageQualityTierDetail,
+        miningImageQualityTierNames,
+        sentenceAudioEncoderProbeListenable;
+import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
+    show kMiningHeadPadMs, kMiningPadMaxMs, kMiningTailPadMs;
+import 'package:fushi/src/mining/gal_mining_settings.dart'
+    show
+        GalMiningAudioMode,
+        kGalMiningAudioSecondsDefault,
+        kGalMiningAudioSecondsMax,
+        kGalMiningAudioSecondsMin;
+import 'package:fushi/src/mining/gal_mining_settings_text.dart'
+    show galMiningAudioModeLabel;
+import 'package:fushi/src/mining/sentence_audio_source_text.dart'
+    show sentenceAudioSourceLabel, sentenceAudioSourceSettingChoices;
+import 'package:fushi/src/mining/untimed_sentence_audio.dart'
+    show
+        UntimedSentenceAudioMode,
+        kUntimedSentenceAudioWindowDefaultMs,
+        kUntimedSentenceAudioWindowMaxMs,
+        kUntimedSentenceAudioWindowMinMs,
+        kUntimedSentenceAudioWindowStepMs;
+import 'package:fushi/src/mining/video_online_mining_mode.dart'
+    show VideoOnlineMiningMode;
+import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/mining/immersion_mining_request.dart'
+    show
+        MiningAnimatedFormat,
+        MiningClipFormat,
+        MiningStillFormat,
+        VideoMiningImageMode;
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
+import 'package:fushi_engine/mining/sentence_audio_source.dart'
+    show SentenceAudioSourcePick;
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
+import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_host.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart'
     show ankiMobileLedgerIsDuplicateSource;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
-import 'package:fushi/src/models/module_registry.dart';
-import 'package:fushi/src/settings/settings_context.dart';
-import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart'
     show buildMiningTtsFallbackSection;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
 import 'package:fushi/src/srs/srs_providers.dart'
-    show miningDestinationProvider;
-import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/platform/host_platform.dart';
+    show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
 import 'package:fushi_engine/mining/mining_destination.dart';
 
 SettingsDestination buildCardCreationDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.cardCreation,
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.cardCreation,
-      c.appModel.moduleVisibility,
-    ),
     title: t.settings_destination_card_creation,
     summary: t.settings_card_creation_summary,
     icon: FushiIcons.ankiCard,
@@ -58,6 +98,21 @@ SettingsDestination buildCardCreationDestination() {
           AnkiSectionRow.tagCharPosition,
         ],
       ),
+      // 拍板台 b1JDe8McbS：查词弹窗词条头按钮的顺序 / 显隐，与额外的制卡按钮（各绑一套
+      // 制卡方案）。两种制卡目标都生效（方案随单次请求走），所以不放在「Anki」分组里。
+      SettingsSection(
+        id: 'card_creation.popup_buttons',
+        items: <SettingsItem>[
+          SettingsNavigationItem(
+            id: 'card_creation.popup_buttons.open',
+            title: t.popup_header_buttons_title,
+            subtitle: t.popup_header_buttons_hint,
+            icon: FushiIcons.ankiCard,
+            showIcon: true,
+            child: _buildPopupHeaderButtonsPage,
+          ),
+        ],
+      ),
       _rowsSection(
         id: 'card_creation.notices',
         title: t.card_creation_section_notices,
@@ -87,8 +142,8 @@ SettingsDestination buildCardCreationDestination() {
             id: 'card_creation.media.open',
             title: t.settings_anki_media,
             subtitle: '${t.mining_image_quality} · ${t.mining_audio_quality}',
-            child: () =>
-                _buildAnkiPanel(AnkiSettingsPanel.media, t.settings_anki_media),
+            // 整页是 schema（[_buildCardMediaPage]），没有手写正文。
+            child: _buildCardMediaPage,
           ),
         ],
       ),
@@ -187,6 +242,13 @@ SettingsDestination buildCardCreationDestination() {
         ),
       ),
       SettingsBodySearchEntry(
+        id: 'card_creation.anki.app',
+        visible: _ankiOnly(_ankiAppChoiceVisible),
+        hasRevealTarget: true,
+        title: t.anki_app_title,
+        subtitle: t.anki_app_hint,
+      ),
+      SettingsBodySearchEntry(
         id: 'card_creation.anki.profile',
         visible: _ankiOnly(),
         hasRevealTarget: true,
@@ -236,7 +298,10 @@ SettingsDestination buildCardCreationDestination() {
                   .watch(ankiViewModelProvider)
                   .settings
                   .useAnkiConnectOnMobile,
-              mineToServer: c.appModel.mineToServerEnabled,
+              mineToServer: mineToServerForwards(
+                c.appModel.moduleVisibility,
+                c.prefs,
+              ),
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
@@ -315,6 +380,31 @@ SettingsDestination buildCardCreationDestination() {
   );
 }
 
+/// 「查词弹窗按钮」子页：一整块可拖动排序的按钮列表（含额外制卡按钮的增删改）。
+SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
+  id: SettingsDestinationId.cardCreation,
+  title: t.popup_header_buttons_title,
+  icon: FushiIcons.ankiCard,
+  sections: <SettingsSection>[
+    SettingsSection(
+      id: 'card_creation.popup_buttons.section',
+      items: <SettingsItem>[
+        SettingsCustomItem(
+          id: 'card_creation.popup_buttons.list',
+          searchTitle: t.popup_header_buttons_title,
+          subtitle: t.popup_header_buttons_hint,
+          builder: (SettingsContext c) => PopupHeaderButtonsList(
+            prefs: c.prefs,
+            onChanged: c.refresh,
+            loadSchemeTarget: () => _loadPopupMiningSchemeTarget(c.ref),
+          ),
+        ),
+      ],
+    ),
+  ],
+);
+
+/// Anki 子面板页：正文是 [AnkiSettingsBody] 的手写面板（逃生口，剩余迁移见 BUG-5664）。
 SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
   return SettingsDestination(
     id: SettingsDestinationId.cardCreation,
@@ -430,58 +520,6 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
               hostPlatform.isLinux,
         ),
       ],
-      if (panel == AnkiSettingsPanel.media) ...[
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.video_mining_animated_format',
-          title: t.video_mining_animated_format,
-          hasRevealTarget: true,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.mining_animated_play_once',
-          title: t.mining_animated_play_once,
-          subtitle: t.mining_animated_play_once_hint,
-          hasRevealTarget: true,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.gal_mining_image_mode',
-          title: t.gal_mining_image_mode,
-          hasRevealTarget: true,
-          visible: (_) => hostPlatform.isWindows,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.gal_mining_clip_format',
-          title: t.gal_mining_clip_format,
-          subtitle: t.mining_clip_format_hint,
-          hasRevealTarget: true,
-          visible: (_) => hostPlatform.isWindows,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.gal_mining_animated_format',
-          title: t.gal_mining_animated_format,
-          hasRevealTarget: true,
-          visible: (_) => hostPlatform.isWindows,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.gal_mining_still_format',
-          title: t.gal_mining_still_format,
-          hasRevealTarget: true,
-          visible: (_) => hostPlatform.isWindows,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.gal_mining_audio_mode',
-          title: t.gal_mining_audio_mode,
-          subtitle: t.gal_mining_audio_mode_hint,
-          hasRevealTarget: true,
-          visible: (_) => hostPlatform.isWindows,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.gal_mining_audio_seconds',
-          title: t.gal_mining_audio_seconds,
-          subtitle: t.gal_mining_audio_seconds_hint,
-          hasRevealTarget: true,
-          visible: (_) => hostPlatform.isWindows,
-        ),
-      ],
       if (panel == AnkiSettingsPanel.connection) ...[
         SettingsBodySearchEntry(
           id: 'card_creation.anki.connect_host',
@@ -507,72 +545,6 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
           id: 'card_creation.anki.field_mappings',
           hasRevealTarget: true,
           title: t.anki_field_mappings,
-        ),
-      ],
-      if (panel == AnkiSettingsPanel.media) ...[
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.mining_image_quality',
-          hasRevealTarget: true,
-          title: t.mining_image_quality,
-          subtitle: t.mining_image_quality_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.mining_audio_quality',
-          hasRevealTarget: true,
-          title: t.mining_audio_quality,
-          subtitle: t.mining_audio_quality_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.mining_audio_head_pad',
-          hasRevealTarget: true,
-          title: t.mining_audio_head_pad,
-          subtitle: t.mining_audio_head_pad_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.mining_audio_tail_pad',
-          hasRevealTarget: true,
-          title: t.mining_audio_tail_pad,
-          subtitle: t.mining_audio_tail_pad_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.mining_audio_follow_playback_speed',
-          hasRevealTarget: true,
-          title: t.mining_audio_follow_playback_speed,
-          subtitle: t.mining_audio_follow_playback_speed_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.mining_audio_follow_playback_volume',
-          hasRevealTarget: true,
-          title: t.mining_audio_follow_playback_volume,
-          subtitle: t.mining_audio_follow_playback_volume_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.video_mining_audio_source',
-          hasRevealTarget: true,
-          title: t.video_mining_audio_source,
-          subtitle: t.video_mining_audio_source_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.video_mining_image_mode',
-          hasRevealTarget: true,
-          title: t.video_mining_image_mode,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.video_mining_clip_format',
-          hasRevealTarget: true,
-          title: t.video_mining_clip_format,
-          subtitle: t.mining_clip_format_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.video_mining_still_format',
-          hasRevealTarget: true,
-          title: t.video_mining_still_format,
-          subtitle: t.video_mining_still_format_hint,
-        ),
-        SettingsBodySearchEntry(
-          id: 'card_creation.anki.video_online_mining_mode',
-          hasRevealTarget: true,
-          title: t.video_online_mining_mode,
         ),
       ],
       if (panel == AnkiSettingsPanel.connection &&
@@ -620,11 +592,23 @@ bool _ankiDecksLoaded(SettingsContext c) {
 }
 
 /// 「Anki」分组中段：档案、刷新、牌组与笔记类型。
+/// 「Anki 应用」行：只在 Android 走 AnkiDroid（没切到 AnkiConnect）、且这台设备上确有
+/// 得选时出现——装了两份以上，或用户指定的那份此刻不可用（见
+/// [AnkiDroidApps.offersChoice]）。只装一份的绝大多数用户看不到它。
+bool _ankiAppChoiceVisible(SettingsContext c) {
+  if (!hostPlatform.isAndroid) return false;
+  if (c.ref.watch(ankiViewModelProvider).settings.useAnkiConnectOnMobile) {
+    return false;
+  }
+  return c.ref.watch(ankiDroidAppsSnapshotProvider).offersChoice;
+}
+
 List<AnkiSectionRow> _ankiDeckRows(SettingsContext c) {
   if (_toReview(c)) return const <AnkiSectionRow>[];
   final AnkiUiState s = c.ref.watch(ankiViewModelProvider);
   final bool loaded = _ankiDecksLoaded(c);
   return <AnkiSectionRow>[
+    if (_ankiAppChoiceVisible(c)) AnkiSectionRow.app,
     AnkiSectionRow.profile,
     AnkiSectionRow.fetch,
     AnkiSectionRow.createLapis,
@@ -648,7 +632,10 @@ List<AnkiSectionRow> _ankiConfiguredRows(SettingsContext c) {
     if (hostPlatform.isIOS &&
         ankiMobileLedgerIsDuplicateSource(
           useAnkiConnectOnMobile: s.settings.useAnkiConnectOnMobile,
-          mineToServer: c.appModel.mineToServerEnabled,
+          mineToServer: mineToServerForwards(
+            c.appModel.moduleVisibility,
+            c.prefs,
+          ),
         ))
       AnkiSectionRow.backupImport,
   ];
@@ -778,4 +765,612 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
   items: <SettingsItem>[
     _rowsItem('card_creation.anki.delivery_rows', ankiDeliveryRowsFor),
   ],
+);
+
+/// 按当前「卡落进哪」读制卡方案编辑器的落点。
+Future<PopupMiningSchemeTarget> _loadPopupMiningSchemeTarget(
+  WidgetRef ref,
+) async {
+  if (ref.read(miningDestinationProvider).landsInLocalReview) {
+    final SrsMiningChoices? choices = await ref.read(
+      srsMiningChoicesProvider.future,
+    );
+    if (choices != null) return PopupMiningSchemeTarget.fromSrs(choices);
+  }
+  return PopupMiningSchemeTarget.fromAnki(
+    ref.read(ankiViewModelProvider).settings,
+  );
+}
+
+// ── 「卡片媒体」子页 ────────────────────────────────────────────────────────
+
+/// 设置 › 制卡 › 「卡片媒体」子页（拍板项 design-card-media-panel-to-schema）：截图 /
+/// 动图 / 句子音频 / 视频片段 / galgame 制卡的全部参数，**只在这里声明一次**——设置页
+/// 渲染、设置搜索、`fushi_cli config`、伴屏都从这棵 schema 派生，没有手写面板、没有
+/// 手工搜索登记、没有 ctl 正文页条目（「字段映射」页视频模板行旁的封面模式 / 片段格式
+/// 两行渲染的也是这里的声明，见 [cardMediaVideoImageModeItem]）。
+///
+/// - 行 id 沿用原手写行的 reveal id（`card_creation.anki.*`，搜索 / 操作目录锚点不变）；
+///   原 ctl 正文页的键（`card_creation.anki.cli.*`）经 `kSettingsIndexKeyAliases` 解析
+///   到这里，旧脚本照用。
+/// - 行序 = 手写面板的原始行序（句子音频格式紧跟音频质量、无字幕两行紧跟首尾余量）。
+/// - 运行时探测：本机 ffmpeg 有没有 MP3 编码器（LAME）经分组的
+///   [SettingsSection.liveListenable] 订阅，探明后重建本组；条件显示一律走行的 `visible`
+///   （galgame 六行只在 Windows；无字幕窗口滑条只在选了截取方式时）。
+SettingsDestination _buildCardMediaPage() => SettingsDestination(
+  id: SettingsDestinationId.cardCreation,
+  title: t.settings_anki_media,
+  icon: FushiIcons.ankiCard,
+  sections: <SettingsSection>[
+    SettingsSection(
+      id: 'card_creation.media',
+      // 页面开着时探一次本机 ffmpeg 有没有 LAME，探明后重建本组（MP3 置灰与否）。
+      liveListenable: (_) => sentenceAudioEncoderProbeListenable(),
+      items: <SettingsItem>[
+        ..._qualityItems(),
+        ..._sentenceAudioItems(),
+        ..._videoItems(),
+        ..._galItems(),
+      ],
+    ),
+  ],
+);
+
+// ── 清晰度 / 音质 ───────────────────────────────────────────────────────────
+
+/// TODO-1650 图片 / GIF 清晰度与音频质量两条档位滑条（档位下标即滑条值，按档吸附）。
+/// 副标题首行给出当前档的具体参数（反馈 28v5dFPrr0），所以随档位变。默认档从旧
+/// `compress_mining_media` 推导（[PreferencesRepository.miningImageQuality]），不是常量，
+/// 不声明 `defaultValue`。
+List<SettingsItem> _qualityItems() => <SettingsItem>[
+  _tierSlider(
+    id: 'card_creation.anki.mining_image_quality',
+    title: t.mining_image_quality,
+    hint: t.mining_image_quality_hint,
+    icon: FushiIcons.image,
+    tierNames: miningImageQualityTierNames(),
+    tierDetail: miningImageQualityTierDetail,
+    read: (SettingsContext c) => c.prefs.miningImageQuality,
+    write: (SettingsContext c, int tier) => c.prefs.setMiningImageQuality(tier),
+  ),
+  _tierSlider(
+    id: 'card_creation.anki.mining_audio_quality',
+    title: t.mining_audio_quality,
+    hint: t.mining_audio_quality_hint,
+    icon: FushiIcons.audio,
+    tierNames: miningAudioQualityTierNames(),
+    tierDetail: miningAudioQualityTierDetail,
+    read: (SettingsContext c) => c.prefs.miningAudioQuality,
+    write: (SettingsContext c, int tier) => c.prefs.setMiningAudioQuality(tier),
+  ),
+];
+
+SettingsSliderItem _tierSlider({
+  required String id,
+  required String title,
+  required String hint,
+  required IconData icon,
+  required List<String> tierNames,
+  required String Function(int tier) tierDetail,
+  required int Function(SettingsContext c) read,
+  required void Function(SettingsContext c, int tier) write,
+}) {
+  final int maxTier = tierNames.length - 1;
+  int tierOf(SettingsContext c) => read(c).clamp(0, maxTier);
+  return SettingsSliderItem(
+    id: id,
+    title: title,
+    subtitle: hint,
+    subtitleBuilder: (SettingsContext c) => '${tierDetail(tierOf(c))}\n$hint',
+    icon: icon,
+    min: 0,
+    max: maxTier.toDouble(),
+    divisions: maxTier,
+    step: 1,
+    titleReadout: true,
+    label: (double v) => tierNames[v.round().clamp(0, maxTier)],
+    value: (SettingsContext c) => tierOf(c).toDouble(),
+    onChanged: (SettingsContext c, double v) => write(c, v.round()),
+  );
+}
+
+// ── 句子音频 ────────────────────────────────────────────────────────────────
+
+List<SettingsItem> _sentenceAudioItems() => <SettingsItem>[
+  // 拍板 KVaud-OVEf：句子音频格式。本进程 ffmpeg 探明没有 LAME 时整行置灰、显示生效的
+  // AAC（[miningAudioFormatSelectable]）；探测由分组的 liveListenable 发起。
+  SettingsSegmentedItem<SentenceAudioFormat>(
+    id: 'card_creation.anki.mining_audio_format',
+    title: t.mining_audio_format,
+    subtitle: t.mining_audio_format_hint,
+    subtitleBuilder: (SettingsContext _) => miningAudioFormatSubtitle(),
+    icon: FushiIcons.audio,
+    defaultValue: SentenceAudioFormat.aac,
+    options: <SettingsSegmentOption<SentenceAudioFormat>>[
+      for (final SentenceAudioFormat format in SentenceAudioFormat.values)
+        SettingsSegmentOption<SentenceAudioFormat>(
+          value: format,
+          label: miningAudioFormatLabel(format),
+        ),
+    ],
+    enabled: (SettingsContext _) => miningAudioFormatSelectable(),
+    selected: (SettingsContext c) => miningAudioFormatSelectable()
+        ? c.prefs.miningAudioFormatChoice
+        : c.prefs.miningAudioFormat,
+    onChanged: (SettingsContext c, SentenceAudioFormat v) =>
+        c.prefs.setMiningAudioFormat(v),
+  ),
+  // 制卡句子音频头 / 尾余量（对齐 asbplayer 的 audio padding），0..[kMiningPadMaxMs]
+  // 毫秒、步进 50。实际裁剪时还会夹在相邻 cue 边界内（padSentenceRange）。
+  _padSlider(
+    id: 'card_creation.anki.mining_audio_head_pad',
+    title: t.mining_audio_head_pad,
+    subtitle: t.mining_audio_head_pad_hint,
+    icon: FushiIcons.skipPrevious,
+    defaultMs: kMiningHeadPadMs,
+    read: (SettingsContext c) => c.prefs.miningAudioHeadPadMs,
+    write: (SettingsContext c, int ms) => c.prefs.setMiningAudioHeadPadMs(ms),
+  ),
+  _padSlider(
+    id: 'card_creation.anki.mining_audio_tail_pad',
+    title: t.mining_audio_tail_pad,
+    subtitle: t.mining_audio_tail_pad_hint,
+    icon: FushiIcons.skipNext,
+    defaultMs: kMiningTailPadMs,
+    read: (SettingsContext c) => c.prefs.miningAudioTailPadMs,
+    write: (SettingsContext c, int ms) => c.prefs.setMiningAudioTailPadMs(ms),
+  ),
+  // 拍板台 lmJyeqpCaO：无字幕轨视频画面 OCR 制卡时的句子音频（默认不截取）。
+  SettingsSegmentedItem<UntimedSentenceAudioMode>(
+    id: 'card_creation.anki.mining_untimed_audio',
+    title: t.mining_untimed_audio,
+    subtitle: t.mining_untimed_audio_hint,
+    icon: FushiIcons.subtitlesOff,
+    defaultValue: UntimedSentenceAudioMode.off,
+    options: <SettingsSegmentOption<UntimedSentenceAudioMode>>[
+      SettingsSegmentOption<UntimedSentenceAudioMode>(
+        value: UntimedSentenceAudioMode.off,
+        label: t.mining_untimed_audio_off,
+      ),
+      SettingsSegmentOption<UntimedSentenceAudioMode>(
+        value: UntimedSentenceAudioMode.fixedWindow,
+        label: t.mining_untimed_audio_fixed,
+      ),
+      SettingsSegmentOption<UntimedSentenceAudioMode>(
+        value: UntimedSentenceAudioMode.voiceDetection,
+        label: t.mining_untimed_audio_voice,
+      ),
+    ],
+    selected: (SettingsContext c) => c.prefs.miningUntimedAudioMode,
+    onChanged: (SettingsContext c, UntimedSentenceAudioMode v) =>
+        c.prefs.setMiningUntimedAudioMode(v),
+  ),
+  // 上一项的滑条：固定窗口时是「窗口长度」，人声检测时是「最长」上限（2–15 秒）；
+  // 不截取时不显示。
+  SettingsSliderItem(
+    id: 'card_creation.anki.mining_untimed_audio_window',
+    title: t.mining_untimed_audio_window,
+    titleBuilder: (SettingsContext c) => _untimedVoice(c)
+        ? t.mining_untimed_audio_max
+        : t.mining_untimed_audio_window,
+    subtitle: t.mining_untimed_audio_window_hint,
+    subtitleBuilder: (SettingsContext c) => _untimedVoice(c)
+        ? t.mining_untimed_audio_voice_hint
+        : t.mining_untimed_audio_window_hint,
+    icon: FushiIcons.timer,
+    visible: (SettingsContext c) =>
+        c.prefs.miningUntimedAudioMode != UntimedSentenceAudioMode.off,
+    min: kUntimedSentenceAudioWindowMinMs.toDouble(),
+    max: kUntimedSentenceAudioWindowMaxMs.toDouble(),
+    divisions:
+        (kUntimedSentenceAudioWindowMaxMs - kUntimedSentenceAudioWindowMinMs) ~/
+        kUntimedSentenceAudioWindowStepMs,
+    step: kUntimedSentenceAudioWindowStepMs.toDouble(),
+    titleReadout: true,
+    defaultValue: kUntimedSentenceAudioWindowDefaultMs.toDouble(),
+    label: (double v) =>
+        t.mining_untimed_audio_seconds(seconds: v.round() ~/ 1000),
+    value: (SettingsContext c) => c.prefs.miningUntimedAudioWindowMs.toDouble(),
+    onChanged: (SettingsContext c, double v) =>
+        c.prefs.setMiningUntimedAudioWindowMs(v.round()),
+  ),
+  // 有声书倍速制卡：句子音频跟随播放倍速（变速不变调）。只有小说有声书链读它，
+  // 但与其余句子音频设置同区——用户找「卡片音频长什么样」只会来这里找。
+  SettingsSwitchItem(
+    id: 'card_creation.anki.mining_audio_follow_playback_speed',
+    title: t.mining_audio_follow_playback_speed,
+    subtitle: t.mining_audio_follow_playback_speed_hint,
+    icon: FushiIcons.speed,
+    defaultValue: true,
+    value: (SettingsContext c) => c.prefs.miningAudioFollowPlaybackSpeed,
+    onChanged: (SettingsContext c, bool v) {
+      if (c.prefs.miningAudioFollowPlaybackSpeed != v) {
+        c.prefs.toggleMiningAudioFollowPlaybackSpeed();
+      }
+    },
+  ),
+  // 反馈 d7mXlstcv9：句子音频跟随播放音量（歌曲 ReplayGain + 音量、有声书音量）。
+  SettingsSwitchItem(
+    id: 'card_creation.anki.mining_audio_follow_playback_volume',
+    title: t.mining_audio_follow_playback_volume,
+    subtitle: t.mining_audio_follow_playback_volume_hint,
+    icon: FushiIcons.volumeUp,
+    defaultValue: true,
+    value: (SettingsContext c) => c.prefs.miningAudioFollowPlaybackVolume,
+    onChanged: (SettingsContext c, bool v) {
+      if (c.prefs.miningAudioFollowPlaybackVolume != v) {
+        c.prefs.toggleMiningAudioFollowPlaybackVolume();
+      }
+    },
+  ),
+];
+
+bool _untimedVoice(SettingsContext c) =>
+    c.prefs.miningUntimedAudioMode == UntimedSentenceAudioMode.voiceDetection;
+
+SettingsSliderItem _padSlider({
+  required String id,
+  required String title,
+  required String subtitle,
+  required IconData icon,
+  required int defaultMs,
+  required int Function(SettingsContext c) read,
+  required void Function(SettingsContext c, int ms) write,
+}) {
+  const int step = 50;
+  return SettingsSliderItem(
+    id: id,
+    title: title,
+    subtitle: subtitle,
+    icon: icon,
+    min: 0,
+    max: kMiningPadMaxMs.toDouble(),
+    divisions: kMiningPadMaxMs ~/ step,
+    step: step.toDouble(),
+    titleReadout: true,
+    defaultValue: defaultMs.toDouble(),
+    label: (double v) => t.mining_audio_pad_readout(ms: v.round()),
+    value: (SettingsContext c) => read(c).clamp(0, kMiningPadMaxMs).toDouble(),
+    onChanged: (SettingsContext c, double v) =>
+        write(c, (v / step).round() * step),
+  );
+}
+
+// ── 视频制卡 ────────────────────────────────────────────────────────────────
+
+List<SettingsItem> _videoItems() => <SettingsItem>[
+  // 反馈 pNF2ZL7Kfc：视频卡句子音频从哪里取（当前播放音轨 / 中置声道 / 指定音轨）。
+  // 某个视频没有所选来源时制卡回退当前播放音轨并 OSD 提示。
+  SettingsSegmentedItem<SentenceAudioSourcePick>(
+    id: 'card_creation.anki.video_mining_audio_source',
+    title: t.video_mining_audio_source,
+    subtitle: t.video_mining_audio_source_hint,
+    icon: FushiIcons.audio,
+    dropdown: true,
+    defaultValue: SentenceAudioSourcePick.fromWireName(null),
+    options: <SettingsSegmentOption<SentenceAudioSourcePick>>[
+      for (final SentenceAudioSourcePick pick
+          in sentenceAudioSourceSettingChoices())
+        SettingsSegmentOption<SentenceAudioSourcePick>(
+          value: pick,
+          label: sentenceAudioSourceLabel(pick),
+        ),
+    ],
+    selected: (SettingsContext c) => c.prefs.videoMiningAudioSource,
+    onChanged: (SettingsContext c, SentenceAudioSourcePick v) =>
+        c.prefs.setVideoMiningAudioSource(v),
+  ),
+  cardMediaVideoImageModeItem(),
+  // 非 videoClip 模式下片段格式 / 动图格式不参与制卡，但仍渲染：设置行按 item-id 被
+  // 覆盖守卫枚举，按模式从树上抽掉会让焦点驱动的守卫在切换那一刻账目对不上。
+  cardMediaVideoClipFormatItem(),
+  _animatedFormatChoice(
+    id: 'card_creation.anki.video_mining_animated_format',
+    title: t.video_mining_animated_format,
+    read: (SettingsContext c) => c.prefs.videoMiningAnimatedFormat,
+    write: (SettingsContext c, MiningAnimatedFormat v) =>
+        c.prefs.setVideoMiningAnimatedFormat(v),
+  ),
+  // 反馈 ZxyIMK-C5V：动图在 Anki 里默认无限循环；打开后与视频片段一样只播一遍。
+  // 视频 cue 动图与 galgame 窗口动图共用，所以不分平台、不随格式隐藏。
+  SettingsSwitchItem(
+    id: 'card_creation.anki.mining_animated_play_once',
+    title: t.mining_animated_play_once,
+    subtitle: t.mining_animated_play_once_hint,
+    icon: FushiIcons.repeatOne,
+    defaultValue: false,
+    value: (SettingsContext c) => c.prefs.miningAnimatedPlayOnce,
+    onChanged: (SettingsContext c, bool v) =>
+        c.prefs.setMiningAnimatedPlayOnce(v),
+  ),
+  _stillFormatChoice(
+    id: 'card_creation.anki.video_mining_still_format',
+    title: t.video_mining_still_format,
+    subtitle: t.video_mining_still_format_hint,
+    read: (SettingsContext c) => c.prefs.videoMiningStillFormat,
+    write: (SettingsContext c, MiningStillFormat v) =>
+        c.prefs.setVideoMiningStillFormat(v),
+  ),
+  // 在线视频（媒体服务器 / 在线源扩展等网络流）点制卡后卡往哪去：后台写入（默认）/
+  // 看完再制卡。副标题随选中项说明取舍。本地视频恒后台写入，不受影响。
+  SettingsSegmentedItem<VideoOnlineMiningMode>(
+    id: 'card_creation.anki.video_online_mining_mode',
+    title: t.video_online_mining_mode,
+    subtitleBuilder: (SettingsContext c) =>
+        switch (c.prefs.videoOnlineMiningMode) {
+          VideoOnlineMiningMode.background =>
+            t.video_online_mining_mode_background_hint,
+          VideoOnlineMiningMode.deferred =>
+            t.video_online_mining_mode_deferred_hint,
+        },
+    icon: FushiIcons.cloudDownload,
+    dropdown: true,
+    defaultValue: VideoOnlineMiningMode.fromWireName(null),
+    options: <SettingsSegmentOption<VideoOnlineMiningMode>>[
+      SettingsSegmentOption<VideoOnlineMiningMode>(
+        value: VideoOnlineMiningMode.background,
+        label: t.video_online_mining_mode_background,
+      ),
+      SettingsSegmentOption<VideoOnlineMiningMode>(
+        value: VideoOnlineMiningMode.deferred,
+        label: t.video_online_mining_mode_deferred,
+      ),
+    ],
+    selected: (SettingsContext c) => c.prefs.videoOnlineMiningMode,
+    onChanged: (SettingsContext c, VideoOnlineMiningMode v) =>
+        c.prefs.setVideoOnlineMiningMode(v),
+  ),
+];
+
+/// 视频制卡封面模式：videoClip（默认）将同一时间段的画面与例句声音封装为一个片段；
+/// gif = 字幕区间动图；currentFrame = 制卡那一刻的当前解码帧；subtitleStart = 当前
+/// 字幕 cue 起始时间点的帧。选片段时副标题补一句片段的说明。
+///
+/// 「卡片媒体」页声明它；「字段映射」页（`AnkiSettingsBody` 的 fields 面板）在视频模板
+/// 行旁渲染同一份声明（改模式要重探笔记类型能不能播片段），不另写一份。
+SettingsSegmentedItem<VideoMiningImageMode> cardMediaVideoImageModeItem() =>
+    SettingsSegmentedItem<VideoMiningImageMode>(
+      id: 'card_creation.anki.video_mining_image_mode',
+      title: t.video_mining_image_mode,
+      subtitleBuilder: (SettingsContext c) =>
+          c.prefs.videoMiningImageMode.isVideoClip
+          ? t.video_mining_image_mode_video_clip_inline_hint
+          : null,
+      icon: FushiIcons.image,
+      dropdown: true,
+      defaultValue: VideoMiningImageMode.fromWireName(null),
+      options: <SettingsSegmentOption<VideoMiningImageMode>>[
+        SettingsSegmentOption<VideoMiningImageMode>(
+          value: VideoMiningImageMode.gif,
+          label: t.video_mining_image_mode_gif,
+        ),
+        SettingsSegmentOption<VideoMiningImageMode>(
+          value: VideoMiningImageMode.videoClip,
+          label: t.video_mining_image_mode_video_clip,
+        ),
+        SettingsSegmentOption<VideoMiningImageMode>(
+          value: VideoMiningImageMode.currentFrame,
+          label: t.video_mining_image_mode_current_frame,
+        ),
+        SettingsSegmentOption<VideoMiningImageMode>(
+          value: VideoMiningImageMode.subtitleStart,
+          label: t.video_mining_image_mode_subtitle_start,
+        ),
+      ],
+      selected: (SettingsContext c) => c.prefs.videoMiningImageMode,
+      onChanged: (SettingsContext c, VideoMiningImageMode v) =>
+          c.prefs.setVideoMiningImageMode(v),
+    );
+
+/// 视频制卡的音画同步片段格式。[visible] 只给「字段映射」页用（那里只在选了片段时
+/// 出现）；「卡片媒体」页常显。
+SettingsSegmentedItem<MiningClipFormat> cardMediaVideoClipFormatItem({
+  SettingsVisibility? visible,
+}) => _clipFormatChoice(
+  id: 'card_creation.anki.video_mining_clip_format',
+  title: t.video_mining_clip_format,
+  visible: visible,
+  read: (SettingsContext c) => c.prefs.videoMiningClipFormat,
+  write: (SettingsContext c, MiningClipFormat v) =>
+      c.prefs.setVideoMiningClipFormat(v),
+);
+
+// ── galgame 制卡（只在 Windows）─────────────────────────────────────────────
+
+bool _galSupported(SettingsContext _) => hostPlatform.isWindows;
+
+List<SettingsItem> _galItems() => <SettingsItem>[
+  // galgame 场景卡封面模式，与视频那项分开存：galgame 一句台词内画面基本静止。没有
+  // 「字幕区间」，所以只给 gif / 静态截图 / 视频片段三档；视频片段来自 hook 会话的
+  // 窗口录制 + 台词时间戳。
+  SettingsSegmentedItem<VideoMiningImageMode>(
+    id: 'card_creation.anki.gal_mining_image_mode',
+    title: t.gal_mining_image_mode,
+    icon: FushiIcons.image,
+    visible: _galSupported,
+    dropdown: true,
+    defaultValue: VideoMiningImageMode.gif,
+    options: <SettingsSegmentOption<VideoMiningImageMode>>[
+      SettingsSegmentOption<VideoMiningImageMode>(
+        value: VideoMiningImageMode.gif,
+        label: t.video_mining_image_mode_gif,
+      ),
+      SettingsSegmentOption<VideoMiningImageMode>(
+        value: VideoMiningImageMode.currentFrame,
+        label: t.gal_mining_image_mode_screenshot,
+      ),
+      SettingsSegmentOption<VideoMiningImageMode>(
+        value: VideoMiningImageMode.videoClip,
+        label: t.gal_mining_image_mode_video_clip,
+      ),
+    ],
+    // 历史值可能是 subtitleStart（与视频项共用枚举）：按 isStill 归到静态截图，
+    // 不让选择落在一个没渲染的选项上。
+    selected: (SettingsContext c) =>
+        _galImageModeChoice(c.prefs.galMiningImageMode),
+    onChanged: (SettingsContext c, VideoMiningImageMode v) =>
+        c.prefs.setGalMiningImageMode(v),
+  ),
+  _clipFormatChoice(
+    id: 'card_creation.anki.gal_mining_clip_format',
+    title: t.gal_mining_clip_format,
+    visible: _galSupported,
+    read: (SettingsContext c) => c.prefs.galMiningClipFormat,
+    write: (SettingsContext c, MiningClipFormat v) =>
+        c.prefs.setGalMiningClipFormat(v),
+  ),
+  _animatedFormatChoice(
+    id: 'card_creation.anki.gal_mining_animated_format',
+    title: t.gal_mining_animated_format,
+    visible: _galSupported,
+    read: (SettingsContext c) => c.prefs.galMiningAnimatedFormat,
+    write: (SettingsContext c, MiningAnimatedFormat v) =>
+        c.prefs.setGalMiningAnimatedFormat(v),
+  ),
+  _stillFormatChoice(
+    id: 'card_creation.anki.gal_mining_still_format',
+    title: t.gal_mining_still_format,
+    visible: _galSupported,
+    read: (SettingsContext c) => c.prefs.galMiningStillFormat,
+    write: (SettingsContext c, MiningStillFormat v) =>
+        c.prefs.setGalMiningStillFormat(v),
+  ),
+  // 反馈 II3jOBIhT5：无配音游戏截到的只有 BGM，可限长 / 定长 / 不截（全局默认；单游戏
+  // 在游戏详情页「本游戏制卡设置」覆盖）。秒数行常显（理由同上面按模式不抽行的守卫
+  // 约定），说明里写清只对两档生效。
+  SettingsSegmentedItem<GalMiningAudioMode>(
+    id: 'card_creation.anki.gal_mining_audio_mode',
+    title: t.gal_mining_audio_mode,
+    subtitle: t.gal_mining_audio_mode_hint,
+    icon: FushiIcons.audio,
+    visible: _galSupported,
+    dropdown: true,
+    defaultValue: GalMiningAudioMode.auto,
+    options: <SettingsSegmentOption<GalMiningAudioMode>>[
+      for (final GalMiningAudioMode mode in GalMiningAudioMode.values)
+        SettingsSegmentOption<GalMiningAudioMode>(
+          value: mode,
+          label: galMiningAudioModeLabel(mode),
+        ),
+    ],
+    selected: (SettingsContext c) => c.prefs.galMiningAudioMode,
+    onChanged: (SettingsContext c, GalMiningAudioMode v) =>
+        c.prefs.setGalMiningAudioMode(v),
+  ),
+  SettingsSliderItem(
+    id: 'card_creation.anki.gal_mining_audio_seconds',
+    title: t.gal_mining_audio_seconds,
+    subtitle: t.gal_mining_audio_seconds_hint,
+    icon: FushiIcons.timer,
+    visible: _galSupported,
+    min: kGalMiningAudioSecondsMin.toDouble(),
+    max: kGalMiningAudioSecondsMax.toDouble(),
+    divisions: kGalMiningAudioSecondsMax - kGalMiningAudioSecondsMin,
+    step: 1,
+    titleReadout: true,
+    defaultValue: kGalMiningAudioSecondsDefault.toDouble(),
+    label: (double v) => t.gal_mining_audio_seconds_readout(seconds: v.round()),
+    value: (SettingsContext c) => c.prefs.galMiningAudioSeconds.toDouble(),
+    onChanged: (SettingsContext c, double v) =>
+        c.prefs.setGalMiningAudioSeconds(v.round()),
+  ),
+];
+
+VideoMiningImageMode _galImageModeChoice(VideoMiningImageMode current) =>
+    current.isVideoClip
+    ? VideoMiningImageMode.videoClip
+    : current.isStill
+    ? VideoMiningImageMode.currentFrame
+    : VideoMiningImageMode.gif;
+
+// ── 三条格式轴（视频 / galgame 各存一份，共用一套选项文案）────────────────────
+
+/// 音画同步片段容器 + 编码（只在封面模式为 videoClip 时生效）。默认值不是常量：偏好层
+/// 按「老用户是不是显式选过 MP4 片段」推导（`PreferencesRepository.videoMiningClipFormat`），
+/// 所以不声明 `defaultValue`。
+SettingsSegmentedItem<MiningClipFormat> _clipFormatChoice({
+  required String id,
+  required String title,
+  required MiningClipFormat Function(SettingsContext c) read,
+  required void Function(SettingsContext c, MiningClipFormat v) write,
+  SettingsVisibility? visible,
+}) => SettingsSegmentedItem<MiningClipFormat>(
+  id: id,
+  title: title,
+  subtitle: t.mining_clip_format_hint,
+  icon: FushiIcons.video,
+  visible: visible,
+  dropdown: true,
+  options: <SettingsSegmentOption<MiningClipFormat>>[
+    for (final MiningClipFormat format in MiningClipFormat.values)
+      SettingsSegmentOption<MiningClipFormat>(
+        value: format,
+        label: miningClipFormatLabel(format),
+      ),
+  ],
+  selected: read,
+  onChanged: write,
+);
+
+/// 动图编码格式，与封面模式正交（模式决定用不用动图，格式决定动图怎么编码）。
+SettingsSegmentedItem<MiningAnimatedFormat> _animatedFormatChoice({
+  required String id,
+  required String title,
+  required MiningAnimatedFormat Function(SettingsContext c) read,
+  required void Function(SettingsContext c, MiningAnimatedFormat v) write,
+  SettingsVisibility? visible,
+}) => SettingsSegmentedItem<MiningAnimatedFormat>(
+  id: id,
+  title: title,
+  icon: FushiIcons.playCircle,
+  visible: visible,
+  dropdown: true,
+  defaultValue: MiningAnimatedFormat.fromWireName(null),
+  options: <SettingsSegmentOption<MiningAnimatedFormat>>[
+    SettingsSegmentOption<MiningAnimatedFormat>(
+      value: MiningAnimatedFormat.avif,
+      label: t.mining_animated_format_avif,
+    ),
+    SettingsSegmentOption<MiningAnimatedFormat>(
+      value: MiningAnimatedFormat.webp,
+      label: t.mining_animated_format_webp,
+    ),
+    SettingsSegmentOption<MiningAnimatedFormat>(
+      value: MiningAnimatedFormat.gif,
+      label: t.mining_animated_format_gif,
+    ),
+  ],
+  selected: read,
+  onChanged: write,
+);
+
+/// 静图（截图）编码格式。常显（不按封面模式隐藏）：动图抽取失败会降级成静帧，所以即使
+/// 选着动图，本项也仍然决定那张降级图的格式。
+SettingsSegmentedItem<MiningStillFormat> _stillFormatChoice({
+  required String id,
+  required String title,
+  required MiningStillFormat Function(SettingsContext c) read,
+  required void Function(SettingsContext c, MiningStillFormat v) write,
+  String? subtitle,
+  SettingsVisibility? visible,
+}) => SettingsSegmentedItem<MiningStillFormat>(
+  id: id,
+  title: title,
+  subtitle: subtitle,
+  icon: FushiIcons.image,
+  visible: visible,
+  dropdown: true,
+  defaultValue: MiningStillFormat.fromWireName(null),
+  options: <SettingsSegmentOption<MiningStillFormat>>[
+    SettingsSegmentOption<MiningStillFormat>(
+      value: MiningStillFormat.jpg,
+      label: t.mining_still_format_jpg,
+    ),
+    SettingsSegmentOption<MiningStillFormat>(
+      value: MiningStillFormat.png,
+      label: t.mining_still_format_png,
+    ),
+  ],
+  selected: read,
+  onChanged: write,
 );

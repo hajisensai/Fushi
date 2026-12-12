@@ -18,6 +18,11 @@
 /// **用户自己填地址的服务器不在这条边界里**（用户 2026-10-27 拍板，见
 /// [userConfiguredServersAvailableOn]）：OPDS、AList / OpenList、Kavita、
 /// Audiobookshelf、Jellyfin / Plex 在 iOS 上照常设置、浏览、阅读 / 串流与下载到本机。
+///
+/// **限时远程调试也不在这条边界里**（拍板台 Q-VhIhw-1v 核过）：它只读、默认关、用户手动打开且
+/// 到点强制关，只把本机自己的错误日志 / 诊断（出本机前脱敏）给用户自己已配对的设备看；不下载、
+/// 不执行任何代码，也没有写本机状态的远程端点——不属于上面任何一类审核指南不允许的形态，
+/// iOS 照常装配（`fushi/lib/src/sync/remote_debug_service.dart`）。
 library;
 
 import 'package:fushi/src/platform/host_platform.dart';

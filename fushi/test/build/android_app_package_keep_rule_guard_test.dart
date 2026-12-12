@@ -142,15 +142,17 @@ void main() {
     );
 
     final String applicationId = singleQuotedValue(gradle, 'applicationId')!;
+    // The Injekt registrations live in MihonInjektModule.kt (split out of
+    // MihonChannelHandler so a JVM unit test can resolve them).
     final File handler = File(
       'android/app/src/main/kotlin/${applicationId.replaceAll('.', '/')}'
-      '/mihon/MihonChannelHandler.kt',
+      '/mihon/MihonInjektModule.kt',
     );
     expect(
       handler.existsSync(),
       isTrue,
       reason:
-          'MihonChannelHandler must live under the applicationId package '
+          'MihonInjektModule must live under the applicationId package '
           'so the app-wide keep rule covers it.',
     );
 

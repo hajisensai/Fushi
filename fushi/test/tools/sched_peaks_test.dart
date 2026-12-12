@@ -12,11 +12,18 @@ import '../../tool/test_flow/flutter_sdk_executables.dart';
 
 const Duration _window = Duration(days: 14);
 
-SchedPeak _peak(String node, int mb, {int? overCapMb, int? endedUs}) => (
+SchedPeak _peak(
+  String node,
+  int mb, {
+  int? overCapMb,
+  int? units,
+  int? endedUs,
+}) => (
   node: node,
   memKey: 'analyze:fushi',
   peakMb: mb,
   overCapMb: overCapMb,
+  units: units,
   endedUs: endedUs ?? DateTime.now().microsecondsSinceEpoch,
 );
 
@@ -73,7 +80,7 @@ void main() {
   });
 
   test('a machine without the file starts it from the daemons\' journals, '
-      'remote measured batches only, once', () {
+      'every measured batch -- this machine\'s too (BUG-5976) -- once', () {
     final int now = DateTime.now().microsecondsSinceEpoch;
     final File shared = File('${heavy.path}/sched/tasks.jsonl')
       ..createSync(recursive: true);
@@ -108,12 +115,41 @@ void main() {
     expect(all?.map((SchedPeak p) => '${p.node} ${p.peakMb}'), <String>[
       'r1 3000',
       'r2 13000',
+      'local 9000',
     ]);
-    expect(all?.last.overCapMb, 12288);
+    expect(all?[1].overCapMb, 12288);
+    // Each batch's size comes along (BUG-5917: a test batch books by the
+    // batches of its size).
+    expect(all?.map((SchedPeak p) => p.units), <int?>[1, 1, 1]);
     // Once: an existing file (even emptied) is the record.
     File('${heavy.path}/$kSchedPeaksFile').writeAsStringSync('');
     s.seed(<File>[shared, private], window: _window);
     expect(File('${heavy.path}/$kSchedPeaksFile').readAsStringSync(), isEmpty);
+  });
+
+  test('a batch\'s size is recorded with its peak; a line without one '
+      '(or 0) reads as unknown', () {
+    final SchedPeakStore s = SchedPeakStore(heavy);
+    s.append(_peak('r1', 3000, units: 2));
+    s.append(_peak('r1', 4000));
+    File('${heavy.path}/$kSchedPeaksFile').writeAsStringSync(
+      '${jsonEncode(<String, Object?>{'node': 'r1', 'memKey': 'test', 'peakMb': 5000, 'units': 0, 'endedUs': DateTime.now().microsecondsSinceEpoch})}\n',
+      mode: FileMode.append,
+    );
+    expect(
+      SchedPeakStore(
+        heavy,
+      ).readIfChanged(window: _window)?.map((SchedPeak p) => p.units),
+      <int?>[2, null, null],
+    );
+    expect(
+      kSchedPeaksFile,
+      'node_peaks_v3.jsonl',
+      reason:
+          'neither the file without sizes nor the one without this '
+          'machine\'s batches (BUG-5976) is read: this one starts from the '
+          'journals',
+    );
   });
 
   test('past its size the oldest half goes', () {
@@ -182,7 +218,7 @@ void main() {
         "  final String key = 'k' * 1500;\n"
         '  for (int i = 1; i <= n; i++) {\n'
         '    s.append((node: a[1], memKey: key, peakMb: i, overCapMb: null,\n'
-        '        endedUs: DateTime.now().microsecondsSinceEpoch));\n'
+        '        units: null, endedUs: DateTime.now().microsecondsSinceEpoch));\n'
         '  }\n'
         '}\n',
       );

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
@@ -121,6 +123,7 @@ Future<ImmersionMiningResult> _mine(
       compression: MiningMediaCompression.resolve(
         imageTier: 1,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.gif,
       ),
       tempDir: tmp.path,

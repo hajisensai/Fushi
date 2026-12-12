@@ -314,6 +314,23 @@ void main() {
       }
     });
 
+    // BUG-6036：弹窗界面文案走软件界面字体（appUi 目标），注入侧同样以 /dictfonts/ URL 引用
+    // 它的 @font-face——白名单漏了这一份就是「CSS 引了、拦截器回 403」的哑失败。
+    test('软件界面字体（appUi）启用的文件也进白名单', () async {
+      final File uiFont = File(p.join(allowed.path, 'Ui.ttf'));
+      await uiFont.writeAsBytes(ttfBytes());
+      final ReaderSettings settings =
+          ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
+      await settings.addFontForTarget(
+        FontTarget.appUi,
+        name: 'Ui',
+        path: uiFont.path,
+      );
+      final Set<String> whitelist = configuredDictionaryFontPaths(appModel);
+      expect(whitelist, contains(p.canonicalize(uiFont.path)));
+      expect(whitelist, contains(p.canonicalize(goodFont.path)));
+    });
+
     test('偏好没装载就取白名单直接抛专用错误，不拿空集冒充用户设置', () {
       expect(
         () => configuredDictionaryFontPaths(_UnreadyAppModel()),

@@ -53,6 +53,7 @@ Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules
 | `sourceShareHost` | 未接 | 服务端没有可共享的服务器来源（OPDS / AList / Kavita / Subsonic / 媒体服务器）与插件宿主：docs/specs/2026-11-16-interconnect-source-share.md |
 | `pluginRelayHost` | 未接 | 服务端没有音乐插件管理器：docs/specs/2026-11-16-interconnect-source-share.md §5 |
 | `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+| `remoteDebug` | 不适用 | 无头服务端的日志走 stderr + 滚动文件与 admin API，不开限时调试窗 |
 <!-- END GENERATED: server-interconnect-host-slots -->
 
 Engine bindings (`EngineHostBindings`, installed once per isolate with `installEngine`; the
@@ -112,6 +113,7 @@ now, so it isn't an assembly-time gap and isn't listed:
 | `trustedProxiesProvider` | 不适用 | app 当 host 没有「可信反代」配置项 |
 | `pairedPeerTokensProvider` | 不适用 | 走带 peerId 的 pairedPeerCredentialsProvider |
 | `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+| `extensionPopupAppearance` | 不适用 | 浏览器扩展连 app 自己的扩展端口（FushiApiServer），主题 / 语言 / 弹窗尺寸在那里下发 |
 <!-- END GENERATED: app-interconnect-host-slots -->
 
 Engine bindings (`appEngineHostBindings` in `fushi/lib/src/engine_bindings.dart`):
@@ -236,6 +238,27 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   the user downloads the full package.
 
 ## Other known gaps
+
+- Dictionary browse ops `dictionary.headwords.search` / `dictionary.article.get`
+  (`packages/fushi_cli/lib/src/ops/specs/dictionary_ops.dart`) are bound only in the app
+  (`fushi/lib/src/ops/ctl_dictionary_routes.dart`). The server runs the same engine and has
+  its own `/api/admin/dictionaries*` endpoints (`admin/admin_dictionaries.dart`), but does not
+  bind these two yet, and its startup does not run `FushiDicts.ensureHeadwordIndexes`
+  (dictionaries imported before the index existed stay unbrowsable there)
+  (`docs/specs/2026-12-10-mdx-browse-mode.md` §8).
+
+- **Browser extension popup appearance** (BUG-5905): the server fills the
+  `extensionPopupAppearance` slot with `PrefExtensionPopupAppearance`
+  (`packages/fushi_engine/lib/sync/extension_popup_appearance.dart`): lookup responses carry
+  `theme` (popup box size, zoom, columns, card radius, theme identity) and `appLocale`,
+  `/api/extension/status` carries `locale`, and `POST /api/extension/popup-size` persists into the
+  app's pref keys. The server has no Flutter `ColorScheme`, so `theme` carries only the theme
+  identity (seed / variant / pure black) and the extension derives the Material colors with the
+  same algorithm as the app (`tools/browser-extension/theme.js` `hostSpecPopupVars`). Still
+  different from the app: the theme is always the app's out-of-box one (the server has no theme
+  setting), and the popup display prefs (`--fushi-dedup-pitch`, auto-expand rows, per-dictionary
+  collapse, swipe-to-close, wheel speed, instant scroll) are not sent, so the extension uses its
+  own defaults for them.
 
 - **Storage usage**: the server answers `GET /api/admin/storage/usage` (op
   `server.storage.usage`) with the same scanner, usage snapshot service and wire shape as the
@@ -380,14 +403,14 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
 
   Until that exists, run `fushi_server transcribe`, then either use
   `audiobook align --srt …` or drop the `.srt` next to the audio and rescan.
-- **Book roots don't pair audiobooks beyond same-name sidecars**: the app's shelf folder
-  import (feedback z398R0ndAw) pairs a book with audio in a same-name subfolder (disc
-  folders `CD1` / `Disc 2` merged in), by volume number, with the only book in a folder,
-  or by EPUB `dc:title` (`book_audiobook_pairing.dart` in the engine, R2–R5). The server's
-  `kind=book` roots don't call it yet. Only the disc-folder rule
-  (`isAudiobookDiscFolderName`) is shared, by the server's `planAudiobookFolders`. The
-  server also never queues transcription for a book whose audio has no subtitle (same
-  reason as the next item).
+- **Book and audiobook roots pair audiobooks with the shelf rules**: both hosts scan
+  through the engine (`source_library_scanner.dart`), so a `kind=book` root pairs a book
+  with audio in a same-name subfolder, by volume number, with the only book in a folder,
+  or by EPUB `dc:title` (`book_audiobook_pairing.dart`, R2–R5), the same as the app. An
+  `audiobook` root runs R2–R4 for an EPUB that is not inside a book folder
+  (`planAudiobookFolders`); it skips R5, because an audiobook root does not import EPUBs
+  that are not paired. The server still never queues transcription for a book whose
+  audio has no subtitle (same reason as the item above).
 - **Audiobook roots (limits of the first version)**: audio is imported by reference
   (`copyAudio: false`). It stays in the root and is never copied into the data dir. A book
   is tracked by its folder (or by a loose audio file in the root). When a book title
@@ -398,12 +421,20 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   single-timeline subtitle get their cues split across the files by measured durations
   (ffprobe on the server, BUG-4279); if ffprobe can't read a file the cues stay on file 0
   and a diagnostic is logged. Root folders are
-  recorded in `media_sources` with `mediaKind = 'audiobook'`. This value is server-only:
-  it is not in the shared `SourceLibraryKind` enum, because adding it would touch every
-  exhaustive switch in the app.
+  recorded in `media_sources` with `mediaKind = 'audiobook'`
+  (`SourceLibraryKind.audiobook`). The app hosts the same kind as an "audiobook folder"
+  source in the books module (decision design-arch-audiobook-kind), local folders only.
 - **AI library curator** (`docs/specs/2026-11-18-ai-library-curator-design.md` §14.2): the server
   has no `ai.library_curate`. The curator runs every write through the op catalog, and the
   server catalog (`admin_ops.dart` / `ServerAgentToolbox`) only has `server.*` ops: none of
   `library.organize.run`, the scrape claims or `links.infer`. Link inference also depends on the
   app-only snapshot loader in `fushi/lib/src/media/links/media_link_inference_host.dart`. Needed
   first: an undoable server `library.organize.run` and a host hook for link inference.
+- **Audiobook studio (novel text-to-speech)**: the `tts.studio.*` ops (chapters, voices, job
+  status, unvoiced lines, render / cancel / retry; declarations in
+  `packages/fushi_cli/lib/src/ops/specs/tts_studio_ops.dart`, bound in
+  `fushi/lib/src/ops/ctl_tts_studio_routes.dart`) are app-only. The server has no TTS engine,
+  no voice presets and no render queue, so the server catalog has no `server.tts.*`
+  counterpart and `fushi_server ctl` has no `tts-studio` group. Serving them would first need
+  a server TTS host (providers, preset store, `TtsRenderQueue` with a durable job dir, ffmpeg
+  encode) — not a wiring change.

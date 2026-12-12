@@ -2,9 +2,9 @@
 /// design-nmv-video-move-fingerprint，表 `video_content_fingerprints`，schema v165）。
 ///
 /// 指纹必须在文件**还在原处时**算好存下——搬家之后旧路径已经没有文件。所以有两个入口：
-/// 来源扫描新建 / 改指一行时当场记（[recordVideoContentFingerprint]），以及
-/// [backfillVideoContentFingerprints] 给存量行补算（升级后第一次、手动导入的行、
-/// 文件原地换掉后重算）。
+/// 来源扫描新建 / 改指一行时当场记（[recordVideoContentFingerprint]）、扫描复查本轮文件
+/// （[backfillVideoContentFingerprints] 的 `recheckUids`），以及入库后增强队列的指纹作业
+/// （`library_enrichment/video_fingerprint_enrichment.dart`）给其余入口落的行补算。
 ///
 /// 两级指纹（拍板台 hbk-audit-004-video-move-full-hash）：
 ///
@@ -22,6 +22,7 @@
 /// 不再重读。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
@@ -29,9 +30,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart'
     show computeOpenSubtitlesMovieHash;
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi_engine/media/video/intake/video_storage_presence.dart'
     show videoStorageVolumeOnline, videoStorageVolumeRoot;
 import 'package:fushi_engine/media/video/video_source_fingerprint.dart';
+import 'package:fushi_engine/platform/media_disk_identity.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
@@ -115,14 +118,16 @@ Future<VideoContentFingerprint?> computeVideoContentFingerprint(
 /// （[VideoSourceFingerprint.instance]：与制卡 / 互联回跳共用在途去重、内存与落盘缓存，
 /// 同一文件同一状态只读一遍）。不是普通文件、读不了、或者算的期间文件变了时为 null。
 Future<VideoContentFingerprint?> computeVideoContentFullHash(
-  String path,
-) async {
+  String path, {
+  VideoFingerprintCancellation? cancel,
+}) async {
   try {
     final File file = File(path);
     final FileStat before = await file.stat();
     if (before.type != FileSystemEntityType.file) return null;
     final String digest = await VideoSourceFingerprint.instance.fingerprint(
       path,
+      cancel: cancel,
     );
     final FileStat after = await file.stat();
     if (after.type != FileSystemEntityType.file ||
@@ -207,10 +212,15 @@ Future<void> recordVideoContentFingerprint(
 /// [row] 是不是能记内容指纹的视频：本地普通文件（不是流媒体 / 播放列表 / URL）、
 /// 绝对路径。
 bool isVideoContentFingerprintCandidate(VideoBookRow row) {
-  final String path = row.videoPath;
   if (row.playlistJson != null || row.streamSpecJson != null) return false;
-  if (path.isEmpty || path.contains('://')) return false;
-  return p.isAbsolute(path);
+  // 判「是不是本地文件」只看库内形态，不看本宿主此刻能否解析：解析不了的本地文件之后按
+  // 「文件不在」记失败，不被当成流静默放过（BUG-5788）。
+  return switch (row.videoPath) {
+    null || UriPath() => false,
+    ExternalPath(:final String absolute) =>
+      !absolute.contains('://') && p.isAbsolute(absolute),
+    RootedPath() || SourcePath() => true,
+  };
 }
 
 /// 给库里的视频行补算 / 重算内容指纹，返回写入的行数。
@@ -223,28 +233,83 @@ bool isVideoContentFingerprintCandidate(VideoBookRow row) {
 ///   [videoStorageVolumeRoot]）的行整卷跳过，每个卷只探一次。
 /// - 最后清掉已经没有对应视频行的指纹。
 ///
-/// [known] 给了就复用（调用方刚取过整表），否则这里取一次。[fingerprintOf] 供测试替换。
+/// 按需查（BUG-5785）：缺指纹的行是一条反联接查询（[FushiDatabase.
+/// videoBooksWithoutContentFingerprint]），复查的行按 [recheckUids] 主键逐个取，不整表
+/// 读视频行与指纹表。[fingerprintOf] 供测试替换。
 Future<int> backfillVideoContentFingerprints(
   FushiDatabase db, {
-  List<VideoBookRow>? rows,
-  Map<String, VideoContentFingerprintRow>? known,
   Set<String> recheckUids = const <String>{},
   Future<VideoContentFingerprint?> Function(String path) fingerprintOf =
       computeVideoContentFingerprint,
   bool Function()? isCancelled,
 }) async {
-  final List<VideoBookRow> all = rows ?? await (db.select(db.videoBooks)).get();
-  final Map<String, VideoContentFingerprintRow> existing =
-      known ?? await db.allVideoContentFingerprints();
+  final List<({VideoBookRow row, VideoContentFingerprintRow? have})> todo =
+      <({VideoBookRow row, VideoContentFingerprintRow? have})>[
+        for (final VideoBookRow row
+            in await db.videoBooksWithoutContentFingerprint())
+          (row: row, have: null),
+      ];
+  final Set<String> missing = <String>{
+    for (final ({VideoBookRow row, VideoContentFingerprintRow? have}) t in todo)
+      t.row.bookUid,
+  };
+  for (final String uid in recheckUids) {
+    if (missing.contains(uid)) continue;
+    final VideoBookRow? row = await db.getVideoBookByBookUid(uid);
+    if (row == null) continue;
+    todo.add((row: row, have: await db.videoContentFingerprintOf(uid)));
+  }
+  final int written = await _refreshVideoContentFingerprints(
+    db,
+    todo,
+    fingerprintOf: fingerprintOf,
+    isCancelled: isCancelled,
+  );
+  await db.pruneOrphanVideoContentFingerprints();
+  return written;
+}
+
+/// 只复查 [uids] 这几行的内容指纹，返回写入的行数：没有指纹的补算，已有的 stat 比对、
+/// 大小或修改时刻变了就重算（判据与 [backfillVideoContentFingerprints] 的 `recheckUids`
+/// 同一份）。不碰库里其余行。
+///
+/// 给「明知这几份文件刚写完」的入口用：边下边播提前入库时文件还没下完，当时记下的是
+/// 半截内容的指纹（或之后来源扫描补算的半截指纹），下完那次入库同路径复用、不重算，
+/// 要在这里按完整文件改正，否则按内容认搬家对它认不出来。
+Future<int> recheckVideoContentFingerprints(
+  FushiDatabase db,
+  Set<String> uids, {
+  Future<VideoContentFingerprint?> Function(String path) fingerprintOf =
+      computeVideoContentFingerprint,
+}) async {
+  final List<({VideoBookRow row, VideoContentFingerprintRow? have})> todo =
+      <({VideoBookRow row, VideoContentFingerprintRow? have})>[];
+  for (final String uid in uids) {
+    final VideoBookRow? row = await db.getVideoBookByBookUid(uid);
+    if (row == null) continue;
+    todo.add((row: row, have: await db.videoContentFingerprintOf(uid)));
+  }
+  return _refreshVideoContentFingerprints(
+    db,
+    todo,
+    fingerprintOf: fingerprintOf,
+  );
+}
+
+/// [backfillVideoContentFingerprints] / [recheckVideoContentFingerprints] 共用的逐行
+/// 补算：卷不在线整卷跳过，文件不在跳过，已有指纹且大小 / 修改时刻没变的跳过。
+Future<int> _refreshVideoContentFingerprints(
+  FushiDatabase db,
+  List<({VideoBookRow row, VideoContentFingerprintRow? have})> todo, {
+  required Future<VideoContentFingerprint?> Function(String path) fingerprintOf,
+  bool Function()? isCancelled,
+}) async {
   final Map<String, bool> volumeOnline = <String, bool>{};
   int written = 0;
-  for (final VideoBookRow row in all) {
+  for (final (:VideoBookRow row, :VideoContentFingerprintRow? have) in todo) {
     if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
-    final VideoContentFingerprintRow? have = existing[row.bookUid];
-    final bool recheck = recheckUids.contains(row.bookUid);
-    if (have != null && !recheck) continue;
-    final String path = row.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(row.videoPath);
     final String? volume = videoStorageVolumeRoot(path);
     if (volume == null) continue;
     final bool online = volumeOnline[volume] ??= await videoStorageVolumeOnline(
@@ -268,7 +333,6 @@ Future<int> backfillVideoContentFingerprints(
     await recordVideoContentFingerprint(db, row.bookUid, now);
     written++;
   }
-  await db.pruneOrphanVideoContentFingerprints();
   return written;
 }
 
@@ -279,15 +343,21 @@ Future<int> backfillVideoContentFingerprints(
 ///   文件不在 / 读不了 / 算的期间在变的跳过，下一轮再试；
 /// - 一次只算一个文件，每个文件前后查 [isCancelled]（原生整文件哈希本身不可打断，最多
 ///   等当前这一个）；
-/// - 文件原地换过（大小 / 修改时刻与旧指纹不同）照样算：记下的是它现在的内容。
+/// - 文件原地换过（大小 / 修改时刻与旧指纹不同）照样算：记下的是它现在的内容；
+/// - **网络卷**（[isRemoteMediaVolume]：SMB 共享、rclone 云盘挂载…）上的文件排在本机盘
+///   之后，且只在没有视频播放会话（[MediaPlaybackActivity]）时读：整文件哈希要把整集从
+///   网上拉一遍，和正在播的流抢带宽会让播放卡缓冲（BUG-5890）。读到一半有播放开始就
+///   经取消信号停下，等播放结束再从头算这一个。
 ///
-/// [fullHashOf] 供测试替换。
+/// [fullHashOf]、[playback] 供测试替换。
 Future<int> upgradeVideoContentFingerprintsToFullHash(
   FushiDatabase db, {
-  Future<VideoContentFingerprint?> Function(String path) fullHashOf =
-      computeVideoContentFullHash,
+  VideoContentFullHashOf fullHashOf = _defaultFullHashOf,
   bool Function()? isCancelled,
+  MediaPlaybackActivity? playback,
 }) async {
+  final MediaPlaybackActivity activity =
+      playback ?? MediaPlaybackActivity.instance;
   final Map<String, VideoContentFingerprintRow> existing = await db
       .allVideoContentFingerprints();
   final Set<String> pending = <String>{
@@ -296,20 +366,34 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
   };
   if (pending.isEmpty) return 0;
   final List<VideoBookRow> rows = await (db.select(
-    db.videoBooks,
-  )..where(($VideoBooksTable t) => t.bookUid.isIn(pending))).get();
+    db.videoBookEntries,
+  )..where((VideoBookEntries t) => t.bookUid.isIn(pending))).get();
   final Map<String, bool> volumeOnline = <String, bool>{};
-  int written = 0;
+  // 本机盘在前、网络卷在后：网络卷上的要等播放结束，不能把本机盘上的也挡在后面。
+  // 先判卷在线（离线卷整卷跳过，也不去探它是不是网络卷），再分本机 / 网络两组。
+  final List<(VideoBookRow, String)> local = <(VideoBookRow, String)>[];
+  final List<(VideoBookRow, String)> remote = <(VideoBookRow, String)>[];
   for (final VideoBookRow row in rows) {
-    if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
-    final String? volume = videoStorageVolumeRoot(row.videoPath);
+    final String path = rootRegistry.localPathOrEmpty(row.videoPath);
+    final String? volume = videoStorageVolumeRoot(path);
     if (volume == null) continue;
     final bool online = volumeOnline[volume] ??= await videoStorageVolumeOnline(
       volume,
     );
     if (!online) continue;
-    final VideoContentFingerprint? full = await fullHashOf(row.videoPath);
+    (await isRemoteMediaVolume(path) ? remote : local).add((row, path));
+  }
+  int written = 0;
+  for (final (VideoBookRow row, String path, bool onRemote)
+      in <(VideoBookRow, String, bool)>[
+        for (final (VideoBookRow row, String path) in local) (row, path, false),
+        for (final (VideoBookRow row, String path) in remote) (row, path, true),
+      ]) {
+    if (isCancelled?.call() ?? false) break;
+    final VideoContentFingerprint? full = onRemote
+        ? await _fullHashWhenNotPlaying(path, fullHashOf, activity, isCancelled)
+        : await fullHashOf(path, null);
     if (full == null || !full.isFullHash) continue;
     if (isCancelled?.call() ?? false) break;
     if (await _recordFullHashIfUnchanged(
@@ -324,6 +408,58 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
   return written;
 }
 
+/// 整文件哈希的计算函数：[cancel] 取消后应尽快停下并抛 [VideoFingerprintCancelledException]
+/// （传 null = 不可打断）。
+typedef VideoContentFullHashOf =
+    Future<VideoContentFingerprint?> Function(
+      String path,
+      VideoFingerprintCancellation? cancel,
+    );
+
+Future<VideoContentFingerprint?> _defaultFullHashOf(
+  String path,
+  VideoFingerprintCancellation? cancel,
+) => computeVideoContentFullHash(path, cancel: cancel);
+
+/// 网络卷上的一个文件：等到没有播放会话再算；算的期间有播放开始就取消，等它结束重来。
+///
+/// 等待与计算都挂在所在后台工作的关库信号上（[DatabaseWorkToken.abortOnCancel]）：
+/// 人看着视频时关库 / 换库不必等播放结束，正在读的整文件哈希也当场停下。
+Future<VideoContentFingerprint?> _fullHashWhenNotPlaying(
+  String path,
+  VideoContentFullHashOf fullHashOf,
+  MediaPlaybackActivity playback,
+  bool Function()? isCancelled,
+) async {
+  final Completer<void> closing = Completer<void>();
+  final void Function() unlinkClosing = DatabaseWorkToken.abortOnCancel(() {
+    if (!closing.isCompleted) closing.complete();
+  });
+  try {
+    while (true) {
+      await Future.any(<Future<void>>[playback.whenIdle(), closing.future]);
+      if (closing.isCompleted || (isCancelled?.call() ?? false)) return null;
+      final VideoFingerprintCancellation cancel =
+          VideoFingerprintCancellation();
+      final void Function() unregister = playback.onBecameActive(cancel.cancel);
+      final void Function() unlinkAbort = DatabaseWorkToken.abortOnCancel(
+        cancel.cancel,
+      );
+      try {
+        return await fullHashOf(path, cancel);
+      } on VideoFingerprintCancelledException {
+        // 播放开始（或库要关）：放下这一个；播放的话回到上面等它结束。
+        if (!cancel.isCancelled) rethrow;
+      } finally {
+        unregister();
+        unlinkAbort();
+      }
+    }
+  } finally {
+    unlinkClosing();
+  }
+}
+
 /// 比较后写入：整文件哈希一份可能要算几分钟，这期间来源扫描可能已把 [row] 改指到
 /// 别的路径（搬家）或因原地换文件重记了指纹。只有行仍指着算的那个路径、指纹行仍是
 /// 开算前读到的 [before] 时才写，否则这份哈希描述的已不是这一行的文件，丢弃（下一轮
@@ -335,8 +471,8 @@ Future<bool> _recordFullHashIfUnchanged(
   VideoContentFingerprint full,
 ) => db.transaction<bool>(() async {
   final VideoBookRow? live =
-      await (db.select(db.videoBooks)
-            ..where(($VideoBooksTable t) => t.bookUid.equals(row.bookUid)))
+      await (db.select(db.videoBookEntries)
+            ..where((VideoBookEntries t) => t.bookUid.equals(row.bookUid)))
           .getSingleOrNull();
   if (live == null || live.videoPath != row.videoPath) return false;
   final VideoContentFingerprintRow? now =
@@ -365,9 +501,10 @@ Future<bool> _recordFullHashIfUnchanged(
 class VideoContentFullHashUpgrader {
   VideoContentFullHashUpgrader(
     this._db, {
-    Future<VideoContentFingerprint?> Function(String path) fullHashOf =
-        computeVideoContentFullHash,
-  }) : _fullHashOf = fullHashOf;
+    VideoContentFullHashOf fullHashOf = _defaultFullHashOf,
+    MediaPlaybackActivity? playback,
+  }) : _fullHashOf = fullHashOf,
+       _playback = playback;
 
   static final Expando<VideoContentFullHashUpgrader> _byDb =
       Expando<VideoContentFullHashUpgrader>('VideoContentFullHashUpgrader');
@@ -377,7 +514,8 @@ class VideoContentFullHashUpgrader {
       _byDb[db] ??= VideoContentFullHashUpgrader(db);
 
   final FushiDatabase _db;
-  final Future<VideoContentFingerprint?> Function(String path) _fullHashOf;
+  final VideoContentFullHashOf _fullHashOf;
+  final MediaPlaybackActivity? _playback;
 
   Future<int>? _running;
   bool _again = false;
@@ -410,8 +548,10 @@ class VideoContentFullHashUpgrader {
           _again = false;
           sum += await upgradeVideoContentFingerprintsToFullHash(
             _db,
-            fullHashOf: (String path) => work.guard(_fullHashOf(path)),
+            fullHashOf: (String path, VideoFingerprintCancellation? cancel) =>
+                work.guard(_fullHashOf(path, cancel)),
             isCancelled: () => _disposed || work.isCancelled,
+            playback: _playback,
           );
         } while (_again && !_disposed && !work.isCancelled);
         return sum;

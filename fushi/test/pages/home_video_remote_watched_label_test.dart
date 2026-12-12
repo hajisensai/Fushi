@@ -28,6 +28,8 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 /// BUG-4303：视频页远端卡的「看到 X」只显示 host 清单快照（缓存 + 页面常驻），
 /// 互联 sweep 落地 host 的新断点 / 本机看完回来后不变（Linux Phase 4 r4-13：
 /// host 已到 0:50，卡片「看到 0:40」）。卡片断点必须是清单快照与本机库断点的
@@ -119,8 +121,8 @@ void main() {
   /// 本机库里的远端断点：与互联 sweep（`InterconnectPlaybackPositionSync._writeLocal`）
   /// 同样直接写库，不经偏好仓库。
   Future<void> writeLocal(int positionMs, int at) async {
-    await db.setPrefTyped<int>(videoRemotePositionPrefKey(uid), positionMs);
-    await db.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), at);
+    await setTestVideoPositionMs(db, uid, positionMs);
+    await setTestVideoPositionAt(db, uid, at);
   }
 
   Finder watchedTo(int positionMs) =>

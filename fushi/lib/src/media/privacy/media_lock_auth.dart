@@ -21,7 +21,6 @@
 library;
 
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -192,7 +191,7 @@ final class MediaLockPasscode {
     String passcode,
     Uint8List salt,
     int iterations,
-  ) => Isolate.run(
+  ) => runIsolateWithRoots(
     () => pbkdf2HmacSha256(utf8.encode(passcode), salt, iterations, 32),
   );
 }

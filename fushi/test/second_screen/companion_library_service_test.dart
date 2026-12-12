@@ -517,9 +517,9 @@ void main() {
         expect(d.continueLabel, 'Continue E4 on top');
         expect(d.canMarkFinished, isTrue);
         expect(d.entries.map((CompanionLibraryEntry e) => e.title), <String>[
-          'E2 · Two',
-          'E4 · Four',
-          'E5',
+          'E02 · Two',
+          'E04 · Four',
+          'E05',
         ]);
         expect(d.entries[0].subtitle, 'Watched');
         expect(d.entries[1].subtitle, '6:20 in');

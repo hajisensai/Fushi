@@ -222,6 +222,11 @@ class ShortcutDefaults {
     // 打开待发卡片（应用内反馈 OElRvCndxk）：用户拍板默认不绑键，用户自己在快捷键
     // 设置里绑（键盘 / 手柄 / 鼠标侧键都行）。
     ShortcutAction.globalOpenPendingCards: const ShortcutBindingSet(),
+    // 标记刚才卡了（卡顿黑匣子）：Ctrl+Shift+J（macOS ⌘⇧J）。在所有 scope 的默认表里都
+    // 没被占用（页面 scope 先解析，同键会被吃掉，守卫 `global_mark_jank_shortcut_test`）。
+    ShortcutAction.globalMarkJank: _kb([
+      _key(LogicalKeyboardKey.keyJ, {ModifierKey.ctrl, ModifierKey.shift}),
+    ]),
     // 右键菜单的默认绑定 = 鼠标右键（DOM button 2），与改造前各处硬绑
     // `onSecondaryTap*` 的行为逐字一致。键盘/手柄留空：菜单是**位置型**动作
     // （要一个 globalPosition 作锚点），键盘触发没有锚点可用。
@@ -795,8 +800,9 @@ class ShortcutDefaults {
         const ShortcutBindingSet(),
     // 查词弹窗「上/下一个词条」：默认 Alt+滚轮（Yomitan 的 Next/Previous entry 同款
     // 手感）。裸滚轮永远滚动弹窗内容，故必须带修饰键；Alt 在 WebView 里没有默认滚轮
-    // 语义（Ctrl+滚轮是缩放、Shift+滚轮是横向滚动，都不能占）。dictionaryPopup 是独立
-    // 界面，与任何页面键位不冲突。
+    // 语义（Ctrl+滚轮是缩放、Shift+滚轮是横向滚动，都不能占）。只有 dictionaryPopup 开
+    // 滚轮通道，弹窗覆盖层在任何界面上都不与页面键位撞滚轮；弹窗开着时指针在弹窗外
+    // （字幕 / 正文上）同样生效（LookupDismissBarrier 按计划解析）。
     // 手柄默认（P2）：dpad 下/上 = 下/上一个词条。执行链有两条，缺一不可：
     //   * GamepadService 的弹窗兜底（页面 Actions 未消费 → resolve
     //     (dictionaryPopup) → 钩子调 JS），管的是页面**没绑**这个键的场合；
@@ -821,9 +827,10 @@ class ShortcutDefaults {
     ),
     // 制卡（= 点弹窗里的「＋」）。默认 Ctrl+Enter，与阅读器既有的
     // readerCreateCardFromPopup 同键：两者是同一件事在不同焦点归属下的两条执行路径，
-    // 键位若不一致，用户在阅读器和在 app 外查词窗就得记两个键。键盘上两者不冲突：
-    // 弹窗的键盘绑定由弹窗 WebView 的 JS 独占消费，分派计划里查词弹窗只以手柄覆盖层
-    // 插进宿主界面（`ShortcutSurface.layers`），与 reader 的键盘层互不相见。
+    // 键位若不一致，用户在阅读器和在 app 外查词窗就得记两个键。查词弹窗在每个界面的
+    // 分派计划里是本 scope 全部通道的条件覆盖层（BUG-5968），阅读器的覆盖层排在页面层之前，
+    // 两者同键登记为有意遮蔽（`ShortcutSurface.layers`）：弹窗可见时由覆盖层执行，
+    // 点的是同一个按钮。
     ShortcutAction.popupMineEntry: ShortcutBindingSet(
       keyboardBindings: <InputBinding>[
         _key(LogicalKeyboardKey.enter, {ModifierKey.ctrl}),

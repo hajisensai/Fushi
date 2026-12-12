@@ -6,11 +6,11 @@
 library;
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:fushi/src/settings/settings_schema_listening.dart';
+import 'package:fushi/src/settings/settings_schema_discord_presence.dart';
 import 'package:fushi/src/settings/settings_schema_media_privacy.dart';
 import 'package:fushi/src/settings/settings_schema_music.dart';
 import 'package:fushi/src/settings/settings_schema_reading.dart';
@@ -69,18 +69,15 @@ SettingsDestination buildGeneralDestination() {
       // 作品隐私：分级（公开 / 私密 / 上锁）与 NSFW 对书 / 视频 / 游戏 / 音乐一视同仁，
       // 跨媒介所以放通用（NSFW 两个开关原在「外观」，拍板台 qiqSbvdxrk 合到这里）。
       buildMediaPrivacySection(),
+      // Discord 动态紧挨作品隐私：私密 / 上锁 / NSFW 不发由隐私分级决定。
+      ...buildDiscordPresenceSections(),
       SettingsSection(
         id: 'general.section.performance',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.settings_general_section_performance,
-        // 「推荐包下载」行随 controller 的阶段实时显隐：本分组自己订阅 stage，
-        // 不靠宿主页整页重建（小内存模式那一行恒可见，满足 liveListenable 的前提）。
-        liveListenable: (SettingsContext settingsContext) =>
-            settingsContext.appModel.recommendedPackDownloadController.stage,
         items: <SettingsItem>[
           buildLowMemoryModeItem(),
           buildOnboardingWizardItem(),
-          buildRecommendedPackDownloadItem(),
           ...buildSteamShortcutItems(),
         ],
       ),

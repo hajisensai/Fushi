@@ -327,33 +327,75 @@ class SchemaShapeDriftError extends Error {
 /// 判断能不能在当前形状上建）。
 typedef _DeclaredIndexTarget = ({String table, Set<String> columns});
 
-final RegExp _indexOnRe = RegExp(
-  r'\bON\s+"?(\w+)"?\s*\(([^)]*)\)(?:\s+WHERE\s+(.*))?$',
+final RegExp _indexOnHeadRe = RegExp(
+  r'\bON\s+"?(\w+)"?\s*\(',
+  caseSensitive: false,
+);
+final RegExp _indexWhereRe = RegExp(
+  r'^\s*WHERE\s+(.*)$',
   caseSensitive: false,
   dotAll: true,
 );
 final RegExp _sqlIdentifierRe = RegExp(r'[A-Za-z_]\w*');
 
-/// 从 `CREATE [UNIQUE] INDEX … ON t (c1 [DESC], …) [WHERE …]` 取出表名与用到的列：
-/// 索引列取每项的首个标识符；部分索引的 WHERE 里只认 [declaredColumns] 中该表的列名
-/// （关键字、字面量不算）。
+/// 从 `CREATE [UNIQUE] INDEX … ON t (项1 [DESC], …) [WHERE …]` 取出表名与用到的列。
+/// 索引项可以是列，也可以是表达式（`lower(torrent_hash)`，v184）：括号按配对切出整段
+/// 列表，每项里出现的 [declaredColumns] 中该表的列名都算用到（函数名、关键字不算）；
+/// 该表没有登记列时退回取每项的首个标识符。部分索引的 WHERE 同样只认该表的列名。
 _DeclaredIndexTarget _declaredIndexTargetOf(
   String createIndexSql,
   Map<String, Set<String>> declaredColumns,
 ) {
-  final RegExpMatch? m = _indexOnRe.firstMatch(createIndexSql.trim());
-  if (m == null) {
+  final String sql = createIndexSql.trim();
+  final RegExpMatch? head = _indexOnHeadRe.firstMatch(sql);
+  int? close;
+  if (head != null) {
+    int depth = 1;
+    for (int i = head.end; i < sql.length; i++) {
+      if (sql[i] == '(') depth++;
+      if (sql[i] == ')' && --depth == 0) {
+        close = i;
+        break;
+      }
+    }
+  }
+  final RegExpMatch? where = close == null
+      ? null
+      : _indexWhereRe.firstMatch(sql.substring(close + 1));
+  if (head == null ||
+      close == null ||
+      (sql.substring(close + 1).trim().isNotEmpty && where == null)) {
     throw FormatException('not a CREATE INDEX statement', createIndexSql);
   }
-  final String table = m.group(1)!;
+  final String table = head.group(1)!;
   final Set<String> known = declaredColumns[table] ?? const <String>{};
-  final Set<String> columns = <String>{
-    for (final String part in m.group(2)!.split(','))
-      _sqlIdentifierRe.firstMatch(part.replaceAll('"', ''))!.group(0)!,
-  };
-  final String? where = m.group(3);
+  final List<String> items = <String>[];
+  int depth = 0;
+  int itemStart = head.end;
+  for (int i = head.end; i < close; i++) {
+    if (sql[i] == '(') depth++;
+    if (sql[i] == ')') depth--;
+    if (sql[i] == ',' && depth == 0) {
+      items.add(sql.substring(itemStart, i));
+      itemStart = i + 1;
+    }
+  }
+  items.add(sql.substring(itemStart, close));
+  final Set<String> columns = <String>{};
+  for (final String item in items) {
+    final List<String> words = <String>[
+      for (final RegExpMatch token in _sqlIdentifierRe.allMatches(
+        item.replaceAll('"', ''),
+      ))
+        token.group(0)!,
+    ];
+    final Iterable<String> used = words.where(known.contains);
+    columns.addAll(used.isNotEmpty ? used : words.take(1));
+  }
   if (where != null) {
-    for (final RegExpMatch token in _sqlIdentifierRe.allMatches(where)) {
+    for (final RegExpMatch token in _sqlIdentifierRe.allMatches(
+      where.group(1)!,
+    )) {
       final String word = token.group(0)!;
       if (known.contains(word)) columns.add(word);
     }

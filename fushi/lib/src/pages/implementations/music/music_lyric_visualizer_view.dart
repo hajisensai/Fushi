@@ -12,6 +12,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_sheet.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
@@ -38,6 +39,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiExpansionTile;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 随机模式下本首的样式：按曲目种子稳定地挑一个（同一首重进不换）。
 LyricVisualizerMode lyricVisualizerRandomModeFor(String trackUid) {
@@ -71,6 +73,8 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.theme,
     this.audio,
     this.aiTheme,
+    this.onOpenSettings,
+    this.interactive = true,
   });
 
   final LyricVisualizerMode mode;
@@ -115,12 +119,20 @@ class MusicLyricVisualizerView extends StatefulWidget {
   /// 每首的 AI 主题（[theme] 为 null 时用它的）；null = 不提供 AI 主题入口。
   final LyricVisualizerAiThemeController? aiTheme;
 
+  /// 悬停条上的「动画设置」（全屏动画快捷面板，设置 › 音乐 › 歌词「全屏动画」页签的
+  /// 投影）；null = 不显示。
+  final VoidCallback? onOpenSettings;
+
+  /// false = 只画画面（设置页实时预览的动画小窗）：不抢焦点、不接键盘 / 指针、没有悬停条。
+  final bool interactive;
+
   @override
   State<MusicLyricVisualizerView> createState() =>
       _MusicLyricVisualizerViewState();
 }
 
-class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
+class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
+    with StateResourceScope<MusicLyricVisualizerView> {
   late final _PlaybackClockAdapter _clock = _PlaybackClockAdapter(
     () => widget.clock,
   );
@@ -132,6 +144,61 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   bool _hover = false;
   Timer? _hoverHide;
   final FocusNode _focus = FocusNode(debugLabel: 'music_visualizer');
+
+  /// 帧耗时探针（与视频页同一条诊断帧日志）：标签带样式名，日志里能直接看出是哪个样式在
+  /// 切入 / 稳态时卡、卡在 build 还是 raster。诊断关着时 [VideoFrameTimingProbe.start] 直接返回。
+  late VideoFrameTimingProbe _frameProbe;
+
+  static VideoFrameTimingProbe _startFrameProbe(LyricVisualizerMode mode) =>
+      VideoFrameTimingProbe(label: 'music-visualizer:${mode.name}')..start();
+
+  /// 为当前之外的样式在后台预备的东西（如绘光的字形图集）各自的释放回调，及其输入键。
+  List<VoidCallback> _prewarmed = const <VoidCallback>[];
+  Object? _prewarmKey;
+
+  /// 输入（样式 / 歌词 / 标题 / 字体）变了就在这一帧之后重新预备：先让本帧切进来的样式接手
+  /// 预建物，再按新输入预备、放掉不再需要的（输入没变的样式返回同一个回调，原样保留）。
+  /// [c] 为 null（没有同步歌词）时全部放掉。
+  void _schedulePrewarm(LyricVisualizerContext? c, TextStyle base) {
+    final LyricVisualizerTheme? theme = c?.theme;
+    final List<String>? fallback = base.fontFamilyFallback;
+    final Object? key = c == null
+        ? null
+        : Object.hash(
+            widget.mode,
+            identityHashCode(c.runtime),
+            c.title,
+            c.artist,
+            c.album,
+            theme?.fontFamily,
+            theme?.fontWeight,
+            base.fontFamily,
+            base.fontWeight,
+            fallback == null ? null : Object.hashAll(fallback),
+          );
+    if (key == _prewarmKey) return;
+    _prewarmKey = key;
+    final LyricVisualizerMode current = widget.mode;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || key != _prewarmKey) return;
+      final List<VoidCallback> next = <VoidCallback>[
+        if (c != null)
+          for (final LyricVisualizerEntry e in lyricVisualizerRegistry.values)
+            if (e.mode != current && e.prewarm != null) e.prewarm!(c, base),
+      ];
+      for (final VoidCallback old in _prewarmed) {
+        if (!next.contains(old)) old();
+      }
+      _prewarmed = next;
+    });
+  }
+
+  void _releasePrewarmed() {
+    for (final VoidCallback release in _prewarmed) {
+      release();
+    }
+    _prewarmed = const <VoidCallback>[];
+  }
 
   LyricVisualizerRuntime _runtimeFor(LyricTimeline t) {
     if (!identical(_runtimeOf, t) || _runtime == null) {
@@ -147,6 +214,16 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
     _hoverHide = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _hover = false);
     });
+  }
+
+  /// 挂 / 换 AI 主题控制器的监听；没有时用空撤销顶掉旧槽位。
+  void _listenAiTheme() {
+    final LyricVisualizerAiThemeController? theme = widget.aiTheme;
+    if (theme != null) {
+      listenTo(theme, _onAiTheme, slot: #aiTheme);
+    } else {
+      onTeardown(() {}, slot: #aiTheme);
+    }
   }
 
   void _onAiTheme() {
@@ -167,9 +244,12 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   @override
   void didUpdateWidget(covariant MusicLyricVisualizerView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.mode != widget.mode) {
+      _frameProbe.stop();
+      _frameProbe = _startFrameProbe(widget.mode);
+    }
     if (!identical(oldWidget.aiTheme, widget.aiTheme)) {
-      oldWidget.aiTheme?.removeListener(_onAiTheme);
-      widget.aiTheme?.addListener(_onAiTheme);
+      _listenAiTheme();
     }
     if (!identical(oldWidget.aiTheme, widget.aiTheme) ||
         oldWidget.trackUid != widget.trackUid ||
@@ -181,16 +261,21 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   @override
   void initState() {
     super.initState();
-    widget.aiTheme?.addListener(_onAiTheme);
+    _frameProbe = _startFrameProbe(widget.mode);
+    _listenAiTheme();
     _attachAiTheme();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
-    });
+    if (widget.interactive) {
+      schedulePostFrame((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
   }
 
   @override
   void dispose() {
-    widget.aiTheme?.removeListener(_onAiTheme);
+    _frameProbe.stop();
+    _prewarmKey = null;
+    _releasePrewarmed();
     _hoverHide?.cancel();
     _focus.dispose();
     super.dispose();
@@ -223,6 +308,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
         timeline != null && timeline.isSynced && timeline.lines.isNotEmpty;
     Widget body;
     if (!hasLyrics) {
+      _schedulePrewarm(null, DefaultTextStyle.of(context).style);
       body = _NoSyncedLyrics(
         title: widget.title,
         artist: widget.artist,
@@ -258,6 +344,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
           ? _lastContext!
           : fresh;
       _lastContext = c;
+      _schedulePrewarm(c, DefaultTextStyle.of(context).style);
       // 背景层（folia 背景独立组合）：样式按参数请求，宿主画在样式下面。
       final LyricVisualizerBackgroundRequest backgroundRequest = entry
           .backgroundFor(tuning);
@@ -306,6 +393,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
         ],
       );
     }
+    if (!widget.interactive) return IgnorePointer(child: body);
     return Focus(
       focusNode: _focus,
       onKeyEvent: _onKey,
@@ -349,6 +437,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
                               ),
                             )
                           : null,
+                      onOpenSettings: widget.onOpenSettings,
                       onExit: widget.onExit,
                     ),
                   ),
@@ -381,10 +470,14 @@ class _HoverBar extends StatelessWidget {
     required this.onPickStyle,
     required this.onExit,
     this.onAiTheme,
+    this.onOpenSettings,
   });
 
   final String label;
   final VoidCallback onPickStyle;
+
+  /// 「动画设置」快捷面板；null = 不显示。
+  final VoidCallback? onOpenSettings;
 
   /// 「AI 主题」；null = 不显示（AI 模块关着 / 宿主没给控制器）。
   final VoidCallback? onAiTheme;
@@ -417,6 +510,13 @@ class _HoverBar extends StatelessWidget {
                 tooltip: t.music_visualizer_ai_theme,
                 onPressed: onAiTheme,
                 icon: const Icon(FushiIcons.aiAssistant),
+              ),
+            if (onOpenSettings != null)
+              FushiIconButtonControl(
+                key: const ValueKey<String>('music_visualizer_settings'),
+                tooltip: t.music_visualizer_settings,
+                onPressed: onOpenSettings,
+                icon: const Icon(FushiIcons.settings),
               ),
             FushiIconButtonControl(
               key: const ValueKey<String>('music_visualizer_exit'),

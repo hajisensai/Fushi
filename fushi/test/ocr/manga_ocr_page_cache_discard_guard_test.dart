@@ -17,11 +17,9 @@
 /// 红，要么改走入口，要么在这里写明理由。
 library;
 
-import 'dart:io';
-
 import 'package:test/test.dart';
 
-import '../helpers/source_mask.dart';
+import '../helpers/source_corpus.dart';
 
 /// 引用了这些 API 的文件就算「触碰逐页缓存」：逐页缓存的目录 / 文件推导、两种缓存
 /// 格式、整卷编排 [MangaOcrVolume]，以及能拿到缓存身份的入口——引擎签名
@@ -43,8 +41,6 @@ final RegExp _delete = RegExp(
 
 /// 与逐页缓存无关的删除（文件 → 各处删除的接收者，按出现顺序）。
 const Map<String, List<String>> _unrelatedDeletes = <String, List<String>>{
-  // 制卡裁图的临时目录（createScratchTemp → `_deleteTempDir(dir)`），与 OCR 缓存无关。
-  'lib/src/media/manga/reader/manga_fushi_page.dart': <String>['dir'],
   // 删本地 OCR 模型目录（deleteModels），不是逐页缓存。
   '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart': <String>[
     'dir',
@@ -69,14 +65,6 @@ const Set<String> _owners = <String>{
   '../packages/fushi_engine/lib/ocr/manga_ocr_volume_runner.dart',
   '../packages/fushi_engine/lib/ocr/manga_ocr_page_cache_store.dart',
 };
-
-Iterable<File> _dartFiles(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart'))
-    .where((File f) => !f.path.endsWith('.g.dart'));
-
-String _key(File f) => f.path.replaceAll(r'\', '/');
 
 void main() {
   test('能拿到缓存身份的入口都算触碰逐页缓存（只调页会话 / 只拿签名也算）', () {
@@ -122,11 +110,11 @@ void main() {
       '../packages/fushi_engine/lib',
       '../packages/fushi_server/lib',
     ]) {
-      for (final File file in _dartFiles(root)) {
-        final String key = _key(file);
+      for (final SourceFile file in dartSourcesUnder(root)) {
+        final String key = file.path;
         if (_owners.contains(key)) continue;
         // 只看代码：注释（行注释、行尾注释、块注释）里提到缓存类名不算触碰。
-        final String source = maskComments(file.readAsStringSync());
+        final String source = file.masked;
         if (!_pageCacheApi.hasMatch(source)) continue;
         final List<String> deletes = <String>[
           for (final RegExpMatch m in _delete.allMatches(source))

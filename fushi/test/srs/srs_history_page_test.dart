@@ -13,7 +13,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_history_page.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -31,6 +31,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/pump_real_until.dart';
 
 Future<T> _io<T>(WidgetTester tester, Future<T> Function() body) async =>
     (await tester.runAsync(body)) as T;
@@ -50,17 +51,14 @@ Future<void> _pumpUntilTrue(
   Future<bool> Function() done, {
   String reason = '',
 }) async {
-  for (int i = 0; i < 200; i++) {
-    if (await _io(tester, done)) {
-      await _settle(tester, rounds: 4);
-      return;
-    }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-  fail('timed out waiting: $reason');
+  await pumpRealUntilAsync(
+    tester,
+    () => _io(tester, done),
+    what: reason.isEmpty ? 'srs 条件' : reason,
+    realStep: const Duration(milliseconds: 20),
+    pumpStep: const Duration(milliseconds: 50),
+  );
+  await _settle(tester, rounds: 4);
 }
 
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) => _pumpUntilTrue(

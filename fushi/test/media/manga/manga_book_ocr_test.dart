@@ -60,7 +60,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: 'manga.json',
-        extractDir: dir.path,
+        extractDir: rootRegistry.toStored(dir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 0,
@@ -94,8 +94,14 @@ void main() {
     final List<MangaOcrTarget> targets = await pendingMangaOcrTargets(row);
     expect(targets, hasLength(1));
     expect(targets.single.bookKey, 'vol1');
-    expect(targets.single.directory, row.extractDir);
-    expect(targets.single.mangaJsonPath, p.join(row.extractDir, 'manga.json'));
+    expect(
+      targets.single.directory,
+      rootRegistry.resolveNullable(row.extractDir),
+    );
+    expect(
+      targets.single.mangaJsonPath,
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
+    );
     expect(targets.single.onlyMissing, isTrue);
   });
 
@@ -118,17 +124,20 @@ void main() {
     // 4 个是同一条有声流程，收成一个「有声漫画工作台」入口。
     // 拍板 Ew0AxAgycu：有声入口统一由 bookCardAudioWorkbenchActions 排（导入在上、
     // 制作 / 工作台紧随同级），顺序与主次见 book_card_audio_actions_test.dart。
+    // BUG-5827：书卡菜单由登记表（BookMenuAction）一处构建，构建点在 books.part.dart。
     expect(
       RegExp(
-        r'final bool canOpenMangaWorkbench =\s*isManga &&\s*'
+        r'final bool canOpenMangaWorkbench =\s*'
+        r'offers\(BookMenuAction\.mangaAudioWorkbench\) &&\s*'
+        r'_isMangaItem\(item\) &&\s*'
         r'modules\.isEnabled\(ModuleId\.manga\) &&\s*'
         r'MangaAudioWorkbenchEntry\.isAvailable;',
-      ).hasMatch(shelf),
+      ).hasMatch(books),
       isTrue,
       reason: '漫画卡要有有声漫画工作台入口',
     );
     expect(
-      RegExp(r'openMangaWorkbench: canOpenMangaWorkbench\s*\?').hasMatch(shelf),
+      RegExp(r'openMangaWorkbench: canOpenMangaWorkbench\s*\?').hasMatch(books),
       isTrue,
     );
     // 工作台页在 import 大环里，菜单只经环外入口打开；入口由 main() 注册。
@@ -142,7 +151,7 @@ void main() {
       contains('registerMangaAudioWorkbenchEntry();'),
     );
     expect(
-      RegExp(r'importAudiobook: canAttachAudiobook\s*\?').hasMatch(shelf),
+      RegExp(r'importAudiobook: canAttachAudiobook\s*\?').hasMatch(books),
       isTrue,
       reason:
           '通用「导入有声书」（按 EPUB 正文匹配字幕）只按共享判据 '

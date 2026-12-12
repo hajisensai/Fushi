@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -51,6 +53,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -130,6 +133,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   StatRange get _range => StatRange.resolve(
     _rangeSelection.value,
     todayKey: _window.todayKey,
+    calendar: _window.calendar,
     earliestKey: earliestStatDateKey(_byDay.keys),
   );
 
@@ -152,7 +156,10 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   /// **本轮加载时**的统计窗口：聚合、「各来源」谓词、时段卡谓词全部用这一个
   /// （BUG-2219：此前聚合用加载时刻、卡片谓词点击时现算，跨午夜后「今日」卡的数
   /// 与明细对不上）。跨午夜由 [_midnightReload] 触发整页重聚合。
-  StatWindow _window = StatWindow(DateTime.now());
+  late StatWindow _window = StatWindow(
+    DateTime.now(),
+    ref.read(activeStatCalendarProvider),
+  );
   Timer? _midnightReload;
 
   // 聚合数据
@@ -212,14 +219,21 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   @override
   void initState() {
     super.initState();
-    _rangeSelection.addListener(_onRangeChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _syncAndLoad());
+    // 激活配置的统计历法变了（统计设置里改日界 / 周起始日、开复习补写默认 4 点）：
+    // 窗口与聚合按新历法整页重来，不停在加载时的历法上。
+    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
+      StatCalendar? previous,
+      StatCalendar next,
+    ) {
+      if (previous != next && mounted) unawaited(_loadFromDatabase());
+    });
+    listenTo(_rangeSelection, _onRangeChanged);
+    schedulePostFrame((_) => _syncAndLoad());
   }
 
   @override
   void dispose() {
     _midnightReload?.cancel();
-    _rangeSelection.removeListener(_onRangeChanged);
     if (widget.rangeSelection == null) _rangeSelection.dispose();
     super.dispose();
   }
@@ -233,7 +247,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   /// 到下一个本地午夜整页重聚合（每次加载重新排一次；页面已卸载则不动）。
   void _armMidnightReload(DateTime now) {
     _midnightReload?.cancel();
-    _midnightReload = Timer(StatWindow.untilNextStatDayBoundary(now), () {
+    _midnightReload = Timer(_window.untilNextBoundary(now), () {
       if (mounted) unawaited(_loadFromDatabase());
     });
   }
@@ -253,7 +267,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
 
   Future<void> _loadFromDatabase() async {
     final DateTime now = DateTime.now();
-    _window = StatWindow(now);
+    _window = StatWindow(now, ref.read(activeStatCalendarProvider));
     _armMidnightReload(now);
     try {
       final db = appModelNoUpdate.database;
@@ -267,8 +281,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       // 只为 [_dailyFacts]；起点是环上那条字数目标**自己周期窗口**的起点（周 / 月目标
       // 要整窗分子，HBK-AUDIT-219），两份读互不依赖、一起发出去。
       final String goalFactsFrom = studyGoalStatsCharsFactsFrom(
-        studyGoalStatsCharsGoal(appModelNoUpdate.studyGoals),
+        studyGoalStatsCharsGoal(appModelNoUpdate.prefsRepo.studyGoals),
         _window.todayKey,
+        _window.calendar,
       );
       final Future<StatFacts> factsF = loadStatFacts(
         db,
@@ -287,7 +302,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       final StatFacts facts = mediaVisibility.visibleStatFacts(await factsF);
       _goalMediaLanguages = await loadStudyGoalMediaLanguagesFor(
         db,
-        appModelNoUpdate.studyGoals,
+        appModelNoUpdate.prefsRepo.studyGoals,
       );
       _bookFacts = facts.dailyBooks.toList();
       _dailyFacts = (await goalFactsF).daily;
@@ -311,9 +326,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       // 收藏语句：非视频来源（书内 / 有声书 / 歌词）都归阅读统计；无 dateKey 的
       // 旧收藏按创建日归桶（BUG-893，判据在 [StatCounterFacts.favoriteSentenceEvents]）。
       _favoritedSentenceEvents = counterFacts
-          .favoriteSentenceEvents(source: StatSourceKind.book)
+          .favoriteSentenceEvents(_window.calendar, source: StatSourceKind.book)
           .toList();
-      _favorited = bucketActivityByDateKey(_favoritedEvents, now);
+      _favorited = bucketActivityByDateKey(_favoritedEvents, _window);
       // 查词/制卡 per-book 计数：汇总用 lookupCount 分桶，per-book tile 按 title
       // 聚合（无书查词 title='' 跳过，只进汇总）。
       final List<LookupMiningCounterRow> counters = counterFacts
@@ -381,7 +396,6 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     // 且与本周不重叠、近 30 天恰 30 天），本页不再自己算日期；且只用本轮加载时的
     // 那一个窗口（BUG-2219）。
     final StatWindow w = _window;
-    final DateTime now = w.now;
 
     _todayChars = 0;
     _todayMs = 0;
@@ -421,7 +435,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     _todayChars = studyGoalCharsForDay(_bookFacts, w.todayKey);
     _todayStudyChars = studyGoalCharsForDay(_dailyFacts, w.todayKey);
     final StudyGoal? charGoal = studyGoalStatsCharsGoal(
-      appModelNoUpdate.studyGoals,
+      appModelNoUpdate.prefsRepo.studyGoals,
     );
     _charGoalProgress = charGoal == null
         ? null
@@ -453,7 +467,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
         if (!entry.value.isEmpty) activeDayKeys.add(entry.key);
       }
     }
-    _streak = computeReadingStreak(activeDayKeys, now);
+    _streak = computeReadingStreak(activeDayKeys, _window.todayKey);
   }
 
   /// 范围派生量（纯内存，范围一变就重算，不重查 DB）：范围逐日数据 → 趋势 /
@@ -618,8 +632,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   Widget _buildCalendarSection() => buildStatRangeCalendarSection(
     context,
     byDay: _byDay,
-    now: _window.now,
-    weekKeys: _window.lastDayKeys(7),
+    window: _window,
     onDaySelected: (String dateKey) => _rangeSelection.value =
         StatRangeSelection(mode: StatRangeMode.day, anchorKey: dateKey),
   );
@@ -948,14 +961,12 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     final double? todayCph = computeCph(_todayChars, _todayMs);
     final StatChartColors chartColors = statChartColorsOf(context);
     // Apple：环的底轨是 systemFill（「健康」活动环的空轨），不是更亮一档的面色。
-    final Color ringTrack = isGlassDesign(context)
-        ? appleColorsOf(context).fill
-        : scheme.surfaceContainerHighest;
+    final Color ringTrack = _ReadingStatsStyle.of(context).ringTrack;
 
     return _card(
       title: t.stat_today,
       trailing: Text(
-        statTodayKey(),
+        _window.todayKey,
         style: tokens.type.metadata.copyWith(color: scheme.onSurfaceVariant),
       ),
       child: Column(
@@ -1000,8 +1011,9 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
                                 ? t.stat_goal
                                 : studyGoalLabel(
                                     goalRecord,
-                                    unitChoice:
-                                        appModelNoUpdate.readingGoalTextUnit,
+                                    unitChoice: appModelNoUpdate
+                                        .prefsRepo
+                                        .readingGoalTextUnit,
                                   ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1137,6 +1149,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     final List<StatTrendPoint> points = aggregateTrend(
       _dailyData,
       _trendGranularity,
+      _window.calendar,
     );
     final List<double> values = points
         .map((StatTrendPoint p) => trendMetricValue(p, _trendMetric))
@@ -1510,18 +1523,10 @@ class StatMiniTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // M3E：饱和 tonal 色块（secondaryContainer + onSecondaryContainer）；墨水屏
-    // 回落中性最高层，Apple 保持 tertiaryGrouped 嵌套底。
-    final bool apple = isGlassDesign(context);
-    final bool tonal = !apple && !isEinkTheme(context);
-    final Color valueColor = tonal
-        ? scheme.onSecondaryContainer
-        : scheme.onSurface;
-    final Color labelColor = tonal
-        ? scheme.onSecondaryContainer
-        : scheme.onSurfaceVariant;
+    final _ReadingStatsStyle style = _ReadingStatsStyle.of(context);
+    final Color valueColor = style.tileValue;
+    final Color labelColor = style.tileLabel;
     return Container(
       margin: EdgeInsets.only(right: tokens.spacing.gap),
       padding: EdgeInsets.symmetric(
@@ -1529,13 +1534,7 @@ class StatMiniTile extends StatelessWidget {
         vertical: tokens.spacing.gap + tokens.spacing.gap / 2,
       ),
       decoration: BoxDecoration(
-        // Apple：卡里再嵌一层用 tertiarySystemGroupedBackground，比卡底高一档
-        // 而不是跳到最亮的面色。
-        color: apple
-            ? appleColorsOf(context).tertiaryGroupedBackground
-            : tonal
-            ? scheme.secondaryContainer
-            : scheme.surfaceContainerHighest,
+        color: style.tileFill,
         borderRadius: tokens.radii.cardRadius,
       ),
       child: Column(
@@ -1618,4 +1617,64 @@ class StatSummaryTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 阅读统计页的两套取值：今日环的底轨与指标小块的底 / 字色。
+@immutable
+final class _ReadingStatsStyle implements FushiSkinStyle {
+  const _ReadingStatsStyle({
+    required this.ringTrack,
+    required this.tileFill,
+    required this.tileValue,
+    required this.tileLabel,
+  });
+
+  static _ReadingStatsStyle of(BuildContext context) =>
+      fushiStyleBySkin<_ReadingStatsStyle>(
+        context,
+        material: () => _ReadingStatsStyle._m3e(
+          Theme.of(context).colorScheme,
+          eink: isEinkTheme(context),
+        ),
+        apple: () => _ReadingStatsStyle._apple(
+          Theme.of(context).colorScheme,
+          appleColorsOf(context),
+        ),
+      );
+
+  /// M3E：饱和 tonal 色块（secondaryContainer + onSecondaryContainer）；墨水屏
+  /// 回落中性最高层。
+  factory _ReadingStatsStyle._m3e(ColorScheme scheme, {required bool eink}) =>
+      _ReadingStatsStyle(
+        ringTrack: scheme.surfaceContainerHighest,
+        tileFill: eink
+            ? scheme.surfaceContainerHighest
+            : scheme.secondaryContainer,
+        tileValue: eink ? scheme.onSurface : scheme.onSecondaryContainer,
+        tileLabel: eink ? scheme.onSurfaceVariant : scheme.onSecondaryContainer,
+      );
+
+  /// Apple：环的底轨是 systemFill（「健康」活动环的空轨）；卡里再嵌一层用
+  /// tertiarySystemGroupedBackground，比卡底高一档而不是跳到最亮的面色。
+  factory _ReadingStatsStyle._apple(
+    ColorScheme scheme,
+    FushiAppleColors apple,
+  ) => _ReadingStatsStyle(
+    ringTrack: apple.fill,
+    tileFill: apple.tertiaryGroupedBackground,
+    tileValue: scheme.onSurface,
+    tileLabel: scheme.onSurfaceVariant,
+  );
+
+  /// 今日环的空轨。
+  final Color ringTrack;
+
+  /// 指标小块的底。
+  final Color tileFill;
+
+  /// 指标小块的数值字色。
+  final Color tileValue;
+
+  /// 指标小块的标签字色。
+  final Color tileLabel;
 }

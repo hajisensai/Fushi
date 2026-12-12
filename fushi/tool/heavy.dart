@@ -46,7 +46,9 @@
 //     build) also holds this checkout's worktree lock while it runs.
 //
 // A bare flutter / dart is resolved like the other repo tools (FUSHI_FLUTTER,
-// FLUTTER_ROOT, the SDK running this script, PATH) and refused before
+// the checkout's Flutter SDK entry -- built / reused first by
+// flutter_sdk_store.dart --, FLUTTER_ROOT, the SDK running this script, PATH)
+// and refused before
 // queueing when that SDK is not the fushi/.fvmrc version
 // (test_flow/heavy_sdk_check.dart); a command whose executable does not
 // exist is refused before queueing as well (test_flow/heavy_command_check.dart).
@@ -98,12 +100,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'flutter_sdk_store.dart'
+    show FlutterSdkStoreEnv, FlutterSdkStoreException, ensureCheckoutSdk;
 import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
 import 'sched/sched_launch.dart' show schedStateDir;
 import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
+import 'sched/sched_remote_nodes.dart' show schedNodeHealthNow;
 import 'sched/sched_stats.dart';
 import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedWork;
 import 'test_flow/bounded_log.dart';
@@ -154,6 +159,19 @@ Future<void> main(List<String> args) async {
   final HeavyCallerWatch caller = HeavyCallerWatch.forThisProcess();
   final List<String> own = args.sublist(0, sep);
   final String? checkout = locateCheckoutRoot();
+  // This checkout's Flutter SDK entry first (flutter_sdk_store.dart: the
+  // installed SDK + this checkout's patch set, content-addressed; a no-op
+  // when the recorded one is current): a bare flutter / dart below resolves
+  // to it, and a checkout / merge may have changed ci/patches since.
+  if (checkout != null &&
+      File('$checkout/fushi/tool/flutter_sdk_store.dart').existsSync()) {
+    try {
+      await ensureCheckoutSdk(FlutterSdkStoreEnv.fromEnvironment(checkout));
+    } on FlutterSdkStoreException catch (e) {
+      stderr.writeln('heavy: Flutter SDK entry: ${e.message}');
+      exit(kHeavyCannotStartExit);
+    }
+  }
   final HeavySdkCheck sdk = checkHeavyCommandSdk(
     args.sublist(sep + 1),
     pinned: checkout == null ? null : readPinnedFlutterVersion(checkout),
@@ -227,9 +245,14 @@ Future<void> main(List<String> args) async {
           now: DateTime.now(),
         );
   if (book.why case final String why) stderr.writeln('heavy: $why');
+  // The kind's ceiling goes to the scheduler (what a batch books and is
+  // held to on another machine); here the command's own job holds it to
+  // book.capMb, this machine's whole limit (heavy_budget.dart
+  // heavyLocalCeilingMb) -- this process stays outside that ceiling
+  // (BUG-5877).
   final HeavyNeed need = HeavyNeed(
     kind: classified.kind,
-    capMb: book.capMb,
+    capMb: capOverride ?? classified.capMb,
     bookMb: book.bookMb,
     worktreeExclusive: classified.worktreeExclusive,
     light: classified.light,
@@ -277,6 +300,9 @@ Future<void> main(List<String> args) async {
     staticMb: staticMb,
     capOverride: capOverride,
     need: need,
+    // A tool that caps its own commands is not capped as a whole: it is
+    // the one watching them (heavy_budget.dart capsItsOwnCommands).
+    commandCapMb: classified.capsItsOwnCommands ? null : book.capMb,
     bookMeasured: book.measured,
     memScope: memScope,
     remoteTestMemScope: testPlan?.remoteMemScope,
@@ -287,22 +313,22 @@ Future<void> main(List<String> args) async {
     startTree: cache?.tree,
     typical: heavyTypicalRuns(recent),
   );
-  // A whole-app analyze goes out as its parts, each a heavy run of its own
-  // (test_flow/heavy_analyze_split.dart): this process only waits for them.
-  // It still joins a Job, without a memory ceiling (each part's own run
-  // joins its own, nested, under its own ceiling): if this process is
-  // ended, closing that Job ends every part with it, instead of leaving
-  // them queued and booked as orphans.
+  // Joined before anything runs: everything this process starts lives in
+  // this Job (below-normal priority, whatever is left killed when this
+  // process ends). It has no memory ceiling: the command is held to the
+  // run's ceiling in a job of its own (_LocalRun, the scheduler job's local
+  // batches), and this process -- which records the verdict, the peak and
+  // the history line -- stays outside it (test_flow/heavy_job.dart
+  // joinHeavyJob, BUG-5877). A whole-app analyze goes out as its parts,
+  // each a heavy run of its own (test_flow/heavy_analyze_split.dart): if
+  // this process is ended, closing the Job ends every part with it,
+  // instead of leaving them queued and booked as orphans.
   final HeavyOffload? offload = run._offloadPlan();
   final List<String>? parts = await run._analyzeParts(offload);
+  run.job = joinHeavyJob(log: (String l) => stderr.writeln(l));
   if (parts != null) {
-    run.job = joinHeavyJob(null, log: (String l) => stderr.writeln(l));
     exit(await run.settle(await run._splitAnalyze(parts)));
   }
-  // Joined before anything starts: the run here, and the scheduler job's
-  // local batches, live in this Job (below-normal priority, memory ceiling,
-  // whatever is left killed when this process ends).
-  run.job = joinHeavyJob(need.capMb, log: (String l) => stderr.writeln(l));
   exit(await run.settle(await run.run(offload)));
 }
 
@@ -320,6 +346,7 @@ class _Heavy {
     required this.staticMb,
     required this.capOverride,
     required this.need,
+    required this.commandCapMb,
     required this.bookMeasured,
     required this.memScope,
     required this.remoteTestMemScope,
@@ -349,6 +376,13 @@ class _Heavy {
   final int staticMb;
   final int? capOverride;
   final HeavyNeed need;
+
+  /// The memory ceiling of the command's own job on this machine ([need]'s
+  /// kind ceiling is for the other machines): heavy_history.dart
+  /// heavyLocalBook. Null for a tool that caps its own commands
+  /// (heavy_budget.dart capsItsOwnCommands). This process is never under
+  /// it (test_flow/heavy_job.dart joinHeavyJob).
+  final int? commandCapMb;
 
   /// [need]'s booking is what runs of this class measured here
   /// (heavy_history.dart heavyMeasuredBookMb), not an estimate: the
@@ -644,7 +678,7 @@ class _Heavy {
             ? staticMb
             : null,
         peakMb: peakMb,
-        capMb: need.capMb,
+        capMb: commandCapMb,
         cwd: checkout,
         scope: memScope,
       ),
@@ -1135,8 +1169,9 @@ class _LocalRun {
 
   /// Every attempt's process, tied to all it starts
   /// (test_flow/step_processes.dart): ended whole when it exits, is cut off
-  /// or killed.
-  final StepProcesses _steps = StepProcesses();
+  /// or killed, and held to the run's ceiling in a job of its own -- the
+  /// peak this run reports is that job's, this process not in it.
+  late final StepProcesses _steps = StepProcesses(capMb: h.commandCapMb);
   int? peakMb;
   Duration? ran;
 
@@ -1188,7 +1223,8 @@ class _LocalRun {
     final String label = h.label;
     final List<String> command = h.command;
     final String? checkout = h.checkout;
-    // This process's Job Object: the command's whole tree (CPU time, peak).
+    // This process's Job Object: everything it started (the guard's CPU
+    // time); the command's peak is its own job's (_steps).
     final HeavyJob? job = h.job;
     // The libraries were made to match before the queue, but another entry
     // point of this checkout may have swapped them while this run waited.
@@ -1389,7 +1425,8 @@ class _LocalRun {
         : idleCut
         ? kHeavyIdleExit
         : exited;
-    final int? peak = peakMb = job?.peakMb();
+    final int? peak = peakMb = _steps.peakMb();
+    final int? cap = h.commandCapMb;
     h._record(
       HeavyRanWhere.here,
       queued,
@@ -1409,12 +1446,13 @@ class _LocalRun {
       'heavy: $label -> exit $code'
       '${skipReason != null ? ' (no lease: $skipReason)' : ', slot $slot'}'
       ', waited ${waited.inSeconds} s, ran ${ranSw.elapsed.inSeconds} s'
-      '${peak != null ? ', peak $peak MB of ${h.need.capMb} MB cap' : ''}',
+      '${peak == null ? '' : ', peak $peak MB'}'
+      '${peak != null && cap != null ? ' of $cap MB cap' : ''}',
     );
-    if (peak != null && heavyCapHit(peak, h.need.capMb)) {
+    if (peak != null && cap != null && heavyCapHit(peak, cap)) {
       stderr.writeln(
         'heavy: MEMORY CAP HIT -- failures in this run can come '
-        'from the ${h.need.capMb} MB ceiling, not from the code. Narrow the '
+        'from the $cap MB ceiling, not from the code. Narrow the '
         'run (fewer files, lower --concurrency) or raise --cap-mb.',
       );
     }
@@ -1610,6 +1648,10 @@ void _stats(int days) {
         ),
         since: since,
         until: DateTime.now(),
+        health: schedNodeHealthNow(
+          Directory('${heavyStateDir().path}/remote-nodes'),
+          nowUs: DateTime.now().microsecondsSinceEpoch,
+        ),
       ),
     );
 }

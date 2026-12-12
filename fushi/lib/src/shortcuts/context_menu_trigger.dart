@@ -191,7 +191,14 @@ class ContextMenuTrigger extends StatelessWidget {
           return;
         }
         dispatchClaimedMouseAction(event, () {
-          invoke(event.position);
+          // 不论 [onInvoke] 是否经 [contextMenuInvoker] 包过，同步执行期间都能经
+          // [activeContextMenuAnchor] 读到按下坐标：下游的条目菜单 / 动作菜单
+          // （`showMediaItemActions` / `showFushiActionMenu`）据此在指针处弹右键
+          // 菜单，不必每个入口都记得把坐标一路传下去。
+          runWithContextMenuAnchor(
+            event.position,
+            () => invoke(event.position),
+          );
           return true;
         });
       },

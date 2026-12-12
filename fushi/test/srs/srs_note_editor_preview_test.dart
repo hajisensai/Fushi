@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ai/ai_srs_field_assistant.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_sheet.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
@@ -322,6 +322,25 @@ void main() {
     });
   }
 
+  // PR #4956 审查：「确认删除」改走只动「已删除 + 待裁决」笔记的裁决后，顶栏「删除」不能跟着变成空操作。
+  testWidgets('顶栏删除：没删的笔记确认后真的删掉', (WidgetTester tester) async {
+    final SrsDbStore store = await _open(tester);
+    final String note = await _note(tester, store, <String, String>{
+      'Term': '食べる',
+    });
+    await _pump(tester, store, note, size: const Size(1280, 1600));
+    if (_key('srs_note_delete').evaluate().isEmpty) {
+      await tester.tap(find.byKey(kFushiHeaderOverflowMenuKey));
+      await _settle(tester, rounds: 4);
+    }
+    await tester.tap(_key('srs_note_delete'));
+    await _settle(tester, rounds: 4);
+    await tester.tap(find.text(t.srs_note_delete).last);
+    await _settle(tester);
+    expect((await _db(tester, () => store.note(note)))!.deletedAt, isNotNull);
+    await _unmount(tester);
+  });
+
   testWidgets('字段名翻译 + ⓘ 展开说明与制卡来源', (WidgetTester tester) async {
     final SrsDbStore store = await _open(tester);
     final String note = await _note(tester, store, <String, String>{
@@ -396,7 +415,7 @@ void main() {
     tester.view.physicalSize = const Size(900, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final List<(AiSrsFieldTask, String)> calls = <(AiSrsFieldTask, String)>[];
+    final List<AiSrsFieldPrompt> calls = <AiSrsFieldPrompt>[];
     String? result;
     await tester.pumpWidget(
       TranslationProvider(
@@ -412,11 +431,24 @@ void main() {
                       fieldLabel: 'Sentence translation',
                       fieldName: 'SentenceTranslation',
                       current: 'old',
-                      run: (AiSrsFieldTask task, String instruction) async {
-                        calls.add((task, instruction));
-                        return const AiSrsFieldSuggestion(
-                          value: 'I go <b>every day</b>.',
-                        );
+                      note: () => const AiSrsFieldNoteContext(
+                        noteTypeName: 'T',
+                        fields: <SrsFieldDef>[
+                          SrsFieldDef(id: 'f0', name: 'Sentence', ord: 0),
+                          SrsFieldDef(
+                            id: 'f1',
+                            name: 'SentenceTranslation',
+                            ord: 1,
+                          ),
+                        ],
+                        valuesById: <String, String>{'f0': '毎日<b>通う</b>'},
+                        targetFieldId: 'f1',
+                        outputLanguage: 'English',
+                      ),
+                      send: (AiSrsFieldPrompt prompt) async {
+                        calls.add(prompt);
+                        return '{"value": "I go <b>every day</b>.", '
+                            '"explanation": "direct"}';
                       },
                     );
                   },
@@ -432,7 +464,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(_key('srs-field-ai-run'));
     await tester.pumpAndSettle();
-    expect(calls.single.$1, AiSrsFieldTask.translate, reason: '翻译字段默认翻译');
+    expect(
+      calls.single.user,
+      startsWith('Translate the example sentence'),
+      reason: '翻译字段默认翻译',
+    );
     expect(find.text('I go every day.'), findsOneWidget);
     await tester.tap(_key('srs-field-ai-append'));
     await tester.pumpAndSettle();

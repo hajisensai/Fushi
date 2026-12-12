@@ -338,11 +338,11 @@ void main() {
     ///     * **reveal=false**（暂停态 / 跟随音频关 / 还没按过播放）：只加高亮 class、
     ///       不动视口、不打点、不排补刷 → 可见区间没变，本来就不该 arrive。
     ///  4. 关书 `onSourcePagePop`（reader_fushi_page.dart）：
-    ///     `await _syncAndFlushPosition()` → `_flushReadingStats()`，**不碰账本**
+    ///     `await _syncAndFlushPosition()` → `_studyClock.flush()`，**不碰账本**
     ///     （BUG-2264：关书不是翻走，站着的那页下次打开翻走时才计）。退出探针
     ///     `_syncPositionFromWebViewProgress`（navigation.part.dart）**只写 `_lastProgress*`
     ///     / 恢复锚，不碰账本**——全语料唯一的 `arrive` 点是 `_refreshProgress`。
-    ///     `dispose()` 随后 `_studyClock?.detach()` 只停表，并 cancel
+    ///     `dispose()` 随后 `_studyClock.dispose()`（时钟 detach）只停表，并 cancel
     ///     `_revealProgressRefreshTimer`，未到期的补刷永不执行。
     ///
     /// 结论：**关书时站着的那页一律不计**；250ms 内关书连拖前那页都还站着（拖后那页

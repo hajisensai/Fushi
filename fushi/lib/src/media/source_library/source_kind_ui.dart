@@ -4,7 +4,8 @@
 ///
 /// [sourceKindUiOf] 对 [SourceLibraryKind] 穷举：新加一个种类不在这里表态就编译不过；
 /// 表态与登记里的「app 已接」不一致由 `source_kind_registry_alignment_test.dart` 判红。
-/// 来源页、自动扫描、首页、ctl 都按这张表分派，不再按落库串比较。
+/// 来源页、自动扫描、首页、ctl 都按这张表分派，不再按落库串比较。一个模块可以有多种
+/// 来源（书库 = 书 + 有声书文件夹），模块 → 种类走 [sourceKindsOfModule]。
 ///
 /// 与设计系统无关：纯数据。
 library;
@@ -28,6 +29,8 @@ final class SourceKindUi {
     required this.privacy,
     required this.folderImportAsSourceHint,
     required this.inboxFolderName,
+    this.addFolderTitle,
+    this.addFolderHint,
   });
 
   /// 来源所属的功能模块；模块关掉时来源不显示、不自动扫描。
@@ -57,7 +60,7 @@ final class SourceKindUi {
   /// 本地来源可整源生成字幕（音乐）。
   final bool musicSubtitleGeneration;
 
-  /// 来源级私密开关（会进排行榜 / Bangumi 的条目才有意义）。
+  /// 来源级私密开关（条目挂来源外键、出站路径按来源判私密的种类才有意义）。
   final bool privacy;
 
   /// 「导入文件夹（仅此一次）」里「设为常驻来源」的提示语；null = 本种类没有这个入口。
@@ -65,6 +68,14 @@ final class SourceKindUi {
 
   /// iOS 收件箱的子目录名（不翻译）；null = 收件箱不收本种类。
   final String? inboxFolderName;
+
+  /// 来源页「添加来源」里本种类的本地文件夹选项标题。模块的主种类（[sourceKindsOfModule]
+  /// 的第一个）为 null，用通用的「本地文件夹」；同模块的其余种类必须给（守卫
+  /// `source_kind_registry_alignment_test.dart`），否则同一个选择框里分不出加的是哪种。
+  final String Function()? addFolderTitle;
+
+  /// 与 [addFolderTitle] 配套的副文案；null = 不显示。
+  final String Function()? addFolderHint;
 }
 
 /// [kind] 在 app 上的 UI 能力；app 上没接的种类（登记里不是 [SourceKindHosted]）返回 null。
@@ -122,8 +133,9 @@ SourceKindUi? sourceKindUiOf(SourceLibraryKind kind) => switch (kind) {
     audioCdImport: false,
     bookAudiobooks: false,
     musicSubtitleGeneration: true,
-    // 音乐不上传任何公开路径。
-    privacy: false,
+    // 曲目挂来源外键，来源级私密管得到（Discord 动态 / 年度总结按曲目判，散曲没有专辑、
+    // 只能靠这一级；拍板 pr4659：私密是所有种类都有的）。
+    privacy: true,
     folderImportAsSourceHint: null,
     // 视频页的 `Video` 收纯音频并交给音乐库，音乐不单列。
     inboxFolderName: null,
@@ -144,9 +156,48 @@ SourceKindUi? sourceKindUiOf(SourceLibraryKind kind) => switch (kind) {
     // iOS 上游戏模块只是串流接收端，本机没有游戏导入管线。
     inboxFolderName: null,
   ),
-  // 登记里 app 侧延后：app 的有声书随书源挂载。
-  SourceLibraryKind.audiobook => null,
+  // 拍板 design-arch-audiobook-kind（选 a）：有声书文件夹是书库模块下的第二种来源，
+  // 与书来源同一个来源页 / 列表（[sourceKindsOfModule]），「添加来源」多一项。
+  SourceLibraryKind.audiobook => SourceKindUi(
+    module: ModuleId.books,
+    countLabel: (int n) => t.media_source_count_audiobook(n: n),
+    videoScrape: false,
+    videoGrouping: false,
+    videoDownloadTarget: false,
+    pureAudioToMusic: false,
+    audioCdImport: false,
+    // 有声书来源里只有音频的书不导入（引擎 `importAudiobookSource` 计入缺字幕），
+    // 没有书可交给转录队列；「书配上有声书音频」是书来源的能力。
+    bookAudiobooks: false,
+    musicSubtitleGeneration: false,
+    // 正文落 `epub_books` 且带 `sourceId`，与书来源同样进排行榜 / Bangumi。
+    privacy: true,
+    // 「导入文件夹（仅此一次）」与收件箱是书来源的入口（书库模块的主种类）。
+    folderImportAsSourceHint: null,
+    inboxFolderName: null,
+    addFolderTitle: () => t.media_source_add_audiobook_folder,
+    addFolderHint: () => t.media_source_add_audiobook_folder_hint,
+  ),
 };
+
+/// [module] 下 app 已接的来源种类，按枚举顺序；第一个是这个模块的**主种类**（导入页的
+/// 「导入文件夹」「收件箱」「网络共享」都落在它上面）。来源页按这张表列出模块下全部
+/// 种类的来源，「添加来源」为主种类之外的种类各多一项。没有来源的模块返回空表。
+List<SourceLibraryKind> sourceKindsOfModule(ModuleId module) =>
+    <SourceLibraryKind>[
+      for (final SourceLibraryKind kind in SourceLibraryKind.values)
+        if (sourceKindUiOf(kind)?.module == module) kind,
+    ];
+
+/// 与 [kind] 同列在一个来源页里的种类（同模块的全部种类，含它自己）；app 上没接的种类
+/// 只有它自己。「添加本地文件夹」的去重与排序按这一组算：同一个根不该被书来源与有声书
+/// 文件夹各登记一次、把同一批文件导入两遍。
+List<SourceLibraryKind> sourceKindsListedWith(SourceLibraryKind kind) {
+  final SourceKindUi? ui = sourceKindUiOf(kind);
+  return ui == null
+      ? <SourceLibraryKind>[kind]
+      : sourceKindsOfModule(ui.module);
+}
 
 /// [mediaKind] 落库串对应的 app UI 能力；未知串或 app 上没接的种类返回 null。
 SourceKindUi? sourceKindUiOfDbValue(String mediaKind) {

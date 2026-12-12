@@ -33,7 +33,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuAnchorPosition, fushiMenuPointerPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiPopupMenuItem;
@@ -57,31 +57,13 @@ Color appleDownloadToneColor(BuildContext context, DownloadTaskTone tone) {
   };
 }
 
-/// 把锚点矩形（overlay 坐标）换成 [showFushiMenu] 的位置。
-RelativeRect appleDownloadMenuPosition(BuildContext anchor, {Offset? at}) {
-  final RenderObject? box = anchor.findRenderObject();
-  final RenderObject? overlay = Navigator.of(
-    anchor,
-  ).overlay?.context.findRenderObject();
-  if (box is! RenderBox || overlay is! RenderBox) {
-    return RelativeRect.fill;
-  }
-  final Rect rect = at != null
-      ? Rect.fromLTWH(
-          overlay.globalToLocal(at).dx,
-          overlay.globalToLocal(at).dy,
-          0,
-          0,
-        )
-      : Rect.fromPoints(
-          box.localToGlobal(Offset.zero, ancestor: overlay),
-          box.localToGlobal(
-            box.size.bottomRight(Offset.zero),
-            ancestor: overlay,
-          ),
-        );
-  return RelativeRect.fromRect(rect, Offset.zero & overlay.size);
-}
+/// [showFushiMenu] 的位置：右键给了指针点 [at]（窗口坐标）就锚在那一点，否则锚在
+/// [anchor] 控件上。换算到菜单路由的 Overlay 由 showFushiMenu 做。
+PopupMenuPositionBuilder appleDownloadMenuPosition(
+  BuildContext anchor, {
+  Offset? at,
+}) =>
+    at != null ? fushiMenuPointerPosition(at) : fushiMenuAnchorPosition(anchor);
 
 /// 行首图标方块：iOS 40 / macOS 28（乘 [fushiAppleMacScale]），中性 systemFill
 /// 底 + label 色字形；有封面时换 2:3 小封面。
@@ -325,7 +307,7 @@ class _AppleDownloadTaskRowState extends State<AppleDownloadTaskRow> {
     if (!mounted) return;
     final String? id = await showFushiMenu<String>(
       context: context,
-      position: appleDownloadMenuPosition(context, at: at),
+      positionBuilder: appleDownloadMenuPosition(context, at: at),
       items: _menuItems(context),
     );
     if (id == null || !mounted) return;

@@ -1,13 +1,22 @@
-# 合并时收口 BUG 号撞号（2026-10-13）。
+# 合并时收口 BUG 号撞号（2026-10-13），并且是 docs/BUGS.md 索引唯一的写入方（2026-12-08）。
+#
+# 索引是派生物：PR 只增改 docs/bugs/ 下的单文件，不改 docs/BUGS.md 的索引区（bug.dart 的
+# new / renumber / settle 在分支上都不写它，reindex 不在 develop 尖端就拒跑）。索引只在这里、
+# 站在最新的 develop 尖端上重建。以前每条 PR 各自 reindex，GitHub 网页合并不认本地合并驱动
+# fushi-bugs-index，develop 上一有人改索引，所有同样改过它的 PR 都变成 CONFLICTING，合一次
+# develop 就要在新 head 上重跑一整轮 gate（#5017 两次 gate 全绿仍卡在合并）。
 #
 # 取号（`tool/bug.dart new`）不加锁，也不再遍历全部分支 / 工作区——只看本地与
 # origin/develop。并发分支各自取到同一个号是常态；它们先后合进 develop 后，这里在
 # **最新的 develop 尖端**上跑 `bug.dart settle`：每组同号文件里最早进入 develop 首父链
 # （`git log --first-parent --diff-filter=A`）的那份保留原号，其余依次改到下一个空号
 # （文件名 / 正文 H2 / 它进入 develop 那次合并改动里的引用一起改，范围外文件断言一字未变），
-# 再重建 docs/BUGS.md 索引（本地合并走按索引行的合并驱动 fushi-bugs-index；没注册驱动的合并
-# 留下的乱序 / 重复行在这里一并理顺）。
+# 再重建 docs/BUGS.md 索引并 `check --index`（索引与 docs/bugs/ 逐字同步——这是 develop 上的
+# 索引一致性检查；PR 上不查，PR 的索引区按设计停在分叉点）。旧流程留下、改过索引区的 PR
+# 合进来后留下的乱序 / 重复行也在这里一并理顺。
 # 没有改动就什么都不提交。
+#
+# 触发路径带 tool/bug.dart：索引版式在那里，改了版式也要在 develop 上重建一次。
 #
 # 判据是无状态的，不用 `github.event.before` / `github.sha`：
 #   · concurrency 组只保留一个排队中的 run，挨着来的多次 push 会把中间那次的 run 取消；
@@ -19,8 +28,10 @@
 # 推送用乐观并发：push 被拒（develop 在本轮期间又前进了）就丢掉本轮结果，重新 fetch 尖端、
 # 整轮 settle 重算后再推——不 rebase 旧结果（旧结果的号是按旧尖端算的，rebase 过去就是错号）。
 #
-# 用 GITHUB_TOKEN 推回 develop：本仓刻意不设分支保护（日常直推 develop），所以推得进去；
-# GITHUB_TOKEN 推送不会再触发 workflow，不会自我循环。
+# 推回 develop 用部署密钥（develop-push 环境的 DEVELOP_PUSH_KEY）：develop 有 ruleset「develop:
+# CI 红就不能合」（只收 PR），bypass 名单里只有部署密钥（见 docs/agent/rules-detail.md「合并走
+# 集成 PR」）。部署密钥的推送会触发 workflow（GITHUB_TOKEN 的不会），所以提交信息带 [skip ci]，
+# 不自我循环、也不为一次改号白跑 develop 的整套 push CI。
 name: Settle BUG numbers
 
 on:
@@ -29,9 +40,10 @@ on:
     paths:
       - 'docs/bugs/**'
       - 'docs/BUGS.md'
+      - 'tool/bug.dart'
 
 permissions:
-  contents: write
+  contents: read
 
 # 只是省掉同时跑两份的重复功：正确性不靠它（排队的 run 会被替换掉，见文件头），
 # 靠的是每轮都从最新尖端整轮重算 + 推送被拒就重来。
@@ -42,13 +54,14 @@ concurrency:
 jobs:
   settle:
     runs-on: ubuntu-latest
+    environment: develop-push
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env:
           FUSHI_CI_EFFECT: none
         with:
-          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          # 推送不用 token（用部署密钥），token 也不留在 .git/config。
           persist-credentials: false
           ref: develop
           # 首父链判据要完整历史。
@@ -64,12 +77,20 @@ jobs:
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: publish
-          GH_TOKEN: ${{ github.token }}
+          DEVELOP_PUSH_KEY: ${{ secrets.DEVELOP_PUSH_KEY }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # checkout 不留 token（persist-credentials: false），只有这一步拿它推送。
-          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          # develop 有 ruleset「develop: CI 红就不能合」（只收 PR）。它的 bypass 名单里只有部署密钥：
+          # 用户仓库的 ruleset 不许把 GitHub Actions 集成列进 bypass，GITHUB_TOKEN 推不进去。密钥是
+          # develop-push 环境的密钥，环境只放行 develop 上的 run（PR / 别的分支上的 workflow 拿不到）。
+          # GitHub 的 SSH 主机公钥写死（gh api meta 的 ssh_keys），不在运行时 keyscan。
+          key="$RUNNER_TEMP/develop-push-key"
+          known="$RUNNER_TEMP/github-known-hosts"
+          ( umask 077 && printf '%s\n' "$DEVELOP_PUSH_KEY" > "$key" )
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$known"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$known -o StrictHostKeyChecking=yes"
+          remote="git@github.com:${REPO}.git"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           for attempt in 1 2 3 4 5; do
@@ -78,13 +99,14 @@ jobs:
             git reset --quiet --hard origin/develop
             git clean --quiet -fd
             # --scan：新号同时避开其它在飞分支上已占的号，少一轮连环改号。
+            # HEAD 就在 origin/develop 上：settle 收口撞号后重建索引并 check --index（不同步退非 0）。
             dart tool/bug.dart settle --base origin/develop --scan
             if [ -z "$(git status --porcelain)" ]; then
               echo "没有撞号，索引已同步"
               exit 0
             fi
             git add -A
-            git commit --quiet -m "chore(bugs): settle BUG number collisions on $(git rev-parse --short=9 origin/develop)"
+            git commit --quiet -m "chore(bugs): settle BUG numbers and rebuild index on $(git rev-parse --short=9 origin/develop) [skip ci]"
             if git push "$remote" HEAD:refs/heads/develop; then
               exit 0
             fi

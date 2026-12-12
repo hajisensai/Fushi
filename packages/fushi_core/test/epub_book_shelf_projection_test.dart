@@ -32,7 +32,7 @@ Future<void> _insert(
           uid: Value<String>('u_$key'),
           title: 'T $key',
           epubPath: '/m/$key.epub',
-          extractDir: '/m/$key',
+          extractDir: StoredPath.external('/m/$key'),
           chapterCount: chapterCount,
           chaptersJson: chaptersJson,
           importedAt: importedAt,

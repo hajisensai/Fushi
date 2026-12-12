@@ -27,8 +27,12 @@ Future<void> main(List<String> args) async {
   // output directory to itself -- two runs in one checkout used to fight over
   // sqlite3.dll and flutter_test.jsonl.
   final HeavyNeed need = heavyNeedFor(HeavyKind.test);
-  final HeavyJob? job = joinHeavyJob(need.capMb, log: stderr.writeln);
-  _job = job;
+  // Each test process is held to this machine's limit in a job of its own
+  // (_runFlutterTest); this tool, which records the run, is outside that
+  // ceiling (test_flow/heavy_job.dart joinHeavyJob, BUG-5877).
+  final int jobCapMb = heavyLocalJobCapMb(need.capMb);
+  _commandCapMb = jobCapMb;
+  _job = joinHeavyJob(log: stderr.writeln);
   final String label = 'flutter_test_failures -> ${options.outputDir}';
   final String? checkout = locateCheckoutRoot();
   // The prebuilt native libraries the suites load must be what this source
@@ -95,18 +99,17 @@ Future<void> main(List<String> args) async {
   final File stderrLog = File('${outputDir.path}/flutter_test_stderr.log');
 
   // A shard can run as several sequential `flutter test` processes
-  // (--max-suites-per-run, see splitIntoBatches); every other run is one batch
-  // of "no explicit files". Each batch's events are appended to the same log,
-  // each starting with the reporter's own `start` event.
-  final List<List<String>> batches;
-  if (options.fileShard == null) {
-    batches = <List<String>>[<String>[]];
-  } else {
-    final List<String> files = _shardTestFiles(options.fileShard!);
-    batches = options.maxSuitesPerRun > 0
-        ? splitIntoBatches(files, options.maxSuitesPerRun)
-        : <List<String>>[files];
-  }
+  // (--max-suites-per-run, balanced by suite time, see splitIntoBatches);
+  // every other run is one batch of "no explicit files". Each batch's events
+  // are appended to the same log, each starting with the reporter's own
+  // `start` event.
+  final List<List<String>> batches = options.fileShard == null
+      ? <List<String>>[<String>[]]
+      : _shardBatches(
+          options.fileShard!,
+          timingsPath: options.suiteTimingsPath,
+          maxSuitesPerRun: options.maxSuitesPerRun,
+        );
 
   final IOSink logSink = jsonLog.openWrite();
   final IOSink stderrSink = stderrLog.openWrite();
@@ -120,7 +123,13 @@ Future<void> main(List<String> args) async {
       );
     }
     final ({int exitCode, FlutterTestRunSummary summary}) run = await _runBatch(
-      <String>['test', '--reporter', 'json', ...options.flutterTestArgs],
+      <String>[
+        // The JSON events are both the verdict and flutter_test.jsonl.
+        'test',
+        '--reporter',
+        'json',
+        ...options.flutterTestArgs,
+      ],
       batches[i],
       logSink: logSink,
       stderrSink: stderrSink,
@@ -131,7 +140,7 @@ Future<void> main(List<String> args) async {
   }
   await logSink.close();
   await stderrSink.close();
-  final int? peak = job?.peakMb();
+  final int? peak = _peakMb;
   await lease.release(exitCode: exitCode, peakMb: peak, ran: held.elapsed);
   await entry.close();
   // A holder of the machine-wide queue like a heavy.dart run: one history
@@ -152,9 +161,9 @@ Future<void> main(List<String> args) async {
       ),
     );
   }
-  if (peak != null && heavyCapHit(peak, need.capMb)) {
+  if (peak != null && heavyCapHit(peak, jobCapMb)) {
     stderr.writeln(
-      'heavy: MEMORY CAP HIT ($peak MB of ${need.capMb} MB) -- '
+      'heavy: MEMORY CAP HIT ($peak MB of $jobCapMb MB) -- '
       'failures in this run can come from the ceiling, not from the code; '
       'narrow the run or lower --concurrency.',
     );
@@ -199,6 +208,12 @@ Future<void> main(List<String> args) async {
 /// the load-stall watch reads the test tree's CPU time from.
 HeavyJob? _job;
 
+/// The ceiling of each test process's own job (heavy_job.dart HeavyStepJob).
+int? _commandCapMb;
+
+/// The highest of those jobs' peaks so far: the run's peak.
+int? _peakMb;
+
 typedef _TestRun = ({
   int exitCode,
   List<String> lines,
@@ -232,7 +247,7 @@ Future<_TestRun> _runFlutterTest(
   }
   // Tied to all it starts (test_flow/step_processes.dart): a flutter_tester
   // the flutter tool outlived ends with it.
-  return inStepProcesses((StepProcesses steps) async {
+  return inStepProcesses(capMb: _commandCapMb, (StepProcesses steps) async {
     final Process process = await steps.start(
       command.first,
       command.skip(1).toList(),
@@ -284,6 +299,9 @@ Future<_TestRun> _runFlutterTest(
     await steps.end(process);
     await Future.wait(<Future<void>>[stdoutDone.future, stderrDone.future]);
     guard.stop();
+    final int? peak = steps.peakMb();
+    final int? most = _peakMb;
+    if (peak != null && (most == null || peak > most)) _peakMb = peak;
     return (
       exitCode: exitCode,
       lines: jsonLines,
@@ -353,6 +371,7 @@ class _FlutterTestFailureOptions {
     required this.fileShard,
     required this.waitMaxMinutes,
     required this.maxSuitesPerRun,
+    required this.suiteTimingsPath,
   });
 
   final String outputDir;
@@ -369,6 +388,11 @@ class _FlutterTestFailureOptions {
   /// of at most this many suites each (see [splitIntoBatches]); 0 = one run.
   final int maxSuitesPerRun;
 
+  /// With `--file-shard`: the timing table the partition is balanced by
+  /// (test_flow/suite_timings.dart); null = the checked-in one. Every shard
+  /// of one run must be given the same table.
+  final String? suiteTimingsPath;
+
   static _FlutterTestFailureOptions parse(List<String> args) {
     String outputDir = '../.codex-test/flutter-test';
     bool verboseOutput = false;
@@ -377,6 +401,7 @@ class _FlutterTestFailureOptions {
     TestFileShard? fileShard;
     int waitMaxMinutes = 0;
     int maxSuitesPerRun = 0;
+    String? suiteTimingsPath;
 
     for (final String arg in args) {
       if (arg.startsWith('--wait-max-min=')) {
@@ -415,6 +440,14 @@ class _FlutterTestFailureOptions {
           exit(kHeavyUsageExit);
         }
         maxSuitesPerRun = parsed;
+      } else if (arg.startsWith('--suite-timings=')) {
+        suiteTimingsPath = arg.substring('--suite-timings='.length);
+        if (!File(suiteTimingsPath).existsSync()) {
+          // A missing table would silently fall back to estimates and give
+          // this shard a partition different from its siblings'.
+          stderr.writeln('--suite-timings: no such file: $suiteTimingsPath');
+          exit(kHeavyUsageExit);
+        }
       } else if (arg == '--verbose-output') {
         verboseOutput = true;
       } else {
@@ -422,9 +455,13 @@ class _FlutterTestFailureOptions {
       }
     }
 
-    if (maxSuitesPerRun > 0 && fileShard == null) {
-      // Batching needs the explicit file list that only --file-shard builds.
-      stderr.writeln('--max-suites-per-run needs --file-shard');
+    if ((maxSuitesPerRun > 0 || suiteTimingsPath != null) &&
+        fileShard == null) {
+      // Batching and the timing table need the explicit file list that only
+      // --file-shard builds.
+      stderr.writeln(
+        '--max-suites-per-run / --suite-timings need --file-shard',
+      );
       exit(kHeavyUsageExit);
     }
 
@@ -436,45 +473,52 @@ class _FlutterTestFailureOptions {
       fileShard: fileShard,
       waitMaxMinutes: waitMaxMinutes,
       maxSuitesPerRun: maxSuitesPerRun,
+      suiteTimingsPath: suiteTimingsPath,
     );
   }
 }
 
-/// Lists this shard's suites under `test/` (the directory `flutter test` scans
-/// by default), passed as explicit paths so the other shards' suites are never
-/// compiled here. Do not combine `--file-shard` with explicit test paths.
-/// Balanced by the measured suite times in [kSuiteTimingsPath] (see
-/// test_flow/suite_timings.dart).
-List<String> _shardTestFiles(TestFileShard shard) {
-  final Map<String, int> bytes = <String, int>{};
-  for (final FileSystemEntity entity in Directory(
-    'test',
-  ).listSync(recursive: true, followLinks: false)) {
-    if (entity is! File || !entity.path.endsWith('_test.dart')) continue;
-    bytes[entity.path.replaceAll(r'\', '/')] = entity.lengthSync();
-  }
-  final Map<String, int> timings = readSuiteTimings(File(kSuiteTimingsPath));
-  final Map<String, int> weights = suiteShardWeights(bytes, timings);
-  final List<String> selected = selectTestFileShard(weights, shard);
+/// This shard's suites under `test/` (the directory `flutter test` scans by
+/// default), cut into the batches it runs as: passed as explicit paths so the
+/// other shards' suites are never compiled here. Do not combine
+/// `--file-shard` with explicit test paths. Balanced by the measured suite
+/// times in [timingsPath] (default [kSuiteTimingsPath]; see
+/// test_flow/suite_timings.dart), the same partition `dart
+/// tool/test_file_shard.dart` prints.
+List<List<String>> _shardBatches(
+  TestFileShard shard, {
+  required String? timingsPath,
+  required int maxSuitesPerRun,
+}) {
+  final TestFilePartition partition = appTestFilePartition(
+    total: shard.total,
+    timingsPath: timingsPath,
+  );
+  final List<String> selected = partition.shards[shard.index];
   if (selected.isEmpty) {
     // An empty path list would make `flutter test` fall back to the WHOLE
     // test/ directory, silently turning this shard into a full run.
     stderr.writeln(
       'File shard ${shard.index}/${shard.total} is empty '
-      '(${weights.length} test files); lower --file-shard total.',
+      '(${partition.weights.length} test files); lower --file-shard total.',
     );
     exit(kHeavyUsageExit);
   }
-  final int timed = bytes.keys.where(timings.containsKey).length;
-  final int shardMs = selected.fold<int>(
-    0,
-    (int sum, String path) => sum + weights[path]!,
-  );
   stdout.writeln(
     'File shard ${shard.index}/${shard.total}: '
-    '${selected.length} of ${weights.length} test files, '
-    '~${(shardMs / 60000).toStringAsFixed(1)} suite-minutes '
-    '($timed of ${bytes.length} suites have a measured time)',
+    '${selected.length} of ${partition.weights.length} test files, '
+    '~${(partition.predictedMs(selected) / 60000).toStringAsFixed(1)} '
+    'suite-minutes (${partition.measured} of ${partition.weights.length} '
+    'suites have a measured time in ${timingsPath ?? kSuiteTimingsPath})',
   );
-  return selected;
+  final List<List<String>> batches = maxSuitesPerRun > 0
+      ? splitIntoBatches(selected, partition.weights, maxSuitesPerRun)
+      : <List<String>>[selected];
+  if (batches.length > 1) {
+    stdout.writeln(
+      'Batches (predicted suite-minutes): '
+      '${batches.map((List<String> b) => (partition.predictedMs(b) / 60000).toStringAsFixed(1)).join(' / ')}',
+    );
+  }
+  return batches;
 }

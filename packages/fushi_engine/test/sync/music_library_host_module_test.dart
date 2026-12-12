@@ -91,7 +91,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'Title $uid',
           albumUid: Value<String?>(albumUid),
           trackNo: Value<int?>(trackNo),
@@ -128,7 +128,9 @@ void main() {
             albumUid: 'alb1',
             title: 'First Album',
             albumArtistCredit: const Value<String?>('Aimer'),
-            coverPath: Value<String?>(cover.path),
+            coverPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(cover.path),
+            ),
             addedAt: 1,
             updatedAt: 5,
           ),
@@ -851,7 +853,13 @@ void main() {
       expect(r.bytes.status, 200);
       final List<String> args = ffmpegCalls.single;
       expect(args, containsAllInOrder(<String>['-ss', '60.000', '-i']));
-      expect(args, contains('${tmp.path}/bd/BDMV/PLAYLIST/00800.mpls'));
+      // 根外路径存规范形（BUG-5878）：交给 ffmpeg 的是同一文件的规范写法。
+      expect(
+        args,
+        contains(
+          canonicalExternalPath('${tmp.path}/bd/BDMV/PLAYLIST/00800.mpls'),
+        ),
+      );
       expect(args, containsAllInOrder(<String>['-c:a', 'flac']));
       // 第二次取流命中缓存，不再跑 ffmpeg。
       await play('disc');
@@ -878,7 +886,7 @@ void main() {
         ffmpegCalls.single,
         containsAllInOrder(<String>['-c:a', 'aac', '-b:a', '128k']),
       );
-      expect(ffmpegCalls.single, contains(song1.path));
+      expect(ffmpegCalls.single, contains(canonicalExternalPath(song1.path)));
 
       await play(
         'net',

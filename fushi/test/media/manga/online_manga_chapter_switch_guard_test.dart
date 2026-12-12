@@ -4,15 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/source_guard.dart';
 
-/// BUG-1924 的两条链路不变式。两者都住在私有 `State` 方法里，行为测试够不到
-/// （`_openShelfChapter` / 两个 `catch` 分支都不是可从外部驱动的 API），所以在
-/// 源码层钉住。
+/// BUG-1924 的两条链路不变式。两者都住在装载链内部，行为测试够不到
+/// （`MangaChapterLoader.openShelfChapter` 要真源站、两个 `catch` 分支都不是可从
+/// 外部驱动的 API），所以在源码层钉住。
 void main() {
   test('书架在线章必须显式给 initialPage，不得回落到书级 reader_positions', () {
     final String source = File(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
     ).readAsStringSync();
-    final String body = methodBody(source, 'Future<void> _openShelfChapter({');
+    final String body = methodBody(source, 'Future<void> openShelfChapter({');
     final String code = maskComments(body);
 
     // 关键判据：声明必须是**非空** `int`。写成 `int? initialPage;` 时，未读章

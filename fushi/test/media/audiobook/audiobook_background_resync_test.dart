@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -267,53 +268,53 @@ void main() {
       );
     });
 
-    test('BUG-3891：插图停留秒数可自定义（不再只有 0/5/10/15），超上限夹住并持久', () async {
+    test('BUG-3891：插图停留秒数可自定义（不再只有 0/5/10/15），存值规整进 0–60', () {
+      expect(normalizeAudiobookImagePauseSec(37), 37, reason: '旧实现夹到 15');
+      expect(normalizeAudiobookImagePauseSec(999), kAudiobookImagePauseSecMax);
+      expect(normalizeAudiobookImagePauseSec(-3), 0);
+    });
+
+    test('拍板台 SKqOPc00k6：控制器现读注入的全局秒数，改值对正在播的书立即生效', () async {
       final AudiobookPlayerController c = await _playingController();
-      final List<int> persisted = <int>[];
-      c.onImagePausePersist = (int sec) async => persisted.add(sec);
+      int global = 0;
+      c.imagePauseSecReader = () => global;
 
-      c.setImagePauseSec(37);
-      expect(c.imagePauseSec.value, 37, reason: '旧实现夹到 15，自定义秒数被吃掉');
-      c.setImagePauseSec(999);
-      expect(c.imagePauseSec.value, AudiobookPlayerController.maxImagePauseSec);
-      c.setImagePauseSec(-3);
-      expect(c.imagePauseSec.value, 0);
-      expect(persisted, <int>[
-        37,
-        AudiobookPlayerController.maxImagePauseSec,
-        0,
-      ]);
-
-      c.setImagePauseSec(37);
       c.triggerImagePause();
       await pumpEventQueue();
-      expect(c.isImagePaused, isTrue, reason: '自定义秒数照常驱动插图停留');
+      expect(c.isImagePaused, isFalse, reason: '全局关着：不停留');
+
+      global = 37;
+      c.triggerImagePause();
+      await pumpEventQueue();
+      expect(c.isImagePaused, isTrue, reason: '设置改成 37 秒，同一个会话下一张图就停留');
       expect(c.isPlaying, isFalse);
       c.dispose();
     });
 
     test('BUG-3891：默认关，从关往上调一档直接到 5 秒，往下逐秒减到关', () {
-      expect(AudiobookPlayerController.imagePauseOnSec, 5);
+      expect(kAudiobookImagePauseOnSec, 5);
       // 步进器从 0 报 1：打开即 5 秒。
-      expect(AudiobookPlayerController.imagePauseStepped(0, 1), 5);
+      expect(audiobookImagePauseStepped(0, 1), 5);
       // 开着时照常 ±1。
-      expect(AudiobookPlayerController.imagePauseStepped(5, 6), 6);
-      expect(AudiobookPlayerController.imagePauseStepped(5, 4), 4);
-      expect(AudiobookPlayerController.imagePauseStepped(1, 0), 0);
+      expect(audiobookImagePauseStepped(5, 6), 6);
+      expect(audiobookImagePauseStepped(5, 4), 4);
+      expect(audiobookImagePauseStepped(1, 0), 0);
       // 关着往下仍是关。
-      expect(AudiobookPlayerController.imagePauseStepped(0, 0), 0);
+      expect(audiobookImagePauseStepped(0, 0), 0);
+      // 越界照样规整。
+      expect(audiobookImagePauseStepped(60, 61), kAudiobookImagePauseSecMax);
     });
 
     test('新建控制器（没载入过书）插图停留是关', () {
       _installFakeAudioPlatform();
       final AudiobookPlayerController c = AudiobookPlayerController();
-      expect(c.imagePauseSec.value, 0);
+      expect(c.imagePauseSec, 0);
       c.dispose();
     });
 
     test('看不见时同 DOM 插图不停留：照常播放', () async {
       final AudiobookPlayerController c = await _playingController();
-      c.setImagePauseSec(5);
+      c.imagePauseSecReader = () => 5;
       c.setReaderVisible(false);
 
       c.triggerImagePause();
@@ -326,7 +327,7 @@ void main() {
 
     test('看不见时整章插图不停留：立即返回、不暂停', () async {
       final AudiobookPlayerController c = await _playingController();
-      c.setImagePauseSec(5);
+      c.imagePauseSecReader = () => 5;
       c.setReaderVisible(false);
 
       await c.awaitImageChapterPause().timeout(const Duration(seconds: 1));
@@ -338,7 +339,7 @@ void main() {
 
     test('停留中切到后台：立即结束停留并恢复播放', () async {
       final AudiobookPlayerController c = await _playingController();
-      c.setImagePauseSec(5);
+      c.imagePauseSecReader = () => 5;
       c.triggerImagePause();
       await pumpEventQueue();
       expect(c.isImagePaused, isTrue, reason: '前提：前台照常停留');
@@ -354,7 +355,7 @@ void main() {
 
     test('整章插图停留中切到后台：停留返回（跨章序列能走完）并恢复播放', () async {
       final AudiobookPlayerController c = await _playingController();
-      c.setImagePauseSec(5);
+      c.imagePauseSecReader = () => 5;
       bool returned = false;
       unawaited(c.awaitImageChapterPause().then((_) => returned = true));
       await pumpEventQueue();

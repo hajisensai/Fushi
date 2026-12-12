@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/source_mask.dart' show compactCode;
 import 'reader_history_source_corpus.dart';
 
 /// 书架书卡「打开文件位置」的接线守卫。
@@ -15,12 +16,16 @@ void main() {
   final String source = readReaderHistorySource();
 
   test('「打开文件位置」被 currentRevealHost 门控', () {
-    // \s 覆盖 \r\n，故本判据在 CRLF 与 LF 两种 checkout 下同样成立。
+    // 书卡菜单收成登记表后（#4881），这一项是登记表里自己的一格：门控是这一格的第一句，
+    // 紧接着就是这条动作。比较前去掉全部空白（CRLF / LF、换行位置都不影响）。
     expect(
-      RegExp(
-        r'currentRevealHost\(\)\s*!=\s*null\s*\)\s*DialogListAction\('
-        r'\s*label:\s*t\.media_file_location_open',
-      ).hasMatch(source),
+      compactCode(source).contains(
+        compactCode(
+          'if (currentRevealHost() == null) return const <DialogAction>[];'
+          ' return <DialogAction>[ DialogListAction( label: '
+          't.media_file_location_open,',
+        ),
+      ),
       isTrue,
       reason: '门控必须直接包住这条动作，移动端不得出现点了必失败的菜单项',
     );

@@ -96,7 +96,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: '/tmp/$bookKey.epub',
-          extractDir: '/tmp/$bookKey',
+          extractDir: rootRegistry.toStored('/tmp/$bookKey'),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: importedAt ?? localAddedAt,
@@ -244,19 +244,19 @@ void main() {
 
   test('video：对端入库早于墓碑、本机落地晚于墓碑 → 不产候选（时刻源 = localAddedAt）', () async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('vid-peer'),
         title: Value<String>('Vid'),
-        videoPath: Value<String>('/tmp/vid.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/tmp/vid.mp4')),
         importedAt: Value<int?>(1000),
         localAddedAt: Value<int?>(9000),
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('vid-stale'),
         title: Value<String>('Stale'),
-        videoPath: Value<String>('/tmp/stale.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/tmp/stale.mp4')),
         importedAt: Value<int?>(9000),
         localAddedAt: Value<int?>(3000),
       ),
@@ -284,7 +284,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-peer',
         title: 'Srt',
-        srtPath: '/tmp/a.srt',
+        srtPath: rootRegistry.toStored('/tmp/a.srt'),
         importedAt: 1000,
         localAddedAt: const Value<int?>(9000),
       ),
@@ -293,7 +293,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-stale',
         title: 'Stale',
-        srtPath: '/tmp/b.srt',
+        srtPath: rootRegistry.toStored('/tmp/b.srt'),
         importedAt: 9000,
         localAddedAt: const Value<int?>(3000),
       ),
@@ -326,7 +326,7 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'BookWithAudio',
         alignmentFormat: 'srt',
-        alignmentPath: '/tmp/BookWithAudio/align.srt',
+        alignmentPath: rootRegistry.toStored('/tmp/BookWithAudio/align.srt'),
       ),
     );
     await putRemoteTombstone(

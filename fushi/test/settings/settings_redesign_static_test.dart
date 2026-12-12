@@ -141,7 +141,7 @@ void main() {
     'lib/src/settings/settings_section_container.dart': <String>[
       'class SettingsSectionContainer',
       'AdaptiveSettingsSection',
-      'SettingsSectionTitlePlacement.inside',
+      'SettingsSectionTitlePlacement.adaptive',
     ],
     'lib/src/settings/settings_home_page.dart': <String>[
       'class SettingsHomePage',
@@ -545,6 +545,7 @@ void main() {
     // 阅读器设置是偏好缓存上的视图：切配置不点名刷新它，等的是「偏好快照替换」那一次
     // 重放（缓存整份重读 + 各登记镜像跑完）。行为由
     // test/prefs/prefs_single_cache_guard_test.dart 的「切配置后字体目录」用例盯。
+    // 入口是偏好仓库自己的 refreshFromDb（AppModel.refreshPrefCache 转发已删）。
     final String source = readNormalizedSource(
       'lib/src/profile/profile_view_model.dart',
     );
@@ -552,7 +553,7 @@ void main() {
     expect(
       containsCodeLine(
         source,
-        '.refreshPrefCache(PrefsSnapshotCause.profileSwitch);',
+        '.refreshFromDb(PrefsSnapshotCause.profileSwitch);',
       ),
       isTrue,
     );
@@ -667,19 +668,25 @@ void main() {
       reason: 'the shared disclosure must still render the adaptive surface',
     );
     // 「玻璃」设计系统下不可折叠分组的标题按 Apple inset grouped 放到卡片上方
-    // （有意设计变化）；MD3 / 可折叠分组仍把标题放在分组面里。
+    // （有意设计变化）；MD3 / 可折叠分组仍把标题放在分组面里。按设计系统取位置
+    // 收在组件里（`SettingsSectionTitlePlacement.adaptive`），容器不读皮肤。
     final String placement = namedArgumentValues(
       container,
       'titlePlacement',
     ).join(' ');
     expect(
       placement,
-      contains('SettingsSectionTitlePlacement.inside'),
+      contains('SettingsSectionTitlePlacement.adaptive'),
       reason: 'detail section titles must remain inside the section surface',
     );
     expect(
-      placement,
-      contains('isGlassDesign(context)'),
+      shared,
+      contains('SettingsSectionTitlePlacement.adaptive =>'),
+      reason: 'the shared section resolves the adaptive title placement',
+    );
+    expect(
+      shared,
+      contains('!glassDesign || widget.collapsible'),
       reason:
           'only the glass design system may move titles outside the surface',
     );

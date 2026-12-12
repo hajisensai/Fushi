@@ -1,11 +1,12 @@
+// tests-for-changes: packages/fushi_engine/lib/ocr/**
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 目录里残留的临时文件（任何以 `.tmp` 结尾的）。
 List<String> _leftoverTemporaries(Directory dir) => <String>[
@@ -84,7 +85,7 @@ void main() {
       final String second = temporaryFileForAtomicWrite(target).path;
       // 序号是顶层变量，每个 isolate 各从 0 数起：跨 isolate 不重名靠的是标签。
       final String targetPath = target.path;
-      final List<String> other = await Isolate.run<List<String>>(
+      final List<String> other = await runIsolateWithRoots<List<String>>(
         () => <String>[
           temporaryFileForAtomicWrite(File(targetPath)).path,
           temporaryFileForAtomicWrite(File(targetPath)).path,
@@ -177,7 +178,7 @@ void main() {
     const String callee = 'renameReplacingWithPosixSemantics(';
     expect(callee.allMatches(source), hasLength(1));
     final int call = source.indexOf(callee);
-    final int run = source.lastIndexOf('Isolate.run<bool>(', call);
+    final int run = source.lastIndexOf('runIsolateWithRoots<bool>(', call);
     expect(run, isNonNegative);
     expect(source.substring(run, call), isNot(contains(';')));
   });
@@ -189,7 +190,9 @@ void main() {
     final int here = replaceLockOffsetForTarget(File(path));
     expect(replaceLockOffsetForTarget(File(path)), here);
     expect(
-      await Isolate.run<int>(() => replaceLockOffsetForTarget(File(path))),
+      await runIsolateWithRoots<int>(
+        () => replaceLockOffsetForTarget(File(path)),
+      ),
       here,
     );
     expect(
@@ -218,12 +221,29 @@ void main() {
     // 临时文件名只能来自 temporaryFileForAtomicWrite（BUG-4801）。
     expect(helper, isNot(contains(r"${target.path}.tmp'")));
 
-    final String folderJob = File(
-      'lib/ocr/manga_ocr_folder_job.dart',
-    ).readAsStringSync();
-    expect(folderJob, contains('writeTextFileAtomically('));
-    expect(folderJob, isNot(contains('.rename(')));
-    expect(folderJob, isNot(contains("'.tmp'")));
-    expect(folderJob, isNot(contains(r".path}.tmp'")));
+    // 漫画 OCR 落盘的文本（逐页缓存、整卷中间产物、大模型裁图缓存、模型指纹记忆化）都经
+    // helper 写：这几个写者点名必须调用它。
+    for (final String writer in <String>[
+      'lib/ocr/manga_ocr_page_cache_store.dart',
+      'lib/ocr/manga_ocr_volume_runner.dart',
+      'lib/ocr/manga_ai_ocr_refiner.dart',
+      'lib/ocr/manga_ocr_model_fingerprint.dart',
+    ]) {
+      expect(
+        File(writer).readAsStringSync(),
+        contains('writeTextFileAtomically('),
+        reason: writer,
+      );
+    }
+    // 整个 OCR 目录里不许再手写临时文件名（`<目标>.tmp` 之类）：固定名会让并发写者互相
+    // 截断（BUG-4801），手写的 rename 也绕过 Windows 上的替换互斥与 POSIX 语义（BUG-5651）。
+    for (final File f in Directory(
+      'lib/ocr',
+    ).listSync(recursive: true).whereType<File>()) {
+      if (!f.path.endsWith('.dart')) continue;
+      final String source = f.readAsStringSync();
+      expect(source, isNot(contains(".tmp'")), reason: f.path);
+      expect(source, isNot(contains('.tmp"')), reason: f.path);
+    }
   });
 }

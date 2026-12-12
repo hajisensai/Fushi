@@ -42,7 +42,6 @@ void main() {
           final AppModel appModel = await readyAppModel(tester);
           final SyncRepository repo = SyncRepository(appModel.database);
           final List<FushiClientUrl> oldUrls = await repo.getFushiClientUrls();
-          final String? oldToken = await repo.getFushiClientToken();
           final Directory hostRoot = await Directory.systemTemp.createTemp(
             'fushi_tls_audio_itest_',
           );
@@ -77,11 +76,10 @@ void main() {
                 token: _token,
               ),
             ]);
-            await repo.setFushiClientToken(_token);
 
             final String? ref = await FushiRemoteLookupClient(
               repo: repo,
-            ).lookupAudioUrl(expression: '猫', reading: 'ねこ');
+            ).lookupAudioUrl(WordAudioRequest(expression: '猫', reading: 'ねこ'));
             expect(ref, isNotNull);
             expect(
               ref!.startsWith('http'),
@@ -121,7 +119,6 @@ void main() {
             await TtsChannel.instance.stop();
             await server?.stop();
             await repo.setFushiClientUrls(oldUrls);
-            await repo.setFushiClientToken(oldToken);
             if (cachedAudio != null && await cachedAudio.exists()) {
               await cachedAudio.delete();
             }
@@ -157,8 +154,6 @@ class _FixtureAudioLookup implements FushiRemoteLookupService {
   }) async => null;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => RemoteAudioLookup(bytes: bytes, contentType: 'audio/mp4');
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      RemoteAudioLookup(bytes: bytes, contentType: 'audio/mp4');
 }

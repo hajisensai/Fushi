@@ -223,10 +223,10 @@ class EmbeddedTorrentBackend implements TorrentBackend {
   }
 
   @override
-  Future<bool> addTrackers(
+  Future<TorrentTrackerAddResult> addTrackers(
     String torrentId,
     Iterable<String> trackerUrls,
-  ) async => _session.addTrackers(torrentId, trackerUrls);
+  ) async => trackerAddResultOf(_session.addTrackers(torrentId, trackerUrls));
 
   @override
   Future<bool> addTorrentMetainfo(
@@ -354,14 +354,23 @@ class EmbeddedTorrentBackend implements TorrentBackend {
     }
   }
 
+  /// session 已关 / native 读取失败按 [TorrentBackend.listTorrents] 的契约抛
+  /// [TorrentBackendUnreachable]，不折叠成空列表（[EmbeddedTorrentSession.tryListTorrents]）。
   @override
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
   }) async {
+    final List<FtTorrentStatus>? listed = _session.tryListTorrents();
+    if (listed == null) {
+      throw TorrentBackendUnreachable(
+        _session.isClosed
+            ? 'the torrent session is closed'
+            : 'the torrent session could not list its torrents',
+      );
+    }
     _applyPendingFirstLast();
-    return _session
-        .listTorrents()
+    return listed
         .where(
           (FtTorrentStatus t) =>
               torrentHashSelected(hashes, t.id) &&
@@ -671,3 +680,15 @@ String _safeMetainfoFileName(String raw) {
   if (leaf.isEmpty) return 'download.torrent';
   return leaf.toLowerCase().endsWith('.torrent') ? leaf : '$leaf.torrent';
 }
+
+/// 原生 `ht_add_trackers` 结果 → 后端无关结果（私有判据在原生层，见
+/// [TorrentBackend.addTrackers]）。
+TorrentTrackerAddResult trackerAddResultOf(FtAddTrackersResult r) =>
+    switch (r) {
+      FtAddTrackersResult.added => TorrentTrackerAddResult.added,
+      FtAddTrackersResult.privateTorrent =>
+        TorrentTrackerAddResult.privateTorrent,
+      FtAddTrackersResult.deferredUntilMetadata =>
+        TorrentTrackerAddResult.pendingMetadata,
+      FtAddTrackersResult.failed => TorrentTrackerAddResult.failed,
+    };

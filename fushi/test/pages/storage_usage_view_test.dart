@@ -1,12 +1,20 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show DatabaseSnapshotDeletionResult, deleteDatabaseSnapshotFiles;
+    show
+        DatabaseSnapshotDeletionResult,
+        ManagedFileOwner,
+        ManagedFileOwnerKind,
+        deleteDatabaseSnapshotFiles,
+        managedLedgerAreaIds;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage;
+import 'package:fushi/src/media/video/video_shader_downloader.dart'
+    show anime4kManifestFileNames;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/pages/implementations/storage_usage_view.dart';
@@ -110,8 +118,7 @@ void main() {
     Future<String?> Function(String uid)? deleteSrtBook,
     Future<DatabaseSnapshotDeletionResult> Function()? deleteDatabaseSnapshots,
     Future<String?> Function(List<String> paths)? deleteFiles,
-    Future<int> Function()? anime4kBytes,
-    Future<List<String>> Function()? anime4kDelete,
+    Future<String?> Function(List<String> paths)? deleteAnime4kPresets,
     Future<List<StorageVideoRef>> Function()? videos,
     Future<String?> Function(String bookUid)? deleteVideo,
     Future<List<String>> Function(String syncDataDir)? pruneInterconnect,
@@ -129,8 +136,7 @@ void main() {
         deleteDatabaseSnapshots: deleteDatabaseSnapshots,
         deleteFiles: deleteFiles,
         deleteVideo: deleteVideo,
-        anime4kBytes: anime4kBytes,
-        anime4kDelete: anime4kDelete,
+        deleteAnime4kPresets: deleteAnime4kPresets,
         pruneInterconnectFileBox: pruneInterconnect,
         measureInterconnectSyncData: measureSyncData,
         interconnectHostRunning: hostRunning == null
@@ -167,6 +173,95 @@ void main() {
     expect(find.text(t.storage_overview_total), findsOneWidget);
     // 书籍类目 2 KB（类目行 trailing）。
     expect(find.text('2.0 KB'), findsWidgets);
+  });
+
+  testWidgets('BUG-5818：书籍类目的字节取账本；没测过的条目显示「测量中」，测量写回后页面自动重读', (
+    WidgetTester tester,
+  ) async {
+    final String bookA = p.join(docs.path, 'fushi_books', 'keyA');
+    final String bookB = p.join(docs.path, 'fushi_books', 'keyB');
+    writeFile(p.join(bookA, 'ch1.html'), 10);
+    writeFile(p.join(bookB, 'ch1.html'), 10);
+    int measureRequests = 0;
+    int? bytesB;
+    final Completer<bool> measured = Completer<bool>();
+    const ManagedFileOwner ownerA = (
+      kind: ManagedFileOwnerKind.epubBook,
+      id: 'keyA',
+    );
+    const ManagedFileOwner ownerB = (
+      kind: ManagedFileOwnerKind.epubBook,
+      id: 'keyB',
+    );
+    final StorageUsageService svc = service()
+      ..attachManagedLedger(
+        () async => StorageLedgerView(
+          areaIds: managedLedgerAreaIds(),
+          entries: <StorageLedgerEntry>[
+            StorageLedgerEntry(
+              path: bookA,
+              areaId: 'epub_books',
+              isDir: true,
+              bytes: 3072,
+              owners: const <ManagedFileOwner>{ownerA},
+            ),
+            StorageLedgerEntry(
+              path: bookB,
+              areaId: 'epub_books',
+              isDir: true,
+              bytes: bytesB,
+              owners: const <ManagedFileOwner>{ownerB},
+            ),
+          ],
+          requestMeasure: () {
+            measureRequests++;
+            return measured.future;
+          },
+        ),
+      );
+
+    await tester.pumpWidget(
+      wrap(
+        view(
+          service: svc,
+          books: () async => <StorageBookRef>[
+            StorageBookRef(
+              id: 'keyA',
+              title: 'A',
+              extractDir: bookA,
+              ledgerOwners: const <ManagedFileOwner>{ownerA},
+            ),
+            StorageBookRef(
+              id: 'keyB',
+              title: 'B',
+              extractDir: bookB,
+              ledgerOwners: const <ManagedFileOwner>{ownerB},
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 类目总量 = 账本记的 3 KB（盘上只有 20 字节：没有整树走盘）。
+    expect(find.text('3.0 KB'), findsWidgets);
+    expect(find.text(t.storage_category_measuring), findsOneWidget);
+    expect(measureRequests, greaterThanOrEqualTo(1));
+
+    // 回收器量完、写回账本：页面不用手动刷新，自己重读一次（复审 nit）。重读是第二轮
+    // 扫描，与上面删除用例同理要经 runAsync 用真实事件循环驱动。
+    bytesB = 1024;
+    measured.complete(true);
+    await pumpRealUntil(
+      tester,
+      () =>
+          find.text(t.storage_category_measuring).evaluate().isEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: '回收器量完后页面重读收尾',
+      realStep: const Duration(milliseconds: 20),
+    );
+    expect(find.text(t.storage_category_measuring), findsNothing);
+    expect(find.text('4.0 KB'), findsWidgets);
   });
 
   testWidgets('展开书籍类目并删除单条：确认后走注入回调并重扫', (WidgetTester tester) async {
@@ -556,56 +651,87 @@ void main() {
     expect(find.byTooltip(t.manga_ocr_download), findsNothing);
   });
 
-  testWidgets('着色器类目行挂 Anime4K 删除：确认后走注入的删除原语并重扫', (WidgetTester tester) async {
-    writeFile(p.join(docs.path, 'mpv_shaders', 'Anime4K_Clamp.glsl'), 512);
-    int deleteCalls = 0;
+  testWidgets('Anime4K 预设是着色器类目里的一条普通明细：确认后交给它的所有者并重扫', (
+    WidgetTester tester,
+  ) async {
+    final List<String> manifest = anime4kManifestFileNames();
+    writeFile(p.join(docs.path, 'mpv_shaders', manifest[0]), 512);
+    writeFile(p.join(docs.path, 'mpv_shaders', manifest[1]), 256);
+    // 用户自导入的着色器：不归预设所有者，照旧只读。
+    writeFile(p.join(docs.path, 'mpv_shaders', 'mine.glsl'), 128);
+    final List<List<String>> deleted = <List<String>>[];
 
     await tester.pumpWidget(
       wrap(
         view(
           service: service(),
-          anime4kBytes: () async => deleteCalls == 0 ? 512 : 0,
-          anime4kDelete: () async {
-            deleteCalls++;
-            File(
-              p.join(docs.path, 'mpv_shaders', 'Anime4K_Clamp.glsl'),
-            ).deleteSync();
-            return const <String>['Anime4K_Clamp.glsl'];
+          deleteAnime4kPresets: (List<String> paths) async {
+            deleted.add(paths);
+            for (final String path in paths) {
+              File(path).deleteSync();
+            }
+            return null;
           },
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    final Finder deleteButton = find.byTooltip(
-      t.storage_shaders_delete_anime4k,
+    await tester.ensureVisible(_rowText(t.storage_category_shaders));
+    await tester.pumpAndSettle();
+    await tester.tap(_rowText(t.storage_category_shaders));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(t.storage_entry_anime4k_presets_label(n: 2)),
+      findsOneWidget,
     );
-    await tester.ensureVisible(deleteButton);
+    expect(find.text('mpv_shaders/mine.glsl'), findsOneWidget);
+    // 只有预设那一条给删除按钮。
+    expect(find.byIcon(FushiIcons.delete), findsOneWidget);
+
+    await tester.ensureVisible(find.byIcon(FushiIcons.delete));
     await tester.pumpAndSettle();
-    await tester.tap(deleteButton);
+    await tester.tap(find.byIcon(FushiIcons.delete));
     await tester.pumpAndSettle();
+    expect(
+      find.text(t.storage_entry_delete_anime4k_presets_confirm_body),
+      findsOneWidget,
+    );
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
     final int reports = reportsDone;
     await untilRescanned(
       tester,
       reports,
-      () => deleteCalls > 0,
+      () => deleted.isNotEmpty,
       what: 'Anime4K presets deleted and rescan finished',
     );
 
-    expect(deleteCalls, 1);
-    // 删完预设后按钮自行消失（_anime4kBytes 归零）。
-    expect(find.byTooltip(t.storage_shaders_delete_anime4k), findsNothing);
+    expect(deleted.single.map(p.basename).toSet(), <String>{
+      manifest[0],
+      manifest[1],
+    });
+    expect(
+      File(p.join(docs.path, 'mpv_shaders', 'mine.glsl')).existsSync(),
+      isTrue,
+    );
+    expect(
+      find.text(t.storage_entry_anime4k_presets_label(n: 2)),
+      findsNothing,
+    );
   });
 
-  testWidgets('无 Anime4K 预设时着色器行不给删除按钮', (WidgetTester tester) async {
+  testWidgets('无 Anime4K 预设时着色器类目没有可删的明细', (WidgetTester tester) async {
     writeFile(p.join(docs.path, 'mpv_shaders', 'mine.glsl'), 128);
 
     await tester.pumpWidget(wrap(view(service: service())));
     await tester.pumpAndSettle();
 
-    expect(_rowText(t.storage_category_shaders), findsOneWidget);
-    expect(find.byTooltip(t.storage_shaders_delete_anime4k), findsNothing);
+    await tester.ensureVisible(_rowText(t.storage_category_shaders));
+    await tester.pumpAndSettle();
+    await tester.tap(_rowText(t.storage_category_shaders));
+    await tester.pumpAndSettle();
+    expect(find.text('mpv_shaders/mine.glsl'), findsOneWidget);
+    expect(find.byIcon(FushiIcons.delete), findsNothing);
   });
 
   testWidgets('派生类目（导出）的明细可直接删，走注入的 deleteFiles 原语；封面明细只读（BUG-5613）', (
@@ -822,7 +948,7 @@ void main() {
     writeFile(p.join(support.path, 'fushi.db'), 1000);
     final String syncData = p.join(
       support.path,
-      kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
+      EngineStorageArea.interconnectSyncData.relativePath,
     );
     Directory(syncData).createSync(recursive: true);
     bool pruned = false;
@@ -930,10 +1056,7 @@ void main() {
 
   testWidgets('BUG-4991：取消确认框不调清理原语', (WidgetTester tester) async {
     Directory(
-      p.join(
-        support.path,
-        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
-      ),
+      p.join(support.path, EngineStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     int pruneCalls = 0;
 
@@ -979,10 +1102,7 @@ void main() {
     WidgetTester tester,
   ) async {
     Directory(
-      p.join(
-        support.path,
-        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
-      ),
+      p.join(support.path, EngineStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     // 代替 FushiSyncServerController：同为 Listenable，起停时 notify。
     final ValueNotifier<bool> running = ValueNotifier<bool>(true);

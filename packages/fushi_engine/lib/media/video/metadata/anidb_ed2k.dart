@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show spawnJobScopedIsolate;
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 /// ED2K chunk size (9500 KiB); hashing itself lives in native/fushi_compute
@@ -90,7 +91,7 @@ Future<AnidbEd2kHash> hashAnidbFile(
     }
   });
   try {
-    worker = await Isolate.spawn(
+    worker = await spawnJobScopedIsolate(
       _hashFileWorker,
       (path, port.sendPort),
       onError: port.sendPort,

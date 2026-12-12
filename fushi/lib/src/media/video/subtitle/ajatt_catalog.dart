@@ -21,12 +21,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/jimaku_client.dart'
     show detectSubtitleLanguage, parseSubtitleEpisode;
 import 'package:http/http.dart' as http;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 站点根。
 const String kAjattSiteBaseUrl = 'https://subtitles.ajatt.top/';
@@ -423,7 +423,7 @@ class AjattClient {
       _getText(Uri.parse(siteBaseUrl).resolve('drama.html'), 'catalog'),
     ]);
     final List<AjattCatalogEntry> entries = _parseInIsolate
-        ? await Isolate.run(() => _parseCatalogPages(pages))
+        ? await runIsolateWithRoots(() => _parseCatalogPages(pages))
         : _parseCatalogPages(pages);
     if (entries.isEmpty) {
       // 两页都解析不出一行：站点改版了。不缓存，让下次还能重试。

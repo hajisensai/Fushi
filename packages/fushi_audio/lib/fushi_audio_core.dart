@@ -20,12 +20,13 @@ export 'src/parsers/subtitle_markup.dart';
 
 // Audiobook core
 export 'src/audiobook/audiobook_model.dart';
+export 'src/audiobook/audiobook_identity.dart';
 export 'src/audiobook/audiobook_health.dart';
 export 'src/audiobook/audiobook_repository.dart';
 export 'src/audiobook/audiobook_storage.dart';
 export 'src/audiobook/audiobook_local_files.dart';
 export 'src/audiobook/audiobook_playback_files.dart';
-export 'src/audiobook/audiobook_path_relocator.dart';
+export 'src/audiobook/legacy_audio_root_repair.dart';
 export 'src/audiobook/audiobook_position_rebase.dart';
 export 'src/audiobook/audio_file_sort.dart';
 export 'src/audiobook/audiobook_track_timeline.dart';
@@ -52,5 +53,6 @@ export 'src/matching/collection_audio_matcher.dart';
 export 'src/matching/cue_file_index_assigner.dart';
 export 'src/matching/cue_sentence_resegmenter.dart';
 export 'src/matching/subtitle_rematch_codec.dart';
+export 'src/matching/cue_chapter_plan.dart';
 export 'src/matching/cues_to_epub.dart';
 export 'src/matching/epub_builder.dart';

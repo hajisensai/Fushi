@@ -2,10 +2,12 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/utils/adaptive/design_system_preference.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/ctl_settings_credential_endpoints.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
@@ -31,14 +33,16 @@ import 'package:fushi/src/utils/fushi_localisations.dart';
 
 /// 全局设置上下文（不在任何播放页里）：BuildContext 取主导航器的。主窗口还没
 /// 起来时抛 409。
-SettingsContext settingsIndexContext(AppModel appModel, WidgetRef ref) {
-  final BuildContext? buildContext = appModel.navigatorKey.currentContext;
+SettingsContext settingsIndexContext(WidgetRef ref) {
+  final BuildContext? buildContext = ref
+      .read(appProvider)
+      .navigatorKey
+      .currentContext;
   if (buildContext == null) {
     throw const CtlFailure.conflict('主窗口尚未就绪，稍后再试');
   }
   return SettingsContext(
     context: buildContext,
-    appModel: appModel,
     ref: ref,
     readerSource: ReaderFushiSource.instance,
     refresh: () {},
@@ -78,57 +82,62 @@ List<String> settingsIndexLinkedKeys(String key) =>
 
 final Map<String, SettingsIndexVirtual> settingsIndexVirtuals =
     <String, SettingsIndexVirtual>{
-      // buildDesignSystemSelector（settings_actions.dart）：只开放设置页列出的三档，
-      // Apple 等隐藏值由 ThemeNotifier 在写入边界归一化。
+      // buildDesignSystemSelector（settings_actions.dart）：选项与读写同出
+      // design_system_preference.dart。
       'appearance.design_system': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.themeNotifier.designSystem,
+        read: (AppModel appModel) => designSystemPreferenceOf(
+          appModel.themeNotifier.designSystemPreference,
+        ),
         options: (AppModel _) => <(String, String)>[
-          ('auto', t.design_system_auto),
-          ('material', 'Material'),
-          ('glass', t.design_system_glass),
+          for (final DesignSystemChoice choice in designSystemChoices())
+            (choice.value, choice.label),
         ],
         write: (SettingsContext context, String value) =>
-            context.appModel.themeNotifier.setDesignSystem(value),
+            setDesignSystemPreference(
+              context.appModel.themeNotifier.designSystemPreference,
+              value,
+            ),
       ),
       // buildBrightnessSelector（settings_actions.dart）。
       'appearance.brightness': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.brightnessMode,
+        read: (AppModel appModel) => appModel.themeNotifier.brightnessMode,
         options: (AppModel _) => <(String, String)>[
           ('light', t.dark_mode_light),
           ('system', t.dark_mode_system),
           ('dark', t.dark_mode_dark),
         ],
         write: (SettingsContext context, String value) async {
-          await context.appModel.setBrightnessMode(value);
+          await context.appModel.themeNotifier.setBrightnessMode(value);
           notifyReaderSettingsChanged(context);
         },
       ),
       // buildThemeSelector：系统色 / 预设 / 自定义主题 swatch。
       'appearance.theme': SettingsIndexVirtual(
-        read: (AppModel appModel) => appModel.appThemeKey,
+        read: (AppModel appModel) => appModel.themeNotifier.appThemeKey,
         options: (AppModel appModel) => <(String, String)>[
-          ('system-theme', AppModel.themeLabel('system-theme')),
-          for (final String key in AppModel.themePresets.keys)
-            (key, AppModel.themeLabel(key)),
+          ('system-theme', ThemeNotifier.themeLabel('system-theme')),
+          for (final String key in ThemeNotifier.themePresets.keys)
+            (key, ThemeNotifier.themeLabel(key)),
           for (final (int i, CustomThemeEntry entry)
-              in appModel.customThemes.indexed)
+              in appModel.themeNotifier.customThemes.indexed)
             ('custom-theme:${entry.id}', _customThemeLabel(entry, i)),
         ],
         // 裸 `custom-theme` 指当前活跃的自定义主题；旧预设键由 themeLabel 映射到
         // 替代预设的名字。
         valueLabel: (AppModel appModel, String value) {
           if (value == 'custom-theme') {
-            final CustomThemeEntry? active = appModel.activeCustomThemeEntry;
+            final CustomThemeEntry? active =
+                appModel.themeNotifier.activeCustomThemeEntry;
             if (active == null) return null;
-            final int i = appModel.customThemes.indexOf(active);
+            final int i = appModel.themeNotifier.customThemes.indexOf(active);
             return _customThemeLabel(active, i < 0 ? 0 : i);
           }
           if (value.startsWith('custom-theme:')) return null;
-          return AppModel.themeLabel(value);
+          return ThemeNotifier.themeLabel(value);
         },
         // 与设置页点色卡同一入口：用户选主题会关掉正在生效的背景图 / 图标取色。
         write: (SettingsContext context, String value) async {
-          await context.appModel.pickAppThemeKey(value);
+          await context.appModel.themeNotifier.pickAppThemeKey(value);
           notifyReaderSettingsChanged(context);
         },
         linkedKeys: const <String>[
@@ -455,8 +464,7 @@ Map<String, SettingsIndexEntry> buildSettingsIndex(
   // 逃生口页面（Anki 设置页、媒体服务器配置页…）的条目：schema 树里没有，
   // 用同一套 item 类型在 ctl_settings_body_*.dart 里声明。
   for (final CtlBodyPage page in bodyPages ?? buildCtlBodyPages()) {
-    final bool pageVisible =
-        page.visible == null || safeVisible(() => page.visible!(context));
+    final bool pageVisible = safeVisible(() => page.isVisible(context));
     for (final SettingsItem item in page.items) {
       add(
         item,
@@ -642,6 +650,52 @@ bool settingsIndexRunnable(SettingsIndexEntry entry) {
 const Map<String, String> kSettingsIndexKeyAliases = <String, String>{
   'appearance.content_language.cli.value': 'appearance.content_language',
   'lookup.ime_language.cli.value': 'lookup.ime_language',
+  // 「卡片媒体」页整页迁进 schema（BUG-5915 先迁句子音频三行，拍板项
+  // design-card-media-panel-to-schema 迁完其余各行）：原 ctl 正文页的键解析到 schema 行。
+  'card_creation.anki.cli.mining_image_quality':
+      'card_creation.anki.mining_image_quality',
+  'card_creation.anki.cli.mining_audio_quality':
+      'card_creation.anki.mining_audio_quality',
+  'card_creation.anki.cli.mining_audio_format':
+      'card_creation.anki.mining_audio_format',
+  'card_creation.anki.cli.mining_audio_head_pad':
+      'card_creation.anki.mining_audio_head_pad',
+  'card_creation.anki.cli.mining_audio_tail_pad':
+      'card_creation.anki.mining_audio_tail_pad',
+  'card_creation.anki.cli.mining_untimed_audio':
+      'card_creation.anki.mining_untimed_audio',
+  'card_creation.anki.cli.mining_untimed_audio_window':
+      'card_creation.anki.mining_untimed_audio_window',
+  'card_creation.anki.cli.mining_audio_follow_playback_speed':
+      'card_creation.anki.mining_audio_follow_playback_speed',
+  'card_creation.anki.cli.mining_audio_follow_playback_volume':
+      'card_creation.anki.mining_audio_follow_playback_volume',
+  'card_creation.anki.cli.video_mining_audio_source':
+      'card_creation.anki.video_mining_audio_source',
+  'card_creation.anki.cli.video_mining_image_mode':
+      'card_creation.anki.video_mining_image_mode',
+  'card_creation.anki.cli.video_mining_clip_format':
+      'card_creation.anki.video_mining_clip_format',
+  'card_creation.anki.cli.video_mining_animated_format':
+      'card_creation.anki.video_mining_animated_format',
+  'card_creation.anki.cli.mining_animated_play_once':
+      'card_creation.anki.mining_animated_play_once',
+  'card_creation.anki.cli.video_mining_still_format':
+      'card_creation.anki.video_mining_still_format',
+  'card_creation.anki.cli.video_online_mining_mode':
+      'card_creation.anki.video_online_mining_mode',
+  'card_creation.anki.cli.gal_mining_image_mode':
+      'card_creation.anki.gal_mining_image_mode',
+  'card_creation.anki.cli.gal_mining_clip_format':
+      'card_creation.anki.gal_mining_clip_format',
+  'card_creation.anki.cli.gal_mining_animated_format':
+      'card_creation.anki.gal_mining_animated_format',
+  'card_creation.anki.cli.gal_mining_still_format':
+      'card_creation.anki.gal_mining_still_format',
+  'card_creation.anki.cli.gal_mining_audio_mode':
+      'card_creation.anki.gal_mining_audio_mode',
+  'card_creation.anki.cli.gal_mining_audio_seconds':
+      'card_creation.anki.gal_mining_audio_seconds',
 };
 
 SettingsIndexEntry requireSettingsIndexEntry(
@@ -658,6 +712,7 @@ SettingsIndexEntry requireSettingsIndexEntry(
 
 /// 模型（AI 助手的 `settings.set`）能不能写这一行：
 /// - [SettingsSwitchItem.userOnly] 的授权开关只能由用户拨；
+/// - [SettingsCustomItem.userOnly] 的自绘行（用户亲手写的内容）只能由用户改；
 /// - 带凭据服务的地址（[ctlCredentialEndpoints]）：改了就把已存凭据发去新地址；
 /// - 机密项本身（spec §10：AI 不读写凭据）。
 /// 用户自己（设置页、`fushi_cli`、撤销）不受影响。
@@ -667,6 +722,7 @@ bool isModelWritableSetting(
   CtlCredentialEndpoints? endpoints,
 }) {
   if (item is SettingsSwitchItem && item.userOnly) return false;
+  if (item is SettingsCustomItem && item.userOnly) return false;
   if (item is SettingsTextItem &&
       isCtlSecretSetting(key, declaredSecret: item.secret)) {
     return false;

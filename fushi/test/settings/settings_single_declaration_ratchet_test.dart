@@ -1,7 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +15,7 @@ import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/settings_destination_body_scan.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -41,25 +41,21 @@ import '../helpers/test_platform_services.dart';
 ///
 /// 剩余迁移登记在 BUG-5664。
 void main() {
-  String rel(File f) => f.path.replaceAll('\\', '/');
-
-  List<File> dartFiles(String dir) => Directory(dir)
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
-
   late SettingsContext settings;
 
   Future<void> captureContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith(
+            (Ref ref) => AppModel(testPlatformServices()),
+          ),
+        ],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, Widget? _) {
               settings = SettingsContext(
                 context: context,
-                appModel: AppModel(testPlatformServices()),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -178,11 +174,9 @@ void main() {
 
   test('lib/ 下 CtlBodyPage 构造点只减不增（不限文件名）', () {
     final Map<String, int> actual = <String, int>{};
-    for (final File f in dartFiles('lib')) {
-      final int n = identifierCall(
-        'CtlBodyPage',
-      ).allMatches(maskComments(f.readAsStringSync())).length;
-      if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final int n = identifierCall('CtlBodyPage').allMatches(f.masked).length;
+      if (n > 0) actual[f.path.replaceFirst('lib/src/', '')] = n;
     }
     expect(
       actual,
@@ -322,12 +316,9 @@ class Other {
     () {
       Map<String, int> count(String label) {
         final Map<String, int> actual = <String, int>{};
-        for (final File f in dartFiles('lib')) {
-          final int n = settingsDestinationBodyArgCount(
-            f.readAsStringSync(),
-            label,
-          );
-          if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
+        for (final SourceFile f in dartSourcesUnder('lib')) {
+          final int n = settingsDestinationBodyArgCount(f.text, label);
+          if (n > 0) actual[f.path.replaceFirst('lib/src/', '')] = n;
         }
         return actual;
       }
@@ -349,16 +340,38 @@ class Other {
 
   test('settings/ 之外手搭 AdaptiveSettingsSection 的文件只减不增', () {
     final Set<String> actual = <String>{
-      for (final File f in dartFiles('lib/src'))
-        if (!rel(f).startsWith('lib/src/settings/') &&
-            !rel(f).endsWith('utils/components/settings_shared.dart') &&
-            containsIdentifierCall(
-              maskComments(f.readAsStringSync()),
-              'AdaptiveSettingsSection',
-            ))
-          rel(f).replaceFirst('lib/src/', ''),
+      for (final SourceFile f in dartSourcesUnder('lib/src'))
+        if (!f.path.startsWith('lib/src/settings/') &&
+            !f.path.endsWith('utils/components/settings_shared.dart') &&
+            containsIdentifierCall(f.masked, 'AdaptiveSettingsSection'))
+          f.path.replaceFirst('lib/src/', ''),
     };
-    expect(actual, _handBuiltSettingsSections, reason: _shrinkHint);
+    expect(
+      actual.difference(_schemaDerivedSettingsViews),
+      _handBuiltSettingsSections,
+      reason: _shrinkHint,
+    );
+  });
+
+  test('按 schema 树派生的设置视图：行只从 fushiSettingsTree 的节点生成', () {
+    // 组合编辑页 / 作品生效值表不声明设置项：逐个叶子取 schema 树（`fushiSettingsTree`）
+    // 的节点画值，分组用 AdaptiveSettingsSection 只是外观。它们不是逃生口，所以不进
+    // [_handBuiltSettingsSections]；这里核对它们确实按树派生，不再派生就该回到上面的清单。
+    for (final String path in _schemaDerivedSettingsViews) {
+      final SourceFile f = dartSourcesUnder(
+        'lib/src',
+      ).firstWhere((SourceFile s) => s.path == 'lib/src/$path');
+      expect(
+        containsIdentifierCall(f.masked, 'AdaptiveSettingsSection'),
+        isTrue,
+        reason: '$path 不再手搭分组：从 _schemaDerivedSettingsViews 删掉',
+      );
+      expect(
+        f.maskedCode.contains('fushiSettingsTree'),
+        isTrue,
+        reason: '$path 的行要从 fushiSettingsTree 派生',
+      );
+    }
   });
 }
 
@@ -374,7 +387,6 @@ const Set<String> _schemaBodyPages = <String>{
   'cardCreation/card_creation.fields.open',
   'cardCreation/card_creation.lapis.open',
   'cardCreation/card_creation.maintenance.open',
-  'cardCreation/card_creation.media.open',
   'downloads',
   'downloads/downloads.advanced',
   'downloads/downloads.connection',
@@ -387,7 +399,7 @@ const Set<String> _schemaBodyPages = <String>{
   'models/models.ocr',
   'models/storage.ocr_models',
   'music/music.equalizer',
-  'music/music.lyrics_providers',
+  'music/music.lyrics/music.lyrics_providers',
   'profiles',
   'services/services.alist_sites',
   'services/services.audiobookshelf_servers',
@@ -408,12 +420,12 @@ const Set<String> _schemaBodyPages = <String>{
 /// schema 树里带手工 `bodySearchEntries` 的页 → 条目数。
 const Map<String, int> _schemaBodySearchEntries = <String, int>{
   'ai': 2,
-  'cardCreation': 30,
+  // 31：#5054 加了「Anki 应用」行（card_creation.anki.app），Anki 分组仍是手搭 body。
+  'cardCreation': 31,
   'cardCreation/card_creation.connection.open': 9,
   'cardCreation/card_creation.fields.open': 1,
   'cardCreation/card_creation.lapis.open': 6,
   'cardCreation/card_creation.maintenance.open': 4,
-  'cardCreation/card_creation.media.open': 19,
   'downloads': 9,
   'downloads/downloads.advanced': 18,
   'downloads/downloads.connection': 3,
@@ -435,7 +447,6 @@ const Map<String, int> _ctlBodyPages = <String, int>{
   'Card creation › Anki › Deck': 14,
   'Card creation › Anki › Default tags': 6,
   'Card creation › Anki › Lapis card style': 9,
-  'Card creation › Anki › Card media': 19,
   'Card creation › Anki › Anki media storage optimization': 4,
   'Card creation › Anki › Field mappings': 3,
   'Anki sync (no Anki needed)': 7,
@@ -519,7 +530,6 @@ const Map<String, List<String>> _flowOps = <String, List<String>>{
     'storage.cli.categories',
     'storage.cli.entries',
     'storage.cli.bundled',
-    'storage.cli.anime4k_delete',
   ],
   'page:mediaTracking': <String>[
     'media_tracking.cli.status',
@@ -548,7 +558,7 @@ const Set<String> _flowOpValueWhitelist = <String>{
 
 /// lib/ 下 `CtlBodyPage(` 构造点（含类本身的构造器声明）。
 const Map<String, int> _ctlBodyPageCalls = <String, int>{
-  'ops/ctl_settings_body_anki.dart': 8,
+  'ops/ctl_settings_body_anki.dart': 7,
   'ops/ctl_settings_body_anki_sync.dart': 1,
   'ops/ctl_settings_body_downloads.dart': 4,
   'ops/ctl_settings_body_items.dart': 1,
@@ -569,7 +579,8 @@ const Map<String, int> _destinationBodyArgs = <String, int>{
   'settings/settings_schema_manga.dart': 1,
   'settings/settings_schema_manga_ocr.dart': 1,
   'settings/settings_schema_models.dart': 2,
-  'settings/settings_schema_music.dart': 2,
+  'settings/settings_schema_music.dart': 1,
+  'settings/settings_schema_music_lyrics.dart': 1,
   'settings/settings_schema_profiles.dart': 1,
   'settings/settings_schema_services.dart': 4,
   'settings/settings_schema_storage.dart': 1,
@@ -587,11 +598,19 @@ const Map<String, int> _destinationBodySearchArgs = <String, int>{
   'settings/settings_schema_tracking.dart': 1,
 };
 
+/// 按 schema 树派生行的设置视图（不声明设置项，见上面的测试）。
+const Set<String> _schemaDerivedSettingsViews = <String>{
+  'pages/implementations/combo_editor_page.dart',
+  'profile/combo/work_combo_panel.dart',
+};
+
 const Set<String> _handBuiltSettingsSections = <String>{
   'anki/sync_client/anki_sync_client_section.dart',
   'lookup/gal_line_tts_settings_page.dart',
   'lookup/gal_line_tts_voice_overrides_page.dart',
   'media/audiobook/asr_transcribe_sheet.dart',
+  // #5049 有声书文件顺序分段、#5060 M4B 导出分段：都嵌在有声书导入 / 制作台里，不是设置页。
+  'media/audiobook/audiobook_file_order_section.dart',
   'media/audiobook/audiobook_import_dialog.dart',
   'media/audiobook/book_import_dialog.dart',
   'media/audiobook/reader_quick_settings_sheet.dart',
@@ -599,6 +618,7 @@ const Set<String> _handBuiltSettingsSections = <String>{
   'media/audiobook/tts/gpt_sovits_local_page.dart',
   'media/audiobook/tts/irodori_local_page.dart',
   'media/audiobook/tts/irodori_voice_pack_page.dart',
+  'media/audiobook/tts/studio/audiobook_m4b_export_section.dart',
   'media/audiobook/tts/studio/tts_cast_lines_page.dart',
   'media/audiobook/tts/studio/tts_studio_page.dart',
   'media/audiobook/tts/studio/tts_studio_rate_limit_panel.dart',

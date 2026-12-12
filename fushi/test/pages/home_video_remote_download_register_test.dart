@@ -115,8 +115,9 @@ void main() {
               // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
               section: VideoLibrarySection.allVideos,
               remoteVideoClientLoader: () async => client,
-              remoteVideoDownloadDestination: (RemoteVideoInfo v) async =>
-                  File('${pathProviderDir.path}/${v.id.hashCode}.mp4'),
+              remoteVideoDownloadDestination: (RemoteVideoInfo v) async => File(
+                '${pathProviderDir.path}${Platform.pathSeparator}${v.id.hashCode}.mp4',
+              ),
             ),
           ),
         ),
@@ -134,8 +135,8 @@ void main() {
   ///
   /// 等待循环**交替**推进两个 zone：`runAsync` 一小片让真实 IO 与登记链（点击发生在
   /// runAsync 里，登记链跑在真实 zone）往前走，随后 `pump` 推进 fake zone 的假时钟与
-  /// 微任务。后者不可省——页面自己的后台封面任务（视频 uid 流触发的
-  /// 书库维护的缺封面回填、进页的 `runMemberCoverCleanup`）挂在 fake zone，会抢到进程级
+  /// 微任务。后者不可省——页面自己的后台封面任务（书库维护的缺封面回填、进页的
+  /// `runMemberCoverCleanup`）挂在 fake zone，会抢到进程级
   /// [VideoCoverMutationGate] 后停在下一个假微任务 / 假定时器上；只在 runAsync 里空转
   /// 时它永远不放锁，登记链的封面步骤排在后面直到墙钟上限（Linux CI 上 31～32 秒、
   /// coverPath 为 null 的间歇红就是这个；由「fake 区后台任务持封面锁时」那条用例钉住）。
@@ -244,8 +245,9 @@ void main() {
       row.bookUid,
     );
     expect(
-      row.videoPath,
-      '${pathProviderDir.path}/${'remote-clip'.hashCode}.mp4',
+      rootRegistry.resolveNullable(row.videoPath),
+      '${pathProviderDir.path}${Platform.pathSeparator}'
+      '${'remote-clip'.hashCode}.mp4',
     );
   });
 
@@ -255,17 +257,17 @@ void main() {
   // tap，故去重不靠 UI 二次点击而靠稳定身份 + upsert）。
   test('重复下载同一对端视频 upsert 同一行（同 video.id 不新增条目）', () async {
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip'),
-        videoPath: Value('/dl/remote-clip.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dl/remote-clip.mp4')),
       ),
     );
     await repo.database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip Re-downloaded'),
-        videoPath: Value('/dl/remote-clip-2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dl/remote-clip-2.mp4')),
       ),
     );
     final List<VideoBookRow> rows = await repo.listAll();
@@ -276,7 +278,10 @@ void main() {
     final VideoBookRow row =
         await repo.getByBookUid('remote-clip') as VideoBookRow;
     expect(row.title, 'Remote Clip Re-downloaded');
-    expect(row.videoPath, '/dl/remote-clip-2.mp4');
+    expect(
+      rootRegistry.resolveNullable(row.videoPath),
+      '/dl/remote-clip-2.mp4',
+    );
   });
 
   testWidgets('host 有外挂字幕时连带下载并解析成 cue 写入', (WidgetTester tester) async {
@@ -299,7 +304,7 @@ void main() {
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.subtitleFormat, 'srt');
-    expect(row.subtitleSource, isNotNull);
+    expect(localSubtitleSourceText(row.subtitleSource), isNotNull);
     final List<dynamic> cues = await repo.loadCues('remote-clip');
     expect(cues, isNotEmpty);
   });
@@ -347,12 +352,15 @@ void main() {
       'http://x/videos/remote-clip/cover',
     }, reason: 'host 有 coverUrl 时先拉 host 封面');
     expect(row.coverPath, isNotNull);
-    expect(File(row.coverPath!).readAsBytesSync(), decodableTinyPngBytes());
+    expect(
+      File(rootRegistry.resolve(row.coverPath!)).readAsBytesSync(),
+      decodableTinyPngBytes(),
+    );
     await releaseCoverFileHandles(tester);
   });
 
   // 上一条在 Linux CI 上的间歇红（coverPath 为 null、用例卡满 30 秒）：页面自己的后台
-  // 封面任务（视频 uid 流触发的 书库维护的缺封面回填、进页的 `runMemberCoverCleanup`）
+  // 封面任务（书库维护的缺封面回填、进页的 `runMemberCoverCleanup`）
   // 跑在 testWidgets 的 fake-async zone，而下载登记链跑在 runAsync 的真实 zone。两者争
   // 进程级 [VideoCoverMutationGate]：fake 区持锁者的续体只在 pump（推进假时钟 / 抽干假
   // 微任务）时才走，等待循环若只在 runAsync 里空转，登记链就排在锁后面直到墙钟上限。
@@ -393,7 +401,10 @@ void main() {
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.coverPath, isNotNull);
-    expect(File(row.coverPath!).readAsBytesSync(), decodableTinyPngBytes());
+    expect(
+      File(rootRegistry.resolve(row.coverPath!)).readAsBytesSync(),
+      decodableTinyPngBytes(),
+    );
   });
 }
 

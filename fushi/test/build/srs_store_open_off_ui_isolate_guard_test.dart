@@ -9,55 +9,39 @@
 //
 // 所以 app 代码（fushi/lib 与 packages/*/lib）只许 `SrsCore.openInBackground`；同步的 `SrsCore.open`
 // 只留给测试与已经身在后台 isolate 的代码（后者要进白名单并写明理由）。
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
-import '../helpers/source_guard.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 /// 允许同步 `SrsCore.open(` 的 lib 文件（相对仓库根，`/` 分隔）→ 理由。
 const Map<String, String> _kAllowed = <String, String>{
-  // 离线整机备份（serve 没开复习库时）：`_snapshotSrsOffline` 整段在 `Isolate.run` 里打开 srs.db、出快照、关掉，
+  // 离线整机备份（serve 没开复习库时）：`_snapshotSrsOffline` 整段在 `runIsolateWithRoots` 里打开 srs.db、出快照、关掉，
   // 不在调用方 isolate；而且这是无头服务端，没有 UI 主线程。
   'packages/fushi_server/lib/src/backup/server_backup.dart':
-      'Isolate.run 里打开（离线备份快照），无头服务端无 UI isolate',
+      'runIsolateWithRoots 里打开（离线备份快照），无头服务端无 UI isolate',
 };
 
-/// 仓库根（测试在 fushi/ 下跑）。
-final Directory _repo = Directory.current.parent;
-
-String _rel(File f) =>
-    p.relative(f.path, from: _repo.path).replaceAll(r'\', '/');
+/// 语料路径（相对 `fushi/`）→ 相对仓库根的路径。
+String _rel(SourceFile f) => f.path.startsWith('../')
+    ? f.path.substring('../'.length)
+    : 'fushi/${f.path}';
 
 void main() {
   test('app 代码不在调用方 isolate 同步打开 srs.db', () {
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(_repo.path, 'fushi', 'lib')),
-      for (final FileSystemEntity e in Directory(
-        p.join(_repo.path, 'packages'),
-      ).listSync())
-        if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-          Directory(p.join(e.path, 'lib')),
-    ];
     final RegExp syncOpen = RegExp(r'\bSrsCore\s*\.\s*open\s*\(');
     final List<String> offenders = <String>[];
     bool sawBackgroundOpen = false;
-    for (final Directory root in roots) {
-      for (final File f
-          in root
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart'))) {
-        final String src = maskComments(f.readAsStringSync());
-        final String rel = _rel(f);
-        if (rel == 'packages/fushi_engine/lib/srs/srs_storage.dart' &&
-            src.contains('SrsCore.openInBackground(')) {
-          sawBackgroundOpen = true;
-        }
-        if (syncOpen.hasMatch(src) && !_kAllowed.containsKey(rel)) {
-          offenders.add(rel);
-        }
+    for (final SourceFile f in productDartSources()) {
+      final String src = f.masked;
+      final String rel = _rel(f);
+      if (rel == 'packages/fushi_engine/lib/srs/srs_storage.dart' &&
+          src.contains('SrsCore.openInBackground(')) {
+        sawBackgroundOpen = true;
+      }
+      if (syncOpen.hasMatch(src) && !_kAllowed.containsKey(rel)) {
+        offenders.add(rel);
       }
     }
     expect(

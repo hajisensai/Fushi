@@ -14,3 +14,5 @@
   - 释放后私有提交仍比注册时高约 880 MiB，逐轮微涨 50～74 MiB，未细分（候选：cuDNN 装载时的宿主堆、根 isolate 解码 PCM 撑大的 Dart 堆）。不是 CUDA 上下文这类整块残留，未在本条处理。
   - 报告里「SRS v4 迁移后 Windows 原生堆保留 417 MB」是另一件事，未处理。
   - 跑探针：`ASR_MODEL_SEED` / `ASR_CUDA_RT_DIR` / `ASR_AUDIO`（≥1 h 才取消得到中途）/ `ASR_CANCEL_AFTER_MS=3000` / `FLUTTER_ONNXRUNTIME_CUDA_IDLE_MS=3000`，经 `tool/run_windows_itest.ps1`。
+
+- **2026-12 后续（BUG-5667 / 拍板台 design-arch-L3）**：桌面三端 ONNX 已切到 dart:ffi 后端 `fushi_asr_onnx_ffi`，vendored `flutter_onnxruntime` 的 Windows / Linux / macOS 原生树与对应 delta、本条引用的插件源码守卫 / 原生门已删；同一能力在上游 `packages/asr_onnx_ffi` 由等价单测覆盖，桌面后端不变式见 `fushi/test/onnx/onnx_desktop_ffi_backend_guard_test.dart`。

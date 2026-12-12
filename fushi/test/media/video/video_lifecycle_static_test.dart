@@ -619,11 +619,23 @@ void main() {
     });
 
     test('dispose restores nothing unconditionally (BUG-2105)', () {
-      final String b = DartSource(page).bodyCode('dispose');
+      // 同文件里还有 _VideoRepeatGestureButtonState.dispose（长按连触按钮），钉页面 State。
+      final String b = DartSource(
+        page,
+      ).bodyCode('dispose', owner: '_VideoFushiPageState');
+      // BUG-5604：释放在 initState 经 StateResourceScope 登记（挂载失败也撤），
+      // dispose 在原位置 release()。
       expect(
         b,
-        contains('_releaseVideoDisplayClaim()'),
+        contains('_displayClaimRelease.release()'),
         reason: 'dispose 必须经 _releaseVideoDisplayClaim 释放进程级显示态',
+      );
+      expect(
+        DartSource(page).bodyCode('initState', owner: '_VideoFushiPageState'),
+        contains(
+          '_displayClaimRelease = onTeardown(_releaseVideoDisplayClaim)',
+        ),
+        reason: '_displayClaimRelease 必须对应 _releaseVideoDisplayClaim',
       );
       // BUG-2105：换集的窗口模式分支用 pushReplacement，旧页 dispose 晚于新页
       // initState。dispose 里任何**无条件**还原都会掀掉新页刚设好的显示态（方向集被

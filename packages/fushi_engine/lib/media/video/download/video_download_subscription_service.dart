@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/subscription_check_schedule.dart';
 import 'package:fushi_engine/media/video/download/subscription_release_scope.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
@@ -476,8 +477,8 @@ class VideoDownloadSubscriptionService {
     VideoDownloadSubscriptionRow subscription,
   ) async {
     _ensureLeaseHeld();
-    _validateSubscription(subscription);
-    final List<VideoDownloadSubscriptionItemRow> existingItems = await database
+    _validateSubscriptionBinding(subscription);
+    List<VideoDownloadSubscriptionItemRow> existingItems = await database
         .getVideoDownloadSubscriptionItems(subscription.subscriptionId);
     // 一次性订阅「已经下过了」的判据只能看**整包那一条**（`batch` / 电影的
     // `movie`）。订阅 id 按作品稳定、`upsertVideoDownloadSubscription` 整行覆盖
@@ -529,10 +530,9 @@ class VideoDownloadSubscriptionService {
               resourceRegistry.resolveProvider(persisted, category: category),
               provider,
             ));
-    final _SubscriptionFilter filter = _SubscriptionFilter.parse(
-      subscription.filterJson,
-      providerBase: providerBase,
-    );
+    // 版本规则在来源解析之后才校验：没有可用 BT 站是「等用户加站点」的状态，优先于
+    // 规则问题报出（固定间隔重查，不指数退避）。
+    final _SubscriptionFilter filter = _parseSubscriptionFilter(subscription);
     final VideoMediaReference media = _mediaReference(subscription);
     final List<VideoResourceCandidate> providerCandidates =
         await _searchSubscriptionCandidates(
@@ -543,6 +543,15 @@ class VideoDownloadSubscriptionService {
           provider: provider,
         );
 
+    // 订阅条目、存在判据只有一个编号空间：规范季集号（作品分集绑定上的编号）。
+    // 发布标题解析出的是发布组编号（可能从 [00] 起编、可能带识别词偏移），一律经
+    // 作品的编号换算换成规范编号再成键；存量条目按同一份换算重排键。
+    final VideoLibraryPresence presence = await _libraryPresence(subscription);
+    existingItems = await _renumberExistingItems(
+      subscription,
+      existingItems,
+      presence.episodeNumbering,
+    );
     final Map<String, List<_SubscriptionRelease>> releasesByItem =
         <String, List<_SubscriptionRelease>>{};
     for (final VideoResourceCandidate candidate in providerCandidates) {
@@ -550,6 +559,7 @@ class VideoDownloadSubscriptionService {
       final _SubscriptionLogicalItem? logicalItem = _logicalItem(
         subscription,
         candidate.title,
+        presence.episodeNumbering,
       );
       if (logicalItem == null) continue;
       releasesByItem
@@ -568,13 +578,14 @@ class VideoDownloadSubscriptionService {
           for (final VideoDownloadSubscriptionItemRow item in existingItems)
             item.logicalItemKey: item,
         };
-    final Set<String> managedEpisodeKeys = await _managedEpisodeKeys(
-      subscription,
-    );
+    final Set<String> managedEpisodeKeys = presence.managedEpisodeKeys;
     // BUG-1746：判「这一集还用不用管」必须看任务的真实下场，不能只看 jobId 在不在。
     final Map<String, String> lifecycleByJobId = <String, String>{
       for (final VideoDownloadJobRow job
-          in await database.getVideoDownloadJobs())
+          in await database.getVideoDownloadJobsByIds(<String>[
+            for (final VideoDownloadSubscriptionItemRow item in existingItems)
+              ?item.jobId,
+          ]))
         job.jobId: job.lifecycle,
     };
     final List<String> keys = releasesByItem.keys.toList()
@@ -631,18 +642,100 @@ class VideoDownloadSubscriptionService {
     );
   }
 
-  /// 「这一集已经有人管了，订阅不用再派」的判据；实现与 AI 下载流程共用，
-  /// 在 [resolveVideoLibraryPresence]（含 needsAttention 为何不算数的说明）。
-  Future<Set<String>> _managedEpisodeKeys(
+  /// 「这一集已经有人管了，订阅不用再派」的判据与发布编号 → 规范编号换算；实现与
+  /// AI 下载流程共用，在 [resolveVideoLibraryPresence]（含 needsAttention 为何不算数
+  /// 的说明）。
+  Future<VideoLibraryPresence> _libraryPresence(
     VideoDownloadSubscriptionRow subscription,
+  ) => resolveVideoLibraryPresence(
+    database,
+    metadataProvider: subscription.metadataProvider ?? '',
+    externalId: subscription.externalId ?? '',
+    mediaKind: _mediaKind(subscription.mediaKind),
+  );
+
+  /// 把逐集条目的键重排到当前的规范编号，返回重排后的条目。
+  ///
+  /// 条目键是规范季集号，而发布编号 → 规范编号的换算随作品绑定变化（作品刚刮到 /
+  /// 零起对齐刚生效 / 用户改了绑定）；存量条目也可能是按发布编号成键的旧数据。条目
+  /// 存着发布标题，每次检查都从标题按当前换算重算一次键：换算没变时什么都不写，
+  /// 变了就在一个事务里改键（先挪到临时键再落最终键，避免两条互换时撞唯一约束）。
+  ///
+  /// 两条条目换算后落到同一集，说明它们其实是同一个逻辑集：保留已派过任务 / 已有
+  /// 终态的那条（同等时取先发现的），其余删除——订阅表的不变量是一集一条。整包 /
+  /// 电影条目、标题解析不出集号的条目不动。
+  Future<List<VideoDownloadSubscriptionItemRow>> _renumberExistingItems(
+    VideoDownloadSubscriptionRow subscription,
+    List<VideoDownloadSubscriptionItemRow> items,
+    VideoEpisodeNumbering numbering,
   ) async {
-    final VideoLibraryPresence presence = await resolveVideoLibraryPresence(
-      database,
-      metadataProvider: subscription.metadataProvider ?? '',
-      externalId: subscription.externalId ?? '',
-      mediaKind: _mediaKind(subscription.mediaKind),
+    final Map<String, List<VideoDownloadSubscriptionItemRow>> byTarget =
+        <String, List<VideoDownloadSubscriptionItemRow>>{};
+    final Map<int, _SubscriptionLogicalItem> targets =
+        <int, _SubscriptionLogicalItem>{};
+    for (final VideoDownloadSubscriptionItemRow item in items) {
+      final _SubscriptionLogicalItem? target = _episodeItemOfTitle(
+        subscription,
+        item.title,
+        numbering,
+      );
+      if (target != null) targets[item.id] = target;
+      final String key = target?.key ?? item.logicalItemKey;
+      (byTarget[key] ??= <VideoDownloadSubscriptionItemRow>[]).add(item);
+    }
+    final List<VideoDownloadSubscriptionItemRow> moving =
+        <VideoDownloadSubscriptionItemRow>[];
+    final List<int> duplicates = <int>[];
+    for (final List<VideoDownloadSubscriptionItemRow> group
+        in byTarget.values) {
+      group.sort(_compareRenumberPreference);
+      for (int i = 0; i < group.length; i++) {
+        final VideoDownloadSubscriptionItemRow item = group[i];
+        if (i > 0) {
+          duplicates.add(item.id);
+          continue;
+        }
+        final _SubscriptionLogicalItem? target = targets[item.id];
+        if (target == null) continue;
+        if (target.key != item.logicalItemKey ||
+            target.season != item.season ||
+            target.episode != item.episode) {
+          moving.add(item);
+        }
+      }
+    }
+    if (moving.isEmpty && duplicates.isEmpty) return items;
+    _ensureLeaseHeld();
+    final int nowAt = _now().millisecondsSinceEpoch;
+    await database.transaction(() async {
+      for (final int id in duplicates) {
+        await database.deleteVideoDownloadSubscriptionItem(id);
+      }
+      for (final VideoDownloadSubscriptionItemRow item in moving) {
+        await database.updateVideoDownloadSubscriptionItem(
+          item.id,
+          VideoDownloadSubscriptionItemsCompanion(
+            logicalItemKey: Value<String>('~renumber:${item.id}'),
+          ),
+        );
+      }
+      for (final VideoDownloadSubscriptionItemRow item in moving) {
+        final _SubscriptionLogicalItem target = targets[item.id]!;
+        await database.updateVideoDownloadSubscriptionItem(
+          item.id,
+          VideoDownloadSubscriptionItemsCompanion(
+            logicalItemKey: Value<String>(target.key),
+            season: Value<int?>(target.season),
+            episode: Value<int?>(target.episode),
+            updatedAt: Value<int>(nowAt),
+          ),
+        );
+      }
+    });
+    _ensureLeaseHeld();
+    return database.getVideoDownloadSubscriptionItems(
+      subscription.subscriptionId,
     );
-    return presence.managedEpisodeKeys;
   }
 
   Future<List<VideoResourceCandidate>> _searchSubscriptionCandidates({
@@ -766,7 +859,7 @@ class VideoDownloadSubscriptionService {
     // 这里**不再**重复写一遍 `item.jobId != null` —— 那份副本正是 BUG-1746 的
     // 第二道锁：放开上面的判定后它会照旧把重试挡在门外。判据只留一处。
     final List<VideoDownloadJobRow> jobs = await database
-        .getVideoDownloadJobs();
+        .getVideoDownloadJobsByFingerprint(subscription.fingerprint);
     _ensureLeaseHeld();
     // 认既有任务只有一套判据：同一指纹下 provider+remoteId 相同，**或** infohash
     // 相同（后者正是 pipeline 判重用的唯一索引，别的 provider / AI 下视频 / 发现页
@@ -774,7 +867,6 @@ class VideoDownloadSubscriptionService {
     // 生命周期处理，失败任务按预算恢复，不会被当成「已在队列」挂在死任务上。
     final String? candidateHash = candidate.infoHash?.trim().toLowerCase();
     for (final VideoDownloadJobRow job in jobs) {
-      if (job.fingerprint != subscription.fingerprint) continue;
       final bool sameResource =
           sameProvider(job.resourceProvider) &&
           job.selectedResourceId == candidate.remoteId;
@@ -821,6 +913,7 @@ class VideoDownloadSubscriptionService {
           ),
           targetSourceId: subscription.targetSourceId!,
           subtitlePolicy: _subtitlePolicy(subscription.subtitlePolicy),
+          subtitlePin: subscription.subtitlePin,
           coverUrl: subscription.coverUrl,
         ),
       );
@@ -976,33 +1069,6 @@ class VideoDownloadSubscriptionService {
     lease.ensureHeld();
   }
 
-  void _validateSubscription(VideoDownloadSubscriptionRow subscription) {
-    if (subscription.mode != 'oneShot' && subscription.mode != 'ongoing') {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.invalidMode,
-      );
-    }
-    if (subscription.targetSourceId == null) {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.targetSourceUnavailable,
-      );
-    }
-    if (subscription.backendProfileId?.trim().isEmpty != false ||
-        subscription.category?.trim().isEmpty != false) {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete,
-      );
-    }
-    if (subscription.organizationPolicy != 'library') {
-      throw const VideoDownloadSubscriptionConfigurationError(
-        VideoDownloadSubscriptionConfigIssue.legacyOrganization,
-      );
-    }
-    _mediaKind(subscription.mediaKind);
-    _discoveryCategory(subscription);
-    _subtitlePolicy(subscription.subtitlePolicy);
-  }
-
   /// 一次成功检查之后隔多久再查。
   ///
   /// 连载订阅按自己的历史发布时刻学出每周更新点，热窗加密、冷窗拉长；样本不足
@@ -1062,6 +1128,61 @@ class VideoDownloadSubscriptionService {
     return Duration(milliseconds: milliseconds);
   }
 }
+
+/// 订阅行在配置层面能不能被 [VideoDownloadSubscriptionService] 检查：null = 能跑，
+/// 否则是检查时会落进 `lastError` 的那个分类（[VideoDownloadSubscriptionConfigIssue.message]）。
+///
+/// 与每次检查用的是同一套校验（[_validateSubscriptionBinding] + [_parseSubscriptionFilter]），
+/// 写订阅行的一方（例如旧版订阅的最后一次导入）用它判「导进来能不能跑」，不另写一套规则。
+/// 来源站是否可用（BT 站缺失、索引器没配）是运行期状态，不在此列。
+VideoDownloadSubscriptionConfigIssue? videoDownloadSubscriptionConfigIssue(
+  VideoDownloadSubscriptionRow subscription,
+) {
+  try {
+    _validateSubscriptionBinding(subscription);
+    _parseSubscriptionFilter(subscription);
+    return null;
+  } on VideoDownloadSubscriptionConfigurationError catch (error) {
+    return error.issue;
+  }
+}
+
+/// 订阅的配置校验（模式、落地来源、后端绑定、整理策略、媒体种类、字幕策略）；不通过抛
+/// [VideoDownloadSubscriptionConfigurationError]。版本规则见 [_parseSubscriptionFilter]。
+void _validateSubscriptionBinding(VideoDownloadSubscriptionRow subscription) {
+  if (subscription.mode != 'oneShot' && subscription.mode != 'ongoing') {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.invalidMode,
+    );
+  }
+  if (subscription.targetSourceId == null) {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.targetSourceUnavailable,
+    );
+  }
+  if (subscription.backendProfileId?.trim().isEmpty != false ||
+      subscription.category?.trim().isEmpty != false) {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete,
+    );
+  }
+  if (subscription.organization is! LibraryVideoOrganization) {
+    throw const VideoDownloadSubscriptionConfigurationError(
+      VideoDownloadSubscriptionConfigIssue.legacyOrganization,
+    );
+  }
+  _mediaKind(subscription.mediaKind);
+  _discoveryCategory(subscription);
+  _subtitlePolicy(subscription.subtitlePolicy);
+}
+
+/// 订阅的版本规则；不完整 / 写坏抛 [VideoDownloadSubscriptionConfigurationError]。
+_SubscriptionFilter _parseSubscriptionFilter(
+  VideoDownloadSubscriptionRow subscription,
+) => _SubscriptionFilter.parse(
+  subscription.filterJson,
+  providerBase: _providerBase(subscription.resourceProvider),
+);
 
 class _SubscriptionCheckOutcome {
   const _SubscriptionCheckOutcome({
@@ -1336,6 +1457,7 @@ VideoDownloadSubtitlePolicy _subtitlePolicy(String raw) {
 _SubscriptionLogicalItem? _logicalItem(
   VideoDownloadSubscriptionRow subscription,
   String title,
+  VideoEpisodeNumbering numbering,
 ) {
   if (_mediaKind(subscription.mediaKind) == VideoMetadataMediaKind.movie) {
     return const _SubscriptionLogicalItem(key: 'movie');
@@ -1365,31 +1487,96 @@ _SubscriptionLogicalItem? _logicalItem(
   // 的后续页，就会被 oneShot 订阅当成「要下的一集」，于是整包 + 每一集各入队一次，
   // 一次检查就把整季下两遍。与 ongoing 丢弃整包对称，这里丢弃单集。
   if (subscription.mode == 'oneShot') return null;
-  final int? episode = parsed.episode;
-  final int season = parsed.season ?? subscription.season ?? 1;
-  if (episode == null || season <= 0 || episode <= 0) {
-    return null;
-  }
+  final (int, int)? release = _releaseEpisodeNumber(subscription, parsed);
+  if (release == null) return null;
+  final (int season, int episode) = release;
   if (subscription.season != null && subscription.season != season) {
     return null;
   }
+  // 起始集是用户在发现页选中的发布的集号（发布编号），在换算之前比。
   if (subscription.startAfterEpisode != null) {
     // BUG-1513：新版发现订阅页会用用户选中的 release 集数预填此字段，且不会
     // 另外把该 release 直接入队。旧判断 `episode <= anchor` 因而必然跳过用户
     // 选中的首集（选第 1 集，卡片变成“第 1 集之后”，实际从第 2 集开始）。
     // `library` 是新版持久流水线创建的订阅，字段按“从该集开始”解释；legacy
     // 订阅是在已推送当前种子后创建，仍保持“该集之后”的历史契约。
-    final bool inclusiveStart = subscription.organizationPolicy == 'library';
+    final bool inclusiveStart =
+        subscription.organization is LibraryVideoOrganization;
     final bool beforeWindow = inclusiveStart
         ? episode < subscription.startAfterEpisode!
         : episode <= subscription.startAfterEpisode!;
     if (beforeWindow) return null;
   }
-  return _SubscriptionLogicalItem(
-    key: videoEpisodeKey(season, episode),
-    season: season,
-    episode: episode,
+  return _canonicalEpisodeItem(season, episode, numbering);
+}
+
+/// 逐集发布标题的发布编号 `(季, 集)`：季取标题里的、其次订阅的、缺省 1；集号解析
+/// 不出、季 ≤ 0 或集号为负时 null。集号 0 照收——从 `[00]` 起编的发布组的第一集，
+/// 是不是正片集由换算后的规范集号决定。
+(int, int)? _releaseEpisodeNumber(
+  VideoDownloadSubscriptionRow subscription,
+  VideoNameInfo parsed,
+) {
+  final int? episode = parsed.episode;
+  final int season = parsed.season ?? subscription.season ?? 1;
+  if (episode == null || season <= 0 || episode < 0) return null;
+  return (season, episode);
+}
+
+/// 发布编号 `(season, episode)` 经作品换算后的逐集条目；换出来不是正片集时 null。
+_SubscriptionLogicalItem? _canonicalEpisodeItem(
+  int season,
+  int episode,
+  VideoEpisodeNumbering numbering,
+) {
+  final (int canonicalSeason, int canonicalEpisode) = numbering.canonicalOf(
+    season,
+    episode,
   );
+  if (canonicalSeason <= 0 || canonicalEpisode <= 0) return null;
+  return _SubscriptionLogicalItem(
+    key: videoEpisodeKey(canonicalSeason, canonicalEpisode),
+    season: canonicalSeason,
+    episode: canonicalEpisode,
+  );
+}
+
+/// 存量条目按标题重算的逐集身份（不套起始集 / 季筛选：条目已经过了那道门）。
+/// 整包 / 电影 / 解析不出集号的标题返回 null（条目键不动）。
+_SubscriptionLogicalItem? _episodeItemOfTitle(
+  VideoDownloadSubscriptionRow subscription,
+  String title,
+  VideoEpisodeNumbering numbering,
+) {
+  if (_mediaKind(subscription.mediaKind) == VideoMetadataMediaKind.movie) {
+    return null;
+  }
+  if (subscriptionReleaseIsBatch(title)) return null;
+  final (int, int)? release = _releaseEpisodeNumber(
+    subscription,
+    parseVideoFilename(title),
+  );
+  if (release == null) return null;
+  return _canonicalEpisodeItem(release.$1, release.$2, numbering);
+}
+
+/// 换算后撞到同一集的条目谁留下：派过任务的优先，其次已有终态的，再其次先发现的。
+int _compareRenumberPreference(
+  VideoDownloadSubscriptionItemRow a,
+  VideoDownloadSubscriptionItemRow b,
+) {
+  final int byJob = (a.jobId == null ? 1 : 0).compareTo(
+    b.jobId == null ? 1 : 0,
+  );
+  if (byJob != 0) return byJob;
+  final bool aDiscovered =
+      a.status == VideoDownloadSubscriptionItemStatus.discovered;
+  final bool bDiscovered =
+      b.status == VideoDownloadSubscriptionItemStatus.discovered;
+  if (aDiscovered != bDiscovered) return aDiscovered ? 1 : -1;
+  final int byDiscovered = a.discoveredAt.compareTo(b.discoveredAt);
+  if (byDiscovered != 0) return byDiscovered;
+  return a.id.compareTo(b.id);
 }
 
 _SubscriptionRelease? _bestRelease(List<_SubscriptionRelease> releases) {

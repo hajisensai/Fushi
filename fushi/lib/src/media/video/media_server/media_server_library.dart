@@ -32,6 +32,7 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/media/collections/remote_series_overlay.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:path/path.dart' as p;
 
@@ -117,7 +118,9 @@ typedef MediaServerLibraryWork = ({String serverId, String workId});
 
 /// [row] 若是媒体服务器入库行，返回它所属的作品；否则 null。纯函数，不读库。
 MediaServerLibraryWork? mediaServerWorkOfRow(VideoBookRow row) {
-  if (!isMediaServerVideoPath(row.videoPath)) return null;
+  if (!isMediaServerVideoPath(rootRegistry.tryResolveNullable(row.videoPath))) {
+    return null;
+  }
   final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
     row.streamSpecJson,
   );
@@ -128,7 +131,9 @@ MediaServerLibraryWork? mediaServerWorkOfRow(VideoBookRow row) {
 /// [row] 若是媒体服务器入库行，返回它那一集的条目键（[mediaServerItemKey]）；否则
 /// null。首页「继续」区与侧栏首页速览据此让已入库的服务器条目让位给本地卡。
 String? localMediaServerItemKeyOfVideo(VideoBookRow row) {
-  if (!isMediaServerVideoPath(row.videoPath)) return null;
+  if (!isMediaServerVideoPath(rootRegistry.tryResolveNullable(row.videoPath))) {
+    return null;
+  }
   final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
     row.streamSpecJson,
   );
@@ -255,7 +260,14 @@ class MediaServerVideoLibrary {
     }
     // 已在库的集也重新收养一次：合集被用户删掉后重新加入能回到合集里；整部作品
     // 一起收养，整理记录只读一次（BUG-5518）。
-    await adoption.adoptVideos(infos, userIntent: userIntent);
+    if (userIntent) {
+      // 用户亲手「加入媒体库」：按剧物化并钉住成员（BUG-5601）——媒体服务器的剧名
+      // 分组平时只是视频库里的临时叠加，这一下才成为用户的合集；钉住的成员随同步
+      // 各端可见，存量清理据此保留它。
+      await _materializeSeriesOf(infos);
+    } else {
+      await adoption.adoptVideos(infos, userIntent: false);
+    }
     if (added.isNotEmpty) {
       await repository.recordVideoImportActivity(
         bookUid: added.first,
@@ -294,7 +306,11 @@ class MediaServerVideoLibrary {
     for (final VideoBookRow row in await VideoLibraryProjection.of(
       database,
     ).rows()) {
-      if (!isMediaServerVideoPath(row.videoPath)) continue;
+      if (!isMediaServerVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
+        continue;
+      }
       final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
         row.streamSpecJson,
       );
@@ -303,6 +319,34 @@ class MediaServerVideoLibrary {
       works.add((serverId: spec.serverId, workId: workId));
     }
     return works.toList(growable: false);
+  }
+
+  /// 用户「加入媒体库」：按剧把 [infos] 物化成真合集并钉住成员（BUG-5601）。
+  Future<void> _materializeSeriesOf(List<RemoteVideoInfo> infos) async {
+    final Map<String, List<RemoteSeriesEntry>> bySeries =
+        <String, List<RemoteSeriesEntry>>{};
+    for (final RemoteVideoInfo info in infos) {
+      final RemoteCollectionMembership? m = info.collection;
+      if (m == null) continue;
+      (bySeries[remoteSeriesNaturalKey(m.collectionName, m.collectionType)] ??=
+              <RemoteSeriesEntry>[])
+          .add(
+            RemoteSeriesEntry(
+              entryKey: info.id,
+              name: m.collectionName,
+              collectionType: m.collectionType,
+              sortIndex: m.sortIndex,
+            ),
+          );
+    }
+    for (final List<RemoteSeriesEntry> members in bySeries.values) {
+      await materializeRemoteSeries(
+        database,
+        name: members.first.name,
+        collectionType: members.first.collectionType,
+        members: members,
+      );
+    }
   }
 
   /// 移出媒体库：删本作品的 `media-server://` 行。已下载到本机的集是普通本地视频，
@@ -427,7 +471,7 @@ class MediaServerVideoLibrary {
           return false;
         }
         for (final String uid in bookUids) {
-          await repository.updateCover(uid, workCover);
+          await repository.updateCover(uid, rootRegistry.toStored(workCover));
         }
         if (collectionName == null) return true;
         final MediaCollectionRow? collection = await database
@@ -444,7 +488,10 @@ class MediaServerVideoLibrary {
             source: File(workCover),
             destPath: path,
           );
-          await repository.updateMediaCollectionCoverPath(collection.id, path);
+          await repository.updateMediaCollectionCoverPath(
+            collection.id,
+            rootRegistry.toStoredNullable(path),
+          );
         }
         return true;
       });
@@ -530,7 +577,10 @@ buildMediaServerLaunch({
       final VideoBookRow? member = item.entryKey == row.bookUid
           ? row
           : await repository.getByBookUid(item.entryKey);
-      if (member == null || !isMediaServerVideoPath(member.videoPath)) {
+      if (member == null ||
+          !isMediaServerVideoPath(
+            rootRegistry.tryResolveNullable(member.videoPath),
+          )) {
         continue;
       }
       final MediaServerBookSpec? memberSpec = MediaServerBookSpec.tryParse(
@@ -587,7 +637,9 @@ Future<RemoteAnimeEpisode?> mediaServerTrackingEpisodeOf({
   required VideoBookRow row,
   required Future<List<MediaServerConfig>> Function() loadConfigs,
 }) async {
-  if (!isMediaServerVideoPath(row.videoPath)) return null;
+  if (!isMediaServerVideoPath(rootRegistry.tryResolveNullable(row.videoPath))) {
+    return null;
+  }
   final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
     row.streamSpecJson,
   );

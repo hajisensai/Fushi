@@ -95,4 +95,113 @@ void main() {
       _tooLarge(),
     );
   });
+
+  group('unsupported parameter mapping', () {
+    test(
+      'parses OpenAI / VPTTS 400 unsupported_parameter without keeping body',
+      () {
+        const String body =
+            '{"error":{"message":"instructions are not supported",'
+            '"type":"invalid_request_error","param":"instructions",'
+            '"code":"unsupported_parameter"}}';
+        final List<int> bytes = utf8.encode(body);
+        expect(ttsParseUnsupportedParameterError(bytes), (
+          isUnsupported: true,
+          param: 'instructions',
+        ));
+
+        final TtsFailure failure = ttsFailureForStatus(400, errorBody: bytes);
+        expect(failure.code, TtsFailureCode.unsupportedParameter);
+        expect(failure.param, 'instructions');
+        expect(failure.detail, 'HTTP 400 (instructions)');
+        expect(failure.detail, isNot(contains('not supported')));
+      },
+    );
+
+    test('parses FastAPI 422 extra_forbidden location', () {
+      const String body =
+          '{"detail":[{"type":"extra_forbidden","loc":["body","instructions"],'
+          '"msg":"Extra inputs are not permitted"}]}';
+      final TtsFailure failure = ttsFailureForStatus(
+        422,
+        errorBody: utf8.encode(body),
+      );
+      expect(failure.code, TtsFailureCode.unsupportedParameter);
+      expect(failure.param, 'instructions');
+      expect(failure.detail, 'HTTP 422 (instructions)');
+    });
+
+    test('keeps unsupported_text and param=input as rejected', () {
+      const String textRejected =
+          '{"error":{"message":"text too long","code":"unsupported_text","param":"input"}}';
+      expect(ttsParseUnsupportedParameterError(utf8.encode(textRejected)), (
+        isUnsupported: false,
+        param: null,
+      ));
+      expect(
+        ttsFailureForStatus(400, errorBody: utf8.encode(textRejected)).code,
+        TtsFailureCode.rejected,
+      );
+    });
+
+    test(
+      'sanitizes unsafe param names to null and never leaks response text',
+      () {
+        const String unsafe =
+            '{"error":{"message":"secret leak Bearer sk-1234",'
+            '"code":"unsupported_parameter","param":"bad param sk-1234!"}}';
+        final TtsFailure failure = ttsFailureForStatus(
+          400,
+          errorBody: utf8.encode(unsafe),
+        );
+        expect(failure.code, TtsFailureCode.unsupportedParameter);
+        expect(failure.param, isNull);
+        expect(failure.detail, 'HTTP 400');
+        expect(failure.detail, isNot(contains('sk-1234')));
+      },
+    );
+
+    test(
+      'ttsPostJson maps HTTP 400 unsupported_parameter from live response',
+      () async {
+        final HttpServer server = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        servers.add(server);
+        server.listen((HttpRequest request) async {
+          await request.drain<void>();
+          request.response.statusCode = 400;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(
+            '{"error":{"message":"instructions are not supported","param":"instructions","code":"unsupported_parameter"}}',
+          );
+          await request.response.close();
+        });
+
+        await expectLater(
+          ttsPostJson(
+            client: client,
+            uri: Uri.parse('http://127.0.0.1:${server.port}/v1/audio/speech'),
+            body: const <String, Object?>{'instructions': 'sad'},
+            cancel: TtsCancelToken(),
+          ),
+          throwsA(
+            isA<TtsFailure>()
+                .having(
+                  (TtsFailure f) => f.code,
+                  'code',
+                  TtsFailureCode.unsupportedParameter,
+                )
+                .having((TtsFailure f) => f.param, 'param', 'instructions')
+                .having(
+                  (TtsFailure f) => f.detail,
+                  'detail',
+                  'HTTP 400 (instructions)',
+                ),
+          ),
+        );
+      },
+    );
+  });
 }

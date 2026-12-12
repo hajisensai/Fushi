@@ -6,7 +6,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2058 的**结构性**守卫：口径统一这件事本身此前零护栏。
@@ -137,6 +139,9 @@ void main() {
         // PDF 文字层：一页文字层字素数是否达到「整页正文就是文字层」门槛
         // （kPdfTextLayerCompletePageMinChars），是覆盖判据不是学习计数。
         'packages/fushi_engine/lib/media/manga/manga_pdf_text_layer.dart': 1,
+        // 年度总结挑「最像一句话」的收藏句：按句子码点长度打分（长度适中优先），
+        // 是挑选判据不是学习计数。
+        'packages/fushi_engine/lib/stats/year_wrapped.dart': 1,
         // 全屏歌词动画（PR #4211，照 folia-major 移植）：按歌词行的码点 / 字素数排版
         // （逐字格宽、气泡与图形尺寸、单字判定、按字数分配时长），是排版几何与动画
         // 计时，不是学习计数。cappella_scene 那处是逐字排布计划的条目数。
@@ -215,7 +220,8 @@ void main() {
         // 由 UTF-16 码元折成字素、光标到句尾的字素数、扫描出的查询串字素数，都是查词
         // 选区右端的上界与步长，是导航不是记账。
         'lib/src/lookup/lookup_match_measure.dart': 1,
-        'lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart': 1,
+        'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart':
+            1,
         'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart':
             1,
         'lib/src/pages/implementations/video_fushi/controller_lookup.part.dart':
@@ -234,6 +240,9 @@ void main() {
         // galgame 文本线程记忆：按最近预览行码点长度的中位数（典型行长）区分同一
         // hook code 下的名字牌 / 正文兄弟线程，是线程消歧不是记账。
         'lib/src/mining/gal_hook_session_controller.dart': 1,
+        // OCR 行逐字框数校验：Rust 内核按「每个码点 4 个 float」收框，这里用码点数
+        // 预检长度对不上就不交给内核，是 FFI 契约校验不是记账。
+        'lib/src/mining/gal_ocr_line_source.dart': 1,
         // BUG-2091 字幕查词高亮：把引擎回报的匹配长度（**码点**数）折算成 grapheme
         // 数，供高亮区间用。是长度换算不是记账——查词字数走的是制卡那条路。
         'lib/src/pages/implementations/video_fushi_page.dart': 1,
@@ -246,31 +255,20 @@ void main() {
       final Map<String, int> found = <String, int>{};
       int scanned = 0;
 
-      void scan(Directory root, String prefix) {
-        if (!root.existsSync()) return;
-        for (final FileSystemEntity e in root.listSync(recursive: true)) {
-          if (e is! File || !e.path.endsWith('.dart')) continue;
-          if (e.path.endsWith('.g.dart')) continue;
-          scanned++;
-          final String src = maskComments(e.readAsStringSync());
-          final int n = naked.allMatches(src).length;
-          if (n == 0) continue;
-          final String norm = e.path.replaceAll(r'\', '/');
-          found['$prefix${norm.substring(norm.indexOf('lib/'))}'] = n;
-        }
-      }
-
-      scan(Directory('lib'), '');
       final Directory pkgs = Directory('../packages');
       expect(
         pkgs.existsSync(),
         isTrue,
         reason: '../packages 不存在——测试的工作目录不是 fushi/，扫描面塌了',
       );
-      for (final FileSystemEntity pkg in pkgs.listSync()) {
-        if (pkg is! Directory) continue;
-        final String name = pkg.path.replaceAll(r'\', '/').split('/').last;
-        scan(Directory('${pkg.path}/lib'), 'packages/$name/');
+      for (final SourceFile f in productDartSources()) {
+        scanned++;
+        final int n = naked.allMatches(f.masked).length;
+        if (n == 0) continue;
+        final String prefix = f.path.startsWith('../packages/')
+            ? 'packages/${f.path.split('/')[2]}/'
+            : '';
+        found['$prefix${f.path.substring(f.path.indexOf('lib/'))}'] = n;
       }
       expectScanScale(
         scanned,

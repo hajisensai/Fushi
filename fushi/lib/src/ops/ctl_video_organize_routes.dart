@@ -52,7 +52,8 @@ import 'package:fushi_engine/media/video/video_library_naming.dart'
 List<CtlRoute> buildVideoOrganizeCtlRoutes(OpContext context) =>
     buildVideoOrganizeCtlRoutesFor(
       database: () => context.appModel.database,
-      organizer: () => context.appModel.videoFilenameOrganizeService,
+      organizer: () =>
+          context.appModel.downloadCenter.videoFilenameOrganizeService,
       // 审计要看时长；规格缓存是懒探的，缺的那几十个文件现探（服务自带并发闸门）。
       probeDurations: (List<String> paths) => Future.wait(<Future<void>>[
         for (final String path in paths)
@@ -398,8 +399,8 @@ class _VideoOrganizeCtl {
   Future<List<String>> _libraryRoots() async => <String>[
     for (final MediaSourceRow source in await _db.getAllMediaSources())
       if (source.transport == 'local' &&
-          SourceLibraryKind.tryParse(source.mediaKind)?.entryStore ==
-              SourceEntryStore.videoRows)
+          SourceLibraryKind.tryParse(source.mediaKind)?.itemStore ==
+              SourceItemStore.videoRows)
         source.rootPath,
   ];
 
@@ -472,7 +473,7 @@ class _VideoOrganizeCtl {
           if (uid != null) {
             local++;
             (boundTo[uid] ??= <String>[]).add(
-              _slot(season.seasonNumber, e.episodeNumber),
+              videoEpisodeToken(season.seasonNumber, e.episodeNumber),
             );
           }
           if (uid == null && !all) continue;
@@ -495,12 +496,15 @@ class _VideoOrganizeCtl {
     }
     final List<Map<String, Object?>> files = <Map<String, Object?>>[];
     for (final VideoBookRow row in members) {
-      final VideoFileSpecRow? spec = await _db.videoFileSpec(row.videoPath);
+      final StoredPath? videoPath = row.videoPath;
+      final VideoFileSpecRow? spec = videoPath == null
+          ? null
+          : await _db.videoFileSpec(videoPath);
       final VideoEpisodeBindingOverrideRow? pin = pins[row.bookUid];
       files.add(<String, Object?>{
         'uid': row.bookUid,
         'title': row.title,
-        'path': _relative(row.videoPath, roots),
+        'path': _relative(rootRegistry.localPathOrEmpty(row.videoPath), roots),
         if (spec?.durationMs case final int ms)
           'durationMinutes': (ms / 60000).round(),
         'boundTo': boundTo[row.bookUid] ?? const <String>[],
@@ -528,9 +532,6 @@ class _VideoOrganizeCtl {
       'files': files,
     };
   }
-
-  static String _slot(int season, int episode) =>
-      videoEpisodeToken(season, episode);
 
   // ── 合集分栏 ────────────────────────────────────────────────────────────
 
@@ -560,7 +561,8 @@ class _VideoOrganizeCtl {
     // 整批派生（[collectionGroupKeysForPaths]，与合集详情页分栏同一判据）：切了集的
     // 原盘上分集进第 1 季、整条标题进 PV·特典（BUG-5391）。
     final List<String> derived = collectionGroupKeysForPaths(<String>[
-      for (final VideoBookRow row in listed) row.videoPath,
+      for (final VideoBookRow row in listed)
+        rootRegistry.localPathOrEmpty(row.videoPath),
     ]);
     final Map<String, CollectionSectionResolution> resolved =
         await loadCollectionSections(_db, <String, String>{
@@ -588,13 +590,15 @@ class _VideoOrganizeCtl {
         for (final VideoMetadataEpisodeRow e in bound)
           if (seasonNumberById[e.seasonId] case final int n) n,
       ];
-      final VideoNameInfo info = parseVideoPath(row.videoPath);
+      final VideoNameInfo info = parseVideoPath(
+        rootRegistry.localPathOrEmpty(row.videoPath),
+      );
       final VideoEpisodeBindingOverrideRow? pin = pins[row.bookUid];
       final int? section = seasonNumberOfGroupKey(r.groupKey);
       files.add(<String, Object?>{
         'uid': row.bookUid,
         'title': row.title,
-        'path': _relative(row.videoPath, roots),
+        'path': _relative(rootRegistry.localPathOrEmpty(row.videoPath), roots),
         'section': r.groupKey,
         'source': _sectionSourceName(r.source),
         if (r.derivedKey != r.groupKey) 'derivedSection': r.derivedKey,
@@ -603,7 +607,7 @@ class _VideoOrganizeCtl {
         'boundTo': <String>[
           for (final VideoMetadataEpisodeRow e in bound)
             if (seasonNumberById[e.seasonId] case final int n)
-              _slot(n, e.episodeNumber),
+              videoEpisodeToken(n, e.episodeNumber),
         ],
         if (bound.firstOrNull?.anidbMatchRating case final String rating)
           'match': rating,
@@ -672,7 +676,10 @@ class _VideoOrganizeCtl {
             <String, Object?>{
               'uid': row.bookUid,
               'title': row.title,
-              'path': _relative(row.videoPath, roots),
+              'path': _relative(
+                rootRegistry.localPathOrEmpty(row.videoPath),
+                roots,
+              ),
             },
       ],
       'warnings': warnings,
@@ -730,7 +737,8 @@ class _VideoOrganizeCtl {
     });
     _db.notifyVideoLibraryChanged();
     final List<String> derived = collectionGroupKeysForPaths(<String>[
-      for (final VideoBookRow row in rows) row.videoPath,
+      for (final VideoBookRow row in rows)
+        rootRegistry.localPathOrEmpty(row.videoPath),
     ]);
     final Map<String, CollectionSectionResolution> after =
         await loadCollectionSections(_db, <String, String>{
@@ -848,7 +856,7 @@ class _VideoOrganizeCtl {
                 .firstOrNull;
       if (target == null) {
         throw CtlFailure.notFound(
-          '《${work.title}》没有 ${_slot(season, episode)} 这一集（video detail --all 看全部集）',
+          '《${work.title}》没有 ${videoEpisodeToken(season, episode)} 这一集（video detail --all 看全部集）',
         );
       }
       // 目标集原先的绑定也要进快照：改绑会把它指到这个文件上。
@@ -865,7 +873,7 @@ class _VideoOrganizeCtl {
         throw CtlFailure(
           409,
           kVideoEpisodeOccupiedCode,
-          '${_slot(season, episode)} 已绑着另一个本机文件（$occupant），没有改绑',
+          '${videoEpisodeToken(season, episode)} 已绑着另一个本机文件（$occupant），没有改绑',
         );
       }
       // 指定与改绑同一个事务：不留「有指定、没改绑」的半成品。
@@ -907,7 +915,11 @@ class _VideoOrganizeCtl {
       final VideoBookRow? row = await _db.getVideoBookByBookUid(f.bookUid);
       out.add(<String, Object?>{
         ...f.toJson(),
-        if (row != null) 'path': _relative(row.videoPath, roots),
+        if (row != null)
+          'path': _relative(
+            rootRegistry.localPathOrEmpty(row.videoPath),
+            roots,
+          ),
       });
     }
     return <String, Object?>{
@@ -1014,7 +1026,7 @@ class _VideoOrganizeCtl {
             f.bookUid,
             f.workId,
             <String>[
-              for (final (int s, int e) in f.slots) _slotLabel(s, e),
+              for (final (int s, int e) in f.slots) videoEpisodeToken(s, e),
             ].join(','),
             f.minutes,
             path,
@@ -1022,9 +1034,6 @@ class _VideoOrganizeCtl {
       ],
     };
   }
-
-  static String _slotLabel(int season, int episode) =>
-      videoEpisodeToken(season, episode);
 
   /// `video regroup <bookUid...> --to standalone | new --name <名> | collection:<id>`。
   Future<Object?> regroup(CtlCall call) async {

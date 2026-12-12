@@ -2,6 +2,7 @@ import 'dart:async' show unawaited;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart' show HomeTab;
 import 'package:fushi/src/models/module_registry.dart' show isHomeTabVisible;
@@ -53,6 +54,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 // GameSection / gameSectionNotifier 已迁到 game_shared.dart（三页共享），
 // 这里 re-export 保持既有 import 站点（如原生浮窗控制器）零改动。
@@ -135,7 +137,8 @@ class HomeGamePage extends StatefulWidget {
   State<HomeGamePage> createState() => _HomeGamePageState();
 }
 
-class _HomeGamePageState extends State<HomeGamePage> {
+class _HomeGamePageState extends State<HomeGamePage>
+    with StateResourceScope<HomeGamePage> {
   late GameSection _section = gameSectionNotifier.value;
 
   /// 「发现」子区访问过才构建：[IndexedStack] 会急切构建全部子区，而发现页一挂载
@@ -166,8 +169,8 @@ class _HomeGamePageState extends State<HomeGamePage> {
   @override
   void initState() {
     super.initState();
-    gameSectionNotifier.addListener(_onSectionRequested);
-    _controller.gameExitedCount.addListener(_onGameExited);
+    listenTo(gameSectionNotifier, _onSectionRequested);
+    listenTo(_controller.gameExitedCount, _onGameExited);
   }
 
   /// 游戏关掉、会话随之自动结束（BUG-4002）：还停在捕获工作台上就回游戏首页。
@@ -192,8 +195,8 @@ class _HomeGamePageState extends State<HomeGamePage> {
   void dispose() {
     _chrome.dispose();
     _actionsSlot.dispose();
-    gameSectionNotifier.removeListener(_onSectionRequested);
-    _controller.gameExitedCount.removeListener(_onGameExited);
+    // 先摘监听再复位 notifier：复位不该回灌到本页（此刻已在 dispose 中）。
+    releaseResources();
     // HomeGamePage 生命周期结束后不要把一次外部导航请求泄漏给下一次挂载（也避免
     // profile/窗口重建后意外停在旧工作台）。回落到默认首屏（游戏首页）。运行中的
     // 页面仍由 notifier 正常保态。
@@ -880,14 +883,15 @@ class _SessionPhaseChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final FushiAppleColors? appleColors = !eink && isGlassDesign(context)
-        ? appleColorsOf(context)
-        : null;
+    final ({Color background, Color foreground}) badge =
+        fushiStyleBySkin<_GameBadgeSkin>(
+          context,
+          material: () => _GameBadgeSkin.material,
+          apple: () => _GameBadgeSkin.apple,
+        ).colors(context);
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: eink
-            ? colors.surface
-            : appleColors?.accent.withValues(alpha: 0.15) ?? colors.primary,
+        color: eink ? colors.surface : badge.background,
         shape: StadiumBorder(
           side: eink ? BorderSide(color: colors.outline) : BorderSide.none,
         ),
@@ -899,12 +903,30 @@ class _SessionPhaseChip extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: context.fushiType.labelSmallEmphasized.copyWith(
-            color: eink
-                ? colors.onSurface
-                : appleColors?.accent ?? colors.onPrimary,
+            color: eink ? colors.onSurface : badge.foreground,
           ),
         ),
       ),
     );
+  }
+}
+
+/// 游戏首页角标在两套设计系统下的配色（页面级皮肤契约；墨水屏另由调用方处理）。
+enum _GameBadgeSkin implements FushiSkinStyle {
+  /// M3E：primary 实底 + onPrimary 字。
+  material,
+
+  /// Apple：强调色 15% 淡底 + 强调色字。
+  apple;
+
+  ({Color background, Color foreground}) colors(BuildContext context) {
+    switch (this) {
+      case _GameBadgeSkin.material:
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        return (background: scheme.primary, foreground: scheme.onPrimary);
+      case _GameBadgeSkin.apple:
+        final Color accent = appleColorsOf(context).accent;
+        return (background: accent.withValues(alpha: 0.15), foreground: accent);
+    }
   }
 }

@@ -21,6 +21,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart' show DartSource;
 import '../../helpers/source_guard.dart';
 
 String _read(String relPath) => File(relPath).readAsStringSync();
@@ -170,18 +171,17 @@ void main() {
     });
 
     test('app 换代时作废登记（_beginDatabaseSession 接线）', () {
-      final String source = File(
+      // 按语法树取（BUG-5876）。
+      final String body = DartSource.library(
         p.join('lib', 'src', 'models', 'app_model.dart'),
-      ).readAsStringSync();
-      final int start = source.indexOf(
-        'DatabaseSession _beginDatabaseSession(',
+      ).declarationCode('_beginDatabaseSession', owner: 'AppModel');
+      expect(body, contains('downloadCenter.startDataGeneration();'));
+      expect(
+        DartSource.library(
+          p.join('lib', 'src', 'models', 'download_center_host.dart'),
+        ).declarationCode('startDataGeneration', owner: 'DownloadCenterHost'),
+        contains('_torrentRetention.startDataGeneration();'),
       );
-      expect(start, isNonNegative);
-      final String body = source.substring(
-        start,
-        source.indexOf('\n  }\n', start),
-      );
-      expect(body, contains('_torrentRetention.startDataGeneration();'));
     });
 
     test('没声明的持有者报进来是装配错误', () {
@@ -204,7 +204,7 @@ void main() {
     late String host;
 
     setUpAll(() {
-      appModel = _read('lib/src/models/app_model.dart');
+      appModel = _read('lib/src/models/download_center_host.dart');
       host = _read(
         '../packages/fushi_engine/lib/media/torrent/embedded_torrent_host.dart',
       );
@@ -227,23 +227,68 @@ void main() {
             'Importer 会归档 plans JSON；若只读空 store，首次恢复会把仍由 v78 接管的'
             '旧任务 resume 当成孤儿删除；任务持有必须从 Drift 真相源重建',
       );
-      expect(
+      final String refreshBody = compactCode(
         methodBody(
           appModel,
           'Future<TorrentRetention> _refreshTorrentRetention(',
-        ).contains('_loadTorrentRetentionReports(store, session.database);'),
+        ),
+      );
+      expect(
+        refreshBody.contains('_loadTorrentRetentionReports(') &&
+            refreshBody.contains('session.database)'),
         isTrue,
         reason: '启动 / 恢复流程的登记读自它那一代的库',
       );
+      final String callbackBody = compactCode(
+        methodBody(
+          appModel,
+          'Future<TorrentRetention> _refreshTorrentRetentionInCallback(',
+        ),
+      );
       expect(
-        compactCode(
-          methodBody(
-            appModel,
-            'Future<TorrentRetention> _refreshTorrentRetentionInCallback(',
-          ),
-        ).contains('_loadTorrentRetentionReports(store,callback.database)'),
+        callbackBody.contains('_loadTorrentRetentionReports(') &&
+            callbackBody.contains('callback.database)'),
         isTrue,
         reason: '投递后 checkpoint / 周期保存的登记读自回调那一代的库',
+      );
+    });
+
+    test('旧 JSON 计划由宿主步骤导入，未导入前其种子仍由「旧计划」持有者报告', () {
+      // 设计 batch3 §2.5 H4 / §3.11：导入是开库后、媒体服务启动前的宿主步骤（不挂在
+      // 下载中心、不受「浏览」模块门控制），完成写账本；下载中心不再自己导入。
+      final String hostSteps = _read('lib/src/storage/app_host_steps.dart');
+      expect(
+        hostSteps.contains('VideoDownloadLegacyImportStep('),
+        isTrue,
+        reason: 'n1/legacy_plans_final 必须登记成真实的 FileHostStep',
+      );
+      expect(
+        hostSteps.contains('PendingHostStep(V183HostStepId.n1LegacyPlansFinal'),
+        isFalse,
+        reason: 'N1 已实现，不能再是 PendingHostStep',
+      );
+      expect(
+        methodBody(
+          appModel,
+          'Future<void> startDownloadCenter()',
+        ).contains('Legacy'),
+        isFalse,
+        reason: '下载中心启动路径不再导入旧计划（宿主步骤已在开库后做完）',
+      );
+      final String loadBody = compactCode(
+        methodBody(
+          appModel,
+          'Future<Map<TorrentRetentionHolder, Set<String>>> '
+          '_loadTorrentRetentionReports(',
+        ),
+      );
+      expect(
+        loadBody.contains('TorrentRetentionHolder.legacyPlans') &&
+            loadBody.contains('pendingLegacyPlanTorrentIds('),
+        isTrue,
+        reason:
+            '宿主步骤没提交前（导入失败、下次重做），plans/ 里的旧计划仍拥有它们的种子；'
+            '「旧计划」持有者漏报 = 内置引擎恢复时把这些 .resume 剪掉',
       );
     });
 

@@ -9,6 +9,11 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../../helpers/real_until.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 // v92 统计域重构：观看时长不再由 VideoWatchTracker 自己计时 / 自己写活动行，而是
 // 交给注入的 [StudyClock]（2026-11-07 起墙钟计时；起停归宿主计时门，tracker 只
 // 采样喂空闲门 / 报播放态），字幕字数经 `clock.addChars` 记到同一段。因此本文件只剩三类断言：完成判定纯函数、字幕停留门（BUG-1763）、以及
@@ -119,6 +124,7 @@ StudyClock _clock(
     deviceId: () async => 'dev',
     now: now,
     uidFactory: () => 'seg${++seq}',
+    calendar: () => _kCal,
   );
 }
 
@@ -561,6 +567,7 @@ void main() {
 
       bool closed = false;
       final Future<void> closing = tracker.close().then((_) => closed = true);
+      // 屏障：完结查询已开始且还没答复，此刻 close 不得先收尾。
       await untilReal(() => lookupStarted, what: 'lookupStarted');
       await Future<void>.delayed(Duration.zero);
       expect(

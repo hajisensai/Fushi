@@ -221,26 +221,17 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
   /// 故此时保持捕获态并给出提示，而不是记录一条死绑定。
   void _onWheelCapturePointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    final double dy = event.scrollDelta.dy;
-    if (dy == 0) return;
-    final Set<ModifierKey> modifiers = <ModifierKey>{};
-    final HardwareKeyboard hw = HardwareKeyboard.instance;
-    if (hw.isControlPressed) modifiers.add(ModifierKey.ctrl);
-    if (hw.isShiftPressed) modifiers.add(ModifierKey.shift);
-    if (hw.isAltPressed) modifiers.add(ModifierKey.alt);
-    if (hw.isMetaPressed) modifiers.add(ModifierKey.meta);
+    // 方向与修饰键的折叠与运行时解析（`LookupDismissBarrier`）同一组函数。
+    final WheelDirection? direction = WheelDirection.fromScrollDy(
+      event.scrollDelta.dy,
+    );
+    if (direction == null) return;
+    final Set<ModifierKey> modifiers = activeModifierKeys();
     if (modifiers.isEmpty) {
       setState(() => _conflictWarning = t.shortcut_wheel_needs_modifier);
       return;
     }
-    unawaited(
-      _addWheel(
-        WheelBinding(
-          dy > 0 ? WheelDirection.down : WheelDirection.up,
-          modifiers: modifiers,
-        ),
-      ),
-    );
+    unawaited(_addWheel(WheelBinding(direction, modifiers: modifiers)));
   }
 
   /// 与 [_addMouse] 同形的三段式：草稿内重复 → 同组冲突 → 确认后重分配。
@@ -492,45 +483,23 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
     });
   }
 
-  /// 捕获中提示框。MD3：主题色描边框。Apple：macOS「录制快捷键」那种实色
-  /// 灰底圆角块 + 强调色 2px 环（选中 / 进行中走强调色），不是空心描边方框。
+  /// 捕获中提示框的外观（[_CaptureSkin]）。
+  _CaptureSkin _captureSkin(BuildContext context) =>
+      fushiStyleBySkin<_CaptureSkin>(
+        context,
+        material: () => _CaptureSkin.material,
+        apple: () => _CaptureSkin.apple,
+      );
+
   BoxDecoration _captureDecoration(
     BuildContext context,
     FushiDesignTokens tokens,
-  ) {
-    final ThemeData themeData = Theme.of(context);
-    if (isGlassDesign(context)) {
-      final FushiAppleColors apple = appleColorsOf(context);
-      return BoxDecoration(
-        color: apple.tertiaryFill,
-        border: Border.all(color: apple.accent, width: 2),
-        borderRadius: const BorderRadius.all(Radius.circular(10)),
-      );
-    }
-    // M3E：primaryContainer 饱和色块 + primary 描边，16 圆角（激活态形状档）；
-    // 墨水屏只留描边。
-    final bool eink = isEinkTheme(context);
-    return BoxDecoration(
-      color: eink ? null : themeData.colorScheme.primaryContainer,
-      border: Border.all(color: themeData.colorScheme.primary),
-      borderRadius: const BorderRadius.all(
-        Radius.circular(FushiM3eShape.listActive),
-      ),
-    );
-  }
+  ) => _captureSkin(context).decoration(context);
 
-  /// 捕获中提示文字：MD3 主题色；Apple 用 label 色（强调色已在环上，单色
-  /// 主题下强调色字压在灰底上对比也不足）。
-  TextStyle? _captureTextStyle(BuildContext context) {
-    final ThemeData themeData = Theme.of(context);
-    return themeData.textTheme.bodyMedium?.copyWith(
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).label
-          : isEinkTheme(context)
-          ? themeData.colorScheme.primary
-          : themeData.colorScheme.onPrimaryContainer,
-    );
-  }
+  TextStyle? _captureTextStyle(BuildContext context) => Theme.of(context)
+      .textTheme
+      .bodyMedium
+      ?.copyWith(color: _captureSkin(context).textColor(context));
 
   Future<_ConflictResolution?> _showConflictReassignmentDialog(
     ShortcutAction conflict,
@@ -1117,5 +1086,48 @@ class _ShortcutBindingEditDialogState extends State<ShortcutBindingEditDialog> {
         ),
       ),
     );
+  }
+}
+
+/// 快捷键「捕获中」提示框在两套设计系统下的外观（页面级皮肤契约）。
+enum _CaptureSkin implements FushiSkinStyle {
+  /// M3E：primaryContainer 饱和色块 + primary 描边，16 圆角（激活态形状档）；
+  /// 墨水屏只留描边。
+  material,
+
+  /// Apple：macOS「录制快捷键」那种实色灰底圆角块 + 强调色 2px 环（选中 /
+  /// 进行中走强调色），不是空心描边方框。
+  apple;
+
+  BoxDecoration decoration(BuildContext context) {
+    switch (this) {
+      case _CaptureSkin.material:
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        return BoxDecoration(
+          color: isEinkTheme(context) ? null : scheme.primaryContainer,
+          border: Border.all(color: scheme.primary),
+          borderRadius: const BorderRadius.all(
+            Radius.circular(FushiM3eShape.listActive),
+          ),
+        );
+      case _CaptureSkin.apple:
+        final FushiAppleColors apple = appleColorsOf(context);
+        return BoxDecoration(
+          color: apple.tertiaryFill,
+          border: Border.all(color: apple.accent, width: 2),
+          borderRadius: const BorderRadius.all(Radius.circular(10)),
+        );
+    }
+  }
+
+  /// 提示文字色：MD3 主题色系；Apple 用 label 色（强调色已在环上，单色主题下
+  /// 强调色字压在灰底上对比也不足）。
+  Color textColor(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return switch (this) {
+      _CaptureSkin.material =>
+        isEinkTheme(context) ? scheme.primary : scheme.onPrimaryContainer,
+      _CaptureSkin.apple => appleColorsOf(context).label,
+    };
   }
 }

@@ -25,6 +25,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// srs.db 的 SRS 表：9 张老表（与 fushi_core `kLegacySrsTableDdl` 的键相同）+ srs.db 自己的有效复习投影。
@@ -47,7 +49,7 @@ const Map<String, String> _kAllowed = <String, String>{
   'packages/fushi_core/lib/src/database/database.dart': '迁移阶梯',
   'packages/fushi_core/lib/src/database/database_srs.part.dart': '老表 DDL / 索引',
   // 主库残留协议 1 表的检测（只查 sqlite_master 有没有 srs_entities）：有就拒绝打开（SrsLegacyMainDatabasePending）。
-  'packages/fushi_engine/lib/srs/srs_storage.dart': '老形态检测',
+  'packages/fushi_engine/lib/srs/srs_storage.dart': '老形态检测与导入',
   // 备份合并的老形态来源（SRS 表在备份主库里，ATTACH 进来读）。
   'packages/fushi_engine/lib/srs/srs_backup_merge.dart': '老形态备份来源',
   // 通用备份里老形态（SRS 表还在主库 / 老备份主库条目里）的唯一处置点。
@@ -71,6 +73,11 @@ final Directory _repo = Directory.current.parent;
 String _rel(File f) =>
     p.relative(f.path, from: _repo.path).replaceAll(r'\', '/');
 
+/// 语料路径（相对 `fushi/`）→ 相对仓库根的路径。
+String _corpusRel(SourceFile f) => f.path.startsWith('../')
+    ? f.path.substring('../'.length)
+    : 'fushi/${f.path}';
+
 Iterable<File> _dartFiles(Directory root) => root
     .listSync(recursive: true)
     .whereType<File>()
@@ -83,34 +90,24 @@ void main() {
   final RegExp tableName = RegExp('\\b(${_kSrsTables.join('|')})\\b');
 
   test('srs_* 表名只出现在老形态兼容代码里（srs.db 的 SQL 只在内核）', () {
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(_repo.path, 'fushi', 'lib')),
-      for (final FileSystemEntity e in Directory(
-        p.join(_repo.path, 'packages'),
-      ).listSync())
-        if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-          Directory(p.join(e.path, 'lib')),
-    ];
     final List<String> offenders = <String>[];
     final Set<String> seenAllowed = <String>{};
     int scanned = 0;
-    for (final Directory root in roots) {
-      for (final File f in _dartFiles(root)) {
-        scanned++;
-        final String rel = _rel(f);
-        final String src = maskComments(f.readAsStringSync());
-        if (!tableName.hasMatch(src)) continue;
-        if (_kAllowed.containsKey(rel)) {
-          seenAllowed.add(rel);
-          continue;
-        }
-        final int line =
-            '\n'
-                .allMatches(src.substring(0, tableName.firstMatch(src)!.start))
-                .length +
-            1;
-        offenders.add('$rel:$line');
+    for (final SourceFile f in productDartSources()) {
+      scanned++;
+      final String rel = _corpusRel(f);
+      final String src = f.masked;
+      if (!tableName.hasMatch(src)) continue;
+      if (_kAllowed.containsKey(rel)) {
+        seenAllowed.add(rel);
+        continue;
       }
+      final int line =
+          '\n'
+              .allMatches(src.substring(0, tableName.firstMatch(src)!.start))
+              .length +
+          1;
+      offenders.add('$rel:$line');
     }
     expect(scanned, greaterThan(1000), reason: '扫描面不对（cwd 应是 fushi/）');
     expect(offenders, isEmpty, reason: '这些文件直接写了 SRS 表名：$offenders');
@@ -123,19 +120,9 @@ void main() {
   });
 
   test('Dart 侧没有 srs.db 的 SQL 句柄（Drift 视图 / 执行器已删）', () {
-    final List<Directory> roots = <Directory>[
-      Directory(p.join(_repo.path, 'fushi', 'lib')),
-      for (final FileSystemEntity e in Directory(
-        p.join(_repo.path, 'packages'),
-      ).listSync())
-        if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
-          Directory(p.join(e.path, 'lib')),
-    ];
     final List<String> offenders = <String>[
-      for (final Directory root in roots)
-        for (final File f in _dartFiles(root))
-          if (_kSrsDbSqlHandle.hasMatch(maskComments(f.readAsStringSync())))
-            _rel(f),
+      for (final SourceFile f in productDartSources())
+        if (_kSrsDbSqlHandle.hasMatch(f.masked)) _corpusRel(f),
     ];
     expect(
       offenders,
@@ -183,19 +170,24 @@ void main() {
 
   test('SrsCore.debugQuery（srs.db 上的只读 SQL）只出现在测试文件里', () {
     // 产品代码、工具、服务端读 srs.db 一律走内核读命令；debugQuery 只给测试断言库里的行。
+    // app 与各包的 lib 走共享语料；仓库 tool/、各处 tool/ 与 bin/ 不在语料的根里，照旧自己列。
     final List<Directory> roots = <Directory>[
       Directory(p.join(_repo.path, 'tool')),
-      for (final String sub in <String>['lib', 'tool', 'bin'])
+      for (final String sub in <String>['tool', 'bin'])
         Directory(p.join(_repo.path, 'fushi', sub)),
       for (final FileSystemEntity e in Directory(
         p.join(_repo.path, 'packages'),
       ).listSync())
         if (e is Directory)
-          for (final String sub in <String>['lib', 'tool', 'bin'])
+          for (final String sub in <String>['tool', 'bin'])
             Directory(p.join(e.path, sub)),
     ];
     int scanned = 0;
     final List<String> offenders = <String>[];
+    for (final SourceFile f in productDartSources()) {
+      scanned++;
+      if (_kDebugQueryCall.hasMatch(f.masked)) offenders.add(_corpusRel(f));
+    }
     for (final Directory root in roots) {
       if (!root.existsSync()) continue;
       for (final File f in _dartFiles(root)) {

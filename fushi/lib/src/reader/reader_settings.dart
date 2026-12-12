@@ -941,6 +941,18 @@ class ReaderSettings {
   Future<void> toggleStatusFooterPersistent() =>
       _set<bool>('status_footer_persistent', !statusFooterPersistent);
 
+  /// 常驻页眉 / 页脚的槽位布局 JSON（per-reader，`ReaderStatusBarLayout.encode`）。
+  /// 空串 = 默认（页眉页脚都不放内容，反馈 JONk4qmF8V 拍板默认不显示）。
+  String get statusBarLayout => _get<String>('reader_status_bar_layout', '');
+  Future<void> setStatusBarLayout(String value) =>
+      _set<String>('reader_status_bar_layout', value);
+
+  /// 页眉 / 页脚分区手势绑定 JSON（per-reader，`ReaderStatusBarActions.encode`）。
+  /// 空串 = 都没绑（点按仍是唤出 / 收起控制栏）。
+  String get statusBarActions => _get<String>('reader_status_bar_actions', '');
+  Future<void> setStatusBarActions(String value) =>
+      _set<String>('reader_status_bar_actions', value);
+
   bool get keepScreenAwake => _get<bool>('keep_screen_awake', true);
   Future<void> toggleKeepScreenAwake() =>
       _set<bool>('keep_screen_awake', !keepScreenAwake);
@@ -1411,6 +1423,22 @@ class ReaderSettings {
 
   Future<void> reorderCustomFonts(int oldIndex, int newIndex) =>
       reorderFontsForTarget(FontTarget.body, oldIndex, newIndex);
+}
+
+/// TODO-575 批1: 自定义字体文件头魔数校验（原在 `reader_fushi_page.dart`；放在这里，查词弹窗
+/// 字体端点 / 扩展字体目录 / 复习卡面不必 import 阅读器页面就能用）。读前 4 字节大端拼成签名，命中字体容器魔数表才放行。
+///
+/// 命中表（与旧内联实现逐项一致）：TrueType `0x00010000` / OpenType-CFF `OTTO`
+/// (`0x4F54544F`) / WOFF `wOFF` (`0x774F4646`) / WOFF2 `wOF2` (`0x774F4632`) /
+/// TTC `ttcf` (`0x74746366`)。少于 4 字节直接拒。
+bool isValidFontData(Uint8List data) {
+  if (data.length < 4) return false;
+  final int sig = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3];
+  return sig == 0x00010000 || // TrueType
+      sig == 0x4F54544F || // OpenType CFF ("OTTO")
+      sig == 0x774F4646 || // WOFF ("wOFF")
+      sig == 0x774F4632 || // WOFF2 ("wOF2")
+      sig == 0x74746366; // TTC ("ttcf")
 }
 
 class ReaderCustomFontCss {

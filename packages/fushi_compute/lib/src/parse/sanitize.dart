@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:typed_data';
 
@@ -205,6 +206,20 @@ final class ReaderSanitizeNative implements Finalizable {
           : ChapterTextMap.decode(textMapBytes),
     );
   }
+
+  /// 一章的 [ChapterTextMap]，章节还没下发过时用（有声书跨章换算、TTS 朗读计划、后台
+  /// 重定位、字幕书正文重建时的锚点迁移）。[chapterHtml] 是已解码的章节文本，走下发链里
+  /// 唯一会改变 body 文本的那一步（XHTML 自闭合展开）后建表：其余几步不产生文本节点，
+  /// 映射表与下发出去的那份逐项相同（Rust 侧 `text_map_comes_from_the_served_html` 钉住）。
+  /// 输出解析不了时返回 null。app 的 `ReaderResourceSanitizer.chapterTextMap` 委托这里，
+  /// 引擎（无 Flutter）直接调本方法，口径只有这一份。
+  ChapterTextMap? chapterTextMapOfText(String chapterHtml) => this
+      .chapterHtml(
+        chapterHtml.isEmpty ? Uint8List(0) : utf8.encode(chapterHtml),
+        steps: stepXhtml | inputIsText,
+        withTextMap: true,
+      )
+      .textMap;
 
   /// 书内 CSS 链：宽松解码后改写 `-epub-*` 前缀属性。[flags] 只认 [inputIsText]。
   Uint8List css(Uint8List input, {int flags = 0}) {

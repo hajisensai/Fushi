@@ -8,7 +8,8 @@ import 'dart:io';
 import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' hide testWidgets;
+import 'package:flutter_test/flutter_test.dart' as ft show testWidgets;
 import 'package:fushi/src/feedback/feedback_draft_store.dart';
 import 'package:fushi/src/feedback/feedback_fix_progress.dart';
 import 'package:fushi/src/feedback/feedback_service.dart';
@@ -28,6 +29,8 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart'
+    show FushiSelectableText;
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -37,6 +40,8 @@ import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/pending_file_writes.dart';
 import '../helpers/pump_real_until.dart';
 import 'feedback_draft_waits.dart';
 
@@ -497,6 +502,13 @@ class _FakeFixEnvironment {
 
 void main() {
   late Directory root;
+
+  // 每条用例末尾摘树并等页面起的落盘写完，tearDown 才删得掉 root（BUG-5913）。
+  void testWidgets(String description, WidgetTesterCallback body) =>
+      ft.testWidgets(description, (WidgetTester tester) async {
+        await body(tester);
+        await drainPendingFileWrites(tester, root);
+      });
   late _Server server;
 
   setUp(() {
@@ -757,11 +769,11 @@ void main() {
     );
     await settleIo(tester, () => sha.evaluate().isNotEmpty);
     expect(
-      tester.widget<SelectableText>(sha).data,
+      tester.widget<FushiSelectableText>(sha).data,
       t.feedback_dev_fix_commit(sha: '0123456'),
     );
     final String releases = tester
-        .widget<SelectableText>(
+        .widget<FushiSelectableText>(
           find.byKey(const ValueKey<String>('feedback-dev-fix-releases')),
         )
         .data!;
@@ -784,6 +796,11 @@ void main() {
     await settleIo(tester, () => f.unseenCount == 1);
 
     expect(f.unseenCount, 1);
+    // 未登录账户：提示登录后才能跨设备查看。
+    expect(
+      find.byKey(const ValueKey<String>('feedback-center-login-hint')),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey<String>('feedback-ticket-oldoldold0')),
       findsOneWidget,
@@ -1762,6 +1779,11 @@ void main() {
       find.byKey(const ValueKey<String>('feedback-center-inbox')),
       findsOneWidget,
     );
+    // 已登录账户：不出「登录后才能跨设备查看」提示。
+    expect(
+      find.byKey(const ValueKey<String>('feedback-center-login-hint')),
+      findsNothing,
+    );
   });
 
   testWidgets('处理台详情：风险标记、不可信提示、服务端记录与自报信息分开、伪装字符剥掉', (
@@ -2311,6 +2333,8 @@ void main() {
         usedSlots: const <String>{'s0', 'log'},
       );
     });
+    // 屏障：新截图先落盘进待传槽位再上传（_addScreenshotsNow → _stash → 上传），PUT
+    // 被 gate 卡住时待传集合已经定了。
     await settleIo(
       tester,
       () => server.requests.any((http.Request r) => r.method == 'PUT'),
@@ -2332,9 +2356,10 @@ void main() {
     gate.complete();
     late FeedbackRetryResult r;
     await tester.runAsync(() async => r = await adding);
-    await settleIo(tester, () => !f.attachInFlight('oldoldold0'));
     expect(r.uploaded, 1);
     expect(r.remaining, 0);
+    await settleIo(tester, () => !f.attachInFlight('oldoldold0'));
+    expect(f.attachInFlight('oldoldold0'), isFalse);
     expect(f.pendingSlots('oldoldold0'), isEmpty);
     await tester.pump();
     expect(

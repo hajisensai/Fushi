@@ -283,6 +283,19 @@ class FakeElement {
   // 因为 rewriteExportedGlossaryAnchors 用的是 'a[href]'。真 DOM 返回 NodeList，
   // 生产代码只对它 .forEach，所以这里返回数组即可。
   querySelectorAll(selector) {
+    // 选择器列表（`.mine-button, .mine-scheme-button`，拍板台 b1JDe8McbS）：各段并集，按 DOM 序。
+    if (selector.includes(',')) {
+      const groups = selector.split(',').map((part) => new Set(this.querySelectorAll(part.trim())));
+      const union = [];
+      const walk = (el) => {
+        for (const child of el.children ?? []) {
+          if (groups.some((group) => group.has(child))) union.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return union;
+    }
     // BUG-2627：`fushiPopupMineEntryByIndex` 按 `:scope > .entry` 取**直接子节点**的
     // DOM 序——那正是「调整上下文」按钮记下 entryIndex 时用的同一套索引。深度遍历
     // 会把嵌套节点也算进来，索引就和生产不同源了，故单独一条直接子节点分支。
@@ -1572,7 +1585,8 @@ async function testMiningResolvesFreshAudioEvenWhenCacheHoldsSameWord() {
   };
 
   // 1) Play the word — this resolves+caches the playback URL (token #1).
-  const playedUrl = await context.resolveCachedAudioUrl('猫', 'ねこ', 0);
+  const playedUrl = await context.resolveCachedAudioUrl(
+    context.wordAudioRequestOf({ expression: '猫', reading: 'ねこ' }), 0);
   assert.equal(playedUrl, 'audio://猫?token=1',
     'playback resolves and caches the first token-signed URL');
   assert.equal(resolved.length, 1, 'playback issued exactly one resolve');
@@ -1591,6 +1605,8 @@ async function testMiningResolvesFreshAudioEvenWhenCacheHoldsSameWord() {
 // 反馈 WJFhjUGaTn：词头带替换写法（`quite a/the something`）时 TTS 兜底要念查词命中的
 // 原文，所以 ♪ 单击、「选择音频源」菜单与制卡取音频三条路都要把 matched 交给宿主；
 // 同一下标同一词头换了命中原文时不能复用播放缓存（TTS 念的字不同）。
+// BUG-5946：三条路的请求都由 wordAudioRequestOf(entry) 构造，词条的词典一并上送（系统
+// 语音按它的语言念）；换了词典同样不能复用播放缓存。
 async function testWordAudioBridgesCarryMatchedSource() {
   const context = loadPopup();
   const resolved = [];
@@ -1630,36 +1646,49 @@ async function testWordAudioBridgesCarryMatchedSource() {
   };
 
   const headword = 'quite a/the something';
-  const first = await context.resolveCachedAudioUrl(headword, headword, 0, 'quite some');
+  const entry = context.window.lookupEntries[0];
+  const request = context.wordAudioRequestOf(entry);
+  const first = await context.resolveCachedAudioUrl(request, 0);
   assert.equal(resolved.length, 1);
   assert.equal(resolved[0].expression, headword);
   assert.equal(resolved[0].reading, headword);
   assert.equal(resolved[0].matched, 'quite some',
     'the play path must hand the matched source text to the host');
+  assert.equal(resolved[0].dictionary, 'dict',
+    'the play path must hand the entry dictionary to the host (BUG-5946)');
   assert.equal(first, 'audio://quite some#1');
 
   assert.equal(
-    await context.resolveCachedAudioUrl(headword, headword, 0, 'quite some'),
+    await context.resolveCachedAudioUrl(context.wordAudioRequestOf(entry), 0),
     first,
-    'same headword + same matched source reuses the playback cache');
+    'same entry context reuses the playback cache');
   assert.equal(resolved.length, 1);
 
-  await context.resolveCachedAudioUrl(headword, headword, 0, 'quite the');
+  await context.resolveCachedAudioUrl(
+    context.wordAudioRequestOf({ ...entry, matched: 'quite the' }), 0);
   assert.equal(resolved.length, 2,
     'a different matched source at the same index must resolve again');
   assert.equal(resolved[1].matched, 'quite the');
 
-  await context.fetchAudioSourceChoices(headword, headword, 'quite some');
+  await context.resolveCachedAudioUrl(context.wordAudioRequestOf({
+    ...entry, glossaries: [{ ...entry.glossaries[0], dictionary: 'other' }],
+  }), 0);
+  assert.equal(resolved.length, 3,
+    'a different entry dictionary at the same index must resolve again');
+
+  await context.fetchAudioSourceChoices(request);
   assert.equal(listed.length, 1);
   assert.equal(listed[0].matched, 'quite some',
     'the audio-source menu must hand the matched source text to the host');
+  assert.equal(listed[0].dictionary, 'dict');
 
   await context.mineEntry(headword, '', [], [], [], 'quite some', 0, '');
-  assert.equal(resolved.length, 3, 'mining does a fresh resolve');
-  assert.equal(resolved[2].matched, 'quite some',
+  assert.equal(resolved.length, 4, 'mining does a fresh resolve');
+  assert.equal(resolved[3].matched, 'quite some',
     'the mining audio resolve must hand the matched source text to the host');
+  assert.equal(resolved[3].dictionary, 'dict');
   assert.equal(mined.length, 1);
-  assert.equal(mined[0].audio, 'audio://quite some#3');
+  assert.equal(mined[0].audio, 'audio://quite some#4');
 }
 
 // ── TODO-084/087: mine button state is DETECTED AT LOOKUP TIME ─────────────
@@ -3268,10 +3297,10 @@ async function testMouseLongPressIgnoredOnUnminedButton() {
 async function testMouseLongPressOnAudioButtonOpensSourceMenu() {
   const context = loadPopup();
   const opened = [];
-  context.openAudioSourceMenu = (button, expression, reading, options) => {
-    opened.push({ expression, focusFirst: options.focusFirst });
+  context.openAudioSourceMenu = (button, request, options) => {
+    opened.push({ expression: request.expression, focusFirst: options.focusFirst });
   };
-  const button = context.createAudioButton('刀', '刀', 0);
+  const button = context.createAudioButton({ expression: '刀', reading: '刀' }, 0);
 
   button.dispatchEvent(pointerEvent('pointerdown'));
   fireLongPressTimer(context);
@@ -4679,7 +4708,7 @@ async function testAdjustContextButtonSnapshotsSelectionForConfirm() {
 }
 
 // 「高级制卡」入口：app 内由 window.advancedMiningEnabled 门控（所有表面，不再只限句子草稿
-// 表面），点它把 {entryIndex, matched, expression} **对象**（BUG-1326：不 stringify）交给
+// 表面），点它把 {entryIndex, matched, expression, reading, wordAudio} **对象**（BUG-1326：不 stringify）交给
 // openAdvancedMining；entryIndex 是点的那个词条的 DOM 序。浏览器扩展没有这个宿主，仍走
 // 它自己的 openSentenceContextModal；制卡模块关掉（「+」不渲染）时入口也不渲染。
 async function testAdvancedMiningButtonOpensHostDialog() {
@@ -4703,7 +4732,11 @@ async function testAdvancedMiningButtonOpensHostDialog() {
   assert.equal(typeof opened[0][1], 'object', 'payload is an object, never a JSON string');
   assert.deepEqual(
     JSON.parse(JSON.stringify(opened[0][1])),
-    { entryIndex: 1, matched: '事典', expression: '事典', reading: '事典' });
+    {
+      entryIndex: 1, matched: '事典', expression: '事典', reading: '事典',
+      // 对话框单词音频分区的请求：同一个 wordAudioRequestOf 构造（BUG-5946）。
+      wordAudio: { expression: '事典', reading: '事典', matched: '事典', dictionary: '' },
+    });
   assert.equal(calls.some(([name]) => name === 'openSentenceContextModal'), false,
     'the in-app surface has a single entry point');
 }
@@ -5800,6 +5833,215 @@ testCrossAppAudioPanelGeometryAndProbe()
   () => console.log('cross-app audio panel tests passed'),
   (error) => {
     console.error(error);
+    process.exitCode = 1;
+  },
+);
+
+// ── 拍板台 b1JDe8McbS：词条头按钮按用户排布 + 额外制卡按钮（制卡方案） ──────────────
+
+function headerButtonsOf(header) {
+  const container = findByClassDeep(header, 'header-buttons');
+  assert.ok(container, 'header-buttons container exists');
+  return container.children;
+}
+
+function slotClassesOf(header) {
+  const known = ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button',
+    'mine-scheme-button', 'ctx-adjust-button'];
+  return Array.from(headerButtonsOf(header)).map((node) =>
+    known.find((name) => (node.className || '').split(/\s+/).includes(name) ||
+      (node.classList && node.classList.contains(name))) || '?');
+}
+
+async function testHeaderButtonsDefaultOrderUnchangedWithoutConfig() {
+  const context = loadPopup();
+  context.window.flutter_inappwebview.callHandler = (name) =>
+    Promise.resolve(name === 'duplicateCheck' ? false : null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  assert.deepStrictEqual(slotClassesOf(header),
+    ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button'],
+    'no injected config -> the pre-customisation order');
+}
+
+async function testHeaderButtonsFollowUserOrderAndHidden() {
+  const context = loadPopup();
+  context.window.advancedMiningEnabled = true;
+  context.window.__fushiHeaderButtons = {
+    order: ['advanced', 'openAnki', 'mine', 'favorite', 'unknown-slot'],
+    hidden: ['favorite'],
+    schemes: {},
+  };
+  context.window.flutter_inappwebview.callHandler = (name) =>
+    Promise.resolve(name === 'duplicateCheck' ? false : null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  assert.deepStrictEqual(slotClassesOf(header),
+    ['ctx-adjust-button', 'open-anki-button', 'mine-button', 'favorite-button', 'srs-status-badge'],
+    'slots follow the configured order; unknown slots are ignored');
+  const favorite = findByClassDeep(header, 'favorite-button');
+  assert.ok(favorite.classList.contains('fushi-user-hidden'),
+    'a hidden slot stays in the DOM, only marked hidden');
+  assert.ok(!findByClassDeep(header, 'mine-button').classList.contains('fushi-user-hidden'));
+}
+
+async function testMiningSchemeButtonIsItsOwnMineButton() {
+  const context = loadPopup();
+  const mined = [];
+  const updated = [];
+  const dupAsked = [];
+  // 「这种卡」制过没有：按 duplicateCheck 带不带 overrides 分开记（宿主 isDuplicateFor）。
+  const exists = {plain: false, scheme: false};
+  context.window.__fushiMinedCardActionNative = true;
+  const kana = {fieldTemplates: {Expression: '{reading}'}, deck: 'Kana'};
+  context.window.__fushiHeaderButtons = {
+    order: ['favorite', 'mine', 'scheme:kana', 'openAnki'],
+    hidden: [],
+    schemes: {'scheme:kana': {label: '假名', overrides: kana}},
+  };
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    const kind = payload && payload.overrides ? 'scheme' : 'plain';
+    if (name === 'duplicateCheck') {
+      dupAsked.push(kind);
+      return Promise.resolve(exists[kind]);
+    }
+    if (name === 'overwriteTargetNoteId') return Promise.resolve(null);
+    if (name === 'mineEntry') {
+      mined.push(payload);
+      exists[payload.miningOverrides ? 'scheme' : 'plain'] = true;
+      return Promise.resolve({ankiConnect: true, noteId: 700 + mined.length});
+    }
+    if (name === 'updateEntry') {
+      updated.push(payload);
+      return Promise.resolve({ankiConnect: true, noteId: payload.noteId});
+    }
+    return Promise.resolve(null);
+  };
+  const header = context.createEntryHeader(
+    {expression: '猫', reading: 'ねこ', matched: '猫', frequencies: [], pitches: [], rules: []}, 0);
+  await flush();
+  assert.deepStrictEqual(slotClassesOf(header),
+    ['favorite-button', 'mine-button', 'mine-scheme-button', 'open-anki-button',
+      'srs-status-badge']);
+  const scheme = findByClassDeep(header, 'mine-scheme-button');
+  const mine = findByClassDeep(header, 'mine-button');
+  assert.equal(scheme.textContent, '+假名', 'the scheme button shows its label');
+
+  // ① 方案按钮自己查重（带 overrides），自己制卡（这一次带方案的覆盖项）。
+  await scheme.onclick();
+  await flush();
+  assert.ok(dupAsked.includes('scheme'), 'the scheme button asks about its own kind of card');
+  assert.equal(mined.length, 1);
+  assert.deepStrictEqual(JSON.parse(mined[0].miningOverrides), kana,
+    'the scheme overrides ride along this one request');
+  assert.equal(scheme.disabled, false, 'scheme button never sticks disabled');
+  assert.equal(scheme.dataset.mined, '1', 'the scheme button paints its own ✓');
+  assert.ok(scheme.textContent.startsWith('✓'), 'mined glyph sits before the label');
+  assert.equal(mine.dataset.mined, '', 'the plain + is a different card: still +');
+  assert.equal(mine.dataset.latest, '', 'the plain + is not the latest editable card');
+
+  // ② 方案按钮刚制的那张是它自己的「最新可改」：再点就原地覆写它（带方案覆盖项）。
+  assert.equal(scheme.dataset.latest, '1');
+  await scheme.onclick();
+  await flush();
+  assert.equal(updated.length, 1, 'the scheme latest card is overwritten in place');
+  assert.deepStrictEqual(JSON.parse(updated[0].fields.miningOverrides), kana);
+
+  // ③ 一键「+」照常制它自己的卡，不带方案覆盖项。
+  await mine.onclick();
+  await flush();
+  assert.equal(mined.length, 2, 'the plain + mines its own card');
+  assert.equal(mined[1].miningOverrides, undefined, 'a plain + carries no scheme overrides');
+  assert.equal(mine.dataset.mined, '1');
+}
+
+async function testMiningSchemeButtonNotBlockedByQueuedPlainCard() {
+  const context = loadPopup();
+  const mined = [];
+  context.window.__fushiHeaderButtons = {
+    order: [], hidden: [],
+    schemes: {'scheme:sentence': {label: '句子', overrides: {deck: 'Sentences'}}},
+  };
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    if (name === 'duplicateCheck') return Promise.resolve(false);
+    if (name === 'mineEntry') {
+      mined.push(payload);
+      // 一键「+」那张进后台写入（queued），方案卡照常落地。
+      return Promise.resolve(payload.miningOverrides
+        ? {ankiConnect: true, noteId: 9}
+        : {ankiConnect: false, queued: true, queuedToken: 1});
+    }
+    return Promise.resolve(null);
+  };
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  const mine = findByClassDeep(header, 'mine-button');
+  const scheme = findByClassDeep(header, 'mine-scheme-button');
+  await mine.onclick();
+  await flush();
+  assert.equal(mine.dataset.queued, '1', 'the plain card is queued');
+  await scheme.onclick();
+  await flush();
+  assert.equal(mined.length, 2, 'a queued plain card does not block another kind of card');
+  assert.deepStrictEqual(JSON.parse(mined[1].miningOverrides), {deck: 'Sentences'});
+}
+
+async function testMiningButtonsFoldIntoOverflowAfterThree() {
+  const context = loadPopup();
+  const schemes = {};
+  for (const id of ['a', 'b', 'c', 'd']) {
+    schemes[`scheme:${id}`] = {label: id.toUpperCase(), overrides: {deck: id}};
+  }
+  context.window.__fushiHeaderButtons = {
+    order: ['mine', 'scheme:a', 'scheme:b', 'scheme:c', 'scheme:d'],
+    hidden: ['scheme:b'],
+    schemes,
+  };
+  context.window.flutter_inappwebview.callHandler = (name) =>
+    Promise.resolve(name === 'duplicateCheck' ? false : null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  const container = findByClassDeep(header, 'header-buttons');
+  const toggle = findByClassDeep(header, 'mine-overflow-toggle');
+  assert.ok(toggle, 'more than three visible mining buttons -> a ⋯ toggle');
+  const folded = Array.from(container.children)
+    .filter((n) => n.classList && n.classList.contains('mine-overflow-item'))
+    .map((n) => n.textContent);
+  assert.deepStrictEqual(folded, ['+D'],
+    '+ / +A / +C stay inline (hidden +B does not count), +D folds behind ⋯');
+  const children = Array.from(container.children);
+  assert.equal(children.indexOf(toggle) + 1,
+    children.findIndex((n) => n.textContent === '+D'), '⋯ sits where the folded buttons start');
+  toggle.onclick({stopPropagation() {}});
+  assert.ok(container.classList.contains('mine-overflow-open'), '⋯ expands in place');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+}
+
+async function testMiningSchemeButtonsAbsentWhenMiningModuleOff() {
+  const context = loadPopup();
+  context.window.__fushiMiningEnabled = false;
+  context.window.__fushiHeaderButtons = {
+    order: [], hidden: [],
+    schemes: {'scheme:kana': {label: '假名', overrides: {}}},
+  };
+  context.window.flutter_inappwebview.callHandler = () => Promise.resolve(null);
+  const header = context.createEntryHeader(srsEntry(), 0);
+  await flush();
+  assert.equal(findByClassDeep(header, 'mine-scheme-button'), null,
+    'mining module off -> no scheme buttons either');
+}
+
+testHeaderButtonsDefaultOrderUnchangedWithoutConfig()
+  .then(testHeaderButtonsFollowUserOrderAndHidden)
+  .then(testMiningSchemeButtonIsItsOwnMineButton)
+  .then(testMiningSchemeButtonNotBlockedByQueuedPlainCard)
+  .then(testMiningButtonsFoldIntoOverflowAfterThree)
+  .then(testMiningSchemeButtonsAbsentWhenMiningModuleOff)
+  .then(
+  () => console.log('header button arrangement tests passed'),
+  (error) => {
+    process.stderr.write(`${error && error.stack || error}
+`);
     process.exitCode = 1;
   },
 );

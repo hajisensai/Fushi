@@ -23,6 +23,7 @@ import 'package:fushi/src/updates/local_update_notifier.dart'
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart' show maskComments;
 
 const String _kotlinDir =
@@ -141,15 +142,11 @@ void main() {
     );
     // 别处也不许再排 workmanager 任务（否则 Android 又会起插件的后台引擎）。
     final List<String> offenders = <String>[
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (f is File &&
-            f.path.endsWith('.dart') &&
-            !f.path
-                .replaceAll(r'\', '/')
-                .endsWith('lib/src/feedback/feedback_reply_background.dart') &&
-            f.readAsStringSync().contains('package:workmanager/'))
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (!f.path.endsWith(
+              'lib/src/feedback/feedback_reply_background.dart',
+            ) &&
+            f.text.contains('package:workmanager/'))
           f.path,
     ];
     expect(offenders, isEmpty);

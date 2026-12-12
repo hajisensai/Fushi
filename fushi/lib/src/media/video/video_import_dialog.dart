@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +19,6 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
     show findSidecarSubtitle;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show adoptPickedVideoCopy;
@@ -144,7 +144,7 @@ Future<String> setVideoCoverFromPickedFile({
     source: File(pickedPath),
     destPath: dest,
   );
-  await repo.updateCover(bookUid, dest);
+  await repo.updateCover(bookUid, rootRegistry.toStored(dest));
   return dest;
 }
 
@@ -259,7 +259,9 @@ class StreamVideoUrlImporter {
                     title: title,
                     fields: VideoBooksCompanion(
                       streamSpecJson: Value<String?>(spec.toStorageJson()),
-                      coverPath: Value<String?>(coverPath),
+                      coverPath: Value<StoredPath?>(
+                        rootRegistry.toStoredNullable(coverPath),
+                      ),
                     ),
                   );
                 },
@@ -453,7 +455,9 @@ class VideoImportDialog extends StatefulWidget {
 }
 
 class _VideoImportDialogState extends State<VideoImportDialog>
-    with ImportFlowMixin<VideoImportDialog> {
+    with
+        ImportFlowMixin<VideoImportDialog>,
+        StateResourceScope<VideoImportDialog> {
   String? _videoPath;
 
   /// [_videoPath] 是不是用户原始位置的真实路径（出处跟着路径走：选择器 / 预填的
@@ -480,7 +484,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
     // 避免在 initState 内同步 setState）。
     final String? dropped = widget.initialPlaylistPath;
     if (dropped != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (mounted) _importPlaylistFromPath(dropped);
       });
     }
@@ -490,7 +494,7 @@ class _VideoImportDialogState extends State<VideoImportDialog>
     if (droppedUrl != null) {
       _streamUrlController.text = droppedUrl;
       if (isPlayableStreamUrl(droppedUrl)) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           if (mounted) _importStreamUrl(droppedUrl.trim());
         });
       }
@@ -634,7 +638,10 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                       bookUid: firstUid,
                     );
               if (coverPath != null) {
-                await widget.repo.updateCover(firstUid, coverPath);
+                await widget.repo.updateCover(
+                  firstUid,
+                  rootRegistry.toStored(coverPath),
+                );
               }
               await _commitAutoFrameCoverWrite(
                 store: coverMetaStore,
@@ -705,8 +712,6 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                                 pickedPath: pickedVideoPath,
                                 isRealPath: false,
                                 bookUid: uid,
-                                copiesRoot: await enginePaths
-                                    .pickedVideoCopiesDirectory(),
                               );
                               if (mounted) {
                                 // 源副本已被挪走：后续失败重试必须指向新位置。
@@ -755,12 +760,20 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                         // libmpv 画面渲染，cue 级功能（高亮/句导航）无数据（Phase 0 已知
                         // 降级）。
                         fields: VideoBooksCompanion(
-                          subtitleSource: Value<String?>(subtitlePath),
+                          subtitleSource: Value<StoredSubtitleSource?>(
+                            subtitlePath == null
+                                ? null
+                                : StoredSubtitleSource.file(
+                                    rootRegistry.toStored(subtitlePath),
+                                  ),
+                          ),
                           subtitleFormat: Value<String?>(format),
                           embeddedSubtitleTrack: subtitlePath == null
                               ? const Value<int?>(0)
                               : const Value<int?>.absent(),
-                          coverPath: Value<String?>(coverPath),
+                          coverPath: Value<StoredPath?>(
+                            rootRegistry.toStoredNullable(coverPath),
+                          ),
                         ),
                       );
                     },

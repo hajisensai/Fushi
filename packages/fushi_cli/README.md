@@ -26,6 +26,7 @@ fushi_cli mcp               # MCP server（stdio）：让外部 AI 客户端调�
 | `audiobook` / `ocr` | 有声书附着 / 替换音频与字幕、重新匹配、转录（含挂到已有书 `--into`）及任务；漫画整卷 OCR（`--force` / `--engine` / `--consent-upload`） |
 | `dict` / `anki` | 词典管理、推荐词典与推荐包下载导入、改名与语言覆盖；Anki 制卡、待发队列（pending / send / retry / discard）、内置同步客户端登录与同步 |
 | `config` / `module` / `profile` / `stats` / `keys` | 设置项读写与动作执行（`config get/set/run/reset`，列表型 `config items`；独立设置页的条目也在其中）、模块开关与排序、Profile 及媒体 / 语言绑定、学习统计、快捷键改绑 / 解绑 / 重置；页面背景图从文件导入（`config backdrop-image <路径> [--portrait] [--module <模块>]`） |
+| `combo` | 组合设置：一份组合的逐项继承 / 单独设置与生效值（`combo show <id>`）、拆 / 恢复一项（`combo split\|restore <id> <节点>`）、作品的最终生效值与来源层（`combo work <作品键>`）、只对一部作品拆 / 恢复（`combo work-split\|work-restore <作品键> <节点>`）；都可撤销，复习库归属不在这里改 |
 | `ai` / `models` / `voice` / `audiosrc` | LLM 提供商与功能指派、OCR / ASR / GPT-SoVITS 模型下载与删除及本机服务起停、TTS 声音与语速、查词音频来源 |
 | `task` / `update` | 通用后台任务查询 / 等待 / 取消；检查更新、下载、安装 |
 | `backup` / `sync` / `dl` / `sub` / `mediaserver` / `peer` / `storage` | 备份（含按书 / 视频）与恢复、云同步与差异逐条应用、下载中心（直接入队、目标库、字幕策略、执行设备、优先级、互联 host 上的任务）、视频下载订阅（列表 / 逐集历史 / 立即检查 / 启停 / 编辑规则 / 删除；新建走 `aidl`）、Jellyfin / Emby / Plex（含 Plex PIN 授权）、互联配对链接与吊销、存储占用与数据目录迁移 |
@@ -36,7 +37,7 @@ fushi_cli mcp               # MCP server（stdio）：让外部 AI 客户端调�
 | `music` | 音乐库读取、刮削、来源、播放遥控；导入音频文件（`music import <路径>…`）、碟片（`disc-add` / `disc-rm --yes` / `disc-titles` / `disc-chapters --title …`）、歌词 / 元数据插件（`plugins` / `plugin-inspect` / `plugin-install --yes [--digest]` / `plugin-enable` / `plugin-disable` / `plugin-rm --yes`）、歌词导出到音频旁（`lyrics-export <uid> [--format ttml\|lrc] [--overwrite]`）、音频 CD 抓轨导入（`audio-cd [目录]` / `audio-cd-status` / `audio-cd-cancel`） |
 | `srs` | 复习库读写；制卡历史一键导入复习库（`srs import-mined --yes`，已导入的跳过） |
 | `leaderboard` | 排行榜状态；恢复码导入（`leaderboard recovery-import --from-env <变量> [--consent]`，不带 `--from-env` 时从 stdin 读；AI 助手 / MCP 调用一律拒绝） |
-| `anime` | 动画下载计划列表、元数据就绪后立即导入边下边播（`anime import-now <计划 id>`） |
+| `debug` | 限时远程调试：本机窗口 `status` / `open --hours N` / `close`（只由用户本人开关，AI 调用一律拒绝；到点自动关）；看所连主机的日志 `host-status` / `host-logs [-f]`；本机当互联主机时看各设备推来的日志 `peers` / `peer-logs <id> [-f]` |
 
 app 侧路由在 `fushi/lib/src/ops/ctl_*.dart`，CLI 侧命令在 `lib/src/commands/*_commands.dart`；
 每条路由都调用 app 里 UI 按钮背后的同一个方法，不另写业务逻辑。破坏性操作（删除、恢复备份、覆盖）必须加

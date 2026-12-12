@@ -46,6 +46,8 @@
 
 > 帧时 / 性能探针要在**固定像素数**下比各轮时（BUG-3888），Windows 另加 `FUSHI_TEST_ONSCREEN=1 FUSHI_TEST_WINDOW_RECT=x,y,w,h`（外框物理像素）：runner 把位置和尺寸整轮钉住、Dart 启动时的工作区居中 / 恢复几何让位，**不置顶、不借前台线程输入、仍 `WS_EX_NOACTIVATE`**，被你的窗口盖住也照跑。与 `FUSHI_TEST_TOPMOST` 同时给时后者优先（那个会置顶，用户在用电脑时别用）。每轮核对探针打印的实际 size，对不上的那轮作废。
 
+> 帧时探针的 build 段只有 profile（AOT）才可信：`run_windows_itest.ps1 -Mode profile <target>` 用同一套隔离（APPDATA / TEMP / WebView2 / `FUSHI_TEST_ROOT`）改跑 `flutter drive --profile`，离屏、不抢焦点；`HomePage.debugSelectTab` 在 profile 下是 null，开页改用 `launchFushiTestApp(seedPrefs: {ModuleId.startupPrefKey: ...})`。示例 `integration_test/music_scroll_perf_itest.dart`。
+
 > 离屏抓**真实像素**（观察功能是否渲染出来）走 Dart 抓图，不是 OS PrintWindow（后者对
 > Flutter/WebView 离屏全白）。见 [computer-use-testing.md](computer-use-testing.md) 的
 > 「离屏观察」与 `integration_test/helpers/observe_capture.dart`。
@@ -61,7 +63,7 @@ flutter test integration_test/<t>_test.dart -d emulator-<port>     # 或 ci/inte
 # （0x80070003，实测二分）；该开关保留三者真实、APPDATA 与 WebView2 profile 仍隔离
 .\fushi\tool\run_windows_itest.ps1 -Visible -KeepUserDirs integration_test/web_video_netflix_live_itest.dart
 # Mac 跨机 / iOS 模拟器（Windows 当总指挥，sync→Mac ff→跑）
-#   入口脚本含内网地址与 SSH 主机，**不入库**：用法见本机的 CLAUDE.local.md
+#   入口脚本含内网地址与 SSH 主机，**不入库**；仓库内的等价入口是下文 `dart tool/dist_test.dart --itest`
 #   （iOS 模拟器同一台 Mac，WebKit + 真安全区 34pt）。
 #   隐藏窗口下 WKWebView 页面常报 document.hidden=true、requestAnimationFrame 不跑
 #   （2026-09-12 探针多次 raf=0，非每次）。重锚落定已改经 _reanchorFrame（隐藏页走

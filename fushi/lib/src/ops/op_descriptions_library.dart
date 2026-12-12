@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/ops/ctl_library_entries.dart'
+    show kCtlSourceKindWireNames;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
 
@@ -415,7 +417,7 @@ List<OpDescription> _describeItemOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.integer('limit', description: 'Max items (default 20).'),
     ],
   ),
-  const OpDescription(
+  OpDescription(
     id: 'library.scan',
     method: 'POST',
     pattern: '$_root/scan',
@@ -433,8 +435,9 @@ List<OpDescription> _describeItemOps(OpDescribeKit kit) => <OpDescription>[
       ),
       OpParam.string(
         'kind',
-        description: 'Only sources of this kind: book, video, manga.',
-        enumValues: <String>['book', 'video', 'manga'],
+        description:
+            'Only sources of this kind: ${kCtlSourceKindWireNames.join(', ')}.',
+        enumValues: kCtlSourceKindWireNames,
       ),
     ],
   ),
@@ -1266,7 +1269,7 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
 // ─────────────────────────────────────────────────────────────────────────
 
 List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
-  const OpDescription(
+  OpDescription(
     id: 'library.source.list',
     method: 'GET',
     pattern: _sources,
@@ -1277,8 +1280,8 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
     params: <OpParam>[
       OpParam.string(
         'kind',
-        description: 'book, video or manga.',
-        enumValues: <String>['book', 'video', 'manga'],
+        description: 'One of: ${kCtlSourceKindWireNames.join(', ')}.',
+        enumValues: kCtlSourceKindWireNames,
       ),
     ],
   ),
@@ -1290,7 +1293,7 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         'Register a local folder as a source library and scan it. Undo removes '
         'the source and the entries it imported (files on disk are kept).',
     risk: OpRisk.write,
-    params: const <OpParam>[
+    params: <OpParam>[
       OpParam.string(
         'path',
         description: 'Absolute folder path.',
@@ -1298,9 +1301,9 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
       ),
       OpParam.string(
         'kind',
-        description: 'book, video or manga.',
+        description: 'One of: ${kCtlSourceKindWireNames.join(', ')}.',
         required: true,
-        enumValues: <String>['book', 'video', 'manga'],
+        enumValues: kCtlSourceKindWireNames,
       ),
     ],
     undo: opCustomUndo(

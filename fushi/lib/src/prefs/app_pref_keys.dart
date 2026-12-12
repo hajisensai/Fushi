@@ -13,8 +13,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show kLyricsModeBookPrefDbPrefix;
 import 'package:fushi_engine/media/override_title_key.dart';
-import 'package:fushi_engine/media/source_library/book_library_prune.dart'
-    show kBookSourceScanIndexPrefKeyPrefix;
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kTrackingSeriesMergeDeclinedPrefSuffix;
 import 'package:fushi_engine/profile/profile_document.dart'
@@ -25,9 +23,13 @@ import 'package:fushi_engine/updates/update_feed_kind.dart'
     show UpdateFeedKind, kUpdateSystemNotificationsPref;
 import 'package:fushi/src/dictionary/dict_style_rules.dart'
     show dictStyleRulesPrefKey;
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart'
+    show kAudiobookImagePauseSecDefault;
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
+import 'package:fushi/src/mining/untimed_sentence_audio.dart'
+    show UntimedSentenceAudioMode, kUntimedSentenceAudioWindowDefaultMs;
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kLibraryManualOrderPrefKeyPrefix,
@@ -36,22 +38,88 @@ import 'package:fushi/src/models/preference_keys.dart'
         kSectionTabOrderPrefKeyPrefix,
         kSrsDayRolloverPendingPrefKeyPrefix,
         kSrsDayRolloverSeenPrefKeyPrefix,
-        kSrsLapisMigrationReminderPrefKey,
-        kVideoOrientationPrefKeyPrefix;
+        kSrsLapisMigrationReminderPrefKey;
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderButtonsPref;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
+import 'package:fushi/src/prefs/pref_path_shapes.dart';
+import 'package:fushi/src/reader/reader_floating_ball.dart'
+    show kReaderFloatingBallIdleOpacity, kReaderFloatingBallSize;
 import 'package:fushi/src/models/theme_notifier.dart'
     show kCustomThemeDefaultSeed;
 import 'package:fushi/src/utils/misc/update_check_cache.dart'
     show updateCheckCachePrefKey;
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
-/// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
-/// 不跨设备同步（`desktop_` 形状：别的平台没有托盘）——与登记成类型化键之前的生效策略一致。
+/// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。进备份、不跨设备同步、
+/// 不随 Profile（`desktop_` 设备通道形状：别的平台没有托盘，关窗行为是这台电脑的事，
+/// BUG-5990）。
 const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
   'desktop_close_to_tray',
   defaultValue: false,
-  policy: PrefPolicy.profileUnsynced,
+  policy: PrefPolicy.unscoped,
+  kind: PrefKind.setting,
+);
+
+/// 应用内悬浮球球径（dp，设置 → 悬浮球 → 大小）与收起态不透明度。存的是用户拖到的原值，
+/// 读出时由 `PreferencesRepository.floatingBallSize` / `floatingBallIdleOpacity` 夹进
+/// 可调范围。应用外原生球不读这两项（原生几何固定 48）。随 Profile、可同步，与
+/// `floating_ball.*` 其余外观设置同一策略。
+const PrefKey<double> kFloatingBallSizePref = PrefKey<double>(
+  'floating_ball.size',
+  defaultValue: kReaderFloatingBallSize,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+const PrefKey<double> kFloatingBallIdleOpacityPref = PrefKey<double>(
+  'floating_ball.idle_opacity',
+  defaultValue: kReaderFloatingBallIdleOpacity,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// PDF 阅读器「锁定横向滚动」（拍板台 bL6GJbaxsI）：放大后只许上下滚。阅读习惯类设置，
+/// 跨书生效（横屏放大读一本，下一本照样想锁）；随 Profile、可同步。视口参数怎么从它
+/// 派生见 `pdf_horizontal_scroll_lock.dart`。
+const PrefKey<bool> kPdfLockHorizontalScrollPref = PrefKey<bool>(
+  'pdf_lock_horizontal_scroll',
+  defaultValue: false,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 没有字幕时间时的句子音频（拍板台 lmJyeqpCaO）：无字幕轨视频（galgame 实况、硬字幕）
+/// 做画面 OCR 查词制卡时句子音频怎么截。值是 [UntimedSentenceAudioMode.wireName]
+/// （`off` 默认 = 只附静图 / `fixed_window` / `voice_detection`），未知值读回 `off`。
+/// 普通制卡设置：随 Profile、可同步。
+final PrefKey<String> kMiningUntimedAudioModePref = PrefKey<String>(
+  'mining_untimed_audio_mode',
+  defaultValue: UntimedSentenceAudioMode.off.wireName,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 上一项的固定窗口长度 / 人声检测最长上限（毫秒）。存用户拖到的值，读出时由
+/// `normalizeUntimedSentenceAudioWindowMs` 规整进 2–15 秒、按秒取整。
+const PrefKey<int> kMiningUntimedAudioWindowMsPref = PrefKey<int>(
+  'mining_untimed_audio_span_ms',
+  defaultValue: kUntimedSentenceAudioWindowDefaultMs,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 有声书「图片暂停」：播放时遇到插图自动暂停的秒数（0 = 关，上限
+/// `kAudiobookImagePauseSecMax`）。全局设置，所有书共用（拍板台 SKqOPc00k6 选 a）；
+/// 此前按书存在 `audiobook_playback_settings.image_pause_sec`（冻结列，不再读写），
+/// 首次启动由 `PreferencesRepository.settleAudiobookImagePauseGlobal` 接续。键名不能以
+/// `audiobook_image_pause_` 开头：那是 v183 退役的逐书键族前缀，写它直接抛。随 Profile、
+/// 可同步（与「返回原位置」跳转距离等其余全局听书设置同一策略）。
+const PrefKey<int> kAudiobookImagePauseSecPref = PrefKey<int>(
+  'audiobook_pause_on_image_sec',
+  defaultValue: kAudiobookImagePauseSecDefault,
+  policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );
 
@@ -86,18 +154,92 @@ const PrefKey<bool> kUpdateSystemNotificationsEnabledPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 复习朗读的开关（`SrsReviewTts.encode()` 的 JSON：`{"v":1,"tags":…,"selection":…,
+/// "autoplay":…}`，默认 '' = 默认开关；拍板台 YmWT1x57XV，srs_review_tts.dart）：认模板
+/// `{{tts}}`、选中文字朗读、自动播放也念朗读键。「没有音频的字段出朗读键」是牌组选项，不在这里。
+/// 随 Profile、可同步、进备份设置类（非凭据、与设备无关）。
+const PrefKey<String> kSrsReviewTtsPref = PrefKey<String>(
+  'srs_review_tts',
+  defaultValue: '',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 歌词显示（设置 › 音乐 › 歌词「显示」分段，歌词页快捷面板同一组键）。与同组存量键
+/// （`music_lyrics_show_*` 等，[kKnownPreferenceKeys] 里按默认策略处理）同一策略：随 Profile、
+/// 可同步的观感设置。读取 / 规整在 `PreferencesRepository.musicLyricsDisplay`。
+///
+/// 歌词主行字号倍数（0.7–1.6，乘在各布局自己的基准字号上）。
+const PrefKey<double> kMusicLyricsFontScalePref = PrefKey<double>(
+  'music_lyrics_font_scale',
+  defaultValue: 1.0,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 歌词对齐（`KaraokeLyricsAlign.prefValue`：start / center）。
+const PrefKey<String> kMusicLyricsAlignPref = PrefKey<String>(
+  'music_lyrics_align',
+  defaultValue: 'start',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 非当前行三态（`KaraokeInactiveLines.prefValue`：clear / blur / hidden），取代存量布尔
+/// `music_lyrics_blur_inactive`：本键没有行时按旧布尔读（true = blur，false = clear）。
+const PrefKey<String> kMusicLyricsInactiveLinesPref = PrefKey<String>(
+  'music_lyrics_inactive_lines',
+  defaultValue: 'blur',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 逐字高亮：有逐字时间轴时按字擦色；false = 当前行整行一起亮。
+const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
+  'music_lyrics_syllable_highlight',
+  defaultValue: true,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
+  kFloatingBallSizePref,
+  kFloatingBallIdleOpacityPref,
+  kPdfLockHorizontalScrollPref,
+  kMiningUntimedAudioModePref,
+  kMiningUntimedAudioWindowMsPref,
+  kMusicLyricsFontScalePref,
+  kMusicLyricsAlignPref,
+  kMusicLyricsInactiveLinesPref,
+  kMusicLyricsSyllableHighlightPref,
+  kAudiobookImagePauseSecPref,
+  kPopupHeaderButtonsPref,
+  // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
+  // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
+  // 形状的按 profileUnsynced），只是补上形态。
+  // 下载根两键在 SyncRepository.prefKeyDefs、字体 / 发音库 / 音频来源配置在
+  // backupContentPrefKeyDefs 登记。
+  ..._pathPrefKeyDefs,
   ...kUpdateFeedEnabledPrefs.values,
   kUpdateSystemNotificationsEnabledPref,
+  kSrsReviewTtsPref,
   // 可视化样式规则表（JSON，键名冻结在 [dictStyleRulesPrefKey]）与 app 自更新检查结果缓存
   // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
   // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前
   // 按名字兜底的生效策略，行为不变：样式规则不命中任何形状规则 → [PrefPolicy.profile]；
-  // 更新缓存命中 `update_` 前缀（不跨设备同步）→ [PrefPolicy.profileUnsynced]。
+  // 更新缓存命中 `update_` 设备通道前缀（不跨设备同步、不随 Profile）→ [PrefPolicy.unscoped]。
   PrefKey<String>(
     dictStyleRulesPrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // 词典翻阅里隐藏的键前缀（spec 2026-12-10-mdx-browse-mode D17）：`{词典名: [前缀, ...]}`
+  // JSON。按词典配置的阅读偏好，随 Profile；设置界面在第 4 批。
+  PrefKey<String>(
+    'dict_browse_hidden_key_prefixes',
     defaultValue: '',
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
@@ -105,7 +247,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   PrefKey<String>(
     updateCheckCachePrefKey,
     defaultValue: '',
-    policy: PrefPolicy.profileUnsynced,
+    policy: PrefPolicy.unscoped,
     kind: PrefKind.state,
   ),
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
@@ -512,57 +654,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.unscoped,
     kind: PrefKind.setting,
   ),
-  // BUG-1019: per-book audiobook playback STATE lives in prefs
-  // (`audiobook_<kind>_<bookKey>`, see AudiobookRepository). These are
-  // progress/content data — the same family backup_service already treats as
-  // the `progress` category (`key NOT LIKE 'audiobook_pos_%'` in
-  // settingsPrefPredicate) — NOT per-profile reading preferences. Snapshotting
-  // them meant a profile switch pruned the position prefs (progress reset to
-  // 0) while restoring a stale speed snapshot (playback suddenly fast/slow).
-  // `audiobook_pos_` also covers `audiobook_pos_at_` (its LWW timestamp twin).
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_pos_',
-    policy: PrefPolicy.progress,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_follow_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_delay_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_speed_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_volume_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_image_pause_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_health_overlay_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.state,
-  ),
-  // TODO-2487: airing calendar fetch cache is device-local network cache,
-  // not a reading preference. Snapshotting it per profile would restore
-  // stale schedules on profile switch for zero benefit.
-  PrefKeyFamily.untyped(
-    prefix: 'airing_calendar_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.state,
-  ),
   // 合集详情页每合集排序偏好：键里是本机合集自增 id（设备本地状态），换
   // Profile 不该剪掉或串到别的合集上。
   PrefKeyFamily.untyped(
@@ -570,19 +661,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.unscoped,
     kind: PrefKind.setting,
   ),
-  // 书 / 漫画来源的扫描索引（后缀 = 本机来源 id，JSON：源相对路径 → 书 uid +
-  // 「不是本类媒体」负向表）。是扫描器的设备本地状态，不是阅读偏好：进快照的话
-  // 切 Profile 会把它剪掉或换回旧值，下一次扫描就把已导入的卷当成新卷重判。
-  // 书 / 漫画来源的扫描索引（后缀 = MediaSources.id，JSON：源相对路径 → 书 uid，
-  // 外加「不是本类媒体」的负向表 源相对路径 → 内容指纹）。无头服务端书 / 漫画根扫描
-  // （BUG-2816）与 app 漫画来源扫描（BUG-3574）共用（引擎 book_library_prune.dart）；
-  // 设备本地状态，不进 Profile 快照（偏好键登记表 kFushiPrefRegistry）。
-  PrefKeyFamily.untyped(
-    prefix: kBookSourceScanIndexPrefKeyPrefix,
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.state,
-  ),
-  // 每本书独立记忆的歌词模式与 audiobook_follow_ 同族：按书的阅读状态，不是
+  // 每本书独立记忆的歌词模式：按书的阅读状态，不是
   // 阅读偏好。进快照的话切 Profile（进出歌词模式本身就会切到 lyrics 媒体类型
   // 的 Profile）会把这本书刚写下的模式剪掉或换回旧值。
   PrefKeyFamily.untyped(
@@ -635,45 +714,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.credentialOnly,
     kind: PrefKind.state,
   ),
-  // 调轴 LWW 时间戳孪生键（互联完整支持批次；与 audiobook_pos_at_ 同范式）。
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_delay_at_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_pos_at_',
-    policy: PrefPolicy.progress,
-    kind: PrefKind.state,
-  ),
-  // 这两族的运行时段是游戏 exe 的**本机全路径**（`_captureMemoryKeyForGame` /
-  // `GalLookupSurfaceProfileV1.preferenceKeyForExePath`），换一台设备路径就对不上，所以
-  // 整族不作为设置跨设备同步。以前靠不可移植形状兜底在路径里切出 `exe` 才拦住；键族的
-  // 运行时段不再按形状猜（BUG-5618）之后由声明承担，判定结果不变。
-  PrefKeyFamily.untyped(
-    prefix: 'gal_capture_memory::',
-    policy: PrefPolicy.profileUnsynced,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'gal_lookup_surface_v1::',
-    policy: PrefPolicy.profileUnsynced,
-    kind: PrefKind.state,
-  ),
   // JSON：单游戏 gal 制卡设置覆盖层（后缀 = galgames.id，GalGameMiningOverrides，
   // 反馈 3dRZdakRdJ）。没覆盖的项跟随全局 gal_mining_* 键。
   PrefKeyFamily.untyped(
     prefix: 'gal_mining_overrides::',
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
-  ),
-  // JSON：`music_lyric_coverage_<trackUid>`——这首歌已计过字数的歌词句的曲目时间窗并集
-  // （IntervalCoverage，music_study_tracker.dart 的 kMusicLyricCoveragePrefPrefix，拍板台
-  // qQTh1Q3G9U）。与视频 `video_watch_coverage_<uid>` 同一存放形态；跨设备同步缺口见 BUG-5289。
-  PrefKeyFamily.untyped(
-    prefix: 'music_lyric_coverage_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
   ),
   // `src:<来源 uniqueKey>:<设置名>`（`dbSourcePrefKey`）：每个来源自己起名的设置，上百个，
   // 还没逐个登记。这是开放命名空间而不是内容键族——末段是**键名**不是内容标识，所以名字
@@ -685,169 +731,18 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
-  // int（毫秒，v101）：`updates_last_check_<UpdateFeedKind.dbValue>`——某个域上次
-  // 后台检查完成的时刻。到期判据只读它，失败也照记（否则断网时每个 tick 都重试）。
-  PrefKeyFamily.untyped(
-    prefix: 'updates_last_check_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // JSON：`tts_resume_<bookKey>` TTS 朗读断点（章 + 句首匹配偏移 + 句内毫秒 +
-  // 音频缓存键，TtsResumePoint）。
-  PrefKeyFamily.untyped(
-    prefix: 'tts_resume_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_danmaku_episode/',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // String：`video_orientation::<bookUid>`——「记住每部作品的方向」开着时，这部作品
-  // 上次手动转到的方向（`landscape` / `portrait`，拍板台 P9AS-fvjJh）。
-  PrefKeyFamily.untyped(
-    prefix: kVideoOrientationPrefKeyPrefix,
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // 视频远端断点/播放偏好三件套族（PositionPrefKeys，fushi_library_host_service.dart）：
-  // `<前缀><bookUid>` 值键 + `<前缀>at_<bookUid>` 时间戳键，逐字段 LWW 跨设备同步
-  //（播放偏好同步泛化批：调轴/音轨/副字幕源/副字幕调轴；看完标记 = 手动标记已看 /
-  // 未看的 LWW 镜像，值是 completedAt 毫秒、0 = 未看完）。
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_audio_track_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_audio_track_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_completed_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_completed_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_delay_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_delay_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // int（毫秒）：`video_duration_ms_<bookUid>`——本机播放器记下的每集真实片长
-  // （engine 的 kVideoDurationPrefPrefix，BUG-3491）。一直经常量前缀读写、没登记过；按
-  // 现状（默认策略）登记。
-  PrefKeyFamily<int>(
-    prefix: 'video_duration_ms_',
-    defaultValue: 0,
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // 下面几族的运行时段都是内容标识（视频 bookUid 里有文件名 / 作品名，书的标识里有书名），
-  // 一直经拼接的键名读写、没登记过，于是标识里撞上 `secret` / `token` / `password` 的
-  // 那一条被凭据形状兜底当成凭据，导出备份时整行剔掉（BUG-5618）。按现状的默认策略登记，
-  // 登记之后运行时段不再按形状猜。
-  //
-  // JSON：`video_watch_coverage_<bookUid>`——已看时间窗并集（fushi_core 的
-  // kVideoWatchCoveragePrefPrefix，学习统计的观看时长来源）。
-  PrefKeyFamily<String>(
-    prefix: kVideoWatchCoveragePrefPrefix,
-    defaultValue: '',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // double：`video_volume_<bookUid>` / `video_volume_collection_<合集 id>`、
-  // `video_speed_<bookUid>` / `video_speed_collection_<合集 id>`——每集 / 每系列记住的
-  // 音量与倍速（video_volume_pref.dart、video_speed_pref.dart）。缺行 = 跟随全局默认。
-  PrefKeyFamily<double?>(
-    prefix: 'video_volume_',
-    defaultValue: null,
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily<double?>(
-    prefix: 'video_speed_',
-    defaultValue: null,
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // JSON：`spread_match:<bookId>`——EPUB 跨页配对分析的缓存（epub_spread_analyzer.dart）。
-  PrefKeyFamily<String>(
-    prefix: 'spread_match:',
-    defaultValue: '',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // JSON：`bookmarks_<旧 bookKey>`——v82 之前存在偏好里的遗留书签（fushi_audio 的
-  // BookmarkRepository，打开那本书的书签时才迁进 `bookmarks` 表并删掉这一行）。旧 bookKey
-  // 由书名派生；还没迁走的行要跟着备份走，否则换设备恢复后这本书的旧书签就没了。
-  PrefKeyFamily<String>(
-    prefix: kLegacyBookmarksPrefKeyPrefix,
-    defaultValue: '',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // JSON（本机音频路径列表）：`srt_book_audio_missing_dismissed_<uid>` /
-  // `srt_book_detached_audio_paths_<uid>`（srt_book_missing_audio.dart）。值是这台设备的
-  // 文件路径，整族不作为设置跨设备同步——以前由族名里的 `dismissed` / `paths` 命中不可
-  // 移植形状得出同一结论。
-  PrefKeyFamily<String>(
-    prefix: 'srt_book_audio_missing_dismissed_',
-    defaultValue: '',
-    policy: PrefPolicy.profileUnsynced,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily<String>(
-    prefix: 'srt_book_detached_audio_paths_',
-    defaultValue: '',
-    policy: PrefPolicy.profileUnsynced,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_position_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_position_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_secondary_delay_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_secondary_delay_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_secondary_subtitle_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_secondary_subtitle_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
   PrefKeyFamily.untyped(
     suffix: kTrackingSeriesMergeDeclinedPrefSuffix,
     policy: PrefPolicy.local,
     kind: PrefKind.state,
+  ),
+  // 拍板 KVaud-OVEf：制卡句子音频编码格式（'aac' 默认 / 'mp3'）。与音频质量档同属
+  // 制卡偏好：随 Profile、可同步。值域见 `SentenceAudioFormat.prefValue`。
+  PrefKey<String>(
+    'mining_audio_format',
+    defaultValue: 'aac',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
   ),
   // ── 旧的单份自定义主题（TODO-930 前的 11 个平铺键）─────────────────────────
   // 现在只读：首次读时迁成 `custom_themes` 列表里的一条，之后不再写（theme_notifier.dart
@@ -918,5 +813,92 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     defaultValue: 0,
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
+  ),
+  // ── Discord 动态（docs/specs/2026-11-28-discord-presence.md）─────────────
+  // 普通设置：随 Profile、可同步、进备份。私密 / 上锁 / NSFW 不发是硬规则，不是偏好。
+  // 总开关默认关（拍板 pr4659）。
+  PrefKey<bool>(
+    'discord_presence_enabled',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_detail',
+    defaultValue: 'full',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_name',
+    defaultValue: 'fushi',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_kinds_off',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'discord_presence_cover',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'discord_presence_elapsed',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // 「检测到 Discord 在运行，可以开启」提示弹过没有：本安装的状态，不随 Profile 切换
+  // （切 Profile 不该再弹一次）。
+  PrefKey<bool>(
+    'discord_presence_offer_shown',
+    defaultValue: false,
+    policy: PrefPolicy.unscoped,
+    kind: PrefKind.state,
+  ),
+];
+
+/// 路径类偏好键。另有两处登记带形态：下载根两键在 `SyncRepository.prefKeyDefs`（设备本地），
+/// 字体目录 / 旧字体列表 / 本地发音库清单 / 音频来源配置在 `backupContentPrefKeyDefs`
+/// （备份内容通道，`backup_service.dart`）——一个键只在一处登记。
+final List<PrefKeyDef> _pathPrefKeyDefs = <PrefKeyDef>[
+  PrefKey.untyped(
+    'local_audio_db_path',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+    pathShape: kLocalAudioDbPathShape,
+  ),
+  PrefKey.untyped(
+    'galgame_library',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+    pathShape: kLegacyGalgameLibraryPathShape,
+  ),
+  PrefKey.untyped(
+    'video_remote_subtitle',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kVideoRemoteSubtitlePathShape,
+  ),
+  // JSON map `{remoteSubtitleKey: RemoteSubtitleChoiceDescriptor.toJson}`：远端视频按集
+  // 记下的字幕选择附带的轨描述（语言 + 标题 + 文本 / 图形，或 host 外挂字幕的尾巴），
+  // 带着它描述的选择值；远端合集里没选过字幕的成员按它沿用兄弟成员最近的选择
+  // （BUG-5464）。值里没有路径，不需要 pathShape。
+  PrefKey<String>(
+    'video_remote_subtitle_descriptor',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey.untyped(
+    'video_remote_subtitle_files',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kVideoRemoteSubtitleFilesPathShape,
   ),
 ];

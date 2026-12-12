@@ -6,57 +6,13 @@ import 'package:fushi/src/sync/interconnect_register_remote.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 /// 一条播放位置：毫秒位置 + 最后更新时刻（epoch 毫秒，0 = 无记录 / 旧数据）。
 typedef PlaybackPosition = ({int positionMs, int updatedAtMs});
-
-/// 本机记下的远端视频断点（`video_remote_position_*` 位置 + `_at_` 时间戳键对），
-/// **直接读库**。[episodeIndex] 的键规则见 [videoRemotePositionEpisodePrefKey]。
-///
-/// 这对键有多个写者：播放页（经 `PreferencesRepository.setPref`，库 + 内存缓存）、
-/// 互联 sweep 与冲突弹窗（`_PlaybackPositionLocal._writeLocal`，只写库）、
-/// 本机作为互联 host 收到的对端 PUT（引擎层，只写库）。库是唯一真相源；读
-/// `PreferencesRepository` 的内存缓存会拿到本机上次自己写的旧断点（BUG-4304）。
-/// sweep 与播放页开播都从这里读，两处口径不会漂移。
-Future<PlaybackPosition> readLocalRemoteVideoPosition(
-  FushiDatabase db,
-  String uid, {
-  int episodeIndex = 0,
-}) async => (
-  positionMs: await db.getPrefTyped<int>(
-    videoRemotePositionEpisodePrefKey(uid, episodeIndex),
-    0,
-  ),
-  updatedAtMs: await db.getPrefTyped<int>(
-    videoRemotePositionEpisodeAtPrefKey(uid, episodeIndex),
-    0,
-  ),
-);
-
-/// [readLocalRemoteVideoPosition] 的批量版：从一次读齐的 `video_remote_position_*`
-/// 偏好快照（[FushiDatabase.getPrefsByPrefix]）里取 [uid] 的本机断点，解码与
-/// [FushiDatabase.getPrefTyped] 同口径。列表展示一次给几十上百条远端条目用，
-/// 免逐条两次查询（BUG-4303）。
-PlaybackPosition localRemoteVideoPositionFromPrefs(
-  Map<String, String> prefs,
-  String uid, {
-  int episodeIndex = 0,
-}) {
-  int readInt(String key) {
-    final String? raw = prefs[key];
-    return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
-  }
-
-  return (
-    positionMs: readInt(videoRemotePositionEpisodePrefKey(uid, episodeIndex)),
-    updatedAtMs: readInt(
-      videoRemotePositionEpisodeAtPrefKey(uid, episodeIndex),
-    ),
-  );
-}
 
 /// 互联播放位置的两类条目（BUG-3367）。
 enum PlaybackPositionKind { video, audiobook }
@@ -91,11 +47,13 @@ PlaybackPositionKind? playbackPositionKindOfDimension(String dimension) =>
 /// 上的适配。sweep（`SyncOrchestrator`）、播放页开播与实时上报、冲突弹窗
 /// （`PlaybackPositionConflictDialog`）共用同一份判定 / 推送 / 落地 / 记基线，几处口径
 /// 不会漂移；与书进度（`InterconnectBookProgressSync`）也是同一个内核。这里只写播放位置
-/// 特有的 IO：本端是位置 / 时间戳 pref 键对（书架视频另有 `VideoBooks.lastPositionMs`），
-/// 远端是 host 的视频 / 有声书位置 live 端点。
+/// 特有的 IO：本端视频是 `video_progress`（[VideoProgressStore]，书架视频与流式视频同一行）、
+/// 有声书是 `audiobook_progress`（[AudiobookStateStore]），远端是 host 的视频 / 有声书位置
+/// live 端点。
 ///
-/// 抬戳只写本端的时间戳 pref——**不**写 `VideoBooks.lastPlayedAt`：那一列是「这一集是
-/// 什么时候看的」，抬戳不是一次观看，写进去会污染合集续播锚点（BUG-1542）。
+/// 抬戳只改本端的断点戳（视频 `video_progress.position_at`，有声书 `audiobook_progress`
+/// 的戳），位置不变；视频**不**动 `video_progress.played_at`：那一列是「这一集是什么时候
+/// 看的」，抬戳不是一次观看，写进去会污染合集续播锚点（BUG-1542）。
 ///
 /// 基线按 host 分槽（BUG-4434）：一个实例一生只绑一台 host（[bind]）；sweep 每轮、弹窗
 /// 每次加载各建新实例。
@@ -105,10 +63,16 @@ final class InterconnectPlaybackPositionSync
     required FushiDatabase db,
     required InterconnectSyncBackend backend,
     required PlaybackPositionKind kind,
+    Set<String> progressOnlyKeys = const <String>{},
   }) : this._(
          db,
          kind,
-         _PlaybackPositionRemote(db: db, backend: backend, kind: kind),
+         _PlaybackPositionRemote(
+           db: db,
+           backend: backend,
+           kind: kind,
+           progressOnlyKeys: progressOnlyKeys,
+         ),
        );
 
   InterconnectPlaybackPositionSync._(
@@ -128,44 +92,17 @@ final class InterconnectPlaybackPositionSync
   final PlaybackPositionKind kind;
   final _PlaybackPositionRemote _remote;
 
+  /// host 库里没有、但可以请 host 记 progress-only 记录的键（设计稿 2026-11-28
+  /// progress-only §6.2，由 sweep 按 `progressOnlyEligible*` 与 host 能力位算好传入）：推送
+  /// 这些键时带 `createProgressOnly`。记录的回执与真条目同形，基线 / 待确认 / 前置条件照旧。
+  Set<String> get progressOnlyKeys => _remote.progressOnlyKeys;
+
   /// 本种类基线的**逻辑** dimension（冲突上报 / 裁决簿用；落库用 [bind] 后的存储
   /// 维度）。
   String get dimension => playbackPositionDimensionOf(kind);
 
   /// 绑定的 host（[bind] 之前为 null）。
   InterconnectHostPin? get pin => _remote.pin;
-
-  /// 从整表偏好快照读本端位置（与本端读同口径，零 SQL）。
-  ///
-  /// [prefs] 是 sweep 开头一次读齐的 `preferences`（[FushiDatabase.getAllPrefs]）；
-  /// [rowPositionMs] 是视频的 `VideoBooks.lastPositionMs`（无行 = null，有声书忽略）。
-  /// 只用于 sweep 的「已收敛则跳过」判定（[isSettled]）；需要落地时一律重读本端。
-  PlaybackPosition localPositionFromPrefs(
-    String key, {
-    required Map<String, String> prefs,
-    int? rowPositionMs,
-  }) {
-    int readInt(String prefKey) {
-      final String? raw = prefs[prefKey];
-      return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
-    }
-
-    switch (kind) {
-      case PlaybackPositionKind.video:
-        // 与本端读 / 播放页开播同一份键对解码（BUG-4304）。
-        final PlaybackPosition prefsPosition =
-            localRemoteVideoPositionFromPrefs(prefs, key);
-        return (
-          positionMs: rowPositionMs ?? prefsPosition.positionMs,
-          updatedAtMs: prefsPosition.updatedAtMs,
-        );
-      case PlaybackPositionKind.audiobook:
-        return (
-          positionMs: readInt(audiobookPositionPrefKey(key)),
-          updatedAtMs: readInt(audiobookPositionAtPrefKey(key)),
-        );
-    }
-  }
 
   /// [loadBaselineSnapshot] 的不等待版：会话已选定 host 才读，否则返回 null、不触发
   /// 选路（库页卡片用，见 [displayPosition]）。
@@ -178,7 +115,7 @@ final class InterconnectPlaybackPositionSync
   /// （BUG-4436）。与开播（[InterconnectRemotePlaybackSession.startPositionFor]）同
   /// 一份三方判定：host 单边前进 → host 值；本端单边前进 → 本端值；冲突（待弹窗裁决）
   /// → 本端值，因为开播也从本端起；两端位置相同 → 时间戳较新的那份（位置一样，戳只
-  /// 影响「最近观看」排序）。
+  /// 影响「最近观看」排序；两侧都按可信戳比，[nowMs] 是判定毒戳的此刻）。
   ///
   /// 只读：不提升 pending、不写基线。[remote] 是清单带回的 host 值（可能是几分钟前
   /// 的快照）；开播时现读 host，host 在这期间变了两者才会不同。
@@ -187,6 +124,7 @@ final class InterconnectPlaybackPositionSync
     required PlaybackPosition local,
     required PlaybackPosition remote,
     required RegisterBaselineSnapshot snapshot,
+    required int nowMs,
   }) {
     final RegisterSyncAction action = decideRegisterThreeWay(
       kPlaybackPositionRegister,
@@ -202,8 +140,15 @@ final class InterconnectPlaybackPositionSync
     return switch (action) {
       RegisterSyncAction.applyRemote => remote,
       RegisterSyncAction.pushLocal || RegisterSyncAction.conflict => local,
-      RegisterSyncAction.synced =>
-        remote.updatedAtMs > local.updatedAtMs ? remote : local,
+      // 两端位置相同，只剩戳：取较新者（位置 LWW 的唯一规则，平局留本机的戳）。视频与
+      // 有声书都走这里，直接调与种类无关的定义。
+      RegisterSyncAction.synced => resolvePositionLww(
+        localPositionMs: local.positionMs,
+        localUpdatedAtMs: local.updatedAtMs,
+        remotePositionMs: remote.positionMs,
+        remoteUpdatedAtMs: remote.updatedAtMs,
+        nowMs: nowMs,
+      ),
     };
   }
 }
@@ -234,6 +179,7 @@ final class _PlaybackPositionRemote
     required super.db,
     required super.backend,
     required this.kind,
+    required this.progressOnlyKeys,
   }) : super(
          logicalDimension: playbackPositionDimensionOf(kind),
          // 「已发出、尚未确认」推送位置的逻辑 dimension（BUG-3528）。
@@ -242,6 +188,9 @@ final class _PlaybackPositionRemote
        );
 
   final PlaybackPositionKind kind;
+
+  /// 见 [InterconnectPlaybackPositionSync.progressOnlyKeys]。
+  final Set<String> progressOnlyKeys;
 
   @override
   Future<PlaybackPosition> read(String key) => switch (kind) {
@@ -263,6 +212,7 @@ final class _PlaybackPositionRemote
       value.positionMs,
       value.updatedAtMs,
       expectedPositionsMs: expected,
+      createProgressOnly: progressOnlyKeys.contains(key),
       pin: pin,
     ),
     PlaybackPositionKind.audiobook => backend.putLiveAudiobookPosition(
@@ -270,21 +220,23 @@ final class _PlaybackPositionRemote
       value.positionMs,
       value.updatedAtMs,
       expectedPositionsMs: expected,
+      createProgressOnly: progressOnlyKeys.contains(key),
       pin: pin,
     ),
   };
 }
 
-/// 播放位置的本端。视频：书架视频的位置在 `VideoBooks.lastPositionMs`，流式视频的位置
-/// 在 `video_remote_position_<uid>` pref，时间戳统一取 `_at_` pref；有声书：
-/// `audiobook_pos_<identity>` + `_at_` pref。比较后写入以时间戳 pref 为准
-/// （[FushiDatabase.runIfIntPrefUnchanged]，重读与写入同一事务，BUG-3537）。
+/// 播放位置的本端。视频：`video_progress` 的 `(uid, 0)`（书架视频与流式视频同一行，
+/// [VideoProgressStore]）；有声书：`audiobook_progress` 的位置与戳（[AudiobookStateStore]）。
+/// 比较后写入以本端断点戳为准，重读与写入同一事务（BUG-3537）。
 final class _PlaybackPositionLocal
     implements RegisterLocalStore<String, PlaybackPosition> {
   const _PlaybackPositionLocal(this._db, this._kind);
 
   final FushiDatabase _db;
   final PlaybackPositionKind _kind;
+
+  AudiobookStateStore get _audiobookState => AudiobookStateStore(_db);
 
   @override
   String assetKeyOf(String key) => key;
@@ -293,86 +245,58 @@ final class _PlaybackPositionLocal
   Future<PlaybackPosition> read(String key) async {
     switch (_kind) {
       case PlaybackPositionKind.video:
-        final VideoBookRow? row = await _db.getVideoBookByBookUid(key);
-        final PlaybackPosition prefs = await readLocalRemoteVideoPosition(
+        return (await VideoProgressStore.of(
           _db,
-          key,
-        );
-        return (
-          positionMs: row?.lastPositionMs ?? prefs.positionMs,
-          updatedAtMs: prefs.updatedAtMs,
-        );
+        ).read(VideoProgressKey(key))).position;
       case PlaybackPositionKind.audiobook:
-        return (
-          positionMs: await _db.getPrefTyped<int>(
-            audiobookPositionPrefKey(key),
-            0,
-          ),
-          updatedAtMs: await _db.getPrefTyped<int>(
-            audiobookPositionAtPrefKey(key),
-            0,
-          ),
-        );
+        return _audiobookState.position(key);
     }
   }
 
-  String _atPrefKey(String key) => switch (_kind) {
-    PlaybackPositionKind.video => videoRemotePositionAtPrefKey(key),
-    PlaybackPositionKind.audiobook => audiobookPositionAtPrefKey(key),
-  };
-
+  /// 本端落地的唯一写口：仅当本端断点戳仍是判定时读到的 [expected] 才写。视频落
+  /// `video_progress`（戳与播放时刻用**对端的**时刻而不是 now，BUG-1542）；有声书落
+  /// `audiobook_progress`（位置与戳同一行）。
   @override
   Future<bool> landIfUnchanged(
     String key,
     PlaybackPosition value, {
     required PlaybackPosition expected,
-  }) => _db.runIfIntPrefUnchanged(
-    stampKey: _atPrefKey(key),
-    expectedStamp: expected.updatedAtMs,
-    write: () => _writeLocal(key, value),
-  );
+  }) => switch (_kind) {
+    PlaybackPositionKind.video =>
+      VideoProgressStore.of(_db).putPositionIfStampUnchanged(
+        VideoProgressKey(key),
+        next: value,
+        expectedAt: expected.updatedAtMs,
+      ),
+    PlaybackPositionKind.audiobook => _audiobookState.compareAndSetPosition(
+      key,
+      expectedStampMs: expected.updatedAtMs,
+      positionMs: value.positionMs,
+      stampMs: value.updatedAtMs,
+    ),
+  };
 
-  /// 只写时间戳 pref（见类头 BUG-1542）。
+  /// 只抬戳、位置不变（见类头 BUG-1542）：视频走
+  /// [VideoProgressStore.restampPositionIfUnchanged]，只改断点戳、不动播放时刻；有声书
+  /// 走 [AudiobookStateStore.compareAndSetPosition] 只改戳。
   @override
   Future<void> restampIfUnchanged(
     String key,
     PlaybackPosition landed, {
     required PlaybackPosition expected,
-  }) => _db.runIfIntPrefUnchanged(
-    stampKey: _atPrefKey(key),
-    expectedStamp: expected.updatedAtMs,
-    write: () => _db.setPrefTyped<int>(_atPrefKey(key), landed.updatedAtMs),
-  );
-
-  /// 把对端位置落到本端。视频写回 pref 键对，并**仅当本地有 VideoBooks 行时**
-  /// 写穿 `lastPositionMs`（流式视频不强建行污染书架）；`playedAt` 用**对端的**
-  /// 时刻而不是 now（BUG-1542）。
-  Future<void> _writeLocal(String key, PlaybackPosition p) async {
+  }) async {
     switch (_kind) {
       case PlaybackPositionKind.video:
-        await _db.setPrefTyped<int>(
-          videoRemotePositionPrefKey(key),
-          p.positionMs,
+        await VideoProgressStore.of(_db).restampPositionIfUnchanged(
+          VideoProgressKey(key),
+          expectedAt: expected.updatedAtMs,
+          newAt: landed.updatedAtMs,
         );
-        await _db.setPrefTyped<int>(
-          videoRemotePositionAtPrefKey(key),
-          p.updatedAtMs,
-        );
-        if (await _db.getVideoBookByBookUid(key) != null) {
-          await _db.updateVideoBookPosition(
-            key,
-            p.positionMs,
-            playedAt: p.updatedAtMs,
-          );
-        }
       case PlaybackPositionKind.audiobook:
-        await _db.setPrefTyped<int>(
-          audiobookPositionPrefKey(key),
-          p.positionMs,
-        );
-        await _db.setPrefTyped<int>(
-          audiobookPositionAtPrefKey(key),
-          p.updatedAtMs,
+        await _audiobookState.compareAndSetPosition(
+          key,
+          expectedStampMs: expected.updatedAtMs,
+          stampMs: landed.updatedAtMs,
         );
     }
   }

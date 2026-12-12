@@ -15,12 +15,11 @@
 /// （失败 / 重复 / 音频缺失）经 [SrsBackgroundMineReporter] 交给装配处提示。
 library;
 
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
-
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -28,7 +27,6 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_new_card_positions.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_srs/fushi_srs.dart';
-
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi/src/mining/serial_job_queue.dart';
@@ -400,6 +398,23 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     final SrsMiner? miner = await _probeMiner();
     return miner != null && await miner.isDuplicate(expression, reading);
   }
+
+  /// 复习库按**词**（词形 + 读音）认卡，不分笔记类型 / 牌组：制卡方案按钮
+  /// （拍板台 b1JDe8McbS）问的也是「这个词进没进复习」，与一键「+」同一个答案，不能转给
+  /// 里层的 Anki（那是另一个后端）。
+  @override
+  Future<bool> isDuplicateFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) => isDuplicate(expression, reading);
+
+  @override
+  Future<List<MinedNoteRef>> findMatchingNotesFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) => findMatchingNotes(expression, reading);
 
   /// 本层的查重答案来自本机复习库，不经网络，每次都算「问到了」；不能沿用委派默认
   /// 转给里层的 Anki——那是另一个后端的答案。离线缓存作用域同理不属于本层。
@@ -784,18 +799,24 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   @override
   Future<List<AnkiCardInfo>> listNewCards(String deckName) async {
     final SrsMiner miner = await _requireMiner();
-    final List<SrsNewCardEntry> entries = await miner.store.newCardsInDeck(
-      deckName,
-    );
     final Map<String, String> Function(SrsNoteTypeView type) mappingOf =
         await miner.miningFieldMappingLookup();
     final Map<String, Map<String, String>> mappingByType =
         <String, Map<String, String>>{};
+    final List<SrsNewCardEntry> entries = await miner.store.newCardsInDeck(
+      deckName,
+      fieldsOf: (SrsNoteView note, SrsNoteTypeView type) =>
+          srsRepositionRoleFields(
+            note,
+            type,
+            mappingByType.putIfAbsent(type.id, () => mappingOf(type)),
+          ),
+    );
     return <AnkiCardInfo>[
       for (final SrsNewCardEntry e in entries)
         AnkiCardInfo(
           cardId: SrsIds.ankiNumericId(e.card.id),
-          noteId: SrsIds.ankiNumericId(e.note.id),
+          noteId: SrsIds.ankiNumericId(e.noteId),
           ord: e.ord,
           due: e.position,
           hasStoredPosition: e.card.newPosition != null,
@@ -803,14 +824,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
           queue: e.card.suspended ? -1 : 0,
           modelName: e.noteType.name,
           deckName: deckName,
-          fields: srsRepositionRoleFields(
-            e.note,
-            e.noteType,
-            mappingByType.putIfAbsent(
-              e.noteType.id,
-              () => mappingOf(e.noteType),
-            ),
-          ),
+          fields: e.fields,
         ),
     ];
   }
@@ -894,7 +908,7 @@ Map<String, String> srsRepositionRoleFields(
 
   final String? expression =
       byToken('{expression}') ??
-      noteType.termFieldId ??
+      noteType.effectiveTermFieldId ??
       noteType.fields.firstOrNull?.id;
   final String? reading = byToken('{reading}');
   final String? rank = byToken('{frequency-harmonic-rank}');

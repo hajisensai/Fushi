@@ -15,10 +15,15 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// BUG-4209：查词页结果区点 ✓（这个词以前制过卡）→ 操作单「覆写」，以及 ☆ 收藏，
 /// 都要带上源文本条那一句作例句。真 [HomeDictionaryPage] + 注入的假 Anki 后端 /
@@ -31,8 +36,82 @@ const String _firstSentence = 'と言いつつ。';
 
 class _AppModel extends AppModel {
   _AppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     wireMemoryHost(this, _testHost);
   }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _AppModelTheme
+        ? theme
+        : (_AppModelTheme(theme)..onPreferencesLoaded()),
+  );
+
+  @override
+  int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
+
+  @override
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async => DictionarySearchResult(
+    searchTerm: query.rawTerm,
+    entries: <DictionaryEntry>[DictionaryEntry(word: 'と言いつつ')],
+    headwordCount: 1,
+  );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _AppModelDict _unwiredDict = _AppModelDict(unwiredTestDatabase());
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _AppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppModelPrefs ? prefsRepo : _AppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_AppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _AppModelDict extends DictionaryRepository {
+  _AppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
 
   @override
   List<DictionarySearchResult> get dictionaryHistory =>
@@ -42,9 +121,11 @@ class _AppModel extends AppModel {
   List<Dictionary> get dictionaries => <Dictionary>[
     Dictionary(name: 'Test', formatKey: 'test', order: 0),
   ];
+}
 
-  @override
-  int get maximumTerms => 10;
+/// [_AppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _AppModelPrefs extends PreferencesRepository {
+  _AppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get autoSearchEnabled => false;
@@ -54,35 +135,14 @@ class _AppModel extends AppModel {
 
   @override
   double get dictionaryFontSize => 26;
+}
+
+/// [_AppModel] 覆写的 [ThemeNotifier] 成员。
+class _AppModelTheme extends ThemeNotifier {
+  _AppModelTheme(super.base) : super.sharing();
 
   @override
   double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
-
-  @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
-
-  @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  Future<DictionarySearchResult> lookup(
-    LookupQuery query, {
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async => DictionarySearchResult(
-    searchTerm: query.rawTerm,
-    entries: <DictionaryEntry>[DictionaryEntry(word: 'と言いつつ')],
-    headwordCount: 1,
-  );
 }
 
 /// 卡已在 Anki 里（一张 noteId=42）；按 id 覆写成功并记下落卡用的句子。

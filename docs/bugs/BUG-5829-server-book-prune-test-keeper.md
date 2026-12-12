@@ -1,0 +1,7 @@
+## BUG-5829 · server-book-prune-test-keeper
+- **报告**：2026-12-03（集成分支 `integration/batch3` 定向测试发现，第 3 批 D2-core 遗留修复流顺带跑出）
+- **真实性**：✅ 真红，在 `integration/batch3@12d3769121` 原样复现（与 D2-core 遗留修复无关：换回 base 的 `database.dart` / `root_registry.dart` / 用例 / 绑定 helper 后同样红）。`packages/fushi_server/test/library_scanner_book_prune_test.dart:148`「删掉源 EPUB 后重扫：回收该书与正文副本」断言正文副本目录已删，实际还在。根因：D3（`41693528ed`）把正文副本的回收从对账（`packages/fushi_engine/lib/media/source_library/book_library_prune.dart:354` `reclaimBookAssets`）移交给唯一回收器 `ManagedFileKeeper`（受管文件账本：删行触发器释放引用、回收器删文件）。这条服务端用例仍按旧语义断言，而且既没按生产装配登记服务端受管根（`registerRoots(serverStorageRoots)`，于是 `extract_dir` 落成 `fushi-ext:`、不在任何受管区里），也没跑回收器，所以副本永远不会被删。
+- **[x] ① 已修复** — 集成 `integration/batch3` 合 PR #4853 时修（见本文件所在提交）：用例按服务端生产装配开库前 `rootRegistry.registerRoots(serverStorageRoots(paths))`（正文副本落 `fushi-root://` 受管区），并按 `ServerRuntime.managedFiles` 起 `ManagedFileKeeper(areas: kServerStorageAreas.managedAreas)`；首扫后 `runPass` 登记副本，对账删行后再 `runPass`，断言删掉的书副本被回收、留下的书副本仍在。盘点：服务端其它用例没有断言「对账直接删正文副本 / 封面」的（app 侧同类用例已随 D3 改成回收器语义，如 `reader_fushi_delete_cleanup_test.dart`、`audiobook_delete_local_files_test.dart`）。
+- **[x] ② 已加自动化测试** — 即 `packages/fushi_server/test/library_scanner_book_prune_test.dart` 该用例本身（改后 9/9 绿）。
+- **备注**：由 D3 流（arch/b3-d3-managed-files）或收口任务接手。
+- **备注（2026-12-04 第 3 批收口复核）**：在合并 develop 后的 `b3-close@9a132442b0` 上重跑该文件 9/9 绿，用例已按回收器语义断言（首扫后 `runPass` 登记、对账删行后再 `runPass` 断言副本已删），不需再改。同类的有声书持久目录用例见 BUG-5837。

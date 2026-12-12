@@ -139,7 +139,12 @@ impl Dev {
     }
 
     pub(super) fn device(&self) -> String {
-        g4(self.h, "identity", T1, json!({}))["device"]
+        self.device_in(P)
+    }
+
+    /// 本机在 [profile] 的集合里的设备 ID。
+    pub(super) fn device_in(&self, profile: &str) -> String {
+        g4(self.h, "identity", T1, json!({"profile": profile}))["device"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -288,6 +293,8 @@ pub(super) struct Opts<'a> {
     pub(super) archive: bool,
     /// 这一批里重切中继件（`FRX4`）排在最前面交（同一批里它点名的 Purge 在后面）。
     pub(super) recut_first: bool,
+    /// 这一轮同步哪个 profile 的集合（None = [P]）。
+    pub(super) profile: Option<&'a str>,
 }
 
 /// 一轮里各步的回包（断言用）。
@@ -306,6 +313,12 @@ pub(super) struct Round {
 /// 按 Dart 的顺序跑一轮：根 → plan → ingest(+finish) → outbox/ack → head → obsolete。
 pub(super) fn round(d: &Dev, loc: &mut Loc, location: &str, now: i64, o: Opts<'_>) -> Round {
     let mut out = Round::default();
+    // 每条命令都发给 [Opts::profile] 的集合（默认 [P]）。
+    let profile = o.profile.unwrap_or(P);
+    let cmd = |h, op: &str, now, mut extra: Value, blobs: &[Vec<u8>]| {
+        extra["profile"] = json!(profile);
+        cmd(h, op, now, extra, blobs)
+    };
     // 1. 根。
     let mut blobs = Vec::new();
     let has4 = loc.get("v4/meta.json").cloned();
@@ -380,7 +393,7 @@ pub(super) fn round(d: &Dev, loc: &mut Loc, location: &str, now: i64, o: Opts<'_
     }
     out.plan = plan;
     // 4. 发。
-    let me = d.device();
+    let me = d.device_in(profile);
     let progress = format!("{location}#{}", o.key.map_or("plain", |_| "e1"));
     let mut first = true;
     loop {
@@ -670,15 +683,16 @@ fn a_cache_built_under_older_rules_is_rebuilt_once_on_open() {
             })
             .map_err(|e| e.to_string())
     };
-    // 没有这一项、最早的 0、上一版口径（每次 +1 时那批已打开过的库记的就是它）都要重建——上一版正好是只差
-    // `rwkv_last` 的 `RWKV_FILL_FROM` 时它走就地升级 + 分批回填（BUG-5547，`training_tests.rs`
-    // `rwkv_last_backfills_in_batches_after_an_in_place_rules_upgrade`），这里换成再早一版。
-    use crate::store::gen4::cache::RWKV_FILL_FROM;
-    let mut previous = CACHE_RULES - 1;
-    if RWKV_FILL_FROM == Some(previous) {
-        previous -= 1;
-    }
-    let previous = previous.to_string();
+    // 没有这一项、最早的 0、最近一个不能就地升级的旧口径都要重建——能就地升级的（`cache.rs` `IN_PLACE_UPGRADES`：
+    // 只差 `rwkv_last` 的分批回填 BUG-5547、只重算已删笔记待裁决的 BUG-5881）各有自己的测试（`training_tests.rs`
+    // `rwkv_last_backfills_in_batches_after_an_in_place_rules_upgrade`、`cache.rs`
+    // `deleted_note_with_field_conflict_is_rechecked_in_place_on_open`）。
+    use crate::store::gen4::cache::in_place_path;
+    let previous = (0..CACHE_RULES)
+        .rev()
+        .find(|r| in_place_path(*r).is_none())
+        .expect("总有要整层重建的旧口径")
+        .to_string();
     for stale in [None, Some("0"), Some(previous.as_str())] {
         let before = a.direct(|t, col| {
             assert_eq!(t.derive_cfg(col, RULES_KEY)?, Some(CACHE_RULES.to_string()));
@@ -1775,6 +1789,8 @@ fn sync_lookups_use_their_keys() {
         (super::sync::LOC_LAST_OK_SQL, 2),
         (crate::store::gen4::oldroot::OLDRUN_GET_SQL, 1),
         (crate::store::gen4::oldroot::OLDRUN_DROP_SQL, 2),
+        (super::sync_absorb::LOC_HEAD_GEN_SQL, 2),
+        (super::sync_absorb::OUT_RANGE_SQL, 2),
     ] {
         let params: Vec<i64> = (0..n).map(|i| i + 1).collect();
         let plan: Vec<String> = c

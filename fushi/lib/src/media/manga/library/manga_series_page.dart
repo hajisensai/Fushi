@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
@@ -42,8 +43,13 @@ import 'package:fushi/src/media/selection/selection_gestures.dart';
 import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
 import 'package:fushi/src/media/online/online_shelf_removal.dart';
 import 'package:fushi/src/media/online/online_work_detail.dart';
+import 'package:fushi/src/media/banner/banner_picker_sheet.dart'
+    show BannerPickerTarget, showBannerPickerSheet;
+import 'package:fushi/src/media/banner/book_banner_sources.dart'
+    show loadBookBannerPickerTarget;
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail_view.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
     show ItemScrapeKey;
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
@@ -59,6 +65,7 @@ import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
@@ -210,7 +217,7 @@ class MangaSeriesPage extends ConsumerStatefulWidget {
   final Future<void> Function(Uri url)? openExternal;
 
   /// 测试缝：「识别本章 / 识别全部已下载」的引擎集合（null = 生产装配
-  /// `MangaOcrWizardEngines.resolve`）。
+  /// `resolveMangaOcrWizardEngines`）。
   final MangaOcrWizardEngines? ocrEnginesOverride;
 
   /// 测试缝：Google Lens 上传同意闸门（null = [ensureGoogleLensDisclosure]）。
@@ -220,7 +227,8 @@ class MangaSeriesPage extends ConsumerStatefulWidget {
   ConsumerState<MangaSeriesPage> createState() => _MangaSeriesPageState();
 }
 
-class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
+class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
+    with StateResourceScope<MangaSeriesPage> {
   EpubBookRow? _row;
   OnlineMangaLibraryEntry? _entry;
   OnlineMangaLibraryService? _service;
@@ -314,6 +322,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   StreamSubscription<void>? _scrapeChanges;
   int _scrapeGeneration = 0;
   bool _scraping = false;
+  bool _bannerOpen = false;
 
   AppModel get _appModel => ref.read(appProvider);
 
@@ -353,7 +362,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final AppModel? appModel = _appModelOrNull;
     if (appModel == null) return null;
     try {
-      return _service = appModel.onlineMangaLibraryService(entry.runtime);
+      return _service = appModel.onlineSourcesHost.onlineMangaLibraryService(
+        entry.runtime,
+      );
     } on Object catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaSeriesPage.resolveService',
@@ -394,7 +405,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   @override
   void initState() {
     super.initState();
-    _newestFirst = _appModelOrNull?.mangaChapterListNewestFirst ?? true;
+    _newestFirst =
+        _appModelOrNull?.prefsRepo.mangaChapterListNewestFirst ?? true;
     unawaited(_load());
   }
 
@@ -418,7 +430,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   void _watchOcr(String bookKey) {
     if (_ocrChangesWatch != null) return;
     final MangaOcrJobRegistry registry = ref.read(mangaOcrJobRegistryProvider);
-    _ocrChangesWatch = registry.changes.listen((_) => _syncOcrJob(bookKey));
+    _ocrChangesWatch = ownSubscription(
+      registry.changes.listen((_) => _syncOcrJob(bookKey)),
+      slot: #ocrChanges,
+    );
     _syncOcrJob(bookKey);
   }
 
@@ -429,13 +444,18 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final List<String> queued = registry.queuedDirectories(bookKey);
     if (!identical(job, _ocrJob)) {
       unawaited(_ocrEventsWatch?.cancel());
-      _ocrEventsWatch = job?.events.listen(
-        (MangaOcrBackgroundEvent event) {
-          if (mounted) setState(() => _ocrEvent = event);
-        },
-        onError: (Object _, StackTrace __) => _syncOcrJob(bookKey),
-        onDone: () => _syncOcrJob(bookKey),
-      );
+      _ocrEventsWatch = job == null
+          ? null
+          : ownSubscription(
+              job.events.listen(
+                (MangaOcrBackgroundEvent event) {
+                  if (mounted) setState(() => _ocrEvent = event);
+                },
+                onError: (Object _, StackTrace __) => _syncOcrJob(bookKey),
+                onDone: () => _syncOcrJob(bookKey),
+              ),
+              slot: #ocrEvents,
+            );
       _ocrEvent = job?.lastEvent;
     }
     // 任务起止（尤其是跑完）都可能改了某章 manga.json 的识别结果。
@@ -571,18 +591,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     if (_jobsWatchBookKey != row.bookKey) {
       unawaited(_jobsWatch?.cancel());
       _jobsWatchBookKey = row.bookKey;
-      _jobsWatch = downloads
-          .watchChapterJobsForBook(row.bookKey)
-          .listen(
-            (_) => unawaited(_refreshDownloadState()),
-            onError: (Object error, StackTrace stack) {
-              ErrorLogService.instance.log(
-                'MangaSeriesPage.watchDownloads',
-                error,
-                stack,
-              );
-            },
-          );
+      _jobsWatch = ownSubscription(
+        downloads
+            .watchChapterJobsForBook(row.bookKey)
+            .listen(
+              (_) => unawaited(_refreshDownloadState()),
+              onError: (Object error, StackTrace stack) {
+                ErrorLogService.instance.log(
+                  'MangaSeriesPage.watchDownloads',
+                  error,
+                  stack,
+                );
+              },
+            ),
+        slot: #jobsWatch,
+      );
     }
     final Map<String, MangaDownloadJobRow> jobs = await downloads.jobsForBook(
       row.bookKey,
@@ -632,7 +655,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       await appModel.mangaDownloadService.enqueueChapter(
         entry: entry,
         chapter: chapter,
-        autoOcr: appModel.mangaDownloadAutoOcr,
+        autoOcr: appModel.prefsRepo.mangaDownloadAutoOcr,
       );
       if (mounted) FushiToast.show(msg: t.manga_chapter_download_queued);
     } on Exception catch (error, stack) {
@@ -866,7 +889,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       await appModel.mangaDownloadService.enqueueChapters(
         entry: entry,
         chapters: pending,
-        autoOcr: appModel.mangaDownloadAutoOcr,
+        autoOcr: appModel.prefsRepo.mangaDownloadAutoOcr,
       );
       if (mounted) {
         FushiToast.show(
@@ -1077,7 +1100,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   Future<void> _setAutoOcr(bool value) async {
     final AppModel? appModel = _appModelOrNull;
     if (appModel == null) return;
-    await appModel.setMangaDownloadAutoOcr(value);
+    await appModel.prefsRepo.setMangaDownloadAutoOcr(value);
     if (mounted) setState(() {});
   }
 
@@ -1524,7 +1547,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           .deleteBook(
             db: appModel.database,
             bookKey: row.bookKey,
-            appModel: appModel,
+            thumbnailsDirectory: appModel.thumbnailsDirectory,
             scope: decision.scope,
             deleteStatistics: decision.deleteStatistics,
             keepDownloadedFiles: decision.keepDownloadedFiles,
@@ -1585,7 +1608,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       entry,
       _states,
       target: MangaResumeTargetKey.fromKey(
-        _appModelOrNull?.mangaResumeTarget ?? kMangaResumeTargetDefault,
+        _appModelOrNull?.prefsRepo.mangaResumeTarget ??
+            kMangaResumeTargetDefault,
       ),
     );
   }
@@ -1868,17 +1892,13 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final List<String> keys = <String>[
       for (final OnlineMangaChapter c in chapters) c.key,
     ];
-    if (read) {
-      await _appModel.database.markMangaChaptersRead(
-        bookUid: bookUid,
-        chapterKeys: keys,
-      );
-    } else {
-      await _appModel.database.clearMangaChaptersRead(
-        bookUid: bookUid,
-        chapterKeys: keys,
-      );
-    }
+    // 每种书一条写路径：章节式作品写章状态，单章作品（互联单卷）那一章是书级进度，
+    // 由章状态仓按形态转交书级进度仓（开着的阅读器都收得到落地）。
+    final MangaChapterWriteResult marked = await MangaProgressStore(
+      _appModel.database,
+    ).markChaptersRead(bookUid: bookUid, chapterKeys: keys, read: read);
+    // 书在标记期间被删了：什么都没写，也没有进度可报。
+    if (marked is MangaBookGone) return;
     await _reloadChapterStates();
     _reportTracking();
   }
@@ -2051,10 +2071,13 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       _reportTracking();
       return;
     }
-    await _appModel.database.markMangaChaptersRead(
-      bookUid: bookUid,
-      chapterKeys: <String>[for (final c in targets) c.key],
-    );
+    final MangaChapterWriteResult marked =
+        await MangaProgressStore(_appModel.database).markChaptersRead(
+          bookUid: bookUid,
+          chapterKeys: <String>[for (final c in targets) c.key],
+          read: true,
+        );
+    if (marked is MangaBookGone) return;
     await _reloadChapterStates();
     _reportTracking();
   }
@@ -2430,7 +2453,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     setState(() => _newestFirst = !_newestFirst);
     final AppModel? appModel = _appModelOrNull;
     if (appModel != null) {
-      unawaited(appModel.setMangaChapterListNewestFirst(_newestFirst));
+      unawaited(
+        appModel.prefsRepo.setMangaChapterListNewestFirst(_newestFirst),
+      );
     }
   }
 
@@ -2717,7 +2742,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     // AppModel（无 ProviderScope 的源浏览树）就只有这一档。
     if (appModel == null) {
       return ReaderFushiSource.resolveCoverFilePath(
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
         coverPath: row.coverPath,
       );
     }
@@ -2725,7 +2750,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         .displayCoverFileForBook(
           appModel: appModel,
           bookKey: row.bookKey,
-          extractDir: row.extractDir,
+          extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
           coverPath: row.coverPath,
         )
         ?.path;
@@ -2958,14 +2983,46 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       SourceMangaSeriesTarget() => null,
     };
     final ItemScrapeDetailView view = _scrapeView;
+    final EpubBookRow? row = _row;
     return <MediaDetailMenuItem>[
-      if (scrape != null && _row != null)
+      if (scrape != null && row != null)
         view.scrapeAction(
           enabled: !_scraping && !_busy,
           onSelected: () => unawaited(_scrape(scrape)),
         ),
+      // 本地卷的「横幅…」：与书详情页同一个面板（在线 / 书中跨页 / 文件或链接）。
+      if (_isLocal && row != null && row.uid.isNotEmpty)
+        MediaDetailMenuItem(
+          key: const ValueKey<String>('manga_series_banner'),
+          icon: FushiIcons.image,
+          label: t.media_banner_action,
+          enabled: !_bannerOpen && !_busy,
+          onSelected: () => unawaited(_openBanner(row)),
+        ),
       ?view.sourceLinkAction(launch: widget.openExternal),
     ];
+  }
+
+  /// 「横幅…」面板：写进这一卷自己的 `item_images`（用户口径，之后刮削不覆盖）；
+  /// 在线来源跟刮削同一道「在线服务」模块门。
+  Future<void> _openBanner(EpubBookRow row) async {
+    final AppModel? appModel = _appModelOrNull;
+    if (appModel == null || _bannerOpen) return;
+    setState(() => _bannerOpen = true);
+    try {
+      final BannerPickerTarget target = await loadBookBannerPickerTarget(
+        db: appModel.database,
+        key: ItemScrapeKey(MediaKind.epub, row.uid),
+        title: _displayTitle,
+        onlineEnabled: appModel.moduleVisibility.isEnabled(ModuleId.services),
+        thumbnailsDirectory: appModel.thumbnailsDirectory,
+      );
+      if (!mounted) return;
+      await showBannerPickerSheet(context: context, target: target);
+    } finally {
+      if (mounted) setState(() => _bannerOpen = false);
+    }
+    await _reloadScrapeDetail();
   }
 
   /// 追踪的操作项（本地卷那一排图标钮用；在线作品仍是 [_trackButton]）。
@@ -3094,7 +3151,8 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final OnlineMangaLibraryEntry? entry = _entry;
     final Object? adapter = _adapter;
     final bool inLibrary = _row != null;
-    final bool autoOcr = _appModelOrNull?.mangaDownloadAutoOcr ?? false;
+    final bool autoOcr =
+        _appModelOrNull?.prefsRepo.mangaDownloadAutoOcr ?? false;
     return <MediaDetailMenuItem>[
       // 源站网页入口：只有在线源（Mihon）有网页可去，本地卷 / 互联对端没有。
       if (entry != null && adapter is OnlineMangaWebUrlCapable)
@@ -3185,8 +3243,11 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   void _watchScrapeDetail(EpubBookRow row) {
     if (row.uid.isEmpty || _scrapeChanges != null) return;
     final FushiDatabase db = _appModel.database;
-    _scrapeChanges = db.watchItemScrapeChanged().listen(
-      (_) => unawaited(_reloadScrapeDetail()),
+    _scrapeChanges = ownSubscription(
+      db.watchItemScrapeChanged().listen(
+        (_) => unawaited(_reloadScrapeDetail()),
+      ),
+      slot: #scrapeChanges,
     );
     unawaited(_reloadScrapeDetail());
   }
@@ -3258,15 +3319,20 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       db
           .tableUpdates(
             TableUpdateQuery.onAllTables(
-              <ResultSetImplementation<dynamic, dynamic>>[db.epubBooks],
+              <ResultSetImplementation<dynamic, dynamic>>[
+                db.epubBooks,
+                // 本地卷的进度是它唯一那一章的状态（设计 §3.9），不在 reader_positions。
+                db.mangaChapterStates,
+              ],
             ),
           )
           .listen(sync),
-      // 阅读位置的变化信号只经数据层入口取（reader_positions 的表对象不出数据层）。
-      db.watchReaderPositionsChanged().listen(sync),
       // 改名覆盖层在偏好里：偏好表的变化信号只经偏好入口取。
       db.watchPrefRowsChanged().listen(sync),
     ];
+    for (final StreamSubscription<void> sub in _localVolumeChanges!) {
+      ownSubscription(sub);
+    }
   }
 
   Future<void> _syncLocalVolume(String bookKey) async {
@@ -3296,7 +3362,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final EpubBookRow? row = _row;
     final AppModel? appModel = _appModelOrNull;
     if (row == null || appModel == null || _busy) return;
-    final String directory = row.extractDir;
+    final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
     final MangaReaderVolumeOcrOutcome outcome = await startMangaReaderVolumeOcr(
       bookKey: row.bookKey,
       imageDirPath: directory,
@@ -3305,15 +3371,12 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
       startPage: _localPosition?.sectionIndex ?? 0,
       engines:
           widget.ocrEnginesOverride ??
-          MangaOcrWizardEngines.resolve(
-            context: context,
-            db: appModel.database,
-          ),
+          resolveMangaOcrWizardEngines(context: context, db: appModel.database),
       registry: ref.read(mangaOcrJobRegistryProvider),
       preference: MangaOcrEnginePreferenceKey.fromKey(
-        appModel.mangaOcrEnginePreference,
+        appModel.prefsRepo.mangaOcrEnginePreference,
       ),
-      lensLanguage: appModel.mangaOcrLensLanguage,
+      lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
       confirmLensUpload: () async {
         if (!mounted) return false;
         return (widget.lensDisclosureOverride ?? ensureGoogleLensDisclosure)(

@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:analyzer/dart/ast/ast.dart' show Expression, PrefixedIdentifier;
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/ttf_cmap.dart';
@@ -175,13 +176,10 @@ final apple = CupertinoIcons.chat_bubble;
             as Map<String, dynamic>;
     final List<String> over = <String>[];
     int scanned = 0;
-    for (final FileSystemEntity f in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (f is! File || !f.path.endsWith('.dart')) continue;
+    for (final SourceFile f in dartSourcesUnder('lib')) {
       scanned++;
-      final String rel = f.path.replaceAll(r'\', '/');
-      final int n = _legacyIconCount(f.readAsStringSync());
+      final String rel = f.path;
+      final int n = _legacyIconCount(f.text);
       final int cap = (allow[rel] as int?) ?? 0;
       if (n > cap) over.add('$rel: $n > $cap');
     }

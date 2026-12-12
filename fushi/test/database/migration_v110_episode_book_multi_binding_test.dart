@@ -24,10 +24,12 @@ void main() {
       isMainProcess: false,
     );
     await original.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('show-e1e2'),
         title: Value<String>('Show 01-02'),
-        videoPath: Value<String>('D:/Show/Show 01-02.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/Show/Show 01-02.mkv'),
+        ),
       ),
     );
     final int collectionId = await original.createMediaCollection(
@@ -199,10 +201,10 @@ void main() {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('b'),
         title: Value<String>('01-02'),
-        videoPath: Value<String>('D:/x/01-02.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('D:/x/01-02.mkv')),
       ),
     );
     final int workId = await db.upsertVideoMetadataWork(

@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/file_test_database.dart';
 import '../helpers/test_platform_services.dart';
 
 class _MetadataInsertGate extends QueryInterceptor {
@@ -108,7 +109,7 @@ void main() {
         final File databaseFile = File(p.join(scratch.path, 'fixture.sqlite'));
         final _MetadataInsertGate fault = _MetadataInsertGate();
         final _CloseRecordingDatabase db = _CloseRecordingDatabase(
-          NativeDatabase(databaseFile).interceptWith(fault),
+          fileTestNativeDatabase(databaseFile).interceptWith(fault),
         );
         final DictionaryRepository repo = DictionaryRepository(db);
         final _RestartBoundaryAppModel model = _RestartBoundaryAppModel()
@@ -167,7 +168,7 @@ void main() {
             );
           }
           final FushiDatabase reopened = FushiDatabase.forTesting(
-            NativeDatabase(databaseFile),
+            fileTestNativeDatabase(databaseFile),
           );
           try {
             final DictionaryMetaRow stored =
@@ -199,7 +200,7 @@ void main() {
           await db.getAllDictionaryMetadata();
           expect(_hasDictRepo(model), isTrue);
           expect(
-            () => model.dictionaries,
+            () => model.dictRepo.dictionaries,
             throwsA(isA<PrefsNotLoadedError>()),
             reason: 'an unloaded repository must not read as "no dictionaries"',
           );
@@ -251,7 +252,7 @@ void main() {
     );
     final File databaseFile = File(p.join(scratch.path, 'fixture.sqlite'));
     final _CloseRecordingDatabase db = _CloseRecordingDatabase(
-      NativeDatabase(databaseFile),
+      fileTestNativeDatabase(databaseFile),
     );
     final DictionaryRepository repo = DictionaryRepository(db);
     final _RestartBoundaryAppModel model = _RestartBoundaryAppModel()
@@ -283,7 +284,7 @@ void main() {
       expect(model.initialiseCalls, 1);
       expect(_hasDictRepo(model), isFalse);
       final FushiDatabase reopened = FushiDatabase.forTesting(
-        NativeDatabase(databaseFile),
+        fileTestNativeDatabase(databaseFile),
       );
       try {
         final rows = await reopened.getAllDictionaryHistory();

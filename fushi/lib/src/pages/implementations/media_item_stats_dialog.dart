@@ -139,9 +139,8 @@ class MediaItemStatsSummary {
 MediaItemStatsSummary summarizeMediaItemStats(
   StatFacts facts,
   MediaItemStatsTarget target, {
-  required DateTime now,
+  required StatWindow window,
 }) {
-  final StatWindow window = StatWindow(now);
   final String last7FromKey = window.lastDayKeys(7).first;
   int totalMs = 0;
   int totalChars = 0;
@@ -267,13 +266,15 @@ class _MediaItemStatsDialogState extends State<MediaItemStatsDialog> {
         activityLimit: 0,
         includeCounters: true,
       );
+      final StatCalendar calendar = await widget.database
+          .resolveActiveStatCalendar();
       if (!mounted) return;
       setState(() {
         _error = null;
         _summary = summarizeMediaItemStats(
           facts,
           widget.target,
-          now: DateTime.now(),
+          window: StatWindow(DateTime.now(), calendar),
         );
       });
     } on Object catch (error, stack) {

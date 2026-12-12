@@ -22,11 +22,18 @@ import 'package:path/path.dart' as p;
 /// `<名字>.lock` 不在 = 孤儿目录」，第三方删掉锁文件（POSIX unlink 不受锁阻拦）就会让
 /// 下一次清扫删掉正在跑的 JVM 的目录。新目录只以持锁状态出现在最终名字下
 /// （[claimProcessDirectory]），同一个进程里另开句柄试锁也会撞上，不需要「本进程的名单」。
+///
+/// 交给 JVM 的是锁住目录里的工作子目录（[ProcessDirectoryLock.workDirectory]），不是
+/// 锁住的目录本身：Windows 上锁句柄不共享删除，JVM 在锁住的目录里直接改名 / 移入文件会
+/// 撞上它报共享冲突（BUG-6007）。
 class MihonSidecarTempDir {
-  MihonSidecarTempDir._(this._lock) : directory = Directory(_lock.path);
+  MihonSidecarTempDir._(this._lock, this.directory);
 
-  /// 交给 JVM 的 `-Djava.io.tmpdir`。
+  /// 交给 JVM 的 `-Djava.io.tmpdir`（锁住目录里的工作子目录）。
   final Directory directory;
+
+  /// 锁住的目录本身（判活的身份）。
+  String get lockedPath => _lock.lockedPath;
   final ProcessDirectoryLock _lock;
   bool _released = false;
 
@@ -46,7 +53,11 @@ class MihonSidecarTempDir {
           '$_prefix$pid-${DateTime.now().microsecondsSinceEpoch}-'
           '${Random.secure().nextInt(1 << 32)}';
       final ProcessDirectoryLock? lock = claimProcessDirectory(root.path, name);
-      if (lock != null) return MihonSidecarTempDir._(lock);
+      if (lock == null) continue;
+      final Directory? work = lock.workDirectory();
+      if (work != null) return MihonSidecarTempDir._(lock, work);
+      // 刚认领的目录已经被第三方整个删掉（POSIX）：放锁，换个名字再认领。
+      lock.release();
     }
   }
 

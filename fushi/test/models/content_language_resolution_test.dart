@@ -33,15 +33,12 @@ void main() {
   });
 
   group('字幕回退链', () {
-    test('Windows 历史链的链首是中文字体——这正是被修的 bug', () {
-      // 钉住现状：这条链在语言未知时仍然生效（外挂 SRT 基本不带语言标记，量很大，
-      // 不能让它们跟着变）。断言它「确实以中文字体打头」有两个作用：一是记录这个
-      // 反直觉事实，二是万一有人「顺手把它改成日文优先」，这里会红——那种改法会
-      // 同时改掉 BUG-929 的字号度量基准，必须连带重新校准，不能顺手改。
-      final List<String> legacy = subtitleCjkFontFallbacks(
-        TargetPlatform.windows,
-      );
-      expect(legacy.first, 'Microsoft YaHei UI');
+    test('语言未知的通用链五端同一条、日文字体打头', () {
+      // Windows 曾有 Microsoft YaHei UI 打头的专用链（BUG-929 的字号度量基准）；
+      // 缺字体 ASS 改走系统回退后它失去依据，已删（拍板台
+      // design-sub-generic-chain-windows）。语言未知时日文汉字不再以中文字形渲染。
+      expect(kSubtitleCjkFontFallbacks.first, 'Yu Gothic');
+      expect(kSubtitleCjkFontFallbacks, isNot(contains('Microsoft YaHei UI')));
     });
 
     test('语言已知时按语言建链，日文不再落到中文字体', () {

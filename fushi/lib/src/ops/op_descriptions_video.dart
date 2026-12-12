@@ -4,7 +4,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeConfirmation, VideoSourceScrapeTaskController;
 import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
-import 'package:fushi_cli/subtitle_track_ref.dart'
+import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleTrackOff, SubtitleTrackRef;
 import 'package:path/path.dart' as p;
 
@@ -25,7 +25,7 @@ import 'package:fushi/src/ops/op_descriptions_library.dart'
 ///   新写的那份 sidecar（路由不覆盖已有同名字幕；`alreadyHasSubtitle` 什么都没写，撤销
 ///   不动任何文件；文件早于本次执行或之后被改过都报 superseded）；
 /// - 播放器音量 / 音轨 / 主副字幕（都会持久化）= 执行前快照，撤销写回；
-/// - 资源入队 = 取消那个下载任务；专名表整表替换 = 写回旧表；
+/// - 专名表整表替换 = 写回旧表；
 /// - 刮削认领（`video.scrape.confirm` 选候选 / 指定身份、`video.work.identify`）=
 ///   执行前抓作品单元的整块快照（[captureVideoWorkClaimSnapshot]，清单见该文件头），
 ///   撤销时恢复到认领前，认领前没有身份的作品回到待确认队列；认领后身份 / 资料 /
@@ -34,7 +34,6 @@ List<OpDescription> describeVideoOps(OpDescribeKit kit) {
   return <OpDescription>[
     ..._describeScrapeOps(kit),
     ...describeVideoOrganizeOps(kit),
-    ..._describeDiscoveryOps(kit),
     ..._describePlayerOps(kit),
     ..._describeSubtitleOps(kit),
   ];
@@ -409,92 +408,6 @@ OpUndo _claimUndo(
     }
   },
 );
-
-// ─────────────────────────────────────────────────────────────────────────
-// 发现 / 资源 / 入队
-// ─────────────────────────────────────────────────────────────────────────
-
-List<OpDescription> _describeDiscoveryOps(OpDescribeKit kit) => <OpDescription>[
-  OpDescription(
-    id: 'video.discovery.search',
-    method: 'GET',
-    pattern: '$_video/discovery/search',
-    summary:
-        'Search anime / TV / movie works in the discovery sources. Returns '
-        'opaque work ids valid during this app run only.',
-    params: const <OpParam>[
-      OpParam.string('q', description: 'Search text.', required: true),
-      OpParam.string(
-        'category',
-        description: 'anime, tv, movie or all.',
-        enumValues: <String>['anime', 'tv', 'movie', 'all'],
-      ),
-      OpParam.integer('page', description: 'Result page (1-based).'),
-    ],
-  ),
-  OpDescription(
-    id: 'video.discovery.resources',
-    method: 'GET',
-    pattern: '$_video/discovery/works/:id/resources',
-    summary:
-        'Search downloadable resources (torrents) for a discovered work. '
-        'Returns opaque resource ids for video.discovery.acquire, valid during '
-        'this app run only. Each resource '
-        'carries burnedInSubtitles (subtitles hard-coded into the picture, '
-        'e.g. 内嵌 / 硬字幕 / HardSub) and dubOnly (dubbed audio without the '
-        'original track); those are listed last. For language learning, do '
-        'not recommend them: prefer original-language releases with soft '
-        '(embedded track / external) subtitles, and only offer a flagged '
-        'one when nothing else exists, saying why.',
-    params: const <OpParam>[
-      OpParam.string(
-        'id',
-        description: 'Work id from video.discovery.search.',
-        required: true,
-        inPath: true,
-      ),
-      OpParam.string('q', description: 'Override the search text.'),
-    ],
-  ),
-  OpDescription(
-    id: 'video.discovery.acquire',
-    method: 'POST',
-    pattern: '$_video/discovery/acquire',
-    summary:
-        'Queue a resource for download into a managed video source. Returns the '
-        'download job id (track with the downloads ops). Undo cancels the job.',
-    risk: OpRisk.write,
-    longRunning: true,
-    taskStatus: (String id) => opDownloadJobTaskStatus(kit, id),
-    params: const <OpParam>[
-      OpParam.string(
-        'id',
-        description: 'Resource id from video.discovery.resources.',
-        required: true,
-      ),
-      OpParam.integer(
-        'sourceId',
-        description: 'Target video source id (default: preferred source).',
-      ),
-      OpParam.string(
-        'subtitles',
-        description: 'Subtitle policy: none, bestEffort (default) or required.',
-        enumValues: <String>['none', 'bestEffort', 'required'],
-      ),
-    ],
-    undo: kit.inverseRouteUndo(
-      payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-        'jobId': '${_map(result)['jobId']}',
-        'title': _map(result)['title'],
-      },
-      inverse: (Map<String, Object?> payload) => kit.invoke(
-        AppDownloadOps.cancel,
-        pathArgs: <String, String>{DownloadOps.id.name: '${payload['jobId']}'},
-      ),
-      describe: (Map<String, Object?> p) => 'download ${p['jobId']}',
-    ),
-  ),
-];
 
 // ─────────────────────────────────────────────────────────────────────────
 // 播放页遥控
