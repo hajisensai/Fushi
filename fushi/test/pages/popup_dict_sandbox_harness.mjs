@@ -712,6 +712,24 @@ try {
     assert.ok(r.vertical, `vertical body must be reported as vertical (${JSON.stringify(r)})`);
     assert.equal(r.height, `${r.expected}px`,
       `vertical frame gets the fixed reading height, not its collapsed content height (${JSON.stringify(r)})`);
+    // 判据只数渲染出来的文字：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（大辞林每条都有
+    // 一段约 45 KB 的共享脚本），短词条的竖排正文相对 textContent 只占一点点，不能因此判成横排。
+    const shortVertical = '<div style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+      'きくあき【菊秋】菊月。きくづき。</div><script>/*' + 'x'.repeat(40000) + '*/</script>';
+    const rs = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(shortVertical)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      for (const deadline = Date.now() + 4000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => !f.hasAttribute('data-vertical'));) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const f = document.querySelector('iframe');
+      return { height: f.style.height, vertical: f.hasAttribute('data-vertical') };
+    })()`);
+    assert.ok(rs.vertical,
+      `a short vertical entry next to a large inline script is still vertical (${JSON.stringify(rs)})`);
     passed++;
   }
 

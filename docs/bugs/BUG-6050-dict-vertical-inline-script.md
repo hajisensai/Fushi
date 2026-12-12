@@ -1,0 +1,13 @@
+## BUG-6050 · 竖排判据被 body 内联脚本稀释：短竖排词条（大辞林）仍挤成矮带
+- **报告**：2026-12-11（词典翻阅 #5140 的 Windows itest：develop 已含 BUG-6045，但大辞林「きく あき」仍渲染成 107 px 高的一条，每列只放一两个字）
+- **真实性**：✅ 真 bug。根因在 `fushi/assets/popup/popup.js` `DICT_SANDBOX_HELPER_JS` 的 `isVertical()`：
+  - 判据是「竖排元素承载了一半以上的文字」，分子、分母都用 `textContent`，会把 `<script>` / `<style>` 源码也算进去。
+  - 大辞林（moopoint 转换版）每条记录的 body 里都带一段约 45 KB 的内联共享脚本（「Shared by the MDX command and GoldenDict-ng's lookup hook」）。短词条的竖排正文只有几十个字，比例远不到一半，于是判成横排，frame 照旧按内容高度自锁成矮带。
+  - BUG-6045 的 harness 夹具只带 `<script>0;</script>`，所以没测出来。
+- **[x] ① 已修复** — `isVertical()` 的分子、分母都改为只数渲染出来的文字（`renderableText`：跳过 script / style / template / noscript 里的文字节点）。三份 popup.js 镜像同步。
+- **[x] ② 已加自动化测试** — `fushi/test/pages/popup_dict_sandbox_harness.mjs` 场景 17 增加一例：短竖排正文加 40 KB 内联脚本，仍须判为竖排。
+  - 修复前该例红：develop 上连跑 3 次全红，frame 高 16 px、未判竖排。
+  - 修复后 harness 连跑 3 次全绿（PASS 18）。
+- **备注**：
+  - `renderableText` 与 BUG-6049（#5141）引入的那份逐字相同、位置相同：两个 PR 不论先后合入都能干净合并，合入后只剩一份。
+  - WebKit 未实机复测。
