@@ -317,13 +317,24 @@ jobs:
         with:
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.source_sha }}
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      # A source tag may predate the two shared installers. In that case
+      # take only the missing toolchain files from this workflow's exact
+      # commit, keeping HEAD, the source .fvmrc and the Anki pin intact.
+      - name: Provide toolchain files for older source tags
+        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          WORKFLOW_SHA: ${{ needs.channel.outputs.workflow_sha }}
+        run: |
+          set -euo pipefail
+          bash tool/git_fetch_commit.sh origin "$WORKFLOW_SHA"
+          git restore --source="$WORKFLOW_SHA" --worktree -- rust-toolchain.toml \
+            .github/actions/setup-fushi-rust .github/actions/setup-fushi-flutter
+      - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: none
-        with:
-          flutter-version: '3.50.0'
-          cache: true
       - name: Install build tools
         if: ${{ success() }}
         env:
@@ -392,9 +403,7 @@ jobs:
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: '1.95.0'
+        uses: ./.github/actions/setup-fushi-rust
       - name: Cache Rust build (fushi_p2p)
         if: ${{ success() }}
         env:
@@ -660,13 +669,24 @@ jobs:
         with:
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.source_sha }}
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      # A source tag may predate the two shared installers. In that case
+      # take only the missing toolchain files from this workflow's exact
+      # commit, keeping HEAD, the source .fvmrc and the Anki pin intact.
+      - name: Provide toolchain files for older source tags
+        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          WORKFLOW_SHA: ${{ needs.channel.outputs.workflow_sha }}
+        run: |
+          set -euo pipefail
+          bash tool/git_fetch_commit.sh origin "$WORKFLOW_SHA"
+          git restore --source="$WORKFLOW_SHA" --worktree -- rust-toolchain.toml \
+            .github/actions/setup-fushi-rust .github/actions/setup-fushi-flutter
+      - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: none
-        with:
-          flutter-version: '3.50.0'
-          cache: true
       # 怎么备 workspace（补丁包链接必须先于 pub get、Flutter SDK 补丁）写在源码树里，随
       # source_sha 一起走：这个 workflow 构建的是任意 app 提交，配方写在这里就会拿新配方
       # 去套旧源码。与 linux job 的 build_linux_bundle.sh prepare 对称；不再兼容的旧源码
@@ -729,9 +749,8 @@ jobs:
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        uses: ./.github/actions/setup-fushi-rust
         with:
-          toolchain: '1.95.0'
           targets: x86_64-pc-windows-msvc
       - name: Cache Rust build (fushi_p2p)
         if: ${{ success() }}

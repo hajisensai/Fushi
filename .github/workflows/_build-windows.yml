@@ -1,0 +1,1268 @@
+name: Build Windows
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: Build profile selected by the caller
+        type: string
+        required: true
+    secrets:
+      ACOUSTID_API_KEY:
+        required: false
+      CERTUM_CERT_THUMBPRINT:
+        required: false
+      CERTUM_OTP_URI:
+        required: false
+      DANDANPLAY_APP_ID:
+        required: false
+      DANDANPLAY_APP_SECRET:
+        required: false
+      GOOGLE_OAUTH_CLIENT_SECRET:
+        required: false
+      OPENSUBTITLES_API_KEY:
+        required: false
+      TMDB_API_KEY:
+        required: false
+
+# The caller owns the token permissions, concurrency and publication environment.
+jobs:
+  windows:
+    if: ${{ inputs.mode == 'pr' || (inputs.mode == 'release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')) }}
+    runs-on: windows-2022
+    timeout-minutes: ${{ inputs.mode == 'release' && 150 || 120 }}
+    env:
+      BUILD_CONFIGURATION: ${{ inputs.mode == 'release' && 'Release' || 'Debug' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
+      - name: Fetch vendored binaries
+        if: ${{ success() }}
+        id: vendored
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/fetch-vendored-binaries
+        with:
+          groups: windows galgame mihon
+          durable: ${{ inputs.mode == 'release' }}
+
+      # 调试版流水线（debug pulse，docs/specs/2026-11-10-debug-pulse.md）：发布 run 一开始就刷新一次
+      # update-manifest 的 debug-pulse-fushi.json——此刻本 run 在构建中、被顶掉的旧 run 已 cancelled、
+      # develop 新合的 PR 显示为「还没进包」。只对 develop push（debug 通道）；不建 release / tag、不碰
+      # latest-*.json；continue-on-error + 3 分钟超时，失败绝不让发布变红。脚本见 tool/publish_debug_pulse.sh。
+      # 桌面 run 只在 windows job 里刷新开头（三个平台 job 并行起跑，一次就够）。
+      # 排在 vendored 二进制拉取之后：那一步必须紧跟 checkout（vendored_binaries_manifest_guard_test）。
+      - name: Debug pulse (run start)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.mode == 'release' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: report
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: bash tool/publish_debug_pulse.sh
+
+      - name: Validate unified release policy
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: ./tool/check_release_policy.ps1
+
+      # Windows 仅缓存 pub，避免为每个 PR 重复保存整个 Flutter SDK。
+      - uses: ./.github/actions/setup-fushi-flutter
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        id: flutter
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          cache: false
+          pub-cache: true
+
+      # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
+      # runner; restore it so a release-asset hiccup cannot fail the build.
+      - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          purpose: windows
+
+      - name: Resolve desktop release channel
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        id: channel
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/resolve-desktop-channel
+
+      # 烘进包里的密钥统一由 composite action 注入 —— 这批注入曾被逐字抄进 11 个
+      # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
+      # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
+      - name: Provide baked-in secret stubs
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        id: secrets
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/provide-baked-secrets
+        with:
+          google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
+          dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
+          tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
+          opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
+
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ !cancelled() && steps.flutter.outcome == 'success' }}
+        id: sdk_patches
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          chmod +x ci/apply-patches.sh
+          bash ci/apply-patches.sh
+
+      - name: Flutter pub get
+        if: ${{ !cancelled() && steps.sdk_patches.outcome == 'success' }}
+        id: pub_get
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        run: flutter pub get
+
+      # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
+      - name: Generate i18n
+        if: ${{ !cancelled() && steps.pub_get.outcome == 'success' }}
+        id: i18n
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/gen-i18n
+
+      # 原生产物持久库（.github/actions/native-artifact-store）：名字 = 全部构建输入的哈希
+      # （已提交源码树的 blob 哈希 + runner 镜像 + 工具链钉版）。唯一算法在
+      # .github/actions/native-store-names/names.sh，生产方（develop 上的 release-desktop /
+      # native-cache-warm）与消费方（PR 门）都只 uses 这个 action，名字不可能两边各算一套
+      # （守卫 fushi/test/build/native_store_names_single_source_guard_test.dart）。
+      # 为什么不用 actions/cache：仓库 10 GB 配额常年超额，整个缓存约 1 小时换一轮，
+      # 这几条 Windows 条目几乎总在下一次读之前被 LRU 驱逐（实测数据见该 action 头注释）。
+      # torrent / p2p / mihon / galgame / anki-sync release 由 develop 上的 release-desktop
+      # 存、PR 门直接复用；PR 专用的 anki-sync debug 由 native-cache-warm.yml 预存。
+      - name: Resolve native artifact store names
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        id: native_store
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-store-names
+        with:
+          platform: windows
+
+      - name: Build embedded libtorrent DLL (vcpkg)
+        id: torrent_build
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/build-libtorrent-windows
+        with:
+          store-name: ${{ steps.native_store.outputs.torrent }}
+
+      # `packages/fushi_torrent` 的测试是**唯一**会真正 dlopen 这个 bridge、
+      # 把 Dart FFI 绑定按真实 ABI 调一遍的地方；它们要 FUSHI_TORRENT_LIB 指向
+      # 已构建的 DLL，所以在 Linux 上永远整组 skip，main.yml / release.yml 的
+      # 包测试清单里也没收录这个包 —— 换句话说，改 C ABI 在 CI 里原本无人可挡。
+      #
+      # 这个 job 上面刚好已经把 DLL 编出来了，跑一遍近乎零边际成本，且这是唯一
+      # 能验证「新 DLL + 新绑定」真能对上的地方（纯文本层的漂移由
+      # fushi/test/media/torrent/torrent_ffi_bindings_parity_guard_test.dart
+      # 在所有平台兜底）。
+      - name: Run fushi_torrent FFI tests against the freshly built DLL
+        id: torrent_ffi
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: pwsh
+        working-directory: packages/fushi_torrent
+        env:
+          FUSHI_TORRENT_LIB: ${{ github.workspace }}\native\fushi_torrent\prebuilt\windows-x64\fushi_torrent_ffi.dll
+        run: |
+          if (-not (Test-Path -LiteralPath $env:FUSHI_TORRENT_LIB)) {
+            throw "DLL not found at $env:FUSHI_TORRENT_LIB — the build step above should have produced it"
+          }
+          # 两条都是 native 命令，所以 `dart pub get` 的退出码会被紧随其后的
+          # `dart test` 覆盖，末尾那句断言只管得到 `dart test`。pub get 挂掉时
+          # 通常靠 dart test 也挂来自愈成红，但报错指向的是「测试失败」而不是
+          # 「依赖没解析出来」，排查方向被带偏。逐条断言。
+          dart pub get
+          if ($LASTEXITCODE -ne 0) { throw "dart pub get failed ($LASTEXITCODE)" }
+          dart test
+          if ($LASTEXITCODE -ne 0) { throw "fushi_torrent FFI tests failed" }
+
+      - name: Save libtorrent DLLs to native artifact store
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && (inputs.mode == 'release' || steps.torrent_ffi.outcome == 'success') && steps.torrent_build.outputs.hit != 'true' }}
+        env:
+          # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: native\fushi_torrent\prebuilt\windows-x64
+
+      # 互联 P2P 隧道（iroh）Windows DLL：产物落 native/fushi_p2p/prebuilt/windows-x64/，
+      # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）。失败口径同 libtorrent：
+      # 构建失败即 job 失败。随后用它跑 packages/fushi_p2p 的真隧道 FFI 测试。
+      - name: Restore fushi_p2p DLL from native artifact store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        id: p2p_store
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native\fushi_p2p\prebuilt\windows-x64
+
+      - name: Build the packaged native libraries (native/crates.json)
+        id: native_build
+        if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/setup-fushi-native
+        with:
+          platform: windows
+          p2p-hit: ${{ steps.p2p_store.outputs.hit }}
+
+      # 原生库是硬依赖：加载不了测试直接红，退出码就是判据。
+      - name: Run fushi_p2p FFI tests against the freshly built DLL
+        id: p2p_ffi
+        if: ${{ !cancelled() && (steps.native_build.outcome == 'success' || env.FUSHI_P2P_LIB != '') && inputs.mode == 'pr' }}
+        shell: bash
+        working-directory: packages/fushi_p2p
+        run: |
+          set -euo pipefail
+          test -f "$FUSHI_P2P_LIB" || { echo "::error::DLL not found at $FUSHI_P2P_LIB"; exit 1; }
+          dart pub get
+          dart test --reporter expanded
+
+      - name: Save fushi_p2p DLL to native artifact store
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && (inputs.mode == 'release' || steps.p2p_ffi.outcome == 'success') && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          # native_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: native_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native\fushi_p2p\prebuilt\windows-x64
+
+      - name: Run fushi_fsrs FFI tests against the freshly built DLL
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && env.FUSHI_FSRS_LIB != '' && inputs.mode == 'pr' }}
+        shell: bash
+        working-directory: packages/fushi_srs
+        run: |
+          set -euo pipefail
+          test -f "$FUSHI_FSRS_LIB" || { echo "::error::DLL not found at $FUSHI_FSRS_LIB"; exit 1; }
+          dart pub get
+          dart test test/ffi_fsrs_engine_test.dart --reporter expanded
+
+      - name: Run fushi_web_core FFI tests against the freshly built DLL
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && env.FUSHI_WEB_CORE_LIB != '' && inputs.mode == 'pr' }}
+        shell: bash
+        working-directory: packages/fushi_web_core
+        run: |
+          set -euo pipefail
+          test -f "$FUSHI_WEB_CORE_LIB" || { echo "::error::DLL not found at $FUSHI_WEB_CORE_LIB"; exit 1; }
+          dart pub get
+          # 原生库是硬依赖：找不到库测试直接失败（不 skip），退出码就是判据。整包都跑：
+          # 广告拦截核心 + 漫画章末广告页回归向量（native/fushi_web_core/tests/vectors）。
+          dart test --reporter expanded
+
+      # 跑 packages/fushi_compute 的**整个** test 目录（各域的真 FFI 测试新增后自动纳入）。
+      - name: Run fushi_compute FFI tests against the freshly built DLL
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && env.FUSHI_COMPUTE_LIB != '' && inputs.mode == 'pr' }}
+        shell: bash
+        working-directory: packages/fushi_compute
+        run: |
+          set -euo pipefail
+          test -f "$FUSHI_COMPUTE_LIB" || { echo "::error::DLL not found at $FUSHI_COMPUTE_LIB"; exit 1; }
+          dart pub get
+          dart test --reporter expanded
+
+      - name: Smoke-load the fushi_rwkv DLL
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && env.FUSHI_RWKV_LIB != '' && inputs.mode == 'pr' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          lib="native/fushi_rwkv/prebuilt/windows-x64/fushi_rwkv.dll"
+          test -f "$lib" || { echo "::error::DLL not found at $lib"; exit 1; }
+          abi="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' native/fushi_rwkv/src/lib.rs)"
+          test -n "$abi" || { echo "::error::cannot read ABI_VERSION from native/fushi_rwkv/src/lib.rs"; exit 1; }
+          RWKV_LIB="$(cygpath -w "$PWD/$lib")" ABI_EXPECTED="$abi" python - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["RWKV_LIB"])
+          lib.frwkv_abi_version.restype = ctypes.c_int32
+          abi = lib.frwkv_abi_version()
+          if abi != int(os.environ["ABI_EXPECTED"]):
+              raise SystemExit(f"frwkv_abi_version returned {abi}")
+          print("fushi_rwkv DLL smoke ok: abi", abi)
+          PY
+
+      # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
+      - name: Smoke-load the fushi_music DLL
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && env.FUSHI_MUSIC_LIB != '' && inputs.mode == 'pr' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          lib="native/fushi_music/prebuilt/windows-x64/fushi_music.dll"
+          test -f "$lib" || { echo "::error::DLL not found at $lib"; exit 1; }
+          abi="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' native/fushi_music/src/lib.rs)"
+          test -n "$abi" || { echo "::error::cannot read ABI_VERSION from native/fushi_music/src/lib.rs"; exit 1; }
+          MUSIC_LIB="$(cygpath -w "$PWD/$lib")" ABI_EXPECTED="$abi" python - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["MUSIC_LIB"])
+          lib.ffm_abi_version.restype = ctypes.c_int32
+          abi = lib.ffm_abi_version()
+          if abi != int(os.environ["ABI_EXPECTED"]):
+              raise SystemExit(f"ffm_abi_version returned {abi}")
+          print("fushi_music DLL smoke ok: abi", abi)
+          PY
+
+      # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_music 同一口径。
+      - name: Smoke-load the fushi_corpus DLL
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && env.FUSHI_CORPUS_LIB != '' && inputs.mode == 'pr' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          lib="native/fushi_corpus/prebuilt/windows-x64/fushi_corpus.dll"
+          test -f "$lib" || { echo "::error::DLL not found at $lib"; exit 1; }
+          abi="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' native/fushi_corpus/src/lib.rs)"
+          test -n "$abi" || { echo "::error::cannot read ABI_VERSION from native/fushi_corpus/src/lib.rs"; exit 1; }
+          MUSIC_LIB="$(cygpath -w "$PWD/$lib")" ABI_EXPECTED="$abi" python - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["MUSIC_LIB"])
+          lib.fcorp_abi_version.restype = ctypes.c_int32
+          abi = lib.fcorp_abi_version()
+          if abi != int(os.environ["ABI_EXPECTED"]):
+              raise SystemExit(f"fcorp_abi_version returned {abi}")
+          print("fushi_corpus DLL smoke ok: abi", abi)
+          PY
+
+      # BUG-1589：曾在这里改 gen_snapshot.exe 的 PE 头把栈保留抬到 128 MB，
+      # 绕开 slang flat map 巨型 string switch 在 Windows 1 MB 主线程栈上的 SSA
+      # 递归溢出（0xC00000FD）。PR #3428 关掉 flat map（slang.yaml `flat_map: false`）
+      # 后，stock gen_snapshot 已能编过，本步按 BUG-1589 写明的移除条件删除；
+      # 守卫 release_build_diagnosability_guard_test.dart 禁止再加回来。
+      # BUG-1589：这一步在 develop 上固定红，而错误**看不见**——MSBuild 把自定义
+      # 生成步骤的真实报错折叠成 `Target dart_build failed` + `MSB8066`，日志里
+      # 只剩这两行。本机用 -v 跑同一条命令才拿到真正的 CMake/hook 报错。
+      #
+      # 注意验证构建（build-multiplatform.yml）跑的是 `--debug`，**不走 AOT**，
+      # 所以它绿不代表这条 release 路径绿——「CI 全绿」从来没覆盖过发布构建。
+      #
+      # -v 的日志量（本机实测约 2500 行）远小于「红了但不知道为什么」的代价。
+      # BUG-5568：Windows 上 gen_snapshot 默认 --strip，包里的 app.so 没有符号，hang / 崩溃
+      # dump 里的 Dart 帧全是裸地址、对不上源码。--save-debugging-info 另存一份带 .symtab +
+      # DWARF 的 ELF（build-id 与包里一致），包里的 app.so 与 app 内的 Dart 栈格式都不变——
+      # 不用 --split-debug-info（它连带 --dwarf-stack-traces，诊断归因会退化，同 Android 口径）。
+      - name: Prepare Windows Dart symbols directory
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        id: symbols_dir
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path fushi/build/windows-dart-symbols | Out-Null
+
+      # Windows is the ONLY platform that renders EPUB via the forked
+      # flutter_inappwebview_windows C++ plugin; an MSVC/native break here was
+      # previously invisible to CI (the audit: Windows never built anywhere).
+      - name: Build Windows (debug)
+        id: windows_debug_build
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.secrets.outcome == 'success' && steps.i18n.outcome == 'success' && steps.torrent_build.outcome == 'success' && steps.native_build.outcome == 'success' && inputs.mode == 'pr' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        run: >-
+          flutter build windows --debug
+
+      - name: Build Windows release
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.channel.outcome == 'success' && steps.secrets.outcome == 'success' && steps.i18n.outcome == 'success' && steps.symbols_dir.outcome == 'success' && steps.torrent_build.outcome == 'success' && steps.native_build.outcome == 'success' && inputs.mode == 'release' }}
+        id: windows_build
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        run: >-
+          flutter build windows --release -v
+          --build-name "${{ steps.channel.outputs.build_version_name }}"
+          --build-number "${{ steps.channel.outputs.release_sequence }}"
+          --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
+          --dart-define="FUSHI_DISCORD_APP_ID=${{ vars.FUSHI_DISCORD_APP_ID }}"
+          --extra-gen-snapshot-options=--save-debugging-info=${{ github.workspace }}/fushi/build/windows-dart-symbols/app.windows-x64.symbols
+
+      # 符号文件必须属于包里这份 app.so（build-id 一致）且真带符号 / 行号表，否则留了也白留。
+      # 只是诊断件，不挡发版（continue-on-error，同 Android）。
+      - name: Verify Windows Dart symbols
+        env:
+          FUSHI_CI_ROLE: diagnostic
+          FUSHI_CI_EFFECT: none
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && inputs.mode == 'release' }}
+        continue-on-error: true
+        working-directory: fushi
+        run: dart tool/windows_dump_symbolize.dart verify build/windows/x64/runner/Release/data/app.so build/windows-dart-symbols/app.windows-x64.symbols
+
+      # 还原：docs/agent/build.md「Windows 卡死 / 崩溃 dump 的符号」。不进 Release 资产、不挡发版。
+      - name: Upload Windows Dart symbols
+        if: ${{ success() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-dart-symbols-${{ steps.channel.outputs.release_sequence }}
+          path: fushi/build/windows-dart-symbols/
+          if-no-files-found: warn
+          # debug 通道每次 push 都出一份，留 14 天；正式 / 测试版与 Android / iOS 符号同为 90 天。
+          retention-days: ${{ steps.channel.outputs.channel == 'debug' && 14 || 90 }}
+
+      # 失败时把 CMake 自己的日志捞出来：-v 打的是 flutter 侧，CMake 配置期的
+      # 报错只在这两个文件里。artifact 而不是 echo，避免再被日志截断吃掉。
+      - name: Upload Windows build logs on failure
+        if: ${{ failure() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-release-build-logs
+          path: |
+            fushi/build/windows/x64/CMakeFiles/CMakeOutput.log
+            fushi/build/windows/x64/CMakeFiles/CMakeError.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # CMake requires the prebuilts. Check the output too, in case an install rule drops one.
+      - name: Verify native libraries in the Windows bundle
+        if: ${{ !cancelled() && (steps.windows_build.outcome == 'success' || steps.windows_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          $bundle = "fushi\build\windows\x64\runner\$env:BUILD_CONFIGURATION"
+          $crates = @(python tool/native_crates.py list --host-build windows)
+          if ($LASTEXITCODE -ne 0 -or $crates.Count -eq 0) { throw "Missing Windows native build plan" }
+          $missing = @()
+          foreach ($crate in $crates) {
+            $artifact = python tool/native_crates.py get $crate platforms.windows.artifact
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($artifact)) {
+              throw "Missing Windows artifact for $crate"
+            }
+            $dll = Join-Path $bundle $artifact
+            if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
+              $missing += $dll
+              continue
+            }
+            Get-Item -LiteralPath $dll | Select-Object FullName, Length
+          }
+          if ($missing.Count -gt 0) { throw "Missing bundled libraries: $($missing -join ', ')" }
+
+      - name: Verify fushi_aacs is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_debug_build.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: pwsh
+        run: |
+          $dll = "fushi\build\windows\x64\runner\Debug\libaacs.dll"
+          if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
+            throw "$dll missing — fushi/windows/CMakeLists.txt did not install native/fushi_aacs"
+          }
+          Get-Item -LiteralPath $dll | Select-Object FullName, Length
+
+      - name: Run fushi_aacs native self-test
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S native/fushi_aacs -B "$RUNNER_TEMP/fushi_aacs_test" -DFUSHI_AACS_BUILD_TESTS=ON
+          cmake --build "$RUNNER_TEMP/fushi_aacs_test" --config Release
+          ctest --test-dir "$RUNNER_TEMP/fushi_aacs_test" -C Release --output-on-failure
+
+      # BUG-2726: the game-stream input regression (SGRE native gamepad channel,
+      # releases that skip visibility checks) is excluded from the runner's
+      # default build because it touches real HWNDs; build and run it here with
+      # the MSVC tree `flutter build windows` just configured.
+      - name: Run game-stream input regression
+        if: ${{ !cancelled() && steps.windows_debug_build.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: pwsh
+        run: |
+          cmake --build fushi\build\windows\x64 --config Debug --target fushi_windows_game_stream_input_gate
+          if ($LASTEXITCODE -ne 0) { throw "game-stream input regression failed ($LASTEXITCODE)" }
+
+      # 文件头 `@TestOn(...windows...)` 的测试在 Linux 上的快门 / 全量里整份跳过，只有这里
+      # 会执行（BUG-5651 返修：fushi_engine 的原子写 / POSIX 改名测试此前在 CI 上零执行）。
+      # 清单由脚本从文件头现推，新加的 Windows 专属测试文件自动纳入；放在原生 DLL 都编好、
+      # FUSHI_COMPUTE_LIB 已写进环境之后。
+      - name: Run Windows-only Dart / Flutter tests (@TestOn windows)
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' && env.FUSHI_COMPUTE_LIB != '' && env.FUSHI_RWKV_LIB != '' && env.FUSHI_MUSIC_LIB != '' && env.FUSHI_CORPUS_LIB != '' && inputs.mode == 'pr' }}
+        shell: bash
+        run: bash .github/scripts/run_windows_only_tests.sh
+
+      - name: Bundle and verify pinned Mihon desktop runtime
+        id: mihon_bundle
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' && steps.vendored.outcome == 'success' && (steps.windows_build.outcome == 'success' || steps.windows_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/build-mihon-windows
+        with:
+          store-name: ${{ steps.native_store.outputs.mihon }}
+
+      - name: Save Mihon offline build kit to native artifact store
+        if: ${{ !cancelled() && steps.mihon_bundle.outcome == 'success' && steps.mihon_bundle.outputs.kit-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.mihon_bundle.outputs.kit-name }}
+          path: ${{ steps.mihon_bundle.outputs.kit-path }}
+
+      - name: Save Mihon desktop runtime to native artifact store
+        if: ${{ !cancelled() && steps.mihon_bundle.outcome == 'success' && steps.mihon_bundle.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_CACHE_PRODUCER: mihon_bundle
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.mihon }}
+          path: ${{ runner.temp }}\mihon-runtime
+
+      - name: Build and bundle galgame helper archives
+        id: galgame_bundle
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' && steps.vendored.outcome == 'success' && (steps.windows_build.outcome == 'success' || steps.windows_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/build-galgame-helper
+        with:
+          store-name: ${{ steps.native_store.outputs.galgame }}
+
+      - name: Save galgame helper archives to native artifact store
+        if: ${{ !cancelled() && steps.galgame_bundle.outcome == 'success' && steps.galgame_bundle.outputs.hit != 'true' }}
+        env:
+          # galgame_bundle 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: galgame_bundle
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.galgame }}
+          path: native\galgame_hook\dist
+
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save vendored binaries to native artifact store
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.galgame_bundle.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.mode == 'release' }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.vendored.outputs.store-name }}
+          path: ${{ steps.vendored.outputs.store-path }}
+
+      - name: Bundle slim Magpie for offline upscaling install
+        id: magpie_bundle
+        if: ${{ !cancelled() && (steps.windows_build.outcome == 'success' || steps.windows_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          # BUG-1217：随主包发行精简版 Magpie，超分首次使用不再需要下载 10.79 MB。
+          # 脚本自己先校验上游完整包的 SHA-256 再裁剪重打包——裁剪等于重新签名，
+          # 源包若被掉包而不先验，我们的侧车就成了给污染产物背书的东西。
+          # 只出 x64：ARM64 用户极少且能跑 x64 模拟，为它多背 4.7 MB 不划算，
+          # 那条路继续走按需下载。
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/build_magpie_slim.ps1
+          if ($LASTEXITCODE -ne 0) { throw "build_magpie_slim.ps1 failed ($LASTEXITCODE)" }
+          $sourceDir = Join-Path $PWD 'dist'
+          $targetDir = Join-Path $PWD "fushi\build\windows\x64\runner\$env:BUILD_CONFIGURATION\magpie_bundle"
+          New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+          foreach ($file in @(
+            'Magpie-hibiki-slim-x64.zip',
+            'Magpie-hibiki-slim-x64.zip.sha256'
+          )) {
+            $source = Join-Path $sourceDir $file
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+              throw "Missing bundled magpie asset: $source"
+            }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $targetDir $file) -Force
+          }
+
+      - name: Bundle full 7-Zip for discovery and manga extraction
+        id: sevenzip_bundle
+        if: ${{ !cancelled() && (steps.windows_build.outcome == 'success' || steps.windows_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          # 发现页与漫画导入的 7z/rar 离线解压依赖随包 7z.exe + 7z.dll
+          # （LGPL，官方 GitHub 镜像 + SHA-256 钉死，fail-closed）。
+          pwsh -NoProfile -ExecutionPolicy Bypass -File tools/bundle_7za.ps1 `
+            -BundleDirectory "$PWD\fushi\build\windows\x64\runner\$env:BUILD_CONFIGURATION" `
+            -DownloadCache "$env:RUNNER_TEMP\fushi-7za-cache"
+          if ($LASTEXITCODE -ne 0) { throw "bundle_7za.ps1 failed ($LASTEXITCODE)" }
+
+      # fushi-anki-sync（native/fushi_anki_sync）：链接 Anki 官方 rslib 的独立 helper 进程，
+      # Dart 侧在 fushi.exe 同级找 fushi-anki-sync.exe。它是 AGPL-3.0-or-later，所以旁边
+      # 必带 fushi-anki-sync.SOURCE.txt（指向本次 checkout 的 commit 与上游 tag），由
+      # build.ps1 从 SOURCE.txt.in 生成并对装好的副本跑一次 version 冒烟。
+      # 排在签名步骤之前：「Sign Windows bundle binaries」递归签整个 Release 目录，
+      # fushi.iss 的 `Source: {#SourceDir}\*` 整目录收包，不需要改 iss。
+      - name: Restore fushi-anki-sync from native artifact store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        id: anki_sync_store
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ inputs.mode == 'release' && steps.native_store.outputs.anki_sync_release || steps.native_store.outputs.anki_sync_debug }}
+          path: ${{ runner.temp }}\fushi-anki-sync-prebuilt
+
+      - name: Set up fushi-anki-sync toolchain
+        id: anki_toolchain
+        if: ${{ !cancelled() && steps.anki_sync_store.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/setup-fushi-anki-sync
+
+      - name: Build and bundle fushi-anki-sync
+        id: anki_bundle
+        if: ${{ !cancelled() && (steps.windows_build.outcome == 'success' || steps.windows_debug_build.outcome == 'success') && steps.anki_sync_store.outcome == 'success' && (steps.anki_toolchain.outcome == 'success' || steps.anki_sync_store.outputs.hit == 'true') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          # 持久库命中 = 同一棵 native/fushi_anki_sync 树已在可信 run 里编过；只跳 cargo，
+          # 安装 + SOURCE.txt（指向本次 commit）+ version 冒烟照跑。
+          $prebuilt = @()
+          if ('${{ steps.anki_sync_store.outputs.hit }}' -eq 'true') {
+            $prebuilt = @('-PrebuiltBinary', "$env:RUNNER_TEMP\fushi-anki-sync-prebuilt\fushi-anki-sync.exe")
+          }
+          if ($env:BUILD_CONFIGURATION -eq "Debug") { $prebuilt += "-DebugBuild" }
+          powershell -NoProfile -ExecutionPolicy Bypass -File native/fushi_anki_sync/build.ps1 -InstallDirectory "$PWD\fushi\build\windows\x64\runner\$env:BUILD_CONFIGURATION" @prebuilt
+          if ($LASTEXITCODE -ne 0) { throw "fushi_anki_sync build.ps1 failed ($LASTEXITCODE)" }
+
+      - name: Save fushi-anki-sync to native artifact store
+        if: ${{ !cancelled() && steps.anki_bundle.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          # anki_bundle 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_bundle
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ inputs.mode == 'release' && steps.native_store.outputs.anki_sync_release || steps.native_store.outputs.anki_sync_debug }}
+          path: native\fushi_anki_sync\target\${{ inputs.mode == 'release' && 'release' || 'debug' }}\fushi-anki-sync.exe
+
+      - name: Run Windows comprehensive automation contract
+        if: ${{ !cancelled() && steps.windows_debug_build.outcome == 'success' && inputs.mode == 'pr' }}
+        id: windows_smoke
+        # 本 job 上面已按本次源码编好（或按源码键从原生产物库取回）`flutter build windows` 随包的每个
+        # prebuilt，appSmoke 跑的就是这个 app：声明 FUSHI_HOST_LIBS_BUILT=app（tool/native_crates.py
+        # HOST_LIBS_SCOPE_APP），原生库核对答 external、不再把这些发布形态的库当成过期测试库整批重编
+        # （macOS 白耗约 20 分钟、还把随包的库换成测试形态；Windows 上重编中途无输出地死掉，判红）。
+        env:
+          FUSHI_HOST_LIBS_BUILT: app
+        run: .\ci\comprehensive-test.ps1 -Platform windows -Only appSmoke
+
+      # Keep diagnostic output in Actions logs for secret masking, as on macOS.
+      - name: Show Windows appSmoke failure logs
+        if: ${{ failure() && steps.windows_smoke.outcome == 'failure' && inputs.mode == 'pr' }}
+        shell: pwsh
+        run: |
+          $logs = @(Get-ChildItem -Path '.codex-test/comprehensive/*/windows_appSmoke*_stdout.log', '.codex-test/comprehensive/*/windows_appSmoke*_stderr.log' -File -ErrorAction SilentlyContinue)
+          if ($logs.Count -eq 0) {
+            Write-Output 'No Windows appSmoke child logs were produced.'
+          }
+          foreach ($log in $logs) {
+            Write-Output "::group::$($log.Name) (last 200 lines)"
+            Get-Content -LiteralPath $log.FullName -Tail 200
+            Write-Output '::endgroup::'
+          }
+          # 非 -v 的 flutter build 只转发 MSBuild 的 `error MSBxxxx` 行，INSTALL 步里
+          # cmake_install.cmake 的 `CMake Error ...` 原文被吞掉，日志里只剩一串 MSB3073。
+          # 在同一 runner、同一构建目录上重放 Debug 安装步，把真正的报错印出来。
+          $buildDir = 'fushi\build\windows\x64'
+          if (Test-Path -LiteralPath (Join-Path $buildDir 'cmake_install.cmake')) {
+            Write-Output '::group::cmake --install replay (Debug, last 120 lines)'
+            & cmake --install $buildDir --config Debug 2>&1 | Select-Object -Last 120
+            Write-Output "cmake --install exit code: $LASTEXITCODE"
+            Write-Output '::endgroup::'
+          }
+
+      # 资源管理器封面缩略图（native/fushi_shell_thumbs，拍板台 WoAtPpuvwm）：fushi_shell_thumbs.dll
+      # （COM 处理器，fushi.iss 按用户注册，跑在 explorer.exe 里只转交路径）+
+      # fushi_shell_thumbs_host.exe（每张缩略图一次性的宿主进程，用随包的 7za\7z.dll / pdfium.dll）。
+      # 它们不是 app 进程的依赖，不进 CMake bundle，只在这里放进 Release 目录：排在签名步骤之前，
+      # `{#SourceDir}\*` 整目录收进安装包。Rust 已由上面 fushi_web_core 那组装好（p2p_rust 钉的版本）。
+      # 构建失败即 job 失败；最后按处理器的查找方式（只看自己所在目录）核对四个文件都在。
+      - name: Build and bundle fushi_shell_thumbs
+        id: shell_thumbs_bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && steps.sevenzip_bundle.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          $targetDir = Join-Path $PWD 'fushi\build\windows\x64\runner\Release'
+          powershell -ExecutionPolicy Bypass -File native/fushi_shell_thumbs/build_windows_dll.ps1 -InstallDirectory $targetDir
+          if ($LASTEXITCODE -ne 0) { throw "build_windows_dll.ps1 (fushi_shell_thumbs) failed" }
+          # 7-Zip 由上面 bundle_7za.ps1 放在 7za\ 子目录，pdfium.dll 由 CMake 放在 exe 同级。
+          foreach ($name in 'fushi_shell_thumbs.dll', 'fushi_shell_thumbs_host.exe', '7za\7z.dll', 'pdfium.dll') {
+            $p = Join-Path $targetDir $name
+            if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
+              throw "$p missing - the Explorer cover thumbnail handler needs it in the same directory"
+            }
+          }
+
+      # fushi_cli（packages/fushi_cli）：桌面客户端命令行。fushi.exe 是 GUI 子系统，拿不到
+      # stdout、退出码也不可靠，所以 CLI 是单独的控制台 exe，经本机控制通道驱动 app。
+      # 纯 Dart、无原生资产，dart compile exe 直出；放 fushi.exe 同级（CLI 按同级目录
+      # 找 app 自动拉起），安装包的 `{#SourceDir}\*` 整目录收录，不用改 .iss。
+      - name: Build and bundle fushi_cli
+        id: cli_bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          $targetDir = Join-Path $PWD 'fushi\build\windows\x64\runner\Release'
+          if (-not (Test-Path -LiteralPath $targetDir -PathType Container)) {
+            throw "Missing Windows release bundle directory: $targetDir"
+          }
+          $exe = Join-Path $targetDir 'fushi_cli.exe'
+          dart compile exe packages/fushi_cli/bin/fushi_cli.dart -o $exe
+          if ($LASTEXITCODE -ne 0) { throw "dart compile exe fushi_cli failed ($LASTEXITCODE)" }
+          # 冒烟：能起、能出帮助。app 不在跑时 status 应返回 69（EX_UNAVAILABLE），不是崩溃。
+          & $exe --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "fushi_cli --help failed ($LASTEXITCODE)" }
+          & $exe status | Out-Null
+          if ($LASTEXITCODE -ne 69) { throw "fushi_cli status expected exit 69 (not running), got $LASTEXITCODE" }
+          # 预期内的 69 已核对完。Actions 的 pwsh 包装会在脚本末尾追加
+          # `exit $LASTEXITCODE`，且以 `pwsh -command ". '{0}'"` 点源执行——点源脚本里
+          # `exit 69` 让 pwsh 进程以 1 退出、不打任何报错，整步无声变红。显式成功收尾。
+          exit 0
+
+      # Unified FFmpeg (docs/specs/2026-10-17-unified-ffmpeg.md): ffmpeg.exe and
+      # ffprobe.exe are part of the libmpv runtime (they import the same renamed
+      # fbd*.dll FFmpeg the player uses) and land beside fushi.exe through
+      # third_party/media_kit_libs_windows_video's runtime-files.cmake, so
+      # `flutter build windows` already bundles them; no separate copy step.
+      # TODO-1242 (P0): fushi's C++ modules link the MSVC CRT dynamically (/MD)
+      # and reference newer STL/EH symbols (VCRUNTIME140_1!__CxxFrameHandler4).
+      # The installer did NOT ship the CRT, so machines whose system VC++
+      # Redistributable is stale (stuck at 2019 14.24) lack those exports and
+      # fushi.exe dies at launch with a faulting MSVCP140.dll / c0000005 access
+      # violation. Standard Flutter Windows distribution practice: copy the CRT
+      # DLLs next to the exe (app-directory DLL search precedes System32, needs
+      # no elevation) so the payload is self-contained regardless of the target
+      # machine's system redist. The DLLs land in the same Release dir that
+      # fushi.iss packages via `Source: {#SourceDir}\*`, so they ride into the
+      # installer automatically. Sourced from the VS2022 redist on windows-2022.
+      - name: Bundle VC++ CRT runtime into Windows bundle
+        id: crt_bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          $targetDir = Join-Path $PWD 'fushi\build\windows\x64\runner\Release'
+          if (-not (Test-Path -LiteralPath $targetDir -PathType Container)) {
+            throw "Missing Windows release bundle directory: $targetDir"
+          }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+            throw "vswhere not found: $vswhere (cannot locate the VS redist CRT)"
+          }
+          $vsInstall = (& $vswhere -latest -products * -property installationPath | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($vsInstall)) {
+            throw "vswhere could not resolve a Visual Studio installation path"
+          }
+          # Redist layout: <VSInstall>\VC\Redist\MSVC\<version>\x64\Microsoft.VC<NNN>.CRT\*.dll
+          # Both <version> and <NNN> vary per VS build -- glob them, never hardcode.
+          $redistRoot = Join-Path $vsInstall 'VC\Redist\MSVC'
+          if (-not (Test-Path -LiteralPath $redistRoot -PathType Container)) {
+            throw "VS redist root not found: $redistRoot"
+          }
+          $crtDir = Get-ChildItem -LiteralPath $redistRoot -Directory |
+            Sort-Object Name -Descending |
+            ForEach-Object { Get-ChildItem -Path (Join-Path $_.FullName 'x64') -Directory -Filter 'Microsoft.VC*.CRT' -ErrorAction SilentlyContinue } |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'msvcp140.dll') -PathType Leaf } |
+            Select-Object -First 1
+          if ($null -eq $crtDir) {
+            throw "Could not find a Microsoft.VC*.CRT x64 folder with msvcp140.dll under $redistRoot"
+          }
+          Write-Host "Using VC++ CRT redist: $($crtDir.FullName)"
+          # Required trio: msvcp140 (STL) + vcruntime140 + vcruntime140_1 (the
+          # __CxxFrameHandler4 EH exports the stale 14.24 redist is missing).
+          # Absence must fail loudly -- silently skipping would ship a still-
+          # crashing installer for this P0.
+          $requiredDlls = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+          foreach ($dll in $requiredDlls) {
+            $src = Join-Path $crtDir.FullName $dll
+            if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+              throw "Required VC++ CRT DLL missing from redist: $src"
+            }
+            Copy-Item -LiteralPath $src -Destination (Join-Path $targetDir $dll) -Force
+          }
+          # Optional companions the same redist ships when present.
+          $optionalDlls = @('msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_codecvt_ids.dll', 'concrt140.dll')
+          foreach ($dll in $optionalDlls) {
+            $src = Join-Path $crtDir.FullName $dll
+            if (Test-Path -LiteralPath $src -PathType Leaf) {
+              Copy-Item -LiteralPath $src -Destination (Join-Path $targetDir $dll) -Force
+            }
+          }
+          Get-ChildItem -LiteralPath $targetDir -Filter '*140*.dll' |
+            Select-Object FullName, Length
+
+      # The bundled ffmpeg -version check below is the hard gate: it proves the
+      # exact binary we ship in the installer payload executes on the fbd*.dll
+      # beside it. The unified FFmpeg is a full build, so the capability check
+      # and smoke-test.sh author their own fixtures with the shipped binary (the
+      # chocolatey fixture ffmpeg the minimal build needed - and its 504 flakes,
+      # TODO-652 - are gone).
+      - name: Smoke test bundled ffmpeg in Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          # NOTE: keep the FULL literal bundle paths below (no $releaseDir
+          # indirection). release_workflow_diagnostics_guard_test asserts on
+          # these literals to prove the release smokes the exact binaries copied
+          # beside fushi.exe -- splitting them into a variable silently blinds
+          # that guard.
+          $target = Join-Path $PWD 'fushi\build\windows\x64\runner\Release\ffmpeg.exe'
+          if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+            throw "Missing bundled ffmpeg executable: $target"
+          }
+          & $target -version
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled ffmpeg failed -version with exit code $LASTEXITCODE"
+          }
+          # BUG-1420: ffprobe is a SEPARATE executable with its own consumers
+          # (embedded subtitle fonts, audio container tags). A bundle that ships
+          # a healthy ffmpeg but a missing/broken ffprobe degrades silently -
+          # both consumers swallow the ProcessException by design - so gate it
+          # here with the same -version check rather than trusting the copy step.
+          $probeTarget = Join-Path $PWD 'fushi\build\windows\x64\runner\Release\ffprobe.exe'
+          if (-not (Test-Path -LiteralPath $probeTarget -PathType Leaf)) {
+            throw "Missing bundled ffprobe executable: $probeTarget"
+          }
+          & $probeTarget -version
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled ffprobe failed -version with exit code $LASTEXITCODE"
+          }
+          python tool/ffmpeg-unified/verify_ffmpeg_capabilities.py --ffmpeg $target --ffprobe $probeTarget
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled unified FFmpeg failed the capability check (tool/ffmpeg-unified/capabilities.json)"
+          }
+          $bash = (Get-Command bash -ErrorAction Stop).Source
+          $env:FFMPEG = ($target -replace '\\', '/')
+          $env:FFPROBE = ($probeTarget -replace '\\', '/')
+          & $bash -c 'bash tool/ffmpeg-unified/smoke-test.sh'
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bundled unified FFmpeg failed tool/ffmpeg-unified/smoke-test.sh"
+          }
+
+      # BUG-1883：打包前校验「app 起不来就靠它」的那批文件真在 bundle 里。
+      #
+      # 为什么非有不可：magpie 资源、ffmpeg、ffprobe、VC++ CRT 四样都各自有硬门禁，
+      # 唯独**词典引擎** fushidicts_ffi.dll 一个校验都没有——而它是这几样里唯一
+      # 缺了就让 app 卡在初始化的（main.dart 的 initError 屏）。用户侧症状是
+      # `Failed to load dynamic library 'fushidicts_ffi.dll'`（Win32 错误 126），
+      # 完全不可自解释。
+      #
+      # 这道门守的是「打包输入」，不是「构建有没有报错」：CMake 的
+      # `install(TARGETS fushidicts_ffi ...)` 正常时当然会拷，但改名、改
+      # INSTALL_BUNDLE_LIB_DIR、或哪次 install 步骤中途中断，都会让 ISCC 把一个
+      # 少了核心组件的目录整包发出去（[Files] 是 `{#SourceDir}\*` 整目录递归，
+      # 少什么就少什么，它自己不会知道）。本仓已经改过一次名
+      # （hoshidicts_ffi.dll → fushidicts_ffi.dll），正是最容易漏的那类改动。
+      #
+      # 只列「缺了 app 就不可用」的：DLL 名是登记表 native/crates.json 的
+      # platforms.windows.artifact，fushidicts_ffi_bindings.dart 打开的也是它（守卫
+      # fushi/test/build/windows_installer_payload_guard_test.dart 把这里和加载器都对到登记表上，
+      # 登记表里 Windows 必需、由 CMake 从源码编进包的库漏列一个就红）。
+      - name: Verify Windows installer payload has the core runtime
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          $targetDir = Join-Path $PWD 'fushi\build\windows\x64\runner\Release'
+          if (-not (Test-Path -LiteralPath $targetDir -PathType Container)) {
+            throw "Missing Windows release bundle directory: $targetDir"
+          }
+          $required = @(
+            'fushi.exe',
+            'fushidicts_ffi.dll',
+            'libaacs.dll',
+            'bluray\bdj\bdj_runtime.ps1',
+            'flutter_windows.dll'
+          )
+          $missing = @()
+          foreach ($file in $required) {
+            if (-not (Test-Path -LiteralPath (Join-Path $targetDir $file) -PathType Leaf)) {
+              $missing += $file
+            }
+          }
+          if ($missing.Count -gt 0) {
+            throw ("Windows installer payload is missing core runtime file(s): " +
+              ($missing -join ', ') +
+              ". Shipping this bundle would brick the app at startup " +
+              "(Failed to load dynamic library / error 126). Bundle dir: $targetDir")
+          }
+          Write-Host "Core runtime present in payload: $($required -join ', ')"
+
+      # 编译器够不够新是硬要求，不是「有就行」：安装器的 MD3 外观整套走 6.7 才有的
+      # 指令（WizardStyle 自定义样式 / WizardBackColor / Wizard*ImageFileDynamicDark，
+      # 见 fushi/windows/installer/fushi.iss）。fushi.iss 留了 ISPP 版本闸门，老编译器
+      # 上会**静默**退回旧外观——CI 一旦悄悄降级出包，谁也不会从产物上看出来。
+      #
+      # 判据是**能力探测**，不是版本号：ISCC.exe 的版本资源是 0.0.0.0，命令行 banner
+      # 也只印「Inno Setup 6 Command-Line Compiler」不带小版本（6.7.3 本机实测），
+      # 没有可靠的版本读法。直接拿一个只用 6.7 指令的最小脚本编一次：编得过就够新。
+      # 代码签名走 Certum 云端 HSM（SimplySign）。私钥按 CA/B Forum 规则留在硬件里、
+      # 导不出 .pfx，所以这里不能用 signtool /f cert.pfx —— 早先那条
+      # WINDOWS_CERT_BASE64 -> cert.pfx 的路径对这类证书永远走不通，
+      # 表现是 signcheck 恒判 false、签名步骤被静默跳过、发出去的包其实没签名。
+      # 现在的通路：装 SimplySign Desktop（注册 CSP/KSP）-> 用 TOTP seed 无人值守
+      # 登录 -> signtool /sha1 通过命名管道让云端 HSM 完成签名运算。
+      - name: Check signing availability
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        id: signcheck
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          SEED: ${{ secrets.CERTUM_OTP_URI }}
+        run: |
+          if [ -n "$SEED" ]; then echo "have=true" >> "$GITHUB_OUTPUT"; else echo "have=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -z "$SEED" ]; then
+            echo "::warning title=Windows installer unsigned::CERTUM_OTP_URI secret 未配置，本次产物不会被签名。"
+          fi
+
+      # MSI 有 274MB，每次重下既慢又给 Certum 添负担。按版本号缓存。
+      - name: Cache SimplySign Desktop installer
+        if: ${{ !cancelled() && steps.signcheck.outcome == 'success' && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}
+        id: ssdcache
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}\SimplySignDesktop.msi
+          key: simplysign-desktop-9.4.4.92-64bit-en
+
+      - name: Install SimplySign Desktop
+        id: ssd_install
+        if: ${{ !cancelled() && steps.ssdcache.outcome == 'success' && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          $msi = "$env:RUNNER_TEMP\SimplySignDesktop.msi"
+          # 上游文件应当是不可变的（URL 带版本号）。哈希对不上就停 —— 这是签名
+          # 凭据链路，宁可发不出版本，也不能把来路不明的 CSP/KSP 装进签名环境。
+          $expected = '8EC420FC27798B86078B7BD02FE7152097E1B3005BAB51820EACA8E57DF84DA3'
+          if (-not (Test-Path -LiteralPath $msi)) {
+            $url = 'https://files.certum.eu/software/SimplySignDesktop/Windows/9.4.4.92/SimplySignDesktop-9.4.4.92-64-bit-en.msi'
+            Write-Host "下载 SimplySign Desktop…"
+            Invoke-WebRequest -Uri $url -OutFile $msi -UseBasicParsing
+          }
+          $actual = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
+          if ($actual -ne $expected) {
+            throw "SimplySign MSI 哈希不符。expected=$expected actual=$actual"
+          }
+          Write-Host "MSI 哈希校验通过。"
+          $p = Start-Process msiexec -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec 安装失败，退出码 $($p.ExitCode)" }
+          Write-Host "SimplySign Desktop 安装完成。"
+
+      - name: Connect SimplySign (unattended)
+        id: ssd_connect
+        if: ${{ !cancelled() && steps.ssd_install.outcome == 'success' && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}
+        shell: pwsh
+        env:
+          FUSHI_CI_EFFECT: none
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+          CERTUM_CERT_THUMBPRINT: ${{ secrets.CERTUM_CERT_THUMBPRINT }}
+        run: |
+          & "$PWD\tool\simplysign_connect.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "SimplySign 登录失败，退出码 $LASTEXITCODE" }
+
+      # 给 bundle 里的所有 exe/dll 签名，必须在 Inno 打包**之前** —— 打包之后再签
+      # 只能签到外壳，里面的程序仍是未签名的。
+      # 只签外壳时的实际缺口：fushi.exe、fushi_update_launcher.exe、voice_hook/ 下的
+      # 注入器与 hook DLL、ffmpeg/ffprobe 全部无签名，杀软扫描已安装目录照样报毒；
+      # galgame 注入器尤其容易被盯上，而它恰恰是最需要签名背书的那个。
+      # -SkipValidlySigned：bundle 里混着微软的 VC++ CRT 运行库，重签会把微软签名
+      # 换成我们的，那是倒退不是补齐。
+      - name: Sign Windows bundle binaries
+        id: sign_bundle
+        if: ${{ !cancelled() && steps.ssd_connect.outcome == 'success' && steps.windows_build.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.galgame_bundle.outcome == 'success' && steps.magpie_bundle.outcome == 'success' && steps.sevenzip_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.shell_thumbs_bundle.outcome == 'success' && steps.cli_bundle.outcome == 'success' && steps.crt_bundle.outcome == 'success' && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}
+        shell: pwsh
+        env:
+          FUSHI_CI_EFFECT: none
+          CERTUM_CERT_THUMBPRINT: ${{ secrets.CERTUM_CERT_THUMBPRINT }}
+        run: |
+          & "$PWD\tool\sign_windows_release.ps1" `
+            -Path "$PWD\fushi\build\windows\x64\runner\Release" `
+            -Recurse -SkipValidlySigned `
+            -Description 'Fushi'
+          if ($LASTEXITCODE -ne 0) { throw "bundle 签名失败，退出码 $LASTEXITCODE" }
+
+      - name: Compile installer (Inno Setup)
+        if: ${{ !cancelled() && steps.signcheck.outcome == 'success' && steps.windows_build.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.galgame_bundle.outcome == 'success' && steps.magpie_bundle.outcome == 'success' && steps.sevenzip_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.shell_thumbs_bundle.outcome == 'success' && steps.cli_bundle.outcome == 'success' && steps.crt_bundle.outcome == 'success' && (steps.signcheck.outputs.have != 'true' || steps.sign_bundle.outcome == 'success') && inputs.mode == 'release' }}
+        id: installer
+        shell: pwsh
+        env:
+          FUSHI_CI_EFFECT: none
+          CERTUM_CERT_THUMBPRINT: ${{ secrets.CERTUM_CERT_THUMBPRINT }}
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          function Test-Md3Capable([string]$compiler) {
+            if (-not (Test-Path -LiteralPath $compiler)) { return $false }
+            $probeDir = Join-Path $env:RUNNER_TEMP 'iscc-md3-probe'
+            New-Item -ItemType Directory -Force -Path $probeDir | Out-Null
+            $probe = Join-Path $probeDir 'probe.iss'
+            @(
+              '[Setup]',
+              'AppName=Probe',
+              'AppVersion=1.0',
+              'DefaultDirName={localappdata}\Probe',
+              "OutputDir=$probeDir",
+              'OutputBaseFilename=probe',
+              'WizardStyle=modern dynamic windows11 hidebevels',
+              'WizardBackColorDynamicDark=#141218',
+              '[Files]'
+            ) | Set-Content -LiteralPath $probe -Encoding UTF8
+            & $compiler $probe | Out-Null
+            return ($LASTEXITCODE -eq 0)
+          }
+          if (-not (Test-Md3Capable $iscc)) {
+            Write-Host "Installed ISCC cannot compile the MD3 directives; installing pinned Inno Setup 6.7.3"
+            # 官方 release 资产，不走 choco：choco 的 innosetup 包版本经常滞后，
+            # 而这里要的是一个确定的版本，不是「最新可用的那个」。
+            $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
+            $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe'
+            # SHA-256 钉死、fail-closed（与本文件里 7za 的做法同规格）。这里下载的
+            # 东西比 7za 严重一个量级 —— 它是**编译出用户要运行的那个 setup.exe 的
+            # 工具**；源包被掉包而不先验，我们的安装器就成了给污染产物背书的东西。
+            $expected = '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732'
+            Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+            $actual = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+            if ($actual -ne $expected) {
+              throw ("Inno Setup 6.7.3 installer SHA-256 mismatch: expected $expected, got $actual. " +
+                "Refusing to run an unverified compiler installer.")
+            }
+            & $installer /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installer failed with exit code $LASTEXITCODE" }
+            if (-not (Test-Md3Capable $iscc)) {
+              throw ("Inno Setup 6.7+ is required for the Material Design 3 installer chrome " +
+                "and the freshly installed compiler at $iscc still rejects those directives. " +
+                "Shipping with an older compiler would silently fall back to the pre-MD3 look " +
+                "(fushi.iss keeps an ISPP version gate so it still compiles).")
+            }
+          }
+          Write-Host "ISCC accepts the MD3 wizard directives"
+          # 安装器签名交给 ISCC 的 SignTool 在编译期做（BUG-5515），不再编完后只签外壳：
+          # Inno 运行时解到 %TEMP% 的 .tmp 安装程序和现生成的 unins000.exe 只有走 SignTool
+          # 才会被签；外壳签了、它们没签，开着智能应用控制的 Windows 11 直接报 4551 拒绝启动。
+          # ISCC 把 $f 换成带引号的待签文件路径；脚本失败非零退出，ISCC 随即报错停编。
+          # 脚本路径的引号只能写成 Inno 的 $q：pwsh 7 把传给原生 exe 的内嵌 " 转义成 \"，
+          # 而 ISCC 的命令行解析不认反斜杠转义，-File 会收到前后各多一个 \ 的坏路径。
+          [string[]] $signArgs = @()
+          if ('${{ steps.signcheck.outputs.have }}' -eq 'true') {
+            $signScript = "$PWD\tool\sign_windows_release.ps1"
+            $signArgs = @(
+              '/DFushiSignTool',
+              "/Sfushisign=pwsh.exe -NoProfile -NonInteractive -File `$q$signScript`$q -Path `$f -Description Fushi"
+            )
+          }
+          & "$iscc" "/DAppVersion=${{ steps.channel.outputs.build_version_name }}" `
+            "/DSourceDir=$PWD\fushi\build\windows\x64\runner\Release" `
+            "/DOutputDir=$PWD\fushi\build\installer" `
+            @signArgs `
+            "fushi\windows\installer\fushi.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+
+      # 打包后回验：把刚签好的安装器真的装进 runner 的临时目录，检查**装出来的**
+      # 每个 exe/dll 都带签名。
+      # 「Sign Windows bundle binaries」验的是打包**前**的文件，证明不了 Inno 把它们
+      # 原样收了进去 —— 只要 iss 的 Source 规则漏掉某个子目录、或哪一步在打包前又
+      # 覆盖了文件，那一步照样全绿，而用户装出来的仍是无签名程序。这一步验的是
+      # 用户实际拿到的东西，等价于把「更新装完是什么样」搬进 CI。
+      - name: Verify installed payload is signed
+        if: ${{ !cancelled() && steps.installer.outcome == 'success' && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}
+        shell: pwsh
+        env:
+          FUSHI_CI_EFFECT: none
+          CERTUM_CERT_THUMBPRINT: ${{ secrets.CERTUM_CERT_THUMBPRINT }}
+        run: |
+          $thumb = if ($env:CERTUM_CERT_THUMBPRINT) { $env:CERTUM_CERT_THUMBPRINT } else { 'D717A3F6A12F50B75E9D04072A69B1BCB590AE14' }
+          $setup = "$PWD\fushi\build\installer\fushi-${{ steps.channel.outputs.build_version_name }}-windows-setup.exe"
+          $dst   = "$env:RUNNER_TEMP\payload-verify"
+          # 不能用 Start-Process -Wait：它等的是「该进程**及其所有子孙进程**」退出
+          # （PowerShell 的文档行为）。fushi.iss 的 [Run] 段带 postinstall，静默安装下
+          # Inno 照样执行它、拉起 fushi.exe；那是 GUI 进程，永远不会自己退出，
+          # 于是 -Wait 永远返回不了。iss 里的 nowait 只约束 Inno 自己不等，
+          # 管不住 PowerShell 等子孙。实测：这一步曾就地挂死 45 分钟没有任何输出。
+          # 改为只等安装器本体，并给上限；超时视为失败而不是无声拖到 job 超时。
+          # 逐段打点：上一版整步 45 分钟零输出，除了「卡住了」什么都推断不出来。
+          Write-Host "[verify] 开始静默安装到 $dst"
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath $setup -ArgumentList @(
+            '/VERYSILENT', '/SP-', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=$dst"
+          ) -PassThru
+          if (-not $p.WaitForExit(600000)) {
+            try { $p.Kill() } catch { }
+            throw "静默安装 10 分钟未结束，已终止。"
+          }
+          if ($p.ExitCode -ne 0) { throw "静默安装失败，退出码 $($p.ExitCode)" }
+          # 收掉被 postinstall 拉起来的 fushi.exe：留着它会占住刚装出来的文件，
+          # 后续读签名和 runner 清理都可能被卡。
+          Get-Process -Name 'fushi' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Write-Host "[verify] 安装完成，耗时 $([math]::Round($sw.Elapsed.TotalSeconds,1))s"
+          if (-not (Test-Path -LiteralPath "$dst\fushi.exe")) { throw "装出来的目录里没有 fushi.exe: $dst" }
+          # runner 的原生测试 exe 是构建期门禁，不是产品：3.0 及更早曾因与 fushi.exe 同输出目录
+          # 被 fushi.iss 整目录收进安装包（29 个 *_test.exe 装进用户 {app}）。
+          # 输出目录已在 fushi/windows/runner/CMakeLists.txt 末尾挪出 bundle，这里按用户实际拿到的东西回验。
+          [string[]] $shippedTests = Get-ChildItem -LiteralPath $dst -Recurse -File -Filter '*_test.exe' |
+            ForEach-Object { $_.FullName.Substring($dst.Length + 1) }
+          if ($shippedTests.Count -gt 0) {
+            $shippedTests | ForEach-Object { Write-Host "  测试程序进了安装包: $_" }
+            throw "安装包里混入了 $($shippedTests.Count) 个测试 exe。"
+          }
+
+          # 安装器外壳本身：ISCC 的 SignTool 签的，事后不再单独补签（BUG-5515）。
+          $outer = Get-AuthenticodeSignature -LiteralPath $setup
+          Write-Host "setup.exe -> $($outer.Status) / $($outer.SignerCertificate.Subject)"
+          if ($outer.Status -ne 'Valid' -or $outer.SignerCertificate.Thumbprint -ne $thumb -or
+              $null -eq $outer.TimeStamperCertificate) {
+            throw "安装器外壳未被本证书签名或缺时间戳。"
+          }
+          # unins*.exe 不再排除（BUG-5515）：它是 Inno 安装时用编译期签好的 uninst.e32 现生成的，
+          # 和运行时解到 %TEMP% 的 .tmp 安装程序走同一条 SignTool 通路——卸载器带了我们的签名，
+          # 就证明 SignTool 生效、.tmp 也签上了；无签名的 .tmp 在智能应用控制下报 4551 拒绝启动。
+          [string[]] $uninstallers = @(Get-ChildItem -LiteralPath $dst -File -Filter 'unins*.exe').Name
+          if ($uninstallers.Count -eq 0) { throw "装出来的目录里没有 unins*.exe，无法回验 SignTool 是否生效。" }
+          $files = Get-ChildItem -LiteralPath $dst -Recurse -File |
+            Where-Object { $_.Extension -in '.exe', '.dll' }
+
+          Write-Host "[verify] 待校验 exe/dll $($files.Count) 个，开始逐个读签名…"
+          $ours = 0; $others = 0; [string[]] $unsigned = @()
+          foreach ($f in $files) {
+            $s = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Thumbprint -eq $thumb) { $ours++ }
+            elseif ($s.Status -eq 'Valid' -and $s.SignerCertificate) { $others++ }
+            else { $unsigned += $f.FullName.Substring($dst.Length + 1) }
+          }
+          Write-Host "装出的 exe/dll 共 $($files.Count) 个：本证书签名 $ours，他方签名 $others，未签名 $($unsigned.Count)"
+
+          $main = Get-AuthenticodeSignature -LiteralPath "$dst\fushi.exe"
+          Write-Host "fushi.exe -> $($main.Status) / $($main.SignatureType) / $($main.SignerCertificate.Subject)"
+          if ($main.Status -ne 'Valid' -or $main.SignerCertificate.Thumbprint -ne $thumb) {
+            throw "fushi.exe 未被本证书签名 —— 安装包外壳签了但里面没签，等于没补齐。"
+          }
+          if ($unsigned.Count -gt 0) {
+            $unsigned | ForEach-Object { Write-Host "  未签名: $_" }
+            throw "装出来的目录里还有 $($unsigned.Count) 个无签名 exe/dll。"
+          }
+          Write-Host "回验通过：安装后目录内无任何未签名 exe/dll。"
+
+      # 登录会话留在 runner 上没有意义，且 GitHub 托管 runner 用完即毁；
+      # 自托管 runner 上不断开则会把会话泄给下一个 job。
+      - name: Disconnect SimplySign
+        if: ${{ always() && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = Get-ChildItem $env:ProgramFiles, ${env:ProgramFiles(x86)} -Filter 'SimplySignDesktop.exe' -Recurse -Depth 3 -File -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($exe) { Start-Process $exe.FullName -ArgumentList '/close' -Wait -ErrorAction SilentlyContinue }
+
+      - name: Prepare Windows installer release asset
+        if: ${{ success() && inputs.mode == 'release' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          CHANNEL: ${{ steps.channel.outputs.channel }}
+          BUILD_VERSION_NAME: ${{ steps.channel.outputs.build_version_name }}
+        run: |
+          set -euo pipefail
+          installer="fushi/build/installer/fushi-${BUILD_VERSION_NAME}-windows-setup.exe"
+          asset_name="$(basename "$installer")"
+          if [ ! -f "$installer" ]; then
+            echo "::error title=Windows installer missing::Expected $installer"
+            exit 1
+          fi
+          if [ "$CHANNEL" = "debug" ]; then
+            case "$asset_name" in
+              *-debug.*-windows-setup.exe) ;;
+              *)
+                echo "::error title=Invalid debug Windows installer asset::Expected *-debug.*-windows-setup.exe, got $asset_name"
+                exit 1
+                ;;
+            esac
+          fi
+          mkdir -p fushi/build/release-artifacts
+          rm -f fushi/build/release-artifacts/fushi-*-windows-setup.exe
+          cp "$installer" "fushi/build/release-artifacts/$asset_name"
+
+      # TODO-866: same fragility as the Android release workflow -- the prepared
+      # Windows installer is otherwise only uploaded as a GitHub Release asset
+      # (softprops steps below). When that publish intermittently 403s, the
+      # installer is built successfully but has NO download path and dies with
+      # the runner. Capture it as a workflow-run artifact so the build is always
+      # downloadable from the run page, decoupled from Release publish. The
+      # single non-blocking `publish` job downloads this artifact and does all
+      # Release publishing, so Windows never waits on / is blocked by mac/iOS.
+      - name: Upload Windows installer artifact
+        if: ${{ success() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: store
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-artifacts-windows
+          path: |
+            fushi/build/release-artifacts/fushi-*-windows-setup.exe
+          if-no-files-found: ignore
+          # 正式 / 测试版 dispatch 的 publish job 要等人工审批（环境 release-publish，待审批
+          # job 最长挂 30 天）才下载这些 artifact：三个平台的保留期都要盖住审批窗口。
+          retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload Windows installer for failure diagnosis
+        if: ${{ failure() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-desktop-windows-${{ github.run_attempt }}
+          path: fushi/build/release-artifacts/fushi-*-windows-setup.exe
+          if-no-files-found: ignore
+          retention-days: 7

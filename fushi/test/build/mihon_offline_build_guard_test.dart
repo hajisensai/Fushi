@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../../tool/test_flow/ci_workflows.dart';
 
 /// Guard: the Mihon desktop runtime builds without reaching any third-party host
@@ -190,87 +192,94 @@ void main() {
     expect(ps1, contains('"--group", "mihon-jdk-windows-x64"'));
   });
 
-  test('every CI job that bundles the runtime restores it from the store first', () {
-    final List<File> workflows =
-        Directory('$repo/.github/workflows')
-            .listSync()
-            .whereType<File>()
-            .where((File f) => f.path.endsWith('.yml'))
-            .toList()
-          ..sort((File a, File b) => a.path.compareTo(b.path));
-    int sites = 0;
-    for (final File file in workflows) {
-      final String text = file.readAsStringSync().replaceAll('\r\n', '\n');
-      final String name = file.uri.pathSegments.last;
-      expect(
-        text.contains('mihon-runtime-v1-\${{ hashFiles'),
-        isFalse,
-        reason:
-            '$name: the Mihon runtime lives in the native artifact store, not actions/cache',
-      );
-      for (final RegExpMatch call in RegExp(
-        r'build_desktop_runtime\.(sh|ps1)|tool/linux/build_bundle\.sh',
-      ).allMatches(text)) {
-        final String before = text.substring(0, call.start);
-        if (before.split('\n').last.trimLeft().startsWith('#')) continue;
-        if (call.group(0)!.startsWith('build_desktop_runtime.sh') &&
-            before.endsWith('chmod +x tool/mihon/')) {
-          continue;
+  test(
+    'every CI job that bundles the runtime restores it from the store first',
+    () {
+      final List<File> workflows =
+          Directory('$repo/.github/workflows')
+              .listSync()
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.yml'))
+              .toList()
+            ..sort((File a, File b) => a.path.compareTo(b.path));
+      int sites = 0;
+      for (final File file in workflows) {
+        final String fileName = file.uri.pathSegments.last;
+        if (isBuildWorkflow(fileName)) continue;
+        for (final String job
+            in (workflowYaml(fileName)['jobs'] as YamlMap).keys
+                .cast<String>()) {
+          final String name = '$fileName/$job';
+          final List<YamlMap> steps = workflowSteps(fileName, job);
+          expect(
+            steps.join('\n'),
+            isNot(contains(r'mihon-runtime-v1-${{ hashFiles')),
+            reason: name,
+          );
+          for (int index = 0; index < steps.length; index++) {
+            final String script = (steps[index]['run'] as String? ?? '')
+                .split('\n')
+                .where((String l) => !l.trimLeft().startsWith('#'))
+                .join('\n');
+            for (final RegExpMatch call in RegExp(
+              r'(?<!chmod \+x tool/mihon/)build_desktop_runtime\.(?:sh|ps1)|tool/linux/build_bundle\.sh',
+            ).allMatches(script)) {
+              sites++;
+              final YamlMap restore = steps.singleWhere(
+                (YamlMap s) => s['id'] == 'mihon_runtime_store',
+              );
+              expect(
+                restore['uses'],
+                './.github/actions/native-artifact-store',
+                reason: name,
+              );
+              expect(restore['with']['mode'], 'restore');
+              if (restore['with']['name'] == r'${{ inputs.store-name }}') {
+                final YamlMap call = steps.singleWhere(
+                  (YamlMap s) =>
+                      s['uses'] == './.github/actions/build-mihon-$job',
+                );
+                expect(
+                  call['with']['store-name'],
+                  r'${{ steps.native_store.outputs.mihon }}',
+                  reason: name,
+                );
+              } else {
+                expect(
+                  restore['with']['name'],
+                  r'${{ steps.native_store.outputs.mihon }}',
+                  reason: name,
+                );
+              }
+              final YamlMap kit = steps.namedStep(
+                'Fetch Mihon offline build kit',
+              );
+              expect(
+                steps.indexOf(kit),
+                allOf(greaterThan(steps.indexOf(restore)), lessThan(index)),
+                reason: '$name: ${call.group(0)}',
+              );
+              expect(
+                ciConditionSelection(kit['if'] as String),
+                contains("steps.mihon_runtime_store.outputs.hit != 'true'"),
+                reason: name,
+              );
+              const String save =
+                  'Save Mihon desktop runtime to native artifact store';
+              expect(steps.stepIndex(save), greaterThan(index), reason: name);
+              expect(steps.namedStep(save)['with']['mode'], 'save');
+            }
+          }
         }
-        sites++;
-        final int restore = before.lastIndexOf('id: mihon_runtime_store');
-        expect(
-          restore,
-          isNot(-1),
-          reason: '$name: ${call.group(0)} without a store restore',
-        );
-        final String between = before.substring(restore);
-        expect(
-          between,
-          contains('uses: ./.github/actions/native-artifact-store'),
-          reason: name,
-        );
-        expect(between, contains('outputs.mihon }}'), reason: name);
-        expect(
-          between,
-          contains('name: Fetch Mihon offline build kit'),
-          reason:
-              '$name: fetch the offline kit (on a miss) before ${call.group(0)}',
-        );
-        // 只认 if 的「选择」部分（CiStep.selection）：`success()` / `!cancelled()` /
-        // `steps.<id>.outcome == 'success'` 只是 job 内先后
-        // （tool/test_flow/ci_step_independence.dart）。
-        final String kit = between.substring(
-          between.indexOf('name: Fetch Mihon offline build kit'),
-        );
-        final RegExpMatch? kitIf = RegExp(
-          r'^\s+if:\s*(.+)$',
-          multiLine: true,
-        ).firstMatch(kit.split(RegExp(r'\n\s+- ')).first);
-        expect(kitIf, isNotNull, reason: '$name: the kit fetch has no if');
-        expect(
-          ciConditionSelection(kitIf!.group(1)),
-          contains("steps.mihon_runtime_store.outputs.hit != 'true'"),
-          reason: name,
-        );
-        final String after = text.substring(call.end);
-        final int save = after.indexOf(
-          'name: Save Mihon desktop runtime to native artifact store',
-        );
-        expect(
-          save,
-          isNot(-1),
-          reason: '$name: ${call.group(0)} without a store save',
-        );
       }
-    }
-    // release-desktop windows / macos / linux, build-multiplatform windows / macos.
-    expect(
-      sites,
-      5,
-      reason: 'enumeration collapsed or a new bundling site appeared',
-    );
-  });
+      // release-desktop windows / macos / linux, build-multiplatform windows / macos.
+      expect(
+        sites,
+        5,
+        reason: 'enumeration collapsed or a new bundling site appeared',
+      );
+    },
+  );
 
   test(
     'the Linux bundle reads the restored runtime and fetches only the mihon group',
@@ -283,9 +292,7 @@ void main() {
         contains(r'FUSHI_VENDORED_GROUPS="${FUSHI_VENDORED_GROUPS:-mihon}"'),
       );
       expect(bundle, contains('FUSHI_MIHON_RUNTIME_DIR'));
-      final String workflow = File(
-        '$repo/.github/workflows/release-desktop.yml',
-      ).readAsStringSync();
+      final String workflow = workflowRuns('release-desktop.yml', 'linux');
       expect(
         workflow,
         contains('-e FUSHI_MIHON_RUNTIME_DIR=/src/build/mihon-runtime'),

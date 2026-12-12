@@ -88,6 +88,56 @@ $workflowPaths = @(
   '.github/workflows/release-desktop.yml'
 )
 
+# The entry owns concurrency, the build owns the payload. Verify each
+# caller -> reusable job link before checking the scripts it actually runs.
+function Assert-BuildCall {
+  param([string]$Entry, [string]$Job, [string]$Platform, [string]$Mode)
+
+  $source = Read-RepoFile $Entry
+  $body = [regex]::Match($source, "(?ms)^  ${Job}:\r?\n(?<body>.*?)(?=^  [\w-]+:|\z)").Groups['body'].Value
+  if ($body -cnotmatch "(?m)^    uses: \./\.github/workflows/_build-$Platform\.yml\s*$" -or
+      $body -cnotmatch "(?m)^    with:\r?\n(?:      [^\n]*\n)*?      mode: $Mode\s*$") {
+    $failures.Add("${Entry}: $Job must call _build-$Platform.yml with mode $Mode")
+  }
+}
+
+$androidEntry = '.github/workflows/release.yml'
+$desktopEntry = '.github/workflows/release-desktop.yml'
+$desktopWorkflow = Read-RepoFile $desktopEntry
+$channelPath = '.github/actions/resolve-desktop-channel/action.yml'
+$channel = Read-RepoFile $channelPath
+$channelCall = 'uses: ./.github/actions/resolve-desktop-channel'
+Require-Text $desktopEntry $desktopWorkflow $channelCall 'the publisher must use the same channel as its builders'
+Assert-BuildCall $androidEntry 'build' 'android' 'release'
+Assert-BuildCall '.github/workflows/main.yml' 'build' 'android' 'pr'
+$androidBuild = '.github/workflows/_build-android.yml'
+$androidWorkflow = Read-RepoFile $androidBuild
+Require-Text $androidBuild $androidWorkflow 'fetch-depth: 0' 'Android release sequence uses full git history'
+# PR verification also resolves a sequence. It cannot prove that release
+# builds still use the shared source, so require it on the channel step.
+$androidChannel = [regex]::Match($androidWorkflow, '(?ms)^        id: channel\r?\n.*?(?=^      - |\z)').Value
+$channelSources = @{ $androidEntry = $androidChannel; $desktopEntry = $channel }
+$builds = @{}
+foreach ($platform in @('windows', 'macos', 'ios', 'linux')) {
+  Assert-BuildCall $desktopEntry $platform $platform 'release'
+  $path = ".github/workflows/_build-$platform.yml"
+  $builds[$platform] = Read-RepoFile $path
+  Require-Text $path $builds[$platform] 'fetch-depth: 0' 'release sequence uses full git history'
+  Require-Text $path $builds[$platform] $channelCall 'builds must use the shared desktop release channel'
+  if ($platform -eq 'linux') {
+    Require-Text $path $builds[$platform] 'FUSHI_BUILD_NUMBER: ${{ steps.channel.outputs.release_sequence }}' 'Flatpak must use the shared release sequence'
+  } else {
+    Assert-BuildCall '.github/workflows/build-multiplatform.yml' $platform $platform 'pr'
+    Require-Text $path $builds[$platform] '--build-number "${{ steps.channel.outputs.release_sequence }}"' 'desktop build number must use the shared release sequence'
+  }
+}
+
+# Shared and per-workflow forbidden patterns apply across the call boundary.
+$releaseSources = @{
+  $androidEntry = (Read-RepoFile $androidEntry) + "`n" + $androidWorkflow
+  $desktopEntry = $desktopWorkflow + "`n" + $channel + "`n" + ($builds.Values -join "`n")
+}
+
 foreach ($relativePath in $workflowPaths) {
   $content = Read-RepoFile $relativePath
 
@@ -105,11 +155,11 @@ foreach ($relativePath in $workflowPaths) {
   if ($relativePath -eq '.github/workflows/release-desktop.yml') {
     Require-Text $relativePath $content "`${{ github.event.inputs.testflight_only == 'true' && '-testflight' || '' }}" 'testflight_only runs must not queue behind the full desktop build on the same commit'
   }
-  Require-Text $relativePath $content 'fetch-depth: 0' 'release sequence uses full git history'
-  Require-Text $relativePath $content 'RELEASE_SEQUENCE=$(bash tool/release_sequence.sh)' 'release sequence must be shared by Android and desktop workflows'
+  $content = $releaseSources[$relativePath]
+  Require-Text $relativePath $channelSources[$relativePath] 'RELEASE_SEQUENCE=$(bash tool/release_sequence.sh)' 'release sequence must be shared by Android and desktop workflows'
   # 2026-08-12: 序号不再在 workflow 里算。重写历史会让 rev-list 计数倒退，所以算式加一次性地板，
   # 收进 tool/release_sequence.sh 单一真相源（六处 workflow 不再抄魔数）。
-  Require-Text $relativePath $content 'release_sequence=$RELEASE_SEQUENCE' 'build steps must consume the shared release sequence'
+  Require-Text $relativePath $channelSources[$relativePath] 'release_sequence=$RELEASE_SEQUENCE' 'build steps must consume the shared release sequence'
 
   # 裸算式绕过地板：新增一处 rev-list 赋值就足以把序号打回倒退态，
   # 而症状要到用户装不上包、或永远收不到更新时才暴露。
@@ -124,15 +174,13 @@ foreach ($relativePath in $workflowPaths) {
   # when true is written directly after make_latest:.
   Forbid-Pattern $relativePath $content 'make_latest:\s*true\b' 'a hardcoded make_latest:true would force a Latest release on push/debug/beta; use the channel output (release-channel hard rule)' -Violation 'make_latest: true'
 }
-
-$androidWorkflow = Read-RepoFile '.github/workflows/release.yml'
 # TODO-414: versionCode = build.gradle versionCodeBase + 100 * <build-number> + abiOffset,
 # where the build number is JUST the monotonic commit count. The old
 # `PUBSPEC_BUILD * 1000000 + seq` build number produced versionCode ~6.6e9
 # (overflows int32 / exceeds Android's 2.1e9 ceiling), so the Android build
 # number must be the bare release sequence and never multiply by 1000000.
-Require-Text '.github/workflows/release.yml' $androidWorkflow 'ANDROID_BUILD_NUMBER=$RELEASE_SEQUENCE' 'Android build number must be the bare monotonic release sequence (versionCode base is applied in build.gradle)'
-Forbid-Pattern '.github/workflows/release.yml' $androidWorkflow 'PUBSPEC_BUILD \* 1000000' 'the *1000000 build number overflowed int32 / exceeded Android''s 2.1e9 versionCode ceiling (TODO-414)' -Violation 'BUILD=$((PUBSPEC_BUILD * 1000000))'
+Require-Text $androidBuild $androidChannel 'ANDROID_BUILD_NUMBER=$RELEASE_SEQUENCE' 'Android build number must be the bare monotonic release sequence (versionCode base is applied in build.gradle)'
+Forbid-Pattern $androidBuild $androidWorkflow 'PUBSPEC_BUILD \* 1000000' 'the *1000000 build number overflowed int32 / exceeded Android''s 2.1e9 versionCode ceiling (TODO-414)' -Violation 'BUILD=$((PUBSPEC_BUILD * 1000000))'
 
 # TODO-705: both release workflows must publish the mirror update manifest
 # (latest-<channel>.json on the update-manifest branch) so beta/debug in-China
@@ -167,7 +215,7 @@ Forbid-Pattern 'tool/publish_update_manifest.sh' $manifestScript '\brun_number\b
 #      make_latest:true -- already forbidden above, re-stated here for the tag).
 Require-Text 'tool/publish_update_manifest.sh' $manifestScript 'DOWNLOAD_TAG' 'manifest download URLs must resolve under the actual release tag (DOWNLOAD_TAG), decoupled from the versioned manifest tag (TODO-1049)'
 foreach ($relativePath in $workflowPaths) {
-  $content = Read-RepoFile $relativePath
+  $content = $releaseSources[$relativePath]
   Require-Text $relativePath $content 'tag_name: ${{ steps.channel.outputs.publish_tag }}' 'the managed release must publish under publish_tag (rolling `debug-rolling` for debug), not the versioned tag (TODO-1049)'
   Require-Text $relativePath $content 'PUBLISH_TAG="$ROLLING_DEBUG_TAG"' 'debug channel PUBLISH_TAG must be the rolling tag so debug prereleases stop accumulating (TODO-1049)'
   Require-Text $relativePath $content 'DOWNLOAD_TAG: ${{ steps.channel.outputs.publish_tag }}' 'manifest publisher must form asset URLs under the actual release tag (publish_tag), not the versioned tag (TODO-1049)'
@@ -190,7 +238,7 @@ foreach ($relativePath in $workflowPaths) {
 #      delete the lower-sequence family's assets on every build.
 $rollingTags = @{}
 foreach ($relativePath in $workflowPaths) {
-  $content = Read-RepoFile $relativePath
+  $content = $releaseSources[$relativePath]
   $found = [regex]::Matches($content, 'ROLLING_DEBUG_TAG=(\S+)')
   if ($found.Count -eq 0) {
     $failures.Add("${relativePath}: missing a ROLLING_DEBUG_TAG assignment (the debug channel must publish to one fixed rolling release tag, TODO-1049)")
@@ -223,11 +271,9 @@ Require-Text 'fushi/android/app/build.gradle' $buildGradle 'def versionCodeBase 
 Require-Text 'fushi/android/app/build.gradle' $buildGradle 'def maxVersionCode = 2100000000' 'versionCode ceiling guard must match Android''s 2.1e9 limit (TODO-414)'
 Require-Text 'fushi/android/app/build.gradle' $buildGradle 'output.versionCodeOverride = computed' 'versionCode must be the bounds-checked computed value (TODO-414)'
 
-$desktopWorkflow = Read-RepoFile '.github/workflows/release-desktop.yml'
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow '--build-number "${{ steps.channel.outputs.release_sequence }}"' 'desktop build number must use the shared release sequence'
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'flutter build windows --release' 'desktop workflow must still publish Windows'
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'flutter build macos --release' 'desktop workflow must publish macOS app zips'
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'flutter build ios --release --no-codesign' 'desktop workflow must publish unsigned iOS IPA artifacts without requiring Apple signing'
+Require-Text '.github/workflows/_build-windows.yml' $builds.windows 'flutter build windows --release' 'desktop workflow must still publish Windows'
+Require-Text '.github/workflows/_build-macos.yml' $builds.macos 'flutter build macos --release' 'desktop workflow must publish macOS app zips'
+Require-Text '.github/workflows/_build-ios.yml' $builds.ios 'flutter build ios --release --no-codesign' 'desktop workflow must publish unsigned iOS IPA artifacts without requiring Apple signing'
 Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'fushi-*-windows-setup.exe' 'desktop workflow must upload Windows installer assets'
 Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'fushi-*-macos-arm64.zip' 'desktop workflow must upload macOS (Apple Silicon) zip assets'
 Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'fushi-*-macos-arm64.dmg' 'desktop workflow must upload macOS (Apple Silicon) dmg assets for manual install'
@@ -239,51 +285,34 @@ Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'Publish m
 $innoScript = Read-RepoFile 'fushi/windows/installer/fushi.iss'
 Require-Text 'fushi/windows/installer/fushi.iss' $innoScript 'SignTool=fushisign' 'installer must be signed by ISCC SignTool so the extracted .tmp setup program is signed too (BUG-5515)'
 Require-Text 'fushi/windows/installer/fushi.iss' $innoScript 'SignedUninstaller=yes' 'generated unins000.exe must carry our signature (BUG-5515)'
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow '/DFushiSignTool' 'ISCC must be invoked with the SignTool define when signing credentials exist (BUG-5515)'
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow '/Sfushisign=' 'ISCC must receive the fushisign sign command (BUG-5515)'
+Require-Text '.github/workflows/_build-windows.yml' $builds.windows '/DFushiSignTool' 'ISCC must be invoked with the SignTool define when signing credentials exist (BUG-5515)'
+Require-Text '.github/workflows/_build-windows.yml' $builds.windows '/Sfushisign=' 'ISCC must receive the fushisign sign command (BUG-5515)'
 # ISCC 的 /S 签名命令里不能写字面引号：pwsh 7 把内嵌 " 转义成 \" 传给原生 exe，ISCC 不认反斜杠转义，
 # 脚本路径会多出前后两个 \。引号一律写成 Inno 的 $q。
-Forbid-Pattern '.github/workflows/release-desktop.yml' $desktopWorkflow '/Sfushisign=[^\r\n]*`"' 'ISCC /S sign-tool commands must quote with Inno $q; pwsh 7 escapes an embedded " as \" and ISCC keeps the backslashes (BUG-5515)' -Violation '/Sfushisign=sign.exe sign `"$f`"'
-Forbid-Pattern '.github/workflows/release-desktop.yml' $desktopWorkflow "-notlike 'unins\*\.exe'" 'installed-payload verification must not exempt the uninstaller from the signature check (BUG-5515)' -Violation '$_.Name -notlike ''unins*.exe'''
+Forbid-Pattern '.github/workflows/_build-windows.yml' $builds.windows '/Sfushisign=[^\r\n]*`"' 'ISCC /S sign-tool commands must quote with Inno $q; pwsh 7 escapes an embedded " as \" and ISCC keeps the backslashes (BUG-5515)' -Violation '/Sfushisign=sign.exe sign `"$f`"'
+Forbid-Pattern '.github/workflows/_build-windows.yml' $builds.windows "-notlike 'unins\*\.exe'" 'installed-payload verification must not exempt the uninstaller from the signature check (BUG-5515)' -Violation '$_.Name -notlike ''unins*.exe'''
 # Apple 签名链路：细粒度不变式由 fushi/test/tools/apple_signing_workflow_guard_test.dart
 # 守（每个 PR 都跑）。这里只锁发布策略层面的一条：手动 dispatch 那条门必须显式判事件。
 # develop 的 push debug 通道每次都传（2026-11-02 用户拍板，取代「发布序列 % 3 == 0 才传」），
 # 构建号 = 共享发布序列，沿 develop 单调递增；main 的 push 不传（序列低于 develop 已传号段）。
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow '[ "$GITHUB_EVENT_NAME" = workflow_dispatch ]' 'manual TestFlight upload must be gated on workflow_dispatch'
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'native/galgame_hook/tools/build_distribution.ps1 -RunTests' 'Windows releases must build the bundled offline galgame helper from the in-tree source'
-# BUG-1449: the helper is no longer shipped as zip + sidecar for the runtime to
-# unpack -- that layout left a second copy on disk that had to stay in sync with
-# the app, and "staying in sync" is exactly what broke in BUG-1448. Both Windows
-# workflows now unpack BOTH architectures into the build output at build time via
-# the shared install_into_bundle.ps1, so helper and app come out of one build.
-# Pin the bundle directory too: the archive-era `<config>\galgame_helper` payload
-# check could not tell Release from Debug, and unpacking into the wrong directory
-# ships an installer with no helper at all while the build stays green.
-# (The anti-regression side -- never copying zips back into galgame_helper/ --
-# lives in fushi/test/mining/gal_helper_bundled_as_plain_files_test.dart.)
-Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow 'install_into_bundle.ps1 -BundleDirectory "$PWD\fushi\build\windows\x64\runner\Release"' 'Windows release payload must unpack both helper architectures into the packaged Release bundle (BUG-1449)'
+Require-Text '.github/workflows/_build-ios.yml' $builds.ios '[ "$GITHUB_EVENT_NAME" = workflow_dispatch ]' 'manual TestFlight upload must be gated on workflow_dispatch'
 
-$multiplatformWorkflow = Read-RepoFile '.github/workflows/build-multiplatform.yml'
-Require-Text '.github/workflows/build-multiplatform.yml' $multiplatformWorkflow 'native/galgame_hook/tools/build_distribution.ps1 -RunTests' 'Windows CI must exercise the same bundled helper build as release'
-Require-Text '.github/workflows/build-multiplatform.yml' $multiplatformWorkflow 'install_into_bundle.ps1 -BundleDirectory "$PWD\fushi\build\windows\x64\runner\Debug"' 'Windows debug bundle must exercise the same build-time helper unpack as release (BUG-1449)'
+# Both modes package the same offline helper and Magpie. The install path
+# must use the same mode selector as the Windows Flutter build (BUG-1449).
+$windowsPath = '.github/workflows/_build-windows.yml'
+Require-Text $windowsPath $builds.windows 'BUILD_CONFIGURATION: ${{ inputs.mode == ''release'' && ''Release'' || ''Debug'' }}' 'the release installer must receive the Release payload, PR builds the Debug payload'
+Require-Text $windowsPath $builds.windows 'flutter build windows --debug' 'Windows PRs must build the Debug bundle'
+Require-Text $windowsPath $builds.windows 'uses: ./.github/actions/build-galgame-helper' 'Windows builds must include the offline helper'
+$helperPath = '.github/actions/build-galgame-helper/action.yml'
+$helper = Read-RepoFile $helperPath
+Require-Text $helperPath $helper 'native/galgame_hook/tools/build_distribution.ps1 -RunTests' 'Windows bundles must build the bundled offline galgame helper from the in-tree source'
+Require-Text $helperPath $helper 'install_into_bundle.ps1 -BundleDirectory "$PWD\fushi\build\windows\x64\runner\$env:BUILD_CONFIGURATION"' 'both helper architectures must be installed in the selected bundle (BUG-1449)'
 
-# BUG-1292: Magpie has no download path left, so the bundled slim archive is the
-# ONLY way window upscaling can ever install. If a Windows workflow stops
-# building or copying it, the build still goes green and every user gets
-# "Fushi installation is incomplete" at runtime -- exactly the class of silent
-# packaging regression this guard exists for. Same shape as the helper rules
-# above: build step + payload directory, in BOTH Windows workflows.
-$magpieBundleWorkflows = @{
-  '.github/workflows/release-desktop.yml'    = @{ Content = $desktopWorkflow; Payload = 'Release\magpie_bundle' }
-  '.github/workflows/build-multiplatform.yml' = @{ Content = $multiplatformWorkflow; Payload = 'Debug\magpie_bundle' }
-}
-foreach ($relativePath in $magpieBundleWorkflows.Keys) {
-  $entry = $magpieBundleWorkflows[$relativePath]
-  $content = $entry.Content
-  Require-Text $relativePath $content 'tools/build_magpie_slim.ps1' 'Windows bundles must build the slim Magpie archive from the in-tree script (BUG-1217/BUG-1292)'
-  Require-Text $relativePath $content $entry.Payload 'Windows bundle payload must contain magpie_bundle/ or window upscaling can never install (BUG-1292)'
-  Require-Text $relativePath $content 'Magpie-hibiki-slim-x64.zip.sha256' 'the bundled Magpie archive must ship with its sha256 sidecar; the installer refuses an unverified package (BUG-1292)'
-}
+# Magpie has no runtime download path. Missing the archive or its sidecar
+# makes upscaling unavailable after a successful install (BUG-1292).
+Require-Text $windowsPath $builds.windows 'tools/build_magpie_slim.ps1' 'Windows bundles must build the slim Magpie archive from the in-tree script (BUG-1217/BUG-1292)'
+Require-Text $windowsPath $builds.windows '$env:BUILD_CONFIGURATION\magpie_bundle' 'Windows bundle payload must contain magpie_bundle/ or window upscaling can never install (BUG-1292)'
+Require-Text $windowsPath $builds.windows 'Magpie-hibiki-slim-x64.zip.sha256' 'the bundled Magpie archive must ship with its sha256 sidecar; the installer refuses an unverified package (BUG-1292)'
 
 # release-server.yml (headless server) is a separate product line: no update
 # manifest; since 2026-11-24 it has the app's three channels (formal / beta / a

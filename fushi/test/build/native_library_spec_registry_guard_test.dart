@@ -1,4 +1,5 @@
 // tests-for-changes: .github/workflows/**
+// tests-for-changes: .github/actions/**
 // tests-for-changes: fushi/lib/**
 // tests-for-changes: native/*
 // tests-for-changes: native/*/*
@@ -209,10 +210,11 @@ void main() {
         p.join(repo, 'tool'),
       ).listSync(recursive: true).whereType<File>())
         if (f.path.endsWith('.sh') || f.path.endsWith('.ps1')) f,
-      for (final File f in Directory(
-        p.join(repo, '.github', 'workflows'),
-      ).listSync().whereType<File>())
-        if (f.path.endsWith('.yml')) f,
+      for (final String dir in <String>['workflows', 'actions'])
+        for (final File f in Directory(
+          p.join(repo, '.github', dir),
+        ).listSync(recursive: true).whereType<File>())
+          if (RegExp(r'\.(ya?ml|sh|ps1)$').hasMatch(f.path)) f,
     ];
     final List<String> stray = <String>[
       for (final File f in scripts)

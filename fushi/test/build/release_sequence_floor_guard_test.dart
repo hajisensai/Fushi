@@ -167,9 +167,15 @@ void main() {
     }
   });
 
+  // 桌面端的序号在共享通道 action 内解析，workflow 与 composite 必须一起守。
   final List<File> workflows = workflowsDir.existsSync()
       ? (workflowsDir
             .listSync()
+            .followedBy(
+              Directory(
+                '${workflowsDir.parent.path}/actions',
+              ).listSync(recursive: true),
+            )
             .whereType<File>()
             .where(
               (File f) => f.path.endsWith('.yml') || f.path.endsWith('.yaml'),
@@ -192,7 +198,7 @@ void main() {
       r'$(git rev-list';
 
   for (final File workflow in workflows) {
-    final String name = workflow.uri.pathSegments.last;
+    final String name = workflow.path;
     final List<String> lines = workflow.readAsLinesSync();
     for (int i = 0; i < lines.length; i++) {
       if (lines[i].contains(scriptCall)) viaScript.add('$name:${i + 1}');
@@ -202,6 +208,7 @@ void main() {
 
   test('守卫没跑空：扫到了走共享脚本的序号赋值点', () {
     expect(workflows, isNotEmpty, reason: '一个 workflow 都没扫到');
+    expect(viaScript, contains(contains('resolve-desktop-channel')));
     expect(
       viaScript,
       isNotEmpty,
@@ -238,7 +245,7 @@ void main() {
     // 顶格的 `- name:` 干扰边界判定。
     final List<String> offenders = <String>[];
     for (final File workflow in workflows) {
-      final String name = workflow.uri.pathSegments.last;
+      final String name = workflow.path;
       final List<String> lines = workflow.readAsLinesSync();
       for (int i = 0; i < lines.length; i++) {
         if (!lines[i].contains(scriptCall)) continue;

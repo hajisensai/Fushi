@@ -253,6 +253,8 @@ dependencies:
     path: ../packages/fushi_net_trust
 
 dev_dependencies:
+  # 工作流守卫解析触发器、复用 job 和本地 composite。
+  yaml: ^3.1.3
   # native_library_spec_registry_guard_test 逐项比对各绑定包的原生库 spec 与登记表；这两个包的 spec
   # 只经 fushi_engine 间接可达，测试直接 import 要显式声明。
   fushi_p2p:

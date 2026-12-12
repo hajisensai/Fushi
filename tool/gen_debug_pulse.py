@@ -74,7 +74,7 @@ PLATFORM_WORKFLOWS: Dict[str, str] = {
     "ios": "release-desktop.yml",
 }
 PLATFORMS: Tuple[str, ...] = ("android", "windows", "macos", "ios")
-# Jobs (names = job keys, none of them sets `name:`) whose outcome decides
+# Jobs whose outcome decides
 # whether a platform's package comes out of a run. Lets a refresh taken from
 # inside a still-running release run tell "this platform already failed" from
 # "still building" -- the run itself only completes after the refresh step.
@@ -194,7 +194,9 @@ def pick_run(runs: Sequence[dict]) -> Optional[dict]:
 def jobs_state(jobs: Sequence[dict], names: Sequence[str]) -> Optional[str]:
     """Platform state from the run's jobs; None = jobs say nothing (fall back
     to the run-level state)."""
-    rel = [j for j in jobs if j.get("name") in names]
+    # Reusable builds appear as "<caller> / <callee>" in the jobs API.
+    # Match the caller exactly, including older runs with inline jobs.
+    rel = [j for j in jobs if (j.get("name") or "").partition(" / ")[0] in names]
     if not rel:
         return None
     for j in rel:

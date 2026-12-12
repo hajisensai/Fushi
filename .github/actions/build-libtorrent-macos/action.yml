@@ -1,0 +1,90 @@
+name: Build embedded torrent bridge (macOS arm64 dylib, static)
+description: Build embedded torrent bridge (macOS arm64 dylib, static)
+inputs:
+  store-name:
+    description: Native artifact cache key
+    required: true
+outputs:
+  hit:
+    description: Whether the native artifact was restored
+    value: ${{ steps.torrent_store.outputs.hit }}
+runs:
+  using: composite
+  steps:
+    # 内置 torrent 引擎 bridge（libtorrent，vcpkg 静态链）arm64 dylib：Runner 的
+    # 「Bundle native libraries」构建阶段（fushi/macos/bundle_native_libs.sh）
+    # copy-if-present 进 Contents/Frameworks。此前 macOS 从没编过它，app 把 macOS 算作
+    # 支持内置引擎的平台、加载失败后却只能判不可用（BUG-2865）。持久库与
+    # 命中时整段 vcpkg 冷编跳过，
+    # ABI 校验、出包核对与 FFI 测试照跑在还原出来的 dylib 上。
+    - name: Restore torrent bridge dylib from native artifact store
+      id: torrent_store
+      if: ${{ !cancelled() }}
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: ./.github/actions/native-artifact-store
+      with:
+        mode: restore
+        name: ${{ inputs.store-name }}
+        path: native/fushi_torrent/prebuilt/macos
+
+    - name: Resolve vcpkg cache identity (macOS torrent)
+      id: vcpkg_cache_id_macos
+      if: ${{ !cancelled() && steps.torrent_store.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      shell: bash
+      run: |
+        set -euo pipefail
+        image="${ImageVersion:-unknown-image}"
+        image="$(echo "$image" | tr -c '0-9A-Za-z._-' '-')"
+        echo "vcpkg cache identity (runner ImageVersion): $image"
+        echo "image=$image" >> "$GITHUB_OUTPUT"
+
+    - name: Cache vcpkg source distfiles (libtorrent macos)
+      id: torrent_vcpkg_downloads
+      if: ${{ !cancelled() && steps.vcpkg_cache_id_macos.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ${{ runner.temp }}/vcpkg-downloads
+          !${{ runner.temp }}/vcpkg-downloads/tools
+        key: ${{ runner.os }}-vcpkg-downloads-libtorrent-macos-v1-${{ steps.vcpkg_cache_id_macos.outputs.image }}
+        restore-keys: |
+          ${{ runner.os }}-vcpkg-downloads-libtorrent-macos-v1-
+
+    - name: Cache vcpkg binary archives (libtorrent macos)
+      id: torrent_vcpkg_archives
+      if: ${{ !cancelled() && steps.vcpkg_cache_id_macos.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/vcpkg/archives
+        key: ${{ runner.os }}-vcpkg-libtorrent-osx-fushi-v1-${{ steps.vcpkg_cache_id_macos.outputs.image }}-${{ hashFiles('native/fushi_torrent/vcpkg.json', 'native/fushi_torrent/vcpkg-ports/**', 'native/fushi_torrent/vcpkg-triplets/**') }}
+        restore-keys: |
+          ${{ runner.os }}-vcpkg-libtorrent-osx-fushi-v1-${{ steps.vcpkg_cache_id_macos.outputs.image }}
+
+    - name: Build embedded torrent bridge (macOS arm64 dylib, static)
+      id: torrent_build
+      if: ${{ !cancelled() && steps.torrent_store.outcome == 'success' && (steps.torrent_store.outputs.hit == 'true' || (steps.torrent_vcpkg_downloads.outcome == 'success' && steps.torrent_vcpkg_archives.outcome == 'success')) }}
+      shell: bash
+      env:
+        VCPKG_DOWNLOADS: ${{ runner.temp }}/vcpkg-downloads
+        STORE_HIT: ${{ steps.torrent_store.outputs.hit }}
+      run: |
+        set -euo pipefail
+        if [ "$STORE_HIT" != "true" ]; then
+          vcpkg_root="${VCPKG_INSTALLATION_ROOT:-}"
+          if [ ! -f "$vcpkg_root/scripts/buildsystems/vcpkg.cmake" ]; then
+            # 镜像没带 vcpkg 时自取（build_macos_dylib.sh 会按 vcpkg.json 的 baseline 补 fetch）。
+            vcpkg_root="$RUNNER_TEMP/vcpkg"
+            git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$vcpkg_root"
+            "$vcpkg_root/bootstrap-vcpkg.sh" -disableMetrics
+          fi
+          mkdir -p "$VCPKG_DOWNLOADS"
+          bash native/fushi_torrent/build_macos_dylib.sh "$vcpkg_root"
+        fi
+        bash .github/scripts/verify_torrent_abi.sh native/fushi_torrent/prebuilt/macos/libfushi_torrent_ffi.dylib nm

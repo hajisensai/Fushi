@@ -39,7 +39,7 @@ try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 $root = Split-Path -Parent $PSScriptRoot
 
 # --- flutter 可执行文件 ----------------------------------------------------
-# 版本的唯一真相源是 fushi/.fvmrc（守卫 fushi/test/build/flutter_version_single_source_guard_test.dart
+# 版本的唯一真相源是 fushi/.fvmrc（守卫 fushi/test/build/toolchain_pins_guard_test.dart
 # 钉死它与 CI 同版）。按版本号找 SDK，绝不静默回退到 PATH 上版本不符的旧 flutter ——
 # 旧版本编不过本仓，pub get 还会把 lockfile 切走。
 # 顺序：FUSHI_FLUTTER（显式覆盖，不校验版本）> fvm 缓存 > 常见安装目录 > PATH 上版本相符的 flutter。

@@ -15,6 +15,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// 从当前 cwd 向上找含 .github/workflows/release-desktop.yml 的仓库根。
 Directory _repoRoot() {
   var dir = Directory.current;
@@ -37,20 +39,18 @@ Directory _repoRoot() {
 void main() {
   final root = _repoRoot();
   final workflow = File('${root.path}/.github/workflows/release-desktop.yml');
-  final String content = workflow.existsSync()
-      ? workflow.readAsStringSync()
-      : '';
-
+  final List<YamlMap> steps = workflowSteps('release-desktop.yml', 'windows');
   const String crtStepName = 'Bundle VC++ CRT runtime into Windows bundle';
   const String isccStepName = 'Compile installer (Inno Setup)';
 
+  final String content = steps.stepRun(crtStepName);
   test('release-desktop.yml 存在', () {
     expect(workflow.existsSync(), isTrue, reason: '缺 ${workflow.path}');
   });
 
   test('Windows job 含「打包 VC++ CRT 运行库」步骤', () {
     expect(
-      content.contains(crtStepName),
+      steps.namedStep(crtStepName)['name'] == crtStepName,
       isTrue,
       reason:
           '缺 "$crtStepName" 步骤：安装包不打包 CRT，旧 redist 机器会以 '
@@ -85,8 +85,8 @@ void main() {
   });
 
   test('CRT 拷贝步骤必须排在编译安装包（ISCC）之前', () {
-    final crtIdx = content.indexOf(crtStepName);
-    final isccIdx = content.indexOf(isccStepName);
+    final crtIdx = steps.stepIndex(crtStepName);
+    final isccIdx = steps.stepIndex(isccStepName);
     expect(crtIdx, greaterThanOrEqualTo(0), reason: '缺 CRT 步骤');
     expect(isccIdx, greaterThanOrEqualTo(0), reason: '缺 ISCC 步骤');
     expect(

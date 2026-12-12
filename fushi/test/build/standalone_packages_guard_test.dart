@@ -311,9 +311,10 @@ void main() {
     );
     expect(analyze, contains('analyze --fatal-infos'));
 
+    final Map<String, CiWorkflow> workflows = readCiWorkflows('..');
     for (final MapEntry<String, bool> e in _analyzeSteps.entries) {
       final List<CiStep> steps = _analyzeStepsOf(
-        parseCiWorkflow(e.key.split('/').last, read(e.key)),
+        workflows[e.key.split('/').last]!,
       );
       expect(
         steps,

@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../helpers/source_guard.dart';
 
 /// 守卫：Flutter 3.50 起 Android 工具链下限是 Gradle 9.5.0 / AGP 9.3.1 / KGP 2.4.20
@@ -140,16 +142,18 @@ void main() {
     final RegExp runsGradle = RegExp(
       r'flutter build (apk|appbundle)|gradlew|fushi/android|--platform=android',
     );
-    final RegExp javaVersion = RegExp(r'''java-version:\s*['"]?(\d+)['"]?''');
     final List<String> gradleWorkflows = <String>[];
     final List<String> offenders = <String>[];
     for (final File f in workflows) {
-      final String text = f.readAsStringSync().replaceAll('\r\n', '\n');
-      if (!runsGradle.hasMatch(text)) continue;
-      gradleWorkflows.add(f.uri.pathSegments.last);
-      for (final RegExpMatch m in javaVersion.allMatches(text)) {
-        if (int.parse(m.group(1)!) < 21) {
-          offenders.add('${f.path}: ${m.group(0)}');
+      final String file = f.uri.pathSegments.last;
+      if (isBuildWorkflow(file)) continue;
+      final List<YamlMap> steps = allWorkflowSteps(file);
+      if (!runsGradle.hasMatch(steps.join('\n'))) continue;
+      gradleWorkflows.add(file);
+      for (final YamlMap step in steps) {
+        final Object? java = step['with']?['java-version'];
+        if (java != null && int.parse(java.toString()) < 21) {
+          offenders.add('$file: $java');
         }
       }
     }

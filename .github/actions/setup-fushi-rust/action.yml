@@ -1,0 +1,35 @@
+name: Set up Fushi Rust
+description: Install the repository toolchain and only this build's extra targets.
+inputs:
+  targets:
+    description: Comma-separated Rust target triples
+    default: ''
+outputs:
+  toolchain:
+    description: Rust channel selected by rust-toolchain.toml
+    value: ${{ steps.rust.outputs.toolchain }}
+  cargo_ndk:
+    description: cargo-ndk version shared with native-store-names
+    value: ${{ steps.rust.outputs.cargo_ndk }}
+runs:
+  using: composite
+  steps:
+    - name: Install Rust from rust-toolchain.toml
+      id: rust
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        set -euo pipefail
+        source .github/actions/setup-fushi-rust/pins.sh
+        # rustup reads the profile and components from the root TOML. Do not
+        # override the toolchain of later builds (notably fushi_anki_sync).
+        rustup show active-toolchain
+        if [ -n "$TARGETS" ]; then
+          IFS=, read -r -a targets <<< "$TARGETS"
+          rustup target add --toolchain "$P2P_RUST" "${targets[@]}"
+        fi
+        rustup run "$P2P_RUST" cargo --version
+        echo "toolchain=$P2P_RUST" >> "$GITHUB_OUTPUT"
+        echo "cargo_ndk=$CARGO_NDK" >> "$GITHUB_OUTPUT"

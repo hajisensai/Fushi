@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/galgame_helper_installer.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/workflow_yaml.dart';
+
 /// 绕过当前 zone 的 [IOOverrides]，用于测试里给某一个路径套读取观察器，其余路径仍走真实 IO。
 base class _DirectIoOverrides extends IOOverrides {}
 
@@ -576,12 +578,14 @@ void main() {
     final String packScript = File(
       '../native/galgame_hook/tools/build_distribution.ps1',
     ).readAsStringSync();
-    final String debugWorkflow = File(
-      '../.github/workflows/build-multiplatform.yml',
-    ).readAsStringSync();
-    final String releaseWorkflow = File(
-      '../.github/workflows/release-desktop.yml',
-    ).readAsStringSync();
+    final String debugWorkflow = workflowRuns(
+      'build-multiplatform.yml',
+      'windows',
+    );
+    final String releaseWorkflow = workflowRuns(
+      'release-desktop.yml',
+      'windows',
+    );
     final String installer = File(
       'windows/installer/fushi.iss',
     ).readAsStringSync();

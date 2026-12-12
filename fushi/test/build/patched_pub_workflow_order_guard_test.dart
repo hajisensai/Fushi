@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../../tool/test_flow/ci_workflows.dart' as ci;
 
 /// 根 pubspec 用 path override 把打过补丁的第三方包指到 `.dart_tool/fushi_patched/`
@@ -243,9 +245,13 @@ runs:
     for (final File f in Directory(
       '$root/.github/workflows',
     ).listSync().whereType<File>().where((File f) => f.path.endsWith('.yml'))) {
-      final String text = f.readAsStringSync().replaceAll('\r\n', '\n');
-      final String name = f.path.replaceAll(r'\', '/').split('/').last;
-      final Map<String, List<CiStep>> jobs = workflowJobs(text);
+      final String name = f.uri.pathSegments.last;
+      if (isBuildWorkflow(name)) continue;
+      final Map<String, List<CiStep>> jobs = {
+        for (final String id
+            in (workflowYaml(name)['jobs'] as YamlMap).keys.cast<String>())
+          id: workflowDirectSteps(name, id).map(_step).toList(),
+      };
       for (final MapEntry<String, List<CiStep>> job in jobs.entries) {
         final List<FlatStep> flat = expandSteps(job.value, acts, repoFile);
         if (!flat.any((FlatStep s) => firstResolve(s.script) != null)) continue;
@@ -448,8 +454,8 @@ String _shell(String script) => script
     .join('\n')
     .replaceAll(RegExp(r'\\\n'), ' ')
     .replaceAllMapped(
-      RegExp(r"(\s-[A-Za-z]*c\s+|\s-Command\s+)?'[^'\n]*'"),
-      (Match m) => m.group(1) != null ? m.group(0)! : "''",
+      RegExp(r"(?:\s-[A-Za-z]*c\s+|\s-Command\s+)?'[^'\n]*'"),
+      (Match m) => m[0]!.startsWith("'") ? "''" : m[0]!,
     );
 
 /// Offset (in [_shell] of [script]) of the first command that resolves the
@@ -630,121 +636,24 @@ List<String> jobsResolvingBeforePatches(
       j.key,
 ];
 
-/// `jobs:` of a workflow: job id -> steps.
+/// In-memory mutation fixtures use the same step decoder as the real jobs.
 Map<String, List<CiStep>> workflowJobs(String workflow) {
-  final Map<String, List<CiStep>> jobs = <String, List<CiStep>>{};
-  final List<String> lines = workflow.replaceAll('\r\n', '\n').split('\n');
-  bool inJobs = false;
-  String? job;
-  for (int i = 0; i < lines.length; i++) {
-    final String line = lines[i];
-    if (RegExp(r'^jobs:\s*$').hasMatch(line)) {
-      inJobs = true;
-      continue;
-    }
-    if (!inJobs) continue;
-    if (RegExp(r'^\S').hasMatch(line) && !line.startsWith('#')) {
-      inJobs = false;
-      continue;
-    }
-    final RegExpMatch? j = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$').firstMatch(line);
-    if (j != null) {
-      job = j.group(1);
-      jobs[job!] = <CiStep>[];
-      continue;
-    }
-    if (job != null && RegExp(r'^    steps:\s*$').hasMatch(line)) {
-      final (List<CiStep> steps, int next) = _steps(lines, i + 1, 4);
-      jobs[job]!.addAll(steps);
-      i = next - 1;
-    }
-  }
-  return jobs;
+  final YamlMap jobs = loadYaml(workflow)['jobs'] as YamlMap;
+  return <String, List<CiStep>>{
+    for (final String job in jobs.keys.cast<String>())
+      job: (jobs[job]['steps'] as YamlList).cast<YamlMap>().map(_step).toList(),
+  };
 }
 
-/// `runs: steps:` of a composite action.
-List<CiStep> actionSteps(String action) {
-  final List<String> lines = action.replaceAll('\r\n', '\n').split('\n');
-  for (int i = 0; i < lines.length; i++) {
-    if (RegExp(r'^  steps:\s*$').hasMatch(lines[i])) {
-      return _steps(lines, i + 1, 2).$1;
-    }
-  }
-  return <CiStep>[];
-}
+List<CiStep> actionSteps(String action) =>
+    (loadYaml(action)['runs']['steps'] as YamlList)
+        .cast<YamlMap>()
+        .map(_step)
+        .toList();
 
-int _indent(String l) => l.length - l.trimLeft().length;
-
-/// Step items below a `steps:` key indented [keyIndent]; returns them and the
-/// index of the first line past the list.
-(List<CiStep>, int) _steps(List<String> lines, int from, int keyIndent) {
-  final List<List<String>> items = <List<String>>[];
-  int i = from;
-  int? itemIndent;
-  for (; i < lines.length; i++) {
-    final String l = lines[i];
-    if (l.trim().isEmpty || l.trimLeft().startsWith('#')) {
-      if (items.isNotEmpty) items.last.add(l);
-      continue;
-    }
-    final int ind = _indent(l);
-    if (ind <= keyIndent && !l.trimLeft().startsWith('- ')) break;
-    if (ind < keyIndent) break;
-    if (l.trimLeft().startsWith('- ') &&
-        (itemIndent == null || ind == itemIndent)) {
-      itemIndent ??= ind;
-      items.add(<String>[l]);
-      continue;
-    }
-    if (itemIndent != null && ind <= itemIndent) break;
-    if (items.isNotEmpty) items.last.add(l);
-  }
-  return (<CiStep>[for (final List<String> it in items) _step(it)], i);
-}
-
-/// The `run:` script (inline or block scalar), `uses:`, `if:` and
-/// `working-directory:` of one step item.
-CiStep _step(List<String> item) {
-  // Make the `- ` item marker a plain key indent, so every key has the same indent.
-  final List<String> ls = <String>[
-    item.first.replaceFirst('- ', '  '),
-    ...item.skip(1),
-  ];
-  final int keyIndent = _indent(ls.first);
-  String run = '';
-  String? uses;
-  String cond = '';
-  String workDir = '';
-  for (int i = 0; i < ls.length; i++) {
-    final String l = ls[i];
-    if (_indent(l) != keyIndent) continue;
-    final RegExpMatch? u = RegExp(r'^\s*uses:\s*(\S+)').firstMatch(l);
-    if (u != null) uses = u.group(1);
-    final RegExpMatch? c = RegExp(r'^\s*if:\s*(.*)$').firstMatch(l);
-    // 只认 if 的「选择」部分：`!cancelled()` / `success()` /
-    // `steps.<id>.outcome == 'success'` 只管 job 内先后
-    // （tool/test_flow/ci_step_independence.dart），备补丁步与解析步点名同一条
-    // 先后链时仍是「同一个条件」。
-    if (c != null) cond = ci.ciConditionSelection(c.group(1)!.trim()) ?? '';
-    final RegExpMatch? w = RegExp(
-      r'^\s*working-directory:\s*(\S+)',
-    ).firstMatch(l);
-    if (w != null) {
-      workDir = w.group(1)!.replaceAll(RegExp(r'''^["']|["']$'''), '');
-    }
-    final RegExpMatch? r = RegExp(r'^\s*run:\s*(.*)$').firstMatch(l);
-    if (r == null) continue;
-    final String head = r.group(1)!.trim();
-    if (head.isNotEmpty && !RegExp(r'^[|>][-+0-9]*$').hasMatch(head)) {
-      run = head;
-      continue;
-    }
-    final List<String> body = <String>[];
-    for (int k = i + 1; k < ls.length; k++) {
-      if (ls[k].trim().isNotEmpty && _indent(ls[k]) <= keyIndent) break;
-      body.add(ls[k]);
-    }
-    run = body.join('\n');
-  }
-  return CiStep(run: run, uses: uses, cond: cond, workDir: workDir);
-}
+CiStep _step(YamlMap step) => CiStep(
+  run: step['run'] as String? ?? '',
+  uses: step['uses'] as String?,
+  cond: ci.ciConditionSelection(step['if']?.toString()) ?? '',
+  workDir: step['working-directory'] as String? ?? '',
+);

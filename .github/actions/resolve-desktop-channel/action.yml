@@ -1,0 +1,244 @@
+name: Resolve desktop release channel
+description: Resolve desktop release channel
+outputs:
+  channel:
+    description: channel
+    value: ${{ steps.channel.outputs.channel }}
+  tag:
+    description: tag
+    value: ${{ steps.channel.outputs.tag }}
+  publish_tag:
+    description: publish_tag
+    value: ${{ steps.channel.outputs.publish_tag }}
+  rolling_debug:
+    description: rolling_debug
+    value: ${{ steps.channel.outputs.rolling_debug }}
+  name:
+    description: name
+    value: ${{ steps.channel.outputs.name }}
+  prerelease:
+    description: prerelease
+    value: ${{ steps.channel.outputs.prerelease }}
+  make_latest:
+    description: make_latest
+    value: ${{ steps.channel.outputs.make_latest }}
+  publish_managed_release:
+    description: publish_managed_release
+    value: ${{ steps.channel.outputs.publish_managed_release }}
+  publish_manifest:
+    description: publish_manifest
+    value: ${{ steps.channel.outputs.publish_manifest }}
+  manifest_channel:
+    description: manifest_channel
+    value: ${{ steps.channel.outputs.manifest_channel }}
+  build_version_name:
+    description: build_version_name
+    value: ${{ steps.channel.outputs.build_version_name }}
+  apple_build_version_name:
+    description: apple_build_version_name
+    value: ${{ steps.channel.outputs.apple_build_version_name }}
+  release_sequence:
+    description: release_sequence
+    value: ${{ steps.channel.outputs.release_sequence }}
+  body:
+    description: body
+    value: ${{ steps.channel.outputs.body }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve desktop release channel
+      id: channel
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        INPUT_CHANNEL: ${{ github.event.inputs.channel }}
+        INPUT_BUILD_ONLY: ${{ github.event.inputs.build_only }}
+        INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
+        INPUT_RELEASE_NAME: ${{ github.event.inputs.release_name }}
+        RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
+        RELEASE_IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        RELEASE_BODY: ${{ github.event.release.body }}
+      run: |
+        set -euo pipefail
+        VERSION=$(grep '^version:' fushi/pubspec.yaml | sed 's/version: *//;s/+.*//')
+        RELEASE_SEQUENCE=$(bash tool/release_sequence.sh)
+        if ! [[ "$RELEASE_SEQUENCE" =~ ^[0-9]+$ ]] || [ "$RELEASE_SEQUENCE" -le 0 ]; then
+          echo "::error title=Invalid release sequence::Expected positive git rev-list count, got $RELEASE_SEQUENCE"
+          exit 1
+        fi
+        SHORT_SHA="${GITHUB_SHA::7}"
+        EVENT="${GITHUB_EVENT_NAME}"
+        CHANNEL="${INPUT_CHANNEL:-}"
+        TAG="${INPUT_TAG_NAME:-}"
+        NAME="${INPUT_RELEASE_NAME:-}"
+        # BUG-2088：正式版/测试版**真实更新公告**的来源。此前 BODY 只有一行模板，
+        # 而 NOTES 就是它——实测 v2.1.1 的 latest-stable.json 里 notes 是
+        # 「Manual formal release from bridge/auto-migrate-download @ 4d1c8f4.」，
+        # 而 GitHub 上那份正文有 3613 字：**应用内更新弹窗给用户看的一直是占位符**。
+        # 约定：公告写在 docs/release-notes/<语义版本>.md，正式/测试通道自动取用；
+        # 手动发 GitHub Release 时优先用 Release 正文（那才是当场写的那份）。
+        # debug 通道不取——滚动开发构建挂完整 changelog 会误导。
+        NOTES_FILE="docs/release-notes/${VERSION}.md"
+        BODY=""
+        PRERELEASE=true
+        MAKE_LATEST=false
+        PUBLISH_MANAGED_RELEASE=false
+        # BUG-869: manifest-only publish flag decoupled from
+        # PUBLISH_MANAGED_RELEASE (see release.yml) so the `release` event can
+        # emit latest-stable.json without re-touching the manual Release.
+        PUBLISH_MANIFEST=false
+        MANIFEST_CHANNEL=""
+
+        case "$EVENT" in
+          push)
+            CHANNEL=debug
+            TAG="${TAG:-v${VERSION}-debug.${RELEASE_SEQUENCE}+${SHORT_SHA}}"
+            NAME="${NAME:-Fushi desktop debug ${VERSION} (${SHORT_SHA})}"
+            BODY="Automated desktop debug-channel build from ${GITHUB_REF_NAME} @ ${SHORT_SHA}. Push releases are always prerelease and never Latest."
+            PUBLISH_MANAGED_RELEASE=true
+            ;;
+          workflow_dispatch)
+            case "$CHANNEL" in
+              debug)
+                TAG="${TAG:-v${VERSION}-debug.${RELEASE_SEQUENCE}+${SHORT_SHA}}"
+                NAME="${NAME:-Fushi desktop debug ${VERSION} (${SHORT_SHA})}"
+                BODY="Manual desktop debug-channel build from ${GITHUB_REF_NAME} @ ${SHORT_SHA}. Debug releases are prerelease and never Latest."
+                ;;
+              beta)
+                TAG="${TAG:-v${VERSION}-beta.${RELEASE_SEQUENCE}}"
+                NAME="${NAME:-Fushi ${VERSION} beta ${RELEASE_SEQUENCE}}"
+                BODY="Manual desktop beta/test build from ${GITHUB_REF_NAME} @ ${SHORT_SHA}. Beta/test releases are prerelease and never Latest."
+                if [ -f "$NOTES_FILE" ]; then BODY="$(cat "$NOTES_FILE")"; fi
+                ;;
+              formal)
+                TAG="${TAG:-v${VERSION}}"
+                NAME="${NAME:-Fushi ${VERSION}}"
+                BODY="Manual desktop formal release from ${GITHUB_REF_NAME} @ ${SHORT_SHA}."
+                if [ -f "$NOTES_FILE" ]; then BODY="$(cat "$NOTES_FILE")"; fi
+                PRERELEASE=false
+                MAKE_LATEST=true
+                ;;
+              *)
+                echo "::error title=Invalid release channel::Use debug, beta, or formal."
+                exit 1
+                ;;
+            esac
+            PUBLISH_MANAGED_RELEASE=true
+            ;;
+          release)
+            CHANNEL=github-release
+            # 手动发 GitHub Release：正文就是当场写的公告，优先用它；留空（先建空
+            # Release 再补正文）时回落到仓库里的公告文件。
+            BODY="${RELEASE_BODY:-}"
+            if [ -z "$BODY" ] && [ -f "$NOTES_FILE" ]; then BODY="$(cat "$NOTES_FILE")"; fi
+            TAG="${RELEASE_TAG_NAME:-${GITHUB_REF_NAME}}"
+            # BUG-869: a manually-published NON-prerelease Release IS the formal
+            # stable release → emit latest-stable.json (with releaseSequence) for
+            # in-China stable clients. Manifest-only; never touches the Release.
+            if [ "${RELEASE_IS_PRERELEASE}" = "false" ]; then
+              MANIFEST_CHANNEL=formal
+              PUBLISH_MANIFEST=true
+              PRERELEASE=false
+            fi
+            ;;
+          *)
+            echo "::error title=Unsupported event::$EVENT is not a desktop release event."
+            exit 1
+            ;;
+        esac
+
+        # BUG-869: push / workflow_dispatch unchanged — MANIFEST_CHANNEL follows
+        # CHANNEL and manifest publishes whenever the managed release does.
+        if [ -z "$MANIFEST_CHANNEL" ]; then MANIFEST_CHANNEL="$CHANNEL"; fi
+        if [ "$PUBLISH_MANAGED_RELEASE" = true ]; then PUBLISH_MANIFEST=true; fi
+
+        # build_only：出候选包给人测，但**什么都不发布**。与 release.yml 的同名
+        # 开关成对，语义必须一致——两条 workflow 同 tag 共用一个 concurrency 组、
+        # 产出的是同一个 release 的不同平台资产，一边发一边不发会造出「只有一半
+        # 平台的正式版」，比两边都不发更糟。
+        #
+        # 四个平台和 publish 都读本步骤的判定，入口的 job 级门也必须跳过发布。
+        if [ "$INPUT_BUILD_ONLY" = "true" ]; then
+          PUBLISH_MANAGED_RELEASE=false
+          PUBLISH_MANIFEST=false
+          echo "::notice title=Build-only run::Channel '$CHANNEL' artifacts will be built and uploaded to this workflow run, but no GitHub Release and no update manifest will be published."
+        fi
+
+        BUILD_VERSION_NAME="$VERSION"
+        case "$CHANNEL" in
+          debug)
+            if ! [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*-debug\.[0-9]+\+[0-9A-Fa-f]{7,40}$ ]]; then
+              echo "::error title=Invalid debug tag::Use v<version>-debug.<sequence>+<short-sha>, not debug-<sha>."
+              exit 1
+            fi
+            ;;
+          beta)
+            if ! [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*-beta\.[0-9]+$ ]]; then
+              echo "::error title=Invalid beta tag::Use v<version>-beta.<sequence>."
+              exit 1
+            fi
+            ;;
+          formal)
+            if ! [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
+              echo "::error title=Invalid formal tag::Use v<version>."
+              exit 1
+            fi
+            ;;
+        esac
+        # BUG-1836：版本名对**所有版本 tag** 派生，不再只认 debug tag。
+        # 此前 beta 走的是 pubspec 的裸 `$VERSION`，于是 beta 包在任何来源里都
+        # 自称 `2.2.1`——「运行中代码版本」这条证据在 beta 上退化成常量，
+        # BUG-1786 的「判据恒为真」与 BUG-1836 的「手动救援判失败」在 beta 通道
+        # 全都还活着。这里与 release.yml（Android）对齐，那边一直是 tag 派生。
+        # 仍保留正则守门：`release` 事件的 tag 未经格式校验（可能是
+        # `debug-rolling` 这类），无条件 ${TAG#v} 会让 --build-name 拿到非版本串
+        # 直接构建失败。
+        if [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*(-[0-9A-Za-z]+\.[0-9]+)?(\+[0-9A-Fa-f]{7,40})?$ ]]; then
+          BUILD_VERSION_NAME="${TAG#v}"
+          BUILD_VERSION_NAME="${BUILD_VERSION_NAME%%+*}"
+        fi
+        # Apple 只接受「至多三段非负整数」的 CFBundleShortVersionString
+        # （`fushi/ios/Runner/Info.plist` = $(FLUTTER_BUILD_NAME)），
+        # `2.2.1-beta.30` 会在 altool --validate-app 阶段直接被拒。iOS 的
+        # --build-name 因此单独剥掉预发布段；FUSHI_BUILD_VERSION 不受影响，
+        # 仍注入完整版本名。
+        APPLE_BUILD_VERSION_NAME="${BUILD_VERSION_NAME%%-*}"
+
+        # TODO-1049: the debug channel publishes to ONE fixed rolling GitHub
+        # Release tag (`debug-rolling`) instead of a new
+        # v<version>-debug.<seq> tag per push, so debug builds stop piling up
+        # prereleases that bury the formal/beta entries. PUBLISH_TAG is the git
+        # tag the GitHub Release actually uses; TAG stays the versioned/seq tag
+        # the client compares (manifest `tag` field) and that names the
+        # installer. beta/formal are unchanged: their release IS the version
+        # tag. Mirrors release.yml so Android + desktop land on the same
+        # rolling release for the same commit.
+        # BUG-1481: per product family; the bridge (`app.hibiki.reader`) keeps
+        # the historical `debug-rolling`. Must match release.yml.
+        ROLLING_DEBUG_TAG=fushi-debug-rolling
+        if [ "$CHANNEL" = debug ]; then
+          PUBLISH_TAG="$ROLLING_DEBUG_TAG"
+          ROLLING_DEBUG=true
+        else
+          PUBLISH_TAG="$TAG"
+          ROLLING_DEBUG=false
+        fi
+
+        {
+          echo "channel=$CHANNEL"
+          echo "tag=$TAG"
+          echo "publish_tag=$PUBLISH_TAG"
+          echo "rolling_debug=$ROLLING_DEBUG"
+          echo "name=$NAME"
+          echo "prerelease=$PRERELEASE"
+          echo "make_latest=$MAKE_LATEST"
+          echo "publish_managed_release=$PUBLISH_MANAGED_RELEASE"
+          echo "publish_manifest=$PUBLISH_MANIFEST"
+          echo "manifest_channel=$MANIFEST_CHANNEL"
+          echo "build_version_name=$BUILD_VERSION_NAME"
+          echo "apple_build_version_name=$APPLE_BUILD_VERSION_NAME"
+          echo "release_sequence=$RELEASE_SEQUENCE"
+          echo "body<<EOF"
+          echo "$BODY"
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"

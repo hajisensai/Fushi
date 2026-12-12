@@ -17,6 +17,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../helpers/source_guard.dart';
 
 String _read(String path) =>
@@ -67,7 +69,7 @@ void main() {
   });
 
   test('CI 往 FushiWidgets.xcconfig 追加的是手动签名四件套', () {
-    final String workflow = _read('../.github/workflows/release-desktop.yml');
+    final String workflow = workflowRuns('release-desktop.yml', 'ios');
     final int at = workflow.indexOf(
       '} >> fushi/ios/Flutter/FushiWidgets.xcconfig',
     );

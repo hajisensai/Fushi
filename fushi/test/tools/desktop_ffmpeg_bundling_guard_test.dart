@@ -21,6 +21,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 const List<String> _desktopPlatforms = <String>['windows', 'macos', 'linux'];
 
 Directory _repoRoot() {
@@ -39,45 +41,17 @@ Directory _repoRoot() {
   );
 }
 
-/// 把 workflow 切成 `job 名 -> 该 job 的正文行`。
-///
-/// job 头是 `jobs:` 之下缩进 2 空格的 `<名>:`；下一个同级头即上一个 job 的结束。
-/// 用行扫描而非 YAML 解析，与仓库里其它源码扫描守卫一致。
-Map<String, List<String>> _splitJobs(List<String> lines) {
-  final RegExp jobHeader = RegExp(r'^  ([A-Za-z][A-Za-z0-9_-]*):\s*$');
-  final Map<String, List<String>> jobs = <String, List<String>>{};
-  final int jobsAt = lines.indexWhere((String l) => l.trimRight() == 'jobs:');
-  if (jobsAt < 0) fail('release-desktop.yml 里找不到顶层 `jobs:`');
-
-  String? current;
-  for (int i = jobsAt + 1; i < lines.length; i++) {
-    final RegExpMatch? m = jobHeader.firstMatch(lines[i]);
-    if (m != null) {
-      current = m.group(1)!;
-      jobs[current] = <String>[];
-      continue;
-    }
-    if (current != null) jobs[current]!.add(lines[i]);
-  }
-  return jobs;
-}
-
 void main() {
   final Directory root = _repoRoot();
-  final File workflow = File(
-    '${root.path}/.github/workflows/release-desktop.yml',
-  );
-
+  const String file = 'release-desktop.yml';
   group('桌面发布随包统一 FFmpeg 守卫（BUG-1420 / BUG-1421）', () {
     test('每个构建桌面 release 的 job 都验证随包的 ffmpeg 与 ffprobe', () {
-      final Map<String, List<String>> jobs = _splitJobs(
-        workflow.readAsLinesSync(),
-      );
+      final YamlMap jobs = workflowYaml(file)['jobs'] as YamlMap;
       final List<String> problems = <String>[];
       int desktopJobsSeen = 0;
 
-      jobs.forEach((String jobName, List<String> body) {
-        final String text = body.join('\n');
+      for (final String jobName in jobs.keys.cast<String>()) {
+        final String text = workflowRuns(file, jobName);
         for (final String platform in _desktopPlatforms) {
           if (!RegExp('flutter build $platform --release').hasMatch(text)) {
             continue;
@@ -104,7 +78,7 @@ void main() {
             );
           }
         }
-      });
+      }
 
       expect(
         desktopJobsSeen,

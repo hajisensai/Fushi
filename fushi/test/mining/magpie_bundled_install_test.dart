@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/magpie_installer.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/workflow_yaml.dart';
 import '../helpers/source_guard.dart';
 
 /// 造一个内容合法的最小 Magpie 包：三个必需根文件 + effects 目录。
@@ -237,72 +238,35 @@ void main() {
       final List<String> callers = <String>[];
 
       for (final File file in _workflowFiles()) {
-        // 注释判定走共享等长掩码（YAML / PowerShell 的 `#`）：行号与列宽同原文
-        // 一一对应，下面按行号定位 step 边界的逻辑不受影响。
-        final List<String> lines = maskHashComments(
-          file.readAsStringSync(),
-        ).split('\n');
-        for (int index = 0; index < lines.length; index++) {
-          final String line = lines[index];
-          if (!line.contains(scriptPath)) continue;
-          final String trimmed = line.trim();
-          if (trimmed == "- '$scriptPath'" || trimmed == '- "$scriptPath"') {
-            continue;
-          }
-          callers.add('${_repoRelativePath(file)}:${index + 1}');
-          expect(
-            trimmed,
-            canonicalInvocation,
-            reason:
-                'Magpie slim 禁止回退到 Windows PowerShell 5.1：'
-                '${_repoRelativePath(file)}:${index + 1}',
-          );
-
-          int stepStart = index;
-          while (stepStart >= 0 &&
-              !RegExp(r'^ {6}- name:').hasMatch(lines[stepStart])) {
-            stepStart--;
-          }
-          expect(
-            stepStart,
-            greaterThanOrEqualTo(0),
-            reason: '调用必须位于可审计的 named step',
-          );
-
-          int stepEnd = index + 1;
-          while (stepEnd < lines.length &&
-              !RegExp(r'^ {6}- name:').hasMatch(lines[stepEnd])) {
-            stepEnd++;
-          }
-          final List<String> step = lines.sublist(stepStart, stepEnd);
-          expect(
-            step.any((String value) => value.trim() == 'shell: pwsh'),
-            isTrue,
-            reason: '外层 step 也必须显式 shell: pwsh',
-          );
-
-          int nextCommand = index + 1;
-          while (nextCommand < stepEnd) {
-            final String candidate = lines[nextCommand].trim();
-            // 掩码后整行注释只剩空白，故「非空」即「是真命令行」。
-            if (candidate.isNotEmpty) break;
-            nextCommand++;
-          }
-          expect(
-            nextCommand,
-            lessThan(stepEnd),
-            reason: 'pwsh 子进程后必须紧邻检查 LASTEXITCODE',
-          );
-          expect(
-            lines[nextCommand].trim(),
-            matches(
-              RegExp(
-                r'^if \(\$LASTEXITCODE -ne 0\) \{ throw '
-                r'"build_magpie_slim\.ps1 failed \(\$LASTEXITCODE\)" \}$',
+        final String name = file.uri.pathSegments.last;
+        if (isBuildWorkflow(name)) continue;
+        for (final YamlMap step in allWorkflowSteps(name)) {
+          final String body = maskHashComments(step['run'] as String? ?? '');
+          final List<String> commands = body
+              .split('\n')
+              .map((String line) => line.trim())
+              .where((String line) => line.isNotEmpty)
+              .toList();
+          for (int index = 0; index < commands.length; index++) {
+            if (!commands[index].contains(scriptPath)) continue;
+            callers.add(
+              '${_repoRelativePath(file)}:${step.span.start.line + 1}',
+            );
+            expect(commands[index], canonicalInvocation, reason: callers.last);
+            expect(step['name'], isNotEmpty);
+            expect(step['shell'], 'pwsh');
+            expect(index + 1, lessThan(commands.length));
+            expect(
+              commands[index + 1],
+              matches(
+                RegExp(
+                  r'^if \(\$LASTEXITCODE -ne 0\) \{ throw '
+                  r'"build_magpie_slim\.ps1 failed \(\$LASTEXITCODE\)" \}$',
+                ),
               ),
-            ),
-            reason: '下载、哈希或裁剪失败必须由外层 step 继续非零退出',
-          );
+              reason: '下载、哈希或裁剪失败必须由外层 step 继续非零退出',
+            );
+          }
         }
       }
 
@@ -321,26 +285,20 @@ void main() {
         '../.github/workflows/build-multiplatform.yml',
         '../.github/workflows/release-desktop.yml',
       ]) {
-        final String workflow = File(path).readAsStringSync();
+        final String file = path.split('/').last;
+        final String workflow = workflowRuns(file, 'windows');
         expect(
-          workflow,
-          contains("- 'tools/build_magpie_slim.ps1'"),
-          reason: '$path 必须在 push paths 中精确监听组包脚本',
+          workflowYaml(file)['on']['push']['paths'],
+          contains('tools/build_magpie_slim.ps1'),
         );
         expect(workflow, contains('magpie_bundle'));
         expect(workflow, contains("'Magpie-hibiki-slim-x64.zip'"));
         expect(workflow, contains("'Magpie-hibiki-slim-x64.zip.sha256'"));
       }
 
-      final String buildWorkflow = File(
-        '../.github/workflows/build-multiplatform.yml',
-      ).readAsStringSync();
-      expect(buildWorkflow, contains('paths: &multiplatform_paths'));
-      expect(
-        buildWorkflow,
-        contains('paths: *multiplatform_paths'),
-        reason: '共享 paths anchor 必须同时覆盖 push 与 pull_request',
-      );
+      final YamlMap triggers =
+          workflowYaml('build-multiplatform.yml')['on'] as YamlMap;
+      expect(triggers['pull_request']['paths'], triggers['push']['paths']);
     });
 
     test('Inno Setup 递归收目录，随包资产无需单独列条目', () {

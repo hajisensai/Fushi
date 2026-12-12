@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// BUG-3427 守卫：iOS Runner 必须链伞形 Rust 静态库 `native/fushi_ios_umbrella`
 /// （互联 P2P 的 `fp2p_*` + SRS 排程内核的 `ffsrs_*` + 计算内核的 `ffc_*` 合一），CI 出包后
 /// 必须三组符号都核对。
@@ -70,7 +72,10 @@ void main() {
       '../.github/workflows/build-multiplatform.yml',
       '../.github/workflows/release-desktop.yml',
     ]) {
-      final String workflow = stripComments(read(path), '#');
+      final String workflow = stripComments(
+        workflowRuns(path.split('/').last),
+        '#',
+      );
       expect(
         workflow,
         contains(

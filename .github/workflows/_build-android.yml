@@ -1,0 +1,1424 @@
+name: Build Android
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: Build profile selected by the caller
+        type: string
+        required: true
+      packages:
+        description: Run the package tests selected by the PR plan
+        type: boolean
+        default: false
+    secrets:
+      ACOUSTID_API_KEY:
+        required: false
+      DANDANPLAY_APP_ID:
+        required: false
+      DANDANPLAY_APP_SECRET:
+        required: false
+      GOOGLE_OAUTH_CLIENT_SECRET:
+        required: false
+      KEYSTORE_BASE64:
+        required: false
+      KEYSTORE_PASSWORD:
+        required: false
+      KEY_ALIAS:
+        required: false
+      KEY_PASSWORD:
+        required: false
+      OPENSUBTITLES_API_KEY:
+        required: false
+      TMDB_API_KEY:
+        required: false
+    outputs:
+      channel:
+        description: channel
+        value: ${{ jobs.build.outputs.channel }}
+      publish_managed_release:
+        description: publish_managed_release
+        value: ${{ jobs.build.outputs.publish_managed_release }}
+      publish_manifest:
+        description: publish_manifest
+        value: ${{ jobs.build.outputs.publish_manifest }}
+
+# The caller owns the token permissions, concurrency and publication environment.
+jobs:
+  build:
+    if: ${{ inputs.mode == 'pr' || (inputs.mode == 'release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      channel: ${{ steps.channel.outputs.channel }}
+      publish_managed_release: ${{ steps.channel.outputs.publish_managed_release }}
+      publish_manifest: ${{ steps.channel.outputs.publish_manifest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
+      - name: Fetch vendored binaries
+        id: vendored
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/fetch-vendored-binaries
+        with:
+          groups: android
+          durable: ${{ inputs.mode == 'release' }}
+
+      - name: Resolve shared release sequence
+        if: ${{ success() && inputs.mode == 'pr' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          RELEASE_SEQUENCE=$(bash tool/release_sequence.sh)
+          if ! [[ "$RELEASE_SEQUENCE" =~ ^[0-9]+$ ]] || [ "$RELEASE_SEQUENCE" -le 0 ]; then
+            echo "::error title=Invalid release sequence::Expected positive git rev-list count, got $RELEASE_SEQUENCE"
+            exit 1
+          fi
+          # Same monotonic commit-count build number release.yml feeds Android, so
+          # main.yml's validation APKs carry the identical versionCode formula.
+          echo "RELEASE_SEQUENCE=$RELEASE_SEQUENCE" >> "$GITHUB_ENV"
+
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save vendored binaries to native artifact store
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.mode == 'release' }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.vendored.outputs.store-name }}
+          path: ${{ steps.vendored.outputs.store-path }}
+
+      # 调试版流水线（debug pulse，docs/specs/2026-11-10-debug-pulse.md）：发布 run 一开始就刷新一次
+      # update-manifest 的 debug-pulse-fushi.json——此刻本 run 在构建中、被顶掉的旧 run 已 cancelled、
+      # develop 新合的 PR 显示为「还没进包」。只对 develop push（debug 通道）；不建 release / tag、不碰
+      # latest-*.json；continue-on-error + 3 分钟超时，失败绝不让发布变红。脚本见 tool/publish_debug_pulse.sh。
+      # 排在 vendored 二进制拉取之后：那一步必须紧跟 checkout（vendored_binaries_manifest_guard_test）。
+      - name: Debug pulse (run start)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.mode == 'release' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: report
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: bash tool/publish_debug_pulse.sh
+
+      - name: Validate unified release policy
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: ./tool/check_release_policy.ps1
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        id: setup_java
+        if: ${{ !cancelled() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - uses: ./.github/actions/setup-fushi-flutter
+        id: setup_flutter
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+
+      # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
+      # runner; restore it so a release-asset hiccup cannot fail the build.
+      - uses: ./.github/actions/pdfium-hook-cache
+        id: pdfium_cache
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          purpose: android
+
+      # 与 release-desktop.yml 的同名 step 一样在仓库根运行：BUG-1586 的
+      # `bash tool/release_sequence.sh` 是根相对路径，working-directory: fushi
+      # 会把它解析成不存在的 fushi/tool/（exit 127，自动发布恢复当天首跑即红）。
+      - name: Resolve Android release channel
+        id: channel
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          INPUT_CHANNEL: ${{ github.event.inputs.channel }}
+          INPUT_BUILD_ONLY: ${{ github.event.inputs.build_only }}
+          INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
+          INPUT_RELEASE_NAME: ${{ github.event.inputs.release_name }}
+          RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
+          RELEASE_IS_PRERELEASE: ${{ github.event.release.prerelease }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          set -euo pipefail
+          PUBSPEC_VERSION=$(grep '^version:' fushi/pubspec.yaml | sed 's/version: *//')
+          VERSION="${PUBSPEC_VERSION%%+*}"
+          PUBSPEC_BUILD="${PUBSPEC_VERSION#*+}"
+          if [ "$PUBSPEC_BUILD" = "$PUBSPEC_VERSION" ]; then
+            PUBSPEC_BUILD=1
+          fi
+          if ! [[ "$PUBSPEC_BUILD" =~ ^[0-9]+$ ]]; then
+            echo "::error title=Invalid pubspec build number::Expected numeric +build in $PUBSPEC_VERSION"
+            exit 1
+          fi
+          RELEASE_SEQUENCE=$(bash tool/release_sequence.sh)
+          if ! [[ "$RELEASE_SEQUENCE" =~ ^[0-9]+$ ]] || [ "$RELEASE_SEQUENCE" -le 0 ]; then
+            echo "::error title=Invalid release sequence::Expected positive git rev-list count, got $RELEASE_SEQUENCE"
+            exit 1
+          fi
+          # TODO-414: Android versionCode = build.gradle's versionCodeBase (1e9, a
+          # one-time migration floor above every historically-shipped versionCode)
+          # + 100 * RELEASE_SEQUENCE + ABI offset. The build number passed here is
+          # JUST the monotonic commit count, NOT PUBSPEC_BUILD * 1e6 + seq: the
+          # old *1e6 formula produced versionCode ~6.6e9, which overflows int32 and
+          # exceeds Android's 2.1e9 ceiling, so beta/release Android packages could
+          # not be built at all. PUBSPEC_BUILD stays parsed for logging only.
+          echo "PUBSPEC_BUILD (log only, not in versionCode): $PUBSPEC_BUILD"
+          ANDROID_BUILD_NUMBER=$RELEASE_SEQUENCE
+          SHORT_SHA="${GITHUB_SHA::7}"
+          EVENT="${GITHUB_EVENT_NAME}"
+          CHANNEL="${INPUT_CHANNEL:-}"
+          TAG="${INPUT_TAG_NAME:-}"
+          NAME="${INPUT_RELEASE_NAME:-}"
+          # BUG-2088：正式版/测试版**真实更新公告**的来源。此前 BODY 只有一行模板，
+          # 而 NOTES 就是它——实测 v2.1.1 的 latest-stable.json 里 notes 是
+          # 「Manual formal release from bridge/auto-migrate-download @ 4d1c8f4.」，
+          # 而 GitHub 上那份正文有 3613 字：**应用内更新弹窗给用户看的一直是占位符**。
+          # 约定：公告写在 docs/release-notes/<语义版本>.md，正式/测试通道自动取用；
+          # 手动发 GitHub Release 时优先用 Release 正文（那才是当场写的那份）。
+          # debug 通道不取——滚动开发构建挂完整 changelog 会误导。
+          NOTES_FILE="docs/release-notes/${VERSION}.md"
+          BODY=""
+          PRERELEASE=true
+          MAKE_LATEST=false
+          FILES="fushi/build/release-artifacts/*-debug.apk"
+          BUILD_DEBUG_APK=true
+          BUILD_DEBUG_CHANNEL_APK=false
+          BUILD_SPLIT_RELEASE_APK=false
+          NEEDS_RELEASE_KEYSTORE=false
+          PUBLISH_MANAGED_RELEASE=false
+          # BUG-869: manifest-only publish flag, decoupled from
+          # PUBLISH_MANAGED_RELEASE so the `release` event can emit
+          # latest-stable.json WITHOUT re-running the softprops managed-release
+          # create/upsert (which would touch the user's manually-created Release).
+          # MANIFEST_CHANNEL is the channel handed to publish_update_manifest.sh
+          # (debug|beta|formal) that decides the latest-<channel>.json filename.
+          PUBLISH_MANIFEST=false
+          MANIFEST_CHANNEL=""
+
+          case "$EVENT" in
+            push)
+              CHANNEL=debug
+              TAG="${TAG:-v${VERSION}-debug.${RELEASE_SEQUENCE}+${SHORT_SHA}}"
+              NAME="${NAME:-Fushi debug ${VERSION} (${SHORT_SHA})}"
+              BODY="Automated release-signed debug-channel build from ${GITHUB_REF_NAME} @ ${SHORT_SHA}. Push releases are always prerelease and never Latest."
+              BUILD_DEBUG_APK=false
+              BUILD_DEBUG_CHANNEL_APK=true
+              NEEDS_RELEASE_KEYSTORE=true
+              PUBLISH_MANAGED_RELEASE=true
+              ;;
+            workflow_dispatch)
+              case "$CHANNEL" in
+                debug)
+                  TAG="${TAG:-v${VERSION}-debug.${RELEASE_SEQUENCE}+${SHORT_SHA}}"
+                  NAME="${NAME:-Fushi debug ${VERSION} (${SHORT_SHA})}"
+                  BODY="Manual release-signed debug-channel build from ${GITHUB_REF_NAME} @ ${SHORT_SHA}. Debug releases are prerelease and never Latest."
+                  BUILD_DEBUG_APK=false
+                  BUILD_DEBUG_CHANNEL_APK=true
+                  NEEDS_RELEASE_KEYSTORE=true
+                  ;;
+                beta)
+                  TAG="${TAG:-v${VERSION}-beta.${RELEASE_SEQUENCE}}"
+                  NAME="${NAME:-Fushi ${VERSION} beta ${RELEASE_SEQUENCE}}"
+                  BODY="Manual beta/test build from ${GITHUB_REF_NAME} @ ${SHORT_SHA}. Beta/test releases are prerelease and never Latest."
+                  if [ -f "$NOTES_FILE" ]; then BODY="$(cat "$NOTES_FILE")"; fi
+                  FILES="fushi/build/release-artifacts/fushi-*.apk"
+                  BUILD_DEBUG_APK=false
+                  BUILD_SPLIT_RELEASE_APK=true
+                  NEEDS_RELEASE_KEYSTORE=true
+                  ;;
+                formal)
+                  TAG="${TAG:-v${VERSION}}"
+                  NAME="${NAME:-Fushi ${VERSION}}"
+                  BODY="Manual formal release from ${GITHUB_REF_NAME} @ ${SHORT_SHA}."
+                  if [ -f "$NOTES_FILE" ]; then BODY="$(cat "$NOTES_FILE")"; fi
+                  PRERELEASE=false
+                  MAKE_LATEST=true
+                  FILES="fushi/build/release-artifacts/fushi-*.apk"
+                  BUILD_DEBUG_APK=false
+                  BUILD_SPLIT_RELEASE_APK=true
+                  NEEDS_RELEASE_KEYSTORE=true
+                  ;;
+                *)
+                  echo "::error title=Invalid release channel::Use debug, beta, or formal."
+                  exit 1
+                  ;;
+              esac
+              PUBLISH_MANAGED_RELEASE=true
+              ;;
+            release)
+              CHANNEL=github-release
+              # BUG-2104：本分支曾是**唯一**没显式关掉 debug APK 的分支。
+              # `BUILD_DEBUG_APK` 的初值是 true（见本步骤开头），push / dispatch 的
+              # debug|beta|formal 四条分支各自设了 false，只有这里漏了 ⇒ 留在默认 true；
+              # 而下面的上传 glob 是 `fushi-*.apk`，顺手把 `fushi-<ver>-<sha>-debug.apk`
+              # 扫进正式 release 的资产表和已发布的 latest-stable-fushi.json。
+              # 后果不致命（两批已出货客户端都按名字把 `-debug.apk` 排除在 stable/beta 之外，
+              # 见 fushi/test/utils/misc/formal_asset_naming_legacy_contract_test.dart 与
+              # platform_updater.dart 的 _isDebugApkAsset），但正式版页面上多一个 debug 构建
+              # 可供手动下载、白烧一次构建、清单里多一条无用条目。
+              # **手动发 GitHub Release 正是本仓文档里正式版的一等路径**，所以这条必然复发。
+              BUILD_DEBUG_APK=false
+              # 手动发 GitHub Release：正文就是当场写的公告，优先用它；留空（先建空
+              # Release 再补正文）时回落到仓库里的公告文件。
+              BODY="${RELEASE_BODY:-}"
+              if [ -z "$BODY" ] && [ -f "$NOTES_FILE" ]; then BODY="$(cat "$NOTES_FILE")"; fi
+              TAG="${RELEASE_TAG_NAME:-${GITHUB_REF_NAME}}"
+              FILES="fushi/build/release-artifacts/fushi-*.apk"
+              BUILD_SPLIT_RELEASE_APK=true
+              NEEDS_RELEASE_KEYSTORE=true
+              # BUG-869: a manually-published, NON-prerelease GitHub Release IS the
+              # formal stable release. Emit latest-stable.json (with releaseSequence)
+              # so in-China stable clients can read the seq for "谁后用谁" comparison.
+              # This writes ONLY the data-file manifest; it never creates/modifies
+              # the Release (PUBLISH_MANAGED_RELEASE stays false). A manual PRERELEASE
+              # (beta via the UI) is left alone so it can never pollute stable.
+              if [ "${RELEASE_IS_PRERELEASE}" = "false" ]; then
+                MANIFEST_CHANNEL=formal
+                PUBLISH_MANIFEST=true
+                PRERELEASE=false
+              fi
+              ;;
+            *)
+              echo "::error title=Unsupported event::$EVENT is not a release channel event."
+              exit 1
+              ;;
+          esac
+
+          # BUG-869: push / workflow_dispatch keep existing behavior — MANIFEST_CHANNEL
+          # follows CHANNEL (debug|beta|formal) and the manifest publishes whenever the
+          # managed release does. Only the `release` event opts in above independently.
+          if [ -z "$MANIFEST_CHANNEL" ]; then MANIFEST_CHANNEL="$CHANNEL"; fi
+          if [ "$PUBLISH_MANAGED_RELEASE" = true ]; then PUBLISH_MANIFEST=true; fi
+
+          # build_only：出候选包给人测，但**什么都不发布**。
+          #
+          # 刻意放在所有 channel 分支解析完之后：版本串、资产名、签名、构建开关全部
+          # 照该 channel 的真实规则算（所以 formal 的 build_only 产物就是正式版产物，
+          # 不是「像正式版的东西」），只把最后两个发布开关摁掉。
+          #
+          # 只认 workflow_dispatch：`release` 事件（手动发 GitHub Release）本身就是
+          # 发布意图，push 的滚动 debug 也必须照常出包，两者都不该被这个开关影响——
+          # 它们的 github.event.inputs.build_only 恒为空，下面的等值判断自然不成立。
+          if [ "$INPUT_BUILD_ONLY" = "true" ]; then
+            PUBLISH_MANAGED_RELEASE=false
+            PUBLISH_MANIFEST=false
+            echo "::notice title=Build-only run::Channel '$CHANNEL' artifacts will be built and uploaded to this workflow run, but no GitHub Release and no update manifest will be published."
+          fi
+
+          BUILD_VERSION_NAME="${TAG#v}"
+          BUILD_VERSION_NAME="${BUILD_VERSION_NAME%%+*}"
+          case "$CHANNEL" in
+            debug)
+              if ! [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*-debug\.[0-9]+\+[0-9A-Fa-f]{7,40}$ ]]; then
+                echo "::error title=Invalid debug tag::Use v<version>-debug.<sequence>+<short-sha>, not debug-<sha>."
+                exit 1
+              fi
+              ;;
+            beta)
+              if ! [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*-beta\.[0-9]+$ ]]; then
+                echo "::error title=Invalid beta tag::Use v<version>-beta.<sequence>."
+                exit 1
+              fi
+              ;;
+            formal)
+              if ! [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
+                echo "::error title=Invalid formal tag::Use v<version>."
+                exit 1
+              fi
+              ;;
+          esac
+
+          # TODO-1049: the debug channel publishes to ONE fixed rolling GitHub
+          # Release tag (`debug-rolling`) instead of a new v<version>-debug.<seq>
+          # tag per push, so debug builds stop piling up prereleases that bury the
+          # formal/beta entries in the Releases list. PUBLISH_TAG is the git tag
+          # the GitHub Release actually uses; TAG stays the versioned/seq tag that
+          # the client compares (manifest `tag` field) and that names the APK.
+          # beta/formal are unchanged: their release IS the version tag.
+          #
+          # BUG-1481: the rolling tag is per PRODUCT FAMILY. The bridge product
+          # (`app.hibiki.reader`) keeps the historical `debug-rolling`; Fushi takes
+          # its own tag. Sharing one rolling tag put both families' assets in one
+          # release, and the prune step below groups candidates by PLATFORM only
+          # (`case "$name" in *.apk)`) before keeping the top KEEP_SEQS sequences --
+          # so the family with the higher commit count deleted the other family's
+          # assets on every build. Per-family tags make that grouping single-product
+          # again; do NOT re-merge them.
+          ROLLING_DEBUG_TAG=fushi-debug-rolling
+          if [ "$CHANNEL" = debug ]; then
+            PUBLISH_TAG="$ROLLING_DEBUG_TAG"
+            ROLLING_DEBUG=true
+          else
+            PUBLISH_TAG="$TAG"
+            ROLLING_DEBUG=false
+          fi
+
+          {
+            echo "channel=$CHANNEL"
+            echo "tag=$TAG"
+            echo "publish_tag=$PUBLISH_TAG"
+            echo "rolling_debug=$ROLLING_DEBUG"
+            echo "name=$NAME"
+            echo "prerelease=$PRERELEASE"
+            echo "make_latest=$MAKE_LATEST"
+            echo "build_debug_apk=$BUILD_DEBUG_APK"
+            echo "build_debug_channel_apk=$BUILD_DEBUG_CHANNEL_APK"
+            echo "build_split_release_apk=$BUILD_SPLIT_RELEASE_APK"
+            echo "needs_release_keystore=$NEEDS_RELEASE_KEYSTORE"
+            echo "build_version_name=$BUILD_VERSION_NAME"
+            echo "android_build_number=$ANDROID_BUILD_NUMBER"
+            echo "release_sequence=$RELEASE_SEQUENCE"
+            echo "publish_managed_release=$PUBLISH_MANAGED_RELEASE"
+            echo "publish_manifest=$PUBLISH_MANIFEST"
+            echo "manifest_channel=$MANIFEST_CHANNEL"
+            echo "files=$FILES"
+            echo "body<<EOF"
+            echo "$BODY"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Decode keystore
+        id: keystore
+        if: ${{ !cancelled() && steps.channel.outcome == 'success' && steps.channel.outputs.needs_release_keystore == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > fushi/android/fushi-release.jks
+
+      - name: Create key.properties
+        id: key_properties
+        if: ${{ !cancelled() && steps.keystore.outcome == 'success' && steps.channel.outputs.needs_release_keystore == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi/android
+        run: |
+          cat > key.properties <<EOF
+          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
+          keyPassword=${{ secrets.KEY_PASSWORD }}
+          keyAlias=${{ secrets.KEY_ALIAS }}
+          storeFile=fushi-release.jks
+          EOF
+
+      - name: Remove local proxy from gradle.properties
+        id: strip_gradle_proxy
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi/android
+        run: |
+          sed -i '/systemProp\.http\.proxyHost/d' gradle.properties
+          sed -i '/systemProp\.http\.proxyPort/d' gradle.properties
+          sed -i '/systemProp\.https\.proxyHost/d' gradle.properties
+          sed -i '/systemProp\.https\.proxyPort/d' gradle.properties
+          sed -i '/systemProp\.http\.nonProxyHosts/d' gradle.properties
+
+      # 烘进包里的密钥统一由 composite action 注入 —— 这批注入曾被逐字抄进 11 个
+      # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
+      # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
+      - name: Provide baked-in secret stubs
+        id: baked_secrets
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/provide-baked-secrets
+        with:
+          google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
+          dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
+          tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
+          opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
+
+      # TODO-2721: 只缓存 Gradle 的下载物（modules-2 / wrapper dists），不缓存
+      # <ver>/transforms 这类可从 modules-2 重算的派生产物。三个 workflow
+      # （main / release / build-multiplatform）的 path + key 必须逐字相同，且此步
+      # 之前不得 sed 改 build.gradle / settings.gradle —— 否则同一份内容会被存成
+      # 两条各 2.7 GB 的缓存。理由见 docs/agent/build.md 的「CI 缓存配额」，守卫见
+      # fushi/test/build/workflow_cache_quota_guard_test.dart。
+      # 只读（2026-09-30）：只有 release.yml 的 push 写 Gradle 缓存，见 workflow_cache_quota_guard_test。
+      - name: Cache Gradle caches
+        if: ${{ success() && inputs.mode == 'pr' }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/journal-1
+            ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-gradle-v2-${{ hashFiles('fushi/android/**/*.gradle*', 'fushi/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-v2-
+
+      # TODO-2721: 只缓存 Gradle 的下载物（modules-2 / wrapper dists），不缓存
+      # <ver>/transforms 这类可从 modules-2 重算的派生产物。三个 workflow
+      # （main / release / build-multiplatform）的 path + key 必须逐字相同，且此步
+      # 之前不得 sed 改 build.gradle / settings.gradle —— 否则同一份内容会被存成
+      # 两条各 2.7 GB 的缓存。理由见 docs/agent/build.md 的「CI 缓存配额」，守卫见
+      # fushi/test/build/workflow_cache_quota_guard_test.dart。
+      - name: Cache Gradle caches
+        id: gradle_cache
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/journal-1
+            ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-gradle-v2-${{ hashFiles('fushi/android/**/*.gradle*', 'fushi/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-v2-
+
+      - name: Remove aliyun mirrors from gradle files
+        id: strip_aliyun_mirrors
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi/android
+        run: |
+          sed -i "/maven.*aliyun/d" build.gradle
+          sed -i "/maven.*aliyun/d" settings.gradle
+
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        id: pub_patches
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_flutter.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          chmod +x ci/apply-patches.sh
+          bash ci/apply-patches.sh
+
+      - name: Flutter pub get
+        id: pubget
+        if: ${{ !cancelled() && steps.pub_patches.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        run: flutter pub get
+
+      # Not a blank pub cache: flutter-action (cache: true) restores the one an earlier
+      # run saved, which a run of the old ci/apply-patches.sh may have polluted. The
+      # `sync` above heals such residue before pub get, so a patch file found here means
+      # this checkout's ci/apply-patches.sh wrote the global cache, or its heal missed
+      # one (either is the bug fushi/tool/patched_pub.dart exists to prevent); stale
+      # links fail too. A diagnostic of the host, so it runs here and not in flutter test.
+      - name: Patched packages diagnostic (links current, pub cache untouched)
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && inputs.mode == 'pr' }}
+        run: dart fushi/tool/patched_pub.dart check
+
+      # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
+      - name: Generate i18n
+        id: i18n
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/gen-i18n
+
+      # build/shaderbundles/*.shaderbundle is hook output listed in pubspec assets; analyze runs no hook.
+      - name: Generate Flutter GPU shader bundles
+        id: shaders
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && inputs.mode == 'pr' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/gen-shader-bundles
+
+      - name: Run dart analyze
+        if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' && inputs.mode == 'pr' }}
+        working-directory: fushi
+        run: flutter analyze
+
+      # 上面这步的「零诊断」有一半是 packages/fushi_lints 的插件规则给的，而插件装不上
+      # 时分析器不报错、只是不出诊断，analyze 照样绿。这道门每次都跑（不看 packages/
+      # 有没有改动）：在每个挂了插件的包里带哨兵环境变量起一次 dart analyze，断言
+      # 插件报回的路径换算 / 注册表与当前源码一致、每条该生效的规则都自己报了「在
+      # 跑」；同时核账本结构、规则作用域内的文件没被挡在分析器之外、没有用 ignore
+      # 注释或 analysis_options 绕过账本、规则的放行面不比 base 宽（只减不增——base
+      # 的账由门从 base 提交的源码现算，仓库里不存派生文件）。基线怎么取见
+      # ci_gate.sh（本 workflow 只有 pull_request 与手动触发，后者比 origin/develop）。
+      # 说明见 packages/fushi_lints/CLAUDE.md。
+      - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
+        if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
+
+      # 不参加根 workspace 的包（packages/fushi_lints 本身、tool/barrel_imports、tool/symindex，
+      # 清单在 tool/pub_get_standalone.sh）：上面的 flutter analyze 只看 fushi/，下面的挂载点分析
+      # 不含插件包自己，它们的 analyze 红以前在 PR 上没有任何一步会报。快门每次都跑（不看
+      # packages/ 有没有改动），几十秒。对齐守卫 fushi/test/build/standalone_packages_guard_test.dart。
+      # 只要 Flutter SDK（取它的 dart）：这些包自己 pub get，上面 analyze / fushi_lints 门红了它照跑。
+      - name: Analyze the standalone packages (not workspace members)
+        if: ${{ !cancelled() && steps.setup_flutter.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: bash
+        run: bash tool/analyze_standalone.sh
+
+      # 主应用单测不在这个 job 里跑了：见下面的 unit-tests 矩阵（按文件分 4 片并行）。
+
+      # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
+      # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
+      - name: Fetch the host test libraries (native/crates.json)
+        id: hostlibs
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
+        uses: ./.github/actions/host-test-libs
+        with:
+          from-artifact: host-test-libs-linux-x64
+
+      # 包测试要的原生库（SRS 内核带 ID 审计与测试专用的原始 SQL 通道、词典引擎 fushidicts）就是上面下载的那批主机测试库；
+      # Android 验证构建要的 .so 由下面的 android-native-libs 备。
+      # 从这一步到「Run package tests」只为包测试服务：快门下 packages/ 没改动就整段跳过
+      # （plan 的 packages 输出；全量时恒为 true）。
+      # packages/fushi_rwkv 的端到端测试要真权重（缺了判红、不 skip）。只读 native-rwkv-gate 写的
+      # 同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh 一致），不另占配额；未命中时
+      # fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
+      - name: Restore RWKV weights cache
+        id: rwkv_cache
+        if: ${{ !cancelled() && inputs.packages && inputs.mode == 'pr' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: native/fushi_rwkv/model
+          key: fushi-rwkv-model-749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec-87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54-d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e-24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771-19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
+
+      - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
+        id: rwkv
+        if: ${{ !cancelled() && inputs.packages && steps.checkout.outcome == 'success' && steps.rwkv_cache.outcome == 'success' && inputs.mode == 'pr' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: bash native/fushi_rwkv/fetch_model.sh
+
+      - name: Run package tests
+        if: ${{ !cancelled() && inputs.packages && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' && inputs.mode == 'pr' }}
+        run: |
+          # 扫描面按磁盘枚举，不写死包清单：这里是 packages/*/test 的**唯一** runner，
+          # 上一版把五个包名写成字面量，于是任何新加的自有包连同它的测试在 CI 里
+          # 一次都不会跑，而且表现为绿。排除项只有两类，都有明确归属：
+          #   * vendored / fork / stub —— 上游产物，不归本仓测；
+          #   * fushi_torrent —— 测试要 dlopen 真 DLL，Linux 上整组 skip，由
+          #     build-multiplatform.yml 里那个带 FUSHI_TORRENT_LIB 的 job 专门跑。
+          skip="flutter_inappwebview_windows gamepads_windows gamepads_android_stub fushi_torrent"
+          ran=0
+          for pkg in packages/*/; do
+            name=$(basename "$pkg")
+            case " $skip " in
+              *" $name "*) echo "::notice title=Skipped package::$name（vendored 或有专用 job）"; continue;;
+            esac
+            if [ -d "$pkg/test" ]; then
+              echo "::group::Testing $name"
+              (cd "$pkg" && dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/$name)
+              echo "::endgroup::"
+              ran=$((ran + 1))
+            else
+              echo "::warning title=No package tests::$name has no test/ dir — its code is only covered transitively by the main-app suite"
+            fi
+          done
+          # 规模哨兵：枚举写错或 packages/ 布局变动会让循环一个包都不跑，而「零个包跑过」
+          # 与「所有包都绿」在退出码上完全一样。实测 4 个（core/anki/audio/platform）。
+          if [ "$ran" -lt 3 ]; then
+            echo "::error title=Package test enumeration collapsed::只跑了 $ran 个包的测试，实测应有 4 个。去修枚举逻辑，不要调低这个下界。"
+            exit 1
+          fi
+
+      # packages/fushi_lints 的规则只在分析挂了插件的包时生效：上面的 flutter analyze
+      # 只分析 fushi/，server-gate.yml 只在服务端 / 引擎改动时分析 fushi_server。包有
+      # 改动就把其余挂载点各分析一遍。挂载点清单由门从各包 analysis_options.yaml 的
+      # plugins 段读出来（规则作用域内的包没挂插件，门自己会红），这里不另抄一份。
+      - name: Analyze packages that mount fushi_lints
+        if: ${{ !cancelled() && inputs.packages && steps.pubget.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mounts="$(dart run packages/fushi_lints/tool/gate.dart --list-mounts)"
+          dirs=()
+          while IFS= read -r dir; do
+            # fushi/ 已由上面的 flutter analyze 覆盖。
+            if [ -z "$dir" ] || [ "$dir" = "fushi" ]; then continue; fi
+            dirs+=("$dir")
+          done <<< "$mounts"
+          if [ "${#dirs[@]}" -lt 4 ]; then
+            echo "::error title=fushi_lints mount enumeration collapsed::只分析了 ${#dirs[@]} 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
+            exit 1
+          fi
+          # 一次 dart analyze 带上全部挂载点：每起一次分析服务都要重新加载整个 pub
+          # workspace 和 fushi_lints 插件（实测每包约 5 分钟），逐包起十几次会把 build
+          # job 拖过 120 分钟上限被取消（run 48164169543）。
+          echo "dart analyze ${dirs[*]}"
+          dart analyze "${dirs[@]}"
+
+      # JS behavior tests (jsdom) for the reader/audiobook WebView bridge. The Dart
+      # source-scan guards can't execute compareDocumentPosition semantics; this runs
+      # the real bridge functions against a real DOM (BUG-724). Ubuntu runners ship
+      # Node; jsdom is pinned exactly in test/js/package.json so `npm install` is
+      # reproducible (package-lock is gitignored).
+      - name: Run JS behavior tests (jsdom)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
+        working-directory: test/js
+        run: |
+          npm install
+          npm test
+
+      # The release build (minify/R8/proguard + C++23 native) is the variant that
+      # ships; without a keystore it was never exercised on PRs, so R8/keep-rule
+      # regressions stayed invisible until a tagged release (HBK-AUDIT-026).
+      # build.gradle refuses debug-signed release APKs, so we mint a throwaway
+      # keystore to run the full release pipeline (artifact is NOT distributable).
+      #
+      # TODO-950: this verification APK only runs on PULL REQUESTS. On push to
+      # main/develop, release.yml already does the real release-signed arm64 build
+      # (debug channel) and publishes it -- so a second release build here was a
+      # redundant duplicate APK ("why two APKs on push"). PRs do NOT trigger
+      # release.yml (no pull_request trigger there), so the PR-only verification
+      # below stays the sole R8/proguard/native gate for PRs (HBK-AUDIT-026). It is
+      # also arm64-only now (matches the shipped debug-channel slice; no need to
+      # raster the unshipped armv7/x86_64 slices just to exercise R8 keep-rules).
+      # R8 / proguard / the Android native build only see Java/Kotlin (app +
+      # plugins), Gradle config, native sources and the plugin set pinned by
+      # pubspec. A Dart-only PR cannot change what they do: upstream 09-20..30
+      # ran this verify 48 times with 0 failures while it cost ~14 min per PR run
+      # (build job ~20 -> ~6 min without it). develop pushes still build the
+      # release-signed APK through R8 in release.yml, so nothing ships unverified.
+      # tool/vendored_binaries.(json|py) count as native: the FFmpegKit AAR and the
+      # bluray-menu jars live in the vendored-binaries release, so a bump changes
+      # only the manifest (guard: vendored_binaries_manifest_guard_test.dart).
+      # If the diff cannot be computed, the verify runs (fail safe).
+      - name: Decide whether the Android release verify build is needed
+        id: r8
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"...HEAD)"; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=R8 verify gate::could not diff against $BASE_SHA; running the verify build"
+            exit 0
+          fi
+          pattern='^(fushi/android/|native/|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/)'
+          if grep -qE "$pattern" <<< "$changed"; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=R8 verify skipped::no Android / native / plugin / pubspec change in this PR"
+          fi
+
+      # Android JVM 单测（fushi/android/app/src/test：环形缓冲、OCR 版面、AnkiDroid 线程归属……）
+      # 以前没有任何 workflow 执行，flutter build apk 也不跑它们，回归只能等用户撞上。这里跑
+      # :app:testDebugUnitTest，红了整个 job 红（不加 continue-on-error / `|| true`）。
+      # 与 R8 校验同一个路径门：JVM 单测只看 fushi/android/ 与插件集合，Dart-only PR 改不动它们；
+      # workflow_dispatch 上照跑。--config-only 生成 local.properties（gradlew 要 flutter.sdk），
+      # 插件注册由上面的 flutter pub get 生成。JVM 单测不打包 .so：app 的 checkFushiNativeLibs 挂在
+      # merge<Variant>JniLibFolders 上，这一步不经过它，所以不需要先备 Android 库。
+      # -Ptarget-platform=android-arm64 与下面的 arm64 验证构建同一口径。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
+      - name: Android JVM unit tests (:app:testDebugUnitTest)
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') && inputs.mode == 'pr' }}
+        working-directory: fushi
+        run: |
+          set -euo pipefail
+          flutter build apk --config-only
+          cd android
+          ./gradlew :app:testDebugUnitTest -Ptarget-platform=android-arm64 --no-daemon
+
+      # Android 硬依赖的原生库：fushi/android/app/build.gradle 的 checkFushiNativeLibs 逐 ABI 核对登记表
+      # （native/crates.json）里 platforms.android.required: always 的每个 Rust 库，缺一个就拒绝出包。
+      # 本验证构建只出 arm64，备这一个 ABI。清单由 action 读登记表（这里不列库名）；工具链钉版与
+      # host-test-libs 同源（rust-toolchain.toml）。
+      - name: Build the required Android libraries (arm64-v8a)
+        id: android_libs
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
+        uses: ./.github/actions/android-native-libs
+        with:
+          abis: arm64-v8a
+
+      - name: Generate throwaway keystore (no signing secret present)
+        id: throwaway_keystore
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && inputs.mode == 'pr' }}
+        working-directory: fushi/android
+        run: |
+          keytool -genkeypair -v -keystore fushi-release.jks \
+            -storepass ci_throwaway -keypass ci_throwaway -alias ci \
+            -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=Fushi CI, O=CI, C=US"
+          cat > key.properties <<EOF
+          storePassword=ci_throwaway
+          keyPassword=ci_throwaway
+          keyAlias=ci
+          storeFile=fushi-release.jks
+          EOF
+        env:
+          FUSHI_CI_EFFECT: none
+
+      - name: Verify release build (minify/R8/proguard/native)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.i18n.outcome == 'success' && steps.android_libs.outcome == 'success' && steps.throwaway_keystore.outcome == 'success' && inputs.mode == 'pr' }}
+        working-directory: fushi
+        run: >-
+          flutter build apk --release --target-platform android-arm64
+          --build-number "$RELEASE_SEQUENCE"
+
+      - name: Check dependency health
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && inputs.mode == 'pr' }}
+        working-directory: fushi
+        run: |
+          flutter pub outdated || true
+
+      # 内置 libtorrent 引擎的 Android .so：vcpkg 交叉编 libtorrent + bridge，产物落
+      # native/fushi_torrent/prebuilt/android/arm64-v8a/，由 fushi/android/app/
+      # build.gradle 的 jniLibs copy-if-present 随包。
+      #
+      # 范围决策：**只编 arm64-v8a**（2026 年真机几乎全是 arm64）。armeabi-v7a /
+      # x86_64 的 split APK 与 fat debug APK 在这些 ABI 上没有 .so，运行期
+      # EmbeddedTorrentHost.open 返回 null → 自动回退外接 qb（与 Windows 缺 DLL
+      # 同一条路径），不是静默破坏。要补其它 ABI 时给脚本追加 ABI 参数即可。
+      #
+      # 缓存姿势照抄 build-multiplatform.yml 的 Windows vcpkg 步骤（TODO-2668）：
+      # key 带 runner ImageVersion（镜像决定 vcpkg 修订与工具链 = 决定 ABI hash，
+      # 常量 key 会让另一镜像永远冷编且命中即不回存）；distfile 目录第二层兜
+      # 「新镜像上线那一次必然冷编」的高危外网取件。
+      - name: Resolve vcpkg cache identity
+        id: vcpkg_cache_id
+        if: ${{ !cancelled() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          image="${ImageVersion:-unknown-image}"
+          image="$(echo "$image" | tr -c '0-9A-Za-z._-' '-')"
+          echo "vcpkg cache identity (runner ImageVersion): $image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      # 原生产物持久库（.github/actions/native-artifact-store，与 build-multiplatform.yml /
+      # release-desktop.yml 的 windows job 同一套）：输入没变就直接取上次 develop/main 编好的
+      # .so，省掉 libtorrent vcpkg 交叉编（~7 min）+ fushi_p2p cargo-ndk（~6 min）。
+      # 2026-09-30 实测 run 36659762478：build job 28.0 min，这两步合计 13.0 min。
+      # 仓库 10 GB 缓存配额约 1 小时换一轮，所以不用 actions/cache 存成品（理由见该 action
+      # 头注释与 docs/agent/build.md「CI 缓存配额」）。
+      #
+      # 名字 = 全部构建输入：源码树哈希（native/fushi_torrent/** 含 CMakeLists / vcpkg.json
+      # 钉版 / overlay ports+triplets / 构建脚本；native/fushi_p2p/** 含 Cargo.lock / 构建脚本）
+      # + 实际使用的 NDK 版本 + 镜像内 vcpkg 修订 + Rust / cargo-ndk 钉版 + runner 镜像版本
+      # + ABI 列表。在**任何东西被构建之前**算：此时 gitignore 的 prebuilt/ build-android-*/
+      # target/ 都还不存在，之后再算就不是同一个值。
+      # 取到的件和现编的件走**同一组**产物校验步骤（下面两个 Verify），不因为是恢复来的就少验。
+      # 任何 miss（没有、过期、非可信来源、SHA256SUMS 不符、下载失败）都回落到现编。
+      - name: Resolve native artifact store names (Android)
+        id: native_store
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        # 名字配方只在 .github/actions/native-store-names/names.sh 写一次（与桌面 / PR 各端
+        # 同源；Rust / cargo-ndk 钉版也从这里读），守卫 native_store_names_single_source_guard。
+        uses: ./.github/actions/native-store-names
+        with:
+          platform: android
+
+      - name: Restore libtorrent Android .so from native artifact store
+        id: torrent_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: native/fushi_torrent/prebuilt/android
+
+      - name: Cache vcpkg source distfiles (libtorrent android)
+        id: vcpkg_downloads_cache
+        if: ${{ !cancelled() && steps.vcpkg_cache_id.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-downloads
+            !${{ runner.temp }}/vcpkg-downloads/tools
+          key: ${{ runner.os }}-vcpkg-downloads-libtorrent-android-v1-${{ steps.vcpkg_cache_id.outputs.image }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-downloads-libtorrent-android-v1-
+
+      - name: Cache vcpkg binary archives (libtorrent android)
+        id: vcpkg_archives_cache
+        if: ${{ !cancelled() && steps.vcpkg_cache_id.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/vcpkg/archives
+          # v1 -> v2：同 Windows，manifest 钉版换了 ABI hash（BUG-1772）。
+          # 末段 = vcpkg.json / overlay ports / triplets 的哈希：改钉版自动换 key，不再靠手动
+          # bump vN（命中即不回存，忘了 bump 就每次重编改过的包）。restore-keys 只在同一
+          # 镜像内前缀回退，没变的包照样从归档恢复；跨镜像不回退的约束不变。
+          key: ${{ runner.os }}-vcpkg-libtorrent-arm64-android-v2-${{ steps.vcpkg_cache_id.outputs.image }}-${{ hashFiles('native/fushi_torrent/vcpkg.json', 'native/fushi_torrent/vcpkg-ports/**', 'native/fushi_torrent/vcpkg-triplets/**') }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-libtorrent-arm64-android-v2-${{ steps.vcpkg_cache_id.outputs.image }}
+
+      - name: Build embedded libtorrent Android .so (vcpkg)
+        id: torrent_build
+        if: ${{ !cancelled() && steps.vcpkg_downloads_cache.outcome == 'success' && steps.vcpkg_archives_cache.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' && inputs.mode == 'release' }}
+        timeout-minutes: 90
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          VCPKG_DOWNLOADS: ${{ runner.temp }}/vcpkg-downloads
+        run: |
+          set -euo pipefail
+          chmod +x native/fushi_torrent/build_android_so.sh
+          bash native/fushi_torrent/build_android_so.sh \
+            "$VCPKG_INSTALLATION_ROOT" "$ANDROID_NDK_LATEST_HOME" arm64-v8a
+
+      # 现编与恢复共用的产物校验（与 native-torrent-gate.yml 的 android-arm64 同一组断言）：
+      # 恢复来的件只核过 SHA256SUMS（= 与存入时逐字节一致），这里再验它确实是我们要的
+      # 东西——在、导出头文件声明的每个 ht_* 符号、AArch64、LOAD 段 16KB 对齐。
+      - name: Verify libtorrent Android .so
+        id: torrent_verify
+        if: ${{ !cancelled() && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          so="native/fushi_torrent/prebuilt/android/arm64-v8a/libfushi_torrent_ffi.so"
+          test -f "$so" || { echo "::error::missing artifact $so"; exit 1; }
+          file "$so"
+          nm_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          if [ ! -x "$nm_bin" ]; then nm_bin=nm; fi
+          bash .github/scripts/verify_torrent_abi.sh "$so" "$nm_bin"
+          # BUG-3284：C++ 运行时必须静态链入（c++_static）。依赖 APK 里那份由 pickFirst
+          # 挑中的老 libc++_shared.so 时，新 NDK 编出的本库在设备上 dlopen 失败。
+          # 恢复来的旧件（c++_shared 时代存入的）同样会在这里被拦下，回落不到发布。
+          readelf_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          if [ ! -x "$readelf_bin" ]; then readelf_bin=readelf; fi
+          bash .github/scripts/verify_android_cxx_self_contained.sh "$so" "$readelf_bin" "$nm_bin"
+          machine="$(readelf -h "$so" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')"
+          echo "ELF machine: $machine"
+          case "$machine" in
+            *AArch64*) : ;;
+            *) echo "::error title=wrong target arch::期望 AArch64，实际 $machine"; exit 1 ;;
+          esac
+          load_aligns="$(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }')"
+          if ! grep -qx '0x4000' <<< "$load_aligns"; then
+            echo "::error title=16KB alignment lost::LOAD segment 不是 0x4000 对齐（检查 CMakeLists 的 max-page-size）"
+            exit 1
+          fi
+          ls -lh "$so"
+
+      - name: Save libtorrent Android .so to native artifact store
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_verify.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' && inputs.mode == 'release' }}
+        env:
+          # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: native/fushi_torrent/prebuilt/android
+
+      # 互联 P2P 隧道（iroh）的 Android .so：cargo-ndk 交叉编，产物落
+      # native/fushi_p2p/prebuilt/android/<abi>/，由 build.gradle 的 jniLibs
+      # 随包（登记表 required: always：缺库构建失败）。失败口径与上面的 libtorrent 一致：**构建失败即 job 失败**，
+      # 不降级出一个少了 P2P 的包（build.gradle 的 checkFushiNativeLibs 缺库也会让出包失败）。
+      #
+      # ABI 范围与 APK 对齐：debug APK 只出 arm64，split release APK 出 arm64-v8a /
+      # armeabi-v7a / x86_64 三个。Rust 交叉编译便宜（缓存命中约 1 min），不像
+      # libtorrent 那样只编 arm64。工具链/缓存与 native-p2p-gate.yml 逐字一致。
+      # 持久库命中时 p2p 的三 ABI 已就位，android-native-libs 只编缺的库。
+      - name: Restore fushi_p2p Android .so from native artifact store
+        id: p2p_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native/fushi_p2p/prebuilt/android
+
+      # The same registry driver as the arm64 PR check, here with all shipped ABIs.
+      # A restored .so still goes through the per-ABI checks before cache publication.
+      - name: Build the packaged Android libraries (native/crates.json)
+        id: native_build
+        if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/android-native-libs
+        with:
+          abis: arm64-v8a armeabi-v7a x86_64
+          rust-cache: 'true'
+
+      # native_build includes ELF architecture and ABI verification, even on a warm restore.
+      - name: Save fushi_p2p Android .so to native artifact store
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' && inputs.mode == 'release' }}
+        env:
+          # native_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: native_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native/fushi_p2p/prebuilt/android
+
+      # Tests run in parallel in release.yml. The publishing job waits for their result.
+      - name: Collect Android release build diagnostics
+        if: ${{ !cancelled() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::group::Tool versions"
+          pwd
+          git rev-parse --short HEAD
+          flutter --version
+          dart --version
+          java -version
+          (cd android && timeout 120s ./gradlew --version --no-daemon) || true
+          echo "::endgroup::"
+          echo "::group::Pre-build output paths"
+          ls -la build || true
+          ls -la build/app || true
+          ls -la build/app/outputs || true
+          ls -la build/app/outputs/flutter-apk || true
+          find build/app/outputs/flutter-apk -maxdepth 1 -type f -name '*.apk' -print -exec ls -lh {} \; || true
+          echo "::endgroup::"
+          # 构建步骤被 runner 掐死时（"The runner has received a shutdown signal"）不会留下
+          # 任何诊断；资源基线必须在这里先打出来，事后才能分清内存还是磁盘。
+          echo "::group::Runner resources"
+          nproc || true
+          free -m || true
+          swapon --show || true
+          df -h / "$GITHUB_WORKSPACE" /mnt 2>/dev/null || df -h || true
+          echo "::endgroup::"
+
+      - name: Build debug APK
+        id: debug_apk
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.setup_java.outcome == 'success' && steps.pdfium_cache.outcome == 'success' && steps.strip_gradle_proxy.outcome == 'success' && steps.baked_secrets.outcome == 'success' && steps.gradle_cache.outcome == 'success' && steps.strip_aliyun_mirrors.outcome == 'success' && steps.i18n.outcome == 'success' && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && steps.native_build.outcome == 'success' && steps.channel.outputs.build_debug_apk == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter --verbose build apk --debug \
+            --build-name "${{ steps.channel.outputs.build_version_name }}" \
+            --build-number "${{ steps.channel.outputs.android_build_number }}" \
+            --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
+
+      - name: Prepare debug APK release asset
+        id: debug_apk_asset
+        if: ${{ !cancelled() && steps.debug_apk.outcome == 'success' && steps.channel.outputs.build_debug_apk == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_VERSION_NAME="${{ steps.channel.outputs.build_version_name }}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          APK_DIR=build/app/outputs/flutter-apk
+          OUT_DIR=build/release-artifacts
+          DEBUG_APK=$(find "$APK_DIR" -maxdepth 1 -type f -name '*-debug.apk' | sort | sed -n 1p)
+          if [ -z "$DEBUG_APK" ]; then
+            echo "::error title=Debug APK missing::No *-debug.apk found in $APK_DIR"
+            exit 1
+          fi
+          mkdir -p "$OUT_DIR"
+          rm -f "$OUT_DIR"/fushi-*.apk
+          cp "$DEBUG_APK" "$OUT_DIR/fushi-${BUILD_VERSION_NAME}-${SHORT_SHA}-debug.apk"
+
+      - name: Build release-signed debug-channel APK
+        id: debug_channel_apk
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.setup_java.outcome == 'success' && steps.pdfium_cache.outcome == 'success' && steps.strip_gradle_proxy.outcome == 'success' && steps.baked_secrets.outcome == 'success' && steps.gradle_cache.outcome == 'success' && steps.strip_aliyun_mirrors.outcome == 'success' && steps.i18n.outcome == 'success' && steps.key_properties.outcome == 'success' && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && steps.native_build.outcome == 'success' && steps.channel.outputs.build_debug_channel_apk == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter --verbose build apk --release --target-platform android-arm64 \
+            --build-name "${{ steps.channel.outputs.build_version_name }}" \
+            --build-number "${{ steps.channel.outputs.android_build_number }}" \
+            --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
+          # BUG-4955：AGP strip 前的 libapp.so（带 .symtab / DWARF）存下来，ANR 栈的裸 pc 才对得上源码。
+          bash tool/android_dart_symbols.sh stash android-arm64
+
+      - name: Prepare release-signed debug-channel APK asset
+        id: debug_channel_apk_asset
+        if: ${{ !cancelled() && steps.debug_channel_apk.outcome == 'success' && steps.channel.outputs.build_debug_channel_apk == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_VERSION_NAME="${{ steps.channel.outputs.build_version_name }}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          APK_DIR=build/app/outputs/flutter-apk
+          OUT_DIR=build/release-artifacts
+          DEBUG_CHANNEL_APK=$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' ! -name '*-debug.apk' | sort | sed -n 1p)
+          if [ -z "$DEBUG_CHANNEL_APK" ]; then
+            echo "::error title=Debug channel APK missing::No release-signed APK found in $APK_DIR"
+            exit 1
+          fi
+          mkdir -p "$OUT_DIR"
+          rm -f "$OUT_DIR"/fushi-*.apk
+          cp "$DEBUG_CHANNEL_APK" "$OUT_DIR/fushi-${BUILD_VERSION_NAME}-${SHORT_SHA}-debug.apk"
+
+      # BUG-3874：--target-platform 只管 libflutter/libapp，插件与本仓 jniLibs 不随之过滤，
+      # 调试包曾带着 armeabi-v7a / x86_64 两套起不来的原生库（459 MB，近一半死重）。过滤由
+      # build.gradle 的 ndk.abiFilters 按 target-platform 收；这里在出包后钉死结果。
+      - name: Verify debug-channel APK is arm64-only
+        if: ${{ !cancelled() && steps.debug_channel_apk_asset.outcome == 'success' && steps.channel.outputs.build_debug_channel_apk == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=$(find build/release-artifacts -maxdepth 1 -type f -name 'fushi-*-debug.apk' | sed -n 1p)
+          abis="$(unzip -Z1 "$apk" | sed -n 's#^lib/\([^/]*\)/.*#\1#p' | sort -u)"
+          echo "lib ABIs in $apk: $(echo $abis)"
+          if [ "$abis" != "arm64-v8a" ]; then
+            echo "::error title=Debug APK carries extra ABIs::$apk lib/ has: $(echo $abis) (expected arm64-v8a only)"
+            exit 1
+          fi
+
+      # 逐 ABI 串行出包（2026-11-05，3.3.0 正式版预构建 run 41955804997 连挂两次）：
+      # 一次 `--split-per-abi` 不带 target-platform 时，flutter assemble 把 arm / arm64 / x64
+      # 三个 gen_snapshot **同时**拉起（日志里三条 android_aot_release_* 同一毫秒 Starting），
+      # 叠在 Gradle daemon（-Xmx4608m）+ Kotlin daemon 上。ubuntu-latest 换成 ubuntu-26.04
+      # 镜像后（v3.0.0 那次还是 24.04），三份 AOT 并发约 70 s 后 runner 收到 shutdown signal，
+      # 整个 job 被平台回收；同一天同一代码只编单 ABI arm64 的 debug 通道是绿的。
+      # 每次只带一个 target-platform，峰值退回到单个 gen_snapshot（= debug 通道已验证的量级）；
+      # 产物与一次出三份完全相同：splits.abi 只 include 本次的 ABI，versionCode 偏移按输出
+      # ABI 算（build.gradle），flutter-apk/ 里三份 APK 依次累积。
+      # 后台每 15 s 打一行内存 / 磁盘采样进本步日志：runner 被掐时 post 步骤不会跑，
+      # 只有实时打进本步的行能留下来。
+      - name: Build release APK (split per ABI)
+        id: split_release_apk
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.setup_java.outcome == 'success' && steps.pdfium_cache.outcome == 'success' && steps.strip_gradle_proxy.outcome == 'success' && steps.baked_secrets.outcome == 'success' && steps.gradle_cache.outcome == 'success' && steps.strip_aliyun_mirrors.outcome == 'success' && steps.i18n.outcome == 'success' && steps.key_properties.outcome == 'success' && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && steps.native_build.outcome == 'success' && steps.channel.outputs.build_split_release_apk == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        timeout-minutes: 80
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            # 采样只是诊断：ps|head 的 SIGPIPE 之类不许在 pipefail 下把采样器自己弄死。
+            set +e +o pipefail
+            while sleep 15; do
+              echo "[res] $(awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{printf "%s%dMiB ", $1, $2/1024}' /proc/meminfo)disk=$(df -h --output=avail "$GITHUB_WORKSPACE" | tail -n 1 | tr -d ' ')"
+              ps -eo rss=,comm= --sort=-rss | sed -n '1,4p' | awk '{printf "[res]   %6d MiB %s\n", $1/1024, $2}'
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          for platform in android-arm android-arm64 android-x64; do
+            echo "::group::split-per-abi release build: $platform"
+            flutter --verbose build apk --split-per-abi --release --target-platform "$platform" \
+              --build-name "${{ steps.channel.outputs.build_version_name }}" \
+              --build-number "${{ steps.channel.outputs.android_build_number }}" \
+              --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
+            # BUG-4955：换 target-platform 重编会清掉上一个 ABI 的 flutter 中间产物，逐次收。
+            bash tool/android_dart_symbols.sh stash "$platform"
+            echo "::endgroup::"
+          done
+          missing=0
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            if [ ! -f "build/app/outputs/flutter-apk/app-${abi}-release.apk" ]; then
+              echo "::error title=Split APK missing::build/app/outputs/flutter-apk/app-${abi}-release.apk was not produced"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      # BUG-4955：Android 的 Dart 符号。ANR / tombstone 栈里 libapp.so 只有 `base.apk (offset …) (???)`
+      # 的裸 pc（反馈 ICF67eBY57），没有 AGP strip 前的那份 ELF 就还原不了。不用 --split-debug-info：
+      # 它连带 DWARF 栈，会让 app 内诊断的 Dart 栈与调用点归因退化。核对 build-id 与包里一致；
+      # 只是诊断件，不挡发版（continue-on-error），也不进 Release 资产。
+      - name: Verify Android Dart symbols match APKs
+        env:
+          FUSHI_CI_ROLE: diagnostic
+          FUSHI_CI_EFFECT: none
+        if: ${{ !cancelled() && (steps.debug_channel_apk.outcome == 'success' || steps.split_release_apk.outcome == 'success') && (steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        continue-on-error: true
+        working-directory: fushi
+        shell: bash
+        run: bash tool/android_dart_symbols.sh verify
+
+      - name: Upload Android Dart symbols
+        if: ${{ success() && (steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-dart-symbols-${{ steps.channel.outputs.release_sequence }}
+          path: fushi/build/android-dart-symbols/
+          if-no-files-found: warn
+          # debug 通道每次 push 都出一份（arm64 约 140 MB），留 14 天；其余（formal / beta，以及手动发
+          # GitHub Release 的 channel=github-release——正式版的一等路径）与 iOS dSYM 同为 90 天。
+          retention-days: ${{ steps.channel.outputs.channel == 'debug' && 14 || 90 }}
+
+      - name: Collect Android post-build diagnostics
+        if: ${{ always() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::group::Post-build APK diagnostics"
+          pwd
+          find build/app/outputs/flutter-apk -maxdepth 1 -type f -name '*.apk' -print -exec ls -lh {} \; || true
+          find build/app/outputs -maxdepth 5 -type f \( -name '*.apk' -o -name '*.aab' \) -print || true
+          echo "::endgroup::"
+
+      - name: Prepare release APK assets
+        id: split_release_apk_assets
+        if: ${{ !cancelled() && steps.split_release_apk.outcome == 'success' && steps.channel.outputs.build_split_release_apk == 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_VERSION_NAME="${{ steps.channel.outputs.build_version_name }}"
+          APK_DIR=build/app/outputs/flutter-apk
+          OUT_DIR=build/release-artifacts
+          mkdir -p "$OUT_DIR"
+          for f in "$APK_DIR"/app-*-release.apk; do
+            ABI=$(basename "$f" | sed 's/^app-//;s/-release\.apk$//')
+            cp "$f" "$OUT_DIR/fushi-${BUILD_VERSION_NAME}-${ABI}.apk"
+          done
+
+      # build.gradle 的 release signingConfig 显式开了 v1 + v2 + v3，并在 packageRelease 后用 apksigner
+      # 强制补 v1（minSdk ≥ 24 时 AGP 无视 enableV1Signing，只签 v2/v3）。HarmonyOS 4.x 安装器会因没有 JAR（v1）签名报「无证书」拒装（反馈 j3ChbSpKgJ）。
+      # 这三个开关被删 / 被 AGP 升级改了默认都不会让构建失败，这里对每个 release 签名的 APK
+      # （release-signed 调试通道包与 split release 包；Gradle 出的 `*-release.apk`，debug 签名
+      # 的 `*-debug.apk` 不在其列）跑 apksigner，三种方案缺一个就挡在发布前。
+      - name: Verify release APK signing schemes (v1 + v2 + v3)
+        if: ${{ !cancelled() && (steps.debug_channel_apk.outcome == 'success' || steps.split_release_apk.outcome == 'success') && (steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error title=apksigner missing::No apksigner under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          echo "Using $APKSIGNER"
+          shopt -s nullglob
+          apks=(build/app/outputs/flutter-apk/*-release.apk)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "::error title=Release APK missing::No *-release.apk in build/app/outputs/flutter-apk"
+            exit 1
+          fi
+          failed=0
+          for apk in "${apks[@]}"; do
+            # apksigner verify 按 APK 自己的 minSdk（26）判：那个口径下 v2 已足够，它**根本不看** v1，
+            # 恒报 v1=false。v1 要按「API 23 及以下 / 只认 JAR 签名的安装器」口径单独验。
+            out="$("$APKSIGNER" verify --verbose "$apk")"
+            out_v1="$("$APKSIGNER" verify --verbose --min-sdk-version 23 "$apk")"
+            echo "::group::apksigner verify $apk"
+            echo "$out"
+            echo "--- --min-sdk-version 23 (JAR / v1) ---"
+            echo "$out_v1"
+            echo "::endgroup::"
+            for scheme in v1 v2 v3; do
+              if [ "$scheme" = v1 ]; then subject="$out_v1"; else subject="$out"; fi
+              if ! grep -Eq "^Verified using ${scheme} scheme \(.*\): true$" <<<"$subject"; then
+                echo "::error title=APK not signed with ${scheme}::$apk is not verified with the ${scheme} signature scheme"
+                failed=1
+              fi
+            done
+          done
+          exit "$failed"
+
+      # Check packaged files, including the C library built by externalNativeBuild.
+      # A third-party plugin can ship extra ABIs. Only an ABI with libflutter.so runs the app.
+      - name: Verify native libraries in every APK ABI
+        if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(build/release-artifacts/fushi-*.apk)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "::error title=No APK to verify::build/release-artifacts has no fushi-*.apk"
+            exit 1
+          fi
+          crates="$(python3 ../tool/native_crates.py list --platform android --required always)"
+          test -n "$crates" || { echo "::error::Empty Android artifact registry"; exit 1; }
+          artifacts=()
+          for crate in $crates; do
+            artifact="$(python3 ../tool/native_crates.py get "$crate" platforms.android.artifact)"
+            test -n "$artifact" || { echo "::error::Missing Android artifact for $crate"; exit 1; }
+            artifacts+=("$artifact")
+          done
+          failed=0
+          for apk in "${apks[@]}"; do
+            listing="$(unzip -Z1 "$apk")"
+            abis="$(printf '%s\n' "$listing" | sed -n 's#^lib/\([^/]*\)/libflutter\.so$#\1#p' | sort -u)"
+            if [ -z "$abis" ]; then
+              echo "::error title=APK has no Flutter engine::$apk has no lib/<abi>/libflutter.so"
+              failed=1
+              continue
+            fi
+            for abi in $abis; do
+              for artifact in "${artifacts[@]}"; do
+                # A here-string avoids SIGPIPE on a large listing (BUG-2804).
+                if ! grep -Fqx "lib/$abi/$artifact" <<< "$listing"; then
+                  echo "::error title=Missing native library::$apk lib/$abi/ has no $artifact"
+                  failed=1
+                fi
+              done
+            done
+          done
+          exit "$failed"
+
+      # TODO-866: the prepared APKs in build/release-artifacts/ are otherwise only
+      # ever uploaded as GitHub Release assets (the softprops steps below). When
+      # that release publish intermittently 403s ("Resource not accessible by
+      # integration"), the APK is built successfully but has NO download path and
+      # is destroyed with the runner. Capture it as a workflow-run artifact so the
+      # build is always downloadable from the run page, decoupled from Release
+      # publish. Pure additive capture: touches no tag/publish/Latest/formal
+      # logic. always() + no channel gate so a successful build is downloadable
+      # even if a later publish step 403s; if-no-files-found: ignore tolerates
+      # channels/events that produced no APK.
+      # 通道解析结果交给 publish-android 的唯一通道（不走 job outputs，原因见本 job 的
+      # outputs 注释）。一键一文件，原样写值：不经 shell 展开、不怕多行公告。
+      - name: Save Android release channel for publish job
+        id: save_channel
+        if: ${{ always() && steps.channel.outcome == 'success' && inputs.mode == 'release' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          CH_CHANNEL: ${{ steps.channel.outputs.channel }}
+          CH_TAG: ${{ steps.channel.outputs.tag }}
+          CH_PUBLISH_TAG: ${{ steps.channel.outputs.publish_tag }}
+          CH_ROLLING_DEBUG: ${{ steps.channel.outputs.rolling_debug }}
+          CH_NAME: ${{ steps.channel.outputs.name }}
+          CH_PRERELEASE: ${{ steps.channel.outputs.prerelease }}
+          CH_MAKE_LATEST: ${{ steps.channel.outputs.make_latest }}
+          CH_BUILD_VERSION_NAME: ${{ steps.channel.outputs.build_version_name }}
+          CH_RELEASE_SEQUENCE: ${{ steps.channel.outputs.release_sequence }}
+          CH_PUBLISH_MANAGED_RELEASE: ${{ steps.channel.outputs.publish_managed_release }}
+          CH_PUBLISH_MANIFEST: ${{ steps.channel.outputs.publish_manifest }}
+          CH_MANIFEST_CHANNEL: ${{ steps.channel.outputs.manifest_channel }}
+          CH_FILES: ${{ steps.channel.outputs.files }}
+          CH_BODY: ${{ steps.channel.outputs.body }}
+        run: |
+          set -euo pipefail
+          dir=fushi/build/release-channel
+          mkdir -p "$dir"
+          for key in channel tag publish_tag rolling_debug name prerelease make_latest build_version_name release_sequence publish_managed_release publish_manifest manifest_channel files body; do
+            var="CH_${key^^}"
+            printf '%s' "${!var}" > "$dir/$key"
+          done
+
+      - name: Upload Android release channel to workflow run
+        if: ${{ success() && steps.save_channel.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: store
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fushi-release-channel-${{ github.sha }}
+          path: fushi/build/release-channel/
+          if-no-files-found: error
+          retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload Android release channel for failure diagnosis
+        if: ${{ failure() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-android-release-channel-${{ github.run_attempt }}
+          path: fushi/build/release-channel/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload APK artifacts to workflow run
+        if: ${{ success() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: store
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fushi-${{ steps.channel.outputs.channel }}-apk-${{ github.sha }}
+          path: fushi/build/release-artifacts/*.apk
+          if-no-files-found: ignore
+          # 正式 / 测试版 dispatch 的 publish job 要等人工审批（环境 release-publish，
+          # 待审批 job 最长挂 30 天），publish job 从这份 artifact 取 APK：保留期必须
+          # 盖住整个审批窗口，否则过了 14 天再批就发不出去。
+          retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload APKs for failure diagnosis
+        if: ${{ failure() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-android-apks-${{ github.run_attempt }}
+          path: fushi/build/release-artifacts/*.apk
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # 构建本身失败时 publish-android 整个被跳过，收尾刷新到不了：在这里补一次，让 Android
+      # 显示「失败」。成功路径由 publish-android 里的收尾刷新负责，这里不重复。
+      - name: Debug pulse (build failed)
+        if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.mode == 'release' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: report
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: bash tool/publish_debug_pulse.sh

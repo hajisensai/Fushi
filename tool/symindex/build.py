@@ -25,7 +25,6 @@ HERE: Path = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from symdb import INCOMPLETE_KEY, Index, default_db_path  # noqa: E402
 
-DART: str = os.environ.get('FUSHI_DART', 'D:/flutter_sdk/flutter_3.50.0/bin/cache/dart-sdk/bin/dart.exe')
 RUST_ANALYZER: str = os.environ.get('FUSHI_RUST_ANALYZER', os.path.expanduser('~/.cargo/bin/rust-analyzer'))
 SCHEMA: str = """
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
@@ -92,18 +91,32 @@ class Loader:
         self.refs += len(rows)
 
 
+def dart_executable(repo: Path) -> str:
+    """Use the SDK prepared for the indexed checkout, not the one hosting this script."""
+    if override := os.environ.get('FUSHI_DART'):
+        return override
+    record = repo / '.dart_tool' / 'fushi_flutter_root'
+    if record.is_file():
+        root = record.read_text(encoding='utf-8').strip()
+        exe = Path(root) / 'bin/cache/dart-sdk/bin' / ('dart.exe' if os.name == 'nt' else 'dart')
+        if root and exe.is_file():
+            return str(exe)
+    raise SystemExit(f'build.py: 缺有效 Flutter SDK 记录 {record}，先跑 tool/setup_worktree.ps1')
+
+
 def index_dart(repo: Path, loader: Loader) -> None:
     # 依赖没解析时 analyzer 照样「解析成功」，只是跨包引用全丢——宁可失败也不出一份残缺索引
     for need in (repo / '.dart_tool' / 'package_config.json', repo / 'fushi' / 'lib' / 'i18n' / 'strings.g.dart'):
         if not need.exists():
             raise SystemExit(f'build.py: 缺 {need}，先在 {repo} 跑 tool/setup_worktree.ps1')
+    dart = dart_executable(repo)
     tool: Path = HERE  # 用本脚本旁边的索引器，被索引的 checkout 可以还没有 tool/symindex
     if not (tool / '.dart_tool' / 'package_config.json').exists():
-        subprocess.run([DART, 'pub', 'get'], cwd=tool, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([dart, 'pub', 'get'], cwd=tool, check=True, stdout=subprocess.DEVNULL)
     pkgs: list[str] = workspace_packages(repo)
     with tempfile.TemporaryDirectory() as td:
         tsv: Path = Path(td) / 'dart.tsv'
-        subprocess.run([DART, 'run', 'bin/dart_index.dart', str(repo), str(tsv), *pkgs], cwd=tool, check=True)
+        subprocess.run([dart, 'run', 'bin/dart_index.dart', str(repo), str(tsv), *pkgs], cwd=tool, check=True)
         remap: dict[str, int] = {}
         batch: list[tuple[int, str, int]] = []
         with tsv.open(encoding='utf-8') as f:
@@ -148,7 +161,7 @@ def index_rust_crate(repo: Path, crate: Path, loader: Loader, seen: set[tuple[st
     with tempfile.TemporaryDirectory() as td:
         out: Path = Path(td) / 'crate.lsif'
         with out.open('wb') as fo:
-            subprocess.run([RUST_ANALYZER, 'lsif', str(crate)], stdout=fo, stderr=subprocess.DEVNULL, check=True)
+            subprocess.run([RUST_ANALYZER, 'lsif', str(crate)], cwd=repo, stdout=fo, stderr=subprocess.DEVNULL, check=True)
         docs: dict[int, str] = {}
         ranges: dict[int, tuple[int, int, int]] = {}  # id -> (line0, char0, endchar)
         range_doc: dict[int, int] = {}
@@ -232,6 +245,10 @@ def index_rust_crate(repo: Path, crate: Path, loader: Loader, seen: set[tuple[st
 
 def index_rust(repo: Path, loader: Loader) -> list[str]:
     """逐个 crate 建 Rust 索引，返回 lsif 失败、没收进来的 crate 目录（相对仓库根，posix 分隔）。"""
+    # The rustup proxy resolves against the checkout's pinned toolchain. Keep
+    # indexing components out of the SDK installed on every developer and CI host.
+    if (repo / 'rust-toolchain.toml').is_file() and not os.environ.get('FUSHI_RUST_ANALYZER'):
+        subprocess.run(['rustup', 'component', 'add', 'rust-analyzer', 'rust-src'], cwd=repo, check=True)
     seen: set[tuple[str, int, str]] = set()
     failed: list[str] = []
     for cargo in sorted((repo / 'native').glob('*/Cargo.toml')):

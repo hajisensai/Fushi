@@ -6,6 +6,7 @@ import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
 import '../helpers/native_registry.dart';
+import '../helpers/workflow_yaml.dart';
 
 /// 守卫（2026-09-30）：build-multiplatform.yml 的 PR 路径门。
 ///
@@ -20,24 +21,29 @@ import '../helpers/native_registry.dart';
 ///   会让只改服务端的 PR 连 changes job 都走不到）；
 /// * 有人把 `needs: changes` / `if:` 从某个平台 job 上删掉，或让 push / dispatch 也吃路径门。
 ///
-/// 所以这里：按行解析 workflow（同 native_store_names_single_source_guard_test，不引入
-/// package:yaml），从 changes job 的脚本里取出**真正生效的**正则与路由，用 Dart RegExp
+/// 从入口节点检查触发器、依赖和条件，按实际 mode 展开复用 job 与本地动作。
+/// 从 changes job 的 classify 脚本里取出真正生效的正则与路由，用 Dart RegExp
 /// 回放（这几条正则只用 `^ $ | () [^/] \.`，ERE 与 Dart 语义一致），再对账每个平台
 /// job 正文调用到的仓库路径、它 restore 的持久库件的输入目录（names.sh），以及它编 / 核对的
 /// 原生 crate 的派生输入（nativeCrateInputs：Cargo path 依赖、verify_abi.sh 经 native_crates.py
 /// abi-verify 读的登记表与 abi-inputs）。
 void main() {
-  final File workflowFile = File(
-    '../.github/workflows/build-multiplatform.yml',
-  );
+  const String file = 'build-multiplatform.yml';
   final File namesScript = File(
     '../.github/actions/native-store-names/names.sh',
   );
-  final String workflow = workflowFile.existsSync()
-      ? workflowFile.readAsStringSync().replaceAll('\r\n', '\n')
-      : '';
-  final Map<String, String> jobs = _parseJobs(workflow);
-  final String changesJob = jobs['changes'] ?? '';
+  final YamlMap on = workflowYaml(file)['on'] as YamlMap;
+  final Map<String, NativeWorkflowJob> jobs = nativeWorkflowJobs(file);
+  final NativeWorkflowJob changes = jobs['changes']!;
+  final YamlMap checkout = changes.steps.singleWhere(
+    (YamlMap step) =>
+        (step['uses'] as String? ?? '').startsWith('actions/checkout@'),
+  );
+  final String changesJob =
+      changes.steps.singleWhere(
+            (YamlMap step) => step['id'] == 'classify',
+          )['run']
+          as String;
   // 服务端路由的 Dart 包段由 .github/scripts/server_path_filter.py 从 fushi_server 的传递依赖
   // 派生（workflow 里拼进 server_only），这里跑同一个脚本；原生库段由 native_route 推（见下）。
   final String serverDeps = _derivedServerDeps();
@@ -46,29 +52,46 @@ void main() {
       : '';
   // names.sh 的输入数组：非 crate 输入写成字面量数组；crate 的输入取自登记表
   // （`X=($(crate_paths <crate>))` → tool/native_crates.py paths <crate>）。
-  final Map<String, List<String>> arrays = <String, List<String>>{
-    for (final RegExpMatch m in RegExp(
-      r'^([A-Z0-9_]+)=\(([^)$]*)\)$',
-      multiLine: true,
-    ).allMatches(script))
-      m.group(1)!: m.group(2)!.trim().split(RegExp(r'\s+')),
-    for (final RegExpMatch m in RegExp(
-      r'^([A-Z0-9_]+)=\(\$\(crate_paths ([a-z0-9_]+)\)\)$',
-      multiLine: true,
-    ).allMatches(script))
-      m.group(1)!: nativeCrates(_repo, <String>['paths', m.group(2)!]),
-  };
+  final Map<String, List<String>> arrays = <String, List<String>>{};
+  for (final String line in script.split('\n')) {
+    if (!RegExp(r'^[A-Z0-9_]+=\(.*\)$').hasMatch(line)) continue;
+    final List<String> parts = line.split('=(');
+    final String body = parts.last.substring(0, parts.last.length - 1);
+    if (RegExp(r'^\$\(crate_paths [a-z0-9_]+\)$').hasMatch(body)) {
+      arrays[parts.first] = nativeCrates(_repo, <String>[
+        'paths',
+        body.split(' ').last.replaceFirst(')', ''),
+      ]);
+    } else if (!body.contains(r'$')) {
+      arrays[parts.first] = body.trim().split(RegExp(r'\s+'));
+    }
+  }
+  final Map<String, Map<String, List<String>>> inputs =
+      <String, Map<String, List<String>>>{};
+  Map<String, List<String>> inputsFor(String platform) => inputs.putIfAbsent(
+    platform,
+    () => _namesInputsByKey(script, platform, arrays),
+  );
+  Iterable<String> allInputs(String platform) =>
+      inputsFor(platform).values.expand((List<String> paths) => paths);
   // changes job 里现场推出来的原生路由（`native_<x>="$(native_route <目标> <names.sh 平台>)"`）：
   // 用 CI 调的同一个实现 `tool/native_crates.py route-regex` 算，names.sh 的 `--inputs` 按它
   // 分支里 tree_hash 的实参回放。
   final Map<String, (String, String)> derivedRoutes =
-      <String, (String, String)>{
-        for (final RegExpMatch m in RegExp(
-          r'^\s+(native_[a-z]+)="\$\(native_route ([a-z]+) ([a-z]+)\)"$',
-          multiLine: true,
-        ).allMatches(changesJob))
-          m.group(1)!: (m.group(2)!, m.group(3)!),
-      };
+      <String, (String, String)>{};
+  for (final String line
+      in changesJob.split('\n').map((String line) => line.trim())) {
+    if (!RegExp(
+      r'^native_[a-z]+="\$\(native_route [a-z]+ [a-z]+\)"$',
+    ).hasMatch(line)) {
+      continue;
+    }
+    final List<String> parts = line.split(' ');
+    derivedRoutes[parts.first.split('=').first] = (
+      parts[1],
+      parts[2].replaceFirst(')"', ''),
+    );
+  }
   final Map<String, String> regexSources = <String, String>{
     ..._regexDefinitions(
       changesJob,
@@ -78,7 +101,7 @@ void main() {
       d.key: nativeCrates(_repo, <String>[
         'route-regex',
         d.value.$1,
-        ..._namesInputs(script, d.value.$2, arrays),
+        ...allInputs(d.value.$2),
       ]).single,
   };
   final Map<String, List<String>> routeVars = _routeDefinitions(changesJob);
@@ -103,7 +126,6 @@ void main() {
   };
 
   test('前置：解析到 changes job、六组正则与四条路由（守卫没跑空）', () {
-    expect(workflow, isNotEmpty, reason: workflowFile.absolute.path);
     expect(
       serverDeps,
       allOf(startsWith('packages/(fushi_'), isNot(contains('native/'))),
@@ -169,18 +191,19 @@ void main() {
     // 推导要读的文件都在 changes job 的稀疏检出里，且检出不再只在 PR 上跑（变量每次都要算）。
     for (final String pattern in <String>[
       '/.github/actions/native-store-names/',
+      '/.github/actions/setup-fushi-rust/',
+      '/rust-toolchain.toml',
       '/tool/native_crates.py',
       '/native/crates.json',
       '/native/*/Cargo.toml',
     ]) {
-      expect(changesJob, contains('            $pattern\n'));
+      expect(
+        (checkout['with']['sparse-checkout'] as String).split('\n'),
+        contains(pattern),
+      );
     }
-    expect(changesJob, contains('sparse-checkout-cone-mode: false'));
-    expect(
-      changesJob,
-      isNot(contains("if: github.event_name == 'pull_request'")),
-      reason: 'native_route 每个事件都要读登记表与 names.sh',
-    );
+    expect(checkout['with']['sparse-checkout-cone-mode'], false);
+    expect(checkout['if'], isNull, reason: 'native_route 每个事件都要读登记表与 names.sh');
     expect(
       changesJob,
       contains(
@@ -196,7 +219,7 @@ void main() {
     final Set<String> nativeInputs = <String>{
       for (final (String, String) d in expected.values) ...<String>[
         ...nativeCrates(_repo, <String>['route-paths', d.$1]),
-        ..._namesInputs(script, d.$2, arrays),
+        ...allInputs(d.$2),
       ],
     };
     expect(nativeInputs, contains('native/fushi_ffi_core'));
@@ -220,17 +243,15 @@ void main() {
 
   test('PR 上每个平台 job 都挂在 changes job 的对应输出上', () {
     for (final MapEntry<String, String> g in gatedJobs.entries) {
-      final String? body = jobs[g.value];
-      expect(body, isNotNull, reason: '找不到 job ${g.value}');
-      final List<String> header = _jobLevelLines(body!);
+      final YamlMap header = jobs[g.value]!.caller;
       expect(
-        header,
-        contains('    needs: changes'),
+        header['needs'],
+        'changes',
         reason: '${g.value} 没挂 needs: changes',
       );
       expect(
-        header,
-        contains("    if: needs.changes.outputs.${g.key} == 'true'"),
+        header['if'],
+        "needs.changes.outputs.${g.key} == 'true'",
         reason:
             '${g.value} 的 if 必须恰好是 changes 的 ${g.key} 输出'
             '（别加 always() / 别换成别的输出）',
@@ -239,8 +260,8 @@ void main() {
     // changes job 必须声明这四个输出。
     for (final String key in gatedJobs.keys) {
       expect(
-        changesJob,
-        contains('      $key: \${{ steps.classify.outputs.$key }}'),
+        changes.caller['outputs'][key],
+        '\${{ steps.classify.outputs.$key }}',
       );
     }
   });
@@ -256,7 +277,7 @@ void main() {
     expect(prArm, isNot(contains('all=true')));
     expect(
       changesJob,
-      isNot(contains('            schedule)')),
+      isNot(matches(RegExp(r'^\s*schedule\)', multiLine: true))),
       reason: '默认分支是 develop，夜间 schedule 就是 develop 上的整轮兜底，不能落进不构建的分支',
     );
     expect(
@@ -264,7 +285,7 @@ void main() {
       contains('all=true'),
       reason: 'push（main）、手动 dispatch 与夜间 schedule 必须整轮全开',
     );
-    expect(changesJob, contains('fetch-depth: 2'));
+    expect(checkout['with']['fetch-depth'], 2);
     expect(
       changesJob,
       contains(r'''if [ "$all" = true ] || grep -Eq "$re" "$files"; then'''),
@@ -275,14 +296,12 @@ void main() {
       isFalse,
       reason: '默认分支已是 develop，定时 run 就地整轮跑，不再需要派发器',
     );
-    final String on = workflow.substring(0, workflow.indexOf('\njobs:'));
-    expect(on, contains('  schedule:'));
+    expect(on['schedule'], isNotEmpty);
 
     // Android appSmoke 仍只在人手动 dispatch 时跑，夜间整轮与 PR 都不带它。
-    final List<String> androidHeader = _jobLevelLines(jobs['android'] ?? '');
     expect(
-      androidHeader,
-      contains("    if: github.event_name == 'workflow_dispatch'"),
+      jobs['android']!.caller['if'],
+      "github.event_name == 'workflow_dispatch'",
     );
   });
 
@@ -401,6 +420,23 @@ void main() {
       'fushi/tool/patched_pub.dart': all,
       'ci/patches/hosted.sha256': all,
       '.github/workflows/build-multiplatform.yml': all,
+      'rust-toolchain.toml': all,
+      'fushi/.fvmrc': all,
+      '.github/actions/setup-fushi-rust/pins.sh': all,
+      '.github/actions/setup-fushi-flutter/action.yml': all,
+      '.github/actions/setup-fushi-native/action.yml': <String>{
+        'windows',
+        'macos',
+      },
+      '.github/scripts/run_windows_only_tests.sh': <String>{'windows'},
+      for (final String platform in apps)
+        '.github/workflows/_build-$platform.yml': <String>{platform},
+      for (final String platform in <String>['macos', 'windows'])
+        for (final String action in <String>['libtorrent', 'mihon'])
+          '.github/actions/build-$action-$platform/action.yml': <String>{
+            platform,
+          },
+      '.github/actions/build-galgame-helper/action.yml': <String>{'windows'},
       '.github/actions/native-store-names/names.sh': all,
       '.github/actions/native-artifact-store/action.yml': all,
       '.github/actions/provide-baked-secrets/action.yml': apps,
@@ -435,7 +471,7 @@ void main() {
     int checked = 0;
     for (final MapEntry<String, String> g in gatedJobs.entries) {
       final RegExp? route = routes[g.key];
-      final String body = jobs[g.value] ?? '';
+      final String body = jobs[g.value]!.references;
       for (final String ref in _referencedRepoPaths(body)) {
         checked++;
         final String probe = _looksLikeFile(ref) ? ref : '$ref/x';
@@ -467,10 +503,7 @@ void main() {
     final List<String> offenders = <String>[];
     int reading = 0;
     for (final MapEntry<String, String> g in gatedJobs.entries) {
-      final String body = (jobs[g.value] ?? '')
-          .split('\n')
-          .where((String l) => !l.trimLeft().startsWith('#'))
-          .join('\n');
+      final String body = jobs[g.value]!.references;
       if (!readsNativeRegistry(body, readers)) continue;
       reading++;
       final Set<String> builds = nativeAppBuildPlatforms(body);
@@ -501,30 +534,20 @@ void main() {
     final List<String> offenders = <String>[];
     int checked = 0;
     for (final MapEntry<String, String> g in gatedJobs.entries) {
-      final String body = jobs[g.value] ?? '';
-      final RegExpMatch? platform = RegExp(
-        r'^\s+platform:\s*(\w+)\s*$',
-        multiLine: true,
-      ).firstMatch(body);
-      expect(platform, isNotNull, reason: '${g.value} 没有 native_store 步骤');
-      final String branch = _caseBranch(script, platform!.group(1)!) ?? '';
-      expect(branch, isNotEmpty, reason: 'names.sh 没有 ${platform.group(1)} 分支');
+      final String body = jobs[g.value]!.references;
+      final YamlMap resolver = jobs[g.value]!.uses('native-store-names').single;
+      expect(resolver['id'], 'native_store');
+      final String platform = resolver['with']['platform'] as String;
+      final Map<String, List<String>> byKey = inputsFor(platform);
       final Set<String> keys = <String>{
-        for (final RegExpMatch m in RegExp(
-          r'steps\.native_store\.outputs\.([a-z0-9_]+)',
-        ).allMatches(body))
-          if (m.group(1) != 'p2p_rust') m.group(1)!,
-      };
+        for (final String ref
+            in body.split('steps.native_store.outputs.').skip(1))
+          ref.split(RegExp(r'[^a-z0-9_]')).first,
+      }..remove('p2p_rust');
+      expect(keys, isNotEmpty, reason: '${g.value} 未引用任何持久库件');
       for (final String key in keys) {
-        final RegExpMatch? line = RegExp(
-          '"$key=[^\\n]*\\\$\\{([A-Z0-9_]+)\\[@\\]\\}',
-        ).firstMatch(branch);
-        expect(
-          line,
-          isNotNull,
-          reason: 'names.sh ${platform.group(1)} 分支里没有 $key',
-        );
-        for (final String dir in arrays[line!.group(1)!] ?? <String>[]) {
+        expect(byKey, contains(key), reason: 'names.sh $platform 分支里没有 $key');
+        for (final String dir in byKey[key]!) {
           checked++;
           if (!(routes[g.key]?.hasMatch('$dir/x') ?? false)) {
             offenders.add('${g.value}：$key 的输入 $dir（路由 ${g.key} 不覆盖）');
@@ -552,10 +575,15 @@ void main() {
     int checked = 0;
     for (final MapEntry<String, String> g in gatedJobs.entries) {
       // 判据与 native-<crate>-gate 守卫共用（nativeCratesUsedBy）。
+      final NativeWorkflowJob job = jobs[g.value]!;
       final Map<String, bool> used = nativeCratesUsedBy(
-        jobs[g.value] ?? '',
+        job.references,
         registered,
       );
+      for (final String crate in job.registryBuilds(_repo)) {
+        // macOS 在打包前按登记表核对导出符号，打包后逐件核对实际入包的 dylib。
+        used[crate] = g.value == 'macos' || (used[crate] ?? false);
+      }
       for (final MapEntry<String, bool> u in used.entries) {
         final String crate = u.key;
         final bool verifyAbi = u.value;
@@ -595,11 +623,12 @@ void main() {
   });
 
   test('workflow 级 paths 不会在 changes job 之前就把路由的输入挡掉', () {
-    final List<String> filter = _anchorPaths(workflow, 'multiplatform_paths');
-    expect(filter, isNotEmpty, reason: '找不到 paths: &multiplatform_paths 清单');
+    final YamlList paths = on['push']['paths'] as YamlList;
+    final List<String> filter = paths.cast<String>();
+    expect(filter, isNotEmpty);
     expect(
-      workflow,
-      contains('    paths: *multiplatform_paths'),
+      on['pull_request']['paths'],
+      same(paths),
       reason: 'pull_request 必须复用同一份 paths 锚点',
     );
     final List<String> blocked = <String>[
@@ -619,13 +648,20 @@ void main() {
         '.github/scripts/verify_torrent_abi.sh',
         '.github/scripts/check_glibc_baseline.sh',
         '.github/workflows/build-multiplatform.yml',
+        '.github/scripts/server_path_filter.py',
+        'rust-toolchain.toml',
+        'fushi/.fvmrc',
+        for (final String id in gatedJobs.values)
+          for (final String ref in _referencedRepoPaths(jobs[id]!.references))
+            if (ref.startsWith('.github/'))
+              _looksLikeFile(ref) ? ref : '$ref/action.yml',
         ...nativeRegistryFiles,
         nativeRegistryCmakeModule,
         // 现场推出来的原生输入（新 crate / path 依赖不用回来改这份清单）。
         for (final (String, String) d in derivedRoutes.values) ...<String>[
           for (final String input in <String>[
             ...nativeCrates(_repo, <String>['route-paths', d.$1]),
-            ..._namesInputs(script, d.$2, arrays),
+            ...allInputs(d.$2),
           ])
             '$input/x.rs',
         ],
@@ -659,14 +695,33 @@ void main() {
     expect(linuxAppBuilds, isEmpty, reason: linuxAppBuilds.join('\n'));
     expect(jobs.containsKey('linux'), isFalse);
 
-    final String server = jobs['linux-server'] ?? '';
+    final NativeWorkflowJob linux = jobs['linux-server']!;
+    final String server = linux.runs;
+    expect(
+      linux.steps.map((YamlMap step) => step['working-directory']),
+      contains('packages/fushi_torrent'),
+    );
+    for (final String key in <String>['FUSHI_TORRENT_LIB', 'FUSHI_P2P_LIB']) {
+      expect(
+        linux.steps.any((YamlMap step) => step['env']?[key] != null),
+        isTrue,
+        reason: key,
+      );
+    }
+    expect(
+      linux.steps.any(
+        (YamlMap step) =>
+            (step['uses'] as String? ?? '').startsWith(
+              'actions/upload-artifact@',
+            ) &&
+            step['with']?['name'] == 'fushi_server-linux-x64',
+      ),
+      isTrue,
+    );
     for (final String needle in <String>[
       'native/fushi_torrent/build_linux_so.sh',
       '.github/scripts/verify_torrent_abi.sh',
-      'FUSHI_TORRENT_LIB:',
-      'working-directory: packages/fushi_torrent',
       'native/fushi_p2p/verify_abi.sh',
-      'FUSHI_P2P_LIB:',
       'native/fushi_anki_sync/build.sh --debug --install-dir build/fushi_server_linux/bundle/bin',
       'dart build cli --target packages/fushi_server/bin/fushi_server.dart',
       '.github/scripts/fetch_onnxruntime_nuget.py "\$ORT_VERSION" linux-x64',
@@ -679,7 +734,6 @@ void main() {
       "jq -e '.lookup.dictionary == true'",
       'fushi_server serve --config',
       "jq -e '.downloads.backend == \"embedded\"'",
-      'name: fushi_server-linux-x64',
     ]) {
       expect(server, contains(needle), reason: 'linux-server 丢了：$needle');
     }
@@ -689,7 +743,7 @@ void main() {
       'fushi/build/linux',
     ]) {
       expect(
-        server,
+        linux.references,
         isNot(contains(appOnly)),
         reason: 'linux-server 只做服务端，不该再有 Linux app 的 $appOnly',
       );
@@ -707,26 +761,32 @@ void main() {
   test('macOS 包带内置 torrent 引擎 dylib（BUG-2865）', () {
     // macOS 曾经从没编过 libfushi_torrent_ffi.dylib：app 把 macOS 算作支持内置引擎的
     // 平台，加载失败后内置引擎恒不可用。PR 门与发布构建都得编、出包后都得核对。
-    final Map<String, String> releaseJobs = _parseJobs(
-      File('../.github/workflows/release-desktop.yml').readAsStringSync(),
-    );
-    final Map<String, String> macJobs = <String, String>{
-      'build-multiplatform.yml macos': jobs['macos'] ?? '',
-      'release-desktop.yml macos': releaseJobs['macos'] ?? '',
-    };
-    for (final MapEntry<String, String> job in macJobs.entries) {
+    for (final NativeWorkflowJob mac in <NativeWorkflowJob>[
+      jobs['macos']!,
+      NativeWorkflowJob('release-desktop.yml', 'macos'),
+    ]) {
       for (final String needle in <String>[
         'native/fushi_torrent/build_macos_dylib.sh',
         '.github/scripts/verify_torrent_abi.sh',
-        'name: \${{ steps.native_store.outputs.torrent }}',
         'Contents/Frameworks/libfushi_torrent_ffi.dylib',
       ]) {
-        expect(job.value, contains(needle), reason: '${job.key} 丢了：$needle');
+        expect(mac.runs, contains(needle), reason: '${mac.file} 丢了：$needle');
       }
+      expect(
+        mac.uses('build-libtorrent-macos').single['with']['store-name'],
+        r'${{ steps.native_store.outputs.torrent }}',
+      );
     }
+    final YamlMap ffi = jobs['macos']!.steps.singleWhere(
+      (YamlMap step) => step['working-directory'] == 'packages/fushi_torrent',
+    );
     expect(
-      jobs['macos'],
-      contains('working-directory: packages/fushi_torrent'),
+      ffi['env']['FUSHI_TORRENT_LIB'],
+      endsWith('/fushi.app/Contents/Frameworks/libfushi_torrent_ffi.dylib'),
+    );
+    expect(
+      ffi['run'],
+      contains('dart test'),
       reason: 'PR 门要拿包里那份 dylib 跑 fushi_torrent 的真 FFI 测试',
     );
     final String pbxproj = File(
@@ -740,62 +800,29 @@ void main() {
 bool _sameSet(Set<String> a, Set<String> b) =>
     a.length == b.length && a.containsAll(b);
 
-final RegExp _jobHeader = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$');
-
-/// `jobs:` 下每个 job 的原文（含 job 头那一行）。
-Map<String, String> _parseJobs(String yaml) {
-  final List<String> lines = yaml.split('\n');
-  final int jobsAt = lines.indexOf('jobs:');
-  final Map<String, String> jobs = <String, String>{};
-  if (jobsAt == -1) return jobs;
-  String? name;
-  List<String> body = <String>[];
-  void close() {
-    final String? current = name;
-    if (current != null) jobs[current] = body.join('\n');
-  }
-
-  for (int i = jobsAt + 1; i < lines.length; i++) {
-    final String line = lines[i];
-    if (line.isNotEmpty && !line.startsWith(' ') && !line.startsWith('#')) {
-      break;
-    }
-    final RegExpMatch? m = _jobHeader.firstMatch(line);
-    if (m != null) {
-      close();
-      name = m.group(1);
-      body = <String>[line];
-      continue;
-    }
-    body.add(line);
-  }
-  close();
-  return jobs;
-}
-
-/// job 级（四格缩进）的键行，如 `    needs: changes`。
-List<String> _jobLevelLines(String job) => <String>[
-  for (final String l in job.split('\n'))
-    if (l.startsWith('    ') && !l.startsWith('     ')) l.trimRight(),
-];
-
 /// changes job 脚本里的 `name='^...'` 正则定义。单引号里拼进的 shell 变量
 /// （`'…|'"$server_deps"'|…'`）按 [splices] 换成它的值。
 Map<String, String> _regexDefinitions(
   String job, {
   Map<String, String> splices = const <String, String>{},
-}) => <String, String>{
-  for (final RegExpMatch m in RegExp(
-    r"""^\s+([a-z_]+)='(\^(?:[^']|'"\$\w+"')*)'$""",
-    multiLine: true,
-  ).allMatches(job))
-    m.group(1)!: m
-        .group(2)!
+}) {
+  final Map<String, String> out = <String, String>{};
+  for (final String line in job.split('\n').map((String line) => line.trim())) {
+    if (!RegExp(r"""^[a-z_]+='\^(?:[^']|'"\$\w+"')*'$""").hasMatch(line)) {
+      continue;
+    }
+    final List<String> definition = line.split("='");
+    final String pattern = definition.last;
+    out[definition.first] = pattern
+        .substring(0, pattern.length - 1)
         .replaceAllMapped(
-          RegExp(r"""'"\$(\w+)"'"""),
-          (Match v) => splices[v.group(1)!] ?? '(?!)',
-        ),
-};
+          RegExp(r"""'"\$\w+"'"""),
+          (Match variable) =>
+              splices[variable[0]!.replaceAll(RegExp(r'[^\w]'), '')] ?? '(?!)',
+        );
+  }
+  return out;
+}
 
 /// 跑 `.github/scripts/server_path_filter.py`（CI 的 changes job 跑的同一个脚本）拿服务端
 /// 依赖段。Python 3.8+ 是这套构建脚本的硬依赖（tool/native_crates.py 同），缺了就红。
@@ -815,14 +842,16 @@ String _derivedServerDeps() {
 }
 
 /// changes job 脚本里的 `route <output> <var>...` 行。
-Map<String, List<String>> _routeDefinitions(String job) =>
-    <String, List<String>>{
-      for (final RegExpMatch m in RegExp(
-        r'^\s+route (\w+) ([\w ]+)$',
-        multiLine: true,
-      ).allMatches(job))
-        m.group(1)!: m.group(2)!.trim().split(' '),
-    };
+Map<String, List<String>> _routeDefinitions(String job) {
+  final Map<String, List<String>> routes = <String, List<String>>{};
+  for (final String line in job.split('\n')) {
+    final List<String> words = line.trim().split(RegExp(r'\s+'));
+    if (words.first == 'route' && words.length >= 3) {
+      routes[words[1]] = words.sublist(2);
+    }
+  }
+  return routes;
+}
 
 /// bash `case` 里某个分支（`label)` 到它的 `;;`）的文本。
 String _caseArm(String job, String label) {
@@ -835,36 +864,37 @@ String _caseArm(String job, String label) {
 
 /// `names.sh --inputs <platform>` 打印的路径：该平台分支里每个 `tree_hash "<身份>" <参数>...`
 /// 的参数，`"${X[@]}"` 展开成数组 X（[arrays]），其余照字面。
-List<String> _namesInputs(
+Map<String, List<String>> _namesInputsByKey(
   String script,
   String platform,
   Map<String, List<String>> arrays,
 ) {
   final String branch = _caseBranch(script, platform) ?? '';
-  if (branch.isEmpty) {
-    throw StateError('names.sh 没有 $platform 分支');
-  }
-  final List<String> out = <String>[];
-  for (final RegExpMatch call in RegExp(
-    r'\$\(tree_hash "[^"]*"((?: [^)\s]+)+)\)',
-  ).allMatches(branch)) {
-    for (final String token in call.group(1)!.trim().split(' ')) {
-      final RegExpMatch? array = RegExp(
-        r'^"\$\{([A-Z0-9_]+)\[@\]\}"$',
-      ).firstMatch(token);
-      if (array == null) {
-        out.add(token);
+  final Map<String, List<String>> inputs = <String, List<String>>{};
+  for (final String line
+      in branch.split('\n').map((String line) => line.trim())) {
+    if (!line.startsWith('"') || !line.contains(r'$(tree_hash ')) continue;
+    final String key = line.split('=').first.substring(1);
+    final List<String> args = line.split(RegExp(r'\$\(tree_hash "[^"]*" '));
+    if (args.length != 2) throw StateError('无法解析 $platform 的 $key：$line');
+    final List<String> paths = <String>[];
+    for (final String token
+        in args.last.split(')').first.trim().split(RegExp(r'\s+'))) {
+      if (!RegExp(r'^"\$\{[A-Z0-9_]+\[@\]\}"$').hasMatch(token)) {
+        paths.add(token);
         continue;
       }
-      final List<String>? items = arrays[array.group(1)!];
+      final String array = token.substring(3, token.length - 5);
+      final List<String>? items = arrays[array];
       if (items == null) {
-        throw StateError('names.sh $platform 分支用到未定义的数组 ${array.group(1)}');
+        throw StateError('names.sh $platform 分支用到未定义的数组 $array');
       }
-      out.addAll(items);
+      paths.addAll(items);
     }
+    inputs[key] = paths;
   }
-  if (out.isEmpty) throw StateError('names.sh $platform 分支没有 tree_hash 调用');
-  return out;
+  if (inputs.isEmpty) throw StateError('names.sh $platform 分支没有 tree_hash 调用');
+  return inputs;
 }
 
 /// `names.sh` 里 `  <platform>)` 到下一个 `;;` 之间的文本。
@@ -885,37 +915,16 @@ Set<String> _referencedRepoPaths(String job) {
       .join('\n')
       .replaceAll(r'\', '/');
   final RegExp ref = RegExp(
-    r'''(?<=^|[\s"'(=:,])'''
-    r'(?:\.\.?/|\$GITHUB_WORKSPACE/|\$\{\{ github\.workspace \}\}/)?'
-    r'((?:native|packages|tool|tools|ci|third_party)/[A-Za-z0-9_.-]+'
-    r'|\.github/(?:actions|scripts)/[A-Za-z0-9_.-]+)',
+    r'''(?<=(?:^|[\s"'(=:,])(?:\.\.?/|\$GITHUB_WORKSPACE/|\$\{\{ github\.workspace \}\}/)?)'''
+    r'(?:(?:native|packages|tool|tools|ci|third_party)/[A-Za-z0-9_.-]+'
+    r'|\.github/(?:actions|scripts|workflows)/[A-Za-z0-9_.-]+)',
     multiLine: true,
   );
-  return <String>{
-    for (final RegExpMatch m in ref.allMatches(code)) m.group(1)!,
-  };
+  return <String>{for (final RegExpMatch m in ref.allMatches(code)) m[0]!};
 }
 
 bool _looksLikeFile(String path) =>
     RegExp(r'\.(sh|ps1|py|dart|ya?ml|json)$').hasMatch(path);
-
-/// `paths: &<anchor>` 下的清单项。
-List<String> _anchorPaths(String yaml, String anchor) {
-  final List<String> lines = yaml.split('\n');
-  final int at = lines.indexWhere((String l) => l.trim() == 'paths: &$anchor');
-  if (at == -1) return <String>[];
-  final int indent = lines[at].length - lines[at].trimLeft().length;
-  final RegExp item = RegExp(r"^\s*-\s*'([^']*)'\s*$");
-  final List<String> out = <String>[];
-  for (int i = at + 1; i < lines.length; i++) {
-    final String l = lines[i];
-    if (l.trim().isEmpty || l.trimLeft().startsWith('#')) continue;
-    if (l.length - l.trimLeft().length <= indent) break;
-    final RegExpMatch? m = item.firstMatch(l);
-    if (m != null) out.add(m.group(1)!);
-  }
-  return out;
-}
 
 /// 仓库根（测试 cwd 是 `fushi/`）。登记表里一个原生 crate 的输入路径经 `nativeCrates(_repo, ['paths', …])`
 /// 取（names.sh 用的同一个实现 tool/native_crates.py，不在 Dart 里再算一遍）。

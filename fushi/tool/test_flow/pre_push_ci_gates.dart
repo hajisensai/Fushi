@@ -282,10 +282,6 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Verify release build (minify/R8/proguard/native)': GateCoverage.ciOnly(
       _androidToolchain,
     ),
-    'Decode keystore': _setup,
-    'Create key.properties': _setup,
-    'Verify release build (signed, minify/R8/proguard/native)':
-        GateCoverage.ciOnly(_androidToolchain),
     'Check dependency health': GateCoverage.ciOnly(
       'informational (`flutter pub outdated || true`): it cannot fail the job',
     ),

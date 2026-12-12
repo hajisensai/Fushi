@@ -15,6 +15,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// 从测试宿主可执行文件往上找 Flutter SDK 根（含 `packages/flutter_tools` 的目录）。
 Directory? _findFlutterRoot() {
   final String? env = Platform.environment['FLUTTER_ROOT'];
@@ -33,25 +35,17 @@ Directory? _findFlutterRoot() {
 }
 
 void main() {
-  final String release = File(
-    '../.github/workflows/release.yml',
-  ).readAsStringSync().replaceAll('\r\n', '\n');
+  final String release = workflowRuns('release.yml');
+  final List<YamlMap> steps = workflowSteps('release.yml', 'build');
   final String script = File(
     'tool/android_dart_symbols.sh',
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
-  String step(String name) {
-    final int at = release.indexOf('- name: $name\n');
-    expect(at, isNonNegative, reason: '缺少步骤「$name」');
-    final int next = release.indexOf('\n    - name: ', at + 1);
-    return release.substring(at, next < 0 ? release.length : next);
-  }
-
-  int at(String name) => release.indexOf('- name: $name\n');
+  int at(String name) => steps.stepIndex(name);
 
   group('BUG-4955 release.yml 收 Android Dart 符号', () {
     test('release 签名的 debug 通道包出包后收 arm64 符号', () {
-      final String s = step('Build release-signed debug-channel APK');
+      final String s = steps.stepRun('Build release-signed debug-channel APK');
       final int build = s.indexOf(
         'flutter --verbose build apk --release --target-platform android-arm64',
       );
@@ -63,7 +57,7 @@ void main() {
     });
 
     test('逐 ABI 出包在循环里每次 build 之后收本次 platform 的符号', () {
-      final String s = step('Build release APK (split per ABI)');
+      final String s = steps.stepRun('Build release APK (split per ABI)');
       final int loop = s.indexOf(
         'for platform in android-arm android-arm64 android-x64; do',
       );
@@ -73,7 +67,7 @@ void main() {
       final int stash = s.indexOf(
         'bash tool/android_dart_symbols.sh stash "\$platform"',
       );
-      final int done = s.indexOf('\n        done\n', loop);
+      final int done = s.indexOf('\ndone\n', loop);
       expect(loop, isNonNegative);
       expect(build, greaterThan(loop));
       // 换 target-platform 重编会清掉上一个 ABI 的中间产物：放到循环外只剩最后一个 ABI。
@@ -106,18 +100,20 @@ void main() {
     });
 
     test('核对步骤：两种 release 出包都跑、在出包之后、不挡发版', () {
-      final String s = step('Verify Android Dart symbols match APKs');
+      final YamlMap s = steps.namedStep(
+        'Verify Android Dart symbols match APKs',
+      );
       expect(
-        s,
+        s['if'],
         contains("steps.channel.outputs.build_debug_channel_apk == 'true'"),
       );
       expect(
-        s,
+        s['if'],
         contains("steps.channel.outputs.build_split_release_apk == 'true'"),
       );
-      expect(s, contains('continue-on-error: true'));
-      expect(s, contains('working-directory: fushi'));
-      expect(s, contains('bash tool/android_dart_symbols.sh verify'));
+      expect(s['continue-on-error'], isTrue);
+      expect(s['working-directory'], 'fushi');
+      expect(s['run'], contains('bash tool/android_dart_symbols.sh verify'));
       expect(
         at('Verify Android Dart symbols match APKs'),
         greaterThan(at('Build release APK (split per ABI)')),
@@ -125,30 +121,24 @@ void main() {
     });
 
     test('上传步骤：按序号命名、正式 / 测试版 90 天、不进 Release 资产', () {
-      final String s = step('Upload Android Dart symbols');
-      expect(s, contains('actions/upload-artifact@'));
+      final YamlMap s = steps.namedStep('Upload Android Dart symbols');
+      expect(s['uses'], startsWith('actions/upload-artifact@'));
       expect(
-        s,
-        contains(
-          r'name: android-dart-symbols-${{ steps.channel.outputs.release_sequence }}',
-        ),
+        s['with']['name'],
+        r'android-dart-symbols-${{ steps.channel.outputs.release_sequence }}',
       );
-      expect(s, contains('path: fushi/build/android-dart-symbols/'));
-      expect(s, contains('continue-on-error: true'));
+      expect(s['with']['path'], 'fushi/build/android-dart-symbols/');
+      expect(s['continue-on-error'], isTrue);
       expect(
-        s,
-        contains(
-          // 只有 debug 通道短留；手动发 GitHub Release（channel=github-release）是正式版
-          // 一等路径，不能落进 14 天。
-          "retention-days: \${{ steps.channel.outputs.channel == 'debug' && 14 || 90 }}",
-        ),
+        s['with']['retention-days'],
+        r"${{ steps.channel.outputs.channel == 'debug' && 14 || 90 }}",
       );
       expect(
-        s,
+        s['if'],
         contains("steps.channel.outputs.build_debug_channel_apk == 'true'"),
       );
       expect(
-        s,
+        s['if'],
         contains("steps.channel.outputs.build_split_release_apk == 'true'"),
       );
       expect(

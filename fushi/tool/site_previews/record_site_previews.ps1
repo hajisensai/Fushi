@@ -47,13 +47,10 @@ New-Item -ItemType Directory -Force $Cache | Out-Null
 $Cache = (Resolve-Path $Cache).Path
 if ($Cache -match '[^\x00-\x7F]') { throw "-Cache 路径含非 ASCII 字符：$Cache" }
 
-$flutterBin = "D:\flutter_sdk\flutter_3.50.0\bin"
-$dart = if (Test-Path "$flutterBin\dart.bat") { "$flutterBin\dart.bat" } else { "dart" }
-if (Test-Path "$flutterBin\flutter.bat") {
-  # runner 按 FLUTTER_ROOT 选 SDK；本机环境变量里可能还是旧版本（引擎与框架对不上，零测试执行）。
-  $env:FLUTTER_ROOT = Split-Path $flutterBin -Parent
-  $env:FUSHI_FLUTTER = "$flutterBin\flutter.bat"
-}
+$repoRoot = Split-Path -Parent $AppRoot.Path
+. (Join-Path $repoRoot 'tool/flutter_sdk_env.ps1')
+$env:FUSHI_FLUTTER = Use-FushiFlutterSdk -RepoRoot $repoRoot
+$dart = Join-Path $env:FLUTTER_ROOT 'bin\dart.bat'
 $proxyArgs = if ([string]::IsNullOrWhiteSpace($Proxy)) { @() } else { @("--proxy", $Proxy) }
 if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { throw "PATH 上没有 ffmpeg" }
 

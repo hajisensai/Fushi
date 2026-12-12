@@ -21,6 +21,8 @@ on:
   pull_request:
     branches: ['main', 'develop']
     paths:
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'native/fushi_shell_thumbs/**'
       - 'fushi/windows/installer/fushi.iss'
       - 'tools/bundle_7za.ps1'
@@ -40,12 +42,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # 工具链与 release-desktop.yml 的 p2p_rust 同一版本（.github/actions/native-store-names/names.sh）。
       - name: Set up Rust (fushi_shell_thumbs)
         if: ${{ success() }}
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        uses: ./.github/actions/setup-fushi-rust
         with:
-          toolchain: '1.95.0'
           targets: x86_64-pc-windows-msvc
       - name: Fetch pinned 7-Zip (same as the installer bundle)
         if: ${{ success() }}
