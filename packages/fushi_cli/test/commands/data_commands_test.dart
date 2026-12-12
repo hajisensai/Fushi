@@ -774,6 +774,30 @@ void main() {
       });
     });
 
+    test('received-export：设备键、id、目标都要给；相对目标按终端补成绝对路径', () {
+      expect(
+        () => build('backup', 'received-export', <String>[
+          '0123456789abcdef',
+          '20261120-030000-000-fushi-scheduled',
+        ]),
+        usageError(),
+      );
+      final CtlRequestSpec r = build('backup', 'received-export', <String>[
+        '0123456789abcdef',
+        '20261120-030000-000-fushi-scheduled',
+        'out',
+      ]);
+      expect(
+        (r.method, r.path),
+        ('POST', '/api/admin/restore-points/received/export'),
+      );
+      expect(r.body, <String, Object?>{
+        'device': '0123456789abcdef',
+        'id': '20261120-030000-000-fushi-scheduled',
+        'to': p.absolute('out'),
+      });
+    });
+
     test('received 渲染：按设备分组列出，没有时给空提示', () {
       final CtlCommandSpec spec = dataCommandGroups
           .firstWhere((CtlCommandGroup g) => g.name == 'backup')

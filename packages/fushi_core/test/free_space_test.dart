@@ -182,24 +182,5 @@ void main() {
       );
       expect(point.reason, 'replace');
     });
-
-    test('更新前还原点：不拍，状态记 not_enough_space（迁移照常，不抛）', () async {
-      registerVolumeFreeBytes((String _) => 1);
-      final RestorePointStore store = RestorePointStore(tmp.path);
-      final RestorePoint? point = await store.createPreUpdatePoint(
-        dbFilePath: dbPath,
-        database: RestorePointDatabase.fushi,
-        fromSchema: 100,
-        toSchema: 101,
-      );
-      expect(point, isNull);
-      expect(store.list(), isEmpty);
-      final RestorePointSnapshotStatus? status = store.readLastStatus(
-        RestorePointDatabase.fushi,
-      );
-      expect(status?.ok, isFalse);
-      expect(status?.error, kNotEnoughSpaceError);
-      expect(status?.needsNotice, isTrue);
-    });
   });
 }

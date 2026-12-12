@@ -130,6 +130,34 @@ void main() {
     );
   });
 
+  test('复制到本机：目录写成导出文件名、给文件路径就写那里；不覆盖；不存在为 null', () async {
+    putCopy(phone, id1, createdAtMs: 1000, body: 'phone-backup');
+    putCopy(own, id1, createdAtMs: 1000);
+    final ReceivedDeviceBackups s = service();
+    final Directory out = Directory(p.join(tmp.path, 'out'))..createSync();
+
+    final File? intoDir = await s.copyArchiveTo(phone, id1, out.path);
+    expect(intoDir!.path, p.join(out.path, 'fushi-backup-$phone-$id1.zip'));
+    expect(intoDir.readAsStringSync(), 'phone-backup');
+
+    final String named = p.join(out.path, 'mine.zip');
+    final File? asFile = await s.copyArchiveTo(phone, id1, named);
+    expect(asFile!.path, named);
+    expect(asFile.readAsStringSync(), 'phone-backup');
+
+    await expectLater(
+      s.copyArchiveTo(phone, id1, out.path),
+      throwsA(isA<PathExistsException>()),
+    );
+    expect(await s.copyArchiveTo(phone, id2, out.path), isNull);
+    await expectLater(s.copyArchiveTo(own, id1, out.path), throwsArgumentError);
+    expect(
+      out.listSync().map((FileSystemEntity e) => p.basename(e.path)).toSet(),
+      <String>{'fushi-backup-$phone-$id1.zip', 'mine.zip'},
+      reason: '没有留下 .part 半截文件',
+    );
+  });
+
   test('删一份只动那一份；删设备删那台的全部；本机的键拒绝', () async {
     putCopy(phone, id1, createdAtMs: 1000);
     putCopy(phone, id2, createdAtMs: 3000);

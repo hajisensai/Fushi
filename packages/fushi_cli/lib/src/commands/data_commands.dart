@@ -79,6 +79,16 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         render: _renderBackupReceived,
       ),
       CtlCommandSpec(
+        name: 'received-export',
+        summary:
+            '把别的设备复制过来的一份备份复制到本机（<to> 是已有文件夹时写成 fushi-backup-<设备键>-<id>.zip；'
+            '不覆盖已有文件）',
+        usage: '<device> <id> <to>',
+        op: RestorePointOps.receivedExport,
+        call: _callBackupReceivedExport,
+        render: _renderBackupReceivedExport,
+      ),
+      CtlCommandSpec(
         name: 'received-delete',
         summary: '删除别的设备复制过来的备份（给了 <id> 删那一份，否则删那台设备的全部；撤销不了）',
         usage: '<device> [<id>]',
@@ -749,6 +759,20 @@ String _renderBackupReceived(Object? data) {
           ),
         ].join('\n'),
   ].join('\n\n');
+}
+
+CtlOpCall _callBackupReceivedExport(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    RestorePointOps.receivedDevice.name: c.positional(0, 'device'),
+    RestorePointOps.receivedExportId.name: c.positional(1, 'id'),
+    // app 与终端不一定同一个工作目录：相对路径按终端这边补成绝对路径。
+    RestorePointOps.receivedExportTo.name: p.absolute(c.positional(2, 'to')),
+  },
+);
+
+String _renderBackupReceivedExport(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  return '已导出到 ${data['path']}（${_bytes(data['bytes'])}）';
 }
 
 CtlOpCall _callBackupReceivedDelete(CtlCommandContext c) {

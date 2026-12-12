@@ -31,7 +31,6 @@ import 'package:fushi/src/ops/ctl_data_routes.dart';
 import 'package:fushi/src/ops/ctl_download_job_routes.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
-import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart'
     show HostDownloadJob, HostDownloadTarget;
@@ -80,8 +79,7 @@ void main() {
   final List<CtlRoute> routes = <CtlRoute>[
     ...buildDataCtlRoutes(context),
     for (final FushiOp op in buildDownloadJobOps(context)) op.route,
-    for (final FushiOp op in buildRestorePointOps(OpDescribeKit(context)))
-      op.route,
+    for (final FushiOp op in buildRestorePointOps(context)) op.route,
   ];
 
   group('路由表', () {
@@ -183,7 +181,7 @@ void main() {
     );
 
     Future<void> expect400(Map<String, Object?> body) => expectLater(
-      delete.handler(
+      delete.invoke(
         CtlCall(
           method: 'POST',
           path: '/api/admin/restore-points/received/delete',
@@ -209,6 +207,40 @@ void main() {
         'confirm': true,
       });
       await expect400(<String, Object?>{'confirm': true});
+    });
+
+    test('导出：设备键 / id 不合格、目标不是绝对路径、缺参数都 400，不碰 app', () async {
+      final CtlRoute export = routes.firstWhere(
+        (CtlRoute r) =>
+            r.method == 'POST' &&
+            r.pattern == '/api/admin/restore-points/received/export',
+      );
+      Future<void> bad(Map<String, Object?> body) => expectLater(
+        export.invoke(
+          CtlCall(
+            method: 'POST',
+            path: '/api/admin/restore-points/received/export',
+            body: body,
+          ),
+        ),
+        throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
+        ),
+      );
+      final String abs = p.absolute('out');
+      const String id = '20261120-030000-000-fushi-scheduled';
+      await bad(<String, Object?>{'device': '0123456789abcdef', 'id': id});
+      await bad(<String, Object?>{'device': '../etc', 'id': id, 'to': abs});
+      await bad(<String, Object?>{
+        'device': '0123456789abcdef',
+        'id': '../../x',
+        'to': abs,
+      });
+      await bad(<String, Object?>{
+        'device': '0123456789abcdef',
+        'id': id,
+        'to': 'relative/out',
+      });
     });
 
     test('列表出参：分组 + 设备目录与每份的目录、zip', () {

@@ -138,7 +138,7 @@ void _runDetached(String label, Future<Object?> Function() body) {
 // ── 还原点 / 自动备份（docs/specs/2026-11-25-auto-backup-restore-points.md）──
 
 /// 还原点与自动备份的操作实现（声明见
-/// `packages/fushi_cli/lib/src/ops/specs/restore_point_ops.dart`，CLI 是 `fushi_cli backup points` /
+/// `packages/fushi_cli/lib/src/ops/specs/restore_point_ops.dart`，CLI 是 `fushi_cli backup points` / `received` / `received-export` / `received-delete` /
 /// `point-restore` / `auto` / `auto-run`）。
 List<FushiOp> buildRestorePointOps(OpContext context) {
   return <FushiOp>[
@@ -167,6 +167,48 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
           ],
         };
       },
+    ),
+    // 导出收到的一份备份：把那份 zip 复制到本机给定位置（不覆盖）。与还原点页的导出同一份 zip，界面版
+    // 只多一步另存为 / 分享面板。撤销删掉它写出的文件。
+    RestorePointOps.receivedExport.bind(
+      handler: (OpArgs args) async {
+        final String device = args.requiredText(RestorePointOps.receivedDevice);
+        final String id = args.requiredText(RestorePointOps.receivedExportId);
+        final String to = args.requiredText(RestorePointOps.receivedExportTo);
+        // 参数先于 app 校验（键 / id / 路径来自终端）。
+        if (!isDeviceBackupKey(device)) {
+          throw CtlFailure.badRequest('不是设备键：$device');
+        }
+        if (!isScheduledRestorePointId(id)) {
+          throw CtlFailure.badRequest('不是备份 id：$id');
+        }
+        if (!p.isAbsolute(to)) {
+          throw CtlFailure.badRequest('导出位置要是绝对路径：$to');
+        }
+        final ReceivedDeviceBackups received = await _receivedDeviceBackups(
+          context.appModel,
+        );
+        final File? written;
+        try {
+          written = await received.copyArchiveTo(device, id, to);
+        } on ArgumentError catch (e) {
+          throw CtlFailure.badRequest('${e.name ?? 'device'}：${e.message}');
+        } on PathExistsException catch (e) {
+          throw CtlFailure.conflict('已存在，不覆盖：${e.path}');
+        } on FileSystemException catch (e) {
+          throw CtlFailure.rejected('写不进去：${e.path ?? to}（${e.message}）');
+        }
+        if (written == null) {
+          throw CtlFailure.notFound('没有这份备份（或还没传完）：$device/$id');
+        }
+        return <String, Object?>{
+          'device': device,
+          'id': id,
+          'path': written.path,
+          'bytes': await written.length(),
+        };
+      },
+      undo: _exportedFileUndo(),
     ),
     // 删收到的备份：给了 id 删那一份，否则删那台设备的全部。删了撤销不了，要用户表态。
     RestorePointOps.receivedDelete.bind(
@@ -361,6 +403,25 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
 }
 
 /// 「立即自动备份」的撤销：删掉它建的那个还原点目录（目录已不在 / 不是还原点 = superseded）。
+/// 导出写出的那个文件：撤销就删掉它（不在了算已被别处处理）。
+OpUndo _exportedFileUndo() => OpUndo(
+  record: (OpArgs call, Map<String, Object?> before, Object? result) {
+    final Object? path = result is Map ? result['path'] : null;
+    return OpUndoRecord(
+      payload: <String, Object?>{'path': path is String ? path : null},
+      after: path is String ? path : null,
+    );
+  },
+  revert: (Map<String, Object?> payload) async {
+    final Object? path = payload['path'];
+    if (path is! String) return const OpUndoOutcome.superseded('这次没有写出文件');
+    final File file = File(path);
+    if (!await file.exists()) return const OpUndoOutcome.superseded('导出的文件已不在');
+    await file.delete();
+    return const OpUndoOutcome.done();
+  },
+);
+
 OpUndo _createdRestorePointUndo() => OpUndo(
   record: (OpArgs call, Map<String, Object?> before, Object? result) {
     final Object? path = result is Map ? result['path'] : null;

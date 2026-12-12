@@ -1,12 +1,12 @@
 /// 还原点与自动备份的操作声明（docs/specs/2026-11-25-auto-backup-restore-points.md）。
 /// 实现在 app `fushi/lib/src/ops/ctl_data_routes.dart`（`buildRestorePointOps`），CLI 命令在
-/// `commands/data_commands.dart`（`backup points` / `point-restore` / `received` / `received-delete` /
-/// `auto` / `auto-run`），
+/// `commands/data_commands.dart`（`backup points` / `point-restore` / `received` / `received-export` /
+/// `received-delete` / `auto` / `auto-run`），
 /// 都引用这里的同一个对象。
 library;
 
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 abstract final class RestorePointOps {
   static const OpSpec list = OpSpec(
@@ -56,6 +56,36 @@ abstract final class RestorePointOps {
         'be undone.',
     risk: OpRisk.irreversible,
     params: <OpParam>[receivedDevice, receivedId, receivedConfirm],
+  );
+
+  static const OpParam receivedExportId = OpParam.string(
+    'id',
+    description: 'Backup id (from backup.received.list).',
+    required: true,
+  );
+
+  static const OpParam receivedExportTo = OpParam.string(
+    'to',
+    description:
+        'Absolute path on this device to write the backup to: an existing '
+        'folder (the file is named fushi-backup-<device>-<id>.zip) or a file '
+        'path. An existing file is not overwritten.',
+    required: true,
+  );
+
+  /// 导出收到的一份备份：与还原点页「从其他设备收到的备份 › 导出」同一份 zip（界面版只多一步另存为 /
+  /// 分享面板）。写出一个新文件；撤销删掉它写的那个文件。
+  static const OpSpec receivedExport = OpSpec(
+    id: 'backup.received.export',
+    method: 'POST',
+    pattern: '/api/admin/restore-points/received/export',
+    summary:
+        'Copy one backup another device copied to this Interconnect host to a '
+        'file on this device (same zip as Restore points › Received from '
+        'other devices › Export). Never overwrites; undo deletes the file it '
+        'wrote.',
+    risk: OpRisk.write,
+    params: <OpParam>[receivedDevice, receivedExportId, receivedExportTo],
   );
 
   static const OpSpec autoStatus = OpSpec(

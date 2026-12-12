@@ -819,8 +819,12 @@ Two open items from #4470 (phase 4A open question 1, phase 4B open question 3).
 - **ctl / CLI.** `GET /api/admin/restore-points/received` (groups + paths, own key excluded) and
   `POST /api/admin/restore-points/received/delete` (`device`, optional `id`; no id = the whole device), which
   requires `confirm: true` because the delete cannot be undone (op descriptions `backup.received.list` /
-  `backup.received.delete`, risk irreversible). CLI (fushi_cli): `backup received` and
-  `backup received-delete <device> [<id>] --yes`.
+  `backup.received.delete`, risk irreversible). Export is `POST /api/admin/restore-points/received/export`
+  (`device`, `id`, absolute `to`: an existing folder gets `fushi-backup-<device key>-<id>.zip`, otherwise `to` is
+  the file path; never overwrites, 409 if it exists; written via `.part` + rename;
+  `ReceivedDeviceBackups.copyArchiveTo`), op `backup.received.export`, risk write, undo deletes the written file.
+  CLI (fushi_cli): `backup received`, `backup received-export <device> <id> <to>` (relative `to` made absolute on
+  the terminal side) and `backup received-delete <device> [<id>] --yes`.
 - **The host's own backups do not pack the inbox.** Checked: `BackupService.createBackup` only packs explicit
   roots (`fushi_books`, `audiobooks`, `custom_fonts`, `game_covers`, dictionary resources, `srs_media`);
   `sync-data/` is never one of them, so manual exports, scheduled points and copies never contain the inbox
@@ -834,9 +838,13 @@ Two open items from #4470 (phase 4A open question 1, phase 4B open question 3).
   Windows `GetVolumePathNameW` root + `GetVolumeInformationW` serial, so mount points are told apart; a path that
   does not exist gives 0); ABI 8 → 9. Dart: `FfiFsrsEngine.volumeFreeBytes` / `FfiFsrsEngine.volumeId` walk up to
   the first existing ancestor (the backups folder may not exist yet). fushi_core does not depend on fushi_srs, so
-  the check lives in fushi_core `database/free_space.dart` (`ensureFreeSpace`, `NotEnoughSpaceException`,
+  the check lives in fushi_core `database/db_disk_space.dart`, the single volume-space module that also holds BUG-5076's after-the-fact `isOutOfSpaceError` / `dbVolumeIsOutOfSpace` (maintainer takeover merged the two) (`ensureFreeSpace`, `NotEnoughSpaceException`,
   `kNotEnoughSpaceError = 'not_enough_space'`, `kBackupSpaceMarginBytes` = 64 MiB like compaction's `MARGIN`)
   and the app (`main`) and the server CLI entry register both probes (`registerVolumeFreeBytes(free, volumeId:)`).
+  **Not on iOS (maintainer takeover):** `statvfs` `f_bavail` there excludes purgeable space, so a full-looking
+  iPhone would refuse backups the system can make room for; until the Runner provides
+  `volumeAvailableCapacityForImportantUsage` as the probe, the app on iOS registers no free-space probe and
+  every check there is "unknown → write as before" (open question 4).
   Every caller also accepts injected probes (tests).
 - **Estimate (D18).** Uncompressed upper bound plus margin: a compressed zip is never larger than its inputs,
   and media / documents barely compress, so no factor is applied. Temp snapshot copies are counted on the
@@ -853,7 +861,10 @@ Two open items from #4470 (phase 4A open question 1, phase 4B open question 3).
     there first). A first version walked a separate "category → folder" table and missed videos and local
     audio; `backup_categories_test.dart` now fails if any category in `kBackupFileCategories` or review media
     estimates to 0 or differs from what `createBackup` packs.
-  - App pre-operation / pre-update point: the live database file(s) + `-wal` on the restore point root.
+  - App pre-operation point: the live database file(s) + `-wal` on the restore point root. The pre-update point
+    is **not** pre-checked (maintainer takeover): develop's batch-3 design takes it inside the upgrade lock and
+    refuses the upgrade when it cannot be written, classifying the write failure itself (`SQLITE_FULL` / ENOSPC →
+    `PreUpgradeSnapshotNoSpaceException`), so a probe-based "skip and migrate anyway" would contradict it.
   - Copy back to this device: the copy's `totalBytes` on the database directory (staging and store are there).
   - Server: `serverBackupSizeEstimate` = every source file of the backup (`serverBackupSourceFiles`: DB files,
     data directory, `documents/` only when included) + config on `backups/`; `fushi.db` + `srs4.db` (+ `-wal`)
@@ -865,8 +876,8 @@ Two open items from #4470 (phase 4A open question 1, phase 4B open question 3).
     ctl error now says the reason is free space. Pre-operation points taken through
     `takePreOperationRestorePoint` (sync download, review migration) keep continuing without a point, with the
     reason localized in the notice.
-  - Phase 1 pre-update snapshot: not taken, the status records `error: not_enough_space` (the startup notice
-    shows the localized reason), migration continues.
+  - Pre-update snapshot: unchanged from develop (refuse the upgrade on a failed snapshot, including out of
+    space); phase 5 adds nothing there.
   - Copy back: refused before the download starts (error code `not_enough_space`).
   - Server automatic: failed, `lastError: not_enough_space` in status + log (WebUI shows "Not enough free disk
     space; not started"), not counted as satisfied, retried at the next check.
@@ -902,7 +913,8 @@ Two open items from #4470 (phase 4A open question 1, phase 4B open question 3).
 4. **iOS free space.** `statvfs` `f_bavail` excludes purgeable space (caches iOS frees on demand), while
    `volumeAvailableCapacityForImportantUsage` includes it, so on a full-looking iPhone the check may refuse a
    backup the system would have made room for. Using the Foundation value needs a Swift / Objective-C shim
-   (cannot be built in this batch); left as a follow-up.
+   (cannot be built in this batch). Interim (maintainer takeover): iOS registers no probe, so nothing is refused
+   there for space; follow-up is a Runner-side probe registered at the app entry.
 5. ~~The app fingerprint (skip-unchanged) still walks the `contentTreeRoots` table, which has no videos / local
    audio entries; a change only in those files is not seen as a change (pre-existing, phase 2). The estimate no
    longer uses that table.~~ *Closed in phase 5: each scheduled run collects the files once with
@@ -937,7 +949,7 @@ Two open items from #4470 (phase 4A open question 1, phase 4B open question 3).
 
 | D17 | App as Interconnect host: received device backups | not shown / list + delete / list + export + delete + restore | **List, export and delete on the Restore points page ("Received from other devices"); no restore on the host** (a backup belongs to the device it came from). Shown whenever the inbox has other devices' copies, also after hosting was turned off (leftovers stay deletable); this device's own key is excluded; deletes ask inline, ctl delete needs `confirm` / CLI `--yes`. *Recommended default, maintainer may change.* |
 | D18 | How much space a backup needs | compressed guess / uncompressed upper bound | **Uncompressed sum of the inputs + 64 MiB margin**, computed from the same file map `createBackup` packs (app) / the same source list the server zip uses; temp snapshot copies counted on their volume; targets on the same volume (by volume identity) summed, and all targets summed against the smallest reading when an identity is missing; unknown free space → write. *Recommended default, maintainer may change.* |
-| D19 | Not enough space | try anyway / refuse | **Refuse before writing anything**: app scheduled → failed `not_enough_space`, notified once per streak; Replace → refused with that reason; other pre-operation points and the phase-1 snapshot → skipped with the reason, the operation / migration continues; server automatic → failed in status; manual → HTTP 507; pre-update → skipped, update proceeds (D16). *Recommended default, maintainer may change.* |
+| D19 | Not enough space | try anyway / refuse | **Refuse before writing anything**: app scheduled → failed `not_enough_space`, notified once per streak; Replace → refused with that reason; other pre-operation points → skipped with the reason, the operation continues; the app's pre-update snapshot is not pre-checked (develop refuses the upgrade when it cannot be written); server automatic → failed in status; manual → HTTP 507; pre-update → skipped, update proceeds (D16). *Recommended default, maintainer may change.* |
 | D20 | Where the platform free-space call lives | Dart per platform / fushi_compute / fushi_fsrs | **fushi_fsrs `ffsrs_volume_free_bytes` + `ffsrs_volume_id` (ABI 9)**, reusing the compaction helper (one `statvfs` / `GetDiskFreeSpaceExW` implementation; fushi_fsrs already exports non-SRS utilities such as zstd); registered into fushi_core by the app / server entry because fushi_core does not depend on fushi_srs. *Recommended default, maintainer may change.* |
 
 ## 决策摘要（中文）

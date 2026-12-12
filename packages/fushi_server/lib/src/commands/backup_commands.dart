@@ -221,13 +221,13 @@ backup settings [--interval off|daily|every3Days|weekly] [--time HH:MM] [--[no-]
           configPath: rt.configFile.path,
         );
       } on NotEnoughSpaceException catch (x) {
-        e.writeln(
+        return io.fail(
+          kExitFailure,
           tr(
             '磁盘空间不够，没有开始备份（${x.detail}）',
             'Not enough free disk space; the backup was not started (${x.detail})',
           ),
         );
-        return kExitFailure;
       }
       final File written = await createServerBackup(
         db: rt.db,

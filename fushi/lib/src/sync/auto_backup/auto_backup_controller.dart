@@ -22,7 +22,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
@@ -636,7 +635,7 @@ class AutoBackupController {
       restorePointDatabasePath(RestorePointDatabase.fushi, dbDir),
       if (srs) restorePointDatabasePath(RestorePointDatabase.srs, dbDir),
     ];
-    final int databases = await Isolate.run(
+    final int databases = await runIsolateWithRoots(
       () => dbFiles.fold<int>(
         0,
         (int sum, String f) =>

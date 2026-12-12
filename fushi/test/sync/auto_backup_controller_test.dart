@@ -382,7 +382,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/film',
         title: 'Film',
-        videoPath: video,
+        videoPath: rootRegistry.toStored(video),
       ),
     );
     host.settings = host.settings.copyWith(
@@ -534,7 +534,7 @@ void main() {
             isNull,
           );
         } finally {
-          registerAutoBackupController(null);
+          unregisterAutoBackupController(spaced);
         }
         expect(host.failures, <String>[kNotEnoughSpaceError]);
         expect(

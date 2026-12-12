@@ -713,14 +713,13 @@ void main() {
         'C:/x',
       );
       final ServerBackupStart start = rig.service.startAutomatic(force: true);
-      final CtlReply resp = await adminBackupStartedReply(
-        start,
-        running: null,
-      );
+      final CtlReply resp = await adminBackupStartedReply(start, running: null);
       expect(resp.status, 500);
       final String body = jsonEncode(resp.body);
-      expect((resp.body! as Map<String, Object?>)['error'],
-          kServerBackupErrorPreflightFailed);
+      expect(
+        (resp.body! as Map<String, Object?>)['error'],
+        kServerBackupErrorPreflightFailed,
+      );
       expect(body, isNot(contains('secret')));
       await start.done;
       expect(rig.writes, 0);

@@ -32,9 +32,8 @@ import '../utils/fushi_debug_print.dart';
 import 'database.dart'
     show FushiDatabase, fushiDatabaseFileName, kMinSupportedSchemaVersion;
 import 'database_host_context.dart';
-import 'db_disk_space.dart' show isOutOfSpaceError;
+import 'db_disk_space.dart';
 import 'db_schema_version.dart';
-import 'free_space.dart';
 import 'drift_remote_cause.dart' show driftRemoteRootCause;
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
 import 'migrations/v183/segment.dart' show PreUpgradeSnapshotNoSpaceException;

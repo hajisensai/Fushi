@@ -151,16 +151,8 @@ void main() {
       await writeFile(p.join(covers, 'g1.png'), 'COVER');
       await writeFile(p.join(dbDir, 'local_audio_1.db'), 'LOCALAUDIO');
       await writeFile(p.join(dbDir, 'srs_media', 'p1', 'a.mp3'), 'SRSMEDIA');
-      final BackupService service = BackupService(
-        db: built.db,
-        dbDirectory: dbDir,
-        appVersion: '1.0.0',
-        dictionaryResourceDirectory: built.dictRoot,
-        booksRootDirectory: p.join(src.path, 'fushi_books'),
-        audiobooksRootDirectory: p.join(src.path, 'audiobooks'),
-        fontsRootDirectory: p.join(src.path, 'custom_fonts'),
-        gameCoversRootDirectory: covers,
-      );
+      // 树根由存储根登记派生（buildFullSource 已按 src / db 登记）：游戏封面在 documents/game_covers。
+      final BackupService service = built.service;
 
       // 只有库的那份整库备份里就有的条目（库 / meta / 复习库），之后从各份里扣掉。
       Future<Set<String>> entryNames(String zip) async => <String>{
