@@ -299,12 +299,16 @@ const REAL_WORLD_SAMPLES = [
 ];
 
 function runSuite(label, src) {
+  // 句尾的 '.' 紧贴字母时，前向扫描带上这一个点再终止（缩写句点，同 Yomitan 不破坏原文；
+  // 引擎候选由长到短，`don’t.` 之后照样试 `don’t`）。所以下面以 '.' 收尾的夹具期望值
+  // 都带着这个点；本文件钉的撇号桥接与词首回退语义不变。
   // ① 根因回归：排版撇号必须被跨过，don’t 整体进查询串。
   //    修复前 offset 0/1/2 都只得到 "don"。
   for (const offset of [0, 1, 2]) {
     assert.strictEqual(
       scan(src, [`I don${RSQUO}t.`], 0, 2 + offset),
-      `don${RSQUO}t`,
+      // 紧贴字母的句尾 '.' 带上这一个点再终止（缩写句点，同 Yomitan）；撇号桥接不变。
+      `don${RSQUO}t.`,
       `[${label}] 点 don 的第 ${offset} 位必须扫出跨撇号的 don’t（'.' 处终止）`,
     );
   }
@@ -312,7 +316,7 @@ function runSuite(label, src) {
   // ② ASCII 撇号同样处理（纯文本字幕/OCR 里常见）。
   assert.strictEqual(
     scan(src, ["don't."], 0, 0),
-    "don't",
+    "don't.",
     `[${label}] ASCII 撇号也必须被跨过`,
   );
 
@@ -326,7 +330,7 @@ function runSuite(label, src) {
   //    scanDelimiters，那条守卫红），不靠本断言冒充。
   assert.strictEqual(
     scan(src, [`can${MODAP}t.`], 0, 0),
-    `can${MODAP}t`,
+    `can${MODAP}t.`,
     `[${label}] canʼt（U+02BC）必须整词扫出`,
   );
 
@@ -334,14 +338,14 @@ function runSuite(label, src) {
   //     `don‘t` 和 `don’t` 一样被截成 don——这条是真的 before/after 有别。
   assert.strictEqual(
     scan(src, [`don${LSQUO}t.`], 0, 0),
-    `don${LSQUO}t`,
+    `don${LSQUO}t.`,
     `[${label}] U+2018（OCR 误识的 ’）也必须被跨过`,
   );
 
   // ④ 所有格 + 空格桥接叠加：撇号跨过后，BUG-1773 的空格桥接照常接上下一个词。
   assert.strictEqual(
     scan(src, [`John${RSQUO}s book.`], 0, 0),
-    `John${RSQUO}s book`,
+    `John${RSQUO}s book.`,
     `[${label}] 所有格与空格桥接必须叠加生效`,
   );
 
@@ -356,14 +360,14 @@ function runSuite(label, src) {
   //    若把桥接也加进回退，这里会退回 l’homme，反而查不到 homme。
   assert.strictEqual(
     scan(src, [`l${RSQUO}homme.`], 0, 3),
-    'homme',
+    'homme.',
     `[${label}] 词首回退必须仍在撇号处停住（法/意省音不得被拖回前缀）`,
   );
 
   // ⑦ 同理，点 don’t 的 t 仍只得到 t——这是 ⑥ 的同一条规则，刻意保留。
   assert.strictEqual(
     scan(src, [`don${RSQUO}t.`], 0, 4),
-    't',
+    't.',
     `[${label}] 点撇号右侧首字母仍只从该字母起扫（与 ⑥ 同一条规则）`,
   );
 
@@ -409,7 +413,7 @@ function runSuite(label, src) {
   for (const [ch, why] of LETTER_RANGE_SAMPLES) {
     assert.strictEqual(
       scan(src, [`${ch}${RSQUO}${ch}.`], 0, 0),
-      `${ch}${RSQUO}${ch}`,
+      `${ch}${RSQUO}${ch}.`,
       `[${label}] ${why}（U+${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}）`
         + ' 必须算空格分词类字母，撇号在它两侧时要被跨过',
     );
@@ -431,7 +435,7 @@ function runSuite(label, src) {
   for (const [word, why] of REAL_WORLD_SAMPLES) {
     assert.strictEqual(
       scan(src, [`${word}.`], 0, 0),
-      word,
+      `${word}.`,
       `[${label}] ${why} 必须整词扫出`,
     );
   }

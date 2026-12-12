@@ -541,7 +541,7 @@ window.renderDefinition = function(contentJson, dictName, dictCss, fontSize, isD
         } catch {
             if (/<[a-z][\s\S]*>/i.test(contentJson)) {
                 const wrapper = document.createElement('div');
-                wrapper.innerHTML = rewriteDictLinks(contentJson, dictName);
+                wrapper.innerHTML = rewriteDictLinks(contentJson, dictName, dictCss || '');
                 container.appendChild(wrapper);
                 reportHeight();
                 return;

@@ -467,6 +467,21 @@ int32_t fushidicts_ensure_headword_index(const char* dir) {
       []() -> int32_t { return -1; });
 }
 
+// 已导入词典 styles.css 首行「已内联样式表」标记的补写（语义见 fushidicts/importer.hpp
+// ensure_inlined_stylesheets_marker）：1 已写 / 0 无需处理（没有 styles.css 或已有标记）/
+// 2 不是简单词典（不动）/ -1 读不了或写不了。不需要句柄；缺标记时要扫记录，宿主应在后台
+// isolate 调用。
+FUSHI_EXPORT
+int32_t fushidicts_ensure_inlined_stylesheets(const char* dir) {
+  return ffi_guard_or(
+      "fushidicts_ensure_inlined_stylesheets",
+      [&]() -> int32_t {
+        if (!dir) return -1;
+        return static_cast<int32_t>(dictionary_importer::ensure_inlined_stylesheets_marker(std::string(dir)));
+      },
+      []() -> int32_t { return -1; });
+}
+
 // 存量词典原地升级（语义见 fushidicts/upgrade.hpp）：0 已是最新 / 1 已升级 /
 // 2 不适用（留在旧式、照常可用）/ -1 失败（词典原样可用）。不需要句柄；只创建新文件、
 // 改名提交，绝不改动已有文件，所以引擎正装着这本词典时也可以调。升级要读遍索引与

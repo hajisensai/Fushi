@@ -16,6 +16,8 @@
   "audiobook_export_clip": "Exporter un clip vidéo",
   "audiobook_export_clip_failed": "Exportation du clip échouée",
   "audiobook_export_clip_in_progress": "Exportation du clip…",
+  "audiobook_export_clip_needs_webview2": "Clip export needs the Microsoft Edge WebView2 Runtime, which isn't installed. Install it and try again.",
+  "audiobook_export_clip_needs_wpe": "Clip export needs the WPE WebKit runtime, which isn't available. Install WPE WebKit 2.x (Debian/Ubuntu: libwpewebkit-2.0-1 libwpebackend-fdo-1.0-1; Fedora/Arch: wpewebkit) and restart.",
   "audiobook_export_clip_no_selection": "Sélectionnez d'abord du texte pour exporter un clip",
   "audiobook_export_clip_no_text": "Cette sélection n'a pas de texte à afficher",
   "audiobook_export_clip_saved": "Clip enregistré",
