@@ -42,28 +42,44 @@
 //!
 //! 判定只有一份（`gen4_ids::alias::resolve`，纯函数）。逐条维护分三档：
 //!
-//! 1. **不改证据**（复习日志落在出现过的卡上、对出现过的实体改非证据键、标签、媒体……）：什么都不做。
-//! 2. **只添了笔记 / 牌组 / 卡 / 日志的证据**（新建笔记、新卡的第一条复习、牌组改名……，记在 [AliasDelta]）：
-//!    收尾时先试**增量证明**（[Index::alias_probe]），证得出只写这一批自己的行，证不出退回第 3 档。
-//! 3. 其余（拿走任何东西、清除状态或盐集合变了、写入者证据变了、笔记类型 / 字段 / 模板定义变了、别的种类的实体）：
-//!    整表重算一次。大批灌入时用 [Index::hold_aliases] 攒到最后。
+//! 1. **不改证据**（复习日志落在出现过的卡上、对出现过的实体改非证据键、标签、媒体；改字段 / 模板定义里不是自然键的
+//!    部分——模板正文、调序、删除标记……）：什么都不做。定义寄存器的写入对证据只贡献三样：「(笔记类型, 定义 ID, 字段
+//!    还是模板) 出现过」、它的 `ankiNum`、它的 `name`（[def_keys]；被支配的写入也算，证据是集合）。同一个寄存器此前
+//!    已有没被清除的写入、新值的 `ankiNum` 与 `name` 也都在那些写入里出现过（[Index::def_evidence_known]），`resolve`
+//!    的输入就逐项相同，别名表逐行相同。
+//! 2. **只添了笔记 / 牌组 / 卡 / 日志的证据，或出现过的笔记类型上字段 / 模板定义的证据**（新建笔记、新卡的第一条复习、
+//!    牌组改名、加字段 / 模板、字段 / 模板改名……，记在 [AliasDelta]）：收尾时先试**增量证明**（[Index::alias_probe]），
+//!    证得出只写这一批自己的行，证不出退回第 3 档。
+//! 3. 其余（拿走任何东西、清除状态或盐集合变了、写入者证据变了、笔记类型的身份记录、没出现过的笔记类型上的修改、
+//!    别的种类的实体）：整表重算一次。大批灌入时用 [Index::hold_aliases] 攒到最后。
 //!
-//! 增量证明不另写一套判定：拿同一个 `resolve` 在一小份证据 P 上跑——P = 盐 + 内置表 + **全部**笔记类型与牌组 +
-//! 这一批的笔记与「新卡的提示笔记」的全部证据 + 新卡 + 这一批的日志 + 表里全部「候选行」（[A_UNVERIFIED] 与
-//! [A_FALLBACK]，既当卡又当叶子）。证得出的条件（任何一条不成立就整表重算）：
+//! 增量证明不另写一套判定：拿同一个 `resolve` 在一小份证据 P 上跑——P = 盐 + 内置表 + **全部**笔记类型（连同全部字段 /
+//! 模板定义）与牌组 + 这一批的笔记与「新卡的提示笔记」的全部证据 + 新卡 + 这一批的日志 + 表里全部「候选行」
+//! （[A_UNVERIFIED] 与 [A_FALLBACK]，既当卡又当叶子）。证得出的条件（任何一条不成立就整表重算）：
 //!
 //! - a. 候选行在 P 里一行不变（兜底行可以验不上：它归到的那个类不在 P 里）；
-//! - b. 这一批自己的 ID 在 P 里都验上了（随机 ID 除外：它验不上，也不会是谁的别名）；
+//! - b. 这一批自己的 ID（笔记、牌组、卡、派生形状的日志、字段 / 模板定义）在 P 里都验上了（随机 ID 除外：它验不上，
+//!   也不会是谁的别名）；
 //! - c. P 里每条笔记的别名类是全的：表里归到同一个规范 ID 的笔记都在 P 里，规范 ID 本身若是出现过的笔记也在 P 里；
-//! - d. 借来的上下文（提示笔记、日志落的已出现过的卡、undo 点名的日志）在 P 里的规范 ID 与表里的相同。
+//! - d. 借来的上下文（提示笔记、日志落的已出现过的卡、undo 点名的日志）在 P 里的规范 ID 与表里的相同；
+//! - e. 这一批添了模板定义的证据时，表里没有一行 [A_UNVERIFIED]。
 //!
 //! 为什么这样就与整表重算逐行相同：表里一行的值只取决于它自己的自然键 + 盐（根规则）、它的父类（派生：字段 /
 //! 模板看笔记类型，卡看笔记与模板，导入日志看卡，补的 undo 看被点名的日志）、或「它是哪个别名的兜底 ID」。
-//! 这一批只添了笔记 / 牌组 / 卡 / 日志的证据，笔记类型没变，所以①根规则验上的旧行不变（哈希相等是逐个 ID 的事）；
+//! 笔记类型的根判定只看身份记录（`ankiNum`）与盐、不看定义，笔记的根判定只看 `guid` 与盐，这一批不添身份记录以外的
+//! 根证据（新笔记的身份记录只牵动它自己的类，c 看着），所以①根规则验上的旧行不变（哈希相等是逐个 ID 的事）；
 //! ②牌组的证据全在 P 里，牌组的结果就是整表重算的结果；③派生行只可能因为父类变了而变——变了父类的只有这一批的笔记，
 //! 它们的类按 c 在 P 里是全的，由它们派生出来的、此前出现过的 ID 此前都验不上（父类不全）、都在候选行里，a 看着；
 //! ④一个 ID 成了新的兜底 ID，它此前必是「出现过、验不上」的，也在候选行里，a 看着；⑤这一批自己的 ID 的结果在 P 里
-//! 算得全（b、c、d 保证它用到的父类与上下文在 P 里与整表相同）。哈希碰撞（两个不同的规则输入得到同一个 ID）不在论证里，
+//! 算得全（b、c、d 保证它用到的父类与上下文在 P 里与整表相同）；⑥定义证据（这一批添的字段 / 模板定义，所在笔记类型
+//! 出现过）只改它所在笔记类型类的「定义自然键」与「出现过的定义」：多出来的定义类、它们在类每个别名下的值、类的兜底
+//! 成员（[A_FALLBACK] 行，在候选行里）都在 P 里，出现过的定义 ID 也全在 P 里。由此能变的只有：这一批的定义 ID 自己
+//! （b 看着、写回）；此前验不上的定义（候选行，a 看着）；定义的兜底闭包新认出、或整类并进来的 ID——兜底 ID 是 v5，
+//! 不会是随机 ID，此前验上了就是两个不同的规则输入得同一个 ID，所以它此前只能是「出现过、验不上」的候选行，a 看着。
+//! 字段不派生别的东西，到此为止。模板还派生卡：新模板类 × 这个笔记类型的每条笔记（多半不在 P 里）× 序号，连同这些卡
+//! （没出现过的也算，`Limits::virtual_aliases`）的兜底链。其中等于某个出现过的 ID 的，同理此前只能是 [A_UNVERIFIED]
+//! 行，e 要求表里没有这种行，所以没有一行会变；导入日志、补的 undo 按卡 / 日志的规范 ID 派生，卡没变它们也不变。内置
+//! （带盐）笔记类型不另算：内置表只给类添自然键，P 里同样有。哈希碰撞（两个不同的规则输入得到同一个 ID）不在论证里，
 //! 与整表重算本身对它的处理（记冲突、按验不上算）一样不追求。逐条维护 == 整表重算由 `parity.rs` 的到达方式重排
 //! 与本文件的性质测试对所有场景钉住。
 //!
@@ -71,7 +87,7 @@
 //! 新卡都带上）；都没带（日常改一张从没出现过的卡的牌组 / 暂停 / 新卡位置）就取缓存层 `cards` 行的 `note_id`
 //! （[Index::card_parent_hint]），缓存层也没有（笔记是同一条写命令里前面才建的、缓存层还攒着没刷）就把等缓存层重算的
 //! 笔记都当提示（[Index::pending_cache_notes]）。
-//! 提示笔记连同它在表里的整个别名类并进 P。提示只往 P 里添证据，a–d 不变：提示错了、旧了、缺了（没配置缓存、卡 ID
+//! 提示笔记连同它在表里的整个别名类并进 P。提示只往 P 里添证据，a–e 不变：提示错了、旧了、缺了（没配置缓存、卡 ID
 //! 不是规范形）都只是证不出、退回整表重算，所以别名表不依赖缓存层的内容，只有「走不走增量」依赖它。不另建一张
 //! 「卡 → 笔记」的反查表：一条笔记有哪些卡要看填空序号，序号来自字段内容（`card_cache::cloze_ordinals`），
 //! 别名层不读字段，在这里再算一遍就是第二份「笔记有哪些卡」的判定；缓存层已经是那唯一一份（C8）。
@@ -152,6 +168,12 @@ fn evidence_key(ekind: i64, key: &[u8]) -> bool {
 /// 紧凑键里嵌的那个 ID（tag 不是 0 的键）。
 fn key_id(key: &[u8]) -> Option<Id> {
     <[u8; 16]>::try_from(key.get(1..17)?).ok().map(Id)
+}
+
+/// 字段 / 模板定义的一次写入带的自然键（`ankiNum`、`name`）：别名证据从定义值里只取这两项（[EvBuild::register]
+/// 收、[Index::def_evidence_known] 比，同一份取法）。
+fn def_keys(v: &Value) -> (Option<i64>, Option<&str>) {
+    (v["ankiNum"].as_i64(), v["name"].as_str())
 }
 
 /// 修改键里嵌的 ID（`f/<字段>`、`fieldDef/<…>`、`tmplDef/<…>`、`historyFrom/<…>`、`fieldDesc/<…>`）换成 [text] 给的，
@@ -351,6 +373,7 @@ impl EvBuild {
                     return Ok(());
                 };
                 let v = ix.value_at(k)?;
+                let (num, name) = def_keys(&v);
                 let d = self
                     .defs
                     .entry((ent, is_field, def))
@@ -358,8 +381,8 @@ impl EvBuild {
                         id: def,
                         ..DefEv::default()
                     });
-                d.anki_nums.extend(v["ankiNum"].as_i64());
-                d.names.extend(v["name"].as_str().map(str::to_owned));
+                d.anki_nums.extend(num);
+                d.names.extend(name.map(str::to_owned));
                 self.seen.insert(def);
             }
             NOTE => {
@@ -477,7 +500,7 @@ fn alias_row(id: &Id, canon: &Id, how: How, seen: &HashSet<Id>) -> Option<i64> {
 }
 
 /// 这一批里改了别名证据、但未必要整表重算的东西（[Index::alias_probe] 来证明）。只收「添」：拿走任何东西、清除
-/// 状态或盐集合变了、写入者的证据变了、笔记类型（字段 / 模板定义）变了、别的种类的实体，一律整表重算。
+/// 状态或盐集合变了、写入者的证据变了、笔记类型的身份记录、没出现过的笔记类型上的修改、别的种类的实体，一律整表重算。
 #[derive(Default)]
 pub(crate) struct AliasDelta {
     /// 身份记录或 `noteType` 史变了的笔记。
@@ -488,6 +511,8 @@ pub(crate) struct AliasDelta {
     cards: BTreeMap<Id, BTreeSet<Id>>,
     /// 改了证据的日志（落在没出现过的卡上，或 ID 是派生形状的）。
     logs: Vec<LogEv>,
+    /// 添了证据的字段 / 模板定义（所在笔记类型此前已出现过）：定义 ID → 是不是模板（模板还派生卡，证明条件 e）。
+    defs: BTreeMap<Id, bool>,
 }
 
 impl AliasDelta {
@@ -496,6 +521,7 @@ impl AliasDelta {
             && self.decks.is_empty()
             && self.cards.is_empty()
             && self.logs.is_empty()
+            && self.defs.is_empty()
     }
 }
 
@@ -606,7 +632,10 @@ impl Index<'_, '_> {
                     return Ok(self.reg_state(&reg, k)? == Some(S_PURGED));
                 }
                 if evidence_key(reg.ekind, &reg.key) {
-                    return Ok(false);
+                    return match reg.ekind {
+                        NOTE_TYPE => self.def_evidence_known(&reg, &ed.value),
+                        _ => Ok(false),
+                    };
                 }
                 self.entity_seen_before(reg.ekind, reg.ent)
             }
@@ -651,6 +680,49 @@ impl Index<'_, '_> {
             }
         }
         Ok(true)
+    }
+
+    /// 一条字段 / 模板定义的写入带的证据是不是早就有了（文件头「重算与增量」第 1 档）：同一个寄存器（同一个笔记类型、
+    /// 同一个定义键）此前已有没被清除的写入（「这个定义出现过」已在证据里），且新值的 `ankiNum`、`name`（[def_keys]；
+    /// 没有的那项不添证据）都在那些写入里出现过。改模板正文、调序、标删除都是这样：只改不是自然键的部分。
+    fn def_evidence_known(&self, reg: &Reg, value: &str) -> Result<bool, String> {
+        let v: Value = serde_json::from_str(value).unwrap_or(Value::Null);
+        let (mut num, name) = def_keys(&v);
+        let mut name = name.map(str::to_owned);
+        let ks: Vec<i64> = {
+            let mut stmt = self
+                .t
+                .conn()
+                .prepare_cached(
+                    "SELECT k FROM reg_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND key = ?4 AND state != ?5 \
+                     ORDER BY k DESC",
+                )
+                .map_err(sql)?;
+            let rows = stmt
+                .query_map(
+                    params![self.col, reg.ekind, reg.ent, reg.key, S_PURGED],
+                    |r| r.get(0),
+                )
+                .map_err(sql)?;
+            rows.collect::<Result<_, _>>().map_err(sql)?
+        };
+        if ks.is_empty() {
+            return Ok(false);
+        }
+        for k in ks {
+            if num.is_none() && name.is_none() {
+                break;
+            }
+            let w = self.value_at(k)?;
+            let (n, s) = def_keys(&w);
+            if num.is_some() && num == n {
+                num = None;
+            }
+            if name.is_some() && name.as_deref() == s {
+                name = None;
+            }
+        }
+        Ok(num.is_none() && name.is_none())
     }
 
     pub(super) fn salts(&self) -> Result<Vec<String>, String> {
@@ -921,6 +993,23 @@ impl Index<'_, '_> {
                             }
                         }
                     }
+                    EntKind::NoteType => {
+                        // 字段 / 模板定义（文件头「重算与增量」⑥）。笔记类型没出现过的（它自己成了出现过的 ID）、
+                        // 别的键（笔记类型第一次出现在修改里），整表重算。
+                        let reg = Reg::new(ed.kind, &ed.entity, &ed.key);
+                        let is_template = match reg.key.first() {
+                            Some(&K_FIELD_DEF) => false,
+                            Some(&K_TMPL_DEF) => true,
+                            _ => return Ok(false),
+                        };
+                        let Some(def) = key_id(&reg.key) else {
+                            return Ok(false);
+                        };
+                        if !self.entity_seen_before(NOTE_TYPE, reg.ent)? {
+                            return Ok(false);
+                        }
+                        *self.alias_delta.defs.entry(def).or_default() |= is_template;
+                    }
                     _ => return Ok(false),
                 }
                 Ok(true)
@@ -1150,8 +1239,13 @@ impl Index<'_, '_> {
                 .map_err(sql)?;
             rows.collect::<Result<_, _>>().map_err(sql)?
         };
+        // 5e. 添了模板定义的证据：新模板类派生的卡（这个笔记类型的每条笔记，不在这一小份里）只可能碰到表里验不上的
+        //     行（文件头⑥），有这种行就证不出。
+        if d.defs.values().any(|t| *t) && pool.iter().any(|(_, _, how)| *how == A_UNVERIFIED) {
+            return Ok(None);
+        }
         let mut b = EvBuild::new();
-        // 2. 全部笔记类型与牌组（量小；它们的判定只看彼此与盐）。
+        // 2. 全部笔记类型（连同全部字段 / 模板定义）与牌组（量小；它们的判定只看彼此与盐）。
         for kind in [NOTE_TYPE, DECK] {
             {
                 let mut stmt = conn
@@ -1287,6 +1381,7 @@ impl Index<'_, '_> {
         own.extend(d.decks.iter().copied());
         own.extend(d.cards.keys().copied());
         own.extend(d.logs.iter().map(|l| l.id).filter(|x| !random(&x.0)));
+        own.extend(d.defs.keys().copied());
         for x in &own {
             if matches!(aliases.how(x), How::Unverified(_) | How::Unknown) && !random(&x.0) {
                 return Ok(None);
@@ -2131,6 +2226,29 @@ pub(crate) mod tests {
                     })
                 };
                 assert!(put(&mut ix, undo(v7(8))));
+                // 改模板定义里不是自然键的部分（正文、删除标记）、只带已有自然键的子集：证据没变，不动。
+                let tmpl_key = format!("tmplDef/{}", w.tmpl.text());
+                let def = |v: Value| edit(EntKind::NoteType, w.nt, &tmpl_key, v);
+                assert!(!put(
+                    &mut ix,
+                    def(json!({"ankiNum": 0, "name": "Card 1", "qfmt": "{{Front}}"}))
+                ));
+                assert!(!put(
+                    &mut ix,
+                    def(json!({"ankiNum": 0, "name": "Card 1", "deleted": true}))
+                ));
+                assert!(!put(&mut ix, def(json!({"name": "Card 1"}))));
+                assert!(!put(&mut ix, def(json!({"qfmt": "x"}))));
+                // 新名字、新 ankiNum：证据添了。改回用过的名字：历史值里已有，不动。
+                assert!(put(&mut ix, def(json!({"ankiNum": 0, "name": "Recall"}))));
+                assert!(put(&mut ix, def(json!({"ankiNum": 3, "name": "Recall"}))));
+                assert!(!put(&mut ix, def(json!({"ankiNum": 0, "name": "Card 1"}))));
+                // 同一个笔记类型上没出现过的定义键：添了。
+                let new_field = format!("fieldDef/{}", rules::field(&w.nt, 7).text());
+                assert!(put(
+                    &mut ix,
+                    edit(EntKind::NoteType, w.nt, &new_field, json!({"ord": 0}))
+                ));
                 Ok(())
             })
             .unwrap();
@@ -2299,8 +2417,8 @@ pub(crate) mod tests {
                     );
                     assert_eq!(ix.alias_how(&xc)?, None);
                 }
-                // 笔记类型添了一个模板：定义变了，整表重算；缓存层随之物化新模板的卡，提示跟着定义走——已有笔记在新
-                // 模板下的卡，只有卡片修改也证得出。
+                // 笔记类型添了一个模板：表里没有验不上的行，增量证得出（文件头⑥）；缓存层随之物化新模板的卡，提示
+                // 跟着定义走——已有笔记在新模板下的卡，只有卡片修改也证得出。
                 let s = put(
                     &mut ix,
                     &[edit(
@@ -2310,7 +2428,7 @@ pub(crate) mod tests {
                         json!({"ankiNum": 1, "name": "Card 2"}),
                     )],
                 );
-                assert_eq!(s.aliases_rebuilt, 1);
+                assert_eq!((s.aliases_proven, s.aliases_rebuilt), (1, 0));
                 let x0 = rules::note(CANONICAL, "guid-c8-0");
                 let x0c2 = rules::card(&x0, &rules::template(&c_nt, 1), 0);
                 let s = put(&mut ix, &[edit(EntKind::Card, x0c2, "due", json!(9))]);
@@ -2326,6 +2444,663 @@ pub(crate) mod tests {
             .unwrap();
             assert_rebuild_is_identity(t, col);
         });
+    }
+
+    /// 笔记类型上字段 / 模板定义的编辑（文件头「重算与增量」第 1 档与⑥）：只改不是自然键的部分（调序、删除标记、模板
+    /// 正文）什么都不做；加字段 / 改名、加模板 / 改名靠增量证明——自建的规范类型、存量带盐类型、两个盐下的内置 Lapis
+    /// 都一样；证不出的（模板到之前它的卡已作为验不上的行出现过、表里有验不上的行时加模板、定义 ID 验不上、笔记类型
+    /// 没出现过）退回整表重算。每一步之后别名表都与强制整表重算逐行相同，最后派生层整体与从空重建逐行相同。
+    #[test]
+    fn note_type_definition_edits_are_proven_without_a_full_recompute() {
+        with(|t, col| {
+            let cfg = json!({"defaultDeck": rules::deck(CANONICAL, "Default").text()}).to_string();
+            t.tx(|t| t.set_derive_cfg(col, super::super::cache::CFG_KEY, Some(&cfg)))
+                .unwrap();
+            let w = world();
+            let table = |t: &Truth<'_>| -> Vec<String> {
+                dump(t.conn(), col)
+                    .into_iter()
+                    .filter(|l| l.starts_with("alias_"))
+                    .collect()
+            };
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                let mut bodies = ops_of(&w);
+                // 两个盐：U2 是并进来的另一个旧 profile。
+                bodies.insert(1, Body4::salts([U2]).unwrap());
+                feed(t, &mut ix, col, 0xa1, &bodies);
+                ix.settle()?;
+                let mut seq = 0;
+                // 写一批、收尾；再强制整表重算一次，表必须一行不变。
+                let mut put = |ix: &mut Index<'_, '_>, bodies: &[Body4]| -> (Settled, bool) {
+                    for b in bodies {
+                        seq += 1;
+                        native(t, ix, col, &op(0xa3, seq, 5000 + seq as i64, &[], b));
+                    }
+                    let stale = ix.aliases_stale();
+                    let s = ix.settle().unwrap();
+                    let settled = table(t);
+                    ix.alias_dirty = true;
+                    ix.settle().unwrap();
+                    assert_eq!(settled, table(t), "after {bodies:?}");
+                    (s, stale)
+                };
+                let proven = |s: &Settled| (s.aliases_proven, s.aliases_rebuilt);
+                let def = |nt: Id, k: &str, d: Id, v: Value| {
+                    edit(EntKind::NoteType, nt, &format!("{k}/{}", d.text()), v)
+                };
+
+                // 自建的笔记类型（规范 ID，ankiNum 随机）与它的一条笔记。
+                let num = 1_800_000_000_123;
+                let nt = rules::note_type(CANONICAL, num);
+                let f1 = rules::field(&nt, 11);
+                let t1 = rules::template(&nt, 21);
+                let note = rules::note(CANONICAL, "guid-custom");
+                put(
+                    &mut ix,
+                    &[
+                        entity(EntKind::NoteType, nt, json!({"ankiNum": num})),
+                        def(
+                            nt,
+                            "fieldDef",
+                            f1,
+                            json!({"ankiNum": 11, "name": "Front", "ord": 0}),
+                        ),
+                        def(nt, "tmplDef", t1, json!({"ankiNum": 21, "name": "Card 1"})),
+                        entity(
+                            EntKind::Note,
+                            note,
+                            json!({"guid": "guid-custom", "noteTypeId": nt.text()}),
+                        ),
+                    ],
+                );
+                assert_eq!(ix.alias_counts()?.unverified, 0);
+
+                // 加字段（`srsNewFieldId`：ID 由笔记类型 + 随机 ankiNum 派生）、改名：证得出，规范 ID 是它自己，不多一行。
+                let f2 = rules::field(&nt, 12);
+                let back = |name: &str, ord: i64| {
+                    def(
+                        nt,
+                        "fieldDef",
+                        f2,
+                        json!({"ankiNum": 12, "name": name, "ord": ord}),
+                    )
+                };
+                let (s, _) = put(&mut ix, &[back("Back", 1)]);
+                assert_eq!((proven(&s), s.aliases), ((1, 0), 0));
+                let (s, _) = put(&mut ix, &[back("Reverse", 1)]);
+                assert_eq!(proven(&s), (1, 0));
+                // 调序、标删除：自然键没变，什么都不做。
+                let (s, stale) = put(
+                    &mut ix,
+                    &[
+                        back("Reverse", 0),
+                        def(
+                            nt,
+                            "fieldDef",
+                            f1,
+                            json!({"ankiNum": 11, "name": "Front", "ord": 1}),
+                        ),
+                    ],
+                );
+                assert_eq!((proven(&s), stale), ((0, 0), false));
+                let (s, stale) = put(
+                    &mut ix,
+                    &[def(
+                        nt,
+                        "fieldDef",
+                        f2,
+                        json!({"ankiNum": 12, "name": "Reverse", "ord": 0, "deleted": true}),
+                    )],
+                );
+                assert_eq!((proven(&s), stale), ((0, 0), false));
+
+                // 加模板、改名：表里没有验不上的行，证得出；已有笔记在新模板下的卡随后只有卡片修改也证得出。
+                let t2 = rules::template(&nt, 22);
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        nt,
+                        "tmplDef",
+                        t2,
+                        json!({"ankiNum": 22, "name": "Card 2"}),
+                    )],
+                );
+                assert_eq!(proven(&s), (1, 0));
+                let c2 = rules::card(&note, &t2, 0);
+                let (s, _) = put(&mut ix, &[edit(EntKind::Card, c2, "due", json!(3))]);
+                assert_eq!(proven(&s), (1, 0));
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        nt,
+                        "tmplDef",
+                        t2,
+                        json!({"ankiNum": 22, "name": "Reverse"}),
+                    )],
+                );
+                assert_eq!(proven(&s), (1, 0));
+                // 模板正文：不动。
+                let (s, stale) = put(
+                    &mut ix,
+                    &[def(
+                        nt,
+                        "tmplDef",
+                        t2,
+                        json!({"ankiNum": 22, "name": "Reverse", "qfmt": "{{Back}}"}),
+                    )],
+                );
+                assert_eq!((proven(&s), stale), ((0, 0), false));
+
+                // 存量带盐的笔记类型（U1）：加字段证得出，带盐的字段 ID 写成一行派生别名。
+                let c_nt = rules::note_type(CANONICAL, ANKI_NT);
+                let fs = rules::field(&w.nt, 5);
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        w.nt,
+                        "fieldDef",
+                        fs,
+                        json!({"ankiNum": 5, "name": "Extra"}),
+                    )],
+                );
+                assert_eq!((proven(&s), s.aliases), ((1, 0), 1));
+                assert_eq!(ix.alias_how(&fs)?, Some(A_DERIVED));
+                assert_eq!(
+                    ix.canonical_key(&format!("fieldDef/{}", fs.text()))?,
+                    format!("fieldDef/{}", rules::field(&c_nt, 5).text())
+                );
+
+                // 内置 Lapis，带的是另一个盐（U2）：头一次写内置字段的定义、改名，都证得出。
+                let ln = rules::builtin_note_type_anki_num("lapis");
+                let lapis = rules::note_type(Some(U2), ln);
+                let bn = rules::builtin_field_anki_num("lapis", "Expression");
+                let lf = rules::field(&lapis, bn);
+                put(
+                    &mut ix,
+                    &[entity(
+                        EntKind::NoteType,
+                        lapis,
+                        json!({"ankiNum": ln, "builtin": "lapis"}),
+                    )],
+                );
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        lapis,
+                        "fieldDef",
+                        lf,
+                        json!({"ankiNum": bn, "name": "Expression"}),
+                    )],
+                );
+                assert_eq!(proven(&s), (1, 0));
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        lapis,
+                        "fieldDef",
+                        lf,
+                        json!({"ankiNum": bn, "name": "Word"}),
+                    )],
+                );
+                assert_eq!(proven(&s), (1, 0));
+                let c_lapis = rules::note_type(CANONICAL, ln);
+                assert_eq!(
+                    ix.canonical_key(&format!("fieldDef/{}", lf.text()))?,
+                    format!("fieldDef/{}", rules::field(&c_lapis, bn).text())
+                );
+
+                // 模板到之前，它的卡已经出现过（同步重排）：卡是验不上的行。模板一到，卡在整表重算里验上了——这条笔记
+                // 不在这一小份里，所以条件 e 让它整表重算，不靠这一小份。
+                let t3 = rules::template(&nt, 23);
+                let c3 = rules::card(&note, &t3, 0);
+                put(&mut ix, &[edit(EntKind::Card, c3, "due", json!(4))]);
+                assert_eq!(ix.alias_how(&c3)?, Some(A_UNVERIFIED));
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        nt,
+                        "tmplDef",
+                        t3,
+                        json!({"ankiNum": 23, "name": "Card 3"}),
+                    )],
+                );
+                assert_eq!(proven(&s), (0, 1));
+                assert_eq!(ix.alias_how(&c3)?, None);
+
+                // 定义 ID 验不上（不是随机 ID、也不是任何规则的值）：条件 b，整表重算，记成验不上的行。
+                let odd = id(0x4d);
+                let (s, _) = put(&mut ix, &[def(nt, "fieldDef", odd, json!({"name": "Odd"}))]);
+                assert_eq!(proven(&s), (0, 1));
+                assert_eq!(ix.alias_how(&odd)?, Some(A_UNVERIFIED));
+                // 表里有验不上的行：加模板证不出（条件 e），加字段照样证得出（字段不派生卡）。
+                let t4 = rules::template(&nt, 24);
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        nt,
+                        "tmplDef",
+                        t4,
+                        json!({"ankiNum": 24, "name": "Card 4"}),
+                    )],
+                );
+                assert_eq!(proven(&s), (0, 1));
+                let f3 = rules::field(&nt, 13);
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        nt,
+                        "fieldDef",
+                        f3,
+                        json!({"ankiNum": 13, "name": "Notes"}),
+                    )],
+                );
+                assert_eq!(proven(&s), (1, 0));
+
+                // 笔记类型没出现过：它自己成了出现过的 ID，整表重算。
+                let stranger = Id::new_v7(1_700_000_300_000);
+                let (s, _) = put(
+                    &mut ix,
+                    &[def(
+                        stranger,
+                        "fieldDef",
+                        rules::field(&stranger, 1),
+                        json!({"ankiNum": 1}),
+                    )],
+                );
+                assert_eq!(proven(&s), (0, 1));
+                Ok(())
+            })
+            .unwrap();
+            assert_rebuild_is_identity(t, col);
+        });
+    }
+
+    /// 定义编辑的菜单（[definition_edits_settle_like_a_full_recompute] 从里面随机取）：覆盖增量证明 ⑥ 的每一种
+    /// 情形——加字段 / 模板、改名、改回用过的名字、改成兄弟定义的名字（按名字的定义类合到一起）、只改正文 / 调序 /
+    /// 删除标记、不带自然键的写入、模板到之前它的卡已出现（验不上的行）、规范与带盐两种 ID 的卡、旧并入的兜底定义 ID
+    /// 与它派生的卡、验不上的定义 ID、随机定义 ID、没有自然键的笔记类型、没出现过的笔记类型、内置类型（另一个盐）、
+    /// 笔记换笔记类型、按名字派生的定义 ID（存量只留了名字的定义）与它的卡——改名让此前验不上的定义 / 卡验上、
+    /// 拿走（Purge）。
+    struct DefMenu {
+        w: World,
+        custom: Id,
+        custom_note: Id,
+        loose: Id,
+        loose_note: Id,
+        lapis: Id,
+    }
+
+    impl DefMenu {
+        const LEN: u8 = 33;
+
+        fn new() -> Self {
+            let custom = rules::note_type(CANONICAL, 1_800_000_000_123);
+            let loose = id(0x5e);
+            DefMenu {
+                w: world(),
+                custom,
+                custom_note: rules::note(CANONICAL, "guid-custom"),
+                loose,
+                loose_note: rules::note(CANONICAL, "guid-loose"),
+                lapis: rules::note_type(Some(U2), rules::builtin_note_type_anki_num("lapis")),
+            }
+        }
+
+        /// 固定的开头：U1 的那一小块、两个盐、自建规范类型（一个字段一个模板）与它的笔记、没有自然键的笔记类型与
+        /// 它的笔记、U2 下的内置 Lapis。
+        fn base(&self) -> Vec<Body4> {
+            let mut v = ops_of(&self.w);
+            v.insert(1, Body4::salts([U2]).unwrap());
+            v.extend([
+                entity(
+                    EntKind::NoteType,
+                    self.custom,
+                    json!({"ankiNum": 1_800_000_000_123_i64}),
+                ),
+                self.def(self.custom, "fieldDef", rules::field(&self.custom, 11), json!({"ankiNum": 11, "name": "Front"})),
+                self.def(self.custom, "tmplDef", rules::template(&self.custom, 21), json!({"ankiNum": 21, "name": "Card 1"})),
+                entity(
+                    EntKind::Note,
+                    self.custom_note,
+                    json!({"guid": "guid-custom", "noteTypeId": self.custom.text()}),
+                ),
+                entity(EntKind::NoteType, self.loose, json!({"name": "Loose"})),
+                entity(
+                    EntKind::Note,
+                    self.loose_note,
+                    json!({"guid": "guid-loose", "noteTypeId": self.loose.text()}),
+                ),
+                entity(
+                    EntKind::NoteType,
+                    self.lapis,
+                    json!({"ankiNum": rules::builtin_note_type_anki_num("lapis"), "builtin": "lapis"}),
+                ),
+            ]);
+            v
+        }
+
+        fn def(&self, nt: Id, k: &str, d: Id, v: Value) -> Body4 {
+            edit(EntKind::NoteType, nt, &format!("{k}/{}", d.text()), v)
+        }
+
+        fn pick(&self, n: u8) -> Body4 {
+            let w = &self.w;
+            let (f5, t1) = (rules::field(&w.nt, 5), rules::template(&w.nt, 1));
+            let f5_fb = rules::merge_fallback(U2, &f5.text());
+            let t1_fb = rules::merge_fallback(U2, &t1.text());
+            let (cf2, ct2) = (
+                rules::field(&self.custom, 12),
+                rules::template(&self.custom, 22),
+            );
+            let lt = rules::template(&self.loose, 1);
+            let lf = rules::field(
+                &self.lapis,
+                rules::builtin_field_anki_num("lapis", "Expression"),
+            );
+            let card = |kind_note: &Id, tpl: &Id| {
+                edit(
+                    EntKind::Card,
+                    rules::card(kind_note, tpl, 0),
+                    "due",
+                    json!(7),
+                )
+            };
+            match n {
+                0 => self.def(w.nt, "fieldDef", f5, json!({"ankiNum": 5, "name": "Extra"})),
+                1 => self.def(w.nt, "fieldDef", f5, json!({"ankiNum": 5, "name": "Hint"})),
+                2 => self.def(
+                    w.nt,
+                    "fieldDef",
+                    f5,
+                    json!({"ankiNum": 5, "name": "Extra", "ord": 3}),
+                ),
+                3 => self.def(w.nt, "fieldDef", f5, json!({"ord": 1})),
+                4 => self.def(w.nt, "tmplDef", t1, json!({"ankiNum": 1, "name": "Card 2"})),
+                // 改成兄弟模板的名字：按名字的模板类与模板 0 的合到一起。
+                5 => self.def(w.nt, "tmplDef", t1, json!({"ankiNum": 1, "name": "Card 1"})),
+                6 => self.def(
+                    w.nt,
+                    "tmplDef",
+                    t1,
+                    json!({"ankiNum": 1, "name": "Card 2", "qfmt": "x", "deleted": true}),
+                ),
+                7 => card(&w.note, &t1),
+                8 => card(
+                    &w.c_note,
+                    &rules::template(&rules::note_type(CANONICAL, ANKI_NT), 1),
+                ),
+                // 旧并入的兜底定义 ID（U2 下）与它派生的卡。
+                9 => self.def(w.nt, "fieldDef", f5_fb, json!({"ankiNum": 5})),
+                10 => self.def(w.nt, "tmplDef", t1_fb, json!({"ankiNum": 1})),
+                11 => card(&w.note, &t1_fb),
+                12 => self.def(
+                    self.custom,
+                    "fieldDef",
+                    cf2,
+                    json!({"ankiNum": 12, "name": "Back"}),
+                ),
+                // 改成兄弟字段的名字。
+                13 => self.def(
+                    self.custom,
+                    "fieldDef",
+                    cf2,
+                    json!({"ankiNum": 12, "name": "Front"}),
+                ),
+                14 => self.def(
+                    self.custom,
+                    "tmplDef",
+                    ct2,
+                    json!({"ankiNum": 22, "name": "Card 2"}),
+                ),
+                15 => self.def(
+                    self.custom,
+                    "tmplDef",
+                    ct2,
+                    json!({"ankiNum": 22, "name": "Card 2", "deleted": true}),
+                ),
+                16 => card(&self.custom_note, &ct2),
+                17 => self.def(self.custom, "fieldDef", id(0x4d), json!({"name": "Odd"})),
+                18 => self.def(
+                    self.custom,
+                    "tmplDef",
+                    Id::new_v7(1_700_000_400_000),
+                    json!({"name": "Random"}),
+                ),
+                19 => self.def(
+                    self.loose,
+                    "fieldDef",
+                    rules::field(&self.loose, 3),
+                    json!({"ankiNum": 3, "name": "X"}),
+                ),
+                20 => self.def(
+                    self.loose,
+                    "tmplDef",
+                    lt,
+                    json!({"ankiNum": 1, "name": "T"}),
+                ),
+                21 => card(&self.loose_note, &lt),
+                22 => self.def(self.lapis, "fieldDef", lf, json!({"name": "Expression"})),
+                23 => self.def(self.lapis, "fieldDef", lf, json!({"name": "Word"})),
+                // 没出现过的笔记类型（规范 ID）上的定义。
+                24 => {
+                    let c_nt = rules::note_type(CANONICAL, ANKI_NT);
+                    self.def(
+                        c_nt,
+                        "tmplDef",
+                        rules::template(&c_nt, 2),
+                        json!({"ankiNum": 2, "name": "Card 3"}),
+                    )
+                }
+                // 笔记换到自建类型（笔记证据与定义证据同一批）。
+                25 => edit(EntKind::Note, w.note, "noteType", json!(self.custom.text())),
+                // 按名字派生的定义 ID：先以别的名字出现（验不上），兄弟定义改成这个名字后验上。
+                26 => self.def(
+                    w.nt,
+                    "fieldDef",
+                    rules::field_by_name(&w.nt, "Alt"),
+                    json!({"name": "Other"}),
+                ),
+                27 => self.def(w.nt, "fieldDef", f5, json!({"ankiNum": 5, "name": "Alt"})),
+                28 => {
+                    let t = rules::template_by_name(&w.nt, "Back side");
+                    self.def(w.nt, "tmplDef", t, json!({"name": "Back side"}))
+                }
+                29 => card(&w.note, &rules::template_by_name(&w.nt, "Back side")),
+                // 规范 ID 下按名字的模板的卡：模板 1 改成这个名字之前验不上。
+                30 => card(
+                    &w.c_note,
+                    &rules::template_by_name(&rules::note_type(CANONICAL, ANKI_NT), "Alt2"),
+                ),
+                31 => self.def(w.nt, "tmplDef", t1, json!({"ankiNum": 1, "name": "Alt2"})),
+                _ => Body4::Purge {
+                    kind: EntKind::NoteType,
+                    entity: key(self.custom),
+                },
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        /// 增量 == 全量（BUG-6043 复核）：两台设备任意交错地写一串定义编辑（[DefMenu]，可重复、可乱序），任意分批
+        /// 收尾；每次收尾后强制整表重算，别名表一行不变；最后派生层整体与从空重建逐行相同。
+        #[test]
+        fn definition_edits_settle_like_a_full_recompute(
+            steps in proptest::collection::vec((0..DefMenu::LEN, any::<bool>(), any::<bool>()), 1..24),
+        ) {
+            let m = DefMenu::new();
+            with(|t, col| {
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    feed(t, &mut ix, col, 0xa1, &m.base());
+                    ix.settle()?;
+                    let table = |t: &Truth<'_>| -> Vec<String> {
+                        dump(t.conn(), col)
+                            .into_iter()
+                            .filter(|l| l.starts_with("alias_"))
+                            .collect()
+                    };
+                    let mut seqs = [0u64; 2];
+                    let last = steps.len() - 1;
+                    for (i, (n, dev, cut)) in steps.iter().enumerate() {
+                        let d = usize::from(*dev);
+                        seqs[d] += 1;
+                        let body = m.pick(*n);
+                        native(t, &mut ix, col, &op(0xb1 + d as u8, seqs[d], 6000 + i as i64, &[], &body));
+                        if *cut || i == last {
+                            ix.settle()?;
+                            let settled = table(t);
+                            ix.alias_dirty = true;
+                            ix.settle()?;
+                            assert_eq!(settled, table(t), "after step {i} ({n}) of {steps:?}");
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap();
+                assert_rebuild_is_identity(t, col);
+            });
+        }
+    }
+
+    /// 真库基准（BUG-6043）：笔记最多的那个笔记类型上改字段名、加字段、改模板正文、改模板名，别名表这一步（进索引时的
+    /// `alias_touch` + [Index::settle_aliases]）各要多久；对照组是同一条修改强制整表重算（修前带 ID 的定义键全走这条）。
+    /// 每种修改两条路的别名表逐行相同。每次都在回滚掉的事务里，库不动。
+    ///
+    /// ```text
+    /// FUSHI_G4_BENCH_DB=<副本> cargo test --profile quick --lib real_db_note_type_def_edits_bench -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "needs FUSHI_G4_BENCH_DB (a copy of a real gen4 library)"]
+    fn real_db_note_type_def_edits_bench() {
+        use std::time::Instant;
+
+        let path = std::env::var("FUSHI_G4_BENCH_DB").expect("FUSHI_G4_BENCH_DB");
+        let conn = super::super::schema::open(std::path::Path::new(&path)).unwrap();
+        let t = Truth::new(&conn);
+        let col: i64 = conn
+            .query_row("SELECT MIN(col) FROM collections", [], |r| r.get(0))
+            .unwrap();
+        let (typ, notes): (Ref, i64) = conn
+            .query_row(
+                "SELECT note_type_id, COUNT(*) FROM notes WHERE col = ?1 AND deleted_at IS NULL \
+                 GROUP BY note_type_id ORDER BY COUNT(*) DESC LIMIT 1",
+                [col],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let Ref::Uuid(nt) = typ else {
+            panic!("note type id is not a UUID")
+        };
+        let nt = Id(nt);
+        let alias_rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM alias_ix WHERE col = ?1", [col], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        println!(
+            "BENCH note type {} notes {notes} alias rows {alias_rows}",
+            nt.text()
+        );
+        // 这个笔记类型上的一个字段定义、一个模板定义，与它们最新一次写入的值。
+        let latest = |tag: u8| -> (String, Value) {
+            let (key, k): (Vec<u8>, i64) = conn
+                .query_row(
+                    "SELECT key, MAX(k) FROM reg_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 \
+                     AND state != ?4 AND substr(key, 1, 1) = ?5 GROUP BY key ORDER BY key LIMIT 1",
+                    params![col, NOTE_TYPE, nt.0.as_slice(), S_PURGED, vec![tag]],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            let prefix = if tag == K_FIELD_DEF {
+                "fieldDef"
+            } else {
+                "tmplDef"
+            };
+            let ix = Index::new(&t, col);
+            let v = ix.value_at(k).unwrap();
+            (format!("{prefix}/{}", key_id(&key).unwrap().text()), v)
+        };
+        let (fkey, fval) = latest(K_FIELD_DEF);
+        let (tkey, tval) = latest(K_TMPL_DEF);
+        let with_name = |v: &Value, name: &str| {
+            let mut v = v.clone();
+            v["name"] = json!(name);
+            v
+        };
+        let mut body = tval.clone();
+        body["benchProbe"] = json!(1);
+        let n_new = 987_654_321_i64;
+        let cases: Vec<(&str, String, Value)> = vec![
+            (
+                "fieldDef rename",
+                fkey.clone(),
+                with_name(&fval, "bench renamed field"),
+            ),
+            (
+                "fieldDef add",
+                format!("fieldDef/{}", rules::field(&nt, n_new).text()),
+                json!({"ankiNum": n_new, "name": "bench new field", "ord": 999}),
+            ),
+            ("tmplDef body", tkey.clone(), body),
+            (
+                "tmplDef rename",
+                tkey.clone(),
+                with_name(&tval, "bench renamed template"),
+            ),
+        ];
+        let table = || -> Vec<(Vec<u8>, Vec<u8>, i64)> {
+            conn.prepare("SELECT id, canon, how FROM alias_ix WHERE col = ?1 ORDER BY id")
+                .unwrap()
+                .query_map([col], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        for (label, key_text, value) in cases {
+            let mut tables = Vec::new();
+            let mut line = format!("BENCH {label}:");
+            for forced in [false, true] {
+                let mut best = f64::MAX;
+                let mut how = (0, false, false);
+                for _ in 0..3 {
+                    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+                    let o = op(
+                        0xb7,
+                        1,
+                        4_000_000_000_000,
+                        &[],
+                        &edit(EntKind::NoteType, nt, &key_text, value.clone()),
+                    );
+                    t.append_native(col, &o).unwrap();
+                    let entry = t.entry(col, &o.id).unwrap().unwrap();
+                    let mut ix = Index::new(&t, col);
+                    let started = Instant::now();
+                    ix.add(&entry).unwrap();
+                    if forced {
+                        ix.alias_dirty = true;
+                    }
+                    how = ix.settle_aliases().unwrap();
+                    best = best.min(started.elapsed().as_secs_f64() * 1000.0);
+                    if tables.len() < usize::from(forced) + 1 {
+                        tables.push(table());
+                    }
+                    drop(ix);
+                    conn.execute_batch("ROLLBACK").unwrap();
+                    t.reset();
+                }
+                line.push_str(&format!(
+                    " {} {best:.1} ms (rows {}, proven {}, rebuilt {})",
+                    if forced { "| forced full" } else { "new" },
+                    how.0,
+                    how.1,
+                    how.2
+                ));
+            }
+            println!("{line}");
+            assert_eq!(tables[0], tables[1], "{label}: alias tables differ");
+        }
     }
 
     /// 攒着的时候不重算，放开后的下一次收尾补上。
@@ -2582,12 +3357,22 @@ pub(crate) mod tests {
             let w = world();
             let fallback = rules::merge_fallback(U1, &w.review.text());
             let first = ops_of(&w);
+            let (f5, t1) = (rules::field(&w.nt, 5), rules::template(&w.nt, 1));
+            let def = |k: &str, d: Id, v: Value| {
+                edit(EntKind::NoteType, w.nt, &format!("{k}/{}", d.text()), v)
+            };
             let mut second = vec![
                 edit(EntKind::Card, w.c_card, "due", json!(2)),
                 log(fallback, w.card, 2000),
                 log(Id::new_v7(1_700_000_000_900), w.c_card, 3000),
                 edit(EntKind::Deck, rules::deck(Some(U1), "D"), "name", json!("D")),
                 edit(EntKind::Card, w.card, "deck", json!(rules::deck(Some(U1), "D").text())),
+                // 字段 / 模板定义：加、改名、只改正文；新模板下的卡可能先于模板到。
+                def("fieldDef", f5, json!({"ankiNum": 5, "name": "Extra"})),
+                edit(EntKind::Card, rules::card(&w.note, &t1, 0), "due", json!(5)),
+                def("tmplDef", t1, json!({"ankiNum": 1, "name": "Card 2"})),
+                def("fieldDef", f5, json!({"ankiNum": 5, "name": "Hint"})),
+                def("tmplDef", t1, json!({"ankiNum": 1, "name": "Card 2", "qfmt": "x"})),
             ];
             if purge {
                 second.push(Body4::Purge { kind: EntKind::NoteType, entity: key(w.nt) });
