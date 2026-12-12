@@ -19,6 +19,81 @@ void main() {
       expect(normalizeLookupTerm('食べ、た'), '食べ、た');
     });
 
+    // 词典把缩写连句点一起收成词头（Ph.D. / U.S. / Calif.），句尾那个点剥掉后引擎的
+    // 候选前缀里再也没有它。同 Yomitan：紧贴字母的那一个句尾点留给引擎。
+    test('abbreviation period: 紧贴拉丁 / 希腊 / 西里尔字母的那一个句尾 . 留给引擎', () {
+      expect(normalizeLookupTerm('Ph.D.'), 'Ph.D.');
+      expect(normalizeLookupTerm('U.S.'), 'U.S.');
+      expect(normalizeLookupTerm('e.g.'), 'e.g.');
+      expect(normalizeLookupTerm('т.д.'), 'т.д.');
+      expect(normalizeLookupTerm('Calif.'), 'Calif.');
+      expect(normalizeLookupTerm('Mr.'), 'Mr.');
+      expect(normalizeLookupTerm('dog.'), 'dog.');
+      // 点之后还有别的句尾标点 / 外面包着括号引号：只留紧贴字母的那一个点。
+      expect(normalizeLookupTerm('(Ph.D.)'), 'Ph.D.');
+      expect(normalizeLookupTerm('“e.g.,”'), 'e.g.');
+      expect(normalizeLookupTerm('etc...'), 'etc.');
+      // 不是紧贴字母的点照旧剥：数字、日文、本来就是别的标点。
+      expect(normalizeLookupTerm('3.14.'), '3.14');
+      expect(normalizeLookupTerm('食べた.'), '食べた');
+      expect(normalizeLookupTerm('dog!'), 'dog');
+      expect(normalizeLookupTerm('dog,.'), 'dog');
+      expect(normalizeLookupTerm('...'), '');
+    });
+
+    test('lookupDisplayTerm: 句尾点只在最长匹配用上它时留在显示 / 历史里', () {
+      const List<String> none = <String>[];
+      // 没有整串匹配（Yomitan 的 dog. 只匹配到前缀 dog）：去点。
+      expect(lookupDisplayTerm('dog.', fullMatchHeadwords: none), 'dog');
+      expect(lookupDisplayTerm('Mr.', fullMatchHeadwords: none), 'Mr');
+      // StripKey 整串命中的词头恰是去点后的 body（不分大小写）：句点没参与匹配，去点。
+      expect(
+        lookupDisplayTerm('dog.', fullMatchHeadwords: <String>['dog']),
+        'dog',
+      );
+      expect(
+        lookupDisplayTerm('Dog.', fullMatchHeadwords: <String>['dog']),
+        'Dog',
+      );
+      // 词头本身带点：原样。
+      expect(
+        lookupDisplayTerm('Calif.', fullMatchHeadwords: <String>['Calif.']),
+        'Calif.',
+      );
+      expect(
+        lookupDisplayTerm(
+          'Ph.D.',
+          fullMatchHeadwords: <String>['PhD', ', Ph.D.'],
+        ),
+        'Ph.D.',
+      );
+      // StripKey 词典只收了无点的 US：U.S. 整串命中它，句点是这次匹配的一部分——
+      // 不剥成两头不靠的 U.S。
+      expect(
+        lookupDisplayTerm('U.S.', fullMatchHeadwords: <String>['US']),
+        'U.S.',
+      );
+      // 同时有词头恰是 body 的结果与用上句点的结果：保留。
+      expect(
+        lookupDisplayTerm('dog.', fullMatchHeadwords: <String>['dog', 'dog.']),
+        'dog.',
+      );
+      // 不是缩写点的情形原样。
+      expect(lookupDisplayTerm('dog', fullMatchHeadwords: none), 'dog');
+      expect(lookupDisplayTerm('3.', fullMatchHeadwords: none), '3.');
+      expect(lookupDisplayTerm('.', fullMatchHeadwords: none), '.');
+    });
+
+    test('句尾缩写点的字母集与取词脚本同一个（亚美尼亚 / 希伯来 / 阿拉伯 / 格鲁吉亚也算）', () {
+      expect(normalizeLookupTerm('Հ.Հ.'), 'Հ.Հ.');
+      expect(normalizeLookupTerm('שלום.'), 'שלום.');
+      expect(normalizeLookupTerm('ქ.'), 'ქ.');
+      expect(
+        lookupDisplayTerm('ქ.', fullMatchHeadwords: const <String>[]),
+        'ქ',
+      );
+    });
+
     test('超长输入按字素簇截断，不切碎代理对 / 组合序列', () {
       // 👨‍👩‍👧 是一个字素簇、8 个码元；清洗前截断按簇数，上限处不会落在簇中间。
       const String family = '\u{1F468}‍\u{1F469}‍\u{1F467}';

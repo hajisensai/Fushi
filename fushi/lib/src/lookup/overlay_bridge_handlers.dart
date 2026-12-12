@@ -105,6 +105,18 @@ bool maybeHandleOverlayDeferredBridge({
     case 'listWordAudioSources':
       unawaited(_handleAudioListBridge(model, message, resolveBridge));
       return true;
+    // BUG-6132：词典脚本源码 / 词典媒体字节（沙箱 srcdoc 内联用）。与 app 内弹窗同一个
+    // 出口 [dictAssetBridgeReply]；应用外查词结果只来自本机，不带远端资源源。
+    case 'getDictAsset':
+      unawaited(
+        _resolveBridgeValue(message, resolveBridge, () {
+          final Object? args = message['args'];
+          return dictAssetBridgeReply(
+            args is List && args.isNotEmpty ? args.first : null,
+          );
+        }, fallback: null),
+      );
+      return true;
     case 'favoriteEntry':
     case 'favoriteCheck':
       unawaited(
@@ -1270,7 +1282,7 @@ Future<void> _resolveBridgeValue(
   try {
     value = await compute();
   } on Exception catch (error, stack) {
-    ErrorLogService.instance.log('overlay.crossAppAudioBridge', error, stack);
+    ErrorLogService.instance.log('overlay.deferredBridgeValue', error, stack);
   }
   if (id != null) unawaited(resolveBridge(id, value));
 }

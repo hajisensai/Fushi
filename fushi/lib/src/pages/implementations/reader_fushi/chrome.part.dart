@@ -791,7 +791,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     }
     await _fillLookupStateFromSelectionData(data, extractNativeImages: false);
     if (!mounted) return;
-    _exportAudiobookClip();
+    _requestAudiobookClipExport();
   }
 
   /// TODO-1366：只隐藏拖选起止手柄（不清选区 / 高亮）——查词收敛到匹配词后，手柄不再描述
@@ -896,7 +896,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       );
       return;
     }
-    _exportAudiobookClip();
+    _requestAudiobookClipExport();
   }
 
   /// 长按正文图片：弹全局图片动作面板（保存 / 分享，见 image_actions_sheet.dart），

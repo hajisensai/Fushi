@@ -55,13 +55,13 @@ void main() {
       expect(tryStart, greaterThan(setFlag));
 
       // 置位与 try 之间只允许不可能抛的局部声明。这三个读取（主题色 / 设置 /
-      // Overlay）必须在 try **内**——它们曾在外面，抛出后因调用点是 unawaited
+      // 振假名模式）必须在 try **内**——它们曾在外面，抛出后因调用点是 unawaited
       // 而无人接管，标志永久为真。
       //
       // 匹配**带类型的完整声明**而不是裸符号名：源码注释里会引用这些符号，裸名
       // 匹配会命中解释性注释而不是真正的语句。
       for (final String risky in <String>[
-        'final OverlayState? overlay = Overlay.maybeOf(context);',
+        'final AudiobookClipFurigana furigana = audiobookClipFuriganaFor(',
         'final ReaderThemeColors themeColors = _readerThemeColors;',
         'msg: t.audiobook_export_clip_in_progress,',
       ]) {

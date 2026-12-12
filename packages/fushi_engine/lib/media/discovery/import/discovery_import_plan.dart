@@ -104,6 +104,9 @@ enum DiscoveryImportBlocker {
   /// 分卷包拼不全（缺卷，或拿到的不是第一卷 `.001`）。追加在末尾，理由同上。
   archiveVolumesMissing,
 
+  /// 本机的 7-Zip 版本过旧（低于 24.03），解不了 RAR。追加在末尾，理由同上。
+  archiveToolOutdated,
+
   /// 文档本身打不开（PDF 损坏 / 加密 / 没有页）：内容问题，重试也不会好。追加在末尾，理由同上。
   documentUnreadable,
 }

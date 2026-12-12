@@ -236,6 +236,7 @@
   "download_task_import_blocked_archive_failed": "تعذّر استخراج الأرشيف (ربما هو تالف أو محمي بكلمة مرور)",
   "download_task_import_blocked_archive_password": "الأرشيف محمي بكلمة مرور. استورده مرة أخرى وأدخل كلمة المرور.",
   "download_task_import_blocked_archive_tool_missing": "يحتاج استخراج هذا الأرشيف إلى أداة سطر أوامر 7-Zip وهي غير مثبّتة",
+  "download_task_import_blocked_archive_tool_outdated": "Extracting this archive needs 7-Zip 24.03 or newer, but the installed 7-Zip is too old. Update 7-Zip and try again",
   "download_task_import_blocked_archive_volumes": "الأرشيف المقسّم غير مكتمل: استورده من المجلد الأول (.001) واحتفظ بكل الأجزاء في المجلد نفسه",
   "download_task_import_early": "Play while downloading",
   "download_task_import_early_finished": "Already downloaded; it will be added to the library as usual",
