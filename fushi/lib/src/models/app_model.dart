@@ -297,6 +297,13 @@ import 'package:fushi/src/sync/auto_backup/backup_folder_platform.dart';
 import 'package:fushi/src/sync/auto_backup/cloud_backup_mirror.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart'
     show InterconnectSyncBackend;
+import 'package:fushi/src/sync/sync_backend.dart'
+    show
+        SyncAuthError,
+        SyncBackendType,
+        SyncPeerUnreachableError,
+        SyncRemote,
+        syncChannelScopeOf;
 import 'package:fushi/src/sync/sync_resource_locks.dart'
     show syncChannelResource, syncResourceLocks;
 import 'package:fushi/src/sync/sync_transient_error.dart'
@@ -7693,9 +7700,8 @@ class _AppAutoBackupHost implements AutoBackupHost {
             await repo.getSftpUsername(),
           ]);
         case SyncBackendType.fushiServer:
-          final String? url = await repo.getFushiClientUrl();
-          if (url == null || url.isEmpty) return null;
-          return await repo.getFushiClientFingerprint(url) ?? url;
+          // 互联不是云端副本的后端（[_cloudBackupBackends]），它的副本是服务器副本，目标键在 [serverTarget]。
+          return null;
         case SyncBackendType.googleDrive:
         case SyncBackendType.dropbox:
         case SyncBackendType.oneDrive:
@@ -7732,7 +7738,7 @@ class _AppAutoBackupHost implements AutoBackupHost {
     final SyncRepository repo = SyncRepository(_app.database);
     final SyncChannel? channel = await _cloudBackupChannel(repo);
     if (channel == null) return null;
-    final SyncBackend backend = channel.backend;
+    final SyncRemote backend = channel.backend;
     // 后端是带可变状态（令牌、folder-id 缓存）的进程级单例：每一次调用都和同步一样独占这条通道。
     final Set<String> resources = <String>{
       syncChannelResource(syncChannelScopeOf(backend)),
@@ -7829,7 +7835,7 @@ class _AppAutoBackupHost implements AutoBackupHost {
     final SyncRepository repo = SyncRepository(_app.database);
     final SyncChannel? channel = await _serverBackupChannel(repo);
     if (channel == null) return null;
-    final SyncBackend backend = channel.backend;
+    final SyncRemote backend = channel.backend;
     return _serverName(
       repo,
       hostIdentity: backend is InterconnectSyncBackend
@@ -7845,7 +7851,7 @@ class _AppAutoBackupHost implements AutoBackupHost {
     final SyncRepository repo = SyncRepository(_app.database);
     final SyncChannel? channel = await _serverBackupChannel(repo);
     if (channel == null) return null;
-    final SyncBackend backend = channel.backend;
+    final SyncRemote backend = channel.backend;
     final Set<String> resources = <String>{
       syncChannelResource(syncChannelScopeOf(backend)),
     };

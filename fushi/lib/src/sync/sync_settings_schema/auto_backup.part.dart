@@ -127,7 +127,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
       icon: FushiIcons.devices,
       visible: _autoBackupOn,
       builder: (SettingsContext ctx) => AutoBackupServerRow(
-        settings: ctx.appModel.autoBackupSettings,
+        settings: ctx.appModel.autoBackup.settings,
         statusChanges: ctx.appModel.autoBackup.status,
         readStatus: () => ctx.appModel.autoBackup.status.value,
         meteredNetworks: _autoBackupMayBeMetered,
@@ -145,9 +145,9 @@ SettingsSection _autoBackupSection() => SettingsSection(
       defaultValue: false,
       visible: (SettingsContext ctx) =>
           _autoBackupMayBeMetered &&
-          autoBackupMeteredRowVisible(ctx.appModel.autoBackupSettings),
+          autoBackupMeteredRowVisible(ctx.appModel.autoBackup.settings),
       value: (SettingsContext ctx) =>
-          ctx.appModel.autoBackupSettings.cloudAllowMetered,
+          ctx.appModel.autoBackup.settings.cloudAllowMetered,
       onChanged: (SettingsContext ctx, bool value) => _updateAutoBackupSettings(
         ctx,
         (AutoBackupSettings s) => s.copyWith(cloudAllowMetered: value),

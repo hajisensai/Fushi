@@ -629,7 +629,9 @@ void main() {
       );
       expect(prefs[kAutoBackupServerPrefKey], isTrue);
       expect(
-        readAutoBackupSettings((String k) => prefs[k]).serverCopies,
+        readAutoBackupSettings(
+          <T>(PrefKey<T> key) => (prefs[key.name] as T?) ?? key.defaultValue,
+        ).serverCopies,
         isTrue,
       );
       expect(
