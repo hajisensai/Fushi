@@ -484,7 +484,7 @@ abstract final class FushiDicts {
   static Future<T?> runWithCorpusTerms<T>(
     T Function(FushiCorpusTermsFn terms) job,
   ) async {
-    final int window = scanLength;
+    final int window = corpusScanLength;
     final Object? out = await _content<Object?>(
       _CmdBorrowedJob((FushiCorpusTermsFn terms) => job(terms), window),
     );
@@ -906,16 +906,35 @@ abstract final class FushiDicts {
   // ── 扫描窗口长度（反馈 ezCjUoU2QM） ──────────────────────────────
   //
   // 一次查词 / 分词最多从查询串开头取几个码点当最长候选（原生 `scan_candidates` 的
-  // scan_length）。查词、匹配长度、分词、语料词元全读同一个值；后台 isolate 不读
-  // [scanLengthReader]（它是 isolate 局部的），由提交方在本 isolate 上取好值带过去。
+  // scan_length）。查词、匹配长度、分词读 [scanLength]（随当前查词语言），语料词元读
+  // [corpusScanLength]（与语言无关）；后台 isolate 不读两个 reader（isolate 局部），
+  // 由提交方在本 isolate 上取好值带过去。
+  //
+  // 出厂值按查词语言分（用户 2026-12-14 拍板）：英语 32、其余 16。用户手动设过就一律
+  // 用设置值。
 
-  /// 出厂值。原为 16（Yomitan 默认），2026-12-12 改 32：英语短语首词点击回测里
-  /// 16 码点截断了 21% 的多词词条（"looked forward to" 17 码点），32 降到 0.8%。
-  static const int defaultScanLength = 32;
+  /// 出厂值（日语等非英语；Yomitan 默认）。英语见 [englishDefaultScanLength]。
+  static const int defaultScanLength = 16;
 
-  /// 不带窗口后缀的缓存键 / 语料指纹对应的窗口。旧键当初在窗口 16（当时的出厂值）
-  /// 下省略后缀，必须钉在 16、不随 [defaultScanLength] 变：否则出厂值改动后，16 下
-  /// 建的旧语料指纹 / 缓存会被当成新窗口的结果复用。
+  /// 英语的出厂值：英语按字母计码点，多词词条动辄十几到二十几个码点。短语首词点击
+  /// 回测（LDOCE5++）里 16 截断了 21% 的多词词条（"looked forward to" 17 码点），
+  /// 32 降到 0.8%。
+  static const int englishDefaultScanLength = 32;
+
+  /// [languageTag]（BCP 47，如 `en` / `en-GB` / `ja`；null / 空 = 语言未知）的出厂
+  /// 窗口：英语 [englishDefaultScanLength]，其余（含未知）[defaultScanLength]。
+  static int defaultScanLengthFor(String? languageTag) {
+    final String primary = (languageTag ?? '')
+        .trim()
+        .split(RegExp('[-_]'))
+        .first
+        .toLowerCase();
+    return primary == 'en' ? englishDefaultScanLength : defaultScanLength;
+  }
+
+  /// 不带窗口后缀的缓存键 / 语料指纹对应的窗口。旧键当初在窗口 16 下省略后缀，
+  /// 必须钉在 16、不随出厂值变：出厂值按语言分以后「出厂值」不再是单个数，旧语料
+  /// 指纹 / 缓存也不能因为某种语言的出厂值不同被当成另一窗口的结果复用。
   static const int unsuffixedCacheScanLength = 16;
 
   /// 下限：再短会把常见长词（片假名外来语、复合词接活用）切断，省下的开销也有限。
@@ -929,14 +948,22 @@ abstract final class FushiDicts {
   static int clampScanLength(int value) =>
       value.clamp(minScanLength, maxScanLength);
 
-  /// 宿主装配点：读用户设置的扫描窗口长度（app 在偏好可读时绑到偏好上）。没装配的
-  /// 宿主（服务端、测试）读出厂值。isolate 局部。
+  /// 宿主装配点：按**当前查词语言**读生效的扫描窗口（app 在偏好可读时绑到偏好上）。
+  /// 没装配的宿主（服务端、测试）读出厂值。isolate 局部。
   static int Function() scanLengthReader = _defaultScanLengthReader;
+
+  /// 宿主装配点：与语言无关的窗口（用户设置值，没设为 [defaultScanLength]），给语料
+  /// 词元用——语料跨全库多种语言，若随当前查词语言走，开英文书 / 日文书来回切换就会
+  /// 让语料指纹来回变、整库重建。没装配的宿主读出厂值。isolate 局部。
+  static int Function() corpusScanLengthReader = _defaultScanLengthReader;
 
   static int _defaultScanLengthReader() => defaultScanLength;
 
   /// 当前生效的扫描窗口长度（已夹到合法区间）。
   static int get scanLength => clampScanLength(scanLengthReader());
+
+  /// 语料词元的扫描窗口（已夹到合法区间），见 [corpusScanLengthReader]。
+  static int get corpusScanLength => clampScanLength(corpusScanLengthReader());
 
   /// [text] 的前 [scanLength] + 1 个码点（引擎结果只依赖这一段）。
   @visibleForTesting

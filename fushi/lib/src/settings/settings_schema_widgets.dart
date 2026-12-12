@@ -500,7 +500,13 @@ class SettingsSchemaItem extends StatefulWidget
       onReset: reset == null
           ? null
           : () async {
-              await number.onChanged(settingsContext, clamp(reset));
+              final Future<void> Function(SettingsContext)? onReset =
+                  number.onReset;
+              if (onReset != null) {
+                await onReset(settingsContext);
+              } else {
+                await number.onChanged(settingsContext, clamp(reset));
+              }
               settingsContext.refresh();
             },
       onChanged: (String value) async {

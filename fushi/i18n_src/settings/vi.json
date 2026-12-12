@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "Tạm dừng sách nói / video khi tra cứu và tiếp tục khi đóng cửa sổ bật lên",
   "settings_lookup_popup_summary": "Kích thước, vị trí, cuộn và đóng",
   "settings_lookup_popup_title": "Cửa sổ tra cứu",
-  "settings_lookup_scan_length_hint": "Số ký tự tính từ con trỏ mà việc tra cứu và tách từ thử làm ứng viên dài nhất (8–32, mặc định 32). Giá trị lớn hơn khớp được cụm dài hơn nhưng làm mỗi lần tra cứu chậm hơn.",
+  "settings_lookup_scan_length_hint": "Số ký tự tính từ con trỏ mà việc tra cứu và tách từ thử làm ứng viên dài nhất (8–32, mặc định 16, tiếng Anh 32). Giá trị lớn hơn khớp được cụm dài hơn nhưng làm mỗi lần tra cứu chậm hơn.",
   "settings_lookup_scan_length_title": "Độ dài cửa sổ quét",
   "settings_lookup_section_audio": "Phát âm và phát lại",
   "settings_lookup_section_dictionaries": "Từ điển",

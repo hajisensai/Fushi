@@ -772,10 +772,18 @@ SettingsDestination buildLookupDestination() {
             integer: true,
             min: FushiDicts.minScanLength,
             max: FushiDicts.maxScanLength,
+            // 显示当前查词语言下的生效值；恢复默认 = 清掉手动设置、回到按语言的
+            // 出厂值（英语 32、其余 16），不写死一个数。
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.lookupScanLength,
+                settingsContext.appModel.lookupScanLengthFor(null),
             resetValue: (SettingsContext settingsContext) =>
-                FushiDicts.defaultScanLength,
+                FushiDicts.defaultScanLengthFor(
+                  settingsContext.appModel.effectiveLookupLanguage(),
+                ),
+            onReset: (SettingsContext settingsContext) async {
+              await settingsContext.appModel.prefsRepo.clearLookupScanLength();
+              settingsContext.appModel.dictRepo.clearDictionaryResultsCache();
+            },
             onChanged: (SettingsContext settingsContext, num value) async {
               await settingsContext.appModel.prefsRepo.setLookupScanLength(
                 value.toInt(),

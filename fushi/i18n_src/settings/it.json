@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "Metti in pausa audiolibri / video durante una ricerca e riprendi alla chiusura del popup",
   "settings_lookup_popup_summary": "Dimensione, posizione, scorrimento e chiusura",
   "settings_lookup_popup_title": "Popup di ricerca",
-  "settings_lookup_scan_length_hint": "Quanti caratteri dal cursore la ricerca e la segmentazione delle parole provano come candidato più lungo (8–32, predefinito 32). Valori più alti trovano frasi più lunghe ma rallentano ogni ricerca.",
+  "settings_lookup_scan_length_hint": "Quanti caratteri dal cursore la ricerca e la segmentazione delle parole provano come candidato più lungo (8–32, predefinito 16, 32 per l’inglese). Valori più alti trovano frasi più lunghe ma rallentano ogni ricerca.",
   "settings_lookup_scan_length_title": "Lunghezza della finestra di scansione",
   "settings_lookup_section_audio": "Pronuncia e riproduzione",
   "settings_lookup_section_dictionaries": "Dizionari",

@@ -106,7 +106,8 @@ class FushiDictsCorpusNormalizer implements CorpusNormalizer {
         for (final String path in paths)
           (path: path, modifiedMs: await _modifiedMs(path)),
       ],
-      scanLength: FushiDicts.scanLength,
+      // 与 runWithCorpusTerms 同一个与语言无关的窗口（[FushiDicts.corpusScanLength]）。
+      scanLength: FushiDicts.corpusScanLength,
     );
   }
 

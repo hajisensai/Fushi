@@ -69,6 +69,11 @@ abstract interface class DictionaryServicesHost {
     DictionarySelection? filters,
     bool? requestedScriptVariants,
   });
+
+  /// 本次查词的扫描窗口：手动设置值，没设按查词语言取出厂值（英语 32、其余 16）；
+  /// [requested] / [prefs] 同 [lookupChineseSimpToTradFor]（见
+  /// `AppModel.lookupScanLengthFor`）。
+  int lookupScanLengthFor(String? requested, {PreferencesRepository? prefs});
 }
 
 /// [DictionaryLookupService.lookup] 本机部分的结局。
@@ -890,8 +895,12 @@ class DictionaryLookupService implements LookupMatchSearchHost {
       filters: filtersOverride ?? profileView?.lookupFilters,
       requestedScriptVariants: requestedScriptVariants,
     );
-    // 扫描窗口只取一次：缓存键与交给引擎的是同一个值（反馈 ezCjUoU2QM）。
-    final int scanLength = FushiDicts.scanLength;
+    // 扫描窗口只取一次：缓存键与交给引擎的是同一个值（反馈 ezCjUoU2QM）；按本次
+    // 查词语言取出厂值（英语 32、其余 16）。
+    final int scanLength = _host.lookupScanLengthFor(
+      lookupLanguage,
+      prefs: profileView?.prefs,
+    );
     // 原文振假名改变同长度候选的先后：带 ruby 的查询单独成键（无 ruby 时后缀为空，
     // 键与此前逐字相同）。
     final String cacheKey =
@@ -1088,7 +1097,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
 /// `<term.length>:<term>/<maxTerms>/<maxResults>`。此前是 [DictionaryLookupService.lookup]
 /// 内联插值，无法独立断言「键格式不漂移」。本机查词与远端请求方的弹窗缓存共用这一份。
 ///
-/// [scanLength]：本次查词交给引擎的扫描窗口（[FushiDicts.scanLength]，反馈
+/// [scanLength]：本次查词交给引擎的扫描窗口（[DictionaryServicesHost.lookupScanLengthFor]，反馈
 /// ezCjUoU2QM）。同一个查询串在不同窗口下最长匹配不同，键必须带它；窗口 16 时后缀为空，
 /// 键与此前逐字相同（[scanLengthCacheSuffix]）。
 String buildSearchCacheKey({

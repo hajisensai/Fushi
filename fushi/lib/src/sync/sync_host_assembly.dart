@@ -294,6 +294,11 @@ abstract interface class SyncHostContext
     bool? requestedScriptVariants,
   });
 
+  /// 本次查词的扫描窗口：手动设置值，没设按查词语言取出厂值（英语 32、其余 16）；
+  /// [requested] / [prefs] 同 [lookupChineseSimpToTradFor]（见
+  /// `AppModel.lookupScanLengthFor`）。
+  int lookupScanLengthFor(String? requested, {PreferencesRepository? prefs});
+
   /// 音频源配置 → 启用的源 URL 列表（扩展按配置视图取）。
   List<String> enabledAudioSourcesFrom(
     List<AudioSourceConfig> configs,

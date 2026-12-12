@@ -1592,6 +1592,8 @@ class AppModel
   void _adoptLoadedPrefs(PreferencesRepository repo) {
     repo.core.requireLoaded();
     _prefsRepo = repo;
+    // 分词 / 匹配长度的扫描窗口按当前查词语言取出厂值（[FushiDicts.scanLengthReader]）。
+    repo.lookupLanguageReader = () => effectiveLookupLanguage();
     loadShortcutRegistry(shortcutRegistry, repo.core, defaultTargetPlatform);
   }
 
@@ -2036,6 +2038,15 @@ class AppModel
       filters: filters ?? lookupSelection,
     );
   }
+
+  /// 本次查词的扫描窗口：[prefs]（缺省本机生效偏好）的手动设置值，没设按
+  /// [effectiveLookupLanguage] 取出厂值（[FushiDicts.defaultScanLengthFor]：英语 32、
+  /// 其余 16）。[requested] 同 [effectiveLookupLanguage]。
+  @override
+  int lookupScanLengthFor(String? requested, {PreferencesRepository? prefs}) =>
+      (prefs ?? prefsRepo).lookupScanLengthFor(
+        effectiveLookupLanguage(requested: requested, prefs: prefs),
+      );
 
   /// 进入一个游戏时登记查词来源语言：[gameLanguage] 是游戏卡上声明的语言
   /// （`GalgameEntry.language`），未声明 / 不在库里落全局默认。hook 台词没有任何语言
