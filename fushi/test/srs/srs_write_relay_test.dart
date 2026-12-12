@@ -23,6 +23,7 @@ import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import 'srs_test_support.dart';
 
@@ -154,6 +155,7 @@ void main() {
   /// 辅助进程的制卡链：读在 Secondary 上，写经 [writer]。
   SrsMiningAnkiRepository popupRepo(SrsNoteWriter writer) =>
       SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         inner: inner,
         miner: () async => SrsMiner(
           store: secondary,

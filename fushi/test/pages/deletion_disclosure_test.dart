@@ -1,13 +1,16 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:drift/native.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/deletion_disclosure.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
 import 'package:path/path.dart' as p;
+import '../../tool/i18n_source.dart';
 
 /// BUG-1305：删除确认文案与真实删除范围对不上。
 ///
@@ -17,7 +20,8 @@ import 'package:path/path.dart' as p;
 ///   2) 源码扫描 —— 会递归删磁盘目录的那几个删除入口，必须挂结构化披露。
 ///   3) i18n —— 合集确认正文不得再是视频专属句（书库/游戏库也弹同一个框）；
 ///      有声书移除措辞必须已改成删除。
-/// 另加一条行为锚：披露里写的会删解压目录不是空话，deleteBookDir 真递归删。
+/// 另加一条行为锚：披露里写的会删解压目录不是空话——删行之后受管文件回收器
+/// （`ManagedFileKeeper`，受管区域唯一的删除者，BUG-5825）真把它递归删掉。
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -185,22 +189,17 @@ void main() {
 
   group('BUG-1305 layer3 the copy itself must not contradict behaviour', () {
     test('collection confirm body is domain-neutral in all 17 locales', () {
-      final Directory dir = Directory('lib/i18n');
-      final List<File> files = dir
-          .listSync()
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.i18n.json'))
-          .toList();
-      expect(files.length, 17, reason: 'Slang requires all 17 locale files');
+      final List<String> locales = appI18nLocales();
+      expect(locales.length, 17, reason: 'Slang requires all 17 locales');
 
-      for (final File f in files) {
-        final Map<String, dynamic> json =
-            jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
-        final String? message = json['delete_collection_confirm'] as String?;
+      for (final String locale in locales) {
+        final String? message = appI18nTable(
+          locale,
+        )['delete_collection_confirm'];
         expect(
           message,
           isNotNull,
-          reason: 'missing delete_collection_confirm in ${f.path}',
+          reason: 'missing delete_collection_confirm in $locale',
         );
         expect(
           message!.toLowerCase().contains('video') ||
@@ -208,15 +207,13 @@ void main() {
           isFalse,
           reason:
               'the collection delete body is shared by the book, video and '
-              'game libraries, so it must not be video-specific: ${f.path}',
+              'game libraries, so it must not be video-specific: $locale',
         );
       }
     });
 
     test('audiobook wording moved from remove to delete', () {
-      final Map<String, dynamic> en =
-          jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-              as Map<String, dynamic>;
+      final Map<String, dynamic> en = appI18nTable('en');
       expect(en.containsKey('audiobook_delete'), isTrue);
       expect(en.containsKey('audiobook_delete_confirm'), isTrue);
       expect(en.containsKey('audiobook_remove'), isFalse);
@@ -229,36 +226,62 @@ void main() {
   });
 
   group('BUG-1305 behaviour anchor', () {
-    test(
-      'deleteBookDir wipes the extract tree and spares files outside it',
-      () async {
-        final Directory root = Directory.systemTemp.createTempSync(
-          'fushi_disclosure_',
+    test('deleting the book row lets the reclaimer wipe the extract tree and '
+        'spare files outside it', () async {
+      final Directory root = Directory.systemTemp.createTempSync(
+        'fushi_disclosure_',
+      );
+      rootRegistry
+        ..reset()
+        ..registerRoots(
+          StorageRootTable(<StorageRootId, String>{
+            StorageRootId.documents: root.path,
+          }, managedAreas: kAppStorageAreas.managedAreas),
         );
-        addTearDown(() {
-          if (root.existsSync()) root.deleteSync(recursive: true);
-        });
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      final ManagedFileKeeper keeper = ManagedFileKeeper(
+        db,
+        // 账本时刻晚于下面写文件的墙钟（回收器拿 mtime 判同名覆盖）。
+        now: () => DateTime.now().millisecondsSinceEpoch + 60000,
+      );
+      addTearDown(() async {
+        await keeper.stop();
+        await db.close();
+        rootRegistry
+          ..reset()
+          ..registerRoots(StorageRootTable.none);
+        if (root.existsSync()) root.deleteSync(recursive: true);
+      });
 
-        final Directory extractDir = Directory(
-          p.join(root.path, 'fushi_books', 'bookA'),
-        )..createSync(recursive: true);
-        final File nested = File(p.join(extractDir.path, 'OEBPS', 'ch1.xhtml'))
-          ..createSync(recursive: true)
-          ..writeAsStringSync('chapter');
+      final Directory extractDir = Directory(
+        p.join(root.path, 'fushi_books', 'bookA'),
+      )..createSync(recursive: true);
+      final File nested = File(p.join(extractDir.path, 'OEBPS', 'ch1.xhtml'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('chapter');
 
-        final File userOriginal = File(p.join(root.path, 'MyBook.epub'))
-          ..writeAsStringSync('original');
+      final File userOriginal = File(p.join(root.path, 'MyBook.epub'))
+        ..writeAsStringSync('original');
 
-        await EpubStorage.deleteBookDir(extractDir.path);
+      await db.customStatement(
+        'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+        "chapter_count, chapters_json, imported_at) VALUES ('bookA', "
+        "'bookA', 'MyBook.epub', 'fushi-root://documents/fushi_books/bookA', "
+        "0, '[]', 1)",
+      );
+      await keeper.runPass();
+      await db.deleteEpubBook('bookA');
+      await keeper.runPass();
 
-        expect(extractDir.existsSync(), isFalse);
-        expect(nested.existsSync(), isFalse);
-        expect(
-          userOriginal.existsSync(),
-          isTrue,
-          reason: 'the disclosure promises the original import is kept',
-        );
-      },
-    );
+      expect(extractDir.existsSync(), isFalse);
+      expect(nested.existsSync(), isFalse);
+      expect(
+        userOriginal.existsSync(),
+        isTrue,
+        reason: 'the disclosure promises the original import is kept',
+      );
+    });
   });
 }

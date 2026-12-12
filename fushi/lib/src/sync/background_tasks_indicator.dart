@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/sync/background_task.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_progress.dart';
 import 'package:fushi/src/srs/srs_sync_progress.dart';
@@ -28,6 +29,7 @@ import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 export 'package:fushi/src/sync/background_task.dart';
 export 'package:fushi/src/sync/sync_background_activity.dart'
@@ -338,7 +340,8 @@ class _BackgroundTaskRow extends StatefulWidget {
   State<_BackgroundTaskRow> createState() => _BackgroundTaskRowState();
 }
 
-class _BackgroundTaskRowState extends State<_BackgroundTaskRow> {
+class _BackgroundTaskRowState extends State<_BackgroundTaskRow>
+    with StateResourceScope<_BackgroundTaskRow> {
   /// 「这一步已多久」每秒走一格；没有起点（复习同步、补刮、已结束）时不开计时器。
   Timer? _clock;
   bool _errorsExpanded = false;
@@ -360,9 +363,12 @@ class _BackgroundTaskRowState extends State<_BackgroundTaskRow> {
       _clock?.cancel();
       _clock = null;
     } else {
-      _clock ??= Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
+      _clock ??= ownTimer(
+        Timer.periodic(const Duration(seconds: 1), (_) {
+          if (mounted) setState(() {});
+        }),
+        slot: #clock,
+      );
     }
   }
 
@@ -531,7 +537,7 @@ class _BackgroundTaskRowState extends State<_BackgroundTaskRow> {
                           start: 32,
                           bottom: 4,
                         ),
-                        child: SelectableText(
+                        child: FushiSelectableText(
                           error,
                           style: context.fushiType.bodySmall.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,

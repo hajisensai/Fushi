@@ -78,7 +78,9 @@ const Map<String, String> kPipelineKernelVectors = <String, String>{
   'aicrop/small/1000.0x1500.0':
       '36057a71d35af905b6c8f4486636773e41e086555f15b3257351dfc46ced5ce7',
   'aicrop/garbage': 'nnnnnnnn',
-  'aicrop/nan-box': 'UnsupportedError',
+  // 旧纯 Dart 实现在 floor() / ceil() 上抛 UnsupportedError；原生内核按输入拒收，失败定性统一成
+  // FormatException（框来自检测模型的输出，是运行期数据）。
+  'aicrop/nan-box': 'FormatException',
   'ts/1/1.0/complete':
       'd8f8862f0e35f579181897421dfa6c0b2f417308dc32a19ba6b80532c9949a9d',
   'ts/1/1.0/growing':

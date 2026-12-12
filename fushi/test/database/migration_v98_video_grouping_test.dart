@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 void main() {
   test(
     'v97 upgrade preserves sources and manual collections with series default',
@@ -42,12 +44,11 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'lesson',
               title: 'Lesson',
-              videoPath: 'D:/lessons/easy/a.mp4',
+              videoPath: rootRegistry.toStored('D:/lessons/easy/a.mp4'),
             ),
           );
       await original.close();
-      final sqlite3.Database raw = sqlite3.sqlite3.open(path);
-      try {
+      forgeLegacyVersion(path, 97, (sqlite3.Database raw) {
         raw.execute('ALTER TABLE video_books DROP COLUMN video_grouping_mode');
         raw.execute(
           'ALTER TABLE media_sources DROP COLUMN video_grouping_mode',
@@ -55,13 +56,11 @@ void main() {
         raw.execute(
           'ALTER TABLE media_collections DROP COLUMN source_folder_path',
         );
-        raw.execute('PRAGMA user_version = 97');
-      } finally {
-        raw.dispose();
-      }
+      });
       final FushiDatabase upgraded = FushiDatabase.atFile(
         path,
         isMainProcess: false,
+        hostContext: ladderTo(98),
       );
       addTearDown(upgraded.close);
       expect(
@@ -109,8 +108,8 @@ void main() {
       await upgraded
           .update(upgraded.mediaCollections)
           .write(
-            const MediaCollectionsCompanion(
-              sourceFolderPath: Value('D:/lessons/easy'),
+            MediaCollectionsCompanion(
+              sourceFolderPath: Value(rootRegistry.toStored('D:/lessons/easy')),
             ),
           );
       final MediaSourceRow updated = await upgraded
@@ -126,7 +125,7 @@ void main() {
       expect(
         (await upgraded.select(upgraded.mediaCollections).getSingle())
             .sourceFolderPath,
-        'D:/lessons/easy',
+        rootRegistry.toStored('D:/lessons/easy'),
       );
     },
   );

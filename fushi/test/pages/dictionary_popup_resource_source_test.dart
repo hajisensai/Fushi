@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -28,7 +29,7 @@ void main() {
               return remote;
             },
             fetchMedia: (String d, String p) async => null,
-            fetchWordAudio: (String e, String r) async => null,
+            fetchWordAudio: (WordAudioRequest request) async => null,
           );
 
       expect(resources.dictionaryStyles, isEmpty);
@@ -61,7 +62,7 @@ void main() {
             return <String, String>{'明鏡': '.a{}'};
           },
           fetchMedia: (String d, String p) async => null,
-          fetchWordAudio: (String e, String r) async => null,
+          fetchWordAudio: (WordAudioRequest request) async => null,
         );
     await expectLater(
       resources.prefetchStyles(resultFrom(<String>['明鏡'])),
@@ -89,7 +90,7 @@ void main() {
                 contentType: 'image/png',
               );
             },
-            fetchWordAudio: (String e, String r) async => null,
+            fetchWordAudio: (WordAudioRequest request) async => null,
             mediaCacheMaxBytes: 8,
           );
 
@@ -124,19 +125,24 @@ void main() {
 
   test('word audio is always asked of the remote source', () async {
     final List<String> asked = <String>[];
-    final RemoteDictionaryPopupResources resources =
-        RemoteDictionaryPopupResources(
-          fetchStyles: () async => const <String, String>{},
-          fetchMedia: (String d, String p) async => null,
-          fetchWordAudio: (String expression, String reading) async {
-            asked.add('$expression/$reading');
-            return 'https://desk/api/lookup/audio/file?id=x';
-          },
+    final RemoteDictionaryPopupResources
+    resources = RemoteDictionaryPopupResources(
+      fetchStyles: () async => const <String, String>{},
+      fetchMedia: (String d, String p) async => null,
+      fetchWordAudio: (WordAudioRequest request) async {
+        asked.add(
+          '${request.expression}/${request.reading}/${request.dictionaryName}',
         );
+        return 'https://desk/api/lookup/audio/file?id=x';
+      },
+    );
     expect(
-      await resources.wordAudioRef('猫', 'ねこ'),
+      await resources.wordAudioRef(
+        WordAudioRequest(expression: '猫', reading: 'ねこ', dictionaryName: 'D'),
+      ),
       'https://desk/api/lookup/audio/file?id=x',
     );
-    expect(asked, <String>['猫/ねこ']);
+    // 整个词条上下文原样交给远端（BUG-5946）：词典名是那台设备的词典。
+    expect(asked, <String>['猫/ねこ/D']);
   });
 }

@@ -5,28 +5,33 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
-import 'helpers/fake_audiobook_duration_probe.dart';
-import 'helpers/fake_inappwebview_platform.dart';
-import 'helpers/fake_video_specs_probe.dart';
 import 'package:fushi/src/engine_bindings.dart';
-import 'package:fushi/src/media/video/cover_backfill_ledger.dart'
-    show debugVideoCoverBackfillEnabled;
+import 'package:fushi/src/models/app_model.dart'
+    show debugLibraryEnrichmentWorkerEnabled, debugManagedFileKeeperEnabled;
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
+import 'package:fushi_platform/fushi_channels.dart'
+    show debugNoNativeChannelHost;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show resetInterconnectCapabilitiesCache;
-import 'package:fushi_core/fushi_core.dart' show DatabaseBackgroundWork;
+import 'package:fushi_core/fushi_core.dart'
+    show DatabaseBackgroundWork, StorageRootTable, rootRegistry;
 import 'package:fushi/src/media/links/work_graph_store.dart'
     show debugWorkGraphInline;
 import 'package:fushi/src/media/video/video_continue_watching.dart'
     show debugVideoMembershipInline;
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show debugOverrideMediaPathExists;
+import 'package:fushi_engine/srs/srs_op_ledger.dart' show SrsOpLedger;
 import 'package:fushi_engine/stats/stat_facts.dart' show debugStatFactsInline;
-import 'package:fushi_web_core/testing.dart';
+
+import 'helpers/fake_audiobook_duration_probe.dart';
+import 'helpers/fake_inappwebview_platform.dart';
+import 'helpers/fake_sentence_audio_encoder_probe.dart';
+import 'helpers/fake_video_specs_probe.dart';
 
 /// Suite-wide setup for all tests under `test/`.
 ///
@@ -54,9 +59,9 @@ import 'package:fushi_web_core/testing.dart';
 ///    [installNoGalgameProcessProbe].
 /// 8. Runs `loadStatFacts` on the calling isolate (FakeAsync can't drive the
 ///    production background isolate). See [installInlineStatFacts].
-/// 9. Keeps the video library's background cover backfill off (its real file
-///    I/O never completes under FakeAsync and `db.close()` waits for it). See
-///    [installNoVideoCoverBackfill].
+/// 9. Keeps the post-intake enrichment worker (video cover backfill) off: its
+///    real file I/O never completes under FakeAsync and `db.close()` waits for
+///    it. See [installNoLibraryEnrichmentWorker].
 /// 10. Lets `FushiDatabase.close()` stop waiting for background work whose
 ///    continuations are parked in a finished test's FakeAsync zone. See
 ///    [installReleaseOfParkedDatabaseWork].
@@ -66,6 +71,15 @@ import 'package:fushi_web_core/testing.dart';
 ///    "does this file exist" on the calling isolate, so its timeout timer never
 ///    outlives the test; plain `test()` cases keep the production async stat.
 ///    See [installInlineMediaPathProbe].
+/// 13. Reports no native runner to the platform-channel manifest, so every
+///    manifest-derived `isSupported` answers the same on Windows and Linux hosts.
+///    See [installNoNativeChannelHost].
+/// 14. Makes the shared sentence-audio encoder probe fail at once instead of
+///    spawning `ffmpeg -encoders` (same FakeAsync 20s-timer race as item 4).
+///    See [installNoSentenceAudioEncoderProbe].
+/// 15. Clears the process-wide SRS operation ledger before every test, so a
+///    kernel round trip parked in a finished test's FakeAsync zone is not
+///    counted as in flight forever. See [installPerTestSrsOpLedger].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -74,25 +88,71 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installInMemorySharedPreferences();
   installToleranceGoldenComparator();
   installFakeVideoSpecsProbe();
+  installNoSentenceAudioEncoderProbe();
   installHostIndependentImageCacheRepository();
   installFakeAudiobookDurationProbe();
   installNoGalgameProcessProbe();
   installInlineStatFacts();
-  installNoVideoCoverBackfill();
+  installNoLibraryEnrichmentWorker();
+  installNoManagedFileKeeper();
   installNoCoverSeedLoadTimeout();
   installReleaseOfParkedDatabaseWork();
   installInlineMediaPathProbe();
-  // 网页内容核心（fushi_web_core）是硬依赖：指向本仓刚编好的原生库（或 FUSHI_WEB_CORE_LIB）。
-  // 找不到不在这里报错——用到它的测试第一次加载时抛 FushiWebCoreLibraryMissing，照常失败。
-  useDevFushiWebCoreLibrary();
+  installNoNativeChannelHost();
   installPerTestInterconnectCapabilitiesCache();
+  installPerTestSrsOpLedger();
+  installEmptyStorageRoots();
+  installReaderEngineAssetsFromDisk();
   await testMain();
+}
+
+/// 受管根（[rootRegistry]）：生产宿主在开库前登记根表，测试进程里先登记一张空根表——
+/// 不开库就建行 / 读路径列的纯函数用例（`MusicTrackRow(path: rootRegistry.toStored(…))`）
+/// 与开库的用例走同一套装配（测试开库 `FushiDatabase.forTesting*` 也只在没登记时补空表）。
+/// 空根表下本机路径存成外部路径（`fushi-ext:`）、读回原样；要验判根的用例自己再登记。
+void installEmptyStorageRoots() {
+  if (!rootRegistry.isRegistered) {
+    rootRegistry.registerRoots(StorageRootTable.none);
+  }
+}
+
+/// `flutter test` 的进程里没有原生 runner：平台通道清单派生的 `isSupported`
+/// （`FushiChannelMethod` / `FushiContractChannel`）在整个 `test/` 套件里默认答「不支持」。
+///
+/// 否则同一条用例在 Windows 开发机上会把窗口 / 输入法守卫等调用真发出去（撞没人接的
+/// 通道），在 Linux CI 上却不发——两个宿主两种行为。测原生分流的用例用
+/// `debugFushiChannelPlatformOverride` 钉平台，优先于此默认。
+void installNoNativeChannelHost() {
+  debugNoNativeChannelHost = true;
+}
+
+/// 阅读器 JS 引擎源码（`assets/reader_engine`）：生产在 `main()` 里经 asset bundle
+/// [ReaderEngineAssets.preload]；套件里从包根的同一批文件同步装入（`flutter test` 的工作
+/// 目录就是包根），之后各宿主的同步读取与生产一致。
+void installReaderEngineAssetsFromDisk() {
+  final Directory dir = Directory(ReaderEngineAssets.directory);
+  ReaderEngineAssets.install(
+    File(ReaderEngineAssets.manifestPath).readAsStringSync(),
+    <String, String>{
+      for (final FileSystemEntity f in dir.listSync())
+        if (f is File && f.path.endsWith('.js'))
+          f.uri.pathSegments.last.replaceFirst(RegExp(r'\.js$'), ''): f
+              .readAsStringSync(),
+    },
+  );
 }
 
 /// 互联能力表缓存（[resetInterconnectCapabilitiesCache]）是进程级的：同一个测试文件里
 /// 前一条用例的假 host 应答不能被后一条用例当缓存命中。每条用例开始前清空。
 void installPerTestInterconnectCapabilitiesCache() =>
     setUp(resetInterconnectCapabilitiesCache);
+
+/// SRS 重活账本（[SrsOpLedger]）是进程级静态表，页面测试按 [SrsOpLedger.inflightCount] 判断内核往返
+/// 是否都落地（`test/srs/srs_test_support.dart` 的 `srsSettle` 等）。上一条用例收尾时还在路上的内核命令，
+/// 回包的后续停在那条用例已经丢弃的 FakeAsync zone 里，`end` 永远不会跑：不清的话每条用例往账本里漏一笔，
+/// 之后同文件每次等待都看到「有在途操作」、空转到轮数上限（srs_browse_page_test 因此 10 s → 303 s）。
+/// 每条用例开始前清空。
+void installPerTestSrsOpLedger() => setUp(SrsOpLedger.reset);
 
 /// 统计事实面（`loadStatFacts`）在整个 app 测试套件里**在调用方 isolate 里**读库与派生
 /// （BUG-4960 起生产路径是一次性后台 isolate）。
@@ -155,16 +215,23 @@ void installNoCoverSeedLoadTimeout() {
   coverColorSchemeCache.loadTimeout = null;
 }
 
-/// 视频库页的缺封面后台抽帧回填（[debugVideoCoverBackfillEnabled]）在整个
-/// `test/` 套件里默认**不起**。
+/// 主库开库后的入库后增强 worker（[debugLibraryEnrichmentWorkerEnabled]，视频缺封面抽帧
+/// 回填等）在整个 `test/` 套件里默认**不起**。
 ///
-/// 回填登记成库上的后台工作，关库（`FushiDatabase.close()`）要等它退出（BUG-5387）；
-/// 它逐行做真实文件 I/O 与 ffmpeg，这些回调落在组件测试的 FakeAsync 里，用例体结束后
-/// 没人再推，tearDown 的 `db.close()` 就永远等下去（BUG-5422 修好 debug 下回填被断言
-/// 掀掉之后，几十个挂载视频库页的测试会成片挂到超时）。测回填本身的用例显式打开、
-/// 用例体内卸页并推进到关库完成（`home_video_floating_toolbar_test.dart`）。
-void installNoVideoCoverBackfill() {
-  debugVideoCoverBackfillEnabled = false;
+/// worker 的每一步登记成库上的后台工作，关库（`FushiDatabase.close()`）要等它退出
+/// （BUG-5387）；它逐条做真实文件 I/O 与 ffmpeg，这些回调落在组件测试的 FakeAsync 里，
+/// 用例体结束后没人再推，tearDown 的 `db.close()` 就永远等下去。worker 本身的行为由
+/// `packages/fushi_engine/test/media/library_enrichment/` 直接建 worker 测。
+void installNoLibraryEnrichmentWorker() {
+  debugLibraryEnrichmentWorkerEnabled = false;
+}
+
+/// 主库开库后的受管文件账本跟随者 / 回收器（[debugManagedFileKeeperEnabled]）在整个
+/// `test/` 套件里默认**不起**：它的表订阅、防抖与对账定时器和真实文件删除落在组件测试的
+/// FakeAsync 里推不动。行为由 `packages/fushi_engine/test/foundation/
+/// managed_file_keeper_test.dart` 直接建实例测。
+void installNoManagedFileKeeper() {
+  debugManagedFileKeeperEnabled = false;
 }
 
 /// 关库（`FushiDatabase.close()`）不再等「续体停在已结束用例的 FakeAsync Zone 里」的

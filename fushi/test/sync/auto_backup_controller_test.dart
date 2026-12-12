@@ -490,7 +490,6 @@ void main() {
   });
 
   test('takePreOperationRestorePoint：没登记控制器时什么都不做', () async {
-    registerAutoBackupController(null);
     expect(
       await takePreOperationRestorePoint(kRestorePointReasonSyncDownload),
       isNull,
@@ -500,7 +499,11 @@ void main() {
       kRestorePointReasonSyncDownload,
     );
     expect(point?.reason, 'sync_download');
-    registerAutoBackupController(null);
+    unregisterAutoBackupController(controller);
+    expect(
+      await takePreOperationRestorePoint(kRestorePointReasonSyncDownload),
+      isNull,
+    );
   });
 
   test('存量副本（检查数据库的备份）一并列出，只能补回 / 不能替换', () async {

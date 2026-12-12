@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
@@ -169,6 +170,10 @@ class OnlineMangaReaderSession implements MangaReaderSession {
 
   bool get isClosed => _closed;
 
+  /// 第 [index] 页的真实像素尺寸是否已测出（取到过页字节并解出了尺寸）。没测出的页在
+  /// 阅读器 payload 里是占位尺寸，页面先挂原图、回填尺寸后再换降采样图。
+  bool hasMeasuredDimensions(int index) => _dimensions.containsKey(index);
+
   @override
   int get pageCount => _pageIdentities.length;
 
@@ -257,7 +262,11 @@ class OnlineMangaReaderSession implements MangaReaderSession {
   @override
   String cacheIdentity(int index) {
     if (index < 0 || index >= _pageIdentities.length) {
-      throw RangeError.index(index, _pageIdentities, 'index');
+      throw ContractError.value(
+        index,
+        'index',
+        'out of range for ${_pageIdentities.length} pages',
+      );
     }
     return _pageIdentities[index];
   }
@@ -373,7 +382,11 @@ class OnlineMangaReaderSession implements MangaReaderSession {
   void _validateIndex(int index) {
     _throwIfClosed();
     if (index < 0 || index >= _pageIdentities.length) {
-      throw RangeError.index(index, _pageIdentities, 'index');
+      throw ContractError.value(
+        index,
+        'index',
+        'out of range for ${_pageIdentities.length} pages',
+      );
     }
   }
 

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -40,24 +39,29 @@ Future<String> _insertAudiobook({
   final File align = File(p.join(audioDir.path, 'align.srt'))
     ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nhello\n');
 
-  const String srtUid = 'srt-test-uid';
+  // 配对行的 uid 一律是配对形态（v183 I1 按它派生正文书身份 `bk:<bookKey>`）。
+  final String srtUid = epubBackedSrtBookUid(bookKey);
 
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: bookKey,
-      audioRoot: Value(audioDir.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioRoot: Value(rootRegistry.toStored(audioDir.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       alignmentFormat: 'srt',
-      alignmentPath: align.path,
+      alignmentPath: rootRegistry.toStored(align.path),
     ),
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
       uid: srtUid,
       title: 'Test Audiobook',
-      audioRoot: Value(audioDir.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: align.path,
+      audioRoot: Value(rootRegistry.toStored(audioDir.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
+      srtPath: rootRegistry.toStored(align.path),
       importedAt: 0,
       bookKey: Value(bookKey),
     ),
@@ -320,7 +324,7 @@ void main() {
       }
       final File subs = File(p.join(src.path, '$title.srt'))
         ..writeAsStringSync(srt.toString());
-      final SrtBook book = await importStandaloneSubtitleBook(
+      final SrtBook book = (await importStandaloneSubtitleBook(
         db: into,
         repo: SrtBookRepository(into),
         title: title,
@@ -328,7 +332,7 @@ void main() {
         audioPaths: <String>[audio.path],
         copyAudio: false,
         policy: const DuplicatePolicy.suffix(),
-      );
+      )).book;
       return (await into.getSrtBookByUid(book.uid))!;
     }
 
@@ -337,7 +341,7 @@ void main() {
       final EpubBookRow row = (await from.getEpubBook(bookKey))!;
       final StringBuffer out = StringBuffer();
       await for (final FileSystemEntity e in Directory(
-        row.extractDir,
+        rootRegistry.localPathOrEmpty(row.extractDir),
       ).list(recursive: true)) {
         if (e is File && e.path.endsWith('.xhtml')) {
           out.write(await e.readAsString());
@@ -357,9 +361,11 @@ void main() {
         SrtBooksCompanion.insert(
           uid: uid,
           title: title,
-          audioRoot: Value(audioDir.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
-          srtPath: subs.path,
+          audioRoot: Value(rootRegistry.toStored(audioDir.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 1,
           bookKey: const Value(''),
         ),
@@ -464,7 +470,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: epubBackedSrtBookUid(bookKey),
           title: 'UserNovel',
-          srtPath: p.join(temp.path, 'x.srt'),
+          srtPath: rootRegistry.toStored(p.join(temp.path, 'x.srt')),
           importedAt: 1,
           bookKey: const Value(bookKey),
         ),
@@ -474,13 +480,10 @@ void main() {
         (await svc.listAudiobooks()).map((RemoteAudiobookInfo a) => a.uid),
         isNot(contains(epubBackedSrtBookUid(bookKey))),
       );
+      // 配对形态的 uid 落在正文书的身份上（v183 I1），不是独立字幕书。
       expect(
-        isStandaloneSubtitleBook(
-          uid: epubBackedSrtBookUid(bookKey),
-          bookKey: bookKey,
-          audiobookKeys: const <String>{},
-        ),
-        isFalse,
+        (await db.getSrtBookByUid(epubBackedSrtBookUid(bookKey)))!.audiobookId,
+        'bk:$bookKey',
       );
       expect(
         srtBookHasGeneratedBody(
@@ -873,9 +876,9 @@ void main() {
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'orphan-audiobook',
-          audioRoot: Value(p.join(tmp.path, 'orphan')),
+          audioRoot: Value(rootRegistry.toStored(p.join(tmp.path, 'orphan'))),
           alignmentFormat: 'srt',
-          alignmentPath: p.join(tmp.path, 'orphan.srt'),
+          alignmentPath: rootRegistry.toStored(p.join(tmp.path, 'orphan.srt')),
         ),
       );
 
@@ -953,9 +956,10 @@ void main() {
     // ── deleteAudiobook ──────────────────────────────────────────────────────
 
     test(
-      'deleteAudiobook 后 listAudiobooks 不含该书，内部复制的 audioRoot 目录被删',
+      'deleteAudiobook 后 listAudiobooks 不含该书；内部复制的 audioRoot 目录不由删除路径删',
       () async {
-        // 内部复制音频落在 <docs>/audiobooks 持久根内 → isReferencedPath=false → 删。
+        // 内部复制音频落在 <docs>/audiobooks 受管区域里：它是这本书的受管文件，删行后由
+        // 唯一回收器 ManagedFileKeeper 删（BUG-5825），删除路径自己不碰。
         final Directory audioDir = Directory(
           p.join(tmp.path, 'docs', 'audiobooks', 'del-audio'),
         );
@@ -968,7 +972,7 @@ void main() {
 
         final List<RemoteAudiobookInfo> list = await svc.listAudiobooks();
         expect(list, isEmpty);
-        expect(audioDir.existsSync(), isFalse);
+        expect(audioDir.existsSync(), isTrue, reason: '删除路径不是受管区域的删除者');
       },
     );
 
@@ -988,6 +992,73 @@ void main() {
       expect(list, isEmpty);
       // DB 行已删，但用户外部原始目录保留。
       expect(externalDir.existsSync(), isTrue);
+    });
+
+    test('deleteAudiobook 走共享级联：配对 srt 行一并删、独立字幕书留下、'
+        '只写 audiobook 墓碑（BUG-5955）', () async {
+      final Directory audioDir = Directory(
+        p.join(tmp.path, 'docs', 'audiobooks', 'pair-audio'),
+      );
+      final String pairedUid = await _insertAudiobook(
+        db: db,
+        bookKey: 'ttu-pair',
+        audioDir: audioDir,
+      );
+      for (final (String uid, String key) in <(String, String)>[
+        ('srtbook_1', ''),
+        ('srtbook_2', 'generated-body'),
+      ]) {
+        await db.upsertSrtBook(
+          SrtBooksCompanion.insert(
+            uid: uid,
+            title: uid,
+            srtPath: StoredPath.external('/subs/$uid.srt'),
+            importedAt: 0,
+            bookKey: Value(key),
+          ),
+        );
+      }
+
+      await _buildSvc(db: db).deleteAudiobook('ttu-pair');
+
+      expect(await db.getSrtBookByUid(pairedUid), isNull);
+      expect(
+        <String>[for (final SrtBookRow r in await db.getAllSrtBooks()) r.uid]
+          ..sort(),
+        <String>['srtbook_1', 'srtbook_2'],
+      );
+      expect(
+        <String>[
+          for (final SyncDeletionTombstoneRow t
+              in await db.getSyncDeletionTombstones())
+            '${t.mediaType}:${t.itemKey}',
+        ],
+        <String>['${SyncTombstoneKind.audiobook.dbValue}:ttu-pair'],
+      );
+    });
+
+    test('deleteAudiobook 对没对齐的脏行只撤脏行，旁边的 srt 行是真书、留下', () async {
+      await db.upsertAudiobook(
+        AudiobooksCompanion.insert(
+          bookKey: 'ttu-dirty',
+          alignmentFormat: '',
+          alignmentPath: null,
+        ),
+      );
+      await db.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: 'srtbook_3',
+          title: 'subtitle book',
+          srtPath: StoredPath.external('/subs/3.srt'),
+          importedAt: 0,
+          bookKey: const Value('ttu-dirty'),
+        ),
+      );
+
+      await _buildSvc(db: db).deleteAudiobook('ttu-dirty');
+
+      expect(await db.getAudiobookByBookKey('ttu-dirty'), isNull);
+      expect(await db.getSrtBookByUid('srtbook_3'), isNotNull);
     });
 
     test('deleteAudiobook 不存在的 bookKey 静默跳过（幂等）', () async {

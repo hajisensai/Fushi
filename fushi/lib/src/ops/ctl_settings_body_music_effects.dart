@@ -1,15 +1,14 @@
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
 
 /// 音效页（「音乐 › 音效」，正文是自绘的曲线 / 竖推子，走 body 逃生口）在控制通道上的
-/// 条目。读写与页面同一处：[AppModel.musicAudioEffects] / [AppModel.setMusicAudioEffects]
+/// 条目。读写与页面同一处：`MusicHost.musicAudioEffects` / `MusicHost.setMusicAudioEffects`
 /// （写完即重新下发 mpv `af`）。
 ///
 /// - `music.effects.enabled` 总开关；`music.effects.preset` 选预设（写入即套用增益表，
@@ -21,16 +20,14 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 List<CtlBodyPage> buildCtlMusicEffectsBodyPages() => <CtlBodyPage>[
   CtlBodyPage(
     breadcrumb: '${t.nav_music} › ${t.music_effects_title}',
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.music,
-      c.appModel.moduleVisibility,
-    ),
+    requiresModules: const <ModuleId>[ModuleId.music],
     items: <SettingsItem>[
       SettingsSwitchItem(
         id: 'music.effects.enabled',
         title: t.music_effects_enabled_title,
         defaultValue: false,
-        value: (SettingsContext c) => c.appModel.musicAudioEffects.enabled,
+        value: (SettingsContext c) =>
+            c.appModel.musicHost.musicAudioEffects.enabled,
         onChanged: (SettingsContext c, bool v) =>
             _set(c, (MusicAudioEffects fx) => fx.copyWith(enabled: v)),
       ),
@@ -46,7 +43,7 @@ List<CtlBodyPage> buildCtlMusicEffectsBodyPages() => <CtlBodyPage>[
               label: musicEqPresetLabel(p),
             ),
         ],
-        selected: (SettingsContext c) => c.appModel.musicEqPreset,
+        selected: (SettingsContext c) => c.appModel.musicHost.musicEqPreset,
         onChanged: (SettingsContext c, MusicEqPreset p) {
           final List<double>? gains = p.gainsDb;
           return _set(
@@ -113,7 +110,8 @@ List<CtlBodyPage> buildCtlMusicEffectsBodyPages() => <CtlBodyPage>[
         divisions: 40,
         defaultValue: 0,
         label: musicBalanceLabel,
-        value: (SettingsContext c) => c.appModel.musicAudioEffects.balance,
+        value: (SettingsContext c) =>
+            c.appModel.musicHost.musicAudioEffects.balance,
         onChanged: (SettingsContext c, double v) => _set(
           c,
           (MusicAudioEffects fx) =>
@@ -128,7 +126,8 @@ List<CtlBodyPage> buildCtlMusicEffectsBodyPages() => <CtlBodyPage>[
         divisions: (kMusicStereoWidthMax * 20).round(),
         defaultValue: 1,
         label: (double v) => '${(v * 100).round()}%',
-        value: (SettingsContext c) => c.appModel.musicAudioEffects.width,
+        value: (SettingsContext c) =>
+            c.appModel.musicHost.musicAudioEffects.width,
         onChanged: (SettingsContext c, double v) => _set(
           c,
           (MusicAudioEffects fx) => fx.copyWith(
@@ -175,7 +174,10 @@ Future<void> _set(
   MusicEqPreset? preset,
 }) {
   final AppModel app = c.appModel;
-  return app.setMusicAudioEffects(edit(app.musicAudioEffects), preset: preset);
+  return app.musicHost.setMusicAudioEffects(
+    edit(app.musicHost.musicAudioEffects),
+    preset: preset,
+  );
 }
 
 Future<void> _reset(SettingsContext c) => _set(
@@ -199,7 +201,7 @@ SettingsSliderItem _db({
   divisions: (limit * 4).round(),
   defaultValue: 0,
   label: musicDbLabel,
-  value: (SettingsContext c) => read(c.appModel.musicAudioEffects),
+  value: (SettingsContext c) => read(c.appModel.musicHost.musicAudioEffects),
   onChanged: (SettingsContext c, double v) => _set(
     c,
     (MusicAudioEffects fx) =>
@@ -224,7 +226,7 @@ SettingsSegmentedItem<int> _hz({
     for (final int hz in values)
       SettingsSegmentOption<int>(value: hz, label: musicHzLabel(hz)),
   ],
-  selected: (SettingsContext c) => read(c.appModel.musicAudioEffects),
+  selected: (SettingsContext c) => read(c.appModel.musicHost.musicAudioEffects),
   onChanged: (SettingsContext c, int v) =>
       _set(c, (MusicAudioEffects fx) => write(fx, v)),
 );
@@ -238,7 +240,7 @@ SettingsSwitchItem _switch({
   id: id,
   title: title,
   defaultValue: false,
-  value: (SettingsContext c) => read(c.appModel.musicAudioEffects),
+  value: (SettingsContext c) => read(c.appModel.musicHost.musicAudioEffects),
   onChanged: (SettingsContext c, bool v) =>
       _set(c, (MusicAudioEffects fx) => write(fx, v)),
 );

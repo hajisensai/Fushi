@@ -23,10 +23,10 @@ import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_engine/srs/srs_reads.dart';
 
 import 'support/srs_bulk_fixture.dart';
 import 'support/srs_remote_wire.dart';
-import 'package:fushi_engine/srs/srs_reads.dart';
 
 typedef _Cost = ({int statements, int core});
 
@@ -50,7 +50,7 @@ void main() {
     final String front = basic.fields[0].id;
     final String back = basic.fields[1].id;
     final List<String> notes = await s.noteIdsOfType(basic.id);
-    final Map<String, SrsNoteView?> views = await s.notes(notes);
+    final Map<String, SrsNoteView?> views = await s.notesForTesting(notes);
     final Map<String, _Cost> costs = <String, _Cost>{};
 
     // ---- 批量改字段：落计划、撤销

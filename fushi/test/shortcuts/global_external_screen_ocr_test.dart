@@ -73,10 +73,9 @@ void main() {
           .first;
       for (final ShortcutScope scope in ShortcutScope.values) {
         expect(
-          registry.hasKeyboardConflict(
-            scope,
+          registry.findConflict(
+            ShortcutAction.globalExternalScreenOcr,
             binding,
-            exclude: ShortcutAction.globalExternalScreenOcr,
           ),
           isNull,
           reason: '$platform / $scope 的默认绑定撞上了截屏识字热键',
@@ -96,11 +95,17 @@ void main() {
     final String host = File(
       'lib/src/floating_ball/app_floating_ball_host.dart',
     ).readAsStringSync();
+    // 装到单例上（经局部 lookup 引用），并在 teardown 里仅当还是自己时才清掉。
     expect(
       host,
       contains(
-        'GlobalLookupController.instance.screenOcrHandler = _screenOcrFromHotKey;',
+        'final GlobalLookupController lookup = GlobalLookupController.instance;',
       ),
+    );
+    expect(host, contains('lookup.screenOcrHandler = _screenOcrFromHotKey;'));
+    expect(
+      host,
+      contains('if (lookup.screenOcrHandler == _screenOcrFromHotKey) {'),
     );
     expect(host, contains('await _desktopScreenOcr(null);'));
 

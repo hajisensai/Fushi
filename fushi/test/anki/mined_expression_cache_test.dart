@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi/src/anki/mined_expression_cache.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 反馈 JAEwvc6Lmr：Anki 连不上时查词也要对已在 Anki 里的词画 ✓。
 ///
@@ -29,7 +31,11 @@ void main() {
   });
 
   MinedExpressionCacheAnkiRepository wrap(_FakeBackend backend) =>
-      MinedExpressionCacheAnkiRepository(inner: backend, cache: cache);
+      MinedExpressionCacheAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        inner: backend,
+        cache: cache,
+      );
 
   test('问到 ✓ 记进缓存；之后 Anki 连不上照样画 ✓', () async {
     final _FakeBackend backend = _FakeBackend()..answers['食べる'] = true;
@@ -208,6 +214,44 @@ void main() {
 
       expect(await repo.isDuplicate('走る', ''), isFalse);
       expect(await repo.isDuplicate('読む', ''), isFalse);
+    });
+
+    test('制卡方案换了卡组 / 笔记类型 / 字段模板：卡不在缓存作用域里，不记', () async {
+      // 拍板台 b1JDe8McbS：「+假名」写进别的卡组，一键「+」离线时不能因此画 ✓。
+      final _FakeBackend backend = _FakeBackend()
+        ..reachable = false
+        ..mineOutcome = const MineOutcome.success();
+      final MinedExpressionCacheAnkiRepository repo = wrap(backend);
+      for (final MiningRequestOverrides o in const <MiningRequestOverrides>[
+        MiningRequestOverrides(deckName: 'Kana'),
+        MiningRequestOverrides(noteTypeName: 'Kana card'),
+        MiningRequestOverrides(
+          fieldTemplates: <String, String>{'Expression': '{reading}'},
+        ),
+      ]) {
+        await repo.mineEntry(
+          rawPayloadJson: jsonEncode(
+            MiningRequestOverrides.attach(<String, String>{
+              'expression': '走る',
+              'reading': 'はしる',
+            }, o),
+          ),
+          context: const AnkiMiningContext(sentence: 's'),
+        );
+      }
+      expect(await repo.isDuplicate('走る', ''), isFalse);
+
+      // 不动笔记身份的方案（只是不要音频）照常记。
+      await repo.mineEntry(
+        rawPayloadJson: jsonEncode(
+          MiningRequestOverrides.attach(<String, String>{
+            'expression': '走る',
+            'reading': 'はしる',
+          }, const MiningRequestOverrides(omitAudio: true)),
+        ),
+        context: const AnkiMiningContext(sentence: 's'),
+      );
+      expect(await repo.isDuplicate('走る', ''), isTrue);
     });
 
     test('每张卡都切 app 的后端：「成功」只代表拉起了 app，不记', () async {

@@ -21,6 +21,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/metadata/book_art/book_art_matcher.dart';
 
@@ -32,7 +33,6 @@ class CollectionArtScrape {
     required this.database,
     required this.thumbnailsDirectory,
     required this.servicesEnabled,
-    required this.migrationReadonly,
     this.serviceFactory,
   });
 
@@ -42,25 +42,16 @@ class CollectionArtScrape {
   /// 「在线服务」模块当前是否开着（每次读，跟随设置变化）。
   final bool Function() servicesEnabled;
 
-  /// 数据是否已迁移到新版、旧版只读。
-  final bool Function() migrationReadonly;
-
   /// 测试接缝：造服务（注入离线 http client）。
   final BookArtScrapeService Function()? serviceFactory;
 
   /// 「在线服务」模块开着才出入口、才发请求。
   bool get enabled => servicesEnabled();
 
-  BookArtStore get store => BookArtStore.of(thumbnailsDirectory);
-
-  /// 刮削层变更通知（写入 / 清除 / 撤销后合集详情页重算横幅）。
-  Listenable get changes => store;
-
-  /// [rows] 里书成员的合集横幅（[BookArtStore.backdropForCollection]，成员多数票
-  /// 那张）；没下到为 null。只读刮削层，不受「在线服务」门约束：图已在本地。
-  /// 成员行键是书 uid，刮削层按 bookKey 记，先换算（[epubMemberBookKeys]）。
-  Future<File?> bannerFor(Iterable<MediaCollectionItemRow> rows) async =>
-      store.backdropForCollection(await epubMemberBookKeys(database, rows));
+  /// 刮削层（卷封面 + 来源记录）。横幅不在这里读：获取把它贴成每卷的背景图
+  /// （`item_images`），合集页与书详情页 / 首页 / 书架一样只读那一份（BUG-6012）。
+  BookArtStore get store =>
+      BookArtStore.of(thumbnailsDirectory, database: database);
 
   BookArtScrapeService _service() =>
       serviceFactory?.call() ??
@@ -105,17 +96,16 @@ class CollectionArtScrape {
     );
   }
 
-  /// 数据已迁移到新版、旧版只读时不写刮削层（与 ops 路由同一道门）。
+  /// 数据已迁移到新版、旧版只读时不写刮削层：判据读存储写入层的那道门
+  /// （[StorageWriteGate]，与库的写语句同一个），这里只负责在联网之前就告诉用户。
   bool _readonly() {
-    if (!migrationReadonly()) return false;
-    FushiToast.show(
-      msg: t.migration_readonly_note,
-      severity: ToastSeverity.warning,
-    );
+    if (!database.writeGate.isReadonly) return false;
+    showStorageReadonlyNotice();
     return true;
   }
 
-  /// 清除合集各成员的刮削层（用户 override 不动）。先确认：界面路径没有撤销，
+  /// 清除合集各成员的刮削层与获取贴上的横幅（用户 override、别处来的背景图都不动，
+  /// [BookArtStore.remove]）。先确认：界面路径没有撤销，
   /// 重新获取要再联网、受限流约束，待确认时手选的系列也会一起丢。
   Future<void> clear(
     BuildContext context, {

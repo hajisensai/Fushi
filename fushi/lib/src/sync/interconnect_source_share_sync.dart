@@ -32,90 +32,16 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
+import 'package:fushi/src/sync/source_share_ledger.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 
-/// 账本里的一条：收下时的摘要；[declined] = 用户在本机删了，不再接收。
-final class SourceShareLedgerEntry {
-  const SourceShareLedgerEntry(this.digest, {this.declined = false});
-
-  final String digest;
-  final bool declined;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'd': digest,
-    if (declined) 'x': true,
-  };
-
-  static SourceShareLedgerEntry? tryFromJson(Object? json) {
-    if (json is! Map) return null;
-    final Object? d = json['d'];
-    if (d is! String) return null;
-    return SourceShareLedgerEntry(d, declined: json['x'] == true);
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is SourceShareLedgerEntry &&
-      other.digest == digest &&
-      other.declined == declined;
-
-  @override
-  int get hashCode => Object.hash(digest, declined);
-}
-
-/// 设备本地账本：hostId → (`kind/id` → 条目)。
-final class SourceShareLedger {
-  SourceShareLedger(this.hosts);
-
-  /// 偏好键（设备本地：在 `SyncRepository.deviceLocalPrefKeys`，不随备份 / 设置同步出境）。
-  static const String prefKey = 'interconnect_source_share_ledger';
-
-  final Map<String, Map<String, SourceShareLedgerEntry>> hosts;
-
-  static Future<SourceShareLedger> load(FushiDatabase db) async {
-    final String raw = await db.getPrefTyped<String>(prefKey, '');
-    final Map<String, Map<String, SourceShareLedgerEntry>> hosts =
-        <String, Map<String, SourceShareLedgerEntry>>{};
-    if (raw.isNotEmpty) {
-      try {
-        final Object? decoded = jsonDecode(raw);
-        if (decoded is Map) {
-          for (final MapEntry<Object?, Object?> host in decoded.entries) {
-            final Object? entries = host.value;
-            if (host.key is! String || entries is! Map) continue;
-            hosts[host.key! as String] = <String, SourceShareLedgerEntry>{
-              for (final MapEntry<Object?, Object?> e in entries.entries)
-                if (e.key is String)
-                  if (SourceShareLedgerEntry.tryFromJson(e.value)
-                      case final SourceShareLedgerEntry entry)
-                    e.key! as String: entry,
-            };
-          }
-        }
-      } on FormatException {
-        // 坏账本当空：最坏是把本机已有的同一份配置重新认领一次，不丢数据。
-      }
-    }
-    return SourceShareLedger(hosts);
-  }
-
-  Future<void> save(FushiDatabase db) => db.setPrefTyped<String>(
-    prefKey,
-    jsonEncode(<String, Object?>{
-      for (final MapEntry<String, Map<String, SourceShareLedgerEntry>> h
-          in hosts.entries)
-        if (h.value.isNotEmpty)
-          h.key: <String, Object?>{
-            for (final MapEntry<String, SourceShareLedgerEntry> e
-                in h.value.entries)
-              e.key: e.value.toJson(),
-          },
-    }),
-  );
-}
+export 'package:fushi/src/sync/source_share_ledger.dart';
 
 /// 一步要做的事。
 enum SourceShareStepKind { add, update, remove }
@@ -259,8 +185,13 @@ final class InterconnectSourceShareSync {
   Future<SourceShareResult> run(SourceShareRemote remote, String hostId) async {
     final SourceShareResult result = SourceShareResult();
     final SyncRepository repo = SyncRepository(_db);
-    // 本机「接收共享来源」开关：关着连请求都不发（不是拉回来再丢弃）。
-    if (!await repo.isInterconnectSourceShareEnabled()) {
+    // 本机「接收共享来源」开关：关着连请求都不发（不是拉回来再丢弃）。开关在互联页「使用
+    // 主机的能力」区，随本机是不是互联 client 显隐，运行时读同一个判据。
+    if (!kInterconnectClientApplicability.effective<bool>(
+      await loadSyncApplicabilityInputs(repo),
+      stored: await repo.isInterconnectSourceShareEnabled(),
+      inert: false,
+    )) {
       return result;
     }
     // 插件是第三方可执行代码：本机主人没打开「也接收插件」时整类跳过、账本原样留着，
@@ -272,9 +203,12 @@ final class InterconnectSourceShareSync {
     final InterconnectSourceShareCatalog? catalog = await remote
         .getRemoteSourceShareCatalog();
     if (catalog == null) return result;
-    final SourceShareLedger ledger = await SourceShareLedger.load(_db);
-    final Map<String, SourceShareLedgerEntry> hostLedger =
-        ledger.hosts[hostId] ?? <String, SourceShareLedgerEntry>{};
+    // 按 host 记账：读写都经 [SyncRepository.updateHostKeyedState]（事务内按现读的配对
+    // 账本规范化 [hostId]）。这一轮要联网下载 / 安装，期间配对写口可能把键并走（学到
+    // hostId 等）；读到的是此刻的规范键名下的条目，这台 host 已被忘记就整轮不做。
+    final Map<String, SourceShareLedgerEntry>? hostLedger = await repo
+        .updateHostKeyedState(hostId, SourceShareLedger.entriesOf);
+    if (hostLedger == null) return result;
     final Map<String, SourceShareLedgerEntry> nextLedger =
         <String, SourceShareLedgerEntry>{};
 
@@ -310,9 +244,36 @@ final class InterconnectSourceShareSync {
         nextLedger[e.key] = e.value;
       }
     }
-    ledger.hosts[hostId] = nextLedger;
-    await ledger.save(_db);
+    // 只把这一轮改过的条目（相对读入时的 [hostLedger]）落到写入时的规范键名下：期间
+    // 配对写口并进来的条目、用户别处改的条目都不被整份覆盖；这台 host 已被忘记就不写
+    // （不在不存在的键名下造孤儿）。
+    await repo.updateHostKeyedState<void>(
+      hostId,
+      (HostKeyedScope scope) => SourceShareLedger.updateHost(
+        scope,
+        (Map<String, SourceShareLedgerEntry> current) =>
+            _applyLedgerDelta(current, before: hostLedger, after: nextLedger),
+      ),
+    );
     return result;
+  }
+
+  /// [before] → [after] 改了的条目（新增 / 改值 / 销账）落到 [current] 上，没改的条目
+  /// 保留 [current] 的现值。
+  static void _applyLedgerDelta(
+    Map<String, SourceShareLedgerEntry> current, {
+    required Map<String, SourceShareLedgerEntry> before,
+    required Map<String, SourceShareLedgerEntry> after,
+  }) {
+    for (final String id in <String>{...before.keys, ...after.keys}) {
+      final SourceShareLedgerEntry? next = after[id];
+      if (next == before[id]) continue;
+      if (next == null) {
+        current.remove(id);
+      } else {
+        current[id] = next;
+      }
+    }
   }
 
   static Map<String, SourceShareLedgerEntry> _slice(
@@ -361,15 +322,20 @@ final class InterconnectSourceShareSync {
     // host 发来的配置也过一遍本机解码：对端版本不同、条目坏了的不收。
     final Map<String, InterconnectSharedSource> offered =
         <String, InterconnectSharedSource>{};
+    final Map<String, SharedServerEntry> offeredEntries =
+        <String, SharedServerEntry>{};
     for (final InterconnectSharedSource s in _offered(
       catalog,
       kind.kind,
     ).values) {
-      final Map<String, Object?>? config = s.config;
-      if (config == null) continue;
+      final String? configJson = s.configJson;
+      if (configJson == null) continue;
+      final Object? config = jsonDecode(configJson);
+      if (config is! Map<String, Object?>) continue;
       final SharedServerEntry? entry = kind.normalize(config);
       if (entry == null || entry.id != s.id) continue;
       offered[s.id] = sharedServerSource(kind, entry);
+      offeredEntries[s.id] = entry;
     }
     final SourceSharePlan plan = planSourceShare(
       local: local,
@@ -385,12 +351,12 @@ final class InterconnectSourceShareSync {
       final int index = idsInOrder.indexOf(step.id);
       switch (step.kind) {
         case SourceShareStepKind.add:
-          items.add(step.offered!.config!);
+          items.add(offeredEntries[step.id]!.json);
           idsInOrder.add(step.id);
           result.added++;
         case SourceShareStepKind.update:
           items[index] = <String, Object?>{
-            ...step.offered!.config!,
+            ...offeredEntries[step.id]!.json,
             for (final String field in kind.deviceLocalFields)
               if (items[index].containsKey(field)) field: items[index][field],
           };

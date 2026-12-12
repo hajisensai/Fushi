@@ -11,6 +11,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/audiobook_launch.dart';
+import '../../helpers/memory_prefs.dart';
 
 class _FakeRemote implements AudiobookRemotePlayback {
   _FakeRemote(this.binding);
@@ -55,6 +57,8 @@ const List<RemoteAudioTrack> _tracks = <RemoteAudioTrack>[
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // 来源偏好（覆盖书名等）只读写接了库的 PrefsCore：整份文件接一份装载好的内存库。
+  declareMemoryMediaSourceDb();
 
   late Directory docsDir;
   late FushiDatabase db;
@@ -136,7 +140,9 @@ void main() {
       },
     );
 
-    final AudiobookSessionStartRequest? req = await launcher.resolve('epubkey');
+    final AudiobookSessionStartRequest? req = (await launcher.resolve(
+      'epubkey',
+    )).readyRequest;
 
     expect(req, isNotNull);
     expect(req!.remote, same(remote));
@@ -152,15 +158,18 @@ void main() {
   test('没有解析器（或没有绑定）→ 照旧：没有可播放的音频', () async {
     final SrtBook book = await seedBook(bookKey: 'epubkey');
     await bind(book);
-    expect(await AudiobookSessionLauncher(db).resolve('epubkey'), isNull);
+    expect(
+      (await AudiobookSessionLauncher(db).resolve('epubkey')).readyRequest,
+      isNull,
+    );
 
     final SrtBook unbound = await seedBook(bookKey: 'other');
     expect(unbound.uid, isNot(book.uid));
     expect(
-      await AudiobookSessionLauncher(
+      (await AudiobookSessionLauncher(
         db,
         remoteResolver: (RemoteAudioBinding b) => _FakeRemote(b),
-      ).resolve('other'),
+      ).resolve('other')).readyRequest,
       isNull,
       reason: '没有绑定行的字幕书不受影响',
     );
@@ -173,7 +182,7 @@ void main() {
       db,
       remoteResolver: (RemoteAudioBinding binding) => null,
     );
-    expect(await launcher.resolve('epubkey'), isNull);
+    expect((await launcher.resolve('epubkey')).readyRequest, isNull);
   });
 
   test('本机有音频的书永远走老路：远端绑定不抢，解析器不被调用', () async {
@@ -193,7 +202,9 @@ void main() {
       },
     );
 
-    final AudiobookSessionStartRequest? req = await launcher.resolve('epubkey');
+    final AudiobookSessionStartRequest? req = (await launcher.resolve(
+      'epubkey',
+    )).readyRequest;
 
     expect(req, isNotNull);
     expect(req!.remote, isNull);

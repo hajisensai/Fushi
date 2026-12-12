@@ -1,9 +1,90 @@
 # Auto backup and update rollback (restore points)
 
-Status: phase 1 implemented (branch `feat/auto-backup-p1-update-snapshot`), phase 2 implemented (branch
-`feat/auto-backup-p2-scheduled`, stacked on phase 1), phase 3 user folder on mobile implemented (branch
-`feat/auto-backup-p3-offdevice`, stacked on phase 2); cloud copies are a proposal only. Owner: auto-backup session. Proposal with the comparison of other apps:
-https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp (private; summary below so this file stands alone).
+Status: phase 1 implemented (external PR #4463 by samutw, taken over and unified with the v183 pre-upgrade
+snapshot in decision `pr4463-chain`, 2026-12-09). Phase 2 (#4464: scheduled backups, pre-operation points,
+Restore points page) implemented on top of it (2026-12-11, see "Phase 2 decisions" below). Phase 3
+(#4465: copies to a user folder on Android / iOS and to the configured sync service) taken over on top of
+phase 2 (2026-12-12, see "Phase 3 decisions" below). #4470 / #4475 pending; the maintainer-side verdict on
+each of them is recorded in the decision board entry `pr4463-chain`.
+
+## Phase 1 decisions taken in `pr4463-chain` (2026-12-09, override the PR text below)
+
+- **One mechanism.** The v183 snapshot (`fushi.db.pre-v183`, batch3 design §2.4) and this PR's pre-update
+  point are merged: every main-DB upgrade (not only v183) takes a `pre_update` restore point inside the
+  cross-process upgrade lock (`upgrade_lock.dart`, lock file name frozen as `fushi.db.pre-v183.lock`), at
+  the start of `onUpgrade`, after the downgrade / minimum-version / v183-implemented gates and before any
+  migration statement, with `VACUUM INTO` on the migrating connection (`takePreUpgradeRestorePoint`).
+  A leftover `fushi.db.pre-v183` is adopted as a `pre_update` point (`RestorePointStore.settleBeforeOpen`).
+- **No snapshot, no upgrade.** Any failure to write the point refuses the upgrade with the DB untouched
+  (`SQLITE_FULL` / ENOSPC → `PreUpgradeSnapshotNoSpaceException`, shown on the "free up space" screen;
+  batch3 §10 Q7). The PR's "log and migrate anyway", `last_snapshot_status.*.json` and the startup notice
+  are dropped. The review DB follows the same rule: Rust takes its point inside the `BEGIN IMMEDIATE`
+  that performs the additive upgrade and refuses the open if it cannot.
+- **Crash mid-upgrade.** `restore_points/upgrade_pending.fushi.json` points at the point taken for an
+  upgrade that has not yet completed; a retry from the same `user_version` reuses it instead of
+  snapshotting a half-migrated DB. The marker is cleared on the first open without an upgrade (drift
+  writes `user_version` after `beforeOpen`) and by a rollback.
+- **Rollback** and its crash recovery hold the same upgrade lock, so they never interleave with an
+  upgrade in another process (`:popup`). Step order (all databases per step, journal states
+  `pending` → `staged` → `moved` → `copied`): copy each snapshot to `<live>.rollback-tmp` and fsync it,
+  then move each live file (sidecars first) into its `pre_rollback` point, then rename the copies into
+  place, then write the `pre_rollback` meta. The only step that needs new space (and can fail for lack
+  of it or a vanished snapshot) runs before any live file moves. A real file-operation failure, in the
+  rollback or in its recovery, undoes the rollback (copies deleted, live files moved back, journal
+  removed); if even that fails the journal stays and the open is refused, so the app never creates an
+  empty `fushi.db` while the user's DB sits in a meta-less `pre_rollback` dir that retention would delete.
+
+## Phase 2 decisions taken in `pr4463-chain` (2026-12-11, override the PR text below)
+
+- **Size cap 1 GiB, not 5 GB** (verdict ⑤: 5 GB is too much for a phone). The "also at most 10% of the
+  free space" half waits for #4475, which brings the free-space probe; it is wired into the same
+  `kRestorePointScheduledRetention` then, not as a second space query here.
+- **Export lock and restore flows live in `BackupActivityGate`** (`fushi/lib/src/sync/auto_backup/`):
+  the owner-token lock and the count of DB-closing flows are one small final object on `AppModel`,
+  not new mutable fields (the `AppModel` field ratchet asks for `OwnedSlot` / no new mutable caches).
+- **`AutoBackupController` is process-scoped**: an `OwnedSlot` on `AppModel`'s process lifetime, started
+  from the home page next to the update checks (`AppModel.startAutoBackup`), unregistered and disposed
+  with the process lifetime. Only the main process registers it, so `takePreOperationRestorePoint` is a
+  no-op in `:popup`.
+- **Import flow keeps its body in place**: `runBackupImportFlowForFile` only checks the export lock,
+  claims the restore flow and delegates to `_runBackupImportFlow`; the merge call and its "declined
+  review data is not reported as success" handling stay where `backup_srs_gen4_guard_test` reads them.
+- **Pre-operation points before sync "use remote" and the Anki migration warn and continue** when they
+  cannot be written (as in the PR); "Replace" on the Restore points page refuses instead.
+- **Restore-point residue** (a point directory without metadata) is deleted only under the lock its
+  writer holds: main-DB residue under the upgrade lock (tried without blocking when the caller does not
+  hold it), review-DB residue only by the Rust core inside the `srs4.db` write lock. The point the
+  `upgrade_pending` marker names is never pruned (an adopted old `.pre-v183` copy with an old mtime
+  stays while the upgrade it belongs to is unfinished).
+- **Other processes and an unfinished rollback**: a non-main process (`:popup`) refuses to open the main
+  DB while the rollback journal exists (`V183UpgradeBusyException('rollback')`). Making other processes
+  hand the DB over before a rollback / Replace / overwrite import (on POSIX a renamed file stays open
+  under them) is a cross-module change for every DB-swapping flow and is on the decision board.
+
+## Phase 3 decisions taken in `pr4463-chain` (2026-12-12, #4465 taken over, override the PR text below)
+
+- **Preference keys are typed and registered once.** `auto_backup_mirror_folder` / `auto_backup_mirror_label`
+  / `auto_backup_cloud` / `auto_backup_cloud_metered` are `PrefKey` objects in `auto_backup_pref_keys.dart`
+  (device-local), listed in `kAutoBackupPrefKeys` that `SyncRepository.prefKeyDefs` registers; reads and
+  writes go through `readAutoBackupSettings` / `writeAutoBackupSettings` only. The PR's ad-hoc `PrefKey`s in
+  `sync_repository.dart` and the string-keyed `readPref` are gone. Key names are unchanged.
+- **Platform channels come from the channel manifest.** `app.fushi.reader/backup_folder` (Android only, method
+  contract `pick` / `release` / `check` / `list` / `upload` / `download` / `delete`) is declared in
+  `fushi/tool/platform_channels/manifest.dart`; `BackupFolderChannel.java` implements the generated
+  `BackupFolderMethodHandler` and is bound by `FushiEngineChannels.bindMainEngine`. Dart calls it only through
+  `FushiChannels.backupFolder.invoke(FushiBackupFolderMethods.*)`.
+- **"Unmetered" is the platform's own answer.** The network question moved off the folder channel to its own
+  `app.fushi.reader/network_status` (`isUnmetered`, Android + iOS). Android keeps
+  `isActiveNetworkMetered()` (`NetworkStatusChannel.java`); iOS answers from a long-lived `NWPathMonitor`
+  (`FushiNetworkStatus` in `FushiNetworkChange.swift`): `status == .satisfied && !isExpensive &&
+  !isConstrained`, so cellular, a personal hotspot and Low Data Mode all count as metered. No answer yet, an
+  error, or a platform without the channel (Android secondary engines) counts as metered; desktop counts as
+  unmetered.
+- **UI strings** were moved from the old monolithic i18n files into `fushi/i18n_src/_misc/` with
+  `i18n_replay_legacy.dart` (no hand edits).
+
+Original proposal with the comparison of other apps: https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp
+(private; summary below so this file stands alone).
 
 ## Problem
 
@@ -15,7 +96,7 @@ https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp (private; summary below so thi
 - The SRS auto backup (Anki-style retention, "restore to this point") was removed with SRS sync v2, but
   the Anki-migration notice still pointed users at it (fixed in phase 2, see D6).
 
-## Phase 1 as implemented (2026-11-25)
+## Phase 1 as implemented by the PR (2026-11-25; superseded where the section above says so)
 
 Differences from the design text below, and details the design left open:
 
@@ -392,9 +473,9 @@ sync backend gets list / delete for stored archives.
   the exception type only). Rate limits count as unreachable, only a full store as quota. Credentials are never
   in meta or status; the status target key is `cloud-<backend type>-<hash of the account / server identity>`.
 - **Network (D10).** Default Wi-Fi only (`auto_backup_cloud_metered` off). Android asks
-  `ConnectivityManager.isActiveNetworkMetered()` (new channel method `networkUnmetered`; a metered Wi-Fi
-  hotspot counts as metered); iOS treats a routable IPv4 address on `en0` as Wi-Fi (no Swift change); desktop
-  is always unmetered. The app had no connectivity helper (no `connectivity_plus`), hence
+  `ConnectivityManager.isActiveNetworkMetered()` (a metered Wi-Fi hotspot counts as metered); iOS
+  originally treated a routable IPv4 address on `en0` as Wi-Fi, replaced in the takeover by `NWPath` (see
+  "Phase 3 decisions"); desktop is always unmetered. The app had no connectivity helper (no `connectivity_plus`), hence
   `currentNetworkUnmetered`. On a metered network the copy is skipped without an error and caught up on the next
   check (resume / launch / desktop timer).
 - **Retention (D11).** `kCloudBackupRetention`: newest always, 7 daily + 4 weekly, plus the 5 GB cap as a quota
@@ -440,8 +521,8 @@ space; a smaller cloud retention (e.g. 7 daily) to save quota.
    launch (`pendingId`). `beginBackgroundTask` would add about 30 s.
 6. Real-device checks of the SAF / iCloud flows were not done (the debug build has no separate
    applicationId, so installing it would overwrite the user's app).
-7. iOS "unmetered" is a heuristic (routable IPv4 on `en0`); a personal-hotspot or "Low Data Mode" Wi-Fi counts
-   as unmetered. `NWPathMonitor` (`isExpensive` / `isConstrained`) needs Swift that cannot be built here.
+7. ~~iOS "unmetered" is a heuristic (routable IPv4 on `en0`)~~: replaced in the takeover by `NWPath`
+   (`isExpensive` / `isConstrained`), see "Phase 3 decisions".
 8. Dropbox: a `finish` response lost after the server committed can make a successful upload count as failed
    (the copy is deleted and redone in the next slot; it is never half-visible).
 9. Cloud upload happens before pruning, so a nearly full store can fail the upload that pruning would have

@@ -8,11 +8,13 @@ library;
 
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+
 import 'package:test/test.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_local_files.dart';
-import 'package:fushi_audio/src/audiobook/audiobook_playback_files.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show LocalFileDeleteReport, deleteLocalFiles;
+import 'package:fushi_audio/src/audiobook/legacy_audio_root_repair.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -33,18 +35,27 @@ void main() {
       // 这条记录从来没记下过「目录里哪些文件属于这本书」。承认这个状态，
       // 而不是现编一个目录清扫补上。
       expect(
-        audiobookLocalFilePaths(audioPaths: null, persistRoot: persistRoot),
-        isEmpty,
-      );
-      expect(
         audiobookLocalFilePaths(
-          audioPaths: const <String>[],
+          audioPaths: null,
+          fromFolderScan: false,
           persistRoot: persistRoot,
         ),
         isEmpty,
       );
       expect(
-        audiobookHasLocalFiles(audioPaths: null, persistRoot: persistRoot),
+        audiobookLocalFilePaths(
+          audioPaths: const <String>[],
+          fromFolderScan: false,
+          persistRoot: persistRoot,
+        ),
+        isEmpty,
+      );
+      expect(
+        audiobookHasLocalFiles(
+          audioPaths: null,
+          fromFolderScan: false,
+          persistRoot: persistRoot,
+        ),
         isFalse,
         reason: '没有可删清单 → 界面上根本不该摆勾选框',
       );
@@ -55,10 +66,11 @@ void main() {
       expect(
         audiobookLocalFilePaths(
           audioPaths: <String>[copy],
+          fromFolderScan: false,
           persistRoot: persistRoot,
         ),
         isEmpty,
-        reason: '导入时 app 自己复制的那份由 deletePersistDir 回收，不算原件',
+        reason: '导入时 app 自己复制的那份随持久目录归回收器，不算原件',
       );
     });
 
@@ -69,6 +81,7 @@ void main() {
       expect(
         audiobookLocalFilePaths(
           audioPaths: <String>[a, b, a, copy, '  ', 'relative/04.mp3'],
+          fromFolderScan: false,
           persistRoot: persistRoot,
         ),
         <String>[a, b],
@@ -80,6 +93,7 @@ void main() {
       expect(
         audiobookLocalFilePaths(
           audioPaths: <String>[p.join(tmp.path, 'music', '01.mp3')],
+          fromFolderScan: false,
           persistRoot: '',
         ),
         isEmpty,
@@ -105,6 +119,7 @@ void main() {
 
       final List<String> deletable = audiobookLocalFilePaths(
         audioPaths: <String>[mine1.path, mine2.path],
+        fromFolderScan: false,
         persistRoot: persistRoot,
       );
       final LocalFileDeleteReport report = await deleteLocalFiles(deletable);
@@ -118,26 +133,64 @@ void main() {
       expect(music.existsSync(), isTrue, reason: '只删文件，绝不删目录');
     });
 
-    test('播放解析仍然宽松地枚举整个 audioRoot——两条解析必须是两个口径', () async {
-      final Directory music = Directory(p.join(tmp.path, 'music2'))
+    test('两本旧目录模式的书共用一个文件夹：落表之后删其中一本，一个文件都不给删', () async {
+      // 旧版按目录导入：两条记录都只记了同一个文件夹。启动修复把目录里当时的
+      // 音频清单落进了两条记录各自的文件列表——两张表都列着对方的文件。
+      final Directory shared = Directory(p.join(tmp.path, 'shared'))
         ..createSync(recursive: true);
-      File(p.join(music.path, 'A-01.mp3')).writeAsStringSync('1');
-      File(p.join(music.path, 'B-01.mp3')).writeAsStringSync('2');
-      File(p.join(music.path, 'cover.jpg')).writeAsStringSync('x');
+      final File a = File(p.join(shared.path, 'A-01.mp3'))
+        ..writeAsStringSync('1');
+      final File b = File(p.join(shared.path, 'B-01.mp3'))
+        ..writeAsStringSync('2');
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      for (final String uid in <String>['book-a', 'book-b']) {
+        await db.upsertSrtBook(
+          SrtBooksCompanion.insert(
+            uid: uid,
+            title: uid,
+            srtPath: rootRegistry.toStored(p.join(tmp.path, '$uid.srt')),
+            importedAt: 1,
+            audioRoot: Value<StoredPath?>(rootRegistry.toStored(shared.path)),
+          ),
+        );
+      }
+      expect((await materializeLegacyAudioRoots(db)).filled, 2);
 
-      final List<File> playback = await resolveAudiobookPlaybackFiles(
-        audioPaths: null,
-        audioRoot: music.path,
+      for (final String uid in <String>['book-a', 'book-b']) {
+        final SrtBookRow row = (await db.getSrtBookByUid(uid))!;
+        expect(
+          row.audioRoot,
+          rootRegistry.toStored(shared.path),
+          reason: '目录标记必须留着',
+        );
+        expect(
+          row.audioPathsJson,
+          hasLength(2),
+          reason: '落表的清单就是目录扫描结果：含另一本书的文件',
+        );
+        expect(
+          audiobookLocalFilePaths(
+            audioPaths: rootRegistry.localPathsOrEmpty(row.audioPathsJson!),
+            fromFolderScan: row.audioRoot != null,
+            persistRoot: persistRoot,
+          ),
+          isEmpty,
+          reason: '列表来自目录扫描：删 A 不能把 B 的音频带走',
+        );
+      }
+      final LocalFileDeleteReport report = await deleteLocalFiles(
+        audiobookLocalFilePaths(
+          audioPaths: <String>[a.path, b.path],
+          fromFolderScan: true,
+          persistRoot: persistRoot,
+        ),
       );
-      expect(playback.map((File f) => p.basename(f.path)).toList(), <String>[
-        'A-01.mp3',
-        'B-01.mp3',
-      ], reason: '播放侧照旧枚举目录（多认一个文件顶多多一条轨）');
-      expect(
-        audiobookLocalFilePaths(audioPaths: null, persistRoot: persistRoot),
-        isEmpty,
-        reason: '删除侧对同一条记录必须给出空清单',
-      );
+      expect(report.removedSet, isEmpty);
+      expect(a.existsSync(), isTrue);
+      expect(b.existsSync(), isTrue);
     });
   });
 }

@@ -1,10 +1,17 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
+
+/// 语料路径（相对 `fushi/`）→ 仓库相对路径（登记表的键）。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
 
 /// 视频库路径的「文件在不在」只许走 `video_member_file.dart` 的两个入口。
 ///
@@ -128,29 +135,20 @@ void main() {
   });
 
   test('判「能经 ffmpeg 读到」之后不对同一路径按字节读（要读字节用 hasLocalSingleMediaFile*）', () {
-    final Directory repo = Directory(
-      p.normalize(p.join(Directory.current.path, '..')),
-    );
     int scanned = 0;
     final Map<String, List<String>> offenders = <String, List<String>>{};
-    for (final String root in <String>[
-      'fushi/lib',
-      'packages/fushi_engine/lib',
-      'packages/fushi_server/lib',
+    for (final SourceFile src in <SourceFile>[
+      for (final String corpusRoot in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+        '../packages/fushi_server/lib',
+      ])
+        ...dartSourcesUnder(corpusRoot),
     ]) {
-      final Directory dir = Directory(p.join(repo.path, root));
-      expect(dir.existsSync(), isTrue, reason: '扫描根不存在：${dir.path}');
-      for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        if (e.path.endsWith('.g.dart')) continue;
-        scanned++;
-        final List<String> hits = findByteReadsAfterMediaCheck(
-          e.readAsStringSync(),
-        );
-        if (hits.isEmpty) continue;
-        offenders[p.relative(e.path, from: repo.path).replaceAll('\\', '/')] =
-            hits;
-      }
+      scanned++;
+      final List<String> hits = findByteReadsAfterMediaCheck(src.text);
+      if (hits.isEmpty) continue;
+      offenders[_repoRel(src.path)] = hits;
     }
     expectScanScale(
       scanned,
@@ -193,37 +191,26 @@ void main() {
   });
 
   test('库路径的存在性判断一律走 video_member_file.dart 的入口', () {
-    final Directory repo = Directory(
-      p.normalize(p.join(Directory.current.path, '..')),
-    );
-    final List<String> roots = <String>[
-      'fushi/lib',
-      'packages/fushi_engine/lib',
-      'packages/fushi_server/lib',
-    ];
     int scanned = 0;
     final Map<String, List<String>> offenders = <String, List<String>>{};
     final Set<String> allowedSeen = <String>{};
-    for (final String root in roots) {
-      final Directory dir = Directory(p.join(repo.path, root));
-      expect(dir.existsSync(), isTrue, reason: '扫描根不存在：${dir.path}');
-      for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        if (e.path.endsWith('.g.dart')) continue;
-        scanned++;
-        final List<String> hits = findBareVideoPathExistsChecks(
-          e.readAsStringSync(),
-        );
-        if (hits.isEmpty) continue;
-        final String rel = p
-            .relative(e.path, from: repo.path)
-            .replaceAll('\\', '/');
-        if (_allowed.containsKey(rel)) {
-          allowedSeen.add(rel);
-          continue;
-        }
-        offenders[rel] = hits;
+    for (final SourceFile src in <SourceFile>[
+      for (final String corpusRoot in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+        '../packages/fushi_server/lib',
+      ])
+        ...dartSourcesUnder(corpusRoot),
+    ]) {
+      scanned++;
+      final List<String> hits = findBareVideoPathExistsChecks(src.text);
+      if (hits.isEmpty) continue;
+      final String rel = _repoRel(src.path);
+      if (_allowed.containsKey(rel)) {
+        allowedSeen.add(rel);
+        continue;
       }
+      offenders[rel] = hits;
     }
     expectScanScale(
       scanned,

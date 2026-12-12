@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -16,6 +17,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// BUG-4521: two manga volumes imported one after the other while the shelf
 /// is open (mokuro catalog downloads, import dialog, drag and drop) became
@@ -72,6 +74,7 @@ void main() {
   Widget buildApp() => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),
@@ -85,7 +88,7 @@ void main() {
             child ?? const SizedBox.shrink(),
         home: Scaffold(
           body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+            remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
           ),
         ),
       ),
@@ -99,7 +102,7 @@ void main() {
       bookKey: title,
       title: title,
       epubPath: '/manga/$title',
-      extractDir: '/manga/$title',
+      extractDir: rootRegistry.toStored('/manga/$title'),
       chapterCount: 0,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,

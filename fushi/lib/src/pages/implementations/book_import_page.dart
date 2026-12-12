@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -22,8 +23,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart'
     show openMediaServerSettings;
 import 'package:fushi/src/pages/implementations/media_sources_view.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -31,7 +32,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// 书库「导入」视图（导入稿 v2「2. 书」）：引导首块 + 五种方式块 + 常驻来源色块。
 ///
 /// 方式按规范顺序声明：导入书（主方式）→ 导入文件夹 → 粘贴文本 → 有声书（IM15）
-/// → 网络共享（IM1：旧快速导入区把书的顺序重排反了）。来源区是 [MediaSourcesView]
+/// → 有声书文件夹（常驻来源）→ 网络共享（IM1：旧快速导入区把书的顺序重排反了）。来源区是 [MediaSourcesView]
 /// 的色块呈现，末尾带「连接服务器 ›」块（IM17：没配服务器时库页上找不到 Kavita /
 /// Audiobookshelf / OPDS 的入口）。
 ///
@@ -115,6 +116,15 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
     );
   }
 
+  /// 「有声书文件夹」：选目录登记成有声书来源并立即扫描（与「添加来源 › 有声书文件夹」
+  /// 同一个入口 [MediaSourcesViewState.addLocalFolder]）。
+  Future<void> _addAudiobookFolder() async {
+    await _viewKey.currentState?.addLocalFolder(
+      kind: SourceLibraryKind.audiobook,
+    );
+    _invalidateBookProviders();
+  }
+
   /// 「网络共享」：直接打开网络来源表单（不再先过「本地 / 网络」二选一）。
   Future<void> _addNetworkSource() async {
     await _viewKey.currentState?.addNetworkSource();
@@ -167,7 +177,7 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
             icon: FushiIcons.folderOpen,
             label: t.media_import_inbox,
             description: importInboxHintText(
-              folder: ImportInbox.folderNameFor('book') ?? '',
+              folder: ImportInbox.folderNameFor(SourceLibraryKind.book) ?? '',
             ),
             destination: ImportDestination.dialog,
             enabled: _viewKey.currentState?.isBusy != true,
@@ -191,12 +201,24 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
           destination: ImportDestination.dialog,
           onTap: () => _importBook(pickAudioFirst: true),
         ),
+        // 有声书文件夹（拍板 design-arch-audiobook-kind 选 a）：书库模块的第二种常驻
+        // 来源，来源区与书来源同列；「添加来源」里也有同一项。
+        ImportMethod(
+          id: 'book-audiobook-folder',
+          kind: ImportMethodKind.folder,
+          icon: FushiIcons.folder,
+          label: t.media_source_add_audiobook_folder,
+          description: t.media_source_add_audiobook_folder_hint,
+          destination: ImportDestination.source,
+          enabled: _viewKey.currentState?.isBusy != true,
+          onTap: _addAudiobookFolder,
+        ),
         ImportMethod(
           id: 'book-network',
           kind: ImportMethodKind.network,
           icon: FushiIcons.cloud,
           label: t.media_source_add_network,
-          description: importNetworkTransportsSummary('book'),
+          description: importNetworkTransportsSummary(SourceLibraryKind.book),
           destination: ImportDestination.source,
           onTap: _addNetworkSource,
         ),
@@ -242,7 +264,11 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
       kind: DesktopContentKind.readerShelf,
       child: Column(
         children: <Widget>[
-          if (!isGlassDesign(context)) _buildHeader(),
+          // 自绘页头只在 M3E；Apple 走标准导航栏。
+          FushiSkinSwitch(
+            material: (_) => _buildHeader(),
+            apple: (_) => const SizedBox.shrink(),
+          ),
           Expanded(
             child: ImportPageLayout(
               spec: spec,
@@ -250,7 +276,7 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
               addSourceEnabled: _viewKey.currentState?.isBusy != true,
               sources: MediaSourcesView(
                 key: _viewKey,
-                mediaKind: 'book',
+                kind: SourceLibraryKind.book,
                 presentation: MediaSourcesPresentation.blocks,
                 entranceIndexOffset: spec.sourceEntranceIndex,
                 onConnectServer: () => openMediaServerSettings(context),

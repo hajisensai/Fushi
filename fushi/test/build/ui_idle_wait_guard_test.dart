@@ -1,8 +1,14 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-4387 / BUG-4725 / BUG-4893：Windows 上「画面在动、鼠标键盘全失灵」的两道结构守卫。
@@ -68,10 +74,10 @@ void d() {
   test('lib 下所有入口都用带按帧调度的 binding（不调裸 WidgetsFlutterBinding）', () {
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final File file in _dartFiles()) {
+    for (final SourceFile file in _dartFiles()) {
       scanned++;
-      if (_bareBindingInits(file.readAsStringSync()) > 0) {
-        offenders.add(_normalize(file.path));
+      if (_bareBindingInits(file.text) > 0) {
+        offenders.add(file.path);
       }
     }
     expectScanScale(
@@ -110,10 +116,10 @@ void run(AnimationController controller) {
   test('每个循环动画都表了态：常驻装饰走 ambient ticker，其余写明跟着什么停', () {
     final Set<String> actual = <String>{};
     int scanned = 0;
-    for (final File file in _dartFiles(includePackages: false)) {
+    for (final SourceFile file in _dartFiles(includePackages: false)) {
       scanned++;
-      if (_repeatCalls(file.readAsStringSync()) > 0) {
-        actual.add(_normalize(file.path));
+      if (_repeatCalls(file.text) > 0) {
+        actual.add(file.path);
       }
     }
     expectScanScale(
@@ -169,25 +175,5 @@ int _bareBindingInits(String source) =>
 int _repeatCalls(String source) =>
     _repeatCall.allMatches(maskCommentsAndStrings(source)).length;
 
-String _normalize(String path) => path.replaceAll(r'\', '/');
-
-Iterable<File> _dartFiles({bool includePackages = true}) sync* {
-  final List<Directory> roots = <Directory>[Directory('lib')];
-  if (includePackages) {
-    for (final FileSystemEntity package in Directory(
-      '../packages',
-    ).listSync()) {
-      if (package is! Directory) continue;
-      final Directory lib = Directory('${package.path}/lib');
-      if (lib.existsSync()) roots.add(lib);
-    }
-  }
-  for (final Directory root in roots) {
-    for (final FileSystemEntity entry in root.listSync(recursive: true)) {
-      if (entry is! File) continue;
-      final String path = _normalize(entry.path);
-      if (!path.endsWith('.dart') || path.endsWith('.g.dart')) continue;
-      yield entry;
-    }
-  }
-}
+List<SourceFile> _dartFiles({bool includePackages = true}) =>
+    includePackages ? productDartSources() : dartSourcesUnder('lib');

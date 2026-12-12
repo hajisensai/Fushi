@@ -114,17 +114,17 @@ internal fun glyphOf(title: String): String =
     if (title.isEmpty()) "" else String(Character.toChars(title.codePointAt(0)))
 
 /**
- * "just now" / "5 min ago" / "3 h ago" / "2 d ago": Dart-localized templates from the snapshot
- * (`agoNow` / `agoMinutes` / `agoHours` / `agoDays`), native string resources as fallback.
+ * "Just now" / "5 min ago" / "3 h ago" / "2 d ago": Dart-localized templates from the snapshot
+ * (`agoNow` / `agoMinutes` / `agoHours` / `agoDays`), filled at render time.
  */
-internal fun ageText(context: Context, s: WidgetSnapshot): String {
+internal fun ageText(s: WidgetSnapshot): String {
     if (s.generatedAt <= 0) return ""
     val minutes = ((System.currentTimeMillis() - s.generatedAt) / 60_000L).coerceAtLeast(0)
     return when {
-        minutes < 1 -> s.label("agoNow", context.getString(app.fushi.reader.R.string.widget_age_now))
-        minutes < 60 -> s.template("agoMinutes", context.getString(app.fushi.reader.R.string.widget_age_minutes, minutes.toInt()), "n" to minutes.toString())
-        minutes < 24 * 60 -> s.template("agoHours", context.getString(app.fushi.reader.R.string.widget_age_hours, (minutes / 60).toInt()), "n" to (minutes / 60).toString())
-        else -> s.template("agoDays", context.getString(app.fushi.reader.R.string.widget_age_days, (minutes / (24 * 60)).toInt()), "n" to (minutes / (24 * 60)).toString())
+        minutes < 1 -> s.label("agoNow")
+        minutes < 60 -> s.template("agoMinutes", "n" to minutes.toString())
+        minutes < 24 * 60 -> s.template("agoHours", "n" to (minutes / 60).toString())
+        else -> s.template("agoDays", "n" to (minutes / (24 * 60)).toString())
     }
 }
 
@@ -138,6 +138,23 @@ internal object WidgetPrefs {
     val VOCAB_SOURCE = stringPreferencesKey("vocab_source") // all | mined | favorite
     val VOCAB_OFFSET = intPreferencesKey("vocab_offset")
     val VOCAB_OFFSET_DAY = stringPreferencesKey("vocab_offset_day")
+    /** Pinned profile id (Fushi `profiles.id`); absent = follow the active profile. */
+    val PROFILE = intPreferencesKey("profile")
+}
+
+/** A per-instance choice on the widget settings screen (besides theme). */
+enum class WidgetOption {
+    /** Hide titles / definitions (overrides the app default). */
+    PRIVACY,
+
+    /** Which saved words the vocabulary widget rotates through. */
+    VOCAB_SOURCE,
+
+    /**
+     * Pin a profile: only for widgets whose content is profile-scoped (goals, where and which
+     * library cards are reviewed), see [WidgetStore.resolveProfile].
+     */
+    PROFILE,
 }
 
 data class WidgetConfig(
@@ -145,6 +162,8 @@ data class WidgetConfig(
     val privacy: String = "follow",
     val vocabSource: String = "all",
     val vocabOffset: Int = 0,
+    /** Pinned profile; null = follow the active profile. See [WidgetStore.resolveProfile]. */
+    val profileId: Int? = null,
 ) {
     /** Priority: instance choice > app default (snapshot.privacy) > show. */
     fun hideTitles(s: WidgetSnapshot?): Boolean = when (privacy) {
@@ -168,6 +187,7 @@ data class WidgetConfig(
                 vocabSource = p[WidgetPrefs.VOCAB_SOURCE] ?: "all",
                 // The "next" presses are only meaningful for the day they were made.
                 vocabOffset = if (p[WidgetPrefs.VOCAB_OFFSET_DAY] == today) p[WidgetPrefs.VOCAB_OFFSET] ?: 0 else 0,
+                profileId = p[WidgetPrefs.PROFILE],
             )
         }
     }
@@ -195,16 +215,32 @@ internal fun FushiTheme(mode: String, content: @Composable () -> Unit) {
 // Sizes
 // ---------------------------------------------------------------------------
 
-internal val SIZES_RESPONSIVE: SizeMode = SizeMode.Responsive(
-    setOf(
-        DpSize(110.dp, 110.dp),
-        DpSize(110.dp, 220.dp),
-        DpSize(250.dp, 110.dp),
-        DpSize(250.dp, 220.dp),
-    ),
+/** Size buckets every widget is drawn for (2x2 cells and up). */
+private val REGULAR_SIZES: Set<DpSize> = setOf(
+    DpSize(110.dp, 110.dp),
+    DpSize(110.dp, 220.dp),
+    DpSize(250.dp, 110.dp),
+    DpSize(250.dp, 220.dp),
 )
 
-internal class SizeClass(val wide: Boolean, val tall: Boolean) {
+internal val SIZES_RESPONSIVE: SizeMode = SizeMode.Responsive(REGULAR_SIZES)
+
+/**
+ * Widths / heights at or below this are one launcher cell. Only widgets whose provider info lets
+ * them shrink that far, and whose size mode is [SIZES_RESPONSIVE_COMPACT], ever see it.
+ */
+internal val COMPACT_MAX: Dp = 100.dp
+
+/**
+ * [SIZES_RESPONSIVE] plus two one-cell buckets: [SizeClass.compact] layouts are drawn for these.
+ * Responsive mode picks the largest bucket that fits, so a one-cell side always lands on a
+ * compact bucket (the regular ones start at 110dp); 80dp tells a roomy cell from a tight one.
+ */
+internal val SIZES_RESPONSIVE_COMPACT: SizeMode = SizeMode.Responsive(
+    REGULAR_SIZES + setOf(DpSize(40.dp, 40.dp), DpSize(80.dp, 80.dp)),
+)
+
+internal class SizeClass(val wide: Boolean, val tall: Boolean, val compact: Boolean, val roomyCompact: Boolean) {
     /** Roomy in both directions: show the full layout. */
     val large: Boolean get() = wide && tall
 }
@@ -212,7 +248,12 @@ internal class SizeClass(val wide: Boolean, val tall: Boolean) {
 @Composable
 internal fun sizeClass(): SizeClass {
     val size = LocalSize.current
-    return SizeClass(wide = size.width >= 220.dp, tall = size.height >= 190.dp)
+    return SizeClass(
+        wide = size.width >= 220.dp,
+        tall = size.height >= 190.dp,
+        compact = size.width <= COMPACT_MAX || size.height <= COMPACT_MAX,
+        roomyCompact = size.width >= 80.dp && size.height >= 80.dp,
+    )
 }
 
 /**
@@ -223,15 +264,25 @@ abstract class FushiGlanceWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SIZES_RESPONSIVE
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
+    /**
+     * Per-instance choices this widget honors; [WidgetConfigActivity] offers exactly these. Theme is
+     * always offered. [WidgetOption.PROFILE] also decides whether the instance's pinned profile is
+     * applied at all ([profileOf]).
+     */
+    open val options: Set<WidgetOption> = emptySet()
+
+    /** The profile this instance shows: its pinned one if it is profile-scoped, else the active one. */
+    fun profileOf(cfg: WidgetConfig): Int? = if (WidgetOption.PROFILE in options) cfg.profileId else null
+
     /** Extra work before the first frame (e.g. reading AnkiDroid off the main thread). */
-    protected open suspend fun prepare(context: Context) {}
+    protected open suspend fun prepare(context: Context, id: GlanceId) {}
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        prepare(context)
+        prepare(context, id)
         provideContent {
             val cfg = WidgetConfig.from(currentState<Preferences>())
             FushiTheme(cfg.theme) {
-                Content(context, rememberSnapshot(context), cfg)
+                Content(context, rememberSnapshot(context, profileOf(cfg)), cfg)
             }
         }
     }
@@ -259,9 +310,9 @@ internal suspend fun updateWidgetPrefs(
  * store from inside the composition (see [WidgetStore.changes]).
  */
 @Composable
-internal fun rememberSnapshot(context: Context): WidgetSnapshot? {
-    val initial = remember { WidgetStore.load(context) }
-    val flow = remember { WidgetStore.changes(context) }
+internal fun rememberSnapshot(context: Context, profileId: Int? = null): WidgetSnapshot? {
+    val initial = remember(profileId) { WidgetStore.load(context, profileId) }
+    val flow = remember(profileId) { WidgetStore.changes(context, profileId) }
     return flow.collectAsState(initial).value
 }
 
@@ -270,7 +321,12 @@ internal fun rememberSnapshot(context: Context): WidgetSnapshot? {
 // ---------------------------------------------------------------------------
 
 @Composable
-internal fun WidgetRoot(url: String?, action: Action? = null, content: @Composable () -> Unit) {
+internal fun WidgetRoot(
+    url: String?,
+    action: Action? = null,
+    padding: Dp = 12.dp,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     var modifier = GlanceModifier.fillMaxSize().background(GlanceTheme.colors.widgetBackground)
     modifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -278,7 +334,7 @@ internal fun WidgetRoot(url: String?, action: Action? = null, content: @Composab
     } else {
         modifier.cornerRadius(20.dp)
     }
-    modifier = modifier.padding(12.dp)
+    modifier = modifier.padding(padding)
     if (action != null) modifier = modifier.clickable(action)
     else if (url != null) modifier = modifier.clickable(openLink(context, url))
     Box(modifier = modifier, content = content)
@@ -343,15 +399,21 @@ internal fun Cover(media: WidgetMedia, bitmap: Bitmap?, modifier: GlanceModifier
 }
 
 /**
- * Generic "open Fushi" hint. With a [snapshot] the localized `openToSetUp` label wins over
- * [fallback]; pass `null` to show a specific (already localized) empty-state message verbatim.
+ * Generic "open Fushi" hint: the localized `openToSetUp` label. Before the app has pushed any
+ * snapshot ([snapshot] null) a widget may show its own more specific [preLaunch] text instead.
  */
 @Composable
-internal fun SetupHint(snapshot: WidgetSnapshot?, fallback: String, url: String = "fushi://widget/open") {
+internal fun SetupHint(snapshot: WidgetSnapshot?, preLaunch: String? = null, url: String = WidgetLinks.OPEN) {
+    MessageHint(if (snapshot == null && preLaunch != null) preLaunch else snapshot.label("openToSetUp"), url)
+}
+
+/** A widget-filling empty-state [message] (already localized), tapping through to [url]. */
+@Composable
+internal fun MessageHint(message: String, url: String = WidgetLinks.OPEN) {
     WidgetRoot(url = url) {
         Column(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                snapshot?.label("openToSetUp", fallback) ?: fallback,
+                message,
                 maxLines = 4,
                 style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp),
             )
@@ -361,7 +423,7 @@ internal fun SetupHint(snapshot: WidgetSnapshot?, fallback: String, url: String 
 
 @Composable
 internal fun StaleHint(snapshot: WidgetSnapshot) {
-    Label(snapshot.label("openToRefresh", "Open Fushi to refresh"), GlanceTheme.colors.error, size = 11)
+    Label(snapshot.label("openToRefresh"), GlanceTheme.colors.error, size = 11)
 }
 
 /** A progress ring drawn with Canvas (Glance has no arc primitive), tinted with theme colors. */
@@ -437,25 +499,28 @@ internal val MIN_TOUCH: Dp = 48.dp
 
 /** Every placed widget class, for `refreshAll` and the configuration screen. */
 internal object WidgetRegistry {
-    val all: List<GlanceAppWidget> = listOf(
-        ContinueWidget(), TodayWidget(), SrsWidget(), ShelfWidget(), WeekWidget(), ShortcutsWidget(),
-        GoalsWidget(), StreakWidget(), VocabWidget(), NowPlayingWidget(), DownloadsWidget(), OnDeckWidget(),
+    /**
+     * Receiver simple name (manifest `<receiver>`) -> its widget. One entry per receiver: a widget
+     * missing here is never refreshed when Flutter pushes a new snapshot.
+     */
+    private val byReceiver: Map<String, GlanceAppWidget> = linkedMapOf(
+        "ContinueReceiver" to ContinueWidget(),
+        "TodayReceiver" to TodayWidget(),
+        "SrsReceiver" to SrsWidget(),
+        "SrsSmallReceiver" to SrsSmallWidget(),
+        "ShelfReceiver" to ShelfWidget(),
+        "WeekReceiver" to WeekWidget(),
+        "ShortcutsReceiver" to ShortcutsWidget(),
+        "GoalsReceiver" to GoalsWidget(),
+        "StreakReceiver" to StreakWidget(),
+        "VocabReceiver" to VocabWidget(),
+        "NowPlayingReceiver" to NowPlayingWidget(),
+        "DownloadsReceiver" to DownloadsWidget(),
+        "OnDeckReceiver" to OnDeckWidget(),
     )
 
+    val all: List<GlanceAppWidget> = byReceiver.values.toList()
+
     /** Widget instance for an appwidget-provider receiver class name, or null. */
-    fun forReceiver(className: String): GlanceAppWidget? = when (className.substringAfterLast('.')) {
-        "ContinueReceiver" -> all[0]
-        "TodayReceiver" -> all[1]
-        "SrsReceiver" -> all[2]
-        "ShelfReceiver" -> all[3]
-        "WeekReceiver" -> all[4]
-        "ShortcutsReceiver" -> all[5]
-        "GoalsReceiver" -> all[6]
-        "StreakReceiver" -> all[7]
-        "VocabReceiver" -> all[8]
-        "NowPlayingReceiver" -> all[9]
-        "DownloadsReceiver" -> all[10]
-        "OnDeckReceiver" -> all[11]
-        else -> null
-    }
+    fun forReceiver(className: String): GlanceAppWidget? = byReceiver[className.substringAfterLast('.')]
 }

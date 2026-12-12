@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 取 [anchor] 起、到**同层分号**为止的那条声明/语句原文。
 ///
@@ -37,7 +38,6 @@ void main() {
   final File caret = File(
     'lib/src/pages/implementations/reader_fushi/caret.part.dart',
   );
-  final File scripts = File('lib/src/reader/reader_selection_scripts.dart');
 
   test('caret.part.dart：复制键 → 谓词门控 Windows/macOS + 取原生选区 + 写剪贴板', () {
     expect(caret.existsSync(), isTrue, reason: 'caret.part.dart 不存在，路径变了须更新守卫');
@@ -102,7 +102,7 @@ void main() {
     );
     expect(
       statementAt(body, 'final InAppWebViewController? readingSurface'),
-      allOf(contains('_lyricsController'), contains('_controller')),
+      allOf(contains('_lyrics.controller'), contains('_controller')),
     );
     expect(
       body.lastIndexOf('readingSurface'),
@@ -114,7 +114,10 @@ void main() {
   test(
     'reader_selection_scripts.dart：取 window.getSelection 而非 fushiSelection',
     () {
-      final String src = scripts.readAsStringSync();
+      final String src = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_selection_scripts.dart'],
+        engine: const <String>['selection', 'long_press_drag'],
+      );
       final int start = src.indexOf('nativeSelectionTextInvocation');
       expect(
         start,

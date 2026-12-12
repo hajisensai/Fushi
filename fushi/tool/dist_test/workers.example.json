@@ -4,7 +4,7 @@
       "name": "self-win",
       "kind": "local",
       "os": "windows",
-      "capabilities": ["golden", "realdata", "ffmpeg", "chrome", "itest"]
+      "capabilities": ["golden", "realdata", "itest"]
     },
     {
       "name": "self-mac",
@@ -27,8 +27,9 @@
       "host": "fushi@192.168.1.42",
       "os": "linux",
       "slots": 1,
+      "scratchDir": "/var/tmp",
       "path": ["$HOME/flutter/bin", "$HOME/.cargo/bin"],
-      "capabilities": ["ffmpeg"]
+      "capabilities": []
     },
     {
       "name": "friend-win",

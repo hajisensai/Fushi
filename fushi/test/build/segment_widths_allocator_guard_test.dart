@@ -1,8 +1,11 @@
+// tests-for-changes: fushi/lib/src/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 分段控件的段宽分配只走共用分宽一处（BUG-4205）。
@@ -21,13 +24,7 @@ void main() {
   test('segment widths come from the single shared allocator', () {
     const String allocator =
         'lib/src/utils/components/fushi_segment_widths.dart';
-    final List<File> files =
-        Directory('lib/src')
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((File f) => f.path.endsWith('.dart'))
-            .toList(growable: false)
-          ..sort((File a, File b) => a.path.compareTo(b.path));
+    final List<SourceFile> files = dartSourcesUnder('lib/src');
     expectScanScale(
       files.length,
       what: 'lib/src 下的 .dart',
@@ -62,9 +59,9 @@ void main() {
       );
     }
     final List<String> offenders = <String>[];
-    for (final File file in files) {
-      final String path = file.path.replaceAll(r'\', '/');
-      final String source = maskComments(file.readAsStringSync());
+    for (final SourceFile file in files) {
+      final String path = file.path;
+      final String source = file.masked;
       if (path != allocator && equalWidest.hasMatch(source)) {
         offenders.add('$path: equal-width-then-shrink segment layout');
       }

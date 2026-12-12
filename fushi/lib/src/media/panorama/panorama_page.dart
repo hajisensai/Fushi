@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 打开一部作品（由首页按各域既有路径实现）。
 typedef PanoramaOpenWork = Future<void> Function(PanoramaWork work);
@@ -35,7 +36,7 @@ const double kPanoramaPageIdleDrift = 0.4;
 /// 缺字回退 app 界面字体链。一个都没有时只有系统默认一套。
 Future<List<PanoramaFontSet>> panoramaFontSets(AppModel app) async {
   final ReaderSettings settings = ReaderSettings(app.database);
-  await settings.refreshFromDb();
+  await settings.initialise();
   final List<String> body = await AppFontLoader.resolveAndLoadAll(
     settings.customFonts,
   );
@@ -64,7 +65,7 @@ final AutoDisposeFutureProvider<PanoramaLibrary> panoramaLibraryProvider =
       SrsDbStore? srs;
       try {
         srs = await ref.watch(srsStoreProvider.future);
-      } catch (e, s) {
+      } on Exception catch (e, s) {
         // 复习库打不开：照样出封面，只是没有词（记日志，不静默）。
         ErrorLogService.instance.log('panoramaLibraryProvider.srs', e, s);
         srs = null;
@@ -318,16 +319,19 @@ class PanoramaCinematicPage extends ConsumerStatefulWidget {
       _PanoramaCinematicPageState();
 }
 
-class _PanoramaCinematicPageState extends ConsumerState<PanoramaCinematicPage> {
+class _PanoramaCinematicPageState extends ConsumerState<PanoramaCinematicPage>
+    with StateResourceScope<PanoramaCinematicPage> {
   bool _chrome = true;
   Timer? _hide;
 
   @override
   void initState() {
     super.initState();
-    _hide = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _chrome = false);
-    });
+    _hide = ownTimer(
+      Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _chrome = false);
+      }),
+    );
   }
 
   @override

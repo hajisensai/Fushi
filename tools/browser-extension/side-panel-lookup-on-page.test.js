@@ -25,6 +25,15 @@ const SIDE_PANEL = fs.readFileSync(path.join(__dirname, 'side-panel.js'), 'utf8'
 const DICT_MEDIA = fs.readFileSync(path.join(__dirname, 'vendor', 'dict-media.js'), 'utf8');
 // manifest / side-panel.html 里 auto-read.js 与两侧脚本同世界加载（查词后自动朗读）。
 const AUTO_READ = fs.readFileSync(path.join(__dirname, 'auto-read.js'), 'utf8');
+// auto-read.js 的请求由 vendor/popup.js 的 wordAudioRequestOf 构造（BUG-5946，运行时 popup.js
+// 先于 auto-read.js 加载）。本沙箱不加载整份 popup.js（见下方 renderPopup 缺席的用例），只切出
+// 这一个函数。
+const WORD_AUDIO_REQUEST_OF = (() => {
+  const popup = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
+  const start = popup.indexOf('function wordAudioRequestOf(');
+  const end = popup.indexOf('\n}\n', start);
+  return popup.slice(start, end + 2) + '\nwindow.fushiWordAudioRequestOf = wordAudioRequestOf;\n';
+})();
 // side-panel.html 里 popup-size.js 排在最前（side-panel.js 的 applyLookupBox 直接调它）。
 const POPUP_SIZE = fs.readFileSync(path.join(__dirname, 'popup-size.js'), 'utf8');
 
@@ -202,8 +211,10 @@ function loadContent(lookupExtras, respondOverride) {
     __fushiPlayWordAudioUrl(url) { played.push(url); return Promise.resolve(true); },
   };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });
+  vm.runInContext(WORD_AUDIO_REQUEST_OF, sandbox, { filename: 'popup.js#wordAudioRequestOf' });
   vm.runInContext(AUTO_READ, sandbox, { filename: 'auto-read.js' });
   vm.runInContext(POPUP_SIZE, sandbox, { filename: 'popup-size.js' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'nested-popup-host.js'), 'utf8'), sandbox);
@@ -523,10 +534,12 @@ function loadSidePanel(storedSettings, tabReply, lookupReply) {
   };
   sandbox.window.window = sandbox.window;
   sandbox.self = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(POPUP_SIZE, sandbox, { filename: 'popup-size.js' });
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(SIDE_PANEL, sandbox, { filename: 'side-panel.js' });
+  vm.runInContext(WORD_AUDIO_REQUEST_OF, sandbox, { filename: 'popup.js#wordAudioRequestOf' });
   vm.runInContext(AUTO_READ, sandbox, { filename: 'auto-read.js' });
   const container = created.find((el) => el.id === 'entries-container');
   assert.ok(container, 'side-panel.js 必须建出 #entries-container 查词容器');

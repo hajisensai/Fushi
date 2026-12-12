@@ -6,7 +6,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceMusic, kStatSourceVideo;
+    show FushiDatabase, kStatSourceBook, kStatSourceMusic, kStatSourceVideo;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
@@ -20,8 +20,9 @@ import 'package:fushi/src/floating_ball/screen_ocr_card_frame.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/stats/study_lookup_recorder.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
@@ -46,6 +47,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
@@ -54,6 +56,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 // 弹窗条目统一为共享的 [DictionaryPopupEntry]（见 dictionary_popup_controller.dart）；
 // 旧的 NestedPopupEntry / _PopupStackItem 两份重复类型已收口为它一个。
@@ -104,6 +107,9 @@ mixin DictionaryPageMixin {
   /// exposes it through this getter.
   AppModel get mixinAppModel;
 
+  /// 本 mixin 读写偏好的唯一取用口。
+  PreferencesRepository get _mixinPrefs => mixinAppModel.prefsRepo;
+
   /// The active ThemeData. Used to determine dark/light mode for popups.
   ThemeData get mixinTheme;
 
@@ -118,10 +124,11 @@ mixin DictionaryPageMixin {
 
   /// 本页所属的功能模块：「底部停靠」按模块细分开关听哪一个
   /// （[AppModel.popupBottomDockedFor]）、「制卡后行为」听哪一行
-  /// （[afterMiningPopupAction]）。默认 `null` = 停靠听非模块宿主的开关、制卡后行为
-  /// 归查词那行（查词页 / 外部弹窗）；视频页、texthooker、悬浮歌词宿主（按请求来源）
-  /// 覆写。与 `BaseSourcePageState` 的同名钩子对称。
-  ModuleId? get lookupHostModule => null;
+  /// （[afterMiningPopupAction]）。`null` = 停靠听非模块宿主的开关、制卡后行为归查词
+  /// 那行（查词页 / 外部弹窗 / SRS 卡片查词）。抽象、没有默认值：每个宿主都要显式
+  /// 回答「我属于哪个模块」——此前默认 `null`，手机遥控页（控制的是电脑上的视频）漏写，
+  /// 制卡后行为落到了查词那一行。与 `BaseSourcePageState` 的同名钩子对称。
+  ModuleId? get lookupHostModule;
 
   /// 宿主此刻要求查词弹窗强制底部停靠（不看「底部停靠」开关）。视频页竖屏时覆写为
   /// true：屏幕只有手机宽，跟随选区的小窗会挡住当前那句字幕，改成从底部升起的半屏卡
@@ -141,7 +148,9 @@ mixin DictionaryPageMixin {
       lookupHostForcesBottomDock ||
       mixinAppModel.popupBottomDockedFor(lookupHostModule);
 
-  /// BUG-1269：本页的快捷键作用域。非空即启用「弹窗内输入交回宿主」的桥。
+  /// BUG-1269：本页的快捷键作用域。非空时「弹窗内输入交回宿主」的桥除了弹窗自己的
+  /// 四个动作，还交回本页的 [dictionaryPopupForwardedActions]；为空时桥只交回弹窗自己
+  /// 的键（BUG-5968）。
   ///
   /// 词典弹窗是纯原生 WebView：指针落在它上面时，键盘与鼠标事件只存在于弹窗 DOM
   /// 里，宿主的 Flutter `Focus` / `Listener` 一个都收不到。点词后弹窗恰好贴在光标旁，
@@ -149,7 +158,7 @@ mixin DictionaryPageMixin {
   ///
   /// 与 `BaseSourcePage` 的同名钩子是同一套契约（两个宿主各建一次
   /// [DictionaryPopupLayer]，此处保持对称）。
-  ShortcutScope? get dictionaryPopupInputScope => null;
+  ShortcutSurface? get dictionaryPopupInputSurface => null;
 
   /// 本页面在弹窗可见时真正派发「点＋制卡」的键盘动作，只用于给「＋」写快捷键提示。
   /// null = 本页没有键盘制卡派发 → 不提示。与 `BaseSourcePage` 的同名钩子对称。
@@ -159,21 +168,21 @@ mixin DictionaryPageMixin {
   Set<ShortcutAction> get dictionaryPopupForwardedActions =>
       const <ShortcutAction>{};
 
-  /// 当前要下发给弹窗的输入表。作用域缺席时为空表——空表**仍会**注入，用来清掉热槽
-  /// WebView 上残留的旧表。
+  /// 当前要下发给弹窗的输入表：恒含弹窗自己四个动作的键；作用域缺席时只有它们。
+  /// 每次都注入，顺带清掉热槽 WebView 上残留的旧表。
   DictionaryPopupInputSpec get dictionaryPopupInputSpec =>
-      dictionaryPopupInputScope == null
-      ? const DictionaryPopupInputSpec()
-      : dictionaryPopupInputSpecFor(
-          registry: mixinAppModel.shortcutRegistry,
-          actions: dictionaryPopupForwardedActions,
-        );
+      dictionaryPopupInputSpecFor(
+        registry: mixinAppModel.shortcutRegistry,
+        actions: dictionaryPopupInputSurface == null
+            ? const <ShortcutAction>{}
+            : dictionaryPopupForwardedActions,
+      );
 
   /// 弹窗回传 token 的落地点。
   ///
   /// 默认 no-op：本 mixin 的关栈入口（[popNestedPopupAt]）需要调用方持有的
   /// [DictionaryPopupController]，mixin 自身拿不到，故不在这里替宿主决定怎么关。
-  /// 声明了 [dictionaryPopupInputScope] 的宿主必须覆写它（视频页覆写成「只关顶层」，
+  /// 声明了 [dictionaryPopupInputSurface] 的宿主必须覆写它（视频页覆写成「只关顶层」，
   /// 与 `guardVideoShortcutsWithPopupDismiss` 同一执行体）。用
   /// [resolveDictionaryPopupInputToken] 把 token 解析成动作——那与键盘路径是同一个
   /// `resolve*`，改键对两条路径同时生效。
@@ -181,6 +190,24 @@ mixin DictionaryPageMixin {
   /// 返回**本次是否真的执行了**动作（BUG-2031：鼠标那条路靠它决定要不要认领这次
   /// 按下）。默认 no-op 故恒 false。
   bool onDictionaryPopupInputToken(String token) => false;
+
+  /// 弹窗回传 token 在本 mixin 宿主上的统一入口：本 mixin 建的嵌套层与自己建弹窗层的
+  /// 宿主（安卓独立查词窗 `PopupDictionaryPage`）都接这一个，弹窗自己四个动作的键在
+  /// 弹窗持焦时也回得到 Dart（BUG-5968）。
+  ///
+  /// BUG-2627：对话框期间（选择句子上下文 / 已制卡动作 / 打开卡片）弹窗虽被停靠屏外却
+  /// 仍然挂载，DOM 还可能拿着系统键盘焦点——一个被绑的键就能把对话框**背后**的整条
+  /// 浮层栈关掉（连带清空制卡草稿）。与 barrier 和浮层可见性共用同一道门
+  /// （[lookupPopupHiddenByDialog]）：对话框期间这条通道不落地。
+  void routeDictionaryPopupHostInputToken(String token) {
+    if (lookupPopupHiddenByDialog) return;
+    routeDictionaryPopupInputToken(
+      registry: mixinAppModel.shortcutRegistry,
+      token: token,
+      hostSurface: dictionaryPopupInputSurface,
+      onHostToken: onDictionaryPopupInputToken,
+    );
+  }
 
   /// 指针落在**弹窗矩形之外**、按下鼠标非主键（挂在 [LookupDismissBarrier] 上）。
   ///
@@ -192,13 +219,20 @@ mixin DictionaryPageMixin {
   /// 祖先不被后代 opaque 排除（实测派发序列 `[barrier, root]`），故本入口必须认领
   /// 这次按下，否则一次侧键 = 关词典 + 退出整页，与键盘 Esc 分叉。
   void onDismissBarrierNonPrimaryButton(PointerDownEvent event) {
+    // 与弹窗表面回传同一个落地（[routeDictionaryPopupInputToken]）：没声明界面的宿主
+    // （复习页、texthooker、远程视频……）那里弹窗动作的鼠标键也在这一半生效。
     dispatchClaimedMouseAction(event, () {
       final String? token = dictionaryPopupPointerToken(
         buttons: event.buttons,
         spec: dictionaryPopupInputSpec,
       );
       if (token == null) return false;
-      return onDictionaryPopupInputToken(token);
+      return routeDictionaryPopupInputToken(
+        registry: mixinAppModel.shortcutRegistry,
+        token: token,
+        hostSurface: dictionaryPopupInputSurface,
+        onHostToken: onDictionaryPopupInputToken,
+      );
     });
   }
 
@@ -252,7 +286,7 @@ mixin DictionaryPageMixin {
     required String matched,
   }) async {
     final ScreenOcrCardImage? source = miningCardImage;
-    if (source == null || !mixinAppModel.prefsRepo.screenOcrCardImage) {
+    if (source == null || !_mixinPrefs.screenOcrCardImage) {
       return AdvancedMiningSections.none;
     }
     return AdvancedMiningSections(
@@ -282,10 +316,12 @@ mixin DictionaryPageMixin {
       .afterMiningPopupAction(afterMiningPopupModuleFor(lookupHostModule));
 
   /// 制卡后按「关闭弹窗、不续播」关栈之前调用：撤掉「因查词暂停」的标记、保持暂停，
-  /// 随后的关栈汇聚点（`onPop(0)`）就不会续播。默认无事可做；会因查词暂停播放的
-  /// 宿主（视频页 / 网页视频页 / 悬浮歌词查词宿主）覆写。
+  /// 随后的关栈汇聚点（`onPop(0)`）就不会续播。
+  ///
+  /// 故意不给默认实现（同 `BaseSourcePageState.dropLookupPauseMark`）：每个宿主都要
+  /// 显式声明查词时有没有按住播放，漏写编译不过，而不是静默续播。
   @protected
-  void dropLookupPauseMark() {}
+  void dropLookupPauseMark();
 
   /// 「制卡前调整·选择句子上下文」里**手改某一句文本**（视频/首页查词车道）：把 [slot]
   /// （上文/当前/下文）第 index 句的文本改成给定文本，写回本表面会话级制卡草稿。
@@ -392,16 +428,20 @@ mixin DictionaryPageMixin {
     FavoriteLookupContext? Function()? lookupContext,
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) => mixinAppModel.moduleVisibility.isEnabled(ModuleId.cardCreation)
-      ? (int entryIndex, String matched, String expression, String reading) =>
-            _openAdvancedMiningDialog(
-              webViewKey: webViewKey,
-              entryIndex: entryIndex,
-              matched: matched,
-              expression: expression,
-              reading: reading,
-              lookupContext: lookupContext ?? () => favoriteLookupContext,
-              sentenceSection: sentenceSection,
-            )
+      ? (
+          int entryIndex,
+          String matched,
+          String expression,
+          WordAudioRequest wordAudio,
+        ) => _openAdvancedMiningDialog(
+          webViewKey: webViewKey,
+          entryIndex: entryIndex,
+          matched: matched,
+          expression: expression,
+          wordAudio: wordAudio,
+          lookupContext: lookupContext ?? () => favoriteLookupContext,
+          sentenceSection: sentenceSection,
+        )
       : null;
 
   /// 「高级制卡」（视频 / 首页查词车道）：点某词条的「高级制卡」→ 弹 **app 原生顶层
@@ -419,7 +459,7 @@ mixin DictionaryPageMixin {
     required int entryIndex,
     required String matched,
     required String expression,
-    required String reading,
+    required WordAudioRequest wordAudio,
     required FavoriteLookupContext? Function() lookupContext,
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) async {
@@ -459,24 +499,23 @@ mixin DictionaryPageMixin {
           expression: expression.isEmpty ? null : expression,
           deck: deck,
           fields: fields,
-          layout: ref.read(appProvider).advancedMiningLayout,
-          setLayout: ref.read(appProvider).setAdvancedMiningLayout,
+          layout: ref.read(preferencesRepositoryProvider).advancedMiningLayout,
+          setLayout: ref
+              .read(preferencesRepositoryProvider)
+              .setAdvancedMiningLayout,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
               : buildAdvancedMiningWordAudioSection(
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
-                        expression,
-                        reading.isEmpty ? expression : reading,
-                        matched: matched,
+                        wordAudio,
                       ) ??
                       const <Map<String, String>>[],
                   refreshSource: (int sourceIndex) async =>
                       await webViewKey.webViewState
                           ?.listWordAudioChoicesForSource(
-                            expression,
-                            reading.isEmpty ? expression : reading,
+                            wordAudio,
                             sourceIndex,
                           ) ??
                       const <Map<String, String>>[],
@@ -505,7 +544,7 @@ mixin DictionaryPageMixin {
   }
 
   // 今日统计 dateKey 走 stat_activity 的权威实现（statTodayKey），不在此重复格式化。
-  String _statTodayKey() => statTodayKey();
+  String _statTodayKey() => statTodayKey(_mixinPrefs.statCalendar);
 
   // ---------------------------------------------------------------------------
   // Concrete helpers
@@ -535,8 +574,8 @@ mixin DictionaryPageMixin {
     // 随界面大小放大（同 base 的 popupMaxWidth/Height）。Phase B 拖把手时用预览态
     // [_popupResizePreview] 临时覆盖偏好实时预览（松手落库，见 [_onMixinPopupResizeEnd]）。
     final double preferredMaxHeight =
-        (_popupResizePreview?.height ?? mixinAppModel.popupMaxHeight) *
-        mixinAppModel.appUiScale;
+        (_popupResizePreview?.height ?? _mixinPrefs.popupMaxHeight) *
+        mixinAppModel.themeNotifier.appUiScale;
     final double effectiveMaxHeight = _popupResizePreview != null
         ? preferredMaxHeight
         : (autoFitHeight ?? preferredMaxHeight)
@@ -557,8 +596,8 @@ mixin DictionaryPageMixin {
       screen: screen,
       bottomDocked: _popupBottomDocked,
       maxWidth:
-          (_popupResizePreview?.width ?? mixinAppModel.popupMaxWidth) *
-          mixinAppModel.appUiScale,
+          (_popupResizePreview?.width ?? _mixinPrefs.popupMaxWidth) *
+          mixinAppModel.themeNotifier.appUiScale,
       maxHeight: forcedDock
           ? lookupHostDockedHeight(screen)
           : effectiveMaxHeight,
@@ -596,8 +635,8 @@ mixin DictionaryPageMixin {
   void _onMixinPopupResizeStart() {
     setState(() {
       _popupResizePreview = LookupSize(
-        mixinAppModel.popupMaxWidth,
-        mixinAppModel.popupMaxHeight,
+        _mixinPrefs.popupMaxWidth,
+        _mixinPrefs.popupMaxHeight,
       );
       _popupResizeAnchorTopLeft = _topPopupAnchoredRect?.topLeft;
       _popupResizeAnchorSelection = _topPopupSelectionRect;
@@ -609,14 +648,14 @@ mixin DictionaryPageMixin {
   void _onMixinPopupResizeUpdate(Offset deltaPx) {
     final LookupSize base =
         _popupResizePreview ??
-        LookupSize(mixinAppModel.popupMaxWidth, mixinAppModel.popupMaxHeight);
+        LookupSize(_mixinPrefs.popupMaxWidth, _mixinPrefs.popupMaxHeight);
     setState(() {
       _popupResizePreview = resolveDraggedLookupSize(
         currentBaseWidth: base.width,
         currentBaseHeight: base.height,
         deltaWidthPx: deltaPx.dx,
         deltaHeightPx: deltaPx.dy,
-        uiScale: mixinAppModel.appUiScale,
+        uiScale: mixinAppModel.themeNotifier.appUiScale,
       );
     });
   }
@@ -626,8 +665,8 @@ mixin DictionaryPageMixin {
     final LookupSize? committed = _popupResizePreview;
     setState(() => _popupResizePreview = null);
     if (committed != null) {
-      mixinAppModel.setPopupMaxWidth(committed.width);
-      mixinAppModel.setPopupMaxHeight(committed.height);
+      _mixinPrefs.setPopupMaxWidth(committed.width);
+      _mixinPrefs.setPopupMaxHeight(committed.height);
     }
   }
 
@@ -670,7 +709,7 @@ mixin DictionaryPageMixin {
 
   /// 弹窗查词的数据源注入点：首查（[pushNestedPopup]）、加载更多（[loadMoreForEntry]）
   /// 与原地跳转（[navigatePopupInPlace]）三处都只走这里。默认走本机
-  /// [AppModel.searchDictionary]（含它自己的远端优先分支），行为与从前一致；手机字幕
+  /// [DictionaryLookupService.lookup]（含它自己的远端优先分支），行为与从前一致；手机字幕
   /// 遥控器覆写成「只问钉住的那台电脑」，嵌套查词 / 原地跳转 / 加载更多随之同源。
   @protected
   ///
@@ -680,33 +719,33 @@ mixin DictionaryPageMixin {
     required String term,
     required int maximumTerms,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  }) => mixinAppModel.searchDictionaryWithRuby(
-    searchTerm: term,
-    rubySpans: rubySpans,
-    searchWithWildcards: true,
-    overrideMaximumTerms: maximumTerms,
-  );
+  }) => ref
+      .read(dictionaryLookupProvider)
+      .lookup(
+        LookupQuery(
+          rawTerm: term,
+          maxTerms: maximumTerms,
+          wildcards: true,
+          rubySpans: rubySpans,
+        ),
+      );
 
   /// 自动发音的播放注入点（[autoReadWord] 解析 + 播放的那一步）。默认走本机音频源
   /// [autoReadWordUnified]；查词结果来自别的设备时覆写成问那台设备要发音。返回是否
   /// 真的开始播放（去重窗口靠它，BUG-1127）。
   @protected
   ///
-  /// [matched] 是查词命中原文：词头带替换写法时本机 TTS 兜底念它（反馈 WJFhjUGaTn，
-  /// 见 `wordAudioTtsText`）。
+  /// [request] 是整个词条上下文（BUG-5946）：命中原文与词典名决定本机 TTS 兜底念什么、
+  /// 用什么语言念。
   Future<bool> playPopupWordAudio(
-    String expression,
-    String reading,
-    DictionaryPopupWebViewState? Function()? popupState, {
-    String matched = '',
-  }) => autoReadWordUnified(
+    WordAudioRequest request,
+    DictionaryPopupWebViewState? Function()? popupState,
+  ) => autoReadWordUnified(
     mixinAppModel,
-    expression,
-    reading,
+    request,
     playInWebView: popupState == null
         ? null
         : DictionaryPopupWebViewState.lazyWordAudioPlayer(popupState),
-    matched: matched,
   );
 
   /// 弹窗词典侧资源（样式 / 媒体 / ♪）的来源，透传给每一层 [DictionaryPopupLayer]。
@@ -728,8 +767,7 @@ mixin DictionaryPageMixin {
   ) async {
     final ScreenOcrCardImage? source = miningCardImage;
     if (source == null) return null;
-    final AppModel model = mixinAppModel;
-    if (!model.prefsRepo.screenOcrCardImage) return null;
+    if (!_mixinPrefs.screenOcrCardImage) return null;
     final ScreenOcrCardImagePlan plan = resolveScreenOcrCardImagePlan(
       overrides,
     );
@@ -739,12 +777,12 @@ mixin DictionaryPageMixin {
       case ScreenOcrCardImageKind.auto:
         return writeScreenOcrCardImage(
           source,
-          imageTier: model.miningImageQuality,
+          imageTier: _mixinPrefs.miningImageQuality,
         );
       case ScreenOcrCardImageKind.crop:
         return writeScreenOcrCardImage(
           source,
-          imageTier: model.miningImageQuality,
+          imageTier: _mixinPrefs.miningImageQuality,
           crop: plan.crop,
           mosaic: plan.mosaic,
         );
@@ -770,6 +808,7 @@ mixin DictionaryPageMixin {
     return CrossAppAudioCapture.instance.prepareSentenceAudio(
       snapshot,
       overrides: overrides,
+      audioFormat: _mixinPrefs.miningAudioFormat,
     );
   }
 
@@ -781,8 +820,8 @@ mixin DictionaryPageMixin {
     final ScreenOcrCardImage? frameSource = miningCardImage;
     if (frameSource != null &&
         screenOcrCardFrameNeeded(
-          cardImageEnabled: mixinAppModel.prefsRepo.screenOcrCardImage,
-          frameOnMine: mixinAppModel.prefsRepo.screenOcrCardFrameOnMine,
+          cardImageEnabled: _mixinPrefs.screenOcrCardImage,
+          frameOnMine: _mixinPrefs.screenOcrCardFrameOnMine,
           overrides: overrides,
         )) {
       if (!mounted) return const MinePopupResult.cancelled();
@@ -948,7 +987,7 @@ mixin DictionaryPageMixin {
     return MinePopupResult.failed(outcome, message: described.message);
   }
 
-  /// Resolves and plays the audio for [expression] / [reading]. [popupState]
+  /// Resolves and plays the audio for the entry [request]. [popupState]
   /// looks up the WebView of the popup layer this lookup rendered into (when
   /// this surface renders results in a popup): auto-read then plays through its
   /// own `<audio>` element — the unified fast path shared with the manual ♪
@@ -957,23 +996,25 @@ mixin DictionaryPageMixin {
   /// may not have mounted its state yet (BUG-5278). Null (e.g. an inline
   /// full-page view with no popup WebView) falls back to the Dart player.
   Future<void> autoReadWord(
-    String expression,
-    String reading, {
+    WordAudioRequest request, {
     DictionaryPopupWebViewState? Function()? popupState,
-    String matched = '',
   }) async {
     await LookupAutoReadCoordinator.instance.runAutomatic(
-      expression: expression,
-      reading: reading,
-      play: () =>
-          playPopupWordAudio(expression, reading, popupState, matched: matched),
+      expression: request.expression,
+      reading: request.reading,
+      play: () => playPopupWordAudio(request, popupState),
     );
   }
 
-  /// Checks whether a card for [expression] / [reading] already exists in Anki.
-  Future<bool> checkDuplicate(String expression, String reading) async {
+  /// Checks whether a card for [expression] / [reading] already exists in Anki
+  /// （[overrides] 非 null = 按制卡方案问「这种卡」，拍板台 b1JDe8McbS）。
+  Future<bool> checkDuplicate(
+    String expression,
+    String reading, [
+    MiningRequestOverrides? overrides,
+  ]) async {
     final repo = ref.read(ankiRepositoryProvider);
-    return repo.isDuplicate(expression, reading);
+    return repo.isDuplicateFor(expression, reading, overrides);
   }
 
   /// TODO-614：当用户把覆写范围设为「全部」（[AnkiOverwriteScope.all]）时，按与查重
@@ -1026,6 +1067,7 @@ mixin DictionaryPageMixin {
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
       openChooser: openChooser,
+      overrides: MiningRequestOverrides.readFrom(fields),
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
@@ -1155,9 +1197,10 @@ mixin DictionaryPageMixin {
   ) async {
     try {
       final ({String key, String? title})? origin = minedSentenceOrigin;
-      await mixinAppModel.database.addMinedSentence(
+      final FushiDatabase db = mixinAppModel.database;
+      await db.addMinedSentence(
         source: dictionarySourceType,
-        dateKey: _statTodayKey(),
+        dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
         bookKey: origin?.key,
         documentTitle: origin?.title,
         expression: fields['expression'] ?? '',
@@ -1221,6 +1264,8 @@ mixin DictionaryPageMixin {
       sectionIndex: favContext?.sectionIndex,
       normCharOffset: favContext?.normCharOffset,
       normCharLength: favContext?.normCharLength,
+      primarySubtitle: favContext?.subtitleTracks?.primary,
+      secondarySubtitle: favContext?.subtitleTracks?.secondary,
     );
     FushiToast.show(
       msg: t.word_favorite_added,
@@ -1323,7 +1368,7 @@ mixin DictionaryPageMixin {
   }) {
     // 真实空结果收成「未找到」空态的高度，否则按内容测量（见 layoutAutoFitHeight）。
     final double emptyHeight =
-        kLookupPopupEmptyHeight * mixinAppModel.appUiScale;
+        kLookupPopupEmptyHeight * mixinAppModel.themeNotifier.appUiScale;
     final double? fitHeight = entry.layoutAutoFitHeight(
       emptyHeight: emptyHeight,
     );
@@ -1387,6 +1432,8 @@ mixin DictionaryPageMixin {
       child: _wrapPopupContent(
         wrapContent,
         DictionaryPopupLayer(
+          // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
+          shortcutRouting: DictionaryPopupShortcutRouting.stack,
           result: entry.result,
           restoreScrollTop: entry.restoreScrollTop,
           lookupSession: entry.lookupSession,
@@ -1405,19 +1452,9 @@ mixin DictionaryPageMixin {
           // BUG-1269：弹窗是原生 WebView，指针落上去后宿主收不到键盘/鼠标——把宿主
           // 声明的那些输入交回来（表由注册表当前绑定实时导出，改键立即跟随）。
           inputSpec: dictionaryPopupInputSpec,
-          // BUG-2627：对话框期间（选择句子上下文 / 已制卡动作 / 打开卡片）弹窗
-          // 虽被停靠屏外却仍然挂载，DOM 还可能拿着系统键盘焦点——一个被绑的键就
-          // 能把对话框**背后**的整条浮层栈关掉（连带清空制卡草稿），而用户在对话
-          // 框里什么都看不见。与 barrier（[shouldShowLookupDismissBarrier]）和浮层
-          // 可见性（[parkedPopupLayer] 的 `visible`）共用同一道门：对话框期间这条
-          // 通道也不许落地。
           mineShortcutAction: dictionaryPopupMineShortcutAction,
-          onHostInputToken: dictionaryPopupInputScope == null
-              ? null
-              : (String token) {
-                  if (lookupPopupHiddenByDialog) return;
-                  onDictionaryPopupInputToken(token);
-                },
+          // 对话框期间不落地（BUG-2627），门在 [routeDictionaryPopupHostInputToken] 里。
+          onHostInputToken: routeDictionaryPopupHostInputToken,
           // TODO-407②：平台/偏好级"滑动关闭"开关（Windows/Linux 默认 false）。
           enableSwipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
           // BUG-2770：触摸 / 触控笔滑关未设置时所有平台默认开（鼠标仍按上一行）。
@@ -1480,14 +1517,17 @@ mixin DictionaryPageMixin {
               return;
             }
             final double preferredMaxHeight =
-                mixinAppModel.popupMaxHeight * mixinAppModel.appUiScale;
+                _mixinPrefs.popupMaxHeight *
+                mixinAppModel.themeNotifier.appUiScale;
             // JS 上报的视口是 WebView 的布局高度，对应的外壳是
             // [fullPopupHeight]（WebView 按它布局），不是裁剪后的 pos.height。
             final double nextHeight = resolveAutoFitPopupHeight(
               currentPopupHeight: fullPopupHeight,
               contentHeight: contentHeight,
               viewportHeight: viewportHeight,
-              minHeight: kLookupPopupMinHeight * mixinAppModel.appUiScale,
+              minHeight:
+                  kLookupPopupMinHeight *
+                  mixinAppModel.themeNotifier.appUiScale,
               maxHeight: preferredMaxHeight,
             );
             if ((nextHeight - (entry.autoFitHeight ?? pos.height)).abs() < 1) {
@@ -1623,8 +1663,8 @@ mixin DictionaryPageMixin {
           crossAppAudio: miningAudioSnapshot,
           headerWidget: buildPopupHeaderFor(index),
           topBarScale: dictionaryPopupTopBarScale(
-            appUiScale: mixinAppModel.popupUiScale,
-            dictionaryFontSize: mixinAppModel.dictionaryFontSize,
+            appUiScale: mixinAppModel.popupDictionary.popupUiScale,
+            dictionaryFontSize: _mixinPrefs.dictionaryFontSize,
           ),
         ),
       ),
@@ -1845,7 +1885,7 @@ mixin DictionaryPageMixin {
       return 0;
     }
     if (result.entries.isNotEmpty) {
-      mixinAppModel.addToSearchHistory(
+      mixinAppModel.mediaHistoryRepo.addToSearchHistory(
         historyKey: DictionaryMediaType.instance.uniqueKey,
         searchTerm: trimmed,
       );
@@ -1855,10 +1895,8 @@ mixin DictionaryPageMixin {
         final first = result.entries.first;
         if (first.word.isNotEmpty) {
           autoReadWord(
-            first.word,
-            first.reading,
+            WordAudioRequest.fromEntry(first),
             popupState: () => entry.webViewKey.webViewState,
-            matched: lookupEntryMatchedText(first),
           );
         }
       }
@@ -1968,7 +2006,7 @@ mixin DictionaryPageMixin {
       final bool empty = result.entries.isEmpty && result.kanjiResults.isEmpty;
       if (empty && refineSource == null) return;
       if (!empty) {
-        mixinAppModel.addToSearchHistory(
+        mixinAppModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: DictionaryMediaType.instance.uniqueKey,
           searchTerm: trimmed,
         );
@@ -1990,10 +2028,8 @@ mixin DictionaryPageMixin {
         final DictionaryEntry first = result.entries.first;
         if (first.word.isNotEmpty) {
           autoReadWord(
-            first.word,
-            first.reading,
+            WordAudioRequest.fromEntry(first),
             popupState: () => entry.webViewKey.webViewState,
-            matched: lookupEntryMatchedText(first),
           );
         }
       }

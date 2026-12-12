@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/srs/kanji_strokes.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_card_translation_blur.dart';
@@ -75,6 +76,9 @@ enum SrsCardTextAlign {
   );
 }
 
+/// [SrsCardAppearance.rubyColor] 的「跟随弱化文字色」哨兵（全透明黑不是可选的注音色）。
+const int kSrsCardRubyColorFollow = 0;
+
 /// 卡面外观设置。默认值 = 模板默认外观（不注入任何覆盖时的样子）。
 @immutable
 class SrsCardAppearance {
@@ -105,6 +109,8 @@ class SrsCardAppearance {
     this.separateFrontSize = false,
     this.frontTextScale = 1.0,
     this.frontTermScale = 1.0,
+    this.kanjiStrokeOrder = false,
+    this.rubyColor = kSrsCardRubyColorFollow,
   });
 
   /// [glossaryDictLimit] 的上限（UI 只给 全部 / 前 2 本 / 前 3 本）。
@@ -210,6 +216,20 @@ class SrsCardAppearance {
   /// 正面词条字号倍率，[separateFrontSize] 开时生效。
   final double frontTermScale;
 
+  /// 背面词条旁画汉字笔顺格（KanjiVG，逐笔动画带序号，复合词依次播，点格重播；拍板台
+  /// MrB2IVwbj_）。默认关；开着时数据按需下载一次（`kanji_stroke_library.dart`）。原生卡面
+  /// 与模板卡面（宿主类 `fushi-srs-kanji-strokes`）同一个开关；导出到 Anki 的模板改由词条
+  /// 区块的 `strokes` 选项打开（模板里没有宿主注入）。
+  final bool kanjiStrokeOrder;
+
+  /// 注音（卡片自带的 ruby：词条与例句汉字头顶的读音）颜色，不透明 ARGB；
+  /// [kSrsCardRubyColorFollow] = 跟随卡面的弱化文字色（`--fushi-srs-fg-muted`，默认）。
+  /// 只改颜色，不碰读音来源。
+  final int rubyColor;
+
+  /// 注音颜色是否跟随弱化文字色。
+  bool get followsRubyColor => rubyColor == kSrsCardRubyColorFollow;
+
   /// 正面实际用的正文倍率。
   double get effectiveFrontTextScale =>
       separateFrontSize ? frontTextScale : textScale;
@@ -245,6 +265,8 @@ class SrsCardAppearance {
     bool? separateFrontSize,
     double? frontTextScale,
     double? frontTermScale,
+    bool? kanjiStrokeOrder,
+    int? rubyColor,
   }) => SrsCardAppearance(
     textScale: textScale ?? this.textScale,
     termScale: termScale ?? this.termScale,
@@ -272,6 +294,8 @@ class SrsCardAppearance {
     separateFrontSize: separateFrontSize ?? this.separateFrontSize,
     frontTextScale: frontTextScale ?? this.frontTextScale,
     frontTermScale: frontTermScale ?? this.frontTermScale,
+    kanjiStrokeOrder: kanjiStrokeOrder ?? this.kanjiStrokeOrder,
+    rubyColor: rubyColor ?? this.rubyColor,
   );
 
   static double _num(Object? v, double fallback, double min, double max) =>
@@ -281,6 +305,12 @@ class SrsCardAppearance {
 
   static int _int(Object? v, int fallback, int max) =>
       v is int && v >= 0 && v <= max ? v : fallback;
+
+  /// 注音颜色：只认「跟随」或不透明 ARGB（半透明 / 越界 / 非整数一律回到跟随）。
+  static int _rubyColor(Object? v) =>
+      v is int && (v == kSrsCardRubyColorFollow || (v >> 24) == 0xFF)
+      ? v
+      : kSrsCardRubyColorFollow;
 
   /// 从偏好 JSON 读；坏值 / 缺项一律按默认值，绝不抛。
   factory SrsCardAppearance.fromJson(Object? json) {
@@ -342,6 +372,8 @@ class SrsCardAppearance {
         minTermScale,
         maxTermScale,
       ),
+      kanjiStrokeOrder: _bool(json['kanjiStrokeOrder'], d.kanjiStrokeOrder),
+      rubyColor: _rubyColor(json['rubyColor']),
     );
   }
 
@@ -381,6 +413,8 @@ class SrsCardAppearance {
     'separateFrontSize': separateFrontSize,
     'frontTextScale': frontTextScale,
     'frontTermScale': frontTermScale,
+    'kanjiStrokeOrder': kanjiStrokeOrder,
+    'rubyColor': rubyColor,
   };
 
   String encode() => jsonEncode(toJson());
@@ -441,6 +475,11 @@ Map<String, Color> srsCardPaletteVars(
   '--fushi-srs-highlight': s.primary.withValues(alpha: dark ? 0.34 : 0.26),
 };
 
+/// 注音实际用的颜色：跟随时 = 卡面弱化文字色（[scheme] 是 [srsCardColorScheme] 的结果，
+/// 与 `--fushi-srs-fg-muted` 同一角色），否则是用户选的颜色。原生卡面与模板卡面共用。
+Color srsCardRubyColor(SrsCardAppearance a, ColorScheme scheme) =>
+    a.followsRubyColor ? scheme.onSurfaceVariant : Color(a.rubyColor);
+
 /// 外观实际用的 ColorScheme：跟随 app 时就是 [appScheme]，自定义强调色时以它为种子生成。
 ColorScheme srsCardColorScheme(SrsCardAppearance a, ColorScheme appScheme) =>
     a.colorSource == SrsCardColorSource.custom
@@ -479,14 +518,8 @@ const String kSrsCardDefaultFontZh =
 const String kSrsCardDefaultFontUi =
     'system-ui, -apple-system, "Segoe UI", "Roboto", $kSrsCardDefaultFontJa';
 
-/// 卡面字体文件的 URL 路径前缀（与媒体同域：`https://srs.local/fonts/…` 或
-/// `fushi-srs://srs.local/fonts/…`）。
+/// 卡面字体文件的 URL 路径前缀（与媒体同源，地址由 `SrsCardOrigin.fontUrl` 拼）。
 const String kSrsFontPath = '/fonts/';
-
-/// 字体文件 → 卡面虚拟域上的 URL（路径整段 percent-encode）。
-String srsCardFontUrl(String path, {required bool customScheme}) =>
-    '${customScheme ? kSrsMediaScheme : 'https'}://$kSrsMediaHost$kSrsFontPath'
-    '${Uri.encodeComponent(path)}';
 
 /// 拦截到的 URL 是不是卡面字体请求；是则返回解码后的本机路径，否则 null。
 String? srsFontPathFromUrl(Uri url) {
@@ -500,6 +533,14 @@ String? srsFontPathFromUrl(Uri url) {
   } on ArgumentError {
     return null;
   }
+}
+
+/// 拦截到的 URL 是不是笔顺数据请求；是则返回对应的字，否则 null。
+String? srsKanjiVgCharFromUrl(Uri url) {
+  if (url.host != kSrsMediaHost) return null;
+  if (url.scheme != 'https' && url.scheme != kSrsMediaScheme) return null;
+  if (!url.path.startsWith(kKanjiVgUrlPath)) return null;
+  return kanjiVgCharOfFileName(url.path.substring(kKanjiVgUrlPath.length));
 }
 
 /// 卡面字体链里导入字体文件的路径（规范化；拦截器的白名单）。只认启用的、落在
@@ -537,6 +578,7 @@ String srsCardAppearanceCss({
   required String Function(String path) fontUrl,
   Iterable<Map<String, dynamic>> fonts = const <Map<String, dynamic>>[],
   String? fontRoot,
+  String? kanjiVgBase,
 }) {
   final SrsCardAppearance a = appearance;
   // 没有字体目录时只认系统字体（不带路径的条目）：build 在根为空时不做目录校验。
@@ -583,8 +625,11 @@ String srsCardAppearanceCss({
     ..write('--fushi-srs-label-more:${srsCssString(labels.allDefinitions)};')
     ..write('--fushi-srs-label-frequency:${srsCssString(labels.frequency)};')
     ..write('--fushi-srs-label-source:${srsCssString(labels.source)};')
-    ..write('--fushi-srs-label-show-more:${srsCssString(labels.showMore)};')
-    ..write('}');
+    ..write('--fushi-srs-label-show-more:${srsCssString(labels.showMore)};');
+  if (kanjiVgBase != null) {
+    vars.write('--fushi-srs-kanjivg-base:${srsCssString(kanjiVgBase)};');
+  }
+  vars.write('}');
   // 区块间距 / 内边距按设计系统间距令牌与密度档生成。模板把它们写在 `.card` 与
   // `.card.fushi-srs-density-*` 上（不读宿主变量），这里用更高优先级的选择器覆盖。
   final String spacing =
@@ -598,11 +643,19 @@ String srsCardAppearanceCss({
   final String surface = a.paintsOwnSurface
       ? ''
       : '.card.card{background-color:transparent;}';
+  // 注音颜色：自定义时才下发（跟随 = 零注入，模板照旧用 --fc-fg-muted）。只管 Fushi 卡片
+  // 模板里卡片自带的注音（词条 `.fc-term`、例句 `.fc-sentence`），释义区词典自带的注音
+  // 不动。`:root` 前缀把特异度抬到模板 `.fc-term ruby rt`（0,1,2）之上，又低于用户在
+  // 笔记类型 CSS 里写的更具体选择器。
+  final String ruby = a.followsRubyColor
+      ? ''
+      : ':root{--fushi-srs-ruby:${srsCardCssColor(Color(a.rubyColor))};}'
+            ':root .fc-term rt,:root .fc-sentence rt{color:var(--fushi-srs-ruby);}';
   // 翻译模糊：开着才下发（关 = 零注入）；规则本身也挂在宿主类名下。
   final String blur = a.showTranslation && a.blurTranslation
       ? kSrsCardTranslationBlurCss
       : '';
-  return '${chain.fontFaces}$vars$spacing$surface$blur';
+  return '${chain.fontFaces}$vars$spacing$surface$ruby$blur';
 }
 
 /// 卡面圆角：模板 `--fc-radius` / `--fc-radius-small` / `--fc-radius-inner` 由当前设计系统的
@@ -613,6 +666,9 @@ Map<String, double> srsCardShapeVars(SrsCardTokens tokens) => <String, double>{
   '--fushi-srs-radius-small': tokens.radiusSmall,
   '--fushi-srs-radius-inner': tokens.radiusInner,
 };
+
+/// 外观开了汉字笔顺时 `.card` 上的宿主类名（模板笔顺脚本认它）。
+const String kSrsCardKanjiStrokesClass = 'fushi-srs-kanji-strokes';
 
 /// 外观 → `.card` 上的宿主类名（空格分隔，不含 `card` 本身与夜间类名）。
 String srsCardAppearanceClasses(SrsCardAppearance a) => <String>[
@@ -627,6 +683,7 @@ String srsCardAppearanceClasses(SrsCardAppearance a) => <String>[
   if (a.aggregateFrequency) 'fushi-srs-freq-aggregate',
   if (!a.showSource) 'fushi-srs-hide-source',
   if (!a.compactPhone) 'fushi-srs-full-gloss',
+  if (a.kanjiStrokeOrder) kSrsCardKanjiStrokesClass,
   if (a.density != SrsCardDensity.standard)
     'fushi-srs-density-${a.density.wire}',
 ].join(' ');

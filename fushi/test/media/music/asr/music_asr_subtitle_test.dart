@@ -87,7 +87,11 @@ void main() {
   );
 
   String audio(String rel, {int bytes = 32}) {
-    final File f = File(p.join(tmp.path, 'music', rel))
+    // [rel] 按 posix 写（`cd/image.flac`），normalize 成本平台原生写法：路径经
+    // StoredPath 往返后读回的是原生写法，`p.join` 不改 rel 里的 `/`，Windows 上
+    // `…\music\cd/image.flac` 与读回的 `…\music\cd\image.flac` 按字符串对不上
+    // （按路径查表的 `slotsOf` 也查不到）——BUG-6011。
+    final File f = File(p.normalize(p.join(tmp.path, 'music', rel)))
       ..createSync(recursive: true)
       ..writeAsBytesSync(List<int>.filled(bytes, 1));
     return f.path;
@@ -116,7 +120,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'Track $uid',
           albumUid: Value<String?>(albumUid),
           trackNo: Value<int?>(trackNo),
@@ -273,7 +277,7 @@ void main() {
 
     expect(job.mirror.kind, VideoRemoteJobKind.musicSubtitleGenerate);
     expect(job.mirror.bookUid, 'music:album:alb');
-    expect(await db.select(db.videoBooks).get(), isEmpty);
+    expect(await db.select(db.videoBookEntries).get(), isEmpty);
 
     // 批量重开：已有 asr 行全部跳过；已导出的文件在面板里也算「已有」。
     final AppVideoSubtitleTarget again = await targets().forAlbum('alb');
@@ -632,7 +636,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('v1'),
         title: const Value<String>('v1'),
-        videoPath: Value<String>(video),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video)),
       ),
     );
     final AppVideoSubtitleService svc = service();

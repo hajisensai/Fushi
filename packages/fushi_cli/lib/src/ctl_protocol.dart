@@ -11,6 +11,10 @@ const String kCtlLookupPath = '/api/admin/app/lookup';
 const String kCtlQuitPath = '/api/admin/app/quit';
 
 /// 409：app 进程已起、控制通道已开，但还没初始化完（LoadingPage）。CLI 应继续等。
+/// 回包头：这次 HTTP 调用里被忽略的未声明参数（逗号分隔），见 `CtlCall.ignoredParams`。
+/// 只在有被忽略的参数时出现；客户端据此告警（`CtlClient.onIgnoredParams`）。
+const String kCtlIgnoredParamsHeader = 'x-fushi-ignored-params';
+
 const String kCtlErrorNotReady = 'not_ready';
 const String kCtlErrorUnauthorized = 'unauthorized';
 const String kCtlErrorBadRequest = 'bad_request';
@@ -56,13 +60,18 @@ enum CtlOpenKind {
   video,
   lookup,
   pairLink,
-  sourceUrl;
+  sourceUrl,
+
+  /// 其余 app 认得的 `fushi://` 链接（排行榜 / 年度总结 / 小组件 / 快捷方式 / 生成字幕……），
+  /// 由 app 侧的统一链接分类判定，与 argv / 单实例转交认的同一组。
+  link;
 
   String get wireName => switch (this) {
     CtlOpenKind.video => 'video',
     CtlOpenKind.lookup => 'lookup',
     CtlOpenKind.pairLink => 'pair_link',
     CtlOpenKind.sourceUrl => 'source_url',
+    CtlOpenKind.link => 'link',
   };
 
   static CtlOpenKind? fromWire(String? value) {

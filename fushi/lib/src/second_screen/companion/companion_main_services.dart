@@ -1,12 +1,12 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery;
+import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
     show AudiobookPlayerController;
 import 'package:fushi/src/media/audiobook/audiobook_session.dart'
@@ -17,8 +17,8 @@ import 'package:fushi/src/media/music/music_player_engine.dart'
     show MusicPlayerEngine;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart'
-    show statTodayKey;
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/settings_index.dart' show settingsIndexContext;
@@ -80,11 +80,14 @@ CompanionDailySummary buildCompanionDailySummary({
 Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
   final AppModel appModel = ref.read(appProvider);
   final FushiDatabase db = appModel.database;
-  final StatWindow window = StatWindow(DateTime.now());
+  final StatWindow window = StatWindow(
+    DateTime.now(),
+    ref.read(activeStatCalendarProvider),
+  );
   final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
 
   CompanionSrsDue? srsDue;
-  if (ref.read(srsMiningToReviewProvider)) {
+  if (ref.read(miningDestinationProvider).reviewsInFushi) {
     final SrsDeckListData? decks = await readCompanionProviderFuture(
       ref,
       srsDeckListProvider.future,
@@ -159,8 +162,8 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
   void attach() {
     if (_attached) return;
     _attached = true;
-    _appModel.musicSession.addListener(notifyListeners);
-    _appModel.audiobookSession.addListener(notifyListeners);
+    _appModel.musicHost.musicSession.addListener(notifyListeners);
+    _appModel.audiobookHost.audiobookSession.addListener(notifyListeners);
     _video.addListener(notifyListeners);
   }
 
@@ -179,11 +182,11 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
   @override
   CompanionNowPlaying? get current {
     if (!_attached) return null;
-    final MusicPlayerEngine engine = _appModel.musicSession.engine;
+    final MusicPlayerEngine engine = _appModel.musicHost.musicSession.engine;
     final MusicPlayItem? track = engine.current;
     final AudiobookPlayerController? book =
-        _appModel.audiobookSession.controller;
-    final SessionBookInfo? info = _appModel.audiobookSession.book;
+        _appModel.audiobookHost.audiobookSession.controller;
+    final SessionBookInfo? info = _appModel.audiobookHost.audiobookSession.book;
     return pickCompanionNowPlaying(<CompanionNowPlaying?>[
       _videoNowPlaying(),
       if (track != null)
@@ -208,9 +211,10 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
     final CompanionNowPlaying? now = current;
     switch (now?.kind) {
       case CompanionNowPlayingKind.music:
-        await _appModel.musicSession.engine.togglePlayPause();
+        await _appModel.musicHost.musicSession.engine.togglePlayPause();
       case CompanionNowPlayingKind.audiobook:
-        await _appModel.audiobookSession.controller?.togglePlayPause();
+        await _appModel.audiobookHost.audiobookSession.controller
+            ?.togglePlayPause();
       case CompanionNowPlayingKind.video:
         await _video.current?.toggle();
       case null:
@@ -221,8 +225,8 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
   @override
   void dispose() {
     if (_attached) {
-      _appModel.musicSession.removeListener(notifyListeners);
-      _appModel.audiobookSession.removeListener(notifyListeners);
+      _appModel.musicHost.musicSession.removeListener(notifyListeners);
+      _appModel.audiobookHost.audiobookSession.removeListener(notifyListeners);
       _video.removeListener(notifyListeners);
     }
     super.dispose();
@@ -232,118 +236,113 @@ class AppCompanionNowPlayingSource extends ChangeNotifier
 /// App-wide companion bridge (main engine). Inert where there is no
 /// second-screen host; elsewhere it starts once the AppModel is up and
 /// listens to preference, library and review changes.
-final Provider<CompanionBridge> companionBridgeProvider =
-    Provider<CompanionBridge>((Ref ref) {
-      final AppModel appModel = ref.read(appProvider);
-      final SecondScreenHost? host = SecondScreenHost.forCurrentPlatform();
-      final AppCompanionNowPlayingSource nowPlaying =
-          AppCompanionNowPlayingSource(appModel);
-      final CompanionBridge bridge = CompanionBridge(
-        host: host,
-        controller: ref.read(secondScreenControllerProvider),
-        contexts: companionContexts,
-        collectSummary: () => collectCompanionDailySummary(ref),
-        nowPlaying: nowPlaying,
-        untilNextDay: StatWindow.untilNextStatDayBoundary,
-        countUnclaimedLookup: () => _countUnclaimedCompanionLookup(appModel),
-        onMined: _showCompanionMinedOnTop,
-      );
-      ref.onDispose(() {
-        bridge.dispose();
-        nowPlaying.dispose();
-      });
-      if (host == null) return bridge;
-      registerCompanionSettingsHandlers(
-        bridge,
-        CompanionSettingsService(
-          settingsContext: () {
-            final OpContext? op = appOpContext;
-            if (op == null) {
-              throw const CtlFailure.conflict('the main screen is not ready');
-            }
-            return settingsIndexContext(appModel, op.ref);
-          },
-          currentContext: () => companionContexts.current,
-        ),
-      );
-      registerCompanionLibraryHandlers(
-        bridge,
-        CompanionLibraryService(AppCompanionLibraryData(ref)),
-      );
-
-      final List<StreamSubscription<Object?>> subscriptions =
-          <StreamSubscription<Object?>>[];
-      ref.onDispose(() {
-        for (final StreamSubscription<Object?> s in subscriptions) {
-          unawaited(s.cancel());
+final Provider<CompanionBridge>
+companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
+  final AppModel appModel = ref.read(appProvider);
+  final SecondScreenHost? host = SecondScreenHost.forCurrentPlatform();
+  final AppCompanionNowPlayingSource nowPlaying = AppCompanionNowPlayingSource(
+    appModel,
+  );
+  final CompanionBridge bridge = CompanionBridge(
+    host: host,
+    controller: ref.read(secondScreenControllerProvider),
+    contexts: companionContexts,
+    collectSummary: () => collectCompanionDailySummary(ref),
+    nowPlaying: nowPlaying,
+    untilNextDay: (DateTime now) =>
+        ref.read(activeStatCalendarProvider).untilNextBoundary(now),
+    countUnclaimedLookup: () => _countUnclaimedCompanionLookup(appModel),
+    onMined: _showCompanionMinedOnTop,
+  );
+  ref.onDispose(() {
+    bridge.dispose();
+    nowPlaying.dispose();
+  });
+  if (host == null) return bridge;
+  registerCompanionSettingsHandlers(
+    bridge,
+    CompanionSettingsService(
+      settingsContext: () {
+        final OpContext? op = appOpContext;
+        if (op == null) {
+          throw const CtlFailure.conflict('the main screen is not ready');
         }
-      });
-      ref.listen<int>(
-        srsRevisionProvider,
-        (int? _, int _) => bridge.notifyReviewsChanged(),
-      );
-      ref.listen<int>(
-        srsLocalWriteProvider,
-        (int? _, int _) => bridge.notifyReviewsChanged(),
-      );
-      bool started = false;
-      void maybeStart() {
-        if (started || !appModel.isInitialised) return;
-        started = true;
-        nowPlaying.attach();
-        final FushiDatabase db = appModel.database;
-        // Every preference write (theme, locale, popup and dictionary
-        // settings, a profile switch) and dictionary order / toggles: the
-        // panel reloads with the popup's warm-refresh path.
-        subscriptions
-          ..add(
-            db
-                .tableUpdates(
-                  TableUpdateQuery.onAllTables(
-                    <ResultSetImplementation<dynamic, dynamic>>[
-                      db.preferences,
-                      db.dictionaryMetadata,
-                    ],
-                  ),
-                )
-                .listen((_) => bridge.notifyPrefsChanged()),
-          )
-          ..add(
-            // Settings values live in preferences: the Settings tab reloads.
-            db
-                .tableUpdates(
-                  TableUpdateQuery.onAllTables(
-                    <ResultSetImplementation<dynamic, dynamic>>[db.preferences],
-                  ),
-                )
-                .listen((_) => bridge.notifySettingsChanged()),
-          )
-          ..add(
-            db.watchDashboardDataChanges().listen(
-              (_) => bridge.notifyLibraryChanged(),
-            ),
-          );
-        bridge.start();
-      }
+        return settingsIndexContext(op.ref);
+      },
+      currentContext: () => companionContexts.current,
+    ),
+  );
+  registerCompanionLibraryHandlers(
+    bridge,
+    CompanionLibraryService(AppCompanionLibraryData(ref)),
+  );
 
-      appModel.addListener(maybeStart);
-      ref.onDispose(() => appModel.removeListener(maybeStart));
-      maybeStart();
-      return bridge;
-    });
+  final List<StreamSubscription<Object?>> subscriptions =
+      <StreamSubscription<Object?>>[];
+  ref.onDispose(() {
+    for (final StreamSubscription<Object?> s in subscriptions) {
+      unawaited(s.cancel());
+    }
+  });
+  ref.listen<int>(
+    srsRevisionProvider,
+    (int? _, int _) => bridge.notifyReviewsChanged(),
+  );
+  ref.listen<int>(
+    srsLocalWriteProvider,
+    (int? _, int _) => bridge.notifyReviewsChanged(),
+  );
+  bool started = false;
+  void maybeStart() {
+    if (started || !appModel.isInitialised) return;
+    started = true;
+    nowPlaying.attach();
+    final FushiDatabase db = appModel.database;
+    // Every preference write (theme, locale, popup and dictionary
+    // settings, a profile switch) and dictionary order / toggles: the
+    // panel reloads with the popup's warm-refresh path.
+    subscriptions
+      ..add(
+        db
+            .watchPrefRowsOrTablesChanged(
+              <ResultSetImplementation<dynamic, dynamic>>[
+                db.dictionaryMetadata,
+              ],
+            )
+            .listen((_) => bridge.notifyPrefsChanged()),
+      )
+      ..add(
+        // Settings values live in preferences: the Settings tab reloads.
+        db.watchPrefRowsChanged().listen((_) => bridge.notifySettingsChanged()),
+      )
+      ..add(
+        watchHomeDataChanges(db).listen((_) => bridge.notifyLibraryChanged()),
+      );
+    bridge.start();
+  }
+
+  appModel.addListener(maybeStart);
+  ref.onDispose(() => appModel.removeListener(maybeStart));
+  maybeStart();
+  return bridge;
+});
 
 /// A companion lookup no page on top claimed (home, a library, settings):
 /// the same identity-less count the panel's own popup wrote before S6
 /// (`PopupDictionaryPage`'s default counter), now written by the main engine.
 void _countUnclaimedCompanionLookup(AppModel appModel) {
   try {
+    final FushiDatabase db = appModel.database;
     unawaited(
-      appModel.database
-          .addLookupCount(
-            bookKey: null,
-            title: '',
-            sourceType: kStatSourceBook,
-            dateKey: statTodayKey(),
+      db
+          .resolveActiveStatDateKey(DateTime.now())
+          .then(
+            (String dateKey) => db.addLookupCount(
+              bookKey: null,
+              title: '',
+              sourceType: kStatSourceBook,
+              dateKey: dateKey,
+            ),
           )
           .catchError((Object e, StackTrace st) {
             ErrorLogService.instance.log('CompanionLookupCount', e, st);

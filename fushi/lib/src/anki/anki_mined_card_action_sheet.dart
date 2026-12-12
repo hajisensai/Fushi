@@ -2,7 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
+import 'package:fushi/src/anki/anki_field_value_view.dart';
 import 'package:fushi/src/anki/anki_overwrite_fields_selector.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
+    show adaptiveSegmentedButton;
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -15,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show FushiDialogHeroIcon, FushiHeroTone;
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiListItem;
 
@@ -639,14 +643,9 @@ String _viewLabel(BaseAnkiRepository repo) {
 /// Values remain selectable in view mode and retain their complete HTML in
 /// diff mode; no hidden truncation is permitted when approving a patch.
 class _AnkiNoteField extends StatelessWidget {
-  const _AnkiNoteField({
-    required this.label,
-    required this.value,
-    this.raw = false,
-  });
+  const _AnkiNoteField({required this.label, required this.value});
   final String label;
   final String value;
-  final bool raw;
 
   @override
   Widget build(BuildContext context) {
@@ -665,8 +664,8 @@ class _AnkiNoteField extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 2),
-        SelectableText(
-          raw || preview.isEmpty ? value : preview,
+        FushiSelectableText(
+          preview.isEmpty ? value : preview,
           style: theme.textTheme.bodyMedium,
         ),
       ],
@@ -703,6 +702,7 @@ class _AnkiSourceNoteChangesDialog extends StatefulWidget {
 class _AnkiSourceNoteChangesDialogState
     extends State<_AnkiSourceNoteChangesDialog> {
   final Set<String> _selected = <String>{};
+  AnkiFieldViewMode _mode = AnkiFieldViewMode.preview;
   @override
   Widget build(BuildContext context) {
     final List<String> changed = widget.candidate.keys
@@ -726,6 +726,25 @@ class _AnkiSourceNoteChangesDialogState
             children: <Widget>[
               Text(t.card_source_review_conflict_warning),
               const SizedBox(height: 12),
+              if (changed.isNotEmpty) ...<Widget>[
+                adaptiveSegmentedButton<AnkiFieldViewMode>(
+                  context: context,
+                  segments: <ButtonSegment<AnkiFieldViewMode>>[
+                    ButtonSegment<AnkiFieldViewMode>(
+                      value: AnkiFieldViewMode.preview,
+                      label: Text(t.card_source_review_view_preview),
+                    ),
+                    ButtonSegment<AnkiFieldViewMode>(
+                      value: AnkiFieldViewMode.source,
+                      label: Text(t.card_source_review_view_source),
+                    ),
+                  ],
+                  selected: <AnkiFieldViewMode>{_mode},
+                  onSelectionChanged: (Set<AnkiFieldViewMode> s) =>
+                      setState(() => _mode = s.first),
+                ),
+                const SizedBox(height: 12),
+              ],
               if (changed.isEmpty) Text(t.card_source_review_no_changes),
               for (final String field in changed)
                 FushiExpansionTile(
@@ -744,16 +763,16 @@ class _AnkiSourceNoteChangesDialogState
                   ),
                   childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   children: <Widget>[
-                    _AnkiNoteField(
+                    AnkiFieldValueView(
                       label: t.card_source_review_before,
                       value: widget.original[field]!,
-                      raw: true,
+                      mode: _mode,
                     ),
                     const SizedBox(height: 12),
-                    _AnkiNoteField(
+                    AnkiFieldValueView(
                       label: t.card_source_review_after,
                       value: widget.candidate[field]!,
-                      raw: true,
+                      mode: _mode,
                     ),
                   ],
                 ),
@@ -985,6 +1004,7 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
   required Future<AnkiCardMutationResult> Function(int noteId) overwrite,
   LookupPopupHiddenRunner? runHidden,
   bool openChooser = false,
+  MiningRequestOverrides? overrides,
 }) async {
   // 反馈 E0sdqm4h-F：「允许重复」开着时单击 ✓ 就是再制一张，不反查、不弹覆写 / 新增的
   // 选择框。✓ 仍照查重结果显示（告诉用户这词已有卡），只是不再拦住制卡。[mineNew] 本就带
@@ -992,7 +1012,12 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
   if (!openChooser && await ankiMinedTapMinesNewDirectly(repo)) {
     return mineNew();
   }
-  final matches = await repo.findMatchingNotes(expression, reading);
+  // 制卡方案按钮（[overrides]，拍板台 b1JDe8McbS）列的是「这种卡」的同词卡。
+  final matches = await repo.findMatchingNotesFor(
+    expression,
+    reading,
+    overrides,
+  );
   if (matches.isEmpty) {
     // 探测时显示已制卡，但现在 Anki 里查不到（被删/dupes）——直接按新卡制，
     // 等价旧的「点 ✓ 重验后已不在 → 重制」路径，但有反馈不再静默。

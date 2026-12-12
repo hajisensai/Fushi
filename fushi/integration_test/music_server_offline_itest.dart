@@ -129,7 +129,7 @@ void main() {
         );
         final SyncRepository repo = SyncRepository(db);
         await repo.upsertJellyfinServer(config);
-        app.musicServerTracks.invalidate();
+        app.musicHost.musicServerTracks.invalidate();
         // 直连真服务器读 UserData（不经转发口，转发口关着时也能读）。
         final JellyfinApi direct = JellyfinApi(
           serverUrl: real.toString(),
@@ -183,9 +183,11 @@ void main() {
         final MusicServerDownloadRow row1 = index.rowOf(uid1)!;
         expect(row1.serverKind, 'jellyfin');
         final MusicServerDownloadSidecar? sidecar1 =
-            await readMusicServerDownloadLoudness(row1.filePath);
+            await readMusicServerDownloadLoudness(
+              rootRegistry.resolve(row1.filePath),
+            );
         debugPrint(
-          '[srv-offline] downloaded ${p(row1.filePath)} sidecar: '
+          '[srv-offline] downloaded ${p(rootRegistry.resolve(row1.filePath))} sidecar: '
           'server=${sidecar1?.server} measured=${sidecar1?.measured}',
         );
         expect(sidecar1?.server, isNull);
@@ -201,14 +203,14 @@ void main() {
           lib1,
           server: (await musicServerBindingLoader!())[browser.serverId],
         )!;
-        expect(copy1.path, row1.filePath);
+        expect(copy1.path, rootRegistry.resolveNullable(row1.filePath));
         final double gain1 = await _playAndReadGain(tester, app, copy1);
         debugPrint(
           '[srv-offline] local copy play: volume-gain=$gain1 dB '
           '(measured ${sidecar1!.measured!.trackGainDb})',
         );
         expect(gain1, closeTo(sidecar1.measured!.trackGainDb!, 0.01));
-        await app.musicSession.engine.stop();
+        await app.musicHost.musicSession.engine.stop();
         await tester.pump(const Duration(seconds: 1));
         // 那一次（已送达）的播放不算进下面的计数基线。
         await MusicServerOfflineQueue.instance.idle;
@@ -220,7 +222,7 @@ void main() {
 
         // ── A2. 转发口关掉：客户端指向的地址连不上 ──
         await relay.stop();
-        app.musicServerTracks.invalidate();
+        app.musicHost.musicServerTracks.invalidate();
         final ({int from, int to}) window1 = await _playListened(
           tester,
           app,
@@ -228,8 +230,8 @@ void main() {
         );
         debugPrint('[srv-offline] dead address: played t1 in $window1');
         // 收藏（「正在播放」同一个入口）。
-        await app.musicSession.toggleFavorite(copy1);
-        expect(app.musicSession.isFavorite(copy1), isTrue);
+        await app.musicHost.musicSession.toggleFavorite(copy1);
+        expect(app.musicHost.musicSession.isFavorite(copy1), isTrue);
         List<MusicServerPendingActionRow> pending = await _waitPending(
           tester,
           db,
@@ -257,7 +259,7 @@ void main() {
 
         // ── A3. 服务器配置删了：离线副本照样能放、照样带服务器身份 ──
         await repo.removeMediaServer(config.sourceId);
-        app.musicServerTracks.invalidate();
+        app.musicHost.musicServerTracks.invalidate();
         final MusicRemoteTrackRow lib2 = (await db.getMusicRemoteTrack(uid2))!;
         final MusicPlayItem copy2 = musicPlayItemOfRemote(lib2)!;
         expect(copy2.serverTrack?.kind, MusicServerKind.jellyfin);
@@ -282,7 +284,7 @@ void main() {
         // ── A4. 恢复：转发口重开、配置加回 → 补发（app 启动同一个 flushAll）──
         await relay.start();
         await repo.upsertJellyfinServer(config);
-        app.musicServerTracks.invalidate();
+        app.musicHost.musicServerTracks.invalidate();
         await MusicServerOfflineQueue.instance.flushAll();
         await MusicServerOfflineQueue.instance.idle;
         final Map<String, Object?> after1 = await userData(t1.id);
@@ -337,7 +339,7 @@ void main() {
           '(measured ${state.measuredTrackGain})',
         );
         expect(gain3, closeTo(state.measuredTrackGain!, 0.01));
-        await app.musicSession.engine.stop();
+        await app.musicHost.musicSession.engine.stop();
         await captureFlutterFrame(tester, 'loudness-fallback', settle: false);
 
         // 收尾：取消收藏，服务器状态还原（下次跑的基线一致）。
@@ -359,11 +361,11 @@ Future<double> _playAndReadGain(
   AppModel app,
   MusicPlayItem item,
 ) async {
-  await app.musicSession.engine.playQueue(<MusicPlayItem>[item]);
+  await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[item]);
   MusicSignalPathSnapshot? snap;
   for (int i = 0; i < 60; i++) {
     await tester.pump(const Duration(milliseconds: 250));
-    snap = await app.musicSession.engine.readSignalPath();
+    snap = await app.musicHost.musicSession.engine.readSignalPath();
     if (snap != null && snap.volumeGainDb.abs() > 1e-6) break;
   }
   return snap?.volumeGainDb ?? 0;
@@ -376,17 +378,20 @@ Future<({int from, int to})> _playListened(
   MusicPlayItem item,
 ) async {
   final int from = DateTime.now().millisecondsSinceEpoch;
-  await app.musicSession.engine.playQueue(<MusicPlayItem>[item]);
+  await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[item]);
   final int to = DateTime.now().millisecondsSinceEpoch + 2000;
   for (int i = 0; i < 40; i++) {
     await tester.pump(const Duration(milliseconds: 250));
-    if (app.musicSession.engine.position >= const Duration(seconds: 6)) break;
+    if (app.musicHost.musicSession.engine.position >=
+        const Duration(seconds: 6)) {
+      break;
+    }
   }
   expect(
-    app.musicSession.engine.position,
+    app.musicHost.musicSession.engine.position,
     greaterThanOrEqualTo(const Duration(seconds: 5)),
   );
-  await app.musicSession.engine.stop();
+  await app.musicHost.musicSession.engine.stop();
   await tester.pump(const Duration(milliseconds: 500));
   return (from: from, to: to);
 }

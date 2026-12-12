@@ -16,7 +16,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -31,6 +30,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
@@ -450,27 +450,17 @@ class AdvancedMiningSentencePanel extends StatelessWidget {
 
   /// 句子卡右侧的小图标按钮：视觉取 M3E 图标按钮 XS 档（32），命中区补足到 48
   /// （命中区 ≥48dp 硬规则；× 是删整句的唯一入口，点不中就只能去清空文字）。
-  ///
-  /// 两套设计的命中区参数不同，分开传：
-  /// * MD3：`tapTargetSize: padded` 只扩命中区、不改视觉；不能传 `constraints`——
-  ///   那会让尺寸档退回主题 density、并被折成 minimumSize 把视觉也撑到 48。
-  /// * Apple 玻璃：只读 `constraints.minWidth` 定按钮边长，不认 `tapTargetSize`。
+  /// 两套设计的命中区差异由 [FushiIconButtonControl.paddedTapTarget] 收着。
   Widget _iconAction(
     BuildContext context, {
     required String tooltip,
     required IconData icon,
     required VoidCallback? onPressed,
   }) {
-    final bool glass = isGlassDesign(context);
     return FushiIconButtonControl(
       tooltip: tooltip,
       size: ButtonSizeVariant.xSmall,
-      style: glass
-          ? null
-          : const ButtonStyle(tapTargetSize: MaterialTapTargetSize.padded),
-      constraints: glass
-          ? const BoxConstraints.tightFor(width: 48, height: 48)
-          : null,
+      paddedTapTarget: true,
       onPressed: onPressed,
       icon: FushiIcon(icon, size: 18),
     );
@@ -1222,6 +1212,16 @@ class _AudioDetails extends StatelessWidget {
             fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
           ),
         ),
+        // 区间是猜的（无字幕时间，拍板台 lmJyeqpCaO）：如实标出来源，截错了就在上面调。
+        if (c.audioSection?.originNote case final String note) ...<Widget>[
+          const SizedBox(height: 4),
+          Text(
+            note,
+            style: context.fushiType.labelMedium.copyWith(
+              color: Theme.of(context).colorScheme.tertiary,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1332,7 +1332,8 @@ class AdvancedMiningRangeBar extends StatefulWidget {
   State<AdvancedMiningRangeBar> createState() => _AdvancedMiningRangeBarState();
 }
 
-class _AdvancedMiningRangeBarState extends State<AdvancedMiningRangeBar> {
+class _AdvancedMiningRangeBarState extends State<AdvancedMiningRangeBar>
+    with StateResourceScope<AdvancedMiningRangeBar> {
   final FocusNode _startFocus = FocusNode(debugLabel: 'miningRangeStart');
   final FocusNode _endFocus = FocusNode(debugLabel: 'miningRangeEnd');
 
@@ -1367,6 +1368,11 @@ class _AdvancedMiningRangeBarState extends State<AdvancedMiningRangeBar> {
   void initState() {
     super.initState();
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
+    onTeardown(
+      () => FocusManager.instance.removeHighlightModeListener(
+        _onHighlightModeChanged,
+      ),
+    );
   }
 
   @override
@@ -1381,7 +1387,6 @@ class _AdvancedMiningRangeBarState extends State<AdvancedMiningRangeBar> {
 
   @override
   void dispose() {
-    FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
     _startFocus.dispose();
     _endFocus.dispose();
     super.dispose();
@@ -2020,7 +2025,8 @@ class AdvancedMiningFrameThumb extends StatefulWidget {
       _AdvancedMiningFrameThumbState();
 }
 
-class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb> {
+class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb>
+    with StateResourceScope<AdvancedMiningFrameThumb> {
   Timer? _timer;
   int _gen = 0;
   Uint8List? _bytes;
@@ -2045,9 +2051,12 @@ class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb> {
   }
 
   void _schedule() {
-    _timer?.cancel();
     final int gen = ++_gen;
-    _timer = Timer(AdvancedMiningFrameThumb.debounce, () => _fetch(gen));
+    _timer?.cancel();
+    _timer = ownTimer(
+      Timer(AdvancedMiningFrameThumb.debounce, () => _fetch(gen)),
+      slot: #thumbTimer,
+    );
   }
 
   Future<void> _fetch(int gen) async {

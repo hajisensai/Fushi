@@ -60,8 +60,10 @@ void main() {
       expect(ProfileKeys.isExcludedPref('reader_vertical'), isFalse);
     });
 
-    test('BUG-1019: per-book audiobook playback state is progress, '
-        'never profile-snapshotted', () {
+    test('BUG-1019: retired per-book audiobook state families (v183 moved '
+        'them to audiobook tables) stay excluded from profile snapshots', () {
+      // v183 把这些键族搬出偏好表（kV183RetiredPrefKeyFamilies），app 登记表把退役族
+      // 展开成 PrefPolicy.local；旧版 Profile / 备份里残留的键仍不得进快照。
       expect(ProfileKeys.isExcludedPref('audiobook_pos_bookA'), isTrue);
       expect(ProfileKeys.isExcludedPref('audiobook_pos_at_bookA'), isTrue);
       expect(ProfileKeys.isExcludedPref('audiobook_speed_bookA'), isTrue);
@@ -335,8 +337,11 @@ void main() {
       for (final String key in <String>[
         'reader_font_size',
         'reader_theme',
-        'sync_auto_enabled',
         'favorite_sentences',
+        // 名字带外部工具 / 窗口切词的设置只收紧跨设备同步，仍随 Profile（BUG-5990 只把
+        // 设备通道前缀挪出 Profile）。
+        'anki_deck_name',
+        'reader_window_width',
       ]) {
         expect(
           ProfileKeys.isExcludedPref(key),

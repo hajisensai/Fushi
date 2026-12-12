@@ -11,6 +11,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/anime_release_descriptor.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';
+import 'package:fushi_engine/media/torrent/torrent_episode_scope.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 
@@ -147,10 +148,12 @@ class NyaaTorrent {
   /// 合集集号区间（如 `01-12` → `(1, 12)`）；非合集为 null。见 [parseNyaaEpisodeRange]。
   (int, int)? get episodeRange => parseNyaaEpisodeRange(title);
 
-  /// 是否合集（batch）：识别出集号区间，或标题含 `batch` 且无单集号。
-  bool get isBatch =>
-      episodeRange != null ||
-      (title.toLowerCase().contains('batch') && episode == null);
+  /// 标题的集数身份（单集 / 区间 / 整季包 / 无集数），全仓唯一判据见
+  /// [torrentEpisodeScopeOfTitle]。
+  TorrentEpisodeScope get episodeScope => torrentEpisodeScopeOfTitle(title);
+
+  /// 是否合集：集号区间或整季包（[TorrentEpisodeScope.isPack]）。
+  bool get isBatch => episodeScope.isPack;
 
   /// 标题的结构化资源规格；每次访问都由纯函数解析，不持有额外状态。
   AnimeReleaseDescriptor get releaseDescriptor =>
@@ -634,8 +637,7 @@ class NyaaClient {
   ///
   /// 没有这层，`search` 就完全不设时限：`http` 的 IO client 依赖
   /// `HttpClient.connectionTimeout`，而它默认是 null（不超时），站点被墙或
-  /// 代理半开的连接能挂到操作系统重传耗尽为止（BUG-2079）。订阅检查
-  /// (`anime_download_subscription.dart`) 与搜索对话框在调用点各自包了
+  /// 代理半开的连接能挂到操作系统重传耗尽为止（BUG-2079）。选种对话框在调用点包了
   /// `.timeout(kDownloadDiscoveryTimeout)`，但 discovery source
   /// (`nyaa_discovery_source.dart`) 与 resource provider
   /// (`nyaa_resource_provider.dart`) 这两条注册表路径没有——超时必须落在
@@ -643,7 +645,7 @@ class NyaaClient {
   ///
   /// **值必须是 [kDownloadDiscoveryTimeout] 而不是 torznab 那个 20s**：
   /// 20s 正是 BUG-1141 从这条链路上拆掉的直连口径魔法数字（代理下握手 +
-  /// TLS 常年超它），而且它比上述调用点的外层 60s 更紧，等于替那两条路径
+  /// TLS 常年超它），而且它比上述调用点的外层 60s 更紧，等于替那些调用点
   /// 偷偷回退 BUG-1141。torznab 的索引器多是自建/本机，20s 在那边另有依据，
   /// 两边不合并。
   final Duration requestTimeout;

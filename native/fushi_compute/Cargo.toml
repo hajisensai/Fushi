@@ -11,6 +11,8 @@ license = "GPL-3.0-only"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+# 全库共用的 C ABI 约定（状态码、panic 隔离、报错通道、缓冲区所有权、ABI 握手导出、Dart 原生端口）。
+fushi_ffi_core = { path = "../fushi_ffi_core" }
 # text.rs：UTF-16 子串查找（memmem，SIMD）。MIT / Unlicense。
 memchr = { version = "2.7", default-features = false, features = ["std"] }
 # WOFF2 解码用（font.rs）：纯 Rust、BSD-3-Clause / MIT，五端交叉编译不需要 C 工具链。
@@ -48,8 +50,9 @@ regex = "1"
 # 有声书转录 cue 的落库后处理（能量吸附 / 修边 / 句内碎片合并 / 跟读显示余量），C ABI `fcp_*`。
 # 算法归上游 hajisensai/fushi-subtitles（native/asr_cue_post，GPL-3.0，零依赖）；编进本库后由
 # fushi_asr_subtitles 的 AsrCuePostLibrary.fromDynamicLibrary 取用，app 不多带一个原生文件。
-# rev 必须与 pubspec 里 fushi-subtitles 的七处 ref 是同一个 sha（Dart 绑定与 C ABI 同版本）。
-fushi_asr_cue_post = { git = "https://github.com/hajisensai/fushi-subtitles", rev = "5284dbf0f607a0b4a7b8f4f7733072795d2233fb" }
+# rev 必须与 ci/patches/git/fushi-subtitles-<sha>/ 的 sha 一致（Dart 绑定与 C ABI 同版本）；
+# 别手改，升级跑 `dart fushi/tool/bump_git_dep.dart fushi-subtitles <sha>`。
+fushi_asr_cue_post = { git = "https://github.com/hajisensai/fushi-subtitles", rev = "1a3b15e4559324c8faaa1c52a0eeef74636c51a1" }
 
 # upscale：漫画页超分推理（ONNX）。**不链接 ORT**：运行时按路径 dlopen 本进程已有的那份 onnxruntime
 # （flutter_onnxruntime 插件随包的 CPU core / 下载的 DirectML core；Apple 上是静态链进 app 的那份），
@@ -64,6 +67,11 @@ libloading = "0.8"
 # zip：MIT；sevenz-rust2：Apache-2.0。
 zip = { version = "9.8", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
 sevenz-rust2 = { version = "0.25", default-features = false, features = ["aes256", "bzip2", "ppmd", "deflate"] }
+# unicode_norm.rs：NFKC 正规化（全仓唯一的完整 NFKC，`ffc_text_nfkc_batch`）。钉死 0.1.22 =
+# Unicode 15.0.0：galgame 校准 OCR 的字符折叠口径冻结在 Unicode 15（与参照的 Python 实现同版本），
+# 升级会改变校准结果，要随 `unicode_norm::tests::unicode_version_is_pinned` 一起改并重新对拍。
+# MIT / Apache-2.0。
+unicode-normalization = "=0.1.22"
 
 [target.'cfg(windows)'.dependencies]
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "alternative-backend", "api-23", "directml"] }
@@ -90,3 +98,10 @@ panic = "unwind"
 # （hajisensai/Fushi#2329）。产物本身的 strip 由各平台构建脚本决定（macOS 用 strip -x）。
 [profile.release.build-override]
 strip = false
+
+[dev-dependencies]
+# 单元测试用假的 `Dart_PostCObject`（dart_port::testing）。
+fushi_ffi_core = { path = "../fushi_ffi_core", features = ["testing"] }
+# parse::epub 测试按 JSON 读共享夹具 test/js/fixtures/chapter_text_map_cases.json（只在测试里用，
+# 不进产物）。MIT OR Apache-2.0。
+serde_json = "1"

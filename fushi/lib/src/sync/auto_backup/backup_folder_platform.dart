@@ -1,7 +1,7 @@
 /// 自动备份用户文件夹的平台半边（docs/specs/2026-11-25-auto-backup-restore-points.md 第三期）。
 ///
-/// - **Android：SAF 树 URI + 持久授权**（原生 `BackupFolderChannel.java`，channel
-///   [FushiChannels.backupFolder]）。不借全文件访问：用户在系统选择器里挑一个文件夹（内部存储、SD 卡、
+/// - **Android：SAF 树 URI + 持久授权**（原生 `BackupFolderChannel.java`，通道
+///   `FushiChannels.backupFolder`）。不借全文件访问：用户在系统选择器里挑一个文件夹（内部存储、SD 卡、
 ///   支持树的文档提供者），`takePersistableUriPermission` 记住读写授权，重启后照样能写；读写全在原生
 ///   用 `DocumentsContract` / `ContentResolver` 做（SAF 文件夹没有 `dart:io` 能用的路径）。
 /// - **iOS：用户挑的文件夹 + 安全作用域书签**（复用常驻来源文件夹那条 `app.fushi.reader/saf` 书签
@@ -14,12 +14,10 @@
 /// 不 import AppModel（import 大环守卫）。
 library;
 
-import 'dart:io' show InternetAddressType, NetworkInterface;
-
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugPrint, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart'
-    show MethodChannel, MissingPluginException, PlatformException;
+    show MissingPluginException, PlatformException;
 import 'package:fushi/src/media/source_library/source_folder_access.dart'
     show
         MethodChannelSourceFolderBookmarks,
@@ -28,8 +26,8 @@ import 'package:fushi/src/media/source_library/source_folder_access.dart'
         SourceFolderBookmarks,
         SourceFolderGrant;
 import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 /// 打开着的文件夹：用完必须 [close]（iOS 停掉安全作用域访问）。
@@ -148,18 +146,16 @@ class IosBookmarkBackupFolderPlatform implements BackupFolderPlatform {
 
 /// Android：原生 `BackupFolderChannel.java` 管选择、持久授权与全部读写。
 class AndroidSafBackupFolderPlatform implements BackupFolderPlatform {
-  const AndroidSafBackupFolderPlatform([this._channel]);
-
-  final MethodChannel? _channel;
-
-  MethodChannel get _ch => _channel ?? FushiChannels.backupFolder;
+  const AndroidSafBackupFolderPlatform();
 
   @override
   bool get supported => true;
 
   @override
   Future<AutoBackupMirrorFolder?> pick() async {
-    final Object? raw = await _ch.invokeMethod<Object?>('pick');
+    final Object? raw = await FushiChannels.backupFolder.invoke<Object?>(
+      FushiBackupFolderMethods.pick,
+    );
     if (raw is! Map<Object?, Object?> || raw['tree'] is! String) return null;
     final String tree = raw['tree']! as String;
     final Object? label = raw['label'];
@@ -172,9 +168,10 @@ class AndroidSafBackupFolderPlatform implements BackupFolderPlatform {
   @override
   Future<void> forget(AutoBackupMirrorFolder folder) async {
     try {
-      await _ch.invokeMethod<Object?>('release', <String, Object?>{
-        'tree': folder.handle,
-      });
+      await FushiChannels.backupFolder.invoke<Object?>(
+        FushiBackupFolderMethods.release,
+        <String, Object?>{'tree': folder.handle},
+      );
     } on PlatformException {
       // 授权早就没了：本来就是要放掉它。
     }
@@ -182,28 +179,23 @@ class AndroidSafBackupFolderPlatform implements BackupFolderPlatform {
 
   @override
   Future<BackupFolderSession> open(AutoBackupMirrorFolder folder) async {
-    final Object? ok = await _invoke('check', <String, Object?>{
-      'tree': folder.handle,
-    });
+    final Object? ok = await _invokeSaf(
+      FushiBackupFolderMethods.check,
+      <String, Object?>{'tree': folder.handle},
+    );
     if (ok != true) {
       throw BackupFolderUnavailableException(folder.label);
     }
-    return BackupFolderSession(
-      mirror: SafBackupFolderMirror(folder.handle, channel: _ch),
-    );
+    return BackupFolderSession(mirror: SafBackupFolderMirror(folder.handle));
   }
-
-  Future<Object?> _invoke(String method, Map<String, Object?> args) =>
-      _invokeSaf(_ch, method, args);
 }
 
 Future<Object?> _invokeSaf(
-  MethodChannel channel,
-  String method,
+  FushiBackupFolderMethod method,
   Map<String, Object?> args,
 ) async {
   try {
-    return await channel.invokeMethod<Object?>(method, args);
+    return await FushiChannels.backupFolder.invoke<Object?>(method, args);
   } on PlatformException catch (e) {
     // 原生错误码（`BackupFolderChannel.java` 类注释）→ 已知原因；原文（可能带 URI / 路径）只进调试日志。
     debugPrint(
@@ -227,18 +219,21 @@ Future<Object?> _invokeSaf(
 
 /// SAF 树上的副本操作（按名字寻址，原生每次在树根下按显示名找子目录）。
 class SafBackupFolderMirror implements BackupFolderMirror {
-  SafBackupFolderMirror(this.tree, {MethodChannel? channel})
-    : _channel = channel ?? FushiChannels.backupFolder;
+  SafBackupFolderMirror(this.tree);
 
   final String tree;
-  final MethodChannel _channel;
 
-  Future<Object?> _invoke(String method, Map<String, Object?> args) =>
-      _invokeSaf(_channel, method, <String, Object?>{'tree': tree, ...args});
+  Future<Object?> _invoke(
+    FushiBackupFolderMethod method,
+    Map<String, Object?> args,
+  ) => _invokeSaf(method, <String, Object?>{'tree': tree, ...args});
 
   @override
   Future<MirrorFolderListing> list() async {
-    final Object? raw = await _invoke('list', const <String, Object?>{});
+    final Object? raw = await _invoke(
+      FushiBackupFolderMethods.list,
+      const <String, Object?>{},
+    );
     final List<MirroredRestorePoint> points = <MirroredRestorePoint>[];
     final Set<String> unreadable = <String>{};
     if (raw is List<Object?>) {
@@ -274,7 +269,7 @@ class SafBackupFolderMirror implements BackupFolderMirror {
 
   @override
   Future<void> upload(RestorePoint local, {required String metaText}) =>
-      _invoke('upload', <String, Object?>{
+      _invoke(FushiBackupFolderMethods.upload, <String, Object?>{
         'dir': local.id,
         'files': <Map<String, Object?>>[
           for (final RestorePointFile f in local.files)
@@ -289,7 +284,7 @@ class SafBackupFolderMirror implements BackupFolderMirror {
 
   @override
   Future<void> download(MirroredRestorePoint copy, String destDirectory) =>
-      _invoke('download', <String, Object?>{
+      _invoke(FushiBackupFolderMethods.download, <String, Object?>{
         'dir': copy.id,
         'files': <String>[
           for (final RestorePointFile f in copy.point.files) f.name,
@@ -302,50 +297,40 @@ class SafBackupFolderMirror implements BackupFolderMirror {
     if (!isScheduledRestorePointId(id)) {
       throw ArgumentError.value(id, 'id', 'not a restore point id');
     }
-    return _invoke('delete', <String, Object?>{'dir': id});
+    return _invoke(FushiBackupFolderMethods.delete, <String, Object?>{
+      'dir': id,
+    });
   }
 }
 
 // ── 网络：云端副本只在不计流量的网络上传（D10） ──────────────────────────────
 
-/// 当前网络是不是不计流量（Wi-Fi / 以太网）。
+/// 当前网络是不是不计流量（Wi-Fi / 以太网，且系统没把它标成计流量）。
 ///
-/// - Android：`ConnectivityManager.isActiveNetworkMetered()`（原生 `networkUnmetered`；按流量计费的
-///   Wi-Fi 热点也算计流量）。
-/// - iOS：Wi-Fi 接口 `en0` 有可路由的 IPv4 地址就算在 Wi-Fi 上（有 Wi-Fi 时系统默认走 Wi-Fi）。
+/// - Android：原生 `NetworkStatusChannel.java`，`isActiveNetworkMetered()`（按流量计费的 Wi-Fi
+///   热点也算计流量）。
+/// - iOS：原生 `FushiNetworkStatus`，`NWPath` 满足且既不 `isExpensive`（蜂窝 / 个人热点）也不
+///   `isConstrained`（低数据模式）。
 /// - 桌面：一律算不计流量（有线 / Wi-Fi）。
 /// 查不出来时按计流量处理（宁可晚传，不偷用移动数据）。
-Future<bool> currentNetworkUnmetered({MethodChannel? channel}) async {
-  if (kIsWeb) return false;
-  switch (defaultTargetPlatform) {
-    case TargetPlatform.android:
-      try {
-        final Object? raw = await (channel ?? FushiChannels.backupFolder)
-            .invokeMethod<Object?>('networkUnmetered');
-        return raw == true;
-      } on PlatformException {
-        return false;
-      } on MissingPluginException {
-        return false;
-      }
-    case TargetPlatform.iOS:
-      try {
-        final List<NetworkInterface> interfaces = await NetworkInterface.list(
-          type: InternetAddressType.IPv4,
-        );
-        return interfaces.any(
-          (NetworkInterface i) =>
-              i.name == 'en0' &&
-              i.addresses.any((a) => !a.isLinkLocal && !a.isLoopback),
-        );
-      } on Object {
-        return false;
-      }
-    case TargetPlatform.fuchsia:
+Future<bool> currentNetworkUnmetered() async {
+  const FushiNetworkStatusMethod method = FushiNetworkStatusMethods.isUnmetered;
+  if (method.isSupported) {
+    try {
+      return await FushiChannels.networkStatus.invoke<bool>(method) == true;
+    } on PlatformException catch (e) {
+      debugPrint('AutoBackup: network status failed: ${e.code}');
       return false;
-    case TargetPlatform.linux:
-    case TargetPlatform.macOS:
-    case TargetPlatform.windows:
-      return true;
+    }
   }
+  // 没有原生判断的地方：桌面按不计流量；其它（Web、Android 副引擎）按计流量。
+  if (kIsWeb) return false;
+  return switch (defaultTargetPlatform) {
+    TargetPlatform.linux ||
+    TargetPlatform.macOS ||
+    TargetPlatform.windows => true,
+    TargetPlatform.android ||
+    TargetPlatform.iOS ||
+    TargetPlatform.fuchsia => false,
+  };
 }

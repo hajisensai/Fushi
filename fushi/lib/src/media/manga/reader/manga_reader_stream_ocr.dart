@@ -17,6 +17,9 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/diagnostics/manga_ocr_diag.dart';
+import 'package:fushi/src/diagnostics/video_diag_log.dart'
+    show VideoDiagLevel, VideoDiagLog;
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart'
@@ -228,15 +231,7 @@ class LocalMangaStreamPageRecognizer
     final String relativeUrl = normalizeMangaUrl(
       p.relative(pageFile.path, from: imageDirPath),
     );
-    final String cacheDir = await session.ocrPage(relativeUrl);
-    final OcrPageResult? result = await MangaOcrFilePageCache(
-      cacheDir: Directory(cacheDir),
-      pageNames: <String>[relativeUrl],
-      pageFiles: <File>[pageFile],
-    ).read('manga_ocr', 0);
-    if (result == null) {
-      throw StateError('OCR page cache missing for $relativeUrl');
-    }
+    final OcrPageResult result = await session.ocrPage(relativeUrl);
     return buildMangaPayloadFromResults(
       <MangaOcrPageFile>[
         MangaOcrPageFile(file: pageFile, relativeUrl: relativeUrl),
@@ -382,12 +377,24 @@ class MangaStreamPageOcr {
 
   bool get isBusy => _running;
 
+  /// 诊断（CL9cgrzfJ1）：读者翻到、还没出结果的页 → 翻到的时刻（uptime 毫秒）。
+  /// 只在诊断开着时写入。
+  final Map<int, int> _diagFocusAtMs = <int, int>{};
+
+  /// 诊断快照：结果缓存页数、点名队列长度、失败页数、在跑的页、读者焦点。
+  String get diagSnapshot =>
+      'cached=${_results.length} requested=${_requested.length} '
+      'failed=${_failed.length} running=${_runningPage ?? -1} focus=$_focus';
+
   /// 读者翻到了 [pageIndex]。
   void focus(int pageIndex) {
     if (_closed || pageCount <= 0) return;
     final int page = pageIndex.clamp(0, pageCount - 1);
     if (page != _focus) _failed.remove(page);
     _focus = page;
+    if (mangaOcrDiagEnabled() && !_results.containsKey(page)) {
+      _diagFocusAtMs.putIfAbsent(page, () => VideoDiagLog.instance.uptimeMs);
+    }
     _pump();
   }
 
@@ -442,6 +449,24 @@ class MangaStreamPageOcr {
     });
   }
 
+  /// 诊断：一页的取页图 / 识别耗时，以及读者翻到它之后等了多久。
+  void _diagPage(int pageIndex, String outcome, Stopwatch watch, int? fetchMs) {
+    final int totalMs = watch.elapsedMilliseconds;
+    final int? focusAt = _diagFocusAtMs.remove(pageIndex);
+    final String timing = fetchMs == null
+        ? 'total=${totalMs}ms'
+        : 'fetch=${fetchMs}ms recognize=${totalMs - fetchMs}ms';
+    final String focusWait = focusAt == null
+        ? ''
+        : ' focus-wait=${VideoDiagLog.instance.uptimeMs - focusAt}ms';
+    mangaOcrDiag(
+      'stream page=$pageIndex outcome=$outcome $timing$focusWait $diagSnapshot',
+      level: outcome != 'ok' || totalMs >= kMangaOcrSlowPageMs
+          ? VideoDiagLevel.warn
+          : VideoDiagLevel.v,
+    );
+  }
+
   int? _nextPage() {
     // 有人点名要的页先跑（[request] 已清掉它的失败标记，且已识别的页不会进来）。
     for (final int page in _requested) {
@@ -467,22 +492,29 @@ class MangaStreamPageOcr {
   }
 
   Future<void> _run(int pageIndex) async {
+    final Stopwatch? watch = mangaOcrDiagEnabled()
+        ? (Stopwatch()..start())
+        : null;
     try {
       final File? file = await pageFile(pageIndex);
       if (_closed) return;
       if (file == null) {
         _failed.add(pageIndex);
         onPageFailed?.call(pageIndex);
+        if (watch != null) _diagPage(pageIndex, 'no-file', watch, null);
         return;
       }
+      final int fetchMs = watch?.elapsedMilliseconds ?? 0;
       final MokuroImage page = await _recognizer.recognize(file);
       if (_closed) return;
+      if (watch != null) _diagPage(pageIndex, 'ok', watch, fetchMs);
       _results[pageIndex] = page;
       onPage(pageIndex, page);
       _enqueueAi(pageIndex, page, file);
     } on Object catch (error, stack) {
       if (_closed) return;
       _failed.add(pageIndex);
+      if (watch != null) _diagPage(pageIndex, 'error', watch, null);
       onPageFailed?.call(pageIndex);
       onError?.call(error, stack);
     } finally {

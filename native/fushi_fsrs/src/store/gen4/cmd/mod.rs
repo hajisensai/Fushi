@@ -11,6 +11,7 @@
 //! - [stats]：复习统计 `stats_report` / `stats_recall` / `stats_rows`（协议 3 `store/stats.rs`，同一份聚合）。
 //! - [center]：冲突中心与时间线的只读命令 `conflicts` / `checkpoints` / `undo_check`（G7-4e）。
 //! - [profile]：按集合的 `binding_get` / `profile_footprint`（G7-4e）。
+//! - [collection_merge]：手动把独立复习库并进共享复习库（组合阶段 5，`collection_merge*`）。
 //! - [identity]：身份命令 `identity` / `binding_set` / `collection_*` / `canonical_ids` / `key_evidence` / `divergence`
 //!   （G9-4；存储层是 `store/gen4/identity.rs` 与 `truth.rs`）。
 //! - [study]：出卡与牌组计数 `study`（协议 3 `store/study.rs`，同一份排队规则；常驻会话与索引的取舍见那里的文件头）。
@@ -57,6 +58,7 @@ use crate::sync2::vv::OpId;
 pub mod backup;
 pub mod browse;
 pub mod center;
+pub mod collection_merge;
 pub mod columns;
 pub mod fushisrs;
 pub mod history;
@@ -77,6 +79,8 @@ pub mod sync;
 pub mod sync_oldroot;
 // 转发（G8-7b）：见 [sync_relay] 文件头。
 pub mod sync_relay;
+// 并入时补发被并入集合的作者段（BUG-5908）：见 [sync_absorb] 文件头。
+pub mod sync_absorb;
 // 重切件的停放（第六波）：见 [sync_park] 文件头。
 pub mod sync_park;
 pub mod training;
@@ -136,6 +140,8 @@ mod training_tests;
 mod views_realdb_bench_tests;
 #[cfg(test)]
 mod views_tests;
+#[cfg(test)]
+mod writes_retype_cost_tests;
 #[cfg(test)]
 mod writes_tests;
 
@@ -465,12 +471,21 @@ pub(super) fn edit_rows_with(
         rows.push((f, json, st));
     }
     if kind == EntKind::Note && tags {
-        if let Some(row) = tags_row(t, ix, c, profile)? {
-            rows.push(("tags".to_owned(), canonical(&row), None));
-        }
+        rows.extend(tags_edit_row(t, ix, c, profile)?);
     }
     rows.sort();
     Ok(rows)
+}
+
+/// [edit_rows] 里笔记的那一行合成 `tags`（[tags_row]，没碰过标签的笔记没有）：只要这一行的调用方（`writes.rs`
+/// `attach_rows` 给只写了标签的笔记补行）不必为它按类拼整条笔记的修改行。
+pub(super) fn tags_edit_row(
+    t: &Truth<'_>,
+    ix: &mut Index<'_, '_>,
+    c: &Ref,
+    profile: &str,
+) -> Result<Option<(String, String, Option<i64>)>, String> {
+    Ok(tags_row(t, ix, c, profile)?.map(|row| ("tags".to_owned(), canonical(&row), None)))
 }
 
 /// 一条修改行连同写成文本前的行对象：(修改键, 行 JSON, 服务器时刻, 行对象)。

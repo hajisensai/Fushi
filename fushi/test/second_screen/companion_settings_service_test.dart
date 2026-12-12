@@ -23,6 +23,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'fake_second_screen_platform.dart';
+import '../helpers/memory_pref_store.dart';
+import '../helpers/memory_prefs.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel() : super(testPlatformServices());
@@ -224,14 +226,17 @@ class _Fixture {
 
 Future<_Fixture> _pump(WidgetTester tester) async {
   late SettingsContext ctx;
+  // 整页显隐（SettingsDestination.isVisible）按模块归属读 moduleVisibility，需要已装载的偏好。
+  final _TestAppModel app = _TestAppModel();
+  await wireMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
+      overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
       child: MaterialApp(
         home: Consumer(
           builder: (BuildContext context, WidgetRef ref, Widget? _) {
             ctx = SettingsContext(
               context: context,
-              appModel: _TestAppModel(),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},
@@ -569,8 +574,7 @@ void main() {
       );
       final SecondScreenHost host = SecondScreenHost(platform);
       final SecondScreenController controller = SecondScreenController(
-        readPref: (String k) => prefs[k],
-        writePref: (String k, Object? v) async => prefs[k] = v,
+        prefs: () => MemoryPrefStore(prefs),
         host: host,
       );
       final CompanionContextRegistry contexts = CompanionContextRegistry();

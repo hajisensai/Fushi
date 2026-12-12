@@ -1,7 +1,5 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-271 文案守卫：画质增强档位说明不得让用户误以为「只能用于动画」。
 ///
@@ -9,10 +7,7 @@ import 'package:test/test.dart';
 /// 动画优化，对真人影视/电视剧也有效（增益较小）；low 档（mpv 内置缩放）更是动画/真人
 /// 通用。说明文案必须点明「真人/电视剧也适用」，不能写成 anime 专用，否则真人内容用户
 /// 被劝退。本守卫扫 en / zh-CN / zh-HK 三份 i18n，钉死该承诺不回退。
-Map<String, dynamic> _load(String file) {
-  final File f = File('lib/i18n/$file');
-  return jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
-}
+Map<String, dynamic> _load(String locale) => appI18nTable(locale);
 
 void main() {
   group('BUG-271 画质增强说明非「仅动画」', () {
@@ -24,7 +19,7 @@ void main() {
     ];
 
     test('en：每个档位说明都提及真人 / live-action（不仅动画）', () {
-      final Map<String, dynamic> en = _load('strings.i18n.json');
+      final Map<String, dynamic> en = _load('en');
       for (final String key in hintKeys) {
         final String v = (en[key] as String).toLowerCase();
         expect(
@@ -36,7 +31,7 @@ void main() {
     });
 
     test('zh-CN：每个档位说明都提及真人 / 电视剧（不仅动画）', () {
-      final Map<String, dynamic> zh = _load('strings_zh-CN.i18n.json');
+      final Map<String, dynamic> zh = _load('zh-CN');
       for (final String key in hintKeys) {
         final String v = zh[key] as String;
         expect(
@@ -48,7 +43,7 @@ void main() {
     });
 
     test('zh-HK：每个档位说明都提及真人 / 電視劇（不仅动画）', () {
-      final Map<String, dynamic> zh = _load('strings_zh-HK.i18n.json');
+      final Map<String, dynamic> zh = _load('zh-HK');
       for (final String key in hintKeys) {
         final String v = zh[key] as String;
         expect(
@@ -60,7 +55,7 @@ void main() {
     });
 
     test('en：说明不得出现「仅 / only ... anime」式排他措辞', () {
-      final Map<String, dynamic> en = _load('strings.i18n.json');
+      final Map<String, dynamic> en = _load('en');
       for (final String key in hintKeys) {
         final String v = (en[key] as String).toLowerCase();
         expect(

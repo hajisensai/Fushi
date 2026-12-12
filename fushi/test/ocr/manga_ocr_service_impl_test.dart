@@ -11,8 +11,10 @@ import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
 import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
+import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 与默认模型（逐列 CTC）清单同名同形（detector + 漫画 CTC rec 与它的字典 +
@@ -143,16 +145,16 @@ class _FakePageSession implements MangaOcrPageSession {
   bool get closed => closeCalls > 0;
 
   @override
-  Future<String> ocrPage(String relativeUrl) async {
+  Future<OcrPageResult> ocrPage(String relativeUrl) async {
     if (closed) {
       throw StateError('manga OCR page session is closed');
     }
     pages.add(relativeUrl);
-    return p.join(
-      request.imageDirPath,
-      kMangaOcrOutDirName,
-      kMangaOcrPagesCacheDirName,
-      request.engineSignature,
+    return OcrPageResult(
+      pageIndex: pages.length - 1,
+      imageWidth: 1,
+      imageHeight: 1,
+      blocks: const <OcrBlock>[],
     );
   }
 
@@ -311,10 +313,9 @@ void main() {
         final MangaOcrPageSession pageSession = await fast.openPageSession(
           imageDirPath: 'D:/vol',
         );
-        final String cachePath = await fast.resolvePageCacheDirPath(
-          imageDirPath: 'D:/vol',
-        );
-        expect(await pageSession.ocrPage('001.jpg'), cachePath);
+        final String signature = await fast.resolveEngineSignature();
+        await pageSession.ocrPage('001.jpg');
+        expect(pages.sessions.single.request.engineSignature, signature);
         final MangaOcrModelPaths paths =
             pages.sessions.single.request.modelPaths;
         expect(paths.ctcRecPath, p.join(fastDir.path, kMangaCtcRecFileName));
@@ -323,15 +324,15 @@ void main() {
             .ocrFolder(imageDirPath: 'D:/vol')
             .toList();
         await volume.started.future;
-        expect(volume.requests.single.engineSignature, p.basename(cachePath));
+        expect(volume.requests.single.engineSignature, signature);
         volume.lastJob!.completer.complete('D:/vol/manga.json');
         await output;
         await pageSession.close();
         writeAllModels();
-        final String defaultCache = await service(
+        final String defaultSignature = await service(
           _FakeRunner(),
-        ).resolvePageCacheDirPath(imageDirPath: 'D:/vol');
-        expect(cachePath, isNot(defaultCache));
+        ).resolveEngineSignature();
+        expect(signature, isNot(defaultSignature));
         await fast.deleteModels();
         expect(
           File(p.join(modelsDir.path, kMangaCtcRecFileName)).existsSync(),
@@ -506,10 +507,7 @@ void main() {
       );
       // 读与写缓存都记在上一代的签名下，不冒充当前一代的结果。
       expect(old.engineSignature, startsWith('test-superseded-signature-'));
-      expect(
-        p.basename(await ctc.resolvePageCacheDirPath(imageDirPath: 'D:/vol')),
-        old.engineSignature,
-      );
+      expect(await ctc.resolveEngineSignature(), old.engineSignature);
 
       // 当前一代下齐后立刻换过去：路径、字典格式、签名一起变。
       for (final MangaOcrModelFile model in _tinyManifest) {
@@ -605,15 +603,13 @@ void main() {
       );
       expect(paths.ppRecDictFormat, PpOcrCharacterDictFormat.plainText);
 
-      final String cache = await ctc.resolvePageCacheDirPath(
-        imageDirPath: 'D:/vol',
-      );
+      final String signature = await ctc.resolveEngineSignature();
       expect(
-        p.basename(cache),
+        signature,
         startsWith('${MangaOcrLocalModel.mangaCtc.cacheSignature}-'),
       );
       expect(
-        relayoutableMangaOcrEngineSignatures(p.basename(cache)),
+        relayoutableMangaOcrEngineSignatures(signature),
         isEmpty,
         reason: 'CTC 不能把已删除的 manga-ocr 留下的 v4 旧缓存当成自己的结果补几何',
       );
@@ -678,11 +674,9 @@ void main() {
           same(model.generation),
         );
 
-        final String cache = await service.resolvePageCacheDirPath(
-          imageDirPath: 'D:/vol',
-        );
-        expect(p.basename(cache), startsWith('${model.cacheSignature}-'));
-        expect(p.basename(cache), isNot(endsWith('_noruby')));
+        final String signature = await service.resolveEngineSignature();
+        expect(signature, startsWith('${model.cacheSignature}-'));
+        expect(signature, isNot(endsWith('_noruby')));
       });
     }
   });
@@ -729,14 +723,12 @@ void main() {
       mangaOcrGenerationForRecFile(p.basename(paths.blockRecognizerPath)),
       same(model.generation),
     );
-    final String cache = await service.resolvePageCacheDirPath(
-      imageDirPath: 'D:/vol',
-    );
-    expect(p.basename(cache), startsWith('${model.cacheSignature}-'));
-    expect(p.basename(cache), isNot(endsWith('_noruby')));
+    final String signature = await service.resolveEngineSignature();
+    expect(signature, startsWith('${model.cacheSignature}-'));
+    expect(signature, isNot(endsWith('_noruby')));
     expect(
       pages.sessions.single.request.engineSignature,
-      p.basename(cache),
+      signature,
       reason: 'the session writes where the reader looks',
     );
   });
@@ -754,8 +746,8 @@ void main() {
       final MangaOcrPageSession session = await impl.openPageSession(
         imageDirPath: 'D:/vol1',
       );
-      final String first = await session.ocrPage('images/p1.png');
-      final String second = await session.ocrPage('images/p2.png');
+      await session.ocrPage('images/p1.png');
+      await session.ocrPage('images/p2.png');
       await session.ocrPage('images/p3.png');
 
       expect(
@@ -769,7 +761,6 @@ void main() {
         'images/p3.png',
       ]);
       expect(volume.requests, isEmpty, reason: '页级请求不得再走整卷任务 runner');
-      expect(first, second);
 
       await session.close();
       await session.close();
@@ -780,7 +771,7 @@ void main() {
       expect(pages.sessions, hasLength(1));
     });
 
-    test('会话签名与 resolvePageCacheDirPath 同源（自定义模型目录也一致）', () async {
+    test('会话签名与 resolveEngineSignature 同源（自定义模型目录也一致）', () async {
       writeAllModels();
       final _FakePageSessionRunner pages = _FakePageSessionRunner();
       final MangaOcrServiceImpl impl = service(
@@ -788,16 +779,14 @@ void main() {
         pageSessionRunner: pages,
       );
 
-      final String resolved = await impl.resolvePageCacheDirPath(
-        imageDirPath: 'D:/vol1',
-      );
+      final String resolved = await impl.resolveEngineSignature();
       final MangaOcrPageSession session = await impl.openPageSession(
         imageDirPath: 'D:/vol1',
       );
-      final String written = await session.ocrPage('images/p1.png');
+      await session.ocrPage('images/p1.png');
 
       expect(
-        written,
+        pages.sessions.single.request.engineSignature,
         resolved,
         reason: '读缓存与写缓存必须是同一个目录，否则报「OCR produced no page cache」',
       );
@@ -925,7 +914,7 @@ void main() {
       test('close 让挂起请求失败、isolate 退出，之后请求以 StateError 失败', () async {
         final MangaOcrPageSession session =
             const IsolateMangaOcrPageSessionRunner().open(request);
-        final Future<String> pending = session.ocrPage('p1.png');
+        final Future<OcrPageResult> pending = session.ocrPage('p1.png');
         final Future<void> closing = session.close();
         await expectLater(pending, throwsA(isA<StateError>()));
         await closing.timeout(const Duration(seconds: 20));
@@ -1007,18 +996,17 @@ void main() {
       // 有守卫却测不出来，一路活到用户报障（BUG-1780）。
       //
       // 换成扫实现体：只要有人再把 `Platform.isXxx` 写回闸门里，任何宿主都当场红。
-      final String source = File(
+      // 按语法树取箭头体（注释已掩掉）：找不到 / 不是箭头体都直接 fail——改了签名要
+      // 同步改本守卫。
+      final DartSource source = DartSource.file(
         '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart',
-      ).readAsStringSync();
-      final RegExpMatch? match = RegExp(
-        r'static bool defaultPlatformSupport\(\)\s*=>([\s\S]*?);',
-      ).firstMatch(source);
-      expect(
-        match,
-        isNotNull,
-        reason: '找不到 defaultPlatformSupport 的定义；改了签名要同步改本守卫',
       );
-      final String body = match!.group(1)!;
+      final String body = source.code(
+        source.arrowExpression(
+          'defaultPlatformSupport',
+          owner: 'MangaOcrServiceImpl',
+        ),
+      );
       expect(
         body.contains('Platform.'),
         isFalse,
@@ -1237,10 +1225,9 @@ void main() {
     test('BUG-2050 Windows：运行时报告 CUDA+DirectML 也照样纯 CPU', () {
       // Windows 偏好表是空的，所以「可用性」再全也选不出加速 EP。
       // DirectML 是实测排除（int8 检测器建不出会话 / 自回归解码负优化）；CUDA
-      // 则是**我们出的包里根本没有**——`third_party/flutter_onnxruntime/windows/
-      // CMakeLists.txt` 钉死 DirectML 版 NuGet，随包只有 onnxruntime.dll /
-      // onnxruntime_providers_shared.dll / DirectML.dll，没有
-      // onnxruntime_providers_cuda.dll。这条同时钉住「别把恒不可满足的 CUDA
+      // 则是**我们出的包里根本没有**——`fushi/windows/onnxruntime.cmake` 随包
+      // 只有 ORT CPU core（onnxruntime.dll / onnxruntime_providers_shared.dll），
+      // 没有 onnxruntime_providers_cuda.dll（CUDA 插件 EP 是转录按需下载的环境）。这条同时钉住「别把恒不可满足的 CUDA
       // 塞回偏好表」——那只会让每卷多两条用户消不掉的假告警。
       for (final OcrModelKind kind in OcrModelKind.values) {
         final List<OcrExecutionProvider> got = selectOcrExecutionProviders(

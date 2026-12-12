@@ -63,7 +63,7 @@ Future<({EpubBookRow row, EpubBook book})?> loadEpubForStudio(
       !BookFormat.parseOrEpub(row.format).supportsAudiobookStudio) {
     return null;
   }
-  final String extractDir = row.extractDir;
+  final String extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
   if (extractDir.isEmpty || !Directory(extractDir).existsSync()) return null;
   final EpubBook book = EpubParser.parseFromExtracted(extractDir);
   return (row: row, book: book);

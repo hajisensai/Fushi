@@ -8,12 +8,15 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/lookup/swipe_dismiss_wrapper.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 /// TODO-406/407 守卫：查词弹窗"滑动关闭"边界与"X 关闭"按钮。
 ///
 /// 用 result==null 让弹窗 body 走占位分支（不实例化平台视图 WebView），既能稳定
 /// 在 widget 测试里 pump，又保留与生产一致的"body 与可拖顶栏分层"结构。
 void main() {
+  // 弹窗的滑关参数读来源偏好：接一份内存库。
+  declareMemoryMediaSourceDb();
   const Key headerKey = Key('test-popup-header');
   const Key bodyAnchorKey = Key('test-popup-body-anchor');
 
@@ -49,7 +52,7 @@ void main() {
             onTextSelected: (text, rect, _, __) {},
             onLinkClick: (query, rect) {},
             onMineEntry: (fields) async => const MinePopupResult(),
-            onDuplicateCheck: (expression, reading) async => false,
+            onDuplicateCheck: (expression, reading, _) async => false,
           ),
         ),
       ),
@@ -78,7 +81,7 @@ void main() {
             onTextSelected: (text, rect, _, __) {},
             onLinkClick: (query, rect) {},
             onMineEntry: (fields) async => const MinePopupResult(),
-            onDuplicateCheck: (expression, reading) async => false,
+            onDuplicateCheck: (expression, reading, _) async => false,
           ),
         ),
       ),
@@ -288,7 +291,7 @@ void main() {
                 onTextSelected: (text, rect, _, __) {},
                 onLinkClick: (query, rect) {},
                 onMineEntry: (fields) async => const MinePopupResult(),
-                onDuplicateCheck: (expression, reading) async => false,
+                onDuplicateCheck: (expression, reading, _) async => false,
               ),
             ),
           ),
@@ -324,7 +327,7 @@ void main() {
                 onTextSelected: (text, rect, _, __) {},
                 onLinkClick: (query, rect) {},
                 onMineEntry: (fields) async => const MinePopupResult(),
-                onDuplicateCheck: (expression, reading) async => false,
+                onDuplicateCheck: (expression, reading, _) async => false,
               ),
             ),
           ),

@@ -521,6 +521,11 @@ fn logs_stats_and_server_times_match_protocol_3() {
         json!({"q": "today_reviews", "from": T0, "to": T0 + 2 * DAY}),
         &[],
     );
+    let due_cost = json!({"q": "due_cost", "todayStart": T0 + DAY, "to": T0 + 2 * DAY});
+    p.same(due_cost.clone(), &[]);
+    // 两侧比的不只是整体：作答按卡现在的顶层牌组归类（两代各自建树、各自连卡缓存）。
+    let (g, _) = p.g4(due_cost);
+    assert!(g["roots"].as_object().is_some_and(|r| !r.is_empty()), "{g}");
     p.same(
         json!({"q": "review_grid", "resetMs": 4 * 3_600_000}),
         &[("t", &[Plain, Plain, Plain, Plain])],

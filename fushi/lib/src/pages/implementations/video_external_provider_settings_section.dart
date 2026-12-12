@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -145,7 +147,7 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
         ? storedTarget
         : null;
     final QbConnectionConfig torrentConfig = effectiveTorrentConfig(
-      appModel.qbConnectionConfig,
+      appModel.prefsRepo.qbConnectionConfig,
     );
     String suggestedBackendProfileId = '';
     try {
@@ -158,21 +160,21 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
             : QbConnectionConfig.backendQbittorrent,
         embeddedInstallationId: '',
       ).profileId;
-    } on ArgumentError {
-      // An unconfigured remote backend has no stable profile identity yet.
+    } on VideoDownloadBackendUnavailable {
+      // 远端后端还没配好（没选下载设备 / 没填 qB 地址）：还没有稳定的实例身份。
     }
     return VideoExternalSettingsSnapshot(
       torznabConfigs: appModel.prefsRepo.videoResourceTorznabConfigs,
       openSubtitlesConfig: appModel.prefsRepo.videoSubtitleOpenSubtitlesConfig,
-      jimakuApiKey: appModel.jimakuApiKey,
-      jimakuEnabled: appModel.jimakuEnabled,
-      subdlApiKey: appModel.videoSubtitleSubdlApiKey,
-      subdlEnabled: appModel.videoSubtitleSubdlEnabled,
-      ajattEnabled: appModel.videoSubtitleAjattEnabled,
+      jimakuApiKey: appModel.prefsRepo.jimakuApiKey,
+      jimakuEnabled: appModel.prefsRepo.jimakuEnabled,
+      subdlApiKey: appModel.prefsRepo.videoSubtitleSubdlApiKey,
+      subdlEnabled: appModel.prefsRepo.videoSubtitleSubdlEnabled,
+      ajattEnabled: appModel.prefsRepo.videoSubtitleAjattEnabled,
       pathMappings: appModel.prefsRepo.videoDownloadBackendPathMappings,
       managedVideoSources: sources,
       targetSourceId: target,
-      preferredSubtitleLanguage: appModel.jimakuDefaultLanguage,
+      preferredSubtitleLanguage: appModel.prefsRepo.jimakuDefaultLanguage,
       suggestedBackendProfileId: suggestedBackendProfileId,
     );
   }
@@ -180,13 +182,13 @@ class AppVideoExternalSettingsStore implements VideoExternalSettingsStore {
   @override
   Future<void> saveTorznabConfigs(List<TorznabIndexerConfig> configs) async {
     await appModel.prefsRepo.setVideoResourceTorznabConfigs(configs);
-    await appModel.reloadVideoDownloadPipelineRuntime();
+    await appModel.downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   @override
   Future<void> saveOpenSubtitlesConfig(OpenSubtitlesConfig config) async {
     await appModel.prefsRepo.setVideoSubtitleOpenSubtitlesConfig(config);
-    await appModel.reloadVideoDownloadPipelineRuntime();
+    await appModel.downloadCenter.reloadVideoDownloadPipelineRuntime();
   }
 
   @override
@@ -282,7 +284,8 @@ class VideoExternalProviderSettingsSection extends ConsumerStatefulWidget {
 }
 
 class _VideoExternalProviderSettingsSectionState
-    extends ConsumerState<VideoExternalProviderSettingsSection> {
+    extends ConsumerState<VideoExternalProviderSettingsSection>
+    with StateResourceScope<VideoExternalProviderSettingsSection> {
   VideoExternalSettingsStore? _store;
   bool _loading = true;
   bool _saveFailed = false;
@@ -309,7 +312,7 @@ class _VideoExternalProviderSettingsSectionState
   void initState() {
     super.initState();
     _openSubtitles = _OpenSubtitlesDraft.fromConfig(null);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    schedulePostFrame((_) => _load());
   }
 
   @override
@@ -334,17 +337,10 @@ class _VideoExternalProviderSettingsSectionState
   }
 
   Future<void> _load() async {
-    final VideoExternalSettingsStore? injected = widget.store;
-    final AppModel? appModel = injected == null ? ref.read(appProvider) : null;
-    final VideoExternalSettingsStore? store =
-        injected ??
-        (appModel!.isPreferencesReady && appModel.isDatabaseReady
-            ? AppVideoExternalSettingsStore(appModel)
-            : null);
-    if (store == null) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
+    // 注入的存储（测试）或 app 的存储：设置页只在初始化完成后出现，不按「库开着没有」
+    // 改道成空白页。
+    final VideoExternalSettingsStore store =
+        widget.store ?? AppVideoExternalSettingsStore(ref.read(appProvider));
     _store = store;
     try {
       final VideoExternalSettingsSnapshot snapshot = await store.load();

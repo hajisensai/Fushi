@@ -198,11 +198,11 @@ void main() {
           final VideoBookRepository repo = VideoBookRepository(
             appModel.database,
           );
-          await repo.saveVideoBook(
+          await repo.database.upsertVideoBook(
             VideoBooksCompanion(
               bookUid: const Value('video/itest-drop-probe'),
               title: const Value('drop probe'),
-              videoPath: Value(video.absolute.path),
+              videoPath: Value(rootRegistry.toStored(video.absolute.path)),
             ),
           );
           unawaited(

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/services.dart';
 
 /// Android 预测性返回（侧滑返回）的转场 + **手势记账**。
@@ -54,9 +55,9 @@ class FushiPredictiveBackPageTransitionsBuilder extends PageTransitionsBuilder {
   final Color? backgroundColor;
 
   @override
-  Duration get transitionDuration => const Duration(
-    milliseconds: FadeForwardsPageTransitionsBuilder.kTransitionMilliseconds,
-  );
+  Duration get transitionDuration => FadeForwardsPageTransitionsBuilder(
+    backgroundColor: backgroundColor,
+  ).transitionDuration;
 
   /// 下层路由的配合动画沿用 [FadeForwardsPageTransitionsBuilder] 的委托转场，
   /// 保证上层页面滑走时下层页面照常配合，不因本包装而丢失。
@@ -101,7 +102,9 @@ class _FushiPredictiveBackGestureDetector extends StatefulWidget {
 
 class _FushiPredictiveBackGestureDetectorState
     extends State<_FushiPredictiveBackGestureDetector>
-    with WidgetsBindingObserver {
+    with
+        WidgetsBindingObserver,
+        StateResourceScope<_FushiPredictiveBackGestureDetector> {
   /// 本 detector 是否正持有一次「已开始、尚未结束」的手势。
   ///
   /// 这是整个修复的核心状态：`didStartUserGesture` 只在它由 false 翻 true 时发生一次，
@@ -120,6 +123,7 @@ class _FushiPredictiveBackGestureDetectorState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
   }
 
   @override
@@ -131,7 +135,6 @@ class _FushiPredictiveBackGestureDetectorState
       _holdsGesture = false;
       _releaseNavigatorGesture();
     }
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 

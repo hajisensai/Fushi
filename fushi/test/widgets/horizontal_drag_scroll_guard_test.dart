@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 横向滚动区的判据。
@@ -96,15 +99,14 @@ void main() {
     final List<String> offenders = <String>[];
     int scanned = 0;
     int withHorizontal = 0;
-    for (final FileSystemEntity entity in libDir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
       scanned++;
-      final counts = countHorizontalScrollAreas(entity.readAsStringSync());
+      final counts = countHorizontalScrollAreas(entity.text);
       final int horizontals = counts.horizontals;
       if (horizontals == 0) continue;
       withHorizontal++;
 
-      final String relative = entity.path.replaceAll(r'\', '/');
+      final String relative = entity.path;
       final int wrapped = counts.wrapped;
       final int exempt = exemptions.keys.any(relative.endsWith) ? 1 : 0;
 

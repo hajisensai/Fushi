@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -19,6 +20,20 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 ///    否则只能在「连点播放暂停」和「漏给 space→ActivateIntent 连点激活焦点控件」
 ///    之间二选一。
 void main() {
+  // 查词弹窗覆盖层按弹窗登记处的可见性参与解析（BUG-5968），每条用例结束都清掉。
+  tearDown(DictionaryPopupGamepadRegistry.debugClear);
+
+  /// 登记一个可见弹窗（钩子什么都不做：本文件只测判决，不测执行体）。
+  void pushVisiblePopup() => DictionaryPopupGamepadRegistry.push(
+    DictionaryPopupGamepadHooks(
+      hasVisiblePopup: () => true,
+      entryMove: (bool forward) async {},
+      mineFirstEntry: () async {},
+      playFirstAudio: () async {},
+      scrollBy: (double dy) async {},
+    ),
+  );
+
   FushiShortcutRegistry defaults() =>
       FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
 
@@ -147,10 +162,17 @@ void main() {
   /// 能力的差异（文本框对 Ctrl+←/A/C/V 另有用途），不是第二套模型。
   group('文本框持焦 + 硬修饰：宿主用不上的组合交回视频通道', () {
     test('Ctrl+Enter 在侧栏搜索框里仍然制卡', () {
+      // 制卡键属查词弹窗覆盖层：只在弹窗可见时参与（BUG-5968），判决是 popup。
+      pushVisiblePopup();
       expect(
-        resolve(enterDown, hasEditableFocus: true, modifiers: ctrl),
+        resolve(
+          enterDown,
+          hasEditableFocus: true,
+          hasVisiblePopup: true,
+          modifiers: ctrl,
+        ),
         const VideoKeyboardResolution(
-          VideoKeyboardDispatch.run,
+          VideoKeyboardDispatch.popup,
           ShortcutAction.popupMineEntry,
         ),
         reason:
@@ -284,6 +306,37 @@ void main() {
   });
 
   group('长按不连发', () {
+    test('查词弹窗动作（制卡）的重复沿：消费但不执行，按下沿才执行', () {
+      pushVisiblePopup();
+      final KeyRepeatEvent enterRepeat = repeat(
+        LogicalKeyboardKey.enter,
+        PhysicalKeyboardKey.enter,
+      );
+      expect(
+        resolve(
+          enterRepeat,
+          hasEditableFocus: false,
+          hasVisiblePopup: true,
+          modifiers: ctrl,
+        ),
+        VideoKeyboardResolution.swallowedRepeat,
+        reason: '长按 Ctrl+Enter 不该连发制卡，也不能漏给同键的视频动作或冒泡到 app 根',
+      );
+      expect(
+        resolve(
+          enterDown,
+          hasEditableFocus: false,
+          hasVisiblePopup: true,
+          modifiers: ctrl,
+        ),
+        const VideoKeyboardResolution(
+          VideoKeyboardDispatch.popup,
+          ShortcutAction.popupMineEntry,
+        ),
+        reason: '前置条件：按下沿照常制卡，上一条才是「只吃重复沿」',
+      );
+    });
+
     test('播放/暂停的重复沿：消费但不重复执行', () {
       expect(
         resolve(spaceRepeat, hasEditableFocus: false),
@@ -336,7 +389,7 @@ void main() {
       );
     });
 
-    test('kVideoPressEdgeOnlyActions 的成员就是这 10 个（直测，不经 resolver）', () {
+    test('kVideoPressEdgeOnlyActions 的成员就是这 9 个（直测，不经 resolver）', () {
       // 只经 resolver 间接覆盖时，「集合里少一个动作」会退化成「那个动作的重复沿
       // 照常连发」——而连发本身是别的动作的正确行为，间接用例分不出来。
       expect(
@@ -346,7 +399,6 @@ void main() {
           ShortcutAction.videoCycleSubtitleObscure,
           ShortcutAction.videoToggleSubtitleHide,
           ShortcutAction.videoEnterCaret,
-          ShortcutAction.popupMineEntry,
           // BUG-2462：F11 视频全屏只认按下沿（app 根那条路本就如此）。
           ShortcutAction.globalToggleFullscreen,
           // 小窗切换：进 / 退各是一条多次 platform 往返的链，按住不能连发（PR #1596）。
@@ -358,7 +410,7 @@ void main() {
           ShortcutAction.videoToggleStudyClock,
         },
         reason:
-            '按一下翻一次的动作（模糊 / 遮蔽循环 / 隐藏 / 进选词光标 / 制卡 / F11 全屏 / '
+            '按一下翻一次的动作（模糊 / 遮蔽循环 / 隐藏 / 进选词光标 / F11 全屏 / '
             '小窗 / 小窗控件 / 统计侧栏 / 学习计时停续）——长按不该连发查词、'
             '更不该连发制卡、也不该来回翻全屏 / 来回进出小窗 / 让小窗控件闪烁 / 让侧栏开关闪烁 / '
             '让计时来回翻',
@@ -376,6 +428,17 @@ void main() {
           kVideoPressEdgeOnlyActions.contains(continuous),
           isFalse,
           reason: '$continuous 是连续型动作，进了这个集合就是把长按连发删掉',
+        );
+      }
+      // 查词弹窗动作（含制卡）不在集合里：它们的长按不连发由 resolver 按 scope 整组
+      // 处理（BUG-5968），逐个列进来只会漏掉另外三个。
+      for (final ShortcutAction popup in ShortcutAction.actionsForScope(
+        ShortcutScope.dictionaryPopup,
+      )) {
+        expect(
+          kVideoPressEdgeOnlyActions.contains(popup),
+          isFalse,
+          reason: '$popup 的按下沿规则由 scope 分支统一给出，不进逐个动作的集合',
         );
       }
     });

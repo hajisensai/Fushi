@@ -51,7 +51,7 @@ void main() {
     final ReaderFushiSource source = ReaderFushiSource.instance;
     final String embedded = source.getThumbnailUri(appModel: model, item: item);
 
-    final BookArtStore store = BookArtStore.of(thumbs);
+    final BookArtStore store = BookArtStore.of(thumbs, database: db);
     await store.write(
       record: const BookArtRecord(
         bookKey: '猫',
@@ -95,7 +95,10 @@ void main() {
     expect(overridden, isNot(scrapedPath));
     expect(overridden, isNot(embedded));
 
-    await source.clearOverrideValues(appModel: model, item: item);
+    await source.clearOverrideValues(
+      thumbnailsDirectory: model.thumbnailsDirectory,
+      item: item,
+    );
     expect(store.hasCover('猫'), isFalse);
     expect(source.getThumbnailUri(appModel: model, item: item), embedded);
   });
@@ -110,7 +113,7 @@ void main() {
         .mediaItemForBookKey('犬'))!;
     final ReaderFushiSource source = ReaderFushiSource.instance;
 
-    final BookArtStore store = BookArtStore.of(thumbs);
+    final BookArtStore store = BookArtStore.of(thumbs, database: db);
     await store.write(
       record: const BookArtRecord(
         bookKey: '犬',

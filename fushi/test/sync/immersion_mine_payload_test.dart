@@ -5,6 +5,36 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
 void main() {
+  // 拍板台 design-di6Ket2Np7-web-queue：扩展契约的可选 subtitleTracks（主 / 副字幕原文）。
+  test(
+    'subtitleTracks: parsed, form-decoded; absent / malformed / empty -> null',
+    () {
+      final p = ImmersionMinePayload.fromJson(<String, dynamic>{
+        'fields': <String, dynamic>{'expression': 'x'},
+        'sentence': 's',
+        'subtitleTracks': <String, dynamic>{
+          'primary': '%E8%B5%B0%E3%82%8B',
+          'secondary': 'to run',
+        },
+      });
+      expect(
+        p.subtitleTracks,
+        const SubtitleTrackTexts(primary: '走る', secondary: 'to run'),
+      );
+      for (final Object? raw in <Object?>[
+        null,
+        'primary',
+        <String, dynamic>{'primary': '', 'secondary': 3},
+      ]) {
+        final q = ImmersionMinePayload.fromJson(<String, dynamic>{
+          'fields': <String, dynamic>{'expression': 'x'},
+          'subtitleTracks': raw,
+        });
+        expect(q.subtitleTracks, isNull, reason: '$raw');
+      }
+    },
+  );
+
   test('parses fields+sentence+timestamp+screenshot', () {
     final b64 = base64Encode(<int>[1, 2, 3]);
     final p = ImmersionMinePayload.fromJson(<String, dynamic>{

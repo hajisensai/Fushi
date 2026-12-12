@@ -26,7 +26,8 @@ void main() {
 
     // 用户定案 2026-10-14：书和漫画不需要「全部刮削」（只有视频和 galgame 需要），
     // 书架页头的批量入口连同实现一起删；单本封面刮削（卡片菜单）保留。
-    expect(books, contains('Future<void> _scrapeEpubCover('));
+    // 单本入口走书卡菜单登记表的 scrapeCover（#4881），实现与详情页「刮削」同一个。
+    expect(books, contains('Future<void> _scrapeBookItem('));
     expect(books, isNot(contains('Future<void> _scrapeAllBooks(')));
     expect(books, isNot(contains('t.scrape_all')));
 

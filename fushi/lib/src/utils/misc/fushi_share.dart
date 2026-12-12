@@ -4,9 +4,10 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -123,7 +124,7 @@ class FushiShare {
     for (final XFile file in files) {
       if (file.path.isNotEmpty &&
           p.isWithin(rootPath, p.normalize(p.absolute(file.path)))) {
-        throw ArgumentError.value(
+        throw ContractError.value(
           file.path,
           'files',
           'must not live inside the share staging directory $rootPath',

@@ -1,13 +1,18 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:async';
+
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery;
+import 'package:drift/drift.dart' show ResultSetImplementation;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
@@ -40,10 +45,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/shelf_collection_open_request.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/collections/collection_continue.dart';
 import 'package:fushi/src/media/collections/book_continue.dart';
 import 'package:fushi/src/media/collections/book_read_progress.dart';
@@ -51,10 +57,11 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show shelfReadFraction;
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_refresher.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
+import 'package:fushi_engine/media/tracking/media_tracking_recent_sends.dart'
+    show MediaTrackingRecentSend;
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/media/video/cover_ui/cover_orientation_builder.dart';
@@ -65,7 +72,6 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
-export 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 import 'package:fushi/src/pages/implementations/home_continue_compose.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_derived.dart';
@@ -88,6 +94,7 @@ import 'package:fushi_audio/fushi_audio.dart'
         kFavoriteSentenceSourceVideo,
         kFavoriteSentenceSourceWeb;
 import 'package:fushi/src/pages/implementations/home_tracking_panel.dart';
+import 'package:fushi/src/pages/implementations/home_tracking_feed.dart';
 import 'package:fushi/src/pages/implementations/home_profile_chip.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
@@ -208,6 +215,8 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
     show MediaServerBrowser, MediaServerItem;
 import 'package:fushi/src/media/video/media_server/media_server_config.dart'
     show MediaServerConfig;
+import 'package:fushi/src/media/video/media_server/media_server_images.dart'
+    show mediaServerBackdropImage, mediaServerLogoImage;
 import 'package:fushi/src/pages/implementations/audiobookshelf/audiobookshelf_item_page.dart'
     show AudiobookshelfItemDetailPage;
 import 'package:fushi/src/pages/implementations/audiobookshelf/audiobookshelf_ui_helpers.dart'
@@ -232,6 +241,11 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
+
+export 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 
 part 'home_dashboard_widget_cells.part.dart';
 
@@ -322,13 +336,11 @@ class _HomeAvatarPill extends ConsumerStatefulWidget {
   ConsumerState<_HomeAvatarPill> createState() => _HomeAvatarPillState();
 }
 
-class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
+class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill>
+    with StateResourceScope<_HomeAvatarPill> {
   /// 当前 Profile 名（没开排行榜账户时的首字来源）。
   String? _profileName;
   bool _selfRequested = false;
-
-  /// `profiles` / `preferences` 表的写入通知（改名、切换激活 Profile）。
-  StreamSubscription<Set<TableUpdate>>? _profileChanges;
 
   /// 名字读取的代次：写入通知可能连发，只认最后一次发起的读取结果。
   int _loadGeneration = 0;
@@ -337,23 +349,15 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
   void initState() {
     super.initState();
     final FushiDatabase db = ref.read(appProvider).database;
-    _profileChanges = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.profiles,
-              db.preferences,
-            ],
-          ),
-        )
-        .listen((Set<TableUpdate> _) => unawaited(_loadProfileName()));
+    // `profiles` / `preferences` 表的写入通知（改名、切换激活 Profile）。
+    ownSubscription(
+      db
+          .watchPrefRowsOrTablesChanged(
+            <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
+          )
+          .listen((void _) => unawaited(_loadProfileName())),
+    );
     unawaited(_loadProfileName());
-  }
-
-  @override
-  void dispose() {
-    unawaited(_profileChanges?.cancel());
-    super.dispose();
   }
 
   Future<void> _loadProfileName() async {
@@ -402,70 +406,33 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
     final LeaderboardSelf? self = service.self;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String name = self?.account.nickname ?? _profileName ?? '';
-    // Apple（iOS 26 HIG / App Store 账户钮）：导航栏里一颗纯圆头像按钮，不套
-    // 胶囊；兜底圆用系统 fill / label 色，按下整体变淡（[FushiPlainButton]）。
-    final bool apple = isGlassDesign(context);
+    final _AvatarSkin skin = _AvatarSkin.of(context);
     // 重设计外壳的页头大字里，头像坐在主按钮位（[FushiMastheadPrimaryButton]，
     // 与库页「导入」同一位置、同一形状），两套设计系统都一样。
     final bool masthead =
         fushiMastheadRoleOf(context) == FushiMastheadRole.primary;
-    final FushiAppleColors? appleColors = apple ? appleColorsOf(context) : null;
-    final Color onContainer = appleColors != null
-        ? appleDarkColorsOf(context).label
-        : Theme.of(context).colorScheme.onPrimaryContainer;
-    final double size = masthead
-        ? (apple ? FushiPageTitleMetrics.of(context).primaryExtent : 40)
-        : apple
-        ? fushiAppleFloatingExtent(context)
-        : 40;
+    final double size = skin.size(context, masthead: masthead);
+    final Color onContainer = skin.fallbackForeground(context);
     final Widget avatar = self != null
         ? LeaderboardAvatar(account: self.account, size: size)
         : SizedBox.square(
             dimension: size,
             child: DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: appleColors?.fill ?? tokens.surfaces.primaryContainer,
-                // Apple：通讯录 / Apple 账户式字母头像——secondaryLabel →
-                // tertiaryLabel 的竖向灰渐变（叠在 systemFill 上），字母白色。
-                gradient: appleColors == null
-                    ? null
-                    : LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          appleColors.tertiaryLabel,
-                          appleColors.secondaryLabel,
-                        ],
-                      ),
-              ),
+              decoration: skin.fallbackDecoration(context, tokens),
               child: Center(
                 child: name.isEmpty
                     ? FushiIcon(
                         FushiIcons.person,
-                        size: apple ? size * 0.55 : 22,
+                        size: skin.fallbackIconSize(size),
                         color: onContainer,
                       )
                     : Text(
                         String.fromCharCodes(name.runes.take(1)),
-                        // Apple：首字随头像直径缩放（0.45 × 直径），行高沿用
-                        // titleMedium。
-                        style: apple
-                            ? appleTextStyle(
-                                context,
-                                size: size * 0.45,
-                                weight: FontWeight.w700,
-                                color: onContainer,
-                                height:
-                                    Theme.of(
-                                      context,
-                                    ).textTheme.titleMedium?.height ??
-                                    1.25,
-                              )
-                            : Theme.of(context).textTheme.titleMedium?.copyWith(
-                                color: onContainer,
-                                fontWeight: FontWeight.w700,
-                              ),
+                        style: skin.fallbackInitialStyle(
+                          context,
+                          size: size,
+                          color: onContainer,
+                        ),
                       ),
               ),
             ),
@@ -492,51 +459,18 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
                   OutlinedBorder shape,
                   FushiMastheadPalette palette,
                   double extent,
-                ) => apple
-                ? FushiPlainButton(
-                    onPressed: onTap,
-                    borderRadius: BorderRadius.circular(extent / 2),
-                    child: SizedBox.square(
-                      dimension: extent,
-                      child: Center(child: avatar),
-                    ),
-                  )
-                : Material(
-                    shape: shape,
-                    color: palette.indicator,
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      customBorder: shape,
-                      onTap: onTap,
-                      child: SizedBox.square(
-                        dimension: extent,
-                        child: Center(child: avatar),
-                      ),
-                    ),
-                  ),
-          ),
-        ),
-      );
-    } else if (apple) {
-      chipExtent = size;
-      button = Semantics(
-        key: const ValueKey<String>('home-toolbar-avatar'),
-        button: true,
-        label: label,
-        excludeSemantics: true,
-        child: FushiTooltip(
-          message: label,
-          excludeFromSemantics: true,
-          child: FushiPlainButton(
-            onPressed: onTap,
-            borderRadius: BorderRadius.circular(size / 2),
-            child: avatar,
+                ) => skin.mastheadButton(
+                  shape: shape,
+                  palette: palette,
+                  extent: extent,
+                  onTap: onTap,
+                  avatar: avatar,
+                ),
           ),
         ),
       );
     } else {
       chipExtent = size;
-      final Color container = fushiFloatingToolbarPalette(context).container;
       button = Semantics(
         key: const ValueKey<String>('home-toolbar-avatar'),
         button: true,
@@ -545,16 +479,11 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
         child: FushiTooltip(
           message: label,
           excludeFromSemantics: true,
-          child: FushiPressScale(
-            child: FushiFloatingPill(
-              color: container,
-              padding: const EdgeInsets.all(4),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: onTap,
-                child: avatar,
-              ),
-            ),
+          child: skin.toolbarButton(
+            context,
+            size: size,
+            onTap: onTap,
+            avatar: avatar,
           ),
         ),
       );
@@ -567,14 +496,17 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill> {
         // Apple 窄窗页头收成小标题时配置胶囊折叠，只留头像：居中小标题不被
         // 盖住（[FushiMastheadCollapseAway]），滚回顶部再展开。
         FushiMastheadCollapseAway(
-          child: HomeProfileChip(
-            extent: chipExtent,
-            floating: !masthead && !apple,
-            database: ref.read(appProvider).database,
-            onManageProfiles: () => ref.read(appProvider).showProfilesMenu(),
-            onSwitchProfile: (int profileId) => ref
-                .read(profileViewModelProvider.notifier)
-                .switchProfile(profileId),
+          child: skin.profileChip(
+            masthead: masthead,
+            build: ({required bool floating}) => HomeProfileChip(
+              extent: chipExtent,
+              floating: floating,
+              database: ref.read(appProvider).database,
+              onManageProfiles: () => ref.read(appProvider).showProfilesMenu(),
+              onSwitchProfile: (int profileId) => ref
+                  .read(profileViewModelProvider.notifier)
+                  .switchProfile(profileId),
+            ),
           ),
         ),
       ],
@@ -617,7 +549,7 @@ class HomeDashboardPage extends BaseModuleTabPage with SectionDeferredBuild {
   /// Jellyfin / Emby / Plex 与 Audiobookshelf 真取）；生产恒 null。
   final Future<List<ServerContinueCandidate>> Function()? serverContinueLoader;
 
-  /// 视频库仓库：仪表盘「继续观看」与视频计数的数据源（[VideoBookRepository.listForShelf]）。
+  /// 视频库仓库：仪表盘「继续观看」与视频计数的数据源（行经 `VideoLibraryProjection` 读缓存）。
   final VideoBookRepository videoRepo;
 
   /// 测试缝：打开本地视频播放页的实现覆盖（默认走共享 [openLocalVideoBook] 真实
@@ -768,7 +700,7 @@ typedef _WeekBarsData = ({
 class _HomeDashboardSnapshot {
   const _HomeDashboardSnapshot({
     required this.profileId,
-    required this.statWindow,
+    required this.statAnchor,
     required this.videos,
     required this.games,
     required this.tracking,
@@ -790,7 +722,10 @@ class _HomeDashboardSnapshot {
   /// 这轮聚合所属的激活 Profile（统计按 Profile 隔离）。快照只在同一 Profile 下
   /// 复用：切了配置后旧快照不能当当前配置的数据显示（反馈 FH1toxJJxz）。
   final int profileId;
-  final StatWindow statWindow;
+
+  /// 这轮聚合的锚时刻（[StatWindow.now]）。只存锚时刻不存窗口：窗口的历法取此刻激活
+  /// 配置的（[_HomeDashboardPageState._statWindow]），快照不把旧历法带回来。
+  final DateTime statAnchor;
   final List<VideoBookRow> videos;
   final List<GalgameEntry> games;
   final MediaTrackingHomeSnapshot tracking;
@@ -957,11 +892,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// `_remoteGateAtLastLoad`），用于在 prefsRepo 的高频通知里只识别门控翻转。
   bool _remoteGateAtLastLoad = true;
 
-  /// 「显示远端条目」开关落在 prefsRepo（独立 ChangeNotifier），不经 AppModel
-  /// 通知、也不在 [_scheduleReload] 的表级信号里——必须显式订阅（[initState] 挂，
-  /// [dispose] 解除）才能让翻开关立即生效。
-  PreferencesRepository? _prefsRepoForRemoteGate;
-
   /// 已加载的统一事实面日行（v92：[StatFacts.daily] 按 mediaKind 分三份；今日
   /// 目标分子 / 今日时长 / 近 7 日日均都对它求和，免重查）。
   List<StatFact> _readingRows = const <StatFact>[];
@@ -1026,17 +956,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 去掉上锁作品后的那份（待链接拼贴块不露上锁作品的封面 / 标题）。
   MediaTrackingHomeSnapshot _allTracking = MediaTrackingHomeSnapshot.empty;
 
-  /// 订阅「数据变了」信号（阅读/观看/导入落库）以自动刷新，及其防抖定时器。
-  /// 首页不保活、且阅读器是 pushed 路由（读完回来首页不重建 initState），故必须靠
-  /// DB 表级变更主动重查，否则「打开一本书读完回来」活动/热力图仍是旧数据。
-  StreamSubscription<void>? _dataChangeSub;
+  /// 「数据变了」信号（阅读/观看/导入落库）触发自动刷新的防抖定时器（订阅见
+  /// [initState]）。
   Timer? _reloadDebounce;
 
-  /// 切换激活 Profile（写 `preferences.active_profile_id`）/ 增删 Profile 的表级
-  /// 信号。统计按 Profile 隔离，但这两张表不在 `watchDashboardDataChanges` 的表集里，
-  /// 首页在屏 / 保活时切配置就一直停在上一个配置的统计（反馈 FH1toxJJxz）。
-  /// 偏好写入很频繁，所以信号到达只防抖后核对一次激活 Profile，真变了才重载。
-  StreamSubscription<Set<TableUpdate>>? _profileChangeSub;
+  /// 激活 Profile 表级信号的防抖定时器（订阅见 [initState]）。
   Timer? _profileCheckDebounce;
 
   /// 最近一次发起的整批载入所针对的 Profile（[_loadDashboardDataUnsafe] 开头解析）；
@@ -1051,9 +975,26 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// **本轮加载时**的统计窗口（今日目标 / 近 7 日日均都用它，BUG-2219：此前目标
   /// 卡在 build 时现算 todayKey，跨午夜后分子对着新的一天、热力图等仍是旧聚合）。
-  /// 跨午夜由 [_midnightReload] 触发一次 [_scheduleReload] 整页重拉。
-  StatWindow _statWindow = StatWindow(DateTime.now());
-  Timer? _midnightReload;
+  /// 跨午夜由 [_armMidnightReload] 触发一次 [_scheduleReload] 整页重拉。
+  ///
+  /// 窗口 = 本轮加载的锚时刻 [_statAnchor] + **此刻**激活配置的历法
+  /// （[activeStatCalendarProvider]）。历法不随载入 / 快照缓存：改了日界 / 周起始日
+  /// （含首次开复习补写的默认 4 点）后窗口当场按新历法算、与目标输入用的偏好是同一份，
+  /// 聚合由 [initState] 里对历法的监听整页重拉（与设置页目标进度同一做法）。
+  StatWindow get _statWindow {
+    final StatCalendar calendar = ref.read(activeStatCalendarProvider);
+    final StatWindow? cached = _statWindowCache;
+    if (cached != null &&
+        cached.now == _statAnchor &&
+        cached.calendar == calendar) {
+      return cached;
+    }
+    return _statWindowCache = StatWindow(_statAnchor, calendar);
+  }
+
+  /// 本轮加载的锚时刻（BUG-2219：今日 / 近 N 天都从同一时刻派生）。
+  DateTime _statAnchor = DateTime.now();
+  StatWindow? _statWindowCache;
 
   /// 首次 [_loadDashboardData] 是否已结束（成功或 fail-open 都算）。
   ///
@@ -1082,8 +1023,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       context,
     );
     if (!identical(values, _tickerValues)) {
-      _tickerValues?.removeListener(_syncSrsLive);
-      _tickerValues = values..addListener(_syncSrsLive);
+      listenTo(values, _syncSrsLive, slot: #tickerValues);
+      _tickerValues = values;
     }
     _syncSrsLive();
   }
@@ -1094,7 +1035,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final bool live = _tickerValues?.value.enabled ?? true;
     if (ref.read(homeSrsLiveProvider) == live) return;
     // TickerMode 的通知与依赖变化回调都在构建期内，不能当场改 provider。
-    scheduleMicrotask(() {
+    scheduleScopedMicrotask(() {
       if (mounted) ref.read(homeSrsLiveProvider.notifier).state = live;
     });
   }
@@ -1102,11 +1043,17 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   @override
   void initState() {
     super.initState();
-    homeWidgetEditRequested.addListener(_onWidgetEditRequested);
+    listenTo(homeWidgetEditRequested, _onWidgetEditRequested);
+    // 激活配置的统计历法变了（用户改日界 / 周起始日、开复习补写默认 4 点、切配置）：
+    // [_statWindow] 当场按新历法算，按旧历法聚合的热力图 / 时长窗口整页重拉。
+    ref.listenManual<StatCalendar>(activeStatCalendarProvider, (
+      StatCalendar? previous,
+      StatCalendar next,
+    ) {
+      if (previous != next) _scheduleReload();
+    });
     // 设置页「编辑首页」在本页建出来之前就发了请求（首页 tab 首次进入）。
-    WidgetsBinding.instance.addPostFrameCallback(
-      (Duration _) => _onWidgetEditRequested(),
-    );
+    schedulePostFrame((Duration _) => _onWidgetEditRequested());
     // 有上一轮快照：首帧直接用它渲染（骨架只在「本进程第一次进首页」出现），
     // 下面的整批重拉照常跑、到达后整体替换。
     final _HomeDashboardSnapshot? snapshot =
@@ -1118,49 +1065,68 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _serverContinue = ServerContinueFeed.of(
       ref.read(appProvider).database,
     ).current;
-    // 「本版新内容」：没有基线（新装 / 降级）先定基线，升级上来的才出卡片。
-    unawaited(ref.read(appProvider).whatsNew?.ensureBaseline());
-    unawaited(_loadDashboardData());
     // Kavita 绑定书：服务器端改了进度（网页端翻页 / 标已读未读）时静默对账，
     // 采用后写本地阅读位置，表级信号会带动本页重载。进入 / 切回首页 / 回前台触发。
-    _kavitaLifecycle = AppLifecycleListener(onResume: _onResumeForKavita);
-    homeShellTabNotifier.addListener(_onTabForKavita);
-    _reconcileKavitaProgress();
-    unawaited(_loadServerContinue());
+    final AppLifecycleListener kavitaLifecycle = AppLifecycleListener(
+      onResume: _onResumeForKavita,
+    );
+    onTeardown(kavitaLifecycle.dispose);
+    listenTo(homeShellTabNotifier, _onTabForKavita);
     // 阅读/观看/导入写库 → 表级变更 → 防抖后重查聚合，首页自动刷新（竞态无关：
     // 信号在写入 commit 后才发，重查读到的是已落库数据）。
-    _dataChangeSub = ref
-        .read(appProvider)
-        .database
-        .watchDashboardDataChanges()
-        .listen((_) => _scheduleReload());
+    // 首页不保活、且阅读器是 pushed 路由（读完回来首页不重建 initState），故必须靠
+    // DB 表级变更主动重查，否则「打开一本书读完回来」活动/热力图仍是旧数据。
+    ownSubscription(
+      watchHomeDataChanges(
+        ref.read(appProvider).database,
+      ).listen((_) => _scheduleReload()),
+    );
     final FushiDatabase db = ref.read(appProvider).database;
-    _profileChangeSub = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.profiles,
-              db.preferences,
-            ],
-          ),
-        )
-        .listen((Set<TableUpdate> _) => _scheduleActiveProfileCheck());
+    // 切换激活 Profile（写 `preferences.active_profile_id`）/ 增删 Profile 的表级
+    // 信号。统计按 Profile 隔离，但这两张表不在 `watchDashboardDataChanges` 的表集里，
+    // 首页在屏 / 保活时切配置就一直停在上一个配置的统计（反馈 FH1toxJJxz）。
+    // 偏好写入很频繁，所以信号到达只防抖后核对一次激活 Profile，真变了才重载。
+    ownSubscription(
+      db
+          .watchPrefRowsOrTablesChanged(
+            <ResultSetImplementation<dynamic, dynamic>>[db.profiles],
+          )
+          .listen((void _) => _scheduleActiveProfileCheck()),
+    );
     // P4：游戏改名/刮削（库页写穿 galgames 表后 GalgameRepository.load() 通知）
     // 也要刷新日明细/时间轴的游戏显示名——galgames 表不在
     // watchDashboardDataChanges 的表集里，走仓储 ChangeNotifier 这条既有通道
-    // 与视频（videoBooks 表级信号）对齐失效语义。
-    _galgameRepo = ref.read(appProvider).galgameRepo
-      ..addListener(_scheduleReload);
+    // 与视频（书库行读缓存的展示变化，见 watchHomeDataChanges）对齐失效语义。
+    listenTo(ref.read(appProvider).galgameRepo, _scheduleReload);
     // Bangumi 同步状态：outbox 与偏好都不在 watchDashboardDataChanges 的表集里，
     // 由服务层每轮同步结束后自增的 revision 通知（后台自动同步完成也会刷新本卡）。
-    _trackingRevision =
-        ref.read(appProvider).mediaTrackingService.statusRevision
-          ..addListener(_scheduleReload);
+    final EngineValueListenable<int> trackingRevision = ref
+        .read(appProvider)
+        .mediaTrackingService
+        .statusRevision;
+    trackingRevision.addListener(_scheduleReload);
+    onTeardown(() => trackingRevision.removeListener(_scheduleReload));
     // 「显示远端条目」门控翻转（BUG-1182 同款，视频页已修、本页此前漏了）：
     // 翻开 → 立即补拉远端；关掉 → 立即清掉已混排进「继续」/时间轴的远端条目。
-    _prefsRepoForRemoteGate = ref.read(appProvider).prefsRepo
-      ..addListener(_onPrefsChangedForRemoteGate);
-    _updateCount = HomeUpdateCount(ref.read(appProvider).updateFeedService);
+    // 「显示远端条目」开关落在 prefsRepo（独立 ChangeNotifier），不经 AppModel
+    // 通知、也不在 [_scheduleReload] 的表级信号里——必须显式订阅才能让翻开关立即生效。
+    listenTo(
+      ref.read(preferencesRepositoryProvider),
+      _onPrefsChangedForRemoteGate,
+    );
+    // 更新计数器在构造时就订阅了更新源：随清单释放（BUG-5604）。
+    final HomeUpdateCount updateCount = HomeUpdateCount(
+      ref.read(appUpdatesProvider).feed,
+    );
+    _updateCount = updateCount;
+    onTeardown(updateCount.dispose);
+    // 以下取数起跑就撤不回来（只认 mounted），放在同步装配全部完成之后
+    // （BUG-5602 / BUG-5604）。
+    // 「本版新内容」：没有基线（新装 / 降级）先定基线，升级上来的才出卡片。
+    unawaited(ref.read(appProvider).whatsNew?.ensureBaseline());
+    unawaited(_loadDashboardData());
+    _reconcileKavitaProgress();
+    unawaited(_loadServerContinue());
   }
 
   /// prefsRepo 变更回调：只关心「显示远端条目」门控是否翻转，其余偏好变动一概
@@ -1179,12 +1145,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     if (gate == _remoteGateAtLastLoad) return;
     unawaited(_loadRemoteDashboardData());
   }
-
-  /// 追踪状态版本号（[initState] 挂监听，[dispose] 解除）。
-  EngineValueListenable<int>? _trackingRevision;
-
-  /// 游戏库仓储（[initState] 挂监听，[dispose] 解除）。
-  GalgameRepository? _galgameRepo;
 
   /// 首页 tab 保活（2026-10 切 tab 卡顿）后，切回首页不再整页重挂载；切回时
   /// 只补做隐藏期间被推迟的重载（[_reloadDeferredWhileHidden]），并经共享 TTL
@@ -1243,8 +1203,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 最近一次混排上屏的三份远端清单（对象身份）；门控关闭清空远端状态时一并作废。
   List<RemoteBookInfo>? _appliedRemoteBooks;
   List<RemoteVideoInfo>? _appliedRemoteVideos;
-
-  AppLifecycleListener? _kavitaLifecycle;
 
   void _onTabForKavita() {
     if (_isVisibleTab) _reconcileKavitaProgress();
@@ -1318,30 +1276,19 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // 新进度。频度由写入端自身的 debounce + 本 400ms 防抖兜住。
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
     ref.invalidate(bookLastReadAtProvider);
-    // BUG-2918：读完标记（EpubBooks.completedAt）变更同样经表级信号到达。
-    ref.invalidate(completedEpubBookKeysProvider);
+    // BUG-2918：读完标记（EpubBooks.completedAt）由 completedEpubBookKeysProvider
+    // 的 drift watch 流自己推送，这里不再失效。
     unawaited(_loadDashboardData());
   }
 
   @override
   void dispose() {
     _reloadDebounce?.cancel();
-    _kavitaLifecycle?.dispose();
-    _tickerValues?.removeListener(_syncSrsLive);
-    homeShellTabNotifier.removeListener(_onTabForKavita);
-    _midnightReload?.cancel();
-    unawaited(_dataChangeSub?.cancel());
     _profileCheckDebounce?.cancel();
-    unawaited(_profileChangeSub?.cancel());
-    _galgameRepo?.removeListener(_scheduleReload);
-    _trackingRevision?.removeListener(_scheduleReload);
-    _prefsRepoForRemoteGate?.removeListener(_onPrefsChangedForRemoteGate);
-    homeWidgetEditRequested.removeListener(_onWidgetEditRequested);
     _dashboardScrollController.dispose();
     _toolbarScroll.dispose();
     _mastheadChrome.dispose();
     _mastheadActions.dispose();
-    _updateCount?.dispose();
     super.dispose();
   }
 
@@ -1354,7 +1301,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final int generation = ++_loadGeneration;
     try {
       await _loadDashboardDataUnsafe(generation);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('HomeDashboardPage.load', e, stack);
     } finally {
       // 只有最新一轮能宣告「已载入」：被取代的旧轮次（切配置前发出的）晚到时，
@@ -1366,11 +1313,14 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   /// 到下一个本地午夜整页重拉（每次加载重新排一次；页面已卸载则不动）。
-  void _armMidnightReload(DateTime now) {
-    _midnightReload?.cancel();
-    _midnightReload = Timer(StatWindow.untilNextStatDayBoundary(now), () {
-      if (mounted) _scheduleReload();
-    });
+  void _armMidnightReload(StatWindow window) {
+    // 同一槽位重排即取消上一个；dispose / 挂载失败由撤销清单取消（BUG-5604）。
+    ownTimer(
+      Timer(window.untilNextBoundary(window.now), () {
+        if (mounted) _scheduleReload();
+      }),
+      slot: #midnightReload,
+    );
   }
 
   Future<void> _loadDashboardDataUnsafe(int generation) async {
@@ -1385,11 +1335,16 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       setState(() => _initialLoadDone = false);
     }
     final DateTime loadedAt = DateTime.now();
-    final StatWindow statWindow = StatWindow(loadedAt);
-    _armMidnightReload(loadedAt);
+    final StatWindow statWindow = StatWindow(
+      loadedAt,
+      ref.read(activeStatCalendarProvider),
+    );
+    _armMidnightReload(statWindow);
     // 视频书架、统计事实面、合集/附加图四张表互不依赖：一次全部发出，让 Drift
     // 后台执行器流水线化（首页首绘被这串 await 串行 gate）。
-    final Future<List<VideoBookRow>> videosF = widget.videoRepo.listForShelf();
+    final Future<List<VideoBookRow>> videosF = VideoLibraryProjection.of(
+      db,
+    ).rows();
     // v92：学习统计只经统一事实面读取（study_segments + 冻结的 legacy 投影表，
     // 游戏时长来自 galgame_sessions、游戏 hook 字数来自 legacy game 行 + 段），
     // 首页不再自己读六张表各自累加——与阅读/视频/游戏统计页同一份事实。
@@ -1486,16 +1441,17 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     };
 
     // 每个视频的最近观看时刻（首页速览用同一份派生）。
-    final Map<String, int> watchAt = homeContinueVideoWatchAtByUid(watch);
+    final Map<String, int> watchAt = statRecencyOf(watch).byKey;
 
     final MediaTrackingHomeSnapshot tracking = await trackingF;
 
     // 在看视频的总时长（「继续」卡进度条 / 百分比角标）：只查有断点的本地文件，
     // 一条 IN 查询拿全；探测缓存里没有的（流媒体 / 没探测过）不进表。
-    final Map<String, VideoFileSpecRow> specs = await db
-        .videoFileSpecsByPath(<String>[
+    final Map<String, VideoFileSpecRow> specs =
+        await videoFileSpecsByLocalPath(db, <String>[
           for (final VideoBookRow v in videos)
-            if (v.lastPositionMs > 0 && v.completedAt == null) v.videoPath,
+            if (v.lastPositionMs > 0 && v.completedAt == null)
+              rootRegistry.localPathOrEmpty(v.videoPath),
         ]);
     final Map<String, int> durationByPath = <String, int>{
       for (final MapEntry<String, VideoFileSpecRow> e in specs.entries)
@@ -1506,7 +1462,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     if (generation != _loadGeneration) return;
     final _HomeDashboardSnapshot snapshot = _HomeDashboardSnapshot(
       profileId: profileId,
-      statWindow: statWindow,
+      statAnchor: loadedAt,
       videos: videos,
       games: games,
       tracking: tracking,
@@ -1535,7 +1491,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 不在快照里，由 [_loadRemoteDashboardData] 增量到达。
   void _applySnapshot(_HomeDashboardSnapshot s) {
     _shownProfileId = s.profileId;
-    _statWindow = s.statWindow;
+    _statAnchor = s.statAnchor;
     _allVideos = s.videos;
     _allGames = s.games;
     _allTracking = s.tracking;
@@ -1577,10 +1533,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       return;
     }
     final SyncRepository syncRepo = SyncRepository(appModel.database);
-    // 互联是独立开关（已与云备份后端解耦），未启用/未配对直接跳过。
-    if (!await syncRepo.isInterconnectEnabled()) return;
-    final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-    if (!await backend.restoreAuth(syncRepo)) return;
+    // 本机不是互联 client（未启用 / 未配对）或鉴权失败直接跳过。
+    final InterconnectSyncBackend? backend =
+        await authenticatedInterconnectClient(syncRepo);
+    if (backend == null) return;
     try {
       // BUG-1180：首页不在 `_keepAliveTabs` 里，每次切回首页整页重建 → 远端请求
       // 原本每次都重发；`_scheduleReload` 的 400ms 防抖重载还会再走一遍。改为
@@ -1714,7 +1670,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 各自还要所属模块开着（视频模块关着不问媒体服务器，书模块关着不问 ABS）。
   ({bool mediaServers, bool audiobookshelf, String signature})
   _serverContinueGates(AppModel appModel) => serverContinueGates(
-    prefs: appModel.isPreferencesReady ? appModel.prefsRepo : null,
+    prefs: appModel.prefsRepo,
     visibility: appModel.moduleVisibility,
   );
 
@@ -1777,9 +1733,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       for (final AudiobookshelfServerConfig server in audiobookshelfTabServers(
         appModel.prefsRepo.discoveryAudiobookshelfServers,
       )) {
-        final AudiobookshelfApi? api = appModel.audiobookshelfApis.apiFor(
-          server,
-        );
+        final AudiobookshelfApi? api = appModel.discoveryHost.audiobookshelfApis
+            .apiFor(server);
         if (api != null) jobs.add(_loadAudiobookshelfContinue(server, api));
       }
     }
@@ -1823,6 +1778,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         // 集用剧竖版封面（集自己的 Primary 是 16:9 截图），与本地漫画 / 视频卡同形。
         coverUrlOf: (MediaServerItem item) => browser.coverUrl(item.coverItem),
         coverFetcher: browser,
+        // 系列色块的背景图 / 艺术字：与服务器自己的条目色块同一份取图（集用剧的图）。
+        backdropOf: (MediaServerItem item) =>
+            mediaServerBackdropImage(browser, item),
+        logoOf: (MediaServerItem item) => mediaServerLogoImage(browser, item),
         // 与服务器自己的浏览页同一出口：根 Navigator 压 VideoFushiPage.neutralizedRemote。
         open: (BuildContext context, MediaServerItem item) =>
             pushMediaServerPlayer(
@@ -1987,7 +1946,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         // 自定义过的完全按存档尺寸（用户 2026-11-17）。补出来的尺寸回写进完整列表，
         // 首次编辑以填满后的样子为起点，进编辑态不会缩回去露出空洞。
         if (_widgetSessions[grid] == null &&
-            appModel.homeWidgetLayout.itemsFor(grid) == null) {
+            appModel.prefsRepo.homeWidgetLayout.itemsFor(grid) == null) {
           visible = fillHomeWidgetGaps(visible, grid);
           final Map<String, HomeWidgetSize> filled = <String, HomeWidgetSize>{
             for (final HomeWidgetItem e in visible) e.slot: e.size,
@@ -2004,8 +1963,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             _initialLoadDone &&
                 !_editingWidgets &&
                 homeOnboardingCardVisible(
-                  dismissed: appModel.onboardingHomeCardDismissed,
-                  onboardingFinished: appModel.onboardingFinished,
+                  dismissed: appModel.prefsRepo.onboardingHomeCardDismissed,
+                  onboardingFinished: appModel.prefsRepo.onboardingFinished,
                   libraryEmpty:
                       books.isEmpty &&
                       _videos.isEmpty &&
@@ -2068,8 +2027,15 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         // 底栏（Apple 悬浮标签栏经 extendBody 并进 MediaQuery 底部内边距）。
         final double bottomInset = MediaQuery.paddingOf(context).bottom;
         // Apple 没有 FAB；编辑态底部换成编辑工具栏，FAB 让位。
-        final bool resumeFab =
-            homeResumeFabEnabled(context) && !_editingWidgets;
+        final Widget? resumeFab = _editingWidgets
+            ? null
+            : HomeChromeSkin.of(context).resumeFab(
+                () => PositionedDirectional(
+                  end: kHomeFabMargin,
+                  bottom: kHomeFabMargin + bottomInset,
+                  child: _buildResumeFab(appModel),
+                ),
+              );
         final Widget page;
         if (shellRedesignActive(context)) {
           page = _buildRedesignedDashboard(
@@ -2097,9 +2063,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                   controller: whatsNew,
                   onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
                 ),
-              UpdatesDashboardBanner(service: appModel.updateFeedService),
+              UpdatesDashboardBanner(
+                service: ref.read(appUpdatesProvider).feed,
+              ),
               // 已迁移只读态（Fushi 迁移 P1-4，仅老包生效）：首屏常驻引导。
-              if (appModel.isMigrationReadonly) ...<Widget>[
+              if (appModel.storageReadonly.isReadonly) ...<Widget>[
                 _MigrationReadonlyBanner(appModel: appModel),
                 SizedBox(height: tokens.spacing.card),
               ],
@@ -2137,12 +2105,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     right: tokens.spacing.card,
                     child: _buildFloatingToolbar(),
                   ),
-                  if (resumeFab)
-                    PositionedDirectional(
-                      end: kHomeFabMargin,
-                      bottom: kHomeFabMargin + bottomInset,
-                      child: _buildResumeFab(appModel),
-                    ),
+                  ?resumeFab,
                 ],
               ),
             ),
@@ -2179,13 +2142,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   List<HomeWidgetItem> _widgetItemsFor(AppModel appModel, HomeGridKind grid) {
     final HomeWidgetEditSession? session = _widgetSessions[grid];
     if (session != null) return session.items;
-    final List<HomeWidgetItem>? stored = appModel.homeWidgetLayout.itemsFor(
-      grid,
-    );
+    final List<HomeWidgetItem>? stored = appModel.prefsRepo.homeWidgetLayout
+        .itemsFor(grid);
     if (stored != null) return stored;
     return migrateHomeWidgetLayout(
       grid: grid,
-      modes: appModel.homeDashboardPanelModes,
+      modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: true),
     );
   }
@@ -2241,7 +2203,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     final List<HomeWidgetItem> defaults = migrateHomeWidgetLayout(
       grid: _widgetGrid,
-      modes: appModel.homeDashboardPanelModes,
+      modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: false),
     );
     _editWidgets((List<HomeWidgetItem> _) => defaults);
@@ -2252,7 +2214,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Future<void> _finishWidgetEdit() async {
     if (!_editingWidgets) return;
     final AppModel appModel = ref.read(appProvider);
-    HomeWidgetLayout layout = appModel.homeWidgetLayout;
+    HomeWidgetLayout layout = appModel.prefsRepo.homeWidgetLayout;
     bool changed = false;
     for (final MapEntry<HomeGridKind, HomeWidgetEditSession> e
         in _widgetSessions.entries) {
@@ -2260,7 +2222,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       layout = layout.withItems(e.key, e.value.items);
       changed = true;
     }
-    if (changed) await appModel.setHomeWidgetLayout(layout);
+    if (changed) await appModel.prefsRepo.setHomeWidgetLayout(layout);
     if (!mounted) return;
     setState(() {
       _editingWidgets = false;
@@ -2437,7 +2399,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     required AppModel appModel,
     required Widget? onboardingCard,
     required Widget body,
-    required bool resumeFab,
+    required Widget? resumeFab,
     required double bottomInset,
   }) {
     final double page = tokens.spacing.page;
@@ -2458,8 +2420,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     controller: whatsNew,
                     onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
                   ),
-                UpdatesDashboardBanner(service: appModel.updateFeedService),
-                if (appModel.isMigrationReadonly) ...<Widget>[
+                UpdatesDashboardBanner(
+                  service: ref.read(appUpdatesProvider).feed,
+                ),
+                if (appModel.storageReadonly.isReadonly) ...<Widget>[
                   _MigrationReadonlyBanner(appModel: appModel),
                   SizedBox(height: tokens.spacing.card),
                 ],
@@ -2519,12 +2483,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                 ),
               ),
             ),
-            if (resumeFab)
-              PositionedDirectional(
-                end: kHomeFabMargin,
-                bottom: kHomeFabMargin + bottomInset,
-                child: _buildResumeFab(appModel),
-              ),
+            ?resumeFab,
           ],
         ),
       ),
@@ -2655,7 +2614,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 条目的系列元数据键：本地视频按主合集（散片按 bookUid）、本地书 / 字幕书按
   /// `item_scrape_meta` 键、合集项（最近添加里合成一项的同合集书）按合集、本地
-  /// 游戏按游戏 id。远端 / 服务器条目没有本机刮削数据，为 null。
+  /// 游戏按游戏 id。远端 / 服务器条目没有本机刮削数据，为 null（服务器条目的
+  /// 元数据随条目带来，见 [_seriesMetaFor]）。
   String? _seriesMetaKey(_ContinueEntry entry) {
     if (entry.remote != null || entry.server != null) return null;
     if (entry.video case final VideoBookRow video) {
@@ -2680,8 +2640,13 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }
 
   /// 条目的系列元数据（没有 / 还没取到为 null）。没取过或取的是旧一轮时在后台
-  /// 单查一次，取到后重建；旧值照画到新值到达。
+  /// 单查一次，取到后重建；旧值照画到新值到达。媒体服务器条目不查本机库：服务器
+  /// 自己的背景图 / logo / 类型年份随候选带来（[serverContinueSeriesMeta]），图在
+  /// 卡画出来时才取。
   FushiSeriesMeta? _seriesMetaFor(_ContinueEntry entry) {
+    if (entry.server case final ServerContinueCandidate server) {
+      return serverContinueSeriesMeta(server, cover: _serverCoverImage(server));
+    }
     final String? key = _seriesMetaKey(entry);
     if (key == null) return null;
     final ({int generation, FushiSeriesMeta? meta})? cached =
@@ -2746,8 +2711,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ? const <String>[]
           : _collectionCoverById[cid] ?? const <String>[];
       final Set<String> present = await existing(<String?>[
-        for (final MediaImageRow row in images) row.path,
-        for (final VideoMetadataImageRow row in workImages) row.localPath,
+        for (final MediaImageRow row in images)
+          rootRegistry.localPathOrEmpty(row.path),
+        for (final VideoMetadataImageRow row in workImages)
+          rootRegistry.tryResolveNullable(row.localPath),
         ...ownCovers,
       ]);
       final ImageProvider? Function(String? path) local = fileOf(present);
@@ -2804,8 +2771,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       );
     }
 
-    // 最近添加里合成一项的同合集书：先认合集自己的刮削资料。
+    // 最近添加里合成一项的同合集书：先认合集自己的刮削资料；合集没有背景图时借
+    // 这一卷的（[fushiCollectionSeriesInfo]，与书架合集块 / 合集详情页同一口径）。
     final int? cid = entry.seriesCount > 0 ? entry.collectionId : null;
+    FushiSeriesMeta? own;
     if (cid != null) {
       final CollectionScrapeMetaRow? scrape = await db.getCollectionScrapeMeta(
         cid,
@@ -2815,14 +2784,18 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             for (final MediaImageRow r in await db.getMediaImagesForCollection(
               cid,
             ))
-              (kind: r.kind, position: r.position, path: r.path),
+              (
+                kind: r.kind,
+                position: r.position,
+                path: rootRegistry.localPathOrEmpty(r.path),
+              ),
           ]);
-      final FushiSeriesMeta? own = collectionSeriesMeta(
+      own = collectionSeriesMeta(
         scrape: scrape,
         backdrop: art.backdrop,
         logo: art.logo,
       );
-      if (own != null) return own;
+      if (own?.backdrop != null) return own;
     }
     final ItemScrapeMetaRow? scrape = await db.getItemScrapeMeta(
       kind,
@@ -2831,13 +2804,22 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final ({ImageProvider? backdrop, ImageProvider? logo}) art =
         await firstImages(<({String kind, int position, String path})>[
           for (final ItemImageRow r in await db.getItemImages(kind, entryKey))
-            (kind: r.kind, position: r.position, path: r.path),
+            (
+              kind: r.kind,
+              position: r.position,
+              path: rootRegistry.localPathOrEmpty(r.path),
+            ),
         ]);
-    return itemSeriesMeta(
+    final FushiSeriesMeta? item = itemSeriesMeta(
       scrape: scrape,
       backdrop: art.backdrop,
       logo: art.logo,
     );
+    if (cid == null) return item;
+    return fushiCollectionSeriesInfo(
+      own: own == null ? null : (meta: own, summary: null),
+      borrowed: () => item == null ? null : (meta: item, summary: null),
+    )?.meta;
   }
 
   /// 封面色块取色的图源：直接按条目取封面图（书 = 书架缩略图、视频 = 海报、
@@ -3101,14 +3083,14 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           fromSeq: status.fromSeq,
           toVersion: status.toVersion,
           toSeq: status.toSeq,
-          customProxy: appModel.updateCustomProxy,
+          customProxy: appModel.prefsRepo.updateCustomProxy,
         ),
       ),
     );
   }
 
   Future<void> _openUpdates(AppModel appModel) async {
-    await openUpdatesCenter(context, appModel.updateFeedService);
+    await openUpdatesCenter(context, ref.read(appUpdatesProvider).feed);
     await _updateCount?.reload();
   }
 
@@ -3197,7 +3179,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // 侧栏首页速览用同一个函数（BUG-5331）；这里只把单元映射成卡片条目。
     final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
         _serverContinueGates(appModel);
-    final PreferencesRepository prefs = appModel.prefsRepo;
     final List<HomeContinueUnit> units = composeHomeContinue(
       HomeContinueInputs(
         books: books,
@@ -3210,9 +3191,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         collectionNamesById: _collectionNamesById,
         videoIndex: _videoIndex,
         videoWatchAtByUid: _videoWatchAtByUid,
-        videoDurationMsOf: (String bookUid) => videoDurationMsFromPref(
-          prefs.getPref(videoDurationPrefKey(bookUid)),
-        ),
         videoResumeTargetOf: _collectionResumeTarget,
         localMediaServerItemKeyOf: localMediaServerItemKeyOfVideo,
         games: _games,
@@ -3311,12 +3289,11 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 下 [shellRedesignActive] 为 false）。只在 build 期间读（依赖 inherited 外壳
   /// 设置）。
   ///
-  /// Cupertino（[isGlassDesign]）下恒 false：海报拼贴是 M3E 的版式，Apple 首页一律
-  /// 走分区卡（用户 2026-11-24「不要混搭」）。
+  /// Cupertino 下恒为分区卡（[_DashboardSkin.panelForm]）：海报拼贴是 M3E 的版式，
+  /// Apple 首页一律走分区卡（用户 2026-11-24「不要混搭」）。
   bool get _posterPanels =>
-      !isGlassDesign(context) &&
-      shellRedesignActive(context) &&
-      shellContentLayoutOf(context) != ShellContentLayout.grid;
+      _DashboardSkin.of(context).panelForm(context) ==
+      _DashboardPanelForm.poster;
 
   /// 全景里选中的作品：书 / 漫画走与「继续」同一条 openMedia（等阅读器关闭才返回，分享
   /// 动画页据此在读完后再收起），视频直接续播（播放列表从合集续播），游戏 / 音乐切到对应
@@ -3394,7 +3371,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           icon: FushiIcons.close,
           tooltip: t.home_onboarding_card_dismiss,
           onTap: () async {
-            await appModel.setOnboardingHomeCardDismissed(value: true);
+            await appModel.prefsRepo.setOnboardingHomeCardDismissed(
+              value: true,
+            );
             if (mounted) setState(() {});
           },
         ),
@@ -3499,14 +3478,14 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }) {
     final _WeekBarsData data = _weekBarsData(goal: goal, input: input);
     // Apple（Swift Charts 口径）柱下挂星期首字母；M3E 不画。
-    final List<String>? axis = isGlassDesign(context)
-        ? <String>[
-            for (final String key in _statWindow.lastDayKeys(7))
-              MaterialLocalizations.of(
-                context,
-              ).narrowWeekdays[FushiDatabase.statDateKeyToDay(key).weekday % 7],
-          ]
-        : null;
+    final List<String>? axis = _DashboardSkin.of(context).weekdayAxis(
+      () => <String>[
+        for (final String key in _statWindow.lastDayKeys(7))
+          MaterialLocalizations.of(
+            context,
+          ).narrowWeekdays[FushiDatabase.statDateKeyToDay(key).weekday % 7],
+      ],
+    );
     return HomeWeekBars(
       values: data.values,
       labels: data.labels,
@@ -4081,7 +4060,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final DashboardVideoProgress p = dashboardVideoContinueProgress(
       completed: v.completedAt != null,
       positionMs: v.lastPositionMs,
-      durationMs: _videoDurationMsByPath[v.videoPath],
+      durationMs:
+          _videoDurationMsByPath[rootRegistry.localPathOrEmpty(v.videoPath)],
       currentEpisode: v.currentEpisode,
       playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
       collectionEpisode: collectionEpisode,
@@ -4150,12 +4130,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   ({VideoBookRow row, int index, int count})? _computeResumeTarget(
     List<VideoBookRow> sorted,
   ) {
-    final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
-    return homeContinueVideoResumeTarget(
-      sorted,
-      durationMsOf: (String bookUid) =>
-          videoDurationMsFromPref(prefs.getPref(videoDurationPrefKey(bookUid))),
-    );
+    return homeContinueVideoResumeTarget(sorted);
   }
 
   /// 「继续」卡封面本体（远端 / 视频 / 游戏 / 书四路）。封面行不再挂标题文字，
@@ -4263,7 +4238,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 书封面：正常主题 700ms 淡入；eink 下直接出图——淡入是一串灰阶中间帧，
   /// 墨水屏上每帧都是一次局部刷新（残影）。`FadeInImage` 不接受零时长
-  /// （TweenSequence 权重断言 > 0），所以不能靠 einkSafeDuration，只能换 widget。
+  /// （TweenSequence 权重断言 > 0），所以不能靠 fushiMotionDuration，只能换 widget。
   Widget _bookCoverImage(
     FushiDesignTokens tokens,
     ImageProvider image, {
@@ -4409,7 +4384,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final String cacheKey = '${cid ?? ''}|${video.bookUid}';
     final _VideoCoverCandidates? cached =
         _videoCoverCandidatesByEntry[cacheKey];
-    if (cached != null && cached.own == video.coverPath) return cached;
+    final String? ownCover = rootRegistry.tryResolveNullable(video.coverPath);
+    if (cached != null && cached.own == ownCover) return cached;
     final List<String> collectionCovers = cid == null
         ? const <String>[]
         : _collectionCoverById[cid] ?? const <String>[];
@@ -4419,12 +4395,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return _videoCoverCandidatesByEntry[cacheKey] = (
       collection: collectionCovers,
       members: memberCovers,
-      own: video.coverPath,
-      key: _videoCoverCandidateKey(
-        collectionCovers,
-        video.coverPath,
-        memberCovers,
-      ),
+      own: ownCover,
+      key: _videoCoverCandidateKey(collectionCovers, ownCover, memberCovers),
     );
   }
 
@@ -4497,9 +4469,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       key: const ValueKey<String>('home-continue-cover-fallback'),
       decoration: BoxDecoration(
         // Apple：分区卡底与 surfaces.card 同色，占位会整块消失；换中性填充。
-        color: isGlassDesign(context)
-            ? fushiNeutralBlockColor(context)
-            : tokens.surfaces.card,
+        color: _DashboardSkin.of(context).coverFallbackFill(context, tokens),
         border: isEinkTheme(context)
             ? Border.all(color: tokens.surfaces.outline)
             : null,
@@ -4667,7 +4637,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 目标 → 它。其余情况（别的目标 / 多条 / 限定语言 / 周月目标）走目标翻页
   /// （[_todayClassic] 为 false）。
   StudyGoal? get _classicCharsGoal {
-    final List<StudyGoal> goals = ref.read(appProvider).studyGoals;
+    final List<StudyGoal> goals = ref
+        .read(preferencesRepositoryProvider)
+        .studyGoals;
     if (goals.length != 1) return null;
     final StudyGoal g = goals.single;
     return g.metric == StudyGoalId.chars &&
@@ -4679,7 +4651,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 「今日」格是不是经典外观（今日字数大字 + 时长 + 字数目标环）。
   bool get _todayClassic =>
-      ref.read(appProvider).studyGoals.isEmpty || _classicCharsGoal != null;
+      ref.read(preferencesRepositoryProvider).studyGoals.isEmpty ||
+      _classicCharsGoal != null;
 
   /// 学习头部行（[HomeStudyHeader]）：学习域（书 + 视频字幕 + 游戏 hook 文本）今日
   /// 字数 vs 经典字数目标（[_classicCharsGoal]，与小组件同一条记录、同一分子函数，
@@ -4688,7 +4661,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Widget _buildStudyHeader(FushiDesignTokens tokens) {
     final AppModel appModel = ref.read(appProvider);
     final StudyGoal? goal = _classicCharsGoal;
-    // BUG-2219：与本轮加载的聚合同一个窗口（跨午夜由 [_midnightReload] 重拉）。
+    // BUG-2219：与本轮加载的聚合同一个窗口（跨午夜由 [_armMidnightReload] 重拉）。
     final StatWindow w = _statWindow;
     final String todayKey = w.todayKey;
     final int todayChars = studyGoalCharsForDay(_dailyRows, todayKey);
@@ -4704,7 +4677,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       value: goal == null
           ? formatStatChars(todayChars)
           : statGoalProgressLabel(
-              unit: studyGoalUnitOf(goal, appModel.readingGoalTextUnit),
+              unit: studyGoalUnitOf(
+                goal,
+                appModel.prefsRepo.readingGoalTextUnit,
+              ),
               read: todayChars,
               goal: goal.target,
             ),
@@ -4772,7 +4748,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     return buildStudyGoalsInput(
       prefs: appModel.prefsRepo,
-      goals: appModel.studyGoals,
+      goals: appModel.prefsRepo.studyGoals,
       mediaLanguages: _goalMediaLanguages,
       daily: _dailyRows,
       window: _statWindow,
@@ -4783,13 +4759,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 复习日表（统计日 → 复习数）：只在有复习目标且走内置 SRS 时读（与复习首页共用
   /// 一份统计）；null = 复习数不可得（复习目标不出现）。
   Map<String, int>? _studyGoalReviews(WidgetGoalsInput input) {
-    final AppModel appModel = ref.read(appProvider);
     final bool wantsReviews =
         input.goals.any((StudyGoal g) => g.metric == StudyGoalId.reviews) &&
-        studyGoalsUseBuiltInSrs(
-          appModel.prefsRepo,
-          miningToReview: ref.watch(srsMiningToReviewProvider),
-        );
+        ref.watch(miningDestinationProvider).reviewsInFushi;
     if (!wantsReviews) return null;
     final SrsHomeStats? stats = ref.watch(srsHomeStatsProvider).value;
     return stats == null
@@ -4820,8 +4792,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return studyGoalTodayPageIndex<StudyGoalProgress>(
       goals,
       goalOf: (StudyGoalProgress g) => g.goal,
-      mainGoalId: appModel.homeTodayMainGoal,
-      pageGoalId: appModel.homeTodayPageGoal,
+      mainGoalId: appModel.prefsRepo.homeTodayMainGoal,
+      pageGoalId: appModel.prefsRepo.homeTodayPageGoal,
     );
   }
 
@@ -4832,8 +4804,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return studyGoalTodayPages<StudyGoalProgress>(
       _studyGoalProgress(input),
       goalOf: (StudyGoalProgress g) => g.goal,
-      mainGoalId: appModel.homeTodayMainGoal,
-      scope: appModel.homeTodaySwipeGoals,
+      mainGoalId: appModel.prefsRepo.homeTodayMainGoal,
+      scope: appModel.prefsRepo.homeTodaySwipeGoals,
     );
   }
 
@@ -4888,7 +4860,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   // ── Media tracking (strip + marks, see home_tracking_panel.dart) ─────────
 
   /// 追踪色块右侧叠放的封面（H6）：待关联条目里最近活动的三条，在本地库里找得到
-  /// 封面来源的才画（书 / 视频 / 视频合集 / 游戏）。
+  /// 封面来源的才画（[_trackingCoverOf]）。
   List<Widget> _trackingUnlinkedCovers(
     AppModel appModel,
     List<MediaItem> books,
@@ -4896,7 +4868,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     if (HomeTrackingSummary.of(_tracking).unlinked == 0) {
       return const <Widget>[];
     }
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<MediaTrackingUnlinkedItem> items =
         List<MediaTrackingUnlinkedItem>.of(_tracking.unlinked)..sort(
           (MediaTrackingUnlinkedItem a, MediaTrackingUnlinkedItem b) =>
@@ -4905,53 +4876,161 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final List<Widget> covers = <Widget>[];
     for (final MediaTrackingUnlinkedItem item in items) {
       if (covers.length == 3) break;
-      final Widget? cover = switch (item.mediaType) {
-        TrackingMediaType.book => () {
-          for (final MediaItem b in books) {
-            if ((ReaderFushiSource.parseBookKey(b.mediaIdentifier) ??
-                    b.mediaIdentifier) ==
-                item.mediaKey) {
-              return _bookCover(tokens, appModel, b);
-            }
-          }
-          return null;
-        }(),
-        TrackingMediaType.video => () {
-          for (final VideoBookRow v in _videos) {
-            if (v.bookUid == item.mediaKey) {
-              return _localCover(
-                tokens,
-                kind: MediaKind.video,
-                path: v.coverPath,
-                title: item.mediaTitle,
-              );
-            }
-          }
-          return null;
-        }(),
-        TrackingMediaType.videoCollection =>
-          switch (_collectionCoverById[int.tryParse(item.mediaKey)]) {
-            final List<String> paths when paths.isNotEmpty => _localCover(
-              tokens,
-              kind: MediaKind.video,
-              path: paths.first,
-              title: item.mediaTitle,
-            ),
-            _ => null,
-          },
-        TrackingMediaType.game => () {
-          for (final GalgameEntry g in _games) {
-            if (g.id == item.mediaKey) {
-              return _gameCover(tokens, g, title: item.mediaTitle);
-            }
-          }
-          return null;
-        }(),
-        _ => null,
-      };
+      final Widget? cover = _trackingCoverOf(
+        appModel,
+        books,
+        mediaType: item.mediaType.value,
+        mediaKey: item.mediaKey,
+        title: item.mediaTitle,
+      );
       if (cover != null) covers.add(cover);
     }
     return covers;
+  }
+
+  /// The local cover of a tracked item ([TrackingMediaType] `value` + key),
+  /// or null when the library has none to draw; which library holds it is
+  /// [homeTrackingCoverSourceOf]. Books and book series try
+  /// [homeTrackingBookCoverSteps] in order ([volumeBookKey]: the volume a
+  /// series link counted).
+  Widget? _trackingCoverOf(
+    AppModel appModel,
+    List<MediaItem> books, {
+    required String mediaType,
+    required String mediaKey,
+    required String title,
+    String? volumeBookKey,
+  }) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    switch (homeTrackingCoverSourceOf(mediaType)) {
+      case HomeTrackingCoverSource.book:
+      case HomeTrackingCoverSource.collection
+          when mediaType == TrackingMediaType.bookCollection.value:
+        return _trackingBookCover(
+          tokens,
+          appModel,
+          books,
+          mediaType: mediaType,
+          mediaKey: mediaKey,
+          title: title,
+          volumeBookKey: volumeBookKey,
+        );
+      case HomeTrackingCoverSource.video:
+        for (final VideoBookRow v in _videos) {
+          if (v.bookUid == mediaKey) {
+            return _localCover(
+              tokens,
+              kind: MediaKind.video,
+              path: rootRegistry.tryResolveNullable(v.coverPath),
+              title: title,
+            );
+          }
+        }
+        return null;
+      case HomeTrackingCoverSource.collection:
+        final int? id = int.tryParse(mediaKey);
+        if (id == null) return null;
+        if (_collectionCoverById[id] case final List<String> paths
+            when paths.isNotEmpty) {
+          return _localCover(
+            tokens,
+            kind: MediaKind.video,
+            path: paths.first,
+            title: title,
+          );
+        }
+        return null;
+      case HomeTrackingCoverSource.game:
+        for (final GalgameEntry g in _games) {
+          if (g.id == mediaKey) return _gameCover(tokens, g, title: title);
+        }
+        return null;
+      case HomeTrackingCoverSource.none:
+        return null;
+    }
+  }
+
+  /// A book or book series cover: the first of [homeTrackingBookCoverSteps]
+  /// that has an image; null (the kind icon) when none has.
+  Widget? _trackingBookCover(
+    FushiDesignTokens tokens,
+    AppModel appModel,
+    List<MediaItem> books, {
+    required String mediaType,
+    required String mediaKey,
+    required String title,
+    String? volumeBookKey,
+  }) {
+    MediaItem? bookOf(String key) {
+      for (final MediaItem b in books) {
+        if ((ReaderFushiSource.parseBookKey(b.mediaIdentifier) ??
+                b.mediaIdentifier) ==
+            key) {
+          return b;
+        }
+      }
+      return null;
+    }
+
+    final MediaItem? own = mediaType == TrackingMediaType.bookCollection.value
+        ? null
+        : bookOf(mediaKey);
+    final List<HomeTrackingCoverStep> steps = homeTrackingBookCoverSteps(
+      mediaType: mediaType,
+      mediaKey: mediaKey,
+      seriesOfBook: own == null
+          ? null
+          : _primaryCollectionByEntry[_bookCollectionKey(own)],
+      volumeBookKey: volumeBookKey,
+    );
+    for (final HomeTrackingCoverStep step in steps) {
+      final Widget? cover = switch (step) {
+        HomeTrackingBookCover(:final String bookKey) => switch (bookOf(
+          bookKey,
+        )) {
+          final MediaItem b => _bookCoverIfAny(tokens, appModel, b, title),
+          null => null,
+        },
+        HomeTrackingCardCover(:final int collectionId) =>
+          switch (_collectionCoverById[collectionId]) {
+            final List<String> paths when paths.isNotEmpty => _localCover(
+              tokens,
+              kind: MediaKind.epub,
+              path: paths.first,
+              title: title,
+            ),
+            _ => null,
+          },
+        HomeTrackingAnyVolumeCover(:final int collectionId) => () {
+          for (final MediaItem b in books) {
+            if (_primaryCollectionByEntry[_bookCollectionKey(b)] !=
+                collectionId) {
+              continue;
+            }
+            final Widget? cover = _bookCoverIfAny(tokens, appModel, b, title);
+            if (cover != null) return cover;
+          }
+          return null;
+        }(),
+      };
+      if (cover != null) return cover;
+    }
+    return null;
+  }
+
+  /// [item]'s cover image, or null when it has none (no placeholder).
+  Widget? _bookCoverIfAny(
+    FushiDesignTokens tokens,
+    AppModel appModel,
+    MediaItem item,
+    String title,
+  ) {
+    final ImageProvider image = ReaderFushiSource.instance
+        .getDisplayThumbnailFromMediaItem(appModel: appModel, item: item);
+    if (image is MemoryImage && identical(image.bytes, kTransparentImage)) {
+      return null;
+    }
+    return _bookCoverImage(tokens, image, title: title);
   }
 
   /// The tracking state of a Continue entry ([homeTrackingMark]); null for
@@ -4987,7 +5066,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// The Tracking page, on "Needs attention" when the strip says something
   /// needs the user. Its "Settings" button leads to Media tracking settings.
-  void _openTrackingPage(HomeTrackingSummary summary) {
+  ///
+  /// [tab] overrides the choice: the "Last synced" view opens the Activity
+  /// log, where its sends are listed.
+  void _openTrackingPage(HomeTrackingSummary summary, {TrackingPageTab? tab}) {
     final AppModel appModel = ref.read(appProvider);
     unawaited(
       openTrackingPage(
@@ -4996,7 +5078,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         database: appModel.database,
         onOpenSettings: _openTrackingSettings,
         openSeriesCard: trackingSeriesCardOpener(appModel),
-        initialTab: summary.needsAttention ? TrackingPageTab.attention : null,
+        initialTab:
+            tab ?? (summary.needsAttention ? TrackingPageTab.attention : null),
       ),
     );
   }
@@ -5014,17 +5097,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 手机内容底部渐隐（H3）：MD3 悬浮底栏下面的内容不再被拦腰硬切。Apple 有
   /// 系统同款的 scroll edge 渐隐（外壳 [_appleChrome]），桌面没有底栏，都不加。
-  Widget _homeBottomFade(BuildContext context, double inset, Widget child) {
-    if (inset <= 0 || isGlassDesign(context)) return child;
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (Rect bounds) => homeBottomFadeGradient(
-        height: bounds.height,
-        inset: inset,
-      ).createShader(bounds),
-      child: child,
-    );
-  }
+  Widget _homeBottomFade(BuildContext context, double inset, Widget child) =>
+      _DashboardSkin.of(context).bottomFade(inset, child);
 
   // ── 共享外壳 ────────────────────────────────────────────────────────────
 
@@ -5116,9 +5190,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // eink：group 面层塌缩成页面底色，分区卡的边界全没了，整页读成一根连续的列；
     // 补 1px 描边（FushiCard 同款）。
     final bool eink = isEinkTheme(context);
-    // Apple：内容层是实色——分区卡用 secondarySystemGroupedBackground（不是半透明
-    // 的 group 令牌）+ inset grouped 圆角（iOS ≈ 24 / 桌面 12），与 FushiCard 同口径。
-    final bool apple = isGlassDesign(context);
+    // 分区卡底色与圆角按设计系统（[_DashboardSkin.sectionCard]）。
+    final ({Color color, BorderRadius radius}) card = _DashboardSkin.of(
+      context,
+    ).sectionCard(context, tokens);
     final String? label = title;
     final Widget? titleText = label == null
         ? null
@@ -5145,13 +5220,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return DecoratedBox(
       key: key,
       decoration: ShapeDecoration(
-        color: apple
-            ? appleColorsOf(context).secondaryGroupedBackground
-            : tokens.surfaces.group,
+        color: card.color,
         shape: RoundedRectangleBorder(
-          borderRadius: apple
-              ? FushiAppleMetrics.of(context).groupBorderRadius
-              : FushiBorderRadius.card,
+          borderRadius: card.radius,
           side: eink
               ? BorderSide(color: tokens.surfaces.outline)
               : BorderSide.none,
@@ -5236,7 +5307,7 @@ class _FushiMigrationBanner extends StatefulWidget {
 }
 
 class _FushiMigrationBannerState extends State<_FushiMigrationBanner>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<_FushiMigrationBanner> {
   static const MigrationTargetChannel _channel = MigrationTargetChannel();
   static const MigrationImporter _importer = MigrationImporter();
 
@@ -5254,13 +5325,8 @@ class _FushiMigrationBannerState extends State<_FushiMigrationBanner>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     _refresh();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
   }
 
   @override
@@ -5337,4 +5403,389 @@ class _FushiMigrationBannerState extends State<_FushiMigrationBanner>
       child: inner,
     );
   }
+}
+
+/// 首页色块下面的面板形态。
+enum _DashboardPanelForm {
+  /// 海报色块拼贴（M3E 重设计外壳）。
+  poster,
+
+  /// 分区卡。
+  sectionCard,
+}
+
+/// 首页仪表盘在两套设计系统下的版式取舍（页面级皮肤契约，[fushiStyleBySkin]）。
+sealed class _DashboardSkin implements FushiSkinStyle {
+  const _DashboardSkin();
+
+  static _DashboardSkin of(BuildContext context) =>
+      fushiStyleBySkin<_DashboardSkin>(
+        context,
+        material: () => const _DashboardMaterialSkin(),
+        apple: () => const _DashboardAppleSkin(),
+      );
+
+  /// 色块下面的面板形态：海报拼贴是 M3E 的版式（重设计外壳、且库页布局不是封面
+  /// 网格时；墨水屏下 [shellRedesignActive] 为 false），Apple 一律分区卡。
+  _DashboardPanelForm panelForm(BuildContext context);
+
+  /// 近 7 天柱条下挂的星期首字母（Apple，Swift Charts 口径，[labels] 造出）；M3E
+  /// 不画，为 null。
+  List<String>? weekdayAxis(List<String> Function() labels);
+
+  /// 手机内容底部渐隐（MD3 悬浮底栏下面的内容不被拦腰硬切，[inset] 是底栏让出的
+  /// 高度，0 = 没有底栏不加）；Apple 有系统同款的 scroll edge 渐隐（外壳负责），
+  /// 原样返回 [child]。
+  Widget bottomFade(double inset, Widget child);
+
+  /// 「继续」封面缺图时的占位底色。
+  Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens);
+
+  /// 分区卡底色与圆角。
+  ({Color color, BorderRadius radius}) sectionCard(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  );
+
+  /// 迷你列表行文字走的系统字号度量（Apple）；null = M3E 字阶。
+  FushiAppleMetrics? miniRowSystemMetrics(BuildContext context);
+
+  /// 迷你列表行的点按目标：Apple 是按下变淡的 [FushiPlainButton]（焦点强调色描边），
+  /// M3E 是 [InkWell]。
+  Widget miniTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback onTap,
+    required Widget child,
+  });
+
+  /// 分区卡里大数字的对齐：Apple 贴着小标题排（各卡「标题 → 数字」间距一致），
+  /// M3E 竖向居中。
+  AlignmentDirectional get figureAlignmentInSectionCard;
+}
+
+final class _DashboardMaterialSkin extends _DashboardSkin {
+  const _DashboardMaterialSkin();
+
+  @override
+  _DashboardPanelForm panelForm(BuildContext context) =>
+      shellRedesignActive(context) &&
+          shellContentLayoutOf(context) != ShellContentLayout.grid
+      ? _DashboardPanelForm.poster
+      : _DashboardPanelForm.sectionCard;
+
+  @override
+  List<String>? weekdayAxis(List<String> Function() labels) => null;
+
+  @override
+  Widget bottomFade(double inset, Widget child) {
+    if (inset <= 0) return child;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (Rect bounds) => homeBottomFadeGradient(
+        height: bounds.height,
+        inset: inset,
+      ).createShader(bounds),
+      child: child,
+    );
+  }
+
+  @override
+  Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens) =>
+      tokens.surfaces.card;
+
+  @override
+  ({Color color, BorderRadius radius}) sectionCard(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => (color: tokens.surfaces.group, radius: FushiBorderRadius.card);
+
+  @override
+  FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) => null;
+
+  @override
+  Widget miniTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback onTap,
+    required Widget child,
+  }) => InkWell(
+    key: key,
+    onTap: onTap,
+    borderRadius: FushiBorderRadius.card,
+    child: child,
+  );
+
+  @override
+  AlignmentDirectional get figureAlignmentInSectionCard =>
+      AlignmentDirectional.centerStart;
+}
+
+final class _DashboardAppleSkin extends _DashboardSkin {
+  const _DashboardAppleSkin();
+
+  @override
+  _DashboardPanelForm panelForm(BuildContext context) =>
+      _DashboardPanelForm.sectionCard;
+
+  @override
+  List<String>? weekdayAxis(List<String> Function() labels) => labels();
+
+  @override
+  Widget bottomFade(double inset, Widget child) => child;
+
+  /// 分区卡底与 surfaces.card 同色，占位会整块消失；换中性填充。
+  @override
+  Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens) =>
+      fushiNeutralBlockColor(context);
+
+  /// 内容层是实色——分区卡用 secondarySystemGroupedBackground（不是半透明的 group
+  /// 令牌）+ inset grouped 圆角（iOS ≈ 24 / 桌面 12），与 FushiCard 同口径。
+  @override
+  ({Color color, BorderRadius radius}) sectionCard(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => (
+    color: appleColorsOf(context).secondaryGroupedBackground,
+    radius: FushiAppleMetrics.of(context).groupBorderRadius,
+  );
+
+  @override
+  FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) =>
+      FushiAppleMetrics.of(context);
+
+  @override
+  Widget miniTapTarget(
+    BuildContext context, {
+    required Key key,
+    required VoidCallback onTap,
+    required Widget child,
+  }) => FushiPlainButton(
+    key: key,
+    onPressed: onTap,
+    borderRadius: FushiAppleRadii.of(context).highlightRadius,
+    child: child,
+  );
+
+  @override
+  AlignmentDirectional get figureAlignmentInSectionCard =>
+      AlignmentDirectional.topStart;
+}
+
+/// 首页头像钮在两套设计系统下的形态（页面级皮肤契约）。
+sealed class _AvatarSkin implements FushiSkinStyle {
+  const _AvatarSkin();
+
+  static _AvatarSkin of(BuildContext context) => fushiStyleBySkin<_AvatarSkin>(
+    context,
+    material: () => const _AvatarMaterialSkin(),
+    apple: () => const _AvatarAppleSkin(),
+  );
+
+  /// 头像直径：页头大字主按钮位（[masthead]）或浮动工具栏里。
+  double size(BuildContext context, {required bool masthead});
+
+  /// 没有排行榜头像时兜底圆的底。
+  BoxDecoration fallbackDecoration(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  );
+
+  /// 兜底圆上的图标 / 首字颜色。
+  Color fallbackForeground(BuildContext context);
+
+  /// 兜底圆上的人形图标尺寸。
+  double fallbackIconSize(double size);
+
+  /// 兜底圆上的首字样式。
+  TextStyle? fallbackInitialStyle(
+    BuildContext context, {
+    required double size,
+    required Color color,
+  });
+
+  /// 页头大字主按钮位里的头像钮。
+  Widget mastheadButton({
+    required OutlinedBorder shape,
+    required FushiMastheadPalette palette,
+    required double extent,
+    required VoidCallback onTap,
+    required Widget avatar,
+  });
+
+  /// 浮动工具栏里的头像钮。
+  Widget toolbarButton(
+    BuildContext context, {
+    required double size,
+    required VoidCallback onTap,
+    required Widget avatar,
+  });
+
+  /// 头像右边的配置胶囊：浮动工具栏里画成浮动胶囊（MD3）；页头大字里（[masthead]）
+  /// 与 Apple 导航栏里是纯钮。[build] 按是否浮动造出胶囊。
+  Widget profileChip({
+    required bool masthead,
+    required Widget Function({required bool floating}) build,
+  });
+}
+
+final class _AvatarMaterialSkin extends _AvatarSkin {
+  const _AvatarMaterialSkin();
+
+  @override
+  double size(BuildContext context, {required bool masthead}) => 40;
+
+  @override
+  BoxDecoration fallbackDecoration(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => BoxDecoration(
+    shape: BoxShape.circle,
+    color: tokens.surfaces.primaryContainer,
+  );
+
+  @override
+  Color fallbackForeground(BuildContext context) =>
+      Theme.of(context).colorScheme.onPrimaryContainer;
+
+  @override
+  double fallbackIconSize(double size) => 22;
+
+  @override
+  TextStyle? fallbackInitialStyle(
+    BuildContext context, {
+    required double size,
+    required Color color,
+  }) => Theme.of(
+    context,
+  ).textTheme.titleMedium?.copyWith(color: color, fontWeight: FontWeight.w700);
+
+  @override
+  Widget mastheadButton({
+    required OutlinedBorder shape,
+    required FushiMastheadPalette palette,
+    required double extent,
+    required VoidCallback onTap,
+    required Widget avatar,
+  }) => Material(
+    shape: shape,
+    color: palette.indicator,
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      customBorder: shape,
+      onTap: onTap,
+      child: SizedBox.square(
+        dimension: extent,
+        child: Center(child: avatar),
+      ),
+    ),
+  );
+
+  @override
+  Widget toolbarButton(
+    BuildContext context, {
+    required double size,
+    required VoidCallback onTap,
+    required Widget avatar,
+  }) => FushiPressScale(
+    child: FushiFloatingPill(
+      color: fushiFloatingToolbarPalette(context).container,
+      padding: const EdgeInsets.all(4),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: avatar,
+      ),
+    ),
+  );
+
+  @override
+  Widget profileChip({
+    required bool masthead,
+    required Widget Function({required bool floating}) build,
+  }) => build(floating: !masthead);
+}
+
+/// Apple（iOS 26 HIG / App Store 账户钮）：导航栏里一颗纯圆头像按钮，不套胶囊；
+/// 兜底圆是通讯录 / Apple 账户式字母头像，按下整体变淡（[FushiPlainButton]）。
+final class _AvatarAppleSkin extends _AvatarSkin {
+  const _AvatarAppleSkin();
+
+  @override
+  double size(BuildContext context, {required bool masthead}) => masthead
+      ? FushiPageTitleMetrics.of(context).primaryExtent
+      : fushiAppleFloatingExtent(context);
+
+  /// secondaryLabel → tertiaryLabel 的竖向灰渐变（叠在 systemFill 上），字母白色。
+  @override
+  BoxDecoration fallbackDecoration(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return BoxDecoration(
+      shape: BoxShape.circle,
+      color: apple.fill,
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[apple.tertiaryLabel, apple.secondaryLabel],
+      ),
+    );
+  }
+
+  @override
+  Color fallbackForeground(BuildContext context) =>
+      appleDarkColorsOf(context).label;
+
+  @override
+  double fallbackIconSize(double size) => size * 0.55;
+
+  /// 首字随头像直径缩放（0.45 × 直径），行高沿用 titleMedium。
+  @override
+  TextStyle? fallbackInitialStyle(
+    BuildContext context, {
+    required double size,
+    required Color color,
+  }) => appleTextStyle(
+    context,
+    size: size * 0.45,
+    weight: FontWeight.w700,
+    color: color,
+    height: Theme.of(context).textTheme.titleMedium?.height ?? 1.25,
+  );
+
+  @override
+  Widget mastheadButton({
+    required OutlinedBorder shape,
+    required FushiMastheadPalette palette,
+    required double extent,
+    required VoidCallback onTap,
+    required Widget avatar,
+  }) => FushiPlainButton(
+    onPressed: onTap,
+    borderRadius: BorderRadius.circular(extent / 2),
+    child: SizedBox.square(
+      dimension: extent,
+      child: Center(child: avatar),
+    ),
+  );
+
+  @override
+  Widget toolbarButton(
+    BuildContext context, {
+    required double size,
+    required VoidCallback onTap,
+    required Widget avatar,
+  }) => FushiPlainButton(
+    onPressed: onTap,
+    borderRadius: BorderRadius.circular(size / 2),
+    child: avatar,
+  );
+
+  @override
+  Widget profileChip({
+    required bool masthead,
+    required Widget Function({required bool floating}) build,
+  }) => build(floating: false);
 }

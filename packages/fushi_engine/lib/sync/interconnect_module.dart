@@ -747,6 +747,11 @@ final class InterconnectAnonymous {
 ///    `legacy-` 行 token 与共享口令都不够。过敏感服务门用。
 ///
 /// 第 2 层成立必有第 1 层；反过来不成立（`legacy-` 行：认得出是谁，但信任级只到共享口令）。
+/// `/api/capabilities` 顶层键：发这次请求的凭据够「已配对设备」信任级（[InterconnectCaller.asPairedPeer]）
+/// 时为 `true`，否则缺键。client 据此判「我用的是不是 host 派给我的专属口令」——这是 host 一侧的事实；
+/// 本机只看自己存着的凭据分不出（手贴的共享口令、v1 老配对拿到的共享口令与专属口令同样存在地址行上）。
+const String kCapabilitiesCallerPairedPeerKey = 'callerPairedPeer';
+
 class InterconnectCaller {
   /// [sharedCredential]：凭据是 host 的共享口令（多台设备共用）。
   InterconnectCaller({

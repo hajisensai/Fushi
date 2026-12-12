@@ -1,12 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
-import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
-import 'package:fushi/src/ops/ctl_dictionary_pack_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -380,30 +377,6 @@ void main() {
       )!.match('/api/admin/anki/pending/ab12'),
       <String, String>{'id': 'ab12'},
     );
-  });
-
-  test('推荐包路由注册，状态投影按磁盘定阶段', () {
-    final List<CtlRoute> routes = buildDictionaryCtlRoutes(
-      OpContext(ref: _UnusedRef(), focusMainWindow: () async {}),
-    );
-    bool has(String method, String path) =>
-        routes.any((CtlRoute r) => r.method == method && r.match(path) != null);
-    expect(has('GET', '/api/admin/dictionary-pack'), isTrue);
-    expect(has('POST', '/api/admin/dictionary-pack/download'), isTrue);
-    expect(has('POST', '/api/admin/dictionary-pack/cancel'), isTrue);
-    expect(has('POST', '/api/admin/dictionary-pack/import'), isTrue);
-    expect(has('DELETE', '/api/admin/dictionary-pack'), isTrue);
-
-    final Directory dir = Directory.systemTemp.createTempSync('ctl_pack_');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final RecommendedPackDownloadController controller =
-        RecommendedPackDownloadController(packDirectory: () => dir);
-    addTearDown(controller.dispose);
-    final Map<String, Object?> idle = ctlPackStatusJson(controller);
-    expect(idle['stage'], 'idle');
-    expect(idle['downloading'], isFalse);
-    expect(idle['readyToImport'], isFalse);
-    expect(idle.containsKey('error'), isFalse);
   });
 
   test('resolveCtlRecommendedDictionary 按 key / 名称定位', () {

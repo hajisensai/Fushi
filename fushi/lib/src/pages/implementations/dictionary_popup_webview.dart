@@ -22,7 +22,10 @@ import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/confirm_mine_round_trip.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
-    show kPopupSearchingPlaceholderResult;
+    show
+        DictionaryPopupShortcutRouting,
+        dictionaryPopupRealmHooks,
+        kPopupSearchingPlaceholderResult;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
@@ -40,22 +43,22 @@ import 'package:fushi/src/platform/selection_external_actions.dart';
 import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
+import 'package:fushi/src/reader/reader_settings.dart' show ReaderSettings;
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show desktopShouldHandleCopyGesture;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -63,6 +66,9 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;
@@ -95,13 +101,15 @@ const Duration kPopupNativeSelectLongPressDuration = Duration(
 ///   - `.audio-button` / `.fushi-audio-menu`：`bindAudioSourceMenuTriggers`（手势走共享的
 ///     `bindPopupSecondaryActionTriggers`）弹选源菜单，
 ///     菜单本身吞 contextmenu；
-///   - 已制卡的 `.mine-button`：`bindMinedCardManageTriggers` 只在
+///   - 已制卡的 `.mine-button` 与制卡方案按钮 `.mine-scheme-button`（拍板台 b1JDe8McbS，
+///     每颗都是同一个 `buildMineButton` 造的）：`bindMinedCardManageTriggers` 只在
 ///     `data-mined === '1' && data-mining !== '1'` 时拦截（未制卡 + 不拦，宿主菜单照常），
 ///     选择器按同一判据收窄。
 /// popup.js 新增自管右键的元素时同步这里。
 const String kPopupOwnedContextMenuSelector =
     '.audio-button, .fushi-audio-menu, '
-    '.mine-button[data-mined="1"]:not([data-mining="1"])';
+    '.mine-button[data-mined="1"]:not([data-mining="1"]), '
+    '.mine-scheme-button[data-mined="1"]:not([data-mining="1"])';
 
 /// 在 WebView 视口 CSS px 坐标 ([dx], [dy]) 处做命中测试的脚本：命中
 /// [kPopupOwnedContextMenuSelector] 任一元素（或其后代）返回 true。
@@ -348,18 +356,17 @@ double? resolvePopupViewportHeight({
 ///
 /// 顶层函数而不是 State 私有方法：这是唯一能被测试**直接**调到的真实取值路径，
 /// 而这条回归当初正是因为所有用例都手工构造白名单才零成本溜过去的。
+///
+/// 偏好没装载就抛（查词界面只在初始化完成后出现），不当成「没有配置任何字体」。
 Set<String> configuredDictionaryFontPaths(AppModel appModel) {
-  final ReaderSettings? settings;
-  try {
-    settings = ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-  } catch (_) {
-    // 早期 / 测试 seam 里 AppModel 的 late 字段可能还没赋值；拿不到就整条短路，
-    // 与「没有配置任何字体」同义（那时也不会有字体 URL 请求）。
-    return const <String>{};
-  }
-  return enabledDictionaryFontPaths(
-    settings?.dictionaryFonts ?? const <Map<String, dynamic>>[],
-  );
+  final ReaderSettings settings =
+      ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
+  // 弹窗里界面文案节点用软件界面字体（appUi 目标），其 @font-face 走同一个 `/dictfonts/`
+  // 拦截器，所以白名单要并上这一份（注入侧见 popup_settings_injection 的 uiCss）。
+  return <String>{
+    ...enabledDictionaryFontPaths(settings.dictionaryFonts),
+    ...enabledDictionaryFontPaths(settings.appUiFonts),
+  };
 }
 
 /// 词典字体列表里**启用中**条目的规范化路径（[configuredDictionaryFontPaths] 与浏览器
@@ -401,14 +408,15 @@ Map<String, String> applyConfirmMineChoices(
 ///   [DictionaryPopupWebViewState.mineEntryByIndex] 按它精确回点同一颗「+」。
 /// * [matched]：查到的词在句中的表现形（对话框里当前句高亮用）。
 /// * [expression]：词条原形（对话框标题行用；老 popup.js 不传时为空串）。
-/// * [reading]：词条读音（单词音频分区按 expression + reading 列音源，与 ♪ 同一口径；
-///   老 popup.js 不传时为空串，宿主退回用 expression）。
+/// * [wordAudio]：单词音频分区的请求——popup.js 用 `wordAudioRequestOf(entry)` 构造、
+///   宿主用 [WordAudioRequest.fromJson] 解析（BUG-5946），与 ♪ 同一组音源、同一个 TTS
+///   兜底口径（含词条的词典）。
 typedef OpenAdvancedMiningCallback =
     Future<void> Function(
       int entryIndex,
       String matched,
       String expression,
-      String reading,
+      WordAudioRequest wordAudio,
     );
 
 /// 查词弹窗 / 结果区 WebView 里「选中了一段文本要查」的回调。
@@ -468,9 +476,19 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
     this.lookupSession = 0,
     this.lookupPending = false,
     this.resourceSource,
+    this.shortcutRouting = DictionaryPopupShortcutRouting.webView,
+    this.layerOnScreen = true,
   });
 
   final DictionarySearchResult result;
+
+  /// 谁把这层弹窗登记为查词弹窗动作（键盘 / 手柄的上 / 下一个词条、制卡、发音）的执行体。
+  /// 默认本 WebView 自己登记（见 [DictionaryPopupShortcutRouting]）。
+  final DictionaryPopupShortcutRouting shortcutRouting;
+
+  /// 所在弹窗层此刻是否真的在屏上（[DictionaryPopupLayer] 按停驻 / 对话框挪屏外传入）。
+  /// 与 `TickerMode` 一起决定自己登记时算不算「可见弹窗」。
+  final bool layerOnScreen;
 
   /// 结果来自别的设备（手机字幕遥控器查电脑的词典）时，词典样式 / 词典媒体 / ♪ 发音
   /// 一律取自那台设备（见 [DictionaryPopupResourceSource]）。null = 本机结果，走
@@ -547,7 +565,14 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   /// 失败回包回来时据此决定原因由弹窗就地说，还是弹窗已不在、改由宿主 toast（见
   /// [MineFailureNotice]）。null = 本 WebView 挂载期间一直在屏上（整页嵌入的查词结果区）。
   final bool Function()? isSessionOnScreen;
-  final Future<bool> Function(String expression, String reading)?
+
+  /// 查重。[overrides] 非 null = 制卡方案按钮（拍板台 b1JDe8McbS）问「这种卡」制过没有
+  /// （卡组 / 笔记类型 / 第一字段按方案算，`BaseAnkiRepository.isDuplicateFor`）。
+  final Future<bool> Function(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  )?
   onDuplicateCheck;
 
   /// TODO-614：覆写范围=「全部」时，按与查重同一条件反查一张可覆写的已存在 note id
@@ -696,15 +721,50 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
 
 class DictionaryPopupWebViewState
     extends DictionaryPopupRealmState<DictionaryPopupWebView>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<DictionaryPopupWebView> {
   InAppWebViewController? _controller;
 
   /// BUG-3064：正文滚动 → Flutter 滚动通知（[DictionaryPopupWebView.forwardScrollToHost]）。
   final WebViewScrollNotificationBridge _hostScrollBridge =
       WebViewScrollNotificationBridge();
 
-  /// 制卡态失效通知的订阅（见 [MinedStateSignal]）。
-  StreamSubscription<MinedStateChange>? _minedStateSubscription;
+  /// [DictionaryPopupShortcutRouting.webView] 时本层在登记处的钩子；其余路由为 null。
+  /// 进 / 出登记处都经 [StateResourceScope] 的 [_kOwnHooksSlot] 槽位（BUG-5604）：
+  /// 挂载半途抛错或正常退场时随撤销清单 pop。
+  DictionaryPopupGamepadHooks? _ownHooks;
+  static const Symbol _kOwnHooksSlot = #popupShortcutHooks;
+
+  /// 本层是否在台上：所在层在屏上（[DictionaryPopupWebView.layerOnScreen]）且
+  /// `TickerMode` 开着（被别的整页路由盖住、或宿主让它停摆时为 false），驱动 [_ownHooks]
+  /// 的可见性通知。
+  final ValueNotifier<bool> _onStage = ValueNotifier<bool>(true);
+  ValueListenable<bool>? _tickerMode;
+
+  bool get _ownsShortcuts =>
+      widget.shortcutRouting == DictionaryPopupShortcutRouting.webView;
+
+  void _syncOnStage() =>
+      _onStage.value = (_tickerMode?.value ?? true) && widget.layerOnScreen;
+
+  /// 按 [DictionaryPopupWebView.shortcutRouting] 进 / 出登记处（BUG-5968）。
+  void _syncOwnRegistration() {
+    if (_ownsShortcuts) {
+      if (_ownHooks != null) return;
+      final DictionaryPopupGamepadHooks hooks = dictionaryPopupRealmHooks(
+        hasVisiblePopup: () => mounted && _onStage.value,
+        target: () => mounted ? this : null,
+        visibilityChanges: _onStage,
+      );
+      _ownHooks = hooks;
+      DictionaryPopupGamepadRegistry.push(hooks);
+      onTeardown(() {
+        if (identical(_ownHooks, hooks)) _ownHooks = null;
+        DictionaryPopupGamepadRegistry.pop(hooks);
+      }, slot: _kOwnHooksSlot);
+    } else {
+      releaseSlot(_kOwnHooksSlot);
+    }
+  }
 
   @override
   void initState() {
@@ -713,9 +773,15 @@ class DictionaryPopupWebViewState
     // 正是「制卡 → 切到 Anki 里删掉那张卡 → 切回 Fushi」，`resumed` 就是回到 app 的
     // 那一刻，而弹窗上的 ✓ 是查词那一刻探测出来的、自己不会再变。
     WidgetsBinding.instance.addObserver(this);
-    _minedStateSubscription = MinedStateSignal.instance.changes.listen(
-      (MinedStateChange change) =>
-          unawaited(_refreshMineStates(expression: change.expression)),
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
+    // 最先登记、最后撤：登记处的钩子与 TickerMode 监听都读它。
+    onTeardown(_onStage.dispose);
+    // 制卡态失效通知的订阅（见 [MinedStateSignal]）。
+    ownSubscription(
+      MinedStateSignal.instance.changes.listen(
+        (MinedStateChange change) =>
+            unawaited(_refreshMineStates(expression: change.expression)),
+      ),
     );
   }
 
@@ -725,9 +791,6 @@ class DictionaryPopupWebViewState
   @override
   void dispose() {
     _menuDismiss.detach();
-    unawaited(_minedStateSubscription?.cancel());
-    _minedStateSubscription = null;
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -1106,7 +1169,7 @@ class DictionaryPopupWebViewState
   bool _entriesFetchUnavailable = false;
 
   /// 同一个结果对象（三级缓存命中、热槽重推、回退重推）的 UTF-8 字节只编码一次。
-  /// 连同编码时的 JSON 串身份一起记：`popupJson` 是可写字段，串换了就重编码。
+  /// 连同编码时的 JSON 串身份一起记（文档的弹窗投影只算一次，串身份稳定）。
   static final Expando<({String json, Uint8List bytes})> _entriesUtf8Cache =
       Expando<({String json, Uint8List bytes})>('popupEntriesUtf8');
 
@@ -1141,21 +1204,23 @@ class DictionaryPopupWebViewState
   /// Android / Windows 拦截器的词条投递响应：跨源（文档是 file:// / opaque origin）
   /// 必须带 `Access-Control-Allow-Origin`；`no-store` 让共享的 HTTP 缓存不留这份一次性
   /// 字节。令牌过期 / 路径不认识回 404，页面侧 `fetch` 失败，但它本来就按令牌作废。
-  WebResourceResponse _entriesWebResourceResponse(Uri url) {
+  Future<WebResourceResponse> _entriesWebResourceResponse(Uri url) {
     final Uint8List? bytes = _entriesPayloadFor(url);
     if (bytes == null) {
-      return WebResourceResponse(
-        contentType: 'text/plain',
-        statusCode: 404,
-        reasonPhrase: 'Not Found',
-        headers: const <String, String>{
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'no-store',
-        },
-        data: Uint8List(0),
+      return Future<WebResourceResponse>.value(
+        webViewEmptyResponse(
+          contentType: 'text/plain',
+          statusCode: 404,
+          reasonPhrase: 'Not Found',
+          headers: const <String, String>{
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store',
+          },
+        ),
       );
     }
-    return WebResourceResponse(
+    // 词条 JSON 大查询可到数 MB：经 [webViewResponse]，Android 上不走平台通道（BUG-5671）。
+    return webViewResponse(
       contentType: 'application/json',
       contentEncoding: 'utf-8',
       statusCode: 200,
@@ -1244,7 +1309,7 @@ class DictionaryPopupWebViewState
   /// 划词弹窗内容 CSS `zoom` 系数：跟随「界面大小」与「词典字号」一起放大，
   /// 与 Dart 侧盒子尺寸（base_source_page / dictionary_page_mixin 乘 appUiScale）一致。
   /// 默认 (appUiScale=1, fontSize=16) → 1.0，保持改动前观感。clamp 防御非法输入。
-  /// 反馈 2jGkpD-iD6：调用方传的 [appUiScale] 是弹窗生效缩放 `AppModel.popupUiScale`
+  /// 反馈 2jGkpD-iD6：调用方传的 [appUiScale] 是弹窗生效缩放 `PopupDictionaryEntry.popupUiScale`
   /// （界面大小 × 弹窗缩放系数），盒子尺寸则只乘界面大小。
   static double popupContentZoom({
     required double appUiScale,
@@ -1338,11 +1403,35 @@ class DictionaryPopupWebViewState
   void _setHostInputBridge() {
     if (_controller == null || !_ready) return;
     _controller!.evaluateJavascript(
-      source: dictionaryPopupInputBridgeScript(
-        widget.onHostInputToken == null
-            ? const DictionaryPopupInputSpec()
-            : widget.inputSpec,
-      ),
+      source: dictionaryPopupInputBridgeScript(_effectiveInputSpec),
+    );
+  }
+
+  /// 实际下发给弹窗桥的输入表。宿主接了回传桥就用宿主的表；没接、且本层自己登记
+  /// （[DictionaryPopupShortcutRouting.webView]）时只交回弹窗自己四个动作的键——app 内
+  /// popup.js 的键盘判定是关的，弹窗持焦时这些键只能经桥回到 Dart（BUG-5968）。
+  DictionaryPopupInputSpec get _effectiveInputSpec {
+    if (widget.onHostInputToken != null) return widget.inputSpec;
+    if (!_ownsShortcuts) return const DictionaryPopupInputSpec();
+    return dictionaryPopupInputSpecFor(
+      registry: ref.read(appProvider).shortcutRegistry,
+      actions: const <ShortcutAction>{},
+    );
+  }
+
+  /// 弹窗桥回传的 token：交给宿主；宿主没接且本层自己登记时交给弹窗覆盖层。
+  void _onHostInputToken(String token) {
+    final ValueChanged<String>? sink = widget.onHostInputToken;
+    if (sink != null) {
+      sink(token);
+      return;
+    }
+    if (!_ownsShortcuts) return;
+    routeDictionaryPopupInputToken(
+      registry: ref.read(appProvider).shortcutRegistry,
+      token: token,
+      hostSurface: null,
+      onHostToken: (String _) => false,
     );
   }
 
@@ -1790,40 +1879,31 @@ JSON.stringify((function(){
 
   /// 「选择音频源」的候选 `[{name, variant, url}]`：弹窗 ♪ 菜单（`listWordAudioSources`
   /// 桥）与「高级制卡」的单词音频分区共用这一处，两边列出来的永远是同一份。
-  /// [matched] 是查词命中原文，只影响 TTS 兜底念的字（`wordAudioTtsText`）。
+  /// [request] 是整个词条上下文（BUG-5946），TTS 兜底按它念。
   Future<List<Map<String, String>>> listWordAudioChoices(
-    String expression,
-    String reading, {
-    String matched = '',
-  }) async {
+    WordAudioRequest request,
+  ) async {
     if (widget.resourceSource != null) {
       // 别的设备的结果：「选择音频源」只剩那台设备给的默认一条。
-      final String? url = await _resolveWordAudio(expression, reading);
+      final String? url = await _resolveWordAudio(request);
       return <Map<String, String>>[
         if (url != null && url.isNotEmpty)
           <String, String>{'name': '', 'variant': '', 'url': url},
       ];
     }
-    return listWordAudioWebViewChoices(
-      ref.read(appProvider),
-      expression,
-      reading,
-      matched: matched,
-    );
+    return listWordAudioWebViewChoices(ref.read(appProvider), request);
   }
 
   /// 只重新解析第 [sourceIndex] 个音频源（「高级制卡」确认时刷新互联源的短时令牌）。
   /// 别的设备的结果没有可刷新的源，回空列表（调用方退回打开时那条）。
   Future<List<Map<String, String>>> listWordAudioChoicesForSource(
-    String expression,
-    String reading,
+    WordAudioRequest request,
     int sourceIndex,
   ) async {
     if (widget.resourceSource != null) return const <Map<String, String>>[];
     return listWordAudioWebViewChoicesForSource(
       ref.read(appProvider),
-      expression,
-      reading,
+      request,
       sourceIndex,
     );
   }
@@ -2106,24 +2186,15 @@ JSON.stringify((function(){
   String _dictionaryMediaForLocalMining(Map<String, String> fields) =>
       widget.resourceSource == null ? (fields['dictionaryMedia'] ?? '') : '';
 
-  Future<String?> _resolveWordAudio(
-    String expression,
-    String reading, {
-    String matched = '',
-  }) async {
+  Future<String?> _resolveWordAudio(WordAudioRequest request) async {
+    if (request.isEmpty) return null;
     final DictionaryPopupResourceSource? resources = widget.resourceSource;
     if (resources == null) {
-      return resolveWordAudioWebViewUrl(
-        ref.read(appProvider),
-        expression,
-        reading,
-        matched: matched,
-      );
+      return resolveWordAudioWebViewUrl(ref.read(appProvider), request);
     }
-    // 结果来自别的设备：♪ 也问那台设备（本机音频源未必有、也不是同一份配置）。
-    return audioRefToWebViewUrl(
-      await resources.wordAudioRef(expression, reading),
-    );
+    // 结果来自别的设备：♪ 也问那台设备（本机音频源未必有、也不是同一份配置），
+    // 整个词条上下文一起上送。
+    return audioRefToWebViewUrl(await resources.wordAudioRef(request));
   }
 
   /// BUG-1093：等待 JS 真实播放结果的 pending 表。`evaluateJavascript` 不会 await
@@ -2248,11 +2319,16 @@ JSON.stringify((function(){
     if (oldWidget.visibleViewportHeight != widget.visibleViewportHeight) {
       _setVisibleViewportHeightJs(widget.visibleViewportHeight);
     }
+    if (oldWidget.layerOnScreen != widget.layerOnScreen) _syncOnStage();
+    if (oldWidget.shortcutRouting != widget.shortcutRouting) {
+      _syncOwnRegistration();
+    }
     // 键表随用户改键而变，故比较 spec 本身而不是「回调有没有」——只比回调会让改键
     // 在弹窗持焦时不生效（BUG-1071 复诉的一半）。
     if ((oldWidget.onHostInputToken == null) !=
             (widget.onHostInputToken == null) ||
-        oldWidget.inputSpec != widget.inputSpec) {
+        oldWidget.inputSpec != widget.inputSpec ||
+        oldWidget.shortcutRouting != widget.shortcutRouting) {
       _setHostInputBridge();
     }
   }
@@ -2284,6 +2360,14 @@ JSON.stringify((function(){
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final ValueListenable<bool> tickerMode = TickerMode.getNotifier(context);
+    if (!identical(tickerMode, _tickerMode)) {
+      _tickerMode = tickerMode;
+      // 同一槽位重挂：换了 TickerMode 通知源时旧监听自动摘掉。
+      listenTo(tickerMode, _syncOnStage, slot: #popupTickerMode);
+      _syncOnStage();
+    }
+    _syncOwnRegistration();
     // Re-push the theme CSS when the app theme changes while the popup is open
     // (light/dark toggle or seed-colour change rebuilds the inherited Theme).
     // Without this the WebView keeps the colours captured when results were
@@ -2332,7 +2416,9 @@ JSON.stringify((function(){
 
   Future<void> _pushInstantScrollPreference() async {
     if (_controller == null || !mounted) return;
-    final bool enabled = ref.read(appProvider).popupInstantScroll;
+    final bool enabled = ref
+        .read(preferencesRepositoryProvider)
+        .popupInstantScroll;
     await _controller!.evaluateJavascript(
       source: ReaderCaretScripts.instantScrollInvocation(enabled),
     );
@@ -2441,7 +2527,9 @@ JSON.stringify((function(){
       kPopupSearchingPlaceholderResult,
     );
     // P1-B：大结果的词条 JSON 不再塞进脚本——见 [_entriesFetchUrlFor]。
-    final String entriesJson = popupEntriesJsonOf(widget.result);
+    // 词典可见性的执行点（popup.js 不过滤）：见 [buildPopupEntriesJs]。
+    final DictionarySelection selection = appModel.lookupSelection;
+    final String entriesJson = widget.result.popupJsonFor(selection);
     final bool fetchEntries =
         kPopupEntriesFetchSupported &&
         !_entriesFetchUnavailable &&
@@ -2457,6 +2545,7 @@ JSON.stringify((function(){
       _entriesPayload = null;
       entriesJs = buildPopupEntriesJs(
         widget.result,
+        selection: selection,
         pending: widget.lookupPending,
         idle: idle,
       );
@@ -2464,7 +2553,7 @@ JSON.stringify((function(){
     // 主题变量段随静态段一起（或已经）在 WebView 里生效；记下它供
     // didChangeDependencies 的主题热切换去重，不再另拼一份删减版拷贝。
     _lastThemeVarsJs = staticSettings.themeVarsJs;
-    final bool popupInstantScroll = appModel.popupInstantScroll;
+    final bool popupInstantScroll = appModel.prefsRepo.popupInstantScroll;
 
     final bool needsScrollCheck = widget.onScrolledToBottom != null;
     // 原地跳转回到历史页：渲染管线在内容够高 / 尾批完成时把滚动位恢复到该页离开时
@@ -2848,17 +2937,14 @@ JSON.stringify((function(){
     // 初始 HTML 底色与主题注入器同源（popupCardSurface），
     // 避免两路底色不一致造成的一帧闪变。
     // Apple 设计系统：注入后文档背景透明（html.fushi-glass-host），卡面是 Flutter
-    // 画的材质面板；注入前的首帧先用同色系的面板色（secondarySystemGroupedBackground），
-    // 别让深色下纯黑的 systemGroupedBackground 闪一帧。
-    final Color bgColor =
-        appModel.overrideDictionaryColor == null &&
-            isGlassDesign(context) &&
-            !isEinkTheme(context)
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : popupCardSurface(
-            scheme: Theme.of(context).colorScheme,
-            override: appModel.overrideDictionaryColor,
-          );
+    // 画的材质面板；注入前的首帧先用面板实际底色（[fushiPopupPanelColor]）。
+    final Color cardSurface = popupCardSurface(
+      scheme: Theme.of(context).colorScheme,
+      override: appModel.overrideDictionaryColor,
+    );
+    final Color bgColor = appModel.overrideDictionaryColor == null
+        ? fushiPopupPanelColor(context, cardSurface)
+        : cardSurface;
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final String bgHex = _colorToHex(bgColor);
     final String themeAttr = isDark ? 'dark' : 'light';
@@ -3109,7 +3195,7 @@ JSON.stringify((function(){
                     : null;
                 final Uint8List? bytes = resources != null
                     ? (await resources.mediaFile(dictionary, path))?.bytes
-                    : FushiDicts.instance.getMediaFile(dictionary, path);
+                    : await FushiDicts.mediaFile(dictionary, path);
                 if (bytes == null || bytes.isEmpty) return null;
                 return utf8.decode(bytes, allowMalformed: true);
               },
@@ -3136,9 +3222,7 @@ JSON.stringify((function(){
           handlerName: kDictionaryPopupInputHandler,
           callback: (args) {
             final Object? value = args.isEmpty ? null : args.first;
-            if (value is String) {
-              widget.onHostInputToken?.call(value);
-            }
+            if (value is String) _onHostInputToken(value);
             return null;
           },
         );
@@ -3215,7 +3299,7 @@ JSON.stringify((function(){
                     : double.tryParse(raw?.toString() ?? '');
                 if (fs == null) return null;
                 ref
-                    .read(appProvider)
+                    .read(preferencesRepositoryProvider)
                     .setDictionaryFontSize(clampPopupZoomFontSize(fs));
                 return null;
               },
@@ -3495,6 +3579,8 @@ JSON.stringify((function(){
                   afterHostEntered: _markConfirmMinePayloadConsumed,
                 );
               }
+            } on NativeLibraryUnavailableError {
+              rethrow;
             } catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.mineEntry',
@@ -3571,6 +3657,8 @@ JSON.stringify((function(){
                   ),
                 );
               }
+            } on NativeLibraryUnavailableError {
+              rethrow;
             } catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.minedCardAction',
@@ -3613,6 +3701,8 @@ JSON.stringify((function(){
                 if (reply.accepted) _markConfirmMinePayloadConsumed();
                 return reply.toJson();
               }
+            } on NativeLibraryUnavailableError {
+              rethrow;
             } catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.queueOverwrite',
@@ -3659,7 +3749,7 @@ JSON.stringify((function(){
                 }
                 return outcome.name;
               }
-            } catch (e, stack) {
+            } on Exception catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.openInAnki',
                 e,
@@ -3711,6 +3801,8 @@ JSON.stringify((function(){
                   afterHostEntered: _markConfirmMinePayloadConsumed,
                 );
               }
+            } on NativeLibraryUnavailableError {
+              rethrow;
             } catch (e, stack) {
               ErrorLogService.instance.log(
                 'DictPopupWebview.updateEntry',
@@ -3737,7 +3829,14 @@ JSON.stringify((function(){
                   final expression = data['expression']?.toString() ?? '';
                   final reading = data['reading']?.toString() ?? '';
                   if (expression.isEmpty) return false;
-                  return widget.onDuplicateCheck!(expression, reading);
+                  final Object? overrides = data['overrides'];
+                  return widget.onDuplicateCheck!(
+                    expression,
+                    reading,
+                    overrides is Map
+                        ? MiningRequestOverrides.fromJson(overrides)
+                        : null,
+                  );
                 }
                 return false;
               },
@@ -3921,7 +4020,7 @@ JSON.stringify((function(){
 
         // 「高级制卡」：popup 点某词条的「高级制卡」→ 宿主弹 app 原生顶层对话框
         // （BUG-763/766：不画在弹窗 WebView 内，那受弹窗尺寸/半透明限制）。
-        // args[0] = {entryIndex, matched, expression, reading}。
+        // args[0] = {entryIndex, matched, expression, reading, wordAudio}。
         controller.addJavaScriptHandler(
           handlerName: 'openAdvancedMining',
           callback: (args) async {
@@ -3933,23 +4032,19 @@ JSON.stringify((function(){
                 final OpenAdvancedMiningCallback? open =
                     widget.onOpenAdvancedMining;
                 if (open == null) return null;
-                int entryIndex = 0;
-                String matched = '';
-                String expression = '';
-                String reading = '';
                 // BUG-1326：popup.js 传对象；也兼容 JSON 字符串（老的扩展 vendor 副本
                 // 曾经 stringify 过），否则 entryIndex 静默退化成 0 → 确认制卡永远点
                 // 第一个词条。
                 final Map<dynamic, dynamic>? data = decodeBridgeMap(
                   args.isEmpty ? null : args[0],
                 );
-                if (data != null) {
-                  entryIndex = (data['entryIndex'] as num?)?.toInt() ?? 0;
-                  matched = data['matched']?.toString() ?? '';
-                  expression = data['expression']?.toString() ?? '';
-                  reading = data['reading']?.toString() ?? '';
-                }
-                await open(entryIndex, matched, expression, reading);
+                await open(
+                  (data?['entryIndex'] as num?)?.toInt() ?? 0,
+                  data?['matched']?.toString() ?? '',
+                  data?['expression']?.toString() ?? '',
+                  // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
+                  WordAudioRequest.fromJson(data?['wordAudio']),
+                );
                 return null;
               },
             );
@@ -4072,16 +4167,10 @@ JSON.stringify((function(){
               'DictPopupWebview.queryLocalAudio',
               null,
               ErrorLogService.instance,
-              () async {
-                if (args.isEmpty || args[0] is! Map) return null;
-                final data = args[0] as Map;
-                final expression = data['expression']?.toString() ?? '';
-                final reading = data['reading']?.toString() ?? '';
-                // 查词命中原文（反馈 WJFhjUGaTn）：词头带替换写法时 TTS 兜底念它。
-                final matched = data['matched']?.toString() ?? '';
-                if (expression.isEmpty) return null;
-                return _resolveWordAudio(expression, reading, matched: matched);
-              },
+              () async => _resolveWordAudio(
+                // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
+                WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
+              ),
             );
           },
         );
@@ -4093,16 +4182,10 @@ JSON.stringify((function(){
               'DictPopupWebview.resolveWordAudio',
               null,
               ErrorLogService.instance,
-              () async {
-                if (args.isEmpty || args[0] is! Map) return null;
-                final data = args[0] as Map;
-                final expression = data['expression']?.toString() ?? '';
-                final reading = data['reading']?.toString() ?? '';
-                // 查词命中原文（反馈 WJFhjUGaTn）：词头带替换写法时 TTS 兜底念它。
-                final matched = data['matched']?.toString() ?? '';
-                if (expression.isEmpty) return null;
-                return _resolveWordAudio(expression, reading, matched: matched);
-              },
+              () async => _resolveWordAudio(
+                // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
+                WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
+              ),
             );
           },
         );
@@ -4117,19 +4200,11 @@ JSON.stringify((function(){
               const <Map<String, String>>[],
               ErrorLogService.instance,
               () async {
-                if (args.isEmpty || args[0] is! Map) {
-                  return const <Map<String, String>>[];
-                }
-                final data = args[0] as Map;
-                final expression = data['expression']?.toString() ?? '';
-                final reading = data['reading']?.toString() ?? '';
-                final matched = data['matched']?.toString() ?? '';
-                if (expression.isEmpty) return const <Map<String, String>>[];
-                return listWordAudioChoices(
-                  expression,
-                  reading,
-                  matched: matched,
+                final WordAudioRequest request = WordAudioRequest.fromJson(
+                  args.isEmpty ? null : args[0],
                 );
+                if (request.isEmpty) return const <Map<String, String>>[];
+                return listWordAudioChoices(request);
               },
             );
           },
@@ -4189,11 +4264,7 @@ JSON.stringify((function(){
         // TODO-1353: 装一次 Ctrl+滚轮缩放监听（幂等 guard；warm 热槽也只装一次）。
         controller.evaluateJavascript(source: _zoomWheelJs);
         controller.evaluateJavascript(
-          source: dictionaryPopupInputBridgeScript(
-            widget.onHostInputToken == null
-                ? const DictionaryPopupInputSpec()
-                : widget.inputSpec,
-          ),
+          source: dictionaryPopupInputBridgeScript(_effectiveInputSpec),
         );
         unawaited(_completePopupLoad(controller, generation));
       },
@@ -4377,11 +4448,10 @@ JSON.stringify((function(){
     await _copySelectionToClipboard(text);
   }
 
-  /// TODO-896 症状②：Windows 桌面右键弹 Flutter [showMenu]（替代偏移的 WebView2 原生
-  /// 菜单）。锚点用 BUG-260/261 已验证范式——把右键的 [globalPosition] 沿真实渲染变换链
-  /// 映射到 showMenu 所用 [Overlay] 的 [RenderBox] 坐标系（`localToGlobal(..., ancestor:
-  /// overlayObject)`），界面大小（appUiScale）的 FittedBox 缩放残差被 ancestor 变换自动
-  /// 吸收，菜单对准鼠标。菜单项：「查词」（平移自原 WebView2 自定义项）+「复制」（原是
+  /// TODO-896 症状②：Windows 桌面右键弹统一右键菜单 [showFushiContextMenu]（替代偏移的
+  /// WebView2 原生菜单）。锚点只交窗口坐标，由菜单路由在它自己所在的 [Overlay] 里换算
+  /// （界面大小 FittedBox 缩放残差一并吸收，反馈 LfgX1EKRTa），菜单行是统一的 M3E
+  /// 菜单行（反馈 1gDCLJDr8C）。菜单项：「查词」（平移自原 WebView2 自定义项）+「复制」（原是
   /// WebView2 原生项，禁原生后自补 [Clipboard.setData]）。BUG-802：选区读取从早年的
   /// `getSelectedText`（桌面 fork 未实现 + 只读顶层文档）改为穿透同源 iframe 的
   /// [_selectedTextAcrossFrames]，否则复制/搜索拿到空串永远无效。
@@ -4421,31 +4491,26 @@ JSON.stringify((function(){
     final Future<String> selectionAtRightClick = _selectedTextAcrossFrames();
     if (await _secondaryClickHitsPopupOwnedMenu(globalPosition)) return;
     if (!mounted || !context.mounted) return;
-    final RenderObject? overlayObject = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlayObject is! RenderBox || !overlayObject.hasSize) return;
-    final Offset anchor = overlayObject.globalToLocal(globalPosition);
-    final Size overlaySize = overlayObject.size;
-    final RelativeRect position = RelativeRect.fromLTRB(
-      anchor.dx,
-      anchor.dy,
-      overlaySize.width - anchor.dx,
-      overlaySize.height - anchor.dy,
-    );
+    // 反馈 1gDCLJDr8C：菜单走全应用统一的右键菜单（M3E 图标 + 文字行，Apple 下是
+    // 原生菜单行），锚点只给窗口坐标，由 [showFushiContextMenu] 在菜单路由自己的
+    // Overlay 里换算（此前在这里用 `Overlay.of(context)` 自算 RelativeRect：算坐标的
+    // Overlay 与菜单真正压进去的不一定是同一个，且菜单项是裸文字，与其它右键菜单
+    // 长得不一样）。
     final t = Translations.of(context);
     final _PopupContextMenuAction? action =
-        await showFushiMenu<_PopupContextMenuAction>(
+        await showFushiContextMenu<_PopupContextMenuAction>(
           context: context,
-          position: position,
+          globalPosition: globalPosition,
           items: <PopupMenuEntry<_PopupContextMenuAction>>[
-            PopupMenuItem<_PopupContextMenuAction>(
+            FushiPopupMenuItem<_PopupContextMenuAction>(
               value: _PopupContextMenuAction.search,
-              child: Text(t.search),
+              icon: FushiIcons.search,
+              label: t.search,
             ),
-            PopupMenuItem<_PopupContextMenuAction>(
+            FushiPopupMenuItem<_PopupContextMenuAction>(
               value: _PopupContextMenuAction.copy,
-              child: Text(t.copy),
+              icon: FushiIcons.copy,
+              label: t.copy,
             ),
           ],
         );
@@ -4503,7 +4568,7 @@ JSON.stringify((function(){
   static String? _cachedStylesJson;
   static Map<String, String>? _cachedStylesRef;
 
-  // _rebuildStylesCache() always assigns a new Map, so identity change == content change.
+  // 引擎每次装载推一份新快照（新 Map），所以身份变 == 内容变。
   // TODO-895: public so the shared buildPopupSettingsJs uses the SAME cached encoding.
   static String dictionaryStylesJson() {
     final Map<String, String> styles = FushiDicts.dictionaryStyles;
@@ -4512,205 +4577,6 @@ JSON.stringify((function(){
       _cachedStylesRef = styles;
     }
     return _cachedStylesJson!;
-  }
-
-  static String buildLookupEntriesJson(DictionarySearchResult result) {
-    final List<DictionaryEntry> entries = result.entries;
-    if (entries.isEmpty) return '[]';
-
-    final List<String> groupKeys = [];
-    final Map<String, Map<String, dynamic>> groups = {};
-    final Map<String, Set<String>> seenFrequencies = {};
-    final Map<String, Set<String>> seenPitches = {};
-    final Map<
-      String,
-      List<
-        ({
-          String dictionary,
-          String contentJson,
-          String defTags,
-          String termTags,
-        })
-      >
-    >
-    rawGlossaries = {};
-
-    for (final entry in entries) {
-      // BUG-791：空读音按 Yomitan 约定等价于「读音同表记」。分组前归一，
-      // 免得同一个假名词（reading 有的显式给、有的留空）被拆成两张卡。
-      // 与 buildPopupJsonFromLookup 的 key 逻辑保持一致。
-      final String effectiveReading = entry.reading.isEmpty
-          ? entry.word
-          : entry.reading;
-      final key = '${entry.word}\n$effectiveReading';
-      final extraData = _decodeExtra(entry);
-      if (!groups.containsKey(key)) {
-        groupKeys.add(key);
-        groups[key] = {
-          'expression': entry.word,
-          'reading': entry.reading,
-          'matched': extraData?['matched'] ?? entry.word,
-          'deinflectionTrace': <Map<String, String>>[],
-          'frequencies': <Map<String, dynamic>>[],
-          'pitches': <Map<String, dynamic>>[],
-        };
-        seenFrequencies[key] = <String>{};
-        seenPitches[key] = <String>{};
-        rawGlossaries[key] = [];
-      }
-
-      _mergeLookupMetadata(
-        group: groups[key]!,
-        extraData: extraData,
-        seenFrequencies: seenFrequencies[key]!,
-        seenPitches: seenPitches[key]!,
-      );
-
-      // entry.meaning from fushidicts FFI is valid JSON (structured content).
-      // Embed raw to skip the jsonDecode + jsonEncode roundtrip.
-      final String m = entry.meaning;
-      final String contentJson = (m.isNotEmpty && (m[0] == '[' || m[0] == '{'))
-          ? m
-          : jsonEncode(m);
-
-      rawGlossaries[key]!.add((
-        dictionary: entry.dictionaryName,
-        contentJson: contentJson,
-        defTags: extraData?['definitionTags']?.toString() ?? '',
-        termTags: extraData?['termTags']?.toString() ?? '',
-      ));
-    }
-
-    final sb = StringBuffer('[');
-    for (var i = 0; i < groupKeys.length; i++) {
-      if (i > 0) sb.write(',');
-      final key = groupKeys[i];
-      final g = groups[key]!;
-      sb.write('{"expression":');
-      sb.write(jsonEncode(g['expression']));
-      sb.write(',"reading":');
-      sb.write(jsonEncode(g['reading']));
-      sb.write(',"matched":');
-      sb.write(jsonEncode(g['matched']));
-      sb.write(',"rules":[],"deinflectionTrace":');
-      sb.write(jsonEncode(g['deinflectionTrace']));
-      sb.write(',"glossaries":[');
-      final gl = rawGlossaries[key]!;
-      for (var j = 0; j < gl.length; j++) {
-        if (j > 0) sb.write(',');
-        sb.write('{"dictionary":');
-        sb.write(jsonEncode(gl[j].dictionary));
-        sb.write(',"content":');
-        sb.write(gl[j].contentJson);
-        sb.write(',"definitionTags":');
-        sb.write(jsonEncode(gl[j].defTags));
-        sb.write(',"termTags":');
-        sb.write(jsonEncode(gl[j].termTags));
-        sb.write('}');
-      }
-      sb.write('],"frequencies":');
-      sb.write(jsonEncode(g['frequencies']));
-      sb.write(',"pitches":');
-      sb.write(jsonEncode(g['pitches']));
-      sb.write('}');
-    }
-    sb.write(']');
-    return sb.toString();
-  }
-
-  static Map<String, dynamic>? _decodeExtra(DictionaryEntry entry) {
-    if (entry.extra.isEmpty) return null;
-    try {
-      return jsonDecode(entry.extra) as Map<String, dynamic>;
-    } catch (e, stack) {
-      ErrorLogService.instance.log('DictPopupWebview.extraData', e, stack);
-      return null;
-    }
-  }
-
-  static void _mergeLookupMetadata({
-    required Map<String, dynamic> group,
-    required Map<String, dynamic>? extraData,
-    required Set<String> seenFrequencies,
-    required Set<String> seenPitches,
-  }) {
-    if (extraData == null) return;
-
-    final matched = extraData['matched'] as String?;
-    if (matched != null &&
-        matched.isNotEmpty &&
-        group['matched'] == group['expression']) {
-      group['matched'] = matched;
-    }
-
-    // 变形标签（含语法说明）由 buildDeinflectionTags 统一生成、随 extra 送达，
-    // 这里只解析不再自己拼——回落语义只有那一份。
-    final trace = group['deinflectionTrace'] as List<Map<String, String>>;
-    if (trace.isEmpty) {
-      trace.addAll(
-        deinflectionTagsToJson(deinflectionTagsFromExtra(extraData)),
-      );
-    }
-
-    _appendUniqueMetadata(
-      target: group['frequencies'] as List<Map<String, dynamic>>,
-      values: _convertFrequencies(extraData),
-      seen: seenFrequencies,
-    );
-    _appendUniqueMetadata(
-      target: group['pitches'] as List<Map<String, dynamic>>,
-      values: _convertPitches(extraData),
-      seen: seenPitches,
-    );
-  }
-
-  static void _appendUniqueMetadata({
-    required List<Map<String, dynamic>> target,
-    required List<Map<String, dynamic>> values,
-    required Set<String> seen,
-  }) {
-    for (final value in values) {
-      final key = jsonEncode(value);
-      if (seen.add(key)) {
-        target.add(value);
-      }
-    }
-  }
-
-  static List<Map<String, dynamic>> _convertFrequencies(
-    Map<String, dynamic>? extraData,
-  ) {
-    if (extraData == null || !extraData.containsKey('frequencies')) return [];
-    final freqs = extraData['frequencies'] as List<dynamic>? ?? [];
-    return freqs.map((f) {
-      final values = f['values'] as List<dynamic>? ?? [];
-      return {
-        'dictionary': f['dictName'] ?? '',
-        'frequencies': values
-            .map(
-              (v) => {
-                'value': v['value'] ?? 0,
-                'displayValue': v['display']?.toString() ?? '',
-              },
-            )
-            .toList(),
-      };
-    }).toList();
-  }
-
-  static List<Map<String, dynamic>> _convertPitches(
-    Map<String, dynamic>? extraData,
-  ) {
-    if (extraData == null || !extraData.containsKey('pitches')) return [];
-    final pitches = extraData['pitches'] as List<dynamic>? ?? [];
-    return pitches.map((p) {
-      return {
-        'dictionary': p['dictName'] ?? '',
-        'pitchPositions': p['positions'] ?? [],
-        'patterns': p['patterns'] ?? [],
-        'transcriptions': p['transcriptions'] ?? [],
-      };
-    }).toList();
   }
 }
 

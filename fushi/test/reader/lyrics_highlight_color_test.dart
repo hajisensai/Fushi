@@ -76,6 +76,7 @@ void main() {
 
     test('generate inlines the override into :root', () {
       final String html = LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[
           AudioCue()
             ..id = 1
@@ -113,8 +114,9 @@ void main() {
   group('lyrics_highlight_color preference', () {
     late FushiDatabase db;
 
-    setUp(() {
+    setUp(() async {
       db = _testDb();
+      await db.prefsCore.load();
       MediaSource.setDatabase(db);
       ReaderFushiSource.readerSettings = null;
     });

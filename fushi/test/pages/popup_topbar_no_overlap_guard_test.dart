@@ -2,12 +2,13 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-826：查词弹窗顶栏（Flutter chrome）在窄宽时按钮重叠。
 ///
@@ -18,6 +19,8 @@ import '../widgets/widget_test_helpers.dart';
 ///   [Expanded]/[Center] 的**有界宽度**里居中，Row 顺序排布天然不重叠；
 /// - 音频行内部用 [FittedBox]`(scaleDown)` + `mainAxisSize.min`，窄宽下等比缩小不裁切。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   // 模拟 reader 音频行：固定尺寸按钮 + 内部 FittedBox 收缩（与生产 header 同结构）。
   Widget shrinkableHeader() => const FittedBox(
     fit: BoxFit.scaleDown,
@@ -61,7 +64,7 @@ void main() {
               onTextSelected: (text, rect, _, __) {},
               onLinkClick: (query, rect) {},
               onMineEntry: (fields) async => const MinePopupResult(),
-              onDuplicateCheck: (expression, reading) async => false,
+              onDuplicateCheck: (expression, reading, _) async => false,
             ),
           ),
         ),

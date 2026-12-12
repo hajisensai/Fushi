@@ -25,6 +25,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/srs/srs_card_video_channel.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -38,6 +39,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -46,6 +48,7 @@ abstract class SrsCardVideoPlayer {
   /// 打开本地文件 [path]，停在开头（不出声）。
   Future<void> open(String path);
 
+  @startsPlayback
   Future<void> play();
 
   Future<void> pause();
@@ -385,6 +388,7 @@ Size srsCardVideoClipSize({
 }
 
 class _SrsCardVideoClipState extends ConsumerState<SrsCardVideoClip>
+    with StateResourceScope<SrsCardVideoClip>
     implements SrsCardVideoHandle, SrsCardSentenceCompanion {
   late final SrsCardVideoChannel _channel;
 
@@ -493,34 +497,46 @@ class _SrsCardVideoClipState extends ConsumerState<SrsCardVideoClip>
     _player = player;
     _subs
       ..add(
-        player.playingStream.listen((bool playing) {
-          if (mounted && playing != _playing) {
-            setState(() => _playing = playing);
-          }
-        }),
+        ownSubscription(
+          player.playingStream.listen((bool playing) {
+            if (mounted && playing != _playing) {
+              setState(() => _playing = playing);
+            }
+          }),
+          slot: #playing,
+        ),
       )
       ..add(
-        player.completedStream.listen((bool completed) {
-          if (completed && _runArmed) _finishRun(true);
-        }),
+        ownSubscription(
+          player.completedStream.listen((bool completed) {
+            if (completed && _runArmed) _finishRun(true);
+          }),
+          slot: #completed,
+        ),
       )
       ..add(
-        player.videoSizeStream.listen((Size size) {
-          if (mounted && size != _videoSize) {
-            setState(() => _videoSize = size);
-          }
-        }),
+        ownSubscription(
+          player.videoSizeStream.listen((Size size) {
+            if (mounted && size != _videoSize) {
+              setState(() => _videoSize = size);
+            }
+          }),
+          slot: #videoSize,
+        ),
       )
       ..add(
-        player.loadFailedStream.listen(
-          (String reason) => _onLoadFailed(name, reason),
+        ownSubscription(
+          player.loadFailedStream.listen(
+            (String reason) => _onLoadFailed(name, reason),
+          ),
+          slot: #loadFailed,
         ),
       );
     setState(() => _available = true);
     try {
       await player.setVolume(ref.read(srsReviewVolumeProvider));
       await player.open(file.path);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       if (!_isCurrent(token)) return null;
       ErrorLogService.instance.logDiagnostic(
         'SrsCardVideoClip.open',
@@ -609,7 +625,7 @@ class _SrsCardVideoClipState extends ConsumerState<SrsCardVideoClip>
       if (generation != _runGeneration) return;
       _runArmed = true;
       await player.play();
-    } on Object catch (e) {
+    } on Exception catch (e) {
       ErrorLogService.instance.logDiagnostic(
         'SrsCardVideoClip.play',
         'play failed: ${widget.name}: $e',

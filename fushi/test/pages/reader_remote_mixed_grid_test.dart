@@ -20,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 多端库联合视图（spec 2026-07-12 §2.1/§2.4/§2.5）书架占位卡混排 widget 守卫：
 ///  ① 远端书以占位卡混排进主网格（不再独立分区），带云角标 ☁；
@@ -77,6 +78,7 @@ void main() {
   Widget buildApp(RemoteBookClient client) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),
@@ -91,7 +93,7 @@ void main() {
             child ?? const SizedBox.shrink(),
         home: Scaffold(
           body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => client,
+            remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
           ),
         ),
       ),
@@ -138,7 +140,7 @@ void main() {
         bookKey: key,
         title: 'Dup Book',
         epubPath: '${extractDir.path}/x.epub',
-        extractDir: extractDir.path,
+        extractDir: rootRegistry.toStored(extractDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,

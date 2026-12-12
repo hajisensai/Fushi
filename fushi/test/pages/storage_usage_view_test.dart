@@ -1,12 +1,20 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show DatabaseSnapshotDeletionResult, deleteDatabaseSnapshotFiles;
+    show
+        DatabaseSnapshotDeletionResult,
+        ManagedFileOwner,
+        ManagedFileOwnerKind,
+        deleteDatabaseSnapshotFiles,
+        managedLedgerAreaIds;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage;
+import 'package:fushi/src/media/video/video_shader_downloader.dart'
+    show anime4kManifestFileNames;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/pages/implementations/storage_usage_view.dart';
@@ -23,6 +31,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
 import '../helpers/storage_test_owners.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   late Directory tempRoot;
@@ -59,7 +68,30 @@ void main() {
   /// 红）；`documentsRootIsFushiOwned` 的默认实现读宿主真实的 SharedPreferences。
   /// 临时 docs 根本就归测试所有，按「专属根」统计。
   ///
-  StorageUsageService service() => StorageUsageService(
+  /// 页面每轮扫描都向 service 要一份占用报告（`report`）：数「交回过几份报告」，判删除后
+  /// 的重扫是否已跑完（删过东西只补受影响的区域，不一定再取各个根，数根的调用不准）。
+  int reportsDone = 0;
+
+  /// 等删除触发的重扫跑完：[reportsBefore] 之后 service 又交回过一份报告、进度圈已收起，
+  /// 且 [also]（该用例的删除结果）成立。只看「进度圈收起」不够：重扫开始前进度圈同样是
+  /// 收起的，那样会在重扫还没开始时就判完成。
+  Future<void> untilRescanned(
+    WidgetTester tester,
+    int reportsBefore,
+    bool Function() also, {
+    required String what,
+  }) => pumpRealUntil(
+    tester,
+    () =>
+        also() &&
+        reportsDone > reportsBefore &&
+        find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+    what: what,
+    realStep: const Duration(milliseconds: 20),
+  );
+
+  StorageUsageService service() => _ReportCountingService(
+    onReport: () => reportsDone++,
     documentsRoot: () async => docs,
     supportRoot: () async => support,
     cacheRoots: () async => <Directory>[cache],
@@ -86,8 +118,7 @@ void main() {
     Future<String?> Function(String uid)? deleteSrtBook,
     Future<DatabaseSnapshotDeletionResult> Function()? deleteDatabaseSnapshots,
     Future<String?> Function(List<String> paths)? deleteFiles,
-    Future<int> Function()? anime4kBytes,
-    Future<List<String>> Function()? anime4kDelete,
+    Future<String?> Function(List<String> paths)? deleteAnime4kPresets,
     Future<List<StorageVideoRef>> Function()? videos,
     Future<String?> Function(String bookUid)? deleteVideo,
     Future<List<String>> Function(String syncDataDir)? pruneInterconnect,
@@ -105,8 +136,7 @@ void main() {
         deleteDatabaseSnapshots: deleteDatabaseSnapshots,
         deleteFiles: deleteFiles,
         deleteVideo: deleteVideo,
-        anime4kBytes: anime4kBytes,
-        anime4kDelete: anime4kDelete,
+        deleteAnime4kPresets: deleteAnime4kPresets,
         pruneInterconnectFileBox: pruneInterconnect,
         measureInterconnectSyncData: measureSyncData,
         interconnectHostRunning: hostRunning == null
@@ -143,6 +173,95 @@ void main() {
     expect(find.text(t.storage_overview_total), findsOneWidget);
     // 书籍类目 2 KB（类目行 trailing）。
     expect(find.text('2.0 KB'), findsWidgets);
+  });
+
+  testWidgets('BUG-5818：书籍类目的字节取账本；没测过的条目显示「测量中」，测量写回后页面自动重读', (
+    WidgetTester tester,
+  ) async {
+    final String bookA = p.join(docs.path, 'fushi_books', 'keyA');
+    final String bookB = p.join(docs.path, 'fushi_books', 'keyB');
+    writeFile(p.join(bookA, 'ch1.html'), 10);
+    writeFile(p.join(bookB, 'ch1.html'), 10);
+    int measureRequests = 0;
+    int? bytesB;
+    final Completer<bool> measured = Completer<bool>();
+    const ManagedFileOwner ownerA = (
+      kind: ManagedFileOwnerKind.epubBook,
+      id: 'keyA',
+    );
+    const ManagedFileOwner ownerB = (
+      kind: ManagedFileOwnerKind.epubBook,
+      id: 'keyB',
+    );
+    final StorageUsageService svc = service()
+      ..attachManagedLedger(
+        () async => StorageLedgerView(
+          areaIds: managedLedgerAreaIds(),
+          entries: <StorageLedgerEntry>[
+            StorageLedgerEntry(
+              path: bookA,
+              areaId: 'epub_books',
+              isDir: true,
+              bytes: 3072,
+              owners: const <ManagedFileOwner>{ownerA},
+            ),
+            StorageLedgerEntry(
+              path: bookB,
+              areaId: 'epub_books',
+              isDir: true,
+              bytes: bytesB,
+              owners: const <ManagedFileOwner>{ownerB},
+            ),
+          ],
+          requestMeasure: () {
+            measureRequests++;
+            return measured.future;
+          },
+        ),
+      );
+
+    await tester.pumpWidget(
+      wrap(
+        view(
+          service: svc,
+          books: () async => <StorageBookRef>[
+            StorageBookRef(
+              id: 'keyA',
+              title: 'A',
+              extractDir: bookA,
+              ledgerOwners: const <ManagedFileOwner>{ownerA},
+            ),
+            StorageBookRef(
+              id: 'keyB',
+              title: 'B',
+              extractDir: bookB,
+              ledgerOwners: const <ManagedFileOwner>{ownerB},
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 类目总量 = 账本记的 3 KB（盘上只有 20 字节：没有整树走盘）。
+    expect(find.text('3.0 KB'), findsWidgets);
+    expect(find.text(t.storage_category_measuring), findsOneWidget);
+    expect(measureRequests, greaterThanOrEqualTo(1));
+
+    // 回收器量完、写回账本：页面不用手动刷新，自己重读一次（复审 nit）。重读是第二轮
+    // 扫描，与上面删除用例同理要经 runAsync 用真实事件循环驱动。
+    bytesB = 1024;
+    measured.complete(true);
+    await pumpRealUntil(
+      tester,
+      () =>
+          find.text(t.storage_category_measuring).evaluate().isEmpty &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: '回收器量完后页面重读收尾',
+      realStep: const Duration(milliseconds: 20),
+    );
+    expect(find.text(t.storage_category_measuring), findsNothing);
+    expect(find.text('4.0 KB'), findsWidgets);
   });
 
   testWidgets('展开书籍类目并删除单条：确认后走注入回调并重扫', (WidgetTester tester) async {
@@ -184,16 +303,13 @@ void main() {
     // 第二次 listen 的 async* generator 不会启动（插桩实测：listen 已挂上、
     // generator 首行永不执行；同一路径首次扫描正常、runAsync 下完整跑通），
     // 是测试 harness 调度怪癖，产品运行时是真实事件循环不受影响。
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () => deleted.isNotEmpty,
+      what: 'book deleted and rescan finished',
+    );
 
     expect(deleted, <String>['keyA']);
     // 重扫必须自然结束（进度圈消失）——转不停就是 _scanning 永挂的产品 bug。
@@ -245,16 +361,13 @@ void main() {
     await tester.tap(find.byIcon(FushiIcons.delete).first);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deletedSrt.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () => deletedSrt.isNotEmpty,
+      what: 'srt book deleted and rescan finished',
+    );
 
     expect(deletedSrt, <String>['srt-uid-1']);
     expect(deletedBooks, isEmpty);
@@ -313,16 +426,13 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleteCalls > 0 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () => deleteCalls > 0,
+      what: 'snapshots deleted and rescan finished',
+    );
 
     expect(deleteCalls, 1);
     // 真删了快照、活库一字节没动。
@@ -376,18 +486,14 @@ void main() {
     await tester.tap(find.byTooltip(t.dialog_delete));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (!File(
-            p.join(support.path, 'fushi.db.corrupt-bak-1.db'),
-          ).existsSync() &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () =>
+          !File(p.join(support.path, 'fushi.db.corrupt-bak-1.db')).existsSync(),
+      what: 'deletable snapshot removed and rescan finished',
+    );
 
     // 关键：删得掉的真删了，且页面重扫回到「还剩 1 个」——旧实现在失败分支
     // 直接跳过重扫，数字会停在删除前的 2 个。
@@ -487,16 +593,13 @@ void main() {
     );
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
     // 重扫走真实事件循环（见上方书籍删除用例的说明）。
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () => deleted.isNotEmpty,
+      what: 'video episode deleted and rescan finished',
+    );
     expect(deleted, <String>['uid2']);
     expect(File(ep2).existsSync(), isFalse);
   });
@@ -548,59 +651,87 @@ void main() {
     expect(find.byTooltip(t.manga_ocr_download), findsNothing);
   });
 
-  testWidgets('着色器类目行挂 Anime4K 删除：确认后走注入的删除原语并重扫', (WidgetTester tester) async {
-    writeFile(p.join(docs.path, 'mpv_shaders', 'Anime4K_Clamp.glsl'), 512);
-    int deleteCalls = 0;
+  testWidgets('Anime4K 预设是着色器类目里的一条普通明细：确认后交给它的所有者并重扫', (
+    WidgetTester tester,
+  ) async {
+    final List<String> manifest = anime4kManifestFileNames();
+    writeFile(p.join(docs.path, 'mpv_shaders', manifest[0]), 512);
+    writeFile(p.join(docs.path, 'mpv_shaders', manifest[1]), 256);
+    // 用户自导入的着色器：不归预设所有者，照旧只读。
+    writeFile(p.join(docs.path, 'mpv_shaders', 'mine.glsl'), 128);
+    final List<List<String>> deleted = <List<String>>[];
 
     await tester.pumpWidget(
       wrap(
         view(
           service: service(),
-          anime4kBytes: () async => deleteCalls == 0 ? 512 : 0,
-          anime4kDelete: () async {
-            deleteCalls++;
-            File(
-              p.join(docs.path, 'mpv_shaders', 'Anime4K_Clamp.glsl'),
-            ).deleteSync();
-            return const <String>['Anime4K_Clamp.glsl'];
+          deleteAnime4kPresets: (List<String> paths) async {
+            deleted.add(paths);
+            for (final String path in paths) {
+              File(path).deleteSync();
+            }
+            return null;
           },
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    final Finder deleteButton = find.byTooltip(
-      t.storage_shaders_delete_anime4k,
+    await tester.ensureVisible(_rowText(t.storage_category_shaders));
+    await tester.pumpAndSettle();
+    await tester.tap(_rowText(t.storage_category_shaders));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(t.storage_entry_anime4k_presets_label(n: 2)),
+      findsOneWidget,
     );
-    await tester.ensureVisible(deleteButton);
-    await tester.pumpAndSettle();
-    await tester.tap(deleteButton);
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleteCalls > 0 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    expect(find.text('mpv_shaders/mine.glsl'), findsOneWidget);
+    // 只有预设那一条给删除按钮。
+    expect(find.byIcon(FushiIcons.delete), findsOneWidget);
 
-    expect(deleteCalls, 1);
-    // 删完预设后按钮自行消失（_anime4kBytes 归零）。
-    expect(find.byTooltip(t.storage_shaders_delete_anime4k), findsNothing);
+    await tester.ensureVisible(find.byIcon(FushiIcons.delete));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(FushiIcons.delete));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(t.storage_entry_delete_anime4k_presets_confirm_body),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () => deleted.isNotEmpty,
+      what: 'Anime4K presets deleted and rescan finished',
+    );
+
+    expect(deleted.single.map(p.basename).toSet(), <String>{
+      manifest[0],
+      manifest[1],
+    });
+    expect(
+      File(p.join(docs.path, 'mpv_shaders', 'mine.glsl')).existsSync(),
+      isTrue,
+    );
+    expect(
+      find.text(t.storage_entry_anime4k_presets_label(n: 2)),
+      findsNothing,
+    );
   });
 
-  testWidgets('无 Anime4K 预设时着色器行不给删除按钮', (WidgetTester tester) async {
+  testWidgets('无 Anime4K 预设时着色器类目没有可删的明细', (WidgetTester tester) async {
     writeFile(p.join(docs.path, 'mpv_shaders', 'mine.glsl'), 128);
 
     await tester.pumpWidget(wrap(view(service: service())));
     await tester.pumpAndSettle();
 
-    expect(_rowText(t.storage_category_shaders), findsOneWidget);
-    expect(find.byTooltip(t.storage_shaders_delete_anime4k), findsNothing);
+    await tester.ensureVisible(_rowText(t.storage_category_shaders));
+    await tester.pumpAndSettle();
+    await tester.tap(_rowText(t.storage_category_shaders));
+    await tester.pumpAndSettle();
+    expect(find.text('mpv_shaders/mine.glsl'), findsOneWidget);
+    expect(find.byIcon(FushiIcons.delete), findsNothing);
   });
 
   testWidgets('派生类目（导出）的明细可直接删，走注入的 deleteFiles 原语；封面明细只读（BUG-5613）', (
@@ -657,16 +788,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, t.dialog_delete));
     // 与书籍删除用例同款重扫驱动（FakeAsync 区里 async* 不启动）。
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleted.isNotEmpty &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () => deleted.isNotEmpty,
+      what: 'export detail deleted and rescan finished',
+    );
 
     expect(deleted, <List<String>>[
       <String>[export],
@@ -755,16 +883,13 @@ void main() {
     await tester.tap(
       find.widgetWithText(FilledButton, t.storage_clear_cache_confirm),
     );
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (deleted.length == 2 &&
-          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty) {
-        break;
-      }
-    }
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () => deleted.length == 2,
+      what: 'both caches cleared and rescan finished',
+    );
 
     expect(
       deleted,
@@ -823,7 +948,7 @@ void main() {
     writeFile(p.join(support.path, 'fushi.db'), 1000);
     final String syncData = p.join(
       support.path,
-      kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
+      EngineStorageArea.interconnectSyncData.relativePath,
     );
     Directory(syncData).createSync(recursive: true);
     bool pruned = false;
@@ -908,13 +1033,13 @@ void main() {
         t.storage_entry_interconnect_legacy_clean_action,
       ),
     );
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (prunedDirs.isNotEmpty && measuredDirs.length > 1) break;
-    }
+    final int reports = reportsDone;
+    await untilRescanned(
+      tester,
+      reports,
+      () => prunedDirs.isNotEmpty && measuredDirs.length > 1,
+      what: 'legacy sync data pruned and rescanned',
+    );
     await tester.pumpAndSettle();
 
     expect(prunedDirs, <String>[syncData]);
@@ -931,10 +1056,7 @@ void main() {
 
   testWidgets('BUG-4991：取消确认框不调清理原语', (WidgetTester tester) async {
     Directory(
-      p.join(
-        support.path,
-        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
-      ),
+      p.join(support.path, EngineStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     int pruneCalls = 0;
 
@@ -980,10 +1102,7 @@ void main() {
     WidgetTester tester,
   ) async {
     Directory(
-      p.join(
-        support.path,
-        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
-      ),
+      p.join(support.path, EngineStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     // 代替 FushiSyncServerController：同为 Listenable，起停时 notify。
     final ValueNotifier<bool> running = ValueNotifier<bool>(true);
@@ -1055,3 +1174,34 @@ Finder _rowText(String text) => find.descendant(
   of: find.byType(AdaptiveSettingsRow),
   matching: find.text(text),
 );
+
+/// 每交回一份占用报告就回调一次 [onReport]（页面的扫描以 `report` 完成为结束）。
+class _ReportCountingService extends StorageUsageService {
+  _ReportCountingService({
+    required this.onReport,
+    super.documentsRoot,
+    super.supportRoot,
+    super.cacheRoots,
+    super.documentsRootIsFushiOwned,
+    super.isolateRunner,
+  });
+
+  final void Function() onReport;
+
+  @override
+  Future<StorageUsageReport> report({
+    required StorageOwners owners,
+    StorageUsageFreshness freshness = StorageUsageFreshness.remeasureUntracked,
+    void Function(StorageCategoryUsage category)? onCategory,
+    void Function(Object error)? onEnumerateError,
+  }) async {
+    final StorageUsageReport report = await super.report(
+      owners: owners,
+      freshness: freshness,
+      onCategory: onCategory,
+      onEnumerateError: onEnumerateError,
+    );
+    onReport();
+    return report;
+  }
+}

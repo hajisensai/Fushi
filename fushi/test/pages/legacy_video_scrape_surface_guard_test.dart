@@ -1,27 +1,26 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 void main() {
   // 唯一枚举点：下面两个投影和扫描规模哨兵共用它。分开各写一遍 listSync 会让
   // 哨兵与判据各扫各的——判据那侧的过滤写坏时哨兵照样绿（假绿形态 ③）。
-  List<File> productionDartFiles() => Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File file) => file.path.endsWith('.dart'))
-      .toList();
+  List<SourceFile> productionDartFiles() => dartSourcesUnder('lib');
 
   List<String> productionFilesContaining(String needle) => productionDartFiles()
-      .where((File file) => file.readAsStringSync().contains(needle))
-      .map((File file) => file.path.replaceAll('\\', '/'))
+      .where((SourceFile file) => file.text.contains(needle))
+      .map((SourceFile file) => file.path)
       .toList();
 
   List<String> productionFilesMatching(RegExp pattern) => productionDartFiles()
-      .where((File file) => pattern.hasMatch(file.readAsStringSync()))
-      .map((File file) => file.path.replaceAll('\\', '/'))
+      .where((SourceFile file) => pattern.hasMatch(file.text))
+      .map((SourceFile file) => file.path)
       .toList();
 
   test('扫描规模哨兵：lib/ 全树确实被枚举到了', () {

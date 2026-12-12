@@ -7,6 +7,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 弹一个定高 360 的等宽日志窗，`reverse` 贴底滚（新行在最下面，打开即看到最近的
 /// 输出）。这是有意的内层定高滚动区，不是「装不下兜底」，所以不交给
@@ -24,7 +25,7 @@ Future<void> showTtsLocalLogDialog(
       height: 360,
       child: SingleChildScrollView(
         reverse: true,
-        child: SelectableText(
+        child: FushiSelectableText(
           lines.isEmpty ? t.audiobook_tts_local_log_empty : lines.join('\n'),
           style: Theme.of(
             dialogContext,

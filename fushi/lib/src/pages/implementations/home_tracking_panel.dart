@@ -1,6 +1,8 @@
 /// Media tracking on the home page ([HomeWidgetKind.tracking]).
 ///
-/// Two parts, both read from one [MediaTrackingHomeSnapshot]:
+/// Two parts, both read from one [MediaTrackingHomeSnapshot] (the "Last
+/// synced" view, shown while nothing blocks tracking, is
+/// `home_tracking_feed.dart`):
 /// - [HomeTrackingPanel]: the 2×1 home widget. It stays on the home page once
 ///   placed; with nothing to do it says so in one line. Users who never edited
 ///   their home page get it in the first layout only while something needs
@@ -18,7 +20,7 @@ import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
@@ -115,8 +117,9 @@ class HomeTrackingSummary {
   /// Latest sync attempt on any connected site (epoch ms; 0 = never).
   final int lastSyncAt;
 
-  /// Local titles linked on at least one connected site (the "N synced" the
-  /// collage block shows when nothing needs the user).
+  /// Local titles linked on at least one connected site (the "N linked" the
+  /// collage block shows when nothing needs the user and nothing was sent
+  /// yet; once something was sent, `HomeTrackingFeed` takes over).
   final int linked;
 
   /// Something the user has to do: sign in again, link a title, or look at a
@@ -248,7 +251,6 @@ class HomeTrackingPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool attention = summary.needsAttention;
     final bool action = attention || summary.connected == 0;
     return LayoutBuilder(
@@ -279,16 +281,15 @@ class HomeTrackingPanel extends StatelessWidget {
               final HomeWidgetStyle style = HomeWidgetStyle.of(context);
               // Apple：要处理的状态只把小标题染成 destructive（Health 摘要卡口径），
               // 正文仍是 label；行尾是 tertiaryLabel 的 chevron，不是强调色箭头。
-              final FushiAppleColors? apple = !poster && isGlassDesign(context)
-                  ? appleColorsOf(context)
-                  : null;
+              // 海报色块下文字 / 箭头跟色块走，不分设计系统。
+              final _TrackingSkin? skin = poster
+                  ? null
+                  : _TrackingSkin.of(context);
               final TextStyle textStyle = context.fushiType.bodyMedium.copyWith(
                 fontWeight: FontWeight.w600,
-                color: apple != null
-                    ? apple.label
-                    : attention && !poster
-                    ? scheme.error
-                    : style.foreground,
+                color:
+                    skin?.textColor(context, attention: attention) ??
+                    style.foreground,
               );
               final int lines = dense
                   ? 1
@@ -332,16 +333,13 @@ class HomeTrackingPanel extends StatelessWidget {
                         key: const ValueKey<String>(
                           'home-tracking-panel-action',
                         ),
-                        icon: apple != null
-                            ? CupertinoIcons.chevron_forward
-                            : FushiIcons.forward,
+                        icon: skin?.actionIcon ?? FushiIcons.forward,
                         tooltip: actionLabel,
-                        size: apple != null
-                            ? FushiAppleMetrics.of(context).chevronSize
-                            : 20,
+                        size: skin?.actionIconSize(context) ?? 20,
                         // 28 高：窄网格一行高的格子里内容区只有 ~30。
                         padding: const EdgeInsets.all(4),
-                        enabledColor: apple?.tertiaryLabel ?? style.accent,
+                        enabledColor:
+                            skin?.actionColor(context) ?? style.accent,
                         onTap: onOpen,
                       )
                     else if (action)
@@ -403,8 +401,9 @@ List<String> homeTrackingPosterChips(
 /// coloured by state. While titles wait to be linked the figure is that count
 /// (also the watermark), the other problems are chips, the covers of the
 /// waiting titles fan out on the end side and "Fix ›" sits bottom-end. When
-/// nothing needs the user it says how many titles are synced and when the
-/// last sync ran. Tapping anywhere opens the Tracking page (same as [onOpen]).
+/// nothing needs the user (and nothing was sent yet) it says how many titles
+/// are linked and when the last sync ran. Tapping anywhere opens the Tracking
+/// page (same as [onOpen]).
 class HomeTrackingPoster extends StatelessWidget {
   const HomeTrackingPoster({
     super.key,
@@ -435,7 +434,7 @@ class HomeTrackingPoster extends StatelessWidget {
     final int figure = homeTrackingPosterFigure(summary);
     final String counted = summary.unlinked > 0
         ? t.home_tracking_panel_to_link(n: figure)
-        : t.home_tracking_panel_synced(n: figure);
+        : t.home_tracking_panel_linked(n: figure);
     // The counted phrase split around the figure, so the number is big and
     // the words stay small on whichever side the language puts them
     // ("12 to link", "已同步 12 项", "Карт: 12").
@@ -633,4 +632,66 @@ class _HomeTrackingCoverFan extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 追踪面板（非海报色块）在两套设计系统下的取值（页面级皮肤契约）。
+sealed class _TrackingSkin implements FushiSkinStyle {
+  const _TrackingSkin();
+
+  static _TrackingSkin of(BuildContext context) =>
+      fushiStyleBySkin<_TrackingSkin>(
+        context,
+        material: () => const _TrackingMaterialSkin(),
+        apple: () => const _TrackingAppleSkin(),
+      );
+
+  /// 正文色；null = 跟面板前景色。
+  Color? textColor(BuildContext context, {required bool attention});
+
+  /// 窄格里的「去处理」箭头。
+  IconData get actionIcon;
+
+  double actionIconSize(BuildContext context);
+
+  /// 箭头颜色；null = 面板强调色。
+  Color? actionColor(BuildContext context);
+}
+
+/// M3E：要处理的状态整句染 error。
+final class _TrackingMaterialSkin extends _TrackingSkin {
+  const _TrackingMaterialSkin();
+
+  @override
+  Color? textColor(BuildContext context, {required bool attention}) =>
+      attention ? Theme.of(context).colorScheme.error : null;
+
+  @override
+  IconData get actionIcon => FushiIcons.forward;
+
+  @override
+  double actionIconSize(BuildContext context) => 20;
+
+  @override
+  Color? actionColor(BuildContext context) => null;
+}
+
+/// Apple：要处理的状态只把小标题染成 destructive（Health 摘要卡口径），正文仍是
+/// label；行尾是 tertiaryLabel 的 chevron，不是强调色箭头。
+final class _TrackingAppleSkin extends _TrackingSkin {
+  const _TrackingAppleSkin();
+
+  @override
+  Color? textColor(BuildContext context, {required bool attention}) =>
+      appleColorsOf(context).label;
+
+  @override
+  IconData get actionIcon => CupertinoIcons.chevron_forward;
+
+  @override
+  double actionIconSize(BuildContext context) =>
+      FushiAppleMetrics.of(context).chevronSize;
+
+  @override
+  Color? actionColor(BuildContext context) =>
+      appleColorsOf(context).tertiaryLabel;
 }

@@ -33,8 +33,12 @@ const block = popupSrc.slice(start, end);
 
 const GLOSS = Array.from({ length: 200 }, (_, k) => `<span>釈義テキスト${k} </span>`).join('');
 const HEADER_COUNT = 30;
-const NARROW = 360;
-const WIDE = 700;
+// 挂 .meta-stacked 的条件是「词头 + 按钮组放得下、再加 14em 元数据列放不下」
+// （popup.js measureEntryHeaderMetaStacked）。词头宽随平台字体变：macOS 的日文字体下
+// 两位数序号的词头 + 四个 36px 按钮约 350px，360 刚好贴着边、30 个里只有 10 个挂类。
+// 窄宽取在 [词头行, 词头行 + 14em] 的中间，宽宽取远超词头行 + 14em。
+const NARROW = 460;
+const WIDE = 1000;
 
 function page() {
   const entries = [];
@@ -68,15 +72,19 @@ const expr = `(async () => {
   const headers = [...document.querySelectorAll('.entry-header')];
   const stacked = () => headers.filter((h) => h.classList.contains('meta-stacked')).length;
   const container = document.getElementById('entries-container');
+  // 等布局真的收敛到目标（observer 可能分几帧处理完 30 个词头），不按固定帧数读：
+  // 满载的机器上 8 帧内只处理了一部分。真不收敛由文件尾的看门狗判红。
+  const until = async (want) => {
+    while (stacked() !== want) await frames(1);
+    await frames(2); // 收敛后再过两帧，让收敛过程里抛的 ResizeObserver 错误落进 __roErrors
+    return stacked();
+  };
   headers.forEach(observeEntryHeaderMetaLayout);
-  await frames(8);
-  const narrow = stacked();
+  const narrow = await until(${HEADER_COUNT});
   container.style.width = '${WIDE}px';
-  await frames(8);
-  const wide = stacked();
+  const wide = await until(0);
   container.style.width = '${NARROW}px';
-  await frames(8);
-  const back = stacked();
+  const back = await until(${HEADER_COUNT});
   return { headers: headers.length, narrow, wide, back, errors: window.__roErrors };
 })()`;
 

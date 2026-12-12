@@ -2,6 +2,9 @@
 //   ① manifest 声明 sandbox 页与两份 CSP（外层扩展页 frame-src 'self'、内层 connect-src 'none'）；
 //   ② 外层 dict-frame.js 只认父窗口交来的那一个 port、只把白名单类型转出去；
 //   ③ popup.js 在扩展上下文挂外层 frame、经 port 投递文档，不再走 _fushiLockBridge。
+//   ④ 两条挂载路径（扩展两层 frame / app 内 srcdoc）共用的两件事：frame 元素声明
+//      color-scheme: normal，静态副本留到沙箱报出第一个高度（真浏览器里的画布见
+//      fushi/test/pages/popup_dict_sandbox_harness.mjs 场景 14、15）。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -180,7 +183,7 @@ const POPUP = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8'
 const SLICE_START = "const FUSHI_BRIDGE_LOCKED = 'fushi-bridge-locked-v1';";
 const SLICE_END = '// 把文本节点里的裸 URL 换成 <a>';
 
-function popupWorld({ chrome } = {}) {
+function popupWorld({ chrome, lockReply = null } = {}) {
   const start = POPUP.indexOf(SLICE_START);
   const end = POPUP.indexOf(SLICE_END);
   assert.ok(start >= 0 && end > start, 'popup.js 沙箱段落找不到');
@@ -193,6 +196,17 @@ function popupWorld({ chrome } = {}) {
       contentWindow: { postMessage(data, origin, transfer) { posted.push({ data, origin, transfer }); } },
       setAttribute(k, v) { this.attrs[k] = v; },
       getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+      removeAttribute(k) { delete this.attrs[k]; },
+      // 与 DOM 的 Element.toggleAttribute 同义：给了 force 就按它设 / 删，返回是否在。
+      toggleAttribute(k, force) {
+        const on = force === undefined ? !this.hasAttribute(k) : Boolean(force);
+        if (on) this.attrs[k] = '';
+        else delete this.attrs[k];
+        return on;
+      },
+      // 桩 frame 不在任何释义块里（真实 DOM 的收起逻辑由 popup_dict_sandbox_harness.mjs 覆盖）。
+      closest() { return null; },
       addEventListener(name, handler) { this.listeners[name] = handler; },
       remove() { this.isConnected = false; },
       getBoundingClientRect() { return { left: 10, top: 20 }; },
@@ -206,10 +220,24 @@ function popupWorld({ chrome } = {}) {
     }
   }
   const windowObj = {
-    flutter_inappwebview: { callHandler(name, ...args) { calls.push([name, ...args]); return Promise.resolve(null); } },
+    flutter_inappwebview: {
+      callHandler(name, ...args) {
+        calls.push([name, ...args]);
+        return Promise.resolve(name === '_fushiLockBridge' ? lockReply : null);
+      },
+    },
     addEventListener() {},
     dictionaryStyles: {},
   };
+  // 真实词典块里，静态副本与后挂的 0 高沙箱 frame 并存到沙箱报出第一个高度（__dictSandboxKeepStatic）。
+  const wrapper = {
+    isConnected: true, nodes: [],
+    get children() { return this.nodes; },
+    get childNodes() { return this.nodes; },
+    replaceChildren(...nodes) { this.nodes = nodes; },
+    appendChild(node) { this.nodes.push(node); },
+  };
+  const staticNode = { static: true, remove() { wrapper.nodes.splice(wrapper.nodes.indexOf(this), 1); } };
   const ctx = {
     window: windowObj,
     document: { createElement: element, activeElement: null },
@@ -218,7 +246,7 @@ function popupWorld({ chrome } = {}) {
     URL,
     MessageChannel,
     getComputedStyle: () => ({ color: 'red', fontSize: '16px', fontFamily: 'serif' }),
-    dictHtmlFragment: () => ({ static: true }),
+    dictHtmlFragment: () => staticNode,
     dictSandboxHtml: (html) => `${html}`,
     fetchDictAsset: async () => null,
     normalizeDictMediaPath: (p) => p,
@@ -230,23 +258,36 @@ function popupWorld({ chrome } = {}) {
   };
   vm.createContext(ctx);
   vm.runInContext(POPUP.slice(start, end), ctx);
-  const wrapper = {
-    isConnected: true, children: [],
-    replaceChildren(...nodes) { this.children = nodes; },
-  };
-  return { ctx, calls, posted, channels, wrapper,
+  return { ctx, calls, posted, channels, wrapper, staticNode,
     mount(html) { vm.runInContext('mountDictScriptSandbox', ctx)(wrapper, html, 'NLT'); } };
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+// 两条挂载路径共用的两件事：frame 不带走宿主的 color-scheme（否则深色主题下 Chromium 给子 frame
+// 画一层不透明白底），静态副本留到沙箱报出第一个高度。真浏览器里的像素级断言见
+// fushi/test/pages/popup_dict_sandbox_harness.mjs 场景 14、15。
+const FRAME_STYLE = 'display:block;width:100%;height:0;border:0;background:transparent;color-scheme:normal;';
+
+// frame 挂入后、沙箱报高度之前调：静态副本与 0 高 frame 并存；reportHeight 之后再量，
+// 只剩 frame、高度已撑开。
+function assertStaticKeptUntilHeight(w, frame, reportHeight) {
+  assert.deepEqual(w.wrapper.nodes, [w.staticNode, frame], 'frame 以 0 高挂入时静态副本还在');
+  assert.equal(frame.style.height, undefined);
+  reportHeight();
+  assert.deepEqual(w.wrapper.nodes, [frame], '沙箱报出第一个高度后撤掉静态副本');
+  assert.notEqual(frame.style.height, undefined);
+}
+
 test('popup.js（扩展上下文）：挂外层 dict-frame.html，经 port 投递文档，不锁桥', async () => {
   const w = popupWorld({ chrome: { runtime: { id: 'abc', getURL: (p) => `chrome-extension://abc/${p}` } } });
   w.mount('<p>語</p><script>draw()</script>');
   await flush();
-  const frame = w.wrapper.children[0];
+  const frame = w.wrapper.children[1];
+  assert.equal(w.wrapper.children[0], w.staticNode, '静态副本与 0 高的外层 frame 并存');
   assert.equal(frame.tag, 'iframe');
   assert.equal(frame.src, 'chrome-extension://abc/dict-frame.html');
+  assert.equal(frame.style.cssText, FRAME_STYLE);
   assert.equal(frame.attrs.sandbox, undefined, '外层必须是扩展源，不能加 sandbox');
   assert.ok(!w.calls.some((c) => c[0] === '_fushiLockBridge'), '扩展里不走 fushiLockBridge');
 
@@ -262,8 +303,9 @@ test('popup.js（扩展上下文）：挂外层 dict-frame.html，经 port 投�
   assert.match(port.sent[0].html, /__fushiDictSandbox = 1/, '文档里带 helper');
   assert.match(port.sent[0].html, /connect-src 'none'/, '文档里照旧带沙箱 meta CSP');
 
-  // 回来的消息走同一套处理：高度、点词查词（加上 frame 偏移）、外链丢弃。
-  port.onmessage({ data: { __fushiDictSandbox: 1, type: 'height', value: 321 } });
+  // 回来的消息走同一套处理：高度（撑开的同时撤掉静态副本）、点词查词（加上 frame 偏移）、外链丢弃。
+  assertStaticKeptUntilHeight(w, frame, () =>
+    port.onmessage({ data: { __fushiDictSandbox: 1, type: 'height', value: 321 } }));
   assert.equal(frame.style.height, '321px');
   port.onmessage({ data: { __fushiDictSandbox: 1, type: 'select', text: '語', rect: { x: 1, y: 2 } } });
   eq(w.calls.at(-1), ['textSelected', '語', { x: 11, y: 22, width: 0, height: 0 }]);
@@ -282,9 +324,41 @@ test('popup.js（扩展上下文）：没有用户激活时点词消息不放行
   w.ctx.navigator.userActivation.isActive = false;
   w.mount('<script>x()</script>');
   await flush();
-  w.wrapper.children[0].listeners.load();
+  w.wrapper.children.at(-1).listeners.load();
   w.channels[0].port1.onmessage({ data: { __fushiDictSandbox: 1, type: 'select', text: '語' } });
   assert.ok(!w.calls.some((c) => c[0] === 'textSelected'));
+});
+
+test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本留到沙箱报出第一个高度', async () => {
+  const w = popupWorld({ lockReply: 'fushi-bridge-locked-v1' });
+  w.mount('<p>語</p><script>draw()</script>');
+  await flush();
+  const frame = w.wrapper.children[1];
+  assert.equal(frame.tag, 'iframe');
+  assert.equal(frame.attrs.sandbox, 'allow-scripts');
+  assert.match(frame.srcdoc, /<script>draw\(\)<\/script>/);
+  assert.equal(frame.style.cssText, FRAME_STYLE);
+  assertStaticKeptUntilHeight(w, frame, () => vm.runInContext('__dictSandboxOnMessage', w.ctx)({
+    data: { __fushiDictSandbox: 1, type: 'height', value: 200 },
+    origin: 'null',
+    source: frame.contentWindow,
+  }));
+  assert.equal(frame.style.height, '200px');
+  assert.equal(frame.hasAttribute('data-vertical'), false);
+
+  // 竖排释义（BUG-6045）：不跟内容高度，给固定阅读高度（视口六成、夹在 240–640）并打标记；
+  // 转回横排撤标记、重新跟内容高度。
+  const onMessage = vm.runInContext('__dictSandboxOnMessage', w.ctx);
+  const send = (data) => onMessage({
+    data: { __fushiDictSandbox: 1, type: 'height', ...data }, origin: 'null', source: frame.contentWindow,
+  });
+  w.ctx.window.innerHeight = 800;
+  send({ value: 30, vertical: true });
+  assert.equal(frame.hasAttribute('data-vertical'), true);
+  assert.equal(frame.style.height, '480px');
+  send({ value: 150, vertical: false });
+  assert.equal(frame.hasAttribute('data-vertical'), false);
+  assert.equal(frame.style.height, '150px');
 });
 
 test('popup.js（非扩展 / 非 chrome-extension 地址）：仍走原生桥锁定路径', async () => {

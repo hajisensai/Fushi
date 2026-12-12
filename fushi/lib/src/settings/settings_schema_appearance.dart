@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/platform/desktop/linux_steam_shortcut.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -23,8 +24,10 @@ import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
+import 'package:fushi/src/settings/content_language_cli.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_schema_custom_layouts.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema_page_backdrop.dart';
 import 'package:fushi/src/settings/shell_style_preview.dart';
@@ -40,6 +43,8 @@ import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show appIconSwitchSupported;
 
 /// 「功能模块」开关行的 item id。
 ///
@@ -172,7 +177,7 @@ SettingsSwitchItem _moduleSwitch(ModuleId module) {
     subtitle: moduleSwitchHint(module),
     visible: (_) => _moduleAvailableHere(module),
     value: (SettingsContext settingsContext) =>
-        settingsContext.appModel.moduleEnabled(module),
+        settingsContext.appModel.prefsRepo.moduleEnabled(module),
     onChanged: (SettingsContext settingsContext, bool enabled) =>
         _applyModuleEnabled(settingsContext, module, enabled),
     // 与读取端（PreferencesRepository.moduleEnabled）同一真值：复习默认关。
@@ -232,6 +237,13 @@ Widget _shellChoiceRow({
   trailingWidth: ShellChoiceTiles.widthFor(optionCount),
 );
 
+/// 没选过库页布局时生效的布局（「恢复默认」的目标）：按设计系统与本安装的出厂判定，
+/// 判据在设计系统偏好持有方里。
+ShellContentLayout _shellContentLayoutDefaultOf(SettingsContext c) =>
+    c.appModel.themeNotifier.designSystemPreference.shellContentLayoutDefault(
+      c.appModel.themeNotifier.shellLayoutInstallDefault,
+    );
+
 /// 外壳样式枚举行的控制通道读写：取值 = 枚举名（与改成预览卡之前的分段行同一
 /// 写法），也认界面名称（大小写无关）。
 SettingsCliValue _shellEnumCli<T extends Enum>({
@@ -271,25 +283,25 @@ SettingsCustomItem _shellContentLayoutItem() => SettingsCustomItem(
   // 「默认」= 本安装的出厂布局：新安装拼贴，升级上来的老用户封面网格（G1）。
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
-        c.appModel.shellContentLayout !=
-        c.appModel.themeNotifier.shellContentLayoutDefault,
-    reset: (SettingsContext c) => c.appModel
-        .setShellContentLayout(
-          c.appModel.themeNotifier.shellContentLayoutDefault,
-        )
+        c.appModel.themeNotifier.shellContentLayout !=
+        _shellContentLayoutDefaultOf(c),
+    reset: (SettingsContext c) => c.appModel.themeNotifier
+        .setShellContentLayout(_shellContentLayoutDefaultOf(c))
         .then((_) => c.refresh()),
     currentLabel: (SettingsContext c) =>
-        shellContentLayoutLabel(c.appModel.shellContentLayout),
-    defaultLabel: (SettingsContext c) => shellContentLayoutLabel(
-      c.appModel.themeNotifier.shellContentLayoutDefault,
-    ),
+        shellContentLayoutLabel(c.appModel.themeNotifier.shellContentLayout),
+    defaultLabel: (SettingsContext c) =>
+        shellContentLayoutLabel(_shellContentLayoutDefaultOf(c)),
   ),
   cliValue: _shellEnumCli<ShellContentLayout>(
     values: ShellContentLayout.values,
-    read: (SettingsContext c) => c.appModel.shellContentLayout,
+    read: (SettingsContext c) => c.appModel.themeNotifier.shellContentLayout,
     labelOf: shellContentLayoutLabel,
-    write: (SettingsContext c, ShellContentLayout value) =>
-        c.appModel.setShellContentLayout(value).then((_) => c.refresh()),
+    write: (SettingsContext c, ShellContentLayout value) => c
+        .appModel
+        .themeNotifier
+        .setShellContentLayout(value)
+        .then((_) => c.refresh()),
   ),
   builder: (SettingsContext settingsContext) {
     final AppModel appModel = settingsContext.appModel;
@@ -297,10 +309,10 @@ SettingsCustomItem _shellContentLayoutItem() => SettingsCustomItem(
       title: t.library_layout,
       optionCount: ShellContentLayout.values.length,
       tiles: ShellLayoutChoiceTiles(
-        selected: appModel.shellContentLayout,
-        arrangement: appModel.shellBlockArrangement,
+        selected: appModel.themeNotifier.shellContentLayout,
+        arrangement: appModel.themeNotifier.shellBlockArrangement,
         covers: shellPreviewCoversOf(settingsContext.ref, appModel),
-        onSelected: (ShellContentLayout value) => appModel
+        onSelected: (ShellContentLayout value) => appModel.themeNotifier
             .setShellContentLayout(value)
             .then((_) => settingsContext.refresh()),
       ),
@@ -321,34 +333,45 @@ SettingsCustomItem _shellBlockArrangementItem() => SettingsCustomItem(
   // 摆放只属于拼贴：选封面网格时整行隐藏（不是置灰）。
   visible: (SettingsContext c) =>
       !isEinkTheme(c.context) &&
-      c.appModel.shellContentLayout == ShellContentLayout.collage,
+      c.appModel.themeNotifier.shellContentLayout == ShellContentLayout.collage,
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
-        c.appModel.shellBlockArrangement !=
-        ShellBlockArrangement.defaultFor(c.appModel.shellContentLayout),
+        c.appModel.themeNotifier.shellBlockArrangement !=
+        ShellBlockArrangement.defaultFor(
+          c.appModel.themeNotifier.shellContentLayout,
+        ),
     // 恢复默认清掉偏好回到「没选过」（BUG-4703），不把此刻布局下的默认值钉死。
-    reset: (SettingsContext c) =>
-        c.appModel.resetShellBlockArrangement().then((_) => c.refresh()),
-    currentLabel: (SettingsContext c) =>
-        shellBlockArrangementLabel(c.appModel.shellBlockArrangement),
+    reset: (SettingsContext c) => c.appModel.themeNotifier
+        .resetShellBlockArrangement()
+        .then((_) => c.refresh()),
+    currentLabel: (SettingsContext c) => shellBlockArrangementLabel(
+      c.appModel.themeNotifier.shellBlockArrangement,
+    ),
     defaultLabel: (SettingsContext c) => shellBlockArrangementLabel(
-      ShellBlockArrangement.defaultFor(c.appModel.shellContentLayout),
+      ShellBlockArrangement.defaultFor(
+        c.appModel.themeNotifier.shellContentLayout,
+      ),
     ),
   ),
   cliValue: _shellEnumCli<ShellBlockArrangement>(
     values: ShellBlockArrangement.values,
-    read: (SettingsContext c) => c.appModel.shellBlockArrangement,
+    read: (SettingsContext c) => c.appModel.themeNotifier.shellBlockArrangement,
     labelOf: shellBlockArrangementLabel,
-    write: (SettingsContext c, ShellBlockArrangement value) =>
-        c.appModel.setShellBlockArrangement(value).then((_) => c.refresh()),
+    write: (SettingsContext c, ShellBlockArrangement value) => c
+        .appModel
+        .themeNotifier
+        .setShellBlockArrangement(value)
+        .then((_) => c.refresh()),
   ),
   builder: (SettingsContext settingsContext) => _shellChoiceRow(
     title: t.library_arrangement,
     subtitle: t.library_arrangement_hint,
     optionCount: ShellBlockArrangement.values.length,
     tiles: ShellArrangementChoiceTiles(
-      selected: settingsContext.appModel.shellBlockArrangement,
-      onSelected: (ShellBlockArrangement value) => settingsContext.appModel
+      selected: settingsContext.appModel.themeNotifier.shellBlockArrangement,
+      onSelected: (ShellBlockArrangement value) => settingsContext
+          .appModel
+          .themeNotifier
           .setShellBlockArrangement(value)
           .then((_) => settingsContext.refresh()),
     ),
@@ -364,31 +387,37 @@ SettingsCustomItem _shellRailStyleItem() => SettingsCustomItem(
   ],
   icon: FushiIcons.widgets,
   visible: (SettingsContext c) =>
-      !isGlassDesign(c.context) && !isEinkTheme(c.context),
+      // 只有 MD3 的重设计外壳有；Apple 的侧栏是系统风格的 `AppleSidebarTabsShell`
+      // （墨水屏另由 [shellRedesignActive] 排除）。
+      fushiSkinHas(c.context, FushiSkinOnly.material) &&
+      shellRedesignActive(c.context),
   reset: SettingsCustomReset(
     isModified: (SettingsContext c) =>
-        c.appModel.shellRailStyle != ShellRailStyle.defaultStyle,
-    reset: (SettingsContext c) => c.appModel
+        c.appModel.themeNotifier.shellRailStyle != ShellRailStyle.defaultStyle,
+    reset: (SettingsContext c) => c.appModel.themeNotifier
         .setShellRailStyle(ShellRailStyle.defaultStyle)
         .then((_) => c.refresh()),
     currentLabel: (SettingsContext c) =>
-        shellRailStyleLabel(c.appModel.shellRailStyle),
+        shellRailStyleLabel(c.appModel.themeNotifier.shellRailStyle),
     defaultLabel: (SettingsContext c) =>
         shellRailStyleLabel(ShellRailStyle.defaultStyle),
   ),
   cliValue: _shellEnumCli<ShellRailStyle>(
     values: ShellRailStyle.values,
-    read: (SettingsContext c) => c.appModel.shellRailStyle,
+    read: (SettingsContext c) => c.appModel.themeNotifier.shellRailStyle,
     labelOf: shellRailStyleLabel,
-    write: (SettingsContext c, ShellRailStyle value) =>
-        c.appModel.setShellRailStyle(value).then((_) => c.refresh()),
+    write: (SettingsContext c, ShellRailStyle value) => c.appModel.themeNotifier
+        .setShellRailStyle(value)
+        .then((_) => c.refresh()),
   ),
   builder: (SettingsContext settingsContext) => _shellChoiceRow(
     title: t.home_nav_rail_style,
     optionCount: ShellRailStyle.values.length,
     tiles: ShellRailChoiceTiles(
-      selected: settingsContext.appModel.shellRailStyle,
-      onSelected: (ShellRailStyle value) => settingsContext.appModel
+      selected: settingsContext.appModel.themeNotifier.shellRailStyle,
+      onSelected: (ShellRailStyle value) => settingsContext
+          .appModel
+          .themeNotifier
           .setShellRailStyle(value)
           .then((_) => settingsContext.refresh()),
     ),
@@ -457,9 +486,11 @@ SettingsDestination buildAppearanceDestination() {
             subtitle: t.theme_pure_black_hint,
             icon: FushiIcons.darkMode,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.pureBlackDark,
+                settingsContext.appModel.themeNotifier.pureBlackDark,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setPureBlackDark(value);
+              await settingsContext.appModel.themeNotifier.setPureBlackDark(
+                value,
+              );
               notifyReaderSettingsChanged(settingsContext);
             },
             defaultValue: false,
@@ -472,9 +503,9 @@ SettingsDestination buildAppearanceDestination() {
             subtitle: t.eink_mode_hint,
             icon: Icons.filter_b_and_w_outlined,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.einkMode,
+                settingsContext.appModel.themeNotifier.einkMode,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.setEinkMode(value);
+              await settingsContext.appModel.themeNotifier.setEinkMode(value);
               // BUG-2329：einkMode 是正文 CSS 的入参（ReaderContentStyles.css 的
               // einkMode），开着书切换必须重注入，否则正文要退出重进才变黑白。
               notifyReaderSettingsChanged(settingsContext);
@@ -498,9 +529,10 @@ SettingsDestination buildAppearanceDestination() {
                 ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.einkFullRefreshInterval,
+                settingsContext.appModel.prefsRepo.einkFullRefreshInterval,
             onChanged: (SettingsContext settingsContext, int value) async {
-              await settingsContext.appModel.setEinkFullRefreshInterval(value);
+              await settingsContext.appModel.prefsRepo
+                  .setEinkFullRefreshInterval(value);
               settingsContext.refresh();
             },
             defaultValue: kEinkFullRefreshIntervalDefault,
@@ -511,7 +543,7 @@ SettingsDestination buildAppearanceDestination() {
             subtitle: t.eink_full_refresh_method_hint,
             icon: FushiIcons.flash,
             visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.einkFullRefreshInterval > 0,
+                settingsContext.appModel.prefsRepo.einkFullRefreshInterval > 0,
             options: <SettingsSegmentOption<EinkFullRefreshMethod>>[
               SettingsSegmentOption<EinkFullRefreshMethod>(
                 value: EinkFullRefreshMethod.auto,
@@ -523,15 +555,14 @@ SettingsDestination buildAppearanceDestination() {
               ),
             ],
             selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.einkFullRefreshMethod,
+                settingsContext.appModel.prefsRepo.einkFullRefreshMethod,
             onChanged:
                 (
                   SettingsContext settingsContext,
                   EinkFullRefreshMethod value,
                 ) async {
-                  await settingsContext.appModel.setEinkFullRefreshMethod(
-                    value,
-                  );
+                  await settingsContext.appModel.prefsRepo
+                      .setEinkFullRefreshMethod(value);
                   settingsContext.refresh();
                 },
             defaultValue: EinkFullRefreshMethod.auto,
@@ -549,7 +580,7 @@ SettingsDestination buildAppearanceDestination() {
             subtitle: t.glass_quality_hint,
             icon: Icons.blur_on_outlined,
             visible: (SettingsContext settingsContext) =>
-                glassQualitySettingVisible(settingsContext.context),
+                fushiSkinHas(settingsContext.context, FushiSkinOnly.apple),
             options: <SettingsSegmentOption<FushiGlassMaterial>>[
               SettingsSegmentOption<FushiGlassMaterial>(
                 value: FushiGlassMaterial.off,
@@ -568,11 +599,18 @@ SettingsDestination buildAppearanceDestination() {
                 label: t.glass_quality_premium,
               ),
             ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.themeNotifier.glassMaterialTier,
+            selected: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .themeNotifier
+                .designSystemPreference
+                .glassMaterialTier,
             onChanged:
                 (SettingsContext settingsContext, FushiGlassMaterial value) =>
-                    settingsContext.appModel.setGlassMaterial(value),
+                    settingsContext
+                        .appModel
+                        .themeNotifier
+                        .designSystemPreference
+                        .setGlassMaterial(value),
             defaultValue: FushiGlassMaterial.defaultTier,
           ),
           // 外壳重设计的几项（设计稿 S1）：生效范围同 `shellRedesignActive`——非墨水屏
@@ -592,9 +630,9 @@ SettingsDestination buildAppearanceDestination() {
             icon: FushiIcons.widgets,
             visible: (SettingsContext c) => !isEinkTheme(c.context),
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.shellSmoothCorners,
+                settingsContext.appModel.themeNotifier.shellSmoothCorners,
             onChanged: (SettingsContext settingsContext, bool value) =>
-                settingsContext.appModel
+                settingsContext.appModel.themeNotifier
                     .setShellSmoothCorners(value)
                     .then((_) => settingsContext.refresh()),
             defaultValue: true,
@@ -695,9 +733,9 @@ SettingsDestination buildAppearanceDestination() {
             titleReadout: true,
             commitOnRelease: true,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.appUiScale,
+                settingsContext.appModel.themeNotifier.appUiScale,
             onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.setAppUiScale(value);
+              await settingsContext.appModel.themeNotifier.setAppUiScale(value);
             },
           ),
         ],
@@ -728,6 +766,7 @@ SettingsDestination buildAppearanceDestination() {
           ),
         ],
       ),
+      _pageTitleSection(),
       // 「应用图标」：图标入口与图标 ↔ 主题色的两个联动开关。分区 id 沿用旧
       // 「应用」分区（搜索 / 展开状态按 id 记忆）。
       SettingsSection(
@@ -740,8 +779,8 @@ SettingsDestination buildAppearanceDestination() {
             title: t.app_icon_label,
             subtitle: t.settings_appearance_app_icon_hint,
             icon: FushiIcons.widgets,
-            visible: (_) => hostPlatform.isAndroid || hostPlatform.isWindows,
-            builder: (_) => const MiscellaneousSettingsPage(),
+            visible: (_) => appIconSwitchSupported,
+            child: buildAppIconSettingsDestination,
           ),
           // 应用图标 ↔ 主题色的两个开关，紧挨「应用图标」入口，默认都关。
           // ①「图标跟随主题色」：内置吉祥物 logo（宽屏 rail 品牌位、悬浮球）按
@@ -795,6 +834,22 @@ SettingsDestination buildAppearanceDestination() {
           ),
         ],
       ),
+      // 自定义布局集中入口（反馈 JONk4qmF8V）：小说工具栏 / 页眉页脚 / 漫画工具栏 /
+      // 视频控制条的拖放编辑器都从这里进，各模块设置页里的入口链到同一子页。
+      SettingsSection(
+        id: 'appearance.section.custom_layouts',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.settings_custom_layouts_title,
+        items: <SettingsItem>[
+          SettingsNavigationItem(
+            id: 'appearance.custom_layouts.open',
+            title: t.settings_custom_layouts_title,
+            subtitle: t.settings_custom_layouts_hint,
+            icon: FushiIcons.dashboardCustomize,
+            child: buildCustomLayoutsDestination,
+          ),
+        ],
+      ),
     ],
   );
 }
@@ -842,16 +897,29 @@ SettingsItem buildDefaultContentLanguageItem() {
         current: current.isEmpty ? null : current,
         autoDetected: '',
         autoLabel: t.settings_content_language_unset,
-        onSelected: (String? tag) async {
-          await settingsContext.appModel.prefsRepo.setDefaultContentLanguage(
-            tag ?? '',
-          );
-          settingsContext.refresh();
-          notifyReaderSettingsChanged(settingsContext);
-        },
+        onSelected: (String? tag) =>
+            _setDefaultContentLanguage(settingsContext, tag ?? ''),
       );
     },
+    cliValue: SettingsCliValue.coded(
+      codec: ctlContentLanguageCodec,
+      read: (SettingsContext c) =>
+          c.ref.read(preferencesRepositoryProvider).defaultContentLanguage,
+      write: _setDefaultContentLanguage,
+    ),
   );
+}
+
+/// 默认内容语言的唯一写入：选择器与控制通道（`config set
+/// appearance.content_language`）都调它。活着的阅读器按新语言重选字体链。
+Future<void> _setDefaultContentLanguage(
+  SettingsContext settingsContext,
+  String tag,
+) async {
+  await settingsContext.ref
+      .read(preferencesRepositoryProvider)
+      .setDefaultContentLanguage(tag);
+  notifyReaderSettingsChanged(settingsContext);
 }
 
 // 「功能模块」：14 个模块的总开关，值域与顺序都是 [ModuleId]。
@@ -897,8 +965,7 @@ SettingsSection buildHomePanelsSection() {
     id: 'navigation.section.home_widgets',
     presentation: SettingsSectionPresentation.alwaysExpanded,
     title: t.nav_home,
-    visible: (SettingsContext c) =>
-        c.appModel.moduleVisibility.isEnabled(ModuleId.home),
+    requiresModules: const <ModuleId>[ModuleId.home],
     items: <SettingsItem>[
       SettingsNavigationItem(
         id: 'navigation.home_widgets.edit',
@@ -930,9 +997,9 @@ SettingsSection buildJumpHistorySection() {
         subtitle: t.media_jump_history_setting_toolbar_hint,
         icon: FushiIcons.undo,
         value: (SettingsContext settingsContext) =>
-            settingsContext.appModel.jumpHistoryToolbar,
+            settingsContext.appModel.prefsRepo.jumpHistoryToolbar,
         onChanged: (SettingsContext settingsContext, bool value) async {
-          await settingsContext.appModel.setJumpHistoryToolbar(value);
+          await settingsContext.appModel.prefsRepo.setJumpHistoryToolbar(value);
         },
         defaultValue: true,
       ),
@@ -957,9 +1024,10 @@ SettingsSection buildJumpHistorySection() {
             ),
         ],
         selected: (SettingsContext settingsContext) =>
-            settingsContext.appModel.jumpHistoryAutoHideSeconds,
+            settingsContext.appModel.prefsRepo.jumpHistoryAutoHideSeconds,
         onChanged: (SettingsContext settingsContext, int seconds) async {
-          await settingsContext.appModel.setJumpHistoryAutoHideSeconds(seconds);
+          await settingsContext.appModel.prefsRepo
+              .setJumpHistoryAutoHideSeconds(seconds);
         },
         defaultValue: kJumpHistoryAutoHideDefaultSeconds,
       ),
@@ -969,9 +1037,11 @@ SettingsSection buildJumpHistorySection() {
         subtitle: t.media_jump_history_setting_marks_hint,
         icon: FushiIcons.flag,
         value: (SettingsContext settingsContext) =>
-            settingsContext.appModel.jumpHistoryProgressMarks,
+            settingsContext.appModel.prefsRepo.jumpHistoryProgressMarks,
         onChanged: (SettingsContext settingsContext, bool value) async {
-          await settingsContext.appModel.setJumpHistoryProgressMarks(value);
+          await settingsContext.appModel.prefsRepo.setJumpHistoryProgressMarks(
+            value,
+          );
         },
         defaultValue: true,
       ),
@@ -1004,9 +1074,9 @@ SettingsItem buildNavBarStyleItem() {
     ],
     dropdown: true,
     selected: (SettingsContext settingsContext) =>
-        settingsContext.appModel.navBarStyle,
+        settingsContext.appModel.prefsRepo.navBarStyle,
     onChanged: (SettingsContext settingsContext, AdaptiveNavBarStyle value) =>
-        settingsContext.appModel
+        settingsContext.appModel.prefsRepo
             .setNavBarStyle(value)
             .then((_) => settingsContext.refresh()),
     defaultValue: AdaptiveNavBarStyle.defaultStyle,
@@ -1023,10 +1093,10 @@ SettingsItem buildNavBarLabelsItem() {
     subtitle: t.settings_navigation_nav_bar_labels_hint,
     icon: FushiIcons.textFields,
     value: (SettingsContext settingsContext) =>
-        settingsContext.appModel.navBarLabelsVisible,
+        settingsContext.appModel.prefsRepo.navBarLabelsVisible,
     onChanged: (SettingsContext settingsContext, bool value) {
       unawaited(
-        settingsContext.appModel
+        settingsContext.appModel.prefsRepo
             .setNavBarLabelsVisible(value)
             .then((_) => settingsContext.refresh()),
       );
@@ -1043,9 +1113,9 @@ SettingsItem buildReverseNavigationBarItem() {
     subtitle: t.settings_navigation_reverse_nav_bar_hint,
     icon: Icons.swap_horiz_outlined,
     value: (SettingsContext settingsContext) =>
-        settingsContext.appModel.reverseNavigationBar,
+        settingsContext.appModel.prefsRepo.reverseNavigationBar,
     onChanged: (SettingsContext settingsContext, bool value) {
-      settingsContext.appModel.toggleReverseNavigationBar();
+      settingsContext.appModel.prefsRepo.toggleReverseNavigationBar();
       settingsContext.refresh();
     },
     defaultValue: false,
@@ -1197,6 +1267,93 @@ String einkFullRefreshIntervalLabel(int interval) => switch (interval) {
   _ => t.eink_full_refresh_interval_every_n_pages(n: interval),
 };
 
-/// 「玻璃画质」设置行是否显示：只在 Apple（Cupertino）设计系统下（[isGlassDesign]
-/// 已排除墨水屏），M3E 不显示。
-bool glassQualitySettingVisible(BuildContext context) => isGlassDesign(context);
+/// 「页面标题」分区（拍板台 DN2p82rNPg，方案 B）：各页顶部大标题的字号 / 粗细 /
+/// 颜色。字号是连续比例滑条（维护者：「大小应该是调节字号大小而不是写死一个
+/// 值」），对 MD3 页头大字（手机 46 → 收起 28、宽窗 84）与 Apple 大标题（iOS 34）
+/// 等比生效，展开 / 收起一起缩，收缩动效比例不变；粗细 / 颜色是档位分段。三项
+/// 都随 [FushiShellTheme] 下发、随 Profile 走（偏好键登记 `kPageTitlePrefKeyDefs`）。
+SettingsSection _pageTitleSection() {
+  return SettingsSection(
+    id: 'appearance.section.page_title',
+    presentation: SettingsSectionPresentation.alwaysExpanded,
+    title: t.settings_appearance_section_page_title,
+    items: <SettingsItem>[
+      // commitOnRelease：改字号要重建整套主题（ThemeExtension），拖动逐帧提交
+      // 会让整树逐帧重建；拖动时读数跟手，松手一次提交，页头随主题过渡平滑缩放。
+      SettingsSliderItem(
+        id: 'appearance.page_title_size',
+        title: t.appearance_page_title_size,
+        subtitle: t.appearance_page_title_size_hint,
+        icon: FushiIcons.fontSize,
+        min: FushiPageTitleStyle.minFontScale,
+        max: FushiPageTitleStyle.maxFontScale,
+        divisions: FushiPageTitleStyle.fontScaleDivisions,
+        label: (double value) => '${(value * 100).round()}%',
+        titleReadout: true,
+        commitOnRelease: true,
+        defaultValue: FushiPageTitleStyle.defaultFontScale,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.theme.pageTitleFontScale,
+        onChanged: (SettingsContext settingsContext, double value) =>
+            settingsContext.theme.setPageTitleFontScale(value),
+      ),
+      // 没选过时跟各处的出厂字重走（MD3 模块页特粗、Apple 大标题粗），所以出厂
+      // 默认随设计系统变，恢复默认是删值而不是钉成此刻的档位。
+      SettingsSegmentedItem<PageTitleWeight>(
+        id: 'appearance.page_title_weight',
+        title: t.appearance_page_title_weight,
+        icon: FushiIcons.bold,
+        options: <SettingsSegmentOption<PageTitleWeight>>[
+          SettingsSegmentOption<PageTitleWeight>(
+            value: PageTitleWeight.regular,
+            label: t.appearance_page_title_weight_regular,
+          ),
+          SettingsSegmentOption<PageTitleWeight>(
+            value: PageTitleWeight.bold,
+            label: t.appearance_page_title_weight_bold,
+          ),
+          SettingsSegmentOption<PageTitleWeight>(
+            value: PageTitleWeight.heavy,
+            label: t.appearance_page_title_weight_heavy,
+          ),
+        ],
+        selected: (SettingsContext settingsContext) =>
+            settingsContext.theme.pageTitleWeight ??
+            _pageTitleWeightDefault(settingsContext),
+        onChanged: (SettingsContext settingsContext, PageTitleWeight value) =>
+            settingsContext.theme.setPageTitleWeight(value),
+        defaultValueBuilder: _pageTitleWeightDefault,
+        storedChoice: SettingsStoredChoice(
+          isStored: (SettingsContext settingsContext) =>
+              settingsContext.theme.pageTitleWeight != null,
+          clear: (SettingsContext settingsContext) =>
+              settingsContext.theme.setPageTitleWeight(null),
+        ),
+      ),
+      SettingsSegmentedItem<PageTitleColor>(
+        id: 'appearance.page_title_color',
+        title: t.appearance_page_title_color,
+        icon: FushiIcons.appearance,
+        options: <SettingsSegmentOption<PageTitleColor>>[
+          SettingsSegmentOption<PageTitleColor>(
+            value: PageTitleColor.accent,
+            label: t.appearance_page_title_color_accent,
+          ),
+          SettingsSegmentOption<PageTitleColor>(
+            value: PageTitleColor.body,
+            label: t.appearance_page_title_color_body,
+          ),
+        ],
+        selected: (SettingsContext settingsContext) =>
+            settingsContext.theme.pageTitleColor,
+        onChanged: (SettingsContext settingsContext, PageTitleColor value) =>
+            settingsContext.theme.setPageTitleColor(value),
+        defaultValue: PageTitleColor.defaultColor,
+      ),
+    ],
+  );
+}
+
+/// 没选过粗细时此刻生效的档位（随设计系统）。
+PageTitleWeight _pageTitleWeightDefault(SettingsContext settingsContext) =>
+    PageTitleWeight.defaultOf(settingsContext.context);

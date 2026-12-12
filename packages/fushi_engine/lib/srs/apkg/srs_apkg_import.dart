@@ -11,7 +11,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -23,7 +22,9 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:fushi_engine/srs/apkg/anki_collection_snapshot.dart';
 import 'package:fushi_engine/srs/apkg/srs_anki_package.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
+import 'package:fushi_engine/srs/apkg/srs_fushi_ext.dart';
 import 'package:fushi_engine/srs/apkg/srs_import_options.dart';
+import 'package:fushi_engine/srs/apkg/srs_media_loader.dart';
 import 'package:fushi_engine/srs/apkg/srs_import_report.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart'
@@ -44,8 +45,11 @@ class SrsImportStopped implements Exception {
 }
 
 /// 媒体落盘回调：返回存储后的文件名（例如按内容哈希改名），字段里的引用按它改写。
+///
+/// [sha1] 是 [bytes] 的 SHA-1（40 位小写十六进制），已在媒体 worker 里算好（BUG-5927）：落盘方
+/// 直接拿它定内容寻址名（[SrsMediaStore.storeHashed]），不在调用方 isolate 上再算一遍。
 typedef SrsImportMediaSink =
-    Future<String> Function(String name, Uint8List bytes);
+    Future<String> Function(String name, Uint8List bytes, String sha1);
 
 /// 导入一个 .apkg / .colpkg（新旧格式都支持）。
 ///
@@ -111,12 +115,14 @@ Future<SrsImportReport> importAnkiPackageFile({
   final SrsAnkiPackage pkg;
   try {
     // 解 zip 目录、流式解压集合、zstd 是纯 CPU / IO 活：放后台 isolate，不卡 UI 帧（BUG-3549）。
-    pkg = await Isolate.run(
+    pkg = await runIsolateWithRoots(
       () => SrsAnkiPackage.openFile(
         path,
         zstd: zstd,
         zstdFile: zstdFile,
         workDir: workPath,
+        // fushi-ext 的日志只有含学习进度的导入才用（BUG-5925）。
+        extLogs: options.withScheduling,
       ),
       debugName: 'srs-apkg-open',
     );
@@ -159,7 +165,7 @@ Future<SrsImportReport> importAnkiCollectionSnapshot({
   final AnkiMediaFolder media = AnkiMediaFolder(snapshot.mediaDir);
   final SrsAnkiPackage pkg = SrsAnkiPackage.fromCollectionFolder(
     mediaIndex: await media.index(),
-    loadEntry: media.read,
+    source: media.source,
   );
   final SrsAnkiCollection col = await SrsAnkiCollection.openFile(
     snapshot.collection,
@@ -184,11 +190,14 @@ Future<SrsImportReport> _importOpened({
   required void Function(double progress)? onProgress,
   bool Function()? shouldStop,
 }) async {
+  // 媒体的读 / 解压 / 哈希在后台 worker 里做（BUG-5927），worker 随这次导入起停。
+  final SrsMediaLoader media = SrsMediaLoader(pkg.mediaSource, pkg.zstd);
   try {
     final _Importer imp = _Importer(
       store: store,
       pkg: pkg,
       col: col,
+      media: media,
       storeMedia: storeMedia,
       options: options,
       onProgress: onProgress,
@@ -198,6 +207,9 @@ Future<SrsImportReport> _importOpened({
     await store.sync2Checkpoint('apkg', 'import');
     return await store.bulkWrites(imp.run);
   } finally {
+    // 按卡读 fushi-ext 日志的句柄与媒体 worker 的包文件句柄先关：Windows 上开着的文件删不掉工作目录。
+    await media.close();
+    await pkg.fushiExt?.logs?.close();
     await col.close();
   }
 }
@@ -374,6 +386,7 @@ class _Importer {
     required this.store,
     required this.pkg,
     required this.col,
+    required this.media,
     required this.storeMedia,
     required this.options,
     required this.onProgress,
@@ -386,6 +399,9 @@ class _Importer {
   final SrsDbStore store;
   final SrsAnkiPackage pkg;
   final SrsAnkiCollection col;
+
+  /// 媒体文件的读 / 解压 / 哈希（后台 worker，BUG-5927）。
+  final SrsMediaLoader media;
   final SrsImportMediaSink storeMedia;
   final SrsAnkiImportOptions options;
   final void Function(double progress)? onProgress;
@@ -410,6 +426,17 @@ class _Importer {
   final Map<int, String> _deckOf = <int, String>{};
   final Map<String, String> _mediaRenames = <String, String>{};
 
+  /// 包里下划线开头的媒体（共享样式文件除外、名字能当别名的）：原名 → 本机名。[run] 一开头就把它们全部存好，
+  /// 映射笔记类型时已齐；带脚本的笔记类型（[_templatesRunScript]）据此记运行时媒体别名，首次用到时算一次。
+  late final Map<String, String> _packageUnderscoreMedia = <String, String>{
+    for (final MapEntry<String, String> e in _mediaRenames.entries)
+      if (e.key.startsWith('_') &&
+          !_isPackagedStyleFile(e.key) &&
+          srsIsMediaAliasName(e.key) &&
+          srsIsMediaAliasName(e.value))
+        e.key: e.value,
+  };
+
   /// 每个媒体条目只存一次：并发请求同一个名字共用同一个 future（预存与逐条导入可能
   /// 同时要它；以前「先记已处理、再 await 存」会让并发的第二个请求拿到还没算出的名字）。
   final Map<String, Future<String>> _mediaJobs = <String, Future<String>>{};
@@ -418,9 +445,17 @@ class _Importer {
   static const int _mediaConcurrency = 16;
 
   /// 进度条分段：扫描引用 0 → [_scanShare]，预存媒体 → [_mediaShare]，其余归笔记导入。
-  /// 实测扫描约占 6%、媒体与笔记大致对半；没有要预存的媒体时媒体段长度为 0。
-  static const double _scanShare = 0.05;
+  ///
+  /// 媒体段与笔记段按「工作量」分（BUG-5926；以前固定 5% / 45% / 50%，笔记重的包进度条两分钟冲到一半、
+  /// 再爬十分钟，看着像卡死）：存一个媒体文件与落一条修改记录（一个非空字段 / 一张卡 / 一条日志）实测耗时相当
+  /// （真实包 14.5 万媒体 104 s、约 78 万条修改记录 550 s，都约 0.7 ms 一项），所以各记一个单位，见 [_noteUnits]。
+  /// 扫描只占约 1%。
+  static const double _scanShare = 0.02;
   double _mediaShare = 0;
+
+  /// 笔记段的总工作量（单位见 [_scanShare]）：扫描时数出，[_importNotes] 按 [_noteUnitsOf] 逐条累加到 [_noteUnitsDone]。
+  int _noteUnits = 0;
+  int _noteUnitsDone = 0;
 
   /// [_prefetchMedia] 扫出的「有字段带共享样式或媒体引用」的笔记（Anki 笔记 id）；null =
   /// 没扫过。不在其中的笔记逐条导入时字段原样用、不再扫一遍（含引用的字段只占约一成，
@@ -438,12 +473,9 @@ class _Importer {
 
   // fushi-ext
   bool _extSameProfile = false;
-  final Map<int, List<SrsReviewLog>> _extLogsByCard =
-      <int, List<SrsReviewLog>>{};
-  final Map<String, int> _extRevlogIds = <String, int>{};
 
-  /// fushi-ext 的 logCards：前身卡日志（更改笔记类型继承来的）→ 它在包里归的 Anki 卡 id。
-  final Map<String, int> _extLogCards = <String, int>{};
+  /// fushi-ext 的日志索引（含学习进度的导入才建，见 [SrsAnkiPackage.openFile]；按卡读，不常驻对象）。
+  SrsFushiExtLogs? _extLogs;
 
   /// 同 profile 回导时补的「前身」链接（日志原样保留在前身卡上）。
   final List<SrsEditSpec> _historyLinks = <SrsEditSpec>[];
@@ -501,53 +533,13 @@ class _Importer {
   // ------------------------------------------------------------------ fushi-ext
 
   void _readExt() {
-    final Map<String, Object?>? ext = pkg.fushiExt;
-    if (ext == null || ext['format'] != srsFushiExtFormat) return;
-    final Object? v = ext['version'];
-    if (v is! int || v > srsFushiExtVersion) return;
-    _extSameProfile = ext['profileUid'] == profileUid;
-    final Object? logCards = ext['logCards'];
-    if (logCards is Map) {
-      for (final MapEntry<Object?, Object?> e in logCards.entries) {
-        if (e.value is int) _extLogCards['${e.key}'] = e.value! as int;
-      }
-    }
-    final Object? logs = ext['logs'];
-    if (logs is List) {
-      for (final Object? j in logs) {
-        if (j is! Map) continue;
-        final SrsReviewLog l = SrsReviewLog.fromJson(j.cast<String, Object?>());
-        final int cid = _extLogCards[l.id] ?? SrsIds.ankiNumericId(l.cardId);
-        (_extLogsByCard[cid] ??= <SrsReviewLog>[]).add(l);
-      }
-    }
-    final Object? ids = ext['revlogIds'];
-    if (ids is Map) {
-      for (final MapEntry<Object?, Object?> e in ids.entries) {
-        if (e.value is int) _extRevlogIds['${e.key}'] = e.value! as int;
-      }
-    }
-    final Object? decks = ext['decks'];
-    if (decks is List) {
-      for (final Object? d in decks) {
-        if (d is Map && d['name'] is String) {
-          final Object? values = d['values'];
-          _extDecks[d['name']! as String] = values is Map
-              ? values.cast<String, Object?>()
-              : <String, Object?>{};
-        }
-      }
-    }
-    final Object? notes = ext['notes'];
-    if (notes is Map) _extNotes.addAll(notes.cast<String, Object?>());
-    final Object? created = ext['noteCreatedAt'];
-    if (created is Map) {
-      for (final MapEntry<Object?, Object?> e in created.entries) {
-        if (e.key is String && e.value is int) {
-          _extNoteCreatedAt[e.key! as String] = e.value! as int;
-        }
-      }
-    }
+    final SrsFushiExt? ext = pkg.fushiExt;
+    if (ext == null || !ext.usable) return;
+    _extSameProfile = ext.profileUid == profileUid;
+    _extLogs = ext.logs;
+    _extDecks.addAll(ext.decks);
+    _extNotes.addAll(ext.notes);
+    _extNoteCreatedAt.addAll(ext.noteCreatedAt);
   }
 
   // ------------------------------------------------------------------ 媒体
@@ -590,6 +582,7 @@ class _Importer {
         final _NtMap? nt = _nts[n['mid'] as int];
         if (nt == null || nt.conflict != null) continue;
         final List<String> raw = (n['flds'] as String).split('\x1f');
+        _noteUnits += _fieldUnits(nt, raw);
         for (int i = 0; i < nt.fieldIds.length && i < raw.length; i++) {
           final String html = raw[i];
           if (srsStyleRefsIn(html).isNotEmpty) {
@@ -608,9 +601,11 @@ class _Importer {
       notes.close();
     }
     _notesWithRefs = withRefs;
-    _mediaShare = _scanShare;
+    _noteUnits += _cardAndLogUnits();
+    _mediaShare =
+        _scanShare +
+        (1 - _scanShare) * names.length / max(1, names.length + _noteUnits);
     if (names.isEmpty) return;
-    _mediaShare = 0.5;
     int next = 0;
     int done = 0;
     // 一路叫停或出错后其余各路也停下：[Future.wait] 要等每一路都结束才报错，不停的话
@@ -642,12 +637,15 @@ class _Importer {
   }
 
   Future<String> _storeMedia(String name) async {
-    final Uint8List? bytes = await pkg.mediaBytes(name);
-    if (bytes == null) {
+    final String? entry = pkg.mediaIndex[name];
+    final SrsLoadedMedia? loaded = entry == null
+        ? null
+        : await media.load(name, entry);
+    if (loaded == null) {
       report.mediaMissing.add(name);
       return name;
     }
-    final String stored = await storeMedia(name, bytes);
+    final String stored = await storeMedia(name, loaded.bytes, loaded.sha1);
     report.mediaStored++;
     if (stored != name) _mediaRenames[name] = stored;
     return stored;
@@ -665,13 +663,35 @@ class _Importer {
 
   Future<String> _withMedia(String html, {bool includeStatic = false}) async {
     html = await _inlinePackagedStyles(html);
-    final Set<String> refs = srsMediaRefsIn(html, includeStatic: includeStatic);
+    final Set<String> refs = includeStatic
+        ? _staticRefsIn(html)
+        : srsMediaRefsIn(html);
     if (refs.isEmpty) return html;
     for (final String r in refs) {
       await _media(r);
     }
-    return srsRewriteMediaRefs(html, _mediaRenames);
+    return srsRewriteMediaRefs(html, _mediaRenames, anyStatic: includeStatic);
   }
+
+  /// 模板 / CSS（已展开共享样式）引用的媒体：字段写法与下划线开头的静态文件（[srsMediaRefsIn]），再加引号 /
+  /// 左括号后面、包里确有其文件的任意名字（`url(font.woff2)`、`<script src="x.js">`，[srsStaticMediaTokensIn]）。
+  Set<String> _staticRefsIn(String html) => <String>{
+    ...srsMediaRefsIn(html, includeStatic: true),
+    ...srsStaticMediaTokensIn(html, pkg.mediaIndex.containsKey),
+  };
+
+  /// 来源笔记类型 [src] 的模板（正反面）与 CSS 静态引用的包内媒体原名（不存媒体，只扫）。
+  Future<Set<String>> _noteTypeStaticRefs(SrsAnkiNoteType src) async =>
+      <String>{
+        for (final String text in <String>[
+          for (final SrsAnkiTemplate t in src.templates) ...<String>[
+            t.qfmt,
+            t.afmt,
+          ],
+          src.css,
+        ])
+          ..._staticRefsIn(await _inlinePackagedStyles(text)),
+      };
 
   /// 包里带着共享样式文件、字段里是它的引用行（没展开就导出的包）：按包内文件展开回内联
   /// `<style>`，落库时再统一去重成本机的共享样式文件。文件缺失或内容与文件名的哈希不符时原样保留。
@@ -716,6 +736,27 @@ class _Importer {
     return out;
   }
 
+  /// 共享样式文件（`_fushi_style_<sha1>.css`）：引用行在导入时展开回内联样式（[_inlinePackagedStyles]），
+  /// 不当运行时媒体。
+  static bool _isPackagedStyleFile(String name) =>
+      name.startsWith(kSrsStyleMediaPrefix) && name.endsWith('.css');
+
+  /// 模板里有 `<script>` 或行内事件处理器（`onclick=` 之类）：卡面可能在运行时拼媒体名。
+  static final RegExp _scriptInTemplate = RegExp(
+    r'<script\b|<[a-z][^>]*\son[a-z]+\s*=',
+    caseSensitive: false,
+  );
+
+  /// 来源笔记类型 [src] 的模板会不会跑脚本：会的话运行时媒体别名是包里全部下划线媒体（运行时拼出的名字静态
+  /// 看不出来，只能全记），否则不记。
+  static bool _templatesRunScript(SrsAnkiNoteType src) => src.templates.any(
+    (SrsAnkiTemplate t) =>
+        _scriptInTemplate.hasMatch(t.qfmt) ||
+        _scriptInTemplate.hasMatch(t.afmt),
+  );
+
+  // 运行时媒体别名（[SrsFieldKeys.mediaAliases]）不算「内容」：它跟着模板正文的写入走（见 [_mapInto]），
+  // 不参与「较新时更新」的比较。
   static bool _isNoteTypeContentKey(String key) =>
       key == SrsFieldKeys.name ||
       key == SrsFieldKeys.css ||
@@ -963,6 +1004,8 @@ class _Importer {
       }
     }
 
+    // 导入后这个笔记类型的模板正文与 CSS（写了的取来源的，没写的取本机的）：静态媒体别名只记它们引用着的。
+    final List<String> finalTexts = <String>[];
     for (final SrsAnkiTemplate t in src.templates) {
       final String id = tmplByOrd[t.ord]!;
       final SrsTemplateDef? have = haveTmpls[id];
@@ -985,6 +1028,9 @@ class _Importer {
             : have.back,
         ankiNum: t.configId ?? have?.ankiNum,
       );
+      finalTexts
+        ..add(want.front)
+        ..add(want.back);
       if (have == null ||
           srsCanonicalJson(have.toValue()) !=
               srsCanonicalJson(want.toValue())) {
@@ -1026,18 +1072,54 @@ class _Importer {
       edits[SrsFieldKeys.sortField] = fieldIds[src.sortFieldOrd];
     }
 
+    String finalCss = view.css;
     if (update) {
       if (view.name != src.name) edits[SrsFieldKeys.name] = src.name;
-      final String css = await _withMedia(src.css, includeStatic: true);
-      if (view.css != css) edits[SrsFieldKeys.css] = css;
+      finalCss = await _withMedia(src.css, includeStatic: true);
+      if (view.css != finalCss) edits[SrsFieldKeys.css] = finalCss;
     }
+    finalTexts.add(finalCss);
     if (restored) {
       edits[SrsFieldKeys.deleted] = null;
       report.noteTypesRestored.add(src.name);
     }
+    // 媒体别名（[SrsFieldKeys.mediaAliases]）：「原名 → 本机名」，两种来源——
+    // - 静态（BUG-5958）：导入后的模板 / CSS 引用的是本机名（`<sha1>.<ext>`），原名只记在这里，导出时据此把文件
+    //   和引用改回原名（Anki「检查媒体」只放过下划线开头的模板媒体）。只记导入后这个笔记类型的模板 / CSS 真的
+    //   引用着的本机名：写正文时就是来源的全部静态引用，不写正文（本机较新 / 从不更新）时只记本机正文里仍在用的。
+    // - 运行时（BUG-5950）：模板跑脚本时包里全部下划线媒体（运行时拼出的名字静态看不出来）。
+    // 写正文时（新建 / 恢复 / 按选项更新）来源的覆盖本机同名的，本机多出来的旧别名保留（旧卡片 / 旧模板可能还在
+    // 用）；不写正文时只补本机没有的。超上限时静态的先占位（它们确定被引用；运行时的只是猜测）。值没变（同一个
+    // 包再导一次）不写。
+    final bool countsAsUpdate = edits.isNotEmpty;
+    final Map<String, String> staticAliases = await _staticAliases(
+      src,
+      finalTexts,
+    );
+    final Map<String, String> fromPackage = <String, String>{
+      if (_templatesRunScript(src)) ..._packageUnderscoreMedia,
+      ...staticAliases,
+    };
+    if (fromPackage.isNotEmpty) {
+      final SrsMediaAliases haveAliases = view.mediaAliases;
+      final Map<String, String> want = update
+          ? <String, String>{...haveAliases.asMap, ...fromPackage}
+          : <String, String>{...fromPackage, ...haveAliases.asMap};
+      final SrsMediaAliases wantAliases = SrsMediaAliases.fromMap(
+        want,
+        first: staticAliases.keys.toSet(),
+      );
+      // 上限截掉的进报告。
+      if (want.length > wantAliases.length) {
+        report.mediaAliasesDropped[src.name] = want.length - wantAliases.length;
+      }
+      if (wantAliases != haveAliases) {
+        edits[SrsFieldKeys.mediaAliases] = wantAliases.toWire();
+      }
+    }
     if (edits.isNotEmpty) {
       await store.editFields(SrsEntityKind.noteType, ntId, edits);
-      if (!created && !restored) report.noteTypesUpdated++;
+      if (countsAsUpdate && !created && !restored) report.noteTypesUpdated++;
     }
     return _NtMap(
       id: ntId,
@@ -1047,6 +1129,35 @@ class _Importer {
       templateIdByOrd: tmplByOrd,
       restored: restored,
     );
+  }
+
+  /// 笔记类型 [src] 导入后的静态媒体别名（见 [_mapInto]）：来源模板 / CSS 静态引用、导入时改了名（[_mediaRenames]）
+  /// 的原名 → 本机名，只留导入后这个笔记类型的模板 / CSS（[texts]）确实引用着的本机名。不为它另存媒体：只认已经
+  /// 存过的（下划线媒体在 [run] 开头全部存好，写正文时其余的也已由 [_withMedia] 存好）。
+  Future<Map<String, String>> _staticAliases(
+    SrsAnkiNoteType src,
+    List<String> texts,
+  ) async {
+    final Map<String, String> renamed = <String, String>{
+      for (final String o in await _noteTypeStaticRefs(src))
+        if (_mediaRenames[o] case final String stored
+            when srsIsMediaAliasName(o) &&
+                srsIsMediaAliasName(stored) &&
+                !_isPackagedStyleFile(o))
+          o: stored,
+    };
+    if (renamed.isEmpty) return renamed;
+    final Set<String> stored = renamed.values.toSet();
+    final Set<String> used = <String>{
+      for (final String text in texts) ...<String>{
+        ...srsMediaRefsIn(text, includeStatic: true).where(stored.contains),
+        ...srsStaticMediaTokensIn(text, stored.contains),
+      },
+    };
+    return <String, String>{
+      for (final MapEntry<String, String> e in renamed.entries)
+        if (used.contains(e.value)) e.key: e.value,
+    };
   }
 
   // ------------------------------------------------------------------ 牌组
@@ -1461,11 +1572,42 @@ class _Importer {
 
   // ------------------------------------------------------------------ 笔记 / 卡片 / 日志
 
+  /// 一条笔记的非空字段数（每个落一条修改记录）。
+  static int _fieldUnits(_NtMap nt, List<String> raw) {
+    int n = 0;
+    for (int i = 0; i < nt.fieldIds.length && i < raw.length; i++) {
+      if (raw[i].isNotEmpty) n++;
+    }
+    return n;
+  }
+
+  /// 卡与（含学习进度时）日志的工作量总数：每张卡、每条 revlog、每条 fushi-ext 日志各一个单位。
+  int _cardAndLogUnits() {
+    int units =
+        col.db.select('SELECT count(*) AS n FROM cards').first['n'] as int;
+    if (options.withScheduling) {
+      units +=
+          col.db.select('SELECT count(*) AS n FROM revlog').first['n'] as int;
+      units += _extLogs?.length ?? 0;
+    }
+    return units;
+  }
+
+  /// 一条已导入笔记的工作量（与 [_noteUnits] 同口径）。笔记类型缺失 / 冲突、没导入的笔记扫描时也没计。
+  int _noteUnitsOf(Row n, List<_SrcCard> cards) {
+    final _NtMap? nt = _nts[n['mid'] as int];
+    if (nt == null || nt.conflict != null) return 0;
+    int units = _fieldUnits(nt, (n['flds'] as String).split('\x1f'));
+    for (final _SrcCard c in cards) {
+      units++;
+      if (options.withScheduling) {
+        units += c.revlogs.length + (_extLogs?.countForCard(c.id) ?? 0);
+      }
+    }
+    return units;
+  }
+
   Future<void> _importNotes() async {
-    final int total = max(
-      1,
-      col.db.select('SELECT count(*) AS n FROM notes').first['n'] as int,
-    );
     // 笔记、卡、revlog 三条游标按同一个键序（笔记 id → 卡 ord → 卡 id → revlog id）各排一次、流式归并。
     // 以前每条笔记 `WHERE nid = ?`、每张卡 `WHERE cid = ?` 各查一次：来源库没有 ix_cards_nid /
     // ix_revlog_cid（第三方生成的包、测试夹具）时每次都是全表扫描，导入耗时随规模平方增长（5k 笔记
@@ -1502,8 +1644,13 @@ class _Importer {
         for (final (Row n, List<_SrcCard> cards) in chunk) {
           await _importNote(n, cards, pre);
           done++;
+          _noteUnitsDone += _noteUnitsOf(n, cards);
           if (done % 50 == 0) {
-            onProgress?.call(_mediaShare + (1 - _mediaShare) * done / total);
+            onProgress?.call(
+              _mediaShare +
+                  (1 - _mediaShare) *
+                      min(1.0, _noteUnitsDone / max(1, _noteUnits)),
+            );
           }
           await _flush();
           await _stopIfAsked();
@@ -1572,7 +1719,7 @@ class _Importer {
       'WHERE NOT EXISTS (SELECT 1 FROM cards c JOIN notes n ON n.id = c.nid '
       'WHERE c.id = r.cid) ORDER BY r.cid, r.id',
     );
-    final Set<int> extRevlogs = _extRevlogIds.values.toSet();
+    final SrsFushiExtLogs? extRevlogs = _extLogs;
     final List<(int, List<_SrcRevlog>)> chunk = <(int, List<_SrcRevlog>)>[];
     int chunkLogs = 0;
     Future<void> drain() async {
@@ -1605,7 +1752,7 @@ class _Importer {
   /// [_importDeletedCardRevlogs] 的一块：每项 (来源卡 id, 它的 revlog 按 id 升序)。本机已有的同一次复习按块一次查。
   Future<void> _importDeletedCardChunk(
     List<(int, List<_SrcRevlog>)> chunk,
-    Set<int> extRevlogs,
+    SrsFushiExtLogs? extRevlogs,
   ) async {
     final Map<int, List<SrsAnkiLogAt>> present = <int, List<SrsAnkiLogAt>>{};
     for (final SrsAnkiLogAt l in await store.ankiImportedLogsAt(<int>[
@@ -1655,7 +1802,7 @@ class _Importer {
           reps = 0;
           lapses = 0;
         }
-        if (extRevlogs.contains(r.id)) {
+        if (extRevlogs?.containsRevlogId(r.id) ?? false) {
           report.revlogsVerifiedByExt++;
           continue;
         }
@@ -1671,6 +1818,7 @@ class _Importer {
             reps: reps,
             lapses: lapses,
             lastRated: lastRated,
+            deletedAnkiCard: cid,
           ),
         );
         nearby.add(<SrsReviewLog>[
@@ -1714,7 +1862,7 @@ class _Importer {
   static const int _batchEvents = 1000;
 
   /// 来源笔记按块处理：一块里本机已有的笔记，其笔记 / 卡片 / 修改记录 / 历史一次预读
-  /// （[_prefetchExisting]）。
+  /// （[_prefetchExisting]）。不超过 [kSrsNoteViewsMax]：一块里本机已有笔记的视图一次读完。
   static const int _noteChunk = 200;
 
   /// 导入开始时本机已有的笔记 ID（见 [_importNotes]）。
@@ -1775,9 +1923,12 @@ class _Importer {
         for (final SrsAnkiLogAt l in ls)
           if (!l.visible) l.cardId,
     };
+    // 一块来源笔记至多 [_noteChunk]（不到 [kSrsNoteViewsMax]）条，本机已有的视图也就至多一块：整块留到块写完。
+    final Map<String, SrsNoteView?> notes = <String, SrsNoteView?>{};
+    await store.forEachNoteViews(noteIds, notes.addAll);
     return _ExistingPrefetch(
       noteIdOfGuid: noteIdOfGuid,
-      notes: await store.notes(noteIds),
+      notes: notes,
       cards: <String, SrsCardCacheRow>{
         for (final SrsCardCacheRow r in await store.cardRows(cardIds)) r.id: r,
       },
@@ -2191,11 +2342,11 @@ class _Importer {
     final (int nowMs, _) = store.now();
     // fushi-ext 的日志与 revlog 同口径判未来：它的发生时刻决定回导后的排序键（新代内核 `derived_log_hlc`），伪造的
     // fushi-ext 不能靠只改 ext、不改 revlog 绕过这道守卫。
-    final List<SrsReviewLog> extLogs =
-        _extLogsByCard[c.id] ?? const <SrsReviewLog>[];
+    final List<SrsFushiExtLog> extLogs =
+        await _extLogs?.forCard(c.id) ?? const <SrsFushiExtLog>[];
     int latest = revlogs.isEmpty ? 0 : revlogs.last.id;
-    for (final SrsReviewLog l in extLogs) {
-      if (l.occurredAt > latest) latest = l.occurredAt;
+    for (final SrsFushiExtLog e in extLogs) {
+      if (e.log.occurredAt > latest) latest = e.log.occurredAt;
     }
     if (latest > nowMs + srsClockToleranceMs) {
       tally.futureCards.add(c.id);
@@ -2205,10 +2356,10 @@ class _Importer {
     // fushi-ext：恢复 Fushi 日志；它导出的 revlog 只作校验。
     final Set<int> extRevlogs = <int>{};
     if (extLogs.isNotEmpty) {
-      for (final SrsReviewLog l in extLogs) {
-        final int? rid = _extRevlogIds[l.id];
+      for (final SrsFushiExtLog e in extLogs) {
+        final int? rid = e.revlogId;
         if (rid != null) extRevlogs.add(rid);
-        _pending.add(SrsReadyDraft(SrsLogEvent(_remapExtLog(l, cardId))));
+        _pending.add(SrsReadyDraft(SrsLogEvent(_remapExtLog(e, cardId))));
         tally.fushiLogsRestored++;
       }
     }
@@ -2326,10 +2477,11 @@ class _Importer {
 
   /// fushi-ext 里的一条日志 → 落到本机卡 [cardId] 上的那条。一律带 [srsForeignLogKey]：它的排序键由发生时刻派生
   /// （新代内核不收作者 HLC），与导入时刻、导入设备无关。
-  SrsReviewLog _remapExtLog(SrsReviewLog l, String cardId) {
+  SrsReviewLog _remapExtLog(SrsFushiExtLog e, String cardId) {
+    final SrsReviewLog l = e.log;
     final Map<String, Object?> j = l.toJson()..[srsForeignLogKey] = true;
     if (_extSameProfile && l.cardId == cardId) return SrsReviewLog.fromJson(j);
-    if (_extSameProfile && _extLogCards.containsKey(l.id)) {
+    if (_extSameProfile && e.inLogCards) {
       // 同 profile：前身卡的身份在本 profile 下不变，日志原样落回前身卡，再补上前身链接。
       _historyLinks.add(
         SrsEditSpec(
@@ -2341,7 +2493,9 @@ class _Importer {
       );
       return SrsReviewLog.fromJson(j);
     }
+    // 原 ID 随日志带着（[srsRemapOfKey]）：新代别名层按 `remappedLog(卡, 原 ID)` 验得上这条 ID（BUG-5930）。
     j['id'] = SrsIds.remappedLog(cardId, l.id);
+    j[srsRemapOfKey] = l.id;
     if (l.revokesId != null) {
       j['revokes'] = SrsIds.remappedLog(cardId, l.revokesId!);
     }
@@ -2350,6 +2504,8 @@ class _Importer {
     return SrsReviewLog.fromJson(j);
   }
 
+  /// [deletedAnkiCard]：挂在已删除 Anki 卡上的日志（[_importDeletedCardChunk]）给来源卡 id，随日志带着
+  /// （[srsAnkiDeletedCardKey]），内核别名层才验得上 [cardId]。
   SrsReviewLog _revlogLog(
     String cardId,
     _SrcRevlog r, {
@@ -2357,6 +2513,7 @@ class _Importer {
     required int reps,
     required int lapses,
     required int? lastRated,
+    int? deletedAnkiCard,
   }) {
     final bool manual = !r.isFiltered && !r.isRating;
     return SrsReviewLog(
@@ -2378,6 +2535,9 @@ class _Importer {
           ? null
           : _revlogResult(r, reps: reps, lapses: lapses, lastRated: lastRated),
       ankiRevlogId: r.id,
+      extra: deletedAnkiCard == null
+          ? const <String, Object?>{}
+          : <String, Object?>{srsAnkiDeletedCardKey: deletedAnkiCard},
     );
   }
 

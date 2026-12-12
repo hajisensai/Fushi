@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -22,10 +23,10 @@ import 'package:fushi_srs/fushi_srs.dart'
     show FfiFsrsEngine, SrsDayContext, SrsKernelOp, SrsNoteView;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-import 'dart:convert';
 
 import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'support/fake_rwkv.dart';
+import 'support/poll_until.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 const String kZh = '01928c3e-0000-7000-8000-00000000b0b0';
@@ -295,11 +296,13 @@ void main() {
       return last;
     }
 
-    /// 等到「上次同步时刻」离开 [from]（最多 10 秒），再等这一轮跑完。
+    /// 等到「上次同步时刻」离开 [from]，再等这一轮跑完。
     Future<void> woken(DateTime? from) async {
-      for (int i = 0; i < 200 && prof.lastSyncAt == from; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
+      await pollUntil(
+        () => prof.lastSyncAt != from,
+        reason: '去抖后自己跑了一轮同步',
+        interval: const Duration(milliseconds: 50),
+      );
       await prof.settled;
     }
 

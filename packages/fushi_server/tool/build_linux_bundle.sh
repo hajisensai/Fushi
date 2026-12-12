@@ -10,7 +10,7 @@
 #
 # Bundle (build/fushi_server_linux/bundle):
 #   bin/fushi_server, bin/fushi-anki-sync (+ its AGPL SOURCE.txt)
-#   lib/*.so: sqlite3 (dart build native asset), onnxruntime, and every native
+#   lib/*.so: sqlite3 and pdfium (dart build native assets), onnxruntime, and every native
 #     library the registry marks `server: true` (native/crates.json, read through
 #     tool/native_crates.py; the Rust ones are not listed in this script): the
 #     torrent bridge (static libtorrent), the Rust crates, fushidicts
@@ -73,7 +73,17 @@ cmd_prepare() {
   # ^3.6.1; without the ci/patches/ readBytes->content patch `dart build cli`
   # does not compile.
   bash ci/apply-patches.sh
+  use_sdk_entry
   (cd fushi && flutter pub get)
+}
+
+# The checkout's Flutter SDK entry (fushi/tool/flutter_sdk_store.dart, built by
+# ci/apply-patches.sh in `prepare`) first on PATH: the SDK pub get resolved
+# with, never the installed one.
+use_sdk_entry() {
+  # shellcheck source=../../../tool/flutter_sdk_env.sh
+  . tool/flutter_sdk_env.sh
+  fushi_use_sdk_entry "$ROOT"
 }
 
 cmd_torrent() {
@@ -100,6 +110,7 @@ cmd_rust() {
 
 cmd_cli() {
   step "dart build cli + native libraries + onnxruntime $ORT_VERSION"
+  use_sdk_entry
   rm -rf "$OUT"
   dart build cli --target packages/fushi_server/bin/fushi_server.dart --output "$OUT"
   mkdir -p "$BUNDLE/lib"
@@ -157,8 +168,12 @@ cmd_verify() {
   local missing=0 f libs
   # Every `server: true` library of the registry, whichever subcommand put it there.
   libs="$(printf '%s\n' "$SERVER_LIBS" | cut -f2 | sed 's|^|lib/|')"
+  # lib/libpdfium.so: the pdfium_dart native asset `dart build cli` puts there. The
+  # server always advertises PDF import (headless_host's pdfBookImporter), so a bundle
+  # without it would only fail at runtime with unsupportedOnThisHost.
   for f in bin/fushi_server bin/fushi-anki-sync $libs \
-           lib/libonnxruntime.so share/fushi/transforms/manifest.json; do
+           lib/libonnxruntime.so lib/libpdfium.so \
+           share/fushi/transforms/manifest.json; do
     if [[ -e "$BUNDLE/$f" ]]; then echo "ok   $f"; else echo "MISS $f"; missing=1; fi
   done
   [[ "$missing" == 0 ]] || { echo "bundle is missing required pieces" >&2; exit 1; }

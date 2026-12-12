@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show LocalAudioPackageContents;
+import 'interconnect_role_fixture.dart';
 
 /// BUG-1604 守卫：双通道的**循环结构**不变式——「一条通道抛异常，其余通道照跑」。
 ///
@@ -65,12 +66,8 @@ class _ProbeBackend implements SyncBackend {
 List<SyncChannel> _channels(
   ({_ProbeBackend cloud, _ProbeBackend interconnect}) p,
 ) => <SyncChannel>[
-  SyncChannel(p.cloud, type: SyncBackendType.webDav, isInterconnect: false),
-  SyncChannel(
-    p.interconnect,
-    type: SyncBackendType.fushiServer,
-    isInterconnect: true,
-  ),
+  SyncChannel(p.cloud, type: SyncBackendType.webDav),
+  SyncChannel(p.interconnect, type: SyncBackendType.fushiServer),
 ];
 
 void main() {
@@ -93,6 +90,8 @@ void main() {
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
       await repo.setAutoSyncEnabled(true);
+      // 互联通道的自动同步开关只在本机是互联 client 时起作用（interconnect_role.dart）。
+      await becomeInterconnectClient(repo);
 
       final ({_ProbeBackend cloud, _ProbeBackend interconnect}) p =
           _probePair();
@@ -130,19 +129,19 @@ void main() {
   // （默认关），互联通道读 interconnect_sync_auto（默认开）。断言落在 restoreAuth
   // 上：被开关挡掉的通道连认证都不该碰。云通道这里不抛，免得它的异常掩盖判定。
   group('5nWEirdCs2 自动同步按通道读各自的开关', () {
-    List<SyncChannel> quietPair(
-      _ProbeBackend cloud,
-      _ProbeBackend ic,
-    ) => <SyncChannel>[
-      SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-      SyncChannel(ic, type: SyncBackendType.fushiServer, isInterconnect: true),
-    ];
+    List<SyncChannel> quietPair(_ProbeBackend cloud, _ProbeBackend ic) =>
+        <SyncChannel>[
+          SyncChannel(cloud, type: SyncBackendType.webDav),
+          SyncChannel(ic, type: SyncBackendType.fushiServer),
+        ];
 
     Future<({bool cloud, bool interconnect})> runWith(
       Future<void> Function(SyncRepository repo) arrange,
     ) async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
+      // 互联通道的自动同步开关只在本机是互联 client 时起作用（互联角色判据）。
+      await becomeInterconnectClient(SyncRepository(db));
       await arrange(SyncRepository(db));
       final _ProbeBackend cloud = _ProbeBackend();
       final _ProbeBackend ic = _ProbeBackend();
@@ -188,6 +187,7 @@ void main() {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
+      await becomeInterconnectClient(repo);
       await repo.setAutoSyncEnabled(true);
       await repo.setInterconnectAutoSyncEnabled(false);
       final List<SyncChannel> pair = quietPair(
@@ -207,6 +207,8 @@ void main() {
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
       await repo.setAutoSyncEnabled(true);
+      // 互联通道的自动同步开关只在本机是互联 client 时起作用（interconnect_role.dart）。
+      await becomeInterconnectClient(repo);
       // per-book 路径要先取到书，取不到会在进入通道循环前就以 nothingToSync 收尾。
       const String bookKey = 'bug1604book';
       await db.insertEpubBook(
@@ -214,7 +216,7 @@ void main() {
           bookKey: bookKey,
           title: 'BUG-1604 fixture',
           epubPath: '/tmp/$bookKey/original.epub',
-          extractDir: '/tmp/$bookKey',
+          extractDir: rootRegistry.toStored('/tmp/$bookKey'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,

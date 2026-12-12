@@ -49,6 +49,8 @@ import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 「问题没解决，重新提交」的原反馈：用来预填提交页（分类 / 标题 / 正文），截图可选带上。
 class FeedbackReopenSeed {
@@ -81,6 +83,10 @@ class FeedbackReopenSeed {
 
 /// [_FeedbackComposePageState._onDisk]：磁盘上没有草稿。
 const Object _kNoDraftOnDisk = Object();
+
+/// 提交页输入停下多久后落一次草稿（进后台 / 离开页面不等它，立刻落盘）。测试断言
+/// 「不会落盘」时按它把假时钟推过防抖窗口，到点没排上写才算真没写。
+const Duration kFeedbackDraftDebounce = Duration(milliseconds: 800);
 
 /// 各分类的附件默认值（反馈 SDN2yTecu9 / LmIRnau_Fa）：只有「问题」默认附带
 /// 日志与打开反馈那一刻的自动截图——它们是复现现场；建议 / 其他一般用不到，
@@ -117,7 +123,8 @@ class FeedbackComposePage extends ConsumerStatefulWidget {
       _FeedbackComposePageState();
 }
 
-class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
+class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage>
+    with StateResourceScope<FeedbackComposePage> {
   final TextEditingController _title = TextEditingController();
   final TextEditingController _body = TextEditingController();
   final TextEditingController _contact = TextEditingController();
@@ -211,7 +218,6 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
   /// 本次打开恢复了草稿：显示「已恢复 · 丢弃草稿」。
   int? _restoredAt;
   Timer? _draftTimer;
-  late final AppLifecycleListener _lifecycle;
 
   /// 磁盘上草稿此刻的内容：[_kNoDraftOnDisk] = 没有草稿，[FeedbackComposeDraft] = 上次
   /// 写下去的那份，null = 不知道（下一次落盘照写）。落盘前与它比，没变就不写——桌面
@@ -221,26 +227,24 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
   /// initState 里取一次：dispose 时还要用它落盘，那时已不能再碰 ref。
   late final FeedbackService _service;
 
-  static const Duration _kDraftDebounce = Duration(milliseconds: 800);
-
   @override
   void initState() {
     super.initState();
     _service = ref.read(feedbackServiceProvider);
     HardwareKeyboard.instance.addHandler(_onKey);
+    onTeardown(() => HardwareKeyboard.instance.removeHandler(_onKey));
     for (final TextEditingController c in <TextEditingController>[
       _title,
       _body,
       _contact,
     ]) {
-      c.addListener(_scheduleDraftSave);
+      listenTo(c, _scheduleDraftSave);
     }
     // 进后台（切走 / 锁屏 / 可能随后被杀）时立刻落盘，不等防抖。
-    _lifecycle = AppLifecycleListener(
-      onStateChange: (AppLifecycleState state) {
-        if (state != AppLifecycleState.resumed) _flushDraft();
-      },
+    final AppLifecycleListener lifecycle = AppLifecycleListener(
+      onStateChange: _onLifecycleState,
     );
+    onTeardown(lifecycle.dispose);
     final FeedbackReopenSeed? seed = widget.reopenOf;
     final FeedbackComposePrefill? prefill = widget.prefill;
     if (seed != null) {
@@ -416,7 +420,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
   void _scheduleDraftSave() {
     if (!_draftLoaded || _submitted) return;
     _draftTimer?.cancel();
-    _draftTimer = Timer(_kDraftDebounce, _flushDraft);
+    _draftTimer = Timer(kFeedbackDraftDebounce, _flushDraft);
   }
 
   /// 立刻按当前表单写草稿（表单空了就删掉草稿）。不等结果：离开页面时也要能调。
@@ -509,6 +513,10 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
     unawaited(_prefillContact());
   }
 
+  void _onLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _flushDraft();
+  }
+
   @override
   void dispose() {
     // 离开页面：进行中的压缩一并中止（强杀 ffmpeg、清掉半成品），压好没发的产物也删掉。
@@ -517,8 +525,8 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
     _staged = null;
     // 返回 / 切走页面：把还在防抖里的改动落盘。
     _flushDraft();
-    _lifecycle.dispose();
-    HardwareKeyboard.instance.removeHandler(_onKey);
+    // 草稿监听挂在下面要 dispose 的控制器上：先撤销再释放控制器。
+    releaseResources();
     _title.dispose();
     _body.dispose();
     _contact.dispose();
@@ -748,7 +756,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
           },
         ),
     ];
-    return AdaptiveTextSelectionToolbar.buttonItems(
+    return FushiTextContextMenu(
       anchors: state.contextMenuAnchors,
       buttonItems: items,
     );
@@ -1184,13 +1192,13 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
     ];
   }
 
-  /// 已选样本文件合计超过每天的样本文件上传额度（[FeedbackLimits.fileBytesPerDay]）。
+  /// 已选样本文件合计超过每天的样本文件上传额度（[FeedbackLimits.fileBytesPerIpDay]）。
   bool get _filesOverDailyQuota =>
       _files.fold<int>(
         0,
         (int sum, ({File file, int bytes}) f) => sum + f.bytes,
       ) >
-      FeedbackLimits.fileBytesPerDay;
+      FeedbackLimits.fileBytesPerIpDay;
 
   /// 样本文件区：说明 + 已选文件（文件名 · 大小 · ×）+ 「添加文件」（名额满了不显示）。
   /// 正文发出之后（上传附件时）锁住。
@@ -1212,7 +1220,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
         key: const ValueKey<String>('feedback-files-over-quota'),
         severity: FushiNoticeSeverity.warning,
         message: t.feedback_compose_files_over_quota(
-          max: FushiByteFormat.bytes(FeedbackLimits.fileBytesPerDay),
+          max: FushiByteFormat.bytes(FeedbackLimits.fileBytesPerIpDay),
         ),
       ),
     ],

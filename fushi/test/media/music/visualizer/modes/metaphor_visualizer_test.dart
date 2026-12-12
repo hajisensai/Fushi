@@ -15,6 +15,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_program.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_scene.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_shapes.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_textures.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_visualizer.dart';
 
 import '../visualizer_test_helpers.dart';
@@ -442,6 +443,30 @@ void main() {
         isEmpty,
       );
     });
+  });
+
+  test('噪点贴图查格点表的结果与逐像素公式逐位相同', () {
+    // 切入时一次算好的阈值噪点 / 砂纸：格点散列先查表，输出必须与 folia 式子逐像素一致。
+    const int side = 240;
+    final List<double> rough = debugMetaphorRoughValues(side);
+    final List<double> grain = debugMetaphorGrainValues(side);
+    for (int y = 0; y < side; y++) {
+      for (int x = 0; x < side; x++) {
+        final double v = metaphorValueNoise(x * 0.45, y * 0.45, 108);
+        final double h = metaphorHash(
+          ((x * 0.9).floor() % 216).toDouble(),
+          ((y * 0.9).floor() % 216).toDouble(),
+        );
+        expect(rough[y * side + x], (v * 0.16 + h * 0.08) / 0.24);
+        final double fine = metaphorHash(
+          (x / 1.4).floorToDouble(),
+          (y / 1.4).floorToDouble(),
+        );
+        final double mottle = metaphorValueNoise(x * 0.12, y * 0.12, 30);
+        final double d = ((fine - 0.5) * 0.22 + (mottle - 0.5) * 0.1) * 2;
+        expect(grain[y * side + x], (0.5 + d / 2).clamp(0.0, 1.0));
+      }
+    }
   });
 
   test('配色：反相对调纸墨，强调色和墨分得开', () {

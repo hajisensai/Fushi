@@ -146,21 +146,14 @@ Future<DataRootMigrationPlan> planDataRootMigration({
   final String oldDocs = appModel.appDirectory.path;
   final String oldSupport = appModel.databaseDirectory.path;
 
-  // TODO-1226：判定旧 documents 根是否就是**共享的平台 Documents**（老安装的扁平布局）。
-  // 不看 data_root pref（pref 存了失效路径时 AppPaths 仍回退默认根，此时按 pref 判
-  // 会把共享 Documents 误当专属根整树搬走）——直接与平台 Documents 实路径比对。
-  // 探测失败按共享处理：宁可少搬（白名单），绝不整搬/整删共享目录。
+  // TODO-1226：旧 documents 根是否就是**共享的平台 Documents**（老安装的扁平布局）：共享
+  // 根只按白名单搬自有顶层项。判据只有一份（[AppPaths.documentsRootIsSharedPlatformDocuments]），
+  // 开库根表给 documents 根登记作用域用的也是它——「哪些文件随根走」在库与磁盘上必须一致。
   //
   // BUG-1115：这个判定必须在**校验之前**拿到——共享根下的非白名单子目录
   // （`Documents\Fushi`）是合法目标，校验要据此放行。
-  bool sharedDocumentsRoot;
-  try {
-    final Directory platformDocuments =
-        await getApplicationDocumentsDirectory();
-    sharedDocumentsRoot = p.equals(oldDocs, platformDocuments.path);
-  } catch (_) {
-    sharedDocumentsRoot = true;
-  }
+  final bool sharedDocumentsRoot =
+      await AppPaths.documentsRootIsSharedPlatformDocuments();
   // BUG-1188：把用户挑的目录解析成迁移目标。挑中默认位置（`<Documents>\Fushi` 或
   // `<Documents>\Fushi\data`；存量安装容器为 `Hibiki`）时归一化成「与全新安装同形」：
   // documents 根落 `<Documents>\Fushi\data`、DB 留在平台固定落点。旧实现无条件按
@@ -242,63 +235,69 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
   }
 
   onStarted?.call();
-  // TODO-959: 先把全屏迁移遮罩顶上来，再让引擎 closeResources（含 closeDatabase 置
+  // TODO-959: 先把全屏迁移遮罩顶上来，再停运行时句柄、经 swapDatabaseFiles 关库（置
   // isInitialised=false）。这样 DB 关闭引发的根 widget rebuild 命中迁移遮罩分支，而不
-  // 是裸 loading 近黑屏。顺序铁律：beginDataRootMigration（遮罩上屏）→ migrate（内部
-  // 先 closeResources 关 DB 释放文件锁，再搬文件）。
+  // 是裸 loading 近黑屏。顺序铁律：beginDataRootMigration（遮罩上屏）→ 停句柄 → 关库 +
+  // 换库锁 → migrate 搬文件。
   appModel.beginDataRootMigration();
   try {
-    final DataRootMigrationRequest req = DataRootMigrationRequest(
-      oldDocumentsRoot: Directory(plan.oldDocumentsRoot),
-      oldSupportRoot: Directory(plan.oldSupportRoot),
-      target: target,
-      closeResources: () =>
-          _DataRootWidgetState._closeRuntimeResources(appModel),
-      commitLocation: (DataRootMigrationTarget t) async {
-        final SharedPreferences sp = await SharedPreferences.getInstance();
-        final String? androidLocation = t.androidDocumentsLocation;
-        if (androidLocation != null) {
-          await _DataRootWidgetState._commitAndroidLocation(
-            sp,
-            androidLocation,
-          );
-          return;
-        }
-        if (t.isDefaultLocation) {
-          await _DataRootWidgetState._commitDefaultLocation(sp);
-          return;
-        }
-        await _DataRootWidgetState._commitCustomRoot(
-          sp,
-          t.dataRootPrefValue!,
-          macOSBookmark,
+    // 先停压在数据根上的运行时句柄（音频停下时还要往库里写进度，所以在关库之前），再经换库的
+    // 唯一入口关库、让别的进程交出库并持换库锁搬（拍板 design-db-swap-handover）。
+    await _DataRootWidgetState._releaseRuntimeHandles(appModel);
+    DataRootMigrationRequest requestFor(DatabaseSwapLease lease) =>
+        DataRootMigrationRequest(
+          oldDocumentsRoot: Directory(plan.oldDocumentsRoot),
+          oldSupportRoot: Directory(plan.oldSupportRoot),
+          target: target,
+          swapLease: lease,
+          commitLocation: (DataRootMigrationTarget t) async {
+            final SharedPreferences sp = await SharedPreferences.getInstance();
+            final String? androidLocation = t.androidDocumentsLocation;
+            if (androidLocation != null) {
+              await _DataRootWidgetState._commitAndroidLocation(
+                sp,
+                androidLocation,
+              );
+              return;
+            }
+            if (t.isDefaultLocation) {
+              await _DataRootWidgetState._commitDefaultLocation(sp);
+              return;
+            }
+            await _DataRootWidgetState._commitCustomRoot(
+              sp,
+              t.dataRootPrefValue!,
+              macOSBookmark,
+            );
+          },
+          // 跨盘复制进度回灌到遮罩进度条（同盘 rename 不触发，遮罩显示不确定进度）。
+          onProgress: (int copied, int total) =>
+              appModel.updateDataRootMigrationProgress(copied, total),
+          // 成功时的取证摘要（怎么搬的、复制了多少）：用户报「迁移后书库空了」时靠它分清
+          // 「没复制到」和「复制完之后被别的东西删了」。迁移完马上重启，只记内存诊断日志
+          // 会随进程一起丢，所以记进跨运行保留的数据位置取证环（BUG-5490）并等它落盘。
+          onDiagnostic: (String summary) async {
+            ErrorLogService.instance.logDataLocation(
+              'DataRootMigration.last',
+              summary,
+            );
+            await ErrorLogService.instance.flush();
+          },
+          // TODO-1182：引擎据此二次拒绝安装目录/exe 目录，回滚也绝不删含运行 exe 的根。
+          resolvedExecutablePath: Platform.resolvedExecutable,
+          // TODO-1226：默认根 = 共享用户 Documents → 只搬 Fushi 自有顶层项白名单，
+          // 且迁移引擎绝不删除 Documents 本体；自定义专属根（<root>/documents）→ 整树。
+          documentsTopLevelIncludeNames: sharedDocumentsRoot
+              ? AppPaths.fushiOwnedDocumentsEntries
+              : null,
         );
-      },
-      // 跨盘复制进度回灌到遮罩进度条（同盘 rename 不触发，遮罩显示不确定进度）。
-      onProgress: (int copied, int total) =>
-          appModel.updateDataRootMigrationProgress(copied, total),
-      // 成功时的取证摘要（怎么搬的、复制了多少）：用户报「迁移后书库空了」时靠它分清
-      // 「没复制到」和「复制完之后被别的东西删了」。迁移完马上重启，只记内存诊断日志
-      // 会随进程一起丢，所以记进跨运行保留的数据位置取证环（BUG-5490）并等它落盘。
-      onDiagnostic: (String summary) async {
-        ErrorLogService.instance.logDataLocation(
-          'DataRootMigration.last',
-          summary,
-        );
-        await ErrorLogService.instance.flush();
-      },
-      // TODO-1182：引擎据此二次拒绝安装目录/exe 目录，回滚也绝不删含运行 exe 的根。
-      resolvedExecutablePath: Platform.resolvedExecutable,
-      // TODO-1226：默认根 = 共享用户 Documents → 只搬 Fushi 自有顶层项白名单，
-      // 且迁移引擎绝不删除 Documents 本体；自定义专属根（<root>/documents）→ 整树。
-      documentsTopLevelIncludeNames: sharedDocumentsRoot
-          ? AppPaths.fushiOwnedDocumentsEntries
-          : null,
-    );
     // 搬文件整段在词典映射释放的作用域里：期间排下的引擎装载不结算，旧根里的词典
     // 文件不会在搬移中途又被映射上（BUG-1756）。迁移成功 / 失败都以重启收尾。
-    await FushiDicts.withMappingsReleased(
-      () => const DataRootMigrator().migrate(req),
+    await appModel.swapDatabaseFiles<void>(
+      (DatabaseSwapLease lease) => FushiDicts.withMappingsReleased(
+        () => const DataRootMigrator().migrate(requestFor(lease)),
+      ),
+      closeTimeout: _DataRootWidgetState._closeDatabaseTimeout,
     );
   } on DataRootMigrationException catch (e, stack) {
     // 迁移失败：旧数据已由引擎完整回滚保留、未写 pref。但 closeResources 在搬移前就
@@ -384,18 +383,15 @@ Future<DataRootMigrationPlan> planAndroidDocumentsMigration({
 }) async {
   final String oldDocs = appModel.appDirectory.path;
   final String oldSupport = appModel.databaseDirectory.path;
+  // 老 flat 布局的内部书库根就是 `app_flutter` 本身：里面还有插件与诊断文件，只能按白名单
+  // 搬 Fushi 自己的顶层项，绝不整树搬走 / 删掉。判据与开库根表的作用域同一份。
+  final bool sharedDocumentsRoot =
+      await AppPaths.documentsRootIsSharedPlatformDocuments();
   final Directory newDocs;
-  final bool sharedDocumentsRoot;
   try {
     newDocs = toExternal
         ? await AppPaths.androidExternalDocumentsRoot()
         : await AppPaths.androidInternalDocumentsRoot();
-    // 老 flat 布局的内部书库根就是 `app_flutter` 本身：里面还有插件与诊断文件，
-    // 只能按白名单搬 Fushi 自己的顶层项，绝不整树搬走 / 删掉。
-    sharedDocumentsRoot = p.equals(
-      oldDocs,
-      (await getApplicationDocumentsDirectory()).path,
-    );
   } catch (e, stack) {
     ErrorLogService.instance.logFatal(
       'DataRootMigration.androidResolveTarget',
@@ -803,10 +799,10 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     }
   }
 
-  /// 注入给迁移引擎的真实资源关闭：停音频（含 media_kit/libmpv 对数据根内音频文件的
-  /// 句柄）、清 Flutter 图片缓存、关词典 FFI、checkpoint+关 DB，确保 Windows 上数据根
-  /// 子树里的文件句柄尽量释放、整目录可被 rename/搬移。顺序与 main.dart 退出闸门一致，
-  /// 额外补上音频、图片缓存与 FFI（退出闸门没做这几步）。
+  /// 迁移前释放压在数据根上的运行时句柄：停音频（含 media_kit/libmpv 对数据根内音频文件的
+  /// 句柄）、清 Flutter 图片缓存、关词典 FFI，确保 Windows 上数据根子树里的文件句柄尽量
+  /// 释放、整目录可被 rename/搬移。库不在这里关：随后由 `AppModel.swapDatabaseFiles`（换库
+  /// 的唯一入口）关库、让别的进程交出库并持换库锁。音频停下时还要写进度，所以先于关库。
   ///
   /// 关于 WebView2：常驻热 WebView2 的 user-data 目录在数据根**之外**（进程默认基于
   /// exe 名的目录 + 应用外查词覆盖窗的 `%LOCALAPPDATA%\Fushi\GlobalLookupWebView2`，
@@ -814,18 +810,20 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
   /// 子树里，故 dispose 它对释放数据根文件锁无意义、此处不做（避免无效的连带拆引擎）。
   /// 真正压在数据根子树上的句柄是：正在播放的音频/视频文件（media_kit/libmpv）、封面/
   /// 缩略图解码、词典索引/资源、DB 及 local_audio_*.db。
-  static Future<void> _closeRuntimeResources(AppModel appModel) async {
+  static Future<void> _releaseRuntimeHandles(AppModel appModel) async {
     // 1) 停音频句柄（just_audio / AudiobookPlayerController；桌面经 just_audio_media_kit
     //    → libmpv 打开数据根内的音频文件，未停会锁住 rename/删源）。
     try {
-      await appModel.audiobookSession.stop().timeout(_closeResourceTimeout);
+      await appModel.audiobookHost.audiobookSession.stop().timeout(
+        _closeResourceTimeout,
+      );
     } catch (e) {
       debugPrint(
         'DataRoot migrate: audiobookSession.stop failed/timeout (best-effort): $e',
       );
     }
     try {
-      final Future<void>? stopFuture = appModel.audioHandler?.stop();
+      final Future<void>? stopFuture = appModel.audioCtrl.audioHandler?.stop();
       if (stopFuture != null) await stopFuture.timeout(_closeResourceTimeout);
     } catch (e) {
       debugPrint(
@@ -837,7 +835,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     //    关 session，迁移器随后在新根上改写 resume 里的 save_path；本进程不再懒建。
     //    **不**做 best-effort：停不下引擎就不该搬文件（抛出 → 迁移在搬任何东西前
     //    失败，旧根原样）。
-    await appModel.releaseEmbeddedTorrentForDataRootMove();
+    await appModel.downloadCenter.releaseEmbeddedTorrentForDataRootMove();
     // 1.5) TODO-1212：释放页面级媒体播放器的文件句柄（视频主播放器 / 离屏缩略图
     //    取帧 Player）。有声书会话上面 stop() 已直接 await disposeAndRelease 释放；
     //    这些视频侧 leaf 播放器是页面级、没有进程级持有者，迁移路径够不到——经
@@ -861,40 +859,17 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     } catch (e) {
       debugPrint('DataRoot migrate: imageCache clear failed (best-effort): $e');
     }
-    // 3) 释放词典 FFI 原生句柄（静态单例；打开数据根内的词典索引/资源文件）。
-    //    destroy 只是退役：被后台 isolate 借着的句柄（扩展分词）要等借用归还才真正
-    //    关掉文件，搬文件前等它。
-    FushiDicts.disposeInstance();
-    await FushiDicts.whenBackgroundBorrowsSettled();
-    // 4) WAL checkpoint(TRUNCATE) 落盘 + 关 DB（释放文件锁）。
-    try {
-      await appModel.database
-          .customStatement('PRAGMA wal_checkpoint(TRUNCATE)')
-          .timeout(_closeResourceTimeout);
-    } catch (e) {
-      // best-effort：checkpoint 失败/超时不致命，下面的 closeDatabase 仍会落盘+关库。
-      debugPrint(
-        'DataRoot migrate: wal_checkpoint failed/timeout (best-effort): $e',
-      );
-    }
-    // TODO-1324：closeDatabase 过去**无 try/catch 无超时**——若 Drift close 因某个未取消
-    // 的 stream/挂起操作永不完成，整个迁移就永远卡在这里（遮罩转圈永不结束）。加超时 +
-    // 兜底：超时则放行继续搬文件（真被占用会在 rename 阶段以「文件被占用」失败态醒目提示，
-    // 而不是静默永久挂起）。
-    try {
-      await appModel.closeDatabase().timeout(_closeDatabaseTimeout);
-    } catch (e) {
-      debugPrint(
-        'DataRoot migrate: closeDatabase failed/timeout (best-effort): $e',
-      );
-    }
+    // 3) 销毁词典引擎（它映射着数据根内的词典索引/资源文件）。完成时句柄已销毁、
+    //    借出去的后台作业（语料入库）已归还，文件可以搬了。
+    await FushiDicts.disposeInstance();
   }
 
   /// TODO-1324：迁移前关运行时句柄的单步硬上限。任一步（停音频 / checkpoint）卡住都不得
   /// 无限拖住迁移——超时即放行，把「永久挂起」降级为「可恢复的失败/继续」。
   static const Duration _closeResourceTimeout = Duration(seconds: 5);
 
-  /// 关 DB 单独给更长上限（checkpoint 落盘可能较慢），但仍有界，绝不永久挂起。
+  /// 关 DB 单独给更长上限（关库要等后台写手收尾），但仍有界，绝不永久挂起：超时就往下走，
+  /// 没关掉的连接占着开库锁，换库会以 DatabaseSwapBusyException 失败（文件不动）。
   static const Duration _closeDatabaseTimeout = Duration(seconds: 10);
 
   /// 迁移成功后自动重启；不支持或失败提示用户手动重开。
@@ -975,7 +950,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
                           ),
                           SizedBox(width: tokens.spacing.gap),
                           Expanded(
-                            child: SelectableText(
+                            child: FushiSelectableText(
                               roots[i],
                               style: ctx.fushiType.bodyMedium.tabular,
                             ),

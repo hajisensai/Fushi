@@ -7,22 +7,27 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
     show DiscoveryDownloadQueue, DiscoveryDownloadStatus, DiscoveryDownloadTask;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentSnapshot;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
+import 'package:fushi_engine/srs/srs_db_store.dart'
+    show SrsDbStore, SrsDeckSummary, SrsDueCosts;
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
+import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show MiningInputs, resolveMiningDestination;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 
+import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -35,12 +40,15 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart'
 import 'package:fushi/src/media/music/music_history.dart' show MusicRecentTrack;
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
+import 'package:fushi/src/srs/srs_due_eta.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart'
     show MusicPlayerEngine;
 import 'package:fushi/src/mining/galgame_library.dart' show GalgameEntry;
 import 'package:fushi/src/mining/galgame_repository.dart'
     show GalgameRepository;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
@@ -51,8 +59,12 @@ import 'package:fushi/src/platform/widget_cover_cache.dart';
 import 'package:fushi/src/platform/widget_progress.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
 import 'package:fushi/src/platform/widget_snapshot_labels.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/profile/combo/srs_library_resolver.dart'
+    show resolveSrsLibraryUid;
+import 'package:fushi/src/profile/profile_repository.dart';
+import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_language_scope.dart'
@@ -60,6 +72,8 @@ import 'package:fushi/src/stats/study_goal_language_scope.dart'
 import 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoal, encodeStudyGoals;
 import 'package:fushi/src/stats/study_goals.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart'
+    show mineToServerForwards;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show ServerContinueCandidate, ServerContinueSource;
@@ -78,6 +92,8 @@ import 'package:fushi/src/media/video/media_server/media_server_config.dart'
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 快照里每个封面最多探测的候选数 = 书架上限，封面文件探测只对入选的几条做。
 const int _kCoverProbeLimit = kWidgetShelfLimit;
@@ -89,7 +105,7 @@ const int _kCoverProbeLimit = kWidgetShelfLimit;
 ///   「继续」同口径混排：
 ///   - 书 / 漫画：`fushiBooksProvider` + [isDashboardContinueBook]，最近阅读时刻取
 ///     `bookLastReadAtProvider`。
-///   - 视频：`VideoBookRepository.listForShelf()` 里有断点且没看完的，进度
+///   - 视频：书库行读缓存（`VideoLibraryProjection`）里有断点且没看完的，进度
 ///     [dashboardVideoContinueProgress]，封面 [dashboardVideoCoverPath]。
 ///   - 游戏：`GalgameRepository` 里玩过的（`lastPlayedMs > 0`，与首页同判据），点卡
 ///     落到游戏 tab。
@@ -164,15 +180,15 @@ class WidgetSnapshotSource {
     if (!enabled || _started || !_isActive()) return;
     _started = true;
     final AppModel appModel = _ref.read(appProvider);
-    _dataSubscription = appModel.database.watchDashboardDataChanges().listen(
-      (_) => requestRefresh(),
-    );
+    _dataSubscription = watchHomeDataChanges(
+      appModel.database,
+    ).listen((_) => requestRefresh());
     _srsSubscription = _ref.listenManual<int>(
       srsRevisionProvider,
       (int? _, int __) => requestRefresh(),
     );
-    appModel.musicSession.addListener(_onPlaybackChanged);
-    appModel.audiobookSession.addListener(_onPlaybackChanged);
+    appModel.musicHost.musicSession.addListener(_onPlaybackChanged);
+    appModel.audiobookHost.audiobookSession.addListener(_onPlaybackChanged);
     _playbackModel = appModel;
     _playbackKeyLast = _playbackKey(appModel);
     _startProgressFeeds(appModel);
@@ -188,7 +204,7 @@ class WidgetSnapshotSource {
       (_) => _onDownloadsSignal(),
     );
     if (StoreRestrictedCapability.downloads.isAvailable) {
-      _downloadQueue = appModel.discoveryDownloadQueue
+      _downloadQueue = appModel.discoveryHost.discoveryDownloadQueue
         ..addListener(_onDownloadsSignal);
     }
     _serverFeedSubscription = ServerContinueFeed.of(
@@ -205,8 +221,8 @@ class WidgetSnapshotSource {
   void dispose() {
     final AppModel? model = _playbackModel;
     if (model != null) {
-      model.musicSession.removeListener(_onPlaybackChanged);
-      model.audiobookSession.removeListener(_onPlaybackChanged);
+      model.musicHost.musicSession.removeListener(_onPlaybackChanged);
+      model.audiobookHost.audiobookSession.removeListener(_onPlaybackChanged);
     }
     _playbackModel = null;
     _debounceTimer?.cancel();
@@ -228,6 +244,7 @@ class WidgetSnapshotSource {
     _dataSubscription = null;
     _srsSubscription?.close();
     _srsSubscription = null;
+    _cancelLibraryWatches();
     _started = false;
   }
 
@@ -240,19 +257,22 @@ class WidgetSnapshotSource {
     final String signature = <Object?>[
       LocaleSettings.currentLocale.languageTag,
       for (final ModuleId id in ModuleId.values) modules.isEnabled(id) ? 1 : 0,
-      appModel.srsMiningTarget.wire,
+      '${appModel.miningDestination}',
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
-      encodeStudyGoals(appModel.studyGoals),
-      // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
-      appModel.statWeekStart,
-      appModel.readingGoalTextUnit.wire,
+      encodeStudyGoals(appModel.prefsRepo.studyGoals),
+      // 统计历法（一周从星期几开始 + 日界）：每周目标的窗口、热力图的星期对齐与
+      // 「今天」都跟着它。
+      '${_ref.read(activeStatCalendarProvider)}',
+      appModel.prefsRepo.readingGoalTextUnit.wire,
       appModel.defaultContentLanguage,
-      appModel.widgetPrivacyHideTitles ? 1 : 0,
-      appModel.widgetPrivacyHideDefinitions ? 1 : 0,
-      appModel.widgetPrivacyHideProfile ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideTitles ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideDefinitions ? 1 : 0,
+      appModel.prefsRepo.widgetPrivacyHideProfile ? 1 : 0,
+      _ref.read(preferencesRepositoryProvider).widgetShowSrsEta ? 1 : 0,
       profile.activeProfile?.id,
-      profile.activeProfile?.name,
-      profile.profiles.length > 1 ? 1 : 0,
+      // 全部配置的 id + 名字：增删 / 改名都要重发（小组件设置里的配置列表、选了某个配置的
+      // 实例的标题都读它）。
+      for (final ProfileRow p in profile.profiles) '${p.id}:${p.name}',
     ].join(',');
     if (signature == _contextSignature) return;
     final bool first = _contextSignature == null;
@@ -292,7 +312,7 @@ class WidgetSnapshotSource {
           _downloadsPublishedAt = DateTime.now();
           await _publisher.publish(snapshot);
           _afterPublish(snapshot);
-        } on Object catch (error, stack) {
+        } on Exception catch (error, stack) {
           debugPrint('WidgetSnapshotSource: collect failed: $error\n$stack');
         }
       } while (_rerun);
@@ -308,10 +328,14 @@ class WidgetSnapshotSource {
     final FushiDatabase db = appModel.database;
     final ModuleVisibility modules = appModel.moduleVisibility;
     final DateTime now = DateTime.now();
-    final StatWindow window = StatWindow(now);
+    // 激活配置的窗口（顶层块）；其他配置各按自己的历法建窗口（[_collectOtherProfiles]）。
+    final StatWindow window = StatWindow(
+      now,
+      _ref.read(activeStatCalendarProvider),
+    );
 
     final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
-    final List<StudyGoal> goals = appModel.studyGoals;
+    final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
     final Map<String, String> goalMediaLanguages =
         await loadStudyGoalMediaLanguagesFor(db, goals);
     final WidgetOnDeckInput onDeck = await _collectOnDeck(appModel);
@@ -332,7 +356,35 @@ class WidgetSnapshotSource {
         if (!_hiddenByLock(lockVisibility, m)) m,
     ];
 
-    final WidgetSrsInput srs = await _collectSrs(appModel, now);
+    // 复习输入按（provider、复习库）各采一次，激活配置与其他配置共用：Anki 只有一份；Fushi 复习按复习库分——
+    // 配置可以拆出自己的独立复习库（组合的 `srs.library`，`combo_srs_library.dart`），与复习页此刻看的那份库
+    // （[srsStoreProvider]）相同的配置共用激活那一份，别的库各读各的（[_collectLibrarySrs]）。
+    _librariesThisRound.clear();
+    final String? viewedLibrary = await _viewedSrsLibraryUid();
+    final Map<String, Future<WidgetSrsInput>> srsInputs =
+        <String, Future<WidgetSrsInput>>{};
+    Future<WidgetSrsInput> srsFor(
+      WidgetSrsProvider provider, {
+      ({String uid, int rolloverHour})? library,
+    }) {
+      if (provider == WidgetSrsProvider.anki ||
+          library == null ||
+          library.uid.isEmpty ||
+          library.uid == viewedLibrary) {
+        return srsInputs.putIfAbsent(
+          provider.wire,
+          () => _collectSrs(provider, now),
+        );
+      }
+      return srsInputs.putIfAbsent(
+        '${provider.wire}:${library.uid}',
+        () => _collectLibrarySrs(library.uid, library.rolloverHour, now),
+      );
+    }
+
+    final WidgetSrsInput srs = await srsFor(
+      widgetSrsProviderFor(_ref.read(miningDestinationProvider)),
+    );
     final WidgetImmersionInput immersion = buildStudyImmersionInput(
       facts.daily,
       window,
@@ -342,6 +394,16 @@ class WidgetSnapshotSource {
       window.lastDayKeys(kWidgetWeekDays),
     );
     final ProfileUiState profile = _ref.read(profileViewModelProvider);
+    final List<WidgetProfileInput> otherProfiles = profile.profiles.length > 1
+        ? await _collectOtherProfiles(
+            db: db,
+            profile: profile,
+            modules: modules,
+            facts: facts,
+            now: now,
+            srsFor: srsFor,
+          )
+        : const <WidgetProfileInput>[];
 
     final Map<String, Object?> snapshot = buildWidgetSnapshot(
       day: window.todayKey,
@@ -365,9 +427,11 @@ class WidgetSnapshotSource {
       vocab: await _collectVocab(db),
       profileName: profile.activeProfile?.name ?? '',
       multiProfile: profile.profiles.length > 1,
-      hideTitles: appModel.widgetPrivacyHideTitles,
-      hideDefinitions: appModel.widgetPrivacyHideDefinitions,
-      hideProfile: appModel.widgetPrivacyHideProfile,
+      activeProfileId: profile.activeProfile?.id,
+      otherProfiles: otherProfiles,
+      hideTitles: appModel.prefsRepo.widgetPrivacyHideTitles,
+      hideDefinitions: appModel.prefsRepo.widgetPrivacyHideDefinitions,
+      hideProfile: appModel.prefsRepo.widgetPrivacyHideProfile,
       formatTime: formatStatTime,
       formatChars: formatStatChars,
       formatCount: _formatCount,
@@ -375,14 +439,98 @@ class WidgetSnapshotSource {
       weekdayLabel: (String key) => weekdayLabels[key] ?? '',
       formatTimeLeft: (int ms) =>
           t.widget_label_time_left(time: formatStatTime(ms)),
+      formatEta: (int ms) => formatSrsDueEta(Duration(milliseconds: ms)),
       downloads: await _collectDownloads(appModel),
       onDeck: onDeck,
-      nextDayAt: now
-          .add(StatWindow.untilNextStatDayBoundary(now))
-          .millisecondsSinceEpoch,
+      nextDayAt: now.add(window.untilNextBoundary(now)).millisecondsSinceEpoch,
     );
+    _releaseUnusedLibraries();
     _lastSnapshot = snapshot;
     return snapshot;
+  }
+
+  /// 复习页此刻看的那份复习库的 uid（[srsStoreProvider]）；复习模块关着 / 打不开时 null。
+  Future<String?> _viewedSrsLibraryUid() async {
+    try {
+      return (await _ref.read(srsStoreProvider.future))?.profileUid;
+    } on Exception catch (error) {
+      debugPrint('WidgetSnapshotSource: srs store unavailable: $error');
+      return null;
+    }
+  }
+
+  /// 非激活配置的小组件输入（目标 + 复习去向），读 [ProfileRepository.loadSettingsView]
+  /// 的只读视图——与浏览器扩展「按别的配置查词 / 制卡」同一套合成规则，不切配置、不碰
+  /// live 状态。目标进度的日面原料（[facts]）是同一个库，与激活配置共用；制卡日表按这份配置的窗口裁。
+  ///
+  /// 配置行已不存在（视图为 null）的配置直接缺席：选了它的小组件由原生侧退回激活配置。
+  ///
+  /// 每份配置按**它自己的**统计历法建窗口（拍板 design-widget-profile-stat-window）：
+  /// 今天、周 / 月目标窗口、热力图的周起始日与零点切换时刻都按那份配置的周起始日与日界，
+  /// 不借激活配置的。
+  Future<List<WidgetProfileInput>> _collectOtherProfiles({
+    required FushiDatabase db,
+    required ProfileUiState profile,
+    required ModuleVisibility modules,
+    required StatFacts facts,
+    required DateTime now,
+    required Future<WidgetSrsInput> Function(
+      WidgetSrsProvider provider, {
+      ({String uid, int rolloverHour})? library,
+    })
+    srsFor,
+  }) async {
+    final ProfileRepository repo = _ref.read(profileRepositoryProvider);
+    final List<WidgetProfileInput> out = <WidgetProfileInput>[];
+    for (final ProfileRow row in profile.profiles) {
+      if (row.id == profile.activeProfileId) continue;
+      final ProfileSettingsView? view = await repo.loadSettingsView(row.id);
+      if (view == null) continue;
+      final PreferencesRepository prefs = view.prefs;
+      final StatWindow window = StatWindow(now, prefs.statCalendar);
+      final List<StudyGoal> goals = prefs.studyGoals;
+      final WidgetGoalsInput goalsInput = buildStudyGoalsInput(
+        prefs: prefs,
+        goals: goals,
+        mediaLanguages: await loadStudyGoalMediaLanguagesFor(db, goals),
+        daily: facts.daily,
+        window: window,
+        minedByDay: await loadStudyMinedByDay(db, window),
+      );
+      // 与 [miningDestinationProvider] 同一个解析函数与转发判据（mineToServerForwards）；模块
+      // 开关、「制卡到已配对设备」与互联 / 主机开关都是整台设备的（设备本地键，视图里就是 live 值）。
+      final WidgetSrsProvider srsProvider = widgetSrsProviderFor(
+        resolveMiningDestination(
+          MiningInputs(
+            srsModuleEnabled: modules.isEnabled(ModuleId.srs),
+            target: prefs.srsMiningTarget,
+            forwardToPairedHost: mineToServerForwards(modules, prefs),
+          ),
+        ),
+      );
+      out.add(
+        WidgetProfileInput(
+          id: row.id,
+          name: row.name,
+          day: window.todayKey,
+          nextDayAt: now
+              .add(window.untilNextBoundary(now))
+              .millisecondsSinceEpoch,
+          goals: goalsInput,
+          srs: await srsFor(
+            srsProvider,
+            library: srsProvider == WidgetSrsProvider.fushi
+                ? (
+                    // 这份配置落进的复习库（共享库 / 它拆出的独立库），与制卡同一个解析入口。
+                    uid: await resolveSrsLibraryUid(db, baseProfileId: row.id),
+                    rolloverHour: prefs.statCalendar.dayResetHour,
+                  )
+                : null,
+          ),
+        ),
+      );
+    }
+    return out;
   }
 
   WidgetModulesInput _modulesInput(ModuleVisibility modules) =>
@@ -401,9 +549,9 @@ class WidgetSnapshotSource {
   /// 当前「谁在出声」。优先级：正在播的音乐 > 正在播的有声书 > 暂停着的音乐 / 有声书
   /// （音乐在前：它与有声书互斥，同时有会话时音乐是后认领的）> 无（退回最近播放）。
   _LivePlayback? _livePlayback(AppModel appModel) {
-    final MusicPlayerEngine engine = appModel.musicSession.engine;
+    final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
     final AudiobookPlayerController? book =
-        appModel.audiobookSession.controller;
+        appModel.audiobookHost.audiobookSession.controller;
     final MusicPlayItem? track = engine.current;
     if (track != null && engine.isPlaying) {
       return _LivePlayback.music(track, true);
@@ -412,7 +560,7 @@ class WidgetSnapshotSource {
       return _LivePlayback.audiobook(book, true);
     }
     if (track != null) return _LivePlayback.music(track, false);
-    if (book != null && appModel.audiobookSession.book != null) {
+    if (book != null && appModel.audiobookHost.audiobookSession.book != null) {
       return _LivePlayback.audiobook(book, false);
     }
     return null;
@@ -423,10 +571,10 @@ class WidgetSnapshotSource {
     final _LivePlayback? live = _livePlayback(appModel);
     if (live == null) return 'idle';
     if (live.track != null) {
-      final MusicPlayerEngine engine = appModel.musicSession.engine;
+      final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
       return 'music|${live.track!.trackUid}|${live.playing}|${engine.queue.length > 1}';
     }
-    return 'audiobook|${appModel.audiobookSession.book?.bookKey}|${live.playing}';
+    return 'audiobook|${appModel.audiobookHost.audiobookSession.book?.bookKey}|${live.playing}';
   }
 
   void _onPlaybackChanged() {
@@ -468,7 +616,7 @@ class WidgetSnapshotSource {
         _lastSnapshot = next;
         await _publisher.publish(next);
       } while (_nowPlayingRerun);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       debugPrint('WidgetSnapshotSource: nowPlaying failed: $error\n$stack');
     } finally {
       _nowPlayingRunning = false;
@@ -498,7 +646,7 @@ class WidgetSnapshotSource {
     final _LivePlayback? live = _livePlayback(appModel);
     try {
       if (live != null && live.track != null) {
-        final MusicPlayerEngine engine = appModel.musicSession.engine;
+        final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
         final MusicPlayItem item = live.track!;
         return WidgetNowPlayingInput(
           kind: WidgetNowPlayingKind.music,
@@ -514,7 +662,8 @@ class WidgetSnapshotSource {
         );
       }
       if (live != null && live.book != null) {
-        final SessionBookInfo? info = appModel.audiobookSession.book;
+        final SessionBookInfo? info =
+            appModel.audiobookHost.audiobookSession.book;
         if (info != null) {
           final AudiobookPlayerController controller = live.book!;
           return WidgetNowPlayingInput(
@@ -522,7 +671,8 @@ class WidgetSnapshotSource {
             title: info.title,
             subtitle: info.author ?? '',
             coverPath: await _widgetCoverFile(info.coverPath),
-            positionMs: controller.globalPosition.inMilliseconds,
+            // 汇点：桌面小组件的播放快照（显示）。
+            positionMs: controller.globalPosition.sinkMs,
             durationMs: controller.totalDuration.inMilliseconds,
             playing: live.playing,
             updatedAt: now,
@@ -531,12 +681,15 @@ class WidgetSnapshotSource {
               id: info.mediaIdentifier,
             ).toUri(),
             canSkipTrack: true,
-            skipSeconds: appModel.audiobookSession.skipActionSeconds(),
+            skipSeconds: appModel.audiobookHost.audiobookSession
+                .skipActionSeconds(),
           );
         }
       }
       // 没有活动会话：显示最近播放的一首歌（暂停态，按钮点按会拉起 app）。
-      final List<MusicRecentTrack> recent = await appModel.musicSession
+      final List<MusicRecentTrack> recent = await appModel
+          .musicHost
+          .musicSession
           .recentTracks(limit: 1);
       if (recent.isEmpty) return null;
       final MusicPlayItem item = recent.first.item;
@@ -619,25 +772,135 @@ class WidgetSnapshotSource {
     }
   }
 
-  /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：制卡去向是 Anki
-  /// → `anki`；去向是 Fushi 复习且复习模块开着 → `fushi`；其余 → `none`。
-  Future<WidgetSrsInput> _collectSrs(AppModel appModel, DateTime now) async {
-    if (appModel.srsMiningTarget == SrsMiningTarget.anki) {
+  /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：只读制卡目标
+  /// （[miningDestinationProvider]）的 [MiningDestination.reviewsInFushi]——复习在 Fushi
+  /// 复习里 → `fushi`，否则 → `anki`（复习模块关着时制卡恒发 Anki）。
+  ///
+  /// [provider] 那一边、**复习页此刻看的那份复习库**（[srsStoreProvider]）的复习输入：Anki 只带名字（计数由
+  /// 原生侧现读）；Fushi 复习读首页复习条同一份牌组列表与估时（[srsDeckListProvider] / [srsDueCostProvider]）。
+  /// 别的复习库（非激活配置拆出的独立库）走 [_collectLibrarySrs]。
+  Future<WidgetSrsInput> _collectSrs(
+    WidgetSrsProvider provider,
+    DateTime now,
+  ) async {
+    if (provider == WidgetSrsProvider.anki) {
       return WidgetSrsInput(
         provider: WidgetSrsProvider.anki,
         label: t.widget_label_provider_anki,
       );
     }
-    if (!_ref.read(srsMiningToReviewProvider)) {
-      return const WidgetSrsInput();
-    }
     final SrsDeckListData? decks = await _ref.read(srsDeckListProvider.future);
-    final _SrsStatsDigest? digest = await _srsStatsDigest();
     final int nowMs = now.millisecondsSinceEpoch;
+    final SrsDbStore? store = decks?.store;
+    final _SrsStatsDigest? digest = store == null
+        ? null
+        : await _srsStatsDigest(
+            store,
+            nowMs,
+            // 评分只 bump 本地写入号、不 bump 修订号（复习页里直接回桌面时也要新数字）。
+            // RWKV 就绪不是 store 的写入（不 bump 修订号），却会让明天的数从「不知道」变成真实计数。
+            revision:
+                '${_ref.read(srsRevisionProvider)}/${_ref.read(srsLocalWriteProvider)}'
+                '/${store.rwkv?.ready ?? false}',
+          );
+    // RWKV 还没给出到期数（[SrsDeckListData.rwkvPending]）时复习数不全，估出来的用时会偏少：不估算。
+    final SrsDueCosts? cost = _showSrsEta && !(decks?.rwkvPending ?? false)
+        ? await _guardDueCost(() => _ref.read(srsDueCostProvider.future))
+        : null;
+    return _fushiSrsInput(
+      decks: decks,
+      cost: cost,
+      digest: digest,
+      nowMs: nowMs,
+    );
+  }
+
+  /// 复习库 [libraryUid]（非激活配置拆出的独立库，`srs.library = own`，见 `combo_srs_library.dart`）的复习输入：
+  /// 与 [_collectSrs] 同一套算法，只是直接读那份库的副本（[SrsProfileStores.storeFor]，与浏览器扩展给别的配置
+  /// 制卡同一个登记处，不抢复习页的激活副本）。[rolloverHour] 是那份配置自己的统计日界。
+  ///
+  /// 这份副本不挂 RWKV 运行时（RWKV 服务只跟复习页看的那份库），RWKV 牌组按存下的 FSRS-7 到期日计数——与无头
+  /// 服务端同一口径（[SrsDbStore.hostsRwkv]）。库变了（同步拉入 / 扩展制卡）由 [_watchLibrary] 订阅它的事件重发。
+  Future<WidgetSrsInput> _collectLibrarySrs(
+    String libraryUid,
+    int rolloverHour,
+    DateTime now,
+  ) async {
+    SrsDbStore? store;
+    try {
+      store = await _ref
+          .read(srsProfileStoresProvider)
+          .storeFor(libraryUid, fallbackRolloverHour: () => rolloverHour);
+    } on Exception catch (error) {
+      debugPrint('WidgetSnapshotSource: srs library $libraryUid: $error');
+    }
+    if (store == null) {
+      return _fushiSrsInput(
+        decks: null,
+        cost: null,
+        digest: null,
+        nowMs: now.millisecondsSinceEpoch,
+      );
+    }
+    _watchLibrary(store);
+    final int nowMs = now.millisecondsSinceEpoch;
+    final int revision = store.revision;
+    final SrsDeckListData decks = SrsDeckListData(
+      store: store,
+      decks: srsVisibleDecks(
+        await store.deckSummaries(),
+        defaultDeckId: store.defaultDeckId,
+      ),
+      revision: revision,
+    );
+    final _SrsStatsDigest? digest = await _srsStatsDigest(
+      store,
+      nowMs,
+      revision: '$revision',
+    );
+    final SrsDueCosts? cost = _showSrsEta && !decks.rwkvPending
+        ? await _guardDueCost(store.dueCost)
+        : null;
+    return _fushiSrsInput(
+      decks: decks,
+      cost: cost,
+      digest: digest,
+      nowMs: nowMs,
+    );
+  }
+
+  /// 「做完还要多久」开没开（设置 › 主屏幕小组件，设备本地）。
+  bool get _showSrsEta =>
+      _ref.read(preferencesRepositoryProvider).widgetShowSrsEta;
+
+  /// 每张待复习卡做完的期望用时（内核 `due_cost`）；读不到为 null = 不估算。
+  Future<SrsDueCosts?> _guardDueCost(
+    Future<SrsDueCosts?> Function() read,
+  ) async {
+    try {
+      return await read();
+    } on Exception catch (error) {
+      debugPrint('WidgetSnapshotSource: srs due cost failed: $error');
+      return null;
+    }
+  }
+
+  /// 一份复习库的牌组列表 + 估时 + 统计摘要 → 小组件的 Fushi 复习输入（激活库与别的库同一份装配）。
+  WidgetSrsInput _fushiSrsInput({
+    required SrsDeckListData? decks,
+    required SrsDueCosts? cost,
+    required _SrsStatsDigest? digest,
+    required int nowMs,
+  }) {
     final int dueNow =
         (decks?.todayNew ?? 0) +
         (decks?.todayLearn ?? 0) +
         (decks?.todayReview ?? 0);
+    // 每个顶层牌组的计数乘它自己的每卡用时（与首页复习条同一份算法，[SrsDueCosts.etaFor]）。
+    final int? etaNowMs = cost
+        ?.etaFor(decks?.decks ?? const <SrsDeckSummary>[])
+        .inMilliseconds;
+    final SrsDeckListData? tomorrow = digest?.nextDay;
     return WidgetSrsInput(
       provider: WidgetSrsProvider.fushi,
       label: t.widget_label_provider_fushi,
@@ -649,31 +912,90 @@ class WidgetSnapshotSource {
       streakCurrent: digest?.streakCurrent ?? 0,
       streakLongest: digest?.streakLongest ?? 0,
       reviewsByDay: digest?.reviewsByDay ?? const <int>[],
+      etaMs: etaNowMs,
       timeline: digest == null
           ? const <WidgetSrsDueStep>[]
           : buildWidgetSrsDueTimeline(
               nowMs: nowMs,
               dueNow: dueNow,
               learningDueAts: digest.learningDueAts,
-              dayIndexOf: digest.dayIndexOf,
-              reviewsDueNextDay: digest.reviewsNextDay,
+              nextDayAt: digest.nextDayAt,
+              nextDay: tomorrow == null
+                  ? null
+                  : (
+                      due:
+                          tomorrow.todayNew +
+                          tomorrow.todayLearn +
+                          tomorrow.todayReview,
+                      etaMs: cost?.etaFor(tomorrow.decks).inMilliseconds ?? 0,
+                    ),
+              etaNowMs: etaNowMs ?? 0,
+              // 陆续进入计数的学习卡不知道在哪个牌组：用整体的每卡用时。
+              learnStepMs: cost?.all.learnMs,
             ),
     );
   }
 
-  _SrsStatsDigest? _srsStatsCache;
+  /// 别的复习库的事件订阅（复习库 uid → 订阅时的副本与订阅）。复习页看的那份库由 [srsRevisionProvider]
+  /// 管，这里只管 [_collectLibrarySrs] 读过的库；一轮采集没再用到的库在 [_releaseUnusedLibraries] 里退订。
+  final Map<String, ({SrsDbStore store, StreamSubscription<Object?> sub})>
+  _libraryWatches =
+      <String, ({SrsDbStore store, StreamSubscription<Object?> sub})>{};
 
-  /// [loadSrsStats] 要读整库复习日志，较重：按（store 实例、修订号、统计日）缓存，
-  /// 只有复习数据真变了或翻日才重算。失败 / store 不可用返回 null（计数当 0）。
-  Future<_SrsStatsDigest?> _srsStatsDigest() async {
+  /// 本轮采集读过的别的复习库（[_releaseUnusedLibraries] 据此退订）。
+  final Set<String> _librariesThisRound = <String>{};
+
+  void _watchLibrary(SrsDbStore store) {
+    final String uid = store.profileUid;
+    _librariesThisRound.add(uid);
+    final ({SrsDbStore store, StreamSubscription<Object?> sub})? current =
+        _libraryWatches[uid];
+    // 副本换过（登记处作废旧副本、重开了一份）：旧副本不再发事件，改订新的。
+    if (current != null && identical(current.store, store)) return;
+    unawaited(current?.sub.cancel());
+    _libraryWatches[uid] = (
+      store: store,
+      sub: store.changes.listen((_) => requestRefresh()),
+    );
+  }
+
+  void _releaseUnusedLibraries() {
+    final List<String> unused = <String>[
+      for (final String uid in _libraryWatches.keys)
+        if (!_librariesThisRound.contains(uid)) uid,
+    ];
+    for (final String uid in unused) {
+      unawaited(_libraryWatches.remove(uid)?.sub.cancel());
+    }
+  }
+
+  void _cancelLibraryWatches() {
+    for (final ({SrsDbStore store, StreamSubscription<Object?> sub}) w
+        in _libraryWatches.values) {
+      unawaited(w.sub.cancel());
+    }
+    _libraryWatches.clear();
+    _librariesThisRound.clear();
+  }
+
+  /// 每份复习库一条统计摘要缓存（复习库 uid → 摘要）。
+  final Map<String, _SrsStatsDigest> _srsStatsCache =
+      <String, _SrsStatsDigest>{};
+
+  /// [loadSrsStats] 要读整库复习日志，较重：按（store 实例、[revision]、统计日 + SRS 日）缓存，
+  /// 只有复习数据真变了、翻日（或调用方把别的状态编进 [revision]，如 RWKV 刚就绪）才重算。失败返回 null（计数当 0）。
+  Future<_SrsStatsDigest?> _srsStatsDigest(
+    SrsDbStore store,
+    int nowMs, {
+    required String revision,
+  }) async {
     try {
-      final SrsDbStore? store = await _ref.read(srsStoreProvider.future);
-      if (store == null) return null;
-      // 评分只 bump 本地写入号、不 bump 修订号（复习页里直接回桌面时也要新数字）。
-      final String revision =
-          '${_ref.read(srsRevisionProvider)}/${_ref.read(srsLocalWriteProvider)}';
-      final String day = StatWindow(DateTime.now()).todayKey;
-      final _SrsStatsDigest? cached = _srsStatsCache;
+      final SrsDayContext srsDay = await store.dayContext();
+      // SRS 日（默认凌晨 4 点翻日）与统计日各有各的日界，两个都换才算同一天。
+      final String day =
+          '${_ref.read(activeStatCalendarProvider).dateKeyOf(DateTime.fromMillisecondsSinceEpoch(nowMs))}'
+          '/${srsDay.dayIndexOf(nowMs)}';
+      final _SrsStatsDigest? cached = _srsStatsCache[store.profileUid];
       if (cached != null &&
           identical(cached.store, store) &&
           cached.revision == revision &&
@@ -681,13 +1003,21 @@ class WidgetSnapshotSource {
         return cached;
       }
       final SrsStatsLoad load = await loadSrsStats(store);
-      // 到期预排的原料（内核按同一口径算好）：学习 / 重学卡的精确到期时刻；明天（SRS 日序号 +1）到期的复习卡。
-      // 只算 Fushi 排程、没暂停、今天没搁置的卡（与统计页「未来到期」同口径）。
-      // 换日点的增量是近似值：① 没套每日复习上限，明天到期卡多于上限时会多估；
-      // ② 没算次日重新放出的新卡额度，也没算今天没复习完、明天仍到期的积压，会少估。
-      // 用户打开 app 或下一次采集时由牌组汇总（含上限）给出准确的 `srs.due`。
+      // 到期预排的原料：学习 / 重学卡的精确到期时刻（内核统计，只算 Fushi 排程、没暂停、今天没搁置的卡）；
+      // 下一个 SRS 日开始那一刻的牌组汇总（内核按那一刻排队算，与首页复习条同一口径：那天的每日上限、
+      // 重新放出的新卡额度、今天没做完的积压都在里面）。
       final SrsStatsReport data = await load.report(futureDays: 2);
-      return _srsStatsCache = _SrsStatsDigest(
+      final int? nextDayAt = widgetSrsNextDayStart(srsDay, nowMs);
+      final SrsDeckListData? nextDay = nextDayAt == null
+          ? null
+          : SrsDeckListData(
+              store: store,
+              decks: srsVisibleDecks(
+                await store.deckSummariesAt(nextDayAt),
+                defaultDeckId: store.defaultDeckId,
+              ),
+            );
+      return _srsStatsCache[store.profileUid] = _SrsStatsDigest(
         store: store,
         revision: revision,
         day: day,
@@ -702,10 +1032,11 @@ class WidgetSnapshotSource {
             data.countsByDay[data.today - i] ?? 0,
         ],
         learningDueAts: data.learningDueAts,
-        reviewsNextDay: data.reviewsNextDay,
-        dayIndexOf: load.day.dayIndexOf,
+        nextDayAt: nextDayAt,
+        // RWKV 牌组的到期数还在等 RWKV（[SrsDeckListData.rwkvPending]）时那一刻的复习数不全：当不知道。
+        nextDay: nextDay == null || nextDay.rwkvPending ? null : nextDay,
       );
-    } on Object catch (error) {
+    } on Exception catch (error) {
       debugPrint('WidgetSnapshotSource: srs stats failed: $error');
       return null;
     }
@@ -756,7 +1087,10 @@ class WidgetSnapshotSource {
   void _afterPublish(Map<String, Object?> snapshot) {
     final Object? block = snapshot['downloads'];
     if (block is Map<String, Object?> &&
-        ((block['running'] as int?) ?? 0) > 0) {
+        switch (block['running']) {
+          final int running => running > 0,
+          _ => false,
+        }) {
       _scheduleDownloadsTick();
     }
   }
@@ -803,7 +1137,7 @@ class WidgetSnapshotSource {
       _downloadsPublishedAt = DateTime.now();
       await _publisher.publish(next);
       if (input.hasActive) _scheduleDownloadsTick();
-    } on Object catch (error) {
+    } on Exception catch (error) {
       debugPrint('WidgetSnapshotSource: downloads tick failed: $error');
     }
   }
@@ -832,7 +1166,7 @@ class WidgetSnapshotSource {
     if (active.isNotEmpty) {
       try {
         snapshots =
-            await appModel.videoDownloadPipelineService
+            await appModel.downloadCenter.videoDownloadPipelineService
                 ?.loadTaskSnapshots(active)
                 .timeout(const Duration(seconds: 4)) ??
             snapshots;
@@ -845,7 +1179,7 @@ class WidgetSnapshotSource {
       final TorrentSnapshot? snap = snapshots[job.jobId];
       final WidgetDownloadState? state = widgetDownloadStateForJob(
         lifecycle: job.lifecycle,
-        backendState: snap?.state,
+        backendPhase: snap?.phase,
       );
       if (state == null) continue;
       if (state == WidgetDownloadState.failed &&
@@ -865,7 +1199,7 @@ class WidgetSnapshotSource {
     }
 
     for (final DiscoveryDownloadTask task
-        in appModel.discoveryDownloadQueue.tasks) {
+        in appModel.discoveryHost.discoveryDownloadQueue.tasks) {
       final WidgetDownloadState? state = switch (task.status) {
         DiscoveryDownloadStatus.running => WidgetDownloadState.active,
         DiscoveryDownloadStatus.queued ||
@@ -905,7 +1239,7 @@ class WidgetSnapshotSource {
     final ModuleVisibility modules = appModel.moduleVisibility;
     final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
         serverContinueGates(
-          prefs: appModel.isPreferencesReady ? appModel.prefsRepo : null,
+          prefs: appModel.prefsRepo,
           visibility: appModel.moduleVisibility,
         );
     bool hasMedia = false;
@@ -1158,9 +1492,9 @@ class WidgetSnapshotSource {
     FushiDatabase db,
     StatFacts facts,
   ) async {
-    final List<VideoBookRow> videos = await VideoBookRepository(
+    final List<VideoBookRow> videos = await VideoLibraryProjection.of(
       db,
-    ).listForShelf();
+    ).rows();
     final List<VideoBookRow> watching = <VideoBookRow>[
       for (final VideoBookRow v in videos)
         if (v.lastPositionMs > 0 && v.completedAt == null) v,
@@ -1172,9 +1506,11 @@ class WidgetSnapshotSource {
       if (uid.isEmpty) continue;
       if (w.lastActiveMs > (watchAt[uid] ?? 0)) watchAt[uid] = w.lastActiveMs;
     }
-    final Map<String, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
-      <String>[for (final VideoBookRow v in watching) v.videoPath],
-    );
+    final Map<String, VideoFileSpecRow> specs =
+        await videoFileSpecsByLocalPath(db, <String>[
+          for (final VideoBookRow v in watching)
+            rootRegistry.localPathOrEmpty(v.videoPath),
+        ]);
     return <WidgetMediaInput>[
       for (final VideoBookRow v in watching)
         WidgetMediaInput(
@@ -1185,20 +1521,22 @@ class WidgetSnapshotSource {
               dashboardVideoContinueProgress(
                 completed: false,
                 positionMs: v.lastPositionMs,
-                durationMs: specs[v.videoPath]?.durationMs,
+                durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
+                    ?.durationMs,
                 currentEpisode: v.currentEpisode,
                 playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
               ).fraction ??
               0,
           recentAt: watchAt[v.bookUid] ?? v.importedAt ?? 0,
           // 视频封面候选先放在 coverPath，真正是否存在在 [_withCovers] 里探测。
-          coverPath: v.coverPath ?? '',
+          coverPath: rootRegistry.localPathOrEmpty(v.coverPath),
           // Real playback time: duration - position of the single file. Playlists
           // (several episodes in one row) have no whole-playlist duration: omitted.
           remainingMs: playlistEpisodeCount(v.playlistJson) >= 2
               ? null
               : widgetRemainingPlaybackMs(
-                  durationMs: specs[v.videoPath]?.durationMs,
+                  durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
+                      ?.durationMs,
                   positionMs: v.lastPositionMs,
                 ),
         ),
@@ -1337,8 +1675,8 @@ class _SrsStatsDigest {
     required this.streakLongest,
     required this.reviewsByDay,
     required this.learningDueAts,
-    required this.reviewsNextDay,
-    required this.dayIndexOf,
+    required this.nextDayAt,
+    required this.nextDay,
   });
 
   final SrsDbStore store;
@@ -1353,9 +1691,10 @@ class _SrsStatsDigest {
   /// 学习 / 重学卡的精确到期时刻（取数那一刻还没到期的）；用时再按「现在」过滤。
   final List<int> learningDueAts;
 
-  /// SRS 明天到期的复习卡数。
-  final int reviewsNextDay;
+  /// 下一个 SRS 日开始的时刻（[widgetSrsNextDayStart]）；超出预排跨度为 null。
+  final int? nextDayAt;
 
-  /// store 口径的 SRS 日序号（可配翻日时刻）。
-  final int Function(int ms) dayIndexOf;
+  /// [nextDayAt] 那一刻打开牌组列表会看到的行（[SrsDbStore.deckSummariesAt]，与首页同样藏掉空的默认牌组）；
+  /// null = 不知道（RWKV 还没准备好，或没有 [nextDayAt]）。
+  final SrsDeckListData? nextDay;
 }

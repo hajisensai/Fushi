@@ -12,7 +12,7 @@ SrtBooksCompanion _srtBook({String uid = 'srt/1', String title = 'SRT Book'}) {
   return SrtBooksCompanion.insert(
     uid: uid,
     title: title,
-    srtPath: '/tmp/$uid.srt',
+    srtPath: rootRegistry.toStored('/tmp/$uid.srt'),
     importedAt: DateTime.now().millisecondsSinceEpoch,
   );
 }

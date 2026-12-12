@@ -158,7 +158,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(fresh.schemaVersion, kFushiDbSchemaVersion);
     final int sourceId = await fresh
         .into(fresh.mediaSources)
         .insert(

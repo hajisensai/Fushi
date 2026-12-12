@@ -1,11 +1,16 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
+
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_theme.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// MD3 主题收敛：全应用只有一个「ColorScheme → ThemeData」工厂
 /// [buildFushiThemeData]。主 app、书内查词弹窗、数据库就绪前的兜底界面都经它
@@ -23,19 +28,16 @@ void main() {
       r'(?<![A-Za-z0-9_])ThemeData(\.(light|dark))?\(',
     );
     final RegExp seedShortcut = RegExp(r'colorSchemeSeed\s*:');
-    const String factoryFile = 'lib/src/models/theme_notifier.dart';
+    const String factoryFile =
+        'lib/src/utils/adaptive/fushi_theme_factory.dart';
 
     test('除 $factoryFile 外不得手写 ThemeData( / colorSchemeSeed', () {
       final List<String> offenders = <String>[];
       int scanned = 0;
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        if (e.path.endsWith('.g.dart')) continue;
-        final String path = e.path.replaceAll(r'\', '/');
+      for (final SourceFile e in dartSourcesUnder('lib')) {
+        final String path = e.path;
         scanned++;
-        final List<String> lines = e.readAsLinesSync();
+        final List<String> lines = const LineSplitter().convert(e.text);
         for (int i = 0; i < lines.length; i++) {
           final String code = lines[i].split('//').first;
           if (seedShortcut.hasMatch(code) ||
@@ -52,16 +54,6 @@ void main() {
             '改用 buildFushiThemeData / buildFushiFallbackTheme / '
             'ThemeNotifier.buildThemeDataFor，组件主题才与主 app 同源',
       );
-    });
-
-    test('悬浮词典入口跟随用户主题（与 popup_main 同一口径）', () {
-      final String src = File('lib/floating_dict_main.dart').readAsStringSync();
-      expect(
-        src,
-        contains('appModel.overrideDictionaryTheme ?? appModel.theme'),
-      );
-      expect(src, contains('appModel.darkTheme'));
-      expect(src, contains('appModel.themeMode'));
     });
   });
 

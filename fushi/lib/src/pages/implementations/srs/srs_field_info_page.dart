@@ -46,7 +46,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -155,11 +154,10 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
 
   Future<void> _load() async {
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final SrsNoteTypeView? type = await store.noteType(widget.noteTypeId);
       if (type == null || type.fieldById(widget.fieldId) == null) {
-        throw StateError('field not found');
+        throw SrsUnavailableException.missing('field ${widget.fieldId}');
       }
       // 只要一条样本：走索引取第一条 id，不把整个类型的笔记都列出来。
       final List<String> notes = await store.noteIdsOfType(type.id, limit: 1);
@@ -184,7 +182,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
       _description.text = _saved;
       _spot = _renderSpotlight(type);
       setState(() => _loading = false);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldInfo.load', e, stack);
       if (mounted) {
         setState(() {
@@ -229,8 +227,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
     final SrsFieldDef? field = _field;
     if (type == null || field == null || _aiBusy) return;
     final AiProviderConfig? provider = ref
-        .read(appProvider)
-        .prefsRepo
+        .read(preferencesRepositoryProvider)
         .resolveAiFeatureProvider(AiFeature.srsTemplate);
     if (provider == null) {
       // 没有可用提供商就一个请求都不发（BUG-2694）。
@@ -287,7 +284,6 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final SrsFieldDef? field = _field;
     final String title = field == null
@@ -303,8 +299,8 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
       child: FushiPageScaffold(
         title: title,
         masthead: true,
-        header: apple ? null : _buildTopBar(context, title),
-        actions: apple || masthead
+        header: _buildTopBar(context, title),
+        actions: masthead
             ? <Widget>[
                 FushiIconButton(
                   key: _saveItem.key,
@@ -646,6 +642,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
                 showingAnswer: _previewBack,
                 bodyHtml: _previewBack ? card.answer : card.question,
                 css: type.css,
+                mediaAliases: type.mediaAliases,
                 languageCode: language.isEmpty ? null : language,
                 fushiCard: type.builtinKey == kSrsBuiltinFushiCardKey,
                 onBridgeKey: (_) {},

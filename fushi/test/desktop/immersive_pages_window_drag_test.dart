@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -12,6 +14,7 @@ import 'package:fushi/src/utils/window_caption_channel.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart' show DragToMoveArea;
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-4115：音乐歌词页、有声书歌词模式、小说阅读器（及漫画、游戏串流）里拖不动
@@ -367,7 +370,7 @@ void main() {
     test('漫画阅读页：与顶栏 MangaChromeReveal 同一判据驱动标题行', () {
       expect(
         code('lib/src/media/manga/reader/manga_fushi_page.dart'),
-        contains('FushiTitleBarRevealScope(revealed:mangaChromeBarPainted('),
+        contains('FushiTitleBarRevealScope(revealed:_chrome.barPainted('),
       );
     });
 
@@ -404,13 +407,10 @@ void main() {
       () {
         final List<String> immersive = <String>[];
         final List<String> missing = <String>[];
-        for (final FileSystemEntity e in Directory(
-          'lib',
-        ).listSync(recursive: true)) {
-          if (e is! File || !e.path.endsWith('.dart')) continue;
-          final String path = e.path.replaceAll(r'\', '/');
+        for (final SourceFile file in dartSourcesUnder('lib')) {
+          final String path = file.path;
           if (path.endsWith('fushi_desktop_title_bar.dart')) continue;
-          final String src = maskComments(e.readAsStringSync());
+          final String src = file.masked;
           if (!src.contains('FushiTitleBarColorScope(')) continue;
           immersive.add(path);
           if (src.contains('FushiTitleBarRevealScope(') ||

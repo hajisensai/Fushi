@@ -183,7 +183,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
       db: _db,
       // 音乐来源不扫书，没有有声书要转录。
       transcribeAudiobook: null,
-      mediaKind: SourceLibraryKind.music.dbValue,
+      kind: SourceLibraryKind.music,
       path: rootPath,
       recursive: recursive,
       autoOwnerSourceId: ownerSourceId,
@@ -200,7 +200,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
     final SourceScanSummary? summary = await importLocalFolderOnceAt(
       db: _db,
       transcribeAudiobook: null,
-      mediaKind: SourceLibraryKind.music.dbValue,
+      kind: SourceLibraryKind.music,
       path: path,
       recursive: recursive,
     );
@@ -545,11 +545,12 @@ class MusicAudioIntake implements MusicAudioIntakePort {
 /// 两个网络来源的连接参数指向同一台服务器、同一个账号（AList 看站点根，其余看主机 /
 /// 端口）：它们的条目地址同一命名空间，目录覆盖判断才有意义。
 bool sameRemoteServer(Map<String, Object?> a, Map<String, Object?> b) {
-  String str(Map<String, Object?> m, String k) =>
-      ((m[k] as String?) ?? '').trim().toLowerCase();
-  int? port(Map<String, Object?> m) => (m['port'] as num?)?.toInt();
-  return str(a, 'host') == str(b, 'host') &&
-      port(a) == port(b) &&
-      str(a, 'baseUrl') == str(b, 'baseUrl') &&
-      ((a['username'] as String?) ?? '') == ((b['username'] as String?) ?? '');
+  final SourceConfig ca = SourceConfig(a);
+  final SourceConfig cb = SourceConfig(b);
+  String str(SourceConfig m, String k) =>
+      (m.string(k) ?? '').trim().toLowerCase();
+  return str(ca, 'host') == str(cb, 'host') &&
+      ca.integer('port') == cb.integer('port') &&
+      str(ca, 'baseUrl') == str(cb, 'baseUrl') &&
+      (ca.string('username') ?? '') == (cb.string('username') ?? '');
 }

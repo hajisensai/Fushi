@@ -9,6 +9,7 @@ import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart'
     show PpOcrCharacterDictFormat;
 import 'package:path/path.dart' as p;
+import '../../tool/i18n_source.dart';
 
 void main() {
   test('all model caches include the shared pipeline revision', () {
@@ -916,8 +917,7 @@ void main() {
 
     test('model descriptions name the model and the licence', () {
       final Map<String, Object?> en =
-          jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-              as Map<String, Object?>;
+          jsonDecode(appI18nText('en')) as Map<String, Object?>;
       for (final String size in <String>['small', 'nano']) {
         final String desc = en['manga_ocr_charspot_${size}_desc']! as String;
         expect(desc, contains('Japanese only'));

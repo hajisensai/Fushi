@@ -46,7 +46,9 @@ void main() {
       );
       expect(
         src,
-        contains('_controlLayoutNotifier.value = appModel.videoControlLayout'),
+        contains(
+          '_controlLayoutNotifier.value = appModel.prefsRepo.videoControlLayout',
+        ),
       );
       // BUG-391 r4/r5 (TODO-771)：control bar 从
       // ValueListenableBuilder<VideoControlLayout> 改为 ListenableBuilder +
@@ -60,7 +62,7 @@ void main() {
         ),
       );
       expect(src, contains('_currentVideoControlsTheme(controller, layout)'));
-      expect(src, contains('appModel.setVideoControlLayout(layout)'));
+      expect(src, contains('appModel.prefsRepo.setVideoControlLayout(layout)'));
       // The phase-1 read-only derivation is gone.
       expect(
         src,

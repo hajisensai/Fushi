@@ -7,6 +7,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_journal.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_client.dart';
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 
 /// 「Anki 同步客户端」的一次制卡：按 [AnkiSettings] 渲染字段（与 AnkiConnect /
 /// AnkiDroid 同一套 [AnkiNoteComposer]），查重，写进 [AnkiSyncSession]。
@@ -32,6 +33,8 @@ class AnkiSyncMiner with AnkiNoteComposer {
         error: e,
         stackTrace: stack,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       return MineOutcome.failure('Anki sync: $e', error: e, stackTrace: stack);
     }
@@ -82,12 +85,13 @@ class AnkiSyncMiner with AnkiNoteComposer {
       );
 
   Future<MineOutcome> _mine(
-    AnkiSettings settings,
+    AnkiSettings loaded,
     String rawPayloadJson,
     AnkiMiningContext context,
   ) async {
-    final AnkiNoteType? noteType = selectedNoteType(settings);
-    if (noteType == null) return const MineOutcome.notConfigured();
+    if (selectedNoteType(loaded) == null) {
+      return const MineOutcome.notConfigured();
+    }
 
     // 「高级制卡」的卡组覆盖在 payload 里，目标卡组必须在 payload 解析之后才能定
     // （与 AnkiConnect / AnkiDroid / AnkiMobile 三个后端同一判据，见
@@ -98,7 +102,7 @@ class AnkiSyncMiner with AnkiNoteComposer {
         Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map),
       );
     } catch (e, stack) {
-      if (resolveSelectedDeck(settings) == null) {
+      if (resolveSelectedDeck(loaded) == null) {
         return const MineOutcome.notConfigured();
       }
       return MineOutcome.failure(
@@ -107,6 +111,10 @@ class AnkiSyncMiner with AnkiNoteComposer {
         stackTrace: stack,
       );
     }
+    // 这一次的制卡方案（笔记类型 / 字段模板，拍板台 b1JDe8McbS）叠到设置上，下面一律
+    // 用这一份（与 AnkiConnect / AnkiDroid / AnkiMobile 同一入口）。
+    final AnkiSettings settings = loaded.forRequest(payload.overrides);
+    final AnkiNoteType noteType = selectedNoteType(settings)!;
 
     final AnkiDeck? deck = resolveTargetDeck(settings, payload);
     if (deck == null) return const MineOutcome.notConfigured();
@@ -222,19 +230,26 @@ class AnkiSyncMiner with AnkiNoteComposer {
       return ankiInlineMediaReference(name);
     }
 
-    final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
-      context.coverPath != null
-          ? addFile(context.coverPath!, 'fushi_cover_')
-          : Future<String?>.value(),
-      context.sentenceAudioPath != null && !context.synchronizedVideo
-          ? addFile(context.sentenceAudioPath!, 'fushi_audio_')
-          : Future<String?>.value(),
-      wordAudio(),
-      buildDictionaryMediaTags(payload.dictionaryMedia, dictionaryMedia),
+    final Future<String?> coverFuture = context.coverPath != null
+        ? addFile(context.coverPath!, 'fushi_cover_')
+        : Future<String?>.value();
+    final Future<String?> sentenceAudioFuture =
+        context.sentenceAudioPath != null && !context.synchronizedVideo
+        ? addFile(context.sentenceAudioPath!, 'fushi_audio_')
+        : Future<String?>.value();
+    final Future<AudioFetchOutcome> audioFuture = wordAudio();
+    final Future<Map<String, String>> dictionaryMediaFuture =
+        buildDictionaryMediaTags(payload.dictionaryMedia, dictionaryMedia);
+    // 四路并发：Future.wait 接住每一路（不留没人接的失败），有失败就抛第一路的；都成了再逐路取值。
+    await Future.wait<Object?>(<Future<Object?>>[
+      coverFuture,
+      sentenceAudioFuture,
+      audioFuture,
+      dictionaryMediaFuture,
     ]);
-    final String? cover = results[0] as String?;
-    final String? sentenceAudio = results[1] as String?;
-    final AudioFetchOutcome audio = results[2]! as AudioFetchOutcome;
+    final String? cover = await coverFuture;
+    final String? sentenceAudio = await sentenceAudioFuture;
+    final AudioFetchOutcome audio = await audioFuture;
     return renderMediaPayload(
       settings: settings,
       payload: payload,
@@ -242,7 +257,7 @@ class AnkiSyncMiner with AnkiNoteComposer {
       coverRef: cover != null ? coverMediaRef(cover) : null,
       sentenceAudioRef: sentenceAudio != null ? '[sound:$sentenceAudio]' : null,
       processedAudio: audio.ref != null ? '[sound:${audio.ref}]' : '',
-      dictionaryMediaTags: results[3]! as Map<String, String>,
+      dictionaryMediaTags: await dictionaryMediaFuture,
       audioWarning: audio.failureReason,
     );
   }

@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show kLookupPopupMinHeight;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -8,8 +8,11 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/lookup/swipe_dismiss_wrapper.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('resolveAutoFitPopupHeight', () {
     test('按内容与 WebView 视口的差值收掉底部空白', () {
       expect(
@@ -341,7 +344,7 @@ void main() {
             onTextSelected: (text, rect, _, __) {},
             onLinkClick: (query, rect) {},
             onMineEntry: (fields) async => const MinePopupResult(),
-            onDuplicateCheck: (expression, reading) async => false,
+            onDuplicateCheck: (expression, reading, _) async => false,
           ),
         ),
       ),
@@ -369,7 +372,7 @@ void main() {
             onTextSelected: (text, rect, _, __) {},
             onLinkClick: (query, rect) {},
             onMineEntry: (fields) async => const MinePopupResult(),
-            onDuplicateCheck: (expression, reading) async => false,
+            onDuplicateCheck: (expression, reading, _) async => false,
           ),
         ),
       ),

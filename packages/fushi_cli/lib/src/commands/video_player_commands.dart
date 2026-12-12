@@ -1,6 +1,6 @@
 import 'package:args/args.dart';
-
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/subtitle_track_label.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli video` 组里的播放页命令（app 侧路由见
 /// `fushi/lib/src/ops/ctl_video_player_routes.dart`）：音量 / 音轨 /
@@ -177,8 +177,8 @@ String _renderPlayer(Object? data) {
         '${data['playing'] == true ? '播放中' : '已暂停'}  '
         '${_clock(data['positionMs'])} / ${_clock(data['durationMs'])}  '
         '×${data['speed']}  音量 ${(data['volume'] as num?)?.round() ?? '?'}',
-    '音轨：${data['audioTrack'] ?? '默认'}  主字幕：${_subLabel(data['subtitle'])}  '
-        '副字幕：${_subLabel(data['secondarySubtitle'])}',
+    '音轨：${data['audioTrack'] ?? '默认'}  主字幕：${subtitleTrackLabel(data['subtitle'])}  '
+        '副字幕：${subtitleTrackLabel(data['secondarySubtitle'])}',
     if (data['cue'] != null) '当前句：${data['cue']}',
   ].join('\n');
 }
@@ -276,14 +276,8 @@ String _renderSubs(Object? data) {
   );
   return <String>[
     table,
-    '主字幕：${_subLabel(data['primary'])}  副字幕：${_subLabel(data['secondary'])}',
+    '主字幕：${subtitleTrackLabel(data['primary'])}  副字幕：${subtitleTrackLabel(data['secondary'])}',
   ].join('\n');
-}
-
-String _subLabel(Object? source) {
-  if (source == null) return '未选';
-  if (source == 'off:') return '关闭';
-  return '$source';
 }
 
 void _configureSubImport(ArgParser parser) {

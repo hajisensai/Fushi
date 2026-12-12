@@ -2,9 +2,10 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/fushi_remote_lookup_client.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -12,6 +13,8 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
         RemoteLookupDictionaryConfig,
         kRemoteLookupDictionariesField,
         kRemoteLookupDictionaryConfigAppliedField;
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdentity, HostIdentityBook;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -71,29 +74,61 @@ void main() {
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = SyncRepository(db);
-    await repo.setFushiClientToken('tok');
     sent = <({String host, Map<String, Object?> body})>[];
     replies = <String, Map<String, Object?>>{};
   });
   tearDown(() => db.close());
 
   test('addFushiClientUrl：同一 host 的地址全关了查词时，新加的地址继承关', () async {
-    // 老配对没有 hostId：身份是去掉结尾 `/` 的地址，带 `/` 的写法是同一台 host。
+    // 老配对没有 hostId：身份按它的行内配对凭据（`oldtok`，凭据作用域）。手输的新地址
+    // 还没有凭据、没有身份；配对把凭据写上它的那一刻归进同一台 host ⇒ 跟着关。h1 的
+    // 地址带自己的凭据，认领不到这些老地址。
     await repo.setFushiClientUrls(const <FushiClientUrl>[
-      FushiClientUrl(url: 'http://old:1', lookupEnabled: false),
-      FushiClientUrl(url: 'http://lan:2', hostId: 'h1', lookupEnabled: false),
-      FushiClientUrl(url: 'http://wan:2', hostId: 'h1', lookupEnabled: false),
+      FushiClientUrl(
+        url: 'http://old:1',
+        token: 'oldtok',
+        lookupEnabled: false,
+      ),
+      FushiClientUrl(
+        url: 'http://lan:2',
+        hostId: 'h1',
+        token: 'h1tok',
+        lookupEnabled: false,
+      ),
+      FushiClientUrl(
+        url: 'http://wan:2',
+        hostId: 'h1',
+        token: 'h1tok',
+        lookupEnabled: false,
+      ),
     ]);
     List<FushiClientUrl> urls = await repo.addFushiClientUrl('http://old:1/');
     expect(urls.last.url, 'http://old:1/');
+    urls = await repo.updateFushiClientUrls(
+      (List<FushiClientUrl> current) => <FushiClientUrl>[
+        for (final FushiClientUrl u in current)
+          u.url == 'http://old:1/' ? u.copyWith(token: 'oldtok') : u,
+      ],
+    );
+    expect(urls.last.url, 'http://old:1/');
     expect(urls.last.lookupEnabled, isFalse);
 
-    // 别的 host 的新地址照常默认开。
-    urls = await repo.addFushiClientUrl('http://other:3');
+    // 别的 host（另一份配对凭据）的新地址照常默认开。
+    urls = await repo.updateFushiClientUrls(
+      (List<FushiClientUrl> current) => <FushiClientUrl>[
+        ...current,
+        const FushiClientUrl(url: 'http://other:3', token: 'othertok'),
+      ],
+    );
     expect(urls.last.lookupEnabled, isTrue);
 
     // 新地址随后被地址学习归到 h1（h1 的地址全关）⇒ 跟着关。
-    urls = await repo.addFushiClientUrl('http://p2p:2');
+    urls = await repo.updateFushiClientUrls(
+      (List<FushiClientUrl> current) => <FushiClientUrl>[
+        ...current,
+        const FushiClientUrl(url: 'http://p2p:2', token: 'p2ptok'),
+      ],
+    );
     expect(urls.last.lookupEnabled, isTrue);
     urls = await repo.updateFushiClientUrls(
       (List<FushiClientUrl> current) => <FushiClientUrl>[
@@ -117,31 +152,32 @@ void main() {
     expect(FushiClientUrl.fromJson(off.toJson()).lookupEnabled, isFalse);
     expect(off.copyWith(deviceName: 'PC').lookupEnabled, isFalse);
     expect(off.isDictionaryLookupCandidate, isFalse);
+    expect(HostIdentity.addressKeyOf(' http://old:1/ '), 'http://old:1');
     expect(
-      remoteDictionaryHostIdOf(const FushiClientUrl(url: ' http://old:1/ ')),
-      'http://old:1',
-    );
-    expect(
-      remoteDictionaryHostIdOf(
+      HostIdentity.of(
         const FushiClientUrl(url: 'http://x:1', hostId: 'h'),
-      ),
+        const <FushiClientUrl>[],
+      )?.key,
       'h',
     );
   });
 
   test('传输层候选筛选：predicate 拒掉的地址一律不发', () async {
     await repo.setFushiClientUrls(const <FushiClientUrl>[
-      FushiClientUrl(url: 'http://a:1', hostId: 'ha'),
-      FushiClientUrl(url: 'http://b:1', hostId: 'hb'),
+      FushiClientUrl(url: 'http://a:1', hostId: 'ha', token: 'tok'),
+      FushiClientUrl(url: 'http://b:1', hostId: 'hb', token: 'tok'),
     ]);
     replies['b'] = <String, Object?>{'ok': true};
     final InterconnectPostOutcome outcome =
-        await InterconnectPostTransport(repo: repo, httpClient: client()).post(
+        await InterconnectHostFanout(repo: repo, httpClient: client()).post(
           path: '/api/x',
           body: const <String, dynamic>{},
           timeout: const Duration(seconds: 1),
           authErrorMessage: 'x',
-          candidateFilter: (FushiClientUrl c) => c.hostId == 'hb',
+          idempotent: true,
+          candidateFilter:
+              (FushiClientUrl c, HostIdentityBook<FushiClientUrl> book) =>
+                  c.hostId == 'hb',
         );
     expect(sent.map((s) => s.host), <String>['b']);
     expect(outcome.candidate?.hostId, 'hb');
@@ -149,12 +185,15 @@ void main() {
     // 全部被筛掉：不是「不可达」，是「没有候选」。
     sent.clear();
     final InterconnectPostOutcome none =
-        await InterconnectPostTransport(repo: repo, httpClient: client()).post(
+        await InterconnectHostFanout(repo: repo, httpClient: client()).post(
           path: '/api/x',
           body: const <String, dynamic>{},
           timeout: const Duration(seconds: 1),
           authErrorMessage: 'x',
-          candidateFilter: (FushiClientUrl c) => false,
+          idempotent: true,
+          candidateFilter:
+              (FushiClientUrl c, HostIdentityBook<FushiClientUrl> book) =>
+                  false,
         );
     expect(sent, isEmpty);
     expect(none.allUnreachable, isFalse);
@@ -163,7 +202,7 @@ void main() {
 
   test('没给 dictionaryConfigFor：请求体不带 dictionaries（旧行为）', () async {
     await repo.setFushiClientUrls(const <FushiClientUrl>[
-      FushiClientUrl(url: 'http://a:1', hostId: 'ha'),
+      FushiClientUrl(url: 'http://a:1', hostId: 'ha', token: 'tok'),
     ]);
     replies['a'] = dictionaryReply();
     final FushiRemoteLookupClient lookup = FushiRemoteLookupClient(
@@ -190,10 +229,11 @@ void main() {
       FushiClientUrl(
         url: 'http://off:1',
         hostId: 'h-off',
+        token: 'tok',
         lookupEnabled: false,
       ),
-      FushiClientUrl(url: 'http://a:1', hostId: 'ha'),
-      FushiClientUrl(url: 'http://b:1', hostId: 'hb'),
+      FushiClientUrl(url: 'http://a:1', hostId: 'ha', token: 'tok'),
+      FushiClientUrl(url: 'http://b:1', hostId: 'hb', token: 'tok'),
     ]);
     // a 503 → 换 b；b 回了结果但没回执（老 host）。
     replies['b'] = dictionaryReply();
@@ -206,9 +246,9 @@ void main() {
       term: '猫',
       wildcards: false,
       maximumTerms: 5,
-      dictionaryConfigFor: (FushiClientUrl candidate) {
-        asked.add(candidate.hostId!);
-        return candidate.hostId == 'ha'
+      dictionaryConfigFor: (String hostKey) {
+        asked.add(hostKey);
+        return hostKey == 'ha'
             ? const RemoteLookupDictionaryConfig(
                 excluded: <String>{'Meikyo'},
                 order: <String>['Daijirin', 'JMdict'],
@@ -229,7 +269,7 @@ void main() {
 
   test('回执按 host 记：套用了 = true，老 host 不回 = false', () async {
     await repo.setFushiClientUrls(const <FushiClientUrl>[
-      FushiClientUrl(url: 'http://a:1', hostId: 'ha'),
+      FushiClientUrl(url: 'http://a:1', hostId: 'ha', token: 'tok'),
     ]);
     const RemoteLookupDictionaryConfig config = RemoteLookupDictionaryConfig(
       excluded: <String>{},
@@ -263,6 +303,7 @@ void main() {
       FushiClientUrl(
         url: 'http://off:1',
         hostId: 'h-off',
+        token: 'tok',
         lookupEnabled: false,
       ),
     ]);
@@ -281,7 +322,9 @@ void main() {
     );
     expect(sent, isEmpty);
     replies['off'] = <String, Object?>{'type': 'audioResult'};
-    await lookup.lookupAudioUrl(expression: '猫', reading: 'ねこ');
+    await lookup.lookupAudioUrl(
+      WordAudioRequest(expression: '猫', reading: 'ねこ'),
+    );
     expect(sent.map((s) => s.host), <String>['off']);
   });
 }

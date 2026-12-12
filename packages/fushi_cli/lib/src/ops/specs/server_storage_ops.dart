@@ -6,7 +6,7 @@
 /// 用的是同一个扫描器与同一份占用快照服务（fushi_engine `storage/`）。
 library;
 
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 abstract final class ServerStorageOps {
   /// 路由。

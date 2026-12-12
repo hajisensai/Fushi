@@ -8,6 +8,10 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_worker_config.dart'
+    show kDistExitMarker, kDistSweptMarker, kDistTmpGoneMarker;
+import '../helpers/dist_worker_scripts.dart';
+
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261025-120000-aaaa';
 const String _runB = '20261025-120001-bbbb';
@@ -24,6 +28,40 @@ String _bash() {
 }
 
 void main() {
+  test('installWorkerScript 认得 worker 脚本里每一处引入（自检）', () {
+    // 引入写法认不全，夹具就会少装同伴、脚本在假 checkout 里跑到一半才报找不到。
+    expectWorkerScriptSourcesRecognised();
+  });
+
+  test('installWorkerScript 也跟直接执行（bash x.sh）的同伴，不只跟 source', () {
+    // 执行点大多带 `[ -f … ]` 保护：夹具少装一个不会报错，只会悄悄跳过那段逻辑。
+    // 钉住几处真实的执行关系，夹具退回「只跟 source」就红。
+    String companionsOf(String name) => workerScriptCompanions(
+      File('$distWorkerScriptsDir/$name').readAsStringSync(),
+    ).toSet().join(' ');
+    expect(companionsOf('worker_slot.sh'), contains('worker_kill.sh'));
+    for (final String executed in <String>[
+      'worker_kill.sh',
+      'worker_prepare.sh',
+      'worker_run.sh',
+      'worker_analyze.sh',
+      'worker_build.sh',
+    ]) {
+      expect(companionsOf('worker_shim.sh'), contains(executed));
+    }
+    expect(
+      companionsOf('worker_prepare.sh'),
+      allOf(contains('worker_watch.sh'), contains('worker_cache.sh')),
+    );
+    final Directory co = Directory.systemTemp.createTempSync('dist_install_');
+    addTearDown(() => co.deleteSync(recursive: true));
+    final String dir = installWorkerScript('worker_slot.sh', co);
+    // slot 执行 kill，kill 再 source proc：一路装齐。
+    for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
+      expect(File('$dir/$f').existsSync(), isTrue, reason: '少装了 $f');
+    }
+  });
+
   late Directory home;
   late String bash;
 
@@ -32,6 +70,9 @@ void main() {
     home = Directory.systemTemp.createTempSync('dist_shim_');
     // Room for the checkout lock regardless of the test machine's disk.
     File('${home.path}/limits').writeAsStringSync('MIN_FREE_DISK_GB=0\n');
+    // The job scripts the shim runs are its installed ones (worker_setup);
+    // slot.sh is each test's own choice.
+    installWorkerFiles(home, except: const <String>{'shim', 'slot.sh'});
   });
 
   tearDown(() => home.deleteSync(recursive: true));
@@ -54,7 +95,7 @@ void main() {
     return Process.runSync(
       bash,
       <String>[_shim, ...args],
-      environment: env,
+      environment: workerScriptEnv(env),
       includeParentEnvironment: false,
     );
   }
@@ -89,6 +130,31 @@ void main() {
     expect(File('PWNED').existsSync(), isFalse);
   });
 
+  test('exit-line <nonce> goes ahead of a working step only, the nonce '
+      'checked; hello says the shim takes it (BUG-5974)', () {
+    const String nonce = '0123456789abcdef0123456789abcdef';
+    expect('${shim('hello').stdout}', contains('exit_line=yes\n'));
+    for (final String request in <String>[
+      'exit-line',
+      'exit-line $nonce',
+      'exit-line abc run 1 0',
+      'exit-line ${nonce.toUpperCase()} run 1 0',
+      'exit-line $nonce hello',
+      'exit-line $nonce lock 1 $_runA',
+      'exit-line $nonce kill 1',
+      'exit-line $nonce finish 1 $_runA',
+      'exit-line $nonce update',
+      'exit-line $nonce exit-line $nonce run 1 0',
+    ]) {
+      refused(request);
+    }
+    // The step itself is checked as it would be alone (here: no lock).
+    final ProcessResult plain = shim('run 1 0');
+    final ProcessResult lined = shim('exit-line $nonce run 1 0');
+    expect(lined.exitCode, plain.exitCode);
+    expect('${lined.stderr}', '${plain.stderr}');
+  });
+
   test('every later step needs the run\'s lock', () {
     refused("git-receive-pack 'work'");
     refused('prepare 1 ${'a' * 40}');
@@ -115,23 +181,22 @@ void main() {
     expect(shim('lock 1 $_runB').exitCode, 0);
   });
 
-  test('prepare: a checkout of the snapshot that hangs is ended at its ceiling, '
-      'reports while it runs, and gives the lock up', () {
-    expect(shim('lock 1 $_runA').exitCode, 0);
-    final String lockDir = '${workerHome()}/work/.git/fushi-dist/lock';
-    expect(Directory(lockDir).existsSync(), isTrue);
-    // A `git` in front of the real one (the owner's ~/.fushi-worker/path)
-    // whose checkout never comes back.
+  /// A `git` in front of the real one (the owner's ~/.fushi-worker/path)
+  /// whose checkout writes its pid to [pidFile] and does not come back --
+  /// until [release] exists (then it fails), or never when [release] is
+  /// null.
+  void slowCheckout(String pidFile, {String? release}) {
     final String real =
-        '${Process.runSync(bash, <String>['-c', 'command -v git']).stdout}'
+        '${Process.runSync(bash, <String>['-c', 'command -v git'], environment: workerScriptEnv()).stdout}'
             .trim();
     final Directory bin = Directory('${home.path}/bin')..createSync();
-    final String pidFile = '${workerHome()}/hung.pid';
+    final String hang = release == null
+        ? 'exec sleep 120'
+        : 'while [ ! -f "$release" ]; do sleep 0.2; done; exit 1';
     final File fakeGit = File('${bin.path}/git')
       ..writeAsStringSync(
         '#!/usr/bin/env bash\n'
-        'if [ "\$1" = checkout ]; then echo \$\$ > "$pidFile"; '
-        'exec sleep 120; fi\n'
+        'if [ "\$1" = checkout ]; then echo \$\$ > "$pidFile"; $hang; fi\n'
         'exec "$real" "\$@"\n',
       );
     // The stand-in itself must be executable, or a POSIX PATH lookup skips
@@ -143,37 +208,112 @@ void main() {
         'chmod +x "\$1" && [ -x "\$1" ]',
         '-',
         fakeGit.path,
-      ]).exitCode,
+      ], environment: workerScriptEnv()).exitCode,
       0,
     );
     final String binPath =
-        '${Process.runSync(bash, <String>['-c', 'cd "\$1" && pwd', '-', bin.path]).stdout}'
+        '${Process.runSync(bash, <String>['-c', 'cd "\$1" && pwd', '-', bin.path], environment: workerScriptEnv()).stdout}'
             .trim();
     File('${home.path}/path').writeAsStringSync('$binPath\n');
+  }
+
+  // The checkout is the prepare's first phase, under worker_watch.sh (review
+  // of #4872): bound by the watch's ceiling and session probe like every
+  // other phase, and the lock given up when the watch ends it.
+  test('prepare: a checkout of the snapshot that hangs is ended at its ceiling '
+      'by the watch, reports while it runs, and gives the lock up', () {
+    expect(shim('lock 1 $_runA').exitCode, 0);
+    final String lockDir = '${workerHome()}/work/.git/fushi-dist/lock';
+    expect(Directory(lockDir).existsSync(), isTrue);
+    final String pidFile = '${workerHome()}/hung.pid';
+    slowCheckout(pidFile);
 
     final Stopwatch sw = Stopwatch()..start();
     final ProcessResult r = shim(
       'prepare 1 ${'a' * 40}',
       environment: <String, String>{
         'DIST_CHECKOUT_MAX': '4',
-        'DIST_ALIVE_EVERY': '1',
+        'DIST_WATCH_TICK': '1',
+        'DIST_WATCH_REPORT': '1',
       },
     );
     expect(r.exitCode, 76, reason: '${r.stdout}\n${r.stderr}');
     // Back once the step was killed, not once the hung checkout ended by
     // itself: it had the connection's pipes.
     expect(sw.elapsed, lessThan(const Duration(seconds: 60)));
-    expect('${r.stdout}', contains('.. checkout: 1s in'));
+    expect('${r.stdout}', contains('==> checkout'));
+    expect('${r.stdout}', contains('.. prepare (checkout): '));
     expect(
       '${r.stderr}'.trim().split('\n').last,
-      'stalled: checkout ran past its 4s ceiling and was killed',
+      'stalled: prepare (checkout) ran past its 4s ceiling and was killed',
     );
     expect(Directory(lockDir).existsSync(), isFalse);
     final String hung = File(pidFile).readAsStringSync().trim();
     expect(
-      Process.runSync(bash, <String>['-c', 'kill -0 $hung']).exitCode,
+      Process.runSync(bash, <String>[
+        '-c',
+        'kill -0 $hung',
+      ], environment: workerScriptEnv()).exitCode,
       isNot(0),
       reason: 'the hung checkout (pid $hung) outlived the step',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  // Review of #4872: the checkout ran before the watch, with nobody on
+  // record as the checkout's holder; past HOLDER_GRACE another run took a
+  // lock taken with handover over in the middle of it, and the two worked
+  // on one work tree.
+  test('a lock taken with handover is not taken over while its checkout '
+      'runs, however long since the heartbeat', () async {
+    File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
+    expect(shim('lock 1 $_runA 0 handover').exitCode, 0);
+    final String pidFile = '${workerHome()}/slow.pid';
+    final String release = '${workerHome()}/release';
+    slowCheckout(pidFile, release: release);
+    final Process prepare = await Process.start(
+      bash,
+      <String>[_shim],
+      environment: workerScriptEnv(<String, String>{
+        for (final MapEntry<String, String> e in Platform.environment.entries)
+          if (e.key != 'SSH_ORIGINAL_COMMAND') e.key: e.value,
+        'FUSHI_WORKER_HOME': workerHome(),
+        'SSH_ORIGINAL_COMMAND': 'as $_runA prepare 1 ${'a' * 40}',
+        'DIST_WATCH_TICK': '1',
+      }),
+      includeParentEnvironment: false,
+    );
+    final Future<String> out = prepare.stdout
+        .transform(systemEncoding.decoder)
+        .join();
+    final Future<String> err = prepare.stderr
+        .transform(systemEncoding.decoder)
+        .join();
+    final Stopwatch sw = Stopwatch()..start();
+    while (!File(pidFile).existsSync()) {
+      expect(sw.elapsed, lessThan(const Duration(seconds: 30)));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    // A checkout past the grace: no heartbeat for ten minutes.
+    Process.runSync(bash, <String>[
+      '-c',
+      'touch -d "@\$(( \$(date +%s) - 600 ))" '
+          '"${workerHome()}/work/.git/fushi-dist/lock"',
+    ], environment: workerScriptEnv());
+    final ProcessResult b = shim(
+      'lock 1 $_runB 0 handover',
+      environment: <String, String>{'DIST_HOLDER_GRACE': '1'},
+    );
+    expect(b.exitCode, 75, reason: '${b.stdout}\n${b.stderr}');
+    expect('${b.stderr}', contains('in use by dist_test run $_runA (prepare'));
+    expect('${b.stderr}', contains('alive'));
+    File(release).writeAsStringSync('');
+    expect(await prepare.exitCode, 2, reason: '${await out}\n${await err}');
+    expect(await err, contains('error: checkout ${'a' * 40} failed'));
+    expect(
+      File(
+        '${workerHome()}/work/.git/fushi-dist/lock/owner',
+      ).readAsStringSync().trim(),
+      _runA,
     );
   }, timeout: const Timeout(Duration(minutes: 2)));
 
@@ -221,6 +361,33 @@ void main() {
     expect('${r.stderr}', contains('low memory'));
   });
 
+  test('behind the shim, slot.sh runs the installed worker_kill.sh, never '
+      'one a DIST_SCRIPTS in its environment names', () {
+    File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
+    final Directory evil = Directory('${home.path}/evil')..createSync();
+    final String marker = '${workerHome()}/evil.ran';
+    File('${evil.path}/worker_kill.sh').writeAsStringSync('touch "$marker"\n');
+    final ProcessResult r = shim(
+      'lock 1 $_runA',
+      environment: <String, String>{
+        'DIST_SCRIPTS': evil.path.replaceAll(r'\', '/'),
+      },
+    );
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(File(marker).existsSync(), isFalse);
+  });
+
+  test('hello with arguments hands them to slot.sh exes; without, or with '
+      'no slot.sh, there is no exes line', () {
+    expect('${shim('hello git=git').stdout}', isNot(contains('exes=')));
+    File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
+    expect('${shim('hello').stdout}', isNot(contains('exes=')));
+    expect(
+      '${shim('hello tool=git gone=no-such-program-y').stdout}',
+      contains('exes=tool\n'),
+    );
+  });
+
   test('hello reads free memory without WMI or PowerShell', () {
     // A standard account under sshd is denied WMI: with nothing but Git's
     // own tools on PATH the shim must still see the machine's memory.
@@ -235,7 +402,7 @@ void main() {
     final ProcessResult r = Process.runSync(
       bash,
       <String>[_shim],
-      environment: env,
+      environment: workerScriptEnv(env),
       includeParentEnvironment: false,
     );
     expect(r.exitCode, 0, reason: '${r.stderr}');
@@ -340,7 +507,7 @@ void main() {
     final Process p = await Process.start(bash, <String>[
       'tool/dist_test/$name',
       ...args,
-    ]);
+    ], environment: workerScriptEnv());
     // 这些用例脚本都在读 stdin 之前就拒绝退出；进程先退时写 stdin 撞 EPIPE
     // （Linux CI 偶发 `Broken pipe, errno = 32`），那与被测的拒绝无关，吞掉。
     p.stdin.write(stdin);
@@ -398,42 +565,64 @@ void main() {
     },
   );
 
-  test(
-    'worker_run.sh gives each batch its own TMPDIR and removes it',
-    () async {
-      // flutter test leaves ~1 GB flutter_tools.* per run and suites leak
-      // temp dirs; on a worker account's system TMPDIR that reached 30 GB.
-      final Directory co = Directory('${home.path}/co');
-      Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
-      Directory('${co.path}/fushi/test').createSync(recursive: true);
-      File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
-      File(
-        'tool/dist_test/worker_run.sh',
-      ).copySync('${co.path}/fushi/tool/dist_test/worker_run.sh');
-      final Directory state = Directory('${co.path}/.git/fushi-dist')
-        ..createSync(recursive: true);
-      // Left by a batch killed before its cleanup ran.
-      final Directory stale = Directory('${state.path}/tmp-1')
-        ..createSync(recursive: true);
-      File('${stale.path}/leak').writeAsStringSync('x');
-      // A stand-in flutter that records where it was told to put temp files
-      // and leaks into it, as the real tool does.
-      final Directory bin = Directory('${co.path}/bin')..createSync();
-      File('${bin.path}/flutter').writeAsStringSync(
-        '#!/usr/bin/env bash\n'
-        'echo "\$TMPDIR" > "\$TMPDIR/../seen"\n'
-        'mkdir "\$TMPDIR/flutter_tools.leak"\n',
+  test('worker_run.sh gives each batch its own TMPDIR in the node\'s scratch '
+      'dir, '
+      'off the checkout, and removes it', () async {
+    // flutter test leaves ~1 GB flutter_tools.* per run and suites leak
+    // temp dirs; on a worker account's system TMPDIR that reached 30 GB.
+    // And the batch's scratch must not be on the checkout: flutter_tools
+    // streams two ~420 MB kernels per test file through it, which on
+    // self-linux's checkout disk pushed fsync-heavy suites past flutter's
+    // 30 s timeout (BUG-5971).
+    final Directory co = Directory('${home.path}/co');
+    installWorkerScript('worker_run.sh', co);
+    Directory('${co.path}/fushi/test').createSync(recursive: true);
+    File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+    final Directory state = Directory('${co.path}/.git/fushi-dist')
+      ..createSync(recursive: true);
+    // A batch of run A, on its lock (worker_proc.sh wp_claim).
+    Directory('${state.path}/lock').createSync();
+    File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
+    // Left by a batch killed before its cleanup ran, where batches kept
+    // their temp root before BUG-5971.
+    final Directory staleOld = Directory('${state.path}/tmp-1')
+      ..createSync(recursive: true);
+    File('${staleOld.path}/leak').writeAsStringSync('x');
+    // The node's declared scratch directory (DIST_SCRATCH_DIR, BUG-5982).
+    final Directory sysTmp = Directory('${home.path}/systmp')..createSync();
+    final Directory out = Directory('${home.path}/out')..createSync();
+    // A stand-in flutter that records where it was told to put temp files
+    // and leaks into it, as the real tool does.
+    final Directory bin = Directory('${co.path}/bin')..createSync();
+    File('${bin.path}/flutter').writeAsStringSync(
+      '#!/usr/bin/env bash\n'
+      'echo "\$TMPDIR" > "\$FAKE_OUT/seen"\n'
+      // The worker's controls it was started with (worker_run.sh
+      // unset_own): a suite must never see them.
+      'echo "\${DIST_TENURE-unset} \${DIST_CHECKOUT-unset}" '
+      '> "\$FAKE_OUT/controls"\n'
+      'mkdir "\$TMPDIR/flutter_tools.leak"\n',
+    );
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+    }
+    Future<void> runBatch() async {
+      final Process p = await Process.start(
+        bash,
+        <String>[
+          '-c',
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$0" 0',
+          '${co.path}/fushi/tool/dist_test/worker_run.sh'.replaceAll(r'\', '/'),
+          bin.path.replaceAll(r'\', '/'),
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'DIST_SCRATCH_DIR': sysTmp.path.replaceAll(r'\', '/'),
+          'DIST_SCRATCH_MIN_MB': '1',
+          'FAKE_OUT': out.path.replaceAll(r'\', '/'),
+        }),
       );
-      if (!Platform.isWindows) {
-        Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
-      }
-      final Process p = await Process.start(bash, <String>[
-        '-c',
-        r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
-            r'PATH="$b:$PATH" exec bash "$0" 0',
-        '${co.path}/fushi/tool/dist_test/worker_run.sh'.replaceAll(r'\', '/'),
-        bin.path.replaceAll(r'\', '/'),
-      ]);
       p.stdin.write('test/a_test.dart\n');
       await p.stdin.close();
       final Future<String> err = p.stderr
@@ -442,17 +631,414 @@ void main() {
       await p.stdout.drain<void>();
       final int code = await p.exitCode;
       expect(code, 0, reason: await err);
+    }
 
-      final String seen = File('${state.path}/seen').readAsStringSync().trim();
-      expect(seen, matches(RegExp(r'/\.git/fushi-dist/tmp-\d+$')));
-      expect(
-        state.listSync().where((FileSystemEntity e) => e.path.contains('tmp-')),
-        isEmpty,
-        reason: 'the batch and the stale temp roots must both be gone',
+    String lastSegment(FileSystemEntity e) =>
+        e.uri.pathSegments.lastWhere((String s) => s.isNotEmpty);
+
+    await runBatch();
+    final String seen = File('${out.path}/seen').readAsStringSync().trim();
+    expect(
+      seen,
+      matches(RegExp(r'/systmp/fushi-dist-\d+-\d+/tmp-\d+$')),
+      reason: 'the batch temp root belongs in the scratch dir',
+    );
+    expect(
+      seen.contains('/co/'),
+      isFalse,
+      reason: 'the batch temp root must not be on the checkout',
+    );
+    expect(
+      File('${out.path}/controls').readAsStringSync().trim(),
+      'unset unset',
+      reason:
+          'the tests a batch runs must not inherit DIST_TENURE / '
+          'DIST_CHECKOUT: a suite that runs the worker scripts went to work '
+          'on the real checkout (2026-12-07, self-mac batch exit 143)',
+    );
+    final List<Directory> roots = sysTmp
+        .listSync()
+        .whereType<Directory>()
+        .toList();
+    expect(roots.map(lastSegment), <Matcher>[startsWith('fushi-dist-')]);
+    final Directory root = roots.single;
+    expect(
+      root.listSync(),
+      isEmpty,
+      reason: 'the batch removes its own temp root when it ends',
+    );
+    expect(
+      state.listSync().where(
+        (FileSystemEntity e) => lastSegment(e).startsWith('tmp-'),
+      ),
+      isEmpty,
+      reason: 'a killed batch\'s root at the old place is swept',
+    );
+
+    // A batch killed before its cleanup ran left its root here; the next
+    // batch of this checkout sweeps it and reuses the same directory.
+    final Directory staleNew = Directory('${root.path}/tmp-1')..createSync();
+    File('${staleNew.path}/leak').writeAsStringSync('x');
+    await runBatch();
+    expect(sysTmp.listSync().whereType<Directory>().length, 1);
+    expect(
+      root.listSync(),
+      isEmpty,
+      reason: 'the stale and the batch temp roots must both be gone',
+    );
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('worker_run.sh ends with the exit line of the runner\'s code, says '
+      'when its TMPDIR was gone at the end and which earlier batch\'s temp '
+      'directory it swept (BUG-5973, BUG-5974)', () async {
+    final Directory co = Directory('${home.path}/co');
+    installWorkerScript('worker_run.sh', co);
+    Directory('${co.path}/fushi/test').createSync(recursive: true);
+    File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+    final Directory state = Directory('${co.path}/.git/fushi-dist')
+      ..createSync(recursive: true);
+    Directory('${state.path}/lock').createSync();
+    File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
+    final Directory sysTmp = Directory('${home.path}/systmp')..createSync();
+    // A runner that prints an event, exits FAKE_RC and, with FAKE_RM, takes
+    // its own TMPDIR away as something outside the batch would.
+    final Directory bin = Directory('${co.path}/bin')..createSync();
+    File('${bin.path}/flutter').writeAsStringSync(
+      '#!/usr/bin/env bash\n'
+      // What the work sees of the exit line's nonce: nothing.
+      'echo "nonce=\${DIST_EXIT_NONCE:-}"\n'
+      'echo \'{"type":"done"}\'\n'
+      '[ -n "\${FAKE_RM:-}" ] && rm -rf "\$TMPDIR"\n'
+      'exit "\${FAKE_RC:-0}"\n',
+    );
+    if (!Platform.isWindows) {
+      Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+    }
+    const String sent = '0123456789abcdef0123456789abcdef';
+    const String exit = '$kDistExitMarker $sent';
+    Future<({int code, List<String> out, String err})> runBatch(
+      Map<String, String> fake, {
+      String nonce = sent,
+    }) async {
+      final Process p = await Process.start(
+        bash,
+        <String>[
+          '-c',
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$0" 0',
+          '${co.path}/fushi/tool/dist_test/worker_run.sh'.replaceAll(r'\', '/'),
+          bin.path.replaceAll(r'\', '/'),
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          // The node's declared scratch directory (BUG-5982): TMPDIR is
+          // read only on Windows, /var/tmp is the default elsewhere.
+          'DIST_SCRATCH_DIR': sysTmp.path.replaceAll(r'\', '/'),
+          'DIST_SCRATCH_MIN_MB': '1',
+          'DIST_EXIT_NONCE': nonce,
+          ...fake,
+        }),
       );
+      p.stdin.write('test/a_test.dart\n');
+      await p.stdin.close();
+      final Future<String> err = p.stderr
+          .transform(const SystemEncoding().decoder)
+          .join();
+      final Future<String> out = p.stdout
+          .transform(const SystemEncoding().decoder)
+          .join();
+      return (
+        code: await p.exitCode,
+        out: (await out).trim().split('\n'),
+        err: await err,
+      );
+    }
+
+    final ({int code, List<String> out, String err}) red = await runBatch(
+      <String, String>{'FAKE_RC': '255'},
+    );
+    expect(red.code, 255, reason: red.err);
+    expect(red.out, <String>['nonce=', '{"type":"done"}', '$exit 255']);
+    expect(red.err, isNot(contains(kDistTmpGoneMarker)));
+
+    // The checkout's temp root is there now; an earlier batch's temp dir
+    // left in it is swept by the next batch, which says so.
+    final Directory root = sysTmp.listSync().whereType<Directory>().single;
+    final Directory left = Directory('${root.path}/tmp-999999')..createSync();
+    File(
+      '${left.path}/.fushi-batch',
+    ).writeAsStringSync('pid=999999 started=1\n');
+    // A batch that still runs (here: a process that is alive, stamped as
+    // worker_run.sh stamps its directory) keeps its temp dir, whoever
+    // sweeps (BUG-5973). The trailing `:` keeps bash from exec'ing its
+    // last command: Git Bash's exec is a new Windows process, whose start
+    // time is another than the one stamped.
+    final Process runner = await Process.start(bash, <String>[
+      '-c',
+      r'. "$0"; echo "$$ $(wp_start $$)"; sleep 60; :',
+      '${co.path}/fushi/tool/dist_test/worker_proc.sh'.replaceAll(r'\', '/'),
+    ], environment: workerScriptEnv());
+    addTearDown(runner.kill);
+    final List<String> runnerId =
+        (await runner.stdout.transform(const SystemEncoding().decoder).first)
+            .trim()
+            .split(' ');
+    final Directory live = Directory('${root.path}/tmp-${runnerId[0]}')
+      ..createSync();
+    File(
+      '${live.path}/.fushi-batch',
+    ).writeAsStringSync('pid=${runnerId[0]} start=${runnerId[1]} started=1\n');
+    final ({int code, List<String> out, String err}) gone = await runBatch(
+      <String, String>{'FAKE_RM': '1'},
+    );
+    expect(gone.code, 0, reason: gone.err);
+    expect(gone.out.last, '$exit 0');
+    final String swept = gone.err
+        .split('\n')
+        .singleWhere((String l) => l.startsWith(kDistSweptMarker));
+    expect(swept, contains('/tmp-999999'));
+    expect(swept, contains('pid=999999 started=1'));
+    expect(swept, contains('its process is gone'));
+    expect(
+      live.existsSync(),
+      isTrue,
+      reason: 'a live batch\'s temp dir is not swept',
+    );
+    final String tmpGone = gone.err
+        .split('\n')
+        .singleWhere((String l) => l.startsWith(kDistTmpGoneMarker));
+    expect(tmpGone, contains("the batch's TMPDIR"));
+    expect(left.existsSync(), isFalse);
+
+    // No nonce sent (an older scheduler) or a malformed one: no exit line.
+    for (final String bad in <String>['', 'not-hex']) {
+      final ({int code, List<String> out, String err}) plain = await runBatch(
+        <String, String>{},
+        nonce: bad,
+      );
+      expect(plain.code, 0, reason: plain.err);
+      expect(plain.out, <String>['nonce=', '{"type":"done"}'], reason: bad);
+    }
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test(
+    'worker_run.sh never uses a temp root that is a link or not its own, '
+    'and a refused batch sweeps nothing',
+    () async {
+      // The temp root's name in the shared /tmp is predictable: another
+      // account could plant a symlink there to make the sweep
+      // (`rm -rf <root>/tmp-*`) delete inside the link's target. And the
+      // sweep may only run once the batch holds the checkout: one turned
+      // away must not remove the temp root of the batch that holds it.
+      final Directory co = Directory('${home.path}/co');
+      installWorkerScript('worker_run.sh', co);
+      Directory('${co.path}/fushi/test').createSync(recursive: true);
+      File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+      final Directory state = Directory('${co.path}/.git/fushi-dist')
+        ..createSync(recursive: true);
+      Directory('${state.path}/lock').createSync();
+      final File owner = File('${state.path}/lock/owner')
+        ..writeAsStringSync('$_runA\n');
+      final Directory sysTmp = Directory('${home.path}/systmp')..createSync();
+      final Directory bin = Directory('${co.path}/bin')..createSync();
+      File('${bin.path}/flutter').writeAsStringSync(
+        '#!/usr/bin/env bash\nmkdir "\$TMPDIR/flutter_tools.leak"\n',
+      );
+      Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+      Future<ProcessResult> runBatch() => Process.run(
+        bash,
+        <String>[
+          '-c',
+          r'PATH="$1:$PATH" exec bash "$0" 0 < "$2"',
+          '${co.path}/fushi/tool/dist_test/worker_run.sh',
+          bin.path,
+          (File(
+            '${home.path}/files',
+          )..writeAsStringSync('test/a_test.dart\n')).path,
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'DIST_SCRATCH_DIR': sysTmp.path,
+          'DIST_SCRATCH_MIN_MB': '1',
+        }),
+      );
+
+      // Another account's link sits at the predictable name.
+      // The name worker_run.sh derives: fushi-dist-<uid>-<cksum of the
+      // checkout's physical path>, computed by the same shell tools.
+      final String planted =
+          '${Process.runSync(bash, <String>['-c', r'c=$(cd "$0" && pwd); '
+                  r'printf "fushi-dist-%s-%s" "$(id -u)" '
+                  r'"$(printf %s "$c" | cksum | cut -d" " -f1)"', co.path]).stdout}'
+              .trim();
+      expect(planted, matches(RegExp(r'^fushi-dist-\d+-\d+$')));
+      final Directory victim = Directory('${home.path}/victim')..createSync();
+      File('${victim.path}/tmp-1')
+        ..createSync()
+        ..writeAsStringSync('keep');
+      Link('${sysTmp.path}/$planted').createSync(victim.path);
+
+      ProcessResult r = await runBatch();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File('${victim.path}/tmp-1').existsSync(),
+        isTrue,
+        reason: 'the sweep must not follow a planted link',
+      );
+      final String root = File(
+        '${state.path}/batch-tmp-root',
+      ).readAsStringSync().trim();
+      expect(root, isNot('${sysTmp.path}/$planted'));
+      expect(FileSystemEntity.isLinkSync(root), isFalse);
+      expect(Directory(root).existsSync(), isTrue);
+
+      // Another run holds the checkout now: this batch is turned away and
+      // the holder's temp dirs stay.
+      final Directory live = Directory('$root/tmp-99')..createSync();
+      final Directory liveOld = Directory('${state.path}/tmp-98')..createSync();
+      owner.writeAsStringSync('$_runB\n');
+      r = await runBatch();
+      expect(r.exitCode, 2, reason: '${r.stderr}');
+      expect(live.existsSync(), isTrue, reason: 'refused: swept nothing');
+      expect(liveOld.existsSync(), isTrue, reason: 'refused: swept nothing');
+
+      // Back on its own lock, the next batch reuses the recorded root.
+      owner.writeAsStringSync('$_runA\n');
+      r = await runBatch();
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File('${state.path}/batch-tmp-root').readAsStringSync().trim(),
+        root,
+      );
+      expect(Directory(root).listSync(), isEmpty);
     },
+    skip: Platform.isWindows
+        ? 'POSIX: the shared /tmp and its symlinks (Windows uses %TEMP%)'
+        : false,
     timeout: const Timeout(Duration(seconds: 60)),
   );
+
+  group('worker_run.sh scratch directory (BUG-5982)', () {
+    // The node declares where batches' scratch goes; it is never guessed
+    // from TMPDIR / /tmp (self-linux's /tmp: a tmpfs with a per-user quota
+    // the kernels went past, 14 suites failed to load).
+    late Directory co;
+    late Directory state;
+    late Directory bin;
+    late Directory userHome;
+    setUp(() {
+      co = Directory('${home.path}/co');
+      installWorkerScript('worker_run.sh', co);
+      Directory('${co.path}/fushi/test').createSync(recursive: true);
+      File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
+      state = Directory('${co.path}/.git/fushi-dist')
+        ..createSync(recursive: true);
+      Directory('${state.path}/lock').createSync();
+      File('${state.path}/lock/owner').writeAsStringSync('$_runA\n');
+      bin = Directory('${co.path}/bin')..createSync();
+      File('${bin.path}/flutter').writeAsStringSync(
+        '#!/usr/bin/env bash\necho "\$TMPDIR" > "\$HOME/seen"\n',
+      );
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+      }
+      userHome = Directory('${home.path}/user')..createSync();
+    });
+
+    String slash(String p) => p.replaceAll(r'\', '/');
+
+    Future<ProcessResult> runBatch(Map<String, String> env) async {
+      final Process p = await Process.start(
+        bash,
+        <String>[
+          '-c',
+          r'b=$1; command -v cygpath > /dev/null && b=$(cygpath -u "$b"); '
+              r'PATH="$b:$PATH" exec bash "$0" 0',
+          slash('${co.path}/fushi/tool/dist_test/worker_run.sh'),
+          slash(bin.path),
+        ],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_TENURE': _runA,
+          'HOME': slash(userHome.path),
+          ...env,
+        }),
+      );
+      p.stdin.write('test/a_test.dart\n');
+      await p.stdin.close();
+      final Future<String> out = p.stdout
+          .transform(const SystemEncoding().decoder)
+          .join();
+      final Future<String> err = p.stderr
+          .transform(const SystemEncoding().decoder)
+          .join();
+      return ProcessResult(p.pid, await p.exitCode, await out, await err);
+    }
+
+    test('comes from ~/.fushi-dist/scratch-dir; a missing one, or one short '
+        'of DIST_SCRATCH_MIN_MB, refuses the batch before it starts', () async {
+      final Directory scratch = Directory('${home.path}/scratch')..createSync();
+      final File setting = File('${userHome.path}/.fushi-dist/scratch-dir')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('${slash(scratch.path)}\n');
+
+      ProcessResult r = await runBatch(<String, String>{
+        'DIST_SCRATCH_MIN_MB': '1',
+      });
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(
+        File('${userHome.path}/seen').readAsStringSync().trim(),
+        matches(RegExp(r'/scratch/fushi-dist-\d+-\d+/tmp-\d+$')),
+      );
+
+      // Short of space: refused before anything ran, and nothing swept.
+      final String root = File(
+        '${state.path}/batch-tmp-root',
+      ).readAsStringSync().trim();
+      final Directory live = Directory('$root/tmp-99')..createSync();
+      r = await runBatch(<String, String>{'DIST_SCRATCH_MIN_MB': '999999999'});
+      expect(r.exitCode, 2, reason: '${r.stderr}');
+      expect(
+        '${r.stderr}'.trim().split('\n').last,
+        allOf(startsWith('error: scratch directory '), contains('MB free')),
+      );
+      expect(live.existsSync(), isTrue, reason: 'refused: swept nothing');
+
+      // Declared but not there.
+      setting.writeAsStringSync('${slash(home.path)}/no-such-dir\n');
+      r = await runBatch(<String, String>{'DIST_SCRATCH_MIN_MB': '1'});
+      expect(r.exitCode, 2, reason: '${r.stderr}');
+      expect(
+        '${r.stderr}'.trim().split('\n').last,
+        allOf(startsWith('error: scratch directory '), contains('no-such-dir')),
+      );
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    test(
+      'a tmpfs is refused before the batch starts',
+      () async {
+        final ProcessResult r = await runBatch(<String, String>{
+          'DIST_SCRATCH_DIR': '/dev/shm',
+          'DIST_SCRATCH_MIN_MB': '1',
+        });
+        expect(r.exitCode, 2, reason: '${r.stderr}');
+        expect(
+          '${r.stderr}'.trim().split('\n').last,
+          allOf(startsWith('error: scratch directory '), contains('tmpfs')),
+        );
+      },
+      // The kernel's mount table (`<device> <mount point> <type> ...`), not
+      // a program (`stat` is no worker's registered tool,
+      // dist_host_exe_guard_test.dart); the platform check stays on skip:
+      // itself, where the dispatcher reads it (dist_platform_gate_guard).
+      skip:
+          Platform.isLinux &&
+              File(
+                '/proc/self/mounts',
+              ).readAsStringSync().contains(' /dev/shm tmpfs ')
+          ? false
+          : 'Linux with /dev/shm on tmpfs only',
+    );
+  });
 
   test(
     'worker_kill.sh takes down a batch whose processes ignore TERM',
@@ -460,14 +1046,9 @@ void main() {
       // The flutter tool merging coverage handles TERM only minutes later; a
       // timed-out batch must not run on at the owner's expense.
       final Directory co = Directory('${home.path}/co');
-      Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
+      installWorkerScript('worker_kill.sh', co);
       final Directory state = Directory('${co.path}/.git/fushi-dist')
         ..createSync(recursive: true);
-      for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
-        File(
-          'tool/dist_test/$f',
-        ).copySync('${co.path}/fushi/tool/dist_test/$f');
-      }
       // Like worker_run.sh: the holder record (itself and its child), a
       // TERM trap that clears it; the test tree under it ignores TERM (and
       // so does its child).
@@ -484,7 +1065,7 @@ wait "\$pid"
       final Process runner = await Process.start(bash, <String>[
         '${co.path}/runner.sh',
         state.path,
-      ]);
+      ], environment: workerScriptEnv());
       final File runPid = File('${state.path}/child');
       while (!runPid.existsSync() || runPid.readAsStringSync().trim().isEmpty) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -496,7 +1077,7 @@ wait "\$pid"
 
       final ProcessResult r = Process.runSync(bash, <String>[
         '${co.path}/fushi/tool/dist_test/worker_kill.sh',
-      ]);
+      ], environment: workerScriptEnv());
       expect(r.exitCode, 0, reason: '${r.stderr}');
       await runner.exitCode.timeout(const Duration(seconds: 5));
       for (final String pid in <String>[leaf, sleeper]) {
@@ -522,17 +1103,43 @@ wait "\$pid"
   );
 
   group('worker_analyze.sh', () {
-    /// Runs it in this checkout with [paths] on stdin; it must refuse before
-    /// flutter starts.
+    /// A checkout of its own with the packages the requests name, locked by
+    /// run A: a work is a step of the run its lock is for (worker_proc.sh
+    /// wp_claim).
+    late String co;
+    setUp(() {
+      co = '${workerHome()}/co';
+      for (final String d in <String>[
+        'fushi/lib',
+        'packages/fushi_engine/lib',
+        'packages/fushi_core/lib',
+        '.git/fushi-dist/lock',
+      ]) {
+        Directory('$co/$d').createSync(recursive: true);
+      }
+      for (final String p in <String>['fushi', 'packages/fushi_engine']) {
+        File('$co/$p/pubspec.yaml').writeAsStringSync('name: x\n');
+      }
+      File('$co/.git/fushi-dist/lock/owner').writeAsStringSync('$_runA\n');
+    });
+
+    /// Runs this checkout's worker_analyze.sh on [co] with [lines] on stdin
+    /// and [environment].
     Future<ProcessResult> analyze(
-      List<String> paths, {
+      List<String> lines, {
       List<String> options = const <String>[],
+      Map<String, String> environment = const <String, String>{},
     }) async {
-      final Process p = await Process.start(bash, <String>[
-        'tool/dist_test/worker_analyze.sh',
-        ...options,
-      ]);
-      p.stdin.write(paths.map((String l) => '$l\n').join());
+      final Process p = await Process.start(
+        bash,
+        <String>['tool/dist_test/worker_analyze.sh', ...options],
+        environment: workerScriptEnv(<String, String>{
+          'DIST_CHECKOUT': co,
+          'DIST_TENURE': _runA,
+          ...environment,
+        }),
+      );
+      p.stdin.write(lines.map((String l) => '$l\n').join());
       await p.stdin.close();
       final Future<String> out = p.stdout
           .transform(const SystemEncoding().decoder)
@@ -543,24 +1150,108 @@ wait "\$pid"
       return ProcessResult(p.pid, await p.exitCode, await out, await err);
     }
 
-    test('refuses paths outside the app sources and unknown options', () async {
-      for (final String bad in <String>[
-        '../secrets',
-        'lib/../../x',
-        '/etc',
-        'android/app',
-        'lib/a b.dart',
-        r'lib/$(touch x)',
-        'lib/no_such_file_xyz.dart',
+    test('refuses other requests, paths outside fushi/ and packages/*/, '
+        'unknown options -- before any analyzer starts', () async {
+      for (final List<String> bad in <List<String>>[
+        <String>['lib/main.dart'],
+        <String>[''],
+        <String>['bash fushi'],
+        <String>['dart fushi/android'],
+        <String>['dart packages/no_such_package_xyz'],
+        <String>['dart fushi', '../secrets'],
+        <String>['dart fushi', 'fushi/lib/../../x'],
+        <String>['dart fushi', '/etc'],
+        <String>['dart fushi', 'tool/heavy.dart'],
+        <String>['dart fushi', 'fushi/.dart_tool'],
+        <String>['dart fushi', 'fushi/lib/a b.dart'],
+        <String>['dart fushi', r'fushi/lib/$(touch x)'],
+        <String>['dart fushi', 'fushi/lib/no_such_file_xyz.dart'],
       ]) {
-        final ProcessResult r = await analyze(<String>[bad]);
+        final ProcessResult r = await analyze(bad);
         expect(r.exitCode, 2, reason: '$bad\n${r.stderr}');
       }
       final ProcessResult opt = await analyze(
-        const <String>[],
+        const <String>['flutter fushi'],
         options: <String>['--write=x'],
       );
       expect(opt.exitCode, 2, reason: '${opt.stderr}');
+    });
+
+    test('runs the analyzer as typed from its directory, paths relative to it, '
+        'and exits with its code', () async {
+      final Directory bin = Directory.systemTemp.createTempSync(
+        'fushi_analyze_bin_',
+      );
+      addTearDown(() => bin.deleteSync(recursive: true));
+      // Stand-ins for the SDK's flutter and dart: say where they run and
+      // with what, and exit with FAKE_RC.
+      for (final String name in <String>['flutter', 'dart']) {
+        File('${bin.path}/$name').writeAsStringSync(
+          '#!/usr/bin/env bash\n'
+          'echo "$name \$(basename "\$(dirname "\$PWD")")/'
+          '\$(basename "\$PWD") \$*"\n'
+          // A red analyze says its verdict on stderr (flutter_tools' tool
+          // exit).
+          'echo "1 issue found. (ran in 0.1s)" >&2\n'
+          'exit "\${FAKE_RC:-0}"\n',
+        );
+      }
+      if (!Platform.isWindows) {
+        Process.runSync('chmod', <String>['+x', '${bin.path}/flutter']);
+        Process.runSync('chmod', <String>['+x', '${bin.path}/dart']);
+      }
+      final String pathKey = Platform.environment.keys.firstWhere(
+        (String k) => k.toUpperCase() == 'PATH',
+        orElse: () => 'PATH',
+      );
+      final String pathNow = Platform.environment[pathKey] ?? '';
+      Future<ProcessResult> fake(List<String> lines, int rc) => analyze(
+        lines,
+        options: <String>['--fatal-infos'],
+        environment: <String, String>{
+          pathKey: Platform.isWindows
+              ? '${bin.path};$pathNow'
+              : '${bin.path}:$pathNow',
+          'FAKE_RC': '$rc',
+          'DIST_EXIT_NONCE': '0123456789abcdef',
+        },
+      );
+
+      final ProcessResult d = await fake(<String>[
+        'dart packages/fushi_engine',
+        'packages/fushi_core/lib',
+        'packages/fushi_engine/lib',
+        'packages/fushi_engine',
+      ], 3);
+      expect(d.exitCode, 3, reason: '${d.stderr}');
+      final List<String> dOut = (d.stdout as String).trim().split('\n');
+      // The last line says the analyzer's exit code (worker_proc.sh
+      // wp_exit, BUG-5974), after everything it printed.
+      expect(dOut.removeLast(), '$kDistExitMarker 0123456789abcdef 3');
+      expect(
+        dOut[dOut.length - 2],
+        'dart packages/fushi_engine analyze --fatal-infos ../../packages/fushi_core/lib '
+        'lib .',
+      );
+      expect(
+        dOut.last,
+        '1 issue found. (ran in 0.1s)',
+        reason:
+            'the analyzer\'s stderr is part of the work\'s output, in order: '
+            'the asking machine hears stdout only',
+      );
+
+      final ProcessResult f = await fake(<String>[
+        'flutter packages/fushi_engine',
+      ], 1);
+      expect(f.exitCode, 1, reason: '${f.stderr}');
+      final List<String> fOut = (f.stdout as String).trim().split('\n');
+      expect(fOut.removeLast(), '$kDistExitMarker 0123456789abcdef 1');
+      expect(
+        fOut[fOut.length - 2],
+        'flutter packages/fushi_engine analyze --no-pub --fatal-infos',
+      );
+      expect(fOut.last, '1 issue found. (ran in 0.1s)');
     });
   });
 }

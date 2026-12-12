@@ -95,7 +95,7 @@ Widget _host({
   bool tapLooksUp = false,
   bool Function(int buttons)? isSeekPointer,
   KaraokeLyricsCursor? cursor,
-  bool blurInactive = true,
+  KaraokeInactiveLines inactiveLines = KaraokeInactiveLines.blur,
 }) => MaterialApp(
   home: MediaQuery(
     data: MediaQueryData(
@@ -117,7 +117,7 @@ Widget _host({
           cursor: cursor,
           appearance: KaraokeLyricsAppearance(
             fontSize: 24,
-            blurInactive: blurInactive,
+            inactiveLines: inactiveLines,
           ),
         ),
       ),
@@ -419,9 +419,7 @@ void main() {
     });
 
     // GitHub #3354：学习时要看清上一句 / 下一句，「非当前行模糊」可关。
-    testWidgets('blurInactive：开时非当前行模糊，关时没有任何一行模糊', (
-      WidgetTester tester,
-    ) async {
+    testWidgets('非当前行：模糊时非当前行模糊，清晰时没有任何一行模糊', (WidgetTester tester) async {
       final _Clock clock = _Clock()..ms = 1100;
       List<ImageFiltered> filters() => tester
           .widgetList<ImageFiltered>(
@@ -448,7 +446,7 @@ void main() {
           timeline: _timeline(),
           clock: clock,
           playing: false,
-          blurInactive: false,
+          inactiveLines: KaraokeInactiveLines.clear,
         ),
       );
       await tester.pump(const Duration(seconds: 1));

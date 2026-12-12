@@ -17,7 +17,23 @@ class Audiobook {
   String? audioRoot;
 
   /// 手动选择的音频文件路径列表。files 模式下非 null，folder 模式下为 null。
+  ///
+  /// 这是 [storedAudioPaths] 在本机的视图（读出时由根注册表解析，下标不变，本机解析
+  /// 不了的元素是空串）；新建的书由调用方填刚落盘的本机路径。改已有书的音频列走仓库的
+  /// 专门入口，**不得**把这份视图写回库。
   List<String>? audioPaths;
+
+  /// 库里登记的音频路径（`audio_paths_json` 的原值）；读出的书才有，新建的书为 null。
+  /// 认「同一组音频」（关提示、比对暂存）比它，不比本机视图。
+  List<StoredPathElement>? storedAudioPaths;
+
+  /// 库里的 `audio_root` 原值；读出的书才有，新建的书为 null。旧目录模式落表后它只当
+  /// 「这份文件列表来自目录扫描」的标记（[audioFromFolderScan]），不再参与解析播放文件。
+  StoredPath? storedAudioRoot;
+
+  /// 文件列表来自目录扫描（行上带 `audio_root`）：删除本地文件一个都不给删
+  /// （`audiobook_local_files.dart` 判据 2）。看库里原值，不看本机能不能解析。
+  bool get audioFromFolderScan => storedAudioRoot != null;
 
   List<String>? get audioPathsInCueOrder {
     final List<String>? paths = audioPaths;
@@ -51,13 +67,6 @@ class Audiobook {
   /// partial/failed 时的人话解释，直接展示给用户（"3 章 SMIL fragment
   /// 找不到"，"EPUB 数据库未就绪" 等）。
   String? healthReason;
-
-  /// PR8b "Follow audio" 开关的持久化状态。
-  ///
-  /// null / false：OFF —— cue 跨章时弹 pill "→ 第 N 章"，用户手点才跳。
-  /// true：ON —— cue 跨章时自动调 __ttuGoToSection；用户手动翻页触发
-  /// auto-off 回到 false。nullable 是为了旧记录读出来默认 OFF，不需迁移。
-  bool? followAudio;
 }
 
 /// 一条 cue 的逐 token 发射时间：[tokens] 拼接即 cue 的听写文本，

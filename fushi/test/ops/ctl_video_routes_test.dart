@@ -25,6 +25,8 @@ import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart';
 
+import 'package:fushi/src/ops/ctl_video_discovery_routes.dart'
+    show VideoResourceLearningFit, rankVideoResourcesForLearning;
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -128,14 +130,6 @@ void main() {
       expect(
         first('POST', '/api/admin/video/relations/refresh')?.pattern,
         '/api/admin/video/relations/refresh',
-      );
-      expect(
-        first('GET', '/api/admin/video/discovery/works/vw3/resources')?.pattern,
-        '/api/admin/video/discovery/works/:id/resources',
-      );
-      expect(
-        first('POST', '/api/admin/video/discovery/acquire')?.pattern,
-        '/api/admin/video/discovery/acquire',
       );
     });
   });
@@ -392,6 +386,7 @@ void main() {
       id: id,
       label: 'source-$id',
       mediaKind: 'video',
+      lastScanId: 0,
       transport: 'local',
       rootPath: 'D:/source-$id',
       recursive: true,

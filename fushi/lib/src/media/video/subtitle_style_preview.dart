@@ -6,11 +6,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_clip_subtitle_image.dart'
     show kClipSubtitleMaxWidthFraction;
+import 'package:fushi/src/media/video/video_orientation_policy.dart'
+    show VideoPortraitLayoutKind, resolveVideoPortraitLayout;
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart' show isMobilePlatform;
 
 /// 预览里的日文示例台词。字幕查词 / 制卡的内容语言是日文，示例用日文才能看出
 /// 字体回退链、字重与投影在假名 / 汉字上的真实效果；不随界面语言翻译。
@@ -77,6 +81,7 @@ class SubtitleStylePreview extends StatefulWidget {
 
 class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
   AppModel? _appModel;
+  PreferencesRepository? _prefs;
   Listenable? _listenable;
 
   @override
@@ -87,11 +92,13 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
         ProviderScope.containerOf(context, listen: false).read(appProvider);
     if (!identical(appModel, _appModel)) {
       _appModel = appModel;
+      final PreferencesRepository prefs = appModel.prefsRepo;
+      _prefs = prefs;
       // 偏好落盘（PreferencesRepository 通知）、字幕字体换了（AppModel 通知）、
       // 滑条拖动中的预览态，三者任一变化都重画。
       _listenable = Listenable.merge(<Listenable>[
         appModel,
-        appModel.prefsRepo,
+        prefs,
         videoSubtitleStyleDraft,
       ]);
     }
@@ -106,9 +113,9 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
         context,
         style:
             videoSubtitleStyleDraft.value ??
-            VideoSubtitleStyle.decode(appModel.videoSubtitleStyle),
+            VideoSubtitleStyle.decode(_prefs!.videoSubtitleStyle),
         fontFamily: appModel.subtitleFontFamily,
-        uiScale: widget.uiScale ?? appModel.appUiScale,
+        uiScale: widget.uiScale ?? appModel.themeNotifier.appUiScale,
       ),
     );
   }
@@ -119,13 +126,8 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
     required String? fontFamily,
     required double uiScale,
   }) {
-    final bool glass = isGlassDesign(context);
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    // 外框：Apple = 分组卡底色（secondarySystemGroupedBackground），MD3 =
-    // surfaceContainerLow。画面本身恒为深色模拟画面，不随主题。
-    final Color frameColor = glass
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : cs.surfaceContainerLow;
+    // 外框：[FushiRoleColors.groupedSurfaceLow]。画面本身恒为深色模拟画面，不随主题。
+    final Color frameColor = FushiRoleColors.of(context).groupedSurfaceLow;
     final Widget screen = _buildScreen(
       context,
       style: style,
@@ -184,6 +186,7 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
     final double fontSize = videoSubtitleEffectiveFontSize(
       style.fontSize,
       window.isEmpty ? area : window,
+      surface: _subtitleSurfaceIn(window, area),
     );
     final ColorScheme cs = Theme.of(context).colorScheme;
     // 颜色 null（TODO-051 之前的旧数据）的回退与播放页一致：正文固定白（#2312）、
@@ -346,6 +349,21 @@ class _SubtitleStylePreviewState extends State<SubtitleStylePreview> {
       padding.clamp(0, kVideoSubtitleMaxPadding).toDouble();
 
   /// 当前窗口里一段 16:9 视频（contain）会占的显示区。
+  /// 播放页上字幕层所在的那块画面：手机竖屏学习版式里是视频条（= 预览画布 [area]，
+  /// 字号与视频条同比缩小），其余情况字幕层铺满整个窗口。判据与播放页同一个
+  /// [resolveVideoPortraitLayout]（预览没有片源，按 16:9 算）。
+  Size _subtitleSurfaceIn(Size window, Size area) {
+    if (window.isEmpty) return area;
+    final VideoPortraitLayoutKind kind = resolveVideoPortraitLayout(
+      mobile: isMobilePlatform,
+      screen: window,
+      videoAspectRatio: null,
+      showSubtitleList: _prefs!.videoPortraitSubtitleList,
+      miniSurface: false,
+    );
+    return kind == VideoPortraitLayoutKind.none ? window : area;
+  }
+
   static Size _videoAreaIn(Size window) {
     if (window.isEmpty) return _kFallbackVideoArea;
     final double width = window.width;

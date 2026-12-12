@@ -24,8 +24,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
 
+import '../helpers/memory_prefs.dart' show unwiredTestDatabase;
 import '../helpers/test_platform_services.dart';
+import '../helpers/no_background_update_checks.dart';
+import '../helpers/book_stream_overrides.dart';
 
 class _HostAppModel extends AppModel {
   _HostAppModel(this._dir) : super(testPlatformServices());
@@ -53,10 +57,42 @@ class _HostAppModel extends AppModel {
   Locale get appLocale => const Locale('en');
 
   @override
-  void startUpdateChecks() {}
+  AppUpdatesHost get appUpdates => _appUpdates;
+  late final AppUpdatesHost _appUpdates = NoBackgroundUpdateChecks(
+    super.appUpdates,
+  );
 
   @override
   bool get isDatabaseOpen => true;
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _HostAppModelDict _unwiredDict = _HostAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _HostAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_HostAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _HostAppModelDict extends DictionaryRepository {
+  _HostAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
 
   // 查词教程挑练习句子时读已装词典：本用例没有词典仓库。
   @override
@@ -108,6 +144,7 @@ Future<_HostAppModel> _pumpWizard(
         // 欢迎页的库页布局选择卡（#3515）用书架封面作预览，订阅 fushiBooksProvider；
         // 真库的 drift 流查询在 fake async 里既取不回来、拆树时又留下零延迟
         // 定时器。全新安装书架本就是空的。
+        completedEpubBookKeysOneShotOverride(),
         fushiBooksProvider.overrideWith(
           (ref, language) async => const <MediaItem>[],
         ),

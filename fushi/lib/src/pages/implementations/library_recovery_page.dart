@@ -12,7 +12,7 @@ import 'package:share_plus/share_plus.dart' show XFile;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/storage/orphan_book_recovery.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
@@ -25,6 +25,8 @@ import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
         kRestorePointReasonSyncDownload;
 import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart'
     show autoBackupErrorText;
+import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart'
+    show autoBackupSupportsCustomFolder;
 import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart';
 import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
 import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart'
@@ -141,9 +143,8 @@ class AppRestorePointsHost implements RestorePointsHost {
 
   @override
   List<RestorePointEntry> listEntries() {
-    final String? folder = app.autoBackupSettings.effectiveFolder(
-      supportsCustomFolder:
-          Platform.isWindows || Platform.isMacOS || Platform.isLinux,
+    final String? folder = app.autoBackup.settings.effectiveFolder(
+      supportsCustomFolder: autoBackupSupportsCustomFolder,
     );
     return listRestorePointEntries(
       dbDirectory: app.databaseDirectory.path,
@@ -172,31 +173,33 @@ class AppRestorePointsHost implements RestorePointsHost {
 
   @override
   Future<bool> export(RestorePointEntry entry) async {
-    final String? source = restorePointExportSource(entry);
-    if (source == null) {
-      throw StateError('restore point ${entry.id} has nothing to export');
-    }
-    final String name = restorePointExportFileName(entry);
-    final bool zip = name.endsWith('.zip');
-    if (Platform.isAndroid || Platform.isIOS) {
-      final bool shown = await FushiShare.shareFiles(<XFile>[
-        XFile(
-          source,
-          name: name,
-          mimeType: zip ? 'application/zip' : 'application/octet-stream',
-        ),
-      ], subject: name);
-      if (!shown) throw StateError('the share sheet did not open');
+    // 离开设备的一律是剥过凭据 / 设备本地数据的文件（原始库先剥副本，zip 本来就剥过）。
+    final RestorePointExportFile file = await prepareRestorePointExport(entry);
+    try {
+      final String name = restorePointExportFileName(entry);
+      final bool zip = name.endsWith('.zip');
+      if (Platform.isAndroid || Platform.isIOS) {
+        final bool shown = await FushiShare.shareFiles(<XFile>[
+          XFile(
+            file.path,
+            name: name,
+            mimeType: zip ? 'application/zip' : 'application/octet-stream',
+          ),
+        ], subject: name);
+        if (!shown) throw StateError('the share sheet did not open');
+        return true;
+      }
+      // 保存框只按文件名（带扩展名）落盘，不传 FileType.custom（BUG-2099 守卫：custom 只减不增）。
+      final String? savePath = await FilePicker.platform.saveFile(
+        dialogTitle: t.restore_points_action_export,
+        fileName: name,
+      );
+      if (savePath == null) return false;
+      await File(file.path).copy(savePath);
       return true;
+    } finally {
+      await file.dispose();
     }
-    // 保存框只按文件名（带扩展名）落盘，不传 FileType.custom（BUG-2099 守卫：custom 只减不增）。
-    final String? savePath = await FilePicker.platform.saveFile(
-      dialogTitle: t.restore_points_action_export,
-      fileName: name,
-    );
-    if (savePath == null) return false;
-    await File(source).copy(savePath);
-    return true;
   }
 
   @override
@@ -211,7 +214,7 @@ class AppRestorePointsHost implements RestorePointsHost {
       switch (kind) {
         AutoBackupMirrorKind.folder => app.autoBackup.mirrorFolder()?.label,
         AutoBackupMirrorKind.cloud =>
-          app.autoBackupSettings.cloudCopies
+          app.autoBackup.settings.cloudCopies
               ? await app.autoBackup.host.cloudBackendLabel()
               : null,
       };
@@ -491,7 +494,7 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
         }
       });
       unawaited(_loadAllCopies());
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('RestorePointsPage.load', e, st);
       if (!mounted) return;
       setState(() {

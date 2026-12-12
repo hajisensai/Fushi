@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/settings/glass_settings_renderer.dart';
 import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -17,7 +17,6 @@ import 'package:fushi/src/utils/components/settings_section_anchor.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_strings.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -116,10 +115,7 @@ class _WebBrowserSettingsPageState extends ConsumerState<WebBrowserSettingsPage>
 
   @override
   Widget build(BuildContext context) {
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: ref.read(appProvider),
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final SettingsRenderer renderer = resolveSettingsRenderer(context);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -179,7 +175,6 @@ class _TwoPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
     final Duration switchDuration = fushiMotionDuration(
       context,
       FushiMotion.medium,
@@ -213,7 +208,7 @@ class _TwoPane extends StatelessWidget {
                 bottom:
                     tokens.spacing.page + MediaQuery.of(context).padding.bottom,
               ),
-              children: _navChildren(context, tokens, glass),
+              children: _navChildren(context, tokens),
             ),
           ),
         ),
@@ -233,11 +228,7 @@ class _TwoPane extends StatelessWidget {
     );
   }
 
-  List<Widget> _navChildren(
-    BuildContext context,
-    FushiDesignTokens tokens,
-    bool glass,
-  ) {
+  List<Widget> _navChildren(BuildContext context, FushiDesignTokens tokens) {
     final ThemeData theme = Theme.of(context);
     final List<Widget> out = <Widget>[];
     int index = 0;
@@ -275,19 +266,20 @@ class _TwoPane extends StatelessWidget {
         FushiStaggeredEntrance(
           key: ValueKey<WebBrowserSettingsGroup>(g),
           index: index++,
-          child: glass
-              ? GlassSettingsSidebarRow(
-                  icon: icon,
-                  title: title,
-                  selected: isSelected,
-                  onTap: tap,
-                )
-              : Md3SettingsNavRow(
-                  icon: icon,
-                  title: title,
-                  selected: isSelected,
-                  onTap: tap,
-                ),
+          child: FushiSkinSwitch(
+            apple: (BuildContext _) => GlassSettingsSidebarRow(
+              icon: icon,
+              title: title,
+              selected: isSelected,
+              onTap: tap,
+            ),
+            material: (BuildContext _) => Md3SettingsNavRow(
+              icon: icon,
+              title: title,
+              selected: isSelected,
+              onTap: tap,
+            ),
+          ),
         ),
       );
     }

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderStack;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/popup_document_skin.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
@@ -56,7 +58,7 @@ class SourceLookupHighlight {
 /// 三个坐标系必须对齐，少一个都会画歪：
 ///   1. [tappedGraphemeIndex] 是**本条渲染的字素簇**下标（用户点的那个字）；
 ///   2. [matchedUnits]（`lookupHighlightCharCount` / `bestLength`）是 **UTF-16 code
-///      unit** 数，且以 `normalizeSearchTerm` **剥掉句首标点之后**的串为坐标系；
+///      unit** 数，且以 `normalizeLookupTerm` **剥掉句首标点之后**的串为坐标系；
 ///   3. [leadingStripUnits]（`AppModel.lookupLeadingStripUnits`）就是那段被剥掉的
 ///      句首长度——不右移它，高亮会左吞进句首括号、右缺词尾（BUG-773 同一个坑）。
 ///
@@ -183,6 +185,15 @@ int sourceGraphemeIndexOfUnit(String text, int unitIndex) {
   return index - 1;
 }
 
+/// 源文本条上逐个可点的字（字素簇）：`text.trim()` 按查词输入上限截断。
+///
+/// 应用内的 [SourceLookupTextPanel] 与应用外覆盖窗的源文本条（popup.js 只按这份
+/// 序列逐字渲染、回报下标，自己不切分）都从这里取，[sourceLookupSuffixAt] 的下标也
+/// 落在这份序列上——三处同一坐标系。
+List<String> sourceLookupStripGraphemes(String text) =>
+    // BUG-442：渲染与点字同一上限，可点字符与后缀一一对应。
+    text.trim().characters.take(kMaxLookupInputChars).toList(growable: false);
+
 /// 源文本条上点第 [graphemeIndex] 个字时要查的后缀与实际起点（字素簇下标）。
 ///
 /// 与 [SourceLookupTextPanel] 的点字同一规则：按查词输入上限截断，拉丁单词从词首
@@ -191,12 +202,7 @@ int sourceGraphemeIndexOfUnit(String text, int unitIndex) {
   String text,
   int graphemeIndex,
 ) {
-  // BUG-442：与渲染同一上限——后缀从截断后的字符序列取，与可点字符一一对应。
-  final List<String> capped = text
-      .trim()
-      .characters
-      .take(kMaxLookupInputChars)
-      .toList();
+  final List<String> capped = sourceLookupStripGraphemes(text);
   if (graphemeIndex < 0 || graphemeIndex >= capped.length) return null;
   int start = graphemeIndex;
   if (isLatinWordGrapheme(capped[start])) {
@@ -270,7 +276,6 @@ class SourceLookupTextPanel extends StatefulWidget {
     this.dictionaryHeadwordScale = 1.0,
     this.globalCoordinates = false,
     this.highlight,
-    this.tonalHighlight = false,
     this.revealHighlight = false,
     this.initialCharIndex = -1,
   });
@@ -304,12 +309,14 @@ class SourceLookupTextPanel extends StatefulWidget {
   /// 迟到的结果就不会盖到用户后来点的那个字上。
   final SourceLookupHighlight? highlight;
 
-  /// 命中高亮走 M3E tonal 口径：`primaryContainer` 底 + `onPrimaryContainer` 字、
-  /// 整词两端收成胶囊圆角。宿主按设计系统传：Material（非玻璃 / 非墨水屏）时 WebView
-  /// 挂 `html.fushi-m3e`，popup.css 让卡内命中同样走 primaryContainer，本条必须同为
-  /// true；false 是与 `--fushi-primary-highlight`（主色 35%）同色的非 M3E 口径。
-  /// 同一次查词的源文本条与结果卡同色（用户 2026-10-10 拍板）。
-  final bool tonalHighlight;
+  /// 命中高亮是否走 M3E tonal 口径（`primaryContainer` 底 + `onPrimaryContainer` 字、
+  /// 整词两端收成胶囊圆角）：与查词结果 WebView 挂不挂 `html.fushi-m3e` 同一判据
+  /// （[popupDocumentM3eLayer]），popup.css 在该层让卡内命中同样走 primaryContainer；
+  /// 否则是与 `--fushi-primary-highlight`（主色 35%）同色的非 M3E 口径。同一次查词
+  /// 的源文本条与结果卡同色（用户 2026-10-10 拍板，BUG-3267）——由本组件按主题
+  /// 自己判，宿主不传，两个宿主不会各判各的。
+  static bool tonalHighlightOf(BuildContext context) =>
+      popupDocumentM3eLayer(Theme.of(context), eink: isEinkTheme(context));
 
   /// TODO-617: [onLookup] reports the tapped char rect in **screen (global)**
   /// coordinates instead of [coordinateSpaceKey]-local. The home dictionary tab
@@ -383,10 +390,7 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     // 文本（成千上万码点）会在构建期产出巨量 widget → 主 isolate OOM / 引擎崩溃。
     // 硬兜底：只渲染前 kMaxLookupInputChars 个可点字符（上游通常已截断，这里是
     // 即便上游漏截断也永不爆的最后防线）。截断后的文本同时作为 _lookupAt 的后缀真值。
-    final List<String> allChars = trimmed.characters.toList(growable: false);
-    final List<String> chars = allChars.length > kMaxLookupInputChars
-        ? allChars.sublist(0, kMaxLookupInputChars)
-        : allChars;
+    final List<String> chars = sourceLookupStripGraphemes(trimmed);
     // 每个字符是独立可点 span，逐字保持原有点击/Shift 悬停查词行为。
     final TextStyle charStyle = _dictionaryHeadwordTextStyle(
       context,
@@ -395,13 +399,14 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     // `html.fushi-m3e` 段的 primaryContainer，否则是 `--fushi-primary-highlight`
     // （`popup_theme_css.dart` 的 `cssRgba035(scheme.primary)`）。源文本条与弹窗
     // 卡片是同一次查词的两个可见面，底色不同会让用户以为是两种不同的标记。
-    final Color highlightColor = widget.tonalHighlight
+    final bool tonalHighlight = SourceLookupTextPanel.tonalHighlightOf(context);
+    final Color highlightColor = tonalHighlight
         ? theme.colorScheme.primaryContainer
         : theme.colorScheme.primary.withValues(alpha: 0.35);
-    final Radius highlightCorner = widget.tonalHighlight
+    final Radius highlightCorner = tonalHighlight
         ? const Radius.circular(10)
         : FushiDesignTokens.of(context).radii.chipCorner;
-    final TextStyle litStyle = widget.tonalHighlight
+    final TextStyle litStyle = tonalHighlight
         ? charStyle.copyWith(color: theme.colorScheme.onPrimaryContainer)
         : charStyle;
     // 逐字给底框而不是一个整块 Rect：本条是 Wrap，命中段跨行时整块 Rect 画不出来，

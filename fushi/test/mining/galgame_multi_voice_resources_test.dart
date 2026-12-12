@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show isSelfSynchronizingSentenceAudioExtension;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
@@ -603,12 +605,14 @@ void main() {
   });
 
   group('多段音频合成', () {
-    test('只有自同步容器（ADTS/.aac）允许字节接续', () {
-      expect(isSelfSynchronizingAudioContainer('aac'), isTrue);
-      expect(isSelfSynchronizingAudioContainer('AAC'), isTrue);
+    test('只有自同步容器（ADTS/.aac、MP3）允许字节接续', () {
+      expect(isSelfSynchronizingSentenceAudioExtension('aac'), isTrue);
+      expect(isSelfSynchronizingSentenceAudioExtension('AAC'), isTrue);
+      // MP3 每帧自带同步字（拍板 KVaud-OVEf 的 MP3 句子音频）。
+      expect(isSelfSynchronizingSentenceAudioExtension('mp3'), isTrue);
       // m4a/mp4 有全局 moov，接起来是废文件。
-      expect(isSelfSynchronizingAudioContainer('m4a'), isFalse);
-      expect(isSelfSynchronizingAudioContainer('mp4'), isFalse);
+      expect(isSelfSynchronizingSentenceAudioExtension('m4a'), isFalse);
+      expect(isSelfSynchronizingSentenceAudioExtension('mp4'), isFalse);
     });
 
     test('concatAudioStreams 按顺序首尾相接', () {

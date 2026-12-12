@@ -26,6 +26,16 @@ const String kProfileFallbackIdPrefKey = 'profile_fallback_id';
 /// 合并导入；主进程启动时清空（会话只活在主进程内存里）。
 const String kWorkProfileSessionPrefKey = 'work_profile_session';
 
+/// 配置改成「组合」的迁移报告（String，JSON，`ComboMigrationReport`；拍板台
+/// design-combo-node-split 阶段 3）：哪些组合单独设置了哪些项、语言与媒体类型绑定的生效顺序
+/// 变化、被忽略的越层拆分、复习库结论。首次启动提示一次，配置管理页可重看。描述本库这次
+/// 迁移：设备本地，不进 Profile 快照 / 分享 / 备份（偏好键登记表 kFushiPrefRegistry）。
+const String kComboMigrationReportPrefKey = 'combo_migration_report';
+
+/// bool：上面的报告还没提示过（迁移写报告时置 true，首页提示一次后删掉）。同上不进快照。
+const String kComboMigrationNoticePendingPrefKey =
+    'combo_migration_notice_pending';
+
 /// 「本版新内容」（首页卡片 / 新内容页）：本机最近一次「看过」的 app 版本串与它的
 /// release sequence（String / int，空串 / 0 = 还没定基线），以及首页卡片被关掉时的
 /// 版本串（String）。描述的是**这台设备装过哪个包**：设备本地，不进 Profile 快照 /
@@ -90,11 +100,6 @@ const String kOnlineLibraryLedgerPrefKey = 'sync_online_library_known_v1';
 /// `video` / `game`），值是换行分隔的单元 tieKey（`encodeShelfManualOrder`）。
 /// 与页签顺序同族：设备本地，不进 Profile 快照（偏好键登记表 kFushiPrefRegistry）。
 const String kLibraryManualOrderPrefKeyPrefix = 'library_manual_order::';
-
-/// 「记住每部作品的方向」（拍板台 P9AS-fvjJh）：后缀 = 视频 bookUid，值是这部作品上次
-/// 手动转到的方向（`landscape` / `portrait`，见 `VideoOrientationLock.storageValue`）。
-/// 只在 `video_remember_orientation` 开着时读写。
-const String kVideoOrientationPrefKeyPrefix = 'video_orientation::';
 
 /// 「联网搜索抓前几页网页交给 AI」的一次性确认（String：`''` 没问过 /
 /// [kAiWebSearchPageFetchAllow] / [kAiWebSearchPageFetchDeny]）。跟着 `ai_web_search`
@@ -179,8 +184,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // String：旧版（只有三个维基时）启用的站点 id。只读迁移用，新版不再写。
   'ai_web_knowledge_sources',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'airing_calendar_cache',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'anki_video_template_fallback_noticed',
   // bool：应用外快捷键总开关（OS 热键 / 鼠标侧键 / 手柄触发），默认 true。
   'app_external_hotkeys_enabled',
@@ -252,10 +255,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'default_content_language',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'delete_prompt_remembered_choices',
-  'design_system',
-  // bool（默认 false）：Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出
-  // （desktop_tray.dart）。
-  'desktop_close_to_tray',
   'dictionary_entry_font_size',
   'dictionary_update_interval',
   // 发现页「全部源」聚合排除的内置源 id（逗号分隔，默认空）。String，读写见
@@ -275,7 +274,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'extension_popup_max_width',
   // bool，默认 true：「反馈有新回复时通知我」。开 = 移动端排后台检查（WorkManager /
   // BGTaskScheduler）、桌面运行中定时检查，新回复发系统通知；关 = 撤掉后台任务、
-  // 不发系统通知（应用内提示照常）。见 feedback_reply_alerts.dart。
+  // 不发系统通知（应用内提示照常）。见 feedback_reply_pref.dart。
   'feedback_reply_notifications',
   // 悬浮球（docs/specs/2026-09-28-floating-ball.md）。`.actions` / `.mode` 是
   // 旧版单份全局按钮 / 三态模式，只作迁移读取；新值是 `.in_app` / `.system`
@@ -335,10 +334,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // int 0..15：同时显示句数（0 = 按窗口高度自动）。
   'floating_lyric_visible_lines',
   'floating_lyric_width',
-  // String：Fushi API「允许谁连」（FushiApiAccessMode.wireName），缺省 `lan`。
-  'fushi_api_access_mode',
-  // String：「指定网段」模式的白名单原文（每行一个 IP / CIDR），非凭据。
-  'fushi_api_allowed_networks',
   'gal_card_lookup_independent_size',
   'gal_card_lookup_max_height',
   'gal_card_lookup_max_width',
@@ -360,8 +355,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'gal_hook_text_padding',
   'gal_hook_text_vertical_alignment',
   'gal_hook_text_window_bg_opacity',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'gal_hook_text_window_rect',
   'gal_hook_toolbar_auto_hide',
   'gal_hook_toolbar_labels',
   'gal_mining_animated_format',
@@ -376,7 +369,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // String（JSON：客户区归一化 left/top/width/height）：OCR 游戏模式上次框选的台词区域
   // （gal_ocr_line_source.dart 的 GalOcrRegion）。
   'gal_ocr_region',
-  'galgame_library',
   'galgame_library_view',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'game_stream_video_overrides',
@@ -456,14 +448,11 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 true）：顶栏显示返回 / 前进图标。关掉照样记录，面板与刻度照常。
   'jump_history_toolbar',
   'last_dictionary_update_at',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'leaderboard_follow_paired_login',
   // bool（默认 false）：连续收听提醒开关（反馈 5_mzP54WVx）；int 分钟（15..120，默认
   // 60）：提醒间隔。普通偏好，随 Profile / 备份走。见 media/listening_reminder.dart。
   'listening_reminder_enabled',
   'listening_reminder_minutes',
   'local_audio_db_display_name',
-  'local_audio_db_path',
   'lookup.global_context_capture',
   'lookup.ime_language',
   // bool（默认 false）：中文查词时简体 ↔ 繁體双向互查（查 这个 也出 這個 的词条）。开发者
@@ -486,7 +475,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // int（默认 16，夹到 8..32）：词典扫描窗口长度（码点），查词与分词共用
   // （`FushiDicts.scanLength`，反馈 ezCjUoU2QM）。
   'lookup_scan_length',
-  'low_memory_mode',
   // String（`MangaBackground.key`，默认 `black`）：页图周围留白的底色。
   'manga_background',
   // bool（默认 true）：漫画章节列表新→旧（源顺序）；false = 第 1 话在前。作品页与
@@ -509,12 +497,8 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 false）：一键制卡的卡图默认裁到查词那句话所在的分镜（需分镜模型，
   // 非条漫；否则整页）。与「分镜导航」开关无关。
   'manga_mining_crop_to_panel',
-  'manga_ocr_engine_preference',
   'manga_ocr_ignore_furigana',
   'manga_ocr_lens_language',
-  'manga_ocr_local_model',
-  'manga_ocr_paired_host_model',
-  'manga_ocr_parallel_tasks',
   'manga_online_catalog_base_url',
   'manga_online_catalog_enabled',
   'manga_page_animation',
@@ -563,7 +547,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 true）：制卡提示——成功 / 制卡中 / 已存入待发卡片的 toast
   // （反馈 zNuGKLIhmT：阅读时挡住正文）。
   'mine_notice_success',
-  'mine_to_server',
   // bool（默认 false = 循环）：制卡动图（视频 cue / galgame 窗口，GIF·WebP·AVIF）只播放
   // 一次（反馈 ZxyIMK-C5V）。经 `miningAnimatedPlayOnceReader` 交给 ffmpeg 的 `-loop`。
   'mining_animated_play_once',
@@ -629,8 +612,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // String（默认 'pixi'，只在手选时落库；无行 = 跟出厂默认）：歌词页流体背景算法
   // pixi / mesh / classic（MusicLyricsBackdropStyle.prefValue）。
   'music_lyrics_backdrop_style',
-  // bool（默认 true）：歌词页 / MV 结构化歌词里非当前行轻模糊；关掉后上下句保持清晰
-  // （学习时要看前后句，GitHub #3354）。设备本地观感偏好（KaraokeLyricsAppearance.blurInactive）。
+  // bool（默认 true）：旧版「模糊非当前行」开关（GitHub #3354）。已由三态键
+  // `music_lyrics_inactive_lines`（app_pref_keys.dart）取代，只在新键没有行时兼容读取
+  // （true = 模糊，false = 清晰），不再写入。
   'music_lyrics_blur_inactive',
   // String（默认 'split'）：歌词页布局 split（左封面右歌词）/ stage（歌词居中 +
   // 底部停靠条）/ disc（唱片 + 一行歌词）。设备本地观感偏好。
@@ -730,7 +714,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'page_backdrop_motion',
   'page_backdrop_preset',
   'page_backdrop_strength',
-  'player_hardware_acceleration',
   'popup_auto_expand_dictionaries',
   // bool（默认 false）：BUG-4713 起只管非模块宿主（查词页 / 外部弹窗 / 悬浮歌词）。
   'popup_bottom_docked',
@@ -794,19 +777,12 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'remote_lookup_enabled',
   'reverse_navigation_bar',
   'reverse_reader_bottom_bar',
-  // BUG-2100 沙箱重定位台账：上次启动时的两个数据根。根变了（iOS 每次更新都会换
-  // app 容器 UUID）就据此把全库绝对路径重基过去，见 storage/sandbox_relocation.dart。
-  'sandbox_last_documents_root',
-  'sandbox_last_support_root',
   'saved_tags',
   'scan_non_japanese_text',
   // bool：截屏识字制卡前先推出截图框选页（默认 false，拍板 EuOLprw_dV）。
   'screen_ocr.card_frame_on_mine',
   // bool：截屏识字 / 拍照查词制卡带所点文本块的截图（默认 true）。
   'screen_ocr.card_image',
-  // String：桌面截屏识字的 OCR 引擎（'' 跟随全局 / local_onnx / system_ocr /
-  // google_lens，默认 ''）。见 ocr/screen_ocr_engine.dart。
-  'screen_ocr.engine',
   // bool：Android 截屏识字保持录屏会话、之后不再弹确认框（默认 false）。
   'screen_ocr.keep_capture_session',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
@@ -851,15 +827,17 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 非凭据、跨设备（随 Profile / 备份；字体文件路径在别的设备上不存在时回落默认字体）。
   'srs_card_appearance',
   // 复习历史捐赠（srs/donation/srs_donation_eligibility.dart），跟随 Profile（捐赠身份按 profile 算）：
-  // String（JSON 字符串数组，笔记 id）：预览里排除的单词；bool（默认 true）：包含词头 + 读音；
-  // bool：「不再提示」；int（毫秒，0 = 没有）：「以后再说」到期时刻。非凭据（donorKey 每次由 profileUid
-  // 现算，不落盘）。srs_donation_last_at / srs_donation_last_reviews 已废弃（2026-11-27 起捐赠记录只认
-  // 服务端 GET，本机镜像换设备必然缺失）；旧值无人读取，key 冻结保留。
+  // bool：「不再提示」；int（毫秒，0 = 没有）：「以后再说」到期时刻；bool：旧格式捐赠的「已改成新格式」
+  // 提示已处理（srs_donation_reformat_prompted）。非凭据（donorKey 每次由 profileUid 现算，不落盘）。
+  // srs_donation_last_at / srs_donation_last_reviews 已废弃（2026-11-27 起捐赠记录只认服务端 GET，本机镜像
+  // 换设备必然缺失）；srs_donation_excluded / srs_donation_include_words 已废弃（2026-12 起捐赠文件是只有
+  // 复习记录的 .revlog，不再带单词）。旧值无人读取，key 冻结保留。
   'srs_donation_excluded',
   'srs_donation_include_words',
   'srs_donation_last_at',
   'srs_donation_last_reviews',
   'srs_donation_never',
+  'srs_donation_reformat_prompted',
   'srs_donation_snooze_until',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'srs_export_anki_options',
@@ -913,8 +891,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // double（默认 1.0，0.6–2.0）：复习页卡面缩放（Ctrl / ⌘ + 滚轮、Ctrl + 加减号 / 0）。
   'srs_review_zoom',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'srs_sync_auto',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'srs_sync_ignored_profile_conflicts',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'stats_day_reset_hour',
@@ -923,7 +899,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'stats_reading_idle_timeout_minutes',
   // int 1..7（DateTime.weekday，缺省 1 = 周一）：一周从星期几开始。每周目标、首页
-  // 「今日」格、统计「本周」与范围条的「周」共用（镜像到 StatWindow.weekStartDay）。
+  // 「今日」格、统计「本周」与范围条的「周」共用（按值经 StatCalendar 传入各窗口，无进程级镜像）。
   // 设置 › 目标 › 计数只给周一 / 周日 / 周六三项。随 Profile 走。
   'stats_week_start',
   // int（0 = 关）：每日学习目标分钟数（沉浸总时长 / 阅读 / 听力 / 视频；Profile 内）。
@@ -985,17 +961,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'tts_pronunciation_rules',
   // double：TTS 朗读倍速（播放器本地倍速，服务端恒 1.0）。
   'tts_read_aloud_speed',
-  // bool ×6（v101 统一更新提醒）：各域一个「要不要提醒」开关 + 系统通知总
-  // 开关。默认全 true（装了订阅功能就是想被告知）。域开关关掉 = 该域整批不投递
-  // （不进更新页、不出红点、不发通知）；总开关只掐系统通知，红点照常。
-  // 调用点走 `UpdateFeedKind.enabledPrefKey` / [kUpdateSystemNotificationsPref]
-  // 常量，不是裸字面量——守卫扫不到，但纪律要求登记。
-  'updates_notify_anime_extension',
-  'updates_notify_app_release',
-  'updates_notify_manga_chapter',
-  'updates_notify_manga_extension',
-  'updates_notify_video_episode',
-  'updates_system_notifications',
   // String（`VideoSeriesFilter.name`，默认 `standalone`）：「全部视频」系列归属
   // 筛选的上次选择（BUG-2835，用户拍板默认只看散片、并记住选择）。
   'video_all_series_filter',
@@ -1043,8 +1008,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // `sensor` 跟随手机旋转。桌面不读。
   'video_entry_orientation',
   'video_fit_mode',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'video_hdr_output',
   // String（VideoImmersiveControlLayout JSON，空串 = 没改过、按普通布局派生）：
   // 沉浸锁定后屏幕左右侧栏的按钮排列。
   'video_immersive_control_layout',
@@ -1095,11 +1058,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'video_mining_image_mode',
   'video_mining_still_format',
   'video_mpv_config',
-  // String（[MpvLuaCapability] 的 name）：随包 libmpv 有没有编入 Lua 解释器，
-  // 视频页建 Player 后读 `mpv-configuration` 探到并缓存。全局设置页没有播放器，
-  // 靠这份缓存如实说明脚本开关在本平台是否可用。默认 unknown = 从未播过视频。
-  // 见 media/video/video_lua_capability.dart（BUG-2032）。
-  'video_mpv_lua_capability',
   'video_mpv_shader_dir',
   // String（[VideoOnlineMiningMode] 的 wireName）：在线视频点制卡后卡往哪去——
   // `background` 后台写入（默认）/ `deferred` 看完再制卡。旧值 `wait`（弹窗陪等，
@@ -1117,11 +1075,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 手机字幕遥控器控制卡按钮布局 JSON（VideoRemoteControlLayout，v1 槽位表）。
   'video_remember_orientation',
   'video_remote_control_layout',
-  'video_remote_subtitle',
-  // JSON map `{remoteSubtitleKey: [绝对路径...]}`：远端视频按集记下的本机字幕档
-  // （在线下载 / 手动导入，落 <documents>/video_subtitles），重进 / 换集时重建字幕轨
-  // 列表里的「本机字幕」行（Xt3RCTPKhX）。数据根迁移按 kPathRebasePrefs 改写。
-  'video_remote_subtitle_files',
   // 旧「内置视频资源索引器」停用清单（逗号分隔）。内置 BT 站已整体移除（用户
   // 自己添加 BT 站，见 resource_bt_sites），存量键冻结、不再写；只有一次性升级迁移
   // （引擎 bt_site_legacy_migration.dart）读它决定迁出站点的启停。留在这里也为键名
@@ -1208,8 +1161,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'web_video_hosting_manual_by_site',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'web_video_shader_tier',
-  'yomitan_api_port',
-  'yomitan_api_server_enabled',
 };
 
 /// 偏好：牌组列表顶部是否提醒「还有旧 Lapis 笔记可迁到 Fushi 卡片」（缺省 = 提醒）。

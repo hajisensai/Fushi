@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/cloud_remote_video_client.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
@@ -16,6 +17,7 @@ import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
+import '../helpers/stored_playlist_fixture.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -30,13 +32,10 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncVideoFiles: syncVideoFiles,
-  syncDictionary: false,
+  enabled: <SyncToggle>{
+    SyncToggle.favorites,
+    if (syncVideoFiles) SyncToggle.videoFiles,
+  },
 );
 
 /// Seeds one local-file video book with a real file on disk. Returns its uid.
@@ -59,8 +58,10 @@ Future<String> _seedLocalVideo(
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: title,
-      videoPath: vid.path,
-      coverPath: coverPath == null ? const Value.absent() : Value(coverPath),
+      videoPath: rootRegistry.toStored(vid.path),
+      coverPath: coverPath == null
+          ? const Value.absent()
+          : Value(rootRegistry.toStored(coverPath)),
       importedAt: Value(1000),
     ),
   );
@@ -281,7 +282,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/Stream',
             title: 'Stream',
-            videoPath: 'https://example.com/live.m3u8',
+            videoPath: rootRegistry.toStored('https://example.com/live.m3u8'),
             streamSpecJson: const Value('{"referer":"x"}'),
           ),
         );
@@ -290,8 +291,10 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/Playlist',
             title: 'Playlist',
-            videoPath: p.join(tmp.path, 'ep1.mp4'),
-            playlistJson: const Value('[{"title":"ep1","path":"/ep1.mp4"}]'),
+            videoPath: rootRegistry.toStored(p.join(tmp.path, 'ep1.mp4')),
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              storedPlaylistOfPaths(<String>['/ep1.mp4']),
+            ),
           ),
         );
 

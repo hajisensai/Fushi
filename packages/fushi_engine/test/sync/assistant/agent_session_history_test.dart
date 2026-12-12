@@ -24,6 +24,7 @@ import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
+import '../../support/poll_until.dart';
 
 /// BUG-4067：互联 host 的远端 AI 助手会话历史——按发起设备存档，已配对设备只能列 /
 /// 续接 / 改名 / 删除自己发起的；共享口令认不出设备、看不到任何历史；同一场会话
@@ -245,13 +246,8 @@ class _Authority implements InterconnectGateAuthority {
       );
 }
 
-Future<void> _until(bool Function() ready) async {
-  for (int i = 0; i < 200; i++) {
-    if (ready()) return;
-    await Future<void>.delayed(Duration.zero);
-  }
-  fail('condition never became true');
-}
+Future<void> _until(bool Function() ready) =>
+    pollUntil(ready, reason: 'condition', interval: Duration.zero);
 
 List<String> _texts(HostAssistantSession s) => <String>[
   for (final Object? e in s.snapshot()['entries']! as List)
@@ -633,13 +629,8 @@ void main() {
     }
 
     /// 等真实时间（轮询按毫秒间隔走，[_until] 的零延时循环等不到下一拍）。
-    Future<void> waitFor(bool Function() ready) async {
-      for (int i = 0; i < 1000; i++) {
-        if (ready()) return;
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
-      fail('condition never became true');
-    }
+    Future<void> waitFor(bool Function() ready) =>
+        pollUntil(ready, reason: 'condition');
 
     Future<HostAssistantSession> resume(AgentAssistantHost h) => h.resume(
       kHostAssistantFeatureAgent,

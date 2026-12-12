@@ -56,7 +56,7 @@ void main() {
   test('server-parity-gaps.md 的 app 钩子表 = AppModel 真实装配里没接的槽位', () {
     final AppModel model = AppModel(testPlatformServices());
     final String interconnect = renderHostSlotGapTable(
-      model.syncServerController.hostSlots,
+      model.syncHost.syncServerController.hostSlots,
     ).trim();
     final String engineTable = renderHostSlotGapTable(
       appEngineHostBindings().slots,
@@ -88,7 +88,8 @@ void main() {
     );
     final AppModel model = AppModel(testPlatformServices());
     final Set<String> listed = <String>{
-      for (final HostSlotEntry e in model.syncServerController.hostSlots)
+      for (final HostSlotEntry e
+          in model.syncHost.syncServerController.hostSlots)
         if (e.name.startsWith('app.')) e.name.substring('app.'.length),
     };
     expect(fields, isNotEmpty);
@@ -109,7 +110,8 @@ void main() {
     };
     final AppModel model = AppModel(testPlatformServices());
     final Map<String, HostSlot<Object>> listed = <String, HostSlot<Object>>{
-      for (final HostSlotEntry e in model.syncServerController.hostSlots)
+      for (final HostSlotEntry e
+          in model.syncHost.syncServerController.hostSlots)
         if (rows.contains(e.name)) e.name: e.slot,
     };
     expect(listed.keys.toSet(), rows, reason: '库服务的依赖没进 app 钩子表');

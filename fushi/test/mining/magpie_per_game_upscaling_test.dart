@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/src/settings/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
 // BUG-1191：窗口超分从「一刀切的全局设置项」改成「每个游戏各自一档 + 游戏卡右键菜单」。
 //
 // 这组测试钉住那个改动的行为契约：
@@ -17,7 +21,12 @@ import 'package:fushi/src/mining/magpie_upscaling.dart';
 import 'package:fushi/src/mining/magpie_upscaling_prompt.dart';
 import 'package:fushi/src/mining/magpie_upscaling_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pref_entry_points.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -264,18 +273,43 @@ void main() {
 
     test('不得再有全局超分偏好读写或 UI/AppModel 入口', () async {
       const String obsoleteKey = 'galgame_magpie_upscaling_mode';
-      final String prefs = await File(
-        'lib/src/models/preferences_repository.dart',
-      ).readAsString();
-      expect(
-        prefs.contains("getPref('$obsoleteKey'"),
-        isFalse,
-        reason: '档位已落 galgames.upscaling_mode，全局偏好必须没有读取点',
+      const List<String> obsoleteConstants = <String>[
+        'kObsoleteGalgameUpscalingModePrefKey',
+      ];
+      // 扫描面跟着偏好读写入口走（唯一清单 test/helpers/pref_entry_points.dart），不跟着
+      // 某个方法名：`getPref` / `prefOf` / `prefOrNull` / `setPref` / 删除 / 监听，键写成
+      // 字面量或经引擎里的旧键常量都算。
+      final RegExp anyAccess = prefKeyCall(
+        obsoleteKey,
+        constantNames: obsoleteConstants,
       );
+      // 自检：扫描式认得出各种读写写法，免得它塌了以后照样绿。
+      for (final String probe in <String>[
+        "getPref('$obsoleteKey')",
+        "prefOf<String>('$obsoleteKey', '')",
+        'prefOrNull<String>(kObsoleteGalgameUpscalingModePrefKey)',
+        "setPref('$obsoleteKey', 'x')",
+      ]) {
+        expect(anyAccess.hasMatch(probe), isTrue, reason: probe);
+      }
+      // 生成文件不收：偏好读写入口只出现在手写代码里（slang 文案、drift 表定义的生成物
+      // 不调 getPref / setPref）。
+      final List<String> hits = <String>[
+        for (final SourceFile f in productDartSources())
+          if (mayHavePrefKeyCall(
+                f.masked,
+                obsoleteKey,
+                constantNames: obsoleteConstants,
+              ) &&
+              anyAccess.hasMatch(f.masked))
+            f.path,
+      ];
       expect(
-        prefs.contains("setPref('$obsoleteKey'"),
-        isFalse,
-        reason: '旧全局偏好也不得留下写入点',
+        hits,
+        isEmpty,
+        reason:
+            '档位已落 galgames.upscaling_mode，旧全局偏好不得再有任何读写入口引用'
+            '（登记表里那条 untyped / unscoped 登记只为让存量行不进 Profile）',
       );
 
       final String appModel = await File(
@@ -326,21 +360,12 @@ void main() {
       );
       // 目录名不再在测试里硬编码：从运行期真相源常量读出来，再要求安装脚本用的是
       // 同一个名字。这样「改布局漏改一处」会红，而「改布局两处都改了」不会假红。
-      final String installerSource = await File(
-        'lib/src/mining/galgame_helper_installer.dart',
-      ).readAsString();
-      final RegExp nameLiteral = RegExp(
-        r"kGalgameHelperInstallDirectoryName\s*=\s*'([^']+)'",
+      // 按语法树取常量初值（注释掉的诱饵声明不算）；不是单一字符串常量就 fail。
+      final String bundledDirName = stringValue(
+        DartSource.file(
+          'lib/src/mining/galgame_helper_installer.dart',
+        ).initializer('kGalgameHelperInstallDirectoryName'),
       );
-      final RegExpMatch? match = nameLiteral.firstMatch(installerSource);
-      expect(
-        match,
-        isNotNull,
-        reason:
-            '运行期落点目录名必须仍是单一常量'
-            '（kGalgameHelperInstallDirectoryName）',
-      );
-      final String bundledDirName = match!.group(1)!;
       final String installScript = await File(
         '../native/galgame_hook/tools/install_into_bundle.ps1',
       ).readAsString();

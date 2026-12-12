@@ -51,11 +51,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 连接阶段失败（探测不通）：页面按 [cause] 给出「无法连接 / 被服务器拒绝」文案。
 class JellyfinConnectFailure implements Exception {
@@ -646,7 +646,7 @@ class _JellyfinConfigWidgetState extends State<JellyfinConfigWidget> {
           tone: FushiHeroTone.destructive,
         ),
         title: Text(title),
-        content: SelectableText(message),
+        content: FushiSelectableText(message),
         actions: <Widget>[
           FushiTextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -717,24 +717,6 @@ class _JellyfinConfigWidgetState extends State<JellyfinConfigWidget> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  /// 「在视频库中混排显示」（B4，全局偏好，默认关）：开了才把服务器条目拍平混进
-  /// 首页 / 系列 / 全部视频；关着时条目只在「媒体服务器」分区按服务器自己的树浏览。
-  Future<void> _setShowInLibrary(bool value) async {
-    await widget.settingsContext.appModel.prefsRepo.setJellyfinShowInLibrary(
-      value,
-    );
-    if (mounted) setState(() {});
-  }
-
-  /// 「进入视频页时自动列出条目」（全局偏好，非每服务器——它是用户对枚举行为的
-  /// 取舍，换服务器重登也该保持）。只在混排开着时才有意义。
-  Future<void> _setAutoList(bool value) async {
-    await widget.settingsContext.appModel.prefsRepo.setJellyfinAutoListVideos(
-      value,
-    );
-    if (mounted) setState(() {});
   }
 
   /// 保存一台服务器的媒体库勾选。库 id 是每服务器的 GUID，所以落在
@@ -912,39 +894,15 @@ class _JellyfinConfigWidgetState extends State<JellyfinConfigWidget> {
             final List<JellyfinServerConfig> servers =
                 snapshot.data ?? const <JellyfinServerConfig>[];
             final TextTheme textTheme = Theme.of(context).textTheme;
-            final bool showInLibrary =
-                widget.settingsContext.appModel.prefsRepo.jellyfinShowInLibrary;
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
+                  // 「在视频库中混排」「进入视频页时自动列出」两个全局开关是本页
+                  // 的 schema 行（buildJellyfinSettingsDestination），不在正文里。
                   Text(t.jellyfin_settings_hint, style: textTheme.bodySmall),
-                  const SizedBox(height: 8),
-                  // B4：混排是显式 opt-in（默认关）。关着时下面的「自动列出」没有意义
-                  // ——库页根本不会去问服务器要拍平清单——所以一并禁用而不是藏起来，
-                  // 用户能看出两者的从属关系。
-                  AdaptiveSettingsSwitchRow(
-                    title: t.jellyfin_show_in_library_title,
-                    subtitle: t.jellyfin_show_in_library_hint,
-                    horizontalPadding: 0,
-                    value: showInLibrary,
-                    onChanged: _busy ? null : _setShowInLibrary,
-                  ),
-                  // BUG-1891 止血阀 ①：进页面自动枚举的总开关（默认开，小库无感）。
-                  // 全局偏好，一处、放列表上方，不随服务器条目重复。
-                  AdaptiveSettingsSwitchRow(
-                    title: t.jellyfin_auto_list_title,
-                    subtitle: t.jellyfin_auto_list_hint,
-                    horizontalPadding: 0,
-                    value: widget
-                        .settingsContext
-                        .appModel
-                        .prefsRepo
-                        .jellyfinAutoListVideos,
-                    onChanged: (_busy || !showInLibrary) ? null : _setAutoList,
-                  ),
                   const SizedBox(height: 8),
                   Text(
                     t.jellyfin_servers_signed_in_title,

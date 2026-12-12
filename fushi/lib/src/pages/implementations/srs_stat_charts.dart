@@ -5,12 +5,13 @@ import 'package:flutter/gestures.dart' show PointerHoverEvent;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
-import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:material_color_utilities/material_color_utilities.dart'
     show Hct;
 import 'package:fushi_srs/fushi_srs.dart' show srsDayToDate;
@@ -39,7 +40,7 @@ part 'srs_calibration_charts.dart';
 
 /// 复习统计的配色角色。
 @immutable
-class SrsStatColors {
+class SrsStatColors implements FushiSkinStyle {
   const SrsStatColors({
     required this.newCard,
     required this.learn,
@@ -96,8 +97,9 @@ class SrsStatColors {
         surface: surface,
       );
     }
-    if (isGlassDesign(context)) {
-      return SrsStatColors(
+    return fushiStyleBySkin<SrsStatColors>(
+      context,
+      apple: () => SrsStatColors(
         newCard: c.third,
         learn: c.compare,
         young: Color.lerp(c.series, surface, 0.5)!,
@@ -114,8 +116,18 @@ class SrsStatColors {
         empty: empty,
         ink: scheme.onSurfaceVariant,
         surface: surface,
-      );
-    }
+      ),
+      material: () => _material(scheme, surface, empty, dark: dark),
+    );
+  }
+
+  /// MD3：主色色相锚定的 HCT 色环（见 [SrsStatColors.of]）。
+  static SrsStatColors _material(
+    ColorScheme scheme,
+    Color surface,
+    Color empty, {
+    required bool dark,
+  }) {
     final double h = Hct.fromInt(scheme.primary.toARGB32()).hue;
     final double errorHue = Hct.fromInt(scheme.error.toARGB32()).hue;
     // 学习 / 新卡的色相：离主色与错误色都最远的两个（主题换色相时自动避开撞色，
@@ -1163,6 +1175,7 @@ class SrsCalendarHeatmap extends StatefulWidget {
   const SrsCalendarHeatmap({
     required this.countsByDay,
     required this.today,
+    required this.calendar,
     required this.dayLabel,
     required this.monthLabel,
     super.key,
@@ -1171,6 +1184,9 @@ class SrsCalendarHeatmap extends StatefulWidget {
   /// SRS 日序号 → 复习数。
   final Map<int, int> countsByDay;
   final int today;
+
+  /// 所看配置的统计历法：每列从它的周起始日起。
+  final StatCalendar calendar;
 
   /// 日序号 → 完整日期文字（说明行）。
   final String Function(int day) dayLabel;
@@ -1206,10 +1222,10 @@ class _SrsCalendarHeatmapState extends State<SrsCalendarHeatmap> {
         final double width = box.maxWidth;
         final int weeks = ((width + _gap) / (11 + _gap)).floor().clamp(8, 53);
         final double cell = math.min(16, (width - (weeks - 1) * _gap) / weeks);
-        // 最右一列 = 今天所在周（从 [StatWindow.weekStartDay] 起）。
+        // 最右一列 = 今天所在周（从 [SrsCalendarHeatmap.calendar] 的周起始日起）。
         final int lastWeekStart =
             widget.today -
-            StatWindow.dayOfWeek(srsDayToDateWeekday(widget.today));
+            widget.calendar.dayOfWeek(srsDayToDateWeekday(widget.today));
         final int firstWeekStart = lastWeekStart - (weeks - 1) * 7;
         int max = 0;
         for (int d = firstWeekStart; d <= widget.today; d++) {

@@ -25,6 +25,7 @@
 ///                     | anki login --user u [--endpoint e] [--accept-ankiweb]（密码读 stdin）
 ///                     | anki logout [--discard-unsynced] | anki config '<json>'
 /// fushi_server ctl profiles [ls] | profiles share|rm <id>
+/// fushi_server ctl progress-only [ls] | progress-only rm <book|audiobook|video|manga_chapters> <key> --yes
 /// fushi_server ctl p2p
 /// fushi_server ctl raw <GET|POST|PUT|DELETE> </api/admin/...> ['<json>']
 /// ```
@@ -43,16 +44,18 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_host_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_srs_commands.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// `ctl` 子命令的参数表；所有动作的选项平铺在这一层（动词在 rest 里）。
 ArgParser buildCtlParser() {
-  final ArgParser parser = _buildBaseCtlParser();
+  final ArgParser parser = addJsonFlag(_buildBaseCtlParser());
   addCtlHostOptions(parser);
   addCtlDownloadOptions(parser);
   addCtlSrsOptions(parser);
@@ -101,11 +104,6 @@ ArgParser _buildBaseCtlParser() => ArgParser()
       'videos / books ls：只列标题 / id / 文件名包含该串的条目（不区分大小写）',
       'videos / books ls: only list entries whose title / id / file name contains this string (case-insensitive)',
     ),
-  )
-  ..addFlag(
-    'json',
-    negatable: false,
-    help: tr('原样输出服务端 JSON', 'Print the server JSON as is'),
   )
   ..addOption(
     'kind',
@@ -224,6 +222,9 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   pairing link                             出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
   pairing owner <peerId> on|off            标记 / 取消「我的设备」（可跟随本机排行榜账户自动登录）
   libraries [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
+  libraries contents [ls] | contents rm book|video <id>
+                                           服务端提供给配对设备的全部内容（设备推送 / 扫描根 / 代下载）；
+                                           只有设备推送的能删，其它已配对设备下次同步也会删除
   scan [--prune|--no-prune]                触发一次库扫描（后台进行，回 taskId）
   tasks [ls] | get <taskId>                后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态；重启后清空
   jobs [ls] | rm <id>                      通用任务（ASR 等）
@@ -254,6 +255,9 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   srs migration [status] | start | cancel  复习库换代（协议 3 → 新代）：状态与处置说明 / 开始或重跑 / 叫停
   srs retained [status] | delete --yes     旧版本保留副本：状态 / 立即删除（不可撤销）
   profiles [ls] | share|rm <id>
+  progress-only [ls] | rm <book|audiobook|video|manga_chapters> <key> --yes
+                                           替已配对设备记着的、本机库里没有的条目的进度：
+                                           列出 / 删除一条（还留着它的设备下次同步会重建）
   backup [ls] | create [--no-documents] | rm <name>
                                            整机备份（落 <data>/backups/；下载走
                                            GET /api/admin/backups/<name>）
@@ -276,6 +280,9 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   pairing link                             Issue a one-time pairing link (peer: `fushi_cli peer pair <link> --yes`)
   pairing owner <peerId> on|off            Mark / unmark "my device" (may follow the local leaderboard account for auto sign-in)
   libraries [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
+  libraries contents [ls] | contents rm book|video <id>
+                                           Everything the server serves to paired devices (sent from a device / library roots / downloads);
+                                           only items sent from a device can be deleted, and paired devices delete them too on their next sync
   scan [--prune|--no-prune]                Trigger a library scan (runs in the background, returns a taskId)
   tasks [ls] | get <taskId>                State of background actions (scan / sweep / AI identify / model pull); cleared on restart
   jobs [ls] | rm <id>                      Generic jobs (ASR etc.)
@@ -306,6 +313,9 @@ fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --passwo
   srs migration [status] | start | cancel  Review library upgrade (protocol 3 -> current): state and advice / start or rerun / stop
   srs retained [status] | delete --yes     Old-version retained copy: state / delete now (cannot be undone)
   profiles [ls] | share|rm <id>
+  progress-only [ls] | rm <book|audiobook|video|manga_chapters> <key> --yes
+                                           Progress kept for paired devices' items this server's library
+                                           lacks: list / delete one (a device that still has it recreates it)
   backup [ls] | create [--no-documents] | rm <name>
                                            Whole-machine backup (stored in <data>/backups/; download via
                                            GET /api/admin/backups/<name>)
@@ -319,15 +329,14 @@ $kCtlHostUsage
 );
 
 /// 读配置、建客户端、执行一条 `ctl` 动作。退出码见 [runCtlAction]。
-Future<int> runCtl(
+///
+/// [io] 是这次调用的输出端（`cli.dart` 分发处按命令链建的那一个）。
+Future<ExitCode> runCtl(
   File configFile,
   ArgResults command, {
-  StringSink? out,
-  StringSink? err,
+  required CommandIo io,
   Map<String, String>? environment,
 }) async {
-  final StringSink o = out ?? stdout;
-  final StringSink e = err ?? stderr;
   final String? url = command['url'] as String?;
   final Map<String, String> env = environment ?? Platform.environment;
   // 显式 --url 是 admin 模式，压过环境变量里的 FUSHI_HOST_URL。
@@ -349,19 +358,18 @@ Future<int> runCtl(
         fingerprint: command['fingerprint'] as String?,
       );
     } on AdminApiException catch (ex) {
-      e.writeln(ex.message);
-      return 64;
+      return io.fail(kExitUsage, ex.message);
     } on FormatException catch (ex) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '无效的 --interconnect: ${ex.message}',
           'Invalid --interconnect: ${ex.message}',
         ),
       );
-      return 64;
     }
     try {
-      return await runCtlAction(client, command, out: o, err: e);
+      return await runCtlAction(client, command, out: io.out, err: io.err);
     } finally {
       client.close();
     }
@@ -371,25 +379,25 @@ Future<int> runCtl(
     try {
       config = await ServerConfig.load(configFile);
     } on FormatException catch (ex) {
-      e.writeln(
+      return io.fail(
+        kExitDataError,
         tr(
           '配置文件解析失败: ${ex.message}',
           'Failed to parse the config file: ${ex.message}',
         ),
       );
-      return 65;
     }
   } else if (url != null && command['token'] != null) {
     // 远程用法：地址与凭据都显式给了，不需要本机配置。
     config = ServerConfig.defaults(dataDir: configFile.parent.path);
   } else {
-    e.writeln(
+    return io.fail(
+      kExitNoInput,
       tr(
         '找不到配置文件 ${configFile.path}；用 --config 指定，或同时给 --url 与 --token',
         'Config file not found: ${configFile.path}; specify it with --config, or give both --url and --token',
       ),
     );
-    return 66;
   }
   final AdminClient client;
   try {
@@ -400,14 +408,15 @@ Future<int> runCtl(
       fingerprint: command['fingerprint'] as String?,
     );
   } on AdminApiException catch (ex) {
-    e.writeln(ex.message);
-    return 69;
+    return io.fail(kExitUnavailable, ex.message);
   } on FormatException catch (ex) {
-    e.writeln(tr('无效的 --url: ${ex.message}', 'Invalid --url: ${ex.message}'));
-    return 64;
+    return io.fail(
+      kExitUsage,
+      tr('无效的 --url: ${ex.message}', 'Invalid --url: ${ex.message}'),
+    );
   }
   try {
-    return await runCtlAction(client, command, out: o, err: e);
+    return await runCtlAction(client, command, out: io.out, err: io.err);
   } finally {
     client.close();
   }
@@ -427,7 +436,7 @@ String? _flagOrEnv(String? flag, String? env) {
 ///
 /// [readSecret] 读机密（Anki 密码），缺省先看环境变量再读 stdin 一行；
 /// 机密绝不经 argv（会进 shell 历史与 `ps`）。
-Future<int> runCtlAction(
+Future<ExitCode> runCtlAction(
   AdminClient client,
   ArgResults command, {
   required StringSink out,
@@ -438,27 +447,19 @@ Future<int> runCtlAction(
   bool Function()? keepFollowing,
   CtlTorrentFetcher? fetchTorrent,
 }) async {
+  // ctl 动作自己的入口（测试与 [runCtl] 都从这里进）：输出端照样从命令本身定 json 位。
+  final CommandIo io = CommandIo.forCommand(command, out: out, err: err);
   final List<String> rest = command.rest;
-  if (rest.isEmpty) {
-    err.writeln(kCtlUsage);
-    return 64;
-  }
+  if (rest.isEmpty) return io.fail(kExitUsage, kCtlUsage);
   // 多请求的动作单独走，不进「一个动作 = 一个请求」的表。
   if (rest.first == 'upload') {
-    return _upload(
-      client,
-      command,
-      out: out,
-      err: err,
-      chunkBytes: uploadChunkBytes,
-    );
+    return _upload(client, command, io: io, chunkBytes: uploadChunkBytes);
   }
   if (rest.first == 'jobs') {
-    final Future<int>? jobs = runCtlJobsAction(
+    final Future<ExitCode>? jobs = runCtlJobsAction(
       client,
       command,
-      out: out,
-      err: err,
+      io: io,
       exitCodeFor: _exitCodeFor,
     );
     if (jobs != null) return jobs;
@@ -469,8 +470,7 @@ Future<int> runCtlAction(
     return runCtlDownloadAdd(
       client,
       command,
-      out: out,
-      err: err,
+      io: io,
       exitCodeFor: _exitCodeFor,
       fetch: fetchTorrent,
     );
@@ -478,16 +478,18 @@ Future<int> runCtlAction(
   if (rest.first == 'logs' && command['follow'] as bool) {
     return _followLogs(
       client,
-      out: out,
-      err: err,
+      io: io,
       interval: followInterval,
       keepGoing: keepFollowing ?? () => true,
     );
   }
+  // 解析失败的原因先收进 [why]，再经统一的失败出口（`--json` 时 stdout 也有一份）。
+  final StringBuffer why = StringBuffer();
   final _CtlRequest? request = kCtlHostActions.contains(rest.first)
-      ? _fromHost(parseCtlHostAction(rest, command, err))
-      : _parseAction(rest, command, err, readSecret ?? _readSecretDefault);
-  if (request == null) return 64;
+      ? _fromHost(parseCtlHostAction(rest, command, why))
+      : _parseAction(rest, command, why, readSecret ?? _readSecretDefault);
+  if (request == null) return io.fail(kExitUsage, '$why'.trimRight());
+  if (why.isNotEmpty) io.err.write(why);
   final Object? response;
   try {
     response = await client.send(
@@ -497,28 +499,26 @@ Future<int> runCtlAction(
       query: request.query,
     );
   } on AdminApiException catch (ex) {
-    err.writeln(
+    return io.fail(
+      _exitCodeFor(ex),
       tr(
         '${request.method} ${request.path} 失败: $ex',
         '${request.method} ${request.path} failed: $ex',
       ),
+      extra: <String, Object?>{if (ex.body != null) 'response': ex.body},
     );
-    if (command['json'] as bool && ex.body != null) {
-      out.writeln(_pretty(ex.body));
-    }
-    return _exitCodeFor(ex);
   }
   final String? grep = command['grep'] as String?;
   final Object? shown = grep == null || grep.trim().isEmpty
       ? response
       : grepRows(response, grep);
-  if (command['json'] as bool) {
-    out.writeln(_pretty(shown));
+  if (io.json) {
+    io.writeJson(shown);
   } else {
-    request.render(shown, out);
+    request.render(shown, io.out);
   }
-  if (response is Map && response['ok'] == false) return 1;
-  return 0;
+  if (response is Map && response['ok'] == false) return kExitFailure;
+  return kExitOk;
 }
 
 /// `--grep`：列表响应（顶层数组）里只留 title / id / 文件名 / 路径包含 [needle] 的条目
@@ -574,35 +574,34 @@ _CtlRequest? _fromSrs(CtlSrsRequest? r) => r == null
         render: r.render,
       );
 
-int _exitCodeFor(AdminApiException ex) => switch (ex.status) {
-  kCtlUsageErrorStatus => 64,
-  0 => 69,
-  401 => 77,
-  409 => 75,
-  _ => 1,
+ExitCode _exitCodeFor(AdminApiException ex) => switch (ex.status) {
+  kCtlUsageErrorStatus => kExitUsage,
+  0 => kExitUnavailable,
+  401 => kExitNoPerm,
+  409 => kExitConflict,
+  _ => kExitFailure,
 };
 
 /// 与 WebUI 同一块大小（web_ui.dart 的 `CHUNK`）。
 const int kCtlUploadChunkBytes = 8 * 1024 * 1024;
 
 /// `ctl upload`：按 README「上传协议」分块 PUT，先 GET 已收字节数实现断点续传。
-Future<int> _upload(
+Future<ExitCode> _upload(
   AdminClient client,
   ArgResults command, {
-  required StringSink out,
-  required StringSink err,
+  required CommandIo io,
   required int chunkBytes,
 }) async {
   final List<String> files = command.rest.sublist(1);
   final String? library = command['lib'] as String?;
   if (files.isEmpty || library == null || library.trim().isEmpty) {
-    err.writeln(
+    return io.fail(
+      kExitUsage,
       tr(
         '用法: fushi_server ctl upload <文件…> --lib <库根 id> [--path <目录>]',
         'Usage: fushi_server ctl upload <files…> --lib <library root id> [--path <directory>]',
       ),
     );
-    return 64;
   }
   final String dir = ((command['path'] as String?) ?? '').replaceAll(
     RegExp(r'^/+|/+$'),
@@ -610,8 +609,10 @@ Future<int> _upload(
   );
   for (final String local in files) {
     if (!File(local).existsSync()) {
-      err.writeln(tr('找不到文件: $local', 'File not found: $local'));
-      return 66;
+      return io.fail(
+        kExitNoInput,
+        tr('找不到文件: $local', 'File not found: $local'),
+      );
     }
   }
   final List<Map<String, Object?>> results = <Map<String, Object?>>[];
@@ -638,7 +639,7 @@ Future<int> _upload(
           headers: const <String, String>{'Content-Range': 'bytes 0-0/0'},
         );
       } else if (offset >= size) {
-        err.writeln(
+        io.err.writeln(
           tr(
             '$rel: 服务端已有完整文件，跳过',
             '$rel: the server already has the complete file, skipping',
@@ -673,38 +674,39 @@ Future<int> _upload(
               );
             }
             offset = received;
-            err.write(
+            io.err.write(
               '\r$rel  ${(offset * 100 / size).toStringAsFixed(1)}%   ',
             );
             if (r is Map && r['complete'] == true) break;
           }
-          err.writeln();
+          io.err.writeln();
         } finally {
           await raf.close();
         }
       }
       results.add(<String, Object?>{'file': local, 'path': rel, 'bytes': size});
-      if (!(command['json'] as bool)) {
-        out.writeln(
+      if (!io.json) {
+        io.out.writeln(
           tr('已上传 $local → $library:$rel', 'Uploaded $local -> $library:$rel'),
         );
       }
     } on AdminApiException catch (ex) {
-      err.writeln(tr('\n$rel 上传失败: $ex', '\n$rel upload failed: $ex'));
-      return _exitCodeFor(ex);
+      return io.fail(
+        _exitCodeFor(ex),
+        tr('\n$rel 上传失败: $ex', '\n$rel upload failed: $ex'),
+      );
     }
   }
-  if (command['json'] as bool) {
-    out.writeln(_pretty(<String, Object?>{'uploaded': results}));
+  if (io.json) {
+    io.writeJson(<String, Object?>{'uploaded': results});
   }
-  return 0;
+  return kExitOk;
 }
 
 /// `ctl logs -f`：轮询 `/logs`，只打印新出现的行。
-Future<int> _followLogs(
+Future<ExitCode> _followLogs(
   AdminClient client, {
-  required StringSink out,
-  required StringSink err,
+  required CommandIo io,
   required Duration interval,
   required bool Function() keepGoing,
 }) async {
@@ -714,18 +716,20 @@ Future<int> _followLogs(
     try {
       response = await client.get('$_api/logs');
     } on AdminApiException catch (ex) {
-      err.writeln(tr('GET $_api/logs 失败: $ex', 'GET $_api/logs failed: $ex'));
-      return _exitCodeFor(ex);
+      return io.fail(
+        _exitCodeFor(ex),
+        tr('GET $_api/logs 失败: $ex', 'GET $_api/logs failed: $ex'),
+      );
     }
     final Object? raw = response is Map ? response['lines'] : null;
     final List<String> current = raw is List
         ? raw.map((Object? l) => '$l').toList()
         : const <String>[];
     for (final String line in newLogLines(previous, current)) {
-      out.writeln(line);
+      io.out.writeln(line);
     }
     previous = current;
-    if (!keepGoing()) return 0;
+    if (!keepGoing()) return kExitOk;
     await Future<void>.delayed(interval);
   }
 }
@@ -861,9 +865,20 @@ _CtlRequest? _parseAction(
                 : null,
             render: _listRenderer('libraries'),
           );
+        // 服务端对配对设备提供的全部条目（设备推送 / 扫描根 / 代下载），WebUI「库 → 内容」同一份。
+        case 'contents' when arg(0) == null || arg(0) == 'ls':
+          return _list('GET', '$_api/library/contents', 'items');
+        case 'contents'
+            when arg(0) == 'rm' &&
+                (arg(1) == 'book' || arg(1) == 'video') &&
+                arg(2) != null:
+          return _CtlRequest(
+            'DELETE',
+            '$_api/library/contents/${arg(1)}s/${adminPathSegment(arg(2)!)}',
+          );
       }
       return usage(
-        'libraries [ls] | libraries add <path> [--kind video|book|manga|audiobook] [--id x] | libraries rm <id> [--purge]',
+        'libraries [ls] | libraries add <path> [--kind video|book|manga|audiobook] [--id x] | libraries rm <id> [--purge] | libraries contents [ls] | libraries contents rm book|video <id>',
       );
 
     case 'scan':
@@ -1211,6 +1226,33 @@ _CtlRequest? _parseAction(
       }
       return usage('profiles [ls] | profiles share|rm <id>');
 
+    case 'progress-only':
+      switch (sub) {
+        case '' || 'ls':
+          return const _CtlRequest(
+            'GET',
+            '$_api/progress-only',
+            render: _renderProgressOnly,
+          );
+        case 'rm' when arg(0) != null && arg(1) != null:
+          // 删掉的记录在还留着这个条目的设备下次同步时会重建，但这台设备上的进度就此丢掉：要 --yes。
+          if (!(command['yes'] as bool)) {
+            return usage(
+              tr(
+                'progress-only rm <kind> <key> --yes（删除这条进度记录，确认请加 --yes）',
+                'progress-only rm <kind> <key> --yes (deletes this progress record; add --yes to confirm)',
+              ),
+            );
+          }
+          return _CtlRequest(
+            'DELETE',
+            '$_api/progress-only/${adminPathSegment(arg(0)!)}/${adminPathSegment(arg(1)!)}',
+          );
+      }
+      return usage(
+        'progress-only [ls] | progress-only rm <book|audiobook|video|manga_chapters> <key> --yes',
+      );
+
     case 'backup':
       switch (sub) {
         case '' || 'ls':
@@ -1295,13 +1337,10 @@ Object? _jsonArg(String text, StringSink err) {
 
 // ── 输出 ───────────────────────────────────────────────────────────────
 
-String _pretty(Object? value) =>
-    const JsonEncoder.withIndent('  ').convert(value);
-
 String _scalar(Object? value) => switch (value) {
   null => '-',
   String() || num() || bool() => '$value',
-  _ => jsonEncode(value),
+  _ => jsonLine(value),
 };
 
 void _renderGeneric(Object? response, StringSink out) {
@@ -1310,7 +1349,7 @@ void _renderGeneric(Object? response, StringSink out) {
   } else if (response is Map) {
     _renderKeyValues(response, out);
   } else if (response != null) {
-    out.writeln(_pretty(response));
+    out.writeln(formatJson(response));
   }
 }
 
@@ -1484,7 +1523,11 @@ void _renderJobSubtitles(Object? response, StringSink out) {
       '${row['provider']}',
       '[${row['status']}]',
       if (row['language'] != null) '${row['language']}',
-      if (row['episode'] != null) 'S${row['season'] ?? 1}E${row['episode']}',
+      if (row['episode'] case final num episode)
+        videoEpisodeToken(
+          row['season'] is num ? (row['season'] as num).toInt() : 1,
+          episode.toInt(),
+        ),
       _scalar(row['originalFileName']),
       if (row['finalPath'] != null) '→ ${row['finalPath']}',
       if (row['error'] != null) '! ${row['error']}',
@@ -1534,6 +1577,72 @@ void _renderBackups(Object? response, StringSink out) {
   }
 }
 
+/// `progress-only ls`：条数 / 上限，再每条一行「种类  键  位置  最后更新」。
+void _renderProgressOnly(Object? response, StringSink out) {
+  if (response is! Map) return _renderGeneric(response, out);
+  if (response['supported'] == false) {
+    out.writeln(
+      tr(
+        '本机的互联库服务不支持仅进度记录',
+        "This server's interconnect library service does not support progress-only records",
+      ),
+    );
+    return;
+  }
+  out.writeln(
+    tr(
+      '记录数 ${response['count']} / ${response['limit']}',
+      'Records: ${response['count']} / ${response['limit']}',
+    ),
+  );
+  final Object? records = response['records'];
+  if (records is! List || records.isEmpty) {
+    out.writeln(tr('  （空）', '  (empty)'));
+    return;
+  }
+  for (final Object? r in records) {
+    if (r is! Map) continue;
+    final Object? updated = r['updatedAtMs'];
+    final String when = updated is int
+        ? DateTime.fromMillisecondsSinceEpoch(updated).toIso8601String()
+        : '-';
+    out.writeln(
+      '  ${r['kind']}  ${r['key']}${_progressOnlyTitle(r)}  '
+      '${progressOnlyPositionText(r)}  $when',
+    );
+  }
+}
+
+/// 在线源漫画记录的作品名（书键是哈希）：`  「名字」`；没有名字的记录与其它种类为空串。
+String _progressOnlyTitle(Map<Object?, Object?> record) {
+  final Object? title = record['title'];
+  return title is String && title.isNotEmpty ? '  「$title」' : '';
+}
+
+/// 一条 progress-only 记录的位置：书 `§<节序号> +<偏移>`（节序号从 1 数），有声书 / 视频 `h:mm:ss`，
+/// 在线源漫画「N 章 · 已读 M」。
+String progressOnlyPositionText(Map<Object?, Object?> record) {
+  if (record['kind'] == 'manga_chapters') {
+    final Object? chapters = record['chapterCount'];
+    final Object? read = record['readChapterCount'];
+    final String n = chapters is int ? '$chapters' : '-';
+    final String m = read is int ? '$read' : '-';
+    return tr('$n 章 · 已读 $m', '$n ch · $m read');
+  }
+  if (record['kind'] == 'book') {
+    final Object? section = record['sectionIndex'];
+    final Object? offset = record['normCharOffset'];
+    return '§${section is int ? section + 1 : '-'} +${offset ?? '-'}';
+  }
+  final Object? ms = record['positionMs'];
+  if (ms is! int) return '-';
+  final int total = ms < 0 ? 0 : ms ~/ 1000;
+  final int h = total ~/ 3600;
+  final String m = (total % 3600 ~/ 60).toString().padLeft(h > 0 ? 2 : 1, '0');
+  final String sec = (total % 60).toString().padLeft(2, '0');
+  return h > 0 ? '$h:$m:$sec' : '$m:$sec';
+}
+
 _Render _listRenderer(String key) => (Object? response, StringSink out) {
   if (response is Map && response['error'] != null) {
     out.writeln('! ${response['error']}');
@@ -1542,7 +1651,7 @@ _Render _listRenderer(String key) => (Object? response, StringSink out) {
   if (rows is! List) return _renderGeneric(response, out);
   _renderRows(rows, out);
   if (response is Map && response['purge'] is Map) {
-    out.writeln('purge: ${jsonEncode(response['purge'])}');
+    out.writeln('purge: ${jsonLine(response['purge'])}');
   }
 };
 

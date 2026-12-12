@@ -9,6 +9,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart'
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 VideoPlayerShortcutActions _recordingVideoActions(List<String> log) {
   void record(String name) => log.add(name);
@@ -246,23 +247,21 @@ void main() {
       ),
     );
 
-    // 鼠标腿：阶梯与 `_VideoFushiPageState.kVideoMouseLadder` 同形（该常量是私有
-    // static，取不到；「它必须含 universal」由上面提到的枚举守卫另行钉死）。
+    // 鼠标腿：视频页分派计划（[ShortcutSurface.video]）。
     final ShortcutAction? byMouse = resolveMouseBindingAction(
       registry: registry,
       buttons: kBackMouseButton,
-      ladder: const <ShortcutScope>[
-        ShortcutScope.video,
-        ShortcutScope.universal,
-      ],
+      surface: ShortcutSurface.video,
     );
     expect(byMouse, ShortcutAction.globalBack);
 
     // 键盘腿：同一个动作。
-    final ShortcutAction? byKeyboard = registry.resolveKeyboard(
-      LogicalKeyboardKey.escape,
-      modifiers: const <ModifierKey>{},
-      scope: ShortcutScope.universal,
+    final ShortcutAction? byKeyboard = registry.resolve(
+      ShortcutSurface.appRoot,
+      KeyboardShortcutInput(
+        LogicalKeyboardKey.escape,
+        modifiers: const <ModifierKey>{},
+      ),
     );
     expect(byKeyboard, ShortcutAction.globalBack);
 
@@ -329,6 +328,10 @@ Future<void> _pumpEnterCaretHarness(
               return KeyEventResult.ignored;
             case VideoKeyboardDispatch.dismissPopup:
               log.add('dismissPopup');
+              return KeyEventResult.handled;
+            case VideoKeyboardDispatch.popup:
+              // 查词弹窗动作（本 harness 无弹窗，不应出现）：记下来，误判时断言能看见。
+              log.add('popup:${resolution.action!.name}');
               return KeyEventResult.handled;
             case VideoKeyboardDispatch.run:
               videoActionCallbacks(

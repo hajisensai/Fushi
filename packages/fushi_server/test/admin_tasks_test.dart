@@ -29,6 +29,7 @@ import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'support/fake_rwkv.dart';
+import 'support/poll_until.dart';
 
 /// admin API 后台动作的任务身份：启动回包带 `taskId`，`GET /api/admin/tasks/<id>`
 /// 读得到终态（成功 / 失败都有），同一动作同一对象不并发跑第二份。
@@ -209,7 +210,7 @@ void main() {
       final ServerLog log = ServerLog(file: File(p.join(tmp.path, 'srv.log')));
       resetEngineBindings();
       installServerHostBindings(config: config, paths: paths, log: log);
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
       final HeadlessHost host = HeadlessHost(
         srsRwkvHttpClient: noNetworkHttpClient,
@@ -259,17 +260,22 @@ void main() {
     }
 
     Future<Map<String, dynamic>> settled(AdminApi api, String taskId) async {
-      for (int i = 0; i < 400; i++) {
-        final ({int status, Map<String, dynamic> json}) r = await call(
-          api,
-          'GET',
-          '/api/admin/tasks/$taskId',
-        );
-        expect(r.status, 200);
-        if (r.json['state'] != 'running') return r.json;
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      fail('任务 $taskId 一直没结束');
+      late Map<String, dynamic> last;
+      await pollUntil(
+        () async {
+          final ({int status, Map<String, dynamic> json}) r = await call(
+            api,
+            'GET',
+            '/api/admin/tasks/$taskId',
+          );
+          expect(r.status, 200);
+          last = r.json;
+          return last['state'] != 'running';
+        },
+        reason: '任务 $taskId 结束',
+        interval: const Duration(milliseconds: 5),
+      );
+      return last;
     }
 
     test('扫描：回包带 taskId，按它读到终态；列表里有；没有的 id 404', () async {

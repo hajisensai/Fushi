@@ -12,6 +12,9 @@
 /// `onKeyEvent` 天然互斥、不会双触发。
 library;
 
+import 'dart:async' show unawaited;
+
+import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show kMouseHoldRepeatDelay, kMouseHoldRepeatInterval;
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -69,6 +72,11 @@ bool get hostOwnsWebViewHoverLookup => isMacOSPlatform;
 ///   命中而放行（等价于旧版「带 Ctrl/Shift/Alt/Meta 一律放行」），但表里写了
 ///   `'Ctrl+KeyD'` 就能真正拦到组合键。旧版把「放行组合键」写成独立分支，于是绑成
 ///   组合键的动作在 WebView 持焦时永远收不到——这条特殊情况现在消失了。
+/// * 只认**可信**事件（`isTrusted`，浏览器自己因真实输入派发的）：页面脚本 `dispatchEvent`
+///   合成的按键 / 鼠标事件不回传、不 `preventDefault`，照常交给页面。桥回传的是宿主动作
+///   （评分、撤销、翻页、关窗），WebView 里跑的又常是不可信内容（导入牌组的卡片模板、EPUB、
+///   网页），不能让它合成一个按键就替用户点了「重来」（BUG-5952）。焦点在 WebView 里时
+///   真实按键照样是可信事件，不受影响。
 /// * IME 组字中（`isComposing`）放行，否则破坏日文输入。
 /// * 焦点在 `<input>` / `<textarea>` / `contenteditable` 里时放行，否则打字打不出
 ///   空格。
@@ -114,6 +122,10 @@ bool get hostOwnsWebViewHoverLookup => isMacOSPlatform;
 ///
 /// [installMouseListeners] 为 true 时额外装 `mousedown`/`auxclick`/`contextmenu`
 /// 监听。默认 false：只用键盘的宿主生成的脚本里完全不含鼠标块（零行为变化）。
+///
+/// [viaEventBridge] 为 true 时命中经 `window.fushiBridge.emit` 发回（阅读器的三种文档：
+/// 事件带文档信封，由 `ReaderJsRouter` 丢弃过期文档的按键，见
+/// `webViewEventBridgeScript`）；默认 false：直接 `callHandler`，与既有宿主逐字一致。
 /// 注意它与 [mouseButtons] 是否为空**无关**——弹窗要在「用户当前没绑鼠标键、之后
 /// 才绑上」时也能生效，listener 必须恒装、只让表变。
 ///
@@ -123,9 +135,19 @@ bool get hostOwnsWebViewHoverLookup => isMacOSPlatform;
 /// 让位就会抢走模态的 Escape——用户想关面板，结果整个查词窗被关掉（popup.js 那处
 /// 监听的注释正是「面板自己吃掉 Esc，否则会把整个查词窗一起关了」）。与放行输入框 /
 /// IME 同一类守卫：弹窗内有更高优先级的消费者时，宿主不抢。
+///
+/// [popupKeys]：查词弹窗动作（上 / 下一个词条、制卡、发音）的键，**只在有可见查词弹窗
+/// 时**截获（BUG-5968）。这些键只对弹窗有意义，平时截走就是从文档手里抢键：第三方网站
+/// 收不到 Ctrl+Enter（默认制卡键），漫画 webtoon 绑在弹窗动作上的 ↑ / ↓ 不再原生滚动，
+/// 复习卡面模板脚本收不到自己的键。开关是文档级的
+/// `window.__fushiDictionaryPopupVisible`（[kWebViewDictionaryPopupVisibleFlag]，同一
+/// 文档里的几座桥共用），默认关；宿主用 [DictionaryPopupKeyBridgeSync] 跟随
+/// [DictionaryPopupGamepadRegistry.visible] 推送。与 [keys] 一样存在按 [handlerName]
+/// 派生的 window 槽里、每次注入覆盖（改键即生效）。
 String webViewKeyBridgeScript({
   required String handlerName,
   List<String> keys = const <String>[],
+  List<String> popupKeys = const <String>[],
   List<int> mouseButtons = const <int>[],
   bool installMouseListeners = false,
   bool repeatMouseHold = false,
@@ -135,6 +157,7 @@ String webViewKeyBridgeScript({
   bool stopPropagation = false,
   bool listenOnWindow = false,
   bool yieldActivationToKeyboardFocus = false,
+  bool viaEventBridge = false,
 }) {
   // 空键表 + 不装鼠标监听**是合法的**：脚本每次注入都覆盖 window 上的 token 表，
   // 宿主靠「注入空 spec」来清掉热槽 WebView 上残留的旧表（弹窗跨查词长期存活）。
@@ -150,15 +173,29 @@ String webViewKeyBridgeScript({
     'reportRepeats needs forwardRepeats: dropped repeats can never be reported',
   );
   final String keyList = keys.map(_jsStringLiteral).join(', ');
+  final String popupKeyList = popupKeys.map(_jsStringLiteral).join(', ');
   final String buttonList = mouseButtons.join(', ');
   final String installFlag = _jsStringLiteral(
     '__fushiKeyBridgeInstalled_$handlerName',
   );
   final String keysVar = _jsStringLiteral('__fushiKeyBridgeKeys_$handlerName');
+  final String popupKeysVar = _jsStringLiteral(
+    '__fushiKeyBridgePopupKeys_$handlerName',
+  );
   final String buttonsVar = _jsStringLiteral(
     '__fushiKeyBridgeButtons_$handlerName',
   );
   final String repeatArg = reportRepeats ? ', !!e.repeat' : '';
+  // 发送：经事件发送口（自带宿主可用性判断、永不同步抛错）或直接 callHandler。
+  String send(String args) => viaEventBridge
+      ? 'window.fushiBridge.emit($args)'
+      : 'window.flutter_inappwebview.callHandler($args)';
+  // [tail] 紧跟在发送语句之后、与它同一个可用性分支里（鼠标按住连发的启动）。
+  String guardedSend(String args, {String tail = ''}) => viaEventBridge
+      ? '    ${send(args)};$tail'
+      : '    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {\n'
+            '      ${send(args)};$tail\n'
+            '    }';
   final String repeatGuard = forwardRepeats
       ? ''
       : '\n    if (e.repeat) return;';
@@ -197,7 +234,7 @@ String webViewKeyBridgeScript({
       ? '''
       var _b = e.button;
       window.__fushiMouseHold.start(_b, function() {
-        return window.flutter_inappwebview.callHandler('$handlerName', 'Mouse' + _b, true);
+        return ${send("'$handlerName', 'Mouse' + _b, true")};
       });'''
       : '';
   final String mouseHoldInstall = repeatMouseHold
@@ -206,12 +243,10 @@ String webViewKeyBridgeScript({
   final String mouseListeners = installMouseListeners
       ? '''$mouseHoldInstall
   document.addEventListener('mousedown', function(e) {
-    if (!e || e.button === 0) return;$popupModalGuard
+    if (!e || e.isTrusted !== true || e.button === 0) return;$popupModalGuard
     if ((window[$buttonsVar] || []).indexOf(e.button) === -1) return;
     e.preventDefault();$propagationGuard
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('$handlerName', 'Mouse' + e.button);$mouseHoldStart
-    }
+${guardedSend("'$handlerName', 'Mouse' + e.button", tail: mouseHoldStart)}
   }, {capture: true});
   document.addEventListener('auxclick', function(e) {
     if (!e) return;$popupModalGuard
@@ -228,6 +263,7 @@ String webViewKeyBridgeScript({
   return '''
   ;(function () {
   window[$keysVar] = [$keyList];
+  window[$popupKeysVar] = [$popupKeyList];
   window[$buttonsVar] = [$buttonList];
   if (window[$installFlag]) return;
   window[$installFlag] = true;
@@ -243,7 +279,7 @@ String webViewKeyBridgeScript({
     return out;
   }$activationHelper
   $keyTarget.addEventListener('keydown', function(e) {
-    if (!e) return;
+    if (!e || e.isTrusted !== true) return;
     if (e.isComposing) return;$repeatGuard$popupModalGuard
     var t = e.target;
     if (t) {
@@ -251,18 +287,79 @@ String webViewKeyBridgeScript({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || t.isContentEditable) return;
     }$activationGuard
     var _keys = window[$keysVar] || [];
+    var _popupKeys = window.$kWebViewDictionaryPopupVisibleFlag === true
+        ? (window[$popupKeysVar] || []) : [];
     var _cand = _fushiBridgeTokens(e);
     var _hit = null;
     for (var i = 0; i < _cand.length; i++) {
-      if (_keys.indexOf(_cand[i]) !== -1) { _hit = _cand[i]; break; }
+      if (_keys.indexOf(_cand[i]) !== -1 ||
+          _popupKeys.indexOf(_cand[i]) !== -1) { _hit = _cand[i]; break; }
     }
     if (_hit === null) return;
     e.preventDefault();$propagationGuard
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('$handlerName', _hit$repeatArg);
-    }
+${guardedSend("'$handlerName', _hit$repeatArg")}
   }, {capture: true});
 $mouseListeners  })();''';
+}
+
+/// 文档级开关：有可见的查词弹窗时为 `true`，键桥才截获 `popupKeys`（见
+/// [webViewKeyBridgeScript]）。document-start 注入的脚本随每次导航重置 window，未定义
+/// 即关。
+const String kWebViewDictionaryPopupVisibleFlag =
+    '__fushiDictionaryPopupVisible';
+
+/// 把开关设成 [visible] 的脚本。
+String webViewDictionaryPopupVisibleScript(bool visible) =>
+    'window.$kWebViewDictionaryPopupVisibleFlag = $visible;';
+
+/// 把「有没有可见的查词弹窗」（[DictionaryPopupGamepadRegistry.visible]）推进一个挂着
+/// 键桥的 WebView，让桥里的 `popupKeys` 只在弹窗可见时截获（BUG-5968）。
+///
+/// 每个挂了带 `popupKeys` 键桥的 WebView 一份：翻转时自动推送（不轮询）；宿主在每个
+/// 新文档的键桥装好之后调 [documentReady] 补推当前值（新文档的 window 是空的）；WebView
+/// 销毁时 [dispose]。[evaluate] 在当前文档里执行脚本，没有活 WebView 时直接返回。
+///
+/// 弹窗开 / 关与推送之间隔着一次异步求值：弹窗刚关、开关还没落下时按下的弹窗键仍会被
+/// 截获并交回 Dart，Dart 按**当时**的登记处解析——弹窗已不可见，覆盖层不参与，这次按键
+/// 要么落到页面动作、要么不执行（文档少收这一次按键）；弹窗刚开、开关还没打开时按下的
+/// 键照旧留给文档。两边都只差这一次求值的时间，不会执行到已关的弹窗上。
+class DictionaryPopupKeyBridgeSync {
+  DictionaryPopupKeyBridgeSync({
+    required Future<Object?> Function(String source) evaluate,
+  }) : _evaluate = evaluate {
+    DictionaryPopupGamepadRegistry.visible.addListener(_push);
+  }
+
+  final Future<Object?> Function(String source) _evaluate;
+  bool _disposed = false;
+
+  /// 新文档的键桥装好之后调用：补推当前可见性。
+  void documentReady() => _push();
+
+  void _push() {
+    if (_disposed) return;
+    final String source = webViewDictionaryPopupVisibleScript(
+      DictionaryPopupGamepadRegistry.visible.value,
+    );
+    try {
+      unawaited(
+        _evaluate(source).then<void>(
+          (Object? _) {},
+          // 同下：失败的文档已经不在了。
+          onError: (Object _) {},
+        ),
+      );
+    } on Object catch (_) {
+      // WebView 正在销毁 / 进程刚死时求值会失败：开关属于那个文档，文档没了也就无所谓
+      // （新文档就绪时宿主会 [documentReady] 补推）。
+    }
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    DictionaryPopupGamepadRegistry.visible.removeListener(_push);
+  }
 }
 
 /// 页内**鼠标按住连发**的公共 JS（装一次，`window.__fushiMouseHold`）。

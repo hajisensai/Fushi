@@ -16,7 +16,6 @@
 library;
 
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -26,7 +25,8 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/sources/book_cover_file_resolver.dart'
+    show resolveBookCoverFilePath;
 
 /// 每部作品最多展示的词数。
 const int kPanoramaWordsPerWork = 40;
@@ -421,15 +421,15 @@ List<String> panoramaSourceKeys(SrsSourceRef? source) {
 
 /// 书 / 漫画的 `epub_books.cover_path` 是相对 `extract_dir` 的路径（如
 /// `item/image/cover.jpg`），不能直接当文件读。与书架同一套解析
-/// （[ReaderFushiSource.resolveCoverFilePath]：拼解压目录、大小写不敏感、
+/// （[resolveBookCoverFilePath]：拼解压目录、大小写不敏感、
 /// `cover.jpg` 等兜底）转成磁盘绝对路径；找不到文件为 null。逐目录列文件，放后台 isolate。
 Future<List<String?>> panoramaResolveBookCovers(List<(String, String?)> books) {
-  return Isolate.run<List<String?>>(
+  return runIsolateWithRoots<List<String?>>(
     () => <String?>[
       for (final (String extractDir, String? coverPath) in books)
         extractDir.isEmpty
             ? null
-            : ReaderFushiSource.resolveCoverFilePath(
+            : resolveBookCoverFilePath(
                 extractDir: extractDir,
                 coverPath: coverPath,
               ),
@@ -447,16 +447,14 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
 }) async {
   final List<PanoramaWork> works = <PanoramaWork>[];
 
-  final Map<String, int> positionAt = <String, int>{
-    for (final ReaderPositionRow r in await db.select(db.readerPositions).get())
-      r.bookUid: r.updatedAt,
-  };
+  // 每本书最近一次阅读（漫画的进度只在章状态上，设计 §3.9）。
+  final Map<String, int> positionAt = await db.getBookLastReadAt();
   final List<EpubBookRow> books = await db.select(db.epubBooks).get();
-  final List<String?> bookCovers = await panoramaResolveBookCovers(
-    <(String, String?)>[
-      for (final EpubBookRow b in books) (b.extractDir, b.coverPath),
-    ],
-  );
+  final List<String?> bookCovers =
+      await panoramaResolveBookCovers(<(String, String?)>[
+        for (final EpubBookRow b in books)
+          (rootRegistry.localPathOrEmpty(b.extractDir), b.coverPath),
+      ]);
   for (int i = 0; i < books.length; i++) {
     final EpubBookRow b = books[i];
     final BookFormat format = BookFormat.parseOrEpub(b.format);
@@ -469,7 +467,9 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
         coverPath: bookCovers[i],
         memberKeys: <String>[b.bookKey, if (b.uid.isNotEmpty) b.uid],
         matchTitles: <String>[b.title],
-        extractDir: format == BookFormat.epub ? b.extractDir : null,
+        extractDir: format == BookFormat.epub
+            ? rootRegistry.tryResolveNullable(b.extractDir)
+            : null,
         bookUid: b.uid.isEmpty ? null : b.uid,
         lastOpenedAt: positionAt[b.uid] ?? positionAt[b.bookKey] ?? 0,
       ),
@@ -477,11 +477,11 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
   }
 
   final List<PanoramaVideoInput> videos = <PanoramaVideoInput>[
-    for (final VideoBookRow v in await db.select(db.videoBooks).get())
+    for (final VideoBookRow v in await db.select(db.videoBookEntries).get())
       PanoramaVideoInput(
         bookUid: v.bookUid,
         title: v.title,
-        coverPath: v.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(v.coverPath),
         lastPlayedAt: v.lastPlayedAt ?? 0,
       ),
   ];
@@ -505,7 +505,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
         PanoramaPlaylistInput(
           id: c.id,
           name: c.name,
-          coverPath: c.coverPath,
+          coverPath: rootRegistry.tryResolveNullable(c.coverPath),
           memberUids: members[c.id] ?? const <String>[],
         ),
     ]),
@@ -517,7 +517,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
         kind: PanoramaWorkKind.game,
         key: g.id,
         title: g.name,
-        coverPath: g.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(g.coverPath),
         matchTitles: <String>[g.name],
       ),
     );
@@ -528,7 +528,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
         kind: PanoramaWorkKind.music,
         key: a.albumUid,
         title: a.title,
-        coverPath: a.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(a.coverPath),
         matchTitles: <String>[a.title],
       ),
     );
@@ -570,13 +570,19 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
     for (final SrsNoteCacheRow r in rows) input(r),
   ];
   final List<int> picked = panoramaSampleNoteIndices(works, all);
-  for (final MapEntry<String, SrsNoteView?> e in (await srs.notes(<String>[
-    for (final int i in picked)
-      if (panoramaLooksLikeInternalId(rows[i].sortField)) rows[i].id,
-  ])).entries) {
-    final SrsNoteView? v = e.value;
-    if (v != null) fields[e.key] = v.fields.values.toList();
-  }
+  // 样本数随作品数增长：按块读视图、只留字段值（BUG-6013）。
+  await srs.forEachNoteViews(
+    <String>[
+      for (final int i in picked)
+        if (panoramaLooksLikeInternalId(rows[i].sortField)) rows[i].id,
+    ],
+    (Map<String, SrsNoteView?> chunk) {
+      for (final MapEntry<String, SrsNoteView?> e in chunk.entries) {
+        final SrsNoteView? v = e.value;
+        if (v != null) fields[e.key] = v.fields.values.toList();
+      }
+    },
+  );
   final List<PanoramaNoteInput> notes = <PanoramaNoteInput>[
     for (final int i in picked) input(rows[i]),
   ];
@@ -617,7 +623,7 @@ Future<String?> loadPanoramaBookExcerpt({
   // charOffset 是章内绝对字符偏移（-1 = 旧行没有）；normCharOffset 是章内 0–10000 的比例。
   final int charOffset = pos?.charOffset ?? -1;
   final int normOffset = pos?.normCharOffset ?? 0;
-  return Isolate.run<String?>(() {
+  return runIsolateWithRoots<String?>(() {
     final EpubBook book;
     try {
       book = EpubParser.parseFromExtracted(extractDir);

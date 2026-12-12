@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -10,6 +12,9 @@ import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart
     show shouldShowAndroidStorageMoveBackPrompt;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
+
+import '../helpers/source_corpus.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// Android 书库根：一律默认内部（BUG-5492：外部 `Android/data` 书库能被文件管理器 /
 /// 电脑 / 清理工具整树删掉），已在外部的安装沿用锚点并一次性建议移回（数据库始终留在内部）。
@@ -120,11 +125,17 @@ void main() {
     });
 
     tearDown(() {
+      restoreEmptyTestStorageRoots();
       DataRootMigrator.debugForceCopyFallback = false;
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
     Future<void> seedDb(Directory documentsRoot) async {
+      // 按生产宿主登记受管根：迁移前是旧根，迁移提交后按新根再登记（模拟重启）。
+      registerTestStorageRoots(
+        documents: documentsRoot.path,
+        support: support.path,
+      );
       final FushiDatabase db = FushiDatabase(support.path);
       try {
         await db.insertEpubBook(
@@ -132,7 +143,9 @@ void main() {
             bookKey: 'Bk',
             title: 'Bk',
             epubPath: p.join(documentsRoot.path, 'fushi_books', 'Bk', 'o.epub'),
-            extractDir: p.join(documentsRoot.path, 'fushi_books', 'Bk'),
+            extractDir: rootRegistry.toStored(
+              p.join(documentsRoot.path, 'fushi_books', 'Bk'),
+            ),
             chapterCount: 1,
             chaptersJson: '["c"]',
             importedAt: 0,
@@ -149,7 +162,9 @@ void main() {
     Future<String> extractDirInDb() async {
       final FushiDatabase db = FushiDatabase(support.path);
       try {
-        return (await db.getAllEpubBooks()).single.extractDir;
+        return rootRegistry.localPathOrEmpty(
+          (await db.getAllEpubBooks()).single.extractDir,
+        );
       } finally {
         await db.close();
       }
@@ -215,6 +230,7 @@ void main() {
         isTrue,
         reason: '数据库留在内部',
       );
+      registerTestStorageRoots(documents: newDocs.path, support: support.path);
       expect(await extractDirInDb(), p.join(newDocs.path, 'fushi_books', 'Bk'));
     });
 
@@ -260,6 +276,7 @@ void main() {
       );
       expect(extDocs.existsSync(), isFalse);
       expect(log.existsSync(), isTrue);
+      registerTestStorageRoots(documents: newDocs.path, support: support.path);
       expect(await extractDirInDb(), p.join(newDocs.path, 'fushi_books', 'Bk'));
     });
 
@@ -915,13 +932,8 @@ void main() {
         r'set(String|Bool)\(\s*androidDocumentsLocationPrefKey',
       );
       final List<String> offenders = <String>[
-        for (final FileSystemEntity e in Directory(
-          'lib',
-        ).listSync(recursive: true))
-          if (e is File &&
-              e.path.endsWith('.dart') &&
-              write.hasMatch(e.readAsStringSync()))
-            e.path,
+        for (final SourceFile src in dartSourcesUnder('lib'))
+          if (write.hasMatch(src.text)) src.path,
       ];
       expect(offenders, isEmpty);
     });

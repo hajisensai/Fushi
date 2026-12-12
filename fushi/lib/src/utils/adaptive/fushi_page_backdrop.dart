@@ -1,5 +1,6 @@
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
@@ -350,8 +351,7 @@ Color fushiOpaquePageColor(BuildContext context) {
 /// [FushiBackdropPageTransitionsBuilder] 还原成它包着的内层 builder，转场动效 / 返回
 /// 手势不变，只是路由不再垫页面底色和背景装饰。
 ///
-/// 给盖在别的 app 上的透明浮窗用（app 外查词 `popup_main`、悬浮词典
-/// `floating_dict_main`）：这类窗口没有「页」，卡片以外必须透出背后的 app。
+/// 给盖在别的 app 上的透明浮窗用（app 外查词 `popup_main`）：这类窗口没有「页」，卡片以外必须透出背后的 app。
 /// 用户主题的转场里带着背景层，`home` 路由一经它就把整窗铺成页面底色 + 形状
 /// （反馈 jDuyvS-Hly「app 外查词底下有多余的背景」）。主题本身（配色 / 组件 /
 /// 墨水屏）照旧跟用户设置走。没垫背景层的主题原样返回。
@@ -464,7 +464,8 @@ class FushiCoveredPageSnapshot extends StatefulWidget {
       _FushiCoveredPageSnapshotState();
 }
 
-class _FushiCoveredPageSnapshotState extends State<FushiCoveredPageSnapshot> {
+class _FushiCoveredPageSnapshotState extends State<FushiCoveredPageSnapshot>
+    with StateResourceScope<FushiCoveredPageSnapshot> {
   final SnapshotController _controller = SnapshotController();
 
   /// 已排了「隔两帧开拍」、还没轮到。转场途中页面照常重建（`didUpdateWidget`
@@ -477,23 +478,31 @@ class _FushiCoveredPageSnapshotState extends State<FushiCoveredPageSnapshot> {
   @override
   void initState() {
     super.initState();
-    widget.secondaryAnimation.addStatusListener(_onStatus);
+    _listenStatus();
     _sync();
+  }
+
+  /// 挂 / 换被盖进度的状态监听：同槽位先撤上一条（先登记撤销再挂）。
+  void _listenStatus() {
+    final Animation<double> animation = widget.secondaryAnimation;
+    onTeardown(
+      () => animation.removeStatusListener(_onStatus),
+      slot: #secondaryAnimation,
+    );
+    animation.addStatusListener(_onStatus);
   }
 
   @override
   void didUpdateWidget(FushiCoveredPageSnapshot oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.secondaryAnimation != widget.secondaryAnimation) {
-      oldWidget.secondaryAnimation.removeStatusListener(_onStatus);
-      widget.secondaryAnimation.addStatusListener(_onStatus);
+      _listenStatus();
     }
     _sync();
   }
 
   @override
   void dispose() {
-    widget.secondaryAnimation.removeStatusListener(_onStatus);
     _controller.dispose();
     super.dispose();
   }

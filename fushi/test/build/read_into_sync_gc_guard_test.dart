@@ -1,8 +1,12 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-5088：`RandomAccessFile.readIntoSync` 挡住整个 isolate group 的 GC（源码扫描）。
 ///
@@ -14,27 +18,27 @@ import '../helpers/source_guard.dart';
 /// 要整文件哈希用 `ffcSha256FileSync` / `ffcCrc32FileSync`（读盘在 Rust，非叶 FFI，全程 native
 /// 态）；要读一段字节用 `readSync(n)`（读盘期间处于 native 态）或异步 `readInto`（在 IO 线程读）。
 void main() {
-  final List<Directory> roots = <Directory>[
-    Directory('lib'),
+  final List<String> roots = <String>[
+    'lib',
     for (final FileSystemEntity e in Directory('../packages').listSync())
-      if (e is Directory) Directory('${e.path}/lib'),
+      if (e is Directory) '${e.path.replaceAll(r'\', '/')}/lib',
   ];
 
-  List<File> dartFiles() => <File>[
-    for (final Directory root in roots)
-      if (root.existsSync())
-        for (final FileSystemEntity e in root.listSync(recursive: true))
-          if (e is File && e.path.endsWith('.dart')) e,
+  List<SourceFile> dartFiles() => <SourceFile>[
+    for (final String corpusRoot in <String>[
+      for (final String root in roots)
+        if (Directory(root).existsSync()) root,
+    ])
+      ...dartSourcesUnder(corpusRoot),
   ];
 
   test('guard sees the app and package sources (not vacuous)', () {
-    final List<File> files = dartFiles();
+    final List<SourceFile> files = dartFiles();
     expect(files.length, greaterThan(2000));
     expect(
       files.any(
-        (File f) => f.path
-            .replaceAll('\\', '/')
-            .endsWith('fushi_compute/lib/src/hash/ffc_hash.dart'),
+        (SourceFile f) =>
+            f.path.endsWith('fushi_compute/lib/src/hash/ffc_hash.dart'),
       ),
       isTrue,
     );
@@ -43,8 +47,8 @@ void main() {
   test('no readIntoSync in app or package code (blocks GC safepoints)', () {
     final RegExp call = RegExp(r'\.readIntoSync\s*\(');
     final List<String> offenders = <String>[
-      for (final File f in dartFiles())
-        if (call.hasMatch(maskComments(f.readAsStringSync()))) f.path,
+      for (final SourceFile f in dartFiles())
+        if (call.hasMatch(f.masked)) f.path,
     ];
     expect(
       offenders,

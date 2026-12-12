@@ -24,20 +24,22 @@ import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_builtin_template_restore_action.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_kanji_stroke_data_row.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
 import 'package:fushi/src/srs/srs_card_face_route.dart';
+import 'package:fushi/src/srs/kanji_stroke_library.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
+import 'package:fushi/src/utils/components/fushi_followable_color_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -241,7 +243,7 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
         if (mine != null) break;
       }
       if (mounted && mine != null) setState(() => _mine = mine);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsCardAppearance.load', e, stack);
     }
   }
@@ -283,7 +285,10 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
 
   void _set(SrsCardAppearance a) {
     final AppModel app = ref.read(appProvider);
-    srsRunLogged('SrsCardAppearance.save', () => app.setSrsCardAppearance(a));
+    srsRunLogged(
+      'SrsCardAppearance.save',
+      () => app.prefsRepo.setSrsCardAppearance(a),
+    );
   }
 
   // ---------------------------------------------------------------- 字体
@@ -310,13 +315,12 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     return FushiPageScaffold(
       title: t.srs_card_appearance_title,
       masthead: true,
-      header: apple ? null : _buildTopBar(context),
-      actions: apple || masthead
+      header: _buildTopBar(context),
+      actions: masthead
           ? <Widget>[
               FushiIconButton(
                 key: _resetItem.key,
@@ -932,6 +936,7 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
                 ],
               ),
             ),
+          _rubyColorRow(context, a),
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-card-dict-unified'),
             title: t.srs_card_appearance_dict_unified,
@@ -1002,6 +1007,18 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
             a.showSource,
             (bool v) => a.copyWith(showSource: v),
           ),
+          // 汉字笔顺（拍板台 MrB2IVwbj_）：打开时按需下载一次 KanjiVG 数据，下面一行看进度。
+          _switch(
+            'kanji-strokes',
+            t.srs_card_appearance_kanji_strokes,
+            a.kanjiStrokeOrder,
+            (bool v) {
+              if (v) ref.read(kanjiStrokeLibraryProvider).ensureInBackground();
+              return a.copyWith(kanjiStrokeOrder: v);
+            },
+            subtitle: t.srs_card_appearance_kanji_strokes_hint,
+          ),
+          if (a.kanjiStrokeOrder) const SrsKanjiStrokeDataRow(),
           // 释义只显示前 N 本词典（对齐 Lapis {glossary-first-N}）：只改显示，旧卡同样生效。
           AdaptiveSettingsSegmentedRow<int>(
             key: const ValueKey<String>('srs-card-glossary-dicts'),
@@ -1123,6 +1140,51 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
     onChanged: (int v) => _set(change(v)),
   );
 
+  /// 注音颜色：默认跟随卡面弱化文字色，点开整块取色器可改成自定义色（对话框里的
+  /// 「跟随」按钮改回默认）。色样显示卡面实际用的颜色（[srsCardRubyColor]，与卡面同一函数）。
+  Widget _rubyColorRow(BuildContext context, SrsCardAppearance a) {
+    final ColorScheme app = Theme.of(context).colorScheme;
+    final Color current = srsCardRubyColor(a, srsCardColorScheme(a, app));
+    final String title = t.srs_card_appearance_ruby_color;
+    return AdaptiveSettingsRow(
+      key: const ValueKey<String>('srs-card-ruby-color'),
+      title: title,
+      subtitle: a.followsRubyColor
+          ? t.srs_card_appearance_ruby_color_follow
+          : t.srs_card_appearance_ruby_color_custom,
+      trailing: FushiColorSwatch(
+        color: current,
+        size: 28,
+        shape: FushiColorSwatchShape.dot,
+        borderColor: app.outlineVariant,
+      ),
+      onTap: () => unawaited(() async {
+        final FushiFollowableColorChoice? choice =
+            await showFushiFollowableColorDialog(
+              context,
+              title: title,
+              initial: current,
+              followLabel: a.followsRubyColor
+                  ? null
+                  : t.srs_card_appearance_ruby_color_follow,
+            );
+        if (choice == null || !mounted) return;
+        if (choice.followTheme) {
+          _set(
+            ref
+                .read(srsCardAppearanceProvider)
+                .copyWith(rubyColor: kSrsCardRubyColorFollow),
+          );
+          return;
+        }
+        final int picked = choice.color!.toARGB32();
+        // 跟随中直接按「完成」= 没改：不把此刻的弱化文字色冻结成自定义值。
+        if (a.followsRubyColor && picked == current.toARGB32()) return;
+        _set(ref.read(srsCardAppearanceProvider).copyWith(rubyColor: picked));
+      }()),
+    );
+  }
+
   Widget _switch(
     String key,
     String title,
@@ -1162,10 +1224,7 @@ class _Swatch extends StatelessWidget {
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: AnimatedContainer(
-            duration: fushiMotionDuration(
-              context,
-              const Duration(milliseconds: 180),
-            ),
+            duration: fushiMotionDuration(context, FushiMotion.short),
             width: 48,
             height: 48,
             padding: const EdgeInsets.all(4),

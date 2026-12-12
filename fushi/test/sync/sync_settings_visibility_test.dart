@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -11,6 +12,14 @@ import 'package:fushi/src/settings/settings_schema_storage.dart';
 import 'package:fushi/src/settings/settings_schema_system.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
+import 'package:fushi/src/sync/mine_to_server_gate.dart'
+    show kMineToServerApplicability;
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show
+        kCloudAutoSyncApplicability,
+        kInterconnectClientApplicability,
+        kInterconnectRemoteDebugApplicability,
+        kManualSyncApplicability;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -152,6 +161,8 @@ void main() {
         ]);
         expect(idsOf(dest.sections[3]), <String>[
           'sync.auto_sync',
+          // 复习数据的自动同步：云通道与互联通道都读它，摆在恒显示的这一区。
+          'sync.srs_auto_sync',
           'sync.server_mode_note',
           'sync.sync_now',
           'sync.compare',
@@ -189,8 +200,8 @@ void main() {
             .expand((SettingsSection s) => s.items)
             .firstWhere((SettingsItem i) => i.id == id);
         expect(
-          byId('sync.auto_sync').visible,
-          isNotNull,
+          byId('sync.auto_sync').applicability,
+          same(kCloudAutoSyncApplicability),
           reason: 'auto-sync hides when the sync method itself has no outbound',
         );
         expect(
@@ -228,7 +239,7 @@ void main() {
         '(BUG-1088)', () {
       // Source guard: BUG-988 起互联通道读互联专属上传开关（互联分类里那四个），
       // 共享 sync.* 上传开关只管云通道——它们唯一的死区是「同步方式=互联」（该通道
-      // 按互联专属开关走）。绝不能再按 _isHostingInterconnect 隐藏：host 身份不影响
+      // 按互联专属开关走）。绝不能再按互联角色隐藏：host 身份不影响
       // 云后端出站，旧门控把 host 设备上 Google Drive 的上传开关整排藏掉（BUG-1088）。
       final String src = File(
         'lib/src/sync/sync_settings_schema.dart',
@@ -254,100 +265,36 @@ void main() {
         );
         expect(
           block,
-          isNot(contains('_isHostingInterconnect')),
-          reason: '$id must not hide on host identity (BUG-1088)',
+          isNot(contains('Applicability')),
+          reason: '$id must not hide on the interconnect role (BUG-1088)',
         );
       }
     });
 
-    test('auto-sync gate keys off cloud-outbound availability (BUG-1088)', () {
-      // Source guard: auto_sync must hide via !_cloudOutboundUnavailable — the
-      // combined "method is interconnect AND hosting" predicate shared with
-      // sync_now / compare. Host identity alone (cloud backend selected) must
-      // NOT hide it: the cloud channel keeps its outbound while hosting.
-      final String src = File(
-        'lib/src/sync/sync_settings_schema.dart',
-      ).readAsStringSync();
-      final int autoSyncAt = src.indexOf("id: 'sync.auto_sync'");
-      expect(autoSyncAt, greaterThanOrEqualTo(0));
-      final String autoSyncBlock = src.substring(autoSyncAt, autoSyncAt + 900);
+    test('auto-sync and manual-sync rows read the role-derived '
+        'applicabilities (BUG-084 / BUG-1088)', () {
+      // 判据本体（同步方式是互联 + 本机只当主机才算没有出站；host 身份本身不藏云通道）
+      // 的真值表在 interconnect_role_test.dart；这里只钉行上接的是那几个判据对象——运行时
+      // （自动同步开关、runManualFullSync）读的是同一批对象。
+      SettingsItem byId(String id) => dest.sections
+          .expand((SettingsSection s) => s.items)
+          .firstWhere((SettingsItem i) => i.id == id);
       expect(
-        autoSyncBlock,
-        contains('!_cloudOutboundUnavailable('),
-        reason: 'auto-sync hides only when the cloud channel has no outbound',
-      );
-    });
-
-    test('manual-sync actions are gated on server mode (BUG-084)', () {
-      // A pure Fushi host has no outbound sync, so "sync now" / "compare" must
-      // be hidden in server mode and an explanatory note shown instead — every
-      // one of the three carries a visibility predicate (none is unconditional).
-      final SettingsSection actions = dest.sections[3];
-      SettingsItem byId(String id) =>
-          actions.items.firstWhere((SettingsItem i) => i.id == id);
-      expect(
-        byId('sync.sync_now').visible,
-        isNotNull,
-        reason: 'sync_now must be hidden when hosting as a server',
+        byId('sync.auto_sync').applicability,
+        same(kCloudAutoSyncApplicability),
       );
       expect(
-        byId('sync.compare').visible,
-        isNotNull,
-        reason: 'compare must be hidden when hosting as a server',
+        byId('sync.sync_now').applicability,
+        same(kManualSyncApplicability),
+      );
+      expect(
+        byId('sync.compare').applicability,
+        same(kManualSyncApplicability),
       );
       expect(
         byId('sync.server_mode_note').visible,
         isNotNull,
-        reason: 'the server-mode note shows only while hosting',
-      );
-    });
-
-    test('the action gates key off cloud-outbound availability '
-        '(BUG-084 / BUG-1088)', () {
-      // Source guard: the gates must branch on _cloudOutboundUnavailable, which
-      // requires the sync method to BE the interconnect AND the hosting role —
-      // so neither a stale serverEnabled flag nor genuine hosting can hide
-      // sync-now on a cloud backend (a host still uploads to Google Drive).
-      final String src = File(
-        'lib/src/sync/sync_settings_schema.dart',
-      ).readAsStringSync();
-      final int noteAt = src.indexOf("id: 'sync.server_mode_note'");
-      final int nowAt = src.indexOf("id: 'sync.sync_now'");
-      final int compareAt = src.indexOf("id: 'sync.compare'");
-      expect(noteAt, greaterThanOrEqualTo(0));
-      for (final int at in <int>[noteAt, nowAt, compareAt]) {
-        // 截到下一项的 id 为止：只看本项自己的定义，不受文案 key 长短影响。
-        final int next = src.indexOf("id: '", at + 1);
-        expect(
-          src.substring(at, next),
-          contains('_cloudOutboundUnavailable'),
-          reason: 'manual-sync gate must use cloud-outbound availability',
-        );
-      }
-      // 谓词链自身必须同时咬住三个条件：backendType==fushiServer（同步方式是互联）
-      // + serverEnabled + interconnectEnabled（_isHostingInterconnect 的两条件，
-      // BUG-084 的 stale serverEnabled 防线保持不变）。
-      final int helperAt = src.indexOf('bool _cloudOutboundUnavailable(');
-      expect(helperAt, greaterThanOrEqualTo(0));
-      final String helper = src.substring(helperAt, helperAt + 300);
-      expect(
-        helper,
-        contains('== SyncBackendType.fushiServer'),
-        reason: 'outbound only vanishes when the method itself is 互联',
-      );
-      expect(
-        helper,
-        contains('_isHostingInterconnect'),
-        reason: 'and only while actually hosting',
-      );
-      final int hostingAt = src.indexOf('bool _isHostingInterconnect(');
-      expect(hostingAt, greaterThanOrEqualTo(0));
-      final String hosting = src.substring(hostingAt, hostingAt + 200);
-      expect(hosting, contains('serverEnabled'));
-      expect(
-        hosting,
-        contains('interconnectEnabled'),
-        reason: 'hosting role must also require interconnect to be enabled',
+        reason: 'the server-mode note shows only while host-only',
       );
     });
 
@@ -478,7 +425,18 @@ void main() {
         'interconnect.upload.section',
         'interconnect.related.section',
         'interconnect.delegate.section',
+        // 限时远程调试（拍板台 Q-VhIhw-1v）：本机窗口开关 + 看别的设备日志的入口。
+        'interconnect.remote_debug.section',
       ]);
+      expect(idsOf(dest.sections[7]), <String>[
+        'interconnect.remote_debug',
+        'interconnect.remote_debug_viewer',
+      ]);
+      expect(
+        dest.sections[7].applicability,
+        same(kInterconnectRemoteDebugApplicability),
+        reason: '至少担任一种互联角色时显示，推送读同一个判据',
+      );
     });
 
     test(
@@ -493,15 +451,15 @@ void main() {
           isNull,
           reason: 'the enable toggle must always be visible',
         );
-        // 角色模型用法说明（哪台开服务器、哪台连接配对、角色互斥）挂在总开关区
+        // 角色模型用法说明（哪台开服务器、哪台连接配对、两种角色可并存）挂在总开关区
         // footer，是整页唯一一处讲清 client/host 分工的文案。只断 isNotNull 挡不住
-        // 「换成任何别的字符串」，所以两层守：① 绑定到 interconnect_enable_footer
+        // 「换成任何别的字符串」，所以两层守：① 绑定到 interconnect_enable_footer_roles
         // 这条 key（换成别的 key 或裸串即红）；② 断言语义锚点 server + pair（文案被
         // 换成不相干内容即红）。刻意不做整串字面量全匹配——润色措辞不该误红。
         final String? enableFooter = dest.sections[0].footer;
         expect(
           enableFooter,
-          t.interconnect_enable_footer,
+          t.interconnect_enable_footer_roles,
           reason: 'the enable section must keep the role-model usage note',
         );
         final String enableFooterText = (enableFooter ?? '').toLowerCase();
@@ -517,10 +475,11 @@ void main() {
         );
         // C2：对端列表 + LAN 发现（整页最高的两个 widget）挪进子页「配对与设备」，
         // host 模式开关与「已配对设备可以…」授权挪进子页「主机服务」；主页「设备」
-        // 区只留两行带实时摘要的入口。
+        // 区只留两行带实时摘要的入口，外加打开「网络检测」页的动作行。
         expect(idsOf(dest.sections[1]), <String>[
           'interconnect.devices',
           'interconnect.host',
+          'interconnect.network_check',
         ]);
         expect(dest.sections[1].visible, isNotNull);
         final SettingsNavigationItem devices =
@@ -562,9 +521,19 @@ void main() {
           'interconnect.share_statistics',
           'interconnect.share_favorites',
           'interconnect.auto_sync',
-          // 反馈 VNz9dsLeIy（BUG-3824）：复习数据自己的自动同步开关，紧跟在互联自动同步之后。
-          'sync.srs_auto_sync',
         ]);
+        // 反馈 VNz9dsLeIy（BUG-3824）：复习数据自己的自动同步开关对云通道与互联通道都起作用，
+        // 不能摆在互联关着 / 本机当主机就藏起来的这一区（拍板台
+        // review-setting-visible-vs-effective）：放在同步分类恒显示的「何时同步」里，只挂复习模块。
+        final SettingsSection whenSection = buildSyncBackupDestination()
+            .sections
+            .firstWhere((SettingsSection s) => s.id == 'sync.when.section');
+        final SettingsItem srsAutoSync = whenSection.items.firstWhere(
+          (SettingsItem i) => i.id == 'sync.srs_auto_sync',
+        );
+        expect(whenSection.visible, isNull);
+        expect(srsAutoSync.visible, isNull);
+        expect(srsAutoSync.requiresModules, <ModuleId>[ModuleId.srs]);
         final SettingsItem interconnectAutoSync = dest.sections[3].items
             .firstWhere((SettingsItem i) => i.id == 'interconnect.auto_sync');
         expect(interconnectAutoSync, isA<SettingsSwitchItem>());
@@ -577,14 +546,17 @@ void main() {
           t.sync_auto_sync_cloud_hint,
           reason: '同步分类的旧开关必须说清它只管云同步',
         );
-        expect(dest.sections[3].visible, isNotNull);
+        expect(
+          dest.sections[3].applicability,
+          same(kInterconnectClientApplicability),
+        );
         expect(
           dest.sections[3].footer,
           isNotNull,
           reason: '双向 + 默认开启这件事必须在 UI 上说清楚',
         );
         // BUG-988：互联专属上传分项开关，与云备份/连接开关解耦，默认全关；仅互联启用时
-        // 可见（host 无 outbound 时进一步隐藏）。四个上传开关在前，其后是三行显式
+        // 可见（且本机是互联 client，与当不当主机无关）。四个上传开关在前，其后是三行显式
         // 传输动作。
         // BUG-2494：一行互联通道专属的词典显式传输动作（上传 / 下载）。
         // BUG-2762：它是本区唯一的词典行——旧的「上传词典」自动同步开关曾与它
@@ -598,7 +570,10 @@ void main() {
           'interconnect.local_audio_transfer',
           'interconnect.fonts_transfer',
         ]);
-        expect(dest.sections[4].visible, isNotNull);
+        expect(
+          dest.sections[4].applicability,
+          same(kInterconnectClientApplicability),
+        );
         // 使用主机的能力：用互联做备份后端 + 从 host 同步外部服务配置（BUG-1693 的
         // apikey 同步开关）+ 配置文件（Profile）双向搬运的两个一次性动作。「制卡到
         // 已配对设备」是制卡的去向，住在制卡分类（见下方 mine-to-server 测试）。
@@ -615,7 +590,10 @@ void main() {
           // 主机版本 / 更新主机（反馈 Pp8XPyve0N）：也是「交给已配对设备」的一次性动作。
           'interconnect.host_update',
         ]);
-        expect(dest.sections[6].visible, isNotNull);
+        expect(
+          dest.sections[6].applicability,
+          same(kInterconnectClientApplicability),
+        );
         // 本机作为服务器：host 模式开关 + 「已配对设备可以…」授权——C2 整块住在子页
         // 「主机服务」，主页只留一行带运行状态（端口）摘要的入口。
         final SettingsNavigationItem host = dest.sections[1].items
@@ -696,7 +674,7 @@ void main() {
       // 「制卡到已配对设备」是卡片的去向，归制卡分类「卡片去向」分区
       // （card_creation.section.destination，经 buildMineToServerItems）。同一开关
       // 只能有一份：互联页再挂一份会搜出双份、改一处另一处不动；制卡分类内也不得
-      // 再有 Anki 分组里的镜像行。前置条件（配对）由开关自身的 visible 门控表达，
+      // 再有 Anki 分组里的镜像行。前置条件（配对）由开关自身的 applicability 判据表达，
       // 互联关掉时它随之隐藏，不会成为死开关。
       final List<String> interconnectIds = dest.sections
           .expand((SettingsSection s) => s.items)
@@ -723,10 +701,15 @@ void main() {
         cardIds.where((String id) => id == 'interconnect.mine_to_server'),
         hasLength(1),
       );
+      // 显隐与转发同一个判据（kMineToServerApplicability）：藏起来时也不转发。
       expect(
-        destination.items[0].visible,
-        isNotNull,
-        reason: '没有可用的已配对设备时开关必须藏起来，否则是纯死开关',
+        destination.items[0].applicability,
+        same(kMineToServerApplicability),
+        reason: '没有可用的已配对设备时开关必须藏起来，且藏起来时不起作用',
+      );
+      expect(
+        destination.items[1].applicability,
+        same(kMineToServerApplicability),
       );
       expect(destination.items[1].visible, isNotNull, reason: '「保存到」只在开关开着时显示');
     });
@@ -792,7 +775,11 @@ void main() {
         isNot(contains('interconnect.upload_dictionary')),
         reason: '互联页词典只留显式传输一行，不得再有自动同步开关',
       );
-      expect(upload.visible, isNotNull, reason: '整区按互联开启 + 非 host 门控，动作行随区隐藏');
+      expect(
+        upload.applicability,
+        same(kInterconnectClientApplicability),
+        reason: '整区按本机是互联 client 门控，动作行随区隐藏',
+      );
 
       final String src = File(
         'lib/src/sync/sync_settings_schema.dart',

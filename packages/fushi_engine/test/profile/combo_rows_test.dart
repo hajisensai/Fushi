@@ -108,7 +108,7 @@ void main() {
     expect(
       () =>
           encodeComboRows(tree, ComboDocument.empty, role: ComboRole.defaults),
-      throwsArgumentError,
+      throwsA(isA<ComboRoleException>()),
     );
   });
 

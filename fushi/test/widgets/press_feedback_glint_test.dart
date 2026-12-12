@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 合集里长按没有触感、轻触 / 长按看不到封面光面扫光（用户 2026-10-27）。
 ///
@@ -36,21 +37,23 @@ void main() {
 
     Future<void> pumpGrid(WidgetTester tester) async {
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 300,
-                child: FushiReorderableGrid(
-                  itemCount: 3,
-                  crossAxisCount: 3,
-                  childAspectRatio: 1,
-                  keyForIndex: (int i) => ValueKey<int>(i),
-                  onReorder: (int from, int to) {},
-                  onActivateItem: (int i) {},
-                  onContextMenu: (int i, Offset p) {},
-                  itemBuilder: (BuildContext context, int i) =>
-                      Center(child: Text('$i')),
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  child: FushiReorderableGrid(
+                    itemCount: 3,
+                    crossAxisCount: 3,
+                    childAspectRatio: 1,
+                    keyForIndex: (int i) => ValueKey<int>(i),
+                    onReorder: (int from, int to) {},
+                    onActivateItem: (int i) {},
+                    onContextMenu: (int i, Offset p) {},
+                    itemBuilder: (BuildContext context, int i) =>
+                        Center(child: Text('$i')),
+                  ),
                 ),
               ),
             ),
@@ -93,24 +96,26 @@ void main() {
     ) async {
       final List<int> seen = <int>[];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 300,
-                child: FushiReorderableGrid(
-                  itemCount: 1,
-                  crossAxisCount: 3,
-                  childAspectRatio: 1,
-                  keyForIndex: (int i) => ValueKey<int>(i),
-                  onReorder: (int from, int to) {},
-                  onActivateItem: (int i) {},
-                  itemBuilder: (BuildContext context, int i) => IgnorePointer(
-                    child: Builder(
-                      builder: (BuildContext context) {
-                        seen.add(FushiPressScale.pulseOf(context));
-                        return const Center(child: Text('card'));
-                      },
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  child: FushiReorderableGrid(
+                    itemCount: 1,
+                    crossAxisCount: 3,
+                    childAspectRatio: 1,
+                    keyForIndex: (int i) => ValueKey<int>(i),
+                    onReorder: (int from, int to) {},
+                    onActivateItem: (int i) {},
+                    itemBuilder: (BuildContext context, int i) => IgnorePointer(
+                      child: Builder(
+                        builder: (BuildContext context) {
+                          seen.add(FushiPressScale.pulseOf(context));
+                          return const Center(child: Text('card'));
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -141,16 +146,18 @@ void main() {
         },
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Center(
-            child: FushiPressScale(
-              behavior: nested
-                  ? HitTestBehavior.opaque
-                  : HitTestBehavior.deferToChild,
-              child: nested
-                  // 内层那份收不到指针（合集网格里卡片的情形），外层代收。
-                  ? IgnorePointer(child: FushiPressScale(child: probe))
-                  : probe,
+        withShortcutScope(
+          MaterialApp(
+            home: Center(
+              child: FushiPressScale(
+                behavior: nested
+                    ? HitTestBehavior.opaque
+                    : HitTestBehavior.deferToChild,
+                child: nested
+                    // 内层那份收不到指针（合集网格里卡片的情形），外层代收。
+                    ? IgnorePointer(child: FushiPressScale(child: probe))
+                    : probe,
+              ),
             ),
           ),
         ),
@@ -209,15 +216,17 @@ void main() {
 
     Future<void> pumpSheen(WidgetTester tester, {bool glint = true}) async {
       await tester.pumpWidget(
-        MaterialApp(
-          home: Center(
-            child: FushiPressScale(
-              child: ColoredBox(
-                color: const Color(0xFF000000),
-                child: SizedBox(
-                  width: 100,
-                  height: 150,
-                  child: ShelfCoverSheen(active: false, glint: glint),
+        withShortcutScope(
+          MaterialApp(
+            home: Center(
+              child: FushiPressScale(
+                child: ColoredBox(
+                  color: const Color(0xFF000000),
+                  child: SizedBox(
+                    width: 100,
+                    height: 150,
+                    child: ShelfCoverSheen(active: false, glint: glint),
+                  ),
                 ),
               ),
             ),

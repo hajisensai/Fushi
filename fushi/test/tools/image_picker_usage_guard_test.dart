@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 守卫（BUG-1074）：禁止在桌面可达代码里直接使用 image_picker。
 //
 // 本仓钉的 image_picker 0.8.7+5 只带 android/ios/for_web 实现（pubspec.lock），
@@ -15,10 +16,9 @@
 //
 // 纯 dart:io 源码扫描，不依赖 Flutter 运行时。
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 允许直接引用 image_picker 的文件（相对 fushi/ 包根、正斜杠路径）。
 const Set<String> _allowedFiles = <String>{
@@ -26,39 +26,18 @@ const Set<String> _allowedFiles = <String>{
   'lib/src/creator/enhancements/camera_enhancement.dart',
 };
 
-/// 从当前 cwd 向上找 fushi 包根（含 lib/src/utils/misc/gallery_image_picker.dart）。
-Directory _packageRoot() {
-  var dir = Directory.current;
-  for (var i = 0; i < 6; i++) {
-    if (File(
-      '${dir.path}/lib/src/utils/misc/gallery_image_picker.dart',
-    ).existsSync()) {
-      return dir;
-    }
-    final parent = dir.parent;
-    if (parent.path == dir.path) break;
-    dir = parent;
-  }
-  fail('找不到 fushi 包根（从 ${Directory.current.path} 向上）');
-}
-
 void main() {
   test('lib/ 下除允许名单外不得 import image_picker 或实例化 ImagePicker', () {
-    final Directory root = _packageRoot();
-    final Directory libDir = Directory('${root.path}/lib');
     final RegExp importRe = RegExp('package:image_picker/image_picker\\.dart');
     final RegExp instantiateRe = RegExp(r'\bImagePicker\s*\(');
 
     final List<String> violations = <String>[];
     int scanned = 0;
-    for (final FileSystemEntity entity in libDir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
       scanned++;
-      final String relative = entity.path
-          .substring(root.path.length + 1)
-          .replaceAll('\\', '/');
+      final String relative = entity.path;
       if (_allowedFiles.contains(relative)) continue;
-      final String content = entity.readAsStringSync();
+      final String content = entity.text;
       if (importRe.hasMatch(content)) {
         violations.add('$relative: import image_picker');
       }

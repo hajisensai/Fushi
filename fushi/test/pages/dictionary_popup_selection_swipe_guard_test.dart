@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 
 import '../widgets/widget_test_helpers.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-4925：Android 查词弹窗里长按选字后拖选区柄调整范围，那一划横向位移过阈值，
 /// 抬手就被正文横滑检测器当成滑动关闭，弹窗直接关掉。
@@ -53,7 +54,7 @@ void main() {
             onLinkClick: (String query, Rect rect) {},
             onMineEntry: (Map<String, String> fields) async =>
                 const MinePopupResult(),
-            onDuplicateCheck: (String expression, String reading) async =>
+            onDuplicateCheck: (String expression, String reading, _) async =>
                 false,
           ),
         ),
@@ -88,7 +89,8 @@ void main() {
   }
 
   group('正文横滑检测器 × WebView 选区', () {
-    setUp(() => source.deletePreference(key: 'enable_swipe_to_close'));
+    // 来源偏好接一份新的内存库：「滑动关闭」取出厂默认（开）。
+    declareMemoryMediaSourceDb();
 
     testWidgets('对照：选区没变的正文横拖照常关', (WidgetTester tester) async {
       int dismissed = 0;
@@ -212,13 +214,13 @@ function selChange(text) {
   for (const fn of docListeners['selectionchange'] || []) fn({});
 }
 function fireWin(type, e) { for (const fn of winListeners[type] || []) fn(e); }
-const t = (x, y) => ({ clientX: x, clientY: y });
+const t = (x, y) => ({ identifier: 0, clientX: x, clientY: y });
 function touchPull(midway) {
-  fireWin('touchstart', { touches: [t(100, 10)] });
-  fireWin('touchmove', { touches: [t(100, 40)] });
+  fireWin('touchstart', { touches: [t(100, 10)], changedTouches: [t(100, 10)] });
+  fireWin('touchmove', { touches: [t(100, 40)], changedTouches: [t(100, 40)] });
   if (midway) midway();
-  fireWin('touchmove', { touches: [t(100, 120)] });
-  fireWin('touchend', { touches: [] });
+  fireWin('touchmove', { touches: [t(100, 120)], changedTouches: [t(100, 120)] });
+  fireWin('touchend', { touches: [], changedTouches: [t(100, 120)] });
 }
 function mousePull(midway) {
   fireWin('pointerdown', { pointerType: 'mouse', button: 0, clientY: 10 });

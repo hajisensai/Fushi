@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'reader_commands.dart';
-import 'shelf_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/reader_commands.dart';
+import 'package:fushi_cli/src/commands/shelf_commands.dart';
 
 /// library 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_library_routes.dart`）。
 ///
@@ -372,7 +372,10 @@ Map<String, Object?> _scrapeImage(String? raw, String kind) {
 String _renderScrapeMeta(Object? data) {
   if (data is! Map) return '完成';
   if (data['cleared'] == true) {
-    return '${data['key']} 的刮削资料已清除（删了 ${data['files'] ?? 0} 个图片文件）';
+    final Object? files = data['files'];
+    return files is int && files > 0
+        ? '${data['key']} 的刮削资料已清除（$files 个图片文件交给后台回收）'
+        : '${data['key']} 的刮削资料已清除（图片文件由后台回收）';
   }
   final StringBuffer out = StringBuffer()
     ..writeln('${data['key']}  [${data['mediaType']} ${data['entryKey']}]');
@@ -417,7 +420,15 @@ const List<String> kLibraryKinds = <String>[
 ];
 
 /// 来源库种类（`MediaSources.mediaKind`）。
-const List<String> kLibrarySourceKinds = <String>['book', 'video', 'manga'];
+/// `library source` / `library scan` 的 `--kind` 值域。CLI 不依赖 app，这里只能写字面量；
+/// 与 app 的 `kCtlSourceKindWireNames`（由来源种类登记派生）逐项一致，由 app 侧守卫
+/// `ctl_source_kinds_alignment_test.dart` 比对。
+const List<String> kLibrarySourceKinds = <String>[
+  'book',
+  'video',
+  'manga',
+  'audiobook',
+];
 
 /// 条目路径：键整体编码成一段。
 String libraryItemPath(String key) =>
@@ -872,8 +883,9 @@ void _configureSourceAdd(ArgParser parser) => parser.addOption(
 CtlRequestSpec _buildSourceAdd(CtlCommandContext context) {
   final String path = context.positional(0, '目录');
   final String? kind = context.option('kind');
-  if (kind == null)
-    throw const CtlUsageError('需要 --kind（book / video / manga）');
+  if (kind == null) {
+    throw CtlUsageError('需要 --kind（${kLibrarySourceKinds.join(' / ')}）');
+  }
   return CtlRequestSpec.post(
     '$_root/sources',
     body: <String, Object?>{'path': ctlAbsolutePath(path), 'kind': kind},

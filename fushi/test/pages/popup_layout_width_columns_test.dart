@@ -1,10 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show kLookupPopupMaxWidth;
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../../tool/i18n_source.dart';
 
 /// 查词弹窗 / 查词页布局默认值守卫：
 ///  - TODO-1352：取消查词页宽屏强制内容宽度上限；放宽弹窗最大宽度滑块上限；外部悬浮
@@ -165,7 +168,7 @@ void main() {
     test('阿拉伯语 i18n 存在（RTL 触发条件的真实性佐证）', () {
       // 若某天移除阿拉伯语，本 RTL 触发路径的前提就变了；此断言让根因链保持可追溯。
       expect(
-        File('lib/i18n/strings_ar.i18n.json').existsSync(),
+        appI18nLocales().contains('ar'),
         isTrue,
         reason: 'strings_ar 是本 bug 的 RTL 触发来源（用户 UI 语言可选阿拉伯语）',
       );
@@ -175,7 +178,7 @@ void main() {
   group('TODO-1357/BUG-806 列数默认 3 + 展开数跟随列数（三态）', () {
     test('resolvePopupDesktopDefault 未传 desktopDefault 时的基线默认：桌面 2、移动 1', () {
       expect(
-        AppModel.resolvePopupDesktopDefault(
+        PopupDictionaryEntry.resolvePopupDesktopDefault(
           hasExplicit: false,
           stored: 1,
           isDesktop: true,
@@ -183,7 +186,7 @@ void main() {
         2,
       );
       expect(
-        AppModel.resolvePopupDesktopDefault(
+        PopupDictionaryEntry.resolvePopupDesktopDefault(
           hasExplicit: false,
           stored: 1,
           isDesktop: false,
@@ -194,7 +197,7 @@ void main() {
 
     test('用户显式设过：一律遵从其值（不被平台默认覆盖）', () {
       expect(
-        AppModel.resolvePopupDesktopDefault(
+        PopupDictionaryEntry.resolvePopupDesktopDefault(
           hasExplicit: true,
           stored: 1,
           isDesktop: true,
@@ -203,7 +206,7 @@ void main() {
         reason: 'TODO-1357：桌面上用户显式设 1 列必须尊重',
       );
       expect(
-        AppModel.resolvePopupDesktopDefault(
+        PopupDictionaryEntry.resolvePopupDesktopDefault(
           hasExplicit: true,
           stored: 4,
           isDesktop: false,
@@ -212,7 +215,7 @@ void main() {
         reason: 'TODO-1357：移动端用户显式设 4 也尊重',
       );
       expect(
-        AppModel.resolvePopupDesktopDefault(
+        PopupDictionaryEntry.resolvePopupDesktopDefault(
           hasExplicit: true,
           stored: 3,
           isDesktop: true,
@@ -224,7 +227,7 @@ void main() {
     test('desktopDefault / mobileDefault 参数覆盖平台默认（列数用它抬到 3）', () {
       // 列数用 desktopDefault: 3（放宽最多列数，靠视口收敛兜底），移动仍 1。
       expect(
-        AppModel.resolvePopupDesktopDefault(
+        PopupDictionaryEntry.resolvePopupDesktopDefault(
           hasExplicit: false,
           stored: 1,
           isDesktop: true,
@@ -234,7 +237,7 @@ void main() {
         reason: '「最多列数」桌面默认放宽到 3',
       );
       expect(
-        AppModel.resolvePopupDesktopDefault(
+        PopupDictionaryEntry.resolvePopupDesktopDefault(
           hasExplicit: false,
           stored: 1,
           isDesktop: false,
@@ -245,7 +248,7 @@ void main() {
       );
       // 显式设过时 desktopDefault 不参与（尊重用户）。
       expect(
-        AppModel.resolvePopupDesktopDefault(
+        PopupDictionaryEntry.resolvePopupDesktopDefault(
           hasExplicit: true,
           stored: 2,
           isDesktop: true,
@@ -265,7 +268,7 @@ void main() {
     test('源码守卫：popupDictionaryColumns 桌面 + 移动默认都传 3；'
         '自动展开数默认 1 行（本数由 popup.js 的 rows × cols 跟随列数）', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/lookup/popup_dictionary_entry.dart',
       ).readAsStringSync();
       // 列数 getter 必须显式把桌面 + 移动默认都抬到 3（宽屏手机也能多列，窄屏视口收敛兜底）。
       // 反馈 biLEesNqWb：getter 委托给按给定偏好算的 popupDictionaryColumnsIn（扩展所选配置
@@ -274,13 +277,19 @@ void main() {
         src,
         contains('int get popupDictionaryColumns => popupDictionaryColumnsIn('),
       );
-      final int colAt = src.indexOf(
-        'int popupDictionaryColumnsIn(PreferencesRepository prefs) =>',
+      final String colBody =
+          DartSource.library(
+            'lib/src/lookup/popup_dictionary_entry.dart',
+          ).declarationCode(
+            'popupDictionaryColumnsIn',
+            owner: 'PopupDictionaryEntry',
+          );
+      expect(
+        colBody,
+        startsWith(
+          'static int popupDictionaryColumnsIn(PreferencesRepository prefs) =>',
+        ),
       );
-      expect(colAt, isNonNegative);
-      final int colEnd = src.indexOf(');', colAt);
-      expect(colEnd, greaterThan(colAt));
-      final String colBody = src.substring(colAt, colEnd);
       expect(
         colBody.contains('desktopDefault: 3'),
         isTrue,

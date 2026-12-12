@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -6,10 +8,16 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart'
     show TtsServices;
+import 'package:fushi/src/media/metadata/book_art_store.dart' show BookArtStore;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart'
+    show GalgameCustomData;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult, deleteVideoBooksWithDecision;
+import 'package:fushi/src/media/video/video_cover_meta_loader.dart';
+import 'package:fushi_engine/media/video/library/auto_frame_cover_write.dart'
+    show releaseAutoFrameVideoCover;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
 import 'package:fushi_engine/sync/deletion_propagation.dart'
@@ -23,7 +31,7 @@ import 'package:fushi_engine/tts/local/irodori_local_engine.dart'
 import 'package:fushi_engine/tts/local/voicevox_local_engine.dart'
     show VoicevoxLocalEngine;
 import 'package:fushi/src/media/video/video_shader_downloader.dart'
-    show anime4kInstalledBytes, deleteAnime4kShaderFiles;
+    show deleteAnime4kPresetFiles;
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show bookTagMapProvider, srtBookTagMapProvider;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -35,14 +43,12 @@ import 'package:fushi/i18n/strings.g.dart';
 export 'package:fushi/src/settings/storage_owners.dart';
 
 /// 设置 →「存储」页的取数与删除原语接线：页面（`StorageUsageView`）与控制通道
-/// （`ctl_settings_body_storage.dart`）共用同一份。各域既有的删除链（书
+/// （`ops/settings_flow_ops_storage.dart`）共用同一份。各域既有的删除链（书
 /// `ReaderFushiSource.deleteBook`、纯字幕书 `SrtBookRepository.delete`、词典
-/// `AppModel.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
+/// `DictionaryMaintenanceService.deleteDictionary`、主库快照 `deleteDatabaseSnapshotFiles`…）在这里接成
 /// 所有者（[owners]，见 `storage_owners.dart`）：扫描器向它们要条目，页面与控制通道
-/// 经条目上的所有者删除，不再按条目种类分流。
-///
-/// Anime4K 预设的删除仍是着色器类目行上的专用按钮与控制通道的
-/// `storage.cli.anime4k_delete`（改成所有者给出的聚合条目会动页面与 CLI 表面，待拍板）。
+/// 经条目上的所有者删除，不再按条目种类分流（Anime4K 预设也只是着色器类目里的一条
+/// 聚合明细，[Anime4kPresetsStorageOwner]）。
 class StorageUsageActions {
   const StorageUsageActions({
     required this.booksProvider,
@@ -55,12 +61,12 @@ class StorageUsageActions {
     this.dictionaryDisplayNamesProvider,
     this.videosProvider,
     this.deleteVideo,
-    this.anime4kBytesProvider = anime4kInstalledBytes,
-    this.anime4kDelete = deleteAnime4kShaderFiles,
+    this.deleteAnime4kPresets = deleteAnime4kPresetFiles,
     this.pruneInterconnectFileBox = pruneDeadInterconnectFileBox,
     this.measureInterconnectSyncData,
     this.interconnectHostRunning,
     this.subsystemOwners = const <StorageAreaOwner>[],
+    this.coverOwners = const <CoverStorageOwner>[],
   });
 
   /// 真实接线：设置页与控制通道的设置路由从 [SettingsContext] 取。
@@ -69,88 +75,95 @@ class StorageUsageActions {
 
   /// 真实接线（原 `settings_schema_storage.dart` 里的闭包）。没有设置上下文的
   /// 调用点（`/api/admin/storage/usage`）直接用它，不另拼一份所有者。
-  factory StorageUsageActions.forApp(AppModel appModel, WidgetRef ref) =>
-      StorageUsageActions(
-        // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
-        // ChangeNotifier，起停都 notify），不另存一份。
-        interconnectHostRunning: ObservedCondition(
-          isActive: () => appModel.syncServerController.isRunning,
-          changes: appModel.syncServerController,
-        ),
-        booksProvider: () => loadStorageBookRefs(appModel.database),
-        dictionaryNamesProvider: () async => <String>[
-          for (final Dictionary d in appModel.dictionaries) d.name,
-        ],
-        // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
-        dictionaryDisplayNamesProvider: () async =>
-            appModel.dictionaryDisplayNameOverrides,
-        deleteBook: (String bookKey) async {
-          final DeleteBookResult result = await ReaderFushiSource.instance
-              .deleteBook(
-                db: appModel.database,
-                bookKey: bookKey,
-                appModel: appModel,
-              );
-          if (result.deleted) {
-            // 与书架删除路径同款缓存失效（books.part.dart）。invalidate 整个
-            // family，不假设学习语言。
-            ref.invalidate(fushiBooksProvider);
-            ref.invalidate(bookTagMapProvider);
-            ref.invalidate(srtBookTagMapProvider);
-          }
-          return result.deleted ? null : result.failureReason;
-        },
-        // BUG-1893：standalone 字幕书没有 EpubBooks 行，删除原语是
-        // SrtBookRepository.delete（连带持久目录 + cue）。行本来就不在 = 目标状态
-        // 已达成，按成功处理。
-        deleteSrtBook: (String uid) async {
-          await SrtBookRepository(appModel.database).delete(uid);
-          ref.invalidate(fushiBooksProvider);
-          ref.invalidate(srtBookTagMapProvider);
-          return null;
-        },
-        // BUG-1870：主库快照残留的删除原语在 fushi_core（与扫描侧识别口径同源）。
-        videosProvider: () => loadStorageVideoRefs(appModel.database),
-        // 视频库自己的删除链（与视频页单删、下载中心「删除（连同文件）」同一条）：
-        // 放播放器句柄 → 下载任务标 skip → 删行 + app 副本 → 删文件 → 对账下载任务。
-        // 只删本机（不立跨端墓碑）、不动统计——这里是「腾空间」，不是「从库里抹掉」。
-        deleteVideo: (String bookUid) async {
-          final FushiDatabase db = appModel.database;
-          final VideoLibraryDeleteResult result =
-              await deleteVideoBooksWithDecision(
-                repo: VideoBookRepository(db),
-                database: db,
-                pipeline: appModel.videoDownloadPipelineService,
-                bookUids: <String>[bookUid],
-                decision: const DeleteDecision(
-                  scope: DeleteScope.keepLocalOnly,
-                  deleteLocalFiles: true,
-                ),
-              );
-          return storageVideoDeleteFailureReason(result);
-        },
-        deleteDatabaseSnapshots: () async =>
-            deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
-        subsystemOwners: _subsystemOwnersFor(appModel),
-        deleteFiles: deleteStorageDerivedFiles,
-        deleteDictionary: (String name) async {
-          // AppModel.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
-          // 以「删除后该名是否仍在词典表」为准回报（审查 M1）。找不到该名 = 目标
-          // 状态已达成，按成功处理。
-          for (final Dictionary d in appModel.dictionaries) {
-            if (d.name == name) {
-              await appModel.deleteDictionary(d);
-              final bool stillPresent = appModel.dictionaries.any(
-                (Dictionary x) => x.name == name,
-              );
-              return stillPresent
-                  ? t.storage_dictionary_delete_incomplete
-                  : null;
-            }
-          }
-          return null;
-        },
-      );
+  factory StorageUsageActions.forApp(
+    AppModel appModel,
+    WidgetRef ref,
+  ) => StorageUsageActions(
+    // 「旧版残留」清理只在互联 host 停着时可用：状态直接读 host 控制器（它就是
+    // ChangeNotifier，起停都 notify），不另存一份。
+    interconnectHostRunning: ObservedCondition(
+      isActive: () => appModel.syncHost.syncServerController.isRunning,
+      changes: appModel.syncHost.syncServerController,
+    ),
+    booksProvider: () => loadStorageBookRefs(appModel.database),
+    dictionaryNamesProvider: () async => <String>[
+      for (final Dictionary d in appModel.dictRepo.dictionaries) d.name,
+    ],
+    // 只翻译明细行的 label；真名列表照旧驱动目录扫描与删除路由。
+    dictionaryDisplayNamesProvider: () async =>
+        appModel.dictRepo.displayNameOverrides,
+    deleteBook: (String bookKey) async {
+      final DeleteBookResult result = await ReaderFushiSource.instance
+          .deleteBook(
+            db: appModel.database,
+            bookKey: bookKey,
+            thumbnailsDirectory: appModel.thumbnailsDirectory,
+          );
+      if (result.deleted) {
+        // 与书架删除路径同款缓存失效（books.part.dart）。invalidate 整个
+        // family，不假设学习语言。
+        ref.invalidate(fushiBooksProvider);
+        ref.invalidate(bookTagMapProvider);
+        ref.invalidate(srtBookTagMapProvider);
+      }
+      return result.deleted ? null : result.failureReason;
+    },
+    // BUG-1893：standalone 字幕书没有 EpubBooks 行，删除原语是
+    // SrtBookRepository.delete（连带持久目录 + cue）。行本来就不在 = 目标状态
+    // 已达成，按成功处理。
+    deleteSrtBook: (String uid) async {
+      await SrtBookRepository(appModel.database).delete(uid);
+      ref.invalidate(fushiBooksProvider);
+      ref.invalidate(srtBookTagMapProvider);
+      return null;
+    },
+    // BUG-1870：主库快照残留的删除原语在 fushi_core（与扫描侧识别口径同源）。
+    videosProvider: () => loadStorageVideoRefs(appModel.database),
+    // 视频库自己的删除链（与视频页单删、下载中心「删除（连同文件）」同一条）：
+    // 放播放器句柄 → 下载任务标 skip → 删行 + app 副本 → 删文件 → 对账下载任务。
+    // 只删本机（不立跨端墓碑）、不动统计——这里是「腾空间」，不是「从库里抹掉」。
+    deleteVideo: (String bookUid) async {
+      final FushiDatabase db = appModel.database;
+      final VideoLibraryDeleteResult result =
+          await deleteVideoBooksWithDecision(
+            repo: VideoBookRepository(db),
+            database: db,
+            pipeline: appModel.downloadCenter.videoDownloadPipelineService,
+            bookUids: <String>[bookUid],
+            decision: const DeleteDecision(
+              scope: DeleteScope.keepLocalOnly,
+              deleteLocalFiles: true,
+            ),
+          );
+      return storageVideoDeleteFailureReason(result);
+    },
+    deleteDatabaseSnapshots: () async =>
+        deleteDatabaseSnapshotFiles(await AppPaths.supportRootDirectory()),
+    subsystemOwners: _subsystemOwnersFor(appModel),
+    coverOwners: coverOwnersFor(
+      appModel.database,
+      thumbnailsDirectory: appModel.thumbnailsDirectory,
+      reloadGames: () async {
+        await appModel.galgameRepo.load();
+      },
+    ),
+    deleteFiles: deleteStorageDerivedFiles,
+    deleteDictionary: (String name) async {
+      // DictionaryMaintenanceService.deleteDictionary 内部 catch-all 不上抛，「无异常」不等于成功——
+      // 以「删除后该名是否仍在词典表」为准回报（审查 M1）。找不到该名 = 目标
+      // 状态已达成，按成功处理。
+      for (final Dictionary d in appModel.dictRepo.dictionaries) {
+        if (d.name == name) {
+          await appModel.dictionaryMaintenance.deleteDictionary(d);
+          final bool stillPresent = appModel.dictRepo.dictionaries.any(
+            (Dictionary x) => x.name == name,
+          );
+          return stillPresent ? t.storage_dictionary_delete_incomplete : null;
+        }
+      }
+      return null;
+    },
+  );
 
   /// 书籍清单取数（真实现读 `epub_books` + `srt_books` + `audiobooks`）。
   final Future<List<StorageBookRef>> Function() booksProvider;
@@ -178,8 +191,8 @@ class StorageUsageActions {
   /// 「删除 = 删路径」的原语（没有专门所有者的磁盘子项、备份包）。
   final Future<String?> Function(List<String> paths) deleteFiles;
 
-  final Future<int> Function() anime4kBytesProvider;
-  final Future<List<String>> Function() anime4kDelete;
+  /// Anime4K 预设文件的删除原语（默认着色器模块的 [deleteAnime4kPresetFiles]）。
+  final Future<String?> Function(List<String> paths) deleteAnime4kPresets;
 
   /// 清掉互联 host 同步数据里的「旧版残留」书文件夹（BUG-4991；参数是
   /// `<sync-data>` 目录）。真实现 fushi_engine `pruneDeadInterconnectFileBox`：识别口径
@@ -200,6 +213,82 @@ class StorageUsageActions {
   /// 各子系统自己声明的所有者（朗读合成缓存、本地语音合成引擎…）：条目枚举、条目级
   /// 可删性、运行中的拦截与删除原语都在所有者里，这里只是把它们接上真实对象。
   final List<StorageAreaOwner> subsystemOwners;
+
+  /// 各媒体岛的封面所有者（按来源放开逐条删除，见 [CoverStorageOwner]）。还认不出来源的
+  /// 封面区域在 [kCoverAreasWithoutRecordedOrigin] 里写明原因，整区只读。
+  final List<CoverStorageOwner> coverOwners;
+
+  /// 真实接线的封面岛（守卫用同一个工厂核对「每个封面区域要么有岛、要么写明原因」）。
+  /// [thumbnailsDirectory] 是书籍缩略图根（刮削层 [BookArtStore] 按它取单例）；
+  /// [reloadGames] 在删掉一张游戏封面后让游戏库缓存重读（仓储缓存整库，不监听库）。
+  static List<CoverStorageOwner> coverOwnersFor(
+    FushiDatabase db, {
+    required Directory thumbnailsDirectory,
+    Future<void> Function()? reloadGames,
+  }) {
+    // 按书删要撤掉本层贴在书背景图上的横幅（item_images），所以绑上库。
+    final BookArtStore bookArt = BookArtStore.of(
+      thumbnailsDirectory,
+      database: db,
+    );
+    return <CoverStorageOwner>[
+      VideoCoverStorageOwner(
+        rows: db.allVideoBookCoverPaths,
+        coverMeta: () => loadVideoCoverMetaByUid('storage_usage_cover_meta'),
+        releaseCover: (String bookUid, String coverPath) =>
+            releaseAutoFrameVideoCover(
+              db,
+              bookUid: bookUid,
+              coverPath: coverPath,
+            ),
+      ),
+      MusicCoverStorageOwner(
+        rows: db.allMusicAlbumCoverPaths,
+        releaseCover: (String coverPath) =>
+            releaseGeneratedMusicCoverFile(db, coverPath),
+      ),
+      GameCoverStorageOwner(
+        rows: () async => <StorageGameCoverRow>[
+          for (final ({
+                String id,
+                String name,
+                String? customDataJson,
+                String coverPath,
+                GalgameCoverOrigin? origin,
+              })
+              row
+              in await db.allGalgameCoverRows())
+            (
+              gameId: row.id,
+              title: switch (GalgameCustomData.decode(
+                row.customDataJson,
+              ).name) {
+                final String custom when custom.isNotEmpty => custom,
+                _ => row.name,
+              },
+              coverPath: row.coverPath,
+              origin: row.origin,
+            ),
+        ],
+        releaseCover: (String gameId, String coverPath) =>
+            releaseGeneratedGameCoverFile(
+              db,
+              gameId: gameId,
+              coverPath: coverPath,
+              onReleased: reloadGames,
+            ),
+      ),
+      BookArtStorageOwner(
+        layers: bookArt.layers,
+        layerAt: bookArt.layerAt,
+        removeLayer: bookArt.remove,
+        titles: () async => <String, String>{
+          for (final EpubBookRow book in await db.getAllEpubBooks())
+            book.bookKey: book.title,
+        },
+      ),
+    ];
+  }
 
   static List<StorageAreaOwner> _subsystemOwnersFor(AppModel appModel) {
     TtsServices tts() => TtsServices.of(appModel.prefsRepo);
@@ -293,6 +382,8 @@ class StorageUsageActions {
         const EpubImageIndexStorageOwner(),
         // 同上：在用的进程会话必须只读，没有「没接所有者」这种形态。
         const ScratchSessionsOwner(),
+        Anime4kPresetsStorageOwner(deletePresetFiles: deleteAnime4kPresets),
+        ...coverOwners,
         // 还原点只读、不依赖 app 对象，恒接（删除 / 回滚归还原点自己的流程）。
         const RestorePointsStorageOwner(),
         ...subsystemOwners,

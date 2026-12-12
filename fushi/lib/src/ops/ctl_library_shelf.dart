@@ -5,7 +5,7 @@
 /// 测试直接拿内存库驱动。每个写操作都落到库页按钮背后的同一个方法上：
 ///
 /// - 合集：[FushiDatabase.createMediaCollection] / [FushiDatabase.renameMediaCollection]
-///   / [deleteMediaCollectionWithAssets]（删行并回收合集自有封面）/ [FushiDatabase.addToCollection] /
+///   / [FushiDatabase.deleteMediaCollection]（删行并回收合集自有封面）/ [FushiDatabase.addToCollection] /
 ///   [FushiDatabase.removeFromCollection]（墓碑语义都在这些方法里）；同库页域判据
 ///   [FushiDatabase.getMediaCollectionsForEntryDomain]（加入合集弹窗同一份，BUG-2974）；
 /// - 标签：[FushiDatabase.createTag] / [FushiDatabase.updateTag] /
@@ -22,8 +22,6 @@ import 'package:drift/native.dart' show SqliteException;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
-    show deleteMediaCollectionWithAssets;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart'
@@ -248,7 +246,8 @@ class LibraryCtlShelf {
         'type': row.collectionType,
         'members': members,
         'manualOrder': row.orderUpdatedAt > 0,
-        if (row.coverPath != null) 'coverPath': row.coverPath,
+        if (row.coverPath != null)
+          'coverPath': rootRegistry.tryResolveNullable(row.coverPath),
       };
 
   /// 全部合集（按排序权重）。[containing] 非空时只列含这个条目的合集。
@@ -400,7 +399,7 @@ class LibraryCtlShelf {
   /// 详情页「删除合集」默认选项一致）。
   Future<Map<String, Object?>> deleteCollection(int id) async {
     final MediaCollectionRow row = await _requireCollection(id);
-    final int deleted = await deleteMediaCollectionWithAssets(_db, id);
+    final int deleted = await _db.deleteMediaCollection(id);
     if (deleted == 0) throw CtlFailure.conflict('合集 id=$id 没删掉');
     return <String, Object?>{'deleted': true, 'id': id, 'name': row.name};
   }
@@ -449,7 +448,31 @@ class LibraryCtlShelf {
     };
   }
 
+  /// 合集成员行的身份，**不要求条目还在库里**：移出成员只认成员行本身。
+  ///
+  /// 条目删掉后成员行可以留着（配对设备副本、备份恢复的单删都不清成员，等同一身份
+  /// 重新入库时回到合集）；这种成员已经没有条目可查，[collectionRefFor] 会报「库里
+  /// 没有」，于是用户与 AI 管家都移不掉它，只能看着它在合集里占位。书的成员行存
+  /// uid，库里还查得到时照常换成 uid，查不到时按键原值（成员行也可能存的就是它）。
+  Future<MediaRef> memberRefFor(LibraryCtlKey key) async {
+    switch (key.store) {
+      case LibraryCtlStore.book:
+        final EpubBookRow? row = await _db.getEpubBook(key.id);
+        return MediaRef(
+          kind: MediaKind.epub,
+          entryKey: row == null || row.uid.isEmpty ? key.id : row.uid,
+        );
+      case LibraryCtlStore.srt:
+        return MediaRef(kind: MediaKind.srt, entryKey: key.id);
+      case LibraryCtlStore.video:
+        return MediaRef(kind: MediaKind.video, entryKey: key.id);
+      case LibraryCtlStore.game:
+        return MediaRef(kind: MediaKind.game, entryKey: key.id);
+    }
+  }
+
   /// 移出成员（移空后合集自动删除——[FushiDatabase.removeFromCollection] 的既有语义）。
+  /// 条目已不在库里的成员同样可以移出（[memberRefFor]）。
   Future<Map<String, Object?>> removeMembers(
     int id,
     List<LibraryCtlKey> keys,
@@ -457,7 +480,7 @@ class LibraryCtlShelf {
     await _requireCollection(id);
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
     for (final LibraryCtlKey key in keys) {
-      final MediaRef ref = await collectionRefFor(key);
+      final MediaRef ref = await memberRefFor(key);
       final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
         id,
       );
@@ -699,7 +722,7 @@ class LibraryCtlShelf {
     final BookFormat format = BookFormat.parseOrEpub(row.format);
     final List<Bookmark> marks = await BookmarkRepository(
       _db,
-    ).getBookmarks(row.uid, legacyBookKey: row.bookKey);
+    ).getBookmarks(row.uid);
     return <String, Object?>{
       'key': key.wire,
       'format': format.dbValue,

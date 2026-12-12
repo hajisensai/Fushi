@@ -28,11 +28,14 @@ import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_library.dart'
+    show SrsLibraries, SrsLibraryEntry;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import '../srs/srs_test_support.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 「制卡」与「配置方案」两个设置 destination 已经扁平化（消掉子级菜单）：
 /// 原本各藏在一层独立路由子页里的 Anki 正文 / Profile 管理正文，现在直接通过
@@ -119,6 +122,21 @@ void main() {
     await db.close();
   });
 
+  /// 复习侧的 provider 覆写：页面读 [store]，且复习库解析的激活库就是 [store] 那份库。
+  ///
+  /// 制卡落点（`srsMiningChoicesProvider`，089095f903 起）先按激活配置解析复习库
+  /// （`srsLibrariesProvider.activeUid`），只在 `srsStoreProvider` 给的 store 正是那份库时
+  /// 直接用它，否则经 `srsProfileStoresProvider` 另开。只覆写 `srsStoreProvider` 时激活库是
+  /// 测试主库默认配置的 uid、对不上测试 store，另开那条路在没开 SRS 存储的测试 AppModel 上抛
+  /// `SRS storage requested before the database was opened`，牌组 / 笔记类型行整组不渲染
+  /// （BUG-5916）。生产里复习页开的 store 就是激活库，这里把两边对齐成同一份。
+  List<Override> srsStoreOverrides(SrsDbStore store) => <Override>[
+    srsStoreProvider.overrideWith((Ref ref) async => store),
+    srsLibrariesProvider.overrideWith(
+      () => _FixedSrsLibraries(store.profileUid),
+    ),
+  ];
+
   /// 在一棵真实 MaterialApp 子树里渲染 [id] 这个 destination 的详情页，并把抓到的
   /// schema destination 列表回填到 [captured]。
   Future<SettingsDestination> pumpDestination(
@@ -148,7 +166,6 @@ void main() {
             builder: (BuildContext ctx, WidgetRef ref, Widget? _) {
               final SettingsContext sctx = SettingsContext(
                 context: ctx,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -214,6 +231,9 @@ void main() {
       'card_creation.anki',
       'card_creation.anki.delivery',
       'card_creation.content',
+      // 查词弹窗词条头按钮 / 额外制卡按钮（拍板台 b1JDe8McbS，d97362b75a）：两种
+      // 制卡目标都生效，排在通用分组里。
+      'card_creation.popup_buttons',
       'card_creation.notices',
       'card_creation.tags',
       'card_creation.configuration',
@@ -352,7 +372,7 @@ void main() {
     );
 
     // ④「自动添加书名」开关仍真生效（写穿 prefs）——必须保留的用户目标。
-    final bool before = appModel.autoAddBookNameToTags;
+    final bool before = appModel.prefsRepo.autoAddBookNameToTags;
     // 开关在 Anki 正文底部，初始在视口外——先滚动到它再点，否则 tap 落空。
     final Finder autoAddSwitch = find.descendant(
       of: autoAddRow,
@@ -368,7 +388,7 @@ void main() {
     await tester.tap(autoAddSwitch);
     await tester.pump();
     expect(
-      appModel.autoAddBookNameToTags,
+      appModel.prefsRepo.autoAddBookNameToTags,
       isNot(before),
       reason: '点开关应翻转 autoAddBookNameToTags 并写穿 prefs',
     );
@@ -499,7 +519,7 @@ void main() {
     addTearDown(srsDb.close);
     await tester.runAsync(() async {
       await appModel.setModuleEnabled(ModuleId.srs, true);
-      await appModel.setSrsMiningTarget(SrsMiningTarget.srs);
+      await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
       // 一个非 Lapis 类型：选中后字段映射行逐字段出现。
       await store.importEvents(<SrsEvent>[
         SrsEntityEvent(
@@ -525,7 +545,7 @@ void main() {
               ord: 1,
             ).toValue(),
           });
-      await appModel.setSrsMiningNoteTypeId('nt-vocab');
+      await appModel.prefsRepo.setSrsMiningNoteTypeId('nt-vocab');
       await appModel.setSrsMiningFieldMapping('nt-vocab', 'fw', '{expression}');
     });
 
@@ -533,9 +553,7 @@ void main() {
       tester,
       SettingsDestinationId.cardCreation,
       <SettingsDestination>[],
-      extraOverrides: <Override>[
-        srsStoreProvider.overrideWith((Ref ref) async => store),
-      ],
+      extraOverrides: <Override>[...srsStoreOverrides(store)],
     );
     await srsSettle(tester);
 
@@ -594,9 +612,7 @@ void main() {
       tester,
       SettingsDestinationId.cardCreation,
       <SettingsDestination>[],
-      extraOverrides: <Override>[
-        srsStoreProvider.overrideWith((Ref ref) async => store),
-      ],
+      extraOverrides: <Override>[...srsStoreOverrides(store)],
     );
     await srsSettle(tester);
     expect(find.text(t.anki_field_not_mapped), findsOneWidget);
@@ -621,7 +637,7 @@ void main() {
     ) async {
       await tester.runAsync(() async {
         await appModel.setModuleEnabled(ModuleId.srs, true);
-        await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
+        await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
       });
       await pumpDestination(
         tester,
@@ -659,15 +675,13 @@ void main() {
       addTearDown(srsDb.close);
       await tester.runAsync(() async {
         await appModel.setModuleEnabled(ModuleId.srs, true);
-        await appModel.setSrsMiningTarget(SrsMiningTarget.srs);
+        await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
       });
       await pumpDestination(
         tester,
         SettingsDestinationId.cardCreation,
         <SettingsDestination>[],
-        extraOverrides: <Override>[
-          srsStoreProvider.overrideWith((Ref ref) async => store),
-        ],
+        extraOverrides: <Override>[...srsStoreOverrides(store)],
       );
       await srsSettle(tester);
       expect(tester.takeException(), isNull);
@@ -692,7 +706,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pump();
-      expect(appModel.srsMiningTarget, SrsMiningTarget.anki);
+      expect(appModel.prefsRepo.srsMiningTarget, SrsMiningTarget.anki);
     });
 
     testWidgets('复习模块关着：点「Fushi 复习」确认一次即开模块并改目标', (WidgetTester tester) async {
@@ -718,7 +732,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 400));
       expect(appModel.moduleVisibility.isEnabled(ModuleId.srs), isTrue);
-      expect(appModel.srsMiningTarget, SrsMiningTarget.srs);
+      expect(appModel.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
     });
 
     for (final Size size in <Size>[
@@ -733,7 +747,7 @@ void main() {
         addTearDown(tester.view.reset);
         await tester.runAsync(() async {
           await appModel.setModuleEnabled(ModuleId.srs, true);
-          await appModel.setSrsMiningTarget(SrsMiningTarget.anki);
+          await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.anki);
         });
         await pumpDestination(
           tester,
@@ -745,4 +759,18 @@ void main() {
       });
     }
   });
+}
+
+/// 复习库解析恒答「激活库 = 看的库 = [uid]」（不读配置表）。
+class _FixedSrsLibraries extends SrsLibrariesNotifier {
+  _FixedSrsLibraries(this.uid);
+
+  final String uid;
+
+  @override
+  Future<SrsLibraries> build() async => SrsLibraries(
+    activeUid: uid,
+    viewedUid: uid,
+    entries: const <SrsLibraryEntry>[],
+  );
 }

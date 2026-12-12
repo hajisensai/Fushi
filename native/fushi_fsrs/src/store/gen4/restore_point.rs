@@ -4,10 +4,10 @@
 //! - 目录：`<库文件所在目录>/restore_points/`；
 //! - 一个还原点 = 一个子目录，id = `<UTC yyyyMMdd-HHmmss-SSS>-<database>-<kind>`，
 //!   重名时追加 `-2`、`-3`……；
-//! - 目录内：与活库同名的快照文件 + 最后写入的 `restore_point.json`（存在即完整）；
-//! - 状态文件：`<restore_points>/last_snapshot_status.<database>.json`，每次尝试后写。
+//! - 目录内：与活库同名的快照文件 + 最后写入的 `restore_point.json`（存在即完整）。
 //!
-//! 快照失败只记录、不阻断打开库：调用方拿到 `Err` 后应继续。
+//! 快照失败返回 `Err`，调用方（`schema::open`）拒绝升级、整笔回滚：升级前一定先有还原点，拍不成不跳过（与 Dart
+//! 侧主库同一口径）。
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -28,8 +28,10 @@ pub const META_TMP: &str = "restore_point.json.tmp";
 pub const DATABASE: &str = "srs";
 /// `pre_update` 类还原点保留份数。
 pub const KEEP_PRE_UPDATE: usize = 3;
-/// 元数据 / 状态文件格式版本。
+/// 元数据格式版本。
 pub const FORMAT: i64 = 1;
+/// Dart 侧回滚进度日志（`restore_points.dart` 的 `kRestorePointRollbackJournalFileName`）。
+const ROLLBACK_JOURNAL: &str = "rollback_pending.json";
 
 /// 还原点种类（只有 `PreUpdate` 在这里创建，其余与 Dart 侧对齐）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,20 +73,6 @@ pub struct PointMeta {
     pub to_schema: i64,
     pub app_version: Option<String>,
     pub files: Vec<FileEntry>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Status<'a> {
-    format: i64,
-    database: &'a str,
-    ok: bool,
-    at_ms: i64,
-    from_schema: i64,
-    to_schema: i64,
-    point_id: Option<&'a str>,
-    error: Option<&'a str>,
-    acknowledged: bool,
 }
 
 #[cfg(test)]
@@ -184,6 +172,8 @@ fn is_srs_pre_update(id: &str) -> bool {
 /// 保留策略：pre_update 留最新 [`KEEP_PRE_UPDATE`] 份；清掉本库未写完的目录。
 /// 不碰其他库（如 `-fushi-`）与未知名字的目录。
 fn apply_retention(store: &Path, just_created: &str) {
+    // Dart 侧回滚没做完时（`rollback_pending.json` 在）它的回滚前还原点还没写元数据，不能当残留删。
+    let rollback_pending = store.join(ROLLBACK_JOURNAL).exists();
     let Ok(rd) = fs::read_dir(store) else { return };
     let marker = format!("-{DATABASE}-");
     let mut complete: Vec<(i64, String)> = Vec::new();
@@ -196,7 +186,7 @@ fn apply_retention(store: &Path, just_created: &str) {
         let meta = read_meta(&path);
         match meta {
             None => {
-                if id != just_created && id.contains(&marker) {
+                if !rollback_pending && id != just_created && id.contains(&marker) {
                     let _ = fs::remove_dir_all(&path);
                 }
             }
@@ -272,34 +262,9 @@ fn create_point(
     write_atomic(&dir, META_TMP, META_FILE, &body)
 }
 
-fn write_status(
-    store: &Path,
-    ok: bool,
-    from_schema: i64,
-    to_schema: i64,
-    point_id: Option<&str>,
-    error: Option<&str>,
-) {
-    let status = Status {
-        format: FORMAT,
-        database: DATABASE,
-        ok,
-        at_ms: now_ms(),
-        from_schema,
-        to_schema,
-        point_id,
-        error,
-        acknowledged: false,
-    };
-    if let Ok(body) = serde_json::to_string(&status) {
-        let file = format!("last_snapshot_status.{DATABASE}.json");
-        let _ = write_atomic(store, &format!("{file}.tmp"), &file, &body);
-    }
-}
-
 /// 升级前给 `db_path` 留一份还原点，成功返回还原点 id。
 ///
-/// 失败已记入状态文件并清掉半成品，以 `Err(原因)` 返回；调用方应继续打开库，不得因此中止。
+/// 失败时清掉半成品、以 `Err(原因)` 返回；调用方据此拒绝升级。
 pub fn snapshot_before_upgrade(
     db_path: &Path,
     from_schema: i64,
@@ -311,11 +276,7 @@ pub fn snapshot_before_upgrade(
         .map(Path::to_path_buf)
         .unwrap_or_default()
         .join(STORE_DIR);
-    if let Err(e) = fs::create_dir_all(&store) {
-        let err = format!("create store dir: {e}");
-        write_status(&store, false, from_schema, to_schema, None, Some(&err));
-        return Err(err);
-    }
+    fs::create_dir_all(&store).map_err(|e| format!("create store dir: {e}"))?;
     let ms = now_ms();
     let id = unique_id(&store, ms, Kind::PreUpdate);
     match create_point(
@@ -329,12 +290,10 @@ pub fn snapshot_before_upgrade(
     ) {
         Ok(()) => {
             apply_retention(&store, &id);
-            write_status(&store, true, from_schema, to_schema, Some(&id), None);
             Ok(id)
         }
         Err(err) => {
             let _ = fs::remove_dir_all(store.join(&id));
-            write_status(&store, false, from_schema, to_schema, None, Some(&err));
             Err(err)
         }
     }
@@ -364,11 +323,6 @@ mod tests {
             c.execute("INSERT INTO t VALUES (?1)", [i]).unwrap();
         }
         (p, c)
-    }
-
-    fn status(store: &Path) -> serde_json::Value {
-        let t = fs::read_to_string(store.join("last_snapshot_status.srs.json")).unwrap();
-        serde_json::from_str(&t).unwrap()
     }
 
     fn fake_point(store: &Path, id: &str, db: &str, ms: i64, with_meta: bool) {
@@ -416,11 +370,6 @@ mod tests {
                 .unwrap();
         assert_eq!(raw["createdAtMs"], m.created_at_ms);
         assert_eq!(raw["format"], 1);
-        let s = status(&store);
-        assert_eq!(s["ok"], true);
-        assert_eq!(s["pointId"], id.as_str());
-        assert_eq!(s["acknowledged"], false);
-        assert!(s["error"].is_null());
         drop(c);
         drop(live);
         let _ = fs::remove_dir_all(&dir);
@@ -464,12 +413,12 @@ mod tests {
     fn failure_cases_leave_nothing_behind() {
         let dir = temp_dir("fail");
         let (p, live) = make_db(&dir, 3);
-        // 仓库路径被文件占用：建不了目录，状态也写不了。
+        // 仓库路径被文件占用：建不了目录。
         fs::write(dir.join(STORE_DIR), b"x").unwrap();
         assert!(snapshot_before_upgrade(&p, 1, 2, None).is_err());
         assert!(dir.join(STORE_DIR).is_file());
         fs::remove_file(dir.join(STORE_DIR)).unwrap();
-        // 写出副本后强制失败：半成品被清掉，状态 ok=false。
+        // 写出副本后强制失败：半成品被清掉、原因带回给调用方。
         FORCE_FAIL_AFTER_VACUUM.with(|f| f.set(true));
         let r = snapshot_before_upgrade(&p, 1, 2, None);
         FORCE_FAIL_AFTER_VACUUM.with(|f| f.set(false));
@@ -480,10 +429,7 @@ mod tests {
             .filter(|e| e.as_ref().unwrap().path().is_dir())
             .count();
         assert_eq!(dirs, 0);
-        let s = status(&store);
-        assert_eq!(s["ok"], false);
-        assert!(s["pointId"].is_null());
-        assert!(s["error"].as_str().unwrap().contains("forced"));
+        assert!(r.unwrap_err().contains("forced"));
         // 活库未被改动。
         let n: i64 = live
             .query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0))

@@ -1,4 +1,6 @@
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
+import 'package:fushi_engine/media/tracking/media_tracking_repository.dart'
+    show TrackingProgressMode;
 import 'package:fushi_engine/media/tracking/book_series_link.dart';
 import 'package:fushi/src/pages/implementations/activity_feed.dart'
     show formatActivityRelativeTime;
@@ -37,6 +39,29 @@ String trackingProgressModeLabel(String value) {
     default:
       return t.media_tracking_chapter;
   }
+}
+
+/// What one update sends, in words ([trackingActivitySentLabel] for an
+/// Activity row; the home Tracking widget for its merged sends).
+String trackingSendLabel({
+  required String progressMode,
+  required int progress,
+  required bool completed,
+}) {
+  final String what = switch (TrackingProgressMode.tryParse(progressMode)) {
+    TrackingProgressMode.status => switch (progress) {
+      1 => t.game_status_want_to_play,
+      2 => t.game_status_played,
+      3 => t.game_status_playing,
+      4 => t.game_status_on_hold,
+      5 => t.game_status_dropped,
+      _ => '${t.media_tracking_status} $progress',
+    },
+    _ => '${trackingProgressModeLabel(progressMode)} $progress',
+  };
+  return completed && progressMode != TrackingProgressMode.status.value
+      ? '$what · ${t.media_tracking_activity_finished}'
+      : what;
 }
 
 /// One signed-in site's sync state for Settings > Sync and the control
@@ -124,6 +149,22 @@ int trackingSeriesNotCounted(TrackingSeriesCoverage coverage) =>
     coverage.members.length -
     coverage.countOf(TrackingSeriesMemberState.counted) -
     coverage.countOf(TrackingSeriesMemberState.ownLink);
+
+/// The breakdown on the folded volume list of a series card: "14 counted ·
+/// 2 on their own link · 1 not counted", leaving out the parts that are 0.
+String trackingSeriesFoldSummary(TrackingSeriesCoverage coverage) {
+  final int counted = coverage.countOf(TrackingSeriesMemberState.counted);
+  final int ownLink = coverage.countOf(TrackingSeriesMemberState.ownLink);
+  final int notCounted = trackingSeriesNotCounted(coverage);
+  return <String>[
+    if (counted > 0) t.tracking_series_fold_counted(n: '$counted'),
+    if (ownLink > 0)
+      ownLink == 1
+          ? t.tracking_series_fold_own_link_one(n: '$ownLink')
+          : t.tracking_series_fold_own_link(n: '$ownLink'),
+    if (notCounted > 0) t.tracking_series_fold_not_counted(n: '$notCounted'),
+  ].join(' · ');
+}
 
 /// The unit of a series link: "Series · 10 volumes", or "Series · 10
 /// volumes, 1 not counted"; "Series" when its volumes are not known.

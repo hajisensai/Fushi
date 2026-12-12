@@ -63,6 +63,27 @@ void main() {
     expect(log.lines, isEmpty);
   });
 
+  test('反馈尾段：init 后首批落盘还在途（文件没写出）时退回内存流水，且按 tailBytes 截', () async {
+    final Directory dir = await Directory.systemTemp.createTemp('study-diag');
+    addTearDown(() => dir.delete(recursive: true));
+    final StudyDiagLog log = StudyDiagLog.instance;
+    await log.clear();
+    await log.init(directoryOverride: dir);
+    log.add('ledger', 'pending line');
+    // 不 await 落盘：同步汇总点就是这样读的。
+    final File file = File('${dir.path}/${StudyDiagLog.fileName}');
+    expect(file.existsSync(), isFalse, reason: '前提：首批落盘还在途');
+    final String tail = log.readFeedbackTailSync();
+    expect(tail, contains('[log] session start\n'));
+    expect(tail, endsWith('[ledger] pending line\n'));
+    final String capped = log.readFeedbackTailSync(
+      tailBytes: utf8.encode(log.lines.last).length + 1,
+    );
+    expect(capped, '${log.lines.last}\n');
+    await log.flush();
+    expect(log.readFeedbackTailSync(), file.readAsStringSync());
+  });
+
   test('会话快照行：字/时与统计页同口径，样本不足写 -', () {
     StudySession session({required int ms, required int chars}) => StudySession(
       mediaKind: kActivityMediaBook,

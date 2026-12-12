@@ -19,7 +19,6 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
   6. `appModel.initialise()` 完成后 `isInitialised=true`，从 `LoadingPage` 跳转到 `HomePage`
   7. 后台预热 WebView 引擎（仅移动端非低内存模式）
 - **弹窗词典入口**：`lib/popup_main.dart` -- `@pragma('vm:entry-point') popupMain()`
-- **悬浮词典入口**：`lib/floating_dict_main.dart`
 
 ## 对外接口
 
@@ -71,7 +70,10 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 - `CreatorModel` -- 卡片创建器状态。
 - `DictionaryRepository` -- 词典仓库。
 - `MediaHistoryRepository` -- 媒体历史仓库。
-- `PreferencesRepository` -- 偏好仓库。
+- `PreferencesRepository` -- 偏好仓库。不存副本：它和 `ThemeNotifier`、`MediaSource`、`ReaderSettings`、服务端 `ServerPrefs` 都是连接上那份 `PrefsCore`（`packages/fushi_core/lib/src/prefs/prefs_core.dart`，app 侧只经 `appPrefsCore(db)` / `prefsRepo.core` 取，已叠作品级配置会话）的视图。
+  - 读偏好：widget 用 `ref.watch(prefProvider(<PrefKey>))`（`prefs/pref_providers.dart`），非 widget 用 `prefsRepo.listenable(key)` / `core.addKeyListener`；只在该键**生效值**变了时通知。新代码不写 `ref.watch(appProvider)`（存量清单在 `test/prefs/prefs_single_cache_guard_test.dart`，只减不增）。
+  - 从偏好派生、必须持有副本的进程状态（静态字段、单例字段、原生句柄、注册表）：在消费方旁边 `core.registerMirror(PrefMirror(...))` 登记一条。切 Profile / 设置同步导入 / 别的进程改过 / 作品叠加层进出都走 `PrefsCore` 的同一条管线重放它，**没有「切完要刷新谁」的名单可加**；`AppModel.refreshPrefCache(cause)` 只发事件。
+  - `preferences` 表只经连接的偏好入口读写（lint `fushi_preferences_via_prefs_core` 按解析出的表访问器 / SQL 表名逐文件钉数，存量在它的账本里只减不增）：写入走 `setPref` / `setPrefs` / `deletePref` / `deletePrefs`，不参与跨设备 LWW 的行（同步游标、目录缓存）走 `putPrefRowUnstamped`；抬不抬跨进程水位 `prefs_version` 由写库入口按键类别（`PrefKind`）决定，调用方不挑；库内批量语句包进 `writePrefRowsDirect`（都会进提交报告、缓存跟着走）；整表被换（应用配置快照等）之后调一次 `refreshPrefCache(<来源>)`。
 - `ThemeNotifier` -- 主题状态管理。
 
 ### 6. Profile 系统 (`lib/src/profile/`)
@@ -114,14 +116,14 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 - `lib/src/pages/implementations/video_fushi_page.dart`（6358 行主体）+ `video_fushi/` 下 18 个 part（共 6966 行，最大 `subtitle.part.dart` 1375 行）-- 视频播放页：字幕查词/制卡、倍速、沉浸模式。
 - `home_video_page.dart`（3080 行）-- 视频首页（书架/合集/继续观看）。
 - `lib/src/media/video/` -- 视频导入与管理（含 `video_import_dialog.dart`）。
-- 播放栈 media_kit（`third_party/` vendored，Windows 构建需下载 mpv/ANGLE，见 `CLAUDE.local.md` 代理说明）。
+- 播放栈 media_kit（`third_party/` vendored，Windows 构建需下载 mpv/ANGLE）。
 - **小窗 / 控件密度（2026-09-22）**：控制条按**播放区宽度**分 full / compact / mini 三档（判据是纯函数 `lib/src/media/video/video_controls_density.dart`，页面只消费结论；密度只在控制条 theme 与字幕避让两处乘 `_controlsDensityScale`，**不折进** `_videoUiScale`）。小窗有两种且 chrome 归属相反：桌面把主窗变无边框置顶小窗（`lib/src/platform/desktop/desktop_mini_window_mode.dart`，chrome 本仓自绘，见 `video_fushi/mini_window.part.dart`）、Android 走系统画中画（`lib/src/platform/mobile/android_picture_in_picture.dart`，chrome 全部让位给系统）；**iOS 不提供**——libmpv 渲染进 Flutter texture，拿不到 `AVPlayerLayer`，入口整个不出现（技术限制，与 `StoreRestrictedCapability` 无关）。底部细进度条是独立开关 `video_slim_progress_bar`（默认关），颜色走 `videoChromeAccentColor` 而非裸 `colorScheme.primary`，并**可直接点击 / 横拖跳转**（纯函数 `videoSlimProgressSeekFraction` 换算、走 `controller.seekMs`、四个遮挡门控下退回纯装饰）。桌面小窗的自绘 chrome **hover 不再唤起**：常态只剩画面 + 字幕 + 细线（字幕悬停制卡照常），顶部拖动带 / 退出钮 / 居中三键由 `ShortcutAction.videoToggleMiniChrome`（默认 Shift+M）显式唤出，判据是纯函数 `videoMiniChromeVisible`，进小窗时引导性亮 3 秒。设计见 `docs/specs/2026-09-22-video-mini-window.md`。
 - **视频 / 查词性能诊断日志（2026-09-22，BUG-2628）**：`lib/src/diagnostics/`——`VideoDiagLog`（行格式 / 级别名 / `--msg-level` 过滤三样对齐 libmpv，默认**关闭**，开关与导出在 设置 › 诊断）、`video_diag_stats.dart`（mpv 属性周期快照 + Flutter 帧耗时聚合，纯函数）、`video_frame_timing_probe.dart`（`addTimingsCallback`，随视频页起停）、`lookup_perf_trace.dart`（查词分阶段计时）、`video_diag_export.dart`（导出三段）。诊断开启时**还会给 libmpv 下发它自己的 `log-file` + `msg-level=all=v`**（`video_player_controller.dart`，沿用 `FUSHI_TEST_MPV_LOG_FILE` 那条路），产出的是货真价实的 mpv 日志。周期采样与黑闪判据共用同一次属性读取；关闭时全链路零开销。埋点缺失是静默的，接线由 `test/diagnostics/video_diag_wiring_guard_test.dart` 咬住。
 
 ### 10. 互联/同步 (`lib/src/sync/`)
 
 - `interconnect_*.dart` -- 局域网互联（设备配对、远程书库/视频、远程查词）。
-- `aggregate_sync_service.dart` / `backup_merge_engine.dart` -- 聚合同步与备份合并引擎。
+- `aggregate_sync_service.dart` / `backup_merge/backup_merge_engine.dart` -- 聚合同步与备份合并引擎。
 - `cloud_remote_book_client.dart` -- 云端远程书籍客户端；另有 Google Drive / WebDAV / Dropbox / FTP 等 backend。
 - DB 侧配对设备表 `FushiPairedPeers`（定义在 `fushi_core`）。
 
@@ -210,7 +212,6 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 
 - `lib/main.dart` -- 主入口
 - `lib/popup_main.dart` -- 弹窗词典入口
-- `lib/floating_dict_main.dart` -- 悬浮词典入口
 - `lib/creator.dart` / `lib/media.dart` / `lib/models.dart` / `lib/pages.dart` / `lib/utils.dart` -- 旧 barrel，禁止 import（见上「对外接口」）
 - `lib/src/epub/` -- EPUB 处理（9 文件）
 - `lib/src/reader/` -- 阅读器 JS/CSS 注入封装（17 文件）
@@ -225,7 +226,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 - `lib/src/utils/` -- 工具（87 文件）
 - `lib/src/profile/` -- Profile 系统（4 文件）
 - `lib/src/anki/` -- Anki ViewModel（3 文件）
-- `lib/i18n/` -- 国际化（17 语言 + 生成文件）
+- `i18n_src/` -- 国际化真相源（`<域>/<语言>.json`，17 语言）；`lib/i18n/` -- 生成的 `strings.g.dart`（不入库）
 - 仓库根 `tools/browser-extension/` -- 浏览器扩展（content.js / background.js）
 
 ## 变更记录 (Changelog)

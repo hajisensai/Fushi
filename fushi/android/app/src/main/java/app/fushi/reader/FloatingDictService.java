@@ -63,16 +63,9 @@ public class FloatingDictService extends BaseFloatingService {
     private String currentMeaning = "";
 
     private static WeakReference<FloatingDictService> instanceRef;
-    private static io.flutter.embedding.engine.FlutterEngineGroup engineGroup;
 
     public static FloatingDictService getInstance() {
         return instanceRef != null ? instanceRef.get() : null;
-    }
-
-    public static void initEngineGroup(Context appContext) {
-        if (engineGroup == null) {
-            engineGroup = new io.flutter.embedding.engine.FlutterEngineGroup(appContext);
-        }
     }
 
     @Override

@@ -31,11 +31,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import app.fushi.reader.constants.ChannelNames;
-import io.flutter.FlutterInjector;
+import app.fushi.reader.constants.FushiEngineChannels;
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
-import io.flutter.embedding.engine.dart.DartExecutor;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -63,7 +61,6 @@ import io.flutter.plugin.common.MethodChannel;
 public class SecondScreenActivity extends FlutterActivity
         implements DisplayManager.DisplayListener {
     private static final String TAG = "SecondScreen";
-    private static final String ENTRYPOINT = "secondScreenMain";
 
     /** Intent extra: the display this panel was launched for. */
     static final String EXTRA_DISPLAY_ID = "app.fushi.reader.extra.SECOND_SCREEN_DISPLAY_ID";
@@ -171,13 +168,35 @@ public class SecondScreenActivity extends FlutterActivity
     public FlutterEngine provideFlutterEngine(@NonNull Context context) {
         final FlutterEngine engine = new FlutterEngine(context.getApplicationContext(), null, false);
         // Same curated plugin set as the :popup engine (dictionary WebView,
-        // path_provider, sqflite, Anki/TTS channels, ...): the popup's AppModel
-        // runs here too.
-        FloatingDictPluginRegistrant.registerWith(engine, context.getApplicationContext());
-        channel = new MethodChannel(
-                engine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.SECOND_SCREEN);
-        channel.setMethodCallHandler((call, result) -> {
+        // path_provider, sqflite, ...): the popup's AppModel runs here too. The app
+        // channels this engine must carry come from the channel manifest
+        // (FushiEngineChannels.SecondScreenEngine).
+        FloatingDictPluginRegistrant.registerPlugins(engine);
+        // 装通道与执行 Dart 入口（secondScreenMain）由生成的 startSecondScreenEngine 一步完成。
+        FushiEngineChannels.startSecondScreenEngine(engine, new PanelEngineChannels(context));
+        return engine;
+    }
+
+    /** 面板引擎上的 app 通道：副引擎公共的那组 + 本面板与主进程的转发通道。 */
+    private final class PanelEngineChannels extends SecondaryEngineChannelBindings
+            implements FushiEngineChannels.SecondScreenEngine {
+        PanelEngineChannels(@NonNull Context context) {
+            super(context);
+        }
+
+        @NonNull
+        @Override
+        public MethodChannel.MethodCallHandler secondScreenHandler(
+                @NonNull FlutterEngine engine, @NonNull MethodChannel panelChannel) {
+            channel = panelChannel;
+            return panelHandler();
+        }
+    }
+
+    /** 面板与主进程之间的 second_screen 通道（由生成代码按清单名创建）的 handler。 */
+    @NonNull
+    private MethodChannel.MethodCallHandler panelHandler() {
+        return (call, result) -> {
             switch (call.method) {
                 case "launchInfo": {
                     // Asked first by secondScreenMain to pick what to render.
@@ -214,12 +233,7 @@ public class SecondScreenActivity extends FlutterActivity
                 default:
                     result.notImplemented();
             }
-        });
-        final String bundlePath =
-                FlutterInjector.instance().flutterLoader().findAppBundlePath();
-        engine.getDartExecutor().executeDartEntrypoint(
-                new DartExecutor.DartEntrypoint(bundlePath, ENTRYPOINT));
-        return engine;
+        };
     }
 
     @Override

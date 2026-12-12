@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/desktop_oauth.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 桌面 loopback 授权的等待对话框（BUG-2120）。
 ///
@@ -164,7 +165,7 @@ class _DesktopOAuthWaitDialogState extends State<DesktopOAuthWaitDialog> {
                   // 链接全文直接露出：剪贴板在某些环境（远程桌面 / 受限会话）会失灵，
                   // 可选中文本是最后一道兜底——所以不能截断，截断的 URL 贴进浏览器
                   // 得到的正是本 bug 报告里那张 400 页。
-                  SelectableText(
+                  FushiSelectableText(
                     widget.launch.authUrl.toString(),
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontFamily: 'monospace',

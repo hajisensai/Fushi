@@ -190,8 +190,8 @@ void main() {
 
     // 两轮：设计系统样式覆盖关（= 模板原样、零注入）/ 开，各 10 张。
     for (final bool skin in <bool>[false, true]) {
-      await appModel.setSrsCardAppearance(
-        appModel.srsCardAppearance.copyWith(designSkin: skin),
+      await appModel.prefsRepo.setSrsCardAppearance(
+        appModel.prefsRepo.srsCardAppearance.copyWith(designSkin: skin),
       );
       await _pumpFor(tester, const Duration(milliseconds: 600));
       final String mode = skin ? 'skin-on' : 'skin-off';

@@ -116,11 +116,11 @@ void main() {
     ]);
   });
 
-  test('反馈日志：数据位置段排在最末尾（尾部截断时最后才丢），且只出现一次', () {
+  test('反馈日志：数据位置段排在最末尾（尾部截断时最后才丢），且只出现一次', () async {
     svc.log('Reader.parse', 'FormatException: bad epub');
     svc.logDiagnostic('UpdateChecker.httpGet', 'timeout');
     svc.logDataLocation('AppPaths.androidLocation', 'MARK-DATA-LOCATION');
-    final String text = collectFeedbackLogText(includeDebugLog: false);
+    final String text = await collectFeedbackLogText(includeDebugLog: false);
     final int section = text.indexOf('==== data location diagnostics ====');
     expect(section, greaterThan(text.indexOf('FormatException')));
     expect(section, greaterThan(text.indexOf('timeout')));
@@ -133,8 +133,13 @@ void main() {
       'lib/src/models/app_model.dart': <String>[
         'AppPaths.androidLocation',
         'AppPaths.androidStrayLibrary',
-        'AppModel.sandboxRelocation',
+        // 'AppModel.sandboxRelocation' 随第 3 批删掉沙箱重定位（14d40c4c39，路径改存逻辑
+        // 根 + 相对路径，不再有启动期全库改写）一起没了，不再是数据位置来源。
         'AppModel.dataRoots',
+      ],
+      // 词典文件健康检查随 F7 第一轮拆进 DictionaryLookupService（#4904），来源名是冻结的
+      // 日志标签，不跟着改。
+      'lib/src/models/dictionary_lookup_service.dart': <String>[
         'AppModel.dictionaryFiles',
       ],
       'lib/src/sync/sync_settings_schema/data_root.part.dart': <String>[

@@ -27,6 +27,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show pathContextFor;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
@@ -156,10 +157,11 @@ class DvdTitleCandidate {
 /// 目录名精确大小写，文件名不分大小写——与 `blurayDiscRootForFile` 同一口径（IO 层
 /// 按字面 `VIDEO_TS` 开目录，宽松认出来的盘读不动，整盘反而一条不剩）。
 String? dvdDiscRootForFile(String filePath) {
-  final List<String> parts = p.split(p.normalize(filePath));
+  final p.Context path = pathContextFor(filePath);
+  final List<String> parts = path.split(path.normalize(filePath));
   if (parts.length < 3) return null;
   if (parts[parts.length - 2] != kDvdVideoDirectory) return null;
-  return p.joinAll(parts.sublist(0, parts.length - 2));
+  return path.joinAll(parts.sublist(0, parts.length - 2));
 }
 
 /// 从一批文件路径里认出 DVD 盘根：盘上必须有 `VIDEO_TS/VIDEO_TS.IFO`。纯函数。

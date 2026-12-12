@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
-import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
@@ -14,6 +13,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart'
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// 整库备份（定时还原点，用户 2026-11-25「整库 + 挑文件」）：
@@ -45,12 +45,8 @@ void main() {
     <Object?>[title],
   );
 
-  BackupService service() => BackupService(
-    db: db,
-    dbDirectory: dbDir,
-    appVersion: '9.9.9',
-    booksRootDirectory: booksRoot,
-  );
+  BackupService service() =>
+      BackupService(db: db, dbDirectory: dbDir, appVersion: '9.9.9');
 
   Future<Archive> readZip(String zipPath) async =>
       ZipDecoder().decodeBytes(await File(zipPath).readAsBytes());
@@ -68,9 +64,11 @@ void main() {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('fushi_full_db_backup_');
     dbDir = p.join(root.path, 'db');
+    // 书树落在 documents 区域（[BackupArchiveTree.books]），视频在用户自己的文件夹里。
     booksRoot = p.join(root.path, 'fushi_books');
     videosDir = p.join(root.path, 'my_videos');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: root.path, support: dbDir);
     File(p.join(booksRoot, 'Bk', 'original.epub'))
       ..createSync(recursive: true)
       ..writeAsStringSync('EPUB-v1');
@@ -83,7 +81,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: p.join(booksRoot, 'Bk', 'original.epub'),
-        extractDir: p.join(booksRoot, 'Bk'),
+        extractDir: rootRegistry.toStored(p.join(booksRoot, 'Bk')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -102,8 +100,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/film',
         title: 'Film',
-        videoPath: p.join(videosDir, 'Film.mp4'),
-        playlistJson: Value(jsonEncode(<Object?>[])),
+        videoPath: rootRegistry.toStored(p.join(videosDir, 'Film.mp4')),
       ),
     );
     await addStat('kept-before-backup');
@@ -111,6 +108,7 @@ void main() {
 
   tearDown(() async {
     await db.close();
+    restoreEmptyTestStorageRoots();
     await cleanupTempDir(root);
   });
 
@@ -241,20 +239,24 @@ void main() {
       dbDirectory: dbDir,
       zipPath: zip,
       categories: categories,
-      booksRootDirectory: booksRoot,
-      videosRootDirectory: p.join(root.path, 'videos'),
     );
     db = FushiDatabase(dbDir);
 
     final EpubBookRow book = (await db.getEpubBook('Bk'))!;
-    expect(book.epubPath, p.join(booksRoot, 'Bk', 'original.epub'));
+    expect(
+      rootRegistry.resolveNullable(book.extractDir),
+      p.join(booksRoot, 'Bk'),
+    );
     expect(await count(db, 'video_books'), 1);
     final String video =
         (await db
                 .customSelect('SELECT video_path FROM video_books')
                 .getSingle())
             .read<String>('video_path');
-    expect(video, p.join(videosDir, 'Film.mp4'));
+    expect(
+      video,
+      rootRegistry.toStored(p.join(videosDir, 'Film.mp4')).encode(),
+    );
     expect(await count(db, 'reader_positions'), 1);
     expect(await statTitles(db), <String>{'kept-before-backup'});
     // 书文件树一个字节都没动。

@@ -5,9 +5,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/sync/video_remote_host.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
+
+import '../helpers/fake_seek_backend.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 void main() {
   late FushiDatabase db;
@@ -17,6 +25,8 @@ void main() {
   late DateTime now;
   late Map<String, Object?> snapshot;
   int serial = 0;
+  // The desktop's "Pause on lookup" setting (BUG-5934).
+  bool pauseOnLookupSetting = true;
 
   Future<Map<String, Object?>> call(
     String operation, [
@@ -33,7 +43,12 @@ void main() {
     favorites = _BlockingFavorites(db);
     now = DateTime(2026, 10, 12);
     player = _Player();
-    host = VideoRemoteHost(favorites: () => favorites, now: () => now);
+    pauseOnLookupSetting = true;
+    host = VideoRemoteHost(
+      favorites: () => favorites,
+      pauseOnLookup: () => pauseOnLookupSetting,
+      now: () => now,
+    );
     host.register(player.binding);
     snapshot = await host.handle('snapshot', <String, dynamic>{}, 'phone');
   });
@@ -67,6 +82,53 @@ void main() {
     expect(player.playing, false);
     expect(player.commands, <String>['pause', 'play']);
   });
+
+  test('with "Pause on lookup" off a lookup leaves playback running '
+      '(BUG-5934)', () async {
+    pauseOnLookupSetting = false;
+    final Map<String, Object?> lookup = await call(
+      'lookupBegin',
+      <String, dynamic>{'cueId': 'primary'},
+    );
+    expect(player.playing, isTrue);
+    expect(player.commands, isEmpty);
+    await call('lookupEnd', <String, dynamic>{
+      'contextId': lookup['contextId'],
+    });
+    expect(player.playing, isTrue);
+    expect(player.commands, isEmpty);
+  });
+
+  test(
+    'lookupEnd with resume: false lets go of the pause without resuming',
+    () async {
+      // 手机上制卡后选「关闭弹窗、不续播」：电脑放掉这次查词的按住，但不替用户播起来；
+      // 之后的查词照常按住、照常续播（按住没有残留）。
+      final Map<String, Object?> lookup = await call(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      expect(player.commands, <String>['pause']);
+      await call('lookupEnd', <String, dynamic>{
+        'contextId': lookup['contextId'],
+        'resume': false,
+      });
+      expect(player.playing, false);
+      expect(player.commands, <String>['pause']);
+
+      player.playing = true;
+      player.notify();
+      final Map<String, Object?> next = await call(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      await call('lookupEnd', <String, dynamic>{
+        'contextId': next['contextId'],
+      });
+      expect(player.playing, true);
+      expect(player.commands, <String>['pause', 'pause', 'play']);
+    },
+  );
 
   test(
     'switching rows with replaceContextId hands the pause over without resuming',
@@ -431,6 +493,28 @@ void main() {
       },
     );
 
+    test('with "Pause on lookup" off the first audition takes the player and '
+        'closing puts it back where the audition took it (BUG-5934)', () async {
+      pauseOnLookupSetting = false;
+      player.seekMs = 1500;
+      final String id = await begin('p1');
+      expect(player.playing, isTrue);
+      expect(player.commands, isEmpty);
+      // The video plays on while the phone reads the entry.
+      player.seekMs = 4000;
+      await context(id, 'previewAudio');
+      expect(player.commands, <String>['pause']);
+      expect(player.previews, <String>['p1:1000-1900']);
+      // The audition stops by itself at the span end.
+      player.playing = false;
+      player.seekMs = 1900;
+      player.commands.clear();
+      await call('lookupEnd', <String, dynamic>{'contextId': id});
+      expect(player.commands, <String>['seek', 'play']);
+      expect(player.seekMs, 4000);
+      expect(player.playing, isTrue);
+    });
+
     test(
       'closing mid-audition stops it and keeps a paused video paused',
       () async {
@@ -557,10 +641,76 @@ void main() {
     expect(status['error'], 'video_extraction_unavailable');
   });
 
+  test('制卡任务 id 跨进程唯一：重启后的 host 查不到旧 id，不会撞上新任务', () async {
+    // 手机按 taskId 轮询 mineStatus。旧实现按 `mine_<序号>` 发号，重启后（新 host）
+    // 第一张卡拿到与旧进程第一张卡同一个 id，手机手里的旧 id 就读到了别的卡的结局。
+    Future<Map<String, Object?>> Function(String, Map<String, dynamic>) phone(
+      VideoRemoteHost target,
+      Map<String, Object?> state,
+    ) =>
+        (String op, Map<String, dynamic> data) =>
+            target.handle(op, <String, dynamic>{
+              'sessionId': state['sessionId'],
+              'subtitleVersion': state['subtitleVersion'],
+              'requestId': 'request_${++serial}',
+              ...data,
+            }, 'phone');
+
+    Future<String> acceptMine(
+      Future<Map<String, Object?>> Function(String, Map<String, dynamic>) on,
+    ) async {
+      final Map<String, Object?> lookup = await on(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      final Map<String, Object?> accepted = await on('mine', <String, dynamic>{
+        'contextId': lookup['contextId'],
+        'fields': <String, dynamic>{'term': '言葉'},
+      });
+      return accepted['taskId']! as String;
+    }
+
+    final String before = await acceptMine(phone(host, snapshot));
+    final _Player restartedPlayer = _Player();
+    final VideoRemoteHost restarted = VideoRemoteHost(
+      favorites: () => favorites,
+      pauseOnLookup: () => true,
+      now: () => now,
+    );
+    addTearDown(restarted.dispose);
+    restarted.register(restartedPlayer.binding);
+    final Future<Map<String, Object?>> Function(String, Map<String, dynamic>)
+    onRestarted = phone(
+      restarted,
+      await restarted.handle('snapshot', <String, dynamic>{}, 'phone'),
+    );
+    final String after = await acceptMine(onRestarted);
+    expect(after, isNot(before));
+    // 自己的新任务照常查得到（排除「什么都查不到」的假绿）。
+    expect(
+      (await onRestarted('mineStatus', <String, dynamic>{
+        'taskId': after,
+      }))['taskId'],
+      after,
+    );
+    await expectLater(
+      onRestarted('mineStatus', <String, dynamic>{'taskId': before}),
+      throwsA(
+        isA<VideoRemoteException>().having(
+          (VideoRemoteException e) => e.code,
+          'code',
+          'task_missing',
+        ),
+      ),
+    );
+  });
+
   test(
     'desktop toggle on the real player controller cancels lookup resume',
     () async {
-      final VideoPlayerController controller = VideoPlayerController();
+      // 接了会回报的 seek 后端：没有后端的控制器不登记在途 seek，相对 seek 也就
+      // 没有基准位置。
+      final VideoPlayerController controller = trackedVideoController();
       addTearDown(controller.dispose);
       player.revisionSource = () => controller.remoteControlRevision;
       player.onCommand = (String action) async {
@@ -885,6 +1035,39 @@ void main() {
     expect(stored.originLocator, isNull);
   });
 
+  test('手机收藏冻结那一行的主 / 副字幕原文（v187，收藏批量制卡带双字幕）', () async {
+    final List<String> asked = <String>[];
+    player.subtitleTracks = (VideoRemoteCue cue) {
+      asked.add(cue.id);
+      return const SubtitleTrackTexts(
+        primary: '一番の言葉',
+        secondary: 'First words',
+      );
+    };
+    await call('favoriteSet', <String, dynamic>{
+      'cueId': 'primary',
+      'favorited': true,
+    });
+    final FavoriteSentence stored = (await FavoriteSentenceRepository(
+      db,
+    ).getAll()).single;
+    expect(asked, <String>['primary'], reason: '按被收藏的那一行取');
+    expect(stored.primarySubtitle, '一番の言葉');
+    expect(stored.secondarySubtitle, 'First words');
+  });
+
+  test('播放器没有字幕流：手机收藏两列留空', () async {
+    await call('favoriteSet', <String, dynamic>{
+      'cueId': 'primary',
+      'favorited': true,
+    });
+    final FavoriteSentence stored = (await FavoriteSentenceRepository(
+      db,
+    ).getAll()).single;
+    expect(stored.primarySubtitle, isNull);
+    expect(stored.secondarySubtitle, isNull);
+  });
+
   test('在线视频源：手机收藏同时记下那一集的重开规格（v180）', () async {
     player.originSourceId = 'anime-source:ext:42';
     player.originLocator = (String bookUid) => '{"kind":"spec-of-$bookUid"}';
@@ -942,7 +1125,7 @@ void main() {
       expect(stored.single.bookKey, 'book-one');
       expect(stored.single.source, kFavoriteSentenceSourceVideo);
       expect(stored.single.normCharOffset, 1000);
-      expect(stored.single.dateKey, FushiDatabase.statDateKeyOf(now));
+      expect(stored.single.dateKey, _kCal.dateKeyOf(now));
       final Map<String, Object?> list = await call(
         'favorites',
         <String, dynamic>{'query': '一番'},
@@ -1059,6 +1242,9 @@ final class _Player {
 
   /// 播放器给出的重开规格（在线视频源，v180）；null = 没有。
   String? Function(String bookUid)? originLocator;
+
+  /// 播放器按行取的主 / 副字幕原文（v187）；null = 没有字幕流。
+  SubtitleTrackTexts? Function(VideoRemoteCue cue)? subtitleTracks;
   int sectionIndex = 0;
   bool playing = true;
   int controlRevision = 0;
@@ -1139,6 +1325,7 @@ final class _Player {
         anchor?.call(startMs) ?? (bookUid: 'book-one', ms: startMs),
     originSourceId: () => originSourceId,
     originLocator: (String bookUid) => originLocator?.call(bookUid),
+    favoriteSubtitleTracks: (VideoRemoteCue cue) => subtitleTracks?.call(cue),
     addListener: listeners.add,
     removeListener: listeners.remove,
   );

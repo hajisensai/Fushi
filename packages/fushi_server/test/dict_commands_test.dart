@@ -10,9 +10,12 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:fushi_server/src/cli.dart';
+import 'package:fushi_cli/cli_output.dart' show kExitUnavailable;
 import 'package:fushi_server/src/commands/dict_commands.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'support/built_cli.dart';
 
 /// `dict ls / add / rm`：参数解析与退出码、`--json` 形状、导入落盘形状（假导入器），
 /// 有 libfushidicts_ffi 时再用真导入器端到端跑一遍。
@@ -72,6 +75,33 @@ void main() {
         64,
       );
     });
+
+    test('缺词典原生库：dict add 经 CLI 总出口退 69，stderr 点名库与修法（不导入）', () async {
+      // FUSHI_DICTS_LIB 是进程环境，测试进程里改不了：起一个子进程跑真正的 CLI 入口。子进程用
+      // `dart build cli` 的产物（见 built_cli.dart：JIT 子进程的 sqlite3 映射来自共享的
+      // `.dart_tool/native_assets.yaml`，会指向已删除的临时目录，开库先 255 退出、到不了词典库），
+      // 且不往 bundle/lib 拷 prebuilt：唯一加载器（NativeLibraryLoader）的候选只剩环境变量与随包
+      // 位置与裸名（AOT 产物不是测试宿主也不是调试构建，不往仓库里找 prebuilt），每个候选都加载不了。
+      final String exe = await buildFushiServerCli(
+        p.join(tmp.path, 'cli'),
+        bundlePrebuiltNativeLibs: false,
+      );
+      final File zip = File(p.join(tmp.path, 'any.zip'))
+        ..writeAsBytesSync(ZipEncoder().encode(Archive())!);
+      final String missing = p.join(tmp.path, 'no_such_fushidicts_ffi.dll');
+      final ProcessResult r = await Process.run(
+        exe,
+        <String>['-c', config.path, 'dict', 'add', zip.path],
+        workingDirectory: tmp.path,
+        environment: <String, String>{kFushiDictsLibEnv: missing},
+      );
+      final String err = '${r.stderr}';
+      expect(r.exitCode, kExitUnavailable, reason: err);
+      expect(err, contains(missing));
+      expect(err, contains(kFushiDictsLibEnv));
+      expect(err, isNot(contains('Importing')));
+      expect(err, isNot(contains('导入 ')));
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('词典包不存在 → 66；配置不存在 → 66', () async {
       expect(

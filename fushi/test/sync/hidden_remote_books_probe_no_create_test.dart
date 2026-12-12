@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/cloud_remote_book_client.dart';
 import 'package:fushi/src/sync/hidden_remote_books.dart';
+import 'package:fushi/src/sync/own_library_remote_sources.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -31,11 +32,18 @@ void main() {
     await db.close();
   });
 
-  test('没有已知的同步根：返回 null，不去远端建根目录', () async {
-    final RemoteBookClient? client = await resolveShelfRemoteBookClient(
+  // 互联关着：书架来源里只可能有云盘那一个（与互联并存时的合并另测）。
+  Future<RemoteBookClient?> cloudSource({bool createRootFolder = false}) async {
+    final List<RemoteBookClient> sources = (await resolveShelfRemoteBookSources(
       db,
-      createRootFolder: false,
-    );
+      createRootFolder: createRootFolder,
+    )).sourcesOrThrow();
+    expect(sources.length, lessThanOrEqualTo(1));
+    return sources.isEmpty ? null : sources.single;
+  }
+
+  test('没有已知的同步根：不出云盘来源，不去远端建根目录', () async {
+    final RemoteBookClient? client = await cloudSource();
     expect(client, isNull);
     expect(WebDavSyncBackend.instance.cachedRootFolderId, isNull);
   });
@@ -46,10 +54,7 @@ void main() {
       SyncChannelScope.forBackendType(SyncBackendType.webDav),
       root,
     );
-    final RemoteBookClient? client = await resolveShelfRemoteBookClient(
-      db,
-      createRootFolder: false,
-    );
+    final RemoteBookClient? client = await cloudSource();
     expect(client, isA<CloudRemoteBookClient>());
     expect((client! as CloudRemoteBookClient).rootFolderId, root);
   });
@@ -58,10 +63,7 @@ void main() {
     WebDavSyncBackend.instance.restoreCache(
       rootFolderId: 'http://127.0.0.1:9/dav/fushi-data/',
     );
-    final RemoteBookClient? client = await resolveShelfRemoteBookClient(
-      db,
-      createRootFolder: false,
-    );
+    final RemoteBookClient? client = await cloudSource();
     expect(
       (client! as CloudRemoteBookClient).rootFolderId,
       'http://127.0.0.1:9/dav/fushi-data/',
@@ -69,6 +71,13 @@ void main() {
   });
 
   test('对照：书架照旧 findOrCreateRootFolder（会去远端）', () async {
-    await expectLater(resolveShelfRemoteBookClient(db), throwsA(anything));
+    await expectLater(cloudSource(createRootFolder: true), throwsA(anything));
+  });
+
+  test('云盘来源解析失败只记进 failures，不连坐别的来源（并存，pr4581）', () async {
+    final OwnLibraryRemoteSources<RemoteBookClient> resolved =
+        await resolveShelfRemoteBookSources(db);
+    expect(resolved.sources, isEmpty);
+    expect(resolved.failures, hasLength(1));
   });
 }

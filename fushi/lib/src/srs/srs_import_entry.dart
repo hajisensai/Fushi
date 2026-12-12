@@ -20,7 +20,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -79,7 +78,7 @@ Future<SrsImportReport> runSrsAnkiImport({
 }) => importAnkiPackageFile(
   store: store,
   file: file,
-  storeMedia: (String name, Uint8List bytes) => media.store(name, bytes),
+  storeMedia: media.storeHashed,
   options: options,
   onProgress: onProgress,
   zstdDecompress: zstdDecompress,
@@ -234,7 +233,7 @@ Future<SrsAnkiExport> buildSrsAnkiExport({
 Future<SrsMediaStore?> _readMedia(WidgetRef ref) async {
   try {
     return await ref.read(srsMediaStoreProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsImportEntry.media', e, stack);
     return null;
   }
@@ -262,7 +261,7 @@ Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
     await _openSrsTextImport(context, ref, store, path);
     return;
   }
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiImportOptions? options = await showSrsImportOptionsDialog(
     context: context,
     fileName: File(path).uri.pathSegments.last,
@@ -301,7 +300,7 @@ Future<void> _openSrsTextImport(
     preview = await parseSrsTextFile(path, limit: kSrsTextImportPreviewRows);
     noteTypes = await store.noteTypes();
     decks = await store.deckTree();
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsTextImport.parse', e, stack);
     FushiToast.show(
       msg: srsImportFailureMessage(e),
@@ -503,7 +502,7 @@ Future<void> openSrsExport(
   final SrsMediaStore? media = await _readMedia(ref);
   final bool usesFsrs7 = await srsExportScopeUsesFsrs7(store, deckId: deckId);
   if (!context.mounted) return;
-  final PrefStore prefs = ref.read(appProvider).prefsRepo;
+  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
   final SrsAnkiExportOptions? options = await showSrsExportOptionsDialog(
     context: context,
     initial: readSrsExportOptions(prefs),
@@ -607,6 +606,8 @@ Future<void> openSrsMinedHistoryImport(
       ),
       severity: ToastSeverity.success,
     );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, stack) {
     ErrorLogService.instance.log('openSrsMinedHistoryImport', e, stack);
     FushiToast.show(msg: srsActionFailedText(e), severity: ToastSeverity.error);

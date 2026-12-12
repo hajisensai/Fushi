@@ -8,6 +8,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 // 库页「重置阅读状态 / 清除观看进度」（用户 2026-10-05：误点开一本书之后要能变回
 // 没读过，并可选撤掉学习记录）的落地层行为契约：
 //  * 位置写回开头（不删行——删行会被互联 / 云同步从对端灌回），读完标记清空；
@@ -56,7 +58,7 @@ Future<String> _insertBook(FushiDatabase db, String bookKey) async {
       bookKey: bookKey,
       title: 'Book $bookKey',
       epubPath: '/x/$bookKey.epub',
-      extractDir: '/x/$bookKey',
+      extractDir: rootRegistry.toStored('/x/$bookKey'),
       chapterCount: 3,
       chaptersJson: '[]',
       importedAt: 1000,
@@ -129,6 +131,54 @@ void main() {
       expect(segs['s1']!.durationMs, 60000, reason: '默认不动学习记录');
       expect(segs['s1']!.chars, 100);
       expect(await db.getStudySegmentTombstones(), isEmpty);
+    });
+
+    // 设计 §3.9：漫画卷的进度在本地卷那一章的状态上，重置写回那一行；章节式漫画没有
+    // 书级进度，重置不动它的章状态。
+    test('漫画卷：重置写回本地卷那一章（第 0 页 + -1），读完标记撤掉，不写 reader_positions', () async {
+      final FushiDatabase db = await _openDb();
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: 'vol',
+          title: 'Vol',
+          epubPath: 'manga.json',
+          extractDir: StoredPath.external('/x/vol'),
+          chapterCount: 20,
+          chaptersJson: '[]',
+          importedAt: 1000,
+          format: const Value<String>('manga'),
+        ),
+      );
+      final String uid = (await db.resolveEpubBookUid('vol'))!;
+      await db.saveMangaChapterState(
+        bookUid: uid,
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 19,
+        pageCount: 20,
+        readAt: 3000,
+      );
+      final int before = (await db.getBookPosition(uid))!.updatedAt;
+
+      await resetBookReadingState(db: db, bookKey: 'vol', title: 'Vol');
+
+      final MangaChapterStateRow row = (await db.getMangaChapterState(
+        bookUid: uid,
+        chapterKey: kLocalVolumeChapterKey,
+      ))!;
+      expect(row.lastPage, 0);
+      expect(row.lastFraction, -1);
+      expect(row.readAt, isNull);
+      expect(row.pageCount, 20);
+      expect(row.updatedAt, greaterThan(before));
+      expect(await db.getReaderPosition(uid), isNull);
+      final BookPosition pos = (await db.getBookPosition(uid))!;
+      expect(
+        isPageBasedResetPosition(
+          sectionIndex: pos.sectionIndex,
+          charOffset: pos.charOffset < 0 ? null : pos.charOffset,
+        ),
+        isTrue,
+      );
     });
 
     test('从没留过位置的书不凭空造位置行（不顶进最近阅读）', () async {
@@ -281,12 +331,16 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'v1',
               title: 'Ep 1',
-              videoPath: '/tmp/v1.mp4',
-              lastPositionMs: const Value(90000),
-              lastPlayedAt: const Value(123),
-              completedAt: Value(DateTime(2026, 9, 1)),
+              videoPath: rootRegistry.toStored('/tmp/v1.mp4'),
             ),
           );
+      await seedVideoProgress(
+        db,
+        'v1',
+        positionMs: 90000,
+        playedAt: 123,
+        completedAt: DateTime(2026, 9, 1),
+      );
     }
 
     test('清进度 + 撤最近一次观看会话', () async {
@@ -314,7 +368,7 @@ void main() {
       );
 
       final VideoBookRow row = await (db.select(
-        db.videoBooks,
+        db.videoBookEntries,
       )..where((t) => t.bookUid.equals('v1'))).getSingle();
       expect(row.lastPositionMs, 0);
       expect(row.lastPlayedAt, isNull);

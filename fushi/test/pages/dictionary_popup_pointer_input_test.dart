@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/shortcuts/input_binding.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1269 复诉「关词典的鼠标键无效」的守卫。
 ///
@@ -20,6 +21,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 /// 拥有者（那个平台上就是 Flutter 宿主）就地消费，并且两条路径**互斥**，否则中键/右键
 /// 会被各触发一次。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('dictionaryPopupPointerToken', () {
     const DictionaryPopupInputSpec spec = DictionaryPopupInputSpec(
       keyTokens: <String>['Escape'],
@@ -140,7 +143,7 @@ void main() {
                   onTextSelected: (_, __, ___, ____) {},
                   onLinkClick: (_, __) {},
                   onMineEntry: (_) async => const MinePopupResult(),
-                  onDuplicateCheck: (_, __) async => false,
+                  onDuplicateCheck: (_, __, _) async => false,
                   inputSpec: spec,
                   onHostInputToken: tokens.add,
                   debugHostOwnsPointer: hostOwnsPointer,
@@ -298,7 +301,7 @@ void main() {
                     onTextSelected: (_, __, ___, ____) {},
                     onLinkClick: (_, __) {},
                     onMineEntry: (_) async => const MinePopupResult(),
-                    onDuplicateCheck: (_, __) async => false,
+                    onDuplicateCheck: (_, __, _) async => false,
                     inputSpec: spec,
                     onHostInputToken: tokens.add,
                     // 平台视图（WebView）在弹窗里持有的那个 Flutter 焦点节点。
@@ -367,7 +370,7 @@ void main() {
                 onTextSelected: (_, __, ___, ____) {},
                 onLinkClick: (_, __) {},
                 onMineEntry: (_) async => const MinePopupResult(),
-                onDuplicateCheck: (_, __) async => false,
+                onDuplicateCheck: (_, __, _) async => false,
                 inputSpec: const DictionaryPopupInputSpec(
                   keyTokens: <String>['ArrowLeft', 'ArrowRight', 'Escape'],
                 ),

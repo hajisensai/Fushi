@@ -96,7 +96,6 @@ void main() {
           final AppModel appModel = await readyAppModel(tester);
           final SyncRepository repo = SyncRepository(appModel.database);
           final List<FushiClientUrl> oldUrls = await repo.getFushiClientUrls();
-          final String? oldToken = await repo.getFushiClientToken();
           // 可能抛的查找都放在建临时目录 / 覆写全局 sink 之前：否则 finally 还没
           // 接管，临时目录与两个覆写就泄漏了。
           final NavigatorState navigator = tester.state<NavigatorState>(
@@ -169,7 +168,6 @@ void main() {
                 token: token,
               ),
             ]);
-            await repo.setFushiClientToken(token);
 
             final InterconnectSyncBackend backend =
                 InterconnectSyncBackend.withProbe(
@@ -326,7 +324,6 @@ void main() {
             debugPrint = oldDebugPrint;
             await server?.stop();
             await repo.setFushiClientUrls(oldUrls);
-            await repo.setFushiClientToken(oldToken);
             await appModel.prefsRepo.setInterconnectQualityPresetIndex(
               oldQuality,
             );

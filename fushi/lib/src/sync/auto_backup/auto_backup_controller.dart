@@ -136,9 +136,17 @@ abstract interface class AutoBackupHost {
 AutoBackupController? _registeredController;
 
 /// 登记进程里的自动备份控制器（AppModel 首页就绪时）。不持有 AppModel 的流程（同步对比里
-/// 「用远端」覆盖本机、复习迁移任务）经 [takePreOperationRestorePoint] 拍操作前还原点。
-void registerAutoBackupController(AutoBackupController? controller) =>
+/// 「用远端」覆盖本机、复习迁移任务）经 [takePreOperationRestorePoint] 拍操作前还原点。只有起了
+/// 首页的主进程会登记；`:popup` 等进程里 [takePreOperationRestorePoint] 返回 null。
+void registerAutoBackupController(AutoBackupController controller) =>
     _registeredController = controller;
+
+/// 撤掉 [controller] 的登记（它随 AppModel 收尾时）；登记的不是它就不动。
+void unregisterAutoBackupController(AutoBackupController controller) {
+  if (identical(_registeredController, controller)) {
+    _registeredController = null;
+  }
+}
 
 /// 在覆盖本机数据的操作之前拍一个操作前还原点。还没登记控制器（测试 / 非主进程）返回 null；
 /// 拍不成时提示一次并返回 null，操作照常继续（磁盘满之类不该把同步 / 迁移卡死）。要求
@@ -261,6 +269,10 @@ class AutoBackupController {
   /// 默认还原点存储（操作前 / 更新前 / 回滚前还原点、状态文件）。
   RestorePointStore get defaultStore =>
       RestorePointStore(host.databaseDirectory);
+
+  /// 当前自动备份设置（设备本地偏好）。设置页、控制通道、还原点列表都读这里，
+  /// AppModel 上不另开转发入口。
+  AutoBackupSettings get settings => host.readSettings();
 
   /// 定时还原点所在的存储：设了自定义文件夹（且平台支持）就是那个文件夹。
   RestorePointStore scheduledStore([AutoBackupSettings? settings]) {

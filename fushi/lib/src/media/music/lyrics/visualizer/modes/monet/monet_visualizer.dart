@@ -25,6 +25,7 @@ import 'package:flutter/rendering.dart'
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/backgrounds/monet_background.dart'
     show kMonetBackgroundId;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
@@ -36,6 +37,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_floati
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_lyrics_model.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_rail.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_tuning.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 注册项。背景是共享背景「莫奈」（folia 里莫奈样式也是配这个背景），译文由样式自己画。
@@ -83,7 +85,8 @@ class _MonetStage extends StatefulWidget {
   State<_MonetStage> createState() => _MonetStageState();
 }
 
-class _MonetStageState extends State<_MonetStage> {
+class _MonetStageState extends State<_MonetStage>
+    with StateResourceScope<_MonetStage> {
   final MonetRailController _rail = MonetRailController();
   late double _introStart = widget.ticks.value.elapsed;
 
@@ -135,15 +138,14 @@ class _MonetStageState extends State<_MonetStage> {
   void initState() {
     super.initState();
     _lastTimeMs = widget.ticks.value.timeMs;
-    widget.ticks.addListener(_onTick);
+    listenTo(widget.ticks, _onTick, slot: #ticks);
   }
 
   @override
   void didUpdateWidget(covariant _MonetStage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.ticks, widget.ticks)) {
-      oldWidget.ticks.removeListener(_onTick);
-      widget.ticks.addListener(_onTick);
+      listenTo(widget.ticks, _onTick, slot: #ticks);
     }
     final LyricVisualizerContext a = oldWidget.visualizer;
     final LyricVisualizerContext b = widget.visualizer;
@@ -165,7 +167,6 @@ class _MonetStageState extends State<_MonetStage> {
 
   @override
   void dispose() {
-    widget.ticks.removeListener(_onTick);
     _rail.dispose();
     super.dispose();
   }
@@ -652,7 +653,7 @@ class _MonetStageState extends State<_MonetStage> {
               child: AnimatedOpacity(
                 opacity: visible ? 1 : 0,
                 duration: motion
-                    ? const Duration(milliseconds: 200)
+                    ? fushiMotionDuration(context, Durations.short4)
                     : Duration.zero,
                 // `backdrop-blur-md`：胶囊后面的画面模糊 12px（只裁胶囊这一小块）。
                 child: _MonetFrostedBox(

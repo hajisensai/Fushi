@@ -28,20 +28,24 @@ import 'package:fushi/src/media/privacy/media_privacy_dialog.dart';
 import 'package:fushi/src/media/video/cover_ui/disc_format_badge.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/cover_badge.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiPopupMenuItem;
 
 /// 光盘专辑的一条成员路径（给 `DiscFormatBadge` 判 DVD / BD / UHD 用；不是真实文件）。
 String? musicDiscBadgeMemberPath(MusicDiscSourceRow disc) =>
     switch (MusicDiscKind.fromWire(disc.kind)) {
-      MusicDiscKind.dvd => dvdTitlePath(disc.path, 1),
+      MusicDiscKind.dvd => dvdTitlePath(
+        rootRegistry.localPathOrEmpty(disc.path),
+        1,
+      ),
       MusicDiscKind.bluray => p.join(
-        disc.path,
+        rootRegistry.localPathOrEmpty(disc.path),
         'BDMV',
         'PLAYLIST',
         '00000.mpls',
@@ -168,16 +172,18 @@ Future<int?> importMusicDiscChapters({
   final MusicDiscImportService service = MusicDiscImportService(app.database);
   final MusicDiscInfo info;
   try {
-    info = await service.readDisc(disc.path);
+    info = await service.readDisc(rootRegistry.localPathOrEmpty(disc.path));
   } on MusicDiscUnreadableException {
     FushiToast.show(
-      msg: await _unreadableMessage(disc.path),
+      msg: await _unreadableMessage(rootRegistry.localPathOrEmpty(disc.path)),
       severity: ToastSeverity.warning,
     );
     return null;
   } on Exception catch (e) {
     FushiToast.show(
-      msg: t.music_disc_unreadable(path: '${disc.path} ($e)'),
+      msg: t.music_disc_unreadable(
+        path: '${rootRegistry.localPathOrEmpty(disc.path)} ($e)',
+      ),
       severity: ToastSeverity.error,
     );
     return null;
@@ -497,32 +503,20 @@ Future<void> showMusicAlbumMenu({
 }) async {
   // 普通专辑没有在库曲目时菜单为空（专辑墙本不列这种专辑），不弹。
   if (disc == null && tracks.isEmpty) return;
-  final RenderObject? overlay = Overlay.of(context).context.findRenderObject();
-  if (overlay is! RenderBox) return;
-  // 坐标经 Overlay globalToLocal 消掉界面缩放（BUG-781 同族纪律）。
-  final Offset anchor = overlay.globalToLocal(globalPosition);
-  PopupMenuItem<MusicAlbumMenuAction> item(
+  // 锚点换算由 [showFushiContextMenu] 在菜单路由的 Overlay 里做（BUG-781 同族收口）。
+  FushiPopupMenuItem<MusicAlbumMenuAction> item(
     MusicAlbumMenuAction value,
     IconData icon,
     String label,
-  ) => PopupMenuItem<MusicAlbumMenuAction>(
+  ) => FushiPopupMenuItem<MusicAlbumMenuAction>(
     value: value,
-    child: Row(
-      children: <Widget>[
-        FushiIcon(icon, size: 20),
-        const SizedBox(width: 12),
-        // 菜单最宽 280：长文案（大字号 / 长语种）换行，不撑破行。
-        Flexible(child: Text(label)),
-      ],
-    ),
+    icon: icon,
+    label: label,
   );
   final MusicAlbumMenuAction?
-  action = await showFushiMenu<MusicAlbumMenuAction>(
+  action = await showFushiContextMenu<MusicAlbumMenuAction>(
     context: context,
-    position: RelativeRect.fromRect(
-      Rect.fromPoints(anchor, anchor),
-      Offset.zero & overlay.size,
-    ),
+    globalPosition: globalPosition,
     items: <PopupMenuEntry<MusicAlbumMenuAction>>[
       if (disc != null) ...<PopupMenuEntry<MusicAlbumMenuAction>>[
         item(
@@ -616,7 +610,7 @@ Future<void> runMusicAlbumMenuAction({
         await readAudioCdIntoLibrary(
           context: context,
           app: app,
-          device: disc.path,
+          device: rootRegistry.localPathOrEmpty(disc.path),
         );
       } else {
         await importMusicDiscChapters(context: context, app: app, disc: disc);

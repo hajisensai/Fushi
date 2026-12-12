@@ -387,7 +387,7 @@ fn cfg_test_item_end(shape: &[char], from: usize) -> usize {
 /// 文件里的非测试代码：去掉注释，再把每个 `#[cfg(test)]` 连同它管的那一个条目（见 [cfg_test_item_end]）换成空格。
 /// 不截到文件尾：活文件中间的测试注入点（`#[cfg(test)] meter::record(…);`、`#[cfg(test)] thread_local! { … }`、
 /// 一串 `#[cfg(test)] mod x;`）后面还是生产代码。行数不变（报错的行号就是源码行号）。
-fn live_code(src: &str) -> String {
+pub(super) fn live_code(src: &str) -> String {
     let code: Vec<char> = mask_comments(&src.replace("\r\n", "\n")).chars().collect();
     let shape = blank_literals(&code);
     let attr: Vec<char> = "#[cfg(test)]".chars().collect();
@@ -678,6 +678,11 @@ const FROZEN_SIDE: &[(&str, &str, &[&str])] = &[
         "migrate.rs",
         "迁移编排：空间估算量旧缓存三张表的现有体积",
         &["srs_cards_cache", "srs_notes_cache", "srs_stat_reviews"],
+    ),
+    (
+        "proto1.rs",
+        "协议 1 主库表导入（拍板台 design-srs-proto1-main-db-import）：认来源里有没有协议 1 的表，协议 1 与协议 3 同表同列",
+        &["srs_entities"],
     ),
 ];
 

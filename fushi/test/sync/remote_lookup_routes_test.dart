@@ -415,10 +415,7 @@ class _StubLookup implements FushiRemoteLookupService {
   final Uint8List? _bytes;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async {
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async {
     final Uint8List? b = _bytes;
     return b == null
         ? null
@@ -426,6 +423,15 @@ class _StubLookup implements FushiRemoteLookupService {
   }
 
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,

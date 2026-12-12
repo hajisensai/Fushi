@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 复习库的变更流在 app 里的入口（SrsStoreChangeFeed，srs_providers.dart）。
 //
 // - 界面的重读信号（srsRevisionProvider）与互联推送信号（srsLocalWriteProvider）都由库的事件派生、只读：
@@ -19,6 +20,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsEntityKind, SrsFieldKeys;
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import 'srs_test_support.dart';
 
@@ -214,12 +216,10 @@ void main() {
       r'\.debugEmit\(',
     );
     final List<String> hits = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
+    // 守的是手写代码里不手动递增修订号；生成文件语料默认不收。
+    for (final SourceFile e in dartSourcesUnder('lib')) {
       final List<String> lines = maskComments(
-        e.readAsStringSync().replaceAll('\r\n', '\n'),
+        e.text.replaceAll('\r\n', '\n'),
       ).split('\n');
       for (int i = 0; i < lines.length; i++) {
         final String line = lines[i];

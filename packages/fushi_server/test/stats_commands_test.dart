@@ -6,15 +6,20 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/args.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/stats_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
+
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// 固定「现在」= 2026-10-04 15:30 本地时间（日界 0 点）。
 final DateTime _now = DateTime(2026, 10, 4, 15, 30);
@@ -40,7 +45,7 @@ StudySegmentsCompanion _segment({
     format: Value<String>(format),
     startAt: start.millisecondsSinceEpoch,
     endAt: end.millisecondsSinceEpoch,
-    dateKey: FushiDatabase.statDateKeyOf(start),
+    dateKey: _kCal.dateKeyOf(start),
     hour: start.hour,
     durationMs: Value<int>(minutes * 60000),
     chars: Value<int>(chars),
@@ -56,7 +61,7 @@ void main() {
   late StringBuffer err;
 
   setUp(() async {
-    FushiDatabase.statDayResetHour = 0;
+    _kCal = StatCalendar(dayResetHour: 0, weekStartDay: _kCal.weekStartDay);
     tmp = await Directory.systemTemp.createTemp('fushi_stats_cli_');
     configFile = File(p.join(tmp.path, 'fushi_server.yaml'));
     final String dataDir = p.join(tmp.path, 'data');
@@ -129,18 +134,13 @@ void main() {
   });
 
   Future<int> stats(List<String> args, {File? config}) {
-    final StatsModule module = StatsModule(
+    final StatsModule module = StatsModule(clock: () => _now);
+    return runCliModule(
+      module,
+      <String>['stats', ...args],
+      configFile: config ?? configFile,
       out: out,
       err: err,
-      clock: () => _now,
-    );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults results = parser.parse(<String>['stats', ...args]);
-    return module.run(
-      'stats',
-      results.command!,
-      CliContext(configFile: config ?? configFile, verbose: false),
     );
   }
 

@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/reader_js_event_source.dart';
 
 /// BUG-2961：后台挂有声书——切回来高亮 / 视口与音频不同步；挂久了音频断掉且点不起来。
 ///
@@ -124,21 +126,17 @@ void main() {
   group('resyncReaderToAudio', () {
     test('跟随播放中：通知 reader 按正常跟随 reveal，不留强制旗', () async {
       final AudiobookPlayerController c = await _playingController();
-      int notifies = 0;
-      c.addListener(() => notifies++);
+      final List<RevealDecision> reveals = <RevealDecision>[];
+      c.addListener(() => reveals.add(c.revealDecision));
 
       c.resyncReaderToAudio();
 
-      expect(notifies, 1, reason: 'reader 的 _onCueChanged 据此把视口滚回当前句');
       expect(
-        c.shouldRevealCurrentCue,
-        isTrue,
-        reason: '_onCueChanged 靠正常跟随判据 reveal',
-      );
-      expect(
-        c.consumeForceReveal(),
-        isFalse,
-        reason: '强制旗会越过歌词覆盖层「跟随关」的自由滚动，resync 不得置它',
+        reveals,
+        const <RevealDecision>[PassiveReveal()],
+        reason:
+            'reader 的 _onCueChanged 据此按正常跟随把视口滚回当前句；强制对齐会越过'
+            '歌词层「跟随关」的自由滚动，resync 不得发它',
       );
       c.dispose();
     });
@@ -152,7 +150,6 @@ void main() {
       c.resyncReaderToAudio();
 
       expect(notifies, 0);
-      expect(c.consumeForceReveal(), isFalse);
       c.dispose();
     });
 
@@ -165,7 +162,6 @@ void main() {
       c.resyncReaderToAudio();
 
       expect(notifies, 0);
-      expect(c.consumeForceReveal(), isFalse);
       c.dispose();
     });
 
@@ -178,7 +174,6 @@ void main() {
       c.resyncReaderToAudio();
 
       expect(notifies, 0);
-      expect(c.consumeForceReveal(), isFalse);
       c.dispose();
     });
   });
@@ -201,7 +196,7 @@ void main() {
 
       // 播进第 13 章：发起跨章，正文 WebView 在后台迟迟完不成。
       c.debugUpdateCueForPosition(2500);
-      expect(c.chapterTransitionHeldForTesting, isTrue);
+      expect(c.coordinator.crossChapterPending, isTrue);
       expect(crossRequests, 1);
       expect(c.lyricsCueAllBookIdx, 2);
 
@@ -237,11 +232,11 @@ void main() {
       );
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(4200);
-      expect(c.chapterTransitionHeldForTesting, isTrue);
+      expect(c.coordinator.crossChapterPending, isTrue);
       expect(c.lyricsCueAllBookIdx, 4);
       expect(c.currentCue?.startMs, 2000, reason: '前提：正文跟随句冻结');
 
-      // reader 装完第 13 章：_injectAudiobookBridge 重灌章 cue + 整书 cue（新列表、同元素）。
+      // reader 装完第 13 章：_prepareAudiobookBridge 重灌章 cue + 整书 cue（新列表、同元素）。
       c.setChapterCues(cues);
       c.setAllBookCues(cues);
       expect(c.lyricsCueAllBookIdx, 4, reason: '旧码：-1 → 退回跟随句 2');
@@ -273,53 +268,53 @@ void main() {
       );
     });
 
-    test('BUG-3891：插图停留秒数可自定义（不再只有 0/5/10/15），超上限夹住并持久', () async {
+    test('BUG-3891：插图停留秒数可自定义（不再只有 0/5/10/15），存值规整进 0–60', () {
+      expect(normalizeAudiobookImagePauseSec(37), 37, reason: '旧实现夹到 15');
+      expect(normalizeAudiobookImagePauseSec(999), kAudiobookImagePauseSecMax);
+      expect(normalizeAudiobookImagePauseSec(-3), 0);
+    });
+
+    test('拍板台 SKqOPc00k6：控制器现读注入的全局秒数，改值对正在播的书立即生效', () async {
       final AudiobookPlayerController c = await _playingController();
-      final List<int> persisted = <int>[];
-      c.onImagePausePersist = (int sec) async => persisted.add(sec);
+      int global = 0;
+      c.imagePauseSecReader = () => global;
 
-      c.setImagePauseSec(37);
-      expect(c.imagePauseSec.value, 37, reason: '旧实现夹到 15，自定义秒数被吃掉');
-      c.setImagePauseSec(999);
-      expect(c.imagePauseSec.value, AudiobookPlayerController.maxImagePauseSec);
-      c.setImagePauseSec(-3);
-      expect(c.imagePauseSec.value, 0);
-      expect(persisted, <int>[
-        37,
-        AudiobookPlayerController.maxImagePauseSec,
-        0,
-      ]);
-
-      c.setImagePauseSec(37);
       c.triggerImagePause();
       await pumpEventQueue();
-      expect(c.isImagePaused, isTrue, reason: '自定义秒数照常驱动插图停留');
+      expect(c.isImagePaused, isFalse, reason: '全局关着：不停留');
+
+      global = 37;
+      c.triggerImagePause();
+      await pumpEventQueue();
+      expect(c.isImagePaused, isTrue, reason: '设置改成 37 秒，同一个会话下一张图就停留');
       expect(c.isPlaying, isFalse);
       c.dispose();
     });
 
     test('BUG-3891：默认关，从关往上调一档直接到 5 秒，往下逐秒减到关', () {
-      expect(AudiobookPlayerController.imagePauseOnSec, 5);
+      expect(kAudiobookImagePauseOnSec, 5);
       // 步进器从 0 报 1：打开即 5 秒。
-      expect(AudiobookPlayerController.imagePauseStepped(0, 1), 5);
+      expect(audiobookImagePauseStepped(0, 1), 5);
       // 开着时照常 ±1。
-      expect(AudiobookPlayerController.imagePauseStepped(5, 6), 6);
-      expect(AudiobookPlayerController.imagePauseStepped(5, 4), 4);
-      expect(AudiobookPlayerController.imagePauseStepped(1, 0), 0);
+      expect(audiobookImagePauseStepped(5, 6), 6);
+      expect(audiobookImagePauseStepped(5, 4), 4);
+      expect(audiobookImagePauseStepped(1, 0), 0);
       // 关着往下仍是关。
-      expect(AudiobookPlayerController.imagePauseStepped(0, 0), 0);
+      expect(audiobookImagePauseStepped(0, 0), 0);
+      // 越界照样规整。
+      expect(audiobookImagePauseStepped(60, 61), kAudiobookImagePauseSecMax);
     });
 
     test('新建控制器（没载入过书）插图停留是关', () {
       _installFakeAudioPlatform();
       final AudiobookPlayerController c = AudiobookPlayerController();
-      expect(c.imagePauseSec.value, 0);
+      expect(c.imagePauseSec, 0);
       c.dispose();
     });
 
     test('看不见时同 DOM 插图不停留：照常播放', () async {
       final AudiobookPlayerController c = await _playingController();
-      c.setImagePauseSec(5);
+      c.imagePauseSecReader = () => 5;
       c.setReaderVisible(false);
 
       c.triggerImagePause();
@@ -332,7 +327,7 @@ void main() {
 
     test('看不见时整章插图不停留：立即返回、不暂停', () async {
       final AudiobookPlayerController c = await _playingController();
-      c.setImagePauseSec(5);
+      c.imagePauseSecReader = () => 5;
       c.setReaderVisible(false);
 
       await c.awaitImageChapterPause().timeout(const Duration(seconds: 1));
@@ -344,7 +339,7 @@ void main() {
 
     test('停留中切到后台：立即结束停留并恢复播放', () async {
       final AudiobookPlayerController c = await _playingController();
-      c.setImagePauseSec(5);
+      c.imagePauseSecReader = () => 5;
       c.triggerImagePause();
       await pumpEventQueue();
       expect(c.isImagePaused, isTrue, reason: '前提：前台照常停留');
@@ -360,7 +355,7 @@ void main() {
 
     test('整章插图停留中切到后台：停留返回（跨章序列能走完）并恢复播放', () async {
       final AudiobookPlayerController c = await _playingController();
-      c.setImagePauseSec(5);
+      c.imagePauseSecReader = () => 5;
       bool returned = false;
       unawaited(c.awaitImageChapterPause().then((_) => returned = true));
       await pumpEventQueue();
@@ -410,10 +405,8 @@ void main() {
       final String lyrics = read(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
       ).replaceAll('\r\n', '\n');
-      final int handler = lyrics.indexOf("handlerName: 'onLyricsVisible'");
-      expect(handler, greaterThan(-1));
       expect(
-        lyrics.substring(handler, lyrics.indexOf('\n        );', handler)),
+        readerJsEventCaseBody(lyrics, 'LyricsVisible'),
         contains('_resyncLyricsOverlayToAudio()'),
       );
       final int sync = lyrics.indexOf('void _syncLyricsOverlayCue(');
@@ -436,7 +429,7 @@ void main() {
       final int start = src.indexOf('void _startPositionTracking()');
       final String body = src.substring(
         start,
-        src.indexOf('void _updateCurrentCue(', start),
+        src.indexOf('bool get shouldRevealCurrentCue', start),
       );
       expect(body, contains('_player.playbackEventStream.listen('));
       expect(body, contains('onError:'));
@@ -533,7 +526,6 @@ Future<AudiobookPlayerController> _playingController({
   c.debugUpdateCueForPosition(1500);
   expect(c.currentCue?.startMs, 1000, reason: '前提：当前句就位');
   expect(c.isPlaying, isTrue, reason: '前提：正在播放');
-  c.consumeForceReveal();
   return c;
 }
 

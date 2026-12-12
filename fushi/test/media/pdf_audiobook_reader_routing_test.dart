@@ -184,19 +184,20 @@ void main() {
       isFalse,
       reason: '_openSrtBook 按卡上派生的源打开，不写死 ReaderFushiSource',
     );
+    // 书卡菜单收成一张登记表后（#4881）有声入口在 books.part 里建。
     expect(
-      shelf.contains(
+      books.contains(
         compactCode('ReaderFushiSource.mediaItemSupportsAudiobook(item)'),
       ),
       isTrue,
       reason: '书卡「导入有声书」入口按共享判据门控',
     );
     expect(
-      shelf.contains(
-        compactCode('ReaderFushiSource.mediaItemSupportsAudiobookStudio(item)'),
-      ),
+      books.contains(compactCode('audiobookStudioAvailable(')),
       isTrue,
-      reason: '书卡「有声书工作室」入口按工作室判据门控（PDF 不出）',
+      reason:
+          '书卡「有声书工作室」入口按工作室判据门控（PDF 不出；'
+          'audiobookStudioAvailable 里按 BookFormat.supportsAudiobookStudio）',
     );
     expect(
       shelf.contains(
@@ -236,7 +237,7 @@ void main() {
       'implements ReaderAudiobookView',
       'newAudiobookSessionLauncher()',
       'session.attachReader(this)',
-      'appModel.audiobookSession.detachReader(this)',
+      'appModel.audiobookHost.audiobookSession.detachReader(this)',
       'notifySectionRestoreCompleted(',
       'abortChapterTransition()',
       'pagePaintCallbacks: _pagePaintCallbacks',
@@ -276,11 +277,21 @@ void main() {
     );
     expect(
       RegExp(
-        r'pdfTextSections:\s*const HostProvided<PdfTextSectionsLoader>\(\s*'
-        r'loadPdfTextSections\b',
+        r'pdfium:\s*const HostProvided<PdfiumInitializer>\(\s*'
+        r'PdfEngine\.ensureInitialized\b',
       ).hasMatch(bindings),
       isTrue,
-      reason: 'app 宿主必须注入 PDF 文本层读取器，否则 PDF 有声书全部未匹配',
+      reason: 'app 宿主必须提供 PDFium 初始化，否则引擎的 PDF 文本层读不出、PDF 有声书全部未匹配',
+    );
+    final String sections = maskComments(
+      File(
+        '../packages/fushi_engine/lib/media/audiobook/book_text_sections.dart',
+      ).readAsStringSync(),
+    );
+    expect(
+      sections.contains('loadPdfTextSections'),
+      isTrue,
+      reason: 'PDF 书的正文分节由引擎自己的 PDF 文本层读取，不再经宿主钩子',
     );
   });
 }

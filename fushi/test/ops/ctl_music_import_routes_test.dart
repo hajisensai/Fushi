@@ -29,13 +29,30 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_music_import.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 Matcher _status(int status) => throwsA(
   isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', status),
 );
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool moduleEnabled(ModuleId module) => true;
@@ -124,6 +141,8 @@ void main() {
   late List<List<String>> importedBatches;
   late _FakePlugins plugins;
   late bool pluginsAvailable;
+  late int runtimeProbes;
+  late bool readonly;
   late List<(String, String, bool)> lyricExports;
   late Map<String, MusicDiscInfo> discs;
   late MusicAudioCdJobs cdJobs;
@@ -168,6 +187,8 @@ void main() {
     importedBatches = <List<String>>[];
     plugins = _FakePlugins();
     pluginsAvailable = true;
+    runtimeProbes = 0;
+    readonly = false;
     lyricExports = <(String, String, bool)>[];
     discDir = p.join(tmp.path, 'live');
     discs = <String, MusicDiscInfo>{discDir: discInfo(discDir)};
@@ -178,7 +199,7 @@ void main() {
     routes = buildMusicImportCtlRoutesFor(
       MusicImportCtlDeps(
         database: () => db,
-        musicEnabled: () => true,
+        gates: OpGates.fake(readonly: () => readonly),
         intakeAudioFiles: (FushiDatabase d, List<String> paths) async {
           importedBatches.add(paths);
           return MusicAudioIntakeResult(
@@ -199,7 +220,11 @@ void main() {
         ),
         discCandidates: (String path) async =>
             discs.containsKey(path) ? <String>[path] : const <String>[],
-        plugins: () => pluginsAvailable ? plugins : null,
+        pluginRuntime: () {
+          runtimeProbes++;
+          return pluginsAvailable;
+        },
+        plugins: () => plugins,
         prefs: () => prefs,
         exportLyrics:
             (MusicLyricsTrackRef track, String format, bool overwrite) async {
@@ -255,7 +280,7 @@ void main() {
     );
     String path = pattern;
     params.forEach((String k, String v) => path = path.replaceAll(':$k', v));
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -267,7 +292,7 @@ void main() {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'Song $uid',
           addedAt: 1,
           fileMtimeAt: 1,
@@ -519,6 +544,85 @@ void main() {
       expect(() => call('GET', '$kMusicCtlRoot/plugins'), _status(501));
     });
 
+    test('没有插件运行时：清单与进程内调用器不可用，HTTP 先只读、后 501', () async {
+      final OpCatalog catalog = OpCatalog.build(
+        routes,
+        describeMusicImportOps(
+          OpDescribeKit(OpContext(ref: _Ref(_TestAppModel())), routes),
+        ),
+      );
+      final List<FushiOp> pluginOps = <FushiOp>[
+        for (final FushiOp op in catalog.ops)
+          if (op.route.pattern.startsWith('$kMusicCtlRoot/plugins')) op,
+      ];
+      expect(pluginOps, hasLength(5));
+      for (final FushiOp op in pluginOps) {
+        expect(op.currentAvailability().isAvailable, isTrue, reason: op.id);
+      }
+
+      pluginsAvailable = false;
+      for (final FushiOp op in pluginOps) {
+        expect(
+          op.currentAvailability().code,
+          'plugins_unavailable',
+          reason: op.id,
+        );
+      }
+      await expectLater(
+        OpInvoker(catalog).invoke(
+          pluginOps
+              .singleWhere(
+                (FushiOp op) =>
+                    op.route.method == 'GET' &&
+                    op.route.pattern == '$kMusicCtlRoot/plugins',
+              )
+              .id,
+          const <String, Object?>{},
+          caller: OpCaller.model,
+        ),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 422)
+              .having(
+                (CtlFailure f) => f.message,
+                'message',
+                'plugins_unavailable: this device cannot run music plugins',
+              ),
+        ),
+      );
+      // HTTP 直连面：只列清单的门不求值，交给按调用的门——没有运行时 501。
+      expect(() => call('GET', '$kMusicCtlRoot/plugins'), _status(501));
+      expect(
+        () => call(
+          'POST',
+          '$kMusicCtlRoot/plugins/install',
+          body: <String, Object?>{'path': package, 'confirm': true},
+        ),
+        _status(501),
+      );
+      // 只读与没有运行时同时成立：先报只读，且根本不碰插件运行时（迁移前处理器的顺序：
+      // 只列清单的门在直连面上不求值，按调用的运行时门排在只读门之后）。
+      readonly = true;
+      runtimeProbes = 0;
+      await expectLater(
+        call(
+          'POST',
+          '$kMusicCtlRoot/plugins/install',
+          body: <String, Object?>{'path': package, 'confirm': true},
+        ),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 422)
+              .having(
+                (CtlFailure f) => f.message,
+                'message',
+                '数据已迁移到新版，旧版处于只读状态',
+              ),
+        ),
+      );
+      expect(runtimeProbes, 0, reason: '只读拒绝之前不问插件运行时');
+    });
+
     test('列出 / 停用 / 卸载（卸载要 confirm）', () async {
       plugins.enabled['lyr'] = true;
       final Map<String, Object?> listed = asMap(
@@ -643,14 +747,16 @@ void main() {
 
   group('音频 CD', () {
     Future<Map<String, Object?>> settle() async {
-      for (int i = 0; i < 50; i++) {
-        final Map<String, Object?> s = asMap(
-          await call('GET', '$kMusicCtlRoot/audio-cd'),
-        );
-        if (s['status'] != 'running') return s;
-        await Future<void>.delayed(Duration.zero);
-      }
-      fail('抓轨任务没结束');
+      late Map<String, Object?> last;
+      await untilRealAsync(
+        () async {
+          last = asMap(await call('GET', '$kMusicCtlRoot/audio-cd'));
+          return last['status'] != 'running';
+        },
+        what: '抓轨任务结束',
+        interval: Duration.zero,
+      );
+      return last;
     }
 
     test('后台抓轨后导入曲库；不是音频 CD 422、抓不了 501、相对路径 400', () async {

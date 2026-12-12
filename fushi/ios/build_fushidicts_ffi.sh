@@ -27,9 +27,9 @@ fi
 
 cache="$FUSHIDICTS_BUILD_DIR/CMakeCache.txt"
 if [[ -f "$cache" ]]; then
-  cached_generator="$(sed -n 's/^CMAKE_GENERATOR:INTERNAL=//p' "$cache" | head -n 1)"
-  cached_archs="$(sed -n 's/^CMAKE_OSX_ARCHITECTURES:.*=//p' "$cache" | head -n 1)"
-  cached_sysroot="$(sed -n 's/^CMAKE_OSX_SYSROOT:.*=//p' "$cache" | head -n 1)"
+  cached_generator="$(sed -n 's/^CMAKE_GENERATOR:INTERNAL=//p' "$cache" | sed -n 1p)"
+  cached_archs="$(sed -n 's/^CMAKE_OSX_ARCHITECTURES:.*=//p' "$cache" | sed -n 1p)"
+  cached_sysroot="$(sed -n 's/^CMAKE_OSX_SYSROOT:.*=//p' "$cache" | sed -n 1p)"
   if [[ "$cached_generator" != "Unix Makefiles" ||
         "$cached_archs" != "$cmake_archs" ||
         "$cached_sysroot" != "$cmake_sysroot" ]]; then

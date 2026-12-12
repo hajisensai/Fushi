@@ -35,15 +35,27 @@ Drift / srs.db / prefs ──► WidgetSnapshotSource.collect()   (fushi/lib/src
 
 ## SRS provider rule (no new setting)
 
-The provider follows the existing **card destination** setting
-(`AppModel.srsMiningTarget`, pref `srs_mining_target`, Settings → Card creation)
-plus the SRS module toggle (`ModuleId.srs`):
+The provider is a projection of the mining destination
+(`miningDestinationProvider` → `MiningDestination.reviewsInFushi`,
+`fushi/lib/src/platform/widget_snapshot_source.dart` `_collectSrs`), i.e. the
+card destination setting (`AppModel.srsMiningTarget`, pref `srs_mining_target`,
+Settings → Card creation) combined with the SRS module toggle (`ModuleId.srs`)
+and "Mine to paired device":
 
 | srs module | srsMiningTarget | widget provider |
 |---|---|---|
 | on  | `srs`  | `fushi`: counts from `srsDeckListProvider` + `loadSrsStats` |
 | any | `anki` | `anki`: counts read natively from AnkiDroid's provider |
-| off | `srs`  | `none`: setup state, tap opens Card creation settings |
+| off | `srs`  | `anki`: with the module off cards go to Anki, so the widget shows Anki's counts |
+
+With "Mine to paired device" on, the widget follows the local destination's
+`reviewsInFushi` (reviews sync back from the host), same as the home dashboard.
+
+Dart never emits `none` any more (the old "module off + target srs" setup state
+was removed together with `WidgetSrsProvider.none`, 2026-12 K2). The native
+`NoneSrs` / `else` branch stays only as the fallback for v1 snapshots that carry
+no `provider` key (`WidgetSnapshot.kt` derives `none` from the legacy
+`enabled` flag); the first Flutter republish replaces it.
 
 The two providers are never mixed; the widget always prints the provider label.
 Switching the setting republishes the snapshot and every widget re-renders.
@@ -59,7 +71,13 @@ All user-visible strings are already localized and formatted in Dart.
   "v": 2,
   "day": "2026-11-02",            // stat day key (respects stats_day_reset_hour)
   "generatedAt": 1793600000000,    // epoch ms
-  "profile": { "name": "Default", "multi": false },   // multi = more than 1 profile
+  "profile": { "id": 1, "name": "Default", "multi": false },   // active profile; multi = more than 1 profile
+  "profiles": [                     // empty with a single profile; see "Profiles" below
+    { "id": 1, "name": "Default" },                  // the active profile: no blocks, reads the top level
+    { "id": 2, "name": "Chinese", "blocks": {        // every other profile: its own profile-scoped blocks
+        "today": {...}, "goals": [...], "week": {...}, "month": {...},
+        "streak": {...}, "heatmap": {...}, "srs": {...}, "rollover": {...} | null } }
+  ],
   "privacy": { "hideTitles": false, "hideDefinitions": false, "hideProfile": false }, // app defaults
   "labels": { "<key>": "<localized text>" },
   "modules": { "books": true, "manga": true, "video": true, "lookup": true,
@@ -115,7 +133,8 @@ All user-visible strings are already localized and formatted in Dart.
     "new": 20, "learn": 18, "review": 90,            // fushi only
     "reviewedToday": 52,                             // fushi only
     "dueTomorrow": 75,                               // fushi only
-    "timeline": [ { "at": 1793603600000, "due": 131 } ],  // fushi only: future change points only
+    "etaShort": "12m", "etaLong": "~12 min",          // fushi only, due > 0 and the estimate setting on
+    "timeline": [ { "at": 1793603600000, "due": 131, "etaShort": "13m", "etaLong": "~13 min" } ],  // fushi only: future change points only
     "ankiPackage": "com.ichi2.anki"                  // anki only: package to query / launch
   },
 
@@ -165,17 +184,41 @@ All user-visible strings are already localized and formatted in Dart.
 
 ### Time-dependent fields (resolved natively, never recomputed)
 
-- `srs.timeline` (`buildWidgetSrsDueTimeline`): learning / relearning cards ripen at their exact
-  `dueAt` (merged per minute, per hour past 40 points); at the SRS day boundary (store's
-  `dayIndexOf`, binary-searched on the epoch-minute grid, i.e. the true boundary rounded up to
-  the whole minute and independent of the sample time) the reviews due on the next SRS day are
-  added. That increment is an approximation: it ignores the daily review limit (may
-  over-count) and the next day's new-card allowance / today's unfinished backlog (may
-  under-count); the next sample's `srs.due` is exact. Horizon 24 h. Only points after
-  `generatedAt` whose count differs are sent ("now" is `srs.due`), and every point is
-  minute-aligned, so snapshots sampled seconds apart sign the same and the publisher's
-  signature dedup still works. Native: the count shown at time
-  *t* is the last point with `at <= t`, else `srs.due`.
+- `srs.timeline` (`buildWidgetSrsDueTimeline`): every point is the count the deck list would show
+  at that moment. Learning / relearning cards are added one by one when they enter the kernel's
+  learn-ahead window (`dueAt - 20 min`, Dart `kSrsLearnAhead` = Rust `queue.rs` `LEARN_AHEAD_MS`;
+  cards already inside it are part of `srs.due`), merged per minute, per hour past 40 points. At
+  the next SRS day start (`widgetSrsNextDayStart`: the store's `SrsDayContext.dayStartMs`,
+  configurable rollover, always on a whole minute, independent of the sample time) the count is
+  replaced by the kernel's own deck counts for that moment (`SrsDbStore.deckSummariesAt`, the same
+  `study` command the deck list uses with `now` = the boundary: that day's daily limits and
+  subtree caps, the new-card allowance opened again, today's unfinished backlog, learning cards
+  already in the window, RWKV decks scored for that day); learning cards entering later still add
+  one each. If those counts are unknown (RWKV not ready) the timeline stops before the boundary.
+  Horizon 24 h. Only points after `generatedAt` whose count differs are sent ("now" is
+  `srs.due`), and every point is minute-aligned, so snapshots sampled seconds apart sign the same
+  and the publisher's signature dedup still works. Native: the count shown at time *t* is the last
+  point with `at <= t`, else `srs.due`; the time estimate is taken from the same point (one
+  resolver for both, so count and estimate never disagree).
+- Time to finish (`srs.etaShort` / `etaLong`): the kernel read `due_cost`
+  (`native/fushi_fsrs/src/store/due_cost.rs`, Dart `SrsDbStore.dueCost`) samples the answers of the
+  last 10 SRS days that have any (so a break does not drop the history) and turns them into an
+  expected time per due card for new / learning / review cards: average answer time (capped at
+  60 s per answer; untimed imported answers only count for rates), learning steps per new card and
+  relearning steps per lapse measured from the history, pass rates. Every quantity is shrunk toward
+  a prior worth 10 answers (20 s per answer, 85 % step pass, 90 % review pass, one step per new
+  card / lapse), so a few answers on day one do not swing it. The result is one cost for the whole
+  profile (`all`) and one per top-level deck (`roots`): each answer is attributed to the top-level
+  deck its card is in now (the kernel's own deck tree, `DeckTree::root_of`), and a deck's costs are
+  shrunk toward the profile-wide ones (hierarchical prior; the profile-wide ones toward the fixed
+  prior), so a slow kanji deck and a fast vocab deck no longer share one average; top-level decks
+  without answers use `all`. Dart (`SrsDueCosts.etaFor`, shared with the Home panel) multiplies
+  each top-level deck row's counts (they include the subtree) by that deck's costs: now from the
+  current deck rows, at the next SRS day start from that moment's rows; each learning card entering
+  the window along the timeline adds `all.learn` (its deck is not known there). It formats the
+  text (`formatSrsDueEta`). Native code only displays it. Hidden while RWKV due counts are still pending. Off with Settings →
+  Widgets → "Show time to finish" (pref `widget_show_srs_eta`). Not available for AnkiDroid (its
+  provider API has no answer history).
 - `rollover`: the day-dependent blocks (`today`, `goals`, `week`, `month`, `streak`, `heatmap`)
   re-run by the same Dart builder for the next stat day — today zeroed, the streak kept when
   today had activity and broken otherwise, arrays shifted by one. Native swaps them in once
@@ -206,7 +249,7 @@ missing keys (own English fallback).
 
 - v1: `kind_book kind_manga kind_video resume today streak srsDue srsOff review srsDone recent weekly books manga video lookup openToSetUp`
 - dashboard: `dashboardTitle reading listening watching games goal ofGoal longest vsLastWeek thisMonth activeDays`
-- review: `providerFushi providerAnki srsNew srsLearn reviewedToday dueTomorrow reviewNow openAnki allCaughtUp srsSetup ankiPermission`
+- review: `providerFushi providerAnki srsNew srsLearn reviewedToday dueTomorrow reviewNow openAnki allCaughtUp srsSetup ankiPermission srsEtaHint`
 - vocabulary / goals / shortcuts: `vocabTitle nextWord lookUp noVocab goalsTitle noGoals vocab stats settings`
 - time templates: `updatedAgo agoNow agoMinutes agoHours agoDays`
 - extras: `openToRefresh zeroTime streakSrs weekReviews weekGoalDays recentDays`
@@ -407,9 +450,25 @@ Pure logic and tests: `widget_progress.dart`, `test/platform/widget_snapshot_tes
 
 ## Known limitations
 
-- Widgets show the **active profile** only; Fushi has no target-language setting
-  and vocabulary tables carry no language / profile column, so per-widget
-  profile / language selection is not offered.
+- Profiles: a widget follows the **active profile** unless its per-widget settings pin one
+  (Android: the widget's settings screen; iOS / macOS: "Edit widget"), offered only on widgets whose
+  content depends on the profile (Today, Goals, Week, Streak, SRS; Apple: SRS, Study). A profile only
+  changes the settings-derived blocks (goals, where cards are reviewed: Fushi SRS or Anki, and which
+  SRS library: the shared one or the profile's own, combo `srs.library`); the library, stats,
+  vocabulary, downloads and now playing are one shared library, so the shelf / vocab / media widgets
+  have no profile choice. SRS inputs are collected once per (provider, SRS library): profiles on the
+  library the review page shows share the active input; a profile with its own library reads that
+  library's store through `SrsProfileStores.storeFor` (no RWKV runtime there, so RWKV decks count by
+  their stored FSRS-7 due dates, as on the headless server), and the source subscribes to that
+  store's change events to republish. Dart computes every profile's blocks with the same function
+  as the top level (`profileBlocks` in `buildWidgetSnapshot`, settings read through
+  `ProfileRepository.loadSettingsView`); the native side replaces those top-level keys with the
+  pinned profile's `blocks` before resolving `rollover` (`WidgetStore.resolveProfile` /
+  `FushiWidgetSnapshot.pinned(to:)`). A pinned profile that no longer exists falls back to the
+  active one. Not per profile: the stat day boundary and week start come from the active profile
+  (process-wide `StatWindow`). Taps do not switch the app's profile.
+- There is no per-widget language selection: Fushi has no target-language setting and vocabulary
+  tables carry no language / profile column.
 - Audiobook listening time is stored as book time (`format=epub`), so it is
   counted under Reading; Listening = music (when "listening counts as study").
 - Downloads / On deck: see the section above for what is and is not covered. The Downloads speed

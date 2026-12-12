@@ -6,6 +6,13 @@ public class GamepadsIosPlugin: NSObject, FlutterPlugin {
   private var channel: FlutterMethodChannel!
   private var controllerIds = [GCController: Int]()
   private var nextControllerId = 1
+  // Fushi fork (OnotMzNmJ-): per controller id, every key whose last reported
+  // value is not at rest (key -> isAnalog). GameController sends no final
+  // "released" value for a pad that powers off / drops its Bluetooth link
+  // mid-press, and the Dart side would keep that button latched (stuck
+  // auto-repeat / stick) even after the pad comes back; on disconnect these
+  // are reported back at 0. Every key here rests at 0 (triggers are digital).
+  private var heldKeys = [Int: [String: Bool]]()
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = GamepadsIosPlugin()
@@ -54,8 +61,9 @@ public class GamepadsIosPlugin: NSObject, FlutterPlugin {
 
   @objc private func controllerDisconnected(notification: Notification) {
     if let controller = notification.object as? GCController {
-      controllerIds.removeValue(forKey: controller)
-      // Optional: send disconnection event
+      if let gamepadId = controllerIds.removeValue(forKey: controller) {
+        releaseHeldInputs(gamepadId: gamepadId)
+      }
     }
   }
 
@@ -194,7 +202,19 @@ public class GamepadsIosPlugin: NSObject, FlutterPlugin {
     }
   }
 
+  private func releaseHeldInputs(gamepadId: Int) {
+    guard let keys = heldKeys.removeValue(forKey: gamepadId) else { return }
+    for (key, isAnalog) in keys {
+      sendEvent(gamepadId: gamepadId, key: key, value: 0, isAnalog: isAnalog)
+    }
+  }
+
   private func sendEvent(gamepadId: Int, key: String, value: Float, isAnalog: Bool) {
+    if value != 0 {
+      heldKeys[gamepadId, default: [:]][key] = isAnalog
+    } else {
+      heldKeys[gamepadId]?.removeValue(forKey: key)
+    }
     channel.invokeMethod("onGamepadEvent", arguments: [
       "type": isAnalog ? "analog" : "button",
       "gamepadId": String(gamepadId),

@@ -11,10 +11,15 @@ name: PR merge gate
 # 红，合并前必然看得到。要放行，仓库有写权限的人给这条 PR 打上 `merge-approved`
 # 标签（打标签这个动作本身就是「许可」，且留在 PR 时间线上可追溯）。
 #
-# 注意这条 check 默认是**建议性**的——仓库当前没有任何分支保护/ruleset（刻意如此：
-# 本仓日常大量直推 develop，加 required check 会把直推一起挡掉）。要把它变成硬门，
-# 在 Settings → Branches 给 develop / main 加保护并把本 check 设为 required；那一步
-# 会连带改变直推工作流，属于用户决策，不由自动化代做。
+# 合并前真正拦人的是 develop ruleset 唯一的必过项 `gate`（拍板 infra-pr-merge-gate-prt-policy）：
+# 它的两个写入方——本机门 fushi/tool/local_gate.dart 与 main.yml 的 gate-status job（它 needs 的
+# ci-required 汇总了 merge-permission job）——写 `gate` 之前都按本文件的 ALLOWED_AUTHORS（从 PR 的 base 分支读）与 `merge-approved` 标签判作者，名单外
+# 又没许可就不写，PR 就合不进去。所以白名单的单一真相源仍是下面这一行。
+#
+# 本 workflow 自身只是 PR 页上的可见提示：GitHub 自 2026-12-02 起对公开仓库默认拦
+# `pull_request_target`，要仓库配一条只对本文件显式放开的 Actions 事件策略
+# （POST /repos/{owner}/{repo}/actions/policies，workflow_path 限定本文件）它才会跑。本 workflow
+# 不 checkout PR 代码、不用密钥、只读权限，放开它的风险很小。
 #
 # 白名单只放两个人：仓库所有者，以及长期协作者 W1ght。改名单请连同下面的
 # 守卫测试 fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart 一起改。

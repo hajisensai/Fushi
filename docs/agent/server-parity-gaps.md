@@ -4,9 +4,11 @@ Developer-facing list of what the headless server (`packages/fushi_server`) stil
 not do compared with the app acting as host. Keep it short and current: when a gap closes,
 delete its line in the same PR.
 
-Library root kinds the server scans today: `video`, `book`, `manga`, `audiobook`
-(`kServerLibraryRootKinds` in `packages/fushi_server/lib/src/config/server_config.dart`;
-yaml loading, the admin API and the WebUI all use that list).
+Library root kinds the server scans today: `book`, `video`, `manga`, `audiobook`, in the
+order of the kind registry (`SourceLibraryKind` in `packages/fushi_core`). `kServerLibraryRootKinds`
+(`packages/fushi_server/lib/src/config/server_config.dart`) and the WebUI kind picker
+(`webUiLibraryKinds` in `admin/web_ui.dart`) both derive from that registry; yaml loading and the
+admin API use the same list (guard: `packages/fushi_server/test/web_ui_library_kinds_test.dart`).
 
 ## Host hooks: app vs server
 
@@ -19,7 +21,7 @@ assembler has to say "provided", "not applicable" (with the reason) or "not yet 
 what tracks it), so a new hook breaks both builds until each side decides. A slot that isn't
 provided turns its endpoints into 404/501 and clears its `/api/capabilities` bit.
 
-The four tables below are **generated** from the real assemblies. Don't edit them by hand.
+The tables below are **generated** from the real assemblies. Don't edit them by hand.
 Slots that are not listed are provided.
 
 - Server: `packages/fushi_server/test/host_assembly_parity_doc_test.dart` boots a headless host
@@ -40,7 +42,6 @@ Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules
 <!-- BEGIN GENERATED: server-interconnect-host-slots -->
 | 槽位 | 状态 | 说明 |
 |---|---|---|
-| `library.pdfBooks` | 不适用 | 服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书 |
 | `library.deps.bookDiskCleanup` | 不适用 | 服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行 |
 | `library.deps.onlineMangaReader` | 不适用 | 服务端没有在线漫画源运行时：只供已下载的章 |
 | `library.deps.onlineLibraryParticipant` | 不适用 | 服务端自己没有在线书架：只当信箱，替各设备转存清单 |
@@ -52,6 +53,7 @@ Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules
 | `sourceShareHost` | 未接 | 服务端没有可共享的服务器来源（OPDS / AList / Kavita / Subsonic / 媒体服务器）与插件宿主：docs/specs/2026-11-16-interconnect-source-share.md |
 | `pluginRelayHost` | 未接 | 服务端没有音乐插件管理器：docs/specs/2026-11-16-interconnect-source-share.md §5 |
 | `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+| `remoteDebug` | 不适用 | 无头服务端的日志走 stderr + 滚动文件与 admin API，不开限时调试窗 |
 <!-- END GENERATED: server-interconnect-host-slots -->
 
 Engine bindings (`EngineHostBindings`, installed once per isolate with `installEngine`; the
@@ -67,9 +69,32 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 | `ffmpegPathOverride` | 不适用 | 配置里没写 ffmpeg 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffprobePathOverride` | 不适用 | 配置里没写 ffprobe 路径：按 FUSHI_FFMPEG 与 PATH 解析 |
 | `ffmpegRemoteInputRoute` | 不适用 | 服务端没有在线视频源的本机中继：远端输入直连 |
-| `pdfTextSections` | 不适用 | 服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位 |
 | `platformSystemProxyReader` | 不适用 | 服务端只跑在桌面三平台，引擎自己有原生的系统代理读取 |
 <!-- END GENERATED: server-engine-host-bindings -->
+
+Download runtime (`DownloadRuntimeAssembly`, the dependencies `ServerDownloadHost` hands to the
+engine's `DownloadRuntime`; the app's assembly in `AppModel` provides every slot). The pipeline's
+host capabilities are `VideoDownloadPipelineHooks` (also `@hostAssembly`, required by the pipeline
+constructor), so a new pipeline hook breaks both assemblies and every test until it is spelled
+out. Both hosts build the download pipeline and subscriptions only through `DownloadRuntime.start`
+(`download_runtime_assembly_guard_test.dart`), and the backend choice (one placement rule,
+`resolveTorrentBackendForPlacement`: an explicitly chosen backend that is unavailable is
+unavailable, only `auto` falls back to qBittorrent) and construction come from
+`torrent_backend_selection.dart` on both sides. Tracker subscription (auto-add trackers from a
+public list) is on by default on both sides; the server switch is `torrent.tracker_subscription`
+/ `torrent.tracker_subscription_url` (yaml, admin API, WebUI). Preference switches the runtime reads
+itself from the shared `preferences` table (skip extras, subscription auto-disable) are not
+slots: they work the same on the server.
+
+<!-- BEGIN GENERATED: server-download-runtime-slots -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `downloadOnlyCompleted` | 未接 | 有声书「只下载」完成后的转录后入库队列：服务端没有转录队列（server-parity-gaps.md「Download runtime」） |
+| `updateFeed` | 不适用 | 更新提醒是 app 的通知 / 首页卡片；服务端没有界面可投递 |
+| `discArtwork` | 未接 | 原盘盘面图写入走 app 的 MediaCoverService（server-parity-gaps.md「Download runtime」）；合集照常入库，回落刮削图 |
+| `releaseAudio` | 未接 | 服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」） |
+| `releaseCompanionsRelocated` | 未接 | 服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」） |
+<!-- END GENERATED: server-download-runtime-slots -->
 
 ### App
 
@@ -88,6 +113,7 @@ now, so it isn't an assembly-time gap and isn't listed:
 | `trustedProxiesProvider` | 不适用 | app 当 host 没有「可信反代」配置项 |
 | `pairedPeerTokensProvider` | 不适用 | 走带 peerId 的 pairedPeerCredentialsProvider |
 | `aiRelayClientFactory` | 不适用 | 用引擎默认的 AiChatClient |
+| `extensionPopupAppearance` | 不适用 | 浏览器扩展连 app 自己的扩展端口（FushiApiServer），主题 / 语言 / 弹窗尺寸在那里下发 |
 <!-- END GENERATED: app-interconnect-host-slots -->
 
 Engine bindings (`appEngineHostBindings` in `fushi/lib/src/engine_bindings.dart`):
@@ -110,7 +136,7 @@ transfer, live positions), each holding its own dependencies; a module whose dep
 missing is not constructed, and `LibraryHostModules` lists which ones exist. Nothing throws
 `UnsupportedError` at request time (`local_library_host_assembly_guard_test.dart`).
 
-Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`,
+Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`, `DownloadRuntimeAssembly`, `VideoDownloadPipelineHooks`,
 `FushiHostAssembly`, `LibraryHostModules`, `LibraryHostDependencies`, `EngineHostBindings`,
 `AppHostServices`, `AppLibraryHost`, `InterconnectHostRuntime`, the library modules) is checked
 by shape by the fushi_lints rule `fushi_host_assembly_shape` (AST and resolved elements, so
@@ -159,8 +185,8 @@ older apps).
 Music was left out of the server's first library-kinds pass (2026-10-28) because of its
 size; see the plan below. The server rejects `kind: music` on
 purpose: yaml loading and `POST /api/admin/libraries` fail with a message that points
-here, and `_purgeRoot` in `packages/fushi_server/lib/src/admin/admin_api.dart` throws for
-`SourceLibraryKind.music`. Do not "quick fix" this by letting music roots through. Without
+here, and admin purge (`LibraryScanner.purgeRoot`) throws for kinds the registry does not
+host on the server. Do not "quick fix" this by letting music roots through. Without
 the host routes below, a client cannot see a scanned music library at all.
 
 Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-design.md`. Size: L/XL.
@@ -172,10 +198,15 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
    `theme_song_detector` dependency, which is reached through `music_scrape_service.dart` /
    `music_video_service.dart`. Keep the analyzer rule `fushi_pure_dart_package_imports`
    (`packages/fushi_lints`) green: no Flutter, plugins or `package:fushi` in the engine.
-2. Server scan: add `case 'music'` to the `scanAll` switch in
-   `packages/fushi_server/lib/src/library_scanner.dart`, plus prune. Music soft-deletes
-   through the music scanner, not through `pruneMissingBookRows`. Add `music` to
-   `kServerLibraryRootKinds` and handle it in admin purge.
+2. Server scan: the server and the app share one scanner, the engine
+   `packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart` (E1). Music is
+   a kind the engine hands to the host (`LibraryScanHost.delegatedScanner`). Once the music
+   stack is in the engine, either scan music inside the engine or delegate from
+   `ServerLibraryScanHost`. Then flip `SourceLibraryKind.music` to hosted on the server in the
+   kind registry (`packages/fushi_core/lib/src/database/source_library_kind.dart`); its
+   missing policy there is `softDelete`. `kServerLibraryRootKinds` and admin purge follow the
+   registry. The guard `packages/fushi_server/test/library_scan_single_impl_guard_test.dart`
+   goes red until the scan path is wired.
 3. Native: build and bundle `native/fushi_music` in `.github/workflows/release-server.yml`
    and `build-multiplatform.yml`. Copy how `fushi_fsrs` is done: a Rust cache, a Linux
    x64 build, `bin/../lib/` lookup, and a hard failure when the build fails.
@@ -207,6 +238,27 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   the user downloads the full package.
 
 ## Other known gaps
+
+- Dictionary browse ops `dictionary.headwords.search` / `dictionary.article.get`
+  (`packages/fushi_cli/lib/src/ops/specs/dictionary_ops.dart`) are bound only in the app
+  (`fushi/lib/src/ops/ctl_dictionary_routes.dart`). The server runs the same engine and has
+  its own `/api/admin/dictionaries*` endpoints (`admin/admin_dictionaries.dart`), but does not
+  bind these two yet, and its startup does not run `FushiDicts.ensureHeadwordIndexes`
+  (dictionaries imported before the index existed stay unbrowsable there)
+  (`docs/specs/2026-12-10-mdx-browse-mode.md` §8).
+
+- **Browser extension popup appearance** (BUG-5905): the server fills the
+  `extensionPopupAppearance` slot with `PrefExtensionPopupAppearance`
+  (`packages/fushi_engine/lib/sync/extension_popup_appearance.dart`): lookup responses carry
+  `theme` (popup box size, zoom, columns, card radius, theme identity) and `appLocale`,
+  `/api/extension/status` carries `locale`, and `POST /api/extension/popup-size` persists into the
+  app's pref keys. The server has no Flutter `ColorScheme`, so `theme` carries only the theme
+  identity (seed / variant / pure black) and the extension derives the Material colors with the
+  same algorithm as the app (`tools/browser-extension/theme.js` `hostSpecPopupVars`). Still
+  different from the app: the theme is always the app's out-of-box one (the server has no theme
+  setting), and the popup display prefs (`--fushi-dedup-pitch`, auto-expand rows, per-dictionary
+  collapse, swipe-to-close, wheel speed, instant scroll) are not sent, so the extension uses its
+  own defaults for them.
 
 - **Storage usage**: the server answers `GET /api/admin/storage/usage` (op
   `server.storage.usage`) with the same scanner, usage snapshot service and wire shape as the
@@ -311,14 +363,11 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   browsing (`media-server plex`). It cannot register a media server as a library source.
 - **Scraping for books, manga and music**: none. Only video scraping runs on the server
   (`video_scrape_host.dart`).
-- **Manga PDF**: not imported. Rasterizing needs the app's pdfium/pdfrx. Downloads with a
-  PDF are blocked with `unsupportedOnThisHost`, and manga roots skip `.pdf`.
-- **PDF books over interconnect (receiving)**: the server declares
-  `pdfBookImporter` not applicable (PDF import needs pdfrx for the page count and cover), so it
-  advertises `liveLibrary.pdfBooks=false` and clients keep their PDF books local instead of
-  pushing them; the client's sync report says so once per round ("the peer does not
-  support this", not "update"). The server still lists and serves any PDF already in its library
-  (`hasPdfContent`, BUG-4381).
+- **PDF**: the PDF engine lives in `packages/fushi_engine/lib/pdf/` (pdfrx_engine); the
+  server provides the `pdfium` engine binding (`initServerPdfium` pins the bundled
+  `lib/<pdfium>`), so PDF books from downloads / `import auto`, PDF books pushed over
+  interconnect (`liveLibrary.pdfBooks`) and PDF audiobook text sections work the same as in the
+  app. Manga library roots still skip `.pdf` (the source scanner's own rule).
 - **Subtitles (what is still app-only)**: downloads source subtitles and
   `POST /api/library/videos/<id>/subtitle/backfill` works on the server (one provider
   assembly in `packages/fushi_server/lib/src/server_subtitle_providers.dart`; the backfill
@@ -354,14 +403,14 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
 
   Until that exists, run `fushi_server transcribe`, then either use
   `audiobook align --srt …` or drop the `.srt` next to the audio and rescan.
-- **Book roots don't pair audiobooks beyond same-name sidecars**: the app's shelf folder
-  import (feedback z398R0ndAw) pairs a book with audio in a same-name subfolder (disc
-  folders `CD1` / `Disc 2` merged in), by volume number, with the only book in a folder,
-  or by EPUB `dc:title` (`book_audiobook_pairing.dart` in the engine, R2–R5). The server's
-  `kind=book` roots don't call it yet. Only the disc-folder rule
-  (`isAudiobookDiscFolderName`) is shared, by the server's `planAudiobookFolders`. The
-  server also never queues transcription for a book whose audio has no subtitle (same
-  reason as the next item).
+- **Book and audiobook roots pair audiobooks with the shelf rules**: both hosts scan
+  through the engine (`source_library_scanner.dart`), so a `kind=book` root pairs a book
+  with audio in a same-name subfolder, by volume number, with the only book in a folder,
+  or by EPUB `dc:title` (`book_audiobook_pairing.dart`, R2–R5), the same as the app. An
+  `audiobook` root runs R2–R4 for an EPUB that is not inside a book folder
+  (`planAudiobookFolders`); it skips R5, because an audiobook root does not import EPUBs
+  that are not paired. The server still never queues transcription for a book whose
+  audio has no subtitle (same reason as the item above).
 - **Audiobook roots (limits of the first version)**: audio is imported by reference
   (`copyAudio: false`). It stays in the root and is never copied into the data dir. A book
   is tracked by its folder (or by a loose audio file in the root). When a book title
@@ -372,12 +421,20 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   single-timeline subtitle get their cues split across the files by measured durations
   (ffprobe on the server, BUG-4279); if ffprobe can't read a file the cues stay on file 0
   and a diagnostic is logged. Root folders are
-  recorded in `media_sources` with `mediaKind = 'audiobook'`. This value is server-only:
-  it is not in the shared `SourceLibraryKind` enum, because adding it would touch every
-  exhaustive switch in the app.
+  recorded in `media_sources` with `mediaKind = 'audiobook'`
+  (`SourceLibraryKind.audiobook`). The app hosts the same kind as an "audiobook folder"
+  source in the books module (decision design-arch-audiobook-kind), local folders only.
 - **AI library curator** (`docs/specs/2026-11-18-ai-library-curator-design.md` §14.2): the server
   has no `ai.library_curate`. The curator runs every write through the op catalog, and the
   server catalog (`admin_ops.dart` / `ServerAgentToolbox`) only has `server.*` ops: none of
   `library.organize.run`, the scrape claims or `links.infer`. Link inference also depends on the
   app-only snapshot loader in `fushi/lib/src/media/links/media_link_inference_host.dart`. Needed
   first: an undoable server `library.organize.run` and a host hook for link inference.
+- **Audiobook studio (novel text-to-speech)**: the `tts.studio.*` ops (chapters, voices, job
+  status, unvoiced lines, render / cancel / retry; declarations in
+  `packages/fushi_cli/lib/src/ops/specs/tts_studio_ops.dart`, bound in
+  `fushi/lib/src/ops/ctl_tts_studio_routes.dart`) are app-only. The server has no TTS engine,
+  no voice presets and no render queue, so the server catalog has no `server.tts.*`
+  counterpart and `fushi_server ctl` has no `tts-studio` group. Serving them would first need
+  a server TTS host (providers, preset store, `TtsRenderQueue` with a durable job dir, ffmpeg
+  encode) — not a wiring change.

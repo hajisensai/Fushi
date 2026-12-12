@@ -33,6 +33,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/tts/system_tts_provider.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
@@ -40,13 +41,10 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_list_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/voicevox_local_page.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -62,6 +60,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/media/audiobook/tts/gpt_sovits_local_page.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_local_page.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/utils/misc/engine_listenable.dart';
 
 const Duration _kSaveDebounce = Duration(milliseconds: 600);
 
@@ -231,7 +230,8 @@ class TtsVoiceSettingsPage extends StatefulWidget {
   State<TtsVoiceSettingsPage> createState() => _TtsVoiceSettingsPageState();
 }
 
-class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage> {
+class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
+    with StateResourceScope<TtsVoiceSettingsPage> {
   late List<TtsVoicePreset> _presets = widget.services.store.loadPresets();
   late String? _activeId = widget.services.store.activePreset()?.id;
 
@@ -258,7 +258,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage> {
   /// 选中 [id]；窄屏再推进它的编辑页（宽屏右侧窗格已经显示它）。
   void _focusPreset(String id) {
     _selectedId = id;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       if (!ttsUsesWideLayout(MediaQuery.sizeOf(context).width)) {
         unawaited(_openEditor(id));
@@ -545,7 +545,8 @@ class _TtsVoiceEditorPage extends StatefulWidget {
   State<_TtsVoiceEditorPage> createState() => _TtsVoiceEditorPageState();
 }
 
-class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
+class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
+    with StateResourceScope<_TtsVoiceEditorPage> {
   final Map<String, TextEditingController> _controllers =
       <String, TextEditingController>{};
   late final TextEditingController _testText = TextEditingController(
@@ -584,9 +585,14 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
   void initState() {
     super.initState();
     _local.addListener(_onLocalEngine);
+    onTeardown(() => _local.removeListener(_onLocalEngine));
     _localIrodori.addListener(_onLocalEngine);
-    widget.services.localVoicevox.addListener(_onLocalEngine);
-    widget.services.localAivisSpeech.addListener(_onLocalEngine);
+    onTeardown(() => _localIrodori.removeListener(_onLocalEngine));
+    listenTo(EngineListenable(widget.services.localVoicevox), _onLocalEngine);
+    listenTo(
+      EngineListenable(widget.services.localAivisSpeech),
+      _onLocalEngine,
+    );
     _maybeAutoDetectVoicepeak(_preset);
   }
 
@@ -596,10 +602,6 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
 
   @override
   void dispose() {
-    _local.removeListener(_onLocalEngine);
-    _localIrodori.removeListener(_onLocalEngine);
-    widget.services.localVoicevox.removeListener(_onLocalEngine);
-    widget.services.localAivisSpeech.removeListener(_onLocalEngine);
     _testCancel?.cancel();
     unawaited(_releaseTestPlayer());
     for (final TextEditingController c in _controllers.values) {
@@ -1049,21 +1051,15 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage> {
   Widget build(BuildContext context) {
     final TtsProviderDescriptor? descriptor = widget.descriptor;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     final double rowInset = tokens.spacing.rowHorizontal;
     final List<String> problems =
         descriptor?.validate(_preset) ?? const <String>[];
-    // Apple：直接是输入框的行交给分组排成表单行（[FushiAppleFormRowScope]），
-    // 不再自带内边距；其余组合行照旧按行内边距排。
-    final bool glass = isGlassDesign(context);
-    Widget field(Widget child) => glass && child is FushiAppleFormRowField
-        ? child
-        : Padding(
-            padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
-            child: child,
-          );
+    // 输入框行交给分组排成表单行，其余组合行按行内边距排（[SettingsGroupField.row]）。
+    Widget field(Widget child) => SettingsGroupField.row(
+      child,
+      padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
+    );
 
     List<Widget> children(BuildContext context) => <Widget>[
       if (descriptor != null && descriptor.capabilities.online)

@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 /// 守卫（BUG-3601 复查 / 反馈 WkL9BvD7Z9）：`pickFiles(type: FileType.image)` 必须显式
 /// `allowCompression: false`。
 ///
@@ -23,10 +25,9 @@
 /// 参数里必须有 `allowCompression: false`。注释先等长掩掉（注释里的举例不算调用）。
 library;
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 从 [open]（指向 `(`）开始按括号配对，返回参数文本（不含两端括号）；配不上返回 null。
@@ -83,19 +84,15 @@ void main() {
   });
 
   test('lib/ 下所有 FileType.image 的 pickFiles 都关掉了安卓重压缩', () {
-    final List<File> files = Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((File f) => f.path.endsWith('.dart'))
-        .toList();
+    final List<SourceFile> files = dartSourcesUnder('lib');
     int imageCalls = 0;
     final List<String> offenders = <String>[];
-    for (final File f in files) {
-      final String code = maskCommentsAndScriptLines(f.readAsStringSync());
+    for (final SourceFile f in files) {
+      final String code = maskCommentsAndScriptLines(f.text);
       for (final String args in pickFilesArguments(code)) {
         if (args.contains('FileType.image')) imageCalls++;
         if (violatesImageCompressionRule(args)) {
-          offenders.add(f.path.replaceAll(r'\', '/'));
+          offenders.add(f.path);
         }
       }
     }

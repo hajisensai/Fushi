@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_library_entries.dart'
+    show kCtlSourceKindWireNames;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
 
@@ -416,7 +417,7 @@ List<OpDescription> _describeItemOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.integer('limit', description: 'Max items (default 20).'),
     ],
   ),
-  const OpDescription(
+  OpDescription(
     id: 'library.scan',
     method: 'POST',
     pattern: '$_root/scan',
@@ -434,8 +435,9 @@ List<OpDescription> _describeItemOps(OpDescribeKit kit) => <OpDescription>[
       ),
       OpParam.string(
         'kind',
-        description: 'Only sources of this kind: book, video, manga.',
-        enumValues: <String>['book', 'video', 'manga'],
+        description:
+            'Only sources of this kind: ${kCtlSourceKindWireNames.join(', ')}.',
+        enumValues: kCtlSourceKindWireNames,
       ),
     ],
   ),
@@ -1267,7 +1269,7 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
 // ─────────────────────────────────────────────────────────────────────────
 
 List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
-  const OpDescription(
+  OpDescription(
     id: 'library.source.list',
     method: 'GET',
     pattern: _sources,
@@ -1278,8 +1280,8 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
     params: <OpParam>[
       OpParam.string(
         'kind',
-        description: 'book, video or manga.',
-        enumValues: <String>['book', 'video', 'manga'],
+        description: 'One of: ${kCtlSourceKindWireNames.join(', ')}.',
+        enumValues: kCtlSourceKindWireNames,
       ),
     ],
   ),
@@ -1291,7 +1293,7 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         'Register a local folder as a source library and scan it. Undo removes '
         'the source and the entries it imported (files on disk are kept).',
     risk: OpRisk.write,
-    params: const <OpParam>[
+    params: <OpParam>[
       OpParam.string(
         'path',
         description: 'Absolute folder path.',
@@ -1299,9 +1301,9 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
       ),
       OpParam.string(
         'kind',
-        description: 'book, video or manga.',
+        description: 'One of: ${kCtlSourceKindWireNames.join(', ')}.',
         required: true,
-        enumValues: <String>['book', 'video', 'manga'],
+        enumValues: kCtlSourceKindWireNames,
       ),
     ],
     undo: opCustomUndo(
@@ -1507,7 +1509,6 @@ const OpParam _jobIdParam = OpParam.string(
 );
 
 List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
-  final OpAvailability Function() books = kit.whenModule(ModuleId.books);
   return <OpDescription>[
     OpDescription(
       id: 'library.audiobook.attach',
@@ -1521,7 +1522,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       longRunning: true,
       taskIdOf: opTaskIdFromId,
       taskStatus: (String id) => opAudiobookTaskStatus(kit, id),
-      availability: books,
       params: const <OpParam>[
         _keyParam,
         OpParam.stringList('audio', description: 'Absolute audio file paths.'),
@@ -1544,7 +1544,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       longRunning: true,
       taskIdOf: opTaskIdFromId,
       taskStatus: (String id) => opAudiobookTaskStatus(kit, id),
-      availability: books,
       params: const <OpParam>[
         _keyParam,
         OpParam.integer('window', description: 'Search window (cues).'),
@@ -1560,14 +1559,12 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       method: 'GET',
       pattern: _abTasks,
       summary: 'Attach / rematch tasks of this app run.',
-      availability: books,
     ),
     OpDescription(
       id: 'library.audiobook.task',
       method: 'GET',
       pattern: '$_abTasks/:id',
       summary: 'One attach / rematch task (wait=true waits until it ends).',
-      availability: books,
       params: const <OpParam>[
         _taskIdParam,
         OpParam.boolean('wait', description: 'Wait until it finishes.'),
@@ -1579,7 +1576,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       pattern: '$_abTasks/:id/cancel',
       summary: 'Cancel an attach / rematch task before it starts writing.',
       risk: OpRisk.irreversible,
-      availability: books,
       params: const <OpParam>[_taskIdParam],
     ),
     OpDescription(
@@ -1587,7 +1583,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       method: 'GET',
       pattern: _abJobs,
       summary: 'On-device transcription jobs (queue persists across restarts).',
-      availability: books,
     ),
     OpDescription(
       id: 'library.audiobook.transcribe',
@@ -1601,7 +1596,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       longRunning: true,
       taskIdOf: opTaskIdFromId,
       taskStatus: (String id) => opAudiobookJobTaskStatus(kit, id),
-      availability: books,
       params: const <OpParam>[
         OpParam.stringList(
           'audio',
@@ -1658,7 +1652,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       method: 'GET',
       pattern: '$_abJobs/:id',
       summary: 'One transcription job.',
-      availability: books,
       params: const <OpParam>[_jobIdParam],
     ),
     OpDescription(
@@ -1667,7 +1660,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       pattern: '$_abJobs/:id/cancel',
       summary: 'Cancel a transcription job. Undo retries it.',
       risk: OpRisk.write,
-      availability: books,
       params: const <OpParam>[_jobIdParam],
       undo: kit.inverseRouteUndo(
         payloadOf: (CtlCall call, Object? result) => <String, Object?>{
@@ -1686,7 +1678,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       pattern: '$_abJobs/:id/retry',
       summary: 'Retry a failed / cancelled transcription job. Undo cancels it.',
       risk: OpRisk.write,
-      availability: books,
       params: const <OpParam>[_jobIdParam],
       undo: kit.inverseRouteUndo(
         payloadOf: (CtlCall call, Object? result) => <String, Object?>{
@@ -1705,7 +1696,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       pattern: '$_abJobs/:id',
       summary: 'Remove a finished transcription job record from the queue.',
       risk: OpRisk.irreversible,
-      availability: books,
       params: const <OpParam>[_jobIdParam],
     ),
   ];
@@ -1716,7 +1706,6 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
 // ─────────────────────────────────────────────────────────────────────────
 
 List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
-  final OpAvailability Function() manga = kit.whenModule(ModuleId.manga);
   return <OpDescription>[
     OpDescription(
       id: 'library.ocr.status',
@@ -1725,7 +1714,6 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
       summary:
           'Manga OCR jobs: all running / queued, or one manga (key) with its '
           'pending part count.',
-      availability: manga,
       params: const <OpParam>[
         OpParam.string('key', description: 'Manga item key (book:...).'),
       ],
@@ -1739,7 +1727,6 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
           'force re-runs the whole volume and drops cached page results). The '
           'engine may be Google Lens, which uploads pages to Google.',
       risk: OpRisk.irreversible,
-      availability: manga,
       params: const <OpParam>[
         OpParam.string(
           'key',
@@ -1767,7 +1754,6 @@ List<OpDescription> _describeMangaOcrOps(OpDescribeKit kit) {
       pattern: '$_ocr/cancel',
       summary: 'Cancel the OCR job of a manga (finished pages are kept).',
       risk: OpRisk.irreversible,
-      availability: manga,
       params: const <OpParam>[
         OpParam.string(
           'key',

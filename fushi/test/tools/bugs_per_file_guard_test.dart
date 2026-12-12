@@ -1,10 +1,19 @@
+// tests-for-changes: docs/bugs/**
 // 守卫：bug 跟踪「一 bug 一文件 + 生成式索引」不变式。
 //
 // 背景见 docs/BUGS.md 头部与 tool/bug.dart。旧的单文件 + 全局序号对并发 agent 有敌意
 // （撞号 + 顶部插入 git 冲突），改成 per-file 后这两类冲突从工作流里消失。本测试守住
 // 该数据结构不变式，防有人把正文又塞回 docs/BUGS.md（退回老结构）。
 //
+// 索引与 docs/bugs/ 是否同步**不在这里查**（2026-12-08）：索引是派生物，只由 develop 上的
+// `bug-number-settle.yml` 重建，那边收口完跑 `bug.dart check --index`（逐字同步）。PR 分支上的
+// 索引区按设计停在分叉点，与分支上新增 / 改名的 bug 文件本来就对不上，在这里查只会逼每条 PR
+// 都去改索引——那正是 GitHub 上 BUGS.md 冲突的来源。PR 有没有改索引区由 `bug.dart check`
+// 对照分叉点查；索引的生成与同步判据由 bug_tool_* / bug_index_merge_test 在临时仓库里守。
+//
 // 纯 dart:io，不依赖 Flutter 运行时；从 fushi/ 向上找仓库根。
+//
+// ignore_for_file: always_use_package_imports
 
 import 'dart:io';
 
@@ -70,20 +79,6 @@ void main() {
               '号撞了：BUG-$num 同时在 $prev 与 $name —— 跑 dart run tool/bug.dart settle 自动改号',
         );
         byNum[num] = name;
-      }
-    });
-
-    test('索引表每个链接都指向真实存在的 bug 文件', () {
-      final content = indexFile.readAsStringSync();
-      final linkRe = RegExp(r'\]\(bugs/([^)]+\.md)\)');
-      final links = linkRe.allMatches(content).map((m) => m.group(1)!).toList();
-      expect(links, isNotEmpty, reason: '索引表里没有任何 bug 链接，reindex 可能没跑');
-      for (final rel in links) {
-        expect(
-          File('${bugsDir.path}/$rel').existsSync(),
-          isTrue,
-          reason: '索引指向不存在的文件 docs/bugs/$rel（跑 dart run tool/bug.dart reindex）',
-        );
       }
     });
   });

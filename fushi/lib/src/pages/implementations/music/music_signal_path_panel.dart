@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 打开面板。
 Future<void> showMusicSignalPathPanel(
@@ -61,29 +62,22 @@ class MusicSignalPathPanel extends StatefulWidget {
   State<MusicSignalPathPanel> createState() => _MusicSignalPathPanelState();
 }
 
-class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
+class _MusicSignalPathPanelState extends State<MusicSignalPathPanel>
+    with StateResourceScope<MusicSignalPathPanel> {
   MusicSignalPathSnapshot? _snapshot;
-  Timer? _refresh;
 
-  MusicPlayerEngine get _engine => widget.appModel.musicSession.engine;
+  MusicPlayerEngine get _engine =>
+      widget.appModel.musicHost.musicSession.engine;
 
   @override
   void initState() {
     super.initState();
-    _engine.addListener(_onEngine);
+    listenTo(_engine, _onEngine);
     unawaited(_read());
     // 面板开着时每秒重读一次属性（切歌 / 设备重开 / 用户在别处改了设置都看得到）。
-    _refresh = Timer.periodic(
-      const Duration(seconds: 1),
-      (_) => unawaited(_read()),
+    ownTimer(
+      Timer.periodic(const Duration(seconds: 1), (_) => unawaited(_read())),
     );
-  }
-
-  @override
-  void dispose() {
-    _refresh?.cancel();
-    _engine.removeListener(_onEngine);
-    super.dispose();
   }
 
   void _onEngine() {
@@ -182,8 +176,8 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
           label: musicSignalStageLabel(MusicSignalStage.effects),
           active: true,
           detail: <String>[
-            musicEqPresetLabel(widget.appModel.musicEqPreset),
-            if (widget.appModel.musicAudioEffects.limiter)
+            musicEqPresetLabel(widget.appModel.musicHost.musicEqPreset),
+            if (widget.appModel.musicHost.musicAudioEffects.limiter)
               t.music_effects_limiter_short,
           ].join(' · '),
         ),
@@ -270,12 +264,12 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
       else
         adaptiveSlider(
           context: context,
-          value: app.musicVolume,
+          value: app.prefsRepo.musicVolume,
           max: 100,
           divisions: 20,
-          label: '${app.musicVolume.round()}%',
+          label: '${app.prefsRepo.musicVolume.round()}%',
           onChanged: (double v) {
-            unawaited(app.setMusicVolume(v));
+            unawaited(app.musicHost.setMusicVolume(v));
             setState(() {});
           },
         ),
@@ -286,9 +280,9 @@ class _MusicSignalPathPanelState extends State<MusicSignalPathPanel> {
           for (final double speed in const <double>[0.75, 1, 1.25, 1.5])
             ButtonSegment<double>(value: speed, label: Text('×$speed')),
         ],
-        selected: <double>{app.musicSpeed},
+        selected: <double>{app.prefsRepo.musicSpeed},
         onSelectionChanged: (Set<double> v) {
-          unawaited(app.setMusicSpeed(v.first));
+          unawaited(app.musicHost.setMusicSpeed(v.first));
           setState(() {});
         },
       ),

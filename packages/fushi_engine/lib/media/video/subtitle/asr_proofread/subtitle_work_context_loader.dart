@@ -115,7 +115,7 @@ class SubtitleWorkContextLoader {
         workKey: 'work:${own.id}',
         fallbackTitle: book.title,
         work: own,
-        videoPaths: <String>[book.videoPath],
+        videoPaths: <String>[rootRegistry.localPathOrEmpty(book.videoPath)],
       );
     }
     if (unscrapedCollection != null) {
@@ -124,15 +124,18 @@ class SubtitleWorkContextLoader {
     return null;
   }
 
-  /// 按视频文件路径（与 `video_books.video_path` 逐字相等）找库内视频再走
+  /// 按视频文件路径（换成库内形态后与 `video_books.video_path` 相等）找库内视频再走
   /// [forBook]；库里没有这个文件返回 null。同一路径多行（理论上不该有）取
   /// `book_uid` 最小的一行，结果确定。
   Future<SubtitleWorkContext?> forVideoPath(String videoPath) async {
     final VideoBookRow? book =
-        await (database.select(database.videoBooks)
-              ..where(($VideoBooksTable t) => t.videoPath.equals(videoPath))
-              ..orderBy(<OrderClauseGenerator<$VideoBooksTable>>[
-                ($VideoBooksTable t) => OrderingTerm.asc(t.bookUid),
+        await (database.select(database.videoBookEntries)
+              ..where(
+                (VideoBookEntries t) =>
+                    t.videoPath.equalsValue(rootRegistry.toStored(videoPath)),
+              )
+              ..orderBy(<OrderClauseGenerator<VideoBookEntries>>[
+                (VideoBookEntries t) => OrderingTerm.asc(t.bookUid),
               ])
               ..limit(1))
             .getSingleOrNull();
@@ -151,10 +154,12 @@ class SubtitleWorkContextLoader {
         i + _kInChunk > uids.length ? uids.length : i + _kInChunk,
       );
       final List<VideoBookRow> rows = await (database.select(
-        database.videoBooks,
-      )..where(($VideoBooksTable t) => t.bookUid.isIn(chunk))).get();
+        database.videoBookEntries,
+      )..where((VideoBookEntries t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
-        if (row.videoPath.trim().isNotEmpty) byUid[row.bookUid] = row.videoPath;
+        if (rootRegistry.localPathOrEmpty(row.videoPath).trim().isNotEmpty) {
+          byUid[row.bookUid] = rootRegistry.localPathOrEmpty(row.videoPath);
+        }
       }
     }
     final Set<String> seen = <String>{};
@@ -219,10 +224,12 @@ class SubtitleWorkContextLoader {
         i + _kInChunk > bookUids.length ? bookUids.length : i + _kInChunk,
       );
       final List<VideoBookRow> rows = await (database.select(
-        database.videoBooks,
-      )..where(($VideoBooksTable t) => t.bookUid.isIn(chunk))).get();
+        database.videoBookEntries,
+      )..where((VideoBookEntries t) => t.bookUid.isIn(chunk))).get();
       for (final VideoBookRow row in rows) {
-        if (row.videoPath.trim().isNotEmpty) paths.add(row.videoPath);
+        if (rootRegistry.localPathOrEmpty(row.videoPath).trim().isNotEmpty) {
+          paths.add(rootRegistry.localPathOrEmpty(row.videoPath));
+        }
       }
     }
     return paths;
@@ -240,7 +247,11 @@ class SubtitleWorkContextLoader {
           await (database.select(database.anidbFileIdentities)
                 ..where(
                   ($AnidbFileIdentitiesTable t) =>
-                      t.filePath.isIn(chunk) & t.kanjiTitle.equals('').not(),
+                      t.filePath.isInValues(<StoredPath>[
+                        for (final String path in chunk)
+                          rootRegistry.toStored(path),
+                      ]) &
+                      t.kanjiTitle.equals('').not(),
                 )
                 ..orderBy(<OrderClauseGenerator<$AnidbFileIdentitiesTable>>[
                   ($AnidbFileIdentitiesTable t) =>

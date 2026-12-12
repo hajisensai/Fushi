@@ -268,6 +268,7 @@ function load(options = {}) {
     },
   };
   sandbox.self = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.runInNewContext(SRC, sandbox, { filename: 'player-controls.js' });
 
   const api = sandbox.FUSHI_PLAYER_CONTROLS;
@@ -944,4 +945,41 @@ test('menuModel：「自动字幕分句整合」只在 YouTube 出现，不随�
   assert.strictEqual(byId.mergeAsr.on, true);
   assert.ok(!byId.mergeAsr.disabled, '改的是轨本身（侧边栏 / 查词 / 制卡也用），覆盖层关了照样有意义');
   assert.strictEqual(yt.map((i) => i.id).indexOf('mergeAsr'), yt.map((i) => i.id).indexOf('replaceNative') + 1);
+});
+
+test('在 Fushi 中生成字幕（Cw5paA2akm）：深链格式与 app 解析器对齐，只交 http(s) 页面', () => {
+  assert.strictEqual(PC.SUBTITLE_GENERATE_LINK_BASE, 'fushi://subtitles/generate');
+  assert.strictEqual(
+    PC.generateSubtitlesLink('https://www.youtube.com/watch?v=abc&t=10', 'ja', '  Foo \n Bar  '),
+    'fushi://subtitles/generate?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabc%26t%3D10&lang=ja&title=Foo%20Bar',
+  );
+  // 没有活动轨 / 没有标题：对应参数整个不带。
+  assert.strictEqual(
+    PC.generateSubtitlesLink('https://tver.jp/episodes/x', '', ''),
+    'fushi://subtitles/generate?url=https%3A%2F%2Ftver.jp%2Fepisodes%2Fx',
+  );
+  assert.strictEqual(PC.generateSubtitlesLink('file:///C:/a.mp4', 'ja', 't'), null);
+  assert.strictEqual(PC.generateSubtitlesLink('about:blank', 'ja', 't'), null);
+  assert.strictEqual(PC.generateSubtitlesLink('https://a.example/v', '', 'x'.repeat(300)).length,
+    'fushi://subtitles/generate?url=https%3A%2F%2Fa.example%2Fv&title='.length + 200);
+});
+
+test('在 Fushi 中生成字幕：轨语言码优先取桥记下的 languageCode，否则用语言段（去 ~trackId）', () => {
+  assert.strictEqual(PC.trackLanguageCode('vk', 'English [CC]', { 'vk|English [CC]': 'en' }), 'en');
+  assert.strictEqual(PC.trackLanguageCode('vk', 'ja~123', null), 'ja');
+  assert.strictEqual(PC.trackLanguageCode('vk', 'ko', {}), 'ko');
+  assert.strictEqual(PC.trackLanguageCode('vk', null, {}), '');
+});
+
+test('menuModel：生成字幕项只在扩展里出现；DRM 视频置灰并说明原因', () => {
+  const byId = (s) => Object.fromEntries(PC.menuModel(s).map((i) => [i.id, i]));
+  assert.strictEqual(byId({ overlayOn: true }).generateSubtitles, undefined, 'App 内浏览器（宿主模式）不出这一项');
+  const ok = byId({ overlayOn: true, generateSubtitlesAvailable: true }).generateSubtitles;
+  assert.strictEqual(ok.kind, 'action');
+  assert.strictEqual(ok.disabled, false);
+  assert.strictEqual(ok.label, '在 Fushi 中生成字幕');
+  assert.strictEqual(ok.detail, '');
+  const drm = byId({ overlayOn: true, generateSubtitlesAvailable: true, mediaEncrypted: true }).generateSubtitles;
+  assert.strictEqual(drm.disabled, true);
+  assert.strictEqual(drm.detail, '受 DRM 保护的视频读不到音频，无法生成字幕');
 });

@@ -26,6 +26,17 @@
 #       (none when native-restore already put this key's copy there).
 #   warm <state> <key> <command...>
 #       Runs <command> unless it already succeeded for <key> in this checkout.
+#   flutter-caches <app dir>
+#       Keeps Flutter's own per-configuration caches in <app dir> bounded:
+#       .dart_tool/flutter_build/<hash>/ (one per build configuration, ~300
+#       MB each) and build/test_cache/build/<hash>.cache.dill.track.dill (the
+#       test compiler's incremental kernel, ~300 MB each). Flutter only ever
+#       adds them, and a prepare's `git clean` (no -x) keeps ignored files,
+#       so on a worker that runs for months they pile up: 2026-12-02 on
+#       self-mac's first checkout 69 flutter_build entries (10 GB, the oldest
+#       from 2026-10-25) and 11 kernels (3.4 GB). The most recently used
+#       DIST_FLUTTER_BUILD_KEEP (6) / DIST_TEST_CACHE_KEEP (3) stay; anything
+#       removed is rebuilt by Flutter when needed.
 #
 # State under <state>:
 #   native-<crate>.key       the key prebuilt/<plat> holds; removed before the
@@ -77,6 +88,31 @@ prune() {
     n=$((n + 1))
     [ "$n" -le "$KEEP" ] || rm -rf "${dir:?}/$e"
   done
+}
+
+# Keeps the <keep> most recently used entries of <dir> whose names match
+# <pattern> (grep -E); the rest of <dir> is not looked at. A directory's
+# last use is its newest member's mtime (a build rewrites files inside an
+# entry without adding any, which leaves the directory's own mtime alone).
+prune_matching() { # <dir> <keep> <pattern>
+  local dir=$1 keep=$2 pattern=$3 n=0 e newest
+  [ -d "$dir" ] || return 0
+  for e in $(ls -1 "$dir" | grep -E "$pattern"); do
+    if [ -d "$dir/$e" ]; then
+      newest=$(ls -1t "$dir/$e" | sed -n 1p)
+      [ -z "$newest" ] || touch -r "$dir/$e/$newest" "$dir/$e" 2>/dev/null || true
+    fi
+  done
+  # One that cannot go now (Windows: a leftover flutter_tester / dart still
+  # has a file in it open) is left for the next prepare: housekeeping never
+  # fails a prepare.
+  for e in $(ls -1t "$dir" | grep -E "$pattern"); do
+    n=$((n + 1))
+    [ "$n" -le "$keep" ] && continue
+    rm -rf "${dir:?}/$e" 2>/dev/null ||
+      echo "warning: could not remove $dir/$e now (in use?); left for the next prepare" >&2
+  done
+  return 0
 }
 
 # prebuilt/<plat> already holds <key>'s set.
@@ -147,7 +183,11 @@ case "$verb" in
     check_key "$key"
     shift 3
     ;;
-  *) die "usage: worker_cache.sh native|native-restore|native-store|warm ..." ;;
+  flutter-caches)
+    [ $# -eq 2 ] || die "usage: flutter-caches <app dir>"
+    app=$2
+    ;;
+  *) die "usage: worker_cache.sh native|native-restore|native-store|warm|flutter-caches ..." ;;
 esac
 
 case "$verb" in
@@ -186,5 +226,11 @@ case "$verb" in
     mkdir -p "$marks"
     : > "$marks/$key"
     prune "$marks"
+    ;;
+  flutter-caches)
+    prune_matching "$app/.dart_tool/flutter_build" \
+      "${DIST_FLUTTER_BUILD_KEEP:-6}" '^[0-9a-f]{32}$'
+    prune_matching "$app/build/test_cache/build" \
+      "${DIST_TEST_CACHE_KEEP:-3}" '^[0-9a-f]{32}\.cache\.dill\.track\.dill$'
     ;;
 esac

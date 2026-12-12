@@ -13,11 +13,20 @@ import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:just_audio/just_audio.dart'
     show AudioSource, StreamAudioResponse, StreamAudioSource;
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/real_until.dart';
+import '../../helpers/best_known_position.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// TODO-291 阶段2 行为守卫：[AudiobookSession] 是进程级常驻控制器持有者。
 /// 钉住：
@@ -84,8 +93,12 @@ void main() {
     FushiDatabase? db,
     FushiAudioHandler? handler,
     bool Function()? showMediaNotification,
+    PresenceHub? presenceHub,
+    int Function()? imagePauseSec,
   }) {
     return AudiobookSession(
+      presenceHub: presenceHub,
+      imagePauseSec: imagePauseSec ?? () => 0,
       audioHandler: () => handler,
       showFloatingLyric: () => false,
       showMediaNotification: showMediaNotification ?? () => false,
@@ -111,6 +124,7 @@ void main() {
       // BUG-2558：库给 null = 不建后台听书时钟（默认装置不碰统计）；只有验统计的
       // 用例传内存库进来。
       database: () => db,
+      statCalendar: () => _kCal,
       studyIdleTimeout: () => const Duration(minutes: 10),
     );
   }
@@ -120,7 +134,6 @@ void main() {
     delayMs: 0,
     speed: 1.0,
     positionMs: 0,
-    imagePauseSec: 0,
     volume: 1.0,
   );
 
@@ -129,7 +142,6 @@ void main() {
     onDelayPersist: (_) async {},
     onSpeedPersist: (_) async {},
     onVolumePersist: (_) async {},
-    onImagePausePersist: (_) async {},
     onFollowAudioPersist: (_) async {},
   );
 
@@ -140,12 +152,15 @@ void main() {
     FushiDatabase? db,
     FushiAudioHandler? handler,
     bool Function()? showMediaNotification,
+    PresenceHub? presenceHub,
+    bool srtBook = false,
   }) async {
     installPlatform();
     final AudiobookSession session = makeSession(
       db: db,
       handler: handler,
       showMediaNotification: showMediaNotification,
+      presenceHub: presenceHub,
     );
     addTearDown(session.dispose);
     await session.start(
@@ -154,6 +169,7 @@ void main() {
         audiobook: ab(key),
         title: 'Book $key',
         mediaIdentifier: 'fushi://book/$key',
+        isSrtBookSource: srtBook,
       ),
       audioFiles: <File>[makeFile('fushi-session-$key.mp3')],
       prefs: SessionPrefs(
@@ -161,7 +177,6 @@ void main() {
         delayMs: 0,
         speed: 1.0,
         positionMs: positionMs,
-        imagePauseSec: 0,
         volume: 1.0,
       ),
       persist: persist(),
@@ -169,6 +184,37 @@ void main() {
     );
     return session;
   }
+
+  // 拍板台 SKqOPc00k6：「图片暂停」是全局设置，不随书走、也不在会话里另存一份。
+  test('图片暂停：每本书的控制器都现读会话注入的全局值，换书不重置、改值即时生效', () async {
+    installPlatform();
+    int global = 7;
+    final AudiobookSession session = makeSession(imagePauseSec: () => global);
+    addTearDown(session.dispose);
+    Future<AudiobookPlayerController> open(String key) async =>
+        (await session.start(
+          info: SessionBookInfo(
+            bookKey: key,
+            audiobook: ab(key),
+            title: 'Book $key',
+            mediaIdentifier: 'fushi://book/$key',
+          ),
+          audioFiles: <File>[makeFile('fushi-session-pause-$key.mp3')],
+          prefs: prefs(),
+          persist: persist(),
+        ))!;
+
+    final AudiobookPlayerController a = await open('a');
+    expect(a.imagePauseSec, 7);
+    global = 12;
+    expect(a.imagePauseSec, 12, reason: '设置改了，正在播的书下一张图就按新值停');
+    global = 999;
+    expect(a.imagePauseSec, 60, reason: '越界存值读出时规整');
+
+    global = 3;
+    final AudiobookPlayerController b = await open('b');
+    expect(b.imagePauseSec, 3, reason: '换书沿用同一个全局值，没有逐书覆盖');
+  });
 
   test('start holds a live controller and book metadata', () async {
     final AudiobookSession session = await startedSession('a');
@@ -682,7 +728,6 @@ void main() {
           delayMs: 0,
           speed: 1.0,
           positionMs: 13000,
-          imagePauseSec: 0,
           volume: 1.0,
         ),
         persist: SessionPersistCallbacks(
@@ -690,14 +735,13 @@ void main() {
           onDelayPersist: (_) async {},
           onSpeedPersist: (_) async {},
           onVolumePersist: (_) async {},
-          onImagePausePersist: (_) async {},
           onFollowAudioPersist: (_) async {},
         ),
         cues: <AudioCue>[fileCue(0, 0, 10000), fileCue(1, 1, 20000)],
       );
       final AudiobookPlayerController c = session.controller!;
       expect(
-        c.globalPosition.inMilliseconds,
+        bestKnownMs(c.globalPosition)!,
         13000,
         reason: 'precondition: restored to file 1 at 3s under the old cues',
       );
@@ -756,7 +800,6 @@ void main() {
         delayMs: 0,
         speed: 1.0,
         positionMs: 13000,
-        imagePauseSec: 0,
         volume: 1.0,
       ),
       persist: SessionPersistCallbacks(
@@ -764,14 +807,13 @@ void main() {
         onDelayPersist: (_) async {},
         onSpeedPersist: (_) async {},
         onVolumePersist: (_) async {},
-        onImagePausePersist: (_) async {},
         onFollowAudioPersist: (_) async {},
       ),
       cues: oldCues,
     );
     final AudiobookPlayerController c = session.controller!;
     expect(
-      c.globalPosition.inMilliseconds,
+      bestKnownMs(c.globalPosition)!,
       13000,
       reason: 'precondition: file 1 at 3s under the old cues',
     );
@@ -781,16 +823,80 @@ void main() {
       bookKey: 'a',
       cues: <AudioCue>[fileCue(0, 0, 12000), fileCue(1, 1, 25000)],
     );
-    for (int i = 0; i < 50 && c.globalPosition.inMilliseconds != 15000; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+    await untilReal(
+      () => bestKnownMs(c.globalPosition)! == 15000,
+      what: 'bestKnownMs(c.globalPosition)! == 15000',
+    );
     expect(
-      c.globalPosition.inMilliseconds,
+      bestKnownMs(c.globalPosition)!,
       12000 + 3000,
       reason:
           'the live controller adopts the new cues before any stop, so '
           'periodic writes are encoded with the new per-file durations',
     );
+  });
+
+  group('Discord 动态：后台听书来源', () {
+    PresenceHub hub() {
+      final PresenceHub h = PresenceHub();
+      addTearDown(h.dispose);
+      return h;
+    }
+
+    test('无 reader 时报有声书事实；只在出声时生效；reader 在场交给阅读页', () async {
+      final PresenceHub h = hub();
+      final AudiobookSession session = await startedSession(
+        'a',
+        presenceHub: h,
+      );
+      final PresenceActivity? idle = session.debugPresenceActivity;
+      expect(idle, isNotNull);
+      expect(idle!.kind, PresenceKind.audiobook);
+      expect(idle.subject, const PresenceBookSubject('a'));
+      expect(idle.title, 'Book a');
+      expect(idle.playing, isFalse);
+      expect(idle.studyMediaKey, 'a');
+      expect(h.current, isNull, reason: '没在播放的有声书不生效');
+
+      final AudiobookPlayerController c = session.controller!;
+      await c.play();
+      await pumpEventQueue();
+      expect(h.current?.playing, isTrue);
+      expect(h.current?.subject, const PresenceBookSubject('a'));
+
+      final _FakeReader reader = _FakeReader(section: 0);
+      session.attachReader(reader);
+      expect(session.debugPresenceActivity, isNull, reason: '阅读页自己报「在读这本书」');
+      expect(h.current, isNull);
+
+      session.detachReader(reader);
+      expect(h.current?.kind, PresenceKind.audiobook);
+
+      await c.pause();
+      await pumpEventQueue();
+      expect(h.current, isNull);
+      expect(session.debugPresenceActivity?.playing, isFalse);
+    });
+
+    test('字幕书按 srt_books uid 判隐私；停会话清空、释放会话关槽', () async {
+      final PresenceHub h = hub();
+      // 先登记、后执行：teardown 逆序跑，这条在会话 dispose 之后才断言。
+      addTearDown(() => expect(h.debugSlotCount, 0, reason: '释放会话要关掉动态槽位'));
+      final AudiobookSession session = await startedSession(
+        'srt-uid',
+        presenceHub: h,
+        srtBook: true,
+      );
+      expect(
+        session.debugPresenceActivity?.subject,
+        const PresenceSrtBookSubject('srt-uid'),
+      );
+      expect(h.debugSlotCount, 1);
+
+      await session.stop();
+      expect(session.debugPresenceActivity, isNull);
+      expect(h.current, isNull);
+    });
   });
 
   group('remote (streaming) audio', () {
@@ -855,7 +961,8 @@ void main() {
       await pumpEventQueue();
       final RemotePlaybackHost host = r.attached!;
       expect(host.isPlaying(), isFalse);
-      expect(host.filePosition(), (fileIndex: 0, positionMs: 0));
+      expect(host.filePosition().fileIndex, 0);
+      expect(bestKnownMs(host.filePosition()), 0);
       int notified = 0;
       void listener() => notified++;
       host.addListener(listener);
@@ -954,6 +1061,247 @@ void main() {
       );
       expect(platform.players, isEmpty, reason: '没有为无效区间建临时播放器');
     });
+
+    // BUG-5686 片段试听阶段的控制器接线：片段是主播放器之外的第二个占有者，主播放器
+    // 的暂停 / 恢复只经按住账的 clipPreview 来源，阶段在任何收尾路径上都不能卡住。
+    group('片段试听阶段 × 主播放器', () {
+      const AudioPlaybackRange rangeA = AudioPlaybackRange(
+        audioFileIndex: 1,
+        startMs: 500,
+        endMs: 900,
+      );
+      const AudioPlaybackRange rangeB = AudioPlaybackRange(
+        audioFileIndex: 0,
+        startMs: 100,
+        endMs: 400,
+      );
+      // 主播放器暂停 / 续不续记在控制器的按住账（PlaybackHoldSet），阶段只管片段归属；
+      // 续播由各用例对 isPlaying 的断言钉住。
+      final Matcher inClip = isA<ClipPreview>();
+
+      /// 开远端书并让主播放器播起来。
+      Future<(AudiobookPlayerController, _FakePlatform)> mainPlaying() async {
+        final (
+          AudiobookSession session,
+          _FakePlatform platform,
+          _StubRemote _,
+        ) = await startRemote();
+        final AudiobookPlayerController c = session.controller!;
+        await c.play();
+        await pumpEventQueue();
+        expect(c.isPlaying, isTrue, reason: '前提：主播放器在播');
+        return (c, platform);
+      }
+
+      test('主播放器在播时 playRange：暂停主播放器；stopClip 后阶段结束、主播放器恢复', () async {
+        final (AudiobookPlayerController c, _FakePlatform _) =
+            await mainPlaying();
+        // 片段的 play() 要到播完才返回，假平台永远播不完：不 await。
+        unawaited(c.playRange(rangeA));
+        await pumpEventQueue();
+        expect(c.isPlaying, isFalse, reason: '片段在播时主播放器让出');
+        expect(c.coordinator.clipPreview, inClip);
+
+        await c.stopClip();
+        await pumpEventQueue();
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue, reason: '片段结束按意图恢复主播放器');
+      });
+
+      test('stopClip(resumeMain: false)：只结束阶段，不恢复主播放器', () async {
+        final (AudiobookPlayerController c, _FakePlatform _) =
+            await mainPlaying();
+        unawaited(c.playRange(rangeA));
+        await pumpEventQueue();
+
+        await c.stopClip(resumeMain: false);
+        await pumpEventQueue();
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isFalse);
+      });
+
+      test('片段装源失败：playRange 照抛，阶段不卡住，之后的插图停留照常恢复主播放器', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        platform.failLoads = true;
+        await expectLater(c.playRange(rangeA), throwsA(anything));
+        await pumpEventQueue();
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue, reason: '片段没起来，主播放器按意图恢复');
+
+        // 阶段若卡在片段里，之后的自动恢复会被全部记成「片段后恢复」、永不续播。
+        c.imagePauseSecReader = () => 60;
+        c.triggerImagePause();
+        await pumpEventQueue();
+        expect(c.isPlaying, isFalse, reason: '前提：插图停留暂停了主播放器');
+        c.setReaderVisible(false);
+        await pumpEventQueue();
+        expect(c.isPlaying, isTrue, reason: '变不可见结束停留并恢复主播放器');
+      });
+
+      test('换片段途中（旧片段收尾未完）被 stopClip：新片段不再起播，阶段不残留', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        unawaited(c.playRange(rangeA));
+        await pumpEventQueue();
+        final int playersBefore = platform.players.length;
+
+        // 卡住旧片段播放器的释放，让 playRange(B) 停在收尾窗口里。
+        final Completer<void> gate = Completer<void>();
+        platform
+          ..disposeGate = gate
+          ..disposeStarted = Completer<void>();
+        bool settled = false;
+        RangePlayback? started;
+        unawaited(
+          c.playRange(rangeB).then((RangePlayback? p) {
+            settled = true;
+            started = p;
+          }),
+        );
+        await platform.disposeStarted.future;
+
+        await c.stopClip();
+        gate.complete();
+        await pumpEventQueue();
+
+        expect(settled, isTrue);
+        expect(started, isNull, reason: '被停掉的这一段不再起播');
+        expect(platform.players, hasLength(playersBefore), reason: '没为它建播放器');
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue, reason: '片段试听结束，主播放器按意图恢复');
+      });
+
+      // 装源 await 窗口（setAudioSource / seek / setSpeed）里片段被收掉：句柄已由收尾方以
+      // interrupted 结束，本次调用只能退出——不起播、不再收尾、不把被收掉的播放器上的
+      // 错误抛给调用方，也不碰接替它的那一段的监听。
+      test('装源途中被 stopClip：不抛错、不起播，句柄以 interrupted 结束，主播放器恢复', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        final Completer<void> gate = Completer<void>();
+        platform.loadGate = gate;
+        final Future<RangePlayback?> pendingA = c.playRange(rangeA);
+        await platform.gateReached.future;
+        platform.loadGate = null;
+        final _FakePlayer clipA = platform.players.last;
+
+        await c.stopClip();
+        gate.complete();
+        final RangePlayback? a = await pendingA;
+        await pumpEventQueue();
+
+        expect(a, isNotNull, reason: '已起头的这一段交回被收掉的句柄');
+        expect(a!.isEnded, isTrue);
+        expect(await a.ended, RangePlaybackEnd.interrupted);
+        expect(clipA.playCalls, 0, reason: '被收掉的片段不再起播');
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue, reason: '片段试听结束，主播放器按意图恢复');
+      });
+
+      // 停播只 stop 不释放片段播放器（`_clipPlayer` 仍指向它，释放留给 dispose），这条
+      // 打断路径上只有「片段试听阶段编号」能告诉装源中的调用：这一段已不归它。
+      test('装源途中被 stopPlayback：不抛错、不起播，句柄以 interrupted 结束，主播放器不恢复', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        final Completer<void> gate = Completer<void>();
+        platform.loadGate = gate;
+        final Future<RangePlayback?> pendingA = c.playRange(rangeA);
+        await platform.gateReached.future;
+        platform.loadGate = null;
+        final _FakePlayer clipA = platform.players.last;
+
+        await c.stopPlayback();
+        gate.complete();
+        final RangePlayback? a = await pendingA;
+        await pumpEventQueue();
+
+        expect(a, isNotNull, reason: '已起头的这一段交回被收掉的句柄');
+        expect(a!.isEnded, isTrue);
+        expect(await a.ended, RangePlaybackEnd.interrupted);
+        expect(clipA.playCalls, 0, reason: '停播后的会话里不再起播片段');
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isFalse, reason: '停播不按片段意图恢复主播放器');
+      });
+
+      test('装源途中被下一段顶掉且旧装源失败：旧调用不抛错，新片段的阶段与播放器不受牵连', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        final Completer<void> gate = Completer<void>();
+        platform.loadGate = gate;
+        final Future<RangePlayback?> pendingA = c.playRange(rangeA);
+        await platform.gateReached.future;
+        platform.loadGate = null;
+        final _FakePlayer clipA = platform.players.last;
+
+        RangePlayback? b;
+        unawaited(c.playRange(rangeB).then((RangePlayback? p) => b = p));
+        await pumpEventQueue();
+        final _FakePlayer clipB = platform.players.last;
+        expect(clipB, isNot(same(clipA)), reason: '前提：B 建了自己的播放器');
+        expect(b, isNotNull, reason: '前提：B 已起播');
+
+        clipA.loadThrows = true;
+        gate.complete();
+        final RangePlayback? a = await pendingA;
+        await pumpEventQueue();
+
+        expect(a, isNotNull);
+        expect(await a!.ended, RangePlaybackEnd.interrupted);
+        expect(clipA.playCalls, 0);
+        expect(b!.isEnded, isFalse, reason: 'A 的收尾不误杀 B');
+        expect(c.coordinator.clipPreview, inClip);
+        expect(c.isPlaying, isFalse, reason: 'B 还在播，主播放器仍让出');
+
+        // B 的终点监听仍在：播到终点以 reachedEnd 结束，阶段随之结束、主播放器恢复。
+        clipB.emit(
+          rangeB.endMs,
+          ProcessingStateMessage.completed,
+          playing: false,
+        );
+        await pumpEventQueue();
+        expect(await b!.ended, RangePlaybackEnd.reachedEnd);
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue);
+      });
+
+      test('seek 途中被下一段顶掉：旧调用放行后不改写新片段的终点监听', () async {
+        final (AudiobookPlayerController c, _FakePlatform platform) =
+            await mainPlaying();
+        final Completer<void> gate = Completer<void>();
+        platform.seekGate = gate;
+        final Future<RangePlayback?> pendingA = c.playRange(rangeA);
+        await platform.gateReached.future;
+        platform.seekGate = null;
+        final _FakePlayer clipA = platform.players.last;
+
+        RangePlayback? b;
+        unawaited(c.playRange(rangeB).then((RangePlayback? p) => b = p));
+        await pumpEventQueue();
+        final _FakePlayer clipB = platform.players.last;
+        expect(clipB, isNot(same(clipA)), reason: '前提：B 建了自己的播放器');
+        expect(b, isNotNull, reason: '前提：B 已起播');
+
+        // A 的 seek 放行时不出错：装源窗口正常走完，只能靠「这一段还归不归我」退出。
+        gate.complete();
+        final RangePlayback? a = await pendingA;
+        await pumpEventQueue();
+
+        expect(await a!.ended, RangePlaybackEnd.interrupted);
+        expect(clipA.playCalls, 0);
+        expect(b!.isEnded, isFalse);
+
+        clipB.emit(
+          rangeB.endMs,
+          ProcessingStateMessage.completed,
+          playing: false,
+        );
+        await pumpEventQueue();
+        expect(b!.isEnded, isTrue, reason: 'B 的终点监听没被 A 换掉');
+        expect(await b!.ended, RangePlaybackEnd.reachedEnd);
+        expect(c.coordinator.clipPreview, isA<NoClipPreview>());
+        expect(c.isPlaying, isTrue);
+      });
+    });
   });
 }
 
@@ -992,11 +1340,25 @@ class _FakePlatform extends JustAudioPlatform {
 
   /// 按创建顺序记下的全部播放器（第 0 个是主播放器，之后是句子回放的临时播放器）。
   final List<_FakePlayer> players = <_FakePlayer>[];
+
+  /// 为真时之后新建的播放器装源一律失败（模拟片段装源出错）。
+  bool failLoads = false;
   Completer<void>? disposeGate;
   Completer<void> disposeStarted = Completer<void>();
+
+  /// 设了时之后新建的播放器在 load / seek 里先停在这道闸（模拟片段装源的 await
+  /// 窗口），停下时完成 [gateReached]。播放器建好后清掉，后来的播放器就不受影响。
+  Completer<void>? loadGate;
+  Completer<void>? seekGate;
+  Completer<void> gateReached = Completer<void>();
+
   @override
   Future<AudioPlayerPlatform> init(InitRequest request) async {
-    player = _FakePlayer(request.id);
+    player = _FakePlayer(request.id)
+      ..loadThrows = failLoads
+      ..loadGate = loadGate
+      ..seekGate = seekGate
+      ..gateReached = gateReached;
     players.add(player!);
     return player!;
   }
@@ -1007,7 +1369,9 @@ class _FakePlatform extends JustAudioPlatform {
   ) async {
     if (!disposeStarted.isCompleted) disposeStarted.complete();
     await disposeGate?.future;
-    await player?.dispose(DisposeRequest());
+    for (final _FakePlayer p in players) {
+      if (p.id == request.id) await p.dispose(DisposeRequest());
+    }
     return DisposePlayerResponse();
   }
 
@@ -1015,7 +1379,9 @@ class _FakePlatform extends JustAudioPlatform {
   Future<DisposeAllPlayersResponse> disposeAllPlayers(
     DisposeAllPlayersRequest request,
   ) async {
-    await player?.dispose(DisposeRequest());
+    for (final _FakePlayer p in players) {
+      await p.dispose(DisposeRequest());
+    }
     return DisposeAllPlayersResponse();
   }
 }
@@ -1023,11 +1389,28 @@ class _FakePlatform extends JustAudioPlatform {
 class _FakePlayer extends AudioPlayerPlatform {
   _FakePlayer(super.id);
   LoadRequest? lastLoad;
+  bool loadThrows = false;
+  Completer<void>? loadGate;
+  Completer<void>? seekGate;
+  Completer<void>? gateReached;
+
+  /// 平台收到的起播请求数。
+  int playCalls = 0;
   final List<Duration?> seeks = <Duration?>[];
+
+  Future<void> _waitAt(Completer<void>? gate) async {
+    if (gate == null) return;
+    final Completer<void>? reached = gateReached;
+    if (reached != null && !reached.isCompleted) reached.complete();
+    await gate.future;
+  }
+
   final StreamController<PlaybackEventMessage> _events =
       StreamController<PlaybackEventMessage>.broadcast();
 
   void emit(int ms, ProcessingStateMessage state, {required bool playing}) {
+    // 已释放的播放器（闸门放行时可能已被收掉）不再发事件。
+    if (_events.isClosed) return;
     _events.add(
       PlaybackEventMessage(
         processingState: state,
@@ -1048,6 +1431,10 @@ class _FakePlayer extends AudioPlayerPlatform {
   @override
   Future<LoadResponse> load(LoadRequest request) async {
     lastLoad = request;
+    await _waitAt(loadGate);
+    if (loadThrows) {
+      throw PlatformException(code: 'load', message: 'fake load failure');
+    }
     emit(
       request.initialPosition?.inMilliseconds ?? 0,
       ProcessingStateMessage.ready,
@@ -1059,10 +1446,15 @@ class _FakePlayer extends AudioPlayerPlatform {
   @override
   Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
   @override
-  Future<PlayResponse> play(PlayRequest request) async => PlayResponse();
+  Future<PlayResponse> play(PlayRequest request) async {
+    playCalls++;
+    return PlayResponse();
+  }
+
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
     seeks.add(request.position);
+    await _waitAt(seekGate);
     emit(
       request.position?.inMilliseconds ?? 0,
       ProcessingStateMessage.ready,

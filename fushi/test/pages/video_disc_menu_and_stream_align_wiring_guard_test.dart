@@ -87,7 +87,7 @@ void main() {
     // 去拉整集流音频。
     expect(waveform, contains('if (_hasLocalOrHostTimingAudio)'));
     expect(waveform, isNot(contains('_canResolveSubtitleTimingAudio')));
-    expect(waveform, contains('_streamAlignAudioSource'));
+    expect(waveform, contains('_streamAlignAudio'));
     expect(
       _member(subtitle, 'Future<List<double>> _extractStreamWaveformSegment('),
       contains('startMs: startMs'),
@@ -105,9 +105,16 @@ void main() {
     expect(fetch, contains('ffmpegRemoteInputFor(relayed.url)'));
     expect(fetch, contains('httpHeaders: headers'));
     expect(
-      _member(subtitle, 'String? get _streamAlignAudioSource'),
-      contains('videoMiningInputUsesPlaybackRelay('),
+      _member(subtitle, 'StreamAlignAudioInput? get _streamAlignAudio'),
+      allOf(
+        contains('videoMiningInputUsesPlaybackRelay('),
+        // BUG-6009：与整集音频同一个选源函数，认外挂音轨（miningAudioSource）。
+        contains('resolveStreamAlignAudioInput('),
+        contains('controller.miningAudioSource'),
+      ),
     );
+    // 对轴 / 波形不再各自读主流地址：入口只经 _streamAlignAudio。
+    expect(subtitle, isNot(contains('_streamAlignAudioSource')));
     expect(
       RegExp(
         r'_canResolveSubtitleAlignAudio\s*\n?\s*\? _loadSubtitleWaveformSegment',

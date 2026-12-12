@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show loadInterconnectRoles;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -20,15 +23,14 @@ import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
+import 'package:fushi/src/utils/components/fushi_primary_action.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -71,11 +73,10 @@ String _pendingFailureReason(MineOutcome outcome) {
 
 /// 订阅待发队列：表一变就重读一次（行数 / 行列表）。
 mixin _PendingMineQueueListener<W extends ConsumerStatefulWidget>
-    on ConsumerState<W> {
+    on ConsumerState<W>, StateResourceScope<W> {
   late final PendingMineStore store = pendingMineStoreFor(
     ref.read(appProvider),
   );
-  StreamSubscription<void>? _changes;
 
   /// 表有变化（以及首帧）时调用。
   Future<void> reload();
@@ -83,14 +84,8 @@ mixin _PendingMineQueueListener<W extends ConsumerStatefulWidget>
   @override
   void initState() {
     super.initState();
-    _changes = store.changes().listen((_) => unawaited(reload()));
+    ownSubscription(store.changes().listen((_) => unawaited(reload())));
     unawaited(reload());
-  }
-
-  @override
-  void dispose() {
-    unawaited(_changes?.cancel());
-    super.dispose();
   }
 }
 
@@ -172,8 +167,7 @@ class _PendingMineLandingSwitchRowState
     try {
       final SyncRepository repo = _repo;
       final bool enabled = await repo.getPendingMineLandingClaimedAt() > 0;
-      final bool hosting =
-          await repo.isServerEnabled() && await repo.isInterconnectEnabled();
+      final bool hosting = (await loadInterconnectRoles(repo)).hosting;
       if (mounted) {
         setState(() {
           _enabled = enabled;
@@ -215,7 +209,9 @@ class PendingMinesPage extends ConsumerStatefulWidget {
 }
 
 class _PendingMinesPageState extends ConsumerState<PendingMinesPage>
-    with _PendingMineQueueListener<PendingMinesPage> {
+    with
+        StateResourceScope<PendingMinesPage>,
+        _PendingMineQueueListener<PendingMinesPage> {
   List<PendingMineRow> _rows = const <PendingMineRow>[];
 
   /// 首次读表完成前显示骨架，而不是先闪一下空状态。
@@ -541,38 +537,30 @@ class _PendingMinesPageState extends ConsumerState<PendingMinesPage>
   @override
   Widget build(BuildContext context) {
     final bool switchesApp = _repo?.switchesAppPerNote ?? false;
-    final bool apple = isGlassDesign(context);
+    final FushiPrimaryAction sendAll = FushiPrimaryAction(
+      icon: FushiIcons.upload,
+      label: t.anki_pending_mines_send_all,
+      navBarKey: const ValueKey<String>('pending-mines-send-all'),
+      onPressed: _sending ? null : _sendAll,
+      fabIcon: _sending
+          ? const SizedBox.square(
+              dimension: 24,
+              child: FushiCircularProgressIndicator(strokeWidth: 3),
+            )
+          : null,
+    );
     return FushiPageScaffold(
       title: t.anki_pending_mines_title,
-      // 「全部发送」按设计系统各取原生位置：Apple = 导航栏右上角按钮（FAB 在
-      // Apple 下不存在），MD3 = 右下扩展 FAB。
+      // 「全部发送」是本页主操作：按设计系统各取原生位置（[FushiPrimaryAction]）。
       actions: <Widget>[
         if (_rows.isNotEmpty) ..._bulkDeleteActions(),
-        if (apple && _rows.isNotEmpty)
-          FushiIconButton(
-            key: const ValueKey<String>('pending-mines-send-all'),
-            icon: FushiIcons.upload,
-            tooltip: t.anki_pending_mines_send_all,
-            enabled: !_sending,
-            onTap: _sendAll,
-          ),
+        if (_rows.isNotEmpty) ...sendAll.navBarActions(context),
       ],
       // Builder：正文要在页头脚手架之内取 MediaQuery 顶部让位（状态栏 + 浮动页头）。
       body: Builder(
         builder: (BuildContext context) => _buildBody(context, switchesApp),
       ),
-      floatingActionButton: apple || _rows.isEmpty
-          ? null
-          : FushiFab(
-              onPressed: _sending ? null : _sendAll,
-              icon: _sending
-                  ? const SizedBox.square(
-                      dimension: 24,
-                      child: FushiCircularProgressIndicator(strokeWidth: 3),
-                    )
-                  : const FushiIcon(FushiIcons.upload),
-              label: Text(t.anki_pending_mines_send_all),
-            ),
+      floatingActionButton: _rows.isEmpty ? null : sendAll.fab(context),
     );
   }
 }
