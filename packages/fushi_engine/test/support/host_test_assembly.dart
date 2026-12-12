@@ -20,6 +20,8 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeTaskController;
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
+import 'package:fushi_engine/sync/device_backup_scope.dart'
+    show kDeviceBackupQuotaBytes;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
@@ -300,6 +302,7 @@ FushiSyncServer partialSyncServer({
   Duration videoFingerprintWarmDelay = const Duration(minutes: 1),
   VideoSourceFingerprint? videoFingerprints,
   Future<List<NetworkInterface>> Function()? interfaceLister,
+  int deviceBackupQuotaBytes = kDeviceBackupQuotaBytes,
 }) => FushiSyncServer(
   syncDataDir: syncDataDir,
   port: port,
@@ -373,6 +376,7 @@ FushiSyncServer partialSyncServer({
     listNetworkInterfaces:
         interfaceLister ??
         FushiHostInternals.production().listNetworkInterfaces,
+    deviceBackupQuotaBytes: deviceBackupQuotaBytes,
   ),
 );
 

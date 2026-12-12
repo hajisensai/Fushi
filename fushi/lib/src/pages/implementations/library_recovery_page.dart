@@ -218,7 +218,7 @@ class AppRestorePointsHost implements RestorePointsHost {
               ? await app.autoBackup.host.cloudBackendLabel()
               : null,
         AutoBackupMirrorKind.server =>
-          app.autoBackupSettings.serverCopies
+          app.autoBackup.settings.serverCopies
               ? await app.autoBackup.host.serverLabel()
               : null,
       };
@@ -1187,16 +1187,19 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
                         label: Text(t.restore_points_folder_action_copy),
                       ),
                     ),
-                    _pressable(
-                      child: FushiTextButton.icon(
-                        key: ValueKey<String>('restore-point-$k-delete-$id'),
-                        onPressed: _busy
-                            ? null
-                            : () => _openCopyDelete(copy, kind),
-                        icon: const FushiIcon(FushiIcons.delete),
-                        label: Text(t.restore_points_action_delete),
+                    // 服务器上别的设备的副本只有服务器管理员能删（host 拒绝已配对设备写别人的设备目录）：
+                    // 这里只给取回，不给删。
+                    if (kind != AutoBackupMirrorKind.server || copy.inOwnSlot)
+                      _pressable(
+                        child: FushiTextButton.icon(
+                          key: ValueKey<String>('restore-point-$k-delete-$id'),
+                          onPressed: _busy
+                              ? null
+                              : () => _openCopyDelete(copy, kind),
+                          icon: const FushiIcon(FushiIcons.delete),
+                          label: Text(t.restore_points_action_delete),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

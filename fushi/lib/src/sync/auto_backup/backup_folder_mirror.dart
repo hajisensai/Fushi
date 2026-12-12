@@ -21,10 +21,9 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-/// 写进还原点 / 副本元数据、云端设备子目录名的设备键：同步设备 id 的 sha1 前 16 位（副本在共用文件夹 /
-/// 云端，原始 id 不露出去；同一台设备永远同一个键）。
-String backupDeviceKey(String rawDeviceId) =>
-    sha1.convert(utf8.encode(rawDeviceId)).toString().substring(0, 16);
+// 设备键与互联 host 认写入方用的是同一个函数（引擎 device_backup_scope.dart）。
+export 'package:fushi_engine/sync/device_backup_scope.dart'
+    show backupDeviceKey;
 
 /// 用户选的文件夹：平台句柄 + 显示名。
 @immutable

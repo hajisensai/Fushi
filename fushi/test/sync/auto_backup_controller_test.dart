@@ -1097,6 +1097,35 @@ void main() {
       expect(Directory(p.join(folderDir, old)).existsSync(), isFalse);
     });
 
+    test('先修剪再上传：开始上传时，被这份挤掉的旧副本已经删了（按设备限额的服务器不会因此拒收）', () async {
+      const String old = '20250101-000000-000-fushi-scheduled';
+      _writeFolderCopy(
+        folderDir,
+        old,
+        createdAt: DateTime.utc(2025),
+        deviceId: 'device-1',
+      );
+      final Completer<void> gate = Completer<void>();
+      platform
+        ..uploadGate = gate.future
+        ..uploadStarted = Completer<void>();
+      final Future<AutoBackupOutcome> run = controller.checkNow();
+      await platform.uploadStarted!.future;
+      expect(
+        Directory(p.join(folderDir, old)).existsSync(),
+        isFalse,
+        reason: '上传开始之前就修剪掉了',
+      );
+      gate.complete();
+      expect(await run, AutoBackupOutcome.created);
+      final AutoBackupMirrorStatus mirror = controller.status.value.mirror;
+      expect(
+        mirror.holds(folder.key, controller.status.value.lastSuccessPointId),
+        isTrue,
+      );
+      expect(mirror.pruneError, isNull);
+    });
+
     test('复制不拿导出锁：上传卡住时还原 / 导出照样拿得到锁，本机点被钉住', () async {
       final Completer<void> gate = Completer<void>();
       platform

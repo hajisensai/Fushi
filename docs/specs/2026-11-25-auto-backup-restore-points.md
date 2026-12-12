@@ -4,8 +4,10 @@ Status: phase 1 implemented (external PR #4463 by samutw, taken over and unified
 snapshot in decision `pr4463-chain`, 2026-12-09). Phase 2 (#4464: scheduled backups, pre-operation points,
 Restore points page) implemented on top of it (2026-12-11, see "Phase 2 decisions" below). Phase 3
 (#4465: copies to a user folder on Android / iOS and to the configured sync service) taken over on top of
-phase 2 (2026-12-12, see "Phase 3 decisions" below). #4470 / #4475 pending; the maintainer-side verdict on
-each of them is recorded in the decision board entry `pr4463-chain`.
+phase 2 (2026-12-12, see "Phase 3 decisions" below). Phase 4 (#4470: copies to the paired Fushi server, and
+the server's own daily whole-machine backup, on by default per D12–D16) taken over on top of phase 3
+(2026-12-13, see "Phase 4 decisions" below). #4475 pending; the maintainer-side verdict on each of them is
+recorded in the decision board entry `pr4463-chain`.
 
 ## Phase 1 decisions taken in `pr4463-chain` (2026-12-09, override the PR text below)
 
@@ -82,6 +84,46 @@ each of them is recorded in the decision board entry `pr4463-chain`.
   unmetered.
 - **UI strings** were moved from the old monolithic i18n files into `fushi/i18n_src/_misc/` with
   `i18n_replay_legacy.dart` (no hand edits).
+
+## Phase 4 decisions taken in `pr4463-chain` (2026-12-13, #4470 taken over, override the PR text below)
+
+User verdict: option a, both halves, server self-backup on by default (D12–D16 as the PR proposes).
+
+- **The host enforces per-device write scope** (was Phase 4A open question 2). The WebDAV write path of
+  `FushiSyncServer` classifies every PUT / MKCOL / DELETE against `fushi-data/__backups__/`
+  (`fushi_engine/lib/sync/device_backup_scope.dart`): a paired device may only write or delete under
+  `__backups__/<backupDeviceKey(its peerId)>/`, where the peerId is the sync device id it reported when pairing
+  and `backupDeviceKey` is the same function the device uses for its folder name (moved from the app into the
+  engine). Another device's folder, the shared host token and `legacy-` rows (no device identity) get 403;
+  deleting the namespace itself or any parent (`fushi-data`, `/`) is refused for everyone. The two namespace
+  segments are matched case-insensitively and the device segment exactly, so a case variant cannot reach
+  another device's folder on a case-insensitive disk. Reads are not restricted (copying another device's
+  backup back is a feature). Deleting other devices' copies is a host-admin action only: the device's Restore
+  points page no longer offers Delete for server copies outside its own folder. Devices paired before stable
+  device ids (`legacy-` rows) must re-pair before server copies work.
+- **Per-device quota on the host** (was Phase 4A open question 3). Each device folder may hold at most
+  `kDeviceBackupQuotaBytes` (5 GiB, `FushiHostInternals.deviceBackupQuotaBytes`); the check runs under a
+  per-device-folder write lock (usage + incoming bytes, the replaced file not counted), a declared
+  `Content-Length` over the budget is refused before reading, an undeclared body is cut off when it crosses
+  it; both answer 507 and leave nothing behind. Making the quota configurable per host (server config / app
+  setting) needs a new host-assembly slot and is not done in this round.
+- **Device side prunes before it uploads.** `_mirrorPoint` plans retention with the incoming copy included and
+  deletes the doomed copies first, then uploads, so a device at its own size cap is not refused by a quota-ed
+  target. Copies deleted before a failed upload are ones the new copy would have evicted anyway; the local
+  point stays and the next slot retries.
+- **Admin API on the route table.** develop moved `/api/admin/*` to declared endpoints
+  (`admin_endpoints.dart`): the schedule (GET / PUT), run-now and device-backup endpoints are declared there
+  with `exposeToAgent: false` and registered by `AdminBackups.register` / `AdminDeviceBackups.register`.
+  Device-backup paths keep the PR's strict wire contract (`spanRaw`: empty or extra segments 404, bad names
+  400 without echo, a trailing slash cannot turn "delete one copy" into "delete the device").
+- **Restore without documents keeps develop's documents state.** develop's backups carry the documents state
+  dirs (dictionaries, manual .torrent files, resume data and leases) even without documents; restoring such a
+  backup keeps the live `documents/` and swaps only those state entries, never the download content root.
+- **Status of a skipped automatic run is recorded before its result resolves** (`startAutomatic` with the
+  review DB migrating), and the server tests wait on write-start signals instead of fixed delays (the PR's
+  red `server_auto_backup_test` case).
+- **UI strings** moved into `fushi/i18n_src/_misc/` with `i18n_replay_legacy.dart`; the new pref
+  `auto_backup_server` is the typed `kAutoBackupServerPref` in `kAutoBackupPrefKeys`.
 
 Original proposal with the comparison of other apps: https://claude.ai/artifact/GzX9ynemY4FxoXn85dbvCp
 (private; summary below so this file stands alone).
@@ -631,11 +673,11 @@ space; a smaller cloud retention (e.g. 7 daily) to save quota.
    delete for it (only the devices trim their own copies; nothing caps the total). `DeviceBackupInbox` is ready
    for a "Received from other devices" section on the Restore points page (list + delete; the app host's sync
    data dir comes from `FushiServerController`'s `syncDataDir`); not built in this batch.
-2. **Per-device write scope on the host.** Interconnect auth scopes requests to paired devices, but any paired
+2. **Per-device write scope on the host.** (Resolved 2026-12-13, see "Phase 4 decisions".) Interconnect auth scopes requests to paired devices, but any paired
    device can write or delete under any `__backups__/<device key>/` over WebDAV (the device-side page may
    delete another device's copy by design, as in the cloud). A host-side rule "a device may only write its own
    key" would need the host to know each peer's device key.
-3. **No size cap on the host.** The host accepts whatever devices upload; each device trims its own copies
+3. **No size cap on the host.** (Resolved 2026-12-13: per-device quota, see "Phase 4 decisions".) The host accepts whatever devices upload; each device trims its own copies
    (5 GB cap per device), and the admin can delete copies. A server-wide quota for received backups is not
    implemented.
 4. **Real device → server run** (phone copying over Interconnect to a running server, then restoring from the

@@ -775,7 +775,7 @@ class AutoBackupController {
     }
   }
 
-  /// 把 [point] 复制进 [target]，再修剪那里本机写的旧副本。失败只记进这个目标的状态（[notify] 时提示一次），
+  /// 修剪 [target] 里本机写的旧副本（按「加上 [point] 之后」的保留规则），再把 [point] 复制进去。失败只记进这个目标的状态（[notify] 时提示一次），
   /// 从不抛出：本机那份已经写好了。调用方已经占住了这个目标（[_mirroring]）。
   ///
   /// - 先清这个目标里本机留下的半截副本（被打断的 [AutoBackupMirrorStatus.pendingId]、上次失败后删不掉的
@@ -832,23 +832,21 @@ class AutoBackupController {
       final List<MirroredRestorePoint> copies = <MirroredRestorePoint>[
         ...listing.points,
       ];
-      if (!complete.contains(point.id)) {
-        final String meta = mirrorMetaText(
-          point,
-          deviceId: device.id,
-          deviceName: device.name,
-        );
-        uploading = true;
-        await mirror.upload(point, metaText: meta);
-        uploading = false;
-        // 刚复制的那份也参与保留：它占住自己的桶，同桶里更旧的本机副本才会被修剪。
-        final RestorePoint? uploaded = RestorePoint.tryParse(
+      final bool needsUpload = !complete.contains(point.id);
+      final String meta = mirrorMetaText(
+        point,
+        deviceId: device.id,
+        deviceName: device.name,
+      );
+      if (needsUpload) {
+        // 要传的这份先参与保留：它占住自己的桶，同桶里更旧的本机副本、以及加上它就超总量的那些才会被修剪。
+        final RestorePoint? incoming = RestorePoint.tryParse(
           meta,
           id: point.id,
           directory: point.id,
         );
-        if (uploaded != null) {
-          copies.add(MirroredRestorePoint(point: uploaded, metaText: meta));
+        if (incoming != null) {
+          copies.add(MirroredRestorePoint(point: incoming, metaText: meta));
         }
       }
       final List<MirroredRestorePoint> doomed = planMirrorRetention(
@@ -858,6 +856,8 @@ class AutoBackupController {
         protectId: point.id,
         policy: target.policy,
       );
+      // 先修剪、再上传：服务器按设备限额收（满了回 507），先传后删会在本机自己的保留上限附近被拒；
+      // 被修剪的都是这份传上去之后本来就要删的（上传失败时它们已经删了，本机那份还在，下一轮再传）。
       final List<String> pruneFailures = <String>[];
       for (final MirroredRestorePoint copy in doomed) {
         try {
@@ -867,6 +867,11 @@ class AutoBackupController {
           debugPrint('AutoBackup: pruning the copy ${copy.id} failed: $e');
           pruneFailures.add(copy.id);
         }
+      }
+      if (needsUpload) {
+        uploading = true;
+        await mirror.upload(point, metaText: meta);
+        uploading = false;
       }
       _writeMirrorStatus(
         kind,

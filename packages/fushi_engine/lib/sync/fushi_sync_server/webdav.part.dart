@@ -6,7 +6,8 @@ extension _FushiSyncServerWebDav on FushiSyncServer {
   /// BUG-908(d)：把 [action] 串到 [fsPath] 的写链尾部——同一路径上的写严格 FIFO 串行，
   /// 不同路径互不阻塞。实现是「每路径一条链式 future」：新写先取当前链尾 [prev]，把自己
   /// 的完成 future 挂成新链尾，await [prev] 后再执行 [action]，最后 complete 自己让后继
-  /// 继续。永远只 await 单一路径上的前驱、绝不在持有一把锁时去取另一把，故不会死锁；
+  /// 继续。唯一的嵌套是设备备份目录里的 PUT（先占设备目录、再占目标路径，量占用与写入要在同一把
+  /// 设备目录锁下）：锁序恒为「设备目录 → 目标路径」，没有反过来取的，故不会死锁；
   /// 收尾时若自己仍是链尾就从 map 摘除，避免闲置路径无界堆积。
   Future<T> _serializeDavWrite<T>(
     String fsPath,
@@ -183,10 +184,20 @@ extension _FushiSyncServerWebDav on FushiSyncServer {
   /// PUT 临时文件名里的标记（`.<名字>.fushi-put-<微秒>`）。
   static const String _kPutTempMarker = '.fushi-put-';
 
+  /// [byteBudget]：这次写最多能落多少字节（设备备份目录的剩余配额，device_backup_scope.dart）；null = 不限。
+  /// 声明的 `Content-Length` 已经超了就不读 body、直接 507；没声明或声明不实的，写到超出那一刻中止、删掉
+  /// 临时文件，同样 507（目标文件原样不动）。
   Future<shelf.Response> _handlePut(
     shelf.Request request,
-    String fsPath,
-  ) async {
+    String fsPath, {
+    int? byteBudget,
+  }) async {
+    if (byteBudget != null) {
+      final int? declared = request.contentLength;
+      if (byteBudget < 0 || (declared != null && declared > byteBudget)) {
+        return _insufficientStorage();
+      }
+    }
     final parent = Directory(p.dirname(fsPath));
     if (!await parent.exists()) await parent.create(recursive: true);
     final file = File(fsPath);
@@ -201,9 +212,22 @@ extension _FushiSyncServerWebDav on FushiSyncServer {
       ),
     );
     final sink = tmp.openWrite();
+    bool overBudget = false;
     try {
-      await request.read().forEach(sink.add);
+      int written = 0;
+      await for (final List<int> chunk in request.read()) {
+        written += chunk.length;
+        if (byteBudget != null && written > byteBudget) {
+          overBudget = true;
+          break;
+        }
+        sink.add(chunk);
+      }
       await sink.close();
+      if (overBudget) {
+        await tmp.delete();
+        return _insufficientStorage();
+      }
       await tmp.rename(fsPath);
     } catch (e) {
       // The request stream errored mid-body (or the rename failed). Close the
@@ -225,6 +249,10 @@ extension _FushiSyncServerWebDav on FushiSyncServer {
     }
     return shelf.Response(existed ? 204 : 201);
   }
+
+  /// 507：设备备份目录到了这台设备的配额（[kDeviceBackupQuotaBytes]）。
+  shelf.Response _insufficientStorage() =>
+      shelf.Response(507, body: 'Device backup quota exceeded');
 
   Future<shelf.Response> _handleMkcol(String fsPath) async {
     final dir = Directory(fsPath);
