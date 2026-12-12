@@ -1051,13 +1051,13 @@ class AnotherPopupPart {
           'and surfaceContainerLow backdrop are the preview specimen shell), '
           'same reviewed exception class as the subtitle overlay and the '
           'font target preview.',
-      'lib/src/media/audiobook/audiobook_clip_text_render.dart':
-          'TODO-945 audiobook clip share renders the selected sentence into '
-          'a shareable video frame (offscreen RepaintBoundary → PNG); the '
-          'fontSize: is rendered media content (auto-scaled to fit the clip '
-          'image), not ordinary page chrome — same reviewed exception class '
-          'as the video subtitle overlay caption.',
-      // BUG-2202：与上面 audiobook_clip_text_render 逐字同型——片段导出把字幕画成
+      'lib/src/media/audiobook/audiobook_clip_layout.dart':
+          'Audiobook clip export layout spec (pure data, no widgets): the '
+          'fontSize: is the pixel size of the exported video frame text '
+          '(auto-scaled to the canvas), rendered by the offscreen HTML '
+          'page, never app UI — same reviewed exception class as the video '
+          'subtitle overlay caption.',
+      // BUG-2202：片段导出把字幕画成
       // 一张离屏位图烧进画面（内封 tx3g 轨会让整个片段在 QQ 这类 IM 里判为不可播）。
       // 这里的 fontSize: 是**导出画面的像素尺寸**（由用户字幕外观设置按
       // 画面高/屏幕视频区高换算而来），从不渲染进 app 的任何界面。下面
@@ -1067,8 +1067,8 @@ class AnotherPopupPart {
           'BUG-2202 clip export renders each subtitle cue into an off-screen '
           'full-frame PNG that ffmpeg burns into the picture; the '
           'fontSize: is rendered media content sized in video pixels, '
-          'never app UI — same reviewed exception class as '
-          'audiobook_clip_text_render.',
+          'never app UI — same reviewed exception class as the video '
+          'subtitle overlay caption.',
       'lib/src/media/video/video_live_chat_panel.dart':
           'YouTube live chat replay side panel (decision zTedU_pOQF): message '
           'rows, author names and the panel title are sized from the chat '
@@ -1685,7 +1685,7 @@ class AnotherPopupPart {
       'lib/src/media/audiobook/lyrics_player/lyrics_typography_panel.dart':
           <String>{'fontSize:'},
       'lib/src/media/audiobook/audiobook_bridge.dart': <String>{'fontSize:'},
-      'lib/src/media/audiobook/audiobook_clip_text_render.dart': <String>{
+      'lib/src/media/audiobook/audiobook_clip_layout.dart': <String>{
         'fontSize:',
       },
       'lib/src/media/audiobook/audiobook_session.dart': <String>{'fontSize:'},

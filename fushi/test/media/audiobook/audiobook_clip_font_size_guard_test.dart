@@ -1,6 +1,6 @@
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_text_render.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 
 /// TODO-1282 守卫：书籍（EPUB）片段导出的文本必须像书页那样大字，而不是 SRT 字幕小条，
@@ -131,7 +131,7 @@ void main() {
             foreground: fg,
             highlight: highlight,
           );
-          final String html = buildAudiobookClipVerticalHtml(
+          final String html = buildAudiobookClipHtml(
             segments: const <AudiobookClipTextSegment>[
               AudiobookClipTextSegment(text: 'しょうがくせいのころ、'),
             ],

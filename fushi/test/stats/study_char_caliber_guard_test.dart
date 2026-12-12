@@ -204,8 +204,6 @@ void main() {
         // 媒体库全景：「像一个日语单词」的长度上限（≤12 码点）与展示词截断（16 码点），
         // 是展示判据不是学习计数。
         'lib/src/media/panorama/panorama_library.dart': 2,
-        // 超时兜底日志里报文本长度，不进统计。
-        'lib/src/media/audiobook/audiobook_clip_text_render.dart': 1,
         // 有声书片段排版：决定字号/换行的文本长度，不进统计。
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart': 1,
         // 判断是否「逐字 cue」（per-character cue），不是计数。
