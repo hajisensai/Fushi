@@ -41,14 +41,57 @@ void main() {
       expect(normalizeLookupTerm('...'), '');
     });
 
-    test('lookupDisplayTerm: 句尾点只在被词头用上时留在显示 / 历史里', () {
-      expect(lookupDisplayTerm('dog.', periodInHeadword: false), 'dog');
-      expect(lookupDisplayTerm('Mr.', periodInHeadword: false), 'Mr');
-      expect(lookupDisplayTerm('Calif.', periodInHeadword: true), 'Calif.');
-      expect(lookupDisplayTerm('Ph.D.', periodInHeadword: true), 'Ph.D.');
-      expect(lookupDisplayTerm('dog', periodInHeadword: false), 'dog');
-      expect(lookupDisplayTerm('3.', periodInHeadword: false), '3.');
-      expect(lookupDisplayTerm('.', periodInHeadword: false), '.');
+    test('lookupDisplayTerm: 句尾点只在最长匹配用上它时留在显示 / 历史里', () {
+      const List<String> none = <String>[];
+      // 没有整串匹配（Yomitan 的 dog. 只匹配到前缀 dog）：去点。
+      expect(lookupDisplayTerm('dog.', fullMatchHeadwords: none), 'dog');
+      expect(lookupDisplayTerm('Mr.', fullMatchHeadwords: none), 'Mr');
+      // StripKey 整串命中的词头恰是去点后的 body（不分大小写）：句点没参与匹配，去点。
+      expect(
+        lookupDisplayTerm('dog.', fullMatchHeadwords: <String>['dog']),
+        'dog',
+      );
+      expect(
+        lookupDisplayTerm('Dog.', fullMatchHeadwords: <String>['dog']),
+        'Dog',
+      );
+      // 词头本身带点：原样。
+      expect(
+        lookupDisplayTerm('Calif.', fullMatchHeadwords: <String>['Calif.']),
+        'Calif.',
+      );
+      expect(
+        lookupDisplayTerm(
+          'Ph.D.',
+          fullMatchHeadwords: <String>['PhD', ', Ph.D.'],
+        ),
+        'Ph.D.',
+      );
+      // StripKey 词典只收了无点的 US：U.S. 整串命中它，句点是这次匹配的一部分——
+      // 不剥成两头不靠的 U.S。
+      expect(
+        lookupDisplayTerm('U.S.', fullMatchHeadwords: <String>['US']),
+        'U.S.',
+      );
+      // 同时有词头恰是 body 的结果与用上句点的结果：保留。
+      expect(
+        lookupDisplayTerm('dog.', fullMatchHeadwords: <String>['dog', 'dog.']),
+        'dog.',
+      );
+      // 不是缩写点的情形原样。
+      expect(lookupDisplayTerm('dog', fullMatchHeadwords: none), 'dog');
+      expect(lookupDisplayTerm('3.', fullMatchHeadwords: none), '3.');
+      expect(lookupDisplayTerm('.', fullMatchHeadwords: none), '.');
+    });
+
+    test('句尾缩写点的字母集与取词脚本同一个（亚美尼亚 / 希伯来 / 阿拉伯 / 格鲁吉亚也算）', () {
+      expect(normalizeLookupTerm('Հ.Հ.'), 'Հ.Հ.');
+      expect(normalizeLookupTerm('שלום.'), 'שלום.');
+      expect(normalizeLookupTerm('ქ.'), 'ქ.');
+      expect(
+        lookupDisplayTerm('ქ.', fullMatchHeadwords: const <String>[]),
+        'ქ',
+      );
     });
 
     test('超长输入按字素簇截断，不切碎代理对 / 组合序列', () {
