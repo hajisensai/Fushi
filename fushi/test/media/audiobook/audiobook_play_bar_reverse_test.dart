@@ -9,9 +9,10 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// ⏮⏯⏭ 播放三联键的内部方向——快退/上一句永远在左、快进/下一句永远在右。
 ///
 /// TODO-830 守卫：[AudiobookPlayBar.invertSkip] 是与 [reversed] 正交的**功能**
-/// 维度——开时把 ⏮/⏭ 两键的 icon+tooltip+onPressed 整体互换（左键变下一句、
-/// 右键变上一句），但不碰屏幕左右位置；[reversed] 只镜像位置不碰功能。两者绝不
-/// 连带（reversed && !invertSkip 仍守 BUG-021 不回归）。
+/// 维度——开时把 ⏮/⏭ 两键的动作 + tooltip 互换（左键变下一句、右键变上一句），
+/// 箭头图标与屏幕左右位置都不碰（#4543）；[reversed] 只镜像位置不碰功能。两者绝不
+/// 连带（reversed && !invertSkip 仍守 BUG-021 不回归）。全矩阵（迷你条、Apple、
+/// 按秒跳、tooltip）见 audiobook_skip_invert_icons_test.dart。
 
 /// 记录 skipToPrevCue / skipToNextCue 调用顺序的 spy 控制器。
 class _SpyController extends AudiobookPlayerController {
@@ -133,8 +134,9 @@ void main() {
   });
 
   testWidgets(
-    'invertSkip:true — left key shows skip_next icon and triggers nextCue; '
-    'right shows skip_previous and triggers prevCue',
+    'invertSkip:true — arrows stay put (skip_previous left, skip_next right); '
+    'the left-pointing key triggers nextCue, the right-pointing one prevCue '
+    '(#4543)',
     (tester) async {
       final _SpyController controller = _SpyController();
       addTearDown(controller.dispose);
@@ -145,22 +147,20 @@ void main() {
         invertSkip: true,
       );
 
-      // 图标也互换：屏幕左侧（id=audiobook_prev）现在显示 skip_next，
-      // 屏幕右侧（id=audiobook_next）显示 skip_previous。
-      final double leftIconDx = dx(tester, FushiIcons.skipNext);
-      final double rightIconDx = dx(tester, FushiIcons.skipPrevious);
+      // 图标不换：屏幕左侧仍是指向左的 skip_previous，右侧仍是 skip_next——
+      // 竖排从右往左读，指向左的键就是「往后读」。
       expect(
-        leftIconDx,
-        lessThan(rightIconDx),
-        reason: 'invertSkip swaps icons: skip_next now sits on the left side',
+        dx(tester, FushiIcons.skipPrevious),
+        lessThan(dx(tester, FushiIcons.skipNext)),
+        reason: 'invertSkip must not swap the arrows (#4543)',
       );
 
-      // 屏幕左侧（现 skip_next 图标）激活调 skipToNextCue。
-      await focusAndActivate(tester, FushiIcons.skipNext);
+      // 屏幕左侧（skip_previous 图标）激活调 skipToNextCue。
+      await focusAndActivate(tester, FushiIcons.skipPrevious);
       expect(controller.calls, <String>['nextCue']);
 
-      // 屏幕右侧（现 skip_previous 图标）激活调 skipToPrevCue。
-      await focusAndActivate(tester, FushiIcons.skipPrevious);
+      // 屏幕右侧（skip_next 图标）激活调 skipToPrevCue。
+      await focusAndActivate(tester, FushiIcons.skipNext);
       expect(controller.calls, <String>['nextCue', 'prevCue']);
     },
   );
