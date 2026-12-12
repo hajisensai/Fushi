@@ -16,6 +16,7 @@ import 'package:meta/meta.dart';
 import '../ffi/fushidicts_ffi_bindings.dart';
 import '../language/transform_description_i18n.dart';
 import '../lookup/lookup_document.dart';
+import '../lookup/lookup_text.dart' show lookupDisplayTerm;
 import '../models/dictionary_search_result.dart';
 import 'background_borrow.dart';
 import 'dictionary_buckets.dart'

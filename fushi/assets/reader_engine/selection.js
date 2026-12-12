@@ -1679,6 +1679,19 @@ window.fushiSelection = {
       this.isSpaceDelimitedLetter(text[index - 1]) &&
       this.isSpaceDelimitedLetter(text[index + 1]);
   },
+  // 缩写句点：词典把缩写连点一起收成词头（Ph.D. / U.S. / e.g. / Calif.），而 `.` 在
+  // scanDelimiters 里，前向扫描一撞上就 break，点 Ph.D. 的 P 只查到 "Ph"。同 Yomitan：不破坏
+  // 原文，紧贴在空格分词类字母后的 `.` 扫进查询串，交给引擎由长到短试（`Calif.` 命中词头
+  // Calif.，`dog.` 落到 dog）。[scanned] 是已扫入的查询串、[index] 处是 `.`：
+  //   'continue' —— 右侧也是这类字母（Ph.D 的 D、e.g 的 g）：词内的点，接着扫；
+  //   'end'      —— 右侧不是：收尾的那一个点，扫进来后停下（不粘下一句）；
+  //   null       —— 左侧不是这类字母（3.14 / 日文后的 . / 连续的点）：照旧是终点。
+  // 与 packages/fushi_dictionary 的 normalizeLookupTerm（lookup_text.dart）同一判据，与
+  // popup/selection.js 的同名谓词一致。
+  abbreviationPeriodAt: function(scanned, content, index) {
+      if (content[index] !== '.' || !this.isSpaceDelimitedLetter(scanned[scanned.length - 1])) return null;
+      return this.isSpaceDelimitedLetter(content[index + 1]) ? 'continue' : 'end';
+  },
   // BUG-4622：OCR 每个字格是独立文本节点，词内撇号的两侧字母可能在相邻字格。
   // 只在同一 OCR 块内补齐上下文，再复用小说的字符判据；空白缝、块界仍然阻断。
   // 不改变词首回退：小说点击 l'homme 的 h 也从 homme 开始，漫画保持同一语义。
@@ -3230,6 +3243,7 @@ window.fushiSelection = {
     var scanNode = startNode;
     var scanOffset = startOffset;
     var ranges = [];
+    var endedOnAbbreviationPeriod = false;
     walker.currentNode = scanNode;
     while (text.length < maxLength && scanNode) {
       var content = scanNode.textContent;
@@ -3241,6 +3255,15 @@ window.fushiSelection = {
           text += char;
           scanOffset++;
           continue;
+        }
+        // 缩写句点先于终点判定扫进来（Ph.D. 不被截成 Ph）。
+        var period = this.abbreviationPeriodAt(text, content, scanOffset);
+        if (period) {
+          text += char;
+          scanOffset++;
+          if (period === 'continue') continue;
+          endedOnAbbreviationPeriod = true;
+          break;
         }
         if (this.isScanStop(char)) break;
         // BUG-1773：空白只当**同一文本节点内**的词间连接符跨过去，且只跨一个：
@@ -3259,7 +3282,8 @@ window.fushiSelection = {
         scanOffset++;
       }
       if (scanOffset > start) ranges.push({ node: scanNode, start: start, end: scanOffset });
-      if (scanOffset < content.length || text.length >= maxLength) break;
+      if (endedOnAbbreviationPeriod || scanOffset < content.length ||
+          text.length >= maxLength) break;
       var scannedNode = scanNode;
       scanNode = walker.nextNode();
       scanOffset = 0;
