@@ -215,6 +215,7 @@
     "DELETE /api/admin/subscriptions/:id",
     "GET /api/admin/restore-points",
     "GET /api/admin/restore-points/received",
+    "POST /api/admin/restore-points/received/export",
     "POST /api/admin/restore-points/received/delete",
     "GET /api/admin/auto-backup/status",
     "POST /api/admin/auto-backup/run",
@@ -1218,6 +1219,59 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "backup.received.export": {
+      "describe": {
+        "id": "backup.received.export",
+        "summary": "Copy one backup another device copied to this Interconnect host to a file on this device (same zip as Restore points › Received from other devices › Export). Never overwrites; undo deletes the file it wrote.",
+        "method": "POST",
+        "path": "/api/admin/restore-points/received/export",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Device key (from backup.received.list).",
+            "required": true
+          },
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Backup id (from backup.received.list).",
+            "required": true
+          },
+          {
+            "name": "to",
+            "type": "string",
+            "description": "Absolute path on this device to write the backup to: an existing folder (the file is named fushi-backup-<device>-<id>.zip) or a file path. An existing file is not overwritten.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "Device key (from backup.received.list)."
+          },
+          "id": {
+            "type": "string",
+            "description": "Backup id (from backup.received.list)."
+          },
+          "to": {
+            "type": "string",
+            "description": "Absolute path on this device to write the backup to: an existing folder (the file is named fushi-backup-<device>-<id>.zip) or a file path. An existing file is not overwritten."
+          }
+        },
+        "required": [
+          "device",
+          "id",
+          "to"
+        ]
+      },
+      "needsConfirmation": false
     },
     "backup.received.list": {
       "describe": {
