@@ -764,3 +764,42 @@ fn purging_a_canonical_id_purges_every_member_of_its_alias_class() {
         );
     }
 }
+
+#[test]
+fn lookup_purge_recut_erases_bytes_and_keeps_the_author_chain() {
+    use super::dispatch_tests::g4;
+    let mut a = Dev::new("lk-bytes-a");
+    let mut b = Dev::new("lk-bytes-b");
+    let c = Dev::new("lk-bytes-c");
+    let (mut l1, mut l2) = (Loc::new(), Loc::new());
+    let o = Opts::default();
+    round(&b, &mut l1, "L1", T1, o);
+    round(&b, &mut l2, "L2", T1, o);
+    round(&c, &mut l2, "L2", T1, o);
+    g4(
+        a.h,
+        "lookup_record",
+        T1 + 1,
+        json!({"event":{"id":N1,"at":123,"headword":"scrub-lookup-secret","reading":"test","source":"reader","keySrc":"local","dwellMs":4,"candidates":[]}}),
+    );
+    a.write(T1 + 1, N2, "kept");
+    round(&a, &mut l1, "L1", T1 + 2, o);
+    round(&b, &mut l1, "L1", T1 + 3, o);
+    assert!(bytes_carrying(&b.dir.0, "scrub-lookup-secret") > 0);
+    g4(b.h, "purge", T1 + 4, json!({"kind":"lookup","scope":"all"}));
+    b.write(T1 + 5, N3, "after");
+    round(&b, &mut l2, "L2", T1 + 6, o);
+    relay(&b, &mut l2, "L2", None, T1 + 7);
+    let keys = [key_pair(&mut a), key_pair(&mut b)];
+    let (files, by, carrying) = relayed_at(&l2, &a.device(), &keys, "scrub-lookup-secret");
+    assert_eq!((files, carrying), (1, 0));
+    assert_eq!(by, vec![keys[1].0]);
+    assert_eq!(bytes_carrying(&b.dir.0, "scrub-lookup-secret"), 0);
+    assert_eq!(settle(&c, &mut l2, "L2", T1 + 8, 4), 0);
+    assert_eq!(c.field(N2), Some(json!("kept")));
+    assert_eq!(c.field(N3), Some(json!("after")));
+    assert_eq!(
+        g4(c.h, "lookup_read", T1 + 12, json!({}))["events"],
+        json!([])
+    );
+}

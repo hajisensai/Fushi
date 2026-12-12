@@ -110,6 +110,9 @@ abstract final class SrsFieldKeys {
   static const String flag = 'flag';
   static const String cardDeck = 'deck';
 
+  /// 捐赠时排除这张卡的词与关联查词。每张卡独立走普通 Edit 寄存器，随复习库同步。
+  static const String donationExcluded = 'donationExcluded';
+
   /// 新卡在出卡队列里的位置（int；null / 没有记录 = 没排过，按笔记创建时刻出卡）。
   /// 「按词频重排新卡」写它，对应 Anki 新卡的 `due`（队列位置）。只影响新卡的出卡
   /// 顺序：学过的卡排程只来自日志，这个值留着也不起作用。

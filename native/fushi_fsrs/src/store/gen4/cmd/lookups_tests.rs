@@ -344,3 +344,139 @@ fn lookup_statements_use_an_index() {
         );
     }
 }
+
+#[test]
+fn lookup_purge_validates_scope_and_scrubs_records_including_candidates() {
+    let mut d = Dev::new("lk-purge-v2");
+    g4(d.h, "identity", T1, json!({"profile":P2}));
+    g4(
+        d.h,
+        "cache_config_set",
+        T1,
+        json!({"profile":P2,"caches":cfg()}),
+    );
+    let mut candidate = event(2, 2000, "別", "べつ", "video");
+    candidate["candidates"] = json!([{"headword":"secret-lk-term","reading":"よみ"}]);
+    record(&d, &event(1, 1000, "secret-lk-term", "よみ", "reader"));
+    record(&d, &candidate);
+    record(&d, &event(3, 3000, "犬", "いぬ", "reader"));
+    record(&d, &event(4, 4000, "猫", "ねこ", "reader"));
+    record_as(&d, P2, &event(7, 3000, "猫", "ねこ", "reader"));
+    for bad in [
+        json!({"kind":"lookup"}),
+        json!({"kind":"lookup","scope":"window","from":0}),
+        json!({"kind":"lookup","scope":"word","headword":""}),
+    ] {
+        let req = super::dispatch_tests::g4req("purge", T1 + 10, bad);
+        assert!(raw(d.h, &req, &[]).is_err());
+    }
+    assert_eq!(read_all(&d, P, 9).len(), 4);
+    let v = g4(
+        d.h,
+        "purge",
+        T1 + 20,
+        json!({"kind":"lookup","scope":"word","headword":"secret-lk-term"}),
+    );
+    assert_eq!(v["clearedLookups"], 2);
+    assert_eq!(read_all(&d, P, 9).len(), 2);
+    let v = g4(
+        d.h,
+        "purge",
+        T1 + 21,
+        json!({"kind":"lookup","scope":"window","from":3000,"to":4000}),
+    );
+    assert_eq!(v["clearedLookups"], 1);
+    assert_eq!(read_all(&d, P, 9)[0]["headword"], "猫");
+    let all = json!({"kind":"lookup","scope":"all"});
+    assert_eq!(g4(d.h, "purge", T1 + 22, all.clone())["clearedLookups"], 1);
+    assert_eq!(g4(d.h, "purge", T1 + 23, all)["clearedLookups"], 0);
+    assert!(read_all(&d, P, 9).is_empty());
+    assert_eq!(read_all(&d, P2, 9).len(), 1);
+    d.direct(|t, col| {
+        assert_rebuild_is_identity(t, col);
+        Ok(())
+    });
+}
+
+#[test]
+fn lookup_purge_linked_card_propagates_and_keeps_unlinked_events() {
+    let mut a = Dev::new("lk-card-a");
+    let mut b = Dev::new("lk-card-b");
+    let mut linked = event(1, 1000, "秘密", "ひみつ", "reader");
+    linked["cardId"] = json!(CARD);
+    record(&a, &linked);
+    let other = event(2, 1001, "秘密", "ひみつ", "reader");
+    record(&a, &other);
+    let mut loc = Loc::new();
+    sync_all(&[&a, &b], &mut loc, T1 + 10, Opts::default());
+    g4(
+        b.h,
+        "purge",
+        T1 + 11,
+        json!({"kind":"card","entities":[CARD]}),
+    );
+    assert_eq!(read_all(&b, P, 9), vec![other.clone()]);
+    sync_all(&[&a, &b], &mut loc, T1 + 20, Opts::default());
+    // A 是非空库，初次见到 B 会先扣住它的清除，受信之后才按已收的操作执行。
+    assert_eq!(read_all(&a, P, 9).len(), 2);
+    g4(
+        a.h,
+        "trust",
+        T1 + 21,
+        json!({"device":b.device(),"trust":true}),
+    );
+    sync_all(&[&a, &b], &mut loc, T1 + 30, Opts::default());
+    assert_eq!(read_all(&a, P, 9), vec![other]);
+    assert_eq!(a.derived(), b.derived());
+}
+
+#[test]
+fn lookup_purge_note_clears_its_cards_before_cache_removal() {
+    use super::tests::{N1, card, note};
+    use crate::store::sync2::tests::edit;
+    let mut d = Dev::new("lk-note");
+    let item = |e: Value| json!({"e":e,"note":N1});
+    let items = vec![
+        item(
+            json!({"t":"entity","x":{"id":"NT","p":P,"k":"notetype","d":{"createdAt":1,"ntKind":"standard"}}}),
+        ),
+        item(edit(
+            "notetype",
+            "NT",
+            "fieldDef/fa",
+            json!({"name":"Expression","ord":0}),
+        )),
+        item(edit(
+            "notetype",
+            "NT",
+            "tmplDef/t1",
+            json!({"name":"A","ord":0,"front":"{{Expression}}"}),
+        )),
+        item(note(N1, "NT", 10)),
+        item(edit("note", N1, "f/fa", json!("犬"))),
+    ];
+    super::sync_tests::cmd(
+        d.h,
+        "apply",
+        T1,
+        json!({}),
+        &[Value::Array(items).to_string().into_bytes()],
+    );
+    let mut linked = event(1, 1000, "linked", "x", "reader");
+    linked["cardId"] = json!(card(N1, "t1"));
+    record(&d, &linked);
+    let mut unaffected = event(2, 1010, "linked", "x", "reader");
+    unaffected["cardId"] = json!(CARD);
+    record(&d, &unaffected);
+    g4(
+        d.h,
+        "purge",
+        T1 + 10,
+        json!({"kind":"note","entities":[N1]}),
+    );
+    assert_eq!(read_all(&d, P, 9), vec![unaffected]);
+    d.direct(|t, col| {
+        assert_rebuild_is_identity(t, col);
+        Ok(())
+    });
+}

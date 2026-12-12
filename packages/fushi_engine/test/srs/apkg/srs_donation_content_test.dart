@@ -9,11 +9,14 @@ import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
 import 'package:fushi_engine/srs/apkg/srs_apkg_export.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_content.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
+import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
+import '../support/srs_sync2_peers.dart';
 import 'apkg_test_support.dart';
 import 'revlog_dataset_decoder.dart';
 
@@ -322,6 +325,100 @@ void main() {
       expect(text, isNot(contains('secret')));
       expect(text, isNot(contains('秘密')));
       expect(text, isNot(contains('食べる')));
+    });
+
+    test('逐卡排除：名单双端合并，清空随同步生效，导出同时保护未复习卡、候选与关联查词', () async {
+      final SrsMemoryLocationStore location = SrsMemoryLocationStore();
+      final SrsDbStore other = await openTestStore(
+        profileUid: kProfile,
+        deviceId: 'b',
+        now: () => t,
+        localOffsetMin: () => 540,
+      );
+      final List<SrsDbStore> peers = <SrsDbStore>[s, other];
+      await srsSyncPeers(peers, location);
+      final SrsBatchOutcome result = await srsBatchExcludeFromDonation(
+        s,
+        <String>[seeCard, unreviewedCard, seeCard],
+      );
+      expect(result.changed, 2);
+      expect(
+        await srsDonationExclusionsDigest(s, const <String>[]),
+        isNotEmpty,
+      );
+      await srsBatchExcludeFromDonation(other, <String>[kanjiCard]);
+      await srsSyncPeers(peers, location);
+      for (final SrsDbStore peer in peers) {
+        expect((await peer.donationExcludedCardNotes()).keys.toSet(), <String>{
+          seeCard,
+          unreviewedCard,
+          kanjiCard,
+        });
+      }
+
+      await lookup(1, t - 500, '見る', 'みる');
+      await lookup(2, t - 400, '未習', '');
+      await lookup(3, t - 300, '別名', '', cardId: seeCard);
+      await lookup(
+        4,
+        t - 200,
+        '公開',
+        '',
+        candidates: const <SrsLookupKey>[
+          (headword: '見る', reading: 'ミル'),
+          (headword: '残す', reading: ''),
+        ],
+      );
+      final SrsRevlogDatasetExport export = await buildSrsRevlogDataset(s);
+      Future<Map<String, Object?>> snapshot() async => _gunzipJson(
+        await buildSrsDonationContent(
+          store: s,
+          export: export,
+          excludedDeckIds: <String>[privateDeck],
+          appVersion: '3.4.0',
+          exportedAtMs: 123,
+        ),
+      );
+      final Map<String, Object?> payload = await snapshot();
+      final String text = jsonEncode(payload);
+      for (final String secret in <String>[
+        '見る',
+        '未習',
+        '別名',
+        '漢字',
+        '食べる',
+        seeCard,
+        'donationExcluded',
+      ]) {
+        expect(text, isNot(contains(secret)));
+      }
+      expect(text, contains('残す'));
+      final Map<String, Object?> cards =
+          payload['cards']! as Map<String, Object?>;
+      final int i = (cards['id']! as List<Object?>).indexOf(
+        SrsIds.ankiNumericId(seeCard),
+      );
+      expect(
+        (cards['kind']! as List<Object?>)[i],
+        SrsDonationContentKind.excluded.index,
+      );
+      for (final String col in <String>[
+        'headword',
+        'reading',
+        'chars',
+        'scripts',
+      ]) {
+        expect((cards[col]! as List<Object?>)[i], isNull);
+      }
+      await other.clearDonationExclusions(
+        (await other.donationExcludedCardNotes()).keys,
+      );
+      await srsSyncPeers(peers, location);
+      expect(await s.donationExcludedCardNotes(), isEmpty);
+      expect(await srsDonationExclusionsDigest(s, const <String>[]), isEmpty);
+      final String cleared = jsonEncode(await snapshot());
+      expect(cleared, contains('見る'));
+      expect(cleared, isNot(contains('食べる')), reason: '逐卡清空不改牌组排除');
     });
 
     test('查词：全部事件、相对时间、卡 id 映射、候选与黑名单', () async {

@@ -116,7 +116,9 @@ impl Tally {
     /// 不碰牌组树、修改记录、统计与 RWKV 分数表，只算「落了库」（宿主据此知道有东西要推送）。
     pub fn native(&mut self, body: &crate::gen4::op::Body4) {
         match body {
-            crate::gen4::op::Body4::Lookup(_) => self.landed = true,
+            crate::gen4::op::Body4::Lookup(_) | crate::gen4::op::Body4::LookupPurge(_) => {
+                self.landed = true
+            }
             _ => self.invalidate(),
         }
     }

@@ -8,7 +8,7 @@
 /// - 卡：`.revlog` 的 `cards` 每张一行，id 是同一套映射（[SrsRevlogDatasetExport.cardSources]，不另算）。词取笔记缓存的
 ///   `term_key` / `reading_key`——内核按笔记类型的单词字段算好的那一份（去 HTML / 注音括号 / 空白、全角 ASCII 转半角、
 ///   小写；查词弹窗的复习标记、制卡查重用的也是它），Dart 不另写一份「哪个字段是词」的判据。卡片其它字段一律不碰。
-/// - 黑名单：① 用户在捐赠页排除的牌组（含子牌组）里的卡只留 id（`excluded`），这些卡上的词也不从查词里出去：
+/// - 黑名单：① 逐卡排除或在捐赠页排除的牌组（含子牌组）里的卡只留 id（`excluded`），这些卡上的词也不从查词里出去：
 ///   关联到被排除的卡、或词键（[srsDonationWordKeyFold] 折叠后的词头 + 读音）与任一被排除的卡相同的查词同样标
 ///   `excluded`，只留相对时刻 / 来源 / 停留；其余查词的候选里等于被排除词的丢掉。② 格式确定的私密信息
 ///   （[srsDonationTextIsPrivate]：邮箱、URL、带分隔符的电话号码）只传属性（`private`）。不做「像随机串」之类的启发式。
@@ -50,7 +50,7 @@ enum SrsDonationContentKind {
   /// 取不到词（句子卡等）。
   none,
 
-  /// 黑名单①：用户在捐赠页排除的牌组里的卡，除 id 外全为 null；查词关联到这样的卡、或词键与它相同时，
+  /// 黑名单①：逐卡或按牌组排除的卡，除 id 外全为 null；查词关联到这样的卡、或词键与它相同时，
   /// 只留 `day` / `msInDay` / `source` / `dwellMs`，其余为 null。
   excluded,
 }
@@ -210,7 +210,7 @@ final class _ExcludedWords {
 /// 不先攒一份事件对象列表）。[finish] 出 gzip 字节。
 final class SrsDonationContentEncoder {
   /// [wordOfNote]：笔记 ID → 词（没有词的笔记不必出现；[excludedCardNotes] 里的笔记也要给，查词按它们的词藏起来）；
-  /// [excludedDecks]：已展开到子牌组的排除牌组集合；[excludedCardNotes]：这些牌组里的**全部**卡（含没复习过、
+  /// [excludedDecks]：已展开到子牌组的排除牌组集合；[excludedCardNotes]：逐卡排除的卡和这些牌组里的**全部**卡（含没复习过、
   /// 不在 `.revlog` 里的）→ 笔记 ID。
   SrsDonationContentEncoder({
     required SrsRevlogDatasetExport export,
@@ -241,7 +241,8 @@ final class SrsDonationContentEncoder {
     excludedCardNotes.forEach(exclude);
     for (final SrsRevlogCardSource c in export.cardSources) {
       _cId.add(c.id);
-      if (excludedDecks.contains(c.deckId)) {
+      if (_excludedCards.contains(c.cardId) ||
+          excludedDecks.contains(c.deckId)) {
         _addCard(SrsDonationContentKind.excluded, null, null, null, null);
         exclude(c.cardId, c.noteId);
         continue;
@@ -404,22 +405,18 @@ final class SrsDonationContentEncoder {
   }
 }
 
-/// 读库建内容明文：[export] 是同一次导出的研究数据集（id 映射与卡范围以它为准），[excludedDeckIds] 是捐赠页排除的
-/// 牌组（含子牌组；已删的牌组忽略）。被排除牌组里全部卡（含没复习过的）的词也要读：只在内存里用来藏查词，不写出。
-/// 整库读（全部查词事件）：在后台 isolate 里调（`exportSrsDonationFile`）。
-Future<Uint8List> buildSrsDonationContent({
-  required SrsDbStore store,
-  required SrsRevlogDatasetExport export,
-  required List<String> excludedDeckIds,
-  required String appVersion,
-  required int exportedAtMs,
-}) async {
+/// 导出、补传前复核共用同一份排除规则，包含没有复习记录的卡。
+Future<({Set<String> decks, Map<String, String> notes})> srsDonationExclusions(
+  SrsDbStore store,
+  List<String> excludedDeckIds,
+) async {
   final SrsDeckTree tree = await store.deckTree();
   final Set<String> excluded = <String>{
     for (final String d in excludedDeckIds)
       if (tree[d] != null) ...tree.subtree(d),
   };
-  final Map<String, String> excludedCardNotes = <String, String>{};
+  final Map<String, String> excludedCardNotes = await store
+      .donationExcludedCardNotes();
   if (excluded.isNotEmpty) {
     final SrsColumns c = await store.cardColumnsWhere(
       const <String>['id', 'note_id'],
@@ -431,6 +428,25 @@ Future<Uint8List> buildSrsDonationContent({
       excludedCardNotes[id[r]] = note[r];
     }
   }
+  return (decks: excluded, notes: excludedCardNotes);
+}
+
+/// 读库建内容明文：[export] 是同一次导出的研究数据集（id 映射与卡范围以它为准），[excludedDeckIds] 是捐赠页排除的
+/// 牌组（含子牌组；已删的牌组忽略）。被排除牌组里全部卡（含没复习过的）的词也要读：只在内存里用来藏查词，不写出。
+/// 整库读（全部查词事件）：在后台 isolate 里调（`exportSrsDonationFile`）。
+Future<Uint8List> buildSrsDonationContent({
+  required SrsDbStore store,
+  required SrsRevlogDatasetExport export,
+  required List<String> excludedDeckIds,
+  required String appVersion,
+  required int exportedAtMs,
+  void Function(Iterable<String> ids)? onExcludedCards,
+}) async {
+  final ({Set<String> decks, Map<String, String> notes}) exclusions =
+      await srsDonationExclusions(store, excludedDeckIds);
+  final Map<String, String> excludedCardNotes = exclusions.notes;
+  final Set<String> excluded = exclusions.decks;
+  onExcludedCards?.call(excludedCardNotes.keys);
   final List<String> notes = <String>{
     for (final SrsRevlogCardSource c in export.cardSources) c.noteId,
     ...excludedCardNotes.values,

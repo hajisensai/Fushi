@@ -314,7 +314,9 @@ fn check_op(op: &Op4) -> Result<(), &'static str> {
         KIND_RETIRED_MEDIA_AT => return Err("kind 12 is retired"),
         KIND_JOIN => return Err("join belongs to native logs only"),
         KIND_SALTS => return Err("salts belong to native logs only"),
-        KIND_LOOKUP => return Err("lookups belong to native logs only"),
+        KIND_LOOKUP | super::op::KIND_LOOKUP_PURGE => {
+            return Err("lookups belong to native logs only");
+        }
         _ => {}
     }
     if op.fmt == BODY_FMT {

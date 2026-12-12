@@ -105,6 +105,7 @@ void main() {
   Future<SrsDonationStatus> upload(
     SrsDonationClient client, {
     bool withContent = false,
+    String digest = '',
   }) => uploadSrsDonationFiles(
     client: client,
     donorId: _donorId,
@@ -112,7 +113,9 @@ void main() {
     file: revlog,
     extras: extras,
     content: withContent ? content : null,
-    counts: const SrsDonationCounts(
+    currentExclusions: () async => digest,
+    counts: SrsDonationCounts(
+      exclusionsDigest: digest,
       reviewCount: 10,
       cardCount: 3,
       firstReviewAt: null,
@@ -233,12 +236,14 @@ void main() {
       SrsDonationClient client,
       SrsDonationStatus status, {
       bool contentAllowed = true,
+      String currentDigest = '',
     }) => retrySrsDonationPendingUploads(
       client: client,
       donorId: _donorId,
       donorKey: _donorKey,
       status: status,
       contentAllowed: contentAllowed,
+      currentExclusions: () async => currentDigest,
       pendingRoot: pendingRoot,
     );
 
@@ -309,6 +314,34 @@ void main() {
       );
       expect(seen.single.url.path, '/v1/srs-donations/$_donorId/content');
       expect(s.hasContent, isTrue);
+      expect(pendingNames(), isEmpty);
+    });
+
+    test('排除名单没变：加过密的文件仍可补传，文件名只带摘要', () async {
+      final String digest = 'b' * 64;
+      final (SrsDonationClient offline, _) = clientWith(contentCode: 503);
+      final SrsDonationStatus status = await upload(
+        offline,
+        withContent: true,
+        digest: digest,
+      );
+      expect(pendingNames(), <String>[
+        '$_donorId-$_revlogAt.$digest.content.age',
+      ]);
+      final (SrsDonationClient client, List<http.BaseRequest> seen) =
+          clientWith();
+      await retry(client, status, currentDigest: digest);
+      expect(seen.single.url.path, '/v1/srs-donations/$_donorId/content');
+      expect(pendingNames(), isEmpty);
+    });
+
+    test('导出后又排除了卡：不再补传旧密文，附加文件仍补传', () async {
+      keep(_revlogAt);
+      keepContent(_revlogAt);
+      final (SrsDonationClient client, List<http.BaseRequest> seen) =
+          clientWith();
+      await retry(client, missing, currentDigest: 'a' * 64);
+      expect(seen.single.url.path, '/v1/srs-donations/$_donorId/extras');
       expect(pendingNames(), isEmpty);
     });
 

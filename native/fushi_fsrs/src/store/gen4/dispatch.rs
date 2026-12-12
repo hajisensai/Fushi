@@ -891,7 +891,9 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                     }
                     // 查词事件（`lookup_ix`）：旧版本原样存着的种类 16 从真相补进投影；缓存行不变，不算 `changed`。
                     InPlaceStep::LookupFill => {
-                        Index::new(t, col).fill_lookups()?;
+                        let mut lookup = Index::new(t, col);
+                        lookup.fill_lookups()?;
+                        lookup.execute_purges()?;
                     }
                 }
             }

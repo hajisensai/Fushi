@@ -71,7 +71,24 @@ class SrsDonationPage extends ConsumerStatefulWidget {
   ConsumerState<SrsDonationPage> createState() => _SrsDonationPageState();
 }
 
-enum _Busy { none, exporting, uploading, withdrawing, deletingContent }
+enum _Busy {
+  none,
+  exporting,
+  uploading,
+  withdrawing,
+  deletingContent,
+  clearingExclusions,
+}
+
+/// 只在捐赠页可见时读取，跟随当前复习库及跨设备同步刷新。
+final _donationCardExclusions = FutureProvider.autoDispose<Set<String>>((
+  Ref ref,
+) async {
+  ref.watch(srsRevisionProvider);
+  final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
+  if (store == null) return const <String>{};
+  return (await store.donationExcludedCardNotes()).keys.toSet();
+});
 
 class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   SrsDbStore? _store;
@@ -581,6 +598,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
           if (_recipient != null &&
               _contentOn(ref.watch(srsDonationPrefsProvider)))
             _excludedDecksRow(context),
+          _excludedCardsRow(),
           Padding(
             padding: EdgeInsets.fromLTRB(
               tokens.spacing.card,
@@ -759,6 +777,68 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         ),
       ),
     );
+  }
+
+  /// 逐卡排除随复习库同步，本机未开启内容上传时也能管理。
+  Widget _excludedCardsRow() {
+    final AsyncValue<Set<String>> result = ref.watch(_donationCardExclusions);
+    final Set<String>? ids = result.asData?.value;
+    final bool canClear = ids != null && ids.isNotEmpty;
+    return FushiListItem(
+      key: const ValueKey<String>('srs-donation-content-cards'),
+      leading: const FushiListLeadingIcon(FushiIcons.lock),
+      title: Text(t.srs_donation_content_excluded_cards),
+      subtitle: ids == null
+          ? (result.hasError ? Text(t.error_load_failed) : null)
+          : Text(
+              ids.isEmpty
+                  ? t.srs_donation_content_excluded_cards_none
+                  : t.srs_donation_content_excluded_cards_count(n: ids.length),
+            ),
+      trailing: result.hasError
+          ? FushiTextButton(
+              onPressed: () => ref.invalidate(_donationCardExclusions),
+              child: Text(t.retry),
+            )
+          : canClear
+          ? FushiTextButton(
+              onPressed: _busy == _Busy.none
+                  ? () => srsRunLogged(
+                      'SrsDonationPage.clearCards',
+                      () => _clearCards(ids),
+                    )
+                  : null,
+              child: Text(t.srs_donation_content_clear_cards),
+            )
+          : null,
+    );
+  }
+
+  Future<void> _clearCards(Set<String> ids) async {
+    final SrsDbStore? store = _store;
+    if (store == null || _busy != _Busy.none) return;
+    final bool ok = await showFushiConfirmDialog(
+      context: context,
+      title: t.srs_donation_content_clear_cards,
+      message: t.srs_donation_content_clear_cards_confirm,
+      icon: FushiIcons.delete,
+      confirmLabel: t.srs_donation_content_clear_cards,
+      cancelLabel: t.cancel,
+      destructive: true,
+    );
+    if (!mounted ||
+        !ok ||
+        _busy != _Busy.none ||
+        !identical(store, ref.read(srsStoreProvider).asData?.value)) {
+      return;
+    }
+    setState(() => _busy = _Busy.clearingExclusions);
+    try {
+      await store.clearDonationExclusions(ids);
+      if (mounted) ref.invalidate(_donationCardExclusions);
+    } finally {
+      if (mounted) setState(() => _busy = _Busy.none);
+    }
   }
 
   /// 排除的牌组：这些牌组（含子牌组）里的卡在内容文件里只留 id。
