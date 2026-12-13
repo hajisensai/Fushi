@@ -9,6 +9,11 @@ import 'package:fushi_core/fushi_core.dart'
         FushiPairedPeerRow,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
+        NotEnoughSpaceException,
+        ReceivedDeviceBackup,
+        ReceivedDeviceBackupGroup,
+        isDeviceBackupKey,
+        isScheduledRestorePointId,
         kMinSupportedSchemaVersion,
         kRestorePointMetaFileName,
         RestorePoint,
@@ -37,6 +42,7 @@ import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_status.dart';
 import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart';
+import 'package:fushi/src/sync/auto_backup/received_device_backups.dart';
 import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/backup_archive_name.dart';
@@ -132,7 +138,7 @@ void _runDetached(String label, Future<Object?> Function() body) {
 // ── 还原点 / 自动备份（docs/specs/2026-11-25-auto-backup-restore-points.md）──
 
 /// 还原点与自动备份的操作实现（声明见
-/// `packages/fushi_cli/lib/src/ops/specs/restore_point_ops.dart`，CLI 是 `fushi_cli backup points` /
+/// `packages/fushi_cli/lib/src/ops/specs/restore_point_ops.dart`，CLI 是 `fushi_cli backup points` / `received` / `received-export` / `received-delete` /
 /// `point-restore` / `auto` / `auto-run`）。
 List<FushiOp> buildRestorePointOps(OpContext context) {
   return <FushiOp>[
@@ -145,6 +151,105 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
           ))
             _restorePointEntryToWire(e),
         ],
+      },
+    ),
+    // 本机当互联 host 时别的设备复制过来的备份，按设备分组（本机自己的设备键不在里面）。
+    RestorePointOps.receivedList.bind(
+      handler: (OpArgs args) async {
+        final ReceivedDeviceBackups received = await _receivedDeviceBackups(
+          context.appModel,
+        );
+        return <String, Object?>{
+          'root': received.inbox.root,
+          'devices': <Map<String, Object?>>[
+            for (final ReceivedDeviceBackupGroup g in await received.list())
+              receivedDeviceBackupGroupToWire(g, received.inbox.root),
+          ],
+        };
+      },
+    ),
+    // 导出收到的一份备份：把那份 zip 复制到本机给定位置（不覆盖）。与还原点页的导出同一份 zip，界面版
+    // 只多一步另存为 / 分享面板。撤销删掉它写出的文件。
+    RestorePointOps.receivedExport.bind(
+      handler: (OpArgs args) async {
+        final String device = args.requiredText(RestorePointOps.receivedDevice);
+        final String id = args.requiredText(RestorePointOps.receivedExportId);
+        final String to = args.requiredText(RestorePointOps.receivedExportTo);
+        // 参数先于 app 校验（键 / id / 路径来自终端）。
+        if (!isDeviceBackupKey(device)) {
+          throw CtlFailure.badRequest('不是设备键：$device');
+        }
+        if (!isScheduledRestorePointId(id)) {
+          throw CtlFailure.badRequest('不是备份 id：$id');
+        }
+        if (!p.isAbsolute(to)) {
+          throw CtlFailure.badRequest('导出位置要是绝对路径：$to');
+        }
+        final ReceivedDeviceBackups received = await _receivedDeviceBackups(
+          context.appModel,
+        );
+        final File? written;
+        try {
+          written = await received.copyArchiveTo(device, id, to);
+        } on ArgumentError catch (e) {
+          throw CtlFailure.badRequest('${e.name ?? 'device'}：${e.message}');
+        } on PathExistsException catch (e) {
+          throw CtlFailure.conflict('已存在，不覆盖：${e.path}');
+        } on FileSystemException catch (e) {
+          throw CtlFailure.rejected('写不进去：${e.path ?? to}（${e.message}）');
+        }
+        if (written == null) {
+          throw CtlFailure.notFound('没有这份备份（或还没传完）：$device/$id');
+        }
+        return <String, Object?>{
+          'device': device,
+          'id': id,
+          'path': written.path,
+          'bytes': await written.length(),
+        };
+      },
+      undo: _exportedFileUndo(),
+    ),
+    // 删收到的备份：给了 id 删那一份，否则删那台设备的全部。删了撤销不了，要用户表态。
+    RestorePointOps.receivedDelete.bind(
+      handler: (OpArgs args) async {
+        final String device = args.requiredText(RestorePointOps.receivedDevice);
+        final String? id = args.text(RestorePointOps.receivedId);
+        // 参数先于 app 校验（键 / id 来自终端）。
+        if (!isDeviceBackupKey(device)) {
+          throw CtlFailure.badRequest('不是设备键：$device');
+        }
+        if (id != null && !isScheduledRestorePointId(id)) {
+          throw CtlFailure.badRequest('不是备份 id：$id');
+        }
+        final ReceivedDeviceBackups received = await _receivedDeviceBackups(
+          context.appModel,
+        );
+        final bool deleted;
+        try {
+          deleted = id == null
+              ? await received.deleteDevice(device)
+              : await received.deleteCopy(device, id);
+        } on ArgumentError catch (e) {
+          throw CtlFailure.badRequest('${e.name ?? 'device'}：${e.message}');
+        }
+        if (!deleted) {
+          throw CtlFailure.notFound(
+            id == null ? '没有这台设备的备份：$device' : '没有这份备份：$device/$id',
+          );
+        }
+        return <String, Object?>{
+          'device': device,
+          'id': ?id,
+          'deleted': true,
+          'message': id == null ? '已删除设备 $device 的全部备份' : '已删除备份 $device/$id',
+        };
+      },
+      gates: <OpParam, OpGateRule>{
+        RestorePointOps.receivedConfirm: OpGateRule(
+          refusal: () =>
+              const CtlFailure.badRequest('删除收到的备份 需要确认（confirm: true）'),
+        ),
       },
     ),
     // 自动备份的设置与状态（与设置页状态行同源）。
@@ -180,6 +285,15 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
             0,
             (int sum, RestorePoint point) => sum + point.totalBytes,
           ),
+          // 副本（用户文件夹 / 云端 / 服务器）的复制状态：目标只是短键（不含句柄 / 凭据）。
+          'cloudCopies': settings.cloudCopies,
+          'serverCopies': settings.serverCopies,
+          if (status.mirror.toJson().isNotEmpty)
+            'folderCopy': status.mirror.toJson(),
+          if (status.cloud.toJson().isNotEmpty)
+            'cloudCopy': status.cloud.toJson(),
+          if (status.server.toJson().isNotEmpty)
+            'serverCopy': status.server.toJson(),
         };
       },
     ),
@@ -256,6 +370,10 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
             ticket = await prepareRestorePointReplace(appModel, entry);
           } on RestorePointBusyException {
             throw const CtlFailure.conflict('备份导出进行中，先等它结束');
+          } on NotEnoughSpaceException {
+            throw const CtlFailure.rejected(
+              '存储空间不够，没拍成替换前的还原点，什么都没替换（not_enough_space）',
+            );
           }
           _runDetached(
             'backup.restore-point.replace',
@@ -285,6 +403,25 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
 }
 
 /// 「立即自动备份」的撤销：删掉它建的那个还原点目录（目录已不在 / 不是还原点 = superseded）。
+/// 导出写出的那个文件：撤销就删掉它（不在了算已被别处处理）。
+OpUndo _exportedFileUndo() => OpUndo(
+  record: (OpArgs call, Map<String, Object?> before, Object? result) {
+    final Object? path = result is Map ? result['path'] : null;
+    return OpUndoRecord(
+      payload: <String, Object?>{'path': path is String ? path : null},
+      after: path is String ? path : null,
+    );
+  },
+  revert: (Map<String, Object?> payload) async {
+    final Object? path = payload['path'];
+    if (path is! String) return const OpUndoOutcome.superseded('这次没有写出文件');
+    final File file = File(path);
+    if (!await file.exists()) return const OpUndoOutcome.superseded('导出的文件已不在');
+    await file.delete();
+    return const OpUndoOutcome.done();
+  },
+);
+
 OpUndo _createdRestorePointUndo() => OpUndo(
   record: (OpArgs call, Map<String, Object?> before, Object? result) {
     final Object? path = result is Map ? result['path'] : null;
@@ -338,6 +475,47 @@ List<RestorePointEntry> _restorePointEntries(AppModel appModel) {
     extraRoots: <String>[?folder],
   );
 }
+
+/// 本机当互联 host 时收到的别的设备的备份（与还原点页「从其他设备收到的备份」同一个收件箱；本机
+/// 设备键与写进还原点元数据的同源）。
+///
+/// 本机设备键查不出来（同步库读不了等）时回 503 + 安全的错误码 `device_identity_unavailable`（原文只进日志）：
+/// 不知道哪个是本机就不能保证不列 / 不删本机自己的副本。
+Future<ReceivedDeviceBackups> _receivedDeviceBackups(AppModel appModel) async {
+  final String ownKey;
+  try {
+    ownKey = (await appModel.autoBackup.host.deviceIdentity()).id;
+  } catch (e, st) {
+    debugPrint('ctl[backup.received] device identity unavailable: $e\n$st');
+    throw const CtlFailure(
+      503,
+      'device_identity_unavailable',
+      '查不出本机的设备标识，稍后再试',
+    );
+  }
+  return ReceivedDeviceBackups.forApp(
+    databaseDirectory: appModel.databaseDirectory.path,
+    ownDeviceKey: ownKey,
+  );
+}
+
+/// 收到的一台设备的 wire 形态：[ReceivedDeviceBackupGroup.toJson] 加上盘上位置。
+@visibleForTesting
+Map<String, Object?> receivedDeviceBackupGroupToWire(
+  ReceivedDeviceBackupGroup group,
+  String inboxRoot,
+) => <String, Object?>{
+  ...group.toJson(),
+  'path': p.join(inboxRoot, group.deviceKey),
+  'copies': <Map<String, Object?>>[
+    for (final ReceivedDeviceBackup c in group.copies)
+      <String, Object?>{
+        ...c.toJson(),
+        'path': c.point.directory,
+        'archive': ?c.point.archivePath,
+      },
+  ],
+};
 
 /// ctl 备份导出的类别里去掉「要先升级才能导出」的（[BackupContentSummary.needsUpgrade]，目前只有复习：本机只有协议 3
 /// 的复习库、还没迁移成新代时打不开，整份导出会失败）。

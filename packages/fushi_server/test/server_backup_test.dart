@@ -54,14 +54,15 @@ File _craftZip(String path, Map<String, String> entries) {
   return File(path)..writeAsBytesSync(ZipEncoder().encode(a)!);
 }
 
-String _manifest({int schema = 1}) => jsonEncode(<String, Object?>{
-  'format': kServerBackupFormat,
-  'formatVersion': 1,
-  'createdAt': DateTime.utc(2026).toIso8601String(),
-  'schemaVersion': schema,
-  'includesDocuments': true,
-  'hasConfig': false,
-});
+String _manifest({int schema = 1, bool documents = true}) =>
+    jsonEncode(<String, Object?>{
+      'format': kServerBackupFormat,
+      'formatVersion': 1,
+      'createdAt': DateTime.utc(2026).toIso8601String(),
+      'schemaVersion': schema,
+      'includesDocuments': documents,
+      'hasConfig': false,
+    });
 
 /// 把 [zip] 的 manifest 改成格式 [formatVersion] 另存到 [path]（造「旧版写的包」：格式 3 之前的
 /// manifest 没有 `sourceDataDir`）。[config] 给了就换掉包里的配置文件。
@@ -95,6 +96,25 @@ File _withFormatVersion(
   } finally {
     input.closeSync();
   }
+  return File(path)..writeAsBytesSync(ZipEncoder().encode(out)!);
+}
+
+/// 把 [zip] 原样另存到 [path]，再加上 [extra] 这些条目（造「包里多了不该有的东西」）。
+File _withExtraEntries(File zip, String path, Map<String, String> extra) {
+  final InputFileStream input = InputFileStream(zip.path);
+  final Archive out = Archive();
+  try {
+    for (final ArchiveFile f in ZipDecoder().decodeBuffer(input).files) {
+      final List<int> bytes = f.content as List<int>;
+      out.addFile(ArchiveFile(f.name, bytes.length, bytes));
+    }
+  } finally {
+    input.closeSync();
+  }
+  extra.forEach((String name, String content) {
+    final List<int> bytes = utf8.encode(content);
+    out.addFile(ArchiveFile(name, bytes.length, bytes));
+  });
   return File(path)..writeAsBytesSync(ZipEncoder().encode(out)!);
 }
 
@@ -190,6 +210,7 @@ void main() {
 
       // 备份之后改动，再还原。
       await setPref('after');
+      _write(data('backups/fushi_server-auto-20261125-040000.zip'), 'auto');
       File(data('documents/dictionaryResources/d.txt')).deleteSync();
       final String originalConfig = h.configFile.readAsStringSync();
       final ServerConfig cfg = await ServerConfig.load(h.configFile);
@@ -227,6 +248,14 @@ void main() {
         File(r['previousConfig']! as String).readAsStringSync(),
         contains('changed'),
       );
+      // 备份目录不在包里：留在原处（第 4B 期），还原之后自动 / 手动 / 更新前备份照样都在。
+      expect(
+        File(
+          data('backups/fushi_server-auto-20261125-040000.zip'),
+        ).readAsStringSync(),
+        'auto',
+      );
+      expect(Directory(p.join(previous.path, 'backups')).existsSync(), isFalse);
       await previous.delete(recursive: true);
     });
 
@@ -264,6 +293,197 @@ void main() {
         ]),
       );
       expect(readServerBackupManifest(out).includesDocuments, isFalse);
+    });
+
+    test('已配对设备复制来的自动备份（设备备份收件箱）不进整机备份，互联其余数据照进', () async {
+      final File out = File(p.join(h.tmp.path, 'b.zip'));
+      expect(
+        await h.run(module, <String>['backup', 'create', '-o', out.path]),
+        0,
+      );
+      _write(
+        data(
+          'support/sync-data/fushi-data/__backups__/0123456789abcdef/'
+          '20261125-040000-000-fushi-scheduled/backup.zip',
+        ),
+        'device copy',
+      );
+      _write(data('support/sync-data/fushi-data/progress.json'), '{}');
+      expect(
+        await h.run(module, <String>[
+          'backup',
+          'create',
+          '-o',
+          out.path,
+          '--force',
+        ]),
+        0,
+        reason: h.err.toString(),
+      );
+      final Set<String> names = _zipNames(out);
+      expect(
+        names,
+        contains('data/support/sync-data/fushi-data/progress.json'),
+      );
+      expect(names.where((String n) => n.contains('/__backups__/')), isEmpty);
+    });
+
+    test('还原不含 documents/ 的备份：现有 documents/ 与设备备份收件箱都留在数据目录里', () async {
+      const String inboxCopy =
+          'support/sync-data/fushi-data/__backups__/0123456789abcdef/'
+          '20261125-040000-000-fushi-scheduled/backup.zip';
+      final File out = File(p.join(h.tmp.path, 'auto.zip'));
+      // 第一次跑建好库与布局。
+      expect(
+        await h.run(module, <String>[
+          'backup',
+          'create',
+          '-o',
+          p.join(h.tmp.path, 'warm.zip'),
+        ]),
+        0,
+      );
+      _write(data('documents/fushi_books/b.txt'), 'book');
+      _write(data('support/sync-data/fushi-data/progress.json'), 'v1');
+      await setPref('before');
+      expect(
+        await h.run(module, <String>[
+          'backup',
+          'create',
+          '-o',
+          out.path,
+          '--no-documents',
+        ]),
+        0,
+        reason: h.err.toString(),
+      );
+      // 备份之后：又下了一本书、设备又复制来一份备份、互联其余数据变了。
+      await setPref('after');
+      _write(data('documents/fushi_books/new.txt'), 'new book');
+      _write(data(inboxCopy), 'device copy');
+      _write(data('support/sync-data/fushi-data/progress.json'), 'v2');
+
+      expect(
+        await h.run(module, <String>[
+          'backup',
+          'restore',
+          out.path,
+          '--yes',
+          '--json',
+        ]),
+        0,
+        reason: h.err.toString(),
+      );
+      final Map<String, Object?> r = h.json();
+      expect(r['includesDocuments'], isFalse);
+      expect(r['keptDocuments'], isTrue);
+      expect(r['keptDeviceBackups'], isTrue);
+      expect(await getPref(), 'before');
+      expect(
+        File(data('documents/fushi_books/b.txt')).readAsStringSync(),
+        'book',
+      );
+      expect(
+        File(data('documents/fushi_books/new.txt')).readAsStringSync(),
+        'new book',
+        reason: '包里没有 documents/：现有文档库原地不动',
+      );
+      expect(File(data(inboxCopy)).readAsStringSync(), 'device copy');
+      expect(
+        File(
+          data('support/sync-data/fushi-data/progress.json'),
+        ).readAsStringSync(),
+        'v1',
+        reason: '互联其余数据照常按包还原',
+      );
+      final Directory previous = Directory(r['previousData']! as String);
+      // 文档库不挪；previous/documents/ 里只可能有逐项换下来的随包状态目录（词典、.torrent、续传）。
+      expect(
+        Directory(
+          p.join(previous.path, 'documents', 'fushi_books'),
+        ).existsSync(),
+        isFalse,
+      );
+      expect(
+        File(
+          p.join(previous.path, 'support/sync-data/fushi-data/progress.json'),
+        ).readAsStringSync(),
+        'v2',
+      );
+      expect(
+        Directory(
+          p.join(previous.path, 'support/sync-data/fushi-data/__backups__'),
+        ).existsSync(),
+        isFalse,
+      );
+
+      // 文本输出也说清楚。
+      h.out.clear();
+      await previous.delete(recursive: true);
+      expect(
+        await h.run(module, <String>['backup', 'restore', out.path, '--yes']),
+        0,
+        reason: h.err.toString(),
+      );
+      expect(h.out.toString(), contains('stays in place'));
+      expect(h.out.toString(), contains('paired devices'));
+      for (final FileSystemEntity e in h.tmp.listSync()) {
+        if (p.basename(e.path).contains('pre-restore')) {
+          await e.delete(recursive: true);
+        }
+      }
+    });
+
+    test('还原中途失败：设备备份收件箱搬回原处，数据原样不动', () async {
+      const String inboxCopy =
+          'support/sync-data/fushi-data/__backups__/0123456789abcdef/'
+          '20261125-040000-000-fushi-scheduled/backup.zip';
+      // 先写进包的那份互联数据（'packed'），包是真的（develop 起还原先打开暂存的数据库，假库过不了那一步）。
+      _write(data('support/sync-data/fushi-data/progress.json'), 'packed');
+      final File warm = File(p.join(h.tmp.path, 'warm.zip'));
+      expect(
+        await h.run(module, <String>[
+          'backup',
+          'create',
+          '--no-documents',
+          '-o',
+          warm.path,
+        ]),
+        0,
+        reason: h.err.toString(),
+      );
+      _write(data(inboxCopy), 'device copy');
+      _write(data('support/sync-data/fushi-data/progress.json'), 'live');
+      _write(data('backups/keep.txt'), 'keep');
+      await setPref('keep');
+      // 包里多塞一个 data/backups/：换进来时撞上原地留着的 backups/，换到一半失败、回滚。
+      final File clash = _withExtraEntries(
+        warm,
+        p.join(h.tmp.path, 'clash.zip'),
+        <String, String>{'data/backups/other.txt': 'x'},
+      );
+      expect(
+        await h.run(module, <String>['backup', 'restore', clash.path, '--yes']),
+        65,
+      );
+      expect(h.err.toString(), contains('original data recovered'));
+      expect(File(data(inboxCopy)).readAsStringSync(), 'device copy');
+      expect(
+        File(
+          data('support/sync-data/fushi-data/progress.json'),
+        ).readAsStringSync(),
+        'live',
+      );
+      expect(File(data('backups/keep.txt')).readAsStringSync(), 'keep');
+      expect(await getPref(), 'keep');
+      expect(
+        h.tmp.listSync().where(
+          (FileSystemEntity e) =>
+              p.basename(e.path).contains('pre-restore') ||
+              p.basename(e.path).contains('.restore-'),
+        ),
+        isEmpty,
+      );
     });
 
     test(
