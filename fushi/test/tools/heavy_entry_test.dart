@@ -17,6 +17,8 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_peaks.dart';
+import '../../tool/test_flow/heavy_analyze_split.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart';
 
@@ -127,6 +129,103 @@ void main() {
         '${tmp.path}/heavy/history.jsonl',
       ).readAsLinesSync();
       expect(jsonDecode(history.last), containsPair('exit', 0));
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+
+  test(
+    'analyze labels count paths, preserve split names, and avoid guessing unsupported flags',
+    () {
+      expect(
+        heavyAnalyzeLabel(<String>['dart', 'analyze', 'a.dart']),
+        'dart analyze a.dart',
+      );
+      expect(
+        heavyAnalyzeLabel(<String>[
+          'flutter',
+          'analyze',
+          '--no-pub',
+          'tool',
+        ], part: 'tool'),
+        'flutter analyze --no-pub tool [tool]',
+      );
+      expect(
+        heavyAnalyzeLabel(<String>[
+          'dart',
+          'analyze',
+          'a.dart',
+          '--fatal-infos',
+          'lib',
+        ]),
+        'dart analyze a.dart … [2 paths]',
+      );
+      expect(
+        heavyAnalyzeLabel(<String>[
+          'dart',
+          'analyze',
+          '--format',
+          'json',
+          'lib',
+        ]),
+        'dart analyze --format … [2 more args]',
+      );
+    },
+  );
+
+  test(
+    'BUG-6156: an explicit local cap overrides the daemon booking without inventing a measured peak',
+    () async {
+      final SchedPeakStore store = SchedPeakStore(
+        Directory('${tmp.path}/heavy'),
+      );
+      for (int i = 0; i < 5; i++) {
+        store.append((
+          node: 'local',
+          memKey: 'analyze',
+          peakMb: 18000,
+          overCapMb: null,
+          units: 1,
+          endedUs: DateTime.now().microsecondsSinceEpoch,
+        ));
+      }
+      final SchedDaemon d = await startDaemon();
+      expect(
+        d.debugWorld().nodes.first.measuredMb['analyze'],
+        greaterThan(18000),
+      );
+      final String cwd = '${tmp.path}/plain';
+      for (final String file in <String>['a.dart', 'b.dart']) {
+        File('$cwd/$file').writeAsStringSync('void main() {}\n');
+      }
+      final ProcessResult r = await run(<String>[
+        '--here',
+        '--cap-mb=4096',
+        '--',
+        'dart',
+        'analyze',
+        'a.dart',
+        'b.dart',
+      ], cwd);
+      expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+      final Map<String, Object?> task =
+          jsonDecode(
+                File(
+                  '${tmp.path}/heavy/sched/tasks.jsonl',
+                ).readAsLinesSync().last,
+              )
+              as Map<String, Object?>;
+      expect(task['memMb'], 4096);
+      expect(task['label'], contains('a.dart … [2 paths]'));
+      final Map<String, Object?> record =
+          jsonDecode(
+                File('${tmp.path}/heavy/history.jsonl').readAsLinesSync().last,
+              )
+              as Map<String, Object?>;
+      expect(record['bookMb'], 4096);
+      expect(record['capMb'], 4096);
+      expect(record['peakMb'], task['peakMb']);
+      expect(record['peakMb'], isNot(4096));
+      if (Platform.isWindows) expect(record['peakMb'], isPositive);
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );

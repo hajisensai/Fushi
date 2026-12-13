@@ -208,6 +208,11 @@ Future<void> main(List<String> args) async {
     exit(kHeavyCannotStartExit);
   }
   final int? capOverride = _intArg(own, '--cap-mb=');
+  if (own.any((String arg) => arg.startsWith('--cap-mb=')) &&
+      (capOverride == null || capOverride <= 0)) {
+    stderr.writeln('heavy: --cap-mb must be a positive integer');
+    exit(kHeavyUsageExit);
+  }
   // What the kind (a test: what it compiles, heavy_budget.dart testBookMb)
   // books by itself, and what runs of that class peaked at on this machine
   // when enough of them are on record (heavy_history.dart
@@ -265,9 +270,9 @@ Future<void> main(List<String> args) async {
   // A part of a split analyze says which (heavy_analyze_split.dart): in
   // --status and the scheduler's lines they are otherwise all alike.
   final String? part = Platform.environment[kHeavyAnalyzePartEnv];
-  final String label =
-      '${command.take(3).join(' ')}'
-      '${part == null || part.isEmpty ? '' : ' [$part]'}';
+  final String label = classified.kind == HeavyKind.analyze
+      ? heavyAnalyzeLabel(command, part: part)
+      : command.take(3).join(' ');
   final ({String key, String tree})? cache = await _resultCacheKey(
     kind: classified.kind,
     argv: sdk.command,
@@ -303,7 +308,10 @@ Future<void> main(List<String> args) async {
     // A tool that caps its own commands is not capped as a whole: it is
     // the one watching them (heavy_budget.dart capsItsOwnCommands).
     commandCapMb: classified.capsItsOwnCommands ? null : book.capMb,
-    bookMeasured: book.measured,
+    // BUG-6156: on the existing wire this flag makes the client's local
+    // booking authoritative. An explicit limit has the same precedence as
+    // a measured booking. Only the actual step peak goes into the journal.
+    bookMeasured: capOverride != null || book.measured,
     memScope: memScope,
     remoteTestMemScope: testPlan?.remoteMemScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
@@ -384,10 +392,8 @@ class _Heavy {
   /// it (test_flow/heavy_job.dart joinHeavyJob).
   final int? commandCapMb;
 
-  /// [need]'s booking is what runs of this class measured here
-  /// (heavy_history.dart heavyMeasuredBookMb), not an estimate: the
-  /// scheduler then holds it to this machine's budget (sched_model.dart
-  /// schedBookMbOn).
+  /// The scheduler must use the supplied local booking (measured here or
+  /// explicitly set by --cap-mb) instead of estimating it again by kind.
   final bool bookMeasured;
 
   /// What part of its kind this run is, for memory (heavy_offload.dart

@@ -56,7 +56,38 @@
 import 'dart:io';
 
 import 'dist_plan.dart'
-    show DistAnalyze, DistAnalyzeJob, DistAnalyzeParse, parseDistAnalyze;
+    show
+        DistAnalyze,
+        DistAnalyzeJob,
+        DistAnalyzeParse,
+        kDistAnalyzeOptions,
+        parseDistAnalyze;
+
+/// A compact queue/history label. A prefix of three words alone made an
+/// analyze of 29 paths look like one file. Count only arguments we know
+/// are paths: an unfamiliar option may consume the next argument.
+String heavyAnalyzeLabel(List<String> command, {String? part}) {
+  final String suffix = part == null || part.isEmpty ? '' : ' [$part]';
+  if (command.length <= 3) return '${command.join(' ')}$suffix';
+  final Iterable<String> args = command.skip(2);
+  if (command[1] != 'analyze' ||
+      args.any(
+        (String a) =>
+            a.startsWith('-') &&
+            a != '--no-pub' &&
+            !kDistAnalyzeOptions.contains(a),
+      )) {
+    return '${command.take(3).join(' ')} … [${command.length - 3} more args]$suffix';
+  }
+  final List<String> paths = args
+      .where((String a) => !a.startsWith('-'))
+      .toList();
+  if (paths.length <= 1) return '${command.join(' ')}$suffix';
+  final String head = command
+      .take(command.indexOf(paths.first, 2) + 1)
+      .join(' ');
+  return '$head … [${paths.length} paths]$suffix';
+}
 
 /// The analyze part [part] (a top-level directory of [whole]'s package) runs
 /// as its own heavy run (heavy.dart _splitAnalyze: `<whole's command>
