@@ -886,10 +886,12 @@ wp_report() { ( trap '' PIPE; echo "$1" >&2 2> /dev/null ); }
 # WP_EXIT on stdout -- the last thing there, after all the work printed --
 # when the scheduler sent a nonce, with what wp_work_end found about how the
 # work ended (wp_end_fields). Quietly when the session is gone (as
-# wp_report).
+# wp_report). Own the line boundary too: a stopped analyzer can leave
+# "Analyzing ..." without a final newline. If the work did finish its line,
+# the extra empty line is ordinary output, never part of the exit report.
 wp_exit() {
   [ -z "$WP_EXIT_NONCE" ] ||
-    ( trap '' PIPE; echo "$WP_EXIT $WP_EXIT_NONCE $1${wp_end_fields:-}" 2> /dev/null )
+    ( trap '' PIPE; printf '\n%s\n' "$WP_EXIT $WP_EXIT_NONCE $1${wp_end_fields:-}" 2> /dev/null )
   exit "$1"
 }
 
