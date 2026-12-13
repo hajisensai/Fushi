@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 982 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 992 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -50,7 +50,6 @@ How to read this:
 | `general.discord_presence_kind_game` | Visual novels | 视觉小说 | Share these activities | bool |  | `true` |  |
 | `general.discord_presence_kind_review` | Flashcard review | 闪卡复习 | Share these activities | bool |  | `true` |  |
 | `system.low_memory_mode` | Low memory mode | 小内存模式 | Performance and getting started | bool |  | `false` | Reduce cache and memory usage for low-end devices. Some changes take effect after restart. |
-| `system.recommended_pack_download` | Recommended pack | 推荐包 | Performance and getting started | custom |  |  | Japanese dictionaries, pitch accent, word frequency and JA/EN pronunciation audio in one download. Learning another language? Skip this and import your own dictionaries. |
 | `appearance.steam_shortcut` | Add to Steam | 添加到 Steam | Performance and getting started | action |  |  | Show Fushi in your Steam library, so you can start it in Steam Deck Game Mode · *destructive* |
 | `appearance.steam_shortcut_remove` | Remove from Steam | 从 Steam 移除 | Performance and getting started | action |  |  | Removes Fushi's entry and artwork from your Steam library · *destructive* |
 
@@ -525,30 +524,33 @@ How to read this:
 | `music.acoustid_api_key` | AcoustID API key | AcoustID API key | Library identification | secret |  |  | Built in; enter your own AcoustID application key to override it. Only the fingerprint and duration are sent. · *user only* |
 | `music.vgmdb` | VGMdb lookup | VGMdb 补充 | Library identification | bool |  | `false` | Community mirror without an official API; queried slowly, by catalog number only |
 | `music.identify_library` | Identify library | 识别整个曲库 | Library identification | action |  |  | MusicBrainz, at most one request per second |
-| `music.lyrics_online` | Online lyrics (LRCLIB) | 在线歌词（LRCLIB） | Lyrics | bool |  | `true` | When no local lyrics exist, match title, artist, album and duration on LRCLIB |
-| `music.lyrics_lookup_pause` | Pause while looking up words | 查词时暂停 | Lyrics | bool |  | `true` | Pause playback while looking up a word on the lyrics page; resume when the popup closes |
-| `music.lyrics_blur_inactive` | Blur surrounding lines | 模糊非当前行 | Lyrics | bool |  | `true` | Softly blur lyric lines other than the current one. Turn off to keep the previous and next lines sharp |
-| `music.lyrics_show_translation` | Show translation | 显示翻译 | Lyrics | bool |  | `true` | Show the translated line under each lyric. Turn off to see the original only |
-| `music.lyrics_show_romanization` | Show romanization | 显示罗马音 | Lyrics | bool |  | `true` | Show the romanized reading under each lyric |
-| `music.lyrics_show_ruby` | Show furigana | 显示注音 | Lyrics | bool |  | `true` | Show readings that come with the lyrics source. Readings are never generated |
-| `music.desktop_lyrics` | Desktop lyrics | 桌面歌词 | Lyrics | bool |  | `false` | Show the current lyric line in a floating always-on-top window while music plays |
-| `music.lyrics_media_session` | Lyrics on the lock screen | 锁屏显示歌词 | Lyrics | bool |  | `true` | Show the current line as the subtitle of the media notification and lock screen |
-| `music.karaoke_ass_render` | ASS karaoke subtitles | ASS 卡拉 OK 字幕 | Lyrics | choice | `auto`, `original`, `structured` | `auto` | Automatic: subtitles with effects render as authored; plain karaoke timing uses synced lyrics. |
-| `music.lyrics_mv_backdrop` | Show the MV behind lyrics | 有 MV 时背景放 MV | Lyrics page background | bool |  | `true` | When the track has a local MV (bound, found next to it or on a nearby Blu-ray), the lyrics page and lyric animations play it muted behind the lyrics, aligned to the library audio. Turn off to always use the animated background. |
-| `music.lyrics_backdrop_animate` | Background motion | 背景动效 | Lyrics page background | choice | `true`, `false` | `true` |  |
-| `music.lyrics_backdrop_style` | Fluid style | 流体样式 | Lyrics page background | choice | `pixi`, `meshGradient`, `classic` | `pixi` | Switch the fluid background algorithm of the lyrics page |
-| `music.lyrics_backdrop_saturation` | Background saturation | 背景饱和度 | Lyrics page background | number | 50.0 – 200.0 | `100.0` | Saturation of the lyrics page's fluid background; adjust it if the lyrics are hard to read on a background that is too bright or too dark |
-| `music.visualizer_mode` | Animated lyrics style | 歌词动画样式 | Lyrics page background | choice | `luminous`, `mindscape`, `fume`, `partita`, `cappella`, `claddagh`, `monet`, `diorama`, `pendolo`, `sonnet`, `tempera`, `lumiere`, `nebbia`, `metaphor`, `hanabi`, `machi`, `tilt`, `still` | `luminous` |  |
-| `music.visualizer_random` | Random style for each song | 每首歌随机样式 | Lyrics page background | bool |  | `false` | Switches to a different animation style when the song changes |
-| `music.visualizer_ai_theme_auto` | Generate AI theme automatically | 自动生成 AI 主题 | Lyrics page background | bool |  | `false` | When the lyric animation opens on a song that has none yet. Needs an AI provider for this feature. |
-| `music.visualizer_intensity` | Animation intensity | 动画强度 | Lyrics page background | choice | `calm`, `normal`, `chaotic` | `normal` | How lively lyric animations move; an AI theme can override it per song |
-| `music.visualizer_background` | Animation background | 动画背景 | Lyrics page background | choice | `fluid`, `solid`, `common`, `monet`, `nomand`, `latent`, `url`, `sora` | `fluid` | Background drawn under lyric animation styles that use the shared background |
-| `music.visualizer_font_scale` | Animated lyrics text size | 歌词动画字号 | Lyrics page background | number | 60.0 – 200.0 | `100.0` |  |
-| `music.visualizer_subtitle_hide` | Hide animated lyrics subtitles | 隐藏歌词动画副字幕 | Lyrics page background | bool |  | `false` | Hides translations and the next-line preview |
-| `music.visualizer_subtitle_content` | Animated lyrics subtitle content | 歌词动画副字幕内容 | Lyrics page background | choice | `translation`, `romanization`, `both`, `none` | `translation` | What the line under the lyrics shows |
-| `music.visualizer_subtitle_font_scale` | Animated lyrics subtitle size | 歌词动画副字幕字号 | Lyrics page background | number | 60.0 – 200.0 | `100.0` |  |
-| `music.visualizer_subtitle_font` | Animated lyrics subtitle font | 歌词动画副字幕字体 | Lyrics page background | choice | `inherit`, `sans`, `serif`, `mono` | `inherit` |  |
-| `music.visualizer_models` | Audio analysis models | 音频分析模型 | Lyrics page background | action |  |  | Beat and drum detection for lyric animations; optional download |
+| `music.lyrics_show_translation` | Show translation | 显示翻译 | Lyrics › Lyrics › Extra lines | bool |  | `true` | Show the translated line under each lyric. Turn off to see the original only |
+| `music.lyrics_show_romanization` | Show romanization | 显示罗马音 | Lyrics › Lyrics › Extra lines | bool |  | `true` | Show the romanized reading under each lyric |
+| `music.lyrics_show_ruby` | Show furigana | 显示注音 | Lyrics › Lyrics › Extra lines | bool |  | `true` | Show readings that come with the lyrics source. Readings are never generated |
+| `music.lyrics_font_scale` | Lyrics text size | 歌词字号 | Lyrics › Lyrics › Layout | number | 70.0 – 160.0 | `100.0` |  |
+| `music.lyrics_align` | Alignment | 对齐 | Lyrics › Lyrics › Layout | choice | `start`, `center` | `start` | Left keeps duet lines on their singer's side |
+| `music.lyrics_inactive_lines` | Other lines | 非当前行 | Lyrics › Lyrics › Layout | choice | `clear`, `blur`, `hidden` | `blur` | How the lines around the current one look (MV page too); blur turns clear with high contrast or reduced motion |
+| `music.lyrics_syllable_highlight` | Word-by-word highlight | 逐字高亮 | Lyrics › Lyrics › Layout | bool |  | `true` | When lyrics have word timing, light up each word as it is sung; off lights the whole line at once |
+| `music.desktop_lyrics` | Desktop lyrics | 桌面歌词 | Lyrics › Lyrics › Elsewhere | bool |  | `false` | Show the current lyric line in a floating always-on-top window while music plays |
+| `music.lyrics_media_session` | Lyrics on the lock screen | 锁屏显示歌词 | Lyrics › Lyrics › Elsewhere | bool |  | `true` | Show the current line as the subtitle of the media notification and lock screen |
+| `music.lyrics_backdrop_kind` | Background | 背景 | Lyrics › Lyrics › Lyrics page background | choice | `mv`, `fluid`, `cover` | `mv` | The MV plays only for tracks that have one; other tracks use the fluid style below |
+| `music.lyrics_backdrop_animate` | Background motion | 背景动效 | Lyrics › Lyrics › Lyrics page background | choice | `true`, `false` | `true` |  |
+| `music.lyrics_backdrop_style` | Fluid style | 流体样式 | Lyrics › Lyrics › Lyrics page background | choice | `pixi`, `meshGradient`, `classic` | `pixi` | Switch the fluid background algorithm of the lyrics page |
+| `music.lyrics_backdrop_saturation` | Background saturation | 背景饱和度 | Lyrics › Lyrics › Lyrics page background | number | 50.0 – 200.0 | `100.0` | Saturation of the lyrics page's fluid background; adjust it if the lyrics are hard to read on a background that is too bright or too dark |
+| `music.visualizer_mode` | Animated lyrics style | 歌词动画样式 | Lyrics › Lyrics › Animation | choice | `luminous`, `mindscape`, `fume`, `partita`, `cappella`, `claddagh`, `monet`, `diorama`, `pendolo`, `sonnet`, `tempera`, `lumiere`, `nebbia`, `metaphor`, `hanabi`, `machi`, `tilt`, `still` | `luminous` |  |
+| `music.visualizer_random` | Random style for each song | 每首歌随机样式 | Lyrics › Lyrics › Animation | bool |  | `false` | Switches to a different animation style when the song changes |
+| `music.visualizer_ai_theme_auto` | Generate AI theme automatically | 自动生成 AI 主题 | Lyrics › Lyrics › Animation | bool |  | `false` | When the lyric animation opens on a song that has none yet. Needs an AI provider for this feature. |
+| `music.visualizer_intensity` | Animation intensity | 动画强度 | Lyrics › Lyrics › Animation | choice | `calm`, `normal`, `chaotic` | `normal` | How lively lyric animations move; an AI theme can override it per song |
+| `music.visualizer_background` | Animation background | 动画背景 | Lyrics › Lyrics › Animation | choice | `fluid`, `solid`, `common`, `monet`, `nomand`, `latent`, `url`, `sora` | `fluid` | Background drawn under lyric animation styles that use the shared background |
+| `music.visualizer_font_scale` | Animated lyrics text size | 歌词动画字号 | Lyrics › Lyrics › Animation | number | 60.0 – 200.0 | `100.0` |  |
+| `music.visualizer_models` | Audio analysis models | 音频分析模型 | Lyrics › Lyrics › Animation | action |  |  | Beat and drum detection for lyric animations; optional download |
+| `music.visualizer_subtitle_hide` | Hide animated lyrics subtitles | 隐藏歌词动画副字幕 | Lyrics › Lyrics › Subtitles | bool |  | `false` | Hides translations and the next-line preview |
+| `music.visualizer_subtitle_content` | Animated lyrics subtitle content | 歌词动画副字幕内容 | Lyrics › Lyrics › Subtitles | choice | `translation`, `romanization`, `both`, `none` | `translation` | What the line under the lyrics shows |
+| `music.visualizer_subtitle_font_scale` | Animated lyrics subtitle size | 歌词动画副字幕字号 | Lyrics › Lyrics › Subtitles | number | 60.0 – 200.0 | `100.0` |  |
+| `music.visualizer_subtitle_font` | Animated lyrics subtitle font | 歌词动画副字幕字体 | Lyrics › Lyrics › Subtitles | choice | `inherit`, `sans`, `serif`, `mono` | `inherit` |  |
+| `music.lyrics_online` | Online lyrics (LRCLIB) | 在线歌词（LRCLIB） | Lyrics › Lyrics › Sources | bool |  | `true` | When no local lyrics exist, match title, artist, album and duration on LRCLIB |
+| `music.lyrics_lookup_pause` | Pause while looking up words | 查词时暂停 | Lyrics › Lyrics › Behavior | bool |  | `true` | Pause playback while looking up a word on the lyrics page; resume when the popup closes |
+| `music.karaoke_ass_render` | ASS karaoke subtitles | ASS 卡拉 OK 字幕 | Lyrics › Lyrics › Behavior | choice | `auto`, `original`, `structured` | `auto` | Automatic: subtitles with effects render as authored; plain karaoke timing uses synced lyrics. |
 | `music.effects.enabled` | Enable audio effects | 启用音效 | Audio effects | bool |  | `false` |  |
 | `music.effects.preset` | Preset | 预设 | Audio effects | choice | `custom`, `flat`, `pop`, `rock`, `classical`, `jazz`, `vocal`, `electronic`, `bassBoost`, `trebleBoost`, `headphones`, `smallSpeakers` | `flat` |  |
 | `music.effects.preamp` | Preamp | 前级 | Audio effects | number | -12.0 – 12.0 | `0.0` |  |
@@ -942,6 +944,7 @@ How to read this:
 | `sync.audiobook_files` | Upload audiobook files | 上传有声书文件 | What to sync | bool |  | `false` | Audio and subtitles can be large. |
 | `sync.show_remote_entries` | Show remote entries | 显示远端条目 | Remote entries | bool |  | `true` | Show books and videos that exist on the Fushi Interconnect server or the cloud as placeholder cards you can download or stream. |
 | `sync.auto_sync` | Auto sync | 自动同步 | When to sync | bool |  | `false` | Cloud sync only. Fushi Interconnect has its own auto sync switch on the Interconnect page |
+| `sync.srs_auto_sync` | Auto-sync review data | 自动同步复习数据 | When to sync | bool |  | `true` | When off, review data only syncs when you tap Sync now in the deck list or open the Review tab. |
 | `sync.server_mode_note` | This device is a sync server | 本机作为同步服务端 | When to sync | status |  |  | Connected clients start the sync — no manual sync needed here. |
 | `sync.sync_now` | sync.sync_now | sync.sync_now | When to sync | custom |  |  |  |
 | `sync.compare` | Compare data | 对比数据 | When to sync | action |  |  | Compare this device with the cloud item by item, then decide which side wins |
@@ -954,6 +957,13 @@ How to read this:
 | `sync.backup_import` | sync.backup_import | sync.backup_import | Local backup | custom |  |  |  |
 | `sync.backup_merge_settings` | Include settings when merging a backup | 合并导入时包含设置 | Local backup | bool |  | `false` | Merge the backup's portable preferences too, keeping whichever side changed each setting more recently. Device paths, window layout, platform-only options and external tool connections are never imported. |
 | `sync.hoshi_import` | Third-party import | 第三方导入 | Local backup | action |  |  | Import books, reading positions and statistics from another reader's library backup, such as a Hoshi Reader .hoshi file |
+| `sync.auto_backup.interval` | Frequency | 备份频率 | Automatic backup | choice | `off`, `daily`, `every3Days`, `weekly` | `daily` | Saved as restore points on this device. Skipped when nothing has changed. |
+| `sync.auto_backup.time` | Preferred time | 偏好时间 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.contents` | Files to include | 要带上的文件 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.srs_media` | Include review media | 包含复习媒体 | Automatic backup | bool |  | `false` | Card images and audio. Can make each backup much larger. |
+| `sync.auto_backup.folder` | Backup folder | 备份位置 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.status` | Back up now | 立即备份 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.restore_points` | Restore points | 还原点 | Automatic backup | action |  |  | Copies Fushi saved before updates and imports, and by automatic backup |
 
 ## Fushi Interconnect (Fushi 互联)
 
@@ -972,12 +982,12 @@ How to read this:
 | `interconnect.source_share_host` | Share sources with my devices | 把来源共享给我的设备 | Devices › Host service › Paired devices can… | bool |  | `true` | Paired devices marked as yours get the servers and plugins you choose below, including their passwords and API keys, over the encrypted connection. |
 | `interconnect.source_share_items.list` | interconnect.source_share_items.list | interconnect.source_share_items.list | Devices › Host service › Paired devices can… › Choose what to share | custom |  |  |  |
 | `interconnect.remote_update_host` | Update this device remotely | 远程更新本机 | Devices › Host service › Paired devices can… | bool |  | `false` | Paired devices can see this app's version and start an update here, on the local network or remotely. On Android you still confirm the install on this device. |
+| `interconnect.network_check` | Network check | 网络检测 | Devices | action |  |  | Which address of each device works, IPv6 / public IPv4, and whether you can reach home from outside |
 | `interconnect.download_tasks` | Interconnect downloads | 互联下载 | Interconnect features | action |  |  | Pause, resume or cancel downloads from paired devices |
 | `interconnect.game_stream` | Join game stream | 加入游戏串流 | Interconnect features | action |  |  | Stream a paired PC's game screen to this device |
 | `interconnect.share_statistics` | Share statistics | 共享统计 | Two-way sharing | bool |  | `true` | Reading and watching time, character counts, lookup and mining counters |
 | `interconnect.share_favorites` | Share favorites | 共享收藏夹 | Two-way sharing | bool |  | `true` | Favorite words and sentences, including un-favoriting |
 | `interconnect.auto_sync` | Auto sync | 自动同步 | Two-way sharing | bool |  | `true` | Merge progress, statistics, favorites and collections when the app opens, goes to the background, and periodically while it runs. |
-| `sync.srs_auto_sync` | Auto-sync review data | 自动同步复习数据 | Two-way sharing | bool |  | `true` | When off, review data only syncs when you tap Sync now in the deck list or open the Review tab. |
 | `interconnect.upload_content` | Upload book files | 上传书籍文件 | Upload to peer | bool |  | `false` | Sync this device's books and reading content up to the interconnect peer. |
 | `interconnect.upload_manga_content` | Upload manga files | 上传漫画文件 | Upload to peer | bool |  | `false` | Sync this device's manga up to the interconnect peer. |
 | `interconnect.upload_audiobook_files` | Upload audiobook files | 上传有声书文件 | Upload to peer | bool |  | `false` | Sync this device's audiobook audio and subtitle packages up to the interconnect peer (large). |
@@ -1005,7 +1015,7 @@ How to read this:
 | `storage.cli.bundled` | Bundled components | 随包组件 |  | list |  |  |  |
 | `sync.data_storage_location` | sync.data_storage_location | sync.data_storage_location | Data storage location | custom |  |  | *only on windows, macos* |
 | `storage.db_check` | Check database | 检查数据库 | Database maintenance | action |  |  | Check integrity, repair known damaged data and compact. A full backup is made first. · *destructive* |
-| `storage.library_recovery` | Recover library | 恢复书库 | Database maintenance | action |  |  | Restore books from the snapshot taken before an overwrite import, or re-register book folders left on disk |
+| `storage.library_recovery` | Recover library | 恢复书库 | Database maintenance | action |  |  | Restore points saved before updates and imports and by automatic backup, or re-register book folders left on disk |
 | `storage.srs_retained_copy` | Delete old-version retained copy | 删除旧版本保留副本 | Database maintenance | action |  |  | The review library from before the upgrade, kept so you can go back to the old version. It still holds the original text of anything purged since the upgrade. · *destructive* |
 | `storage.srs_retained_copy_unreadable` | Old-version retained copy is damaged | 旧版本保留副本已损坏 | Database maintenance | status |  |  | The review library from before the upgrade is no longer a readable file, so it can no longer be used to go back to the old version. Your current review data is not affected. |
 

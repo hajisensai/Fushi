@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 982,
+ "count": 992,
  "settings": [
   {
    "key": "appearance.language",
@@ -986,23 +986,6 @@
     "zh-CN": "减少缓存和内存使用，适合低端设备。部分更改需重启后生效。"
    },
    "default": false
-  },
-  {
-   "key": "system.recommended_pack_download",
-   "kind": "custom",
-   "type": "custom",
-   "title": {
-    "en": "Recommended pack",
-    "zh-CN": "推荐包"
-   },
-   "path": {
-    "en": "General › Performance and getting started",
-    "zh-CN": "通用 › 性能与上手"
-   },
-   "description": {
-    "en": "Japanese dictionaries, pitch accent, word frequency and JA/EN pronunciation audio in one download. Learning another language? Skip this and import your own dictionaries.",
-    "zh-CN": "一次下载装好日语词典、音调、词频和日/英发音音频。学其他语言可跳过，自行导入词典。"
-   }
   },
   {
    "key": "appearance.steam_shortcut",
@@ -12297,60 +12280,6 @@
    "runnable": true
   },
   {
-   "key": "music.lyrics_online",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Online lyrics (LRCLIB)",
-    "zh-CN": "在线歌词（LRCLIB）"
-   },
-   "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
-   },
-   "description": {
-    "en": "When no local lyrics exist, match title, artist, album and duration on LRCLIB",
-    "zh-CN": "本地没有歌词时，按标题、艺人、专辑与时长在 LRCLIB 精确匹配"
-   },
-   "default": true
-  },
-  {
-   "key": "music.lyrics_lookup_pause",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Pause while looking up words",
-    "zh-CN": "查词时暂停"
-   },
-   "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
-   },
-   "description": {
-    "en": "Pause playback while looking up a word on the lyrics page; resume when the popup closes",
-    "zh-CN": "在歌词页查词时暂停播放，关掉弹窗后继续"
-   },
-   "default": true
-  },
-  {
-   "key": "music.lyrics_blur_inactive",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Blur surrounding lines",
-    "zh-CN": "模糊非当前行"
-   },
-   "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
-   },
-   "description": {
-    "en": "Softly blur lyric lines other than the current one. Turn off to keep the previous and next lines sharp",
-    "zh-CN": "歌词（含 MV 页）中当前行以外的歌词轻微模糊；关闭后上一句和下一句保持清晰"
-   },
-   "default": true
-  },
-  {
    "key": "music.lyrics_show_translation",
    "kind": "value",
    "type": "bool",
@@ -12359,8 +12288,8 @@
     "zh-CN": "显示翻译"
    },
    "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
+    "en": "Music › Lyrics › Lyrics › Extra lines",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 附加行"
    },
    "description": {
     "en": "Show the translated line under each lyric. Turn off to see the original only",
@@ -12377,8 +12306,8 @@
     "zh-CN": "显示罗马音"
    },
    "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
+    "en": "Music › Lyrics › Lyrics › Extra lines",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 附加行"
    },
    "description": {
     "en": "Show the romanized reading under each lyric",
@@ -12395,12 +12324,121 @@
     "zh-CN": "显示注音"
    },
    "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
+    "en": "Music › Lyrics › Lyrics › Extra lines",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 附加行"
    },
    "description": {
     "en": "Show readings that come with the lyrics source. Readings are never generated",
     "zh-CN": "显示歌词源自带的注音，不会自动生成"
+   },
+   "default": true
+  },
+  {
+   "key": "music.lyrics_font_scale",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Lyrics text size",
+    "zh-CN": "歌词字号"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Layout",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 排版"
+   },
+   "min": 70.0,
+   "max": 160.0,
+   "default": 100.0
+  },
+  {
+   "key": "music.lyrics_align",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Alignment",
+    "zh-CN": "对齐"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Layout",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 排版"
+   },
+   "description": {
+    "en": "Left keeps duet lines on their singer's side",
+    "zh-CN": "靠左时对唱歌词按演唱者分左右"
+   },
+   "options": [
+    {
+     "value": "start",
+     "label": {
+      "en": "Left",
+      "zh-CN": "左"
+     }
+    },
+    {
+     "value": "center",
+     "label": {
+      "en": "Center",
+      "zh-CN": "中"
+     }
+    }
+   ],
+   "default": "start"
+  },
+  {
+   "key": "music.lyrics_inactive_lines",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Other lines",
+    "zh-CN": "非当前行"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Layout",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 排版"
+   },
+   "description": {
+    "en": "How the lines around the current one look (MV page too); blur turns clear with high contrast or reduced motion",
+    "zh-CN": "当前行以外的歌词怎么显示（含 MV 页）；开了高对比度或减弱动态效果时模糊自动变清晰"
+   },
+   "options": [
+    {
+     "value": "clear",
+     "label": {
+      "en": "Clear",
+      "zh-CN": "清晰"
+     }
+    },
+    {
+     "value": "blur",
+     "label": {
+      "en": "Blur",
+      "zh-CN": "模糊"
+     }
+    },
+    {
+     "value": "hidden",
+     "label": {
+      "en": "Hidden",
+      "zh-CN": "隐藏"
+     }
+    }
+   ],
+   "default": "blur"
+  },
+  {
+   "key": "music.lyrics_syllable_highlight",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Word-by-word highlight",
+    "zh-CN": "逐字高亮"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Layout",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 排版"
+   },
+   "description": {
+    "en": "When lyrics have word timing, light up each word as it is sung; off lights the whole line at once",
+    "zh-CN": "歌词带逐字时间轴时按字点亮；关掉则当前行整行一起亮"
    },
    "default": true
   },
@@ -12413,8 +12451,8 @@
     "zh-CN": "桌面歌词"
    },
    "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
+    "en": "Music › Lyrics › Lyrics › Elsewhere",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 其它位置"
    },
    "description": {
     "en": "Show the current lyric line in a floating always-on-top window while music plays",
@@ -12431,8 +12469,8 @@
     "zh-CN": "锁屏显示歌词"
    },
    "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
+    "en": "Music › Lyrics › Lyrics › Elsewhere",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 其它位置"
    },
    "description": {
     "en": "Show the current line as the subtitle of the media notification and lock screen",
@@ -12441,63 +12479,45 @@
    "default": true
   },
   {
-   "key": "music.karaoke_ass_render",
+   "key": "music.lyrics_backdrop_kind",
    "kind": "value",
    "type": "choice",
    "title": {
-    "en": "ASS karaoke subtitles",
-    "zh-CN": "ASS 卡拉 OK 字幕"
+    "en": "Background",
+    "zh-CN": "背景"
    },
    "path": {
-    "en": "Music › Lyrics",
-    "zh-CN": "音乐 › 歌词"
+    "en": "Music › Lyrics › Lyrics › Lyrics page background",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 歌词页背景"
    },
    "description": {
-    "en": "Automatic: subtitles with effects render as authored; plain karaoke timing uses synced lyrics.",
-    "zh-CN": "自动：带特效的原样渲染，纯逐字时间走逐字歌词"
+    "en": "The MV plays only for tracks that have one; other tracks use the fluid style below",
+    "zh-CN": "MV 只在曲目有本机 MV 时播放，其余曲目用下面的流体样式"
    },
    "options": [
     {
-     "value": "auto",
+     "value": "mv",
      "label": {
-      "en": "Automatic",
-      "zh-CN": "自动"
+      "en": "MV",
+      "zh-CN": "MV"
      }
     },
     {
-     "value": "original",
+     "value": "fluid",
      "label": {
-      "en": "As authored (ASS)",
-      "zh-CN": "原样渲染"
+      "en": "Fluid",
+      "zh-CN": "流体"
      }
     },
     {
-     "value": "structured",
+     "value": "cover",
      "label": {
-      "en": "Synced lyrics",
-      "zh-CN": "逐字歌词"
+      "en": "Cover",
+      "zh-CN": "封面"
      }
     }
    ],
-   "default": "auto"
-  },
-  {
-   "key": "music.lyrics_mv_backdrop",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Show the MV behind lyrics",
-    "zh-CN": "有 MV 时背景放 MV"
-   },
-   "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
-   },
-   "description": {
-    "en": "When the track has a local MV (bound, found next to it or on a nearby Blu-ray), the lyrics page and lyric animations play it muted behind the lyrics, aligned to the library audio. Turn off to always use the animated background.",
-    "zh-CN": "曲目有本机 MV（已绑定、同目录或附近蓝光盘里找到的）时，歌词页和全屏歌词动画的背景静音播放 MV，跟曲库音轨对齐；关掉则始终用动画背景。"
-   },
-   "default": true
+   "default": "mv"
   },
   {
    "key": "music.lyrics_backdrop_animate",
@@ -12508,8 +12528,8 @@
     "zh-CN": "背景动效"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Lyrics page background",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 歌词页背景"
    },
    "options": [
     {
@@ -12538,8 +12558,8 @@
     "zh-CN": "流体样式"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Lyrics page background",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 歌词页背景"
    },
    "description": {
     "en": "Switch the fluid background algorithm of the lyrics page",
@@ -12579,8 +12599,8 @@
     "zh-CN": "背景饱和度"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Lyrics page background",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 歌词页背景"
    },
    "description": {
     "en": "Saturation of the lyrics page's fluid background; adjust it if the lyrics are hard to read on a background that is too bright or too dark",
@@ -12599,8 +12619,8 @@
     "zh-CN": "歌词动画样式"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Animation",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
    },
    "options": [
     {
@@ -12741,8 +12761,8 @@
     "zh-CN": "每首歌随机样式"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Animation",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
    },
    "description": {
     "en": "Switches to a different animation style when the song changes",
@@ -12759,8 +12779,8 @@
     "zh-CN": "自动生成 AI 主题"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Animation",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
    },
    "description": {
     "en": "When the lyric animation opens on a song that has none yet. Needs an AI provider for this feature.",
@@ -12777,8 +12797,8 @@
     "zh-CN": "动画强度"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Animation",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
    },
    "description": {
     "en": "How lively lyric animations move; an AI theme can override it per song",
@@ -12818,8 +12838,8 @@
     "zh-CN": "动画背景"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Animation",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
    },
    "description": {
     "en": "Background drawn under lyric animation styles that use the shared background",
@@ -12894,12 +12914,30 @@
     "zh-CN": "歌词动画字号"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Animation",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
    },
    "min": 60.0,
    "max": 200.0,
    "default": 100.0
+  },
+  {
+   "key": "music.visualizer_models",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Audio analysis models",
+    "zh-CN": "音频分析模型"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Animation",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 动画"
+   },
+   "description": {
+    "en": "Beat and drum detection for lyric animations; optional download",
+    "zh-CN": "歌词动画用的节拍与鼓点识别模型，按需下载"
+   },
+   "hint": "模型下载 / 删除只在界面里做（带下载进度与确认）"
   },
   {
    "key": "music.visualizer_subtitle_hide",
@@ -12910,8 +12948,8 @@
     "zh-CN": "隐藏歌词动画副字幕"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Subtitles",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 字幕"
    },
    "description": {
     "en": "Hides translations and the next-line preview",
@@ -12928,8 +12966,8 @@
     "zh-CN": "歌词动画副字幕内容"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Subtitles",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 字幕"
    },
    "description": {
     "en": "What the line under the lyrics shows",
@@ -12976,8 +13014,8 @@
     "zh-CN": "歌词动画副字幕字号"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Subtitles",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 字幕"
    },
    "min": 60.0,
    "max": 200.0,
@@ -12992,8 +13030,8 @@
     "zh-CN": "歌词动画副字幕字体"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Subtitles",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 字幕"
    },
    "options": [
     {
@@ -13028,22 +13066,81 @@
    "default": "inherit"
   },
   {
-   "key": "music.visualizer_models",
-   "kind": "action",
-   "type": "action",
+   "key": "music.lyrics_online",
+   "kind": "value",
+   "type": "bool",
    "title": {
-    "en": "Audio analysis models",
-    "zh-CN": "音频分析模型"
+    "en": "Online lyrics (LRCLIB)",
+    "zh-CN": "在线歌词（LRCLIB）"
    },
    "path": {
-    "en": "Music › Lyrics page background",
-    "zh-CN": "音乐 › 歌词页背景"
+    "en": "Music › Lyrics › Lyrics › Sources",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 来源"
    },
    "description": {
-    "en": "Beat and drum detection for lyric animations; optional download",
-    "zh-CN": "歌词动画用的节拍与鼓点识别模型，按需下载"
+    "en": "When no local lyrics exist, match title, artist, album and duration on LRCLIB",
+    "zh-CN": "本地没有歌词时，按标题、艺人、专辑与时长在 LRCLIB 精确匹配"
    },
-   "hint": "模型下载 / 删除只在界面里做（带下载进度与确认）"
+   "default": true
+  },
+  {
+   "key": "music.lyrics_lookup_pause",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Pause while looking up words",
+    "zh-CN": "查词时暂停"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Behavior",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 行为"
+   },
+   "description": {
+    "en": "Pause playback while looking up a word on the lyrics page; resume when the popup closes",
+    "zh-CN": "在歌词页查词时暂停播放，关掉弹窗后继续"
+   },
+   "default": true
+  },
+  {
+   "key": "music.karaoke_ass_render",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "ASS karaoke subtitles",
+    "zh-CN": "ASS 卡拉 OK 字幕"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Behavior",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 行为"
+   },
+   "description": {
+    "en": "Automatic: subtitles with effects render as authored; plain karaoke timing uses synced lyrics.",
+    "zh-CN": "自动：带特效的原样渲染，纯逐字时间走逐字歌词"
+   },
+   "options": [
+    {
+     "value": "auto",
+     "label": {
+      "en": "Automatic",
+      "zh-CN": "自动"
+     }
+    },
+    {
+     "value": "original",
+     "label": {
+      "en": "As authored (ASS)",
+      "zh-CN": "原样渲染"
+     }
+    },
+    {
+     "value": "structured",
+     "label": {
+      "en": "Synced lyrics",
+      "zh-CN": "逐字歌词"
+     }
+    }
+   ],
+   "default": "auto"
   },
   {
    "key": "game.ingame_lookup",
@@ -19088,6 +19185,24 @@
    "default": false
   },
   {
+   "key": "sync.srs_auto_sync",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Auto-sync review data",
+    "zh-CN": "自动同步复习数据"
+   },
+   "path": {
+    "en": "Sync & backup › When to sync",
+    "zh-CN": "同步与备份 › 何时同步"
+   },
+   "description": {
+    "en": "When off, review data only syncs when you tap Sync now in the deck list or open the Review tab.",
+    "zh-CN": "关掉后，复习数据只在牌组列表点「立即同步」或打开复习页时同步。"
+   },
+   "default": true
+  },
+  {
    "key": "sync.server_mode_note",
    "kind": "status",
    "type": "status",
@@ -19288,6 +19403,142 @@
      "required": false
     }
    ]
+  },
+  {
+   "key": "sync.auto_backup.interval",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Frequency",
+    "zh-CN": "备份频率"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   },
+   "description": {
+    "en": "Saved as restore points on this device. Skipped when nothing has changed.",
+    "zh-CN": "以还原点的形式保存在本机；数据没变时跳过。"
+   },
+   "options": [
+    {
+     "value": "off",
+     "label": {
+      "en": "Off",
+      "zh-CN": "关闭"
+     }
+    },
+    {
+     "value": "daily",
+     "label": {
+      "en": "Daily",
+      "zh-CN": "每天"
+     }
+    },
+    {
+     "value": "every3Days",
+     "label": {
+      "en": "Every 3 days",
+      "zh-CN": "每 3 天"
+     }
+    },
+    {
+     "value": "weekly",
+     "label": {
+      "en": "Weekly",
+      "zh-CN": "每周"
+     }
+    }
+   ],
+   "default": "daily"
+  },
+  {
+   "key": "sync.auto_backup.time",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Preferred time",
+    "zh-CN": "偏好时间"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   }
+  },
+  {
+   "key": "sync.auto_backup.contents",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Files to include",
+    "zh-CN": "要带上的文件"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   }
+  },
+  {
+   "key": "sync.auto_backup.srs_media",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Include review media",
+    "zh-CN": "包含复习媒体"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   },
+   "description": {
+    "en": "Card images and audio. Can make each backup much larger.",
+    "zh-CN": "卡片图片与音频，会让每份备份大很多。"
+   },
+   "default": false
+  },
+  {
+   "key": "sync.auto_backup.folder",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Backup folder",
+    "zh-CN": "备份位置"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   }
+  },
+  {
+   "key": "sync.auto_backup.status",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Back up now",
+    "zh-CN": "立即备份"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   }
+  },
+  {
+   "key": "sync.auto_backup.restore_points",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Restore points",
+    "zh-CN": "还原点"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   },
+   "description": {
+    "en": "Copies Fushi saved before updates and imports, and by automatic backup",
+    "zh-CN": "Fushi 在更新前、导入前和自动备份时保存的副本"
+   },
+   "hint": "还原点要逐条确认，只在界面里做：设置 › 同步与备份 › 还原点"
   },
   {
    "key": "interconnect.enabled",
@@ -19505,6 +19756,24 @@
    "default": false
   },
   {
+   "key": "interconnect.network_check",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Network check",
+    "zh-CN": "网络检测"
+   },
+   "path": {
+    "en": "Fushi Interconnect › Devices",
+    "zh-CN": "Fushi 互联 › 设备"
+   },
+   "description": {
+    "en": "Which address of each device works, IPv6 / public IPv4, and whether you can reach home from outside",
+    "zh-CN": "看每台设备哪条地址通、本机有没有公网 IPv6 / IPv4、在外面能不能连回家"
+   },
+   "hint": "网络检测是交互页面：实时探测已配对设备与本机网络，并在页面里给出换地址确认与处理指南"
+  },
+  {
    "key": "interconnect.download_tasks",
    "kind": "action",
    "type": "action",
@@ -19591,24 +19860,6 @@
    "description": {
     "en": "Merge progress, statistics, favorites and collections when the app opens, goes to the background, and periodically while it runs.",
     "zh-CN": "打开应用、切到后台时以及运行中定期合并进度、统计、收藏夹与合集。"
-   },
-   "default": true
-  },
-  {
-   "key": "sync.srs_auto_sync",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Auto-sync review data",
-    "zh-CN": "自动同步复习数据"
-   },
-   "path": {
-    "en": "Fushi Interconnect › Two-way sharing",
-    "zh-CN": "Fushi 互联 › 双向共享"
-   },
-   "description": {
-    "en": "When off, review data only syncs when you tap Sync now in the deck list or open the Review tab.",
-    "zh-CN": "关掉后，复习数据只在牌组列表点「立即同步」或打开复习页时同步。"
    },
    "default": true
   },
@@ -19971,8 +20222,8 @@
     "zh-CN": "存储 › 数据库维护"
    },
    "description": {
-    "en": "Restore books from the snapshot taken before an overwrite import, or re-register book folders left on disk",
-    "zh-CN": "从覆盖导入前的快照恢复书库，或把盘上残留的书目录重新登记"
+    "en": "Restore points saved before updates and imports and by automatic backup, or re-register book folders left on disk",
+    "zh-CN": "更新前、导入前和自动备份保存的还原点，或把盘上残留的书目录重新登记"
    },
    "hint": "恢复书库要逐条确认，只在界面里做：设置 › 存储 › 恢复书库"
   },
