@@ -53,6 +53,8 @@ class DiscoveryArchiveExtractor {
       throw DiscoveryImportBlockedException(switch (e.failure) {
         ArchiveUnpackFailure.toolMissing =>
           DiscoveryImportBlocker.archiveToolMissing,
+        ArchiveUnpackFailure.toolOutdated =>
+          DiscoveryImportBlocker.archiveToolOutdated,
         ArchiveUnpackFailure.passwordRequired ||
         ArchiveUnpackFailure.passwordCancelled =>
           DiscoveryImportBlocker.archivePasswordRequired,

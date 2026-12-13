@@ -236,6 +236,7 @@
   "download_task_import_blocked_archive_failed": "Kon het archief niet uitpakken (het is mogelijk beschadigd of met een wachtwoord beveiligd)",
   "download_task_import_blocked_archive_password": "Het archief is met een wachtwoord beveiligd. Importeer het opnieuw en voer het wachtwoord in.",
   "download_task_import_blocked_archive_tool_missing": "Voor het uitpakken van dit archief is het 7-Zip-opdrachtregelprogramma nodig, dat niet is geïnstalleerd",
+  "download_task_import_blocked_archive_tool_outdated": "Extracting this archive needs 7-Zip 24.03 or newer, but the installed 7-Zip is too old. Update 7-Zip and try again",
   "download_task_import_blocked_archive_volumes": "Gesplitst archief is onvolledig: importeer het vanaf het eerste deel (.001) en houd alle delen in dezelfde map",
   "download_task_import_early": "Play while downloading",
   "download_task_import_early_finished": "Already downloaded; it will be added to the library as usual",
