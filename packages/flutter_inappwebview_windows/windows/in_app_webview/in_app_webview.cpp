@@ -583,13 +583,34 @@ namespace flutter_inappwebview_plugin
           }
           isLoading_ = true;
 
+          wil::unique_cotaskmem_string uri = nullptr;
+          std::optional<std::string> url = SUCCEEDED(args->get_Uri(&uri)) ? wide_to_utf8(uri.get()) : std::optional<std::string>{};
+
+          BOOL isUserInitiated;
+          if (FAILED(args->get_IsUserInitiated(&isUserInitiated))) {
+            isUserInitiated = FALSE;
+          }
+
+          BOOL isRedirect;
+          if (FAILED(args->get_IsRedirected(&isRedirect))) {
+            isRedirect = FALSE;
+          }
+
+          UINT64 navigationId;
+          const bool hasNavigationId = SUCCEEDED(args->get_NavigationId(&navigationId));
+
+          // BUG-6139: NavigationStarting is main-frame only and precedes the
+          // navigation's request, so this is how WebResourceRequested learns which
+          // DOCUMENT request is the main frame's (recorded even without a channel
+          // delegate: the tracker must not miss a navigation).
+          if (hasNavigationId && url.has_value()) {
+            mainFrameRequests_.OnNavigationStarting(navigationId, url.value(), isRedirect, isUserInitiated);
+          }
+
           if (!channelDelegate) {
             args->put_Cancel(false);
             return S_OK;
           }
-
-          wil::unique_cotaskmem_string uri = nullptr;
-          std::optional<std::string> url = SUCCEEDED(args->get_Uri(&uri)) ? wide_to_utf8(uri.get()) : std::optional<std::string>{};
 
           wil::unique_cotaskmem_string requestMethod = nullptr;
           wil::com_ptr<ICoreWebView2HttpRequestHeaders> requestHeaders = nullptr;
@@ -616,16 +637,6 @@ namespace flutter_inappwebview_plugin
           }
 
           std::optional<std::string> method = requestMethod ? wide_to_utf8(requestMethod.get()) : std::optional<std::string>{};
-
-          BOOL isUserInitiated;
-          if (FAILED(args->get_IsUserInitiated(&isUserInitiated))) {
-            isUserInitiated = FALSE;
-          }
-
-          BOOL isRedirect;
-          if (FAILED(args->get_IsRedirected(&isRedirect))) {
-            isRedirect = FALSE;
-          }
 
           std::optional<NavigationActionType> navigationType = std::nullopt;
           wil::com_ptr<ICoreWebView2NavigationStartingEventArgs3> args3;
@@ -663,8 +674,7 @@ namespace flutter_inappwebview_plugin
 
           lastNavigationAction_ = navigationAction;
 
-          UINT64 navigationId;
-          if (SUCCEEDED(args->get_NavigationId(&navigationId))) {
+          if (hasNavigationId) {
             navigationActions_.insert({ navigationId, navigationAction });
           }
 
@@ -713,6 +723,7 @@ namespace flutter_inappwebview_plugin
           std::shared_ptr<NavigationAction> navigationAction;
           UINT64 navigationId;
           if (SUCCEEDED(args->get_NavigationId(&navigationId))) {
+            mainFrameRequests_.OnNavigationCompleted(navigationId);
             navigationAction = map_at_or_null(navigationActions_, navigationId);
             if (navigationAction) {
               navigationActions_.erase(navigationId);
@@ -1251,7 +1262,9 @@ namespace flutter_inappwebview_plugin
           wil::com_ptr<ICoreWebView2Deferral> deferral;
           wil::com_ptr<ICoreWebView2WebResourceRequest> webResourceRequest;
           if (channelDelegate && succeededOrLog(args->get_Request(&webResourceRequest)) && succeededOrLog(args->GetDeferral(&deferral))) {
-            auto request = std::make_shared<WebResourceRequest>(webResourceRequest);
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT resourceContext = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
+            failedLog(args->get_ResourceContext(&resourceContext));
+            auto request = std::make_shared<WebResourceRequest>(webResourceRequest, resourceContext, mainFrameRequests_);
             // 异步回调存活守卫：alive 是 alive_ 的 shared_ptr 拷贝，回调触发时若 *alive==false
             // 说明 InAppWebView 已析构。
             auto alive = alive_;
@@ -1312,11 +1325,10 @@ namespace flutter_inappwebview_plugin
                   args->put_Response(response->toWebView2Response(webViewEnv));
                   // 根治准备：拦截器为主框架 document 注入了 2xx 响应时记下其 URL，
                   // 供 NavigationCompleted 把 fushi.local 的 DNS 假失败纠正为成功。
-                  COREWEBVIEW2_WEB_RESOURCE_CONTEXT resourceContext;
+                  // 只认主框架（BUG-6139）：ResourceContext DOCUMENT 也包括 iframe 文档。
                   const int64_t statusCode = response->statusCode.value_or(200);
                   if (request->url.has_value() && statusCode >= 200 && statusCode < 300 &&
-                      SUCCEEDED(args->get_ResourceContext(&resourceContext)) &&
-                      resourceContext == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT) {
+                      request->isForMainFrame.value_or(false)) {
                     rememberMainFrameInjectedOk(request->url.value());
                   }
                   failedLog(deferral->Complete());
