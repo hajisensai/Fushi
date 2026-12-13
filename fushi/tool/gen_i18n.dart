@@ -115,16 +115,65 @@ Future<void> _generateIfStale(
   stdout.writeln('gen_i18n: generated $_output in ${watch.elapsed.inSeconds}s');
 }
 
-/// Share the getters for Slang's flat, constant translations.
-///
-/// One declaration per key *per locale* puts hundreds of thousands of
-/// methods into both the analyzer and the compiler. Keep Slang's original
-/// Dart tokens (including escaping) in a const list per locale. The base
-/// getters select the list by virtual dispatch. No map or runtime parsing.
-///
-/// Only a single quoted literal without interpolation in every locale
-/// qualifies. Links, resolvers, parameters, fallbacks and inconsistent
-/// shapes keep all of that key's original implementations.
+// Match escapes first so '\${x}' stays text and '\\${x}' still
+// interpolates. Slang emits simple placeholders as ${name}.
+final RegExp _token = RegExp(r'\\.|(\$\{(\w+)\})');
+
+/// Only share a method when its signature and the sequence of parameter
+/// evaluations agree across locales. Preserve Dart interpolation itself,
+/// including repeated arguments and their toString call order.
+(String, int)? _shareTemplate(
+  String signature,
+  List<String> texts,
+  List<StringBuffer> tables,
+  int start,
+) {
+  final Set<String> declared = RegExp(
+    r'required Object (\w+)',
+  ).allMatches(signature).map((RegExpMatch m) => m[1]!).toSet();
+  final List<List<String>> rows = <List<String>>[];
+  final List<String> parameters = <String>[];
+  for (final String text in texts) {
+    final List<String> row = <String>[];
+    int offset = 0;
+    for (final RegExpMatch m in _token.allMatches(text)) {
+      final String? token = m[1];
+      if (token == null) continue;
+      if (rows.isEmpty) {
+        if (!declared.contains(m[2])) return null;
+        parameters.add(token);
+      } else if (row.length >= parameters.length ||
+          parameters[row.length] != token) {
+        return null;
+      }
+      row.add(text.substring(offset, m.start));
+      offset = m.end;
+    }
+    if (row.length != parameters.length) return null;
+    row.add(text.substring(offset));
+    rows.add(row);
+  }
+  if (parameters.isEmpty) return null;
+  // No table writes until every locale matched.
+  final StringBuffer expression = StringBuffer("'");
+  int slot = start;
+  for (int i = 0; i <= parameters.length; i++) {
+    if (rows.any((List<String> row) => row[i].isNotEmpty)) {
+      for (int j = 0; j < rows.length; j++) {
+        tables[j].writeln("'${rows[j][i]}',");
+      }
+      expression.write('\${_literalTable[${slot++}]}');
+    }
+    if (i < parameters.length) expression.write(parameters[i]);
+  }
+  expression.write("'");
+  return (expression.toString(), slot);
+}
+
+/// Share Slang's flat translations via one constant table per locale and
+/// inherited getters or methods. Unsupported forms (links, fallbacks,
+/// complex expressions, differing signatures) keep their implementations.
+/// Use the generated Dart tokens verbatim. No runtime template parsing.
 String compactLocaleLiterals(String source) {
   final RegExp roots = RegExp(
     r'^class (_Strings\w+) (?:implements BaseTranslations<[^>\r\n]+>|extends (_Strings\w+)) \{$',
@@ -145,7 +194,8 @@ String compactLocaleLiterals(String source) {
     );
   }
   final RegExp literal = RegExp(
-    r"^[ \t]+(?:@override )?String get (\w+) => ('(?:[^'\\$\r\n]|\\[^\r\n])*');$",
+    r"^[ \t]+(?:@override )?String (get \w+) => '((?:[^'\\$\r\n]|\\[^\r\n])*)';$"
+    r"|^[ \t]+(?:@override )?String (\w+\(\{required Object \w+(?:, required Object \w+)*\}\)) => '((?:[^'\\$\r\n]|\\[^\r\n]|\$\{\w+\})*)';$",
     multiLine: true,
   );
   final List<Map<String, String>> translations = <Map<String, String>>[];
@@ -156,17 +206,41 @@ String compactLocaleLiterals(String source) {
     final String body = source.substring(root.end, end);
     final Map<String, String> row = <String, String>{};
     for (final RegExpMatch m in literal.allMatches(body)) {
-      if (row.containsKey(m[1])) throw StateError('Duplicate getter ${m[1]}');
-      row[m[1]!] = m[2]!;
+      final String signature = m[1] ?? m[3]!;
+      if (row.containsKey(signature))
+        throw StateError('Duplicate translation $signature');
+      row[signature] = m[2] ?? m[4]!;
     }
     translations.add(row);
     bodies.add(body);
   }
 
-  final Map<String, int> index = <String, int>{};
-  for (final String key in translations.first.keys) {
-    if (translations.every((Map<String, String> row) => row.containsKey(key))) {
-      index[key] = index.length;
+  final List<StringBuffer> tables = <StringBuffer>[
+    for (final _ in translations) StringBuffer(),
+  ];
+  final Map<String, String> shared = <String, String>{};
+  int next = 0;
+  for (final String signature in translations.first.keys) {
+    final List<String> texts = <String>[
+      for (final Map<String, String> row in translations)
+        if (row[signature] case final String text) text,
+    ];
+    if (texts.length != translations.length) continue;
+    if (signature.startsWith('get ')) {
+      for (int i = 0; i < tables.length; i++) {
+        tables[i].writeln("'${texts[i]}',");
+      }
+      shared[signature] = '_literalTable[${next++}]';
+    } else {
+      final (String, int)? result = _shareTemplate(
+        signature,
+        texts,
+        tables,
+        next,
+      );
+      if (result == null) continue;
+      shared[signature] = result.$1;
+      next = result.$2;
     }
   }
   final StringBuffer out = StringBuffer();
@@ -178,16 +252,14 @@ String compactLocaleLiterals(String source) {
     out.writeln();
     if (i != 0) out.write('@override ');
     out.writeln('List<String> get _literalTable => const <String>[');
-    for (final String key in index.keys) {
-      out.writeln('${translations[i][key]!},');
-    }
+    out.write(tables[i]);
     out.writeln('];');
     out.write(
       body.replaceAllMapped(literal, (Match match) {
-        final String key = match[1]!;
-        final int? slot = index[key];
-        if (slot == null) return match[0]!;
-        return i == 0 ? 'String get $key => _literalTable[$slot];' : '';
+        final String signature = match[1] ?? match[3]!;
+        final String? expression = shared[signature];
+        if (expression == null) return match[0]!;
+        return i == 0 ? 'String $signature => $expression;' : '';
       }),
     );
   }

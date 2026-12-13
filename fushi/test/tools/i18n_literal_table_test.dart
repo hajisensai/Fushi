@@ -2,6 +2,7 @@
 // tests-for-changes: fushi/slang.yaml
 import 'dart:io';
 
+import 'package:fushi/i18n/strings.g.dart' show AppLocale;
 import 'package:test/test.dart';
 
 import '../../tool/gen_i18n.dart' show compactLocaleLiterals;
@@ -52,6 +53,80 @@ void main() {
     }
   });
 
+  test(
+    'share matching parameter order, including escapes and empty segments',
+    () {
+      const String en = r"String f({required Object x}) => 'a\${x}\\${x}${x}';";
+      const String zh = r"String f({required Object x}) => '${x}和${x}尾';";
+      final String out = compactLocaleLiterals(
+        _source
+            .replaceFirst(
+              r"String greet({required Object who}) => 'hello $who';",
+              en,
+            )
+            .replaceFirst(
+              r"String greet({required Object who}) => '你好 $who';",
+              zh,
+            ),
+      );
+      expect(
+        out,
+        contains(
+          r"String f({required Object x}) => '${_literalTable[2]}${x}${_literalTable[3]}${x}${_literalTable[4]}';",
+        ),
+      );
+      expect(
+        out,
+        contains(
+          r"'a\${x}\\',"
+          "\n'',\n'',",
+        ),
+      );
+      expect(out, contains("'',\n'和',\n'尾',"));
+      expect(out, isNot(contains('@override String f(')));
+    },
+  );
+
+  test('different argument order or repetition keeps both methods intact', () {
+    const String signature = 'String f({required Object x, required Object y})';
+    const String en = r"'${x} ${y}'";
+    for (final String zh in <String>[
+      r"'${y} ${x}'",
+      r"'${x}${y}${y}'",
+      r"'${x}'",
+      r"'${x}${_root.title}'",
+    ]) {
+      final String out = compactLocaleLiterals(
+        _source
+            .replaceFirst(
+              r"String greet({required Object who}) => 'hello $who';",
+              '$signature => $en;',
+            )
+            .replaceFirst(
+              r"String greet({required Object who}) => '你好 $who';",
+              '$signature => $zh;',
+            ),
+      );
+      expect(out, contains('$signature => $en;'));
+      expect(out, contains('@override $signature => $zh;'));
+    }
+  });
+
+  test(
+    'localized parameters preserve order, spelling and object conversion',
+    () {
+      expect(AppLocale.en.translations.activity_days_ago(n: 7), '7 d ago');
+      expect(AppLocale.ja.translations.activity_days_ago(n: 7), '7日前');
+      expect(
+        AppLocale.zhCn.translations.adaptation_progress_anchor(
+          episode: 4,
+          position: '02:19',
+        ),
+        '第 4 集 ≈ 02:19',
+      );
+    },
+  );
+
   test('inconsistent locale layout or duplicate key fails generation', () {
     expect(
       () => compactLocaleLiterals(
@@ -82,9 +157,17 @@ void main() {
       );
       expect('get _literalTable =>'.allMatches(text).length, locales);
       final List<int> slots = RegExp(
-        r'String get \w+ =>\s+_literalTable\[(\d+)\];',
+        r'_literalTable\[(\d+)\](?:;|\})',
       ).allMatches(text).map((RegExpMatch m) => int.parse(m[1]!)).toList();
       expect(slots, isNotEmpty);
+      final Iterable<RegExpMatch> rows = RegExp(
+        r'get _literalTable => const <String>\[\r?\n(.*?)\r?\n  \];',
+        dotAll: true,
+      ).allMatches(text);
+      expect(rows.length, locales);
+      for (final RegExpMatch row in rows) {
+        expect(row[1]!.split('\n').length, slots.length);
+      }
       expect(
         slots,
         orderedEquals(List<int>.generate(slots.length, (int i) => i)),
