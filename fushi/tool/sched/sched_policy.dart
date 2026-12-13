@@ -41,11 +41,11 @@
 //    (non-speculative) batches, then the least pending weight, then the
 //    earliest submission, and give it its best feasible slot. A job no node
 //    can serve right now is skipped, not waited for.
-//  - Best slot: the earliest estimated finish = batch weight x node speed
+//  - Best slot: prefer any feasible remote slot over this machine, then
+//    the earliest estimated finish = batch weight x node speed
 //    (+ kSchedColdPrepareMs on a remote slot whose SchedNode.warm[slot] is
 //    not the job's snapshot commit, SchedWorldExtras.jobCommit).
-//    Ties: local node last for remote-allowed test
-//    jobs (keep this machine free for work only it can do), else by name.
+//    Ties by name. Never hold a remote slot open to wait for this machine.
 //  - Hold back: a single-unit job does not start on a node when another
 //    eligible node that is busy now would, by the estimates of this
 //    scheduler's own running tasks, free a slot and finish it earlier than
@@ -1025,7 +1025,6 @@ class _Round {
   /// The best slot for [s]'s next batch right now, or null.
   _Choice? best(_JobState s) {
     final String? commit = extras.jobCommit[s.job.id];
-    final bool localLast = s.job.remoteAllowed && _splits(s.job.kind);
     _Choice? top;
     for (final SchedNode n in world.nodes) {
       if (_nodeBar(s.job, n, now: true) != null) continue;
@@ -1043,15 +1042,15 @@ class _Round {
         estMs: est,
         score: weight > 0 ? est / weight : est.toDouble(),
       );
-      if (top == null || _better(c, top, localLast)) top = c;
+      if (top == null || _better(c, top)) top = c;
     }
     return top;
   }
 
-  static bool _better(_Choice a, _Choice b, bool localLast) {
+  static bool _better(_Choice a, _Choice b) {
+    if (a.node.local != b.node.local) return !a.node.local;
     final double eps = 1e-9 * (a.score.abs() + b.score.abs() + 1);
     if ((a.score - b.score).abs() > eps) return a.score < b.score;
-    if (localLast && a.node.local != b.node.local) return !a.node.local;
     final int byName = a.node.name.compareTo(b.node.name);
     return byName != 0 ? byName < 0 : a.slot.slot < b.slot.slot;
   }
@@ -1070,7 +1069,7 @@ class _Round {
     final String? commit = extras.jobCommit[s.job.id];
     final int hereUs = world.nowUs + c.estMs * 1000;
     for (final SchedNode m in world.nodes) {
-      if (identical(m, c.node)) continue;
+      if (m.local || identical(m, c.node)) continue;
       if (_nodeBar(s.job, m, now: true) != null) continue;
       if (_unitBar(s.job, unit, m) != null) continue;
       final int reserved = reservedOn(m, s);
@@ -1223,10 +1222,6 @@ class _Round {
         final _Slot? slot = _slotFor(s.job, n, runs, reservedOn(n, s), commit);
         if (slot == null) continue;
         final int est = _estMs(weight, n, slot.slot, commit);
-        if (world.nowUs + est * 1000 >
-            schedExpectedEndUs(r, world.nowUs) - kSchedSpeculateGainMs * 1000) {
-          continue;
-        }
         if (wantedByOthers(s, n)) continue;
         final _Choice c = _Choice(
           node: n,
@@ -1235,9 +1230,16 @@ class _Round {
           estMs: est,
           score: est.toDouble(),
         );
-        if (top == null || _better(c, top, false)) top = c;
+        if (top == null || _better(c, top)) top = c;
       }
-      if (top != null) out.add(start(s, top, r.task));
+      // Choose the destination before testing the gain. A slow but free
+      // remote means skipping the copy, not starting one on this machine.
+      if (top != null &&
+          world.nowUs + top.estMs * 1000 <=
+              schedExpectedEndUs(r, world.nowUs) -
+                  kSchedSpeculateGainMs * 1000) {
+        out.add(start(s, top, r.task));
+      }
     }
   }
 }

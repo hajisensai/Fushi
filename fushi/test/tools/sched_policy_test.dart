@@ -1389,7 +1389,52 @@ void main() {
       expect(ps.single.estMs, 100000);
     });
 
-    test('local comes last for remote-allowed test jobs on a tie', () {
+    test('a slow cold remote with one slot left beats a faster local lane', () {
+      for (final SchedJobKind kind in SchedJobKind.values) {
+        final SchedJob j = _job(
+          'J',
+          kind: kind,
+          light: kind == SchedJobKind.analyze,
+          remoteAllowed: true,
+          pending: <SchedUnit>[_u(1, 1000)],
+        );
+        final SchedNode remote = _remote('z', speed: 3, busySlots: <int>{0});
+        final SchedPlacement p = schedPlace(
+          _world(<SchedNode>[_local(), remote], <SchedJob>[j]),
+        ).single;
+        expect(p.node, 'z', reason: kind.name);
+        expect(p.slot, 1);
+      }
+    });
+
+    test('same round fills remote slots before using local capacity', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(), _remote('z', speed: 2)],
+          <SchedJob>[
+            for (final String id in <String>['a', 'b', 'c'])
+              _job(id, remoteAllowed: true, pending: <SchedUnit>[_u(1, 1000)]),
+          ],
+        ),
+      );
+      expect(ps.map((SchedPlacement p) => p.node), <String>[
+        'z',
+        'z',
+        kSchedLocalNode,
+      ]);
+    });
+
+    test('a free remote never waits for a faster occupied local slot', () {
+      final SchedWorld w = _world(
+        <SchedNode>[_remote('z'), _local(slots: 1)],
+        <SchedJob>[_job('J', remoteAllowed: true, pending: _units(1, 1000))],
+        running: <SchedRunning>[_run('t', 'X', kSchedLocalNode, 0, estMs: 100)],
+      );
+      expect(schedPlace(w).single.node, 'z');
+      expect(schedEta(w, 'J'), isNull);
+    });
+
+    test('local comes last for tests and builds on a tie', () {
       const SchedWorldExtras extras = SchedWorldExtras(
         jobCommit: <String, String>{'T': 'c1', 'B': 'c1'},
       );
@@ -1415,7 +1460,7 @@ void main() {
         ]),
         extras: extras,
       );
-      expect(buildJob.single.node, kSchedLocalNode, reason: 'ties by name');
+      expect(buildJob.single.node, 'zeta');
     });
   });
 
@@ -1884,6 +1929,32 @@ void main() {
       expect(schedKindSpeculates(SchedJobKind.itest), isFalse);
       expect(schedKindSpeculates(SchedJobKind.analyze), isTrue);
       expect(schedKindSpeculates(SchedJobKind.build), isTrue);
+    });
+
+    test('a copy uses a free remote or skips an insufficient gain', () {
+      List<SchedPlacement> place(double speed) => schedPlace(
+        _world(
+          <SchedNode>[
+            _local(speed: 0.1),
+            _remote('source'),
+            _remote('other', speed: speed),
+          ],
+          <SchedJob>[
+            _job(
+              'T',
+              kind: SchedJobKind.analyze,
+              remoteAllowed: true,
+              running: 1,
+              runningUnits: <SchedUnit>[tailUnit],
+            ),
+          ],
+          running: <SchedRunning>[
+            _run('t', 'T', 'source', 0, units: <int>[1], estMs: 300000),
+          ],
+        ),
+      );
+      expect(place(0.5).single.node, 'other');
+      expect(place(1), isEmpty);
     });
 
     test('a long tail task gets a copy on a faster free node', () {
