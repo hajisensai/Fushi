@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 void main() {
@@ -11,47 +12,44 @@ void main() {
   // 导航（每个平台一致，不依赖平台特定回调）。WebView/JS 真行为真机不可单测，这里用
   // 源码扫描守卫锁住关键接线，防止静默回归。
   final String readerSource = readReaderPageSource();
+  // 链接拦截在引擎模块 link_interceptor.js 里（BUG-6140：只转发 trusted 点击）。
+  final String interceptor = readerEngineFile('link_interceptor');
 
   test(
     'reader setup script intercepts <a> clicks and forwards to onInternalLink',
     () {
       // 必须有一个 click 监听，命中 <a href> 时 preventDefault 并调 onInternalLink。
       expect(
-        readerSource,
+        interceptor,
         contains("addEventListener('click'"),
         reason:
             '必须在 JS 层监听 click 以拦截链接（Windows fork 无 shouldOverrideUrlLoading）',
       );
       expect(
-        readerSource,
+        interceptor,
         contains("closest('a[href]')"),
         reason: '只拦截 <a href> 元素上的点击',
       );
       expect(
-        readerSource,
-        contains('e.preventDefault()'),
-        reason: '必须 preventDefault 阻止原生导航，改走分页导航',
-      );
-      expect(
-        readerSource,
-        contains("fushiBridge.emit('onInternalLink'"),
-        reason: '把解析后的绝对 href 转发给 Dart',
+        readerEngineFile('install'),
+        contains('M.link_interceptor(C, K);'),
+        reason: '引擎必须装链接拦截模块',
       );
 
-      // preventDefault 必须出现在转发之前（先阻止原生导航再交给 Dart）。
-      final int clickIdx = readerSource.indexOf("addEventListener('click'");
-      final int preventIdx = readerSource.indexOf(
-        'e.preventDefault()',
-        clickIdx,
+      // 顺序：先阻止原生导航，再丢掉合成点击（BUG-6140），最后才转发给 Dart。
+      final int preventIdx = interceptor.indexOf('e.preventDefault()');
+      final int trustedIdx = interceptor.indexOf(
+        'if (e.isTrusted !== true) return;',
       );
-      final int forwardIdx = readerSource.indexOf(
+      final int forwardIdx = interceptor.indexOf(
         "fushiBridge.emit('onInternalLink'",
-        clickIdx,
       );
       expect(preventIdx, isNonNegative);
-      expect(forwardIdx, isNonNegative);
+      expect(trustedIdx, isNonNegative, reason: '合成点击不得转发');
+      expect(forwardIdx, isNonNegative, reason: '把解析后的绝对 href 转发给 Dart');
+      expect(preventIdx, lessThan(trustedIdx));
       expect(
-        preventIdx,
+        trustedIdx,
         lessThan(forwardIdx),
         reason: 'preventDefault 必须在转发 onInternalLink 之前',
       );
@@ -74,7 +72,9 @@ void main() {
       );
       expect(
         handler,
-        contains('_handleInternalLinkUrl(event.url)'),
+        contains(
+          '_handleInternalLinkUrl(\n          event.url,\n          activation: WebViewActivation.verified,',
+        ),
         reason: 'onInternalLink 必须调用共享解析方法 _handleInternalLinkUrl',
       );
     },
@@ -85,7 +85,7 @@ void main() {
     () {
       final String fn = _functionSource(
         readerSource,
-        '  Future<void> _handleInternalLinkUrl(String url) async {',
+        '  Future<void> _handleInternalLinkUrl(',
         '  Future<void> _jumpToChapterAnchor(',
       );
       // 解析到内链 → 交给共用的「章号 + 章内锚」落地口；解析不到 → 交外链处理
@@ -99,6 +99,10 @@ void main() {
       expect(anchorIdx, isNonNegative);
       // 内链分支必须在外链兜底之前。
       expect(anchorIdx, lessThan(externalIdx), reason: '内链导航必须先于外链兜底');
+      // BUG-6140：交系统之前只经单一判据（webview_escape_policy.dart）。
+      final int policyIdx = fn.indexOf('webViewMayEscape(');
+      expect(policyIdx, isNonNegative, reason: '拉起外部应用前必须经 webViewMayEscape');
+      expect(policyIdx, lessThan(fn.indexOf('await _openExternalUrl(url)')));
 
       // BUG-2385：三分支本身搬进了 _jumpToChapterAnchor（目录点击与内链共用同一个
       // 落地口）。同章带锚 → 原地跳；异章带锚 → 重载并跳；无锚 → 普通跳章。

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// 页面 → 宿主事件的**唯一**发送口：`window.fushiBridge.emit(name, ...args)`。
 ///
 /// 阅读器正文 / 双页 spread / 歌词三种文档，以及装了共享选词脚本（`selection.js`）的
@@ -29,7 +31,27 @@
 /// 以该异常拒绝，要知道失败的调用方照常 `.then(null, …)` 拿到（悬停查词背压、鼠标按住
 /// 连发、歌词补装请求都靠这个回执）。发出即忘的调用方不挂处理：发送口自己先挂一个只记
 /// `console.warn` 的处理，宿主通道的失败不会变成页面里未处理的拒绝，也不被静默吞掉。
-String webViewEventBridgeScript({({int doc, int gen})? envelope}) {
+///
+/// [gatedEvents] / [gateGlobal]（BUG-6140）：这些事件不直调 `callHandler`，而是交文档起始能力
+/// 闭包的网关入口 `window.<gateGlobal>(名字, 位置参数表)`（`WebViewBridgeCapability`），由它核
+/// 真实用户输入后按秘密名字转发——宿主只以秘密名字注册它们，页面脚本直调公开名什么也不发生。
+/// 网关入口不在（闭包没在这份文档里装：书外页面 / 单测夹具）时照旧直调公开名：宿主不注册
+/// 公开名，失败即关。网关拒绝时兑现为 null。
+String webViewEventBridgeScript({
+  ({int doc, int gen})? envelope,
+  Iterable<String> gatedEvents = const <String>[],
+  String gateGlobal = '',
+}) {
+  if (gatedEvents.isNotEmpty && gateGlobal.isEmpty) {
+    throw ArgumentError.value(
+      gateGlobal,
+      'gateGlobal',
+      'required with gated events',
+    );
+  }
+  final String gatedTable = jsonEncode(<String, bool>{
+    for (final String name in gatedEvents) name: true,
+  });
   final bool withEnvelope = envelope != null;
   final String doc = withEnvelope ? '${envelope.doc}' : 'null';
   final String gen = withEnvelope ? '${envelope.gen}' : 'null';
@@ -39,6 +61,7 @@ String webViewEventBridgeScript({({int doc, int gen})? envelope}) {
   var current = window.fushiBridge;
   if (!ENVELOPE && current && current.hostEventBridge === true) return;
   var doc = $doc, gen = $gen, genSource = null;
+  var GATED = $gatedTable, GATE = ${jsonEncode(gateGlobal)};
   function host() {
     var h = window.flutter_inappwebview;
     return h && typeof h.callHandler === 'function' ? h : null;
@@ -50,8 +73,15 @@ String webViewEventBridgeScript({({int doc, int gen})? envelope}) {
     for (var i = 1; i < arguments.length; i++) args.push(arguments[i]);
     if (ENVELOPE) args.push({doc: doc, gen: genSource ? genSource() : gen});
     var sent;
+    var gate = GATED[name] === true ? window[GATE] : null;
     try {
-      sent = Promise.resolve(h.callHandler.apply(h, args));
+      if (typeof gate === 'function') {
+        var receipt = null;
+        var passed = gate(name, args.slice(1), function(r) { receipt = r; });
+        sent = Promise.resolve(passed === true ? receipt : null);
+      } else {
+        sent = Promise.resolve(h.callHandler.apply(h, args));
+      }
     } catch (e) {
       sent = Promise.reject(e);
     }

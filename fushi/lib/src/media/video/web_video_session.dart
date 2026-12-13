@@ -54,7 +54,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/web_adblock/web_adblock_wiring.dart';
 import 'package:fushi/src/web_browser/data/web_browser_site_settings.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_page_settings.dart';
+import 'package:fushi/src/web_browser/tab_view/web_browser_new_window_policy.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_permissions.dart';
+import 'package:fushi/src/web_browser/tab_view/web_browser_popup_notice.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 
 /// JS→Dart 单一 handler 名（glue 的 `HANDLER`），载荷按 `type` 分派。
 const String kWebVideoJsHandler = 'fushiWebVideo';
@@ -806,6 +809,62 @@ class WebVideoSession {
     );
   }
 
+  /// 站点的 `window.open` / `target=_blank`：与浏览器标签页同一判据（网站设置 `popups` +
+  /// 弹窗拦截，[webBrowserNewWindowVerdict]）。播放器页没有标签页，放行的新窗口在本页打开
+  /// （与本页接入判据前 Windows 的缺省行为相同）；不放行的经 [declineWebViewNewWindow] 应答
+  /// （BUG-5963），默认档下被拦的给「已拦截弹出式窗口」提示。
+  Future<bool> _onCreateWindow(
+    BuildContext context,
+    InAppWebViewController controller,
+    CreateWindowAction action,
+  ) async {
+    final PreferencesRepository? prefs = browserPrefs;
+    final Uri? page = Uri.tryParse(mainFrameUrl.value);
+    final String? origin = page == null ? null : webBrowserOriginOf(page);
+    final WebBrowserPermissionDecision decision =
+        prefs == null || origin == null
+        ? WebBrowserPermissionDecision.ask
+        : WebBrowserSiteSettings(
+            prefs,
+          ).decision(origin, WebBrowserSitePermission.popups);
+    final String raw = action.request.url?.toString() ?? '';
+    final Uri? target = raw.isEmpty || raw == 'about:blank'
+        ? null
+        : Uri.tryParse(raw);
+    switch (webBrowserNewWindowVerdict(
+      decision: decision,
+      hasGesture: action.hasGesture,
+      platform: _platform,
+    )) {
+      case WebBrowserNewWindowVerdict.open:
+        if (target != null && !_disposed) {
+          await controller.loadUrl(
+            urlRequest: URLRequest(url: WebUri.uri(target)),
+          );
+        }
+      case WebBrowserNewWindowVerdict.decline:
+        break;
+      case WebBrowserNewWindowVerdict.declineAndNotify:
+        if (prefs != null && context.mounted) {
+          showWebBrowserPopupBlockedNotice(
+            context: context,
+            prefs: prefs,
+            origin: origin,
+            target: target,
+            open: (Uri url) {
+              if (_disposed) return;
+              unawaited(
+                _web
+                    ?.loadUrl(urlRequest: URLRequest(url: WebUri.uri(url)))
+                    .catchError((Object _) {}),
+              );
+            },
+          );
+        }
+    }
+    return declineWebViewNewWindow(controller, action);
+  }
+
   /// 在站点页面里执行一条 `window.__fushiWebVideo.*` 表达式（[WebVideoPlatformPlayer.evaluate]
   /// 的实现），返回表达式的值（命令的结果码）。glue 没装上 / WebView 还没建时返回 null；失败记
   /// 日志并返回 null——调用方把 null 当「命令没发出去」。
@@ -1220,6 +1279,9 @@ class _WebVideoSurfaceState extends State<WebVideoSurface>
         onPermissionRequest:
             (InAppWebViewController _, PermissionRequest request) =>
                 session._onPermissionRequest(context, request),
+        onCreateWindow:
+            (InAppWebViewController controller, CreateWindowAction action) =>
+                session._onCreateWindow(context, controller, action),
         onLoadStop: (InAppWebViewController _, WebUri? url) {
           session._onMainFrameUrl(url?.toString());
           session._onLoadStop();
