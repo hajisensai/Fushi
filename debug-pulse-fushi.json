@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-13T18:28:59Z",
+ "generatedAt": "2026-12-13T18:30:41Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "1c78940004423f6358c74415d042ac69fe05df3c",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "ad722c118dac4edad7eb37d3b76905c8d7be515f",
    "unknown": false,
-   "publishedAt": "2026-12-13T18:28:43Z",
+   "publishedAt": "2026-12-13T18:30:28Z",
    "testflight": false,
    "baseSeq": 37117,
    "prs": [
@@ -35,8 +35,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49135624720"
+     "state": "ok"
     },
     "windows": {
      "state": "failed",
@@ -1385,34 +1384,6 @@
    "unknown": false,
    "publishedAt": "2026-12-03T04:58:15Z",
    "testflight": false,
-   "baseSeq": 33329,
-   "prs": [
-    4856
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "none"
-    },
-    "macos": {
-     "state": "none"
-    },
-    "ios": {
-     "state": "none"
-    }
-   }
-  },
-  {
-   "seq": 33329,
-   "version": "3.4.2",
-   "sha": "3869996bd39c171cc7cccb739aabe70298b997c7",
-   "unknown": false,
-   "publishedAt": "2026-11-29T03:13:51Z",
-   "testflight": false,
    "baseSeq": null,
    "prs": [],
    "direct": [],
@@ -1946,15 +1917,6 @@
    "mergedAt": "2026-12-06T15:21:00Z",
    "additions": 249,
    "deletions": 60,
-   "labels": []
-  },
-  "4856": {
-   "number": 4856,
-   "title": "将 Anki 导入优化与复习日志修复移植到 Debug 3.4.2.33329",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-03T03:46:48Z",
-   "additions": 2938,
-   "deletions": 288,
    "labels": []
   },
   "4868": {
