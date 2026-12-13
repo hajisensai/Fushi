@@ -225,67 +225,6 @@ bool BridgeTokensEqual(const std::string& a, const std::string& b) {
 
 // ---- URL scheme responses ----
 
-std::string LowerExtension(const std::string& path) {
-  const size_t slash = path.find_last_of('/');
-  const size_t dot = path.find_last_of('.');
-  if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
-    return std::string();
-  }
-  std::string ext = path.substr(dot + 1);
-  std::transform(ext.begin(), ext.end(), ext.begin(),
-                 [](unsigned char c) { return g_ascii_tolower(c); });
-  return ext;
-}
-
-const char* AssetContentType(const std::string& ext) {
-  static const std::pair<const char*, const char*> kTypes[] = {
-      {"html", "text/html; charset=utf-8"},
-      {"htm", "text/html; charset=utf-8"},
-      {"js", "text/javascript; charset=utf-8"},
-      {"mjs", "text/javascript; charset=utf-8"},
-      {"css", "text/css; charset=utf-8"},
-      {"json", "application/json; charset=utf-8"},
-      {"png", "image/png"},
-      {"jpg", "image/jpeg"},
-      {"jpeg", "image/jpeg"},
-      {"gif", "image/gif"},
-      {"webp", "image/webp"},
-      {"svg", "image/svg+xml"},
-      {"woff", "font/woff"},
-      {"woff2", "font/woff2"},
-      {"ttf", "font/ttf"},
-      {"otf", "font/otf"},
-      {"mp3", "audio/mpeg"},
-      {"ogg", "audio/ogg"},
-      {"oga", "audio/ogg"},
-      {"wav", "audio/wav"},
-  };
-  for (const auto& [key, type] : kTypes) {
-    if (ext == key) {
-      return type;
-    }
-  }
-  return "application/octet-stream";
-}
-
-// Content-Type for image:// and dictmedia:// (global_lookup_window.cpp
-// MediaContentTypeHeader): dictmedia carries dictionary stylesheets.
-const char* MediaContentType(const std::string& scheme,
-                             const std::string& path) {
-  if (g_ascii_strcasecmp(scheme.c_str(), "dictmedia") == 0) {
-    return "text/css";
-  }
-  const std::string ext = LowerExtension(path);
-  // BUG-6136: .js / .css come from the hierarchical image://dict/<dict>/<path>
-  // resource root that sandboxed dictionary scripts load from.
-  if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" ||
-      ext == "webp" || ext == "svg" || ext == "js" || ext == "mjs" ||
-      ext == "css") {
-    return AssetContentType(ext);
-  }
-  return "application/octet-stream";
-}
-
 void FinishRequest(WebKitURISchemeRequest* request, int status,
                    const char* content_type, GBytes* bytes) {
   GBytes* body = bytes != nullptr ? g_bytes_ref(bytes) : g_bytes_new(nullptr, 0);
@@ -363,6 +302,23 @@ Reply CardOverlay::Handle(const std::string& method, JsonObject* args) {
     char* resolved = realpath(assets_dir_.c_str(), nullptr);
     assets_root_ = resolved != nullptr ? resolved : std::string();
     free(resolved);
+    // Content-Type of every popup asset, decided by Dart
+    // (fushi/lib/src/lookup/overlay_resource_reply.dart popupAssetContentTypes).
+    asset_content_types_.clear();
+    JsonNode* types = Member(args, "assetContentTypes");
+    if (types != nullptr && JSON_NODE_HOLDS_OBJECT(types)) {
+      JsonObject* object = json_node_get_object(types);
+      GList* keys = json_object_get_members(object);
+      for (GList* key = keys; key != nullptr; key = key->next) {
+        const gchar* name = static_cast<const gchar*>(key->data);
+        JsonNode* value = json_object_get_member(object, name);
+        if (value != nullptr && JSON_NODE_HOLDS_VALUE(value) &&
+            json_node_get_value_type(value) == G_TYPE_STRING) {
+          asset_content_types_[name] = json_node_get_string(value);
+        }
+      }
+      g_list_free(keys);
+    }
     return NullReply();
   }
   if (method == "prewarmWebView") {
@@ -1492,26 +1448,34 @@ void CardOverlay::ServeAsset(WebKitURISchemeRequest* request) {
     FinishRequest(request, 404, "text/plain", nullptr);
     return;
   }
+  // The type comes from Dart's manifest; a file Dart did not list is not served.
+  const auto type =
+      asset_content_types_.find(file.substr(assets_root_.size() + 1));
+  if (type == asset_content_types_.end()) {
+    g_free(contents);
+    FinishRequest(request, 404, "text/plain", nullptr);
+    return;
+  }
   GBytes* bytes = g_bytes_new_take(contents, length);
-  FinishRequest(request, 200, AssetContentType(LowerExtension(file)), bytes);
+  FinishRequest(request, 200, type->second.c_str(), bytes);
   g_bytes_unref(bytes);
 }
 
 // image:// (gaiji / <img>) and dictmedia:// (dictionary <link> stylesheets and
 // their fonts): routed to the main Dart engine over the channel's reverse
-// `getMedia` call, like the Windows WebResourceRequested handler.
+// `getMedia` call, like the Windows WebResourceRequested handler. Dart answers
+// with the bytes AND their Content-Type; nothing is guessed from the URL.
 void CardOverlay::ServeMedia(WebKitURISchemeRequest* request) {
   const char* uri = webkit_uri_scheme_request_get_uri(request);
-  const char* scheme = webkit_uri_scheme_request_get_scheme(request);
-  const char* path = webkit_uri_scheme_request_get_path(request);
-  const char* content_type = MediaContentType(scheme != nullptr ? scheme : "",
-                                              path != nullptr ? path : "");
   g_object_ref(request);
   request_media_(uri != nullptr ? uri : "",
-                 [request, content_type](GBytes* data) {
-                   const bool found =
-                       data != nullptr && g_bytes_get_size(data) > 0;
-                   FinishRequest(request, found ? 200 : 404, content_type,
+                 [request](GBytes* data, const char* content_type) {
+                   const bool found = data != nullptr &&
+                                      g_bytes_get_size(data) > 0 &&
+                                      content_type != nullptr &&
+                                      content_type[0] != '\0';
+                   FinishRequest(request, found ? 200 : 404,
+                                 found ? content_type : "text/plain",
                                  found ? data : nullptr);
                    g_object_unref(request);
                  });
