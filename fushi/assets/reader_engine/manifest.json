@@ -9,7 +9,8 @@
     "ruby_metrics",
     "caret",
     "wheel_paged",
-    "long_press_drag"
+    "long_press_drag",
+    "link_interceptor"
   ],
   "modes": {
     "paginated": ["part_page_turn", "mode_paginated"],

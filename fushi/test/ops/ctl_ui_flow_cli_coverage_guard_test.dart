@@ -38,6 +38,8 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: fushi_cli profile import + profile activate',
   'pickAndOpenMangaAudioPackageImport':
       'covered: fushi_cli tts import-package（tts.manga.import-package，界面版只多一步选文件再开导入页）',
+  'exportReceivedBackup':
+      'covered: fushi_cli backup received-export（backup.received.export，同一份 zip 经 ReceivedDeviceBackups.copyArchiveTo；界面版只多一步另存为 / 分享面板）',
   'importFromDirectory':
       'covered: fushi_cli dict import（/api/admin/dictionaries/import）',
   'importFromFile':

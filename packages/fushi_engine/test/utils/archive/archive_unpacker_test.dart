@@ -541,7 +541,7 @@ Future<void> main() async {
               .having(
                 (ArchiveUnpackException e) => e.failure,
                 'failure',
-                ArchiveUnpackFailure.unsupported,
+                ArchiveUnpackFailure.toolOutdated,
               )
               .having(
                 (ArchiveUnpackException e) => e.detail,
@@ -555,9 +555,7 @@ Future<void> main() async {
 
     test(
       '真实 7-Zip 解包 RAR5（含非 ASCII 路径与真实空 Symbolic Link 输出）',
-      skip: realSevenZip == null
-          ? '本机没有 ≥${kMinSevenZipVersion} 的 7-Zip'
-          : false,
+      skip: realSevenZip == null ? '本机没有 ≥$kMinSevenZipVersion 的 7-Zip' : false,
       () async {
         final String sevenZip = realSevenZip!;
         final File realRar = File(p.join(tmp.path, 'real_rar5.rar'))

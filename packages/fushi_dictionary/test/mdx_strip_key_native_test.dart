@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -368,5 +369,88 @@ void main() {
       reason: heads(phd).toString(),
     );
     expect(heads(lookup(dir, 'PhD')), contains('PhD=>PhD'));
+  });
+
+  // BUG-6053 拍板 mdx-symbol-headword-c-vs-cpp：翻阅检索键 fold v2 也删 ASCII 符号（与 StripKey
+  // 同一判据），StripKey 词典里只差符号的键（C / C++ / C#）按 headwords.index 定位得到彼此；
+  // 纯 ASCII 符号的键（`+` / `...`）MDict 形为空，不参与 StripKey 匹配，翻阅里各自独立。
+  // fold v1 时代的存量 headwords.index 由维护流程重建一次。
+  group('只差 ASCII 符号的键（C / C++ / C#）', () {
+    const List<(String, String)> symbolEntries = <(String, String)>[
+      ('C', '<div>C-BODY</div>'),
+      ('C#', '<div>CSHARP-BODY</div>'),
+      ('C++', '<div>CPP-BODY</div>'),
+      ('+', '<div>PLUS-BODY</div>'),
+      ('...', '<div>ELLIPSIS-BODY</div>'),
+      ('dog', '<div>DOG-BODY</div>'),
+    ];
+    const Set<String> cFamily = <String>{'C', 'C#', 'C++'};
+
+    /// 整串匹配 [text] 的词条键。
+    Set<String> whole(String dir, String text) => <String>{
+      for (final FushiLookupResult r in lookup(dir, text))
+        if (r.matched == text) r.term.expression,
+    };
+
+    test('StripKey 查词互查；纯符号查询只命中自己；翻阅完全一致同组', () async {
+      final String dir = await importMdx(
+        'SymbolFixture',
+        ' Stripkey="Yes" KeyCaseSensitive="No"',
+        withEntries: symbolEntries,
+      );
+      expect(whole(dir, 'C++'), cFamily);
+      expect(whole(dir, 'C'), cFamily);
+      expect(whole(dir, 'C#'), cFamily);
+      expect(whole(dir, '+'), <String>{'+'});
+      expect(whole(dir, '...'), <String>{'...'});
+
+      unawaited(FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dir])));
+      await FushiDicts.loadPendingAsync();
+      Future<List<String>> exact(String query) async {
+        final HeadwordSearchResult r = await FushiDicts.headwordSearch(
+          query,
+          dictionaries: <String>['SymbolFixture'],
+          match: HeadwordMatch.exact,
+        );
+        return <String>[
+          for (final HeadwordRow row in r.groups.single.rows) row.key,
+        ];
+      }
+
+      // 与查询词逐字节相等的排前，其余按词典里的顺序。
+      expect(await exact('C++'), <String>['C++', 'C', 'C#']);
+      expect(await exact('c'), <String>['C', 'C#', 'C++']);
+      expect(await exact('+'), <String>['+']);
+      expect(await exact('...'), <String>['...']);
+    });
+
+    test('fold v1 时代的存量 headwords.index：维护流程只重建一次，之后互查得到', () async {
+      final String dir = await importMdx(
+        'LegacySymbolFixture',
+        ' Stripkey="Yes" KeyCaseSensitive="No"',
+        withEntries: symbolEntries,
+      );
+      final File index = File('$dir/headwords.index');
+      final Uint8List fresh = index.readAsBytesSync();
+      // 文件头 fold_version（偏移 12，u32 小端）改回 1：模拟升级前写下的索引。
+      final Uint8List legacy = Uint8List.fromList(fresh);
+      ByteData.sublistView(legacy).setUint32(12, 1, Endian.little);
+      index.writeAsBytesSync(legacy);
+
+      // 维护之前：旧索引不装载，按原键匹配（与升级前相同，不会变坏）。
+      expect(whole(dir, 'C++'), <String>{'C++'});
+
+      final HeadwordIndexReport first = await FushiDicts.ensureHeadwordIndexes(
+        <String>[dir],
+      );
+      expect(first.results[dir], HeadwordIndexOutcome.built);
+      final HeadwordIndexReport second = await FushiDicts.ensureHeadwordIndexes(
+        <String>[dir],
+      );
+      expect(second.results[dir], HeadwordIndexOutcome.upToDate);
+      expect(index.readAsBytesSync(), fresh);
+
+      expect(whole(dir, 'C++'), cFamily);
+    });
   });
 }

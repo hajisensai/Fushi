@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart'
         scratchRootDirectory;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:path/path.dart' as p;
 
 /// 服务端数据目录下单实例锁文件的名字（`ServerDataLock`，[ServerStorageArea.dataLock]）。
@@ -189,6 +190,14 @@ class ServerPaths extends EnginePaths {
   /// 互联 host 的基目录（`FushiSyncServer` 内部再拼 `sync-data`，配对 / TLS 身份也在这里）。
   /// 与 app 当 host 时相同：就是 support 根本身。
   Directory get syncData => support;
+
+  /// 互联 WebDAV 下的同步根 `<support>/sync-data/fushi-data`：`FushiSyncServer` 的数据目录
+  /// （[EngineStorageArea.interconnectSyncData]）下的 [kSyncRootFolderName]。设备备份收件箱
+  /// （`DeviceBackupInbox`）就在它下面。
+  String get interconnectSyncRoot => p.join(
+    area(EngineStorageArea.interconnectSyncData).path,
+    kSyncRootFolderName,
+  );
 
   /// 远程 OCR 作业的上传页图（TTL 自清理）。
   Directory get mangaOcrJobs => area(EngineStorageArea.mangaOcrJobs);

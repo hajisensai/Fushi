@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "このサイトでは記憶する",
   "web_browser_permission_request_title": "${site} に${what}の使用を許可しますか？",
   "web_browser_play_in_fushi": "Fushi で再生",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "全期間",
   "web_browser_range_last_day": "過去 24 時間",
   "web_browser_range_last_hour": "過去 1 時間",

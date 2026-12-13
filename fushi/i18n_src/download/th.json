@@ -236,6 +236,7 @@
   "download_task_import_blocked_archive_failed": "แตกไฟล์เก็บถาวรไม่ได้ (อาจเสียหายหรือมีรหัสผ่าน)",
   "download_task_import_blocked_archive_password": "ไฟล์บีบอัดมีรหัสผ่าน นำเข้าอีกครั้งแล้วป้อนรหัสผ่าน",
   "download_task_import_blocked_archive_tool_missing": "การแตกไฟล์เก็บถาวรนี้ต้องใช้เครื่องมือบรรทัดคำสั่ง 7-Zip ซึ่งยังไม่ได้ติดตั้ง",
+  "download_task_import_blocked_archive_tool_outdated": "Extracting this archive needs 7-Zip 24.03 or newer, but the installed 7-Zip is too old. Update 7-Zip and try again",
   "download_task_import_blocked_archive_volumes": "ไฟล์บีบอัดแบบแยกส่วนไม่ครบ: นำเข้าจากส่วนแรก (.001) และเก็บทุกส่วนไว้ในโฟลเดอร์เดียวกัน",
   "download_task_import_early": "Play while downloading",
   "download_task_import_early_finished": "Already downloaded; it will be added to the library as usual",

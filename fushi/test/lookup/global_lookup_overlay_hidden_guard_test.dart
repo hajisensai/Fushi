@@ -62,7 +62,7 @@ void main() {
     test('native overlayHidden 调用派发到 onOverlayHidden 回调', () async {
       int hiddenCalls = 0;
       GlobalLookupChannel.setHandlers(
-        onGetMedia: (_) async => Uint8List(0),
+        onGetMedia: (_) async => null,
         onJsMessage: (_) {},
         onOverlayHidden: () => hiddenCalls++,
       );
@@ -87,7 +87,7 @@ void main() {
 
     test('未注册 onOverlayHidden 时 overlayHidden 调用不抛（可选消费点）', () async {
       GlobalLookupChannel.setHandlers(
-        onGetMedia: (_) async => Uint8List(0),
+        onGetMedia: (_) async => null,
         onJsMessage: (_) {},
       );
       await messenger.handlePlatformMessage(

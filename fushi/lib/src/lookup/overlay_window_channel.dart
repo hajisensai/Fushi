@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
+import 'package:fushi/src/lookup/overlay_resource_reply.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// Immutable identity of one lookup render.  It is deliberately carried on
@@ -149,8 +150,17 @@ class OverlayWindowChannel {
   /// Sets the absolute folder that holds popup.html / popup.js / popup.css and
   /// popup_bridge_adapter.js (flutter_assets/assets/popup at runtime). Must be
   /// called once before the first [showAt].
-  Future<void> prepare(String assetsDir) =>
-      _invoke<void>('prepare', <String, Object?>{'assetsDir': assetsDir});
+  ///
+  /// [assetContentTypes] is that folder's「相对路径 → Content-Type」清单
+  /// ([popupAssetContentTypes])：Linux / macOS 的自定义 scheme 伺服弹窗静态资源时
+  /// 照单下发类型，不再按扩展名自猜；Windows 走 WebView2 虚拟主机映射，不读它。
+  Future<void> prepare(
+    String assetsDir,
+    Map<String, String> assetContentTypes,
+  ) => _invoke<void>('prepare', <String, Object?>{
+    'assetsDir': assetsDir,
+    kOverlayAssetContentTypesKey: assetContentTypes,
+  });
 
   /// TODO-1079 — builds the overlay window + WebView2 OFF-SCREEN and navigates
   /// to host.html at startup so the first lookup hits a WARM surface.
@@ -375,14 +385,15 @@ class OverlayWindowChannel {
     <String, Object?>{'button': button},
   );
 
-  /// Wires the overlay's reverse calls. [onGetMedia] resolves gaiji bytes for
-  /// an `image://` url; [onJsMessage] receives raw bridge messages decoded
+  /// Wires the overlay's reverse calls. [onGetMedia] resolves one overlay
+  /// resource (`image://` / `dictmedia://` / entries url) to its bytes AND
+  /// Content-Type (null = none, native serves 404); [onJsMessage] receives raw bridge messages decoded
   /// from JSON; [onOverlayHidden] fires on a genuine native dismissal.
   ///
   /// [onGlobalMouseTrigger] 是 TODO-1066 的全局鼠标侧键触发：与上面几个不同，
   /// 它**不带 route**——它是"用户在别的程序里按了侧键"，此刻通常一张卡片都没有。
   void setHandlers({
-    required Future<Uint8List> Function(String url) onGetMedia,
+    required Future<OverlayResourceReply?> Function(String url) onGetMedia,
     required void Function(Map<String, Object?> message) onJsMessage,
     void Function()? onOverlayHidden,
     void Function(OverlayReverseEvent event)? onRoutedJsMessage,
@@ -395,7 +406,8 @@ class OverlayWindowChannel {
           final Map<Object?, Object?> args =
               call.arguments as Map<Object?, Object?>;
           final String url = args['url'] as String;
-          return await onGetMedia(url);
+          final OverlayResourceReply? reply = await onGetMedia(url);
+          return reply?.toWire();
         case 'jsMessage':
           final Object? arguments = call.arguments;
           final Map<Object?, Object?>? envelope =

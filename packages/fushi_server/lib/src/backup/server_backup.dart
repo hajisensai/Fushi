@@ -40,7 +40,11 @@
 ///
 /// 还原只在离线时做（拿数据目录锁，serve 在跑就拒绝）：新数据先解到旁边的暂存目录，
 /// 再把现有数据目录的内容整体挪到 `<data_dir>.pre-restore-<时间>/`，最后把暂存内容
-/// 挪进来；任何一步失败都挪回去。旧数据不删，确认无误后由用户自己删。
+/// 挪进来；任何一步失败都挪回去。旧数据不删，确认无误后由用户自己删。不在包里、却不属于「旧数据」的几样
+/// 留在现场：`backups/` 与锁文件留在原处（还原之后自动 / 手动 / 更新前备份照样都在）；包不含 `documents/`
+/// （自动 / 更新前备份默认如此）时现有 `documents/` 原地不动（书 / 封面 / 有声书 / 下载不跟着挪走）；已配对设备
+/// 复制来的备份（设备备份收件箱，`interconnect/…/__backups__/`）在换之前先搬进暂存数据的同一相对位置，随新数据
+/// 一起换进来（失败就搬回原处）。
 library;
 
 import 'dart:convert';
@@ -279,6 +283,142 @@ Future<File> createServerBackup({
   }
 }
 
+/// 一份备份读的全部源文件（数据目录里进包的文件 + 主库 / 新代复习库及其 `-wal`），给自动备份的
+/// 「没变化就跳过」算指纹用（`server_backup_service.dart`）。快照替代的 `-shm` / `-journal` 不算：读库也会动它们。
+List<String> serverBackupSourceFiles(
+  String dataDir, {
+  required bool includeDocuments,
+}) => <String>[
+  ..._serverDatabaseFiles(dataDir),
+  ..._dataFiles(
+    ServerPaths(dataDir),
+    includeDocuments: includeDocuments,
+  ).values,
+];
+
+/// 主库、新代复习库与各自的 `-wal`（备份读的数据库文件）：主库经 fushi_core
+/// [fushiDatabasePathIn]，复习库经 [EngineStorageArea.srsDatabase]。
+List<String> _serverDatabaseFiles(String dataDir) {
+  final ServerPaths paths = ServerPaths(dataDir);
+  return <String>[
+    for (final String db in <String>[
+      fushiDatabasePathIn(paths.support.path),
+      paths.area(EngineStorageArea.srsDatabase).path,
+    ])
+      for (final String suffix in <String>['', '-wal']) '$db$suffix',
+  ];
+}
+
+/// 一份备份要写多少的上界（第五期空间检查）：[serverBackupSourceFiles] 的大小之和 + 配置文件，按不压缩算
+/// （zip 只会更小；documents/ 里的书 / 封面 / 音频本来就压不动）；`databases` 是主库与复习库（含 `-wal`）——
+/// `VACUUM INTO` 的快照先落在 `<data>/tmp/`，那个卷另要放下它们。只 stat，不读内容。
+({int databases, int total}) serverBackupSizeEstimate(
+  String dataDir, {
+  String? configPath,
+  required bool includeDocuments,
+}) {
+  int databases = 0;
+  for (final String f in _serverDatabaseFiles(dataDir)) {
+    databases += fileBytesOrZero(f);
+  }
+  int total = configPath == null ? 0 : fileBytesOrZero(configPath);
+  for (final String f in serverBackupSourceFiles(
+    dataDir,
+    includeDocuments: includeDocuments,
+  )) {
+    total += fileBytesOrZero(f);
+  }
+  return (databases: databases, total: total);
+}
+
+/// 写备份之前查空间：备份目录（[outputDir]）所在的卷要放下整份（[serverBackupSizeEstimate] 的 `total`），
+/// `<data>/tmp/` 所在的卷另要放下两个库的快照；同一个卷时加在一起算（fushi_core [ensureFreeSpace]），外加
+/// [kBackupSpaceMarginBytes] 余量。不够抛 [NotEnoughSpaceException]（`toString` = `not_enough_space`）；不知道
+/// 可用空间（没登记探针、平台取不到）照常写。估算在后台 isolate 里数（documents/ 可能很大）。
+Future<void> ensureServerBackupSpace({
+  required String dataDir,
+  required String outputDir,
+  required bool includeDocuments,
+  String? configPath,
+  VolumeFreeBytes? probe,
+  VolumeIdProbe? volumeId,
+}) async {
+  final ({int databases, int total}) size = await runIsolateWithRoots(
+    () => serverBackupSizeEstimate(
+      dataDir,
+      configPath: configPath,
+      includeDocuments: includeDocuments,
+    ),
+  );
+  ensureFreeSpace(
+    <SpaceNeed>[
+      SpaceNeed(outputDir, size.total),
+      SpaceNeed(ServerPaths(dataDir).temp.path, size.databases),
+    ],
+    probe: probe ?? _overrideProbe(),
+    volumeId: volumeId,
+  );
+}
+
+/// **只给测试 / 手工验证用**的环境变量：设成整数字节时，所有卷的可用空间都报成这个数（没有卷身份，按保守
+/// 规则合计），用来在真进程上看「空间不够」的状态与 WebUI，不用真把盘写满。生效时启动打一条警告
+/// （`cli.dart`），每次备份查空间也在日志里写明（`server_backup_service.dart`）。
+const String kServerFreeBytesOverrideEnv = 'FUSHI_SERVER_FREE_BYTES_OVERRIDE';
+
+/// [kServerFreeBytesOverrideEnv] 的值；没设 / 不是整数为 null。
+int? serverFreeBytesOverride() =>
+    int.tryParse(Platform.environment[kServerFreeBytesOverrideEnv] ?? '');
+
+VolumeFreeBytes? _overrideProbe() {
+  final int? forced = serverFreeBytesOverride();
+  return forced == null ? null : (String _) => forced;
+}
+
+/// 路径段相等：Windows / macOS 的默认文件系统不分大小写，同一个目录可能以别的大小写出现。
+bool _samePart(String a, String b) => (Platform.isWindows || Platform.isMacOS)
+    ? a.toLowerCase() == b.toLowerCase()
+    : a == b;
+
+bool _startsWith(List<String> parts, List<String> prefix) {
+  for (int i = 0; i < prefix.length; i++) {
+    if (!_samePart(parts[i], prefix[i])) return false;
+  }
+  return true;
+}
+
+/// 设备备份收件箱（`<data_dir>/support/sync-data/fushi-data/__backups__`）。
+String _deviceInboxPath(String dataDir) =>
+    p.join(ServerPaths(dataDir).interconnectSyncRoot, kDeviceBackupsNamespace);
+
+/// [_deviceInboxPath] 相对数据目录的路径。
+String _deviceInboxRelative(String dataDir) =>
+    p.relative(_deviceInboxPath(dataDir), from: dataDir);
+
+/// 列出 [dir] 下的全部文件（递归、不跟链接）。遍历途中消失的子目录（serve 在跑时的临时目录、
+/// 刚被清理的缓存）跳过；还在却读不了（权限）照样抛，由调用方记失败。
+List<File> serverBackupWalkFiles(Directory dir) {
+  final List<File> out = <File>[];
+  final List<Directory> pending = <Directory>[dir];
+  while (pending.isNotEmpty) {
+    final Directory d = pending.removeLast();
+    final List<FileSystemEntity> children;
+    try {
+      children = d.listSync(followLinks: false);
+    } on FileSystemException {
+      if (!d.existsSync()) continue;
+      rethrow;
+    }
+    for (final FileSystemEntity e in children) {
+      if (e is File) {
+        out.add(e);
+      } else if (e is Directory) {
+        pending.add(e);
+      }
+    }
+  }
+  return out;
+}
+
 /// documents 根下即便 `includeDocuments: false` 也随包的状态目录（v182 时它们在 support 根里，
 /// 一直随包；搬到与 app 相同的布局后不能因此掉出「只留设置与状态」的备份）：词典、手动添加的
 /// .torrent、下载数据根（续传目录与远程任务租约；其中的下载落盘根 [ServerPaths.downloads]
@@ -297,6 +437,9 @@ Map<String, String> _dataFiles(
   final Map<String, String> out = <String, String>{};
   final Directory data = Directory(paths.dataDir);
   if (!data.existsSync()) return out;
+  // 已配对设备复制来的自动备份（`DeviceBackupInbox`）：那是各设备自己的备份，设备自己按保留
+  // 策略修剪、可以取回；每天的整机备份再打一遍会让包随设备数翻倍，还原整机也用不到它们。
+  final List<String> deviceInbox = p.split(_deviceInboxRelative(data.path));
   final List<Directory> documentsState = _documentsStateDirectories(paths);
   bool documentsEntryIncluded(String path) =>
       includeDocuments ||
@@ -304,19 +447,24 @@ Map<String, String> _dataFiles(
           documentsState.any((Directory d) => p.isWithin(d.path, path)));
   for (final FileSystemEntity top in data.listSync(followLinks: false)) {
     final String name = p.basename(top.path);
-    if (_excludedTopLevel.contains(name)) continue;
+    if (_excludedTopLevel.any((String x) => _samePart(x, name))) continue;
     final bool isDocuments = p.equals(top.path, paths.documents.path);
-    final Iterable<FileSystemEntity> files = top is Directory
-        ? top.listSync(recursive: true, followLinks: false)
-        : <FileSystemEntity>[top];
-    for (final FileSystemEntity f in files) {
-      if (f is! File) continue;
+    final List<File> files = top is Directory
+        ? serverBackupWalkFiles(top)
+        : top is File
+        ? <File>[top]
+        : const <File>[];
+    for (final File f in files) {
       if (isDocuments && !documentsEntryIncluded(f.path)) continue;
       final String rel = p.relative(f.path, from: data.path);
       final List<String> parts = p.split(rel);
       if (parts.length == 2 &&
           parts.first == 'support' &&
           _liveDbFiles.contains(parts.last)) {
+        continue;
+      }
+      if (parts.length > deviceInbox.length &&
+          _startsWith(parts, deviceInbox)) {
         continue;
       }
       // 更新前还原点（fushi_core `restore_points.dart`）是本机库的整份副本，最多每库几份：
@@ -380,12 +528,20 @@ class ServerRestoreResult {
     required this.manifest,
     required this.previousData,
     required this.previousConfig,
+    this.keptDocuments = false,
+    this.keptDeviceBackups = false,
   });
 
   final ServerBackupManifest manifest;
 
   /// 还原前的数据目录内容挪到了这里（没有旧数据时为 null）。
   final Directory? previousData;
+
+  /// 包里没有 `documents/`，现有的 `documents/` 原地留着（没挪进 [previousData]）。
+  final bool keptDocuments;
+
+  /// 已配对设备复制来的备份（设备备份收件箱）随新数据留在数据目录里。
+  final bool keptDeviceBackups;
 
   /// 还原前的配置文件副本（没还原配置时为 null）。
   final File? previousConfig;
@@ -480,7 +636,7 @@ Future<ServerRestoreResult> restoreServerBackup({
       given: sourceDataDir,
     );
     await _prepareStagedDatabase(
-      stagedSupport: p.join(staging.path, 'support'),
+      stagedSupport: ServerPaths(staging.path).support.path,
       manifest: manifest,
       sourceDataDir: source,
       dataDir: dataDir,
@@ -495,31 +651,95 @@ Future<ServerRestoreResult> restoreServerBackup({
         to: dataDir,
       );
     }
-    final List<String> moved = <String>[];
-    final List<String> placed = <String>[];
+    // 包里不带文档库（自动 / 更新前备份默认不带）：现有的书 / 封面 / 有声书 / 下载原地留着，
+    // 不然还原一份「设置 + 数据」的备份会把整个文档库挪进 pre-restore 目录。这种包的 documents/
+    // 里只有随包的状态目录（[_documentsStateDirectories]：词典、手动 .torrent、续传与租约），
+    // 只把它们逐项换掉；包里别的 documents/ 内容（手造的包）不认，以 manifest 为准。
+    final bool keepDocuments = !manifest.includesDocuments;
+    final ServerPaths paths = ServerPaths(dataDir);
+    final String documentsName = p.basename(paths.documents.path);
+    final List<_StateUnit> documentsStateUnits = keepDocuments
+        ? _documentsStateUnits(paths, staging)
+        : const <_StateUnit>[];
+    // 设备备份收件箱不在包里（各设备自己修剪、可以取回），也不是这台服务端「旧数据」的一部分：先搬进
+    // 暂存数据的同一相对位置，随新数据一起换进来。老包（收件箱还进包的那几版）里带的那份比现场旧，丢掉。
+    final String liveInbox = _deviceInboxPath(dataDir);
+    final String stagedInbox = _deviceInboxPath(staging.path);
+    bool inboxCarried = false;
+    // 顶层项和 documents 下的状态项共用同一份搬移记录。只记改名成功的实体，
+    // 回滚按记录原路搬回，不再根据包内相对路径推导现场路径。
+    final List<({String original, FileSystemEntity saved})> moved =
+        <({String original, FileSystemEntity saved})>[];
+    final List<FileSystemEntity> placed = <FileSystemEntity>[];
+
+    Future<void> savePrevious(FileSystemEntity entry) async {
+      final String relative = p.relative(entry.path, from: dataDir);
+      final String target = p.join(previous.path, relative);
+      await Directory(p.dirname(target)).create(recursive: true);
+      final FileSystemEntity saved = await entry.rename(target);
+      moved.add((original: entry.path, saved: saved));
+    }
+
     await data.create(recursive: true);
     try {
+      if (Directory(liveInbox).existsSync()) {
+        if (FileSystemEntity.typeSync(stagedInbox) !=
+            FileSystemEntityType.notFound) {
+          await _entity(stagedInbox).delete(recursive: true);
+        }
+        await _relocate(liveInbox, stagedInbox);
+        inboxCarried = true;
+      }
       for (final FileSystemEntity e in data.listSync(followLinks: false)) {
-        if (p.basename(e.path) == kServerLockFileName) continue;
-        await previous.create(recursive: true);
-        await e.rename(p.join(previous.path, p.basename(e.path)));
-        moved.add(p.basename(e.path));
+        final String name = p.basename(e.path);
+        // 锁文件与备份目录留在原处：备份目录不在包里，挪走它 = 还原之后这台服务端的备份全看不见了
+        // （还原的那份包往往就在里面）。
+        if (_samePart(name, kServerLockFileName) ||
+            _samePart(name, kServerBackupDirName) ||
+            (keepDocuments && _samePart(name, documentsName))) {
+          continue;
+        }
+        await savePrevious(e);
+      }
+      for (final _StateUnit unit in documentsStateUnits) {
+        if (FileSystemEntity.typeSync(unit.live, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          await savePrevious(_entity(unit.live));
+        }
+        if (FileSystemEntity.typeSync(unit.staged, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          await Directory(p.dirname(unit.live)).create(recursive: true);
+          placed.add(await _entity(unit.staged).rename(unit.live));
+        }
       }
       for (final FileSystemEntity e in staging.listSync(followLinks: false)) {
-        await e.rename(p.join(dataDir, p.basename(e.path)));
-        placed.add(p.basename(e.path));
+        final String name = p.basename(e.path);
+        // 不带文档库的包：documents/ 里该换的状态项上面已逐项换过，剩下的留在暂存里随它删掉。
+        if (keepDocuments && _samePart(name, documentsName)) continue;
+        placed.add(await e.rename(p.join(dataDir, name)));
       }
     } catch (e) {
-      for (final String name in placed.reversed) {
-        await _entity(p.join(dataDir, name)).delete(recursive: true);
+      // 收件箱已随新数据换进来：先收回暂存，删换进来的新数据时别把它一起删了。
+      if (inboxCarried &&
+          !Directory(stagedInbox).existsSync() &&
+          Directory(liveInbox).existsSync()) {
+        await _relocate(liveInbox, stagedInbox);
       }
-      for (final String name in moved.reversed) {
-        await _entity(
-          p.join(previous.path, name),
-        ).rename(p.join(dataDir, name));
+      for (final FileSystemEntity entry in placed.reversed) {
+        await entry.delete(recursive: true);
       }
-      if (previous.existsSync() && previous.listSync().isEmpty) {
-        await previous.delete();
+      for (final (:original, :saved) in moved.reversed) {
+        await saved.rename(original);
+      }
+      if (inboxCarried && Directory(stagedInbox).existsSync()) {
+        await _relocate(stagedInbox, liveInbox);
+      }
+      // 逐项换的状态目录挪回去后，previous 里可能只剩它们的空上级目录。
+      if (previous.existsSync() &&
+          !previous
+              .listSync(recursive: true, followLinks: false)
+              .any((FileSystemEntity e) => e is! Directory)) {
+        await previous.delete(recursive: true);
       }
       throw ServerBackupException(
         tr('还原失败，已恢复原数据：$e', 'Restore failed, original data recovered: $e'),
@@ -538,10 +758,61 @@ Future<ServerRestoreResult> restoreServerBackup({
       manifest: manifest,
       previousData: moved.isEmpty ? null : previous,
       previousConfig: previousConfig,
+      keptDocuments: keepDocuments && paths.documents.existsSync(),
+      keptDeviceBackups: inboxCarried,
     );
   } finally {
-    if (staging.existsSync()) await staging.delete(recursive: true);
+    // 回滚中途又失败、收件箱还压在暂存目录里：暂存目录留着不删（里面是各设备的备份），让用户自己搬回去。
+    if (staging.existsSync() &&
+        !Directory(_deviceInboxPath(staging.path)).existsSync()) {
+      await staging.delete(recursive: true);
+    }
   }
+}
+
+typedef _StateUnit = ({String live, String staged});
+
+/// 不带文档库的包还原时，documents/ 下要逐项换掉的状态项。现场路径从登记表取，
+/// 暂存目录按相同的相对布局取对应项：
+/// [_documentsStateDirectories] 的每个目录整块换；含下载落盘根 [ServerPaths.downloads] 的那个
+/// （下载数据根）拆开，只换它（现场或包里）的其他子项，落盘根那一支原地不动——包里本来就没有它。
+List<_StateUnit> _documentsStateUnits(ServerPaths paths, Directory staging) {
+  final String downloads = paths.downloads.path;
+  final List<_StateUnit> units = <_StateUnit>[];
+  Set<String> children(String dir) {
+    final Directory d = Directory(dir);
+    if (!d.existsSync()) return const <String>{};
+    return <String>{
+      for (final FileSystemEntity e in d.listSync(followLinks: false))
+        p.basename(e.path),
+    };
+  }
+
+  void add(String live, String staged) {
+    if (p.equals(live, downloads)) return;
+    if (!p.isWithin(live, downloads)) {
+      units.add((live: live, staged: staged));
+      return;
+    }
+    for (final String name in <String>{
+      ...children(live),
+      ...children(staged),
+    }) {
+      add(p.join(live, name), p.join(staged, name));
+    }
+  }
+
+  for (final Directory d in _documentsStateDirectories(paths)) {
+    final String relative = p.relative(d.path, from: paths.dataDir);
+    add(d.path, p.join(staging.path, relative));
+  }
+  return units;
+}
+
+/// 把目录 [from] 挪到 [to]（同一卷上的改名），先建好 [to] 的上级目录。
+Future<void> _relocate(String from, String to) async {
+  await Directory(p.dirname(to)).create(recursive: true);
+  await Directory(from).rename(to);
 }
 
 /// 备份那台机器上的绝对 `data_dir`：格式 3 起取 manifest 记的；更早的包取包内配置里的**绝对**
@@ -808,7 +1079,3 @@ String _stamp(DateTime t) {
   return '${t.year}${two(t.month)}${two(t.day)}-'
       '${two(t.hour)}${two(t.minute)}${two(t.second)}';
 }
-
-/// admin API 生成的备份文件名。
-String serverBackupFileName(DateTime t) =>
-    'fushi_server-backup-${_stamp(t)}.zip';

@@ -30,6 +30,8 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
   // 设置页目的地的枚举 id（代码里的固定清单）。
   'lib/src/ops/settings_index.dart#SettingsIndexEntry.destinationId':
       'static settings destination id',
+  '../packages/fushi_server/lib/src/admin/admin_device_backups.dart#_Target.id':
+      'persisted restore point id from the request path, validated by isScheduledRestorePointId',
   // 请求里带来的 BT 站点 id（找不到时带进异常）。
   '../packages/fushi_server/lib/src/admin/admin_api.dart#_BtSiteNotFound.id':
       'caller-supplied site id echoed in a not-found error',

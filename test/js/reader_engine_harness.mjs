@@ -91,7 +91,7 @@ const CHAPTER_BODY = "<p>吾輩は猫である。名前はまだ無い。</p><p>
 
 /**
  * 建一个已加载完的章节文档，像装章那样一次求值注入批（引擎 + boot + [segments] 里的
- * 其余段，第一段照 Dart 装好带信封的事件发送口）。返回 `{ dom, window, calls, errors, result }`：
+ * 其余段，第一段照 Dart 装好带信封的事件发送口）。返回 `{ dom, window, calls, errors, result, dispose }`（结束时调用 dispose 释放章节）：
  * calls 是经 `fushiBridge.emit` → `callHandler` 发给 Dart 的全部消息（`[name, ...args, 信封]`），errors 是求值本身抛出的异常（注入批把每段的异常
  * 都接住并回报，正常应为空），result 是 evaluate 的返回值（各段成败表）。
  */
@@ -108,6 +108,23 @@ export async function installEngine(
   // 真机上引擎在 onLoadStop 之后注入：文档已 complete。
   if (window.document.readyState !== "complete") {
     await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));
+  }
+  // jsdom 的 close 会先清空 body，再销毁 document。仍订阅 body 的观察器会在
+  // 之后的微任务里收到这次清空，并给已销毁的窗口安排新一帧。随章节一起退订。
+  const observers = new Set();
+  window.MutationObserver = class extends window.MutationObserver {
+    observe(...args) {
+      super.observe(...args);
+      observers.add(this);
+    }
+    disconnect() {
+      super.disconnect();
+      observers.delete(this);
+    }
+  };
+  function dispose() {
+    for (const observer of observers) observer.disconnect();
+    window.close();
   }
   const calls = [];
   window.flutter_inappwebview = {
@@ -148,5 +165,5 @@ export async function installEngine(
   for (let waited = 0; !settled() && waited < 2000; waited += 20) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  return { dom, window, calls, errors, result };
+  return { dom, window, calls, errors, result, dispose };
 }

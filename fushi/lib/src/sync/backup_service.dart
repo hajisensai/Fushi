@@ -2063,20 +2063,23 @@ class BackupService {
         _dbName: cleanDbPath,
         ...srsEntries,
       };
+      // 文件类别与复习媒体：与 [estimateFileCategoryBytes] 同一个收集器，估算不会与真打包走岔。
       // 随包散文件（[BackupMeta.externalFiles]）：库内路径文本 → 包内路径。
       final Map<String, String> externalFiles = <String, String>{};
       final StoredPathMapper liveMapper = await _liveMapper();
-      if (includeVideos) {
-        await _collectVideoFiles(
-          files,
-          externalFiles,
-          liveMapper,
-          videoKeys: videoKeys,
-        );
-      }
-      if (wants(BackupCategory.localAudio)) {
-        await _collectLocalAudioFiles(files);
-      }
+      await _collectFileCategories(
+        files,
+        externalFiles,
+        liveMapper,
+        wants: wants,
+        srsMedia: includeSrs && includeSrsMedia,
+        dictionaryPlan: includeDictionary
+            ? dictionaryPlan
+            : const _DictionaryPackPlan.empty(),
+        books: books,
+        bookKeys: bookKeys,
+        videoKeys: videoKeys,
+      );
 
       // TODO-1261: the confirm dialog's "N books" must count EVERY shelf item
       // that will travel usably, not just EPUBs. A video book travels usably iff
@@ -2134,17 +2137,7 @@ class BackupService {
           ? await _countMusicRows()
           : 0;
 
-      // 格式 2：库里是逻辑路径，换设备不改写，清单不记内容根；只记随包散文件的落点。
-      if (includeBooks) {
-        await _collectDownloadMangaFiles(
-          bookKeys,
-          books,
-          _booksRootDirectory,
-          files,
-          externalFiles,
-          liveMapper,
-        );
-      }
+      // 格式 2：库里是逻辑路径，换设备不改写，清单不记内容根；只记随包散文件的落点（[externalFiles]）。
       final meta = BackupMeta(
         appVersion: _appVersion,
         schemaVersion: _db.schemaVersion,
@@ -2174,57 +2167,6 @@ class BackupService {
         },
         fullDatabase: fullDatabase,
       );
-
-      if (includeDictionary) {
-        await _collectDictionaryTrees(
-          dictionaryResourceRoot!,
-          dictionaryPlan.packable,
-          files,
-        );
-      }
-      if (_booksRootDirectory != null && includeBooks) {
-        if (bookKeys == null) {
-          // Legacy full export: pack the whole books tree.
-          await _collectTreeFiles(
-            Directory(_booksRootDirectory),
-            _booksPrefix,
-            files,
-          );
-        } else {
-          // Per-book export (TODO-1195 part A): pack ONLY the selected books'
-          // content, keyed by each file's path relative to the books root so
-          // the archive layout matches the full-tree export (import restores
-          // the whole hoshi_books/ prefix onto this device's root either way).
-          await _collectSelectedBookFiles(
-            bookKeys,
-            books,
-            _booksRootDirectory,
-            files,
-            liveMapper,
-          );
-        }
-      }
-      if (_audiobooksRootDirectory != null &&
-          wants(BackupCategory.audiobooks)) {
-        await _collectTreeFiles(
-          Directory(_audiobooksRootDirectory),
-          _audiobooksPrefix,
-          files,
-        );
-      }
-      if (_fontsRootDirectory != null && wants(BackupCategory.fonts)) {
-        await _collectReferencedFontFiles(files);
-      }
-      if (_gameCoversRootDirectory != null && includeGames) {
-        await _collectTreeFiles(
-          Directory(_gameCoversRootDirectory),
-          _gameCoversPrefix,
-          files,
-        );
-      }
-      if (includeSrs && includeSrsMedia) {
-        await _collectSrsMediaFiles(files);
-      }
 
       final String metaJson = const JsonEncoder.withIndent(
         '  ',
@@ -3105,6 +3047,146 @@ class BackupService {
     final String safe = value.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
     return safe.isEmpty ? 'item' : safe;
   }
+
+  /// 文件类别（词典 / 书 / 下载的漫画 / 有声书 / 字体 / 视频 / 本地音频 / 游戏封面）与复习媒体要进包的文件：
+  /// zip 内路径 → 磁盘路径收进 [into]，随包散文件（视频、下载根里的漫画书目录）的落点记进 [externalFiles]（写进 meta）。[createBackup] 与
+  /// [estimateFileCategoryBytes] 共用这一处：估算与真打包是同一张表，不会各算各的。
+  Future<void> _collectFileCategories(
+    Map<String, String> into,
+    Map<String, String> externalFiles,
+    StoredPathMapper liveMapper, {
+    required bool Function(BackupCategory) wants,
+    required bool srsMedia,
+    required _DictionaryPackPlan dictionaryPlan,
+    required List<EpubBookRow> books,
+    Set<String>? bookKeys,
+    Set<String>? videoKeys,
+  }) async {
+    if (wants(BackupCategory.videos)) {
+      await _collectVideoFiles(
+        into,
+        externalFiles,
+        liveMapper,
+        videoKeys: videoKeys,
+      );
+    }
+    if (wants(BackupCategory.localAudio)) {
+      await _collectLocalAudioFiles(into);
+    }
+    final String? dictionaryRoot = _dictionaryResourceDirectory;
+    if (dictionaryRoot != null &&
+        wants(BackupCategory.dictionary) &&
+        dictionaryPlan.packable.isNotEmpty) {
+      await _collectDictionaryTrees(
+        Directory(dictionaryRoot),
+        dictionaryPlan.packable,
+        into,
+      );
+    }
+    final bool includeBooks = wants(BackupCategory.books);
+    if (_booksRootDirectory != null && includeBooks) {
+      if (bookKeys == null) {
+        // Legacy full export: pack the whole books tree.
+        await _collectTreeFiles(
+          Directory(_booksRootDirectory),
+          _booksPrefix,
+          into,
+        );
+      } else {
+        // Per-book export (TODO-1195 part A): pack ONLY the selected books'
+        // content, keyed by each file's path relative to the books root so
+        // the archive layout matches the full-tree export (import restores
+        // the whole hoshi_books/ prefix onto this device's root either way).
+        await _collectSelectedBookFiles(
+          bookKeys,
+          books,
+          _booksRootDirectory,
+          into,
+          liveMapper,
+        );
+      }
+    }
+    if (includeBooks) {
+      await _collectDownloadMangaFiles(
+        bookKeys,
+        books,
+        _booksRootDirectory,
+        into,
+        externalFiles,
+        liveMapper,
+      );
+    }
+    if (_audiobooksRootDirectory != null && wants(BackupCategory.audiobooks)) {
+      await _collectTreeFiles(
+        Directory(_audiobooksRootDirectory),
+        _audiobooksPrefix,
+        into,
+      );
+    }
+    if (_fontsRootDirectory != null && wants(BackupCategory.fonts)) {
+      await _collectReferencedFontFiles(into);
+    }
+    if (_gameCoversRootDirectory != null && wants(BackupCategory.games)) {
+      await _collectTreeFiles(
+        Directory(_gameCoversRootDirectory),
+        _gameCoversPrefix,
+        into,
+      );
+    }
+    if (srsMedia) {
+      await _collectSrsMediaFiles(into);
+    }
+  }
+
+  /// 一份整库备份里文件类别与复习媒体要打包的文件（zip 内路径 → 磁盘路径）：与 [createBackup] 走同一个收集器
+  /// （[_collectFileCategories]），所以视频（库里引用的每个文件）、本地音频（库目录下的 `local_audio_*.db`）这些
+  /// 散在各处的大文件一样在里面。自动备份拿它同时算「有没有变化」的指纹与写之前的空间估算（第五期），两边都
+  /// 不会与真打包走岔。[categories] 只看文件类别；库本身不在里面。
+  Future<Map<String, String>> collectFileCategorySources({
+    required Set<BackupCategory> categories,
+    required bool includeSrsMedia,
+  }) async {
+    bool wants(BackupCategory c) => categories.contains(c);
+    final _DictionaryPackPlan plan = wants(BackupCategory.dictionary)
+        ? await _planDictionaryPack(
+            _dictionaryResourceDirectory == null
+                ? null
+                : Directory(_dictionaryResourceDirectory),
+          )
+        : const _DictionaryPackPlan.empty();
+    final Map<String, String> files = <String, String>{};
+    await _collectFileCategories(
+      files,
+      <String, String>{},
+      await _liveMapper(),
+      wants: wants,
+      srsMedia: includeSrsMedia,
+      dictionaryPlan: plan,
+      books: wants(BackupCategory.books)
+          ? await _db.getAllEpubBooks()
+          : const <EpubBookRow>[],
+    );
+    return files;
+  }
+
+  /// [collectFileCategorySources] 收出来的文件不压缩共多少字节（缺失 / 无权限的按 0 计，与打包时跳过同口径）；
+  /// 空表为 0。在后台 isolate 里 stat。
+  static Future<int> sourceBytesOf(Map<String, String> sources) async {
+    if (sources.isEmpty) return 0;
+    return runIsolateWithRoots(() => _totalSourceBytes(sources));
+  }
+
+  /// 一份整库备份里文件类别与复习媒体会打包多少字节（不压缩，第五期）：[collectFileCategorySources] +
+  /// [sourceBytesOf]。库本身不算（调用方按库文件大小另算）。
+  Future<int> estimateFileCategoryBytes({
+    required Set<BackupCategory> categories,
+    required bool includeSrsMedia,
+  }) async => sourceBytesOf(
+    await collectFileCategorySources(
+      categories: categories,
+      includeSrsMedia: includeSrsMedia,
+    ),
+  );
 
   /// Streams every file in [archivePathToSource] into a ZIP at [outputPath] on a
   /// background isolate, plus [metaJson] as [metaName]. Uses STORE (no deflate):

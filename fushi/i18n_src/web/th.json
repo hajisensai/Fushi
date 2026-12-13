@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "จำไว้สำหรับเว็บไซต์นี้",
   "web_browser_permission_request_title": "อนุญาตให้ ${site} ใช้${what}ไหม?",
   "web_browser_play_in_fushi": "เล่นใน Fushi",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "ตลอดเวลา",
   "web_browser_range_last_day": "24 ชั่วโมงที่ผ่านมา",
   "web_browser_range_last_hour": "ชั่วโมงที่ผ่านมา",

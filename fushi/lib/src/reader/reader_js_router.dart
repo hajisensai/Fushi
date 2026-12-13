@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fushi/src/reader/reader_bridge_capability.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// 页面处理一条已解码的事件；返回值原样交回 JS（`emit` 的 Promise 兑现值）。
@@ -24,12 +26,23 @@ typedef ReaderJsEvaluate = Future<void> Function(String source);
 /// * 悬停查词背压：[ReaderTextSelected.hoverSeq] 非空时，页面处理完（成功、失败、异常都
 ///   算）由 router 对**发出它的那个 WebView** 求值 `__fushiHoverLookupSettled(seq)`，
 ///   正文与歌词共用这一份（JS 侧的悬停循环同样只有 `selection.js` 一份）。
+///
+/// * 能力（BUG-6140）：带 [capability] 的表面（正文：不可信的书内脚本与引擎同处一个 realm），
+///   登记为 [ReaderJsEventOrigin.pageInput] / `pageActivation` 的事件只以
+///   [WebViewBridgeCapability.handlerName] 的秘密名字注册，JS 侧经文档起始闭包的网关转发
+///   （[readerBodyEventBridgeScript]）；书内脚本直调公开名什么也不发生。
 final class ReaderJsRouter {
-  ReaderJsRouter(this.surface, {required ReaderJsEventSink onEvent})
-    : _onEvent = onEvent;
+  ReaderJsRouter(
+    this.surface, {
+    required ReaderJsEventSink onEvent,
+    this.capability,
+  }) : _onEvent = onEvent;
 
   final ReaderJsSurface surface;
   final ReaderJsEventSink _onEvent;
+
+  /// 本表面的秘密 handler 能力；null = 全部按公开名注册（歌词：文档只有阅读器自己的 HTML）。
+  final WebViewBridgeCapability? capability;
 
   int _lastDocument = 0;
   int? _currentDocument;
@@ -46,14 +59,29 @@ final class ReaderJsRouter {
 
   /// 装进当前文档的 `fushiBridge` 安装脚本（[gen] 是文档装载时的导航代次）。
   String bridgeScript({required int doc, required int gen}) =>
-      webViewEventBridgeScript(envelope: (doc: doc, gen: gen));
+      capability == null
+      ? webViewEventBridgeScript(envelope: (doc: doc, gen: gen))
+      : readerBodyEventBridgeScript(doc: doc, gen: gen);
 
   /// 在 [controller] 上注册本表面的全部事件。WebView 换代（renderer 死亡重建）时对新
   /// controller 再调一次。
   void attach(InAppWebViewController controller) {
     Future<void> evaluate(String source) =>
         controller.evaluateJavascript(source: source).then((_) {});
+    final WebViewBridgeCapability? capability = this.capability;
     for (final ReaderJsEventSpec spec in ReaderJsEvent.specsFor(surface)) {
+      if (capability != null && spec.origin.gate != null) {
+        // 网关转发：参数是一整张位置参数表（含末尾信封），见 webViewEventBridgeScript。
+        controller.addJavaScriptHandler(
+          handlerName: capability.handlerName(spec.name),
+          callback: (List<dynamic> args) {
+            final Object? positional = args.isEmpty ? null : args.first;
+            if (args.length != 1 || positional is! List) return null;
+            return dispatch(spec.name, positional, evaluate: evaluate);
+          },
+        );
+        continue;
+      }
       controller.addJavaScriptHandler(
         handlerName: spec.name,
         callback: (List<dynamic> args) =>

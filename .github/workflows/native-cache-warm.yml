@@ -44,6 +44,7 @@ on:
       - 'native/fushi_anki_sync/**'
       - '.github/actions/setup-fushi-anki-sync/**'
       - '.github/actions/native-artifact-store/**'
+      - '.github/actions/ensure-unzip/**'
       - '.github/actions/native-store-names/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/workflows/native-cache-warm.yml'
