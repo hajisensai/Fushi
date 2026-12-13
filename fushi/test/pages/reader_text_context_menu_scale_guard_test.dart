@@ -130,7 +130,9 @@ void main() {
         ),
       );
       expect(resolver, contains('_fillLookupStateFromNativeSelection()'));
-      expect(resolver, contains('_exportAudiobookClip()'));
+      // 导出一律经运行时探测入口（BUG-6137），由它再进 _exportAudiobookClip；
+      // 那一段的串接由 audiobook_clip_webview_runtime_test 咬住。
+      expect(resolver, contains('_requestAudiobookClipExport()'));
     },
   );
 

@@ -47,10 +47,26 @@ List<int> roundCappedRealWaits(String source) {
   };
   final _Finder finder = _Finder(waitFunctions);
   unit.accept(finder);
+  final List<Statement> hits = <Statement>[...finder.found];
+  // 同一种等待包进本地函数（`_settle(tester)` = 定长 `delayed + pump`）：调用语句后面紧跟
+  // 正向断言，和直接写循环是一回事（BUG-6055）。
+  final Set<String> fixedRoundFunctions = finder.fixedRoundFunctions;
+  if (fixedRoundFunctions.isNotEmpty) {
+    for (final ExpressionStatement s in _all<ExpressionStatement>(unit)) {
+      final Expression raw = s.expression;
+      final Expression e = raw is AwaitExpression ? raw.expression : raw;
+      if (e is MethodInvocation &&
+          isBareCall(e) &&
+          fixedRoundFunctions.contains(e.methodName.name) &&
+          _positiveExpectFollows(s)) {
+        hits.add(s);
+      }
+    }
+  }
   return <int>[
-    for (final Statement s in finder.found)
+    for (final Statement s in hits)
       unit.lineInfo.getLocation(s.offset).lineNumber,
-  ];
+  ]..sort();
 }
 
 class _Finder extends RecursiveAstVisitor<void> {
@@ -59,6 +75,9 @@ class _Finder extends RecursiveAstVisitor<void> {
   /// 同文件里含真实时钟等待的函数 / 方法名（循环体调它们也算在等真实时钟）。
   final Set<String> waitFunctions;
   final List<Statement> found = <Statement>[];
+
+  /// 体里有「无出口、只有轮数的真实时钟等待」循环的本地函数名（见 [_isRoundsOnly]）。
+  final Set<String> fixedRoundFunctions = <String>{};
 
   void _check(
     Statement loop,
@@ -72,11 +91,29 @@ class _Finder extends RecursiveAstVisitor<void> {
       found.add(loop);
       return;
     }
-    if (condition != null &&
-        _isBudgetCapped(condition, counters, body) &&
-        !_drivesSomething(body, waitFunctions, condition) &&
-        !_stepsThroughItems(body, loopVariables)) {
+    if (condition == null ||
+        _drivesSomething(body, waitFunctions, condition) ||
+        _stepsThroughItems(body, loopVariables)) {
+      return;
+    }
+    if (_isBudgetCapped(condition, counters, body)) {
       found.add(loop);
+    } else if (_isRoundsOnly(condition, counters, body)) {
+      if (_positiveExpectFollows(loop)) found.add(loop);
+      AstNode? scope = loop.parent;
+      while (scope != null &&
+          scope is! FunctionDeclaration &&
+          scope is! MethodDeclaration) {
+        scope = scope.parent;
+      }
+      switch (scope) {
+        case FunctionDeclaration(:final Token name):
+          fixedRoundFunctions.add(name.lexeme);
+        case MethodDeclaration(:final Token name):
+          fixedRoundFunctions.add(name.lexeme);
+        default:
+          break;
+      }
     }
   }
 
@@ -383,6 +420,61 @@ bool _isBudgetCapped(
   final List<Expression> terms = _andChain(condition).toList();
   if (!terms.any((Expression t) => _isBudget(t, counters))) return false;
   return terms.length >= 2 || _breaksOnCondition(body).isNotEmpty;
+}
+
+/// 无出口、只有轮数上限的循环（`for (i < 10) { delayed; pump }`）：不带「没等到」那一项，
+/// 循环体里也没有跳出的 `if`。要不要算预算，看后面接的是什么（[_positiveExpectFollows]）。
+bool _isRoundsOnly(Expression condition, Set<String> counters, Statement body) {
+  final List<Expression> terms = _andChain(condition).toList();
+  return terms.length == 1 &&
+      _isBudget(terms.single, counters) &&
+      !_readsClock(terms.single) &&
+      _breaksOnCondition(body).isEmpty;
+}
+
+/// [statement] 之后紧随（中间只隔着 [_isPassThrough]）的断言是正向的：定长等一会儿、再断言
+/// 某事发生了，满载时等不到就伪红，和带「没等到」项的轮数预算同一回事（BUG-6055）。
+/// 紧跟「没发生」断言（[_isNegativeMatcher]）的才是「给它一段时间、断言某事没发生」，不在其列。
+bool _positiveExpectFollows(Statement statement) {
+  final MethodInvocation? expectCall = _followingExpect(statement);
+  if (expectCall == null) return false;
+  final List<Expression> args = <Expression>[
+    for (final Argument a in expectCall.argumentList.arguments)
+      a.argumentExpression,
+  ];
+  return args.length >= 2 && !_isNegativeMatcher(args[1]);
+}
+
+/// 「没发生」类匹配器：`isEmpty` / `isNull` / `isFalse` / `isZero` / `findsNothing` /
+/// `hasLength(0)` / `equals(0|false|null|[])`；`isNot(m)` 取反。
+bool _isNegativeMatcher(Expression m) {
+  final Expression e = m.unParenthesized;
+  if (e is SimpleIdentifier) {
+    return const <String>{
+      'isEmpty',
+      'isNull',
+      'isFalse',
+      'isZero',
+      'findsNothing',
+    }.contains(e.name);
+  }
+  if (e is MethodInvocation && isBareCall(e)) {
+    final List<Expression> args = <Expression>[
+      for (final Argument a in e.argumentList.arguments) a.argumentExpression,
+    ];
+    final String name = e.methodName.name;
+    if (name == 'isNot' && args.length == 1) {
+      return !_isNegativeMatcher(args.single);
+    }
+    if (args.length == 1 && (name == 'hasLength' || name == 'equals')) {
+      final Expression a = args.single.unParenthesized;
+      return a is IntegerLiteral && a.value == 0 ||
+          a is BooleanLiteral && !a.value ||
+          a is NullLiteral ||
+          (a is ListLiteral && a.elements.isEmpty);
+    }
+  }
+  return false;
 }
 
 /// [t] 是一项预算：拿计数器跟上限比（`i < N` / `N > i` / `i != N` …），或拿真实时钟读数比 /
@@ -880,7 +972,11 @@ bool _isPassThrough(Statement s) {
 
 /// [wait] 语句之后紧随的那条 `expect(...)` 的被测值（中间只隔着 [_isPassThrough]）。等待是
 /// `runAsync` 闭包体的最后一句时，接着看闭包所在语句之后。
-Expression? _followingExpectActual(Statement wait) {
+Expression? _followingExpectActual(Statement wait) =>
+    _followingExpect(wait)?.argumentList.arguments.first.argumentExpression;
+
+/// [wait] 语句之后紧随的那条 `expect(...)` 调用（规则同 [_followingExpectActual]）。
+MethodInvocation? _followingExpect(Statement wait) {
   Statement current = wait;
   while (true) {
     final AstNode? block = current.parent;
@@ -894,7 +990,7 @@ Expression? _followingExpectActual(Statement wait) {
             isBareCall(e) &&
             e.methodName.name == 'expect' &&
             e.argumentList.arguments.isNotEmpty) {
-          return e.argumentList.arguments.first.argumentExpression;
+          return e;
         }
       }
       if (!_isPassThrough(s)) return null;

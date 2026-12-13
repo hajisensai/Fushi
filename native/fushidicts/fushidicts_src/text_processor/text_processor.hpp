@@ -97,4 +97,20 @@ inline constexpr uint32_t kHeadwordFoldVersion = 1;
 ///   7. 结果为空（键全是标点）时退回第 1–3 步的结果，并把 [fell_back] 置真。
 /// 第 2–4 步一次做：NFKD + 大小写折叠 → 删 Mn → NFC（NFD(NFKC(x)) 即 NFKD(x)）。
 std::string headword_fold(std::string_view key, bool* fell_back = nullptr);
+
+/// MDX `StripKey="Yes"` 的键比较形（util/mdx_key_compare.hpp）：删掉 ASCII 里所有非字母
+/// 数字的字符（空白、标点、`$+<=>^`|~` 这类符号、控制字符），[case_sensitive] 为假（头部
+/// `KeyCaseSensitive="No"`）时再逐码点转小写；非 ASCII 字符（含全角 / CJK 标点）原样保留。
+/// 这是 MDict 的比较语义：StripKey 词典的键表正是按「此形的 UTF-8 字节序」排的（G6.EJ /
+/// G5.JE / OALD10 逆序对 0）。不做 NFKC / 去变音 / 假名折叠。
+///
+/// 被删的 ASCII 字符里，标点与空白（P* / Z*）[headword_fold] 也删，符号（S*：`$+<=>^`|~`）
+/// 与控制字符 fold 留着；所以两键此形相等时 fold 只在不含 ASCII 符号 / 控制字符时必然相等。
+/// query_stripped 先按 fold 在 headwords.index 找候选、再用此形核对：只差 ASCII 符号的
+/// 键（`C` 与 `C++`）互相找不到，其余 MDict 能命中的都能命中。非法 UTF-8 按 U+FFFD。
+std::string mdx_strip_key(std::string_view key, bool case_sensitive);
+
+/// MDX 键表的排序形：[strip] 为真同 [mdx_strip_key]，为假只按 [case_sensitive] 转小写
+/// （没声明 StripKey 的词典的排序形）。ensure_mdx_key_rules 拿它比对存量词典的键序。
+std::string mdx_key_form(std::string_view key, bool strip, bool case_sensitive);
 }  // namespace text_processor

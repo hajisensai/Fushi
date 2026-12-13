@@ -1,16 +1,15 @@
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/painting.dart' show Color;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_text_render.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:image/image.dart' as img;
-import '../../helpers/real_until.dart';
 
 /// TODO-1127：有声书片段导出把「选区中间夹带的 EPUB 插图」渲进卡片。守卫抽取纯函数解析、
-/// 图片按归一化位置归属、竖排 HTML 注入、以及横排栅格帧真含图。
+/// 图片按归一化位置归属、以及横排 / 竖排同一 HTML 渲染路径都把插图注入画面。
 Uint8List _solidPng(int width, int height, int r, int g, int b) {
   final img.Image image = img.Image(width: width, height: height);
   img.fill(image, color: img.ColorRgb8(r, g, b));
@@ -142,7 +141,7 @@ void main() {
     });
   });
 
-  group('buildAudiobookClipVerticalHtml (竖排WebView注入插图data-uri)', () {
+  group('buildAudiobookClipHtml (WebView注入插图data-uri)', () {
     final AudiobookClipTextLayout layout = computeClipTextLayout(
       textLength: 4,
       baseFontSize: 40,
@@ -155,7 +154,7 @@ void main() {
 
     test('段落含插图 HTML内联data-uri img.clip-img', () {
       final Uint8List png = _solidPng(8, 8, 0, 255, 0);
-      final String html = buildAudiobookClipVerticalHtml(
+      final String html = buildAudiobookClipHtml(
         segments: <AudiobookClipTextSegment>[
           AudiobookClipTextSegment(text: '第一句', images: <Uint8List>[png]),
           const AudiobookClipTextSegment(text: '第二句'),
@@ -168,7 +167,7 @@ void main() {
     });
 
     test('段落无插图 无img与旧行为一致零差异', () {
-      final String html = buildAudiobookClipVerticalHtml(
+      final String html = buildAudiobookClipHtml(
         segments: const <AudiobookClipTextSegment>[
           AudiobookClipTextSegment(text: '第一句'),
           AudiobookClipTextSegment(text: '第二句'),
@@ -182,7 +181,7 @@ void main() {
       final img.Image image = img.Image(width: 8, height: 8);
       img.fill(image, color: img.ColorRgb8(10, 20, 30));
       final Uint8List jpg = Uint8List.fromList(img.encodeJpg(image));
-      final String html = buildAudiobookClipVerticalHtml(
+      final String html = buildAudiobookClipHtml(
         segments: <AudiobookClipTextSegment>[
           AudiobookClipTextSegment(text: 'あ', images: <Uint8List>[jpg]),
         ],
@@ -192,26 +191,8 @@ void main() {
     });
   });
 
-  testWidgets('Flutter栅格帧含插图 段落带图渲出帧与无图逐字节不同 图真进帧 TODO-1127', (
-    WidgetTester tester,
-  ) async {
-    final GlobalKey<OverlayState> overlayKey = GlobalKey<OverlayState>();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Overlay(
-          key: overlayKey,
-          initialEntries: <OverlayEntry>[
-            OverlayEntry(
-              builder: (BuildContext context) => const SizedBox.expand(),
-            ),
-          ],
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final OverlayState overlay = overlayKey.currentState!;
-    final AudiobookClipTextLayout layout = computeClipTextLayout(
+  test('横排 HTML 同样内联插图 data-uri 且为 horizontal-tb TODO-1127', () {
+    final AudiobookClipTextLayout horizontal = computeClipTextLayout(
       textLength: 3,
       baseFontSize: 40,
       vertical: false,
@@ -220,53 +201,29 @@ void main() {
       foreground: const Color(0xFFFFFFFF),
       highlight: const Color(0xFFFF0000),
     );
-
     final Uint8List greenPng = _solidPng(400, 400, 0, 255, 0);
-
-    Future<Uint8List?> renderOnce(
-      List<AudiobookClipTextSegment> segments,
-    ) async {
-      Uint8List? out;
-      await tester.runAsync(() async {
-        bool done = false;
-        final Future<void> future = renderAudiobookClipFrames(
-          overlay: overlay,
-          segments: segments,
-          layout: layout,
-          highlightIndices: <int>[0],
-          onFrame: (int highlightIndex, Uint8List? png) async {
-            out = png;
-            return false;
-          },
-        ).whenComplete(() => done = true);
-        await untilRealAsync(
-          () async {
-            await tester.pump(const Duration(milliseconds: 16));
-            return done;
-          },
-          what: 'done',
-          interval: const Duration(milliseconds: 1),
-        );
-        await future;
-      });
-      return out;
-    }
-
-    final Uint8List? withImage = await renderOnce(<AudiobookClipTextSegment>[
-      AudiobookClipTextSegment(text: '第一句', images: <Uint8List>[greenPng]),
-    ]);
-    final Uint8List? withoutImage = await renderOnce(<AudiobookClipTextSegment>[
-      const AudiobookClipTextSegment(text: '第一句'),
-    ]);
-
-    expect(withImage, isNotNull);
-    expect(withoutImage, isNotNull);
-    expect(withImage!.isNotEmpty, isTrue);
-    expect(withImage.sublist(0, 4), <int>[0x89, 0x50, 0x4E, 0x47]);
+    final String withImage = buildAudiobookClipHtml(
+      segments: <AudiobookClipTextSegment>[
+        AudiobookClipTextSegment(text: '第一句', images: <Uint8List>[greenPng]),
+      ],
+      layout: horizontal,
+    );
+    final String withoutImage = buildAudiobookClipHtml(
+      segments: const <AudiobookClipTextSegment>[
+        AudiobookClipTextSegment(text: '第一句'),
+      ],
+      layout: horizontal,
+    );
+    expect(withImage, contains('writing-mode: horizontal-tb'));
     expect(
       withImage,
-      isNot(equals(withoutImage)),
-      reason: 'segment image must be rendered into the frame',
+      contains('<img class="clip-img" src="data:image/png;base64,'),
+    );
+    expect(withoutImage.contains('<img'), isFalse);
+    // 插图排在该句之后（阅读顺序），而不是塞进句内。
+    expect(
+      withImage.indexOf('第一句'),
+      lessThan(withImage.indexOf('<img class="clip-img"')),
     );
   });
 

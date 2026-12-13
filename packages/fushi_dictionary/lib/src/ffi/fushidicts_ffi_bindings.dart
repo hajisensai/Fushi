@@ -1054,6 +1054,22 @@ EnsureHeadwordIndexDart? lookupEnsureHeadwordIndex() {
       );
 }
 
+typedef _EnsureInlinedStylesheetsNative = Int32 Function(Pointer<Utf8> dir);
+typedef EnsureInlinedStylesheetsDart = int Function(Pointer<Utf8> dir);
+
+/// `fushidicts_ensure_inlined_stylesheets`（已导入词典 styles.css 首行「已内联样式表」
+/// 标记的补写，不需要句柄），用到时才解析（理由同 [lookupEnsureRedirectFlag]）。返回
+/// 1 已写 / 0 无需处理（没有 styles.css 或已有标记）/ 2 不是简单词典（不动）/ -1 读不了
+/// 或写不了；缺标记时要扫记录，放后台 isolate。
+EnsureInlinedStylesheetsDart? lookupEnsureInlinedStylesheets() {
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_ensure_inlined_stylesheets')) return null;
+  return lib.lookupFunction<
+    _EnsureInlinedStylesheetsNative,
+    EnsureInlinedStylesheetsDart
+  >('fushidicts_ensure_inlined_stylesheets');
+}
+
 typedef _HeadwordCancelNative = Int64 Function(Int32 channel);
 typedef HeadwordCancelDart = int Function(int channel);
 

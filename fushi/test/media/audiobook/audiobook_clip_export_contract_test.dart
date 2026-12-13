@@ -28,9 +28,15 @@ void main() {
         greaterThan(renderCueText),
         reason: '逐句帧必须带上选区强调',
       );
-      // 动态失败后的静态回退同样显示 cue 文本（音频仍是整段 cue 窗口）。
+      // 动态失败后的静态回退同样显示同一组句段（文本 + 振假名；音频仍是整段 cue 窗口）。
       expect(source, contains('audiobookClipCardText(dynamicPlan.cueSpans)'));
-      expect(source, contains('text: cardText,'));
+      final int still = source.indexOf('renderAudiobookClipStillViaWebView(');
+      expect(still, greaterThanOrEqualTo(0));
+      expect(
+        source.indexOf('segments: segments,', still),
+        greaterThan(still),
+        reason: '静态回退必须渲与动态帧同一份 segments',
+      );
     });
   });
 

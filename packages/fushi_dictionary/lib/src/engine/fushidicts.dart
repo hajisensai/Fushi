@@ -16,6 +16,7 @@ import 'package:meta/meta.dart';
 import '../ffi/fushidicts_ffi_bindings.dart';
 import '../language/transform_description_i18n.dart';
 import '../lookup/lookup_document.dart';
+import '../lookup/lookup_text.dart' show lookupDisplayTerm;
 import '../models/dictionary_search_result.dart';
 import 'background_borrow.dart';
 import 'dictionary_buckets.dart'
@@ -849,6 +850,37 @@ abstract final class FushiDicts {
     return HeadwordIndexReport(results: results, deferred: deferred);
   }
 
+  /// 给已导入的 MDX 类词典的 `styles.css` 补写第一行的「已内联样式表」标记（原生
+  /// `fushidicts_ensure_inlined_stylesheets`；新导入的由导入端写好，这里只处理存量）：
+  /// `/* fushi-inlined-stylesheets: ["style.css"] */`。弹窗据此跳过释义里指向这些名字的
+  /// `<link>`（它们已内联进 styles.css、不在媒体库里，去取只会 404）。
+  ///
+  /// 没有 styles.css / 已有标记的原生侧只读一个文件就返回，不是简单词典（Yomitan 等）的报
+  /// [InlinedStylesheetsOutcome.notApplicable]、不动。标记在**下一次装载**时生效，本函数
+  /// 不重载引擎。串行化、映射释放作用域内推迟、开始前目录已不存在则跳过，与
+  /// [ensureRedirectFlags] 完全同一套。随包库缺这个导出时以 [NativeLibraryUnavailableError]
+  /// 结束。
+  static Future<InlinedStylesheetsReport> ensureInlinedStylesheetMarkers(
+    List<String> dictDirs,
+  ) async {
+    final Map<String, InlinedStylesheetsOutcome> results =
+        <String, InlinedStylesheetsOutcome>{};
+    final List<String> deferred = <String>[];
+    for (int i = 0; i < dictDirs.length; i++) {
+      final String dir = dictDirs[i];
+      final Object? code = await _EngineClient.instance.request<Object?>(
+        _CmdMaintain(_Maintenance.inlinedStylesheets, dir),
+      );
+      if (code == null) {
+        deferred.addAll(dictDirs.sublist(i));
+        break;
+      }
+      if (code is! int) continue; // 目录已不存在
+      results[dir] = InlinedStylesheetsOutcome.fromCode(code);
+    }
+    return InlinedStylesheetsReport(results: results, deferred: deferred);
+  }
+
   // ── import (static, no handle needed) ───────────────────────────
   // The C++ side spawns a pthread with 32 MB stack to handle deep
   // recursion in zip/JSON parsing, so this can safely run in any isolate.
@@ -1633,6 +1665,58 @@ class FushiRedirectFlagReport {
 
 /// [FushiDicts.ensureHeadwordIndexes] 的后台 isolate debugName。
 const String kHeadwordIndexIsolateName = 'fushi-dict-headword-index';
+
+/// [FushiDicts.ensureInlinedStylesheetMarkers] 的后台 isolate debugName。
+const String kInlinedStylesheetsIsolateName = 'fushi-dict-inlined-stylesheets';
+
+/// 单本 styles.css「已内联样式表」标记补写的结果（原生
+/// `ensure_inlined_stylesheets_marker` 的返回值）。
+enum InlinedStylesheetsOutcome {
+  /// -1：读不了 / 写不了；styles.css 原样，下次再试。
+  failed(-1),
+
+  /// 0：无需处理（没有 styles.css，或第一行已是标记）。
+  upToDate(0),
+
+  /// 1：这次补写了标记（下一次装载生效）。
+  written(1),
+
+  /// 2：不是简单词典（MDX / StarDict / DSL 以外），不动。
+  notApplicable(2);
+
+  const InlinedStylesheetsOutcome(this.code);
+
+  final int code;
+
+  static InlinedStylesheetsOutcome fromCode(int code) {
+    for (final InlinedStylesheetsOutcome o in values) {
+      if (o.code == code) return o;
+    }
+    return failed;
+  }
+}
+
+/// [FushiDicts.ensureInlinedStylesheetMarkers] 的结果。
+class InlinedStylesheetsReport {
+  const InlinedStylesheetsReport({
+    required this.results,
+    required this.deferred,
+  });
+
+  /// 目录 → 结果（开始前目录已不存在而跳过的不在里面）。
+  final Map<String, InlinedStylesheetsOutcome> results;
+
+  /// 因进入「映射保持释放」作用域（删 / 覆盖词典）而本轮没做的目录。
+  final List<String> deferred;
+
+  List<String> _where(InlinedStylesheetsOutcome outcome) => <String>[
+    for (final MapEntry<String, InlinedStylesheetsOutcome> e in results.entries)
+      if (e.value == outcome) e.key,
+  ];
+
+  List<String> get written => _where(InlinedStylesheetsOutcome.written);
+  List<String> get failed => _where(InlinedStylesheetsOutcome.failed);
+}
 
 /// [FushiDicts.upgradeDictionaryFormats] 的后台 isolate debugName。
 const String kDictUpgradeIsolateName = 'fushi-dict-format-upgrade';
