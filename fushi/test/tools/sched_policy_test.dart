@@ -51,6 +51,8 @@ SchedNode _remote(
   int slots = 2,
   double speed = 1.0,
   bool healthy = true,
+  bool standby = false,
+  SchedAnalyzeHistory analyzeHistory = const SchedAnalyzeHistory(),
   String? flutterVersion = _flutter,
   Set<String> capabilities = const <String>{},
   Set<String> cannotPrepare = const <String>{},
@@ -69,6 +71,8 @@ SchedNode _remote(
   measuredMb: measuredMb,
   speed: speed,
   healthy: healthy,
+  standby: standby,
+  analyzeHistory: analyzeHistory,
   unhealthyWhy: healthy ? null : 'unreachable',
   flutterVersion: flutterVersion,
   cannotPrepare: cannotPrepare,
@@ -1388,6 +1392,109 @@ void main() {
       expect(ps.single.slot, 1);
       expect(ps.single.estMs, 100000);
     });
+
+    test('a faster lower tier never displaces a free primary', () {
+      List<String> order(double slowest) => schedPlace(
+        _world(
+          <SchedNode>[
+            _local(speed: 0.01),
+            _remote('pc', slots: 1, speed: 0.1, standby: true),
+            _remote('mac1', slots: 1, speed: 2),
+            _remote('mac2', slots: 1, speed: slowest),
+            _remote('pve', slots: 1),
+          ],
+          <SchedJob>[
+            for (int i = 0; i < 5; i++)
+              _job('j$i', remoteAllowed: true, pending: _units(1, 50000)),
+          ],
+        ),
+      ).map((SchedPlacement p) => p.node).toList();
+      // At 3x the PVE time, waiting for that busy peer finishes sooner
+      // than occupying mac2. Neither faster lower tier should jump in.
+      expect(order(3), <String>['pve', 'mac1']);
+      expect(order(2.1), <String>[
+        'pve',
+        'mac1',
+        'mac2',
+        'pc',
+        kSchedLocalNode,
+      ]);
+    });
+
+    test('a faster busy standby cannot hold back a free primary', () {
+      final SchedWorld w = _world(
+        <SchedNode>[
+          _remote('mac'),
+          _remote('pc', slots: 1, speed: 0.1, standby: true),
+        ],
+        <SchedJob>[_job('j', remoteAllowed: true, pending: _units(1, 50000))],
+        running: <SchedRunning>[_run('t', 'x', 'pc', 0, estMs: 10)],
+      );
+      expect(schedPlace(w).single.node, 'mac');
+    });
+
+    test(
+      'BUG-6154: repeated caps on distinct paths guide only unseen siblings',
+      () {
+        String key(int i) => 'analyze:fushi:${i.toString().padLeft(8, '0')}';
+        SchedAnalyzeHistory history(int count, int hits, {int limit = 13056}) =>
+            SchedAnalyzeHistory.fromPeaks(
+              <String>[for (int i = 0; i < count; i++) key(i), key(0), key(0)],
+              <String, int>{for (int i = 0; i < hits; i++) key(i): 13333},
+              limit,
+            );
+        final SchedAnalyzeHistory h = history(16, 12);
+        expect(h.avoids(key(20)), isTrue);
+        expect(h.avoids(key(12)), isFalse);
+        expect(h.avoids('analyze:other:00000020'), isFalse);
+        expect(h.avoids('analyze:fushi'), isFalse);
+        expect(history(4, 4).avoids(key(20)), isFalse);
+        expect(history(6, 3).avoids(key(20)), isFalse);
+        expect(history(16, 12, limit: 16384).avoids(key(20)), isFalse);
+        final SchedNode mac = _remote(
+          'mac',
+          analyzeHistory: h,
+          memBudgetMb: 13056,
+          measuredMb: <String, int>{key(0): 14848},
+        );
+        SchedJob analyze(int i, {Set<String>? nodes}) => _job(
+          'a',
+          kind: SchedJobKind.analyze,
+          nodes: nodes,
+          remoteAllowed: true,
+          memScope: key(i).substring('analyze:'.length),
+          pending: _units(1, 1000),
+        );
+        final List<SchedNode> pool = <SchedNode>[
+          _local(),
+          mac,
+          _remote('win', standby: true),
+        ];
+        expect(schedRemoteCandidates(analyze(20), pool), <String>{'win'});
+        expect(
+          schedPlace(_world(pool, <SchedJob>[analyze(20)])).single.node,
+          'win',
+        );
+        expect(
+          schedPlace(_world(pool, <SchedJob>[analyze(12)])).single.node,
+          'mac',
+        );
+        expect(
+          schedPlace(
+            _world(<SchedNode>[_local(), mac], <SchedJob>[analyze(20)]),
+          ).single.node,
+          kSchedLocalNode,
+        );
+        expect(
+          schedRemoteCandidates(analyze(20, nodes: <String>{'mac'}), pool),
+          <String>{'mac'},
+        );
+        expect(
+          schedRemoteCandidates(analyze(0, nodes: <String>{'mac'}), pool),
+          isEmpty,
+        );
+      },
+    );
 
     test('a slow cold remote with one slot left beats a faster local lane', () {
       for (final SchedJobKind kind in SchedJobKind.values) {

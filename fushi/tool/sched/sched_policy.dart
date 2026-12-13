@@ -41,7 +41,7 @@
 //    (non-speculative) batches, then the least pending weight, then the
 //    earliest submission, and give it its best feasible slot. A job no node
 //    can serve right now is skipped, not waited for.
-//  - Best slot: prefer any feasible remote slot over this machine, then
+//  - Best slot: regular remotes, standby remotes, this machine. Within a tier,
 //    the earliest estimated finish = batch weight x node speed
 //    (+ kSchedColdPrepareMs on a remote slot whose SchedNode.warm[slot] is
 //    not the job's snapshot commit, SchedWorldExtras.jobCommit).
@@ -565,6 +565,14 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
       return 'Flutter $v, job needs ${job.flutterVersion}';
     }
   }
+  // Only an explicit choice of this one worker opts into trying a new
+  // path set here. Exact measurements still enforce the normal hard limit.
+  if (job.kind == SchedJobKind.analyze &&
+      !node.local &&
+      job.nodes?.length != 1 &&
+      node.analyzeHistory.avoids(job.memKey)) {
+    return 'most measured path sets in this package exceeded the memory limit';
+  }
   final String? limit = _memoryLimitBar(job, node);
   if (limit != null) return limit;
   final String? key = job.prepareKey;
@@ -1048,7 +1056,7 @@ class _Round {
   }
 
   static bool _better(_Choice a, _Choice b) {
-    if (a.node.local != b.node.local) return !a.node.local;
+    if (a.node.tier != b.node.tier) return a.node.tier < b.node.tier;
     final double eps = 1e-9 * (a.score.abs() + b.score.abs() + 1);
     if ((a.score - b.score).abs() > eps) return a.score < b.score;
     final int byName = a.node.name.compareTo(b.node.name);
@@ -1069,7 +1077,7 @@ class _Round {
     final String? commit = extras.jobCommit[s.job.id];
     final int hereUs = world.nowUs + c.estMs * 1000;
     for (final SchedNode m in world.nodes) {
-      if (m.local || identical(m, c.node)) continue;
+      if (m.tier > c.node.tier || identical(m, c.node)) continue;
       if (_nodeBar(s.job, m, now: true) != null) continue;
       if (_unitBar(s.job, unit, m) != null) continue;
       final int reserved = reservedOn(m, s);
