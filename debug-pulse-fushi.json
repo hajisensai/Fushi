@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-13T18:30:41Z",
+ "generatedAt": "2026-12-13T21:02:32Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "1c78940004423f6358c74415d042ac69fe05df3c",
-  "seq": 37176
+  "sha": "99b8800c4115693d35c94e8cdfcb10d3cb7a8168",
+  "seq": 37298
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "ad722c118dac4edad7eb37d3b76905c8d7be515f",
    "unknown": false,
    "publishedAt": "2026-12-13T18:30:28Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 37117,
    "prs": [
     5164
@@ -1405,9 +1405,11 @@
   }
  ],
  "pending": {
-  "headSha": "1c78940004423f6358c74415d042ac69fe05df3c",
-  "headSeq": 37176,
-  "prs": [],
+  "headSha": "99b8800c4115693d35c94e8cdfcb10d3cb7a8168",
+  "headSeq": 37298,
+  "prs": [
+   5181
+  ],
   "direct": [
    {
     "sha": "1c78940004423f6358c74415d042ac69fe05df3c",
@@ -1417,16 +1419,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49163093633"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49163093610"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49163093610"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49163093610"
    }
   }
  },
@@ -2358,6 +2364,15 @@
    "mergedAt": "2026-12-13T16:41:09Z",
    "additions": 8819,
    "deletions": 1835,
+   "labels": []
+  },
+  "5181": {
+   "number": 5181,
+   "title": "集成 2026-12-14：13 条 PR，自动备份三至五期、阅读器、WebView、SRS 与 CI",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-13T20:59:31Z",
+   "additions": 28461,
+   "deletions": 1273,
    "labels": []
   }
  }
