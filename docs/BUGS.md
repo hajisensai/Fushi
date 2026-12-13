@@ -44,10 +44,28 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5342 条。点号进各自文件。
+> 共 5360 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6159](bugs/BUG-6159-native-guard-inherited-module-path.md) | 🚧 | 🚧 | Python 拉起 Windows PowerShell 继承不兼容模块后找不到 Get-FileHash |
+| [BUG-6158](bugs/BUG-6158-ffmpeg-progress-wall-clock-assertion.md) | 🚧 | 🚧 | 持续上报进度的模拟抽取偶发耗时断言失败 |
+| [BUG-6157](bugs/BUG-6157-hosted-linux-native-scratch-mapping.md) | 🚧 | 🚧 | Linux 短命 isolate 退出后，NativeScratch 的旧地址仍有映射 |
+| [BUG-6153](bugs/BUG-6153-srs-late-field-alias-cache.md) | ✅ | ✅ | SRS 跨设备字段定义迟到后，已收笔记的排序字段仍为空 |
+| [BUG-6152](bugs/BUG-6152-windows-dist-runner-exit-255.md) | 🚧 | 🚧 | Windows 本机测试进程提前退出导致 32 个套件无有效结果 |
+| [BUG-6151](bugs/BUG-6151-local-gate-github-transport.md) | 🚧 | 🚧 | 本机门把 GitHub 连接中断判成测试失败或直接异常退出 |
+| [BUG-6150](bugs/BUG-6150-macos-pods-spec-dns.md) | 🚧 | 🚧 | macOS 构建在 CocoaPods 拉取 ZIPFoundation 规格时解析域名失败 |
+| [BUG-6149](bugs/BUG-6149-stat-fact-anchor-enum-lint.md) | 🚧 | 🚧 | 统计事实读取 lint 把字幕锚点表枚举当成直接查询 |
+| [BUG-6148](bugs/BUG-6148-ci-windows-runner-unzip-missing.md) | ✅ | ✅ | ci-windows-runner-unzip-missing |
+| [BUG-6147](bugs/BUG-6147-srs-alias-note-type-def-full-rebuild.md) | ✅ | ✅ | srs-alias-note-type-def-full-rebuild |
+| [BUG-6146](bugs/BUG-6146-srs-edits-key-filter-builds-whole-note.md) | ✅ | ✅ | srs-edits-key-filter-builds-whole-note |
+| [BUG-6145](bugs/BUG-6145-srs-note-type-edit-recomputes-every-note.md) | ✅ | ✅ | srs-note-type-edit-recomputes-every-note |
+| [BUG-6144](bugs/BUG-6144-reader-native-selection-scroll.md) | ✅ | ✅ | 小说连续滚动取消桌面原生复制选区 |
+| [BUG-6143](bugs/BUG-6143-audiobook-invert-skip-swaps-arrows.md) | ✅ | ✅ | Invert bottom-bar skip buttons swaps the arrow icons, not just the actions (#4543) |
+| [BUG-6142](bugs/BUG-6142-web-browser-gestureless-popups-open-tabs.md) | ✅ | ✅ | app 内浏览器：没有手势的 `window.open` 照开新标签；「阻止」弹窗在 iOS / macOS / Windows / Linux 上反而把当前页换走 |
+| [BUG-6141](bugs/BUG-6141-lnreader-plugin-navigates-past-fetch-guard.md) | ✅ | ✅ | LNReader 插件经表单提交 / 顶层导航绕过取数桥的本机地址拦截 |
+| [BUG-6140](bugs/BUG-6140-reader-epub-launches-external-without-gesture.md) | ✅ | ✅ | EPUB 正文不经真实点按就拉起外部浏览器 / 拨号：`<meta refresh>`、`location=`、`a.click()`、直接 `callHandler('onInternalLink', …)` |
+| [BUG-6139](bugs/BUG-6139-win-webview-is-main-frame-always-true.md) | ✅ | ✅ | Windows WebView：shouldInterceptRequest 的每个请求都自称主框架，逐请求广告拦截空转 |
 | [BUG-6138](bugs/BUG-6138-popup-headword-descender-clipped.md) | ✅ | ✅ | 查词弹窗英文词头下行部被裁 |
 | [BUG-6137](bugs/BUG-6137-audiobook-clip-export-missing-furigana.md) | ✅ | ✅ | 有声书导出片段视频缺振假名 |
 | [BUG-6136](bugs/BUG-6136-mdx-sandbox-script-resource-base.md) | ✅ | ✅ | MDX 沙箱里的词典脚本没有资源基址：物書堂转换版查词占位壳跑不起来，卡片全空 |
