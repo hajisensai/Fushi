@@ -20,8 +20,8 @@
 // fushi/tool/baked_secrets.dart). That step is cheap and always runs, before
 // the stamp check.
 //
-// Output is `dart run slang` + `dart format` of that one file — byte-identical
-// to what used to be committed. A stamp in fushi/.dart_tool keyed by every
+// Slang supplies every signature and translation. Share literal getters before
+// formatting. A stamp in fushi/.dart_tool keyed by every
 // input (slang.yaml, the source json files and their domain paths, the
 // lockfile that pins slang, the Dart SDK that formats, this script and
 // i18n_source.dart) plus the output's own hash makes a repeat run a no-op; any
@@ -102,16 +102,97 @@ Future<void> _generateIfStale(
   // The Dart executable running this script: the same SDK pub get used.
   final String dart = Platform.resolvedExecutable;
   await _run(dart, <String>['run', 'slang'], app);
-  await _run(dart, <String>['format', _output], app);
   if (!output.existsSync()) {
     stderr.writeln('gen_i18n: slang reported success but wrote no $_output');
     exit(1);
   }
+  output.writeAsStringSync(compactLocaleLiterals(output.readAsStringSync()));
+  await _run(dart, <String>['format', _output], app);
   stamp.parent.createSync(recursive: true);
   stamp.writeAsStringSync(
     jsonEncode(<String, String>{'inputs': inputs, 'output': _fileHash(output)}),
   );
   stdout.writeln('gen_i18n: generated $_output in ${watch.elapsed.inSeconds}s');
+}
+
+/// Share the getters for Slang's flat, constant translations.
+///
+/// One declaration per key *per locale* puts hundreds of thousands of
+/// methods into both the analyzer and the compiler. Keep Slang's original
+/// Dart tokens (including escaping) in a const list per locale. The base
+/// getters select the list by virtual dispatch. No map or runtime parsing.
+///
+/// Only a single quoted literal without interpolation in every locale
+/// qualifies. Links, resolvers, parameters, fallbacks and inconsistent
+/// shapes keep all of that key's original implementations.
+String compactLocaleLiterals(String source) {
+  final RegExp roots = RegExp(
+    r'^class (_Strings\w+) (?:implements BaseTranslations<[^>\r\n]+>|extends (_Strings\w+)) \{$',
+    multiLine: true,
+  );
+  final List<RegExpMatch> classes = roots.allMatches(source).toList();
+  final RegExpMatch? count = RegExp(
+    r'^/// Locales: (\d+)$',
+    multiLine: true,
+  ).firstMatch(source);
+  if (count == null ||
+      classes.length != int.parse(count[1]!) ||
+      classes.isEmpty ||
+      classes.first[2] != null ||
+      classes.skip(1).any((RegExpMatch c) => c[2] != classes.first[1])) {
+    throw StateError(
+      'Unexpected Slang locale hierarchy. Check the generator before compiling.',
+    );
+  }
+  final RegExp literal = RegExp(
+    r"^[ \t]+(?:@override )?String get (\w+) => ('(?:[^'\\$\r\n]|\\[^\r\n])*');$",
+    multiLine: true,
+  );
+  final List<Map<String, String>> translations = <Map<String, String>>[];
+  final List<String> bodies = <String>[];
+  for (final RegExpMatch root in classes) {
+    final int end = source.indexOf('\n}', root.end);
+    if (end == -1) throw StateError('Unterminated locale ${root[1]}');
+    final String body = source.substring(root.end, end);
+    final Map<String, String> row = <String, String>{};
+    for (final RegExpMatch m in literal.allMatches(body)) {
+      if (row.containsKey(m[1])) throw StateError('Duplicate getter ${m[1]}');
+      row[m[1]!] = m[2]!;
+    }
+    translations.add(row);
+    bodies.add(body);
+  }
+
+  final Map<String, int> index = <String, int>{};
+  for (final String key in translations.first.keys) {
+    if (translations.every((Map<String, String> row) => row.containsKey(key))) {
+      index[key] = index.length;
+    }
+  }
+  final StringBuffer out = StringBuffer();
+  int start = 0;
+  for (int i = 0; i < bodies.length; i++) {
+    out.write(source.substring(start, classes[i].end));
+    final String body = bodies[i];
+    start = classes[i].end + body.length;
+    out.writeln();
+    if (i != 0) out.write('@override ');
+    out.writeln('List<String> get _literalTable => const <String>[');
+    for (final String key in index.keys) {
+      out.writeln('${translations[i][key]!},');
+    }
+    out.writeln('];');
+    out.write(
+      body.replaceAllMapped(literal, (Match match) {
+        final String key = match[1]!;
+        final int? slot = index[key];
+        if (slot == null) return match[0]!;
+        return i == 0 ? 'String get $key => _literalTable[$slot];' : '';
+      }),
+    );
+  }
+  out.write(source.substring(start));
+  return out.toString();
 }
 
 /// fushi/ (the app package), from this script's location.

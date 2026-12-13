@@ -64,6 +64,13 @@ cd fushi
 flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
+### 多语言代码的编译开销
+
+运行 `dart fushi/tool/gen_i18n.dart` 会先让 Slang 生成完整实现，再由 `compactLocaleLiterals` 共享固定文案的 getter，最后格式化和写入戳记。只在所有语言都生成了单一无插值字符串字面量时才共享。每种语言各有一张常量表，键顺序取自基类，重排按键名匹配。转义沿用 Slang 输出，不在运行时解析文案。参数、引用、缺译回退等保留原实现。升级 Slang 后若类结构不再匹配，生成会报错，更新生成器及 `test/tools/i18n_literal_table_test.dart` 后再编译。
+
+2026-12-14 在 Windows 上核对了 17 种语言的 14,213 个固定文案键，241,621 项字面量与 Slang 输出相同。生成文件从 31,950,549 字节缩至 19,777,757 字节。用同一 Flutter SDK 的前端编译器分别编译原始版和共享版，入口只遍历 `AppLocale.values` 读取 `locale.translations.action_exit`，关闭增量复用，每组跑三次。`heavy.dart` 记录的耗时中位数从 11 秒降到 6 秒，峰值内存中位数从 1,395 MiB 降到 716 MiB。这组数字仅反映翻译模块和上述入口，整包仍需分平台测量。
+
+
 ### 新 worktree 第一次 flutter test（2026-11-20）
 
 `tool/setup_worktree.ps1` 在 bootstrap 之后跑 `fushi/tool/worktree_seed.dart` 的两步，都只影响速度，不影响结果；失败时打黄字、退出码原样报出，worktree 照常可用。
