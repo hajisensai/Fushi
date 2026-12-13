@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-13T21:02:32Z",
+ "generatedAt": "2026-12-13T21:03:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "99b8800c4115693d35c94e8cdfcb10d3cb7a8168",
-  "seq": 37298
+  "sha": "fb9be7fae26ce4967390c13ec0a45dbaea71a054",
+  "seq": 37299
  },
  "builds": [
   {
@@ -1405,12 +1405,16 @@
   }
  ],
  "pending": {
-  "headSha": "99b8800c4115693d35c94e8cdfcb10d3cb7a8168",
-  "headSeq": 37298,
+  "headSha": "fb9be7fae26ce4967390c13ec0a45dbaea71a054",
+  "headSeq": 37299,
   "prs": [
    5181
   ],
   "direct": [
+   {
+    "sha": "fb9be7fae26ce4967390c13ec0a45dbaea71a054",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 99b8800c4 [skip ci]"
+   },
    {
     "sha": "1c78940004423f6358c74415d042ac69fe05df3c",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on ad722c118 [skip ci]"
