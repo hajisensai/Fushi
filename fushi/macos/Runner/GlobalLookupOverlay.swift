@@ -162,8 +162,23 @@ final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
 /// Dart answers with the bytes AND their Content-Type (the in-app
 /// DictionaryMediaRequest.contentType); nothing is guessed from the URL.
 final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
+  /// A channel reply either supplies a complete response or means "not found".
+  struct Resource {
+    let data: Data
+    let contentType: String
+
+    init?(_ reply: Any?) {
+      guard let map = reply as? [String: Any],
+            let typed = map["data"] as? FlutterStandardTypedData, !typed.data.isEmpty,
+            let contentType = map["contentType"] as? String, !contentType.isEmpty
+      else { return nil }
+      self.data = typed.data
+      self.contentType = contentType
+    }
+  }
+
   typealias Resolver = (
-    _ url: String, _ respond: @escaping (_ data: Data?, _ contentType: String?) -> Void
+    _ url: String, _ respond: @escaping (Resource?) -> Void
   ) -> Void
   var resolver: Resolver?
   private var live = Set<ObjectIdentifier>()
@@ -175,24 +190,18 @@ final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
     }
     let id = ObjectIdentifier(urlSchemeTask)
     live.insert(id)
-    resolver(url.absoluteString) { [weak self] data, contentType in
-      guard let self = self, self.live.contains(id) else { return }
-      self.live.remove(id)
-      let bytes = data ?? Data()
-      let type = contentType ?? ""
-      let found = !bytes.isEmpty && !type.isEmpty
+    resolver(url.absoluteString) { [weak self] resource in
+      guard let self = self, self.live.remove(id) != nil else { return }
       var headers = [
-        "Content-Length": String(found ? bytes.count : 0),
+        "Content-Length": String(resource?.data.count ?? 0),
         "Access-Control-Allow-Origin": "*",
       ]
-      if found {
-        headers["Content-Type"] = type
-      }
+      headers["Content-Type"] = resource?.contentType
       urlSchemeTask.didReceive(
         HTTPURLResponse(
-          url: url, statusCode: found ? 200 : 404, httpVersion: "HTTP/1.1", headerFields: headers)!)
-      if found {
-        urlSchemeTask.didReceive(bytes)
+          url: url, statusCode: resource == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
+      if let resource = resource {
+        urlSchemeTask.didReceive(resource.data)
       }
       urlSchemeTask.didFinish()
     }
@@ -274,14 +283,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
       // Dart answers {data: Uint8List, contentType: String} or nil
       // (fushi/lib/src/lookup/overlay_resource_reply.dart OverlayResourceReply).
       self.channel.invokeMethod("getMedia", arguments: ["url": url]) { reply in
-        if let map = reply as? [String: Any],
-           let typed = map["data"] as? FlutterStandardTypedData,
-           let contentType = map["contentType"] as? String
-        {
-          respond(typed.data, contentType)
-        } else {
-          respond(nil, nil)
-        }
+        respond(GlobalLookupMediaSchemeHandler.Resource(reply))
       }
     }
     channel.setMethodCallHandler { [weak self] call, result in

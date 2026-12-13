@@ -199,6 +199,17 @@ void main() {
       expect(swift, contains('FlutterStandardTypedData'));
       // Bytes and Content-Type both come from Dart's getMedia reply.
       expect(swift, contains('map["contentType"] as? String'));
+      expect(swift, contains('_ respond: @escaping (Resource?) -> Void'));
+      expect(
+        swift,
+        contains('respond(GlobalLookupMediaSchemeHandler.Resource(reply))'),
+      );
+      expect(
+        swift,
+        contains('headers["Content-Type"] = resource?.contentType'),
+      );
+      expect(swift, contains('statusCode: resource == nil ? 404 : 200'));
+      expect(swift, contains('urlSchemeTask.didReceive(resource.data)'));
     });
 
     test('never activates or takes keyboard focus; dismisses like Windows', () {
