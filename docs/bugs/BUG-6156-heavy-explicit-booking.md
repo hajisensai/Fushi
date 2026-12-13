@@ -1,0 +1,7 @@
+## BUG-6156 · heavy 的显式内存上限被分析历史记账覆盖
+- **报告**：2026-12-14（定向分析内存对照实验）
+- **真实性**：✅ 真 bug。修复前 `fushi/tool/heavy.dart:236–237,306` 将显式上限送成普通估计，`fushi/tool/sched/sched_model.dart:343–350` 的 `schedBookMbOn` 随后可以用历史测量覆盖它。实测 `--here --cap-mb=5120` 的分析租约收到 5120 MiB，却按 21504 MiB 等待，空闲 6400 MiB 仍无法开跑。
+- **[x] ① 已修复** — `fd66b25dba` 显式值与客户端已测值拥有相同的本机记账优先级，拒绝无效上限。作业仍报告实际采集的峰值。另修正多路径分析的日志，避免把 `command.take(3)` 截断的首个文件误认为全部输入。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/heavy_entry_test.dart` 真实客户端和调度器在 5 个 18000 MiB 历史样本下按指定的 4096 MiB 记账，核对实际峰值、上限和多路径标签。定向测试 8 项通过。
+- **备注**：上述 5120 MiB 命令修复后实测按 5120 MiB 记账、等待 0 秒。在相同实验上限下，三文件冷、暖两次分别于 123 秒、79 秒触顶，暖启动的错误栈为 `LibraryManifestBuilder.computeManifests`、`LibraryContext.loadForResolution`、`AnalysisDriver._produceErrors`。单独给 `windows_dump_lib.dart` 则 132 秒、390 MiB、退出 0。改用三个目录（各只含对应的一个工具脚本）作分析目标时，三个插件目录依次生成，耗时 278 秒、峰值 996 MiB、退出 0，其中第三个插件的 pub upgrade 持续超过两分钟。混合一个目录和两个文件在已有缓存下耗时 75 秒、峰值 541 MiB、退出 0。三份脚本只导入 SDK 库或不导入。测量期间机器还在跑其他任务，耗时不宜外推。
+- **待核实的上游行为**：Dart 3.14 的 [context_locator.dart](https://github.com/dart-lang/sdk/blob/3.14.0/pkg/analyzer/lib/src/dart/analysis/context_locator.dart#L765-L823) 可令文件共用工作区根。[plugin_watcher.dart](https://github.com/dart-lang/sdk/blob/3.14.0/pkg/analysis_server/lib/src/plugin/plugin_watcher.dart#L230-L242) 给插件添加根后再发配置。在实装 `analysis_server_plugin 0.3.26` 的 `lib/src/plugin_server.dart:893–901`，若配置到达时已有上下文，重建会取上下文的根路径。是否因此扩大了实际分析范围还需单独验证。本次保留插件、诊断规则和原始命令。
