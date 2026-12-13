@@ -44,12 +44,28 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5326 条。点号进各自文件。
+> 共 5342 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6138](bugs/BUG-6138-popup-headword-descender-clipped.md) | ✅ | ✅ | 查词弹窗英文词头下行部被裁 |
+| [BUG-6137](bugs/BUG-6137-audiobook-clip-export-missing-furigana.md) | ✅ | ✅ | 有声书导出片段视频缺振假名 |
+| [BUG-6136](bugs/BUG-6136-mdx-sandbox-script-resource-base.md) | ✅ | ✅ | MDX 沙箱里的词典脚本没有资源基址：物書堂转换版查词占位壳跑不起来，卡片全空 |
+| [BUG-6135](bugs/BUG-6135-srs-dup-suggest-same-device-senses.md) | ✅ | ✅ | 同步冲突页把同一设备上按义项拆开的同词笔记当成重复建议合并 |
+| [BUG-6134](bugs/BUG-6134-dict-vertical-inline-script.md) | ✅ | ✅ | 竖排判据被 body 内联脚本稀释：短竖排词条（大辞林）仍挤成矮带 |
+| [BUG-6133](bugs/BUG-6133-dict-empty-record-flip.md) | ✅ | ✅ | MDX 空记录收起后来回翻转 / 脚本晚填内容无法恢复显示 |
+| [BUG-6132](bugs/BUG-6132-sandbox-iframe-dict-media.md) | ✅ | ✅ | Windows 查词：带脚本词条的沙箱 iframe 里词典图片 / 样式表全部加载失败 |
+| [BUG-6131](bugs/BUG-6131-rar5-empty-symlink-unsafe-entry.md) | ✅ | ✅ | RAR5 归档解压校验把 7-Zip 输出的空 Symbolic Link 字段误判为 unsafeEntry |
+| [BUG-6060](bugs/BUG-6060-db-swap-handover-recover-pending-restore-unlocked.md) | 🚧 | 🚧 | 换库交接遗留：recoverPendingRestore 在启动期不在换库锁内，崩溃窗口只被回滚日志挡住 |
+| [BUG-6059](bugs/BUG-6059-file-db-fixtures-default-fsync.md) | 🚧 | 🚧 | 仍有大批测试用默认 fsync 的文件库夹具，慢节点上超时 |
+| [BUG-6058](bugs/BUG-6058-agent-compact-history-drops-last-turn-thinking.md) | 🚧 | 🚧 | 疑似：compactAgentHistory 剥掉工具循环最后一条 assistant 消息的思考块 |
+| [BUG-6057](bugs/BUG-6057-git-registration-scan-test-timeout-not-root-fix.md) | 🚧 | 🚧 | git 登记面扫描测试靠把超时提到 3 分钟，没有把扫描做便宜 |
+| [BUG-6056](bugs/BUG-6056-real-async-wait-guard-constant-and-misalign-skip-packages.md) | 🚧 | 🚧 | real_async_wait_ratchet_guard 的「恒值判据」与「等待 / 断言错位」三项只扫 fushi/test |
+| [BUG-6055](bugs/BUG-6055-real-async-wait-guard-misses-delayed-pump-in-runasync.md) | ✅ | ✅ | real_async_wait_ratchet_guard 漏掉 runAsync 里的 Future.delayed + tester.pump() |
 | [BUG-6054](bugs/BUG-6054-dist-node-overload-heavy-suite-timeouts.md) | 🚧 | 🚧 | dist-node-overload-heavy-suite-timeouts |
+| [BUG-6053](bugs/BUG-6053-abbreviation-period-lookup.md) | ✅ | ✅ | 缩写（Ph.D. / U.S. / e.g. / Calif.）查不到：句尾缩写点被当句号剥掉，MDX 不认 StripKey |
 | [BUG-6052](bugs/BUG-6052-fushi-rwkv-test-models-missing-on-linux-worker.md) | 🚧 | 🚧 | fushi-rwkv-test-models-missing-on-linux-worker |
+| [BUG-6051](bugs/BUG-6051-dict-wide-idle-primary-scroll.md) | ✅ | ✅ | 桌面宽屏词典页空态两个滚动视图共用 tab 主滚动控制器，Scrollbar 报多 ScrollPosition |
 | [BUG-6050](bugs/BUG-6050-test-wallclock-poll-budget.md) | ✅ | ✅ | 测试里「轮数 / 墙钟预算封顶」的等待在慢节点伪红（packages/*/test 未受守卫）；IrodoriBatchWorker dispose 后仍发布状态 |
 | [BUG-6049](bugs/BUG-6049-local-gate-reuses-never-ran-suites-as-pass.md) | 🚧 | 🚧 | local-gate-reuses-never-ran-suites-as-pass |
 | [BUG-6048](bugs/BUG-6048-music-continue-hero-pinned.md) | ✅ | ✅ | 音乐曲库各分区的「继续收听」钉在列表上方，不随内容滚动 |
