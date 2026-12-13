@@ -67,6 +67,7 @@ on:
       - '.github/actions/native-artifact-store/**'
       - '.github/actions/native-store-names/**'
       - '.github/actions/pdfium-hook-cache/**'
+      - '.github/actions/ensure-unzip/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
@@ -217,6 +218,12 @@ jobs:
         shell: pwsh
         run: ./tool/check_release_policy.ps1
       # 只缓存 pub、不缓存 SDK：理由与实测见 build-multiplatform.yml windows job 同处注释。
+      # flutter-action 的 setup.sh 用 unzip 解 SDK；20261207 起的 Windows 镜像 PATH 上没有它
+      # （BUG-6044，.github/actions/ensure-unzip 写明清理条件）。
+      - uses: ./.github/actions/ensure-unzip
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         id: flutter

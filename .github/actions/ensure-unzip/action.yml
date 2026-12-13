@@ -1,0 +1,46 @@
+name: Ensure unzip on Windows
+description: >-
+  Puts Info-ZIP `unzip` on PATH on a Windows runner whose image no longer ships it.
+  A no-op where `unzip` already resolves (Linux, macOS, Windows images that still have it).
+
+# Temporary compatibility layer for an external regression (BUG-6044):
+# windows-2022 / windows-2025-vs2026 runner images from 20261207 on no longer have `unzip`
+# on PATH. It used to come from Git for Windows (`C:\Program Files\Git\usr\bin\unzip.exe`);
+# the image update that moved Git to 2.56.1.windows.2 dropped it without a release-note
+# entry: https://github.com/actions/runner-images/issues/15504
+#
+# What needs it on a Windows job:
+#   * subosito/flutter-action: its setup.sh unzips the Flutter SDK (`unzip: command not
+#     found`, exit 127, before any project code runs);
+#   * .github/actions/native-artifact-store: unzips a restored artifact; without unzip the
+#     restore is reported as a miss and the job silently rebuilds from source (libtorrent
+#     alone is a 20-27 min vcpkg build);
+#   * .github/actions/setup-fushi-anki-sync: unzips protoc.
+# Callers run this action before the first of those (fushi/test/build/windows_unzip_guard_test.dart
+# keeps every Windows job and every composite action that calls `unzip` in line).
+#
+# Why the real unzip and not a wrapper around 7-Zip / tar.exe: callers also use `unzip -Z1`
+# (list) and `unzip -p` (extract to stdout); a wrapper would have to imitate unzip's command
+# line. Chocolatey is on every Windows image and its `unzip` package embeds the native
+# Info-ZIP 6.0 Windows build (tools/unz600xn.exe, not an MSYS build that could clash with
+# Git Bash's runtime), so the only download is the package itself. Version pinned.
+#
+# Cleanup: when the Windows images ship `unzip` again (the issue above is closed and the
+# step below logs "unzip already on PATH"), delete this action, its call sites and the guard.
+runs:
+  using: composite
+  steps:
+    - name: Ensure unzip
+      if: ${{ success() && runner.os == 'Windows' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      shell: bash
+      run: |
+        set -euo pipefail
+        if command -v unzip >/dev/null 2>&1; then
+          echo "unzip already on PATH: $(command -v unzip)"
+          exit 0
+        fi
+        choco install unzip --version 6.0.0.20250209 --yes --no-progress
+        command -v unzip
+        unzip -v | sed -n 1p
