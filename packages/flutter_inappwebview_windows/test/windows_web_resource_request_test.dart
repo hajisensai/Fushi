@@ -6,6 +6,11 @@ import 'package:flutter_inappwebview_windows/src/in_app_webview/in_app_webview_c
 import 'package:flutter_inappwebview_windows/src/in_app_webview/windows_web_resource_request.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../fushi/test/helpers/source_mask.dart';
+
+String _nativeSource(String path) =>
+    maskComments(File(path).readAsStringSync());
+
 /// BUG-6139: WebView2 `WebResourceRequested` requests used to reach Dart with
 /// `isForMainFrame: true` no matter what they were (hard-coded in
 /// `windows/types/web_resource_request.cpp`), and without any resource type.
@@ -72,9 +77,7 @@ void main() {
   });
 
   test('wire names match webResourceContextName in the native code', () {
-    final String cpp = File(
-      'windows/types/web_resource_request.cpp',
-    ).readAsStringSync();
+    final String cpp = _nativeSource('windows/types/web_resource_request.cpp');
     final int start = cpp.indexOf('webResourceContextName(COREWEBVIEW2');
     expect(start, isNonNegative);
     final String body = cpp.substring(start, cpp.indexOf('\n  }\n', start));
@@ -99,9 +102,7 @@ void main() {
   });
 
   test('native WebResourceRequest no longer hard-codes the main frame', () {
-    final String cpp = File(
-      'windows/types/web_resource_request.cpp',
-    ).readAsStringSync();
+    final String cpp = _nativeSource('windows/types/web_resource_request.cpp');
     expect(
       RegExp(r'isForMainFrame\s*=\s*true').hasMatch(cpp),
       isFalse,
@@ -109,9 +110,9 @@ void main() {
           'the frame of a WebResourceRequested request comes from '
           'MainFrameRequestTracker, never a constant',
     );
-    final String header = File(
-      'windows/types/web_resource_request.h',
-    ).readAsStringSync();
+    expect(cpp, contains('mainFrameRequests.Classify('));
+    expect(cpp, contains('isForMainFrame = frameInfo.isForMainFrame;'));
+    final String header = _nativeSource('windows/types/web_resource_request.h');
     expect(
       RegExp(
         r'WebResourceRequest\(wil::com_ptr<ICoreWebView2WebResourceRequest> \w+,\s*'
@@ -122,9 +123,9 @@ void main() {
           'the only way to build a request from WebView2 must go through '
           'the tracker',
     );
-    final String webView = File(
+    final String webView = _nativeSource(
       'windows/in_app_webview/in_app_webview.cpp',
-    ).readAsStringSync();
+    );
     expect(webView, contains('mainFrameRequests_.OnNavigationStarting('));
     expect(webView, contains('mainFrameRequests_.OnNavigationCompleted('));
   });

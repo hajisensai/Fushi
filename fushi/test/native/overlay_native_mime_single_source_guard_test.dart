@@ -12,6 +12,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_resource_reply.dart';
 
+import '../helpers/source_mask.dart';
+
 /// 浮窗原生宿主的全部源码（伺服 / 转发浮窗资源的每一处）。
 const List<String> kOverlayNativeSources = <String>[
   'windows/runner/global_lookup_window.cpp',
@@ -47,23 +49,13 @@ final List<RegExp> _extensionLookups = <RegExp>[
   RegExp(r'contentType\(\s*for'),
 ];
 
-String _stripComments(String src) => src
-    .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-    .split('\n')
-    .map((String line) {
-      final int i = line.indexOf('//');
-      // `//` 在字符串里（如 "image://"）时不是注释：只剥前面引号已配平的。
-      if (i < 0) return line;
-      final String head = line.substring(0, i);
-      return '"'.allMatches(head).length.isEven ? head : line;
-    })
-    .join('\n');
+String _nativeCode(String path) => maskComments(File(path).readAsStringSync());
 
 void main() {
   group('浮窗原生源码不再按扩展名猜 Content-Type', () {
     for (final String path in kOverlayNativeSources) {
       test(path, () {
-        final String code = _stripComments(File(path).readAsStringSync());
+        final String code = _nativeCode(path);
         final List<String> offending = <String>[
           for (final Match m in _mimeLiteral.allMatches(code))
             if (!_allowed.hasMatch(m.group(0)!)) m.group(0)!,
@@ -90,29 +82,23 @@ void main() {
     test('getMedia 回包的 contentType 键三端都读', () {
       expect(kOverlayReplyContentTypeKey, 'contentType');
       expect(kOverlayReplyDataKey, 'data');
-      final String win = File(
-        'windows/runner/flutter_window.cpp',
-      ).readAsStringSync();
+      final String win = _nativeCode('windows/runner/flutter_window.cpp');
       expect(win, contains('flutter::EncodableValue("contentType")'));
       expect(win, contains('flutter::EncodableValue("data")'));
-      final String linuxRunner = File(
+      final String linuxRunner = _nativeCode(
         'linux/runner/global_lookup_channel.cc',
-      ).readAsStringSync();
+      );
       expect(linuxRunner, contains('fl_value_lookup_string(result, "data")'));
       expect(
         linuxRunner,
         contains('fl_value_lookup_string(result, "contentType")'),
       );
-      final String linuxCard = File(
-        'linux/lookup_card/main.cc',
-      ).readAsStringSync();
+      final String linuxCard = _nativeCode('linux/lookup_card/main.cc');
       expect(
         linuxCard,
         contains('json_object_get_string_member(message, "contentType")'),
       );
-      final String mac = File(
-        'macos/Runner/GlobalLookupOverlay.swift',
-      ).readAsStringSync();
+      final String mac = _nativeCode('macos/Runner/GlobalLookupOverlay.swift');
       expect(mac, contains('map["data"] as? FlutterStandardTypedData'));
       expect(mac, contains('map["contentType"] as? String'));
     });
@@ -120,19 +106,17 @@ void main() {
     test('Linux / macOS 的弹窗静态资源按 prepare 下发的清单取类型', () {
       expect(kOverlayAssetContentTypesKey, 'assetContentTypes');
       expect(
-        File('linux/lookup_card/card_overlay.cc').readAsStringSync(),
+        _nativeCode('linux/lookup_card/card_overlay.cc'),
         contains('Member(args, "assetContentTypes")'),
       );
       expect(
-        File('macos/Runner/GlobalLookupOverlay.swift').readAsStringSync(),
+        _nativeCode('macos/Runner/GlobalLookupOverlay.swift'),
         contains('args["assetContentTypes"] as? [String: String]'),
       );
     });
 
     test('两个 Windows 浮窗实例共用同一个解析器', () {
-      final String win = File(
-        'windows/runner/flutter_window.cpp',
-      ).readAsStringSync();
+      final String win = _nativeCode('windows/runner/flutter_window.cpp');
       expect(
         'SetMediaResolver(MakeGlobalLookupMediaResolver())'
             .allMatches(win)

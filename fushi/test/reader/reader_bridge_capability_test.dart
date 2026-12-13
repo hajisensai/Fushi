@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_bridge_capability.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/webview/webview_bridge_capability.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
@@ -22,6 +23,17 @@ void main() {
   final NodeTestRuntime browserRuntime = NodeTestRuntime.probe(
     needsChrome: true,
   );
+
+  test('受控事件不能生成缺少网关入口名的脚本', () {
+    for (final String global in <String>['', '  ']) {
+      expect(
+        () => webViewEventBridgeScript(
+          gate: (global: global, events: const <String>['openLink']),
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 
   group('readerNavigationVerdict', () {
     ReaderNavigationVerdict verdict(

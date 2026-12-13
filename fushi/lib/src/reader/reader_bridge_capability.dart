@@ -59,8 +59,10 @@ String readerCapabilityScript(
 String readerBodyEventBridgeScript({required int doc, required int gen}) =>
     webViewEventBridgeScript(
       envelope: (doc: doc, gen: gen),
-      gatedEvents: ReaderJsEvent.gatesFor(ReaderJsSurface.body).keys,
-      gateGlobal: kReaderGateGlobal,
+      gate: (
+        global: kReaderGateGlobal,
+        events: ReaderJsEvent.gatesFor(ReaderJsSurface.body).keys,
+      ),
     );
 
 /// `shouldOverrideUrlLoading` 对一次导航的处置。
