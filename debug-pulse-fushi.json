@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-11T19:48:55Z",
+ "generatedAt": "2026-12-13T16:44:21Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "784cfdee422b14dc361c367f064f004f0a7f8a54",
-  "seq": 37118
+  "sha": "ad722c118dac4edad7eb37d3b76905c8d7be515f",
+  "seq": 37175
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "deabdbf5bd994b9a4cdccb3360b1ed65321967b1",
    "unknown": false,
    "publishedAt": "2026-12-11T19:48:40Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 36988,
    "prs": [
     5136
@@ -1420,10 +1420,20 @@
   }
  ],
  "pending": {
-  "headSha": "784cfdee422b14dc361c367f064f004f0a7f8a54",
-  "headSeq": 37118,
-  "prs": [],
+  "headSha": "ad722c118dac4edad7eb37d3b76905c8d7be515f",
+  "headSeq": 37175,
+  "prs": [
+   5164
+  ],
   "direct": [
+   {
+    "sha": "3d3b7102c733245fa4c7baaf45d5e684024c6d1d",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "746b88c0282a8a4d53d8211de44d6ba457180f80",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
    {
     "sha": "784cfdee422b14dc361c367f064f004f0a7f8a54",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on deabdbf5b [skip ci]"
@@ -1432,16 +1442,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49135624720"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49135624813"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49135624813"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49135624813"
    }
   }
  },
@@ -2373,6 +2387,15 @@
    "mergedAt": "2026-12-11T18:30:52Z",
    "additions": 49316,
    "deletions": 11841,
+   "labels": []
+  },
+  "5164": {
+   "number": 5164,
+   "title": "集成 2026-12-12：12 条 PR + 审查发现的根因修复",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-13T16:41:09Z",
+   "additions": 8819,
+   "deletions": 1835,
    "labels": []
   }
  }
