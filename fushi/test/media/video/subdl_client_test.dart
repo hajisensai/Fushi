@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -329,6 +330,141 @@ void main() {
           http.Response('<html>', 200),
         );
         expect(invalid?.kind, ExternalProviderFailureKind.invalidResponse);
+      },
+    );
+
+    test(
+      'a network failure on one tier falls through to the next tier',
+      () async {
+        // 真实故障：IMDb 档 TLS 握手失败（HandshakeException 不经 IOClient 包装）
+        // 时，此前整次搜索直接报「provider request failed」，片名档没机会查。
+        final List<Uri> seen = <Uri>[];
+        final SubdlClient client = SubdlClient(
+          apiKey: 'k',
+          client: MockClient((http.Request request) async {
+            seen.add(request.url);
+            if (request.url.queryParameters.containsKey('imdb_id')) {
+              throw const HandshakeException('connection reset');
+            }
+            return http.Response(_searchBody, 200);
+          }),
+        );
+        final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+            .search(
+              VideoSubtitleSearchRequest(
+                media: _media(imdbId: 'tt0944947', tmdbId: 1399),
+                episode: 1,
+              ),
+            );
+        expect(result.failures, isEmpty);
+        expect(result.items, hasLength(2));
+        expect(seen, hasLength(2));
+        expect(seen.last.queryParameters['tmdb_id'], '1399');
+      },
+    );
+
+    test(
+      'every tier failing on the network reports a network failure',
+      () async {
+        int calls = 0;
+        final SubdlClient client = SubdlClient(
+          apiKey: 'k',
+          client: MockClient((http.Request request) async {
+            calls++;
+            if (calls.isOdd) throw const HandshakeException('reset');
+            throw const SocketException('unreachable');
+          }),
+        );
+        final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+            .search(
+              VideoSubtitleSearchRequest(
+                media: _media(imdbId: 'tt1', tmdbId: 2),
+                query: 'Some Show',
+              ),
+            );
+        expect(calls, 3, reason: '三档都要试过');
+        expect(result.items, isEmpty);
+        expect(
+          result.failures.single.kind,
+          ExternalProviderFailureKind.network,
+        );
+        expect(result.failures.single.retryable, isTrue);
+      },
+    );
+
+    test(
+      'preferred languages get their own query merged ahead of all languages',
+      () async {
+        // 全部语言的第一页（30 条上限）里没有日语；按日语另查才拿得到。
+        const String jaBody = '''
+{"status": true,
+ "results": [{"sd_id": 1300025, "type": "tv", "name": "Game of Thrones"}],
+ "subtitles": [
+   {"release_name": "GoT.S01E01.ja", "url": "/subtitle/9-1.zip",
+    "season": 1, "episode": 1, "language": "JA"},
+   {"release_name": "Game.of.Thrones.S01E01.720p.BluRay",
+    "url": "/subtitle/1-11.zip", "season": 1, "episode": 1,
+    "language": "EN"}
+ ]}
+''';
+        final List<Uri> seen = <Uri>[];
+        final SubdlClient client = SubdlClient(
+          apiKey: 'k',
+          client: MockClient((http.Request request) async {
+            seen.add(request.url);
+            return http.Response(
+              request.url.queryParameters['languages'] == 'JA'
+                  ? jaBody
+                  : _searchBody,
+              200,
+            );
+          }),
+        );
+        final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+            .search(
+              VideoSubtitleSearchRequest(
+                media: _media(imdbId: 'tt0944947'),
+                episode: 1,
+                preferredLanguages: const <String>['ja'],
+              ),
+            );
+        expect(result.failures, isEmpty);
+        expect(seen.map((Uri u) => u.queryParameters['languages']), <String?>[
+          'JA',
+          null,
+        ]);
+        expect(
+          result.items.map((VideoSubtitleCandidate c) => c.remoteId),
+          <String>[
+            '/subtitle/9-1.zip',
+            '/subtitle/1-11.zip',
+            '/subtitle/1-12.zip',
+          ],
+          reason: '首选语言在前，两轮重复的同一条只留一次',
+        );
+      },
+    );
+
+    test(
+      'preferred languages are ignored under a hard language filter',
+      () async {
+        final List<Uri> seen = <Uri>[];
+        final SubdlClient client = SubdlClient(
+          apiKey: 'k',
+          client: MockClient((http.Request request) async {
+            seen.add(request.url);
+            return http.Response(_searchBody, 200);
+          }),
+        );
+        await client.search(
+          VideoSubtitleSearchRequest(
+            media: _media(imdbId: 'tt0944947'),
+            languages: const <String>['en'],
+            preferredLanguages: const <String>['ja'],
+          ),
+        );
+        expect(seen, hasLength(1));
+        expect(seen.single.queryParameters['languages'], 'EN');
       },
     );
   });

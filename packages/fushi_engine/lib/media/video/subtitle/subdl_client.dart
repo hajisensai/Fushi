@@ -359,33 +359,66 @@ class SubdlClient implements VideoSubtitleProvider {
         );
       }
       final int? wantedEpisode = request.effectiveEpisode;
+      // 想要的语言另查一轮（只在没有硬过滤时）：SubDL 每页最多 30 条、混全部语言，
+      // 热门剧第一页常被英/法/泰等占满，用户要的语言即便站上有也挤不进来。
+      final List<String> preferred = request.languages.isEmpty
+          ? normalizeSubdlLanguages(request.preferredLanguages)
+          : const <String>[];
+      ExternalProviderFailure? tierFailure;
       for (final Map<String, String> query in queries) {
-        final SubdlSearchPage page = await _requestSearch(query);
-        if (page.subtitles.isEmpty) continue;
+        final List<Map<String, String>> attempts = <Map<String, String>>[
+          if (preferred.isNotEmpty)
+            <String, String>{...query, 'languages': preferred.join(',')},
+          query,
+        ];
         final List<VideoSubtitleCandidate> candidates =
             <VideoSubtitleCandidate>[];
-        for (final SubdlSubtitleRecord record in page.subtitles) {
-          // 服务端的 episode_number 已经筛过一轮，这里再按响应自报的集号 / 区间
-          // 复核一次：很多剧集条目 season/episode 是 0，服务端筛不掉的这里也不硬
-          // 排除（`coversEpisode` 对没标集号的返回 true）。
-          if (wantedEpisode != null && !record.coversEpisode(wantedEpisode)) {
+        final Set<String> seen = <String>{};
+        for (final Map<String, String> attempt in attempts) {
+          final SubdlSearchPage page;
+          try {
+            page = await _requestSearch(attempt);
+          } on Object catch (error) {
+            // 一档失败（多为网络瞬断）不连坐后面几档：IMDb 档 TLS 握手失败时此前
+            // 整次搜索直接报错，片名档根本没机会查。鉴权 / 额度类失败换档也一样
+            // 失败，直接报。
+            final ExternalProviderFailure failure = _failure('search', error);
+            if (_failsEveryTier(failure)) {
+              return ProviderBatchResult<VideoSubtitleCandidate>.failure(
+                failure,
+              );
+            }
+            tierFailure ??= failure;
             continue;
           }
-          candidates.add(
-            _SubdlCandidate(
-              record: record,
-              work: page.work,
-              season: record.season ?? request.effectiveSeason,
-              wantedEpisode: wantedEpisode,
-              providerPriority: priority,
-            ),
-          );
+          for (final SubdlSubtitleRecord record in page.subtitles) {
+            // 服务端的 episode_number 已经筛过一轮，这里再按响应自报的集号 / 区间
+            // 复核一次：很多剧集条目 season/episode 是 0，服务端筛不掉的这里也不硬
+            // 排除（`coversEpisode` 对没标集号的返回 true）。
+            if (wantedEpisode != null && !record.coversEpisode(wantedEpisode)) {
+              continue;
+            }
+            if (!seen.add(record.url)) continue;
+            candidates.add(
+              _SubdlCandidate(
+                record: record,
+                work: page.work,
+                season: record.season ?? request.effectiveSeason,
+                wantedEpisode: wantedEpisode,
+                providerPriority: priority,
+              ),
+            );
+          }
         }
         if (candidates.isNotEmpty) {
           return ProviderBatchResult<VideoSubtitleCandidate>.success(
             candidates,
           );
         }
+      }
+      // 一条没找到且有档失败：是「没问到」不是「没有」，要让面板说出原因。
+      if (tierFailure != null) {
+        return ProviderBatchResult<VideoSubtitleCandidate>.failure(tierFailure);
       }
       return ProviderBatchResult<VideoSubtitleCandidate>.success(
         const <VideoSubtitleCandidate>[],
@@ -396,6 +429,16 @@ class SubdlClient implements VideoSubtitleProvider {
       );
     }
   }
+
+  /// 换一档身份照样会失败的错误：key 无效、额度 / 频率用尽、付费墙。
+  static bool _failsEveryTier(ExternalProviderFailure failure) =>
+      switch (failure.kind) {
+        ExternalProviderFailureKind.unauthorized ||
+        ExternalProviderFailureKind.forbidden ||
+        ExternalProviderFailureKind.quotaExceeded ||
+        ExternalProviderFailureKind.rateLimited => true,
+        _ => false,
+      };
 
   Future<SubdlSearchPage> _requestSearch(Map<String, String> query) async {
     final http.Response response = await _client

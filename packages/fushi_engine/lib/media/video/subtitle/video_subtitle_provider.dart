@@ -58,6 +58,7 @@ class VideoSubtitleSearchRequest {
     this.query,
     Iterable<String> alternateTitles = const <String>[],
     Iterable<String> languages = const <String>[],
+    Iterable<String> preferredLanguages = const <String>[],
     this.season,
     this.episode,
     this.fingerprint,
@@ -66,12 +67,19 @@ class VideoSubtitleSearchRequest {
     this.pinnedEntry,
   }) : alternateTitles = List<String>.unmodifiable(alternateTitles),
        languages = List<String>.unmodifiable(languages),
+       preferredLanguages = List<String>.unmodifiable(preferredLanguages),
        assert(page > 0);
 
   final VideoMediaReference? media;
   final String? query;
   final List<String> alternateTitles;
   final List<String> languages;
+
+  /// 用户**想要**的语言（排序提示，不是过滤）：[languages] 为空、结果按全部语言
+  /// 返回时，单页有上限的来源（SubDL 每页 30 条混全部语言）据此另查一轮该语言并
+  /// 并进结果，免得想要的语言被挤出第一页、面板的语言筛选里根本没有它。
+  /// [languages] 非空时它已是硬过滤，本字段无意义。
+  final List<String> preferredLanguages;
   final int? season;
   final int? episode;
   final LocalVideoFingerprint? fingerprint;

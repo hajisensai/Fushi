@@ -999,6 +999,13 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
               season: untouchedQuery ? widget.initialSeason : null,
               episode: episode,
               fingerprint: fingerprint,
+              // 只当排序提示（不是过滤）：SubDL 每页 30 条混全部语言，热门剧第一页
+              // 常被别的语言占满，用户要的语言连筛选 chip 都出不来。选中的语言与
+              // 该系列记忆的语言都带上，由单页有上限的来源另查一轮。
+              preferredLanguages: <String>{
+                ?_selectedLanguage,
+                ?widget.initialPreferredLanguage,
+              },
             ),
           );
       final List<JimakuCandidate> candidates = <JimakuCandidate>[

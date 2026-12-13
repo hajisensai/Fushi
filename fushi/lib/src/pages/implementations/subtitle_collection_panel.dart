@@ -1223,6 +1223,9 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
               ),
               query: query,
               season: season,
+              // 只当排序提示：单页有上限的来源（SubDL）据此另查一轮该语言，免得
+              // 被别的语言挤出第一页；结果仍是全部语言，语言筛选照旧在本地做。
+              preferredLanguages: <String>[?_language],
             ),
           );
       if (!mounted || requestGeneration != _generation) return;
