@@ -834,9 +834,12 @@ std::vector<TermResult> DictionaryQuery::query_stripped(const std::string& text,
     if (!data.strip_key_ready()) continue;
     if (scope.excluded && scope.excluded->contains(dict.name)) continue;
     const std::string stripped = text_processor::mdx_strip_key(text, data.key_rules.case_sensitive);
+    // 查询词只有 ASCII 符号 / 空白（`+`、`...`）：MDict 形为空，空形「相等」没有区分意义，
+    // 不做 StripKey 匹配（原样相等的仍由 query_raw 给出）。
     if (stripped.empty()) continue;
-    // 去标点空白后相等 ⇒ headword_fold 相等（text_processor.hpp mdx_strip_key），所以
-    // fold 相同的那一段行就是全部候选；再逐个按 MDict 的比较形核对。
+    // MDict 形相等且非空 ⇒ headword_fold 相等（fold v2，text_processor.hpp mdx_strip_key），
+    // 所以 fold 相同的那一段行就是全部候选（`C` / `C++` / `C#` 同在 `c`）；再逐个按 MDict 的
+    // 比较形核对。
     hash::headword_index::cursor cursor = data.headwords.seek(data.headwords.lower_bound(fold));
     hash::headword_index::row row;
     while (cursor.next(row) && row.fold == fold) {
