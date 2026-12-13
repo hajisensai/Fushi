@@ -245,11 +245,13 @@ Fushi 基於以下專案與生態：
 
 ## 授權條款
 
-本專案基於 GNU General Public License v3.0 發佈。詳情見 [LICENSE](../../LICENSE)。
+本專案基於 GNU General Public License v3.0 發佈，並依其第 7 條附加了條款。詳情見 [LICENSE](../../LICENSE) 與 [ADDITIONAL_TERMS.md](../../ADDITIONAL_TERMS.md)。這些條款適用於本倉庫中由 Fushi 作者編寫的每一個原始碼檔案（見 ADDITIONAL_TERMS.md 的「適用範圍」）。
+
+**Fushi 官方版本免費。** 如果你是付費買到的，你買的是一個免費軟體，而且賣家依照 GPL 必須向你提供完整原始碼。官方下載：[GitHub Releases](https://github.com/hajisensai/Fushi/releases) 與 [fushi.moe](https://fushi.moe)。
 
 ## 維護者
 
-Fushi 由 [hajisensai](https://github.com/hajisensai) 維護。官網：[fushi.moe](https://fushi.moe)。聯絡：[contact@fushi.moe](mailto:contact@fushi.moe)。
+Fushi 由 [hajisensai](https://github.com/hajisensai) 維護。官網：[fushi.moe](https://fushi.moe)。聯絡：[contact@fushi.moe](mailto:contact@fushi.moe)。如果 Fushi 對你有幫助，歡迎透過 [GitHub Sponsors](https://github.com/sponsors/hajisensai) 或 [Ko-fi](https://ko-fi.com/hajisensai) 贊助，協助負擔開發、分發與維護成本。
 
 <div align="center">
 
