@@ -1186,6 +1186,11 @@ impl Index<'_, '_> {
             }
         }
         for (id, canon) in moved {
+            // 缺行与 A_UNVERIFIED 都归到自己，不算移动。真改归时，双向 EXCEPT 里
+            // 至少一侧是非自映射行，已包含原 ID 与另一端（与 alias_probe 一致）。
+            if id == canon {
+                continue;
+            }
             self.alias_moves.insert(Ref::Uuid(id));
             self.alias_moves.insert(Ref::Uuid(canon));
         }
@@ -1803,6 +1808,54 @@ pub(crate) mod tests {
     const U2: &str = "0192f0aa-0000-7000-8000-00000000000b";
     const GUID: &str = "guid-1";
     const ANKI_NT: i64 = 1_700_000_000_001;
+
+    /// BUG-6153：缺行与自映射的规范 ID 相同；别名改归或退回原值时两端都要失效。
+    #[test]
+    fn alias_diff_tracks_canonical_changes_not_self_rows() {
+        with(|t, col| {
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                let (raw, a, b) = (r(id(1)), r(id(2)), r(id(3)));
+                for (next, expected) in [
+                    (Some(&raw), vec![]),
+                    (None, vec![]),
+                    (Some(&a), vec![&raw, &a]),
+                    (Some(&b), vec![&raw, &a, &b]),
+                    (Some(&raw), vec![&raw, &b]),
+                    (Some(&a), vec![&raw, &a]),
+                    (None, vec![&raw, &a]),
+                ] {
+                    ix.alias_snapshot()?;
+                    t.conn()
+                        .execute("DELETE FROM alias_ix WHERE col = ?1", [col])
+                        .map_err(sql)?;
+                    if let Some(to) = next {
+                        let how = if to == &raw { A_UNVERIFIED } else { A_DERIVED };
+                        t.conn().execute(
+                            "INSERT INTO alias_ix (col, id, canon, how) VALUES (?1, ?2, ?3, ?4)",
+                            params![col, raw, to, how],
+                        ).map_err(sql)?;
+                    }
+                    ix.alias_diff()?;
+                    assert_eq!(
+                        std::mem::take(&mut ix.alias_moves),
+                        expected.into_iter().cloned().collect::<BTreeSet<_>>()
+                    );
+                    assert!(!ix.writers_moved);
+                }
+                ix.alias_snapshot()?;
+                t.conn().execute(
+                    "INSERT INTO alias_writer_ix (col, name, origin) VALUES (?1, 'merged-a', 'a')",
+                    [col],
+                ).map_err(sql)?;
+                ix.alias_diff()?;
+                assert!(ix.writers_moved);
+                assert!(ix.alias_moves.is_empty());
+                Ok(())
+            })
+            .unwrap();
+        });
+    }
 
     /// 样本探针：把 [notes] 当「这一批的笔记」证一次。
     pub(crate) fn probe_notes(ix: &mut Index<'_, '_>, notes: &[Id]) -> Result<Option<u64>, String> {

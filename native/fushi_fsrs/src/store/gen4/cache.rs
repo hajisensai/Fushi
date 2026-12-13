@@ -453,7 +453,8 @@ pub const RWKV_FILL_KEY: &str = "rwkvLastFill";
 /// `<CACHE_RULES>:{"note":<笔记部分>,"cards":<卡部分>}`（`caches.rs` `TypeInfo::cache_signature`，[stored_type_sig]；
 /// 定义不在 / 不成形的类型不记）。
 ///
-/// 不变式：记着签名的类型，这一类每条笔记的缓存行都是按与这个签名相同的 `TypeInfo` 算的。所以改了笔记类型之后两部分
+/// 不变式：记着签名的类型，这一类每条笔记的缓存行都是按与这个签名相同的 `TypeInfo` 算的。
+/// 在笔记输入的规范化规则也不变时（字段 / 模板别名挪动见 [Index::moved_definition_types]），改了笔记类型之后两部分
 /// 都没变 = 这一类的笔记行与卡行一行都不会变，[Index::refresh_caches] 不把它们重算；只有笔记部分变了 = 只有笔记行里
 /// 由类型派生的几列会变，只重算这几列（[Index::refresh_note_keys]）；卡部分变了（或记着的值认不出）= 整类重算。维护它的只有三处：整份物化
 /// （[Index::materialize_caches]，先清空再全写）、增量收尾（[Index::refresh_caches]，重算了这一类就写新签名）、就地
@@ -537,6 +538,8 @@ pub(crate) struct Dirt {
     pub(super) entities: BTreeSet<(i64, Ref)>,
     /// 身份记录进出过的 ID（种类到用时再查）。
     pub(super) ids: BTreeSet<Ref>,
+    /// 本批改过的定义键和所属类型，包括已从索引移除的（BUG-6153）。
+    definitions: BTreeSet<(Ref, Vec<u8>)>,
     /// 旧闭包变了：不带旧戳的写入「见过谁」可能变了，有活着的删除的笔记要重看「待裁决」。
     pub(super) closure: bool,
 }
@@ -553,6 +556,9 @@ impl Dirt {
         if r.ekind == EntKind::NoteType as i64 {
             let key = read_edit_key(&mut Reader::new(&r.key))
                 .map_err(|e| format!("gen4 cache: register key: {e}"))?;
+            if key.starts_with("fieldDef/") || key.starts_with("tmplDef/") {
+                self.definitions.insert((r.ent.clone(), r.key.clone()));
+            }
             if !note_type_key_affects_caches(&key) {
                 return Ok(());
             }
@@ -912,6 +918,16 @@ impl<'t, 'c> Index<'t, 'c> {
             forced.insert(c.clone());
             forced_types.insert(c.clone());
             cards.insert(c);
+        }
+        // BUG-6153：类型签名相同只保证对同一份规范化后的笔记输入产出相同。字段别名改变会让
+        // 已落库的 f/<id> 归到另一个键，模板别名改变也会影响应有卡的成员。字段 ID 本身不是
+        // 笔记类型，moved_rows 也查不到藏在修改键里的引用，须强刷这些定义的所属类型。
+        if !moves.is_empty() {
+            for t in self.moved_definition_types(&moves, &dirt)? {
+                types.insert(t.clone());
+                forced.insert(t.clone());
+                forced_types.insert(t);
+            }
         }
         if dirt.closure {
             // 「待裁决」看删除与内容修改并不并发，答案经旧闭包：有活着的删除的笔记重看。
@@ -1573,6 +1589,47 @@ impl<'t, 'c> Index<'t, 'c> {
             .query_map(params![self.col, at, log], |r| r.get::<_, Ref>(0))
             .map_err(sql)?;
         rows.collect::<Result<_, _>>().map_err(sql)
+    }
+
+    /// 只过一遍笔记类型的寄存器分区（主键前缀 col, ekind），不按每个变动 ID 扫笔记。
+    /// moves 包含原值和新旧规范值。变动可由别的写入间接引起，不能只看本批改过的定义；
+    /// 反过来，本批拿走的最后一条写入可能已经不在 reg_ix 里了，由 Dirt 补齐。
+    fn moved_definition_types(
+        &self,
+        moves: &BTreeSet<Ref>,
+        dirt: &Dirt,
+    ) -> Result<BTreeSet<Ref>, String> {
+        let mut keys = HashSet::new();
+        for id in moves {
+            let text = id.text();
+            keys.insert(key_bytes(&format!("fieldDef/{text}")));
+            keys.insert(key_bytes(&format!("tmplDef/{text}")));
+        }
+        let mut owners = BTreeSet::new();
+        for (ent, key) in &dirt.definitions {
+            if keys.contains(key) {
+                owners.insert(self.canon(ent)?);
+            }
+        }
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached("SELECT DISTINCT ent, key FROM reg_ix WHERE col = ?1 AND ekind = ?2")
+            .map_err(sql)?;
+        let mut rows = stmt
+            .query(params![self.col, EntKind::NoteType as i64])
+            .map_err(sql)?;
+        while let Some(r) = rows.next().map_err(sql)? {
+            let key = r
+                .get_ref(1)
+                .map_err(sql)?
+                .as_blob()
+                .map_err(|e| e.to_string())?;
+            if keys.contains(key) {
+                owners.insert(self.canon(&r.get(0).map_err(sql)?)?);
+            }
+        }
+        Ok(owners)
     }
 
     /// 别名表里变了的一个 ID [r]（`alias.rs` 记的）牵动的缓存行：引用它的笔记行（ID、笔记类型、牌组）与卡行（ID、
@@ -4108,6 +4165,68 @@ mod tests {
             .unwrap();
             assert_one_canonical_note(t.conn(), &w);
             assert_rebuild_is_identity(t, col);
+        });
+    }
+
+    /// BUG-6153：两个盐下同一类型、同一字段，U2 的定义晚于引用它的笔记到达。定义视图没有
+    /// 变化，但笔记键 f/<U2 的字段> 从这时起才归到规范字段，必须重算缓存行。
+    #[test]
+    fn late_salted_field_definition_refreshes_unchanged_type() {
+        use crate::gen4_ids::rules;
+        with(|t, col| {
+            put_cfg(t, col);
+            let w = twin();
+            let field = |i: usize| rules::field(&w.nt[i], 0).text();
+            let def = |i: usize| {
+                set(
+                    EntKind::NoteType,
+                    Key::Uuid(w.nt[i]),
+                    &format!("fieldDef/{}", field(i)),
+                    json!({"ankiNum": 0, "name": "E", "ord": 0}),
+                )
+            };
+            let mut steps = vec![Body4::salts([U1, U2]).unwrap()];
+            for nt in w.nt {
+                steps.push(entity(
+                    EntKind::NoteType,
+                    Key::Uuid(nt),
+                    json!({"createdAt": 1, "ntKind": "standard", "ankiNum": ANKI_NT}),
+                ));
+            }
+            steps.extend([
+                def(0),
+                entity(
+                    EntKind::Note,
+                    Key::Uuid(w.note[1]),
+                    json!({"createdAt": 1, "guid": "g", "noteTypeId": w.nt[1].text()}),
+                ),
+                set(
+                    EntKind::Note,
+                    Key::Uuid(w.note[1]),
+                    &format!("f/{}", field(1)),
+                    json!("猫"),
+                ),
+            ]);
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                feed(t, &mut ix, col, 1, &steps);
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            let sort = || rows(t.conn(), "SELECT sort_field FROM notes");
+            assert_eq!(sort(), strs(&[[""]]));
+            let sigs = type_sigs(t, col);
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                feed(t, &mut ix, col, steps.len() as u64 + 1, &[def(1)]);
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(sigs, type_sigs(t, col));
+            assert_eq!(sort(), strs(&[["猫"]]));
+            assert_rebuild_is_identity_with_sigs(t, col);
         });
     }
 
