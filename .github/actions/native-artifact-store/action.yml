@@ -49,7 +49,7 @@ runs:
   using: composite
   steps:
     # 下面的 restore 用 unzip 解 artifact；20261207 起的 Windows 镜像 PATH 上没有它，缺了会被当成
-    # 「没命中」静默从源码重编（BUG-6044，清理条件见 .github/actions/ensure-unzip）。
+    # 「没命中」静默从源码重编（BUG-6148，清理条件见 .github/actions/ensure-unzip）。
     - uses: ./.github/actions/ensure-unzip
       if: ${{ success() && inputs.mode == 'restore' }}
       env:

@@ -1,4 +1,4 @@
-## BUG-5994 · 小说连续滚动取消桌面原生复制选区
+## BUG-6144 · 小说连续滚动取消桌面原生复制选区
 
 - **报告**：2026-12-09，Windows 小说横排阅读：从上往下拖选文字后，滚动鼠标滚轮，已有复制选区全部消失，无法接着扩选。
 - **真实性**：✅ 真 bug。`fushi/assets/reader_engine/mode_continuous.js:122` 在内容轴位移后调用 `_clearSelectionOnViewportChange()`，进入 `selection.js:4346` 的查词高亮清理；其共用的 `clearSelection()` 无条件 `removeAllRanges()`，连独立的浏览器原生复制选区一起删除。真实 Chromium 中旧代码把滚动前的 160 字符选区清成空串。

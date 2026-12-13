@@ -5,7 +5,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/ci_workflows.dart' as ci;
 
-/// BUG-6044：20261207 起的 GitHub Windows 镜像（windows-2022 / windows-2025-vs2026）PATH 上
+/// BUG-6148：20261207 起的 GitHub Windows 镜像（windows-2022 / windows-2025-vs2026）PATH 上
 /// 没有 `unzip` 了（actions/runner-images#15504）。在 Windows job 上要它的：
 /// `subosito/flutter-action`（setup.sh 解 Flutter SDK，缺了 exit 127）、`run:` 里直接调
 /// `unzip` 的步骤、调 `unzip` 的本地 composite action（`native-artifact-store` 缺了会把恢复

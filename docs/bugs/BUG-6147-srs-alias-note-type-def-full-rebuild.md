@@ -1,4 +1,4 @@
-## BUG-6043 · srs-alias-note-type-def-full-rebuild
+## BUG-6147 · srs-alias-note-type-def-full-rebuild
 - **报告**：2026-12-10（性能排查：真库上笔记类型的字段 / 模板编辑每次约 0.8 s）
 - **真实性**：✅ 真 bug（性能）。笔记类型上键里嵌 ID 的修改（`fieldDef/<id>` 加 / 改名 / 删 / 调序字段，`tmplDef/<id>` 任何模板编辑）是别名证据（修前 `native/fushi_fsrs/src/store/gen4/alias.rs:142` `evidence_key`），`alias_neutral` 判「改证据」，`alias_delta_take`（修前 `alias.rs:879`）没有 `EntKind::NoteType` 这一支（`alias.rs:924` `_ => return Ok(false)`）→ `alias_dirty`，`settle_aliases`（修前 `alias.rs:960`）每次都 `alias_snapshot` + 整集合 `rebuild_aliases` + `alias_diff`。键里不嵌 ID 的笔记类型修改（`browseFields`、`name`）不是证据，只要约 0.07 s。增量证明 `alias_probe`（设计 §10 第 13 条）只收笔记 / 牌组 / 卡 / 日志，定义证据一律整表重算。
 - **[x] ① 已修复** — 别名层三档按证据分：只改定义里不是自然键的部分（模板正文、调序、删除标记：新值的 `ankiNum` / `name` 都已在同一寄存器没被清除的写入里，`Index::def_evidence_known`）判「不改证据」，什么都不做；出现过的笔记类型上添了定义证据（加字段 / 模板、改名）记进 `AliasDelta::defs`，由 `alias_probe` 证明——P 里本来就有全部笔记类型与定义，定义 ID 进「这一批自己的 ID」（条件 b），添了模板时另要表里没有 `A_UNVERIFIED` 行（新条件 e：新模板派生的卡涉及这个类型的每条笔记，它们不在 P 里，能碰到的只有验不上的行）；证不出照旧整表重算。论证写在 `alias.rs` 文件头「重算与增量」第 1 档与 ⑥。判定规则、持久化、线格式都没动。

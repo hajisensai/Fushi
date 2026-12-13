@@ -637,7 +637,7 @@ pub fn absorb_foreign(
 }
 
 /// [derive_cfg] 换绑时带过去的派生层配置（缓存配置等：只取决于 profile，与集合无关）。笔记类型的缓存签名
-/// （`cache.rs` [super::cache::TYPE_SIG_PREFIX]，BUG-6041）是这个集合缓存行的派生状态，不带：带过去的签名对不上新集合的
+/// （`cache.rs` [super::cache::TYPE_SIG_PREFIX]，BUG-6145）是这个集合缓存行的派生状态，不带：带过去的签名对不上新集合的
 /// 缓存行，改笔记类型时会被当成「没变」而漏算。
 pub(crate) const DERIVE_CFG_OF_SQL: &str = "SELECT key, value FROM derive_cfg WHERE col = ?1 \
      AND NOT (key >= 'typeSig/' AND key < 'typeSig0') ORDER BY key";

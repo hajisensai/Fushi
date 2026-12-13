@@ -3,7 +3,7 @@ description: >-
   Puts Info-ZIP `unzip` on PATH on a Windows runner whose image no longer ships it.
   A no-op where `unzip` already resolves (Linux, macOS, Windows images that still have it).
 
-# Temporary compatibility layer for an external regression (BUG-6044):
+# Temporary compatibility layer for an external regression (BUG-6148):
 # windows-2022 / windows-2025-vs2026 runner images from 20261207 on no longer have `unzip`
 # on PATH. It used to come from Git for Windows (`C:\Program Files\Git\usr\bin\unzip.exe`);
 # the image update that moved Git to 2.56.1.windows.2 dropped it without a release-note

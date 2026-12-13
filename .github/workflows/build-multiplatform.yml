@@ -2024,7 +2024,7 @@ jobs:
       # helper 这类真正省时间的原生产物缓存挤出 LRU。Linux（15 s）/ macOS（27 s）解包快，
       # SDK 缓存照留。release-desktop.yml 的 windows job 同一取舍。
       # flutter-action 的 setup.sh 用 unzip 解 SDK；20261207 起的 Windows 镜像 PATH 上没有它
-      # （BUG-6044，.github/actions/ensure-unzip 写明清理条件）。
+      # （BUG-6148，.github/actions/ensure-unzip 写明清理条件）。
       - uses: ./.github/actions/ensure-unzip
         if: ${{ success() }}
         env:

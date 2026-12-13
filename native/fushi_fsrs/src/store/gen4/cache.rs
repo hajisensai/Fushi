@@ -394,7 +394,7 @@ pub const RULES_KEY: &str = "cacheRules";
 ///   内置类型的笔记类型（从 Anki 导入、AnkiConnect 建的）按字段名认。按 8 物化的库里这类笔记的 `term_key` 是空的，
 ///   查词弹窗的复习标记与制卡查重都查不到它们。同一版 `term_key` / `reading_key` 先去掉 `<style>` / `<script>` 块再归一
 ///   （card_cache.rs `note_term_key`）。只有这两列变了（就地升级见 [IN_PLACE_UPGRADES]）。
-/// - 10（BUG-6041）：每个笔记类型记下它的缓存签名（[TYPE_SIG_PREFIX]，`caches.rs` `TypeInfo::cache_signature`），改笔记
+/// - 10（BUG-6145）：每个笔记类型记下它的缓存签名（[TYPE_SIG_PREFIX]，`caches.rs` `TypeInfo::cache_signature`），改笔记
 ///   类型时签名没变就不重算这一类的笔记，只有笔记部分变了只重算笔记行里由类型派生的列（[Index::refresh_note_keys]）。
 ///   缓存行一行没变，按 9 物化的库只差这几条签名（就地升级见 [IN_PLACE_UPGRADES]）。
 pub const CACHE_RULES: i64 = 10;
@@ -411,12 +411,12 @@ pub enum InPlaceStep {
     /// 的列、只写变了的行（[Index::refresh_term_keys] → [Index::refresh_note_keys]），不碰卡行、不重放（笔记整行刷新会
     /// 连带重放它的卡，量大时与整层重建同价）。
     WordField,
-    /// 只多了笔记类型的缓存签名（BUG-6041）：按此刻的笔记类型写下全部签名（[Index::write_type_signatures]），缓存行
+    /// 只多了笔记类型的缓存签名（BUG-6145）：按此刻的笔记类型写下全部签名（[Index::write_type_signatures]），缓存行
     /// 不动。
     TypeSignatures,
 }
 
-/// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943 / BUG-6041）。
+/// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943 / BUG-6145）。
 ///
 /// 开库的 `cache_config_set`（`dispatch.rs`）见库里记的修订号落后：从它到 [CACHE_RULES] 的**每一版**都在这张表里，就在
 /// 开库那一个写事务里按顺序做这几步（只碰受影响的少量行）；有任何一版不在表里，就整层重建——那一次重建要几分钟，
@@ -449,7 +449,7 @@ pub fn in_place_path(from: i64) -> Option<Vec<InPlaceStep>> {
 /// 文本；空串 = 还没开始）；没有这一行 = 表是完整的。整份物化（[Index::materialize_caches]）填满了整张表，同时删掉它。
 pub const RWKV_FILL_KEY: &str = "rwkvLastFill";
 
-/// `derive_cfg` 里笔记类型缓存签名的键前缀（BUG-6041）：`typeSig/<规范笔记类型 ID>` →
+/// `derive_cfg` 里笔记类型缓存签名的键前缀（BUG-6145）：`typeSig/<规范笔记类型 ID>` →
 /// `<CACHE_RULES>:{"note":<笔记部分>,"cards":<卡部分>}`（`caches.rs` `TypeInfo::cache_signature`，[stored_type_sig]；
 /// 定义不在 / 不成形的类型不记）。
 ///
@@ -941,7 +941,7 @@ impl<'t, 'c> Index<'t, 'c> {
             } else {
                 None
             };
-            // 按签名定这一类要重算多少（[TYPE_SIG_PREFIX] 的不变式，BUG-6041）：两部分都没变 = 不重算；只有笔记部分
+            // 按签名定这一类要重算多少（[TYPE_SIG_PREFIX] 的不变式，BUG-6145）：两部分都没变 = 不重算；只有笔记部分
             // 变了 = 只重算笔记行里由类型派生的列，记下新签名。
             if let (false, Some(sig)) = (is_forced, &sig) {
                 let stored = self.t.derive_cfg(self.col, &type_sig_key(t))?;
@@ -1719,7 +1719,7 @@ impl<'t, 'c> Index<'t, 'c> {
     /// [Settled::cache_notes]。
     ///
     /// 两处用：笔记类型只改了笔记部分签名（[Index::refresh_caches]，例如改排序字段、给按名字认出的单词字段改名、调序
-    /// 换了首字段：整类重算要逐条重放卡、重写统计，两万多条笔记要半分钟，BUG-6041）、就地升级
+    /// 换了首字段：整类重算要逐条重放卡、重写统计，两万多条笔记要半分钟，BUG-6145）、就地升级
     /// [InPlaceStep::WordField]。
     pub(super) fn refresh_note_keys(
         &mut self,
@@ -1831,7 +1831,7 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(self.type_info(id, cfg)?.map(|ti| ti.cache_signature()))
     }
 
-    /// 就地升级 [InPlaceStep::TypeSignatures]（BUG-6041）：按此刻的笔记类型写下全部签名。缓存行不动：开库时缓存行
+    /// 就地升级 [InPlaceStep::TypeSignatures]（BUG-6145）：按此刻的笔记类型写下全部签名。缓存行不动：开库时缓存行
     /// 已经按现在的真相算好（上一次收尾之后没有攒着的东西），签名与它们相符。在调用方的写事务里；返回写了几个。
     pub fn write_type_signatures(&mut self) -> Result<usize, String> {
         self.writing()?;
@@ -3082,7 +3082,7 @@ mod tests {
     }
 
     /// 只重算笔记行里由类型派生的列（[super::Index::refresh_note_keys]：只按类读那几个字段寄存器）与整条物化同值：把这几列
-    /// 写坏，按全部笔记类型重算回来之后与整层重建逐行相同（BUG-6041）。并发写同一字段、字段 ID 带盐（键里的字段 ID 不是
+    /// 写坏，按全部笔记类型重算回来之后与整层重建逐行相同（BUG-6145）。并发写同一字段、字段 ID 带盐（键里的字段 ID 不是
     /// 规范 ID）的场景各调一次。
     fn assert_note_keys_refresh_restores(t: &Truth<'_>, col: i64) {
         t.tx(|t| {
@@ -3448,7 +3448,7 @@ mod tests {
         .unwrap()
     }
 
-    /// BUG-6041：改笔记类型时签名（`caches.rs` `TypeInfo::cache_signature`）没变就不重算这一类的笔记——加字段、字段改名、
+    /// BUG-6145：改笔记类型时签名（`caches.rs` `TypeInfo::cache_signature`）没变就不重算这一类的笔记——加字段、字段改名、
     /// 正面从按名字写换成按 ID 写、只改背面、改浏览副字段都不改任何一行；判空口径真变了的照样重算，包括「模板里按名字
     /// 写着的特殊字段 `{{Deck}}` 被新加的同名空字段盖住、卡变空」这种只看字段 ID 会漏掉的情形。每一步之后增量与
     /// 整层重建逐行相同、签名相同。
@@ -3564,7 +3564,7 @@ mod tests {
         });
     }
 
-    /// BUG-6041：只改了笔记部分签名的编辑（改排序字段、给按名字认出的单词字段改名、调序换了首字段）只重算笔记行里由
+    /// BUG-6145：只改了笔记部分签名的编辑（改排序字段、给按名字认出的单词字段改名、调序换了首字段）只重算笔记行里由
     /// 类型派生的列（`term_key` / `reading_key` / `sort_field` / `dupe_norm`）：只写变了的行、只记这些笔记进变更记录，
     /// 不写卡行、不重放、不重算统计，`updated_at` 不动。卡部分变了的（正面判空口径、词频序字段、删除类型，以及与笔记
     /// 部分同一批变的）照样整类重算。每一步之后增量与整层重建逐行相同、签名相同。
@@ -3721,7 +3721,7 @@ mod tests {
         });
     }
 
-    /// BUG-6041：记着的签名认不出时（别的修订号、旧格式、不成形）一律整类重算，不按笔记部分收窄。
+    /// BUG-6145：记着的签名认不出时（别的修订号、旧格式、不成形）一律整类重算，不按笔记部分收窄。
     #[test]
     fn unreadable_type_signatures_take_the_full_pass() {
         use super::{CACHE_RULES, SigChange, type_sig_change};
@@ -3762,7 +3762,7 @@ mod tests {
         }
     }
 
-    /// BUG-6041：签名缺了（升级前的库、或换绑丢了）= 不知道，照旧整类重算再记下；下一次同样不改行的编辑就不重算了。
+    /// BUG-6145：签名缺了（升级前的库、或换绑丢了）= 不知道，照旧整类重算再记下；下一次同样不改行的编辑就不重算了。
     /// 签名对不上的（例如被旧版本改过类型、没更新签名）同样整类重算、改写成对的。
     #[test]
     fn missing_or_stale_type_signatures_fall_back_to_recomputing_the_type() {
@@ -3800,7 +3800,7 @@ mod tests {
         });
     }
 
-    /// BUG-6041：按 `CACHE_RULES` 9 物化的库（没有签名）开库时走就地升级 `InPlaceStep::TypeSignatures`：只写签名、
+    /// BUG-6145：按 `CACHE_RULES` 9 物化的库（没有签名）开库时走就地升级 `InPlaceStep::TypeSignatures`：只写签名、
     /// 缓存行一行不动（`changed: false`），写下的签名与整层重建相同；之后不改行的编辑不重算。
     #[test]
     fn type_signatures_are_written_in_place_from_rules_9() {
@@ -3845,7 +3845,7 @@ mod tests {
         });
     }
 
-    /// BUG-6041：换绑空集合时带过去的派生层配置（`identity.rs` `DERIVE_CFG_OF_SQL`）不含笔记类型签名。
+    /// BUG-6145：换绑空集合时带过去的派生层配置（`identity.rs` `DERIVE_CFG_OF_SQL`）不含笔记类型签名。
     #[test]
     fn rebinding_does_not_carry_type_signatures() {
         use crate::store::gen4::identity::DERIVE_CFG_OF_SQL;

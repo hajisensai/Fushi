@@ -219,7 +219,7 @@ jobs:
         run: ./tool/check_release_policy.ps1
       # 只缓存 pub、不缓存 SDK：理由与实测见 build-multiplatform.yml windows job 同处注释。
       # flutter-action 的 setup.sh 用 unzip 解 SDK；20261207 起的 Windows 镜像 PATH 上没有它
-      # （BUG-6044，.github/actions/ensure-unzip 写明清理条件）。
+      # （BUG-6148，.github/actions/ensure-unzip 写明清理条件）。
       - uses: ./.github/actions/ensure-unzip
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:

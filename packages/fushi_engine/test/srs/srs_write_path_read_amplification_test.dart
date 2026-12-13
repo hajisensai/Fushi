@@ -98,7 +98,7 @@ void main() {
       expect(after.name, '问答 2');
       expect(after.fieldById(v.fields[0].id)!.description, '说明');
 
-      // 新契约（BUG-6041）：笔记缓存行只读缓存签名（`caches.rs` `TypeInfo::cache_signature`）覆盖的东西。背面不进签名
+      // 新契约（BUG-6145）：笔记缓存行只读缓存签名（`caches.rs` `TypeInfo::cache_signature`）覆盖的东西。背面不进签名
       // （不影响应有的卡 / 判空），只改背面不重算；正面里的键决定卡是否为空，进签名，改正面才整类重算。
       await a.updateTemplate(
         nt,

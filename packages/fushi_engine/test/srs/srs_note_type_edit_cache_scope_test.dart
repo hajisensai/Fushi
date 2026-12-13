@@ -1,4 +1,4 @@
-// BUG-6041：笔记类型编辑器里不改任何缓存行的编辑（加字段、字段改名、删一个没被正面引用的字段、只改模板背面、
+// BUG-6145：笔记类型编辑器里不改任何缓存行的编辑（加字段、字段改名、删一个没被正面引用的字段、只改模板背面、
 // 改浏览副字段、改名笔记类型）不让内核把这一类的笔记全部重算：缓存代号不动（没有笔记记进变更记录）、笔记 / 卡片
 // 缓存行逐行不变。改排序字段这种真改了笔记行的编辑只重算笔记行里由类型派生的列，卡片缓存行不变。以前每一步都
 // 把整类笔记重算一遍，两万多条笔记的类型每步十几秒（内核测试见 native/fushi_fsrs
@@ -88,7 +88,7 @@ void main() {
     await s.setSortField(typeId, back);
     expect(gen(), greaterThan(g0), reason: 'sort field feeds the note rows');
     expect(derivedTableRows(storage.core, 'notes'), isNot(notes));
-    // 只重算笔记行里由类型派生的列，卡片缓存行不动（BUG-6041）。
+    // 只重算笔记行里由类型派生的列，卡片缓存行不动（BUG-6145）。
     expect(
       derivedTableRows(storage.core, 'cards'),
       cards,

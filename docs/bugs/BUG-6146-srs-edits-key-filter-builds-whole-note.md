@@ -1,4 +1,4 @@
-## BUG-6042 · srs-edits-key-filter-builds-whole-note
+## BUG-6146 · srs-edits-key-filter-builds-whole-note
 - **报告**：2026-12-10（委托方实测：真库 24,664 条 / 53 字段的笔记类型，笔记类型编辑器「删除字段」先弹的确认框要数「这个字段里有内容的笔记」，这一步 13.7 s）
 - **真实性**：✅ 真 bug（根因 `native/fushi_fsrs/src/store/gen4/cmd/reads.rs` `edits`（修前 :670–679）：带 `key` / `prefix` 时仍对每条笔记调 `class_rows` → `cmd/mod.rs` `edit_rows` → `class.rs` `class_lines_keyed`（`Pick::All`），把**全部**键活着的写入判一遍、读出操作体里的值（全类型约 1.28 亿字符的字段正文）、拼成行 JSON，连同合成 `tags` 行（`tags_row`）一起，最后才按键丢掉不要的行。Dart 侧 `notesWithFieldContent` → `noteFieldKeyValues` → `_keyValues` 本来就只要一个键，代价全在内核这一步）
 - **[x] ① 已修复** — 按寄存器选取那一层就筛键：`class.rs` 新增 `Pick::Keys` / `Index::class_lines_picked`（`class_lines_full` 里规范键不过筛的寄存器不判、不读值、不拼行），`cmd/mod.rs` `edit_rows_where`（`edit_rows_with` 并入；合成 `tags` 行只在选中 `tags` 时拼）。读命令 `edits {key | prefix}` 走它。同类（为一个 / 几个键拼整条实体的行再筛）一并改：撤销校验 `cmd/center.rs` `undo_check`、浏览 `cmd/browse.rs` `edits_with`（限键时）、`lapis_backfill`（只看来源 / 目标键）、血统 `cmd/lineage.rs`（只看 `historyFrom/`）。

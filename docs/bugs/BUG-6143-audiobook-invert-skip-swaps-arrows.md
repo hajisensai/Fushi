@@ -1,4 +1,4 @@
-## BUG-5825 · Invert bottom-bar skip buttons swaps the arrow icons, not just the actions (#4543)
+## BUG-6143 · Invert bottom-bar skip buttons swaps the arrow icons, not just the actions (#4543)
 - **报告**：2026-11-27（GitHub issue #4543，Android 3.4.0-debug，竖排日文 + 有声书）
 - **真实性**：✅ 行为与报告一致；属于设计取舍问题，改动方向待维护者拍板（见备注）。根因：「反转底栏前进后退按钮」（`invertSkip`，TODO-830）把两颗跳转键的**图标 + tooltip + 动作**整条记录互换——`fushi/lib/src/media/audiobook/audiobook_play_bar.dart` 旧版 `AudiobookPlayBar.build` 的 `leftKey = invertSkip ? forwardKey : backwardKey`，以及 `AudiobookMiniPlayer` 两个分支各自一份的 `_key(forward: widget.invertSkip)`（同一逻辑写了两遍）。开关打开后屏幕上是 ⏭ ▶ ⏮：竖排从右往左读，用户要的是「指向左的键 = 下一句」，箭头跟着换就和阅读方向反了。
 - **[x] ① 已修复**（拍板选 a：只换功能，箭头图标固定）— 两颗键收成一个实现 `_audiobookSkipKeys`（`audiobook_play_bar.dart:475`），播放条与迷你条（MD3 + Apple 分支）共用；图标钉在屏幕位置（左 ⏮/⏪、右 ⏭/⏩），`invertSkip` 只换动作与 tooltip（读屏标签随动作）。按句跳与按 N 秒跳一视同仁；与「反转底栏方向」（`reversed`）仍正交。
