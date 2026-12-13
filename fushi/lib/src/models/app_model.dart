@@ -295,8 +295,7 @@ import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart'
         kBackupMirrorErrorCloudUnreachable;
 import 'package:fushi/src/sync/auto_backup/backup_folder_platform.dart';
 import 'package:fushi/src/sync/auto_backup/cloud_backup_mirror.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart'
-    show InterconnectSyncBackend;
+import 'package:fushi/src/sync/sync_remote_channel.dart' show liveHostOf;
 import 'package:fushi/src/sync/sync_backend.dart'
     show
         SyncAuthError,
@@ -7785,13 +7784,14 @@ class _AppAutoBackupHost implements AutoBackupHost {
     return null;
   }
 
-  /// 配对记下的服务器名：[hostIdentity] 那台 host（hostId / 地址对得上）的设备名，否则第一条启用的、有设备名的
+  /// 配对记下的服务器名：[hostIdentity] 那台 host（按 [HostIdentityBook] 归一）的设备名，否则第一条启用的、有设备名的
   /// 地址；都没有用通用名。
   static Future<String> _serverName(
     SyncRepository repo, {
     String? hostIdentity,
   }) async {
-    final List<FushiClientUrl> urls = await repo.getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await repo
+        .getHostIdentityBook();
     String? named(Iterable<FushiClientUrl> candidates) {
       for (final FushiClientUrl u in candidates) {
         final String? name = u.deviceName?.trim();
@@ -7803,12 +7803,11 @@ class _AppAutoBackupHost implements AutoBackupHost {
     return (hostIdentity == null
             ? null
             : named(
-                urls.where(
-                  (FushiClientUrl u) =>
-                      u.hostId == hostIdentity || u.url == hostIdentity,
+                book.rows.where(
+                  (FushiClientUrl u) => book.identityOf(u)?.key == hostIdentity,
                 ),
               )) ??
-        named(urls.where((FushiClientUrl u) => u.enabled)) ??
+        named(book.rows.where((FushiClientUrl u) => u.enabled)) ??
         t.sync_backend_fushi_server;
   }
 
@@ -7822,14 +7821,12 @@ class _AppAutoBackupHost implements AutoBackupHost {
     final SyncRemote backend = channel.backend;
     return _serverName(
       repo,
-      hostIdentity: backend is InterconnectSyncBackend
-          ? backend.resolvedHostIdentity
-          : null,
+      hostIdentity: liveHostOf(backend)?.resolvedHostIdentity,
     );
   }
 
   /// 没有互联通道返回 null；配对失效 / 连不上抛 [BackupMirrorException]（与云端同一套错误归类）。目标键是
-  /// 所连 host 的身份（[InterconnectSyncBackend.connectedHostIdentity]：配对的 hostId，老条目退到地址）的哈希。
+  /// 所连 host 的身份（由 [liveHostOf] 取连接身份：配对的 hostId，老条目退到地址）的哈希。
   @override
   Future<AutoBackupMirrorTarget?> serverTarget() async {
     final SyncRepository repo = SyncRepository(_app.database);
@@ -7847,9 +7844,7 @@ class _AppAutoBackupHost implements AutoBackupHost {
           if (!await backend.restoreAuth(repo)) {
             throw const BackupMirrorException(kBackupMirrorErrorCloudAuth);
           }
-          return backend is InterconnectSyncBackend
-              ? await backend.connectedHostIdentity()
-              : null;
+          return await liveHostOf(backend)?.connectedHostIdentity();
         },
       );
     } on BackupMirrorException {

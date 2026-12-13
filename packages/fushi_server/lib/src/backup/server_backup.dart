@@ -636,7 +636,7 @@ Future<ServerRestoreResult> restoreServerBackup({
       given: sourceDataDir,
     );
     await _prepareStagedDatabase(
-      stagedSupport: p.join(staging.path, 'support'),
+      stagedSupport: ServerPaths(staging.path).support.path,
       manifest: manifest,
       sourceDataDir: source,
       dataDir: dataDir,
@@ -656,17 +656,30 @@ Future<ServerRestoreResult> restoreServerBackup({
     // 里只有随包的状态目录（[_documentsStateDirectories]：词典、手动 .torrent、续传与租约），
     // 只把它们逐项换掉；包里别的 documents/ 内容（手造的包）不认，以 manifest 为准。
     final bool keepDocuments = !manifest.includesDocuments;
-    final List<String> documentsStateUnits = keepDocuments
-        ? _documentsStateUnits(dataDir: dataDir, staging: staging.path)
-        : const <String>[];
+    final ServerPaths paths = ServerPaths(dataDir);
+    final String documentsName = p.basename(paths.documents.path);
+    final List<_StateUnit> documentsStateUnits = keepDocuments
+        ? _documentsStateUnits(paths, staging)
+        : const <_StateUnit>[];
     // 设备备份收件箱不在包里（各设备自己修剪、可以取回），也不是这台服务端「旧数据」的一部分：先搬进
     // 暂存数据的同一相对位置，随新数据一起换进来。老包（收件箱还进包的那几版）里带的那份比现场旧，丢掉。
-    final String inboxRel = _deviceInboxRelative(dataDir);
     final String liveInbox = _deviceInboxPath(dataDir);
-    final String stagedInbox = p.join(staging.path, inboxRel);
+    final String stagedInbox = _deviceInboxPath(staging.path);
     bool inboxCarried = false;
-    final List<String> moved = <String>[];
-    final List<String> placed = <String>[];
+    // 顶层项和 documents 下的状态项共用同一份搬移记录。只记改名成功的实体，
+    // 回滚按记录原路搬回，不再根据包内相对路径推导现场路径。
+    final List<({String original, FileSystemEntity saved})> moved =
+        <({String original, FileSystemEntity saved})>[];
+    final List<FileSystemEntity> placed = <FileSystemEntity>[];
+
+    Future<void> savePrevious(FileSystemEntity entry) async {
+      final String relative = p.relative(entry.path, from: dataDir);
+      final String target = p.join(previous.path, relative);
+      await Directory(p.dirname(target)).create(recursive: true);
+      final FileSystemEntity saved = await entry.rename(target);
+      moved.add((original: entry.path, saved: saved));
+    }
+
     await data.create(recursive: true);
     try {
       if (Directory(liveInbox).existsSync()) {
@@ -683,36 +696,27 @@ Future<ServerRestoreResult> restoreServerBackup({
         // （还原的那份包往往就在里面）。
         if (_samePart(name, kServerLockFileName) ||
             _samePart(name, kServerBackupDirName) ||
-            (keepDocuments && _samePart(name, 'documents'))) {
+            (keepDocuments && _samePart(name, documentsName))) {
           continue;
         }
-        await previous.create(recursive: true);
-        await e.rename(p.join(previous.path, name));
-        moved.add(name);
+        await savePrevious(e);
       }
-      for (final String unit in documentsStateUnits) {
-        final String live = p.join(dataDir, unit);
-        if (FileSystemEntity.typeSync(live, followLinks: false) !=
+      for (final _StateUnit unit in documentsStateUnits) {
+        if (FileSystemEntity.typeSync(unit.live, followLinks: false) !=
             FileSystemEntityType.notFound) {
-          final String to = p.join(previous.path, unit);
-          await Directory(p.dirname(to)).create(recursive: true);
-          await _entity(live).rename(to);
-          moved.add(unit);
+          await savePrevious(_entity(unit.live));
         }
-        final String staged = p.join(staging.path, unit);
-        if (FileSystemEntity.typeSync(staged, followLinks: false) !=
+        if (FileSystemEntity.typeSync(unit.staged, followLinks: false) !=
             FileSystemEntityType.notFound) {
-          await Directory(p.dirname(live)).create(recursive: true);
-          await _entity(staged).rename(live);
-          placed.add(unit);
+          await Directory(p.dirname(unit.live)).create(recursive: true);
+          placed.add(await _entity(unit.staged).rename(unit.live));
         }
       }
       for (final FileSystemEntity e in staging.listSync(followLinks: false)) {
         final String name = p.basename(e.path);
         // 不带文档库的包：documents/ 里该换的状态项上面已逐项换过，剩下的留在暂存里随它删掉。
-        if (keepDocuments && _samePart(name, 'documents')) continue;
-        await e.rename(p.join(dataDir, name));
-        placed.add(name);
+        if (keepDocuments && _samePart(name, documentsName)) continue;
+        placed.add(await e.rename(p.join(dataDir, name)));
       }
     } catch (e) {
       // 收件箱已随新数据换进来：先收回暂存，删换进来的新数据时别把它一起删了。
@@ -721,13 +725,11 @@ Future<ServerRestoreResult> restoreServerBackup({
           Directory(liveInbox).existsSync()) {
         await _relocate(liveInbox, stagedInbox);
       }
-      for (final String name in placed.reversed) {
-        await _entity(p.join(dataDir, name)).delete(recursive: true);
+      for (final FileSystemEntity entry in placed.reversed) {
+        await entry.delete(recursive: true);
       }
-      for (final String name in moved.reversed) {
-        await _entity(
-          p.join(previous.path, name),
-        ).rename(p.join(dataDir, name));
+      for (final (:original, :saved) in moved.reversed) {
+        await saved.rename(original);
       }
       if (inboxCarried && Directory(stagedInbox).existsSync()) {
         await _relocate(stagedInbox, liveInbox);
@@ -756,31 +758,27 @@ Future<ServerRestoreResult> restoreServerBackup({
       manifest: manifest,
       previousData: moved.isEmpty ? null : previous,
       previousConfig: previousConfig,
-      keptDocuments:
-          keepDocuments && ServerPaths(dataDir).documents.existsSync(),
+      keptDocuments: keepDocuments && paths.documents.existsSync(),
       keptDeviceBackups: inboxCarried,
     );
   } finally {
     // 回滚中途又失败、收件箱还压在暂存目录里：暂存目录留着不删（里面是各设备的备份），让用户自己搬回去。
     if (staging.existsSync() &&
-        !Directory(
-          p.join(staging.path, _deviceInboxRelative(dataDir)),
-        ).existsSync()) {
+        !Directory(_deviceInboxPath(staging.path)).existsSync()) {
       await staging.delete(recursive: true);
     }
   }
 }
 
-/// 不带文档库的包还原时，documents/ 下要逐项换掉的状态项（相对数据目录的路径）：
+typedef _StateUnit = ({String live, String staged});
+
+/// 不带文档库的包还原时，documents/ 下要逐项换掉的状态项。现场路径从登记表取，
+/// 暂存目录按相同的相对布局取对应项：
 /// [_documentsStateDirectories] 的每个目录整块换；含下载落盘根 [ServerPaths.downloads] 的那个
 /// （下载数据根）拆开，只换它（现场或包里）的其他子项，落盘根那一支原地不动——包里本来就没有它。
-List<String> _documentsStateUnits({
-  required String dataDir,
-  required String staging,
-}) {
-  final ServerPaths live = ServerPaths(dataDir);
-  final String downloads = p.relative(live.downloads.path, from: dataDir);
-  final List<String> units = <String>[];
+List<_StateUnit> _documentsStateUnits(ServerPaths paths, Directory staging) {
+  final String downloads = paths.downloads.path;
+  final List<_StateUnit> units = <_StateUnit>[];
   Set<String> children(String dir) {
     final Directory d = Directory(dir);
     if (!d.existsSync()) return const <String>{};
@@ -790,22 +788,23 @@ List<String> _documentsStateUnits({
     };
   }
 
-  void add(String rel) {
-    if (p.equals(rel, downloads)) return;
-    if (!p.isWithin(rel, downloads)) {
-      units.add(rel);
+  void add(String live, String staged) {
+    if (p.equals(live, downloads)) return;
+    if (!p.isWithin(live, downloads)) {
+      units.add((live: live, staged: staged));
       return;
     }
     for (final String name in <String>{
-      ...children(p.join(dataDir, rel)),
-      ...children(p.join(staging, rel)),
+      ...children(live),
+      ...children(staged),
     }) {
-      add(p.join(rel, name));
+      add(p.join(live, name), p.join(staged, name));
     }
   }
 
-  for (final Directory d in _documentsStateDirectories(live)) {
-    add(p.relative(d.path, from: dataDir));
+  for (final Directory d in _documentsStateDirectories(paths)) {
+    final String relative = p.relative(d.path, from: paths.dataDir);
+    add(d.path, p.join(staging.path, relative));
   }
   return units;
 }

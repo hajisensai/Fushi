@@ -223,6 +223,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/sync/backup_folder_mirror_test.dart': (
+    sites: 1,
+    reason: '通过模拟的 Android SAF 通道列出用户备份文件夹，验证授权失效时的异常',
+  ),
   'fushi/test/sync/fushi_library_host_service_audio_test.dart': (
     sites: 1,
     reason: _fixture,

@@ -344,6 +344,12 @@ void main() {
         0,
       );
       _write(data('documents/fushi_books/b.txt'), 'book');
+      const String dictionary = 'documents/dictionaryResources/d.txt';
+      const String resume = 'documents/anime_downloads/resume/a.resume';
+      const String lease = 'documents/anime_downloads/peer_leases.json';
+      const String video = 'documents/anime_downloads/content/show.mkv';
+      _write(data(dictionary), 'packed dict');
+      _write(data(lease), '[]');
       _write(data('support/sync-data/fushi-data/progress.json'), 'v1');
       await setPref('before');
       expect(
@@ -360,6 +366,11 @@ void main() {
       // 备份之后：又下了一本书、设备又复制来一份备份、互联其余数据变了。
       await setPref('after');
       _write(data('documents/fushi_books/new.txt'), 'new book');
+      // 来自包和现场两边的状态项都参与换入，下载内容原地保留。
+      _write(data(dictionary), 'live dict');
+      File(data(lease)).deleteSync();
+      _write(data(resume), 'new resume');
+      _write(data(video), 'keep');
       _write(data(inboxCopy), 'device copy');
       _write(data('support/sync-data/fushi-data/progress.json'), 'v2');
 
@@ -397,6 +408,19 @@ void main() {
         reason: '互联其余数据照常按包还原',
       );
       final Directory previous = Directory(r['previousData']! as String);
+      expect(File(data(dictionary)).readAsStringSync(), 'packed dict');
+      expect(File(data(lease)).readAsStringSync(), '[]');
+      expect(File(data(resume)).existsSync(), isFalse);
+      expect(File(data(video)).readAsStringSync(), 'keep');
+      expect(
+        File(p.join(previous.path, dictionary)).readAsStringSync(),
+        'live dict',
+      );
+      expect(
+        File(p.join(previous.path, resume)).readAsStringSync(),
+        'new resume',
+      );
+      expect(File(p.join(previous.path, video)).existsSync(), isFalse);
       // 文档库不挪；previous/documents/ 里只可能有逐项换下来的随包状态目录（词典、.torrent、续传）。
       expect(
         Directory(
@@ -439,6 +463,11 @@ void main() {
           'support/sync-data/fushi-data/__backups__/0123456789abcdef/'
           '20261125-040000-000-fushi-scheduled/backup.zip';
       // 先写进包的那份互联数据（'packed'），包是真的（develop 起还原先打开暂存的数据库，假库过不了那一步）。
+      const String torrent = 'documents/manual_torrents/example.torrent';
+      const String lease = 'documents/anime_downloads/peer_leases.json';
+      const String video = 'documents/anime_downloads/content/show.mkv';
+      _write(data(torrent), 'packed torrent');
+      _write(data(lease), '[]');
       _write(data('support/sync-data/fushi-data/progress.json'), 'packed');
       final File warm = File(p.join(h.tmp.path, 'warm.zip'));
       expect(
@@ -454,6 +483,9 @@ void main() {
       );
       _write(data(inboxCopy), 'device copy');
       _write(data('support/sync-data/fushi-data/progress.json'), 'live');
+      _write(data(torrent), 'live torrent');
+      File(data(lease)).deleteSync();
+      _write(data(video), 'video');
       _write(data('backups/keep.txt'), 'keep');
       await setPref('keep');
       // 包里多塞一个 data/backups/：换进来时撞上原地留着的 backups/，换到一半失败、回滚。
@@ -475,6 +507,9 @@ void main() {
         'live',
       );
       expect(File(data('backups/keep.txt')).readAsStringSync(), 'keep');
+      expect(File(data(torrent)).readAsStringSync(), 'live torrent');
+      expect(File(data(lease)).existsSync(), isFalse);
+      expect(File(data(video)).readAsStringSync(), 'video');
       expect(await getPref(), 'keep');
       expect(
         h.tmp.listSync().where(

@@ -16,12 +16,12 @@
 //   `webViewJavaScriptCanOpenWindowsAutomatically`）；平台的 `hasGesture` 只许原样传进判据
 //   （`hasGesture: x.hasGesture`），不许就地另写一份判断。
 
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_mask.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// WebView 显示 / 执行的内容是谁写的。
 enum _Content {
@@ -118,29 +118,19 @@ String _rel(String path) => path.replaceAll(r'\', '/');
 /// [file] 所在库的全部文件（主文件 + 各 part）的注释掩码文本。
 String _librarySource(SourceFile file) {
   String owner = file.path;
-  final RegExpMatch? partOf = RegExp(
-    r"^part of '([^']+)';",
-    multiLine: true,
-  ).firstMatch(file.masked);
-  if (partOf != null) {
-    owner = File(
-      '${File(file.path).parent.path}/${partOf.group(1)}',
-    ).absolute.path;
+  for (final PartOfDirective part
+      in file.unit.directives.whereType<PartOfDirective>()) {
+    final String? uri = part.uri?.stringValue;
+    if (uri == null) fail('${file.path} 的 part of 需要指向主库文件的 URI');
+    owner = Uri.parse(file.path).resolve(uri).path;
   }
-  final File ownerFile = File(owner);
-  final String ownerText = maskComments(ownerFile.readAsStringSync());
-  final StringBuffer out = StringBuffer(ownerText);
-  for (final RegExpMatch m in RegExp(
-    r"^part '([^']+)';",
-    multiLine: true,
-  ).allMatches(ownerText)) {
-    out.writeln(
-      maskComments(
-        File('${ownerFile.parent.path}/${m.group(1)}').readAsStringSync(),
-      ),
-    );
-  }
-  return out.toString();
+  final DartSource library = DartSource.library(owner);
+  expect(
+    library.units.map(library.pathOf),
+    contains(file.path),
+    reason: '$owner 必须包含 ${file.path}，否则会漏查该 WebView 的外部打开出口',
+  );
+  return library.units.map(library.code).join('\n');
 }
 
 void main() {

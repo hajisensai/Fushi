@@ -116,8 +116,7 @@ void main() {
 /// - `server_paths.dart`：根自己的布局——`data_dir` 下的 `documents` / `support` / `tmp` /
 ///   `cache` 四个根就是在这里定义的，不是根下面的区域。
 /// - `backup/server_backup.dart`：`<tmp>/backup-<时间戳>.db` 是备份时主库的一次性快照
-///   （临时根整根是缓存）；`p.basename(e.path)` / `name`（两处：换进去的目标与换下来
-///   的旧项）是恢复时把暂存目录里的顶层项逐个换进 `data_dir`（搬的是备份包里已有的
+///   （临时根整根是缓存）；`name` 是恢复时把暂存目录里的顶层项逐个换进 `data_dir`（搬的是备份包里已有的
 ///   条目，不是派生新落点）；`...source.split(relative)` 是还原到另一个 `data_dir` 时把
 ///   落在源数据目录里的来源根（库里已有的根定义）按相对位置接到本机数据目录上。
 const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
@@ -129,7 +128,7 @@ const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
   },
   'lib/src/backup/server_backup.dart': <String, int>{
     'createServerBackup（拼名 backup-…）': 1,
-    'restoreServerBackup（表达式）': 3,
+    'restoreServerBackup（表达式）': 1,
     '_rebaseIntoDataDir（表达式）': 1,
   },
 };

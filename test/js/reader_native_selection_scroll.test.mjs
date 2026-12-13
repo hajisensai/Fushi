@@ -9,8 +9,8 @@ for (const writingMode of ["horizontal-tb", "vertical-rl"]) {
   for (const backwards of [false, true]) {
     for (const lookupActive of [false, true]) {
       test(`${writingMode}/backwards=${backwards}/lookup=${lookupActive}: scrolling preserves and extends the native copy range`, async (t) => {
-        const { dom, window, calls, errors } = await installEngine("continuous", { body: BODY });
-        t.after(() => dom.window.close());
+        const { dispose, window, calls, errors } = await installEngine("continuous", { body: BODY });
+        t.after(dispose);
         assert.deepEqual(errors, []);
         const { document } = window;
         document.body.style.writingMode = writingMode;

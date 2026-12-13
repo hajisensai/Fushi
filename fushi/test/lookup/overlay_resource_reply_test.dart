@@ -1,9 +1,9 @@
+// tests-for-changes: fushi/assets/popup/**
 // review-overlay-mime-single-source：应用外查词浮窗的 Content-Type 只由 Dart 定，
 // 与 app 内 WebView 同一个出口（DictionaryMediaRequest.contentType），随字节一起
 // 经 getMedia 回包下发；弹窗静态资源的类型清单随 prepare 下发。
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
