@@ -721,9 +721,12 @@ class SrsMiner with AnkiNoteComposer {
         );
       }
       final (SrsNoteView note, SrsNoteTypeView type) = live;
-      final Set<String>? onlyFields = settings.overwriteFieldsFor(
-        _noteTypeNameOf(type),
-      );
+      // 反馈 u1ikGj0ams：这种笔记类型选了「追加语境」时不覆写，写进下一个空编号槽；
+      // 「覆写哪些字段」只管覆写，此时不参与。
+      final bool append = settings.appendsContextFor(_noteTypeNameOf(type));
+      final Set<String>? onlyFields = append
+          ? null
+          : settings.overwriteFieldsFor(_noteTypeNameOf(type));
       // 拍板 lt2wobUYfE：一个字段都没勾就不渲染、不写，直接拒绝。
       final MineOutcome? noneSelected = rejectNoOverwriteFieldsSelectedOutcome(
         onlyFields,
@@ -743,11 +746,37 @@ class SrsMiner with AnkiNoteComposer {
         canonical: await _canonicalDestination(),
         keepEmpty: true,
       );
-      final Map<String, String> fields = <String, String>{
-        for (final SrsFieldDef f in type.fields)
-          if (onlyFields == null || onlyFields.contains(f.name))
-            f.id: rendered.fields[f.id] ?? '',
-      };
+      final Map<String, String> fields;
+      if (append) {
+        // 槽按字段**名**认（`Sentence1` / `Sentence2`），这里的渲染与写入都按字段 id：
+        // 换成名字去算，再换回 id 写。
+        final Map<String, String> idByName = <String, String>{
+          for (final SrsFieldDef f in type.fields) f.name: f.id,
+        };
+        switch (planAppendContext(
+          existingFields: <String, String>{
+            for (final SrsFieldDef f in type.fields) f.name: note.field(f.id),
+          },
+          rendered: <String, String>{
+            for (final SrsFieldDef f in type.fields)
+              if (rendered.fields[f.id] case final String value) f.name: value,
+          },
+        )) {
+          case final AnkiAppendContextRejected rejected:
+            return rejected.toOutcome();
+          case AnkiAppendContextWrite(fields: final Map<String, String> slot):
+            fields = <String, String>{
+              for (final MapEntry<String, String> e in slot.entries)
+                idByName[e.key]!: e.value,
+            };
+        }
+      } else {
+        fields = <String, String>{
+          for (final SrsFieldDef f in type.fields)
+            if (onlyFields == null || onlyFields.contains(f.name))
+              f.id: rendered.fields[f.id] ?? '',
+        };
+      }
       if (fields.values.every((String v) => v.trim().isEmpty)) {
         return onlyFields == null
             ? MineOutcome.failure(
@@ -765,8 +794,11 @@ class SrsMiner with AnkiNoteComposer {
         fieldsById: fields,
         tags: <String>{...note.tags, ..._buildTags(settings, context)}.toList(),
       );
-      if (context.sourceLink != null ||
-          AnkiHandlebarRenderer.webSourceUrlOf(context.sourceUrl) != null) {
+      // 追加语境不换笔记的出处：笔记级出处只有一个，仍是原来那份语境的。
+      if (!append &&
+          (context.sourceLink != null ||
+              AnkiHandlebarRenderer.webSourceUrlOf(context.sourceUrl) !=
+                  null)) {
         await store.editFields(SrsEntityKind.note, noteId, <String, Object?>{
           SrsFieldKeys.noteSource: srsSourceRefFromMiningContext(
             context,

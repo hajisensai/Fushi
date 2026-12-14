@@ -95,6 +95,16 @@ Map<String, List<String>> overwriteFieldsByNoteTypeFromJson(Object? raw) {
   return out;
 }
 
+/// 解析持久化的 [AnkiSettings.appendContextNoteTypes]：缺键 / 形状不对一律视为空
+/// （= 每种笔记类型点已有卡都是覆写，旧存档升级后行为不变）。
+List<String> appendContextNoteTypesFromJson(Object? raw) {
+  if (raw is! List) return const <String>[];
+  return <String>{
+    for (final Object? name in raw)
+      if (name is String && name.isNotEmpty) name,
+  }.toList();
+}
+
 /// 拍板 lt2wobUYfE：用户在「覆写哪些字段」里一个都没勾（[onlyFields] 是
 /// [AnkiSettings.overwriteFieldsFor] 返回的空集）时拒绝覆写，错误码
 /// [AnkiErrorCode.overwriteNoFieldsSelected]。各后端在渲染前就调（查词弹窗直接点 ✓
@@ -252,6 +262,7 @@ class AnkiSettings {
     this.embedMedia = true,
     this.overwriteScope = AnkiOverwriteScope.latest,
     this.overwriteFieldsByNoteType = const <String, List<String>>{},
+    this.appendContextNoteTypes = const <String>[],
     this.duplicateScope = AnkiDuplicateScope.deck,
     this.ankiConnectHost = 'localhost',
     this.ankiConnectPort = 8765,
@@ -317,6 +328,9 @@ class AnkiSettings {
     ),
     overwriteFieldsByNoteType: overwriteFieldsByNoteTypeFromJson(
       json['overwriteFieldsByNoteType'],
+    ),
+    appendContextNoteTypes: appendContextNoteTypesFromJson(
+      json['appendContextNoteTypes'],
     ),
     duplicateScope: ankiDuplicateScopeFromName(
       json['duplicateScope'] as String?,
@@ -438,6 +452,28 @@ class AnkiSettings {
       next[noteTypeName] = fields.toSet().toList();
     }
     return copyWith(overwriteFieldsByNoteType: next);
+  }
+
+  /// 反馈 u1ikGj0ams：点已有卡时**追加语境**（写进下一个空编号槽，见
+  /// `anki_context_slots.dart`）而不是覆写的笔记类型名。没有条目 = 覆写（旧行为）。
+  ///
+  /// 与 [overwriteFieldsByNoteType] 同样按笔记类型名记、不进 Profile 快照；读写一律
+  /// 经 [appendsContextFor] / [withAppendContext]。
+  final List<String> appendContextNoteTypes;
+
+  /// [noteTypeName] 这种笔记类型点已有卡是不是追加语境。
+  bool appendsContextFor(String? noteTypeName) =>
+      noteTypeName != null && appendContextNoteTypes.contains(noteTypeName);
+
+  /// 记住 [noteTypeName] 点已有卡是追加语境（[append]）还是覆写。
+  AnkiSettings withAppendContext(String noteTypeName, {required bool append}) {
+    final Set<String> next = <String>{...appendContextNoteTypes};
+    if (append) {
+      next.add(noteTypeName);
+    } else {
+      next.remove(noteTypeName);
+    }
+    return copyWith(appendContextNoteTypes: next.toList());
   }
 
   /// 查重 / 反查已存在卡的搜索范围（默认 [AnkiDuplicateScope.deck] = 旧行为：
@@ -709,6 +745,7 @@ class AnkiSettings {
     bool? embedMedia,
     AnkiOverwriteScope? overwriteScope,
     Map<String, List<String>>? overwriteFieldsByNoteType,
+    List<String>? appendContextNoteTypes,
     AnkiDuplicateScope? duplicateScope,
     String? ankiConnectHost,
     int? ankiConnectPort,
@@ -765,6 +802,8 @@ class AnkiSettings {
     overwriteScope: overwriteScope ?? this.overwriteScope,
     overwriteFieldsByNoteType:
         overwriteFieldsByNoteType ?? this.overwriteFieldsByNoteType,
+    appendContextNoteTypes:
+        appendContextNoteTypes ?? this.appendContextNoteTypes,
     duplicateScope: duplicateScope ?? this.duplicateScope,
     ankiConnectHost: ankiConnectHost ?? this.ankiConnectHost,
     ankiConnectPort: ankiConnectPort ?? this.ankiConnectPort,
@@ -822,6 +861,7 @@ class AnkiSettings {
     'embedMedia': embedMedia,
     'overwriteScope': overwriteScope.name,
     'overwriteFieldsByNoteType': overwriteFieldsByNoteType,
+    'appendContextNoteTypes': appendContextNoteTypes,
     'duplicateScope': duplicateScope.name,
     'ankiConnectHost': ankiConnectHost,
     'ankiConnectPort': ankiConnectPort,
@@ -2296,6 +2336,18 @@ class AnkiErrorCode {
   /// 「先勾至少一个字段」的文案；不进 [isFieldMappingConfigError]。
   static const String overwriteNoFieldsSelected =
       'ANKI_OVERWRITE_NO_FIELDS_SELECTED';
+
+  /// 反馈 u1ikGj0ams：追加语境，但字段映射里的字段在这张卡上没有编号兄弟
+  /// （`Sentence1` / `Sentence2`…）——没有槽可追加。是笔记类型的形状问题，换个词也
+  /// 一样，但不是字段映射配错，不进 [isFieldMappingConfigError]。
+  static const String appendContextNoSlots = 'ANKI_APPEND_CONTEXT_NO_SLOTS';
+
+  /// 反馈 u1ikGj0ams：追加语境，这张卡的编号槽全都填过了，没有改动。
+  static const String appendContextSlotsFull = 'ANKI_APPEND_CONTEXT_SLOTS_FULL';
+
+  /// 反馈 u1ikGj0ams：追加语境，但这次要进编号槽的字段渲染全空（没句子、没图、
+  /// 没音频），没有改动。
+  static const String appendContextEmpty = 'ANKI_APPEND_CONTEXT_EMPTY';
 
   /// BUG-2380：「创建并选用 Lapis」建完之后，Lapis 牌组 / 笔记类型仍然不在后端
   /// 回读的清单里 —— 也就是后端把创建**静默吞掉**了（AnkiDroid 的 `addNewDeck`

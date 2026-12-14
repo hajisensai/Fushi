@@ -977,6 +977,13 @@ String? localizeAnkiMineError(String? code) {
     // 拍板 lt2wobUYfE：查词弹窗直接点 ✓ 覆写时，「覆写哪些字段」一个都没勾。
     case AnkiErrorCode.overwriteNoFieldsSelected:
       return t.anki_error_overwrite_no_fields_selected;
+    // 反馈 u1ikGj0ams：已有卡「追加语境」写不进去的三种情形。
+    case AnkiErrorCode.appendContextNoSlots:
+      return t.anki_error_append_context_no_slots;
+    case AnkiErrorCode.appendContextSlotsFull:
+      return t.anki_error_append_context_slots_full;
+    case AnkiErrorCode.appendContextEmpty:
+      return t.anki_error_append_context_empty;
     case AnkiErrorCode.syncClientSignedOut:
       return t.anki_error_sync_signed_out;
     case AnkiErrorCode.syncClientUnavailable:

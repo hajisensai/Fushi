@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
+    show adaptiveSegmentedButton;
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiListItem, FushiListDensity;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -67,6 +69,12 @@ bool isOverwriteSelectionEmpty(Set<String>? selection) =>
 ///
 /// [onNothingSelectedChanged]：「一个字段都没勾」状态变化时回调（加载完成时也报一次），
 /// 父对话框据此禁用覆写按钮（拍板 lt2wobUYfE）。
+///
+/// 反馈 u1ikGj0ams：这张卡的笔记类型有编号槽（`Sentence1` / `Sentence2`…，判据
+/// [hasContextSlots]）时，上面多一行「已有卡片时：覆写 / 追加语境」，同样按笔记类型
+/// 记住（[AnkiSettings.withAppendContext]）、由各后端的 `updateMinedNote` 执行。选了
+/// 追加语境后「覆写哪些字段」不再适用，整行收起；[onAppendContextChanged] 把当前
+/// 模式报给父对话框（加载完成时也报一次），它据此改按钮文案。
 class AnkiOverwriteFieldsSelector extends StatefulWidget {
   const AnkiOverwriteFieldsSelector({
     super.key,
@@ -74,12 +82,14 @@ class AnkiOverwriteFieldsSelector extends StatefulWidget {
     required this.noteId,
     this.enabled = true,
     this.onNothingSelectedChanged,
+    this.onAppendContextChanged,
   });
 
   final BaseAnkiRepository repo;
   final int noteId;
   final bool enabled;
   final ValueChanged<bool>? onNothingSelectedChanged;
+  final ValueChanged<bool>? onAppendContextChanged;
 
   @override
   State<AnkiOverwriteFieldsSelector> createState() =>
@@ -94,6 +104,11 @@ class _AnkiOverwriteFieldsSelectorState
   Set<String>? _selection;
   bool _expanded = false;
   bool _reportedNothingSelected = false;
+
+  /// 出不出「覆写 / 追加语境」这一行：笔记类型有编号槽，或者已经存着「追加语境」
+  /// （笔记类型后来删了编号字段时，也得让用户能改回覆写）。
+  bool _showMode = false;
+  bool _append = false;
 
   @override
   void initState() {
@@ -120,7 +135,10 @@ class _AnkiOverwriteFieldsSelectorState
     }
     if (!mounted) return;
     final List<String> names = fields?.keys.toList() ?? const <String>[];
+    final bool append = settings?.appendsContextFor(noteTypeName) ?? false;
     setState(() {
+      _append = append;
+      _showMode = append || hasContextSlots(names);
       _loading = false;
       _noteTypeName = noteTypeName;
       _fields = names;
@@ -132,13 +150,16 @@ class _AnkiOverwriteFieldsSelectorState
       if (_visible && isOverwriteSelectionEmpty(_selection)) _expanded = true;
     });
     _reportNothingSelected(force: true);
+    widget.onAppendContextChanged?.call(_visible && _append);
   }
 
   /// 这一行真的出现（读到了字段与笔记类型）；不出时不拦父对话框的覆写。
   bool get _visible => _noteTypeName != null && _fields.isNotEmpty;
 
   void _reportNothingSelected({bool force = false}) {
-    final bool nothing = _visible && isOverwriteSelectionEmpty(_selection);
+    // 追加语境不看「覆写哪些字段」，空选择不拦它。
+    final bool nothing =
+        _visible && !_append && isOverwriteSelectionEmpty(_selection);
     if (!force && nothing == _reportedNothingSelected) return;
     _reportedNothingSelected = nothing;
     widget.onNothingSelectedChanged?.call(nothing);
@@ -161,6 +182,74 @@ class _AnkiOverwriteFieldsSelectorState
       );
     }
   }
+
+  Future<void> _applyAppend(bool append) async {
+    final String? name = _noteTypeName;
+    if (name == null || append == _append) return;
+    setState(() => _append = append);
+    _reportNothingSelected();
+    widget.onAppendContextChanged?.call(append);
+    try {
+      await widget.repo.updateSettings(
+        (AnkiSettings s) => s.withAppendContext(name, append: append),
+      );
+    } catch (e, stack) {
+      ErrorLogService.instance.log(
+        'AnkiOverwriteFieldsSelector.saveMode',
+        e,
+        stack,
+      );
+    }
+  }
+
+  Widget _buildMode(BuildContext context, ThemeData theme) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(t.anki_existing_card_mode, style: theme.textTheme.labelLarge),
+        const SizedBox(height: 8),
+        KeyedSubtree(
+          key: const ValueKey<String>('anki-existing-card-mode'),
+          child: adaptiveSegmentedButton<bool>(
+            context: context,
+            segments: <ButtonSegment<bool>>[
+              ButtonSegment<bool>(
+                value: false,
+                label: Text(t.anki_existing_card_mode_overwrite),
+              ),
+              ButtonSegment<bool>(
+                value: true,
+                label: Text(t.anki_existing_card_mode_append),
+              ),
+            ],
+            selected: <bool>{_append},
+            onSelectionChanged: (Set<bool> next) {
+              if (!widget.enabled || next.isEmpty) return;
+              unawaited(_applyAppend(next.first));
+            },
+          ),
+        ),
+        FushiAnimatedSize(
+          duration: fushiMotionDuration(context, FushiMotion.medium),
+          curve: FushiMotion.standard,
+          alignment: Alignment.topCenter,
+          child: !_append
+              ? const SizedBox(width: double.infinity)
+              : Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    t.anki_existing_card_mode_append_hint,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    ),
+  );
 
   void _toggle(String field, bool checked) => unawaited(
     _apply(
@@ -196,92 +285,95 @@ class _AnkiOverwriteFieldsSelectorState
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        FushiListItem(
-          key: const ValueKey<String>('anki-overwrite-fields-toggle'),
-          leading: const FushiListLeadingIcon(
-            FushiIcons.checklist,
-            shape: FushiLeadingShape.square,
+        if (_showMode) _buildMode(context, theme),
+        if (!_append) ...<Widget>[
+          FushiListItem(
+            key: const ValueKey<String>('anki-overwrite-fields-toggle'),
+            leading: const FushiListLeadingIcon(
+              FushiIcons.checklist,
+              shape: FushiLeadingShape.square,
+            ),
+            title: Text(t.anki_overwrite_fields),
+            subtitle: Text(
+              _summary(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: nothingSelected
+                  ? TextStyle(color: theme.colorScheme.error)
+                  : null,
+            ),
+            trailing: AnimatedRotation(
+              turns: _expanded ? 0.5 : 0,
+              duration: fushiMotionDuration(context, FushiMotion.short),
+              curve: FushiMotion.standard,
+              child: const FushiIcon(FushiIcons.expandMore),
+            ),
+            onTap: () => setState(() => _expanded = !_expanded),
           ),
-          title: Text(t.anki_overwrite_fields),
-          subtitle: Text(
-            _summary(),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: nothingSelected
-                ? TextStyle(color: theme.colorScheme.error)
-                : null,
-          ),
-          trailing: AnimatedRotation(
-            turns: _expanded ? 0.5 : 0,
-            duration: fushiMotionDuration(context, FushiMotion.short),
+          FushiAnimatedSize(
+            duration: fushiMotionDuration(context, FushiMotion.medium),
             curve: FushiMotion.standard,
-            child: const FushiIcon(FushiIcons.expandMore),
-          ),
-          onTap: () => setState(() => _expanded = !_expanded),
-        ),
-        FushiAnimatedSize(
-          duration: fushiMotionDuration(context, FushiMotion.medium),
-          curve: FushiMotion.standard,
-          alignment: Alignment.topCenter,
-          child: !_expanded
-              ? const SizedBox(width: double.infinity)
-              : ConstrainedBox(
-                  // 对话框高度有界、命中卡列表也要留位置：字段多（Lapis 二十来个）时
-                  // 在这块里自己滚。
-                  constraints: const BoxConstraints(maxHeight: 260),
-                  child: FushiEntranceScope(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                            child: Text(
-                              nothingSelected
-                                  ? t.anki_overwrite_fields_none_selected
-                                  : t.anki_overwrite_fields_hint,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: nothingSelected
-                                    ? theme.colorScheme.error
-                                    : theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          FushiStaggeredEntrance(
-                            index: 0,
-                            child: _FieldRow(
-                              key: const ValueKey<String>(
-                                'anki-overwrite-fields-all',
-                              ),
-                              label: t.anki_overwrite_fields_all,
-                              checked: selection == null,
-                              onChanged: !enabled ? null : _toggleAll,
-                            ),
-                          ),
-                          for (int i = 0; i < _fields.length; i++)
-                            FushiStaggeredEntrance(
-                              index: i + 1,
-                              child: _FieldRow(
-                                key: ValueKey<String>(
-                                  'anki-overwrite-field-${_fields[i]}',
+            alignment: Alignment.topCenter,
+            child: !_expanded
+                ? const SizedBox(width: double.infinity)
+                : ConstrainedBox(
+                    // 对话框高度有界、命中卡列表也要留位置：字段多（Lapis 二十来个）时
+                    // 在这块里自己滚。
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: FushiEntranceScope(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                              child: Text(
+                                nothingSelected
+                                    ? t.anki_overwrite_fields_none_selected
+                                    : t.anki_overwrite_fields_hint,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: nothingSelected
+                                      ? theme.colorScheme.error
+                                      : theme.colorScheme.onSurfaceVariant,
                                 ),
-                                label: _fields[i],
-                                checked:
-                                    selection == null ||
-                                    selection.contains(_fields[i]),
-                                onChanged: !enabled
-                                    ? null
-                                    : (bool checked) =>
-                                          _toggle(_fields[i], checked),
                               ),
                             ),
-                        ],
+                            FushiStaggeredEntrance(
+                              index: 0,
+                              child: _FieldRow(
+                                key: const ValueKey<String>(
+                                  'anki-overwrite-fields-all',
+                                ),
+                                label: t.anki_overwrite_fields_all,
+                                checked: selection == null,
+                                onChanged: !enabled ? null : _toggleAll,
+                              ),
+                            ),
+                            for (int i = 0; i < _fields.length; i++)
+                              FushiStaggeredEntrance(
+                                index: i + 1,
+                                child: _FieldRow(
+                                  key: ValueKey<String>(
+                                    'anki-overwrite-field-${_fields[i]}',
+                                  ),
+                                  label: _fields[i],
+                                  checked:
+                                      selection == null ||
+                                      selection.contains(_fields[i]),
+                                  onChanged: !enabled
+                                      ? null
+                                      : (bool checked) =>
+                                            _toggle(_fields[i], checked),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-        ),
+          ),
+        ],
       ],
     );
   }
