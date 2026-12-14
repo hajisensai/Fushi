@@ -197,7 +197,9 @@ abstract final class DownloadOps {
     'device',
     description:
         'Interconnect host that runs the job (from downloads.job.targets); '
-        'omit or "local" for this device.',
+        'omit or "local" for this device. Hosts listed with '
+        'conditionalRestore=false (older version) reject undoable writes '
+        'with undo_unsupported: use "local".',
   );
 
   /// 只有互联 host 公开这个参数，协商能力后才可调用。
@@ -416,7 +418,8 @@ abstract final class _Shape {
       'download.';
   static const String targetsSummary =
       'Where a download can go: target video libraries (source ids) and '
-      'devices (this device or online interconnect hosts).';
+      'devices (this device or online interconnect hosts, each with '
+      'conditionalRestore: whether undoable writes can run there).';
   static const String detailsSummary =
       'Torrent details of a job: files, torrent snapshot and where it is '
       'saved.';

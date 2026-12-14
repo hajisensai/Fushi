@@ -30,7 +30,6 @@
 /// - 撤销读得出每一代旧载荷（操作记录是冻结的持久化数据，[_payloadJobId]）。
 library;
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
@@ -42,21 +41,6 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
         downloadJobWrites;
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
-
-/// 目标可能在本机门面里按偏好解析成远端。能力检查要等到选中实际 host 才能做。
-/// 仅要求记账的调用禁止在旧 host 上启动不可撤销写入，普通交互式 CLI 不受影响。
-final Object _requireRestore = Object();
-
-Future<Object?> _withDownloadRestore(
-  Future<Object?> Function() run,
-  Map<String, Object?> before,
-) => runZoned(run, zoneValues: <Object, Object>{_requireRestore: true});
-
-void checkDownloadRestoreSupport({required bool supported}) {
-  if (!supported && Zone.current[_requireRestore] == true) {
-    throw const CtlFailure.rejected('远端版本不支持条件撤销，请先升级');
-  }
-}
 
 /// 远端撤销是单次条件命令。客户端不先列远端任务再据此发普通写入。
 enum DownloadRestoreAction { discard, reopen, cancel }
@@ -175,19 +159,32 @@ class DownloadOpHost {
     HostDownloadHost? Function() host, {
     OpAvailability Function()? availability,
   }) : this(
-         facade: (String? device, {required bool forAdd}) async {
-           final HostDownloadHost? h = host();
-           return h == null ? null : HostDownloadOpFacade(h);
-         },
+         facade:
+             (
+               String? device, {
+               required bool forAdd,
+               required bool undoable,
+             }) async {
+               final HostDownloadHost? h = host();
+               return h == null ? null : HostDownloadOpFacade(h);
+             },
          availability: availability,
        );
 
   /// 按执行设备取门面。[device] 是调用方给的 `device`（只有 app 面声明它）；[forAdd]：
   /// 这是新建任务（app 缺省按「下载执行设备」偏好，任务操作缺省本机）。返回 null =
   /// 这台机器此刻没有下载能力。
+  ///
+  /// [undoable]：这次调用要撤销凭据（[OpArgs.undoReceipt] 非空——AI 助手与
+  /// `/api/admin/ops/call` 的可撤销写操作）。门面背后的执行设备做不到条件撤销时
+  /// （版本太旧的互联 host，没有 `conditionalRestore` 能力位）必须在任何写入之前抛
+  /// [DownloadUndoUnsupportedByHost]：写操作必须可回滚，不留一笔撤销不了的写入。这个
+  /// 要求是调用的显式参数，由处理器从 [OpArgs.undoReceipt] 读出来逐层传下去，门面不从
+  /// 环境里（Zone 等）暗中取。读操作、撤销执行、不记撤销的直连调用一律 false。
   final Future<DownloadOpFacade?> Function(
     String? device, {
     required bool forAdd,
+    required bool undoable,
   })
   facade;
 
@@ -362,11 +359,13 @@ class _DownloadOps {
       ? args.text(DownloadOps.device)
       : null;
 
+  /// [undoable] 见 [DownloadOpHost.facade]。
   Future<DownloadOpFacade> _facade(
     String? device, {
     bool forAdd = false,
+    required bool undoable,
   }) async =>
-      await _opHost.facade(device, forAdd: forAdd) ??
+      await _opHost.facade(device, forAdd: forAdd, undoable: undoable) ??
       (throw const CtlFailure(400, 'unsupported', 'downloads not available'));
 
   /// 回包标上执行设备（互联 host 代办的另带 `remote: true`）。
@@ -410,7 +409,10 @@ class _DownloadOps {
     Future<Map<String, Object?>> Function(DownloadOpFacade f, String id) body,
   ) async {
     final String id = _validId(args.requiredText(DownloadOps.id));
-    final DownloadOpFacade f = await _facade(_device(args));
+    final DownloadOpFacade f = await _facade(
+      _device(args),
+      undoable: args.undoReceipt != null,
+    );
     try {
       return _decorate(
         f,
@@ -425,6 +427,7 @@ class _DownloadOps {
     final DownloadOpFacade? f = await _opHost.facade(
       _device(args),
       forAdd: false,
+      undoable: false,
     );
     if (f == null) {
       return const <String, Object?>{'supported': false, 'jobs': <Object?>[]};
@@ -445,7 +448,11 @@ class _DownloadOps {
     final Map<String, Object?> values = Map<String, Object?>.of(
       args.declaredValues,
     )..remove(DownloadOps.device.name);
-    final DownloadOpFacade f = await _facade(_device(args), forAdd: true);
+    final DownloadOpFacade f = await _facade(
+      _device(args),
+      forAdd: true,
+      undoable: args.undoReceipt != null,
+    );
     try {
       return _decorate(f, await f.add(values));
     } finally {
@@ -456,7 +463,10 @@ class _DownloadOps {
   Future<Map<String, Object?>> delete(OpArgs args) => downloadJobWrites
       .runReentrant(_validId(args.requiredText(DownloadOps.id)), () async {
         final String id = _validId(args.requiredText(DownloadOps.id));
-        final DownloadOpFacade f = await _facade(_device(args));
+        final DownloadOpFacade f = await _facade(
+          _device(args),
+          undoable: args.undoReceipt != null,
+        );
         try {
           final DownloadDeleteOutcome outcome = await f.delete(
             id,
@@ -496,6 +506,7 @@ class _DownloadOps {
         final String jobId = taskId.substring(slash + 1);
         final DownloadOpFacade f = await _facade(
           slash > 0 ? taskId.substring(0, slash) : null,
+          undoable: false,
         );
         try {
           return downloadJobTaskStatus(await f.getJob(jobId), jobId);
@@ -524,6 +535,7 @@ class _DownloadOps {
       return await guardDownloadFailures(() async {
         final DownloadOpFacade f = await _facade(
           device is String && device.isNotEmpty ? device : null,
+          undoable: false,
         );
         try {
           if (f.remote) {
@@ -579,7 +591,6 @@ class _DownloadOps {
 
   /// 新建的撤销：没下完的连同数据一起移除；已经下完的不动（文件可能已入库）。
   late final OpUndo addUndo = OpUndo(
-    aroundRun: _withDownloadRestore,
     ownedFields: const <String>{'lifecycle', 'jobId'},
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
       final Map<Object?, Object?> map = result is Map
@@ -634,7 +645,6 @@ class _DownloadOps {
 
   /// 暂停的撤销：任务还停着就带回来，已经被别处恢复 / 删掉就算了。
   late final OpUndo cancelUndo = OpUndo(
-    aroundRun: _withDownloadRestore,
     ownedFields: const <String>{'lifecycle'},
     record: _byIdRecord,
     restore: ConditionalRestore(
@@ -655,7 +665,6 @@ class _DownloadOps {
 
   /// 重试 / 恢复的撤销：再暂停；已经下完的不动，已经停着的算撤销完成。
   late final OpUndo cancelAgainUndo = OpUndo(
-    aroundRun: _withDownloadRestore,
     ownedFields: const <String>{'lifecycle'},
     record: _byIdRecord,
     restore: ConditionalRestore(

@@ -126,7 +126,12 @@ void main() {
         final List<FushiOp> ops = buildDownloadOps(
           mount,
           DownloadOpHost(
-            facade: (String? device, {required bool forAdd}) async => null,
+            facade:
+                (
+                  String? device, {
+                  required bool forAdd,
+                  required bool undoable,
+                }) async => null,
           ),
         );
         expect(ops, isNotEmpty);
@@ -175,8 +180,13 @@ void main() {
           buildDownloadOps(
             DownloadOpMount.server,
             DownloadOpHost(
-              facade: (String? device, {required bool forAdd}) async =>
-                  Error.throwWithStackTrace(s.error, StackTrace.current),
+              facade:
+                  (
+                    String? device, {
+                    required bool forAdd,
+                    required bool undoable,
+                  }) async =>
+                      Error.throwWithStackTrace(s.error, StackTrace.current),
             ),
           ),
         ),

@@ -160,8 +160,12 @@ void main() {
         for (final FushiOp op in buildDownloadOps(
           DownloadOpMount.app,
           DownloadOpHost(
-            facade: (String? device, {required bool forAdd}) async =>
-                _AppLocalFacade(host),
+            facade:
+                (
+                  String? device, {
+                  required bool forAdd,
+                  required bool undoable,
+                }) async => _AppLocalFacade(host),
           ),
         ))
           op.route,
@@ -410,10 +414,15 @@ void main() {
     final FushiOp add = buildDownloadOps(
       DownloadOpMount.app,
       DownloadOpHost(
-        facade: (String? device, {required bool forAdd}) async {
-          asked.add(device);
-          return _AppLocalFacade(host);
-        },
+        facade:
+            (
+              String? device, {
+              required bool forAdd,
+              required bool undoable,
+            }) async {
+              asked.add(device);
+              return _AppLocalFacade(host);
+            },
       ),
     ).singleWhere((FushiOp op) => op.id == AppDownloadOps.add.id);
     expect(
@@ -590,6 +599,125 @@ void main() {
     });
   });
 
+  group('要撤销凭据的调用落到做不到条件撤销的执行设备（拍板 pr5159c）', () {
+    late List<({String? device, bool forAdd, bool undoable})> asked;
+    late OpInvoker app;
+
+    setUp(() {
+      asked = <({String? device, bool forAdd, bool undoable})>[];
+      app = OpInvoker(
+        OpCatalog(
+          buildDownloadOps(
+            DownloadOpMount.app,
+            DownloadOpHost(
+              facade:
+                  (
+                    String? device, {
+                    required bool forAdd,
+                    required bool undoable,
+                  }) async {
+                    asked.add((
+                      device: device,
+                      forAdd: forAdd,
+                      undoable: undoable,
+                    ));
+                    // 与 app 的互联门面同一条契约：旧 host 在任何写入之前拒绝。
+                    if (undoable && device == 'old-nas') {
+                      throw const DownloadUndoUnsupportedByHost('old-nas');
+                    }
+                    return _AppLocalFacade(host);
+                  },
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('新建 / 暂停 / 重试带撤销 → 422 undo_unsupported，host 没被碰；说明里有出路', () async {
+      host.put('j1');
+      for (final (String id, Map<String, Object?> args)
+          in <(String, Map<String, Object?>)>[
+            (
+              AppDownloadOps.add.id,
+              <String, Object?>{'target': _magnet, 'device': 'old-nas'},
+            ),
+            (
+              AppDownloadOps.cancel.id,
+              <String, Object?>{'id': 'j1', 'device': 'old-nas'},
+            ),
+            (
+              AppDownloadOps.retry.id,
+              <String, Object?>{'id': 'j1', 'device': 'old-nas'},
+            ),
+          ]) {
+        await expectLater(
+          app.invoke(id, args, caller: OpCaller.model, captureUndo: true),
+          throwsA(
+            isA<CtlFailure>()
+                .having((CtlFailure f) => f.status, 'status', 422)
+                .having(
+                  (CtlFailure f) => f.code,
+                  'code',
+                  kDownloadUndoUnsupportedCode,
+                )
+                .having(
+                  (CtlFailure f) => f.message,
+                  'message',
+                  allOf(contains('old-nas'), contains('device=local')),
+                ),
+          ),
+          reason: id,
+        );
+        expect(asked.last.undoable, isTrue, reason: id);
+      }
+      expect(host.calls, isEmpty);
+      expect(host.jobs['j1']!.lifecycle, 'active');
+    });
+
+    test('同一调用不要撤销凭据（下载页、CLI 直连）→ 照常执行；要求是显式参数', () async {
+      await app.invoke(AppDownloadOps.add.id, <String, Object?>{
+        'target': _magnet,
+        'device': 'old-nas',
+      });
+      expect(asked.single, (device: 'old-nas', forAdd: true, undoable: false));
+      expect(host.calls, <String>['add j1']);
+      await app.invoke(AppDownloadOps.cancel.id, <String, Object?>{
+        'id': 'j1',
+        'device': 'old-nas',
+      });
+      expect(asked.last, (device: 'old-nas', forAdd: false, undoable: false));
+    });
+
+    test('做得到条件撤销的设备：带撤销照常执行并给出凭据', () async {
+      final OpInvocation added = await app.invoke(
+        AppDownloadOps.add.id,
+        <String, Object?>{'target': _magnet},
+        caller: OpCaller.model,
+        captureUndo: true,
+      );
+      expect(asked.single, (device: null, forAdd: true, undoable: true));
+      expect(added.undo, isNotNull);
+      expect(host.calls, <String>['add j1']);
+    });
+
+    test('读操作与撤销执行从不要求条件撤销（undoable 恒 false）', () async {
+      final OpInvocation added = await app.invoke(
+        AppDownloadOps.add.id,
+        <String, Object?>{'target': _magnet},
+        caller: OpCaller.model,
+        captureUndo: true,
+      );
+      asked.clear();
+      await app.invoke(AppDownloadOps.list.id, const <String, Object?>{});
+      expect(
+        (await added.op.undo!.revert(added.undo!.storagePayload)).status,
+        OpUndoStatus.done,
+      );
+      expect(asked.map((r) => r.undoable), everyElement(isFalse));
+      expect(asked, hasLength(2));
+    });
+  });
+
   group('撤销（同一份 engine 撤销，app 与服务端操作目录都用它）', () {
     late OpCatalog server;
     late OpCatalog appCatalog;
@@ -606,8 +734,12 @@ void main() {
         buildDownloadOps(
           DownloadOpMount.app,
           DownloadOpHost(
-            facade: (String? device, {required bool forAdd}) async =>
-                _AppLocalFacade(host),
+            facade:
+                (
+                  String? device, {
+                  required bool forAdd,
+                  required bool undoable,
+                }) async => _AppLocalFacade(host),
           ),
         ),
       );

@@ -398,6 +398,10 @@ Map<String, Object?> downloadHostToWire(
     'kinds': target.kinds,
     // 能否在 `dl rm --device` 时选择删不删文件（BUG-3437；老 host 为 false）。
     'deleteFilesParam': target.deleteFilesParam,
+    // 有没有条件撤销命令。false = 旧版本 host：要记撤销凭据的写操作（AI 助手的新建 /
+    // 暂停 / 重试）交给它会被拒绝（`undo_unsupported`，见
+    // `DownloadUndoUnsupportedByHost`）。
+    'conditionalRestore': target.conditionalRestore,
   };
 }
 

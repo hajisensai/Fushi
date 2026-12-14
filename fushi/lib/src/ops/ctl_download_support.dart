@@ -9,6 +9,8 @@ library;
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_engine/sync/downloads/download_failures.dart'
+    show DownloadUndoUnsupportedByHost;
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
@@ -169,7 +171,10 @@ class RemoteDownloadOpFacade
     int? createdAt,
   }) async {
     if (!_target.conditionalRestore) {
-      return const OpUndoOutcome.failed('远端版本不支持条件撤销，请先升级');
+      // 记账时这台 host 还支持、之后被降级：没有条件命令就不撤，不退成「先读再写」。
+      return OpUndoOutcome.failed(
+        DownloadUndoUnsupportedByHost(_target.label).message,
+      );
     }
     final Map<String, dynamic> reply = await mapCtlHostErrors(
       _target,
@@ -184,7 +189,21 @@ class RemoteDownloadOpFacade
     };
   }
 
-  RemoteDownloadOpFacade(this._remote);
+  RemoteDownloadOpFacade._(this._remote);
+
+  /// 为一次调用建门面。[undoable]（[DownloadOpHost.facade]）：这次调用要撤销凭据，而
+  /// 这台 host 没有条件撤销命令（能力位 `conditionalRestore` 缺失的旧版本）时在这里拒绝
+  /// ——任何请求发出之前——并关掉 [remote] 的连接。
+  factory RemoteDownloadOpFacade.forCall(
+    CtlDownloadDeviceRemote remote, {
+    required bool undoable,
+  }) {
+    if (undoable && !remote.target.conditionalRestore) {
+      remote.release();
+      throw DownloadUndoUnsupportedByHost(remote.target.label);
+    }
+    return RemoteDownloadOpFacade._(remote);
+  }
 
   final CtlDownloadDeviceRemote _remote;
 
@@ -238,7 +257,6 @@ class RemoteDownloadOpFacade
   /// 策略、作品身份——远端协议客户端没有这几项，硬塞只会被静默丢掉）。
   @override
   Future<Map<String, Object?>> add(Map<String, Object?> values) async {
-    checkDownloadRestoreSupport(supported: _target.conditionalRestore);
     final String target = '${values[DownloadOps.target.name]}';
     switch (classifyDownloadTarget(target)) {
       case CtlDownloadTargetKind.url:
@@ -292,7 +310,6 @@ class RemoteDownloadOpFacade
   /// 远端任务卡同一判据：只有未结束的任务有「取消」。
   @override
   Future<void> cancel(String id) async {
-    checkDownloadRestoreSupport(supported: _target.conditionalRestore);
     final HostDownloadJob job = await _job(id);
     if (hostDownloadJobFinished(job)) {
       throw CtlFailure.conflict('任务已结束，不能取消（当前：${job.lifecycle}）');
@@ -302,7 +319,6 @@ class RemoteDownloadOpFacade
 
   @override
   Future<void> retry(String id) async {
-    checkDownloadRestoreSupport(supported: _target.conditionalRestore);
     final HostDownloadJob job = await _job(id);
     if (!hostDownloadJobRetryable(job)) {
       throw CtlFailure.conflict('只有失败 / 需要处理的任务能重试（当前：${job.lifecycle}）');
