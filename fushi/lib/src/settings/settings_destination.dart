@@ -992,7 +992,9 @@ class SettingsSliderItem extends SettingsItem {
     this.titleReadout = false,
     this.commitOnRelease = false,
     this.defaultValue,
+    this.defaultValueBuilder,
     this.boundsOf,
+    this.stepButtons = false,
   }) : assert(
          !commitOnRelease || onChangeEnd == null,
          'commitOnRelease 滑条松手统一走 onChanged 提交，不得再声明 onChangeEnd',
@@ -1022,6 +1024,18 @@ class SettingsSliderItem extends SettingsItem {
 
   /// 出厂默认值；语义同 [SettingsSwitchItem.defaultValue]。
   final double? defaultValue;
+
+  /// 出厂默认值随运行环境变化时的取值（例：界面大小的出厂值是首启按视口种子的
+  /// 自动值）。非 null 时优先于 [defaultValue]，「已修改」判定与「恢复默认」都经
+  /// [defaultValueFor] 取，口径唯一。
+  final double Function(SettingsContext context)? defaultValueBuilder;
+
+  /// 本滑条在 [context] 下的出厂默认值。
+  double? defaultValueFor(SettingsContext context) =>
+      defaultValueBuilder?.call(context) ?? defaultValue;
+
+  /// 为 true 时滑块两端带「−」「＋」步进钮（同一个设置项、同一份范围，不另立步进项）。
+  final bool stepButtons;
 
   /// 运行期取值范围；非 null 时覆盖静态 [min] / [max] / [divisions]。用于上限随
   /// 运行环境变化的滑条（例：视频字幕字号上限随视口短边放大，反馈 CcT_7VQIQr）。
