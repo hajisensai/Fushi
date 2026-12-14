@@ -32,6 +32,8 @@ String syncPeerGapDimensionLabel(
   SyncPeerGapDimension.deletionTombstones =>
     t.sync_peer_gap_dim_deletion_tombstones,
   SyncPeerGapDimension.videoDeletion => t.sync_peer_gap_dim_video_deletion,
+  SyncPeerGapDimension.deletionReceipts =>
+    t.sync_peer_gap_dim_deletion_receipts,
   SyncPeerGapDimension.videoSubtitles => t.sync_peer_gap_dim_video_subtitles,
   SyncPeerGapDimension.pdfBooks => t.sync_peer_gap_dim_pdf_books,
   SyncPeerGapDimension.localAudioIdentity => t.sync_peer_gap_dim_local_audio,

@@ -66,6 +66,17 @@ enum SyncPeerGapDimension {
     capability: HostCapability.videoDeletion,
     reportWhenDeclaredOff: true,
   ),
+
+  /// 向不发删除回执的老 host 发出、没拿到回包的「从所有设备删除」：删没删成无从
+  /// 确认，也不能安全重发（`DeletionPushUnacknowledged`）。没有能力位——回执能力
+  /// 由 host 时钟头现场判定，判不到即版本过旧。
+  deletionReceipts(
+    label: 'deletion push receipts',
+    consequence:
+        'deletions sent "from all devices" whose delivery could not be '
+        'confirmed were not sent again (they are re-checked automatically '
+        'once the host is updated)',
+  ),
   videoSubtitles(
     label: 'live push subtitles',
     consequence: 'video subtitles were not pushed to the host',
