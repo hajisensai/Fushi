@@ -64,6 +64,7 @@ mod tokenizer;
 pub use dom::{AttrKey, Dom, NodeKind, Ns};
 #[cfg(test)]
 use dump::dump;
+pub(crate) use tokenizer::decode_character_references;
 
 /// 解析失败：对应 Dart 侧 `parse()` 抛出的异常（消息只作诊断，不参与结果）。
 #[derive(Debug, Clone, PartialEq, Eq)]
