@@ -3983,7 +3983,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _currentSubtitleSourceValue = value;
     unawaited(_refreshPrimarySubtitleAlignment(value));
     // 手改字幕的覆盖层按「视频 + 字幕源」存：源一变就换成那一份（同上，挂在写入点）。
-    unawaited(_reloadSubtitleTextOverrides());
+    unawaited(_reloadSubtitleCueOverrides());
   }
 
   String? _currentSubtitleSourceValue;
@@ -7578,7 +7578,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     controller.onCuesReplaced = (List<AudioCue> cues) {
       // 换上了一份新字幕（换集 / 重载 / 换源）：按此刻的「视频 + 字幕源」重读手改
       // 覆盖。字幕源指针常在 setCues 之后才写，那次写入会再触发一次，序号只认最后一次。
-      unawaited(_reloadSubtitleTextOverrides());
+      unawaited(_reloadSubtitleCueOverrides());
     };
     controller.onEmbeddedSubtitleAutoLoadPending =
         _handleEmbeddedSubtitleAutoLoadPending;

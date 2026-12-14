@@ -4377,8 +4377,9 @@ class VideoSubtitleGlossaries extends Table {
   Set<Column> get primaryKey => <Column>{workKey};
 }
 
-// ── video_subtitle_text_overrides（v143：用户手改的单条字幕文本）──────────
-/// 视频播放页字幕列表里用户改过的单条字幕文本（反馈 gleDreKAvo / dpAsMkUjKT）。
+// ── video_subtitle_text_overrides（v143：用户手改的单条字幕文本 / 终点）────
+/// 视频播放页字幕列表里用户改过的单条字幕：文本（反馈 gleDreKAvo / dpAsMkUjKT）与终点
+/// （反馈 N1s4veFrjT）。
 /// 字幕文件 / 内封轨 / 在线轨本身不动：这是一层**覆盖**，按「视频 + 字幕源」存，
 /// 加载出 cue 后按 `(start_ms, original_text)` 命中就换成 [editedText]，用于显示、
 /// 查词与制卡；删掉这一行 = 还原原文。
@@ -4391,6 +4392,9 @@ class VideoSubtitleGlossaries extends Table {
 ///   YouTube 轨原样存指针，没有显式源的默认字幕存空串。
 /// - [originalText]：解析出的原文，命中键的一部分；源字幕变了（重新识别 / 换版本）
 ///   对不上就不生效，不会把改动套到别的句子上。
+/// - [editedText]：改后文本；只改了终点、没改字的行存原文（= [originalText]）。
+/// - [editedEndMs]（v187 段 11，拍板台 N1s4veFrjT）：用户把这一句的终点改到的时刻
+///   （字幕时间轴毫秒）；NULL = 终点没改，用字幕源里的。
 ///
 /// 设备本地数据：随备份「视频」类别出境，不进 live-sync。逻辑外键：删视频不级联
 /// （同 video_subtitle_glossaries：用户手编内容不因一次删库重导就丢）。
@@ -4401,6 +4405,7 @@ class VideoSubtitleTextOverrides extends Table {
   IntColumn get startMs => integer()();
   TextColumn get originalText => text()();
   TextColumn get editedText => text()();
+  IntColumn get editedEndMs => integer().nullable()();
   IntColumn get updatedAt => integer()();
 
   @override
