@@ -360,6 +360,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
         // BUG-1289：字幕轨选择器的显示标签合成（可读语言名 + ASR/翻译标注）。
         youtubeCaptionTrackLabel,
         YoutubeVariantSet,
+        YoutubeVideoVariant,
         isYoutubeUrl,
         youtubeVideoIdOrNull,
         YoutubeManifestException;
@@ -518,6 +519,7 @@ import 'package:fushi/src/media/video/subtitle/subtitle_search_seed.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_series_season.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
 import 'package:fushi/src/pages/implementations/subtitle_workbench_page.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
 import 'package:fushi/src/media/video/video_quick_settings_sheet.dart';
 // 前缀：fushi_engine 的文件名解析器也导出了一个 VideoGroup。

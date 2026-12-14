@@ -22,6 +22,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/video/subtitle_delay_slider_range.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';

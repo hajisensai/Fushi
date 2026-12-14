@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
 import 'package:fushi/src/media/video/video_settings_cli_ops.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
@@ -270,24 +271,20 @@ void main() {
     WidgetTester tester,
   ) async {
     await capture(tester);
-    String current = 'hls:auto';
+    int current = -1;
     final List<String> picked = <String>[];
-    Future<VideoQualityMenu> menu() async => VideoQualityMenu(
-      choices: <VideoQualityChoice>[
-        for (final (String id, String label) in <(String, String)>[
-          ('hls:auto', 'Auto'),
-          ('hls:0', '1080p'),
-          ('hls:1', '720p'),
-        ])
-          VideoQualityChoice(id: id, label: label, selected: id == current),
-      ],
+    Future<VideoQualityMenu> menu() async => buildVideoQualityMenu(
+      VideoQualityMenuInput(
+        hlsLabels: const <String>['1080p', '720p'],
+        hlsIndex: current,
+      ),
     );
     final _Remote remote = _Remote(
       buildTestVideoHost(
         qualityMenu: menu,
         onSelectQuality: (String id) async {
           picked.add(id);
-          current = id;
+          current = (await menu()).choiceById(id)!.index;
         },
       ),
     );
