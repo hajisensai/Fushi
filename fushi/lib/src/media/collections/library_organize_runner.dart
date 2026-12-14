@@ -495,7 +495,7 @@ Future<void> _showCurateResult(
                 key: const ValueKey<String>('library_curate_result_ai_stopped'),
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
-                  t.library_curate_result_ai_stopped(
+                  t.library_curate_result_ai_paused(
                     reason: aiFailureText(code),
                   ),
                 ),
