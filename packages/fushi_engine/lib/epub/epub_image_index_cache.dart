@@ -24,7 +24,7 @@ import 'package:fushi_engine/storage/storage_tree_walk.dart';
 ///
 /// [EpubBook.images] 的扫描语义（字数口径、位置换算、`sharesLineWithText` 判据等）一旦
 /// 改动，必须把 [kEpubImageIndexCacheVersion] 加一，否则旧缓存会继续顶替新结果。
-const int kEpubImageIndexCacheVersion = 1;
+const int kEpubImageIndexCacheVersion = 2;
 
 /// 缓存目录里所有读 / 替换 / 删除共用的锁文件名（见 [_withCacheLock]）。
 const String kEpubImageIndexLockFileName = '.lock';
