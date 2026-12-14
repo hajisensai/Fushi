@@ -14,6 +14,7 @@ import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
 import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart';
+import 'package:fushi/src/lookup/gal_hook_text_style_presets.dart';
 import 'package:fushi/src/lookup/gal_ingame_lookup_controller.dart';
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
@@ -100,12 +101,14 @@ class GalHookTextOverlayController extends ChangeNotifier {
     GalHookHoverAutoLookupReader? hoverAutoLookupReader,
     GalIngameLookupController? ingameLookup,
     GalAttachedTextController? attachedText,
+    GalHookTextStyleStore? styleStore,
   }) : _session = session ?? GalHookSessionController.instance,
        _miningCoordinator =
            miningCoordinator ?? GalHookMiningCoordinator.instance,
        _preferenceReader = preferenceReader,
        _preferenceWriter = preferenceWriter,
        _hoverAutoLookupReader = hoverAutoLookupReader,
+       _styleStoreOverride = styleStore,
        _ingameLookup = ingameLookup ?? GalIngameLookupController.instance {
     _attachedText =
         attachedText ??
@@ -135,6 +138,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     GalHookHoverAutoLookupReader? hoverAutoLookupReader,
     GalIngameLookupController? ingameLookup,
     GalAttachedTextController? attachedText,
+    GalHookTextStyleStore? styleStore,
   }) : this._(
          session: session,
          miningCoordinator: miningCoordinator,
@@ -143,6 +147,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
          hoverAutoLookupReader: hoverAutoLookupReader,
          ingameLookup: ingameLookup,
          attachedText: attachedText,
+         styleStore: styleStore,
        );
 
   static const String _rectPreferenceKey = 'gal_hook_text_window_rect';
@@ -181,6 +186,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
   final GalHookPreferenceReader? _preferenceReader;
   final GalHookPreferenceWriter? _preferenceWriter;
   final GalHookHoverAutoLookupReader? _hoverAutoLookupReader;
+
+  /// 样式方案的存取口替身（测试注入）；生产走 [AppModel.prefsRepo]。
+  final GalHookTextStyleStore? _styleStoreOverride;
 
   /// 游戏内查词编排器（KiriKiri in-game lookup）。本控制器是 galgame hook 在 Dart
   /// 侧的接线中心（持有 AppModel、会话监听与 gal channel 的 handler 表），所以由它
@@ -343,6 +351,100 @@ class GalHookTextOverlayController extends ChangeNotifier {
 
   /// BUG-1095：当前台词字号（逻辑 px），与窗口高度无关。
   double get fontSize => _fontSize;
+
+  // ── 样式方案（拍板台 OX0GaMWn7M，模型见 gal_hook_text_style_presets.dart）──────
+
+  GalHookTextStylePresetService? get _stylePresets {
+    final GalHookTextStyleStore? injected = _styleStoreOverride;
+    if (injected != null) return GalHookTextStylePresetService(injected);
+    // 偏好读写被替身接管的宿主（测试）没有真实偏好仓库可落方案簿。
+    final AppModel? model = _preferenceReader != null ? null : _appModel;
+    return model == null
+        ? null
+        : GalHookTextStylePresetService(
+            GalHookTextStylePrefsStore(model.prefsRepo),
+          );
+  }
+
+  /// 方案簿的现值（设置页列方案用）；还没初始化时是空簿。
+  GalHookTextStylePresetBook get stylePresetBook =>
+      _stylePresets?.book ?? GalHookTextStylePresetBook.empty;
+
+  /// 正在跑的这局游戏在方案簿里的键（启动与附着两条路都认：
+  /// [GalHookSessionController.currentCaptureExecutable]）；没有会话 / 反查不出 exe 为 null。
+  String? get stylePresetGameKey => _sessionKey == null
+      ? null
+      : galHookStyleGameKey(_session.currentCaptureExecutable);
+
+  /// 正在跑的这局游戏在库里的名字（方案页告诉用户「会记到哪个游戏头上」）；不在库里时
+  /// 是 exe 文件名，没有游戏身份为 null。
+  String? get stylePresetGameLabel {
+    final String? exe = stylePresetGameKey == null
+        ? null
+        : _session.currentCaptureExecutable;
+    if (exe == null) return null;
+    final String? name = _appModel?.galgameRepo.byExePath(exe)?.displayName;
+    if (name != null && name.isNotEmpty) return name;
+    return exe.split(RegExp(r'[\\/]')).last;
+  }
+
+  /// 方案操作的统一收尾：当前样式被换掉了就让台词窗重读并重推，再通知监听者。
+  Future<void> _afterStylePresetChange(bool liveChanged) async {
+    if (liveChanged) await applyAppearanceFromPreferences();
+    notifyListeners();
+  }
+
+  /// 把当前样式存成新方案并改用它；有游戏在跑时这个游戏记住它。
+  Future<void> saveStylePreset(String name) async {
+    final GalHookTextStylePresetService? presets = _stylePresets;
+    if (presets == null) return;
+    await _afterStylePresetChange(
+      await presets.saveAsNew(name, gameKey: stylePresetGameKey),
+    );
+  }
+
+  /// 改用方案 [id]；有游戏在跑时这个游戏记住它。
+  Future<void> activateStylePreset(String id) async {
+    final GalHookTextStylePresetService? presets = _stylePresets;
+    if (presets == null) return;
+    await _afterStylePresetChange(
+      await presets.activate(id, gameKey: stylePresetGameKey),
+    );
+  }
+
+  /// 不再使用方案（样式原样留着）；有游戏在跑时同时解除这个游戏的绑定。
+  Future<void> releaseStylePreset() async {
+    final GalHookTextStylePresetService? presets = _stylePresets;
+    if (presets == null) return;
+    await _afterStylePresetChange(
+      await presets.release(gameKey: stylePresetGameKey),
+    );
+  }
+
+  Future<void> renameStylePreset(String id, String name) async {
+    await _stylePresets?.rename(id, name);
+    notifyListeners();
+  }
+
+  Future<void> deleteStylePreset(String id) async {
+    await _stylePresets?.delete(id);
+    notifyListeners();
+  }
+
+  /// 已经按哪一局会话的哪个游戏换过方案（[_syncFromSession] 的记账，每局每个游戏一次）。
+  int? _stylePresetSessionKey;
+  String? _stylePresetSessionGameKey;
+
+  /// 游戏 [gameKey] 开始：绑过方案就换成它的方案（没绑过的放下使用中的方案），当前
+  /// 样式被换掉时重读进内存——本轮同步稍后的 show / 已可见窗口的重推都用新值。
+  Future<void> _applyStylePresetForGame(String gameKey) async {
+    final GalHookTextStylePresetService? presets = _stylePresets;
+    if (presets == null) return;
+    if (!await presets.onGameStarted(gameKey)) return;
+    _reloadAppearance();
+    notifyListeners();
+    if (_visible) await _pushStyle();
+  }
 
   /// First usable font selected for the managed `gameLookup` target. Imported
   /// files keep their path because the native DirectWrite renderer cannot see
@@ -1170,6 +1272,29 @@ class GalHookTextOverlayController extends ChangeNotifier {
       _sessionKey = nextSessionKey;
     }
 
+    // 样式方案：这局游戏的身份一确定就换成它的方案，排在下面的 show / 重推之前。
+    // 不挂在「新会话」那条边上——附着路径先置 sessionStartedAt、再异步反查 exe，
+    // 新会话那一轮同步里游戏身份可能还没出来；所以按（会话, 游戏）记账，每轮对一次。
+    if (nextSessionKey != null) {
+      final String? gameKey = galHookStyleGameKey(
+        _session.currentCaptureExecutable,
+      );
+      if (gameKey != null &&
+          (_stylePresetSessionKey != nextSessionKey ||
+              _stylePresetSessionGameKey != gameKey)) {
+        try {
+          await _applyStylePresetForGame(gameKey);
+        } catch (error, stackTrace) {
+          glog('gal-overlay: style preset EXCEPTION $error\n$stackTrace');
+          _scheduleSyncRetry();
+          return;
+        }
+        if (!_isSyncSnapshotCurrent(syncRevision, nextSessionKey)) return;
+        _stylePresetSessionKey = nextSessionKey;
+        _stylePresetSessionGameKey = gameKey;
+      }
+    }
+
     final bool active =
         state.externalWindowMode &&
         nextSessionKey != null &&
@@ -1775,17 +1900,21 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// accidentally update only part of the native style payload.
   Future<void> applyAppearanceFromPreferences() async {
     if (!_started) return;
-    final double storedOpacity = _readDouble(
+    _reloadAppearance();
+    await _pushStyle();
+    notifyListeners();
+  }
+
+  /// 把底板不透明度与全部外观偏好重读进内存（不推给原生窗）。
+  void _reloadAppearance() {
+    _opacity = _readDouble(
       _opacityPreferenceKey,
       fallback: _defaultOpacity,
       min: 0.0,
       max: 1.0,
     );
-    _opacity = storedOpacity;
     if (_opacity > 0) _lastNonZeroOpacity = _opacity;
     _readAppearancePreferences();
-    await _pushStyle();
-    notifyListeners();
   }
 
   /// Reconciles the global in-game lookup switch across both native and
