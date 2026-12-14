@@ -798,7 +798,6 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
       if (!el) return;
       el.textContent = css;
       rewriteStyleElement(el);
-      window.__fushiRelayoutCombineUpright(h.shadowRoot);
     });
   };
 

@@ -19,54 +19,6 @@ install: function(C) {
     try { var c = document.getElementById('fushi-cloak'); if (c) c.remove(); } catch (_ignored) {}
   });
   window.scanNonJapaneseText = C.scanNonJapaneseText;
-  // 竖排纵中横（`text-combine-upright`）贴边：Chromium 里首次布局时纵中横在列内居中，
-  // 之后任何一次由样式变更触发的重排都会让它贴向行的一侧（字体加载那次重排不触发）。
-  // 本引擎先渲染再换样式（FOUC 遮罩移除、主题 / 排版注入、热更新），必然踩中。根本规避：
-  // 样式变更落地后，把含纵中横的叶子元素的 text-combine-upright 临时压成 none、强制一次
-  // 布局、再还原，让布局对象按「首次布局」重建。只处理叶子 + 短文本（纵中横是 2~4 位数字 /
-  // 字母），避免对整章逐元素读计算样式。入口只此一处：[window.__fushiRelayoutCombineUpright]
-  // 由 head 里任一 <style> 的内容 / 增删（MutationObserver，覆盖所有换 CSS 路径与遮罩移除）
-  // 和无缝换章 shadow 里的阅读器样式更新触发。
-  window.__fushiRelayoutCombineUpright = function(root) {
-    try {
-      var scope = root || document;
-      var all = scope.querySelectorAll('*');
-      var hit = [];
-      for (var i = 0; i < all.length; i++) {
-        var el = all[i];
-        if (el.firstElementChild) continue;
-        var len = (el.textContent || '').length;
-        if (len === 0 || len > 8) continue;
-        var tcy = getComputedStyle(el).getPropertyValue('text-combine-upright');
-        if (tcy && tcy !== 'none') hit.push(el);
-      }
-      if (!hit.length) return 0;
-      var saved = hit.map(function(el) {
-        return [el.style.getPropertyValue('text-combine-upright'),
-                el.style.getPropertyPriority('text-combine-upright')];
-      });
-      hit.forEach(function(el) {
-        el.style.setProperty('text-combine-upright', 'none', 'important');
-      });
-      void document.documentElement.offsetWidth;
-      hit.forEach(function(el, j) {
-        if (saved[j][0]) {
-          el.style.setProperty('text-combine-upright', saved[j][0], saved[j][1]);
-        } else {
-          el.style.removeProperty('text-combine-upright');
-          if (!el.getAttribute('style')) el.removeAttribute('style');
-        }
-      });
-      void document.documentElement.offsetWidth;
-      return hit.length;
-    } catch (_ignored) { return 0; }
-  };
-  (function() {
-    if (typeof MutationObserver !== 'function' || !document.head) return;
-    new MutationObserver(function() {
-      window.__fushiRelayoutCombineUpright(document);
-    }).observe(document.head, {childList: true, characterData: true, subtree: true});
-  })();
   // BUG-1812: WKWebView may report innerWidth/innerHeight as 0 even though
   // Dart has the real logical viewport. Raw vh/vw margins then collapse to
   // zero. Materialize all four percentages into px from the same Dart-sized
