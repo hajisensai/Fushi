@@ -146,6 +146,16 @@ typedef _MosaicC =
     );
 typedef _MosaicDart =
     int Function(Pointer<Uint8>, int, int, int, int, Pointer<Int32>, int);
+typedef _SeedColorsC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Uint32,
+      Pointer<Uint32>,
+      Pointer<Uint32>,
+    );
+typedef _SeedColorsDart =
+    int Function(Pointer<Uint8>, int, int, Pointer<Uint32>, Pointer<Uint32>);
 typedef _DhashC =
     Int32 Function(
       Pointer<Uint8>,
@@ -654,6 +664,20 @@ class FushiComputeImage {
     }
   }
 
+  NativeFn<_SeedColorsDart>? _seedColors;
+
+  NativeFn<_SeedColorsDart> get _seedColorsFunction {
+    try {
+      return _seedColors ??= NativeFn(
+        'ffc_image_seed_colors',
+        (String s) =>
+            _lib.library.lookupFunction<_SeedColorsC, _SeedColorsDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image seed colors', e.message ?? e);
+    }
+  }
+
   static FushiComputeImage? _instance;
 
   /// 默认库上的图像域绑定。库不可用或缺图像域符号抛 [NativeLibraryUnavailableError]
@@ -975,6 +999,38 @@ class FushiComputeImage {
     _check(call, (f) => f(src, n, width, height, values, found));
     if (found.value == 0) return null;
     return (center: values[0], start: values[1], end: values[2]);
+  }
+
+  /// 一次最多要的候选种子色个数（`ffc_image_seed_colors` 的 `MAX_DESIRED`：量化最多出
+  /// 这么多个颜色）。
+  static const int seedColorsMaxDesired = 128;
+
+  /// 从非预乘 RGBA8888 像素（每像素 4 字节，不需要行列信息）里取最多 [desired] 个候选主题
+  /// 种子色（`ffc_image_seed_colors`：Celebi 量化 + Score，算法与口径见
+  /// native/fushi_compute/src/image/seed_color.rs）。返回 ARGB（alpha 恒 0xFF），按适合程度
+  /// 排序、彼此色相错开；整张图都是灰阶时只有一个灰；没有可用像素（全透明 / 空输入）返回空表。
+  ///
+  /// 112×112 的图约 8～18 ms，放后台 isolate 调。[desired] 不在 `1..=seedColorsMaxDesired`
+  /// 抛 [ContractError]。
+  List<int> seedColors(Uint8List rgba, int desired) {
+    if (desired < 1 || desired > seedColorsMaxDesired) {
+      throw ContractError.value(
+        desired,
+        'desired',
+        'must be 1..$seedColorsMaxDesired',
+      );
+    }
+    final NativeFn<_SeedColorsDart> call = _seedColorsFunction;
+    final int n = rgba.length;
+    final Pointer<Uint8> src = NativeScratch.input.reserve(n);
+    src.asTypedListOutOfLine(n).setRange(0, n, rgba);
+    // 输出槽：desired 个 u32（候选色）后接 1 个 u32（实际个数）。
+    final Pointer<Uint32> out = NativeScratch.output
+        .reserve((desired + 1) * 4)
+        .cast<Uint32>();
+    final Pointer<Uint32> count = out + desired;
+    _check(call, (f) => f(src, n, desired, out, count));
+    return <int>[for (int i = 0; i < count.value; i++) out[i]];
   }
 
   /// 就地给 RGBA8888 缓冲 [rgba] 打码。[rects] 每项是已夹进图像的像素范围
