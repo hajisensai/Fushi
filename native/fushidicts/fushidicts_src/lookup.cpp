@@ -251,6 +251,12 @@ bool more_direct(std::size_t trace_a, int steps_a, std::size_t trace_b, int step
   if (trace_a != trace_b) return trace_a < trace_b;
   return steps_a < steps_b;
 }
+
+// more_direct 的变形链长：不带 rule 的重定向跳转也算一步（BUG-6166，见
+// LookupResult::unlabeled_redirect）。result_map 同键取舍与排序比较器都经它算，口径一致。
+std::size_t redirect_chain_length(std::size_t trace_size, int unlabeled_redirect) {
+  return trace_size + static_cast<std::size_t>(unlabeled_redirect);
+}
 }
 
 std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int max_results, size_t scan_length,
@@ -506,7 +512,8 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
             //（more_direct）。同一变体内（步数相同）仍是先到先得。
             if (incoming > held ||
                 (incoming == held && variant.steps != it->second.preprocessor_steps &&
-                 more_direct(trace.size(), variant.steps, it->second.trace.size(),
+                 more_direct(redirect_chain_length(trace.size(), unlabeled_redirect), variant.steps,
+                             redirect_chain_length(it->second.trace.size(), it->second.unlabeled_redirect),
                              it->second.preprocessor_steps))) {
               it->second = LookupResult{.matched = search_str,
                                         .deinflected = query_text,
@@ -794,8 +801,8 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
 
         // 变形链长先于预处理步数（与 Yomitan 相反，见 more_direct）。不带 rule 的重定向
         // 跳转也算一步（BUG-6166，见 LookupResult::unlabeled_redirect）。
-        const std::size_t chain_a = a.trace.size() + static_cast<std::size_t>(a.unlabeled_redirect);
-        const std::size_t chain_b = b.trace.size() + static_cast<std::size_t>(b.unlabeled_redirect);
+        const std::size_t chain_a = redirect_chain_length(a.trace.size(), a.unlabeled_redirect);
+        const std::size_t chain_b = redirect_chain_length(b.trace.size(), b.unlabeled_redirect);
         if (chain_a != chain_b || a.preprocessor_steps != b.preprocessor_steps) {
           return more_direct(chain_a, a.preprocessor_steps, chain_b, b.preprocessor_steps);
         }

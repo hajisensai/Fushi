@@ -241,8 +241,9 @@ void main() {
             final Map<String, dynamic> rule = raw as Map<String, dynamic>;
             // 副词的不规则比较级（better → well）不在形容词的链上，单独是 adv → adv 的
             // 整词规则，不可能叠用（well 不是任何整词规则的 from）。
-            if ((rule['conditionsIn'] as List<dynamic>).contains('adv'))
+            if ((rule['conditionsIn'] as List<dynamic>).contains('adv')) {
               continue;
+            }
             ins.addAll(
               _expandAll(conditions, rule['conditionsIn'] as List<dynamic>),
             );
