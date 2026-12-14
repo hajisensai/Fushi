@@ -32,7 +32,7 @@ window.__tick = (vertical, delta, smooth) => {
   if (vertical) window.scrollBy({left: delta, top: 0, behavior: 'auto'});
   else window.scrollBy({left: 0, top: delta, behavior: 'auto'});
   const after = window.__pos(vertical);
-  const moved = Math.abs(after - before) > 1;
+  const moved = after !== before;
   const easing = _smoothWheelCommit(vertical, shown, after);
   return {moved, easing, visible: window.__pos(vertical)};
 };

@@ -73,7 +73,7 @@ void main() {
         "_smoothWheelPrepare(vertical, pointerKind === 'wheel')",
       );
       final int tryScroll = at('window.scrollBy(');
-      final int moved = at('var moved = Math.abs(after - before) > 1');
+      final int moved = at('var moved = after !== before');
       final int commit = at(
         'if (_smoothWheelCommit(vertical, shownPos, after)) return;',
       );

@@ -151,7 +151,7 @@ void main() {
         reason: '窗口吃进了 spread 独立文档的脚本段，右边界塌了',
       );
       expect(
-        containsCodeLine(wheel, 'var moved = Math.abs(after - before) > 1'),
+        containsCodeLine(wheel, 'var moved = after !== before'),
         isTrue,
         reason: '滚轮跨章须靠真试滚的实际位移判边界',
       );

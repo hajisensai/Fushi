@@ -1072,3 +1072,37 @@ test("only core maps C.viewMode to a mode; nothing else in the engine reads it",
   }
   assert.deepEqual(readers, [`${join("assets", "reader_engine", "core.js")}: return C.viewMode;`]);
 });
+
+test("continuous: small trackpad gestures only cross chapters at a real boundary", async () => {
+  const { window, calls, dispose } = await installEngine("continuous");
+  try {
+    const root = window.document.scrollingElement || window.document.documentElement;
+    root.scrollTop = 50;
+    window.scrollBy = ({ top }) => {
+      root.scrollTop = Math.max(0, Math.min(100, Math.round(root.scrollTop + top)));
+    };
+    let now = window.Date.now();
+    window.Date.now = () => now;
+    const swipe = (deltaY) => {
+      now += 2000;
+      window.document.dispatchEvent(new window.WheelEvent("wheel", {
+        deltaX: 0.01, deltaY, cancelable: true, bubbles: true,
+      }));
+    };
+    const turns = () => calls.filter(([name]) => name === "onBoundarySwipe").map(([, dir]) => dir);
+    swipe(1);
+    assert.equal(root.scrollTop, 51);
+    swipe(-0.2);
+    assert.deepEqual(turns(), []);
+    root.scrollTop = 99;
+    swipe(3);
+    assert.equal(root.scrollTop, 100);
+    assert.deepEqual(turns(), []);
+    swipe(0.2);
+    root.scrollTop = 0;
+    swipe(-1);
+    assert.deepEqual(turns(), ["forward", "backward"]);
+  } finally {
+    dispose();
+  }
+});

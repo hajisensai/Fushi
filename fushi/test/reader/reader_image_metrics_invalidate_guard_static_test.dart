@@ -93,7 +93,7 @@ void main() {
           reason: '竖排滚轮真试滚：deltaY 投影到横向 window.scrollBy 后读实际位移',
         );
         expect(
-          pageSource.contains('var moved = Math.abs(after - before) > 1'),
+          pageSource.contains('var moved = after !== before'),
           isTrue,
           reason: '靠实际位移 moved 判到没到边界',
         );

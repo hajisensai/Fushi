@@ -957,6 +957,9 @@ install: function(C) {
       // 横向可滚轴）。同步、权威，不靠 scrollTop<=2 / scrollWidth 几何推算（那套在快速滚 /
       // 图片未撑开 / 竖排负 scrollLeft 下误判 → 横排中部误翻、竖排滚不动）。
       if (wheelDelta === 0) return;
+      if (pointerKind === 'trackpad' && startsNewWheelGesture && Math.abs(wheelDelta) < 1) {
+        wheelDelta = wheelDelta > 0 ? 1 : -1;
+      }
       e.preventDefault();
       var wheelDir = wheelDelta > 0 ? 'forward' : 'backward';
       // 无极滚动：鼠标滚轮这一步交给 rAF 缓动（CONTINUOUS_WHEEL_SCROLL）。试滚
@@ -970,7 +973,7 @@ install: function(C) {
       if (vertical) { window.scrollBy({left: wheelDelta * sign, top: 0, behavior: 'auto'}); }
       else { window.scrollBy({left: 0, top: wheelDelta, behavior: 'auto'}); }
       var after = vertical ? window.scrollX : root.scrollTop;
-      var moved = Math.abs(after - before) > 1;
+      var moved = after !== before;
       // 缓动还没走到终点（终点就是边界）时，这一拍不算「到边界」：内容得先看得见地滚到头。
       if (_smoothWheelCommit(vertical, shownPos, after)) return;
       // 诊断：仅在「滚不动」时打印，供真机定位为何不动（同时打 window.scrollX 与
