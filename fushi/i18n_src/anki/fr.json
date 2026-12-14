@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Connexion à Anki impossible : connexion refusée. Vérifiez qu'Anki Desktop est lancé et que le module AnkiConnect est installé.",
   "anki_error_connection_timeout": "Connexion à Anki impossible : délai dépassé. Vérifiez l'hôte, le port et le pare-feu.",
   "anki_error_connection_unknown": "Export vers Anki impossible : une erreur de connexion inattendue est survenue. Consultez le journal d'erreurs.",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "Aucune de vos correspondances des champs ne correspond au type de note sélectionné ; Anki a donc refusé la carte. Ouvrez Paramètres Anki pour remapper les champs, ou utilisez « Créer un paquet Lapis ».",
   "anki_error_first_field_empty": "Le premier champ du type de note sélectionné est vide, et Anki refuse une telle note. Associez-lui un champ dans Paramètres Anki.",
   "anki_error_http": "Export vers Anki impossible : une erreur HTTP est survenue lors de la communication avec AnkiConnect.",

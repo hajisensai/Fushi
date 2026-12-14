@@ -52,6 +52,9 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   Future<AnkiFetchResult> fetchConfiguration() => inner.fetchConfiguration();
 
   @override
+  Future<bool> probeLocalAnkiPresent() => inner.probeLocalAnkiPresent();
+
+  @override
   Future<MineOutcome> updateMinedNote({
     required int noteId,
     required String rawPayloadJson,

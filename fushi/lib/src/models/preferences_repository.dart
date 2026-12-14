@@ -192,6 +192,8 @@ import 'package:fushi/src/srs/srs_review_layout.dart'
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
 import 'package:fushi/src/updates/update_probes.dart'
     show kMihonExtensionAutoUpdatePref;
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show MiningDestinationChoiceState;
 import 'package:fushi_engine/srs/srs_mining_target.dart'
     show SrsMiningDestination, SrsMiningTarget;
 import 'package:fushi/src/media/video/video_playlist_order.dart';
@@ -739,7 +741,12 @@ class PreferencesRepository extends ChangeNotifier
   ///
   /// - [mineToServerTargetsKey]：弹窗里制卡时主机回 `targetUnavailable`，弹窗把这台主机的
   ///   「保存到」退回主机默认。
-  static const Set<String> popupWrittenKeys = <String>{mineToServerTargetsKey};
+  /// - [miningDestinationChoiceKey]：弹窗里制卡时去向还没选、弹窗问不了，记下「下次打开 app
+  ///   时问」（拍板台 pr5045a），主进程回到前台据此问。
+  static const Set<String> popupWrittenKeys = <String>{
+    mineToServerTargetsKey,
+    miningDestinationChoiceKey,
+  };
 
   /// 按行从库里重读 [popupWrittenKeys]（每键一次索引读），有变化才通知监听者。返回是否变过。
   /// 主进程回到前台时调用（弹窗关掉后主 Activity 会 resume）。
@@ -4695,6 +4702,52 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setMineToServer(bool value) async {
     await setPref(mineToServerKey, value);
+    notifyListeners();
+  }
+
+  /// 「制卡去向」选择的偏好键（拍板台 pr5045a）。设备本地（`SyncRepository.prefKeyDefs`），
+  /// 与 [mineToServerKey] 同一策略（不同步、不随 Profile、不进备份）：问的是「这台设备的卡
+  /// 存到哪里」。
+  ///
+  /// 编码：`chosen` = 选过；`prompt_due` = 没选过，且有一次制卡在没法弹窗的入口被拦下；
+  /// `unchosen` = 没选过（问过但用户关掉了提醒）。**键缺失**时按存量判
+  /// （[miningDestinationChoice]）。
+  static const String miningDestinationChoiceKey = 'mining_destination_choice';
+
+  /// 这台设备有没有选过制卡去向（显式三态，见 [MiningDestinationChoiceState]）。
+  ///
+  /// 键缺失 = 升级前的设备或新装：存过「制卡到已配对设备」开关（[mineToServerKey]，不论开关）
+  /// 的设备已经就去向做过选择，算 [MiningDestinationChoiceState.chosen]、永远不问；其余算
+  /// [MiningDestinationChoiceState.unchosen]。挖词目标（`srs_mining_target`）不算：它随
+  /// Profile / 设置同步从别的设备带过来，不说明这台设备选过。
+  MiningDestinationChoiceState get miningDestinationChoice {
+    final Object? stored = getPref(
+      miningDestinationChoiceKey,
+      defaultValue: null,
+    );
+    for (final MiningDestinationChoiceState state
+        in MiningDestinationChoiceState.values) {
+      if (stored == _miningDestinationChoiceWire(state)) return state;
+    }
+    return containsKey(mineToServerKey)
+        ? MiningDestinationChoiceState.chosen
+        : MiningDestinationChoiceState.unchosen;
+  }
+
+  static String _miningDestinationChoiceWire(MiningDestinationChoiceState s) =>
+      switch (s) {
+        MiningDestinationChoiceState.unchosen => 'unchosen',
+        MiningDestinationChoiceState.promptDue => 'prompt_due',
+        MiningDestinationChoiceState.chosen => 'chosen',
+      };
+
+  Future<void> setMiningDestinationChoice(
+    MiningDestinationChoiceState state,
+  ) async {
+    await setPref(
+      miningDestinationChoiceKey,
+      _miningDestinationChoiceWire(state),
+    );
     notifyListeners();
   }
 

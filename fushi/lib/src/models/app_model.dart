@@ -322,7 +322,8 @@ import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
-import 'package:fushi/src/sync/mine_to_server_gate.dart';
+import 'package:fushi/src/mining/local_mining_inputs.dart'
+    show localMiningInputs;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/sync/plex_settings_widget.dart'
@@ -6570,10 +6571,11 @@ class AppModel
   /// 会话的挖词目标 + 「制卡到已配对设备」）。装饰链、设置显隐、小组件、首页目标、弹窗标记
   /// 都只读它（经 `miningDestinationProvider`），不再各自拼 `srsMiningTarget == srs`。
   MiningDestination get miningDestination => resolveMiningDestination(
-    MiningInputs(
+    localMiningInputs(
       srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
       target: prefsRepo.srsMiningTarget,
-      forwardToPairedHost: mineToServerForwards(moduleVisibility, prefsRepo),
+      modules: moduleVisibility,
+      prefs: prefsRepo,
     ),
   );
 
@@ -6581,10 +6583,9 @@ class AppModel
   /// 作品会话），主机自己就是落卡端、不再转发。
   @override
   MiningDestination get hostMiningDestination => resolveMiningDestination(
-    MiningInputs(
+    MiningInputs.landingHere(
       srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
       target: hostSrsMiningTarget,
-      forwardToPairedHost: false,
     ),
   );
 
@@ -6592,10 +6593,9 @@ class AppModel
   @override
   MiningDestination hostMiningDestinationForView(ProfileSettingsView view) =>
       resolveMiningDestination(
-        MiningInputs(
+        MiningInputs.landingHere(
           srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
           target: view.prefs.srsMiningTarget,
-          forwardToPairedHost: false,
         ),
       );
 

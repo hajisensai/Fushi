@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Не удалось подключиться к Anki: соединение отклонено. Убедитесь, что Anki Desktop запущен и установлен аддон AnkiConnect.",
   "anki_error_connection_timeout": "Не удалось подключиться к Anki: время ожидания соединения истекло. Проверьте хост, порт и настройки брандмауэра.",
   "anki_error_connection_unknown": "Не удалось экспортировать в Anki: произошла непредвиденная ошибка соединения. Подробности см. в журнале ошибок.",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "Ни одно из ваших сопоставлений полей не подходит к выбранному типу заметки, поэтому Anki отклонил карточку. Откройте Настройки Anki и сопоставьте поля заново или воспользуйтесь «Создать колоду Lapis».",
   "anki_error_first_field_empty": "Первое поле выбранного типа заметки пусто, а такую заметку Anki не принимает. Сопоставьте ему поле в Настройках Anki.",
   "anki_error_http": "Не удалось экспортировать в Anki: при обращении к AnkiConnect произошла ошибка HTTP.",

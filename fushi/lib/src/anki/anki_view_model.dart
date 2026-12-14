@@ -11,11 +11,15 @@ import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
+    show MiningDestinationChoiceLayerDeps;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/anki/anki_video_template_service.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
+import 'package:fushi/src/mining/mining_destination_chooser.dart'
+    show MiningDestinationChooser;
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
 import 'package:fushi/src/models/app_model.dart';
@@ -789,7 +793,12 @@ final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
     localBackend: ref
         .watch(platformServicesProvider)
         .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore()),
-    deps: _miningLayerDeps(ref, followWorkSession: true, background: true),
+    deps: _miningLayerDeps(
+      ref,
+      followWorkSession: true,
+      background: true,
+      asksDestination: true,
+    ),
   );
 });
 
@@ -860,10 +869,14 @@ final Provider<BaseAnkiRepository> remoteControlAnkiRepositoryProvider =
 ///
 /// [background]：本机制卡链路接上「后台制卡」开关（反馈 Rl00Di264R，每次制卡现读
 /// [AppModel.srsMiningBackground]）。替别的设备制卡不接：对端要确定的结果，不能回「已入队」。
+///
+/// [asksDestination]：本机制卡链（[ankiRepositoryProvider]）接上去向选择层的依赖（拍板台
+/// pr5045a）。选完后重新取的就是这条链本身。
 MiningLayerDeps _miningLayerDeps(
   Ref ref, {
   required bool followWorkSession,
   bool background = false,
+  bool asksDestination = false,
 }) {
   final AppModel appModel = ref.read(appProvider);
   return MiningLayerDeps(
@@ -897,6 +910,17 @@ MiningLayerDeps _miningLayerDeps(
       onAuthRejected: (String message) =>
           FushiToast.showMine(msg: message, status: MineToastStatus.failed),
     ),
+    destinationChoice: asksDestination
+        ? MiningDestinationChoiceLayerDeps(
+            choose: () =>
+                MiningDestinationChooser.instance.chooseForMining(appModel),
+            // 偏好写完后按键监听已让本 provider 失效，从容器重新读就是按新去向拼的链。
+            current: () => ref.container.read(ankiRepositoryProvider),
+            reportProbeError: (Object e, StackTrace st) => ErrorLogService
+                .instance
+                .log('MiningDestinationChoice.probe', e, st),
+          )
+        : null,
   );
 }
 

@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Không thể kết nối tới Anki: kết nối bị từ chối. Hãy đảm bảo Anki Desktop đang chạy và add-on AnkiConnect đã được cài đặt.",
   "anki_error_connection_timeout": "Không thể kết nối tới Anki: kết nối đã hết thời gian chờ. Hãy kiểm tra máy chủ, cổng và cài đặt tường lửa.",
   "anki_error_connection_unknown": "Không thể xuất sang Anki: đã xảy ra lỗi kết nối không xác định. Xem nhật ký lỗi để biết chi tiết.",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "Không có ánh xạ trường nào của bạn khớp với loại ghi chú đã chọn, nên Anki đã từ chối thẻ này. Hãy mở Cài đặt Anki để ánh xạ lại các trường, hoặc dùng 'Tạo bộ thẻ Lapis'.",
   "anki_error_first_field_empty": "Trường đầu tiên của loại ghi chú đã chọn đang trống, và Anki không nhận ghi chú như vậy. Hãy ánh xạ một trường vào đó trong Cài đặt Anki.",
   "anki_error_http": "Không thể xuất sang Anki: đã xảy ra lỗi HTTP khi liên hệ với AnkiConnect.",

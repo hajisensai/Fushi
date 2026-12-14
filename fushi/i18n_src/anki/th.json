@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "ไม่สามารถเชื่อมต่อกับ Anki: การเชื่อมต่อถูกปฏิเสธ โปรดตรวจสอบว่า Anki Desktop กำลังทำงานอยู่และติดตั้งส่วนเสริม AnkiConnect แล้ว",
   "anki_error_connection_timeout": "ไม่สามารถเชื่อมต่อกับ Anki: การเชื่อมต่อหมดเวลา โปรดตรวจสอบโฮสต์ พอร์ต และการตั้งค่าไฟร์วอลล์",
   "anki_error_connection_unknown": "ไม่สามารถส่งออกไปยัง Anki: เกิดข้อผิดพลาดในการเชื่อมต่อที่ไม่คาดคิด ดูรายละเอียดในบันทึกข้อผิดพลาด",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "ไม่มีการจับคู่ฟิลด์ใดตรงกับประเภทโน้ตที่เลือก Anki จึงปฏิเสธบัตรนี้ เปิด ตั้งค่า Anki เพื่อจับคู่ฟิลด์ใหม่ หรือใช้ 'สร้างเด็ค Lapis'",
   "anki_error_first_field_empty": "ฟิลด์แรกของประเภทโน้ตที่เลือกว่างอยู่ และ Anki ไม่รับโน้ตแบบนั้น โปรดจับคู่ฟิลด์ให้มันใน ตั้งค่า Anki",
   "anki_error_http": "ไม่สามารถส่งออกไปยัง Anki: เกิดข้อผิดพลาด HTTP ขณะติดต่อ AnkiConnect",

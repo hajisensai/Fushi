@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Tidak dapat terhubung ke Anki: koneksi ditolak. Pastikan Anki Desktop sedang berjalan dan add-on AnkiConnect sudah terpasang.",
   "anki_error_connection_timeout": "Tidak dapat terhubung ke Anki: koneksi habis waktu. Periksa host, port, dan pengaturan firewall.",
   "anki_error_connection_unknown": "Tidak dapat mengekspor ke Anki: terjadi kesalahan koneksi yang tidak terduga. Lihat log kesalahan untuk detailnya.",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "Tidak ada pemetaan bidang Anda yang cocok dengan tipe catatan yang dipilih, sehingga Anki menolak kartu ini. Buka Pengaturan Anki untuk memetakan ulang bidang, atau gunakan 'Buat dek Lapis'.",
   "anki_error_first_field_empty": "Bidang pertama dari tipe catatan yang dipilih kosong, dan Anki menolak catatan seperti itu. Petakan sebuah bidang ke sana di Pengaturan Anki.",
   "anki_error_http": "Tidak dapat mengekspor ke Anki: terjadi kesalahan HTTP saat menghubungi AnkiConnect.",

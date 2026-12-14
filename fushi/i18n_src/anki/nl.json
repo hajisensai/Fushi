@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Kon geen verbinding maken met Anki: verbinding geweigerd. Controleer of Anki Desktop draait en de AnkiConnect-add-on is geïnstalleerd.",
   "anki_error_connection_timeout": "Kon geen verbinding maken met Anki: time-out van de verbinding. Controleer de host, poort en firewallinstellingen.",
   "anki_error_connection_unknown": "Kon niet exporteren naar Anki: er is een onverwachte verbindingsfout opgetreden. Zie het foutenlogboek voor details.",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "Geen van je veldtoewijzingen past bij het geselecteerde notitietype, dus Anki heeft de kaart geweigerd. Open Anki-instellingen om de velden opnieuw toe te wijzen, of gebruik 'Lapis-deck maken'.",
   "anki_error_first_field_empty": "Het eerste veld van het geselecteerde notitietype is leeg, en Anki weigert zo'n notitie. Wijs er een veld aan toe bij Anki-instellingen.",
   "anki_error_http": "Kon niet exporteren naar Anki: er is een HTTP-fout opgetreden tijdens het contact met AnkiConnect.",

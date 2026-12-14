@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "无法连接 Anki：连接被拒绝。请确认 Anki 桌面版正在运行，且已安装 AnkiConnect 插件。",
   "anki_error_connection_timeout": "无法连接 Anki：连接超时。请检查主机、端口和防火墙设置。",
   "anki_error_connection_unknown": "无法导出到 Anki：发生未知的连接错误。详情见错误日志。",
+  "anki_error_destination_unchosen": "这台设备还没选卡存到哪里，这张卡没有保存。打开 Fushi 选好去向后再制卡。",
   "anki_error_field_mapping_mismatch": "当前的字段映射没有一个属于所选的笔记类型，Anki 因此拒收了这张卡。请在 Anki 设置里重新映射字段，或使用「一键创建 Lapis 卡组」。",
   "anki_error_first_field_empty": "所选笔记类型的第一个字段为空，Anki 不接受这样的卡片。请在 Anki 设置里给它映射一个字段。",
   "anki_error_http": "无法导出到 Anki：连接 AnkiConnect 时发生 HTTP 错误。",

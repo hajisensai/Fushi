@@ -65,6 +65,7 @@ import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/prefs/pref_providers.dart' show prefRawProvider;
+import 'package:fushi/src/mining/local_mining_inputs.dart';
 import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -104,19 +105,24 @@ T _watchPref<T>(Ref ref, T Function(PreferencesRepository prefs) read) {
 /// 制卡装饰链（`ankiRepositoryProvider`）、制卡设置页的 Anki 专属项显隐、首页 / 小组件 /
 /// 伴屏的复习数、弹窗词状态标记都只读这一个 provider 与它上面的 getter
 /// （[MiningDestination.landsInLocalReview] / [MiningDestination.reviewsInFushi]）。
-final Provider<MiningDestination> miningDestinationProvider =
-    Provider<MiningDestination>(
-      (Ref ref) => resolveMiningDestination(
-        MiningInputs(
-          srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
-          target: _watchPref(
-            ref,
-            (PreferencesRepository p) => p.srsMiningTarget,
-          ),
-          forwardToPairedHost: ref.watch(mineToServerForwardsProvider),
-        ),
+final Provider<MiningDestination>
+miningDestinationProvider = Provider<MiningDestination>((Ref ref) {
+  final PreferencesRepository prefs = ref.watch(preferencesRepositoryProvider);
+  // 转发判据、互联 client 角色与「制卡去向选过没有」读的键各自按键监听（[localMiningInputs]）。
+  for (final String key in localMiningInputPrefKeys) {
+    ref.watch(prefRawProvider(key));
+  }
+  return resolveMiningDestination(
+    localMiningInputs(
+      srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
+      target: _watchPref(ref, (PreferencesRepository p) => p.srsMiningTarget),
+      modules: ref.watch(
+        appProvider.select((AppModel app) => app.moduleVisibility),
       ),
-    );
+      prefs: prefs,
+    ),
+  );
+});
 
 /// 制卡此刻是否真的转发给已配对主机（[mineToServerForwards]：开关开着、且本机是互联 client——
 /// 互联模块可见、互联开着、有已配对的 host，#4911）。互联开关与配对列表经 `SyncRepository`
@@ -140,13 +146,12 @@ final Provider<bool> mineToServerForwardsProvider = Provider<bool>((Ref ref) {
 final Provider<MiningDestination> localMiningDestinationProvider =
     Provider<MiningDestination>(
       (Ref ref) => resolveMiningDestination(
-        MiningInputs(
+        MiningInputs.landingHere(
           srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
           target: _watchPref(
             ref,
             (PreferencesRepository p) => p.srsMiningTarget,
           ),
-          forwardToPairedHost: false,
         ),
       ),
     );
@@ -156,12 +161,11 @@ final Provider<MiningDestination> localMiningDestinationProvider =
 final Provider<MiningDestination> hostMiningDestinationProvider =
     Provider<MiningDestination>(
       (Ref ref) => resolveMiningDestination(
-        MiningInputs(
+        MiningInputs.landingHere(
           srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
           target: ref.watch(
             appProvider.select((AppModel app) => app.hostSrsMiningTarget),
           ),
-          forwardToPairedHost: false,
         ),
       ),
     );

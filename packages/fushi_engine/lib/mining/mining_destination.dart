@@ -12,7 +12,8 @@ library;
 
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 
-/// 制卡目标。三种互斥：本机 Anki 后端、本机 Fushi 复习、转发给已配对的互联主机。
+/// 制卡目标。四种互斥：本机 Anki 后端、本机 Fushi 复习、转发给已配对的互联主机，以及
+/// 「这台互联 client 还没选过去向」（[ChoicePendingDestination]，拍板台 pr5045a）。
 sealed class MiningDestination {
   const MiningDestination();
 
@@ -21,6 +22,8 @@ sealed class MiningDestination {
   bool get landsInLocalReview => switch (this) {
     ReviewDestination() => true,
     AnkiDestination() || PairedHostDestination() => false,
+    ChoicePendingDestination(:final MiningDestination fallback) =>
+      fallback.landsInLocalReview,
   };
 
   /// 用户的复习数据在 Fushi 复习里（首页复习目标、小组件、伴屏读复习数的判据）。
@@ -31,6 +34,8 @@ sealed class MiningDestination {
     ReviewDestination() => true,
     AnkiDestination() => false,
     PairedHostDestination(:final bool reviewsInFushi) => reviewsInFushi,
+    ChoicePendingDestination(:final MiningDestination fallback) =>
+      fallback.reviewsInFushi,
   };
 }
 
@@ -84,13 +89,79 @@ final class PairedHostDestination extends MiningDestination {
   String toString() => 'PairedHostDestination(reviewsInFushi: $reviewsInFushi)';
 }
 
+/// 这台互联 client 还没选过制卡去向（拍板台 pr5045a）：首次制卡时由 app 让用户在「交给已配对
+/// 主机 / 本机 Anki / Fushi 复习」里选一个并记住，**不**替用户静默选。
+///
+/// 选之前本机 Anki 若在（桌面开着 AnkiConnect、手机装了 AnkiDroid），制卡照 [fallback] 落卡、
+/// 不问——与没有这道选择时逐字节一致；本机没有 Anki 才问（制卡链最外层的去向选择层）。
+final class ChoicePendingDestination extends MiningDestination {
+  const ChoicePendingDestination({
+    required this.fallback,
+    this.promptDue = false,
+  }) : assert(
+         fallback is AnkiDestination || fallback is ReviewDestination,
+         'fallback is the local destination the stored prefs give',
+       );
+
+  /// 不问时（本机有 Anki）照旧落到哪：存着的挖词目标给出的本机去向
+  /// （[AnkiDestination] / [ReviewDestination]）。
+  final MiningDestination fallback;
+
+  /// 之前有一次制卡在没法弹窗的入口（应用外悬浮窗、后台、操作目录）被拦下，下次打开 app
+  /// 时要主动问（[MiningDestinationChoiceState.promptDue]）。
+  final bool promptDue;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChoicePendingDestination &&
+      other.fallback == fallback &&
+      other.promptDue == promptDue;
+
+  @override
+  int get hashCode =>
+      Object.hash(ChoicePendingDestination, fallback, promptDue);
+
+  @override
+  String toString() =>
+      'ChoicePendingDestination(fallback: $fallback, promptDue: $promptDue)';
+}
+
+/// 这台设备有没有做过「制卡去向」这个选择（拍板台 pr5045a）。显式三态，app 侧由偏好
+/// `mining_destination_choice` 解码；该键缺失时按存量值判（见 app 的
+/// `miningDestinationChoiceStateOf`）：存过「制卡到已配对设备」或挖词目标的老设备一律算选过。
+enum MiningDestinationChoiceState {
+  /// 从没选过。
+  unchosen,
+
+  /// 没选过，且有一次制卡在没法弹窗的入口被拦下：下次打开 app 时主动问。
+  promptDue,
+
+  /// 选过（在去向选择里选的，或升级前就存着去向偏好）。之后只在设置里改。
+  chosen;
+
+  /// 还要问。
+  bool get pending => this != MiningDestinationChoiceState.chosen;
+}
+
 /// [resolveMiningDestination] 的全部输入。
 class MiningInputs {
+  /// 本机制卡（用户自己在这台设备上制卡）的输入：去向选择参与解析。
   const MiningInputs({
     required this.srsModuleEnabled,
     required this.target,
     required this.forwardToPairedHost,
+    required this.choice,
+    required this.pairedClient,
   });
+
+  /// 替别的设备 / 浏览器扩展 / 游戏串流接收端制卡、遥控本机制卡的输入：不转发、不问去向
+  /// （落卡端就是这台，按它的挖词目标落）。
+  const MiningInputs.landingHere({
+    required this.srsModuleEnabled,
+    required this.target,
+  }) : forwardToPairedHost = false,
+       choice = MiningDestinationChoiceState.chosen,
+       pairedClient = false;
 
   /// 复习模块此刻是否可见（模块开关是整台设备的）。
   final bool srsModuleEnabled;
@@ -101,19 +172,37 @@ class MiningInputs {
   /// 「制卡到已配对设备」是否开着。替别的设备 / 浏览器扩展制卡的主机侧链路恒为 false：
   /// 主机自己就是落卡端，不会再往外转发。
   final bool forwardToPairedHost;
+
+  /// 这台设备有没有选过制卡去向。
+  final MiningDestinationChoiceState choice;
+
+  /// 这台设备此刻是互联 client（「制卡到已配对设备」能起作用，app 侧
+  /// `mineToServerApplies`）。只有 client 才有「交给已配对主机」这个去向可选，也只有它会被问。
+  final bool pairedClient;
 }
 
 /// 唯一的制卡目标解析函数。
 ///
 /// 1. 开着「制卡到已配对设备」→ [PairedHostDestination]（开关承诺的是「卡交给已配对设备」，
 ///    查重与落卡都在主机）；
-/// 2. 复习模块开着且挖词目标 = Fushi 复习 → [ReviewDestination]；
-/// 3. 其余 → [AnkiDestination]。
+/// 2. 互联 client 还没选过去向 → [ChoicePendingDestination]，[ChoicePendingDestination.fallback]
+///    是下面 3 / 4 给出的本机去向；
+/// 3. 复习模块开着且挖词目标 = Fushi 复习 → [ReviewDestination]；
+/// 4. 其余 → [AnkiDestination]。
 MiningDestination resolveMiningDestination(MiningInputs inputs) {
   final bool review =
       inputs.srsModuleEnabled && inputs.target == SrsMiningTarget.srs;
   if (inputs.forwardToPairedHost) {
     return PairedHostDestination(reviewsInFushi: review);
   }
-  return review ? const ReviewDestination() : const AnkiDestination();
+  final MiningDestination local = review
+      ? const ReviewDestination()
+      : const AnkiDestination();
+  if (inputs.pairedClient && inputs.choice.pending) {
+    return ChoicePendingDestination(
+      fallback: local,
+      promptDue: inputs.choice == MiningDestinationChoiceState.promptDue,
+    );
+  }
+  return local;
 }

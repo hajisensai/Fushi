@@ -2312,6 +2312,12 @@ class AnkiErrorCode {
 
   /// 本机找不到 `fushi-anki-sync`（这个平台 / 安装包没带它）。
   static const String syncClientUnavailable = 'ANKI_SYNC_UNAVAILABLE';
+
+  /// A paired client without a local Anki has not chosen where its cards go
+  /// yet, and this entry could not ask (decision pr5045a): out-of-app windows,
+  /// background work and op-catalog calls never open a dialog. The app asks the
+  /// next time it is in front; the card was not saved.
+  static const String miningDestinationUnchosen = 'MINING_DESTINATION_UNCHOSEN';
 }
 
 /// [code] 是不是「复习库在换代途中」一类（[AnkiErrorCode.srsNeedsMigration] 等四个，BUG-5085）。与具体词条无关，

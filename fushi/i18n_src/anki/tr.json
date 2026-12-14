@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Anki'ye bağlanılamadı: bağlantı reddedildi. Anki Masaüstü'nün çalıştığından ve AnkiConnect eklentisinin yüklü olduğundan emin olun.",
   "anki_error_connection_timeout": "Anki'ye bağlanılamadı: bağlantı zaman aşımına uğradı. Sunucu, bağlantı noktası ve güvenlik duvarı ayarlarını kontrol edin.",
   "anki_error_connection_unknown": "Anki'ye aktarılamadı: beklenmeyen bir bağlantı hatası oluştu. Ayrıntılar için hata günlüğüne bakın.",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "Alan eşlemelerinizin hiçbiri seçili not türüyle uyuşmuyor, bu yüzden Anki kartı reddetti. Alanları yeniden eşlemek için Anki ayarları'nı açın veya 'Lapis destesi oluştur' seçeneğini kullanın.",
   "anki_error_first_field_empty": "Seçili not türünün ilk alanı boş ve Anki böyle bir notu kabul etmiyor. Anki ayarları'ndan buna bir alan eşleyin.",
   "anki_error_http": "Anki'ye aktarılamadı: AnkiConnect ile iletişim kurulurken bir HTTP hatası oluştu.",

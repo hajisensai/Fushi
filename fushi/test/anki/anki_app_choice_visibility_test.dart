@@ -37,11 +37,7 @@ class _TargetAppModel extends AppModel {
   // 设置显隐只读 miningDestination（它自己读偏好）；这里用测试可控的目标喂同一个解析器。
   @override
   MiningDestination get miningDestination => resolveMiningDestination(
-    MiningInputs(
-      srsModuleEnabled: true,
-      target: _target,
-      forwardToPairedHost: false,
-    ),
+    MiningInputs.landingHere(srsModuleEnabled: true, target: _target),
   );
 
   void switchTo(SrsMiningTarget target) {

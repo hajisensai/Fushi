@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Verbindung zu Anki fehlgeschlagen: Verbindung abgelehnt. Stelle sicher, dass Anki Desktop läuft und das AnkiConnect-Add-on installiert ist.",
   "anki_error_connection_timeout": "Verbindung zu Anki fehlgeschlagen: Zeitüberschreitung. Prüfe Host, Port und Firewall-Einstellungen.",
   "anki_error_connection_unknown": "Export zu Anki fehlgeschlagen: ein unerwarteter Verbindungsfehler ist aufgetreten. Einzelheiten im Fehlerprotokoll.",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "Keine deiner Feldzuordnungen passt zum ausgewählten Notiztyp, deshalb hat Anki die Karte abgelehnt. Öffne die Anki-Einstellungen, um die Felder neu zuzuordnen, oder verwende „Lapis-Stapel erstellen“.",
   "anki_error_first_field_empty": "Das erste Feld des ausgewählten Notiztyps ist leer, und Anki lehnt eine solche Notiz ab. Ordne ihm in den Anki-Einstellungen ein Feld zu.",
   "anki_error_http": "Export zu Anki fehlgeschlagen: beim Verbinden mit AnkiConnect ist ein HTTP-Fehler aufgetreten.",

@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Could not connect to Anki: connection refused. Make sure Anki Desktop is running and the AnkiConnect add-on is installed.",
   "anki_error_connection_timeout": "Could not connect to Anki: the connection timed out. Check the host, port, and firewall settings.",
   "anki_error_connection_unknown": "Could not export to Anki: an unexpected connection error occurred. See the error log for details.",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "None of your field mappings match the selected note type, so Anki rejected the card. Open Anki settings to re-map the fields, or use 'Create Lapis deck'.",
   "anki_error_first_field_empty": "The first field of the selected note type is empty, and Anki refuses such a note. Map a field to it in Anki settings.",
   "anki_error_http": "Could not export to Anki: an HTTP error occurred while contacting AnkiConnect.",

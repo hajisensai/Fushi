@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "無法連接 Anki：連接被拒絕。請確認 Anki 桌面版正在執行，且已安裝 AnkiConnect 外掛程式。",
   "anki_error_connection_timeout": "無法連接 Anki：連接逾時。請檢查主機、連接埠和防火牆設定。",
   "anki_error_connection_unknown": "無法匯出到 Anki：發生未知的連接錯誤。詳情見錯誤記錄檔。",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "目前的字段映射沒有一個屬於所選的筆記類型，Anki 因此拒收了這張卡。請在「Anki 設定」裡重新映射字段，或使用「建立 Lapis 卡組」。",
   "anki_error_first_field_empty": "所選筆記類型的第一個字段為空，Anki 不接受這樣的卡片。請在「Anki 設定」裡給它映射一個字段。",
   "anki_error_http": "無法匯出到 Anki：連接 AnkiConnect 時發生 HTTP 錯誤。",

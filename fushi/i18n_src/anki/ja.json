@@ -111,6 +111,7 @@
   "anki_error_connection_refused": "Anki に接続できません：接続が拒否されました。Anki デスクトップ版が起動していて、AnkiConnect アドオンがインストールされているか確認してください。",
   "anki_error_connection_timeout": "Anki に接続できません：接続がタイムアウトしました。ホスト・ポート・ファイアウォールの設定を確認してください。",
   "anki_error_connection_unknown": "Anki に書き出せません：予期しない接続エラーが発生しました。詳細はエラーログを確認してください。",
+  "anki_error_destination_unchosen": "This device hasn't chosen where cards go, so this card wasn't saved. Open Fushi to choose, then try again.",
   "anki_error_field_mapping_mismatch": "フィールドマッピングのいずれも選択中のノートタイプと一致しないため、Anki がカードを拒否しました。Anki 設定でフィールドをマッピングし直すか、「Lapis デッキを作成」をお使いください。",
   "anki_error_first_field_empty": "選択中のノートタイプの最初のフィールドが空のため、Anki はこのノートを受け付けません。Anki 設定でフィールドを割り当ててください。",
   "anki_error_http": "Anki に書き出せません：AnkiConnect への接続中に HTTP エラーが発生しました。",

@@ -252,16 +252,10 @@ class _PendingMinesPageState extends ConsumerState<PendingMinesPage>
     unawaited(reload());
   }
 
-  /// 装饰链里的待发队列层。挖词目标 = Fushi 复习时最外层是 SRS 层，队列在它里面
-  /// （切换前攒下的卡仍要补发给 Anki），所以沿 [DelegatingAnkiRepository.inner] 往里找。
-  PendingMiningAnkiRepository? get _repo {
-    BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    while (true) {
-      if (repo is PendingMiningAnkiRepository) return repo;
-      if (repo is! DelegatingAnkiRepository) return null;
-      repo = repo.inner;
-    }
-  }
+  /// 装饰链里的待发队列层（[pendingQueueLayerOf]：挖词目标 = Fushi 复习时最外层是 SRS 层，
+  /// 队列在它里面，切换前攒下的卡仍要补发给 Anki）。
+  PendingMiningAnkiRepository? get _repo =>
+      pendingQueueLayerOf(ref.read(ankiRepositoryProvider));
 
   Future<void> _sendAll() async {
     final PendingMiningAnkiRepository? repo = _repo;

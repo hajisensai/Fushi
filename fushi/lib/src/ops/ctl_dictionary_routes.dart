@@ -1001,10 +1001,9 @@ _RecommendedCatalog _recommendedCatalog(AppModel model, CtlCall call) {
   );
 }
 
-PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) {
-  if (repo is PendingMiningAnkiRepository) return repo;
-  throw const CtlFailure.unsupported('当前制卡链路没有待发队列');
-}
+PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) =>
+    pendingQueueLayerOf(repo) ??
+    (throw const CtlFailure.unsupported('当前制卡链路没有待发队列'));
 
 List<Dictionary> _dictionariesOfType(AppModel model, DictionaryType type) =>
     switch (type) {

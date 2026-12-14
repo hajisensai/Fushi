@@ -479,3 +479,17 @@ enum _SendResult { delivered, opened, failed, unreachable, skipped }
 
 /// [PendingMiningAnkiRepository._sendOne] 的结果与那张卡的制卡结果（跳过时为 null）。
 typedef _Sent = (_SendResult, MineOutcome?);
+
+/// 制卡链 [repo] 里的待发队列层；链上没有（替对端制卡、遥控本机、来源回看）为 null。
+///
+/// 待发队列不一定在最外层：挖词目标 = Fushi 复习时外面是复习层，去向待选时最外是去向选择层
+/// （拍板台 pr5045a）。补发、确认 AnkiMobile 回跳、ctl 的待发队列操作一律经它沿
+/// [DelegatingAnkiRepository.inner] 往里找，不按最外层类型判断。
+PendingMiningAnkiRepository? pendingQueueLayerOf(BaseAnkiRepository repo) {
+  BaseAnkiRepository cur = repo;
+  while (true) {
+    if (cur is PendingMiningAnkiRepository) return cur;
+    if (cur is! DelegatingAnkiRepository) return null;
+    cur = cur.inner;
+  }
+}

@@ -977,6 +977,9 @@ String? localizeAnkiMineError(String? code) {
     // 拍板 lt2wobUYfE：查词弹窗直接点 ✓ 覆写时，「覆写哪些字段」一个都没勾。
     case AnkiErrorCode.overwriteNoFieldsSelected:
       return t.anki_error_overwrite_no_fields_selected;
+    // 拍板台 pr5045a：没选过去向的互联 client、本机没有 Anki，这个入口又没法弹窗问。
+    case AnkiErrorCode.miningDestinationUnchosen:
+      return t.anki_error_destination_unchosen;
     case AnkiErrorCode.syncClientSignedOut:
       return t.anki_error_sync_signed_out;
     case AnkiErrorCode.syncClientUnavailable:
