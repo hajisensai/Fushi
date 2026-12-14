@@ -18,7 +18,7 @@ void main() {
     final int background = source.indexOf('_trackBackgroundMine(');
     expect(background, greaterThan(0), reason: '后台落卡分支不见了');
     final int queuedReturn = source.indexOf(
-      'return const MinePopupResult.queued();',
+      'return MinePopupResult.queuedLanding(landedMine);',
       background,
     );
     expect(queuedReturn, greaterThan(background));
@@ -44,7 +44,7 @@ void main() {
     ).readAsStringSync();
     final int background = source.indexOf('_trackBackgroundMine(');
     final int queuedReturn = source.indexOf(
-      'return const MinePopupResult.queued();',
+      'return MinePopupResult.queuedLanding(landedMine);',
       background,
     );
     final String branch = source.substring(background, queuedReturn);
@@ -69,6 +69,54 @@ void main() {
       reason: '每次后台写入领一个代号',
     );
     expect(branch, contains('overwriteAddId,'), reason: '结算时带上这次写入的代号');
+  });
+
+  // 回给弹窗的「已加入」带着落地结局（查词事件据此关联落地的卡）。那个结局经
+  // [MinePopupResult.queuedLanding] 收成「永不抛」，错误只走 _trackBackgroundMine 这一条链报告与重试；
+  // 落地 future 的成功分支与出错分支都要先结算排队的覆盖，通知弹窗仍只在卡真进了 Anki 时发。
+  test('后台落卡：落地结局交给弹窗时不抛，结算与通知各在原位', () {
+    final String source = File(
+      'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
+    ).readAsStringSync();
+    final int landedAt = source.indexOf(
+      'final Future<MinePopupResult> landedMine = job.then<MinePopupResult>(',
+    );
+    expect(landedAt, greaterThan(0), reason: '落地结局 landedMine 不见了');
+    final int track = source.indexOf('_trackBackgroundMine(', landedAt);
+    expect(track, greaterThan(landedAt));
+    final String landing = source.substring(landedAt, track);
+    expect(
+      RegExp(
+        r'landed = land\(res\);\s*\} on Object catch \(error\) \{\s*settleFailed\(error\);',
+      ).hasMatch(landing),
+      isTrue,
+      reason: '成功分支里 land 抛错要先结算',
+    );
+    expect(
+      RegExp(
+        r'onError: \(Object error, StackTrace stack\) \{\s*settleFailed\(error\);',
+      ).hasMatch(landing),
+      isTrue,
+      reason: '出错分支要先结算',
+    );
+    final int ret = source.indexOf(
+      'return MinePopupResult.queuedLanding(landedMine);',
+      track,
+    );
+    expect(ret, greaterThan(track), reason: '弹窗拿到的必须是 queuedLanding（永不抛的落地结局）');
+    final String tracked = source.substring(track, ret);
+    expect(
+      tracked,
+      contains('landedMine.then('),
+      reason: '错误由 _trackBackgroundMine 那条链接住',
+    );
+    expect(
+      RegExp(
+        r"if \(landed\.ankiConnect\) \{\s*MinedStateSignal\.instance\.notifyWord\(",
+      ).hasMatch(tracked),
+      isTrue,
+      reason: '只有卡真进了 Anki 才通知弹窗',
+    );
   });
 
   test('迟到的覆盖请求按那次写入的结局回 settled，而不是一律说「还在写入」', () {

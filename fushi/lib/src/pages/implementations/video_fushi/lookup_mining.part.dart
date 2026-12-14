@@ -1298,8 +1298,8 @@ extension _VideoLookupMining on _VideoFushiPageState {
     }
 
     // 后台 / 看完再制卡：弹窗不陪着等。结局（成功 / 暂存 / 失败）在落地时由 OSD 报告。
-    // 落地结果单独留一份：回给弹窗的「已加入」带着它（[MinePopupResult.queued] 的 landed），
-    // 查词事件据此把落地的卡关联到发起它的那次查词。
+    // 落地结果单独留一份：回给弹窗的「已加入」带着它（[MinePopupResult.queuedLanding]，出错时映射成失败
+    // 结果、永不抛），查词事件据此把落地的卡关联到发起它的那次查词；错误本身走 _trackBackgroundMine 报告与重试。
     final Future<MinePopupResult> landedMine = job.then<MinePopupResult>(
       (ImmersionMiningResult res) {
         final MinePopupResult landed;
@@ -1341,7 +1341,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       }),
       retry: retry,
     );
-    return MinePopupResult.queued(landed: landedMine);
+    return MinePopupResult.queuedLanding(landedMine);
   }
 
   /// 一张视频卡落地后的收尾（OSD / 统计），等待与后台两条路共用。后台路径上页面可能
