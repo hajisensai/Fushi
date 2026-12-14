@@ -254,18 +254,21 @@ Future<shelf.Response> _list(
       }
     }
   }
-  final ({List<TorrentSnapshot> mine, List<TorrentSnapshot> held})?
-  found = await engine
-      .withBackend<({List<TorrentSnapshot> mine, List<TorrentSnapshot> held})>(
+  final ({List<TorrentSnapshot> mine, List<String> held})? found = await engine
+      .withBackend<({List<TorrentSnapshot> mine, List<String> held})>(
         (TorrentBackend b) async => (
           mine: await b.listTorrents(
             category: category == null || category.isEmpty ? null : category,
             hashes: wanted,
           ),
-          // 「有没有」不看分类：别人的那颗在哪个分类下都是有。
-          held: others.isEmpty
-              ? const <TorrentSnapshot>[]
-              : await b.listTorrents(hashes: others),
+          // 「有没有」只问 TorrentBackend.torrentPresence 这一个判据（不看分类：别人的那颗
+          // 在哪个分类下都是有）。host 自己的后端列的就是引擎本身，答 present / absent。
+          held: <String>[
+            for (final String h in others)
+              if (await b.torrentPresence(h)
+                  case TorrentPresence.present || TorrentPresence.heldElsewhere)
+                h,
+          ],
         ),
       );
   if (found == null) return _unavailable();
@@ -274,11 +277,7 @@ Future<shelf.Response> _list(
       for (final TorrentSnapshot s in found.mine)
         if (wanted.contains(s.hash.toLowerCase())) torrentSnapshotToWire(s),
     ],
-    if (named)
-      kTorrentListHeldElsewhereKey: <String>[
-        for (final TorrentSnapshot s in found.held)
-          if (others.contains(s.hash.toLowerCase())) s.hash.toLowerCase(),
-      ]..sort(),
+    if (named) kTorrentListHeldElsewhereKey: found.held..sort(),
   });
 }
 
