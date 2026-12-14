@@ -1117,8 +1117,11 @@ class BackupRestoreService {
       final File sidecar = File(
         AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
       );
+      // 上一次覆盖导入没走到提交点（失败后的现场）：当场按启动恢复的同一套逻辑收尾。
+      // 已提交、只差回灌的那种要在开库前由启动恢复做完，此时活库开着，不能在这里重放。
+      await _abandonUncommittedRestore(dbDirectory);
       if (sidecar.existsSync()) {
-        throw StateError('Previous restore is still pending');
+        throw const RestoreRecoveryPendingException();
       }
       await _deleteDbFileSet(stagedDbPath);
       final _BackupBlobPaths blobPaths;
@@ -1666,9 +1669,11 @@ class BackupRestoreService {
           );
         }
       } finally {
-        // 主库与暂存文件同目录，rename 是唯一提交点。写标记后如 rename 失败，
-        // 不能清除暂存文件，否则启动时会把失败误判为已提交。
-        if (!sidecar.existsSync()) {
+        // 主库与暂存文件同目录，rename 是唯一提交点：暂存主库还在 = 没提交，撤标记、清暂存与
+        // 换库前快照（[_abandonUncommittedRestore]），下一次导入不必等重启。已提交但标记还在
+        // （回灌没做完）的现场原样留给启动恢复。
+        if (!await _abandonUncommittedRestore(dbDirectory) &&
+            !sidecar.existsSync()) {
           await _cleanRestoreStaging(dbDirectory);
         }
       }
@@ -2770,6 +2775,28 @@ class BackupRestoreService {
     await _discardStagedSrsLibrary(dbDirectory);
   }
 
+  /// 覆盖导入没走到提交点（暂存主库还在 = 主库 rename 没发生）的收尾：先撤标记、后清暂存，
+  /// 即使清到一半再次退出，也绝不会把这个复习计划重放到旧主库；换库前快照
+  /// （[AppStorageArea.preRestoreSnapshot]，整份主库的拷贝）一并删掉——没提交时活库就是本机库，
+  /// 快照已没有用途。导入的 finally、下一次导入之前与启动恢复共用这一处。
+  /// 返回 false = 现场不是「未提交」（没有暂存主库），什么都没动。
+  static Future<bool> _abandonUncommittedRestore(String dbDirectory) async {
+    if (!File(
+      AppStorageArea.restoreSourceDatabase.pathUnder(dbDirectory),
+    ).existsSync()) {
+      return false;
+    }
+    final File sidecar = File(
+      AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
+    );
+    if (sidecar.existsSync()) await sidecar.delete();
+    await _cleanRestoreStaging(dbDirectory);
+    await _deleteDbFileSet(
+      AppStorageArea.preRestoreSnapshot.pathUnder(dbDirectory),
+    );
+    return true;
+  }
+
   /// Finish a pending import at startup, before any sync code reads prefs.
   /// Handles both: (a) re-applying device-local sync prefs if a full-restore
   /// import crashed mid-way; (b) restoring this device's settings layer for a
@@ -2783,15 +2810,7 @@ class BackupRestoreService {
     final String localLayerPath = AppStorageArea.restoreLocalLayer.pathUnder(
       dbDirectory,
     );
-    if (File(
-      AppStorageArea.restoreSourceDatabase.pathUnder(dbDirectory),
-    ).existsSync()) {
-      // 暂存主库还在，rename 尚未提交。必须先撤销标记，后清暂存：
-      // 即使清到一半再次退出，也绝不会将这个复习计划重放到旧主库。
-      if (sidecar.existsSync()) await sidecar.delete();
-      await _cleanRestoreStaging(dbDirectory);
-      return;
-    }
+    if (await _abandonUncommittedRestore(dbDirectory)) return;
     if (!sidecar.existsSync()) {
       await _cleanRestoreStaging(dbDirectory);
       return;

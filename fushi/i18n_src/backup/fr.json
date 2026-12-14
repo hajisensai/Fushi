@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "L’importation avec écrasement a remplacé votre bibliothèque. La bibliothèque, la progression de lecture et les statistiques d’avant l’importation sont conservées dans un instantané ($size) jusqu’au $date, puis supprimées automatiquement. Si l’écrasement était une erreur, restaurez-les depuis $path ; vous pouvez aussi y supprimer l’instantané dès maintenant pour libérer de l’espace.",
   "backup_overwrite_snapshot_notice_open": "Ouvrir Récupérer la bibliothèque",
   "backup_overwrite_snapshot_notice_title": "Bibliothèque précédente conservée en instantané",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Cette sauvegarde nécessite une version plus récente de l'application (schéma $version). Veuillez d'abord mettre à jour.",
   "backup_srs_merge_confirm": "Les données de révision de cette sauvegarde proviennent d'une autre bibliothèque de révision, ou apportent d'anciens ID de profil ou appareils que cette bibliothèque ne connaît pas encore. La fusion les intègre à cette bibliothèque, et tous les appareils synchroniseront ensuite la bibliothèque fusionnée. Ne continuez que si la sauvegarde vous appartient.",
   "backup_srs_merge_confirm_ok": "Fusionner aussi les données de révision",

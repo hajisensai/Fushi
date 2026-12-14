@@ -406,6 +406,11 @@ void main() {
         expect(marker.existsSync(), isFalse);
         expect(staged.existsSync(), isFalse);
         expect(srsDir.existsSync(), isFalse);
+        expect(
+          File(AppStorageArea.preRestoreSnapshot.pathUnder(dir)).existsSync(),
+          isFalse,
+          reason: committed ? '已提交：换库前快照转成覆盖前快照保留' : '未提交：活库就是本机库，整份主库的快照没有用途',
+        );
         await onTarget(dir, (FushiDatabase db, SrsStorage srs) async {
           final String uid = (await uidOfName(db, '日语'))!;
           expect(uid, committed ? incoming.uid : local.uid);
@@ -417,6 +422,57 @@ void main() {
       }
     });
   }
+
+  test('同一会话里上一次覆盖导入没走到提交点：下一次导入当场收尾后照常进行，不要求重启', () async {
+    final e = await exportAll();
+    final String dbDir = await seedTarget(withLocalNote: true);
+    // 换库前失败留下的现场：标记、暂存主库、换库前快照都在。
+    await File(
+      AppStorageArea.mainDatabase.pathUnder(dbDir),
+    ).copy(AppStorageArea.restoreSourceDatabase.pathUnder(dbDir));
+    await File(
+      AppStorageArea.mainDatabase.pathUnder(dbDir),
+    ).copy(AppStorageArea.preRestoreSnapshot.pathUnder(dbDir));
+    await File(
+      AppStorageArea.restorePendingMarker.pathUnder(dbDir),
+    ).writeAsString(jsonEncode(<String, Object?>{'mode': 'settings'}));
+
+    await BackupRestoreService.restoreBackup(
+      dbDirectory: dbDir,
+      zipPath: e.zip,
+    );
+    expect(
+      File(AppStorageArea.restorePendingMarker.pathUnder(dbDir)).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(AppStorageArea.restoreSourceDatabase.pathUnder(dbDir)).existsSync(),
+      isFalse,
+    );
+  });
+
+  test('上一次覆盖导入已提交、只差启动回灌：新的导入动文件之前拒绝，给出有类型的原因', () async {
+    final e = await exportAll();
+    final String dbDir = await seedTarget(withLocalNote: true);
+    final File marker = File(
+      AppStorageArea.restorePendingMarker.pathUnder(dbDir),
+    );
+    await marker.writeAsString(
+      jsonEncode(<String, Object?>{'mode': 'settings'}),
+    );
+    final List<int> before = File(
+      AppStorageArea.mainDatabase.pathUnder(dbDir),
+    ).readAsBytesSync();
+    await expectLater(
+      BackupRestoreService.restoreBackup(dbDirectory: dbDir, zipPath: e.zip),
+      throwsA(isA<RestoreRecoveryPendingException>()),
+    );
+    expect(marker.existsSync(), isTrue);
+    expect(
+      File(AppStorageArea.mainDatabase.pathUnder(dbDir)).readAsBytesSync(),
+      orderedEquals(before),
+    );
+  });
 
   test('覆盖还原（档案来自备份）：复习数据逐表与源一致；本机原来的 srs4.db 改名留作回退、逐字节原样', () async {
     final e = await exportAll();

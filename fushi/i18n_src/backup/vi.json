@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "Lần nhập ghi đè đã thay thế thư viện của bạn. Thư viện, tiến độ đọc và thống kê trước khi nhập được giữ trong một bản chụp ($size) đến $date, sau đó tự động bị xóa. Nếu ghi đè là nhầm lẫn, hãy khôi phục tại $path; bạn cũng có thể xóa bản chụp ở đó ngay để giải phóng dung lượng.",
   "backup_overwrite_snapshot_notice_open": "Mở Khôi phục thư viện",
   "backup_overwrite_snapshot_notice_title": "Thư viện trước đó đã được giữ lại dưới dạng bản chụp",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Bản sao lưu này cần phiên bản ứng dụng mới hơn (schema $version). Vui lòng cập nhật trước.",
   "backup_srs_merge_confirm": "Dữ liệu ôn tập của bản sao lưu này đến từ một thư viện ôn tập khác, hoặc mang theo ID hồ sơ cũ hay thiết bị mà thư viện này chưa biết. Gộp sẽ đưa chúng vào thư viện này, và từ đó mọi thiết bị sẽ đồng bộ thư viện đã gộp. Chỉ tiếp tục nếu bản sao lưu là của bạn.",
   "backup_srs_merge_confirm_ok": "Gộp cả dữ liệu ôn tập",
