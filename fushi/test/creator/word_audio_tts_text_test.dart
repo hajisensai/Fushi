@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupEntryMatchedText;
+    show WordAudioRequest;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show DictionaryEntry;
 
 /// 反馈 WJFhjUGaTn：英语习惯表达词头带替换写法（`quite a/the something`）时，单词
@@ -91,27 +91,63 @@ void main() {
     });
   });
 
-  group('lookupEntryMatchedText', () {
+  // BUG-5945：读音只有是假名 / 谚文时才念；中文词典的拼音 / 注音 / 粤拼、IPA、罗马字
+  // 是给人看的转写，TTS 拿到会照拉丁字母念（搶 → 「qiǎng」），一律改念词头。
+  group('wordAudioTtsText：读音是转写时念词头（BUG-5945）', () {
+    test('中文：拼音 / 注音 / 粤拼读音 → 念汉字词头', () {
+      expect(wordAudioTtsText(expression: '搶', reading: 'qiǎng'), '搶');
+      expect(wordAudioTtsText(expression: '抢劫', reading: 'qiǎng jié'), '抢劫');
+      expect(wordAudioTtsText(expression: '搶', reading: 'ㄑㄧㄤˇ'), '搶');
+      expect(wordAudioTtsText(expression: '搶', reading: 'coeng2'), '搶');
+    });
+
+    test('中文：弹窗把空读音补成词头时念词头', () {
+      expect(wordAudioTtsText(expression: '搶', reading: '搶'), '搶');
+    });
+
+    test('日语：假名读音照旧念读音（含片假名、长音）', () {
+      expect(wordAudioTtsText(expression: '漢字', reading: 'かんじ'), 'かんじ');
+      expect(wordAudioTtsText(expression: '珈琲', reading: 'コーヒー'), 'コーヒー');
+      expect(wordAudioTtsText(expression: 'かな', reading: 'かな'), 'かな');
+    });
+
+    test('韩语：谚文读音念读音（汉字词头），谚文词头无读音念词头', () {
+      expect(wordAudioTtsText(expression: '漢字', reading: '한자'), '한자');
+      expect(wordAudioTtsText(expression: '사랑', reading: ''), '사랑');
+      // 读音若是罗马字（romaja）同样是转写，念谚文词头。
+      expect(wordAudioTtsText(expression: '사랑', reading: 'sarang'), '사랑');
+    });
+
+    test('IPA 读音念词头', () {
+      expect(wordAudioTtsText(expression: 'run', reading: '/rʌn/'), 'run');
+    });
+  });
+
+  group('WordAudioRequest.matchedTextOf', () {
     test('取 extra JSON 里的 matched', () {
       final DictionaryEntry entry = DictionaryEntry(
         word: 'quite a/the something',
         extra: jsonEncode(<String, Object?>{'matched': 'quite some'}),
       );
-      expect(lookupEntryMatchedText(entry), 'quite some');
+      expect(WordAudioRequest.matchedTextOf(entry), 'quite some');
     });
 
     test('extra 为空 / 不是对象 / 不是 JSON / 没有 matched 时为空串', () {
-      expect(lookupEntryMatchedText(DictionaryEntry(word: 'x')), '');
+      expect(WordAudioRequest.matchedTextOf(DictionaryEntry(word: 'x')), '');
       expect(
-        lookupEntryMatchedText(DictionaryEntry(word: 'x', extra: '[1]')),
+        WordAudioRequest.matchedTextOf(
+          DictionaryEntry(word: 'x', extra: '[1]'),
+        ),
         '',
       );
       expect(
-        lookupEntryMatchedText(DictionaryEntry(word: 'x', extra: '{oops')),
+        WordAudioRequest.matchedTextOf(
+          DictionaryEntry(word: 'x', extra: '{oops'),
+        ),
         '',
       );
       expect(
-        lookupEntryMatchedText(
+        WordAudioRequest.matchedTextOf(
           DictionaryEntry(word: 'x', extra: jsonEncode(<String, Object?>{})),
         ),
         '',

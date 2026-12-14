@@ -4,13 +4,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/platform/widget_progress.dart';
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show ServerContinueCandidate;
 import 'package:fushi/src/utils/net/app_http_image.dart'
     show AppImageCacheManager;
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// Longest edge of a widget cover file, in pixels.
 const int kWidgetCoverMaxEdge = 512;
@@ -36,9 +37,8 @@ class WidgetCoverCache {
     final Directory dir =
         _directoryOverride ??
         Directory(
-          p.join(
-            (await getApplicationSupportDirectory()).path,
-            'widget_covers',
+          AppStorageArea.widgetCovers.pathUnder(
+            (await AppPaths.platformSupportRootDirectory()).path,
           ),
         );
     if (!dir.existsSync()) await dir.create(recursive: true);

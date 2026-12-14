@@ -12,6 +12,7 @@ import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
 import 'package:fushi_engine/media/audiobook/audiobook_text_coverage.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/real_until.dart';
 
 /// 永不结束的转录（取消时按契约抛 Cancelled），让任务停在 running。
 class _HangingTranscriber implements AudiobookTranscriber {
@@ -174,9 +175,10 @@ void main() {
       await queue.enqueue(audioPaths: <String>['/a/01.mp3'], title: 'Running');
       await queue.enqueue(audioPaths: <String>['/b/01.mp3'], title: 'Waiting');
       // 让第一本进入 running。
-      for (int i = 0; i < 50 && queue.jobs.first.progress == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => queue.jobs.first.progress != null,
+        what: 'queue.jobs.first.progress != null',
+      );
     });
 
     List<DownloadTaskEntry> entries = const <DownloadTaskEntry>[];
@@ -256,9 +258,7 @@ void main() {
     queue.addListener(onChange);
     await tester.runAsync(() async {
       await running.actions.cancel!();
-      for (int i = 0; i < 200 && !terminalNotified; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(() => terminalNotified, what: 'terminalNotified');
     });
     queue.removeListener(onChange);
     expect(terminalNotified, isTrue);

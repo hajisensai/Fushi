@@ -8,7 +8,7 @@
 /// 源（[BookScrapeSource]）：Bangumi（中文书 / 轻小说 / 漫画条目最全，免 API key）、
 /// DLsite（同人 / 商业的音声 ASMR、漫画、小说；有声书最常见的来源）、MangaBaka（漫画 /
 /// 轻小说系列，原图分辨率高、带每卷封面；数据 CC BY-NC-SA 4.0，展示处必须署名），以及书目类四源
-/// （协议层在 `fushi_engine/media/metadata/books/`）：AniList 轻小说（免 key，带横幅图）、
+/// （协议层在 `fushi_engine/media/metadata/books/`）：AniList 轻小说与漫画（免 key，带横幅图）、
 /// openBD（只按 ISBN）、NDL Search（国立国会図書館，按书名 / ISBN）、楽天ブックス（要用户
 /// 自己的 applicationId + accessKey，设备本地），以及给「以有声书导入的歌曲」用的 iTunes
 /// 歌曲源（专辑封面，免 key，见 `itunes_music.dart`）。接口按候选中间表示
@@ -20,11 +20,15 @@ import 'dart:convert';
 import 'package:fushi/src/media/metadata/bangumi_api_client.dart';
 import 'package:fushi/src/media/metadata/bangumi_cover_url.dart';
 import 'package:fushi_engine/media/metadata/book_art/bangumi_tankobon.dart'
-    show seriesFirst;
+    show bangumiInfoboxAuthors, seriesFirst;
 import 'package:fushi_engine/media/metadata/book_art/book_art_plan.dart'
-    show pickMangaBakaVolumeImages;
-import 'package:fushi_engine/media/metadata/books/anilist_novels.dart';
+    show listMangaBakaBanners, pickMangaBakaVolumeImages;
+import 'package:fushi_engine/media/metadata/books/anilist_books.dart';
+import 'package:fushi_engine/models/content_language.dart'
+    show contentLanguageKey;
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart';
+import 'package:fushi_engine/media/metadata/books/book_search_query.dart'
+    show BookSearchGranularity;
 import 'package:fushi_engine/media/metadata/books/itunes_music.dart';
 import 'package:fushi_engine/media/metadata/books/ndl_search.dart';
 import 'package:fushi_engine/media/metadata/books/openbd.dart';
@@ -61,6 +65,20 @@ enum BookScrapeSource {
 
   /// 要用户自己的凭据（没填就不可用）。
   bool get needsCredentials => this == BookScrapeSource.rakuten;
+
+  /// 按书名搜时的条目粒度（决定搜索词怎么改写，见 `bookSearchQueries`）：
+  /// MangaBaka 系列 / AniList media 是整部系列；Bangumi 单行本 / NDL / 楽天按卷；
+  /// DLsite（作品编号）/ openBD（ISBN）/ iTunes（歌名）不改写（null）。
+  BookSearchGranularity? get searchGranularity => switch (this) {
+    BookScrapeSource.mangabaka ||
+    BookScrapeSource.anilist => BookSearchGranularity.series,
+    BookScrapeSource.bangumi ||
+    BookScrapeSource.ndl ||
+    BookScrapeSource.rakuten => BookSearchGranularity.volume,
+    BookScrapeSource.dlsite ||
+    BookScrapeSource.openbd ||
+    BookScrapeSource.itunes => null,
+  };
 
   /// 按 wire 名（`bangumi` / `dlsite` / `mangabaka` / `anilist` / `openbd` / `ndl` /
   /// `rakuten` / `itunes`）解析。
@@ -117,7 +135,35 @@ class BookScrapeCandidate {
     this.bannerUrl,
     this.coverHeaders,
     this.pageUrl,
+    this.format,
   });
+
+  /// 本系列候选换成某一卷的封面（MangaBaka 卷封面网格选中一卷时的结果）：封面地址与
+  /// 卷号取那一卷，其余条目资料（简介 / 评分 / 标签 / 背景）沿用系列。
+  BookScrapeCandidate forVolume(BookVolumeCover cover) => BookScrapeCandidate(
+    subjectId: subjectId,
+    title: title,
+    coverUrl: cover.url,
+    source: source,
+    originalTitle: originalTitle,
+    author: author,
+    year: year,
+    summary: summary,
+    isAdult: isAdult,
+    date: date,
+    rating: rating,
+    ratingCount: ratingCount,
+    tags: tags,
+    backdropUrl: backdropUrl,
+    publisher: publisher,
+    series: series,
+    volume: cover.label,
+    isbn: isbn,
+    bannerUrl: bannerUrl,
+    coverHeaders: coverHeaders,
+    pageUrl: pageUrl,
+    format: format,
+  );
 
   /// 书目源的 [BookCatalogRecord] → 候选；无封面返回 null。
   static BookScrapeCandidate? fromCatalog(
@@ -146,6 +192,7 @@ class BookScrapeCandidate {
       backdropUrl: r.bannerUrl,
       coverHeaders: r.coverHeaders,
       pageUrl: r.pageUrl,
+      format: r.format,
     );
   }
 
@@ -155,6 +202,9 @@ class BookScrapeCandidate {
 
   /// 候选来自哪个源。
   final BookScrapeSource source;
+
+  /// 形态（轻小说 / 漫画 / 韩漫 / 国漫 / 短篇，AniList 给）；其余源为 null。
+  final BookCatalogFormat? format;
 
   /// 展示用主标题（优先中文名）。
   final String title;
@@ -390,7 +440,8 @@ class BookMetadataScraper {
     return work == null ? null : mapDlsiteWork(work);
   }
 
-  /// AniList 按名搜轻小说（format NOVEL）。[includeNsfw] 为 false 时服务端就排除
+  /// AniList 按名搜（轻小说、漫画都搜，候选带 [BookScrapeCandidate.format]）。
+  /// [includeNsfw] 为 false 时服务端就排除
   /// isAdult 条目，一页名额不被它们占掉。
   Future<List<BookScrapeCandidate>> searchAniList(
     String keyword, {
@@ -398,7 +449,7 @@ class BookMetadataScraper {
     bool includeNsfw = false,
   }) => _catalogList(
     BookScrapeSource.anilist,
-    () => AniListNovelClient(
+    () => AniListBookClient(
       _catalog,
     ).search(keyword, limit: limit, includeAdult: includeNsfw),
   );
@@ -453,7 +504,7 @@ class BookMetadataScraper {
     final BookCatalogRecord? record;
     try {
       record = switch (source) {
-        BookScrapeSource.anilist => await AniListNovelClient(
+        BookScrapeSource.anilist => await AniListBookClient(
           _catalog,
         ).fetchById(id),
         BookScrapeSource.openbd => await OpenBdClient(_catalog).fetchByIsbn(id),
@@ -548,19 +599,29 @@ class BookMetadataScraper {
     }
   }
 
-  /// MangaBaka 系列 [seriesId] 的日文版每卷封面（每卷一张：常规版、安全分级优先，再比
-  /// 面积），按卷号升序。失败抛 [BookScrapeException]。
-  Future<List<BookVolumeCover>> fetchMangaBakaVolumeCovers(
-    String seriesId,
-  ) async {
+  /// MangaBaka 系列 [seriesId] 的每卷封面（每卷一张：常规版、安全分级优先，再比
+  /// 面积），按卷号升序。[language] 是书的版本语言（`zh` / `zh-TW` / `ko`…，空 = 日文
+  /// 版）：先挑这个语言的封面，一张都没有再回落日文版（BUG-5287 同一判据）；返回
+  /// 实际用的语言（主子标签）。失败抛 [BookScrapeException]。
+  Future<BookVolumeCoverSet> fetchMangaBakaVolumeCoverSet(
+    String seriesId, {
+    String language = '',
+  }) async {
     final int? id = int.tryParse(seriesId.trim());
-    if (id == null) return const <BookVolumeCover>[];
+    final String wanted = contentLanguageKey(language).isEmpty
+        ? 'ja'
+        : contentLanguageKey(language);
+    if (id == null) {
+      return (covers: const <BookVolumeCover>[], language: wanted);
+    }
     final List<MangaBakaImage> images;
     try {
+      // 日文版按源站语言过滤取（一页就够）；别的语言要连 `zh-tw` / `zh-hk` 这类
+      // 地区子标签一起认，取全部语言后本地按主子标签挑（与批量刮削同一做法）。
       images = await _mangaBaka.fetchSeriesImages(
         id,
         type: 'volume',
-        language: 'ja',
+        language: wanted == 'ja' ? 'ja' : null,
       );
     } on MangaBakaException catch (e) {
       throw BookScrapeException(
@@ -568,23 +629,61 @@ class BookMetadataScraper {
         statusCode: e.statusCode,
       );
     }
-    final List<BookVolumeCover> out = <BookVolumeCover>[
-      for (final MapEntry<num, MangaBakaImage> e in pickMangaBakaVolumeImages(
-        images,
-      ).entries)
-        BookVolumeCover(
-          volume: e.key,
-          label: e.value.index,
-          url: e.value.raw.url,
-          width: e.value.raw.width,
-          height: e.value.raw.height,
-          thumbnailUrl: e.value.thumbnailUrl,
+    for (final String lang in <String>{wanted, 'ja'}) {
+      final List<BookVolumeCover> out = <BookVolumeCover>[
+        for (final MapEntry<num, MangaBakaImage> e in pickMangaBakaVolumeImages(
+          images,
+          language: lang,
+        ).entries)
+          BookVolumeCover(
+            volume: e.key,
+            label: e.value.index,
+            url: e.value.raw.url,
+            width: e.value.raw.width,
+            height: e.value.raw.height,
+            thumbnailUrl: e.value.thumbnailUrl,
+          ),
+      ];
+      if (out.isEmpty) continue;
+      out.sort(
+        (BookVolumeCover a, BookVolumeCover b) => a.volume.compareTo(b.volume),
+      );
+      return (covers: out, language: lang);
+    }
+    return (covers: const <BookVolumeCover>[], language: wanted);
+  }
+
+  /// [fetchMangaBakaVolumeCoverSet] 只要封面列表。
+  Future<List<BookVolumeCover>> fetchMangaBakaVolumeCovers(
+    String seriesId, {
+    String language = '',
+  }) async =>
+      (await fetchMangaBakaVolumeCoverSet(seriesId, language: language)).covers;
+
+  /// MangaBaka 系列 [seriesId] 能当横幅的**全部**图（[listMangaBakaBanners] 同一组
+  /// 判据，按面积降序；「横幅…」面板的在线候选）。id 不是数字为空表；失败抛
+  /// [BookScrapeException]。
+  Future<List<BookBannerImage>> fetchMangaBakaBanners(String seriesId) async {
+    final int? id = int.tryParse(seriesId.trim());
+    if (id == null) return const <BookBannerImage>[];
+    final List<MangaBakaImage> images;
+    try {
+      images = await _mangaBaka.fetchSeriesImages(id, type: 'banner');
+    } on MangaBakaException catch (e) {
+      throw BookScrapeException(
+        'MangaBaka banners ${e.message}',
+        statusCode: e.statusCode,
+      );
+    }
+    return <BookBannerImage>[
+      for (final MangaBakaImage image in listMangaBakaBanners(images))
+        BookBannerImage(
+          url: image.raw.url,
+          width: image.raw.width,
+          height: image.raw.height,
+          thumbnailUrl: image.thumbnailUrl,
         ),
     ];
-    out.sort(
-      (BookVolumeCover a, BookVolumeCover b) => a.volume.compareTo(b.volume),
-    );
-    return out;
   }
 
   /// 关闭内部 client（若为默认自建）。
@@ -594,6 +693,27 @@ class BookMetadataScraper {
     if (_ownsMangaBaka) _mangaBaka.close();
     if (_ownsCatalog) _catalog.close();
   }
+}
+
+/// 一部系列的每卷封面 + 实际用的版本语言（主子标签，`ja` / `zh` / `ko`…；与书的
+/// 语言不同 = 本语言没有卷封面、回落了日文版）。
+typedef BookVolumeCoverSet = ({List<BookVolumeCover> covers, String language});
+
+/// 一张在线横幅（MangaBaka 系列横幅；[fetchMangaBakaBanners] 的结果）。
+class BookBannerImage {
+  const BookBannerImage({
+    required this.url,
+    this.width,
+    this.height,
+    this.thumbnailUrl,
+  });
+
+  final String url;
+  final int? width;
+  final int? height;
+
+  /// 源站缩略图（面板预览用）；没有时预览退回 [url]。
+  final String? thumbnailUrl;
 }
 
 /// 一卷封面（MangaBaka 每卷封面网格用）。
@@ -635,6 +755,13 @@ BookScrapeCandidate? mapMangaBakaSeries(MangaBakaSeries series) {
     source: BookScrapeSource.mangabaka,
     originalTitle: series.title != series.displayTitle ? series.title : null,
     author: creators.isEmpty ? null : creators.join(', '),
+    year: series.year,
+    date: series.startDate,
+    summary: series.description,
+    rating: series.rating,
+    tags: <String>[
+      for (final String g in series.genres) mangaBakaGenreLabel(g),
+    ],
     isAdult: series.isAdult,
     pageUrl: series.canonicalUrl,
   );
@@ -746,11 +873,15 @@ BookScrapeCandidate? mapBookSubject(Map<String, Object?> subject) {
   final String? id = _nonEmptyString(subject['id']?.toString());
   if (id == null) return null; // 没 id 无法定位条目详情页。
 
+  // 搜索结果与条目详情都带 infobox：作者从这里取（BUG-5390：以前不取，库管家认对了
+  // 只缺作者的漫画也写不进作者）。
+  final List<String> authors = bangumiInfoboxAuthors(subject['infobox']);
   return BookScrapeCandidate(
     subjectId: id,
     title: title,
     coverUrl: coverUrl,
     originalTitle: originalTitle,
+    author: authors.isEmpty ? null : authors.join(', '),
     year: _yearFromDate(_nonEmptyString(subject['date'])),
     summary: _nonEmptyString(subject['summary']),
     date: _nonEmptyString(subject['date']),

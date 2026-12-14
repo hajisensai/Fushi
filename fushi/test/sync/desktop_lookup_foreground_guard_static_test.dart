@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/src/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/scan_scale.dart';
 
@@ -61,14 +64,11 @@ void main() {
       final RegExp foregroundCall = RegExp(r'windowManager\.(show|focus)\s*\(');
       final List<String> offenders = <String>[];
       int scanned = 0;
-      for (final File entity in Directory(
-        'lib/src',
-      ).listSync(recursive: true).whereType<File>()) {
-        if (!entity.path.endsWith('.dart')) continue;
+      for (final SourceFile entity in dartSourcesUnder('lib/src')) {
         scanned++;
-        final String normalized = entity.path.replaceAll('\\', '/');
+        final String normalized = entity.path;
         // 先剥除注释，只对真实代码跑守卫正则——文档/行/块注释里的示例文字不算违规。
-        final String source = stripDartComments(entity.readAsStringSync());
+        final String source = stripDartComments(entity.text);
         if (!foregroundCall.hasMatch(source)) continue;
         if (!normalized.endsWith('sync/desktop_lookup_service.dart')) {
           offenders.add(normalized);
@@ -226,7 +226,7 @@ void main() {
     () {
       final String cpp = read('windows/runner/flutter_window.cpp');
       expect(
-        cpp.contains('clearTaskbarFlash'),
+        cpp.contains('void FlutterWindow::WindowClearTaskbarFlash('),
         isTrue,
         reason: 'native caption channel must handle clearTaskbarFlash.',
       );
@@ -241,7 +241,9 @@ void main() {
         reason: 'clearing the flash must use FLASHW_STOP.',
       );
       // The clear must operate on the main window handle (GetHandle()).
-      final int branch = cpp.indexOf('clearTaskbarFlash');
+      final int branch = cpp.indexOf(
+        'void FlutterWindow::WindowClearTaskbarFlash(',
+      );
       final int flash = cpp.indexOf('FlashWindowEx', branch);
       expect(branch, isNonNegative);
       expect(flash, isNonNegative);
@@ -256,18 +258,16 @@ void main() {
   // TODO-615：Dart 侧熄灭任务栏高亮只允许经 WindowCaptionChannel.clearTaskbarFlash
   // 单一封装下发，禁止其它文件各自起一份 channel 调用或方法名（消除重复路径）。
   test('Dart taskbar-flash clear stays behind WindowCaptionChannel', () {
+    // 方法常量只能经类型化的窗口通道发（FushiContractChannel 没有按字符串发的口子）。
     final RegExp invokeFlash = RegExp(
-      r"invokeMethod<[^>]*>\(\s*'clearTaskbarFlash'",
+      r'FushiWindowMethods\.clearTaskbarFlash\b',
     );
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final File entity in Directory(
-      'lib/src',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!entity.path.endsWith('.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib/src')) {
       scanned++;
-      final String normalized = entity.path.replaceAll('\\', '/');
-      final String source = entity.readAsStringSync();
+      final String normalized = entity.path;
+      final String source = entity.text;
       if (!invokeFlash.hasMatch(source)) continue;
       if (!normalized.endsWith('utils/window_caption_channel.dart')) {
         offenders.add(normalized);

@@ -5,6 +5,7 @@ import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 
 /// 漫画互联包（互联完整支持批次：漫画此前在互联里完全不可下载/不可推送）。
 ///
@@ -48,7 +49,16 @@ MokuroPayload? readExportableMangaPayload(String extractDir) {
 /// [extractDir] 含完整漫画内容时打整树 zip 到 [outputPath]，
 /// 返回 true；空合集 / 缺页 / 无效元数据不写文件返回 false——与
 /// `repackageExtractedEpub` 的「false = 无可打包内容」语义对称。
-Future<bool> repackageMangaBook(String extractDir, String outputPath) async {
+///
+/// 判据（整份 `manga.json` 解析 + 逐页核对）与整树打包都在一次性后台 isolate 里做，
+/// 理由同 `repackageExtractedEpub`。
+Future<bool> repackageMangaBook(String extractDir, String outputPath) =>
+    runIsolateWithRoots(
+      () => _repackageMangaBookSync(extractDir, outputPath),
+      debugName: 'repackage-manga',
+    );
+
+bool _repackageMangaBookSync(String extractDir, String outputPath) {
   if (!hasExportableMangaContent(extractDir)) return false;
   final Directory dir = Directory(extractDir);
   final ZipFileEncoder encoder = ZipFileEncoder();
@@ -122,9 +132,7 @@ Future<String> importMangaPackageFile({
 /// 解压（单页图级别的内存峰值），失败清临时目录后 rethrow。调用方用后负责删除
 /// 返回的目录。
 Future<Directory> extractMangaPackage(File zipFile) async {
-  final Directory out = await Directory.systemTemp.createTemp(
-    'fushi_manga_pkg',
-  );
+  final Directory out = await createScratchTemp('fushi_manga_pkg');
   InputFileStream? input;
   try {
     input = InputFileStream(zipFile.path);
@@ -132,7 +140,7 @@ Future<Directory> extractMangaPackage(File zipFile) async {
     for (final ArchiveFile f in archive.files) {
       final String name = f.name.replaceAll('\\', '/');
       if (name.isEmpty) continue;
-      if (p.isAbsolute(name) || p.posix.split(name).contains('..')) {
+      if (p.isAbsolute(name) || hasParentSegment(name)) {
         throw FormatException('unsafe zip entry: $name');
       }
       final String destPath = p.join(out.path, name);
@@ -143,7 +151,11 @@ Future<Directory> extractMangaPackage(File zipFile) async {
       final File dest = File(destPath);
       await dest.parent.create(recursive: true);
       // 单条目 materialize（页图量级，MB 级峰值）；整包从不进内存。
-      await dest.writeAsBytes(f.content as List<int>, flush: true);
+      final Object? content = f.content;
+      if (content is! List<int>) {
+        throw FormatException('unreadable zip entry: $name');
+      }
+      await dest.writeAsBytes(content, flush: true);
     }
     return out;
   } catch (_) {

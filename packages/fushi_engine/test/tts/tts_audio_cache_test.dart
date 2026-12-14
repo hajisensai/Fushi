@@ -252,4 +252,25 @@ void main() {
     expect(await cache.sizeBytes(), 0);
     await cache.clear();
   });
+
+  group('pin notifications', () {
+    test('notify only when hasPins flips', () {
+      final TtsAudioCache cache = TtsAudioCache(root: root);
+      int notified = 0;
+      cache.addListener(() => notified++);
+      cache.pin('a');
+      expect(notified, 1);
+      cache.pin('a');
+      cache.pin('b');
+      expect(notified, 1, reason: 'still pinned, nothing changed');
+      cache.unpin('a');
+      cache.unpin('b');
+      expect(notified, 1, reason: 'a is still pinned once');
+      cache.unpin('a');
+      expect(cache.hasPins, false);
+      expect(notified, 2);
+      cache.unpin('a');
+      expect(notified, 2, reason: 'unpinning nothing changes nothing');
+    });
+  });
 }

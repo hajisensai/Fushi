@@ -1,17 +1,23 @@
+// tests-for-changes: fushi/lib/src/**
 // M3E 设计体系静态守卫（原 md3_design_system_static_test；用户 2026-10-06：
 // 「md3 静态检查其实现在是 m3e」）。本仓 Material 一律按 Material 3 Expressive
-// 做：形状走 FushiM3eShape / SettingsKitRadii / FushiDesignTokens.radii，字号走
+// 做：形状走 FushiM3eShape / SettingsKitStyle 圆角档 / FushiDesignTokens.radii，字号走
 // context.fushiType 字阶，色调容器走 FushiDesignTokens.surfaces（或文件自己处理
 // Apple 分支），组件走共享 Fushi* 原语。判据细节见文件末 [_m3eChromeHits]。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show AstNode, Expression, VariableDeclarationList;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/apple_design_sources.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_history_source_corpus.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 import '../sync/sync_settings_schema_source_corpus.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 void main() {
   const Map<String, List<String>> requiredComponentTokens =
@@ -71,7 +77,7 @@ void main() {
     ],
     'lib/src/settings/settings_section_container.dart': <String>[
       'AdaptiveSettingsSection',
-      'SettingsSectionTitlePlacement.inside',
+      'SettingsSectionTitlePlacement.adaptive',
     ],
     'lib/src/settings/settings_schema_widgets.dart': <String>[
       'SettingsSectionContainer',
@@ -86,11 +92,6 @@ void main() {
       'SettingsFloatingHeader',
     ],
     'lib/src/utils/components/fushi_list_tile.dart': <String>['FushiListItem'],
-    'lib/src/utils/components/fushi_text_selection_controls.dart': <String>[
-      // 选区工具条是浮层（MD3 浮层面 / Apple 玻璃胶囊），不是内容卡片。
-      'FushiPopupSurface',
-      'FushiOverflowMenu',
-    ],
     'lib/src/pages/implementations/home_dictionary_page.dart': <String>[
       'FushiPageHeader',
       'FushiSearchField',
@@ -206,11 +207,6 @@ void main() {
     'lib/src/pages/implementations/dictionary_popup_layer.dart': <String>[
       'FushiPopupSurface',
     ],
-    'lib/src/pages/implementations/floating_dict_page.dart': <String>[
-      'FushiPopupSurface',
-      'FushiCompactSearchRow',
-      'FushiOverlayScaffold',
-    ],
     'lib/src/pages/implementations/book_css_editor_page.dart': <String>[
       'FushiToolScaffold',
       'FushiEditorPanel',
@@ -271,9 +267,10 @@ void main() {
     ],
     'lib/src/utils/misc/fushi_toast.dart': <String>['FushiDesignTokens'],
     // Merged from app_model_popup_dictionary_md3_static_test.dart: the desktop
-    // popup dictionary lookup (AppModel.openPopupDictionaryLookup) uses the shared
-    // MD3 dialog frame + PopupDictionaryPage instead of a bespoke Dialog shell.
-    'lib/src/models/app_model.dart': <String>[
+    // popup dictionary lookup (PopupDictionaryEntry.openPopupDictionaryLookup) uses
+    // the shared MD3 dialog frame + PopupDictionaryPage instead of a bespoke Dialog
+    // shell.
+    'lib/src/lookup/popup_dictionary_entry.dart': <String>[
       'FushiDialogFrame(',
       'PopupDictionaryPage(',
     ],
@@ -377,10 +374,6 @@ void main() {
         'ListTile(',
         'dense: true',
         'fontSize:',
-      ],
-      'lib/src/utils/components/fushi_text_selection_controls.dart': <String>[
-        'toolbarBuilder: (context, child) => Card(',
-        'PopupMenuButton',
       ],
       'lib/src/pages/implementations/home_dictionary_page.dart': <String>[
         'TextField(',
@@ -522,13 +515,6 @@ void main() {
         'BorderRadius.circular(8)',
         'padding: const EdgeInsets.all(8)',
       ],
-      'lib/src/pages/implementations/floating_dict_page.dart': <String>[
-        'Scaffold(',
-        'DecoratedBox(',
-        'TextField(',
-        'BorderRadius.circular(',
-        'fontSize:',
-      ],
       'lib/src/pages/implementations/book_css_editor_page.dart': <String>[
         'adaptiveAppBar',
         'ChoiceChip(',
@@ -555,7 +541,7 @@ void main() {
       ],
       'lib/src/pages/implementations/custom_theme_page.dart': <String>[
         'TextField(',
-        // M3E：形状 token（SettingsKitRadii / FushiM3eShape）喂给
+        // M3E：形状 token（SettingsKitStyle 圆角档 / FushiM3eShape）喂给
         // BorderRadius.circular 是规范用法，禁的是页面手写数字圆角。
         r're:BorderRadius\.circular\(\s*[0-9.]',
         'fontSize:',
@@ -603,7 +589,7 @@ void main() {
       // Merged from app_model_popup_dictionary_md3_static_test.dart: the popup
       // dictionary lookup must not fall back to a bespoke Dialog + ConstrainedBox
       // shell (it flows through FushiDialogFrame instead).
-      'lib/src/models/app_model.dart': <String>[
+      'lib/src/lookup/popup_dictionary_entry.dart': <String>[
         '=> Dialog(',
         'child: ConstrainedBox(',
       ],
@@ -776,11 +762,30 @@ class AnotherPopupPart {
           'Library panorama glyph atlas: words are rasterized once at the atlas em size into GPU sprites (3D content scaled per frame by the Rust core), not page chrome.',
       'lib/src/media/panorama/panorama_book_flip.dart':
           'Library panorama book flip: the opened page lays out vertical body text sized from the page height (book content), not page chrome.',
+      'lib/src/pages/implementations/popup_settings_injection.dart':
+          'Popup WebView settings injection hands the theme ColorScheme '
+          'surfaceContainerHigh role to buildPopupThemeCssVars as a CSS custom '
+          'property source (both design systems feed their own scheme; the '
+          'Apple scheme already maps it to a system gray) — same reviewed '
+          'exception class as popup_theme_css, not page chrome. The design '
+          'system classes live in utils/adaptive/popup_document_skin.dart.',
+      'lib/src/pages/implementations/storage_usage_view.dart':
+          'Storage donut chart track: the unfilled ring is painted on the chart '
+          'canvas from the theme ColorScheme (the Apple theme maps tonal '
+          'containers to system grays via appleColorScheme) — chart content, '
+          'same class as srs_calibration_charts, not page chrome.',
       'lib/src/pages/implementations/srs_calibration_charts.dart':
           'SRS calibration / UM+ chart painters draw the low-emphasis data dots '
           'with the tonal role directly on the plot canvas; the dots are chart '
           'content (same class as the allowlisted reading/video statistics '
           'pages), not page chrome.',
+      'lib/src/pages/implementations/srs/srs_card_appearance_page.dart':
+          'Card appearance live preview: the tonal backdrop is the canvas the '
+          'sample card face is drawn on (content preview, both design systems '
+          'read the theme ColorScheme, which the Apple theme already maps to '
+          'system grays via appleColorScheme), not page chrome.',
+      'lib/src/pages/implementations/srs/srs_field_ai_formatted_text.dart':
+          'Field AI suggestion preview renders the field HTML from the AI reply: <rt> readings at 0.55x and <sub>/<sup> at 0.75x of the passed body style (fontSizeFactor on context.fushiType), the same relative sizes a card face gives them; field content typography, not page chrome.',
       'lib/src/pages/implementations/srs/srs_field_editors.dart':
           'Ruby format key icon draws the reading glyph at 0.6x the body size (the icon is the ruby itself); derived from context.fushiType, not a free-standing size.',
       'lib/src/pages/implementations/srs/srs_fushi_card_view.dart':
@@ -789,15 +794,30 @@ class AnotherPopupPart {
           'Native HTML card face: every fontSize: is the computed CSS font-size of the note\'s own card HTML (times the card zoom), and the <details> marker is 0.7x its summary\'s computed size; card content typography, not page chrome (same class as srs_fushi_card_view).',
       'lib/src/pages/implementations/srs/srs_html_layout_editor.dart':
           'Layout editor renders note content at the per-field user size scale (look.scale x body size); content typography, not page chrome.',
-      'lib/src/utils/adaptive/nav_rail/apple_sidebar_tabs.part.dart':
-          'Apple design-system sidebar/tab strip: radii follow the iOS/macOS sidebar selection and tab-pill metrics (Apple branch, not M3E).',
+      'lib/src/pages/implementations/srs/srs_kanji_stroke_tiles.dart':
+          'Kanji stroke-order tiles (PR #4988): the stroke numerals are painted '
+          'onto the tile canvas in KanjiVG viewBox units (109-unit grid, '
+          'scaled with the tile) — glyph content of the diagram, not page '
+          'chrome.',
+      'lib/src/utils/adaptive/page_title_style.dart':
+          'Page title style exit itself (PR #4460, FushiPageTitleStyle.applyTo): '
+          'it does not pick a size, it rescales the incoming factory '
+          'fontSize by the user page-title scale — the shared token every '
+          'page title routes through, same class as fushi_theme_factory.',
+      'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
+          'Review gesture diagram: the phone outline and the unbound-gesture '
+          'chip are diagram content painted from the theme ColorScheme (the '
+          'Apple theme maps tonal containers to system grays via '
+          'appleColorScheme); rated gestures reuse srsRatingColors, which '
+          'resolves both design systems.',
       'lib/src/utils/components/fushi_design_tokens.dart':
           'Token source owns app radii and semantic surface roles.',
       'lib/src/utils/components/fushi_material_components.dart':
           'Shared MD3 component implementation may map tokens to framework widgets.',
       'lib/src/utils/components/settings_shared.dart':
           'Shared adaptive settings primitives own compact settings controls '
-          '(including the Apple pop-up button capsule radius).',
+          '(including the Apple pop-up button and macOS 27 stepper capsule '
+          'radii).',
       'lib/src/media/music/lyrics/karaoke/karaoke_appearance.dart':
           'Karaoke lyrics are content, not chrome: the main-line size is the '
           'user-adjustable lyric font size (KaraokeLyricsAppearance.fontSize, '
@@ -835,7 +855,9 @@ class AnotherPopupPart {
           kLyricVisualizerSceneContent,
       'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_text.dart':
           kLyricVisualizerSceneContent,
-      'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_scene.dart':
+      'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_echo.dart':
+          kLyricVisualizerSceneContent,
+      'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_glyph_atlas.dart':
           kLyricVisualizerSceneContent,
       'lib/src/media/music/lyrics/visualizer/modes/luminous/luminous_scene.dart':
           kLyricVisualizerSceneContent,
@@ -875,19 +897,28 @@ class AnotherPopupPart {
           kLyricVisualizerSceneContent,
       'lib/src/pages/implementations/music/music_lyric_visualizer_view.dart':
           kLyricVisualizerSceneContent,
+      'lib/src/pages/implementations/music/music_lyrics_appearance.dart':
+          'Apple lyrics-area baseline appearance (leaf split out of the lyrics '
+          'page part file): the 34pt bold size is the lyric text the user '
+          'reads, scaled by the user lyric-size preference (withDisplay) — '
+          'lyric content typography, same class as the lyric visualizer scene '
+          'content, not page chrome.',
       'lib/src/models/theme_notifier.dart':
-          'Theme preview content intentionally displays generated surface '
-          'roles. buildFushiThemeData is also the ThemeData source for both '
-          'design systems: the component themes it builds (input decoration '
-          'radius MD3 12 / Apple 10, Apple HIG text sizes for buttons, tabs, '
-          'list tiles, app bars) ARE the shared tokens pages read through '
-          'Theme.of — same reviewed exception class as fushi_design_tokens.',
-      'lib/src/models/fushi_m3e_misc_themes.dart':
+          'Color-scheme source: buildFushiColorScheme / the surface ladders '
+          'generate the ColorScheme surface roles themselves (and the theme '
+          'preview displays them) — the roles are the output, not page chrome.',
+      'lib/src/utils/adaptive/fushi_theme_factory.dart':
+          'buildFushiThemeData is the ThemeData source for both design '
+          'systems: the component themes it builds (input decoration radius '
+          'MD3 12 / Apple 10, Apple HIG text sizes for buttons, tabs, list '
+          'tiles, app bars) ARE the shared tokens pages read through Theme.of '
+          '— same reviewed exception class as fushi_design_tokens.',
+      'lib/src/utils/adaptive/fushi_m3e_misc_themes.dart':
           'M3E component-theme source split out of buildFushiThemeData '
           '(snackbar / tooltip / badge / scrollbar / date-time picker): the '
           'surface roles and the badge label size (M3E label-small 11) it '
           'writes ARE the component themes pages consume through Theme.of — '
-          'same reviewed exception class as theme_notifier.',
+          'same reviewed exception class as fushi_theme_factory.',
       'lib/src/utils/fushi_color_roles.dart':
           'M3E color-role helper (ColorScheme extension): containerOf maps '
           'FushiTone.neutral to surfaceContainerHighest — it is the shared '
@@ -909,12 +940,6 @@ class AnotherPopupPart {
           'ball window; the font size is the bitmap edge, not UI type.',
       'lib/src/pages/implementations/dictionary_popup_native.dart':
           'Dictionary popup chip/content typography is dense lookup content.',
-      'lib/src/pages/implementations/popup_settings_injection.dart':
-          'TODO-895 single-source-of-truth popup settings injection builds the '
-          'shared WebView CSS custom properties (--md-surface-container-high '
-          'etc.) from the MD3 ColorScheme; surface roles are injected into '
-          'popup CSS, not ordinary Flutter page chrome — same reviewed '
-          'exception class as popup_theme_css / global_lookup_render.',
       'lib/src/utils/popup_theme_css.dart':
           'Popup theme CSS single source of truth maps MD3 ColorScheme surface '
           'roles (surfaceContainerHigh etc.) to WebView CSS custom '
@@ -952,13 +977,6 @@ class AnotherPopupPart {
           'user content passed to LyricsModeHtml / the platform overlay '
           'channel, not page chrome — same rationale as the parent '
           'reader_fushi_page.dart allowlist (extracted verbatim).',
-      // 2026-10-04 歌词覆盖层 Apple 外观：按用户要求逐值复刻 Niratan 的 Apple Music
-      // 播放面板（封面圆角 12、进度条 / 元数据 / 读数的固定字号），画在恒深色的
-      // 模糊封面媒体面上，是播放器内容而非普通页面 chrome；MD3 外观仍走设计令牌。
-      'lib/src/media/audiobook/lyrics_player/lyrics_player_apple.dart':
-          'Apple Music-style lyrics player reproduces Niratan player metrics '
-          '(artwork radius, scrubber and metadata type sizes) on a fixed-dark '
-          'blurred-cover media surface; player content, not page chrome.',
       // TODO-589 batch7: reader chrome 域(底栏/设置 sheet/进度条/主题/收藏句/图片查看)
       // 拆到 reader_fushi/chrome.part.dart；同一份「reader content / 阅读器 chrome」
       // 豁免随搬运延伸到该 part（零行为变化，逐字符搬运自父文件）。
@@ -966,13 +984,8 @@ class AnotherPopupPart {
           'Top reading-progress text size (_infoFontSize) is reader content / '
           'chrome, same rationale as the parent reader_fushi_page.dart '
           'allowlist (extracted verbatim).',
-      // BUG-2589：Windows 图片右键菜单从 chrome.part.dart 抽成共享模块（阅读器
-      // 正文 / 插图册 / 书架端插图册三处共用）。菜单尺寸写常量是 BUG-1438 的
-      // 结论（菜单在缩放画布内，再乘 scale 得 scale²），豁免随搬运延伸。
-      'lib/src/reader/illustration_zoom_viewer.dart':
-          'Windows image context-menu font size is a fixed constant by '
-          'design (BUG-1438: the menu already lives inside the ui-scale '
-          'canvas), extracted verbatim from reader_fushi/chrome.part.dart.',
+      // （illustration_zoom_viewer.dart 的豁免已删除：Windows 图片右键菜单改走统一
+      // 右键菜单 showFushiContextMenu + FushiPopupMenuItem，文件里不再写字号常量。）
       // （dictionary_popup_theme.dart 的豁免已删除：#2019 起书内查词弹窗直接用
       // app ColorScheme，不再按纸色派生 surfaceContainer* 梯度，文件里没有禁用项了。）
       // BUG-1425：reader_fushi/webview.part.dart 的豁免已删除。它的理由写的是
@@ -1004,13 +1017,19 @@ class AnotherPopupPart {
           'inline (same reviewed exception class as app_model / '
           'audiobook_session). The overlay exists only on Android / Windows, '
           'so there is no Apple branch to handle.',
-      'lib/src/models/app_model.dart':
-          'AppModel builds the FloatingLyricStyle data object (overlay font '
-          'size is user content passed to the platform overlay), not an '
-          'ordinary page-chrome TextStyle. Its surfaceContainerHigh / '
+      // F7：两处命中随域服务从 AppModel 搬出（悬浮字幕样式 → 有声书会话域，CSS 变量表 → 浏览器扩展域）。
+      'lib/src/models/audiobook_session_host.dart':
+          'AudiobookSessionHost builds the app-level FloatingLyricStyle data '
+          'object (overlay font size is user content passed to the platform '
+          'overlay), not an ordinary page-chrome TextStyle — moved verbatim '
+          'out of AppModel, same reviewed exception class as '
+          'floating_lyric_style.',
+      'lib/src/models/browser_extension_host.dart':
+          'BrowserExtensionHost: its surfaceContainerHigh / '
           'surfaceContainerLowest hits feed the popup / browser-extension CSS '
           'variable map (the full ColorScheme mirrored to WebView), a token '
-          'bridge like popup_theme_css, not page chrome.',
+          'bridge like popup_theme_css, not page chrome — moved verbatim out '
+          'of AppModel.',
       'lib/src/media/audiobook/lyrics_player/lyrics_typography_panel.dart':
           'The fontSize: hit is the LyricsTypographyPanel constructor '
           'argument (the user-chosen lyric size the panel edits), not a '
@@ -1032,13 +1051,13 @@ class AnotherPopupPart {
           'and surfaceContainerLow backdrop are the preview specimen shell), '
           'same reviewed exception class as the subtitle overlay and the '
           'font target preview.',
-      'lib/src/media/audiobook/audiobook_clip_text_render.dart':
-          'TODO-945 audiobook clip share renders the selected sentence into '
-          'a shareable video frame (offscreen RepaintBoundary → PNG); the '
-          'fontSize: is rendered media content (auto-scaled to fit the clip '
-          'image), not ordinary page chrome — same reviewed exception class '
-          'as the video subtitle overlay caption.',
-      // BUG-2202：与上面 audiobook_clip_text_render 逐字同型——片段导出把字幕画成
+      'lib/src/media/audiobook/audiobook_clip_layout.dart':
+          'Audiobook clip export layout spec (pure data, no widgets): the '
+          'fontSize: is the pixel size of the exported video frame text '
+          '(auto-scaled to the canvas), rendered by the offscreen HTML '
+          'page, never app UI — same reviewed exception class as the video '
+          'subtitle overlay caption.',
+      // BUG-2202：片段导出把字幕画成
       // 一张离屏位图烧进画面（内封 tx3g 轨会让整个片段在 QQ 这类 IM 里判为不可播）。
       // 这里的 fontSize: 是**导出画面的像素尺寸**（由用户字幕外观设置按
       // 画面高/屏幕视频区高换算而来），从不渲染进 app 的任何界面。下面
@@ -1048,8 +1067,8 @@ class AnotherPopupPart {
           'BUG-2202 clip export renders each subtitle cue into an off-screen '
           'full-frame PNG that ffmpeg burns into the picture; the '
           'fontSize: is rendered media content sized in video pixels, '
-          'never app UI — same reviewed exception class as '
-          'audiobook_clip_text_render.',
+          'never app UI — same reviewed exception class as the video '
+          'subtitle overlay caption.',
       'lib/src/media/video/video_live_chat_panel.dart':
           'YouTube live chat replay side panel (decision zTedU_pOQF): message '
           'rows, author names and the panel title are sized from the chat '
@@ -1089,6 +1108,12 @@ class AnotherPopupPart {
           'and playback state as video-subsystem content in the player overlay '
           'and collection hero; card typography scales with appUiScale in the '
           'player, the same reviewed content exception as video_episode_panel.',
+      'lib/src/media/video/web_video_mode_chip.dart':
+          'Web video mode chip lives in the video player top bar next to the '
+          'other player chrome buttons; its label is the labelLarge token size '
+          'times the player control scale (_videoUiScale) so it grows with the '
+          'rest of the controls -- the same reviewed exception as '
+          'video_m3e_chrome / controls_theme.part.dart.',
       'lib/src/media/video/video_subtitle_style.dart':
           'Subtitle appearance model holds user-configurable caption font '
           'size (content), defaults mirror the allowlisted overlay caption.',
@@ -1215,10 +1240,18 @@ class AnotherPopupPart {
           'semantic notice bar over the video controls; same reviewed '
           'media-page exception class as the parent video player page '
           'allowlist entry.',
+      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart':
+          'Video player chrome design-system contract (_VideoChromeSkin, BUG-5868): '
+          'the M3E and Apple values of the player chrome moved here verbatim '
+          'from video_fushi_page.dart / controls_theme.part.dart — the Apple '
+          'top-bar title (15pt semibold, fontSize scales with appUiScale) and '
+          'the M3E horizontal-seek HUD frame (BorderRadius.circular(12)); same '
+          'reviewed media-page exception class as the parent video player page '
+          'allowlist entry.',
       'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
           'Mobile/desktop media-controls theme + horizontal-seek absolute-time '
-          'HUD indicator chrome (BorderRadius.circular frame, fontSize '
-          'target/delta time labels in _buildSeekIndicator) extracted from '
+          'HUD indicator chrome (fontSize target/delta time labels in '
+          '_buildSeekIndicator; the HUD frame lives in chrome_skin.part) extracted from '
           'video_fushi_page.dart (TODO-590) and extended by TODO-916; the '
           'seek HUD typography scales with appUiScale and is the same '
           'reviewed media-page exception class as the parent video player '
@@ -1315,6 +1348,11 @@ class AnotherPopupPart {
           'settings side sheet background is the MD3 Expressive side-panel '
           'tone (surfaceContainerLow, one step under the setting group cards; '
           'Apple uses groupedBackground) — same class as video_side_panel.',
+      'lib/src/reader/reader_status_bar.dart':
+          'Persistent header / footer slot text uses '
+          'kReaderStatusFooterFontSize so it matches the readout capsule it '
+          'shares a row with — same reviewed exception class as '
+          'reader_status_footer.dart.',
       'lib/src/reader/reader_status_footer.dart':
           'Status strip font size is kReaderStatusFooterFontSize == '
           'kTopProgressFontSize: the footer must match the top progress '
@@ -1333,18 +1371,12 @@ class AnotherPopupPart {
           'Reading-settings live preview renders sample BOOK TEXT at the '
           "reader's own (scaled) font size — reader content, not page chrome; "
           'same reviewed exception class as reader_fushi/chrome.part.dart.',
-      // 2026-10 阅读器侧板整合（M3 Expressive）：共享侧板件与导航侧板专用件。
-      // 本身就是侧板的共享原语（与 fushi_material_components 同类），页面经它们
-      // 拿到分级圆角（大容器 28 / 内卡 20 / 小件 12，Apple 14 / 10）与内卡面色。
+      // 2026-10 阅读器侧板整合（M3 Expressive）：导航侧板专用件（共享侧板件
+      // 原在 reader_panel_kit.dart，BUG-5874 并入 reader_panel_chrome_kit.dart 后
+      // 走皮肤 token、不再需要豁免）。
       // 原先 reader_quick_settings_sheet.dart 唯一的豁免 token（目录行折叠钮的
       // VisualDensity.compact）随目录行迁到 ReaderTocRow 后已不再命中，按「不留
       // 死豁免」纪律删除。
-      'lib/src/reader/reader_panel_kit.dart':
-          'Reader side-panel shared primitives (tabs / progress / quote card / '
-          'empty state / panel card): they ARE the graded M3 Expressive corner '
-          'radii and the one-step-up inner card surface the four reader panels '
-          'route through — same reviewed exception class as '
-          'fushi_material_components.',
       'lib/src/reader/reader_navigation_widgets.dart':
           'Navigation panel parts (progress hero, TOC row, cover thumb) draw '
           'the M3 Expressive shape contrast (28 hero / 20 current-row pill / '
@@ -1368,7 +1400,15 @@ class AnotherPopupPart {
           kGlassDesignSystemImplementation,
       'lib/src/utils/components/glass/fushi_glass_toggles.dart':
           kGlassDesignSystemImplementation,
+      // iOS 27 / macOS 27 输入框（UITextField / NSTextField / 搜索框）的字号与
+      // 键盘焦点内环圆角就是组件自身度量。
+      'lib/src/utils/components/glass/fushi_glass_inputs.dart':
+          kGlassDesignSystemImplementation,
       'lib/src/settings/glass_settings_renderer.dart':
+          kSharedComponentImplementation,
+      // 日期 / 时间选择的 Apple 分支：CupertinoDatePicker 的滚轮字号（iOS 21 /
+      // macOS 15）经 CupertinoTextThemeData 下发，是组件自身度量。
+      'lib/src/utils/components/fushi_date_time_picker.dart':
           kSharedComponentImplementation,
       // settings kit（2026-10）：设置模块的共享设计积木（M3E 形状色块 / 胶囊
       // 搜索栏 / 浮动页头 + Apple 分支的 iOS 字号），同「共享原语本身」类。
@@ -1392,7 +1432,6 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_tag.dart': kSharedComponentImplementation,
       'lib/src/pages/shared/library_section_tabs.dart':
           kSharedComponentImplementation,
-      'lib/src/utils/misc/fushi_toast.dart': kSharedComponentImplementation,
       // PR #3397 外壳改版（M3E 色块 + 页头大字）的共享积木本体：库页封面色块、
       // 「继续」色块、海报色块、页头大字（页名字阶 / 连体页签）、溢出标题、海报
       // 详情外壳（按封面取色派生整套 surfaceContainer 色阶 + 海报面板圆角）。
@@ -1400,10 +1439,6 @@ class AnotherPopupPart {
       // 原语本身」类；字号由页头 / 色块的固定版式比例算出（设计稿定值），
       // FushiTypeRoles 没有对应字阶。
       'lib/src/media/detail/media_poster_detail.dart':
-          kSharedComponentImplementation,
-      // 带色卡片的局部配色（色块子树 / 从色块弹出的弹层）：按块配色派生整套
-      // surfaceContainer 色阶，海报详情外壳也走这一份。
-      'lib/src/utils/components/fushi_block_color_scope.dart':
           kSharedComponentImplementation,
       'lib/src/pages/implementations/music/music_detail_chrome.dart':
           kSharedComponentImplementation,
@@ -1473,12 +1508,14 @@ class AnotherPopupPart {
           'Cover decode-failure tile background (surfaceContainerHighest, caller '
           'may override) is cover art — same reviewed exception class as '
           'series_shelf_card.',
-      'lib/src/media/video/video_side_panel.dart':
-          'Shared floating side panel of the video player (subtitle / audio / '
-          'chapter panels): the e-ink side-panel surface (surfaceContainerLow '
-          '+ panel radius; M3E uses the neutral player chrome surface) and the '
-          'Apple sheet title (17 / 15 semibold) are the player overlay chrome, '
-          'drawn over video, not ordinary page chrome.',
+      'lib/src/media/video/video_m3e_panel_theme.dart':
+          'Video player floating-panel contract (VideoPanelSkin, moved out of '
+          'video_side_panel): the Apple sheet title (17 / 15 semibold) is the '
+          'player overlay chrome drawn over video, not ordinary page chrome.',
+      'lib/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart':
+          'Lyrics illustration image decode-failure placeholder '
+          '(surfaceContainerHigh behind the broken-image glyph) is cover art — '
+          'same reviewed exception class as manga_cover_failure.',
       'lib/src/onboarding/recommended_pack_download_mini_bar.dart':
           'Recommended-pack download mini-bar mirrors the now-listening mini-bar '
           'tone-for-tone (MD3 floating surfaceContainerHigh card, Apple 28 clear '
@@ -1499,11 +1536,16 @@ class AnotherPopupPart {
           'Apple branch of the shortcut key-cap chip pins its label to 12 w500 '
           '(macOS key-cap label); the MD3 branch stays on the shared tag chip '
           'type. FushiTypeRoles has no Apple key-cap role yet.',
-      'lib/src/settings/settings_home_page.dart':
-          'Settings shell under the Apple design system: the iOS large title '
-          '(34 bold) and the CupertinoSearchTextField metrics (radius, 13 / 17 '
-          'text) reproduce the iOS / macOS Settings app header; the MD3 branch '
-          'stays on the shared settings primitives.',
+      // M3E-only 拆分文件：Apple 行在 lookup/apple/apple_lookup_history_row.dart，
+      // 查词页按 isGlassDesign 分派（home_dictionary_page `if (glass)`），本文件
+      // 不会在 Apple 下渲染，「漏出 Material 色调」的风险不存在；但判据
+      // （[_m3eChromeHits] 看文件内有无 Apple 分支）对拆分后的纯 M3E 文件无从识别。
+      'lib/src/pages/implementations/lookup_history_row.dart':
+          'M3E-only split of the lookup history row (the Apple row lives in '
+          'lookup/apple/apple_lookup_history_row.dart and the lookup page '
+          'dispatches on isGlassDesign): the hover fill and the dictionary '
+          'count pill read the M3E tonal role surfaceContainerHigh directly, '
+          'which is spec usage — no Apple branch can leak Material tones here.',
     };
 
     // TODO-2715 ①：豁免的**粒度**从「整份文件」收到「这份文件里被审过的那几个 token」。
@@ -1530,9 +1572,17 @@ class AnotherPopupPart {
     const Map<String, Set<String>> allowedTokens = <String, Set<String>>{
       'lib/src/media/panorama/panorama_atlas.dart': <String>{'fontSize:'},
       'lib/src/media/panorama/panorama_book_flip.dart': <String>{'fontSize:'},
+      'lib/src/pages/implementations/popup_settings_injection.dart': <String>{
+        'surfaceContainerHigh',
+      },
+      'lib/src/pages/implementations/storage_usage_view.dart': <String>{
+        'surfaceContainerHighest',
+      },
       'lib/src/pages/implementations/srs_calibration_charts.dart': <String>{
         'surfaceContainerLow',
       },
+      'lib/src/pages/implementations/srs/srs_field_ai_formatted_text.dart':
+          <String>{'fontSizeFactor'},
       'lib/src/pages/implementations/srs/srs_field_editors.dart': <String>{
         'fontSize:',
       },
@@ -1545,9 +1595,10 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/srs/srs_html_layout_editor.dart': <String>{
         'fontSize:',
       },
-      'lib/src/utils/adaptive/nav_rail/apple_sidebar_tabs.part.dart': <String>{
-        'BorderRadius.circular(',
+      'lib/src/pages/implementations/srs/srs_kanji_stroke_tiles.dart': <String>{
+        'fontSize:',
       },
+      'lib/src/utils/adaptive/page_title_style.dart': <String>{'fontSize:'},
       'lib/src/media/music/lyrics/karaoke/karaoke_appearance.dart': <String>{
         'fontSize:',
       },
@@ -1582,7 +1633,9 @@ class AnotherPopupPart {
           <String>{'fontSize:'},
       'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_text.dart':
           <String>{'fontSize:'},
-      'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_scene.dart':
+      'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_echo.dart':
+          <String>{'fontSize:'},
+      'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_glyph_atlas.dart':
           <String>{'fontSize:'},
       'lib/src/media/music/lyrics/visualizer/modes/luminous/luminous_scene.dart':
           <String>{'fontSize:'},
@@ -1632,7 +1685,7 @@ class AnotherPopupPart {
       'lib/src/media/audiobook/lyrics_player/lyrics_typography_panel.dart':
           <String>{'fontSize:'},
       'lib/src/media/audiobook/audiobook_bridge.dart': <String>{'fontSize:'},
-      'lib/src/media/audiobook/audiobook_clip_text_render.dart': <String>{
+      'lib/src/media/audiobook/audiobook_clip_layout.dart': <String>{
         'fontSize:',
       },
       'lib/src/media/audiobook/audiobook_session.dart': <String>{'fontSize:'},
@@ -1656,6 +1709,8 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/media/video/graphic_subtitle_ocr.dart': <String>{'fontSize:'},
+      // 波形画布框的 tonal 底读的是面板局部方案（fushiPanelLocalScheme，组件层
+      // 按设计系统给出），属上面理由里的图表内容。
       'lib/src/media/video/subtitle_waveform_align_panel.dart': <String>{
         'BorderRadius.circular(',
         'surfaceContainerHighest',
@@ -1666,9 +1721,16 @@ class AnotherPopupPart {
       },
       'lib/src/media/video/video_episode_panel.dart': <String>{'fontSize:'},
       'lib/src/media/video/video_episode_rail.dart': <String>{'fontSize:'},
+      'lib/src/media/video/web_video_mode_chip.dart': <String>{'fontSize:'},
+      // 本文件只是 M3E 分支（Apple 播放器 chrome 在 video_apple_chrome.dart），
+      // 色调容器是半透明深色 chrome 方案的容器，见上面理由。
       'lib/src/media/video/video_m3e_chrome.dart': <String>{
         'BorderRadius.circular(',
         'fontSize:',
+        'surfaceContainerLow',
+        'surfaceContainerLowest',
+        'surfaceContainerHigh',
+        'surfaceContainerHighest',
       },
       'lib/src/media/video/video_quick_settings_sheet.dart': <String>{
         'fontSize:',
@@ -1713,12 +1775,12 @@ class AnotherPopupPart {
         'BorderRadius.circular(',
         'fontSize:',
       },
-      'lib/src/models/app_model.dart': <String>{
+      'lib/src/models/audiobook_session_host.dart': <String>{'fontSize:'},
+      'lib/src/models/browser_extension_host.dart': <String>{
         'surfaceContainerHigh',
         'surfaceContainerLowest',
-        'fontSize:',
       },
-      'lib/src/models/fushi_m3e_misc_themes.dart': <String>{
+      'lib/src/utils/adaptive/fushi_m3e_misc_themes.dart': <String>{
         'surfaceContainerHigh',
         'surfaceContainerHighest',
       },
@@ -1726,15 +1788,14 @@ class AnotherPopupPart {
         'surfaceContainerHighest',
       },
       'lib/src/models/theme_notifier.dart': <String>{
-        'fontSize:',
         'surfaceContainerLow',
         'surfaceContainerLowest',
         'surfaceContainerHigh',
         'surfaceContainerHighest',
       },
+      'lib/src/utils/adaptive/fushi_theme_factory.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/anime_download_dialog.dart': <String>{
         'VisualDensity.compact',
-        'fontSize:',
       },
       // BUG-2187 重设计后预览区改用的 token：SegmentedButton 的紧凑密度与
       // 预览进度条的 tonal 轨道底色，都是「预览studio 展示的样例控件」而非页面
@@ -1760,19 +1821,13 @@ class AnotherPopupPart {
       'lib/src/media/collections/collection_detail_layout.dart': <String>{
         'BorderRadius.circular(',
       },
-      'lib/src/pages/implementations/popup_settings_injection.dart': <String>{
-        'surfaceContainerHigh',
-      },
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart': <String>{
         'BorderRadius.circular(',
         'fontSize:',
       },
-      'lib/src/reader/illustration_zoom_viewer.dart': <String>{'fontSize:'},
       'lib/src/reader/reader_desktop_chrome.dart': <String>{'fontSize:'},
+      'lib/src/reader/reader_status_bar.dart': <String>{'fontSize:'},
       'lib/src/reader/reader_status_footer.dart': <String>{'fontSize:'},
-      'lib/src/reader/reader_panel_kit.dart': <String>{
-        'BorderRadius.circular(',
-      },
       'lib/src/reader/reader_navigation_widgets.dart': <String>{
         'BorderRadius.circular(',
       },
@@ -1784,13 +1839,13 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/reader_fushi/lyrics.part.dart': <String>{
         'fontSize:',
       },
-      'lib/src/media/audiobook/lyrics_player/lyrics_player_apple.dart':
-          <String>{'fontSize:'},
       'lib/src/pages/implementations/reader_fushi_page.dart': <String>{
         'BorderRadius.circular(',
       },
-      'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
+      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart':
           <String>{'BorderRadius.circular(', 'fontSize:'},
+      'lib/src/pages/implementations/video_fushi/controls_theme.part.dart':
+          <String>{'fontSize:'},
       'lib/src/pages/implementations/video_fushi/episode.part.dart': <String>{
         'BorderRadius.circular(',
         'VisualDensity.compact',
@@ -1822,6 +1877,7 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/utils/components/settings_shared.dart': <String>{
+        'BorderRadius.circular(',
         'VisualDensity.compact',
         'fontSize:',
       },
@@ -1842,7 +1898,9 @@ class AnotherPopupPart {
       'lib/src/media/manga/manga_cover_failure.dart': <String>{
         'surfaceContainerHighest',
       },
-      'lib/src/media/video/video_side_panel.dart': <String>{'fontSize:'},
+      'lib/src/media/video/video_m3e_panel_theme.dart': <String>{'fontSize:'},
+      'lib/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart':
+          <String>{'surfaceContainerHigh'},
       'lib/src/onboarding/recommended_pack_download_mini_bar.dart': <String>{
         'BorderRadius.circular(',
       },
@@ -1862,7 +1920,6 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/settings/settings_kit_core.dart': <String>{'fontSize:'},
-      'lib/src/settings/settings_home_page.dart': <String>{'fontSize:'},
       'lib/src/utils/adaptive/adaptive_navigation.dart': <String>{
         'BorderRadius.circular(',
         'fontSize:',
@@ -1884,12 +1941,6 @@ class AnotherPopupPart {
       'lib/src/media/detail/media_poster_detail.dart': <String>{
         'BorderRadius.circular(',
         'fontSize:',
-      },
-      'lib/src/utils/components/fushi_block_color_scope.dart': <String>{
-        'surfaceContainerLow',
-        'surfaceContainerLowest',
-        'surfaceContainerHigh',
-        'surfaceContainerHighest',
       },
       'lib/src/pages/implementations/music/music_detail_chrome.dart': <String>{
         'fontSize:',
@@ -1929,6 +1980,7 @@ class AnotherPopupPart {
       },
       'lib/src/media/import/import_source_blocks.dart': <String>{
         'BorderRadius.circular(',
+        'surfaceContainerHighest',
       },
       'lib/src/utils/components/fushi_page_masthead.dart': <String>{
         'fontSize:',
@@ -1967,12 +2019,27 @@ class AnotherPopupPart {
         'SwitchListTile(',
         'CheckboxListTile(',
       },
+      // 输入框外壳 / 焦点框圆角已走 FushiAppleRadii，只剩字号是组件自身度量。
+      'lib/src/utils/components/glass/fushi_glass_inputs.dart': <String>{
+        'fontSize:',
+      },
+      'lib/src/utils/components/fushi_date_time_picker.dart': <String>{
+        'fontSize:',
+      },
+      'lib/src/pages/implementations/lookup_history_row.dart': <String>{
+        'surfaceContainerHigh',
+      },
+      'lib/src/pages/implementations/srs/srs_card_appearance_page.dart':
+          <String>{'surfaceContainerHighest'},
+      'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
+          <String>{'surfaceContainerLow', 'surfaceContainerHighest'},
       'lib/src/media/video/video_portrait_layout.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/video_fushi/portrait.part.dart': <String>{
         'fontSize:',
       },
       'lib/src/pages/shared/library_section_tabs.dart': <String>{'fontSize:'},
-      'lib/src/utils/misc/fushi_toast.dart': <String>{'fontSize:'},
+      'lib/src/pages/implementations/music/music_lyrics_appearance.dart':
+          <String>{'fontSize:'},
     };
 
     expect(
@@ -1992,27 +2059,23 @@ class AnotherPopupPart {
     final Set<String> liveAllowlistKeys = <String>{};
     // TODO-2715：逐 token 的实际命中，用来抓「登记了却不再命中」的过期 token。
     final Map<String, Set<String>> liveTokens = <String, Set<String>>{};
-    final List<File> dartFiles =
-        Directory('lib/src')
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((File file) => file.path.endsWith('.dart'))
-            .toList(growable: false)
-          ..sort((File a, File b) => a.path.compareTo(b.path));
+    final List<SourceFile> dartFiles = dartSourcesUnder('lib/src');
     expectScanScale(
       dartFiles.length,
       what: 'lib/src 下的 .dart',
       atLeast: 750,
       measured: 930,
     );
-    for (final File file in dartFiles) {
-      final String path = file.path.replaceAll(r'\', '/');
+    for (final SourceFile file in dartFiles) {
+      final String path = file.path;
+      // Apple 专属文件（`isGlassDesign` 分派后才渲染的 Cupertino 版面 / 原语）
+      // 不画 M3E chrome，本守卫的「M3E 决策」无从谈起，不在扫描面内；它们由
+      // apple_design_tokens_guard_test 按 Apple 令牌审（判据两边共用）。
+      if (isAppleDesignOnlySource(path)) continue;
       final String? reason = allowedFiles[path];
       // TODO-2715：先剥注释。判据是禁止型（isNot），注释里写着 `fontSize:` 的说明
       // 文字会被当成命中——既制造假红，又会把一条注释登记进豁免范围。
-      final String source = _withoutSharedComponentNames(
-        maskComments(file.readAsStringSync()),
-      );
+      final String source = _withoutSharedComponentNames(file.masked);
       final List<String> hits = _m3eChromeHits(source, forbidden);
       if (hits.isEmpty) continue;
       if (reason != null && reason.isNotEmpty) {
@@ -2076,6 +2139,31 @@ class AnotherPopupPart {
           'be removed from allowedTokens, otherwise the exemption silently '
           'holds the door open for it to come back:\n${deadTokens.join('\n')}',
     );
+  });
+
+  // O2 复审：色调容器的「已处理 Apple 分支」只认结构性分派，语义色入口不算。
+  test('semantic color entries are not evidence of an Apple branch', () {
+    const List<String> forbidden = <String>['surfaceContainerHigh'];
+    const String tonal = 'final Color bg = cs.surfaceContainerHigh;';
+    for (final String semanticOnly in <String>[
+      'final Color fg = FushiRoleColors.of(context).secondaryLabel;',
+      'final tint = fushiTintedColors(context, FushiTone.primary);',
+    ]) {
+      expect(_m3eChromeHits('$tonal\n$semanticOnly', forbidden), <String>[
+        'surfaceContainerHigh',
+      ], reason: semanticOnly);
+    }
+    for (final String structural in <String>[
+      'return FushiSkinSwitch(material: m, apple: a);',
+      'return fushiPresentBySkin(context, material: m, apple: a);',
+      'final S s = fushiStyleBySkin<S>(context, material: m, apple: a);',
+    ]) {
+      expect(
+        _m3eChromeHits('$tonal\n$structural', forbidden),
+        isEmpty,
+        reason: structural,
+      );
+    }
   });
 
   // BUG-1425：上面四个文件的豁免理由写得比实际命中宽——理由只谈行字号 / 状态胶囊 /
@@ -2152,23 +2240,38 @@ class AnotherPopupPart {
     ).readAsStringSync();
     final String code = maskComments(panel);
 
-    final RegExp declaration = RegExp(
-      r'const double kPopupHeadwordFontSize = ([0-9.]+);',
-    );
-    final RegExpMatch? declared = declaration.firstMatch(code);
+    // 按语法树取初值（注释掉的诱饵声明不算）；没有这条声明 initializer 直接 fail。
+    final Expression declared = DartSource(
+      panel,
+    ).initializer('kPopupHeadwordFontSize');
+    final AstNode? declList = declared.parent?.parent;
     expect(
-      declared,
-      isNotNull,
+      declList is VariableDeclarationList &&
+          declList.isConst &&
+          declList.type?.toSource() == 'double',
+      isTrue,
       reason:
           'the strip must name its headword size as a documented '
           'cross-boundary constant, not an inline literal',
     );
-    final double dartSize = double.parse(declared!.group(1)!);
+    final double dartSize = double.parse(declared.toSource());
 
     // popup.css 的 `.expression` 就是弹窗 headword 那一行。
     final String popupCss = File('assets/popup/popup.css').readAsStringSync();
+    // 字号的唯一来源是基础层 `.entry-header` 上的 --fushi-headword-size（BUG-6138），
+    // `.expression` 只读它；两段都要在，缺一段对齐关系就断了。
+    expect(
+      RegExp(
+        r'\.expression\s*\{[^}]*?font-size:\s*var\(--fushi-headword-size\)',
+        dotAll: true,
+      ).hasMatch(popupCss),
+      isTrue,
+      reason:
+          '.expression must take its size from --fushi-headword-size; a '
+          'literal size here would fork the single source',
+    );
     final RegExpMatch? cssRule = RegExp(
-      r'\.expression\s*\{[^}]*?font-size:\s*([0-9.]+)px',
+      r'\.entry-header\s*\{[^}]*?--fushi-headword-size:\s*([0-9.]+)px',
       dotAll: true,
     ).firstMatch(popupCss);
     expect(
@@ -2551,7 +2654,7 @@ class AnotherPopupPart {
     expect(frame, contains('_Md3SegmentRow('));
     expect(frame, contains('kSettingsSegmentOuterRadius'));
     expect(frame, contains('kSettingsSegmentInnerRadius'));
-    expect(frame, contains('apple ? 0 : kSettingsSegmentGap'));
+    expect(frame, contains('double get gap => kSettingsSegmentGap;'));
     expect(frame, contains('FushiFilledButton.tonalIcon('));
     // E（2026-11-20 #4b 统一骨架）：右键菜单与手机底部面板共用 _ItemMenuPanel，
     // 低频项收进「更多 ›」二级菜单（_ItemSubmenuRow），右键里浮出、面板里下钻。
@@ -2580,10 +2683,18 @@ class AnotherPopupPart {
       1,
       reason: '封面 widget 只画一次：在前景封面卡里',
     );
+    // 唯一一次解包落在前景封面变量上，它只进前景裁切：无材质旧卡的圆角
+    // ClipRRect，或材质封面的 ShelfCoverShape 裁切（Cupertino 专辑连续曲率）。
+    expect(frame, contains('final Widget coverImage = cover!;'));
     expect(
       frame,
-      matches(RegExp(r'ClipRRect\([^;]*?child: cover!,')),
+      matches(RegExp(r'ClipRRect\([^;]*?child: coverImage,')),
       reason: '前景封面必须在圆角封面卡（ClipRRect）里画，不是背景层',
+    );
+    expect(
+      RegExp(r'coverImage\b').allMatches(frame).length,
+      3,
+      reason: '前景封面变量只用在声明 + 两种前景裁切里，不另铺背景层',
     );
   });
 
@@ -2843,10 +2954,11 @@ class AnotherPopupPart {
       'Widget build(BuildContext context)',
       '  Widget _buildAttachedView(Audiobook ab)',
     );
+    // 删除有声书的确认流程是有声工作台与书架卡菜单共用的顶层函数（拍板 pr4880b）。
     final String removeDialog = _functionSource(
       audiobookImportSource,
-      'Future<void> _removeAudiobook(Audiobook ab) async',
-      '  Future<Directory> _ensurePersistDir()',
+      'Future<bool> confirmAndRemoveAudiobook({',
+      'class AudiobookImportDialogFrame',
     );
     final String audiobookFrame = _sectionSource(
       audiobookImportSource,
@@ -3169,9 +3281,7 @@ class AnotherPopupPart {
     final String settingsSource = readSyncSettingsSchemaSource();
     final String combined = '$messageSource\n$compareSource\n$settingsSource';
 
-    expect(messageSource, contains('class SyncMessageDialog'));
-    expect(messageSource, contains('FushiDialogFrame('));
-    expect(messageSource, contains('FushiModalSheetFrame('));
+    expect(messageSource, contains('FushiSnackBar('));
     expect(compareSource, contains('showSyncMessage('));
     expect(settingsSource, contains('showSyncMessage('));
     expect(combined, isNot(contains('CupertinoAlertDialog(')));
@@ -3224,7 +3334,6 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/shortcut_settings/'
           'binding_edit_dialog.part.dart',
       'lib/src/sync/sync_compare_dialog.dart',
-      'lib/src/utils/components/fushi_text_selection_controls.dart',
     ];
 
     final String sharedMenu = File(
@@ -3365,8 +3474,8 @@ class AnotherPopupPart {
       // 状态动画时长 / 曲线必须来自共享动效 token：MD3 时代的
       // fushiMd3StateDuration / fushiMd3StateCurve，或 M3E 弹簧推导的
       // FushiMotion.short（effects default）/ FushiMotion.standard（2026-10 M3E
-      // 列表与卡片共享层把 FushiListItem 迁到了后者）。经 einkSafeDuration 包装
-      // （eink 下归零）也算合规——守卫的意图是「用共享 token」，不是「禁止 eink
+      // 列表与卡片共享层把 FushiListItem 迁到了后者）。经 fushiMotionDuration 包装
+      // （墨水屏 / 减弱动态效果下归零）也算合规——守卫的意图是「用共享 token」，不是「禁止 eink
       // 例外」；禁止的是页面 / 组件自写 Duration 字面量。
       const List<String> durationTokens = <String>[
         'fushiMd3StateDuration',
@@ -3376,13 +3485,15 @@ class AnotherPopupPart {
         durationTokens.any(
           (String token) =>
               section.contains('duration: $token') ||
-              section.contains('duration: einkSafeDuration(context, $token)'),
+              section.contains(
+                'duration: fushiMotionDuration(context, $token)',
+              ),
         ),
         isTrue,
         reason:
             '$start section must animate with a shared state-motion token '
             '(fushiMd3StateDuration or M3E FushiMotion.short, optionally '
-            'eink-gated via einkSafeDuration)',
+            'motion-gated via fushiMotionDuration)',
       );
       expect(
         section.contains('curve: fushiMd3StateCurve') ||
@@ -3434,12 +3545,12 @@ class AnotherPopupPart {
       'Widget _buildDictionaryList(',
     );
     // TODO-422：词典行尾的三点菜单已改为独立删除按钮，词典管理界面剩下的
-    // FushiOverflowMenu 在移动端页头的溢出菜单 _buildMobilePageActions 里，
+    // FushiOverflowMenu 在 MD3 动作条的溢出菜单 _buildOverflowMenu 里，
     // 仍守卫它用共享 MD3 原语（FushiOverflowMenu，而非裸 PopupMenuButton）。
     final String managerMenu = _functionSource(
       dictionaryManager,
-      'List<Widget> _buildMobilePageActions() {',
-      'Future<void> showDictionaryClearDialog()',
+      'Widget _buildOverflowMenu({required bool compact}) {',
+      'List<FushiPopupMenuItem<VoidCallback>> _buildOverflowItems({',
     );
     final String managerPopupItem = _functionSource(
       dictionaryManager,
@@ -3539,25 +3650,6 @@ class AnotherPopupPart {
     );
     expect(mineButton, isNot(contains("Text('+")));
     expect(mineButton, isNot(contains('FushiFocusable(')));
-
-    final String floatingSource = File(
-      'lib/src/pages/implementations/floating_dict_page.dart',
-    ).readAsStringSync();
-    final String floatingTitle = _functionSource(
-      floatingSource,
-      'Widget _buildTitleBar()',
-      'Widget _buildSearchBar()',
-    );
-    final String floatingSearch = _functionSource(
-      floatingSource,
-      'Widget _buildSearchBar()',
-      'Widget _buildResults()',
-    );
-    for (final String section in <String>[floatingTitle, floatingSearch]) {
-      expect(section, contains('FushiDesignTokens.of(context)'));
-      expect(section, contains('tokens.spacing'));
-      expect(section, isNot(contains('const EdgeInsets.symmetric(')));
-    }
   });
 
   test('media search shell no longer depends on legacy floating search', () {
@@ -3598,12 +3690,12 @@ class AnotherPopupPart {
     final String normalized = _withoutSharedComponentNames(previewCard);
     // 标识符左边界：函数签名 `_buildPreviewCard({` 自己就含 `Card(`，不是裸 Card。
     expect(_containsForbiddenChrome(normalized, 'Card('), isFalse);
-    expect(previewCard, contains('SettingsKitRadii.container('));
+    expect(previewCard, contains('.containerRadius'));
     expect(previewCard, contains('tokens.spacing'));
     expect(
       RegExp(r'BorderRadius\.circular\(\d').hasMatch(previewCard),
       isFalse,
-      reason: 'preview shell radius must come from SettingsKitRadii',
+      reason: 'preview shell radius must come from SettingsKitStyle radii',
     );
   });
 
@@ -3637,7 +3729,10 @@ class AnotherPopupPart {
     // 2026-10 M3E：主题是色板网格卡（种子色块 + primary/secondary/tertiary
     // 三色条 + 名称），三色条取自按当前明暗生成的真实 scheme，不是单一种子色。
     expect(themeSelector, contains('FushiThemePresetCard('));
-    expect(themeSelector, contains('scheme: AppModel.buildPresetColorScheme('));
+    expect(
+      themeSelector,
+      contains('scheme: ThemeNotifier.buildPresetColorScheme('),
+    );
     expect(themeSelector, isNot(contains('entry.value.brightness')));
     expect(source, isNot(contains('class _ColorSwatch')));
     expect(themeSelector, isNot(contains('_ColorSwatch(')));
@@ -4416,18 +4511,24 @@ String _withoutTransparentInkHosts(String source) {
 ///
 /// 在 [_forbiddenChromeHits] 的基础上按 M3E 设计体系收窄两类 token：
 /// - **形状**：M3E 的形状档本身就是共享 token（[FushiM3eShape] / `tokens.radii` /
-///   `SettingsKitRadii`），`BorderRadius.circular(<token>)` 是在用形状系统；只有
+///   `SettingsKitStyle` 圆角档），`BorderRadius.circular(<token>)` 是在用形状系统；只有
 ///   数字字面量 `BorderRadius.circular(12)` 才是页面本地重开的形状决策。
 /// - **色调容器**：`surfaceContainerLow … Highest` 是 M3E tonal 色彩角色本身，
 ///   M3E 组件直接读它们是规范用法。但 Apple 设计系统不认这套色调——读它们的文件
 ///   必须同时处理 Apple 分支（`isGlassDesign(` / `appleColorsOf(` /
-///   `FushiAppleColors`），否则 Apple 下会漏出 Material 色调，这类仍判违规。
+///   `FushiAppleColors`，或经组件层的结构性分派：`FushiSkinSwitch(` /
+///   `fushiPresentBySkin(` / 样式契约 `fushiStyleBySkin<`——
+///   后者的 Apple 实现与 M3E 实现分写在各自的类里），
+///   否则 Apple 下会漏出 Material 色调，这类仍判违规。
+///   语义色入口 `FushiRoleColors` / `fushiTintedColors(` 不算证据：文件里取一次
+///   次要文字色，说明不了同文件别处的 `surfaceContainer*` 直读也分了 Apple 外观。
 ///
 /// 其余 token（`fontSize:`、`VisualDensity.compact`、裸 `Card(` / `ListTile(` …）
 /// 判据不变：M3E 字阶走 `context.fushiType`，组件走共享 Fushi* 原语。
 List<String> _m3eChromeHits(String source, List<String> forbidden) {
   final bool appleAware = RegExp(
-    r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors',
+    r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors|FushiSkinSwitch\('
+    r'|fushiPresentBySkin\(|fushiStyleBySkin<',
   ).hasMatch(source);
   return _forbiddenChromeHits(source, forbidden)
       .where((String token) {

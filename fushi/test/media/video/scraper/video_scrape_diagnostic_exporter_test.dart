@@ -50,6 +50,7 @@ void main() {
         videoGroupingMode: 'series',
         isPrivate: false,
         autoScan: false,
+        lastScanId: 0,
         id: 7,
         label: 'Private Anime',
         mediaKind: 'video',
@@ -67,10 +68,9 @@ void main() {
       final VideoBookRow book = VideoBookRow(
         bookUid: 'book-1',
         title: 'Example',
-        videoPath: videoPath,
+        videoPath: rootRegistry.toStored(videoPath),
         lastPositionMs: 0,
         currentEpisode: 0,
-        delayMs: 0,
         sourceId: 7,
       );
       final VideoScrapeMetaRow metadata = VideoScrapeMetaRow(
@@ -147,6 +147,7 @@ void main() {
       videoGroupingMode: 'series',
       isPrivate: false,
       autoScan: false,
+      lastScanId: 0,
       id: 1,
       label: 'Anime',
       mediaKind: 'video',

@@ -112,17 +112,17 @@ void main() {
     await SyncRepository(appModel.database).setServerPort(38999);
     final FushiServerStartOutcome outcome = await _pumpUntil(
       tester,
-      appModel.syncServerController.start(),
+      appModel.syncHost.syncServerController.start(),
     );
     _log(
       'host start outcome=$outcome '
       '${outcome is FushiServerStartError ? outcome.message : ""}',
     );
     _log(
-      'host running=${appModel.syncServerController.isRunning} '
-      'clientSyncRoot=${appModel.syncServerController.clientSyncRoot}',
+      'host running=${appModel.syncHost.syncServerController.isRunning} '
+      'clientSyncRoot=${appModel.syncHost.syncServerController.clientSyncRoot}',
     );
-    if (appModel.syncServerController.clientSyncRoot == null) {
+    if (appModel.syncHost.syncServerController.clientSyncRoot == null) {
       _log('RESULT host did not start; original path not reproducible');
       return;
     }
@@ -133,7 +133,7 @@ void main() {
       tester,
       runSrsAnkiImport(store: store, media: media, file: File(_apkg)),
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     _log(
       'import ${clock.elapsedMilliseconds}ms report=${srsImportReportLines(report).join(" | ")} '
       '${probe.take()}',
@@ -190,7 +190,7 @@ void main() {
       tester,
       store.deleteDeck(decks.first.deck.id, deleteCards: true),
     );
-    container.read(srsRevisionProvider.notifier).state++;
+    container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     _log(
       'delete deck ${decks.first.fullName} (${decks.first.totalCards} cards, '
       '${deleted.length} notes) ${clock.elapsedMilliseconds}ms ${probe.take()}',

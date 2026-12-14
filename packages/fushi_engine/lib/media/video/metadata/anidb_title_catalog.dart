@@ -25,23 +25,32 @@ import 'package:fushi_compute/fushi_compute.dart'
         AniDbCatalogNative,
         AniDbCatalogNativeError,
         AniDbNativeSearchHit;
+import 'package:fushi_engine/media/video/metadata/anidb_text.dart';
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 typedef AniDbCatalogNow = DateTime Function();
 
 class AniDbTitle {
-  AniDbTitle({required this.value, required this.type, required this.language});
+  /// [value] 一律经 [aniDbDisplayText]（AniDB 把撇号存成反引号）。
+  AniDbTitle({
+    required String value,
+    required this.type,
+    required this.language,
+  }) : value = aniDbDisplayText(value);
 
   AniDbTitle._catalog({
-    required this.value,
+    required String value,
     required this.type,
     required this.language,
     required String normalizedValue,
-  }) : _normalizedValue = normalizedValue;
+  }) : value = aniDbDisplayText(value),
+       _normalizedValue = normalizedValue;
 
   final String value;
 
@@ -236,7 +245,7 @@ class AniDbTitleCatalog {
           parsed: parsed,
           nextRefreshAt: modifiedAt.add(cacheTtl),
         );
-      } on Object {
+      } on Exception {
         // A fresh but corrupt cache is not useful. Download a fully validated
         // replacement before changing the live file.
       }
@@ -261,9 +270,11 @@ class AniDbTitleCatalog {
             parsed: await _readCache(cacheFile),
             nextRefreshAt: lastAttempt!.add(cacheTtl),
           );
-        } on Object {
-          // The persisted daily attempt still gates another download. Report
-          // unavailable below instead of hammering AniDB after every restart.
+        } on Exception {
+          // A corrupt / unreadable snapshot: the persisted daily attempt still
+          // gates another download, so report unavailable below instead of
+          // hammering AniDB after every restart. Native-library load failures
+          // (Error) are not "catalog unavailable" and propagate.
         }
       }
       throw const AniDbTitleCatalogException(
@@ -282,7 +293,7 @@ class AniDbTitleCatalog {
         parsed: downloaded.parsed,
         nextRefreshAt: now.add(cacheTtl),
       );
-    } catch (error) {
+    } on Exception catch (error) {
       downloadError = error;
     }
 
@@ -294,8 +305,10 @@ class AniDbTitleCatalog {
           parsed: await _readCache(cacheFile),
           nextRefreshAt: now.add(cacheTtl),
         );
-      } on Object {
-        // Report the refresh failure below; it is the actionable cause.
+      } on Exception {
+        // A corrupt / unreadable snapshot: report the refresh failure below; it
+        // is the actionable cause. Native-library load failures (Error)
+        // propagate instead of turning into "catalog unavailable".
       }
     }
     if (downloadError is AniDbTitleCatalogException) throw downloadError;
@@ -309,7 +322,9 @@ class AniDbTitleCatalog {
     final Directory? configured = _cacheDirectory;
     if (configured != null) return configured;
     final Directory support = await enginePaths.supportRootDirectory();
-    return Directory(p.join(support.path, 'video_metadata', 'anidb'));
+    return Directory(
+      p.join(EngineStorageArea.videoMetadata.pathUnder(support.path), 'anidb'),
+    );
   }
 
   Future<void> _recordRefreshAttempt(File marker, DateTime now) async {
@@ -359,7 +374,7 @@ class AniDbTitleCatalog {
     final TransferableTypedData transferable = TransferableTypedData.fromList(
       <Uint8List>[body],
     );
-    final _ParsedPayload payload = await Isolate.run(
+    final _ParsedPayload payload = await runIsolateWithRoots(
       () => _parseTitleCatalogBytes(transferable),
       debugName: 'anidb-title-catalog',
     );
@@ -375,7 +390,7 @@ class AniDbTitleCatalog {
     }
     // 文件在后台 isolate 里流式读取，UI isolate 不加载整份缓存。
     final String path = cacheFile.path;
-    final _ParsedPayload payload = await Isolate.run(
+    final _ParsedPayload payload = await runIsolateWithRoots(
       () => _parseTitleCatalogFile(path),
       debugName: 'anidb-title-catalog',
     );
@@ -519,17 +534,23 @@ Future<_ParsedPayload> _parseTitleCatalogSource(
     } on AniDbCatalogNativeError catch (error) {
       throw _catalogException(error);
     }
+    // 记录表交到 [_ParsedPayload] 手里之前出任何错，都得把原生表放掉；只有业务失败（解码出的
+    // 记录不合法）换成标题库异常，原生库加载失败等 Error 原样抛出。
+    bool handedOver = false;
     try {
-      return _ParsedPayload(
+      final _ParsedPayload payload = _ParsedPayload(
         address,
         AniDbCatalogNative.borrow(address, _materializeRecords),
       );
-    } catch (error) {
-      AniDbCatalogNative.adopt(address).dispose();
+      handedOver = true;
+      return payload;
+    } on Exception catch (error) {
       throw AniDbTitleCatalogException(
         'Unable to parse the AniDB title catalog',
         error.toString(),
       );
+    } finally {
+      if (!handedOver) AniDbCatalogNative.adopt(address).dispose();
     }
   } finally {
     builder.dispose();

@@ -9,9 +9,9 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 // ── 辅助 ──────────────────────────────────────────────────────────────────
 
@@ -51,7 +51,7 @@ Future<String> _insertBookWithExtractDir({
       bookKey: bookKey ?? title,
       title: title,
       epubPath: p.join(extractDir, 'original.epub'),
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -65,10 +65,9 @@ LocalLibraryHostService _buildSvc({
   List<File>? importedFiles,
   List<EpubBookRow>? deletedRows,
 }) {
-  return LocalLibraryHostService(
-    db: db,
+  return partialLibraryHost(
+    database: () => db,
     dictionaryResourceRoot: Directory.systemTemp,
-    packages: SyncAssetPackageService(db: db),
     refreshDictionaryCache: () async {},
     runExclusive: (Future<void> Function() body) => body(),
     importBookFromFile: importedFiles == null
@@ -79,7 +78,7 @@ LocalLibraryHostService _buildSvc({
           },
     cleanupBookOnDisk: deletedRows == null
         ? null
-        : (EpubBookRow row, String? _) async => deletedRows.add(row),
+        : (EpubBookRow row) async => deletedRows.add(row),
   );
 }
 
@@ -263,7 +262,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: 'manga.json',
-          extractDir: extractDir,
+          extractDir: rootRegistry.toStored(extractDir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -394,7 +393,13 @@ void main() {
       final EpubBookRow? row = await db2.getEpubBook(key);
       expect(row!.format, 'manga');
       expect(
-        File(p.join(row.extractDir, 'images', 'p1.jpg')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            'images',
+            'p1.jpg',
+          ),
+        ).existsSync(),
         isTrue,
       );
     });
@@ -408,7 +413,7 @@ void main() {
           bookKey: 'StampedBook',
           title: 'StampedBook',
           epubPath: p.join(extractDir, 'original.epub'),
-          extractDir: extractDir,
+          extractDir: rootRegistry.toStored(extractDir),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: 1712345678000,
@@ -466,19 +471,23 @@ void main() {
         await db.upsertAudiobook(
           AudiobooksCompanion.insert(
             bookKey: audioKey,
-            audioRoot: Value(audioDir.path),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
+            audioRoot: Value(rootRegistry.toStored(audioDir.path)),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
             alignmentFormat: 'srt',
-            alignmentPath: align.path,
+            alignmentPath: rootRegistry.toStored(align.path),
           ),
         );
         await db.upsertSrtBook(
           SrtBooksCompanion.insert(
-            uid: 'srt-audiobook',
+            uid: 'srtbook_epub_$audioKey',
             title: 'AudioBook',
-            audioRoot: Value(audioDir.path),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
-            srtPath: align.path,
+            audioRoot: Value(rootRegistry.toStored(audioDir.path)),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
+            srtPath: rootRegistry.toStored(align.path),
             importedAt: 0,
             bookKey: Value(audioKey),
           ),
@@ -514,9 +523,9 @@ void main() {
         await db.upsertAudiobook(
           AudiobooksCompanion.insert(
             bookKey: orphanKey,
-            audioRoot: Value(audioDir.path),
+            audioRoot: Value(rootRegistry.toStored(audioDir.path)),
             alignmentFormat: 'srt',
-            alignmentPath: align.path,
+            alignmentPath: rootRegistry.toStored(align.path),
           ),
         );
         // 故意不插 SrtBooks 行。
@@ -587,7 +596,7 @@ void main() {
           bookKey: 'Ghost',
           title: 'Ghost',
           epubPath: '/nonexistent/ghost.epub',
-          extractDir: '/nonexistent/ghost',
+          extractDir: rootRegistry.toStored('/nonexistent/ghost'),
           chapterCount: 0,
           chaptersJson: '[]',
           importedAt: 0,
@@ -649,7 +658,10 @@ void main() {
         extractDir: realEpubRoot,
       );
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      await db.updateEpubBookContentPaths(row.bookKey, extractDir: outerDir);
+      await db.updateEpubBookContentPaths(
+        row.bookKey,
+        extractDir: rootRegistry.toStored(outerDir),
+      );
 
       final LocalLibraryHostService svc = _buildSvc(db: db);
       final List<RemoteBookInfo> list = await svc.listBooks();
@@ -678,7 +690,7 @@ void main() {
           bookKey: 'NoContent',
           title: 'NoContent',
           epubPath: '/nowhere/nc.epub',
-          extractDir: '/nowhere/nc',
+          extractDir: rootRegistry.toStored('/nowhere/nc'),
           chapterCount: 0,
           chaptersJson: '[]',
           importedAt: 0,
@@ -701,29 +713,36 @@ void main() {
     });
 
     // ── deleteBook ─────────────────────────────────────────────────────────
-    test('deleteBook 后 listBooks 不含该书，extractDir 被删', () async {
-      final String extractDir = p.join(tmp.path, 'DeleteMe');
-      await _insertBookWithExtractDir(
-        db: db,
-        title: 'DeleteMe',
-        extractDir: extractDir,
-      );
+    test(
+      'deleteBook 后 listBooks 不含该书；解压目录不由 host 删（行的受管文件，归回收器，BUG-5825）',
+      () async {
+        final String extractDir = p.join(tmp.path, 'DeleteMe');
+        await _insertBookWithExtractDir(
+          db: db,
+          title: 'DeleteMe',
+          extractDir: extractDir,
+        );
 
-      final List<EpubBookRow> deletedRows = <EpubBookRow>[];
-      final LocalLibraryHostService svc = _buildSvc(
-        db: db,
-        deletedRows: deletedRows,
-      );
+        final List<EpubBookRow> deletedRows = <EpubBookRow>[];
+        final LocalLibraryHostService svc = _buildSvc(
+          db: db,
+          deletedRows: deletedRows,
+        );
 
-      await svc.deleteBook('DeleteMe');
+        await svc.deleteBook('DeleteMe');
 
-      final List<RemoteBookInfo> list = await svc.listBooks();
-      expect(list, isEmpty);
-      expect(Directory(extractDir).existsSync(), isFalse);
-      // cleanupBookOnDisk 回调被调用且拿到了正确 row
-      expect(deletedRows, hasLength(1));
-      expect(deletedRows.first.title, 'DeleteMe');
-    });
+        final List<RemoteBookInfo> list = await svc.listBooks();
+        expect(list, isEmpty);
+        expect(
+          Directory(extractDir).existsSync(),
+          isTrue,
+          reason: '受管区域只有回收器 ManagedFileKeeper 一家删',
+        );
+        // cleanupBookOnDisk 回调被调用且拿到了正确 row
+        expect(deletedRows, hasLength(1));
+        expect(deletedRows.first.title, 'DeleteMe');
+      },
+    );
 
     test('deleteBook 不存在的书静默跳过（幂等）', () async {
       final LocalLibraryHostService svc = _buildSvc(db: db);
@@ -757,10 +776,9 @@ void main() {
     });
 
     test('importBook 无回调时抛 UnsupportedError', () async {
-      final LocalLibraryHostService svc = LocalLibraryHostService(
-        db: db,
+      final LocalLibraryHostService svc = partialLibraryHost(
+        database: () => db,
         dictionaryResourceRoot: Directory.systemTemp,
-        packages: SyncAssetPackageService(db: db),
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // importBookFromFile 未传 → null

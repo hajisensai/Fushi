@@ -53,6 +53,7 @@ OpCatalog _catalog(List<String> calls) {
         summary: 'Install an extension.',
         risk: OpRisk.write,
         confirm: true,
+        installsCode: true,
         params: const <OpParam>[
           OpParam.string('pkg', description: 'package', required: true),
           OpParam.userGate('trustSigner', description: 'user trusts signer'),
@@ -71,6 +72,7 @@ OpCatalog _catalog(List<String> calls) {
         summary: 'Delete a file from disk.',
         risk: OpRisk.irreversible,
         longRunning: true,
+        taskStatus: _doneStatus,
         params: <OpParam>[
           OpParam.string(
             'name',
@@ -174,6 +176,10 @@ Map<String, Object?> _req(int id, String method, [Object? params]) =>
       'method': method,
       if (params != null) 'params': params,
     };
+
+/// longRunning 操作必须带 taskStatus（构造期校验）；这里的测试不轮询。
+Future<OpTaskStatus> _doneStatus(String taskId) async =>
+    const OpTaskStatus(terminal: true, succeeded: true);
 
 void main() {
   late List<String> calls;

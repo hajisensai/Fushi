@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/windows/runner/**
 // BUG-2733 源码守卫：galgame 全屏时游戏窗口四周常驻一圈黄线。
 //
 // 黄线是 Windows.Graphics.Capture 给被捕获窗口画的系统高亮框。滚动录制

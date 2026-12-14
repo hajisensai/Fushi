@@ -35,12 +35,15 @@ String ttsSentenceSpokenText(TtsCast cast, TtsPlanSentence sentence) =>
 
 /// 一句合成失败能不能占位（而不是让任务失败）：引擎对这一句报的失败都算；取消不算
 /// （那是用户在停任务）；限流不算（服务端对整个账号 / IP 限流，不是这一句的问题——
-/// 占位只会把后面一串句子都变成静音，应当按任务的「被限流时」等待或暂停）；其它
-/// 异常（文件系统、程序错误）也不算。
+/// 占位只会把后面一串句子都变成静音，应当按任务的「被限流时」等待或暂停）；配置/
+/// 参数不被引擎接受（`unsupportedParameter`，如整端都不认 `instructions`）也不算——
+/// 整段开关错配会逐句都挂，必须让任务停下提示或切换模式；其它异常（文件系统、
+/// 程序错误）也不算。
 bool ttsFailureIsPerLine(Object error) =>
     error is TtsFailure &&
     error.code != TtsFailureCode.cancelled &&
-    error.code != TtsFailureCode.rateLimited;
+    error.code != TtsFailureCode.rateLimited &&
+    error.code != TtsFailureCode.unsupportedParameter;
 
 /// 记进账本的失败码：引擎失败用 `TtsFailureCode.name`，声音解析失败用制作的错误码。
 String ttsUnvoicedCode(Object error) => switch (error) {
@@ -92,6 +95,43 @@ class TtsUnvoicedLine {
   final String? voice;
   final String code;
   final String? detail;
+}
+
+/// 制作台「未配音」列表里的一句。
+typedef TtsUnvoicedLineView = ({
+  String lineId,
+
+  /// 原文（有手动填写的念法时是念法）。
+  String text,
+
+  /// 最近一次失败码（账本里的 `code`）。
+  String? code,
+
+  /// 失败次数。
+  int attempts,
+});
+
+/// 账本里还在计划中的句子（账本顺序）：制作台的「未配音」列表与操作
+/// `tts.studio.unvoiced` 同一份。计划里已找不到的行不列（重新分句 / 改正文后，
+/// 下次制作对账时清掉）。
+List<TtsUnvoicedLineView> ttsUnvoicedLineViews({
+  required CastVoicingLedger ledger,
+  required TtsCast cast,
+  required List<TtsPlanSentence> sentences,
+}) {
+  final Map<String, TtsPlanSentence> byId = <String, TtsPlanSentence>{
+    for (final TtsPlanSentence s in sentences) ttsSentenceLineId(s): s,
+  };
+  return <TtsUnvoicedLineView>[
+    for (final CastVoicingEntry e in ledger.entries.values)
+      if (byId[e.lineId] case final TtsPlanSentence s)
+        (
+          lineId: e.lineId,
+          text: cast.sayFor(s.section, s.matchStart) ?? s.text,
+          code: e.lastAttempt?.code,
+          attempts: e.attempts.length,
+        ),
+  ];
 }
 
 /// 渲染完成后对账：本次渲染范围内（[renderedLineIds]）不在 [failures] 里的行都已

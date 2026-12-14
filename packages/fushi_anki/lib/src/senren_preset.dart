@@ -1,5 +1,5 @@
 import 'anki_models.dart';
-import 'fushi_card_fields.dart';
+import 'fushi_field_role.dart';
 
 /// Senren（https://brenoaqua.github.io/Senren/）笔记类型预设。
 ///
@@ -29,7 +29,7 @@ abstract final class SenrenPreset {
     'pitchCategories': '{pitch-accent-categories}',
     'frequencies': '{frequencies}',
     'freqSort': '{frequency-harmonic-rank}',
-    'miscInfo': FushiCardFields.sourceDefaultMapping,
+    'miscInfo': kFushiSourceDefaultMapping,
   };
 
   /// 改过名的 Senren 副本靠这组字段认：camelCase 的 `selectionText` / `freqSort` /

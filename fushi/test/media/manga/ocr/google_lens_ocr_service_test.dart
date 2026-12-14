@@ -5,9 +5,11 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
-import 'package:fushi/src/media/manga/ocr/google_lens_protocol.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
+import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
@@ -25,6 +27,29 @@ class _FakeTransport implements GoogleLensTransport {
     return response;
   }
 }
+
+/// Lens 整卷 = 共用的 [MangaOcrVolume] + Lens 的「识别一页」（与生产
+/// `mangaOcrPerPageEvents` 同一装配）。
+Stream<MangaOcrVolumeEvent> Function(GoogleLensMangaOcrRunner lens) _lensVolume(
+  Directory root,
+  String language, {
+  int startPage = 0,
+}) =>
+    (GoogleLensMangaOcrRunner lens) =>
+        MangaOcrVolume.open(
+          engine: MangaOcrEngineId.googleLens,
+          imageDirPath: root.path,
+          engineSignature: MangaOcrEngineId.googleLens.languageSignature(
+            language,
+          ),
+        ).imagePageEvents(
+          startPage: startPage,
+          recognize: (MangaOcrPageFile page) async => lens.recognizePageBytes(
+            await page.file.readAsBytes(),
+            relativeUrl: page.relativeUrl,
+            language: language,
+          ),
+        );
 
 void main() {
   late Directory root;
@@ -49,13 +74,9 @@ void main() {
       final GoogleLensMangaOcrService service = GoogleLensMangaOcrService(
         transport: transport,
       );
-      final List<MangaOcrVolumeEvent> events = await service
-          .ocrFolder(
-            imageDirPath: root.path,
-            onlyMissing: false,
-            language: 'ja',
-          )
-          .toList();
+      final List<MangaOcrVolumeEvent> events = await _lensVolume(root, 'ja')(
+        service,
+      ).toList();
 
       expect(transport.requests, 2);
       expect(events.last.finished, isTrue);
@@ -63,7 +84,10 @@ void main() {
         File(events.last.mangaJsonPath!).readAsStringSync(),
       );
       expect(payload.ocr?.engine, 'google_lens');
-      expect(payload.ocr?.engineSignature, googleLensEngineSignature('ja'));
+      expect(
+        payload.ocr?.engineSignature,
+        MangaOcrEngineId.googleLens.languageSignature('ja'),
+      );
       expect(payload.images, hasLength(2));
       expect(payload.images.first.blocks.single.lines.single, '日本');
       expect(payload.images.first.blocks.single.regions, hasLength(2));
@@ -72,15 +96,15 @@ void main() {
 
   test('page cache resumes without another network request', () async {
     final _FakeTransport first = _FakeTransport(makeGoogleLensFixture());
-    await GoogleLensMangaOcrService(transport: first)
-        .ocrFolder(imageDirPath: root.path, onlyMissing: false, language: 'ja')
-        .drain<void>();
+    await _lensVolume(root, 'ja')(
+      GoogleLensMangaOcrService(transport: first),
+    ).drain<void>();
     expect(first.requests, 2);
 
     final _FakeTransport second = _FakeTransport(makeGoogleLensFixture());
-    await GoogleLensMangaOcrService(transport: second)
-        .ocrFolder(imageDirPath: root.path, onlyMissing: false, language: 'ja')
-        .drain<void>();
+    await _lensVolume(root, 'ja')(
+      GoogleLensMangaOcrService(transport: second),
+    ).drain<void>();
     expect(second.requests, 0);
   });
 
@@ -123,14 +147,9 @@ void main() {
     );
 
     final _FakeTransport transport = _FakeTransport(makeGoogleLensFixture());
-    final List<MangaOcrVolumeEvent> events =
-        await GoogleLensMangaOcrService(transport: transport)
-            .ocrFolder(
-              imageDirPath: root.path,
-              onlyMissing: true,
-              language: 'ja',
-            )
-            .toList();
+    final List<MangaOcrVolumeEvent> events = await _lensVolume(root, 'ja')(
+      GoogleLensMangaOcrService(transport: transport),
+    ).toList();
 
     expect(transport.requests, 2, reason: '别的引擎的页不算 Lens 已识别');
     final MokuroPayload payload = parseMangaJson(
@@ -144,19 +163,19 @@ void main() {
 
   test('只补缺页仍然复用 Lens 自己的逐页缓存', () async {
     final List<MangaOcrPageFile> pages = enumerateMangaPages(root);
-    final GoogleLensPageCache cache = GoogleLensPageCache(
-      Directory(
+    final MangaOcrImagePageCache cache = MangaOcrImagePageCache(
+      pages: pages,
+      directory: Directory(
         p.join(
           root.path,
           kMangaOcrOutDirName,
           kMangaOcrPagesCacheDirName,
-          googleLensEngineSignature('ja'),
+          MangaOcrEngineId.googleLens.languageSignature('ja'),
         ),
       ),
     );
     await cache.write(
       0,
-      pages[0],
       MokuroImage(
         url: pages[0].relativeUrl,
         size: const MokuroSize(101, 200),
@@ -173,14 +192,9 @@ void main() {
     );
 
     final _FakeTransport transport = _FakeTransport(makeGoogleLensFixture());
-    final List<MangaOcrVolumeEvent> events =
-        await GoogleLensMangaOcrService(transport: transport)
-            .ocrFolder(
-              imageDirPath: root.path,
-              onlyMissing: true,
-              language: 'ja',
-            )
-            .toList();
+    final List<MangaOcrVolumeEvent> events = await _lensVolume(root, 'ja')(
+      GoogleLensMangaOcrService(transport: transport),
+    ).toList();
 
     expect(transport.requests, 1, reason: '已缓存的那页不再发请求');
     final MokuroPayload payload = parseMangaJson(
@@ -199,13 +213,15 @@ void main() {
           root.path,
           kMangaOcrOutDirName,
           kMangaOcrPagesCacheDirName,
-          googleLensEngineSignature('ja'),
+          MangaOcrEngineId.googleLens.languageSignature('ja'),
         ),
       );
-      final GoogleLensPageCache writer = GoogleLensPageCache(directory);
+      final MangaOcrImagePageCache writer = MangaOcrImagePageCache(
+        directory: directory,
+        pages: pages,
+      );
       await writer.write(
         0,
-        pages[0],
         MokuroImage(
           url: pages[0].relativeUrl,
           size: const MokuroSize(101, 200),
@@ -238,9 +254,10 @@ void main() {
       legacy.remove('geometry_version');
       await cacheFile.writeAsString(jsonEncode(legacy), flush: true);
 
-      final MokuroImage restored = (await GoogleLensPageCache(
-        directory,
-      ).read(0, pages[0]))!;
+      final MokuroImage restored = (await MangaOcrImagePageCache(
+        directory: directory,
+        pages: pages,
+      ).read(0))!;
       expect(restored.blocks.single.lines.single, '上下');
       expect(restored.blocks.single.rectangle.top, 100);
       expect(
@@ -259,7 +276,7 @@ void main() {
         root.path,
         kMangaOcrOutDirName,
         kMangaOcrPagesCacheDirName,
-        googleLensEngineSignature('en'),
+        MangaOcrEngineId.googleLens.languageSignature('en'),
       ),
     );
     const String original = 'BEEN SOLONG';
@@ -278,9 +295,8 @@ void main() {
             utf16End: i + 1,
           ),
     ];
-    await GoogleLensPageCache(directory).write(
+    await MangaOcrImagePageCache(directory: directory, pages: pages).write(
       0,
-      pages[0],
       MokuroImage(
         url: pages[0].relativeUrl,
         size: const MokuroSize(101, 200),
@@ -302,9 +318,10 @@ void main() {
     legacy.remove('geometry_version');
     await cacheFile.writeAsString(jsonEncode(legacy), flush: true);
 
-    final MokuroBlock restored = (await GoogleLensPageCache(
-      directory,
-    ).read(0, pages[0]))!.blocks.single;
+    final MokuroBlock restored = (await MangaOcrImagePageCache(
+      directory: directory,
+      pages: pages,
+    ).read(0))!.blocks.single;
     final String sentence = restored.lines.single;
     expect(sentence, 'BEEN SO LONG');
     expect(
@@ -317,11 +334,11 @@ void main() {
   });
 
   test('source change invalidates only that Lens page', () async {
-    await GoogleLensMangaOcrService(
-          transport: _FakeTransport(makeGoogleLensFixture()),
-        )
-        .ocrFolder(imageDirPath: root.path, onlyMissing: false, language: 'ja')
-        .drain<void>();
+    await _lensVolume(root, 'ja')(
+      GoogleLensMangaOcrService(
+        transport: _FakeTransport(makeGoogleLensFixture()),
+      ),
+    ).drain<void>();
     await Future<void>.delayed(const Duration(milliseconds: 2));
     File(p.join(root.path, 'p2.png')).writeAsBytesSync(
       img.encodePng(img.Image(width: 222, height: 200)),
@@ -329,9 +346,9 @@ void main() {
     );
 
     final _FakeTransport transport = _FakeTransport(makeGoogleLensFixture());
-    await GoogleLensMangaOcrService(transport: transport)
-        .ocrFolder(imageDirPath: root.path, onlyMissing: false, language: 'ja')
-        .drain<void>();
+    await _lensVolume(root, 'ja')(
+      GoogleLensMangaOcrService(transport: transport),
+    ).drain<void>();
     expect(transport.requests, 1);
   });
 
@@ -340,14 +357,11 @@ void main() {
     final GoogleLensMangaOcrService service = GoogleLensMangaOcrService(
       transport: _FakeTransport(makeGoogleLensFixture()),
     );
-    final List<MangaOcrVolumeEvent> events = await service
-        .ocrFolder(
-          imageDirPath: root.path,
-          startPage: 1,
-          onlyMissing: false,
-          language: 'ja',
-        )
-        .toList();
+    final List<MangaOcrVolumeEvent> events = await _lensVolume(
+      root,
+      'ja',
+      startPage: 1,
+    )(service).toList();
     progress.addAll(
       events
           .where((MangaOcrVolumeEvent e) => !e.finished)
@@ -356,67 +370,48 @@ void main() {
     expect(progress, <int>[1, 2]);
   });
 
-  test(
-    'per-language cache dirs are independent and clearCache removes all',
-    () async {
-      final _FakeTransport ja = _FakeTransport(makeGoogleLensFixture());
-      final GoogleLensMangaOcrService service = GoogleLensMangaOcrService(
-        transport: ja,
-      );
-      await service
-          .ocrFolder(
-            imageDirPath: root.path,
-            onlyMissing: false,
-            language: 'ja',
-          )
-          .drain<void>();
-      expect(ja.requests, 2);
+  test('per-language cache dirs are independent', () async {
+    final _FakeTransport ja = _FakeTransport(makeGoogleLensFixture());
+    final GoogleLensMangaOcrService service = GoogleLensMangaOcrService(
+      transport: ja,
+    );
+    await _lensVolume(root, 'ja')(service).drain<void>();
+    expect(ja.requests, 2);
 
-      // Same volume in another language must not reuse the ja page cache.
-      final _FakeTransport en = _FakeTransport(makeGoogleLensFixture());
-      final List<MangaOcrVolumeEvent> events =
-          await GoogleLensMangaOcrService(transport: en)
-              .ocrFolder(
-                imageDirPath: root.path,
-                onlyMissing: false,
-                language: 'en',
-              )
-              .toList();
-      expect(en.requests, 2);
-      final MokuroPayload payload = parseMangaJson(
-        File(events.last.mangaJsonPath!).readAsStringSync(),
-      );
-      expect(payload.ocr?.engineSignature, googleLensEngineSignature('en'));
+    // Same volume in another language must not reuse the ja page cache.
+    final _FakeTransport en = _FakeTransport(makeGoogleLensFixture());
+    final List<MangaOcrVolumeEvent> events = await _lensVolume(root, 'en')(
+      GoogleLensMangaOcrService(transport: en),
+    ).toList();
+    expect(en.requests, 2);
+    final MokuroPayload payload = parseMangaJson(
+      File(events.last.mangaJsonPath!).readAsStringSync(),
+    );
+    expect(
+      payload.ocr?.engineSignature,
+      MangaOcrEngineId.googleLens.languageSignature('en'),
+    );
 
-      final Directory cacheRoot = Directory(
-        p.join(root.path, kMangaOcrOutDirName, kMangaOcrPagesCacheDirName),
-      );
-      expect(
-        Directory(
-          p.join(cacheRoot.path, googleLensEngineSignature('ja')),
-        ).existsSync(),
-        isTrue,
-      );
-      expect(
-        Directory(
-          p.join(cacheRoot.path, googleLensEngineSignature('en')),
-        ).existsSync(),
-        isTrue,
-      );
-
-      await service.clearCache(root.path);
-      expect(
-        Directory(
-          p.join(cacheRoot.path, googleLensEngineSignature('ja')),
-        ).existsSync(),
-        isFalse,
-      );
-      expect(
-        Directory(
-          p.join(cacheRoot.path, googleLensEngineSignature('en')),
-        ).existsSync(),
-        isFalse,
-      );
-    },
-  );
+    final Directory cacheRoot = Directory(
+      p.join(root.path, kMangaOcrOutDirName, kMangaOcrPagesCacheDirName),
+    );
+    expect(
+      Directory(
+        p.join(
+          cacheRoot.path,
+          MangaOcrEngineId.googleLens.languageSignature('ja'),
+        ),
+      ).existsSync(),
+      isTrue,
+    );
+    expect(
+      Directory(
+        p.join(
+          cacheRoot.path,
+          MangaOcrEngineId.googleLens.languageSignature('en'),
+        ),
+      ).existsSync(),
+      isTrue,
+    );
+  });
 }

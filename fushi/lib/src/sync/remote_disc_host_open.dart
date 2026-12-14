@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_engine/sync/video_remote_service.dart'
     show videoRemoteActionUnsupported, videoRemoteCapabilityOpenDiscMenu;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_client.dart';
@@ -11,21 +12,18 @@ import 'package:fushi/src/sync/video_remote_targets.dart'
 /// 那台电脑自己进原盘会话——电脑上盘就在本地，菜单一定开得了，手机只当遥控。
 ///
 /// [hostIdentity] 是互联库当前所连 host 的身份（`InterconnectSyncBackend
-/// .connectedHostIdentity`：配对 hostId，老条目是地址）。找不到同一台 host 的已配对
+/// .connectedHostIdentity`，即 `HostIdentity.key`）。找不到同一台 host 的已配对
 /// 地址（或缺凭据）返回 null。
 Future<FushiClientUrl?> interconnectHostPeerForHost(
   SyncRepository repository,
   String hostIdentity,
 ) async {
-  final List<FushiClientUrl> urls = await repository.getFushiClientUrls();
-  final String? fallbackToken = await repository.getFushiClientToken();
-  for (final FushiClientUrl u in urls) {
+  final HostIdentityBook<FushiClientUrl> book = await repository
+      .getHostIdentityBook();
+  for (final FushiClientUrl u in book.rows) {
     if (!u.enabled) continue;
-    final bool same = u.hostId != null && u.hostId!.isNotEmpty
-        ? u.hostId == hostIdentity
-        : u.url == hostIdentity;
-    if (!same || interconnectTokenFor(u, fallbackToken) == null) continue;
-    return interconnectHostPeerFor(u, urls, fallbackToken);
+    if (book.identityOf(u)?.key != hostIdentity) continue;
+    return interconnectHostPeerFor(book, u);
   }
   return null;
 }

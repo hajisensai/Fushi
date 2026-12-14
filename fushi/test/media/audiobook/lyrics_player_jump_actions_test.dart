@@ -7,6 +7,7 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/reader/reader_navigation_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 所有者 2026-11-02「跳转记录」定稿（取代浮在内容上的胶囊）在小说阅读器一侧的
 /// 落地：
@@ -90,22 +91,24 @@ void main() {
               onLongPress: () => panels++,
             ),
           ];
-          Widget app({required bool withJump}) => MaterialApp(
-            home: Scaffold(
-              body: ReaderLyricsPlayerOverlay(
-                lyricsView: probe,
-                data: LyricsPlayerData(
-                  title: '無職転生',
-                  cover: null,
-                  isPlaying: false,
-                  speed: 1,
-                  lyricsMasked: false,
-                  clock: _FakeClock(),
-                  controlsStyle: style,
-                  jumpActions: withJump ? jump : const <FushiToolbarItem>[],
+          Widget app({required bool withJump}) => withShortcutScope(
+            MaterialApp(
+              home: Scaffold(
+                body: ReaderLyricsPlayerOverlay(
+                  lyricsView: probe,
+                  data: LyricsPlayerData(
+                    title: '無職転生',
+                    cover: null,
+                    isPlaying: false,
+                    speed: 1,
+                    lyricsMasked: false,
+                    clock: _FakeClock(),
+                    controlsStyle: style,
+                    jumpActions: withJump ? jump : const <FushiToolbarItem>[],
+                  ),
+                  callbacks: _callbacks(),
+                  onHtmlThemeChanged: (_) {},
                 ),
-                callbacks: _callbacks(),
-                onHtmlThemeChanged: (_) {},
               ),
             ),
           );
@@ -184,16 +187,18 @@ void main() {
     int pressed = 0;
     int longPressed = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: ReaderDesktopHeaderButton(
-              key: _backKey,
-              icon: FushiIcons.undo,
-              tooltip: 'back',
-              color: Colors.black,
-              onPressed: () => pressed++,
-              onLongPress: () => longPressed++,
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: ReaderDesktopHeaderButton(
+                key: _backKey,
+                icon: FushiIcons.undo,
+                tooltip: 'back',
+                color: Colors.black,
+                onPressed: () => pressed++,
+                onLongPress: () => longPressed++,
+              ),
             ),
           ),
         ),
@@ -214,16 +219,19 @@ void main() {
   testWidgets('导航页全书进度条：有落点才画跳转刻度，不改进度条占的高度', (WidgetTester tester) async {
     const Key bar = ValueKey<String>('reader_nav_progress_bar');
     const Key marks = ValueKey<String>('fushi_jump_progress_marks');
-    Widget hero(({List<double> back, List<double> forward})? m) => MaterialApp(
-      home: Scaffold(
-        body: ReaderNavProgressHero(
-          fraction: 0.4,
-          chapter: '第三章',
-          fallbackTitle: '阅读进度',
-          jumpMarks: m,
-        ),
-      ),
-    );
+    Widget hero(({List<double> back, List<double> forward})? m) =>
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: ReaderNavProgressHero(
+                fraction: 0.4,
+                chapter: '第三章',
+                fallbackTitle: '阅读进度',
+                jumpMarks: m,
+              ),
+            ),
+          ),
+        );
     await tester.pumpWidget(hero(null));
     await tester.pumpAndSettle();
     expect(find.byKey(marks), findsNothing);

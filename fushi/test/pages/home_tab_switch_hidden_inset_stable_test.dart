@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-4851：切 tab 时，隐藏着的保活页不该跟着重建。
 ///
@@ -36,7 +37,9 @@ import '../helpers/test_platform_services.dart';
 /// **它自己**的那份，不随可见 tab 变（值不变 = InheritedWidget 不通知 = 隐藏页
 /// 不重建）。
 class _HomeShellAppModel extends AppModel {
-  _HomeShellAppModel(this._dir) : super(testPlatformServices());
+  _HomeShellAppModel(this._dir) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final Directory _dir;
 
@@ -61,6 +64,19 @@ class _HomeShellAppModel extends AppModel {
   // wireDatabaseForTesting 注入，不走 initialise()，故直接开门。
   @override
   bool get isDatabaseOpen => true;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _HomeShellAppModelPrefs
+            ? prefsRepo
+            : _HomeShellAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_HomeShellAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _HomeShellAppModelPrefs extends PreferencesRepository {
+  _HomeShellAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get isFirstTimeSetup => false;

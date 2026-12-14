@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-927 源码守卫：阅读器桌面/细指针（鼠标）路径「原生选区残留卡住查词 + 右键闪退」
 /// 三连锁的根因修复不得回退。
@@ -23,7 +24,12 @@ void main() {
       isTrue,
       reason: 'webview.part.dart 不存在，路径变了须更新守卫',
     );
-    final String src = webview.readAsStringSync().replaceAll('\r\n', '\n');
+    final String src = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    ).replaceAll('\r\n', '\n');
 
     // 根因①：早退条件必须是纯 nativeMoved。旧代码 `nativeMoved || hasNativeSelection`
     // 会让纯 tap 在残留原生选区时提前 return，跳过 selectText → 查词被吞死循环。
@@ -86,7 +92,12 @@ void main() {
   });
 
   test('webview.part.dart：移动端原生 ContextMenu 复制后也清原生选区', () {
-    final String src = webview.readAsStringSync().replaceAll('\r\n', '\n');
+    final String src = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    ).replaceAll('\r\n', '\n');
     // 移动端原生 ContextMenu copy（id:3）用局部 text 变量，复制后同样补清选区。
     final int copyIdx = src.indexOf(
       'Clipboard.setData(ClipboardData(text: text))',
@@ -105,7 +116,12 @@ void main() {
   });
 
   test('BUG-1344：非 Windows 原生菜单查词先采状态、再清选区、最后搜索', () {
-    final String src = webview.readAsStringSync().replaceAll('\r\n', '\n');
+    final String src = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    ).replaceAll('\r\n', '\n');
     final int menu = src.indexOf('ContextMenuItem(\n                  id: 1,');
     expect(menu, isNonNegative);
     final String body = src.substring(menu, menu + 1900);

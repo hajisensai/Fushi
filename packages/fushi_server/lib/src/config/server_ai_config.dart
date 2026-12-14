@@ -36,7 +36,7 @@ import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 服务端那一家 AI 在引擎提供商清单里的 id（只在进程内用，不落盘）。
 const String kServerAiProviderId = 'server';

@@ -65,7 +65,7 @@ ImageProvider? videoMetadataRowImage(
   final int width = videoMetadataImageDecodeWidth(kind);
   for (final VideoMetadataImageRow image in rows) {
     if (image.kind != kind) continue;
-    final String? path = image.localPath;
+    final String? path = rootRegistry.tryResolveNullable(image.localPath);
     if (path != null && localExists(path)) {
       return resizedFileImage(File(path), width: width);
     }
@@ -95,11 +95,13 @@ ImageProvider? videoFileEpisodeStillImage(
     episodes,
     positionMs: positionMs,
   )) {
-    switch (localExists(row.localPath)) {
+    switch (localExists(rootRegistry.tryResolveNullable(row.localPath))) {
       case null:
         return kPendingCoverImage;
       case true:
-        return resizedFileImage(File(row.localPath!));
+        return resizedFileImage(
+          File(rootRegistry.localPathOrEmpty(row.localPath!)),
+        );
       case false:
         break;
     }
@@ -116,14 +118,45 @@ ImageProvider? videoFileEpisodeStillImage(
 /// [coverIsUserChosen] 由封面来源（`CoverOrigin.isUserChosen`）判定。返回去掉空值后
 /// 的候选，渲染端从第一张起显示，加载 / 解码失败依次回落下一张（剧照远程地址失效
 /// 时退回截图；手动封面文件坏了时退回剧照）。
+///
+/// [coverIsUserChosen] 为 null 表示封面来源表（`cover_meta.json`）还在后台读：封面与
+/// 剧照**都有**时先后顺序取决于它，此时停在 [kPendingCoverImage]（与
+/// `AsyncFileExistenceCache` 探测中同一口径），不先闪成剧照再跳回手动封面；只有其中
+/// 一张时顺序无关，直接给出。
 List<ImageProvider> videoEpisodeThumbCandidates({
   required ImageProvider? cover,
-  required bool coverIsUserChosen,
+  required bool? coverIsUserChosen,
   required ImageProvider? still,
+}) {
+  if (coverIsUserChosen == null && cover != null && still != null) {
+    return const <ImageProvider>[kPendingCoverImage];
+  }
+  return <ImageProvider>[
+    for (final ImageProvider? image
+        in (coverIsUserChosen ?? false)
+            ? <ImageProvider?>[cover, still]
+            : <ImageProvider?>[still, cover])
+      ?image,
+  ];
+}
+
+/// 播放器选集面板一集的取图链（拍板 design-player-episode-rail-stills）：与合集
+/// 选集页**同一套** [videoEpisodeThumbCandidates]（手动封面 > 分集剧照 > 自动截图），
+/// 末尾再垫上合集段回落 [seriesFallback]（原盘盘面图 / 合集横图 / 背景，见播放器
+/// `_playlistSeriesFallbackCover`）。渲染端从第一张起显示，加载失败依次回落。
+///
+/// 远端集没有剧照与封面来源：[still] 传 null、[coverIsUserChosen] 传 false，
+/// 退化成「host 封面 > 合集段」。
+List<ImageProvider> videoPanelEpisodeThumbCandidates({
+  required ImageProvider? cover,
+  required bool? coverIsUserChosen,
+  required ImageProvider? still,
+  required ImageProvider? seriesFallback,
 }) => <ImageProvider>[
-  for (final ImageProvider? image
-      in coverIsUserChosen
-          ? <ImageProvider?>[cover, still]
-          : <ImageProvider?>[still, cover])
-    ?image,
+  ...videoEpisodeThumbCandidates(
+    cover: cover,
+    coverIsUserChosen: coverIsUserChosen,
+    still: still,
+  ),
+  ?seriesFallback,
 ];

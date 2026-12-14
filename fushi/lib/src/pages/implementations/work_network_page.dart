@@ -3,10 +3,12 @@ import 'dart:io' show File;
 import 'dart:math' as math;
 import 'dart:ui' show PathMetric;
 
-import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
+import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/links/media_link_editor_dialog.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart';
+import 'package:fushi/src/media/links/media_link_removal_notice.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart'
     show ThemeSongRole;
 import 'package:fushi/src/media/links/work_graph_store.dart';
@@ -27,12 +29,14 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/links/work_graph.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 
 /// 关系网页（AI 库管家 spec `docs/specs/2026-11-18-ai-library-curator-design.md`
 /// §4.4）：一部作品的成员、卫星（主题曲 / 原声 / 配音）与它们之间的全部连接。
@@ -97,9 +101,9 @@ class _NetworkData {
   final List<List<MediaLinkRow>> edgeRows;
 }
 
-class _WorkNetworkPageState extends State<WorkNetworkPage> {
+class _WorkNetworkPageState extends State<WorkNetworkPage>
+    with StateResourceScope<WorkNetworkPage> {
   late final WorkGraphStore _store = WorkGraphStore.of(widget.database);
-  StreamSubscription<Set<TableUpdate>>? _tableSub;
   Future<_NetworkData?>? _data;
   final ScrollController _vertical = ScrollController();
   final ScrollController _horizontal = ScrollController();
@@ -108,18 +112,18 @@ class _WorkNetworkPageState extends State<WorkNetworkPage> {
   @override
   void initState() {
     super.initState();
-    _store.addListener(_reload);
+    listenTo(_store, _reload);
     _data = _load();
     // 建议边确认 / 否决后，图要等 store 去抖重建；边上的 AI 标识等行级信息先跟上。
-    _tableSub = widget.database
-        .tableUpdates(TableUpdateQuery.onTable(widget.database.mediaLinks))
-        .listen((_) => _reload());
+    ownSubscription(
+      widget.database
+          .tableUpdates(TableUpdateQuery.onTable(widget.database.mediaLinks))
+          .listen((_) => _reload()),
+    );
   }
 
   @override
   void dispose() {
-    _store.removeListener(_reload);
-    unawaited(_tableSub?.cancel());
     _vertical.dispose();
     _horizontal.dispose();
     super.dispose();
@@ -198,18 +202,19 @@ class _WorkNetworkPageState extends State<WorkNetworkPage> {
       title: t.media_link_network_title,
       // 两个动作常驻顶栏（不只在空态出现）：任何时候都能往关系网里加本机条目。
       actions: <Widget>[
-        FushiIconButtonControl(
+        FushiIconButton(
           key: const ValueKey<String>('work-network-action-add'),
           tooltip: t.media_link_network_add_related,
-          icon: const FushiIcon(FushiIcons.link),
-          onPressed: () => _addRelated(context),
+          icon: FushiIcons.link,
+          onTap: () => _addRelated(context),
         ),
         if (widget.onInfer != null)
-          FushiIconButtonControl(
+          FushiIconButton(
             key: const ValueKey<String>('work-network-action-infer'),
             tooltip: t.media_link_infer_action,
-            icon: const FushiIcon(FushiIcons.manageSearch),
-            onPressed: _inferring ? null : () => unawaited(_infer()),
+            icon: FushiIcons.manageSearch,
+            enabled: !_inferring,
+            onTap: _inferring ? null : () => unawaited(_infer()),
           ),
       ],
       body: Builder(
@@ -337,8 +342,11 @@ class _WorkNetworkPageState extends State<WorkNetworkPage> {
             rows: data.edgeRows[i],
             onConfirm: () =>
                 confirmMediaLinks(widget.database, data.plan.edges[i].ids),
-            onReject: () =>
-                rejectMediaLinks(widget.database, data.plan.edges[i].ids),
+            onReject: () => removeMediaLinksWithUndo(
+              context,
+              widget.database,
+              data.plan.edges[i].ids,
+            ),
           ),
         ),
     ];
@@ -348,15 +356,17 @@ class _WorkNetworkPageState extends State<WorkNetworkPage> {
         final double width = math.max(layout.size.width, constraints.maxWidth);
         return FushiEntranceScope(
           replayKey: widget.endpoint,
-          child: Scrollbar(
+          child: FushiScrollbar(
             controller: _vertical,
+            thumbVisibility: null,
             child: SingleChildScrollView(
               key: const ValueKey<String>('work-network-vertical'),
               controller: _vertical,
               physics: desktopAwareScrollPhysics(),
               padding: EdgeInsets.only(top: topInset),
-              child: Scrollbar(
+              child: FushiScrollbar(
                 controller: _horizontal,
+                thumbVisibility: null,
                 notificationPredicate: (ScrollNotification n) =>
                     n.metrics.axis == Axis.horizontal,
                 child: HorizontalDragScrollable(
@@ -602,7 +612,8 @@ class _NetworkNode extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               entry.title,
-              maxLines: 2,
+              // 三行：前編 / 後編、第 2 期这类区别常在标题末尾（布局按三行留了高）。
+              maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
                 fontWeight: FontWeight.w600,
@@ -830,7 +841,7 @@ class _WebNode extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   title,
-                  maxLines: 2,
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w600,

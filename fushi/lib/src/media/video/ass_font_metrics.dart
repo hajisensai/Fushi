@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// ASS 字号语义的**真字体表**实现（BUG-897，对照 libass `ass_font.c::ass_face_set_size`）。
 ///
@@ -361,7 +362,7 @@ class AssFontCellIndex {
     _scanStarted = true;
     final List<String> dirs = systemFontDirectories();
     if (dirs.isEmpty) return;
-    compute(_scanSystemFontsEntry, dirs)
+    computeWithRoots(_scanSystemFontsEntry, dirs)
         .then((Map<String, double> result) {
           if (result.isEmpty) return;
           _system = result;

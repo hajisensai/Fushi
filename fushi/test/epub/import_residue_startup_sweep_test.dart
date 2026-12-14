@@ -14,6 +14,8 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/app_model_init_source.dart';
+
 void main() {
   test('不经导入：上个进程的 .tmp-* 暂存被删、无主 bak 改回原名', () async {
     final Directory tempRoot = Directory.systemTemp.createTempSync(
@@ -56,16 +58,13 @@ void main() {
     final String src = File(
       p.join('lib', 'src', 'models', 'app_model.dart'),
     ).readAsStringSync();
-    final int start = src.indexOf('Future<void> _initialiseOnce() async {');
-    expect(start, isNonNegative, reason: '找不到 _initialiseOnce');
-    final int openDb = src.indexOf(
-      '_database = FushiDatabase(_databaseDirectory.path);',
-      start,
-    );
-    final int done = src.indexOf("debugPrint('[Fushi] init: DONE');", start);
-    expect(openDb, greaterThan(start));
+    // 主入口经 _runInitialisation 委托给 _initialiseOnce；逐跳核对后只看真正跑的步骤体。
+    final String steps = appModelInitSteps(src, AppModelInitEntry.main);
+    final int openDb = steps.indexOf("label: 'main',");
+    final int done = steps.indexOf("debugPrint('[Fushi] init: DONE');");
+    expect(openDb, isNonNegative);
     expect(done, greaterThan(openDb));
-    final String afterOpen = src.substring(openDb, done);
+    final String afterOpen = steps.substring(openDb, done);
     expect(
       afterOpen,
       contains('EpubImporter.ensureImportResidueSwept(_database)'),

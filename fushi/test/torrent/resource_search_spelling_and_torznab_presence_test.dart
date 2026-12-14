@@ -199,7 +199,8 @@ void main() {
     test('app 与服务端装配 registry 都先过 torznabHasEnabledIndexer', () {
       final Directory repoRoot = Directory.current.parent;
       for (final String path in <String>[
-        'fushi/lib/src/models/app_model.dart',
+        // app 侧下载源装配随 F7 第二轮拆进 DownloadCenterHost（#4915）。
+        'fushi/lib/src/models/download_center_host.dart',
         'packages/fushi_server/lib/src/download_host.dart',
       ]) {
         final String source = File('${repoRoot.path}/$path').readAsStringSync();

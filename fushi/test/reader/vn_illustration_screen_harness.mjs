@@ -60,7 +60,7 @@ function pageFor(css, body, screenMode, preserveDialogue) {
     '<script>window.__fushiShells={};window.imageDetected=0;' +
     'window.flutter_inappwebview={callHandler:function(name){' +
     'if(name==="onImageDetected")window.imageDetected++;return Promise.resolve(null);}};' +
-    scripts.units + '</script>' + scripts.shell +
+    scripts.units + '</script><script>' + scripts.shell + '</script>' +
     '<script>' + scripts.selection +
     ';window.__fushiShells.vn(' + JSON.stringify(config) + ');</script>' +
     '</head><body>' + body + '</body></html>';

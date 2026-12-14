@@ -17,8 +17,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/lookup/overlay_resource_reply.dart';
 import 'package:fushi/src/lookup/overlay_window_channel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 export 'package:fushi/src/lookup/overlay_window_channel.dart'
     show GlobalLookupRoute, GlobalLookupShowResult, OverlayReverseEvent;
@@ -31,8 +32,10 @@ abstract final class GlobalLookupChannel {
   static String _routeFamily(GlobalLookupRoute route) =>
       '${route.source}:${route.routeEpoch}';
 
-  static GlobalLookupRoute get currentRoute =>
-      Zone.current[_routeZoneKey] as GlobalLookupRoute? ?? _defaultRoute;
+  static GlobalLookupRoute get currentRoute {
+    final Object? route = Zone.current[_routeZoneKey];
+    return route is GlobalLookupRoute ? route : _defaultRoute;
+  }
 
   static OverlayWindowChannel get _impl {
     final route = currentRoute;
@@ -70,7 +73,10 @@ abstract final class GlobalLookupChannel {
   @visibleForTesting
   static String get debugTarget => _impl.target;
 
-  static Future<void> prepare(String assetsDir) => _impl.prepare(assetsDir);
+  static Future<void> prepare(
+    String assetsDir,
+    Map<String, String> assetContentTypes,
+  ) => _impl.prepare(assetsDir, assetContentTypes);
 
   static Future<void> prewarmWebView({int width = 420, int height = 600}) =>
       _impl.prewarmWebView(width: width, height: height);
@@ -111,6 +117,10 @@ abstract final class GlobalLookupChannel {
 
   static Future<void> resolveBridge(int id, Object? value) =>
       _impl.resolveBridge(id, value);
+
+  /// 后台写卡结局推进当前路由的覆盖窗（见 [OverlayWindowChannel.settleQueuedMine]）。
+  static Future<void> settleQueuedMine(Map<String, Object?> settlement) =>
+      _impl.settleQueuedMine(settlement);
 
   static Future<void> reveal({required int width, required int height}) =>
       _impl.reveal(width: width, height: height);
@@ -156,11 +166,16 @@ abstract final class GlobalLookupChannel {
   static Future<bool> suspendForCapture(int captureGeneration) =>
       _impl.suspendForCapture(captureGeneration);
 
-  static Future<bool> restoreAfterCapture(int captureGeneration) =>
-      _impl.restoreAfterCapture(captureGeneration);
+  static Future<bool> restoreAfterCapture(
+    int captureGeneration, {
+    int? returnForeground,
+  }) => _impl.restoreAfterCapture(
+    captureGeneration,
+    returnForeground: returnForeground,
+  );
 
   static void setHandlers({
-    required Future<Uint8List> Function(String url) onGetMedia,
+    required Future<OverlayResourceReply?> Function(String url) onGetMedia,
     required void Function(Map<String, Object?> message) onJsMessage,
     void Function()? onOverlayHidden,
     void Function(OverlayReverseEvent event)? onRoutedJsMessage,

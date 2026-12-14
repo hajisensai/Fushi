@@ -25,11 +25,10 @@ void main() {
       core: st.core,
       profileUid: kProfile,
       deviceId: 'A',
-      engine: FfiFsrsEngine.tryCreate(),
+      engine: FfiFsrsEngine.create(),
     );
     Future<int> nextSeq() async =>
-        (await s.sync2Command(<String, Object?>{
-              'op': 'identity',
+        (await s.sync2Command(SrsKernelOp.identity, <String, Object?>{
               'now': s.now().$1,
             })).map['nextSeq']!
             as int;

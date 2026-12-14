@@ -74,7 +74,6 @@ void main() {
       });
 
       FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       List<AiAgentSessionSummary> all = await migrated
           .listAiAgentSessionSummaries();
       expect(

@@ -2,22 +2,23 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// BUG-2364: VN has a paginator but no `paginationMetrics`. The shared wheel
 /// listener must route that mode into `onWheelPaginate` instead of rejecting it
-/// at the regular paged-shell capability gate.
+/// at the regular paged-shell capability gate. The listener asks the mode's
+/// strategy (`viewportScrollsNatively()`, host contract) and never inspects
+/// pagination geometry fields.
 void main() {
   late String wheelBody;
 
   setUpAll(() {
     final String source = readReaderPageSource();
-    final int setupStart = source.indexOf(
-      'var fushiContinuousMode = C.continuousMode;',
-    );
+    final int setupStart = source.indexOf('function _fushiSwipeTurnsPage() {');
     final int setupEnd = source.indexOf(
       'window.fushiProgressDetails = function()',
       setupStart,
@@ -39,7 +40,7 @@ void main() {
   });
 
   test('VN paginator shape reproduces the former capability mismatch', () {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     expect(shell, contains('paginate: function(direction)'));
     expect(
       shell,
@@ -88,8 +89,6 @@ function assert(value, message) {
 
 const listener = new Function(
   'window',
-  'fushiContinuousMode',
-  'fushiVnMode',
   '_handlePagedWheelTick',
   'C',
   'Date',
@@ -97,12 +96,10 @@ const listener = new Function(
   body,
 );
 
-function route({reader, vnMode}) {
+function route({reader}) {
   let calls = 0;
   listener(
     {fushiReader: reader},
-    false,
-    vnMode,
     () => { calls++; },
     {},
     Date,
@@ -111,13 +108,13 @@ function route({reader, vnMode}) {
   return calls;
 }
 
-assert(route({reader: {paginate() {}}, vnMode: true}) === 1,
+// Non-scrolling modes (R.nonScrollingSemantics: paginated and VN).
+const nonScrolling = {viewportScrollsNatively() { return false; }, paginate() {}};
+assert(route({reader: nonScrolling}) === 1,
   'VN paginator without paginationMetrics must reach the shared wheel handler');
-assert(route({reader: {paginate() {}, paginationMetrics: {}}, vnMode: false}) === 1,
+assert(route({reader: {...nonScrolling, paginationMetrics: {}}}) === 1,
   'regular paged mode must keep its existing wheel route');
-assert(route({reader: {paginate() {}}, vnMode: false}) === 0,
-  'an unrelated shell without paginationMetrics must remain rejected');
-assert(route({reader: null, vnMode: true}) === 0,
+assert(route({reader: null}) === 0,
   'missing reader must remain rejected');
 
 process.stdout.write('OK');

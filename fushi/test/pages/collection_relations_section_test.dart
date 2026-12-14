@@ -122,10 +122,10 @@ void main() {
     WidgetTester tester,
   ) async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('movie-1'),
         title: Value<String>('movie-1'),
-        videoPath: Value<String>('D:/movie-1.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('D:/movie-1.mkv')),
       ),
     );
     await db.replaceCollectionRelations(

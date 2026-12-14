@@ -25,9 +25,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _HomeShellAppModel extends AppModel {
-  _HomeShellAppModel(this._dir, PlatformServices services) : super(services);
+  _HomeShellAppModel(this._dir, PlatformServices services) : super(services) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final Directory _dir;
 
@@ -50,6 +54,19 @@ class _HomeShellAppModel extends AppModel {
 
   @override
   bool get isDatabaseOpen => true;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _HomeShellAppModelPrefs
+            ? prefsRepo
+            : _HomeShellAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_HomeShellAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _HomeShellAppModelPrefs extends PreferencesRepository {
+  _HomeShellAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get isFirstTimeSetup => false;

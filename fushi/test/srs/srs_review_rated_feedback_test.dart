@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart'
@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 class _SilentAudio implements SrsCardAudioOutput {
   @override
@@ -72,6 +73,7 @@ Future<void> _pumpReview(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = AppModel(testPlatformServices());
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -94,7 +96,6 @@ Future<void> _pumpReview(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -177,14 +178,7 @@ void main() {
       final BuildContext ctx = tester.element(_chip(3));
       final ShapeDecoration deco =
           tester.widget<DecoratedBox>(_chip(3)).decoration as ShapeDecoration;
-      expect(
-        deco.color,
-        srsRatingColors(
-          SrsRatingTone.good,
-          Theme.of(ctx).colorScheme,
-          apple: isGlassDesign(ctx),
-        ).background,
-      );
+      expect(deco.color, srsRatingColors(ctx, SrsRatingTone.good).background);
       expect(isGlassDesign(ctx), apple);
 
       // 翻面：提示收起（走完退场动画）。

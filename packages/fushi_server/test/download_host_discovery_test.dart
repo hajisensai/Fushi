@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show pdfiumInitializer;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
@@ -20,10 +22,14 @@ import 'package:fushi_server/src/discovery_import_host.dart';
 import 'package:fushi_server/src/download_host.dart';
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_paths.dart';
+import 'package:fushi_server/src/server_pdfium.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'minimal_pdf.dart';
+import 'support/poll_until.dart';
 
 /// 服务端代下载的非视频域：能力位 `kinds` 与真实能执行的一致；小说从入队、
 /// 「下载」（假后端报完成、文件就在磁盘上）到落进服务端书库一条龙；接不了的
@@ -59,7 +65,8 @@ void main() {
         hash: hash,
         name: 'Pack',
         progress: 1,
-        state: 'uploading',
+        phase: TorrentPhase.seeding,
+        rawState: 'uploading',
         savePath: saveRoot.path,
         contentPath: p.join(saveRoot.path, p.split(files.first.$1).first),
         amountLeft: 0,
@@ -71,7 +78,7 @@ void main() {
     );
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerDownloadHost built = ServerDownloadHost(
       config: config,
       paths: paths,
@@ -106,15 +113,16 @@ void main() {
     String jobId,
     bool Function(VideoDownloadJobRow row) done,
   ) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (DateTime.now().isBefore(deadline)) {
-      final VideoDownloadJobRow? row = await db.getVideoDownloadJob(jobId);
-      if (row != null && done(row)) return row;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    throw TimeoutException(
-      'job $jobId stuck: ${await db.getVideoDownloadJob(jobId)}',
+    VideoDownloadJobRow? row;
+    await pollUntil(
+      () async {
+        row = await db.getVideoDownloadJob(jobId);
+        return row != null && done(row!);
+      },
+      reason: 'job $jobId 到位',
+      interval: const Duration(milliseconds: 20),
     );
+    return row!;
   }
 
   bool settled(VideoDownloadJobRow row) =>
@@ -126,12 +134,15 @@ void main() {
     tmp = await Directory.systemTemp.createTemp('fushi_server_dl_kinds_');
     enginePaths = ServerPaths(p.join(tmp.path, 'data'));
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 与服务端装配同一个 PDFium 钩子（serverEngineHostBindings 的 pdfium 槽位）。
+    pdfiumInitializer = initServerPdfium;
   });
 
   tearDown(() async {
     await host.stop();
     await db.close();
     enginePaths = const UninstalledEnginePaths();
+    pdfiumInitializer = null;
     try {
       await tmp.delete(recursive: true);
     } catch (_) {}
@@ -262,7 +273,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: p.basename(file.path),
           currentRelativePath: p.basename(file.path),
-          finalAbsolutePath: Value<String?>(file.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(file.path),
+          ),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
           createdAt: now,
@@ -287,9 +300,30 @@ void main() {
     expect(legacy.existsSync(), isFalse, reason: '旧客户端不带参数：服务端历史缺省连数据一起删');
   });
 
-  test('小说包里的 PDF：服务端接不了，任务带 unsupportedOnThisHost 挡下、书库不动', () async {
+  test(
+    '小说包里的坏 PDF：引擎 PdfImporter 打不开，落终态 documentUnreadable、不退避重试、书库不动',
+    () async {
+      host = await build(<(String, List<int>)>[
+        ('Novel/scan.pdf', '%PDF-1.4\n'.codeUnits),
+      ]);
+      final String jobId = await host.add(
+        HostDownloadAddRequest.magnet(
+          magnetUri: magnet,
+          title: 'scan',
+          discoveryKind: 'novel',
+        ),
+      );
+      final VideoDownloadJobRow row = await waitFor(jobId, settled);
+      expect(row.lifecycle, isNot(VideoDownloadJobLifecycle.completed));
+      expect(row.lastError, contains('documentUnreadable'));
+      expect(row.attemptCount, lessThanOrEqualTo(1), reason: '内容问题不该按可重试错误退避');
+      expect(await db.getAllEpubBooks(), isEmpty);
+    },
+  );
+
+  test('小说包里的真 PDF：服务端经随包 PDFium 入库（format=pdf）', () async {
     host = await build(<(String, List<int>)>[
-      ('Novel/scan.pdf', '%PDF-1.4\n'.codeUnits),
+      ('Novel/scan.pdf', minimalOnePagePdf()),
     ]);
     final String jobId = await host.add(
       HostDownloadAddRequest.magnet(
@@ -299,14 +333,41 @@ void main() {
       ),
     );
     final VideoDownloadJobRow row = await waitFor(jobId, settled);
-    expect(row.lifecycle, isNot(VideoDownloadJobLifecycle.completed));
+    expect(
+      row.lifecycle,
+      VideoDownloadJobLifecycle.completed,
+      reason: '${row.lastError}',
+    );
+    final List<EpubBookRow> books = await db.getAllEpubBooks();
+    expect(books, hasLength(1));
+    expect(books.single.format, BookFormat.pdf.dbValue);
+    expect(books.single.chapterCount, 1);
+  });
+
+  test('宿主 PDFium 加载失败：落终态 unsupportedOnThisHost，不白白重试', () async {
+    pdfiumInitializer = () async =>
+        throw ArgumentError('Failed to load dynamic library pdfium');
+    host = await build(<(String, List<int>)>[
+      ('Novel/scan.pdf', minimalOnePagePdf()),
+    ]);
+    final String jobId = await host.add(
+      HostDownloadAddRequest.magnet(
+        magnetUri: magnet,
+        title: 'scan',
+        discoveryKind: 'novel',
+      ),
+    );
+    final VideoDownloadJobRow row = await waitFor(jobId, settled);
     expect(row.lastError, contains('unsupportedOnThisHost'));
+    expect(row.attemptCount, lessThanOrEqualTo(1));
     expect(await db.getAllEpubBooks(), isEmpty);
   });
 }
 
 /// 永远「已下载完成」的假后端：文件已经在 [TorrentSnapshot.savePath] 下。
-class _CompletedTorrentBackend implements TorrentBackend {
+class _CompletedTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _CompletedTorrentBackend({required this.snapshot, required this.files});
 
   final TorrentSnapshot snapshot;
@@ -326,7 +387,10 @@ class _CompletedTorrentBackend implements TorrentBackend {
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async =>
       addCalls == 0 ? const <TorrentSnapshot>[] : <TorrentSnapshot>[snapshot];
 
   @override
@@ -336,7 +400,8 @@ class _CompletedTorrentBackend implements TorrentBackend {
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<TorrentStorageResult> renameFile(

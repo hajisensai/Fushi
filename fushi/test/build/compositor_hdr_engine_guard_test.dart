@@ -1,3 +1,5 @@
+// tests-for-changes: ci/patches/flutter-engine/**
+
 import 'dart:convert';
 import 'dart:io';
 

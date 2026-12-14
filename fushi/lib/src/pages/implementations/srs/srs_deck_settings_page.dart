@@ -12,22 +12,26 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
+import 'package:fushi_engine/srs/srs_card_tts.dart'
+    show kSrsTtsFillableAudioRoles, srsTtsFillFieldsOf;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart';
 import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rwkv_panel.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -95,8 +99,9 @@ class SrsDeckSettingsPage extends ConsumerStatefulWidget {
       _SrsDeckSettingsPageState();
 }
 
-class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
-  SrsDbStore? _store;
+class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
+    with StateResourceScope<SrsDeckSettingsPage> {
+  SrsCollection? _store;
   SrsDeckView? _deck;
   SrsDeckView? _owner;
   bool _hasParent = false;
@@ -131,6 +136,9 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   bool _ownParams = true;
   bool _autoplayAudio = true;
   bool _replayQuestionAudio = true;
+
+  /// 没有音频就出朗读键的音频字段（[SrsFieldKeys.deckTtsFill]，拍板台 YmWT1x57XV）。空 = 不出。
+  Set<String> _ttsFill = const <String>{};
   SrsNewCardOrder _newCardOrder = SrsNewCardOrder.frequency;
   SrsNewCardMix _newCardMix = SrsNewCardMix.afterReviews;
 
@@ -138,8 +146,11 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   SrsLimitUnit _limitUnit = SrsLimitUnit.reviews;
   SrsReviewCardOrder _reviewCardOrder = SrsReviewCardOrder.retrievability;
 
-  /// 父牌组那条继承链上的参数归属牌组的算法（切到「随上级」后本牌组按它排程）；顶层为 null。
-  SrsAlgorithm? _parentOwnerAlgorithm;
+  /// 父牌组那条继承链上的参数归属牌组（切到「随上级」后本牌组按它的算法与步长排程）；顶层为 null。
+  SrsDeckView? _parentOwner;
+
+  /// [_parentOwner] 的算法。
+  SrsAlgorithm? get _parentOwnerAlgorithm => _parentOwner?.localAlgorithm;
 
   String? _learnError;
   String? _relearnError;
@@ -172,6 +183,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     _valueField<bool>(
       () => _replayQuestionAudio,
       (bool v) => _replayQuestionAudio = v,
+    ),
+    // 集合按排好序的内容比（`==` 只比身份）。
+    (
+      key: () => (_ttsFill.toList()..sort()).join(','),
+      raw: () => _ttsFill,
+      restore: (Object? v) => _ttsFill = v! as Set<String>,
     ),
     _valueField<SrsNewCardOrder>(
       () => _newCardOrder,
@@ -236,7 +253,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     // RWKV 牌组「还带着步长」的提示随输入实时刷新；返回拦截（PopScope.canPop）也要跟着
     // 「有没有没保存的改动」走，漏掉哪个框，改了它再按返回就会不问直接丢。
     for (final TextEditingController c in _controllers) {
-      c.addListener(_onFormEdited);
+      listenTo(c, _onFormEdited);
     }
     unawaited(_load());
   }
@@ -247,6 +264,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   @override
   void dispose() {
+    // 先摘监听再释放输入框控制器。
+    releaseResources();
     for (final TextEditingController c in _controllers) {
       c.dispose();
     }
@@ -301,11 +320,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   Future<void> _load() async {
     try {
-      final SrsDbStore? store = await readSrsStore(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final SrsDeckTree tree = await store.deckTree();
       final SrsDeckView? deck = tree[widget.deckId];
-      if (deck == null) throw StateError('deck ${widget.deckId} not found');
+      if (deck == null) {
+        throw SrsUnavailableException.missing('deck ${widget.deckId}');
+      }
       final Set<String> conflictKeys = <String>{
         for (final (SrsEntityKind kind, String id, SrsRegister reg)
             in await store.syncConflicts(
@@ -320,12 +340,15 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         // 不能把用户的编辑静默盖掉、再把基准一并重置（那样按返回也不再拦）。
         final List<Object?> before = _baseline;
         final bool keepEdits = _deck != null && before.length == _fields.length;
-        final List<Object?> edited = keepEdits
-            ? _formSnapshot()
-            : const <Object?>[];
-        final List<Object?> raws = keepEdits
-            ? <Object?>[for (final _FormField f in _fields) f.raw()]
-            : const <Object?>[];
+        // 改过的项（当前比较键 ≠ 基准里同位置的键）连同原始输入一起记下：逐项并排走，不按下标取。
+        final List<(_FormField, Object?)> edits = <(_FormField, Object?)>[];
+        if (keepEdits) {
+          final Iterator<Object?> baseline = before.iterator;
+          for (final _FormField f in _fields) {
+            baseline.moveNext();
+            if (f.key() != baseline.current) edits.add((f, f.raw()));
+          }
+        }
         _store = store;
         _deck = deck;
         _owner = tree.paramsOwner(deck.id);
@@ -340,9 +363,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         _reviewsPerDay.text = '${deck.reviewsPerDay}';
         _limitUnit = deck.limitUnit;
         final String? parent = tree.parentOf(deck.id);
-        _parentOwnerAlgorithm = parent == null
-            ? null
-            : tree.paramsOwner(parent).localAlgorithm;
+        _parentOwner = parent == null ? null : tree.paramsOwner(parent);
         _maxInterval.text = '${deck.maxIntervalDays}';
         _retention = deck.desiredRetention.clamp(0.7, 0.97);
         _algorithm = deck.localAlgorithm;
@@ -350,6 +371,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         _ownParams = deck.ownParams;
         _autoplayAudio = deck.autoplayAudio;
         _replayQuestionAudio = deck.replayQuestionAudio;
+        _ttsFill = srsTtsFillFieldsOf(deck.ttsFillFields);
         _newCardOrder = deck.newCardOrder;
         _newCardMix = deck.newCardMix;
         _reviewCardOrder = deck.reviewCardOrder;
@@ -361,19 +383,17 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         _newLoadAuto = deck.newCardPlan.autoLoad;
         _newLoadBudget.text = '${deck.newCardPlan.budgetPercent}';
         _newLoadBoost.text = '${deck.newCardPlan.boostPercent}';
-        // 步长按此刻生效的算法显示（没写过步长的 RWKV 牌组为空，见 [SrsDeckView.learnStepsFor]）；
-        // 要在 _algorithm / _ownParams / _hasParent 都就位之后算。
+        // 输入框是本牌组「单独设置」时自己的步长，按本牌组的算法显示（没写过步长的 RWKV 牌组为空，见
+        // [SrsDeckView.learnStepsFor]）；要在 _algorithm 就位之后算。随上级时另显示上级的生效值（[_stepsFields]）。
         _learnSteps.text = _formatSteps(_baselineLearn);
         _relearnSteps.text = _formatSteps(_baselineRelearn);
         _loading = false;
         _baseline = _formSnapshot();
-        if (keepEdits) {
-          for (int i = 0; i < _fields.length; i++) {
-            if (edited[i] != before[i]) _fields[i].restore(raws[i]);
-          }
+        for (final (_FormField field, Object? raw) in edits) {
+          field.restore(raw);
         }
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.load', e, stack);
       if (mounted) {
         setState(() {
@@ -385,7 +405,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   }
 
   /// 保存后本牌组按哪个算法排程：自己管参数（或顶层）= 页面上选的算法；随上级 = 上级的。
-  /// 没写过步长时实际用的步长取决于它（RWKV 不用步长，FSRS 用默认步长）。
   SrsAlgorithm get _stepsAlgorithm => (_ownParams || !_hasParent)
       ? _algorithm
       : (_parentOwnerAlgorithm ?? _algorithm);
@@ -394,12 +413,25 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   /// 不生效（内核恒给每日新卡上限），开关禁用、预算 / 多出两项收起。
   bool get _newPlanUnderRwkv => _stepsAlgorithm.usesRwkv;
 
-  /// 不改步长、按 [_stepsAlgorithm] 保存后实际生效的学习 / 重学步长。
-  List<double> get _baselineLearn => _deck!.learnStepsFor(_stepsAlgorithm);
-  List<double> get _baselineRelearn => _deck!.relearnStepsFor(_stepsAlgorithm);
+  /// 本牌组「单独设置」、不改步长、按页面上的算法保存后实际生效的学习 / 重学步长（输入框的基准）。
+  /// 没写过步长时取决于算法（RWKV 不用步长，FSRS 用默认步长）。
+  List<double> get _baselineLearn => _deck!.learnStepsFor(_algorithm);
+  List<double> get _baselineRelearn => _deck!.relearnStepsFor(_algorithm);
 
-  /// 改了决定排程算法的选项（算法、随上级 / 自己管）：输入框还是原先生效值的，换成新算法下的
-  /// 生效值，免得显示的步长与保存后实际用的对不上；用户已改过的输入原样保留（保存时与新生效值比）。
+  /// 「随上级」时实际生效的步长：步长随参数继承（拍板 design-subdeck-steps-inherit），取 [_parentOwner]
+  /// 的（与 `SrsDeckTree.schedulingConfig`、Rust `DeckTree::config` 同一条规则）。
+  List<double> get _inheritedLearn {
+    final SrsDeckView? o = _parentOwner;
+    return o == null ? _baselineLearn : o.learnStepsFor(o.localAlgorithm);
+  }
+
+  List<double> get _inheritedRelearn {
+    final SrsDeckView? o = _parentOwner;
+    return o == null ? _baselineRelearn : o.relearnStepsFor(o.localAlgorithm);
+  }
+
+  /// 改了算法（或随上级 / 自己管）：输入框还是原先生效值的，换成新算法下的生效值，免得显示的步长与
+  /// 保存后实际用的对不上；用户已改过的输入原样保留（保存时与新生效值比）。
   void _changeStepsAlgorithm(VoidCallback change) {
     final String learnBefore = _formatSteps(_baselineLearn);
     final String relearnBefore = _formatSteps(_baselineRelearn);
@@ -497,22 +529,28 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     if (plan != deck.newCardPlan) {
       out[SrsFieldKeys.deckNewPlan] = plan.toValue();
     }
-    final List<double>? learn = parseSrsSteps(_learnSteps.text);
-    final List<double>? relearn = parseSrsSteps(_relearnSteps.text);
-    _learnError = learn == null || !srsValidateSteps(learn)
-        ? t.srs_settings_steps_invalid
-        : null;
-    _relearnError = relearn == null || !srsValidateSteps(relearn)
-        ? t.srs_settings_steps_invalid
-        : null;
-    if (_learnError != null || _relearnError != null) return null;
-    // 与「不写步长、按保存后的算法」实际生效的步长比（同一次编辑里切了算法也对得上）。
-    if (_formatSteps(learn!) != _formatSteps(_baselineLearn) ||
-        _formatSteps(relearn!) != _formatSteps(_baselineRelearn)) {
-      out[SrsFieldKeys.deckSteps] = <String, Object?>{
-        'learn': learn,
-        'relearn': relearn,
-      };
+    // 步长随参数继承：只在本牌组自己管参数（或顶层）时可改、才保存；随上级时输入框收起，不校验也不写。
+    if (_ownParams || !_hasParent) {
+      final List<double>? learn = parseSrsSteps(_learnSteps.text);
+      final List<double>? relearn = parseSrsSteps(_relearnSteps.text);
+      _learnError = learn == null || !srsValidateSteps(learn)
+          ? t.srs_settings_steps_invalid
+          : null;
+      _relearnError = relearn == null || !srsValidateSteps(relearn)
+          ? t.srs_settings_steps_invalid
+          : null;
+      if (_learnError != null || _relearnError != null) return null;
+      // 与「不写步长、按保存后的算法」实际生效的步长比（同一次编辑里切了算法也对得上）。
+      if (_formatSteps(learn!) != _formatSteps(_baselineLearn) ||
+          _formatSteps(relearn!) != _formatSteps(_baselineRelearn)) {
+        out[SrsFieldKeys.deckSteps] = <String, Object?>{
+          'learn': learn,
+          'relearn': relearn,
+        };
+      }
+    } else {
+      _learnError = null;
+      _relearnError = null;
     }
     final int maxInterval =
         int.tryParse(_maxInterval.text.trim()) ?? deck.maxIntervalDays;
@@ -545,6 +583,13 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       if (_replayQuestionAudio != deck.replayQuestionAudio) {
         out[SrsFieldKeys.deckReplayQuestion] = _replayQuestionAudio;
       }
+      final Set<String> ttsFill = srsTtsFillFieldsOf(deck.ttsFillFields);
+      if (_ttsFill.length != ttsFill.length || !_ttsFill.containsAll(ttsFill)) {
+        out[SrsFieldKeys.deckTtsFill] = <String>[
+          for (final FushiFieldRole r in kSrsTtsFillableAudioRoles)
+            if (_ttsFill.contains(r.fushiCardName)) r.fushiCardName,
+        ];
+      }
       if (_newCardOrder != deck.newCardOrder) {
         out[SrsFieldKeys.deckNewOrder] = _newCardOrder.wire;
       }
@@ -563,7 +608,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   }
 
   Future<void> _save() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null || _deck == null || _saving) return;
     final Map<String, Object?>? changes = _changes();
     if (changes == null) {
@@ -578,7 +623,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       if (!mounted) return;
       // 已落库：表单此刻的样子就是新的基准，下面的 maybePop 不再被当成「有改动」拦下。
       _baseline = _formSnapshot();
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_settings_saved,
         severity: ToastSeverity.success,
@@ -596,7 +640,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
   }
 
   Future<void> _rescheduleAll() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     if (store == null) return;
     final bool ok = await showFushiConfirmDialog(
       context: context,
@@ -609,21 +653,20 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     if (!ok || !mounted) return;
     final int n = await store.rescheduleDeck(widget.deckId);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(msg: t.srs_settings_rescheduled(n: n));
   }
 
   /// 「子牌组都继承这里」：把子树里所有「单独设置」的后代一次改成「继承上级」，之后改这里的
-  /// 记忆率 / 算法 / 自动优化就对整棵子树生效（Anki 导入的子牌组常各带一份预设，逐个改太累）。
-  /// 后代自己的步长与每日上限不动。
+  /// 记忆率 / 算法 / 学习与重学步长 / 自动优化就对整棵子树生效（Anki 导入的子牌组常各带一份预设，逐个改
+  /// 太累）。后代自己的每日上限不动；后代上写过的步长留在库里但不再生效（改回「单独设置」时又用上）。
   Future<void> _childrenInherit() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final List<String> targets = _ownDescendants;
     if (store == null || targets.isEmpty) return;
     final bool ok = await showFushiConfirmDialog(
       context: context,
       title: t.srs_settings_children_inherit(n: targets.length),
-      message: t.srs_settings_children_inherit_confirm(n: targets.length),
+      message: t.srs_settings_children_inherit_prompt(n: targets.length),
       confirmLabel: t.srs_settings_children_inherit(n: targets.length),
       cancelLabel: t.cancel,
       icon: FushiIcons.merge,
@@ -639,7 +682,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
         ),
     ]);
     if (!mounted) return;
-    bumpSrsRevision(ref);
     FushiToast.show(
       msg: t.srs_settings_children_inherit_done(n: targets.length),
       severity: ToastSeverity.success,
@@ -660,7 +702,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       );
       if (!mounted) return;
       if (round == null) {
-        FushiToast.show(msg: t.srs_engine_unavailable);
+        FushiToast.show(msg: t.srs_sync_store_unavailable);
       } else if (round.applied.isEmpty) {
         FushiToast.show(msg: t.srs_settings_optimize_not_enough);
       } else if (round.applied.any((SrsOptimizationResult r) => r.adopted)) {
@@ -671,9 +713,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       } else {
         FushiToast.show(msg: t.srs_settings_optimize_kept);
       }
-      bumpSrsRevision(ref);
       await _load();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.optimize', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -686,7 +727,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   /// 「恢复默认参数」：清掉当前算法的参数组，触发基线重置为「此刻 + 当前有效复习条数」。
   Future<void> _resetParams() async {
-    final SrsDbStore? store = _store;
+    final SrsCollection? store = _store;
     final SrsDeckView? owner = _owner;
     if (store == null || owner == null) return;
     final bool ok = await showFushiConfirmDialog(
@@ -699,24 +740,14 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     );
     if (!ok || !mounted) return;
     try {
-      final SrsOptimizationInput? input = await srsPrepareOptimization(
-        store,
-        owner.id,
-      );
-      await srsResetParams(
-        store,
-        owner.id,
-        owner.localAlgorithm,
-        reviewCount: input?.reviewCount ?? 0,
-      );
+      await store.resetDeckParams(owner.id);
       if (!mounted) return;
-      bumpSrsRevision(ref);
       FushiToast.show(
         msg: t.srs_settings_reset_params_done,
         severity: ToastSeverity.success,
       );
       await _load();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsDeckSettingsPage.resetParams', e, stack);
       FushiToast.show(
         msg: srsActionFailedText(e),
@@ -735,7 +766,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     final double? loss = set?.logLoss;
     final bool canOptimize =
         !_optimizing &&
-        (_store?.canSchedule ?? false) &&
+        _store != null &&
         ref.watch(srsAppRuntimeProvider) != null;
     return <Widget>[
       Text(
@@ -792,7 +823,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final bool masthead = shellRedesignActive(context);
     final String title = t.srs_deck_settings;
     final String? deckName = _deck?.name;
@@ -801,13 +831,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       onPopInvokedWithResult: (bool didPop, Object? result) {
         if (!didPop) unawaited(_onPopBlocked());
       },
-      child: _buildScaffold(context, apple, masthead, title, deckName),
+      child: _buildScaffold(context, masthead, title, deckName),
     );
   }
 
   Widget _buildScaffold(
     BuildContext context,
-    bool apple,
     bool masthead,
     String title,
     String? deckName,
@@ -827,8 +856,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
-      header: apple ? null : _buildTopBar(context, title),
-      actions: apple || masthead
+      header: _buildTopBar(context, title),
+      actions: masthead
           ? <Widget>[
               FushiIconButton(
                 key: _saveItem.key,
@@ -881,6 +910,34 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       t.srs_settings_review_order_interval,
     SrsReviewCardOrder.random => t.srs_settings_review_order_random,
   };
+
+  /// 「没有音频时朗读」：多选音频字段，空选 = 不出朗读键（[SrsFieldKeys.deckTtsFill]）。
+  Widget _ttsFillField(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Text(t.srs_settings_tts_fill, style: tokens.type.sectionLabel),
+        SizedBox(height: tokens.spacing.gap),
+        FushiSegmentedButton<String>(
+          key: const ValueKey<String>('srs-settings-tts-fill'),
+          multiSelectionEnabled: true,
+          emptySelectionAllowed: true,
+          selected: _ttsFill,
+          segments: <ButtonSegment<String>>[
+            for (final FushiFieldRole r in kSrsTtsFillableAudioRoles)
+              ButtonSegment<String>(
+                value: r.fushiCardName,
+                label: Text(srsReviewTtsFieldLabel(r)),
+              ),
+          ],
+          onSelectionChanged: (Set<String> v) => setState(() => _ttsFill = v),
+        ),
+        SizedBox(height: tokens.spacing.gap),
+        Text(t.srs_settings_tts_fill_hint, style: context.fushiType.bodySmall),
+      ],
+    );
+  }
 
   /// 这项设置被另一台设备的修改替换了：项旁一行提示。
   Widget? _conflictNote(BuildContext context, String key) {
@@ -953,8 +1010,54 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     );
   }
 
-  /// 学习 / 重学步长两个输入框（步长是牌组自己的值，不随参数继承）。说明只写一次，放在第二个框下面。
-  List<Widget?> _stepsFields(BuildContext context) => <Widget?>[
+  /// 学习 / 重学步长。步长随参数继承：自己管参数（或顶层）时是两个输入框，说明只写一次、放在第二个框下面；
+  /// 随上级时只读显示上级的生效值（[_inheritedSteps]）。
+  List<Widget?> _stepsFields(BuildContext context) => _ownParams || !_hasParent
+      ? _ownStepsFields(context)
+      : <Widget?>[_inheritedSteps(context)];
+
+  /// 随上级时的步长：上级（参数归属牌组）实际生效的学习 / 重学步长，只读。
+  Widget _inheritedSteps(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    Widget row(String key, String label, List<double> steps) => Row(
+      key: ValueKey<String>(key),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: tokens.spacing.gap,
+      children: <Widget>[
+        Expanded(child: Text(label, style: context.fushiType.bodyMedium)),
+        Flexible(
+          child: Text(
+            steps.isEmpty ? t.srs_settings_steps_none : _formatSteps(steps),
+            textAlign: TextAlign.end,
+            style: context.fushiType.bodyMedium,
+          ),
+        ),
+      ],
+    );
+    return Column(
+      key: const ValueKey<String>('srs-settings-steps-inherited'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: tokens.spacing.gap,
+      children: <Widget>[
+        row(
+          'srs-settings-learn-steps-inherited',
+          t.srs_settings_learn_steps,
+          _inheritedLearn,
+        ),
+        row(
+          'srs-settings-relearn-steps-inherited',
+          t.srs_settings_relearn_steps,
+          _inheritedRelearn,
+        ),
+        Text(
+          t.srs_settings_steps_inherited_from(name: _parentOwner?.name ?? ''),
+          style: context.fushiType.bodySmall,
+        ),
+      ],
+    );
+  }
+
+  List<Widget?> _ownStepsFields(BuildContext context) => <Widget?>[
     FushiTextField(
       key: const ValueKey<String>('srs-settings-learn-steps'),
       controller: _learnSteps,
@@ -989,10 +1092,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       spacing: tokens.spacing.gap * 1.5,
       children: <Widget>[
         Text(t.srs_settings_steps_section, style: tokens.type.sectionLabel),
-        Text(
-          t.srs_settings_rwkv_steps_note,
-          style: context.fushiType.bodySmall,
-        ),
+        // 「留空」的建议只对能改步长的（自己管参数 / 顶层）牌组有意义。
+        if (_ownParams || !_hasParent)
+          Text(
+            t.srs_settings_rwkv_steps_note,
+            style: context.fushiType.bodySmall,
+          ),
         ..._stepsFields(context).whereType<Widget>(),
       ],
     );
@@ -1238,7 +1343,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
       ]),
       _limitsGroup(context, ownsParams),
       // RWKV 牌组还带着步长（多半是 Anki 预设带来的）：步长本身收在「高级」，紧跟每日上限提示并给一键清空。
-      if (_stepsUnderRwkv && _hasSteps)
+      if (ownsParams && _stepsUnderRwkv && _hasSteps)
         FushiInlineNotice(
           key: const ValueKey<String>('srs-settings-rwkv-steps-set'),
           severity: FushiNoticeSeverity.warning,
@@ -1302,6 +1407,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
             onChanged: (bool v) => setState(() => _replayQuestionAudio = v),
           ),
           _conflictNote(context, SrsFieldKeys.deckReplayQuestion),
+          _ttsFillField(context),
+          _conflictNote(context, SrsFieldKeys.deckTtsFill),
         ] else
           Text(
             t.srs_settings_inherited_from(name: _owner?.name ?? ''),
@@ -1595,7 +1702,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage> {
     add(
       FushiOutlinedButton.icon(
         key: const ValueKey<String>('srs-settings-reschedule'),
-        onPressed: _store?.canSchedule ?? false
+        onPressed: _store != null
             ? () => srsRunLogged('SrsDeckSettings.reschedule', _rescheduleAll)
             : null,
         icon: const FushiIcon(FushiIcons.schedule),

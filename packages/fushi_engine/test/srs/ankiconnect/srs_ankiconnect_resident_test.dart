@@ -118,7 +118,7 @@ void main() {
       resident,
     );
     // 原生会话整份丢掉：新 handler 的回答来自整份重建的语料与查重索引。
-    await store.browseCommand(<String, Object?>{'op': 'browse_close'});
+    await store.browseCommand(SrsKernelOp.browseClose);
     final List<(String, Map<String, Object?>, Object?)> want = await answers(
       fresh(),
     );
@@ -381,6 +381,7 @@ void main() {
       profileUid: kAcProfile,
       deviceId: 'dev',
       fallbackRolloverHour: () => 4,
+      engine: const SrsFakeEngine(),
     );
     await s.noteIdForAnkiNumericId(1); // 首次：回填。
     counter.reset();
@@ -392,7 +393,10 @@ void main() {
   });
 
   test('大库：热请求不再整库读，addNotes 整批一个事务', () async {
-    final BulkFixture f = await BulkFixture.open(notes: 2000);
+    // 「大」只要大到整库重读一眼能看出来（重读至少 libraryNotes 行笔记 + 两倍的卡），
+    // 不必真到几千条：导入夹具按条数线性变慢，2000 条时单用例本机 9 s，满载节点上超时。
+    const int libraryNotes = 500;
+    final BulkFixture f = await BulkFixture.open(notes: libraryNotes);
     final SrsAnkiConnectHandler h = SrsAnkiConnectHandler(
       store: () async => f.store,
       instanceId: 'bulk',
@@ -452,7 +456,11 @@ void main() {
       await run('findNotes', <String, Object?>{'query': 'Front:一括*'}),
       hasLength(50),
     );
-    expect(f.counter.rowsRead, lessThan(2000), reason: f.counter.summary());
+    expect(
+      f.counter.rowsRead,
+      lessThan(libraryNotes),
+      reason: f.counter.summary(),
+    );
     expect(
       await run('canAddNotes', <String, Object?>{
         'notes': <Object?>[note('一括7'), note('語5'), note('無')],

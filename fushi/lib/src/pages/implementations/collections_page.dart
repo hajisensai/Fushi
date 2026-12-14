@@ -1,7 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -10,13 +12,10 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -41,15 +40,23 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/app_model.dart' show AppModel;
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:fushi/src/utils/misc/collection_exporter.dart';
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/media/favorites/favorite_batch_mining.dart';
+import 'package:fushi/src/media/favorites/favorite_visibility.dart';
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
 import 'package:fushi/src/media/favorites/web_video_favorite.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/mining/mined_origin_navigation.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi/src/media/favorites/favorite_video_origin.dart';
+import 'package:fushi/src/media/video/remote_client_teardown.dart'
+    show closeOwnedRemoteVideoClient;
+import 'package:fushi/src/sync/remote_library_cache.dart'
+    show remoteLibraryCacheProvider;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadLongPressActions;
@@ -58,6 +65,10 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/fushi_action_menu.dart'
+    show FushiMenuAction, showFushiActionMenu;
 
 enum _CollectionType { sentence, mined, word }
 
@@ -215,7 +226,11 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
   final int episodeCount = playlistEpisodeCount(row.playlistJson);
   if (episodeCount <= 0) {
     // 单视频：直接用 videoPath（与播放器单视频路径一致）。
-    return (filePath: row.videoPath, startMs: startMs, endMs: endMs);
+    return (
+      filePath: rootRegistry.localPathOrEmpty(row.videoPath),
+      startMs: startMs,
+      endMs: endMs,
+    );
   }
 
   // 多集播放列表：按收藏的集索引取那一集的绝对路径。
@@ -223,17 +238,12 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
     0,
     episodeCount - 1,
   );
-  try {
-    final dynamic decoded = jsonDecode(row.playlistJson!);
-    if (decoded is! List) return null;
-    final PlaylistEntry entry = PlaylistEntry.fromJson(
-      decoded[episodeIndex] as Map<String, dynamic>,
-    );
-    if (entry.path.isEmpty) return null;
-    return (filePath: entry.path, startMs: startMs, endMs: endMs);
-  } catch (_) {
-    return null;
-  }
+  // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+  final String? path = rootRegistry.tryResolveElement(
+    row.playlistJson![episodeIndex].path,
+  );
+  if (path == null || path.isEmpty) return null;
+  return (filePath: path, startMs: startMs, endMs: endMs);
 }
 
 /// 用「跳回原文」所需的最小信息重建一条 [MediaItem]。
@@ -286,7 +296,31 @@ class _CollectionItem {
     this.contextSentence,
     this.headword,
     this.headwordReading,
+    this.originSourceId,
+    this.originLocator,
+    this.subtitleTracks,
   });
+
+  /// 收藏句表的一行（收藏夹列表与首页「收藏句子」小组件同一映射）。
+  factory _CollectionItem.fromFavoriteSentence(FavoriteSentence fav) =>
+      _CollectionItem(
+        type: _CollectionType.sentence,
+        createdAt: fav.createdAt,
+        bookTitle: fav.bookTitle,
+        bookKey: fav.bookKey,
+        text: fav.text,
+        chapterLabel: fav.chapterLabel,
+        sectionIndex: fav.sectionIndex,
+        normCharOffset: fav.normCharOffset,
+        normCharLength: fav.normCharLength,
+        favoriteId: fav.id,
+        source: fav.source,
+        headword: fav.expression,
+        headwordReading: fav.reading,
+        originSourceId: fav.originSourceId,
+        originLocator: fav.originLocator,
+        subtitleTracks: fav.subtitleTracks,
+      );
 
   final _CollectionType type;
   final DateTime createdAt;
@@ -328,6 +362,18 @@ class _CollectionItem {
   final String? headword;
   final String? headwordReading;
 
+  /// 收藏时所在远端条目的来源身份（[FavoriteSentence.originSourceId]，收藏句专用；
+  /// 制卡历史 / 收藏词没有）。视频跳回原处据此回到那一台媒体服务器（BUG-5402）。
+  final String? originSourceId;
+
+  /// 收藏时远端条目的重开规格（[FavoriteSentence.originLocator]，收藏句专用）：在线
+  /// 视频源的一集据此重建播放客户端。
+  final String? originLocator;
+
+  /// 收藏那一刻冻结的主 / 副字幕原文（v187，收藏句 / 收藏词；制卡历史没有），批量制卡
+  /// 原样带进 [FavoriteMiningItem.subtitleTracks]。
+  final SubtitleTrackTexts? subtitleTracks;
+
   bool get isWord => type == _CollectionType.word;
 
   /// 浏览器扩展收藏的「视频本身」（KGC1ifR1a3）：网页来源、没有句子文本。标题显示视频名，
@@ -362,8 +408,17 @@ class _CollectionItem {
   SentenceSourceKind get sourceKind => sentenceSourceKindOf(source);
 }
 
+/// 收藏夹打开时预选的类型页签（首页「收藏句子」小组件从标题进来时选「句子」）。
+enum CollectionsInitialFilter { all, word, sentence, mined }
+
 class CollectionsPage extends BasePage {
-  const CollectionsPage({super.key});
+  const CollectionsPage({
+    super.key,
+    this.initialFilter = CollectionsInitialFilter.all,
+  });
+
+  /// 打开时预选的类型页签；之后用户照常切换。
+  final CollectionsInitialFilter initialFilter;
 
   @override
   BasePageState<CollectionsPage> createState() => _CollectionsPageState();
@@ -376,14 +431,19 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
 
   /// 分类筛选（null = 全部）。收藏夹同时装着收藏词 / 收藏句 / 制卡句三类、书 / 视频 /
   /// 有声书多来源，全部混排时找词很难——顶部筛选条按类型收窄。
-  _CollectionType? _typeFilter;
+  late _CollectionType? _typeFilter = switch (widget.initialFilter) {
+    CollectionsInitialFilter.all => null,
+    CollectionsInitialFilter.word => _CollectionType.word,
+    CollectionsInitialFilter.sentence => _CollectionType.sentence,
+    CollectionsInitialFilter.mined => _CollectionType.mined,
+  };
 
   List<_CollectionItem> get _visibleItems => _typeFilter == null
       ? _items
       : _items.where((_CollectionItem i) => i.type == _typeFilter).toList();
   Map<String, String> _bookTitleMap = {};
   Map<String, List<AudioCue>> _cueMap = {};
-  Map<String, List<File>> _audioFileMap = {};
+  Map<String, AudiobookPlaybackFiles> _audioFileMap = {};
 
   /// 视频来源收藏句的 [VideoBookRow]（按 bookUid 索引），由 [_load] 填充。视频句的
   /// 播放音频不走 [_cueMap]/[_audioFileMap]——收藏句字段自带 cue 时间窗，配上这里的
@@ -425,7 +485,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    schedulePostFrame((_) => _load());
   }
 
   /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品的收藏 / 制卡不列、不导出）。
@@ -439,9 +499,11 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     required String? bookKey,
     required String? title,
     required String source,
-  }) => mediaVisibility.hidesWork(
-    key: source == kFavoriteSentenceSourceWeb ? null : bookKey,
-    title: title ?? '',
+  }) => favoriteHiddenByLock(
+    mediaVisibility,
+    bookKey: bookKey,
+    title: title,
+    source: source,
   );
 
   Future<void> _load() async {
@@ -494,23 +556,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final items = <_CollectionItem>[];
 
     for (final fav in allFavorites) {
-      items.add(
-        _CollectionItem(
-          type: _CollectionType.sentence,
-          createdAt: fav.createdAt,
-          bookTitle: fav.bookTitle,
-          bookKey: fav.bookKey,
-          text: fav.text,
-          chapterLabel: fav.chapterLabel,
-          sectionIndex: fav.sectionIndex,
-          normCharOffset: fav.normCharOffset,
-          normCharLength: fav.normCharLength,
-          favoriteId: fav.id,
-          source: fav.source,
-          headword: fav.expression,
-          headwordReading: fav.reading,
-        ),
-      );
+      items.add(_CollectionItem.fromFavoriteSentence(fav));
     }
 
     // TODO-633 制卡历史：与收藏句同结构落 _CollectionItem，复用 _openBook /
@@ -558,6 +604,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: w.sectionIndex,
           normCharOffset: w.normCharOffset,
           normCharLength: w.normCharLength,
+          subtitleTracks: w.subtitleTracks,
           wordReading: w.reading,
           wordSourceType: w.sourceType,
           source: w.sourceType,
@@ -638,43 +685,21 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     }
 
     final cueMap = <String, List<AudioCue>>{};
-    final audioFileMap = <String, List<File>>{};
+    final audioFileMap = <String, AudiobookPlaybackFiles>{};
 
-    final audiobookByKey = await abRepo.buildBookKeyMap();
-
+    // 每本书的有声书按单一身份取（v183 I1），cue 与音频文件与会话启动器同一条口径
+    // （[AudiobookRepository.playbackMaterial]）。
     for (final bookKey in allBookKeys) {
-      // SrtBook
-      final srtBook = await srtBookRepo.findByBookKey(bookKey);
-      if (srtBook != null) {
-        final cues = await srtBookRepo.cuesFor(srtBook.uid);
-        if (cues.isNotEmpty) {
-          final audioFiles = await _resolveAudioFiles(
-            audioPaths: srtBook.audioPaths,
-            audioRoot: srtBook.audioRoot,
-          );
-          if (audioFiles.isNotEmpty) {
-            cueMap[bookKey] = cues;
-            audioFileMap[bookKey] = audioFiles;
-            continue;
-          }
-        }
-      }
-
-      // Audiobook (Sasayaki)
-      final ab = audiobookByKey[bookKey];
-      if (ab == null) continue;
-
-      final cues = await abRepo.cuesForBook(ab.bookKey);
-      if (cues.isEmpty) continue;
-
-      final audioFiles = await _resolveAudioFiles(
-        audioPaths: ab.audioPaths,
-        audioRoot: ab.audioRoot,
+      final AudiobookSessionRecord? record = await abRepo.resolveReaderBook(
+        bookKey,
       );
-      if (audioFiles.isEmpty) continue;
-
-      cueMap[bookKey] = cues;
-      audioFileMap[bookKey] = audioFiles;
+      if (record == null) continue;
+      final AudiobookPlaybackMaterial? material = await abRepo.playbackMaterial(
+        record,
+      );
+      if (material == null) continue;
+      cueMap[bookKey] = material.cues;
+      audioFileMap[bookKey] = material.audioFiles;
     }
 
     if (mounted) {
@@ -771,166 +796,6 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     rawSnapshot: item.bookTitle,
   );
 
-  Future<void> _openBook(_CollectionItem item) async {
-    final String? bookKey = item.bookKey;
-    if (bookKey == null || bookKey.isEmpty) return;
-
-    // 阅读器路由的真相源是**当前** `EpubBooks.format`，这里只有 bookKey，必须现查。
-    // 书行查不到（书已删、收藏还在）时按 EPUB 回退，与路由层 parseOrEpub 的既有
-    // 回退一致——反正随后阅读器自己会报「书不存在」，不在这里造第二种失败形态。
-    final EpubBookRow? book = await appModel.database.getEpubBook(bookKey);
-    final BookFormat format = BookFormat.parseOrEpub(book?.format);
-
-    // 标题仅作展示（身份走 mediaIdentifier=bookKey），过门面显示改名后书名。
-    final String title =
-        _displayBookTitleFor(
-          bookKey: bookKey,
-          source: item.source,
-          rawSnapshot: item.bookTitle,
-        ) ??
-        '';
-
-    final MediaItem mediaItem = buildCollectionReaderMediaItem(
-      bookKey: bookKey,
-      title: title,
-      format: format,
-    );
-
-    // BUG-459: 三类行的 normCharOffset 计量不同——
-    //   bookmark：0-10000 章内进度分数（reader `_addBookmarkAtCurrentPosition` 写）。
-    //   sentence/mined：`getNormalizedOffset` 的章节内绝对可匹配字符索引（0..数千，
-    //                   收藏 `_toggleFavoriteSentence` / 制卡 `_recordMinedSentence` 写）。
-    // 旧代码把后者也塞进 Bookmark.normCharOffset，跳转端按分数 `/10000≈0` 还原 → 恒
-    // 跳章首。这里按行类型分流：句子/制卡走绝对字符锚（charAnchor）让阅读器精确恢复，
-    // 且标 preserveSavedPosition——临时浏览跳转不覆盖用户真实阅读进度。
-    // v114：带上下文锚点的收藏词与收藏句同口径（锚点就是收藏时那句）。
-    final bool isSentenceJump =
-        item.type == _CollectionType.sentence ||
-        item.type == _CollectionType.mined ||
-        item.hasWordAnchor;
-    final Bookmark? bookmark = item.sectionIndex != null
-        ? Bookmark(
-            sectionIndex: item.sectionIndex!,
-            normCharOffset: isSentenceJump ? 0 : (item.normCharOffset ?? 0),
-            charAnchor: isSentenceJump ? item.normCharOffset : null,
-            // BUG-461: 句子/制卡跳转把句长一并透传，连续模式横排据此整句对齐进可见区，
-            // 句尾不被阅读底栏切（句子行才有 normCharLength；制卡行/老收藏可能为 null）。
-            charAnchorLength: isSentenceJump ? item.normCharLength : null,
-            preserveSavedPosition: isSentenceJump,
-            label: '',
-            createdAt: item.createdAt,
-          )
-        : null;
-
-    if (!mounted) return;
-    await appModel.openMedia(
-      ref: ref,
-      // 由 item 自己的 mediaSourceIdentifier 反查源，不写死 EPUB 阅读器。
-      mediaSource: mediaItem.getMediaSource(appModel: appModel),
-      item: mediaItem,
-      initialBookmarkJump: bookmark,
-    );
-  }
-
-  Future<void> _openVideoSentence(_CollectionItem item) async {
-    final String? bookUid = item.bookKey;
-    if (bookUid == null || bookUid.isEmpty) return;
-
-    final VideoBookRepository repo = VideoBookRepository(appModel.database);
-    final VideoBookRow? row = await repo.getByBookUid(bookUid);
-    if (row == null) return;
-
-    final int? startMs = await _resolveVideoFavoriteStartMs(repo, row, item);
-    final target = resolveVideoFavoriteOpenTarget(
-      row: row,
-      favoriteSectionIndex: item.sectionIndex,
-      favoriteStartMs: startMs,
-    );
-    // BUG-1067：本集若属于某 playlist 合集，必须带上主合集 id 进播放器——否则
-    // 视频初始化时系列级音轨/字幕调轴记忆分支（video_fushi_page 1884-1894，
-    // schema v52）被整段跳过，退回读本集 per-book 默认值（音轨 null / 调轴 0），
-    // 表现为「从收藏跳转后音轨与调好的字幕轴又被重置」。解析口径与书架/首页
-    // dashboard 续播一致（getPrimaryCollectionIdByEntry，key='video|<bookUid>'）。
-    final int? playlistCollectionId = await _resolveVideoPlaylistCollectionId(
-      row.bookUid,
-    );
-    if (!mounted) return;
-    Navigator.push(
-      context,
-      adaptivePageRoute<void>(
-        context: context,
-        builder: (_) => VideoFushiPage.neutralized(
-          bookUid: row.bookUid,
-          repo: repo,
-          playlistCollectionId: playlistCollectionId,
-          initialCueStartMs: target.startMs,
-          initialEpisodeIndex: target.episodeIndex,
-          initialSubtitleListVisible: true,
-        ),
-      ),
-    );
-  }
-
-  /// 解析该视频条目所属的主 playlist 合集 id（无归属返回 null → 按散卡单视频打开）。
-  /// 与书架 [_open]（`collection.id`）、首页 dashboard 续播（`_primaryCollectionByEntry`）
-  /// 同口径，确保系列级音轨/字幕调轴记忆命中同一 collectionId（BUG-1067）。
-  Future<int?> _resolveVideoPlaylistCollectionId(String bookUid) async {
-    final Map<String, int> primaryByEntry = await appModel.database
-        .getPrimaryCollectionIdByEntry();
-    return primaryByEntry[MediaKind.video.compositeKey(bookUid)];
-  }
-
-  Future<int?> _resolveVideoFavoriteStartMs(
-    VideoBookRepository repo,
-    VideoBookRow row,
-    _CollectionItem item,
-  ) async {
-    if (_isPlaylistVideo(row) && item.sectionIndex == null) {
-      return null;
-    }
-    if (item.normCharOffset != null) return item.normCharOffset;
-    final String? text = item.anchorText?.trim();
-    final String? bookUid = item.bookKey;
-    if (text == null || text.isEmpty || bookUid == null || bookUid.isEmpty) {
-      return null;
-    }
-    final List<AudioCue> cues = await repo.loadCues(bookUid);
-    for (final AudioCue cue in cues) {
-      if (cue.text.trim() == text) return cue.startMs;
-    }
-    return null;
-  }
-
-  bool _isPlaylistVideo(VideoBookRow row) =>
-      playlistEpisodeCount(row.playlistJson) > 0;
-
-  Future<List<File>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final files = <File>[];
-      for (final path in audioPaths) {
-        final f = File(path);
-        if (await f.exists()) files.add(f);
-      }
-      return files;
-    }
-    if (audioRoot != null) {
-      final dir = Directory(audioRoot);
-      if (!await dir.exists()) return [];
-      final entries = await dir.list().toList();
-      final files =
-          entries
-              .whereType<File>()
-              .where((f) => AudiobookStorage.isAudioFile(f.path))
-              .toList()
-            ..sort((a, b) => compareAudioFilePath(a.path, b.path));
-      return files;
-    }
-    return [];
-  }
-
   Future<void> _playItemAudio(_CollectionItem item) async {
     final String? bookKey = item.bookKey;
     if (bookKey == null || bookKey.isEmpty) {
@@ -954,7 +819,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       return;
     }
 
-    final List<File>? audioFiles = _audioFileMap[bookKey];
+    final AudiobookPlaybackFiles? audioFiles = _audioFileMap[bookKey];
     if (audioFiles == null || audioFiles.isEmpty) {
       FushiToast.show(
         msg: t.srt_audio_unresolved,
@@ -993,10 +858,19 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       );
       return;
     }
+    // 这句所在的那个文件不在盘上：照实说缺文件，绝不拿别的文件顶上（BUG-6019）。
+    final File? inputFile = audioFiles.fileAt(range.audioFileIndex);
+    if (inputFile == null) {
+      FushiToast.show(
+        msg: t.audiobook_audio_missing,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
 
     await _extractAndPlay(
       itemKey: _itemKey(item),
-      inputPath: audioFiles[range.audioFileIndex].path,
+      inputPath: inputFile.path,
       startMs: range.startMs,
       endMs: range.endMs,
     );
@@ -1052,10 +926,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   }) async {
     setState(() => _playingItemKey = itemKey);
     try {
-      final Directory tmpDir = await getTemporaryDirectory();
-      final String outputPath = p.join(
-        tmpDir.path,
-        'collections_audio_segment.aac',
+      final String outputPath = appScratchPath(
+        AppStorageArea.collectionsAudioSegmentTemp,
       );
 
       final String? result = await TtsChannel.instance.extractAudioSegment(
@@ -1539,104 +1411,14 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     }
   }
 
-  /// 收藏句「跳回原文」的目的地所属功能模块。
-  ///
-  /// 视频句进视频播放页；书 / 有声书 / 歌词三种句共享 `hoshi://book/` 身份，落地
-  /// 都是阅读器（有声书与歌词模式是阅读器内的形态，不是独立页面），所以统一挂
-  /// [ModuleId.books]。
-  ///
-  /// ⚠️ 漫画收藏行也走 [ModuleId.books]：本行只有 bookKey，判不出
-  /// `EpubBooks.format=='manga'`（要现查库，[_openBook] 里才拿得到）。宁可在
-  /// 「books 关 + manga 开」时少跳一条漫画句，也不能在 books 关掉后还把 EPUB
-  /// 阅读器打开。
-  ModuleId _moduleOfSentenceSource(SentenceSourceKind kind) => switch (kind) {
-    SentenceSourceKind.video => ModuleId.video,
-    SentenceSourceKind.game => ModuleId.games,
-    SentenceSourceKind.manga => ModuleId.manga,
-    SentenceSourceKind.music => ModuleId.music,
-    // 网页视频收藏归视频模块（[_canNavigateTo] 对它另判：打开的是系统浏览器，不受模块开关限制）。
-    SentenceSourceKind.web => ModuleId.video,
-    SentenceSourceKind.book ||
-    SentenceSourceKind.audiobook ||
-    SentenceSourceKind.lyrics => ModuleId.books,
-  };
-
-  /// 「跳回原文」的唯一分派（条目菜单与列表行共用）：每种来源落到自己模块已有的
-  /// 出口（漫画 / 游戏 / 音乐经 `mined_origin_navigation.dart`，与复习卡片的来源
-  /// 链接同一组出口）。
-  void _openOrigin(_CollectionItem item, SentenceSourceKind kind) {
-    final String? key = item.bookKey;
-    switch (kind) {
-      case SentenceSourceKind.video:
-        unawaited(_openVideoSentence(item));
-      case SentenceSourceKind.game:
-        if (key == null || key.isEmpty) return;
-        unawaited(
-          openGameOrigin(
-            navigator: Navigator.of(context),
-            db: appModel.database,
-            gameId: key,
-          ),
-        );
-      case SentenceSourceKind.manga:
-        if (key == null || key.isEmpty) return;
-        unawaited(
-          openMangaOriginAtPage(
-            ref: ref,
-            bookKey: key,
-            pageIndex: item.pageIndex,
-          ),
-        );
-      case SentenceSourceKind.music:
-        if (key == null || key.isEmpty) return;
-        unawaited(
-          playMusicOriginClip(
-            app: appModel,
-            trackUid: key,
-            positionMs: item.normCharOffset ?? 0,
-          ),
-        );
-      case SentenceSourceKind.web:
-        unawaited(_openWebOrigin(item));
-      case SentenceSourceKind.book:
-      case SentenceSourceKind.audiobook:
-      case SentenceSourceKind.lyrics:
-        // audiobook/lyrics 的 bookKey 共享 hoshi://book/ 身份，reader 是正确目的地
-        // （内部处理有声书/歌词模式）。
-        unawaited(_openBook(item));
-    }
-  }
-
-  /// 网页视频收藏（KGC1ifR1a3）跳回原网页：支持时间参数的站点直接从收藏的时间点起播
-  /// （YouTube `t=` / niconico `from=` / bilibili `t=`），其余站点只打开原网页并告诉用户
-  /// 这句在第几分几秒。
-  Future<void> _openWebOrigin(_CollectionItem item) async {
-    final String? url = item.bookKey;
-    if (url == null) return;
-    final int? position = item.isWebVideoFavorite ? null : item.normCharOffset;
-    final WebVideoJumpTarget? target = webVideoJumpTarget(url, position);
-    bool opened = false;
-    if (target != null) {
-      try {
-        opened = await launchUrl(
-          target.uri,
-          mode: LaunchMode.externalApplication,
-        );
-      } on Object catch (error, stack) {
-        ErrorLogService.instance.log('Collections.openWebOrigin', error, stack);
-      }
-    }
-    if (!mounted) return;
-    final String? message = !opened
-        ? t.collection_web_page_open_failed
-        : (target != null && !target.timed && position != null)
-        ? t.collection_web_page_untimed(time: formatWebVideoPosition(position))
-        : null;
-    if (message == null) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(FushiSnackBar(content: Text(message)));
-  }
+  /// 「跳回原文」：分派在 [FavoriteOriginNavigator]（与首页「收藏句子」小组件共用）。
+  void _openOrigin(_CollectionItem item, SentenceSourceKind kind) =>
+      FavoriteOriginNavigator._(
+        context: context,
+        ref: ref,
+        appModel: appModel,
+        displayTitleOf: _itemDisplayBookTitle,
+      )._openOrigin(item, kind);
 
   /// 收藏行能否「跳回原文」的**唯一**谓词：条目菜单（[_showItemDialog]）与列表行
   /// （[_buildItem]）共用，此前是两份逐字同构的表达式。
@@ -1649,19 +1431,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   /// 判 false 不会让行消失：行照常渲染（隐藏行会让用户以为收藏数据丢了），只是
   /// 不出 chevron / 不出「阅读·视频」按钮，点行改开条目菜单（播放/复制/删除仍在），
   /// 手柄也仍能停焦点。
-  bool _canNavigateTo(_CollectionItem item) {
-    // 收藏词只有带收藏上下文锚点（v114 起）才能跳回原文；存量词行没有定位。
-    if (item.isWord && !item.hasWordAnchor) return false;
-    final String? bookKey = item.bookKey;
-    if (bookKey == null || bookKey.isEmpty) return false;
-    // 网页视频（KGC1ifR1a3）回到系统浏览器里的原网页，与 App 内模块开关无关。
-    if (item.sourceKind == SentenceSourceKind.web) {
-      return webVideoJumpTarget(bookKey, null) != null;
-    }
-    return appModel.moduleVisibility.isEnabled(
-      _moduleOfSentenceSource(item.sourceKind),
-    );
-  }
+  bool _canNavigateTo(_CollectionItem item) =>
+      _canNavigateToOrigin(item, appModel.moduleVisibility);
 
   bool _hasAudio(_CollectionItem item) {
     // 无锚点的收藏词没有「原句」可播。
@@ -1680,6 +1451,99 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     }
     return _cueMap.containsKey(item.bookKey) &&
         _audioFileMap.containsKey(item.bookKey);
+  }
+
+  /// 跳回原文按钮 / 菜单项的图标（对话框与右键菜单同一份）。
+  static IconData _originIcon(SentenceSourceKind kind) => switch (kind) {
+    SentenceSourceKind.video => FushiIcons.video,
+    SentenceSourceKind.audiobook => FushiIcons.audio,
+    SentenceSourceKind.lyrics => FushiIcons.lyrics,
+    SentenceSourceKind.book => FushiIcons.books,
+    SentenceSourceKind.game => FushiIcons.games,
+    SentenceSourceKind.manga => FushiIcons.manga,
+    SentenceSourceKind.music => FushiIcons.music,
+    SentenceSourceKind.web => FushiIcons.openInNew,
+  };
+
+  /// 跳回原文按钮 / 菜单项的文字（对话框与右键菜单同一份）。
+  static String _originLabel(SentenceSourceKind kind) => switch (kind) {
+    SentenceSourceKind.video => t.nav_video,
+    SentenceSourceKind.game => t.nav_game,
+    SentenceSourceKind.music => t.nav_music,
+    SentenceSourceKind.web => t.collection_web_page_open,
+    SentenceSourceKind.book ||
+    SentenceSourceKind.audiobook ||
+    SentenceSourceKind.lyrics ||
+    SentenceSourceKind.manga => t.dialog_read,
+  };
+
+  /// 桌面右键：在指针处弹统一右键菜单，动作与详情对话框底部那排按钮一一对应，
+  /// 外加「详情」打开对话框本身。此前右键直接弹屏幕居中的详情对话框，与其它页面的
+  /// 右键菜单不一致（同类问题见反馈 FE1HAf43Nb，守卫 `context_menu_unified_guard_test`）。
+  /// 长按 / 手柄 / 点按仍进详情对话框。
+  Future<void> _showItemContextMenu(
+    _CollectionItem item,
+    Offset globalPosition,
+  ) async {
+    final SentenceSourceKind kind = item.sourceKind;
+    final bool canNavigate = _canNavigateTo(item);
+    final FavoriteMiningItem? miningItem = _miningItemOf(item);
+    final bool canMine = miningItem != null && _cardCreationEnabled;
+    final bool canPlay = _hasAudio(item) && _playingItemKey != _itemKey(item);
+    final String? text = item.text;
+    final Color error = Theme.of(context).colorScheme.error;
+    final VoidCallback? picked = await showFushiActionMenu<VoidCallback>(
+      context: context,
+      title: text ?? '',
+      anchor: globalPosition,
+      actions: <FushiMenuAction<VoidCallback>>[
+        if (canNavigate)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-open'),
+            value: () => _openOrigin(item, kind),
+            icon: _originIcon(kind),
+            label: _originLabel(kind),
+          ),
+        FushiMenuAction<VoidCallback>(
+          key: const ValueKey<String>('collection-item-menu-details'),
+          value: () => unawaited(_showItemDialog(item)),
+          icon: FushiIcons.info,
+          label: t.collection_item_details,
+        ),
+        if (canPlay)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-play'),
+            value: () => _playItemAudio(item),
+            icon: FushiIcons.volumeUp,
+            label: t.dialog_play,
+          ),
+        if (text != null)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-copy'),
+            value: () => Clipboard.setData(ClipboardData(text: text)),
+            icon: FushiIcons.copy,
+            label: t.copy,
+          ),
+        if (canMine)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-mine'),
+            value: () => showFavoriteBatchMining(context, <FavoriteMiningItem>[
+              miningItem,
+            ]),
+            icon: FushiIcons.ankiCard,
+            label: t.collection_mine_card,
+          ),
+        FushiMenuAction<VoidCallback>(
+          key: const ValueKey<String>('collection-item-menu-delete'),
+          value: () => _deleteItem(item),
+          icon: FushiIcons.delete,
+          label: t.dialog_delete,
+          color: error,
+        ),
+      ],
+    );
+    if (!mounted) return;
+    picked?.call();
   }
 
   Future<void> _showItemDialog(_CollectionItem item) async {
@@ -1716,7 +1580,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final String? contextSentence = item.isWord ? item.contextSentence : null;
     final List<Widget> details = <Widget>[
       if (headword != null && headword.isNotEmpty)
-        SelectableText(
+        FushiSelectableText(
           (reading != null && reading.isNotEmpty && reading != headword)
               ? '$headword【$reading】'
               : headword,
@@ -1726,16 +1590,16 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           reading != null &&
           reading.isNotEmpty &&
           reading != item.text)
-        SelectableText(reading, style: textTheme.titleSmall),
+        FushiSelectableText(reading, style: textTheme.titleSmall),
       if (glossary != null && glossary.isNotEmpty)
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 240),
           child: SingleChildScrollView(
-            child: SelectableText(glossary, style: textTheme.bodyMedium),
+            child: FushiSelectableText(glossary, style: textTheme.bodyMedium),
           ),
         ),
       if (contextSentence != null && contextSentence.isNotEmpty)
-        SelectableText(
+        FushiSelectableText(
           contextSentence,
           style: textTheme.bodyMedium?.copyWith(fontStyle: FontStyle.italic),
         ),
@@ -1744,7 +1608,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     await showAppDialog<void>(
       context: context,
       builder: (ctx) => CollectionItemDialogFrame(
-        title: SelectableText(displayTitle, maxLines: 3),
+        title: FushiSelectableText(displayTitle, maxLines: 3),
         content:
             details.isNotEmpty || bookDisplayTitle != null || blockedByModule
             ? Column(
@@ -1815,26 +1679,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           ),
           if (canNavigate)
             FushiFilledButton.icon(
-              icon: FushiIcon(switch (kind) {
-                SentenceSourceKind.video => FushiIcons.video,
-                SentenceSourceKind.audiobook => FushiIcons.audio,
-                SentenceSourceKind.lyrics => FushiIcons.lyrics,
-                SentenceSourceKind.book => FushiIcons.books,
-                SentenceSourceKind.game => FushiIcons.games,
-                SentenceSourceKind.manga => FushiIcons.manga,
-                SentenceSourceKind.music => FushiIcons.music,
-                SentenceSourceKind.web => FushiIcons.openInNew,
-              }, size: 18),
-              label: Text(switch (kind) {
-                SentenceSourceKind.video => t.nav_video,
-                SentenceSourceKind.game => t.nav_game,
-                SentenceSourceKind.music => t.nav_music,
-                SentenceSourceKind.web => t.collection_web_page_open,
-                SentenceSourceKind.book ||
-                SentenceSourceKind.audiobook ||
-                SentenceSourceKind.lyrics ||
-                SentenceSourceKind.manga => t.dialog_read,
-              }),
+              icon: FushiIcon(_originIcon(kind), size: 18),
+              label: Text(_originLabel(kind)),
               onPressed: () {
                 Navigator.pop(ctx);
                 _openOrigin(item, kind);
@@ -2081,6 +1927,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: item.sectionIndex,
           normCharOffset: item.normCharOffset,
           normCharLength: item.normCharLength,
+          subtitleTracks: item.subtitleTracks,
         );
       case _CollectionType.sentence:
         final String? headword = item.headword;
@@ -2095,6 +1942,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: item.sectionIndex,
           normCharOffset: item.normCharOffset,
           normCharLength: item.normCharLength,
+          subtitleTracks: item.subtitleTracks,
         );
       case _CollectionType.mined:
         return null;
@@ -2335,9 +2183,11 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         // Gamepad: hold-A opens the same item menu a mouse long-press does.
         onLongPress: () => _showItemDialog(item),
         child: ContextMenuTrigger(
-          // 桌面右键打开与触屏长按相同的条目菜单。菜单是居中模态框，不需要按下坐标。
-          // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
-          onInvoke: (Offset _) => _showItemDialog(item),
+          // 桌面右键在指针处弹条目菜单（动作同详情对话框，外加「详情」），长按 / 手柄
+          // 进详情对话框。右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的
+          // 动作占用时自动让位。
+          onInvoke: (Offset position) =>
+              unawaited(_showItemContextMenu(item, position)),
           child: GestureDetector(
             onLongPress: () => _showItemDialog(item),
             child: FushiListItem(
@@ -2347,11 +2197,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                   FushiIcon(
                     icon,
                     size: 20,
-                    // Apple 色板里 tertiary 是系统橙（warning），类型图标在
-                    // Apple 下走单色 secondaryLabel，不给内容行上彩。
-                    color: isGlassDesign(context)
-                        ? appleColorsOf(context).secondaryLabel
-                        : Theme.of(context).colorScheme.tertiary,
+                    color: _CollectionItemRowStyle.of(context).typeIconColor,
                   ),
                   Text(
                     typeLabel,
@@ -2410,14 +2256,10 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                       },
                     ),
                   if (canNavigate)
-                    // Apple 行尾 chevron：小号 tertiaryLabel（iOS disclosure
-                    // indicator 观感）；MD3 维持 24 号 onSurfaceVariant。
                     FushiIcon(
                       FushiIcons.chevronRight,
-                      size: isGlassDesign(context) ? 16 : null,
-                      color: isGlassDesign(context)
-                          ? appleColorsOf(context).tertiaryLabel
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                      size: _CollectionItemRowStyle.of(context).chevronSize,
+                      color: FushiRoleColors.of(context).tertiaryLabel,
                     ),
                 ],
               ),
@@ -2432,6 +2274,375 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       ),
     );
   }
+}
+
+/// 收藏句「跳回原文」的目的地所属功能模块。
+///
+/// 视频句进视频播放页；书 / 有声书 / 歌词三种句共享 `hoshi://book/` 身份，落地
+/// 都是阅读器（有声书与歌词模式是阅读器内的形态，不是独立页面），所以统一挂
+/// [ModuleId.books]。
+///
+/// ⚠️ 漫画收藏行也走 [ModuleId.books]：本行只有 bookKey，判不出
+/// `EpubBooks.format=='manga'`（要现查库，[_openBook] 里才拿得到）。宁可在
+/// 「books 关 + manga 开」时少跳一条漫画句，也不能在 books 关掉后还把 EPUB
+/// 阅读器打开。
+ModuleId _moduleOfSentenceSource(SentenceSourceKind kind) => switch (kind) {
+  SentenceSourceKind.video => ModuleId.video,
+  SentenceSourceKind.game => ModuleId.games,
+  SentenceSourceKind.manga => ModuleId.manga,
+  SentenceSourceKind.music => ModuleId.music,
+  // 网页视频收藏归视频模块（[_canNavigateTo] 对它另判：打开的是系统浏览器，不受模块开关限制）。
+  SentenceSourceKind.web => ModuleId.video,
+  SentenceSourceKind.book ||
+  SentenceSourceKind.audiobook ||
+  SentenceSourceKind.lyrics => ModuleId.books,
+};
+
+/// [_CollectionsPageState._canNavigateTo] 的本体（收藏夹与首页小组件共用）。
+bool _canNavigateToOrigin(_CollectionItem item, ModuleVisibility visibility) {
+  // 收藏词只有带收藏上下文锚点（v114 起）才能跳回原文；存量词行没有定位。
+  if (item.isWord && !item.hasWordAnchor) return false;
+  final String? bookKey = item.bookKey;
+  if (bookKey == null || bookKey.isEmpty) return false;
+  // 网页视频（KGC1ifR1a3）回到系统浏览器里的原网页，与 App 内模块开关无关。
+  if (item.sourceKind == SentenceSourceKind.web) {
+    return webVideoJumpTarget(bookKey, null) != null;
+  }
+  return visibility.isEnabled(_moduleOfSentenceSource(item.sourceKind));
+}
+
+/// 收藏句能不能「跳回原文」（首页「收藏句子」小组件用；与收藏夹列表同一判据）。
+bool favoriteSentenceOriginReachable(
+  FavoriteSentence favorite,
+  ModuleVisibility visibility,
+) => _canNavigateToOrigin(
+  _CollectionItem.fromFavoriteSentence(favorite),
+  visibility,
+);
+
+/// 视频收藏跳不回去时弹出具体原因（收藏夹 / 首页「收藏句子」共用，文案见
+/// [FavoriteVideoOriginFailure.message]，与手机遥控同一份）。
+void showVideoFavoriteUnavailable(FavoriteVideoOriginFailure failure) {
+  FushiToast.show(msg: failure.message, severity: ToastSeverity.error);
+}
+
+/// 收藏句 / 制卡句 / 带锚点收藏词「跳回原文」的唯一实现：收藏夹（列表行与条目菜单）
+/// 与首页「收藏句子」小组件（[HomeWidgetKind.favorites]）共用同一份分派，不各写一套。
+///
+/// 只依赖 [context]（导航 / 提示）、[ref]（打开媒体）、[appModel]（数据库），不持有
+/// 收藏夹页的状态；书名展示由调用方经 [displayTitleOf] 解析（收藏夹走它的门面表，
+/// 首页传已解析好的显示名）。
+class FavoriteOriginNavigator {
+  FavoriteOriginNavigator._({
+    required this.context,
+    required this.ref,
+    required this.appModel,
+    required this.displayTitleOf,
+  });
+
+  final BuildContext context;
+  final WidgetRef ref;
+  final AppModel appModel;
+  final String? Function(_CollectionItem item) displayTitleOf;
+
+  /// 打开一条收藏句的来源（[displayTitle] 只用于阅读器标题展示，身份走 bookKey）。
+  static void openFavoriteSentence({
+    required BuildContext context,
+    required WidgetRef ref,
+    required AppModel appModel,
+    required FavoriteSentence favorite,
+    String? displayTitle,
+  }) {
+    final _CollectionItem item = _CollectionItem.fromFavoriteSentence(favorite);
+    FavoriteOriginNavigator._(
+      context: context,
+      ref: ref,
+      appModel: appModel,
+      displayTitleOf: (_CollectionItem i) => displayTitle ?? i.bookTitle,
+    )._openOrigin(item, item.sourceKind);
+  }
+
+  /// 「跳回原文」的唯一分派（收藏夹条目菜单 / 列表行与首页「收藏句子」小组件共用）：每种来源落到自己模块已有的
+  /// 出口（漫画 / 游戏 / 音乐经 `mined_origin_navigation.dart`，与复习卡片的来源
+  /// 链接同一组出口）。
+  void _openOrigin(_CollectionItem item, SentenceSourceKind kind) {
+    final String? key = item.bookKey;
+    switch (kind) {
+      case SentenceSourceKind.video:
+        unawaited(_openVideoSentence(item));
+      case SentenceSourceKind.game:
+        if (key == null || key.isEmpty) return;
+        unawaited(
+          openGameOrigin(
+            navigator: Navigator.of(context),
+            db: appModel.database,
+            gameId: key,
+          ),
+        );
+      case SentenceSourceKind.manga:
+        if (key == null || key.isEmpty) return;
+        unawaited(
+          openMangaOriginAtPage(
+            ref: ref,
+            bookKey: key,
+            pageIndex: item.pageIndex,
+          ),
+        );
+      case SentenceSourceKind.music:
+        if (key == null || key.isEmpty) return;
+        unawaited(
+          playMusicOriginClip(
+            app: appModel,
+            trackUid: key,
+            positionMs: item.normCharOffset ?? 0,
+          ),
+        );
+      case SentenceSourceKind.web:
+        unawaited(_openWebOrigin(item));
+      case SentenceSourceKind.book:
+      case SentenceSourceKind.audiobook:
+      case SentenceSourceKind.lyrics:
+        // audiobook/lyrics 的 bookKey 共享 hoshi://book/ 身份，reader 是正确目的地
+        // （内部处理有声书/歌词模式）。
+        unawaited(_openBook(item));
+    }
+  }
+
+  /// 网页视频收藏（KGC1ifR1a3）跳回原网页：支持时间参数的站点直接从收藏的时间点起播
+  /// （YouTube `t=` / niconico `from=` / bilibili `t=`），其余站点只打开原网页并告诉用户
+  /// 这句在第几分几秒。
+  Future<void> _openWebOrigin(_CollectionItem item) async {
+    final String? url = item.bookKey;
+    if (url == null) return;
+    final int? position = item.isWebVideoFavorite ? null : item.normCharOffset;
+    final WebVideoJumpTarget? target = webVideoJumpTarget(url, position);
+    bool opened = false;
+    if (target != null) {
+      try {
+        opened = await launchUrl(
+          target.uri,
+          mode: LaunchMode.externalApplication,
+        );
+      } on Object catch (error, stack) {
+        ErrorLogService.instance.log('Collections.openWebOrigin', error, stack);
+      }
+    }
+    if (!context.mounted) return;
+    final String? message = !opened
+        ? t.collection_web_page_open_failed
+        : (target != null && !target.timed && position != null)
+        ? t.collection_web_page_untimed(time: formatWebVideoPosition(position))
+        : null;
+    if (message == null) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(FushiSnackBar(content: Text(message)));
+  }
+
+  Future<void> _openBook(_CollectionItem item) async {
+    final String? bookKey = item.bookKey;
+    if (bookKey == null || bookKey.isEmpty) return;
+
+    // 阅读器路由的真相源是**当前** `EpubBooks.format`，这里只有 bookKey，必须现查。
+    // 书行查不到（书已删、收藏还在）时按 EPUB 回退，与路由层 parseOrEpub 的既有
+    // 回退一致——反正随后阅读器自己会报「书不存在」，不在这里造第二种失败形态。
+    final EpubBookRow? book = await appModel.database.getEpubBook(bookKey);
+    final BookFormat format = BookFormat.parseOrEpub(book?.format);
+
+    // 标题仅作展示（身份走 mediaIdentifier=bookKey），过门面显示改名后书名。
+    final String title = displayTitleOf(item) ?? '';
+
+    final MediaItem mediaItem = buildCollectionReaderMediaItem(
+      bookKey: bookKey,
+      title: title,
+      format: format,
+    );
+
+    // BUG-459: 三类行的 normCharOffset 计量不同——
+    //   bookmark：0-10000 章内进度分数（reader `_addBookmarkAtCurrentPosition` 写）。
+    //   sentence/mined：`getNormalizedOffset` 的章节内绝对可匹配字符索引（0..数千，
+    //                   收藏 `_toggleFavoriteSentence` / 制卡 `_recordMinedSentence` 写）。
+    // 旧代码把后者也塞进 Bookmark.normCharOffset，跳转端按分数 `/10000≈0` 还原 → 恒
+    // 跳章首。这里按行类型分流：句子/制卡走绝对字符锚（charAnchor）让阅读器精确恢复，
+    // 且标 preserveSavedPosition——临时浏览跳转不覆盖用户真实阅读进度。
+    // v114：带上下文锚点的收藏词与收藏句同口径（锚点就是收藏时那句）。
+    final bool isSentenceJump =
+        item.type == _CollectionType.sentence ||
+        item.type == _CollectionType.mined ||
+        item.hasWordAnchor;
+    final Bookmark? bookmark = item.sectionIndex != null
+        ? Bookmark(
+            sectionIndex: item.sectionIndex!,
+            normCharOffset: isSentenceJump ? 0 : (item.normCharOffset ?? 0),
+            charAnchor: isSentenceJump ? item.normCharOffset : null,
+            // BUG-461: 句子/制卡跳转把句长一并透传，连续模式横排据此整句对齐进可见区，
+            // 句尾不被阅读底栏切（句子行才有 normCharLength；制卡行/老收藏可能为 null）。
+            charAnchorLength: isSentenceJump ? item.normCharLength : null,
+            preserveSavedPosition: isSentenceJump,
+            label: '',
+            createdAt: item.createdAt,
+          )
+        : null;
+
+    if (!context.mounted) return;
+    await appModel.openMedia(
+      ref: ref,
+      // 由 item 自己的 mediaSourceIdentifier 反查源，不写死 EPUB 阅读器。
+      mediaSource: mediaItem.getMediaSource(appModel: appModel),
+      item: mediaItem,
+      initialBookmarkJump: bookmark,
+    );
+  }
+
+  Future<void> _openVideoSentence(_CollectionItem item) async {
+    final String? bookUid = item.bookKey;
+    if (bookUid == null || bookUid.isEmpty) {
+      showVideoFavoriteUnavailable(FavoriteVideoOriginFailure.noLink);
+      return;
+    }
+
+    final VideoBookRepository repo = VideoBookRepository(appModel.database);
+    final VideoBookRow? row = await repo.getByBookUid(bookUid);
+    if (row == null) {
+      // 没有本机库行：在远端条目上收藏的句子（媒体服务器直接串流 / 互联对端 / 云盘 /
+      // 在线源），bookKey 是该来源内的条目 id，按收藏时记下的来源回去（BUG-5402）。
+      await _openRemoteOriginVideoSentence(repo, bookUid, item);
+      return;
+    }
+
+    final int? startMs = await _resolveVideoFavoriteStartMs(repo, row, item);
+    final target = resolveVideoFavoriteOpenTarget(
+      row: row,
+      favoriteSectionIndex: item.sectionIndex,
+      favoriteStartMs: startMs,
+    );
+    // BUG-1067：本集若属于某 playlist 合集，必须带上主合集 id 进播放器——否则
+    // 视频初始化时系列级音轨/字幕调轴记忆分支（video_fushi_page 1884-1894，
+    // schema v52）被整段跳过，退回读本集 per-book 默认值（音轨 null / 调轴 0），
+    // 表现为「从收藏跳转后音轨与调好的字幕轴又被重置」。解析口径与书架/首页
+    // dashboard 续播一致（getPrimaryCollectionIdByEntry，key='video|<bookUid>'）。
+    final int? playlistCollectionId = await _resolveVideoPlaylistCollectionId(
+      row.bookUid,
+    );
+    if (!context.mounted) return;
+    Navigator.push(
+      context,
+      adaptivePageRoute<void>(
+        context: context,
+        builder: (_) => VideoFushiPage.neutralized(
+          bookUid: row.bookUid,
+          repo: repo,
+          playlistCollectionId: playlistCollectionId,
+          initialCueStartMs: target.startMs,
+          initialEpisodeIndex: target.episodeIndex,
+          initialSubtitleListVisible: true,
+        ),
+      ),
+    );
+  }
+
+  /// 远端条目（没入库）的收藏句：按收藏时记下的来源身份
+  /// （[_CollectionItem.originSourceId]）与重开规格（[_CollectionItem.originLocator]）
+  /// 回到那个来源（媒体服务器 / 互联对端 / 云盘 / 在线源，[resolveFavoriteVideoOrigin]）
+  /// 取回条目、以远端播放页打开，起播后按收藏的起点 + 原文对到那一句（与手机遥控跳
+  /// 收藏同一条 `initialRemoteFavorite` 路径）。找不回来一律按原因给提示，不静默。
+  Future<void> _openRemoteOriginVideoSentence(
+    VideoBookRepository repo,
+    String itemId,
+    _CollectionItem item,
+  ) async {
+    final FavoriteVideoOriginResult result;
+    try {
+      result = await resolveFavoriteVideoOrigin(
+        itemId: itemId,
+        originSourceId: item.originSourceId,
+        originLocator: item.originLocator,
+        expectedTitle: item.bookTitle ?? '',
+        sources: appModel.onlineSourcesHost.favoriteVideoOriginSources(
+          cache: ref.read(remoteLibraryCacheProvider),
+        ),
+      );
+    } on Object catch (error, stack) {
+      // 读来源配置本身失败（数据库出错）：不知道该去哪儿，按旧收藏的笼统提示。
+      ErrorLogService.instance.log(
+        'FavoriteOriginNavigator.openRemoteOriginVideo',
+        error,
+        stack,
+      );
+      showVideoFavoriteUnavailable(FavoriteVideoOriginFailure.originUnknown);
+      return;
+    }
+    final FavoriteVideoOriginLaunch? launch = result.launch;
+    if (launch == null) {
+      showVideoFavoriteUnavailable(result.failure!);
+      return;
+    }
+    if (!context.mounted) {
+      if (launch.ownsClient) closeOwnedRemoteVideoClient(launch.client);
+      return;
+    }
+    final FavoriteSentence favorite = FavoriteSentence(
+      text: item.anchorText ?? item.text ?? '',
+      bookTitle: item.bookTitle ?? itemId,
+      createdAt: item.createdAt,
+      bookKey: itemId,
+      sectionIndex: item.sectionIndex,
+      normCharOffset: item.normCharOffset,
+      normCharLength: item.normCharLength,
+      source: kFavoriteSentenceSourceVideo,
+      originSourceId: item.originSourceId,
+      originLocator: item.originLocator,
+    );
+    unawaited(
+      Navigator.push(
+        context,
+        adaptivePageRoute<void>(
+          context: context,
+          builder: (_) => VideoFushiPage.neutralizedRemote(
+            info: launch.info,
+            repo: repo,
+            client: launch.client,
+            ownsRemoteClient: launch.ownsClient,
+            initialRemoteFavorite: favorite,
+            initialSubtitleListVisible: true,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 解析该视频条目所属的主 playlist 合集 id（无归属返回 null → 按散卡单视频打开）。
+  /// 与书架 [_open]（`collection.id`）、首页 dashboard 续播（`_primaryCollectionByEntry`）
+  /// 同口径，确保系列级音轨/字幕调轴记忆命中同一 collectionId（BUG-1067）。
+  Future<int?> _resolveVideoPlaylistCollectionId(String bookUid) async {
+    final Map<String, int> primaryByEntry = await appModel.database
+        .getPrimaryCollectionIdByEntry();
+    return primaryByEntry[MediaKind.video.compositeKey(bookUid)];
+  }
+
+  Future<int?> _resolveVideoFavoriteStartMs(
+    VideoBookRepository repo,
+    VideoBookRow row,
+    _CollectionItem item,
+  ) async {
+    if (_isPlaylistVideo(row) && item.sectionIndex == null) {
+      return null;
+    }
+    if (item.normCharOffset != null) return item.normCharOffset;
+    final String? text = item.anchorText?.trim();
+    final String? bookUid = item.bookKey;
+    if (text == null || text.isEmpty || bookUid == null || bookUid.isEmpty) {
+      return null;
+    }
+    final List<AudioCue> cues = await repo.loadCues(bookUid);
+    for (final AudioCue cue in cues) {
+      if (cue.text.trim() == text) return cue.startMs;
+    }
+    return null;
+  }
+
+  bool _isPlaylistVideo(VideoBookRow row) =>
+      playlistEpisodeCount(row.playlistJson) > 0;
 }
 
 @visibleForTesting
@@ -3112,4 +3323,31 @@ class _BatchMineSheetState extends State<_BatchMineSheet> {
     if (text == null || text.isEmpty) return null;
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
+}
+
+/// 合集条目行的样式契约。类型图标：MD3 tertiary；Apple 色板里 tertiary 是系统橙
+/// （warning），类型图标走单色 secondaryLabel，不给内容行上彩。行尾 chevron：Apple
+/// 小号 16（iOS disclosure indicator 观感）；MD3 维持默认 24 号。
+@immutable
+class _CollectionItemRowStyle implements FushiSkinStyle {
+  const _CollectionItemRowStyle({
+    required this.typeIconColor,
+    required this.chevronSize,
+  });
+
+  factory _CollectionItemRowStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_CollectionItemRowStyle>(
+        context,
+        material: () => _CollectionItemRowStyle(
+          typeIconColor: Theme.of(context).colorScheme.tertiary,
+          chevronSize: null,
+        ),
+        apple: () => _CollectionItemRowStyle(
+          typeIconColor: appleColorsOf(context).secondaryLabel,
+          chevronSize: 16,
+        ),
+      );
+
+  final Color typeIconColor;
+  final double? chevronSize;
 }

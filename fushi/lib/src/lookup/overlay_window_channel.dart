@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
+import 'package:fushi/src/lookup/overlay_resource_reply.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// Immutable identity of one lookup render.  It is deliberately carried on
@@ -149,8 +150,17 @@ class OverlayWindowChannel {
   /// Sets the absolute folder that holds popup.html / popup.js / popup.css and
   /// popup_bridge_adapter.js (flutter_assets/assets/popup at runtime). Must be
   /// called once before the first [showAt].
-  Future<void> prepare(String assetsDir) =>
-      _invoke<void>('prepare', <String, Object?>{'assetsDir': assetsDir});
+  ///
+  /// [assetContentTypes] is that folder's「相对路径 → Content-Type」清单
+  /// ([popupAssetContentTypes])：Linux / macOS 的自定义 scheme 伺服弹窗静态资源时
+  /// 照单下发类型，不再按扩展名自猜；Windows 走 WebView2 虚拟主机映射，不读它。
+  Future<void> prepare(
+    String assetsDir,
+    Map<String, String> assetContentTypes,
+  ) => _invoke<void>('prepare', <String, Object?>{
+    'assetsDir': assetsDir,
+    kOverlayAssetContentTypesKey: assetContentTypes,
+  });
 
   /// TODO-1079 — builds the overlay window + WebView2 OFF-SCREEN and navigates
   /// to host.html at startup so the first lookup hits a WARM surface.
@@ -256,6 +266,20 @@ class OverlayWindowChannel {
     <String, Object?>{'id': id, 'value': jsonEncode(jsonEncode(value))},
   );
 
+  /// 把一次**后台写卡**的结局推进覆盖窗（`window.__globalLookupHost.settleQueuedMine`
+  /// → 每个卡片帧的 `window.fushiSettleQueuedMine`）：弹窗当初只拿到 `queued`、按钮画成
+  /// 「已加入」，卡后来落地 / 失败时由宿主这一推，弹窗撤掉「已加入」、就地说原因
+  /// （review-gal-overlay-mine-fail，回补 BUG-1908：全屏游戏里看不到主窗 toast）。
+  ///
+  /// [settlement] 形如 `{expression, reading, outcome: landed|failed|duplicate,
+  /// noteId?, message?}`。与 [resolveBridge] 同样双重编码、同样**不受 route 作废影响**：
+  /// 它只兑现页面自己记着的那个「已加入」标记（popup.js 只动本弹窗排过队的那颗按钮），
+  /// 不碰卡面；查词卡上叠了嵌套子卡、根卡仍在屏上时也得送到。
+  Future<void> settleQueuedMine(Map<String, Object?> settlement) => _send<void>(
+    'settleQueuedMine',
+    <String, Object?>{'json': jsonEncode(jsonEncode(settlement))},
+  );
+
   /// Moves the off-screen-rendered overlay to its pending anchor at the final
   /// size and makes it visible.
   Future<void> reveal({required int width, required int height}) =>
@@ -304,7 +328,8 @@ class OverlayWindowChannel {
   /// （走既有嵌套查词链），回 true；否则回 false，调用方照旧收卡、抓前台选区。
   ///
   /// 只有 Windows 覆盖窗上报卡片选区（BUG-2651 的 overlaySelection）；macOS / Linux
-  /// 的 native 没有这条方法，[MissingPluginException] 就是「卡片不接手」。
+  /// 的 native 显式回 false（卡片不接手）。没有这条方法的旧 native 回
+  /// [MissingPluginException]，同样当作不接手。
   Future<bool> lookupOverlaySelection() async {
     try {
       return (await _invoke<bool>('lookupOverlaySelection')) ?? false;
@@ -323,9 +348,16 @@ class OverlayWindowChannel {
       })) ??
       false;
 
-  Future<bool> restoreAfterCapture(int captureGeneration) async =>
+  /// [returnForeground]：放回卡片前先把前台交还给这个窗口 / app（Windows HWND、
+  /// macOS pid，由 `FloatingBallChannel.foregroundAppToken` 记下），原生把这次交还
+  /// 登记成本进程主动交还、不当成点了卡外关卡（反馈 6RETmKY1TH）。null = 不交还。
+  Future<bool> restoreAfterCapture(
+    int captureGeneration, {
+    int? returnForeground,
+  }) async =>
       (await _invoke<bool>('restoreAfterCapture', <String, Object?>{
         'captureGeneration': captureGeneration,
+        'returnForeground': ?returnForeground,
       })) ??
       false;
 
@@ -353,14 +385,15 @@ class OverlayWindowChannel {
     <String, Object?>{'button': button},
   );
 
-  /// Wires the overlay's reverse calls. [onGetMedia] resolves gaiji bytes for
-  /// an `image://` url; [onJsMessage] receives raw bridge messages decoded
+  /// Wires the overlay's reverse calls. [onGetMedia] resolves one overlay
+  /// resource (`image://` / `dictmedia://` / entries url) to its bytes AND
+  /// Content-Type (null = none, native serves 404); [onJsMessage] receives raw bridge messages decoded
   /// from JSON; [onOverlayHidden] fires on a genuine native dismissal.
   ///
   /// [onGlobalMouseTrigger] 是 TODO-1066 的全局鼠标侧键触发：与上面几个不同，
   /// 它**不带 route**——它是"用户在别的程序里按了侧键"，此刻通常一张卡片都没有。
   void setHandlers({
-    required Future<Uint8List> Function(String url) onGetMedia,
+    required Future<OverlayResourceReply?> Function(String url) onGetMedia,
     required void Function(Map<String, Object?> message) onJsMessage,
     void Function()? onOverlayHidden,
     void Function(OverlayReverseEvent event)? onRoutedJsMessage,
@@ -373,7 +406,8 @@ class OverlayWindowChannel {
           final Map<Object?, Object?> args =
               call.arguments as Map<Object?, Object?>;
           final String url = args['url'] as String;
-          return await onGetMedia(url);
+          final OverlayResourceReply? reply = await onGetMedia(url);
+          return reply?.toWire();
         case 'jsMessage':
           final Object? arguments = call.arguments;
           final Map<Object?, Object?>? envelope =

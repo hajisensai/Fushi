@@ -30,9 +30,11 @@ void main() {
     });
 
     test('registers the shared global_lookup channel', () {
-      expect(swift, contains('"app.fushi.reader/global_lookup"'));
+      expect(swift, contains('FushiChannelName.globalLookup'));
       expect(
-        read('lib/src/utils/misc/channel_constants.dart'),
+        read(
+          '../packages/fushi_platform/lib/src/channels/channel_constants.dart',
+        ),
         contains("/global_lookup'"),
       );
     });
@@ -175,6 +177,8 @@ void main() {
         'srsTermStatus',
         'srsTermStatusBatch',
         'srsOpenCard',
+        // review-gal-overlay-mine-fail：「已加入」的 ✓ 再点，Dart 照后台写卡台账回答。
+        'queueOverwrite',
       ]) {
         expect(
           cpp,
@@ -193,8 +197,19 @@ void main() {
       expect(swift, contains('forURLScheme: "image"'));
       expect(swift, contains('forURLScheme: "dictmedia"'));
       expect(swift, contains('FlutterStandardTypedData'));
-      // dictmedia is always CSS, image by extension (MediaContentTypeHeader).
-      expect(swift, contains('if url.scheme?.lowercased() == "dictmedia"'));
+      // Bytes and Content-Type both come from Dart's getMedia reply.
+      expect(swift, contains('map["contentType"] as? String'));
+      expect(swift, contains('_ respond: @escaping (Resource?) -> Void'));
+      expect(
+        swift,
+        contains('respond(GlobalLookupMediaSchemeHandler.Resource(reply))'),
+      );
+      expect(
+        swift,
+        contains('headers["Content-Type"] = resource?.contentType'),
+      );
+      expect(swift, contains('statusCode: resource == nil ? 404 : 200'));
+      expect(swift, contains('urlSchemeTask.didReceive(resource.data)'));
     });
 
     test('never activates or takes keyboard focus; dismisses like Windows', () {

@@ -16,7 +16,7 @@ const FUSHI_T = require('./scripts/i18n-fixture.js').makeFushiT();
 const STYLE_SRC = fs.readFileSync(path.join(__dirname, 'subtitle-style.js'), 'utf8');
 
 function loadStyle() {
-  const sandbox = { console };
+  const sandbox = { console, FUSHI_SETTINGS_MANIFEST: require('./settings-manifest.js') };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(STYLE_SRC, sandbox, { filename: 'subtitle-style.js' });
@@ -489,6 +489,7 @@ function loadWorld(prefs) {
   sandbox.globalThis = sandbox;
   sandbox.navigator = { clipboard: { writeText: () => Promise.resolve() } };
   vm.createContext(sandbox);
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.runInContext(fs.readFileSync(DICT_MEDIA, 'utf8'), sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(fs.readFileSync(POPUP_SIZE, 'utf8'), sandbox, { filename: 'popup-size.js' });
   vm.runInContext(fs.readFileSync(ADAPTERS, 'utf8'), sandbox, { filename: 'subtitle-adapters.js' });

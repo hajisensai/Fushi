@@ -1,9 +1,9 @@
 import 'dart:convert';
 
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_remote_control_layout.dart';
-import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -34,7 +34,37 @@ void main() {
           VideoRemoteControlItem.subtitleVisibility,
           VideoRemoteControlItem.seekBack,
           VideoRemoteControlItem.seekForward,
+          VideoRemoteControlItem.longSeekBack,
+          VideoRemoteControlItem.longSeekForward,
         ]),
+      );
+    });
+
+    test('长步进：出厂与旧存档都在托盘，可拖上来并保存', () {
+      final VideoRemoteControlLayout legacy = VideoRemoteControlLayout.decode(
+        jsonEncode(<String, Object>{
+          'version': 1,
+          'slots': <String, List<String>>{
+            'primary': <String>['previousCue', 'playPause', 'nextCue'],
+            'secondary': <String>['seekBack', 'seekForward'],
+          },
+        }),
+      );
+      for (final VideoRemoteControlItem item in <VideoRemoteControlItem>[
+        VideoRemoteControlItem.longSeekBack,
+        VideoRemoteControlItem.longSeekForward,
+      ]) {
+        expect(VideoRemoteControlItem.fromStorage(item.storageValue), item);
+        expect(legacy.removedItems, contains(item));
+        expect(legacy.secondaryItems, isNot(contains(item)));
+      }
+      final VideoRemoteControlLayout placed = legacy.moveItem(
+        VideoRemoteControlItem.longSeekForward,
+        VideoRemoteControlSlot.secondary,
+      );
+      expect(
+        VideoRemoteControlLayout.decode(placed.encode()).secondaryItems,
+        contains(VideoRemoteControlItem.longSeekForward),
       );
     });
 
@@ -190,7 +220,7 @@ void main() {
     });
 
     test('键登记在 preference_keys.dart', () {
-      expect(kKnownPreferenceKeys, contains('video_remote_control_layout'));
+      expect(isKnownPreferenceKey('video_remote_control_layout'), isTrue);
     });
   });
 }

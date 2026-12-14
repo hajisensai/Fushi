@@ -5,7 +5,7 @@
 （整轨 `.cue`、FLAC 内嵌 `CUESHEET` 注释、FLAC 二进制 CUESHEET 块）+ 内容派生 uid。Dart 绑定在
 `packages/fushi_music/`（纯 Dart，无 Flutter / 插件依赖）。
 
-**硬依赖，没有 Dart 回退**：Dart 侧加载失败抛 `FushiMusicUnavailableError`，测试找不到库判红、
+**硬依赖，没有 Dart 回退**：Dart 侧加载失败抛 `NativeLibraryUnavailableError`，测试找不到库判红、
 不 skip。`tool/native_libs.ps1` 负责本机备库（兄弟 worktree 同源码产物直接拷，否则 cargo 编）。
 
 ## 在线音源插件运行时（`src/plugin/`，`plugin` 特性）
@@ -49,7 +49,7 @@ sha256 + 可选 Ed25519 签名）、原子安装、每次加载重新哈希、�
 | `ffm_lyrics_export(timeline, len, format, len, u8**, usize*) -> i32` | 导出 `ttml` / `lrc` |
 
 新增符号不升 `ffm_abi_version`（扫描批次格式没变）；Dart 侧按需 lookup，缺符号抛
-`FushiMusicUnavailableError`。
+`NativeLibraryUnavailableError`。
 
 ### 与有声书 `fushi_audio` 的 `LrcParser` 的关系（2026-10-24 判断）
 
@@ -106,8 +106,9 @@ sha256 + 可选 Ed25519 签名）、原子安装、每次加载重新哈希、�
 | Android | `build_android_so.{ps1,sh}` | `prebuilt/android/<abi>/libfushi_music.so` | 未验证 |
 | iOS | 进 `native/fushi_ios_umbrella`（待接） | — | 未接 |
 
-App 打包（Windows CMake 已接；Linux CMake / Android Gradle / macOS / iOS 伞形库与 CI 的
-`setup-fushi-*` 动作待接）见 PR 说明。
+App 打包与 CI 备库都从登记表 `native/crates.json` 派生（五端 `required: always`；CI 的测试 job 经
+`.github/actions/host-test-libs`、Android 构建经 `.github/actions/android-native-libs`），见
+[docs/agent/build.md](../../docs/agent/build.md)「原生库登记表」。
 
 ## 许可
 

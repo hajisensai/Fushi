@@ -5,6 +5,8 @@ import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetProgress;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_engine.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_package.dart';
@@ -56,7 +58,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 ///     `remove` / `start` / `stop`），与部署页同一个引擎对象、同一份进度。
 /// - `/api/admin/voices`：朗读声音预设（`TtsPresetStore`，与朗读声音设置页同一份）。
 ///
-/// ASR / OCR 下载都归全应用登记表（`asrModelDownloads` / `MangaOcrModelDownloads`），
+/// ASR / OCR 下载都归全应用 `modelAssets`（经 `asrModelDownloads` / `MangaOcrModelDownloads` 视图），
 /// 设置页与 CLI 看到同一份进度与最近一次失败原因。
 List<CtlRoute> buildSettingsModelCtlRoutes(OpContext context) {
   final _CtlModelState state = _CtlModelState(context);
@@ -357,9 +359,7 @@ class _CtlModelState {
       _asrDownloads.planFor(_asr, pack);
 
   Future<Map<String, Object?>> _asrJson(AsrModelPack pack) async {
-    final AsrModelDownloadProgress? progress = _asrDownloads.progressOf(
-      pack.id,
-    );
+    final ModelAssetProgress? progress = _asrDownloads.progressOf(pack.id);
     final String? lastError = _asrDownloads.lastErrorOf(pack.id);
     final String? gpuError = _asrDownloads.lastGpuRuntimeErrorOf(pack.id);
     Map<String, Object?> status;
@@ -390,7 +390,7 @@ class _CtlModelState {
           'state': progress.cancelling ? 'cancelling' : 'downloading',
           'receivedBytes': progress.receivedBytes,
           'totalBytes': progress.totalBytes,
-          'file': progress.currentFile,
+          'file': progress.currentItem ?? '',
         }
       else if (lastError != null)
         'download': <String, Object?>{'state': 'failed', 'error': lastError},
@@ -464,9 +464,7 @@ class _CtlModelState {
 
   Future<Map<String, Object?>> _ocrJson(MangaOcrLocalModel model) async {
     final MangaOcrService service = createMangaOcrService(localModel: model);
-    final MangaOcrModelDownloadProgress? progress = _ocrDownloads.progressOf(
-      model,
-    );
+    final ModelAssetProgress? progress = _ocrDownloads.progressOf(model);
     Map<String, Object?> status;
     try {
       final MangaOcrModelStatus s = await service.modelStatus();
@@ -489,7 +487,7 @@ class _CtlModelState {
           'state': progress.cancelling ? 'cancelling' : 'downloading',
           'receivedBytes': progress.receivedBytes,
           'totalBytes': status['totalBytes'],
-          'file': progress.currentFile,
+          'file': progress.currentItem,
         }
       else if (_ocrDownloads.lastErrorOf(model) case final String error)
         'download': <String, Object?>{'state': 'failed', 'error': error},

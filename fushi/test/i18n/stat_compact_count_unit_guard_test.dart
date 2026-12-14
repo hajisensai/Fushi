@@ -1,9 +1,6 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
-import 'package:path/path.dart' as p;
+import '../../tool/i18n_source.dart';
 
 /// 守卫统计页大数缩写的**进制按语言选**（承接 BUG-935，替换原
 /// `stat_chars_wan_unit_guard_test.dart`）。
@@ -23,37 +20,33 @@ import 'package:path/path.dart' as p;
 ///  2. 回潮：非 CJK 语言的 json 里不得再出现 万/萬/만 —— 二期的修法会在这里变红。
 const List<String> _myriadMarkers = <String>['万', '萬', '만'];
 
-/// 13 个非 CJK slang 源文件（相对 `fushi/` 工作目录）。ja / ko / zh-CN / zh-HK
+/// 13 种非 CJK 语言。ja / ko / zh-CN / zh-HK
 /// 刻意不在此列——它们的译文本来就可以出现这些字。
 const List<String> _nonCjkLocaleFiles = <String>[
-  'strings.i18n.json', // en（默认）
-  'strings_ar.i18n.json',
-  'strings_de.i18n.json',
-  'strings_es.i18n.json',
-  'strings_fr.i18n.json',
-  'strings_id.i18n.json',
-  'strings_it.i18n.json',
-  'strings_nl.i18n.json',
-  'strings_pt-BR.i18n.json',
-  'strings_ru.i18n.json',
-  'strings_th.i18n.json',
-  'strings_tr.i18n.json',
-  'strings_vi.i18n.json',
+  'en', // en（默认）
+  'ar',
+  'de',
+  'es',
+  'fr',
+  'id',
+  'it',
+  'nl',
+  'pt-BR',
+  'ru',
+  'th',
+  'tr',
+  'vi',
 ];
 
 const List<String> _allLocaleFiles = <String>[
   ..._nonCjkLocaleFiles,
-  'strings_ja.i18n.json',
-  'strings_ko.i18n.json',
-  'strings_zh-CN.i18n.json',
-  'strings_zh-HK.i18n.json',
+  'ja',
+  'ko',
+  'zh-CN',
+  'zh-HK',
 ];
 
-Map<String, dynamic> _readLocale(String name) {
-  final File file = File(p.join(Directory.current.path, 'lib', 'i18n', name));
-  expect(file.existsSync(), isTrue, reason: '$name 应存在于 ${file.path}');
-  return jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-}
+Map<String, dynamic> _readLocale(String locale) => appI18nTable(locale);
 
 void main() {
   group('formatCompactCount：进制按语言选（BUG-935 二期）', () {

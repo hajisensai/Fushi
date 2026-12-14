@@ -5,12 +5,14 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_sheet.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
@@ -37,6 +39,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiExpansionTile;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 随机模式下本首的样式：按曲目种子稳定地挑一个（同一首重进不换）。
 LyricVisualizerMode lyricVisualizerRandomModeFor(String trackUid) {
@@ -70,6 +73,8 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.theme,
     this.audio,
     this.aiTheme,
+    this.onOpenSettings,
+    this.interactive = true,
   });
 
   final LyricVisualizerMode mode;
@@ -114,12 +119,20 @@ class MusicLyricVisualizerView extends StatefulWidget {
   /// 每首的 AI 主题（[theme] 为 null 时用它的）；null = 不提供 AI 主题入口。
   final LyricVisualizerAiThemeController? aiTheme;
 
+  /// 悬停条上的「动画设置」（全屏动画快捷面板，设置 › 音乐 › 歌词「全屏动画」页签的
+  /// 投影）；null = 不显示。
+  final VoidCallback? onOpenSettings;
+
+  /// false = 只画画面（设置页实时预览的动画小窗）：不抢焦点、不接键盘 / 指针、没有悬停条。
+  final bool interactive;
+
   @override
   State<MusicLyricVisualizerView> createState() =>
       _MusicLyricVisualizerViewState();
 }
 
-class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
+class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
+    with StateResourceScope<MusicLyricVisualizerView> {
   late final _PlaybackClockAdapter _clock = _PlaybackClockAdapter(
     () => widget.clock,
   );
@@ -131,6 +144,61 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   bool _hover = false;
   Timer? _hoverHide;
   final FocusNode _focus = FocusNode(debugLabel: 'music_visualizer');
+
+  /// 帧耗时探针（与视频页同一条诊断帧日志）：标签带样式名，日志里能直接看出是哪个样式在
+  /// 切入 / 稳态时卡、卡在 build 还是 raster。诊断关着时 [VideoFrameTimingProbe.start] 直接返回。
+  late VideoFrameTimingProbe _frameProbe;
+
+  static VideoFrameTimingProbe _startFrameProbe(LyricVisualizerMode mode) =>
+      VideoFrameTimingProbe(label: 'music-visualizer:${mode.name}')..start();
+
+  /// 为当前之外的样式在后台预备的东西（如绘光的字形图集）各自的释放回调，及其输入键。
+  List<VoidCallback> _prewarmed = const <VoidCallback>[];
+  Object? _prewarmKey;
+
+  /// 输入（样式 / 歌词 / 标题 / 字体）变了就在这一帧之后重新预备：先让本帧切进来的样式接手
+  /// 预建物，再按新输入预备、放掉不再需要的（输入没变的样式返回同一个回调，原样保留）。
+  /// [c] 为 null（没有同步歌词）时全部放掉。
+  void _schedulePrewarm(LyricVisualizerContext? c, TextStyle base) {
+    final LyricVisualizerTheme? theme = c?.theme;
+    final List<String>? fallback = base.fontFamilyFallback;
+    final Object? key = c == null
+        ? null
+        : Object.hash(
+            widget.mode,
+            identityHashCode(c.runtime),
+            c.title,
+            c.artist,
+            c.album,
+            theme?.fontFamily,
+            theme?.fontWeight,
+            base.fontFamily,
+            base.fontWeight,
+            fallback == null ? null : Object.hashAll(fallback),
+          );
+    if (key == _prewarmKey) return;
+    _prewarmKey = key;
+    final LyricVisualizerMode current = widget.mode;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || key != _prewarmKey) return;
+      final List<VoidCallback> next = <VoidCallback>[
+        if (c != null)
+          for (final LyricVisualizerEntry e in lyricVisualizerRegistry.values)
+            if (e.mode != current && e.prewarm != null) e.prewarm!(c, base),
+      ];
+      for (final VoidCallback old in _prewarmed) {
+        if (!next.contains(old)) old();
+      }
+      _prewarmed = next;
+    });
+  }
+
+  void _releasePrewarmed() {
+    for (final VoidCallback release in _prewarmed) {
+      release();
+    }
+    _prewarmed = const <VoidCallback>[];
+  }
 
   LyricVisualizerRuntime _runtimeFor(LyricTimeline t) {
     if (!identical(_runtimeOf, t) || _runtime == null) {
@@ -146,6 +214,16 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
     _hoverHide = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _hover = false);
     });
+  }
+
+  /// 挂 / 换 AI 主题控制器的监听；没有时用空撤销顶掉旧槽位。
+  void _listenAiTheme() {
+    final LyricVisualizerAiThemeController? theme = widget.aiTheme;
+    if (theme != null) {
+      listenTo(theme, _onAiTheme, slot: #aiTheme);
+    } else {
+      onTeardown(() {}, slot: #aiTheme);
+    }
   }
 
   void _onAiTheme() {
@@ -166,9 +244,12 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   @override
   void didUpdateWidget(covariant MusicLyricVisualizerView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.mode != widget.mode) {
+      _frameProbe.stop();
+      _frameProbe = _startFrameProbe(widget.mode);
+    }
     if (!identical(oldWidget.aiTheme, widget.aiTheme)) {
-      oldWidget.aiTheme?.removeListener(_onAiTheme);
-      widget.aiTheme?.addListener(_onAiTheme);
+      _listenAiTheme();
     }
     if (!identical(oldWidget.aiTheme, widget.aiTheme) ||
         oldWidget.trackUid != widget.trackUid ||
@@ -180,16 +261,21 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
   @override
   void initState() {
     super.initState();
-    widget.aiTheme?.addListener(_onAiTheme);
+    _frameProbe = _startFrameProbe(widget.mode);
+    _listenAiTheme();
     _attachAiTheme();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
-    });
+    if (widget.interactive) {
+      schedulePostFrame((_) {
+        if (mounted) _focus.requestFocus();
+      });
+    }
   }
 
   @override
   void dispose() {
-    widget.aiTheme?.removeListener(_onAiTheme);
+    _frameProbe.stop();
+    _prewarmKey = null;
+    _releasePrewarmed();
     _hoverHide?.cancel();
     _focus.dispose();
     super.dispose();
@@ -222,6 +308,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
         timeline != null && timeline.isSynced && timeline.lines.isNotEmpty;
     Widget body;
     if (!hasLyrics) {
+      _schedulePrewarm(null, DefaultTextStyle.of(context).style);
       body = _NoSyncedLyrics(
         title: widget.title,
         artist: widget.artist,
@@ -257,6 +344,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
           ? _lastContext!
           : fresh;
       _lastContext = c;
+      _schedulePrewarm(c, DefaultTextStyle.of(context).style);
       // 背景层（folia 背景独立组合）：样式按参数请求，宿主画在样式下面。
       final LyricVisualizerBackgroundRequest backgroundRequest = entry
           .backgroundFor(tuning);
@@ -305,15 +393,19 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
         ],
       );
     }
+    if (!widget.interactive) return IgnorePointer(child: body);
     return Focus(
       focusNode: _focus,
       onKeyEvent: _onKey,
       child: MouseRegion(
         onHover: (_) => _pokeHover(),
+        // 单击画面只唤出悬停控制条（触屏没有悬停，这是它唤出控制条的途径），不退出：
+        // 在 MV 背景上随手一点就退回原布局太容易误触（反馈 0i-FWiMxFO）。退出只走
+        // Esc（_onKey）、返回键（歌词页的 PopScope）和控制条上的退出按钮。
         child: GestureDetector(
-          key: const ValueKey<String>('music_visualizer_tap_exit'),
+          key: const ValueKey<String>('music_visualizer_tap_reveal'),
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onExit,
+          onTap: _pokeHover,
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
@@ -345,6 +437,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView> {
                               ),
                             )
                           : null,
+                      onOpenSettings: widget.onOpenSettings,
                       onExit: widget.onExit,
                     ),
                   ),
@@ -377,10 +470,14 @@ class _HoverBar extends StatelessWidget {
     required this.onPickStyle,
     required this.onExit,
     this.onAiTheme,
+    this.onOpenSettings,
   });
 
   final String label;
   final VoidCallback onPickStyle;
+
+  /// 「动画设置」快捷面板；null = 不显示。
+  final VoidCallback? onOpenSettings;
 
   /// 「AI 主题」；null = 不显示（AI 模块关着 / 宿主没给控制器）。
   final VoidCallback? onAiTheme;
@@ -413,6 +510,13 @@ class _HoverBar extends StatelessWidget {
                 tooltip: t.music_visualizer_ai_theme,
                 onPressed: onAiTheme,
                 icon: const Icon(FushiIcons.aiAssistant),
+              ),
+            if (onOpenSettings != null)
+              FushiIconButtonControl(
+                key: const ValueKey<String>('music_visualizer_settings'),
+                tooltip: t.music_visualizer_settings,
+                onPressed: onOpenSettings,
+                icon: const Icon(FushiIcons.settings),
               ),
             FushiIconButtonControl(
               key: const ValueKey<String>('music_visualizer_exit'),
@@ -640,32 +744,40 @@ class _LyricVisualizerPickerState extends State<_LyricVisualizerPicker> {
             ),
           Flexible(
             child: FushiEntranceScope(
-              child: GridView.builder(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 220,
-                  mainAxisExtent: lyricVisualizerStyleTileExtent(context),
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                ),
-                itemCount: entries.length,
-                itemBuilder: fushiStaggeredItemBuilder((
-                  BuildContext context,
-                  int i,
-                ) {
-                  final LyricVisualizerEntry e = entries[i];
-                  return _StyleTile(
-                    entry: e,
-                    selected: !_random && e.mode == widget.current,
-                    onTap: () => Navigator.of(
-                      context,
-                    ).pop(LyricVisualizerPick(mode: e.mode, random: _random)),
-                    onTune: e.tunings.isEmpty
-                        ? null
-                        : () => unawaited(_openTuning(e)),
-                  );
-                }),
+              // 卡片高度要按网格实际列宽排版说明才量得准，所以在 LayoutBuilder 里拿宽度。
+              child: LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) =>
+                    GridView.builder(
+                      shrinkWrap: true,
+                      padding: _kStyleGridPadding,
+                      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: _kStyleGridMaxTileWidth,
+                        mainAxisExtent: lyricVisualizerStyleTileExtent(
+                          context,
+                          entries: entries,
+                          gridWidth: constraints.maxWidth,
+                        ),
+                        crossAxisSpacing: _kStyleGridSpacing,
+                        mainAxisSpacing: _kStyleGridSpacing,
+                      ),
+                      itemCount: entries.length,
+                      itemBuilder: fushiStaggeredItemBuilder((
+                        BuildContext context,
+                        int i,
+                      ) {
+                        final LyricVisualizerEntry e = entries[i];
+                        return _StyleTile(
+                          entry: e,
+                          selected: !_random && e.mode == widget.current,
+                          onTap: () => Navigator.of(context).pop(
+                            LyricVisualizerPick(mode: e.mode, random: _random),
+                          ),
+                          onTune: e.tunings.isEmpty
+                              ? null
+                              : () => unawaited(_openTuning(e)),
+                        );
+                      }),
+                    ),
               ),
             ),
           ),
@@ -675,30 +787,66 @@ class _LyricVisualizerPickerState extends State<_LyricVisualizerPicker> {
   }
 }
 
-/// 样式卡高度：按实际字体行高（含系统字号放大）量出「图标行 + 标题一行 + 说明两行」，
-/// 卡片不再是写死高度——写死 112 时说明行只剩十来像素，中文字形上下被裁掉。
-double lyricVisualizerStyleTileExtent(BuildContext context) {
+/// 样式卡高度：按网格实际列宽把每张卡的标题和说明完整排版一次（含系统字号放大），
+/// 取最高那张定整个网格的 `mainAxisExtent`，所有卡的说明都完整显示、不截断不加省略号。
+///
+/// 早先写死 112（说明被上下裁，BUG-5355），后来按「标题一行 + 说明两行」量（说明
+/// 多于两行时被截成省略号，BUG-5369）；说明长短各异，只有按真实宽度排版才量得准。
+double lyricVisualizerStyleTileExtent(
+  BuildContext context, {
+  required List<LyricVisualizerEntry> entries,
+  required double gridWidth,
+}) {
   final TextTheme text = Theme.of(context).textTheme;
+  final TextStyle base = DefaultTextStyle.of(context).style;
   final TextScaler scaler = MediaQuery.textScalerOf(context);
-  double lineHeight(TextStyle? style) {
+  final TextDirection direction = Directionality.of(context);
+  final Locale? locale = Localizations.maybeLocaleOf(context);
+  final double textWidth = math.max(
+    0,
+    lyricVisualizerStyleTileWidth(gridWidth) - _kStyleTilePadding * 2,
+  );
+  double measure(String value, TextStyle? style) {
     final TextPainter painter = TextPainter(
-      text: TextSpan(text: '国Ag', style: style),
-      textDirection: TextDirection.ltr,
+      text: TextSpan(text: value, style: base.merge(style)),
+      textDirection: direction,
       textScaler: scaler,
-      maxLines: 1,
-    )..layout();
+      locale: locale,
+    )..layout(maxWidth: textWidth);
     final double h = painter.height;
     painter.dispose();
     return h;
   }
 
-  return _kStyleTilePadding * 2 +
-      _kStyleTileIconRowHeight +
-      _kStyleTileTitleGap +
-      lineHeight(text.titleMedium) +
-      lineHeight(text.bodySmall) * 2;
+  double tallest = 0;
+  for (final LyricVisualizerEntry e in entries) {
+    final String? description = e.description?.call();
+    final double h =
+        measure(e.label(), text.titleMedium) +
+        (description == null ? 0 : measure(description, text.bodySmall));
+    tallest = math.max(tallest, h);
+  }
+  return (_kStyleTilePadding * 2 +
+          _kStyleTileIconRowHeight +
+          _kStyleTileTitleGap +
+          tallest)
+      .ceilToDouble();
 }
 
+/// 样式网格（`SliverGridDelegateWithMaxCrossAxisExtent`）在 [gridWidth] 下每列的实际宽度，
+/// 与网格自己的分列算法一致。
+double lyricVisualizerStyleTileWidth(double gridWidth) {
+  final double usable = math.max(0, gridWidth - _kStyleGridPadding.horizontal);
+  final int columns = math.max(
+    1,
+    (usable / (_kStyleGridMaxTileWidth + _kStyleGridSpacing)).ceil(),
+  );
+  return math.max(0, usable - _kStyleGridSpacing * (columns - 1)) / columns;
+}
+
+const EdgeInsets _kStyleGridPadding = EdgeInsets.fromLTRB(16, 8, 16, 16);
+const double _kStyleGridMaxTileWidth = 220;
+const double _kStyleGridSpacing = 12;
 const double _kStyleTilePadding = 14;
 const double _kStyleTileIconRowHeight = 48;
 const double _kStyleTileTitleGap = 6;
@@ -751,8 +899,8 @@ class _StyleTile extends StatelessWidget {
                         ),
                     ],
                   ),
-                  // 卡片高度按字体行高量出（lyricVisualizerStyleTileExtent）：标题 +
-                  // 两行说明贴底，完整显示。
+                  // 卡片高度按实际列宽排版量出（lyricVisualizerStyleTileExtent）：
+                  // 标题与说明都不限行数，完整显示，贴底对齐。
                   const SizedBox(height: _kStyleTileTitleGap),
                   Expanded(
                     child: Align(
@@ -761,21 +909,9 @@ class _StyleTile extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          Text(
-                            entry.label(),
-                            style: text.titleMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          Text(entry.label(), style: text.titleMedium),
                           if (entry.description != null)
-                            Flexible(
-                              child: Text(
-                                entry.description!(),
-                                style: text.bodySmall,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
+                            Text(entry.description!(), style: text.bodySmall),
                         ],
                       ),
                     ),

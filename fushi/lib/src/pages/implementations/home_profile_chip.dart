@@ -5,23 +5,24 @@
 /// 全部配置（当前项打勾）、一行「已绑定配置的作品仍用各自的配置」说明和「配置管理」。
 /// 只有一份配置时整颗不出现——绝大多数用户只有一份，常驻一颗只有一项的切换钮是噪音。
 ///
-/// 切换走设置页 / 悬浮球同一条 [ProfileViewModel.switchProfile]。它切的是**默认层**：
+/// 切换走设置页 / 悬浮球同一条 `ProfileViewModel.switchProfile`（由首页经
+/// [HomeProfileChip.onSwitchProfile] 注入）。它切的是**默认层**：
 /// 作品 / 媒体类型 / 语言命中绑定时打开作品仍按绑定用对应配置，所以菜单里写明这一点。
 ///
 /// 显示用的配置列表与激活 id 直接听库（`profiles` / `preferences` 表的写入通知，与头像
-/// 同一做法，BUG-3249），不在首页一挂载就建 [ProfileViewModel]：它装载时会「应用默认
+/// 同一做法，BUG-3249），不在首页一挂载就建 `ProfileViewModel`：它装载时会「应用默认
 /// 配置」，首页不该有这种副作用；只有用户真的点了切换才经它走。
+///
+/// 数据库与两个动作（配置管理、切换）都由首页注入，本文件不 import AppModel /
+/// `profile_view_model`：否则这颗胶囊经首页被接进 lib/ 的 import 大环
+/// （import_cycle_guard_test，2026-11-24 develop 627）。
 library;
 
 import 'dart:async';
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery;
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/profile/profile_view_model.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -33,6 +34,9 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase, ProfileRow;
+import 'package:fushi_engine/profile/combo/combo_profiles.dart'
+    show listedComboProfiles;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 胶囊里配置名的最大宽度：再长就省略号截断，不把顶栏动作组挤进「⋯」。
@@ -46,24 +50,36 @@ bool homeProfileChipVisible(int profileCount) => profileCount >= 2;
 
 /// 首页头像右边的默认配置胶囊。[extent] 与同排头像的边长一致（胶囊高 = 头像高）；
 /// [floating] = 旧浮动工具栏形态（外面套一层与头像同款的浮动胶囊底）。
-class HomeProfileChip extends ConsumerStatefulWidget {
+class HomeProfileChip extends StatefulWidget {
   const HomeProfileChip({
     super.key,
     required this.extent,
     required this.floating,
+    required this.database,
+    required this.onManageProfiles,
+    required this.onSwitchProfile,
   });
 
   final double extent;
   final bool floating;
 
+  /// 读配置列表 / 激活 id、听写入通知的库。
+  final FushiDatabase database;
+
+  /// 菜单里「配置管理」：打开配置管理页。
+  final Future<void> Function() onManageProfiles;
+
+  /// 切换默认配置；抛错时胶囊提示切换失败。
+  final Future<void> Function(int profileId) onSwitchProfile;
+
   @override
-  ConsumerState<HomeProfileChip> createState() => _HomeProfileChipState();
+  State<HomeProfileChip> createState() => _HomeProfileChipState();
 }
 
-class _HomeProfileChipState extends ConsumerState<HomeProfileChip> {
+class _HomeProfileChipState extends State<HomeProfileChip>
+    with StateResourceScope<HomeProfileChip> {
   List<ProfileRow> _profiles = const <ProfileRow>[];
   int _activeId = -1;
-  StreamSubscription<Set<TableUpdate>>? _changes;
 
   /// 读取代次：写入通知可能连发，只认最后一次发起的读取。
   int _generation = 0;
@@ -71,31 +87,38 @@ class _HomeProfileChipState extends ConsumerState<HomeProfileChip> {
   @override
   void initState() {
     super.initState();
-    final FushiDatabase db = ref.read(appProvider).database;
-    _changes = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.profiles,
-              db.preferences,
-            ],
-          ),
-        )
-        .listen((Set<TableUpdate> _) => unawaited(_load()));
-    unawaited(_load());
+    _listen();
   }
 
   @override
-  void dispose() {
-    unawaited(_changes?.cancel());
-    super.dispose();
+  void didUpdateWidget(HomeProfileChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.database, widget.database)) {
+      _listen();
+    }
+  }
+
+  void _listen() {
+    final FushiDatabase db = widget.database;
+    void reload(Object? _) => unawaited(_load());
+    // 激活配置 id 在偏好里：偏好表的变化信号只经偏好入口取。
+    ownSubscription(
+      db.tableUpdates(TableUpdateQuery.onTable(db.profiles)).listen(reload),
+      slot: #profilesChanges,
+    );
+    ownSubscription(
+      db.watchPrefRowsChanged().listen(reload),
+      slot: #prefChanges,
+    );
+    unawaited(_load());
   }
 
   Future<void> _load() async {
     final int generation = ++_generation;
     try {
-      final FushiDatabase db = ref.read(appProvider).database;
-      final List<ProfileRow> profiles = await db.getAllProfiles();
+      final FushiDatabase db = widget.database;
+      // 作品上直接拆出的匿名组合不列（组合阶段 6）。
+      final List<ProfileRow> profiles = await listedComboProfiles(db);
       final int activeId = await db.resolveActiveProfileId();
       if (!mounted || generation != _generation) return;
       setState(() {
@@ -122,12 +145,8 @@ class _HomeProfileChipState extends ConsumerState<HomeProfileChip> {
     }
     final double extent = widget.extent;
     final String tooltip = t.home_profile_chip_tooltip(name: shown.name);
-    final bool apple = isGlassDesign(context);
-    final FushiAppleColors? appleColors = apple ? appleColorsOf(context) : null;
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color fill = appleColors?.fill ?? tokens.surfaces.primaryContainer;
-    final Color onFill =
-        appleColors?.label ?? Theme.of(context).colorScheme.onPrimaryContainer;
+    final _ProfileChipSkin skin = _ProfileChipSkin.of(context);
+    final (:Color fill, :Color onFill) = skin.colors(context);
     final Widget content = SizedBox(
       height: extent,
       child: Padding(
@@ -170,31 +189,13 @@ class _HomeProfileChipState extends ConsumerState<HomeProfileChip> {
         child: Builder(
           builder: (BuildContext anchor) {
             void open() => unawaited(_openMenu(anchor, shown.id));
-            if (apple) {
-              return FushiPlainButton(
-                onPressed: open,
-                fill: fill,
-                borderRadius: BorderRadius.circular(extent / 2),
-                child: content,
-              );
-            }
-            final Widget body = Material(
-              shape: const StadiumBorder(),
-              color: fill,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                customBorder: const StadiumBorder(),
-                onTap: open,
-                child: content,
-              ),
-            );
-            if (!widget.floating) return FushiPressScale(child: body);
-            return FushiPressScale(
-              child: FushiFloatingPill(
-                color: fushiFloatingToolbarPalette(context).container,
-                padding: const EdgeInsets.all(4),
-                child: body,
-              ),
+            return skin.button(
+              context,
+              onTap: open,
+              fill: fill,
+              extent: extent,
+              floating: widget.floating,
+              child: content,
             );
           },
         ),
@@ -264,11 +265,11 @@ class _HomeProfileChipState extends ConsumerState<HomeProfileChip> {
     );
     if (!mounted || picked == null || picked == activeId) return;
     if (picked == _kManageProfiles) {
-      await ref.read(appProvider).showProfilesMenu();
+      await widget.onManageProfiles();
       return;
     }
     try {
-      await ref.read(profileViewModelProvider.notifier).switchProfile(picked);
+      await widget.onSwitchProfile(picked);
     } catch (error, stack) {
       ErrorLogService.instance.log('HomeProfileChip.switch', error, stack);
       if (!anchor.mounted) return;
@@ -277,4 +278,94 @@ class _HomeProfileChipState extends ConsumerState<HomeProfileChip> {
       )?.showSnackBar(FushiSnackBar(content: Text(t.profile_switch_failed)));
     }
   }
+}
+
+/// 首页配置胶囊在两套设计系统下的形态（页面级皮肤契约）。
+sealed class _ProfileChipSkin implements FushiSkinStyle {
+  const _ProfileChipSkin();
+
+  static _ProfileChipSkin of(BuildContext context) =>
+      fushiStyleBySkin<_ProfileChipSkin>(
+        context,
+        material: () => const _ProfileChipMaterialSkin(),
+        apple: () => const _ProfileChipAppleSkin(),
+      );
+
+  /// 胶囊底色 / 前景色。
+  ({Color fill, Color onFill}) colors(BuildContext context);
+
+  /// 胶囊按钮本体（[floating] = 浮动工具栏里，外面再套一圈浮动胶囊）。
+  Widget button(
+    BuildContext context, {
+    required VoidCallback onTap,
+    required Color fill,
+    required double extent,
+    required bool floating,
+    required Widget child,
+  });
+}
+
+final class _ProfileChipMaterialSkin extends _ProfileChipSkin {
+  const _ProfileChipMaterialSkin();
+
+  @override
+  ({Color fill, Color onFill}) colors(BuildContext context) => (
+    fill: FushiDesignTokens.of(context).surfaces.primaryContainer,
+    onFill: Theme.of(context).colorScheme.onPrimaryContainer,
+  );
+
+  @override
+  Widget button(
+    BuildContext context, {
+    required VoidCallback onTap,
+    required Color fill,
+    required double extent,
+    required bool floating,
+    required Widget child,
+  }) {
+    final Widget body = Material(
+      shape: const StadiumBorder(),
+      color: fill,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: child,
+      ),
+    );
+    if (!floating) return FushiPressScale(child: body);
+    return FushiPressScale(
+      child: FushiFloatingPill(
+        color: fushiFloatingToolbarPalette(context).container,
+        padding: const EdgeInsets.all(4),
+        child: body,
+      ),
+    );
+  }
+}
+
+/// Apple：系统 fill 底 + label 字，按下整体变淡（[FushiPlainButton]）。
+final class _ProfileChipAppleSkin extends _ProfileChipSkin {
+  const _ProfileChipAppleSkin();
+
+  @override
+  ({Color fill, Color onFill}) colors(BuildContext context) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    return (fill: apple.fill, onFill: apple.label);
+  }
+
+  @override
+  Widget button(
+    BuildContext context, {
+    required VoidCallback onTap,
+    required Color fill,
+    required double extent,
+    required bool floating,
+    required Widget child,
+  }) => FushiPlainButton(
+    onPressed: onTap,
+    fill: fill,
+    borderRadius: BorderRadius.circular(extent / 2),
+    child: child,
+  );
 }

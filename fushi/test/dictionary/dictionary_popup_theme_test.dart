@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_theme.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
     show FushiAppleDarkTier;
@@ -133,7 +134,7 @@ void main() {
       readerDark: false,
       buildColorScheme: eink ? buildEinkColorScheme : purple,
       textTheme: const TextTheme(),
-      glassDesign: glassDesign,
+      designSystemInputs: FushiDesignSystemInputs(glassDesign: glassDesign),
       lyricsCoverScheme: cover,
     );
 
@@ -216,8 +217,10 @@ void main() {
       readerDark: readerDark,
       buildColorScheme: eink ? buildEinkColorScheme : blue,
       textTheme: const TextTheme(),
-      glassDesign: true,
-      glass: FushiGlassMaterial.frosted,
+      designSystemInputs: FushiDesignSystemInputs(
+        glassDesign: true,
+        glass: FushiGlassMaterial.minimal,
+      ),
       lyricsMode: lyricsMode,
     );
 
@@ -226,7 +229,7 @@ void main() {
           buildFushiThemeData(
             scheme: blue(appBrightness),
             textTheme: const TextTheme(),
-            glass: FushiGlassMaterial.frosted,
+            glass: FushiGlassMaterial.minimal,
             glassDesign: true,
           ),
         );
@@ -266,8 +269,10 @@ void main() {
         readerDark: false,
         buildColorScheme: blue,
         textTheme: const TextTheme(),
-        glassDesign: true,
-        glass: FushiGlassMaterial.frosted,
+        designSystemInputs: FushiDesignSystemInputs(
+          glassDesign: true,
+          glass: FushiGlassMaterial.minimal,
+        ),
       );
       expect(off.theme.colorScheme, baseline.theme.colorScheme);
       expect(off.theme.colorScheme.brightness, Brightness.light);

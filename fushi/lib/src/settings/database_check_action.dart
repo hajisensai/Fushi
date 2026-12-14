@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -16,6 +17,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 已有一次「检查数据库」在跑（界面与控制通道共用同一把锁）。
 class DatabaseCheckAlreadyRunningException implements Exception {
@@ -47,7 +49,7 @@ Future<DatabaseCheckReport> runAppDatabaseCheck(
   final String dir = appModel.databaseDirectory.path;
   final Future<DatabaseCheckReport> run = runDatabaseCheck(
     appModel.database,
-    dbPath: p.join(dir, fushiDatabaseFileName),
+    dbPath: AppStorageArea.mainDatabase.pathUnder(dir),
     backupPath: p.join(
       dir,
       databaseCheckBackupFileName(DateTime.now().millisecondsSinceEpoch),
@@ -201,7 +203,7 @@ class DatabaseCheckResultDialog extends StatelessWidget {
                 index: i,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: SelectableText(lines[i]),
+                  child: FushiSelectableText(lines[i]),
                 ),
               ),
           ],

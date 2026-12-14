@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteBookInfo;
 import 'package:fushi_engine/sync/sync_backend_type.dart';
@@ -26,19 +27,20 @@ import 'package:fushi_engine/sync/sync_backend_type.dart';
 /// 回来；「清除记录」= 同样删掉这条（远端那本书已经不存在时用它收拾）。页头「全部
 /// 恢复」清空整张清单。
 ///
-/// [remoteClientLoader] 非空时会问一次当前远端来源的书目：来源对得上（互联还要对端
-/// 身份对得上）、书目里已没有这本的行标「远端已不存在」。拉取失败 / 来源不是当前
-/// 来源 / 旧条目没记对端身份时不下结论。
+/// [remoteSourcesLoader] 非空时会问一次当前**每个**远端来源的书目（互联与云盘并存，
+/// 拍板台 pr4581-remote-sources）：条目的来源是当前来源之一（互联还要对端身份对得上）、
+/// 那个来源的书目里已没有这本的行标「远端已不存在」。拉取失败 / 来源不是当前来源 /
+/// 旧条目没记对端身份时不下结论。
 class HiddenRemoteBooksPage extends StatefulWidget {
   const HiddenRemoteBooksPage({
     required this.prefs,
-    this.remoteClientLoader,
+    this.remoteSourcesLoader,
     this.sourceHostResolver,
     super.key,
   });
 
   final PreferencesRepository prefs;
-  final Future<RemoteBookClient?> Function()? remoteClientLoader;
+  final Future<List<RemoteBookClient>> Function()? remoteSourcesLoader;
 
   /// 当前远端来源的对端身份（生产接 [remoteBookSourceHost]）。null = 不知道，互联
   /// 条目一律不判「远端已不存在」。
@@ -48,23 +50,18 @@ class HiddenRemoteBooksPage extends StatefulWidget {
   State<HiddenRemoteBooksPage> createState() => _HiddenRemoteBooksPageState();
 }
 
-class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
-  /// 当前远端来源及其书目里的身份键；null = 未知（没有来源 / 拉取失败）。
-  String? _liveSourceId;
-  String? _liveSourceHost;
-  Set<String>? _liveRemoteIds;
+class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage>
+    with StateResourceScope<HiddenRemoteBooksPage> {
+  /// 当前各远端来源（按来源身份）的对端身份与书目里的身份键；没有某个来源的条目 =
+  /// 那个来源未知（不是当前来源 / 拉取失败）。
+  Map<String, ({String? host, Set<String> remoteIds})> _liveSources =
+      const <String, ({String? host, Set<String> remoteIds})>{};
 
   @override
   void initState() {
     super.initState();
-    widget.prefs.addListener(_onPrefs);
+    listenTo(widget.prefs, _onPrefs);
     _probeRemote();
-  }
-
-  @override
-  void dispose() {
-    widget.prefs.removeListener(_onPrefs);
-    super.dispose();
   }
 
   void _onPrefs() {
@@ -72,46 +69,71 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
   }
 
   Future<void> _probeRemote() async {
-    final Future<RemoteBookClient?> Function()? loader =
-        widget.remoteClientLoader;
+    final Future<List<RemoteBookClient>> Function()? loader =
+        widget.remoteSourcesLoader;
     if (loader == null) return;
+    final List<RemoteBookClient> clients;
     try {
-      final RemoteBookClient? client = await loader();
-      if (client == null) return;
+      clients = await loader();
+    } catch (e) {
+      debugPrint('[hidden-remote-books] remote sources failed: $e');
+      return;
+    }
+    // 各来源各自核对，一个来源拉取失败只让它的条目不下结论。
+    final List<({String sourceId, String? host, Set<String> remoteIds})?>
+    probed = await Future.wait(
+      <Future<({String sourceId, String? host, Set<String> remoteIds})?>>[
+        for (final RemoteBookClient client in clients) _probeSource(client),
+      ],
+    );
+    if (!mounted) return;
+    setState(() {
+      _liveSources = <String, ({String? host, Set<String> remoteIds})>{
+        for (final ({String sourceId, String? host, Set<String> remoteIds}) p
+            in probed.nonNulls)
+          p.sourceId: (host: p.host, remoteIds: p.remoteIds),
+      };
+    });
+  }
+
+  Future<({String sourceId, String? host, Set<String> remoteIds})?>
+  _probeSource(RemoteBookClient client) async {
+    try {
       final List<RemoteBookInfo> books = await client.listRemoteBooks();
       final Future<String?> Function(RemoteBookClient)? hostOf =
           widget.sourceHostResolver;
       final String? host = hostOf == null ? null : await hostOf(client);
-      if (!mounted) return;
-      setState(() {
-        _liveSourceId = client.remoteLibrarySourceId;
-        _liveSourceHost = host;
-        _liveRemoteIds = <String>{
-          for (final RemoteBookInfo b in books) b.downloadId,
-        };
-      });
+      return (
+        sourceId: client.remoteLibrarySourceId,
+        host: host,
+        remoteIds: <String>{for (final RemoteBookInfo b in books) b.downloadId},
+      );
     } catch (e) {
-      debugPrint('[hidden-remote-books] remote probe failed: $e');
+      debugPrint(
+        '[hidden-remote-books] remote probe failed '
+        '(${client.remoteLibrarySourceId}): $e',
+      );
+      return null;
     }
   }
 
   /// 只在确定问的是同一个来源时下结论：互联的 sourceId 全局只有一个，必须再比对端
   /// 身份——拿 B 机的书目判 A 机的书「不存在」会诱导用户清掉还有效的记录。
   bool _isMissing(HiddenRemoteBook book) {
-    final Set<String>? live = _liveRemoteIds;
-    if (live == null || _liveSourceId != book.sourceId) return false;
+    final ({String? host, Set<String> remoteIds})? live =
+        _liveSources[book.sourceId];
+    if (live == null) return false;
     if (book.sourceId == kInterconnectRemoteLibrarySourceId &&
-        (book.sourceHost == null || book.sourceHost != _liveSourceHost)) {
+        (book.sourceHost == null || book.sourceHost != live.host)) {
       return false;
     }
-    return !live.contains(book.remoteId);
+    return !live.remoteIds.contains(book.remoteId);
   }
 
-  Future<void> _drop(Set<String> keys) =>
-      widget.prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-        for (final HiddenRemoteBook h in widget.prefs.hiddenRemoteBooks)
-          if (!keys.contains(h.key)) h,
-      ]);
+  /// 按条目删：页面打开期间配对写口可能已把条目的 host 键并走，
+  /// [PreferencesRepository.removeHiddenRemoteBooks] 在库事务里规范化后再比对。
+  Future<void> _drop(HiddenRemoteBook book) =>
+      widget.prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[book]);
 
   String _sourceTitle(List<HiddenRemoteBook> group) {
     final HiddenRemoteBook first = group.first;
@@ -185,9 +207,7 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
                     key: const ValueKey<String>(
                       'hidden_remote_books_restore_all_button',
                     ),
-                    onPressed: () => widget.prefs.setHiddenRemoteBooks(
-                      const <HiddenRemoteBook>[],
-                    ),
+                    onPressed: widget.prefs.clearHiddenRemoteBooks,
                     icon: const FushiIcon(FushiIcons.undo),
                     label: Text(t.remote_hidden_books_restore_all),
                   ),
@@ -233,12 +253,12 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
         trailing: missing
             ? FushiTextButton(
                 key: ValueKey<String>('hidden_remote_book_forget_$safe'),
-                onPressed: () => _drop(<String>{book.key}),
+                onPressed: () => _drop(book),
                 child: Text(t.remote_hidden_books_forget),
               )
             : FushiTextButton(
                 key: ValueKey<String>('hidden_remote_book_restore_$safe'),
-                onPressed: () => _drop(<String>{book.key}),
+                onPressed: () => _drop(book),
                 child: Text(t.remote_hidden_books_restore),
               ),
       ),

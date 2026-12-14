@@ -216,11 +216,11 @@ void main() {
       ).readAsStringSync();
       // Triggers the already-implemented migration engine.
       expect(src.contains('DataRootMigrator().migrate('), isTrue);
-      // Injects real resource closers: audio stop, dict FFI dispose, DB close.
+      // Releases real runtime handles: audio stop, dict FFI dispose.
       expect(src.contains('audiobookSession.stop()'), isTrue);
       expect(src.contains('FushiDicts.disposeInstance()'), isTrue);
-      expect(src.contains('closeDatabase()'), isTrue);
-      expect(src.contains('wal_checkpoint(TRUNCATE)'), isTrue);
+      // 关库 + 让别的进程交出库 + 持换库锁搬：经换库的唯一入口（拍板 design-db-swap-handover）。
+      expect(src.contains('appModel.swapDatabaseFiles<void>('), isTrue);
       // TODO-935：迁移前也释放图片缓存句柄（封面/缩略图解码），减少数据根文件锁。
       expect(src.contains('PaintingBinding.instance.imageCache'), isTrue);
       expect(src.contains('clearLiveImages()'), isTrue);
@@ -284,17 +284,20 @@ void main() {
       },
     );
 
-    test(
-      'migration view renders a failure phase with reason + suggestions',
-      () {
-        final String src = readSource(
-          'lib/src/storage/data_root_migration_view.dart',
-        ).readAsStringSync();
-        expect(src.contains('final String? failure'), isTrue);
-        expect(src.contains('data_storage_migrate_failed_title'), isTrue);
-        expect(src.contains('data_storage_migrate_failed_suggestions'), isTrue);
-      },
-    );
+    test('migration view renders a failure phase with reason + suggestions', () {
+      final String src = readSource(
+        'lib/src/storage/data_root_migration_view.dart',
+      ).readAsStringSync();
+      expect(src.contains('final String? failure'), isTrue);
+      expect(src.contains('data_storage_migrate_failed_title'), isTrue);
+      // The suggestions line is picked by the caller (only for a custom folder
+      // whose failure reason does not already say what to do) and passed in.
+      expect(src.contains('final String? failureHint'), isTrue);
+      final String part = readSource(
+        'lib/src/sync/sync_settings_schema/data_root.part.dart',
+      ).readAsStringSync();
+      expect(part.contains('data_storage_migrate_failed_suggestions'), isTrue);
+    });
 
     test('data-root entry has one home in storage and remains expanded', () {
       final SettingsDestination storage = buildStorageDestination();

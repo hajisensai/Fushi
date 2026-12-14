@@ -112,19 +112,6 @@ void main() {
       );
     });
 
-    test('settings content is full-bleed on wide desktop', () {
-      // 取消了设置正文在宽屏上的 960px 强制内容宽上限（用户实报「设置页有莫名
-      // 奇妙的宽度限制」），权威契约见
-      // test/utils/platform_utils_settings_width_test.dart。
-      expect(
-        desktopContentMaxWidth(
-          WindowSizeClass.expanded,
-          DesktopContentKind.settings,
-        ),
-        isNull,
-      );
-    });
-
     test('dictionary content is full-bleed on wide desktop (TODO-1352)', () {
       // TODO-1352 取消了查词页在宽屏上的 1040px 强制内容宽度上限，改为 null
       // （占满，仅由 DesktopContentLayout 保留侧向留白）。权威契约见
@@ -156,38 +143,24 @@ void main() {
       );
     });
 
-    test('adds desktop breathing room without changing compact padding', () {
-      expect(
-        desktopContentPadding(
-          WindowSizeClass.compact,
-          DesktopContentKind.dictionary,
-        ),
-        EdgeInsets.zero,
-      );
-      expect(
-        desktopContentPadding(
-          WindowSizeClass.medium,
-          DesktopContentKind.settings,
-        ),
-        const EdgeInsets.symmetric(horizontal: 16),
-      );
-      expect(
-        desktopContentPadding(
-          WindowSizeClass.expanded,
-          DesktopContentKind.settings,
-        ),
-        const EdgeInsets.symmetric(horizontal: 24),
-      );
-    });
-
-    test('reader shelf (media wall) is full-bleed at every size class', () {
+    test('every content kind is full-bleed at every size class', () {
       // 用户实报「首页左右强制的间距」：媒体墙类页面（书架/视频/游戏/漫画目录/
-      // 来源页）卡片自带内边距，宽屏不再叠 16/24px 强制侧向留白。
-      for (final WindowSizeClass sizeClass in WindowSizeClass.values) {
-        expect(
-          desktopContentPadding(sizeClass, DesktopContentKind.readerShelf),
-          EdgeInsets.zero,
-        );
+      // 来源页）卡片自带内边距，宽屏不再叠 16/24px 强制侧向留白；查词页各块
+      // 自己按页边内缩（2026-10-06），同样为零。遍历枚举：新增档位时这里逼着
+      // 表态。
+      for (final DesktopContentKind kind in DesktopContentKind.values) {
+        for (final WindowSizeClass sizeClass in WindowSizeClass.values) {
+          expect(
+            desktopContentPadding(sizeClass, kind),
+            EdgeInsets.zero,
+            reason: '$kind @ $sizeClass',
+          );
+          expect(
+            desktopContentMaxWidth(sizeClass, kind),
+            isNull,
+            reason: '$kind @ $sizeClass',
+          );
+        }
       }
     });
 

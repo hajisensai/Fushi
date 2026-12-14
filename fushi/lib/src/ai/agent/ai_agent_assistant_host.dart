@@ -23,8 +23,7 @@ import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_session_archive.dart';
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart';
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
-    show createVideoAcquisitionAssistantHost;
-import 'package:fushi/src/models/app_model.dart';
+    show VideoAcquisitionHostContext, createVideoAcquisitionAssistantHost;
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/ops/app_op_context.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -32,30 +31,39 @@ import 'package:fushi/src/ops/op_context.dart';
 export 'package:fushi/src/ai/agent/ai_agent_session_archive.dart'
     show kAiAgentRemoteScene;
 
+/// 互联 host 助手会话从宿主读的东西（AppModel 实现）：AI 下视频组合根那一组，加上
+/// 「app 初始化完没有」（AI 助手的操作目录只在初始化完成后可用）。
+abstract interface class AppAssistantHostContext
+    implements VideoAcquisitionHostContext {
+  /// app 初始化完成（偏好 / 库 / 操作目录都就绪）。装载状态：经本接口的读取同样进
+  /// ready-check 账本。
+  @loadState
+  bool get isInitialised;
+}
+
 /// 互联 host 的全部助手会话：AI 下视频 + AI 助手并存（`/api/assistant`）。
-HostAssistantProvider createAppAssistantHost(AppModel appModel) =>
-    CompositeHostAssistantProvider(<String, HostAssistantProvider>{
-      // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。
-      kHostAssistantFeatureVideoAcquire: createVideoAcquisitionAssistantHost(
-        appModel,
-      ),
-      kHostAssistantFeatureAgent: createAppAgentAssistantHost(appModel),
-    });
+HostAssistantProvider createAppAssistantHost(
+  AppAssistantHostContext host,
+) => CompositeHostAssistantProvider(<String, HostAssistantProvider>{
+  // 第一个放 AI 下视频：老客户端只认顶层 reason，它取第一个 feature 的。
+  kHostAssistantFeatureVideoAcquire: createVideoAcquisitionAssistantHost(host),
+  kHostAssistantFeatureAgent: createAppAgentAssistantHost(host),
+});
 
 /// AI 助手的远端会话 provider（生产装配）：进程级 [appOpContext] 的操作目录 + 本机
 /// 偏好里的 AI 指派 + 本机数据库。
-AgentAssistantHost createAppAgentAssistantHost(AppModel appModel) {
+AgentAssistantHost createAppAgentAssistantHost(AppAssistantHostContext host) {
   OpInvoker? cached;
   OpContext? cachedFor;
   return createAgentAssistantHostWith(
-    aiModuleEnabled: () => isAiModuleEnabled(appModel.moduleVisibility),
-    allowPeers: () => appModel.prefsRepo.aiAgentForPeers,
-    settings: appModel.prefsRepo,
-    database: appModel.database,
+    aiModuleEnabled: () => isAiModuleEnabled(host.moduleVisibility),
+    allowPeers: () => host.prefsRepo.aiAgentForPeers,
+    settings: host.prefsRepo,
+    database: host.database,
     live: appAgentLiveSessions,
     invoker: () {
       final OpContext? ctx = appOpContext;
-      if (ctx == null || !appModel.isInitialised) return null;
+      if (ctx == null || !host.isInitialised) return null;
       if (cached != null && identical(cachedFor, ctx)) return cached;
       cachedFor = ctx;
       // 不带 buildAiAgentInProcessOps：那些操作作用在这台电脑的界面上。
@@ -73,7 +81,8 @@ AgentAssistantHost createAppAgentAssistantHost(AppModel appModel) {
 ///   默认放行；
 /// - [settings]：解析「AI 助手」指派，没指派 → `no_provider`，不发任何请求；
 /// - [invoker]：本机操作目录；null（app 还没初始化完）→ `not_ready`；
-/// - [live]：进程里正打开着的会话（与本机 AI 页共用 [appAgentLiveSessions]）。
+/// - [live]：进程里正打开着的会话（与本机 AI 页共用 [appAgentLiveSessions]）；
+/// - [taskPollInterval]：盯长任务的轮询间隔（测试里调短）。
 ///
 /// 远端会话按发起设备存进本机对话存档（[DatabaseAgentSessionHistory]，BUG-4067）：
 /// 发起的设备能经互联列出 / 续接它们，本机 AI 页的会话列表也列（标「来自 X」）。
@@ -86,6 +95,7 @@ AgentAssistantHost createAgentAssistantHostWith({
   AgentLiveSessions? live,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
+  Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
 }) {
   Future<String?> blocker() async {
     if (!aiModuleEnabled()) return kHostAssistantReasonDisabled;
@@ -126,6 +136,7 @@ AgentAssistantHost createAgentAssistantHostWith({
         invoker: ops,
         database: database,
         clock: clock,
+        taskPollInterval: taskPollInterval,
       );
       AiChatClient? client;
       final AgentLlm llm;
@@ -138,29 +149,8 @@ AgentAssistantHost createAgentAssistantHostWith({
       return AgentSessionParts(
         llm: llm,
         toolbox: toolbox,
-        // 长任务结束：与本机 AI 页同一路径——在对话里报告并自动续一轮。
-        attach: (AgentSession session) {
-          toolbox.onTaskFinished =
-              (
-                String sessionId,
-                String opId,
-                String taskId,
-                OpTaskStatus status,
-              ) {
-                if (sessionId != session.id) return;
-                final Object? data = status.data;
-                session.continueAfterTask(
-                  taskId,
-                  opId: opId,
-                  succeeded: status.succeeded,
-                  status: <String, Object?>{
-                    if (status.summary != null) 'summary': status.summary,
-                    'data': ?data,
-                  },
-                  summary: status.summary,
-                );
-              };
-        },
+        // 长任务结束：host 会话层接通知——在对话里报告、自动续一轮并存档。
+        tasks: toolbox.tasks,
         release: () {
           toolbox.dispose();
           client?.close();

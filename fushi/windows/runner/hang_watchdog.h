@@ -25,8 +25,13 @@
 //  - 停泵 >= kStallDumpThresholdMs：当场从旁路线程抓一份全线程栈 minidump
 //    （`crashdumps\hang-<pid>-<tick>.dmp`，诊断区「崩溃转储」页自动列出、可
 //    分享），并往同目录 hang_watchdog.log 追加一行（下次启动由 Dart
-//    `HangWatchdogLog` 折进错误日志）；恢复时再补一行实际时长。每进程最多抓
+//    `diag_channels.dart` 的 hangWatchdogChannel 折进错误日志）；恢复时再补一行实际时长。每进程最多抓
 //    kMaxHangDumpsPerProcess 份，目录里 hang-*.dmp 最多留 kMaxHangDumpsKept 份。
+//
+//  - 启动期限（startup_reveal_policy.h）：主窗建好后 kStartupRevealDeadlineMs 仍从没
+//    显示过（Dart 卡在某个 await / 首帧光栅化不出来）→ 抓一份 dump、记一行
+//    hang_watchdog.log、ShowWindowAsync 强制显窗；主窗第一次可见时挂上
+//    kMainWindowShownProp，供第二个进程区分「启动中」与「退出中」。
 //
 // 不会误报：原生模态对话框 / 拖窗循环自己泵消息，心跳照常被应答；调试器附着时
 // 不记不抓；窗口关闭 / 消息循环退出后先 `StopHangWatchdog()` 再拆窗口。
@@ -47,6 +52,29 @@ namespace fushi
   // crashdumps 目录里 hang-*.dmp 最多保留几份（抓完新的再删最旧的），防止长期
   // 反复卡顿把磁盘塞满。崩溃 dump（hibiki-*.dmp）不受影响。
   constexpr int kMaxHangDumpsKept = 5;
+
+  // Dart 失联：Dart 侧每秒经 `app.fushi/window` 的 `dartHeartbeat` 报一次平安
+  // （[NoteDartHeartbeat]）。主线程仍在泵消息、心跳却连续静默这么久，就当场抓
+  // dump——「平台线程空闲但 Dart 不处理任何事件」（界面黑屏 / 冻结、本地端口不回
+  // 话）既不是主线程停泵，旧看门狗量不到。第一次收到心跳后才开始计时（启动期
+  // Dart 还没跑起来不算失联）。
+  constexpr ULONGLONG kDartSilenceDumpThresholdMs = 10000;
+
+  // 每进程最多因 Dart 失联抓几份 dump（与主线程停泵的份数分开计）。
+  constexpr int kMaxDartSilenceDumpsPerProcess = 2;
+
+  // 看门狗线程两圈循环之间隔了这么久（不含系统睡眠），就记一行「看门狗没被调度」
+  // （毫秒）。它本该每 kPollIntervalMs（100 ms）醒一次；隔 2 s 以上说明整个进程都没
+  // 在跑（被挂起、严重换页），这段时间里其它判据全都量不到（BUG-5568）。
+  constexpr ULONGLONG kWatchdogStarvedLogThresholdMs = 2000;
+
+  inline bool IsWatchdogLoopStarved(ULONGLONG unbiased_gap_ms)
+  {
+    return unbiased_gap_ms >= kWatchdogStarvedLogThresholdMs;
+  }
+
+  // Dart 侧心跳到达（平台线程的 channel 处理器调用）。
+  void NoteDartHeartbeat();
 
   // 启动看门狗线程。[main_window] 是 Flutter 主窗口（必须属于调用线程，看门狗
   // 用调用线程 id 标记 dump 的「出事线程」）。重复调用无效果；失败静默降级。

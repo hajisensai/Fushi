@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
     show FushiMastheadSegmentedTabs, FushiMastheadSwitch;
 
 import '../../integration_test/helpers/focus_driver.dart';
+import '../helpers/real_until.dart';
 
 Widget _testLibrary(
   BuildContext _,
@@ -207,13 +208,10 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
       final int before = controller.gameExitedCount.value;
       probe.alive.remove(pid);
-      for (
-        int i = 0;
-        i < 200 && controller.gameExitedCount.value == before;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(
+        () => controller.gameExitedCount.value != before,
+        what: 'controller.gameExitedCount.value != before',
+      );
       expect(controller.gameExitedCount.value, before + 1);
       expect(controller.state.phase, GalHookSessionPhase.idle);
     });

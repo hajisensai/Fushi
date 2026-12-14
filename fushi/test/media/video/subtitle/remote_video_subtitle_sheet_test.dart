@@ -8,6 +8,7 @@ import 'package:fushi/src/media/video/subtitle/video_subtitle_generate_sheet.dar
 import 'package:fushi/src/sync/interconnect_job_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -336,7 +337,7 @@ void main() {
       episodes: <RemoteVideoSubtitleEpisode>[
         RemoteVideoSubtitleEpisode(
           videoId: 'v1',
-          episodeIndex: 1,
+          episodeIndex: HostEpisodeIndex(1),
           title: 'K-ON 02',
         ),
       ],

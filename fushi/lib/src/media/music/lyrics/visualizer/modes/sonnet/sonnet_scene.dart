@@ -4,6 +4,7 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
@@ -157,6 +158,137 @@ double sonnetGlowStrength(Color c) {
   return p * p * (3 - 2 * p);
 }
 
+/// 字的光晕（folia 文字层 `TextStyle.dropShadow` 的发光，`sonnetTextViewBuilder.ts`）：样式不变时
+/// 每个字只烤一次成图，之后每帧按镜头变换（平移 / 旋转 / 缩放）双线性贴图。
+///
+/// 这就是 folia 的做法：Pixi `Text` 只在文字或样式变化时用 Canvas2D 把「字形 + 投影」烤进一张
+/// 纹理，分辨率是渲染器分辨率（设备像素比），与镜头缩放无关；镜头推拉、旋转只是 GPU 对那张纹理
+/// 做变换，所以放大时光晕跟着变大、变软。
+///
+/// 为什么不再把投影写进字身的 [TextStyle.shadows]：Impeller 画带模糊投影的字，每个字每帧都要开
+/// 一块离屏、跑两遍高斯模糊。它的投影缓存（`TextShadowCache`，`impeller/display_list/canvas.cc`
+/// 的 `AttemptBlurredTextOptimization`）按变换的精确缩放值做键，商籁的镜头推拉 / 呼吸 / 随拍推镜 /
+/// 逐字入场让缩放每帧都变，几乎永不命中；字号乘缩放超过 250 物理像素的大字走路径绘制，投影成了
+/// 路径蒙版模糊，同样每帧重做。
+///
+/// 与 folia 的取舍：folia 的字身也在同一张纹理里；这里只烤光晕，字身仍是矢量文字。字身不带模糊，
+/// 每帧直接画几乎不花钱（Impeller 字形图集），烤进纹理不省什么，镜头放大（入场 0.52→1、景深
+/// 1+0.45z、随拍推镜）时反而会像 folia 那样把字边放糊；光晕本身是低频的，放大重采样看不出差别。
+/// 色差副本与回声字也保持矢量（与改动前相同）。
+///
+/// 镜头缩放为 1、无旋转、落在整设备像素上时，贴出来的图与「字身段落自带这段投影」逐像素相同
+/// （离屏按同一设备像素尺度走 Impeller 同一条文字投影路径，见 `sonnet_visualizer_test.dart`）。
+class SonnetGlowSprite {
+  SonnetGlowSprite({
+    required String text,
+    required TextStyle style,
+    required Shadow shadow,
+  }) : sigma = Shadow.convertRadiusToSigma(shadow.blurRadius),
+       _fontSize = style.fontSize ?? 14,
+       _text = text,
+       _style = style,
+       _shadow = shadow;
+
+  static final Paint _imagePaint = Paint()..filterQuality = FilterQuality.low;
+
+  /// 烤图时设备像素下的模糊 sigma（与 `Shadow.blurSigma` 同一换算；段落投影的 sigma 按设备像素算）。
+  final double sigma;
+  final double _fontSize;
+  final String _text;
+  final TextStyle _style;
+  final Shadow _shadow;
+  TextPainter? _painterOrNull;
+  ui.Image? _image;
+  double _resolution = 0;
+  double _pad = 0;
+
+  /// 只画投影、字身透明的段落（懒建：场景构建时不多排一遍版，第一次烤图时才排）。
+  TextPainter get _painter => _painterOrNull ??= TextPainter(
+    text: TextSpan(
+      text: _text,
+      style: _style.copyWith(
+        color: const Color(0x00000000),
+        shadows: <Shadow>[_shadow],
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+
+  /// 进程内累计：光晕烤图次数 / 光晕贴图次数（测试用，验证「不再每帧模糊」）。
+  @visibleForTesting
+  static int debugRasterizeCount = 0;
+  @visibleForTesting
+  static int debugPaintCount = 0;
+
+  /// 当前烤好的图（测试用）；还没画过时为 null。
+  @visibleForTesting
+  ui.Image? get debugImage => _image;
+
+  /// 当前图的分辨率（设备像素 / 逻辑像素）。
+  double get resolution => _resolution;
+
+  /// 排版框四周的留边（逻辑像素）：folia 的 `padding = max(20, blur × 2.5)`，不够盖住 4 sigma
+  /// （透明度已不足万分之四）时补足，再加十分之一字号给超出排版框的字形墨迹；取整到整设备像素，
+  /// 让镜头缩放为 1 时图的像素与屏幕像素对齐。
+  double _padAt(double resolution) {
+    final double folia = math.max(20, _shadow.blurRadius * 2.5);
+    final double raw =
+        math.max(folia, sigma * 4 / resolution) + _fontSize * 0.1;
+    return (raw * resolution).ceil() / resolution;
+  }
+
+  ui.Image _imageAt(double resolution) {
+    final ui.Image? hit = _image;
+    if (hit != null && _resolution == resolution) return hit;
+    hit?.dispose();
+    final double pad = _padAt(resolution);
+    final int w = math.max(1, ((_painter.width + pad * 2) * resolution).ceil());
+    final int h = math.max(
+      1,
+      ((_painter.height + pad * 2) * resolution).ceil(),
+    );
+    final ui.PictureRecorder rec = ui.PictureRecorder();
+    final Canvas c = Canvas(rec);
+    c.scale(resolution);
+    c.translate(pad, pad);
+    _painter.paint(c, Offset.zero);
+    final ui.Picture pic = rec.endRecording();
+    final ui.Image img = pic.toImageSync(w, h);
+    pic.dispose();
+    debugRasterizeCount++;
+    _resolution = resolution;
+    _pad = pad;
+    return _image = img;
+  }
+
+  /// 把光晕贴到字的排版框左上角 [at]（与字身 `TextPainter.paint` 的偏移相同），随画布当前变换
+  /// 一起缩放旋转。[resolution] 是烤图分辨率：镜头画布（录制坐标）到最终设备像素的倍数，通常是
+  /// 设备像素比；它变了（换屏 / 开关后期着色器）才重烤。
+  void paint(Canvas canvas, Offset at, double resolution) {
+    final ui.Image img = _imageAt(resolution);
+    debugPaintCount++;
+    canvas.drawImageRect(
+      img,
+      Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+      Rect.fromLTWH(
+        at.dx - _pad,
+        at.dy - _pad,
+        img.width / resolution,
+        img.height / resolution,
+      ),
+      _imagePaint,
+    );
+  }
+
+  void dispose() {
+    _image?.dispose();
+    _image = null;
+    _resolution = 0;
+    _painterOrNull?.dispose();
+    _painterOrNull = null;
+  }
+}
+
 class SonnetGhost {
   const SonnetGhost(this.dx, this.dy, this.alphaBase);
 
@@ -178,6 +310,7 @@ class SonnetGlyphView {
     required this.settle,
     required this.zDepth,
     this.core,
+    this.glow,
     this.cyan,
     this.red,
     this.caOffset = 0,
@@ -198,6 +331,9 @@ class SonnetGlyphView {
   final double settle;
   final double zDepth;
   final TextPainter? core;
+
+  /// 字身的光晕（原来写在 [core] 的投影里；拆出来缓存成图，见 [SonnetGlowSprite]）。
+  final SonnetGlowSprite? glow;
   final TextPainter? cyan;
   final TextPainter? red;
   final double caOffset;
@@ -285,33 +421,72 @@ class SonnetBgLine {
   final double alpha;
 }
 
+/// 一段场景：镜头按需建（[shotAt]），不在切进这段的那一帧把所有镜头一起建完。
+///
+/// 每个镜头互不依赖（各自的种子是 `段落种子 + 镜头号 × 97`，排版、MG、粒子、逐字视图都只读
+/// 自己那几行），先建哪个、什么时候建，结果都一样；画面只用到当前镜头，邻近镜头由
+/// [SonnetDirector.prebuildStep] 在没建东西的帧里提前建好。
 class SonnetSceneView {
   SonnetSceneView({
     required this.paragraph,
-    required this.shots,
+    required int shotCount,
+    required SonnetShotView Function(int index) buildShot,
     required this.bgLines,
     required this.drawBackdrop,
     required this.painters,
+    Map<String, SonnetGlowSprite> glows = const <String, SonnetGlowSprite>{},
     this.metaTitle,
     this.metaDescription,
-  });
+  }) : _shots = List<SonnetShotView?>.filled(shotCount, null),
+       _buildShot = buildShot,
+       _glows = glows;
 
   final SonnetParagraph paragraph;
-  final List<SonnetShotView> shots;
+  final List<SonnetShotView?> _shots;
+  final SonnetShotView Function(int index) _buildShot;
   final List<SonnetBgLine> bgLines;
   final bool drawBackdrop;
+
+  /// 这段建出来的所有文字排版（随镜头按需增加）。
   final List<TextPainter> painters;
+  final Map<String, SonnetGlowSprite> _glows;
 
   /// 「外层边框：完全显示」时左下竖排的曲名与右上的艺人 / 专辑（folia 是 AI 主题名与描述）。
   final TextPainter? metaTitle;
   final TextPainter? metaDescription;
 
+  /// 进程内累计建了多少个镜头（导演据此判断这一帧有没有建过东西；测试也用）。
+  static int shotBuildCount = 0;
+
+  int get shotCount => _shots.length;
+
+  bool isShotBuilt(int index) => _shots[index] != null;
+
+  /// 第 [index] 个镜头，第一次取时建。
+  SonnetShotView shotAt(int index) {
+    final SonnetShotView? hit = _shots[index];
+    if (hit != null) return hit;
+    shotBuildCount++;
+    return _shots[index] = _buildShot(index);
+  }
+
+  /// 全部镜头（没建的现在建）。
+  List<SonnetShotView> get shots => <SonnetShotView>[
+    for (int i = 0; i < _shots.length; i++) shotAt(i),
+  ];
+
+  /// 已建镜头里按「字 + 样式」去重后的光晕。
+  Iterable<SonnetGlowSprite> get glows => _glows.values;
+
   void dispose() {
-    for (final SonnetShotView s in shots) {
-      s.dispose();
+    for (final SonnetShotView? s in _shots) {
+      s?.dispose();
     }
     for (final TextPainter p in painters) {
       p.dispose();
+    }
+    for (final SonnetGlowSprite g in _glows.values) {
+      g.dispose();
     }
   }
 }
@@ -379,6 +554,17 @@ SonnetSceneView buildSonnetScene(SonnetSceneInputs inputs, int index) {
         owned.add(p);
         return p;
       });
+  final Map<String, SonnetGlowSprite> glowCache = <String, SonnetGlowSprite>{};
+
+  SonnetGlowSprite glowFor(
+    String text,
+    TextStyle style,
+    Shadow shadow,
+    String key,
+  ) => glowCache.putIfAbsent(
+    key,
+    () => SonnetGlowSprite(text: text, style: style, shadow: shadow),
+  );
 
   final List<SonnetBgLine> bgLines = <SonnetBgLine>[];
   if (showBackgroundMg) {
@@ -443,8 +629,7 @@ SonnetSceneView buildSonnetScene(SonnetSceneInputs inputs, int index) {
     }
   }
 
-  final List<SonnetShotView> shots = <SonnetShotView>[];
-  for (int shotIndex = 0; shotIndex < paragraph.shots.length; shotIndex++) {
+  SonnetShotView buildShot(int shotIndex) {
     final SonnetShot shot = paragraph.shots[shotIndex];
     final List<List<SonnetSegment>> lineSegments = <List<SonnetSegment>>[
       for (final int li in shot.lineIndices)
@@ -560,6 +745,7 @@ SonnetSceneView buildSonnetScene(SonnetSceneInputs inputs, int index) {
           glowEnabled: glowEnabled,
           showFixedGeo: showFixedGeo,
           painterFor: painterFor,
+          glowFor: glowFor,
         ),
       );
     }
@@ -598,31 +784,32 @@ SonnetSceneView buildSonnetScene(SonnetSceneInputs inputs, int index) {
       }
     }
     final bool poster = shot.kind == SonnetShotKind.posterBlocks;
-    shots.add(
-      SonnetShotView(
-        shot: shot,
-        segments: views,
-        baseX: width * (poster ? 0.5 : 0.5 + shot.camera.x),
-        baseY:
-            height *
-            (poster
-                ? 0.5
-                : 0.48 + shot.camera.y + (shotIndex.isOdd ? 0.025 : -0.025)),
-        basePivotX: focusX,
-        basePivotY: focusY,
-        bg: bg,
-        geo: geo,
-        fixedGeo: fixedGeo,
-        particles: particles,
-      ),
+    return SonnetShotView(
+      shot: shot,
+      segments: views,
+      baseX: width * (poster ? 0.5 : 0.5 + shot.camera.x),
+      baseY:
+          height *
+          (poster
+              ? 0.5
+              : 0.48 + shot.camera.y + (shotIndex.isOdd ? 0.025 : -0.025)),
+      basePivotX: focusX,
+      basePivotY: focusY,
+      bg: bg,
+      geo: geo,
+      fixedGeo: fixedGeo,
+      particles: particles,
     );
   }
+
   return SonnetSceneView(
     paragraph: paragraph,
-    shots: shots,
+    shotCount: paragraph.shots.length,
+    buildShot: buildShot,
     bgLines: bgLines,
     drawBackdrop: showBackgroundMg,
     painters: owned,
+    glows: glowCache,
     metaTitle: metaTitle,
     metaDescription: metaDescription,
   );
@@ -643,6 +830,13 @@ SonnetSegmentView _buildSegmentView({
   required bool showFixedGeo,
   required TextPainter Function(String text, TextStyle style, String key)
   painterFor,
+  required SonnetGlowSprite Function(
+    String text,
+    TextStyle style,
+    Shadow shadow,
+    String key,
+  )
+  glowFor,
 }) {
   final SonnetSegmentRole role = original.resolvedRole;
   final double fontSize = baseFontSize * original.fontScale;
@@ -706,17 +900,14 @@ SonnetSegmentView _buildSegmentView({
             ..strokeWidth = strokeW
             ..color = glowColor.withValues(alpha: 0.2),
         )
-      : base.copyWith(
-          color: body,
-          shadows: glowStrength > 0
-              ? <Shadow>[
-                  Shadow(
-                    color: glowColor.withValues(alpha: 0.8 * glowStrength),
-                    blurRadius: glowBlur,
-                  ),
-                ]
-              : null,
-        );
+      : base.copyWith(color: body);
+  // 字身光晕：原先是 coreStyle 的 shadows，拆成可缓存的 [SonnetGlowSprite]（观感相同）。
+  final Shadow? glowShadow = !isDecoration && glowStrength > 0
+      ? Shadow(
+          color: glowColor.withValues(alpha: 0.8 * glowStrength),
+          blurRadius: glowBlur,
+        )
+      : null;
   final String styleKey =
       '$weight|${fontSize.toStringAsFixed(2)}|${isDecoration ? 'd' : 'b'}|${glowStrength.toStringAsFixed(2)}|${glowColor.toARGB32()}';
   final bool isSemi = role == SonnetSegmentRole.semiHero;
@@ -802,6 +993,14 @@ SonnetSegmentView _buildSegmentView({
         settle: g.settle,
         zDepth: zDepth,
         core: painterFor(g.char, coreStyle, '${g.char}|$styleKey'),
+        glow: glowShadow == null
+            ? null
+            : glowFor(
+                g.char,
+                coreStyle,
+                glowShadow,
+                '${g.char}|$styleKey|glow',
+              ),
         cyan: isDecoration
             ? null
             : painterFor(

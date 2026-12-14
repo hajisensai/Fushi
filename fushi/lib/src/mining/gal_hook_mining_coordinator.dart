@@ -12,6 +12,7 @@ import 'package:fushi/src/mining/galgame_window_gif.dart';
 import 'package:fushi/src/mining/galgame_window_video.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/image_mosaic.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi/src/mining/serial_job_queue.dart';
@@ -22,6 +23,9 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi/src/utils/misc/card_screenshot_downsampler.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/mining/gal_hook_mining_result.dart';
+
+export 'package:fushi/src/mining/gal_hook_mining_result.dart';
 
 typedef GalHookGifCapture =
     Future<GalWindowAnimatedCapture?> Function({
@@ -75,62 +79,16 @@ class GalHookLineScreenshot {
   final Uint8List pngBytes;
 }
 
-class GalHookMiningResult {
-  const GalHookMiningResult({
-    this.outcome,
-    this.failureReason,
-    this.sentenceAudioMissing = false,
-    this.degradedToStill = false,
-    this.degradedToAnimated = false,
-    this.staleScene = false,
-    this.audioFallbackDisabled = false,
-    this.unmappedTokens = const <String>[],
-  });
+/// [GalHookMiningCoordinator.startMineLine] 的回执：采样阶段已经结束。
+///
+/// [captured] 为假 = 采样阶段就有了结论（行失效 / 窗口没绑 / 截图失败），[result]
+/// 已经完成；为真 = 画面与句音已到手，[result] 是还在 [_finishQueue] 里排着的收尾
+/// （编码 + 写卡），可能还要好几秒。
+class GalHookMiningTicket {
+  const GalHookMiningTicket._({required this.captured, required this.result});
 
-  final MineOutcome? outcome;
-  final String? failureReason;
-  final bool sentenceAudioMissing;
-  final bool degradedToStill;
-
-  /// 用户选了「视频片段」但片段没做出来（录制未启动 / 帧不足 2 张 / ffmpeg 失败），
-  /// 退回动图成卡时置真。再退到静图时置的是 [degradedToStill]（两者互斥）。
-  final bool degradedToAnimated;
-
-  /// 制卡的是**历史行**（非当前最新行）时置真：画面截图只能抓 mine 时刻的当前窗口帧，
-  /// 无法重建历史行当时的画面，故显式标注「画面可能与该台词不对应」，供调用方提示用户
-  /// （BUG-955：禁止把当前画面冒充成历史台词的画面而不告知）。
-  final bool staleScene;
-  final bool audioFallbackDisabled;
-  final List<String> unmappedTokens;
-
-  bool get aborted => outcome == null;
-  bool get success => outcome?.result == MineResult.success;
-
-  /// BUG-1908：制卡失败是不是**因为 Anki 里已经有这张卡**。见
-  /// `MinePopupResult.duplicate` —— 浮窗据它区分「卡已存在」与「真的没制成」，
-  /// 不必回查 Anki（TODO-448 禁止失败后回查把按钮翻成 ✓）。
-  bool get duplicate => outcome?.result == MineResult.duplicate;
-
-  /// 后端暂不可达（或批量制卡），卡进了本机待发队列、之后补发。浮窗画 ✓ 不回查
-  /// （popup.js `reply.queued`），也不带失败原因——卡没有丢。
-  bool get queued => outcome?.result == MineResult.queued;
-
-  /// BUG-1908：[message] 是**失败时给用户看的原因**，由调用方（浮窗控制器）填入
-  /// 已本地化的文案。
-  ///
-  /// 此前这个回程只有两个字段，宿主即便算出了「没选卡组 / 字段映射对不上 / 截图
-  /// 失败」也没地方放；浮窗那边 `ankiConnect:false` 是正常 resolve、不抛，
-  /// 既不进 catch 也不进 if —— 整段没有 else，用户零反馈。而 galgame 浮窗是独立的
-  /// native WebView2 窗口，宿主的 Flutter toast 画在主 app 窗口的 Overlay 上，
-  /// 游戏全屏时主窗在后台，那些 toast 一个也看不见。
-  Map<String, Object?> toPopupReply({String? message}) => <String, Object?>{
-    'ankiConnect': success,
-    'noteId': success ? outcome?.noteId : null,
-    if (!success && !queued && message != null && message.isNotEmpty)
-      'message': message,
-    if (duplicate) 'duplicate': true,
-    if (queued) 'queued': true,
-  };
+  final bool captured;
+  final Future<GalHookMiningResult> result;
 }
 
 /// Hook 场景卡的唯一编排入口。
@@ -219,7 +177,7 @@ class GalHookMiningCoordinator {
   );
 
   static Future<Directory> _defaultCreateTempDirectory() =>
-      Directory.systemTemp.createTemp('fushi-gal-card-job-');
+      createScratchTemp('fushi-gal-card-job-');
 
   /// 单帧截图落卡前统一降采样。
   ///
@@ -295,6 +253,8 @@ class GalHookMiningCoordinator {
     }
   }
 
+  /// 整张卡（采样 + 收尾）都等完才返回。要「采样完就放手、写卡后台落地」的调用方
+  /// （游戏内 / 浮窗查词弹窗，反馈 y90oiVojic）用 [startMineLine]。
   Future<GalHookMiningResult> mineLine({
     required String lineId,
     required Map<String, String> fields,
@@ -328,8 +288,71 @@ class GalHookMiningCoordinator {
     // [mosaic] 非空时使用：出卡图与预览必须是同一张图。
     GalHookLineScreenshot? previewStill,
   }) async {
+    final GalHookMiningTicket ticket = await startMineLine(
+      lineId: lineId,
+      fields: fields,
+      sentenceOverride: sentenceOverride,
+      occurrence: occurrence,
+      compression: compression,
+      repo: repo,
+      updateNoteId: updateNoteId,
+      addTitleTag: addTitleTag,
+      imageMode: imageMode,
+      animatedFormat: animatedFormat,
+      stillFormat: stillFormat,
+      clipFormat: clipFormat,
+      audioLimit: audioLimit,
+      captureLeaseFactory: captureLeaseFactory,
+      providedLineScreenshot: providedLineScreenshot,
+      mosaic: mosaic,
+      previewStill: previewStill,
+    );
+    return ticket.result;
+  }
+
+  /// 只等**采样**阶段（行校验、画面像素、句音启动）结束就返回回执；编码与写卡留在
+  /// [GalHookMiningTicket.result] 里后台进行。
+  ///
+  /// 反馈 y90oiVojic：查词弹窗以前 await 的是 [mineLine] 的完整结果，默认 avif 动图
+  /// 的 ffmpeg 编码 + 写卡要 10 秒上下，按钮一直锁着、提示成功前挖不了下一句。
+  Future<GalHookMiningTicket> startMineLine({
+    required String lineId,
+    required Map<String, String> fields,
+    String? sentenceOverride,
+    GalIngameMiningBinding? occurrence,
+    required MiningMediaCompression compression,
+    required BaseAnkiRepository repo,
+    int? updateNoteId,
+    bool addTitleTag = false,
+    // 缺省 gif = 旧行为逐字等价（Never break userspace）；调用方透传
+    // [AppModel.galMiningImageMode]。
+    VideoMiningImageMode imageMode = VideoMiningImageMode.gif,
+    // 缺省 gif = 旧行为逐字等价；调用方透传 [AppModel.galMiningAnimatedFormat]（默认 avif）。
+    MiningAnimatedFormat animatedFormat = MiningAnimatedFormat.gif,
+    // 静图编码格式。缺省 jpg = 旧行为（BUG-1473 起 gal 截图就走降采样重编码 JPEG）；
+    // 调用方透传 [AppModel.galMiningStillFormat]。
+    MiningStillFormat stillFormat = MiningStillFormat.jpg,
+    // 音画同步片段格式。缺省 mp4 = 旧行为；调用方透传 [AppModel.galMiningClipFormat]。
+    MiningClipFormat clipFormat = MiningClipFormat.mp4H264,
+    // 句子音频长度策略（反馈 II3jOBIhT5）。缺省不裁 = 旧行为；调用方透传
+    // [AppModel.galMiningSettingsForCurrentGame] 的 audioLimit（全局 + 本游戏覆盖）。
+    GalMiningAudioLimit audioLimit = GalMiningAudioLimit.unlimited,
+    // 仅游戏内嵌 popup 的制卡入口传入。普通 texthooker/浮窗制卡没有画在游戏窗口
+    // 里的查词层，不需要也不应触发这条屏障。
+    GalHookCaptureLeaseFactory? captureLeaseFactory,
+    GalHookLineScreenshot? providedLineScreenshot,
+    // 高级制卡「打码」：相对那一帧截图的归一化区域。非空时只出静图，且在降采样前
+    // 打码（见 [_mosaicStill]）；空 = 旧行为逐字等价。
+    List<MiningMosaicRegion> mosaic = const <MiningMosaicRegion>[],
+    // 高级制卡对话框打开时为这一行冻结的截图（对话框里打码看的就是它）。只在
+    // [mosaic] 非空时使用：出卡图与预览必须是同一张图。
+    GalHookLineScreenshot? previewStill,
+  }) async {
     GalHookMiningResult failure(Object error, StackTrace stack) =>
-        GalHookMiningResult(failureReason: error.toString());
+        GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.internal,
+          failureReason: error.toString(),
+        );
     void logFailure(Object error, StackTrace stack) => ErrorLogService.instance
         .log('GalHookMiningCoordinator.mineLine', error, stack);
     // 两段队列都是「串行 + 永不毒化」（BUG-956）：单次制卡异常（含错误日志自身抛）
@@ -367,6 +390,7 @@ class GalHookMiningCoordinator {
             if (job == null) {
               return _PendingSceneCard(
                 Future<GalHookMiningResult>.value(captured.done!),
+                captured: false,
               );
             }
             // 在采样作业**之内**同步入队收尾：收尾顺序严格等于采样顺序，不靠
@@ -377,14 +401,19 @@ class GalHookMiningCoordinator {
                 buildFailure: failure,
                 onError: logFailure,
               ),
+              captured: true,
             );
           },
           buildFailure: (Object error, StackTrace stack) => _PendingSceneCard(
             Future<GalHookMiningResult>.value(failure(error, stack)),
+            captured: false,
           ),
           onError: logFailure,
         );
-    return pending.result;
+    return GalHookMiningTicket._(
+      captured: pending.captured,
+      result: pending.result,
+    );
   }
 
   /// 采样阶段：行校验、画面像素、句音启动。只做必须在这句台词仍在屏上时完成的事；
@@ -416,6 +445,7 @@ class GalHookMiningCoordinator {
     if (entry == null || !_lineValidator(entry)) {
       return done(
         const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.lineUnavailable,
           failureReason: 'captured line is no longer available',
         ),
       );
@@ -425,6 +455,7 @@ class GalHookMiningCoordinator {
             providedLineScreenshot.pngBytes.isEmpty)) {
       return done(
         const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.lineUnavailable,
           failureReason: 'screenshot does not match captured line',
         ),
       );
@@ -435,6 +466,7 @@ class GalHookMiningCoordinator {
       // 打码位置是在那张预览图上框的：换了一行就不是同一张图，不能把码打到别的画面上。
       return done(
         const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.lineUnavailable,
           failureReason: 'screenshot does not match captured line',
         ),
       );
@@ -455,13 +487,17 @@ class GalHookMiningCoordinator {
     if (!occurrenceIsCurrent()) {
       return done(
         const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.lineUnavailable,
           failureReason: 'captured occurrence is no longer available',
         ),
       );
     }
     if (!state.externalWindowMode || window == null) {
       return done(
-        const GalHookMiningResult(failureReason: 'game window is not bound'),
+        const GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.windowUnbound,
+          failureReason: 'game window is not bound',
+        ),
       );
     }
 
@@ -509,6 +545,7 @@ class GalHookMiningCoordinator {
 
     GalHookMiningResult captureFailed(WindowCaptureResult still) =>
         GalHookMiningResult(
+          failureStage: GalHookMiningFailureStage.capture,
           failureReason: still.error ?? 'game window capture failed',
         );
 
@@ -522,7 +559,7 @@ class GalHookMiningCoordinator {
     // [_SceneAudio] 把异常暂存、取值时重抛：不这样的话封面阶梯若先抛，这个在途 Future
     // 就成了 unhandled async error（Flutter 下直接上报成崩溃）。暂存 + 重抛保持
     // 与串行版逐字一致的抛出语义。
-    final String audioExtension = immersionMiningAudioExtension();
+    final String audioExtension = compression.audioFormat.extension;
     //
     // 用户选了「不截取音频」（反馈 II3jOBIhT5）：根本不去取——无配音游戏取到的只会是
     // BGM。卡照做、不带句子音频，也不算「缺音频」（见收尾的 sentenceAudioMissing）。
@@ -722,6 +759,7 @@ class GalHookMiningCoordinator {
             stack,
           );
           return const GalHookMiningResult(
+            failureStage: GalHookMiningFailureStage.capture,
             failureReason: 'game window capture failed',
           );
         }
@@ -763,10 +801,10 @@ class GalHookMiningCoordinator {
     if (sentenceAudioMissing &&
         job.state.audioFallbackPolicy.blocksMiningWhenMissing) {
       return const GalHookMiningResult(
+        failureStage: GalHookMiningFailureStage.audioGate,
         failureReason:
             'no matching game resource audio; audio fallback is disabled',
         sentenceAudioMissing: true,
-        audioFallbackDisabled: true,
       );
     }
     await writeDictionaryMediaCache(
@@ -774,85 +812,119 @@ class GalHookMiningCoordinator {
     );
 
     final ExternalWindowInfo window = job.window;
-    final Directory jobDirectory = await _createTempDirectory();
-    try {
-      if (!job.occurrenceIsCurrent()) {
-        return const GalHookMiningResult(
-          failureReason: 'captured occurrence is no longer available',
+    // 反馈 y90oiVojic：写卡失败的「重试」只重跑下面这一步，用的是这一次已经做好的
+    // 画面与句音（[coverBytes] / [audioBytes] 已在内存里）。重试仍进 [_finishQueue]，
+    // 与正常收尾同一条串行车道。
+    late final GalHookRetryWrite retryWrite;
+    Future<GalHookMiningResult> writeCard({
+      required bool retrying,
+      required BaseAnkiRepository repo,
+    }) async {
+      final Directory jobDirectory = await _createTempDirectory();
+      try {
+        // 行身份只在首次写卡时校验：重试写的是那一刻已经冻结的材料，与此刻会话里
+        // 还有没有这一行无关。
+        if (!retrying && !job.occurrenceIsCurrent()) {
+          return const GalHookMiningResult(
+            failureStage: GalHookMiningFailureStage.lineUnavailable,
+            failureReason: 'captured occurrence is no longer available',
+          );
+        }
+        final ImmersionMiningResult mined = await _engine.mine(
+          buildExternalWindowRequest(
+            fields: job.effectiveFields,
+            sentence: job.effectiveSentence,
+            screenshotBytes: coverBytes,
+            coverName: coverName,
+            audioBytes: audioBytes,
+            audioName: hasSentenceAudio
+                ? 'galgame_audio.${job.audioExtension}'
+                : null,
+            documentTitle: window.title.isEmpty
+                ? 'External window'
+                : window.title,
+            // BUG-1137：gal 场景卡归「游戏」分类标签（曾吃默认 video 被误标）。
+            source: AnkiMiningSource.game,
+            // 「自动添加书名到标签」开启时把游戏窗口标题作为标题标签（与 reader 书名 /
+            // video 番名同语义，同走 sanitizeTitleTag 清洗去重）。
+            bookTitleTag: job.addTitleTag && window.title.isNotEmpty
+                ? window.title
+                : null,
+            updateNoteId: job.updateNoteId,
+            stillFormat: job.stillFormat,
+            synchronizedClip: cover.synchronizedClip,
+            // 覆写既有卡（updateNoteId）时不新给出处：旧卡没有链接就保持没有。
+            sourceLink:
+                job.updateNoteId != null || _session.activityGameKey == null
+                ? null
+                : CardSourceLink.tryGame(gameId: _session.activityGameKey!),
+          ),
+          compression: job.compression,
+          tempDir: jobDirectory.path,
+          repo: repo,
         );
-      }
-      final ImmersionMiningResult mined = await _engine.mine(
-        buildExternalWindowRequest(
-          fields: job.effectiveFields,
-          sentence: job.effectiveSentence,
-          screenshotBytes: coverBytes,
-          coverName: coverName,
-          audioBytes: audioBytes,
-          audioName: hasSentenceAudio
-              ? 'galgame_audio.${job.audioExtension}'
-              : null,
-          documentTitle: window.title.isEmpty
-              ? 'External window'
-              : window.title,
-          // BUG-1137：gal 场景卡归「游戏」分类标签（曾吃默认 video 被误标）。
-          source: AnkiMiningSource.game,
-          // 「自动添加书名到标签」开启时把游戏窗口标题作为标题标签（与 reader 书名 /
-          // video 番名同语义，同走 sanitizeTitleTag 清洗去重）。
-          bookTitleTag: job.addTitleTag && window.title.isNotEmpty
-              ? window.title
-              : null,
-          updateNoteId: job.updateNoteId,
-          stillFormat: job.stillFormat,
-          synchronizedClip: cover.synchronizedClip,
-          // 覆写既有卡（updateNoteId）时不新给出处：旧卡没有链接就保持没有。
-          sourceLink:
-              job.updateNoteId != null || _session.activityGameKey == null
-              ? null
-              : CardSourceLink.tryGame(gameId: _session.activityGameKey!),
-        ),
-        compression: job.compression,
-        tempDir: jobDirectory.path,
-        repo: job.repo,
-      );
-      if (mined.aborted || mined.outcome is! MineOutcome) {
+        if (mined.aborted || mined.outcome is! MineOutcome) {
+          return GalHookMiningResult(
+            failureStage: GalHookMiningFailureStage.write,
+            failureReason: mined.abortReason ?? 'scene card mining aborted',
+            sentenceAudioMissing: sentenceAudioMissing,
+            degradedToStill: degradedToStill,
+            degradedToAnimated: degradedToAnimated,
+            staleScene: job.staleScene,
+            retryWrite: retryWrite,
+          );
+        }
+        final MineOutcome outcome = mined.outcome! as MineOutcome;
+        // 制卡成功回写行模型：把该行标记为「已制卡」，供捕获工作台列表显示徽章。
+        // 幂等（markLineMined 内部去重），覆写既有卡（updateNoteId）成功同样视作已制卡。
+        //
+        // BUG-1799：连同后端回传的 note id 一起记下，这行日后才能向 Anki 复核那张卡
+        // 是否还活着（用户在 Anki 里删了就把徽章清掉）。覆写既有卡时 outcome 不带新 id，
+        // 退回本次覆写的目标 id —— 那正是这行现在对应的那张卡。
+        if (outcome.result == MineResult.success) {
+          _textService.markLineMined(
+            job.entry.id,
+            noteId: outcome.noteId ?? job.updateNoteId,
+          );
+        }
         return GalHookMiningResult(
-          failureReason: mined.abortReason ?? 'scene card mining aborted',
+          outcome: outcome,
           sentenceAudioMissing: sentenceAudioMissing,
           degradedToStill: degradedToStill,
           degradedToAnimated: degradedToAnimated,
           staleScene: job.staleScene,
+          unmappedTokens: await _unmappedTokens(
+            repo,
+            hasSentenceAudio: hasSentenceAudio,
+          ),
+          retryWrite: _writeIsRetryable(outcome.result) ? retryWrite : null,
         );
+      } finally {
+        try {
+          await jobDirectory.delete(recursive: true);
+        } catch (_) {}
       }
-      final MineOutcome outcome = mined.outcome! as MineOutcome;
-      // 制卡成功回写行模型：把该行标记为「已制卡」，供捕获工作台列表显示徽章。
-      // 幂等（markLineMined 内部去重），覆写既有卡（updateNoteId）成功同样视作已制卡。
-      //
-      // BUG-1799：连同后端回传的 note id 一起记下，这行日后才能向 Anki 复核那张卡
-      // 是否还活着（用户在 Anki 里删了就把徽章清掉）。覆写既有卡时 outcome 不带新 id，
-      // 退回本次覆写的目标 id —— 那正是这行现在对应的那张卡。
-      if (outcome.result == MineResult.success) {
-        _textService.markLineMined(
-          job.entry.id,
-          noteId: outcome.noteId ?? job.updateNoteId,
-        );
-      }
-      return GalHookMiningResult(
-        outcome: outcome,
-        sentenceAudioMissing: sentenceAudioMissing,
-        degradedToStill: degradedToStill,
-        degradedToAnimated: degradedToAnimated,
-        staleScene: job.staleScene,
-        unmappedTokens: await _unmappedTokens(
-          job.repo,
-          hasSentenceAudio: hasSentenceAudio,
-        ),
-      );
-    } finally {
-      try {
-        await jobDirectory.delete(recursive: true);
-      } catch (_) {}
     }
+
+    retryWrite = ({required BaseAnkiRepository repo}) =>
+        _finishQueue.enqueue<GalHookMiningResult>(
+          () => writeCard(retrying: true, repo: repo),
+          buildFailure: (Object error, StackTrace stack) => GalHookMiningResult(
+            failureStage: GalHookMiningFailureStage.internal,
+            failureReason: error.toString(),
+          ),
+          onError: (Object error, StackTrace stack) => ErrorLogService.instance
+              .log('GalHookMiningCoordinator.retryWrite', error, stack),
+        );
+    return writeCard(retrying: false, repo: job.repo);
   }
+
+  /// 写卡结果值不值得原样重写一次：后端没开 / 没配置 / 出错会随用户处理而变；成功、
+  /// 重复（卡已在）、进了待发队列（之后自动补发）重来结果不会变。
+  static bool _writeIsRetryable(MineResult result) => switch (result) {
+    MineResult.notConfigured || MineResult.error => true,
+    MineResult.success || MineResult.duplicate || MineResult.queued => false,
+  };
 
   /// 视频片段：从会话录制环导出 `[台词到达 - 300ms, 现在]` 的帧，与句子音频混成 mp4。
   ///
@@ -1064,7 +1136,10 @@ class _SceneJob {
 /// 包住收尾 Future 的壳。直接把 Future 当采样队列的结果会被 async 返回 / Completer
 /// 拍平，采样队列就会一直等到写卡结束——那正是要拆掉的串行。
 class _PendingSceneCard {
-  const _PendingSceneCard(this.result);
+  const _PendingSceneCard(this.result, {required this.captured});
 
   final Future<GalHookMiningResult> result;
+
+  /// 采样成功、[result] 是排队中的收尾（见 [GalHookMiningTicket.captured]）。
+  final bool captured;
 }

@@ -22,9 +22,18 @@ sealed class FushiPairV2Outcome {
 
 /// 配对成功：拿到 host 派发的 token（及可选的 host 指纹回执用于 TOFU 复核）。
 class FushiPairV2Success extends FushiPairV2Outcome {
-  const FushiPairV2Success({required this.token, this.hostFingerprint});
+  const FushiPairV2Success({
+    required this.token,
+    this.hostFingerprint,
+    this.previousCredentialProven = false,
+  });
   final String token;
   final String? hostFingerprint;
+
+  /// 调用方交来的旧凭据（[FushiPairV2Client.pair] 的 `previousCredential`）已被证明是
+  /// **这次签发者**签发的：新 host 回执了旧凭据挑战应答（b），或老 host 在签发前接受了
+  /// 它的一次带鉴权请求（a）。没交旧凭据 / 证明不了 → false（调用方按「无证据」处理）。
+  final bool previousCredentialProven;
 }
 
 /// 配对失败：machine-readable [reason]。
@@ -85,12 +94,21 @@ class FushiPairV2Client {
   /// [deviceKey] 是本机的互联设备钥匙（`interconnect_device_key.dart`）：pair/v2 上报
   /// 公钥、confirm 时用私钥签本会话。只有证明过设备钥匙的 peer 才能被 host 授予「我的
   /// 设备」资格；不传（或没有 [clientDeviceId]）= 普通配对，旧 host 忽略这两个字段。
+  ///
+  /// [previousCredential] 是本机为 [baseUrl] 这条地址存着的旧凭据（重配一条已配对的
+  /// 地址时）：结果里的 [FushiPairV2Success.previousCredentialProven] 回答「此刻在这个
+  /// 地址上应答、给本机签发新凭据的，是不是旧凭据的签发者」（拍板台
+  /// `design-b5-host-repair-evidence`）。host 在起会话响应里声明认得挑战应答时走 b：
+  /// confirm 带 `HMAC(旧凭据, 会话值)`、不发明文，验 host 的回执；老 host 走 a：
+  /// confirm（签发会作废旧凭据）之前用旧凭据做一次带鉴权请求
+  /// （[probeInterconnectCredential]），被接受即是。
   Future<FushiPairV2Outcome> pair({
     required String deviceName,
     Future<String?> Function()? pinProvider,
     String? clientDeviceId,
     String? ticketId,
     InterconnectDeviceKey? deviceKey,
+    String? previousCredential,
   }) async {
     final http.Client client = _client();
     final String? deviceId = clientDeviceId?.trim();
@@ -132,9 +150,36 @@ class FushiPairV2Client {
       if (sessionId == null || hostNonce == null) {
         return const FushiPairV2Failure('error');
       }
+      final String? previous =
+          (previousCredential != null && previousCredential.isNotEmpty)
+          ? previousCredential
+          : null;
+      final bool hostVerifiesProof =
+          startBody[FushiPairingProtocol.previousCredentialProofCapability] ==
+          true;
+      // a：老 host 认不出挑战应答，只能在它作废旧凭据（confirm 里签发）之前直接用旧
+      // 凭据问一次。新 host 不走这条，旧凭据不出本机。
+      final bool provenBeforeIssue =
+          previous != null &&
+          !hostVerifiesProof &&
+          await probeInterconnectCredential(
+            client: client,
+            baseUrl: baseUrl,
+            credential: previous,
+            timeout: timeout,
+          );
 
       final Map<String, dynamic> confirmBody = <String, dynamic>{
         'sessionId': sessionId,
+        if (previous != null && hostVerifiesProof)
+          FushiPairingProtocol.previousCredentialProofField:
+              FushiPairingProtocol.computePreviousCredentialProof(
+                credential: previous,
+                sessionId: sessionId,
+                clientNonce: clientNonce,
+                hostNonce: hostNonce,
+                fromHost: false,
+              ),
         if (key != null)
           'deviceProof': key.signPairProof(
             sessionId: sessionId,
@@ -186,9 +231,24 @@ class FushiPairV2Client {
       if (token == null || token.isEmpty) {
         return const FushiPairV2Failure('error');
       }
+      final Object? receipt =
+          confirmJson[FushiPairingProtocol.previousCredentialReceiptField];
+      final bool provenByReceipt =
+          previous != null &&
+          hostVerifiesProof &&
+          receipt is String &&
+          FushiPairingProtocol.verifyPreviousCredentialProof(
+            credential: previous,
+            sessionId: sessionId,
+            clientNonce: clientNonce,
+            hostNonce: hostNonce,
+            fromHost: true,
+            submitted: receipt,
+          );
       return FushiPairV2Success(
         token: token,
         hostFingerprint: confirmJson['hostFingerprint'] as String?,
+        previousCredentialProven: provenBeforeIssue || provenByReceipt,
       );
     } catch (e, stack) {
       // BUG-1553：分型并留痕。吞掉全部异常又不记日志，会把「证书指纹对不上」
@@ -222,5 +282,36 @@ class FushiPairV2Client {
       // 老 peer / 非 JSON body → 用 fallback。
     }
     return fallback;
+  }
+}
+
+/// 签发前取证（拍板台 `design-b5-host-repair-evidence` a）：用 [credential] 向 [baseUrl]
+/// 做一次带鉴权请求（`GET /api/capabilities`：各版本 host 都有、只读、要鉴权），host
+/// 接受（200）即证明它是这份凭据的签发者。被拒（401 / 403）、别的状态、连不上 → false，
+/// 调用方按「无证据」处理。[client] 由调用方给（v2 配对用钉扎指纹的那一个），本函数不关。
+///
+/// 只给认不出挑战应答的老 host 用：凭据以明文发到此刻在这个地址上应答的机器，与本机
+/// 平时同步发给这条地址的凭据相同，不多泄露；新 host 走挑战应答（b），不发明文。
+Future<bool> probeInterconnectCredential({
+  required http.Client client,
+  required String baseUrl,
+  required String credential,
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  if (credential.isEmpty) return false;
+  try {
+    final http.Response resp = await client
+        .get(
+          Uri.parse('$baseUrl/api/capabilities'),
+          headers: <String, String>{
+            'Authorization':
+                'Basic ${base64Encode(utf8.encode('hibiki:$credential'))}',
+          },
+        )
+        .timeout(timeout);
+    return resp.statusCode == 200;
+  } catch (e, stack) {
+    engineLog.log('PairV2Client.probeCredential:$baseUrl', e, stack);
+    return false;
   }
 }

@@ -114,7 +114,7 @@ function load() {
     addEventListener() {}, postMessage() {}, innerWidth: 1200, innerHeight: 800,
     matchMedia: () => ({ matches: false }), getSelection: () => null,
   };
-  const ctx = vm.createContext({
+  const ctx = vm.createContext({ FUSHI_SETTINGS_MANIFEST: require('./settings-manifest.js'),
     document, window, URL,
     console: { log() {}, warn() {}, error() {} },
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},

@@ -169,7 +169,7 @@ fi
   cat SHA256SUMS
 )
 
-if ldd "$output_dir/bin/${bundled_dlls[0]}" | grep -qi '/mingw64/'; then
+if grep -qi '/mingw64/' < <(ldd "$output_dir/bin/${bundled_dlls[0]}"); then
   echo "Unexpected MSYS2 runtime dependency:" >&2
   ldd "$output_dir/bin/${bundled_dlls[0]}" | grep -i '/mingw64/' >&2
   exit 1

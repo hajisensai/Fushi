@@ -1,0 +1,12 @@
+## BUG-5996 · dist_worker_watch_test 只在 wight-win 上红 5 条（Killed 作业通知写进 stderr、HUP 后 141、孤儿判不出）
+- **报告**：2026-12-09（PR #5048 的 dist 验证 `20261209-165900-fb42` batch 16；self-mac、本机 Windows 复跑都绿）
+- **真实性**：✅ 真红，develop 上既有，非 #5048 引入。同一套件在 `origin/develop`（`3849946746`）上用 `dart tool/dist_test.dart --workers=wight-win test/tools/dist_worker_watch_test.dart` 跑，同样 5 条红、断言原文相同（`.codex-test/dist/20261209-172031-958b`，`DIST TEST VERDICT: FAILED`，44 条执行）。#5048 没改 `worker_watch.sh` / `worker_slot.sh`；HUP 那条的 runner 不调 `wp_exit`、stdout 接 `/dev/null`，与 #5048 给退出行加字段无关。
+  - 停滞两条（`dist_worker_watch_test.dart:246`、`:262`）：期望 stderr 末行是 `stalled: prepare ...`，实得 `worker_watch.sh: line 95|102: <pid> Killed "$@"`——bash 对被 SIGKILL 收掉的后台作业打的作业通知，写在脚本自己的 stderr 上、排在 `stalled:` 之后。
+  - HUP 一条（`:395`）：期望 `runner=143`，实得 `runner=141`。推测同一机制：trap 里 `wp_kill` 以 KILL 收掉 `sleep 300` 后，bash 的 `Killed` 通知写向已关的会话 stderr，主 shell 吃 SIGPIPE 以 141 退出，trap 的 `exit 143` 没走到。
+  - 孤儿两条（`:1312`、`:1379`）：`worker_slot.sh take` 的 stdout 为空，没认出孤儿。
+- **根因**：
+  - 作业通知（已验证现象、机器差异的原因为推测）：`fushi/tool/dist_test/worker_proc.sh:470-492` `wp_kill` 在 Git Bash 上对自己的后台子进程先 `taskkill.exe //F`（`:488`）再 `kill -KILL`（`:492`）。taskkill 先到时 msys 进程以普通退出码结束，bash 不出通知（本机 Git Bash 5.3.15 实测 `wait` 得 0、无通知）；`kill -KILL` 先到时子进程死于信号，bash 在下一次回收时往**脚本自己的 stderr** 写 `Killed` 行。wight-win 上明显后者先到（该机跑这个套件 6 分钟，权重 1 分钟，慢约 5 倍，推测是时序差）。stderr 是会话、调度器读它的末行定原因（`distWorkerSaidStalled`），会话断了时这行又变成 SIGPIPE。与 `wp_wait`（`worker_proc.sh` 里为 bash 3.2 的 `Terminated: 15` 通知加的 `2>/dev/null`）是同一类：shell 的作业通知漏进工作的 stderr；`wp_wait` 只堵了 `wait` 这一处，`wp_kill` 之后的回收点没堵。
+  - 孤儿（推测，未能在 wight-win 上取证：shim 拒绝任意命令）：Windows 上判孤儿只靠 `fushi/tool/dist_test/worker_slot.sh:254` `win_table` 调 `powershell.exe Get-CimInstance Win32_Process`；取不到（空输出）时 `win_in_session`（`:267` `win_table || return 0`）一律当「在会话里」，什么也不收，stdout 为空，与现象一致。wight-win 的 `fushitest` 账户下 CIM 查询失败 / 超时 / 被策略拦是最可能的原因。
+- **[ ] ① 未修复** — 方向：`wp_kill` 收掉自己的后台作业后在 `2>/dev/null` 下回收（或收之前 `disown`），让「收掉的作业不出通知」在一处成立，所有调用点（watch 的 `give_up`、各 trap、`wp_stop`）一起受益；孤儿判定在 `win_table` 取不到时应在 stderr 明说「无法判定」而不是静默当成在会话里，再到 wight-win 上查 CIM 失败原因。
+- **[ ] ② 未加自动化测试** — 现有 5 条用例在 wight-win 上已能复现；修时补一条不依赖时序的用例（强制 `kill -KILL` 先到，断言 stderr 不出 `Killed`、HUP 场景退 143）。
+- **备注**：wight-win 的 bash 版本未取到（shim `error: rejected request`）。本 BUG 在修好前会让任何落到 wight-win 的 `dist_worker_watch_test.dart` 批次红，dist 汇总里显示为「only red on wight-win」。

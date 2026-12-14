@@ -6,6 +6,7 @@ import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.
     show readFontFamilyNameSync;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcArchiveFormat;
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
@@ -307,9 +308,7 @@ class FontDownloadService {
     File archiveFile, {
     String? overrideName,
   }) async {
-    final Directory work = await Directory.systemTemp.createTemp(
-      'fushi-font-archive-',
-    );
+    final Directory work = await createScratchTemp('fushi-font-archive-');
     try {
       final Directory unpacked = Directory(p.join(work.path, 'fonts'));
       await _archiveUnpacker.extract(

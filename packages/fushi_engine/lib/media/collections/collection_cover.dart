@@ -22,16 +22,18 @@ List<String> collectionOwnCoverCandidates(
   MediaCollectionRow collection,
   Iterable<MediaImageRow>? images,
 ) => <String>[
-  if (collection.coverPath case final String own when own.isNotEmpty) own,
+  if (rootRegistry.tryResolveNullable(collection.coverPath)
+      case final String own)
+    own,
   if (collectionDiscCoverPath(images) case final String disc) disc,
 ];
 
 /// 该合集的原盘竖版盘面图路径（[MediaImageKind.discCover]），没有为 null。
 String? collectionDiscCoverPath(Iterable<MediaImageRow>? images) {
   for (final MediaImageRow row in images ?? const <MediaImageRow>[]) {
-    if (row.kind == MediaImageKind.discCover.dbValue && row.path.isNotEmpty) {
-      return row.path;
-    }
+    if (row.kind != MediaImageKind.discCover.dbValue) continue;
+    // 解析不了（来源已删、宿主没有该根）= 文件不在，看下一张。
+    if (rootRegistry.tryResolve(row.path) case final String local) return local;
   }
   return null;
 }
@@ -68,14 +70,17 @@ Future<void> applyScrapedCollectionCover(
     collectionId,
   );
   if (current == null) return;
-  final String? own = current.coverPath;
+  final String? own = rootRegistry.tryResolveNullable(current.coverPath);
   if (own != null && !await generated.isUnmodifiedGeneratedArtifact(own)) {
     return;
   }
-  final String? next = await collectionHasDiscCover(db, collectionId)
+  // 认身份在逻辑路径上比（列值解析成本机文本再比，文本形态随宿主而变）。
+  final StoredPath? next = await collectionHasDiscCover(db, collectionId)
       ? null
-      : scrapedCoverPath;
-  if (next != own) await db.updateMediaCollectionCoverPath(collectionId, next);
+      : rootRegistry.toStoredNullable(scrapedCoverPath);
+  if (next != current.coverPath) {
+    await db.updateMediaCollectionCoverPath(collectionId, next);
+  }
 }
 
 /// 登记原盘竖版盘面图之后调用：`coverPath` 里未被改动的刮削生成图退出自有层
@@ -91,7 +96,7 @@ Future<bool> yieldGeneratedCollectionCoverToDiscCover(
   final MediaCollectionRow? collection = await db.getMediaCollectionById(
     collectionId,
   );
-  final String? own = collection?.coverPath;
+  final String? own = rootRegistry.tryResolveNullable(collection?.coverPath);
   if (own == null || own.isEmpty) return false;
   if (!await collectionHasDiscCover(db, collectionId)) return false;
   if (!await (generated ?? DatabaseSidecarGeneratedArtifactChecker(db))

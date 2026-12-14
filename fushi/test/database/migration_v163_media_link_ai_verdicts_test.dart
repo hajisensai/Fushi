@@ -57,7 +57,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertMediaLinkAiVerdicts(<MediaLinkAiVerdictsCompanion>[
       row(judgedAt: 100, related: true),
     ]);

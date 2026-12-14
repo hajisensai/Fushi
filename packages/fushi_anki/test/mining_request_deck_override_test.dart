@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // 「高级制卡」卡组覆盖：用户在对话框里为**这一张卡**挑的卡组随 fields map 的
 // `miningOverrides` 键走到后端（与 BUG-2605 allowDuplicate 同一先例）。这里钉死：
@@ -121,7 +122,7 @@ Future<(MineOutcome, List<String>)> _mineViaAnkiDroid(
   AnkiSettings settings,
   String rawPayloadJson,
 ) async {
-  const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+  const MethodChannel channel = FushiChannels.anki;
   final List<String> addedDecks = <String>[];
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(channel, (MethodCall call) async {

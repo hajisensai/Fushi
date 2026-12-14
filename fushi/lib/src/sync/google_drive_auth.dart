@@ -65,7 +65,7 @@ class GoogleDriveAuth {
   // 安装型应用（installed-app / PKCE）的 OAuth 凭据按 Google 设计属于非机密
   // 信息，会编译进二进制（见 HBK-AUDIT-072）。client_id 是公开标识，硬编码可接受
   // （与 Dropbox/OneDrive 后端一致）；client secret 虽同属非机密，但 GitGuardian
-  // 会扫描告警，故真值移到 gitignored 的 google_oauth_secret.dart，仅作默认值引用，
+  // 会扫描告警，故真值放在不入库（.gitignore）的 google_oauth_secret.dart，仅作默认值引用，
   // 既不入库也不需每次构建带 flag。两者均保留 --dart-define 覆盖能力。
   static const _oauthClientId = String.fromEnvironment(
     'GOOGLE_OAUTH_CLIENT_ID',
@@ -77,8 +77,9 @@ class GoogleDriveAuth {
     defaultValue: kGoogleOAuthClientSecret,
   );
 
-  // The committed default in google_oauth_secret.dart / its .example.dart. A
-  // build that still carries this value has no real desktop OAuth secret, so the
+  // The placeholder older copies of google_oauth_secret.dart carried (the
+  // template now holds an empty string, rejected the same way). A build that
+  // still carries this value has no real desktop OAuth secret, so the
   // token exchange would fail with `invalid_client` 401 — but only AFTER the
   // user completed the browser consent flow. We detect it up front to fail fast
   // with an actionable message instead (TODO-045).

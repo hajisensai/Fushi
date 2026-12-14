@@ -428,10 +428,11 @@ class MangaRenderManifest {
         <String, Map<String, Object?>>{};
     for (final Object? l in lines) {
       final MangaRenderedLine? line = MangaRenderedLine.fromJson(l);
-      if (line == null) continue;
+      // fromJson 只认对象形状的行：非 null 时 l 必是 Map，这里按型取、不强转。
+      if (line == null || l is! Map) continue;
       parsed.add(line);
       final Map<String, Object?> extra = _unknownKeys(
-        l! as Map<Object?, Object?>,
+        l,
         kMangaRenderedLineKeys,
       );
       if (extra.isNotEmpty) lineExtras[line.lineId] = extra;

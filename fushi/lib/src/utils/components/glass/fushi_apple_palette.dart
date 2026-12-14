@@ -149,17 +149,19 @@ class FushiAppleColors extends ThemeExtension<FushiAppleColors> {
 
 /// 当前主题的 Apple 系统色；非玻璃设计系统下按 [ColorScheme] 现算一份
 /// （调用方不必判空）。
-FushiAppleColors appleColorsOf(BuildContext context) {
-  final ThemeData theme = Theme.of(context);
-  return theme.extension<FushiAppleColors>() ??
-      FushiAppleColors.of(
-        theme.colorScheme.brightness,
-        appleAccentFrom(
-          theme.colorScheme.primary,
-          theme.colorScheme.brightness,
-        ),
-      );
-}
+FushiAppleColors appleColorsOf(BuildContext context) =>
+    appleColorsOfTheme(Theme.of(context));
+
+/// [appleColorsOf] 的主题版：没有 BuildContext 的装配点（卡面 / 外挂窗口配色、
+/// `fushiStyleBySkinTheme` 的 Apple 构造）按 [ThemeData] 取 Apple 系统色。主题上
+/// 挂没挂 Apple 色板只在组件层判，功能页不读 `extension<FushiAppleColors>()`
+/// （判 null 等于判皮肤，皮肤分支外泄守卫计数）。
+FushiAppleColors appleColorsOfTheme(ThemeData theme) =>
+    theme.extension<FushiAppleColors>() ??
+    FushiAppleColors.of(
+      theme.colorScheme.brightness,
+      appleAccentFrom(theme.colorScheme.primary, theme.colorScheme.brightness),
+    );
 
 /// 「恒深色」的 Apple 系统色：漫画阅读器 chrome、视频控件、页图上的空状态这类
 /// 永远压在黑底 / 画面上的控件层，不随 app 亮暗换色——浅色 app 里照样要深色档

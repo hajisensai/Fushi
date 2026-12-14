@@ -12,6 +12,7 @@ import 'package:fushi_engine/srs/srs_builtin.dart' show kSrsBuiltinFushiCardKey;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:test/test.dart';
 import '../../../packages/fushi_engine/test/srs/support/srs_raw_sql.dart';
 
@@ -43,7 +44,7 @@ void main() {
         core: storage.core,
         profileUid: uid!,
         deviceId: 'audit',
-        engine: null,
+        engine: FfiFsrsEngine.create(),
         fallbackRolloverHour: () => 4,
         styles: SrsStyleStore(
           SrsStyleStore.directoryFor(Directory(support!), uid),

@@ -8,7 +8,6 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
-import 'package:fushi_engine/media/video/subtitle/opensubtitles_default_key.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/app_user_agent.dart';
 
@@ -124,8 +123,14 @@ class OpenSubtitlesConfig {
 
   final String apiKey;
 
-  /// CI-provided application identity; mutable for isolated client tests.
-  static String embeddedApiKey = kBuiltinOpenSubtitlesApiKey;
+  /// The host app's bundled application identity (never a user credential).
+  ///
+  /// The engine holds no baked secret: the app installs its CI-provided key at
+  /// startup (`installBakedOpenSubtitlesKey` in the fushi app, reading the
+  /// untracked `opensubtitles_secret.dart`). Hosts that bundle none -- the
+  /// headless server, tests -- keep the empty default, which means "no
+  /// built-in key". Mutable so isolated client tests can set it.
+  static String embeddedApiKey = '';
 
   /// Keep [apiKey] as the user's override so exports never copy the app key.
   String get effectiveApiKey {

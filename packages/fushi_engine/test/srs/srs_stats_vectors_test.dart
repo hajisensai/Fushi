@@ -73,6 +73,20 @@ final class _FakeRwkv implements SrsRwkvScheduling {
   }) async => _scores(cards);
 
   @override
+  Future<List<List<double>>?> currentRetrievabilityAt(
+    List<SrsRwkvCandidate> cards, {
+    required List<int> atMs,
+  }) async {
+    final List<List<double>> out = <List<double>>[];
+    for (final int at in atMs) {
+      final List<double>? r = await currentRetrievability(cards, nowMs: at);
+      if (r == null) return null;
+      out.add(r);
+    }
+    return out;
+  }
+
+  @override
   Future<void> onAnswered(String cardId, SrsReviewLog log) async {}
 
   @override
@@ -307,7 +321,6 @@ void main() {
         for (final (String, String) e in load.decks)
           <Object?>[e.$2, (await load.cardIdsInDeck(e.$1))..sort()],
       ],
-      'retrievabilityAvailable': d.retrievabilityAvailable,
     };
     if (!write) {
       // FSRS 卡（不按回忆率）的可提取度：只核对有没有值与取值范围（见文件头）；其余逐值。

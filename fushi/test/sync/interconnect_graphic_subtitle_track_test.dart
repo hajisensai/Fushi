@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/interconnect_graphic_subtitle_export.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -14,6 +15,7 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/graphic_subtitle_track_export.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 回传图形字幕整轨（`GET /api/library/videos/<id>/graphicsubtitle`）：
 /// host 有原文件，在本机抽好那一条字幕轨回传几百 KB；client 不为字幕把整片再读一遍。
@@ -112,7 +114,7 @@ Future<InterconnectSyncBackend> _buildBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String url, String tok) async => true,
   );
@@ -145,18 +147,25 @@ void main() {
   Future<List<int>> bytesOf(HttpClientResponse res) =>
       res.fold<List<int>>(<int>[], (List<int> a, List<int> b) => a..addAll(b));
 
-  setUp(() async {
-    setFfmpegBackendForTesting(_TrackListingFfmpeg());
-    exporter = _RecordingExporter();
-    server = FushiSyncServer(
+  // 抽取实现在装配时定死：「没接」= 另一份装配的 host。
+  Future<void> startServer({bool withExporter = true}) async {
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('gfx_srv').path,
       port: 0,
       token: token,
       allowLan: false,
       libraryService: _FakeLibraryService(),
-    )..graphicSubtitleTrackExporter = exporter.call;
+
+      graphicSubtitleTrackExporter: withExporter ? exporter.call : null,
+    );
     await server.start();
     base = 'http://127.0.0.1:${server.port}';
+  }
+
+  setUp(() async {
+    setFfmpegBackendForTesting(_TrackListingFfmpeg());
+    exporter = _RecordingExporter();
+    await startServer();
   });
 
   tearDown(() async {
@@ -250,24 +259,46 @@ void main() {
       await failed.drain<void>();
     });
 
-    test('没注入抽取实现 → 501，能力位 videoGraphicSubtitleTrack 跟着走', () async {
-      Future<Object?> capability() async {
-        final HttpClientResponse res = await get('/api/capabilities');
-        final Map<String, dynamic> json =
-            jsonDecode(utf8.decode(await bytesOf(res))) as Map<String, dynamic>;
-        return (json['liveLibrary']
-            as Map<String, dynamic>)['videoGraphicSubtitleTrack'];
-      }
+    test(
+      '没注入抽取实现 → 功能没装（表回 404 not_available），能力位 videoGraphicSubtitleTrack 同源',
+      () async {
+        Future<Object?> capability() async {
+          final HttpClientResponse res = await get('/api/capabilities');
+          final Map<String, dynamic> json =
+              jsonDecode(utf8.decode(await bytesOf(res)))
+                  as Map<String, dynamic>;
+          return (json['liveLibrary']
+              as Map<String, dynamic>)['videoGraphicSubtitleTrack'];
+        }
 
-      expect(await capability(), isTrue);
-      server.graphicSubtitleTrackExporter = null;
-      expect(await capability(), isFalse);
-      final HttpClientResponse res = await get(
-        '/api/library/videos/$encodedId/graphicsubtitle?embeddedStreamIndex=1',
-      );
-      expect(res.statusCode, 501);
-      await res.drain<void>();
-    });
+        expect(await capability(), isTrue);
+        await server.stop();
+        await startServer(withExporter: false);
+        expect(await capability(), isFalse);
+        final HttpClientResponse res = await get(
+          '/api/library/videos/$encodedId/graphicsubtitle?embeddedStreamIndex=1',
+        );
+        // 能力位与路由读同一份功能声明：没装由端点表回 404 `not_available`，不是 handler 自己的 501。
+        expect(res.statusCode, 404);
+        expect(
+          (jsonDecode(utf8.decode(await bytesOf(res))) as Map)['error'],
+          'not_available',
+        );
+        // 方法不对：表回 405，不落进视频子树的 handler。
+        final HttpClient c = HttpClient();
+        addTearDown(c.close);
+        final HttpClientRequest post = await c.postUrl(
+          Uri.parse(
+            '$base/api/library/videos/$encodedId/graphicsubtitle'
+            '?embeddedStreamIndex=1',
+          ),
+        );
+        post.headers.set('authorization', auth());
+        final HttpClientResponse wrongMethod = await post.close();
+        expect(wrongMethod.statusCode, 405);
+        await wrongMethod.drain<void>();
+      },
+    );
   });
 
   group('InterconnectSyncBackend 取整轨（client 端）', () {
@@ -284,13 +315,13 @@ void main() {
         _FakeLibraryService.videoId,
         payload,
         embeddedStreamIndex: 2,
-        episodeIndex: 1,
+        episodeIndex: HostEpisodeIndex(1),
       );
       await backend.getRemoteVideoGraphicSubtitleTrackHeader(
         _FakeLibraryService.videoId,
         header,
         embeddedStreamIndex: 2,
-        episodeIndex: 1,
+        episodeIndex: HostEpisodeIndex(1),
       );
       expect(payload.readAsBytesSync(), <int>[0x50, 0x47, 9, 9]);
       expect(header.readAsStringSync(), '{"codec":"dvd_subtitle"}');
@@ -301,7 +332,8 @@ void main() {
     });
 
     test('老 host / 没接入抽取 → 抛错（调用方退回边播边记）', () async {
-      server.graphicSubtitleTrackExporter = null;
+      await server.stop();
+      await startServer(withExporter: false);
       final InterconnectSyncBackend backend = await _buildBackend(
         base: base,
         token: token,
@@ -337,7 +369,7 @@ void main() {
       final Completer<void> gate = Completer<void>();
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
@@ -383,7 +415,7 @@ void main() {
       int runs = 0;
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
@@ -418,7 +450,7 @@ void main() {
     test('解码不了的编码 → GraphicSubtitleTrackExportUnsupported（端点 415）', () {
       final InterconnectGraphicSubtitleExporter exporter =
           InterconnectGraphicSubtitleExporter(
-            cacheDir: Directory('${cache.path}/c'),
+            locateExportDirectory: () async => Directory('${cache.path}/c'),
             extract:
                 ({
                   required String videoPath,
@@ -460,10 +492,10 @@ void main() {
       ).readAsStringSync();
       expect(
         RegExp(
-          r'\.\.graphicSubtitleTrackExporter\s*=\s*InterconnectGraphicSubtitleExporter\(',
+          r'graphicSubtitleTrackExporter:\s*HostProvided<GraphicSubtitleTrackExporter>\(\s*InterconnectGraphicSubtitleExporter\(',
         ).hasMatch(src),
         isTrue,
-        reason: '没注入时无头服务端对 /graphicsubtitle 回 501，远端图形字幕没有逐句时间',
+        reason: '没注入时无头服务端的 /graphicsubtitle 是「没装」（404），远端图形字幕没有逐句时间',
       );
     });
 
@@ -471,10 +503,27 @@ void main() {
       final String src = File(
         'lib/src/sync/fushi_server_controller.dart',
       ).readAsStringSync();
-      expect(src.contains('exportGraphicSubtitleTrackForInterconnect'), isTrue);
+      // 缺省值是 app 那一份导出器（引擎的 InterconnectGraphicSubtitleExporter，与
+      // 无头服务端同一个类），导出缓存落登记的区域。
+      final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
       expect(
-        src.contains(
-          '..graphicSubtitleTrackExporter = _graphicSubtitleTrackExporter',
+        flat,
+        contains(
+          'graphicSubtitleTrackExporter ?? _appGraphicSubtitleExporter.export',
+        ),
+      );
+      expect(
+        flat,
+        contains(
+          '_appGraphicSubtitleExporter = InterconnectGraphicSubtitleExporter( '
+          'locateExportDirectory: () => '
+          'AppPaths.areaDirectory(EngineStorageArea.graphicSubTracks), )',
+        ),
+      );
+      expect(
+        flat.contains(
+          'graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>( '
+          '_graphicSubtitleTrackExporter, )',
         ),
         isTrue,
       );

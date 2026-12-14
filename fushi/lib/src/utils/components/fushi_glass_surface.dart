@@ -148,7 +148,7 @@ class FushiGlassSurface extends StatelessWidget {
     final Color fill = base.withValues(
       alpha: fushiGlassFillOpacity(brightness),
     );
-    if (glassMaterialOf(context) == FushiGlassMaterial.liquid) {
+    if (glassMaterialOf(context).usesShader) {
       return _buildLiquid(fill);
     }
     final ImageFilter blur = ImageFilter.blur(
@@ -199,5 +199,56 @@ class FushiGlassSurface extends StatelessWidget {
     );
     if (uniform && radius > 0) return glass;
     return ClipRRect(borderRadius: borderRadius, child: glass);
+  }
+}
+
+/// 浮在内容上的小面板（歌词页的音画同步 / 字号 / 速度面板）的外框，两套设计系统：
+///
+/// - 默认：[FushiGlassSurface]，圆角 Apple 22 / M3E 28；
+/// - [FushiFloatingPanelSurface.elevated]：带投影的高一层面板，圆角 Apple 26 /
+///   M3E 对话框档（[FushiBorderRadius.dialog]），投影 Apple 更深更散（32% / 28）、
+///   M3E 18% / 16；底色 Apple 取分组二级底（secondaryGroupedBackground），M3E 取令牌
+///   默认面（M3 对话框色阶）。
+class FushiFloatingPanelSurface extends StatelessWidget {
+  const FushiFloatingPanelSurface({super.key, required this.child})
+    : elevated = false;
+
+  const FushiFloatingPanelSurface.elevated({super.key, required this.child})
+    : elevated = true;
+
+  final Widget child;
+  final bool elevated;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool apple = isGlassDesign(context);
+    if (!elevated) {
+      return FushiGlassSurface(
+        borderRadius: BorderRadius.all(Radius.circular(apple ? 22 : 28)),
+        child: child,
+      );
+    }
+    final BorderRadius radius = apple
+        ? const BorderRadius.all(Radius.circular(26))
+        : FushiBorderRadius.dialog;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: apple ? 0.32 : 0.18),
+            blurRadius: apple ? 28 : 16,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: FushiGlassSurface(
+        borderRadius: radius,
+        baseColor: apple
+            ? appleColorsOf(context).secondaryGroupedBackground
+            : null,
+        child: child,
+      ),
+    );
   }
 }

@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
 import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_download_session.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -141,13 +142,18 @@ void main() {
     test('一句话 → 候选（推荐在前）→ choose → confirm 才下载', () async {
       final _FakeBackend backend = _FakeBackend(<String>['甲', '乙', '丙']);
       final List<String> acquired = <String>[];
+      final Map<String, ProcessLocalId> taskIds = <String, ProcessLocalId>{};
+      final ProcessLocalTable<String> tasks = ProcessLocalTable<String>('t');
       final CtlMediaAcquisitionSession session = CtlMediaAcquisitionSession(
         domain: AiMediaAcquisitionDomain.manga,
         ai: _fakeAi(),
         backends: <MediaAcquisitionBackend>[backend],
         acquire: (MediaAcquisitionCandidate c) async {
           acquired.add(c.id);
-          return CtlMediaAcquireOutcome(started: true, taskId: 't-${c.id}');
+          return CtlMediaAcquireOutcome(
+            started: true,
+            taskId: taskIds[c.id] = tasks.put(c.id),
+          );
         },
       );
       addTearDown(session.close);
@@ -186,7 +192,7 @@ void main() {
       );
       expect(acquired, unorderedEquals(<String>['f:1', 'f:2']));
       expect(_candidates(done).first['status'], 'started');
-      expect(_candidates(done).first['taskId'], 't-f:1');
+      expect(_candidates(done).first['taskId'], taskIds['f:1']!.value);
       expect(_candidates(done)[1]['status'], 'idle');
     });
 
@@ -247,7 +253,8 @@ void main() {
     });
 
     test('cancel 停止搜索并取消已起的可取消任务', () async {
-      final List<String> cancelled = <String>[];
+      final List<ProcessLocalId> cancelled = <ProcessLocalId>[];
+      final ProcessLocalId started = ProcessLocalTable<String>('t').put('task');
       final CtlMediaAcquisitionSession session = CtlMediaAcquisitionSession(
         domain: AiMediaAcquisitionDomain.novel,
         ai: _fakeAi(picks: const <String>[]),
@@ -255,7 +262,7 @@ void main() {
           _FakeBackend(<String>['甲']),
         ],
         acquire: (MediaAcquisitionCandidate c) async =>
-            const CtlMediaAcquireOutcome(started: true, taskId: 't9'),
+            CtlMediaAcquireOutcome(started: true, taskId: started),
         cancelTask: cancelled.add,
       );
       addTearDown(session.close);
@@ -269,7 +276,7 @@ void main() {
       await _until(session, (Map<String, Object?> v) => v['busy'] == false);
 
       await session.act(<String, Object?>{'type': 'cancel'});
-      expect(cancelled, <String>['t9']);
+      expect(cancelled, <ProcessLocalId>[started]);
       expect(session.snapshot()['stage'], 'cancelled');
     });
   });
@@ -327,7 +334,7 @@ void main() {
       Map<String, Object?> body = const <String, Object?>{},
     }) async {
       final CtlRoute route = routes['$method $pattern']!;
-      final Object? result = await route.handler(
+      final Object? result = await route.invoke(
         CtlCall(
           method: method,
           path: pattern,
@@ -346,6 +353,7 @@ void main() {
       routes = <String, CtlRoute>{
         for (final CtlRoute r in buildAiDownloadCtlRoutes(
           OpContext(ref: _NoRef(), focusMainWindow: () async {}),
+          gates: OpGates.fake(),
           open: (CtlAiDownloadFeature feature) async {
             if (feature == CtlAiDownloadFeature.video) {
               final _FakeVideoSession s = _FakeVideoSession();
@@ -520,6 +528,70 @@ void main() {
               ),
         ),
       );
+    });
+  });
+
+  group('开会话路由上声明的门（发现页「AI 下载」同一组）', () {
+    Map<String, CtlRoute> routesWith(OpGates gates, List<String> opened) =>
+        <String, CtlRoute>{
+          for (final CtlRoute r in buildAiDownloadCtlRoutes(
+            OpContext(ref: _NoRef(), focusMainWindow: () async {}),
+            gates: gates,
+            open: (CtlAiDownloadFeature feature) async {
+              opened.add(feature.name);
+              throw const HostAssistantUnavailable('no_provider');
+            },
+          ))
+            '${r.method} ${r.pattern}': r,
+        };
+
+    Future<Object?> start(Map<String, CtlRoute> routes, Object? domain) =>
+        routes['POST /api/admin/ai-download/sessions']!.invoke(
+          CtlCall(
+            method: 'POST',
+            path: '/api/admin/ai-download/sessions',
+            body: <String, Object?>{'domain': domain, 'text': 'x'},
+          ),
+        );
+
+    test('AI 模块关着：小说 / 漫画 / 游戏会话回既有那一句 422，不开会话', () async {
+      final List<String> opened = <String>[];
+      final Map<String, CtlRoute> routes = routesWith(
+        OpGates.fake(moduleOn: (ModuleId m) => m != ModuleId.ai),
+        opened,
+      );
+      for (final String domain in <String>['novel', 'manga', 'game']) {
+        await expectLater(
+          start(routes, domain),
+          throwsA(
+            isA<CtlFailure>()
+                .having((CtlFailure f) => f.status, 'status', 422)
+                .having((CtlFailure f) => f.code, 'code', 'rejected')
+                .having(
+                  (CtlFailure f) => f.message,
+                  'message',
+                  kCtlAiDownloadDisabledMessage,
+                ),
+          ),
+        );
+      }
+      expect(opened, isEmpty);
+    });
+
+    test('参数先验：种类写错先回 400；视频会话的门归它的组合根', () async {
+      final List<String> opened = <String>[];
+      final Map<String, CtlRoute> routes = routesWith(
+        OpGates.fake(moduleOn: (ModuleId m) => m != ModuleId.ai),
+        opened,
+      );
+      await expectLater(
+        start(routes, 'music'),
+        throwsA(
+          isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
+        ),
+      );
+      await expectLater(start(routes, 'video'), throwsA(isA<CtlFailure>()));
+      expect(opened, <String>['video']);
     });
   });
 }

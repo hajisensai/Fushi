@@ -18,7 +18,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -27,6 +26,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/camera_ocr_photo.dart';
 import 'package:fushi/src/floating_ball/desktop_system_ball_assets.dart';
 import 'package:fushi/src/utils/components/accent_logo_image.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/floating_ball/floating_ball_channel.dart';
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
@@ -38,13 +38,15 @@ import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_recognition_cancellation.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_text_block.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart'
-    show OverlayMiningHandler, screenOcrOverlayMiningHandler;
-import 'package:fushi/src/lookup/global_lookup_channel.dart';
+    show
+        OverlayMiningHandler,
+        ScreenOcrFramePick,
+        screenOcrOverlayMiningHandler;
+import 'package:fushi/src/lookup/main_window_excursion.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
-import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ai/agent/ai_agent_ui_context.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
@@ -68,7 +70,7 @@ import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart' show ProfileRow;
+import 'package:fushi_core/fushi_core.dart' show ProfileRow, computeWithRoots;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart'
@@ -281,7 +283,10 @@ bool floatingBallSystemActionAvailable(
 
 /// 桌面系统球动作落到的执行面：全局查词覆盖窗与主窗。宿主只决定「哪颗按钮走
 /// 哪条路、参数按什么单位交出去」，测试替换本类来钉住这层分发。
-class DesktopSystemBallActionTarget {
+///
+/// 收起 / 放回查词卡、记下 / 放回主窗、拉主窗到前台这几样借主窗的原生面继承自
+/// [MainWindowExcursionPort]（截屏识字框选截图经 [runMainWindowExcursion] 借主窗）。
+class DesktopSystemBallActionTarget extends MainWindowExcursionPort {
   const DesktopSystemBallActionTarget();
 
   /// 全局查词覆盖窗此刻能不能接查词（平台支持且启动过）。
@@ -300,6 +305,7 @@ class DesktopSystemBallActionTarget {
     GlobalLookupPhysicalPlacement? physicalPlacement,
     OverlayMiningHandler? miningHandler,
     Future<CrossAppAudioSnapshot?>? sentenceAudio,
+    OverlayExcursionContext? excursion,
   }) => GlobalLookupController.instance.lookupText(
     text,
     sentence: sentence,
@@ -307,10 +313,20 @@ class DesktopSystemBallActionTarget {
     physicalPlacement: physicalPlacement,
     miningHandler: miningHandler,
     sentenceAudio: sentenceAudio,
+    excursion: excursion,
   );
 
-  /// 收起覆盖窗里开着的查词卡（截屏前收起，免得它被截进图里；退出冻结层时收起）。
-  Future<void> dismissLookup() => GlobalLookupChannel.hide();
+  /// 在覆盖窗里查一段没有被点字位置的整段文字（剪贴板）：卡片顶部源文本条显示全文、
+  /// 点字原地重查；参数与 [GlobalLookupController.lookupWholeText] 同义。
+  Future<bool> lookupWholeText(
+    String text, {
+    GlobalLookupPhysicalPlacement? physicalPlacement,
+    Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  }) => GlobalLookupController.instance.lookupWholeText(
+    text,
+    physicalPlacement: physicalPlacement,
+    sentenceAudio: sentenceAudio,
+  );
 
   /// 识别一张截图：[engine] 是宿主按截屏识字引擎设置解析出的识别器（本机模型
   /// [LocalScreenOcr] / 设备自带 / [GoogleLensScreenOcr]，见 [resolveScreenOcrEngine]）；
@@ -343,9 +359,6 @@ class DesktopSystemBallActionTarget {
     BuildContext context, {
     required GoogleLensDisclosureScene scene,
   }) => ensureGoogleLensDisclosure(context, scene: scene);
-
-  Future<void> bringMainWindowToFront() =>
-      DesktopLookupService.instance.bringMainWindowToFront();
 }
 
 /// 最近一次起球闭包（[_AppFloatingBallHostState._syncSystemBall]）的 Future。
@@ -385,7 +398,7 @@ class AppFloatingBallHost extends ConsumerStatefulWidget {
 }
 
 class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<AppFloatingBallHost> {
   /// 此刻挂着的宿主。原生回调是进程级、只装一次的（[FloatingBallChannel.installHandler]），
   /// 宿主 State 却会重建（例如新手引导结束换掉整棵树）：回调要是直接绑某个 State 的
   /// 方法，重建后就打到已销毁的那个上（`ref` 抛 deactivated widget）。一律经这里
@@ -443,7 +456,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   /// Android 画中画中：Fushi 只剩小窗，应用外球不让位。
   bool _inPictureInPicture = false;
-  StreamSubscription<bool>? _pictureInPictureSub;
 
   /// 最近一次下发给原生的「让位」值（null = 当前这颗原生球还没下发过）。
   bool? _sentSystemBallYield;
@@ -493,29 +505,30 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     super.initState();
     _current = this;
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     _lifecycle =
         WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     if (Platform.isAndroid) {
       _inPictureInPicture = AndroidPictureInPicture.isActive;
-      _pictureInPictureSub = AndroidPictureInPicture.modeChanges.listen((
-        bool active,
-      ) {
-        _inPictureInPicture = active;
-        _pushSystemBallYield();
-      });
+      ownSubscription(
+        AndroidPictureInPicture.modeChanges.listen((bool active) {
+          _inPictureInPicture = active;
+          _pushSystemBallYield();
+        }),
+      );
     }
-    _registry.addListener(_onChanged);
-    pendingExternalLookup.addListener(_onChanged);
-    pendingOpenLookupPage.addListener(_onChanged);
-    pendingCameraOcr.addListener(_onChanged);
-    pendingClipboardLookup.addListener(_onChanged);
-    pendingSync.addListener(_onChanged);
-    pendingOpenAi.addListener(_onChanged);
-    pendingProfileSwitch.addListener(_onChanged);
-    pendingSystemOcrSetup.addListener(_onChanged);
-    feedbackWindowCaptureActive.addListener(_onChanged);
+    listenTo(_registry, _onChanged);
+    listenTo(pendingExternalLookup, _onChanged);
+    listenTo(pendingOpenLookupPage, _onChanged);
+    listenTo(pendingCameraOcr, _onChanged);
+    listenTo(pendingClipboardLookup, _onChanged);
+    listenTo(pendingSync, _onChanged);
+    listenTo(pendingOpenAi, _onChanged);
+    listenTo(pendingProfileSwitch, _onChanged);
+    listenTo(pendingSystemOcrSetup, _onChanged);
+    listenTo(feedbackWindowCaptureActive, _onChanged);
     // 「图标跟随主题色」开关一变，桌面系统球球面要重画。
-    appLogoFollowsAccent.addListener(_onLogoTintChanged);
+    listenTo(appLogoFollowsAccent, _onLogoTintChanged);
     if (Platform.isIOS ||
         Platform.isAndroid ||
         isDesktopSystemBallPlatform ||
@@ -567,7 +580,13 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     // 「截屏识字」全局快捷键（反馈 vTpcneuvAm）与应用外球的同名按钮共用这条桌面
     // 截屏 OCR：没有球可锚，截光标所在的显示器（原生 anchor 为空时的约定）。
     if (isDesktopSystemBallPlatform) {
-      GlobalLookupController.instance.screenOcrHandler = _screenOcrFromHotKey;
+      final GlobalLookupController lookup = GlobalLookupController.instance;
+      lookup.screenOcrHandler = _screenOcrFromHotKey;
+      onTeardown(() {
+        if (lookup.screenOcrHandler == _screenOcrFromHotKey) {
+          lookup.screenOcrHandler = null;
+        }
+      }, slot: #screenOcrHandler);
     }
     // 处理器（同步装上）先于首次查询：查询在路上时原生若推来新方向，两条消息
     // 按发出顺序到达，不会被后到的旧值盖掉，也不会因为还没处理器而丢。
@@ -581,24 +600,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     if (identical(_current, this)) _current = null;
     unawaited(_screenOcrLocal?.dispose());
     _screenOcrLens?.close();
-    WidgetsBinding.instance.removeObserver(this);
-    unawaited(_pictureInPictureSub?.cancel());
-    _registry.removeListener(_onChanged);
-    pendingExternalLookup.removeListener(_onChanged);
-    pendingOpenLookupPage.removeListener(_onChanged);
-    pendingCameraOcr.removeListener(_onChanged);
-    pendingClipboardLookup.removeListener(_onChanged);
-    pendingSync.removeListener(_onChanged);
-    pendingOpenAi.removeListener(_onChanged);
-    pendingProfileSwitch.removeListener(_onChanged);
-    pendingSystemOcrSetup.removeListener(_onChanged);
-    feedbackWindowCaptureActive.removeListener(_onChanged);
-    appLogoFollowsAccent.removeListener(_onLogoTintChanged);
     _prefs?.removeListener(_onPrefsChanged);
-    final GlobalLookupController lookup = GlobalLookupController.instance;
-    if (lookup.screenOcrHandler == _screenOcrFromHotKey) {
-      lookup.screenOcrHandler = null;
-    }
     // 还在路上的起球闭包作废。
     _systemGeneration++;
     super.dispose();
@@ -998,7 +1000,11 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         if (target.overlayLookupAvailable) {
           // 原生报来的球矩形是屏幕物理像素：走物理像素通道，不能当逻辑像素再乘
           // 主窗 DPR（spec 2026-09-30「原生 → Dart」）。
-          await target.lookupText(
+          //
+          // 应用外仍走覆盖窗、不抢前台，并带跨应用句子音频（拍板
+          // design-cross-app-audio-desktop）；整段文字走覆盖窗的整句路径（拍板
+          // design-clipboard-overlay-whole）：卡片顶部源文本条显示全文，点字原地重查。
+          await target.lookupWholeText(
             text,
             physicalPlacement: anchor == null
                 ? null
@@ -1007,9 +1013,9 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
             sentenceAudio: CrossAppAudioCapture.instance.snapshot(),
           );
         } else {
-          // 全局查词没开：退回主窗里的查词弹窗。
+          // 全局查词没开：退回主窗，与应用内剪贴板同一条整句路径（源文本条显示全文）。
           await target.bringMainWindowToFront();
-          FloatingLyricLookupNotifier.instance.requestLookup(text, 0);
+          _lookupWholeText(text);
         }
       case 'screen_ocr':
         await _desktopScreenOcr(anchor);
@@ -1071,6 +1077,11 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     }
     // 开着的查词卡会被截进图里，而且它挡着的字点不到。
     await target.dismissLookup();
+    // 反馈 6RETmKY1TH：冻结层要抢一次前台（收 Esc），框选截图还要把主窗拉到前台；
+    // 趁现在记下主窗摆在哪儿、用户正在用哪个程序，框完放回去。
+    final MainWindowPresentation? presentation = await target
+        .captureMainWindowPresentation();
+    if (!mounted) return;
     // 反馈 Eemf0HOZhj（macOS 4K 屏截屏识字要一分钟以上才出行框）：分段计时记进
     // 诊断日志，下一份反馈能直接看出时间花在截图 / 传图还是识别上。
     final Stopwatch captureClock = Stopwatch()..start();
@@ -1108,6 +1119,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     final _DesktopScreenOcrSession session = _DesktopScreenOcrSession(
       screen,
       png,
+      presentation,
     );
     _desktopOcr = session;
     final int captureMs = captureClock.elapsedMilliseconds;
@@ -1147,7 +1159,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         kSystemOcrModelUnavailableReason => t.floating_ball_ocr_model_missing,
         _ => t.floating_ball_ocr_failed,
       };
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       message = t.floating_ball_ocr_failed;
     }
@@ -1289,7 +1301,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
             ? t.floating_ball_ocr_model_missing
             : t.floating_ball_ocr_failed,
       };
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       return <String, Object?>{'message': t.floating_ball_ocr_failed};
     } finally {
@@ -1426,27 +1438,49 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
           ),
           sentenceContext: lookup.sentence,
           sentenceAudio: sentenceAudio,
-          pickFrame: _pickDesktopScreenOcrCardFrame,
+          pickFrame: (ScreenOcrCardImage source) =>
+              _pickDesktopScreenOcrCardFrame(source, session.presentation),
+        ),
+        // 反馈 uEnwXmBIR0：卡上「编辑例句后制卡」借主窗前先收冻结层（它盖满屏幕、会挡住
+        // 主窗），主窗状态与用户前台用冻结层抢前台之前记下的那份。
+        excursion: OverlayExcursionContext(
+          presentation: session.presentation,
+          prepare: () async {
+            if (!identical(_desktopOcr, session)) return;
+            _desktopOcr = null;
+            await FloatingBallChannel.stopScreenOcr();
+          },
         ),
       ),
     );
   }
 
   /// 拍板 EuOLprw_dV（选 b）：桌面截屏识字「制卡时框选截图」。冻结层与查词卡都是盖在
-  /// 最上层的原生窗口，框选页在主窗里：先收起两者、把主窗拉到前台，再用导航器的
-  /// context 推框选页（宿主与 Navigator 平级）。截图字节已在 [source] 里，收起冻结层
-  /// 不丢图。返回 null = 用户放弃 / 主窗不可用，这张卡不制。
-  Future<MiningRequestOverrides?> _pickDesktopScreenOcrCardFrame(
+  /// 最上层的原生窗口，框选页在主窗里：先关冻结层、收起查词卡、把主窗拉到前台，再用
+  /// 导航器的 context 推框选页（宿主与 Navigator 平级）。截图字节已在 [source] 里，
+  /// 关冻结层不丢图。返回 null = 用户放弃 / 主窗不可用，这张卡不制。
+  ///
+  /// 反馈 6RETmKY1TH：拉前台只是框选那一会儿要用。框选页一返回（制卡、放弃都算）就把
+  /// 主窗放回 [presentation] 记下的位置（托盘 / 最小化 / 原样），前台还给截屏识字前
+  /// 用户在用的程序，查词卡放回原位、制卡结果照常在卡上说——不再让 Fushi 停在前台。
+  /// 卡收不起来时退回关卡，主窗也就留在前台说结果（[ScreenOcrFramePick.reportOutcomeOnHost]）。
+  Future<ScreenOcrFramePick?> _pickDesktopScreenOcrCardFrame(
     ScreenOcrCardImage source,
+    MainWindowPresentation? presentation,
   ) async {
-    final DesktopSystemBallActionTarget target = desktopSystemBallActionTarget;
     _desktopOcr = null;
     await FloatingBallChannel.stopScreenOcr();
-    await target.dismissLookup();
-    await target.bringMainWindowToFront();
-    final BuildContext? navigatorContext = _navigatorContext;
-    if (navigatorContext == null || !navigatorContext.mounted) return null;
-    return pickScreenOcrCardFrame(navigatorContext, source);
+    final MainWindowExcursionResult<MiningRequestOverrides> picked =
+        await runMainWindowExcursion<MiningRequestOverrides>(
+          port: desktopSystemBallActionTarget,
+          navigatorContext: () => _navigatorContext,
+          presentation: presentation,
+          body: (BuildContext context) =>
+              pickScreenOcrCardFrame(context, source),
+        );
+    final MiningRequestOverrides? frame = picked.value;
+    if (frame == null) return null;
+    return ScreenOcrFramePick(frame, reportOutcomeOnHost: !picked.cardRestored);
   }
 
   /// 冻结层被 Esc / 右键 / 关闭钮关掉（原生已关层、已恢复球）。
@@ -1569,7 +1603,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       final String? current = pendingExternalLookup.value;
       if (current == null) return;
       pendingExternalLookup.value = null;
-      FloatingLyricLookupNotifier.instance.requestLookup(current, 0);
+      _lookupWholeText(current);
     });
   }
 
@@ -1598,7 +1632,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       builder: (BuildContext context) => const _ManualLookupDialog(),
     );
     if (word == null || word.trim().isEmpty) return;
-    FloatingLyricLookupNotifier.instance.requestLookup(word.trim(), 0);
+    _lookupWholeText(word.trim());
   }
 
   Future<void> _clipboardLookup() async {
@@ -1608,7 +1642,17 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       _toast(t.floating_ball_clipboard_empty);
       return;
     }
-    FloatingLyricLookupNotifier.instance.requestLookup(text, 0);
+    _lookupWholeText(text);
+  }
+
+  /// 没有「被点字位置」的整段文字（剪贴板、深链、手输）统一的查词入口：交给主窗
+  /// 查词页，源文本条显示全文、从头查并可点字重查。
+  ///
+  /// 不得再用 `FloatingLyricLookupNotifier.requestLookup(text, 0)`：那条路径按下标
+  /// 0 分词，只查首词、不显示全文（反馈 fHVNnONskc）；守卫见
+  /// `floating_ball_whole_text_lookup_guard_test.dart`。
+  void _lookupWholeText(String text) {
+    ref.read(appProvider).queueExternalLookup(text);
   }
 
   /// 立即同步：与设置页「立即同步」同一个入口，重入（已有同步在跑）、三种结果的
@@ -1626,7 +1670,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
   Future<({List<ProfileRow> profiles, int activeId})> _profileChoices() async {
     final ProfileRepository repo = ref.read(profileRepositoryProvider);
     return (
-      profiles: await repo.getAllProfiles(),
+      profiles: await repo.getListedProfiles(),
       activeId: await repo.getActiveProfileId(),
     );
   }
@@ -1810,7 +1854,10 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       return;
     }
     if (photo == null) return; // 用户在相机里取消。
-    final Uint8List? bytes = await compute(normalizeCameraOcrPhoto, photo);
+    final Uint8List? bytes = await computeWithRoots(
+      normalizeCameraOcrPhoto,
+      photo,
+    );
     if (bytes == null) {
       _toast(t.floating_ball_ocr_failed);
       return;
@@ -1837,7 +1884,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         _toast(t.floating_ball_ocr_failed);
       }
       return;
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       _toast(t.floating_ball_ocr_failed);
       return;
@@ -1974,13 +2021,13 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   @override
   Widget build(BuildContext context) {
+    // 挂在根组件的正常界面里（初始化完成后才建），偏好已装载。
     final AppModel appModel = ref.watch(appProvider);
-    if (!appModel.isInitialised) return const SizedBox.shrink();
     final PreferencesRepository prefs = appModel.prefsRepo;
     _syncSystemBallAppearance(
       Theme.of(context).colorScheme,
-      eink: isEinkTheme(context) || appModel.einkMode,
-      animate: !appModel.einkMode && fushiMotionEnabled(context),
+      eink: isEinkTheme(context) || appModel.themeNotifier.einkMode,
+      animate: !appModel.themeNotifier.einkMode && fushiMotionEnabled(context),
     );
     _attachPrefs(prefs);
     _flushExternalLookup();
@@ -2061,8 +2108,10 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
               actions: actions,
               dock: ReaderFloatingBallDock.decode(prefs.floatingBallDock),
               verticalFraction: prefs.floatingBallVerticalFraction,
-              animate: !appModel.einkMode,
+              animate: !appModel.themeNotifier.einkMode,
               showLabels: prefs.floatingBallShowLabels,
+              ballSize: prefs.floatingBallSize,
+              idleOpacity: prefs.floatingBallIdleOpacity,
               onDockChanged: (ReaderFloatingBallDock dock, double fraction) {
                 unawaited(prefs.setFloatingBallPosition(dock.id, fraction));
               },
@@ -2174,7 +2223,11 @@ String _rectSummary(Rect rect) =>
     '${rect.right.round()},${rect.bottom.round()}]';
 
 class _DesktopScreenOcrSession {
-  _DesktopScreenOcrSession(this.screen, this.png);
+  _DesktopScreenOcrSession(this.screen, this.png, this.presentation);
+
+  /// 截屏识字开始前主窗的呈现状态与用户前台（反馈 6RETmKY1TH）：框选截图临时拉起
+  /// 主窗后据此放回。null = 平台给不出，框完不动主窗。
+  final MainWindowPresentation? presentation;
 
   /// 那块显示器的屏幕矩形（物理像素、左上原点）；截图像素 + 它的左上 = 屏幕坐标。
   final Rect screen;

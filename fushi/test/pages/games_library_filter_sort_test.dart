@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
@@ -22,9 +21,9 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiFloatingChromeBar;
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellActionsSlot, FushiShellTitleScope;
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/test_platform_services.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
 import '../helpers/shell_layout.dart';
 
 /// 游戏库页工具条守卫（契约 §4.1）：搜索命中、排序切换、状态筛选三条真实用户路径。
@@ -217,7 +216,7 @@ void main() {
 
     // 筛选偏好持久化（下次进页面还在）。
     final GalgameLibraryView saved = GalgameLibraryView.decode(
-      appModel.galgameLibraryView,
+      appModel.prefsRepo.galgameLibraryView,
     );
     expect(saved.status, GalgamePlayStatus.playing);
   });
@@ -293,12 +292,17 @@ void main() {
     navKey.currentState!.pop();
     await tester.pumpAndSettle();
     expect(cardTitle('贝塔物语'), findsNothing);
-    // 设计稿「游戏 · 库」GA9：「管理合集」收进页头恒外露的「⋯」。
-    await tester.tap(find.byKey(const ValueKey<String>('games-library-more')));
-    await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('library_collection_manage')),
+    // 「管理合集」是页头「⋯」的项：宽度够时平铺成独立图标钮（同一个 key，
+    // ce67e5539f2「有空间就展开」），放不下才在「⋯」菜单里。1600 宽下应已平铺。
+    final Finder manage = find.byKey(
+      const ValueKey<String>('library_collection_manage'),
     );
+    expect(manage, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('games-library-more')),
+      findsNothing,
+    );
+    await tester.tap(manage);
     await tester.pumpAndSettle();
 
     final Finder row = find.byKey(

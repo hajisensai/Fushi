@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -79,9 +80,11 @@ void main() {
         equals(p.join(dataRoot.path, 'documents')),
       );
       expect(paths.supportRoot.path, equals(p.join(dataRoot.path, 'support')));
-      // temp 永远走系统临时目录，不接管到 dataRoot 下。
+      // temp 不接管到 dataRoot 下。桌面端它是专属临时根（D5）：path_provider 给的是全系统
+      // 共享的临时目录，Fushi 不直接往里写。
       expect(paths.tempRoot.path, isNot(startsWith(dataRoot.path)));
-      expect(paths.tempRoot.path, equals(fakeTemp.path));
+      expect(paths.tempRoot.path, equals(scratchRootDirectory().path));
+      expect(paths.tempRoot.path, isNot(equals(fakeTemp.path)));
     });
 
     test(

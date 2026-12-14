@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// 反馈 0rvPl6s6tR：歌词模式没碰屏幕也会「自动对齐中断、弹出跟随音频」。根因是「免判窗口（150 ms）之外的
 /// scroll 一律算用户手动滚」——设备忙时自动跟随那一帧的 scroll 事件迟到、视口变化 / 重排钳位也发 scroll，
@@ -36,6 +37,7 @@ AudioCue _cue(int i) => AudioCue()
   ..audioFileIndex = 0;
 
 String _doc() => LyricsModeHtml.generate(
+  documentId: 1,
   cues: <AudioCue>[_cue(0), _cue(1)],
   currentIndex: 0,
   backgroundColor: 'transparent',
@@ -84,6 +86,7 @@ const document = {addEventListener(type, fn) {
 function fire(type, e) { for (const fn of listeners[type] || []) fn(e || {}); }
 const diag = [];
 const window = {flutter_inappwebview: {callHandler(name, ...args) { diag.push([name, ...args]); }}};
+${webViewEventBridgeScript()}
 let clock = 10000;
 const performance = {now: () => clock};
 var _lyProgUntil = 0, _lyBrowsing = false, _lyPlaying = true;

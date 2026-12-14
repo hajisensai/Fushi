@@ -40,6 +40,8 @@ extension _VideoStudyStats on _VideoFushiPageState {
   /// 本视频的今日 / 累计（统一事实面，身份 = 学习统计身份 [_studyStatsIdentity]：
   /// 与时钟 `mediaKey`、查词 / 制卡计数的 `bookKey` 同一个键）。
   Future<ReaderBookStatTotals> _loadVideoStatTotals() async {
+    // 窗口按激活配置的历法；await 之前取（页面关掉后 ref 不再可读）。
+    final StatCalendar calendar = ref.read(activeStatCalendarProvider);
     final String key = _studyStatsIdentity.bookKey;
     final StatFacts facts = await loadStatFacts(
       appModel.database,
@@ -56,7 +58,7 @@ extension _VideoStudyStats on _VideoFushiPageState {
       counters: facts.counters.lookupCounters,
       bookKey: key,
       title: _title,
-      now: DateTime.now(),
+      window: StatWindow(DateTime.now(), calendar),
     );
   }
 

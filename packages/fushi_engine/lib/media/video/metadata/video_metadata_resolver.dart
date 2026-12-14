@@ -17,9 +17,9 @@ import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart';
-import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/metadata/tmdb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 enum VideoMetadataResolutionStatus {
   matched,
@@ -93,9 +93,10 @@ class VideoMetadataResolution {
   /// 不能把后者也说成严格匹配（BUG-4894）。
   final bool strictMatches;
 
-  /// 标题搜索链跑完、一条结果都没有，而且没有任何一家失败：真正搜过的源
-  /// 全部查无，其余源只是没配置（没发请求）。鉴权失败 / 坏响应 / 临时故障都让
-  /// 它为 false——那些是「没搜成」，不是「搜了没有」。
+  /// 结论来自**标题搜索链**、而且是查无：真正搜过的源全部查无（其余源只是没
+  /// 配置、没发请求，见 `VideoMetadataResolver._mergeUnmatched`）。此时 [status]
+  /// 必是 [VideoMetadataResolutionStatus.notFound]；反过来不成立——已确认 / 显式
+  /// id 直取不到也是 notFound，但那不是「搜了没有」，换标题重搜没有意义。
   final bool searchedWithoutResult;
 
   /// [VideoMetadataResolutionStatus.providerUnavailable] 的两种来源要分开：
@@ -148,7 +149,9 @@ class VideoMetadataProviderRegistry {
       language: locale,
       followOriginalLanguage: followOriginalLanguage,
       xmlCacheDirectory: () async => Directory(
-        p.join((await enginePaths.supportRootDirectory()).path, 'anidb_anime'),
+        EngineStorageArea.anidbAnime.pathUnder(
+          (await enginePaths.supportRootDirectory()).path,
+        ),
       ),
     ),
     MalVideoMetadataProvider(
@@ -230,13 +233,13 @@ class VideoMetadataResolver {
     // 都不精确才把候选合并交人工确认（旧行为是主源一歧义就截止，TMDB 永远
     // 不被询问，后台任务于是把整条记成待确认）。
     final List<VideoMetadataResolution> ambiguous = <VideoMetadataResolution>[];
-    final List<VideoMetadataResolution> failures = <VideoMetadataResolution>[];
-    bool searchedEmpty = false;
-    bool searchFailed = false;
+    // 链上每一家没给出候选的结论，按询问顺序；[asked] 是其中真正发过请求的。
+    final List<VideoMetadataResolution> unmatched = <VideoMetadataResolution>[];
+    final List<VideoMetadataResolution> asked = <VideoMetadataResolution>[];
     for (final VideoMetadataProviderKind kind in request.providerChain) {
       final VideoMetadataProvider? provider = registry.provider(kind);
       if (provider == null || !provider.isAvailable) {
-        failures.add(
+        unmatched.add(
           VideoMetadataResolution(
             status: VideoMetadataResolutionStatus.providerUnavailable,
             providerKind: kind,
@@ -255,44 +258,57 @@ class VideoMetadataResolver {
         case VideoMetadataResolutionStatus.ambiguous:
           ambiguous.add(resolved);
         case VideoMetadataResolutionStatus.notFound:
-          searchedEmpty = true;
-          failures.add(resolved);
         case VideoMetadataResolutionStatus.providerUnavailable:
-          searchFailed = true;
-          failures.add(resolved);
+          unmatched.add(resolved);
+          asked.add(resolved);
       }
     }
     if (ambiguous.isNotEmpty) return _mergeAmbiguous(ambiguous);
-    final bool exhausted = searchedEmpty && !searchFailed;
-    if (failures.length == 1) {
-      final VideoMetadataResolution single = failures.single;
+    return _mergeUnmatched(unmatched: unmatched, asked: asked);
+  }
+
+  /// 标题搜索链上没有一家给出候选时的结论，**只由配置好的源决定**：
+  ///
+  /// * 没配置的可选资料源不算出错——它没被问到，对结论没有发言权；
+  /// * 问到的源全都明确答「查无」→ 查无（[VideoMetadataResolutionStatus.notFound]），
+  ///   哪怕链上还有别的源只是没配置；
+  /// * 问到的源里有一家请求失败 / 不可达 / 被限流 → 资料源不可用（那一家恢复后
+  ///   可能命中，不能说成查无）；
+  /// * 一家都没配置（[asked] 为空）→ 资料源不可用：根本没搜过。
+  ///
+  /// [unmatched] 是整条链的逐家结论（含没配置的，只进 `reason` 供诊断）。
+  static VideoMetadataResolution _mergeUnmatched({
+    required List<VideoMetadataResolution> unmatched,
+    required List<VideoMetadataResolution> asked,
+  }) {
+    final String? reason = unmatched.length == 1
+        ? unmatched.single.reason
+        : unmatched
+              .map(
+                (VideoMetadataResolution result) =>
+                    '${result.providerKind?.name}: ${result.reason}',
+              )
+              .join('; ');
+    if (asked.isEmpty) {
       return VideoMetadataResolution(
-        status: single.status,
-        providerKind: single.providerKind,
-        reason: single.reason,
-        transient: single.transient,
-        searchedWithoutResult: exhausted,
+        status: VideoMetadataResolutionStatus.providerUnavailable,
+        providerKind: unmatched.last.providerKind,
+        reason: reason,
       );
     }
+    final bool searchFailed = asked.any(
+      (VideoMetadataResolution result) =>
+          result.status == VideoMetadataResolutionStatus.providerUnavailable,
+    );
     return VideoMetadataResolution(
-      searchedWithoutResult: exhausted,
-      status:
-          failures.any(
-            (VideoMetadataResolution result) =>
-                result.status ==
-                VideoMetadataResolutionStatus.providerUnavailable,
-          )
+      status: searchFailed
           ? VideoMetadataResolutionStatus.providerUnavailable
           : VideoMetadataResolutionStatus.notFound,
-      providerKind: failures.last.providerKind,
-      reason: failures
-          .map(
-            (VideoMetadataResolution result) =>
-                '${result.providerKind?.name}: ${result.reason}',
-          )
-          .join('; '),
-      // 链上任一家是临时故障，它恢复后重试就可能命中。
-      transient: failures.any((VideoMetadataResolution r) => r.transient),
+      searchedWithoutResult: !searchFailed,
+      providerKind: asked.last.providerKind,
+      reason: reason,
+      // 问到的任一家是临时故障，它恢复后重试就可能命中。
+      transient: asked.any((VideoMetadataResolution r) => r.transient),
     );
   }
 

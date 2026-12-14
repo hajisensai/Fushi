@@ -6,11 +6,11 @@ void main() {
   /// 假分词器：记下起点，按「从起点起的最长前缀 ∈ [dict]」回报，否则单个字。
   ({
     List<int> starts,
-    String Function({required String text, required int index}) scan,
+    Future<String> Function({required String text, required int index}) scan,
   })
   fakeScanner(Set<String> dict) {
     final List<int> starts = <int>[];
-    String scan({required String text, required int index}) {
+    Future<String> scan({required String text, required int index}) async {
       starts.add(index);
       final String rest = text.substring(index);
       for (int len = rest.length; len > 0; len--) {
@@ -24,55 +24,62 @@ void main() {
     return (starts: starts, scan: scan);
   }
 
-  test('点英文单词中间的字母：从词首起查', () {
+  test('点英文单词中间的字母：从词首起查', () async {
     final fake = fakeScanner(<String>{'world'});
     expect(
-      lookupWordAtIndex('hello world', 8, wordFromIndex: fake.scan),
+      await lookupWordAtIndex('hello world', 8, wordFromIndex: fake.scan),
       'world',
     );
     expect(fake.starts, <int>[6]);
   });
 
-  test('词典没有这个词：用整个单词，不退化成单个字母', () {
+  test('词典没有这个词：用整个单词，不退化成单个字母', () async {
     final fake = fakeScanner(<String>{});
     expect(
-      lookupWordAtIndex('hello world', 8, wordFromIndex: fake.scan),
+      await lookupWordAtIndex('hello world', 8, wordFromIndex: fake.scan),
       'world',
     );
   });
 
-  test('匹配到短语时用短语', () {
+  test('匹配到短语时用短语', () async {
     final fake = fakeScanner(<String>{'look forward to', 'look'});
     expect(
-      lookupWordAtIndex('I look forward to it', 3, wordFromIndex: fake.scan),
+      await lookupWordAtIndex(
+        'I look forward to it',
+        3,
+        wordFromIndex: fake.scan,
+      ),
       'look forward to',
     );
   });
 
-  test('重音字母（含 NFD 组合符）算同一个词', () {
+  test('重音字母（含 NFD 组合符）算同一个词', () async {
     final fake = fakeScanner(<String>{});
     expect(
-      lookupWordAtIndex('un café noir', 6, wordFromIndex: fake.scan),
+      await lookupWordAtIndex('un café noir', 6, wordFromIndex: fake.scan),
       'café',
     );
     const String nfd = 'un café noir';
-    expect(lookupWordAtIndex(nfd, 4, wordFromIndex: fake.scan), 'café');
+    expect(await lookupWordAtIndex(nfd, 4, wordFromIndex: fake.scan), 'café');
   });
 
-  test('日文：起点就是被点的字，原样交给分词器', () {
+  test('日文：起点就是被点的字，原样交给分词器', () async {
     final fake = fakeScanner(<String>{'晴れ'});
-    expect(lookupWordAtIndex('今日は晴れ', 3, wordFromIndex: fake.scan), '晴れ');
+    expect(await lookupWordAtIndex('今日は晴れ', 3, wordFromIndex: fake.scan), '晴れ');
     expect(fake.starts, <int>[3]);
   });
 
-  test('英日混排：日文后紧跟的英文词首不越过日文', () {
+  test('英日混排：日文后紧跟的英文词首不越过日文', () async {
     final fake = fakeScanner(<String>{});
-    expect(lookupWordAtIndex('これはapple', 5, wordFromIndex: fake.scan), 'apple');
+    expect(
+      await lookupWordAtIndex('これはapple', 5, wordFromIndex: fake.scan),
+      'apple',
+    );
   });
 
-  test('越界返回空串', () {
+  test('越界返回空串', () async {
     final fake = fakeScanner(<String>{});
-    expect(lookupWordAtIndex('abc', -1, wordFromIndex: fake.scan), '');
-    expect(lookupWordAtIndex('abc', 3, wordFromIndex: fake.scan), '');
+    expect(await lookupWordAtIndex('abc', -1, wordFromIndex: fake.scan), '');
+    expect(await lookupWordAtIndex('abc', 3, wordFromIndex: fake.scan), '');
   });
 }

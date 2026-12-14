@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/downloads/apple/apple_download_task_row.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
@@ -6,15 +7,16 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/media/downloads/download_page_skin.dart';
 
 /// 任务卡的状态色调（M3E：下载中 primary、暂停中性、完成 tertiary、出错 error
 /// tonal；Apple 落到强调色 / 系统绿 / 系统红 / 次级灰）。
@@ -79,26 +81,8 @@ FushiCardTone downloadTaskCardTone(DownloadTaskTone tone) => switch (tone) {
 };
 
 /// 状态色调 → 强调色（进度条 / 状态字）。
-Color downloadTaskToneColor(BuildContext context, DownloadTaskTone tone) {
-  if (isGlassDesign(context)) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    return switch (tone) {
-      DownloadTaskTone.active => apple.accent,
-      DownloadTaskTone.paused => apple.secondaryLabel,
-      DownloadTaskTone.completed => apple.success,
-      DownloadTaskTone.error => apple.destructive,
-      DownloadTaskTone.neutral => apple.accent,
-    };
-  }
-  final ColorScheme cs = Theme.of(context).colorScheme;
-  return switch (tone) {
-    DownloadTaskTone.active => cs.primary,
-    DownloadTaskTone.paused => cs.outline,
-    DownloadTaskTone.completed => cs.tertiary,
-    DownloadTaskTone.error => cs.error,
-    DownloadTaskTone.neutral => cs.primary,
-  };
-}
+Color downloadTaskToneColor(BuildContext context, DownloadTaskTone tone) =>
+    DownloadPageSkin.of(context).toneColor(context, tone);
 
 /// 任务行在所属分段组里的位置（M3E segmented list：组首尾大圆角、中间小圆角、
 /// 行间 2px 缝；Apple inset grouped 行间无缝）。
@@ -280,9 +264,7 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
     final Widget badge = _buildBadge(context, tone);
     if (widget.coverUrl?.trim().isNotEmpty != true) return badge;
     final Color toneColor = downloadTaskToneColor(context, tone);
-    final Color ring = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : Theme.of(context).colorScheme.surfaceContainerLow;
+    final Color ring = DownloadPageSkin.of(context).coverDotRing(context);
     // 小海报右下角一枚状态色点：色块徽标让位给海报后，状态色仍一眼可辨。
     return Stack(
       clipBehavior: Clip.none,
@@ -312,11 +294,8 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
     DownloadTaskTone tone,
     double? progress,
   ) {
-    final ThemeData theme = Theme.of(context);
     final TextStyle base = context.fushiType.labelMedium.tabular.copyWith(
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).secondaryLabel
-          : theme.colorScheme.onSurfaceVariant,
+      color: FushiRoleColors.of(context).secondaryLabel,
     );
     final Color toneColor = downloadTaskToneColor(context, tone);
     const String dot = '  ·  ';
@@ -426,8 +405,36 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
     return Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: children);
   }
 
+  /// Apple（方案 A）：同一份数据画成 inset 分组行（[AppleDownloadTaskRow]），
+  /// 展开态、菜单派发与 M3E 卡共用本 State。
+  Widget _buildApple(BuildContext context) => AppleDownloadTaskRow(
+    taskId: widget.taskId,
+    title: widget.title,
+    status: widget.status,
+    subtitle: widget.subtitle,
+    progress: widget.progress,
+    leading: widget.leading,
+    tone: widget.tone ?? DownloadTaskTone.neutral,
+    metrics: widget.metrics,
+    quickAction: widget.quickAction,
+    menuActions: widget.menuActions,
+    method: widget.method,
+    externalSource: widget.externalSource,
+    summary: widget.summary,
+    coverUrl: widget.coverUrl,
+    details: widget.details,
+    expanded: _expanded,
+    onToggleExpanded: _toggle,
+    onMenuAction: _dispatchMenuAction,
+  );
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => _buildApple(context),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final DownloadTaskTone tone = widget.tone ?? DownloadTaskTone.neutral;
     final double? progress = widget.progress?.clamp(0, 1).toDouble();
@@ -437,9 +444,7 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
       context,
     );
     final BorderRadius radius = segment == null
-        ? (isGlassDesign(context)
-              ? fushiGroupedItemRadius(context, 0, 1)
-              : FushiM3eShape.cardRadius)
+        ? (FushiM3eShape.cardRadius)
         : fushiGroupedItemRadius(context, segment.index, segment.count);
     final Widget disclosure = _expanded
         ? Padding(

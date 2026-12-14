@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 
@@ -35,6 +36,9 @@ class BookCatalogException implements Exception {
 }
 
 /// 书目源返回的一本书（各源解析器的共同输出）。
+/// 书目条目的形态（AniList `format`）：弹窗据此写明候选是轻小说还是漫画。
+enum BookCatalogFormat { novel, manga, manhwa, manhua, oneShot }
+
 class BookCatalogRecord {
   const BookCatalogRecord({
     required this.id,
@@ -54,6 +58,7 @@ class BookCatalogRecord {
     this.bannerUrl,
     this.pageUrl,
     this.isAdult = false,
+    this.format,
   });
 
   /// 源内 id：AniList media id / ISBN-13（openBD、NDL、楽天）/ iTunes trackId 或 collectionId。
@@ -96,6 +101,9 @@ class BookCatalogRecord {
   /// 源站详情页。
   final String? pageUrl;
   final bool isAdult;
+
+  /// 形态（轻小说 / 漫画 / 韩漫 / 国漫 / 短篇）；源不区分时为 null。
+  final BookCatalogFormat? format;
 }
 
 // ---------------------------------------------------------------------------
@@ -215,7 +223,8 @@ class BookCatalogHttp {
     if (!throttle) return;
     final Duration interval = kBookCatalogMinIntervals[host] ?? Duration.zero;
     if (interval <= Duration.zero) return;
-    final DateTime now = DateTime.now();
+    // 时刻经 [clock] 读（同 `DlsiteClient._reserveSlot`）。
+    final DateTime now = clock.now();
     final DateTime? last = _lastStart[host];
     final DateTime start = (last == null || now.difference(last) >= interval)
         ? now

@@ -8,6 +8,7 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 /// PR #2258 审查问题 1 / 2 的回归：「我的设备」资格绑定在**单次配对会话**上，并且必须有
 /// 设备私钥签名证明。
@@ -34,26 +35,26 @@ void main() {
     registrations = <FushiPairedPeerRegistration>[];
     chooseOwner = true;
     final Set<String> tokens = <String>{};
-    server =
-        FushiSyncServer(
-            syncDataDir: tempDir.path,
-            port: 0,
-            token: 'shared-token',
-            allowLan: true,
-          )
-          ..onPairRequest = ((FushiPairRequest r) async {
-            approvals.add(r);
-            final FushiPairOwnerDeviceGrant? grant = r.ownerDeviceGrant;
-            if (grant != null) grant.granted = chooseOwner;
-            return true;
-          })
-          ..onPairPinGenerated = ((FushiPairSession _) => shownPin)
-          ..lanRequiresPinProvider = (() async => lanRequiresPin)
-          ..onPeerPaired = ((FushiPairedPeerRegistration reg) async {
-            registrations.add(reg);
-            tokens.add(reg.token);
-          })
-          ..pairedPeerTokensProvider = (() async => tokens);
+    server = partialSyncServer(
+      syncDataDir: tempDir.path,
+      port: 0,
+      token: 'shared-token',
+      allowLan: true,
+
+      onPairRequest: ((FushiPairRequest r) async {
+        approvals.add(r);
+        final FushiPairOwnerDeviceGrant? grant = r.ownerDeviceGrant;
+        if (grant != null) grant.granted = chooseOwner;
+        return true;
+      }),
+      onPairPinGenerated: ((FushiPairSession _) => shownPin),
+      lanRequiresPinProvider: (() async => lanRequiresPin),
+      onPeerPaired: ((FushiPairedPeerRegistration reg) async {
+        registrations.add(reg);
+        tokens.add(reg.token);
+      }),
+      pairedPeerTokensProvider: (() async => tokens),
+    );
     await server.start();
   }
 

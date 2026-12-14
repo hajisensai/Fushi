@@ -45,7 +45,7 @@
 ///
 /// 分类表与计数循环只有一份，在 Rust（`native/fushi_compute/src/parse.rs`，表由
 /// `native/fushi_compute/tool/gen_study_char_table.dart` 按上面四条规则生成）。这里
-/// 只是 FFI 外壳，**没有 Dart 回退**：原生库缺失时 [countStudyChars] 抛 `FushiComputeUnavailableError`。
+/// 只是 FFI 外壳，**没有 Dart 回退**：原生库缺失时 [countStudyChars] 抛 `NativeLibraryUnavailableError`。
 /// 原 Dart 实现逐码点 `String.fromCharCode` + 三次 Unicode 属性正则，十几万字的一本
 /// 书光数字就要数百毫秒到数秒，比 `package:html` 建 DOM 还慢一个量级。
 ///

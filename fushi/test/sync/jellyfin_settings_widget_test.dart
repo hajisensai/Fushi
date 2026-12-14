@@ -25,17 +25,19 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi/src/sync/jellyfin_settings_widget.dart';
 import 'package:fushi/src/sync/jellyfin_video_client.dart';
 import 'package:fushi/src/sync/remote_library_cache.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 const JellyfinServerConfig _nas = JellyfinServerConfig(
   serverUrl: 'http://nas:8096',
@@ -141,6 +143,7 @@ Widget _harness({
   required AppModel appModel,
   required RemoteLibraryCache cache,
   required http.Client Function() clientFactory,
+  bool wholePage = false,
 }) {
   final ThemeNotifier themeNotifier = ThemeNotifier(db, () => const TextTheme())
     ..loadFromPrefsSnapshot(<String, String>{
@@ -162,9 +165,6 @@ Widget _harness({
         useMaterial3: true,
         platform: TargetPlatform.android,
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-        extensions: <ThemeExtension<dynamic>>[
-          FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-        ],
       ),
       home: Scaffold(
         body: SingleChildScrollView(
@@ -172,14 +172,24 @@ Widget _harness({
             builder: (BuildContext context, WidgetRef ref, _) {
               final SettingsContext sctx = SettingsContext(
                 context: context,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
               );
-              return JellyfinConfigWidget(
-                settingsContext: sctx,
+              Widget body(SettingsContext c) => JellyfinConfigWidget(
+                settingsContext: c,
                 httpClientFactory: clientFactory,
+              );
+              if (!wholePage) return body(sctx);
+              // 整页：两枚全局开关是本页的 schema 行（O3 起不在正文里），按生产
+              // 渲染器把 sections 与正文接在一起；正文换成接假服务器的同一个组件。
+              // 只换 body，其余字段（含决定正文与 sections 先后的
+              // bodyBeforeSections）一律取生产对象，不手抄。
+              return MaterialSettingsRenderer().buildDetailContent(
+                settingsContext: sctx,
+                destination: buildJellyfinSettingsDestination()
+                    .withReplacedBody(body),
+                shrinkWrap: true,
               );
             },
           ),
@@ -235,6 +245,7 @@ void main() {
         appModel: appModel,
         cache: RemoteLibraryCache(),
         clientFactory: server.client,
+        wholePage: true,
       ),
     );
     await tester.pump(const Duration(milliseconds: 100));

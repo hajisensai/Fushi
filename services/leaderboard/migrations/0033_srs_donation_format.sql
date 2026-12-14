@@ -1,0 +1,12 @@
+-- SRS 复习历史捐赠改交 `.revlog`（2026-12，src/srs_donations.js；设计 docs/specs/2026-11-26-srs-review-donation.md）。
+--
+-- 起因：收集方（anki-rwkv 数据收集活动）改为只收 Anki 研究数据集 `.revlog`（`anki.stats.Dataset` 的 protobuf 字节，
+-- 只有复习记录与卡片 / 牌组 id，不含任何卡面内容），不再收可能带受版权保护内容的整份集合。新客户端上传时带
+-- `x-donation-format: revlog`；旧客户端不带这个头，照旧按 .apkg 收下（过渡期）。
+--
+--   srs_donations.format  这份捐赠文件的格式：'apkg'（旧，zip，R2 键 srs-donations/<donorId>.apkg）或
+--                         'revlog'（新，R2 键 srs-donations/<donorId>.revlog）。存量行都是 'apkg'。同一 donorId
+--                         重传覆盖：格式变了时上传成功后删掉旧格式的 R2 对象。
+--
+-- ⚠️ 先迁移再部署：新 Worker 读写 format 列；旧 Worker 不认识这列（有默认值，迁移后旧 Worker 照常工作）。
+ALTER TABLE srs_donations ADD COLUMN format TEXT NOT NULL DEFAULT 'apkg';

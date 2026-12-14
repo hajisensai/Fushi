@@ -36,6 +36,7 @@ import 'package:fushi/src/feedback/feedback_store.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 两次进度刷新之间的最小间隔（前台节流 = 后台周期 = 桌面定时器周期）。
 /// Android WorkManager 的周期任务下限也是 15 分钟。
@@ -326,8 +327,12 @@ class FeedbackReplyStateStore {
   /// 等锁时两次探测之间的间隔。
   static const Duration _lockPoll = Duration(milliseconds: 15);
 
-  File get file =>
-      File(p.join(supportRoot.path, 'feedback', 'poll_state.json'));
+  File get file => File(
+    p.join(
+      AppStorageArea.feedback.pathUnder(supportRoot.path),
+      'poll_state.json',
+    ),
+  );
 
   File get lockFile => File('${file.path}.lock');
 

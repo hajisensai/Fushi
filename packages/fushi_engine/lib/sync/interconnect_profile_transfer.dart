@@ -24,6 +24,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/interconnect_denial.dart';
+
 /// Host 侧可选能力，与 `FushiLibraryHostService` 的大接口分开（同
 /// `InterconnectServiceConfigHost` 的理由：老实现 / 测试 fake 不必跟着实现新方法）。
 abstract interface class InterconnectProfileHost {
@@ -72,11 +74,12 @@ const String kInterconnectProfilePath = '/api/interconnect/profile';
 /// on host`），client 只能原样拼进「服务端拒绝了这次请求：……」上屏，既没翻译也没
 /// 说该去哪里开开关。改成结构化码，client 按码给出本地化的可操作原因。
 enum InterconnectProfileDenial {
-  /// 会话不是 TLS：整份配置不走明文。
+  /// 会话不是 TLS：整份配置不走明文。由 host 端点表的门判（[InterconnectDenial.httpsRequired]，同一个码）。
   httpsRequired('https_required'),
 
-  /// 没带已配对设备的专属 token（共享 token 不收）。
-  peerTokenRequired('peer_token_required'),
+  /// 没带已配对设备的专属 token（共享 token 不收）。由 host 端点表的门判
+  /// （[InterconnectDenial.pairedPeerRequired]）；旧版 host 回的是 `peer_token_required`，[fromCode] 两个都认。
+  peerTokenRequired('paired_peer_required'),
 
   /// host 上「读写本机配置」开关关着（默认关）。
   disabled('profile_transfer_disabled'),
@@ -93,6 +96,10 @@ enum InterconnectProfileDenial {
   int get httpStatus => this == unavailable ? 409 : 403;
 
   static InterconnectProfileDenial? fromCode(Object? raw) {
+    if (InterconnectDenial.fromCode(raw) ==
+        InterconnectDenial.pairedPeerRequired) {
+      return InterconnectProfileDenial.peerTokenRequired;
+    }
     for (final InterconnectProfileDenial d
         in InterconnectProfileDenial.values) {
       if (d.code == raw) return d;

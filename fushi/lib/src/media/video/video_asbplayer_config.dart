@@ -5,6 +5,7 @@ import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 class VideoAsbplayerConfig {
   const VideoAsbplayerConfig({
     required this.seekSeconds,
+    required this.longSeekSeconds,
     required this.speedStep,
     required this.doubleTapSeekSeconds,
     required this.longPressSpeed,
@@ -13,6 +14,7 @@ class VideoAsbplayerConfig {
     required this.doubleTapTogglesPlayback,
     required this.brightnessSwipeGesture,
     required this.volumeSwipeGesture,
+    required this.holdSeekForwardSpeed,
   });
 
   /// 双击「字幕跳句」哨兵值（TODO-173/BUG-231）：[doubleTapSeekSeconds] 取此值时，
@@ -31,8 +33,13 @@ class VideoAsbplayerConfig {
     10,
   ];
 
+  /// 长步进秒数的合法区间（[longSeekSeconds]）。decode 与设置页 stepper 共用。
+  static const int longSeekSecondsMin = 5;
+  static const int longSeekSecondsMax = 300;
+
   static const VideoAsbplayerConfig defaults = VideoAsbplayerConfig(
     seekSeconds: 3,
+    longSeekSeconds: 30,
     speedStep: 0.1,
     doubleTapSeekSeconds: 0,
     longPressSpeed: 2.0,
@@ -41,9 +48,15 @@ class VideoAsbplayerConfig {
     doubleTapTogglesPlayback: true,
     brightnessSwipeGesture: true,
     volumeSwipeGesture: true,
+    holdSeekForwardSpeed: true,
   );
 
   final int seekSeconds;
+
+  /// 第二档「长步进」秒数（快捷键 `videoLongSeekBackward/Forward`、控制条
+  /// `VideoControlItem.longSeekBackward/Forward`）。默认 30，合法区间
+  /// [longSeekSecondsMin]..[longSeekSecondsMax]；旧档无此键时取默认。
+  final int longSeekSeconds;
   final double speedStep;
   final double longPressSpeed;
 
@@ -80,8 +93,14 @@ class VideoAsbplayerConfig {
   /// 关掉后右半区竖滑不再改音量，用户改用实体音量键；控制条音量滑条、键盘音量键不受影响。
   final bool volumeSwipeGesture;
 
+  /// 键盘**长按快进键**（默认 →，以及 videoSeekForward 的其它键盘绑定）是否进入临时
+  /// 倍速（对齐 B 站：短按快进、按住按 [longPressSpeed] 倍速播放、松开恢复）。默认
+  /// true。关掉后按住快进键回到旧行为：随 OS 重复率连续快进。
+  final bool holdSeekForwardSpeed;
+
   VideoAsbplayerConfig copyWith({
     int? seekSeconds,
+    int? longSeekSeconds,
     double? speedStep,
     int? doubleTapSeekSeconds,
     double? longPressSpeed,
@@ -90,9 +109,11 @@ class VideoAsbplayerConfig {
     bool? doubleTapTogglesPlayback,
     bool? brightnessSwipeGesture,
     bool? volumeSwipeGesture,
+    bool? holdSeekForwardSpeed,
   }) {
     return VideoAsbplayerConfig(
       seekSeconds: seekSeconds ?? this.seekSeconds,
+      longSeekSeconds: longSeekSeconds ?? this.longSeekSeconds,
       speedStep: speedStep ?? this.speedStep,
       doubleTapSeekSeconds: doubleTapSeekSeconds ?? this.doubleTapSeekSeconds,
       longPressSpeed: longPressSpeed ?? this.longPressSpeed,
@@ -103,11 +124,13 @@ class VideoAsbplayerConfig {
       brightnessSwipeGesture:
           brightnessSwipeGesture ?? this.brightnessSwipeGesture,
       volumeSwipeGesture: volumeSwipeGesture ?? this.volumeSwipeGesture,
+      holdSeekForwardSpeed: holdSeekForwardSpeed ?? this.holdSeekForwardSpeed,
     );
   }
 
   Map<String, Object> toJson() => <String, Object>{
     'seekSeconds': seekSeconds,
+    'longSeekSeconds': longSeekSeconds,
     'speedStep': speedStep,
     'doubleTapSeekSeconds': doubleTapSeekSeconds,
     'longPressSpeed': longPressSpeed,
@@ -116,6 +139,7 @@ class VideoAsbplayerConfig {
     'doubleTapTogglesPlayback': doubleTapTogglesPlayback,
     'brightnessSwipeGesture': brightnessSwipeGesture,
     'volumeSwipeGesture': volumeSwipeGesture,
+    'holdSeekForwardSpeed': holdSeekForwardSpeed,
   };
 
   static String encode(VideoAsbplayerConfig config) =>
@@ -131,6 +155,11 @@ class VideoAsbplayerConfig {
           raw['seekSeconds'],
           defaults.seekSeconds,
         ).clamp(1, 30),
+        // 旧档无此键 → 默认 30；越界值夹回合法区间。
+        longSeekSeconds: _readInt(
+          raw['longSeekSeconds'],
+          defaults.longSeekSeconds,
+        ).clamp(longSeekSecondsMin, longSeekSecondsMax),
         speedStep: _readDouble(
           raw['speedStep'],
           defaults.speedStep,
@@ -157,6 +186,10 @@ class VideoAsbplayerConfig {
             defaults.brightnessSwipeGesture,
         volumeSwipeGesture:
             raw['volumeSwipeGesture'] as bool? ?? defaults.volumeSwipeGesture,
+        // 旧档没有本键 → 回落默认（开）。
+        holdSeekForwardSpeed:
+            raw['holdSeekForwardSpeed'] as bool? ??
+            defaults.holdSeekForwardSpeed,
       );
     } catch (_) {
       return defaults;

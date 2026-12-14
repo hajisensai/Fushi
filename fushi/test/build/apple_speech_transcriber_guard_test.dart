@@ -29,13 +29,8 @@ void main() {
 
   test('channel 名与 Dart 侧常量逐字一致', () {
     // 按 token 匹配而不是逐字：dart format（tall 风格）会把实参折行并补尾逗号。
-    expect(
-      dart,
-      matches(
-        RegExp(r"MethodChannel\(\s*'app\.fushi\.reader/apple_speech',?\s*\)"),
-      ),
-    );
-    expect(swift, contains('"app.fushi.reader/apple_speech"'));
+    expect(dart, contains('FushiChannels.appleSpeech'));
+    expect(swift, contains('FushiChannelName.appleSpeech'));
   });
 
   test('iOS 与 macOS 两侧都注册了', () {

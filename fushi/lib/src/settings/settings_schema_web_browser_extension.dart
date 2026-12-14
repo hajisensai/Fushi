@@ -7,6 +7,7 @@ import 'package:fushi/src/settings/overlay_color_setting_item.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/web_browser_extension_settings_manifest.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_storage.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_storage_provider.dart';
@@ -18,12 +19,15 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
+export 'package:fushi/src/settings/web_browser_extension_settings_manifest.dart';
+
 // 「浏览器设置」里扩展的那几组：查词 / 字幕 / 字幕外观 / 外观 / 快捷键 / 沉浸时间。
 //
 // 应用内浏览器每个标签页里跑的就是浏览器扩展自己的页内脚本，`chrome.storage` 落在
-// [WebBrowserExtensionStorage]。所以这里的每一项：键名、取值、缺省值都以扩展为准
-// （`tools/browser-extension/options.js` 的 settingDefaults / selectSettings、
-// `subtitle-style.js` 的 DEFAULTS / LIMITS、`video-shortcuts.js` 的 DEFAULT_COMBOS），
+// [WebBrowserExtensionStorage]。所以这里的每一项：键名、取值、缺省值都以扩展为准——
+// 它们只在 `tools/browser-extension/settings-manifest.js` 写一次，app 侧用
+// `tool/gen_browser_extension_settings.dart` 生成的 const 表
+// （web_browser_extension_settings_manifest.dart，本文件 re-export），这里不再手抄；
 // 文案直接用扩展自己的界面字典（[WebBrowserExtensionStrings]），控件类型与扩展设置页一致。
 // 写入经共享存储实例广播给所有打开着的标签页（页内脚本的 storage.onChanged 立即生效）。
 //
@@ -93,9 +97,26 @@ SettingsSection _section({
   items: items,
 );
 
+/// 扩展开关项的缺省值：只认生成表（settings-manifest.js `toggles`），表里没有就是漏登记。
+bool _toggleDefault(String key) {
+  final bool? v = kWebBrowserExtensionToggleDefaults[key];
+  if (v == null) {
+    throw StateError('settings-manifest.js toggles 里没有 $key');
+  }
+  return v;
+}
+
+/// 扩展下拉项的缺省值：只认生成表（settings-manifest.js `selects`）。
+String _selectDefault(String key) {
+  final String? v = kWebBrowserExtensionSelectDefaults[key];
+  if (v == null) {
+    throw StateError('settings-manifest.js selects 里没有 $key');
+  }
+  return v;
+}
+
 SettingsSwitchItem _switch(
   String key, {
-  required bool fallback,
   required String label,
   required IconData icon,
   bool Function(SettingsContext c)? legacy,
@@ -104,11 +125,11 @@ SettingsSwitchItem _switch(
   title: _x('${label}_title'),
   subtitle: _d('${label}_desc'),
   icon: icon,
-  defaultValue: fallback,
+  defaultValue: _toggleDefault(key),
   value: (SettingsContext c) {
     final Object? v = _read(c, key);
     if (v is bool) return v;
-    return legacy?.call(c) ?? fallback;
+    return legacy?.call(c) ?? _toggleDefault(key);
   },
   onChanged: (SettingsContext c, bool value) =>
       _write(c, <String, Object?>{key: value}),
@@ -116,7 +137,6 @@ SettingsSwitchItem _switch(
 
 SettingsSegmentedItem<String> _choice(
   String key, {
-  required String fallback,
   required String label,
   required IconData icon,
   required List<SettingsSegmentOption<String>> options,
@@ -127,9 +147,10 @@ SettingsSegmentedItem<String> _choice(
   subtitle: _d('${label}_desc'),
   icon: icon,
   dropdown: dropdown,
-  defaultValue: fallback,
+  defaultValue: _selectDefault(key),
   options: options,
   selected: (SettingsContext c) {
+    final String fallback = _selectDefault(key);
     final String v = _readString(c, key, fallback);
     return options.any((SettingsSegmentOption<String> o) => o.value == v)
         ? v
@@ -152,26 +173,22 @@ SettingsDestination _lookupDestination() => SettingsDestination(
       items: <SettingsItem>[
         _switch(
           'shiftHoverLookup',
-          fallback: true,
           label: 'opt_shiftHoverLookup',
           icon: FushiIcons.mouse,
         ),
         // 两个键桥接 app 真源（与 app 视频页 / 阅读器同一个偏好）。
         _switch(
           'subtitlePauseOnLookup',
-          fallback: true,
           label: 'opt_subtitlePauseOnLookup',
           icon: FushiIcons.pause,
         ),
         _switch(
           'subtitleResumeOnLookupLeave',
-          fallback: true,
           label: 'opt_subtitleResumeOnLookupLeave',
           icon: FushiIcons.play,
         ),
         _switch(
           'subtitleOverlayAutoLookup',
-          fallback: false,
           label: 'opt_subtitleOverlayAutoLookup',
           icon: FushiIcons.lookup,
         ),
@@ -202,8 +219,16 @@ SettingsDestination _subtitleDestination() => SettingsDestination(
           subtitle: _d('opt_subtitleOverlayEnabled_desc'),
           icon: FushiIcons.subtitles,
           value: (SettingsContext c) =>
-              _readBool(c, kWebBrowserExtensionOverlayKey, true) &&
-              _readBool(c, kWebBrowserExtensionGateKey, false),
+              _readBool(
+                c,
+                kWebBrowserExtensionOverlayKey,
+                _toggleDefault(kWebBrowserExtensionOverlayKey),
+              ) &&
+              _readBool(
+                c,
+                kWebBrowserExtensionGateKey,
+                _toggleDefault(kWebBrowserExtensionGateKey),
+              ),
           onChanged: (SettingsContext c, bool on) => _write(
             c,
             on
@@ -216,13 +241,11 @@ SettingsDestination _subtitleDestination() => SettingsDestination(
         ),
         _switch(
           kWebBrowserExtensionGateKey,
-          fallback: false,
           label: 'opt_nfSubList',
           icon: FushiIcons.sidebar,
         ),
         _switch(
           'subtitleReplaceNative',
-          fallback: false,
           label: 'opt_subtitleReplaceNative',
           icon: FushiIcons.swap,
         ),
@@ -230,19 +253,16 @@ SettingsDestination _subtitleDestination() => SettingsDestination(
         // 页内脚本 content.js 读同一个 storage 键。
         _switch(
           'subtitleMergeAsrSentences',
-          fallback: false,
           label: 'opt_subtitleMergeAsrSentences',
           icon: FushiIcons.merge,
         ),
         _switch(
           'playerControls',
-          fallback: true,
           label: 'opt_playerControls',
           icon: FushiIcons.playCircle,
         ),
         _switch(
           'subtitleHidden',
-          fallback: false,
           label: 'opt_subtitleHidden',
           icon: FushiIcons.subtitlesOff,
         ),
@@ -254,32 +274,27 @@ SettingsDestination _subtitleDestination() => SettingsDestination(
       items: <SettingsItem>[
         _switch(
           'subtitleOverlayBlur',
-          fallback: false,
           label: 'opt_subtitleOverlayBlur',
           icon: FushiIcons.blur,
         ),
         _switch(
           'subtitleOverlayAllTracks',
-          fallback: false,
           label: 'opt_subtitleOverlayAllTracks',
           icon: FushiIcons.playlist,
         ),
         _switch(
           'subtitleDragDropEnabled',
-          fallback: true,
           label: 'opt_subtitleDragDropEnabled',
           icon: FushiIcons.upload,
         ),
         // 页内字幕面板与 app 原生字幕侧栏共用（侧栏的「跟随」钮写的也是它）。
         _switch(
           'subtitleAutoScroll',
-          fallback: true,
           label: 'opt_subtitleAutoScroll',
           icon: FushiIcons.myLocation,
         ),
         _switch(
           'netflixHideNextEpisode',
-          fallback: true,
           label: 'opt_nfHideNext',
           icon: FushiIcons.visibilityOff,
         ),
@@ -300,71 +315,8 @@ SettingsDestination _subtitleDestination() => SettingsDestination(
 
 // ── 字幕外观 ───────────────────────────────────────────────────────────
 
-/// 扩展字幕样式（`subtitle-style.js`）的存储键：整体一个对象，只存改过的字段。
-const String kWebBrowserSubtitleStyleKey = 'subtitleStyle';
-
-/// `subtitle-style.js` 的 DEFAULTS。
-const Map<String, Object> kWebBrowserSubtitleStyleDefaults = <String, Object>{
-  'fontFamily': '',
-  'fontScale': 100,
-  'fontWeight': 600,
-  'letterSpacing': 1,
-  'lineHeight': 145,
-  'textAlign': 'center',
-  'textColor': '',
-  'shadow': 'soft',
-  'outlineWidth': 0,
-  'outlineColor': '',
-  'backgroundColor': '',
-  'backgroundOpacity': 72,
-  'borderRadius': 8,
-  'padding': 100,
-  'boxWidth': 0,
-  'boxHeight': 0,
-  'boxAutoFit': true,
-};
-
-/// `subtitle-style.js` 的 LIMITS（闭区间）。
-const Map<String, (int, int)> kWebBrowserSubtitleStyleLimits =
-    <String, (int, int)>{
-      'fontScale': (50, 300),
-      'fontWeight': (100, 900),
-      'letterSpacing': (-5, 30),
-      'lineHeight': (100, 250),
-      'backgroundOpacity': (0, 100),
-      'borderRadius': (0, 32),
-      'padding': (0, 300),
-      'boxWidth': (0, 100),
-      'boxHeight': (0, 60),
-      'outlineWidth': (0, 8),
-    };
-
-/// 底板宽 / 高非 0 时的下限（`subtitle-style.js` BOX_FLOOR）；0 = 随内容。
-const Map<String, int> kWebBrowserSubtitleBoxFloor = <String, int>{
-  'boxWidth': 20,
-  'boxHeight': 5,
-};
-
-/// 字体下拉的「本机字体栈」（`subtitle-style.js` FONT_SUGGESTIONS）。
-const List<String> kWebBrowserSubtitleFontSuggestions = <String>[
-  '"Hiragino Sans", "Yu Gothic UI", sans-serif',
-  '"Hiragino Maru Gothic ProN", "BIZ UDPGothic", "Yu Gothic UI", sans-serif',
-  '"Hiragino Mincho ProN", "Yu Mincho", serif',
-  '"Noto Sans JP", "Noto Sans CJK JP", sans-serif',
-  '"Noto Serif JP", "Noto Serif CJK JP", serif',
-  'system-ui, sans-serif',
-  'sans-serif',
-  'serif',
-  'monospace',
-];
-
-/// 主题缺省的字幕字色 / 底板色（`subtitle-style.js` DEFAULT_TEXT_COLOR / DEFAULT_BACKGROUND_COLOR）。
-const int kWebBrowserSubtitleDefaultTextColor = 0xFFF7F8F2;
-const int kWebBrowserSubtitleDefaultBackgroundColor = 0xFF0C0F0D;
-
-/// 描边默认色（`subtitle-style.js` DEFAULT_OUTLINE_COLOR，与 app 视频字幕
-/// `kDefaultSubtitleOutlineColor` 同值）：存 '' = 用它。
-const int kWebBrowserSubtitleDefaultOutlineColor = 0xFF000000;
+// 字幕样式的存储键 / 缺省 / 区间 / 底板下限 / 字体栈 / 默认色来自生成表
+// （kWebBrowserSubtitleStyle*，settings-manifest.js `subtitleStyle`）。
 
 /// 描边粗细：夹进 [0, 8] 并取到 0.5px 步长（`subtitle-style.js` clampOutline）。
 double _clampOutline(Object? v) {
@@ -599,7 +551,6 @@ SettingsDestination _subtitleStyleDestination() => SettingsDestination(
         ),
         _switch(
           'subtitleOverlayBackground',
-          fallback: true,
           label: 'opt_subtitleOverlayBackground',
           icon: FushiIcons.formatShapes,
         ),
@@ -882,7 +833,6 @@ SettingsDestination _appearanceDestination() => SettingsDestination(
         ),
         _choice(
           'extensionTheme',
-          fallback: 'auto',
           label: 'opt_extensionBrightness',
           icon: FushiIcons.brightnessAuto,
           dropdown: false,
@@ -921,7 +871,6 @@ SettingsDestination _appearanceDestination() => SettingsDestination(
         ),
         _choice(
           'extensionLanguage',
-          fallback: 'app',
           label: 'opt_extensionLanguage',
           icon: FushiIcons.language,
           options: <SettingsSegmentOption<String>>[
@@ -940,110 +889,39 @@ SettingsDestination _appearanceDestination() => SettingsDestination(
 
 // ── 快捷键 ─────────────────────────────────────────────────────────────
 
-/// 自定义组合键的存储键（`video-shortcuts.js` KEYS_SETTING）：`{action: combo}`，只存改过的。
-const String kWebBrowserShortcutKeysSetting = 'videoShortcutKeys';
-
-/// 视频页快捷键：动作 → (开关键, 文案前缀, 默认组合)。`video-shortcuts.js` DEFAULT_COMBOS。
-const List<(String, String, String, String)>
-kWebBrowserVideoShortcuts = <(String, String, String, String)>[
-  ('prev-cue', 'videoShortcutPrevCue', 'opt_videoShortcutPrevCue', 'ArrowLeft'),
-  (
-    'next-cue',
-    'videoShortcutNextCue',
-    'opt_videoShortcutNextCue',
-    'ArrowRight',
-  ),
-  (
-    'replay-cue',
-    'videoShortcutReplayCue',
-    'opt_videoShortcutReplayCue',
-    'ArrowUp',
-  ),
-  (
-    'toggle-panel',
-    'videoShortcutTogglePanel',
-    'opt_videoShortcutTogglePanel',
-    'Shift+KeyS',
-  ),
+/// 视频页快捷键在设置页里的排列：动作 → (开关键, 文案前缀)。默认组合键在生成表
+/// [kWebBrowserVideoShortcutDefaultCombos]（settings-manifest.js `videoShortcuts`）。
+const List<(String, String, String)>
+kWebBrowserVideoShortcuts = <(String, String, String)>[
+  ('prev-cue', 'videoShortcutPrevCue', 'opt_videoShortcutPrevCue'),
+  ('next-cue', 'videoShortcutNextCue', 'opt_videoShortcutNextCue'),
+  ('replay-cue', 'videoShortcutReplayCue', 'opt_videoShortcutReplayCue'),
+  ('toggle-panel', 'videoShortcutTogglePanel', 'opt_videoShortcutTogglePanel'),
   (
     'toggle-subtitle-hide',
     'videoShortcutToggleSubtitleHide',
     'opt_videoShortcutToggleSubtitleHide',
-    'Shift+KeyH',
   ),
   // 字幕遮布开关（盖住烧进画面的硬字幕，扩展 subtitle-mask.js）。
   (
     'toggle-subtitle-mask',
     'videoShortcutToggleSubtitleMask',
     'opt_videoShortcutToggleSubtitleMask',
-    'Shift+KeyB',
   ),
-  (
-    'copy-cue',
-    'videoShortcutCopyCue',
-    'opt_videoShortcutCopyCue',
-    'Ctrl+Shift+KeyZ',
-  ),
-  (
-    'favorite-cue',
-    'videoShortcutFavoriteCue',
-    'opt_videoShortcutFavoriteCue',
-    'Ctrl+Shift+KeyF',
-  ),
-  (
-    'offset-minus',
-    'videoShortcutOffsetMinus',
-    'opt_videoShortcutOffsetMinus',
-    'Ctrl+Shift+ArrowLeft',
-  ),
-  (
-    'offset-plus',
-    'videoShortcutOffsetPlus',
-    'opt_videoShortcutOffsetPlus',
-    'Ctrl+Shift+ArrowRight',
-  ),
-  (
-    'offset-reset',
-    'videoShortcutOffsetReset',
-    'opt_videoShortcutOffsetReset',
-    'Ctrl+Shift+ArrowDown',
-  ),
-  (
-    'rate-down',
-    'videoShortcutRateDown',
-    'opt_videoShortcutRateDown',
-    'Ctrl+Shift+BracketLeft',
-  ),
-  (
-    'rate-up',
-    'videoShortcutRateUp',
-    'opt_videoShortcutRateUp',
-    'Ctrl+Shift+BracketRight',
-  ),
-  (
-    'seek-back',
-    'videoShortcutSeekBack',
-    'opt_videoShortcutSeekBack',
-    'Shift+ArrowLeft',
-  ),
-  (
-    'seek-forward',
-    'videoShortcutSeekForward',
-    'opt_videoShortcutSeekForward',
-    'Shift+ArrowRight',
-  ),
-  (
-    'hold-speed',
-    'videoShortcutHoldSpeed',
-    'opt_videoShortcutHoldSpeed',
-    'KeyE',
-  ),
+  ('copy-cue', 'videoShortcutCopyCue', 'opt_videoShortcutCopyCue'),
+  ('favorite-cue', 'videoShortcutFavoriteCue', 'opt_videoShortcutFavoriteCue'),
+  ('offset-minus', 'videoShortcutOffsetMinus', 'opt_videoShortcutOffsetMinus'),
+  ('offset-plus', 'videoShortcutOffsetPlus', 'opt_videoShortcutOffsetPlus'),
+  ('offset-reset', 'videoShortcutOffsetReset', 'opt_videoShortcutOffsetReset'),
+  ('rate-down', 'videoShortcutRateDown', 'opt_videoShortcutRateDown'),
+  ('rate-up', 'videoShortcutRateUp', 'opt_videoShortcutRateUp'),
+  ('seek-back', 'videoShortcutSeekBack', 'opt_videoShortcutSeekBack'),
+  ('seek-forward', 'videoShortcutSeekForward', 'opt_videoShortcutSeekForward'),
+  ('hold-speed', 'videoShortcutHoldSpeed', 'opt_videoShortcutHoldSpeed'),
 ];
 
-/// 无存量时默认**关**的快捷键动作（`video-shortcuts.js` DEFAULT_OFF / options.js
-/// settingDefaults 同一份）：裸字母键在任意网页都会和站点自己的快捷键撞，默认接管等于替所有
-/// 带视频的网页改键。旧总开关 `videoShortcutsEnabled` 早于这些动作，不把它们顺带打开。
-const Set<String> kWebBrowserVideoShortcutsDefaultOff = <String>{'hold-speed'};
+// 无存量时默认关的动作在生成表 [kWebBrowserVideoShortcutsDefaultOff]：裸字母键在任意网页都会
+// 和站点自己的快捷键撞，默认接管等于替所有带视频的网页改键。
 
 /// 快捷键开关没有显式布尔值时的缺省（`video-shortcuts.js` bindingDefault）。
 bool webBrowserShortcutEnabledDefault(String action, Object? legacyEnabled) {
@@ -1051,29 +929,24 @@ bool webBrowserShortcutEnabledDefault(String action, Object? legacyEnabled) {
   return legacyEnabled is bool ? legacyEnabled : true;
 }
 
-/// 快退 / 快进秒数（`video-shortcuts.js` SEEK_SECONDS_SETTING / _OPTIONS / _DEFAULT）：存字符串。
-const String kWebBrowserSeekSecondsSetting = 'videoSeekSeconds';
-const List<String> kWebBrowserSeekSecondsOptions = <String>[
-  '1',
-  '2',
-  '3',
-  '5',
-  '10',
-  '15',
-  '30',
-];
-const String kWebBrowserSeekSecondsDefault = '5';
+// 快退 / 快进秒数、按住临时倍速的存储键 / 取值表 / 缺省在生成表
+// （kWebBrowserSeekSeconds*、kWebBrowserHoldSpeedRate*），存字符串。
 
-/// 按住临时倍速的倍率（`video-shortcuts.js` HOLD_RATE_SETTING / _OPTIONS / _DEFAULT）：存字符串。
-const String kWebBrowserHoldSpeedRateSetting = 'videoHoldSpeedRate';
-const List<String> kWebBrowserHoldSpeedRateOptions = <String>[
-  '1.5',
-  '2',
-  '2.5',
-  '3',
-  '4',
-];
-const String kWebBrowserHoldSpeedRateDefault = '2';
+/// 扩展存储里的快退 / 快进秒数 → 秒（`video-shortcuts.js` seekSeconds()：只认
+/// [kWebBrowserSeekSecondsOptions] 里的值，缺省 / 写歪回落 [kWebBrowserSeekSecondsDefault]）。
+int webBrowserSeekSecondsOf(Object? raw) {
+  // JS 的 String(5.0) 是 "5"：整数值的浮点数按整数认。
+  final String? v = raw is String
+      ? raw
+      : raw is num
+      ? (raw == raw.roundToDouble() ? '${raw.round()}' : '$raw')
+      : null;
+  return int.parse(
+    v != null && kWebBrowserSeekSecondsOptions.contains(v)
+        ? v
+        : kWebBrowserSeekSecondsDefault,
+  );
+}
 
 final RegExp _kShortcutTokenRe = RegExp(
   r'^(Key[A-Z]|Digit[0-9]|Numpad[A-Za-z0-9]+|F([1-9]|1[0-9]|2[0-4])|'
@@ -1154,17 +1027,17 @@ String formatWebBrowserShortcutCombo(String combo) {
 }
 
 /// 生效的动作 → 组合键表：默认表叠用户覆盖（非法覆盖忽略）。
-Map<String, String> resolveWebBrowserShortcutCombos(Object? custom) =>
-    <String, String>{
-      for (final (String action, String _, String _, String fallback)
-          in kWebBrowserVideoShortcuts)
-        action: switch (custom) {
-          final Map<Object?, Object?> m
-              when normalizeWebBrowserShortcutCombo(m[action]).isNotEmpty =>
-            normalizeWebBrowserShortcutCombo(m[action]),
-          _ => fallback,
-        },
-    };
+Map<String, String> resolveWebBrowserShortcutCombos(
+  Object? custom,
+) => <String, String>{
+  for (final (String action, String _, String _) in kWebBrowserVideoShortcuts)
+    action: switch (custom) {
+      final Map<Object?, Object?> m
+          when normalizeWebBrowserShortcutCombo(m[action]).isNotEmpty =>
+        normalizeWebBrowserShortcutCombo(m[action]),
+      _ => kWebBrowserVideoShortcutDefaultCombos[action]!,
+    },
+};
 
 /// Flutter 物理键 → `KeyboardEvent.code`（布局无关）。只收扩展认得的主键（[_kShortcutTokenRe]）。
 final Map<PhysicalKeyboardKey, String> _kPhysicalToCode =
@@ -1272,26 +1145,26 @@ Future<void> writeWebBrowserShortcutCombo(
   String combo,
 ) async {
   final Object? raw = storage.get(<String>[
-    kWebBrowserShortcutKeysSetting,
-  ])[kWebBrowserShortcutKeysSetting];
+    kWebBrowserVideoShortcutKeysSetting,
+  ])[kWebBrowserVideoShortcutKeysSetting];
   final Map<String, Object?> next = raw is Map
       ? <String, Object?>{
           for (final MapEntry<Object?, Object?> e in raw.entries)
             '${e.key}': e.value,
         }
       : <String, Object?>{};
-  final String fallback = kWebBrowserVideoShortcuts
-      .firstWhere(((String, String, String, String) s) => s.$1 == action)
-      .$4;
+  final String fallback = kWebBrowserVideoShortcutDefaultCombos[action]!;
   if (combo.isEmpty || combo == fallback) {
     next.remove(action);
   } else {
     next[action] = combo;
   }
   if (next.isEmpty) {
-    await storage.remove(<String>[kWebBrowserShortcutKeysSetting]);
+    await storage.remove(<String>[kWebBrowserVideoShortcutKeysSetting]);
   } else {
-    await storage.set(<String, Object?>{kWebBrowserShortcutKeysSetting: next});
+    await storage.set(<String, Object?>{
+      kWebBrowserVideoShortcutKeysSetting: next,
+    });
   }
 }
 
@@ -1301,7 +1174,7 @@ SettingsCustomItem _shortcutRow(String action, String key, String label) =>
       id: 'web_browser.extension.$key',
       searchTitle: _x('${label}_title'),
       builder: (SettingsContext c) {
-        final Object? custom = _read(c, kWebBrowserShortcutKeysSetting);
+        final Object? custom = _read(c, kWebBrowserVideoShortcutKeysSetting);
         final Map<String, String> combos = resolveWebBrowserShortcutCombos(
           custom,
         );
@@ -1396,7 +1269,7 @@ class _ShortcutRecordDialogState extends State<_ShortcutRecordDialog> {
     for (final MapEntry<String, String> e in widget.combos.entries) {
       if (e.key != widget.action && e.value == combo) {
         final String other = kWebBrowserVideoShortcuts
-            .firstWhere(((String, String, String, String) s) => s.$1 == e.key)
+            .firstWhere(((String, String, String) s) => s.$1 == e.key)
             .$3;
         setState(
           () => _error = _x('opt_toast_shortcut_conflict', <String, String>{
@@ -1467,7 +1340,7 @@ SettingsDestination _shortcutDestination() => SettingsDestination(
     _section(
       id: 'shortcut',
       items: <SettingsItem>[
-        for (final (String action, String key, String label, String _)
+        for (final (String action, String key, String label)
             in kWebBrowserVideoShortcuts)
           _shortcutRow(action, key, label),
       ],
@@ -1477,7 +1350,6 @@ SettingsDestination _shortcutDestination() => SettingsDestination(
       items: <SettingsItem>[
         _choice(
           kWebBrowserSeekSecondsSetting,
-          fallback: kWebBrowserSeekSecondsDefault,
           label: 'opt_videoSeekSeconds',
           icon: FushiIcons.timer,
           options: <SettingsSegmentOption<String>>[
@@ -1487,7 +1359,6 @@ SettingsDestination _shortcutDestination() => SettingsDestination(
         ),
         _choice(
           kWebBrowserHoldSpeedRateSetting,
-          fallback: kWebBrowserHoldSpeedRateDefault,
           label: 'opt_videoHoldSpeedRate',
           icon: FushiIcons.speed,
           options: <SettingsSegmentOption<String>>[
@@ -1512,13 +1383,11 @@ SettingsDestination _studyDestination() => SettingsDestination(
       items: <SettingsItem>[
         _switch(
           'studyTrackVideo',
-          fallback: true,
           label: 'opt_studyTrackVideo',
           icon: FushiIcons.statistics,
         ),
         _choice(
           'studyTrackVideoCondition',
-          fallback: 'fushiSubtitle',
           label: 'opt_studyTrackVideoCondition',
           icon: FushiIcons.filterList,
           options: <SettingsSegmentOption<String>>[

@@ -2,7 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
@@ -100,7 +100,7 @@ void main() {
   int opened = 0;
   List<AdaptiveNavPeekEntry> entries() => <AdaptiveNavPeekEntry>[
     for (int i = 0; i < 3; i++)
-      AdaptiveNavPeekEntry(
+      AdaptiveNavPeekEntry.noCover(
         title: '漫画 $i',
         subtitle: '${i + 1} · 10%',
         progress: 0.1,
@@ -111,7 +111,7 @@ void main() {
           onPressed: () => added++,
         ),
       ),
-    AdaptiveNavPeekEntry(
+    AdaptiveNavPeekEntry.noCover(
       title: '有声的那本',
       onOpen: () => opened++,
       status: t.manga_audio_workbench_has_audio,

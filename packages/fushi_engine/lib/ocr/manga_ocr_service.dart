@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/manga/manga_page_identity.dart';
+import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
+    show MangaOcrPageFile;
 import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 
@@ -57,34 +60,49 @@ abstract class MangaOcrService {
 /// 翻到的页永远还没轮到，体感就是「要等整卷识别完」。阅读器每翻一页 [request]
 /// 一次，执行器每处理一页前 [take] 一次，把处理游标挪到读者当前页
 /// （[MangaOcrPageScheduler.focus]）。
+///
+/// 请求带的是**页身份**（`mangaPageId`，相对图片目录的页图路径），不是页号：执行器
+/// 的页表按 `enumerateMangaPages` 枚举目录，阅读器的页表是书的 `manga.json`，目录里
+/// 多一张不在页表里的图两边页号就错开，按阅读器页号改道会让任务去识别邻页（反馈
+/// -5BJ11GqOk）。执行器在自己的页表里按身份找下标（[mangaOcrFocusIndex]）。
 class MangaOcrPageFocus {
-  int? _pending;
-  final List<void Function(int pageIndex)> _listeners =
-      <void Function(int pageIndex)>[];
+  String? _pending;
+  final List<void Function(String pageId)> _listeners =
+      <void Function(String pageId)>[];
 
-  /// 读者翻到了 [pageIndex]（按 `enumerateMangaPages` 自然序的页号）。
-  void request(int pageIndex) {
-    if (pageIndex < 0) return;
-    _pending = pageIndex;
-    for (final void Function(int pageIndex) listener
-        in List<void Function(int pageIndex)>.of(_listeners)) {
-      listener(pageIndex);
+  /// 读者翻到了身份为 [pageId] 的页（`mangaPageId`）。
+  void request(String pageId) {
+    if (pageId.isEmpty) return;
+    _pending = pageId;
+    for (final void Function(String pageId) listener
+        in List<void Function(String pageId)>.of(_listeners)) {
+      listener(pageId);
     }
   }
 
   /// 取走最近一次还没被消费的请求；没有新请求时为 null。
-  int? take() {
-    final int? pending = _pending;
+  String? take() {
+    final String? pending = _pending;
     _pending = null;
     return pending;
   }
 
   /// 执行器不在本 isolate 时（本地 ONNX 的整卷 isolate）用监听把请求转发过去。
-  void addListener(void Function(int pageIndex) listener) =>
+  void addListener(void Function(String pageId) listener) =>
       _listeners.add(listener);
 
-  void removeListener(void Function(int pageIndex) listener) =>
+  void removeListener(void Function(String pageId) listener) =>
       _listeners.remove(listener);
+}
+
+/// 改道请求 [pageId] 在执行器页表 [pages] 里的下标；没有请求或不在表里为 null
+/// （不在表里 = 读者那页不在这次任务的目录里，不改道）。
+int? mangaOcrFocusIndex(List<MangaOcrPageFile> pages, String? pageId) {
+  if (pageId == null) return null;
+  return mangaPageIndexOf(
+    pages.map((MangaOcrPageFile page) => page.relativeUrl),
+    pageId,
+  );
 }
 
 /// 运行中能跟随 [MangaOcrPageFocus] 改道的整卷服务（本地 ONNX）。
@@ -117,15 +135,12 @@ abstract interface class MangaOcrEngineSignatureSource {
 ///
 /// 页级请求走**常驻会话**：检测/识别 ORT 会话（几百 MB 模型）每个会话只建一次，
 /// 之后逐页复用；不再像整卷任务那样每次调用都新起 isolate、重建会话。
-abstract interface class MangaOcrPageService {
-  /// [imageDirPath] 下逐页缓存所在目录的绝对路径
-  /// （`<imageDirPath>/manga_ocr_out/_pages/<引擎签名>`）。
-  ///
-  /// 签名与 [openPageSession] 建出的会话**同源**（同一次按已安装模型解析的
-  /// 签名），调用方可以在打开会话前先按它查缓存命中，不会与会话写入的目录
-  /// 不一致。
-  Future<String> resolvePageCacheDirPath({required String imageDirPath});
-
+///
+/// 逐页缓存的身份只以**引擎签名**交出（[resolveEngineSignature]，与
+/// [openPageSession] 建出的会话同源）：宿主要查 / 读 / 作废缓存就拿签名开
+/// `MangaOcrVolume`，本接口不交出缓存目录路径，宿主没有可以手动删的路径。
+abstract interface class MangaOcrPageService
+    implements MangaOcrEngineSignatureSource {
   /// 打开一个页级 OCR 会话。平台不支持 / 模型不齐时以错误完成，不建会话。
   ///
   /// [onAcceleration] 在会话建成后回报一次实际生效的执行后端与降级原因
@@ -146,11 +161,11 @@ abstract interface class MangaOcrPageService {
 ///
 /// 生产实现同时实现 [MangaOcrTextImageSession]；调用方用 `is` 判断可选能力。
 abstract interface class MangaOcrPageSession {
-  /// 识别 [relativeUrl]（相对会话图片目录的正斜杠路径）并写入逐页缓存，
-  /// 返回缓存目录绝对路径（与 [MangaOcrPageService.resolvePageCacheDirPath]
-  /// 相同）。已有有效缓存时直接命中、不跑推理。会话关闭后以 [StateError] 失败；
-  /// 以 `textImagesOnly` 打开的会话上同样以 [StateError] 失败。
-  Future<String> ocrPage(String relativeUrl);
+  /// 识别 [relativeUrl]（相对会话图片目录的正斜杠路径）并写入逐页缓存，返回
+  /// 该页结果（缓存目录不交出，见 [MangaOcrPageService]）。已有有效缓存时直接
+  /// 命中、不跑推理。会话关闭后以 [StateError] 失败；以 `textImagesOnly` 打开的
+  /// 会话上同样以 [StateError] 失败。
+  Future<OcrPageResult> ocrPage(String relativeUrl);
 
   /// 关闭会话（幂等）：取消在跑页、让挂起请求失败，并释放 isolate 与 ORT 会话。
   /// 返回的 Future 在资源真正释放后完成。

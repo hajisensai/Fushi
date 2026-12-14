@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
@@ -24,6 +26,8 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/shortcut_scope.dart';
+import '../../helpers/pump_until_state.dart';
 
 /// BUG-2479：锁定章（源站要登录并购买）点了不能默默入队然后必败——先弹引导。
 ///
@@ -113,9 +117,8 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  OnlineMangaLibraryService onlineMangaLibraryService(
-    OnlineMangaRuntimeKind runtime,
-  ) => _library;
+  OnlineSourcesHost createOnlineSources() =>
+      _FixedLibraryOnlineSources(this, _library);
 
   @override
   Future<void> openMedia({
@@ -139,8 +142,10 @@ Widget _harness(AppModel appModel, String bookKey) => ProviderScope(
     appProvider.overrideWith((ref) => appModel),
   ],
   child: TranslationProvider(
-    child: MaterialApp(
-      home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+    child: withShortcutScope(
+      MaterialApp(
+        home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+      ),
     ),
   ),
 );
@@ -173,29 +178,6 @@ OnlineMangaLibraryEntry _entry() => const OnlineMangaLibraryEntry(
   chapters: _chapters,
 );
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
-  }
-}
-
-Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await tester.pump();
-    if (finder.evaluate().isEmpty) return;
-  }
-}
-
-Future<void> _settle(WidgetTester tester) async {
-  for (int i = 0; i < 10; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await tester.pump();
-  }
-}
-
 void main() {
   late Directory root;
   late FushiDatabase db;
@@ -205,6 +187,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('manga_series_locked_');
     EpubStorage.debugBaseDirectoryOverride = root.path;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
   });
 
@@ -241,6 +224,18 @@ void main() {
     'manga_series_refreshing',
   );
 
+  /// 最近一次 [openPage] 用的 app：断言「开读」要看它的 `opened`。
+  late _TestAppModel openedModel;
+
+  /// 点章处理结束（`_busy` 复位，「继续阅读」按钮重新可点）。
+  Future<bool> idle(WidgetTester tester) async =>
+      tester
+          .widget<FushiFilledButton>(
+            find.byKey(const ValueKey<String>('manga_series_continue')),
+          )
+          .onPressed !=
+      null;
+
   Future<String> openPage(
     WidgetTester tester,
     OnlineMangaRuntimeAdapter adapter,
@@ -250,9 +245,10 @@ void main() {
     addTearDown(tester.view.reset);
     final OnlineMangaLibraryService service = library(adapter);
     final _TestAppModel appModel = _TestAppModel(db, service, root);
+    openedModel = appModel;
     final EpubBookRow row = await service.add(_entry());
     await tester.pumpWidget(_harness(appModel, row.bookKey));
-    await _pumpUntil(tester, find.text('Chapter 1'));
+    await pumpUntilFound(tester, find.text('Chapter 1'));
     expect(find.text('Chapter 1'), findsOneWidget);
     return row.bookKey;
   }
@@ -262,14 +258,15 @@ void main() {
     await tester.runAsync(() async {
       bookKey = await openPage(tester, _FakeAdapter());
       await tester.tap(find.text('\u{1F512} Chapter 2'));
-      await _settle(tester);
+      await pumpUntilFound(tester, find.byKey(dialogKey));
       expect(find.byKey(dialogKey), findsOneWidget);
       // 适配器不给登录目标：没有「登录」按钮。
       expect(find.byKey(loginKey), findsNothing);
       expect(await jobFor(bookKey, '/chapter/2'), isNull);
 
       await tester.tap(find.text(t.dialog_cancel));
-      await _settle(tester);
+      await pumpUntilGone(tester, find.byKey(dialogKey));
+      await pumpUntilState(tester, () => idle(tester), what: '取消后点章处理结束');
       expect(find.byKey(dialogKey), findsNothing);
       expect(await jobFor(bookKey, '/chapter/2'), isNull);
     });
@@ -280,9 +277,16 @@ void main() {
     await tester.runAsync(() async {
       bookKey = await openPage(tester, _FakeAdapter());
       await tester.tap(find.text('\u{1F512} Chapter 2'));
-      await _settle(tester);
+      await pumpUntilFound(
+        tester,
+        find.text(t.manga_chapter_locked_download_anyway),
+      );
       await tester.tap(find.text(t.manga_chapter_locked_download_anyway));
-      await _settle(tester);
+      await pumpUntilState(
+        tester,
+        () async => await jobFor(bookKey, '/chapter/2') != null,
+        what: '「仍然下载」后入队',
+      );
     });
     final MangaDownloadJobRow? job = await jobFor(bookKey, '/chapter/2');
     expect(job, isNotNull);
@@ -293,7 +297,7 @@ void main() {
     await tester.runAsync(() async {
       await openPage(tester, _LoginAdapter());
       await tester.tap(find.text('\u{1F512} Chapter 2'));
-      await _settle(tester);
+      await pumpUntilFound(tester, find.byKey(dialogKey));
       expect(find.byKey(dialogKey), findsOneWidget);
       expect(find.byKey(loginKey), findsOneWidget);
     });
@@ -306,7 +310,7 @@ void main() {
       await openPage(tester, _LoginAdapter(loginUnlocksChapters: false));
       expect(find.byKey(appBarLoginKey), findsOneWidget);
       await tester.tap(find.text('\u{1F512} Chapter 2'));
-      await _settle(tester);
+      await pumpUntilFound(tester, find.byKey(dialogKey));
       expect(find.byKey(dialogKey), findsOneWidget);
       expect(find.byKey(loginKey), findsNothing);
       expect(
@@ -336,7 +340,7 @@ void main() {
       expect(loginPressed(), isNull, reason: '刷新在途时禁用');
 
       adapter.refreshGate!.complete();
-      await _pumpUntilGone(tester, find.byKey(refreshingKey));
+      await pumpUntilGone(tester, find.byKey(refreshingKey));
       expect(find.byKey(refreshingKey), findsNothing);
       expect(find.byKey(appBarLoginKey), findsOneWidget);
       expect(loginPressed(), isNotNull);
@@ -358,7 +362,11 @@ void main() {
     await tester.runAsync(() async {
       bookKey = await openPage(tester, _FakeAdapter());
       await tester.tap(find.text('Chapter 1'));
-      await _settle(tester);
+      await pumpUntilState(
+        tester,
+        () async => openedModel.opened.isNotEmpty,
+        what: '点章后开读',
+      );
       expect(find.byKey(dialogKey), findsNothing);
     });
     expect(
@@ -375,7 +383,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_download_all')),
       );
-      await _settle(tester);
+      await pumpUntilState(
+        tester,
+        () async => await jobFor(bookKey, '/chapter/1') != null,
+        what: '「下载全部」后入队',
+      );
     });
     expect(
       (await jobFor(bookKey, '/chapter/1'))?.status,
@@ -383,4 +395,16 @@ void main() {
     );
     expect(await jobFor(bookKey, '/chapter/2'), isNull, reason: '锁定章不入队');
   });
+}
+
+/// 在线源域替身：书架服务一律给测试那份。
+class _FixedLibraryOnlineSources extends OnlineSourcesHost {
+  _FixedLibraryOnlineSources(super.context, this._library);
+
+  final OnlineMangaLibraryService _library;
+
+  @override
+  OnlineMangaLibraryService onlineMangaLibraryService(
+    OnlineMangaRuntimeKind runtime,
+  ) => _library;
 }

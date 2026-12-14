@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:fushi/src/creator/audio_enhancement.dart';
 import 'package:fushi/src/creator/audio_export_field.dart';
 import 'package:fushi/src/creator/enhancement.dart';
@@ -12,6 +11,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// An enhancement that can be used to select an audio file.
 class PickAudioEnhancement extends AudioEnhancement {
@@ -53,8 +54,10 @@ class PickAudioEnhancement extends AudioEnhancement {
 
     File file = File(pickedPath);
 
-    Directory appDirDoc = await getApplicationSupportDirectory();
-    String pickAudioPath = '${appDirDoc.path}/audioRecorder';
+    Directory appDirDoc = await AppPaths.platformSupportRootDirectory();
+    String pickAudioPath = AppStorageArea.creatorPickAudio.pathUnder(
+      appDirDoc.path,
+    );
     Directory pickAudioDir = Directory(pickAudioPath);
     if (pickAudioDir.existsSync()) {
       pickAudioDir.deleteSync(recursive: true);

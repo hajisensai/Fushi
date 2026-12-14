@@ -10,7 +10,6 @@ import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
@@ -83,9 +82,9 @@ Future<List<String>> _probe(SrsBrowseSession session) async {
 Future<({int sessions, int builds, bool live, List<Object?> owners})> _stats(
   SrsDbStore s,
 ) async {
-  final Map<String, Object?> m = (await s.browseCommand(<String, Object?>{
-    'op': 'browse_stats',
-  })).map;
+  final Map<String, Object?> m = (await s.browseCommand(
+    SrsKernelOp.browseStats,
+  )).map;
   return (
     sessions: m['sessions']! as int,
     builds: m['builds']! as int,
@@ -167,7 +166,9 @@ void main() {
           case 10:
             // 换笔记类型：字段排布、模板（卡）都换了。
             final SrsNoteTypeView from = (await s.noteType(
-              (await s.notes(<String>[row.noteId]))[row.noteId]!.noteTypeId,
+              (await s.notesForTesting(<String>[
+                row.noteId,
+              ]))[row.noteId]!.noteTypeId,
             ))!;
             final SrsNoteTypeView to = types.firstWhere(
               (SrsNoteTypeView v) => v.id != from.id,
@@ -223,8 +224,7 @@ void main() {
       instanceId: 'owner-test',
     );
     Future<List<Object?>> tags() async =>
-        (await s.browseCommand(<String, Object?>{
-              'op': 'anki_tags',
+        (await s.browseCommand(SrsKernelOp.ankiTags, <String, Object?>{
               'owner': SrsAnkiConnectHandler.browseOwner,
             })).map['tags']!
             as List<Object?>;

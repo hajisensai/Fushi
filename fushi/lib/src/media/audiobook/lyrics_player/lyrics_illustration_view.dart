@@ -5,21 +5,32 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
-    show illustrationZoomRoute;
+    show
+        copyImageFileToClipboard,
+        illustrationZoomRoute,
+        showImageCopyContextMenu;
 import 'package:fushi/src/reader/image_actions_sheet.dart'
-    show showImageActionsSheet;
+    show ImageAction, runImageAction, showImageActionsSheet;
+import 'package:fushi/src/reader/masked_illustration_cover.dart'
+    show maskedIllustrationCover;
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ContextMenuTrigger;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show isWindowsPlatform;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 歌词模式插图的画法（两套设计系统共用；逻辑见 lyrics_illustrations.dart）。
 //
@@ -36,21 +47,24 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// 插图卡上左右「翻页热区」各占的宽度比例；中间那段是「看大图」。
 const double _kNavZoneFraction = 0.3;
 
-/// 打开插图大图浏览：[controller] 已听到的插图（`0..reached`），从 [index] 看起。
-/// 翻页会同步到 [controller]（宽屏左栏跟着换）。[returnToCover] = 关掉后插图位回
-/// 封面（竖屏入口：看完就算确认过了）。
+/// 打开插图大图浏览：列出 [controller] 的**全部**插图，从 [index] 看起；还没听到
+/// 又没揭开过的盖模糊遮罩，点一下揭开（反馈 wV1kvoLjI3）。翻到已解锁的页会同步到
+/// [controller]（宽屏左栏跟着换）。[returnToCover] = 关掉后插图位回封面（竖屏入口：
+/// 看完就算确认过了）。
 Future<void> showLyricsIllustrationViewer(
   BuildContext context, {
   required LyricsIllustrationController controller,
   required int index,
   bool returnToCover = false,
 }) async {
-  if (!controller.hasReached) return;
-  final int start = index.clamp(0, controller.reached);
-  controller
-    ..showAt(start)
-    // 打开大图即算看过：缩略图的「新插图」提示点随之消失。
-    ..markSeen(start);
+  if (controller.items.isEmpty) return;
+  final int start = index.clamp(0, controller.items.length - 1);
+  if (!controller.isLocked(start)) {
+    controller
+      ..showAt(start)
+      // 打开大图即算看过：缩略图的「新插图」提示点随之消失。
+      ..markSeen(start);
+  }
   await Navigator.of(context).push(
     illustrationZoomRoute(
       context,
@@ -203,8 +217,9 @@ class _CoverWithIllustrationBadge extends StatelessWidget {
                             color: _illustrationControlFg(context),
                           ),
                           const SizedBox(width: 4),
+                          // 全书插图数（大图浏览列出全部，未听到的遮着）。
                           Text(
-                            '${controller.reached + 1}',
+                            '${controller.items.length}',
                             style: Theme.of(context).textTheme.labelMedium
                                 ?.copyWith(
                                   color: _illustrationControlFg(context),
@@ -250,11 +265,11 @@ class _IllustrationCard extends StatefulWidget {
   State<_IllustrationCard> createState() => _IllustrationCardState();
 }
 
-class _IllustrationCardState extends State<_IllustrationCard> {
+class _IllustrationCardState extends State<_IllustrationCard>
+    with StateResourceScope<_IllustrationCard> {
   /// 插图宽高比；解码前按常见竖版插图 0.7。
   double _aspect = 0.7;
   ImageStream? _stream;
-  ImageStreamListener? _listener;
 
   ImageProvider get _image {
     final int cache =
@@ -305,14 +320,13 @@ class _IllustrationCardState extends State<_IllustrationCard> {
       },
     );
     _stream = next..addListener(listener);
-    _listener = listener;
+    onTeardown(() => next.removeListener(listener), slot: #stream);
   }
 
   void _detach() {
-    final ImageStreamListener? listener = _listener;
-    if (listener != null) _stream?.removeListener(listener);
+    // 只经槽位摘：清单收尾还会再摘，流已销毁时重复 removeListener 会抛。
+    releaseSlot(#stream);
     _stream = null;
-    _listener = null;
   }
 
   @override
@@ -342,7 +356,6 @@ class _IllustrationCardState extends State<_IllustrationCard> {
   Widget build(BuildContext context) {
     final LyricsIllustrationController c = widget.controller;
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final double boxW = widget.width;
     final double boxH = widget.height;
     // contain：宽高比比框更宽就贴宽，否则贴高。
@@ -378,9 +391,9 @@ class _IllustrationCardState extends State<_IllustrationCard> {
             borderRadius: widget.borderRadius,
             boxShadow: <BoxShadow>[
               BoxShadow(
-                color: (glass ? Colors.black : cs.shadow).withValues(
-                  alpha: 0.28,
-                ),
+                color: FushiRoleColors.of(
+                  context,
+                ).shadow.withValues(alpha: 0.28),
                 blurRadius: 24,
                 offset: const Offset(0, 12),
               ),
@@ -394,29 +407,36 @@ class _IllustrationCardState extends State<_IllustrationCard> {
                 Semantics(
                   button: true,
                   label: t.lyrics_illustration_open,
-                  child: GestureDetector(
-                    key: const ValueKey<String>('lyrics_illustration_card'),
-                    behavior: HitTestBehavior.opaque,
-                    onTapUp: (TapUpDetails d) => _onTapUp(d, w),
-                    onLongPress: _longPressFor(context, c.items[widget.index]),
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.zoomIn,
-                      child: Image(
-                        image: _image,
-                        fit: BoxFit.cover,
-                        filterQuality: FilterQuality.medium,
-                        gaplessPlayback: true,
-                        errorBuilder: (_, Object e, StackTrace? s) =>
-                            ColoredBox(
-                              color: cs.surfaceContainerHigh,
-                              child: Center(
-                                child: FushiIcon(
-                                  FushiIcons.brokenImage,
-                                  size: math.min(w, h) * 0.2,
-                                  color: cs.onSurfaceVariant,
+                  child: _illustrationContextMenu(
+                    context,
+                    c.items[widget.index],
+                    child: GestureDetector(
+                      key: const ValueKey<String>('lyrics_illustration_card'),
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (TapUpDetails d) => _onTapUp(d, w),
+                      onLongPress: _longPressFor(
+                        context,
+                        c.items[widget.index],
+                      ),
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.zoomIn,
+                        child: Image(
+                          image: _image,
+                          fit: BoxFit.cover,
+                          filterQuality: FilterQuality.medium,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, Object e, StackTrace? s) =>
+                              ColoredBox(
+                                color: cs.surfaceContainerHigh,
+                                child: Center(
+                                  child: FushiIcon(
+                                    FushiIcons.brokenImage,
+                                    size: math.min(w, h) * 0.2,
+                                    color: cs.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
-                            ),
+                        ),
                       ),
                     ),
                   ),
@@ -467,7 +487,7 @@ class _IllustrationCardState extends State<_IllustrationCard> {
                       ),
                     ),
                   ),
-                if (c.reached > 0)
+                if (c.items.length > 1)
                   Positioned(
                     left: 0,
                     right: 0,
@@ -485,7 +505,7 @@ class _IllustrationCardState extends State<_IllustrationCard> {
                               vertical: 4,
                             ),
                             child: Text(
-                              '${widget.index + 1} / ${c.reached + 1}',
+                              '${widget.index + 1} / ${c.items.length}',
                               style: Theme.of(context).textTheme.labelMedium
                                   ?.copyWith(color: controlFg),
                             ),
@@ -753,8 +773,16 @@ class LyricsIllustrationCompactArtwork extends StatelessWidget {
 // 大图浏览
 // ---------------------------------------------------------------------------
 
-/// 插图大图浏览：已听到的插图左右翻页，每页可双指 / 滚轮 / 双击缩放（看清印在
-/// 插图上的文字）。放大时停用翻页手势，免得拖动看细节时翻走。← / → 翻页，Esc 关闭。
+/// 插图大图浏览：全书插图左右翻页，每页可双指 / 滚轮 / 双击缩放（看清印在插图上
+/// 的文字）。放大时停用翻页手势，免得拖动看细节时翻走。← / → 翻页，Esc 关闭。
+///
+/// 还没听到又没揭开过的插图（[LyricsIllustrationController.isLocked]）盖模糊遮罩
+/// （[maskedIllustrationCover]，与阅读器插图册同一套），点一下 / Enter 揭开；遮着的
+/// 页不缩放、不挂长按保存（存出去等于绕过防剧透）。
+///
+/// 浏览期间音频照常播放：监听 [controller]，播放走过新插图时那一页当场解锁（反馈
+/// wV1kvoLjI3：旧实现建页时读一次已听到范围、之后不再刷新，浏览中新弹出的插图在
+/// 这里看不到）。
 class LyricsIllustrationViewer extends StatefulWidget {
   const LyricsIllustrationViewer({
     super.key,
@@ -770,7 +798,8 @@ class LyricsIllustrationViewer extends StatefulWidget {
       _LyricsIllustrationViewerState();
 }
 
-class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
+class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer>
+    with StateResourceScope<LyricsIllustrationViewer> {
   late final PageController _pages = PageController(
     initialPage: widget.initialIndex,
   );
@@ -779,10 +808,37 @@ class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
       <int, TransformationController>{};
   bool _zoomed = false;
 
-  int get _count => widget.controller.reached + 1;
+  int get _count => widget.controller.items.length;
 
   TransformationController _zoomFor(int index) =>
       _zoom.putIfAbsent(index, TransformationController.new);
+
+  @override
+  void initState() {
+    super.initState();
+    listenTo(widget.controller, _onControllerChanged, slot: #controller);
+  }
+
+  @override
+  void didUpdateWidget(covariant LyricsIllustrationViewer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    }
+  }
+
+  /// 已听到范围 / 揭开状态变了：重画遮罩与计数。
+  void _onControllerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// 揭开第 [index] 张，并把它放上插图位（与翻到已解锁页同一套同步）。
+  void _reveal(int index) {
+    widget.controller
+      ..reveal(index)
+      ..showAt(index)
+      ..markSeen(index);
+  }
 
   @override
   void dispose() {
@@ -809,6 +865,8 @@ class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
       _index = index;
       _zoomed = false;
     });
+    // 遮着的页不放上插图位（缩略图 / 插图卡不画遮罩），揭开时再同步。
+    if (widget.controller.isLocked(index)) return;
     widget.controller
       ..showAt(index)
       ..markSeen(index);
@@ -858,7 +916,58 @@ class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
       Navigator.of(context).maybePop();
       return KeyEventResult.handled;
     }
+    if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter ||
+            key == LogicalKeyboardKey.space) &&
+        widget.controller.isLocked(_index)) {
+      _reveal(_index);
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
+  }
+
+  /// 已解锁的一页：可缩放；Windows 右键（唤出键由绑定表决定）出保存 / 复制菜单，
+  /// 其余平台长按出图片动作面板。
+  Widget _buildUnlockedPage(
+    BuildContext context,
+    LyricsIllustration item,
+    int index,
+    ColorScheme cs,
+  ) {
+    Offset focal = Offset.zero;
+    return _illustrationContextMenu(
+      context,
+      item,
+      child: GestureDetector(
+        onDoubleTapDown: (TapDownDetails d) => focal = d.localPosition,
+        onDoubleTap: () => _toggleZoom(index, focal),
+        onLongPress: _longPressFor(context, item),
+        child: InteractiveViewer(
+          transformationController: _zoomFor(index),
+          minScale: 1,
+          maxScale: 10,
+          onInteractionEnd: (_) => _onInteractionEnd(index),
+          child: Center(
+            child: Image(
+              image: item.image,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, Object error, StackTrace? stack) {
+                ErrorLogService.instance.logDiagnostic(
+                  'LyricsIllustrationViewer.decode',
+                  '${item.key}: $error',
+                );
+                return FushiIcon(
+                  FushiIcons.brokenImage,
+                  size: 64,
+                  color: cs.onSurfaceVariant,
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -889,36 +998,33 @@ class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
               onPageChanged: _onPageChanged,
               itemBuilder: (BuildContext context, int index) {
                 final LyricsIllustration item = items[index];
-                Offset focal = Offset.zero;
-                return GestureDetector(
-                  onDoubleTapDown: (TapDownDetails d) =>
-                      focal = d.localPosition,
-                  onDoubleTap: () => _toggleZoom(index, focal),
-                  onLongPress: _longPressFor(context, item),
-                  child: InteractiveViewer(
-                    transformationController: _zoomFor(index),
-                    minScale: 1,
-                    maxScale: 10,
-                    onInteractionEnd: (_) => _onInteractionEnd(index),
-                    child: Center(
-                      child: Image(
-                        image: item.image,
-                        fit: BoxFit.contain,
-                        filterQuality: FilterQuality.medium,
-                        errorBuilder: (_, Object error, StackTrace? stack) {
-                          ErrorLogService.instance.logDiagnostic(
-                            'LyricsIllustrationViewer.decode',
-                            '${item.key}: $error',
-                          );
-                          return FushiIcon(
-                            FushiIcons.brokenImage,
-                            size: 64,
-                            color: cs.onSurfaceVariant,
-                          );
-                        },
-                      ),
-                    ),
-                  ),
+                final bool locked = widget.controller.isLocked(index);
+                final FushiMotionScheme motion = context.fushiMotion;
+                // 揭开：遮罩淡出、清晰图淡入（与插图卡换图同一套 effects 弹簧）。
+                return AnimatedSwitcher(
+                  duration: motion.effectsDefault.duration,
+                  switchInCurve: motion.effectsDefault.curve,
+                  switchOutCurve: motion.effectsDefault.curve,
+                  transitionBuilder:
+                      (Widget child, Animation<double> animation) =>
+                          FadeTransition(
+                            opacity: fushiUnitClamped(animation),
+                            child: child,
+                          ),
+                  child: locked
+                      ? _LockedIllustrationPage(
+                          key: ValueKey<String>(
+                            'lyrics_illustration_viewer_locked_${item.key}',
+                          ),
+                          item: item,
+                          onReveal: () => _reveal(index),
+                        )
+                      : KeyedSubtree(
+                          key: ValueKey<String>(
+                            'lyrics_illustration_viewer_page_${item.key}',
+                          ),
+                          child: _buildUnlockedPage(context, item, index, cs),
+                        ),
                 );
               },
             ),
@@ -1023,26 +1129,123 @@ class _LyricsIllustrationViewerState extends State<LyricsIllustrationViewer> {
   }
 }
 
-/// 长按插图 = 全局图片动作面板（保存 / 分享，与阅读器正文同一个）；没有磁盘
-/// 文件（测试里的内存图源）时不挂长按。
+/// 大图浏览里一张还没听到、也没揭开过的插图：整页盖模糊遮罩
+/// （[maskedIllustrationCover]，与阅读器插图册 / 书架插图库同一套；墨水屏是实心
+/// 遮板）+ 一行「还没听到 · 点一下揭开」，点任意处揭开。
+class _LockedIllustrationPage extends StatelessWidget {
+  const _LockedIllustrationPage({
+    super.key,
+    required this.item,
+    required this.onReveal,
+  });
+
+  final LyricsIllustration item;
+  final VoidCallback onReveal;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color controlBg = _illustrationControlBg(context);
+    final Color controlFg = _illustrationControlFg(context);
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: t.lyrics_illustration_locked_hint,
+      child: GestureDetector(
+        key: const ValueKey<String>('lyrics_illustration_viewer_reveal'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onReveal,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              maskedIllustrationCover(
+                context,
+                Image(
+                  image: item.image,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.low,
+                  errorBuilder: (_, Object e, StackTrace? s) =>
+                      ColoredBox(color: cs.surfaceContainerHigh),
+                ),
+                // 整页尺寸随窗口变：按短边比例会糊过头，钉死一个足够遮住内容的半径。
+                sigma: 40,
+                iconSize: 56,
+              ),
+              Align(
+                alignment: const Alignment(0, 0.25),
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: controlBg,
+                      shape: const StadiumBorder(),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        t.lyrics_illustration_locked_hint,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.labelLarge?.copyWith(color: controlFg),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 插图的图片动作入口分两条腿，与阅读器正文看图 / 书架插图册同一套
+/// （`reader_fushi/chrome.part.dart` 的 `_openImageViewer`）：
+///
+///  * Windows：右键（唤出键由绑定表决定，右键被别的动作占用时自动让位）= 「保存 /
+///    复制」菜单，见 [_illustrationContextMenu]；不挂长按。
+///  * 其余平台：长按 = 全局图片动作面板（保存 / 分享）。
+///
+/// BUG-5424（反馈 oYQN9hgT9G）：旧实现只挂了长按，Windows 上右键插图卡 / 大图没有
+/// 任何反应。没有磁盘文件（测试里的内存图源）时两条腿都不挂。
 VoidCallback? _longPressFor(BuildContext context, LyricsIllustration item) {
   final File? file = item.file;
-  if (file == null) return null;
+  if (file == null || isWindowsPlatform) return null;
   return () => unawaited(showImageActionsSheet(context, file: file));
 }
 
-/// 插图工具按钮的悬浮面底色：悬浮面实色，不再半透明（Apple 2026-10-13 拍板：
-/// 系统材质实色；MD3：不透明 secondaryContainer）。
-Color _illustrationControlBg(BuildContext context) {
-  if (isGlassDesign(context)) return fushiGlassPlatformViewFallback(context);
-  return Theme.of(context).colorScheme.secondaryContainer;
+/// 给插图包上右键菜单（仅 Windows、有磁盘文件时）；其余情况原样返回 [child]。
+/// 阶梯用阅读器那条（歌词模式是阅读器的一种视图，插图大图也是阅读器推出的路由）。
+Widget _illustrationContextMenu(
+  BuildContext context,
+  LyricsIllustration item, {
+  required Widget child,
+}) {
+  final File? file = item.file;
+  return ContextMenuTrigger(
+    onInvoke: isWindowsPlatform && file != null
+        ? (Offset position) => unawaited(
+            showImageCopyContextMenu(
+              context,
+              position,
+              onCopy: () => copyImageFileToClipboard(file),
+              onSave: () => runImageAction(ImageAction.save, file),
+            ),
+          )
+        : null,
+    surface: ShortcutSurface.reader,
+    child: child,
+  );
 }
 
+/// 插图工具按钮的悬浮面底色（见 [fushiPlatformViewControlColors]）。
+Color _illustrationControlBg(BuildContext context) =>
+    fushiPlatformViewControlColors(context).background;
+
 /// 与 [_illustrationControlBg] 配对的前景色。
-Color _illustrationControlFg(BuildContext context) {
-  final ColorScheme cs = Theme.of(context).colorScheme;
-  if (isGlassDesign(context)) {
-    return cs.brightness == Brightness.dark ? Colors.white : Colors.black87;
-  }
-  return cs.onSecondaryContainer;
-}
+Color _illustrationControlFg(BuildContext context) =>
+    fushiPlatformViewControlColors(context).foreground;

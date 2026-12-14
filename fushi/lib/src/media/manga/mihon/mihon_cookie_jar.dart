@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 宿主 → sidecar：本次调用该源站可用的全部 cookie（BUG-2425）。
 ///
@@ -84,7 +85,7 @@ class MihonCookieJar extends MangaCookieJar {
 
   /// 进程级共享实例，落在 Mihon sidecar 数据目录旁的 `cookies.json`。
   ///
-  /// 路径与 `AppModel.mihonManager` 传给 sidecar 的 root 一致：那里用的是
+  /// 路径与 `OnlineSourcesHost.mihonManager` 传给 sidecar 的 root 一致：那里用的是
   /// `databaseDirectory/mihon`，而 `databaseDirectory` 就是 `AppPaths.supportRoot`
   /// （`app_model.dart` 的 `_databaseDirectory = _appPaths.supportRoot`）。
   static MihonCookieJar get shared =>
@@ -96,6 +97,8 @@ class MihonCookieJar extends MangaCookieJar {
 
   static Future<File> _sharedFile() async {
     final Directory supportRoot = await AppPaths.supportRootDirectory();
-    return File(p.join(supportRoot.path, 'mihon', 'cookies.json'));
+    return File(
+      p.join(AppStorageArea.mihon.pathUnder(supportRoot.path), 'cookies.json'),
+    );
   }
 }

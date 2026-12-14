@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/video_remote_session_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 void main() {
   test(
@@ -181,13 +182,15 @@ void main() {
         'video-remote-engine',
       );
       final _RecordingService service = _RecordingService();
-      final FushiSyncServer server = FushiSyncServer(
+      // 已配对 token 集：server 构造时接的闭包每次现读它。
+      Set<String> paired = <String>{'paired'};
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: temp.path,
         port: 0,
         token: 'legacy',
         videoRemoteService: service,
+        pairedPeerTokensProvider: () async => paired,
       );
-      server.pairedPeerTokensProvider = () async => <String>{'paired'};
       await server.start();
       final HttpClient client = HttpClient();
       addTearDown(() async {
@@ -252,6 +255,23 @@ void main() {
       );
       expect(failureStatus, 409);
       expect((jsonDecode(failureBody) as Map)['error'], 'stale_session');
+      // 不带 reason 的失败：错误体里没有 reason 键（与旧 host 同形）。
+      expect((jsonDecode(failureBody) as Map).containsKey('reason'), isFalse);
+      // 带 reason：错误码不变（旧手机照旧认得），reason 并排给出。
+      service.failure = const VideoRemoteException(
+        404,
+        videoRemoteFavoriteSourceUnavailable,
+        reason: 'peer_offline',
+      );
+      final (int reasonStatus, String reasonBody) = await send(
+        '/api/video-remote/openFavorite',
+        token: 'paired',
+      );
+      expect(reasonStatus, 404);
+      expect(jsonDecode(reasonBody), <String, Object?>{
+        'error': videoRemoteFavoriteSourceUnavailable,
+        'reason': 'peer_offline',
+      });
       service.failure = null;
       service.crash = StateError('adapter bug');
       final (int crashStatus, String crashBody) = await send(
@@ -262,7 +282,7 @@ void main() {
       expect((jsonDecode(crashBody) as Map)['error'], videoRemoteInternalError);
       expect(crashBody, isNot(contains('adapter bug')));
       service.crash = null;
-      server.pairedPeerTokensProvider = () async => <String>{};
+      paired = <String>{};
       server.invalidatePeerTokenCache();
       expect(
         (await send('/api/video-remote/snapshot', token: 'paired')).$1,

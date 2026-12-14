@@ -11,7 +11,6 @@ import 'package:drift/drift.dart' show Uint8List, driftRuntimeOptions;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
@@ -80,7 +79,7 @@ void main() {
     await importAnkiPackage(
       store: s,
       bytes: benchApkg(300),
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
       options: kFullOptions,
       zstdDecompress: (Uint8List b) => null,
       // 每导入 50 条笔记（攒批中途、本批还没落库）写一条本机记录。resolveConflict 不先读库，

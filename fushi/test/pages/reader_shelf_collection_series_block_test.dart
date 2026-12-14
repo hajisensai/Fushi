@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -22,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 书架 / 漫画库色块布局下的合集卡（2026-11-16 所有者拍板）：合集有刮削资料
 /// （CollectionScrapeMeta）或横版背景图时，与视频库系列卡同一个系列色块
@@ -89,7 +91,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -131,6 +133,7 @@ void main() {
   Widget buildApp({Set<int> selectedTags = const <int>{}}) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),
@@ -144,7 +147,7 @@ void main() {
         theme: shellLayoutTheme(ShellContentLayout.collage),
         home: Scaffold(
           body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+            remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
           ),
         ),
       ),
@@ -199,7 +202,7 @@ void main() {
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.backdrop.dbValue,
-        path: backdrop.path,
+        path: rootRegistry.toStored(backdrop.path),
       ),
     ]);
     await pumpPage(tester);
@@ -219,8 +222,6 @@ void main() {
     expect(block.chip, contains(t.shelf_collection_volume_count(n: 2)));
     // 成员封面照常进 covers（首个 = 最前那本，余下是叠层）。
     expect(block.covers, hasLength(2));
-    // 色块按封面取色（图片加载挂 10 秒超时），fakeAsync 里走完超时再结束。
-    await tester.pump(const Duration(seconds: 11));
   });
 
   testWidgets('没有刮削资料也没有背景图的合集：保持书封摆法', (WidgetTester tester) async {
@@ -238,6 +239,5 @@ void main() {
     expect(block.backdrop, isNull);
     expect(block.overview, isNull);
     expect(block.chip, isNull);
-    await tester.pump(const Duration(seconds: 11));
   });
 }

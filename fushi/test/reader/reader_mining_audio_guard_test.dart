@@ -10,27 +10,29 @@ void main() {
 
       expect(
         source,
-        contains('_cachedSentenceOffset'),
+        contains('_selection.sentenceOffset'),
         reason:
             'Reader mining must keep the JS sentenceOffset; normalized book '
             'offsets are not valid character positions inside the sentence.',
       );
       expect(
         source,
-        contains('_cachedSentenceOffset = data.sentenceOffset'),
+        contains('_sentenceOffset = data.sentenceOffset'),
         reason:
             'The value passed to AnkiMiningContext.sentenceOffset must come '
             'from ReaderSelectionData.sentenceOffset.',
       );
       // TODO-644 / BUG-357：sentenceOffset 现在经 await 前快照局部值传入（消除并发
-      // 查词在 extractAudioSegment 的 await 处改写 _cachedSentenceOffset 的 race）。
-      // 快照仍源自 JS 的 _cachedSentenceOffset，语义不变。
+      // 查词在 extractAudioSegment 的 await 处改写选区快照句偏移的 race）。
+      // 快照仍源自 JS 的 sentenceOffset（ReaderSelectionController.sentenceOffset），语义不变。
       expect(
         source,
-        contains('final int? snapshotSentenceOffset = _cachedSentenceOffset'),
+        contains(
+          'final int? snapshotSentenceOffset = _selection.sentenceOffset',
+        ),
         reason:
             'AnkiMiningContext.sentenceOffset must be snapshotted from the JS '
-            '_cachedSentenceOffset BEFORE the extractAudioSegment await, so a '
+            'sentenceOffset BEFORE the extractAudioSegment await, so a '
             'concurrent lookup cannot overwrite it mid-prepare.',
       );
       expect(
@@ -43,7 +45,7 @@ void main() {
       );
       expect(
         source,
-        isNot(contains('sentenceOffset: _cachedSentenceRange?.offset')),
+        isNot(contains('sentenceOffset: _selection.sentenceRange?.offset')),
         reason:
             'Whole-book normalized offsets must not be reused as sentence-local '
             'character offsets.',
@@ -55,7 +57,7 @@ void main() {
 
       expect(
         source,
-        contains('createTempSync('),
+        contains('createScratchTempSync('),
         reason:
             'Sentence-audio mining should not reuse a fixed temp filename that '
             'a later mining request can overwrite before Anki stores it.',
@@ -86,13 +88,13 @@ void main() {
             'The parametrized helper takes the sentence normalized offset; the '
             'current-sentence path feeds the resolved span offset into it.',
       );
-      // TODO-1278：offset/length 主锚改走单一真相源 _miningSpanRange()（句级 span 缺失时
+      // TODO-1278：offset/length 主锚改走单一真相源 _selection.matchableSpan（句级 span 缺失时
       // 回退选区级 span），与收藏 / 制卡历史归一，消除导出误报「跨章」。
       expect(
         source,
         contains('normOffset: span?.offset'),
         reason:
-            'The current-sentence audio span now comes from _miningSpanRange() '
+            'The current-sentence audio span now comes from _selection.matchableSpan '
             '(sentence range, falling back to the selection range) — the '
             'strongest signal for the full current-sentence audio span.',
       );
@@ -102,7 +104,7 @@ void main() {
         reason:
             'Without sentence length, the reader falls back to a single cue and '
             'can cut off sentences split across multiple cues; the length now '
-            'comes from the shared _miningSpanRange() fallback (TODO-1278).',
+            'comes from the shared _selection.matchableSpan fallback (TODO-1278).',
       );
       expect(
         source,

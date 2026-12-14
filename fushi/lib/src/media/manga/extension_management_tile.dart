@@ -243,7 +243,7 @@ class MangaExtensionManagementTile extends StatelessWidget {
     ];
     final List<Widget> trailingChildren = <Widget>[
       if (enabled != null)
-        FushiSwitch.adaptive(value: enabled!, onChanged: onEnabledChanged),
+        FushiSwitch(value: enabled!, onChanged: onEnabledChanged),
       if (!narrow) ...actions,
     ];
     final bool structured =
@@ -852,10 +852,14 @@ class MangaExtensionFilters extends StatelessWidget {
     this.selectedStore = '*',
     this.onStoreChanged,
     this.storeLabel,
+    this.languageLabelOf = onlineSourceLanguageLabel,
     this.extraFilters = const <Widget>[],
   });
 
   final List<String> languages;
+
+  /// 语言选项（值）的显示名。值是比较键时由调用方映射回原样写法。
+  final String Function(String language) languageLabelOf;
   final String selectedLanguage;
   final String languageLabel;
   final String allLanguagesLabel;
@@ -919,7 +923,7 @@ class MangaExtensionFilters extends StatelessWidget {
           key: ValueKey<String>('${keyPrefix}_language_filter'),
           value: effectiveLanguage == '*' ? null : effectiveLanguage,
           options: languages,
-          labelOf: onlineSourceLanguageLabel,
+          labelOf: languageLabelOf,
           title: languageLabel,
           allLabel: allLanguagesLabel,
           itemKeyOf: (String? value) =>

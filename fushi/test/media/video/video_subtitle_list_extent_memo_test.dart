@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/shortcut_scope.dart';
 
 AudioCue _cue(int i) => AudioCue()
   ..bookKey = 'video/1'
@@ -27,31 +28,33 @@ void main() {
     controller.setCues(List<AudioCue>.generate(total, _cue, growable: false));
     int favoriteCalls = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Stack(
-            children: <Widget>[
-              SizedBox(
-                width: 420,
-                height: 800,
-                child: VideoSubtitleJumpPanel(
-                  layout: VideoSubtitleListLayout.m3e,
-                  controller: controller,
-                  onTapCue: (_) {},
-                  onClose: () {},
-                  onCopyCue: (_) => true,
-                  onFavoriteCue: (_) async {},
-                  isCueFavorited: (AudioCue cue) {
-                    favoriteCalls++;
-                    return cue.sentenceIndex % 40 == 0;
-                  },
-                  colorScheme: const ColorScheme.dark(),
-                  title: 'Subtitle list',
-                  emptyHint: 'empty',
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: <Widget>[
+                SizedBox(
                   width: 420,
+                  height: 800,
+                  child: VideoSubtitleJumpPanel(
+                    layout: VideoSubtitleListLayout.m3e,
+                    controller: controller,
+                    onTapCue: (_) {},
+                    onClose: () {},
+                    onCopyCue: (_) => true,
+                    onFavoriteCue: (_) async {},
+                    isCueFavorited: (AudioCue cue) {
+                      favoriteCalls++;
+                      return cue.sentenceIndex % 40 == 0;
+                    },
+                    colorScheme: const ColorScheme.dark(),
+                    title: 'Subtitle list',
+                    emptyHint: 'empty',
+                    width: 420,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

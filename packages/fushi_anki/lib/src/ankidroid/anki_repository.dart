@@ -4,21 +4,27 @@ import 'dart:io';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, scratchRootDirectory;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
 import '../anki_models.dart';
 import '../card_source_link.dart';
 import '../fushi_card_fields.dart';
 import '../anki_note_type_definition.dart';
 import '../anki_remote_media_http.dart';
 import '../base_anki_repository.dart';
+import '../mining_request_overrides.dart';
 import '../ankiconnect/ankiconnect_repository.dart';
 import '../lapis_note_type.dart';
+import 'ankidroid_apps.dart';
 
 class AnkiRepository extends BaseAnkiRepository {
   AnkiRepository({super.settingsStore});
 
-  static const _channel = MethodChannel('app.fushi.reader/anki');
+  static const FushiMethodChannel _channel = FushiChannels.anki;
   static const _legacyDeckKey = 'last_selected_deck';
 
   /// BUG-2098：碰 AnkiDroid provider 之前**确保权限已到手**。
@@ -78,6 +84,29 @@ class AnkiRepository extends BaseAnkiRepository {
       return false;
     }
   }
+
+  /// 这台设备上装着的 AnkiDroid API 应用与用户的选择（「Anki 应用」设置行）。
+  /// 选择由 native 持有（`AnkiDroidTarget`），每次都当场取；非 Android 回 [AnkiDroidApps.none]。
+  static Future<AnkiDroidApps> listApps() async {
+    try {
+      return AnkiDroidApps.fromChannel(
+        await _channel.invokeMethod('listAnkiApps'),
+      );
+    } on MissingPluginException {
+      return AnkiDroidApps.none;
+    }
+  }
+
+  /// 指定制卡用哪一份（[packageName] 为 `null` = 自动），返回切换后的快照。
+  /// native 只收候选表里的包名，其余抛 `ANKI_APP_UNSUPPORTED`。之后所有 provider 调用
+  /// （加卡、查重、权限、媒体）都由 native 按新选择解析；牌组 / 笔记类型属于那一份的
+  /// 收藏，调用方随后要重新 [fetchConfiguration]。
+  static Future<AnkiDroidApps> chooseApp(String? packageName) async =>
+      AnkiDroidApps.fromChannel(
+        await _channel.invokeMethod('setAnkiApp', <String, Object?>{
+          'package': packageName,
+        }),
+      );
 
   @override
   Future<AnkiSettings> loadSettings() async {
@@ -215,6 +244,8 @@ class AnkiRepository extends BaseAnkiRepository {
         rawPayloadJson: rawPayloadJson,
         context: context,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // 带上错误码：_ensurePermission 抛的 PlatformException 正是从这里冒出去的，
       // 不分类就等于把刚收口的英文原文原样糊回 UI。
@@ -236,7 +267,7 @@ class AnkiRepository extends BaseAnkiRepository {
     // 在 requestAnkidroidPermissions 上，所以每个碰 provider 的用户主动入口都得
     // 先过这道门 —— 漏掉就等于该入口再也弹不出权限框，只剩 PERMISSION_DENIED。
     await _ensurePermission();
-    final settings = await loadSettings();
+    final AnkiSettings loaded = await loadSettings();
 
     // 「高级制卡」的卡组覆盖在 payload 里，目标卡组必须在 payload 解析**之后**才能定
     // （见 resolveTargetDeck）。解析失败时沿用旧判定次序：设置里根本没有卡组 → 仍报
@@ -246,7 +277,7 @@ class AnkiRepository extends BaseAnkiRepository {
       final json = Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map);
       payload = AnkiMiningPayload.fromJson(json);
     } catch (e, stack) {
-      if (resolveSelectedDeck(settings) == null) {
+      if (resolveSelectedDeck(loaded) == null) {
         return const MineOutcome.notConfigured();
       }
       return MineOutcome.failure(
@@ -255,6 +286,8 @@ class AnkiRepository extends BaseAnkiRepository {
         stackTrace: stack,
       );
     }
+    // 这一次的制卡方案（笔记类型 / 字段模板）叠到设置上，下面一律用这一份。
+    final AnkiSettings settings = loaded.forRequest(payload.overrides);
 
     // 覆盖卡组命中时即便设置里没选卡组也能落卡（它取自 availableDecks，是用户这一次
     // 明确挑的）；没有覆盖 / 没命中 → 退回设置卡组，为空仍是 notConfigured。
@@ -433,25 +466,30 @@ class AnkiRepository extends BaseAnkiRepository {
     required AnkiMiningContext context,
     bool keepEmpty = false,
   }) async {
-    final List<Future<dynamic>> mediaFutures = <Future<dynamic>>[
-      context.coverPath != null
-          ? _addCoverImage(context.coverPath!)
-          : Future<String?>.value(null),
-      context.sentenceAudioPath != null && !context.synchronizedVideo
-          ? _addSentenceAudio(context.sentenceAudioPath!)
-          : Future<String?>.value(null),
-      payload.audio.isNotEmpty
-          ? _addRemoteAudio(payload.audio)
-          : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none()),
-      buildDictionaryMediaTags(payload.dictionaryMedia, _addDictionaryMedia),
-    ];
-    final List<dynamic> mediaResults = await Future.wait(mediaFutures);
-    final String? coverRef = mediaResults[0] as String?;
-    final String? sentenceAudioRef = mediaResults[1] as String?;
-    final AudioFetchOutcome remoteAudio = mediaResults[2] as AudioFetchOutcome;
+    final Future<String?> coverFuture = context.coverPath != null
+        ? _addCoverImage(context.coverPath!)
+        : Future<String?>.value(null);
+    final Future<String?> sentenceAudioFuture =
+        context.sentenceAudioPath != null && !context.synchronizedVideo
+        ? _addSentenceAudio(context.sentenceAudioPath!)
+        : Future<String?>.value(null);
+    final Future<AudioFetchOutcome> remoteAudioFuture = payload.audio.isNotEmpty
+        ? _addRemoteAudio(payload.audio)
+        : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none());
+    final Future<Map<String, String>> dictionaryMediaFuture =
+        buildDictionaryMediaTags(payload.dictionaryMedia, _addDictionaryMedia);
+    // 四路并发：Future.wait 接住每一路（不留没人接的失败），有失败就抛第一路的；都成了再逐路取值。
+    await Future.wait<Object?>(<Future<Object?>>[
+      coverFuture,
+      sentenceAudioFuture,
+      remoteAudioFuture,
+      dictionaryMediaFuture,
+    ]);
+    final String? coverRef = await coverFuture;
+    final String? sentenceAudioRef = await sentenceAudioFuture;
+    final AudioFetchOutcome remoteAudio = await remoteAudioFuture;
     final String? rawAudio = remoteAudio.ref;
-    final Map<String, String> dictionaryMediaTags =
-        mediaResults[3] as Map<String, String>;
+    final Map<String, String> dictionaryMediaTags = await dictionaryMediaFuture;
 
     return renderMediaPayload(
       settings: settings,
@@ -499,7 +537,22 @@ class AnkiRepository extends BaseAnkiRepository {
       // 在 requestAnkidroidPermissions 上，所以每个碰 provider 的用户主动入口都得
       // 先过这道门 —— 漏掉就等于该入口再也弹不出权限框，只剩 PERMISSION_DENIED。
       await _ensurePermission();
-      final settings = await loadSettings();
+      final AnkiMiningPayload payload;
+      try {
+        final json = Map<String, dynamic>.from(
+          jsonDecode(rawPayloadJson) as Map,
+        );
+        payload = AnkiMiningPayload.fromJson(json);
+      } catch (e, stack) {
+        return MineOutcome.failure(
+          'Invalid card data (payload parse failed): $e',
+          error: e,
+          stackTrace: stack,
+        );
+      }
+      final AnkiSettings settings = (await loadSettings()).forRequest(
+        payload.overrides,
+      );
       final AnkiNoteType? noteType = settings.selectedNoteType;
       final Set<String>? onlyFields = settings.overwriteFieldsFor(
         noteType?.name ?? settings.selectedNoteTypeName,
@@ -514,20 +567,6 @@ class AnkiRepository extends BaseAnkiRepository {
             (String mapping) => mapping.contains('{source-link}'),
           )) {
         context = await contextForExistingSourceNote(noteId, context);
-      }
-
-      final AnkiMiningPayload payload;
-      try {
-        final json = Map<String, dynamic>.from(
-          jsonDecode(rawPayloadJson) as Map,
-        );
-        payload = AnkiMiningPayload.fromJson(json);
-      } catch (e, stack) {
-        return MineOutcome.failure(
-          'Invalid card data (payload parse failed): $e',
-          error: e,
-          stackTrace: stack,
-        );
       }
 
       final rendered = await _renderMinedFields(
@@ -587,6 +626,8 @@ class AnkiRepository extends BaseAnkiRepository {
           stackTrace: stack,
         );
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // 带上错误码：_ensurePermission 抛的 PlatformException 正是从这里冒出去的，
       // 不分类就等于把刚收口的英文原文原样糊回 UI。
@@ -612,9 +653,11 @@ class AnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
+    requireLocalSourceNote(original);
     await _ensurePermission();
     final AnkiSettings settings = await loadSettings();
     final AnkiMiningPayload payload = AnkiMiningPayload.fromJson(
@@ -629,6 +672,9 @@ class AnkiRepository extends BaseAnkiRepository {
     if (rendered.audioWarning != null) throw StateError(rendered.audioWarning!);
     return rendered.fields;
   }
+
+  @override
+  bool get supportsSourceNotes => true;
 
   @override
   Future<List<int>> findSourceNoteCandidates(String sourceId) async {
@@ -684,9 +730,25 @@ class AnkiRepository extends BaseAnkiRepository {
   Future<List<MinedNoteRef>> findMatchingNotes(
     String expression,
     String reading,
+  ) => _findMatchingNotes(expression, reading, null);
+
+  /// 制卡方案按钮的「已制卡」操作单（拍板台 b1JDe8McbS）：按方案的笔记类型与第一字段值
+  /// 反查（与 [isDuplicateFor] 同一判据；本后端没有卡组维度，见 [isDuplicate]）。
+  @override
+  Future<List<MinedNoteRef>> findMatchingNotesFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) => _findMatchingNotes(expression, reading, overrides);
+
+  Future<List<MinedNoteRef>> _findMatchingNotes(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
   ) async {
     if (expression.isEmpty) return const <MinedNoteRef>[];
-    final settings = await loadSettings();
+    final AnkiSettings loaded = await loadSettings();
+    final AnkiSettings settings = loaded.forRequest(overrides);
     final noteType = settings.selectedNoteType;
     if (noteType == null) return const <MinedNoteRef>[];
     final readingIdx = _findReadingFieldIndex(noteType, settings.fieldMappings);
@@ -695,7 +757,7 @@ class AnkiRepository extends BaseAnkiRepository {
         'findNotesByContent',
         <String, dynamic>{
           'models': [noteType.name],
-          'key': expression,
+          'key': loaded.duplicateKeyFor(expression, reading, overrides),
           'reading': reading,
           'readingFieldIndices': [readingIdx],
         },
@@ -786,15 +848,32 @@ class AnkiRepository extends BaseAnkiRepository {
   /// 已制卡词表，而不是把 ✓ 全部擦掉。native 的 `checkForDuplicates` 在未授权时同样
   /// 报错（`PERMISSION_DENIED`），不再回 `false` 冒充「查过了、没有」。
   @override
-  Future<bool?> probeDuplicate(String expression, String reading) async {
-    final settings = await loadSettings();
+  Future<bool?> probeDuplicate(String expression, String reading) =>
+      _probeDuplicate(expression, reading, null);
+
+  /// 制卡方案按钮的 ✓（拍板台 b1JDe8McbS）：与一键「+」同一条判据，笔记类型与第一字段值
+  /// 按这一次的方案算。
+  @override
+  Future<bool> isDuplicateFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async => (await _probeDuplicate(expression, reading, overrides)) ?? false;
+
+  Future<bool?> _probeDuplicate(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final AnkiSettings loaded = await loadSettings();
+    final AnkiSettings settings = loaded.forRequest(overrides);
     final noteType = settings.selectedNoteType;
     if (noteType == null) return false;
     final readingIdx = _findReadingFieldIndex(noteType, settings.fieldMappings);
     try {
       final result = await _channel.invokeMethod('checkForDuplicates', {
         'models': [noteType.name],
-        'key': expression,
+        'key': loaded.duplicateKeyFor(expression, reading, overrides),
         'reading': reading,
         'readingFieldIndices': [readingIdx],
       });
@@ -806,12 +885,28 @@ class AnkiRepository extends BaseAnkiRepository {
   }
 
   /// AnkiDroid 的 `findDuplicateNotes` 按笔记类型在**整库**查（没有卡组维度，见
-  /// [isDuplicate] 上方说明），所以作用域只有笔记类型。
+  /// [isDuplicate] 上方说明），所以作用域是「哪一份应用的收藏 + 笔记类型」。
+  ///
+  /// 应用身份必须进作用域：官方 AnkiDroid、并行版、kuma3 Anki 各有各的收藏，同名笔记
+  /// 类型里的词并不相同；不分开时切换「Anki 应用」后离线 ✓ 会答出另一份收藏的结果。
+  /// 官方主包沿用改名前的键 `ankidroid|model:<名>`（磁盘上已有的缓存文件名由它派生，
+  /// 存量持久化名冻结），其余带上包名。没有任何一份可用时没有收藏可言，回 `null`。
   @override
   Future<String?> minedCacheScope() async {
     final AnkiNoteType? noteType = (await loadSettings()).selectedNoteType;
     if (noteType == null) return null;
-    return 'ankidroid|model:${noteType.name}';
+    final String? app;
+    try {
+      app = await _channel.invokeMethod<String>('activeAnkiApp');
+    } on PlatformException catch (e, stack) {
+      // 分不清是哪一份的收藏时不能挑一个作用域硬答（会答出别的收藏的 ✓）：回
+      // 「本后端此刻不支持缓存」，查重退回只用实时结果。
+      debugPrint('AnkiRepository.minedCacheScope: $e\n$stack');
+      return null;
+    }
+    if (app == null) return null;
+    if (app == kAnkiDroidMainPackage) return 'ankidroid|model:${noteType.name}';
+    return 'ankidroid|$app|model:${noteType.name}';
   }
 
   /// native `listFirstFields`：该笔记类型下全部笔记的第一字段原文。
@@ -1026,15 +1121,16 @@ class AnkiRepository extends BaseAnkiRepository {
           // （下方 _addMediaFile），不再当成不存在的本地文件丢弃。
           final data = AnkiAudioRef.decodeDataUri(url);
           if (data == null) return const AudioFetchOutcome.none();
-          final cacheDir = await _mediaCacheDir();
           final preferredName = await fushiAnkiMediaFilenameForBytesAsync(
             prefix: 'fushi_audio_',
             bytes: data.bytes,
             sourceName: 'word_audio.${data.extension}',
             fallbackExtension: data.extension,
           );
-          audioFile = File('${cacheDir.path}/$preferredName');
-          await audioFile.writeAsBytes(data.bytes);
+          audioFile = await writeAnkiMediaStagingFile(
+            preferredName,
+            bytes: data.bytes,
+          );
         case AnkiAudioRefKind.localFile:
           // file:// URI or a bare absolute path (Unix `/…` or Windows `C:\…`).
           final file = File(AnkiAudioRef.localPath(url));
@@ -1074,7 +1170,6 @@ class AnkiRepository extends BaseAnkiRepository {
               [],
               (a, b) => a..addAll(b),
             );
-            final cacheDir = await _mediaCacheDir();
             final ext = _audioExtension(response.headers.contentType, url);
             // BUG-933：远端音频 sha256 卸到后台 isolate。
             final preferredName = await fushiAnkiMediaFilenameForBytesAsync(
@@ -1083,8 +1178,10 @@ class AnkiRepository extends BaseAnkiRepository {
               sourceName: url,
               fallbackExtension: ext,
             );
-            audioFile = File('${cacheDir.path}/$preferredName');
-            await audioFile.writeAsBytes(bytes);
+            audioFile = await writeAnkiMediaStagingFile(
+              preferredName,
+              bytes: bytes,
+            );
           } finally {
             client.close();
           }
@@ -1101,6 +1198,8 @@ class AnkiRepository extends BaseAnkiRepository {
       return ref != null
           ? AudioFetchOutcome.stored(ref)
           : const AudioFetchOutcome.none();
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // TODO-779: a thrown exception (DNS/connection/timeout) is also a visible
       // audio failure — the card is still created, surface the reason.
@@ -1159,7 +1258,7 @@ class AnkiRepository extends BaseAnkiRepository {
   /// BUG-827：把要交给 AnkiDroid 的媒体文件搬进 FileProvider 覆盖得到的根，再返回其
   /// 路径。AnkiDroid 通过原生 `FileProvider.getUriForFile` 摄取媒体，而 FileProvider
   /// 只能服务 `provider_paths.xml` 声明过的根（code_cache / files / cache / external*）。
-  /// Dart 的 [Directory.systemTemp] 解析到 app 的 `code_cache`，所以已经写在那里的媒体
+  /// 专属临时根（fushi_core `scratchRootDirectory()`，移动端就是系统临时目录）解析到 app 的 `code_cache`，所以已经写在那里的媒体
   /// （句子音频 `fushi_mine_sentence_audio_*`、词典媒体、下载音频、视频制卡封面）都能被
   /// FileProvider 服务。但**书籍封面**是直接从 EPUB 解压目录取的——解压目录 base 是
   /// `getApplicationDocumentsDirectory()` = `/data/data/<pkg>/app_flutter`（`files` 的
@@ -1168,27 +1267,30 @@ class AnkiRepository extends BaseAnkiRepository {
   /// 的 catch 吞掉 → 返回 null → `{card-image}` 恒空（仅 AnkiDroid；AnkiConnect 走 HTTP
   /// 传字节、书架直接读文件，都不经 FileProvider，故电脑/书架正常）。
   ///
-  /// 根因修复：源文件若不在 `code_cache`（[Directory.systemTemp]）下，就先 copy 进
+  /// 根因修复：源文件若不在 `code_cache`（专属临时根）下，就先 copy 进
   /// FileProvider 覆盖的 `anki-media` 缓存目录，让**每一种**交给 AnkiDroid 的媒体都落在
   /// 声明过的根里。已在 temp 下的媒体原样返回（零行为改动、不多余复制）。
   Future<String> _stageForMediaProvider(
     String filePath,
     String preferredName,
   ) async {
-    final String tempRoot = Directory.systemTemp.path;
+    final String tempRoot = scratchRootDirectory().path;
     if (filePath == tempRoot ||
         filePath.startsWith('$tempRoot${Platform.pathSeparator}') ||
         filePath.startsWith('$tempRoot/')) {
       return filePath;
     }
-    final Directory cacheDir = await _mediaCacheDir();
-    final File dest = File('${cacheDir.path}/$preferredName');
-    await File(filePath).copy(dest.path);
-    return dest.path;
+    // 经暂存目录唯一写入口落位：同一次制卡里单词音频与句子音频常是同一个文件（同名并发
+    // 暂存），原地 copy 会互相截断，Windows 上后到的 copy 还会撞「目标已存在」失败。
+    final File staged = await writeAnkiMediaStagingFile(
+      preferredName,
+      copyFrom: File(filePath),
+    );
+    return staged.path;
   }
 
   Future<Directory> _mediaCacheDir() async {
-    final dir = Directory('${Directory.systemTemp.path}/anki-media');
+    final dir = Directory(ankiDictionaryMediaCacheDirPath());
     if (!dir.existsSync()) dir.createSync(recursive: true);
     return dir;
   }

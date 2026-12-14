@@ -46,17 +46,17 @@ class SrsCtlTarget {
 
   final SrsDbStore store;
 
-  /// 多 profile 宿主（无头服务端）里这份库的 profile uid：进撤销载荷，撤销时回到同一份；写后通知也按它。
+  /// 多 profile 宿主（无头服务端）里这份库的 profile uid：进撤销载荷，撤销时回到同一份。
   /// 单库宿主（app：只有当前 profile）为 null，撤销载荷里不带。
   final String? profile;
 }
 
-/// 路由与撤销共用的宿主依赖：取库（含宿主自己的门：模块开关、库是否就绪、点名的 profile 有没有提供）、
-/// 写后通知。
+/// 路由与撤销共用的宿主依赖：取库（含宿主自己的门：模块开关、库是否就绪、点名的 profile 有没有提供）。
+/// 没有「写后通知」：宿主要在写入后做事（app 的界面重读与推送、服务端把那份 profile 发出去）就订阅库自己的
+/// 变更流（[SrsDbStore.changes]），路由写库即可。
 class SrsCtlHost {
   const SrsCtlHost({
     required this.open,
-    required this.changed,
     this.libraryDir,
     this.retainedCopy = const SrsNativeRetainedCopyBackend(),
   });
@@ -64,9 +64,6 @@ class SrsCtlHost {
   /// 取这次调用作用的库。[profile] = 调用方给的 [kSrsCtlProfileParam]（没给 = null）；撤销时是执行那次
   /// 记进载荷的 [SrsCtlTarget.profile]。不可用时抛 [CtlFailure]。
   final Future<SrsCtlTarget> Function(String? profile) open;
-
-  /// 写完后通知宿主（app：让打开着的复习页面重读；服务端：把这份 profile 发出去）。
-  final void Function(SrsCtlTarget target) changed;
 
   /// 复习库所在目录（`srs4.db` / 保留副本 `srs.db` 所在，迁移与保留副本的全局命令按它）；宿主没有 / 还没就绪 =
   /// null（保留副本路由回 422）。整个目录一份，与 [kSrsCtlProfileParam] 无关。
@@ -108,8 +105,36 @@ Future<SrsCtlTarget> srsCtlOpen(SrsCtlHost host, CtlCall call) async =>
 /// [call] 这次调用作用的 profile（多 profile 宿主）；单库宿主、或这次调用没取过库时 null。
 String? srsCtlProfileOf(CtlCall call) => _targetByCall[call]?.profile;
 
-/// 路由表本体：宿主依赖按 [host] 注入。
-List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
+/// 路由表：宿主依赖按 [host] 注入，已包关库映射（[srsCtlMapClosedStore]）。
+List<CtlRoute> srsCtlRoutes(SrsCtlHost host) =>
+    srsCtlMapClosedStore(_srsCtlRouteTable(host));
+
+/// 复习控制路由（[kSrsCtlRoot] 下）的关库映射：执行途中库被关（换库 / 切 profile，[SrsCoreClosedException]：
+/// Dart 侧已关与内核报 `CLOSED` 同一个类型）或副本已作废（[SrsStoreUnusableError]）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别
+/// 路由按别的异常顺手接成别的码。[kSrsCtlRoot] 下的每张路由表都在装配处套这一次（engine 的 [srsCtlRoutes]、
+/// app 的制卡历史导入）；装配点有守卫按 [srsCtlMapsClosedStore] 查，漏套就红。
+///
+/// 映射接在路由的唯一入口上（[CtlRoute.bindFailureTranslator]，与宿主的存储翻译并列），
+/// 不重建路由：路由上声明的可用性门、参数整理、操作描述原样保留。
+List<CtlRoute> srsCtlMapClosedStore(Iterable<CtlRoute> routes) => <CtlRoute>[
+  for (final CtlRoute route in routes)
+    route..bindFailureTranslator(srsCtlClosedStoreFailure),
+];
+
+/// [route] 是否经过 [srsCtlMapClosedStore]。
+bool srsCtlMapsClosedStore(CtlRoute route) =>
+    route.translatesWith(srsCtlClosedStoreFailure);
+
+/// 关库映射本体：执行途中库被关、副本已作废 → 409 conflict；其余不认（null）。
+CtlFailure? srsCtlClosedStoreFailure(Object error) => switch (error) {
+  SrsCoreClosedException(:final String message) => CtlFailure.conflict(message),
+  // 副本已作废（被换掉 / 写失败重读也失败）：与关库同一种「稍后重试」。
+  SrsStoreUnusableError(:final String message) => CtlFailure.conflict(message),
+  _ => null,
+};
+
+/// 路由表本体（未包关库映射，见 [srsCtlRoutes]）。
+List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
   // 旧版本保留副本（D32）：到期状态。
   CtlRoute.get('$kSrsCtlRoot/retained', (CtlCall call) async {
     final String dir = _retainedDir(host);
@@ -198,6 +223,17 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
     if (note == null) throw CtlFailure.notFound('没有这条笔记：$id');
     final SrsNoteTypeView? type = await store.noteType(note.noteTypeId);
     final SrsDeckTree tree = await store.deckTree();
+    final List<SrsCardCacheRow> cards = <SrsCardCacheRow>[
+      for (final SrsCardCacheRow c in await store.cardsOfNote(id))
+        if (!c.hidden) c,
+    ];
+    bool byRecall(SrsCardCacheRow c) =>
+        c.queue == SrsQueue.review.wire &&
+        store.instantActiveFor(tree, c.deckId);
+    // RWKV 此刻会出的卡（与复习页 / `is:due` 同口径）：只有这条笔记有按回忆率排队的卡才跑一次排队。
+    final Set<String>? dueNow = cards.any(byRecall)
+        ? await store.instantDueCardIds()
+        : null;
     return <String, Object?>{
       'id': note.id,
       'noteType': type?.name ?? note.noteTypeId,
@@ -212,8 +248,13 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
       if (note.deletedAt != null) 'deletedAt': note.deletedAt,
       if (note.hasPendingDecision) 'pendingDecision': true,
       'cards': <Map<String, Object?>>[
-        for (final SrsCardCacheRow c in await store.cardsOfNote(id))
-          if (!c.hidden) _cardJson(c, tree),
+        for (final SrsCardCacheRow c in cards)
+          _cardJson(
+            c,
+            tree,
+            recallDue: byRecall(c) ? dueNow?.contains(c.id) : null,
+            byRecall: byRecall(c),
+          ),
       ],
     };
   }),
@@ -345,7 +386,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
     srsCtlUndo[call] = (await store.undoable(
       () => store.sync2Resolve(held['id']! as String, delete: true),
     )).$2;
-    host.changed(target);
     return <String, Object?>{
       'conflict': held['id'],
       'entityKind': kind.wire,
@@ -368,7 +408,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
       );
     }
     await store.sync2Resolve(held['id']! as String, delete: false);
-    host.changed(target);
     return <String, Object?>{
       'conflict': held['id'],
       'entityKind': held['entityKind'],
@@ -404,7 +443,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
     srsCtlUndo[call] = (await store.undoable(
       () => store.resolveConflict(kind, entity, key, value),
     )).$2;
-    host.changed(target);
     return <String, Object?>{
       'kind': kind.wire,
       'entity': entity,
@@ -433,13 +471,14 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
       );
       report = r;
       srsCtlUndo[call] = undo;
-    } on StateError catch (e) {
-      final String message = e.message;
-      throw message.contains('not found')
-          ? CtlFailure.notFound(message)
-          : CtlFailure.badRequest(message);
+    } on SrsMergeRejected catch (e) {
+      throw switch (e.reason) {
+        SrsMergeRejectReason.noteMissing => CtlFailure.notFound(e.message),
+        SrsMergeRejectReason.differentNoteTypes => CtlFailure.badRequest(
+          e.message,
+        ),
+      };
     }
-    host.changed(target);
     final SrsNoteView? kept = await store.note(keep);
     return <String, Object?>{
       'keep': keep,
@@ -458,14 +497,14 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
     if (notes.length < 2) {
       throw const CtlFailure.badRequest('notes 至少给两条笔记');
     }
-    final Map<String, SrsNoteView?> views = await store.notes(notes);
+    // 只问存不存在：读笔记缓存行，不物化（BUG-6013）。
+    final Map<String, SrsNoteState> states = await store.noteStates(notes);
     for (final String id in notes) {
-      if (views[id] == null) throw CtlFailure.notFound('没有这条笔记：$id');
+      if (states[id] == null) throw CtlFailure.notFound('没有这条笔记：$id');
     }
     srsCtlUndo[call] = (await store.undoable(
       () => store.dismissDuplicates(notes),
     )).$2;
-    host.changed(target);
     return <String, Object?>{'dismissed': notes};
   }),
   // 批量改笔记（浏览页批量菜单的「设置卡型 / 设置字段 / 查找替换」同一组引擎函数）。
@@ -484,7 +523,6 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
         plan,
       );
       srsCtlUndo[call] = applied.undo;
-      if (applied.changes.isNotEmpty) host.changed(target);
       return srsCtlNotePlanJson(plan, echo, dryRun: false, applied: applied);
     }),
 ];
@@ -677,25 +715,40 @@ Map<String, Object?> _browseItemJson(SrsBrowseRow c, SrsBrowseMode mode) =>
         'template': c.templateName,
         'queue': c.queue?.name,
         'dueInDays': c.dueInDays,
+        // RWKV 回忆率排队的复习卡没有到期天数（null 不等于今天到期）：dueNow = RWKV 此刻会出。
+        if (c.due case SrsBrowseDueByRecall(:final bool dueNow)) ...{
+          'byRecall': true,
+          'dueNow': dueNow,
+        },
         'reps': c.reps,
         'lapses': c.lapses,
       } else
         'cards': c.cardCount,
     };
 
-Map<String, Object?> _cardJson(SrsCardCacheRow c, SrsDeckTree tree) =>
-    <String, Object?>{
-      'id': c.id,
-      'deck': tree[c.deckId] == null ? c.deckId : tree.fullName(c.deckId),
-      'queue': c.queue,
-      if (c.dueDay != null) 'dueDay': c.dueDay,
-      if (c.dueAt != null) 'dueAt': c.dueAt,
-      'intervalDays': c.scheduledDays,
-      'reps': c.reps,
-      'lapses': c.lapses,
-      if (c.suspended) 'suspended': true,
-      if (c.flag != 0) 'flag': c.flag,
-    };
+/// [byRecall]：复习卡所在牌组此刻按 RWKV 回忆率排队（[SrsDbStore.instantActiveFor]）。这时存下的 `dueDay`
+/// 不排队、不给出去，免得调用方把它当到期日（浏览页曾因此把整个 RWKV 牌组显示成今天到期）；[recallDue] =
+/// RWKV 此刻会不会出它（null = 不知道，不给 `dueNow`）。
+Map<String, Object?> _cardJson(
+  SrsCardCacheRow c,
+  SrsDeckTree tree, {
+  required bool byRecall,
+  bool? recallDue,
+}) => <String, Object?>{
+  'id': c.id,
+  'deck': tree[c.deckId] == null ? c.deckId : tree.fullName(c.deckId),
+  'queue': c.queue,
+  if (byRecall) 'byRecall': true,
+  if (byRecall && recallDue != null) 'dueNow': recallDue,
+  if (c.dueDay != null && !byRecall) 'dueDay': c.dueDay,
+  if (c.dueAt != null) 'dueAt': c.dueAt,
+  // 按回忆率排队的卡没有间隔：存下的 scheduledDays 是 FSRS 排的，RWKV 不按它出卡。
+  if (!byRecall) 'intervalDays': c.scheduledDays,
+  'reps': c.reps,
+  'lapses': c.lapses,
+  if (c.suspended) 'suspended': true,
+  if (c.flag != 0) 'flag': c.flag,
+};
 
 Map<String, Object?> _editJson(SrsFieldEdit e) => <String, Object?>{
   'value': e.value,

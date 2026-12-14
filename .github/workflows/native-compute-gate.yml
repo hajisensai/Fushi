@@ -29,14 +29,21 @@ on:
     branches: ['main', 'develop']
     paths:
       - 'native/fushi_compute/**'
-      # verify_abi.sh 的期望符号集取自这里的 lookup 名：绑定新增符号也要重新核对 .so。
+      # verify_abi.sh 的期望符号集（tool/native_crates.py abi-expected）取自这里的 lookup 名：绑定新增符号也要重新核对 .so。
       - 'packages/fushi_compute/**'
+      # Cargo path 依赖（native_crates.py paths fushi_compute）；verify_abi.sh 的期望集（native_crates.py
+      # abi-expected）另含公共导出名，取自 fushi_ffi_view 的 NativeCalls.commonSymbolsOf。
+      - 'native/fushi_ffi_core/**'
+      - 'packages/fushi_ffi_view/lib/src/native_call.dart'
       # subtitle-parity-arm64 的输入：Dart 侧字幕解析入口（委托 Rust）与逐位一致性测试 / 语料。
       - 'packages/fushi_audio/lib/src/parsers/**'
       - 'packages/fushi_audio/test/parsers/subtitle_native_parity_test.dart'
       - 'packages/fushi_audio/test/parsers/subtitle_parity_corpus.dart'
       - '.github/actions/setup-fushi-compute/**'
       - '.github/workflows/native-compute-gate.yml'
+      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
 
 permissions:
   contents: read
@@ -53,25 +60,30 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链钉法与 native-fsrs-gate.yml / native-p2p-gate.yml 一致（Rust 1.95.0、cargo-ndk 4.1.2）。
       - name: Set up Rust (fushi_compute, Android targets)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - name: Cache Rust build (fushi_compute)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
           key: fushi-compute-android
       - name: Install cargo-ndk
+        if: ${{ success() }}
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-ndk@4.1.2
       - name: Build fushi_compute Android .so (arm64-v8a, armeabi-v7a, x86_64)
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_compute/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
       - name: Verify .so architecture and exported C ABI surface
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -95,15 +107,18 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Set up Rust (fushi_compute)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
       - name: Cache Rust build (fushi_compute tests)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
           key: fushi-compute-tests
       - name: cargo test --release (fushi_compute)
+        if: ${{ success() }}
         shell: bash
         working-directory: native/fushi_compute
         run: |
@@ -120,13 +135,25 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
+        id: flutter
         with:
           flutter-version: '3.50.0'
           cache: true
       - name: Build fushi_compute (macOS arm64 dylib)
+        id: compute
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: ./.github/actions/setup-fushi-compute
+      # Before any pub get in the workspace: the root pubspec overrides the patched
+      # packages with links under .dart_tool/fushi_patched/ that this creates.
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
+        id: patches
+        run: bash ci/apply-patches.sh
       - name: Subtitle native parity (arm64 digests)
+        if: ${{ !cancelled() && steps.compute.outcome == 'success' && steps.flutter.outcome == 'success' && steps.patches.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_audio
         run: |

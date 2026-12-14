@@ -16,7 +16,6 @@ import 'package:fushi/src/pages/implementations/discovery/airing_today_shelf.dar
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -41,6 +40,18 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
         FushiFloatingChromeScope;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show FushiShellTitleScope;
+
+import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart'
+    show AppleDiscoveryShelfHeader;
+
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsRow, AdaptiveSettingsSection;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
+part 'discovery/apple/apple_video_discovery.part.dart';
 
 /// Aggregated discovery port consumed by the page. Implementations may fan a
 /// request out to TMDB and AniList, but the UI receives one redacted
@@ -117,6 +128,9 @@ class VideoDiscoveryPage extends StatefulWidget {
 const int _kHeroCount = 5;
 
 class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
+  /// Apple 画法（part 里的 extension）改页内状态用。
+  void _updateState(VoidCallback fn) => setState(fn);
+
   // 与分类 chip 同一视觉高度（同处一条单行筛选行）。
   static const double _filterControlHeight = 36;
   static const int _pageSize = 30;
@@ -457,13 +471,17 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
       child: DesktopContentLayout(
         kind: DesktopContentKind.readerShelf,
         child: FushiFloatingChromeOverlay(
-          chrome: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (_headerVisible) _buildHeader(),
-              _buildControls(),
-            ],
+          // Cupertino：分类 pull-down + 外壳玻璃按钮组（part 里的 extension）。
+          chrome: FushiSkinSwitch(
+            apple: (_) => _buildAppleChrome(),
+            material: (_) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (_headerVisible) _buildHeader(),
+                _buildControls(),
+              ],
+            ),
           ),
           // 下拉刷新（设计稿 DI15：刷新进「⋯」，同时支持下拉）。指示器从浮动
           // 工具区下沿冒出，不压在搜索行上。
@@ -482,7 +500,7 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
   /// 页头只在独立页面（非 embedded、非 Cupertino）渲染。放送日历不再是页头 /
   /// 搜索行上的图标按钮（2026-10-20 用户：「藏太深了」），改成正文里的「今日
   /// 放送」小模块（[AiringTodayShelf]），三种宽度、embedded 与否都在同一处。
-  bool get _headerVisible => !widget.embedded && !isCupertinoPlatform(context);
+  bool get _headerVisible => !widget.embedded;
 
   /// 页头动作（设计稿 DI15 / DI10）：平铺「AI 下载」（宽窗带字）/ 订阅 / 下载
   /// 中心（**有后台任务时才出现**）/ ⋯（刷新）。搜索是内容第一行的输入框，不占
@@ -541,11 +559,17 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
   }
 
   /// 页头末尾的「⋯」：刷新（设计稿 DI15「刷新进 ⋯」）。
-  Widget _buildMoreMenu() => FushiOverflowMenu<VoidCallback>(
-    key: const ValueKey<String>('video-discovery-more'),
-    tooltip: t.common_more_actions,
-    onSelected: (VoidCallback action) => action(),
-    items: <PopupMenuEntry<VoidCallback>>[
+  Widget _buildMoreMenu() => FushiSkinSwitch(
+    // Apple：公共菜单项（showFushiMenu 按结构化字段画标准 iOS / macOS 行）。
+    apple: (_) => _moreMenu(
+      FushiPopupMenuItem<VoidCallback>(
+        key: const ValueKey<String>('video-discovery-refresh'),
+        label: t.refresh,
+        icon: FushiIcons.refresh,
+        value: () => unawaited(_reload()),
+      ),
+    ),
+    material: (_) => _moreMenu(
       PopupMenuItem<VoidCallback>(
         key: const ValueKey<String>('video-discovery-refresh'),
         value: () => unawaited(_reload()),
@@ -557,8 +581,16 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
           ],
         ),
       ),
-    ],
+    ),
   );
+
+  Widget _moreMenu(PopupMenuEntry<VoidCallback> refresh) =>
+      FushiOverflowMenu<VoidCallback>(
+        key: const ValueKey<String>('video-discovery-more'),
+        tooltip: t.common_more_actions,
+        onSelected: (VoidCallback action) => action(),
+        items: <PopupMenuEntry<VoidCallback>>[refresh],
+      );
 
   Widget _buildControls() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -960,52 +992,57 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
   Widget _filterButton({required String label, required bool active}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme colors = Theme.of(context).colorScheme;
-    // Apple：筛选下拉是无描边的灰阶填充胶囊，选中态整颗换强调色（iOS 26
-    // 筛选胶囊）；MD3 保留描边方块 + selected 底。
-    final FushiAppleColors? apple = isGlassDesign(context)
-        ? appleColorsOf(context)
-        : null;
-    // Apple：筛选弹出按钮是控件层的无色透明液态玻璃胶囊（不铺 systemFill
-    // 灰底），激活态换更亮的透明底 + 强调色字（与库页筛选下拉同口径）。
-    final Color? appleForeground = apple == null
-        ? null
-        : (active ? apple.accent : apple.label);
+    final _FilterButtonStyle style = fushiStyleBySkin<_FilterButtonStyle>(
+      context,
+      // MD3：描边方块 + selected 底。
+      material: () => _FilterButtonStyle(
+        fill: active ? tokens.surfaces.selected : tokens.surfaces.page,
+        border: active ? colors.primary : tokens.surfaces.outline,
+      ),
+      // Apple：筛选弹出按钮是控件层的无色透明液态玻璃胶囊（不铺 systemFill
+      // 灰底），激活态换更亮的透明底 + 强调色字（与库页筛选下拉同口径）。
+      apple: () {
+        final FushiAppleColors palette = appleColorsOf(context);
+        return _FilterButtonStyle(
+          fill: Colors.transparent,
+          border: Colors.transparent,
+          radius: BorderRadius.circular(_filterControlHeight / 2),
+          foreground: active ? palette.accent : palette.label,
+        );
+      },
+    );
     final Widget card = SizedBox(
       height: _filterControlHeight,
       child: FushiCard(
         padding: EdgeInsets.symmetric(horizontal: tokens.spacing.rowHorizontal),
-        color: apple != null
-            ? Colors.transparent
-            : (active ? tokens.surfaces.selected : tokens.surfaces.page),
-        borderColor: apple != null
-            ? Colors.transparent
-            : (active ? colors.primary : tokens.surfaces.outline),
-        borderRadius: apple != null
-            ? BorderRadius.circular(_filterControlHeight / 2)
-            : null,
+        color: style.fill,
+        borderColor: style.border,
+        borderRadius: style.radius,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Text(
               label,
-              style: tokens.type.controlLabel.copyWith(color: appleForeground),
+              style: tokens.type.controlLabel.copyWith(color: style.foreground),
             ),
             SizedBox(width: tokens.spacing.gap / 2),
             FushiIcon(
               Icons.expand_more_rounded,
               size: 18,
-              color: appleForeground,
+              color: style.foreground,
             ),
           ],
         ),
       ),
     );
-    if (apple == null) return card;
-    return fushiClearGlassBezel(
-      context,
-      radius: _filterControlHeight / 2,
-      lighter: active,
-      child: card,
+    return FushiSkinSwitch(
+      material: (_) => card,
+      apple: (BuildContext context) => fushiClearGlassBezel(
+        context,
+        radius: _filterControlHeight / 2,
+        lighter: active,
+        child: card,
+      ),
     );
   }
 
@@ -1118,15 +1155,23 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
             ),
           ),
         SliverToBoxAdapter(
-          child: FushiSectionTitle(
-            searchMode
-                ? t.video_discovery_search_results
-                : t.video_discovery_all_works,
-            padding: EdgeInsets.fromLTRB(
-              tokens.spacing.page,
-              searchMode ? tokens.spacing.card : tokens.spacing.section,
-              tokens.spacing.page,
-              tokens.spacing.gap,
+          child: FushiSkinSwitch(
+            apple: (_) => _buildAppleSectionHeader(
+              searchMode
+                  ? t.video_discovery_search_results
+                  : t.video_discovery_all_works,
+              top: searchMode ? 8 : 24,
+            ),
+            material: (_) => FushiSectionTitle(
+              searchMode
+                  ? t.video_discovery_search_results
+                  : t.video_discovery_all_works,
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.page,
+                searchMode ? tokens.spacing.card : tokens.spacing.section,
+                tokens.spacing.page,
+                tokens.spacing.gap,
+              ),
             ),
           ),
         ),
@@ -1471,4 +1516,24 @@ class _FlattenedDiscoveryBatch {
 
   final List<discovery.VideoDiscoveryItem> items;
   final bool hasMore;
+}
+
+/// 发现页筛选下拉胶囊的两套外观（见 `_filterButton`）。
+@immutable
+final class _FilterButtonStyle implements FushiSkinStyle {
+  const _FilterButtonStyle({
+    required this.fill,
+    required this.border,
+    this.radius,
+    this.foreground,
+  });
+
+  final Color fill;
+  final Color border;
+
+  /// null = FushiCard 默认圆角。
+  final BorderRadius? radius;
+
+  /// null = 控件标签默认色。
+  final Color? foreground;
 }

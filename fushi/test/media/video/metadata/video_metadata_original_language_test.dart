@@ -24,8 +24,9 @@ void main() {
   group('配置：留空 = 按作品原语言', () {
     late FushiDatabase db;
     late PreferencesRepository prefs;
-    setUp(() {
+    setUp(() async {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
+      await db.prefsCore.load();
       prefs = PreferencesRepository(db);
     });
     tearDown(() async {

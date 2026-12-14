@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../audiobook/audiobook_model.dart';
+import 'cue_chapter_plan.dart';
 import 'epub_builder.dart';
 
 /// Converts a flat [AudioCue] list into a valid EPUB 3 file.
@@ -11,9 +12,12 @@ import 'epub_builder.dart';
 /// cue and the start of the next exceeds [kParagraphGapMs] (default 2 s).
 ///
 /// ### Chapter strategy
-/// Cues are split into chapters such that each chapter contains at most
-/// [kMaxCuesPerChapter] cues **and** spans at most [kMaxChapterDurationMs]
-/// of audio.  Whichever limit is reached first triggers a chapter break.
+/// [planCueChapters]: embedded chapter markers of the audio files, then
+/// audio-file boundaries, else buckets of at most [kMaxCuesPerChapter] cues /
+/// [kMaxChapterDurationMs] of audio. The body is the only record of the plan:
+/// the reader reads the cue → chapter mapping back out of it
+/// ([GeneratedBodyCueChapters]) instead of re-planning, so a book keeps the
+/// chapters it was generated with until its body is rebuilt.
 ///
 /// ### Fragment IDs
 /// Every cue is wrapped in a `<span>` with three data attributes:
@@ -38,11 +42,16 @@ import 'epub_builder.dart';
 class CuesToEpub {
   // ── thresholds (adjust here without touching logic) ──────────────────────
 
-  /// Maximum number of cues per chapter.
-  static const int kMaxCuesPerChapter = 500;
+  /// Maximum number of cues per chapter when the audio gives no structure.
+  static const int kMaxCuesPerChapter = kMaxFallbackChapterCues;
 
-  /// Maximum audio duration per chapter, in milliseconds (10 min).
-  static const int kMaxChapterDurationMs = 10 * 60 * 1000;
+  /// Maximum audio duration per chapter when the audio gives no structure, in
+  /// milliseconds (10 min).
+  static const int kMaxChapterDurationMs = kMaxFallbackChapterMs;
+
+  /// The attribute every cue span carries (`data-cue-id="<sentenceIndex>"`).
+  /// [GeneratedBodyCueChapters] reads it back; the reader bridge selects it.
+  static const String cueIdAttribute = 'data-cue-id';
 
   /// Inter-cue gap that triggers a new paragraph, in milliseconds (2 s).
   static const int kParagraphGapMs = 2000;
@@ -52,22 +61,33 @@ class CuesToEpub {
   /// Generates an EPUB 3 file at [outputPath] from [cues].
   ///
   /// [title] and optional [author] are embedded in the OPF metadata.
-  /// Returns the created [File].
+  /// [audioFiles] (index-aligned with [AudioCue.audioFileIndex]; empty = no
+  /// audio or not probed) decides the chapter boundaries, see
+  /// [planCueChapters]. Returns the created [File].
   static Future<File> convert({
     required String title,
     required List<AudioCue> cues,
+    required List<AudioFileChapterSource> audioFiles,
     required String outputPath,
     String? author,
   }) async {
-    final List<List<AudioCue>> chapters = splitChapters(cues);
+    final List<CueChapter> chapters = planCueChapters(
+      cues,
+      audioFiles,
+    ).chapters;
+    // Untitled chapters keep the historical labels: "Chapter N" in the table of
+    // contents, and the book title as the heading of a one-chapter book.
+    final List<String> tocTitles = <String>[
+      for (int i = 0; i < chapters.length; i++)
+        chapters[i].title ?? 'Chapter ${i + 1}',
+    ];
 
     final List<String> chapterXhtmls = <String>[
       for (int i = 0; i < chapters.length; i++)
         _chapterXhtml(
-          bookTitle: title,
-          chapterIndex: i,
-          totalChapters: chapters.length,
-          cues: chapters[i],
+          chapterLabel:
+              chapters[i].title ?? (chapters.length > 1 ? tocTitles[i] : title),
+          cues: chapters[i].cues,
         ),
     ];
 
@@ -78,6 +98,7 @@ class CuesToEpub {
         author: author,
         uidPrefix: 'fushi-',
         chapterXhtmls: chapterXhtmls,
+        chapterTitles: tocTitles,
       ),
       flush: true,
     );
@@ -86,32 +107,9 @@ class CuesToEpub {
 
   // ── chapter splitting ─────────────────────────────────────────────────────
 
-  /// Splits [cues] into sub-lists, each within the size/duration thresholds.
-  static List<List<AudioCue>> splitChapters(List<AudioCue> cues) {
-    if (cues.isEmpty) {
-      return [[]];
-    }
-
-    final List<List<AudioCue>> chapters = [];
-    List<AudioCue> current = [];
-    int chapterStartMs = cues.first.startMs;
-
-    for (final AudioCue cue in cues) {
-      final bool tooManyCues = current.length >= kMaxCuesPerChapter;
-      final bool tooLong = (cue.endMs - chapterStartMs) > kMaxChapterDurationMs;
-
-      if (current.isNotEmpty && (tooManyCues || tooLong)) {
-        chapters.add(current);
-        current = [];
-        chapterStartMs = cue.startMs;
-      }
-      current.add(cue);
-    }
-    if (current.isNotEmpty) {
-      chapters.add(current);
-    }
-    return chapters;
-  }
+  /// The no-structure rule alone (see [splitCuesIntoFallbackChapters]).
+  static List<List<AudioCue>> splitChapters(List<AudioCue> cues) =>
+      splitCuesIntoFallbackChapters(cues);
 
   // ── paragraph grouping ────────────────────────────────────────────────────
 
@@ -141,15 +139,9 @@ class CuesToEpub {
   // ── chapter XHTML (cue spans; unique to this converter) ───────────────────
 
   static String _chapterXhtml({
-    required String bookTitle,
-    required int chapterIndex,
-    required int totalChapters,
+    required String chapterLabel,
     required List<AudioCue> cues,
   }) {
-    final String chapterLabel = totalChapters > 1
-        ? 'Chapter ${chapterIndex + 1}'
-        : bookTitle;
-
     final List<List<AudioCue>> paragraphs = _groupParagraphs(cues);
     final StringBuffer body = StringBuffer();
     for (final List<AudioCue> para in paragraphs) {
@@ -158,7 +150,7 @@ class CuesToEpub {
         final String start = (cue.startMs / 1000).toStringAsFixed(3);
         final String end = (cue.endMs / 1000).toStringAsFixed(3);
         body.write(
-          '    <span data-cue-id="${cue.sentenceIndex}"'
+          '    <span $cueIdAttribute="${cue.sentenceIndex}"'
           ' data-start="$start"'
           ' data-end="$end">${typesetCueText(cue.text)}</span>\n',
         );
@@ -222,4 +214,130 @@ class CuesToEpub {
       (c >= 0x4E00 && c <= 0x9FFF) ||
       (c >= 0xF900 && c <= 0xFAFF) ||
       (c >= 0xFF01 && c <= 0xFF9F);
+}
+
+/// One cue span of a body generated by [CuesToEpub], read back out of a chapter
+/// document ([readGeneratedBodyCueSpans]).
+final class GeneratedBodyCueSpan {
+  const GeneratedBodyCueSpan({
+    required this.cueId,
+    required this.startMs,
+    required this.text,
+  });
+
+  /// `data-cue-id` (the `AudioCue.sentenceIndex` the body was generated from).
+  final int cueId;
+
+  /// `data-start` in milliseconds (the cue's start inside its audio file).
+  final int startMs;
+
+  /// The cue text as written by the subtitle (markup and XML escapes undone).
+  final String text;
+
+  @override
+  String toString() => 'GeneratedBodyCueSpan($cueId, $startMs, $text)';
+}
+
+/// The cue spans of one chapter document generated by [CuesToEpub], in document
+/// order (the inverse of `_chapterXhtml`; lives next to the generator so the
+/// markup is written and read in one file). A chapter that is not a generated
+/// body yields an empty list.
+List<GeneratedBodyCueSpan> readGeneratedBodyCueSpans(String xhtml) =>
+    <GeneratedBodyCueSpan>[
+      for (final RegExpMatch m in _cueSpanPattern.allMatches(xhtml))
+        GeneratedBodyCueSpan(
+          cueId: int.parse(m.group(1)!),
+          startMs: (double.parse(m.group(2)!) * 1000).round(),
+          text: _unescapeXml(m.group(3)!.replaceAll(_tagPattern, '')),
+        ),
+    ];
+
+/// `<span data-cue-id="N" data-start="X" data-end="Y">text</span>` ended where
+/// the generator ends it: a newline, then the next cue span or the paragraph
+/// close. The text may hold `tcy` spans and raw newlines (multi-line
+/// subtitles), but never a literal `<` (escaped), so that end is unambiguous.
+final RegExp _cueSpanPattern = RegExp(
+  '<span ${CuesToEpub.cueIdAttribute}="(\\d+)" data-start="([0-9.]+)"'
+  ' data-end="[0-9.]+">(.*?)</span>\\n(?=[ \\t]*(?:<span '
+  '${CuesToEpub.cueIdAttribute}=|</p>))',
+  dotAll: true,
+);
+
+final RegExp _tagPattern = RegExp('<[^>]*>');
+
+/// Undoes [EpubBuilder.escXml] (`&amp;` last so `&amp;lt;` stays `&lt;`).
+String _unescapeXml(String s) => s
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
+
+/// The cue → chapter mapping of a body generated by [CuesToEpub], read back out
+/// of its chapter documents (the inverse of the generator; the body is the
+/// only record of which chapters a book was generated with).
+///
+/// Index-aligned with the body's spine: [ranges] has one entry per chapter
+/// document, null for a chapter without cue spans. A body with no cue spans at
+/// all (a user's EPUB a subtitle book was matched into) gives an empty
+/// [chapterOfCue].
+final class GeneratedBodyCueChapters {
+  GeneratedBodyCueChapters._(this.chapterOfCue, this.ranges);
+
+  /// No mapping (body unreadable / not generated).
+  GeneratedBodyCueChapters.empty()
+    : chapterOfCue = const <int, int>{},
+      ranges = const <(int, int)?>[];
+
+  /// Builds the mapping from the chapter documents in spine order; a null
+  /// entry is a chapter that could not be read.
+  factory GeneratedBodyCueChapters.fromChapterXhtmls(List<String?> xhtmls) {
+    final Map<int, int> chapterOf = <int, int>{};
+    final List<(int, int)?> ranges = <(int, int)?>[];
+    for (int chapter = 0; chapter < xhtmls.length; chapter++) {
+      final String? xhtml = xhtmls[chapter];
+      int? first;
+      int? last;
+      if (xhtml != null) {
+        for (final RegExpMatch m in _cueIdPattern.allMatches(xhtml)) {
+          final int id = int.parse(m.group(1)!);
+          chapterOf.putIfAbsent(id, () => chapter);
+          if (first == null || id < first) first = id;
+          if (last == null || id > last) last = id;
+        }
+      }
+      ranges.add(first == null || last == null ? null : (first, last));
+    }
+    if (chapterOf.isEmpty) return GeneratedBodyCueChapters.empty();
+    return GeneratedBodyCueChapters._(
+      Map<int, int>.unmodifiable(chapterOf),
+      List<(int, int)?>.unmodifiable(ranges),
+    );
+  }
+
+  /// Reads the chapter documents at [paths] (spine order; null / unreadable =
+  /// a chapter without cues). Synchronous file IO: run it off the UI isolate.
+  static GeneratedBodyCueChapters readChapterFiles(List<String?> paths) =>
+      GeneratedBodyCueChapters.fromChapterXhtmls(<String?>[
+        for (final String? path in paths) _readOrNull(path),
+      ]);
+
+  static String? _readOrNull(String? path) {
+    if (path == null) return null;
+    try {
+      return File(path).readAsStringSync();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static final RegExp _cueIdPattern = RegExp(
+    '${CuesToEpub.cueIdAttribute}="(\\d+)"',
+  );
+
+  /// `AudioCue.sentenceIndex` → chapter index (spine order).
+  final Map<int, int> chapterOfCue;
+
+  /// Per chapter: (first, last) `sentenceIndex` it carries; null = no cues.
+  final List<(int first, int last)?> ranges;
 }

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_background.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart';
@@ -25,6 +27,21 @@ List<String> _list(Directory d, {Set<String>? seen}) =>
     listDiscMusicVideoStreams(d, seen: seen, minBytes: _min, maxBytes: _max);
 
 void main() {
+  group('musicMvBackdropRunsIn', () {
+    // BUG：桌面端切到别的窗口时引擎报 inactive（窗口仍可见、只是没焦点），MV 背景
+    // 曾按「非 resumed 即后台」停掉、回落成模糊封面。
+    test('窗口看得见就放：resumed 与 inactive（桌面失焦 / 移动端系统浮层）', () {
+      expect(musicMvBackdropRunsIn(AppLifecycleState.resumed), isTrue);
+      expect(musicMvBackdropRunsIn(AppLifecycleState.inactive), isTrue);
+    });
+
+    test('看不见才停：hidden（最小化 / 进后台）、paused、detached', () {
+      expect(musicMvBackdropRunsIn(AppLifecycleState.hidden), isFalse);
+      expect(musicMvBackdropRunsIn(AppLifecycleState.paused), isFalse);
+      expect(musicMvBackdropRunsIn(AppLifecycleState.detached), isFalse);
+    });
+  });
+
   group('planMusicMvBackdropSync', () {
     test('对齐时可见、跟着音频放，不 seek', () {
       final MusicMvBackdropSyncPlan plan = planMusicMvBackdropSync(
@@ -203,5 +220,45 @@ void main() {
     test('附近没有盘时为空', () {
       expect(_list(root), isEmpty);
     });
+
+    test('上一级里有无权进入的兄弟目录：跳过它，照样找到别处的盘', () {
+      // CI（Linux）上 systemTemp 的兄弟目录里有 `systemd-private-*`，对它的
+      // `BDMV/STREAM` 做 existsSync 会抛 EACCES；Windows 盘根的
+      // `System Volume Information` 同理。这里用 IOOverrides 在任何平台上复现。
+      final Directory cd = Directory(p.join(root.path, 'CD'))..createSync();
+      final Directory locked = Directory(p.join(root.path, 'Locked'))
+        ..createSync();
+      final String ok = p.join(root.path, 'BD', 'BDMV', 'STREAM', '00001.m2ts');
+      _sized(ok, 100 * _kb);
+      final String lockedStream = p.join(locked.path, 'BDMV', 'STREAM');
+      final List<String> found = IOOverrides.runZoned(
+        () => _list(cd),
+        createDirectory: (String path) {
+          final Directory real = Zone.root.run(() => Directory(path));
+          return p.equals(path, lockedStream) ? _DeniedDirectory(real) : real;
+        },
+      );
+      expect(found, <String>[ok]);
+    });
   });
+}
+
+/// 无权访问的目录：existsSync 照 Linux 的 EACCES 抛错，其余委托给真实目录。
+class _DeniedDirectory implements Directory {
+  _DeniedDirectory(this._real);
+
+  final Directory _real;
+
+  @override
+  String get path => _real.path;
+
+  @override
+  bool existsSync() => throw FileSystemException(
+    'Exists failed',
+    path,
+    const OSError('Permission denied', 13),
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

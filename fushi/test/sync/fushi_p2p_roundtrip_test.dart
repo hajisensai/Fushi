@@ -5,9 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/sync/sync_file_ref.dart';
-import 'package:fushi_engine/sync/ttu_models.dart';
+import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// End-to-end interop for the Fushi P2P path (the Windows-host server ↔
 /// Android-client scenario): a REAL [FushiSyncServer] and the REAL
@@ -27,7 +27,7 @@ void main() {
       await Directory('${tempDir.path}/sync-data').create(recursive: true);
 
       final String token = FushiSyncServer.generateToken();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0, // ephemeral
         token: token,
@@ -44,7 +44,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}'),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
 
       final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
       backend.clearCache();
@@ -56,48 +56,32 @@ void main() {
         isTrue,
         reason: 'configured client should report authenticated',
       );
-      final String root = await backend.findOrCreateRootFolder();
-      final String folder = await backend.ensureBookFolder(
-        bookTitle: 'TestBook',
-        rootFolderId: root,
-      );
-      await backend.updateProgressFile(
-        folderId: folder,
-        fileId: null,
-        progress: TtuProgress(
-          dataId: 0,
-          exploredCharCount: 777,
-          progress: 0.42,
-          lastBookmarkModified: 1234,
-        ),
-      );
+      // 互联 client 在 host 的 WebDAV 上只用资产层（命名空间 + JSON / 字节资产）；
+      // 书 / 进度走 live 端点，没有书文件夹那一套。
+      await backend.findOrCreateRootFolder();
+      final String ns = await backend.ensureNamespace('TestNs');
+      await backend.putJsonAsset(ns, 'state.json', <String, Object?>{
+        'exploredCharCount': 777,
+        'progress': 0.42,
+      });
 
       // ── Device B: a fresh session re-resolves and reads it back ──
       backend.clearCache();
       expect(await backend.restoreAuth(repo), isTrue);
-      final String root2 = await backend.findOrCreateRootFolder();
-      final List<SyncFileRef> books = await backend.listBooks(root2);
-      // sanitizeTtuFilename 不改大小写（只处理尾部空格/点、`*`、非法字符百分号编码），
-      // 故文件夹名保持原标题大小写 'TestBook'。服务器对真实读写路径不再 canonicalize
-      // 小写化（见 fushi_sync_server 的 fsPath），跨平台一致。
+      final String ns2 = await backend.ensureNamespace('TestNs');
+      final List<AssetEntry> files = await backend.listChildren(ns2);
       expect(
-        books.map((SyncFileRef f) => f.name),
-        contains('TestBook'),
-        reason: 'the uploaded book folder should be visible to another device',
+        files.map((AssetEntry f) => f.name),
+        contains('state.json'),
+        reason: 'the uploaded asset should be visible to another device',
       );
-      final String folder2 = await backend.ensureBookFolder(
-        bookTitle: 'TestBook',
-        rootFolderId: root2,
-      );
-      final SyncFileTrio files = await backend.listSyncFiles(folder2);
-      expect(
-        files.progress,
-        isNotNull,
-        reason: 'the uploaded progress file should be listed',
-      );
-      final TtuProgress got = await backend.getProgressFile(files.progress!.id);
-      expect(got.exploredCharCount, 777);
-      expect(got.progress, closeTo(0.42, 1e-6));
+      final AssetEntry? found = await backend.findAsset(ns2, 'state.json');
+      expect(found, isNotNull);
+      final Object? got = await backend.getJsonAsset(found!.id);
+      expect(got, <String, Object?>{
+        'exploredCharCount': 777,
+        'progress': 0.42,
+      });
     },
   );
 }

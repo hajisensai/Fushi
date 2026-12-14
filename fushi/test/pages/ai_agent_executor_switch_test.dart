@@ -2,7 +2,7 @@
 // 又有已配对的执行设备）时出现；一轮跑着时不可点；浮层紧凑顶栏与整页页头各一个。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -13,6 +13,7 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeController extends ChangeNotifier
+    with AiAgentSendOutbox
     implements AiAgentConversationController {
   bool _running = false;
 
@@ -44,11 +45,12 @@ class _FakeController extends ChangeNotifier
   @override
   bool get acceptsImages => false;
   @override
-  Future<void> send(
+  Future<AiAgentSendResult> deliver(
     String text, {
-    AgentUiContext? context,
-    List<AiChatImage> images = const <AiChatImage>[],
-  }) async {}
+    required AgentUiContext? context,
+    required List<AiChatImage> images,
+    required String? askId,
+  }) async => const AiAgentSendResult(AiAgentSendFate.entered);
   @override
   Future<AgentUndoResult> undoEntry(String entryId) async =>
       const AgentUndoResult(AgentUndoStatus.notUndoable);
@@ -68,9 +70,6 @@ void main() {
   ThemeData theme({required bool apple}) => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
-    designSystem: apple
-        ? FushiDesignSystem.cupertino
-        : FushiDesignSystem.material,
     glass: FushiGlassMaterial.off,
     glassDesign: apple,
   );

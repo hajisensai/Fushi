@@ -19,14 +19,7 @@ FushiFsrs requireSearchLibrary() {
   final String path = env != null && env.isNotEmpty
       ? env
       : File(_defaultPrebuiltPath()).absolute.path;
-  final FushiFsrs? lib = FushiFsrs.tryLoad(libraryPath: path);
-  if (lib == null) {
-    throw StateError(
-      'fushi_fsrs native library not loadable at $path '
-      '(build it with native/fushi_fsrs/build_*.{ps1,sh} or set $kFushiFsrsLibEnv)',
-    );
-  }
-  return lib;
+  return FushiFsrs.load(libraryPath: path);
 }
 
 Matcher throwsSearch(SrsSearchErrorKind kind) => throwsA(

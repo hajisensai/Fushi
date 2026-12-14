@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:fushi/i18n/strings.g.dart' show t;
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_trends.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -44,13 +43,12 @@ String trendMetricAxisLabel(double v, StatTrendMetric metric) {
 
 /// 纯函数：连续阅读天数（streak）。
 ///
-/// [activeDayKeys] 是有阅读记录的 dateKey 集合（形如 `2026-06-07`），[now] 为参考
-/// 时刻。从今天开始逐日回溯：若今天无记录但昨天有，则从昨天起算（当天尚未阅读不
+/// [activeDayKeys] 是有阅读记录的 dateKey 集合（形如 `2026-06-07`），[todayKey] 是
+/// 调用方 [StatWindow] 的今日（统计日口径）。从今天开始逐日回溯：若今天无记录但昨天有，则从昨天起算（当天尚未阅读不
 /// 中断连击）；否则从今天起算。遇到第一个无记录的日子停止。
-int computeReadingStreak(Set<String> activeDayKeys, DateTime now) {
+int computeReadingStreak(Set<String> activeDayKeys, String todayKey) {
   if (activeDayKeys.isEmpty) return 0;
-  // 「今日」按统计日边界（可配重置时刻）取 key，之后全走 key 算术，不合成午夜。
-  final String todayKey = statDateKey(now);
+  // 「今日」由窗口按统计日边界（可配重置时刻）给出，之后全走 key 算术，不合成午夜。
   final String yesterdayKey = FushiDatabase.statDateKeyPlusDays(todayKey, -1);
   // 起点：今天有记录从今天算；否则昨天有记录从昨天算；都没有则 streak=0。
   String cursor;

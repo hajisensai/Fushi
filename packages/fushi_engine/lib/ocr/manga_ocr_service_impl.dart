@@ -3,12 +3,13 @@
 ///
 /// ## isolate 结构（设计决策）
 ///
-/// `flutter_onnxruntime` 是 MethodChannel 插件（native 侧注册在 root engine）。
 /// 整卷任务把**全部 Dart 侧重活**（图片解码、预处理像素循环、解码记账）
-/// 放进 `Isolate.spawn` 的后台 isolate，靠
+/// 放进 `Isolate.spawn` 的后台 isolate。桌面 / 服务端的 FFI 后端直接在该 isolate
+/// 调 ORT C API（推理走 `RunAsync`，不阻塞 isolate 事件循环）；移动端的
+/// `flutter_onnxruntime` 是 MethodChannel 插件，靠
 /// `BackgroundIsolateBinaryMessenger.ensureInitialized(RootIsolateToken)`
-/// 让插件的 MethodChannel 调用从后台 isolate 直达 root engine 的 platform
-/// 线程——ORT native 推理本就跑在 platform/native 线程，UI isolate 全程零负担。
+/// 让 MethodChannel 调用从后台 isolate 直达 root engine 的 platform 线程。
+/// 两条路 UI isolate 都全程零负担。
 /// 取消经 control SendPort 送进 isolate 置位 [OcrCancelToken]，页/块边界停。
 ///
 /// 阅读器「边看边 OCR」走**常驻页级会话**（[IsolateMangaOcrPageSessionRunner]）：
@@ -31,9 +32,11 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_engine/ocr/charspot_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/ctc_column_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/manga_ocr_custom_model.dart';
@@ -53,7 +56,8 @@ import 'package:fushi_engine/ocr/ppocr_line_detector.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:fushi_engine/ocr/routing_ocr_recognizer.dart';
 import 'package:fushi_engine/ocr/text_detector.dart';
-import 'package:fushi_engine/utils/misc/directory_bytes.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show measureTreeBytes;
 
 /// 纯函数：`Platform.operatingSystem` 字符串 → [OcrPlatform]。
 /// 未知平台（fuchsia 等）落 linux 档（纯 CPU），不会选到不存在的 EP。
@@ -184,8 +188,9 @@ abstract interface class MangaOcrVolumeJob {
   /// 请求取消（页/块边界生效，幂等）。立即返回，不等任务停下。
   void cancel();
 
-  /// 读者翻到了 [pageIndex]：下一页先跑它，再从它往后接着跑（页边界生效）。
-  void focus(int pageIndex);
+  /// 读者翻到了身份为 [pageId] 的页（`mangaPageId`）：下一页先跑它，再从它往后
+  /// 接着跑（页边界生效）。不在任务页表里的身份忽略。
+  void focus(String pageId);
 }
 
 /// 整卷任务 runner 接口（生产 = isolate；测试 = 进程内 fake）。
@@ -215,7 +220,7 @@ class MangaOcrPageSessionRequest {
   final MangaOcrModelPaths modelPaths;
 
   /// 逐页缓存子目录名。由服务在主 isolate 按已安装模型解析一次后传入，会话
-  /// isolate 不再自行重算——保证与 [MangaOcrPageService.resolvePageCacheDirPath]
+  /// isolate 不再自行重算——保证与 [MangaOcrEngineSignatureSource.resolveEngineSignature]
   /// 同源，读缓存与写缓存永远是同一个目录。
   final String engineSignature;
 
@@ -262,19 +267,13 @@ class _JobCancelledMessage {
   const _JobCancelledMessage();
 }
 
-class _JobErrorMessage {
-  const _JobErrorMessage(this.message, this.stackTrace);
-  final String message;
-  final String stackTrace;
-}
-
 /// isolate 收到即置位取消令牌的控制消息。
 const String _kJobCancelMessage = 'cancel';
 
 /// 主 isolate → 整卷 isolate：读者翻到了这一页（[MangaOcrPageFocus]）。
 class _JobFocusMessage {
-  const _JobFocusMessage(this.pageIndex);
-  final int pageIndex;
+  const _JobFocusMessage(this.pageId);
+  final String pageId;
 }
 
 class _JobIsolateArgs {
@@ -727,17 +726,18 @@ Future<void> _volumeJobIsolateMain(_JobIsolateArgs args) async {
   final ReceivePort control = ReceivePort();
   final OcrCancelToken cancelToken = OcrCancelToken();
   final _IsolateOcrEngine engine = _IsolateOcrEngine();
-  int? pendingFocus;
+  String? pendingFocus;
   control.listen((Object? message) {
     if (message == _kJobCancelMessage) {
       cancelToken.cancel();
     } else if (message is _JobFocusMessage) {
-      pendingFocus = message.pageIndex;
+      pendingFocus = message.pageId;
     }
   });
   args.events.send(_JobControlPortMessage(control.sendPort));
 
-  Object outcome;
+  Object? outcome;
+  (Object, StackTrace)? failure;
   try {
     await _openIsolateOcrEngine(
       engine,
@@ -790,7 +790,7 @@ Future<void> _volumeJobIsolateMain(_JobIsolateArgs args) async {
         args.events.send(_JobProgressMessage(done, total, pageIndex));
       },
       takeFocus: () {
-        final int? focus = pendingFocus;
+        final String? focus = pendingFocus;
         pendingFocus = null;
         return focus;
       },
@@ -799,12 +799,21 @@ Future<void> _volumeJobIsolateMain(_JobIsolateArgs args) async {
   } on OcrCancelledException {
     outcome = const _JobCancelledMessage();
   } catch (e, stack) {
-    outcome = cancelToken.isCancelled
-        ? const _JobCancelledMessage()
-        : _JobErrorMessage('$e', '$stack');
+    if (cancelToken.isCancelled) {
+      outcome = const _JobCancelledMessage();
+    } else {
+      // 共享回信信封：失败以原错误对象回到主 isolate（缺 ORT / 原生库仍是它的加载错误）。
+      outcome = null;
+      failure = (e, stack);
+    }
   } finally {
     control.close();
     await engine.close();
+  }
+  final (Object, StackTrace)? failed = failure;
+  if (failed != null) {
+    IsolateFailure.send(args.events, failed.$1, failed.$2);
+    Isolate.exit();
   }
   Isolate.exit(args.events, outcome);
 }
@@ -815,7 +824,7 @@ Future<void> _volumeJobIsolateMain(_JobIsolateArgs args) async {
 /// 不能并发跑），[id] 共用一个编号空间，用于回发配对。
 sealed class _SessionRequestMessage {
   const _SessionRequestMessage(this.id);
-  final int id;
+  final IsolateRequestId id;
 }
 
 /// 识别一页（落逐页缓存）。
@@ -850,43 +859,6 @@ class _PagePixelsRequestMessage extends _SessionRequestMessage {
   final TransferableTypedData pixels;
   final int width;
   final int height;
-}
-
-/// 会话 isolate → 主 isolate：该内存页的整页识别结果。
-class _PagePixelsDoneMessage {
-  const _PagePixelsDoneMessage(this.id, this.result);
-  final int id;
-  final OcrPageResult result;
-}
-
-/// 会话 isolate → 主 isolate：该页缓存已写好。
-class _PageDoneMessage {
-  const _PageDoneMessage(this.id, this.cacheDirPath);
-  final int id;
-  final String cacheDirPath;
-}
-
-/// 会话 isolate → 主 isolate：该文字图的整块识别结果。
-class _TextImageDoneMessage {
-  const _TextImageDoneMessage(this.id, this.recognition);
-  final int id;
-  final OcrRecognition recognition;
-}
-
-/// 会话 isolate → 主 isolate：该请求（页或文字图）失败（会话本身仍可继续
-/// 处理后续请求）。
-class _PageErrorMessage {
-  const _PageErrorMessage(this.id, this.message, this.stackTrace);
-  final int id;
-  final String message;
-  final String stackTrace;
-}
-
-/// 会话 isolate → 主 isolate：建推理会话失败，会话整体不可用。
-class _PageSessionFailedMessage {
-  const _PageSessionFailedMessage(this.message, this.stackTrace);
-  final String message;
-  final String stackTrace;
 }
 
 /// 关闭会话的控制消息：置位取消令牌 → 关 ORT 会话 → isolate 退出。
@@ -1031,23 +1003,23 @@ Future<void> _pageSessionIsolateMain(_PageSessionIsolateArgs args) async {
             if (detector == null) {
               throw StateError(_kTextImagesOnlyPageError);
             }
-            final String cacheDirPath = await runMangaOcrFolderJob(
+            final OcrPageResult result = await runMangaOcrPageJob(
               imageDirPath: args.imageDirPath,
-              relativeUrls: <String>[request.relativeUrl],
+              relativeUrl: request.relativeUrl,
               detector: detector,
               recognizer: engine.recognizer!,
               sweeper: engine.sweeper,
               engineSignature: args.engineSignature,
               cancelToken: cancelToken,
             );
-            args.events.send(_PageDoneMessage(request.id, cacheDirPath));
+            IsolateReply.sendValue(args.events, request.id, result);
           case _PagePixelsRequestMessage():
             final OcrPageResult result = await _recognizeIsolatePagePixels(
               engine,
               request,
               cancelToken,
             );
-            args.events.send(_PagePixelsDoneMessage(request.id, result));
+            IsolateReply.sendValue(args.events, request.id, result);
           case _TextImageRequestMessage():
             // 与页请求同一取消语义：关闭后不再开跑新的识别。
             cancelToken.throwIfCancelled();
@@ -1055,14 +1027,16 @@ Future<void> _pageSessionIsolateMain(_PageSessionIsolateArgs args) async {
               engine,
               request,
             );
-            args.events.send(_TextImageDoneMessage(request.id, recognition));
+            IsolateReply.sendValue(args.events, request.id, recognition);
         }
       } catch (e, stack) {
-        args.events.send(_PageErrorMessage(request.id, '$e', '$stack'));
+        // 这一条请求失败（会话仍可继续处理后续请求）：原错误对象回到主 isolate。
+        IsolateReply.sendError(args.events, request.id, e, stack);
       }
     }
   } catch (e, stack) {
-    args.events.send(_PageSessionFailedMessage('$e', '$stack'));
+    // 建推理会话失败，会话整体不可用。
+    IsolateFailure.send(args.events, e, stack);
   } finally {
     control.close();
     await engine.close();
@@ -1109,18 +1083,15 @@ class _IsolatePageSession
   final bool textImagesOnly;
   final ReceivePort _events = ReceivePort();
 
-  /// 两种请求各自的挂起表；编号共用 [_nextId]，回发消息按编号找得到唯一一项。
-  final Map<int, Completer<String>> _pendingPages = <int, Completer<String>>{};
-  final Map<int, Completer<OcrRecognition>> _pendingTextImages =
-      <int, Completer<OcrRecognition>>{};
-  final Map<int, Completer<OcrPageResult>> _pendingPixelPages =
-      <int, Completer<OcrPageResult>>{};
+  /// 在等回信的请求（页 / 页像素 / 文字图共用一个编号空间；共享回信信封：结果，或会话
+  /// isolate 里的原错误对象）。
+  final PendingIsolateReplies<Object?> _pending =
+      PendingIsolateReplies<Object?>();
 
   /// 控制端口到达前发出的请求（isolate 尚在启动）。
   final List<_SessionRequestMessage> _unsent = <_SessionRequestMessage>[];
   final Completer<void> _exited = Completer<void>();
   SendPort? _control;
-  int _nextId = 0;
   bool _closed = false;
   Object? _failure;
   StackTrace? _failureStack;
@@ -1132,7 +1103,7 @@ class _IsolatePageSession
     _events.listen(_onMessage);
     unawaited(() async {
       try {
-        await Isolate.spawn<_PageSessionIsolateArgs>(
+        await spawnOwnedIsolate<_PageSessionIsolateArgs>(
           _pageSessionIsolateMain,
           _PageSessionIsolateArgs(
             events: _events.sendPort,
@@ -1180,17 +1151,16 @@ class _IsolatePageSession
   }
 
   @override
-  Future<String> ocrPage(String relativeUrl) {
-    final Future<String>? rejected = _rejection<String>();
+  Future<OcrPageResult> ocrPage(String relativeUrl) {
+    final Future<OcrPageResult>? rejected = _rejection<OcrPageResult>();
     if (rejected != null) return rejected;
     if (textImagesOnly) {
-      return Future<String>.error(StateError(_kTextImagesOnlyPageError));
+      return Future<OcrPageResult>.error(StateError(_kTextImagesOnlyPageError));
     }
-    final int id = _nextId++;
-    final Completer<String> completer = Completer<String>();
-    _pendingPages[id] = completer;
-    _send(_PageRequestMessage(id, relativeUrl));
-    return completer.future;
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
+    _send(_PageRequestMessage(request.id, relativeUrl));
+    return request.result.then((Object? page) => page! as OcrPageResult);
   }
 
   @override
@@ -1200,18 +1170,17 @@ class _IsolatePageSession
     if (textImagesOnly) {
       return Future<OcrPageResult>.error(StateError(_kTextImagesOnlyPageError));
     }
-    final int id = _nextId++;
-    final Completer<OcrPageResult> completer = Completer<OcrPageResult>();
-    _pendingPixelPages[id] = completer;
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
     _send(
       _PagePixelsRequestMessage(
-        id,
+        request.id,
         TransferableTypedData.fromList(<TypedData>[image.rgba]),
         image.width,
         image.height,
       ),
     );
-    return completer.future;
+    return request.result.then((Object? page) => page! as OcrPageResult);
   }
 
   @override
@@ -1235,18 +1204,19 @@ class _IsolatePageSession
     }
     final Future<OcrRecognition>? rejected = _rejection<OcrRecognition>();
     if (rejected != null) return rejected;
-    final int id = _nextId++;
-    final Completer<OcrRecognition> completer = Completer<OcrRecognition>();
-    _pendingTextImages[id] = completer;
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
     _send(
       _TextImageRequestMessage(
-        id,
+        request.id,
         TransferableTypedData.fromList(<TypedData>[rgba]),
         width,
         height,
       ),
     );
-    return completer.future;
+    return request.result.then(
+      (Object? recognition) => recognition! as OcrRecognition,
+    );
   }
 
   @override
@@ -1280,73 +1250,20 @@ class _IsolatePageSession
       if (!_closed) _onAcceleration?.call(message.acceleration);
       return;
     }
-    if (message is _PageDoneMessage) {
-      final Completer<String>? completer = _pendingPages.remove(message.id);
-      if (completer != null && !completer.isCompleted) {
-        completer.complete(message.cacheDirPath);
-      }
+    if (message is IsolateFailure) {
+      // 建推理会话失败：会话整体不可用，挂起与后续请求都以原错误对象失败。
+      final (Object error, StackTrace stack) = message.failure;
+      _fail(error, stack);
       return;
     }
-    if (message is _PagePixelsDoneMessage) {
-      final Completer<OcrPageResult>? completer = _pendingPixelPages.remove(
-        message.id,
-      );
-      if (completer != null && !completer.isCompleted) {
-        completer.complete(message.result);
-      }
-      return;
-    }
-    if (message is _TextImageDoneMessage) {
-      final Completer<OcrRecognition>? completer = _pendingTextImages.remove(
-        message.id,
-      );
-      if (completer != null && !completer.isCompleted) {
-        completer.complete(message.recognition);
-      }
-      return;
-    }
-    if (message is _PageErrorMessage) {
-      final StackTrace stack = StackTrace.fromString(message.stackTrace);
-      final Completer<String>? page = _pendingPages.remove(message.id);
-      if (page != null && !page.isCompleted) {
-        page.completeError(
-          StateError('manga OCR page failed: ${message.message}'),
-          stack,
-        );
-      }
-      final Completer<OcrRecognition>? textImage = _pendingTextImages.remove(
-        message.id,
-      );
-      if (textImage != null && !textImage.isCompleted) {
-        textImage.completeError(
-          StateError('manga OCR text image failed: ${message.message}'),
-          stack,
-        );
-      }
-      final Completer<OcrPageResult>? pixelPage = _pendingPixelPages.remove(
-        message.id,
-      );
-      if (pixelPage != null && !pixelPage.isCompleted) {
-        pixelPage.completeError(
-          StateError('manga OCR page failed: ${message.message}'),
-          stack,
-        );
-      }
-      return;
-    }
-    if (message is _PageSessionFailedMessage) {
-      _fail(
-        StateError('manga OCR page session failed: ${message.message}'),
-        StackTrace.fromString(message.stackTrace),
-      );
+    if (message is IsolateReply) {
+      _pending.deliver(message);
       return;
     }
     if (message is List<Object?> && message.length == 2) {
-      // Isolate.spawn onError 的未捕获错误通道（[error, stackTrace] 字符串对）。
-      _fail(
-        StateError('manga OCR page session crashed: ${message[0]}'),
-        StackTrace.fromString('${message[1]}'),
-      );
+      // Isolate.spawn onError 的未捕获错误（[错误文本, 堆栈文本]）。
+      final RemoteError death = isolateDeath(message, 'manga OCR page session');
+      _fail(death, death.stackTrace);
       return;
     }
     if (message is _PageSessionExitedMessage || message == null) {
@@ -1370,25 +1287,8 @@ class _IsolatePageSession
     _failPending(error, stack);
   }
 
-  void _failPending(Object error, StackTrace stack) {
-    final List<Completer<String>> pages = _pendingPages.values.toList();
-    final List<Completer<OcrRecognition>> textImages = _pendingTextImages.values
-        .toList();
-    final List<Completer<OcrPageResult>> pixelPages = _pendingPixelPages.values
-        .toList();
-    _pendingPages.clear();
-    _pendingTextImages.clear();
-    _pendingPixelPages.clear();
-    for (final Completer<OcrPageResult> completer in pixelPages) {
-      if (!completer.isCompleted) completer.completeError(error, stack);
-    }
-    for (final Completer<String> completer in pages) {
-      if (!completer.isCompleted) completer.completeError(error, stack);
-    }
-    for (final Completer<OcrRecognition> completer in textImages) {
-      if (!completer.isCompleted) completer.completeError(error, stack);
-    }
-  }
+  void _failPending(Object error, StackTrace stack) =>
+      _pending.failAll(error, stack);
 
   void _onExited() {
     _events.close();
@@ -1431,8 +1331,8 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
   SendPort? _control;
   bool _cancelRequested = false;
 
-  /// 控制端口到手前收到的焦点页（isolate 还在起），到手后补发。
-  int? _pendingFocus;
+  /// 控制端口到手前收到的焦点页身份（isolate 还在起），到手后补发。
+  String? _pendingFocus;
 
   @override
   Future<String> get result => _completer.future;
@@ -1444,7 +1344,7 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
     _events.listen(_onMessage);
     unawaited(() async {
       try {
-        await Isolate.spawn<_JobIsolateArgs>(
+        await spawnOwnedIsolate<_JobIsolateArgs>(
           _volumeJobIsolateMain,
           _JobIsolateArgs(
             events: _events.sendPort,
@@ -1471,7 +1371,7 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
       if (_cancelRequested) {
         message.controlPort.send(_kJobCancelMessage);
       }
-      final int? focus = _pendingFocus;
+      final String? focus = _pendingFocus;
       _pendingFocus = null;
       if (focus != null) message.controlPort.send(_JobFocusMessage(focus));
       return;
@@ -1499,19 +1399,16 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
       _finishError(const OcrCancelledException(), StackTrace.current);
       return;
     }
-    if (message is _JobErrorMessage) {
-      _finishError(
-        StateError('manga OCR job failed: ${message.message}'),
-        StackTrace.fromString(message.stackTrace),
-      );
+    if (message is IsolateFailure) {
+      // 共享失败信封：整卷任务失败的原错误对象。
+      final (Object error, StackTrace stack) = message.failure;
+      _finishError(error, stack);
       return;
     }
     if (message is List<Object?> && message.length == 2) {
-      // Isolate.spawn onError 的未捕获错误通道（[error, stackTrace] 字符串对）。
-      _finishError(
-        StateError('manga OCR isolate crashed: ${message[0]}'),
-        StackTrace.fromString('${message[1]}'),
-      );
+      // Isolate.spawn onError 的未捕获错误（[错误文本, 堆栈文本]）。
+      final RemoteError death = isolateDeath(message, 'manga OCR job');
+      _finishError(death, death.stackTrace);
     }
   }
 
@@ -1529,23 +1426,19 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
   }
 
   @override
-  void focus(int pageIndex) {
+  void focus(String pageId) {
     final SendPort? control = _control;
     if (control == null) {
-      _pendingFocus = pageIndex;
+      _pendingFocus = pageId;
     } else {
-      control.send(_JobFocusMessage(pageIndex));
+      control.send(_JobFocusMessage(pageId));
     }
   }
 }
 
 /// [MangaOcrService] 真实实现。
 class MangaOcrServiceImpl
-    implements
-        MangaOcrService,
-        MangaOcrFocusableService,
-        MangaOcrPageService,
-        MangaOcrEngineSignatureSource {
+    implements MangaOcrService, MangaOcrFocusableService, MangaOcrPageService {
   MangaOcrServiceImpl({
     Future<Directory> Function()? modelsDirProvider,
     MangaOcrModelDownloader? downloader,
@@ -1602,7 +1495,7 @@ class MangaOcrServiceImpl
   /// 去设置下载模型 → 设置里根本没有下载按钮」的死循环，已下一半的几百 MB 既下不完
   /// 也删不掉（BUG-1780）。一个概念一个真相源，这类特殊情况才不会再长出来。
   ///
-  /// macOS 是 2026-08 随 flutter_onnxruntime fork 重新接上 Apple native 后开的：
+  /// macOS 是 2026-08 接上 Apple native ORT 后开的（今走 FFI 后端 + 随包 onnxruntime pod）：
   /// 它就是桌面，和 Windows / Linux 同一档重活预算。
   ///
   /// iOS 一并开——整卷是重活，但 iPhone/iPad 上既没有外部 mokuro CLI 也没有桌面
@@ -1713,7 +1606,7 @@ class MangaOcrServiceImpl
           (_superseded?.isCompleteIn(dir) ?? false),
       // 占用按目录实际大小，不按清单累加：`.part` 残留与遗留旧档同样占磁盘，
       // 用户看到的数字必须能被「删除」兑现（BUG-1732）。
-      diskBytes: await measureDirectoryBytes(dir),
+      diskBytes: await measureTreeBytes(dir.path),
       totalBytes: totalBytes,
       obtainedBytes: obtainedBytes,
     );
@@ -1738,7 +1631,7 @@ class MangaOcrServiceImpl
       return 0;
     }
     // 先量后删：删完再量只会得到 0，用户就永远拿不到「到底释放了多少」。
-    final int freed = await measureDirectoryBytes(dir);
+    final int freed = await measureTreeBytes(dir.path);
     await dir.delete(recursive: true);
     return freed;
   }
@@ -1872,7 +1765,7 @@ class MangaOcrServiceImpl
     ignoreFurigana: ignoreFurigana,
   );
 
-  /// 只读缓存路径用的页缓存签名（[resolvePageCacheDirPath]）：模型没装齐时也要给出
+  /// 只读缓存用的页缓存签名（[resolveEngineSignature]）：模型没装齐时也要给出
   /// 「装齐后会用的」那个目录。开跑识别不走这里，走 [_checkedRun]——会话 isolate
   /// 直接用传进去的签名，不再按 detectorPath 重算，注入自定义模型目录时读写缓存也
   /// 不会分叉到两个目录。
@@ -1885,25 +1778,9 @@ class MangaOcrServiceImpl
     return _engineSignatureIn(dir, generation, ignoreFurigana: ignoreFurigana);
   }
 
-  static String _pageCacheDirPath(String imageDirPath, String signature) =>
-      p.join(
-        imageDirPath,
-        kMangaOcrOutDirName,
-        kMangaOcrPagesCacheDirName,
-        signature,
-      );
-
   @override
   Future<String> resolveEngineSignature() =>
       _pageEngineSignature(ignoreFurigana: _ignoreFurigana());
-
-  @override
-  Future<String> resolvePageCacheDirPath({
-    required String imageDirPath,
-  }) async => _pageCacheDirPath(
-    imageDirPath,
-    await _pageEngineSignature(ignoreFurigana: _ignoreFurigana()),
-  );
 
   @override
   Future<MangaOcrPageSession> openPageSession({
@@ -1937,7 +1814,7 @@ class MangaOcrServiceImpl
     bool cancelled = false;
     int lastTotal = 0;
     MangaOcrAcceleration? acceleration;
-    void forwardFocus(int pageIndex) => job?.focus(pageIndex);
+    void forwardFocus(String pageId) => job?.focus(pageId);
 
     controller.onListen = () {
       unawaited(() async {
@@ -1977,7 +1854,7 @@ class MangaOcrServiceImpl
           );
           if (focus != null) {
             // 模型检查期间读者已翻过页：先补一次，之后每次翻页实时转发。
-            final int? pending = focus.take();
+            final String? pending = focus.take();
             if (pending != null) job!.focus(pending);
             focus.addListener(forwardFocus);
           }

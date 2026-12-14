@@ -231,7 +231,7 @@ const isRedirectFn = extract(
 const groupingContext = {
   console,
   document: documentStub,
-  window: { hiddenDictionaryNames: ['隠し辞書'] },
+  window: {},
 };
 vm.createContext(groupingContext);
 vm.runInContext(
@@ -248,11 +248,12 @@ const createGlossarySectionWrapper = groupingContext.__wrap;
     definitionTags: tags || '',
     termTags: '',
   });
-  // 交错两本词典 + 一本被隐藏 + 一条重定向：分组内序号与原始下标必然错开。
+  // 交错两本词典 + 两条重定向：分组内序号与原始下标必然错开。（关掉的词典不在
+  // 这里：宿主交给 JS 之前就摘掉了。）
   const entry = {
     glossaries: [
       g('大辞泉', 'A0'),        // 0
-      g('隠し辞書', 'H1'),      // 1  ← 隐藏词典，整条丢弃
+      g('大辞泉', 'R1', 'redirect'), // 1  ← 重定向，整条丢弃
       g('新明解', 'B2'),        // 2
       g('大辞泉', 'A3'),        // 3
       g('新明解', 'R4', 'redirect'), // 4  ← 重定向，整条丢弃
@@ -264,7 +265,7 @@ const createGlossarySectionWrapper = groupingContext.__wrap;
 
   assert.deepStrictEqual(
     [...wrapper.dictNames], ['大辞泉', '新明解'],
-    'hidden dictionaries must not surface as a section at all',
+    'sections are exactly the dictionaries with a surviving glossary',
   );
   assert.deepStrictEqual(
     [...wrapper.grouped['大辞泉']].map((i) => i.glossaryIndex), [0, 3],

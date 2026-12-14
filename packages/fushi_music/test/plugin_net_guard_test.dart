@@ -277,6 +277,7 @@ module.exports = {
       Map<String, String?> redirects,
     ) async {
       final MusicPluginManager m = MusicPluginManager(
+        ensureWritable: (String _) {},
         rootDir: root,
         vaultKey: testVaultKey,
         httpClientFactory: HttpClient.new,

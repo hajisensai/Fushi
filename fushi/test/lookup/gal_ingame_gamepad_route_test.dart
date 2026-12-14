@@ -119,10 +119,10 @@ void main() {
         isTrue,
         reason: 'host 未导出 gamepadAction：native ExecuteScript 打不到',
       );
+      // 词条导航 / 制卡 / 发音统一走 popup.js 的 fushiPopupRunAction（与弹窗内键盘、
+      // 滚轮同一个执行体），右摇杆滚动走 fushiPopupScrollBy。
       for (final String entry in <String>[
-        'fushiFocusDictionaryEntryMove',
-        'fushiPopupMineFirstEntry',
-        'fushiPopupPlayFirstAudio',
+        'win.fushiPopupRunAction(action)',
         'fushiPopupScrollBy',
       ]) {
         expect(

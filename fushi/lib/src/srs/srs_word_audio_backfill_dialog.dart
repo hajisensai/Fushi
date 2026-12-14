@@ -25,7 +25,7 @@ import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show resolveLookupAudioUrl;
+    show WordAudioRequest, resolveLookupAudioUrl;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -40,10 +40,10 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// 制卡同一条取音频路径（见文件头）装成 [SrsWordAudioFetcher]。
 SrsWordAudioFetcher srsMiningWordAudioFetcher(AppModel app, SrsMiner miner) =>
     (String term, String reading) async {
+      // 复习卡只有词头 / 读音，没有词条出处（词典名留空）；也不走 TTS 兜底。
       final String? ref = await resolveLookupAudioUrl(
         app,
-        term,
-        reading,
+        WordAudioRequest(expression: term, reading: reading),
         ttsFallback: false,
       );
       if (ref == null || ref.isEmpty) return const SrsWordAudioNotFound();
@@ -61,18 +61,11 @@ enum SrsWordAudioBackfillPhase { scanning, running, done, failed }
 
 /// 一次补全的状态机：扫描 → 逐张处理 → 汇总。[cancel] 后处理完当前这张就停。
 class SrsWordAudioBackfillController extends ChangeNotifier {
-  SrsWordAudioBackfillController({
-    required this.scan,
-    required this.deps,
-    this.onWritten,
-  });
+  SrsWordAudioBackfillController({required this.scan, required this.deps});
 
   /// 扫出待补的卡。
   final Future<List<SrsWordAudioBackfillItem>> Function() scan;
   final SrsWordAudioBackfillDeps deps;
-
-  /// 跑完（含取消）且写过卡时调用：让列表 / 复习页重读。
-  final VoidCallback? onWritten;
 
   SrsWordAudioBackfillPhase _phase = SrsWordAudioBackfillPhase.scanning;
   SrsWordAudioBackfillPhase get phase => _phase;
@@ -140,7 +133,6 @@ class SrsWordAudioBackfillController extends ChangeNotifier {
     }
     _result = result;
     _phase = SrsWordAudioBackfillPhase.done;
-    if (result.filled > 0) onWritten?.call();
     _notify();
   }
 
@@ -175,9 +167,6 @@ Future<void> openSrsWordAudioBackfill(
             fieldsById: <String, String>{fields.audioFieldId: value},
           ),
         ),
-        onWritten: () {
-          if (context.mounted) bumpSrsRevision(ref);
-        },
       );
   final Future<void> run = controller.start();
   try {

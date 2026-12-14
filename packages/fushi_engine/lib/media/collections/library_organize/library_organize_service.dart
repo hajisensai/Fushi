@@ -45,9 +45,9 @@ class LibraryOrganizeResult {
   /// 落了几处改动（不含待确认建议）。
   final int changes;
 
-  /// 这次新产出的待用户确认的合集级建议数。AI 管库 v3（§2.2）起合并 / 改名直接执行、
-  /// 不再产出建议，恒为 0；字段留给读它的线上结果（`library.organize.run` /
-  /// 库管家汇报）保持形状。
+  /// 这次新产出的待用户确认的合集级建议数。AI 管库 v3（§2.2）起 AI 的合并 / 改名
+  /// 直接执行、不再产出建议；只剩收敛想把同键的用户合集并掉时记的合并建议（用户
+  /// 2026-11-24 拍板：动用户合集要用户显式同意）。
   final int proposals;
   final int requests;
   final String? error;
@@ -125,6 +125,7 @@ class LibraryOrganizeService {
           ),
         );
     int changes = 0;
+    int proposals = 0;
     int requests = 0;
     int inputTokens = 0;
     int outputTokens = 0;
@@ -140,6 +141,30 @@ class LibraryOrganizeService {
                 ))
                 .get())
             .length;
+
+    // 运行记录收尾（成功、业务失败、上抛前都要写，不留停在 running 的记录）。
+    Future<void> finishRun() async {
+      await (db.update(
+        db.libraryOrganizeRuns,
+      )..where((t) => t.id.equals(runId))).write(
+        LibraryOrganizeRunsCompanion(
+          finishedAt: Value<int?>(_clock().millisecondsSinceEpoch),
+          // 只有每一块都处理完才是 done——自动整理的水位只认 done（见
+          // [lastCompletedAutoRunStartedAt]），中途被失败 / 取消截断的那批新条目
+          // 下一轮还会再看。
+          status: Value<String>(switch (status) {
+            LibraryOrganizeStatus.done => 'done',
+            LibraryOrganizeStatus.cancelled => 'cancelled',
+            LibraryOrganizeStatus.failed => 'failed',
+            LibraryOrganizeStatus.noProvider => 'skipped',
+          }),
+          requestCount: Value<int>(requests),
+          inputTokens: Value<int>(inputTokens),
+          outputTokens: Value<int>(outputTokens),
+          error: Value<String?>(error),
+        ),
+      );
+    }
 
     try {
       // ① 规则：刮到同一个作品的散条目成组（不花钱，没提供商也做）。
@@ -219,14 +244,21 @@ class LibraryOrganizeService {
       }
       // ③ 本机同系列整理器合集合成一个（与同步后同一套收敛规划），并记进这次的整理
       // 记录——撤销整次整理时这些合并也能还原。
+      // 同组里别的用户合集不并，记成待确认的合并建议（用户 2026-11-24 拍板）。
+      final ConvergencePlan convergence = planOrganizeConvergenceWithProposals(
+        await loadConvergenceCollections(db),
+      );
+      proposals = await recordOrganizeProposals(
+        db,
+        runId: runId,
+        proposals: convergenceOrganizeProposals(convergence.proposals),
+      );
       touched.addAll(
         await applyOrganizeActions(
           db,
           runId: runId,
           actions: <OrganizeAction>[
-            for (final ConvergenceMerge m in planOrganizeConvergence(
-              await loadConvergenceCollections(db),
-            ))
+            for (final ConvergenceMerge m in convergence.merges)
               OrganizeAction(
                 kind: OrganizeActionKind.merge,
                 source: 'rule',
@@ -238,37 +270,26 @@ class LibraryOrganizeService {
         ),
       );
       changes = await countChanges();
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('libraryOrganize.run', e, stack);
       status = LibraryOrganizeStatus.failed;
       error ??= 'internal_error';
       changes = await countChanges();
+    } on Error {
+      // 原生库加载失败（硬依赖）与程序错误原样上抛（BUG-5813），但运行记录先收尾成
+      // failed：不留一条永远停在 running 的记录。
+      status = LibraryOrganizeStatus.failed;
+      error ??= 'internal_error';
+      await finishRun();
+      rethrow;
     }
 
-    await (db.update(
-      db.libraryOrganizeRuns,
-    )..where((t) => t.id.equals(runId))).write(
-      LibraryOrganizeRunsCompanion(
-        finishedAt: Value<int?>(_clock().millisecondsSinceEpoch),
-        // 只有每一块都处理完才是 done——自动整理的水位只认 done（见
-        // [lastCompletedAutoRunStartedAt]），中途被失败 / 取消截断的那批新条目
-        // 下一轮还会再看。
-        status: Value<String>(switch (status) {
-          LibraryOrganizeStatus.done => 'done',
-          LibraryOrganizeStatus.cancelled => 'cancelled',
-          LibraryOrganizeStatus.failed => 'failed',
-          LibraryOrganizeStatus.noProvider => 'skipped',
-        }),
-        requestCount: Value<int>(requests),
-        inputTokens: Value<int>(inputTokens),
-        outputTokens: Value<int>(outputTokens),
-        error: Value<String?>(error),
-      ),
-    );
+    await finishRun();
     return LibraryOrganizeResult(
       status: status,
       runId: runId,
       changes: changes,
+      proposals: proposals,
       requests: requests,
       error: error,
       touchedCollectionIds: touched,

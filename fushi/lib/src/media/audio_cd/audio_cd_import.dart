@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
@@ -31,7 +32,7 @@ import 'package:path/path.dart' as p;
 ///   导入**音乐库**（[importLocalFolderOnceAt]，`mediaKind = music`；纯音频不进视频库，
 ///   反馈 QAondMh4M5）；取消 / 失败只提示。均返回 true，调用方刷新后结束。抓好的目录
 ///   在数据根内，不能登记成常驻来源（`MediaSources.rootPath` 只收数据根之外的外部
-///   目录）；换数据根时曲目路径由 `DataRootMigrator._rebaseMusicTracks` 改写。
+///   目录）；曲目路径存成 `fushi-root://documents/audio_cd/…`，换数据根只搬文件，库不改写。
 /// - 抓不了（`.cda` 不在 Windows 光驱上，例如从光盘拷出来的文件夹）：提示原因后返回
 ///   false，照常扫描——子目录里可能还有真正的媒体文件。
 ///
@@ -89,7 +90,7 @@ Future<SourceScanSummary?> importRippedAudioCd({
   db: db,
   // 音乐来源不扫书，没有有声书要转录。
   transcribeAudiobook: null,
-  mediaKind: SourceLibraryKind.music.dbValue,
+  kind: SourceLibraryKind.music,
   path: directory,
   recursive: false,
   onScanning: onScanning,
@@ -98,7 +99,7 @@ Future<SourceScanSummary?> importRippedAudioCd({
 /// 抓轨输出根 `<documents>/audio_cd/`（对话框与控制通道共用）。
 /// 'audio_cd' 登记在 AppPaths.fushiOwnedDocumentsEntries：数据根迁移时随根搬走。
 Future<Directory> audioCdRipOutputRoot() =>
-    AppPaths.documentsSubdirectory('audio_cd');
+    AppPaths.areaDirectory(AppStorageArea.audioCd);
 
 /// Windows 光驱要按扇区读，只有本机光驱能抓；macOS 挂载点每轨已是普通 AIFF 文件，
 /// 任何带随包统一 FFmpeg（含 aiff / flac）的桌面都能转。移动端没有光驱，不接管。

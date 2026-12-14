@@ -1,7 +1,7 @@
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,11 +10,14 @@ import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/live_transcode.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+
+import '../support/app_host_test_assembly.dart';
 
 /// 反馈 uaBRMzK_WM「缺少高画质选项，内网甚至可以看 BD 满码率」端到端：真
 /// [FushiSyncServer] 起在 127.0.0.1，client 走真 [InterconnectSyncBackend]。
@@ -114,7 +117,7 @@ void main() {
     } else {
       setTranscodeAvailableForTesting(false);
     }
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_aql_srv').path,
       port: 0,
       token: token,
@@ -136,7 +139,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String url, String tok) async => true,
     );
@@ -197,7 +200,7 @@ void main() {
     // 换一集 = 换一个源：重新按链路对源码率起步。
     final RemoteVideoStreamUrls next = await backend.remoteVideoStreamUrls(
       _videoId,
-      episodeIndex: 1,
+      episodeIndex: const HostEpisodeIndex(1),
     );
     expect(next.streamUrl, contains('/stream?'));
     expect(backend.adaptiveQualityIndex, -1);
@@ -359,7 +362,7 @@ void main() {
       await stop(backend);
       final RemoteVideoStreamUrls second = await backend.remoteVideoStreamUrls(
         _videoId,
-        episodeIndex: 0,
+        episodeIndex: HostEpisodeIndex.single,
       );
       expect(await streamStatus(first.streamUrl), 403);
       expect(await streamStatus(second.streamUrl), 206);

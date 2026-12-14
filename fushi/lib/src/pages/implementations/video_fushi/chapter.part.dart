@@ -89,6 +89,8 @@ extension _VideoChapter on _VideoFushiPageState {
   Widget _buildChapterMarkersOverlay(VideoPlayerController controller) {
     // mini 档没有进度条（进度交给底部细线），刻度无处可落。
     // 作品图谱 L2 的 OP / ED 段首段尾（[_themeSongChapters]）同样画成刻度。
+    // Apple 桌面（方案 C）的刻度画在底部条行内的进度条道里，那时本层由
+    // [_VideoChromeSkin.onStandaloneSeekBar] 换成零尺寸盒。
     if ((!_hasChapters && _themeSongChapters.value.isEmpty) ||
         !_controlsDensity.showSeekBar) {
       return const SizedBox.shrink();
@@ -115,7 +117,7 @@ extension _VideoChapter on _VideoFushiPageState {
               child: AnimatedOpacity(
                 opacity: controlsVisible ? 1.0 : 0.0,
                 // eink 下归零（墨水屏残影，UI 巡检 PR-4）。
-                duration: einkSafeDuration(
+                duration: fushiMotionDuration(
                   context,
                   _VideoFushiPageState._videoChromeFadeDuration,
                 ),
@@ -162,7 +164,11 @@ extension _VideoChapter on _VideoFushiPageState {
   /// 淡入淡出（控制条隐时 hover 也无意义）。
   Widget _buildThumbnailPreviewOverlay(VideoPlayerController controller) {
     final VideoThumbnailPreviewController? preview = _thumbnailPreview;
-    if (preview == null) return const SizedBox.shrink();
+    // Apple 桌面（方案 C）的缩略图挂在行内进度条道里，按道宽对齐，那时本层由
+    // [_VideoChromeSkin.onStandaloneSeekBar] 换成零尺寸盒。
+    if (preview == null) {
+      return const SizedBox.shrink();
+    }
     // 缩略图轨道竖直锚点：与刻度层同样的 band，浮层底缘抬到轨道带上沿 + 间距。
     final double tickHeight =
         (_videoSeekBarTrackHeight + 8.0 * _videoUiScale) *

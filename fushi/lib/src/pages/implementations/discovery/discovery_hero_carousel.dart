@@ -22,6 +22,9 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiTooltip;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart';
@@ -41,6 +44,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
@@ -76,7 +80,8 @@ const Duration kDiscoveryHeroAutoAdvanceInterval = Duration(seconds: 8);
 /// 横向滚轮累计到多少逻辑像素翻一页（触控板一次轻扫约 50–150）。
 const double _kWheelPageThreshold = 48;
 
-class _DiscoveryHeroCarouselState extends State<DiscoveryHeroCarousel> {
+class _DiscoveryHeroCarouselState extends State<DiscoveryHeroCarousel>
+    with StateResourceScope<DiscoveryHeroCarousel> {
   final PageController _controller = PageController();
   final FocusNode _focusNode = FocusNode(
     debugLabel: 'discovery-hero-carousel',
@@ -138,10 +143,13 @@ class _DiscoveryHeroCarouselState extends State<DiscoveryHeroCarousel> {
         !fushiMotionEnabled(context)) {
       return;
     }
-    _autoTimer = Timer(interval, () {
-      if (!mounted) return;
-      unawaited(_goTo((_page + 1) % widget.itemCount));
-    });
+    _autoTimer = ownTimer(
+      Timer(interval, () {
+        if (!mounted) return;
+        unawaited(_goTo((_page + 1) % widget.itemCount));
+      }),
+      slot: #autoAdvance,
+    );
   }
 
   void _onPageChanged(int page) {
@@ -495,7 +503,6 @@ class _HeroNavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final Widget glyph = SizedBox.square(
       dimension: size,
       child: Center(child: FushiIcon(icon, color: Colors.white, size: 22)),
@@ -504,7 +511,7 @@ class _HeroNavButton extends StatelessWidget {
       button: true,
       label: label,
       excludeSemantics: true,
-      child: Tooltip(
+      child: FushiTooltip(
         message: label,
         waitDuration: kIconButtonTooltipHoverDelay,
         child: MouseRegion(
@@ -514,14 +521,15 @@ class _HeroNavButton extends StatelessWidget {
             onTap: onTap,
             child: FushiPressScale(
               child: FushiHoverLift(
-                builder: (BuildContext context, bool hovering) => apple
-                    ? fushiClearGlassBezel(
+                builder: (BuildContext context, bool hovering) =>
+                    FushiSkinSwitch(
+                      apple: (BuildContext context) => fushiClearGlassBezel(
                         context,
                         radius: size / 2,
                         lighter: hovering,
                         child: glyph,
-                      )
-                    : AnimatedContainer(
+                      ),
+                      material: (BuildContext context) => AnimatedContainer(
                         duration: fushiMotionDuration(
                           context,
                           FushiMotion.short,
@@ -535,6 +543,7 @@ class _HeroNavButton extends StatelessWidget {
                         ),
                         child: glyph,
                       ),
+                    ),
               ),
             ),
           ),

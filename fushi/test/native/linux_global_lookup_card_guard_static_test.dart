@@ -152,7 +152,12 @@ void main() {
       expect(card, contains('context, "dictmedia", OnMediaRequest'));
       // Page-controlled URL: never serve outside the assets folder.
       expect(card, contains('realpath((assets_root_ + "/" + relative)'));
-      expect(card, contains('g_ascii_strcasecmp(scheme.c_str(), "dictmedia")'));
+      // Content-Type comes from Dart (getMedia reply / prepare manifest).
+      expect(
+        card,
+        contains('[request](GBytes* data, const char* content_type)'),
+      );
+      expect(card, contains('asset_content_types_.find('));
     });
 
     test(
@@ -190,7 +195,7 @@ void main() {
 
   group('Linux runner (global_lookup_channel.cc)', () {
     test('forwards the shared channel to the helper Dart looks for', () {
-      expect(runner, contains('"app.fushi.reader/global_lookup"'));
+      expect(runner, contains('fushi_channels::kGlobalLookup'));
       expect(runner, contains('kHelperName[] = "$kLinuxLookupCardHelper"'));
       expect(
         read('linux/lookup_card/CMakeLists.txt'),
@@ -220,7 +225,7 @@ void main() {
     });
 
     test('selection lookup reads PRIMARY and never touches the clipboard', () {
-      expect(runner, contains('"app.fushi.reader/foreground_selection"'));
+      expect(runner, contains('fushi_channels::kForegroundSelection'));
       expect(runner, contains('"captureSelection"'));
       expect(runner, contains('gtk_clipboard_get(GDK_SELECTION_PRIMARY)'));
       expect(runner, isNot(contains('GDK_SELECTION_CLIPBOARD')));

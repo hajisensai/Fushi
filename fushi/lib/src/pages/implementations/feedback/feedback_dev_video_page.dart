@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:material_ui/material_ui.dart';
@@ -104,7 +105,7 @@ class _FeedbackDevVideoPageState extends ConsumerState<FeedbackDevVideoPage> {
         FeedbackLimits.videoSlot,
       );
       if (!mounted) return;
-      dir = await Directory.systemTemp.createTemp('fushi_feedback_video_');
+      dir = await createScratchTemp('fushi_feedback_video_');
       final File file = File(p.join(dir.path, _fileName));
       await file.writeAsBytes(bytes, flush: true);
       if (!mounted) return;

@@ -113,8 +113,7 @@ void main() {
   /// `gen4/media.rs` 的 `IngestError::Untrusted`，「它说的在可能是要让别人别传」）。同一用户的两台设备，用户在设备页确认。
   Future<void> trust(SrsDbStore on, SrsDbStore peer) async {
     final String id =
-        (await peer.sync2Command(<String, Object?>{
-              'op': 'identity',
+        (await peer.sync2Command(SrsKernelOp.identity, <String, Object?>{
               'now': 0,
             })).map['device']!
             as String;

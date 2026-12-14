@@ -9,7 +9,64 @@ typedef FavoriteSentenceStatRow = ({
   DateTime createdAt,
 });
 
+/// 只用来判上锁、按天计数的四列（不读句子正文）：首页「收藏句子」小组件在有作品
+/// 上锁时数总数 / 今日用。
+typedef FavoriteSentenceLockRow = ({
+  String? bookKey,
+  String bookTitle,
+  String source,
+  String? dateKey,
+});
+
 mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
+  /// 最近收藏的 [limit] 条（新的在前，与 [getAllFavoriteSentenceRows] 同序），跳过
+  /// 最新的 [offset] 条。首页「收藏句子」小组件只读这么多，不读整表。
+  Future<List<FavoriteSentenceRow>> getRecentFavoriteSentenceRows({
+    required int limit,
+    int offset = 0,
+  }) =>
+      (select(favoriteSentences)
+            ..orderBy(_newestFirst)
+            ..limit(limit, offset: offset))
+          .get();
+
+  /// 收藏句总数与 [todayKey] 那天（`dateKey`）收藏的条数，一条 SQL 数完、不读行。
+  Future<({int total, int today})> countFavoriteSentences({
+    required String todayKey,
+  }) async {
+    final $FavoriteSentencesTable t = favoriteSentences;
+    final Expression<int> total = t.id.count();
+    final Expression<int> today = t.id.count(
+      filter: t.dateKey.equals(todayKey),
+    );
+    final TypedResult row = await (selectOnly(
+      t,
+    )..addColumns(<Expression<Object>>[total, today])).getSingle();
+    return (total: row.read(total) ?? 0, today: row.read(today) ?? 0);
+  }
+
+  /// 每条收藏句的出处 / 标题快照 / 来源 / 收藏日四列（[FavoriteSentenceLockRow]）。
+  Future<List<FavoriteSentenceLockRow>> getFavoriteSentenceLockRows() async {
+    final $FavoriteSentencesTable t = favoriteSentences;
+    final List<TypedResult> rows =
+        await (selectOnly(t)..addColumns(<Expression<Object>>[
+              t.bookKey,
+              t.bookTitle,
+              t.source,
+              t.dateKey,
+            ]))
+            .get();
+    return <FavoriteSentenceLockRow>[
+      for (final TypedResult r in rows)
+        (
+          bookKey: r.read(t.bookKey),
+          bookTitle: r.read(t.bookTitle)!,
+          source: r.read(t.source)!,
+          dateKey: r.read(t.dateKey),
+        ),
+    ];
+  }
+
   /// 全部收藏句，新收藏在前（与旧 JSON 仓库 `getAll` 的排序一致；同一时刻按 id 定序）。
   Future<List<FavoriteSentenceRow>> getAllFavoriteSentenceRows() =>
       (select(favoriteSentences)..orderBy(_newestFirst)).get();
@@ -86,6 +143,49 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
           colorUpdatedAtUs: Value<int?>(colorUpdatedAtUs),
         ),
       );
+
+  /// 书 [bookKey] 里、来源在 [sources] 之一、带书内锚点（章 + 偏移都非空）的收藏句。
+  Future<List<FavoriteSentenceRow>> getFavoriteSentenceRowsAnchoredInBook(
+    String bookKey, {
+    required Set<String> sources,
+  }) =>
+      (select(favoriteSentences)..where(
+            ($FavoriteSentencesTable t) =>
+                t.bookKey.equals(bookKey) &
+                t.source.isIn(sources) &
+                t.sectionIndex.isNotNull() &
+                t.normCharOffset.isNotNull(),
+          ))
+          .get();
+
+  /// 改一条收藏句的书内锚点（章 + 章内学习单位偏移 / 长度），只在它仍是 [expected] 那组
+  /// 锚点时改（被别的写者改过就不动）。返回改到的行数。字幕书正文重建后按句子迁移锚点用
+  /// （`FavoriteSentenceRepository.relocateAnchor`，内容键墓碑由仓库处理）。
+  Future<int> updateFavoriteSentenceAnchor(
+    String id, {
+    required ({int? sectionIndex, int? normCharOffset, int? normCharLength})
+    expected,
+    required int sectionIndex,
+    required int normCharOffset,
+    required int? normCharLength,
+  }) =>
+      (update(favoriteSentences)..where(
+            ($FavoriteSentencesTable t) =>
+                t.id.equals(id) &
+                _nullableEquals<int>(t.sectionIndex, expected.sectionIndex) &
+                _nullableEquals<int>(
+                  t.normCharOffset,
+                  expected.normCharOffset,
+                ) &
+                _nullableEquals<int>(t.normCharLength, expected.normCharLength),
+          ))
+          .write(
+            FavoriteSentencesCompanion(
+              sectionIndex: Value<int?>(sectionIndex),
+              normCharOffset: Value<int?>(normCharOffset),
+              normCharLength: Value<int?>(normCharLength),
+            ),
+          );
 
   /// 按 id 删，返回删掉的行数。
   Future<int> deleteFavoriteSentenceById(String id) => (delete(
@@ -209,6 +309,8 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
         ],
       );
     }
+    // 迁移期（v166 onUpgrade）：连接还没开完，偏好缓存的整表装载排在迁移之后，读到的就是
+    // 删过之后的表，不需要也不能经 writePrefRowsDirect 报告。
     await customStatement('DELETE FROM preferences WHERE key = ?', <Object?>[
       kFavoriteSentencesPrefKey,
     ]);

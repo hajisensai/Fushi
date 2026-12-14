@@ -17,16 +17,17 @@
 // It also gives a subagent's `tool/heavy.dart` run a wait limit
 // (`--wait-max-min=10`, unless it set one): a queue that already says the
 // run will not get a slot within that leaves at once with exit 75 and a
-// `gives up now` line (test_flow/heavy_wait_estimate.dart) -- the subagent
+// `gives up now` line (the scheduler's ETA, fushi/tool/sched/sched_policy.dart schedEta) -- the subagent
 // reports it not run and its delegator runs it with the batch -- instead of
 // the subagent waiting out a queue it cannot outlast (owner, 2026-11-22).
 //
-// This file is self-contained (Node built-ins only) and installs itself for
-// the current user, on any machine and for every project:
+// This file and shell_segments.mjs use Node built-ins only; it installs
+// itself (both files) for the current user, on any machine and for every
+// project:
 //
 //   node subagent_wait_slice.mjs --install
 //
-// which copies it to ~/.claude/hooks/ and adds a `Bash|PowerShell` PreToolUse
+// which copies both to ~/.claude/hooks/ and adds a `Bash|PowerShell` PreToolUse
 // entry to ~/.claude/settings.json (idempotent, old file kept as a backup).
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -34,7 +35,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { heavyRunIn, segmentSpans } from './shell_segments.mjs';
+
 const HOOK_FILE = 'subagent_wait_slice.mjs';
+
+/** Files the installed hook needs next to it (it imports the parser). */
+const INSTALLED_FILES = [HOOK_FILE, 'shell_segments.mjs'];
 
 /** 4.5 minutes: margin under the 5-minute TTL for the request round trip. */
 export const SUBAGENT_FOREGROUND_TIMEOUT_MS = 270000;
@@ -42,42 +48,37 @@ export const SUBAGENT_FOREGROUND_TIMEOUT_MS = 270000;
 /** A subagent's heavy.dart wait limit, in minutes. */
 export const SUBAGENT_HEAVY_WAIT_MAX_MIN = 10;
 
-/**
- * heavy.dart's own flags of the run whose `heavy.dart` token ends at [from]:
- * the text up to its `--` (the wrapped command starts there) or the end of
- * that shell command (`;`, `&`, `|`, newline), whichever comes first.
- * @param {string} command
- * @param {number} from
- * @returns {string}
- */
-function heavyOwnArgs(command, from) {
-  const rest = command.slice(from);
-  const end = rest.search(/\s--(?=\s|$)|[;&|\n]/);
-  return end < 0 ? rest : rest.slice(0, end);
-}
+/** heavy.dart's report flags: no queue, so no wait limit to give. */
+const HEAVY_REPORT_FLAGS = /^--(?:status|stats|replay)(?:=|$)/;
 
 /**
  * [command] with every `heavy.dart` run given the subagent wait limit, or
  * null when it has none to give (no such run, every run already sets its
- * own limit, or a `--status` / `--stats` / `--replay` report). Each run is
- * judged by its own flags, so a limit set on one run of a chained command
- * does not exempt the others (HBK-AUDIT-234).
+ * own limit, or a `--status` / `--stats` / `--replay` report). A run is a
+ * command segment whose command word is `dart` and whose first argument is
+ * `.../heavy.dart` (shell_segments.mjs heavyRunIn, the same parse
+ * require_heavy_lease.mjs uses); a mention such as `wc -l a.dart heavy.dart`,
+ * `grep -n heavy.dart x` or a heredoc body is not one, and the inserted flag
+ * would break it. Each run is judged by its own flags, so a limit set on one
+ * run of a chained command does not exempt the others (HBK-AUDIT-234).
  * @param {string} command
  * @returns {string | null}
  */
 export function withHeavyWaitLimit(command) {
-  // Only a run of it (`dart [run] <path>/heavy.dart`), not a mention such as
-  // `grep -n heavy.dart x` or `git diff -- fushi/tool/heavy.dart y`, which
-  // the inserted flag would break.
-  const run =
-    /(\bdart(?:\.exe)?\s+(?:run\s+)?["']?[^\s"']*\bheavy\.dart["']?)(?=\s)(?!\s+--(?:status|stats|replay)\b)/g;
-  let changed = false;
-  const out = command.replace(run, (match, head, offset) => {
-    if (heavyOwnArgs(command, offset + match.length).includes('--wait-max-min')) return match;
-    changed = true;
-    return `${head} --wait-max-min=${SUBAGENT_HEAVY_WAIT_MAX_MIN}`;
-  });
-  return changed ? out : null;
+  /** @type {number[]} */
+  const insertAt = [];
+  for (const segment of segmentSpans(command)) {
+    const run = heavyRunIn(segment.text);
+    if (run === null) continue;
+    if (run.ownArgs.some((a) => a.startsWith('--wait-max-min') || HEAVY_REPORT_FLAGS.test(a))) continue;
+    insertAt.push(segment.start + run.script.end);
+  }
+  if (insertAt.length === 0) return null;
+  let out = command;
+  for (const at of insertAt.reverse()) {
+    out = `${out.slice(0, at)} --wait-max-min=${SUBAGENT_HEAVY_WAIT_MAX_MIN}${out.slice(at)}`;
+  }
+  return out;
 }
 
 /**
@@ -131,7 +132,7 @@ async function main() {
 }
 
 /**
- * Copy this file to `<home>/.claude/hooks/` and register it as a user-level
+ * Copy this file and shell_segments.mjs to `<home>/.claude/hooks/` and register it as a user-level
  * PreToolUse hook in `<home>/.claude/settings.json`. Idempotent; the previous
  * settings file is kept as a `.bak-subagent-wait-slice` copy.
  * @param {string} homeDir The user's home directory.
@@ -146,8 +147,11 @@ export function install(homeDir) {
 
   mkdirSync(path.dirname(target), { recursive: true });
   if (path.resolve(self) !== path.resolve(target)) {
-    copyFileSync(self, target);
-    done.push(`copied hook -> ${target}`);
+    for (const name of INSTALLED_FILES) {
+      const to = path.join(path.dirname(target), name);
+      copyFileSync(path.join(path.dirname(self), name), to);
+      done.push(`copied ${name} -> ${to}`);
+    }
   }
 
   const raw = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : '{}';

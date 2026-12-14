@@ -38,13 +38,21 @@ void main() {
     f.writeAsBytesSync(List<int>.filled(bytes, 0x61));
   }
 
+  // 旧版导入成功后落的打标（现在没有任何代码写它，只剩升级前遗留的读取）。
+  Future<void> writeImportedFlag() async {
+    packDir.createSync(recursive: true);
+    await File(
+      p.join(packDir.path, 'imported.flag'),
+    ).writeAsString('completed', flush: true);
+  }
+
   group('cleanupIfImported', () {
     test('导入过（flag 在）：整个包目录连同 zip 一起删掉', () async {
       writePack(4096);
-      await RecommendedPackDownloader.markImportSucceeded(packDir);
+      await writeImportedFlag();
       expect(packDir.existsSync(), isTrue);
 
-      await RecommendedPackDownloader.cleanupIfImported(packDir);
+      await RecommendedPackDisk.cleanupIfImported(packDir);
 
       expect(packDir.existsSync(), isFalse);
     });
@@ -52,7 +60,7 @@ void main() {
     test('只下载过、没导入（flag 不在）：包原样保留，续传不被作废', () async {
       writePack(4096);
 
-      await RecommendedPackDownloader.cleanupIfImported(packDir);
+      await RecommendedPackDisk.cleanupIfImported(packDir);
 
       expect(
         File(p.join(packDir.path, 'fushi_recommended_pack.zip')).existsSync(),
@@ -61,7 +69,7 @@ void main() {
     });
 
     test('包目录压根不存在：不抛（启动路径上跑，抛了就是启动失败）', () async {
-      await RecommendedPackDownloader.cleanupIfImported(packDir);
+      await RecommendedPackDisk.cleanupIfImported(packDir);
       expect(packDir.existsSync(), isFalse);
     });
 
@@ -70,25 +78,7 @@ void main() {
       () async {
         writePack(4096);
         await File(p.join(packDir.path, 'imported.flag')).writeAsString('1');
-        await RecommendedPackDownloader.cleanupIfImported(packDir);
-        expect(
-          File(p.join(packDir.path, 'fushi_recommended_pack.zip')).existsSync(),
-          isTrue,
-        );
-      },
-    );
-
-    test(
-      'failed import without success receipt preserves a retryable pack',
-      () async {
-        writePack(4096);
-        try {
-          await Future<void>.error(StateError('restore failed'));
-          await RecommendedPackDownloader.markImportSucceeded(packDir);
-        } on StateError {
-          // A failed restore must never reach the success receipt.
-        }
-        await RecommendedPackDownloader.cleanupIfImported(packDir);
+        await RecommendedPackDisk.cleanupIfImported(packDir);
         expect(
           File(p.join(packDir.path, 'fushi_recommended_pack.zip')).existsSync(),
           isTrue,
@@ -103,7 +93,8 @@ void main() {
     ).readAsStringSync();
     final String body = methodBody(
       source,
-      'Future<void> runBackupImportFlowForFile(',
+      // runBackupImportFlowForFile 只占恢复流程再委托，整段编排在 _runBackupImportFlow。
+      'Future<void> _runBackupImportFlow(',
     );
     final int callback = body.indexOf('await onImportSucceeded?.call()');
     expect(
@@ -168,7 +159,7 @@ void main() {
         'Future<void> prepareDiskState() async {',
       );
       expect(
-        containsCodeLine(body, 'RecommendedPackDownloader.cleanupIfImported('),
+        containsCodeLine(body, 'RecommendedPackDisk.cleanupIfImported('),
         isTrue,
         reason:
             'prepareDiskState 是启动路径上唯一的收尾入口；它不删，'

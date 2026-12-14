@@ -25,6 +25,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 const String kZh = '01928c3e-0000-7000-8000-00000000b0b0';
@@ -62,7 +63,7 @@ void main() {
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(port: 0, bind: '127.0.0.1', tls: false, adminToken: 'tok');
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -74,7 +75,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     await host.start();
     api = AdminApi(
@@ -93,7 +93,7 @@ void main() {
     beforeSrsPut = null;
     invoker = OpInvoker(
       buildServerAdminOpCatalog(
-        () => (shelf.Request r) async {
+        () => shelfAdminInvoke((shelf.Request r) async {
           requests.add('${r.method} /${r.url.path}');
           final Future<void> Function()? hook = beforeSrsPut;
           if (hook != null &&
@@ -103,7 +103,9 @@ void main() {
             await hook();
           }
           return api.handle(r);
-        },
+        }),
+        downloads: () => null,
+        jobs: () => null,
       ),
     );
   });
@@ -467,15 +469,15 @@ void main() {
     }
 
     final Directory support = host.paths.support;
-    expect(await configured(), 'small');
+    expect(await configured(), 'tiny');
     final OpUndoRecord rec = await runUndoable(
       'server.srs.rwkv-model.set',
-      const <String, Object?>{'rwkvModel': 'tiny'},
+      const <String, Object?>{'rwkvModel': 'small'},
     );
-    expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.tiny);
-    expect(await configured(), 'tiny');
-    expect(await revert('server.srs.rwkv-model.set', rec), OpUndoStatus.done);
     expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.small);
+    expect(await configured(), 'small');
+    expect(await revert('server.srs.rwkv-model.set', rec), OpUndoStatus.done);
+    expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.tiny);
 
     await expectLater(
       run('server.srs.rwkv-model.set', const <String, Object?>{
@@ -485,19 +487,19 @@ void main() {
         isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
       ),
     );
-    expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.small);
+    expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.tiny);
 
     final OpUndoRecord second = await runUndoable(
       'server.srs.rwkv-model.set',
-      const <String, Object?>{'rwkvModel': 'tiny'},
+      const <String, Object?>{'rwkvModel': 'small'},
     );
-    // 管理员之后在 WebUI 里又改回 Small：撤销不覆盖它。
-    await adminPut(<String, Object?>{'rwkvModel': 'small'});
+    // 管理员之后在 WebUI 里又改回 Tiny：撤销不覆盖它。
+    await adminPut(<String, Object?>{'rwkvModel': 'tiny'});
     expect(
       await revert('server.srs.rwkv-model.set', second),
       OpUndoStatus.superseded,
     );
-    expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.small);
+    expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.tiny);
   });
 
   Future<shelf.Response> rawPut(Map<String, Object?> body) => api.handle(
@@ -522,12 +524,12 @@ void main() {
 
       final shelf.Response r = await rawPut(<String, Object?>{
         'rolloverHour': hourBefore == 7 ? 8 : 7,
-        'rwkvModel': 'tiny',
+        'rwkvModel': 'small',
       });
       expect(r.statusCode, 500, reason: await r.readAsString());
       expect(host.config.srs.rolloverHour, hourBefore);
       expect(await configFile.readAsString(), configBefore);
-      expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.small);
+      expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.tiny);
     },
   );
 
@@ -551,10 +553,10 @@ void main() {
 
     final shelf.Response r = await rawPut(<String, Object?>{
       'rolloverHour': hourBefore == 7 ? 8 : 7,
-      'rwkvModel': 'tiny',
+      'rwkvModel': 'small',
     });
     expect(r.statusCode, 500, reason: await r.readAsString());
-    expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.small);
+    expect(readSrsRwkvModelSize(support), SrsRwkvModelSize.tiny);
     // 写盘失败 = 这次改动没落地：admin 内存里的配置（GET 读的那份）不能先换成新的。
     expect(await rolloverHourNow(), hourBefore);
   });

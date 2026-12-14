@@ -114,12 +114,13 @@ void main() {
         <String>[
           '-hide_banner', '-y', '-f', 'lavfi', //
           '-i',
-          'sine=frequency=440:sample_rate=48000:samples_per_frame=960:'
-              'duration=8',
-          // 每 8 帧只留 1 帧且保留原时间戳：与坏副本「每个 lacing 块只剩第一帧」同形，
-          // 时间戳照样铺满整个窗（进度行 time= 仍报 3 秒）。
-          if (sparse) ...<String>['-af', "aselect='not(mod(n\\,8))'"],
-          '-c:a', 'aac', path,
+          'sine=frequency=440:sample_rate=48000:duration=8',
+          '-c:a', 'aac',
+          // 编码后在包层每 8 个只留 1 个、保留原时间戳：与坏副本「每个 lacing 块只剩第一帧」
+          // 同形，时间戳照样铺满整个窗（进度行 time= 仍报 3 秒）。不在滤镜层丢帧：FFmpeg
+          // 8.0.x 把滤镜出来的稀疏帧首尾相接重新切成编码帧，产物是连续的完整音轨。
+          if (sparse) ...<String>['-bsf:a', r'noise=drop=mod(n\,8)'],
+          path,
         ],
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');

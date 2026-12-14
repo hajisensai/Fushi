@@ -14,5 +14,10 @@ cd "$SCRIPT_DIR"
 echo "==> cargo build --release --target $TARGET"
 cargo build --release --target "$TARGET"
 mkdir -p "$OUT_DIR"
-cp "target/$TARGET/release/libfushi_web_core.so" "$OUT_DIR/libfushi_web_core.so"
+# 在与目标同目录的唯一临时名上加工，最后 mv 一次原子改名落位：测试进程可能正映射着旧库，原地覆盖会让它崩。
+out="$OUT_DIR/libfushi_web_core.so"
+tmp="$out.$$.tmp"
+trap 'rm -f "${tmp:-}"' EXIT
+cp -f "target/$TARGET/release/libfushi_web_core.so" "$tmp"
+mv -f "$tmp" "$out"
 echo "==> Done: $OUT_DIR/libfushi_web_core.so ($(wc -c < "$OUT_DIR/libfushi_web_core.so") bytes)"

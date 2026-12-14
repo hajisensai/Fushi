@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
+
 import 'fushi_rwkv_library.dart';
 
 /// `FrwkvReview.present` 的位（与 native/fushi_rwkv/src/lib.rs 一致）。
@@ -25,7 +27,8 @@ class RwkvRows {
     : _bytes = ByteData.sublistView(bytes),
       _length = bytes.length ~/ kFrwkvReviewSize {
     if (bytes.length % kFrwkvReviewSize != 0) {
-      throw ArgumentError.value(
+      // 字节来自本仓库的编码 / 内核：长度不对是调用方违约。
+      throw ContractError.value(
         bytes.length,
         'bytes',
         'not a multiple of $kFrwkvReviewSize',

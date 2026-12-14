@@ -1,6 +1,13 @@
+// tests-for-changes: fushi/integration_test/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: fushi/test_driver/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// `flutter test` 把测试文件的整个 import 闭包编进内存。2026-11-05 量到
 /// `fushi/lib` 2330 个文件里有 1329 个互相 import 成一个环，主要由
@@ -141,9 +148,112 @@ import 'package:test/test.dart';
 /// 剩下新进环的只有新分类 schema 文件 `settings_schema_media_privacy`（设置 schema 整族
 /// 本就在环里，同 2026-11-15 的理由），而 `media_nsfw_cover` 出环，回到 623。
 ///
+/// 2026-11-24 develop 实测 627（+5 −1）。不调上限，拆两处：#4196 系列追踪的「打开系列卡」
+/// 实现 `tracking_series_card_open` 直读 AppModel（取书目 / 模块开关），又被追踪对话框、
+/// 追踪页当默认参数 import，于是两者连同系列卡追踪区一起进环——签名挪到叶子
+/// `tracking_series_card_opener.dart`、对话框 / 追踪页改成必填参数由调用方传，实现改读窄接口
+/// `TrackingSeriesCardHost`（AppModel 实现），四个文件全出环；#4250 的首页默认配置胶囊
+/// `home_profile_chip` 为取库 / 打开配置管理 / 切换配置 import AppModel 与
+/// `profile_view_model`——改由首页注入库与两个回调。最大环降到 622，上限随之下调。
+///
+/// 2026-11-26 批量合并后实测 627（develop 626 + 本轮 1）。新进环 5 个：查词弹窗排队覆盖回执、
+/// 流媒体书选集、网页档字幕生成、gal 场景卡中止文案、字段 AI 共用入口。不调上限，拆五条底层边：
+/// galgame 浮窗后台写卡登记 `overlay_queued_mines` 只为两个回执值类型 import
+/// `dictionary_popup_webview`——值类型挪到叶子 `dictionary_popup_queued_overwrite.dart`
+/// （webview 原样 re-export）；流媒体书选集 `stream_book_episodes` 为单集封面 import 读 AppModel
+/// 的 `media_cover_source`——单集没有书目分支，改用 `media_cover_standalone_source`；gal 中止
+/// 文案 `gal_hook_mining_failure_text` 为结果值类型 import 整个编排器——结果类型挪到叶子
+/// `gal_hook_mining_result.dart`（编排器 re-export）；视频字幕服务本体
+/// `app_video_subtitle_service` 只为一个装配函数 import AppModel——装配挪到
+/// `app_video_subtitle_service_entry.dart`，服务连同只持服务的字幕生成面板 / 术语表页 / 网页档
+/// 字幕生成一起出环；它要的硬字幕 OCR `burned_in_subtitle_ocr` 为建服务 import 读 AppModel 的
+/// `manga_ocr_provider`——纯工厂挪到 `manga_ocr_service_factory.dart`（provider re-export）。
+/// 剩下新进环的只有本就读 AppModel 的 SRS 字段 AI 入口 `srs_field_ai_action` 与新装配入口，
+/// 最大环降到 620，上限随之下调。
+///
+/// 2026-11-27 develop 实测 626（+6）：新进环的是复习捐赠三件（`srs_donation_banner` / `_page` /
+/// `_providers`，复习首页 import，本身读 AppModel 与复习库 provider——`srs_providers` 直读
+/// AppModel，整个复习模块都在环里，捐赠没有更窄的落脚处）与整库补字幕三件（控制器 / 端口实现 /
+/// 面板）。不调上限，拆五条底层边：整库补字幕的控制器只为取库与建编排器、端口实现只为取偏好与
+/// 解析 OCR 引擎、面板只为取控制器单例 import AppModel——控制器改收注入的库与 `createFill`，端口
+/// 实现改收 `PreferencesRepository` 与 OCR 准备回调，面板改由调用方传控制器，AppModel 装配与
+/// OCR 引擎解析挪到 `library_subtitle_fill_entry.dart`，三件出环；视频规格服务
+/// `video_specs_service` 只为一个 provider import AppModel，把规格角标 / 规格面板一起拖进环——
+/// provider 挪到 `video_specs_providers.dart`（只有视频库页 import）；放送日历取数
+/// `airing_calendar_loader` 只读库 / 订阅 / 偏好缓存 / 下载出口，改收窄接口 `AiringCalendarHost`
+/// （AppModel 实现），发现详情页与作品 logo 随它出环；远端字幕服务的装配函数
+/// `appRemoteVideoSubtitleService` 只用库，改收 `FushiDatabase`，服务与远端字幕面板出环。最大环
+/// 降到 617，上限随之下调。
+///
+/// 2026-12-02 合入 15 条架构重构 PR 后实测 620（+3），不调上限，拆三条反向边：路由门声明
+/// `op_gates`（#4668）只为现取判据 import AppModel——改收窄接口 `OpGatesHost`（AppModel
+/// 实现）；内容语言的控制通道写法 `content_language_cli`（#4734）只为拼 `SettingsCliValue`
+/// import 设置 schema 类型（经 `SettingsContext` 连 AppModel）——写法收成记录形状的
+/// `SettingsCliCodec`，由 `SettingsCliValue.coded` 在 schema 一侧套上；原盘盘面图
+/// `bluray_disc_collection_artwork`（#4714）只为一个写盘函数 import 用户选图收口
+/// `MediaCoverService`（书的 override 要 AppModel）——这个只有扫描 / 下载入库用的写盘函数
+/// 挪进本文件，直接经引擎封面 writer 落盘。三件出环，回到 617。
+///
+/// 2026-12-05 integration/batch5 合入 #4917 / #4918 后实测 618（+1）：阅读器书会话
+/// `reader_book_session`（#4917）持 Kavita 开书同步会话，`kavita_epub_sync` 只为读绑定 / 记同步戳
+/// 建 `KavitaBookService`（删书原语要 `ReaderFushiSource` / AppModel）。绑定读写与「采用服务器
+/// 进度」挪进只碰库的 `kavita_book_binding_store.dart`，同步会话与书会话两件出环，降到 616，
+/// 上限随之下调。
+///
+/// 2026-12-06 integration/batch6 F7 第三轮（弹窗入口 / 窄接口）：互联 host 自更新
+/// `host_self_update_service`、手动检查更新 `app_update_check`、AI 下视频组合根
+/// `app_video_acquisition_assembly` 原来以整个 AppModel 为参数，改收窄接口
+/// `AppHostSelfUpdaterContext` / `AppUpdateCheckHost` / `VideoAcquisitionHostContext`（AppModel
+/// 实现）后连同只依赖它们的件出环（-4）；新抽出的弹窗入口域 `popup_dictionary_entry` 要开
+/// in-app 查词弹窗页、读词典字体（经 popup_settings_injection），在环里（+1）。降到 613，上限随之下调。
+///
+/// 2026-12-06 integration/batch6 F7 第三轮 2/2（互联域装配）：查词弹窗字体端点
+/// `dictionary_webview_media` 只为一个主机名常量、字体路径判据和字体魔数校验 import 了
+/// `ReaderFushiSource` 与阅读器页面，改用 `ReaderCustomFontCss` 与挪进 `reader_settings` 的
+/// `isValidFontData` 后出环，连带 `gal_hook_mining_coordinator` → `game_stream_mining` →
+/// `fushi_server_controller` 一起出环（-4）；新抽出的互联域装配 `sync_host_assembly` 要装配
+/// 删书 / 查词音频 / 制卡链等在环里的件，在环里（+1）。降到 610，上限随之下调。合流时 L4 第三轮
+/// 拆出的 `manga_bookmarks_controller` 只为书架条目 / 当前章键两项 import 了整个
+/// `manga_chapter_loader`（在环里），一起入环（+1）；改成依赖它自己声明的窄接口
+/// `MangaBookmarkChapterContext`（装载器实现）后出环，仍是 610。
+///
+/// 同批 L4 第三轮 2/2（漫画阅读页 part 收成 `page/` 下的类）：七个 part 改成独立库后，阅读设置 /
+/// 翻页导航 / 窗口文档 / 朗读等对象经 `manga_reader_ocr_controller → manga_ocr_wizard_engines`
+/// 与 `ReaderFushiSource.instance`、TTS 声音设置页一起进了环（实测 621）。根子是引擎集合
+/// 值类型 `MangaOcrWizardEngines` 与它的生产装配（读 AppModel 偏好、互联客户端、大模型档位）
+/// 写在一个文件里：只持有 / 传递引擎集合的件（OCR 控制器、整卷任务流、引擎探测、自动 OCR、
+/// 章装载器、阅读器顶栏）都为一个类型连到了 AppModel。装配挪进
+/// `manga_ocr_wizard_engines_assembly.dart`（`resolveMangaOcrWizardEngines`），阅读页各对象读
+/// 全局阅读偏好 / 打开声音设置改走各自宿主口，取页图 / 收临时目录的两个小工具挪到叶子
+/// `manga_page_scratch_io.dart`。这些件连同原在环里的装载器 / OCR 控制器 / 顶栏一起出环，
+/// 降到 603。同一轮把页面上剩下的统计侧栏 / 来源回看 / 配置档解析 / barrier 转发 / 悬浮球场景 /
+/// 本章未下载视图也拆成 `page/` 下的对象与 widget；统计侧栏本体 `reader_statistics_sheet` 只为图表
+/// 进场动画 `StatChartEntrance`（纯动效 widget）import 了整个 `stat_shared`（读 AppModel / Profile），
+/// 动效挪进叶子 `stat_chart_entrance.dart` 后侧栏出环，降到 602，上限随之下调。
+///
+/// 2026-12-07 integ/merge-1207 合流（31 条 PR）实测 605（+3）。不调上限，拆五条边：
+/// 「在 Fushi 中生成字幕」深链（#4983）的播放页启动参数 `VideoSubtitleGenerateLaunch` 写在落地流程
+/// `subtitle_generate_link_launch`（读 AppModel、push 播放页）里，播放页为一个值类型 import 它而互引
+/// ——值类型挪进纯解析的 `subtitle_generate_link.dart`，落地流程出环；查词弹窗按钮列表
+/// `popup_header_buttons_list`（#4448）收整个 `SettingsContext` 又经 `anki_view_model` /
+/// `srs_providers` 读 Riverpod——改收偏好仓库 + 两个回调（设置 schema 注入），复习制卡选项值类型
+/// `SrsMiningChoices` 挪到叶子 `srs_mining_choices.dart`，列表出环；顺带拆掉两条只为薄委派的
+/// 底层边：`sync_auto_trigger` 只用 `ReaderFushiSource.parseBookKey`（改调叶子
+/// `parseBookKeyOfMediaIdentifier`），连同删除提示 / 冲突裁决 / 词典传输等 8 个同步件出环；
+/// `panorama_library` 只用 `ReaderFushiSource.resolveCoverFilePath`（改调叶子
+/// `resolveBookCoverFilePath`），全景四件出环。剩下新进环的是 #4461 的设置 schema 文件
+/// `settings_schema_custom_layouts`（设置 schema 整族本就经 AppModel 在环里，同 2026-11-20）。
+/// 降到 591，上限随之下调。
+///
+/// 2026-12-10 integ/decisions-1210 合流实测 592（+1）：播放页「音乐设置」面板
+/// `music_settings_panel`（渲染设置 schema 整族，本就经 AppModel 在环里，被歌词页 import）进环。
+/// 不调上限，拆一条底层边：快捷键偏好 `shortcut_preferences` 只为写回一条偏好 import 了
+/// `ReaderFushiSource`（`saveShortcutRegistry` 经 `setPreference`），改成与读侧
+/// `loadShortcutRegistry` 同收 `PrefsCore` 后出环，仍是 591。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
-const int kMaxCycleFiles = 623;
+const int kMaxCycleFiles = 591;
 
 const String kAppModel = 'lib/src/models/app_model.dart';
 
@@ -175,6 +285,86 @@ const List<String> kLeafEntries = <String>[
   'lib/src/media/nsfw/media_nsfw_cover.dart',
   // 查词命中量长只经窄接口 LookupMatchSearchHost（AppModel 实现）查词。
   'lib/src/lookup/lookup_match_measure.dart',
+  // 追踪对话框 / 追踪页只持「打开系列卡」的签名，实现经窄接口 TrackingSeriesCardHost
+  // 读库与模块开关；默认参数直连读 AppModel 的实现会把它们拖回大环（2026-11-24 实测 627）。
+  'lib/src/media/tracking/tracking_series_card_open.dart',
+  'lib/src/media/tracking/book_tracking_dialog.dart',
+  'lib/src/media/tracking/page/tracking_page.dart',
+  // 首页默认配置胶囊的库与动作由首页注入。
+  'lib/src/pages/implementations/home_profile_chip.dart',
+  // 2026-11-26 拆出大环的五个件（见 [kMaxCycleFiles] 文档）：回执 / 结果值类型、单集封面、
+  // 字幕服务本体与它的硬字幕 OCR 都不经 AppModel。
+  'lib/src/lookup/overlay_queued_mines.dart',
+  'lib/src/media/video/stream_book_episodes.dart',
+  'lib/src/mining/gal_hook_mining_failure_text.dart',
+  'lib/src/media/video/subtitle/app_video_subtitle_service.dart',
+  'lib/src/media/video/subtitle/burned_in_subtitle_ocr.dart',
+  'lib/src/media/video/web_video_subtitle_generation.dart',
+  // 卡片字段 AI 入口被笔记编辑页 / 浏览页检查器 / 复习页 import；依赖只收调用方注入的
+  // 偏好仓库与模块可见性，值模型与 srsRunLogged 下沉成叶子。
+  // 直接 import AppModel / srs_providers / srs_field_editors 就跟着进环（2026-11-25 实测 +1）。
+  'lib/src/pages/implementations/srs/srs_field_ai_action.dart',
+  // 2026-11-27 拆出大环的件（见 [kMaxCycleFiles] 文档）：整库补字幕的控制器 / 端口实现 / 面板只收
+  // 注入的依赖（AppModel 装配在 library_subtitle_fill_entry.dart）；规格服务与角标不经 provider
+  // 接线读 AppModel；放送日历取数只经 AiringCalendarHost；远端字幕服务只收库。
+  'lib/src/media/video/subtitle/library_subtitle_fill_controller.dart',
+  'lib/src/media/video/subtitle/library_subtitle_fill_host.dart',
+  'lib/src/media/video/subtitle/library_subtitle_fill_sheet.dart',
+  'lib/src/media/video/video_specs_service.dart',
+  'lib/src/media/video/cover_ui/video_specs_panel.dart',
+  'lib/src/media/video/airing_calendar_loader.dart',
+  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart',
+  'lib/src/media/video/subtitle/remote_video_subtitle_sheet.dart',
+  // 2026-12-02 拆出大环的三件（见 [kMaxCycleFiles] 文档）：路由门只经 OpGatesHost 取判据、
+  // 内容语言写法不碰设置 schema 类型、盘面图写盘不经 MediaCoverService。
+  'lib/src/ops/op_gates.dart',
+  'lib/src/settings/content_language_cli.dart',
+  'lib/src/media/video/bluray_disc_collection_artwork.dart',
+  // 2026-12-06 F7 第三轮：互联 host 自更新、手动检查更新、AI 下视频组合根只经窄接口读宿主。
+  'lib/src/updates/host_self_update_service.dart',
+  'lib/src/updates/app_update_check.dart',
+  'lib/src/media/video/acquisition/app_video_acquisition_assembly.dart',
+  // 2026-12-06 F7 第三轮 2/2：查词弹窗字体端点、gal 制卡协调器、游戏串流制卡、互联服务端控制器出环；
+  // 远端制卡结果映射与远端服务工厂接口是叶子。
+  'lib/src/pages/implementations/dictionary_webview_media.dart',
+  'lib/src/mining/gal_hook_mining_coordinator.dart',
+  'lib/src/sync/game_stream_mining.dart',
+  'lib/src/sync/fushi_server_controller.dart',
+  'lib/src/sync/remote_mine_result.dart',
+  'lib/src/sync/host_remote_service_factory.dart',
+  // 合流 L4 第三轮：漫画书签控制器只依赖章上下文窄接口，不经装载器入环。
+  'lib/src/media/manga/reader/page/manga_bookmarks_controller.dart',
+  // 合流 L4 第三轮 2/2：引擎集合值类型与生产装配分文件，阅读页对象只经宿主口读全局阅读偏好。
+  'lib/src/media/manga/manga_ocr_wizard_engines.dart',
+  'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+  'lib/src/media/manga/reader/page/manga_reader_ocr_controller.dart',
+  'lib/src/media/manga/reader/page/manga_reader_chrome_layer.dart',
+  'lib/src/media/manga/reader/page/manga_reader_settings_controller.dart',
+  'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+  'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
+  'lib/src/media/manga/reader/page/manga_jump_history_controller.dart',
+  'lib/src/media/manga/reader/page/manga_kavita_sync_controller.dart',
+  'lib/src/media/manga/reader/page/manga_page_curl_controller.dart',
+  'lib/src/media/manga/reader/page/manga_upscale_glue.dart',
+  'lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
+  'lib/src/media/manga/reader/page/manga_companion_controller.dart',
+  'lib/src/media/manga/reader/page/manga_controller_lookup_target.dart',
+  'lib/src/media/manga/reader/page/manga_page_scratch_io.dart',
+  'lib/src/media/manga/reader/page/manga_source_review_controller.dart',
+  'lib/src/media/manga/reader/page/manga_statistics_controller.dart',
+  'lib/src/media/manga/reader/page/manga_profile_resolver.dart',
+  'lib/src/media/manga/reader/page/manga_barrier_forwarder.dart',
+  'lib/src/media/manga/reader/page/manga_floating_ball_scene.dart',
+  'lib/src/media/manga/reader/page/manga_chapter_not_downloaded_view.dart',
+  'lib/src/reader/reader_statistics_sheet.dart',
+  'lib/src/pages/implementations/stat_chart_entrance.dart',
+  // 2026-12-07 integ/merge-1207：深链落地的值类型与落地流程分文件；查词弹窗按钮列表只收注入的
+  // 偏好仓库与回调；同步自动触发与全景库改调叶子函数，不经 ReaderFushiSource。
+  'lib/src/media/video/subtitle/subtitle_generate_link.dart',
+  'lib/src/settings/popup_header_buttons_list.dart',
+  'lib/src/srs/srs_mining_choices.dart',
+  'lib/src/sync/sync_auto_trigger.dart',
+  'lib/src/media/panorama/panorama_library.dart',
 ];
 
 const List<String> kBarrels = <String>[
@@ -193,19 +383,18 @@ final RegExp _directive = RegExp(
 /// `lib/` 下的 import 图：键与值都是 `lib/...` 相对路径（`/` 分隔）。
 Map<String, List<String>> _libGraph() {
   final Map<String, List<String>> graph = <String, List<String>>{};
-  final List<File> files = Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
-  final Set<String> known = files
-      .map((File f) => f.path.replaceAll(r'\', '/'))
-      .toSet();
-  for (final File f in files) {
-    final String path = f.path.replaceAll(r'\', '/');
+  // 生成文件也收：它们是 import 图里的节点（手写文件 import `strings.g.dart` 等），
+  // 缺了节点会让 `known.contains(target)` 丢边、改变图。
+  final List<SourceFile> files = dartSourcesUnder(
+    'lib',
+    generated: GeneratedSources.include,
+  );
+  final Set<String> known = files.map((SourceFile f) => f.path).toSet();
+  for (final SourceFile f in files) {
+    final String path = f.path;
     final String dir = path.substring(0, path.lastIndexOf('/'));
     final List<String> out = <String>[];
-    for (final RegExpMatch m in _directive.allMatches(f.readAsStringSync())) {
+    for (final RegExpMatch m in _directive.allMatches(f.text)) {
       final String uri = m.group(1)!;
       String? target;
       if (uri.startsWith('package:fushi/')) {
@@ -347,12 +536,10 @@ void main() {
       'integration_test',
       'test_driver',
     ]) {
-      final Directory dir = Directory(root);
-      if (!dir.existsSync()) continue;
-      for (final File f in dir.listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart')) continue;
-        if (barrelImport.hasMatch(f.readAsStringSync())) {
-          offenders.add(f.path.replaceAll(r'\', '/'));
+      if (!Directory(root).existsSync()) continue;
+      for (final SourceFile f in dartSourcesUnder(root)) {
+        if (barrelImport.hasMatch(f.text)) {
+          offenders.add(f.path);
         }
       }
     }

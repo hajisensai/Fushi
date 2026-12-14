@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // BUG-2098：AnkiDroid 权限申请「发完就不管」+ 错误码域不通导致英文原文外泄。
@@ -19,7 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 //  ③ 「不再询问」与「AnkiDroid 没装」必须与普通拒绝分开：前两者再点一百次也不会弹框，
 //     沿用「请在刚弹出的对话框中允许」那句话等于把用户堵死在设置页里。
 
-const MethodChannel _channel = MethodChannel('app.fushi.reader/anki');
+const MethodChannel _channel = FushiChannels.anki;
 
 void _mockChannel(Future<Object?> Function(MethodCall call) responder) {
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

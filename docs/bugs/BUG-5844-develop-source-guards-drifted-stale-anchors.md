@@ -1,0 +1,12 @@
+## BUG-5844 · develop-source-guards-drifted-stale-anchors
+- **报告**：2026-12-05（第 3 批收口全量测试中发现，非用户报告；develop 基线 0dde208e44 上同样红）
+- **真实性**：✅ 真（develop 已有，非第 3 批引入）。一类问题：源码文本守卫的锚点 / 登记跟不上 develop 上的改动，守卫护的不变式本身仍成立。
+  - `fushi/test/build/flutter_failure_hint_test.dart`：兜底提示原文含「启动锁」（`tool/flutter_failure_hint.ps1:82`「输出里没有启动锁」），用例断言不含「启动锁」。
+  - `fushi/test/build/release_workflow_path_filter_guard_test.dart`：`.github/workflows/release.yml:2396` 调用 `tool/analyze_standalone.sh`，push paths 没覆盖它。
+  - `fushi/test/dictionary/kanji_ffi_binding_guard_test.dart`：`kanjiPaths` 已移到 `EngineLoadSpec`，守卫仍找 `List<String> kanjiPaths`。
+  - `fushi/test/ops/ctl_ui_flow_cli_coverage_guard_test.dart`：`importDiscoveryPdf` 已搬进 fushi_engine，登记过期。
+  - `fushi/test/tools/dist_host_exe_guard_test.dart`：`step_processes_test.dart` 里按名启动的 `echo` 没登记。
+  - `fushi/test/pages/reader_fushi_vertical_test.dart`：BUG-5655（209d7efa9a）把会话提交改成 `charAnchor: _charAnchorOf(saveArgs.charOffset)`，守卫仍找 `final int? exact = saveArgs.charOffset;`。
+- **[x] ① 已修复（develop 侧逐条已修，第 6 批 `arch/b6-bugs-misc` 在 integration/batch6 尖端 0588ed2bc5 上核对全绿后结案）** — 六条各自的修复：`flutter_failure_hint_test` 改按「启动锁被占」判归类（a5ba3ca0e1）；`release.yml` push paths 补 `analyze_standalone` / `pub_get_standalone`（898378fba0）；`kanji_ffi_binding_guard` 改钉 `EngineLoadSpec.kanjiPaths` 与 `spec.kanjiPaths.forEach(engine.addKanjiDict)`（3f7b61ed4c）；`ctl_ui_flow_cli_coverage_guard` 删已迁出的 `importDiscoveryPdf` 登记（9a865a5b3f）；`reader_fushi_vertical` 改钉 `charAnchor: _charAnchorOf(saveArgs.charOffset)`（c820eb94ea）；`dist_host_exe_guard` 的按名启动程序改由登记表自动识别（4afbaa01b1）。机制层：守卫读的源文件被改时 PR 快门不跑这条守卫、漂移要到全量才暴露——已由守卫文件头的扫描面声明（`// tests-for-changes:`，9c88adad82，`scan_scope_declaration_guard_test` 钉住）让快门按改动文件挑中读它的守卫；字面锚点向 `source_guard.dart` / AST 定位收敛由 `source_guard_adoption_test` 棘轮推进。
+- **[x] ② 已加自动化测试** — 守卫本身即测试：六个 suite 在 0588ed2bc5 上 `dart tool/heavy.dart -- flutter test …`（与 BUG-5845/5846/5850/5851 同批 47 个 suite，461 个用例）全绿。
+- **备注**：develop 已有。

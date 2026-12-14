@@ -22,7 +22,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show openLocalVideoBook;
 import 'package:fushi/src/utils/window_caption_channel.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:integration_test/integration_test.dart';
 import 'package:media_kit_video/media_kit_video.dart' show Video;
 
@@ -65,11 +66,11 @@ Future<String> _seedVideo(VideoBookRepository repo) async {
   ], const Duration(seconds: 120));
   if (!r.isSuccess) fail('ffmpeg: ${r.failureSummary}');
   final String uid = singleVideoBookUid(File(videoPath).absolute.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: const Value('fsblank'),
-      videoPath: Value(File(videoPath).absolute.path),
+      videoPath: Value(rootRegistry.toStored(File(videoPath).absolute.path)),
     ),
   );
   return uid;

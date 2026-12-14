@@ -110,6 +110,7 @@ function loadYoutube(opts) {
       },
     },
   };
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   const ctx = vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(ADAPTERS, 'utf8'), ctx, { filename: 'subtitle-adapters.js' });
   loadFushiDictMedia(ctx);

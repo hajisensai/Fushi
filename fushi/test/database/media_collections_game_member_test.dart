@@ -22,10 +22,10 @@ void main() {
       GalgamesCompanion.insert(
         id: '1753400000000001',
         name: 'ATRI',
-        exePath: r'D:\games\atri\atri.exe',
-        workdir: r'D:\games\atri',
+        exePath: rootRegistry.toStored(r'D:\games\atri\atri.exe'),
+        workdir: rootRegistry.toStored(r'D:\games\atri'),
         addedAt: 1753400000000,
-        coverPath: const Value<String?>(null),
+        coverPath: const Value<StoredPath?>(null),
       ),
     );
     final int c = await db.createMediaCollection('ネコぱら全集');
@@ -70,8 +70,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g-keep',
         name: 'keep',
-        exePath: r'D:\g\keep.exe',
-        workdir: r'D:\g',
+        exePath: rootRegistry.toStored(r'D:\g\keep.exe'),
+        workdir: rootRegistry.toStored(r'D:\g'),
         addedAt: 1,
       ),
     );

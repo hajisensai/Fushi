@@ -1,3 +1,4 @@
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart'
     show readDesktopWindowFullscreen, setDesktopWindowFullscreen;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedReaderBook;
@@ -36,7 +38,7 @@ import 'test_helpers.dart';
 ///     flutter test integration_test/macos_keyboard_shortcuts_itest.dart -d macos \
 ///     --no-pub --dart-define=FUSHI_TEST_ROOT=$HOME/dev/fushi-test-root
 
-const MethodChannel _input = MethodChannel('app.fushi.test/input');
+const MethodChannel _input = FushiChannels.testInput;
 const Key _kWebViewKey = ValueKey<String>('fushi_webview');
 const Key _kContentReadyKey = ValueKey<String>('fushi_content_ready');
 
@@ -218,11 +220,13 @@ Future<void> _drive(WidgetTester tester, AppModel appModel) async {
   );
   expect(spaceAt, isNonNegative, reason: 'Option+Space 必须到达 Flutter');
   final KeyEvent space = downs[spaceAt];
-  final ShortcutAction? resolved = appModel.shortcutRegistry.resolveKeyboard(
-    space.logicalKey,
-    modifiers: downMods[spaceAt],
-    scope: ShortcutScope.audiobook,
-    physicalKey: space.physicalKey,
+  final ShortcutAction? resolved = appModel.shortcutRegistry.resolve(
+    ShortcutSurface.reader,
+    KeyboardShortcutInput(
+      space.logicalKey,
+      modifiers: downMods[spaceAt],
+      physicalKey: space.physicalKey,
+    ),
   );
   debugPrint(
     '[mac-shortcuts] ③ Option+Space logical=${space.logicalKey.debugName} '

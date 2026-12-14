@@ -98,31 +98,14 @@ void main() {
     if (nextAny > exitFs && nextAny < end) end = nextAny;
     final String body = source.substring(exitFs, end);
 
-    // AppKit's toggleFullScreen can reset standardWindowButton.isHidden when it
-    // rebuilds the titlebar; the desktop branch must re-assert AFTER exiting,
-    // through the title bar's single source of truth (not a hard-coded value).
-    // 33374d5832 起方法体里更早还有一条 macOS 无边框全屏的退出分支（它自己也
-    // 重申一次红绿灯并 return），所以这里从 defaultExitNativeFullscreen() 之后
-    // 找重申调用，而不是取第一处。
+    // AppKit's toggleFullScreen (and the borderless styleMask restore) can
+    // reset standardWindowButton.isHidden when it rebuilds the titlebar; the
+    // desktop branch must re-assert AFTER the lease exit (BUG-6025: native and
+    // borderless exits both live in WindowFullscreenLease.exit), through the
+    // title bar's single source of truth (not a hard-coded value).
     const String reassert = 'FushiDesktopTitleBar.reassertMacTrafficLights()';
-    final int defaultExit = body.indexOf('defaultExitNativeFullscreen()');
-    final int reHide = defaultExit < 0
-        ? -1
-        : body.indexOf(reassert, defaultExit);
-    // 无边框全屏分支同样会让 AppKit 重排标题栏按钮：还原 styleMask 之后也必须
-    // 经同一真值重申。
-    final int borderlessExit = body.indexOf(
-      'WindowCaptionChannel.setBorderlessFullscreen(false)',
-    );
-    if (borderlessExit >= 0) {
-      expect(
-        body.indexOf(reassert, borderlessExit),
-        allOf(greaterThan(borderlessExit), lessThan(defaultExit)),
-        reason:
-            'The macOS borderless-fullscreen exit branch must re-assert the '
-            'traffic lights through the title bar truth before returning.',
-      );
-    }
+    final int leaseExit = body.indexOf('WindowFullscreenLease.exit()');
+    final int reHide = leaseExit < 0 ? -1 : body.indexOf(reassert, leaseExit);
     expect(
       body.contains('setMacOSTrafficLightsHidden('),
       isFalse,
@@ -131,17 +114,17 @@ void main() {
           'truth (hidden only while content is fullscreen).',
     );
     expect(
-      defaultExit,
+      leaseExit,
       greaterThanOrEqualTo(0),
-      reason: 'desktop branch still exits native fullscreen via media_kit.',
+      reason: 'desktop branch exits window fullscreen via the lease.',
     );
     expect(
       reHide,
-      greaterThan(defaultExit),
+      greaterThan(leaseExit),
       reason:
           'The desktop branch must call '
           'FushiDesktopTitleBar.reassertMacTrafficLights() after '
-          'defaultExitNativeFullscreen(), because AppKit can reset the '
+          'WindowFullscreenLease.exit(), because AppKit can reset the '
           'button visibility when leaving fullscreen (BUG-973).',
     );
   });

@@ -129,7 +129,7 @@ void main() {
         bookKey: bookKey,
         title: 'Webtoon strip fixture',
         epubPath: MangaStorage.kMangaJsonFileName,
-        extractDir: bookDir,
+        extractDir: rootRegistry.toStored(bookDir),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,

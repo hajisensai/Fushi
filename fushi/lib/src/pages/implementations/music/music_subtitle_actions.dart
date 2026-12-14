@@ -39,6 +39,8 @@ import 'package:fushi/src/media/music/server/music_server_play_item.dart'
 import 'package:fushi/src/media/music/plugin/music_plugins.dart'
     show isMusicPluginPath, musicPluginPlaybackHost;
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
+import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
+    show appVideoSubtitleService;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_generate_sheet.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
@@ -46,8 +48,8 @@ import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart'
     show pushAiSettingsPage;
 import 'package:fushi/src/reader/lyrics_cue_search.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart'
-    show ReaderQuoteCard, readerHighlightSpans;
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
+    show ReaderQuoteCard;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -102,7 +104,7 @@ Future<void> openMusicSubtitleGenerateSheet({
     target = await resolve(
       MusicSubtitleTargets(
         database: appModel.database,
-        lyrics: appModel.musicLyrics,
+        lyrics: appModel.musicHost.musicLyrics,
       ),
     );
   } on AppVideoSubtitleTargetNotFound {
@@ -178,7 +180,7 @@ Future<void> openMusicServerSubtitleGenerateSheet({
   ];
   if (loader == null || candidates.isEmpty) return;
   final Set<String> done = candidates.length > 1
-      ? await appModel.musicLyrics.tracksWithGenerated(<String>[
+      ? await appModel.musicHost.musicLyrics.tracksWithGenerated(<String>[
           for (final MusicPlayItem i in candidates) i.trackUid,
         ])
       : const <String>{};
@@ -439,16 +441,12 @@ class _MusicLyricsSearchSheetState extends State<MusicLyricsSearchSheet> {
                   return ReaderQuoteCard(
                     key: ValueKey<String>('music_lyrics_search_result_$i'),
                     overline: _clock(line.startMs - widget.timeline.offsetMs),
-                    quote: Text.rich(
-                      readerHighlightSpans(
-                        ctx,
-                        text: line.text,
-                        start: hit.matchStart,
-                        end: hit.matchEnd,
-                      ),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
+                    text: line.text,
+                    highlight: TextRange(
+                      start: hit.matchStart,
+                      end: hit.matchEnd,
                     ),
+                    maxLines: 3,
                     focusIdPrefix: 'music-lyrics-search-result',
                     onTap: () async {
                       Navigator.of(context).pop();

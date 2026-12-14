@@ -26,7 +26,6 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_home_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
@@ -37,9 +36,13 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _SeamTestAppModel extends AppModel {
-  _SeamTestAppModel() : super(testPlatformServices());
+  _SeamTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -51,6 +54,19 @@ class _SeamTestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SeamTestAppModelPrefs
+            ? prefsRepo
+            : _SeamTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SeamTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SeamTestAppModelPrefs extends PreferencesRepository {
+  _SeamTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;
@@ -98,9 +114,6 @@ Widget _wideSettings(
           useMaterial3: true,
           platform: TargetPlatform.windows,
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1F4959)),
-          extensions: <ThemeExtension<dynamic>>[
-            FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-          ],
         ),
         home: Scaffold(
           body: backdrop

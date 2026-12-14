@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/scratch_root.dart' show createScratchTemp;
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -103,7 +105,7 @@ String galgameHelperZipName(String arch) => 'voice_hook_$arch.zip';
 /// 从 .sha256 侧车文本里解析出 64 位十六进制摘要（小写）。侧车可能是纯摘要、也可能是
 /// `<hash>  <filename>` 形式，故取第一个 64-hex token，容错空白/换行。无合法摘要返回 null。
 String? parseSha256Sidecar(String content) {
-  final RegExp re = RegExp(r'\b[0-9a-fA-F]{64}\b');
+  final RegExp re = RegExp('\\b$kSha256HexPattern\\b', caseSensitive: false);
   final RegExpMatch? m = re.firstMatch(content);
   return m?.group(0)?.toLowerCase();
 }
@@ -565,7 +567,7 @@ class GalgameHelperInstaller {
   }) async {
     // 解压到 staging 临时目录（保留 x64 unity_audio_runtime/ 子目录结构），先在
     //    staging 里验完清单再换入——坏包/缺文件在触碰安装目录之前就被拒。
-    final Directory staging = await Directory.systemTemp.createTemp(
+    final Directory staging = await createScratchTemp(
       'fushi_voice_hook_staging_',
     );
     try {

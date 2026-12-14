@@ -5,13 +5,13 @@
 /// 扩展 API 核心只依赖协议那一半，不被拖进 AppModel 的 import 环。
 library;
 
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
 import 'package:fushi_engine/media/image_kernels.dart'
     show decodeOcrRgbaImageNative;
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// app 侧的抓图识别服务：持有一个识别会话（引擎只解析一次，本地 ONNX 模型常驻），
 /// 设置变了（[configKey] 变）就换新会话。
@@ -44,7 +44,7 @@ class ExtensionImageOcrService {
     }
     // 截图是编码字节（扩展把 canvas 压成 PNG / JPEG）：后台原生解一次成像素，之后与
     // 视频暂停帧同一条像素路径（引擎不再落盘、不再解码）。
-    final OcrRgbaImage? pixels = await Isolate.run(
+    final OcrRgbaImage? pixels = await runIsolateWithRoots(
       () => decodeOcrRgbaImageNative(image),
     );
     if (pixels == null) {

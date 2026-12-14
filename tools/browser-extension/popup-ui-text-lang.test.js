@@ -107,3 +107,30 @@ test('没注入界面语言（浏览器扩展）：不标 lang', () => {
     { dictionaries: ['NHK', '大辞林'], pitchPositions: [] }, 'かすれる'));
   assert.strictEqual(pill.attrs.lang, undefined);
 });
+
+// 反馈 0UA6WZpiYn：界面文案节点还要带 data-fushi-ui，Dart 侧据此把软件界面字体链接上去
+// （否则词典字体接管「未找到搜索结果」）。
+test('uiText 总是打 data-fushi-ui（扩展没注入界面语言时也打）', () => {
+  for (const o of [{ uiLanguage: 'zh-CN' }, {}]) {
+    const s = loadPopup(o);
+    const node = s.uiText(makeEl());
+    assert.strictEqual(node.attrs['data-fushi-ui'], '');
+  }
+});
+
+test('uiTextAttrs：innerHTML 拼串版，lang 只放行 BCP-47 字符', () => {
+  assert.strictEqual(loadPopup({ uiLanguage: 'zh-CN' }).uiTextAttrs(), ' data-fushi-ui lang="zh-CN"');
+  assert.strictEqual(loadPopup({}).uiTextAttrs(), ' data-fushi-ui');
+  assert.strictEqual(loadPopup({ uiLanguage: 'a"><x' }).uiTextAttrs(), ' data-fushi-ui');
+});
+
+test('源码守卫：空态标题 / 提示条 / 按钮提示等渲染 i18n 串的节点都经 uiText', () => {
+  const must = [
+    /class="no-results-title"' \+ ui/,
+    /class="no-results-hint"' \+ ui/,
+    /uiText\(el\('div', \{ className: 'inline-hint'/,
+    /uiText\(el\('div', \{ className: 'audio-hint'/,
+    /uiText\(el\('div', \{ className: 'fushi-btn-tip'/,
+  ];
+  for (const re of must) assert.ok(re.test(POPUP), `popup.js 缺界面文案标记：${re}`);
+});

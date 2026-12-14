@@ -3,11 +3,11 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
-/// 有声书 cue 重定位：三种 view mode 共用的生产 JS（[kSentenceAudioRelocationJs]）与 Dart
+/// 有声书 cue 重定位：三种 view mode 共用的生产 JS（[readerEngineFile('sentence_audio_relocation')]）与 Dart
 /// 影子 [ReaderPaginationScripts.resolveCueNormSpansForTesting] 逐用例对拍。
 ///
 /// drift 测试里的不变量只在 Dart 影子上验；JS 那份过去只靠源码 contains 守着，改了 JS
@@ -108,7 +108,7 @@ void main() {
         node,
         'test/reader/sentence_audio_relocation_behavior_harness.js',
         <String, Object>{
-          'script': kSentenceAudioRelocationJs,
+          'script': readerEngineFile('sentence_audio_relocation'),
           'foldInput': 'ＡＢｃ１２カタカナｱｲｳABC',
           'cases': <Map<String, Object>>[
             for (final c in cases)

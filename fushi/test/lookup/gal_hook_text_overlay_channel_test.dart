@@ -190,6 +190,52 @@ void main() {
     expect(args['height'], 180);
     expect(args['passThrough'], isTrue);
     expect(args['locked'], isTrue);
+    // 缺省是 hook 槽表、识别未暂停。
+    expect(args['toolbarProfile'], 'hook');
+    expect(args['ocrPaused'], isFalse);
+  });
+
+  test('OCR 游戏模式槽表：show 与 setToolbarMode 同一组字段，OCR 两颗键转发', () async {
+    final List<MethodCall> calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall call) async {
+          calls.add(call);
+          return true;
+        });
+    await GalHookTextOverlayChannel.show(
+      ocrToolbar: true,
+      ocrPaused: true,
+      slotTooltips: const <String>['a', 'b'],
+      slotLabels: const <String>['x', 'y'],
+    );
+    await GalHookTextOverlayChannel.setToolbarMode(
+      ocrToolbar: false,
+      ocrPaused: false,
+      slotTooltips: const <String>['c'],
+      slotLabels: const <String>['z'],
+    );
+    final Map<Object?, Object?> shown =
+        calls.first.arguments as Map<Object?, Object?>;
+    expect(shown['toolbarProfile'], 'ocr');
+    expect(shown['ocrPaused'], isTrue);
+    expect(shown['slotTooltips'], <String>['a', 'b']);
+    expect(shown['slotLabels'], <String>['x', 'y']);
+    expect(calls.last.method, 'setToolbarMode');
+    expect(calls.last.arguments, <String, Object?>{
+      'toolbarProfile': 'hook',
+      'ocrPaused': false,
+      'slotTooltips': <String>['c'],
+      'slotLabels': <String>['z'],
+    });
+
+    final List<String> events = <String>[];
+    GalHookTextOverlayChannel.setEventHandlers(
+      onToggleOcrPause: () => events.add('ocrPause'),
+      onAdjustOcrRegion: () => events.add('ocrRegion'),
+    );
+    await invokeFromNative('toggleOcrPause');
+    await invokeFromNative('adjustOcrRegion');
+    expect(events, <String>['ocrPause', 'ocrRegion']);
   });
 
   test(

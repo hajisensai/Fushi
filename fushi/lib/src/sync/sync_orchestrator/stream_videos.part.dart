@@ -47,17 +47,15 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
             if (!hostUids.contains(r.bookUid) &&
                 isSyncableStreamVideo(
                   bookUid: r.bookUid,
-                  videoPath: r.videoPath,
+                  videoPath: rootRegistry.localPathOrEmpty(r.videoPath),
                 ))
               r,
         ]..sort(
           (VideoBookRow a, VideoBookRow b) => a.bookUid.compareTo(b.bookUid),
         ),
       );
-    } on SyncCancelledException {
-      rethrow;
     } catch (e) {
-      report.noteError('live push stream videos', e);
+      _noteDimensionError(report, 'live push stream videos', e);
     }
 
     // 推过东西就先重取清单再拉：本机刚推上去的行要进拉取基线（它们在 [localUids]
@@ -75,10 +73,8 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
         localUids,
         since: SyncRepository.streamVideoPullSinceMsFromPrefs(_scope, prefs),
       );
-    } on SyncCancelledException {
-      rethrow;
     } catch (e) {
-      report.noteError('live pull stream videos', e);
+      _noteDimensionError(report, 'live pull stream videos', e);
       // 中途抛出时可能已落了几行：按「落过」处理，调用方重读一次行表。
       pulled = true;
     }
@@ -117,7 +113,7 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
       if (row == null ||
           !isSyncableStreamVideo(
             bookUid: row.bookUid,
-            videoPath: row.videoPath,
+            videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
           )) {
         continue;
       }
@@ -134,7 +130,7 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
           row.bookUid,
           StreamVideoRegistration(
             title: row.title,
-            url: row.videoPath.trim(),
+            url: rootRegistry.localPathOrEmpty(row.videoPath).trim(),
             streamSpecJson: row.streamSpecJson,
             importedAt: row.importedAt,
           ),
@@ -151,7 +147,7 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
             break;
         }
       } catch (e) {
-        report.noteError('live push stream video "${row.title}"', e);
+        _noteDimensionError(report, 'live push stream video "${row.title}"', e);
       }
     }
     return changed;
@@ -189,21 +185,27 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
       final int? deletedAt = localTombstones[info.id];
       if (deletedAt != null && deletedAt >= addedAt) continue;
       try {
-        await _db.upsertVideoBook(
-          streamVideoRowCompanion(
-            bookUid: info.id,
-            title: info.title,
-            url: stream.url,
-            streamSpecJson: stream.streamSpecJson,
-            importedAt: info.importedAt,
-            nowMs: DateTime.now().millisecondsSinceEpoch,
-          ),
-        );
+        (await VideoLibraryIntake(_db).admitRemoteReferences(
+          <RemoteVideoReferenceAdmission>[
+            streamVideoAdmission(
+              bookUid: info.id,
+              title: info.title,
+              url: stream.url,
+              streamSpecJson: stream.streamSpecJson,
+              importedAt: info.importedAt,
+              nowMs: DateTime.now().millisecondsSinceEpoch,
+            ),
+          ],
+        )).single.admittedOrThrow;
         report.streamVideosPulled++;
         created.add((uid: info.id, url: stream.url));
       } catch (e) {
         incomplete = true;
-        report.noteError('live pull stream video "${info.title}"', e);
+        _noteDimensionError(
+          report,
+          'live pull stream video "${info.title}"',
+          e,
+        );
       }
     }
     // 有条目没落成就不推进基线，否则它们再也拉不到。

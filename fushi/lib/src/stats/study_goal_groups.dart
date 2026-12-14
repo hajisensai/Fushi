@@ -94,7 +94,7 @@ List<StudyGoalGroup> groupStudyGoals(List<StudyGoal> goals) {
 
 /// 组内把第 [from] 条挪到**最终下标** [to]（`FushiReorderableColumn` 语义），落回完整
 /// 记录列表：只重排 [groupIds] 那些目标占着的位置，其余目标位置不动。返回新的 id
-/// 顺序（[AppModel.reorderStudyGoals] 的入参）。越界 / 无变化原样返回。
+/// 顺序（[PreferencesRepository.reorderStudyGoals] 的入参）。越界 / 无变化原样返回。
 List<String> reorderStudyGoalsInGroup({
   required List<String> allIds,
   required List<String> groupIds,

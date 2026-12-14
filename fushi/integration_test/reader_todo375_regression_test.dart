@@ -1,14 +1,12 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -16,6 +14,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'helpers/focus_driver.dart';
 import 'helpers/pagination_test_harness.dart';
@@ -91,10 +90,14 @@ void main() {
           reason: 'Imported book must have a stable uid (v81 backfill).',
         );
         final String bookUid = resolvedUid!;
-        final ReaderPositionRepository posRepo = ReaderPositionRepository(
+        final ReaderProgressStore posRepo = ReaderProgressStore(
           appModel.database,
         );
-        await posRepo.delete(bookUid);
+        // 清掉存档（测试夹具直接动表：进度仓不提供删除，生产里没有删位置的写者）。
+        await appModel.database.customStatement(
+          'DELETE FROM reader_positions WHERE book_uid = ?',
+          <Object>[bookUid],
+        );
 
         // Open the reader via the SOURCE's real launch page (the exact widget the
         // shelf pushes). Avoids relying on focus traversal through a crowded

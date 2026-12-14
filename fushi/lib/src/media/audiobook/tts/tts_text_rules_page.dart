@@ -13,8 +13,8 @@ import 'package:fushi_engine/tts/tts_pronunciation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -22,7 +22,6 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -30,6 +29,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 一类规则的名称。
 String ttsTextRuleKindTitle(TtsTextRuleKind kind) => switch (kind) {
@@ -104,32 +104,21 @@ class TtsTextRulesSection extends StatefulWidget {
   State<TtsTextRulesSection> createState() => _TtsTextRulesSectionState();
 }
 
-class _TtsTextRulesSectionState extends State<TtsTextRulesSection> {
-  StreamSubscription<TtsTextRuleKind>? _sub;
-
+class _TtsTextRulesSectionState extends State<TtsTextRulesSection>
+    with StateResourceScope<TtsTextRulesSection> {
   @override
   void initState() {
     super.initState();
-    _sub = widget.store.changes.listen((_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    unawaited(_sub?.cancel());
-    super.dispose();
+    ownSubscription(
+      widget.store.changes.listen((_) {
+        if (mounted) setState(() {});
+      }),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final Widget chevron = isGlassDesign(context)
-        ? const FushiAppleChevron()
-        : FushiIcon(
-            FushiIcons.chevronRight,
-            size: 20,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          );
+    const Widget chevron = FushiRowChevron();
     return AdaptiveSettingsSection(
       key: const ValueKey<String>('tts-text-rules'),
       title: t.tts_text_rules_section,
@@ -163,24 +152,20 @@ class TtsTextRulesPage extends StatefulWidget {
   State<TtsTextRulesPage> createState() => _TtsTextRulesPageState();
 }
 
-class _TtsTextRulesPageState extends State<TtsTextRulesPage> {
+class _TtsTextRulesPageState extends State<TtsTextRulesPage>
+    with StateResourceScope<TtsTextRulesPage> {
   late List<TtsPronunciationRule> _rules = widget.store.load(widget.kind);
-  StreamSubscription<TtsTextRuleKind>? _sub;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _sub = widget.store.changes.listen((TtsTextRuleKind kind) {
-      if (kind != widget.kind || !mounted) return;
-      setState(() => _rules = widget.store.load(widget.kind));
-    });
-  }
-
-  @override
-  void dispose() {
-    unawaited(_sub?.cancel());
-    super.dispose();
+    ownSubscription(
+      widget.store.changes.listen((TtsTextRuleKind kind) {
+        if (kind != widget.kind || !mounted) return;
+        setState(() => _rules = widget.store.load(widget.kind));
+      }),
+    );
   }
 
   Future<void> _commit(List<TtsPronunciationRule> next) async {
@@ -270,9 +255,7 @@ class _TtsTextRulesPageState extends State<TtsTextRulesPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? settingsGlassDetailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     final int extra = _rules.isEmpty ? 2 : 1;
     return SettingsKitScaffold(
       title: ttsTextRuleKindTitle(widget.kind),

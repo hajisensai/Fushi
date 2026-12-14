@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
+import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_day_reset_hour_dialog.dart';
 import 'package:fushi/src/pages/implementations/stat_hourly_breakdown.dart';
@@ -14,7 +15,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/stats/stat_derive.dart' show StatDayTotal;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -31,10 +31,11 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 时长 / 词数外显挪到统计层（统计层不 import 本 UI 文件），这里原样转出。
 export 'package:fushi/src/stats/stat_format.dart'
-    show formatStatTime, formatStatWords;
+    show formatStatHeatmapDay, formatStatTime, formatStatWords;
 export 'package:fushi/src/pages/implementations/activity_feed.dart'
     show formatActivityRelativeTime;
 
@@ -322,9 +323,7 @@ TextStyle statSectionTitleStyle(BuildContext context) {
   final TextStyle base = theme.textTheme.titleMedium ?? const TextStyle();
   return base.copyWith(
     fontWeight: FontWeight.w600,
-    color: isGlassDesign(context)
-        ? appleColorsOf(context).label
-        : theme.colorScheme.onSurface,
+    color: FushiRoleColors.of(context).label,
   );
 }
 
@@ -613,34 +612,6 @@ Object statDayDataSignature(List<StatDayData> data) {
     ms,
     chars,
   );
-}
-
-/// 图表进场动画（2026-10 统计中心重设计）：把 0→1 的进度喂给 [builder]，柱高 /
-/// 环弧随之长满。时长取 [FushiMotion.long]、曲线 [FushiMotion.enter]——两套设计
-/// 系统共用；墨水屏 / 系统「减弱动态效果」下 [fushiMotionDuration] 归零，图表
-/// 直接画满。[replayKey] 变化时重播一次。
-class StatChartEntrance extends StatelessWidget {
-  const StatChartEntrance({
-    required this.replayKey,
-    required this.builder,
-    super.key,
-  });
-
-  final Object replayKey;
-  final Widget Function(BuildContext context, double progress) builder;
-
-  @override
-  Widget build(BuildContext context) {
-    final Duration duration = fushiMotionDuration(context, FushiMotion.long);
-    return TweenAnimationBuilder<double>(
-      key: ValueKey<Object>(replayKey),
-      tween: Tween<double>(begin: duration == Duration.zero ? 1 : 0, end: 1),
-      duration: duration,
-      curve: FushiMotion.enter,
-      builder: (BuildContext context, double value, Widget? _) =>
-          builder(context, value),
-    );
-  }
 }
 
 /// v76 读取端身份分组（v39「读取端按 title 回退」的成文契约）：把带可空身份的
@@ -951,17 +922,6 @@ String? statBookCphOfTotals(
   return formatStatCphOf(chars, ms);
 }
 
-/// 热力图气泡日期标签：`M-dd`；跨年补年份成 `Y-M-dd`。[dateKey] 形如 `2026-07-18`
-/// （[statDateKey] 格式）；无法解析时原样返回。
-String formatStatHeatmapDay(String dateKey) {
-  final DateTime? d = DateTime.tryParse(dateKey);
-  if (d == null) return dateKey;
-  final DateTime now = DateTime.now();
-  final String dd = d.day.toString().padLeft(2, '0');
-  if (d.year == now.year) return '${d.month}-$dd';
-  return '${d.year}-${d.month}-$dd';
-}
-
 /// 「今日按小时」单色柱状图区块（视频统计用：观看时长没有阅读面之分，只有一带）。
 /// [hourlyMs] 为 0-23 每小时的毫秒值。
 Widget buildStatHourlyChartSection(BuildContext context, List<int> hourlyMs) {
@@ -1009,7 +969,7 @@ Widget buildStatHourlyFormatChartSection(
 /// Apple 这边按「健康 / 屏幕使用时间」的做法：主系列用强调色，其余类别用
 /// 系统色（orange / teal），升降与达标用 systemGreen / systemRed。
 @immutable
-class StatChartColors {
+class StatChartColors implements FushiSkinStyle {
   const StatChartColors({
     required this.series,
     required this.compare,
@@ -1071,9 +1031,12 @@ class StatChartColors {
 /// 当前设计系统的统计图表配色。
 StatChartColors statChartColorsOf(BuildContext context) {
   final ThemeData theme = Theme.of(context);
-  return isGlassDesign(context)
-      ? StatChartColors.apple(appleColorsOf(context), theme.brightness)
-      : StatChartColors.material(theme.colorScheme);
+  return fushiStyleBySkin<StatChartColors>(
+    context,
+    material: () => StatChartColors.material(theme.colorScheme),
+    apple: () =>
+        StatChartColors.apple(appleColorsOf(context), theme.brightness),
+  );
 }
 
 /// 热力图空格的（填充, 描边）。
@@ -1083,9 +1046,27 @@ StatChartColors statChartColorsOf(BuildContext context) {
 /// systemFill 就和卡底拉得开，不再描边——Apple 的格子图（「健身」月历、屏幕
 /// 使用时间）都是无边灰格。
 (Color, Color?) statHeatmapEmptyColors(BuildContext context) {
-  if (isGlassDesign(context)) return (appleColorsOf(context).fill, null);
-  final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-  return (tokens.surfaces.overlay, tokens.surfaces.outline);
+  final _HeatmapEmptyStyle style = fushiStyleBySkin<_HeatmapEmptyStyle>(
+    context,
+    material: () {
+      final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+      return _HeatmapEmptyStyle(
+        fill: tokens.surfaces.overlay,
+        outline: tokens.surfaces.outline,
+      );
+    },
+    apple: () => _HeatmapEmptyStyle(fill: appleColorsOf(context).fill),
+  );
+  return (style.fill, style.outline);
+}
+
+/// [statHeatmapEmptyColors] 的两套取值。
+@immutable
+final class _HeatmapEmptyStyle implements FushiSkinStyle {
+  const _HeatmapEmptyStyle({required this.fill, this.outline});
+
+  final Color fill;
+  final Color? outline;
 }
 
 /// 分带填充色。

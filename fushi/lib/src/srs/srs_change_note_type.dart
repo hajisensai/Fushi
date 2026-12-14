@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
-import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/pages/implementations/srs/srs_change_note_type_page.dart';
@@ -24,7 +23,7 @@ import 'package:fushi/src/srs/srs_action_error_text.dart';
 /// 对 [noteIds]（必须是同一个源笔记类型）走一遍「更改笔记类型」：
 /// 选目标类型 → 字段映射 → 卡片模板映射 → 确认 → 写入（经事件存储，可同步、可按冲突规则合并）。
 ///
-/// 返回 true = 已更改（调用方据此重读列表；[srsRevisionProvider] 也已递增）；
+/// 返回 true = 已更改（调用方据此重读列表；库自己的变更流也已带着 [srsRevisionProvider] 跳过）；
 /// false = 用户取消、笔记的源类型不一致（给出提示）或没有可换的目标类型（给出提示）。
 /// 需要 [context] 在 [ProviderScope] 之下。
 Future<bool> showSrsChangeNoteTypeFlow(
@@ -39,10 +38,10 @@ Future<bool> showSrsChangeNoteTypeFlow(
     context,
     listen: false,
   );
-  final SrsDbStore? store;
+  final SrsCollection? store;
   try {
-    store = await container.read(srsStoreProvider.future);
-  } catch (e, stack) {
+    store = await container.read(srsCollectionProvider.future);
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('showSrsChangeNoteTypeFlow.store', e, stack);
     return false;
   }
@@ -102,10 +101,10 @@ Future<bool> showSrsMigrateToFushiCardFlow(
     context,
     listen: false,
   );
-  final SrsDbStore? store;
+  final SrsCollection? store;
   try {
-    store = await container.read(srsStoreProvider.future);
-  } catch (e, stack) {
+    store = await container.read(srsCollectionProvider.future);
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('showSrsMigrateToFushiCard.store', e, stack);
     return false;
   }
@@ -174,7 +173,6 @@ Future<bool> showSrsMigrateToFushiCardFlow(
   }
   try {
     final int n = await store.migrateLegacyLapis(from.id, noteIds: ids);
-    container.read(srsRevisionProvider.notifier).state++;
     FushiToast.show(
       msg: t.srs_migrate_fushi_done(n: n),
       severity: ToastSeverity.success,

@@ -1,13 +1,18 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiOutlinedButton;
+
+import '../helpers/fake_task_snapshot_source.dart';
 import '../helpers/glass_unwrap.dart';
 
 final class _MemoryJobsStore implements VideoDownloadJobsPanelStore {
@@ -546,27 +551,29 @@ void main() {
       size: const Size(1400, 800),
       panel: VideoDownloadJobsPanel(
         store: store,
-        metricsLoader: (Iterable<VideoDownloadJobRow> jobs) async =>
-            <String, TorrentSnapshot>{
-              'metrics': const TorrentSnapshot(
-                hash: 'hash',
-                name: 'Metrics release',
-                progress: 0.5,
-                state: 'downloading',
-                savePath: r'D:\Downloads',
-                contentPath: r'D:\Downloads\Metrics release',
-                amountLeft: 10485760,
-                totalSizeBytes: 2147483648,
-                downRateBps: 1048576,
-                upRateBps: 524288,
-                downloadedBytes: 1073741824,
-                uploadedBytes: 536870912,
-                numSeeds: 3,
-                swarmSeeds: 20,
-                numLeechs: 7,
-                swarmLeechs: 42,
-              ),
-            },
+        snapshotSource: FakeTaskSnapshotSource(
+          (Iterable<VideoDownloadJobRow> jobs) async =>
+              <String, TorrentSnapshot>{
+                'metrics': const TorrentSnapshot(
+                  hash: 'hash',
+                  name: 'Metrics release',
+                  progress: 0.5,
+                  phase: TorrentPhase.downloading,
+                  savePath: r'D:\Downloads',
+                  contentPath: r'D:\Downloads\Metrics release',
+                  amountLeft: 10485760,
+                  totalSizeBytes: 2147483648,
+                  downRateBps: 1048576,
+                  upRateBps: 524288,
+                  downloadedBytes: 1073741824,
+                  uploadedBytes: 536870912,
+                  numSeeds: 3,
+                  swarmSeeds: 20,
+                  numLeechs: 7,
+                  swarmLeechs: 42,
+                ),
+              },
+        ),
       ),
     );
     store.emit(<VideoDownloadJobRow>[
@@ -766,6 +773,244 @@ void main() {
       findsNothing,
       reason: '给一个不会再被取走的任务露出「优先级」，等于骗用户能插队。',
     );
+  });
+
+  // 边下边播（videoDownloadJobEarlyImport）：只给正在下载、有后端任务、
+  // 还没提前入库过的受管视频任务；入过之后改显示「已入库，可边下边播」。
+  testWidgets(
+    'import-early entry: only downloading managed jobs not yet imported',
+    (WidgetTester tester) async {
+      final _MemoryJobsStore store = _MemoryJobsStore();
+      addTearDown(store.close);
+      final List<String> requested = <String>[];
+      await _pumpPanel(
+        tester,
+        size: const Size(1200, 1800),
+        panel: VideoDownloadJobsPanel(
+          store: store,
+          onImportWhileDownloading: (VideoDownloadJobRow job) async {
+            requested.add(job.jobId);
+          },
+        ),
+      );
+      store.emit(<VideoDownloadJobRow>[
+        _job(
+          id: 'downloading',
+          title: 'Show downloading',
+        ).copyWith(torrentHash: const Value<String?>('downloading-hash')),
+        _job(id: 'early', title: 'Show early').copyWith(
+          torrentHash: const Value<String?>('early-hash'),
+          importedEarlyAt: const Value<int?>(5),
+        ),
+        _job(
+          id: 'domain',
+          title: 'Show domain',
+          organizationPolicy: 'discovery-novel',
+        ).copyWith(torrentHash: const Value<String?>('domain-hash')),
+        _job(
+          id: 'queued',
+          title: 'Show queued',
+          stage: VideoDownloadJobStage.enqueue,
+        ).copyWith(torrentHash: const Value<String?>('queued-hash')),
+      ]);
+      await tester.pumpAndSettle();
+
+      Finder entry(String id) =>
+          find.byKey(ValueKey<String>('video-download-job-import-early-$id'));
+      expect(entry('downloading'), findsOneWidget);
+      expect(entry('early'), findsNothing);
+      expect(entry('domain'), findsNothing);
+      expect(entry('queued'), findsNothing);
+      expect(
+        find.byKey(
+          const ValueKey<String>('video-download-job-imported-early-early'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(t.download_task_imported_early), findsOneWidget);
+
+      await tester.tap(entry('downloading'));
+      await tester.pumpAndSettle();
+      expect(requested, <String>['downloading']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  // 标记（imported_early_at）只表示文件已放进来源；库里没有条目时不能说「已入库」，
+  // 且入口保留让用户重试入库（admittedLoader 决定库里有没有）。
+  testWidgets(
+    'placed but not admitted: neutral label and entry kept; admitted: label only',
+    (WidgetTester tester) async {
+      final _MemoryJobsStore store = _MemoryJobsStore();
+      addTearDown(store.close);
+      final List<String> requested = <String>[];
+      await _pumpPanel(
+        tester,
+        size: const Size(1200, 1800),
+        panel: VideoDownloadJobsPanel(
+          store: store,
+          admittedLoader: (Iterable<VideoDownloadJobRow> jobs) async =>
+              <String>{'admitted'},
+          onImportWhileDownloading: (VideoDownloadJobRow job) async {
+            requested.add(job.jobId);
+          },
+        ),
+      );
+      VideoDownloadJobRow placed(String id) =>
+          _job(id: id, title: 'Show $id').copyWith(
+            torrentHash: Value<String?>('$id-hash'),
+            importedEarlyAt: const Value<int?>(5),
+          );
+      store.emit(<VideoDownloadJobRow>[placed('admitted'), placed('stuck')]);
+      await tester.pumpAndSettle();
+
+      Finder byKey(String key) => find.byKey(ValueKey<String>(key));
+      expect(
+        byKey('video-download-job-imported-early-admitted'),
+        findsOneWidget,
+      );
+      expect(byKey('video-download-job-import-early-admitted'), findsNothing);
+      expect(byKey('video-download-job-imported-early-stuck'), findsNothing);
+      expect(
+        byKey('video-download-job-placed-in-source-stuck'),
+        findsOneWidget,
+      );
+      expect(find.text(t.download_task_imported_early), findsOneWidget);
+      expect(find.text(t.download_task_placed_in_source), findsOneWidget);
+      expect(
+        byKey('video-download-job-import-early-stuck'),
+        findsOneWidget,
+        reason: '库里没有条目，入口必须保留以便重试入库',
+      );
+
+      await tester.tap(byKey('video-download-job-import-early-stuck'));
+      await tester.pumpAndSettle();
+      expect(requested, <String>['stuck']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  // 改名 / 移动（videoDownloadJobCanRelocate）：完整卡按钮、紧凑卡「⋯」菜单与展开详情里的
+  // 图标三处入口，只给已完成的受管视频任务；按域入库、仅下载、未完成的都不给；busy 时禁用。
+  group('relocate entries', () {
+    VideoDownloadJobRow done(String id, {String policy = 'library'}) => _job(
+      id: id,
+      title: 'Show $id',
+      lifecycle: VideoDownloadJobLifecycle.completed,
+      progress: 1,
+      completedAt: 10,
+      organizationPolicy: policy,
+    ).copyWith(torrentHash: Value<String?>('$id-hash'));
+
+    List<VideoDownloadJobRow> jobs() => <VideoDownloadJobRow>[
+      done('managed'),
+      _job(
+        id: 'active',
+        title: 'Show active',
+      ).copyWith(torrentHash: const Value<String?>('active-hash')),
+      done('domain', policy: 'discovery-novel'),
+      done('dlonly', policy: 'download-only-audiobook'),
+    ];
+
+    Finder relocateKey(String id) =>
+        find.byKey(ValueKey<String>('video-download-job-relocate-$id'));
+
+    testWidgets('full card: only completed managed jobs, disabled while busy', (
+      WidgetTester tester,
+    ) async {
+      final _MemoryJobsStore store = _MemoryJobsStore();
+      addTearDown(store.close);
+      final Completer<void> gate = Completer<void>();
+      final List<String> relocated = <String>[];
+      await _pumpPanel(
+        tester,
+        size: const Size(1200, 1800),
+        panel: VideoDownloadJobsPanel(
+          store: store,
+          onRelocate: (VideoDownloadJobRow job) async {
+            relocated.add(job.jobId);
+            await gate.future;
+          },
+        ),
+      );
+      store.emit(jobs());
+      await tester.pumpAndSettle();
+
+      expect(relocateKey('managed'), findsOneWidget);
+      expect(relocateKey('active'), findsNothing);
+      expect(relocateKey('domain'), findsNothing);
+      expect(relocateKey('dlonly'), findsNothing);
+
+      await tester.tap(relocateKey('managed'));
+      await tester.pump();
+      expect(relocated, <String>['managed']);
+      expect(
+        tester.widget<FushiOutlinedButton>(relocateKey('managed')).onPressed,
+        isNull,
+        reason: 'busy 时不能再点第二次',
+      );
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FushiOutlinedButton>(relocateKey('managed')).onPressed,
+        isNotNull,
+      );
+    });
+
+    testWidgets('compact card: overflow menu and expanded details agree', (
+      WidgetTester tester,
+    ) async {
+      final _MemoryJobsStore store = _MemoryJobsStore();
+      addTearDown(store.close);
+      await _pumpPanel(
+        tester,
+        size: const Size(1100, 1600),
+        panel: VideoDownloadJobsPanel(
+          store: store,
+          unified: true,
+          onRelocate: (VideoDownloadJobRow job) async {},
+          // 删除让每张卡都有「⋯」菜单（没有任何菜单项时不画菜单按钮）。
+          onDelete:
+              (VideoDownloadJobRow job, {required bool deleteFiles}) async {},
+        ),
+      );
+      store.emit(jobs());
+      await tester.pumpAndSettle();
+
+      for (final String id in <String>[
+        'managed',
+        'active',
+        'domain',
+        'dlonly',
+      ]) {
+        await tester.tap(
+          find.byKey(ValueKey<String>('download-task-menu-$id')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(t.download_task_relocate),
+          id == 'managed' ? findsOneWidget : findsNothing,
+          reason: '「⋯」菜单 $id',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+      }
+
+      for (final String id in <String>['managed', 'domain']) {
+        // 点行里的标题：行中心可能正落在标题旁可点的方式 / 来源标签上（标签点按
+        // 弹说明，不展开行），同 unified_download_jobs_panel_test。
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(ValueKey<String>('download-task-toggle-$id')),
+            matching: find.text('Show $id'),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(relocateKey('managed'), findsOneWidget);
+      expect(relocateKey('domain'), findsNothing);
+    });
   });
 
   // 任务列表搜索 + 排序（2026-08-21 用户点名：任务缺排序、缺搜索）。

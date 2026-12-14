@@ -346,7 +346,7 @@ void main() {
   });
   group('resolveReaderArrowPageTurn (TODO-992 改键后让出，尊重用户绑定)', () {
     test('用户把裸左/右键改绑成有声书上/下句 → 覆写让出(null)，两模式都不再翻页', () {
-      // boundAction 是该裸键在 reader+audiobook co-active 组解析出的真实绑定。
+      // boundAction 是该裸键在 reader+audiobook 界面解析出的真实绑定。
       // 用户从翻页解绑、改绑有声书句子后，覆写必须让出，交回注册表执行真实绑定。
       for (final bool rtl in <bool>[true, false]) {
         for (final bool reverse in <bool>[true, false]) {

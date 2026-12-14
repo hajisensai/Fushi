@@ -154,7 +154,7 @@ void main() {
         scheme: _theme().colorScheme,
         tokens: md3,
       );
-      expect(md3.apple, isFalse);
+      expect(md3.fontFamily, kSrsCardDefaultFontUi);
       expect(
         md3Css,
         contains('--fushi-ds-radius:${FushiM3eShape.card.round()}px;'),
@@ -162,8 +162,9 @@ void main() {
       expect(md3Css, contains('--fushi-ds-font:$kSrsCardDefaultFontUi;'));
 
       const SrsCardTokens apple = SrsCardTokens(
-        apple: true,
-        applePalette: null,
+        surfaceLadder: SrsCardSurfaceLadder.grouped,
+        systemPalette: null,
+        fontFamily: kSrsCardSystemFont,
         textTheme: TextTheme(),
         radius: 24,
         radiusSmall: 10,

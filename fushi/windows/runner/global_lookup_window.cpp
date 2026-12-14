@@ -339,15 +339,6 @@ bool ScriptResultIsTrue(HRESULT error_code, LPCWSTR result_json) {
          std::wstring(result_json) == L"true";
 }
 
-// Picks the HTTP Content-Type header for a resolved custom-scheme resource,
-// mirroring the in-app dictionary_webview_media.dart logic so the app-external
-// overlay serves the SAME content-type the in-app InAppWebView does:
-//   - dictmedia:// (dictionary <link> stylesheets) -> text/css (matches the
-//     in-app dictmedia branch which hardcodes text/css).
-//   - image:// and everything else -> by file extension (png/jpg/gif/webp/svg),
-//     defaulting to application/octet-stream.
-// The page only references dictmedia:// for the dictionary's own <link>
-// stylesheets, so text/css is the faithful type; image:// covers gaiji/<img>.
 // 大结果词条的取回地址（Dart `GlobalLookupEntriesStore.urlPrefix`，两处字面量由
 // fushi/test/lookup/global_lookup_entries_fetch_test.dart 钉成一致）。卡片 iframe 的
 // 文档在 https://hibiki.popup，这是跨源 fetch：响应必须带
@@ -359,36 +350,17 @@ bool IsGlobalLookupEntriesUrl(const std::string& url) {
   return url.rfind(kGlobalLookupEntriesUrlPrefix, 0) == 0;
 }
 
-std::wstring MediaContentTypeHeader(const std::string& url) {
+// Response headers for an intercepted resource. The Content-Type is whatever
+// Dart sent with the bytes (review-overlay-mime-single-source); this side only
+// adds the transport policy of the entries url (cross-origin fetch from the
+// card iframe, one-shot bytes never cached).
+std::wstring MediaResponseHeaders(const std::string& url,
+                                  const std::string& content_type) {
+  std::wstring headers = L"Content-Type: " + Utf8ToWide(content_type);
   if (IsGlobalLookupEntriesUrl(url)) {
-    return L"Content-Type: application/json; charset=utf-8\r\n"
-           L"Access-Control-Allow-Origin: *\r\n"
-           L"Cache-Control: no-store";
+    headers += L"\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store";
   }
-  const bool is_dictmedia = url.rfind("dictmedia://", 0) == 0;
-  if (is_dictmedia) {
-    return L"Content-Type: text/css";
-  }
-  // Extension is taken from the part before any '?' query.
-  std::string path = url;
-  size_t q = path.find('?');
-  if (q != std::string::npos) {
-    path = path.substr(0, q);
-  }
-  size_t dot = path.find_last_of('.');
-  std::string ext;
-  if (dot != std::string::npos) {
-    ext = path.substr(dot + 1);
-    for (char& c : ext) {
-      c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
-    }
-  }
-  if (ext == "png") return L"Content-Type: image/png";
-  if (ext == "jpg" || ext == "jpeg") return L"Content-Type: image/jpeg";
-  if (ext == "gif") return L"Content-Type: image/gif";
-  if (ext == "webp") return L"Content-Type: image/webp";
-  if (ext == "svg") return L"Content-Type: image/svg+xml";
-  return L"Content-Type: application/octet-stream";
+  return headers;
 }
 
 }  // namespace
@@ -863,9 +835,9 @@ void CALLBACK GlobalLookupWindow::ForegroundHookProc(HWINEVENTHOOK, DWORD,
   // BUG-2651 — 自绘右键菜单结束后，我们把为弹菜单而临时抢来的前台还给原窗口；
   // 那一下是本进程主动交还，不是用户点了卡外，不能关卡。只放过这一次、只认
   // 那个窗口：用户在菜单开着时点进别的应用，那是另一个 hwnd，照常关卡。
-  if (self->context_menu_return_foreground_ != nullptr &&
-      hwnd == self->context_menu_return_foreground_) {
-    self->context_menu_return_foreground_ = nullptr;
+  if (self->expected_foreground_return_ != nullptr &&
+      hwnd == self->expected_foreground_return_) {
+    self->expected_foreground_return_ = nullptr;
     return;
   }
   if (self->IsShowing() && hwnd != self->hwnd_) {
@@ -934,7 +906,7 @@ void GlobalLookupWindow::HandleGlobalWheel(POINT screen_pt,
   // 所以把修饰键当**数据**显式送进 web 层，由已有的 JS 监听按用户绑定自行判定：
   //   Ctrl → _globalLookupZoomWheelJs → callHandler('popupZoomFontStep')
   //          → jsMessage → Dart maybeHandleOverlayZoomFontStep（PR#462 原链路整条复用）
-  //   Alt  → popup.js popupEntryWheelAction（绑定真值 __fushiEntryWheelBindings 在 JS，
+  //   Alt  → popup.js popupWheelAction（绑定真值 __fushiPopupWheelBindings 在 JS，
   //          用户可改键位，C++ 不得复制这份语义 —— 这里只做传输，不做策略）
   // 裸滚轮 / 仅 Shift 不绕道：那条原生路本来就是对的，绕道反而丢掉浏览器自己的
   // 平滑滚动与 Shift→deltaX 横滚转换。
@@ -978,7 +950,7 @@ void GlobalLookupWindow::ForwardGlobalWheelToHost(
   const double local_y = static_cast<double>(screen_pt.y - rc.top) / dpr;
   // Win32 delta 与 DOM delta **方向相反**：WM_MOUSEWHEEL 正值 = 向前/向上滚，
   // 而 DOM 的 WheelEvent.deltaY 向上滚是负值。在这里一次转成 DOM 约定，
-  // 让 JS 侧（popupEntryWheelAction 的 deltaY 符号、缩放的 deltaY<0 = 放大）
+  // 让 JS 侧（popupWheelAction 的 deltaY 符号、缩放的 deltaY<0 = 放大）
   // 与真滚轮完全同构，JS 不需要知道自己收的是合成事件。
   const double dom_delta_y = -static_cast<double>(wheel.delta);
   std::wstring script =
@@ -2045,7 +2017,7 @@ void GlobalLookupWindow::Hide(bool notify) {
   if (context_menu_active_) {
     EndMenu();
   }
-  context_menu_return_foreground_ = nullptr;
+  expected_foreground_return_ = nullptr;
   // 投影窗随卡片同步隐藏（WM_WINDOWPOSCHANGED 也会兜到，这里显式先藏，
   // 避免"卡没了影子晚一拍"）。
   shadow_.Hide();
@@ -2135,7 +2107,8 @@ bool GlobalLookupWindow::SuspendForCapture(int64_t capture_generation) {
   return true;
 }
 
-bool GlobalLookupWindow::RestoreAfterCapture(int64_t capture_generation) {
+bool GlobalLookupWindow::RestoreAfterCapture(int64_t capture_generation,
+                                             HWND return_foreground) {
   if (!capture_suppressed_ || capture_generation <= 0 ||
       capture_generation_ != capture_generation || !CaptureRouteIsCurrent()) {
     return false;
@@ -2143,6 +2116,15 @@ bool GlobalLookupWindow::RestoreAfterCapture(int64_t capture_generation) {
   const bool restore = capture_was_window_visible_ && OwnsLiveWindow() &&
                        visible_ && revealed_;
   CancelCaptureSuppression();
+  // 反馈 6RETmKY1TH：先交还前台、再放回卡片（SW_SHOWNOACTIVATE 不改前台）。前台
+  // 已经是它（主窗收起时系统已按 Z 序交给它）就不再调，免得登记一个等不来的放行。
+  if (return_foreground != nullptr && IsWindow(return_foreground) &&
+      GetForegroundWindow() != return_foreground) {
+    expected_foreground_return_ = return_foreground;
+    if (!SetForegroundWindow(return_foreground)) {
+      expected_foreground_return_ = nullptr;
+    }
+  }
   if (restore) {
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     ReassertTopmost();
@@ -3481,6 +3463,19 @@ void GlobalLookupWindow::ConfigureWebView() {
                   body.find("\"duplicateCheck\"") != std::string::npos ||
                   body.find("\"overwriteTargetNoteId\"") != std::string::npos ||
                   body.find("\"updateEntry\"") != std::string::npos ||
+                  // review-gal-overlay-mine-fail: popup.js asks queueOverwrite
+                  // when the user clicks a "queued" (written-in-background) ✓
+                  // again. An immediate null here read as "host refused, still
+                  // writing" forever -- even after that background write had
+                  // already FAILED, so the same card kept saying "still
+                  // writing". Dart answers from the background-mine ledger
+                  // (pending / landed / failed + reason).
+                  body.find("\"queueOverwrite\"") != std::string::npos ||
+                  // ...and once that background write has FAILED with the frame
+                  // and sentence audio still in hand, the card's + becomes
+                  // "retry": Dart answers {accepted} from the same one-shot
+                  // retry slot the main-window toast's "retry" uses.
+                  body.find("\"retryQueuedMine\"") != std::string::npos ||
                   body.find("\"findMinedMatches\"") != std::string::npos ||
                   body.find("\"openMinedNote\"") != std::string::npos ||
                   body.find("\"openInAnki\"") != std::string::npos ||
@@ -3495,7 +3490,14 @@ void GlobalLookupWindow::ConfigureWebView() {
                   // while the review module is off).
                   body.find("\"srsTermStatus\"") != std::string::npos ||
                   body.find("\"srsOpenCard\"") != std::string::npos ||
-                  body.find("\"srsTermStatusBatch\"") != std::string::npos;
+                  body.find("\"srsTermStatusBatch\"") != std::string::npos ||
+                  // BUG-6132 -- dictionary script source / dictionary media
+                  // bytes (mime + base64) for inlining into the sandboxed
+                  // dictionary iframe's srcdoc: an isolated sandbox frame's
+                  // startup-time image:// / dictmedia:// requests never reach
+                  // WebResourceRequested. The main Dart engine answers from the
+                  // same exit that serves those schemes.
+                  body.find("\"getDictAsset\"") != std::string::npos;
               const std::string key = "\"__bridgeId\":";
               size_t pos = body.find(key);
               if (!deferred && pos != std::string::npos) {
@@ -3521,8 +3523,23 @@ void GlobalLookupWindow::ConfigureWebView() {
 
   // Intercept image:// and dictmedia:// and route the bytes from the main
   // Dart engine (the in-app InAppWebView handles both schemes).
-  webview_->AddWebResourceRequestedFilter(
-      L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  //
+  // BUG-6132: same filter as the in-app fork (in_app_webview.cpp). The legacy
+  // AddWebResourceRequestedFilter never matches requests from out-of-process
+  // iframes, and the popup's sandboxed srcdoc iframes are isolated into their
+  // own renderer process, so their dictionary media never reached this handler.
+  wil::com_ptr<ICoreWebView2_22> webview22;
+  if (SUCCEEDED(webview_->QueryInterface(IID_PPV_ARGS(&webview22)))) {
+    webview22->AddWebResourceRequestedFilterWithRequestSourceKinds(
+        L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT);
+  } else {
+    NativeGlog("[webview2][warn] ICoreWebView2_22 unavailable: sandboxed "
+               "dictionary iframes cannot load image:// / dictmedia:// "
+               "(BUG-6132)");
+    webview_->AddWebResourceRequestedFilter(
+        L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+  }
   webview_->add_WebResourceRequested(
       Callback<ICoreWebView2WebResourceRequestedEventHandler>(
           [this](ICoreWebView2*,
@@ -3553,22 +3570,22 @@ void GlobalLookupWindow::ConfigureWebView() {
             // the response here is safe.
             wil::com_ptr<ICoreWebView2WebResourceRequestedEventArgs> args_keep =
                 args;
-            // Content-Type is derived from the URL (scheme/extension) so the
-            // overlay serves the SAME type the in-app InAppWebView does — CSS
-            // for dictmedia://, image/* by extension for image:// (a hardcoded
-            // image/png would make WebView2 reject the dictionary stylesheet).
-            std::wstring content_type = MediaContentTypeHeader(url);
+            // Bytes AND Content-Type both come from Dart (the in-app
+            // DictionaryMediaRequest.contentType), never guessed from the URL.
             media_resolver_(
-                url, [this, deferral, args_keep, content_type](
-                         std::vector<uint8_t> bytes) {
+                url, [this, deferral, args_keep, url](MediaReply reply) {
+                  const bool found =
+                      !reply.bytes.empty() && !reply.content_type.empty();
                   wil::com_ptr<IStream> stream = SHCreateMemStream(
-                      bytes.empty() ? nullptr : bytes.data(),
-                      static_cast<UINT>(bytes.size()));
+                      found ? reply.bytes.data() : nullptr,
+                      found ? static_cast<UINT>(reply.bytes.size()) : 0);
+                  const std::wstring headers =
+                      found ? MediaResponseHeaders(url, reply.content_type)
+                            : std::wstring();
                   wil::com_ptr<ICoreWebView2WebResourceResponse> resp;
                   env_->CreateWebResourceResponse(
-                      stream.get(), bytes.empty() ? 404 : 200,
-                      bytes.empty() ? L"Not Found" : L"OK",
-                      content_type.c_str(), &resp);
+                      stream.get(), found ? 200 : 404,
+                      found ? L"OK" : L"Not Found", headers.c_str(), &resp);
                   args_keep->put_Response(resp.get());
                   deferral->Complete();
                 });
@@ -3601,6 +3618,26 @@ void GlobalLookupWindow::DispatchGamepadAction(const std::string& action,
       L"window.__globalLookupHost && "
       L"window.__globalLookupHost.gamepadAction('" + action_w + L"', " +
       std::to_wstring(dy) + L");";
+  webview_->ExecuteScript(script.c_str(), nullptr);
+}
+
+void GlobalLookupWindow::SettleQueuedMine(const std::string& json_literal) {
+  if (recovering_ || !webview_ready_ || !webview_) {
+    // The card page (and every "queued" mark it held) is gone or not built
+    // yet: nothing to settle. Dart already toasted the outcome in the main
+    // window, so dropping this is lossless.
+    return;
+  }
+  // |json_literal| is a JS string literal (Dart double-encodes the settlement,
+  // same as ResolveBridge); the host JSON.parses it. Never splice raw objects.
+  if (json_literal.empty() || json_literal.front() != '"' ||
+      json_literal.back() != '"') {
+    return;
+  }
+  const std::wstring script =
+      L"window.__globalLookupHost && "
+      L"window.__globalLookupHost.settleQueuedMine(" +
+      Utf8ToWide(json_literal) + L");";
   webview_->ExecuteScript(script.c_str(), nullptr);
 }
 
@@ -4294,9 +4331,9 @@ void GlobalLookupWindow::ShowPendingContextMenu() {
   if (took_foreground && previous_foreground != nullptr &&
       IsWindow(previous_foreground) && GetForegroundWindow() == hwnd_) {
     // 前台钩子会看到这次交还；它不是用户点卡外，登记一下让钩子放过它。
-    context_menu_return_foreground_ = previous_foreground;
+    expected_foreground_return_ = previous_foreground;
     if (!SetForegroundWindow(previous_foreground)) {
-      context_menu_return_foreground_ = nullptr;
+      expected_foreground_return_ = nullptr;
     }
   }
 }

@@ -22,6 +22,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 游戏卡封面入口守卫：视频/合集早就能自定义封面，游戏库过去只有「重命名 / 移除」，
 /// `GalgameEntry.coverPath` 字段无人写 → 每张卡永远是默认手柄图标。
@@ -67,9 +68,11 @@ void main() {
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((_) => appModel)],
         child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: navKey,
-            home: const FushiFocusRoot(child: GamesLibraryPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              navigatorKey: navKey,
+              home: const FushiFocusRoot(child: GamesLibraryPage()),
+            ),
           ),
         ),
       ),
@@ -241,9 +244,6 @@ void main() {
       findsOneWidget,
       reason: 'coverPath 指向的文件存在时必须经降采样封面加载器渲染封面图',
     );
-    // 默认拼贴布局的封面色块按封面取色（[CoverColorSchemeCache] 带 10 s 超时
-    // 计时器）：推过超时再收尾，免得计时器挂到 widget 树卸载之后。
-    await tester.pump(const Duration(seconds: 11));
   });
 }
 

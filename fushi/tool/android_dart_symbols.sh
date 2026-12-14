@@ -39,7 +39,7 @@ abi_of() {
 
 # 读不出（不是 ELF / 没有 build-id note）时输出空串，由调用方按「不一致」报错。
 build_id_of() {
-  { readelf -n "$1" 2>/dev/null || true; } | sed -n 's/^ *Build ID: *\([0-9a-f]*\)$/\1/p' | head -n 1
+  { readelf -n "$1" 2>/dev/null || true; } | sed -n 's/^ *Build ID: *\([0-9a-f]*\)$/\1/p' | sed -n 1p
 }
 
 stash() {
@@ -87,7 +87,7 @@ verify() {
         continue
       fi
       for section in .symtab .debug_line; do
-        if ! { readelf -S -W "$stashed" 2>/dev/null || true; } | grep -q " ${section} "; then
+        if ! grep -q " ${section} " < <(readelf -S -W "$stashed" 2>/dev/null || true); then
           echo "::error title=Android Dart symbols stripped::$stashed has no $section"
           failed=1
         fi

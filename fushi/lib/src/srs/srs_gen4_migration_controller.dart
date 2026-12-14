@@ -1,7 +1,9 @@
 /// 复习库换代迁移（协议 3 `srs.db` → 新代 `srs4.db`）的进程级控制器：迁移页（srs_generation_view.dart）只看它。
 ///
-/// 顺序（交接说明 §8.1）：开库 → [SrsStoreNotMigrated] 且 [SrsGenState.needsMigration] → 用户点「开始升级」→
-/// [SrsGen4Migration.run]（后台 isolate，阻塞到结论）→ 提交了就让存储重开（[SrsGen4MigrationController.onCommitted]）。
+/// 顺序（交接说明 §8.1）：开库 → [SrsStoreNotMigrated] 且 [SrsGenState.needsMigration]（或主库里还有协议 1 的数据，
+/// `SrsLegacyMainDatabasePending`）→ 用户点「开始升级」→ 先导入协议 1 主库表（[SrsGen4MigrationController.importLegacyMain]，
+/// 没有就跳过）→ [SrsGen4Migration.run]（后台 isolate，阻塞到结论）→ 提交了就让存储重开
+/// （[SrsGen4MigrationController.onCommitted]）。
 /// S1 之后进程里不会有协议 3 的句柄（`ffsrs_store_open` 已删），不用另关。[SrsGenState.sealedOldOnly] /
 /// [SrsGenState.migrationFailed] 由页面给恢复说明，这里不自动重跑。
 ///
@@ -10,12 +12,14 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show ProfileRow;
-import 'package:fushi_engine/srs/srs_db_store.dart' show srsCacheConfigFor;
+import 'package:fushi_engine/srs/srs_db_store.dart' show srsCacheConfig;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -36,8 +40,8 @@ enum SrsGen4MigrationPhase {
 class SrsGen4MigrationController extends ChangeNotifier {
   SrsGen4MigrationController({
     required this.directory,
-    required this.profileUids,
     required this.onCommitted,
+    this.importLegacyMain,
     this.backend = const SrsNativeGen4MigrationBackend(),
     this.pollInterval = const Duration(milliseconds: 250),
     bool Function()? databaseOpen,
@@ -56,13 +60,14 @@ class SrsGen4MigrationController extends ChangeNotifier {
   /// 库目录（`<数据库目录>`）。
   final String directory;
 
-  /// 本机全部 profile 的 uid（主库的 profile 表）。迁移给缓存配置的是它与内核列出的旧库 profile
-  /// （[SrsGen4MigrationStatus.profiles]，含主库里没有的孤儿 uid：删除没清干净、备份并入留下的）的并集，每个按
-  /// [srsCacheConfigFor] 交一份（只取决于 uid）：孤儿 profile 的卡片与日志照样迁过去，不丢。
-  final Future<List<String>> Function() profileUids;
-
   /// 提交之后：让存储重开、作废缓存着错误的 provider。
   final Future<void> Function() onCommitted;
+
+  /// 换代迁移之前先做的协议 1 主库表导入（`SrsStorageHost.importLegacyMainDatabase`：没有待搬的数据时什么都不做）。
+  /// 导入是一个事务、半路停不下；成功后目录处在「要迁移」，紧接着跑迁移。导入期间收到的叫停（[cancel] / [quiesce]）
+  /// 照样记下：导入一结束就不进迁移、直接给 [SrsGen4MigrationVerdict.cancelled]（目录停在导入提交后的完整状态）。
+  /// null = 不导（只有协议 3 库的场合 / 测试）。
+  final Future<bool> Function()? importLegacyMain;
 
   final SrsGen4MigrationBackend backend;
   final Duration pollInterval;
@@ -85,9 +90,11 @@ class SrsGen4MigrationController extends ChangeNotifier {
   bool _lastCanStart = true;
 
   SrsGen4MigrationPhase _phase = SrsGen4MigrationPhase.idle;
+  bool _importing = false;
   SrsGen4MigrationProgress? _progress;
   SrsGen4MigrationOutcome? _outcome;
   Object? _error;
+  String? _errorReportPath;
   String? _runId;
   bool _cancelRequested = false;
   Timer? _poll;
@@ -95,6 +102,9 @@ class SrsGen4MigrationController extends ChangeNotifier {
   bool _disposed = false;
 
   SrsGen4MigrationPhase get phase => _phase;
+
+  /// 正在跑、还在迁移之前的协议 1 主库表导入（[importLegacyMain]）：页面说「导入旧复习数据」、不给取消。
+  bool get importing => _importing;
 
   /// 正在跑时最近一次轮询到的进度（还没轮询到 = null）。
   SrsGen4MigrationProgress? get progress => _progress;
@@ -104,6 +114,11 @@ class SrsGen4MigrationController extends ChangeNotifier {
 
   /// 上一次跑出的错误（内核报错，例如上次失败留下的半成品让迁移拒绝开始）。
   Object? get error => _error;
+
+  /// 这次出错时内核写下的错误报告（库目录里的 [SrsGen4Migration.reportFileName]，`verdict` 为 `error`、
+  /// `startedAtMs` 正是这次的）：页面据此同样给「发给开发者」与「分享 / 保存」，出错的步骤、错误原文与库的环境随反馈
+  /// 附上。没出错、或内核没写出这一次的报告 = null。
+  String? get errorReportPath => _error == null ? null : _errorReportPath;
 
   /// 页面此刻要说明的那次失败（原因与报告都由内核判定，这里不读报告文件）：
   /// - 在跑 = null；
@@ -126,58 +141,66 @@ class SrsGen4MigrationController extends ChangeNotifier {
   bool get cancelRequested => _cancelRequested;
 
   /// 现在能开始一次迁移：没在跑、主库开着。关库开始之后（关库前的静默已经等过 / 正在等这个控制器）不再开始：不然
-  /// 迁移会跑在已关的主库与正被换掉的目录上。启动初始化完成之前也不能开始（主库的 profile 表还读不了）。
+  /// 迁移会跑在已关的主库与正被换掉的目录上。启动初始化完成之前（主库还没开好）也不能开始。
   bool get canStart =>
       _phase != SrsGen4MigrationPhase.running && _databaseOpen();
 
   /// 主库正在关（收到关库信号之后、重新开好之前）：页面说明「正在关闭数据库」。只是还没初始化完（启动中）不算。
   bool get databaseClosing => _closeSignalled && !_databaseOpen();
 
-  /// 现在还能取消：在跑、没请求过、还没到提交点。
-  bool get canCancel =>
+  /// 现在接受叫停请求（[cancel] / [quiesce]）：在跑、没请求过、还没到提交点。导入协议 1 主库表期间也接受——记下请求，
+  /// 导入一结束就不进迁移。
+  bool get _acceptsCancel =>
       _phase == SrsGen4MigrationPhase.running &&
       !_cancelRequested &&
       (_progress?.step.cancellable ?? true);
+
+  /// 页面显示取消按钮：接受叫停、且不在导入协议 1 主库表（导入半路停不下，按钮按了也要等它做完，页面不给）。
+  bool get canCancel => _acceptsCancel && !_importing;
 
   /// 开始一次迁移（已在跑、或主库已关 / 正在关时无操作，见 [canStart]）。结论落在 [outcome] / [error]，提交了就调
   /// [onCommitted]。
   Future<void> start() async {
     if (!canStart) return;
-    final String runId = 'gen4-${_nowMs()}';
+    final int startedAt = _nowMs();
+    final String runId = 'gen4-$startedAt';
     final Completer<void> finished = _finished = Completer<void>();
     _runId = runId;
     _phase = SrsGen4MigrationPhase.running;
     _progress = null;
     _outcome = null;
     _error = null;
+    _errorReportPath = null;
     _cancelRequested = false;
     _notify();
     _poll = Timer.periodic(pollInterval, (_) => _pollStatus());
     try {
-      // 主库的 profile ∪ 旧库里的（内核列，含孤儿 uid；读旧库的大表，后台 isolate）。列表读不到只记日志、按主库的
-      // 给：结论以 run 为准，真缺了哪个 profile 的配置，内核拦下并点名（missingCacheConfig），旧库不动。
-      List<String> legacy = const <String>[];
-      try {
-        legacy = await backend.legacyProfiles(directory);
-      } catch (e, stack) {
-        ErrorLogService.instance.log(
-          'SrsGen4Migration.legacyProfiles',
-          e,
-          stack,
-        );
+      final Future<bool> Function()? importLegacy = importLegacyMain;
+      if (importLegacy != null) {
+        _importing = true;
+        _notify();
+        try {
+          await importLegacy();
+        } finally {
+          _importing = false;
+        }
+        _notify();
+        // 导入期间有人叫停（关库前的静默 / 取消），或主库已开始关：不进迁移（迁移几十秒到几分钟，跑在正被关 / 换掉的
+        // 目录上）。导入已提交，目录停在「要迁移」这个完整状态。
+        if (_cancelRequested || !_databaseOpen()) {
+          _stopPolling();
+          _outcome = const SrsGen4MigrationOutcome(
+            verdict: SrsGen4MigrationVerdict.cancelled,
+          );
+          _phase = SrsGen4MigrationPhase.idle;
+          return;
+        }
       }
-      final Map<String, Map<String, Object?>> caches =
-          <String, Map<String, Object?>>{
-            for (final String uid in <String>{
-              ...await profileUids(),
-              ...legacy,
-            })
-              uid: srsCacheConfigFor(uid),
-          };
+      // 缓存配置全库一份（不依赖 profile）：旧库里每个 profile（含主库里没有的孤儿 uid）都用它，不用先列 profile。
       final SrsGen4MigrationOutcome o = await backend.run(
         directory,
-        caches: caches,
-        nowMs: _nowMs(),
+        cacheConfig: srsCacheConfig(),
+        nowMs: startedAt,
         runId: runId,
       );
       _stopPolling();
@@ -192,6 +215,7 @@ class SrsGen4MigrationController extends ChangeNotifier {
       _stopPolling();
       ErrorLogService.instance.log('SrsGen4Migration.run', e, stack);
       _error = e;
+      _errorReportPath = await _errorReportOf(startedAt);
       _phase = SrsGen4MigrationPhase.idle;
     } finally {
       _runId = null;
@@ -211,11 +235,12 @@ class SrsGen4MigrationController extends ChangeNotifier {
     await finished.future;
   }
 
-  /// 叫停正在跑的迁移（提交点之前有效；之后的结论是 [SrsGen4MigrationVerdict.cancelled]）。
+  /// 叫停正在跑的迁移（提交点之前有效；之后的结论是 [SrsGen4MigrationVerdict.cancelled]）。导入协议 1 主库表期间
+  /// 只记下请求（迁移还没开跑），导入一结束 [start] 据此不进迁移。
   void cancel() {
-    if (!canCancel) return;
+    if (!_acceptsCancel) return;
     _cancelRequested = true;
-    backend.cancel(directory, runId: _runId);
+    if (!_importing) backend.cancel(directory, runId: _runId);
     _notify();
   }
 
@@ -231,6 +256,24 @@ class SrsGen4MigrationController extends ChangeNotifier {
       // 进度只是显示：读不到就保留上一次的，结论以 run 的返回为准。
       ErrorLogService.instance.log('SrsGen4Migration.status', e, stack);
     }
+  }
+
+  /// 这一次（[startedAt]）出错时内核写下的错误报告的路径；没有、读不了或不是这一次的 = null。
+  Future<String?> _errorReportOf(int startedAt) async {
+    final String path = p.join(directory, SrsGen4Migration.reportFileName);
+    try {
+      final Object? report = jsonDecode(await File(path).readAsString());
+      if (report is Map<String, Object?> &&
+          report['verdict'] == 'error' &&
+          report['startedAtMs'] == startedAt) {
+        return path;
+      }
+    } on Object catch (e, stack) {
+      if (e is! PathNotFoundException) {
+        ErrorLogService.instance.log('SrsGen4Migration.errorReport', e, stack);
+      }
+    }
+    return null;
   }
 
   void _stopPolling() {
@@ -280,10 +323,7 @@ final Provider<SrsGen4MigrationController> srsGen4MigrationProvider =
         databaseOpen: () => app.isDatabaseOpen,
         databaseClosing: app.databaseCloseNotifier,
         databaseChanged: app,
-        profileUids: () async => <String>[
-          for (final ProfileRow row in await app.database.getAllProfiles())
-            if (row.uid case final String uid) uid,
-        ],
+        importLegacyMain: app.srsStorage.importLegacyMainDatabase,
         onCommitted: () async {
           await app.srsStorage.reopen();
           ref.invalidate(srsStorageProvider);

@@ -86,7 +86,7 @@ Future<Map<String, Object?>> _materialized(SrsDbStore s) async {
   final SrsDeckTree tree = await s.deckTree();
   final List<String> noteIds = (await s.entityIds(SrsEntityKind.note)).toList()
     ..sort();
-  final Map<String, SrsNoteView?> notes = await s.notes(noteIds);
+  final Map<String, SrsNoteView?> notes = await s.notesForTesting(noteIds);
   final Map<String, List<String>> dump = await dumpSrsState(s);
   String deckName(String? id) => id == null
       ? '-'
@@ -220,7 +220,7 @@ void main() {
       store: b,
       file: pkg,
       options: kFullOptions,
-      storeMedia: (String name, Uint8List bytes) async {
+      storeMedia: (String name, Uint8List bytes, String _) async {
         stored[name] = bytes;
         return name;
       },
@@ -303,7 +303,7 @@ void main() {
       store: a,
       file: edited,
       options: update,
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
     );
     expect(rep.notesUpdated, notes);
     expect(rep.notesAdded, 0);
@@ -317,7 +317,7 @@ void main() {
     );
 
     final SrsNoteTypeView basic = (await a.noteType(basicTypeId(a)))!;
-    final Map<String, SrsNoteView?> after = await a.notes(
+    final Map<String, SrsNoteView?> after = await a.notesForTesting(
       await a.entityIds(SrsEntityKind.note),
     );
     for (final SrsNoteView? n in after.values) {
@@ -339,7 +339,7 @@ void main() {
       store: a,
       file: edited,
       options: update,
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
     );
     expect(again.notesUpdated, 0);
     expect(again.notesSkipped, notes);
@@ -363,10 +363,16 @@ void main() {
     );
 
     test('排程内核文件到文件解 zstd，结果与旧格式包相同', () async {
-      final FushiFsrs? lib = FushiFsrs.tryLoad(
-        libraryPath: fushiFsrsPrebuiltPath(),
-      );
-      if (lib == null) fail('fushi_fsrs native library unavailable');
+      // 解码器跑在导入的后台 isolate 里：闭包只能带可发送的值（库路径），库在那个 isolate 里加载。
+      // FushiFsrs 持有 DynamicLibrary，捕获它的闭包发不进 isolate。
+      final String libPath = fushiFsrsPrebuiltPath();
+      bool zstdFile(String i, String o) =>
+          FfiFsrsEngine.zstdDecompressFile(
+            i,
+            o,
+            library: FushiFsrs.load(libraryPath: libPath),
+          ) ==
+          SrsZstdFileResult.ok;
       final Directory tmp = _tmp();
       final Uint8List col = legacyCollection();
       final File latest = File('${tmp.path}/latest.apkg')
@@ -385,26 +391,21 @@ void main() {
         store: x,
         file: latest,
         options: kFullOptions,
-        storeMedia: (String name, Uint8List b) async => name,
-        zstdDecompressFile: (String i, String o) =>
-            switch (FfiFsrsEngine.zstdDecompressFile(i, o, library: lib)) {
-              null => null,
-              SrsZstdFileResult.ok => true,
-              _ => false,
-            },
+        storeMedia: (String name, Uint8List b, String _) async => name,
+        zstdDecompressFile: zstdFile,
       );
       final SrsImportReport ry = await importAnkiPackageFile(
         store: y,
         file: legacy,
         options: kFullOptions,
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
       );
       expect(rx.latestFormat, isTrue);
       expect(rx.notesAdded, ry.notesAdded);
       expect(rx.notesAdded, greaterThan(0));
       expect(await _materialized(x), await _materialized(y));
 
-      // 截断的帧：数据非法（不是「内核不可用」）。
+      // 截断的帧：数据非法。
       final Uint8List frame = zstdRawFrame(col);
       final File bad = File('${tmp.path}/bad.apkg')
         ..writeAsBytesSync(
@@ -415,10 +416,8 @@ void main() {
           store: x,
           file: bad,
           options: kFullOptions,
-          storeMedia: (String name, Uint8List b) async => name,
-          zstdDecompressFile: (String i, String o) =>
-              FfiFsrsEngine.zstdDecompressFile(i, o, library: lib) ==
-              SrsZstdFileResult.ok,
+          storeMedia: (String name, Uint8List b, String _) async => name,
+          zstdDecompressFile: zstdFile,
         ),
         throwsA(
           isA<SrsImportException>().having(
@@ -430,7 +429,7 @@ void main() {
       );
     });
 
-    test('排程内核不可用：明确报 needsKernel，不留临时目录', () async {
+    test('zstd 帧解不开：明确报 corrupt，不留临时目录', () async {
       final Directory tmp = _tmp();
       final File f = File('${tmp.path}/latest.apkg')
         ..writeAsBytesSync(
@@ -441,14 +440,14 @@ void main() {
         importAnkiPackageFile(
           store: s,
           file: f,
-          storeMedia: (String name, Uint8List b) async => name,
-          zstdDecompressFile: (String i, String o) => null,
+          storeMedia: (String name, Uint8List b, String _) async => name,
+          zstdDecompressFile: (String i, String o) => false,
         ),
         throwsA(
           isA<SrsImportException>().having(
             (SrsImportException e) => e.code,
             'code',
-            SrsImportException.needsKernel,
+            SrsImportException.corrupt,
           ),
         ),
       );

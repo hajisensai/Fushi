@@ -7,7 +7,7 @@
 /// 抽取本身（按编码选封装、按进度判活、缓存）不住在互联层：生产实现是
 /// `interconnect_graphic_subtitle_export.dart`，app 与无头服务端都经
 /// `FushiSyncServer.graphicSubtitleTrackExporter` 注入同一份；没注入的 host 对该端点
-/// 回 501、能力位 `videoGraphicSubtitleTrack=false`，client 的时间表退回边播边记。
+/// 回 404 `not_available`（功能没装，端点表按功能声明回）、能力位 `videoGraphicSubtitleTrack=false`，client 的时间表退回边播边记。
 library;
 
 import 'dart:io';

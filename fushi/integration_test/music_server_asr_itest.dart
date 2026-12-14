@@ -34,6 +34,8 @@ import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
+import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
+    show appVideoSubtitleService;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_model_ports.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -45,10 +47,11 @@ import 'package:fushi_asr_core/asr_core.dart'
         AsrLanguage,
         AsrModelFile,
         AsrModelRole,
-        AsrModelStore,
-        ModelDownloadEvent;
+        AsrModelStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetProgress;
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -198,7 +201,10 @@ void main() {
         port
             .download(audioProfile: AsrAudioProfile.song)
             .listen(
-              (ModelDownloadEvent e) => downloaded.add(e.fileName),
+              (ModelAssetProgress e) {
+                final String? item = e.currentItem;
+                if (item != null) downloaded.add(item);
+              },
               onError: (Object e) {
                 downloadError = e;
                 downloadDone = true;
@@ -299,7 +305,7 @@ void main() {
         final AppVideoSubtitleTarget target =
             await MusicSubtitleTargets(
               database: db,
-              lyrics: appModel.musicLyrics,
+              lyrics: appModel.musicHost.musicLyrics,
             ).forRemoteTracks(
               tracks: <MusicRemoteAsrTrack>[
                 (item: item, audio: got.audio, staged: got.staged),

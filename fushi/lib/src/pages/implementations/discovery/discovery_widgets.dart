@@ -20,6 +20,9 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -27,8 +30,11 @@ import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 
+import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_media.dart'
+    show AppleDiscoveryPosterShelf;
 import 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 export 'package:fushi/src/pages/implementations/discovery/discovery_hero_carousel.dart';
 export 'package:fushi/src/pages/implementations/discovery/discovery_layout.dart';
 
@@ -233,7 +239,23 @@ class DiscoveryShelf extends StatelessWidget {
   final String? storageKey;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Apple：货架头 + 横滑海报条（桌面悬停两端出翻页箭头）。调用方给的
+    // [itemWidth] / [height] 是 M3E 色块档，Apple 按海报档自己定。
+    apple: (BuildContext context) => AppleDiscoveryPosterShelf(
+      title: title,
+      itemCount: itemCount,
+      itemBuilder: itemBuilder,
+      shape: shape,
+      titleMaxLines: titleMaxLines,
+      loading: loading,
+      trailing: trailing,
+      storageKey: storageKey,
+    ),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String? storage = storageKey;
     final Widget? trailingWidget = trailing;
@@ -335,7 +357,21 @@ class DiscoveryAiAcquireButton extends StatelessWidget {
   static const double _kLabelMinWidth = 600;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    // Apple（拍板点 8）：进导航栏 / 工具栏的玻璃按钮组，不用强调色胶囊——iOS 档
+    // 只画 ✦（文字进 tooltip / 无障碍标签），macOS 档写全称。
+    apple: (BuildContext context) => FushiIconButton(
+      icon: FushiIcons.ai,
+      tooltip: t.discovery_ai_acquire_label,
+      label: fushiAppleUsesMacMetrics(context)
+          ? t.discovery_ai_acquire_label
+          : null,
+      onTap: onPressed,
+    ),
+    material: _buildMaterialSkin,
+  );
+
+  Widget _buildMaterialSkin(BuildContext context) {
     if (MediaQuery.sizeOf(context).width < _kLabelMinWidth) {
       return FushiIconButtonControl.filledTonal(
         constraints: const BoxConstraints(

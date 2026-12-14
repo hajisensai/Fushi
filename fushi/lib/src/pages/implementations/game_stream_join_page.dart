@@ -9,16 +9,18 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/pages/implementations/game_stream_session_opener.dart';
 import 'package:fushi/src/sync/game_stream_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
-    show RemoteLookupDictionaryConfig;
+import 'package:fushi/src/sync/fushi_remote_lookup_client.dart'
+    show RemoteLookupDictionaryConfigFor;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// Android receiver entry point. The page intentionally accepts a repository
@@ -45,10 +47,9 @@ class GameStreamJoinPage extends StatefulWidget {
   final GameStreamVideoSettings Function() readSettings;
   final Future<void> Function(GameStreamVideoSettings settings) writeSettings;
 
-  /// 本机对每台 host 的词典选择（生产接 `AppModel.remoteLookupDictionaryConfigFor`），
+  /// 本机对每台 host 的词典选择（生产接 `DictionaryLookupService.remoteLookupDictionaryConfigFor`），
   /// 串流查词随请求发给 host，见 [openGameStreamSession]。
-  final RemoteLookupDictionaryConfig? Function(FushiClientUrl candidate)
-  dictionaryConfigFor;
+  final RemoteLookupDictionaryConfigFor dictionaryConfigFor;
 
   /// Lookup rail geometry stored on this device; null = defaults, unsaved.
   final GameStreamLookupLayout Function()? readLookupLayout;
@@ -84,11 +85,12 @@ class _GameStreamJoinPageState extends State<GameStreamJoinPage> {
     });
     try {
       // 每台 host 一次：同一台机器的多条地址只取组内最先可达的那条。
+      final HostIdentityBook<FushiClientUrl> book = await widget.repository
+          .getHostIdentityBook();
       final List<FushiClientUrl> peers =
           await resolveInterconnectPeerConnections(
-            (await widget.repository.getFushiClientUrls())
-                .where((FushiClientUrl peer) => peer.enabled)
-                .toList(),
+            book,
+            book.rows.where((FushiClientUrl peer) => peer.enabled).toList(),
           );
       for (final FushiClientUrl peer in peers) {
         final FushiGameStreamClient client = FushiGameStreamClient(
@@ -181,10 +183,11 @@ class _GameStreamJoinPageState extends State<GameStreamJoinPage> {
       appBar: FushiAppBar(
         title: Text(t.game_stream_join),
         actions: <Widget>[
-          FushiIconButtonControl(
+          FushiIconButton(
             tooltip: t.refresh,
-            onPressed: _loading || _joining ? null : _loadHosts,
-            icon: const FushiIcon(FushiIcons.refresh),
+            enabled: !(_loading || _joining),
+            onTap: _loading || _joining ? null : _loadHosts,
+            icon: FushiIcons.refresh,
           ),
         ],
       ),

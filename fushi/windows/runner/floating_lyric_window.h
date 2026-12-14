@@ -194,6 +194,22 @@ class FloatingLyricWindow {
   // window, so this is the only place the user can see either state.
   void SetVoiceState(bool replaying, bool recapturing, bool speaking,
                      bool auto_speak);
+  // 在正文窗底部闪一枚提示胶囊（拍板台 pr4413-mine-fail-closed-card：查词卡已关时
+  // 后台写卡失败）。|enter_ms| 淡入上移、停 |hold_ms|、|exit_ms| 淡出；0 = 瞬间到位
+  // （Dart 已按动效 token 与「减弱动态」算好）。点胶囊即提前淡出。窗口没显示时直接
+  // 丢弃——这一刻看不见的提示，过后再冒出来只会误导。新的一条顶掉旧的一条。
+  // |notice_id| 非 0 时点胶囊还会经 SetNoticeTapCallback 回报这个 id 一次（失败
+  // 胶囊上的「点按重试」）；0 = 点了只收起。
+  void FlashNotice(const std::wstring& text, uint32_t bg_color,
+                   uint32_t text_color, int enter_ms, int hold_ms,
+                   int exit_ms, int64_t notice_id);
+  // 用户点了带 id 的提示胶囊（见 FlashNotice）。
+  using NoticeTapCallback = std::function<void(int64_t notice_id)>;
+  void SetNoticeTapCallback(NoticeTapCallback callback) {
+    on_notice_tap_ = std::move(callback);
+  }
+  // OCR 游戏模式的识别是否被暂停（kGalOcr 槽表 toggleOcrPause 的高亮与字形）。
+  void SetOcrPaused(bool paused);
   void SetClickLookupEnabled(bool enabled);
   // 查词触发方式（Dart 偏好 `gal_hook_lookup_trigger`）：
   // 0 = 左键单击（默认，历史行为）/ 1 = 鼠标中键 / 2 = 鼠标侧键（XButton1/2）。
@@ -222,9 +238,11 @@ class FloatingLyricWindow {
   // 有声书悬浮字幕用 kAudiobook（上一句 / 播放暂停 / 下一句）。两者共用同一套富
   // 文本渲染面（换行、滚动、resize、穿透、点字锚定查词），只有按钮语义不同 ——
   // 这正是槽表按用途分表、而不是再复制一份窗口类的原因。
-  void SetToolbarProfile(hook_toolbar::Profile profile) {
-    toolbar_profile_ = profile;
-  }
+  //
+  // 运行中也能切（hook 浮窗在 kGalHook 与 kGalOcr 之间：OCR 游戏模式多两颗 OCR 键）：
+  // 槽数变了，窗口下限跟着变（[MinStripWidthDip]），比新下限窄的窗口就地加宽，再重排
+  // 正文、重摆工具条。
+  void SetToolbarProfile(hook_toolbar::Profile profile);
   hook_toolbar::Profile ToolbarProfile() const { return toolbar_profile_; }
 
   // Rich text-only mode used by the galgame Hook window: the strip draws the
@@ -351,6 +369,20 @@ class FloatingLyricWindow {
   // 台词浮窗可见期间挂着。
   void StartToolbarRevealPolling();
   void StopToolbarRevealPolling();
+
+  // ── 提示胶囊（见 FlashNotice）──────────────────────────────────────────
+  // 当前时刻胶囊的显隐进度（0 = 不可见，1 = 完全显示）。动画走完返回 -1。
+  float NoticeProgress(ULONGLONG now) const;
+  // 按当前阶段挂下一次重绘定时器：动画段逐帧、停留段一次跳到淡出开始。
+  void ScheduleNoticeTick(ULONGLONG now);
+  // 清掉提示并停表（Hide / 动画走完）。
+  void ClearNotice();
+  // 用户点了胶囊：从当前不透明度接着淡出。
+  void DismissNotice();
+  // 把胶囊画进当前 BeginDraw 区间，并记下命中矩形。
+  void DrawNotice(float width, float height);
+  // 客户区点 (x, y) 是否落在上一帧画出的胶囊上（点按收起、遮住台词不判字都用它）。
+  bool NoticeContains(float x, float y) const;
   void UpdateToolbarReveal();
   bool CursorInToolbarRevealZone() const;
   // 自动隐藏此刻是否生效。穿透态恒 false——工具条是那时屏幕上唯一还能点的东西
@@ -495,6 +527,8 @@ class FloatingLyricWindow {
   bool speaking_ = false;
   bool auto_speak_ = false;
   bool recapturing_ = false;
+  // OCR 识别暂停态（见 SetOcrPaused）。
+  bool ocr_paused_ = false;
   bool click_lookup_enabled_ = true;
   // 查词触发方式镜像（见 SetLookupTrigger）。
   int lookup_trigger_ = 0;
@@ -510,6 +544,20 @@ class FloatingLyricWindow {
   bool toolbar_reveal_poll_active_ = false;
   // 置顶守卫定时器是否已挂（BUG-2365）。
   bool topmost_guard_active_ = false;
+  // 提示胶囊（见 FlashNotice）。notice_text_ 为空 = 没有提示。时间点取
+  // GetTickCount64（ms）：notice_start_ms_ 起淡入，notice_exit_at_ms_ 起淡出。
+  std::wstring notice_text_;
+  uint32_t notice_bg_color_ = 0;
+  uint32_t notice_text_color_ = 0;
+  // 点胶囊要回报的 id（0 = 不回报）；回报一次即清零。
+  int64_t notice_id_ = 0;
+  ULONGLONG notice_start_ms_ = 0;
+  ULONGLONG notice_exit_at_ms_ = 0;
+  int notice_enter_ms_ = 0;
+  int notice_exit_ms_ = 0;
+  // 上一帧画出的胶囊矩形（客户区物理 px），WM_LBUTTONDOWN 据此判「点了胶囊」。
+  bool notice_rect_valid_ = false;
+  D2D1_RECT_F notice_rect_ = {0, 0, 0, 0};
   // 置顶守卫的 Z 序天花板取值口（见 SetTopmostCeilingProvider）。
   std::function<HWND()> topmost_ceiling_;
   // 穿透态下文字行盒是否仍接鼠标（见 SetPassThroughBlocksMouse）。
@@ -645,6 +693,7 @@ class FloatingLyricWindow {
   LookupCallback on_lookup_;
   ContextLookupCallback on_context_lookup_;
   ControlCallback on_control_;
+  NoticeTapCallback on_notice_tap_;
   LockCallback on_lock_;
   PassThroughCallback on_pass_through_;
   BoundsCallback on_bounds_;

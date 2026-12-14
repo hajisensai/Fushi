@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_continue_watching.dart';
+import 'package:fushi/src/sync/remote_video_client.dart' show RemoteVideoSource;
 import 'package:fushi/src/pages/implementations/home_nav_peek.dart'
     show VideoNavPeekItem, planVideoNavPeek;
 import 'package:fushi_core/fushi_core.dart'
@@ -15,9 +16,13 @@ import 'package:fushi_core/fushi_core.dart'
         MediaKind,
         VideoBookRow,
         VideoBooksCompanion,
-        VideoMetadataWorksCompanion;
+        VideoMetadataWorksCompanion,
+        StoredPath,
+        rootRegistry;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
+
+import '../../helpers/video_progress_seed.dart';
 
 /// BUG-5330：侧栏视频速览说「还没有可继续的」，同屏视频首页首屏却有
 /// 「☁ 下一集 · 第 1 集」（目标集只在互联 host 上）。两处现在都走
@@ -42,10 +47,9 @@ VideoBookRow _local(
 }) => VideoBookRow(
   bookUid: uid,
   title: uid,
-  videoPath: '/videos/$uid.mkv',
+  videoPath: rootRegistry.toStored('/videos/$uid.mkv'),
   lastPositionMs: positionMs,
   currentEpisode: 0,
-  delayMs: 0,
   lastPlayedAt: lastPlayedAt,
   completedAt: completedAt,
 );
@@ -77,7 +81,6 @@ VideoContinueInputs _inputs({
   sortIndexByUid: sortIndexByUid,
   watchAtByUid: const <String, DateTime>{},
   legacyWatchAtByTitle: const <String, DateTime>{},
-  durationMsOf: (String _) => null,
   excludedUids: excludedUids,
 );
 
@@ -257,7 +260,9 @@ void main() {
     final VideoContinueShare share = VideoContinueShare();
     final Object pageA = Object();
     final Object pageB = Object();
-    share.publishRemote(pageA, <RemoteVideoInfo>[_remote('x')], null);
+    share.publishRemote(pageA, <RemoteVideoInfo>[
+      _remote('x'),
+    ], const <String, RemoteVideoSource>{});
     // 别的页面 dispose 不清 A 发布的清单。
     share.clearOwner(pageB);
     expect(share.remoteVideos, isNotNull);
@@ -279,11 +284,12 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(uid),
-          videoPath: Value<String>('/videos/$uid.mkv'),
-          lastPositionMs: const Value<int>(1000),
-          lastPlayedAt: const Value<int?>(5000),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/videos/$uid.mkv'),
+          ),
         ),
       );
+      await seedVideoProgress(db, uid, positionMs: 1000, playedAt: 5000);
       await db.addToCollection(id, MediaKind.video, uid);
       return id;
     }
@@ -314,9 +320,7 @@ void main() {
         db,
         listBooks: db.allVideoBooks,
       );
-      final VideoContinueInputs inputs = library.inputs(
-        durationMsOf: (String _) => null,
-      );
+      final VideoContinueInputs inputs = library.inputs();
       final List<VideoContinueCandidate> candidates =
           selectVideoContinueCandidates(
             local: library.books,

@@ -12,7 +12,6 @@ import java.util.Map;
 
 import app.fushi.reader.constants.ChannelNames;
 import app.fushi.reader.constants.PreferenceKeys;
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -44,22 +43,21 @@ public final class NotificationChannelNames {
     }
 
     /** 主引擎上注册 {@link ChannelNames#NOTIFICATION_CHANNELS}。 */
-    public static void registerWith(@NonNull FlutterEngine engine, @NonNull Context context) {
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull Context context) {
         final Context appContext = context.getApplicationContext();
-        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.NOTIFICATION_CHANNELS)
-                .setMethodCallHandler((call, result) -> {
-                    if (!METHOD_SYNC.equals(call.method)) {
-                        result.notImplemented();
-                        return;
-                    }
-                    Object args = call.arguments;
-                    if (!(args instanceof Map)) {
-                        result.error("bad_args", "expected {channelId: name}", null);
-                        return;
-                    }
-                    result.success(apply(appContext, (Map<?, ?>) args));
-                });
+        return (call, result) -> {
+            if (!METHOD_SYNC.equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
+            Object args = call.arguments;
+            if (!(args instanceof Map)) {
+                result.error("bad_args", "expected {channelId: name}", null);
+                return;
+            }
+            result.success(apply(appContext, (Map<?, ?>) args));
+        };
     }
 
     /**

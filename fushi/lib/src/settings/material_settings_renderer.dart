@@ -5,6 +5,7 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_preview_tabs_layout.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_kit.dart';
@@ -17,6 +18,8 @@ import 'package:fushi/src/settings/settings_page_reset.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show fushiPageTitleTextStyle;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -122,6 +125,7 @@ class MaterialSettingsRenderer implements SettingsRenderer {
   /// Android 16「设置」首页的分类列表（不含滚动容器）：每组一个分段分组列表，
   /// 行 = 单色图标 + 标题（不显示摘要，用户 2026-10-04），点进去 push 详情页。
   /// 设置主页的窄屏布局把它放进带大标题顶栏的滚动视图。
+  @override
   Widget buildDestinationGroups({
     required SettingsContext settingsContext,
     required List<SettingsDestination> destinations,
@@ -198,9 +202,10 @@ class MaterialSettingsRenderer implements SettingsRenderer {
       leadingIcon: destination.icon,
       leadingTone: settingsIconToneFor(destination.id),
       showBack: showBack,
-      sections: settingsJumpSections(
-        destination.visibleSections(settingsContext),
-      ),
+      // 带页签的页由页签分页，不再叠一条分组跳转条。
+      sections: destination.tabs.isNotEmpty
+          ? const <(String, String)>[]
+          : settingsJumpSections(destination.visibleSections(settingsContext)),
       // 搜索只在 push 出来的子页（宽屏主从的搜索在左栏）；「恢复本页默认」溢出
       // 菜单两种入口都有，本页没有声明了默认值的项时不出现。
       actions: <Widget>[
@@ -222,7 +227,25 @@ class MaterialSettingsRenderer implements SettingsRenderer {
             BuildContext context,
             ScrollController controller,
             SettingsSectionSpy spy,
-          ) => destination.fillsViewport(settingsContext)
+          ) => destination.hasPreviewLayout
+          // 页签 + 实时预览版面（SettingsDestination.tabs / preview）：版面让开页头、
+          // 自排页签条与预览窗，每页的设置列表仍是本渲染器的 schema 详情。
+          ? SettingsPreviewTabsLayout(
+              settingsContext: settingsContext,
+              destination: destination,
+              listBuilder: (BuildContext _, SettingsDestination page) =>
+                  _detailBody(
+                    settingsContext: settingsContext,
+                    destination: page,
+                    scrollController: null,
+                    sectionSpy: null,
+                    inlineHeader: false,
+                    shrinkWrap: false,
+                    insetHorizontally: true,
+                    consumeShellInset: true,
+                  ),
+            )
+          : destination.fillsViewport(settingsContext)
           // 正文自管滚动（见 SettingsDestination.bodyFillsViewport）：只给水平
           // 内边距与顶部一点呼吸，正文占满剩余视口（吸顶工具区 / 两栏导航 /
           // 粘性分组标题都靠这一点）；底部安全区由正文自己的滚动视图负责。
@@ -307,8 +330,7 @@ class MaterialSettingsRenderer implements SettingsRenderer {
     // insetHorizontally:false (it applies its own widePrimaryPadding /
     // narrowPadding), so its schema-projected sub-pages line up with the
     // pane's bespoke 导航 / 有声书 sub-pages instead of double-indenting and
-    // rendering narrower (TODO-1321). Mirrors the Cupertino renderer, whose
-    // detail body never owns a horizontal inset.
+    // rendering narrower (TODO-1321).
     final EdgeInsets horizontal = insetHorizontally
         ? detailHorizontalInsets(tokens)
         : EdgeInsets.zero;
@@ -359,11 +381,13 @@ class MaterialSettingsRenderer implements SettingsRenderer {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
+              // 详情窗格的页名：叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
               Text(
                 destination.title,
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  color: theme.colorScheme.onSurface,
-                  fontWeight: FontWeight.w400,
+                style: fushiPageTitleTextStyle(
+                  context,
+                  (theme.textTheme.headlineMedium ?? const TextStyle())
+                      .copyWith(fontWeight: FontWeight.w400),
                 ),
               ),
               if (destination.summary?.isNotEmpty ?? false)

@@ -5,6 +5,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_devices.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:test/test.dart';
 
 import 'support/srs_sync2_peers.dart';
@@ -23,6 +24,7 @@ void main() {
       core: storage.core,
       profileUid: kProfile,
       deviceId: id,
+      engine: FfiFsrsEngine.create(),
     );
   }
 

@@ -7,6 +7,8 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/app_model_init_source.dart';
+
 /// 全局「远程查词」并入每台 host 的「用这台服务器查词典」（用户拍板 2026-11-09）的
 /// 一次性迁移：[PreferencesRepository.settleRemoteLookupHostSwitches]。
 ///
@@ -36,7 +38,7 @@ void main() {
   });
 
   Future<Set<String>> lookupHosts() async =>
-      remoteDictionaryLookupHostIdsOf(await sync.getFushiClientUrls());
+      remoteDictionaryLookupHostIdsOf(await sync.getHostIdentityBook());
 
   test('global switch never set (default off) + paired hosts ⇒ all host '
       'switches turned off once', () async {
@@ -127,9 +129,9 @@ void main() {
     );
     // 导入设置的恢复（`_clearInstallScopedPrefs`）：删掉全部安装级键，随设置走的
     // 存量全局键与配对列表留着；之后是新进程。
-    await (db.delete(
-      db.preferences,
-    )..where((t) => t.key.isIn(SyncRepository.installScopedPrefKeys))).go();
+    await (db.delete(db.preferences)
+          ..where((t) => t.key.isIn(SyncRepository.installScopedPrefKeys.keys)))
+        .go();
     final PreferencesRepository restored = PreferencesRepository(db);
     await restored.loadFromDb();
     expect(
@@ -168,30 +170,29 @@ void main() {
     final String appModel = File(
       'lib/src/models/app_model.dart',
     ).readAsStringSync();
-    final int popupInit = appModel.indexOf(
-      'Future<void> initialiseForDictionaryPopup() async',
-    );
-    expect(popupInit, greaterThan(0));
-    final String popupInitBody = appModel.substring(
-      popupInit,
-      appModel.indexOf('Future<void> refreshPrefCache()', popupInit),
+    // 入口经 _runInitialisation 委托给步骤体；逐跳核对后只看真正跑的那份步骤。
+    final String popupInitBody = appModelInitSteps(
+      appModel,
+      AppModelInitEntry.dictionaryPopup,
     );
     expect(popupInitBody, contains('settleRemoteLookupHostSwitches('));
     expect(
       popupInitBody,
-      contains(
-        '_remoteDictionaryReachability.probe = _probeRemoteDictionaryHost',
-      ),
+      contains('dictionaryLookup.attachPopupReachabilityProbe()'),
+    );
+    expect(
+      File('lib/src/models/dictionary_lookup_service.dart').readAsStringSync(),
+      contains('_reachability.probe = _probeRemoteDictionaryHost'),
     );
   });
 
   test('marker is install-scoped (not synced, not in profile snapshots)', () {
     expect(
-      SyncRepository.installScopedPrefKeys,
+      SyncRepository.installScopedPrefKeys.keys,
       contains(PreferencesRepository.remoteLookupHostSwitchesMigratedKey),
     );
     expect(
-      SyncRepository.deviceLocalPrefKeys,
+      SyncRepository.deviceLocalPrefKeys.keys,
       contains(PreferencesRepository.remoteLookupHostSwitchesMigratedKey),
     );
   });

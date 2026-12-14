@@ -2,8 +2,11 @@
 // 牌组 / 笔记搜索 / 一条笔记 / 统计只读；冲突中心（被扣住的删除、被覆盖的标志、重复笔记）
 // 调冲突中心页同一组 store 方法。真 SrsDbStore（内存主库 + 临时 srs.db），同步 v2 的两台设备
 // 经内存位置同步。
+import 'dart:async';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -27,7 +30,7 @@ Future<Object?> _call(
     if (route.method != method) continue;
     final Map<String, String>? params = route.match(path);
     if (params == null) continue;
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -86,17 +89,13 @@ class _TwoDevices {
   }
 }
 
-List<CtlRoute> _routesFor(
-  SrsDbStore? store, {
-  bool Function()? enabled,
-  void Function()? changed,
-}) => buildSrsCtlRoutesFor(
-  SrsCtlDeps(
-    store: () async => store,
-    moduleEnabled: enabled ?? () => true,
-    changed: changed ?? () {},
-  ),
-);
+List<CtlRoute> _routesFor(SrsDbStore? store, {bool Function()? enabled}) =>
+    buildSrsCtlRoutesFor(
+      SrsCtlDeps(
+        store: () async => store,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => enabled?.call() ?? true),
+      ),
+    );
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -125,8 +124,7 @@ void main() {
       final List<CtlRoute> routes = buildSrsCtlRoutesFor(
         SrsCtlDeps(
           store: () async => null,
-          moduleEnabled: () => false,
-          changed: () {},
+          gates: OpGates.fake(moduleOn: (ModuleId _) => false),
           libraryDir: () {
             dirAsked = true;
             return 'D:/lib';
@@ -262,14 +260,25 @@ void main() {
 
     setUp(() async {
       (db, store) = await openSrsTestStore();
+      // 写后不通知界面：库自己发变更事件（本机写入）。
       changed = 0;
-      routes = _routesFor(store, changed: () => changed++);
+      final StreamSubscription<SrsStoreChange> changes = store.changes.listen((
+        SrsStoreChange c,
+      ) {
+        if (c.needsPush) changed++;
+      });
+      addTearDown(changes.cancel);
+      routes = _routesFor(store);
     });
     tearDown(() => db.close());
 
     test('conflicts 列出建议；merge 后被吸收的删除、复习历史并入、建议消失', () async {
       final String keep = await _addNote(store, '雪', 'ゆき');
-      final String other = await _addNote(store, '雪', 'ゆき');
+      // 合并建议只认两台设备并发制的同词笔记（BUG-6135）：另一条在另一台设备上离线建。
+      final String other = await srsOnPeerDevice(
+        store,
+        (SrsDbStore peer) => _addNote(peer, '雪', 'ゆき'),
+      );
       final String keepCard = (await store.cardsOfNote(keep)).first.id;
       await store.answer(keepCard, 3);
       await store.answer((await store.cardsOfNote(other)).first.id, 1);
@@ -316,7 +325,8 @@ void main() {
               ))!
               as Map<String, Object?>;
       expect(r['linkedCards'], 1);
-      expect(changed, 1);
+      await pumpEventQueue();
+      expect(changed, greaterThan(0));
       final SrsNoteView? absorbed = await store.note(other);
       expect(absorbed == null || absorbed.deletedAt != null, isTrue);
       expect((await store.history(keepCard)).effective, hasLength(2));
@@ -329,7 +339,10 @@ void main() {
 
     test('dismiss：少于两条 400；标记后建议消失、两条都在', () async {
       final String a = await _addNote(store, '雨', 'あめ');
-      final String b = await _addNote(store, '雨', 'あめ');
+      final String b = await srsOnPeerDevice(
+        store,
+        (SrsDbStore peer) => _addNote(peer, '雨', 'あめ'),
+      );
       await expectLater(
         _call(
           routes,

@@ -8,8 +8,8 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 头 JSON 的长度上限（带全部文件索引，大游戏也就几 MB；超过视为不是 asar）。
 const int kAsarMaxHeaderJsonBytes = 64 * 1024 * 1024;
@@ -98,7 +98,7 @@ class AsarArchive {
 
   /// [openSync] 放到后台 isolate（头 JSON 可达数 MB，不在 UI isolate 上解析）。
   static Future<AsarArchive?> open(String asarPath) =>
-      Isolate.run(() => openSync(asarPath));
+      runIsolateWithRoots(() => openSync(asarPath));
 
   /// 按包内相对路径（`/` 或 `\` 分隔）找文件成员；不存在 / 是目录 / 是链接 /
   /// 字段不合法 / 越界返回 null。

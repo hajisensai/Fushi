@@ -155,7 +155,7 @@ void main() {
         bookKey: 'Ajin 01',
         title: 'Ajin 01',
         epubPath: '/books/ajin01.cbz',
-        extractDir: '/books/ajin01',
+        extractDir: rootRegistry.toStored('/books/ajin01'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -201,7 +201,7 @@ void main() {
     );
     expect(season?.type, TrackingMediaType.remoteSeries);
     expect(season?.key, _season);
-    expect(season?.title, 'Frieren S1');
+    expect(season?.title, 'Frieren S01');
     expect(
       index.seriesOf(
         TrackingMediaType.remoteVideo.value,

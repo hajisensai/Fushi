@@ -1,17 +1,21 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/local_audio_manager.dart';
+import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/models/local_audio_source_pref.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
+import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
@@ -20,6 +24,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'fake_asset_store.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
+
+/// 在 [dir] 写一本能装载的词典目录：装载必需的三组文件（kDictionaryRequiredFileGroups）都在，
+/// 同步按文件判「本机有没有这本」，只写 index.json 会被当成文件缺失（只剩元数据）。
+void _writeLoadableDictionary(String dir, {String indexJson = '{}'}) {
+  Directory(dir).createSync(recursive: true);
+  File('$dir/index.json').writeAsStringSync(indexJson);
+  File('$dir/blobs.bin').writeAsBytesSync(<int>[1, 2, 3]);
+  File('$dir/key.index').writeAsBytesSync(<int>[4, 5]);
+}
 
 /// Minimal [SyncBackend] test double: asset-store methods delegate to a shared
 /// in-memory [FakeAssetStore]; book-folder/metadata methods are stubbed only as
@@ -178,12 +191,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: dictRoot,
   audioDatabaseRoot: audioRoot,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: true,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.dictionaries},
 );
 
 void main() {
@@ -219,10 +227,10 @@ void main() {
       );
       final Directory srcDictRoot = Directory('${work.path}/src_dicts')
         ..createSync();
-      Directory('${srcDictRoot.path}/testdict').createSync(recursive: true);
-      File(
-        '${srcDictRoot.path}/testdict/index.json',
-      ).writeAsStringSync('{"title":"testdict"}');
+      _writeLoadableDictionary(
+        '${srcDictRoot.path}/testdict',
+        indexJson: '{"title":"testdict"}',
+      );
 
       final SyncRunReport pushReport = SyncRunReport();
       await _orchestrator(
@@ -285,8 +293,7 @@ void main() {
       ),
     );
     final Directory dictRoot = Directory('${work.path}/dicts')..createSync();
-    Directory('${dictRoot.path}/progdict').createSync(recursive: true);
-    File('${dictRoot.path}/progdict/index.json').writeAsStringSync('{}');
+    _writeLoadableDictionary('${dictRoot.path}/progdict');
 
     final List<SyncProgress> events = <SyncProgress>[];
     final orchestrator = SyncOrchestrator(
@@ -295,12 +302,10 @@ void main() {
       dictionaryResourceRoot: dictRoot,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: true,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.dictionaries,
+      },
       onProgress: events.add,
     );
     await orchestrator.syncDictionaries(
@@ -343,8 +348,7 @@ void main() {
       ),
     );
     final Directory dictRoot = Directory('${work.path}/dicts')..createSync();
-    Directory('${dictRoot.path}/shared').createSync(recursive: true);
-    File('${dictRoot.path}/shared/index.json').writeAsStringSync('{}');
+    _writeLoadableDictionary('${dictRoot.path}/shared');
 
     // First run pushes; second run on the same DB must be a no-op (present
     // on both sides → neither exported again nor imported).
@@ -389,12 +393,10 @@ void main() {
             dictionaryResourceRoot: tmp,
             audioDatabaseRoot: audioRoot,
             tempDir: tmp,
-            syncStats: false,
-            syncAudioBookPosition: false,
-            syncContent: false,
-            syncMangaContent: false,
-            syncAudioBookFiles: true,
-            syncDictionary: false,
+            enabled: const <SyncToggle>{
+              SyncToggle.favorites,
+              SyncToggle.audiobookFiles,
+            },
           );
 
       // ── Source device: book keyed by title + its audiobook/srt/cues/files ──
@@ -405,7 +407,7 @@ void main() {
           bookKey: 'MyBook',
           title: 'MyBook',
           epubPath: '/fake/mybook.epub',
-          extractDir: '/fake/extract',
+          extractDir: rootRegistry.toStored('/fake/extract'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -418,19 +420,23 @@ void main() {
       await srcDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: srcKey,
-          audioRoot: Value(srcAudioRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioRoot: Value(rootRegistry.toStored(srcAudioRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
-          alignmentPath: align.path,
+          alignmentPath: rootRegistry.toStored(align.path),
         ),
       );
       await srcDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'srt-$srcKey',
+          uid: 'srtbook_epub_$srcKey',
           title: 'MyBook',
-          audioRoot: Value(srcAudioRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
-          srtPath: align.path,
+          audioRoot: Value(rootRegistry.toStored(srcAudioRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
+          srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value(srcKey),
         ),
@@ -462,7 +468,7 @@ void main() {
           bookKey: 'MyBook',
           title: 'MyBook',
           epubPath: '/fake/mybook.epub',
-          extractDir: '/fake/extract2',
+          extractDir: rootRegistry.toStored('/fake/extract2'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 2,
@@ -530,10 +536,10 @@ void main() {
       );
       final Directory srcRoot = Directory('${work.path}/src_$tag')
         ..createSync();
-      Directory('${srcRoot.path}/remoteonly').createSync(recursive: true);
-      File(
-        '${srcRoot.path}/remoteonly/index.json',
-      ).writeAsStringSync('{"title":"remoteonly"}');
+      _writeLoadableDictionary(
+        '${srcRoot.path}/remoteonly',
+        indexJson: '{"title":"remoteonly"}',
+      );
       await _orchestrator(
         srcDb,
         backend,
@@ -553,10 +559,10 @@ void main() {
           collapsedLanguagesJson: const Value('[]'),
         ),
       );
-      Directory('${localDictRoot.path}/localonly').createSync(recursive: true);
-      File(
-        '${localDictRoot.path}/localonly/index.json',
-      ).writeAsStringSync('{"title":"localonly"}');
+      _writeLoadableDictionary(
+        '${localDictRoot.path}/localonly',
+        indexJson: '{"title":"localonly"}',
+      );
       return _orchestrator(localDb, backend, localDictRoot, tmp, tmp);
     }
 
@@ -649,12 +655,10 @@ void main() {
         dictionaryResourceRoot: dictRoot,
         audioDatabaseRoot: tmp,
         tempDir: tmp,
-        syncStats: false,
-        syncAudioBookPosition: false,
-        syncContent: false,
-        syncMangaContent: false,
-        syncAudioBookFiles: false,
-        syncDictionary: true,
+        enabled: const <SyncToggle>{
+          SyncToggle.favorites,
+          SyncToggle.dictionaries,
+        },
         onProgress: events.add,
       ).syncDictionaries(SyncRunReport(), direction: SyncAssetDirection.upload);
 
@@ -709,12 +713,7 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
       localAudioEntries: entries,
       onLocalAudioImported: onImported,
     );
@@ -893,12 +892,10 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: audioRoot,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: true,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.audiobookFiles,
+      },
       onProgress: events.add,
     );
 
@@ -908,7 +905,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: '/fake/$title.epub',
-          extractDir: '/fake/$title',
+          extractDir: rootRegistry.toStored('/fake/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -929,19 +926,23 @@ void main() {
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: key,
-          audioRoot: Value(audioRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
-          alignmentPath: align.path,
+          alignmentPath: rootRegistry.toStored(align.path),
         ),
       );
       await db.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'srt-$key',
+          uid: 'srtbook_epub_$key',
           title: key,
-          audioRoot: Value(audioRoot.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
-          srtPath: align.path,
+          audioRoot: Value(rootRegistry.toStored(audioRoot.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
+          srtPath: rootRegistry.toStored(align.path),
           importedAt: 1,
           bookKey: Value(key),
         ),
@@ -1108,6 +1109,104 @@ void main() {
     });
   });
 
+  for (final bool useSnapshot in <bool>[false, true]) {
+    test('cloud book recovery restores only a missing, unambiguous local book '
+        '(snapshot: $useSnapshot)', () async {
+      final FakeAssetStore store = FakeAssetStore();
+      final _CloudRecoveryBackend backend = _CloudRecoveryBackend(
+        store,
+        useSnapshot: useSnapshot,
+      );
+      final Directory temp = Directory('${work.path}/tmp')..createSync();
+      EpubStorage.debugBaseDirectoryOverride = work.path;
+      addTearDown(() => EpubStorage.debugBaseDirectoryOverride = null);
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+
+      const List<int> page = <int>[0xFF, 0xD8, 0xFF, 0x01];
+      final List<int> manifest = utf8.encode(
+        '{"pages":[{"url":"pages/1.jpg","width":800,"height":1200,'
+        '"blocks":[]}]}',
+      );
+      final Archive archive = Archive()
+        ..addFile(ArchiveFile('manga.json', manifest.length, manifest))
+        ..addFile(ArchiveFile('pages/1.jpg', page.length, page));
+      final File package = File('${work.path}/book.zip')
+        ..writeAsBytesSync(ZipEncoder().encode(archive)!);
+
+      const String missingTitle = 'Missing book';
+      const String ambiguousTitle = 'Ambiguous book';
+      const String remoteOnlyTitle = 'Remote-only book';
+      for (final String title in <String>[missingTitle, ambiguousTitle]) {
+        await db.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: title,
+            title: title,
+            epubPath: 'manga.json',
+            extractDir: rootRegistry.toStored(
+              '${work.path}/fushi_books/$title',
+            ),
+            chapterCount: 1,
+            chaptersJson: '[]',
+            importedAt: 1,
+            format: Value(BookFormat.manga.dbValue),
+          ),
+        );
+      }
+      for (final String title in <String>[
+        missingTitle,
+        ambiguousTitle,
+        remoteOnlyTitle,
+      ]) {
+        final String folder = await store.ensureFolder('root', title);
+        await store.putAsset(folder, '$title.manga.zip', package);
+        if (title == ambiguousTitle) {
+          await store.putAsset(folder, '$title.epub', package);
+        }
+      }
+
+      final EpubBookRow before = (await db.getEpubBook(missingTitle))!;
+      // 漫画卷的进度在本地卷那一章的状态上（设计 §3.9）。
+      await db.saveMangaChapterState(
+        bookUid: before.uid,
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 9,
+      );
+
+      final SyncRunReport report = await _orchestrator(
+        db,
+        backend,
+        temp,
+        temp,
+        temp,
+      ).run();
+
+      expect(report.booksRecovered, 1, reason: '${report.errors}');
+      expect(report.booksImported, 0);
+      expect(backend.downloadedAssets, <String>[
+        'root/$missingTitle/$missingTitle.manga.zip',
+      ]);
+      expect(
+        await File(
+          '${rootRegistry.resolve(before.extractDir!)}/pages/1.jpg',
+        ).readAsBytes(),
+        page,
+      );
+      final EpubBookRow after = (await db.getEpubBook(missingTitle))!;
+      expect(after.uid, before.uid);
+      expect(after.extractDir, before.extractDir);
+      expect((await db.getBookPosition(before.uid))?.sectionIndex, 9);
+      expect(await db.getEpubBook(remoteOnlyTitle), isNull);
+      final EpubBookRow ambiguous = (await db.getEpubBook(ambiguousTitle))!;
+      expect(
+        await Directory(
+          rootRegistry.localPathOrEmpty(ambiguous.extractDir),
+        ).exists(),
+        isFalse,
+      );
+    });
+  }
+
   group('sync cooldown timestamp lifecycle (TODO-1332)', () {
     test(
       'run() records the cooldown timestamp only after a full sweep completes',
@@ -1146,12 +1245,21 @@ void main() {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
 
-      await expectLater(
-        _orchestrator(db, backend, tmp, tmp, tmp).run(),
-        throwsA(isA<StateError>()),
+      // 词典阶段没跑完：错误记进报告（其余阶段照跑，不因它整轮到不了）……
+      final SyncRunReport report = await _orchestrator(
+        db,
+        backend,
+        tmp,
+        tmp,
+        tmp,
+      ).run();
+      expect(
+        report.errors.where((String e) => e.startsWith('dictionaries: ')),
+        hasLength(1),
+        reason: '${report.errors}',
       );
 
-      // 中断态被丢弃：lastSyncMs 未写 -> 下次 app-open 自动同步重新整轮重试。
+      // ……但这一轮不算跑完：lastSyncMs 未写 -> 下次 app-open 自动同步重新整轮重试。
       expect(
         await SyncRepository(db).getLastSyncMs(SyncChannelScope.unscoped),
         isNull,
@@ -1161,6 +1269,50 @@ void main() {
   });
 }
 
+class _CloudRecoveryBackend extends FakeSyncBackend
+    implements RemoteListingCapable {
+  _CloudRecoveryBackend(super.store, {required this.useSnapshot});
+  final bool useSnapshot;
+  final List<String> downloadedAssets = <String>[];
+
+  @override
+  Future<List<SyncFileRef>> listBooks(String rootFolderId) async =>
+      <SyncFileRef>[
+        for (final AssetEntry entry in await listChildren(rootFolderId))
+          if (entry.isFolder) SyncFileRef(id: entry.id, name: entry.name),
+      ];
+
+  @override
+  Future<RemoteListingSnapshot?> snapshotListing(String rootFolderId) async {
+    if (!useSnapshot) return null;
+    return RemoteListingSnapshot(<String, List<AssetEntry>>{
+      for (final SyncFileRef folder in await listBooks(rootFolderId))
+        folder.name: await listChildren(folder.id),
+    });
+  }
+
+  @override
+  Future<SyncFileTrio> listSyncFiles(String folderId) async =>
+      const SyncFileTrio();
+
+  @override
+  Future<void> updateProgressFile({
+    required String folderId,
+    required String? fileId,
+    required TtuProgress progress,
+  }) async {}
+
+  @override
+  Future<void> getAsset(
+    String assetId,
+    File destination, {
+    void Function(double progress)? onProgress,
+  }) {
+    downloadedAssets.add(assetId);
+    return super.getAsset(assetId, destination, onProgress: onProgress);
+  }
+}
+
 /// [FakeSyncBackend] 变体（TODO-1332 测试）：在词典阶段 [ensureNamespace] 抛出，
 /// 模拟整轮 sweep 在书阶段之后被中断（异常 / app 退出 / 进程被杀）。用于验证
 /// 被中断的 sweep 绝不记录同步冷却时间戳，故下次 app-open 会重新整轮重试。
@@ -1168,9 +1320,10 @@ class _InterruptDuringDictBackend extends FakeSyncBackend {
   _InterruptDuringDictBackend(super.store);
 
   @override
-  Future<String> ensureNamespace(String name) async => throw StateError(
-    'sweep interrupted during dictionary phase (TODO-1332 test)',
-  );
+  Future<String> ensureNamespace(String name) async =>
+      throw const FileSystemException(
+        'sweep interrupted during dictionary phase (TODO-1332 test)',
+      );
 }
 
 /// [FakeSyncBackend] 变体（DRXb43v3fA / y3tzvcnrPU）：记下有声书阶段碰远端的次数。

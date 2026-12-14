@@ -6,6 +6,7 @@ import 'package:bonsoir/bonsoir.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/lan_discovery_service.dart';
 import 'package:fushi/src/sync/mdns_fallback.dart';
+import '../helpers/real_until.dart';
 
 /// Builds a *resolved* [BonsoirService] for the mapper tests. Uses
 /// [BonsoirService.ignoreNorms] so the supplied name/attributes are preserved
@@ -466,10 +467,10 @@ void main() {
 /// startDiscovery() lists real network interfaces before it initialises, so
 /// wait for the fake to see initialize() rather than draining microtasks once.
 Future<void> _untilInitializing(_FakeDiscovery fake) async {
-  for (int i = 0; i < 400 && !fake.initializeCalled; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(fake.initializeCalled, isTrue, reason: 'initialize() never started');
+  await untilReal(
+    () => fake.initializeCalled,
+    what: 'initialize() never started',
+  );
 }
 
 /// Mirrors bonsoir_linux: [stop] before a successful [initialize] is an error.

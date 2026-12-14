@@ -13,7 +13,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
@@ -69,7 +68,7 @@ Future<bool> looksLikeImageArchiveInBackground(
 /// 只收字符串参数的独立函数：[Isolate.run] 的闭包不会连带捕获调用方作用域里的
 /// 不可发送对象（数据库句柄）。
 Future<bool> _looksLikeImageArchiveInIsolate(String archivePath) =>
-    Isolate.run<bool>(
+    runIsolateWithRoots<bool>(
       () => MangaArchiveImporter.looksLikeImageArchive(archivePath),
       debugName: 'manga-archive-probe',
     );
@@ -77,7 +76,7 @@ Future<bool> _looksLikeImageArchiveInIsolate(String archivePath) =>
 Future<String?> _imageEpubRejectionInIsolate(
   String archivePath,
   String? probeDir,
-) => Isolate.run<String?>(
+) => runIsolateWithRoots<String?>(
   () =>
       MangaArchiveImporter.imageEpubRejection(archivePath, probeDir: probeDir),
   debugName: 'manga-epub-probe',

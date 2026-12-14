@@ -109,11 +109,14 @@ void main() {
       expect(controller, contains(call));
     }
     // 播放控制取 app 级会话的控制器（悬浮窗按钮用的同一个）。
-    expect(controller, contains('_appModel?.audiobookSession.controller'));
+    expect(
+      controller,
+      contains('_appModel?.audiobookHost.audiobookSession.controller'),
+    );
     // 显隐走设置页开关的置位入口（窗与意图 pref 原子同步），不裸写 pref。
     expect(
       controller,
-      contains('await model.setFloatingLyricEnabled(target);'),
+      contains('await model.audiobookHost.setFloatingLyricEnabled(target);'),
     );
     expect(controller, isNot(contains('setShowFloatingLyric(')));
 

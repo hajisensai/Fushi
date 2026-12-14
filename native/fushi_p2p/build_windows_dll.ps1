@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot '..\..\tool\native_atomic.ps1')
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outDir = Join-Path $scriptDir "prebuilt\windows-x64"
 
@@ -27,5 +28,5 @@ try {
 $dll = Join-Path $scriptDir "target\$Target\release\fushi_p2p.dll"
 if (-not (Test-Path $dll)) { throw "缺少构建产物 $dll" }
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-Copy-Item $dll (Join-Path $outDir "fushi_p2p.dll") -Force
+Install-NativeArtifact -Source $dll -Destination (Join-Path $outDir "fushi_p2p.dll")
 Write-Host ("==> Done: {0} ({1:N0} bytes)" -f (Join-Path $outDir "fushi_p2p.dll"), (Get-Item $dll).Length)

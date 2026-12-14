@@ -4,8 +4,6 @@
 /// 归一化字符偏移（跟 AudioCue.normCharStart 同基准，ruby 已剥、
 /// 标点/空白 skippable），字号/pageColumns/viewport 变了也不会飘。
 class ReaderPosition {
-  int? id;
-
   /// 书稳定身份（v82 起 = EpubBooks.uid；非 epub 域沿用其既有稳定键），按书一条。
   late String bookUid;
 

@@ -45,7 +45,7 @@ void main() {
     await database.upsertVideoSidecarArtifact(
       VideoSidecarArtifactsCompanion.insert(
         artifactKind: 'cover',
-        path: p.normalize(p.absolute(cover.path)),
+        path: rootRegistry.toStored(p.normalize(p.absolute(cover.path))),
         sha256: sha256.convert(generatedBytes).toString(),
         generatorVersion: 'test',
         writePolicy: 'missingOnly',
@@ -94,7 +94,7 @@ void main() {
         sourceId: Value<int?>(sourceA),
         runId: Value<int?>(runA),
         artifactKind: 'cover',
-        path: p.normalize(p.absolute(cover.path)),
+        path: rootRegistry.toStored(p.normalize(p.absolute(cover.path))),
         sha256: sha256.convert(sourceABytes).toString(),
         generatorVersion: 'test',
         writePolicy: 'overwrite',

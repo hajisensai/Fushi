@@ -38,7 +38,7 @@ void main() {
   }
 
   Future<List<ExitReportEntry>> collectWindows() => PreviousExitLog.collect(
-    appDir: tmp,
+    diagnosticsDir: tmp,
     version: 'v',
     isAndroid: false,
     isWindows: true,

@@ -13,83 +13,10 @@
 // (also driven from popup_kanji_collapse_test.dart inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const dictMediaPath = path.resolve(__dirname, '../../assets/popup/dict-media.js');
-const dictMediaSource = fs.readFileSync(dictMediaPath, 'utf8');
-const source = fs.readFileSync(popupPath, 'utf8');
-
-function makeElement(tag) {
-  return {
-    tagName: (tag || 'div').toUpperCase(),
-    className: '',
-    id: '',
-    textContent: '',
-    innerHTML: '',
-    style: {},
-    dataset: {},
-    children: [],
-    attributes: [],
-    listeners: {},
-    classList: {
-      _set: new Set(),
-      add(name) { this._set.add(name); },
-      remove(name) { this._set.delete(name); },
-      contains(name) { return this._set.has(name); },
-    },
-    appendChild(child) { this.children.push(child); return child; },
-    append(...nodes) { this.children.push(...nodes); },
-    setAttribute() {},
-    removeAttribute() {},
-    getAttribute() { return null; },
-    hasAttribute() { return false; },
-    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
-    querySelectorAll() { return []; },
-    querySelector() { return null; },
-    closest() { return null; },
-  };
-}
+const { loadPopup: loadHost } = require('./_popup_dom_host.js');
 
 function loadPopup(win) {
-  const documentObj = {
-    documentElement: { style: {}, classList: makeElement().classList },
-    head: { appendChild() {} },
-    body: makeElement('body'),
-    getElementById() { return null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    createElement(tag) { return makeElement(tag); },
-    createTextNode(text) { return { nodeType: 3, textContent: text }; },
-    addEventListener() {},
-  };
-  const windowObj = Object.assign({
-    audioSources: [],
-    lookupEntries: [],
-    dictionaryStyles: {},
-    hiddenDictionaryNames: [],
-    innerWidth: 1200,
-    flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-    getSelection() { return { toString() { return ''; } }; },
-  }, win);
-  documentObj.defaultView = windowObj;
-  const sandbox = {
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, console,
-    performance: { now() { return 0; } },
-    setTimeout, clearTimeout,
-    DOMParser: class { parseFromString() { return { body: makeElement('body'), querySelectorAll() { return []; } }; } },
-    document: documentObj,
-    window: windowObj,
-    getComputedStyle() { return { getPropertyValue() { return ''; } }; },
-  };
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(dictMediaSource, sandbox, { filename: 'dict-media.js' });
-  vm.runInContext(source + '\n;window.__test = { build: buildKanjiCards };', sandbox, { filename: 'popup.js' });
-  return sandbox;
+  return loadHost({ window: win, exports: 'build: buildKanjiCards' });
 }
 
 const KANJI = [

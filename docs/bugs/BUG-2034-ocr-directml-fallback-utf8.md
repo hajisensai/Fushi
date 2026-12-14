@@ -93,3 +93,5 @@ DML EP 不兼容**；而它本该被 CPU 后备接住。
   白付一次失败的代价再退 CPU。默认 EP 策略是否要调整，应在本修复落地后拿真机数据重新评估，
   不与本次修复混在一起。
 - 本次改的是 Windows 侧；Linux/macOS/Android 的 native 错误串本就是 UTF-8，不受影响。
+
+- **2026-12 后续（BUG-5667 / 拍板台 design-arch-L3）**：桌面三端 ONNX 已切到 dart:ffi 后端 `fushi_asr_onnx_ffi`，vendored `flutter_onnxruntime` 的 Windows / Linux / macOS 原生树与对应 delta、本条引用的插件源码守卫 / 原生门已删；同一能力在上游 `packages/asr_onnx_ffi` 由等价单测覆盖，桌面后端不变式见 `fushi/test/onnx/onnx_desktop_ffi_backend_guard_test.dart`。

@@ -14,10 +14,10 @@ import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/src/sync/deletion_disclosure.dart';
 import 'package:fushi/src/sync/deletion_prompt.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
 import '../pages/reader_history_source_corpus.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));

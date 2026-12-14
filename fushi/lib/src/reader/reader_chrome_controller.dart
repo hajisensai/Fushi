@@ -1,7 +1,7 @@
 /// 阅读器 chrome（顶部工具栏 / 底栏 / 顶部进度 pill）显隐状态的唯一持有者。
 ///
 /// 页面 `_ReaderFushiPageState` 只保留同名转发 getter/setter（`_showChrome` /
-/// `_chromeTransientVisible` / `_appearanceSheetOpen`），状态与自动收起计时器都在
+/// `_chromeTransientVisible`），状态与自动收起计时器都在
 /// 这里；控制器变更经 [ChangeNotifier] 通知页面重建。把这台状态机从 4000 行页面里
 /// 拆出来，UI 迭代不再需要在页面 State 上穿针，且可脱离页面单测。
 library;
@@ -50,16 +50,6 @@ class ReaderChromeController extends ChangeNotifier {
     if (_transientVisible == value) return;
     if (value && _toolbarsHidden) return;
     _transientVisible = value;
-    notifyListeners();
-  }
-
-  /// 书内设置面板（抽屉 / 对话框 / sheet）是否开着——重入守卫 + 顶部进度 pill 停
-  /// 模糊（BUG-969）的判据。
-  bool _appearanceSheetOpen = false;
-  bool get appearanceSheetOpen => _appearanceSheetOpen;
-  set appearanceSheetOpen(bool value) {
-    if (_appearanceSheetOpen == value) return;
-    _appearanceSheetOpen = value;
     notifyListeners();
   }
 

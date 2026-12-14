@@ -440,10 +440,23 @@ void main() {
         'lib/main.dart',
       ], 'main.dart');
       expect(
-        mainDart.contains('WgcCaptureLog.foldIntoErrorLog()'),
+        mainDart.contains('foldNativeEvidence()'),
         isTrue,
         reason:
-            'main.dart must fold WGC log at startup (into existing upload chain)',
+            'main.dart must fold native evidence (incl. WGC log) at startup '
+            '(into existing upload chain)',
+      );
+      final String channels = _read(<String>[
+        'fushi/lib/src/diagnostics/diag_channels.dart',
+        'lib/src/diagnostics/diag_channels.dart',
+      ], 'diag_channels.dart');
+      expect(
+        channels.contains(r"relativePath: r'Fushi\wgc_capture.log'") &&
+            RegExp(
+              r'kNativeEvidenceChannels[^;]*wgcCaptureChannel,',
+            ).hasMatch(channels),
+        isTrue,
+        reason: 'WGC log must stay registered as a native evidence channel',
       );
     },
   );

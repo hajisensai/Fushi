@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_pipeline.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
@@ -287,15 +288,27 @@ void main() {
         output.parent.createSync(recursive: true);
         output.writeAsStringSync('existing volume');
         final _FakeDetector detector = _FakeDetector();
-        await runMangaOcrFolderJob(
+        final OcrPageResult page = await runMangaOcrPageJob(
           imageDirPath: root.path,
           engineSignature: kLocalMangaOcrEngineSignature,
           detector: detector,
           recognizer: _FakeRecognizer(),
-          relativeUrls: <String>['p2.png'],
+          relativeUrl: 'p2.png',
         );
         expect(detector.detectedSizes, <String>['50x80']);
+        expect(page.imageWidth, 50, reason: '单页任务直接交回该页结果');
         expect(output.readAsStringSync(), 'existing volume');
+        // 再要同一页：命中逐页缓存，不再跑推理，结果相同。
+        final _FakeDetector again = _FakeDetector();
+        final OcrPageResult cached = await runMangaOcrPageJob(
+          imageDirPath: root.path,
+          engineSignature: kLocalMangaOcrEngineSignature,
+          detector: again,
+          recognizer: _FakeRecognizer(),
+          relativeUrl: 'p2.png',
+        );
+        expect(again.detectedSizes, isEmpty);
+        expect(cached.imageWidth, 50);
         final _FakeDetector next = _FakeDetector();
         await runMangaOcrFolderJob(
           imageDirPath: root.path,
@@ -313,12 +326,12 @@ void main() {
       () async {
         final _FakeDetector detector = _FakeDetector();
         await expectLater(
-          runMangaOcrFolderJob(
+          runMangaOcrPageJob(
             imageDirPath: root.path,
             engineSignature: kLocalMangaOcrEngineSignature,
             detector: detector,
             recognizer: _FakeRecognizer(),
-            relativeUrls: <String>['../outside.png'],
+            relativeUrl: '../outside.png',
           ),
           throwsArgumentError,
         );
@@ -377,6 +390,51 @@ void main() {
         cacheDir.listSync().map((FileSystemEntity e) => p.basename(e.path)),
         containsAll(<String>['p1.png.json', 'p2.png.json', 'p3.png.json']),
       );
+    });
+
+    test('BUG-5384 改道按页身份：目录多一张不在页表里的图，任务仍去识别读者那页', () async {
+      // 书目录：images/ 下 3 页 + 一张排在最前、不在阅读器页表里的图。任务页表
+      // = [000_extra, p1, p2, p3]，阅读器页表 = [p1, p2, p3]。
+      final Directory book = Directory.systemTemp.createTempSync(
+        'manga_job_identity_',
+      );
+      addTearDown(() => book.deleteSync(recursive: true));
+      _writePng(p.join(book.path, 'images', '000_extra.png'), 30, 80);
+      _writePng(p.join(book.path, 'images', 'p1.png'), 40, 80);
+      _writePng(p.join(book.path, 'images', 'p2.png'), 50, 80);
+      _writePng(p.join(book.path, 'images', 'p3.png'), 60, 80);
+
+      // 读者在阅读器第 3 页（p3，阅读器页号 2）。按旧的裸页号改道，任务会去跑
+      // 它自己的第 2 张（p2）；按身份改道必须先跑 p3。
+      final List<String?> requests = <String?>['images/p3.png'];
+      final _FakeDetector detector = _FakeDetector();
+      final List<int> progressPages = <int>[];
+      await runMangaOcrFolderJob(
+        imageDirPath: book.path,
+        engineSignature: kLocalMangaOcrEngineSignature,
+        detector: detector,
+        recognizer: _FakeRecognizer(),
+        onProgress: (int done, int total, int pageIndex) =>
+            progressPages.add(pageIndex),
+        takeFocus: () => requests.isEmpty ? null : requests.removeAt(0),
+      );
+
+      expect(detector.detectedSizes.first, '60x80', reason: '先识别的是 p3');
+      expect(progressPages.first, 3, reason: '进度报的是任务自己页表里的页号');
+    });
+
+    test('BUG-5384 改道到不在任务页表里的身份：忽略，不挪游标', () async {
+      final List<String?> requests = <String?>['images/missing.png'];
+      final _FakeDetector detector = _FakeDetector();
+      await runMangaOcrFolderJob(
+        imageDirPath: root.path,
+        engineSignature: kLocalMangaOcrEngineSignature,
+        detector: detector,
+        recognizer: _FakeRecognizer(),
+        startPage: 1,
+        takeFocus: () => requests.isEmpty ? null : requests.removeAt(0),
+      );
+      expect(detector.detectedSizes, <String>['50x80', '60x80', '40x80']);
     });
 
     test('startPage：当前页先识别、进度带真实页号，manga.json 与从头跑一致', () async {
@@ -777,14 +835,11 @@ void main() {
             'local-onnx-v4-antialias-text-dedup$suffix',
           ),
         ),
-        pageNames: <String>[
-          for (final MangaOcrPageFile page in pages) page.relativeUrl,
-        ],
-        pageFiles: <File>[for (final MangaOcrPageFile page in pages) page.file],
+        pages: pages,
       );
       for (int i = 0; i < pages.length; i++) {
         await legacy.write(
-          'manga_ocr',
+          i,
           OcrPageResult(
             pageIndex: i,
             imageWidth: i == 0 ? 40 : 50,

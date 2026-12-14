@@ -75,10 +75,11 @@ void main() {
       );
       expect(
         source,
-        contains(r"'sentence.${immersionMiningAudioExtension()}'"),
+        contains(r"'sentence.${mediaCompression.audioFormat.extension}'"),
         reason:
             'Book/audiobook sentence audio must derive its container '
-            'from immersionMiningAudioExtension() too. iOS AnkiMobile leaves '
+            'from the resolved SentenceAudioFormat too (KVaud-OVEf: AAC by '
+            'default, MP3 when chosen). iOS AnkiMobile leaves '
             'raw .aac localhost URLs as visible text, while desktop '
             'keeps .aac/adts (old ffmpeg-min limit, BUG-460 / BUG-644).',
       );
@@ -107,7 +108,7 @@ void main() {
       // cuts the clip via extractAudioSegmentViaFfmpeg.
       //
       // TODO-1217 regression fix: the container extension is now chosen at
-      // runtime by immersionMiningAudioExtension() — iOS gets `.m4a` (AnkiMobile
+      // runtime by SentenceAudioFormat.extension — iOS gets `.m4a` (AnkiMobile
       // only auto-downloads media-recognized URLs; ffmpeg-kit has the ipod
       // muxer), desktop/Android get `.aac` (the old desktop ffmpeg-min had
       // NO ipod/mp4 muxer, so a hardcoded `.m4a` exited -22 → null audio →
@@ -119,11 +120,11 @@ void main() {
       expect(
         engine,
         contains(
-          r"'$tempDir/immersion_audio.${immersionMiningAudioExtension()}'",
+          r"'$tempDir/immersion_audio.${compression.audioFormat.extension}'",
         ),
         reason:
             'Immersion sentence audio must derive its container from '
-            'immersionMiningAudioExtension() (iOS m4a / desktop+Android aac), '
+            'compression.audioFormat (iOS m4a / desktop+Android aac / mp3), '
             'never a hardcoded suffix — a literal .m4a exited -22 on the '
             'old desktop ffmpeg-min build (TODO-1217).',
       );

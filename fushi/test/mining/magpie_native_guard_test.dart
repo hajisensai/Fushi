@@ -75,16 +75,14 @@ void main() {
     test('channel 名与 Dart 侧一致（两侧都扫，改一边就红）', () {
       // 这条以前只扫 native：只改 Dart 侧字面量的话，channel 名对不上、事件永远收
       // 不到，而测试全绿。两侧都断言才叫「守卫」。
-      const String channelName = 'app.fushi.reader/magpie';
+      // 通道名两侧都引用平台通道清单生成的常量（tool/platform_channels/manifest.dart）。
       const String methodName = 'onScalingChanged';
-      expect(source.contains(channelName), isTrue);
+      expect(source.contains('fushi_channels::kMagpie'), isTrue);
       expect(source.contains(methodName), isTrue);
       expect(
-        compactDart(
-          dartSource,
-        ).contains(compactDart("MethodChannel('$channelName')")),
+        dartSource.contains('FushiChannels.magpie'),
         isTrue,
-        reason: 'Dart 侧 channel 名必须与 native 逐字节一致',
+        reason: 'Dart 侧必须用生成的 FushiChannels.magpie',
       );
       expect(
         compactDart(

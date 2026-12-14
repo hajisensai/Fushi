@@ -71,7 +71,7 @@ void main() {
   // body 会重新分页，必须重锚到分页边界，否则最上一行被裁。旧实现走单函数
   // reanchorAfterStyleChange（rAF 自驱清旗，清太早 → 翻页改字号跳章首）；TODO-736 B-1 改走
   // 两阶段 settle-aware 编排 _reanchorForStyleChange（begin 同步换 CSS+采锚+置旗 → postFrame
-  // settle → commit 滚回+清旗+打 _reanchorClearedAt）。谁把重锚去掉、退回只设 textContent，本断言红。
+  // settle → commit 滚回+清旗+开 settle 窗）。谁把重锚去掉、退回只设 textContent，本断言红。
   test(
     'applyStylesLive routes live CSS through _reanchorForStyleChange orchestration',
     () {
@@ -88,7 +88,7 @@ void main() {
 
   // BUG-866：余白/主题改完不实时生效须退出重进。根因=有 window.fushiReader 时
   // _applyStylesLive 把「换 CSS」全托付给门控后的 beginStyleReanchor，门控
-  // readerStyleReanchorAllowed（含 readerContentReady）关闭时编排在 evalBegin 前 return，
+  // （位置机 mayReanchor(ReanchorKind.style)，含内容就绪）关闭时编排在 evalBegin 前 return，
   // CSS 被静默丢弃。修复=换 CSS 与重锚就绪门控解耦：算 reanchorWillRun，其为 false
   // （重锚不会跑）时内联就地裸换 CSS。任一处退回（不算门控 / 兜底只 !window.fushiReader），本组红。
   test(
@@ -96,10 +96,13 @@ void main() {
     () {
       // 1) _applyStylesLive 必须计算 reanchorWillRun 门控（与重锚同一真值表）。
       expect(
-        src,
-        contains('readerStyleReanchorAllowed('),
+        src.replaceAll(RegExp(r'\s+'), ''),
+        contains(
+          'finalboolreanchorWillRun=_position.state.mayReanchor('
+          'ReanchorKind.style,',
+        ),
         reason:
-            '_applyStylesLive 必须算 reanchorWillRun = readerStyleReanchorAllowed(...)，'
+            '_applyStylesLive 必须用位置机的样式重锚门控算 reanchorWillRun，'
             '据此决定裸换 CSS 兜底是否覆盖「重锚不会跑」（BUG-866）。',
       );
       // 2) 内联兜底换 CSS 的条件必须覆盖「重锚不会跑」，不能退回只在 !window.fushiReader
@@ -117,7 +120,7 @@ void main() {
 
   // TODO-842：「反转阅读器底栏」改完不实时生效须退出重进。根因=该项 onChanged
   // 只调 quick-settings sheet 自身 refresh()，不触碰下层 reader 页；reader 底栏裸读
-  // appModel.reverseReaderBottomBar（非 ref.watch），只有 reader 页 rebuild 才重取值。
+  // appModel.prefsRepo.reverseReaderBottomBar（非 ref.watch），只有 reader 页 rebuild 才重取值。
   // 修复=新增轻量 onChromeReloadLive hook（纯 setState 重建 chrome 层，不重锚/不重排/
   // 不动 WebView），reader 注册+dispose 置 null，settings_actions 新增
   // notifyReaderChromeChanged，reverse_reader_bottom_bar 的 onChanged 改走它。

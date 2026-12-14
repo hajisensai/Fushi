@@ -19,6 +19,8 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
+import 'package:fushi_engine/ai/ai_chat_client.dart'
+    show AiChatFailure, aiFailureStopsBatch;
 import 'package:fushi_engine/ai/ai_media_identity_assistant.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/identity/pending_identity.dart'
@@ -26,8 +28,16 @@ import 'package:fushi_engine/media/identity/pending_identity.dart'
         PendingIdentityAiOutcome,
         PendingIdentityIgnoreDomain,
         loadPendingIdentityIgnored;
+import 'package:fushi_engine/epub/epub_series.dart'
+    show EpubSeries, decodeEpubSeriesMetadata;
 import 'package:fushi_engine/media/collections/book_series_grouper.dart'
     show isOnlineMangaSourceMetadata;
+import 'package:fushi_engine/media/collections/book_series_key.dart'
+    show
+        BookSeriesKey,
+        compareBookSeriesPosition,
+        declaredBookSeriesKey,
+        parseBookSeriesKey;
 import 'package:fushi_engine/media/collections/library_organize/library_organize_facts.dart';
 import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart'
     show LibraryOrganizeFacts;
@@ -45,6 +55,8 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_ai_identity.dart'
 import 'package:fushi_engine/media/video/organize/video_placement_ai.dart';
 import 'package:fushi_engine/media/video/organize/video_placement_audit.dart'
     show kVideoEpisodeOccupiedCode;
+import 'package:fushi_engine/sync/override_title_lookup.dart'
+    show OverrideTitleEntry, readOverrideTitlesByBookKey;
 
 export 'package:fushi_engine/media/library_curate/library_curate_run.dart';
 
@@ -143,6 +155,16 @@ abstract interface class LibraryCurateFacts {
 
   /// 要刮削的游戏（没有任何资料源快照的）；[sinceMs] 非 null 时只要晚于它入库的。
   Future<List<LibraryCurateGameUnit>> gameScrapeUnits(int? sinceMs);
+
+  /// 视频作品资料（`video_metadata_works`）在 [sinceMs] 之后有没有变化（null = 有没有
+  /// 作品）。⑤ 的系列关系补填只在它为真时跑：新刮到 / 换了身份的作品才可能带来新
+  /// 关系或新的绑定目标。
+  Future<bool> videoWorksChangedSince(int? sinceMs);
+
+  /// 库变化戳：只读库、不联网的一串摘要（各库的行数 + 最近入库 / 更新时刻）。两次
+  /// 相同 = 这期间没有入库、删除、合集或刮削变化，自动路径据此判断「没有新内容」
+  /// （[LibraryCurator.runAuto]）。
+  Future<String> changeStamp();
 }
 
 /// 进度回调：正在跑第 [index] 个阶段（共 [total] 个）。
@@ -267,8 +289,10 @@ class LibraryCurator {
   final void Function()? onWorksChanged;
 
   /// ⑤ 作品层重算之前的系列关系存量补填（不联网：AniDB 读已落盘 XML、其余读
-  /// details 快照，见 `backfillScrapedCollectionRelations`）。null = 不补。幂等，
-  /// 每趟都跑：新落盘的 XML / 新入库的目标作品在下一趟补上、升级绑定。
+  /// details 快照，见 `backfillScrapedCollectionRelations`）。null = 不补。幂等；
+  /// 手动触发每趟都跑，自动路径只在作品资料自上一趟以来变过时跑
+  /// （[LibraryCurateFacts.videoWorksChangedSince]）：新落盘的 XML / 新入库的目标
+  /// 作品都伴随作品行更新，在那一趟补上、升级绑定。
   final Future<CollectionRelationBackfillResult> Function()?
   seriesRelationBackfill;
   final DateTime Function() _clock;
@@ -358,6 +382,77 @@ class LibraryCurator {
 
   bool _busy = false;
 
+  /// 自动路径的一趟（入库 / 扫描 / 库页重载后去抖调）。
+  ///
+  /// 先比库变化戳（[LibraryCurateFacts.changeStamp] + 此刻的 AI 指派）：与上一趟自动跑
+  /// 开始时一样、上一趟也没留下要接着做的活（[LibraryCurateState.autoResume]）= 没有
+  /// 新内容，什么都不做、返回 null——不记运行、不联网、不问 AI、不补填关系。库页
+  /// 每次重载都会来一次信号（阅读进度、合集变化都会重载书架），这一道门让那些信号
+  /// 几乎零成本。有一趟在跑抛 [LibraryCurateBusy]。
+  Future<LibraryCurateRun?> runAuto({bool Function()? isCancelled}) async {
+    if (_busy) throw LibraryCurateBusy(_current?.id ?? 0);
+    _busy = true;
+    try {
+      final LibraryCurateState state = await store.load();
+      final LibraryCurateAiAvailability a = ai();
+      final String stamp =
+          '${await facts.changeStamp()}'
+          '|ai:${a.organize ? 1 : 0}${a.videoIdentify ? 1 : 0}'
+          '${a.mediaLinks ? 1 : 0}';
+      if (!state.autoResume &&
+          state.autoStamp == stamp &&
+          !_deferralDue(state, _clock().millisecondsSinceEpoch)) {
+        return null;
+      }
+      return await _runLocked(
+        trigger: LibraryCurateTrigger.auto,
+        full: false,
+        isCancelled: isCancelled,
+        onProgress: null,
+        onStarted: null,
+        autoStamp: stamp,
+      );
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// 有没有退避在「上一趟自动跑开始之后、此刻之前」到期（失败单元 / 失败阶段等着重试）。
+  /// 只看这个窗口：到期后跑过一趟仍没被重记、也没被 [_RunContext.settle] 清掉的陈旧
+  /// 条目（单元已删之类）不会让门从此常开——那就回到了每次信号都跑一趟。
+  static bool _deferralDue(LibraryCurateState state, int nowMs) {
+    int lastAuto = 0;
+    for (final LibraryCurateRun r in state.runs) {
+      if (r.trigger == LibraryCurateTrigger.auto && r.startedAt > lastAuto) {
+        lastAuto = r.startedAt;
+      }
+    }
+    for (final LibraryCurateDeferral d in state.deferred.values) {
+      if (d.untilMs > lastAuto && d.untilMs <= nowMs) return true;
+    }
+    return false;
+  }
+
+  /// 用户重新打开自动开关（设置页）：解除 AI 停用、清掉退避与戳，下一次触发照常跑
+  /// （[LibraryCurateState.resume]）。走编排器而不是直接改偏好：有一趟在跑时它开跑就把
+  /// 整份状态读进内存、每阶段与收尾都整份写回，旁路写的解除会被盖掉——这时记下来，
+  /// 由这一趟收尾时合进它的状态。
+  Future<void> resumeAuto() async {
+    if (_current != null) {
+      _resumePending = true;
+      return;
+    }
+    final LibraryCurateState state = await store.load();
+    state.resume();
+    await store.save(state);
+  }
+
+  bool _resumePending = false;
+
+  /// 失败阶段在 [LibraryCurateState.deferred] 里的键（按退避重开自动门）。
+  static String _stageDeferKey(LibraryCurateStage stage) =>
+      'stage:${stage.wire}';
+
   Future<LibraryCurateRun> _runLocked({
     required LibraryCurateTrigger trigger,
     required bool full,
@@ -366,6 +461,7 @@ class LibraryCurator {
     required void Function(LibraryCurateRun run)? onStarted,
     List<LibraryCurateStage> stages = LibraryCurateStage.values,
     String? target,
+    String? autoStamp,
   }) async {
     final LibraryCurateState state = await store.load();
     final int now = _clock().millisecondsSinceEpoch;
@@ -376,6 +472,13 @@ class LibraryCurator {
       full: full,
       target: target,
     );
+    if (trigger == LibraryCurateTrigger.auto) {
+      // 上一趟碰到过额度用尽 / 鉴权被拒这类失败：自动路径整趟不发 AI，只跑规则。
+      run.aiStopped = state.aiBlocked;
+    } else {
+      // 手动 = 用户要它重新试：先解除，这一趟还失败再记上。
+      state.aiBlocked = null;
+    }
     _current = run;
     state.upsertRun(run);
     await store.save(state);
@@ -388,6 +491,7 @@ class LibraryCurator {
           ? limits.autoMaxRequests
           : null,
       isCancelled: isCancelled ?? () => false,
+      nowMs: now,
       target: target,
     );
     try {
@@ -416,6 +520,15 @@ class LibraryCurator {
           }
         }
         run.stages.add(result);
+        // 阶段失败（internal_error）不推进水位；按退避记下，到期由 [_deferralDue]
+        // 重开自动门重试——否则戳不变时这一阶段永远不会再被自动跑到。
+        if (target == null) {
+          if (result.status == LibraryCurateStageStatus.failed) {
+            state.defer(_stageDeferKey(stage), now);
+          } else if (result.status == LibraryCurateStageStatus.done) {
+            state.deferred.remove(_stageDeferKey(stage));
+          }
+        }
         // 单条重试只看了一个单元：不代表这一阶段做完了，水位与进度都不动。
         if (target == null && result.status == LibraryCurateStageStatus.done) {
           // 水位 = 这一趟的开始时刻；进度清空（下一趟从新水位重新数）。
@@ -428,6 +541,18 @@ class LibraryCurator {
     } finally {
       run.finishedAt = _clock().millisecondsSinceEpoch;
       run.status = _overall(run);
+      // AI 被停（本趟碰到的，或自动路径带进来的）持久化：之后的自动路径不再反复
+      // 撞同一堵墙。
+      if (run.aiStopped != null) state.aiBlocked = run.aiStopped;
+      if (autoStamp != null) {
+        state.autoStamp = autoStamp;
+        state.autoResume = ctx.leftover;
+      }
+      if (_resumePending) {
+        // 跑的过程中用户重新打开了自动开关（[resumeAuto]）：合进这一趟要写回的状态。
+        _resumePending = false;
+        state.resume();
+      }
       state.upsertRun(run);
       await store.save(state);
       _current = null;
@@ -550,8 +675,8 @@ class LibraryCurator {
         status: LibraryCurateStageStatus.done,
       );
     }
-    // 没指派「AI 整理库」：只跑规则那一步（不发任何 AI 请求）。
-    String? capped = ctx.ai.organize ? null : 'no_provider';
+    // 没指派「AI 整理库」/ AI 已被停：只跑规则那一步（不发任何 AI 请求）。
+    String? capped = !ctx.ai.organize ? 'no_provider' : ctx.aiStopped;
     if (capped == null && ctx.budget != null) {
       final int estimate = await facts.organizeRequestEstimate(domain, only);
       if (!ctx.spend(estimate)) capped = 'request_cap';
@@ -597,6 +722,8 @@ class LibraryCurator {
       );
     }
     final Map<String, Object?> data = _map(r.data);
+    // 整理的 AI 请求碰到配置类致命失败：后面各阶段都不再发 AI。
+    if (data['status'] == 'failed') ctx.stopAiOnCode(data['error']);
     final int changes = _int(data['changes']);
     final int proposals = _int(data['proposals']);
     final int requests = _int(data['requests']);
@@ -685,7 +812,7 @@ class LibraryCurator {
           toolbox.describeTool(LibraryCurateOps.videoWorkCandidates) != null,
       decide: videoDecider?.call(),
     );
-    final AiVideoPlacementJudge? judge = ctx.ai.videoIdentify
+    final AiVideoPlacementJudge? judge = ctx.ai.videoIdentify && ctx.aiOn
         ? placementJudge?.call()
         : null;
     if (judge == null) {
@@ -701,7 +828,7 @@ class LibraryCurator {
       changes: pass.changes,
       pending: pass.pending,
       requests: pass.requests,
-      error: pass.incomplete && ctx.capped ? 'request_cap' : null,
+      error: _incompleteError(ctx, pass.incomplete),
       note: judge == null ? 'rules_only' : null,
     );
   }
@@ -710,6 +837,7 @@ class LibraryCurator {
   /// 每趟重报；模型判过「放得对」的不重问（全量跑照样重看）。
   bool _structureOpen(_RunContext ctx, String uid) {
     if (ctx.state.suppressed.contains('structure:$uid')) return false;
+    if (ctx.skipDeferred('structure.ai:$uid')) return false;
     if (ctx.run.trigger == LibraryCurateTrigger.auto &&
         ctx.state.seen.contains('structure:$uid')) {
       return false;
@@ -734,6 +862,13 @@ class LibraryCurator {
           if (_structureOpen(ctx, '${f['uid']}')) f,
       ];
       if (files.isEmpty) continue;
+      final String deferKey = 'structure.ai:$workId';
+      if (ctx.skipDeferred(deferKey)) continue;
+      // AI 中途被停（额度用尽 / 鉴权被拒…）：后面的作品不再问，留到 AI 恢复后。
+      if (!ctx.aiOn) {
+        pass.incomplete = true;
+        return;
+      }
       if (!ctx.spend(1)) {
         pass.incomplete = true;
         return;
@@ -787,8 +922,11 @@ class LibraryCurator {
       } on Object catch (error, stack) {
         engineLog.log('libraryCurate.videoStructure.ai', error, stack);
         pass.incomplete = true;
+        if (ctx.stopAiOn(error)) return;
+        ctx.defer(deferKey);
         continue;
       }
+      ctx.settle(deferKey);
       final Map<String, AiVideoPlacementAnswer> answerOf =
           <String, AiVideoPlacementAnswer>{
             for (final AiVideoPlacementAnswer a in answers) a.key: a,
@@ -931,6 +1069,13 @@ class LibraryCurator {
     if (candidates.length == 1 && _strongTitleMatch(title, candidates[0])) {
       pick = candidates[0];
     } else if (candidates.length > 1 && pass.decide != null) {
+      // 要 AI 选、AI 却已被停：不当成「认不出」留待确认（那会让自动路径以后再也
+      // 不问它），退避到 AI 恢复后再看。
+      if (!ctx.aiOn) {
+        pass.incomplete = true;
+        ctx.defer('structure.ai:${f['uid']}');
+        return;
+      }
       if (!ctx.spend(1)) {
         pass.incomplete = true;
         pass.park(f, 'needs_identify', ref: bookId);
@@ -952,7 +1097,11 @@ class LibraryCurator {
       } on Object catch (error, stack) {
         engineLog.log('libraryCurate.videoStructure.identify', error, stack);
         pass.incomplete = true;
+        ctx.stopAiOn(error);
+        ctx.defer('structure.ai:${f['uid']}');
+        return;
       }
+      ctx.settle('structure.ai:${f['uid']}');
     }
     if (pick == null) {
       pass.park(
@@ -1002,6 +1151,14 @@ class LibraryCurator {
         error: 'no_provider',
       );
     }
+    if (!ctx.aiOn) {
+      // AI 已被停：与没指派同样跳过。
+      return LibraryCurateStageResult(
+        stage: stage,
+        status: LibraryCurateStageStatus.skipped,
+        error: ctx.aiStopped,
+      );
+    }
     final AgentToolResult? listed = await _read(
       LibraryCurateOps.videoWorkList,
       const <String, Object?>{'pending': true},
@@ -1026,7 +1183,8 @@ class LibraryCurator {
       for (final Map<String, Object?> w in _list(listed.data, 'works'))
         if (!ctx.state.suppressed.contains('scrape:${w['id']}') &&
             !progress.contains('${w['id']}') &&
-            !(auto && ctx.state.seen.contains('scrape:${w['id']}')))
+            !(auto && ctx.state.seen.contains('scrape:${w['id']}')) &&
+            !ctx.skipDeferred('scrape:${w['id']}'))
           w,
     ];
     final AiVideoIdentityDecider? decide = videoDecider?.call();
@@ -1042,6 +1200,12 @@ class LibraryCurator {
       }
       if (auto && examined >= limits.autoMaxScrapeWorks) {
         incomplete = true;
+        ctx.truncated = true;
+        break;
+      }
+      // AI 中途被停：这一阶段到此为止（与没指派同样不再搜资料源）。
+      if (!ctx.aiOn) {
+        incomplete = true;
         break;
       }
       examined++;
@@ -1054,6 +1218,7 @@ class LibraryCurator {
       );
       if (found == null || found.isError) {
         incomplete = true;
+        ctx.defer('scrape:$id');
         continue;
       }
       final List<Map<String, Object?>> candidates = _list(
@@ -1077,6 +1242,8 @@ class LibraryCurator {
         } on Object catch (error, stack) {
           engineLog.log('libraryCurate.scrape.ai', error, stack);
           incomplete = true;
+          ctx.defer('scrape:$id');
+          if (ctx.stopAiOn(error)) break;
           continue;
         }
         if (decision != null && decision.isAutoAcceptable) {
@@ -1088,6 +1255,7 @@ class LibraryCurator {
       if (pick == null) {
         pending++;
         ctx.state.seen.add('scrape:$id');
+        ctx.settle('scrape:$id');
         progress.add(id);
         ctx.run.pendingItems.add(
           LibraryCuratePendingItem(
@@ -1122,14 +1290,17 @@ class LibraryCurator {
           ),
         );
         progress.add(id);
+        ctx.settle('scrape:$id');
         continue;
       }
       if (w.unavailable || w.result!.isError) {
         incomplete = true;
+        ctx.defer('scrape:$id');
         continue;
       }
       changes++;
       progress.add(id);
+      ctx.settle('scrape:$id');
     }
     return LibraryCurateStageResult(
       stage: stage,
@@ -1139,8 +1310,15 @@ class LibraryCurator {
       changes: changes,
       pending: pending,
       requests: requests,
-      error: incomplete && ctx.capped ? 'request_cap' : null,
+      error: _incompleteError(ctx, incomplete),
     );
+  }
+
+  /// 没做完的阶段结论里的短码：AI 被停优先（用户要知道是额度 / 鉴权出了问题），
+  /// 其次是单趟请求上限。
+  static String? _incompleteError(_RunContext ctx, bool incomplete) {
+    if (!incomplete) return null;
+    return ctx.aiStopped ?? (ctx.capped ? 'request_cap' : null);
   }
 
   static bool _strongTitleMatch(String local, Map<String, Object?> candidate) {
@@ -1210,12 +1388,20 @@ class LibraryCurator {
     final List<LibraryCurateBookUnit> units = target == null
         ? <LibraryCurateBookUnit>[
             for (final LibraryCurateBookUnit u in _openBookUnits(
-              await facts.bookScrapeUnits(_since(stage, ctx)),
+              await _withDeferred<LibraryCurateBookUnit>(
+                ctx,
+                stage,
+                since: _since(stage, ctx),
+                load: facts.bookScrapeUnits,
+                keyOf: (LibraryCurateBookUnit u) => u.id,
+              ),
               ctx.state,
               progress: progress,
               auto: auto,
             ))
-              if (!ignored.contains(u.id)) u,
+              if (!ignored.contains(u.id) &&
+                  !ctx.skipDeferred('${stage.wire}:${u.id}'))
+                u,
           ]
         : targetBookUnits(await facts.bookScrapeUnits(null), target);
     final AiMediaIdentityDecider? decide = ctx.ai.videoIdentify
@@ -1233,9 +1419,11 @@ class LibraryCurator {
       }
       if (auto && examined >= limits.autoMaxBookUnits) {
         incomplete = true;
+        ctx.truncated = true;
         break;
       }
       examined++;
+      final String deferKey = '${stage.wire}:${unit.id}';
       final (String? source, String query, bool exact) = bookScrapeQueryOf(
         unit,
       );
@@ -1245,6 +1433,7 @@ class LibraryCurator {
       );
       if (candidates == null) {
         incomplete = true;
+        ctx.defer(deferKey);
         continue;
       }
       Map<String, Object?>? pick;
@@ -1254,10 +1443,21 @@ class LibraryCurator {
         ctx,
         decide,
       );
-      if (candidates.length == 1 &&
-          (exact || _strongBookMatch(unit.title, candidates[0]))) {
+      if (exact && candidates.length == 1) {
         pick = candidates[0];
-      } else if (candidates.length > 1 && decide != null) {
+      } else {
+        pick = _uniqueStrongBookMatch(unit, candidates);
+      }
+      // 规则认不了、又有候选（含唯一一条但标题对不上：资料源条目名常带出版社 /
+      // 副标题，本地是系列名）→ 交 AI 在候选里选。
+      if (pick == null && candidates.isNotEmpty && decide != null) {
+        // AI 已被停：不当成「AI 没认出来」留待确认（自动路径以后就不再问它了），
+        // 退避到 AI 恢复后再看；规则能认的其余单元照常做。
+        if (!ctx.aiOn) {
+          incomplete = true;
+          ctx.defer(deferKey);
+          continue;
+        }
         if (!ctx.spend(1)) {
           incomplete = true;
           break;
@@ -1269,6 +1469,8 @@ class LibraryCurator {
         } on Object catch (error, stack) {
           engineLog.log('libraryCurate.scrapeBooks.ai', error, stack);
           incomplete = true;
+          ctx.stopAiOn(error);
+          ctx.defer(deferKey);
           continue;
         }
         ai = PendingIdentityAiOutcome.declined;
@@ -1276,6 +1478,7 @@ class LibraryCurator {
           for (final Map<String, Object?> c in candidates) {
             if (_bookCandidateKey(c) == decision.key) pick = c;
           }
+          if (pick != null) ai = PendingIdentityAiOutcome.accepted;
         } else if (decision?.key != null) {
           reason = 'low_confidence';
         }
@@ -1283,6 +1486,7 @@ class LibraryCurator {
       if (pick == null) {
         pending++;
         ctx.state.seen.add('scrape.books:${unit.id}');
+        ctx.settle(deferKey);
         progress.add(unit.id);
         ctx.run.pendingItems.add(
           LibraryCuratePendingItem(
@@ -1300,6 +1504,9 @@ class LibraryCurator {
         continue;
       }
       bool unitFailed = false;
+      // 认出了作品、资料源却给不出这一卷缺的任何字段（BUG-5390：Bangumi 搜索结果
+      // 曾经不带作者）：不算做完——标成做完会让它从待确认里消失，资料却还缺着。
+      bool nothingToWrite = false;
       for (final LibraryCurateBookVolume volume in unit.volumes) {
         if (ctx.isCancelled()) {
           unitFailed = true;
@@ -1310,7 +1517,20 @@ class LibraryCurator {
         final List<(Map<String, Object?>, List<String>)> writes =
             <(Map<String, Object?>, List<String>)>[];
         if (!unit.isSeries) {
-          writes.add((pick, _bookFields(volume, pick, title: true)));
+          // 搜索词是去掉卷号的系列名时，选中的多半是系列条目而不是这一卷：只有
+          // 候选标题与本卷书名本身一致才写书名和封面，否则只补作者（系列条目的
+          // 封面 / 书名会把第 N 卷写成第 1 卷的样子）。
+          final bool sameVolume =
+              unit.query == unit.title || _strongBookMatch(unit.title, pick);
+          writes.add((
+            pick,
+            sameVolume
+                ? _bookFields(volume, pick, title: true)
+                : <String>[
+                    if (volume.missingAuthor && _hasText(pick['author']))
+                      'author',
+                  ],
+          ));
         } else {
           Map<String, Object?>? own;
           if (volume.missingCover) {
@@ -1340,8 +1560,10 @@ class LibraryCurator {
           }
         }
         bool volumeFailed = false;
+        bool attempted = false;
         for (final (Map<String, Object?> c, List<String> fields) in writes) {
           if (fields.isEmpty) continue;
+          attempted = true;
           final _Write w = await _write(
             ctx,
             LibraryCurateOps.bookScrapeApply,
@@ -1379,14 +1601,40 @@ class LibraryCurator {
         }
         if (volumeFailed) {
           unitFailed = true;
+        } else if (!attempted) {
+          nothingToWrite = true;
         } else {
           ctx.state.seen.add(_bookDoneKey(volume));
         }
       }
       if (unitFailed) {
         incomplete = true;
+        ctx.defer(deferKey);
       } else {
         progress.add(unit.id);
+        ctx.settle(deferKey);
+      }
+      if (!unitFailed && nothingToWrite) {
+        // 走到这里作品已认出：AI 选的记 accepted，规则直接认的 AI 没被问到
+        // （不能沿用上面「认不出时」的 AI 结论，否则待确认里会说「AI 没认」）。
+        if (ai != PendingIdentityAiOutcome.accepted) {
+          ai = PendingIdentityAiOutcome.notAsked;
+        }
+        pending++;
+        ctx.state.seen.add('scrape.books:${unit.id}');
+        ctx.run.pendingItems.add(
+          LibraryCuratePendingItem(
+            stage: stage,
+            kind: 'book_scrape_pending',
+            title: unit.title,
+            ref: unit.volumes.length == 1
+                ? unit.volumes.single.shelfKey
+                : unit.id,
+            reason: 'no_fields',
+            candidates: candidates.length,
+            ai: ai.wire,
+          ),
+        );
       }
     }
     return LibraryCurateStageResult(
@@ -1397,8 +1645,35 @@ class LibraryCurator {
       changes: changes,
       pending: pending,
       requests: requests,
-      error: incomplete && ctx.capped ? 'request_cap' : null,
+      error: _incompleteError(ctx, incomplete),
     );
+  }
+
+  /// [load]（按水位取的单元）再并上水位之前、上次没做成的单元
+  /// （[LibraryCurateState.deferred]）：阶段做完后水位越过了它们，只按水位取就再也
+  /// 看不到。自动路径只并退避到期的，手动并全部。没有这类单元时不多读一次。
+  Future<List<T>> _withDeferred<T>(
+    _RunContext ctx,
+    LibraryCurateStage stage, {
+    required int? since,
+    required Future<List<T>> Function(int? sinceMs) load,
+    required String Function(T unit) keyOf,
+  }) async {
+    final List<T> fresh = await load(since);
+    if (since == null) return fresh;
+    final String prefix = '${stage.wire}:';
+    final Set<String> retry = <String>{
+      for (final String k in ctx.state.deferred.keys)
+        if (k.startsWith(prefix) && !ctx.skipDeferred(k))
+          k.substring(prefix.length),
+    };
+    if (retry.isEmpty) return fresh;
+    final Set<String> have = <String>{for (final T u in fresh) keyOf(u)};
+    return <T>[
+      ...fresh,
+      for (final T u in await load(null))
+        if (retry.contains(keyOf(u)) && !have.contains(keyOf(u))) u,
+    ];
   }
 
   /// 还要处理的书单元：去掉撤销过（抑制）/ 已经写回过的卷，去掉这一水位下已处理的
@@ -1422,15 +1697,15 @@ class LibraryCurator {
   static String _bookDoneKey(LibraryCurateBookVolume v) =>
       'scrape.books.done:${v.shelfKey}';
 
-  /// 还没问 AI 时，这一条若留在待确认，AI 一栏该写什么：候选不到两个时 AI 本来就
-  /// 不参与（`not_asked`）；两个以上却没问，是没指派（`unassigned`）或指派了但宿主
-  /// 没装配决策器（`unavailable`）。问过之后由调用方改成 `declined`。
+  /// 还没问 AI 时，这一条若留在待确认，AI 一栏该写什么：没有候选时 AI 本来就不
+  /// 参与（`not_asked`）；有候选却没问，是没指派（`unassigned`）或指派了但宿主没
+  /// 装配决策器（`unavailable`）。问过之后由调用方改成 `declined`。
   static PendingIdentityAiOutcome _aiNotAskedOutcome(
     int candidateCount,
     _RunContext ctx,
     AiMediaIdentityDecider? decide,
   ) {
-    if (candidateCount < 2) return PendingIdentityAiOutcome.notAsked;
+    if (candidateCount < 1) return PendingIdentityAiOutcome.notAsked;
     if (decide != null) return PendingIdentityAiOutcome.notAsked;
     return ctx.ai.videoIdentify
         ? PendingIdentityAiOutcome.unavailable
@@ -1465,6 +1740,26 @@ class LibraryCurator {
 
   static String _bookCandidateKey(Map<String, Object?> c) =>
       '${c['source']}:${c['id']}';
+
+  /// 规则认领：候选里**恰好一条**标题（规范化后）与本地书名或搜索词（系列名）一致
+  /// → 认它；没有或有两条以上（同名的小说 / 漫画版等）→ null，交 AI。资料源按关键词
+  /// 模糊搜，常把目标连同一串近似标题一起返回，「只有唯一候选才认」会把这些
+  /// 本来一眼能认的都推给待确认。
+  static Map<String, Object?>? _uniqueStrongBookMatch(
+    LibraryCurateBookUnit unit,
+    List<Map<String, Object?>> candidates,
+  ) {
+    Map<String, Object?>? found;
+    for (final Map<String, Object?> c in candidates) {
+      if (!_strongBookMatch(unit.title, c) &&
+          !_strongBookMatch(unit.query, c)) {
+        continue;
+      }
+      if (found != null) return null;
+      found = c;
+    }
+    return found;
+  }
 
   static bool _strongBookMatch(String local, Map<String, Object?> c) {
     final String l = foldMediaTitle(local);
@@ -1523,15 +1818,23 @@ class LibraryCurator {
         ? await loadPendingIdentityIgnored(db, PendingIdentityIgnoreDomain.game)
         : const <String>{};
     final List<LibraryCurateGameUnit> units = <LibraryCurateGameUnit>[
-      for (final LibraryCurateGameUnit g in await facts.gameScrapeUnits(
-        target == null ? _since(stage, ctx) : null,
-      ))
+      for (final LibraryCurateGameUnit g
+          in target == null
+              ? await _withDeferred<LibraryCurateGameUnit>(
+                  ctx,
+                  stage,
+                  since: _since(stage, ctx),
+                  load: facts.gameScrapeUnits,
+                  keyOf: (LibraryCurateGameUnit g) => g.id,
+                )
+              : await facts.gameScrapeUnits(null))
         if (target != null
             ? (g.id == target || 'game:${g.id}' == target)
             : !progress.contains(g.id) &&
                   !ignored.contains('game:${g.id}') &&
                   !ctx.state.suppressed.contains('scrape.games:${g.id}') &&
-                  !(auto && ctx.state.seen.contains('scrape.games:${g.id}')))
+                  !(auto && ctx.state.seen.contains('scrape.games:${g.id}')) &&
+                  !ctx.skipDeferred('scrape.games:${g.id}'))
           g,
     ];
     final AiMediaIdentityDecider? decide = ctx.ai.videoIdentify
@@ -1549,15 +1852,18 @@ class LibraryCurator {
       }
       if (auto && examined >= limits.autoMaxGameUnits) {
         incomplete = true;
+        ctx.truncated = true;
         break;
       }
       examined++;
+      final String deferKey = 'scrape.games:${game.id}';
       final AgentToolResult? found = await _read(
         LibraryCurateOps.gameScrapeSearch,
         <String, Object?>{'id': game.id},
       );
       if (found == null || found.isError) {
         incomplete = true;
+        ctx.defer(deferKey);
         continue;
       }
       final List<Map<String, Object?>> candidates = _list(
@@ -1574,7 +1880,12 @@ class LibraryCurator {
         ctx,
         decide,
       );
-      if (pick == null && candidates.length > 1 && decide != null) {
+      if (pick == null && candidates.isNotEmpty && decide != null) {
+        if (!ctx.aiOn) {
+          incomplete = true;
+          ctx.defer(deferKey);
+          continue;
+        }
         if (!ctx.spend(1)) {
           incomplete = true;
           break;
@@ -1586,6 +1897,8 @@ class LibraryCurator {
         } on Object catch (error, stack) {
           engineLog.log('libraryCurate.scrapeGames.ai', error, stack);
           incomplete = true;
+          ctx.stopAiOn(error);
+          ctx.defer(deferKey);
           continue;
         }
         ai = PendingIdentityAiOutcome.declined;
@@ -1600,6 +1913,7 @@ class LibraryCurator {
       if (pick == null) {
         pending++;
         ctx.state.seen.add('scrape.games:${game.id}');
+        ctx.settle(deferKey);
         progress.add(game.id);
         ctx.run.pendingItems.add(
           LibraryCuratePendingItem(
@@ -1626,6 +1940,7 @@ class LibraryCurator {
       if (w.needsConfirmation) {
         pending++;
         progress.add(game.id);
+        ctx.settle(deferKey);
         ctx.run.pendingItems.add(
           LibraryCuratePendingItem(
             stage: stage,
@@ -1638,10 +1953,12 @@ class LibraryCurator {
       }
       if (w.unavailable || w.result!.isError) {
         incomplete = true;
+        ctx.defer(deferKey);
         continue;
       }
       changes++;
       progress.add(game.id);
+      ctx.settle(deferKey);
     }
     return LibraryCurateStageResult(
       stage: stage,
@@ -1651,7 +1968,7 @@ class LibraryCurator {
       changes: changes,
       pending: pending,
       requests: requests,
-      error: incomplete && ctx.capped ? 'request_cap' : null,
+      error: _incompleteError(ctx, incomplete),
     );
   }
 
@@ -1692,10 +2009,27 @@ class LibraryCurator {
         error: 'no_provider',
       );
     }
+    if (!ctx.aiOn) {
+      return LibraryCurateStageResult(
+        stage: stage,
+        status: LibraryCurateStageStatus.skipped,
+        error: ctx.aiStopped,
+      );
+    }
     final Set<String> progress = ctx.progressOf(stage);
+    final int? since = _since(stage, ctx);
+    final List<String> fresh = await facts.linkEndpointsSince(since);
     final List<String> endpoints = <String>[
-      for (final String e in await facts.linkEndpointsSince(_since(stage, ctx)))
-        if (!progress.contains(e) && !ctx.state.suppressed.contains('links:$e'))
+      for (final String e in <String>{
+        ...fresh,
+        // 水位之前上次推断失败的端点（见 [_withDeferred]）。
+        if (since != null)
+          for (final String k in ctx.state.deferred.keys)
+            if (k.startsWith('links:')) k.substring('links:'.length),
+      })
+        if (!progress.contains(e) &&
+            !ctx.state.suppressed.contains('links:$e') &&
+            !ctx.skipDeferred('links:$e'))
           e,
     ];
     final bool auto = ctx.run.trigger == LibraryCurateTrigger.auto;
@@ -1717,6 +2051,7 @@ class LibraryCurator {
         final int room = limits.autoMaxLinkEndpoints - processed;
         if (room <= 0) {
           incomplete = true;
+          ctx.truncated = true;
           break;
         }
         if (batch.length > room) batch = batch.sublist(0, room);
@@ -1738,21 +2073,35 @@ class LibraryCurator {
       final AgentToolResult r = w.result!;
       if (r.isError) {
         incomplete = true;
+        for (final String e in batch) {
+          ctx.defer('links:$e');
+        }
         continue;
       }
       final Map<String, Object?> data = _map(r.data);
       changes += _int(data['applied']);
       pending += _int(data['suggested']);
       requests += _int(data['requests']);
+      processed += batch.length;
+      // AI 碰到配置类致命失败（操作已退回只落确定性证据）：这一批不记进度，AI
+      // 恢复后再推断；后面的批次不再发。
+      if (ctx.stopAiOnCode(data['aiError'])) {
+        incomplete = true;
+        break;
+      }
       final Set<String> failed = <String>{
         for (final Object? f in (data['failed'] as List?) ?? const <Object?>[])
           '$f',
       };
       if (failed.isNotEmpty) incomplete = true;
       for (final String e in batch) {
-        if (!failed.contains(e)) progress.add(e);
+        if (failed.contains(e)) {
+          ctx.defer('links:$e');
+        } else {
+          progress.add(e);
+          ctx.settle('links:$e');
+        }
       }
-      processed += batch.length;
     }
     // 被取消 / 单趟上限截断、或有端点失败：没进度的下一趟接着做。
     if (endpoints.any((String e) => !progress.contains(e))) incomplete = true;
@@ -1765,7 +2114,7 @@ class LibraryCurator {
       changes: changes,
       pending: pending,
       requests: requests,
-      error: incomplete && ctx.capped ? 'request_cap' : null,
+      error: _incompleteError(ctx, incomplete),
     );
   }
 
@@ -1789,7 +2138,7 @@ class LibraryCurator {
     }
     // 声纹命中 / 本地标题的确定性部分不联网、不花钱，没指派 AI 也跑；AI 裁决只在
     // 指派了「作品关联」且没碰到单趟上限时开。
-    final bool useAi = ctx.ai.mediaLinks && ctx.spend(1);
+    final bool useAi = ctx.ai.mediaLinks && ctx.aiOn && ctx.spend(1);
     final _Write w =
         await _write(ctx, LibraryCurateOps.linksMusic, <String, Object?>{
           'trigger': ctx.run.trigger == LibraryCurateTrigger.auto
@@ -1813,7 +2162,8 @@ class LibraryCurator {
       );
     }
     final Map<String, Object?> data = _map(r.data);
-    final bool aiSkipped = ctx.ai.mediaLinks && !useAi;
+    ctx.stopAiOnCode(data['aiError']);
+    final bool aiSkipped = ctx.ai.mediaLinks && (!useAi || !ctx.aiOn);
     return LibraryCurateStageResult(
       stage: stage,
       status: aiSkipped
@@ -1822,7 +2172,7 @@ class LibraryCurator {
       changes: _int(data['applied']),
       pending: _int(data['suggested']),
       requests: _int(data['requests']),
-      error: aiSkipped ? 'request_cap' : null,
+      error: aiSkipped ? (ctx.aiStopped ?? 'request_cap') : null,
       note: useAi ? null : 'rules_only',
     );
   }
@@ -1833,7 +2183,15 @@ class LibraryCurator {
     final Future<CollectionRelationBackfillResult> Function()? backfill =
         seriesRelationBackfill;
     int relationRows = 0;
-    if (backfill != null) {
+    // 系列关系补填要读全部作品（TMDB 那步还可能联网）：只在作品资料自上一趟以来变过
+    // （新刮到 / 换了身份）或这一趟有改动时跑；手动触发照跑（用户明确要整理）。
+    final bool relationsStale =
+        ctx.run.trigger == LibraryCurateTrigger.manual ||
+        ctx.run.changes > 0 ||
+        await facts.videoWorksChangedSince(
+          _since(LibraryCurateStage.works, ctx),
+        );
+    if (backfill != null && relationsStale) {
       try {
         final CollectionRelationBackfillResult r = await backfill();
         relationRows = r.rows + r.bound;
@@ -2121,7 +2479,7 @@ class LibraryCurateBookVolume {
   String get shelfKey => 'book:$bookKey';
 }
 
-/// 一个刮削单元：一套系列（同一合集里两本以上缺资料的书，按合集查一次）或一本单书。
+/// 一个刮削单元：一套系列（同一系列两本以上缺资料的书，按系列名查一次）或一本单书。
 class LibraryCurateBookUnit {
   const LibraryCurateBookUnit({
     required this.id,
@@ -2129,16 +2487,25 @@ class LibraryCurateBookUnit {
     required this.volumes,
     this.author,
     this.isSeries = false,
-  });
+    String? query,
+  }) : _query = query;
 
-  /// `collection:<id>` / `book:<bookKey>`（进度 / 待确认的键）。
+  /// `series:<书架>|<系列键>` / `book:<bookKey>`（进度 / 待确认的键）。
   final String id;
 
-  /// 查询用的标题：系列 = 合集名，单书 = 书名。
+  /// 显示用的标题：系列 = 系列名，单书 = 书名。
   final String title;
   final String? author;
   final List<LibraryCurateBookVolume> volumes;
   final bool isSeries;
+
+  final String? _query;
+
+  /// 资料源搜索词：书名去掉卷号 / 话号 / 出版标签 / 副标题 / CRC 后的系列名
+  /// （[parseBookSeriesKey]，与系列归组同一判据）——资料源收录的是作品，不是
+  /// 「バカに告白 1【電子限定特典付き】」这种带卷号和店铺标签的单卷名。解析不出时
+  /// 就是 [title]。
+  String get query => _query ?? title;
 
   /// 只留满足 [keep] 的卷；一卷不剩为 null。
   LibraryCurateBookUnit? only(bool Function(LibraryCurateBookVolume v) keep) {
@@ -2151,6 +2518,7 @@ class LibraryCurateBookUnit {
       author: author,
       volumes: left,
       isSeries: isSeries,
+      query: _query,
     );
   }
 }
@@ -2193,7 +2561,7 @@ final RegExp _kLeadingTag = RegExp(r'^\s*[\[【［][^\]】］]+[\]】］]');
   }
   final DlsiteWorkId? dlsite = DlsiteWorkId.findIn(unit.title);
   if (dlsite != null) return ('dlsite', dlsite.value, true);
-  return (null, unit.title, false);
+  return (null, unit.query, false);
 }
 
 /// 单条重试（[LibraryCurator.retryScrape]）要刮的书单元：[target] 是单元 id 就整个
@@ -2251,8 +2619,57 @@ class _RunContext {
     required this.ai,
     required this.budget,
     required this.isCancelled,
+    required this.nowMs,
     this.target,
   });
+
+  /// 这一趟的开始时刻（退避的基准）。
+  final int nowMs;
+
+  /// AI 被停的失败短码（配置类致命失败，见 [AiChatFailure.stopsBatch]）；null =
+  /// AI 照常可用。一旦置上，这一趟后面所有 AI 调用都不再发。
+  String? get aiStopped => run.aiStopped;
+
+  bool get aiOn => run.aiStopped == null;
+
+  /// [error] 是配置类致命失败时停掉这一趟后面的全部 AI 调用，返回 true。
+  bool stopAiOn(Object error) {
+    if (error is AiChatFailure && error.stopsBatch) {
+      run.aiStopped ??= error.message;
+      return true;
+    }
+    return false;
+  }
+
+  /// 失败短码 [code]（操作结果里带回的 AI 失败）是配置类致命失败时同上。
+  bool stopAiOnCode(Object? code) {
+    if (code is String && aiFailureStopsBatch(code)) {
+      run.aiStopped ??= code;
+      return true;
+    }
+    return false;
+  }
+
+  bool get auto => run.trigger == LibraryCurateTrigger.auto;
+
+  /// 自动路径跳过还在退避期的单元（手动触发照样重试）。
+  bool skipDeferred(String key) => auto && state.isDeferred(key, nowMs);
+
+  /// [key] 这一趟没做成：记退避（单条重试不记——那是用户对这一条的一次性请求，
+  /// 不该改自动路径的节奏）。
+  void defer(String key) {
+    if (target == null) state.defer(key, nowMs);
+  }
+
+  /// [key] 做成了 / 留进待确认：清掉退避。
+  void settle(String key) => state.deferred.remove(key);
+
+  /// 本趟有没有因为单趟条目上限（[LibraryCurateLimits]）少做了什么。
+  bool truncated = false;
+
+  /// 留了下一趟自动跑该接着做的活（请求上限、条目上限、取消）。失败单元不算——
+  /// 它们进 [LibraryCurateState.deferred]，按退避重试。
+  bool get leftover => capped || truncated || isCancelled();
 
   final LibraryCurateRun run;
 
@@ -2443,6 +2860,60 @@ class DatabaseLibraryCurateFacts implements LibraryCurateFacts {
   }
 
   @override
+  Future<bool> videoWorksChangedSince(int? sinceMs) async {
+    final List<QueryRow> rows = await db
+        .customSelect(
+          'SELECT 1 FROM video_metadata_works WHERE updated_at > ? LIMIT 1',
+          variables: <Variable<Object>>[Variable<int>(sinceMs ?? -1)],
+        )
+        .get();
+    return rows.isNotEmpty;
+  }
+
+  /// 各库「行数 + 最近入库 / 更新时刻」拼成一串：入库、删除（行数变）、合集增删 /
+  /// 成员变化、刮到身份（作品行 `updated_at`）、游戏拿到资料源快照、音乐库变化都会
+  /// 改它；阅读 / 播放进度、界面状态不会。一条只读查询，不联网。
+  @override
+  Future<String> changeStamp() async {
+    final QueryRow row = await db.customSelect(_kChangeStampSql).getSingle();
+    return <String>[
+      for (final String column in _kChangeStampColumns)
+        '${row.data[column] ?? ''}',
+    ].join('/');
+  }
+
+  static const List<String> _kChangeStampColumns = <String>[
+    'books',
+    'srt_books',
+    'videos',
+    'games',
+    'game_sources',
+    'collections',
+    'collection_items',
+    'works',
+    'music',
+  ];
+
+  static const String _kChangeStampSql =
+      'SELECT '
+      "(SELECT COUNT(*) || ':' || IFNULL(MAX(local_added_at), 0) "
+      'FROM epub_books) AS books, '
+      "(SELECT COUNT(*) || ':' || IFNULL(MAX(local_added_at), 0) "
+      'FROM srt_books) AS srt_books, '
+      "(SELECT COUNT(*) || ':' || IFNULL(MAX(local_added_at), 0) "
+      'FROM video_books) AS videos, '
+      "(SELECT COUNT(*) || ':' || IFNULL(MAX(added_at), 0) "
+      'FROM galgames) AS games, '
+      '(SELECT COUNT(*) FROM galgame_sources) AS game_sources, '
+      "(SELECT COUNT(*) || ':' || IFNULL(MAX(created_at), 0) "
+      'FROM media_collections) AS collections, '
+      '(SELECT COUNT(*) FROM media_collection_items) AS collection_items, '
+      "(SELECT COUNT(*) || ':' || IFNULL(MAX(updated_at), 0) "
+      'FROM video_metadata_works) AS works, '
+      "(SELECT COUNT(*) || ':' || IFNULL(MAX(updated_at), 0) "
+      'FROM music_albums) AS music';
+
+  @override
   Future<bool> musicChangedSince(int? sinceMs) async {
     final List<QueryRow> rows = await db
         .customSelect(
@@ -2454,16 +2925,26 @@ class DatabaseLibraryCurateFacts implements LibraryCurateFacts {
   }
 
   /// 「缺元数据」的书（[LibraryCurateBookVolume.missing]：没有封面 / 没有作者 / 书名是
-  /// 文件名），按合集归成系列单元：同一个 `collection` 型合集里有两本以上缺资料的书
-  /// → 一个系列单元（按合集名查）；其余每本一个单元。在线漫画源的书不算（资料归源站）。
-  /// [sinceMs] 非 null 时只要含新入库（`local_added_at` 晚于它）书的单元。
+  /// 文件名），按**系列身份**归成单元：同一书架（漫画 / 书）、同一系列键的两本以上
+  /// 缺资料的书 → 一个系列单元（按系列名查一次）；其余每本一个单元（按去掉卷号 /
+  /// 标签后的系列名查）。在线漫画源的书不算（资料归源站）。[sinceMs] 非 null 时只要
+  /// 含新入库（`local_added_at` 晚于它）书的单元。
+  ///
+  /// 系列身份与系列归组（`book_series_grouper.dart`）同一判据：包里声明的系列优先，
+  /// 否则 [parseBookSeriesKey] 按书名（改名覆盖优先）解析——不看合集。合集类型与
+  /// 系列无关（BUG-5366：这里原先只认 `collection` 型合集，而归组 / 库整理 / AI 助手
+  /// 建的系列都是 `playlist` 型，于是每卷都被当单本、拿「十歳の最強魔導師 第10話 前編」
+  /// 这种单卷名去查，标题永远对不上）；用户自建的混合歌单也不该被当成一套系列去查。
   @override
   Future<List<LibraryCurateBookUnit>> bookScrapeUnits(int? sinceMs) async {
-    final Map<String, (LibraryCurateBookVolume, String, int?)> missing =
-        <String, (LibraryCurateBookVolume, String, int?)>{};
+    final Map<String, OverrideTitleEntry> overrides =
+        await readOverrideTitlesByBookKey(db);
+    final List<_MissingBook> missing = <_MissingBook>[];
     for (final EpubBookRow book in await db.getAllEpubBooks()) {
       if (book.uid.isEmpty || book.bookKey.isEmpty) continue;
       if (isOnlineMangaSourceMetadata(book.sourceMetadata)) continue;
+      final bool manga =
+          BookFormat.parseOrEpub(book.format) == BookFormat.manga;
       final LibraryCurateBookVolume v = LibraryCurateBookVolume(
         bookKey: book.bookKey,
         title: book.title,
@@ -2471,86 +2952,93 @@ class DatabaseLibraryCurateFacts implements LibraryCurateFacts {
         isbn: book.isbn,
         missingCover: (book.coverPath ?? '').trim().isEmpty,
         fileNameTitle: looksLikeFileNameTitle(book.title),
-        manga: BookFormat.parseOrEpub(book.format) == BookFormat.manga,
+        manga: manga,
       );
       if (!v.missing) continue;
-      missing[book.uid] = (v, book.bookKey, book.localAddedAt);
+      final String display = overrides[book.bookKey]?.title ?? book.title;
+      final EpubSeries? declared = decodeEpubSeriesMetadata(
+        book.sourceMetadata,
+      );
+      final BookSeriesKey? series = declared != null
+          ? declaredBookSeriesKey(
+              name: declared.name,
+              index: declared.index,
+              title: display,
+            )
+          : parseBookSeriesKey(display);
+      missing.add(
+        _MissingBook(
+          volume: v,
+          series: series,
+          seriesId: series == null || series.key.isEmpty
+              ? null
+              : '${manga ? 'manga' : 'book'}|${series.key}',
+          addedAt: book.localAddedAt,
+        ),
+      );
     }
     if (missing.isEmpty) return const <LibraryCurateBookUnit>[];
-    final String epub = MediaKind.epub.dbValue;
-    final Map<int, String> names = <int, String>{};
-    final Map<int, List<String>> members = <int, List<String>>{};
-    final Map<String, String> uidByKey = <String, String>{
-      for (final MapEntry<String, (LibraryCurateBookVolume, String, int?)> e
-          in missing.entries)
-        e.value.$2: e.key,
-    };
-    for (final QueryRow row
-        in await db
-            .customSelect(
-              'SELECT c.id AS id, c.name AS name, i.entry_key AS k '
-              'FROM media_collections c '
-              'JOIN media_collection_items i ON i.collection_id = c.id '
-              "WHERE c.collection_type = 'collection' AND i.media_type = ?1 "
-              'ORDER BY c.id, i.sort_index',
-              variables: <Variable<Object>>[Variable<String>(epub)],
-            )
-            .get()) {
-      final String key = '${row.data['k']}';
-      final String? uid = missing.containsKey(key) ? key : uidByKey[key];
-      if (uid == null) continue;
-      final int id = row.read<int>('id');
-      names[id] = '${row.data['name']}';
-      final List<String> list = members.putIfAbsent(id, () => <String>[]);
-      if (!list.contains(uid)) list.add(uid);
+    bool fresh(Iterable<_MissingBook> books) =>
+        sinceMs == null ||
+        books.any((_MissingBook b) => (b.addedAt ?? 0) > sinceMs);
+    final Map<String, List<_MissingBook>> bySeries =
+        <String, List<_MissingBook>>{};
+    for (final _MissingBook b in missing) {
+      final String? id = b.seriesId;
+      if (id != null) bySeries.putIfAbsent(id, () => <_MissingBook>[]).add(b);
     }
     final List<LibraryCurateBookUnit> out = <LibraryCurateBookUnit>[];
     final Set<String> placed = <String>{};
-    bool fresh(Iterable<String> uids) =>
-        sinceMs == null ||
-        uids.any((String u) => (missing[u]!.$3 ?? 0) > sinceMs);
-    for (final int id in members.keys.toList()..sort()) {
-      final List<String> uids = <String>[
-        for (final String u in members[id]!)
-          if (!placed.contains(u)) u,
-      ];
-      if (uids.length < 2) continue;
-      placed.addAll(uids);
-      if (!fresh(uids)) continue;
-      final List<LibraryCurateBookVolume> volumes = <LibraryCurateBookVolume>[
-        for (final String u in uids) missing[u]!.$1,
-      ];
+    for (final String id in bySeries.keys.toList()..sort()) {
+      final List<_MissingBook> books = bySeries[id]!;
+      if (books.length < 2) continue;
+      for (final _MissingBook b in books) {
+        placed.add(b.volume.bookKey);
+      }
+      if (!fresh(books)) continue;
+      books.sort((_MissingBook a, _MissingBook b) {
+        final int c = compareBookSeriesPosition(a.series!, b.series!);
+        return c != 0 ? c : a.volume.bookKey.compareTo(b.volume.bookKey);
+      });
+      final String seriesTitle = books.first.series!.seriesTitle;
       out.add(
         LibraryCurateBookUnit(
-          id: 'collection:$id',
-          title: names[id]!,
-          author: volumes
-              .map((LibraryCurateBookVolume v) => v.author)
+          id: 'series:$id',
+          title: seriesTitle,
+          author: books
+              .map((_MissingBook b) => b.volume.author)
               .firstWhere(
                 (String? a) => a != null && a.trim().isNotEmpty,
                 orElse: () => null,
               ),
-          volumes: volumes,
+          volumes: <LibraryCurateBookVolume>[
+            for (final _MissingBook b in books) b.volume,
+          ],
           isSeries: true,
         ),
       );
     }
-    final List<String> singles =
-        <String>[
-          for (final String u in missing.keys)
-            if (!placed.contains(u) && fresh(<String>[u])) u,
+    final List<_MissingBook> singles =
+        <_MissingBook>[
+          for (final _MissingBook b in missing)
+            if (!placed.contains(b.volume.bookKey) && fresh(<_MissingBook>[b]))
+              b,
         ]..sort(
-          (String a, String b) =>
-              missing[a]!.$1.bookKey.compareTo(missing[b]!.$1.bookKey),
+          (_MissingBook a, _MissingBook b) =>
+              a.volume.bookKey.compareTo(b.volume.bookKey),
         );
-    for (final String u in singles) {
-      final LibraryCurateBookVolume v = missing[u]!.$1;
+    for (final _MissingBook b in singles) {
+      final LibraryCurateBookVolume v = b.volume;
+      final String? seriesTitle = b.series?.seriesTitle.trim();
       out.add(
         LibraryCurateBookUnit(
           id: v.shelfKey,
           title: v.title,
           author: v.missingAuthor ? null : v.author,
           volumes: <LibraryCurateBookVolume>[v],
+          query: seriesTitle == null || seriesTitle.isEmpty
+              ? null
+              : seriesTitle,
         ),
       );
     }
@@ -2583,4 +3071,23 @@ class DatabaseLibraryCurateFacts implements LibraryCurateFacts {
     }
     return out;
   }
+}
+
+/// [DatabaseLibraryCurateFacts.bookScrapeUnits] 里一本缺资料的书与它的系列身份。
+class _MissingBook {
+  const _MissingBook({
+    required this.volume,
+    required this.series,
+    required this.seriesId,
+    required this.addedAt,
+  });
+
+  final LibraryCurateBookVolume volume;
+
+  /// 系列身份（解析不出为 null）。
+  final BookSeriesKey? series;
+
+  /// `<书架>|<系列键>`：同书架同系列键才算一套。
+  final String? seriesId;
+  final int? addedAt;
 }

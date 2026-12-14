@@ -446,9 +446,8 @@ pub(crate) fn pack_expr(table: &str, json: &str, cols: &[&str]) -> String {
     format!("{f}({json}, {})", cols.join(", "))
 }
 
-/// 按列清单逐列插入（旧库搬运，`legacy_page`）时 `json` 那一列的写法：`(插入的列名, 值表达式)`。[place] 是第 i 列
-/// （0 起）的占位写法。不是这两张表的 `json` 就 None。键对应的列不在清单里就原样存原文（同样合法）。
-#[cfg(test)]
+/// 按列清单逐列插入（协议 1 主库表的搬运，`SrsCore::legacy_rows`）时 `json` 那一列的写法：`(插入的列名, 值表达式)`。
+/// [place] 是第 i 列（0 起）的占位写法。不是这两张表的 `json` 就 None。键对应的列不在清单里就原样存原文（同样合法）。
 pub(crate) fn insert_column(
     table: &str,
     columns: &[&str],
@@ -779,7 +778,7 @@ mod tests {
         let full: Vec<&str> = logs.iter().map(|l| l.0.as_str()).collect();
         let stored: Vec<crate::history::StoredLog<'_>> = logs
             .iter()
-            .map(|l| (l.1.as_str(), None, Some(&l.2)))
+            .map(|l| (l.1.as_str(), None, Some(&l.2), None))
             .collect();
         assert_eq!(
             state_from_json(&full, &[None, None]).unwrap(),
@@ -789,7 +788,7 @@ mod tests {
             stats_from_json(&full, &[None, None]).unwrap(),
             stats_from_stored(&stored).unwrap()
         );
-        assert!(state_from_stored(&[(logs[0].1.as_str(), None, None)]).is_err());
+        assert!(state_from_stored(&[(logs[0].1.as_str(), None, None, None)]).is_err());
     }
 
     #[test]

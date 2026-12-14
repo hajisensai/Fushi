@@ -149,58 +149,64 @@ SrsFieldDef? srsFieldByName(SrsNoteTypeView type, String name) {
 
 /// 逐条笔记（连同它的笔记类型）算出要写的字段值；[edit] 返回 null = 这条笔记的类型不适用
 /// （记入 skipped），返回空 map = 适用但没有要改的。
+///
+/// 笔记按块读（[SrsNoteViewChunks.forEachNoteViews]），每块算完只留下要改的字段（改前 / 改后值）就丢掉视图：计划
+/// 的大小只取决于真要改的字段，不再是整批笔记的全部正文与修改记录（BUG-6013：全选一万多条设卡型 / 查找替换）。
 Future<SrsNoteFieldPlan> _plan(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds,
   Map<String, String>? Function(SrsNoteView note, SrsNoteTypeView type) edit,
 ) async {
-  final List<String> ids = noteIds.toSet().toList();
-  final Map<String, SrsNoteView?> notes = await store.notes(ids);
   final Map<String, SrsNoteTypeView?> types = <String, SrsNoteTypeView?>{};
   final List<SrsNoteFieldChange> changes = <SrsNoteFieldChange>[];
   final List<String> skipped = <String>[];
   final List<String> missing = <String>[];
   int unchanged = 0;
-  for (final String id in ids) {
-    final SrsNoteView? note = notes[id];
-    if (note == null || note.deletedAt != null) {
-      missing.add(id);
-      continue;
+  await store.forEachNoteViews(noteIds, (
+    Map<String, SrsNoteView?> notes,
+  ) async {
+    for (final MapEntry<String, SrsNoteView?> n in notes.entries) {
+      final String id = n.key;
+      final SrsNoteView? note = n.value;
+      if (note == null || note.deletedAt != null) {
+        missing.add(id);
+        continue;
+      }
+      final SrsNoteTypeView? type = types.containsKey(note.noteTypeId)
+          ? types[note.noteTypeId]
+          : (types[note.noteTypeId] = await store.noteType(note.noteTypeId));
+      if (type == null) {
+        skipped.add(id);
+        continue;
+      }
+      final Map<String, String>? next = edit(note, type);
+      if (next == null) {
+        skipped.add(id);
+        continue;
+      }
+      bool any = false;
+      for (final MapEntry<String, String> e in next.entries) {
+        final String before = note.field(e.key);
+        if (before == e.value) continue;
+        any = true;
+        changes.add(
+          SrsNoteFieldChange(
+            noteId: id,
+            fieldId: e.key,
+            fieldName:
+                <String>[
+                  for (final SrsFieldDef f in type.fields)
+                    if (f.id == e.key) f.name,
+                ].firstOrNull ??
+                e.key,
+            before: before,
+            after: e.value,
+          ),
+        );
+      }
+      if (!any) unchanged++;
     }
-    final SrsNoteTypeView? type = types.containsKey(note.noteTypeId)
-        ? types[note.noteTypeId]
-        : (types[note.noteTypeId] = await store.noteType(note.noteTypeId));
-    if (type == null) {
-      skipped.add(id);
-      continue;
-    }
-    final Map<String, String>? next = edit(note, type);
-    if (next == null) {
-      skipped.add(id);
-      continue;
-    }
-    bool any = false;
-    for (final MapEntry<String, String> e in next.entries) {
-      final String before = note.field(e.key);
-      if (before == e.value) continue;
-      any = true;
-      changes.add(
-        SrsNoteFieldChange(
-          noteId: id,
-          fieldId: e.key,
-          fieldName:
-              <String>[
-                for (final SrsFieldDef f in type.fields)
-                  if (f.id == e.key) f.name,
-              ].firstOrNull ??
-              e.key,
-          before: before,
-          after: e.value,
-        ),
-      );
-    }
-    if (!any) unchanged++;
-  }
+  });
   return SrsNoteFieldPlan(
     changes: changes,
     skipped: skipped,
@@ -212,7 +218,7 @@ Future<SrsNoteFieldPlan> _plan(
 /// 设卡型：打开 [type] 对应的开关（写 [kSrsCardTypeFlagOn]），关掉其余三个。笔记类型一个开关
 /// 字段都没有（不是 Lapis 系模板）的笔记跳过。
 Future<SrsNoteFieldPlan> srsPlanCardType(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds,
   SrsCardType type,
 ) => _plan(store, noteIds, (SrsNoteView note, SrsNoteTypeView nt) {
@@ -231,7 +237,7 @@ Future<SrsNoteFieldPlan> srsPlanCardType(
 
 /// 把字段 [fieldName] 设成 [value]（空串 = 清空）。
 Future<SrsNoteFieldPlan> srsPlanSetField(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds,
   String fieldName,
   String value,
@@ -243,7 +249,7 @@ Future<SrsNoteFieldPlan> srsPlanSetField(
 /// 查找替换（Anki「查找并替换」）：[fieldName] 为 null = 所有字段。[regex] 时 [find] 是正则、
 /// [replace] 里 `$1` / `${name}` 引用分组；否则按字面替换。不合法的正则抛 [FormatException]。
 Future<SrsNoteFieldPlan> srsPlanFindReplace(
-  SrsDbStore store,
+  SrsCollection store,
   Iterable<String> noteIds, {
   String? fieldName,
   required String find,
@@ -345,7 +351,7 @@ class SrsNoteFieldApplied {
 /// 比对与写入是内核的一条命令（[SrsDbStore.editNoteFieldsIf]）：现值在内核的写锁里读，比对与写入之间插不进别的
 /// 写入。写下的修改记成撤销凭据（[SrsDbStore.editNoteFieldsIfUndoable]），撤销按凭据还原（[SrsDbStore.revertEdits]）。
 Future<SrsNoteFieldApplied> srsApplyNoteFieldPlan(
-  SrsDbStore store,
+  SrsCollection store,
   SrsNoteFieldPlan plan,
 ) async {
   if (plan.isEmpty) {
@@ -387,7 +393,7 @@ SrsEditUndo srsLegacyNoteFieldUndo(List<SrsNoteFieldChange> changes) =>
 /// 把 [changes] 写回原值。字段当前值已不是 `after`（之后又被改过 / 笔记被删）的不动；
 /// 返回撤不掉的笔记数。比对与写回同样是一条内核命令（见 [srsApplyNoteFieldPlan]）。
 Future<int> srsRevertNoteFieldChanges(
-  SrsDbStore store,
+  SrsCollection store,
   List<SrsNoteFieldChange> changes,
 ) async => (await store.editNoteFieldsIf(<SrsNoteFieldWrite>[
   for (final SrsNoteFieldChange c in changes)

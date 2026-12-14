@@ -3,8 +3,9 @@ name: fushi_server Docker image
 # Builds the fushi_server Docker image (packages/fushi_server/docker/Dockerfile,
 # from the newest published Linux release bundle) and smoke-tests it
 # (smoke_test.sh: first-start init as a non-root user, health check, WebUI /
-# admin API). Build only, never pushes to a registry. Dockerfile.source (an hour
-# or more cold) is built by the manual server-docker-publish.yml instead.
+# admin API). Build only, never pushes to a registry: the published images come
+# from release-server.yml's docker job, one per fushi-server release.
+# Dockerfile.source (an hour or more cold) is only built locally.
 
 on:
   workflow_dispatch:
@@ -32,9 +33,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
       # Dockerfile.source (an hour or more cold) is not built here, so its runtime
       # stage is held to the one this job does build.
       - name: Runtime stages of both Dockerfiles match
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         working-directory: packages/fushi_server/docker
         run: |
           set -euo pipefail
@@ -48,9 +51,14 @@ jobs:
             exit 1
           fi
       - name: Build image
+        id: image
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: packages/fushi_server/docker
         run: docker build -t fushi-server:ci .
       - name: Compose files parse
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         working-directory: packages/fushi_server/docker
         run: |
           docker compose -f docker-compose.yml config --quiet
@@ -58,4 +66,5 @@ jobs:
       # The newest release bundle may predate the language setting, so no
       # --language here; the source image is checked with it before publishing.
       - name: Smoke test
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: bash packages/fushi_server/docker/smoke_test.sh fushi-server:ci

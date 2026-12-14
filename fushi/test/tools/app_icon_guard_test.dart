@@ -1,6 +1,12 @@
+// tests-for-changes: fushi/android/app/src/main/res/mipmap-anydpi-v26/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, SimpleStringLiteral;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 防回归守卫：默认图标=文字、Windows 运行时切换通道存在、设置页跨平台。
 /// 这些是无法用 widget 测试覆盖的「跨语言契约 / 资源引用」，用源码扫描兜底。
@@ -93,7 +99,7 @@ void main() {
 
   test('Windows runner 暴露 setWindowIcon 通道方法', () {
     final String cpp = read('windows/runner/flutter_window.cpp');
-    expect(cpp.contains('"setWindowIcon"'), isTrue);
+    expect(cpp.contains('void FlutterWindow::WindowSetWindowIcon('), isTrue);
     expect(cpp.contains('ApplyWindowIcon'), isTrue);
     expect(cpp.contains('WM_SETICON'), isTrue);
   });
@@ -275,11 +281,14 @@ void main() {
     final String page = read(
       'lib/src/pages/implementations/miscellaneous_settings_page.dart',
     );
-    final List<String> tileKeys = RegExp(r"key: '([a-z_0-9]+)',")
-        .allMatches(page)
-        .map((RegExpMatch m) => m.group(1)!)
-        .where((String k) => k != 'custom')
-        .toList();
+    // 按语法树取 `key:` 实参里的字符串（注释掉的 tile 不算）。
+    final List<String> tileKeys = <String>[
+      for (final Expression e in namedArgumentNodes(
+        DartSource(page).unit,
+        'key',
+      ))
+        if (e is SimpleStringLiteral && e.value != 'custom') e.value,
+    ];
     expect(tileKeys, <String>[
       'default',
     ], reason: '设置页应只渲染 default 预设 tile，实际: $tileKeys');

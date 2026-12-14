@@ -176,23 +176,9 @@ void main() {
       );
     });
 
-    test('存储占用：翻译 label 但 id 保持真名', () {
-      final String service = _read(
-        'lib/src/storage/storage_usage_service.dart',
-      );
-      // id 是删除路由主键（settings_schema_storage 按它找磁盘目录），翻译了会
-      // 删不掉 / 删错目录。
-      expect(
-        service.contains('id: dictionaryNames[i]'),
-        isTrue,
-        reason: '存储占用条目 id 必须是真名——删除按它找目录',
-      );
-      expect(
-        service.contains('dictionaryDisplayNames[dictionaryNames[i]]'),
-        isTrue,
-        reason: 'label 该显示用户改的名字',
-      );
-    });
+    // 存储占用的「翻译 label 但 id 保持真名」由行为测试咬住：
+    // test/storage/storage_usage_service_test.dart「词典改名：明细显示用户改的名字，
+    // id 与磁盘目录仍是真名」。
   });
 
   group('弹窗收敛', () {

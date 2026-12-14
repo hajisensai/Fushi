@@ -6,26 +6,22 @@
 // - this._styleReanchorOffset = charOffset;                 （begin 暂存锚）
 // - this.refitScreensToCurrentViewport(off);                （commit 按锚重切屏）
 // - var index = this.screenIndexForCharOffset(anchorCharOffset === undefined ? -1 : anchorCharOffset);
-const { readPayload, compileScript } = require('./reader_harness_support.js');
+const { readPayload, compileScript, vnHostContractScript } = require('./reader_harness_support.js');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const data = readPayload();
 function assert(value, message) {
   if (!value) throw new Error(message);
 }
 
-const shell = data.shell;
-const startMarker = '\n(function() {\n  var vn = window.fushiReader;';
-const endMarker = '\n})();';
-const start = shell.indexOf(startMarker);
-assert(start >= 0, 'host-compat shim IIFE not found in the generated VN shell');
-const end = shell.indexOf(endMarker, start);
-assert(end > start, 'host-compat shim IIFE has no terminator');
-const shim = shell.slice(start + 1, end + endMarker.length);
+// VN 组合的最后一段（宿主契约实现）原样合进替身对象。
+const shim = vnHostContractScript(data.shell);
 
 const document = {
   documentElement: {style: {setProperty() {}}},
   body: {nodeType: 1, childNodes: []}
 };
 const window = {};
+installEventBridge(window);
 
 // VN 对象替身：只补 shim 依赖的协作者。屏表用 {start,end} 表示可匹配字符区间；
 // fitScreensToViewport 的替身按 opts.refit 返回「新 CSS 下」的新屏表。

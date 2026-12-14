@@ -15,11 +15,14 @@ typedef _SubtitleTextOverrideKeys = ({String videoKey, String sourceKey});
 /// 换上一份新 cue（[VideoPlayerController.onCuesReplaced]）都重读一次，换源 / 换集 /
 /// 重载后照样生效；不同源互不影响（ASR 产物每次是新文件 = 新源）。
 extension _VideoSubtitleTextEdit on _VideoFushiPageState {
-  /// 当前这一集的覆盖层视频键（与远端字幕偏好同一口径，见 [_remotePositionKeyForIndex]）。
-  String get _subtitleTextOverrideVideoKey {
-    final (String uid, int episode) = _remotePositionKeyForIndex(
-      _currentEpisode,
-    );
+  /// 当前这一集的覆盖层视频键（与远端字幕偏好同一口径，见 [RemoteVideoPlaybackBackend.episodeIdentity]）。
+  String get _subtitleTextOverrideVideoKey =>
+      _subtitleTextOverrideVideoKeyOf(_episodeSlot.current);
+
+  /// [session] 那一程的覆盖层视频键（异步路径 await 之后用）。
+  String _subtitleTextOverrideVideoKeyOf(VideoEpisodeSession session) {
+    final EpisodeProgressKey(uid: String uid, episodeIndex: int episode) =
+        _progressKeyOf(session);
     return subtitleTextOverrideVideoKey(uid, episode);
   }
 
@@ -28,15 +31,23 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       subtitleTextOverrideSourceKey(_currentSubtitleSource);
 
   /// 此刻「视频 + 字幕源」的覆盖层键。
-  _SubtitleTextOverrideKeys get _subtitleTextOverrideKeys => (
-    videoKey: _subtitleTextOverrideVideoKey,
+  _SubtitleTextOverrideKeys get _subtitleTextOverrideKeys =>
+      _subtitleTextOverrideKeysOf(_episodeSlot.current);
+
+  /// [session] 那一程此刻的「视频 + 字幕源」覆盖层键。
+  _SubtitleTextOverrideKeys _subtitleTextOverrideKeysOf(
+    VideoEpisodeSession session,
+  ) => (
+    videoKey: _subtitleTextOverrideVideoKeyOf(session),
     sourceKey: _subtitleTextOverrideSourceKey,
   );
 
   /// 按当前「视频 + 字幕源」从库里重读手改字幕并交给控制器。并发调用只认最后一次
-  /// （[_subtitleTextOverrideSeq]）：先发后到的旧读取不会盖掉新源的覆盖。
+  /// （[VideoEpisodeTaskKind.subtitleTextOverride]）：先发后到的旧读取不会盖掉新源的覆盖。
   Future<void> _reloadSubtitleTextOverrides() async {
-    final int seq = ++_subtitleTextOverrideSeq;
+    final VideoEpisodeTask seq = _episodeSlot.beginTask(
+      VideoEpisodeTaskKind.subtitleTextOverride,
+    );
     final String videoKey = _subtitleTextOverrideVideoKey;
     final String sourceKey = _subtitleTextOverrideSourceKey;
     SubtitleTextOverrides overrides;
@@ -51,7 +62,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       ErrorLogService.instance.log('video.subtitleTextOverrides.load', e, st);
       overrides = SubtitleTextOverrides.empty;
     }
-    if (!mounted || seq != _subtitleTextOverrideSeq) return;
+    if (!mounted || !seq.isCurrent) return;
     _controller?.setCueTextOverrides(overrides);
   }
 
@@ -62,10 +73,8 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     // 键在暂停 / 弹输入框之前就取：[cue] 属于此刻的字幕源。输入框开着的时候字幕源可能被换掉
     // （整轨转文字 / ASR 恰好完成并换源），那时再取键会把这条改动存到新源名下。
     final _SubtitleTextOverrideKeys keys = _subtitleTextOverrideKeys;
-    // 打字时视频别往前跑：编辑期间暂停，关掉对话框后按原状态恢复。
-    final bool wasPlaying = controller.isPlaying;
-    if (wasPlaying) await controller.pause();
-    if (!context.mounted) return;
+    // 打字时视频别往前跑：编辑期间按住播放，关掉对话框后放手（原来在播才续）。
+    _playbackHolds.acquire(PlaybackHoldReason.dialog, pause: true);
     final String original = cue.sourceText;
     final String? edited = await showFushiTextInputDialog(
       context: context,
@@ -81,9 +90,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     if (edited != null && edited != cue.text) {
       await _saveCueTextOverride(cue, edited, keys);
     }
-    if (wasPlaying && mounted && identical(_controller, controller)) {
-      await controller.resumePlayback();
-    }
+    if (mounted) _playbackHolds.release(PlaybackHoldReason.dialog);
   }
 
   /// 字幕列表行菜单「还原原文」：删掉 [cue] 的手改覆盖。
@@ -100,6 +107,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     String edited,
     _SubtitleTextOverrideKeys keys,
   ) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     final String videoKey = keys.videoKey;
     final String sourceKey = keys.sourceKey;
     final String original = cue.sourceText;
@@ -133,7 +141,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       return;
     }
     if (!mounted) return;
-    if (keys == _subtitleTextOverrideKeys) {
+    if (session.isCurrent && keys == _subtitleTextOverrideKeysOf(session)) {
       await _reloadSubtitleTextOverrides();
       if (!mounted) return;
     }

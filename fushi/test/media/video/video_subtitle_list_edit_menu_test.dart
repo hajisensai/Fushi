@@ -10,6 +10,7 @@ import 'package:fushi/src/media/video/subtitle_text_override.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/shortcut_scope.dart';
 
 AudioCue _cue(int i, int s, int e, String text) => AudioCue()
   ..bookKey = 'video/1'
@@ -31,26 +32,28 @@ Future<void> _pumpPanel(
   await tester.binding.setSurfaceSize(const Size(1000, 800));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
-    MaterialApp(
-      home: Scaffold(
-        body: Stack(
-          children: <Widget>[
-            VideoSubtitleJumpPanel(
-              layout: layout,
-              controller: controller,
-              onTapCue: (_) {},
-              onCopyCue: (_) => true,
-              onFavoriteCue: (_) async {},
-              isCueFavorited: (_) => false,
-              onEditCue: (AudioCue c) async => edited.add(c),
-              onRestoreCue: (AudioCue c) async => restored.add(c),
-              onClose: () {},
-              colorScheme: const ColorScheme.dark(),
-              title: 'Subtitle list',
-              emptyHint: 'empty',
-              width: 420,
-            ),
-          ],
+    withShortcutScope(
+      MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: <Widget>[
+              VideoSubtitleJumpPanel(
+                layout: layout,
+                controller: controller,
+                onTapCue: (_) {},
+                onCopyCue: (_) => true,
+                onFavoriteCue: (_) async {},
+                isCueFavorited: (_) => false,
+                onEditCue: (AudioCue c) async => edited.add(c),
+                onRestoreCue: (AudioCue c) async => restored.add(c),
+                onClose: () {},
+                colorScheme: const ColorScheme.dark(),
+                title: 'Subtitle list',
+                emptyHint: 'empty',
+                width: 420,
+              ),
+            ],
+          ),
         ),
       ),
     ),

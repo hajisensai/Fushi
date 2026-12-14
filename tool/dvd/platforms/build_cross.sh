@@ -154,7 +154,7 @@ case "${TARGET}" in
     for lib in "${PREFIX}"/lib/libdvd*.dylib; do
       [ -L "${lib}" ] && continue
       # Line 1 of otool -L is the file name itself; the rest are load commands.
-      if otool -L "${lib}" | awk 'NR > 1 {print $1}' | grep -q "^${PREFIX}/"; then
+      if grep -q "^${PREFIX}/" < <(otool -L "${lib}" | awk 'NR > 1 {print $1}'); then
         echo "build_cross: ${lib} still references the build prefix" >&2
         exit 6
       fi

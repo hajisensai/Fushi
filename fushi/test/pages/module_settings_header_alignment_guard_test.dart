@@ -6,12 +6,12 @@ import '../helpers/source_guard.dart';
 /// BUG-1658 守卫：模块壳（视频/书架/漫画/游戏）的「设置」分区与兄弟分区共享同一个
 /// 分段导航页头，页头必须逐像素对齐——其余分区都是 readerShelf 全出血、页头只有
 /// FushiPageHeader 自身的 spacing.page 内边距。ModuleSettingsView 一旦再把整页
-/// （页头在内）包进 DesktopContentLayout 的 settings 档（16/24px 侧向留白 + 宽屏
-/// 960 居中限宽），切到「设置」时顶栏选择条就会整体偏移、宽度包络也变（用户实报
-/// 「设置和其他页面的左右边距不同、每个子页的顶栏选择组件宽度不同」）。
+/// （页头在内）包进带侧向留白 / 居中限宽的 DesktopContentLayout（当年是它的
+/// settings 档，该档位已删），切到「设置」时顶栏选择条就会整体偏移、宽度包络
+/// 也变（用户实报「设置和其他页面的左右边距不同、每个子页的顶栏选择组件宽度
+/// 不同」）。
 ///
-/// 正文的横向缩进由 renderer 的 detailHorizontalInsets 自持；全局设置主页
-/// （settings_home_page.dart）的 DesktopContentKind.settings 用法不在本守卫范围。
+/// 正文的横向缩进由 renderer 的 detailHorizontalInsets 自持。
 void main() {
   test('BUG-1658: ModuleSettingsView 不得用 DesktopContentLayout 包住共享页头', () {
     final String src = File(

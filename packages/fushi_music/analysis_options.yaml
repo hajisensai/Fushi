@@ -1,0 +1,14 @@
+# 本包此前没有 analysis_options（沿用分析器默认规则），这里只挂仓库自己的
+# analyzer 插件（packages/fushi_lints）：依赖闭包里有 fushi_core、碰得到专属临时根的包，
+# 进程入口必经会话认领、占用遍历只经 storage_tree_walk 这两条规则要在这里跑
+# （fushi/test/storage/scratch_root_guard_test.dart 对齐）。规则都随插件生效，
+# 这一段只许有 path。
+plugins:
+  fushi_lints:
+    path: ../fushi_lints
+
+# 生成文件不手写、不归规则管，挡在分析器之外。
+analyzer:
+  exclude:
+    - '**.g.dart'
+    - build/**

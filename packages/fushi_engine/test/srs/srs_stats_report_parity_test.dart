@@ -63,6 +63,20 @@ final class _FakeRwkv implements SrsRwkvScheduling {
   }) async => _scores(cards);
 
   @override
+  Future<List<List<double>>?> currentRetrievabilityAt(
+    List<SrsRwkvCandidate> cards, {
+    required List<int> atMs,
+  }) async {
+    final List<List<double>> out = <List<double>>[];
+    for (final int at in atMs) {
+      final List<double>? r = await currentRetrievability(cards, nowMs: at);
+      if (r == null) return null;
+      out.add(r);
+    }
+    return out;
+  }
+
+  @override
   Future<void> onAnswered(String cardId, SrsReviewLog log) async {}
 
   @override
@@ -139,7 +153,6 @@ Map<String, Object?> _report(SrsStatsReport d) {
     'empty': d.isEmpty,
     'earliestDay': d.earliestDay,
     'firstDay': d.firstDay,
-    'retrievabilityAvailable': d.retrievabilityAvailable,
     'todayStats': <Object?>[
       ts.count,
       ts.durationMs,
@@ -235,7 +248,6 @@ Map<String, Object?> _report(SrsStatsReport d) {
         k: d.todayByDeck[k],
     },
     'learningDueAts': List<int>.of(d.learningDueAts)..sort(),
-    'reviewsNextDay': d.reviewsNextDay,
   };
 }
 
@@ -258,8 +270,7 @@ void main() {
   });
 
   Future<void> scenario(String name, {required bool rwkv}) async {
-    final FsrsEngine? engine = FfiFsrsEngine.tryCreate();
-    expect(engine, isNotNull, reason: 'native fushi_fsrs (FUSHI_FSRS_LIB)');
+    final FsrsEngine engine = FfiFsrsEngine.create();
     int t = _nows.first;
     // 冻结库是协议 3 的 srs.db：经换代迁移（用户升级的同一条路）再开新代库。
     final TestSrs srs = await openMigratedTestSrs(

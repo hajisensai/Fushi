@@ -10,6 +10,10 @@
 /// 转录分流不变）、拆出双语字幕中的日语、按每句语音逐句对轴（模型重定时）、按内嵌
 /// 字幕对齐。
 ///
+/// 音乐歌词也进这一页（[VideoSubtitleStudioToolset.music]，拍板台 niQk_Ns4OV）：参考区是
+/// 歌词逐行表格，工具是生成字幕与纯文本歌词自动对时，对时结果可在表格里逐行把起点设成
+/// 播放头（[VideoSubtitleStudioActions.setCueStart]）。
+///
 /// 面板只渲染与分派：每个工具都是视频页注入的回调（编排、落盘、换轨、OSD 都在视频
 /// 页既有路径里），点了先关面板再跑，跑的过程照旧由视频页提示。ASR / 重定时算法在
 /// 上游 `fushi-subtitles`，双语拆分是 `fushi_engine` 的纯函数。
@@ -24,6 +28,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidenc
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/video/subtitle/subtitle_span_overlap.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -40,6 +45,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 参考区的数据源。全部是**读取函数**而不是快照：面板开着时视频照常播，
 /// [listenable]（播放位置推送）一响就按当前值重算对照表。
@@ -130,15 +136,32 @@ class VideoSubtitleStudioAiReference {
   final VideoSubtitleStudioFramesProblem? Function() framesProblem;
 }
 
+/// 工作台给哪一类媒体用：决定工具区列哪些工具。
+enum VideoSubtitleStudioToolset {
+  /// 视频：生成、拆分双语、逐句对轴、按内嵌字幕对齐。
+  video,
+
+  /// 音乐歌词（拍板台 niQk_Ns4OV：歌词走通用字幕工作台，不另立编辑界面）：生成字幕、
+  /// 纯文本歌词自动对时；视频专属的拆分 / 对轴 / 内嵌对齐不列。
+  music,
+}
+
 /// 工具区的动作。null = 当前视频用不了这一项（面板显示原因、按钮置灰）。
 class VideoSubtitleStudioActions {
   const VideoSubtitleStudioActions({
+    this.toolset = VideoSubtitleStudioToolset.video,
     this.generate,
     this.generatePanel,
     this.splitBilingual,
     this.retime,
     this.alignEmbedded,
+    this.syncPlainText,
+    this.canSyncPlainText,
+    this.setCueStart,
+    this.canSetCueStart,
   });
+
+  final VideoSubtitleStudioToolset toolset;
 
   /// 「生成字幕」的选项面板，直接嵌在工具栏里（对象、语言、识别模型、分段方式、
   /// AI 校对、任务进度、开始 / 取消 / 继续都在原地）：本机管线与互联 host 管线各有
@@ -157,6 +180,30 @@ class VideoSubtitleStudioActions {
 
   /// 按视频内嵌文本字幕轨对齐。
   final Future<void> Function()? alignEmbedded;
+
+  /// 纯文本（没有时间轴）的正文按本机转录逐行对时（[VideoSubtitleStudioToolset.music]
+  /// 才列）。null = 当前正文已有时间轴或没有正文。
+  final Future<void> Function()? syncPlainText;
+
+  /// [syncPlainText] 此刻可不可用（工作台开着时会换曲、对完时间）；null = 只看
+  /// [syncPlainText] 是否为 null。
+  final bool Function()? canSyncPlainText;
+
+  /// 纯文本对时此刻可用。
+  bool get plainTextSyncable =>
+      syncPlainText != null && (canSyncPlainText?.call() ?? true);
+
+  /// 逐句表格的逐行微调：把这一句的起点设成 `startMs`（[VideoSubtitleStudioReference.
+  /// primaryPositionMs] 的当前值，即播放头）。null = 这条轨不能逐行改（每行不出按钮）。
+  final Future<void> Function(AudioCue cue, int startMs)? setCueStart;
+
+  /// [setCueStart] 此刻可不可用（工具跑完可能变，例如刚对完时）；null = 只看
+  /// [setCueStart] 是否为 null。
+  final bool Function()? canSetCueStart;
+
+  /// 逐行微调此刻可用。
+  bool get cueStartEditable =>
+      setCueStart != null && (canSetCueStart?.call() ?? true);
 }
 
 /// 逐句表格的一行：主字幕一句 + 同一时刻的其它语言字幕。
@@ -176,23 +223,43 @@ class VideoSubtitleStudioRow {
 ///
 /// 副字幕按 [secondaryShiftMs]（= 副等效位置 − 主等效位置）把主句的时间窗平移到副字幕
 /// 轴上再找重叠，两条轨各自的调轴偏移因此都算进去了。渲染专用 cue（ASS 矢量绘图）和
-/// 空文本 cue 不进表。
+/// 空文本 cue 不进表。重叠按单趟扫描配对（[overlappingSubtitleSpans]，BUG-5935）。
 List<VideoSubtitleStudioRow> videoSubtitleStudioTable({
   required List<AudioCue> primary,
   required List<AudioCue> secondary,
   required int secondaryShiftMs,
-}) => <VideoSubtitleStudioRow>[
-  for (final AudioCue c in primary)
-    if (!c.isRenderOnly && c.text.trim().isNotEmpty)
-      VideoSubtitleStudioRow(
-        cue: c,
-        secondaryText: _overlappingText(
-          secondary,
-          c.startMs + secondaryShiftMs,
-          c.endMs + secondaryShiftMs,
+}) {
+  final List<AudioCue> rows = primary
+      .where(_studioReadable)
+      .toList(growable: false);
+  final List<AudioCue> others = secondary
+      .where(_studioReadable)
+      .toList(growable: false);
+  final List<List<int>> overlaps = overlappingSubtitleSpans(
+    primary: <SubtitleTimeSpan>[
+      for (final AudioCue c in rows)
+        (
+          startMs: c.startMs + secondaryShiftMs,
+          endMs: c.endMs + secondaryShiftMs,
         ),
+    ],
+    secondary: <SubtitleTimeSpan>[
+      for (final AudioCue c in others) (startMs: c.startMs, endMs: c.endMs),
+    ],
+  );
+  return <VideoSubtitleStudioRow>[
+    for (int i = 0; i < rows.length; i++)
+      VideoSubtitleStudioRow(
+        cue: rows[i],
+        secondaryText: overlaps[i].isEmpty
+            ? null
+            : overlaps[i].map((int s) => others[s].text.trim()).join('\n'),
       ),
-];
+  ];
+}
+
+/// 逐句表格收的 cue：有可读正文、不是渲染专用（ASS 矢量绘图）。
+bool _studioReadable(AudioCue c) => !c.isRenderOnly && c.text.trim().isNotEmpty;
 
 /// **纯函数**：表格跟随播放时要滚到的那一行——「起点 ≤ 播放头的最后一句」（播放头在
 /// 第一句之前时是第一句）；空表为 null。[rows] 按起点升序（字幕轨本来的顺序）。
@@ -221,18 +288,6 @@ bool videoSubtitleStudioRowIsCurrent(
   VideoSubtitleStudioRow row,
   int positionMs,
 ) => row.cue.startMs <= positionMs && positionMs < row.cue.endMs;
-
-String? _overlappingText(List<AudioCue> cues, int startMs, int endMs) {
-  final List<String> texts = <String>[
-    for (final AudioCue c in cues)
-      if (!c.isRenderOnly &&
-          c.text.trim().isNotEmpty &&
-          c.startMs < endMs &&
-          startMs < c.endMs)
-        c.text.trim(),
-  ];
-  return texts.isEmpty ? null : texts.join('\n');
-}
 
 /// **纯函数**：播放器里一条字幕轨 → 交给 AI 校对的参考轨（`SubtitleEvidenceTrack`）。
 ///
@@ -328,7 +383,8 @@ class VideoSubtitleStudioPage extends StatefulWidget {
       _VideoSubtitleStudioPageState();
 }
 
-class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
+class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
+    with StateResourceScope<VideoSubtitleStudioPage> {
   /// 放得下「逐句表格 | 工具」两栏的最小宽度；更窄时上下排。
   static const double _twoPaneMinWidth = 840;
   static const double _toolsPaneWidth = 380;
@@ -370,11 +426,11 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
   @override
   void initState() {
     super.initState();
-    _ref.listenable.addListener(_onPosition);
-    _ref.noticeListenable?.addListener(_onNotice);
+    listenTo(_ref.listenable, _onPosition, slot: #position);
+    _listenNotice();
     if (_ref.captureFrame != null) unawaited(_capture());
     // 首帧排完版才有滚动范围：直接跳到当前句（不做动画，打开就在位置上）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       _anchor = videoSubtitleStudioAnchorIndex(
         _tableRows(),
@@ -388,22 +444,29 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
   void didUpdateWidget(VideoSubtitleStudioPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.reference.listenable, _ref.listenable)) {
-      oldWidget.reference.listenable.removeListener(_onPosition);
-      _ref.listenable.addListener(_onPosition);
+      listenTo(_ref.listenable, _onPosition, slot: #position);
     }
     if (!identical(
       oldWidget.reference.noticeListenable,
       _ref.noticeListenable,
     )) {
-      oldWidget.reference.noticeListenable?.removeListener(_onNotice);
-      _ref.noticeListenable?.addListener(_onNotice);
+      _listenNotice();
+    }
+  }
+
+  /// 挂 / 换提示通知源；没有时用空撤销顶掉旧槽位。
+  void _listenNotice() {
+    final Listenable? notice = _ref.noticeListenable;
+    if (notice != null) {
+      listenTo(notice, _onNotice, slot: #notice);
+    } else {
+      onTeardown(() {}, slot: #notice);
     }
   }
 
   @override
   void dispose() {
-    _ref.listenable.removeListener(_onPosition);
-    _ref.noticeListenable?.removeListener(_onNotice);
+    releaseResources();
     _tableScroll.dispose();
     super.dispose();
   }
@@ -553,6 +616,15 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
 
   bool get _bilingual =>
       _ref.primaryLanguage() == SubtitleContentLanguage.bilingualJaZh;
+
+  /// 逐行微调：这一句的起点设成播放头（[VideoSubtitleStudioActions.setCueStart]）。
+  /// 跑的期间工具区照样显示忙；跑完按新轨重排表格。
+  Future<void> _setCueStart(AudioCue cue) async {
+    final Future<void> Function(AudioCue cue, int startMs)? set =
+        widget.actions.setCueStart;
+    if (set == null) return;
+    await _run('set-start', () => set(cue, _ref.primaryPositionMs()));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -949,6 +1021,18 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
               ],
             ),
           ),
+          if (widget.actions.cueStartEditable)
+            KeyedSubtree(
+              key: ValueKey<String>(
+                'video-subtitle-studio-set-start-${cue.startMs}',
+              ),
+              child: FushiIconButton(
+                icon: FushiIcons.flag,
+                tooltip: t.video_subtitle_studio_set_start_tooltip,
+                enabled: _busyTool == null,
+                onTap: () => unawaited(_setCueStart(cue)),
+              ),
+            ),
         ],
       ),
     );
@@ -1108,33 +1192,53 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
                   : t.video_subtitle_generate_entry_hint,
               action: a.generate,
             ),
-          (
-            key: 'split',
-            icon: FushiIcons.language,
-            title: t.video_subtitle_studio_split_action,
-            hint: _bilingual && a.splitBilingual != null
-                ? t.video_subtitle_studio_split_hint
-                : t.video_subtitle_studio_split_not_bilingual,
-            action: _bilingual ? a.splitBilingual : null,
-          ),
-          (
-            key: 'retime',
-            icon: FushiIcons.modelTraining,
-            title: t.video_subtitle_retime_action,
-            hint: a.retime == null
-                ? t.video_subtitle_studio_needs_audio
-                : t.video_subtitle_studio_retime_hint,
-            action: a.retime,
-          ),
-          (
-            key: 'align',
-            icon: FushiIcons.sync,
-            title: t.video_subtitle_reference_sync_action,
-            hint: a.alignEmbedded == null
-                ? t.video_subtitle_studio_needs_local_file
-                : t.video_subtitle_studio_align_hint,
-            action: a.alignEmbedded,
-          ),
+          if (a.toolset == VideoSubtitleStudioToolset.music)
+            (
+              key: 'sync-plain',
+              icon: FushiIcons.timer,
+              title: t.music_lyrics_auto_sync_action,
+              hint: a.plainTextSyncable
+                  ? t.music_lyrics_auto_sync_hint
+                  : t.music_lyrics_auto_sync_not_plain,
+              action: a.plainTextSyncable ? a.syncPlainText : null,
+            ),
+          if (a.toolset == VideoSubtitleStudioToolset.video) ...<
+            ({
+              String key,
+              IconData icon,
+              String title,
+              String hint,
+              Future<void> Function()? action,
+            })
+          >[
+            (
+              key: 'split',
+              icon: FushiIcons.language,
+              title: t.video_subtitle_studio_split_action,
+              hint: _bilingual && a.splitBilingual != null
+                  ? t.video_subtitle_studio_split_hint
+                  : t.video_subtitle_studio_split_not_bilingual,
+              action: _bilingual ? a.splitBilingual : null,
+            ),
+            (
+              key: 'retime',
+              icon: FushiIcons.modelTraining,
+              title: t.video_subtitle_retime_action,
+              hint: a.retime == null
+                  ? t.video_subtitle_studio_needs_audio
+                  : t.video_subtitle_studio_retime_hint,
+              action: a.retime,
+            ),
+            (
+              key: 'align',
+              icon: FushiIcons.sync,
+              title: t.video_subtitle_reference_sync_action,
+              hint: a.alignEmbedded == null
+                  ? t.video_subtitle_studio_needs_local_file
+                  : t.video_subtitle_studio_align_hint,
+              action: a.alignEmbedded,
+            ),
+          ],
         ];
     return <Widget>[
       for (int i = 0; i < tools.length; i++)

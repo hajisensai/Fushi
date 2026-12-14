@@ -1,3 +1,4 @@
+// tests-for-changes: tool/**
 import 'dart:io';
 
 import 'package:path/path.dart' as p;

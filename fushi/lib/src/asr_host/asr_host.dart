@@ -19,7 +19,7 @@ import 'package:flutter/services.dart'
 import 'package:fushi/src/asr_host/asr_memory_gate.dart';
 import 'package:fushi/src/asr_host/asr_model_catalog.dart';
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
+import 'package:fushi/src/onnx/onnx_backend.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_provisioning.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
@@ -44,8 +44,10 @@ export 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_r
 /// 在后台转录 isolate 里建 ONNX 会话工厂。
 ///
 /// **必须是顶层函数**：它要跨 isolate 边界发送，闭包过不去。
+///
+/// 后端按平台挑（桌面 dart:ffi、移动端插件），见 [buildAppOnnxSessionFactory]。
 asr.OnnxSessionFactory buildFushiOnnxFactory() =>
-    OrtOnnxSessionFactory(logName: asr.kAsrLogName);
+    buildAppOnnxSessionFactory(logName: asr.kAsrLogName);
 
 /// 后台转录 isolate 的宿主前置初始化。
 ///

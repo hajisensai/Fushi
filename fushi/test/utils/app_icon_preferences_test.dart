@@ -183,7 +183,11 @@ void main() {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
 
       expect(prefs.getString(iconPresetPrefKey), customIconKey);
-      expect(prefs.getString(iconCustomPathPrefKey), icon.path);
+      expect(
+        prefs.getString(retiredIconCustomPathPrefKey),
+        isNull,
+        reason: '自选图标的落点由登记区域派生，不再持久化路径',
+      );
       expect(first.revision, 1);
       expect(second.revision, 2);
       expect(currentAppIconSelection.value.revision, 2);

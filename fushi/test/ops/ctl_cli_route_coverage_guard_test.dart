@@ -1,3 +1,4 @@
+// tests-for-changes: packages/fushi_cli/lib/src/commands/**
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show SimpleStringLiteral, VariableDeclaration, VariableDeclarationList;
+
+import '../helpers/dart_decl_ast.dart';
 
 class _UnusedRef implements WidgetRef {
   @override
@@ -19,9 +24,11 @@ const Map<String, String> kRoutesWithoutCliCommand = <String, String>{};
 
 /// CLI 请求路径与 app 路由双向对得上：
 /// - 每条 app 路由至少被一条 CLI 命令引用（否则是 CLI 漏接的操作）；
-/// - 每条 CLI 请求路径都能落到某条 app 路由（否则是指向死路由的命令）。
+/// - 每条 CLI 请求路径字面量都能落到某条**旧路径**上的 app 路由（否则是指向死路由的
+///   命令，或给已迁到 [OpSpec] 的操作又写了一份路径字面量）。
 ///
-/// 做法是扫 `packages/fushi_cli/lib/src/commands/` 下的字符串字面量：代入
+/// 已迁到 [OpSpec] 的操作按对象比对（命令的 `op` 是不是那条路由的声明），不扫文本；
+/// 还在旧路径上的，做法是扫 `packages/fushi_cli/lib/src/commands/` 下的字符串字面量：代入
 /// 同文件的 `const String _x = '/api/admin/…'` 常量，其余插值折成通配符，
 /// 再和路由样例路径（`:param` 换成样例段）比对。method 不参与比对，
 /// 所以它只抓「整条漏接 / 整条死路由」，不替代各域命令测试。
@@ -37,10 +44,19 @@ void main() {
 
   test('每条 app 路由都有 CLI 命令', () {
     final List<_Template> all = <_Template>[...cli.validated, ...cli.constants];
+    // OpSpec 来路的路由：CLI 命令按声明对象引用（CtlCommandSpec.op），不靠扫字面量。
+    final Set<OpSpec> cliOps = Set<OpSpec>.identity()
+      ..addAll(<OpSpec>[
+        for (final CtlCommandGroup group in kCtlCommandGroups)
+          for (final CtlCommandSpec command in group.commands)
+            if (command.op case final OpSpec op) op,
+      ]);
     final List<String> missing = <String>[
       for (final CtlRoute route in routes)
         if (!kRoutesWithoutCliCommand.containsKey(route.pattern) &&
-            !all.any((_Template t) => _matches(t, route.pattern)))
+            (route.op == null
+                ? !all.any((_Template t) => _matches(t, route.pattern))
+                : !cliOps.contains(route.op!.decl)))
           '${route.method} ${route.pattern}',
     ];
     expect(missing, isEmpty, reason: '这些路由没有 CLI 命令引用：\n${missing.join('\n')}');
@@ -55,13 +71,21 @@ void main() {
     }
   });
 
-  test('每条 CLI 请求路径都落到某条 app 路由', () {
+  test('每条 CLI 请求路径字面量都落到某条旧路径上的 app 路由', () {
+    // 只跟旧路径的手写路由比：已迁到 OpSpec 的操作，CLI 一律按声明对象调
+    // （CtlCommandSpec(op:, call:)），再给它写路径字面量就是新的双轨。
+    final List<CtlRoute> legacy = <CtlRoute>[
+      for (final CtlRoute route in routes)
+        if (route.op == null) route,
+    ];
     final List<String> dead = <String>[
       for (final _Template t in cli.validated)
-        if (!routes.any((CtlRoute r) => _matches(t, r.pattern)))
-          '${t.file}: ${t.path}',
+        if (!legacy.any((CtlRoute r) => _matches(t, r.pattern)))
+          routes.any((CtlRoute r) => _matches(t, r.pattern))
+              ? '${t.file}: ${t.path}（已迁到 OpSpec：用 CtlCommandSpec(op:, call:)）'
+              : '${t.file}: ${t.path}',
     ];
-    expect(dead, isEmpty, reason: '这些 CLI 请求路径没有对应路由：\n${dead.join('\n')}');
+    expect(dead, isEmpty, reason: '这些 CLI 请求路径没有对应的手写路由：\n${dead.join('\n')}');
   });
 
   test('扫描器：插值里的嵌套引号不打断字面量', () {
@@ -139,9 +163,6 @@ const String _apiPrefix = '/api/admin/';
 _CliPaths _collectCliPaths(Directory dir) {
   final List<_Template> validated = <_Template>[];
   final List<_Template> constants = <_Template>[];
-  final RegExp constDecl = RegExp(
-    r"""const\s+String\s+(_\w+)\s*=\s*'([^'$]*)'\s*;""",
-  );
   final List<File> files =
       dir
           .listSync(recursive: true)
@@ -152,11 +173,20 @@ _CliPaths _collectCliPaths(Directory dir) {
   for (final File file in files) {
     final String name = file.uri.pathSegments.last;
     final String source = file.readAsStringSync();
-    final Map<String, String> consts = <String, String>{};
-    for (final RegExpMatch m in constDecl.allMatches(source)) {
-      consts[m.group(1)!] = m.group(2)!;
-      if (m.group(2)!.startsWith('/api/admin')) {
-        constants.add(_Template(name, m.group(2)!));
+    // 私有字符串常量 `const String _x = '…';`（按语法树取，注释掉的不算）。
+    final Map<String, String> consts = <String, String>{
+      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+        DartSource(source).unit,
+      ))
+        if (v.name.lexeme.startsWith('_') &&
+            v.parent is VariableDeclarationList &&
+            (v.parent! as VariableDeclarationList).isConst &&
+            v.initializer is SimpleStringLiteral)
+          v.name.lexeme: (v.initializer! as SimpleStringLiteral).value,
+    };
+    for (final String value in consts.values) {
+      if (value.startsWith('/api/admin')) {
+        constants.add(_Template(name, value));
       }
     }
     final Set<String> constValues = consts.values.toSet();

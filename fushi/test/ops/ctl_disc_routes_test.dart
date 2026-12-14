@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/video/disc/disc_session_entry.dart';
 import 'package:fushi/src/media/video/disc/disc_session_remote.dart';
 import 'package:fushi/src/media/video/video_disc_menu.dart';
@@ -18,8 +17,11 @@ import 'package:fushi/src/ops/ctl_disc_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_disc.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/video_progress_seed.dart';
+import '../helpers/memory_prefs.dart';
 
 Matcher _status(int status) => throwsA(
   isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', status),
@@ -59,7 +61,22 @@ class _FakeDiscSession implements VideoDiscRemoteControl {
 }
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool moduleEnabled(ModuleId module) => true;
@@ -103,15 +120,16 @@ void main() {
     return root;
   }
 
-  Future<void> addVideo(String uid, String path, {int? lastPlayedAt}) =>
-      db.upsertVideoBook(
-        VideoBooksCompanion(
-          bookUid: Value<String>(uid),
-          title: Value<String>(uid),
-          videoPath: Value<String>(path),
-          lastPlayedAt: Value<int?>(lastPlayedAt),
-        ),
-      );
+  Future<void> addVideo(String uid, String path, {int? lastPlayedAt}) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(uid),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
+      ),
+    );
+    await seedVideoProgress(db, uid, playedAt: lastPlayedAt);
+  }
 
   setUp(() async {
     enabled = true;
@@ -119,7 +137,13 @@ void main() {
     probeResult = null;
     session = _FakeDiscSession();
     opened = <(DiscRef, int?)>[];
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：库向只读判据登记（生产是 AppModel 的那一个）。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(
+        StorageReadonlyAuthority(() => readonly),
+      ),
+    );
     dir = await Directory.systemTemp.createTemp('fushi_disc_ctl_');
     final String disc1 = makeBluray('Disc 1', <String>[
       '00001.mpls',
@@ -152,8 +176,10 @@ void main() {
     );
     routes = buildDiscCtlRoutesFor(
       database: () => db,
-      videoEnabled: () => enabled,
-      isReadonly: () => readonly,
+      gates: OpGates.fake(
+        moduleOn: (ModuleId _) => enabled,
+        readonly: () => readonly,
+      ),
       probe: (DiscRef disc) async => probeResult,
       open: (DiscRef disc, int? collection) async =>
           opened.add((disc, collection)),
@@ -176,7 +202,7 @@ void main() {
     final CtlRoute route = routes.singleWhere(
       (CtlRoute r) => r.method == method && r.pattern == pattern,
     );
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: pattern, body: body, query: query),
     );
   }
@@ -296,7 +322,11 @@ void main() {
           '$kDiscCtlRoot/open',
           body: const <String, Object?>{'uid': 'disc2-a'},
         ),
-        _status(422),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 422)
+              .having((CtlFailure f) => f.code, 'code', 'rejected'),
+        ),
       );
     });
   });
@@ -400,7 +430,7 @@ void main() {
     for (final FushiOp op in catalog.ops) {
       expect(op.risk, OpRisk.read, reason: op.id);
       expect(op.undo, isNull, reason: op.id);
-      expect(op.availability, isNotNull, reason: op.id);
+      expect(op.route.availability, isNotNull, reason: op.id);
       expect(op.id, startsWith('disc.'));
     }
   });

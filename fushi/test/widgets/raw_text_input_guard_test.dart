@@ -1,7 +1,8 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 // 输入框 / 搜索框统一成 M3E（用户 2026-10-05）之后的回退守卫：lib/ 下新代码
@@ -40,29 +41,14 @@ const Map<String, Map<String, int>> _legacy = <String, Map<String, int>>{
   'lib/src/pages/implementations/ai_video_acquisition_page.dart': <String, int>{
     'GlassTextField': 1,
   },
-  // 设置页重设计把同一 Apple 玻璃搜索胶囊抽到共享 SettingsSearchBar；
-  // 仅搬迁原有一处预算，不豁免整个 settings_kit，也不增加裸控件总数。
-  'lib/src/settings/settings_kit_core.dart': <String, int>{
-    'CupertinoSearchTextField': 1,
-  },
-  // AdaptiveSettingsTextField 的 Apple 分支：iOS 表单的玻璃输入框（标签在框
-  // 上方、说明在框下方），MD3 分支已走 FushiTextFormFieldControl。
-  'lib/src/utils/components/settings_shared.dart': <String, int>{
-    'GlassTextField': 1,
-  },
 };
 
 Map<String, Map<String, int>> _scan() {
   final Map<String, Map<String, int>> hits = <String, Map<String, int>>{};
-  final List<FileSystemEntity> entries = Directory(
-    'lib',
-  ).listSync(recursive: true);
-  for (final FileSystemEntity entity in entries) {
-    if (entity is! File || !entity.path.endsWith('.dart')) continue;
-    final String path = entity.path.replaceAll(r'\', '/');
-    if (path.endsWith('.g.dart')) continue;
+  for (final SourceFile entity in dartSourcesUnder('lib')) {
+    final String path = entity.path;
     if (_componentFiles.contains(path)) continue;
-    final String source = maskCommentsAndStrings(entity.readAsStringSync());
+    final String source = entity.maskedCode;
     for (final String code in source.split('\n')) {
       for (final RegExpMatch m in _raw.allMatches(code)) {
         final String name = m.group(1)!;

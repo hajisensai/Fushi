@@ -1,10 +1,9 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/platform/deferred_link_queue.dart';
 import 'package:fushi/src/platform/app_shortcut_router.dart'
     show unwindToHomeRoute;
 
@@ -383,44 +382,8 @@ final class WidgetServerLink extends WidgetLink {
   String toString() => 'WidgetServerLink($source, $serverId, $itemId)';
 }
 
-/// 小组件深链的冷启动排队，与 `AppShortcutQueue` 同口径：冷启动时 URL 比
-/// `initialise()` 先到，而 HomePage.initState 会把首页 tab 重置成启动 tab，所以先
-/// 存着，等 home 挂载后的首帧再落地；连点多次只落最后一条。
-class WidgetLinkQueue {
-  WidgetLinkQueue({required this.isActive, required this.run});
-
-  /// 宿主（根 widget）是否还挂着；帧回调跑到时已卸载就丢弃。
-  final bool Function() isActive;
-
-  /// 真正的落地动作（见 [runWidgetLink]）。
-  final Future<void> Function(WidgetLink link) run;
-
-  WidgetLink? _pending;
-  bool _scheduled = false;
-
-  @visibleForTesting
-  WidgetLink? get pending => _pending;
-
-  /// URL 到达：先存下；[ready] 时立刻排到下一帧，未就绪由宿主在就绪后的 build
-  /// 里调 [schedule]。
-  void enqueue(WidgetLink link, {required bool ready}) {
-    _pending = link;
-    if (ready) schedule();
-  }
-
-  /// 有排队的链接就在下一帧落地。根 build 每次都会调，重复调用是 no-op。
-  void schedule() {
-    if (_scheduled || _pending == null) return;
-    _scheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scheduled = false;
-      final WidgetLink? link = _pending;
-      _pending = null;
-      if (link != null && isActive()) unawaited(run(link));
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-}
+/// 小组件深链的冷启动排队（见 [DeferredLinkQueue]）。
+typedef WidgetLinkQueue = DeferredLinkQueue<WidgetLink>;
 
 /// 落地一条小组件深链。
 ///

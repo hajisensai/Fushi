@@ -21,8 +21,16 @@ import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_text_coverage.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show FushiGlassMaterial, FushiGlassTheme;
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsSection;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/platform/platform_providers.dart';
+
+import '../../helpers/memory_prefs.dart';
+import '../../helpers/test_platform_services.dart';
 
 class _NoopSession implements OnnxSession {
   @override
@@ -96,11 +104,13 @@ Future<void> _pumpUntil(
   Duration timeout = const Duration(seconds: 30),
 }) async {
   // 先泵一帧再判：点按之后旧状态（如上一轮的完成态按钮）可能还在树上，要先让点按生效。
+  // 只看 [done]：[timeout] 是挂死兜底，到点按失败报出，不是「等够了就当成立」往下走。
   final Stopwatch clock = Stopwatch()..start();
   do {
+    if (clock.elapsed > timeout) fail('_pumpUntil：$timeout 内条件没成立');
     await tester.pump(const Duration(milliseconds: 20));
     await Future<void>.delayed(const Duration(milliseconds: 20));
-  } while (!done() && clock.elapsed < timeout);
+  } while (!done());
 }
 
 class _FakeService extends AsrTranscriptionService {
@@ -281,12 +291,15 @@ final GlobalKey _previewBoundary = GlobalKey();
 
 void main() {
   late Directory tmp;
+  late MemoryHost testHost;
 
   /// 「上次选的语言」偏好桩：默认日语；setter 写回 [savedLanguage]。
   String savedLanguage = 'ja';
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('asr_sheet_test_');
     savedLanguage = 'ja';
+    // 弹层没注入的口从宿主 AppModel 取（生产宿主必有，初始化完成后可达）。
+    testHost = await openMemoryHost();
   });
   tearDown(() async {
     if (tmp.existsSync()) await tmp.delete(recursive: true);
@@ -310,6 +323,10 @@ void main() {
     bool autoProofread = false,
   }) {
     return ProviderScope(
+      overrides: <Override>[
+        platformServicesProvider.overrideWithValue(testPlatformServices()),
+        memoryHostAppOverride(testHost),
+      ],
       child: TranslationProvider(
         child: MaterialApp(
           theme: theme,
@@ -757,6 +774,35 @@ void main() {
     );
     expect(r, isFalse);
   });
+
+  for (final bool apple in <bool>[false, true]) {
+    testWidgets('状态块按设计系统分：MD3 是模块色色块，Apple 是分组卡不画块色（apple=$apple）', (
+      WidgetTester tester,
+    ) async {
+      final _FakeService service = _FakeService(ready: true, jobsDir: tmp);
+      await tester.pumpWidget(
+        wrap(
+          service,
+          (String? _) {},
+          theme: ThemeData(
+            extensions: <ThemeExtension<dynamic>>[
+              FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('open')));
+      await tester.pumpAndSettle();
+      final Widget card = tester.widget(
+        find.byKey(const ValueKey<String>('asr-transcribe-status-card')),
+      );
+      if (apple) {
+        expect(card, isA<AdaptiveSettingsSection>());
+      } else {
+        expect(card, isA<AnimatedContainer>());
+      }
+    });
+  }
 
   testWidgets('阶段轨：待下载高亮第一格，下完后打勾（本弹层下过，不算跳过）', (WidgetTester tester) async {
     final _FakeService service = _FakeService(ready: false, jobsDir: tmp);
@@ -1496,6 +1542,9 @@ void main() {
 
         File(p.join(tmp.path, kAsrRawTranscriptFileName)).deleteSync();
         await tester.pumpWidget(const SizedBox());
+        // 卸掉作用域时 AppModel 连同它接管的偏好仓库一起释放；第二次挂是新的一次
+        // 会话，接一份新的宿主资源。
+        testHost = await openMemoryHost(tester: tester);
         await tester.pumpWidget(
           wrapWithCatalog(service, proofreadHost: countingHost(ranOn)),
         );

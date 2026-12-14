@@ -44,17 +44,38 @@ void main() {
     });
   }
 
+  // 没配置的源没被问到、对结论没有发言权：唯一问到的 TMDB 明确答了查无，结论
+  // 就是查无（旧口径把它算成资料源不可用）。两家各自的说法仍留在诊断串里。
   test(
-    'unregistered MAL falls back; dual failure retains both reasons',
+    'unregistered MAL falls back; TMDB not found is the verdict, both reasons kept',
     () async {
       final _Provider tmdb = _Provider(
         VideoMetadataProviderKind.tmdb,
         empty: true,
       );
       final VideoMetadataResolution result = await _resolve(null, tmdb);
-      expect(result.status, VideoMetadataResolutionStatus.providerUnavailable);
+      expect(tmdb.searchCalls, greaterThan(0));
+      expect(result.status, VideoMetadataResolutionStatus.notFound);
+      expect(result.providerKind, VideoMetadataProviderKind.tmdb);
       expect(result.reason, contains('mal: mal is not configured'));
       expect(result.reason, contains('tmdb: No candidate'));
+    },
+  );
+
+  test(
+    'unregistered MAL + TMDB request failure stays provider-unavailable',
+    () async {
+      final _Provider tmdb = _Provider(
+        VideoMetadataProviderKind.tmdb,
+        empty: true,
+        failure: const VideoMetadataNetworkException(
+          'unauthorized',
+          statusCode: 401,
+        ),
+      );
+      final VideoMetadataResolution result = await _resolve(null, tmdb);
+      expect(result.status, VideoMetadataResolutionStatus.providerUnavailable);
+      expect(result.reason, contains('mal: mal is not configured'));
     },
   );
 

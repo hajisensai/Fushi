@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// 反馈 #PwEC1evz1E：旧开关「启动时打开查词」泛化为「启动页」下拉，只能从此刻
 /// 可见、有底栏 tab 的模块里选。item id 沿用旧开关的（设置搜索锚点）。
@@ -21,12 +22,8 @@ void main() {
     expect(item, contains('optionsBuilder:'));
     expect(item, contains('moduleVisibility'));
 
-    final String english = File(
-      'lib/i18n/strings.i18n.json',
-    ).readAsStringSync();
-    final String chinese = File(
-      'lib/i18n/strings_zh-CN.i18n.json',
-    ).readAsStringSync();
+    final String english = appI18nText('en');
+    final String chinese = appI18nText('zh-CN');
     for (final String key in <String>[
       '"startup_module"',
       '"startup_module_hint"',

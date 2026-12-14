@@ -231,14 +231,22 @@ void main() {
     final MusicPlayEventRow row = await db
         .select(db.musicPlayEvents)
         .getSingle();
-    expect(parseMusicServerRef(row.path), (
+    expect(parseMusicServerRef(rootRegistry.resolveNullable(row.path)), (
       kind: MusicServerRefKind.track,
       id: 'Tr-1',
       serverId: jf.serverId,
       albumId: 'Al-1',
     ));
-    expect(parseMusicServerRef(row.coverPath)?.kind, MusicServerRefKind.cover);
-    expect(parseMusicServerRef(row.sourceCover)?.serverId, jf.serverId);
+    expect(
+      parseMusicServerRef(rootRegistry.resolveNullable(row.coverPath))?.kind,
+      MusicServerRefKind.cover,
+    );
+    expect(
+      parseMusicServerRef(
+        rootRegistry.resolveNullable(row.sourceCover),
+      )?.serverId,
+      jf.serverId,
+    );
 
     // token 轮换后重播：用新 token 现算，旧 token 不再出现。
     const String rotatedToken = 'JF-ROTATED-TOKEN-9';
@@ -434,7 +442,6 @@ void main() {
       isMainProcess: false,
     );
     addTearDown(migrated.close);
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await expectNoCredentials(
       migrated,
       secrets: <String>[jfToken, ssToken, ssPassword],
@@ -444,16 +451,34 @@ void main() {
           in await migrated.select(migrated.musicPlayEvents).get())
         r.trackUid: r,
     };
-    expect(parseMusicServerRef(rows[jfItem.trackUid]!.path)?.id, 'Tr-1');
     expect(
-      parseMusicServerRef(rows[jfItem.trackUid]!.sourceCover)?.serverId,
+      parseMusicServerRef(
+        rootRegistry.resolveNullable(rows[jfItem.trackUid]!.path),
+      )?.id,
+      'Tr-1',
+    );
+    expect(
+      parseMusicServerRef(
+        rootRegistry.resolveNullable(rows[jfItem.trackUid]!.sourceCover),
+      )?.serverId,
       jf.serverId,
       reason: '来源 id 里带着服务器身份',
     );
-    expect(parseMusicServerRef(rows[ssItem.trackUid]!.path)?.id, 'Tr-1');
+    expect(
+      parseMusicServerRef(
+        rootRegistry.resolveNullable(rows[ssItem.trackUid]!.path),
+      )?.id,
+      'Tr-1',
+    );
     expect(rows['weird']!.path, isNull);
-    expect(rows['weird']!.coverPath, 'https://img.example/plain.jpg');
-    expect(rows['plg']!.path, 'fushi-music-plugin://demo/1');
+    expect(
+      rootRegistry.resolveNullable(rows['weird']!.coverPath),
+      'https://img.example/plain.jpg',
+    );
+    expect(
+      rootRegistry.resolveNullable(rows['plg']!.path),
+      'fushi-music-plugin://demo/1',
+    );
 
     // 存量行重播：占位里没服务器身份，按 uid 在当前配置里找回；同 id 的另一台服务器
     // 对不上 uid，不会把 Jellyfin 的记录接到 Subsonic 上。

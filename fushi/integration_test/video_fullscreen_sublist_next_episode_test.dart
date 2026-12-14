@@ -19,7 +19,8 @@ import 'package:fushi/src/pages/implementations/home_video_page.dart'
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage;
 import 'package:fushi/src/utils/window_caption_channel.dart';
-import 'package:fushi_core/fushi_core.dart' show MediaKind, VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, VideoBooksCompanion, rootRegistry;
 import 'package:integration_test/integration_test.dart';
 import 'package:media_kit_video/media_kit_video.dart' show Video;
 
@@ -58,11 +59,11 @@ Future<String> _seedEpisode(
     '${dir.path}${Platform.pathSeparator}$title.srt',
   ).writeAsString(srt);
   final String bookUid = singleVideoBookUid(videoFile.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value(videoFile.absolute.path),
+      videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
     ),
   );
   return bookUid;
@@ -99,7 +100,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
 
       final AppModel appModel = await readyAppModel(tester);
-      await appModel.setVideoAutoPlayNext(true);
+      await appModel.prefsRepo.setVideoAutoPlayNext(true);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory dir = await _fixturesDir();
       final String ep1 = await _seedEpisode(

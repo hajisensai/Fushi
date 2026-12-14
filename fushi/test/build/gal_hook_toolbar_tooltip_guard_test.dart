@@ -17,10 +17,10 @@
 //      各的，提示就会指着隔壁那颗按钮；
 //   ⑥ 提示条数与 native 槽位数严格同长——加了第 10 颗按钮却没加文案，下标一
 //      对不上就会整体错位。
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 void main() {
   final String toolbarCpp = File(
@@ -199,9 +199,7 @@ void main() {
   });
 
   test('⑥ 每张槽表的提示条数与槽位数同长，且键都在 i18n 里', () {
-    final Map<String, dynamic> en =
-        jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final Map<String, dynamic> en = appI18nTable('en');
 
     /// 一张 native 槽表 ↔ 一份 Dart 提示表的对齐检查。
     ///
@@ -214,6 +212,7 @@ void main() {
       required int expectedSlots,
       required String tooltipSource,
       required String keyPrefix,
+      String getter = '_slotTooltips',
     }) {
       final Match? table = RegExp(
         'constexpr const char\\* $tableName\\[$countName\\] = \\{([\\s\\S]*?)\\};',
@@ -229,9 +228,10 @@ void main() {
       );
 
       final Match? tooltips = RegExp(
-        r'List<String> get _slotTooltips => <String>\[([\s\S]*?)\];',
+        'List<String> get ${RegExp.escape(getter)} => <String>'
+        r'\[([\s\S]*?)\];',
       ).firstMatch(tooltipSource);
-      expect(tooltips, isNotNull, reason: '_slotTooltips 必须存在');
+      expect(tooltips, isNotNull, reason: '$getter 必须存在');
       final List<String> keys = RegExp('t\\.($keyPrefix[a-z_]+)')
           .allMatches(tooltips!.group(1)!)
           .map((RegExpMatch m) => m.group(1)!)
@@ -260,6 +260,15 @@ void main() {
       expectedSlots: 12,
       tooltipSource: controller,
       keyPrefix: 'game_hook_btn_',
+    );
+    checkTable(
+      countName: 'kGalOcrSlotCount',
+      tableName: 'kGalOcrSlotActions',
+      // OCR 游戏模式（拍板台 wkU3PmrlF0）：hook 12 槽 + 「暂停识别」「调整识别区域」。
+      expectedSlots: 14,
+      tooltipSource: controller,
+      keyPrefix: '(?:game_hook_btn_|game_ocr_)',
+      getter: '_ocrSlotTooltips',
     );
     checkTable(
       countName: 'kAudiobookSlotCount',

@@ -27,6 +27,17 @@ XVFB=$!
 export DISPLAY=:99 FUSHI_TEST_FLOATING_LYRIC=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 mkdir -p /tmp/fushi-root
 export FUSHI_TEST_ROOT=/tmp/fushi-root
+# The test loads (and the Linux build bundles) the prebuilt native libraries: build them from the
+# volume's source first. The volume is a source copy without .git, so native_libs.sh has no source key
+# and builds every one (incremental: the crates' target/ directories live in the volume).
+cd /src
+if ! bash tool/native_libs.sh > /out/native-libs.log 2>&1; then
+  tail -n 40 /out/native-libs.log
+  echo "native libraries could not be built (see native-libs.log); not running the test" > /out/itest.log
+  echo "exit=69" >> /out/itest.log
+  kill "$XVFB" 2>/dev/null || true
+  exit 69
+fi
 cd /src/fushi
 # Compiler shims (clang -> gcc-14) come with the image.
 dbus-run-session -- flutter test integration_test/linux_floating_lyric_itest.dart \

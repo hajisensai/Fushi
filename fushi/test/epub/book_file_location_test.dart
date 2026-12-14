@@ -37,7 +37,7 @@ Future<EpubBookRow> _seedBook({
       bookKey: bookKey,
       title: bookKey,
       epubPath: epubPath,
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1700000000000,

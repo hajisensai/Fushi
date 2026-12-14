@@ -1,0 +1,6 @@
+## BUG-5987 · 批次在唯一能跑某平台的节点上断线后，这些 unit 被永久排除、作业以「没跑」结束
+- **报告**：2026-12-08（agent 实测：#5028 第 5 次 local gate，head `fa69ee5524`。self-mac 第一批 t4 在 244 秒处 ssh 以 255 结束，没有 exit 行（BUG-5974 那一类），调度器日志 `self-mac#1 t4 other: ssh connection failed (exit 255, no exit line from the worker)`。这批里 4 个只能在 macOS 跑的 suite（`sched_daemon_test`、`dist_worker_watch_test`、`dist_shim_test`、`heavy_entry_test`）之后再也没排上：`no node may run it now (wight-mac: unhealthy: unreachable …), stalled for 600 s in total`，summary 列为 Never ran。同一时间 self-mac 照常在跑别的批次）
+- **真实性**：✅ 真 bug（日志实证，按代码路径定位，未写复现测试）。根因在 `fushi/tool/sched/sched_daemon.dart` `_remoteFailed` 的 `case SchedRemoteFailureKind.other:`：`(j.avoid[n.name] ??= <int>{}).addAll(t.units)`。只要一次失败没有判决（断线、信号），这批 unit 在这个作业里就永久避开该节点。unreachable / prepare 是在同一节点第二次失败时才避开，`other` 却第一次就避开。如果这个节点是唯一健康、平台合适的节点，这些 unit 就无处可去，只能等别的节点恢复，等满 `kSchedStalledFor` 后作业把它们判成没跑。这不是 #5028 引入的，develop 上就是这样。
+- **[ ] ① 未修复** — 根本方案：`other` 与 unreachable 走同一条「第二次才避开」的路（`j.infraNodes`）。或者在加 avoid 前先用 `schedUnitOutlet` 判断：如果出口只剩这个节点，就重试一次，不排除。第二次仍然失败才避开，这时按「无处可跑」带原因结束。
+- **[ ] ② 未加自动化测试** — 拟在 `sched_daemon_test` 里构造：一个只能在 macos 跑的 unit，只有一个 mac 节点，第一批断线（无 exit 行），第二批正常。断言作业跑完，并且这个 unit 有判决。
+- **备注**：同一次 gate 里，self-mac 第 7 批的红见 BUG-5988。

@@ -17,164 +17,17 @@
 // (also driven from popup_glossary_ruby_element_base_test.dart inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { loadPopup, makeElement: mkEl } = require('./_popup_dom_host.js');
 
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const source = fs.readFileSync(popupPath, 'utf8');
-
-// ---- fake but sibling-correct DOM ----------------------------------------
-function mkText(text) {
-  return {
-    nodeType: 3, _text: String(text), parentNode: null,
-    get textContent() { return this._text; },
-    set textContent(v) { this._text = String(v); },
-    get nextSibling() { return siblingOf(this, 1); },
-    replaceWith(...nodes) { replaceChild(this, nodes); },
-  };
-}
-function mkEl(tag) {
-  const el = {
-    nodeType: 1, tagName: (tag || 'div').toUpperCase(),
-    _className: '', id: '', style: {}, attributes: {},
-    childNodes: [], parentNode: null,
-    classList: {
-      _s: new Set(),
-      add(n) { this._s.add(n); el._className = [...this._s].join(' '); },
-      remove(n) { this._s.delete(n); el._className = [...this._s].join(' '); },
-      contains(n) { return this._s.has(n); },
-    },
-    get className() { return this._className; },
-    set className(v) { this._className = String(v); this.classList._s = new Set(String(v).split(/\s+/).filter(Boolean)); },
-    get children() { return this.childNodes.filter((n) => n.nodeType === 1); },
-    get textContent() { return this.childNodes.map((n) => n.textContent).join(''); },
-    set textContent(v) { this.childNodes = []; if (v !== '') this.appendChild(mkText(v)); },
-    get firstChild() { return this.childNodes[0] || null; },
-    get nextSibling() { return siblingOf(this, 1); },
-    appendChild(c) { if (c.parentNode) c.parentNode._remove(c); c.parentNode = this; this.childNodes.push(c); return c; },
-    insertBefore(c, ref) { if (c.parentNode) c.parentNode._remove(c); c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i >= 0) this.childNodes.splice(i, 0, c); else this.childNodes.push(c); return c; },
-    append(...nodes) { for (const n of nodes) this.appendChild(typeof n === 'string' ? mkText(n) : n); },
-    _remove(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); c.parentNode = null; },
-    replaceWith(...nodes) { replaceChild(this, nodes); },
-    setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'class') this.className = String(v); },
-    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
-    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k); },
-    removeAttribute(k) { delete this.attributes[k]; },
-    addEventListener() {}, closest() { return null; },
-    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; },
-    // Selector-LIST aware: a real DOM reads `a, b` as "matches a OR b", and
-    // popup.js legitimately queries `.glossary-content ruby, .expression ruby`
-    // (BUG-1098 pulled the headword furigana into the same per-base wrap).
-    // Comparing the selector STRING literally would silently return [] and turn
-    // this whole behavior test into a no-op, so parse it: comma -> alternatives,
-    // whitespace -> descendant combinator, each token `tag` / `.class` / both.
-    querySelectorAll(sel) {
-      const out = [];
-      const groups = parseSelectorList(sel);
-      if (groups.length === 0) return out;
-      const walk = (n, ancestors) => {
-        for (const c of (n.childNodes || [])) {
-          if (c.nodeType !== 1) continue;
-          if (groups.some((chain) => matchesChain(chain, c, ancestors))) out.push(c);
-          walk(c, ancestors.concat([c]));
-        }
-      };
-      // The receiver itself counts as descendant context (it IS the
-      // `.glossary-content` div in analyze()), matching how a real
-      // `root.querySelectorAll('.x y')` behaves when the root carries `.x`.
-      walk(this, [this]);
-      return out;
-    },
-    querySelector(sel) { const a = this.querySelectorAll(sel); return a[0] || null; },
-  };
-  return el;
-}
-// ---- minimal CSS selector engine (comma list + descendant combinator) ----
-// Only what popup.js actually asks this harness for: `tag`, `.class`,
-// `tag.class`, `*`, descendant chains, and comma-separated alternatives.
-function parseSimple(token) {
-  const parts = String(token).split('.');
-  const tag = parts[0] ? parts[0].toUpperCase() : null;
-  return { tag: (!tag || tag === '*') ? null : tag, classes: parts.slice(1).filter(Boolean) };
-}
-function parseSelectorList(sel) {
-  return String(sel || '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => part.split(/\s+/).filter(Boolean).map(parseSimple))
-    .filter((chain) => chain.length > 0);
-}
-function matchesSimple(el, simple) {
-  if (!el || el.nodeType !== 1) return false;
-  if (simple.tag && el.tagName !== simple.tag) return false;
-  return simple.classes.every((c) => el.classList && el.classList.contains(c));
-}
-// Right-to-left match: the last token must match the node itself, every earlier
-// token must match some ancestor, in order (plain descendant semantics).
-function matchesChain(chain, node, ancestors) {
-  if (!matchesSimple(node, chain[chain.length - 1])) return false;
-  let j = ancestors.length - 1;
-  for (let i = chain.length - 2; i >= 0; i--) {
-    let found = false;
-    while (j >= 0) {
-      const hit = matchesSimple(ancestors[j], chain[i]);
-      j--;
-      if (hit) { found = true; break; }
-    }
-    if (!found) return false;
-  }
-  return true;
-}
-function siblingOf(node, dir) {
-  const p = node.parentNode; if (!p) return null;
-  const i = p.childNodes.indexOf(node); const j = i + dir;
-  return (j >= 0 && j < p.childNodes.length) ? p.childNodes[j] : null;
-}
-function replaceChild(node, nodes) {
-  const p = node.parentNode; if (!p) return;
-  const i = p.childNodes.indexOf(node);
-  const arr = nodes.map((n) => (typeof n === 'string' ? mkText(n) : n));
-  for (const a of arr) { if (a.parentNode) a.parentNode._remove(a); a.parentNode = p; }
-  p.childNodes.splice(i, 1, ...arr);
-  node.parentNode = null;
-}
-
-const documentObj = {
-  createElement(tag) { return mkEl(tag); },
-  createTextNode(t) { return mkText(t); },
-  createDocumentFragment() { const f = mkEl('documentfragment'); f.tagName = 'DOCUMENTFRAGMENT'; return f; },
-  documentElement: { style: {}, classList: mkEl().classList },
-  head: { appendChild() {} }, body: mkEl('body'),
-  getElementById() { return null; }, querySelector() { return null; }, querySelectorAll() { return []; },
-  addEventListener() {},
-};
-const windowObj = {
-  flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-  getSelection() { return { toString() { return ''; } }; },
-};
-documentObj.defaultView = windowObj;
-const sandbox = {
-  Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-  Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, console,
-  performance: { now() { return 0; } }, setTimeout, clearTimeout,
-  DOMParser: class { parseFromString() { return { body: mkEl('body'), querySelectorAll() { return []; } }; } },
-  document: documentObj, window: windowObj, getComputedStyle() { return {}; },
-};
-sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
-vm.runInContext(source + `
-  ;window.__t = { render: renderStructuredContent, post: postProcessRuby };
-`, sandbox, { filename: 'popup.js' });
+const sandbox = loadPopup({ exports: 'render: renderStructuredContent, post: postProcessRuby' });
 
 // Render a structured-content ruby node into a .glossary-content div, run
 // postProcessRuby, and report where each <rt> landed.
 function analyze(rubyNode) {
   const gloss = mkEl('div');
   gloss.classList.add('glossary-content');
-  sandbox.window.__t.render(gloss, rubyNode);
-  sandbox.window.__t.post(gloss);
+  sandbox.window.__test.render(gloss, rubyNode);
+  sandbox.window.__test.post(gloss);
   const ruby = gloss.querySelectorAll('.glossary-content ruby')[0];
   assert.ok(ruby, 'renderStructuredContent must produce a <ruby> under .glossary-content');
   const units = ruby.childNodes.filter((n) => n.nodeType === 1 && n.classList && n.classList.contains('ruby-unit'));

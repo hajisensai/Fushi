@@ -42,11 +42,11 @@ const RWKV_RECALL_BINS: usize = 20;
 
 /// 复习分类（`srs_stat_reviews.kind`，Dart `SrsStatReviewKind` 的下标）。
 pub const KINDS: usize = 6;
-const K_NEW: u8 = 0;
-const K_LEARN: u8 = 1;
-const K_YOUNG: u8 = 2;
-const K_MATURE: u8 = 3;
-const K_RELEARN: u8 = 4;
+pub(crate) const K_NEW: u8 = 0;
+pub(crate) const K_LEARN: u8 = 1;
+pub(crate) const K_YOUNG: u8 = 2;
+pub(crate) const K_MATURE: u8 = 3;
+pub(crate) const K_RELEARN: u8 = 4;
 
 /// 卡片当前状态（卡片计数饼图的分类之一；暂停 / 搁置另算）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -473,7 +473,6 @@ pub(crate) fn rows_of(snap: &Snapshot, req: &Value) -> Result<Value, String> {
             "reviews": reviews,
             "maturity": maturity,
             "sources": sources_json(&snap, &v),
-            "retrievabilityAvailable": ctx.models.is_some(),
         }))
     }
 }
@@ -485,8 +484,8 @@ struct Ctx {
     now: i64,
     day: Day,
     today: i64,
-    /// 可提取度用的 FSRS 模型（`[[算法, 参数]…]` 建好；建不起来的为 None）；None = 排程内核不可用，不算可提取度。
-    models: Option<Vec<Option<fsrs::FSRS>>>,
+    /// 可提取度用的 FSRS 模型（请求必带的 `[[算法, 参数]…]` 建好；参数不合法、建不起来的那一个为 None）。
+    models: Vec<Option<fsrs::FSRS>>,
     deck_models: HashMap<String, usize>,
     fallback_model: Option<usize>,
     desired: HashMap<String, f64>,
@@ -516,16 +515,19 @@ impl Ctx {
             rollover_hour: i("rollover")?,
         };
         let now = i("now")?;
-        let models = req.get("models").and_then(Value::as_array).map(|ms| {
-            ms.iter()
-                .map(|m| {
-                    let alg = m.get(0).and_then(Value::as_str)?;
-                    crate::Algorithm::parse(alg)
-                        .ok()
-                        .and_then(|a| crate::build_model(a, m.get(1)).ok())
-                })
-                .collect()
-        });
+        // 统计与排程内核是同一个库：调用方一定给得出模型表，没有「不带模型 = 不算可提取度」这种请求。
+        let models = req
+            .get("models")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "stats: missing models".to_string())?
+            .iter()
+            .map(|m| {
+                let alg = m.get(0).and_then(Value::as_str)?;
+                crate::Algorithm::parse(alg)
+                    .ok()
+                    .and_then(|a| crate::build_model(a, m.get(1)).ok())
+            })
+            .collect();
         let index_map = |k: &str| -> HashMap<String, usize> {
             req.get(k)
                 .and_then(Value::as_object)
@@ -623,7 +625,6 @@ impl Ctx {
     /// FSRS 可提取度（f32 计算，同 `ffsrs_retrievability_batch`）；新卡、没有记忆状态或上次复习时刻、模型建不起来、
     /// 结果不是有限值 = None。
     fn retrievability(&self, c: &Card, state: State) -> Option<f64> {
-        let models = self.models.as_ref()?;
         if state == State::New {
             return None;
         }
@@ -633,7 +634,7 @@ impl Ctx {
             .get(&c.deck)
             .copied()
             .or(self.fallback_model)?;
-        let model = models.get(k)?.as_ref()?;
+        let model = self.models.get(k)?.as_ref()?;
         let memory = crate::Memory {
             s: s as f32,
             d: d as f32,
@@ -1056,18 +1057,11 @@ fn report(s: &Snapshot, ctx: &Ctx, req: &Value) -> Value {
             .collect()
     });
     let v = View::build(s, ctx, decks.as_ref());
-    aggregate(s, &v, ctx.day, ctx.models.is_some(), decks.is_some(), req)
+    aggregate(s, &v, ctx.day, decks.is_some(), req)
 }
 
 /// [report] 的聚合部分：[v] 是已按日界 / 排程配置归一好的视图（单测直接构造）。
-fn aggregate(
-    s: &Snapshot,
-    v: &View,
-    day: Day,
-    retrievability: bool,
-    filtered: bool,
-    req: &Value,
-) -> Value {
+fn aggregate(s: &Snapshot, v: &View, day: Day, filtered: bool, req: &Value) -> Value {
     let today = v.today;
     let range = req.get("range").and_then(Value::as_str).unwrap_or("month");
     let first = v.first_day_of(range);
@@ -1347,24 +1341,15 @@ fn aggregate(
         }
     }
     let mut learning_due_ats = Vec::new();
-    let mut reviews_next_day = 0i64;
     for &i in &v.cards {
         let (c, dv) = v.card(s, i);
         if !c.fushi || c.suspended || dv.buried {
             continue;
         }
-        match dv.state {
-            State::Learning | State::Relearning => {
-                if let Some(at) = c.due_at.filter(|&at| at > v.now) {
-                    learning_due_ats.push(at);
-                }
+        if matches!(dv.state, State::Learning | State::Relearning) {
+            if let Some(at) = c.due_at.filter(|&at| at > v.now) {
+                learning_due_ats.push(at);
             }
-            State::Young | State::Mature => {
-                if !dv.by_recall && c.due_day == Some(today + 1) {
-                    reviews_next_day += 1;
-                }
-            }
-            State::New => {}
         }
     }
 
@@ -1383,7 +1368,6 @@ fn aggregate(
         "empty": v.reviews.is_empty() && v.cards.is_empty(),
         "earliestDay": earliest,
         "firstDay": first,
-        "retrievabilityAvailable": retrievability,
         "todayStats": [t_n, t_ms, t_ratings, t_kinds, t_early, t_mok, t_mall],
         "streak": [current, longest],
         "countsByDay": by_day.iter().map(|(d, n)| json!([d, n])).collect::<Vec<_>>(),
@@ -1419,7 +1403,6 @@ fn aggregate(
         "sources": sources_json(s, v),
         "todayByDeck": today_by_deck,
         "learningDueAts": learning_due_ats,
-        "reviewsNextDay": reviews_next_day,
     })
 }
 

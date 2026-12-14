@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
@@ -105,7 +105,7 @@ void main() {
         theme: buildFushiThemeData(
           scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
           textTheme: Typography.material2021().black,
-          glass: glass ? FushiGlassMaterial.liquid : FushiGlassMaterial.off,
+          glass: glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off,
           glassDesign: glass,
         ),
         themeAnimationDuration: Duration.zero,

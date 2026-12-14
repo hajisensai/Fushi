@@ -107,6 +107,28 @@ class PeerTorrentLease {
   final int createdAt;
 }
 
+/// 租约文件（[kPeerTorrentLeaseFileName]）解码后的内容 → 租约（同一 hash 后者覆盖前者）。
+/// 形状不对的条目跳过；整份不是租约文件形状时为空。纯函数：[PeerTorrentLeaseStore] 读盘与
+/// 服务端 v183 布局步骤只读核对 v182 租约（`server_layout_step.dart`）共用这一份解码。
+List<PeerTorrentLease> decodePeerTorrentLeases(Object? decoded) {
+  if (decoded is! Map || decoded['leases'] is! List) {
+    return const <PeerTorrentLease>[];
+  }
+  return <PeerTorrentLease>[
+    for (final Object? entry in decoded['leases'] as List<Object?>)
+      if (entry is Map)
+        if ('${entry['hash'] ?? ''}'.trim().toLowerCase() case final String hash
+            when hash.isNotEmpty)
+          PeerTorrentLease(
+            hash: hash,
+            owner: '${entry['owner'] ?? ''}',
+            createdAt: entry['createdAt'] is num
+                ? (entry['createdAt'] as num).toInt()
+                : 0,
+          ),
+  ];
+}
+
 /// 远程任务租约的持久化（一个 JSON 文件，原子替换写）。
 ///
 /// 写入串行化：并发的 add / remove 按调用顺序落盘，不会互相覆盖。
@@ -133,20 +155,10 @@ class PeerTorrentLeaseStore {
     final Map<String, PeerTorrentLease> loaded = <String, PeerTorrentLease>{};
     try {
       if (await file.exists()) {
-        final Object? decoded = jsonDecode(await file.readAsString());
-        if (decoded is Map && decoded['leases'] is List) {
-          for (final Object? entry in decoded['leases'] as List<Object?>) {
-            if (entry is! Map) continue;
-            final String hash = '${entry['hash'] ?? ''}'.trim().toLowerCase();
-            if (hash.isEmpty) continue;
-            loaded[hash] = PeerTorrentLease(
-              hash: hash,
-              owner: '${entry['owner'] ?? ''}',
-              createdAt: entry['createdAt'] is num
-                  ? (entry['createdAt'] as num).toInt()
-                  : 0,
-            );
-          }
+        for (final PeerTorrentLease lease in decodePeerTorrentLeases(
+          jsonDecode(await file.readAsString()),
+        )) {
+          loaded[lease.hash] = lease;
         }
       }
     } on Object catch (e, s) {

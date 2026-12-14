@@ -40,6 +40,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 
 namespace fushi::lookup_card {
@@ -67,8 +68,11 @@ class CardOverlay {
   // Reverse call to Dart (jsMessage, overlayHidden, globalMouseTrigger,
   // nativeError). Takes ownership of |args| (may be null).
   using EventSink = std::function<void(const char* method, JsonNode* args)>;
-  // |data| is null or empty when Dart has no bytes for the URL.
-  using MediaReply = std::function<void(GBytes* data)>;
+  // |data| is null or empty when Dart has no bytes for the URL; otherwise
+  // |content_type| is the Content-Type Dart picked for them (the only source of
+  // the type, fushi/lib/src/lookup/overlay_resource_reply.dart).
+  using MediaReply =
+      std::function<void(GBytes* data, const char* content_type)>;
   using MediaRequester =
       std::function<void(const std::string& url, MediaReply reply)>;
 
@@ -185,6 +189,9 @@ class CardOverlay {
   GtkWidget* stage_ = nullptr;
   std::string assets_dir_;
   std::string assets_root_;  // realpath of assets_dir_
+  // Relative path ('/'-separated) -> Content-Type for every popup asset, sent by
+  // Dart with "prepare" (popupAssetContentTypes): no extension guessing here.
+  std::map<std::string, std::string> asset_content_types_;
   bool web_view_ready_ = false;
   bool recovering_ = false;
   bool has_pending_script_ = false;

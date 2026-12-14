@@ -88,10 +88,7 @@ void main() {
           'FA171A002B000001001C0F01 /* FushiChallengeBrowser.swift in Sources */,',
         ),
       );
-      expect(
-        source,
-        contains('name: "app.fushi.reader/cloudflare_proxy_browser"'),
-      );
+      expect(source, contains('name: FushiChannelName.cloudflareProxyBrowser'));
     });
   }
 }

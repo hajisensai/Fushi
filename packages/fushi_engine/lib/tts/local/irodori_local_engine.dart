@@ -21,6 +21,7 @@ import 'package:fushi_engine/tts/providers/irodori_server_tts_provider.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 持久化：`{dir, port, source, backend, model, owned}`（设备本地，不进同步 / 备份）。
 const String kIrodoriLocalPrefKey = 'tts_irodori_local';
@@ -278,7 +279,7 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
 
   /// 默认安装位置：数据目录下（用户可在安装前换到空间大的盘）。
   static String defaultInstallDir(Directory supportRoot) =>
-      p.join(supportRoot.path, 'irodori_tts');
+      EngineStorageArea.irodoriTts.pathUnder(supportRoot.path);
 
   /// 下载并安装到 [installDir] 下的专属子目录。[backend] 为 null 时用设置里的（再没有
   /// 就由调用方先按显卡定好再传）。已装好的部分跳过（换模型 = 只补下模型）。

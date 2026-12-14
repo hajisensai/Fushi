@@ -1,5 +1,9 @@
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, FunctionBody, MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/control_dependence_scan.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -67,11 +71,76 @@ void main() {
     expect(
       containsCodeLine(
         body,
-        'if (cues.isEmpty && !SubtitleSource.isEmbeddedPersisted(externalSub)) {',
+        'SubtitleTrackRef.parse(externalSub) is! SubtitleTrackEmbedded) {',
       ),
       isTrue,
       reason: '只在「确实没恢复出 cue」且源不是内嵌轨时才放掉；内嵌轨要保留给下游解析',
     );
+  });
+
+  test('本行没有选择时沿用兄弟集最近的选择：排在本行选择之后、自动探测之前（BUG-5464）', () {
+    final String code = compactCode(body);
+    // 只有本行自己没有选择时才沿用（`off:` 也是自己的选择）。第 3 批起字幕来源列是
+    // 类型化的 StoredSubtitleSource：空串在列转换器（StoredSubtitleSourceConverter.fromSql）
+    // 就读成 null，「没有选择」只剩 null 这一态；本机解析不了的字幕文件仍是本行的选择。
+    expect(
+      code.contains(
+        'finalStoredSubtitleSource?ownSubtitleChoice=row.subtitleSource;',
+      ),
+      isTrue,
+      reason: '本行自己的选择必须直接取本行的字幕来源列',
+    );
+    expect(
+      code.contains(
+        'finalInheritedSubtitleIntent?inheritedSubtitle='
+        'ownSubtitleChoice==null&&'
+        'siblingChoice!=null?inheritedSubtitleIntent(siblingChoice):null;',
+      ),
+      isTrue,
+      reason: '本行有选择（含显式关闭）时兄弟集的选择不得压过它',
+    );
+    // 独立的「还没拿到字幕」判据，不挂在 else-if 链上（BUG-1848 结构）。
+    expect(
+      code.contains(
+        'if(inheritedSubtitle!=null&&cues.isEmpty&&graphicStreamIndex==null){',
+      ),
+      isTrue,
+    );
+    final String masked = maskComments(body);
+    final int own = masked.indexOf('persisted: paths.subtitleSource');
+    final int inherit = masked.indexOf('_restoreInheritedSubtitle(');
+    final int sidecar = masked.indexOf('_detectSidecar(');
+    final int folder = masked.indexOf('_detectSubtitleFolderMatch(');
+    expect(own, greaterThanOrEqualTo(0));
+    expect(inherit, greaterThan(own), reason: '本行自己的选择优先于兄弟集的');
+    expect(sidecar, greaterThan(inherit), reason: '沿用的选择优先于 sidecar 探测');
+    expect(folder, greaterThan(inherit));
+    // 兄弟集关了字幕：本集同样关着起播，自动探测（sidecar / 文件夹 / 内封轨自动加载）短路。
+    expect(
+      code.contains(
+        'if(inheritedSubtitleisInheritSubtitleOff){'
+        'externalSub=constSubtitleTrackOff().persisted;',
+      ),
+      isTrue,
+    );
+    expect(
+      code.contains(
+        'if(!subtitleExplicitlyOff&&'
+        'SubtitleTrackRef.parse(externalSub)is!SubtitleTrackOff&&'
+        'cues.isEmpty&&graphicStreamIndex==null){',
+      ),
+      isTrue,
+      reason: '自动探测的门必须同时认本行关闭与沿用来的关闭',
+    );
+    expect(
+      masked.indexOf(
+        'SubtitleTrackRef.parse(externalSub) is! SubtitleTrackOff',
+      ),
+      lessThan(sidecar),
+    );
+    // 沿用只管本次加载：不写回本行（用户在本集真正选了才写）。
+    expect(containsIdentifierCall(body, 'updateSubtitleSource'), isFalse);
+    expect(containsIdentifierCall(body, 'saveSubtitleSelection'), isFalse);
   });
 
   test('显式关闭字幕仍然短路整条兜底（TODO-818 不倒退）', () {
@@ -93,28 +162,40 @@ void main() {
       isTrue,
       reason: '关闭时不得读 DB 缓存 cue（读了就会把关掉的字幕重新显示出来）',
     );
-    final List<String> lines = maskComments(body).split('\n');
-    final List<int> loadCuesLines = <int>[
-      for (int i = 0; i < lines.length; i++)
-        if (lines[i].contains('widget.repo.loadCues(')) i,
+    // 每处 loadCues 的门按 AST 的控制依赖取（[controlDependencesOf]，由内向外的
+    // then 分支门），不是「往上最近一行 if」：H2 起每个 await 之后都插一句
+    // `if (!session.isCurrent) return;`，单行早退不是门；调用点挪出门外时，上方
+    // 恰好有一行无关的 if 也喂不绿；挂在门的 else 分支里也不算（那是门的否定）。
+    // 合格的门：条件的顶层 `&&` 项里有 `!subtitleExplicitlyOff` 或 `rehydratePath != null`
+    // （[conjunctsOf]，`!subtitleExplicitlyOff || x` 这种整体是一项，不算）。
+    final FunctionBody loadSingle = functionBodyInFiles(
+      videoFushiPageFiles(),
+      '_loadSingle',
+    )!;
+    final List<MethodInvocation> loadCues = <MethodInvocation>[
+      for (final MethodInvocation m in invocationsNamed(loadSingle, 'loadCues'))
+        if (receiverOf(m)?.toSource() == 'widget.repo') m,
     ];
-    expect(loadCuesLines, isNotEmpty, reason: 'DB cue 安全网必须还在');
-    for (final int at in loadCuesLines) {
-      String? gate;
-      for (int i = at; i >= 0; i--) {
-        if (lines[i].trimLeft().startsWith('if (')) {
-          gate = lines[i];
-          break;
-        }
-      }
+    expect(loadCues, isNotEmpty, reason: 'DB cue 安全网必须还在');
+    for (final MethodInvocation call in loadCues) {
+      final List<ControlDependence> deps = controlDependencesOf(
+        call,
+        within: loadSingle,
+      );
       expect(
-        gate != null &&
-            (gate.contains('!subtitleExplicitlyOff') ||
-                gate.contains('rehydratePath != null')),
+        deps.any(
+          (ControlDependence d) =>
+              d.kind == ControlDependenceKind.ifThen &&
+              conjunctsOf(d.condition!).any((Expression term) {
+                final String code = compactCode(term.toSource());
+                return code == '!subtitleExplicitlyOff' ||
+                    code == 'rehydratePath!=null';
+              }),
+        ),
         isTrue,
         reason:
             '每处 loadCues 都必须落在「未显式关闭」的门内'
-            '（rehydratePath 非空蕴含未关闭）；第 ${at + 1} 行的门是：$gate',
+            '（rehydratePath 非空蕴含未关闭）；${call.toSource()} 的控制依赖是：$deps',
       );
     }
     expect(

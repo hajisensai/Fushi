@@ -278,7 +278,8 @@ class _SrsHomeView extends StatelessWidget {
   /// - 首行 = 等高三块（[HomePosterRows]，与首页仪表盘同一套按行拉齐的排布，
   ///   底边对齐）：今日计划 · 选中牌组（保持率 + 未来 7 天到期 + 复习 / 浏览 /
   ///   选项）· 连续天数热力图；放不下三列时排成 2 + 1；
-  /// - 下面是「牌组」分区标题 + 整宽牌组树（点行 = 首行中间那块换成该牌组）。
+  /// - 下面是「牌组」分区标题 + 整宽牌组树（有活的行点行 = 复习；没活的行点行、行菜单
+  ///   「牌组详情」、点计数区 = 首行中间那块换成该牌组）。
   ///
   /// 未来 7 天到期只在牌组块里出现一次（单牌组时它就是全库）；「开始复习」只在
   /// 页头主按钮。
@@ -544,9 +545,7 @@ class _SrsHomeSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color muted = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final String? more = trailing;
     if (shellRedesignActive(context)) {
       // 色块版式的分区标题（与书架 / 视频 / 音乐「最近添加」同一款）。
@@ -594,14 +593,30 @@ class _SrsTodayPlan extends StatelessWidget {
   final bool horizontal;
   final void Function(SrsDeckSummary deck) onReview;
 
+  /// 卡上前景两套设计系统不成对：Apple 主文字色 + 强调色完成勾 / MD3 主容器上的
+  /// 前景色（完成勾同色）。
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) {
+      final Color onCard = Theme.of(context).colorScheme.onPrimaryContainer;
+      return _buildPlan(context, onCard: onCard, doneMark: onCard);
+    },
+    apple: (BuildContext context) {
+      final FushiAppleColors palette = appleColorsOf(context);
+      return _buildPlan(
+        context,
+        onCard: palette.label,
+        doneMark: palette.accent,
+      );
+    },
+  );
+
+  Widget _buildPlan(
+    BuildContext context, {
+    required Color onCard,
+    required Color doneMark,
+  }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color onCard = apple
-        ? appleColorsOf(context).label
-        : scheme.onPrimaryContainer;
     final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
       context,
     );
@@ -639,11 +654,7 @@ class _SrsTodayPlan extends StatelessWidget {
             spacing: tokens.spacing.gap,
             children: <Widget>[
               if (allDone)
-                FushiIcon(
-                  FushiIcons.check,
-                  size: 28,
-                  color: apple ? appleColorsOf(context).accent : onCard,
-                ),
+                FushiIcon(FushiIcons.check, size: 28, color: doneMark),
               Flexible(
                 child: Text(
                   title,
@@ -666,7 +677,7 @@ class _SrsTodayPlan extends StatelessWidget {
       review: data.todayReview,
       learn: data.todayLearn,
       fresh: data.todayNew,
-      doneColor: apple ? appleColorsOf(context).accent : scheme.primary,
+      doneColor: FushiRoleColors.of(context).accent,
       track: onCard.withValues(alpha: 0.14),
       colors: colors,
     );
@@ -1120,14 +1131,19 @@ class _SrsDeckProgress extends StatelessWidget {
 
   final double value;
 
+  /// 轨道色两套设计系统不成对：Apple 三级填充 / MD3 最高容器色。
   @override
-  Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color fill = apple ? appleColorsOf(context).accent : scheme.primary;
-    final Color track = apple
-        ? appleColorsOf(context).tertiaryFill
-        : scheme.surfaceContainerHighest;
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) => _buildBar(
+      context,
+      track: Theme.of(context).colorScheme.surfaceContainerHighest,
+    ),
+    apple: (BuildContext context) =>
+        _buildBar(context, track: appleColorsOf(context).tertiaryFill),
+  );
+
+  Widget _buildBar(BuildContext context, {required Color track}) {
+    final Color fill = FushiRoleColors.of(context).accent;
     return ClipRRect(
       borderRadius: BorderRadius.circular(_height / 2),
       child: SizedBox(
@@ -1160,16 +1176,23 @@ class _SrsDeckPlayButton extends StatelessWidget {
 
   final VoidCallback onTap;
 
+  /// 两套设计系统的 tonal 配色不成对：Apple 强调色 + 15% 着色底 / MD3 次容器。
   @override
-  Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color ink = apple
-        ? appleColorsOf(context).accent
-        : scheme.onSecondaryContainer;
-    final Color fill = apple
-        ? appleColorsOf(context).accent.withValues(alpha: 0.15)
-        : scheme.secondaryContainer;
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) {
+      final ColorScheme scheme = Theme.of(context).colorScheme;
+      return _buildButton(
+        ink: scheme.onSecondaryContainer,
+        fill: scheme.secondaryContainer,
+      );
+    },
+    apple: (BuildContext context) {
+      final Color accent = appleColorsOf(context).accent;
+      return _buildButton(ink: accent, fill: accent.withValues(alpha: 0.15));
+    },
+  );
+
+  Widget _buildButton({required Color ink, required Color fill}) {
     return FushiPressScale(
       child: FushiIconButton(
         icon: FushiIcons.play,
@@ -1207,27 +1230,41 @@ class _SrsDeckBadge extends StatelessWidget {
   /// 今天这里没事做了：徽章换成弱化色。
   final bool done;
 
+  /// 两套设计系统的徽章不成对：Apple 圆角方块 + 强调色着色 / MD3 M3E 形状 + 主容器
+  /// （做完了换弱化色）。块里的徽章传了 [fill] / [ink] 时两套都用块的配色。
   @override
-  Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color fill =
-        this.fill ??
-        (apple
-            ? appleColorsOf(
-                context,
-              ).accent.withValues(alpha: done ? 0.08 : 0.18)
-            : (done
-                  ? scheme.surfaceContainerHighest
-                  : scheme.primaryContainer));
-    final Color ink =
-        this.ink ??
-        (apple
-            ? appleColorsOf(context).accent
-            : (done ? scheme.onSurfaceVariant : scheme.onPrimaryContainer));
-    final ShapeBorder border = apple
-        ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(size / 4))
-        : MaterialShapeBorder(shape: shape);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) {
+      final ColorScheme scheme = Theme.of(context).colorScheme;
+      return _buildBadge(
+        context,
+        fill:
+            fill ??
+            (done ? scheme.surfaceContainerHighest : scheme.primaryContainer),
+        ink:
+            ink ?? (done ? scheme.onSurfaceVariant : scheme.onPrimaryContainer),
+        border: MaterialShapeBorder(shape: shape),
+      );
+    },
+    apple: (BuildContext context) {
+      final Color accent = appleColorsOf(context).accent;
+      return _buildBadge(
+        context,
+        fill: fill ?? accent.withValues(alpha: done ? 0.08 : 0.18),
+        ink: ink ?? accent,
+        border: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(size / 4),
+        ),
+      );
+    },
+  );
+
+  Widget _buildBadge(
+    BuildContext context, {
+    required Color fill,
+    required Color ink,
+    required ShapeBorder border,
+  }) {
     return ExcludeSemantics(
       child: SizedBox.square(
         dimension: size,
@@ -1295,9 +1332,7 @@ class _SrsDeckDetail extends StatelessWidget {
       );
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color muted = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final TextStyle small = context.fushiType.bodySmall.copyWith(color: muted);
     final SrsHomeDeckDetail? d = detail;
     final int? day = today;
@@ -1826,7 +1861,7 @@ class _SrsForecastChart extends StatelessWidget {
 }
 
 /// 复习热力图卡：「连续 N 天 · 最长 M 天」+ 统计页同款日历热力图。
-class _SrsHeatmapCard extends StatelessWidget {
+class _SrsHeatmapCard extends ConsumerWidget {
   const _SrsHeatmapCard({super.key, required this.stats, this.totals = false});
 
   final SrsHomeStats stats;
@@ -1836,11 +1871,12 @@ class _SrsHeatmapCard extends StatelessWidget {
   final bool totals;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget heatmap = SrsCalendarHeatmap(
       countsByDay: stats.countsByDay,
       today: stats.today,
+      calendar: ref.watch(activeStatCalendarProvider),
       dayLabel: (int day) => _srsHomeDate(day, DateFormat.yMd),
       monthLabel: (int day) => _srsHomeDate(day, DateFormat.MMM),
     );
@@ -2021,9 +2057,7 @@ class _SrsForecastCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color muted = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color muted = FushiRoleColors.of(context).secondaryLabel;
     final List<int> forecast = stats.forecast;
     if (shellRedesignActive(context)) {
       // 全库未来 7 天（只在窄屏根层出现；宽屏由牌组色块带这张图，不重复）：
@@ -2181,11 +2215,34 @@ class _SrsDeckBreadcrumb extends StatelessWidget {
 }
 
 /// 牌组菜单项（牌组行、详情面板「选项」共用一份）。
+///
+/// [details]：第一项放「牌组详情」（牌组行的菜单；有活的行点行是复习，看详情走这里）。
 List<PopupMenuEntry<_DeckAction>> _deckMenuItems({
   required bool isDefault,
   required bool canMoveUp,
   required bool canMoveDown,
   bool remote = false,
+  bool details = false,
+}) => <PopupMenuEntry<_DeckAction>>[
+  if (details)
+    PopupMenuItem<_DeckAction>(
+      key: const ValueKey<String>('srs-deck-menu-details'),
+      value: _DeckAction.details,
+      child: Text(t.srs_deck_details),
+    ),
+  ..._deckActionMenuItems(
+    isDefault: isDefault,
+    canMoveUp: canMoveUp,
+    canMoveDown: canMoveDown,
+    remote: remote,
+  ),
+];
+
+List<PopupMenuEntry<_DeckAction>> _deckActionMenuItems({
+  required bool isDefault,
+  required bool canMoveUp,
+  required bool canMoveDown,
+  required bool remote,
 }) => remote
     // 已配对设备上的牌组：只有在主机库上能做、且不改牌组结构的几项（改名 / 移动 / 删除留给主机自己）。
     ? <PopupMenuEntry<_DeckAction>>[
@@ -2260,6 +2317,8 @@ List<PopupMenuEntry<_DeckAction>> _deckMenuItems({
 /// 右键经 [contextMenuInvoker] 同步派发到这里时，菜单贴着按下点弹出（M3 / 桌面右键
 /// 菜单的约定，反馈 Ne6WHI9TYE）；长按 / 菜单键 / 「选项」按钮没有按下坐标，贴在
 /// [anchorContext] 的右端。
+///
+/// [onDetails] 非 null 时菜单第一项是「牌组详情」，选它调 [onDetails]（不经 [onAction]）。
 Future<void> _showDeckMenu(
   BuildContext anchorContext, {
   required SrsDeckSummary deck,
@@ -2268,35 +2327,57 @@ Future<void> _showDeckMenu(
   required bool canMoveDown,
   required void Function(SrsDeckSummary deck, _DeckAction action) onAction,
   bool remote = false,
+  VoidCallback? onDetails,
 }) async {
   // 必须在第一个 await 之前读：只在右键回调同步执行期间非空。
   final Offset? pointer = activeContextMenuAnchor;
-  final RenderBox? box = anchorContext.findRenderObject() as RenderBox?;
-  final RenderBox? overlay =
-      Navigator.of(anchorContext).overlay?.context.findRenderObject()
-          as RenderBox?;
-  if (box == null || overlay == null || !box.hasSize) return;
-  final Rect rowRect =
-      box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
-  // 全局 UI 缩放下 Overlay 与屏幕坐标不同尺度：按下点经 globalToLocal 换算（BUG-781）。
-  final Rect anchorRect = pointer != null
-      ? overlay.globalToLocal(pointer) & Size.zero
-      : Rect.fromLTWH(rowRect.right, rowRect.top, 0, rowRect.height);
-  final _DeckAction? picked = await showFushiMenu<_DeckAction>(
-    context: anchorContext,
-    position: RelativeRect.fromRect(anchorRect, Offset.zero & overlay.size),
-    semanticLabel: t.srs_deck_menu,
-    items: _deckMenuItems(
-      isDefault: isDefault,
-      canMoveUp: canMoveUp,
-      canMoveDown: canMoveDown,
-      remote: remote,
+  // 右键 = 按下点；否则锚在行的右缘。换算到菜单路由的 Overlay 由 showFushiMenu
+  // 做（全局 UI 缩放下 Overlay 与窗口坐标不同尺度，BUG-781 同族）。
+  final PopupMenuPositionBuilder position = pointer != null
+      ? fushiMenuPointerPosition(pointer)
+      : fushiMenuAnchorPosition(
+          anchorContext,
+          rect: (Size size) => Rect.fromLTWH(size.width, 0, 0, size.height),
+        );
+  Future<_DeckAction?> show(List<PopupMenuEntry<_DeckAction>> items) =>
+      showFushiMenu<_DeckAction>(
+        context: anchorContext,
+        positionBuilder: position,
+        semanticLabel: t.srs_deck_menu,
+        items: items,
+      );
+  final _DeckAction? picked = await fushiPresentBySkin<_DeckAction?>(
+    anchorContext,
+    material: () => show(
+      _deckMenuItems(
+        isDefault: isDefault,
+        canMoveUp: canMoveUp,
+        canMoveDown: canMoveDown,
+        remote: remote,
+        details: onDetails != null,
+      ),
+    ),
+    // Apple：带图标、删除单独一节红字的系统菜单（srs/apple/，同项同序）。
+    apple: () => show(
+      _appleDeckMenuItems(
+        anchorContext,
+        isDefault: isDefault,
+        canMoveUp: canMoveUp,
+        canMoveDown: canMoveDown,
+        remote: remote,
+        details: onDetails != null,
+      ),
     ),
   );
-  if (picked != null) onAction(deck, picked);
+  if (picked == null) return;
+  if (picked == _DeckAction.details) {
+    onDetails?.call();
+  } else {
+    onAction(deck, picked);
+  }
 }
 
-/// 牌组页的横幅（导入任务 / Lapis 迁移提醒 / 引擎不可用 / 空库）：首页根层树的最前面。
+/// 牌组页的横幅（导入任务 / Lapis 迁移提醒 / 空库）：首页根层树的最前面。
 List<Widget> _srsDeckBanners(
   BuildContext context, {
   required SrsDeckListData data,
@@ -2425,18 +2506,6 @@ List<Widget> _srsDeckBanners(
           ],
         ),
       ),
-    if (!data.store.canSchedule)
-      FushiCard(
-        key: const ValueKey<String>('srs-engine-missing'),
-        tone: FushiCardTone.error,
-        child: Row(
-          spacing: tokens.spacing.gap * 1.5,
-          children: <Widget>[
-            const FushiIcon(FushiIcons.warning),
-            Expanded(child: Text(t.srs_engine_unavailable)),
-          ],
-        ),
-      ),
     if (data.totalCards == 0)
       FushiCard(
         key: const ValueKey<String>('srs-empty'),
@@ -2503,26 +2572,26 @@ class _SrsSwitchPrimaryScope extends StatefulWidget {
   State<_SrsSwitchPrimaryScope> createState() => _SrsSwitchPrimaryScopeState();
 }
 
-class _SrsSwitchPrimaryScopeState extends State<_SrsSwitchPrimaryScope> {
+class _SrsSwitchPrimaryScopeState extends State<_SrsSwitchPrimaryScope>
+    with StateResourceScope<_SrsSwitchPrimaryScope> {
   @override
   void initState() {
     super.initState();
-    widget.animation.addStatusListener(_onStatus);
+    _listenStatus();
+  }
+
+  void _listenStatus() {
+    final Animation<double> animation = widget.animation;
+    animation.addStatusListener(_onStatus);
+    onTeardown(() => animation.removeStatusListener(_onStatus), slot: #status);
   }
 
   @override
   void didUpdateWidget(_SrsSwitchPrimaryScope oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.animation != widget.animation) {
-      oldWidget.animation.removeStatusListener(_onStatus);
-      widget.animation.addStatusListener(_onStatus);
+      _listenStatus();
     }
-  }
-
-  @override
-  void dispose() {
-    widget.animation.removeStatusListener(_onStatus);
-    super.dispose();
   }
 
   void _onStatus(AnimationStatus _) => setState(() {});

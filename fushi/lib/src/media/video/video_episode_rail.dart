@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart'
     show kMediaDetailCompletedOpacity;
@@ -16,6 +17,7 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 横向剧集轨道的一条展示数据。
 ///
@@ -25,6 +27,7 @@ class VideoEpisodeEntry {
   const VideoEpisodeEntry({
     required this.title,
     this.cover,
+    this.coverFallbacks = const <ImageProvider>[],
     this.episodeNumber,
     this.groupKey,
     this.completed = false,
@@ -34,6 +37,11 @@ class VideoEpisodeEntry {
 
   final String title;
   final ImageProvider? cover;
+
+  /// [cover] 加载 / 解码失败时依次换的图（与合集选集页 `collectionEpisodeThumb`
+  /// 的 `fallbacks` 同一口径：剧照远程地址失效退回截图、截图坏了退回合集横图），
+  /// 全失败才退占位。拍板 design-player-episode-rail-stills。
+  final List<ImageProvider> coverFallbacks;
 
   /// 季分组键（`collectionGroupKeyForFilename` 派生：`s<N>` / extras）。面板据此
   /// 把多季合集切成季 chip；null 或全表同键 = 单季，面板零变化。与合集详情页
@@ -110,7 +118,8 @@ class VideoEpisodeRail extends StatefulWidget {
   State<VideoEpisodeRail> createState() => VideoEpisodeRailState();
 }
 
-class VideoEpisodeRailState extends State<VideoEpisodeRail> {
+class VideoEpisodeRailState extends State<VideoEpisodeRail>
+    with StateResourceScope<VideoEpisodeRail> {
   static const double _gap = 12;
   final ScrollController _controller = ScrollController();
 
@@ -126,17 +135,15 @@ class VideoEpisodeRailState extends State<VideoEpisodeRail> {
       _claimCurrent();
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _revealCurrent(animate: false),
-    );
+    schedulePostFrame((_) => _revealCurrent(animate: false));
   }
 
   /// 无动画定位到当前集（面板本身在 spring 进场），下一帧再把焦点交给当前集
   /// 卡——卡片可能本来在懒加载范围外，要等定位后的那一帧建出来。
   void _claimCurrent() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       _revealCurrent(animate: false);
-      WidgetsBinding.instance.addPostFrameCallback((_) => _focusCurrent());
+      schedulePostFrame((_) => _focusCurrent());
       WidgetsBinding.instance.scheduleFrame();
     });
     WidgetsBinding.instance.scheduleFrame();
@@ -152,7 +159,7 @@ class VideoEpisodeRailState extends State<VideoEpisodeRail> {
     }
     if (oldWidget.currentIndex != widget.currentIndex ||
         oldWidget.episodes.length != widget.episodes.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _revealCurrent());
+      schedulePostFrame((_) => _revealCurrent());
     }
   }
 
@@ -344,17 +351,13 @@ class _EpisodeRailCardState extends State<_EpisodeRailCard> {
     final FushiMotionScheme motion = context.fushiMotion;
     final bool selected = widget.selected;
     final bool lifted = _lifted;
-    final bool glass = isGlassDesign(context);
-    final bool eink = isEinkTheme(context);
     // 当前集：primary 色块边框（3px 外框，内圆角随之收小）+ 轻微放大；悬停 /
     // 焦点再往上抬一档并加深投影。
     const double frame = 3;
     const double radius = FushiM3eShape.card;
     final double scale = (selected ? 1.03 : 1.0) + (lifted ? 0.03 : 0.0);
-    final List<BoxShadow>? shadow = eink || glass
-        ? null
-        : (lifted || selected)
-        ? fushiM3eCardShadow(context, lifted ? 1 : 0)
+    final List<BoxShadow>? shadow = (lifted || selected)
+        ? fushiCardLiftShadow(context, lifted ? 1 : 0)
         : null;
     final String label = '$_displayNumber. ${widget.entry.title}';
     // 已看完的集：画面与集号 / 标题整体降透明度（与详情页集卡、漫画章节已读
@@ -664,14 +667,21 @@ class _EpisodeProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double v = value.clamp(0.0, 1.0);
-    if (isGlassDesign(context) || isEinkTheme(context)) {
-      return FushiLinearProgressIndicator(
-        value: v,
-        minHeight: 3,
-        color: colorScheme.primary,
-        backgroundColor: Colors.white.withValues(alpha: 0.28),
-      );
-    }
+    Widget thin() => FushiLinearProgressIndicator(
+      value: v,
+      minHeight: 3,
+      color: colorScheme.primary,
+      backgroundColor: Colors.white.withValues(alpha: 0.28),
+    );
+    // Apple / 墨水屏：细实线；M3E：波浪。
+    return FushiSkinSwitch(
+      apple: (BuildContext _) => thin(),
+      material: (BuildContext context) =>
+          isEinkTheme(context) ? thin() : _wavy(context, v),
+    );
+  }
+
+  Widget _wavy(BuildContext context, double v) {
     return SizedBox(
       height: 8,
       child: FushiWavyLinearProgress(
@@ -695,7 +705,10 @@ class _EpisodeCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ImageProvider? cover = entry.cover;
+    final List<ImageProvider> images = <ImageProvider>[
+      ?entry.cover,
+      ...entry.coverFallbacks,
+    ];
     // 剧照套光面海报横版材质（用户 2026-10-26）。集卡自己有选中外框、放大与
     // 投影（上面的 [AnimatedScale] / [AnimatedContainer]），这里只取材质的
     // 简化档——光泽 + 内描边，不再叠第二层投影 / 扫光。墨水屏退回描边框。
@@ -708,16 +721,19 @@ class _EpisodeCover extends StatelessWidget {
         // 过的集（2:3 刮削海报 / 方图）模糊垫底 + contain 完整显示。此前这里是
         // 全域唯一还在裸 `BoxFit.cover` 硬裁的封面消费点——竖版海报被裁成中间
         // 一条（BUG-1299 同病）。
-        child: cover == null
-            ? _placeholder()
-            : PortraitCoverImage(
-                image: cover,
-                landscapeSlot: true,
-                errorBuilder: (BuildContext _) => _placeholder(),
-              ),
+        child: _chain(images),
       ),
     );
   }
+
+  /// 从 [images] 第一张起显示，加载失败换下一张，全失败退占位。
+  Widget _chain(List<ImageProvider> images) => images.isEmpty
+      ? _placeholder()
+      : PortraitCoverImage(
+          image: images.first,
+          landscapeSlot: true,
+          errorBuilder: (BuildContext _) => _chain(images.sublist(1)),
+        );
 
   Widget _placeholder() => ColoredBox(
     color: colorScheme.surfaceContainerHighest,

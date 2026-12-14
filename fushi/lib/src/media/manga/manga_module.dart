@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_dialog.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_catalog_dialog.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -146,14 +147,14 @@ abstract final class MangaModule {
   /// 未入库的裸图片文件夹 → 选引擎 → 整卷 OCR → 落库，返回新建 bookKey。
   ///
   /// [remoteRunnerOverride] / [desktopOverride] 只是测试缝，生产传 null 即可；
-  /// 引擎依赖集由 [MangaOcrWizardEngines.resolve] 统一装配，本入口不再手抄。
+  /// 引擎依赖集由 [resolveMangaOcrWizardEngines] 统一装配，本入口不再手抄。
   static Future<String?> openOcrImportWizard({
     required BuildContext context,
     required FushiDatabase db,
     MangaOcrRemoteRunner? remoteRunnerOverride,
     bool? desktopOverride,
   }) {
-    final MangaOcrWizardEngines engines = MangaOcrWizardEngines.resolve(
+    final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: db,
       remoteRunnerOverride: remoteRunnerOverride,
@@ -164,7 +165,7 @@ abstract final class MangaModule {
       builder: (_) => MangaOcrWizardDialog(
         engines: engines,
         db: db,
-        resolveEngines: (BuildContext ctx) => MangaOcrWizardEngines.resolve(
+        resolveEngines: (BuildContext ctx) => resolveMangaOcrWizardEngines(
           context: ctx,
           db: db,
           remoteRunnerOverride: remoteRunnerOverride,
@@ -192,7 +193,7 @@ abstract final class MangaModule {
     MangaOcrRemoteRunner? remoteRunnerOverride,
     bool? desktopOverride,
   }) {
-    final MangaOcrWizardEngines engines = MangaOcrWizardEngines.resolve(
+    final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
       context: context,
       db: db,
       remoteRunnerOverride: remoteRunnerOverride,
@@ -207,7 +208,7 @@ abstract final class MangaModule {
         startPage: startPage,
         onlyMissing: onlyMissing,
         launchInBackground: true,
-        resolveEngines: (BuildContext ctx) => MangaOcrWizardEngines.resolve(
+        resolveEngines: (BuildContext ctx) => resolveMangaOcrWizardEngines(
           context: ctx,
           db: db,
           remoteRunnerOverride: remoteRunnerOverride,

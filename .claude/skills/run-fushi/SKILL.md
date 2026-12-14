@@ -13,17 +13,16 @@ Fushi 有一条已验证的落地路径：**Windows 离屏集成测试 runner**�
 默认先走这条；三端等价跑法（Android 模拟器 / Mac 跨机）见
 [docs/agent/integration-testing.md](../../../docs/agent/integration-testing.md)。
 
-## 0. 工具链（本机 flutter 不在 PATH）
+## 0. 工具链
 
 一律用 `D:/flutter_sdk/flutter_3.50.0/bin/flutter.bat`（Flutter 3.50.0，与 CI 和 `fushi/.fvmrc` 同版），
-`dart.bat` 同目录。用户 PATH 上的 `flutter` 仍是旧 3.44.0，**不要**用它——3.47 起 Material/Cupertino
+`dart.bat` 同目录（用户 PATH 已指向它；PATH 修改前启动的进程仍按完整路径写）。3.47 起 Material/Cupertino
 拆成 material_ui/cupertino_ui 包，3.44 编不过本仓；用错版本后删 `.dart_tool/hooks_runner` 再用 3.50.0 重跑。
-其余本机约定见仓库根 `CLAUDE.local.md`。
 
-**runner 选 SDK 先看 `FLUTTER_ROOT`**（`run_windows_itest.ps1` 的 `Resolve-FlutterExecutable`），
-本机用户 / 系统环境变量里的 `FLUTTER_ROOT` 还是旧 3.47.6。不显式覆盖就会用 3.47.6 引擎配 3.50.0 框架，
-构建期报 `Type 'ui.Hyphens' not found` / `resetInternalState isn't defined`，零测试执行。经 heavy 跑时
-同一条命令里先导出再用 3.50.0 的 dart：
+**runner 用本 checkout 的 Flutter SDK 条目**（`run_windows_itest.ps1` 的 `Resolve-FlutterExecutable` →
+`tool/flutter_sdk_env.ps1`：`.dart_tool/fushi_flutter_root`，由 `bash ci/apply-patches.sh` / heavy 建好；安装版 SDK
+不打补丁）。条目从 3.50.0 安装版建：`FLUTTER_ROOT` 若指向别的版本，建条目前
+（新 worktree 第一次）要让它认到 3.50.0，否则版本不符直接报错。经 heavy 跑时同一条命令里先导出再用 3.50.0 的 dart：
 
 ```bash
 export FLUTTER_ROOT='D:\flutter_sdk\flutter_3.50.0'; export FUSHI_FLUTTER='D:\flutter_sdk\flutter_3.50.0\bin\flutter.bat'
@@ -136,8 +135,13 @@ runner 默认不走代理（`proxy=(none)`）；确实需要时传 `-Proxy <代�
 ## 4. 需要真跑一个 Release 包时
 
 ```powershell
-Get-Process fushi -ErrorAction SilentlyContinue | Stop-Process -Force   # exe 被占用时 install 步会静默不覆盖
-D:\flutter_sdk\flutter_3.50.0\bin\flutter.bat build windows --release --no-pub
+# exe 被占用时 install 步会静默不覆盖：只停「本 worktree 的 fushi\build\ 下」的实例（按路径筛 PID）。
+# 禁止按名字杀全部 fushi——用户同时开着安装版和热重载实例，会被一起误杀。
+Get-Process fushi -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "<本worktree>\fushi\build\*" } | Stop-Process -Force
+# --dart-define=FUSHI_TEST_ROOT 不能省：不带就吃下载版的生产数据根（%APPDATA%\Fushi\Fushi），
+# 开发版 schema 领先，裸启动一次就把生产库迁到新版，下载版随后 FushiDatabaseDowngradeException 打不开。
+# 编进二进制后优先级高于环境变量，双击 / agent 拉起都碰不到生产库。Git Bash 里传参写正斜杠。
+D:\flutter_sdk\flutter_3.50.0\bin\flutter.bat build windows --release --no-pub --dart-define=FUSHI_TEST_ROOT=D:\hibiki-dev-data
 # flutter_extracted 是旧 3.44.0，编不过本仓
 ```
 

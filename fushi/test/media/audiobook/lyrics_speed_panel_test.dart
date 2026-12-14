@@ -7,7 +7,7 @@ import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 
 import '../../helpers/source_guard.dart';
@@ -33,7 +33,7 @@ ThemeData _theme({required bool apple}) {
   return buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
-    glass: apple ? FushiGlassMaterial.frosted : FushiGlassMaterial.off,
+    glass: apple ? FushiGlassMaterial.minimal : FushiGlassMaterial.off,
     glassDesign: apple,
   ).copyWith(platform: TargetPlatform.windows);
 }

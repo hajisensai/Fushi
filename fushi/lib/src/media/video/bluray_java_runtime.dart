@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi/src/utils/misc/child_process_containment.dart';
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:path/path.dart' as p;
@@ -134,7 +136,7 @@ class BlurayJavaRuntimeManager {
       ).join();
       final String stageName = '.bdj-install-$operationId';
       staging = Directory(p.join(p.dirname(root), stageName));
-      temp = await Directory.systemTemp.createTemp('fushi-bdj-download-');
+      temp = await createScratchTemp('fushi-bdj-download-');
       final File file = File(p.join(temp.path, 'runtime.zip'));
       await _download(archive.url, file, onProgress);
       _checkCancelled();
@@ -207,9 +209,7 @@ class BlurayJavaRuntimeManager {
     String? stagingDirectory,
   }) async {
     _checkCancelled();
-    final Directory handshake = await Directory.systemTemp.createTemp(
-      'fushi-bdj-owner-',
-    );
+    final Directory handshake = await createScratchTemp('fushi-bdj-owner-');
     final File signal = File(p.join(handshake.path, 'ready'));
     final ChildProcessContainment containment =
         ChildProcessContainment.platform();
@@ -350,7 +350,7 @@ class BlurayJavaArchive {
         uri.scheme != 'https' ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
-        !RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) {
+        !isSha256Hex(hash)) {
       throw const BlurayJavaRuntimeException('invalid-component-manifest');
     }
     return BlurayJavaArchive(uri, hash, p.joinAll(segments));

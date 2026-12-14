@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// The native DirectWrite hit boxes, in client physical pixels. A preview never
 /// registers an input surface or changes the current game session.

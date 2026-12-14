@@ -1,0 +1,6 @@
+## BUG-5699 · galgame-home-kpi-counts-hidden-games
+- **报告**：2026-12-01（PR #4717 复审：游戏首页「今日 / 本周」把上锁 / 隐藏成人向的游戏也算进去）
+- **真实性**：✅ 真 bug（沿代码路径核对，未实机复现）。`fushi/lib/src/pages/implementations/galgame_home_page.dart` 的 `_computeKpis` 用 7 次 `FushiDatabase.getGalgameSecondsForDay` 现算今日 / 本周时长，那条 SQL 跨全部游戏求和、不过可见性过滤；同一函数的「总时长」却只累加 `_shows` 过的可见游戏。上锁未解锁、被「隐藏成人向」藏起、已移出库的游戏的时长进了今日 / 本周、没进总时长，同一组指标卡口径不一致。同类：游戏统计页另读一份全历史 `getAllGalgameDailyTotals` 只为判空，绕过本页已过可见性过滤的事实面。
+- **[x] ① 已修复** — 今日 / 近 7 天改由事实面的游戏日面派生：`galgameRecentDaySeconds`（`fushi/lib/src/mining/galgame_home_selection.dart`）只计与总时长同一个可见集合里的游戏，日键取 `StatWindow.lastDayKeys(7)`；首页指标卡与时间线共用同一次 `loadStatFacts`。游戏统计页删掉 `getAllGalgameDailyTotals` 与只为它存在的 `computeGameStats` / `GameStatsAggregate`，判空改看事实面（`dailyGames` / `sessions`）。库里随之无生产调用的 `getAllGalgameDailyTotals`、`getGalgameSecondsForDay`（以及同类死读 `getActivityDailyTotals`、`getActivityTitleTotalsForDay`、`getLookupMiningCountersBySource`、`getMiningStatisticsBySource`）一并删除。守卫：`fushi_stat_fact_reads_via_service` 的对齐测试改为按统计表枚举库方法（`packages/fushi_lints/test/stat_fact_reads_alignment_test.dart`），库里新增一个读统计表的方法不登记就红。
+- **[x] ② 已加自动化测试** — `fushi/test/mining/galgame_home_selection_test.dart`「galgameRecentDaySeconds」：上锁 / 隐藏 / 已移出库游戏的时长不进今日与近 7 天，窗口外的日子不进，按统计日升序、末位是今日。
+- **备注**：用户可见变化——游戏首页今日 / 本周不再计入上锁未解锁、隐藏成人向、已移出库的游戏；统计日重置整点不为 0 时，首页「今日」与游戏统计页同按统计日切（见 BUG-5700）。

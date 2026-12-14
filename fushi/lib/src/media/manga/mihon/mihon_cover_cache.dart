@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
@@ -178,31 +179,29 @@ class MihonCoverCache {
 
   Future<void> _trim() async {
     try {
-      if (!await directory.exists()) return;
-      final List<File> files = await directory
-          .list()
-          .where((FileSystemEntity entity) => entity is File)
-          .cast<File>()
-          .toList();
-      final List<({File file, DateTime modified, int length})> ranked =
-          <({File file, DateTime modified, int length})>[];
+      // 逐个文件的大小与写入时刻经唯一的占用遍历取（后台 isolate），不在这里另列目录量
+      // 一遍；目录不在时是空表。
+      final List<StorageFileEntry> ranked = await measureTreeFiles(
+        directory.path,
+      );
       int totalBytes = 0;
-      for (final File file in files) {
-        final FileStat stat = await file.stat();
-        totalBytes += stat.size;
-        ranked.add((file: file, modified: stat.modified, length: stat.size));
+      for (final StorageFileEntry entry in ranked) {
+        totalBytes += entry.bytes;
       }
       if (ranked.length <= maxEntries && totalBytes <= maxBytes) return;
       // 按写入时间升序淘汰。这里刻意不做 LRU：把访问也算进排序需要在命中时回写
       // mtime，那会同时重置 maxAge 的过期时钟（常看的封面永不刷新），而 atime 在
       // Windows 上默认不更新、不可信。
-      ranked.sort((left, right) => left.modified.compareTo(right.modified));
+      ranked.sort(
+        (StorageFileEntry left, StorageFileEntry right) =>
+            left.modified.compareTo(right.modified),
+      );
       int remaining = ranked.length;
-      for (final ({File file, DateTime modified, int length}) entry in ranked) {
+      for (final StorageFileEntry entry in ranked) {
         if (remaining <= maxEntries && totalBytes <= maxBytes) break;
-        await entry.file.delete();
+        await File(entry.path).delete();
         remaining--;
-        totalBytes -= entry.length;
+        totalBytes -= entry.bytes;
       }
     } on FileSystemException {
       // 并发清理/权限变化不应影响封面显示。

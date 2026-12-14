@@ -81,7 +81,6 @@ class _OpdsServerSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     if (!_loaded) {
       _loaded = true;
       _drafts = <_OpdsDraft>[
@@ -138,7 +137,7 @@ class _OpdsServerSettingsSectionState
           Row(
             children: <Widget>[
               Expanded(
-                child: FushiSwitchListTile.adaptive(
+                child: FushiSwitchListTile(
                   key: ValueKey<String>('opds-server-$index-enabled'),
                   contentPadding: EdgeInsets.zero,
                   dense: true,
@@ -215,7 +214,7 @@ class _OpdsServerSettingsSectionState
             onChanged: (String value) =>
                 _update(index, draft.copyWith(apiKey: value)),
           ),
-          FushiSwitchListTile.adaptive(
+          FushiSwitchListTile(
             key: ValueKey<String>('opds-server-$index-allow-http'),
             contentPadding: EdgeInsets.zero,
             dense: true,
@@ -285,7 +284,7 @@ class _OpdsServerSettingsSectionState
       for (final _OpdsDraft draft in _drafts)
         if (draft.toConfig() case final OpdsServerConfig config) config,
     ];
-    await appModel.setDiscoveryOpdsServers(configs);
+    await appModel.discoveryHost.setDiscoveryOpdsServers(configs);
   }
 
   /// 连接自检：真发一次根目录请求，报回条目数或稳定的失败原因。

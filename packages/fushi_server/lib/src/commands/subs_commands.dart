@@ -35,12 +35,15 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_timing_check.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken, videoSeasonToken;
 import 'package:fushi_server/src/commands/cli_module.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/commands/video_cli_support.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_server/src/server_paths.dart';
 
 String get _usage => tr(
   '''
@@ -74,13 +77,10 @@ class SubsCliModule extends CliModule {
   void register(ArgParser parser) => buildSubsParser(parser.addCommand('subs'));
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) {
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
-    if (sub == null) {
-      stderr.writeln(_usage);
-      return Future<int>.value(kExitUsage);
-    }
-    final CliIo io = CliIo(json: jsonFlag(sub));
+    if (sub == null) return Future<ExitCode>.value(io.fail(kExitUsage, _usage));
     return ctx.withRuntime(
       (ServerRuntime rt) => runSubsCommand(sub, rt: rt, io: io),
     );
@@ -221,10 +221,10 @@ Future<String?> ffmpegUnavailableReason({required bool probe}) async {
 }
 
 /// 分发 `subs` 的子命令。
-Future<int> runSubsCommand(
+Future<ExitCode> runSubsCommand(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   SubsDeps deps = const SubsDeps(),
 }) async {
   switch (sub.name) {
@@ -302,8 +302,12 @@ class SubsSearchSpec {
 }
 
 /// 搜索缓存的落点：`<support>/cli/subs_last_search.json`。
-File subsSearchCacheFile(ServerRuntime rt) =>
-    File(p.join(rt.paths.support.path, 'cli', 'subs_last_search.json'));
+File subsSearchCacheFile(ServerRuntime rt) => File(
+  p.join(
+    rt.paths.area(ServerStorageArea.cliState).path,
+    'subs_last_search.json',
+  ),
+);
 
 /// 把 `-l ja,en -l zh` 摊平成去重的小写列表。
 List<String> splitLanguages(Iterable<String> raw) => <String>{
@@ -327,10 +331,10 @@ int? _intOption(ArgResults sub, String name) {
   return value;
 }
 
-Future<int> subsSearch(
+Future<ExitCode> subsSearch(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   required SubsDeps deps,
 }) async {
   if (sub.rest.length != 1) {
@@ -368,7 +372,11 @@ Future<int> subsSearch(
       );
     }
     libraryTitle = book.title;
-    if (videoPathFileExistsSync(book.videoPath)) videoPath = book.videoPath;
+    if (videoPathFileExistsSync(
+      rootRegistry.localPathOrEmpty(book.videoPath),
+    )) {
+      videoPath = rootRegistry.tryResolveNullable(book.videoPath);
+    }
   }
   final VideoNameInfo? parsed = videoPath == null
       ? null
@@ -443,14 +451,17 @@ Future<int> subsSearch(
     );
   }
 
+  final int? specSeason = spec.season;
+  final int? specEpisode = spec.episode;
+  final String where = specEpisode != null
+      ? ' ${videoEpisodeToken(specSeason, specEpisode)}'
+      : specSeason != null
+      ? ' ${videoSeasonToken(specSeason)}'
+      : '';
   io.err.writeln(
     tr(
-      '搜索 "${spec.query}"'
-          '${spec.season == null ? '' : ' S${spec.season}'}${spec.episode == null ? '' : ' E${spec.episode}'}'
-          ' @ ${usable.join(', ')} …',
-      'Searching "${spec.query}"'
-          '${spec.season == null ? '' : ' S${spec.season}'}${spec.episode == null ? '' : ' E${spec.episode}'}'
-          ' @ ${usable.join(', ')} ...',
+      '搜索 "${spec.query}"$where @ ${usable.join(', ')} …',
+      'Searching "${spec.query}"$where @ ${usable.join(', ')} ...',
     ),
   );
   final VideoSubtitleRegistry registry = VideoSubtitleRegistry(
@@ -489,7 +500,7 @@ Future<int> subsSearch(
   // 全部来源都失败（没有任何一家成功应答）才算依赖不可用；部分失败照常出结果。
   final bool allFailed =
       result.successfulProviderCount == 0 && failures.isNotEmpty;
-  final int code = allFailed
+  final ExitCode code = allFailed
       ? kExitUnavailable
       : (rows.isEmpty ? kExitFailure : kExitOk);
   if (io.json) {
@@ -566,10 +577,10 @@ String defaultSubtitleOutputPath({
   );
 }
 
-Future<int> subsDownload(
+Future<ExitCode> subsDownload(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   required SubsDeps deps,
 }) async {
   if (sub.rest.length != 1) {
@@ -791,7 +802,12 @@ Future<SubtitleTimingCheck> _timingCheck(
 // ─── sync / restore / check ─────────────────────────────────────────
 
 /// 两个位置参数都得是存在的文件；不满足时返回退出码，满足返回 null。
-int? _requireFiles(ArgResults sub, CliIo io, List<String> names, String usage) {
+ExitCode? _requireFiles(
+  ArgResults sub,
+  CommandIo io,
+  List<String> names,
+  String usage,
+) {
   if (sub.rest.length != names.length) {
     return io.fail(kExitUsage, tr('用法: $usage', 'Usage: $usage'));
   }
@@ -831,12 +847,12 @@ Map<String, Object?> referenceSyncJson(EmbeddedReferenceSyncResult result) =>
       'dropped': result.retime?.droppedCount ?? 0,
     };
 
-Future<int> subsSync(
+Future<ExitCode> subsSync(
   ArgResults sub, {
-  required CliIo io,
+  required CommandIo io,
   required SubsDeps deps,
 }) async {
-  final int? bad = _requireFiles(sub, io, <String>[
+  final ExitCode? bad = _requireFiles(sub, io, <String>[
     tr('视频文件', 'Video file'),
     tr('字幕文件', 'Subtitle file'),
   ], 'subs sync <video> <subtitle>');
@@ -872,7 +888,7 @@ Future<int> subsSync(
         loadReferences: deps.loadReferences,
       );
   final Map<String, Object?> payload = referenceSyncJson(result);
-  final (int, String)? problem = _syncProblem(
+  final (ExitCode, String)? problem = _syncProblem(
     result,
     force: sub['force'] as bool,
   );
@@ -948,7 +964,7 @@ Future<int> subsSync(
 }
 
 /// 不能（或不必）应用时的退出码与说明；可以应用返回 null。
-(int, String)? _syncProblem(
+(ExitCode, String)? _syncProblem(
   EmbeddedReferenceSyncResult result, {
   required bool force,
 }) {
@@ -1005,8 +1021,8 @@ Future<int> subsSync(
   return null;
 }
 
-Future<int> subsRestore(ArgResults sub, {required CliIo io}) async {
-  final int? bad = _requireFiles(sub, io, <String>[
+Future<ExitCode> subsRestore(ArgResults sub, {required CommandIo io}) async {
+  final ExitCode? bad = _requireFiles(sub, io, <String>[
     tr('字幕文件', 'Subtitle file'),
   ], 'subs restore <subtitle>');
   if (bad != null) return bad;
@@ -1040,12 +1056,12 @@ Future<int> subsRestore(ArgResults sub, {required CliIo io}) async {
   return kExitOk;
 }
 
-Future<int> subsCheck(
+Future<ExitCode> subsCheck(
   ArgResults sub, {
-  required CliIo io,
+  required CommandIo io,
   required SubsDeps deps,
 }) async {
-  final int? bad = _requireFiles(sub, io, <String>[
+  final ExitCode? bad = _requireFiles(sub, io, <String>[
     tr('视频文件', 'Video file'),
     tr('字幕文件', 'Subtitle file'),
   ], 'subs check <video> <subtitle>');
@@ -1063,7 +1079,7 @@ Future<int> subsCheck(
   );
   // 内容本身就坏（读不出 / 全零 / 比视频长得多）是业务失败；内容没问题但量不到视频
   // 时长，说明主判据根本没跑——那是依赖问题（ffprobe），不能报「通过」。
-  final int code = check.rejected
+  final ExitCode code = check.rejected
       ? kExitFailure
       : durationMs == null
       ? kExitUnavailable

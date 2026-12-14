@@ -251,6 +251,49 @@ void main() {
     },
   );
 
+  test('a downloading job imported early counts as already in its source '
+      '(design-b3-n1-play-while-dl)', () async {
+    await insertJob('early', sourceId: oldSource, stage: 'download');
+    expect(
+      await db.markVideoDownloadJobImportedEarly(jobId: 'early', at: 5),
+      isTrue,
+    );
+    await linkItem('sub-a', 'early');
+    await linkItem('sub-a', 'downloading');
+
+    // 删来源前的在途计数：提前入库过的文件已在来源里，不算在途（仍是 enqueue /
+    // download / organize 那三条）。
+    expect(
+      (await db.countVideoDownloadReferencesToSource(oldSource)).pendingJobs,
+      3,
+    );
+    // 行上的判据与 SQL 判据同口径。
+    final VideoDownloadJobRow early = (await db.getVideoDownloadJob('early'))!;
+    expect(early.filesOutsideManagedSource, isFalse);
+    expect(early.targetSourceRebindable, isFalse);
+    final VideoDownloadJobRow downloading = (await db.getVideoDownloadJob(
+      'downloading',
+    ))!;
+    expect(downloading.filesOutsideManagedSource, isTrue);
+    expect(downloading.targetSourceRebindable, isTrue);
+
+    final int moved = await db.updateVideoDownloadSubscriptionRetargetingJobs(
+      'sub-a',
+      VideoDownloadSubscriptionsCompanion(
+        targetSourceId: Value<int?>(newSource),
+        updatedAt: const Value<int>(6),
+      ),
+      nowAt: 6,
+    );
+    expect(moved, 1);
+    expect(await targetOfJob('downloading'), newSource);
+    expect(
+      await targetOfJob('early'),
+      oldSource,
+      reason: '提前入库的文件已改名进旧来源，换根会拆散它',
+    );
+  });
+
   test(
     'editing a subscription without touching its source moves no job',
     () async {
@@ -315,7 +358,7 @@ void main() {
           MusicTracksCompanion.insert(
             trackUid: uid,
             sourceId: Value<int?>(sourceId),
-            path: '/music/$uid.flac',
+            path: rootRegistry.toStored('/music/$uid.flac'),
             title: uid,
             fileMtimeAt: 1,
             fileSize: 1,
@@ -358,7 +401,7 @@ void main() {
           MusicTracksCompanion.insert(
             trackUid: uid,
             sourceId: Value<int?>(sourceId),
-            path: at(rel),
+            path: rootRegistry.toStored(at(rel)),
             title: uid,
             fileMtimeAt: 1,
             fileSize: 1,
@@ -440,7 +483,7 @@ void main() {
         final AddLocalFolderResult r = await addLocalFolderAsSource(
           db: db,
           transcribeAudiobook: null,
-          mediaKind: 'music',
+          kind: SourceLibraryKind.music,
           path: at('Anime/Drama'),
         );
         expect(r.outcome, AddLocalFolderOutcome.duplicate);
@@ -450,7 +493,7 @@ void main() {
         await addLocalFolderAsSource(
           db: db,
           transcribeAudiobook: null,
-          mediaKind: 'music',
+          kind: SourceLibraryKind.music,
           path: at('Anime/Other'),
         ).catchError(
           // 新行会立刻扫描；测试环境没有原生音乐库也无妨，这里只看「不再登记」被解除。

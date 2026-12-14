@@ -52,7 +52,7 @@ void main() {
       isTrue,
       reason: '悬浮字幕字体用途必须随后端同拍在 Linux 显示',
     );
-    expect(channelCc, contains('"app.fushi.reader/floating_lyric"'));
+    expect(channelCc, contains('fushi_channels::kFloatingLyric'));
     expect(app, contains('fushi_floating_lyric_new(messenger, window)'));
     expect(app, contains('fushi_floating_lyric_free'));
     expect(cmake, contains('"floating_lyric_channel.cc"'));

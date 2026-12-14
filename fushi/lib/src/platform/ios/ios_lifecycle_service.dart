@@ -23,4 +23,8 @@ class IosLifecycleService implements PlatformLifecycleService {
 
   @override
   Future<void> moveTaskToBack() async {}
+
+  /// iOS 上库只被主进程打开。
+  @override
+  Future<void> stopDatabaseHolderProcesses() async {}
 }

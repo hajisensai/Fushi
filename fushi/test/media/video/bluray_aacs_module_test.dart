@@ -59,6 +59,7 @@ void main() {
       final _RecordingModule module = _RecordingModule();
       final BlurayMenuAacsState state = await prepareBlurayMenuAacs(
         disc.path,
+        bundled: () => true,
         module: () => module,
         loadConfiguration: (_) => fail('no KEYDB lookup for clear discs'),
       );
@@ -72,7 +73,8 @@ void main() {
         protect();
         final BlurayMenuAacsState state = await prepareBlurayMenuAacs(
           disc.path,
-          module: () => null,
+          bundled: () => false,
+          module: () => fail('no module is loaded where none is bundled'),
           loadConfiguration: (_) => fail('no lookup without a module'),
         );
         expect(state, BlurayMenuAacsState.unmanaged);
@@ -84,6 +86,7 @@ void main() {
       final _RecordingModule module = _RecordingModule();
       final BlurayMenuAacsState state = await prepareBlurayMenuAacs(
         disc.path,
+        bundled: () => true,
         module: () => module,
         loadConfiguration: keyed,
         isEncryptedStream: (_) async => true,
@@ -103,6 +106,7 @@ void main() {
         await expectLater(
           prepareBlurayMenuAacs(
             disc.path,
+            bundled: () => true,
             module: () => module,
             loadConfiguration: failing(AacsConfigurationError.discNotMatched),
             isEncryptedStream: (String path) async {
@@ -134,6 +138,7 @@ void main() {
         module.calls.clear();
         final BlurayMenuAacsState state = await prepareBlurayMenuAacs(
           disc.path,
+          bundled: () => true,
           module: () => module,
           loadConfiguration: failing(code),
           isEncryptedStream: (_) async => false,
@@ -171,5 +176,6 @@ void main() {
     if (Platform.isWindows) expect(name, 'libaacs.dll');
     if (Platform.isMacOS) expect(name, 'libaacs.dylib');
     if (Platform.isLinux) expect(name, isNull);
+    expect(blurayAacsModuleBundled(), name != null);
   });
 }

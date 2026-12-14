@@ -39,10 +39,10 @@ import FlutterMacOS
 //   单屏时就是 pt × scale，与 Windows 的物理像素同值。恢复时那块屏不在了 → 落回主屏
 //   可见区（默认底部居中）。
 
-private let kFloatingLyricChannel = "app.fushi.reader/floating_lyric"
+private let kFloatingLyricChannel = FushiChannelName.floatingLyric
 /// 测试钩子通道：只在环境变量 FUSHI_TEST_FLOATING_LYRIC 存在时注册（生产启动零暴露），
 /// 供 integration_test/macos_floating_lyric_itest.dart 取证与驱动。
-private let kFloatingLyricTestChannel = "app.fushi.test/floating_lyric"
+private let kFloatingLyricTestChannel = FushiChannelName.testFloatingLyric
 private let kFloatingLyricTestEnv = "FUSHI_TEST_FLOATING_LYRIC"
 
 // 几何（pt；与 Windows floating_lyric_window.cpp 的 dip 常量同值，除默认高度）。

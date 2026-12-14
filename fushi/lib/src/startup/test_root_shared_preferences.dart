@@ -1,13 +1,14 @@
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:fushi/src/startup/durable_shared_preferences.dart';
 import 'package:fushi/src/startup/test_environment.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 测试根下 SharedPreferences 的文件名（与桌面插件的默认文件名一致，方便取证对照）。
-const String kTestRootSharedPreferencesFileName = 'shared_preferences.json';
+final String kTestRootSharedPreferencesFileName =
+    AppStorageArea.sharedPreferences.relativePath;
 
 /// `FUSHI_TEST_ROOT` 生效时，把桌面端 SharedPreferences 换成落在
 /// `<测试根>/app-support/shared_preferences.json` 的文件存储。
@@ -41,7 +42,7 @@ bool isolateSharedPreferencesUnderTestRoot({
   );
   if (support == null) return false;
   SharedPreferencesStorePlatform.instance = TestRootSharedPreferencesStore(
-    File(p.join(support.path, kTestRootSharedPreferencesFileName)),
+    File(AppStorageArea.sharedPreferences.pathUnder(support.path)),
   );
   return true;
 }

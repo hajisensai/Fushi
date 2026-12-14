@@ -90,11 +90,12 @@ void main() {
         );
         expect(
           js.contains(
-            "{ entryIndex: idx, matched: matched, expression: expression, reading: reading || '' }",
+            "{ entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestOf(entry) }",
           ),
           isTrue,
           reason:
-              '参数是对象（BUG-1326），带 entryIndex / matched / expression / reading',
+              '参数是对象（BUG-1326），带 entryIndex / matched / expression / reading，'
+              '单词音频请求由 wordAudioRequestOf 构造（BUG-5946）',
         );
         // entryIndex 用点击时的稳定 DOM 序（:scope > .entry），与回点同源。
         expect(js.contains(':scope > .entry'), isTrue);

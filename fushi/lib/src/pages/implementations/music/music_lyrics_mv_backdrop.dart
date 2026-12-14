@@ -27,6 +27,8 @@ import 'package:fushi/src/media/music/music_local_video.dart'
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/video/native_seek_event_source.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart'
     show resolvePlatformHwdec, setMpvPropertiesInOrder;
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
@@ -221,6 +223,19 @@ Stream<MusicMvBackdropSource?> watchMusicMvBackdropSource(
     )
     .distinct();
 
+/// MV 背景在 App 生命周期 [state] 下是否该放（不放 = 停画面、暂停 MV）。判据是
+/// 「窗口还看得见」：`resumed` 与 `inactive` 都算——桌面端窗口失焦（切到别的窗口）
+/// 引擎只报 `inactive`（Windows 嵌入层 `WindowsLifecycleManager::UpdateState`：有可见
+/// 窗口但都没焦点 = inactive），画面仍在屏幕上；iOS 下拉控制中心 / 来电横幅、Android
+/// 分屏的另一半拿着焦点也是 `inactive`。`hidden`（桌面最小化 / 隐藏、移动端进后台的
+/// 过渡态）、`paused`（移动端后台）、`detached` 才停。
+bool musicMvBackdropRunsIn(AppLifecycleState state) => switch (state) {
+  AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+  AppLifecycleState.hidden ||
+  AppLifecycleState.paused ||
+  AppLifecycleState.detached => false,
+};
+
 /// 歌词页持有的 MV 背景控制器：盯引擎换歌、订阅当前曲目的 MV 绑定、管一个只出画面的
 /// mpv 实例并让它跟音频对齐。用完调 [dispose]。
 class MusicMvBackdropController extends ChangeNotifier
@@ -246,7 +261,11 @@ class MusicMvBackdropController extends ChangeNotifier
 
   bool _enabled;
   bool _disposed = false;
-  bool _foreground = true;
+
+  /// 窗口是否看得见（[musicMvBackdropRunsIn]）；绑定还没报过生命周期时按看得见算。
+  bool _foreground = musicMvBackdropRunsIn(
+    WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed,
+  );
   String? _trackUid;
   int _loadToken = 0;
   StreamSubscription<MusicMvBackdropSource?>? _bindingSub;
@@ -255,8 +274,23 @@ class MusicMvBackdropController extends ChangeNotifier
   VideoController? _video;
   Timer? _timer;
   bool _visible = false;
-  bool _seeking = false;
   bool _opened = false;
+
+  /// 对齐用的 seek：在途与否由 libmpv 的落地事件说了算（[NativeSeekEventSource]），
+  /// 不拿 `player.seek()` 的命令回执当落地——回执先于新帧，按它放行会在画面还没跳过去
+  /// 时按旧位置再 seek 一次。在途期间不再发新的对齐 seek，比较用的画面位置取在途目标。
+  late final SeekTracker _seeks = SeekTracker(livePositionMs: _livePosition);
+
+  /// 播放器适配边界：MV 播放器的位置以 [LivePositionMs] 交给 [_seeks]。
+  LivePositionMs? _livePosition() {
+    final Player? player = _player;
+    return player == null
+        ? null
+        : LivePositionMs(player.state.position.inMilliseconds);
+  }
+
+  SeekEventSource? _seekBackend;
+  StreamSubscription<SeekBackendEvent>? _seekEventsSub;
 
   /// 现在有没有 MV 画面盖在背景上（全屏歌词动画据此不画共享背景）。
   bool get showing => _visible && _video != null;
@@ -322,6 +356,8 @@ class MusicMvBackdropController extends ChangeNotifier
     if (prev != null) unawaited(prev.release?.call());
     _source = src;
     _setVisible(false);
+    // 换画面 / 停：上一个文件里的在途对齐 seek 作废。
+    _seeks.clear();
     if (src == null) {
       _timer?.cancel();
       _timer = null;
@@ -348,6 +384,12 @@ class MusicMvBackdropController extends ChangeNotifier
     if (existing != null) return existing;
     final Player player = Player();
     _player = player;
+    // 背景播放器恒是 libmpv（media_kit 在 Fushi 五端都是 NativePlayer，原生库是硬依赖）。
+    final SeekEventSource backend = NativeSeekEventSource(
+      player.platform! as NativePlayer,
+    );
+    _seekBackend = backend;
+    _seekEventsSub = backend.seekEvents.listen(_seeks.onBackendEvent);
     _video = VideoController(
       player,
       configuration: VideoControllerConfiguration(
@@ -380,21 +422,36 @@ class MusicMvBackdropController extends ChangeNotifier
       audioPosition: _clock.position,
       audioPlaying: _engine.isPlaying,
       offsetMs: src.offsetMs,
-      videoPosition: player.state.position,
+      // 汇点：与歌曲时钟对齐的画面位置（在途时取目标），交给对齐计划。
+      videoPosition: Duration(
+        milliseconds: _seeks
+            .reconcile(LivePositionMs(player.state.position.inMilliseconds))
+            .sinkMs,
+      ),
       videoDuration: player.state.duration,
     );
     _setVisible(plan.visible);
     final Duration? seekTo = plan.seekTo;
-    if (seekTo != null && !_seeking) {
-      _seeking = true;
-      unawaited(
-        player.seek(seekTo).whenComplete(() {
-          _seeking = false;
-        }),
-      );
+    if (seekTo != null && _seeks.inFlight == null) {
+      unawaited(_seekTo(player, seekTo));
     }
     if (plan.play != player.state.playing) {
       unawaited(plan.play ? player.play() : player.pause());
+    }
+  }
+
+  Future<void> _seekTo(Player player, Duration target) async {
+    final SeekRequest request = _seeks.begin(
+      kind: SeekKind.plain,
+      targetMs: target.inMilliseconds,
+      fromMs: player.state.position.inMilliseconds,
+    );
+    _seekBackend?.tagNextSeek(request);
+    try {
+      await player.seek(target);
+    } on Object catch (e, st) {
+      _seeks.abandon(request);
+      ErrorLogService.instance.log('MusicMvBackdrop.seek', e, st);
     }
   }
 
@@ -406,7 +463,9 @@ class MusicMvBackdropController extends ChangeNotifier
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    final bool foreground = musicMvBackdropRunsIn(state);
+    if (foreground == _foreground) return;
+    _foreground = foreground;
     _sync();
   }
 
@@ -419,6 +478,10 @@ class MusicMvBackdropController extends ChangeNotifier
     unawaited(_bindingSub?.cancel());
     _bindingSub = null;
     _timer?.cancel();
+    unawaited(_seekEventsSub?.cancel());
+    _seekEventsSub = null;
+    _seekBackend = null;
+    _seeks.dispose();
     unawaited(_source?.release?.call());
     _source = null;
     unawaited(_player?.dispose());

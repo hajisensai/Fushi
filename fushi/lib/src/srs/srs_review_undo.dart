@@ -1,10 +1,10 @@
-/// 复习撤销栈：挂在 [SrsDbStore] 实例上，不挂在复习页 State 上。
+/// 复习撤销栈：挂在 [SrsCollection] 实例上，不挂在复习页 State 上。
 ///
 /// 以前撤销栈是 `_SrsReviewPageState` 的字段，退出复习页（State dispose）整栈随之丢失，
 /// 重新进入复习页后「撤销」不可用（反馈 gvyN7EzzDD）。Anki 的撤销队列属于 Collection，
 /// 离开复习界面再回来照样能撤上一次评分；这里同理按 store 持有：
 ///
-/// - 与 store 同生命周期（[Expando]）：切 profile / 关模块时 [srsStoreProvider] 换了 store，
+/// - 与 store 同生命周期（[Expando]）：切 profile / 关模块时 [srsCollectionProvider] 换了 store，
 ///   旧栈随旧 store 一起回收，不会把别的 profile 的评分撤到当前库上。
 /// - 进程内、不落库：重启 app 后为空（与 Anki 关闭集合后撤销队列清空一致）。
 /// - 评分撤销仍走 [SrsDbStore.undo] 的历史校验（别的设备已复习过这张卡时返回 false）。
@@ -36,7 +36,7 @@ class SrsReviewUndoStack {
       Expando<SrsReviewUndoStack>('srsReviewUndo');
 
   /// [store] 的撤销栈；首次访问时建。
-  static SrsReviewUndoStack of(SrsDbStore store) =>
+  static SrsReviewUndoStack of(SrsCollection store) =>
       _stacks[store] ??= SrsReviewUndoStack._();
 
   final List<SrsReviewUndoStep> _steps = <SrsReviewUndoStep>[];

@@ -54,7 +54,7 @@ void main() {
     core: core,
     profileUid: kProfile,
     deviceId: 'A',
-    engine: FfiFsrsEngine.tryCreate(),
+    engine: FfiFsrsEngine.create(),
   );
 
   Future<_Opened> open() async {
@@ -63,7 +63,7 @@ void main() {
   }
 
   Future<void> close(_Opened o) async {
-    o.core.close();
+    await o.core.close();
   }
 
   Future<String> addNote(SrsDbStore s, String expression) => s.createNote(

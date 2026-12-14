@@ -2,10 +2,10 @@
 /// `DiscoveryImportExecutor`（分类 → 需要时解压 → 各域导入原语），落进服务端
 /// 自己的库，客户端经 `/api/library/books` / `/manga` / `/audiobooks` 消费。
 ///
-/// 与 app 当 host 的差别只在域原语的装配：EPUB / 文本 / 漫画图包 / 有声书对齐
-/// 与 app 共用引擎同一份（`discovery_engine_importers.dart`）；PDF 要 pdfrx 插件
-/// 栅格化、游戏要 app 的游戏库，服务端都没有——能力位不宣告 `game`，小说包里的
-/// PDF 以 `unsupportedOnThisHost` 原因码挡下（任务 needsAttention），不假装导入了。
+/// 与 app 当 host 的差别只在域原语的装配：EPUB / 文本 / PDF / 漫画图包 / 有声书
+/// 对齐与 app 共用引擎同一份（`discovery_engine_importers.dart`；PDF 经 `pdfium`
+/// 钩子由 `initServerPdfium` 加载随包 PDFium）；游戏要 app 的游戏库，服务端没有——
+/// 能力位不宣告 `game`。
 library;
 
 import 'package:fushi_audio/fushi_audio_core.dart';
@@ -31,13 +31,12 @@ const Set<String> kServerDownloadDiscoveryKinds = <String>{
   'audiobook',
 };
 
-/// 服务端的域原语装配（PDF / 游戏如实挡下）。
+/// 服务端的域原语装配（游戏如实挡下；PDF 走引擎 `PdfImporter`，PDFium 由 `initServerPdfium` 初始化）。
 DiscoveryDomainImporters buildServerDiscoveryImporters(FushiDatabase db) =>
     DiscoveryDomainImporters(
       importEpub: (String path) => importDiscoveryEpub(db, path),
       importText: (String path) => importDiscoveryText(db, path),
-      importPdf: (String path) async =>
-          unsupportedDiscoveryImporter('pdf', path),
+      importPdf: (String path) => importDiscoveryPdf(db, path),
       importAudiobook: (AlignAudiobookPlan plan) => importDiscoveryAudiobook(
         db: db,
         srtBookRepo: SrtBookRepository(db),

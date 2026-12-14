@@ -34,7 +34,7 @@ List<String> _pageKeys() {
     if (_cjk.hasMatch(t)) keys.add(t);
   }
   for (final Match m in RegExp(
-    r'(?:placeholder|title)="([^"]*)"',
+    r'(?:placeholder|title|aria-label)="([^"]*)"',
   ).allMatches(markup)) {
     if (_cjk.hasMatch(m.group(1)!)) keys.add(m.group(1)!);
   }
@@ -51,6 +51,10 @@ List<String> _pageKeys() {
     keys.add(m.group(1)!);
   }
   keys.add('Token 不正确');
+  // 扫描根种类表在出页时注入（webUiLibraryKinds），名称 / 说明在页面里经 T() 翻译。
+  for (final WebUiLibraryKind kind in webUiLibraryKinds()) {
+    keys.addAll(kind.texts);
+  }
   return keys.toList();
 }
 

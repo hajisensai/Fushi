@@ -96,7 +96,7 @@ MusicLoudnessMeasurement? parseEbur128Summary(String output) {
 
 /// FFmpeg 参数：测一首曲目（CUE 虚拟曲目带起止）。
 List<String> musicEbur128Args(MusicTrackRow track) => musicEbur128ArgsFor(
-  track.path,
+  rootRegistry.localPathOrEmpty(track.path),
   startMs: track.cueStartMs,
   endMs: track.cueEndMs,
 );
@@ -206,18 +206,34 @@ class MusicLoudnessScanner extends ChangeNotifier {
     }
   }
 
+  /// 一轮扫描绑定在**开轮时的那一个库**上（BUG-5387）：整轮登记成它的后台工作，
+  /// 换库 / 关库（备份恢复等）时被取消，测到一半的那首不再等，旧库读出的曲目身份
+  /// 不会写进换上来的新库。
   Future<void> _runOnce() async {
+    final FushiDatabase? db = _database();
+    if (db == null) return;
+    try {
+      await db.runBackgroundWork<void>(
+        'music.loudnessScan',
+        (DatabaseWorkToken work) => _runOnceOn(db, work),
+      );
+    } on DatabaseWorkCancelledException {
+      // 库要关了：剩下的曲目保持待测，下次开库再测；不再补跑。
+      _again = false;
+    }
+  }
+
+  Future<void> _runOnceOn(FushiDatabase db, DatabaseWorkToken work) async {
     final Set<String> albums = <String>{};
     while (true) {
-      final FushiDatabase? db = _database();
-      if (db == null) return;
+      work.throwIfCancelled();
       final List<MusicTrackRow> batch = await db
           .listMusicTracksNeedingLoudnessScan(limit: 50);
       if (batch.isEmpty) break;
       for (final MusicTrackRow track in batch) {
         final MusicLoudnessMeasurement? m;
         try {
-          m = await _measure(track);
+          m = await work.guard(_measure(track));
         } on ProcessException catch (e) {
           // FFmpeg 本身起不来（没装 / 捆绑件缺失或损坏）：FFmpeg 后端契约是把
           // ProcessException 抛给调用方处置。这不是这一首的问题——不能把曲目记成
@@ -240,8 +256,6 @@ class MusicLoudnessScanner extends ChangeNotifier {
         notifyListeners();
       }
     }
-    final FushiDatabase? db = _database();
-    if (db == null) return;
     for (final String albumUid in albums) {
       final List<MusicTrackRow> tracks = await db.listMusicTracks(
         albumUid: albumUid,
@@ -269,10 +283,13 @@ class MusicLoudnessScanner extends ChangeNotifier {
   Future<MusicLoudnessMeasurement?> _measure(MusicTrackRow track) async {
     // 音频 CD 曲目：FFmpeg 没有 cdda 协议，光驱里的盘也随时会换——不测，按 0 dB 播
     // （记成已扫描、增益为空，信号路径面板照实显示没有 ReplayGain）。
-    if (isMusicCddaPath(track.path)) return null;
+    if (isMusicCddaPath(rootRegistry.localPathOrEmpty(track.path))) return null;
     // 网络音乐来源的曲目（反馈 QAondMh4M5）：FFmpeg 拿不到 SFTP 连接 / WebDAV 认证 /
     // AList 临期直链，测了只会每首失败一次——同样记成已扫描、按 0 dB 播。
-    if (isMusicRemoteSourceTrack(sourceId: track.sourceId, path: track.path)) {
+    if (isMusicRemoteSourceTrack(
+      sourceId: track.sourceId,
+      path: rootRegistry.localPathOrEmpty(track.path),
+    )) {
       return null;
     }
     final FfmpegRunResult r = await _ffmpeg().run(
@@ -283,7 +300,8 @@ class MusicLoudnessScanner extends ChangeNotifier {
         ? parseEbur128Summary(r.output)
         : null;
     if (m == null) {
-      _lastError = '${track.path}: ${r.failureSummary}';
+      _lastError =
+          '${rootRegistry.localPathOrEmpty(track.path)}: ${r.failureSummary}';
       debugPrint('[music-loudness] $_lastError');
     }
     return m;

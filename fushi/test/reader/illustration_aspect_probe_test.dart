@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
 import 'package:image/image.dart' as img;
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2589：插图册横版图占两列，宽高比只读文件头拿。这里用合成头验五种格式
 /// 的解析位置，再用真 PNG / JPEG 文件验 isolate 入口（含「头部不够、整文件回读」）。
@@ -128,6 +129,18 @@ void main() {
       expect(imageSizeFromHeader(bytes), (width: 1600, height: 900));
     });
 
+    test('JPEG：段之间夹着的杂字节跳过去找下一个 marker（与 libjpeg 一致）', () {
+      final Uint8List bytes = cat(<List<int>>[
+        <int>[0xFF, 0xD8],
+        <int>[0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00],
+        <int>[0x00, 0x00, 0x12, 0x34], // 段长写错留下的杂字节。
+        <int>[0xFF, 0xC0, 0x00, 0x11, 0x08],
+        <int>[0x03, 0x84], // 高 900
+        <int>[0x06, 0x40], // 宽 1600
+      ]);
+      expect(imageSizeFromHeader(bytes), (width: 1600, height: 900));
+    });
+
     test('JPEG：字节在走到 SOF 前用完 → null（交调用方整文件重读）', () {
       final Uint8List bytes = cat(<List<int>>[
         <int>[0xFF, 0xD8, 0xFF, 0xE1, 0x10, 0x00],
@@ -159,9 +172,10 @@ void main() {
     });
 
     test('阈值与阅读器分页脚本的 block-img 判据同一个数', () {
-      final String js = File(
-        'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync();
+      final String js = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+      );
       expect(
         js.contains(
           'img.naturalWidth > $kInlineImageMaxSide || '

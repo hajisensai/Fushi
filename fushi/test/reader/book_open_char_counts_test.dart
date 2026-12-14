@@ -6,12 +6,11 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show charCountsFromChaptersJson, countChapterChars, parseBookOnly;
+import 'package:fushi_engine/epub/opened_epub_book.dart';
 
 /// TODO-131: 守卫开书路径的「DB 计数复用」与「解析/计数拆分」契约。
 /// 核心不变量：从 chaptersJson 复用的每章字符数，必须与对解析出的 EpubBook 逐章
-/// countChapterChars() 的结果严格等价——否则进度/统计总字数会错（Never break
+/// 重算（[OpenedEpubBook.recountChaptersSync]）的结果严格等价——否则进度/统计总字数会错（Never break
 /// userspace）。
 void main() {
   late Directory extractDir;
@@ -36,24 +35,33 @@ void main() {
     }
   });
 
-  test('parseBookOnly 与 parseFromExtracted 解析出同样的章节结构', () {
-    final EpubBook a = parseBookOnly(extractDir.path);
-    final EpubBook b = EpubParser.parseFromExtracted(extractDir.path);
-    expect(a.chapters.length, b.chapters.length);
-    expect(
-      a.chapters.map((c) => c.href).toList(),
-      b.chapters.map((c) => c.href).toList(),
-    );
+  List<int> countChapterChars(EpubBook book) =>
+      OpenedEpubBook.recountChaptersSync(book, _pendingMarker).counts;
+
+  test('recountChaptersSync 与逐章 chapterCharacterCount 等价（实义字符口径）', () {
+    final EpubBook book = EpubParser.parseFromExtracted(extractDir.path);
+    final ({List<int> counts, List<bool> pending}) result =
+        OpenedEpubBook.recountChaptersSync(book, _pendingMarker);
+    expect(book.chapters.length, greaterThan(1));
+    // TODO-1192: 计数口径为 chapterCharacterCount（只数实义字符，剔标点/空白）。
+    expect(result.counts, <int>[
+      for (int i = 0; i < book.chapters.length; i++)
+        book.chapterCharacterCount(i),
+    ]);
+    expect(result.pending, everyElement(isFalse));
+    for (int i = 0; i < book.chapters.length; i++) {
+      expect(result.counts[i], lessThan(book.chapterPlainText(i).length));
+    }
   });
 
-  test('charCountsFromChaptersJson 与逐章 countChapterChars 等价（DB 计数复用契约）', () {
-    final EpubBook book = parseBookOnly(extractDir.path);
+  test('storedChapterCharCounts 与逐章 countChapterChars 等价（DB 计数复用契约）', () {
+    final EpubBook book = EpubParser.parseFromExtracted(extractDir.path);
     final List<int> expected = countChapterChars(book);
 
     // 模拟 EpubImporter 写入的 chaptersJson（含 characters 字段）。
     final String chaptersJson = _importerChaptersJson(book, expected);
 
-    final List<int>? fromDb = charCountsFromChaptersJson(
+    final List<int>? fromDb = storedChapterCharCounts(
       chaptersJson,
       book.chapters.length,
     );
@@ -64,26 +72,23 @@ void main() {
   });
 
   test('characters 字段缺失 → 返回 null（旧书安全降级到后台重算）', () {
-    final EpubBook book = parseBookOnly(extractDir.path);
+    final EpubBook book = EpubParser.parseFromExtracted(extractDir.path);
     // 旧导入：只有 id/href，没有 characters。
     final String legacyJson = jsonEncode(
       book.chapters
           .map((c) => <String, Object?>{'id': c.id, 'href': c.href})
           .toList(),
     );
-    expect(
-      charCountsFromChaptersJson(legacyJson, book.chapters.length),
-      isNull,
-    );
+    expect(storedChapterCharCounts(legacyJson, book.chapters.length), isNull);
   });
 
   test('章节数不匹配 → 返回 null（不按错索引映射计数）', () {
-    final EpubBook book = parseBookOnly(extractDir.path);
+    final EpubBook book = EpubParser.parseFromExtracted(extractDir.path);
     final List<int> counts = countChapterChars(book);
     final String chaptersJson = _importerChaptersJson(book, counts);
     // 期望多一章，DB 只有两章 → 拒绝复用。
     expect(
-      charCountsFromChaptersJson(chaptersJson, book.chapters.length + 1),
+      storedChapterCharCounts(chaptersJson, book.chapters.length + 1),
       isNull,
     );
   });
@@ -93,19 +98,21 @@ void main() {
       <String, Object?>{'characters': 'oops'},
       <String, Object?>{'characters': 5},
     ]);
-    expect(charCountsFromChaptersJson(badType, 2), isNull);
+    expect(storedChapterCharCounts(badType, 2), isNull);
 
     final String negative = jsonEncode(<Object>[
       <String, Object?>{'characters': -1},
       <String, Object?>{'characters': 5},
     ]);
-    expect(charCountsFromChaptersJson(negative, 2), isNull);
+    expect(storedChapterCharCounts(negative, 2), isNull);
   });
 
   test('chaptersJson 非法 JSON → 返回 null', () {
-    expect(charCountsFromChaptersJson('not json', 2), isNull);
+    expect(storedChapterCharCounts('not json', 2), isNull);
   });
 }
+
+const String _pendingMarker = 'data-pending-chapter';
 
 String _importerChaptersJson(EpubBook book, List<int> counts) {
   return jsonEncode(

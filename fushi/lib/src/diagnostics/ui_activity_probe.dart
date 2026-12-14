@@ -41,6 +41,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart'
     show ContainerLayer, Layer, PictureLayer, RenderView, RendererBinding;
 import 'package:flutter/scheduler.dart';
+import 'package:fushi/src/diagnostics/slow_task_tracer.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// `page=[…]` 最多列几个页面（取最后几个：最靠里 / 最靠栈顶的那些）。
@@ -68,7 +69,10 @@ abstract final class UiActivityProbe {
     if (owner != null) {
       final VoidCallback? framework = owner.onBuildScheduled;
       owner.onBuildScheduled = () {
-        recordBuildScheduled(StackTrace.current);
+        final StackTrace stack = StackTrace.current;
+        recordBuildScheduled(stack);
+        // 卡顿黑匣子深度归因：这一帧的重建是谁要的（同一份栈，不重复抓）。
+        SlowTaskTracer.noteBuildScheduled(stack);
         framework?.call();
       };
     }
@@ -105,21 +109,46 @@ abstract final class UiActivityProbe {
   /// 归给这个调用点。
   static String? _registeringSite;
 
+  /// 已知 `~`/`?` 调用点的回调重抓栈的节流（见 [beginFrameCallbackRegistration]）。
+  static final Stopwatch _sinceCallbackStack = Stopwatch();
+
+  /// 帧回调 [callback] 的注册调用点（要帧归因记下的）；没记过返回 null。深度归因给慢动画点名用。
+  static String? frameCallbackSiteOf(Function callback) =>
+      _callbackSites[callback];
+
   /// 帧回调注册开始（[SchedulerBinding.scheduleFrameCallback] 入口）。首次注册（`rescheduling`
   /// 为 false：Ticker.start / 解除静音、动图下一帧……）抓栈记下调用点；逐帧续排直接按回调身份查。
   /// [stack] 只给测试用，生产传 null 取当前栈。
+  ///
+  /// 已记过调用点的回调再以 `rescheduling: false` 注册时（BUG-5444）：具体调用点直接沿用；
+  /// 只有 `~`/`?` 的才重抓，且与其它重抓共用 [kUiActivityStackSampleInterval] 节流。
+  /// 起因：`OverlayPortal.overlayChildLayoutBuilder` 的 render object 每次布局都以
+  /// `rescheduling: false` 重新注册同一个 `_frameCallback`（整栈只有框架 → `~`），而它在
+  /// 任何一帧都会重新布局；liquid_glass 的 `GlassPinnedBarChrome` 每个顶栏挂一个，保活的
+  /// 各 tab 合计十几个，旧逻辑因此每帧抓十几次整栈再跑正则，debug 下吃掉主线程约四分之一。
   static void beginFrameCallbackRegistration(
     Function callback, {
     required bool rescheduling,
     StackTrace? stack,
   }) {
     String? site = _callbackSites[callback];
-    if (rescheduling && site != null) {
+    final bool recapture =
+        site == null ||
+        (!rescheduling &&
+            _isVague(site) &&
+            !(_sinceCallbackStack.isRunning &&
+                _sinceCallbackStack.elapsed < kUiActivityStackSampleInterval));
+    if (!recapture) {
       // 还活着的回调挪到队尾，不被后来大量短命 ticker 挤出去（常驻的孤儿 ticker 正是要找的那个）。
       _callbackSites
         ..remove(callback)
         ..[callback] = site;
     } else {
+      if (site != null) {
+        _sinceCallbackStack
+          ..reset()
+          ..start();
+      }
       final String fresh = frameRequestSiteOf(
         (stack ?? StackTrace.current).toString(),
       );
@@ -173,6 +202,9 @@ abstract final class UiActivityProbe {
     _builds = 0;
     _buildSites.clear();
     _sinceStack
+      ..stop()
+      ..reset();
+    _sinceCallbackStack
       ..stop()
       ..reset();
     _requests = 0;

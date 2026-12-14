@@ -15,7 +15,6 @@
 /// 不支持 Anki 的「笔记类型列」（每行各自的笔记类型）：一次导入一个笔记类型，文件头的 `#notetype:` 只用来预选。
 library;
 
-import 'dart:isolate';
 import 'dart:math' show min;
 
 import 'package:fushi_srs/fushi_srs.dart';
@@ -23,6 +22,8 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_card_gate.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show parseUntrusted, runIsolateWithRoots;
 
 /// 文本导入能选的文件扩展名（文件选择器用）。
 const Set<String> kSrsTextImportExtensions = <String>{'csv', 'tsv', 'txt'};
@@ -98,7 +99,11 @@ class SrsTextFile {
     this.matchScope,
   });
 
-  factory SrsTextFile.fromJson(Map<String, Object?> j) {
+  /// 形状不符（字段类型不对）抛 [FormatException]：回包来自后台 isolate / 原生解析，按不可信数据取值。
+  factory SrsTextFile.fromJson(Map<String, Object?> document) =>
+      parseUntrusted('srs text file', document, _srsTextFileOf);
+
+  static SrsTextFile _srsTextFileOf(Map<String, Object?> j) {
     List<String> strings(Object? v) => v is List
         ? <String>[for (final Object? s in v) '${s ?? ''}']
         : const <String>[];
@@ -166,31 +171,16 @@ class SrsTextFile {
 }
 
 /// 在后台 isolate 里解析 [path]（原生内核 `text_import_parse`）。[delimiter] / [html] 为 null 时按文件头或猜；
-/// [limit] 只取前几条（预览）。内核不可用抛 [SrsImportException]（needsKernel）。
+/// [limit] 只取前几条（预览）。
 Future<SrsTextFile> parseSrsTextFile(
   String path, {
   String? delimiter,
   bool? html,
   int? limit,
 }) async {
-  final FushiFsrs? lib = FushiFsrs.instance;
-  if (lib == null) {
-    throw const SrsImportException(
-      SrsImportException.needsKernel,
-      'scheduling kernel unavailable',
-    );
-  }
-  final String? libraryPath = lib.libraryPath;
-  final Map<String, Object?> raw = await Isolate.run(() {
-    final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
-      libraryPath: libraryPath,
-    );
-    if (engine == null) {
-      throw const SrsImportException(
-        SrsImportException.needsKernel,
-        'scheduling kernel unavailable',
-      );
-    }
+  final String? libraryPath = FushiFsrs.instance.libraryPath;
+  final Map<String, Object?> raw = await runIsolateWithRoots(() {
+    final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
     return engine.textImportParse(
       path,
       delimiter: delimiter,
@@ -397,23 +387,25 @@ Future<SrsImportReport> runSrsTextImport({
         if (norms[i].isNotEmpty && rows[i].guid.isEmpty) i,
     ];
     if (at.isNotEmpty) {
-      final Object? ids = (await store.browseCommand(<String, Object?>{
-        'op': 'anki_dupes',
-        'owner': 'text_import',
-        'first': <String, Object?>{type.id: fieldIds.first},
-        'cands': <Map<String, Object?>>[
-          for (final int i in at)
-            <String, Object?>{
-              'norm': norms[i],
-              'type': type.id,
-              'all': false,
-              // 还没建的牌组里不会有已有笔记：范围是空集。
-              'decks': byDeck
-                  ? <String>[if (rows[i].deckId case final String d) d]
-                  : null,
-            },
-        ],
-      })).map['ids'];
+      final Object? ids = (await store.browseCommand(
+        SrsKernelOp.ankiDupes,
+        <String, Object?>{
+          'owner': 'text_import',
+          'first': <String, Object?>{type.id: fieldIds.first},
+          'cands': <Map<String, Object?>>[
+            for (final int i in at)
+              <String, Object?>{
+                'norm': norms[i],
+                'type': type.id,
+                'all': false,
+                // 还没建的牌组里不会有已有笔记：范围是空集。
+                'decks': byDeck
+                    ? <String>[if (rows[i].deckId case final String d) d]
+                    : null,
+              },
+          ],
+        },
+      )).map['ids'];
       if (ids is List) {
         for (int k = 0; k < at.length && k < ids.length; k++) {
           final Object? hit = ids[k];
@@ -434,11 +426,12 @@ Future<SrsImportReport> runSrsTextImport({
         if (r.guid.isNotEmpty) r.guid: store.kernelIds.note(r.guid),
     };
     if (idOfGuid.isNotEmpty) {
-      final Map<String, SrsNoteView?> found = await store.notes(
+      // 只看删除与类型：读笔记缓存行，不物化笔记（BUG-6013）。
+      final Map<String, SrsNoteState> found = await store.noteStates(
         idOfGuid.values,
       );
       for (final MapEntry<String, String> e in idOfGuid.entries) {
-        final SrsNoteView? n = found[e.value];
+        final SrsNoteState? n = found[e.value];
         if (n == null) continue;
         if (n.deletedAt == null && n.noteTypeId == type.id) {
           guidNote[e.key] = e.value;
@@ -456,9 +449,10 @@ Future<SrsImportReport> runSrsTextImport({
       ...guidNote.values,
     },
   };
-  final Map<String, SrsNoteView?> existing = toUpdate.isEmpty
-      ? const <String, SrsNoteView?>{}
-      : await store.notes(toUpdate);
+  // 只要现有标签：读笔记缓存行，不物化笔记（BUG-6013：以前整批读视图连同修改记录）。
+  final Map<String, SrsNoteState> existing = toUpdate.isEmpty
+      ? const <String, SrsNoteState>{}
+      : await store.noteStates(toUpdate);
 
   // 3. 逐行决定：新增 / 更新 / 跳过。只和导入前库里的笔记匹配（上面一次查齐），同一份文件里的行互不匹配。
   final bool matching = options.dupeMode != SrsTextDupeMode.duplicate;
@@ -554,7 +548,7 @@ Future<SrsImportReport> runSrsTextImport({
         continue;
       }
       for (final String id in hits) {
-        final SrsNoteView? n = existing[id];
+        final SrsNoteState? n = existing[id];
         if (n != null) updateExisting(id, n.tags.toSet(), r);
       }
       continue;

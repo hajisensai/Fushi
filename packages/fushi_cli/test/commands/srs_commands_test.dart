@@ -291,6 +291,70 @@ void main() {
     );
   });
 
+  // 按 RWKV 回忆率排队的复习卡没有到期天数：表格写明此刻会不会出，不留空（空 = 被读成今天到期）。
+  test('render：RWKV 回忆率排队的卡在到期列写明，按到期日的照写天数', () {
+    final String cards = _render('notes', <String, Object?>{
+      'mode': 'cards',
+      'total': 3,
+      'items': <Object?>[
+        <String, Object?>{'cardId': 'c1', 'sortField': '猫', 'dueInDays': 4},
+        <String, Object?>{
+          'cardId': 'c2',
+          'sortField': '犬',
+          'dueInDays': null,
+          'byRecall': true,
+          'dueNow': true,
+        },
+        <String, Object?>{
+          'cardId': 'c3',
+          'sortField': '鳥',
+          'dueInDays': null,
+          'byRecall': true,
+          'dueNow': false,
+        },
+      ],
+    });
+    final List<String> lines = cards.split('\n');
+    expect(lines.firstWhere((String l) => l.contains('猫')), contains('4'));
+    expect(
+      lines.firstWhere((String l) => l.contains('犬')),
+      contains('RWKV·此刻到期'),
+    );
+    expect(
+      lines.firstWhere((String l) => l.contains('鳥')),
+      contains('RWKV·回忆率仍高'),
+    );
+
+    final String note = _render('note', <String, Object?>{
+      'id': 'n1',
+      'noteType': 'Basic',
+      'fields': <String, Object?>{'Front': '猫'},
+      'cards': <Object?>[
+        <String, Object?>{
+          'id': 'c1',
+          'queue': 'review',
+          'byRecall': true,
+          'dueNow': false,
+        },
+        <String, Object?>{'id': 'c2', 'queue': 'review', 'dueDay': 20800},
+        // 老宿主不给 dueNow：只标 RWKV，不猜。
+        <String, Object?>{'id': 'c3', 'queue': 'review', 'byRecall': true},
+      ],
+    });
+    final List<String> rows = note.split('\n');
+    expect(
+      rows.firstWhere((String l) => l.startsWith('c1')),
+      contains('RWKV·回忆率仍高'),
+    );
+    expect(
+      rows.firstWhere((String l) => l.startsWith('c2')),
+      isNot(contains('RWKV')),
+    );
+    final String c3 = rows.firstWhere((String l) => l.startsWith('c3'));
+    expect(c3, contains('RWKV'));
+    expect(c3, isNot(contains('RWKV·')));
+  });
+
   test(
     'card-type / set-field / find-replace：目标必给；预演直打路由，真改经 /ops/call（留撤销记录）',
     () {

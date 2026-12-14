@@ -36,7 +36,7 @@ import WebKit
 // by an ON-screen, fully transparent (webView.alphaValue = 0), mouse-ignoring
 // parking at the anchor; reveal() just flips alpha/mouse back on.
 
-private let kGlobalLookupChannelName = "app.fushi.reader/global_lookup"
+private let kGlobalLookupChannelName = FushiChannelName.globalLookup
 private let kPopupAssetScheme = "fushi-popup"
 private let kPopupAssetHost = "assets"
 private let kPopupHostDocument = "global_lookup_host.html"
@@ -116,8 +116,13 @@ private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
 /// file://) so the host document and its popup.html iframes share ONE origin
 /// (the host scripts the iframes' chrome.webview bridge) without any
 /// file-access preference.
+///
+/// Content-Type comes from Dart's per-file manifest sent with "prepare"
+/// (fushi/lib/src/lookup/overlay_resource_reply.dart popupAssetContentTypes);
+/// nothing is guessed from the file name here. A file Dart did not list is 404.
 final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
   var assetsDir: String = ""
+  var assetContentTypes: [String: String] = [:]
 
   func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
     guard let url = urlSchemeTask.request.url else {
@@ -128,7 +133,8 @@ final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     let relative = url.path.hasPrefix("/") ? String(url.path.dropFirst()) : url.path
     let file = root.appendingPathComponent(relative).standardizedFileURL
     // Never serve outside the assets folder (the URL is page-controlled).
-    guard file.path.hasPrefix(root.path),
+    guard file.path.hasPrefix(root.path + "/"),
+          let contentType = assetContentTypes[String(file.path.dropFirst(root.path.count + 1))],
           let data = FileManager.default.contents(atPath: file.path)
     else {
       urlSchemeTask.didReceive(
@@ -137,7 +143,7 @@ final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
       return
     }
     let headers = [
-      "Content-Type": GlobalLookupAssetSchemeHandler.contentType(forExtension: file.pathExtension),
+      "Content-Type": contentType,
       "Content-Length": String(data.count),
       "Access-Control-Allow-Origin": "*",
     ]
@@ -148,36 +154,32 @@ final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
   }
 
   func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
-
-  static func contentType(forExtension ext: String) -> String {
-    switch ext.lowercased() {
-    case "html", "htm": return "text/html; charset=utf-8"
-    case "js", "mjs": return "text/javascript; charset=utf-8"
-    case "css": return "text/css; charset=utf-8"
-    case "json": return "application/json; charset=utf-8"
-    case "png": return "image/png"
-    case "jpg", "jpeg": return "image/jpeg"
-    case "gif": return "image/gif"
-    case "webp": return "image/webp"
-    case "svg": return "image/svg+xml"
-    case "woff": return "font/woff"
-    case "woff2": return "font/woff2"
-    case "ttf": return "font/ttf"
-    case "otf": return "font/otf"
-    case "mp3": return "audio/mpeg"
-    case "ogg", "oga": return "audio/ogg"
-    case "wav": return "audio/wav"
-    default: return "application/octet-stream"
-    }
-  }
 }
 
 /// image:// (gaiji / <img>) and dictmedia:// (dictionary <link> stylesheets +
 /// their fonts) — routed to the main Dart engine over the channel's reverse
 /// `getMedia` call, exactly like the Windows WebResourceRequested handler.
-/// Content-Type mirrors global_lookup_window.cpp MediaContentTypeHeader.
+/// Dart answers with the bytes AND their Content-Type (the in-app
+/// DictionaryMediaRequest.contentType); nothing is guessed from the URL.
 final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
-  typealias Resolver = (_ url: String, _ respond: @escaping (Data?) -> Void) -> Void
+  /// A channel reply either supplies a complete response or means "not found".
+  struct Resource {
+    let data: Data
+    let contentType: String
+
+    init?(_ reply: Any?) {
+      guard let map = reply as? [String: Any],
+            let typed = map["data"] as? FlutterStandardTypedData, !typed.data.isEmpty,
+            let contentType = map["contentType"] as? String, !contentType.isEmpty
+      else { return nil }
+      self.data = typed.data
+      self.contentType = contentType
+    }
+  }
+
+  typealias Resolver = (
+    _ url: String, _ respond: @escaping (Resource?) -> Void
+  ) -> Void
   var resolver: Resolver?
   private var live = Set<ObjectIdentifier>()
 
@@ -188,21 +190,18 @@ final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
     }
     let id = ObjectIdentifier(urlSchemeTask)
     live.insert(id)
-    let contentType = GlobalLookupMediaSchemeHandler.contentType(for: url)
-    resolver(url.absoluteString) { [weak self] data in
-      guard let self = self, self.live.contains(id) else { return }
-      self.live.remove(id)
-      let bytes = data ?? Data()
-      let status = bytes.isEmpty ? 404 : 200
-      let headers = [
-        "Content-Type": contentType,
-        "Content-Length": String(bytes.count),
+    resolver(url.absoluteString) { [weak self] resource in
+      guard let self = self, self.live.remove(id) != nil else { return }
+      var headers = [
+        "Content-Length": String(resource?.data.count ?? 0),
         "Access-Control-Allow-Origin": "*",
       ]
+      headers["Content-Type"] = resource?.contentType
       urlSchemeTask.didReceive(
-        HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!)
-      if !bytes.isEmpty {
-        urlSchemeTask.didReceive(bytes)
+        HTTPURLResponse(
+          url: url, statusCode: resource == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: headers)!)
+      if let resource = resource {
+        urlSchemeTask.didReceive(resource.data)
       }
       urlSchemeTask.didFinish()
     }
@@ -210,21 +209,6 @@ final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
 
   func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
     live.remove(ObjectIdentifier(urlSchemeTask))
-  }
-
-  static func contentType(for url: URL) -> String {
-    if url.scheme?.lowercased() == "dictmedia" {
-      return "text/css"
-    }
-    let ext = (url.path as NSString).pathExtension
-    switch ext.lowercased() {
-    case "png": return "image/png"
-    case "jpg", "jpeg": return "image/jpeg"
-    case "gif": return "image/gif"
-    case "webp": return "image/webp"
-    case "svg": return "image/svg+xml"
-    default: return "application/octet-stream"
-    }
   }
 }
 
@@ -267,6 +251,9 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
 
   private var captureSuppressed = false
   private var captureGeneration: Int64 = 0
+  /// 本进程主动把前台交还给的 app（反馈 6RETmKY1TH：截屏识字框选完把前台还给原
+  /// 程序）。激活观察者看到它被激活时放过一次，不当成用户切走了。
+  private var expectedActivationPid: pid_t = 0
 
   private var globalClickMonitor: Any?
   private var localClickMonitor: Any?
@@ -293,12 +280,10 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
         respond(nil)
         return
       }
+      // Dart answers {data: Uint8List, contentType: String} or nil
+      // (fushi/lib/src/lookup/overlay_resource_reply.dart OverlayResourceReply).
       self.channel.invokeMethod("getMedia", arguments: ["url": url]) { reply in
-        if let typed = reply as? FlutterStandardTypedData {
-          respond(typed.data)
-        } else {
-          respond(nil)
-        }
+        respond(GlobalLookupMediaSchemeHandler.Resource(reply))
       }
     }
     channel.setMethodCallHandler { [weak self] call, result in
@@ -329,6 +314,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     case "prepare":
       assetsDir = args["assetsDir"] as? String ?? ""
       assetHandler.assetsDir = assetsDir
+      assetHandler.assetContentTypes = args["assetContentTypes"] as? [String: String] ?? [:]
       result(nil)
     case "prewarmWebView":
       prewarm(width: intArg(args, "width", 420), height: intArg(args, "height", 600))
@@ -364,10 +350,19 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
       result(nil)
     case "isShowing":
       result(isShowing)
+    case "lookupOverlaySelection":
+      // BUG-5310: only the Windows card reports its in-card selection
+      // (overlaySelection), so a lookup hotkey never hands off to this card; the
+      // explicit false tells Dart to dismiss it and capture the foreground
+      // selection as usual.
+      result(false)
     case "suspendForCapture":
       result(suspendForCapture(int64Arg(args, "captureGeneration", 0)))
     case "restoreAfterCapture":
-      result(restoreAfterCapture(int64Arg(args, "captureGeneration", 0)))
+      result(
+        restoreAfterCapture(
+          int64Arg(args, "captureGeneration", 0),
+          returnForeground: int64Arg(args, "returnForeground", 0)))
     case "setBlockCapture":
       blockCapture = (args["block"] as? Bool) ?? false
       applyBlockCapture()
@@ -721,6 +716,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     let hiddenRoute = route
     captureSuppressed = false
     captureGeneration = 0
+    expectedActivationPid = 0
     visible = false
     revealed = false
     measuring = false
@@ -745,10 +741,22 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     return true
   }
 
-  private func restoreAfterCapture(_ generation: Int64) -> Bool {
+  private func restoreAfterCapture(_ generation: Int64, returnForeground: Int64 = 0) -> Bool {
     guard generation > 0, captureSuppressed, captureGeneration == generation else { return false }
     captureSuppressed = false
     captureGeneration = 0
+    // 反馈 6RETmKY1TH：卡片收起期间主窗被临时拉到前台（框选截图），放回卡片前先把
+    // 前台交还给发起查词时用户在用的 app（Dart 经 floating_ball 通道的
+    // foregroundAppToken 记下的 pid；0 = 不交还）。
+    if returnForeground > 0,
+      let app = NSRunningApplication(processIdentifier: pid_t(returnForeground)),
+      app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !app.isActive
+    {
+      expectedActivationPid = app.processIdentifier
+      if !app.activate(options: []) {
+        expectedActivationPid = 0
+      }
+    }
     if visible {
       panel?.orderFrontRegardless()
     }
@@ -764,7 +772,9 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
       globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
         matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
       ) { [weak self] _ in
-        self?.hide(notify: true)
+        // 收起中（suspendForCapture）卡片不在屏上，点哪儿都不是「点卡外」。
+        guard let self = self, !self.captureSuppressed else { return }
+        self.hide(notify: true)
       }
     }
     if localClickMonitor == nil {
@@ -774,7 +784,9 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
       localClickMonitor = NSEvent.addLocalMonitorForEvents(
         matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
       ) { [weak self] event in
-        guard let self = self, self.visible, let panel = self.panel else { return event }
+        // 收起中（suspendForCapture，例如截屏识字在主窗里框选截图）：点主窗不关卡。
+        guard let self = self, self.visible, !self.captureSuppressed, let panel = self.panel
+        else { return event }
         if event.window === panel {
           let p = event.locationInWindow
           let localX = Double(p.x)
@@ -798,7 +810,15 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
            app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
           return
         }
-        self?.hide(notify: true)
+        guard let self = self, !self.captureSuppressed else { return }
+        // 本进程主动交还前台（restoreAfterCapture 的 returnForeground）：放过这一次。
+        if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+           self.expectedActivationPid != 0,
+           app.processIdentifier == self.expectedActivationPid {
+          self.expectedActivationPid = 0
+          return
+        }
+        self.hide(notify: true)
       }
     }
   }
@@ -994,6 +1014,9 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     "mineEntry", "duplicateCheck", "overwriteTargetNoteId", "updateEntry",
     "findMinedMatches", "openMinedNote", "openInAnki",
     "srsTermStatus", "srsTermStatusBatch", "srsOpenCard",
+    "queueOverwrite", "retryQueuedMine",
+    // BUG-6132: dictionary script source / media bytes for the sandbox srcdoc.
+    "getDictAsset",
   ]
 
   func userContentController(

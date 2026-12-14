@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/reader_engine_sources.dart';
+
 /// BUG-2779：iOS 换 Klee One 这类 ascent/descent 大的字体后，振假名离本列远、贴上一列。
 ///
 /// 根因：Apple 注音规则用固定 `-0.2em` 把注音往基字拉，那是按 Hiragino（内容区≈em 盒）
@@ -9,7 +11,7 @@ import 'package:test/test.dart';
 /// 度量决定，CSS 拿不到。修法：`reader_ruby_metrics_script.dart` 在页面里量真实
 /// `<ruby>`，写 `--fushi-ruby-pull`，CSS 吃这个变量。
 ///
-/// ① 行为级：node 真执行 `kReaderRubyMetricsJs`，喂 iOS 模拟器实测的矩形，断言写出的
+/// ① 行为级：node 真执行 `readerEngineFile('ruby_metrics')`，喂 iOS 模拟器实测的矩形，断言写出的
 ///    变量（Klee 竖排 0.813、Hiragino 0.106、无开关/无 ruby 不写）。
 /// ② 接线级：脚本必须装进阅读器引擎（三种 view-mode 共用的 `__fushiEngine.install`），
 ///    否则变量永远不写、CSS 永远落回旧的 `-0.2em`。
@@ -38,15 +40,13 @@ void main() {
   });
 
   test('BUG-2779: the metrics script is installed by the reader engine', () {
-    final String webview = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync();
+    final String webview = readReaderSources(engine: const <String>['install']);
     final int install = webview.indexOf('window.__fushiEngine = {');
     final int shell = webview.indexOf(
       'window.__fushiInstallShell(C);',
       install,
     );
-    final int metrics = webview.indexOf(r'$kReaderRubyMetricsJs', install);
+    final int metrics = webview.indexOf('M.ruby_metrics(C, K);', install);
     expect(install, greaterThanOrEqualTo(0));
     expect(
       metrics,

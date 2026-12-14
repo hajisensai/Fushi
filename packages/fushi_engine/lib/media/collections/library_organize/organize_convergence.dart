@@ -1,6 +1,9 @@
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
 import 'package:fushi_engine/media/collections/collection_merge.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 
 /// 整理收敛（AI 整理库 spec `docs/specs/2026-10-20-ai-library-organize-design.md` §8）。
@@ -20,8 +23,14 @@ import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 /// 合并本身走普通的「加成员 + 删合集」，经现有合集同步（成员并集 + 墓碑）传播。
 /// 旧对端把败方复活了也没关系：下一轮收敛照样并回来。
 ///
-/// 用户的合集（`origin == user`）永远不当败方；只有它带着同一个分组键时才参与，
-/// 并且当胜方（整理器合集并进用户合集，与用户手动「加入合集」同构）。
+/// 用户的合集（`origin == user`）只有带着同一个分组键（主键）时才参与，并且胜方序
+/// 里排最前（整理器合集并进用户合集，与用户手动「加入合集」同构）。同一组里胜方之外
+/// 的用户合集**不直接并掉**，而是产出待确认的合并建议（[ConvergencePlan.proposals]，
+/// 记进库管家的待确认列表，用户逐条「同意 / 这次不 / 永远不」）——用户 2026-11-24
+/// 拍板取消「用户合集永不当败方」的硬禁令：「用户的合集整理器永远不能往外移成员
+/// 取消这个设定吧，我觉得让用户显式同意就行了吧，用户可以永远拒绝」。「永远不」
+/// 把败方成员全钉住（`pinned_by_user`，随同步各端一致）；成员全被钉住的用户合集
+/// 不再当败方提，所以拒绝在每台设备上都生效、规划仍是各端同一结果的纯函数。
 
 /// 收敛规划的一个输入（只含跨端可见的字段）。
 class ConvergenceCollection {
@@ -33,6 +42,7 @@ class ConvergenceCollection {
     required this.organizeKey,
     required this.organizeAliases,
     required this.memberWireKeys,
+    this.pinnedMemberWireKeys = const <String>{},
   });
 
   final int id;
@@ -44,6 +54,13 @@ class ConvergenceCollection {
 
   /// 成员 wire 键（`mediaType NUL wireEntryKey`）。
   final Set<String> memberWireKeys;
+
+  /// 被用户钉住（`pinned_by_user`）的成员 wire 键，[memberWireKeys] 的子集。
+  final Set<String> pinnedMemberWireKeys;
+
+  /// 用户合集当败方的前提：还有没被钉住的成员（全钉住 = 用户否决过这次合并）。
+  bool get hasUnpinnedMember =>
+      memberWireKeys.any((String k) => !pinnedMemberWireKeys.contains(k));
 
   Set<String> get identityKeys => <String>{
     if (organizeKey != null) organizeKey!,
@@ -58,7 +75,25 @@ class ConvergenceCollection {
 
   bool get participates =>
       origin.isOrganizerManaged ||
-      (origin == CollectionOrigin.user && organizeKey != null);
+      (origin == CollectionOrigin.user &&
+          (organizeKey != null || impliedTitleKeys.isNotEmpty));
+
+  /// 没有分组键的用户合集按**名字**推出的标题键（BUG-5889）：名字就是系列名的用户
+  /// 合集（「薬屋のひとりごと」）与另一端规则归组器给同一批书建的 playlist 是同一个
+  /// 系列，只是用户合集从来没拿到过键。只用于和整理器合集相连（还要成员重叠过半，
+  /// 见 [planOrganizeConvergenceWithProposals]），不进 [identityKeys]、不参与
+  /// [holdsKey]——不会凭名字把别的用户合集或别名吸收者认成同组。书与漫画在 wire 上
+  /// 同为 `epub`，两个域的键都推。只读名字与 wire 成员种类，各端算出同一组键。
+  Set<String> get impliedTitleKeys {
+    if (origin != CollectionOrigin.user || organizeKey != null) {
+      return const <String>{};
+    }
+    return <String>{
+      for (final String d in wireDomains)
+        for (final CollectionShelfDomain shelf in _shelfDomainsOfWire(d))
+          ?titleOrganizeKey(shelf.name, name),
+    };
+  }
 
   /// 本合集算不算持有分组键 [key]：整理器合集认主键与别名，用户合集只认主键。
   bool holdsKey(String key) => origin == CollectionOrigin.user
@@ -77,6 +112,26 @@ class ConvergenceMerge {
   String toString() => 'ConvergenceMerge($targetId <- $sourceIds)';
 }
 
+/// 一条待确认的合并建议：同组的用户合集 [sourceIds] 并进 [targetId]（用户同意才执行）。
+class ConvergenceProposal {
+  const ConvergenceProposal({required this.targetId, required this.sourceIds});
+
+  final int targetId;
+  final List<int> sourceIds;
+
+  @override
+  String toString() => 'ConvergenceProposal($targetId <- $sourceIds)';
+}
+
+/// 收敛规划的结果：直接执行的合并（败方都是整理器合集）与待确认的合并建议（败方是
+/// 用户合集）。
+class ConvergencePlan {
+  const ConvergencePlan({required this.merges, required this.proposals});
+
+  final List<ConvergenceMerge> merges;
+  final List<ConvergenceProposal> proposals;
+}
+
 /// 成员种类 → 粗粒度域。书与漫画同为 `epub`，在这一层不分（区分它们要读本机书格式，
 /// 各端不一致）；标题键里带着 `<domain>`，重叠又要求共享成员，所以不会错并。
 String wireDomainOfMediaType(String mediaType) {
@@ -88,9 +143,14 @@ String wireDomainOfMediaType(String mediaType) {
 /// 两个整理器合集的成员重叠到这个比例（相对小的一方）就视为同一个系列。
 const double kConvergenceOverlapRatio = 0.5;
 
-/// 纯函数：从全部合集算出要做的合并。与输入顺序无关、幂等（对输出执行后再跑一遍
-/// 得到空计划）。
+/// [planOrganizeConvergenceWithProposals] 里直接执行的那部分合并。
 List<ConvergenceMerge> planOrganizeConvergence(
+  List<ConvergenceCollection> collections,
+) => planOrganizeConvergenceWithProposals(collections).merges;
+
+/// 纯函数：从全部合集算出要做的合并与待确认的合并建议。与输入顺序无关、幂等（对
+/// 合并执行后再跑一遍合并为空；建议在用户决定前每次都同样产出，由记账去重）。
+ConvergencePlan planOrganizeConvergenceWithProposals(
   List<ConvergenceCollection> collections,
 ) {
   final List<ConvergenceCollection> parts = <ConvergenceCollection>[
@@ -167,29 +227,100 @@ List<ConvergenceMerge> planOrganizeConvergence(
     });
   });
 
+  // 无键用户合集按名字推出的标题键（[ConvergenceCollection.impliedTitleKeys]）：
+  // 整理器合集持有这个键、同域、成员重叠过半 → 同一个系列，整理器合集并进用户合集
+  // （BUG-5889：一端用户手建「薬屋のひとりごと」合集、另一端规则归组器给同一批书建了
+  // 同名 playlist，同步后两张卡并存永不收敛）。只在用户合集与整理器合集之间连；
+  // 名字碰巧是系列名但成员不重叠的用户合集不受影响。
+  for (int u = 0; u < n; u++) {
+    final Set<String> implied = parts[u].impliedTitleKeys;
+    if (implied.isEmpty) continue;
+    for (int o = 0; o < n; o++) {
+      final ConvergenceCollection org = parts[o];
+      if (!org.origin.isOrganizerManaged) continue;
+      if (org.identityKeys.intersection(implied).isEmpty) continue;
+      if (!_sameDomain(parts[u], org) || !_overlapsEnough(parts[u], org)) {
+        continue;
+      }
+      union(u, o);
+    }
+  }
+
   final Map<int, List<ConvergenceCollection>> components =
       <int, List<ConvergenceCollection>>{};
   for (int i = 0; i < n; i++) {
     (components[find(i)] ??= <ConvergenceCollection>[]).add(parts[i]);
   }
   final List<ConvergenceMerge> plan = <ConvergenceMerge>[];
+  final List<ConvergenceProposal> proposals = <ConvergenceProposal>[];
   for (final List<ConvergenceCollection> group in components.values) {
     if (group.length < 2) continue;
     group.sort(_winnerOrder);
     final ConvergenceCollection winner = group.first;
     final List<int> sources = <int>[
       for (final ConvergenceCollection c in group.skip(1))
-        // 用户合集永不当败方。
         if (c.origin.isOrganizerManaged) c.id,
     ];
-    if (sources.isEmpty) continue;
-    plan.add(ConvergenceMerge(targetId: winner.id, sourceIds: sources));
+    // 用户合集当败方只出建议（等用户同意）；成员全被钉住的（用户否决过）不再提。
+    final List<int> userSources = <int>[
+      for (final ConvergenceCollection c in group.skip(1))
+        if (c.origin == CollectionOrigin.user && c.hasUnpinnedMember) c.id,
+    ];
+    if (sources.isNotEmpty) {
+      plan.add(ConvergenceMerge(targetId: winner.id, sourceIds: sources));
+    }
+    if (userSources.isNotEmpty) {
+      proposals.add(
+        ConvergenceProposal(targetId: winner.id, sourceIds: userSources),
+      );
+    }
   }
   plan.sort(
     (ConvergenceMerge a, ConvergenceMerge b) =>
         a.targetId.compareTo(b.targetId),
   );
-  return plan;
+  proposals.sort(
+    (ConvergenceProposal a, ConvergenceProposal b) =>
+        a.targetId.compareTo(b.targetId),
+  );
+  return ConvergencePlan(merges: plan, proposals: proposals);
+}
+
+/// 收敛建议 → 待确认的合并建议（[recordOrganizeProposals] 的输入）。
+List<OrganizeProposal> convergenceOrganizeProposals(
+  List<ConvergenceProposal> proposals,
+) => <OrganizeProposal>[
+  for (final ConvergenceProposal p in proposals)
+    OrganizeProposal(
+      kind: OrganizeProposalKind.merge,
+      targetCollectionId: p.targetId,
+      sourceCollectionIds: p.sourceIds,
+      confidence: AiOrganizeConfidence.high,
+      source: 'rule',
+    ),
+];
+
+/// [OrganizeProposal]s 的记账 trigger：同步后的收敛。
+const String kOrganizeConvergenceTrigger = 'convergence';
+
+/// wire 粗粒度域 → 可能的库页域（标题键里的 `<domain>`）。
+List<CollectionShelfDomain> _shelfDomainsOfWire(String wireDomain) =>
+    switch (wireDomain) {
+      'video' => const <CollectionShelfDomain>[CollectionShelfDomain.video],
+      'game' => const <CollectionShelfDomain>[CollectionShelfDomain.games],
+      _ => const <CollectionShelfDomain>[
+        CollectionShelfDomain.books,
+        CollectionShelfDomain.manga,
+      ],
+    };
+
+/// 两个合集共享的 wire 成员数是否达到较小一方的 [kConvergenceOverlapRatio]。
+bool _overlapsEnough(ConvergenceCollection a, ConvergenceCollection b) {
+  final int shared = a.memberWireKeys.intersection(b.memberWireKeys).length;
+  final int smaller = a.memberWireKeys.length < b.memberWireKeys.length
+      ? a.memberWireKeys.length
+      : b.memberWireKeys.length;
+  return shared > 0 && shared >= smaller * kConvergenceOverlapRatio;
 }
 
 bool _sameDomain(ConvergenceCollection a, ConvergenceCollection b) =>
@@ -262,9 +393,25 @@ Future<void> rehomeDissolvedOrganizerCollections(
     // 同一个分组、用户删的：拒绝。成员回到散条目，不转给任何持有者——否则等于把
     // 用户删掉的分组部分复活。
     if (sameGroup && !d.deadMerged) continue;
-    MediaCollectionRow? target = await _collectionHoldingKey(db, key);
+    MediaCollectionRow? target = await collectionHoldingOrganizeKey(db, key);
     if (target == null) {
       final String name = disambiguatedOrganizeName(d.row.name, key);
+      // 要新建时先确认至少有一个成员放得进去：全被用户移出过就不建，绝不留一行
+      // 空的整理器合集（BUG-5715 复审）。
+      final Set<String> nameTombs = await db.collectionMemberTombstoneKeysFor(
+        name,
+        d.row.collectionType,
+      );
+      bool placeable = false;
+      for (final MediaCollectionItemRow m in d.members) {
+        if (!nameTombs.contains(
+          await db.collectionMemberTombstoneKeyOf(m.mediaType, m.entryKey),
+        )) {
+          placeable = true;
+          break;
+        }
+      }
+      if (!placeable) continue;
       final int id = await db.createMediaCollection(
         name,
         collectionType: d.row.collectionType,
@@ -297,8 +444,9 @@ Future<void> rehomeDissolvedOrganizerCollections(
   }
 }
 
-/// 键或别名里带 [key] 的活合集（多个时取胜方序最前的，与收敛同口径）。
-Future<MediaCollectionRow?> _collectionHoldingKey(
+/// 键或别名里带 [key] 的活合集（多个时取胜方序最前的，与收敛同口径：整理器合集认
+/// 主键与别名，用户合集只认主键）。原盘入库按确定性分组键认回自己的合集也走这里。
+Future<MediaCollectionRow?> collectionHoldingOrganizeKey(
   FushiDatabase db,
   String key,
 ) async {
@@ -317,11 +465,15 @@ Future<List<ConvergenceCollection>> loadConvergenceCollections(
   final CollectionBookIdentityIndex identities =
       await CollectionBookIdentityIndex.load(db);
   final Map<int, Set<String>> membersById = <int, Set<String>>{};
+  final Map<int, Set<String>> pinnedById = <int, Set<String>>{};
   for (final MediaCollectionItemRow item in await db.getAllCollectionItems()) {
-    (membersById[item.collectionId] ??= <String>{}).add(
-      '${item.mediaType}\u0000'
-      '${identities.wireKey(item.mediaType, item.entryKey)}',
-    );
+    final String wire =
+        '${item.mediaType}\u0000'
+        '${identities.wireKey(item.mediaType, item.entryKey)}';
+    (membersById[item.collectionId] ??= <String>{}).add(wire);
+    if (item.pinnedByUser) {
+      (pinnedById[item.collectionId] ??= <String>{}).add(wire);
+    }
   }
   return <ConvergenceCollection>[
     for (final MediaCollectionRow row in await db.getAllMediaCollections())
@@ -333,11 +485,14 @@ Future<List<ConvergenceCollection>> loadConvergenceCollections(
         organizeKey: row.organizeKey,
         organizeAliases: decodeOrganizeAliases(row.organizeAliases),
         memberWireKeys: membersById[row.id] ?? const <String>{},
+        pinnedMemberWireKeys: pinnedById[row.id] ?? const <String>{},
       ),
   ];
 }
 
-/// 在本机执行收敛。返回被并掉的合集数。
+/// 在本机执行收敛。返回被并掉的合集数。用户合集当败方的那部分不并，记成待确认的
+/// 合并建议（自建 trigger 为 [kOrganizeConvergenceTrigger] 的整理运行，同签名已在等确认
+/// / 被拒绝的不重复记）。
 ///
 /// 合并走 [mergeMediaCollectionsInto]（`userIntent: false`：不把胜方转成用户的；
 /// 跳过胜方里用户移出过的成员）。[notBeforeMs]：败方删除墓碑时刻至少取它（同步后
@@ -346,9 +501,17 @@ Future<int> convergeOrganizedCollections(
   FushiDatabase db, {
   int? notBeforeMs,
 }) async {
-  final List<ConvergenceMerge> plan = planOrganizeConvergence(
+  final ConvergencePlan full = planOrganizeConvergenceWithProposals(
     await loadConvergenceCollections(db),
   );
+  if (full.proposals.isNotEmpty) {
+    await recordOrganizeProposalsInNewRun(
+      db,
+      trigger: kOrganizeConvergenceTrigger,
+      proposals: convergenceOrganizeProposals(full.proposals),
+    );
+  }
+  final List<ConvergenceMerge> plan = full.merges;
   if (plan.isEmpty) return 0;
   final int now = DateTime.now().millisecondsSinceEpoch;
   final int stamp = notBeforeMs != null && notBeforeMs > now

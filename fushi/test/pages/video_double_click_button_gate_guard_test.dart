@@ -1,10 +1,13 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show domMouseButtonFromPointerButtons;
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// BUG-2403：视频页「双击画面」判定（桌面 → 切全屏 / 双击左右区 seek，移动 → 暂停）
@@ -47,36 +50,13 @@ void main() {
   });
 
   group('源码守卫：双击判定的按钮门', () {
-    late String corpus;
     late String layoutSrc;
 
     setUpAll(() {
-      corpus = readVideoFushiSource();
       layoutSrc = File(
         '$kVideoFushiPartDir/layout.part.dart',
       ).readAsStringSync();
     });
-
-    /// 取一个方法体（签名行到匹配的收尾大括号），大括号配对避免误截嵌套闭包。
-    String methodBody(String source, String namePrefix) {
-      final int start = source.indexOf(namePrefix);
-      expect(start, greaterThanOrEqualTo(0), reason: '找不到方法: $namePrefix');
-      final int braceStart = source.indexOf('{', start);
-      expect(
-        braceStart,
-        greaterThanOrEqualTo(0),
-        reason: '找不到方法体: $namePrefix',
-      );
-      int depth = 0;
-      for (int i = braceStart; i < source.length; i++) {
-        if (source[i] == '{') depth++;
-        if (source[i] == '}') {
-          depth--;
-          if (depth == 0) return source.substring(start, i + 1);
-        }
-      }
-      fail('方法体大括号未闭合: $namePrefix');
-    }
 
     test('记账与双击判定挂在同一个 Listener 上', () {
       final int downAt = layoutSrc.indexOf(
@@ -120,57 +100,80 @@ void main() {
     /// 决定 return——只要求「门之后某处有 return」是空壳：方法体里本来就有 episode
     /// 横轨 / 侧栏 / chrome 三条早返回，`contains('return')` 恒真（实测：删掉真正的
     /// 按钮门，那种写法照样全绿）。
-    int buttonGateEndOffset(String body) {
-      const String account = '_nonPrimaryVideoPointers.remove(';
-      // 写法一：直接把账用作 if 条件。
-      final RegExp inline = RegExp(
-        r'if\s*\(\s*_nonPrimaryVideoPointers\.remove\([^)]*\)\s*\)\s*(\{\s*)?return',
-      );
-      final RegExpMatch? inlineHit = inline.firstMatch(body);
-      if (inlineHit != null) return inlineHit.end;
-      // 写法二：先记到一个局部布尔，再由它决定 return。
-      final RegExp assign = RegExp(
-        r'(\w+)\s*=\s*' + RegExp.escape(account),
-        multiLine: true,
-      );
-      final RegExpMatch? assignHit = assign.firstMatch(body);
+    int buttonGateEndOffset(FunctionBody body) {
+      // 按钮账：`_nonPrimaryVideoPointers.remove(...)` 本身（写法一：直接用作 if 条件），
+      // 或记下它的局部变量（写法二：先记到一个局部布尔，再由它决定 return）。按语法树
+      // 认，注释掉的门不是 AST 节点。
+      final List<MethodInvocation> reads = <MethodInvocation>[
+        for (final MethodInvocation m in nodesOf<MethodInvocation>(body))
+          if (m.methodName.name == 'remove' &&
+              receiverOf(m)?.toSource() == '_nonPrimaryVideoPointers')
+            m,
+      ];
       expect(
-        assignHit,
-        isNotNull,
+        reads,
+        isNotEmpty,
         reason: '_handleVideoPointerUp 不再读按钮账 = 双击判定又变成不看按钮号',
       );
-      final String variable = assignHit!.group(1)!;
-      final RegExp gate = RegExp(
-        r'if\s*\(\s*' + variable + r'\s*\)\s*(\{\s*)?return',
-      );
-      final RegExpMatch? gateHit = gate.firstMatch(body);
+      bool isRead(Expression? e) =>
+          e != null && reads.any((MethodInvocation r) => identical(r, e));
+      final Set<String> holders = <String>{
+        for (final VariableDeclaration v in nodesOf<VariableDeclaration>(body))
+          if (isRead(v.initializer?.unParenthesized)) v.name.lexeme,
+        for (final AssignmentExpression a in nodesOf<AssignmentExpression>(
+          body,
+        ))
+          if (isRead(a.rightHandSide.unParenthesized) &&
+              a.leftHandSide is SimpleIdentifier)
+            (a.leftHandSide as SimpleIdentifier).name,
+      };
+      bool isAccount(Expression condition) {
+        final Expression c = condition.unParenthesized;
+        return isRead(c) || c is SimpleIdentifier && holders.contains(c.name);
+      }
+
+      bool returnsAtOnce(Statement s) =>
+          s is ReturnStatement ||
+          s is Block &&
+              s.statements.isNotEmpty &&
+              s.statements.first is ReturnStatement;
+      final List<IfStatement> gates = <IfStatement>[
+        for (final IfStatement s in nodesOf<IfStatement>(body))
+          if (isAccount(s.expression) && returnsAtOnce(s.thenStatement)) s,
+      ];
       expect(
-        gateHit,
-        isNotNull,
-        reason: '按钮账（$variable）读了却没用作早返回条件 → 非主键照样触发双击',
+        gates,
+        isNotEmpty,
+        reason: '按钮账（${holders.join(', ')}）读了却没用作早返回条件 → 非主键照样触发双击',
       );
-      return gateHit!.end;
+      return gates.first.end;
     }
 
     test('按钮门排在双击执行体之前', () {
-      final String body = methodBody(corpus, 'void _handleVideoPointerUp(');
+      final FunctionBody body = DartSource.files(
+        videoFushiPageFiles(),
+      ).body('_handleVideoPointerUp');
       final int gateEnd = buttonGateEndOffset(body);
       for (final String executor in <String>[
-        '_handleDoubleTapSeek(',
-        '_toggleVideoFullscreen(',
+        '_handleDoubleTapSeek',
+        '_toggleVideoFullscreen',
       ]) {
-        final int execAt = body.indexOf(executor);
-        expect(execAt, greaterThanOrEqualTo(0), reason: '找不到执行体: $executor');
-        expect(
-          execAt,
-          greaterThan(gateEnd),
-          reason: '$executor 排在了按钮门之前 → 非主键仍能触发双击行为',
-        );
+        final List<Expression> calls = callsNamed(body, executor);
+        expect(calls, isNotEmpty, reason: '找不到执行体: $executor');
+        for (final Expression call in calls) {
+          expect(
+            call.offset,
+            greaterThan(gateEnd),
+            reason: '$executor 排在了按钮门之前 → 非主键仍能触发双击行为',
+          );
+        }
       }
     });
 
     test('按钮折叠只走全仓唯一的那个函数', () {
-      final String body = methodBody(corpus, 'void _recordVideoPointerButton(');
+      final String body = DartSource.files(
+        videoFushiPageFiles(),
+      ).bodyCode('_recordVideoPointerButton');
       expect(
         body.contains('domMouseButtonFromPointerButtons('),
         isTrue,

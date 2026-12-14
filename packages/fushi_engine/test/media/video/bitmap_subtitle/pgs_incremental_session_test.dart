@@ -4,13 +4,13 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/graphic_subtitle_track_extract.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/pgs_subtitle_parser.dart';
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 void _segment(BytesBuilder out, int pts, int type, List<int> body) {
   out
@@ -158,7 +158,7 @@ void main() {
         await session.addWith(
           chunk,
           viaIsolate
-              ? Isolate.run<PgsParsedChunk>
+              ? runIsolateWithRoots<PgsParsedChunk>
               : (PgsParsedChunk Function() parse) async => parse(),
         );
       }

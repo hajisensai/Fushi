@@ -1,6 +1,8 @@
 import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:io';
 import 'package:flutter/foundation.dart' show setEquals;
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show PickedFilePath;
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/disc/disc_session_entry.dart';
@@ -13,12 +15,12 @@ import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi/src/media/collections/collection_owned_subscriptions.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_thumbnail_play_badge.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
     show collectionOwnCoverCandidates;
 import 'package:fushi/src/media/collections/collection_continue.dart';
@@ -34,7 +36,6 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/video/metadata/video_collection_section_dialog.dart';
 import 'package:fushi/src/media/video/metadata/video_episode_binding_dialog.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
@@ -57,22 +58,28 @@ import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/metadata/video_country_display.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_credit_repository.dart';
 import 'package:fushi/src/media/video/metadata/video_credit_rail.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_locked_fields.dart'
+    show VideoMetadataLockableField, parseLockedFields;
 import 'package:fushi_engine/media/video/metadata/video_metadata_manual_edit.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart'
+    show
+        kSourcelessLocalVideoScrapeScopeId,
+        sourcelessLocalVideoScrapeScope,
+        videoBookInScrapeScope;
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi/src/media/video/stream_video_launch.dart';
 import 'package:fushi/src/media/video/online/anime_source_stream_label.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show localVideoFileCandidates, videoBookHasLocalFiles;
 import 'package:fushi/src/media/video/scraper/episode_rename.dart';
+import 'package:fushi/src/media/video/video_cover_meta_loader.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_image_provider.dart'
     show videoEpisodeThumbCandidates, videoFileEpisodeStillImage;
 import 'package:fushi/src/media/video/video_home_layout.dart'
     show VideoFileEpisodeStills;
 import 'package:fushi/src/media/video/video_library_scrape_maps.dart'
     show videoFileEpisodeStillsByBook;
-import 'package:fushi_engine/media/video/video_storage.dart';
-import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -97,6 +104,10 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/subtitle_collection_panel.dart'
     show SubtitleCollectionPanel;
 import 'package:fushi/src/pages/implementations/subtitle_workbench_page.dart';
+import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart'
+    show librarySubtitleFillController;
+import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_sheet.dart'
+    show showLibrarySubtitleFillSheet;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -109,6 +120,7 @@ import 'package:fushi/src/sync/remote_download_progress_badge.dart';
 import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart'
     show currentRevealHost, revealFirstOf;
@@ -132,6 +144,8 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/selection/media_selection_controller.dart';
 import 'package:fushi/src/media/selection/selection_gestures.dart';
+import 'package:fushi/src/media/video/remote_video_sources.dart'
+    show RoutedRemoteVideoPlayedMark;
 import 'package:fushi/src/media/video/video_watched_marks.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteVideoPlayedMark;
@@ -143,8 +157,9 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
     show
         AppVideoSubtitleService,
         AppVideoSubtitleTarget,
-        AppVideoSubtitleTargetNotFound,
-        appVideoSubtitleService;
+        AppVideoSubtitleTargetNotFound;
+import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
+    show appVideoSubtitleService;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_generate_sheet.dart'
     show PrefsRepoVideoSubtitleGeneratePrefs, showVideoSubtitleGenerateSheet;
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart'
@@ -162,9 +177,10 @@ import 'package:fushi/src/media/links/media_link_entries.dart'
 import 'package:fushi/src/media/links/media_link_inference_host.dart'
     show mediaLinkInferCallback;
 import 'package:fushi/src/media/links/media_link_opener.dart'
-    show mediaLinkSearchAction, openMediaLinkEntry;
+    show mediaLinkRemoteVideoSources, mediaLinkSearchAction, openMediaLinkEntry;
 import 'package:fushi/src/media/links/media_links_section.dart'
     show MediaLinksSection;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 统一合集 Phase 4：合集详情页（Jellyfin 式）。playlist 合集 = 有序剧集列表：点某集从
 /// 该集开始播放（带剧集面板 / 上下集 / 连播，调用方经 playlistCollectionId 打开播放器）；
@@ -186,6 +202,7 @@ class MediaCollectionDetailPage extends StatefulWidget {
     this.onChooseTmdbOrdering,
     this.onPickOnlineCover,
     this.onOrganizeFilenames,
+    this.onPickBanner,
     this.collectionAiSettings,
     this.aiClientFactory,
     this.discMenuProbe,
@@ -268,6 +285,11 @@ class MediaCollectionDetailPage extends StatefulWidget {
   /// 做种联动、撤销都在那边）。null = 菜单项不渲染。
   final Future<void> Function(List<String> bookUids)? onOrganizeFilenames;
 
+  /// 「横幅…」：弹面板给这部剧挑横版背景（合集附加图组 backdrop，用户选的上来源锁，
+  /// 之后重刮不覆盖），返回横幅是否变了。由库页注入（在线来源要刮削 controller）。
+  /// null = 菜单项不渲染。
+  final Future<bool> Function(MediaCollectionRow collection)? onPickBanner;
+
   @override
   State<MediaCollectionDetailPage> createState() =>
       _MediaCollectionDetailPageState();
@@ -277,7 +299,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     with
         CollectionDetailShared<MediaCollectionDetailPage>,
         LibraryReorderHost<MediaCollectionDetailPage>,
-        TickerProviderStateMixin {
+        TickerProviderStateMixin,
+        StateResourceScope<MediaCollectionDetailPage> {
   late String _name;
 
   /// 封面 / 海报 / 附加图缩略图的「文件在不在」异步记忆表（BUG-3756）：合集海报常落在
@@ -382,9 +405,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   String? _logoPath;
   String? _logoRemoteUrl;
 
-  /// 背景轮换下标与定时器（单张 / 禁用动效时不启）。
+  /// 背景轮换下标（定时器经 ownTimer 的 #backdropRotation 槽位登记）（单张 / 禁用动效时不启）。
   int _heroBackdropIndex = 0;
-  Timer? _backdropRotationTimer;
 
   /// 集级刮削资料（TODO-2491）：bookUid → `video_scrape_meta` 行，**只含
   /// `episodeNumber` 非空**（真·集级）的行。旧作品级行（v54~v64 把整部简介写进
@@ -400,6 +422,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// （AniDB 一文件多集），列表首条是主集；单集文件恒为一条。
   Map<String, List<VideoMetadataEpisodeRow>> _canonicalEpisodesByUid =
       const <String, List<VideoMetadataEpisodeRow>>{};
+
+  /// 规范季 `seasonId → seasonNumber`（供判断绑定集属正片季或特典季）。
+  Map<int, int> _canonicalSeasonNumberById = const <int, int>{};
   String? _canonicalCoverPath;
   String? _canonicalCoverRemoteUrl;
 
@@ -410,16 +435,17 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       const <String, List<VideoFileEpisodeStills>>{};
 
   /// 成员文件 → 封面来源（`cover_meta.json`）：判定集封面是不是用户手动设置的。
-  Map<String, CoverMeta> _coverMetaByUid = const <String, CoverMeta>{};
+  /// null = 还没读到（首次读在后台进行，见 [_refreshCoverMeta]）。
+  Map<String, CoverMeta>? _coverMetaByUid;
+
+  /// [_refreshCoverMeta] 的代次：只采纳最近一次发起的读取结果。
+  int _coverMetaGeneration = 0;
 
   /// 本合集的附加图组（v68 `media_images`）快照：hero 封面自有层的原盘竖版盘面图
   /// 从这里取（[collectionOwnCoverCandidates]）。
   List<MediaImageRow> _mediaImages = const <MediaImageRow>[];
   List<VideoMetadataTermRow> _workTerms = const <VideoMetadataTermRow>[];
   List<VideoMetadataExtraRow> _workExtras = const <VideoMetadataExtraRow>[];
-
-  /// 播放器记下的各集真实片长（bookUid → 毫秒，BUG-3491，见 video_duration_pref.dart）。
-  Map<String, int> _knownDurationsMs = const <String, int>{};
 
   /// 只能在线播放（在线视频源入库、还没下载）的集：bookUid → 源名（查不到为
   /// null）。集卡状态行据此写「Streams · 源名」代替空着的规格摘要（拍板台
@@ -458,9 +484,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   Set<String> _peerCopyKeys = const <String>{};
 
   /// 重算 [_peerCopyKeys]。在 [_reload] 画完之后后台跑、不挡首帧：
-  /// [loadCollectionEpisodeSlots] 在全员本地时刻意不问远端清单，这里只在库页
-  /// 注入了「删除本机副本」时才问一次（共享远端库缓存，TTL 内不打网络）；拉不到
-  /// 清单就当没有副本——宁可不给入口，也不把本机原件当副本删。
+  /// [loadCollectionEpisodeSlots] 在全员本地时刻意不问远端，这里只在库页注入了
+  /// 「删除本机副本」时才问一次、且只问这些成员的 id（共享远端库缓存，TTL 内不打
+  /// 网络）；问不到就当没有副本——宁可不给入口，也不把本机原件当副本删。
   Future<void> _refreshPeerCopyKeys(List<VideoBookRow> members) async {
     final CollectionRemoteContext? remote = widget.remote;
     Set<String> keys = const <String>{};
@@ -468,9 +494,11 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         remote.deleteLocalCopy != null &&
         members.isNotEmpty) {
       try {
+        final List<RemoteVideoInfo> onPeer = await remote.loadRemoteMembers(
+          <String>[for (final VideoBookRow member in members) member.bookUid],
+        );
         final Set<String> remoteIds = <String>{
-          for (final RemoteVideoInfo info in await remote.loadRemoteVideos())
-            info.id,
+          for (final RemoteVideoInfo info in onPeer) info.id,
         };
         keys = <String>{
           for (final VideoBookRow member in members)
@@ -529,12 +557,14 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   @override
   void dispose() {
     _coverExists.dispose();
-    _backdropRotationTimer?.cancel();
     _seasonTabs?.dispose();
     super.dispose();
   }
 
   Future<void> _reload() async {
+    // 封面来源表是磁盘文件，只决定「手动封面 / 剧照」谁在前，不挡成员列表加载：
+    // 与本次重载并行读，落定后单独重建（见 [_refreshCoverMeta]）。
+    unawaited(_refreshCoverMeta());
     // 上锁（未解锁）的本地集不进成员槽：列表、继续观看、批量动作都见不到它。
     final List<CollectionEpisodeSlot> slots = <CollectionEpisodeSlot>[
       for (final CollectionEpisodeSlot slot in await widget.loadEpisodes())
@@ -566,9 +596,17 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     // 转场期间把整个来源重扫一遍（打开慢、转场掉帧）。改成先把已有数据画出来，
     // 转场结束后在后台做、本会话每个来源只做一次，建出作品行再刷新一次。
     if (canonicalWork == null) {
+      // 无来源成员（「导入文件夹（仅此一次）」导入后临时行已删）归无来源范围，按它的
+      // 内存 id 一并兜底索引，与启动回填同口径（BUG-5418）。
       _scheduleSourceIndexing(<int>{
         for (final VideoBookRow member in members)
-          if (member.sourceId != null) member.sourceId!,
+          if (member.sourceId != null)
+            member.sourceId!
+          else if (videoBookInScrapeScope(
+            member,
+            sourcelessLocalVideoScrapeScope,
+          ))
+            kSourcelessLocalVideoScrapeScopeId,
       });
     }
     final VideoMetadataWorkCredits? workCredits =
@@ -580,6 +618,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         : await widget.database.getVideoMetadataTermsForWork(canonicalWork.id);
     final Map<String, List<VideoMetadataEpisodeRow>> canonicalEpisodes =
         <String, List<VideoMetadataEpisodeRow>>{};
+    final Map<int, int> canonicalSeasonNumberById = <int, int>{};
     final List<VideoMetadataImageRow> canonicalImages = canonicalWork == null
         ? const <VideoMetadataImageRow>[]
         : await widget.database.getVideoMetadataImages(
@@ -588,6 +627,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     if (canonicalWork != null) {
       for (final VideoMetadataSeasonRow season
           in await widget.database.getVideoMetadataSeasons(canonicalWork.id)) {
+        canonicalSeasonNumberById[season.id] = season.seasonNumber;
         for (final VideoMetadataEpisodeRow episode
             in await widget.database.getVideoMetadataEpisodes(season.id)) {
           if (episode.bookUid case final String uid) {
@@ -604,7 +644,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
             members.map((VideoBookRow member) => member.bookUid),
           ),
         );
-    final Map<String, CoverMeta> coverMeta = await _loadCoverMeta();
     final List<VideoMetadataExtraRow> workExtras = canonicalWork == null
         ? const <VideoMetadataExtraRow>[]
         : await widget.database.getVideoMetadataExtras(canonicalWork.id);
@@ -638,9 +677,21 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     // 分栏：文件名派生键叠上手动分栏 / 手动季集指定（拍板台 iR6ccUys9H）。远端集
     // 的指定在 host 上，用 host 下发的生效分栏（BUG-5084，见
     // [CollectionEpisodeSlot.baseSectionKey]）。
+    // 本地槽整批派生（[collectionGroupKeysForPaths]）：切了集的原盘上分集进第 1 季、
+    // 同盘整条标题进 PV·特典，特典不占集号（BUG-5391）。
+    final List<CollectionEpisodeSlot> localSlots = <CollectionEpisodeSlot>[
+      for (final CollectionEpisodeSlot slot in episodeSlots)
+        if (slot.local != null) slot,
+    ];
+    final List<String> localKeys = collectionGroupKeysForPaths(<String>[
+      for (final CollectionEpisodeSlot slot in localSlots)
+        rootRegistry.localPathOrEmpty(slot.local!.videoPath),
+    ]);
     final Map<String, String> groupKeys = <String, String>{
       for (final CollectionEpisodeSlot slot in episodeSlots)
         slot.entryKey: slot.baseSectionKey,
+      for (int i = 0; i < localSlots.length; i++)
+        localSlots[i].entryKey: localKeys[i],
     };
     final Map<String, CollectionSectionResolution> resolvedSections =
         await loadCollectionSections(widget.database, <String, String>{
@@ -657,9 +708,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     final MediaCollectionRow? fresh = await widget.database
         .getMediaCollectionById(widget.collection.id);
-    final Map<String, int> knownDurations = await loadKnownVideoDurationsMs(
-      widget.database,
-    );
     final Map<String, String?> streamingSources =
         await loadAnimeSourceStreamingNames(widget.database, members);
     final List<DiscRef> discs = collectDiscRefs(members);
@@ -673,7 +721,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     setState(() {
       _discs = discs;
       _hasRemoteDisc = remoteDisc;
-      _knownDurationsMs = knownDurations;
       _streamingSourceByUid = streamingSources;
       _slots = episodeSlots;
       _groupKeyByEntry = groupKeys;
@@ -681,8 +728,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       _rebuildSections();
       _episodeMetaByUid = episodeMeta;
       _canonicalEpisodesByUid = canonicalEpisodes;
+      _canonicalSeasonNumberById = canonicalSeasonNumberById;
       _fileEpisodesByUid = fileEpisodes;
-      _coverMetaByUid = coverMeta;
       _workCredits = workCredits;
       _canonicalWork = canonicalWork;
       _workTerms = workTerms;
@@ -693,9 +740,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           .where(
             (VideoMetadataImageRow row) =>
                 row.kind == VideoMetadataImageKind.cover.name &&
-                row.localPath?.isNotEmpty == true,
+                rootRegistry.tryResolveNullable(row.localPath)?.isNotEmpty ==
+                    true,
           )
-          .map((VideoMetadataImageRow row) => row.localPath!)
+          .map(
+            (VideoMetadataImageRow row) =>
+                rootRegistry.localPathOrEmpty(row.localPath!),
+          )
           .firstOrNull;
       _canonicalCoverRemoteUrl = canonicalImages
           .where(
@@ -705,25 +756,44 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           )
           .map((VideoMetadataImageRow row) => row.remoteUrl)
           .firstOrNull;
-      _backdropSources = <String>{
-        for (final VideoMetadataImageRow row in canonicalImages)
-          if (row.kind == VideoMetadataImageKind.backdrop.name &&
-              row.localPath?.isNotEmpty == true)
-            row.localPath!,
+      // 用户在「横幅…」里选的那张（v187 段 8 来源锁）独占背景、不轮换；没有才走刮削的
+      // 作品图组 → 附加图组 → 远程图（轮换序）。
+      final List<String> userBackdrops = <String>[
         for (final MediaImageRow row in imageRows)
-          if (row.kind == MediaImageKind.backdrop.dbValue) row.path,
-        for (final VideoMetadataImageRow row in canonicalImages)
-          if (row.kind == VideoMetadataImageKind.backdrop.name &&
-              row.remoteUrl.isNotEmpty)
-            row.remoteUrl,
-      }.toList(growable: false);
+          if (row.userChosen && row.kind == MediaImageKind.backdrop.dbValue)
+            if (rootRegistry.localPathOrEmpty(row.path) case final String path
+                when path.isNotEmpty)
+              path,
+      ];
+      _backdropSources = userBackdrops.isNotEmpty
+          ? userBackdrops
+          : <String>{
+              for (final VideoMetadataImageRow row in canonicalImages)
+                if (row.kind == VideoMetadataImageKind.backdrop.name &&
+                    rootRegistry
+                            .tryResolveNullable(row.localPath)
+                            ?.isNotEmpty ==
+                        true)
+                  rootRegistry.localPathOrEmpty(row.localPath!),
+              for (final MediaImageRow row in imageRows)
+                if (row.kind == MediaImageKind.backdrop.dbValue)
+                  rootRegistry.localPathOrEmpty(row.path),
+              for (final VideoMetadataImageRow row in canonicalImages)
+                if (row.kind == VideoMetadataImageKind.backdrop.name &&
+                    row.remoteUrl.isNotEmpty)
+                  row.remoteUrl,
+            }.toList(growable: false);
       _logoPath = canonicalImages
           .where(
             (VideoMetadataImageRow row) =>
                 row.kind == VideoMetadataImageKind.logo.name &&
-                row.localPath?.isNotEmpty == true,
+                rootRegistry.tryResolveNullable(row.localPath)?.isNotEmpty ==
+                    true,
           )
-          .map((VideoMetadataImageRow row) => row.localPath!)
+          .map(
+            (VideoMetadataImageRow row) =>
+                rootRegistry.localPathOrEmpty(row.localPath!),
+          )
           .firstOrNull;
       _logoRemoteUrl = canonicalImages
           .where(
@@ -736,8 +806,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       for (final MediaImageRow row in imageRows) {
         if (_logoPath == null &&
             row.kind == MediaImageKind.logo.dbValue &&
-            row.path.isNotEmpty) {
-          _logoPath = row.path;
+            rootRegistry.localPathOrEmpty(row.path).isNotEmpty) {
+          _logoPath = rootRegistry.localPathOrEmpty(row.path);
           break;
         }
       }
@@ -871,8 +941,14 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     );
   }
 
-  /// 多盘：选一张再进它的菜单。所选那张开不了菜单时说明原因，不静默降级。
-  Future<void> _chooseDisc() async {
+  /// 「播放原盘」：单盘直接进菜单；多盘先在选盘弹窗里选一张（预选最近看过的那张）
+  /// 再进——选盘不另占一个按钮。所选那张开不了菜单时说明原因，不静默降级。
+  Future<void> _playDisc() async {
+    if (_discs.length <= 1) {
+      final DiscRef? only = preferredDisc(_discs);
+      if (only != null) _openDisc(only);
+      return;
+    }
     final DiscRef? disc = await showDiscPicker(
       context: context,
       discs: _discs,
@@ -892,11 +968,11 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     _openDisc(disc);
   }
 
-  /// 主按钮的动作：原盘可开菜单时「播放原盘」（最近看过的那张），否则普通播放。
+  /// 主按钮的动作：原盘可开菜单时「播放原盘」（单盘直接进，多盘先选盘），否则普通播放。
   void _onPrimaryPlay(CollectionEpisodeSlot episode) {
     final DiscRef? disc = preferredDisc(_discs);
     if (_discPrimaryKind == DiscPrimaryKind.playDisc && disc != null) {
-      _openDisc(disc);
+      unawaited(_playDisc());
       return;
     }
     final RemoteDiscMenuSource? remote = _remoteDiscSource;
@@ -908,8 +984,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   /// 原盘作品 hero 的次按钮：主按钮是「播放原盘」时给「继续观看 xx:xx」/「直接播放
-  /// 正片」；多盘再给「选盘」。主按钮退回普通播放（设置关 / 开不了菜单）但菜单仍可开
-  /// 时，菜单入口留在次按钮。
+  /// 正片」。多盘的选盘并进「播放原盘」本身（点了先选盘），不另给按钮。主按钮退回
+  /// 普通播放（设置关 / 开不了菜单）但菜单仍可开时，菜单入口留在次按钮。
   List<Widget> _discSecondaryActions(CollectionEpisodeSlot episode) {
     if (!_isDiscEntry) return const <Widget>[];
     final bool discPrimary = _discPrimaryKind == DiscPrimaryKind.playDisc;
@@ -936,7 +1012,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           buttonKey: const ValueKey<String>('collection-disc-open-menu'),
           icon: FushiIcons.toc,
           label: t.video_disc_play,
-          onPressed: () => _openDisc(disc),
+          onPressed: () => unawaited(_playDisc()),
         )
       else if (_discUnavailable == null && _remoteDiscSource != null)
         MediaDetailSecondaryButton(
@@ -951,13 +1027,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           icon: FushiIcons.cast,
           label: t.video_disc_open_on_host,
           onPressed: () => unawaited(_openRemoteDiscOnHost()),
-        ),
-      if (_discs.length > 1 && _discUnavailable == null)
-        MediaDetailSecondaryButton(
-          buttonKey: const ValueKey<String>('collection-disc-choose'),
-          icon: FushiIcons.swap,
-          label: t.video_disc_choose_disc,
-          onPressed: () => unawaited(_chooseDisc()),
         ),
     ];
   }
@@ -986,8 +1055,10 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       );
       bool changed = false;
       for (final int sourceId in pending) {
-        final SourceLibraryRow? source = await widget.database
-            .getMediaSourceById(sourceId);
+        final SourceLibraryRow? source =
+            sourceId == kSourcelessLocalVideoScrapeScopeId
+            ? sourcelessLocalVideoScrapeScope
+            : await widget.database.getMediaSourceById(sourceId);
         if (source != null && await indexer.index(source)) changed = true;
       }
       if (!mounted) return;
@@ -1023,18 +1094,19 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 同款 10 秒节奏）；单张 / 禁动效 / 页面销毁一律停表。setState 由定时器回调
   /// 自己发（只改下标），不重查任何数据。
   void _syncBackdropRotation() {
-    _backdropRotationTimer?.cancel();
-    _backdropRotationTimer = null;
+    releaseSlot(#backdropRotation);
     if (!mounted || _backdropSources.length < 2) return;
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
-    _backdropRotationTimer = Timer.periodic(const Duration(seconds: 10), (
-      Timer _,
-    ) {
-      if (!mounted || _backdropSources.length < 2) return;
-      setState(() {
-        _heroBackdropIndex = (_heroBackdropIndex + 1) % _backdropSources.length;
-      });
-    });
+    if (!fushiMotionEnabled(context)) return;
+    ownTimer(
+      Timer.periodic(const Duration(seconds: 10), (Timer _) {
+        if (!mounted || _backdropSources.length < 2) return;
+        setState(() {
+          _heroBackdropIndex =
+              (_heroBackdropIndex + 1) % _backdropSources.length;
+        });
+      }),
+      slot: #backdropRotation,
+    );
   }
 
   /// 重建分节并让季 tab 控制器跟上节数。**必须在 setState 内调用**（会改
@@ -1122,8 +1194,10 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         durationMs: _exactDurationMs(slot),
       );
 
+  /// 本机集取播放器记下的真实片长（`video_progress.duration_ms`，BUG-3491），远端集取
+  /// 对端下发的片长。
   int? _exactDurationMs(CollectionEpisodeSlot slot) =>
-      _knownDurationsMs[slot.entryKey] ?? slot.remote?.durationMs;
+      slot.local?.durationMs ?? slot.remote?.durationMs;
 
   /// 续播成员的键：分季视图里行下标是**节内**下标，与全局 [_continueIndex]
   /// 对不上，高亮统一按成员键判定（平铺视图两者等价）。
@@ -1195,12 +1269,17 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   Map<String, int> get _episodeNumbers {
     if (identical(_episodeNumbersSlots, _slots)) return _episodeNumbersCache;
-    final List<int?> numbers = parsedEpisodeNumbersOf(<String>[
+    final List<String> filenames = <String>[
       for (final CollectionEpisodeSlot slot in _slots) slot.filename,
-    ]);
+    ];
+    final List<int?> numbers = parsedEpisodeNumbersOf(filenames);
+    // 切了集的原盘：分集按合集顺序跨盘编号（与刮削计划同口径），用户自己加进来的
+    // 普通视频照旧按文件名定号，特典不编号（BUG-5391）。
+    final List<int?> discOrdinals = discEpisodeOrdinalsOf(filenames);
     _episodeNumbersCache = <String, int>{
       for (int i = 0; i < _slots.length; i++)
-        if (numbers[i] != null) _slots[i].entryKey: numbers[i]!,
+        if (discOrdinals[i] ?? numbers[i] case final int n)
+          _slots[i].entryKey: n,
     };
     _episodeNumbersSlots = _slots;
     return _episodeNumbersCache;
@@ -1343,8 +1422,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     if (_members.isEmpty) return null;
     for (final String? candidate in <String?>[
-      _members[_continueIndex].coverPath,
-      for (final VideoBookRow row in _members) row.coverPath,
+      rootRegistry.tryResolveNullable(_members[_continueIndex].coverPath),
+      for (final VideoBookRow row in _members)
+        rootRegistry.tryResolveNullable(row.coverPath),
     ]) {
       switch (_coverExists.lookupOptional(candidate)) {
         case null:
@@ -1487,9 +1567,12 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   }
 
   /// AppBar「恢复默认封面」：清 `coverPath` + 回收那张图（与删合集共用同一套误删
-  /// 护栏，见 [clearCollectionOwnCover]），封面回落成员借用链 / canonical 海报。
+  /// 护栏，见 受管文件账本回收），封面回落成员借用链 / canonical 海报。
   Future<void> _resetCover() async {
-    await clearCollectionOwnCover(widget.database, widget.collection.id);
+    await widget.database.updateMediaCollectionCoverPath(
+      widget.collection.id,
+      null,
+    );
     if (!mounted) return;
     await _reload();
     widget.onChanged();
@@ -1627,9 +1710,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     // 「已有字幕跳过」按面板里选的语言算（[RemoteVideoSubtitleTarget.forLanguage]）。
     await showRemoteVideoSubtitleSheet(
       context: context,
-      service: appRemoteVideoSubtitleService(appModel),
+      service: appRemoteVideoSubtitleService(appModel.database),
       target: RemoteVideoSubtitleTarget.season(
-        title: _canonicalWork?.title ?? _name,
+        title: _workDisplayTitle,
         originalLanguage: _canonicalWork?.originalLanguage,
         members: <RemoteVideoSubtitleSeasonMember>[
           for (final RemoteVideoInfo m in _remoteMembers)
@@ -1727,7 +1810,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           loadEpisodes: () => loadCollectionEpisodeSlots(
             repository: repo,
             collectionId: target.id,
-            loadRemoteVideos: widget.remote?.loadRemoteVideos,
+            loadRemoteMembers: widget.remote?.loadRemoteMembers,
           ),
           // 远端上下文原样传下去：相关作品也可能是「只在对端」的那一部。
           remote: widget.remote,
@@ -1796,11 +1879,11 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     final VideoBookRepository repo = VideoBookRepository(widget.database);
     int added = 0;
-    // 整表只读一次建查表，不逐个文件 findByVideoPath（每次都整表读 + 逐行归一）。
-    VideoPathIndex index = await repo.videoPathIndex();
     for (final String video in files.videos) {
       if (!mounted) return;
-      String? bookUid = index.find(video)?.bookUid;
+      // 每个文件现查（`video_books(video_path)` 索引，BUG-5878）：前面的文件刚在导入框里
+      // 入库的行、同一批里重复拖入的同一文件都照最新的库判重。
+      String? bookUid = (await repo.findByVideoPath(video))?.bookUid;
       if (bookUid == null) {
         if (!mounted) return;
         final String? subtitle = files.videos.length == 1
@@ -1810,13 +1893,11 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           context: context,
           builder: (_) => VideoImportDialog(
             repo: repo,
-            initialVideoPath: video,
+            // 拖入的是用户原始位置上的文件。
+            initialVideo: PickedFilePath(path: video, isRealPath: true),
             initialSubtitlePath: subtitle,
           ),
         );
-        // 导入对话框开着的那段时间库可能变了（刚导入的这一行、同一批里重复
-        // 拖入的同一文件）：对话框之后重建，后面的文件照新库判重。
-        index = await repo.videoPathIndex();
       }
       if (bookUid == null) continue;
       final CollectionAddOutcome outcome = await addMediaRefToCollection(
@@ -1839,10 +1920,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   void _downloadRelation(CollectionRelationRow relation) {
     showAppDialog<void>(
       context: context,
-      builder: (_) => AnimeDownloadDialog(
-        showTasks: false,
-        initialSearchQuery: relation.title,
-      ),
+      builder: (_) => AnimeDownloadDialog(initialSearchQuery: relation.title),
     );
   }
 
@@ -1854,55 +1932,26 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 而它属于下载中心——模块关掉时那个页面本身已不可达，入口留着就是一个点了会把
   /// 用户推进一条不存在流程的按钮。同域的 `home_page.dart` 早就按「页面不可达时
   /// 入口就不该渲染」处理（`_downloadsReachable`），这里补齐。
-  ///
-  /// 🔴 **容器缺席要容忍，不能让整页 build 抛**：本页有 8 个 widget 测试把它直接
-  /// 挂在 `MaterialApp` 下、**不带 `ProviderScope`**（它此前的功能没有一处在 build
-  /// 路径上需要 Riverpod——第一次用到容器是「打开字幕工作台」那个方法体里）。裸调
-  /// `ProviderScope.containerOf` 会把「一个入口该不该显示」变成整页崩溃的理由，
-  /// 三个 suite 共 14 条用例当场全红。缺席只可能发生在测试里：三个生产装配点
-  /// （本页推相关合集、`video_work_detail_page`、路由表）全都在 `runApp` 的
-  /// [UncontrolledProviderScope] 之内，所以缺席时回落 `true`（= 改动前的行为）
-  /// 既不影响合规，也让那些不关心下载入口的用例继续测它们本来要测的东西。
-  bool get _downloadsAvailable {
-    final ProviderContainer? container = _maybeProviderContainer();
-    if (container == null) return true;
-    return container
-        .read(appProvider)
-        .moduleVisibility
-        .isEnabled(ModuleId.browse);
-  }
+  bool get _downloadsAvailable =>
+      _app.moduleVisibility.isEnabled(ModuleId.browse);
 
   /// 宽屏版式：true = 海报横幅（与竖屏同形，fanart 横幅在顶、清楚露出），false =
   /// 两栏。用户在右上角切换，跨作品记住（偏好 `video_detail_poster_layout`）。
-  /// 没有 [ProviderScope]（部分 widget 测试）时恒为两栏。
   bool get _posterLayout =>
-      _posterLayoutOverride ??
-      (_maybeProviderContainer()
-              ?.read(appProvider)
-              .prefsRepo
-              .videoDetailPosterLayout ??
-          false);
+      _posterLayoutOverride ?? _app.prefsRepo.videoDetailPosterLayout;
   bool? _posterLayoutOverride;
 
   Future<void> _togglePosterLayout() async {
     final bool next = !_posterLayout;
     setState(() => _posterLayoutOverride = next);
-    await _maybeProviderContainer()
-        ?.read(appProvider)
-        .prefsRepo
-        .setVideoDetailPosterLayout(next);
+    await _app.prefsRepo.setVideoDetailPosterLayout(next);
   }
 
-  /// 本页所在树上的 Riverpod 容器；没有 [ProviderScope] 时返回 null。
-  ///
-  /// 用 `getElementForInheritedWidgetOfExactType` 而不是 `dependOnInherited...`：
-  /// 与 `containerOf(listen: false)` 同语义——只取一次值，不为它注册重建依赖。
-  ProviderContainer? _maybeProviderContainer() {
-    final InheritedElement? element = context
-        .getElementForInheritedWidgetOfExactType<UncontrolledProviderScope>();
-    final Widget? widget = element?.widget;
-    return widget is UncontrolledProviderScope ? widget.container : null;
-  }
+  /// 宿主的 [AppModel]：只取一次值，不为它注册重建依赖。本页的生产装配点（推相关
+  /// 合集、`video_work_detail_page`、路由表）都在根 `ProviderScope` 之内，测试同样
+  /// 挂上并注入偏好；取不到容器就抛，不当成「模块开着 / 追踪关」放行。
+  AppModel get _app =>
+      ProviderScope.containerOf(context, listen: false).read(appProvider);
 
   /// 文件名解出的集号；解不出回落集级刮削行的 episodeNumber（两者都无 → null）。
   int? _episodeNumberOf(CollectionEpisodeSlot slot) =>
@@ -1918,7 +1967,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     showAppDialog<void>(
       context: context,
       builder: (_) => AnimeDownloadDialog(
-        showTasks: false,
         initialMedia: anilistId == null
             ? null
             : AniListMedia(id: anilistId, romaji: collection.name),
@@ -1928,31 +1976,18 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     );
   }
 
-  /// 「补齐缺集」：按文件名集号找 1..max 的第一个缺口；无内部缺口但刮削话数
-  /// 大于 max → 下一集（max+1）。真没有缺集（或一集集号都解不出）→ 提示。
+  /// 「补齐缺集」：优先用规范分集绑定的正片集号（含 0-based 对齐/识别词偏移/
+  /// 手动指定），未绑定成员与远端槽回落文件名解析集号；找 1..max 的第一个缺口，
+  /// 无内部缺口但刮削话数大于 max → 下一集（max+1）。真没有缺集 → 提示。
   void _fillMissingEpisodes() {
     // 集号取全部成员（含只在 host 上的集）：客户端上「第 5 集在对端」不是缺集，
     // 只按本地行算会把已经有的集报成缺口、去下载一份重复的。
-    final Set<int> present = <int>{
-      for (final CollectionEpisodeSlot slot in _slots)
-        if (parseVideoFilename(p.basename(slot.filename)).episode
-            case final int episode)
-          episode,
-    };
-    int? firstMissing;
-    if (present.isNotEmpty) {
-      final int maxEpisode = present.reduce((int a, int b) => a > b ? a : b);
-      for (int i = 1; i <= maxEpisode; i++) {
-        if (!present.contains(i)) {
-          firstMissing = i;
-          break;
-        }
-      }
-      final int episodeCount = _scrapeMeta?.episodeCount ?? 0;
-      if (firstMissing == null && episodeCount > maxEpisode) {
-        firstMissing = maxEpisode + 1;
-      }
-    }
+    final int? firstMissing = firstMissingCollectionEpisode(
+      slots: _slots,
+      canonicalEpisodesByUid: _canonicalEpisodesByUid,
+      canonicalSeasonNumberById: _canonicalSeasonNumberById,
+      scrapedEpisodeCount: _scrapeMeta?.episodeCount,
+    );
     if (firstMissing == null) {
       FushiToast.show(
         msg: t.collection_episode_no_missing,
@@ -2002,7 +2037,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// IGNORE、replaceCollectionRelations 整体替换）。「保留原合集 = 成员不动」而
   /// 非「变空壳」：removeFromCollection* 清空即自动删合集，空壳在数据模型上不存
   /// 在；成员本就允许多归属，拆分只是**新增**每季的归属映射，不动原映射。删除
-  /// 原合集在事务外走 deleteMediaCollectionWithAssets（含文件 IO，语义与
+  /// 原合集在事务外走 FushiDatabase.deleteMediaCollection（含文件 IO，语义与
   /// 「删除合集」菜单一致：只解链 + 回收合集自有封面，绝不删条目）。
   Future<void> _splitBySeason() async {
     if (!_hasSeasonTabs) return;
@@ -2082,10 +2117,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       }
     });
     if (!choice.keepOriginal) {
-      await deleteMediaCollectionWithAssets(
-        widget.database,
-        widget.collection.id,
-      );
+      await widget.database.deleteMediaCollection(widget.collection.id);
     }
     if (!mounted) return;
     widget.onChanged();
@@ -2134,7 +2166,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     // 先删各集视频本体（DB 行 + 封面/字幕副本），再解散容器。删视频会连带清各合集
     // 引用行并自删空合集，故随后的解散多为幂等收尾（写合集级墓碑）。解散必须走
-    // [deleteMediaCollectionWithAssets]：裸 deleteMediaCollection 只删 DB 行，合集
+    // [FushiDatabase.deleteMediaCollection]：裸 deleteMediaCollection 只删 DB 行，合集
     // 自有封面会永久留在磁盘上（BUG-1319）。
     if (result.checked && widget.onDeleteMembersMedia != null) {
       await widget.onDeleteMembersMedia!(
@@ -2143,28 +2175,26 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         result.deleteStatistics,
       );
     }
-    await deleteMediaCollectionWithAssets(
-      widget.database,
-      widget.collection.id,
-    );
+    await widget.database.deleteMediaCollection(widget.collection.id);
     if (!mounted) return;
     widget.onChanged();
     Navigator.of(context).maybePop();
   }
 
+  /// 后台重读封面来源表并重建。读盘期间沿用上一次的结果（首次为 null，封面与剧照
+  /// 都有的集停在待定占位，见 [videoEpisodeThumbCandidates]）；它不在 [_reload] 的
+  /// 等待链上——网络盘 / 休眠盘上读得慢也不会让整页停在空白。
+  Future<void> _refreshCoverMeta() async {
+    final int generation = ++_coverMetaGeneration;
+    final Map<String, CoverMeta> meta = await _loadCoverMeta();
+    if (!mounted || generation != _coverMetaGeneration) return;
+    setState(() => _coverMetaByUid = meta);
+  }
+
   /// 封面来源表（`cover_meta.json`）。读不到只影响「手动封面排在剧照前」这一条
   /// 排序（全部按非手动处理，剧照在前），不挡详情页加载。
-  Future<Map<String, CoverMeta>> _loadCoverMeta() async {
-    try {
-      return await CoverMetaStore(await VideoStorage.coversDir()).all();
-    } on Object catch (error) {
-      ErrorLogService.instance.logDiagnostic(
-        'MediaCollectionDetailPage._loadCoverMeta',
-        error,
-      );
-      return const <String, CoverMeta>{};
-    }
-  }
+  Future<Map<String, CoverMeta>> _loadCoverMeta() =>
+      loadVideoCoverMetaByUid('MediaCollectionDetailPage._loadCoverMeta');
 
   /// 集缩略图的候选序（拍板 GLMHiavo0y）：用户手动设置的封面 > 这一集的刮削剧照
   /// （本地文件优先，其次远程 URL）> 自动截图；远端集只有 host 给的封面。渲染端
@@ -2175,8 +2205,11 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     if (local == null) return <ImageProvider>[?cover];
     return videoEpisodeThumbCandidates(
       cover: cover,
-      coverIsUserChosen:
-          _coverMetaByUid[local.bookUid]?.origin.isUserChosen ?? false,
+      coverIsUserChosen: switch (_coverMetaByUid) {
+        null => null,
+        final Map<String, CoverMeta> meta =>
+          meta[local.bookUid]?.origin.isUserChosen ?? false,
+      },
       still: videoFileEpisodeStillImage(
         _fileEpisodesByUid[local.bookUid],
         positionMs: local.lastPositionMs,
@@ -2216,7 +2249,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         break;
     }
     final String? url = remote.coverUrl;
-    final RemoteCoverFetcher? fetcher = widget.remote?.coverFetcher;
+    final RemoteCoverFetcher? fetcher = widget.remote?.coverFetcherFor?.call(
+      remote,
+    );
     if (url != null && url.isNotEmpty && fetcher != null) {
       return RemoteCoverImage(url, fetcher, cacheKey: remote.id);
     }
@@ -2262,6 +2297,31 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     );
   }
 
+  /// 作品名：规范作品的标题，但成员上挂的、没有外部身份也没被用户锁定标题的作品
+  /// 除外——那是本地索引按文件名建的占位（单成员合集由
+  /// [FushiDatabase.resolveVideoMetadataWorkForCollection] 落到成员作品上），标题
+  /// 只是那一集的文件名，不是这个合集的名字，用合集名（BUG-5418 审查）。合集自己的
+  /// 作品行建档时就以合集名为题，照用。
+  String get _workDisplayTitle {
+    final VideoMetadataWorkRow? work = _canonicalWork;
+    if (work == null) return _name;
+    final bool memberPlaceholder =
+        work.collectionId == null &&
+        (_workCredits?.identities.isEmpty ?? true) &&
+        !parseLockedFields(
+          work.lockedFields,
+        ).contains(VideoMetadataLockableField.title);
+    return memberPlaceholder ? _name : work.title;
+  }
+
+  /// hero 的旧 v68 题材标签：规范作品没有题材 / 关键词词条时才出（有就在作品资料
+  /// 与信息胶囊里，hero 再放一份是重复）。本地索引建的占位作品没有词条，旧刮削的
+  /// 标签照常显示，不随占位作品出现而消失（BUG-5418 审查）。
+  bool get _showLegacyHeroTags => !_workTerms.any(
+    (VideoMetadataTermRow term) =>
+        term.kind == 'genre' || term.kind == 'keyword',
+  );
+
   /// 详情页 hero：数据求值留在本页（背景轮换 / 元信息 chip / 标签 / 人物 / 续播集 /
   /// 主操作），视觉交给共享的 [CollectionDetailHero]（与媒体服务器详情页同一套）。
   ///
@@ -2272,23 +2332,24 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     final ScrapeMetadata? meta = _scrapeMeta;
     final String? originalTitle =
         _canonicalWork?.originalTitle ?? meta?.originalTitle;
-    // 规范作品的标签 / 人物在下方有完整区块（人物表横滑、作品资料卡）；hero 再放
-    // 一份只会形成重复内容。旧 v68 资料没有规范详情宿主时才保留 hero 回退，
-    // 避免老库凭空丢信息。简介只在 hero 里展示一份（可展开、可选中划词）。
+    // 规范作品的人物在下方有完整区块（人物表横滑）；hero 再放一份只会形成重复
+    // 内容，没有规范作品时才在 hero 里出。标签 / 简介按字段回落旧 v68 资料
+    // （[_showLegacyHeroTags]、`overview ?? summary`）：本地索引给旧刮削过的合集补
+    // 建的占位作品没有这些字段，硬切到规范作品会让老库凭空丢资料（BUG-5418 审查）。
+    // 简介只在 hero 里展示一份（可展开、可选中划词）。
     final bool useLegacyHeroDetails = _canonicalWork == null;
     final bool started = _isEpisodeStarted(episode);
     final bool discPrimary = _discPrimaryKind == DiscPrimaryKind.playDisc;
     final DiscMenuUnavailableReason? discUnavailable = _isDiscEntry
         ? _discUnavailable
         : null;
-    final DiscRef? disc = preferredDisc(_discs);
     return CollectionDetailHero(
       backdrop: _heroBackdrop,
       backdropIndex: _heroBackdropIndex,
       cover: _heroCover,
       coverMaterial: ShelfCoverMaterial.glossyPoster,
       logo: _heroLogo,
-      title: _canonicalWork?.title ?? _name,
+      title: _workDisplayTitle,
       // 读屏与测试按合集名找 logo。
       semanticsName: _name,
       // 原名与合集名相同就不重复占一行（刮削回写后二者常常一致）。
@@ -2297,7 +2358,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       // 元信息 chip 行：观看进度恒在（不依赖刮削），年份/话数/评分/时长有刮削资料
       // 才逐项出现（缺的不占位、不写「未知」）。
       chips: _heroChips(meta),
-      tagNames: useLegacyHeroDetails
+      tagNames: _showLegacyHeroTags
           ? <String>[
               for (final ScrapeTag tag in _heroScrapeTags(meta)) tag.name,
             ]
@@ -2311,13 +2372,11 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
                 ),
             ]
           : const <CollectionHeroCredit>[],
-      summary: useLegacyHeroDetails ? meta?.summary : _canonicalWork?.overview,
-      // 原盘开不了菜单时，这一行写明原因（主按钮退回普通播放）；多盘时写主按钮
-      // 开的是哪一张。
+      summary: _canonicalWork?.overview ?? meta?.summary,
+      // 原盘开不了菜单时，这一行写明原因（主按钮退回普通播放）。多盘不再写「播放
+      // 原盘 · 盘名」：主按钮点了先弹选盘，开哪张由用户在弹窗里定。
       continueLabel: discUnavailable != null
           ? discMenuUnavailableText(discUnavailable)
-          : discPrimary && _discs.length > 1 && disc != null
-          ? '${t.video_disc_play}  ·  ${disc.label}'
           : '${t.collection_continue_progress(n: _continueEpisodeNumber)}  ·  '
                 '${_episodeDisplayTitle(episode)}',
       // 续播行已写明是哪一集，按钮只给动作：有进度「继续观看」、没看过「开始观看」。
@@ -2656,7 +2715,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
               separatorBuilder: (_, __) => SizedBox(width: tokens.spacing.card),
               itemBuilder: (BuildContext context, int index) {
                 final VideoMetadataExtraRow extra = extras[index];
-                final String? thumb = extra.thumbnailPath ?? extra.thumbnailUrl;
+                final String? thumb =
+                    rootRegistry.tryResolveNullable(extra.thumbnailPath) ??
+                    extra.thumbnailUrl;
                 return SizedBox(
                   width: 300,
                   child: FushiCard(
@@ -2696,11 +2757,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
                                 )
                               else
                                 const ColoredBox(color: Color(0x1FFFFFFF)),
-                              const Center(
-                                child: CircleAvatar(
-                                  child: FushiIcon(FushiIcons.play),
-                                ),
-                              ),
+                              const Center(child: FushiThumbnailPlayBadge()),
                             ],
                           ),
                         ),
@@ -2762,7 +2819,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           ),
         ),
       );
-    } on Object {
+    } on Object catch (error) {
+      // 在线预告片 / 花絮解析失败（视频已下架、网络到不了 YouTube…）是预期内的失败，
+      // 但原先吞掉异常、只弹「无法加载该视频」，反馈里查不到原因（aBGenWuGns）。
+      ErrorLogService.instance.logDiagnostic(
+        'MediaCollectionDetailPage.openWorkExtra',
+        '$url: $error',
+      );
       if (mounted) FushiToast.show(msg: t.video_load_failed_generic);
     }
   }
@@ -2971,7 +3034,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     return VideoSpecsInlineLine(
       service: widget.videoSpecs,
-      filePath: local?.videoPath,
+      filePath: rootRegistry.tryResolveNullable(local?.videoPath),
     );
   }
 
@@ -3192,7 +3255,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
                     onPressed: () => pick(_EpisodeMenuAction.openFileLocation),
                   ),
                 // 标记已看 / 未看：本地集写库，媒体服务器的远端集同步到服务器；其它远端
-                // 源没有这个协议（[CollectionRemoteContext.playedMark] 为 null）就不出。
+                // 源没有这个协议（[CollectionRemoteContext.playedMarkFor] 给 null）就不出。
                 if (_canMarkWatched(episode)) ...<DialogListAction>[
                   DialogListAction(
                     label: episode.completed
@@ -3350,7 +3413,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 这一集能不能手动标记：本地行总是可以；纯远端集要来源支持（媒体服务器）。
   bool _canMarkWatched(CollectionEpisodeSlot episode) =>
-      episode.local != null || widget.remote?.playedMark != null;
+      episode.local != null ||
+      (episode.remote != null &&
+          _remotePlayedMarkOf(episode.remote!.id) != null);
+
+  /// 远端集 [id] 所在来源的「已播放」协议；来源不支持时 null。
+  RemoteVideoPlayedMark? _remotePlayedMarkOf(String id) =>
+      widget.remote?.playedMarkFor?.call(id);
 
   /// 批量标记已看 / 未看，一次 [setVideosWatched]：本地行（含本地入库的媒体服务器
   /// 条目，顺带回写服务器）写库并盖同步戳；纯远端集与本地集在当前来源上的镜像经
@@ -3361,23 +3430,22 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     required bool watched,
   }) async {
     if (episodes.isEmpty) return;
-    final RemoteVideoPlayedMark? marker = widget.remote?.playedMark;
+    // 远端来源可以多个并存（反馈 k5Ey2AglAf）：每一集按它自己的来源标，来源不支持
+    // 「已播放」的远端集不进服务器回写。
+    final RoutedRemoteVideoPlayedMark marker = RoutedRemoteVideoPlayedMark(
+      _remotePlayedMarkOf,
+    );
     final List<String> localUids = <String>[
       for (final CollectionEpisodeSlot e in episodes)
         if (e.local != null) e.local!.bookUid,
     ];
     final List<String> remoteIds = <String>[
       for (final CollectionEpisodeSlot e in episodes)
-        if (e.local == null && e.remote != null)
-          e.remote!.id
-        else if (marker != null && e.remoteMirror != null)
-          e.remoteMirror!.id,
+        if ((e.local == null ? e.remote : e.remoteMirror)?.id
+            case final String id when marker.supports(id))
+          id,
     ];
-    // No container only in widget tests (see [_downloadsAvailable]): nobody
-    // listens to the marks there.
-    final LibraryFinishTracking tracking =
-        _maybeProviderContainer()?.read(appProvider).libraryFinishTracking ??
-        LibraryFinishTracking.none;
+    final LibraryFinishTracking tracking = _app.libraryFinishTracking;
     final WatchedMarkResult result;
     try {
       result = await setVideosWatched(
@@ -3566,7 +3634,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     if (local == null) return;
     final bool revealed = await revealFirstOf(
       localVideoFileCandidates(
-        videoPath: local.videoPath,
+        videoPath: rootRegistry.localPathOrEmpty(local.videoPath),
         playlistJson: local.playlistJson,
       ),
     );
@@ -3605,11 +3673,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       context,
       title: t.video_watch_progress_clear,
       message: t.library_progress_reset_video_message,
-      // 容器缺席（不挂 ProviderScope 的 widget 测试）按「追踪关」处理：只是少一行
-      // 「追踪站点进度不回退」的说明，与 [_downloadsAvailable] 同一容忍约定。
-      trackingOn:
-          _maybeProviderContainer()?.read(appProvider).isMediaTrackingOn ??
-          false,
+      trackingOn: _app.isMediaTrackingOn,
       itemTitle: local.title,
     );
     if (records == null || !mounted) return;
@@ -3645,7 +3709,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 规格是**文件级**事实，所以入口挂在集上而不是作品上——同一合集里各集的分辨率、
   /// 音轨完全可以不同，作品级摆一份规格是在骗人。
   Future<void> _showEpisodeMediaInfo(CollectionEpisodeSlot episode) async {
-    final String? path = episode.local?.videoPath;
+    final String? path = rootRegistry.tryResolveNullable(
+      episode.local?.videoPath,
+    );
     if (path == null || path.isEmpty) return;
     await showAppDialog<void>(
       context: context,
@@ -3677,6 +3743,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       case _CollectionManageAction.resetCover:
         await _resetCover();
         return;
+      case _CollectionManageAction.banner:
+        final bool changed =
+            await widget.onPickBanner?.call(_collection) ?? false;
+        if (!changed || !mounted) return;
+        widget.onChanged();
+        await _reload();
+        return;
       case _CollectionManageAction.rescrape:
         await widget.onRescrapeCollection?.call(_collection);
         if (mounted) await _reload();
@@ -3690,6 +3763,15 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         return;
       case _CollectionManageAction.subtitles:
         await _fetchCollectionSubtitles();
+        return;
+      case _CollectionManageAction.fillSubtitles:
+        await showLibrarySubtitleFillSheet(
+          context: context,
+          controller: librarySubtitleFillController(
+            ProviderScope.containerOf(context, listen: false).read(appProvider),
+          ),
+          bookUids: <String>[for (final VideoBookRow m in _members) m.bookUid],
+        );
         return;
       case _CollectionManageAction.generateJaSubtitles:
         await _generateSeasonJaSubtitles();
@@ -3801,15 +3883,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
             context,
             MediaQuery.sizeOf(context).width,
           ))
-        FushiIconButtonControl(
+        FushiIconButton(
           key: const ValueKey<String>('collection-detail-layout-toggle'),
           tooltip: _posterLayout
               ? t.video_detail_layout_two_pane
               : t.video_detail_layout_poster,
-          icon: FushiIcon(
-            _posterLayout ? FushiIcons.viewColumn : FushiIcons.viewAgenda,
-          ),
-          onPressed: () => unawaited(_togglePosterLayout()),
+          icon: _posterLayout ? FushiIcons.viewColumn : FushiIcons.viewAgenda,
+          onTap: () => unawaited(_togglePosterLayout()),
         ),
       _buildSortMenu(),
       // 管理动作默认全部平铺，页头放不下才从最低优先级起收进「⋯」
@@ -3850,11 +3930,18 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           FushiIcons.imageSearch,
           t.video_cover_online_search,
         ),
-      if (_collection.coverPath?.isNotEmpty ?? false)
+      if (rootRegistry.tryResolveNullable(_collection.coverPath)?.isNotEmpty ??
+          false)
         action(
           _CollectionManageAction.resetCover,
           FushiIcons.undo,
           t.collection_cover_reset,
+        ),
+      if (widget.onPickBanner != null)
+        action(
+          _CollectionManageAction.banner,
+          FushiIcons.image,
+          t.media_banner_action,
         ),
       // 重刮入口只在库页注入了 controller 时存在（详情页不自造 controller）。
       if (widget.onRescrapeCollection != null)
@@ -3882,6 +3969,14 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         _CollectionManageAction.subtitles,
         FushiIcons.subtitles,
         t.video_jimaku_batch_title,
+        enabled: _members.isNotEmpty,
+      ),
+      // 补齐字幕：逐集按语言判缺 → 内封 → OCR → 下载（原盘重定时）→ 本机生成，
+      // 只动缺字幕的集（与 `fushi_cli video sub-fill` 同一个编排）。
+      action(
+        _CollectionManageAction.fillSubtitles,
+        FushiIcons.subtitles,
+        t.video_subtitle_fill_title,
         enabled: _members.isNotEmpty,
       ),
       // 整季生成日语字幕（ASR + 可选 AI 校对）：要本机视频文件与本机 ONNX 运行时；
@@ -4015,6 +4110,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
             key: collectionTagEntryKey(widget.collection.id),
           );
           return MediaLinksSection(
+            remoteVideoSources: mediaLinkRemoteVideoSources(ref: ref),
             database: widget.database,
             self: self,
             onOpen: (MediaLinkEntry e) =>
@@ -4061,11 +4157,10 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     final DiscMenuUnavailableReason? discUnavailable = _isDiscEntry
         ? _discUnavailable
         : null;
-    final DiscRef? disc = preferredDisc(_discs);
     // 「接着看」卡（附栏）：只在主操作是播剧集时出；光盘入口仍走续播行文案。
     final bool upNext = !discPrimary && discUnavailable == null;
     return VideoPosterDetailHero(
-      title: work?.title ?? _name,
+      title: _workDisplayTitle,
       mediaType: work?.mediaType,
       status: work?.status,
       originalTitle: originalTitle == _name ? null : originalTitle,
@@ -4080,10 +4175,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       // 重复一行「继续看 第 N 集」。
       continueLabel: discUnavailable != null
           ? discMenuUnavailableText(discUnavailable)
-          : discPrimary && _discs.length > 1 && disc != null
-          ? '${t.video_disc_play}  ·  ${disc.label}'
           : null,
-      summary: useLegacyHeroDetails ? meta?.summary : work.overview,
+      summary: work?.overview ?? meta?.summary,
       primaryAction: MediaDetailPrimaryButton(
         icon: discPrimary ? FushiIcons.toc : FushiIcons.play,
         label: discPrimary
@@ -4229,7 +4322,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     required bool useLegacyHeroDetails,
     required ScrapeMetadata? meta,
   }) {
-    final List<String> tagNames = useLegacyHeroDetails
+    final List<String> tagNames = _showLegacyHeroTags
         ? <String>[for (final ScrapeTag tag in _heroScrapeTags(meta)) tag.name]
         : const <String>[];
     final List<CollectionHeroCredit> credits = useLegacyHeroDetails
@@ -4404,11 +4497,13 @@ enum _CollectionManageAction {
   setCover,
   setCoverOnline,
   resetCover,
+  banner,
   rescrape,
   tmdbOrdering,
   tmdbOrderingOnHost,
   sortBySeason,
   subtitles,
+  fillSubtitles,
   generateJaSubtitles,
   renameEpisodes,
   downloadRemote,

@@ -17,7 +17,6 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/bluray/bluray_probe.dart';
@@ -25,7 +24,8 @@ import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show videoMemberPresencePath;
-import 'package:fushi/src/models/app_model.dart' show appProvider;
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 同时在跑的 ffprobe 进程数上限。
 ///
@@ -51,25 +51,6 @@ const int kVideoSpecsQueueCapacity = 256;
 /// 再加一轮必然超时的探测。冷却足够长到让当前那阵忙碌过去，又足够短到用户滚一会
 /// 儿列表回来就会重试。
 const Duration kVideoSpecsProbeRetryCooldown = Duration(seconds: 90);
-
-/// 取服务实例。生命周期归 `AppModel`（那里懒建、db 关闭时销毁）。
-///
-/// **必须是普通 [Provider]，不能是 `ChangeNotifierProvider`**：后者会给它返回的
-/// notifier 注册 `onDispose(notifier.dispose)`，也就是说 provider 一旦重算，上一次
-/// 的返回值就被 dispose。而这里返回的是 AppModel 持有并复用的那一个实例——它会被
-/// 就地打死，AppModel 毫不知情、继续把这个死实例发给所有人（`_disposed` 让全部探测
-/// 短路，重算时的 `addListener` 还会直接抛断言）。
-///
-/// 触发条件一点也不罕见：`appProvider` 本身是 `ChangeNotifierProvider<AppModel>`，
-/// riverpod 对 ChangeNotifier 恒判 `updateShouldNotify = true`，于是**每一次**
-/// `AppModel.notifyListeners()`（写设置、扫描、播放进度…）都会让本 provider 重算。
-/// 机制由 `test/media/video/video_specs_provider_lifecycle_test.dart` 钉住。
-///
-/// 消费方拿到实例后用 `ListenableBuilder` 订阅变化——重建面照样收敛在角标子树，
-/// 服务通知频率高（滚一屏几十次），绝不能经 AppModel 的 `notifyListeners` 转发。
-final videoSpecsProvider = Provider<VideoSpecsService>(
-  (ref) => ref.watch(appProvider).videoSpecsService,
-);
 
 /// 规格探测器的签名：给一个本地路径，返回探测结论。
 typedef VideoSpecsProbe = Future<VideoProbeFacts> Function(String path);
@@ -176,7 +157,7 @@ class VideoSpecsService extends ChangeNotifier {
     // 「这批没读到」，而不是把异常抛进 zone。
     Map<String, VideoFileSpecRow> rows = const <String, VideoFileSpecRow>{};
     try {
-      rows = await _db.videoFileSpecsByPath(unknown);
+      rows = await videoFileSpecsByLocalPath(_db, unknown);
     } catch (e) {
       debugPrint('[VideoSpecsService] prime read failed: $e');
     }
@@ -214,7 +195,7 @@ class VideoSpecsService extends ChangeNotifier {
 
     VideoFileSpecRow? row;
     try {
-      row = await _db.videoFileSpec(filePath);
+      row = await _db.videoFileSpec(rootRegistry.toStored(filePath));
     } catch (e) {
       // 与 prime() 同理：db 可能已在别处被关掉，安静退化成「没缓存」去现探。
       debugPrint('[VideoSpecsService] resolve read failed for "$filePath": $e');
@@ -366,7 +347,7 @@ class VideoSpecsService extends ChangeNotifier {
     // 文件被删/被替换：连「上次没探成」的冷却一起作废，换了内容就该立刻能重探。
     _retryAfter.remove(filePath);
     try {
-      await _db.deleteVideoFileSpec(filePath);
+      await _db.deleteVideoFileSpec(rootRegistry.toStored(filePath));
     } catch (e) {
       // 与 prime()/resolve() 同理：db 可能已在别处被关掉。内存缓存已经清了，
       // 库里那行过期就过期，失效判据（大小+修改时刻+字段集版本）下次会兜住。
@@ -441,7 +422,7 @@ class VideoSpecsService extends ChangeNotifier {
   Future<bool> _rowIsFresh(VideoFileSpecRow row) async {
     if (row.probeVersion != kVideoProbeFieldSetVersion) return false;
     final FileStat stat = await FileStat.stat(
-      videoMemberPresencePath(row.filePath),
+      videoMemberPresencePath(rootRegistry.localPathOrEmpty(row.filePath)),
     );
     if (stat.type == FileSystemEntityType.notFound) return false;
     return stat.size == row.fileSizeBytes &&
@@ -515,7 +496,7 @@ VideoFileSpecsCompanion videoFileSpecCompanion({
 }) {
   final VideoStreamFacts? video = facts.video;
   return VideoFileSpecsCompanion.insert(
-    filePath: filePath,
+    filePath: rootRegistry.toStored(filePath),
     fileSizeBytes: fileSizeBytes,
     fileModifiedAt: fileModifiedAt,
     probedAt: (now ?? DateTime.now()).millisecondsSinceEpoch,

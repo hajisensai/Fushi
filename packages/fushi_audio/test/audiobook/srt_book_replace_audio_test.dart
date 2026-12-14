@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:fushi_audio/src/audiobook/audiobook_model.dart';
+import 'package:fushi_audio/src/audiobook/audiobook_repository.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_storage.dart';
 import 'package:fushi_audio/src/audiobook/srt_book_model.dart';
 import 'package:fushi_audio/src/audiobook/srt_book_repository.dart';
@@ -18,8 +21,6 @@ void main() {
 
   setUp(() async {
     docsDir = await Directory.systemTemp.createTemp('fushi_replace_audio_');
-    // ensurePersistDir/deletePersistDir 经 getApplicationDocumentsDirectory()
-    // 解析持久根，测试把它指向临时目录。
     // 持久根直接经 fushi_audio 的装配点指向临时目录（本包纯 Dart，不再经
     // path_provider method channel）。
     AudiobookStorage.documentsRootResolver = () async => docsDir;
@@ -145,5 +146,100 @@ void main() {
       () => repo.replaceAudio(uid: 'missing', pickedPaths: <String>[src.path]),
       throwsStateError,
     );
+  });
+
+  test('BUG-5812：换音频只写音频两列，本机解析不了的字幕 / 封面路径原样', () async {
+    final SrtBookRepository repo = SrtBookRepository(db);
+    await seedBook(repo);
+    // 来源 999 本机没有登记：读出的模型里这两列是「没有」。
+    final StoredPath srt = StoredPath.inSource(999, 'Demo/demo.srt');
+    final StoredPath cover = StoredPath.inSource(999, 'Demo/cover.jpg');
+    await db.patchSrtBook(
+      'srtbook_1',
+      SrtBooksCompanion(srtPath: Value(srt), coverPath: Value(cover)),
+    );
+    final File src = File(p.join(docsDir.path, 'n.mp3'))
+      ..writeAsStringSync('n');
+
+    await repo.replaceAudio(uid: 'srtbook_1', pickedPaths: <String>[src.path]);
+
+    final SrtBookRow row = (await db.getSrtBookByUid('srtbook_1'))!;
+    expect(row.srtPath, srt);
+    expect(row.coverPath, cover);
+    expect((await repo.findByUid('srtbook_1'))!.audioPaths, hasLength(1));
+  });
+
+  group('同一身份的两份音频登记一起写（v183 I1）', () {
+    const String bookKey = 'epub-mirror';
+
+    Future<List<String>> pick(String name) async {
+      final Directory dir = Directory(p.join(docsDir.path, name))
+        ..createSync(recursive: true);
+      return <String>[
+        (File(p.join(dir.path, '01.mp3'))..writeAsStringSync('$name-1')).path,
+      ];
+    }
+
+    Future<void> seedAudiobookRow(List<String> audio) async {
+      final AudiobookRepository abRepo = AudiobookRepository(db);
+      await abRepo.replaceAlignment(
+        bookKey: bookKey,
+        format: 'srt',
+        path: rootRegistry.toStored('/src/align.srt'),
+      );
+      await abRepo.replaceAudio(bookKey: bookKey, audioPaths: audio);
+    }
+
+    test('配对行换音频：同一身份的 audiobooks 行跟着换成同一组', () async {
+      await seedAudiobookRow(await pick('old'));
+      final SrtBookRepository repo = SrtBookRepository(db);
+      await repo.save(
+        SrtBook()
+          ..uid = 'srtbook_epub_$bookKey'
+          ..title = 'Paired'
+          ..srtPath = '/src/align.srt'
+          ..importedAt = 1
+          ..bookKey = bookKey,
+      );
+
+      final List<String> persisted = await repo.replaceAudio(
+        uid: 'srtbook_epub_$bookKey',
+        pickedPaths: await pick('new'),
+      );
+
+      final Audiobook? ab = await AudiobookRepository(
+        db,
+      ).registrationForBook(bookKey);
+      expect(
+        ab!.audioPaths,
+        persisted,
+        reason: '会话按身份读 audiobooks 行：只改配对行等于没换',
+      );
+      expect(ab.alignmentPath, '/src/align.srt');
+    });
+
+    test('正文恰是这本书的独立字幕书换音频：不碰别的身份的 audiobooks 行', () async {
+      final List<String> abAudio = await pick('ab');
+      await seedAudiobookRow(abAudio);
+      final SrtBookRepository repo = SrtBookRepository(db);
+      await repo.save(
+        SrtBook()
+          ..uid = 'srtbook_standalone_body'
+          ..title = 'Standalone'
+          ..srtPath = '/src/solo.srt'
+          ..importedAt = 1
+          ..bookKey = bookKey,
+      );
+
+      await repo.replaceAudio(
+        uid: 'srtbook_standalone_body',
+        pickedPaths: await pick('solo'),
+      );
+
+      final Audiobook? ab = await AudiobookRepository(
+        db,
+      ).registrationForBook(bookKey);
+      expect(ab!.audioPaths, abAudio);
+    });
   });
 }

@@ -30,10 +30,10 @@
 // 展开成 RGB 后按真亮度算（旧 `package:image` 的单通道像素 g/b 读作 0，灰度封面只取到 0.299×亮度，
 // 与同一张图的彩色版本比不上）。
 
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 比对网格边长。
 const int kCoverCompareGrid = 32;
@@ -102,4 +102,6 @@ CoverSimilarity? compareCoverBytes(Uint8List local, Uint8List remote) {
 Future<CoverSimilarity?> compareCoverBytesInBackground(
   Uint8List local,
   Uint8List remote,
-) => Isolate.run<CoverSimilarity?>(() => compareCoverBytes(local, remote));
+) => runIsolateWithRoots<CoverSimilarity?>(
+  () => compareCoverBytes(local, remote),
+);

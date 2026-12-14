@@ -7,7 +7,7 @@
 //        │ onGalLookupHit(整行台词, 字符下标, 字形矩形, 视口尺寸)
 //        ▼
 //   本控制器 ── 走 app 既有查词链（GlobalLookupController.lookupText →
-//        │       AppModel.searchDictionary → 离屏 WebView2 popup.html）
+//        │       DictionaryLookupService.lookup → 离屏 WebView2 popup.html）
 //        │ galLookupPresent(seq, anchor, card/view size)
 //        ▼
 //   runner → 透明 WebView2 composition HWND 贴住游戏客户区
@@ -36,6 +36,7 @@ import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
 import 'package:fushi/src/mining/galgame_window_gif.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
@@ -847,7 +848,7 @@ class GalIngameLookupController {
     try {
       await _forwardInput(input, generation, route);
       if (!done.isCompleted) done.complete();
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       glog(
         'gal-ingame: input kind=${input.kind} EXCEPTION $error\n$stackTrace',
       );
@@ -1022,7 +1023,7 @@ class GalIngameLookupController {
           '-> ${result.error ?? (result.explicitOk ? "ok" : "malformed_reply")}',
         );
       }
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       // release 位于 capture 的 finally；它绝不能用恢复异常覆盖“已成功采到的像素”，
       // 更不能让 acquire 失败被 GIF 的普通 fail-open 路径吞掉。记录后尽力发普通
       // dismiss 清掉 native suppress；下一次查询仍可按正常 full present 重建卡片。
@@ -1068,13 +1069,9 @@ class GalIngameLookupController {
     }
     final AppModel? model = _appModel;
     if (model == null) return false;
-    // best-effort：App 尚未初始化完时 prefsRepo 是 late 字段，读它会抛
-    // 读不到就按默认「关」处理——绝不因为读偏好失败把 galgame 会话本身带崩。
-    try {
-      return model.galIngameLookupEnabled;
-    } catch (_) {
-      return PreferencesRepository.galIngameLookupEnabledDefault;
-    }
+    // galgame 会话只在 AppModel 初始化完成后由界面发起，偏好已装载：直接读用户设置，
+    // 不靠异常问「装载了没有」再给默认（BUG-207 一类）。
+    return model.prefsRepo.galIngameLookupEnabled;
   }
 
   Future<void> _syncEnabled() async {
@@ -1296,6 +1293,7 @@ class GalIngameLookupController {
       return GlobalLookupController.instance.lookupText(
         query,
         sentence: hit.line,
+        hostModule: ModuleId.games,
         miningHandler: _miningResolver?.call(
           hit.line,
           textGeneration: hit.textGeneration > 0 ? hit.textGeneration : null,
@@ -1575,7 +1573,7 @@ class GalIngameLookupController {
           } else {
             _providerAdmission = false;
             if (requireNativeAck) {
-              throw StateError(
+              throw GalLookupDismissUnacknowledged(
                 'native lookup dismiss was not acknowledged: '
                 '${result.error ?? "malformed_reply"}',
               );
@@ -1599,7 +1597,9 @@ class GalIngameLookupController {
           'gal-ingame: defer dismiss seq=${dismiss.seq} until capture release',
         );
         if (requireNativeAck) {
-          throw StateError('native lookup dismiss is deferred for capture');
+          throw const GalLookupDismissUnacknowledged(
+            'native lookup dismiss is deferred for capture',
+          );
         }
       }
     } finally {
@@ -1770,3 +1770,14 @@ class _GalIngameCaptureLease implements GalHookCaptureLease {
 /// 卡片与被点字形之间的间距（primaryLayer px）。与覆盖窗 `computeFrameRect` 的
 /// `popupPadding` 同量级，仅用于「hook 没报视口」的退化分支。
 const int _kCardGap = 4;
+
+/// 严格退役（`requireNativeAck`）时原生浮窗没确认这次 dismiss：回包不是 ok，或截图静默窗内
+/// dismiss 被推迟。运行期状态（原生一侧此刻不收），不是编程错误：调用方按失败处理、下次边沿重试。
+final class GalLookupDismissUnacknowledged implements Exception {
+  const GalLookupDismissUnacknowledged(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'GalLookupDismissUnacknowledged: $message';
+}

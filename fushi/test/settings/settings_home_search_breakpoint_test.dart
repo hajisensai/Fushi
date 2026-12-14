@@ -13,7 +13,6 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_home_page.dart';
 import 'package:fushi/src/settings/settings_search.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -21,9 +20,13 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _SearchTestAppModel extends AppModel {
-  _SearchTestAppModel() : super(testPlatformServices());
+  _SearchTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -35,6 +38,19 @@ class _SearchTestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SearchTestAppModelPrefs
+            ? prefsRepo
+            : _SearchTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SearchTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SearchTestAppModelPrefs extends PreferencesRepository {
+  _SearchTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;
@@ -60,7 +76,9 @@ Future<AppModel> _buildAppModel(String designSystem) async {
   return _SearchTestAppModel()
     ..themeNotifier = notifier
     ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tempDir)
-    ..wireDatabaseForTesting(db);
+    ..wireDatabaseForTesting(db)
+    // 书库根目录（生产由 initialise 定）：设置页的广告拦截规则目录从它派生。
+    ..wireAppDirectoryForTesting(tempDir);
 }
 
 void main() {
@@ -72,16 +90,8 @@ void main() {
 
   // 双栏门槛钉在设置页自身宽度（不是窗口宽度）的 600dp：11 寸平板竖屏 711dp、
   // 640dp 这类 600~719 宽度必须一级直接双栏（旧门槛 720 在这里是单列）；599 仍单列。
-  // 左栏宽按分支各自的契约：MD3 / 玻璃定宽 240，Cupertino 按
-  // [supportingPaneWidthForLayout]（600 宽时 280，右详情 320）。Cupertino 是隐藏
-  // 设计系统（偏好只认 auto / material / glass，见
-  // ThemeNotifier.normalizeDesignSystemPreference），这里在 MD3 主题上直接挂
-  // [FushiDesignSystemTheme] 进 SettingsHomePage 的 Cupertino 分支。
-  for (final String designSystem in <String>[
-    'material',
-    'glass',
-    'cupertino',
-  ]) {
+  // 左栏宽：MD3 / 玻璃都定宽 240。
+  for (final String designSystem in <String>['material', 'glass']) {
     // 期望写成字面量而不是拿常量反推：门槛被改回 720 时 600/640/711 必须红。
     for (final (double width, bool twoPane) in <(double, bool)>[
       (599, false),
@@ -94,9 +104,7 @@ void main() {
         WidgetTester tester,
       ) async {
         final AppModel model = (await tester.runAsync<AppModel>(
-          () => _buildAppModel(
-            designSystem == 'cupertino' ? 'material' : designSystem,
-          ),
+          () => _buildAppModel(designSystem),
         ))!;
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(900, 1000);
@@ -117,11 +125,6 @@ void main() {
               child: MaterialApp(
                 theme: baseTheme.copyWith(
                   splashFactory: NoSplash.splashFactory,
-                  extensions: <ThemeExtension<dynamic>>[
-                    ...baseTheme.extensions.values.cast(),
-                    if (designSystem == 'cupertino')
-                      const FushiDesignSystemTheme(FushiDesignSystem.cupertino),
-                  ],
                 ),
                 home: Scaffold(
                   body: Align(
@@ -139,10 +142,6 @@ void main() {
         await tester.pumpAndSettle();
         final Finder home = find.byType(SettingsHomePage);
         expect(tester.getSize(home).width, width);
-        expect(
-          isCupertinoPlatform(tester.element(home)),
-          designSystem == 'cupertino',
-        );
         final Finder split = find.byType(MaterialSupportingPaneLayout);
         if (!twoPane) {
           expect(split, findsNothing);
@@ -153,9 +152,7 @@ void main() {
           final Finder supporting = find
               .descendant(of: split, matching: find.byType(SizedBox))
               .first;
-          final double expectedSupporting = designSystem == 'cupertino'
-              ? supportingPaneWidthForLayout(width)
-              : 240;
+          const double expectedSupporting = 240;
           expect(tester.getSize(supporting).width, expectedSupporting);
           expect(
             width - expectedSupporting,

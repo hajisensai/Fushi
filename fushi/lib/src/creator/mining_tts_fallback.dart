@@ -15,8 +15,8 @@ library;
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/pref_store.dart';
-import 'package:fushi_engine/mining/immersion_mining_request.dart'
-    show immersionMiningAudioExtension;
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
@@ -274,7 +274,13 @@ MiningTtsVoiceSource miningTtsVoiceSourceOf(TtsServices services) =>
 
 /// 单词音频 TTS 兜底**念什么字**：查词播放与制卡兜底共用这一处取词口径。
 ///
-/// 默认念读音（空则词头）。词头 / 读音里带替换写法（斜杠：英语习惯表达词典的
+/// 读音是**假名 / 谚文**（[phoneticScriptLanguageOf] 非 null）时念读音，否则念词头。
+/// 日语 / 韩语词典的读音是给汉字 / 汉字词标的表音写法，念它能避开 TTS 把汉字读错
+/// （生 = せい / なま）；而中文词典的读音是拼音 / 注音 / 粤拼、别的语言是 IPA / 罗马字，
+/// 那是给人看的转写，TTS 拿到 `qiǎng` 只会照拉丁字母念，必须念词头（搶）才对
+/// （BUG-5945）。读音空时同样念词头。
+///
+/// 词头 / 读音里带替换写法（斜杠：英语习惯表达词典的
 /// `quite a/the something`、`instead of somebody/something`）时，TTS 会把斜杠连同
 /// 两侧的备选一起念出来（「quite a slash the something」，反馈 WJFhjUGaTn）——这时
 /// 改念查词命中的**原文**（[matched]，即句子里实际出现的那个写法，如 `quite some`）。
@@ -286,7 +292,9 @@ String wordAudioTtsText({
   required String reading,
   String matched = '',
 }) {
-  final String headword = reading.isNotEmpty ? reading : expression;
+  final String headword = phoneticScriptLanguageOf(reading) != null
+      ? reading
+      : expression;
   final String source = matched.trim();
   if (source.isEmpty) return headword;
   if (!_hasAlternateSlash(headword) || _hasAlternateSlash(source)) {
@@ -341,13 +349,17 @@ Future<String?> _ffmpegRetempo({
 ///   [WordAudioUnavailable]，**不回退系统语音**。
 ///
 /// [tempo]：倍速（变速不变调）。null / 1.0 原样返回合成产物；否则经 [retempo]
-/// （ffmpeg atempo）另写一份 `<原名>_x<倍速>.<制卡音频扩展名>` 返回——三条播放
+/// （ffmpeg atempo）另写一份 `<原名>_x<倍速>.<[audioFormat] 的扩展名>` 返回——三条播放
 /// 后端（弹窗 `<audio>` / Android 原生 / 桌面 just_audio）与 Anki 卡片因此拿到同一份
 /// 已变速的文件，不必各自实现倍速。变速失败（ffmpeg 缺失 / 编码失败，已记日志）时
 /// 退回原速产物：发音照常可用，只是没变速。
+///
+/// [audioFormat]：变速产物的编码格式——它会进卡片，与句子音频同一个用户选择（AAC /
+/// MP3，拍板 KVaud-OVEf），调用方传 `prefs.miningAudioFormat`（已按本机编码器落实）。
 Future<File?> synthesizeMiningTtsFallback({
   required String text,
   required MiningTtsFallbackVoice choice,
+  required SentenceAudioFormat audioFormat,
   required Directory outputDir,
   required SystemTtsToFile systemTts,
   required MiningTtsVoiceSource Function() voices,
@@ -370,7 +382,7 @@ Future<File?> synthesizeMiningTtsFallback({
     p.join(
       p.dirname(source.path),
       '${name}_x${tempo.toStringAsFixed(2)}.'
-      '${immersionMiningAudioExtension()}',
+      '${audioFormat.extension}',
     ),
   );
   // 预设产物按缓存键命名（同名 = 同词同音色），已变速过的直接复用；系统语音沿用

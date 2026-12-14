@@ -16,7 +16,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_h
     show VideoSubtitleJobParams, kVideoSubtitleJobKind;
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/ctl/admin_client.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// admin 代理前缀。
 const String kHostProxy = '/api/admin/host';
@@ -624,12 +624,11 @@ CtlHostRequest? parseCtlHostAction(
 /// `jobs submit|get|result`：互联通用任务协议（host_job_routes.dart），多请求。
 ///
 /// 返回 null 表示不是本函数负责的 jobs 子动作（`jobs ls|rm` 走 admin 自己的接口）。
-Future<int>? runCtlJobsAction(
+Future<ExitCode>? runCtlJobsAction(
   AdminClient client,
   ArgResults command, {
-  required StringSink out,
-  required StringSink err,
-  required int Function(AdminApiException ex) exitCodeFor,
+  required CommandIo io,
+  required ExitCode Function(AdminApiException ex) exitCodeFor,
   Duration pollInterval = const Duration(seconds: 2),
 }) {
   final List<String> rest = command.rest;
@@ -643,40 +642,38 @@ Future<int>? runCtlJobsAction(
         client,
         command,
         args,
-        out: out,
-        err: err,
+        io: io,
         exitCodeFor: exitCodeFor,
         poll: pollInterval,
       );
     case 'get' when args.isNotEmpty:
-      return _guard(err, exitCodeFor, () async {
+      return _guard(io, exitCodeFor, () async {
         final Object? r = await client.get(
           '$kHostProxy/jobs/${Uri.encodeComponent(args.first)}',
         );
-        out.writeln(const JsonEncoder.withIndent('  ').convert(r));
-        return 0;
+        io.writeJson(r);
+        return kExitOk;
       });
     case 'result' when args.isNotEmpty:
-      return _guard(err, exitCodeFor, () async {
+      return _guard(io, exitCodeFor, () async {
         final String name = args.length > 1
             ? '/${Uri.encodeComponent(args[1])}'
             : '';
         final Object? r = await client.get(
           '$kHostProxy/jobs/${Uri.encodeComponent(args.first)}/result$name',
         );
-        return _writeResult(r, command['out'] as String?, out);
+        return _writeResult(r, command['out'] as String?, io);
       });
   }
   return null;
 }
 
-Future<int> _submitJob(
+Future<ExitCode> _submitJob(
   AdminClient client,
   ArgResults command,
   List<String> args, {
-  required StringSink out,
-  required StringSink err,
-  required int Function(AdminApiException ex) exitCodeFor,
+  required CommandIo io,
+  required ExitCode Function(AdminApiException ex) exitCodeFor,
   required Duration poll,
 }) async {
   if (args.isNotEmpty && args.first == kVideoSubtitleJobKind) {
@@ -684,33 +681,34 @@ Future<int> _submitJob(
       client,
       command,
       args.sublist(1),
-      out: out,
-      err: err,
+      io: io,
       exitCodeFor: exitCodeFor,
       poll: poll,
     );
   }
   if (args.length < 2 || args.first != 'asr') {
-    err.writeln(
+    io.err.writeln(
       tr(
         '用法: fushi_server ctl jobs submit asr <音频> [-l ja] [-o x.srt] [--wait]',
         'Usage: fushi_server ctl jobs submit asr <audio> [-l ja] [-o x.srt] [--wait]',
       ),
     );
-    err.writeln(
+    return io.fail(
+      kExitUsage,
       tr(
         '      fushi_server ctl jobs submit video_subtitle [<视频>] [--video-id id | --collection-id n] [--no-ai] …',
         '      fushi_server ctl jobs submit video_subtitle [<video>] [--video-id id | --collection-id n] [--no-ai] …',
       ),
     );
-    return 64;
   }
   final File audio = File(args[1]);
   if (!audio.existsSync()) {
-    err.writeln(tr('找不到文件: ${audio.path}', 'File not found: ${audio.path}'));
-    return 66;
+    return io.fail(
+      kExitNoInput,
+      tr('找不到文件: ${audio.path}', 'File not found: ${audio.path}'),
+    );
   }
-  return _guard(err, exitCodeFor, () async {
+  return _guard(io, exitCodeFor, () async {
     final Object? created = await client.post(
       '$kHostProxy/jobs',
       body: <String, Object?>{
@@ -738,36 +736,36 @@ Future<int> _submitJob(
       );
     }
     final String base = '$kHostProxy/jobs/${Uri.encodeComponent(id)}';
-    err.writeln(
+    io.err.writeln(
       tr('任务 $id：上传 ${audio.path}…', 'Job $id: uploading ${audio.path}…'),
     );
     await client.sendFile('PUT', '$base/input/audio', file: audio);
     await client.post('$base/start');
     final bool wait = command['wait'] as bool || command['out'] != null;
     if (!wait) {
-      out.writeln(id);
-      return 0;
+      io.out.writeln(id);
+      return kExitOk;
     }
     while (true) {
       final Object? job = await client.get(base);
       final String state = job is Map ? '${job['state']}' : '?';
       final Object? progress = job is Map ? job['progress'] : null;
-      err.write(
+      io.err.write(
         '\r$id  $state  ${progress is num ? '${(progress * 100).toStringAsFixed(1)}%' : ''}   ',
       );
       if (state == 'done') {
-        err.writeln();
+        io.err.writeln();
         final Object? result = await client.get('$base/result');
-        return _writeResult(result, command['out'] as String?, out);
+        return _writeResult(result, command['out'] as String?, io);
       }
       if (state == 'error' || state == 'cancelled') {
-        err.writeln(
+        return io.fail(
+          kExitFailure,
           tr(
             '\n任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
             '\nJob $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
           ),
         );
-        return 1;
       }
       await Future<void>.delayed(poll);
     }
@@ -778,19 +776,20 @@ Future<int> _submitJob(
 /// 解析，这边先在本地校一遍，拼错的选项不用等上传完才 400）。给了视频文件就上传
 /// （输入名保留原文件名：管线缓存按文件名 + 字节数认，重提交才能续上）；否则按
 /// `--video-id` / `--collection-id` 处理 host 库里的视频。
-Future<int> _submitVideoSubtitleJob(
+Future<ExitCode> _submitVideoSubtitleJob(
   AdminClient client,
   ArgResults command,
   List<String> args, {
-  required StringSink out,
-  required StringSink err,
-  required int Function(AdminApiException ex) exitCodeFor,
+  required CommandIo io,
+  required ExitCode Function(AdminApiException ex) exitCodeFor,
   required Duration poll,
 }) async {
   final File? video = args.isEmpty ? null : File(args.first);
   if (video != null && !video.existsSync()) {
-    err.writeln(tr('找不到文件: ${video.path}', 'File not found: ${video.path}'));
-    return 66;
+    return io.fail(
+      kExitNoInput,
+      tr('找不到文件: ${video.path}', 'File not found: ${video.path}'),
+    );
   }
   final Map<String, Object?> params = <String, Object?>{
     if (command['video-id'] != null) 'videoId': command['video-id'],
@@ -810,21 +809,20 @@ Future<int> _submitVideoSubtitleJob(
   if (video == null &&
       command['video-id'] == null &&
       command['collection-id'] == null) {
-    err.writeln(
+    return io.fail(
+      kExitUsage,
       tr(
         '用法: fushi_server ctl jobs submit video_subtitle <视频> | --video-id <id> | --collection-id <n> …',
         'Usage: fushi_server ctl jobs submit video_subtitle <video> | --video-id <id> | --collection-id <n> …',
       ),
     );
-    return 64;
   }
   try {
     VideoSubtitleJobParams.parse(params);
   } on FormatException catch (e) {
-    err.writeln(e.message);
-    return 64;
+    return io.fail(kExitUsage, e.message);
   }
-  return _guard(err, exitCodeFor, () async {
+  return _guard(io, exitCodeFor, () async {
     final Object? created = await client.post(
       '$kHostProxy/jobs',
       body: <String, Object?>{'kind': kVideoSubtitleJobKind, 'params': params},
@@ -841,7 +839,7 @@ Future<int> _submitVideoSubtitleJob(
     }
     final String base = '$kHostProxy/jobs/${Uri.encodeComponent(id)}';
     if (video != null) {
-      err.writeln(
+      io.err.writeln(
         tr('任务 $id：上传 ${video.path}…', 'Job $id: uploading ${video.path}…'),
       );
       await client.sendFile(
@@ -853,59 +851,62 @@ Future<int> _submitVideoSubtitleJob(
     await client.post('$base/start');
     final bool wait = command['wait'] as bool || command['out'] != null;
     if (!wait) {
-      out.writeln(id);
-      return 0;
+      io.out.writeln(id);
+      return kExitOk;
     }
     while (true) {
       final Object? job = await client.get(base);
       final String state = job is Map ? '${job['state']}' : '?';
       final Object? progress = job is Map ? job['progress'] : null;
       final Object? message = job is Map ? job['message'] : null;
-      err.write(
+      io.err.write(
         '\r$id  $state  ${progress is num ? '${(progress * 100).toStringAsFixed(1)}%' : ''}  ${message ?? ''}   ',
       );
       if (state == 'done') {
-        err.writeln();
+        io.err.writeln();
         final Object? result = await client.get('$base/result');
-        return _writeResult(result, command['out'] as String?, out);
+        return _writeResult(result, command['out'] as String?, io);
       }
       if (state == 'error' || state == 'cancelled') {
-        err.writeln(
+        return io.fail(
+          kExitFailure,
           tr(
             '\n任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
             '\nJob $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
           ),
         );
-        return 1;
       }
       await Future<void>.delayed(poll);
     }
   });
 }
 
-int _writeResult(Object? result, String? outPath, StringSink out) {
-  final String text = result is String
-      ? result
-      : const JsonEncoder.withIndent('  ').convert(result);
+/// 任务结果：文本原样；结构化结果是机器可读输出，走统一的 JSON 渲染（写文件时同一份文本）。
+ExitCode _writeResult(Object? result, String? outPath, CommandIo io) {
   if (outPath == null) {
-    out.writeln(text);
+    if (result is String) {
+      io.out.writeln(result);
+    } else {
+      io.writeJson(result);
+    }
   } else {
-    File(outPath).writeAsStringSync(text);
-    out.writeln(tr('已写入 $outPath', 'Written to $outPath'));
+    File(
+      outPath,
+    ).writeAsStringSync(result is String ? result : formatJson(result));
+    io.out.writeln(tr('已写入 $outPath', 'Written to $outPath'));
   }
-  return 0;
+  return kExitOk;
 }
 
-Future<int> _guard(
-  StringSink err,
-  int Function(AdminApiException ex) exitCodeFor,
-  Future<int> Function() body,
+Future<ExitCode> _guard(
+  CommandIo io,
+  ExitCode Function(AdminApiException ex) exitCodeFor,
+  Future<ExitCode> Function() body,
 ) async {
   try {
     return await body();
   } on AdminApiException catch (ex) {
-    err.writeln(tr('\n失败: $ex', '\nFailed: $ex'));
-    return exitCodeFor(ex);
+    return io.fail(exitCodeFor(ex), tr('\n失败: $ex', '\nFailed: $ex'));
   }
 }
 

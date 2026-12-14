@@ -1,13 +1,16 @@
 import 'dart:typed_data';
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+
+import '../support/app_host_test_assembly.dart';
 
 const List<int> _coverBytes = <int>[0x89, 0x50, 0x4e, 0x47, 5, 6, 7, 8];
 
@@ -253,10 +256,14 @@ class _FakeLibraryService
   ) async {
     final RemoteBookProgress current =
         bookProgress[bookKey] ?? RemoteBookProgress.empty;
-    bookProgress[bookKey] = resolveBookProgressSync(
-      local: current,
-      remote: progress,
-    );
+    // 与真 host 同一判定（`putBookProgress` 即无前置条件的 `resolveRegisterWrite`）。
+    bookProgress[bookKey] = resolveRegisterWrite(
+      kBookProgressRegister,
+      current: current,
+      incoming: progress,
+      expected: null,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    ).next;
   }
 
   // ── local audio stubs ───────────────────────────────────────────────────────
@@ -337,6 +344,7 @@ class _FakeLibraryService
       localUpdatedAtMs: current.updatedAtMs,
       remotePositionMs: positionMs < 0 ? 0 : positionMs,
       remoteUpdatedAtMs: updatedAtMs,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 
@@ -357,6 +365,7 @@ class _FakeLibraryService
     videoPlayback[id] = VideoPlaybackSyncState.merge(
       videoPlayback[id] ?? const VideoPlaybackSyncState(),
       incoming,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 }
@@ -409,7 +418,7 @@ void main() {
     ffmpeg = _EmbeddedSubtitleFfmpegBackend();
     setFfmpegBackendForTesting(ffmpeg);
     lib = _FakeLibraryService();
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_srv').path,
       port: 0,
       token: token,
@@ -583,7 +592,7 @@ void main() {
     test('实现的 host：能力位 true，discTitle 透传；与 episode 同给 → 400', () async {
       final _DiscTitleAudioLibraryService disc =
           _DiscTitleAudioLibraryService();
-      final FushiSyncServer discServer = FushiSyncServer(
+      final FushiSyncServer discServer = partialSyncServer(
         syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_disc').path,
         port: 0,
         token: token,
@@ -1007,7 +1016,7 @@ void main() {
   // ── no service injected ───────────────────────────────────────────────────────
 
   test('无 service 注入时视频端点返回 404', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vid_bare').path,
       port: 0,
       token: token,
@@ -1280,7 +1289,7 @@ void main() {
     test(
       '老 host（无 VideoPlaybackSyncHost 能力）→ 404（client best-effort 降级）',
       () async {
-        final FushiSyncServer legacy = FushiSyncServer(
+        final FushiSyncServer legacy = partialSyncServer(
           syncDataDir: Directory.systemTemp
               .createTempSync('hbk_vid_nodelay')
               .path,

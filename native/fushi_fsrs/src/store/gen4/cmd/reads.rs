@@ -3,10 +3,11 @@
 //!
 //! | 查询 | 协议 3 读 | 这里读 |
 //! |---|---|---|
-//! | `cards` `notes` `note_type_counts` `pending_notes` `media_refs` `term_status` `dup_groups` | 两张缓存表 | `cards` / `notes`（列相同） |
+//! | `cards` `notes` `note_type_counts` `pending_notes` `media_refs` `term_status` | 两张缓存表 | `cards` / `notes`（列相同） |
+//! | `dup_groups` | 两张缓存表 | `notes` / `cards` 出候选，`ent_ix` + 操作信封判是否并发创建 |
 //! | `today_reviews` `review_grid` | `srs_stat_reviews` | `stats`（列 = `history::StatRow`） |
 //! | `entities` `entity_count` | `srs_entities` | `ent_ix` → 每个别名类的定义（`cache.rs` `definition`） |
-//! | `edits` `conflict_edits` `lapis_backfill` | `srs_field_edits` | `reg_ix` → 按类判定活着的写入（`class.rs` `class_lines`） |
+//! | `edits` `note_views` `deck_tree` `note_type_views` `conflict_edits` `lapis_backfill` | `srs_field_edits` | `reg_ix` → 按类判定活着的写入（`class.rs` `class_lines`） |
 //! | `successors` `source_note_candidates` `style_candidates` | `srs_field_edits` | `reg_ix` + 操作体 |
 //! | `logs` `anki_logs_at` `native_logs_near` | `srs_review_logs` | `log_ix` → 每个规范日志 ID 的代表（`cache.rs` `card_logs`），`res` 按血统重放写回（`replayed_card_logs`） |
 //! | `server_times` `events` `events_present` `has_user_data` | 四张事件表 + `srs_event_local` | 上面几张索引 + 操作体 |
@@ -30,6 +31,8 @@
 //! - **`conflict_edits`** 只交回按类判**可能有值不同的并发写入**的寄存器（协议 3 交回全部「还留着两条以上记录」的，
 //!   含同值的并发写入）：调用方（Dart `syncConflicts`）本来就只留有可见败者的，结果相同；两台设备各导入同一个包后
 //!   每条笔记的「所属牌组」都是两条同值写入，协议 3 的口径会把它们全部交回去再丢掉。键先按规则筛、再读操作体。
+//! - **`dup_groups`** 只交回与同键的另一条**并发创建**的笔记（协议 3 交回全部同类型同词形同读音的）：有因果先后的
+//!   两条是作者见过前一条还另建的（按义项拆卡的词库），不是同步冲突（[Reads::dup_groups]，BUG-6135）。
 //! - **`server_time`**：只有承袭来的那份（`cache.rs` 文件头「取舍」）；原生操作、身份记录没有。
 //! - **`style_candidates` 的游标 `rid`** 是操作主键 `k`（协议 3 是修改记录表的 rowid）：同样只增、只当游标用。
 //! - **`events` 的 `unknown`** 是 `LegacyUnknown` 操作的原文；`events_present` 认的事件 ID 是：身份记录 / 日志按别名类
@@ -67,7 +70,7 @@ use crate::store::gen4::alias::key_ids_by;
 use crate::store::gen4::class::builtin_rule_canon;
 use crate::store::gen4::derive::{Index, R_CONFLICT, R_LIVE, R_WINNER, Ref, body_of};
 use crate::store::gen4::schema::{k_range, sql};
-use crate::store::gen4::truth::Truth;
+use crate::store::gen4::truth::{Head, Truth};
 use crate::store::gen4::weigh::S_PURGED;
 use crate::store::sync2::canonical;
 use crate::sync2::codec::{Reader, Writer};
@@ -82,6 +85,12 @@ type Candidate = (i64, (u8, Vec<u8>), Ref);
 
 /// 单表结果在 `files` 里的名字（同协议 3）。
 const TABLE: &str = "t";
+
+/// `note_views` 的第二张表（全部笔记的修改行，[Reads::note_views]）在 `files` 里的名字。
+const NOTE_EDITS_TABLE: &str = "e";
+
+/// `note_views` 的第三张表（全部笔记的字段正文，[Reads::note_views]）在 `files` 里的名字。
+const NOTE_FIELDS_TABLE: &str = "f";
 
 fn opt_str<'a>(req: &'a Value, k: &str) -> Option<&'a str> {
     req.get(k).and_then(Value::as_str)
@@ -139,6 +148,16 @@ fn ent_kind(k: i64) -> Result<EntKind, String> {
         .get(k as usize)
         .copied()
         .ok_or_else(|| format!("gen4 read: bad entity kind {k}"))
+}
+
+/// 两条笔记是否并发创建（[Reads::dup_groups]）：任一方的任一条身份记录见过（[Head::saw]）另一方的任一条，就有
+/// 因果先后、不是并发。任一方判不了先后（None）按并发算。
+fn created_concurrently(a: Option<&[Head]>, b: Option<&[Head]>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return true;
+    };
+    !a.iter()
+        .any(|x| b.iter().any(|y| x.saw(&y.id) || y.saw(&x.id)))
 }
 
 /// 按请求的 `fields` 从 [all] 里挑列（缺省全部）。
@@ -202,14 +221,21 @@ fn like_contains(hay: &str, needle: &str) -> bool {
     h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
-/// 一条行 JSON（修改 / 日志）：分区键填上 profile，顺手取出 [field]（字符串，没有 = 空串）。
+/// 一条行 JSON（修改 / 日志）：分区键填上 profile（同 [with_profile]），顺手取出 [field]（字符串，没有 = 空串）。只解析
+/// 一遍（以前换 profile 解一遍、取字段再解一遍）。
 fn row_json(json: &str, profile: &str, field: &str) -> (String, String) {
-    let out = with_profile(json, profile);
-    let f = serde_json::from_str::<Value>(&out)
-        .ok()
-        .and_then(|v| v.get(field).and_then(Value::as_str).map(str::to_owned))
-        .unwrap_or_default();
-    (out, f)
+    match serde_json::from_str::<Value>(json) {
+        Ok(Value::Object(mut m)) => {
+            let f = m
+                .get(field)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_default();
+            m.insert("p".to_owned(), Value::String(profile.to_owned()));
+            (canonical(&Value::Object(m)), f)
+        }
+        _ => (json.to_owned(), String::new()),
+    }
 }
 
 /// 修改记录 ID（协议 3 `registers::edit_id`）：带旧戳的按旧写入者与旧 seq，不带的按 (设备, seq)。
@@ -240,26 +266,34 @@ pub fn run(t: &Truth<'_>, col: i64, req: &Value, files: &mut Files) -> Result<Va
             profile: profile_of(t, col)?,
         };
         Ok(match q {
-            "entities" => single_echo(files, r.entities(req)?),
+            // 成批按类读的查询（每个实体都要归一 ID、按类拼行）在一趟里跑（[Reads::read_pass]）。
+            "entities" => single_echo(files, r.read_pass(|r| r.entities(req))?),
             "entity_count" => json!({"n": r.entity_count(req)?}),
             "has_user_data" => json!({"any": r.has_user_data(req)?}),
             "edits" => {
-                let (table, canon, key_canon) = r.edits(req)?;
+                let (table, canon, key_canon) = r.read_pass(|r| r.edits(req))?;
                 let mut v = single_echo(files, (table, canon));
                 if !key_canon.is_empty() {
                     v["keyCanon"] = Value::Object(key_canon);
                 }
                 v
             }
+            "note_views" => r.read_pass(|r| r.note_views(req, files))?,
+            "deck_tree" => r.read_pass(|r| r.config_views(EntKind::Deck, None, files))?,
+            "note_type_views" => {
+                let ids = list(req, "ids")?;
+                r.read_pass(|r| r.config_views(EntKind::NoteType, ids, files))?
+            }
             "successors" => single(files, r.successors()?),
             "conflict_edits" => single(files, r.conflict_edits(req)?),
             "style_candidates" => single(files, r.style_candidates(req)?),
             "source_note_candidates" => single(files, r.source_note_candidates(req)?),
             "lapis_backfill" => single(files, r.lapis_backfill(req)?),
-            "logs" => single(files, r.logs(req)?),
+            "logs" => single(files, r.read_pass(|r| r.logs(req))?),
             "anki_logs_at" => single(files, r.anki_logs_at(req)?),
             "native_logs_near" => single(files, r.native_logs_near(req)?),
             "today_reviews" => r.today_reviews(req)?,
+            "due_cost" => r.due_cost(req)?,
             "reviewed_decks" => json!({"decks": r.reviewed_decks(req)?}),
             "review_grid" => single(files, r.review_grid(req)?),
             "server_times" => single(files, r.server_times(req)?),
@@ -373,6 +407,16 @@ impl<'t, 'c> Reads<'t, 'c> {
     }
 
     /// 规范 ID 的定义：(种类, 数据的规范 JSON 文本 = 协议 3 的 `payload_json`)。
+    /// [f] 在一趟按类读里跑（[Index::in_read_pass]：归回的写入者表、内置规则表这一条命令只读一次）。
+    fn read_pass<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let done = self.ix.read_pass_begin().and_then(|()| f(self));
+        self.ix.read_pass_end();
+        done
+    }
+
     fn definition(&self, c: &Ref) -> Result<Option<(EntKind, String)>, String> {
         Ok(match self.ix.definition(c)? {
             Some((k, _, d)) => Some((ent_kind(k)?, canonical(&d))),
@@ -593,6 +637,14 @@ impl<'t, 'c> Reads<'t, 'c> {
     /// `edits {kind, ids, key? | prefix?}`：一组实体（每个别名类一份）活着的修改记录（`e` 规范实体 ID, `j`, `st`）。
     /// `key` = 只要这一个字段键；`prefix` = 只要以它开头的。实体按 ID 的 SQLite 序，同一实体内按 (键, JSON)。
     ///
+    /// 给了 `key` / `prefix` 时只判、只拼选中的键（[super::edit_rows_where]）：别的键的写入不读操作体、不拼行，笔记的
+    /// 合成 `tags` 行只在选中 `tags` 时拼。删字段前数「有内容的笔记」（Dart `notesWithFieldContent` →
+    /// `noteFieldKeyValues`）以前每条笔记都把全部字段的正文拼成行再丢掉，53 字段的类型 2.4 万条要十几秒。
+    /// 契约：出的行 = 不限键时那些行里键选中的，逐行相同，只是不带旧戳的写入的 `ctx.cloud` 只列出的行的 dot
+    /// （「行在选中的键里判」，[Index::class_lines_picked]）。每个键的寄存器（值、胜负、冲突）、选中键之间的「与删除
+    /// 并发」都与不限键再按键筛相同；调用方（`_keyValues`、`noteFieldKeyPrefixValues`）只取逐键的寄存器值。要整个实体
+    /// 才答得了的（笔记的待裁决：删除见没见过**别的**键上的内容修改）不能拿限了键的读来算，要读不限键的。
+    ///
     /// 行里的键是规范键（`f/<字段>` 等嵌着的 ID 换成规范 ID），所以 `key` 与 `prefix` 先按同一条规则归一
     /// （[Index::canonical_key]）再比：以一个完整 ID 结尾的前缀（`historyFrom/<卡>`、`f/<字段>`）换成规范 ID，请求给别名
     /// 成员的形也命中；不含 ID 的前缀（`notDup/`、`f/`）不变。停在 ID 中间的前缀（半截 UUID）无从归一，只按规范键的
@@ -635,18 +687,165 @@ impl<'t, 'c> Reads<'t, 'c> {
             Some(p) => Some(self.ix.canonical_key(p)?),
             None => None,
         };
+        let picked = |f: &str| {
+            key.as_ref().is_none_or(|k| k == f)
+                && prefix.as_ref().is_none_or(|p| f.starts_with(p.as_str()))
+        };
+        let filter: Option<&dyn Fn(&str) -> bool> = if key.is_some() || prefix.is_some() {
+            Some(&picked)
+        } else {
+            None
+        };
         let mut out = Table::new(&[("e", KIND_STR), ("j", KIND_STR), ("st", KIND_OPT_I64)]);
         for c in ids {
-            for (f, j, st) in self.class_rows(kind, &c)? {
-                if key.as_ref().is_some_and(|k| *k != f)
-                    || prefix.as_ref().is_some_and(|p| !f.starts_with(p.as_str()))
-                {
-                    continue;
-                }
+            for (_, j, st) in
+                super::edit_rows_where(self.t, &mut self.ix, kind, &c, &self.profile, filter)?
+            {
                 out.push(vec![Cell::S(c.text()), Cell::S(j), Cell::OptI(st)])?;
             }
         }
         Ok((out.encode(), canon, key_canon))
+    }
+
+    /// `note_views {ids}`：一组笔记（每个别名类一份，按 ID 的 SQLite 序）的物化，寄存器与视图在内核里就地算好——读出来的
+    /// 修改行对象直接交给寄存器内核（`registers::note_entity_of_objects`），宿主不再把 `edits` 的行送回内核
+    /// `ffsrs_materialize` 一遍（行 JSON 出内核、回内核、再解析一遍，每条笔记几十 KB 的字段正文多走三遍，BUG-5572）。
+    ///
+    /// - 表 `t`：`id` 规范笔记 ID、`v` = `materialize` 的 `note` 组那一项（`r` 寄存器 / `d` / `x` / `v` 视图）的 JSON，
+    ///   只是视图里没有字段 `f`；`n` 这条笔记的修改行数、`nf` 字段数。
+    /// - 表 `f`（[NOTE_FIELDS_TABLE]）：视图的字段 `f` 原样搬出来（`k` 字段 ID、`s` 正文，按 `f` 的顺序），全部笔记按 `t`
+    ///   的顺序首尾相接、每条 `nf` 行：字段正文（释义 HTML 每个几十 KB）不进 JSON，两边都不转义 / 解析它。
+    /// - 表 `e`（[NOTE_EDITS_TABLE]）：全部笔记的修改行按 `t` 的顺序首尾相接，每条笔记 `n` 行（`j` 行 JSON、`st` 服务器
+    ///   时刻）；与 `edits {kind: note, ids}` 交出的逐行相同（含合成 `tags` 行），`v` 里寄存器的下标指向这条笔记自己那一段。
+    /// - 没有身份记录、或身份记录不是笔记的 ID 不出行。JSON 带 `canon`（同 `edits`）。
+    fn note_views(&mut self, req: &Value, files: &mut Files) -> Result<Value, String> {
+        let (mut ids, canon) = canon_ids_echo(&self.ix, need_list(req, "ids")?)?;
+        ids.sort_by(|a, b| sql_order(a).cmp(&sql_order(b)));
+        let mut notes = Table::new(&[
+            ("id", KIND_STR),
+            ("v", KIND_STR),
+            ("n", KIND_I64),
+            ("nf", KIND_I64),
+        ]);
+        let mut edits = Table::new(&[("j", KIND_STR), ("st", KIND_OPT_I64)]);
+        let mut fields = Table::new(&[("k", KIND_STR), ("s", KIND_STR)]);
+        for c in ids {
+            let payload = match self.ix.definition(&c)? {
+                Some((k, _, d)) if k == EntKind::Note as i64 => d,
+                _ => continue,
+            };
+            let rows = super::note_edit_rows_objects(self.t, &mut self.ix, &c, &self.profile)?;
+            let n = rows.len() as i64;
+            let mut objects = Vec::with_capacity(rows.len());
+            for (_, j, st, obj) in rows {
+                edits.push(vec![Cell::S(j), Cell::OptI(st)])?;
+                objects.push((obj, st));
+            }
+            let mut v = crate::registers::note_entity_of_objects(&payload, objects)?;
+            // 字段正文不进 `v`：原样进表 `f` 的字符串列，两边都不按 JSON 转义 / 解析它（几十 KB 的释义 HTML）。
+            let fs = match v
+                .get_mut("v")
+                .and_then(Value::as_object_mut)
+                .and_then(|m| m.remove("f"))
+            {
+                Some(Value::Array(fs)) => fs,
+                _ => return Err("note_views: view has no fields".to_owned()),
+            };
+            let nf = fs.len() as i64;
+            for f in fs {
+                let Value::Array(mut kv) = f else {
+                    return Err("note_views: bad field".to_owned());
+                };
+                let (Some(Value::String(text)), Some(Value::String(key))) = (kv.pop(), kv.pop())
+                else {
+                    return Err("note_views: bad field".to_owned());
+                };
+                fields.push(vec![Cell::S(key), Cell::S(text)])?;
+            }
+            notes.push(vec![
+                Cell::S(c.text()),
+                Cell::S(canonical(&v)),
+                Cell::I(n),
+                Cell::I(nf),
+            ])?;
+        }
+        files.push((TABLE.to_owned(), notes.encode()));
+        files.push((NOTE_EDITS_TABLE.to_owned(), edits.encode()));
+        files.push((NOTE_FIELDS_TABLE.to_owned(), fields.encode()));
+        Ok(if canon.is_empty() {
+            json!({})
+        } else {
+            json!({ "canon": canon })
+        })
+    }
+
+    /// `deck_tree`（[kind] = 牌组，全部牌组）与 `note_type_views {ids?}`（[kind] = 笔记类型；`ids` 不给 = 全部）：
+    /// 一组配置类实体（每个别名类一份，按 ID 的 SQLite 序）的物化，寄存器与视图在内核里就地算好，和 `note_views`
+    /// 同一个做法——宿主不再 `read entities` + `read edits` 读出来、整块送回 `ffsrs_materialize`（两跳），也不必按
+    /// 修订号自己缓存原料。已删除的照出（视图里带删除时刻，调用方自己筛）。
+    ///
+    /// - 表 `t`：`id` 规范 ID、`v` = `materialize` 的 `deck` / `notetype` 组那一项（`r` 寄存器 / `d` / `x` / `v` 视图）
+    ///   的规范 JSON、`n` 这个实体的修改行数。
+    /// - 表 `e`（[NOTE_EDITS_TABLE]）：全部实体的修改行按 `t` 的顺序首尾相接，每个 `n` 行（`j` 行 JSON、`st` 服务器
+    ///   时刻）；与 `edits {kind, ids}` 交出的逐行相同，`v` 里寄存器的下标指向这个实体自己那一段。
+    /// - 没有身份记录、或身份记录不是这个种类的 ID 不出行。JSON 带 `canon`（同 `edits`；不给 `ids` 时没有）。
+    /// - 笔记类型：内置类型的代码默认值取这个集合的缓存配置（`cache.rs` [Index::cache_config]，同缓存层与媒体回收的
+    ///   口径）；配置没设就明确报错，不拿「没有默认值」物化出一份缺字段的视图。
+    fn config_views(
+        &mut self,
+        kind: EntKind,
+        ids: Option<&Value>,
+        files: &mut Files,
+    ) -> Result<Value, String> {
+        let (mut ids, canon) = match ids {
+            Some(ids) => canon_ids_echo(&self.ix, ids)?,
+            None => (
+                self.all_entities(Some(kind))?.into_iter().collect(),
+                serde_json::Map::new(),
+            ),
+        };
+        ids.sort_by(|a, b| sql_order(a).cmp(&sql_order(b)));
+        let cfg = match kind {
+            EntKind::NoteType => Some(self.ix.cache_config()?.ok_or(
+                "read note_type_views: this collection has no cache config yet (cache_config_set)",
+            )?),
+            _ => None,
+        };
+        let mut views = Table::new(&[("id", KIND_STR), ("v", KIND_STR), ("n", KIND_I64)]);
+        let mut edits = Table::new(&[("j", KIND_STR), ("st", KIND_OPT_I64)]);
+        for c in ids {
+            let payload = match self.ix.definition(&c)? {
+                Some((k, _, d)) if k == kind as i64 => d,
+                _ => continue,
+            };
+            let rows = self.class_rows(kind, &c)?;
+            let v = {
+                let stored: Vec<crate::registers::StoredEdit<'_>> = rows
+                    .iter()
+                    .map(|(_, j, st)| (j.as_str(), *st, None))
+                    .collect();
+                match &cfg {
+                    Some(cfg) => crate::registers::note_type_entity_of(
+                        &payload,
+                        &stored,
+                        &cfg.builtin_of(&payload),
+                    )?,
+                    None => crate::registers::deck_entity_of(&payload, &stored)?,
+                }
+            };
+            let n = rows.len() as i64;
+            for (_, j, st) in rows {
+                edits.push(vec![Cell::S(j), Cell::OptI(st)])?;
+            }
+            views.push(vec![Cell::S(c.text()), Cell::S(canonical(&v)), Cell::I(n)])?;
+        }
+        files.push((TABLE.to_owned(), views.encode()));
+        files.push((NOTE_EDITS_TABLE.to_owned(), edits.encode()));
+        Ok(if canon.is_empty() {
+            json!({})
+        } else {
+            json!({ "canon": canon })
+        })
     }
 
     /// `successors`：全部「前身卡 → 后继卡」链接（`entity_id` 规范后继卡, `field_key` = `historyFrom/<规范前身卡>`），
@@ -696,14 +895,7 @@ impl<'t, 'c> Reads<'t, 'c> {
     /// 用 `class_filter` 先筛）。候选实体见 [Reads::conflict_candidates]。
     fn conflict_edits(&mut self, req: &Value) -> Result<Vec<u8>, String> {
         // 归回的写入者表与内置规则表在这一条命令里不变（同一个读快照）：每个候选实体都要，读一次（同 `browse.rs`）。
-        self.ix.pass_writers = Some(std::rc::Rc::new(self.ix.writer_aliases()?));
-        let done = self
-            .ix
-            .pass_rules_begin()
-            .and_then(|()| self.conflict_edits_with(req));
-        self.ix.pass_writers = None;
-        self.ix.pass_rules = None;
-        done
+        self.read_pass(|r| r.conflict_edits_with(req))
     }
 
     fn conflict_edits_with(&mut self, req: &Value) -> Result<Vec<u8>, String> {
@@ -738,12 +930,9 @@ impl<'t, 'c> Reads<'t, 'c> {
             // 笔记的 `tags` 寄存器不出（读命令只出那一行合成行，`super::edit_rows`；它只有一行，不会成冲突）。
             let tracks = |f: &str| !(kind == EntKind::Note && f == "tags") && rules.tracks(kind, f);
             let pre = |raw: &str| rules.may_track(kind, raw);
-            let mut rows: Vec<EditRow> = self
-                .ix
-                .class_conflict_lines(kind, &c, &pre, &tracks)?
-                .into_iter()
-                .map(|(f, j, st)| (f, with_profile(&j, &self.profile), st))
-                .collect();
+            let mut rows: Vec<EditRow> =
+                self.ix
+                    .class_conflict_lines(kind, &c, &pre, &tracks, &self.profile)?;
             rows.sort();
             let mut by_key: BTreeMap<&str, Vec<&EditRow>> = BTreeMap::new();
             for row in &rows {
@@ -895,14 +1084,14 @@ impl<'t, 'c> Reads<'t, 'c> {
             }
             let line = self
                 .ix
-                .edit_lines_as(&[k], &|_| true, None)?
+                .edit_lines_as(&[k], &|_| true, None, &self.profile)?
                 .into_iter()
                 .next()
                 .ok_or("gen4 read: an edit gave no line")?;
             out.push(vec![
                 Cell::I(k),
                 Cell::S(edit_id_of(&ed.stamp, &e.id)),
-                Cell::S(with_profile(&line.json, &self.profile)),
+                Cell::S(line.json),
             ])?;
             n += 1;
         }
@@ -1054,9 +1243,22 @@ impl<'t, 'c> Reads<'t, 'c> {
                 ids
             }
         };
+        // 只看来源与目标这几个键（[super::edit_rows_where]）：别的字段的正文不读。
+        let wanted: HashSet<&str> = pairs
+            .iter()
+            .flat_map(|(src, dst)| [src.as_str(), dst.as_str()])
+            .collect();
+        let picked = |f: &str| wanted.contains(f);
         let mut hits: Vec<Ref> = Vec::new();
         for n in notes {
-            let rows = self.class_rows(EntKind::Note, &n)?;
+            let rows = super::edit_rows_where(
+                self.t,
+                &mut self.ix,
+                EntKind::Note,
+                &n,
+                &self.profile,
+                Some(&picked),
+            )?;
             let keys: HashSet<&str> = rows.iter().map(|r| r.0.as_str()).collect();
             let hit = pairs.iter().any(|(src, dst)| {
                 !keys.contains(dst.as_str())
@@ -1081,25 +1283,35 @@ impl<'t, 'c> Reads<'t, 'c> {
 
     // -------------------------------------------------------------- 复习日志
 
-    /// `logs {cards}`：一组卡（每个别名类一份）的日志（`id` 规范日志 ID, `card_id` 规范卡, `json`, `st`）：每个规范日志
-    /// ID 一条代表（`cache.rs` `card_logs`）。卡按 ID 序，卡内按 (发生时刻, 操作主键)。
+    /// `logs {cards}`：一组卡（每个别名类一份）的日志（`id` 规范日志 ID, `card_id` 规范卡, `json`, `st`, `oid`）：每个规范
+    /// 日志 ID 一条代表（`cache.rs` `card_logs`）。卡按 ID 序，卡内按 (发生时刻, 操作主键)。`oid` = 别名归一前的原值日志 ID
+    /// （与 `id` 相同时为空，`cache.rs` `LogIn::order_id`）：同一事件的几份副本按它排序、选代表（BUG-5476），Dart 的
+    /// `SrsCardHistory` 把它交给列模式选取（history.rs `select_columns`），与内核的排程、统计选同一份。
+    ///
+    /// 整批卡所在的 historyFrom 连通分量一起重放一遍（`cache.rs` `replayed_logs`），不逐卡各重建一遍：同一个历史族的卡
+    /// 以前每张都把整个族的 `card_logs` 重读、重放一次（真库 4096 张卡调 6104 次 `card_logs`、56690 次 `log_at`，交回的
+    /// 只有 39971 条，BUG-5572）。每个连通分量的重放与只给它一张卡时逐字相同（分量之间没有链接，链尾按分量各自重放）。
     fn logs(&mut self, req: &Value) -> Result<Vec<u8>, String> {
         let mut cards = canon_ids(&self.ix, need_list(req, "cards")?)?;
         cards.sort_by(|a, b| sql_order(a).cmp(&sql_order(b)));
+        let mut by_card = self.ix.replayed_logs(&cards.iter().cloned().collect())?;
         let mut out = Table::new(&[
             ("id", KIND_STR),
             ("card_id", KIND_STR),
             ("json", KIND_STR),
             ("st", KIND_OPT_I64),
+            ("oid", KIND_OPT_STR),
         ]);
         for c in cards {
-            for l in self.ix.replayed_card_logs(&c)? {
+            // `canon_ids` 已去重：每张卡只取一次。
+            for l in by_card.remove(&c.text()).unwrap_or_default() {
                 let (json, id) = row_json(&l.json, &self.profile, "id");
                 out.push(vec![
                     Cell::S(id),
                     Cell::S(c.text()),
                     Cell::S(json),
                     Cell::OptI(l.server_time),
+                    Cell::OptS(l.order_id),
                 ])?;
             }
         }
@@ -1228,6 +1440,45 @@ impl<'t, 'c> Reads<'t, 'c> {
                 }))
             })
             .map_err(sql)
+    }
+
+    /// `due_cost {todayStart, to}`：最近 10 个有作答的 SRS 日 → 每张待复习卡做完的期望用时，整体一份、每个顶层牌组
+    /// 一份（取样与估算在 `store::due_cost`，两代同一份）。卡归到哪个顶层牌组按此刻的牌组树（出卡读命令同一份
+    /// [super::deck_tree]）与卡缓存里卡现在的牌组。
+    fn due_cost(&mut self, req: &Value) -> Result<Value, String> {
+        use crate::store::due_cost::{
+            SampleRow, SampleSql, due_cost_json, request, sample_rows, sample_sql,
+        };
+        let (today_start, to) = request(req)?;
+        let default = super::default_deck(self.t, &self.ix, self.col)?;
+        let tree = super::deck_tree(&mut self.ix, default)?;
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached(&sample_sql(&SampleSql {
+                reviews: "stats",
+                cards: "cards",
+                join: "k.col = s.col AND k.id = s.card",
+                deck: "k.deck_id",
+                owner: "s.col = ?1",
+                at: "at",
+            }))
+            .map_err(sql)?;
+        let rows = stmt
+            .query_map(params![self.col, to], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<_, Option<Ref>>(4)?.map(|d| d.text()),
+                ))
+            })
+            .map_err(sql)?
+            .map(|r: rusqlite::Result<SampleRow>| r.map_err(sql));
+        Ok(due_cost_json(&sample_rows(today_start, rows, |d| {
+            tree.root_of(d)
+        })?))
     }
 
     /// `reviewed_decks {before}`：有效复习投影里在 `before` 之前评过分的卡**现在**所在的牌组（去重、升序；同协议 3
@@ -1593,7 +1844,19 @@ impl<'t, 'c> Reads<'t, 'c> {
         )
     }
 
-    /// `dup_groups`：同类型、同词条键、同读音键的未删除笔记有两条以上的那些笔记（列同协议 3），按笔记 ID 排。
+    /// `dup_groups`：**同步冲突**造成的重复笔记（列同协议 3），按笔记 ID 排。一条笔记入选要同时满足：
+    ///
+    /// - 与另一条未删除笔记同类型、同词条键、同读音键（候选，协议 3 的全部口径）；
+    /// - 且与那样的至少一条**并发创建**：两条的身份记录谁也不在对方的因果上下文里（[Head::saw]）——两台设备各自制了
+    ///   同一个词、事先都没见过对方那条，设计 §5.4 合并建议针对的正是这种。
+    ///
+    /// 有因果先后的两条不是同步冲突：后建的那条是作者在已经有前一条的库里另建的（同一台设备先后建，或另一台设备
+    /// 同步见过前一条之后再建）。按义项拆卡的词库（しっかり「牢牢地」/「可靠」、ただ「仅仅」/「免费」）导入后就是
+    /// 一批同词形同读音、释义不同的笔记，旧口径把它们全当成「多半是在两台设备上各加了一次」，点合并会丢掉一个义项的
+    /// 字段、把两个义项的复习历史并成一条调度（BUG-6135）。
+    ///
+    /// 身份记录在本机日志里读不到信封的笔记判不了先后，按并发算：宁可多给一条建议（用户仍可点「不是重复」），不把
+    /// 真冲突藏掉。
     fn dup_groups(&mut self) -> Result<Vec<u8>, String> {
         let mut q = Sel::of(self.col);
         q.push(
@@ -1607,18 +1870,100 @@ impl<'t, 'c> Reads<'t, 'c> {
              AND g.reading_key = n.reading_key \
              WHERE n.col = ?1 AND n.deleted_at IS NULL ORDER BY n.id",
         );
-        q.table(
-            self.t,
-            &[
-                ("id", KIND_STR),
-                ("t", KIND_STR),
-                ("k", KIND_STR),
-                ("r", KIND_STR),
-                ("c", KIND_I64),
-                ("s", KIND_STR),
-                ("reps", KIND_I64),
-            ],
-        )
+        struct Cand {
+            id: Ref,
+            t: Ref,
+            k: String,
+            r: String,
+            c: i64,
+            s: String,
+            reps: i64,
+        }
+        let mut cands: Vec<Cand> = Vec::new();
+        q.each(self.t, |r| {
+            cands.push(Cand {
+                id: r.get(0).map_err(sql)?,
+                t: r.get(1).map_err(sql)?,
+                k: r.get(2).map_err(sql)?,
+                r: r.get(3).map_err(sql)?,
+                c: r.get(4).map_err(sql)?,
+                s: r.get(5).map_err(sql)?,
+                reps: r.get(6).map_err(sql)?,
+            });
+            Ok(())
+        })?;
+        let mut groups: BTreeMap<(String, &str, &str), Vec<usize>> = BTreeMap::new();
+        for (i, c) in cands.iter().enumerate() {
+            groups
+                .entry((c.t.text(), c.k.as_str(), c.r.as_str()))
+                .or_default()
+                .push(i);
+        }
+        let mut keep = vec![false; cands.len()];
+        for members in groups.values() {
+            let born: Vec<Option<Vec<Head>>> = members
+                .iter()
+                .map(|&i| self.note_creations(&cands[i].id))
+                .collect::<Result<_, _>>()?;
+            for a in 0..members.len() {
+                for b in a + 1..members.len() {
+                    if created_concurrently(born[a].as_deref(), born[b].as_deref()) {
+                        keep[members[a]] = true;
+                        keep[members[b]] = true;
+                    }
+                }
+            }
+        }
+        let mut out = Table::new(&[
+            ("id", KIND_STR),
+            ("t", KIND_STR),
+            ("k", KIND_STR),
+            ("r", KIND_STR),
+            ("c", KIND_I64),
+            ("s", KIND_STR),
+            ("reps", KIND_I64),
+        ]);
+        for (c, _) in cands.into_iter().zip(keep).filter(|(_, k)| *k) {
+            out.push(vec![
+                Cell::S(c.id.text()),
+                Cell::S(c.t.text()),
+                Cell::S(c.k),
+                Cell::S(c.r),
+                Cell::I(c.c),
+                Cell::S(c.s),
+                Cell::I(c.reps),
+            ])?;
+        }
+        Ok(out.encode())
+    }
+
+    /// 一条笔记（按别名类：规范 ID 与归到它的各个原值 ID）全部身份记录的信封。有一条读不到（本机日志里不是完整
+    /// 操作）或一条都没有 = None：判不了先后（[Reads::dup_groups] 按并发算）。
+    fn note_creations(&self, id: &Ref) -> Result<Option<Vec<Head>>, String> {
+        let mut keys: Vec<i64> = Vec::new();
+        for m in self.ix.class_of(id)? {
+            let mut q = Sel::of(self.col);
+            let p = q.id(&m);
+            q.push(&format!(
+                "SELECT k FROM ent_ix WHERE col = ?1 AND id = {p} AND kind = {}",
+                EntKind::Note as i64
+            ));
+            q.each(self.t, |r| {
+                keys.push(r.get(0).map_err(sql)?);
+                Ok(())
+            })?;
+        }
+        if keys.is_empty() {
+            return Ok(None);
+        }
+        let mut heads = Vec::with_capacity(keys.len());
+        for k in keys {
+            match self.t.head_by_key(k)? {
+                Some(h) => heads.push(h),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(heads))
     }
 
     // -------------------------------------------------------------- 整份事件

@@ -106,7 +106,8 @@ fn run(
             status::OK
         );
         let step = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        ffm_free_bytes(ptr, len);
+        // Safety: ptr / len 原样来自本库刚交出的缓冲区，只释放这一次。
+        unsafe { ffm_free_bytes(ptr, len) };
         let mut r = wire::Reader::new(&step);
         match r.u8().unwrap() {
             0 => {

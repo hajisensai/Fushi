@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// BUG：吊销已配对设备时若恰逢 per-peer token 集合在飞加载，旧集合被写回缓存，
 /// 被吊销的 token 一直有效到下一次 invalidate。
@@ -19,11 +20,13 @@ void main() {
     Future<Set<String>> Function() provider,
   ) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_peer_token_race');
-    final FushiSyncServer s = FushiSyncServer(
+    final FushiSyncServer s = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'shared-token',
-    )..pairedPeerTokensProvider = provider;
+
+      pairedPeerTokensProvider: provider,
+    );
     await s.start();
     server = s;
     return s;

@@ -6,7 +6,8 @@
 # Targets, options and tasks are checked against the same fixed lists as
 # test_flow/dist_plan.dart (distBuildOf); anything else is refused (exit 2).
 # Nothing built here leaves this machine: stdout is the build's log, the exit
-# code the build's. Exit 78: part of the toolchain is missing, nothing was
+# code the build's (once the build has started, its last stdout line is
+# `::fushi-dist exit:: <nonce> <code>[ <fields>]`, worker_proc.sh wp_exit). Exit 78: part of the toolchain is missing, nothing was
 # built (the coordinator tries another machine; it is not a red build).
 #
 # An Android release build needs a signing key and the app's Rust libraries
@@ -14,7 +15,19 @@
 # libraries are built here (cached per crate source and ABI); the key is a
 # throwaway one made here, so a compile check never needs the real one.
 set -uo pipefail
-cd "$(dirname "$0")/../../.."
+# The worker scripts' directory (installed: ~/.fushi-worker, the official
+# develop's copies, worker_files.txt; in a checkout: fushi/tool/dist_test) and
+# the checkout to work on: DIST_CHECKOUT (the shim / scheduler sets it), else
+# the checkout this copy sits in. Never a snapshot's own scripts: the
+# scheduler's protocol (heartbeat, holder, peaks, process groups) must not
+# depend on which commit a run pushed.
+WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOUT:-}" >&2; exit 2; }
+DIST_CHECKOUT=$(pwd)
+export DIST_CHECKOUT
+# shellcheck source=worker_proc.sh
+. "$WD/worker_proc.sh"
+wp_use_sdk_entry "$DIST_CHECKOUT" || exit 2
 root=$(pwd)
 # .git/fushi-dist in a worker checkout; also right in a git worktree.
 state="$(git rev-parse --absolute-git-dir)/fushi-dist"
@@ -64,8 +77,7 @@ case "$tool" in
       case "$a" in
         -Ptarget-platform=*) platforms=${a#-Ptarget-platform=} ;;
         *)
-          printf '%s\n' "$a" |
-            grep -Eq '^(:app:)?(assemble|bundle)(Debug|Profile|Release)$' ||
+          grep -Eq '^(:app:)?(assemble|bundle)(Debug|Profile|Release)$' <<< "$a" ||
             refuse "rejected gradle task '$a'"
           case "$a" in *Release) release=1 ;; esac ;;
       esac
@@ -74,8 +86,7 @@ case "$tool" in
   *) refuse "usage: worker_build.sh flutter|gradle ..." ;;
 esac
 if [ -n "$platforms" ]; then
-  printf '%s\n' "$platforms" |
-    grep -Eq '^android-(arm|arm64|x64)(,android-(arm|arm64|x64))*$' ||
+  grep -Eq '^android-(arm|arm64|x64)(,android-(arm|arm64|x64))*$' <<< "$platforms" ||
     refuse "rejected target platforms '$platforms'"
 fi
 
@@ -150,7 +161,7 @@ case "$need" in
     sdk=$(android_sdk) || lack "the Android SDK (ANDROID_HOME)"
     export ANDROID_HOME="$sdk"
     ndk_version=$(sed -n "s/^[[:space:]]*ndkVersion[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" \
-      fushi/android/app/build.gradle | head -1)
+      fushi/android/app/build.gradle | sed -n 1p)
     ndk="$sdk/ndk/$ndk_version"
     [ -n "$ndk_version" ] && [ -d "$ndk" ] || lack "Android NDK $ndk_version"
     cargo ndk --version > /dev/null 2>&1 || lack "cargo-ndk (cargo install cargo-ndk)"
@@ -160,28 +171,11 @@ case "$need" in
     ;;
 esac
 
-# Heartbeat of the checkout lock and the pid files worker_kill.sh reads, as in
-# worker_run.sh.
-(while sleep 60; do touch -c "$state/lock"; done) > /dev/null 2>&1 < /dev/null &
-heartbeat=$!
+# The holder record and the heartbeat of the checkout lock, as in
+# worker_run.sh (worker_proc.sh).
 pid=
-kill_tree() {
-  if [ -n "$windows" ]; then
-    local winpid
-    winpid=$(cat "/proc/$1/winpid" 2>/dev/null) &&
-      taskkill //F //T //PID "$winpid" > /dev/null 2>&1
-    kill -TERM "$1" 2>/dev/null || true
-    return
-  fi
-  local child
-  for child in $(pgrep -P "$1" 2>/dev/null); do
-    kill_tree "$child"
-  done
-  kill -TERM "$1" 2>/dev/null || true
-}
-trap 'kill "$heartbeat" 2>/dev/null; [ -n "$pid" ] && kill_tree "$pid"; rm -f "$state/run.pid" "$state/runner.pid"; exit 143' TERM INT HUP
-touch -c "$state/lock" 2>/dev/null
-echo "$$" > "$state/runner.pid"
+trap '[ -n "$pid" ] && wp_kill "$pid"; wp_work_end "$state"; wp_exit 143' TERM INT HUP
+wp_work_begin "$state" build
 
 # Everything goes to a file, printed at the end: Gradle and the Flutter tool
 # leave daemons behind that would inherit stdout and hold the ssh channel
@@ -189,24 +183,31 @@ echo "$$" > "$state/runner.pid"
 log="$state/build.log"
 : > "$log"
 run_child() {
-  "$@" >> "$log" 2>&1 < /dev/null &
-  pid=$!
-  echo "$pid" > "$state/run.pid"
-  wait "$pid"
+  local status
+  wp_spawn "$@" >> "$log" 2>&1 < /dev/null
+  pid=$wp_child
+  wp_holder "$state" build "$pid"
+  wp_wait "$pid"
+  status=$?
+  wp_reap "$pid" 2>> "$log"
+  # Ended past its memory ceiling: no later step runs, the exit line says so.
+  wp_over && finish "$status"
+  return "$status"
 }
 finish() {
   if [ "$need" = android ]; then
-    # The Gradle daemon would sit on the owner's memory for hours.
+    # The Gradle daemon would sit on the owner's memory for hours. From
+    # $root: finish also runs from inside a step (run_child, ended past its
+    # ceiling) whose cwd is fushi/ or fushi/android.
     if [ -n "$windows" ]; then
-      (cd fushi/android && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && cmd.exe //c gradlew.bat --stop) > /dev/null 2>&1
     else
-      (cd fushi/android && sh ./gradlew --stop) > /dev/null 2>&1
+      (cd "$root/fushi/android" && sh ./gradlew --stop) > /dev/null 2>&1
     fi
   fi
-  kill "$heartbeat" 2>/dev/null
-  rm -f "$state/run.pid" "$state/runner.pid"
+  wp_work_end "$state" "$1"
   cat "$log"
-  exit "$1"
+  wp_exit "$1"
 }
 
 if [ "$need" = android ]; then
@@ -219,9 +220,14 @@ if [ "$need" = android ]; then
       android-x64) abis="$abis x86_64" ;;
     esac
   done
-  for crate in fushi_compute fushi_rwkv fushi_music fushi_corpus fushi_web_core; do
-    # Folds in external_sources.txt (BUG-4988), same key as worker_prepare.sh.
-    key="$(bash tool/native_source_key.sh "$crate")$abis"
+  # The registry's non-optional Android Rust crates (native/crates.json, same list
+  # as tool/native_libs.ps1 -Android); the source key folds in the registry's
+  # external_sources (BUG-4988), same function as worker_prepare.sh.
+  py_cmd=$(wp_python) || { echo "error: no Python 3 on this worker (tried python3, python, py -3)" >> "$log"; finish 3; }
+  read -r -a py <<< "$py_cmd"
+  android_crates="$("${py[@]}" tool/native_crates.py list --android-local | tr '\n' ' ')" || finish 3
+  for crate in $android_crates; do
+    key="$("${py[@]}" tool/native_crates.py key "$crate")$abis" || finish 3
     stamp="$state/android-$crate.key"
     have=1
     for abi in $abis; do
@@ -293,7 +299,7 @@ if [ "$status" -ne 0 ] && [ "$need" = windows ]; then
   {
     echo "==> plugin links after the build"
     cmd.exe //c "chcp 65001 > nul & dir /AL $(cygpath -w "$links")" 2>&1 |
-      grep '<' | head -3
+      grep '<' | sed -n '1,3p'
     for l in "$links"/*; do
       cmd.exe //c "if exist $(cygpath -w "$l")\\windows (exit 0) else (exit 1)" \
         > /dev/null 2>&1 &&

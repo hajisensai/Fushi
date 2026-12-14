@@ -1,0 +1,12 @@
+## BUG-5976 · 调度器：本机的 dist_test 批次一律按测试上限 12288 MB 记账，实测峰值中位只有 1–5 GB
+- **报告**：2026-12-08（用户：`--stats` 本机 3 槽占用率 0.27、排队 p90 53 分钟；排队原文「memory: 45056/48640 MB booked, needs 12288 MB (12288 MB held for a job waiting longer)」）
+- **真实性**：✅ 真 bug。`dist_test.dart:110` / `:155`（修前）把 `heavyNeedFor(HeavyKind.test).bookedMb`（= 测试种类的上限 12288 MB）当 `localBookMb` 发给调度器，`memMeasured` 恒为 false；`sched_model.dart:255`（修前，`schedBookMbOn`）对本机只认客户端的数（`memMeasured ? memMb : null`，没测过就直接用 `memMb`），从不看本机按 memory key 测得的峰值；而 `sched_peaks.dart:131`（修前）播种时还特意跳过 `node == 'local'`，本机批次的峰值只进了 tasks.jsonl、不进任何账。远端节点早就按「该 key 在该节点的实测 p95 + 10%」记账，唯独本机没有。
+  - 实测（shared daemon 的 tasks.jsonl，7 天）：本机 dist_test 批次 1254 个，记账中位 **12288 MB**，实测峰值中位 **4424 MB**；按 key：`test:dir` 峰值中位 4867 / p95 8252 MB，`test:dart` 中位 1009 / p95 4937 MB（记账 12288，峰值 / 记账中位 0.09），而同一 key 的 heavy.dart 直接跑（`memMeasured`）早就是 5–9 GB 级别。
+- **[x] ① 已修复** — 本机与远端节点走同一条规则：
+  - `sched_daemon.dart` `_finishTask`：本机批次有峰值、无 infra、非 busy 时，和远端批次一样写进机器共享的峰值文件（`_peakStore.append`，node = `local`）；`_localNode` 带上 `measuredMb: _measuredOn(local)`。
+  - `sched_model.dart` `schedBookMbOn`：本机 = 客户端自己的实测（`memMeasured`，heavy.dart 的 heavy_history）优先，否则本机该 memory key 的实测（≥ 5 个样本的 p95 + 10%），都没有才用客户端的数。
+  - `sched_peaks.dart`：文件改名 `node_peaks_v3.jsonl` 并从各 journal 重新播种，这次连本机行一起（旧文件 `remote_peaks_v2.jsonl` 没有本机行）。
+  - 调度器第 38 代。
+  - **回放**（同一 journal，按修后规则逐批重算记账：每批只用它开始前已有的本机样本）：本机 dist_test 批次记账中位 12288 → **9216 MB**，记账总量 15.67 → 10.86 TB·批（−31%）；本机按时间加权的记账 11041 → 10118 MB；「再来一个 12288 MB 的批次放不进 48640 MB 预算」的时间占比 11.3% → 7.5%。
+- **[x] ② 已加自动化测试** — `sched_daemon_test.dart`「this machine books a dist_test batch by what batches of its memory key measured here, not the client's ceiling」（前 5 批记 12288，之后按实测 p95 + 10%，峰值文件里 6 行本机记录）；`sched_policy_test.dart`「this machine books a job its client did not measure by what its memory key measured here …」；`sched_peaks_test.dart` 播种用例改为本机行也进文件。
+- **备注**：本机排队 p90 53 分钟主要不是内存：等待 > 30 分钟的 458 个本机任务里 453 个是 dist_test 批次，取其等待中点时本机在跑的任务数多为 0–2、记账 < 36 GB。原因有二（均为设计，不是本 bug）：① `queuedUs` 是单元进队（作业提交）的时刻，一个分到最后几批的单元，「排队」就是整个作业跑到它为止的时间；② 测试作业 `worktreeExclusive`（`heavy_budget.dart` `_test`），同一工作区的本机批次不重叠，一个 dist 作业同一时刻只占本机一个槽。

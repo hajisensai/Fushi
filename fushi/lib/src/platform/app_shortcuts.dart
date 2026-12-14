@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/home_tab.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 长按 app 图标弹出的系统快捷方式（Android launcher shortcuts / iOS Home Screen
 /// quick actions）。

@@ -9,7 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_dialogs.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
@@ -20,12 +20,13 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
-import 'package:fushi_srs/fushi_srs.dart'
-    show FushiFsrs, SrsNoteView, kFushiFsrsLibEnv;
+import 'package:fushi_srs/fushi_srs.dart' show FushiFsrs, SrsNoteView;
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 SrsTestClock _clock = SrsTestClock();
 
@@ -78,6 +79,7 @@ Future<void> _pump(WidgetTester tester, {required SrsDbStore store}) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel appModel = SrsTestAppModel();
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -89,17 +91,18 @@ Future<void> _pump(WidgetTester tester, {required SrsDbStore store}) async {
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            designSystem: FushiDesignSystem.material,
-            glass: FushiGlassMaterial.off,
-            glassDesign: false,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: false,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            home: const SrsBrowsePage(),
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: const SrsBrowsePage(),
         ),
       ),
     ),
@@ -155,15 +158,7 @@ void main() {
 
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
-  setUpAll(
-    () => expect(
-      FushiFsrs.isAvailable,
-      isTrue,
-      reason:
-          'fushi_fsrs native library not loadable: build it with '
-          'native/fushi_fsrs/build_*.{ps1,sh} and set $kFushiFsrsLibEnv',
-    ),
-  );
+  setUpAll(() => FushiFsrs.instance);
 
   testWidgets('批量菜单列出设卡型 / 设字段 / 查找替换', (WidgetTester tester) async {
     final SrsDbStore store = await _openStore(tester);

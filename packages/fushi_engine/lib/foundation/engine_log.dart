@@ -12,6 +12,9 @@ library;
 
 import 'dart:io';
 
+export 'package:fushi_engine/foundation/engine_host_bindings.dart'
+    show engineLog;
+
 abstract interface class EngineLogSink {
   /// 可恢复错误（与 `ErrorLogService.log` 同契约）。
   void log(String source, Object error, [StackTrace? stack]);
@@ -45,5 +48,5 @@ class StderrEngineLogSink implements EngineLogSink {
   }
 }
 
-/// 全局装配点。宿主进程入口写一次。
-EngineLogSink engineLog = const StderrEngineLogSink();
+// `engineLog`：本 isolate 的日志出口，读 `EngineHostBindings.log`（宿主经 `installEngine` 装）。
+// `engineLog` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。

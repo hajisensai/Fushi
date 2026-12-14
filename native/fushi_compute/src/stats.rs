@@ -916,11 +916,16 @@ pub unsafe extern "C" fn ffc_stats_derive(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if ints.is_null() || ends.is_null() || text.is_null() || out_ptr.is_null() || out_len.is_null()
-    {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if ints.is_null()
+            || ends.is_null()
+            || text.is_null()
+            || out_ptr.is_null()
+            || out_len.is_null()
+        {
+            return status::NULL_ARGUMENT;
+        }
+
         let ints = std::slice::from_raw_parts(ints, n_ints);
         let ends = std::slice::from_raw_parts(ends, n_ends);
         let text = std::slice::from_raw_parts(text, n_text);

@@ -829,7 +829,9 @@ class MangaDownloadService {
     required bool autoOcr,
   }) async {
     if (!onlineMangaChapterDownloadsAvailable(entry.runtime)) {
-      throw StateError('Chapter downloads are unavailable on this platform');
+      throw const MangaDownloadPreconditionFailed(
+        'Chapter downloads are unavailable on this platform',
+      );
     }
     final String bookKey = OnlineMangaLibraryService.bookKeyOf(entry);
     final String jobId = mangaDownloadJobId(
@@ -848,8 +850,11 @@ class MangaDownloadService {
         case MangaDownloadJobStatus.done:
           final EpubBookRow? row = await _database.getEpubBook(bookKey);
           if (row != null &&
-              row.extractDir.isNotEmpty &&
-              await isChapterDownloaded(row.extractDir, chapter.key)) {
+              rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty &&
+              await isChapterDownloaded(
+                rootRegistry.localPathOrEmpty(row.extractDir),
+                chapter.key,
+              )) {
             return existing;
           }
       }
@@ -879,16 +884,17 @@ class MangaDownloadService {
     return (await _database.getMangaDownloadJob(jobId))!;
   }
 
-  /// 批量入队（按给定顺序）。
-  Future<void> enqueueChapters({
+  /// 批量入队（按给定顺序）。返回这一批各章对应的任务（与 [chapters] 同序；已在
+  /// 队列里 / 已下完的章返回它现有的那条，见 [enqueueChapter]）——调用方要认
+  /// 「这一批」只能靠它，队列里同一本书可以有别的批次的任务。
+  Future<List<MangaDownloadJobRow>> enqueueChapters({
     required OnlineMangaLibraryEntry entry,
     required Iterable<OnlineMangaChapter> chapters,
     required bool autoOcr,
-  }) async {
-    for (final OnlineMangaChapter chapter in chapters) {
-      await enqueueChapter(entry: entry, chapter: chapter, autoOcr: autoOcr);
-    }
-  }
+  }) async => <MangaDownloadJobRow>[
+    for (final OnlineMangaChapter chapter in chapters)
+      await enqueueChapter(entry: entry, chapter: chapter, autoOcr: autoOcr),
+  ];
 
   /// 取消：`queued` / `paused` 直接改状态并删半成品；正在飞的任务中止并删半成品
   /// 目录。
@@ -1060,6 +1066,8 @@ class MangaDownloadService {
         _reportKeepAlive(next);
         try {
           await _run(next, active);
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } on Object catch (error, stack) {
           // _run 自己把失败落库；能到这里的是落库本身失败（库已关等）。
           ErrorLogService.instance.log(
@@ -1148,6 +1156,8 @@ class MangaDownloadService {
         );
         await _discardPartialDownload(job);
         return;
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } on Object catch (error, stack) {
         ErrorLogService.instance.log(
           'MangaDownloadService.download ${job.jobId}',
@@ -1238,7 +1248,7 @@ class MangaDownloadService {
     }
     final OnlineMangaChapter chapter = entry.chapters[chapterIndex];
     row = await service.ensureBookDirectory(row);
-    final String bookDir = row.extractDir;
+    final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
     final Directory chapterDir = mangaChapterDirectory(bookDir, chapter.key);
     final File mangaJson = mangaChapterJsonFile(chapterDir);
     if (await isChapterDownloaded(bookDir, chapter.key)) {
@@ -1479,6 +1489,8 @@ class MangaDownloadService {
           done += 1;
           await progress.report(done: done, total: pages.length);
           _reportKeepAlive(job, done: done, total: pages.length);
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } on Object catch (error, stack) {
           firstError ??= error;
           firstStack ??= stack;
@@ -1770,7 +1782,7 @@ class MangaDownloadService {
       if (job.kind != MangaDownloadJobKind.chapter) return;
       final EpubBookRow? row = await _database.getEpubBook(job.bookKey);
       if (row == null) return;
-      final String bookDir = row.extractDir;
+      final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       if (bookDir.isEmpty) return;
       if (await isChapterDownloaded(bookDir, job.chapterKey)) return;
       await deleteChapterDownload(bookDir, job.chapterKey);

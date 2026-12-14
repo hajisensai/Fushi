@@ -92,7 +92,7 @@ void main() {
     expect(FushiFsrs.instance, isNotNull, reason: 'fushi_fsrs 原生库缺失');
     // 协议 3 冻结库：第 i 份历史 = profile `p$i` 的卡 `v$i`（每份一个 profile），日志与服务器时刻灌进
     // srs_review_logs / srs_event_local、经 `migrate` 收进操作日志后整库快照（生成方法见文件头）。放进库目录当
-    // 封存旧库、走换代迁移（每个 profile 一份 srsCacheConfigFor）再开新代库——用户升级的同一条路。
+    // 封存旧库、走换代迁移（缓存配置全库一份 srsCacheConfig，1200 个 profile 共用）再开新代库——用户升级的同一条路。
     final TestSrs srs = await openMigratedTestSrs(
       gzip.decode(File('test/srs/fixtures/p6_vectors.db.gz').readAsBytesSync()),
       prefix: 'srs_p6_vectors_',

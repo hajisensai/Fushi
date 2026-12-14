@@ -1,13 +1,15 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:fushi/src/media/media_cover_service.dart';
+import 'package:fushi_engine/media/cover_file_writer.dart'
+    show copyCoverFileAtomically, writeCoverBytesAtomically;
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi/src/mining/galgame_exe_icon.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart'
+    show GalgameCoverOrigin, runIsolateWithRoots;
 
 /// 游戏库「自动获取封面」的解析器：给一条 [GalgameEntry] 的 exe / 工作目录，
 /// 按**离线级联**挑一张封面并落盘到 `<documents>/game_covers/<id>.<ext>`。
@@ -28,7 +30,7 @@ import 'package:path/path.dart' as p;
 /// （`galgame_*`：仓储/刮削/exe 图标解析）都住这里（见仓库地图「galgame 制卡」），
 /// 且它与同目录的 [extractLargestIconPng]（galgame_exe_icon.dart）、
 /// `galgame_cover_download.dart` 成对耦合——单独迁走会把游戏封面链路劈成两半。
-/// 落盘统一走 [MediaCoverService.applyCoverFile] / [MediaCoverService.applyCoverBytes] 收口。
+/// 落盘统一走 [copyCoverFileAtomically] / [writeCoverBytesAtomically] 收口。
 
 /// 一个待验证的封面候选：路径 + 文件名启发式得分（越大越像封面）。
 class GameCoverCandidate {
@@ -207,7 +209,7 @@ const int kGameExeIconMaxBytes = 128 * 1024 * 1024;
 /// 图标解码也是纯 CPU，跑在 UI isolate 上会直接掉帧。
 Future<Uint8List?> extractExeIconPng(String exePath) async {
   try {
-    return await Isolate.run(() => _readExeIconSync(exePath));
+    return await runIsolateWithRoots(() => _readExeIconSync(exePath));
   } catch (_) {
     return null;
   }
@@ -240,6 +242,12 @@ class ResolvedGameCover {
 
   final String path;
   final GameCoverSource source;
+
+  /// 落库的来源（`galgames.cover_origin`）：两级都是自动挑的，属于生成物。
+  GalgameCoverOrigin get origin => switch (source) {
+    GameCoverSource.directoryImage => GalgameCoverOrigin.directoryImage,
+    GameCoverSource.exeIcon => GalgameCoverOrigin.exeIcon,
+  };
 }
 
 /// 为一个游戏自动解析封面并落盘，返回结果；两级来源都不中返回 null。
@@ -295,7 +303,7 @@ Future<ResolvedGameCover?> autoResolveGameCover({
 /// 把 [sourcePath] 的图片拷成本游戏的封面，返回落盘路径；失败返回 null。
 /// 手动「设置封面」与自动获取共用此入口。
 ///
-/// 写盘走统一收口 [MediaCoverService.applyCoverFile]（原子 `.tmp`+rename +
+/// 写盘走统一收口 [copyCoverFileAtomically]（原子 `.tmp`+rename +
 /// 双键驱逐旧解码缓存——换封面常落同一 `<id>.<ext>` 路径，不驱逐则 UI 重建
 /// 仍显示旧图）。[coverDirectory] 是测试接缝：默认落
 /// [AppPaths.gameCoversDirectory]，测试传临时目录即可断言真实落盘行为，
@@ -310,12 +318,8 @@ Future<String?> saveGameCoverFromFile({
     final Directory dir =
         coverDirectory ?? await AppPaths.gameCoversDirectory();
     await dir.create(recursive: true);
-    await _deleteExistingCovers(dir, gameId);
     final String dest = p.join(dir.path, '$gameId$extension');
-    await MediaCoverService.applyCoverFile(
-      source: File(sourcePath),
-      destPath: dest,
-    );
+    await copyCoverFileAtomically(source: File(sourcePath), destPath: dest);
     return dest;
   } catch (_) {
     return null;
@@ -323,7 +327,7 @@ Future<String?> saveGameCoverFromFile({
 }
 
 /// 把内存里的图片字节写成本游戏的封面（exe 图标 / 刮削下载路径用），返回落盘
-/// 路径。写盘同样走统一收口 [MediaCoverService.applyCoverBytes]（原子落地 +
+/// 路径。写盘同样走统一收口 [writeCoverBytesAtomically]（原子落地 +
 /// 双键驱逐）。
 Future<String?> saveGameCoverBytes({
   required String gameId,
@@ -335,32 +339,19 @@ Future<String?> saveGameCoverBytes({
     final Directory dir =
         coverDirectory ?? await AppPaths.gameCoversDirectory();
     await dir.create(recursive: true);
-    await _deleteExistingCovers(dir, gameId);
     final String dest = p.join(dir.path, '$gameId$extension');
-    await MediaCoverService.applyCoverBytes(bytes: bytes, destPath: dest);
+    await writeCoverBytesAtomically(bytes: bytes, destPath: dest);
     return dest;
   } catch (_) {
     return null;
   }
 }
 
-/// 删除该游戏此前的封面文件（任意扩展名）。换封面时扩展名可能从 `.png` 变成
-/// `.jpg`，不清理就会在目录里堆一堆孤儿文件。
-Future<void> _deleteExistingCovers(Directory dir, String gameId) async {
-  try {
-    await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
-      if (entity is! File) continue;
-      if (p.basenameWithoutExtension(entity.path) != gameId) continue;
-      try {
-        await entity.delete();
-      } catch (_) {
-        // 文件被占用：让后面的写覆盖同名文件即可，不因清理失败中断换封面。
-      }
-    }
-  } catch (_) {
-    // 目录还不存在等：交给调用方后续的 create/write。
-  }
-}
+// 旧封面不在这里删（BUG 见 docs/bugs，受管文件只由账本回收器删）：`game_covers` 是
+// `galgames.cover_path` 的账本区域。换扩展名时 [GalgameRepository.replaceCover] 改写指针，
+// 库触发器释放旧文件、回收器删；指针没写成（落盘后失败）留下的新文件没人引用，由对账的孤儿
+// 扫描（`kEngineManagedSweeps` 的 `game_covers`）收走。写口先删旧图再写新图，新图写失败时
+// 库里的指针就指着一个已被删掉的文件。
 
 /// 归一化落盘扩展名：`.jpeg` 统一成 `.jpg`，未知/非图片回退 `.png`
 /// （字节内容不变，只是文件名后缀；解码按内容嗅探，不看后缀）。

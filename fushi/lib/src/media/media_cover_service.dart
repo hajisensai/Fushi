@@ -1,8 +1,6 @@
 import 'dart:io';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
-import 'package:fushi_engine/media/collections/collection_cover.dart'
-    show yieldGeneratedCollectionCoverToDiscCover;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
@@ -30,7 +28,7 @@ import 'package:path/path.dart' as p;
 /// |---|---|---|---|---|
 /// | 书（override 缩略图） | `appModel.thumbnailsDirectory`（`<documents>/thumbnails`） | `'<mediaIdentifier>/override_thumbnail'.hashCode`（无扩展名，[MediaSource.getOverrideThumbnailFilename]；BUG-1317 起**不含源键**，读取走 [MediaSource.resolveOverrideThumbnailFile] 以就地迁移旧的 `'<mediaIdentifier>/<sourceId>/override_thumbnail'` 文件名） | override 层：清除即回落源默认封面（EPUB 内嵌图等），不存在「保护」概念 | 无 |
 /// | 视频 | `<documents>/video_covers`（[VideoStorage.coversDir]） | `<sanitize(bookUid)>.jpg`（`videoCoverFileName`），与导入自动截帧同名同路径 | 手动封面写 [CoverOrigin.manual] 进 `cover_meta.json`，批量在线刮削**永不覆盖** manual | [CoverMeta]（autoFrame / manual / scraped / sidecar） |
-/// | 游戏 | `<documents>/game_covers`（`AppPaths.gameCoversDirectory`） | `<galgames.id>.<ext>`（换扩展名时先删旧文件，无孤儿） | 统一刮削弹窗**显式「使用」候选 = 覆盖下载**（`shouldDownloadExplicitScrapedCover`，与视频/书籍手动刮削同语义，2026-07-28 拍板）；自动/隐式路径只在无可用封面文件时下载（`shouldAutoDownloadScrapedCover`），绝不覆盖 | 无独立元数据（自动路径以「封面文件是否存在」为保护判据） |
+/// | 游戏 | `<documents>/game_covers`（`AppPaths.gameCoversDirectory`） | `<galgames.id>.<ext>`（换扩展名时旧文件随指针改写由账本释放、回收器删；没写成指针的孤儿由对账扫描收） | 统一刮削弹窗**显式「使用」候选 = 覆盖下载**（`shouldDownloadExplicitScrapedCover`，与视频/书籍手动刮削同语义，2026-07-28 拍板）；自动/隐式路径只在无可用封面文件时下载（`shouldAutoDownloadScrapedCover`），绝不覆盖 | 来源记在行上 `galgames.cover_origin`（v187，与指针经 `GalgameRepository.replaceCover` 成对写；自动路径仍以「封面文件是否存在」为保护判据，存储页按来源放开删生成物） |
 ///
 /// 三条 apply 路径的共同不变量：**落盘后必须 [evictLocalCoverCache]**（裸
 /// [FileImage] 键 + `resizedFileImage` 的 ResizeImage 键都清）——三岛封面都是
@@ -179,60 +177,14 @@ class MediaCoverService {
             collectionCoversDirectory ??
             await VideoStorage.collectionCoversDir();
         await covers.create(recursive: true);
-        final String destPath = p.join(
-          covers.path,
-          videoCoverFileName('$collectionId'),
-        );
+        // 虚拟合集（BUG-5601）先物化：封面文件按真合集 id 命名。
+        final int id = await database.writableCollectionId(collectionId);
+        final String destPath = p.join(covers.path, videoCoverFileName('$id'));
         await applyCoverFile(source: File(pickedPath), destPath: destPath);
-        await database.updateMediaCollectionCoverPath(collectionId, destPath);
-        return destPath;
-      });
-    } finally {
-      lease.release();
-    }
-  }
-
-  /// 原盘盘面图（`media_images` 的 [MediaImageKind.discArt] 横图 /
-  /// [MediaImageKind.discCover] 竖图）：复制进
-  /// `video_covers/collections/<id>_disc.jpg` / `<id>_disc_cover.jpg` 再登记，门与
-  /// [applyCollectionCover] 相同。**不碰** [MediaCollections.coverPath]（那是合集
-  /// 自有封面，见 `collection_cover.dart`）；登记竖图后让 `coverPath` 里未改动的
-  /// 刮削生成图退出自有层（[yieldGeneratedCollectionCoverToDiscCover]），先刮削后
-  /// 扫描与先扫描后刮削收敛到同一终态。文件在合集封面目录里，删合集时随附加图组
-  /// 一起回收（`collection_asset_reclaim.dart`）。
-  static Future<String> applyCollectionDiscImage({
-    required FushiDatabase database,
-    required int collectionId,
-    required MediaImageKind kind,
-    required String sourcePath,
-    Directory? collectionCoversDirectory,
-  }) async {
-    final String suffix = switch (kind) {
-      MediaImageKind.discArt => 'disc',
-      MediaImageKind.discCover => 'disc_cover',
-      _ => throw ArgumentError.value(kind, 'kind', 'not a disc image kind'),
-    };
-    final VideoScrapeOperationLease? lease =
-        VideoScrapeOperationGate.tryEnterOperation();
-    if (lease == null) throw VideoScrapeMaintenanceActiveError();
-    try {
-      return await VideoCoverMutationGate.runExclusive(() async {
-        final Directory covers =
-            collectionCoversDirectory ??
-            await VideoStorage.collectionCoversDir();
-        await covers.create(recursive: true);
-        final String destPath = p.join(
-          covers.path,
-          videoCoverFileName('${collectionId}_$suffix'),
+        await database.updateMediaCollectionCoverPath(
+          id,
+          rootRegistry.toStored(destPath),
         );
-        await applyCoverFile(source: File(sourcePath), destPath: destPath);
-        await database.setCollectionDiscImage(collectionId, kind, destPath);
-        if (kind == MediaImageKind.discCover) {
-          await yieldGeneratedCollectionCoverToDiscCover(
-            database,
-            collectionId,
-          );
-        }
         return destPath;
       });
     } finally {

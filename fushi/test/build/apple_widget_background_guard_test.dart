@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/apple/HomeWidgets/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -44,8 +46,9 @@ void main() {
     final String views = File(
       '$dir/Extension/FushiHomeWidgetViews.swift',
     ).readAsStringSync();
+    // 静态配置与按 App Intent 配置（#5057：每个小组件选 Profile）都算一个小组件。
     final int configs = RegExp(
-      r'StaticConfiguration\(kind:',
+      r'StaticConfiguration\(kind:|AppIntentConfiguration\(',
     ).allMatches(views).length;
     final int backgrounds = RegExp(
       r'\.fushiWidgetBackground\(\)',

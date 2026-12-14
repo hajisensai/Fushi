@@ -37,6 +37,8 @@ import 'package:fushi/src/pages/implementations/music/music_cover.dart'
 
 import '../helpers/cover_block_title_finder.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 MusicTracksCompanion _track(
   String uid,
@@ -47,7 +49,7 @@ MusicTracksCompanion _track(
   int bitDepth = 24,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: 'Song $uid',
   albumUid: Value<String?>(album),
   artistCredit: const Value<String?>('Singer'),
@@ -101,18 +103,21 @@ Future<FushiDatabase> _seed() async {
 }
 
 Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
+  await ensureMemoryPrefs(app, tester: tester);
   LocaleSettings.setLocale(AppLocale.en);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [appProvider.overrideWith((Ref ref) => app)],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: ThemeData(useMaterial3: true),
-          builder: (BuildContext context, Widget? child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            builder: (BuildContext context, Widget? child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(body: home),
           ),
-          home: Scaffold(body: home),
         ),
       ),
     ),
@@ -122,6 +127,7 @@ Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
 
 /// 没装任何插件的插件管理器：根目录不存在，列表恒空，不碰磁盘。
 MusicPluginManager _noPlugins() => MusicPluginManager(
+  ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-library-test-no-plugins',
   ),
@@ -199,7 +205,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wirePreferencesForTesting(prefs)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     await _pump(tester, app, const MusicLibraryPage());
 
     // 曲库组的五个分区都在二级页签里（在线组的推荐 / 来源 / 插件不在这一行）。
@@ -281,19 +287,22 @@ void main() {
     );
     expect(find.text('Singer'), findsOneWidget);
 
-    // 顶栏只平铺 搜索 · 视图 · 添加：本地曲库维护（重扫 / 已移除的曲目）收在「⋯」里；
-    // 「⋯」里不再有「来源」（拍板台 4GBgF6TrNr）。
-    expect(find.byKey(const ValueKey<String>('music_rescan')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey<String>('music-library-more')));
-    await tester.pumpAndSettle();
+    // 本地曲库维护（重扫 / 已移除的曲目）是页面「⋯」的项：页头统一收纳判据下宽窗
+    // 放得下就平铺成独立图标钮（同一个 key、文案进 tooltip），一项都没收时「⋯」
+    // 不出现；「来源」不在其中（拍板台 4GBgF6TrNr）。
     expect(find.byKey(const ValueKey<String>('music_sources')), findsNothing);
-    expect(find.byKey(const ValueKey<String>('music_rescan')), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('music_hidden_tracks')),
-      findsOneWidget,
+    final FushiIconButton rescan = tester.widget(
+      find.byKey(const ValueKey<String>('music_rescan')),
     );
-    await tester.tapAt(Offset.zero);
-    await tester.pumpAndSettle();
+    expect(rescan.tooltip, t.music_library_rescan);
+    final FushiIconButton hidden = tester.widget(
+      find.byKey(const ValueKey<String>('music_hidden_tracks')),
+    );
+    expect(hidden.tooltip, t.music_hidden_tracks_title);
+    expect(
+      find.byKey(const ValueKey<String>('music-library-more')),
+      findsNothing,
+    );
 
     // 点「在线」组：没有推荐时落在「来源」（音源排序与开关 + 歌词来源），就地嵌在
     // 音乐页里，不另推页面。
@@ -334,7 +343,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wirePreferencesForTesting(prefs)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     await _pump(tester, app, const MusicLibraryPage());
     expect(
       find.byKey(const ValueKey<String>('music-continue-hero')),
@@ -374,7 +383,7 @@ void main() {
     addTearDown(db.close);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     await _pump(tester, app, const MusicLibraryPage());
     expect(findCoverBlockTitle('Night Album'), findsOneWidget);
 
@@ -411,7 +420,7 @@ void main() {
     addTearDown(db.close);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     await _pump(tester, app, const MusicLibraryPage());
     await tester.tap(find.byKey(const ValueKey<String>('music_open_search')));
     await tester.pumpAndSettle();
@@ -460,7 +469,7 @@ void main() {
       addTearDown(db.close);
       final AppModel app = AppModel(testPlatformServices())
         ..wireDatabaseForTesting(db)
-        ..wireMusicPluginManagerForTesting(_noPlugins());
+        ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
       await _pump(tester, app, const MusicLibraryPage());
 
       expect(find.byType(FushiSearchBar), findsNothing);
@@ -507,7 +516,7 @@ void main() {
     addTearDown(db.close);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     await _pump(tester, app, const MusicLibraryPage());
     expect(find.text(t.music_library_empty), findsOneWidget);
     // IM20：空曲库与书 / 视频 / 游戏同一个「去导入」。
@@ -530,7 +539,7 @@ void main() {
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 'drama',
-            path: '/m/drama.flac',
+            path: rootRegistry.toStored('/m/drama.flac'),
             title: 'Drama 1',
             durationMs: const Value<int?>(40 * 60000),
             fileMtimeAt: 1,
@@ -550,7 +559,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wirePreferencesForTesting(prefs)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     final MusicLibrarySnapshot snap = await MusicLibrarySnapshot.load(db);
     await _pump(
       tester,
@@ -576,23 +585,23 @@ void main() {
     expect(find.text('3:05'), findsNWidgets(2));
 
     // 设置里切到「全部曲目」：已挂着的列表跟着切档，3 分钟的歌也显示断点。
-    unawaited(app.setMusicResumeMode(MusicResumeMode.all));
+    unawaited(app.musicHost.setMusicResumeMode(MusicResumeMode.all));
     await tester.pumpAndSettle();
     expect(find.text(t.music_track_remaining(time: '2:05')), findsOneWidget);
     // 切到「关」：点开会从头放，列表不再显示剩余时间。
-    unawaited(app.setMusicResumeMode(MusicResumeMode.off));
+    unawaited(app.musicHost.setMusicResumeMode(MusicResumeMode.off));
     await tester.pumpAndSettle();
     expect(find.text(t.music_track_remaining(time: '30:00')), findsNothing);
     expect(
       find.byKey(const ValueKey<String>('music-track-resume-drama')),
       findsNothing,
     );
-    unawaited(app.setMusicResumeMode(MusicResumeMode.longTracks));
+    unawaited(app.musicHost.setMusicResumeMode(MusicResumeMode.longTracks));
     await tester.pumpAndSettle();
     expect(find.text(t.music_track_remaining(time: '30:00')), findsOneWidget);
 
     // 清掉断点：列表跟着断点表的改动重读。
-    unawaited(app.musicSession.clearResumePoint('drama'));
+    unawaited(app.musicHost.musicSession.clearResumePoint('drama'));
     await tester.pumpAndSettle();
     expect(find.text(t.music_track_remaining(time: '30:00')), findsNothing);
     expect(find.text('40:00'), findsOneWidget);
@@ -610,7 +619,7 @@ void main() {
     addTearDown(db.close);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     final MusicLibrarySnapshot snap = await MusicLibrarySnapshot.load(db);
     final MusicAlbumRow album = snap.albums.single;
     await _pump(
@@ -642,7 +651,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wirePreferencesForTesting(prefs)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     final MusicLibrarySnapshot snap = await MusicLibrarySnapshot.load(db);
     final MusicAlbumRow album = snap.albums.single;
     await _pump(
@@ -660,14 +669,14 @@ void main() {
       findsNothing,
     );
 
-    unawaited(app.setMusicResumeMode(MusicResumeMode.off));
+    unawaited(app.musicHost.setMusicResumeMode(MusicResumeMode.off));
     await tester.pumpAndSettle();
     expect(find.text(t.music_track_remaining(time: '2:05')), findsNothing);
-    unawaited(app.setMusicResumeMode(MusicResumeMode.all));
+    unawaited(app.musicHost.setMusicResumeMode(MusicResumeMode.all));
     await tester.pumpAndSettle();
     expect(find.text(t.music_track_remaining(time: '2:05')), findsOneWidget);
 
-    unawaited(app.musicSession.clearResumePoint('t2'));
+    unawaited(app.musicHost.musicSession.clearResumePoint('t2'));
     await tester.pumpAndSettle();
     expect(find.text(t.music_track_remaining(time: '2:05')), findsNothing);
     expect(find.text('3:05'), findsNWidgets(2));
@@ -691,16 +700,18 @@ void main() {
       addTearDown(db.close);
       final AppModel app = AppModel(testPlatformServices())
         ..wireDatabaseForTesting(db)
-        ..wireMusicPluginManagerForTesting(_noPlugins());
+        ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
       final MusicLibrarySnapshot snap = await MusicLibrarySnapshot.load(db);
       final MusicAlbumRow album = snap.albums.single;
       final List<MusicTrackRow> tracks = <MusicTrackRow>[
         for (final MusicTrackRow r in snap.tracksOfAlbum(album.albumUid))
           r.copyWith(
-            path: localFiles
-                ? '${Directory.systemTemp.path}${Platform.pathSeparator}'
-                      '${r.trackUid}.flac'
-                : 'https://example.invalid/${r.trackUid}.flac',
+            path: rootRegistry.toStored(
+              localFiles
+                  ? '${Directory.systemTemp.path}${Platform.pathSeparator}'
+                        '${r.trackUid}.flac'
+                  : 'https://example.invalid/${r.trackUid}.flac',
+            ),
           ),
       ];
       await _pump(tester, app, MusicAlbumPage(album: album, tracks: tracks));
@@ -718,7 +729,7 @@ void main() {
     addTearDown(db.close);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     final MusicLibrarySnapshot snap = await MusicLibrarySnapshot.load(db);
     final MusicAlbumRow album = snap.albums.single;
     await _pump(
@@ -786,7 +797,7 @@ void main() {
     addTearDown(db.close);
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_noPlugins());
+      ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     await _pump(tester, app, const MusicLibraryPage());
     expect(companionContexts.current.library, CompanionLibraryKind.music);
     expect(companionContexts.currentOwner, isNotNull);

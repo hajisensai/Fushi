@@ -47,9 +47,9 @@ void main() {
     expect(flat, contains(compactCode('videoImmersiveTapRevealsSubtitle(')));
     for (final String arg in <String>[
       'immersiveLocked: _immersiveLocked.value',
-      'tapRevealEnabled: appModel.videoImmersiveTapReveal',
-      'obscureMode: appModel.videoSubtitleObscureMode',
-      'revealOnInteraction: appModel.videoSubtitleObscureReveal',
+      'tapRevealEnabled: appModel.prefsRepo.videoImmersiveTapReveal',
+      'obscureMode: appModel.prefsRepo.videoSubtitleObscureMode',
+      'revealOnInteraction: appModel.prefsRepo.videoSubtitleObscureReveal',
     ]) {
       expect(flat, contains(compactCode(arg)), reason: arg);
     }

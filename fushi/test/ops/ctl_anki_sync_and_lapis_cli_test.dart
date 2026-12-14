@@ -41,15 +41,8 @@ const AnkiSettings _settings = AnkiSettings(
   ],
 );
 
-PlatformServices _services(AnkiSyncSession? session) => PlatformServices(
-  directory: FakeDirectoryService(),
-  lifecycle: FakeLifecycleService(),
-  clipboard: FakeClipboardService(),
-  permission: FakePermissionService(),
-  deviceInfo: FakeDeviceInfoService(),
-  createAnkiRepository: AnkiConnectRepository.new,
-  ankiSyncSession: () => session,
-);
+PlatformServices _services(AnkiSyncSession? session) =>
+    fakePlatformServices(ankiSyncSession: () => session);
 
 SettingsActionItem _syncAction(String id) => buildCtlBodyPages()
     .expand((CtlBodyPage p) => p.items)
@@ -122,6 +115,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
+            appProvider.overrideWith((Ref ref) => app),
             platformServicesProvider.overrideWithValue(_services(session)),
           ],
           child: MaterialApp(
@@ -129,7 +123,6 @@ void main() {
               builder: (BuildContext context, WidgetRef ref, Widget? _) {
                 settings = SettingsContext(
                   context: context,
-                  appModel: app,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},

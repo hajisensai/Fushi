@@ -46,7 +46,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(uid),
-        videoPath: Value<String>(file.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
       ),
     );
     await db.addToCollection(collectionId, MediaKind.video, uid);
@@ -83,7 +83,7 @@ void main() {
     final List<CollectionEpisodeSlot> slots = await loadCollectionEpisodeSlots(
       repository: repo,
       collectionId: collectionId,
-      loadRemoteVideos: () async => <RemoteVideoInfo>[
+      loadRemoteMembers: (List<String> ids) async => <RemoteVideoInfo>[
         RemoteVideoInfo(id: 'e1', title: 'e1'),
       ],
     );

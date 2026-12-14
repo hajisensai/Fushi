@@ -12,6 +12,8 @@
 #include <optional>
 #include <thread>
 #include <GameInput.h>
+#include <Xinput.h>
+#include <vector>
 
 // One connected controller's bookkeeping.
 //
@@ -28,11 +30,26 @@ struct GamepadData {
   std::atomic<bool> stop_thread{false};
   int vendor_id = 0;
   int product_id = 0;
+  // GameInputDeviceFamily of a GameInput entry (XboxOne / Xbox360 / Hid ...).
+  // Read by the XInput arbitration (Gamepads::xinput_covers); immutable after
+  // the entry is published. Unused for XInput slots.
+  int family = GameInputFamilyHid;
   // AddRef'd in on_gamepad_connected, Release'd by the owner after the thread
   // is joined. Keeps the device alive while read_gamepad polls it.
   IGameInputDevice* device = nullptr;
   // Owned polling thread; joined (never detached) before this struct is freed.
   std::thread thread;
+};
+
+// Value copy of one listed controller, handed to the platform thread by
+// Gamepads::get_gamepads(). Returning the live GamepadData pointers (the old
+// shape) let listGamepads read an entry the reaper / XInput thread was freeing
+// or rewriting at the same moment.
+struct GamepadSnapshot {
+  std::string id;
+  std::string name;
+  int vendor_id = 0;
+  int product_id = 0;
 };
 
 struct Event {
@@ -72,6 +89,65 @@ class Gamepads {
   bool reaper_stop = false;
   std::thread reaper_thread;
 
+  // ---- XInput source (OnotMzNmJ-) -----------------------------------------
+  //
+  // GameInput is not the only path to a controller, and it must not be the
+  // only one we depend on. Its device state lives in a system service
+  // (GameInputSvc, shipped with Gaming Services): a Bluetooth pad that powered
+  // itself off and back on can come back wedged THERE — no "connected"
+  // callback, or readings that never change — and no amount of in-process
+  // self-healing (BUG-1541) reaches it. Restarting Fushi (a fresh
+  // GameInputCreate) does not help either; only re-pairing the pad in the
+  // Bluetooth settings did, while every XInput / HID program kept working.
+  //
+  // So every Xbox-compatible controller is read through XInput: the
+  // driver-level API (xinput1_4.dll, in-box since Windows 8) that does not
+  // touch the GameInput service, works with the window in the background, and
+  // has no connect/disconnect callback that can be lost — device presence is
+  // the return code of the same XInputGetState poll that reads the buttons.
+  // GameInput stays the source for controllers XInput cannot see.
+  //
+  // One physical controller must never feed Dart from two sources, so a
+  // GameInput entry that XInput also covers (see xinput_covers) stops polling
+  // GameInput and releases whatever it held; it resumes when the XInput slot
+  // goes away.
+  static constexpr int kXInputSlotCount = 4;  // XUSER_MAX_COUNT
+  struct XInputSlot {
+    bool connected = false;
+    bool has_packet = false;
+    DWORD last_packet = 0;
+    ULONGLONG next_probe_ms = 0;
+    GameInputGamepadState state = {GameInputGamepadNone, 0.0f, 0.0f, 0.0f,
+                                   0.0f, 0.0f, 0.0f};
+    // Identity reported to Dart; id / name / vendor / product rewritten on
+    // every connect (under xinput_mutex). No thread / device of its own.
+    GamepadData data;
+  };
+  // Guards the slots' `connected` flag and identity fields against the
+  // GameInput polling threads (xinput_covers) and the platform thread
+  // (get_gamepads). The XInput thread is the only writer.
+  std::mutex xinput_mutex;
+  XInputSlot xinput_slots[kXInputSlotCount];
+  // kXInputRun / kXInputStopRelease (stop(): release held inputs, then exit) /
+  // kXInputStopExit (~Gamepads at process exit: exit without emitting).
+  std::atomic<int> xinput_stop{0};
+  std::thread xinput_thread;
+
+  // Loads xinput1_4.dll (fallback xinput9_1_0.dll) and starts xinput_thread.
+  // Independent of GameInput.dll: a machine without Gaming Services still gets
+  // Xbox-compatible controllers.
+  void xinput_start();
+  // stop(): releases what the slots hold, joins the thread.
+  void xinput_shutdown();
+  void xinput_loop();
+  void xinput_on_connected(DWORD slot_index);
+  void xinput_on_disconnected(DWORD slot_index);
+  // True when a GameInput entry with this identity is the same physical
+  // controller as a connected XInput slot — that slot is then its only source.
+  // Takes values, not the entry, so a caller never has to keep an entry alive
+  // across the call.
+  bool xinput_covers(int vendor_id, int product_id, int family);
+
   void read_gamepad(GamepadData* gamepad, IGameInputDevice* device);
 
   void on_gamepad_connected(IGameInputDevice* device);
@@ -108,7 +184,9 @@ class Gamepads {
   bool game_input_available = false;
   void init();
   void stop();
-  std::list<GamepadData*> get_gamepads();
+  // Every controller currently feeding events: XInput slots plus the GameInput
+  // entries XInput does not cover. Value copies (see GamepadSnapshot).
+  std::vector<GamepadSnapshot> get_gamepads();
 
   // BUG-2167: 唯一职责是「进程退出时不留下 joinable 的 std::thread」。
   //

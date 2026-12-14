@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
-    show CollectionSeasonSection;
+    show CollectionSeasonSection, kCollectionExtrasGroupKey;
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
@@ -30,6 +30,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 合集批量面板（前身 `JimakuBatchDialog`，现走 registry）的状态门：
 /// 搜索失败 → 提示 + 下载禁用；搜索中禁用、非空后开放；快速切系列时迟到的旧响应
@@ -136,10 +137,12 @@ void main() {
 
   Future<VideoBookRow> seedMember() async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/show-01'),
         title: Value<String>('Show - 01'),
-        videoPath: Value<String>('C:/video/Show - 01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('C:/video/Show - 01.mkv'),
+        ),
       ),
     );
     return (await repo.getByBookUid('video/show-01'))!;
@@ -472,10 +475,12 @@ void main() {
     // 两集：只有一集时未编号的包会被当成「唯一目标的单文件」直接下载，走不到
     // 「从整季包里按集号拆」这条路。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/show-02'),
         title: Value<String>('Show - 02'),
-        videoPath: Value<String>('C:/video/Show - 02.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('C:/video/Show - 02.mkv'),
+        ),
       ),
     );
     final VideoBookRow second = (await VideoBookRepository(
@@ -529,10 +534,12 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final VideoBookRow first = await seedMember();
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/show-02'),
         title: Value<String>('Show - 02'),
-        videoPath: Value<String>('C:/video/Show - 02.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('C:/video/Show - 02.mkv'),
+        ),
       ),
     );
     final VideoBookRow second = (await repo.getByBookUid('video/show-02'))!;
@@ -591,12 +598,11 @@ void main() {
       ),
     );
     // 落盘与解析 cue 是真文件 IO，在 runAsync 里让它们跑完。
-    for (int i = 0; i < 100 && stopButton.evaluate().isNotEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => stopButton.evaluate().isEmpty,
+      what: 'stopButton.evaluate().isEmpty',
+    );
     await tester.pumpAndSettle();
 
     expect(downloaded, <String>['Show - 01.ja.srt'], reason: '第 2 集不再下载');
@@ -608,10 +614,17 @@ void main() {
     expect(stopButton, findsNothing);
     expect(downloadButton(), findsOneWidget);
     expect(
-      (await repo.getByBookUid('video/show-01'))!.subtitleSource,
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/show-01'))!.subtitleSource,
+      ),
       isNotNull,
     );
-    expect((await repo.getByBookUid('video/show-02'))!.subtitleSource, isNull);
+    expect(
+      localSubtitleSourceText(
+        (await repo.getByBookUid('video/show-02'))!.subtitleSource,
+      ),
+      isNull,
+    );
   });
 
   testWidgets('BUG-4799 批量途中在输入框回车不重搜：在跑的行状态与来源不被清掉', (
@@ -1243,12 +1256,14 @@ void main() {
     WidgetTester tester,
   ) async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/rezero-s04e18'),
         title: Value<String>('Re Zero kara Hajimeru Isekai Seikatsu S04E18'),
-        videoPath: Value<String>(
-          'C:/video/[NanakoRaws] Re Zero kara Hajimeru Isekai Seikatsu '
-          'S04E18 (AT-X TV 1080p HEVC AAC).mkv',
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored(
+            'C:/video/[NanakoRaws] Re Zero kara Hajimeru Isekai Seikatsu '
+            'S04E18 (AT-X TV 1080p HEVC AAC).mkv',
+          ),
         ),
       ),
     );
@@ -1564,7 +1579,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(bookUid),
           title: Value<String>(title),
-          videoPath: Value<String>(videoPath),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
         ),
       );
       return (await repo.getByBookUid(bookUid))!;
@@ -1604,6 +1619,39 @@ void main() {
         ),
         isNull,
       );
+    });
+
+    test('原盘合集整批分季：切集盘的分集进第 1 季、同盘整条标题进 PV·特典 (BUG-5391)', () async {
+      String mpls(int vol, String name) =>
+          'D:/video/Bocchi [BDMV]/Bocchi vol.$vol/BD/BDMV/PLAYLIST/$name.mpls';
+      final List<VideoBookRow> members = <VideoBookRow>[
+        await upsertBook(
+          bookUid: 'v1e1',
+          title: 'Bocchi 1 - 01',
+          videoPath: mpls(1, '00001.p01'),
+        ),
+        await upsertBook(
+          bookUid: 'v1e2',
+          title: 'Bocchi 1 - 02',
+          videoPath: mpls(1, '00001.p02'),
+        ),
+        await upsertBook(
+          bookUid: 'v1x',
+          title: 'Bocchi 1 - 03',
+          videoPath: mpls(1, '00005'),
+        ),
+        await upsertBook(
+          bookUid: 'v2e1',
+          title: 'Bocchi 2 - 01',
+          videoPath: mpls(2, '00001.p01'),
+        ),
+      ];
+      expect(subtitleCollectionDerivedSeasonKeys(members), <String, String>{
+        'v1e1': 's1',
+        'v1e2': 's1',
+        'v1x': kCollectionExtrasGroupKey,
+        'v2e1': 's1',
+      }, reason: '标题里的「- 03」不能把同盘特典拉回正片季');
     });
 
     testWidgets('多季合集逐季搜索与下载：预绑 S1 的 anilistId 也不把第 1 季字幕套到第 2 季', (
@@ -1737,16 +1785,11 @@ void main() {
         );
         // 落盘与解析 cue 是真文件 IO，在 runAsync 里让它们跑完（FakeAsync 下
         // 单独 pumpAndSettle 等不到盘 IO 回话且旋转指示器会一直调度帧）。
-        for (
-          int i = 0;
-          i < 50 && find.text(doneBanner).evaluate().isEmpty;
-          i++
-        ) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pump();
-        }
+        await pumpRealUntil(
+          tester,
+          () => find.text(doneBanner).evaluate().isNotEmpty,
+          what: 'find.text(doneBanner).evaluate().isNotEmpty',
+        );
         await tester.pumpAndSettle();
         expect(find.text(doneBanner), findsOneWidget);
       }
@@ -1755,15 +1798,29 @@ void main() {
 
       expect(downloadedFiles, <String>['Show - 01.ja.srt', 'Show - 02.ja.srt']);
       expect(
-        (await repo.getByBookUid(s1e1.bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(s1e1.bookUid))!.subtitleSource,
+        ),
         isNotNull,
       );
       expect(
-        (await repo.getByBookUid(s1e2.bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(s1e2.bookUid))!.subtitleSource,
+        ),
         isNotNull,
       );
-      expect((await repo.getByBookUid(s2e1.bookUid))!.subtitleSource, isNull);
-      expect((await repo.getByBookUid(s2e2.bookUid))!.subtitleSource, isNull);
+      expect(
+        localSubtitleSourceText(
+          (await repo.getByBookUid(s2e1.bookUid))!.subtitleSource,
+        ),
+        isNull,
+      );
+      expect(
+        localSubtitleSourceText(
+          (await repo.getByBookUid(s2e2.bookUid))!.subtitleSource,
+        ),
+        isNull,
+      );
 
       downloadedFiles.clear();
       await tester.tap(
@@ -1784,9 +1841,9 @@ void main() {
         'Show S02E01.ja.srt',
         'Show S02E02.ja.srt',
       ]);
-      final String s2e1Sub = (await repo.getByBookUid(
-        s2e1.bookUid,
-      ))!.subtitleSource!;
+      final String s2e1Sub = localSubtitleFileOf(
+        (await repo.getByBookUid(s2e1.bookUid))!.subtitleSource,
+      )!;
       expect(s2e1Sub, contains('Show S02E01.ja.srt'));
       expect(File(s2e1Sub).readAsStringSync(), contains('Show S02E01.ja.srt'));
 
@@ -1933,7 +1990,12 @@ void main() {
         reason: '回退拿回的第一季条目季号未知，合集跨季时不当成第二季的来源',
       );
       for (final VideoBookRow m in members) {
-        expect((await repo.getByBookUid(m.bookUid))!.subtitleSource, isNull);
+        expect(
+          localSubtitleSourceText(
+            (await repo.getByBookUid(m.bookUid))!.subtitleSource,
+          ),
+          isNull,
+        );
       }
       expect(jimakuDownloads, isEmpty);
 
@@ -1950,12 +2012,11 @@ void main() {
       );
       await tester.tap(downloadButton());
       final String doneBanner = t.video_jimaku_batch_done(done: 2, total: 2);
-      for (int i = 0; i < 50 && find.text(doneBanner).evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
+      await pumpRealUntil(
+        tester,
+        () => find.text(doneBanner).evaluate().isNotEmpty,
+        what: 'find.text(doneBanner).evaluate().isNotEmpty',
+      );
       await tester.pumpAndSettle();
       expect(find.text(doneBanner), findsOneWidget);
       expect(jimakuDownloads.toSet(), <String>{
@@ -1963,19 +2024,27 @@ void main() {
         'Show - 02.ja.srt',
       });
       expect(
-        (await repo.getByBookUid(members[0].bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(members[0].bookUid))!.subtitleSource,
+        ),
         isNotNull,
       );
       expect(
-        (await repo.getByBookUid(members[1].bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(members[1].bookUid))!.subtitleSource,
+        ),
         isNotNull,
       );
       expect(
-        (await repo.getByBookUid(members[2].bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(members[2].bookUid))!.subtitleSource,
+        ),
         isNull,
       );
       expect(
-        (await repo.getByBookUid(members[3].bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await repo.getByBookUid(members[3].bookUid))!.subtitleSource,
+        ),
         isNull,
       );
     });
@@ -2105,7 +2174,12 @@ void main() {
         reason: '第一季条目的字幕不能成为第二季的来源',
       );
       for (final VideoBookRow m in members) {
-        expect((await repo.getByBookUid(m.bookUid))!.subtitleSource, isNull);
+        expect(
+          localSubtitleSourceText(
+            (await repo.getByBookUid(m.bookUid))!.subtitleSource,
+          ),
+          isNull,
+        );
       }
       expect(jimakuDownloads, isEmpty);
       expect(
@@ -2357,16 +2431,11 @@ void main() {
 
         await tester.tap(downloadButton());
         final String doneBanner = t.video_jimaku_batch_done(done: 2, total: 2);
-        for (
-          int i = 0;
-          i < 50 && find.text(doneBanner).evaluate().isEmpty;
-          i++
-        ) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pump();
-        }
+        await pumpRealUntil(
+          tester,
+          () => find.text(doneBanner).evaluate().isNotEmpty,
+          what: 'find.text(doneBanner).evaluate().isNotEmpty',
+        );
         await tester.pumpAndSettle();
         expect(find.text(doneBanner), findsOneWidget);
         expect(downloadedFiles, <String>[
@@ -2374,11 +2443,15 @@ void main() {
           'Re Zero S04E02.ja.srt',
         ], reason: '文件名带 S04 的正确候选不能被推断出的第 1 季滤掉');
         expect(
-          (await repo.getByBookUid(e1.bookUid))!.subtitleSource,
+          localSubtitleSourceText(
+            (await repo.getByBookUid(e1.bookUid))!.subtitleSource,
+          ),
           isNotNull,
         );
         expect(
-          (await repo.getByBookUid(e2.bookUid))!.subtitleSource,
+          localSubtitleSourceText(
+            (await repo.getByBookUid(e2.bookUid))!.subtitleSource,
+          ),
           isNotNull,
         );
       },

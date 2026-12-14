@@ -8,6 +8,7 @@ library;
 
 import 'dart:convert';
 
+import 'dist_plan.dart';
 import 'flutter_test_failure_filter.dart';
 import 'suite_timings.dart';
 
@@ -20,9 +21,9 @@ class DistBatchResult {
     required this.exitCode,
     required this.lines,
     required this.elapsed,
-    this.infraError,
+    String? infraError,
     this.filtered = false,
-  });
+  }) : _infraGiven = infraError;
 
   /// The run selects tests by name / tag ([distTestFilterActive]): a suite
   /// with no matching test is fine, so this batch may run none of its tests
@@ -39,8 +40,45 @@ class DistBatchResult {
   final Duration elapsed;
 
   /// Set when the batch never got a fair run (ssh dropped, timed out, the
-  /// worker died) and retries were exhausted.
-  final String? infraError;
+  /// worker died) and retries were exhausted -- or its event stream was cut
+  /// on the way ([streamCut]).
+  late final String? infraError = _infraGiven ?? streamCut ?? runAborted;
+  final String? _infraGiven;
+
+  /// Why the batch is no verdict although nothing failed in it: the runner
+  /// exited non-zero before the harness reported a result -- no event at all,
+  /// or a run of it without its `done` -- and no test reported an error. The
+  /// `flutter test` process itself died (on local, exit 255 with an empty
+  /// stderr, a different suite in flight each time: 9 batches in the gate
+  /// history to 2026-12-10, every unstarted suite then a "never started" new
+  /// red, BUG-6030), or the node refused to run it (BUG-6029). The dist job
+  /// re-runs such a batch once on another node; one that aborts there too has
+  /// no fair run, which the gate still counts as not green. A run that did
+  /// report an error is a verdict as before. Null otherwise.
+  late final String? runAborted =
+      exitCode != 0 &&
+          summary.errors.isEmpty &&
+          (summary.success == null || !lines.any(_isEvent))
+      ? 'the test runner exited $exitCode before the harness reported a '
+            'result (no done event; ${summary.testsCompleted} test(s) '
+            'completed, none failed): the run aborted, no verdict'
+      : null;
+
+  static bool _isEvent(String line) => line.startsWith('{');
+
+  /// Why the event stream is no verdict although nothing failed in it: the
+  /// runner exited 0 -- which `flutter test` / `dart test` do only after
+  /// writing `done` -- yet no `done` arrived and no test reported an error.
+  /// The output was cut between the runner and here (a stream that stopped
+  /// mid-suite, every test so far a success: 2026-12-08 rerun-34 on
+  /// self-mac, called "red on both"), a failure of the node, not of the
+  /// tests. Null otherwise.
+  late final String? streamCut =
+      exitCode == 0 && summary.success == null && summary.errors.isEmpty
+      ? 'the event stream ended without its done event although the runner '
+            'exited 0 (${summary.testsCompleted} test(s) completed, none '
+            'failed): the output was cut on the way, no verdict'
+      : null;
 
   /// One summary over every `flutter test` process of the batch (the local
   /// worker may run a batch as several; IDs restart at each `start` event).
@@ -330,9 +368,21 @@ class DistRunVerdict {
     required this.results,
     required this.requested,
     this.filtered = false,
+    this.noWorker = const <DistNoWorker>[],
   });
 
   final List<DistBatchResult> results;
+
+  /// Placements no worker of the config can run (dist_plan.dart
+  /// [distNoWorker]), reported by name. The ones left to CI are not in
+  /// [requested]; the others are, and so count as not run.
+  final List<DistNoWorker> noWorker;
+
+  /// The [noWorker] placements this run goes on without.
+  late final List<DistNoWorker> leftToCi = <DistNoWorker>[
+    for (final DistNoWorker n in noWorker)
+      if (n.leftToCi) n,
+  ];
 
   /// Tests are selected by name / tag: single batches may run none, the run
   /// as a whole must still run at least one (as `flutter test` here would).
@@ -394,7 +444,11 @@ class DistRunVerdict {
       return 'no test matched the name / tag filter in any suite';
     }
     if (notRun.isNotEmpty) {
-      return '${notRun.length} of ${requested.length} suite(s) never ran: '
+      final int stranded = noWorker
+          .where((DistNoWorker n) => !n.leftToCi)
+          .length;
+      return '${notRun.length} of ${requested.length} suite(s) never ran'
+          '${stranded == 0 ? '' : ' ($stranded of them: no worker can run them)'}: '
           '${notRun.take(5).join(', ')}'
           '${notRun.length > 5 ? ', ...' : ''}';
     }
@@ -496,6 +550,15 @@ String renderDistSummary({
       ..writeln();
     for (final String path in verdict.notRun) {
       out.writeln('- `$path`');
+    }
+  }
+  if (verdict.noWorker.isNotEmpty) {
+    out
+      ..writeln()
+      ..writeln('## No worker can run')
+      ..writeln();
+    for (final DistNoWorker n in verdict.noWorker) {
+      out.writeln('- ${n.line}');
     }
   }
   return out.toString();

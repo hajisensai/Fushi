@@ -17,11 +17,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/starter/srs_starter_packs.dart';
 import 'package:fushi_srs/fushi_srs.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:fushi/src/srs/srs_import_task.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一个预置包当前所处的阶段。
 enum SrsStarterPackPhase { idle, downloading, importing, failed }
@@ -252,10 +253,8 @@ class SrsStarterPackController extends ChangeNotifier {
 final Provider<SrsStarterPackController> srsStarterPackControllerProvider =
     Provider<SrsStarterPackController>((Ref ref) {
       final SrsStarterPackController c = SrsStarterPackController(
-        downloadDir: () async => Directory(
-          '${(await getApplicationSupportDirectory()).path}'
-          '${Platform.pathSeparator}srs_starter_packs',
-        ),
+        downloadDir: () =>
+            AppPaths.areaDirectory(AppStorageArea.srsStarterPacks),
         isInstalled: (SrsStarterPack pack) async {
           final SrsDbStore? store = await ref.read(srsStoreProvider.future);
           return store != null && await srsStarterPackInstalled(store, pack);

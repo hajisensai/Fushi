@@ -14,12 +14,33 @@ part of '../local_library_host_service.dart';
 ///     真正的页在 `<extractDir>/chapters/<digest>/{manga.json, images/…}`，每章一份。
 ///     `mangaManifest` 对它返回**已完整下载**的章表（`chapters`，pages 为空），页表按章
 ///     走 [mangaChapterManifest] / [mangaChapterPageFile]。
-mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
+@hostAssembly
+final class LocalMangaLibraryHost extends _LibraryHostModule
+    with _LocalLibraryHostShared
+    implements
+        MangaLibraryHost,
+        MangaChapterProgressHost,
+        ProgressOnlyMangaChapterHost {
+  LocalMangaLibraryHost({
+    required LibraryHostContext context,
+    required HostSlot<OnlineMangaHostReader> onlineMangaReader,
+    required LocalProgressOnlyHost progressOnly,
+  }) : _onlineMangaReaderSlot = onlineMangaReader,
+       _progressOnly = progressOnly,
+       super(context);
+
+  /// host 书库里没有的在线源漫画的章状态记录（[ProgressOnlyMangaChapterHost]）：判定、写记录与收养。
+  final LocalProgressOnlyHost _progressOnly;
+
+  /// 在线漫画按需取页（app 装配；槽位没接 = 只供 host 已下载的章，无头服务端即此）。
+  final HostSlot<OnlineMangaHostReader> _onlineMangaReaderSlot;
+  OnlineMangaHostReader? get _onlineMangaReader =>
+      _onlineMangaReaderSlot.valueOrNull;
   @override
   Future<RemoteMangaManifest> mangaManifest(String bookKey) async {
     _assertSafeName(bookKey);
     final EpubBookRow row = await _requireMangaRow(bookKey);
-    final MokuroPayload? volume = _readExportableVolume(row);
+    final MokuroPayload? volume = await _readExportableVolume(row);
     if (volume != null) return _volumeManifest(row, volume);
     final List<RemoteMangaChapterInfo> chapters = await _downloadedChapters(
       row,
@@ -44,14 +65,16 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
   }) async {
     _assertSafeName(bookKey);
     final EpubBookRow row = await _requireMangaRow(bookKey);
-    final String imagesRoot = MangaStorage.imagesDirectory(row.extractDir).path;
+    final String imagesRoot = MangaStorage.imagesDirectory(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+    ).path;
     // 对端每翻一页打一次这里。这份 manga.json 没变过（缓存命中）就不再重做「整份
     // 读 + 解析 + 逐页核对」：它上次已按 [hasExportableMangaContent] 过关，这次
     // 只核对被请求的那一页（[_pageFile]）。判据文件就是根 `manga.json`，行里记的
     // 是别的文件名时不走这条近路。
     final File json = _mangaJsonFile(row);
     if (p.basename(json.path) == kMangaPackageMarker) {
-      final MokuroPayload? cached = _mangaPayloads.lookup(json);
+      final MokuroPayload? cached = await _mangaPayloads.lookup(json);
       if (cached != null) {
         _checkExpectedPage(
           expectedKeyDigest,
@@ -59,7 +82,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
           bookKey,
           index,
         );
-        return _pageFile(
+        return await _pageFile(
           payload: cached,
           imagesRoot: imagesRoot,
           index: index,
@@ -67,7 +90,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
         );
       }
     }
-    final MokuroPayload? volume = _readExportableVolume(row);
+    final MokuroPayload? volume = await _readExportableVolume(row);
     if (volume == null) {
       throw StateError('manga book has no volume pages: $bookKey');
     }
@@ -94,7 +117,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     _assertChapterDigest(chapterDigest);
     final EpubBookRow row = await _requireMangaRow(bookKey);
     final Directory chapterDir = mangaChapterDirectoryByDigest(
-      row.extractDir,
+      rootRegistry.localPathOrEmpty(row.extractDir),
       chapterDigest,
     );
     final MokuroPayload? payload = await _readDownloadedChapter(chapterDir);
@@ -149,18 +172,18 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     _assertChapterDigest(chapterDigest);
     final EpubBookRow row = await _requireMangaRow(bookKey);
     final Directory chapterDir = mangaChapterDirectoryByDigest(
-      row.extractDir,
+      rootRegistry.localPathOrEmpty(row.extractDir),
       chapterDigest,
     );
     final String imagesRoot = mangaChapterImagesDirectory(chapterDir).path;
     // 这一章的 manga.json 没变过（缓存命中）：它上次已按「完整下载」过关，这次
     // 只核对被请求的那一页，不再对整章每一页 stat（一章 N 页读完是 N² 次）。那一页
     // 不在（越界 / 文件被删）就回到下面的完整判定，结论与没有缓存时一致。
-    final MokuroPayload? cached = _mangaPayloads.lookup(
+    final MokuroPayload? cached = await _mangaPayloads.lookup(
       mangaChapterJsonFile(chapterDir),
     );
     if (cached != null && index >= 0 && index < cached.images.length) {
-      final String? path = MangaStorage.resolvePageFilePath(
+      final String? path = await MangaStorage.resolvePageFilePathAsync(
         imagesRoot,
         MangaStorage.pageRelativePath(cached.images[index].url),
       );
@@ -204,7 +227,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
   /// stat + 新内容」，下次 stat 对不上自然重读，不会把旧内容配上新 stat。
   Future<MokuroPayload?> _readDownloadedChapter(Directory chapterDir) async {
     final File json = mangaChapterJsonFile(chapterDir);
-    final FileStat stat = json.statSync();
+    final FileStat stat = await json.stat();
     final MokuroPayload? payload = await readDownloadedChapterPayload(
       chapterDir,
     );
@@ -255,7 +278,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     Directory chapterDir,
   ) async {
     final File file = mangaChapterSourcePagesFile(chapterDir);
-    final FileStat stat = file.statSync();
+    final FileStat stat = await file.stat();
     if (stat.type != FileSystemEntityType.file) {
       _sourcePagesCache.remove(file.path);
       return const <MangaChapterSourcePage?>[];
@@ -338,16 +361,16 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
   /// 第 [index] 页的页图文件。路径解析 + 穿越守卫恒在 host 侧（client 只送 index，
   /// 从不送路径）。用的是本仓阅读器读本地漫画时的**同一个**
   /// `MangaStorage.resolvePageFilePath`——安全边界靠复制粘贴维持，抄漏一处就是真漏洞。
-  File _pageFile({
+  Future<File> _pageFile({
     required MokuroPayload payload,
     required String imagesRoot,
     required int index,
     required String label,
-  }) {
+  }) async {
     if (index < 0 || index >= payload.images.length) {
       throw StateError('manga page out of range: $label#$index');
     }
-    final String? path = MangaStorage.resolvePageFilePath(
+    final String? path = await MangaStorage.resolvePageFilePathAsync(
       imagesRoot,
       MangaStorage.pageRelativePath(payload.images[index].url),
     );
@@ -372,11 +395,12 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     for (final Map<String, Object?> json in _mangaChapterItems(row)) {
       final String key = json['key']?.toString() ?? '';
       if (key.isEmpty) continue;
-      final MokuroPayload? payload = row.extractDir.isEmpty
+      final MokuroPayload? payload =
+          rootRegistry.localPathOrEmpty(row.extractDir).isEmpty
           ? null
           : await readDownloadedChapterPayload(
               mangaChapterDirectoryByDigest(
-                row.extractDir,
+                rootRegistry.localPathOrEmpty(row.extractDir),
                 mangaChapterDigest(key),
               ),
             );
@@ -449,7 +473,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     final String stem = pageKey == null
         ? '$index'
         : '$index-${mangaChapterDigest(pageKey)}';
-    final File? cached = _cachedOnlinePage(dir, stem);
+    final File? cached = await _cachedOnlinePage(dir, stem);
     if (cached != null) return cached;
     // 判缓存与登记在途之间没有 await：同一 isolate 内这两步是原子的。
     final String key = p.join(dir.path, stem);
@@ -499,10 +523,14 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     if (bytes.isEmpty) {
       throw StateError('online manga page is empty: ${row.bookKey}#$index');
     }
-    if (!dir.existsSync()) {
+    if (!await dir.exists()) {
       await dir.create(recursive: true);
-      // 新开一章才清一次：每页都扫整棵缓存树不值。
-      pruneOnlineMangaPageCache(onlineMangaPageCacheRoot(), keep: dir);
+      // 新开一章才清一次：每页都扫整棵缓存树不值。整棵树的 stat / 删除放进
+      // 一次性后台 isolate（本 isolate 在 app 里就是 UI isolate）。
+      await pruneOnlineMangaPageCacheInIsolate(
+        onlineMangaPageCacheRoot().path,
+        dir.path,
+      );
     }
     final File file = File(
       p.join(dir.path, '$stem${onlineMangaPageExtension(bytes)}'),
@@ -519,7 +547,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
     } on FileSystemException {
       // 另一个进程先产出了同一页（目标在、非空，且可能正被它 serve 着，Windows
       // 上覆盖会被拒）：那份就是这一页，丢掉自己的暂存用它。其余情况照常抛。
-      if (file.existsSync() && file.lengthSync() > 0) {
+      if (await file.exists() && await file.length() > 0) {
         await staging.delete();
         return file;
       }
@@ -529,15 +557,19 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
 
   /// [dir] 里名为 [stem]（页序 + 页身份摘要）的已落好的缓存文件（暂存 `.part` 与
   /// 空文件不算）。
-  File? _cachedOnlinePage(Directory dir, String stem) {
-    if (!dir.existsSync()) return null;
-    for (final FileSystemEntity entity in dir.listSync()) {
-      if (entity is File &&
-          p.extension(entity.path) != '.part' &&
-          p.basenameWithoutExtension(entity.path) == stem &&
-          entity.lengthSync() > 0) {
-        return entity;
+  Future<File?> _cachedOnlinePage(Directory dir, String stem) async {
+    if (!await dir.exists()) return null;
+    try {
+      await for (final FileSystemEntity entity in dir.list()) {
+        if (entity is File &&
+            p.extension(entity.path) != '.part' &&
+            p.basenameWithoutExtension(entity.path) == stem &&
+            await entity.length() > 0) {
+          return entity;
+        }
       }
+    } on FileSystemException {
+      // 目录在列举途中被清理（[pruneOnlineMangaPageCache]）：当作没有缓存，现取。
     }
     return null;
   }
@@ -577,32 +609,74 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
   }
 
   /// 章级阅读进度（[MangaChapterProgressHost]，拍板 design-ic-manga-chapter-progress）：漫画
-  /// [bookKey] 的全部 `manga_chapter_states`。书不在库 / 不是漫画 → null。
+  /// [bookKey] 的全部 `manga_chapter_states`，读前先收养这个书键的 progress-only 章记录。书不在库
+  /// 时回它的记录（[ProgressOnlyMangaChapterHost]）；两样都没有 / 不是漫画 → null（端点 404）。
   @override
   Future<Map<String, RemoteMangaChapterState>?> readMangaChapterProgress(
     String bookKey,
   ) async {
-    final EpubBookRow? row = await _mangaRowOrNull(bookKey);
-    if (row == null) return null;
-    return readMangaChapterStates(_db, row.uid);
+    if (bookKey.isEmpty) return null;
+    await _progressOnly._ensureAdopted();
+    return _syncStateLocked(
+      () => _db.transaction(() async {
+        final EpubBookRow? row = await _mangaRowOrNull(bookKey);
+        if (row == null) return _progressOnly._mangaChapterRecord(bookKey);
+        await _progressOnly._adoptMangaChapters(bookKey, row.uid);
+        return readMangaChapterStates(_db, row.uid);
+      }),
+    );
   }
 
-  /// 按章 LWW 合并对端上报的章状态（[landMangaChapterStates]，一个事务内读-比较-写），返回合并后的
-  /// 全部章状态。书不在库 / 不是漫画 → null，不写孤儿行（同书进度 `putBookProgressChecked`）。
+  /// 按章 LWW 合并对端上报的章状态，返回合并后的全部章状态；书不在库时更新已有的 progress-only
+  /// 记录，但不新建（[mergeMangaChapterProgressChecked] 的 `createProgressOnly: false`，旧 client 的
+  /// 口径）。两样都没有 / 不是漫画 → null，不写孤儿行（同书进度 `putBookProgressChecked`）。
   @override
   Future<Map<String, RemoteMangaChapterState>?> mergeMangaChapterProgress(
     String bookKey,
     Map<String, RemoteMangaChapterState> incoming,
-  ) async {
-    final EpubBookRow? row = await _mangaRowOrNull(bookKey);
-    if (row == null) return null;
-    await landMangaChapterStates(
-      _db,
-      bookUid: row.uid,
-      incoming: incoming,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
+  ) async => (await mergeMangaChapterProgressChecked(
+    bookKey,
+    incoming,
+    createProgressOnly: false,
+    title: '',
+  )).states;
+
+  /// [ProgressOnlyMangaChapterHost]：一把窄锁 + 一个事务内判定「落进书库条目 / 落进记录 / 新建记录 /
+  /// 不写」并写下（上限计数与新建原子；判定与收养之间不插进别的写者）。书在库 → 先收养同键记录，再经
+  /// 章状态仓按章 LWW 落进它的 `manga_chapter_states`（[landMangaChapterStates]）；不在库 → 落进
+  /// progress-only 记录（同一个寄存器次序）。
+  @override
+  Future<MangaChapterProgressMerge> mergeMangaChapterProgressChecked(
+    String bookKey,
+    Map<String, RemoteMangaChapterState> incoming, {
+    required bool createProgressOnly,
+    required String title,
+  }) async {
+    if (bookKey.isEmpty) return const MangaChapterProgressMerge.missing();
+    await _progressOnly._ensureAdopted();
+    return _syncStateLocked(
+      () => _db.transaction(() async {
+        final EpubBookRow? row = await _mangaRowOrNull(bookKey);
+        if (row == null) {
+          return _progressOnly._putMangaChapters(
+            bookKey,
+            incoming,
+            createProgressOnly: createProgressOnly,
+            title: title,
+          );
+        }
+        await _progressOnly._adoptMangaChapters(bookKey, row.uid);
+        await landMangaChapterStates(
+          _db,
+          bookUid: row.uid,
+          incoming: incoming,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        return MangaChapterProgressMerge.merged(
+          await readMangaChapterStates(_db, row.uid),
+        );
+      }),
     );
-    return readMangaChapterStates(_db, row.uid);
   }
 
   /// [_requireMangaRow] 的「没有就 null」版（uid 为空的行也当没有：章状态按 uid 记）。
@@ -642,7 +716,7 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
   /// 缺列时回落到布局常量。
   File _mangaJsonFile(EpubBookRow row) => File(
     p.join(
-      row.extractDir,
+      rootRegistry.localPathOrEmpty(row.extractDir),
       row.epubPath.isEmpty ? kMangaPackageMarker : row.epubPath,
     ),
   );
@@ -653,16 +727,23 @@ mixin _LocalLibraryHostManga on _LocalLibraryHostBase, _LocalLibraryHostShared {
   /// 判据文件是根 [kMangaPackageMarker]；行里记的 `manga.json` 就是它时（常态）只读
   /// 一遍。行里记的是别的文件名时判据与页表不是同一份文件，照旧判完再读页表文件。
   /// stat 取在读之前，理由同 [_readDownloadedChapter]。
-  MokuroPayload? _readExportableVolume(EpubBookRow row) {
+  ///
+  /// 读 + 解析 + 逐页核对在一次性后台 isolate 里做（200 页带 OCR 的卷约 16 ms，
+  /// 本 isolate 在 app 里就是 UI isolate）。
+  Future<MokuroPayload?> _readExportableVolume(EpubBookRow row) async {
     final File json = _mangaJsonFile(row);
-    final FileStat stat = json.statSync();
-    if (p.equals(json.path, p.join(row.extractDir, kMangaPackageMarker))) {
-      final MokuroPayload? payload = readExportableMangaPayload(row.extractDir);
-      if (payload != null) _mangaPayloads.store(json, stat, payload);
-      return payload;
-    }
-    if (!hasExportableMangaContent(row.extractDir)) return null;
-    final MokuroPayload payload = parseMangaJson(json.readAsStringSync());
+    final FileStat stat = await json.stat();
+    final String extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
+    final String jsonPath = json.path;
+    final bool rootMarker = p.equals(
+      jsonPath,
+      p.join(extractDir, kMangaPackageMarker),
+    );
+    final MokuroPayload? payload = await readExportableVolumeInIsolate(
+      extractDir: extractDir,
+      jsonPath: jsonPath,
+      rootMarker: rootMarker,
+    );
     _mangaPayloads.store(json, stat, payload);
     return payload;
   }
@@ -688,16 +769,17 @@ class _MangaPayloadCache {
       <String, _CachedMangaPayload>{};
 
   /// [json] 现在的修改时间与大小都和记下时一样才给；否则 null（并丢掉旧记录）。
-  MokuroPayload? lookup(File json) {
+  Future<MokuroPayload?> lookup(File json) async {
     final _CachedMangaPayload? entry = _entries.remove(json.path);
     if (entry == null) return null;
-    final FileStat stat = json.statSync();
+    final FileStat stat = await json.stat();
     if (stat.type != FileSystemEntityType.file ||
         stat.size != entry.size ||
         stat.modified != entry.modified) {
       return null;
     }
-    _entries[json.path] = entry;
+    // stat 期间别的请求可能已存了更新的一份：不覆盖它。
+    _entries.putIfAbsent(json.path, () => entry);
     return entry.payload;
   }
 

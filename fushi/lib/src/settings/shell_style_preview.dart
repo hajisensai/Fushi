@@ -804,7 +804,7 @@ class ShellChoiceCard extends StatelessWidget {
     final SettingsKitStyle style = SettingsKitStyle.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
-    final double radius = SettingsKitRadii.card(style);
+    final double radius = style.cardRadius;
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     final String? hintText = hint;
     return FushiHoverLift(
@@ -1161,7 +1161,7 @@ class ShellChoiceTile extends StatelessWidget {
     final SettingsKitStyle style = SettingsKitStyle.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiTypography type = context.fushiType;
-    final double radius = SettingsKitRadii.card(style);
+    final double radius = style.cardRadius;
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     final String? hintText = hint;
     return SizedBox(

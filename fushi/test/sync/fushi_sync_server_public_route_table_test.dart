@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 互联 host 的鉴权豁免必须和路由分发看同一份规范化路径，并且只对 handler 真正
 /// 受理的方法豁免。
@@ -49,7 +51,7 @@ void main() {
       tempDir = Directory.systemTemp.createTempSync('hbk_public_routes');
       final File video = File('${tempDir.path}/sample.mp4')
         ..writeAsBytesSync(<int>[0, 1, 2, 3]);
-      server = FushiSyncServer(
+      server = partialSyncServer(
         syncDataDir: tempDir.path,
         port: 0,
         token: token,
@@ -117,13 +119,13 @@ void main() {
       expect((await send('OPTIONS', '/api/library/videos')).status, isNot(401));
     });
 
-    test('流路径不带 token 仍由 handler 拒', () async {
+    test('流路径不带 token 由票据门拒（403 invalid_ticket）', () async {
       final ({int status, String body}) res = await send(
         'GET',
         '/api/library/videos/abc/stream',
       );
-      expect(res.status, 401);
-      expect(res.body, 'Missing token');
+      expect(res.status, 403);
+      expect(res.body, InterconnectDenial.invalidTicket.body);
     });
 
     test('裸视频 id 不能以流子路径结尾（PUT 带 Basic 也不当上传）', () async {

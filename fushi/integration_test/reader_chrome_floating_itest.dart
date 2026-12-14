@@ -1,14 +1,12 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/main.dart' as app;
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -17,11 +15,12 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show kReaderDesktopHeaderHeight;
+import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'test_helpers.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// TODO-975 floating/collapsible reader chrome — remaining interaction behaviors
 /// device-layer (real-DOM) verification.
@@ -51,7 +50,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// async, pump to land); reader re-anchor via the same settings-UI notify entry
 /// ReaderFushiSource.onChromeReanchorLive?.call() (clears transient +
 /// _applyChromeInsetsAndReanchor pushes new inset to WebView); bottom tap reveal
-/// via the real JS bridge window.flutter_inappwebview.callHandler('onTapEmpty')
+/// via the real JS bridge window.fushiBridge.emit('onTapEmpty')
 /// (reader_selection_scripts.dart:652 -> webview.part.dart:1320 onTapEmpty
 /// handler -> _handleFloatingChromeReveal).
 ///

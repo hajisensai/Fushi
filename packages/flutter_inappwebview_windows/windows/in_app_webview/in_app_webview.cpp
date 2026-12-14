@@ -583,13 +583,34 @@ namespace flutter_inappwebview_plugin
           }
           isLoading_ = true;
 
+          wil::unique_cotaskmem_string uri = nullptr;
+          std::optional<std::string> url = SUCCEEDED(args->get_Uri(&uri)) ? wide_to_utf8(uri.get()) : std::optional<std::string>{};
+
+          BOOL isUserInitiated;
+          if (FAILED(args->get_IsUserInitiated(&isUserInitiated))) {
+            isUserInitiated = FALSE;
+          }
+
+          BOOL isRedirect;
+          if (FAILED(args->get_IsRedirected(&isRedirect))) {
+            isRedirect = FALSE;
+          }
+
+          UINT64 navigationId;
+          const bool hasNavigationId = SUCCEEDED(args->get_NavigationId(&navigationId));
+
+          // BUG-6139: NavigationStarting is main-frame only and precedes the
+          // navigation's request, so this is how WebResourceRequested learns which
+          // DOCUMENT request is the main frame's (recorded even without a channel
+          // delegate: the tracker must not miss a navigation).
+          if (hasNavigationId && url.has_value()) {
+            mainFrameRequests_.OnNavigationStarting(navigationId, url.value(), isRedirect, isUserInitiated);
+          }
+
           if (!channelDelegate) {
             args->put_Cancel(false);
             return S_OK;
           }
-
-          wil::unique_cotaskmem_string uri = nullptr;
-          std::optional<std::string> url = SUCCEEDED(args->get_Uri(&uri)) ? wide_to_utf8(uri.get()) : std::optional<std::string>{};
 
           wil::unique_cotaskmem_string requestMethod = nullptr;
           wil::com_ptr<ICoreWebView2HttpRequestHeaders> requestHeaders = nullptr;
@@ -616,16 +637,6 @@ namespace flutter_inappwebview_plugin
           }
 
           std::optional<std::string> method = requestMethod ? wide_to_utf8(requestMethod.get()) : std::optional<std::string>{};
-
-          BOOL isUserInitiated;
-          if (FAILED(args->get_IsUserInitiated(&isUserInitiated))) {
-            isUserInitiated = FALSE;
-          }
-
-          BOOL isRedirect;
-          if (FAILED(args->get_IsRedirected(&isRedirect))) {
-            isRedirect = FALSE;
-          }
 
           std::optional<NavigationActionType> navigationType = std::nullopt;
           wil::com_ptr<ICoreWebView2NavigationStartingEventArgs3> args3;
@@ -663,8 +674,7 @@ namespace flutter_inappwebview_plugin
 
           lastNavigationAction_ = navigationAction;
 
-          UINT64 navigationId;
-          if (SUCCEEDED(args->get_NavigationId(&navigationId))) {
+          if (hasNavigationId) {
             navigationActions_.insert({ navigationId, navigationAction });
           }
 
@@ -713,6 +723,7 @@ namespace flutter_inappwebview_plugin
           std::shared_ptr<NavigationAction> navigationAction;
           UINT64 navigationId;
           if (SUCCEEDED(args->get_NavigationId(&navigationId))) {
+            mainFrameRequests_.OnNavigationCompleted(navigationId);
             navigationAction = map_at_or_null(navigationActions_, navigationId);
             if (navigationAction) {
               navigationActions_.erase(navigationId);
@@ -960,8 +971,12 @@ namespace flutter_inappwebview_plugin
           if (channelDelegate && plugin && plugin->inAppWebViewManager && succeededOrLog(args->GetDeferral(&deferral))) {
             plugin->inAppWebViewManager->windowAutoincrementId++;
             int64_t windowId = plugin->inAppWebViewManager->windowAutoincrementId;
+            // The manager entry owns the deferral (NewWindowRequestedArgs completes it exactly
+            // once); this WebView remembers the id so ~InAppWebView can complete a request the
+            // app accepted (onCreateWindow -> true) but never opened a window WebView for.
             auto newWindowRequestedArgs = std::make_unique<NewWindowRequestedArgs>(args, deferral);
             plugin->inAppWebViewManager->windowWebViews.insert({ windowId, std::move(newWindowRequestedArgs) });
+            trackPendingNewWindow(windowId);
 
             wil::unique_cotaskmem_string uri = nullptr;
             std::optional<std::string> url = SUCCEEDED(args->get_Uri(&uri)) ? wide_to_utf8(uri.get()) : std::optional<std::string>{};
@@ -986,20 +1001,17 @@ namespace flutter_inappwebview_plugin
               std::move(windowFeatures));
 
             auto callback = std::make_unique<WebViewChannelDelegate::CreateWindowCallback>();
-            auto defaultBehaviour = [this, windowId, urlRequest, deferral, args, alive](const std::optional<const bool> handledByClient)
+            auto defaultBehaviour = [this, windowId, urlRequest, alive](const std::optional<const bool> handledByClient)
               {
                 if (!*alive) {
-                  failedLog(deferral->Complete());
+                  // ~InAppWebView already completed (and erased) this request, or the manager
+                  // that owned it is gone and its entry completed itself.
                   return;
                 }
-                if (plugin && plugin->inAppWebViewManager && map_contains(plugin->inAppWebViewManager->windowWebViews, windowId)) {
-                  plugin->inAppWebViewManager->windowWebViews.erase(windowId);
-                }
                 loadUrl(urlRequest);
-                failedLog(args->put_Handled(TRUE));
-                failedLog(deferral->Complete());
+                completePendingNewWindow(windowId);
               };
-            callback->nonNullSuccess = [this, deferral, args](const bool handledByClient)
+            callback->nonNullSuccess = [](const bool handledByClient)
               {
                 return !handledByClient;
               };
@@ -1212,7 +1224,32 @@ namespace flutter_inappwebview_plugin
       }
     ).Get(), &permissionRequestedToken_));
 
-    failedLog(webView->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL));
+    // BUG-6132: the legacy AddWebResourceRequestedFilter is never matched by
+    // requests from a frame Chromium puts in another renderer process -- the
+    // dictionary popup's `<iframe sandbox="allow-scripts" srcdoc>` is moved into
+    // one by IsolateSandboxedIframes -- so none of its image:// / dictmedia://
+    // requests ever reached the handler below (measured: 0 events, at any delay).
+    // The request-source-kind filter (ICoreWebView2_22) covers every frame of the
+    // page ("DOCUMENT: main page including dedicated workers, iframes"); DOCUMENT
+    // rather than ALL so service / shared worker requests, which WebView2 raises
+    // on every CoreWebView2 of the environment, are not routed here. Old runtimes
+    // without ICoreWebView2_22 keep the legacy filter (guard:
+    // webview2_sandboxed_iframe_media_guard_test).
+    // Known gap (Runtime 158, measured): requests a freshly created isolated frame
+    // issues while it is still starting up (e.g. a <link> in its <head>) are not
+    // raised under either filter; later ones are. See BUG-6132.
+    {
+      wil::com_ptr<ICoreWebView2_22> webView22;
+      if (SUCCEEDED(webView->QueryInterface(IID_PPV_ARGS(&webView22)))) {
+        failedLog(webView22->AddWebResourceRequestedFilterWithRequestSourceKinds(
+          L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT));
+      }
+      else {
+        debugLog("ICoreWebView2_22 unavailable: WebResourceRequested will not see "
+          "requests from out-of-process iframes (BUG-6132)", true);
+        failedLog(webView->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL));
+      }
+    }
     // TODO-931: WebResourceRequested 的 success/null/default 回调跨 Dart 桥异步回来，可能晚于
     // ~InAppWebView。捕获 alive_ 的拷贝，每个异步回调入口先判存活：对象已析构则只 Complete
     // 在途 deferral（COM 引用计数仍有效）后直接返回，绝不触碰 this/channelDelegate/args/webViewEnv。
@@ -1225,7 +1262,9 @@ namespace flutter_inappwebview_plugin
           wil::com_ptr<ICoreWebView2Deferral> deferral;
           wil::com_ptr<ICoreWebView2WebResourceRequest> webResourceRequest;
           if (channelDelegate && succeededOrLog(args->get_Request(&webResourceRequest)) && succeededOrLog(args->GetDeferral(&deferral))) {
-            auto request = std::make_shared<WebResourceRequest>(webResourceRequest);
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT resourceContext = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
+            failedLog(args->get_ResourceContext(&resourceContext));
+            auto request = std::make_shared<WebResourceRequest>(webResourceRequest, resourceContext, mainFrameRequests_);
             // 异步回调存活守卫：alive 是 alive_ 的 shared_ptr 拷贝，回调触发时若 *alive==false
             // 说明 InAppWebView 已析构。
             auto alive = alive_;
@@ -1286,11 +1325,10 @@ namespace flutter_inappwebview_plugin
                   args->put_Response(response->toWebView2Response(webViewEnv));
                   // 根治准备：拦截器为主框架 document 注入了 2xx 响应时记下其 URL，
                   // 供 NavigationCompleted 把 fushi.local 的 DNS 假失败纠正为成功。
-                  COREWEBVIEW2_WEB_RESOURCE_CONTEXT resourceContext;
+                  // 只认主框架（BUG-6139）：ResourceContext DOCUMENT 也包括 iframe 文档。
                   const int64_t statusCode = response->statusCode.value_or(200);
                   if (request->url.has_value() && statusCode >= 200 && statusCode < 300 &&
-                      SUCCEEDED(args->get_ResourceContext(&resourceContext)) &&
-                      resourceContext == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT) {
+                      request->isForMainFrame.value_or(false)) {
                     rememberMainFrameInjectedOk(request->url.value());
                   }
                   failedLog(deferral->Complete());
@@ -2652,12 +2690,52 @@ namespace flutter_inappwebview_plugin
     return false;
   }
 
+  void InAppWebView::trackPendingNewWindow(const int64_t windowId)
+  {
+    // Drop ids the manager no longer holds (window created, or default behaviour ran) so the
+    // list only grows with requests that are really still pending.
+    if (plugin && plugin->inAppWebViewManager) {
+      const auto& pending = plugin->inAppWebViewManager->windowWebViews;
+      pendingNewWindowIds_.erase(std::remove_if(pendingNewWindowIds_.begin(), pendingNewWindowIds_.end(),
+        [&pending](const int64_t id) { return !map_contains(pending, id); }), pendingNewWindowIds_.end());
+    }
+    pendingNewWindowIds_.push_back(windowId);
+  }
+
+  void InAppWebView::declineNewWindow(const int64_t windowId)
+  {
+    completePendingNewWindow(windowId);
+    pendingNewWindowIds_.erase(std::remove(pendingNewWindowIds_.begin(), pendingNewWindowIds_.end(), windowId),
+      pendingNewWindowIds_.end());
+  }
+
+  void InAppWebView::completePendingNewWindow(const int64_t windowId)
+  {
+    if (!plugin || !plugin->inAppWebViewManager) {
+      return;
+    }
+    auto& pending = plugin->inAppWebViewManager->windowWebViews;
+    auto entry = pending.find(windowId);
+    if (entry == pending.end()) {
+      return;
+    }
+    entry->second->complete(nullptr);
+    pending.erase(entry);
+  }
+
   InAppWebView::~InAppWebView()
   {
     debugLog("dealloc InAppWebView");
     // TODO-931: 先翻存活标志，让任何仍在 Dart 桥途中的 WebResourceRequested deferral 回调走
     // dead 分支（仅 Complete 在途 deferral，不再触碰已析构的 this/channelDelegate/args）。
     *alive_ = false;
+    // NewWindowRequested 的 deferral：Dart onCreateWindow 回 true（已处理）却始终没建对应 windowId
+    // 的窗口 WebView 时，manager 里的条目与 deferral 会一直挂着。打开方销毁即把仍挂着的请求按
+    // 「已处理、无新窗口」完成并删掉（Fushi patch，PATCHES.md）。
+    for (const int64_t windowId : pendingNewWindowIds_) {
+      completePendingNewWindow(windowId);
+    }
+    pendingNewWindowIds_.clear();
     // 注销所有 WebView2 事件 handler，阻止析构开始后引擎再投递事件触发已析构对象的回调
     // （TODO-964：与 TODO-931 同一 UAF 模式，把范式推广到全部裸 [this] handler）。
     if (webView) {

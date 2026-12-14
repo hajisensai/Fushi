@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 
@@ -68,8 +69,14 @@ void main() {
   setUp(() {
     _platformViewsCreated = 0;
     InAppWebViewPlatform.instance = _CountingPlatform();
+    // 卡面源由宿主平台推出（srsCardOriginFor）：显式指定固定源的平台，不随跑测试的宿主变。
+    // Linux 上卡面先异步向回环服务登记再建平台视图（BUG-5964），另由回环服务的测试覆盖。
+    debugHostPlatformOverride = HostPlatform.windows;
   });
-  tearDown(installFakeInAppWebViewPlatform);
+  tearDown(() {
+    debugHostPlatformOverride = null;
+    installFakeInAppWebViewPlatform();
+  });
 
   // O1yqRPUyut：原生 Fushi 卡面的释义 WebView 正面在 Offstage 里预热（无查词作用域），
   // 翻面后进入有作用域的位置。以前 macOS 上作用域一变，卡面根 widget 就在「裸 WebView」与

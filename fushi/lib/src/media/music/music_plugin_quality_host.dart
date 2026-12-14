@@ -2,7 +2,7 @@ import 'package:fushi_music/fushi_music.dart' show MusicPluginQuality;
 
 import 'package:fushi/src/media/music/music_player_engine.dart';
 
-/// 播放器音质快切对宿主要的全部能力（生产实现是 `AppModel`）。
+/// 播放器音质快切对宿主要的全部能力（生产实现是音乐域 `MusicHost`，即 `AppModel.musicHost`）。
 ///
 /// 快切被播放页 / 播放条 / 设置 schema 引用，若它 import `AppModel`，就会把自己拖进
 /// `lib/` 的最大 import 环（`import_cycle_guard_test`），所以只经这个窄接口注入。

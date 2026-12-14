@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart' show mergeSort;
-import 'package:fushi_core/fushi_core.dart' show fnv1a32Hex;
+import 'package:fushi_core/fushi_core.dart'
+    show fnv1a32Hex, runIsolateWithRoots;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -165,7 +165,7 @@ class LocalAudioDb {
 
   /// 每个库路径**在途**的建索引任务（key = 调用方传入的解析后路径；整条数据流
   /// —— `LocalAudioManager._configFor` → `TtsChannel.setLocalAudioDbs` →
-  /// 本类 —— 用的是同一份 `resolveInternalPath` 结果，字符串一致）。
+  /// 本类 —— 用的是同一份登记里的本机路径，字符串一致）。
   /// 用途：① 同一路径重复绑定去重；② [waitForPendingIndexing] 让删除方在删
   /// 库文件前等后台 readWrite 句柄释放（Windows 上删被打开的文件是 errno 32）。
   static final Map<String, Future<void>> _pendingIndexing =
@@ -216,7 +216,7 @@ class LocalAudioDb {
 
   static Future<void> _ensureIndexesImpl(String dbPath) async {
     try {
-      await Isolate.run(() {
+      await runIsolateWithRoots(() {
         // 先只读体检：缺哪条才建哪条。引用模式（BUG-483）下 [dbPath] 是**用户的
         // 原始文件**，「不复制」的用户显然也不想被我们写；真库自带等价索引时，
         // 这里连 readWrite 句柄都不会开（BUG-1667）。

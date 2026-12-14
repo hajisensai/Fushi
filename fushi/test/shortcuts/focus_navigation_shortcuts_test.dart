@@ -9,6 +9,7 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/components/fushi_focus_ring.dart';
 
 /// 反馈 bjPjRHsaUy：焦点导航（上 / 下 / 左 / 右 / 确认）进快捷键体系。
@@ -54,6 +55,26 @@ void main() {
           ],
         ),
       );
+    // 方向键从阅读器翻页上摘掉：本页按阅读器分派计划解析（reader 层在 audiobook
+    // 之前），同键留在翻页上就是同界面冲突，句子导航永远轮不到。
+    for (final ShortcutAction pageTurn in <ShortcutAction>[
+      ShortcutAction.readerPageForward,
+      ShortcutAction.readerPageBackward,
+    ]) {
+      final ShortcutBindingSet set = registry.bindingsFor(pageTurn);
+      registry.updateBinding(
+        pageTurn,
+        set.copyWith(
+          keyboardBindings: set.keyboardBindings
+              .where(
+                (InputBinding b) =>
+                    b.key != LogicalKeyboardKey.arrowLeft &&
+                    b.key != LogicalKeyboardKey.arrowRight,
+              )
+              .toList(),
+        ),
+      );
+    }
     return registry;
   }
 
@@ -107,10 +128,12 @@ void main() {
                   skipTraversal: true,
                   onKeyEvent: (FocusNode node, KeyEvent event) {
                     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-                    final ShortcutAction? action = registry.resolveKeyboard(
-                      event.logicalKey,
-                      modifiers: pressedModifiers(),
-                      scope: ShortcutScope.audiobook,
+                    final ShortcutAction? action = registry.resolve(
+                      ShortcutSurface.reader,
+                      KeyboardShortcutInput(
+                        event.logicalKey,
+                        modifiers: pressedModifiers(),
+                      ),
                     );
                     if (action == ShortcutAction.audiobookNextSentence) {
                       sentenceLog.add('next');
@@ -416,10 +439,12 @@ void main() {
         const <InputBinding>[InputBinding(key: LogicalKeyboardKey.enter)],
       );
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyD,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.gamepad,
+        registry.resolve(
+          ShortcutSurface.appRoot,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyD,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.dpadRight,
       );

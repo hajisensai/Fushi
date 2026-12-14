@@ -19,27 +19,50 @@ void main() {
 
   test('desktop theme passes desktop: true, mobile theme desktop: false', () {
     expect(
-      'primaryButtonBar: _m3eCenterControlsBar(controller, desktop: true)'
+      'primaryButtonBar: skin.centerControls(this, controller, desktop: true)'
           .allMatches(source)
           .length,
       1,
     );
     expect(
-      'primaryButtonBar: _m3eCenterControlsBar(controller, desktop: false)'
+      'primaryButtonBar: skin.centerControls(this, controller, desktop: false)'
           .allMatches(source)
           .length,
       1,
     );
   });
 
-  test('desktop / Apple / mini density return an empty center row', () {
+  test('desktop / mini density return an empty center row', () {
     final String body = centerBarBody();
     final int guard = body.indexOf('return const <Widget>[];');
     expect(guard, isNonNegative);
     final String condition = body.substring(0, guard);
     expect(condition, contains('desktop'));
-    expect(condition, contains('_appleChrome'));
     expect(condition, contains('!_controlsDensity.showBottomButtonBar'));
+  });
+
+  test('Apple chrome never puts anything in the center row', () {
+    // 两套设计系统的中央控制行出自 chrome 契约：M3E 走 [_m3eCenterControlsBar]，
+    // Apple 恒空（画面中央任何时候都不放控件）。
+    final String skin = File(
+      'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart',
+    ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
+    expect(
+      skin,
+      contains(
+        'List<Widget>centerControls(_VideoFushiPageStates,'
+        'VideoPlayerControllercontroller,{requiredbooldesktop,})=>'
+        's._m3eCenterControlsBar(controller,desktop:desktop);',
+      ),
+    );
+    expect(
+      skin,
+      contains(
+        'List<Widget>centerControls(_VideoFushiPageStates,'
+        'VideoPlayerControllercontroller,{requiredbooldesktop,})=>'
+        'const<Widget>[];',
+      ),
+    );
   });
 
   test('mobile center row is the paused-only hint, no big plate or ±10s', () {

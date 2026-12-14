@@ -12,13 +12,15 @@ import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 // Guards TODO-1321 / BUG-610: in the reader in-book quick-settings pane the
 // schema-projected sub-pages (layout / reading-controls / lookup) are rendered
@@ -34,7 +36,9 @@ FushiDatabase _testDb() {
 }
 
 class _WidthTestAppModel extends AppModel {
-  _WidthTestAppModel() : super(testPlatformServices());
+  _WidthTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -46,6 +50,19 @@ class _WidthTestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _WidthTestAppModelPrefs
+            ? prefsRepo
+            : _WidthTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_WidthTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _WidthTestAppModelPrefs extends PreferencesRepository {
+  _WidthTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;
@@ -93,16 +110,12 @@ Widget _harness({required Widget Function(SettingsContext) builder}) {
         useMaterial3: true,
         platform: TargetPlatform.android,
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-        extensions: <ThemeExtension<dynamic>>[
-          FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-        ],
       ),
       home: Consumer(
         builder: (BuildContext context, WidgetRef ref, _) {
           return builder(
             SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

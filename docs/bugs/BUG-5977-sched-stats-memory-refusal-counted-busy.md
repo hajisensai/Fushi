@@ -1,0 +1,6 @@
+## BUG-5977 · `heavy.dart --stats`：worker 的内存拒收被算成「busy (slot held by another run, never ran)」
+- **报告**：2026-12-08（用户：self-mac 2 槽占用 0.07，1014 次「busy (slot held by another run, never ran)」；self-linux 290 次）
+- **真实性**：✅ 真 bug（统计口径错，误导排查）。守护进程把内存拒收和槽被占都以 `outcome: busy` 记进 journal（`sched_daemon.dart` `_remoteFailed` 的 `busy:` 参数含 `SchedRemoteFailureKind.memory`，这本身对：两者都没跑），`sched_stats.dart:378` / `:432`（修前）把所有 busy 一起计成「slot held by another run」。实测 journal 原文：self-mac 的 busy 里 979 次是 `memory: the machine has N MB available, N MB of it held for other admitted work, and keeps 2048 MB free: short of the N MB this batch is estimated to take`，真正的槽被占（`busy: … in use by dist_test run …` / `taken: …`）只有 61 次；self-linux 215 次内存拒收、75 次槽被占。
+- **[x] ① 已修复** — `SchedNodeStats.memoryRefused`（busy 里 infra 以 `memory:` 开头的）单独计数，渲染成「N busy (slot held by another run, never ran); M refused for memory by its worker (never ran)」；`renderSchedNodeStats` 末尾加节点记录里当前对节点不利的事实（隔离 / 连续 infra，BUG-5975）。修后同一份 journal：`self-mac … 61 busy (slot held by another run, never ran); 979 refused for memory by its worker (never ran)`。
+- **[x] ② 已加自动化测试** — `sched_stats_test.dart`「a batch its worker refused for memory is counted apart from a slot held by another run, and what the node records hold against a node now is shown」。
+- **备注**：拒收本身的成因与修复见 BUG-5978；准入预估是否系统性偏高的量化见 BUG-5978 备注。

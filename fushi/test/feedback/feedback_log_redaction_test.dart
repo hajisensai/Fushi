@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
 import 'package:fushi/src/feedback/feedback_log_redaction.dart';
+import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -164,13 +165,13 @@ void main() {
       tmp.deleteSync(recursive: true);
     });
 
-    test('出口统一脱敏', () {
+    test('出口统一脱敏', () async {
       ErrorLogService.instance.log(
         'feedback.redact_probe',
         StateError(r'open C:\Users\alice\x.db token=1 ?api_key=SEKRET'),
         StackTrace.empty,
       );
-      final String log = collectFeedbackLogText(includeDebugLog: false);
+      final String log = await collectFeedbackLogText(includeDebugLog: false);
       expect(log, contains('feedback.redact_probe'));
       expect(log, contains(r'~\x.db'));
       expect(log, contains('?api_key=***'));
@@ -178,17 +179,35 @@ void main() {
       expect(log, isNot(contains('SEKRET')));
     });
 
-    test('includeDebugLog: false 时不带调试日志（即使开着）', () {
+    test('includeDebugLog: false 时不带调试日志（即使开着）', () async {
       debugPrint('debug-probe-line bob@example.com');
-      final String withDebug = collectFeedbackLogText(includeDebugLog: true);
+      final String withDebug = await collectFeedbackLogText(
+        includeDebugLog: true,
+      );
       expect(withDebug, contains('==== debug log ===='));
       expect(withDebug, contains('debug-probe-line ***@***'));
       expect(withDebug, isNot(contains('bob@example.com')));
 
-      final String crash = collectFeedbackLogText(includeDebugLog: false);
+      final String crash = await collectFeedbackLogText(includeDebugLog: false);
       expect(crash, contains('==== error log ===='));
       expect(crash, isNot(contains('==== debug log ====')));
       expect(crash, isNot(contains('debug-probe-line')));
+    });
+
+    test('学习统计诊断流水随调试日志开关带上（读落盘末尾、过脱敏），闪退报告不带', () async {
+      await StudyDiagLog.instance.init(directoryOverride: tmp);
+      studyDiag('reader', r'study-probe C:\Users\carol\book.epub');
+      await StudyDiagLog.instance.flush();
+      final String withDebug = await collectFeedbackLogText(
+        includeDebugLog: true,
+      );
+      expect(withDebug, contains('==== study diagnostics ===='));
+      expect(withDebug, contains('[reader] study-probe'));
+      expect(withDebug, isNot(contains('carol')));
+
+      final String crash = await collectFeedbackLogText(includeDebugLog: false);
+      expect(crash, isNot(contains('==== study diagnostics ====')));
+      expect(crash, isNot(contains('study-probe')));
     });
   });
 }

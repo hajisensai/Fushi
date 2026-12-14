@@ -18,6 +18,7 @@
 /// [SrsResolvedMiningDestination.deckFellBack]），不清空用户设置。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 
@@ -29,7 +30,7 @@ const int kSrsCanonicalIdsBatchMax = 4096;
 typedef SrsCanonicalIdsLookup = Future<List<String>> Function(List<String> ids);
 
 /// [store] 那个 profile 的 `canonical_ids`（[SrsDbStore.canonicalIds]，只读命令；一次一个读快照）。
-SrsCanonicalIdsLookup srsStoreCanonicalIds(SrsDbStore store) =>
+SrsCanonicalIdsLookup srsStoreCanonicalIds(SrsCollection store) =>
     store.canonicalIds;
 
 /// [ids] 里每个非空 ID → 它的规范 ID（去重后按 [kSrsCanonicalIdsBatchMax] 分批问 [lookup]）。空串不问（偏好里的
@@ -52,7 +53,7 @@ Future<Map<String, String>> srsCanonicalIdMap(
     );
     final List<String> canon = await lookup(batch);
     if (canon.length != batch.length) {
-      throw StateError(
+      throw InvariantError(
         'canonical_ids answered ${canon.length} ids for ${batch.length}',
       );
     }

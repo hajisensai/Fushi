@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// Size animation that also accepts motion tokens reduced to [Duration.zero].
 ///
@@ -37,13 +38,14 @@ class _FushiAnimatedSizeState extends State<FushiAnimatedSize> {
   @override
   Widget build(BuildContext context) {
     final Widget child = KeyedSubtree(key: _childKey, child: widget.child);
-    if (widget.duration == Duration.zero) {
+    final Duration duration = fushiMotionDuration(context, widget.duration);
+    if (duration == Duration.zero) {
       // AnimatedSize forwards its incoming constraints unchanged. Returning
       // the child also preserves tight constraints; Align would loosen them.
       return child;
     }
     return AnimatedSize(
-      duration: widget.duration,
+      duration: duration,
       curve: widget.curve,
       alignment: widget.alignment,
       clipBehavior: widget.clipBehavior,

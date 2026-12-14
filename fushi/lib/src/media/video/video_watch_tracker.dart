@@ -7,6 +7,8 @@ import 'package:fushi/src/stats/interval_coverage.dart';
 import 'package:fushi_engine/stats/study_char_count.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart'
+    show VideoProgressSource;
 
 /// 单集看完判定纯函数：进度 ≥ 90% 且尚未报告过、且时长已知。
 ///
@@ -25,17 +27,20 @@ bool shouldMarkCompleted(int? positionMs, int? durationMs, bool already) {
   return positionMs / durationMs >= 0.9;
 }
 
-/// 远端播放断点是否值得写。只有**直播频道**（[isLiveChannel]：IPTV 频道列表导入的
-/// 频道行，由条目来源判定）才看时长：总时长未知或为 0 的直播，position 只是
-/// 「开播至今」，写进断点后下次起播会带 `start=<旧位置>` 落到直播窗口之外
-/// （黑屏 / 卡住），「继续观看」也会把频道当成看了一半的片子。
+/// 远端流的断点按哪类后端记（门槛见 `ProgressPolicy`）。只有**直播频道**
+/// （[isLiveChannel]：IPTV 频道列表导入的频道行，由条目来源判定）才看时长：总时长
+/// 未知或为 0 的直播，position 只是「开播至今」，写进断点后下次起播会带
+/// `start=<旧位置>` 落到直播窗口之外（黑屏 / 卡住），「继续观看」也会把频道当成看了
+/// 一半的片子——按 [VideoProgressSource.liveChannel] 一律不记。
 ///
 /// 其它远端（互联转码、Jellyfin 渐进式、普通直链……）即使 mpv 暂时报不出时长也
-/// 照常写——那是点播，断点是真的；按时长一刀切会让它们整段丢进度与上报。
-bool shouldPersistStreamPosition({
+/// 照常记——那是点播，断点是真的；按时长一刀切会让它们整段丢进度与上报。
+VideoProgressSource streamProgressSource({
   required bool isLiveChannel,
   required int? durationMs,
-}) => !isLiveChannel || (durationMs != null && durationMs > 0);
+}) => isLiveChannel && (durationMs == null || durationMs <= 0)
+    ? VideoProgressSource.liveChannel
+    : VideoProgressSource.remotePlayback;
 
 /// 一句 cue 计入字幕字数所需的最低真实播放停留（媒体时间，毫秒）。
 /// 短 cue 取自身时长为门（日语字幕大量 cue 短于该值，固定阈值会让它们永远不计）。

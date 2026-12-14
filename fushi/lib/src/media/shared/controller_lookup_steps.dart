@@ -32,19 +32,20 @@ int controllerLookupCharStep(String text, int at, int dir) {
 /// The cursor [at] (UTF-16) moved to the start of the next (+1) / previous
 /// (-1) word. Back from inside a word goes to that word's start first. Null at
 /// the first / last word (the caller keeps the cursor; line steps change
-/// lines). [tokenize] is for tests only.
+/// lines). [words] is [text]'s split (`await TokenizationService.words(text)`
+/// before the step; see [buildSubtitleSweepTokens]).
 int? controllerLookupWordStep(
   String text,
   int at,
   int dir, {
-  SubtitleSweepTokenizer? tokenize,
+  required List<String> words,
 }) {
   if (text.isEmpty) return null;
   final List<int> graphemes = controllerLookupGraphemeStarts(text);
   final List<int> starts = <int>[
     for (final SubtitleSweepToken t in buildSubtitleSweepTokens(
       text,
-      tokenize: tokenize,
+      words: words,
     ))
       if (t.graphemeStart < graphemes.length) graphemes[t.graphemeStart],
   ];
@@ -72,19 +73,19 @@ final RegExp _wordChar = RegExp(r'[\p{L}\p{N}]', unicode: true);
 /// ([buildSubtitleSweepTokens], the same split as [controllerLookupWordStep])
 /// that hold a letter or digit: a block opening with whitespace / punctuation
 /// (「, ……) lands on its first real word. Null when the block has no such word
-/// on that side. [tokenize] is for tests only.
+/// on that side. [words] is [text]'s split (as for [controllerLookupWordStep]).
 int? controllerLookupBlockEntryWord(
   String text,
   int at,
   int dir, {
-  SubtitleSweepTokenizer? tokenize,
+  required List<String> words,
 }) {
   if (text.isEmpty) return null;
   final List<int> graphemes = controllerLookupGraphemeStarts(text);
   final List<int> starts = <int>[
     for (final SubtitleSweepToken t in buildSubtitleSweepTokens(
       text,
-      tokenize: tokenize,
+      words: words,
     ))
       if (t.graphemeStart < graphemes.length && _wordChar.hasMatch(t.word))
         graphemes[t.graphemeStart],
@@ -115,16 +116,21 @@ typedef ControllerLookupSubtitleChar = ({
 /// Null when the step cannot be made by word (no hit, the sentence has no
 /// words, the target is not in the registry): the caller falls back to a
 /// character step. -1 when the cursor is already at the first / last word
-/// (stays put; line steps change cues). [tokenize] is for tests only.
+/// (stays put; line steps change cues). [sentence] / [words] are the sentence
+/// the caller tokenized for entry [current] and its split: a cursor that moved
+/// to another sentence meanwhile makes no word step (null).
 int? controllerLookupSubtitleWordEntry({
   required int current,
   required int dir,
   required int entryCount,
   required ControllerLookupSubtitleChar? Function(int entry) charAt,
-  SubtitleSweepTokenizer? tokenize,
+  required String sentence,
+  required List<String> words,
 }) {
   final ControllerLookupSubtitleChar? hit = charAt(current);
-  if (hit == null || hit.sentence.isEmpty) return null;
+  if (hit == null || hit.sentence.isEmpty || hit.sentence != sentence) {
+    return null;
+  }
   final List<int> graphemes = controllerLookupGraphemeStarts(hit.sentence);
   if (hit.graphemeIndex < 0 || hit.graphemeIndex >= graphemes.length) {
     return null;
@@ -133,7 +139,7 @@ int? controllerLookupSubtitleWordEntry({
     hit.sentence,
     graphemes[hit.graphemeIndex],
     dir,
-    tokenize: tokenize,
+    words: words,
   );
   if (target == null) return -1;
   final int targetGrapheme = graphemes.indexOf(target);

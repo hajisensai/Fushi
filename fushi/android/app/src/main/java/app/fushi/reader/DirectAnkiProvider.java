@@ -75,10 +75,6 @@ final class DirectAnkiProvider implements AnkiProvider {
         return target.rebase(FlashCardsContract.Deck.CONTENT_ALL_URI);
     }
 
-    private Uri deck(long deckId) {
-        return Uri.withAppendedPath(decks(), Long.toString(deckId));
-    }
-
     // ── 卡组 ───────────────────────────────────────────────────────────
 
     @Override
@@ -99,17 +95,14 @@ final class DirectAnkiProvider implements AnkiProvider {
         return result;
     }
 
+    /**
+     * 与 AAR 一样从卡组列表里查，不存在返回 {@code null}。不走 {@code decks/<id>}：
+     * 契约是「不存在返回 null」（{@link AnkiDroidHelper#findDeckIdByName} 靠它判
+     * 改名后的旧 id 是否还在），单查一个 id 的行为由 provider 实现决定。
+     */
     @Override
     public String getDeckName(long deckId) {
-        final Cursor cursor = resolver.query(deck(deckId), null, null, null, null);
-        if (cursor == null) return null;
-        try {
-            final int nameIdx = cursor.getColumnIndex(FlashCardsContract.Deck.DECK_NAME);
-            if (nameIdx < 0 || !cursor.moveToFirst()) return null;
-            return cursor.getString(nameIdx);
-        } finally {
-            cursor.close();
-        }
+        return getDeckList().get(deckId);
     }
 
     @Override
@@ -146,17 +139,15 @@ final class DirectAnkiProvider implements AnkiProvider {
         return result;
     }
 
+    /**
+     * 与 AAR 一样从笔记类型列表里查，不存在返回 {@code null}。不走
+     * {@code models/<id>}：provider 对不存在的 id 直接抛
+     * （{@code notetypes.get(id)!!}），而 {@link AnkiDroidHelper#findModelIdByName}
+     * 正是靠「null = 旧 id 已失效」退回按名字找。
+     */
     @Override
     public String getModelName(long modelId) {
-        final Cursor cursor = resolver.query(model(modelId), null, null, null, null);
-        if (cursor == null) return null;
-        try {
-            final int nameIdx = cursor.getColumnIndex(FlashCardsContract.Model.NAME);
-            if (nameIdx < 0 || !cursor.moveToFirst()) return null;
-            return cursor.getString(nameIdx);
-        } finally {
-            cursor.close();
-        }
+        return getModelList(0).get(modelId);
     }
 
     @Override
@@ -211,6 +202,20 @@ final class DirectAnkiProvider implements AnkiProvider {
 
     // ── 笔记 ───────────────────────────────────────────────────────────
 
+    /**
+     * 与上游 AAR 的 {@code AddContentApi.addNote} 同一套两步：先插笔记，再把它生成的
+     * 每张卡逐张改到目标卡组（{@code notes/<nid>/cards/<ord>} 上 update
+     * {@code deck_id}）。
+     *
+     * <p>BUG：这里曾把卡组当 {@code ?deckId=} query 参数挂在单条 insert 上。provider
+     * 只在 {@code bulkInsert} 里读这个参数（AnkiDroid 与 kuma3 的
+     * {@code CardContentProvider} 都是），单条 insert 一律
+     * {@code col.addNote(note, notetype.did)}——卡全落进笔记类型的默认卡组（通常是
+     * Default），用户选的卡组被静默丢掉。
+     *
+     * <p>卡查不出来时返回 {@code null}，与 AAR 一致：笔记已建但没法放进目标卡组，
+     * 不能报成功。
+     */
     @Override
     public Long addNote(long modelId, long deckId, String[] fields, Set<String> tags) {
         final ContentValues values = new ContentValues();
@@ -219,12 +224,30 @@ final class DirectAnkiProvider implements AnkiProvider {
         if (tags != null && !tags.isEmpty()) {
             values.put(FlashCardsContract.Note.TAGS, TextUtils.join(" ", tags));
         }
-        // 卡组不是笔记的列，是插入时的 query 参数（契约常量 DECK_ID_QUERY_PARAM）。
-        final Uri target = notes().buildUpon()
-            .appendQueryParameter(
-                FlashCardsContract.Note.DECK_ID_QUERY_PARAM, Long.toString(deckId))
-            .build();
-        return lastPathAsLong(resolver.insert(target, values));
+        final Long noteId = lastPathAsLong(resolver.insert(notes(), values));
+        if (noteId == null) return null;
+        return moveNoteCardsToDeck(noteId, deckId) ? noteId : null;
+    }
+
+    /** 把一条笔记的全部卡改到 {@code deckId}；卡列表查不出来返回 false。 */
+    private boolean moveNoteCardsToDeck(long noteId, long deckId) {
+        final Uri cards = Uri.withAppendedPath(note(noteId), "cards");
+        final Cursor cursor = resolver.query(cards, null, null, null, null);
+        if (cursor == null) return false;
+        try {
+            final int ordIdx = cursor.getColumnIndex(FlashCardsContract.Card.CARD_ORD);
+            if (ordIdx < 0) return false;
+            while (cursor.moveToNext()) {
+                final ContentValues move = new ContentValues();
+                move.put(FlashCardsContract.Card.DECK_ID, deckId);
+                resolver.update(
+                    Uri.withAppendedPath(cards, cursor.getString(ordIdx)),
+                    move, null, null);
+            }
+        } finally {
+            cursor.close();
+        }
+        return true;
     }
 
     @Override

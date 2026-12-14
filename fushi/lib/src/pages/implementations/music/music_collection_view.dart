@@ -21,6 +21,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/media/music/music_view_style.dart';
+import 'package:fushi/src/models/library_grid_columns.dart'
+    show libraryGridColumnChoices;
+import 'package:fushi/src/pages/implementations/library_layout/library_grid_size_class.dart';
+import 'package:fushi/src/pages/implementations/library_layout/library_grid_zoom.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart'
     show
         MusicCover,
@@ -379,6 +383,8 @@ typedef MusicGridDelegateBuilder =
 ///
 /// [header] 排在条目前、随列表一起滚（详情页的头部色块），与条目隔 [headerGap]；
 /// [footer] 排在最后（分页加载的转圈）。[shrinkWrap] 时不自己滚（嵌在外层滚动里）。
+/// [leading] 排在最前（[header] 之前）、随列表一起滚：曲库分区的「继续收听」，
+/// 自带与下方内容的间距；[shrinkWrap] 时不画（首块只属于自己负责滚动的列表）。
 class MusicStyledCollection extends StatelessWidget {
   const MusicStyledCollection({
     required this.style,
@@ -390,12 +396,15 @@ class MusicStyledCollection extends StatelessWidget {
     this.gridDelegate,
     this.gridMaterial,
     this.padding = EdgeInsets.zero,
+    this.leading,
     this.header,
     this.headerGap = 0,
     this.footer,
     this.shrinkWrap = false,
     this.controller,
     this.scrollKey,
+    this.gridColumnsOf,
+    this.onGridColumnsChanged,
   });
 
   final MusicViewStyle style;
@@ -410,6 +419,7 @@ class MusicStyledCollection extends StatelessWidget {
   /// 原有网格卡的封面材质（专辑 = 方形「唱片」）。
   final ShelfCoverMaterial? gridMaterial;
   final EdgeInsetsGeometry padding;
+  final Widget? leading;
   final Widget? header;
   final double headerGap;
   final Widget? footer;
@@ -418,6 +428,13 @@ class MusicStyledCollection extends StatelessWidget {
 
   /// 滚动视图的 key（调用页原有列表的 key 原样传进来）。
   final Key? scrollKey;
+
+  /// 网格卡此刻的列数（[width] 是滚动视口宽）；与 [onGridColumnsChanged] 同时给出
+  /// 时网格接 Apple 外壳的「捏合 / ⌘± 调每行个数」（[LibraryGridZoom]，M3E 不变）。
+  final int Function(BuildContext context, double width)? gridColumnsOf;
+
+  /// 写回「每行数量」（null = 自动）。
+  final ValueChanged<int?>? onGridColumnsChanged;
 
   bool _useGridCards(BuildContext context) =>
       style == MusicViewStyle.blocks &&
@@ -458,6 +475,7 @@ class MusicStyledCollection extends StatelessWidget {
   }
 
   Widget _scroll(BuildContext context, double viewportWidth) {
+    final Widget? leading = shrinkWrap ? null : this.leading;
     final Widget? header = this.header;
     final Widget? footer = this.footer;
     return CustomScrollView(
@@ -471,6 +489,7 @@ class MusicStyledCollection extends StatelessWidget {
           padding: padding,
           sliver: SliverMainAxisGroup(
             slivers: <Widget>[
+              if (leading != null) SliverToBoxAdapter(child: leading),
               if (header != null) ...<Widget>[
                 SliverToBoxAdapter(
                   child: FushiStaggeredEntrance(index: 0, child: header),
@@ -491,8 +510,20 @@ class MusicStyledCollection extends StatelessWidget {
     child: _useGridCards(context)
         ? LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) =>
-                _scroll(context, c.maxWidth),
+                _zoomable(context, c.maxWidth, _scroll(context, c.maxWidth)),
           )
         : _scroll(context, double.infinity),
   );
+
+  Widget _zoomable(BuildContext context, double width, Widget child) {
+    final int Function(BuildContext, double)? columnsOf = gridColumnsOf;
+    final ValueChanged<int?>? onChanged = onGridColumnsChanged;
+    if (columnsOf == null || onChanged == null) return child;
+    return LibraryGridZoom(
+      columns: columnsOf(context, width),
+      choices: libraryGridColumnChoices(libraryGridSizeClassOf(context)),
+      onColumnsChanged: onChanged,
+      child: child,
+    );
+  }
 }

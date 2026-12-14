@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:network_to_file_image/network_to_file_image.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:fushi/src/creator/enhancement.dart';
 import 'package:fushi/src/creator/fields/image_field.dart';
 import 'package:fushi/src/creator/image_enhancement.dart';
@@ -14,6 +13,8 @@ import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 
 /// An enhancement that can be used to crop the current image.
 class CropImageEnhancement extends ImageEnhancement {
@@ -51,8 +52,10 @@ class CropImageEnhancement extends ImageEnhancement {
       return;
     }
 
-    Directory appDirDoc = await getApplicationSupportDirectory();
-    String cropImagePath = '${appDirDoc.path}/copyCrop';
+    Directory appDirDoc = await AppPaths.platformSupportRootDirectory();
+    String cropImagePath = AppStorageArea.creatorCopyCrop.pathUnder(
+      appDirDoc.path,
+    );
     Directory cropImageDir = Directory(cropImagePath);
     if (cropImageDir.existsSync()) {
       cropImageDir.deleteSync(recursive: true);

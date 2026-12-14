@@ -17,13 +17,12 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 网格的页图预取方：网格按滚动位置交给它有序页表（可见行在前），页落盘后它
 /// 通知网格重画；面板关掉时网格调 [stop]。
@@ -298,13 +297,9 @@ class _MangaPageGridCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color accent = apple
-        ? appleColorsOf(context).accent
-        : theme.colorScheme.primary;
-    final Color muted = apple
-        ? appleColorsOf(context).secondaryLabel
-        : theme.colorScheme.onSurfaceVariant;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color accent = roles.accent;
+    final Color muted = roles.secondaryLabel;
     final BorderRadius coverRadius = shelfCoverRadius(context);
     final ImageProvider? provider = image;
     final Widget placeholder = Center(

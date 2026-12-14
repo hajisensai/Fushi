@@ -59,7 +59,7 @@ void main() {
       'ios/Runner/AppDelegate.swift',
     ).readAsStringSync();
 
-    expect(appDelegate, contains('app.fushi.reader/splash'));
+    expect(appDelegate, contains('FushiChannelName.splash'));
     expect(appDelegate, contains('getSplashColor'));
     expect(appDelegate, contains('LaunchScreen'));
   });

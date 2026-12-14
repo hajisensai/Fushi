@@ -1,10 +1,10 @@
 /// 直链下载：把一条用户给的 http(s) 地址包成 [DiscoveryResourceItem]，送进下载中心
-/// 既有的直链队列 [DiscoveryDownloadQueue]（`AppModel.discoveryDownloadQueue`），
+/// 既有的直链队列 [DiscoveryDownloadQueue]（`DiscoveryHost.discoveryDownloadQueue`），
 /// 下载、续传、重试、自动入库全走那条队列，这里不另写下载器。
 ///
 /// 发现页条目由各发现源 resolve payload；直链条目没有发现源，payload 在入队时就
 /// 物化好，由 [kDirectLinkDiscoverySourceId] 标记，AppModel 的 resolver 认到这个源
-/// id 时直接用条目自带的 payload（见 `AppModel.discoveryDownloadQueue`）。
+/// id 时直接用条目自带的 payload（见 `DiscoveryHost.discoveryDownloadQueue`）。
 library;
 
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'

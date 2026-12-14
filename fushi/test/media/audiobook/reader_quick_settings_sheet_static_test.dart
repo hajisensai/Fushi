@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show kSettingsRowTitleMaxLines;
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, SimpleStringLiteral;
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
 
@@ -336,7 +339,7 @@ void main() {
         source.indexOf('class FushiMasterDetailSettingsSheet'),
       );
 
-      expect(headerSource, contains('navTitleTextStyle'));
+      expect(headerSource, contains('Theme.of(context).textTheme.titleMedium'));
       expect(headerSource, isNot(contains('fontSize: 17')));
     },
   );
@@ -546,15 +549,14 @@ void main() {
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
     ).readAsStringSync();
 
-    // 窄窗主页 navigationRows 的分类顺序（按 page: 出现顺序）。
-    final String mainSource = _between(
-      source,
-      '  Widget _buildMainPage(BuildContext context, ThemeData theme)',
-      '  Widget _buildSubPage(BuildContext context, ThemeData theme)',
-    );
-    final List<String> narrowOrder = RegExp(
-      r"page: '([a-z]+)'",
-    ).allMatches(mainSource).map((Match m) => m.group(1)!).toList();
+    // 窄窗主页 navigationRows 的分类顺序（按 page: 出现顺序，按语法树取实参）。
+    final List<String> narrowOrder = <String>[
+      for (final Expression e in namedArgumentNodes(
+        DartSource(source).body('_buildMainPage'),
+        'page',
+      ))
+        if (e is SimpleStringLiteral) e.value,
+    ];
 
     // TODO-802：「外观」分类已删，顺序里不再含 appearance。
     const List<String> expected = <String>[
@@ -595,18 +597,16 @@ void main() {
       contains('ReaderTocRow('),
       reason: 'TOC 章节行应委托 ReaderTocRow 渲染标题',
     );
+    // 按语法树取 ReaderTocRow.titleMaxLines 的初值；没声明时 initializer 直接 fail
+    // （ReaderTocRow 必须显式声明，否则回退默认 2 行截断长章节名）。
     final String rowSource = File(
       'lib/src/reader/reader_navigation_widgets.dart',
     ).readAsStringSync();
-    final RegExpMatch? match = RegExp(
-      r'static const int titleMaxLines = (\d+);',
-    ).firstMatch(rowSource);
-    expect(
-      match,
-      isNotNull,
-      reason: 'ReaderTocRow 必须显式声明 titleMaxLines，否则回退默认 2 行截断长章节名',
+    final int maxLines = int.parse(
+      DartSource(
+        rowSource,
+      ).initializer('titleMaxLines', owner: 'ReaderTocRow').toSource(),
     );
-    final int maxLines = int.parse(match!.group(1)!);
     expect(
       maxLines,
       greaterThan(kSettingsRowTitleMaxLines),

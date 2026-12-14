@@ -80,6 +80,7 @@ void main() {
   setUp(() async {
     root = Directory.systemTemp.createTempSync('relay-host-');
     manager = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: Platform.isWindows
           ? null

@@ -39,6 +39,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'helpers/media_fixtures.dart';
 import 'test_helpers.dart';
 
+import '../test/helpers/video_progress_seed.dart';
+
 /// 断点位置：距片头足够远，回落到开头无法与「seek 未落地」混淆。
 const int _kResumeMs = 45000;
 
@@ -107,13 +109,17 @@ void main() {
         );
       }
       const String bookUid = 'video/itest-resume-seek-lands';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(bookUid),
           title: const Value('resume seek probe'),
-          videoPath: Value(videoFile.absolute.path),
-          lastPositionMs: const Value(_kResumeMs),
+          videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
         ),
+      );
+      await seedVideoProgress(
+        appModel.database,
+        bookUid,
+        positionMs: _kResumeMs,
       );
 
       final NavigatorState navigator = tester.state<NavigatorState>(

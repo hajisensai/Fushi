@@ -11,10 +11,10 @@ import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'fake_asset_store.dart';
 import 'temp_dir_cleanup.dart';
+import '../support/app_host_test_assembly.dart';
 
 // 反馈 c2voByEqPq（BUG-4958）→ HBK-AUDIT-028（BUG-5102 / BUG-5149）：聚合同步的整份
 // 快照工作（DB 组装、墓碑裁剪、折叠、差集、报文体编解码）一度全在调用方 isolate
@@ -79,7 +79,7 @@ void main() {
     final List<Uint8List> pushed = <Uint8List>[];
     final List<String> callerWork = await _callerSnapshotWork(
       () => AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => hostBody,
+        fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
         pushMerged: (Uint8List body) async => pushed.add(body),
       ),
     );
@@ -119,7 +119,7 @@ void main() {
               return body();
             },
           ).syncOverClient(
-            fetchRemote: () async => same,
+            fetchRemote: () async => AggregateRemoteSnapshot(same),
             pushMerged: (Uint8List _) async => pushes++,
           ),
     );
@@ -128,7 +128,8 @@ void main() {
     expect(lockEntries, 0, reason: '没有写回增量就不进写锁');
   });
 
-  test('互联 client：老 host（无端点）只推本地快照，组装 / 裁剪 / 编码也在后台', () async {
+  // host 上 GET 与 PUT 是同一个处理器：GET 说端点不存在，PUT 必然也 404。
+  test('互联 client：老 host（无端点）什么都不推、不组装，交回 endpointMissing', () async {
     final FushiDatabase db = await _freshDb('agg_owner_old_');
     await db.setMiningCount(
       sourceType: 'book',
@@ -136,17 +137,16 @@ void main() {
       count: 2,
     );
     final List<Uint8List> pushed = <Uint8List>[];
-    final List<String> callerWork = await _callerSnapshotWork(
-      () => AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => null,
+    AggregateLiveSyncOutcome? outcome;
+    final List<String> callerWork = await _callerSnapshotWork(() async {
+      outcome = await AggregateSyncService(db).syncOverClient(
+        fetchRemote: () async => const AggregateRemoteEndpointMissing(),
         pushMerged: (Uint8List body) async => pushed.add(body),
-      ),
-    );
+      );
+    });
+    expect(outcome, AggregateLiveSyncOutcome.endpointMissing);
     expect(callerWork, isEmpty);
-    expect(
-      decodeAggregateWireSnapshot(pushed.single)!.miningStats.single.count,
-      2,
-    );
+    expect(pushed, isEmpty, reason: '端点不存在时一次 PUT 都不发');
   });
 
   // 写锁语义不随执行位置变：锁内「重读 → 合并 → 写回」整段在锁持有期间完成。
@@ -177,7 +177,7 @@ void main() {
               );
             },
           ).syncOverClient(
-            fetchRemote: () async => hostBody,
+            fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
             pushMerged: (Uint8List _) async {},
           ),
     );
@@ -275,10 +275,9 @@ void main() {
     LocalLibraryHostService host(
       FushiDatabase db, {
       Future<void> Function(Future<void> Function() body)? syncStateLock,
-    }) => LocalLibraryHostService(
-      db: db,
+    }) => partialLibraryHost(
+      database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
-      packages: SyncAssetPackageService(db: db),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       runSyncStateExclusive: syncStateLock,
@@ -364,7 +363,7 @@ void main() {
         .tableUpdates(TableUpdateQuery.onTable(db.miningStatistics))
         .first;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => hostBody,
+      fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
       pushMerged: (Uint8List body) async {},
     );
     expect(await _miningCount(db, '2026-10-21'), 2, reason: '确实在后台写了库');

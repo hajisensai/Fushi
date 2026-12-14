@@ -69,8 +69,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G1',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
@@ -106,8 +106,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G1',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
           playStatus: const Value<int>(2),
           completedAt: const Value<int?>(1),
@@ -122,8 +122,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G1 renamed',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
           playStatus: const Value<int>(2),
         ),
@@ -135,8 +135,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G1 again',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
           completedAt: const Value<int?>(7),
         ),
@@ -148,8 +148,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G1',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
           playStatus: const Value<int>(5),
         ),
@@ -162,8 +162,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g2',
           name: 'G2',
-          exePath: '/g/2.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/2.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
           playStatus: const Value<int>(2),
         ),

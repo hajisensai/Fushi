@@ -13,62 +13,83 @@ extension _SyncOrchestratorSettings on SyncOrchestrator {
   ///
   /// 整段 try/catch，错误进 [SyncRunReport.errors] 不中断整体 sweep。
   Future<void> _syncPortableSettings(SyncRunReport report) async {
-    try {
-      await _backend.findOrCreateRootFolder();
-      final String ns = await _backend.ensureNamespace(kSyncSettingsNamespace);
-      final String ownName = settingsSnapshotNameFor(deviceId);
+    await _backend.findOrCreateRootFolder();
+    final String ns = await _backend.ensureNamespace(kSyncSettingsNamespace);
+    final String ownName = settingsSnapshotNameFor(deviceId);
 
-      final List<SettingsSnapshot> peers = <SettingsSnapshot>[];
-      SettingsSnapshot? ownPrev;
-      for (final AssetEntry e in await _backend.listChildren(ns)) {
-        if (e.isFolder || !isSettingsSnapshotName(e.name)) continue;
-        try {
-          final SettingsSnapshot s = SettingsSnapshot.fromJson(
-            await _backend.getJsonAsset(e.id),
+    final List<SettingsSnapshot> peers = <SettingsSnapshot>[];
+    SettingsSnapshot? ownPrev;
+    for (final AssetEntry e in await _backend.listChildren(ns)) {
+      if (e.isFolder || !isSettingsSnapshotName(e.name)) continue;
+      try {
+        final SettingsSnapshot s =
+            await _backend.readJsonAsset(e.id, SettingsSnapshot.fromJson) ??
+            (throw FormatException('settings snapshot "${e.name}" is empty'));
+        if (e.name == ownName) {
+          ownPrev = s;
+        } else {
+          peers.add(s);
+        }
+      } catch (err) {
+        if (e.name == ownName) {
+          // 自己那份坏了：照常合并，最后用本机重写覆盖它（自愈）。
+          _noteDimensionError(
+            report,
+            'own settings snapshot unreadable; rewriting',
+            err,
           );
-          if (e.name == ownName) {
-            ownPrev = s;
-          } else {
-            peers.add(s);
-          }
-        } catch (err) {
-          if (e.name == ownName) {
-            // 自己那份坏了：照常合并，最后用本机重写覆盖它（自愈）。
-            report.noteError(
-              'own settings snapshot unreadable; rewriting',
-              err,
-            );
-          } else {
-            report.noteError('peer settings snapshot "${e.name}" skipped', err);
-          }
+        } else {
+          _noteDimensionError(
+            report,
+            'peer settings snapshot "${e.name}" skipped',
+            err,
+          );
         }
       }
+    }
 
-      final Map<String, PortableSettingValue> adopt = settingsToAdopt(
-        local: await loadLocalPortableSettings(_db),
-        remote: foldSettingsSnapshots(peers),
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    final Map<String, PortableSettingValue> adopt = settingsToAdopt(
+      local: await loadLocalPortableSettings(_db),
+      remote: foldSettingsSnapshots(peers, nowMs: nowMs),
+      nowMs: nowMs,
+    );
+    if (adopt.isNotEmpty) {
+      report.settingsImported += await applyAdoptedSettings(
+        _db,
+        adopt,
+        nowMs: nowMs,
       );
-      if (adopt.isNotEmpty) {
-        report.settingsImported += await applyAdoptedSettings(_db, adopt);
-      }
+    }
+    // 状态表的字段（BUG-5780）：同一份快照、同一条逐字段 LWW 规则。
+    final Set<String> stateAdopted = await _db.applyStateSyncEntries(
+      foldStateSyncEntries(<Iterable<StateSyncEntry>>[
+        for (final SettingsSnapshot p in peers) p.state.values,
+      ], nowMs: nowMs).values,
+      nowMs: nowMs,
+    );
+    report.settingsImported += stateAdopted.length;
 
-      // 采纳之后再拍本机快照：发出去的是合并后的结果，对端下一轮看到的就是一致的值。
-      final SettingsSnapshot own = SettingsSnapshot(
-        deviceId: deviceId,
-        entries: await loadLocalPortableSettings(_db),
+    // 采纳之后再拍本机快照：发出去的是合并后的结果，对端下一轮看到的就是一致的值。
+    final SettingsSnapshot own = SettingsSnapshot(
+      deviceId: deviceId,
+      entries: await loadLocalPortableSettings(_db),
+      state: await loadLocalStateSyncEntries(_db),
+    );
+    if (own.canonicalJson() != ownPrev?.canonicalJson()) {
+      await _backend.putJsonAsset(ns, ownName, own.toJson());
+      // BUG-4501：本机改过的设置随这份快照发出去了，计入本轮摘要。刚从对端采纳
+      // 的值只是回写合并结果，不算本机发出的变更。
+      report.settingsExported += countOutgoingSettingChanges(
+        previous: ownPrev?.entries ?? const <String, PortableSettingValue>{},
+        current: own.entries,
+        adopted: adopt.keys.toSet(),
       );
-      if (own.canonicalJson() != ownPrev?.canonicalJson()) {
-        await _backend.putJsonAsset(ns, ownName, own.toJson());
-        // BUG-4501：本机改过的设置随这份快照发出去了，计入本轮摘要。刚从对端采纳
-        // 的值只是回写合并结果，不算本机发出的变更。
-        report.settingsExported += countOutgoingSettingChanges(
-          previous: ownPrev?.entries ?? const <String, PortableSettingValue>{},
-          current: own.entries,
-          adopted: adopt.keys.toSet(),
-        );
-      }
-    } catch (e) {
-      report.noteError('settings sync', e);
+      report.settingsExported += countOutgoingStateChanges(
+        previous: ownPrev?.state ?? const <String, StateSyncEntry>{},
+        current: own.state,
+        adopted: stateAdopted,
+      );
     }
   }
 }

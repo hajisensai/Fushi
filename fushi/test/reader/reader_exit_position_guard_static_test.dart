@@ -31,7 +31,7 @@ void main() {
     final String syncAndFlush = _functionSource(
       source,
       '  Future<void> _syncAndFlushPosition() async',
-      '  Future<void> _flushPosition() async',
+      '  Future<void> _flushPosition() =>',
     );
 
     expect(
@@ -87,7 +87,7 @@ void main() {
     );
     expect(
       onPop.indexOf('await _syncAndFlushPosition()'),
-      lessThan(onPop.indexOf('await _flushReadingStats()')),
+      lessThan(onPop.indexOf('await _studyClock.flush()')),
       reason: 'position sync must precede the reading-stats flush on exit.',
     );
   });

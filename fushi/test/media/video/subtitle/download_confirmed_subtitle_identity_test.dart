@@ -135,7 +135,11 @@ void main() {
     Future<VideoBookRow> seedLibrary() async {
       const String uid = 'video/凶乱令嬢ニア・リストン (2026) - S01E04';
       await db.upsertVideoBook(
-        VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: _path),
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: uid,
+          videoPath: rootRegistry.toStored(_path),
+        ),
       );
       final int workId = await db.upsertVideoMetadataWork(
         VideoMetadataWorksCompanion.insert(
@@ -200,7 +204,9 @@ void main() {
               '[SubsPlease] Kyouran Reijou Nia Liston - 04 (1080p) [1A604A90].mkv',
           currentRelativePath: 'S01E04.mkv',
           // 任务行记的是 Windows 反斜杠路径，库里是正斜杠：按规范化路径认。
-          finalAbsolutePath: Value<String?>(path.replaceAll('/', r'\')),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStored(path.replaceAll('/', r'\')),
+          ),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
           createdAt: 1,
@@ -321,12 +327,15 @@ void main() {
           _Provider('opensubtitles', () async => throw TimeoutException('t')),
         ]);
 
+    final VideoSubtitleSearchRequest request = VideoSubtitleSearchRequest(
+      media: _scraped(),
+    );
     final ProviderBatchResult<VideoSubtitleCandidate> result = await registry
-        .search(VideoSubtitleSearchRequest(media: _scraped()));
+        .search(request);
 
     expect(result.items, isEmpty);
     expect(
-      registry.describeEmptySearch(result),
+      registry.describeEmptySearch(result, request: request),
       'jimaku: no match; opensubtitles: provider request timed out',
     );
   });

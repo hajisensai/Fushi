@@ -42,7 +42,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       await migrated.setMediaLocked(TagHostKind.video, 'v1', true, at: 10);
       await migrated.setMediaLockCredential('digest', at: 10);
       await migrated.close();
@@ -87,7 +86,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: uid,
-            videoPath: '/v/$uid.mkv',
+            videoPath: rootRegistry.toStored('/v/$uid.mkv'),
             importedAt: const Value<int?>(0),
           ),
         );

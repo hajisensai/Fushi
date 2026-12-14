@@ -27,7 +27,7 @@ void main() {
       bookKey: key,
       title: key,
       epubPath: '/$key.epub',
-      extractDir: '/$key',
+      extractDir: rootRegistry.toStored('/$key'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -110,7 +110,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'vid1',
           title: 'Vid',
-          videoPath: '/v.mp4',
+          videoPath: rootRegistry.toStored('/v.mp4'),
         ),
       );
       await db.upsertShelfOrder(MediaKind.video, 'vid1', 1);

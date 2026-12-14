@@ -2,11 +2,11 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show readerFushiEngineSourceUncompacted;
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2903：滚动模式往下滚会卡在某处停一会。
 ///
@@ -24,10 +24,7 @@ void main() {
       return;
     }
     final Map<String, String> payload = <String, String>{
-      'engine': ReaderPaginationScripts.engineShell(
-        vnMode: false,
-        continuousMode: true,
-      ),
+      'engine': readerEngineShellScript(ReaderViewMode.continuous),
     };
     final NodeHarnessResult result = await runNodeHarness(
       nodeExe,
@@ -46,8 +43,8 @@ void main() {
   test(
     'host progress details reads the cached chapter total before walking',
     () {
-      final String engine = readerFushiEngineSourceUncompacted(
-        continuousMode: true,
+      final String engine = ReaderEngineBundle.assemble(
+        ReaderViewMode.continuous,
       );
       final int start = engine.indexOf(
         'window.fushiProgressDetails = function()',
@@ -62,7 +59,7 @@ void main() {
       expect(cached, isNonNegative);
       expect(walk, greaterThan(cached));
       expect(
-        ReaderPaginationScripts.continuousShellSource(),
+        readerEngineModeJs(ReaderViewMode.continuous),
         contains('chapterCharTotal: function()'),
       );
     },

@@ -5,12 +5,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show fallbackMimeType;
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show isValidFontData;
+import 'package:fushi/src/reader/reader_settings.dart'
+    show ReaderCustomFontCss, isValidFontData;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -42,11 +42,11 @@ const String kPopupDocumentScheme = 'fushi-popup';
 
 /// [kPopupDocumentScheme] 下的弹窗文档 URL 前缀。
 const String kPopupDocumentUrlPrefix =
-    '$kPopupDocumentScheme://${ReaderFushiSource.kHost}/popup.html';
+    '$kPopupDocumentScheme://${ReaderCustomFontCss.kReaderResourceHost}/popup.html';
 
 /// 与弹窗文档**同源**的字体 URL 前缀（iOS / macOS）。
 const String kDictionaryFontSchemeUrlPrefix =
-    '$kPopupDocumentScheme://${ReaderFushiSource.kHost}/dictfonts/';
+    '$kPopupDocumentScheme://${ReaderCustomFontCss.kReaderResourceHost}/dictfonts/';
 
 /// 本平台的 in-app 弹窗文档是否从 [kPopupDocumentScheme] 加载。
 ///
@@ -149,7 +149,8 @@ Future<WebResourceResponse?> dictionaryFontWebResourceResponse(
   if (font == null) return null;
   final Uint8List? data = font.data;
   if (data == null) return _fontDenied();
-  return WebResourceResponse(
+  // CJK 字体十几 MB：经 [webViewResponse]，Android 上不走平台通道（BUG-5671）。
+  return webViewResponse(
     contentType: font.contentType,
     statusCode: 200,
     reasonPhrase: 'OK',
@@ -217,7 +218,7 @@ Future<_FontLookup?> _lookupDictionaryFont(
     return const _FontLookup.denied();
   }
 
-  final String? safePath = ReaderFushiSource.safeCustomFontPath(
+  final String? safePath = ReaderCustomFontCss.safeFontPath(
     requested,
     allowedRoots: allowedRoots,
   );
@@ -268,7 +269,7 @@ CustomSchemeResponse? popupDocumentCustomSchemeResponse(
   required String? Function(String themeAttr, String bgHex) buildHtml,
 }) {
   if (url.scheme != kPopupDocumentScheme ||
-      url.host != ReaderFushiSource.kHost ||
+      url.host != ReaderCustomFontCss.kReaderResourceHost ||
       url.path != '/popup.html') {
     return null;
   }
@@ -317,11 +318,10 @@ void _logFontDenial(String reason) {
 /// 语义与内部三道校验的拒绝完全一致：403 而不是 null，理由见 [_fontDenied]。
 WebResourceResponse dictionaryFontDeniedResponse() => _fontDenied();
 
-WebResourceResponse _fontDenied() => WebResourceResponse(
+WebResourceResponse _fontDenied() => webViewEmptyResponse(
   contentType: 'text/plain',
   statusCode: 403,
   reasonPhrase: 'Forbidden',
-  data: Uint8List(0),
 );
 
 /// 制卡前把 JS 负载里的词典媒体（gaiji 外字等）字节落盘到 Anki 媒体缓存目录，
@@ -334,7 +334,8 @@ WebResourceResponse _fontDenied() => WebResourceResponse(
 /// storeMediaFile + 把字段里的 `fushi_dict_N.ext` 替换成真实媒体引用。**但此前没有
 /// 任何地方写这个缓存**（`image://` 服务只把字节喂给页面显示、不落盘），故媒体永远
 /// 读不到、外字退化成 alt 文本（明鏡义项序号显示成烂 alt「3分の2」）。本函数补上写缓存
-/// 这一环：用 [FushiDicts.getMediaFile] 取字节、按与 repo 共用的命名写盘。
+/// 这一环：用 [FushiDicts.mediaFiles]（词典引擎 isolate 的媒体命令）取字节、按与 repo
+/// 共用的命名写盘。
 ///
 /// 幂等：已存在的缓存文件跳过。FushiDicts 未初始化 / 字节取不到 / 写盘失败均跳过
 /// （该条媒体退回 alt 文本，不阻断制卡）。
@@ -355,14 +356,6 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
   }
   if (entries.isEmpty) return;
 
-  // 未初始化的判断放在「确实有媒体要写」之后：无媒体时不该产生噪音日志。
-  if (!FushiDicts.isInitialized) {
-    _logDictionaryMediaSkip(
-      'FushiDicts 未初始化，${entries.length} 条词典媒体未落盘（卡片将缺外字）',
-    );
-    return;
-  }
-
   final Directory dir = Directory(ankiDictionaryMediaCacheDirPath());
   try {
     if (!dir.existsSync()) dir.createSync(recursive: true);
@@ -371,6 +364,10 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
     return;
   }
 
+  // 先定下要取的那几条，再用一条引擎命令取整批字节（不逐条过 isolate 边界）。
+  final List<({String dictionary, String path})> wanted =
+      <({String dictionary, String path})>[];
+  final List<String> names = <String>[];
   for (final dynamic raw in entries) {
     if (raw is! Map) continue;
     final String dict = raw['dictionary']?.toString() ?? '';
@@ -379,19 +376,26 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
       _logDictionaryMediaSkip('媒体条目缺 dictionary/path，无法定位字节: $raw');
       continue;
     }
-    final File file = File(
-      '${dir.path}/${ankiDictionaryMediaCacheFilename(dict, path)}',
-    );
-    if (file.existsSync()) continue; // 幂等：已缓存。
+    final String name = ankiDictionaryMediaCacheFilename(dict, path);
+    if (File('${dir.path}/$name').existsSync()) continue; // 幂等：已缓存。
+    wanted.add((dictionary: dict, path: path));
+    names.add(name);
+  }
+  if (wanted.isEmpty) return;
+  // 引擎命令不包进逐条 try：装不了词典不是「写盘失败」。
+  final List<Uint8List?> loaded = await FushiDicts.mediaFiles(wanted);
+  for (int i = 0; i < wanted.length; i++) {
+    final String dict = wanted[i].dictionary;
+    final String path = wanted[i].path;
     try {
-      final Uint8List? bytes = FushiDicts.instance.getMediaFile(dict, path);
+      final Uint8List? bytes = loaded[i];
       if (bytes == null || bytes.isEmpty) {
         // 最常见的一条：词典里取不到这个资源（分卷 MDD 未挂载、资源名对不上、
         // 词典已删除重导）。以前这里连 debugPrint 都没有。
         _logDictionaryMediaSkip('词典「$dict」取不到媒体字节: $path');
         continue;
       }
-      await file.writeAsBytes(bytes, flush: true);
+      await writeAnkiMediaStagingFile(names[i], bytes: bytes, dir: dir);
     } catch (e, stack) {
       _logDictionaryMediaSkip('写盘失败 $dict/$path: $e', stack);
     }
@@ -405,11 +409,13 @@ void _logDictionaryMediaSkip(String reason, [StackTrace? stack]) {
   ErrorLogService.instance.log('DictionaryMedia.cache', reason, stack);
 }
 
-WebResourceResponse? dictionaryMediaWebResourceResponse(Uri url) {
-  final _DictionaryMediaResponse? response = _dictionaryMediaResponse(url);
+Future<WebResourceResponse?> dictionaryMediaWebResourceResponse(Uri url) async {
+  final _DictionaryMediaResponse? response = await _dictionaryMediaResponse(
+    url,
+  );
   if (response == null) return null;
 
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: response.contentType,
     contentEncoding: response.contentEncoding,
     statusCode: response.statusCode,
@@ -418,8 +424,12 @@ WebResourceResponse? dictionaryMediaWebResourceResponse(Uri url) {
   );
 }
 
-CustomSchemeResponse? dictionaryMediaCustomSchemeResponse(Uri url) {
-  final _DictionaryMediaResponse? response = _dictionaryMediaResponse(url);
+Future<CustomSchemeResponse?> dictionaryMediaCustomSchemeResponse(
+  Uri url,
+) async {
+  final _DictionaryMediaResponse? response = await _dictionaryMediaResponse(
+    url,
+  );
   if (response == null) return null;
 
   return CustomSchemeResponse(
@@ -429,61 +439,84 @@ CustomSchemeResponse? dictionaryMediaCustomSchemeResponse(Uri url) {
   );
 }
 
-_DictionaryMediaResponse? _dictionaryMediaResponse(Uri url) {
-  if (url.scheme == 'image') {
-    final String dictName = url.queryParameters['dictionary'] ?? '';
-    final String mediaPath = normalizeDictionaryMediaPath(
-      url.queryParameters['path'] ?? '',
-    );
-    if (dictName.isEmpty || mediaPath.isEmpty) {
-      return _DictionaryMediaResponse.notFound();
-    }
-    if (!FushiDicts.isInitialized) return _DictionaryMediaResponse.notFound();
+Future<_DictionaryMediaResponse?> _dictionaryMediaResponse(Uri url) async {
+  if (!isDictionaryMediaUrl(url)) return null;
+  final DictionaryMediaRequest? request = parseDictionaryMediaUrl(url);
+  if (request == null) return _DictionaryMediaResponse.notFound();
+  // 引擎命令的失败（装不了词典）原样抛，不并进「这份媒体取不到」。
+  final Uint8List? data = await FushiDicts.mediaFile(
+    request.dictionary,
+    request.path,
+  );
+  if (data == null) return _DictionaryMediaResponse.notFound();
+  final String mime = request.contentType;
+  return _DictionaryMediaResponse.ok(
+    data: request.finish(data),
+    contentType: mime,
+    contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
+  );
+}
 
-    try {
-      final Uint8List? data = FushiDicts.instance.getMediaFile(
-        dictName,
-        mediaPath,
-      );
-      if (data != null) {
-        final String mime = dictionaryMediaMimeType(mediaPath);
-        return _DictionaryMediaResponse.ok(
-          data: data,
-          contentType: mime,
-          contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
-        );
-      }
-    } catch (e) {
-      debugPrint('[DictionaryMedia] image error: $e');
-    }
+/// getDictAsset 桥单份媒体回包的硬上限（字节，原始大小）。页面按自己的预算传
+/// `maxBytes`，这里再夹一次：桥上走的是 base64 字符串，不能让一份超大文件整份过桥。
+const int kDictAssetMediaMaxBytes = 2 * 1024 * 1024;
 
-    return _DictionaryMediaResponse.notFound();
+/// popup.js / dict-media.js 的 `getDictAsset` 桥（app 内弹窗与三端应用外查词窗共用这
+/// 一个出口，结果来自别的设备时传 [resources]）。两种请求：
+///
+///  - `{dictionary, path}`：词典自带脚本的源码（只放行 `.js`），回文本；沙箱 srcdoc 内联
+///    外链 `<script src>` 用。
+///  - `{url, maxBytes}`（BUG-6132）：一条词典媒体 URL（`image://` / `dictmedia://`），回
+///    `{mime, data}`（data 为 base64）。字节与 WebView 拦截同一个出口
+///    （[_dictionaryMediaResponse] / [_remoteDictionaryMediaResponse]，含 SVG `ink` 着色），
+///    沙箱宿主据此把图片 / 样式表 / 样式表里的字体内联进 srcdoc——隔离进程里的沙箱
+///    frame 启动期发出的自定义 scheme 请求在 Windows 上收不到。超过 `maxBytes`（再夹
+///    [kDictAssetMediaMaxBytes]）回 `{tooLarge: true, size}`，页面保留原 URL。
+///
+/// 取不到、不是词典媒体 URL、参数不对一律回 null。
+Future<Object?> dictAssetBridgeReply(
+  Object? raw, {
+  DictionaryPopupResourceSource? resources,
+}) async {
+  if (raw is! Map) return null;
+  final Object? url = raw['url'];
+  if (url is String) {
+    return _dictMediaBridgeReply(url, raw['maxBytes'], resources);
   }
+  final String dictionary = raw['dictionary'] as String? ?? '';
+  final String path = raw['path'] as String? ?? '';
+  if (dictionary.isEmpty || path.isEmpty) return null;
+  // 只放行 .js：这一支的用途就是取脚本，媒体走上面的 url 请求（同一出口、带着色）。
+  if (!path.toLowerCase().endsWith('.js')) return null;
+  final Uint8List? bytes = resources != null
+      ? (await resources.mediaFile(dictionary, path))?.bytes
+      : await FushiDicts.mediaFile(dictionary, path);
+  if (bytes == null || bytes.isEmpty) return null;
+  return utf8.decode(bytes, allowMalformed: true);
+}
 
-  if (url.scheme == 'dictmedia') {
-    final String dictName = url.queryParameters['dictionary'] ?? '';
-    final String mediaPath = normalizeDictionaryMediaPath(
-      Uri.decodeComponent(url.host),
-    );
-    if (dictName.isEmpty || mediaPath.isEmpty) {
-      return _DictionaryMediaResponse.notFound();
-    }
-    if (!FushiDicts.isInitialized) return _DictionaryMediaResponse.notFound();
-
-    final Uint8List? data = FushiDicts.instance.getMediaFile(
-      dictName,
-      mediaPath,
-    );
-    if (data == null) return _DictionaryMediaResponse.notFound();
-
-    return _DictionaryMediaResponse.ok(
-      data: data,
-      contentType: 'text/css',
-      contentEncoding: 'utf-8',
-    );
+Future<Map<String, Object?>?> _dictMediaBridgeReply(
+  String url,
+  Object? requestedMax,
+  DictionaryPopupResourceSource? resources,
+) async {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || !isDictionaryMediaUrl(uri)) return null;
+  final _DictionaryMediaResponse? response = resources != null
+      ? await _remoteDictionaryMediaResponse(uri, resources)
+      : await _dictionaryMediaResponse(uri);
+  if (response == null || response.statusCode != 200) return null;
+  final int maxBytes = requestedMax is int
+      ? requestedMax.clamp(0, kDictAssetMediaMaxBytes)
+      : kDictAssetMediaMaxBytes;
+  final int size = response.data.length;
+  if (size > maxBytes) {
+    return <String, Object?>{'tooLarge': true, 'size': size};
   }
-
-  return null;
+  return <String, Object?>{
+    'mime': response.contentType,
+    'data': base64Encode(response.data),
+  };
 }
 
 /// 结果来自别的设备时的词典媒体拦截（[DictionaryPopupResourceSource]）：URL 形状与
@@ -496,7 +529,7 @@ Future<WebResourceResponse?> remoteDictionaryMediaWebResourceResponse(
   final _DictionaryMediaResponse? response =
       await _remoteDictionaryMediaResponse(url, source);
   if (response == null) return null;
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: response.contentType,
     contentEncoding: response.contentEncoding,
     statusCode: response.statusCode,
@@ -524,27 +557,21 @@ Future<_DictionaryMediaResponse?> _remoteDictionaryMediaResponse(
   Uri url,
   DictionaryPopupResourceSource source,
 ) async {
-  final bool stylesheet = url.scheme == 'dictmedia';
-  if (url.scheme != 'image' && !stylesheet) return null;
-  final String dictName = url.queryParameters['dictionary'] ?? '';
-  final String mediaPath = normalizeDictionaryMediaPath(
-    stylesheet
-        ? Uri.decodeComponent(url.host)
-        : url.queryParameters['path'] ?? '',
-  );
-  if (dictName.isEmpty || mediaPath.isEmpty) {
-    return _DictionaryMediaResponse.notFound();
-  }
+  if (!isDictionaryMediaUrl(url)) return null;
+  final DictionaryMediaRequest? request = parseDictionaryMediaUrl(url);
+  if (request == null) return _DictionaryMediaResponse.notFound();
   try {
     final DictionaryPopupMedia? media = await source.mediaFile(
-      dictName,
-      mediaPath,
+      request.dictionary,
+      request.path,
     );
     if (media == null) return _DictionaryMediaResponse.notFound();
     // dictmedia:// 只承载词典样式表（与本机路径同口径强制 text/css）。
-    final String mime = stylesheet ? 'text/css' : media.contentType;
+    final String mime = request.isStylesheet ? 'text/css' : media.contentType;
+    // 着色在本机做：对端只给原始字节（POST /api/lookup/dictionary/media 不带 ink），
+    // 由这里与本机路径走同一个 finish 出口，旧版对端也能着色。
     return _DictionaryMediaResponse.ok(
-      data: media.bytes,
+      data: request.finish(media.bytes),
       contentType: mime,
       contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
     );

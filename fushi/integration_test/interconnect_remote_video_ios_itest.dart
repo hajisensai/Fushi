@@ -40,6 +40,7 @@ import 'helpers/library_fixture.dart' show readyAppModel;
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/support/app_host_test_assembly.dart';
 
 const String _token = 'ios-interconnect-video-itest-token';
 const String _videoId = 'video/itest-clip';
@@ -95,7 +96,6 @@ void main() {
           final AppModel appModel = await readyAppModel(tester);
           final SyncRepository repo = SyncRepository(appModel.database);
           final List<FushiClientUrl> oldUrls = await repo.getFushiClientUrls();
-          final String? oldToken = await repo.getFushiClientToken();
           // 可能抛的查找都放在建临时目录 / 覆写全局 sink 之前：否则 finally 还没
           // 接管，临时目录与两个覆写就泄漏了。
           final NavigatorState navigator = tester.state<NavigatorState>(
@@ -143,7 +143,7 @@ void main() {
               final SecurityContext context = SecurityContext()
                 ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
                 ..usePrivateKeyBytes(utf8.encode(identity.privateKeyPem));
-              server = FushiSyncServer(
+              server = partialSyncServer(
                 syncDataDir: hostRoot.path,
                 port: 0,
                 token: _token,
@@ -168,7 +168,6 @@ void main() {
                 token: token,
               ),
             ]);
-            await repo.setFushiClientToken(token);
 
             final InterconnectSyncBackend backend =
                 InterconnectSyncBackend.withProbe(
@@ -325,7 +324,6 @@ void main() {
             debugPrint = oldDebugPrint;
             await server?.stop();
             await repo.setFushiClientUrls(oldUrls);
-            await repo.setFushiClientToken(oldToken);
             await appModel.prefsRepo.setInterconnectQualityPresetIndex(
               oldQuality,
             );

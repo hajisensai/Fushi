@@ -165,7 +165,7 @@ void main() {
 
     test('解析完书后、spread map 初始化前登记', () {
       final int enter = page.indexOf(
-        '_settings?.enterBookLayout(this, _book!.originalLayout);',
+        '_settings?.enterBookLayout(this, _session.book!.originalLayout);',
       );
       final int parsed = page.indexOf("_openTrace.mark('parsed');");
       final int spread = page.indexOf('_initSpreadMap(');
@@ -180,7 +180,7 @@ void main() {
 
     test('登记前先确认页面仍挂载（解析期间关掉阅读器不能留下死登记）', () {
       final int enter = page.indexOf(
-        '_settings?.enterBookLayout(this, _book!.originalLayout);',
+        '_settings?.enterBookLayout(this, _session.book!.originalLayout);',
       );
       final int parsed = page.indexOf("_openTrace.mark('parsed');");
       final String between = page.substring(parsed, enter);

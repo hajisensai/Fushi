@@ -25,6 +25,8 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import '../../../helpers/memory_prefs.dart';
 
 VideoMetadataImageRow _row({
   required String kind,
@@ -37,7 +39,7 @@ VideoMetadataImageRow _row({
   kind: kind,
   provider: 'tmdb',
   remoteUrl: remoteUrl,
-  localPath: localPath,
+  localPath: rootRegistry.toStoredNullable(localPath),
   position: position,
   updatedAt: 0,
 );
@@ -52,7 +54,10 @@ Future<File> _writePng(Directory dir, int width, int height) async {
   final ui.Image image = await recorder.endRecording().toImage(width, height);
   final ByteData? png = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
-  final File file = File('${dir.path}/${width}x$height.png');
+  // 原生写法（BUG-6011）：行里的 localPath 经 StoredPath 往返后是原生写法，展示用的
+  // FileImage 键也是它；这里若写 `'${dir.path}/…'`，Windows 上驱逐按另一种写法的键
+  // 清，清不到展示那一条。生产的写入方（刮削 sidecar）同样用 p.join 出原生路径。
+  final File file = File(p.join(dir.path, '${width}x$height.png'));
   await file.writeAsBytes(png!.buffer.asUint8List());
   return file;
 }
@@ -103,7 +108,12 @@ void _expectCappedRemote(ImageProvider? provider, String url, int width) {
   expect((resized.imageProvider as AppCachedHttpImage).url, url);
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory temp;
   setUpAll(() async {
@@ -258,11 +268,14 @@ void main() {
       ],
     );
     await tester.pumpWidget(
-      MaterialApp(
-        home: RemoteVideoWorkDetailPage(
-          info: const RemoteVideoInfo(id: 'v1', title: 'Work'),
-          metadata: _FakeMetadata(work),
-          onPlay: () {},
+      memoryHostScope(
+        _testHost,
+        MaterialApp(
+          home: RemoteVideoWorkDetailPage(
+            info: const RemoteVideoInfo(id: 'v1', title: 'Work'),
+            metadata: _FakeMetadata(work),
+            onPlay: () {},
+          ),
         ),
       ),
     );
@@ -296,7 +309,7 @@ void main() {
     }
     // 测试环境的 HttpClient 一律 400：图片加载失败与本用例无关，清掉再退出；
     // 拆树后再推一段时间，让入场动效 / 缓存管理器的定时器走完。
-    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(memoryHostScope(_testHost, const SizedBox()));
     await tester.pump(const Duration(seconds: 30));
     while (tester.takeException() != null) {}
   });

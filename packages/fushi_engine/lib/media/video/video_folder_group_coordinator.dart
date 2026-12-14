@@ -70,7 +70,7 @@ class VideoFolderGroupCoordinator {
     List<VideoBookRow> books = await _repository.listAll();
     Map<String, VideoBookRow> booksByPath = <String, VideoBookRow>{
       for (final VideoBookRow row in books)
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final List<String> createdVideoUids = <String>[];
     final List<String> reusedVideoUids = <String>[];
@@ -97,7 +97,7 @@ class VideoFolderGroupCoordinator {
     books = await _repository.listAll();
     booksByPath = <String, VideoBookRow>{
       for (final VideoBookRow row in books)
-        normalizeVideoPath(row.videoPath): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final Map<String, VideoBookRow> booksByUid = <String, VideoBookRow>{
       for (final VideoBookRow row in books) row.bookUid: row,
@@ -118,7 +118,7 @@ class VideoFolderGroupCoordinator {
     final List<int> updatedCollectionIds = <int>[];
     if (groupingMode == 'folder' &&
         (sourceRoot == null || sourceRoot.isEmpty)) {
-      throw ArgumentError('Folder grouping requires a source root');
+      throw ContractError('Folder grouping requires a source root');
     }
     // BUG-2835：纯音频按**所在目录**成辑（一张专辑一个合集），与分组模式无关。
     // 曲目文件名没有系列名（`24. 悲愴.flac`），交给按系列名归组只会一首一个散片；
@@ -206,7 +206,10 @@ class VideoFolderGroupCoordinator {
           final VideoBookRow? member = booksByUid[item.entryKey];
           if (member == null) continue;
           if (groupUids.contains(member.bookUid)) overlap++;
-          if (_seriesKeyForPath(member.videoPath) == seriesKey) {
+          if (_seriesKeyForPath(
+                rootRegistry.localPathOrEmpty(member.videoPath),
+              ) ==
+              seriesKey) {
             sameSeriesMembers++;
             if (sourceId != null && member.sourceId == sourceId) {
               sameSourceSeriesMembers++;
@@ -254,6 +257,19 @@ class VideoFolderGroupCoordinator {
               )) {
             continue;
           }
+          // 成员全被用户移出过（合集已移空自删，只剩成员墓碑）就不建：先建行再逐个
+          // 跳过会留下一行空的规则合集（BUG-5715 复审，与书系列归组器同一判据）。
+          if (!restoreDissolvedGroups) {
+            final Set<String> removed = await _removedFolderMembers(
+              group.series,
+              'playlist',
+            );
+            if (groupRows.every(
+              (VideoBookRow row) => removed.contains(row.bookUid),
+            )) {
+              continue;
+            }
+          }
           final int id = await _database.createMediaCollection(
             group.series,
             collectionType: 'playlist',
@@ -288,10 +304,9 @@ class VideoFolderGroupCoordinator {
       // 用户 / AI 从这个合集里移出过的成员不由重扫按文件名并回去（目录合集早有
       // 这道门；系列合集缺它时，把错挂在某部剧下的电影拆出去，下一次扫描就又被
       // 文件名里的系列名拉回来，`addToCollection` 还会顺手清掉墓碑）。刚新建的
-      // 合集没有历史，`createMediaCollection` 已清同名墓碑；显式「恢复自动分组」
-      // 照旧越过。
-      final Set<String> removedMembers =
-          createdCollection || restoreDissolvedGroups
+      // 合集同样要过：`createMediaCollection` 只清合集级删除墓碑、不清成员墓碑，
+      // 移空自删后重建的同名合集仍带着用户的移出知识。显式「恢复自动分组」照旧越过。
+      final Set<String> removedMembers = restoreDissolvedGroups
           ? const <String>{}
           : await _removedFolderMembers(
               collection.name,
@@ -371,7 +386,11 @@ class VideoFolderGroupCoordinator {
       await _database.transaction(() async {
         MediaCollectionRow? collection =
             await (_database.select(_database.mediaCollections)
-                  ..where((tbl) => tbl.sourceFolderPath.equals(entry.key))
+                  ..where(
+                    (tbl) => tbl.sourceFolderPath.equalsValue(
+                      rootRegistry.toStored(entry.key),
+                    ),
+                  )
                   ..orderBy(<OrderingTerm Function(MediaCollections)>[
                     (tbl) => OrderingTerm.asc(tbl.id),
                   ])
@@ -417,7 +436,9 @@ class VideoFolderGroupCoordinator {
             _database.mediaCollections,
           )..where((tbl) => tbl.id.equals(id))).write(
             MediaCollectionsCompanion(
-              sourceFolderPath: Value<String?>(entry.key),
+              sourceFolderPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(entry.key),
+              ),
             ),
           );
           collection = (await _database.getMediaCollectionById(id))!;
@@ -444,8 +465,9 @@ class VideoFolderGroupCoordinator {
                 collection.collectionType,
               );
         entry.value.sort(
-          (VideoBookRow a, VideoBookRow b) =>
-              a.videoPath.compareTo(b.videoPath),
+          (VideoBookRow a, VideoBookRow b) => rootRegistry
+              .localPathOrEmpty(a.videoPath)
+              .compareTo(rootRegistry.localPathOrEmpty(b.videoPath)),
         );
         for (final VideoBookRow row in entry.value) {
           if (removedMembers.contains(row.bookUid)) continue;
@@ -521,17 +543,22 @@ int _compareVideoMembers(
     if (aRow != null && bRow == null) return -1;
     return a.entryKey.compareTo(b.entryKey);
   }
-  final VideoNameInfo aInfo = parseVideoFilename(p.basename(aRow.videoPath));
-  final VideoNameInfo bInfo = parseVideoFilename(p.basename(bRow.videoPath));
+  final VideoNameInfo aInfo = parseVideoFilename(
+    p.basename(storedPathNamingText(aRow.videoPath)),
+  );
+  final VideoNameInfo bInfo = parseVideoFilename(
+    p.basename(storedPathNamingText(bRow.videoPath)),
+  );
   int result = (aInfo.season ?? 1).compareTo(bInfo.season ?? 1);
   if (result != 0) return result;
   result = (aInfo.episode ?? (1 << 30)).compareTo(bInfo.episode ?? (1 << 30));
   if (result != 0) return result;
   result = aRow.title.toLowerCase().compareTo(bRow.title.toLowerCase());
   if (result != 0) return result;
-  result = normalizeVideoPath(
-    aRow.videoPath,
-  ).compareTo(normalizeVideoPath(bRow.videoPath));
+  result = normalizeVideoPath(rootRegistry.localPathOrEmpty(aRow.videoPath))
+      .compareTo(
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(bRow.videoPath)),
+      );
   if (result != 0) return result;
   return a.entryKey.compareTo(b.entryKey);
 }

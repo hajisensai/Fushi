@@ -12,7 +12,6 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show parseCuesForFormat;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
@@ -35,7 +34,7 @@ Future<File> downloadAudiobookshelfSubtitle({
   Directory? tempDir,
 }) async {
   final List<int> bytes = await api.fetchLibraryTextFile(itemId, file.ino);
-  final Directory dir = tempDir ?? await enginePaths.tempRootDirectory();
+  final Directory dir = tempDir ?? scratchSessionDirectory();
   await dir.create(recursive: true);
   final String safeName = safeWindowsFileName(p.basename(file.filename));
   final File out = File(p.join(dir.path, 'abs_${itemId}_$safeName'));
@@ -85,12 +84,14 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
   StandaloneSubtitleBookProgress? onProgress,
 }) async {
   if (tracks.isEmpty) {
-    throw ArgumentError.value(tracks, 'tracks', 'a remote book needs audio');
+    throw ContractError.value(tracks, 'tracks', 'a remote book needs audio');
   }
   final List<AudioTrackSpan> spans = <AudioTrackSpan>[
     for (final RemoteAudioTrack t in tracks) t.span,
   ];
-  final SrtBook book = await importStandaloneSubtitleBook(
+  // cue 由 [cueTransform] 按服务器音轨的偏移切（不探本机文件时长），所以
+  // `cuesNotSplit` 恒为 null，这里只取书。
+  final SrtBook book = (await importStandaloneSubtitleBook(
     db: db,
     repo: repo,
     title: title,
@@ -102,7 +103,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
     persistCover: persistCover,
     onProgress: onProgress,
     cueTransform: (List<AudioCue> cues) => splitCuesAcrossTracks(cues, spans),
-  );
+  )).book;
   final int now = DateTime.now().millisecondsSinceEpoch;
   try {
     await bindings.save(

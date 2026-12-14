@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_core/fushi_core.dart'
+    show systemTempRootDirectory, runIsolateWithRoots;
+import 'package:fushi_engine/platform/windows_posix_rename.dart';
 import 'package:path/path.dart' as p;
 
 /// 本 isolate 的临时文件名标签：`pid` 区分进程，随机数区分同一进程里的各个
@@ -39,9 +42,17 @@ File temporaryFileForAtomicWrite(File target) =>
 /// 「拒绝访问」失败（POSIX 的 rename 可以并发）。并发的写者因此排队替换、全部
 /// 成功，最后替换的那份留在目标上。
 ///
-/// Windows 上别人正把 [target] 打开着读（`dart:io` 打开文件不带
-/// `FILE_SHARE_DELETE`）时，rename 同样以「拒绝访问」失败。与写者并发的读者用
-/// [readAtomicallyWrittenTextFile] 读，它与这里的替换互斥。
+/// Windows 上替换用 POSIX 语义的 rename（[renameReplacingWithPosixSemantics]）：
+/// 经典替换（`File.rename` / `MoveFileEx`）在目标还有**任何**打开着的句柄时都
+/// 「拒绝访问」，连 `existsSync` / `stat` 在内核里那一下短暂打开、杀软 / 索引器
+/// 扫刚落盘的文件都算（BUG-5651）；POSIX 语义下带 `FILE_SHARE_DELETE` 的句柄不再
+/// 挡替换。文件系统不支持时（FAT / exFAT、部分网络盘）退回经典替换。
+///
+/// 别人正把 [target] 打开着读（`dart:io` 打开文件不带 `FILE_SHARE_DELETE`）时，
+/// 两种语义的 rename 都会失败。与写者并发的读者用
+/// [readAtomicallyWrittenTextFile] / [readAtomicallyWrittenTextFileIfExists] 读，
+/// 它们与这里的替换互斥；读者也不要在锁外先 `exists` 再读（退回经典替换的文件
+/// 系统上那一下探测同样会让替换失败），不存在由 `...IfExists` 在锁里判。
 ///
 /// 写入或 rename 失败时删掉本次的临时文件再把原错误抛出去（唯一名不会被下一次
 /// 写入覆盖，不删就一直留在盘上）。抛出去的始终是写入 / rename 的那个错误：
@@ -86,7 +97,8 @@ void _discardTemporary(File temporary) {
 /// 与并发写者共用同一个目标的读者都要走这里（漫画 OCR 的逐页缓存）。不走这里
 /// 直接 `readAsString` 的读者仍会让同一刻的写入失败。
 ///
-/// [target] 不存在等读取错误原样抛出，调用方自己决定怎么处理。
+/// [target] 不存在等读取错误原样抛出，调用方自己决定怎么处理；「不存在就当没有」
+/// 用 [readAtomicallyWrittenTextFileIfExists]，别在锁外先 `exists`。
 Future<String> readAtomicallyWrittenTextFile(File target) {
   if (!Platform.isWindows) {
     return target.readAsString();
@@ -98,11 +110,51 @@ Future<String> readAtomicallyWrittenTextFile(File target) {
   );
 }
 
+/// 与 [readAtomicallyWrittenTextFile] 相同，[target] 不存在时返回 null；给了
+/// [maxBytes] 时文件比它大也返回 null（不读内容）。
+///
+/// 「在不在」「多大」都由锁里那次打开判定，不在锁外先 `exists` / `stat` /
+/// `length`：那一下探测在 Windows 上会短暂打开目标，退回经典替换的文件系统上会让
+/// 同一刻的替换「拒绝访问」（BUG-5651），而且探完到真读之间目标也可能变。
+Future<String?> readAtomicallyWrittenTextFileIfExists(
+  File target, {
+  int? maxBytes,
+}) async {
+  Future<String?> read() => _readTextAtMost(target, maxBytes);
+  try {
+    if (!Platform.isWindows) return await read();
+    return await _withWindowsTargetLock<String?>(
+      target,
+      FileLock.blockingShared,
+      read,
+    );
+  } on PathNotFoundException {
+    return null;
+  }
+}
+
+/// 打开 [target] 一次：长度超过 [maxBytes] 返回 null，否则按 UTF-8 读出全部内容
+/// （与 `File.readAsString` 同一解码）。
+Future<String?> _readTextAtMost(File target, int? maxBytes) async {
+  if (maxBytes == null) return target.readAsString();
+  final RandomAccessFile file = await target.open();
+  try {
+    final int length = await file.length();
+    if (length > maxBytes) return null;
+    return utf8.decode(await file.read(length));
+  } finally {
+    await file.close();
+  }
+}
+
 /// 把写好的 [temporary] rename 到 [target] 上。
 ///
-/// POSIX 的 rename 原子、可并发，直接做。Windows 上并发替换同一个目标会有一个
-/// 「拒绝访问」（BUG-4801），所以那里同一目标的替换要互斥
-/// （[_withWindowsTargetLock] 的独占锁），锁里只有 rename。
+/// POSIX 的 rename 原子、可并发，直接做。Windows 上用 POSIX 语义的替换
+/// （[renameReplacingWithPosixSemantics]，目标上带 `FILE_SHARE_DELETE` 的句柄——
+/// 元数据探测、杀软、索引器——不再挡它，BUG-5651）；文件系统不支持时退回经典
+/// 替换。两种都挡不住不带 `FILE_SHARE_DELETE` 的读者，经典替换下并发替换同一个
+/// 目标还会有一个「拒绝访问」（BUG-4801），所以同一目标的替换在
+/// [_withWindowsTargetLock] 的独占锁里做，锁里只有 rename。
 Future<void> _replaceTarget(File temporary, File target) {
   if (!Platform.isWindows) {
     return temporary.rename(target.path);
@@ -110,9 +162,24 @@ Future<void> _replaceTarget(File temporary, File target) {
   return _withWindowsTargetLock<void>(
     target,
     FileLock.blockingExclusive,
-    () => temporary.rename(target.path),
+    () async {
+      // 原生改名是同步调用，放到一次性的后台 isolate 里做：网络盘上一次改名可能
+      // 要几十毫秒以上，不能卡住调用方的事件循环（app 的 UI isolate 也会写）。
+      // 锁是 LockFileEx 字节锁、按句柄算，句柄留在本 isolate、锁一直拿着，
+      // 改名在别的 isolate 里做不影响互斥。
+      if (await _renameOffIsolate(temporary.path, target.path)) return;
+      await temporary.rename(target.path);
+    },
   );
 }
+
+/// 在一次性的后台 isolate 里做 [renameReplacingWithPosixSemantics]。顶层函数：
+/// 发给 isolate 的闭包只捕获两个路径字符串。
+Future<bool> _renameOffIsolate(String source, String target) =>
+    runIsolateWithRoots<bool>(
+      () => renameReplacingWithPosixSemantics(source, target),
+      debugName: 'atomic-write-rename',
+    );
 
 /// Windows 上拿着 [target] 对应的锁做 [action]（写者 = 独占锁里 rename，读者 =
 /// 共享锁里读）。
@@ -138,6 +205,9 @@ Future<void> _replaceTarget(File temporary, File target) {
 /// 路径不同但指向同一个文件（junction / 符号链接 / 8.3 短名）的两个调用方算不到
 /// 同一个字节上，互斥不了；同一份数据的读写者都从同一个根路径拼出目标，不会这样。
 ///
+/// 锁文件由 [_openWindowsReplaceLockFile] 打开：它正被别人删掉的那一刻打不开，
+/// 那里等删除过去再开（BUG-5620）。
+///
 /// 系统临时目录不存在或不可写时锁文件打不开，这里抛 [FileSystemException]：
 /// Windows 上的原子写与配套的读都依赖 `%TEMP%` 可用（BUG-4801 备注）。
 Future<T> _withWindowsTargetLock<T>(
@@ -154,9 +224,7 @@ Future<T> _withWindowsTargetLock<T>(
     if (previous != null) await previous;
     await _windowsLockSectionSlots.acquire();
     try {
-      final RandomAccessFile lock = await _windowsReplaceLockFile.open(
-        mode: FileMode.append,
-      );
+      final RandomAccessFile lock = await _openWindowsReplaceLockFile();
       try {
         await lock.lock(mode, offset, offset + 1);
         try {
@@ -218,13 +286,81 @@ class _LockSectionSlots {
   }
 }
 
-/// Windows 上读写互斥用的锁文件：系统临时目录里固定的一个，内容永远为空（锁的是
-/// 文件末尾之外的字节区间）。被清理工具删掉也无妨，下次用到时重新建出来。
+/// 打开 [_windowsReplaceLockFile]（不存在就建出来）。
+///
+/// 锁文件是整机共用的一个固定路径，放在系统临时目录里，随时可能被别的进程删掉
+/// （临时目录清理工具；任何对它调 `DeleteFile` 的程序）。有人开着它的时候删不掉
+/// ——`dart:io` 打开文件不带 `FILE_SHARE_DELETE`，删除方拿到「共享冲突」——所以
+/// 锁不会被删成两份。但没人开着它的那一刻删除方得手，在它动手到收手之间来打开
+/// 的人会失败（BUG-5620，本机四个进程循环开关、一个进程循环删，约 6% 的打开
+/// 失败）：
+///
+/// - `ERROR_SHARING_VIOLATION`（32）：删除方为了删它开着一个带 `DELETE` 权限的
+///   句柄，我们的打开不带 `FILE_SHARE_DELETE`，与它不相容；
+/// - `ERROR_ACCESS_DENIED`（5）：删除方已经给文件打上删除标记、句柄还没关。
+///   `DeleteFile` 的文档原话：文件在最后一个句柄关闭时才真正删除，在那之前对它
+///   的 `CreateFile` 以 `ERROR_ACCESS_DENIED` 失败。
+///
+/// 这两种都是「这个名字正在被删」的过渡状态，删除方关句柄就结束，结束之后名字
+/// 空出来、再开就是新建。系统不提供「等一个名字删完」的通知，等它过去的唯一办法
+/// 是隔一会儿再开。这与后面阻塞等字节锁是同一件事——等别人把占着的东西放开
+/// ——不是拿重试盖住一个会坏的操作：目标的临时文件早已写完，这里什么都还没做。
+///
+/// 同样的两个错误码也可能是长久的（`%TEMP%` 不可写、锁文件被设了拒绝访问的
+/// ACL），从错误码上分不出来。所以只等 [kAtomicWriteLockFileOpenWaitLimit]，
+/// 过了还打不开就把最后一次的错误原样抛出去；别的错误（目录不存在等）不等，
+/// 立刻抛。
+Future<RandomAccessFile> _openWindowsReplaceLockFile() async {
+  final Stopwatch waited = Stopwatch()..start();
+  Duration pause = const Duration(milliseconds: 1);
+  while (true) {
+    try {
+      return await _windowsReplaceLockFile.open(mode: FileMode.append);
+    } on FileSystemException catch (error) {
+      if (!_isWindowsFileBeingDeleted(error) ||
+          waited.elapsed >= kAtomicWriteLockFileOpenWaitLimit) {
+        rethrow;
+      }
+    }
+    await Future<void>.delayed(pause);
+    if (pause < _kLockFileOpenMaxPause) pause *= 2;
+  }
+}
+
+/// 打开失败是不是因为文件正在被别人删（见 [_openWindowsReplaceLockFile]）。
+bool _isWindowsFileBeingDeleted(FileSystemException error) {
+  final int? code = error.osError?.errorCode;
+  return code == _kWindowsErrorAccessDenied ||
+      code == _kWindowsErrorSharingViolation;
+}
+
+/// `ERROR_ACCESS_DENIED`。
+const int _kWindowsErrorAccessDenied = 5;
+
+/// `ERROR_SHARING_VIOLATION`。
+const int _kWindowsErrorSharingViolation = 32;
+
+/// 锁文件正在被删时最多等多久。删除方从动手到关句柄是连着的几个系统调用，正常
+/// 是微秒级；留到秒级是给整机满载时被调度走的删除方，和跟着删除方一起开着它的
+/// 杀软 / 索引器。
+const Duration kAtomicWriteLockFileOpenWaitLimit = Duration(seconds: 5);
+
+/// 两次打开之间的间隔从 1 毫秒起翻倍，到这个值为止。
+const Duration _kLockFileOpenMaxPause = Duration(milliseconds: 64);
+
+/// Windows 上读写互斥用的锁文件：操作系统临时目录（`%TEMP%`，按用户分）里固定的
+/// 一个，内容永远为空（锁的是文件末尾之外的字节区间）。没人开着它时会被清理工具删掉，
+/// 下次用到时重新建出来；正被删的那一刻怎么打开见 [_openWindowsReplaceLockFile]。
+///
+/// **落点是跨版本的互斥契约，不随专属临时根搬**：同一个用户同时开着的新旧版本进程
+/// （升级途中没退的旧 fushi_server + 新 app）必须锁同一个文件，搬走的那一版与没搬的
+/// 那一版之间互斥就失效了。它是 0 字节的锁，不是 Fushi 的临时数据，不进存储统计，
+/// 旧残留清扫也不认它（不在登记表里）。
 final File _windowsReplaceLockFile = File(
-  p.join(Directory.systemTemp.path, kAtomicWriteReplaceLockFileName),
+  p.join(systemTempRootDirectory().path, kAtomicWriteReplaceLockFileName),
 );
 
-/// [_windowsReplaceLockFile] 的文件名。
+/// [_windowsReplaceLockFile] 的文件名（冻结名）。
 const String kAtomicWriteReplaceLockFileName = 'fushi-atomic-write.lock';
 
 /// [target] 在锁文件上对应的字节偏移：规范化路径（Windows 上不分大小写）的

@@ -35,11 +35,14 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/gallery_image_picker.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
+    show showImageZoomViewer;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 class FeedbackDetailPage extends ConsumerStatefulWidget {
   const FeedbackDetailPage({
@@ -61,7 +64,8 @@ class FeedbackDetailPage extends ConsumerStatefulWidget {
   ConsumerState<FeedbackDetailPage> createState() => _FeedbackDetailPageState();
 }
 
-class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
+class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage>
+    with StateResourceScope<FeedbackDetailPage> {
   final TextEditingController _reply = TextEditingController();
 
   /// 包住整页的焦点节点（自身不取焦点、不进遍历），只用来判断主焦点在不在本页：
@@ -80,12 +84,12 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
+    onTeardown(() => HardwareKeyboard.instance.removeHandler(_onKey));
     unawaited(_load());
   }
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_onKey);
     _pageFocus.dispose();
     _reply.dispose();
     super.dispose();
@@ -183,7 +187,12 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
     } else if (r.remaining > 0) {
       _snack(t.feedback_pending_retry_failed(n: r.remaining));
     } else if (r.dropped > 0) {
-      _snack(t.feedback_pending_dropped(n: r.dropped));
+      _snack(
+        t.feedback_pending_dropped(
+          n: r.dropped,
+          days: FeedbackLimits.attachWindow.inDays,
+        ),
+      );
     } else if (r.uploaded > 0) {
       _snack(t.feedback_pending_retry_done(n: r.uploaded));
     }
@@ -210,12 +219,7 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
       d.attachments.where((FeedbackAttachmentInfo a) => a.isScreenshot).length +
       service
           .pendingSlots(widget.feedbackId)
-          .where(
-            (String s) =>
-                s != 'log' &&
-                s != FeedbackLimits.videoSlot &&
-                !FeedbackLimits.isFileSlot(s),
-          )
+          .where(FeedbackLimits.screenshotSlots.contains)
           .length;
 
   /// 还能追加几张截图；补传窗口过了（或本机没有这条反馈的回执）为 0。
@@ -365,7 +369,8 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                pending.isNotEmpty && pending.every((String s) => s == 'log')
+                pending.isNotEmpty &&
+                        pending.every((String s) => s == FeedbackLimits.logSlot)
                     ? t.feedback_stage_logs
                     : pending.isNotEmpty &&
                           pending.every(FeedbackLimits.isFileSlot)
@@ -476,21 +481,17 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
     _viewImage(slot);
   }
 
+  /// 全屏看截图：共用的缩放查看（右上角 ×、点图 / 遮罩 / Esc / 返回关闭）。
   void _viewImage(String slot) => unawaited(
-    showAppDialog<void>(
-      context: context,
-      builder: (BuildContext ctx) => FushiDialog(
-        child: InteractiveViewer(
-          child: FutureBuilder<Uint8List>(
-            future: _image(slot),
-            builder: (BuildContext _, AsyncSnapshot<Uint8List> snap) =>
-                snap.hasData
-                ? Image.memory(snap.data!, cacheWidth: 2400)
-                : snap.hasError
-                ? const Center(child: FushiIcon(FushiIcons.brokenImage))
-                : const FushiLoadingView(),
-          ),
-        ),
+    showImageZoomViewer(
+      context,
+      FutureBuilder<Uint8List>(
+        future: _image(slot),
+        builder: (BuildContext _, AsyncSnapshot<Uint8List> snap) => snap.hasData
+            ? Image.memory(snap.data!, cacheWidth: 2400)
+            : snap.hasError
+            ? const FushiIcon(FushiIcons.brokenImage, size: 64)
+            : const FushiLoadingView(),
       ),
     ),
   );
@@ -823,7 +824,7 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
                           ],
                           if (d.body.isNotEmpty) ...<Widget>[
                             SizedBox(height: tokens.spacing.gap),
-                            SelectableText(d.body),
+                            FushiSelectableText(d.body),
                           ],
                           if (d.status.isClosed) ...<Widget>[
                             SizedBox(height: tokens.spacing.gap),

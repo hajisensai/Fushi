@@ -90,7 +90,7 @@ void main() {
   SrsOptimizationScheduler make({
     required SrsOptimizationJob Function() job,
     bool Function()? canRun,
-    FsrsEngine? engine = const SrsTestEngine(),
+    FsrsEngine engine = const SrsTestEngine(),
     DateTime Function()? now,
     void Function()? onApplied,
   }) => SrsOptimizationScheduler(
@@ -221,19 +221,5 @@ void main() {
     expect(r!.applied, isEmpty);
     expect(job.runs, 1);
     expect((await paramSet())!.algorithmRev, 'new');
-  });
-
-  test('排程内核不可用：什么都不做', () async {
-    int jobs = 0;
-    final SrsOptimizationScheduler s = make(
-      job: () {
-        jobs++;
-        return _InlineJob();
-      },
-      engine: null,
-    );
-    addTearDown(s.dispose);
-    expect(await s.runNow(force: true), isNull);
-    expect(jobs, 0);
   });
 }

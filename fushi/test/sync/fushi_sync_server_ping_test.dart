@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
+import '../support/app_host_test_assembly.dart';
 
 // TODO-963 M2: /api/ping 无鉴权轻量探测端点的行为测试。
 void main() {
@@ -12,7 +13,7 @@ void main() {
 
   Future<void> startServer({String? deviceName}) async {
     tempDir = Directory.systemTemp.createTempSync('fushi_ping_test');
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: tempDir.path,
       port: 0,
       token: 'tok',

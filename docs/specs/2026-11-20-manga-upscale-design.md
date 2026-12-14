@@ -137,7 +137,9 @@
     页图嵌了灰度配置文件，转码丢掉它以后 WebView 按未标记 sRGB 画，暗部从 12 变成 20、整页发灰；
     BUG-4704 的标准 fit 降采样也有同样问题，一并修。
 - 标准档（关掉画质缩放）行为与 BUG-4704 完全相同。
-- 在线直读章不开 `fit=`（尺寸是占位值），画质缩放对它暂不生效；下载后的章生效。
+- 在线直读章（2026-11-28 起）同样生效：已测出真实尺寸的页（落点页、取到过的页）直接按显示宽度取图；
+  还是占位尺寸的页在文档里标 `data-fit-pending`，先挂原图，原图到了回填真实尺寸后由 `_refitPage`
+  换成画质缩放图（`OnlineMangaReaderSession.hasMeasuredDimensions` → `geometryPendingPages`）。
 
 ### 3.1 ④ 文字感知的 Gamma 校正（PR-④，叠在 PR1 上）
 
@@ -153,6 +155,18 @@
   `tb=`；`MangaPageFitter` 的缓存键同样带签名。后台 OCR 补完一页时 `__mangaReplaceOcr` 收到新签名，
   变了就重设页图 src——WebView `max-age` 缓存与 LRU 都不会把无框（整页 sRGB）的旧图端回来。
 - 拦截器按**当下的** `_payload.images[pageIndex]` 取框；页号不明（目录兜底路径找不到页号）按无框处理。
+
+### 3.2 2026-12-01 修订：默认要最清楚（BUG-5898）
+
+用户对比别的阅读器嫌糊，所有者拍板「每个新用户的默认设置就是最清晰的」。上面 ① 的几处取舍按此改（显示图只给人看，
+OCR / 制卡一直读原图，CER 只是人眼可读性的代理指标）：
+
+- 缩小核 **Lanczos3**（不再是面积平均）：4 套真书 0.45～0.8 倍上笔画对比度、线条黑度、边缘锐度都最好，CER 与面积平均
+  互有高低（0.6 倍更低、0.45 倍略高），远好于旧默认整条链路。数据见 `docs/bugs/BUG-5898-manga-display-soft.md`。
+- Gamma 校正子开关**默认关**（细黑线变淡）。
+- 不再取 32 px 档、不再「差 3% 给原图」：按屏上**精确物理像素宽**要图（屏上页连 ZOOM 一起算），只有宽度完全相等才给原图。
+- 页图与屏幕 1:1 时 `<img>` 打 `data-crisp` → `image-rendering:pixelated` 点对点上屏：Chromium 在非整数 DPR、
+  Chromium / WebKit 在小数平移下都会把 1:1 的图再双线性插值一遍（1 px 细节剩 0%～44%），点对点后 99%～100%。
 
 ## 4. ③ 低清页 AI 超分（PR-③）
 
@@ -177,7 +191,8 @@
 
 - 进程级单例：ORT 运行时、模型会话、任务队列、磁盘 LRU、一个工作线程。Dart 只发粗粒度命令
   （`ffc_upscale_start / configure / submit / query / focus / clear / cached_path / backend_available / tier_supported`），
-  事件经一个 `NativeCallable.listener` 回调（`done / skipped / failed / cancelled / models_failed`），不存镜像状态。
+  事件经 Dart 原生端口发回（`done / skipped / failed / cancelled / models_failed`；BUG-5413 起不用 `NativeCallable.listener`，
+  见 `native/fushi_compute/src/dart_port.rs`），不存镜像状态。
   「正在算 / 判过不做 / 失败过」也由引擎记（`query`），换配置清零；调用方据此决定要不要读原图来提交。
 - **ORT 不另带**：dlopen 本进程已有的那份（Windows = flutter_onnxruntime 插件绑定的那个 `onnxruntime.dll`——下载的
   DirectML core 被选中时是它，否则随包 CPU core；Android = AAR 的 `libonnxruntime.so`；Apple = 静态链进主程序的那份，从

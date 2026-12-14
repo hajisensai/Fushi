@@ -6,6 +6,10 @@ import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+/// 重配时交给 host 取证的旧凭据。不用单字符：明文检查按子串找，单字符会撞上
+/// base64url 随机 nonce（32 字符里含某个字母的概率约 39%），用例随机变红。
+const String _kOldCredential = 'old-credential-7f3c';
+
 /// TODO-961 M1: v2 client 驱动测试。用 MockClient 模拟 host，验证 client 正确地
 /// 算 pinProof 并在 confirm 拿到 token；错误 PIN / host 拒绝 / 免 PIN 分支。
 void main() {
@@ -162,5 +166,155 @@ void main() {
       buildHost(pinRequired: true, approve: true),
     ).pair(deviceName: 'My Phone', pinProvider: () async => '');
     expect((outcome as FushiPairV2Failure).reason, 'pin');
+  });
+
+  // design-b5-host-repair-evidence：重配时回答「旧凭据是不是这台签发的」。
+  group('previousCredential 证据', () {
+    /// [verifies]：host 宣告能校验挑战应答（新 host）；[known]：host 认得的凭据；
+    /// [lie]：新 host 不验也照回一张回执（伪造）。
+    ({MockClient mock, List<http.Request> seen}) evidenceHost({
+      required bool verifies,
+      required String known,
+      bool lie = false,
+    }) {
+      final List<http.Request> seen = <http.Request>[];
+      String? clientNonce;
+      final MockClient mock = MockClient((http.Request req) async {
+        seen.add(req);
+        if (req.url.path == '/api/pair/v2') {
+          clientNonce =
+              (jsonDecode(req.body) as Map<String, dynamic>)['clientNonce']
+                  as String;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sessionId': 'sid-1',
+              'pinRequired': false,
+              'hostNonce': hostNonce,
+              if (verifies)
+                FushiPairingProtocol.previousCredentialProofCapability: true,
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/api/capabilities') {
+          final bool ok =
+              req.headers['Authorization'] ==
+              'Basic ${base64Encode(utf8.encode('hibiki:$known'))}';
+          return http.Response(ok ? '{}' : 'no', ok ? 200 : 401);
+        }
+        if (req.url.path == '/api/pair/v2/confirm') {
+          final Map<String, dynamic> body =
+              jsonDecode(req.body) as Map<String, dynamic>;
+          final Object? submitted =
+              body[FushiPairingProtocol.previousCredentialProofField];
+          String? receipt;
+          if (verifies && submitted is String) {
+            final bool match =
+                FushiPairingProtocol.verifyPreviousCredentialProof(
+                  credential: known,
+                  sessionId: 'sid-1',
+                  clientNonce: clientNonce!,
+                  hostNonce: hostNonce,
+                  fromHost: false,
+                  submitted: submitted,
+                );
+            if (match) {
+              receipt = FushiPairingProtocol.computePreviousCredentialProof(
+                credential: known,
+                sessionId: 'sid-1',
+                clientNonce: clientNonce!,
+                hostNonce: hostNonce,
+                fromHost: true,
+              );
+            } else if (lie) {
+              receipt = submitted;
+            }
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'token': 'granted-token',
+              FushiPairingProtocol.previousCredentialReceiptField: ?receipt,
+            }),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      return (mock: mock, seen: seen);
+    }
+
+    bool proven(FushiPairV2Outcome r) =>
+        (r as FushiPairV2Success).previousCredentialProven;
+
+    bool sentPlaintext(List<http.Request> seen, String credential) => seen.any(
+      (http.Request r) =>
+          r.body.contains(credential) ||
+          (r.headers['Authorization'] ?? '').contains(
+            base64Encode(utf8.encode('hibiki:$credential')),
+          ),
+    );
+
+    test('新 host：挑战应答 + 回执 → 证实，旧凭据不出本机', () async {
+      final h = evidenceHost(verifies: true, known: _kOldCredential);
+      final FushiPairV2Outcome r = await client(
+        h.mock,
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
+      expect(proven(r), isTrue);
+      expect(sentPlaintext(h.seen, _kOldCredential), isFalse);
+      expect(
+        h.seen.any((http.Request r) => r.url.path == '/api/capabilities'),
+        isFalse,
+      );
+    });
+
+    test('新 host 不认这份凭据 → 无回执，不证实', () async {
+      final h = evidenceHost(verifies: true, known: 'other');
+      final FushiPairV2Outcome r = await client(
+        h.mock,
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
+      expect(proven(r), isFalse);
+    });
+
+    test('回执校验不过（host 原样回放应答）→ 不证实', () async {
+      final h = evidenceHost(verifies: true, known: 'other', lie: true);
+      final FushiPairV2Outcome r = await client(
+        h.mock,
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
+      expect(proven(r), isFalse);
+    });
+
+    test('老 host：签发前用旧凭据问一次，被接受 → 证实', () async {
+      final h = evidenceHost(verifies: false, known: _kOldCredential);
+      final FushiPairV2Outcome r = await client(
+        h.mock,
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
+      expect(proven(r), isTrue);
+      final int probe = h.seen.indexWhere(
+        (http.Request r) => r.url.path == '/api/capabilities',
+      );
+      final int confirm = h.seen.indexWhere(
+        (http.Request r) => r.url.path == '/api/pair/v2/confirm',
+      );
+      expect(probe, greaterThanOrEqualTo(0));
+      expect(probe, lessThan(confirm), reason: '取证必须在签发（作废旧凭据）之前');
+    });
+
+    test('老 host 拒绝旧凭据 → 不证实', () async {
+      final h = evidenceHost(verifies: false, known: 'other');
+      final FushiPairV2Outcome r = await client(
+        h.mock,
+      ).pair(deviceName: 'p', previousCredential: _kOldCredential);
+      expect(proven(r), isFalse);
+    });
+
+    test('没有旧凭据：不取证、不带应答', () async {
+      final h = evidenceHost(verifies: false, known: _kOldCredential);
+      final FushiPairV2Outcome r = await client(h.mock).pair(deviceName: 'p');
+      expect(proven(r), isFalse);
+      expect(
+        h.seen.any((http.Request r) => r.url.path == '/api/capabilities'),
+        isFalse,
+      );
+    });
   });
 }

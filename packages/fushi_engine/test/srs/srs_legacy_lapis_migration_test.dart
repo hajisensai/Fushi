@@ -301,7 +301,7 @@ void main() {
         final String fingerprint = await s.changeFingerprint();
 
         await expectLater(
-          s.migrateLegacyLapis(
+          s.storeMigrateLegacyLapis(
             id,
             targetDeckId: fushiDeck,
             debugFailAfter: stage,
@@ -378,7 +378,7 @@ void main() {
           reason: 'the migration must not materialize the batch in Dart',
         );
 
-        final Map<String, SrsNoteView?> after = await s.notes(ids);
+        final Map<String, SrsNoteView?> after = await s.notesForTesting(ids);
         for (int i = 0; i < ids.length; i++) {
           final SrsNoteView n = after[ids[i]]!;
           expect(n.noteTypeId, s.fushiCardNoteTypeId, reason: '#$i');
@@ -428,7 +428,7 @@ void main() {
             .previewLegacyLapisSource(source, chunk: 3);
         expect(srsDebugMaxNotesPerRead, 3);
         final SrsLegacyLapisMigrationPreview whole = await s
-            .previewLegacyLapisSource(source, chunk: 1000);
+            .previewLegacyLapisSource(source, chunk: kSrsNoteViewsMax);
         expect(chunked.linkedCards, 7);
         expect(chunked.linkedCards, whole.linkedCards);
         expect(chunked.droppedCards, whole.droppedCards);

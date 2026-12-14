@@ -1,12 +1,16 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/sync/background_task.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_progress.dart';
 import 'package:fushi/src/srs/srs_sync_progress.dart';
 import 'package:fushi/src/srs/srs_sync_progress_ui.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/sync/sync_activity.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
+import 'package:fushi/src/sync/sync_failure.dart';
+import 'package:fushi/src/sync/sync_failure_ui.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
@@ -25,6 +29,7 @@ import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 export 'package:fushi/src/sync/background_task.dart';
 export 'package:fushi/src/sync/sync_background_activity.dart'
@@ -64,6 +69,12 @@ String syncActivityKindLabel(SyncActivityKind kind) => switch (kind) {
   SyncActivityKind.assetTransfer => t.sync_task_kind_asset_transfer,
 };
 
+/// 已结束的一轮的标题：这轮是谁（「全量同步」/「单本同步：书名」），不带进行时。
+String syncFinishedTaskLine(SyncActivityKind kind, String? title) =>
+    kind == SyncActivityKind.singleBook && title != null && title.isNotEmpty
+    ? t.sync_task_finished_titled(title: title)
+    : syncActivityKindLabel(kind);
+
 /// 明细第二行：通道 · 在等谁 / 结束了。都没有时为 null。
 String? syncTaskDetailLine(SyncTask task) {
   final SyncChannelScope? channel = task.channel;
@@ -92,18 +103,30 @@ String? syncTaskDetailLine(SyncTask task) {
 
 /// 任务表里的一轮同步 → 入口 / 明细的一项。
 BackgroundTask syncTaskToBackgroundTask(SyncTask task) {
-  final SyncProgress? p = task.progress;
+  // BUG-5368：已结束的一轮不再沿用最后一个进度阶段——失败项写着「正在读取远端文件
+  // 清单」是在撒谎。结束了就说这轮是谁（全量同步 / 合集 / 单本），结局在第二行
+  // （「已结束，N 项失败」）与错误列表里。
+  final SyncProgress? p = task.isActive ? task.progress : null;
   return BackgroundTask(
     id: 'sync-${task.id}',
     icon: syncItemKindIcon(p?.itemKind),
-    // 两级取值（BUG-1260）：有阶段 tick 用它，否则说清这轮同步是谁。
+    // 两级取值（BUG-1260）：在跑且有阶段 tick 用它，否则说清这轮同步是谁。已结束的
+    // 用种类名（「全量同步」），不用进行时的兜底行——那会让结束的一轮一直写着
+    // 「正在准备同步」。
     line: p != null
         ? syncProgressLine(p)
-        : syncActivityLine(SyncActivity(task.kind, title: task.title)),
+        : task.isActive
+        ? syncActivityLine(SyncActivity(task.kind, title: task.title))
+        : syncFinishedTaskLine(task.kind, task.title),
     fraction: p?.fraction,
     detail: syncTaskDetailLine(task),
     stageSince: task.isActive ? task.stageSince : null,
-    errors: <String>[for (final SyncTaskError e in task.errors) e.message],
+    // 失败按结构渲染（反馈 L60rttoC0U）：原因本地化、同因合并成一行；日志行原文
+    // 只进日志。条数仍按失败项计。
+    errors: syncFailureLines(<SyncFailure>[
+      for (final SyncTaskError e in task.errors) e.failure,
+    ]),
+    failureCount: task.errors.length,
     finished: !task.isActive,
   );
 }
@@ -124,6 +147,13 @@ List<BackgroundTask> syncBackgroundTasks() {
         icon: FushiIcons.cloudSync,
         line: srsSyncProgressLine(srs),
         fraction: srsSyncProgressFraction(srs),
+      ),
+    if (autoBackupProgress.value case final AutoBackupProgress backup)
+      BackgroundTask(
+        id: 'auto-backup',
+        icon: FushiIcons.backup,
+        line: t.auto_backup_task_running,
+        fraction: backup.fraction,
       ),
     for (final SyncTask task in all)
       if (!task.isActive) syncTaskToBackgroundTask(task),
@@ -310,7 +340,8 @@ class _BackgroundTaskRow extends StatefulWidget {
   State<_BackgroundTaskRow> createState() => _BackgroundTaskRowState();
 }
 
-class _BackgroundTaskRowState extends State<_BackgroundTaskRow> {
+class _BackgroundTaskRowState extends State<_BackgroundTaskRow>
+    with StateResourceScope<_BackgroundTaskRow> {
   /// 「这一步已多久」每秒走一格；没有起点（复习同步、补刮、已结束）时不开计时器。
   Timer? _clock;
   bool _errorsExpanded = false;
@@ -332,9 +363,12 @@ class _BackgroundTaskRowState extends State<_BackgroundTaskRow> {
       _clock?.cancel();
       _clock = null;
     } else {
-      _clock ??= Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
+      _clock ??= ownTimer(
+        Timer.periodic(const Duration(seconds: 1), (_) {
+          if (mounted) setState(() {});
+        }),
+        slot: #clock,
+      );
     }
   }
 
@@ -432,7 +466,7 @@ class _BackgroundTaskRowState extends State<_BackgroundTaskRow> {
   Widget _buildErrors(BuildContext context, BackgroundTask task) {
     final ThemeData theme = Theme.of(context);
     final FushiMotionScheme motion = context.fushiMotion;
-    final String label = t.sync_task_errors_count(count: task.errors.length);
+    final String label = t.sync_task_errors_count(count: task.failureCount);
     return FushiAnimatedSize(
       duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: motion.spatialDefault.curve,
@@ -503,7 +537,7 @@ class _BackgroundTaskRowState extends State<_BackgroundTaskRow> {
                           start: 32,
                           bottom: 4,
                         ),
-                        child: SelectableText(
+                        child: FushiSelectableText(
                           error,
                           style: context.fushiType.bodySmall.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,

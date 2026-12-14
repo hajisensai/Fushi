@@ -85,6 +85,121 @@ class LyricsCueTextResolver {
     return LyricsCueText.plain(cue.text);
   }
 
+  /// 片段视频导出的画面文本：把一组**同章、按播放序**的 cue 连同用户选区，取成首尾
+  /// 相接的正文段（带 ruby），返回与 [cues] 同下标的段。
+  ///
+  /// 覆盖契约（导出「选区的字一个不少，可以多」）：各段拼起来 ⊇ 选区正文 ∪ 每条 cue
+  /// 的正文。
+  /// - 首段起点取「首条 cue 起点」与「选区起点」中靠前者，末段终点取「各 cue 终点」
+  ///   与「选区终点」中靠后者；首尾按歌词行同一规则补回开括号 / 句末标点。
+  /// - 相邻两段的切点 = 后一条 cue 的行首：两条 cue 之间没被任何 cue 认领的正文
+  ///   （跳读、ASR 漏转）归前一段，不丢、也不另起不计时的段。
+  /// - 切点 / 首尾落在 ruby 基底内部时向外挪到整颗 ruby 的边界：读音不被切开，
+  ///   也不因切开而丢掉（[_collectRubies] 会丢弃被切开的 ruby）。
+  ///
+  /// [selectionSectionIndex] / [selectionNormStart] / [selectionNormEnd] 是选区的
+  /// 归一化区间（与 cue `normCharStart/End` 同口径，章内坐标）；与 cue 不同章或
+  /// 区间非法时忽略选区。任一 cue 没有 fushi-cue 区间、跨章、区间非法时返回 null：
+  /// 调用方退回 cue 自带文本（字幕合成书的正文本来就是 cue 文本）。
+  List<LyricsCueText>? resolveClipSegments({
+    required List<AudioCue> cues,
+    int? selectionSectionIndex,
+    int? selectionNormStart,
+    int? selectionNormEnd,
+  }) {
+    if (cues.isEmpty) return null;
+    final List<SubtitleRematchFragment> fragments = <SubtitleRematchFragment>[];
+    for (final AudioCue cue in cues) {
+      final SubtitleRematchFragment? f = SubtitleRematchCodec.tryDecode(
+        cue.textFragmentId,
+      );
+      if (f == null ||
+          (fragments.isNotEmpty &&
+              f.sectionIndex != fragments.first.sectionIndex) ||
+          f.normCharStart < 0 ||
+          f.normCharEnd <= f.normCharStart) {
+        return null;
+      }
+      fragments.add(f);
+    }
+    final int section = fragments.first.sectionIndex;
+    if (section < 0 || section >= book.chapters.length) return null;
+    final _Chapter chapter = _chapter(section);
+    final String normalized = chapter.norm.text;
+    for (final SubtitleRematchFragment f in fragments) {
+      if (f.normCharEnd > normalized.length ||
+          !_isBoundary(normalized, f.normCharStart) ||
+          !_isBoundary(normalized, f.normCharEnd)) {
+        return null;
+      }
+    }
+
+    int startNorm = fragments.first.normCharStart;
+    int endNorm = fragments.first.normCharEnd;
+    for (final SubtitleRematchFragment f in fragments) {
+      if (f.normCharStart < startNorm) startNorm = f.normCharStart;
+      if (f.normCharEnd > endNorm) endNorm = f.normCharEnd;
+    }
+    final int? selStart = selectionNormStart;
+    final int? selEnd = selectionNormEnd;
+    if (selectionSectionIndex == section &&
+        selStart != null &&
+        selEnd != null &&
+        selStart >= 0 &&
+        selEnd > selStart &&
+        selEnd <= normalized.length &&
+        _isBoundary(normalized, selStart) &&
+        _isBoundary(normalized, selEnd)) {
+      if (selStart < startNorm) startNorm = selStart;
+      if (selEnd > endNorm) endNorm = selEnd;
+    }
+
+    final int from = _rubyStartAt(chapter, _headStart(chapter, startNorm));
+    final int to = _rubyEndAt(chapter, _tailEnd(chapter, endNorm));
+    if (to <= from) return null;
+
+    final List<int> cuts = <int>[from];
+    for (int i = 1; i < fragments.length; i++) {
+      int cut = _rubyEndAt(
+        chapter,
+        _headStart(chapter, fragments[i].normCharStart),
+      );
+      if (cut < cuts.last) cut = cuts.last;
+      if (cut > to) cut = to;
+      cuts.add(cut);
+    }
+    cuts.add(to);
+
+    return <LyricsCueText>[
+      for (int i = 0; i < fragments.length; i++)
+        _segment(chapter, cuts[i], cuts[i + 1]),
+    ];
+  }
+
+  static LyricsCueText _segment(_Chapter chapter, int from, int to) {
+    final List<EpubRubyAnnotation> rubies = <EpubRubyAnnotation>[];
+    _collectRubies(rubies, chapter, from, to, 0);
+    return LyricsCueText(chapter.text.substring(from, to), rubies);
+  }
+
+  /// [offset] 落在某颗 ruby 基底内部时挪到它的起点，否则原样返回。
+  static int _rubyStartAt(_Chapter chapter, int offset) {
+    for (final EpubRubyAnnotation r in chapter.rubies) {
+      if (r.start >= offset) break;
+      if (offset < r.end) return r.start;
+    }
+    return offset;
+  }
+
+  /// [offset] 落在某颗 ruby 基底内部时挪到它的终点，否则原样返回。
+  static int _rubyEndAt(_Chapter chapter, int offset) {
+    for (final EpubRubyAnnotation r in chapter.rubies) {
+      if (r.start >= offset) break;
+      if (offset < r.end) return r.end;
+    }
+    return offset;
+  }
+
   /// 两条相邻 cue 之间**没有任何 cue 认领**的正文（朗读者跳读，或合缝也认领不下
   /// 的 ASR 漏转），按歌词行同一取法带回 ruby；没有这样的正文返回 null。
   ///

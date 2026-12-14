@@ -51,7 +51,10 @@ void main() {
       // drift 的后台 isolate 执行器把远端异常包成 DriftRemoteException
       // （`drift/remote.dart` 是实验 API，不导入类型，按异常文本认）。
       await expectLater(
-        db.updateVideoBookPosition('bug2119/never-again', 1, playedAt: 1),
+        db.customStatement(
+          'INSERT INTO video_progress (video_uid, episode_index, position_ms) '
+          "VALUES ('bug2119/never-again', 0, 1)",
+        ),
         throwsA(
           isA<Exception>().having(
             (Exception e) => e.toString(),

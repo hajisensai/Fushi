@@ -3,12 +3,10 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ownership_script.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   test(
@@ -20,12 +18,12 @@ void main() {
         return;
       }
       final Map<String, String> payload = <String, String>{
-        'shell': ReaderVisualNovelScripts.vnShellScript(),
+        'shell': readerEngineModeJs(ReaderViewMode.vn),
         'selection': ReaderSelectionScripts.source(),
         // 与生产 engineShell 同序：study units 之后注入句子音频标点归属
         // 模块（collectMatchableCueRanges 依赖它）。
         'units':
-            '$kStudyUnitJs\n$kSentenceAudioOwnershipJs\n$kSentenceAudioRelocationJs',
+            '${readerEngineFile('study_unit')}\n${readerEngineFile('sentence_audio_ownership')}\n${readerEngineFile('sentence_audio_relocation')}',
       };
       final NodeHarnessResult result = await runNodeHarness(
         nodeExe,

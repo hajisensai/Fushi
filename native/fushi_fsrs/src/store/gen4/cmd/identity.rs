@@ -163,7 +163,16 @@ pub fn identity_ensure(t: &Truth<'_>, profile: &str, now: i64) -> Result<Emittin
         let before = t.binding_of(profile)?;
         let col = match &before {
             Some(b) => b.col,
-            None => t.bind(profile, &collection_of(profile), profile)?,
+            None => {
+                // 这个 uid 的独立库刚并进共享库、app 还没把组合恢复继承（`collection_merge.rs` 文件头「墓碑」）：
+                // 不给它另建一个空集合，否则在上面制的卡收尾之后就成了看不见的孤儿。
+                if let Some(into) = super::collection_merge::pending_merge_of(t, profile)? {
+                    return Err(format!(
+                        "identity: library {profile} was merged into {into};                          the merge is not finished yet (collection_merge_done)"
+                    ));
+                }
+                t.bind(profile, &collection_of(profile), profile)?
+            }
         };
         ensure_self(t, col, profile, now, None)?;
         let after = binding_of(t, col)?;
@@ -292,18 +301,27 @@ fn join_json(j: &JoinRow) -> Value {
 }
 
 /// `collection_info`：集合 [col] 的标识、目录名、盐集合、绑定状态与日志里的全部 `Join`。一个读快照。
-pub fn collection_info(t: &Truth<'_>, col: i64) -> Result<Value, String> {
+pub fn collection_info(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
     snapshot(t, |t| {
         let b = binding_of(t, col)?;
         let joins = Index::new(t, col).joins()?;
-        Ok(json!({
+        let mut info = json!({
             "profile": b.profile,
             "collection": b.collection.text(),
             "dir": b.dir,
             "salts": b.salts,
             "binding": t.binding_state(col)?.map(|s| s.json()),
             "joins": joins.iter().map(join_json).collect::<Vec<_>>(),
-        }))
+        });
+        if req.get("includeOtherCollections").and_then(Value::as_bool) == Some(true) {
+            info["otherCollections"] = json!(
+                t.other_collections(col)?
+                    .iter()
+                    .map(Id::text)
+                    .collect::<Vec<_>>()
+            );
+        }
+        Ok(info)
     })
 }
 

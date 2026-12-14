@@ -7,66 +7,66 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 class _ClearRaceAppModel extends AppModel {
-  _ClearRaceAppModel() : super(testPlatformServices());
+  _ClearRaceAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    wireMemoryHost(this, _testHost);
+  }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _ClearRaceAppModelTheme
+        ? theme
+        : (_ClearRaceAppModelTheme(theme)..onPreferencesLoaded()),
+  );
 
   final List<String> searchedTerms = <String>[];
   final Map<String, Completer<DictionarySearchResult>> _searches =
       <String, Completer<DictionarySearchResult>>{};
 
   @override
-  bool get autoSearchEnabled => false;
-
-  @override
-  List<DictionarySearchResult> get dictionaryHistory =>
-      <DictionarySearchResult>[];
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    Dictionary(name: 'Test', formatKey: 'test', order: 0),
-  ];
-
-  @override
   int get maximumTerms => 10;
-
-  @override
-  double get defaultDictionaryFontSize => 26;
-
-  @override
-  double get dictionaryFontSize => 26;
-
-  @override
-  double get appUiScale => 1.0;
 
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) {
-    searchedTerms.add(searchTerm);
-    return (_searches[searchTerm] ??= Completer<DictionarySearchResult>())
+    searchedTerms.add(query.rawTerm);
+    return (_searches[query.rawTerm] ??= Completer<DictionarySearchResult>())
         .future;
   }
 
@@ -76,11 +76,82 @@ class _ClearRaceAppModel extends AppModel {
       completer.complete(result);
     }
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ClearRaceAppModelPrefs
+            ? prefsRepo
+            : _ClearRaceAppModelPrefs(prefsRepo),
+      );
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _ClearRaceAppModelDict _unwiredDict = _ClearRaceAppModelDict(
+    unwiredTestDatabase(),
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _ClearRaceAppModelDict(
+          db,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+}
+
+/// [_ClearRaceAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _ClearRaceAppModelPrefs extends PreferencesRepository {
+  _ClearRaceAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get autoSearchEnabled => false;
+
+  @override
+  double get defaultDictionaryFontSize => 26;
+
+  @override
+  double get dictionaryFontSize => 26;
+}
+
+/// [_ClearRaceAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _ClearRaceAppModelDict extends DictionaryRepository {
+  _ClearRaceAppModelDict(super.db, {super.onHistoryLoaded, super.isLowMemory});
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory =>
+      <DictionarySearchResult>[];
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    Dictionary(name: 'Test', formatKey: 'test', order: 0),
+  ];
+}
+
+/// [_ClearRaceAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ClearRaceAppModelTheme extends ThemeNotifier {
+  _ClearRaceAppModelTheme(super.base) : super.sharing();
+
+  @override
+  double get appUiScale => 1.0;
 }
 
 Widget _wrapHomeDictionary(_ClearRaceAppModel appModel) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -106,7 +177,12 @@ DictionarySearchResult _resultWithEntry(String searchTerm, String word) {
   );
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);
@@ -299,6 +375,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _ClearRaceAppModel appModel = _ClearRaceAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final Finder searchField = find.byKey(
       const ValueKey<String>('home_dictionary_search_field'),
     );

@@ -23,10 +23,13 @@ return [r, rs, t]
 `;
 
 test('router pins model by type and redirects general-purpose to general', () => {
-  assert.deepEqual(routeAgentInput({ prompt: 'x' }), { prompt: 'x', subagent_type: 'general', model: 'opus' });
+  assert.deepEqual(routeAgentInput({ prompt: 'x' }), { prompt: 'x', subagent_type: 'general', model: 'sonnet' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'general-purpose', prompt: 'x' }), {
-    subagent_type: 'general', prompt: 'x', model: 'opus',
+    subagent_type: 'general', prompt: 'x', model: 'sonnet',
   });
+  // Opus only by picking a type on task content; passing model: 'opus' does not escalate.
+  assert.deepEqual(routeAgentInput({ subagent_type: 'general', model: 'opus' }), { subagent_type: 'general', model: 'sonnet' });
+  assert.deepEqual(routeAgentInput({ subagent_type: 'architect' }), { subagent_type: 'architect', model: 'opus' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'worker', model: 'opus' }), { subagent_type: 'worker', model: 'sonnet' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'scout' }), { subagent_type: 'scout', model: 'sonnet' });
   assert.equal(routeAgentInput({ subagent_type: 'reviewer', model: 'opus' }), null);
@@ -34,7 +37,7 @@ test('router pins model by type and redirects general-purpose to general', () =>
   assert.equal(routeAgentInput({ subagent_type: 'Explore' }), null);
   // named teammates keep general-purpose
   assert.deepEqual(routeAgentInput({ subagent_type: 'general-purpose', name: 'a' }), {
-    subagent_type: 'general-purpose', name: 'a', model: 'opus',
+    subagent_type: 'general-purpose', name: 'a', model: 'sonnet',
   });
   assert.equal(routeHandle('{"tool_name":"Bash","tool_input":{}}'), '');
   assert.equal(routeHandle('not json'), '');
@@ -65,12 +68,12 @@ test('rewritten script defaults agentType and pins model by type at runtime', as
   const fn = new Function('agent', 'parallel', 'phase', 'xs', 'obj', 'S', 'ok', `return (async () => {${body}})()`);
   await fn(agent, parallel, () => {}, ['a', 'b'], { agent: () => 'm' }, {}, true);
   assert.deepEqual(calls, [
-    { agentType: 'general', schema: {}, model: 'opus' },
-    { agentType: 'general', label: 'a', model: 'opus' },
-    { agentType: 'general', label: 'b', model: 'opus' },
+    { agentType: 'general', schema: {}, model: 'sonnet' },
+    { agentType: 'general', label: 'a', model: 'sonnet' },
+    { agentType: 'general', label: 'b', model: 'sonnet' },
     { agentType: 'scout', model: 'sonnet' },
-    { agentType: 'general', model: 'opus' },
-    { agentType: 'general', model: 'opus' },
+    { agentType: 'general', model: 'sonnet' },
+    { agentType: 'general', model: 'sonnet' },
   ]);
 });
 
@@ -91,7 +94,7 @@ test('agent definitions, router and workflow helper agree', () => {
     // The dispatcher triages on the first line of every report (docs/agent/fast-workflow.md).
     assert.ok(text.includes('第一行写状态'), `${file}: report contract (status on the first line) is missing`);
   }
-  assert.deepEqual(Object.keys(declared), ['general', 'reviewer', 'scout', 'worker']);
+  assert.deepEqual(Object.keys(declared), ['architect', 'general', 'reviewer', 'scout', 'worker']);
   for (const [name, model] of Object.entries(declared)) {
     assert.equal(pinnedModel(name), model, `${name}: router pins a different model than its frontmatter`);
   }
@@ -138,7 +141,7 @@ test('long-command log template names logs and exit lines by a unique tag', () =
     }
     assert.ok(runs.length > 0 && waits.length > 0, `${file}: run and wait templates must come together`);
   }
-  assert.deepEqual(withTemplate, ['general', 'reviewer', 'worker']);
+  assert.deepEqual(withTemplate, ['architect', 'general', 'reviewer', 'worker']);
 });
 
 test('hooks answer on stdin as real processes', () => {
@@ -167,7 +170,10 @@ test('agent definitions carry the current root CLAUDE.md and omit the loaded cop
     assert.equal(p.current.split(BEGIN).length, 2, p.file);
     assert.equal(p.current.split(END).length, 2, p.file);
   }
-  assert.equal(AGENTS.length, 4);
+  // Every agent definition on disk gets the block; a new type cannot be left out of the sync list.
+  const onDisk = readdirSync(fileURLToPath(new URL('../../.claude/agents/', import.meta.url)))
+    .filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort();
+  assert.deepEqual([...AGENTS].sort(), onDisk);
   // Re-rendering replaces the old block instead of stacking a second one.
   const once = render('---\nname: x\nmodel: opus\n---\nbody\n', 'RULES v1\n');
   const twice = render(once, 'RULES v2\n');

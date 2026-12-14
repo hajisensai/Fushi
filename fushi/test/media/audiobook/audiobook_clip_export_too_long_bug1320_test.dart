@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +5,7 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../../tool/i18n_source.dart';
 
 /// BUG-1320：超时长上限此前被并进 unsupportedRange，同章长选区被误报
 /// 「跨章或跨音频文件」。守卫三件事：
@@ -93,14 +93,8 @@ void main() {
       // 改常量必须同步文案，本测试让漂移当场红。
       expect(kAudiobookClipMaxDurationMs, 5 * 60 * 1000);
 
-      final Map<String, dynamic> en =
-          json.decode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-              as Map<String, dynamic>;
-      final Map<String, dynamic> zh =
-          json.decode(
-                File('lib/i18n/strings_zh-CN.i18n.json').readAsStringSync(),
-              )
-              as Map<String, dynamic>;
+      final Map<String, dynamic> en = appI18nTable('en');
+      final Map<String, dynamic> zh = appI18nTable('zh-CN');
       expect(en['audiobook_export_clip_too_long'], contains('5 minutes'));
       expect(zh['audiobook_export_clip_too_long'], contains('5 分钟'));
     });
@@ -263,14 +257,20 @@ void main() {
     test('_exportAudiobookClip 只在计划没窗口时才回落单句锚', () {
       final String body = methodBody(part, 'void _exportAudiobookClip() {');
       expect(
-        containsCodeLine(
-          body,
-          'clipPlan.range ?? _currentSentenceAudioRange()',
-        ),
+        containsCodeLine(body, 'clipPlan.range ??'),
         isTrue,
         reason:
             'BUG-1320：窗口必须以多句计划为准，plan 为空不等于「没窗口」——'
             '超上限时 plan 为空但窗口有效，回落单句锚会把「太长」洗掉',
+      );
+      // BUG-6137：有原生选区时连「计划真的没窗口」也不回落当前句——那会导出「选了
+      // 几句、只有一句声音」；只有普通点词（无原生选区）才以当前句为锚。
+      expect(
+        containsCodeLine(
+          body,
+          '(hasNativeSelection ? null : _currentSentenceAudioRange())',
+        ),
+        isTrue,
       );
     });
   });

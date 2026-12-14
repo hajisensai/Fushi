@@ -417,10 +417,10 @@ void main() {
         );
         final SrsDbStore a = await device('o-$tag');
         await addNote(a, '犬');
-        final Object? collection = (await a.sync2Command(<String, Object?>{
-          'op': 'identity',
-          'now': t,
-        })).map['collection'];
+        final Object? collection = (await a.sync2Command(
+          SrsKernelOp.identity,
+          <String, Object?>{'now': t},
+        )).map['collection'];
         final Directory root = srsFolderCollectionRoot(loc, kProfile)
           ..createSync(recursive: true);
         File(p.join(root.path, 'meta.json')).writeAsStringSync(

@@ -18,6 +18,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/ai/ai_music_visualizer_theme_assistant.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一首的缓存记录。
 @immutable
@@ -99,9 +100,8 @@ class LyricVisualizerAiThemeStore {
   final Future<Directory> Function() _directory;
 
   static Future<Directory> _defaultDirectory() async => Directory(
-    p.join(
+    AppStorageArea.musicVisualizerAiThemes.pathUnder(
       (await AppPaths.supportRootDirectory()).path,
-      'music_visualizer_ai_themes',
     ),
   );
 

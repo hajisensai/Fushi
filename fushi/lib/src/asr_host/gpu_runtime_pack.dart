@@ -2,18 +2,18 @@
 /// 挑一种一起下。只有语音转录用得上它：OCR（漫画整卷 / 直读、gal 校准、分格检测）
 /// 在 Windows 上有意只走 CPU（`acceleratedProviderPreference` 对 Windows 返回
 /// 空表，BUG-2050 实测拍板），装不装 GPU 环境对它没有任何影响，所以 OCR 模型的
-/// 下载入口不接 `withGpuRuntimeDownload`、老用户补下判据也不看 OCR 模型。哪天 OCR
+/// 资产（`MangaOcrModelAsset`）不带 GPU 运行时随行、老用户补下判据也不看 OCR 模型。哪天 OCR
 /// 重新要 GPU，要先改那张偏好表，再把这两处一起接上。
 ///
-/// 随包的只有最新 ORT **CPU** core（`flutter_onnxruntime` 插件，见其 PATCHES.md
-/// 第 13 条）。两种环境：
+/// 随包的只有最新 ORT **CPU** core（`fushi/windows/onnxruntime.cmake`；运行时绑定由
+/// dart:ffi 后端 `fushi_asr_onnx_ffi` 负责）。两种环境：
 /// - [GpuRuntimeKind.cuda]：ORT 官方 CUDA plugin EP（与随包 core 同一 revision）+
-///   cuBLAS + cuDNN，约 0.9 GB 下载。插件 `registerCudaRuntime` 在运行时注册，
+///   cuBLAS + cuDNN，约 0.9 GB 下载。`CudaPluginEp.register` 在运行时注册，
 ///   随包 core 不换。N 卡（驱动 ≥ R580、sm_75+）上比 DirectML 快约 3 倍。
 /// - [GpuRuntimeKind.directml]：`Microsoft.ML.OnnxRuntime.DirectML` 的
 ///   onnxruntime.dll（DirectML 只在这个包里，最后一版 1.24.4）+ DirectML.dll，约
 ///   15 MB 下载。它**替换**本进程的 core：启动时、任何 ORT 调用之前
-///   `selectOrtRuntime` 选中它（一个进程只能有一份 onnxruntime.dll）。
+///   `OrtRuntime.selectCore` 选中它（一个进程只能有一份 onnxruntime.dll）。
 ///
 /// 来源是官方发行物（PyPI wheel / NuGet nupkg，都是 zip）；CUDA 插件 EP 的官方
 /// GitHub release 下线后暂走本仓 `vendored-binaries` 镜像（见该条注释）。
@@ -121,7 +121,7 @@ const GpuRuntimeEnvironment kCudaRuntimeEnvironment = GpuRuntimeEnvironment(
     // 影响面：只有这一个成员；cuBLAS / cuDNN（PyPI）与 DirectML（NuGet）不受影响。
     // 清理条件：官方 release 恢复（或插件 EP 上了 NuGet）且确认同一 sha256 时，
     // 换回官方 URL 与其 compressedBytes（152477385）。已发布版本仍指向官方 URL，
-    // 在恢复前装 CUDA 环境会失败并按 [withGpuRuntimeDownload] 的约定回落 CPU。
+    // 在恢复前装 CUDA 环境会失败并按随行资产（`ModelAsset.companions`）的约定回落 CPU。
     GpuRuntimeArchive(
       url:
           'https://github.com/hajisensai/Fushi/releases/download/'
@@ -330,10 +330,10 @@ class GpuRuntimeStore {
   Directory get _kindRoot =>
       Directory(p.join(root.path, environment.kind.name));
 
-  /// 本版本的环境目录（CUDA 交给 `registerCudaRuntime`）。
+  /// 本版本的环境目录（CUDA 交给 `CudaPluginEp.register`）。
   Directory get dir => Directory(p.join(_kindRoot.path, environment.version));
 
-  /// DirectML 环境里要 `selectOrtRuntime` 的 core 路径。
+  /// DirectML 环境里要 `OrtRuntime.selectCore` 的 core 路径。
   String get ortCorePath => p.join(dir.path, 'onnxruntime.dll');
 
   /// 还要下载的字节数（已落位的成员不算；`.deflate.part` 残留按全量估）。

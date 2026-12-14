@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
@@ -32,6 +33,7 @@ void main() {
     paths = ServerPaths(p.join(tmp.path, 'data'));
     await paths.ensureLayout();
     // 与生产同一个装配入口：有声书持久目录的根也由它装上。
+    resetEngineBindings();
     installServerHostBindings(
       config: ServerConfig.defaults(dataDir: paths.dataDir),
       paths: paths,
@@ -77,10 +79,13 @@ void main() {
     expect(outcome.importedCount, 1);
     final List<AudiobookRow> audiobooks = await db.getAllAudiobooks();
     expect(audiobooks, hasLength(1));
-    expect(audiobooks.single.audioPathsJson, contains('neko.mp3'));
+    final String audioPaths = rootRegistry
+        .localPathsOrEmpty(audiobooks.single.audioPathsJson!)
+        .join('|');
+    expect(audioPaths, contains('neko.mp3'));
     expect(
-      audiobooks.single.audioPathsJson,
-      isNot(contains(pack.path.replaceAll(r'\', r'\\'))),
+      audioPaths,
+      isNot(contains(pack.path)),
       reason: '音频拷进持久目录，不引用下载目录（删种子不影响库）',
     );
     expect(await db.getSrtBookByBookKey(audiobooks.single.bookKey), isNotNull);

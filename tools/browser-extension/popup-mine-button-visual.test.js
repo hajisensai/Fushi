@@ -70,9 +70,13 @@ for (const [name, css] of [['popup.css', popupCss], ['content.css', contentCss]]
 }
 
 test('BUG-1895: mine button reuses clickable action layout', () => {
-  assert.match(popupJs, /className:\s*'inline-action-button mine-button'/);
+  // 一键「+」与制卡方案按钮出自同一个工厂（拍板台 b1JDe8McbS），className 按 scheme 二选一；
+  // 两支都必须挂 inline-action-button 布局基类。
+  assert.match(popupJs, /'inline-action-button mine-button'/);
+  assert.match(popupJs, /'inline-action-button mine-scheme-button'/);
 });
 
-test('BUG-1923: 静息态 textContent 仍是 + 文本标记', () => {
-  assert.match(popupJs, /mineButton\.textContent\s*=\s*isMined\s*\?/);
+test('BUG-1923: 静息态 textContent 仍是 + 文本标记（Material；Apple 设计系统走 SF 字形）', () => {
+  assert.match(popupJs, /mineButton\.dataset\.mineGlyph\s*=\s*isMined\s*\?/);
+  assert.match(popupJs, /button\.textContent = glyph === 'latest' \? '✓↩︎' : \(glyph === 'mined' \? '✓' : '\+'\);/);
 });

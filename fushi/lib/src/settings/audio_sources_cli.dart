@@ -104,14 +104,14 @@ Future<void> _save(
 
 /// 把本机音频库文件导入成一个 localAudio 源（同对话框「导入本地音频库」）。
 Future<AudioSourceConfig> _importLocalDb(
-  AppModel appModel,
+  LocalAudioManager localAudio,
   String path, {
   required String? label,
   required bool reference,
 }) async {
   if (!p.isAbsolute(path)) throw ArgumentError('path 必须是绝对路径');
   try {
-    final LocalAudioDbEntry entry = await appModel.importLocalAudioDbFile(
+    final LocalAudioDbEntry entry = await localAudio.importFile(
       path,
       displayName: label ?? await suggestLocalAudioDisplayName(path),
       reference: reference,
@@ -148,8 +148,9 @@ Map<String, Object?> _recordOf(AppModel appModel, AudioSourceConfig source) {
 /// `kind=local path=… [reference=true]`；默认插到最前（同对话框）。
 Future<Map<String, Object?>> addAudioSourceForCli(
   AppModel appModel,
-  Map<String, String> fields,
-) async {
+  Map<String, String> fields, {
+  required LocalAudioManager localAudio,
+}) async {
   final List<AudioSourceConfig> sources = appModel.audioSourceConfigs;
   final String kind =
       fields['kind'] ??
@@ -183,7 +184,7 @@ Future<Map<String, Object?>> addAudioSourceForCli(
       final String? path = fields['path'];
       if (path == null) throw ArgumentError('kind=local 需要 path（音频库文件）');
       added = await _importLocalDb(
-        appModel,
+        localAudio,
         path,
         label: label,
         reference: fields['reference'] == null
@@ -210,8 +211,9 @@ Future<Map<String, Object?>> addAudioSourceForCli(
 Future<Map<String, Object?>> updateAudioSourceForCli(
   AppModel appModel,
   String id,
-  Map<String, String> fields,
-) async {
+  Map<String, String> fields, {
+  required LocalAudioManager localAudio,
+}) async {
   List<AudioSourceConfig> next = List<AudioSourceConfig>.of(
     appModel.audioSourceConfigs,
   );
@@ -236,14 +238,14 @@ Future<Map<String, Object?>> updateAudioSourceForCli(
       throw ArgumentError('只有本地来源有 path');
     }
     final AudioSourceConfig replacement = await _importLocalDb(
-      appModel,
+      localAudio,
       fields['path']!,
       label: source.label,
       reference: fields['reference'] == null
           ? false
           : _parseBool(fields['reference']!, 'reference'),
     );
-    prefs[replacement.path!] = appModel.sourcePrefsForLocalDb(source.path!);
+    prefs[replacement.path!] = localAudio.sourcesFor(source.path!);
     source = source.copyWith(path: replacement.path);
   }
   if (fields['enabled'] != null) {
@@ -291,6 +293,7 @@ Future<List<Map<String, Object?>>> resetAudioSourcesForCli(
 /// [spec] 为 null = 只查询；否则写成 `name1,!name2,…`（`!` = 停用，顺序即优先级）。
 Future<Map<String, Object?>> localAudioSubSourcesForCli(
   AppModel appModel, {
+  required LocalAudioManager localAudio,
   required String path,
   String? spec,
 }) async {
@@ -301,7 +304,7 @@ Future<Map<String, Object?>> localAudioSubSourcesForCli(
   if (!known) {
     throw ArgumentError('没有路径为「$path」的本地音频库（用 items ls 里 local 行的 path）');
   }
-  final List<String> available = await appModel.listLocalAudioSources(path);
+  final List<String> available = await localAudio.listSources(path);
   if (spec != null) {
     final List<LocalAudioSourcePref> prefs = <LocalAudioSourcePref>[];
     for (final String raw in spec.split(',')) {
@@ -323,9 +326,7 @@ Future<Map<String, Object?>> localAudioSubSourcesForCli(
     'path': path,
     'available': available,
     'saved': <Map<String, Object?>>[
-      for (final LocalAudioSourcePref pref in appModel.sourcePrefsForLocalDb(
-        path,
-      ))
+      for (final LocalAudioSourcePref pref in localAudio.sourcesFor(path))
         pref.toJson(),
     ],
   };
@@ -334,10 +335,18 @@ Future<Map<String, Object?>> localAudioSubSourcesForCli(
 /// `config items lookup.audio_sources.items …` 的列表操作。
 final SettingsCliList audioSourcesCliList = SettingsCliList(
   list: (SettingsContext c) async => listAudioSourcesForCli(c.appModel),
-  add: (SettingsContext c, Map<String, String> fields) =>
-      addAudioSourceForCli(c.appModel, fields),
+  add: (SettingsContext c, Map<String, String> fields) => addAudioSourceForCli(
+    c.appModel,
+    fields,
+    localAudio: c.ref.read(localAudioProvider),
+  ),
   update: (SettingsContext c, String id, Map<String, String> fields) =>
-      updateAudioSourceForCli(c.appModel, id, fields),
+      updateAudioSourceForCli(
+        c.appModel,
+        id,
+        fields,
+        localAudio: c.ref.read(localAudioProvider),
+      ),
   remove: (SettingsContext c, String id) =>
       removeAudioSourceForCli(c.appModel, id),
   fields: const <SettingsCliParam>[

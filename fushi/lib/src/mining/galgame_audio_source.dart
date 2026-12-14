@@ -11,6 +11,9 @@ import 'package:fushi/src/mining/galgame_hook_runtime_stage.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart'
     show PcmFormat, transcodeVoiceResourcesToMiningAudio;
 import 'package:fushi/src/mining/gal_voice_dump_index.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show scratchSessionDirectory, systemTempRootDirectory;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// galgame 一键制卡（docs/specs/galgame-mining）的音频来源抽象。
 ///
@@ -71,9 +74,8 @@ class LoopbackGalAudioSource implements GalAudioSource {
     this.silent = false,
   }) : _channel = channel ?? kAudioLoopbackChannel;
 
-  static const MethodChannel kAudioLoopbackChannel = MethodChannel(
-    'app.fushi.reader/audio_loopback',
-  );
+  static const MethodChannel kAudioLoopbackChannel =
+      FushiChannels.audioLoopback;
 
   final MethodChannel _channel;
 
@@ -1573,7 +1575,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     Duration readyTimeout = const Duration(seconds: 30),
     Duration pollInterval = const Duration(milliseconds: 200),
     Duration nativeLoopbackPolicyTimeout = const Duration(seconds: 5),
-  }) : _channel = channel ?? const MethodChannel('app.fushi.reader/voice_hook'),
+  }) : _channel = channel ?? FushiChannels.voiceHook,
        _processStarter = processStarter ?? _startGalHookProcess,
        _capabilitiesProbe = capabilitiesProbe ?? _probeGalHookCapabilities,
        _processOutputSink = processOutputSink ?? _logGalHookProcessOutput,
@@ -1827,8 +1829,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     if (pid <= 0) {
       return null;
     }
-    final MethodChannel ch =
-        channel ?? const MethodChannel('app.fushi.reader/voice_hook');
+    final MethodChannel ch = channel ?? FushiChannels.voiceHook;
     try {
       final Map<Object?, Object?>? r = await ch
           .invokeMethod<Map<Object?, Object?>>(
@@ -2902,7 +2903,7 @@ class EngineHookGalAudioSource implements GalAudioSource {
     }
     return transcodeVoiceResourcesToMiningAudio(
       resourcePaths: <String>[for (final File file in picked) file.path],
-      tempDir: Directory.systemTemp.path,
+      tempDir: scratchSessionDirectory().path,
       outputExtension: outputExtension,
     );
   }
@@ -2995,11 +2996,11 @@ class EngineHookGalAudioSource implements GalAudioSource {
   }
 
   /// hook DLL dump 语音 OGG 的目录：`<GetTempPath>fushi_gal_voice`（hook DLL 用 `GetTempPathW`
-  /// 落盘，Dart [Directory.systemTemp] 同走 GetTempPath，路径一致）。仅在 Windows 调用。
+  /// 落盘，Dart 的系统临时目录（`systemTempRootDirectory()`）同走 GetTempPath，路径一致）。仅在 Windows 调用。
   Directory _galVoiceDumpDir() => _voiceDumpIndex.directory;
 
   static Directory _defaultGalVoiceDumpDirectory() => Directory(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}fushi_gal_voice',
+    '${systemTempRootDirectory().path}${Platform.pathSeparator}fushi_gal_voice',
   );
 
   /// 取路径 [path] 的文件名（最后一段，兼容 `\` 与 `/` 分隔）。

@@ -8,7 +8,7 @@ import '../helpers/source_guard.dart' as guard;
 
 /// BUG-5049：小说卡片「来源」回看时高亮整体往后偏（制卡词「真っ当な」，高亮落在
 /// 「理由」」上）。根因：制卡写 [CardSourceLink] 时 charOffset/charLength 取的是
-/// `_miningSpanRange()` 的**音频匹配坐标**（`sentenceMatchableOffset`，白名单 UTF-16
+/// 音频坐标 span（今 `ReaderSelectionController.matchableSpan`）的**音频匹配坐标**（`sentenceMatchableOffset`，白名单 UTF-16
 /// 码元数），而回看把它当 `Bookmark.charAnchor`，按**学习单位坐标**
 /// （`getNormalizedOffset`）滚动并标落点句，两把尺子不同，高亮就错位。
 void main() {
@@ -77,36 +77,44 @@ void main() {
       return guard.compactCode(b!);
     }
 
-    test('_miningStudySpan reads the study-unit caches only', () {
-      final String b = body('_miningStudySpan');
-      expect(b, contains('readerSourceStudySpan('));
-      expect(b, contains('sentence:_cachedSentenceRange'));
-      expect(b, contains('selection:_cachedSelectionRange'));
-      expect(b, isNot(contains('Matchable')));
+    test('studySpan reads the study-unit ranges only', () {
+      final String selection = File(
+        'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n');
+      final int at = selection.indexOf(
+        '({int offset, int length})? get studySpan => readerSourceStudySpan(',
+      );
+      expect(at, isNonNegative, reason: 'missing production getter studySpan');
+      final String b = guard.compactCode(
+        selection.substring(at, selection.indexOf(');', at)),
+      );
+      expect(b, contains('sentence:_sentenceRange'));
+      expect(b, contains('selection:_selectionRange'));
+      expect(b, isNot(contains('atchable')));
     });
 
-    test('CardSourceLink offset comes from _miningStudySpan, not audio '
+    test('CardSourceLink offset comes from studySpan, not audio '
         'matchable coords', () {
       final String b = body('_prepareMiningContext');
-      expect(b, contains('sourceRange=_miningStudySpan();'));
+      expect(b, contains('sourceRange=_selection.studySpan;'));
       expect(b, contains('sourceOffset=sourceRange?.offset??'));
       expect(b, contains('charOffset:sourceOffset,'));
       expect(b, contains('charLength:sourceRange?.length,'));
       expect(
         b,
-        isNot(contains('sourceRange=_miningSpanRange()')),
-        reason: '_miningSpanRange 是音频匹配坐标，不能当回看锚点',
+        isNot(contains('sourceRange=_selection.matchableSpan')),
+        reason: 'matchableSpan 是音频匹配坐标，不能当回看锚点',
       );
     });
 
     test('mined-sentence history and char position share the same span', () {
       expect(
         body('_recordMinedSentence'),
-        contains('sentenceRange=_miningStudySpan();'),
+        contains('sentenceRange=_selection.studySpan;'),
       );
       expect(
         body('_miningCharPosition'),
-        contains('sentenceRange=_miningStudySpan();'),
+        contains('sentenceRange=_selection.studySpan;'),
       );
     });
   });

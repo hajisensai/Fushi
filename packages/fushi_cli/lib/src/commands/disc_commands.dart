@@ -1,4 +1,4 @@
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli disc …`：碟片：BD / DVD 原盘会话（app 侧路由见 `fushi/lib/src/ops/ctl_disc_routes.dart`）。
 ///

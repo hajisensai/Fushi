@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -18,9 +19,11 @@ FushiSyncServerController _controller(FushiDatabase db) =>
       navigatorKey: GlobalKey<NavigatorState>(),
       database: () => db,
       syncDataDir: () => Directory.systemTemp.path,
-      // Never built in these tests: shutdown runs with no server started.
-      remoteLookupServiceFactory: () =>
-          throw StateError('must not build the server in teardown tests'),
+      services: partialAppHostServices(
+        // Never built in these tests: shutdown runs with no server started.
+        remoteLookupServiceFactory: () =>
+            throw StateError('must not build the server in teardown tests'),
+      ),
     );
 
 /// TODO-036: at process exit on Windows, Bonsoir's mDNS events are posted onto
@@ -128,7 +131,9 @@ void main() {
       () {
         final String main = File('lib/main.dart').readAsStringSync();
         expect(
-          main.contains('with WidgetsBindingObserver, WindowListener'),
+          RegExp(
+            r'class _FushiReaderAppState\b[^{]*\bwith\b[^{]*\bWindowListener\b',
+          ).hasMatch(main),
           isTrue,
           reason:
               'the app state must implement WindowListener to receive '

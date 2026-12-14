@@ -30,6 +30,7 @@ class SrsAppHost implements SrsExtensionApi {
     required this.openNote,
     required this.openBrowse,
     this.remoteStore,
+    this.notifyLocalWrite,
   });
 
   /// 当前（复习模块开着时装上的）宿主入口；null = 模块关着。
@@ -47,6 +48,11 @@ class SrsAppHost implements SrsExtensionApi {
   /// 互联主机的远程复习库（`/api/srs/remote/*`，docs/specs/2026-11-01-srs-remote-review-design.md）。
   /// 只有 [current] 那份带它；按配置给浏览器扩展建的实例不带（null）。
   final SrsRemoteStoreService? remoteStore;
+
+  /// 后台 isolate 里的任务（出处搬迁）不经 [readStore] 那个副本对象、直接改了同一份库之后调用：让那个副本自己
+  /// 去认这些变化（`SrsStoreChangeFeed.checkStore`，按本机写入报：界面重读、经互联 / 云盘推给别的设备）。经副本对象
+  /// 的写入不用调——库自己发事件。只有 [current] 那份带它；null = 这个宿主没有运行时可通知。
+  final void Function()? notifyLocalWrite;
 
   /// 弹窗 / 扩展的词状态回包（见 srs_term_status_bridge.dart）。
   @override
@@ -129,7 +135,7 @@ Future<bool> srsPushNoteEditor(
 /// 让编辑页按 [miner] 那份配置的复习副本与媒体目录工作的覆盖（[srsPushNoteEditor] 的
 /// overrides）：编辑页读复习副本 / 媒体目录只经这两个 provider。
 List<Override> srsProfileScopeOverrides(SrsMiner miner) => <Override>[
-  srsStoreProvider.overrideWith((Ref ref) async => miner.store),
+  ...srsCollectionScopeOverrides(miner.store, local: miner.store),
   srsMediaStoreProvider.overrideWith((Ref ref) async => miner.media),
 ];
 

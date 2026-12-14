@@ -33,7 +33,7 @@ import UniformTypeIdentifiers
 final class FushiDirectoryImport: NSObject, UIDocumentPickerDelegate,
   UIAdaptivePresentationControllerDelegate
 {
-  static let channelName = "app.fushi.reader/saf"
+  static let channelName = FushiChannelName.saf
 
   private let channel: FlutterMethodChannel
   private let presenter: () -> UIViewController?

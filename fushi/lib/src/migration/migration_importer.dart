@@ -52,7 +52,8 @@ class MigrationScanResult {
 ///
 /// 职责：扫描老包写下的中转目录（`Documents/Hibiki/migration/`）→ 逐批
 /// 归档完整性校验（清单 sha256+size）→ 交给调用方走 `BackupService.
-/// mergeRestoreBackup` 逐批合并 → 合并后行数聚合校验 → 删除已导入批次文件。
+/// mergeRestoreBackup` 逐批合并（同时数每批迁到当前 schema 的合并源）→ 合并后
+/// 行数聚合校验 → 删除已导入批次文件。
 /// **任一校验不符：该批标记失败、保留中转文件、绝不进入卸载流程**（计划红线）。
 ///
 /// 不依赖 intent extra——用户手动点开 Fushi 也能触发（启动扫描 + 设置入口）。
@@ -160,15 +161,29 @@ class MigrationImporter {
     return MigrationScanResult(ready: ready, problems: problems);
   }
 
-  /// 全部已验证批次的行数聚合期望：同一张表取各批清单的最大值（core 行随每批
-  /// 重复携带，内容行只在自己批次里非零；merge 幂等 upsert 后最终库应逐表
-  /// **不少于**该期望）。
+  /// 一批合并源（已迁到当前 schema 的包内库副本，见 `BackupRestoreService.
+  /// mergeRestoreBackup` 的 `onSourceMigrated`）里受核对表的行数。
+  static Map<String, int> countMergeSource(String migratedSourceDbPath) =>
+      MigrationManifest.countTablesInDb(migratedSourceDbPath);
+
+  /// 全部批次的行数聚合期望：同一张表取各批合并源计数（[countMergeSource]）的最大值
+  /// （core 行随每批重复携带，内容行只在自己批次里非零；merge 幂等 upsert 后最终库应
+  /// 逐表**不少于**该期望）。
+  ///
+  /// 不拿清单的 [MigrationManifest.tableCounts]：那是导出方按**它的** schema 数的，
+  /// 而合并的输入是迁到当前 schema 之后的副本——迁移会删行、搬表（v183 把漫画的
+  /// `reader_positions` 行搬进 `manga_chapter_states`、从 `profile_settings` 退役状态键族），
+  /// 旧 schema 的行数当下限会把无损迁移判成「行数不足」，且重传多少次都一样。
+  ///
+  /// 边界：这道核对只证明 **ATTACH 合并阶段**没丢行（合并源 → 活库）。迁移本身误删 / 搬丢的
+  /// 行在合并源里就已经没了，这里查不出来；迁移的正确性由 v183 各段自己的不变量与
+  /// 收口校验（`fushi_core` 的 `migrations/v183/z99_verify.dart`）负责，不靠本校验兜底。
   static Map<String, int> aggregateExpectedCounts(
-    Iterable<MigrationImportBatch> batches,
+    Iterable<Map<String, int>> mergeSourceCounts,
   ) {
     final Map<String, int> expected = <String, int>{};
-    for (final MigrationImportBatch b in batches) {
-      for (final MapEntry<String, int> e in b.manifest.tableCounts.entries) {
+    for (final Map<String, int> counts in mergeSourceCounts) {
+      for (final MapEntry<String, int> e in counts.entries) {
         final int prev = expected[e.key] ?? 0;
         if (e.value > prev) expected[e.key] = e.value;
       }
@@ -200,9 +215,10 @@ class MigrationImporter {
   /// closed!」。用户机器上就是这样：合并成功、行数校验也过了，最后写完成标志时炸掉，
   /// 掉进 catch 谎报「校验未通过，已保留待重传」——而中转文件在上一步就已经被删了。
   ///
-  /// 语义与 [FushiDatabase.setPref] 对齐：同一事务里 upsert 业务键 + 抬 `prefs_version`
-  /// 跨进程变更信号（只抬一次，且不为版本键自身抬）。[dbPath] 必须是**未被占用**的
-  /// 落地库文件——调用点此时 drift 连接已关，正好满足。
+  /// 同一事务里 upsert 完成标志 + 无条件抬一次 `prefs_version`：这一步紧跟在整库合并
+  /// 导入之后，偏好表已被整体换过，与 [FushiDatabase.signalPrefsSnapshotReplaced] 同义
+  /// （不按键类别——完成标志本身是状态键，但别的进程要对账的是整张表）。[dbPath] 必须是
+  /// **未被占用**的落地库文件——调用点此时 drift 连接已关，正好满足。
   static void writeCompletionPrefs({
     required String dbPath,
     required Map<String, String> encodedValues,

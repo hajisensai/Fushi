@@ -3,7 +3,42 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:xml/xml.dart';
 
+import 'package:fushi/src/anki/ankimobile_repository.dart'
+    show fushiAnkiFetchCallback, fushiAnkiSuccessCallback;
+import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart';
+import 'package:fushi/src/platform/app_shortcuts.dart';
+import 'package:fushi/src/platform/incoming_fushi_link.dart';
 import 'package:fushi/src/platform/source_url_channel.dart';
+import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
+import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
+
+/// 每类外部链接一条真实样例（由各自的生成端 / 解析器的格式造出）。switch 穷尽
+/// [FushiIncomingLinkKind]：新增一类链接不补样例就编不过，host 也就逃不出下面的对齐。
+String _sampleLink(FushiIncomingLinkKind kind) => switch (kind) {
+  FushiIncomingLinkKind.cardSource => 'fushi://source?v=1',
+  FushiIncomingLinkKind.pair => const FushiPairLink(
+    hostId: 'H',
+    addresses: <InterconnectHostAddress>[
+      InterconnectHostAddress(
+        url: 'http://192.168.1.5:38765',
+        kind: InterconnectAddressKind.lan,
+      ),
+    ],
+  ).toUri(),
+  FushiIncomingLinkKind.shortcut => AppShortcut.values.first.url,
+  FushiIncomingLinkKind.widget => 'fushi://widget/srs',
+  FushiIncomingLinkKind.leaderboard => 'fushi://leaderboard/user/abc',
+  FushiIncomingLinkKind.wrapped =>
+    'fushi://wrapped?year=2025&return=https%3A%2F%2Ffushi.moe%2Fwrapped%2F',
+  FushiIncomingLinkKind.subtitleGenerate => const SubtitleGenerateLink(
+    pageUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    subtitleLanguage: 'ja',
+  ).toUrl(),
+  FushiIncomingLinkKind.lookup => 'fushi://lookup?word=%E7%8C%AB',
+  FushiIncomingLinkKind.oauthRedirect => 'fushi://auth/callback?code=x',
+  FushiIncomingLinkKind.ankiFetch => fushiAnkiFetchCallback,
+  FushiIncomingLinkKind.ankiSuccess => fushiAnkiSuccessCallback,
+};
 
 void main() {
   test(
@@ -68,7 +103,7 @@ void main() {
         'macos/Runner/AppDelegate.swift',
       ).readAsStringSync();
       expect(delegate, contains('open urls: [URL]'));
-      expect(delegate, contains('app.fushi.reader/source_urls/stream'));
+      expect(delegate, contains('FushiChannelName.sourceUrls'));
       expect(delegate, contains('sourceUrlChannel.setStreamHandler(self)'));
       // open urls 把认得的 host 交给 deliverUrl；deliverUrl 在 Dart 订阅前排队。
       expect(delegate, contains('deliverUrl(url.absoluteString)'));
@@ -102,6 +137,68 @@ void main() {
     expect(SourceUrlChannel.isRoutedUrl('fushi://auth/callback'), isFalse);
   });
 
+  test('every link kind handleIncomingUrl dispatches is pinned to its parser, '
+      'and macOS forwards exactly the app-owned kinds', () {
+    for (final FushiIncomingLinkKind kind in FushiIncomingLinkKind.values) {
+      final String link = _sampleLink(kind);
+      expect(FushiIncomingLink.classify(link)?.kind, kind, reason: link);
+      expect(Uri.parse(link).host.toLowerCase(), kind.host, reason: link);
+      expect(
+        SourceUrlChannel.isRoutedUrl(link),
+        kind.routedByNativeShell,
+        reason: link,
+      );
+    }
+    // 回归：配对链接（扫码 / NFC / 系统相机唤起）在 macOS 必须进 Dart 事件流。
+    expect(SourceUrlChannel.routedHosts, contains(FushiPairLink.host));
+    expect(
+      SourceUrlChannel.isRoutedUrl(_sampleLink(FushiIncomingLinkKind.pair)),
+      isTrue,
+    );
+  });
+
+  test('Android manifest has a BROWSABLE VIEW filter for exactly the link '
+      'kinds FushiIncomingLinkKind.android routes, on that activity', () {
+    final XmlDocument manifest = XmlDocument.parse(
+      File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+    );
+    // activity 名 → 它用 BROWSABLE 的 VIEW intent-filter 收的 fushi host。
+    final Map<String, Set<String>> manifestHosts = <String, Set<String>>{};
+    for (final XmlElement activity in manifest.findAllElements('activity')) {
+      final String name = activity.getAttribute('android:name') ?? '';
+      for (final XmlElement filter in activity.findElements('intent-filter')) {
+        final bool view = filter
+            .findElements('action')
+            .any(
+              (XmlElement a) =>
+                  a.getAttribute('android:name') ==
+                  'android.intent.action.VIEW',
+            );
+        final bool browsable = filter
+            .findElements('category')
+            .any(
+              (XmlElement c) =>
+                  c.getAttribute('android:name') ==
+                  'android.intent.category.BROWSABLE',
+            );
+        if (!view || !browsable) continue;
+        for (final XmlElement data in filter.findElements('data')) {
+          if (data.getAttribute('android:scheme') != 'fushi') continue;
+          manifestHosts
+              .putIfAbsent(name, () => <String>{})
+              .add(data.getAttribute('android:host') ?? '');
+        }
+      }
+    }
+    final Map<String, Set<String>> expected = <String, Set<String>>{};
+    for (final FushiIncomingLinkKind kind in FushiIncomingLinkKind.values) {
+      final String? activity = kind.android.activityName;
+      if (activity == null) continue;
+      expected.putIfAbsent(activity, () => <String>{}).add(kind.host);
+    }
+    expect(manifestHosts, expected);
+  });
+
   test(
     'iOS keeps its shared callback channel for cold and warm source links',
     () {
@@ -121,7 +218,7 @@ void main() {
       final String scene = File(
         'ios/Runner/SceneDelegate.swift',
       ).readAsStringSync();
-      expect(delegate, contains('app.fushi.reader/url_events/stream'));
+      expect(delegate, contains('FushiChannelName.urlEventsStream'));
       expect(delegate, contains('func deliverUrl(_ url: String)'));
       expect(scene, contains('connectionOptions.urlContexts'));
       expect(

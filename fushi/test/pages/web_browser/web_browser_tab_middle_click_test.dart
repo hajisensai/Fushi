@@ -4,6 +4,7 @@ import 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.d
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_tab_lists.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 中键单击标签即关闭（Chrome / Edge 习惯）；左键照常是切换。
 void main() {
@@ -21,19 +22,21 @@ void main() {
     final List<String> closed = <String>[];
     final List<String> selected = <String>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            width: 800,
-            child: WebBrowserTabStrip(
-              tabs: <WebBrowserTab>[a, b],
-              callbacks: WebBrowserTabCallbacks(
-                isActive: (WebBrowserTab t) => t == a,
-                onSelect: (WebBrowserTab t) => selected.add(t.id),
-                onClose: (WebBrowserTab t) => closed.add(t.id),
-                onNewTab: () {},
-                onContextMenu: (WebBrowserTab _, Offset _) {},
-                onReorder: (int _, int _) {},
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 800,
+              child: WebBrowserTabStrip(
+                tabs: <WebBrowserTab>[a, b],
+                callbacks: WebBrowserTabCallbacks(
+                  isActive: (WebBrowserTab t) => t == a,
+                  onSelect: (WebBrowserTab t) => selected.add(t.id),
+                  onClose: (WebBrowserTab t) => closed.add(t.id),
+                  onNewTab: () {},
+                  onContextMenu: (WebBrowserTab _, Offset _) {},
+                  onReorder: (int _, int _) {},
+                ),
               ),
             ),
           ),
@@ -69,19 +72,21 @@ void main() {
     final List<(int, int)> reorders = <(int, int)>[];
     final List<String> selected = <String>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            width: 800,
-            child: WebBrowserTabStrip(
-              tabs: tabs,
-              callbacks: WebBrowserTabCallbacks(
-                isActive: (WebBrowserTab t) => t == tabs.first,
-                onSelect: (WebBrowserTab t) => selected.add(t.id),
-                onClose: (WebBrowserTab _) {},
-                onNewTab: () {},
-                onContextMenu: (WebBrowserTab _, Offset _) {},
-                onReorder: (int from, int to) => reorders.add((from, to)),
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 800,
+              child: WebBrowserTabStrip(
+                tabs: tabs,
+                callbacks: WebBrowserTabCallbacks(
+                  isActive: (WebBrowserTab t) => t == tabs.first,
+                  onSelect: (WebBrowserTab t) => selected.add(t.id),
+                  onClose: (WebBrowserTab _) {},
+                  onNewTab: () {},
+                  onContextMenu: (WebBrowserTab _, Offset _) {},
+                  onReorder: (int from, int to) => reorders.add((from, to)),
+                ),
               ),
             ),
           ),
@@ -123,21 +128,23 @@ void main() {
       title: 'Jiten',
     );
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 800,
-              child: WebBrowserTabStrip(
-                tabs: <WebBrowserTab>[a],
-                callbacks: WebBrowserTabCallbacks(
-                  isActive: (WebBrowserTab t) => t == a,
-                  onSelect: (WebBrowserTab _) {},
-                  onClose: (WebBrowserTab _) {},
-                  onNewTab: () {},
-                  onContextMenu: (WebBrowserTab _, Offset _) {},
-                  onReorder: (int _, int _) {},
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 800,
+                child: WebBrowserTabStrip(
+                  tabs: <WebBrowserTab>[a],
+                  callbacks: WebBrowserTabCallbacks(
+                    isActive: (WebBrowserTab t) => t == a,
+                    onSelect: (WebBrowserTab _) {},
+                    onClose: (WebBrowserTab _) {},
+                    onNewTab: () {},
+                    onContextMenu: (WebBrowserTab _, Offset _) {},
+                    onReorder: (int _, int _) {},
+                  ),
                 ),
               ),
             ),

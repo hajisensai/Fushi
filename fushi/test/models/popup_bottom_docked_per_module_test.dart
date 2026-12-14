@@ -53,7 +53,7 @@ void main() {
     expect(_effective(appModel).values, everyElement(isFalse));
     expect(appModel.popupBottomDockedFor(null), isFalse);
 
-    await appModel.setPopupBottomDockedIn(ModuleId.books, true);
+    await appModel.prefsRepo.setPopupBottomDockedIn(ModuleId.books, true);
 
     expect(_effective(appModel), <ModuleId, bool>{
       ModuleId.books: true,
@@ -62,7 +62,7 @@ void main() {
       ModuleId.games: false,
     });
     expect(appModel.popupBottomDockedFor(null), isFalse);
-    expect(appModel.popupBottomDocked, isFalse);
+    expect(appModel.prefsRepo.popupBottomDocked, isFalse);
   });
 
   test('the non-module switch no longer gates the modules', () async {
@@ -70,9 +70,9 @@ void main() {
     addTearDown(db.close);
     final AppModel appModel = await _appModel(db);
 
-    await appModel.setPopupBottomDockedIn(ModuleId.video, true);
-    await appModel.setPopupBottomDocked(true);
-    await appModel.setPopupBottomDocked(false);
+    await appModel.prefsRepo.setPopupBottomDockedIn(ModuleId.video, true);
+    await appModel.prefsRepo.setPopupBottomDocked(true);
+    await appModel.prefsRepo.setPopupBottomDocked(false);
 
     expect(appModel.popupBottomDockedFor(ModuleId.video), isTrue);
     expect(appModel.popupBottomDockedFor(ModuleId.books), isFalse);
@@ -98,7 +98,7 @@ void main() {
       reason: '升级后读出的有效值与旧版一致：总开关关着 = 哪里都不停靠',
     );
 
-    await appModel.setPopupBottomDockedIn(ModuleId.video, true);
+    await appModel.prefsRepo.setPopupBottomDockedIn(ModuleId.video, true);
 
     expect(_effective(appModel), <ModuleId, bool>{
       ModuleId.books: false,
@@ -129,7 +129,7 @@ void main() {
     expect(_effective(appModel), legacy);
     expect(appModel.popupBottomDockedFor(null), isTrue);
 
-    await appModel.setPopupBottomDocked(false);
+    await appModel.prefsRepo.setPopupBottomDocked(false);
 
     expect(_effective(appModel), legacy, reason: '查词页那条开关不再牵连各模块');
     expect(appModel.popupBottomDockedFor(null), isFalse);
@@ -148,7 +148,7 @@ void main() {
     final FushiDatabase db = _testDb();
     addTearDown(db.close);
     final AppModel appModel = await _appModel(db);
-    await appModel.setPopupBottomDockedIn(ModuleId.books, true);
+    await appModel.prefsRepo.setPopupBottomDockedIn(ModuleId.books, true);
 
     // 应用老快照 = 快照里没有的键被删、有的键整体覆盖：语义标记随之消失。
     await db.deletePref('popup_bottom_docked_per_module');
@@ -164,7 +164,7 @@ void main() {
 
     // 恢复后第一次只开视频：旧语义的有效值（全关）原样物化，小说那条遗留的细分 ON
     // 不能借机「复活」；视频单独生效，不需要总开关（修复前总开关关着时视频开不了）。
-    await afterRestore.setPopupBottomDockedIn(ModuleId.video, true);
+    await afterRestore.prefsRepo.setPopupBottomDockedIn(ModuleId.video, true);
     expect(_effective(afterRestore), <ModuleId, bool>{
       ModuleId.books: false,
       ModuleId.manga: false,

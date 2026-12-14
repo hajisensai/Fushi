@@ -52,14 +52,22 @@ class GlobalLookupWindow {
     int64_t lookup_epoch = 0;
   };
 
-  // Resolves the bytes for a custom-scheme resource request (image://...).
+  // Dart's answer for one intercepted resource: the bytes AND the Content-Type
+  // Dart picked (review-overlay-mime-single-source: the type has ONE source,
+  // fushi/lib/src/lookup/overlay_resource_reply.dart; native never guesses it
+  // from the URL). Empty bytes or an empty type -> 404.
+  struct MediaReply {
+    std::vector<uint8_t> bytes;
+    std::string content_type;
+  };
+  // Resolves a custom-scheme resource request (image://...).
   // Asynchronous on purpose: the bytes come from the main Dart engine over a
   // MethodChannel whose reply is delivered on the platform thread, so blocking
   // here would deadlock the message loop. The window hands the resolver a
   // |respond| continuation that completes the WebView2 deferral once Dart
-  // replies (empty bytes -> 404).
+  // replies.
   using MediaResolver = std::function<void(
-      const std::string& url, std::function<void(std::vector<uint8_t>)> respond)>;
+      const std::string& url, std::function<void(MediaReply)> respond)>;
   // Receives raw JSON sent by popup JS via window.chrome.webview.postMessage.
   using MessageCallback =
       std::function<void(const std::string& json, const RouteContext& route)>;
@@ -179,7 +187,12 @@ class GlobalLookupWindow {
   // route form a one-shot transaction: a stale release can never resurrect a
   // card belonging to an older lookup.
   bool SuspendForCapture(int64_t capture_generation);
-  bool RestoreAfterCapture(int64_t capture_generation);
+  // |return_foreground|（可为 nullptr）：卡片收起期间主窗被临时拉到前台（截屏识字
+  // 「制卡时框选截图」，反馈 6RETmKY1TH），放回卡片前先把前台交还给这个窗口——
+  // 用户发起这次查词时正在用的程序。前台钩子会看到这次交还，登记成「本进程主动
+  // 交还」放过它，不当成用户点了卡外。
+  bool RestoreAfterCapture(int64_t capture_generation,
+                           HWND return_foreground = nullptr);
 
   // Injects |popup_json| and calls window.renderPopup(). Cached until the
   // WebView2 finishes initial navigation if called too early.
@@ -199,6 +212,16 @@ class GlobalLookupWindow {
   // |done| 恰好调用一次：结果取自 host 脚本的返回值，不在脚本入队时就臆断接手。
   // 卡片窗口 WS_EX_NOACTIVATE、永不成为前台，前台抓取只会抓到底下程序里原来那个词。
   void LookupOverlaySelection(std::function<void(bool)> done);
+
+  // review-gal-overlay-mine-fail: pushes the outcome of a BACKGROUND card write
+  // (the popup only got "queued" and painted "added") into every card frame via
+  // window.__globalLookupHost.settleQueuedMine -> popup.js
+  // fushiSettleQueuedMine, so the card drops its "queued" mark and says the
+  // failure reason in place -- the main-window toast is invisible over a
+  // fullscreen game (BUG-1908). |json_literal| is a JS string literal (Dart
+  // double-encodes it); anything else is dropped. No-op while the WebView is
+  // not ready (the page holding the mark is gone).
+  void SettleQueuedMine(const std::string& json_literal);
 
   // Resolves a deferred JS bridge promise. |json_value| is a JSON literal
   // (e.g. "\"file:///a.mp3\"", "true", "null") passed straight to
@@ -596,8 +619,9 @@ class GlobalLookupWindow {
   // 自绘右键菜单的模态循环进行中：全局点击钩子此时不得把点在菜单上的那一下当成
   // 「点卡外」关卡。
   bool context_menu_active_ = false;
-  // 为弹菜单临时抢前台后，要把前台还给的那个窗口；前台钩子看到它回来时不关卡。
-  HWND context_menu_return_foreground_ = nullptr;
+  // 本进程主动把前台交还给的那个窗口（为弹菜单临时抢前台后交还，BUG-2651；
+  // 截屏识字框选完把前台还给原程序，反馈 6RETmKY1TH）；前台钩子看到它回来时不关卡。
+  HWND expected_foreground_return_ = nullptr;
   wil::com_ptr<ICoreWebView2ContextMenuRequestedEventArgs>
       pending_context_menu_args_;
   wil::com_ptr<ICoreWebView2Deferral> pending_context_menu_deferral_;

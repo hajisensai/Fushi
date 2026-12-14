@@ -186,11 +186,8 @@ class InterconnectPluginRelayTickets {
 
   final Map<String, _RelayTicket> _tickets = <String, _RelayTicket>{};
 
-  /// 为 [target] 签一张票（[authorization] 是签发请求的 Authorization 头，取流时据此复核）。
-  String issue(
-    InterconnectPluginRelayMediaTarget target,
-    String authorization,
-  ) {
+  /// 为 [target] 签一张票（[peerToken] 是签发它的「我的设备」的专属口令，取流时据此复核）。
+  String issue(InterconnectPluginRelayMediaTarget target, String peerToken) {
     _prune();
     while (_tickets.length >= capacity) {
       _tickets.remove(_tickets.keys.first);
@@ -198,19 +195,17 @@ class InterconnectPluginRelayTickets {
     final String ticket = base64Url
         .encode(List<int>.generate(32, (_) => _random.nextInt(256)))
         .replaceAll('=', '');
-    _tickets[ticket] = _RelayTicket(target, authorization, _now());
+    _tickets[ticket] = _RelayTicket(target, peerToken, _now());
     return ticket;
   }
 
   /// 有效的票 → (目标, 签发凭据)；不存在 / 过期 → null。
-  ({InterconnectPluginRelayMediaTarget target, String authorization})? lookup(
+  ({InterconnectPluginRelayMediaTarget target, String peerToken})? lookup(
     String ticket,
   ) {
     _prune();
     final _RelayTicket? t = _tickets[ticket];
-    return t == null
-        ? null
-        : (target: t.target, authorization: t.authorization);
+    return t == null ? null : (target: t.target, peerToken: t.peerToken);
   }
 
   @visibleForTesting
@@ -225,9 +220,9 @@ class InterconnectPluginRelayTickets {
 }
 
 class _RelayTicket {
-  const _RelayTicket(this.target, this.authorization, this.issuedAt);
+  const _RelayTicket(this.target, this.peerToken, this.issuedAt);
 
   final InterconnectPluginRelayMediaTarget target;
-  final String authorization;
+  final String peerToken;
   final DateTime issuedAt;
 }

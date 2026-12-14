@@ -2,8 +2,8 @@ import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-3487：截屏识字带来的「被点字所在 OCR text block 全文 + 本行在块里的起点」。
 /// 只有截屏识字入口给；其它入口为 null（制卡句子回落为整行）。[cardImage] 是这次

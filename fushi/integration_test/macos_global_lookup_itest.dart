@@ -3,12 +3,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 import 'helpers/library_fixture.dart';
 import 'support/test_app_launcher.dart';

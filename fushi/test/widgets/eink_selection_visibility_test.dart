@@ -39,6 +39,7 @@ void main() {
 
   setUp(() async {
     db = FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
+    await db.prefsCore.load();
     notifier = ThemeNotifier(db, textThemeBuilder);
     await Future<void>.delayed(Duration.zero);
   });

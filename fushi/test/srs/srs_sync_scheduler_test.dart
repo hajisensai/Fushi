@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show BlockFunctionBody, FunctionBody;
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:fake_async/fake_async.dart';
@@ -34,8 +36,10 @@ import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart'
     show srsSync4ForgetLocation;
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import 'srs_test_support.dart';
 
 /// 列目录不带修改时间的后端（拿不到服务器时间）。
@@ -520,6 +524,7 @@ void main() {
       core: store.core,
       profileUid: 'other-profile',
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     SrsDbStore active = store;
     final _RecordingLinker linker = _RecordingLinker();
@@ -554,6 +559,7 @@ void main() {
       core: store.core,
       profileUid: 'other-profile',
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     SrsDbStore active = store;
     final _RecordingLinker linker = _RecordingLinker(
@@ -649,6 +655,7 @@ void main() {
       core: store.core,
       profileUid: 'remote-uid',
       deviceId: 'dev',
+      engine: FfiFsrsEngine.create(),
     );
     final _RecordingLinker linker = _RecordingLinker(
       conflictFor: <String>{kSrsTestProfile},
@@ -1201,10 +1208,18 @@ void main() {
       ).readAsStringSync();
       expect(src, contains('isSrsAutoSyncEnabled()'));
       // 通道后置步骤与互联快速通道走 autoSyncWithBackend，本机写入后的推送走 autoPush。
+      // _postRun 的第一条语句就是经开关的 autoSyncWithBackend（按语法树判，注释不算）。
+      final FunctionBody postRun = DartSource.file(
+        'lib/src/srs/srs_app_runtime.dart',
+      ).body('_postRun');
       expect(
-        RegExp(
-          r'_postRun\(SyncBackend backend\) async \{\s*(final SrsSync2Report\? r =\s*)?await sync\.autoSyncWithBackend\(backend\);',
-        ).hasMatch(src),
+        postRun is BlockFunctionBody &&
+            postRun.block.statements.isNotEmpty &&
+            countExpressions(
+                  postRun.block.statements.first,
+                  'await sync.autoSyncWithBackend(backend)',
+                ) ==
+                1,
         isTrue,
       );
       expect(
@@ -1546,10 +1561,11 @@ void main() {
       expect(src, contains('ready: () => runExclusiveWithSync('));
       expect(src, contains('onReachable: () => localPush.resetBackoff()'));
       // 「立即同步」清两条推送的退避（BUG-4370 起由 srsSyncSupersedingPushes 统一做：先撤掉
-      // 排着的推送、清退避，这轮没成就排回去；行为见 srs_interconnect_watch_test）。
+      // 排着的推送、清退避，这轮没成就排回去；行为见 srs_interconnect_watch_test）。互联选路的失败退避也一并清掉
+      // （BUG-5603）。
       expect(
         RegExp(
-          r'Future<SrsSyncNowResult> syncNow\(\) => srsSyncSupersedingPushes\(\s*<SrsLocalPush>\[localPush, cloudPush\],',
+          r'Future<SrsSyncNowResult> syncNow\(\) \{\s*[\s\S]*?InterconnectSyncBackend\.instance\.resetResolveBackoff\(\);\s*return srsSyncSupersedingPushes\(\s*<SrsLocalPush>\[localPush, cloudPush\],',
         ).hasMatch(src),
         isTrue,
       );
@@ -1572,6 +1588,261 @@ void main() {
     now = now.add(const Duration(seconds: 31));
     expect(await s.syncThrottled(), isTrue);
     expect(runs, 2);
+  });
+
+  // 互联 client 同步过频（iPhone「切个模块就在同步」，BUG-5603）：进复习 tab 只在经互联 host 那一路确有缺口时补这一路。
+  group('进复习 tab 的缺口判据（hasHostLaneGap）', () {
+    final LocalDirectoryAssetStore host = LocalDirectoryAssetStore(
+      Directory(p.join(Directory.systemTemp.path, 'fushi_srs_gap_host')),
+    );
+    final LocalDirectoryAssetStore cloud = LocalDirectoryAssetStore(
+      Directory(p.join(Directory.systemTemp.path, 'fushi_srs_gap_cloud')),
+    );
+
+    SrsSyncScheduler gapScheduler({
+      required Set<SyncAssetStore> failing,
+      DateTime Function()? clock,
+    }) => SrsSyncScheduler(
+      readStore: () async => store,
+      channels: (Future<void> Function(SyncAssetStore) body) async {
+        await body(host);
+        await body(cloud);
+        return (ran: 2, errors: const <Object>[]);
+      },
+      directoryKeyOf: (SyncAssetStore b) async => 'k:${identityHashCode(b)}',
+      onDataChanged: () => changed++,
+      onNotice: notices.add,
+      clock: clock,
+      viaHost: (SyncAssetStore b) => identical(b, host),
+      runner:
+          (
+            SyncAssetStore backend,
+            SrsDbStore st,
+            String key, {
+            SrsLocationKey? locationKey,
+          }) async {
+            final SrsSync2Report r = SrsSync2Report();
+            if (failing.contains(backend)) r.error = 'boom';
+            return r;
+          },
+    );
+
+    test('启动后有缺口；完整跑成一轮后没有；host 那一路之后一轮失败又有', () async {
+      final Set<SyncAssetStore> failing = <SyncAssetStore>{};
+      final SrsSyncScheduler s = gapScheduler(failing: failing);
+      addTearDown(s.dispose);
+      expect(s.hasHostLaneGap, isTrue, reason: '启动后第一次进 tab 要跑一轮');
+      expect((await s.syncNow()).errors, isEmpty);
+      expect(s.hasHostLaneGap, isFalse, reason: '没失败：再进 tab 不跑全部通道');
+
+      failing.add(host);
+      await s.syncWithBackend(host); // 推送 / 长轮询 / 后置步骤触发的单独一轮
+      expect(s.hasHostLaneGap, isTrue);
+      await s.syncNow();
+      expect(s.hasHostLaneGap, isTrue, reason: '补的那一轮也没成：缺口还在');
+
+      failing.clear();
+      await s.syncNow();
+      expect(s.hasHostLaneGap, isFalse);
+    });
+
+    test('只是云盘那一路失败：不算 host 缺口（不为坏掉的云盘每次进 tab 去打 host）', () async {
+      final Set<SyncAssetStore> failing = <SyncAssetStore>{cloud};
+      final SrsSyncScheduler s = gapScheduler(failing: failing);
+      addTearDown(s.dispose);
+      final SrsSyncNowResult r = await s.syncNow();
+      expect(r.errors, isNotEmpty);
+      expect(s.hasHostLaneGap, isFalse);
+      await s.syncWithBackend(cloud);
+      expect(s.hasHostLaneGap, isFalse);
+    });
+
+    test('库没开 / 首次没确认的一轮什么都没跑：不算补上', () async {
+      final SrsSyncScheduler s = SrsSyncScheduler(
+        readStore: () async => null,
+        channels: (Future<void> Function(SyncAssetStore) body) async {
+          await body(host);
+          return (ran: 1, errors: const <Object>[]);
+        },
+        directoryKeyOf: (SyncAssetStore b) async => 'k',
+        onDataChanged: () {},
+        onNotice: (_) {},
+        viaHost: (SyncAssetStore b) => identical(b, host),
+      );
+      addTearDown(s.dispose);
+      await s.syncNow();
+      expect(s.hasHostLaneGap, isTrue);
+    });
+
+    test('直连位置拉取按 60 s 节流，只跑给定的那组通道', () async {
+      DateTime now = DateTime(2026, 11, 28, 10);
+      final List<SyncAssetStore> ran = <SyncAssetStore>[];
+      final SrsSyncScheduler s = gapScheduler(
+        failing: <SyncAssetStore>{},
+        clock: () => now,
+      );
+      addTearDown(s.dispose);
+      Future<({int ran, List<Object> errors})> cloudOnly(
+        Future<void> Function(SyncAssetStore) body,
+      ) async {
+        ran.add(cloud);
+        await body(cloud);
+        return (ran: 1, errors: const <Object>[]);
+      }
+
+      expect(await s.pullDirectLocationsThrottled(cloudOnly), isTrue);
+      now = now.add(const Duration(seconds: 30));
+      expect(await s.pullDirectLocationsThrottled(cloudOnly), isFalse);
+      now = now.add(const Duration(seconds: 31));
+      expect(await s.pullDirectLocationsThrottled(cloudOnly), isTrue);
+      expect(ran, <SyncAssetStore>[cloud, cloud]);
+    });
+
+    // 审查后修正 1：缺口轮只补经 host 那一路，不跑云盘 / 文件夹；按 60 s 节流。
+    test(
+      'syncHostLaneGap 只跑给定的互联通道 + 本机目录，补上缺口；开跑后 60 s 内 hostLaneGapThrottled',
+      () async {
+        DateTime now = DateTime(2026, 11, 28, 10);
+        final LocalDirectoryAssetStore localDir = LocalDirectoryAssetStore(
+          Directory(p.join(Directory.systemTemp.path, 'fushi_srs_gap_local')),
+        );
+        final List<SyncAssetStore> ran = <SyncAssetStore>[];
+        int allChannelRuns = 0;
+        final SrsSyncScheduler s = SrsSyncScheduler(
+          readStore: () async => store,
+          channels: (Future<void> Function(SyncAssetStore) body) async {
+            allChannelRuns++;
+            return (ran: 0, errors: const <Object>[]);
+          },
+          directoryKeyOf: (SyncAssetStore b) async =>
+              'k:${identityHashCode(b)}',
+          localDirectories: () async => <SrsLocalDirectory>[
+            SrsLocalDirectory(directoryKey: 'local', store: localDir),
+          ],
+          onDataChanged: () {},
+          onNotice: (_) {},
+          clock: () => now,
+          viaHost: (SyncAssetStore b) => identical(b, host),
+          runner:
+              (
+                SyncAssetStore backend,
+                SrsDbStore st,
+                String key, {
+                SrsLocationKey? locationKey,
+              }) async {
+                ran.add(backend);
+                return SrsSync2Report();
+              },
+        );
+        addTearDown(s.dispose);
+        expect(s.hostLaneGapThrottled, isFalse);
+        final SrsSyncNowResult r = await s.syncHostLaneGap((
+          Future<void> Function(SyncAssetStore) body,
+        ) async {
+          await body(host);
+          return (ran: 1, errors: const <Object>[]);
+        });
+        expect(r.errors, isEmpty);
+        expect(r.ran, 2);
+        expect(ran, <SyncAssetStore>[host, localDir], reason: '云盘不在这一轮');
+        expect(allChannelRuns, 0, reason: '不走全部通道');
+        expect(s.hasHostLaneGap, isFalse);
+        expect(s.hostLaneGapThrottled, isTrue);
+        now = now.add(const Duration(seconds: 61));
+        expect(s.hostLaneGapThrottled, isFalse);
+      },
+    );
+
+    test('syncHostLaneGap：互联通道在认证阶段就抛（restoreAuth 等）→ 缺口还在', () async {
+      final SrsSyncScheduler s = gapScheduler(failing: <SyncAssetStore>{});
+      addTearDown(s.dispose);
+      final SrsSyncNowResult r = await s.syncHostLaneGap(
+        (Future<void> Function(SyncAssetStore) body) async =>
+            (ran: 0, errors: <Object>[StateError('restoreAuth failed')]),
+      );
+      expect(r.errors, hasLength(1));
+      expect(s.hasHostLaneGap, isTrue);
+    });
+
+    // 审查后修正 3：整轮里互联通道在进轮次之前抛的错（目录身份读不到）不能被记成补上。
+    test('整轮里互联通道读目录身份抛错 → 不记补上；云盘那条抛同样的错不影响', () async {
+      SyncAssetStore? throwsOn;
+      final SrsSyncScheduler s = SrsSyncScheduler(
+        readStore: () async => store,
+        channels: (Future<void> Function(SyncAssetStore) body) async {
+          final List<Object> errors = <Object>[];
+          int ran = 0;
+          for (final SyncAssetStore b in <SyncAssetStore>[host, cloud]) {
+            try {
+              await body(b);
+              ran++;
+            } catch (e) {
+              errors.add(e);
+            }
+          }
+          return (ran: ran, errors: errors);
+        },
+        directoryKeyOf: (SyncAssetStore b) async {
+          if (identical(b, throwsOn)) throw StateError('no identity');
+          return 'k:${identityHashCode(b)}';
+        },
+        onDataChanged: () {},
+        onNotice: (_) {},
+        viaHost: (SyncAssetStore b) => identical(b, host),
+        runner:
+            (
+              SyncAssetStore backend,
+              SrsDbStore st,
+              String key, {
+              SrsLocationKey? locationKey,
+            }) async => SrsSync2Report(),
+      );
+      addTearDown(s.dispose);
+      throwsOn = host;
+      expect((await s.syncNow()).errors, hasLength(1));
+      expect(s.hasHostLaneGap, isTrue, reason: '互联通道这一轮没跑到');
+
+      throwsOn = cloud;
+      expect((await s.syncNow()).errors, hasLength(1));
+      expect(s.hasHostLaneGap, isFalse, reason: '只是云盘那条的错');
+    });
+
+    // 审查后修正 2：轮次进行中记了缺口（长轮询拿到基线 / 失败）→ 这一轮不算补上，之后开跑的一轮才算。
+    test('轮次进行中 markHostLaneGap：这一轮不记补上，下一轮才补上', () async {
+      final Completer<void> gate = Completer<void>();
+      bool hold = true;
+      final SrsSyncScheduler s = SrsSyncScheduler(
+        readStore: () async => store,
+        channels: (Future<void> Function(SyncAssetStore) body) async {
+          await body(host);
+          return (ran: 1, errors: const <Object>[]);
+        },
+        directoryKeyOf: (SyncAssetStore b) async => 'k',
+        onDataChanged: () {},
+        onNotice: (_) {},
+        viaHost: (SyncAssetStore b) => identical(b, host),
+        runner:
+            (
+              SyncAssetStore backend,
+              SrsDbStore st,
+              String key, {
+              SrsLocationKey? locationKey,
+            }) async {
+              if (hold) await gate.future;
+              return SrsSync2Report();
+            },
+      );
+      addTearDown(s.dispose);
+      final Future<SrsSyncNowResult> round = s.syncNow();
+      await pumpEventQueue();
+      s.markHostLaneGap();
+      gate.complete();
+      await round;
+      expect(s.hasHostLaneGap, isTrue);
+      hold = false;
+      await s.syncNow();
+      expect(s.hasHostLaneGap, isFalse);
+    });
   });
 
   group('多个同步目录（云盘 + 互联同时开着）', () {
@@ -2240,18 +2511,14 @@ void main() {
         authenticated: false,
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          offline,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(offline, type: SyncBackendType.fushiServer),
       ];
       final SrsSyncScheduler s = scheduler(
         channels: (Future<void> Function(SyncAssetStore) body) =>
             runOnAuthenticatedSyncChannels(
               db: db,
-              body: (SyncBackend b) => body(b),
+              body: (SyncRemote b) => body(b),
             ),
       );
       expect((await s.syncNow()).ran, 1);
@@ -2266,22 +2533,18 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
-      final List<SyncBackend> ran = <SyncBackend>[];
+      final List<SyncRemote> ran = <SyncRemote>[];
       final ({int ran, List<Object> errors}) n =
           await runOnAuthenticatedSyncChannels(
             db: db,
             where: (SyncChannel c) => !c.isInterconnect,
-            body: (SyncBackend b) async => ran.add(b),
+            body: (SyncRemote b) async => ran.add(b),
           );
       expect(n.ran, 1);
-      expect(ran, <SyncBackend>[cloud]);
+      expect(ran, <SyncRemote>[cloud]);
       expect(cloud.restoreCalls, 1);
       expect(interconnect.restoreCalls, 0, reason: '用不到的通道不刷新认证');
     });
@@ -2291,17 +2554,13 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       final StateError unreachable = StateError('host unreachable');
       final ({int ran, List<Object> errors}) n =
           await runOnAuthenticatedSyncChannels(
             db: db,
-            body: (SyncBackend _) async => throw unreachable,
+            body: (SyncRemote _) async => throw unreachable,
           );
       expect(n.ran, 0);
       expect(n.errors, <Object>[unreachable]);
@@ -2315,11 +2574,7 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       bool peerOnline = false;
       // 生产的通道运行器（srs_app_runtime.dart 的互联那条推送）。
@@ -2327,7 +2582,7 @@ void main() {
         Future<void> Function(SyncAssetStore) body,
       ) => runOnAuthenticatedSyncChannels(
         db: db,
-        body: (SyncBackend b) => body(b),
+        body: (SyncRemote b) => body(b),
       );
       final SrsSyncScheduler s = SrsSyncScheduler(
         readStore: () async => store,
@@ -2392,17 +2647,13 @@ void main() {
         LocalDirectoryAssetStore(root),
       );
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
       await ErrorLogService.instance.clear();
       final ({int ran, List<Object> errors}) n =
           await runOnAuthenticatedSyncChannels(
             db: db,
-            body: (SyncBackend _) async => throw StateError('boom'),
+            body: (SyncRemote _) async => throw StateError('boom'),
           );
       expect(n.errors, hasLength(1));
       expect(ErrorLogService.instance.entries, hasLength(1));
@@ -2416,7 +2667,7 @@ void main() {
             db: FushiDatabase.forTesting(
               DatabaseConnection(NativeDatabase.memory()),
             ),
-            body: (SyncBackend _) async => called++,
+            body: (SyncRemote _) async => called++,
           );
       expect(n.ran, 0);
       expect(n.errors, isEmpty);

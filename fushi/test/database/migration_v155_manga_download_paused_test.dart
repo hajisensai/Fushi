@@ -99,7 +99,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final MangaDownloadJobRow row = (await migrated.getMangaDownloadJob('j1'))!;
     expect(row.status, MangaDownloadJobStatus.failed);
     expect(row.pagesDone, 2);

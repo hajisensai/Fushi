@@ -9,7 +9,6 @@
 // 身份口径：bookKey = [canonicalWebVideoUrl]（去掉时间参数 / 追踪参数 / 片段），所以同一个
 // 视频从「带 t= 的分享链接」与「直接打开」进来是同一条；句子再加 cue 文本 + 起点毫秒。
 import 'package:fushi_audio/fushi_audio_core.dart';
-import 'package:fushi_core/fushi_core.dart';
 
 /// 跳回地址知道怎么带时间点的站点；其余一律 [other]（只打开原网页）。
 enum WebVideoSite { youtube, niconico, bilibili, netflix, other }
@@ -359,7 +358,10 @@ Future<ExtensionVideoFavoriteState> handleExtensionVideoFavorite({
               ? end - start
               : null,
           source: kFavoriteSentenceSourceWeb,
-          dateKey: FushiDatabase.statDateKeyOf(at),
+          dateKey: (await repository.resolveStatCalendar()).dateKeyOf(at),
+          // v187：扩展只跟一条字幕流，它就是主字幕（与 `/api/mine` 的 primarySubtitle 同口径），
+          // 收藏的这句就是那条流此刻的字幕行；没有副字幕流。收藏视频本身没有句子，不记。
+          primarySubtitle: isVideo ? null : request.text,
         ),
       );
       favorite = true;

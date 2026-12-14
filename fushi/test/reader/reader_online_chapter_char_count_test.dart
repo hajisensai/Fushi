@@ -1,19 +1,18 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart'
-    show lnReaderPendingChapterBody;
+    show kLnReaderPendingChapterAttribute, lnReaderPendingChapterBody;
 import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_book_session.dart'
+    show OnlineChapterCharCountAdoption, charCountsWithLoadedOnlineChapter;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show
-        OnlineChapterCharCountAdoption,
-        absoluteCharOffsetOf,
-        charCountsWithLoadedOnlineChapter,
-        countChapterCharsWithPending,
-        persistRecomputedChapterCharCounts;
+    show absoluteCharOffsetOf;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
 
 import '../helpers/source_guard.dart';
@@ -304,7 +303,7 @@ void main() {
       final String body = maskComments(
         methodBody(corpus, 'void _adoptOnlineChapterCharCount('),
       );
-      expect(body, contains('if (!identical(_book, book)) return;'));
+      expect(body, contains('if (!identical(_session.book, book)) return;'));
       expect(
         body,
         contains(
@@ -339,7 +338,11 @@ void main() {
       expect(apply, greaterThan(leave), reason: '先结算上一章的当前单元');
       expect(
         apply,
-        lessThan(seamless.indexOf('_currentChapter = to;')),
+        lessThan(
+          seamless.indexOf(
+            '_dispatchPosition(SeamlessSectionEntered(section: to));',
+          ),
+        ),
         reason: '在第一个 await 之前的同步段里',
       );
 
@@ -397,17 +400,42 @@ void main() {
     });
 
     test('关书 / 换书时停掉加载器里排队的取章，并清掉前一本的换表账', () {
-      final String dispose = maskComments(methodBody(corpus, 'void dispose()'));
-      expect(dispose, contains('_onlineChapterLoader?.dispose();'));
+      // 页面关页 / 开书只经开书会话：关页 dispose 会话，开书先 beginBook 再装这一本的
+      // 取章加载器。
+      expect(
+        maskComments(
+          methodBody(
+            File(
+              'lib/src/pages/implementations/reader_fushi_page.dart',
+            ).readAsStringSync(),
+            'void dispose()',
+          ),
+        ),
+        contains('_session.dispose();'),
+      );
       final String open = maskComments(
         methodBody(corpus, 'Future<void> _initBookInner() async'),
       );
-      final int release = open.indexOf('_onlineChapterLoader?.dispose();');
+      final int begin = open.indexOf('_session.beginBook(');
+      expect(begin, isNonNegative);
+      expect(open.indexOf('_session.adoptOnline('), greaterThan(begin));
+      // 会话里：dispose 与 beginBook 都停掉旧加载器；beginBook 同时清掉前一本的换表账。
+      final String session = File(
+        'lib/src/pages/implementations/reader_fushi/controllers/'
+        'reader_book_session.dart',
+      ).readAsStringSync();
+      final String sessionDispose = maskComments(
+        methodBody(session, 'void dispose()'),
+      );
+      expect(sessionDispose, contains('_onlineChapterLoader?.dispose();'));
+      final String beginBook = maskComments(
+        methodBody(session, 'void beginBook('),
+      );
+      final int release = beginBook.indexOf('_onlineChapterLoader?.dispose();');
       expect(release, isNonNegative);
-      expect(open.indexOf('_onlineChapterLoader =\n'), greaterThan(release));
       expect(
-        open.indexOf('_onlineCharCountAdoption.clear();'),
-        inInclusiveRange(release, open.indexOf('_onlineChapterLoader =\n')),
+        beginBook.indexOf('charCountAdoption.clear();'),
+        greaterThan(release),
       );
     });
   });
@@ -425,7 +453,7 @@ void main() {
           bookKey: 'b',
           title: 'b',
           epubPath: 'b.epub',
-          extractDir: '/b',
+          extractDir: rootRegistry.toStored('/b'),
           chapterCount: 3,
           chaptersJson: jsonEncode(<Object?>[
             for (int i = 0; i < 3; i++)
@@ -456,7 +484,7 @@ void main() {
       before[1]['characters'] = 5000;
       await db.updateEpubBookChaptersJson('b', jsonEncode(before));
 
-      await persistRecomputedChapterCharCounts(
+      await OpenedEpubBook.persistChapterCharCounts(
         database: db,
         bookKey: 'b',
         counts: <int>[700, 9, 9],
@@ -478,7 +506,7 @@ void main() {
     test('写回与加载器的字数写入交错：读改写在事务里，不把中途写进来的正文字数盖掉', () async {
       final List<Map<String, Object?>> loaderView = await entries();
       loaderView[1]['characters'] = 5000;
-      final Future<void> persisting = persistRecomputedChapterCharCounts(
+      final Future<void> persisting = OpenedEpubBook.persistChapterCharCounts(
         database: db,
         bookKey: 'b',
         counts: <int>[700, 9, 9],
@@ -497,7 +525,7 @@ void main() {
     });
 
     test('章数对不上（换过书 / 脏数据）不写', () async {
-      await persistRecomputedChapterCharCounts(
+      await OpenedEpubBook.persistChapterCharCounts(
         database: db,
         bookKey: 'b',
         counts: <int>[1, 2],
@@ -530,7 +558,10 @@ void main() {
         ],
       );
       final ({List<int> counts, List<bool> pending}) result =
-          countChapterCharsWithPending(book);
+          OpenedEpubBook.recountChaptersSync(
+            book,
+            kLnReaderPendingChapterAttribute,
+          );
       expect(result.pending, <bool>[false, true]);
       expect(result.counts, <int>[
         book.chapterCharacterCount(0),

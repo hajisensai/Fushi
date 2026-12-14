@@ -23,3 +23,12 @@ FUSHIDICTS_DYLIB_NAME = libfushidicts_ffi.dylib
 // ad-hoc 构建前缀为空）。CI 的 Developer ID 重签按 APPLE_TEAM_ID 展开，见
 // tool/apple/macos_widgets_sign.sh。运行时以签进去的值为准（FushiAppGroup.identifier）。
 FUSHI_APP_GROUP = $(TeamIdentifierPrefix)app.fushi.reader
+
+// macOS 的 ONNX 走 dart:ffi 后端（fushi_asr_onnx_ffi），经本进程符号
+// （DynamicLibrary.process）绑定 Podfile 拉进来的静态 onnxruntime-c pod。没有任何
+// 原生代码引用 ORT，所以要两样东西保住入口（与 iOS Runner 绑定静态 Rust 库同一做法）：
+// -u 让链接器把定义 OrtGetApiBase 的归档成员拉进来并作为 dead-strip 的根；
+// STRIP_STYLE = non-global 让 Release 剥符号时留下全局符号，dlsym 才找得到。
+// 守卫：fushi/test/onnx/onnx_desktop_ffi_backend_guard_test.dart。
+OTHER_LDFLAGS = $(inherited) -Wl,-u,_OrtGetApiBase
+STRIP_STYLE = non-global

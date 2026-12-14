@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-398 / TODO-699: the focus ring (Material focus highlight) appears on the
 /// default build and gets carried to a freshly-entered screen.
@@ -77,6 +78,7 @@ void main() {
       'a non-nav key on a focused Material control keeps touch highlight',
       (WidgetTester tester) async {
         final GamepadService service = GamepadService(
+          registry: defaultShortcutRegistry(),
           navigatorKey: GlobalKey<NavigatorState>(),
         );
         // start() installs the HardwareKeyboard handler that contains _onKey on
@@ -135,6 +137,7 @@ void main() {
   group('screen/tab switch resets the highlight (root cause 2)', () {
     test('resetHighlightForScreenSwitch flips traditional back to touch', () {
       final GamepadService service = GamepadService(
+        registry: defaultShortcutRegistry(),
         navigatorKey: GlobalKey<NavigatorState>(),
       );
       service.start();
@@ -158,6 +161,7 @@ void main() {
       // No start(): resetHighlightForScreenSwitch only touches FocusManager, so
       // the observer can drive it without the polling Timer the service owns.
       final GamepadService service = GamepadService(
+        registry: defaultShortcutRegistry(),
         navigatorKey: GlobalKey<NavigatorState>(),
       );
       final NavigatorObserver observer = HighlightResetNavigatorObserver(

@@ -60,6 +60,7 @@ Widget _glassChip(
       fushiAppleCompact(context) ||
       visualDensity == VisualDensity.compact ||
       (visualDensity?.vertical ?? 0) < 0;
+  final double macScale = fushiAppleMacScale(context);
   final Set<WidgetState> states = <WidgetState>{
     if (selected) WidgetState.selected,
     if (!enabled) WidgetState.disabled,
@@ -79,14 +80,14 @@ Widget _glassChip(
             ? Colors.black
             : Colors.white)
       : apple.label;
-  final double iconSize = iconTheme?.size ?? (compact ? 14 : 16);
+  final double iconSize = iconTheme?.size ?? (compact ? 14 * macScale : 16);
   final Color iconColor = selected
       ? fg
       : (iconTheme?.color ?? apple.secondaryLabel);
 
-  final double height = compact ? 28 : 32;
+  final double height = compact ? 28 * macScale : 32;
   final EdgeInsetsGeometry effectivePadding =
-      padding ?? EdgeInsets.symmetric(horizontal: compact ? 10 : 12);
+      padding ?? EdgeInsets.symmetric(horizontal: compact ? 10 * macScale : 12);
 
   // iOS 胶囊靠强调色实底表达选中，不画 M3 的前导对勾（showCheckmark 只影响
   // MD3）。
@@ -96,7 +97,7 @@ Widget _glassChip(
 
   TextStyle textStyle = (theme.textTheme.labelLarge ?? const TextStyle())
       .copyWith(
-        fontSize: compact ? 13 : 15,
+        fontSize: compact ? 13 * macScale : 15,
         fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
       )
       .merge(labelStyle)
@@ -234,7 +235,9 @@ class _AppleChipState extends State<_AppleChip> {
       ),
     );
     pill = AnimatedOpacity(
-      duration: _pressed ? Duration.zero : const Duration(milliseconds: 160),
+      duration: _pressed
+          ? Duration.zero
+          : fushiMotionDuration(context, _kChipPressRelease),
       opacity: !widget.enabled && widget.interactive
           ? 0.4
           : (_pressed ? 0.6 : 1),
@@ -739,6 +742,15 @@ enum FushiFilterChipTone {
   /// 减号；Apple 中性灰底 + destructive 色减号（iOS 不铺饱和红块）。排除态
   /// 恒按「选中」渲染、不画对勾，调用方传不传 [FushiFilterChip.selected] 都行。
   exclude,
+
+  /// 淡色选中：选中是 secondaryContainer 淡色块（两套设计系统一致），不铺满强调色
+  /// ——一排都选中时是一排浅色、不是一排实心（星期选择这类多选）。MD3 本来就是
+  /// 这个口径；Apple 的选中默认铺强调色，这一档换成同一淡色块。
+  soft,
+
+  /// 警示筛选（「只看冲突」）：M3E 是 error 色标签 chip（选中铺满 error、未选淡
+  /// 色块，同 [FushiFilterChip.accentColor]）；Apple 不铺红，保持默认强调色选中。
+  alert,
 }
 
 /// [FilterChip] 的设计系统分派版（含 `.elevated`）。
@@ -876,7 +888,11 @@ class FushiFilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color? accent = accentColor;
+    final Color? accent =
+        accentColor ??
+        (tone == FushiFilterChipTone.alert
+            ? Theme.of(context).colorScheme.error
+            : null);
     if (accent == null || isGlassDesign(context) || isEinkTheme(context)) {
       return _build(context);
     }
@@ -911,7 +927,11 @@ class FushiFilterChip extends StatelessWidget {
         labelPadding: labelPadding,
         visualDensity: visualDensity,
         selected: selected && !exclude,
-        selectedColor: selectedColor ?? accentColor,
+        selectedColor:
+            selectedColor ??
+            (tone == FushiFilterChipTone.soft
+                ? Theme.of(context).colorScheme.secondaryContainer
+                : accentColor),
         backgroundColor: apple != null
             ? (backgroundColor ?? apple.secondaryFill)
             : backgroundColor,
@@ -1389,3 +1409,6 @@ class FushiInputChip extends StatelessWidget {
     );
   }
 }
+
+/// 玻璃 chip 松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
+const Duration _kChipPressRelease = Duration(milliseconds: 160);

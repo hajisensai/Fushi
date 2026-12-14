@@ -15,7 +15,7 @@ import 'package:fushi/src/media/tracking/page/tracking_page_data.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page_rows.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiListLeadingIcon;
@@ -36,6 +36,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../integration_test/helpers/focus_driver.dart';
 import '../../helpers/test_platform_services.dart';
+
+import '../../helpers/video_progress_seed.dart';
 
 final class _Session implements TrackingProviderSession {
   @override
@@ -220,9 +222,6 @@ void main() {
             theme: buildFushiThemeData(
               scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
               textTheme: Typography.material2021().black,
-              designSystem: apple
-                  ? FushiDesignSystem.cupertino
-                  : FushiDesignSystem.material,
               glass: FushiGlassMaterial.off,
               glassDesign: apple,
             ),
@@ -236,21 +235,27 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> seedVideo(String uid, String title) => db.upsertVideoBook(
-    VideoBooksCompanion.insert(
-      bookUid: uid,
-      title: title,
-      videoPath: '/anime/$uid.mkv',
-      completedAt: Value<DateTime?>(DateTime.fromMillisecondsSinceEpoch(2000)),
-    ),
-  );
+  Future<void> seedVideo(String uid, String title) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: uid,
+        title: title,
+        videoPath: rootRegistry.toStored('/anime/$uid.mkv'),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      completedAt: DateTime.fromMillisecondsSinceEpoch(2000),
+    );
+  }
 
   Future<void> seedGame() => db.upsertGalgame(
     GalgamesCompanion.insert(
       id: 'game',
       name: 'Some game',
-      exePath: '/games/game.exe',
-      workdir: '/games',
+      exePath: rootRegistry.toStored('/games/game.exe'),
+      workdir: rootRegistry.toStored('/games'),
       addedAt: 1000,
       playStatus: const Value<int>(2),
     ),
@@ -278,8 +283,12 @@ void main() {
     provider: provider,
   );
 
-  TrackingPage page() =>
-      TrackingPage(service: service, database: db, onOpenSettings: () {});
+  TrackingPage page() => TrackingPage(
+    service: service,
+    database: db,
+    onOpenSettings: () {},
+    openSeriesCard: (BuildContext _, int _, String _) async {},
+  );
 
   for (final bool apple in <bool>[false, true]) {
     testWidgets('three groups: sign-in, failed send, item to link; a game is '
@@ -382,6 +391,7 @@ void main() {
         service: service,
         database: db,
         onOpenSettings: () => opened++,
+        openSeriesCard: (BuildContext _, int _, String _) async {},
       ),
     );
     expect(
@@ -420,6 +430,7 @@ void main() {
         service: service,
         database: db,
         onOpenSettings: () {},
+        openSeriesCard: (BuildContext _, int _, String _) async {},
         initialTab: TrackingPageTab.linked,
       ),
     );
@@ -482,6 +493,7 @@ void main() {
         service: service,
         database: db,
         onOpenSettings: () {},
+        openSeriesCard: (BuildContext _, int _, String _) async {},
         initialTab: TrackingPageTab.linked,
       ),
     );
@@ -883,7 +895,7 @@ void main() {
           bookKey: 'Ajin 01',
           title: 'Ajin 01',
           epubPath: '/books/ajin01.cbz',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -983,7 +995,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'btg46',
           title: title,
-          videoPath: 'C:/anime/$title.mkv',
+          videoPath: rootRegistry.toStored('C:/anime/$title.mkv'),
         ),
       ),
     );
@@ -1060,7 +1072,7 @@ void main() {
           bookKey: 'Ajin 01.pdf',
           title: 'Ajin 01.pdf',
           epubPath: '/books/ajin01.pdf',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 200,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1119,7 +1131,7 @@ void main() {
           bookKey: 'Ajin 01.pdf',
           title: 'Ajin 01.pdf',
           epubPath: '/books/ajin01.pdf',
-          extractDir: '/books/ajin01',
+          extractDir: rootRegistry.toStored('/books/ajin01'),
           chapterCount: 200,
           chaptersJson: '[]',
           importedAt: 1,
@@ -1130,7 +1142,11 @@ void main() {
     await pumpApp(
       tester,
       Scaffold(
-        body: BookTrackingDialog(service: service, bookKey: 'Ajin 01.pdf'),
+        body: BookTrackingDialog(
+          service: service,
+          bookKey: 'Ajin 01.pdf',
+          openSeriesCard: (BuildContext _, int _, String _) async {},
+        ),
       ),
     );
     expect(
@@ -1162,7 +1178,7 @@ void main() {
             bookKey: 'Ajin 01',
             title: 'Ajin 01',
             epubPath: '/books/ajin01.cbz',
-            extractDir: '/books/ajin01',
+            extractDir: rootRegistry.toStored('/books/ajin01'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1,
@@ -1175,7 +1191,11 @@ void main() {
       await pumpApp(
         tester,
         Scaffold(
-          body: BookTrackingDialog(service: service, bookKey: 'Ajin 01'),
+          body: BookTrackingDialog(
+            service: service,
+            bookKey: 'Ajin 01',
+            openSeriesCard: (BuildContext _, int _, String _) async {},
+          ),
         ),
         apple: apple,
       );
@@ -1254,6 +1274,7 @@ void main() {
           service: service,
           database: db,
           onOpenSettings: () {},
+          openSeriesCard: (BuildContext _, int _, String _) async {},
           initialTab: TrackingPageTab.activity,
         ),
         apple: apple,
@@ -1324,13 +1345,13 @@ void main() {
       }
     });
     await pumpApp(tester, page());
-    expect(find.text('Frieren S1'), findsOneWidget);
+    expect(find.text('Frieren S01'), findsOneWidget);
     expect(
       find.textContaining(t.media_tracking_remote_episodes_watched(n: '2')),
       findsOneWidget,
     );
 
-    await tester.tap(find.text('Frieren S1'));
+    await tester.tap(find.text('Frieren S01'));
     await settle(tester, rounds: 20);
     expect(find.byType(TrackingLinkDialog), findsOneWidget);
     await tester.tap(
@@ -1344,7 +1365,7 @@ void main() {
     expect(site.pushed, isNotEmpty);
     expect(site.pushed.last.mapping.mediaType, 'remote_series');
     expect(site.pushed.last.outbox.progress, 4);
-    expect(find.text('Frieren S1'), findsNothing, reason: 'not listed now');
+    expect(find.text('Frieren S01'), findsNothing, reason: 'not listed now');
     expect(
       await tester.runAsync(repository.listRemoteEpisodes),
       hasLength(2),
@@ -1382,6 +1403,7 @@ void main() {
             service: service,
             database: db,
             onOpenSettings: () {},
+            openSeriesCard: (BuildContext _, int _, String _) async {},
             initialTab: TrackingPageTab.linked,
           ),
           apple: apple,
@@ -1423,6 +1445,7 @@ void main() {
           service: service,
           database: db,
           onOpenSettings: () {},
+          openSeriesCard: (BuildContext _, int _, String _) async {},
           initialTab: TrackingPageTab.linked,
         ),
         apple: apple,
@@ -1466,7 +1489,11 @@ void main() {
       final List<FocusNode> order = await driver.reachAll(maxSteps: 40);
       List<String> keysOf(FocusNode node) {
         final List<String> keys = <String>[];
-        node.context?.visitAncestorElements((Element el) {
+        // 走查过程中出现又收起的焦点停靠点（Apple 输入框的辅助钮只在字段聚焦时
+        // 出现）事后已不在树上，跳过。
+        final BuildContext? context = node.context;
+        if (context == null || !(context as Element).debugIsActive) return keys;
+        context.visitAncestorElements((Element el) {
           final Key? key = el.widget.key;
           if (key is ValueKey<String>) keys.add(key.value);
           return true;
@@ -1710,6 +1737,7 @@ void main() {
           service: service,
           database: db,
           onOpenSettings: () {},
+          openSeriesCard: (BuildContext _, int _, String _) async {},
           initialTab: TrackingPageTab.linked,
         ),
         apple: apple,
@@ -1779,6 +1807,7 @@ void main() {
             service: service,
             database: db,
             onOpenSettings: () {},
+            openSeriesCard: (BuildContext _, int _, String _) async {},
             initialTab: TrackingPageTab.linked,
           ),
           apple: apple,

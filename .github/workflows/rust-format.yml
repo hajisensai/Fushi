@@ -46,10 +46,12 @@ jobs:
       # Same toolchain pin as the native-*-gate workflows (Rust 1.95.0), so the
       # gate and local `cargo fmt` agree on rustfmt's output.
       - name: Set up Rust (rustfmt only)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
           components: rustfmt
       - name: Check rustfmt
+        if: ${{ success() }}
         shell: bash
         run: bash tool/rust_format.sh check

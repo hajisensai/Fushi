@@ -1,13 +1,15 @@
 // 覆盖边界（勿误读）：本文件只验 reader 侧 JS 载荷的**语义**——生成函数返回的那个字符串
 // 里有什么、行为契约对不对。它证明不了这个载荷真的被拼进最终注入 WebView 的 setup 脚本。
-// 「装配完整性」（每个子载荷都被拼进去、压缩后还在）由
-// test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
-// 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
+// 「装配完整性」（每个引擎文件都按 manifest.json 装进该 view mode 的注入脚本）由
+// test/reader/reader_engine_bundle_test.dart 集中守——清单与磁盘不一致、某个 mode
+// 少装 / 多装一个模块都会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-624 / TODO-1317：手机「长按没有选择了，变成长按选择文字查词了」回归守卫。
 ///
@@ -68,7 +70,7 @@ void main() {
         );
         expect(
           menuBody,
-          contains("callHandler('onSelectionMenu'"),
+          contains("fushiBridge.emit('onSelectionMenu'"),
           reason: 'fireSelectionMenu 必须派发 onSelectionMenu 给 Dart 弹菜单',
         );
 
@@ -79,7 +81,7 @@ void main() {
         );
         expect(
           tapBody,
-          contains("callHandler('onTextSelected'"),
+          contains("fushiBridge.emit('onTextSelected'"),
           reason: 'tap 查词路径仍走 onTextSelected',
         );
       },
@@ -109,8 +111,7 @@ void main() {
 
   group('不破坏 BUG-609（无原生双选区 + 原地长按可选择）', () {
     final String js = ReaderSelectionScripts.source();
-    final String gestureJs =
-        ReaderSelectionScripts.longPressDragGestureScript();
+    final String gestureJs = readerEngineFile('long_press_drag');
 
     test('原地长按（未拖动）也走 endRangeSelection，不再退回 selectText', () {
       expect(gestureJs, contains('endRangeSelection'));
@@ -143,17 +144,20 @@ void main() {
 
   group('Dart 端：选区菜单同时给「复制」与「查词」两条出口（共存）', () {
     test('webview.part.dart 注册 onSelectionMenu -> _handleSelectionMenu', () {
-      final String src = File(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      final String src = readReaderSources(
+        dart: const <String>[
+          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        ],
+        engine: const <String>['install', 'wheel_paged'],
+      );
       expect(
         src,
-        contains("handlerName: 'onSelectionMenu'"),
+        contains('case ReaderSelectionMenu():'),
         reason: '缺 onSelectionMenu handler 注册',
       );
       expect(
         src,
-        contains('_handleSelectionMenu(ReaderSelectionData'),
+        contains('_handleSelectionMenu(event.selection)'),
         reason: 'onSelectionMenu 必须路由到 _handleSelectionMenu',
       );
     });

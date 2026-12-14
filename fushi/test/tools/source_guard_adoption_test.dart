@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/test/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -33,7 +35,7 @@ void main() {
   /// 理由必须说清「为什么这里手写是对的」。只写文件名的白名单两个月后就退化成
   /// 「往里塞一行」的橡皮图章。
   const Map<String, String> allowed = <String, String>{
-    'test/helpers/source_guard.dart':
+    'test/helpers/source_mask.dart':
         '共享 helper 的**实现本体**。maskCommentsAndScriptLines 里那一遍「整行以 '
         '// 开头」是有意保留的保守超集（并集，只会掩得更多、绝不更少），'
         '用来兜住三引号串里 JS 词法器没覆盖到的边角。',
@@ -41,10 +43,6 @@ void main() {
         '禁用形态的**模式表本体**：那些字面量按定义必须出现在这里。单独成文件正是'
         '为了让守卫本体不含任何禁用形态，从而能被自己覆盖；本文件里没有任何'
         '扫描逻辑可以退化。',
-    'test/reader/reader_script_compactor_test.dart':
-        '这里的 `trimmed.startsWith(\'//\')` 不是「剥注释」，而是**被测对象自己的'
-        '契约断言**：ReaderScriptCompactor 只许删空行与注释行，测试逐条核对'
-        '被删掉的行确实是注释。换成掩码反而表达不了这个判据。',
   };
 
   // 模式表放在 helpers/banned_comment_strip.dart：那些字面量若写在本文件里，

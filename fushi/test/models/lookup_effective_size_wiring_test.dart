@@ -4,7 +4,7 @@ import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -69,13 +69,13 @@ void main() {
 
   test('默认未解锁：overlay/extension 有效尺寸严格跟随 app 内共享值', () {
     final LookupSize shared = LookupSize(
-      appModel.popupMaxWidth,
-      appModel.popupMaxHeight,
+      appModel.prefsRepo.popupMaxWidth,
+      appModel.prefsRepo.popupMaxHeight,
     );
-    expect(appModel.overlayLookupIndependentSize, isFalse);
-    expect(appModel.extensionPopupIndependentSize, isFalse);
+    expect(appModel.prefsRepo.overlayLookupIndependentSize, isFalse);
+    expect(appModel.prefsRepo.extensionPopupIndependentSize, isFalse);
     expect(appModel.overlayLookupEffectiveSize, shared);
-    expect(appModel.extensionPopupEffectiveSize, shared);
+    expect(appModel.popupDictionary.extensionPopupEffectiveSize, shared);
   });
 
   test('解锁 overlay 后用自身非对称宽高（700×900），宽高不互串', () async {
@@ -83,16 +83,16 @@ void main() {
     await prefs.setPref('overlay_lookup_max_width', 700.0);
     await prefs.setPref('overlay_lookup_max_height', 900.0);
 
-    expect(appModel.overlayLookupIndependentSize, isTrue);
+    expect(appModel.prefsRepo.overlayLookupIndependentSize, isTrue);
     // 若 effective getter 把 sceneHeight 喂进了 width（接反参数），这里会拿到 900×700。
     expect(appModel.overlayLookupEffectiveSize, const LookupSize(700.0, 900.0));
 
     // 场景隔离：extension 仍未解锁，继续跟随 app 内共享值。
     final LookupSize shared = LookupSize(
-      appModel.popupMaxWidth,
-      appModel.popupMaxHeight,
+      appModel.prefsRepo.popupMaxWidth,
+      appModel.prefsRepo.popupMaxHeight,
     );
-    expect(appModel.extensionPopupEffectiveSize, shared);
+    expect(appModel.popupDictionary.extensionPopupEffectiveSize, shared);
   });
 
   test('解锁 extension 后用自身非对称宽高（500×650），且不影响 overlay', () async {
@@ -100,16 +100,16 @@ void main() {
     await prefs.setPref('extension_popup_max_width', 500.0);
     await prefs.setPref('extension_popup_max_height', 650.0);
 
-    expect(appModel.extensionPopupIndependentSize, isTrue);
+    expect(appModel.prefsRepo.extensionPopupIndependentSize, isTrue);
     expect(
-      appModel.extensionPopupEffectiveSize,
+      appModel.popupDictionary.extensionPopupEffectiveSize,
       const LookupSize(500.0, 650.0),
     );
 
     // overlay 仍跟随共享值。
     final LookupSize shared = LookupSize(
-      appModel.popupMaxWidth,
-      appModel.popupMaxHeight,
+      appModel.prefsRepo.popupMaxWidth,
+      appModel.prefsRepo.popupMaxHeight,
     );
     expect(appModel.overlayLookupEffectiveSize, shared);
   });
@@ -118,11 +118,11 @@ void main() {
     // 先写独立值但保持 independent=false。
     await prefs.setPref('overlay_lookup_max_width', 1200.0);
     await prefs.setPref('overlay_lookup_max_height', 1500.0);
-    expect(appModel.overlayLookupIndependentSize, isFalse);
+    expect(appModel.prefsRepo.overlayLookupIndependentSize, isFalse);
 
     final LookupSize shared = LookupSize(
-      appModel.popupMaxWidth,
-      appModel.popupMaxHeight,
+      appModel.prefsRepo.popupMaxWidth,
+      appModel.prefsRepo.popupMaxHeight,
     );
     expect(
       appModel.overlayLookupEffectiveSize,

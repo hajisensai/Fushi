@@ -1,6 +1,7 @@
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:fushi_engine/sync/tag_sync.dart'
     show collectionTagWireKey, parseCollectionTagWireKey;
@@ -43,6 +44,7 @@ class MediaLinkManifest implements CanonicalJsonManifest {
   final int version;
   final List<MediaLinkManifestEntry> links;
 
+  @remoteJsonParser
   factory MediaLinkManifest.fromJson(Object? json) {
     final Map<String, dynamic> map = requireManifestObject(json, _label);
     final int version = requireManifestVersion(
@@ -52,10 +54,10 @@ class MediaLinkManifest implements CanonicalJsonManifest {
     );
     return MediaLinkManifest(
       version: version,
-      links: <MediaLinkManifestEntry>[
+      links: List<MediaLinkManifestEntry>.unmodifiable(<MediaLinkManifestEntry>[
         for (final Object? e in requireManifestList(map, 'links', _label))
           MediaLinkManifestEntry.fromJson(e),
-      ],
+      ]),
     );
   }
 
@@ -103,11 +105,11 @@ class MediaLinkWireEndpoint {
     return MediaLinkWireEndpoint(
       kind: kind,
       key: key,
-      aliases: <String>[
+      aliases: List<String>.unmodifiable(<String>[
         if (aliases is List)
           for (final Object? a in aliases)
             if (a is String && a.isNotEmpty) a,
-      ],
+      ]),
     );
   }
 
@@ -208,6 +210,27 @@ class MediaLinkManifestEntry {
   final int? deletedAt;
 
   bool get isUserConfirmed => confirmer == MediaLinkConfirmer.user;
+
+  /// 换掉两端端点的副本（其余字段原样）：备份合并把备份侧的游戏端点换成本机游戏的
+  /// 跨端身份后再交给 [applyMediaLinkManifest]。
+  MediaLinkManifestEntry withEndpoints({
+    required MediaLinkWireEndpoint from,
+    required MediaLinkWireEndpoint to,
+  }) => MediaLinkManifestEntry(
+    from: from,
+    relation: relation,
+    to: to,
+    source: source,
+    createdAt: createdAt,
+    updatedAt: updatedAt,
+    confirmedBy: confirmer,
+    confirmerKnown: confirmerKnown,
+    role: role,
+    episodeRange: episodeRange,
+    confidence: confidence,
+    reason: reason,
+    deletedAt: deletedAt,
+  );
 
   /// 与 `mediaLinkRemoteWins` 同口径的版本（时钟 → 名次 → 内容指纹）。
   MediaLinkVersion get version => (
@@ -341,7 +364,7 @@ class _MediaLinkIdentities {
             ? null
             : (kind: kind!, key: collectionTagEntryKey(row.id));
       case MediaLinkKind.game:
-        final String? id = _books.games.resolve(e.allKeys);
+        final String? id = _books.games.resolve(e.allKeys).matchedId;
         return id == null ? null : (kind: kind!, key: id);
       case null:
         return null;
@@ -378,11 +401,16 @@ Future<MediaLinkManifest> loadLocalMediaLinkManifest(FushiDatabase db) async {
 }
 
 /// 把对端清单并入本机 DB，返回实际改动的行数。无法落地的条目跳过。
+///
+/// 跨设备时间戳纪律（BUG-3367）由落地原语 [FushiDatabase.mergeRemoteMediaLink] 持有；
+/// [nowMs] 是它的「现在」，缺省取当前时刻。
 Future<int> applyMediaLinkManifest(
   FushiDatabase db,
-  MediaLinkManifest remote,
-) async {
+  MediaLinkManifest remote, {
+  int? nowMs,
+}) async {
   if (remote.links.isEmpty) return 0;
+  final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   final _MediaLinkIdentities ids = await _MediaLinkIdentities.load(db);
   int changed = 0;
   for (final MediaLinkManifestEntry e in remote.links) {
@@ -414,6 +442,7 @@ Future<int> applyMediaLinkManifest(
         deletedAt: e.deletedAt,
       ),
       confirmerKnown: e.confirmerKnown,
+      nowMs: now,
     );
     if (didChange) changed++;
   }
@@ -426,26 +455,21 @@ Future<int> applyMediaLinkManifest(
 
 /// [remote] 是否已包含 [local] 的全部连接知识（每条本机连接在远端都有对应行，
 /// 且远端 updatedAt 不比本机旧）。true ⇒ client 无需 POST。端点按种类 + 任一身份
-/// 键对齐；无方向关系两端互换也算对上。
+/// 键对齐；无方向关系两端互换也算对上。「不比本机旧」与落地同一口径
+/// （[compareMediaLinkVersions]：毒戳按 0），[nowMs] 缺省取当前时刻。
 bool mediaLinkManifestCovers(
   MediaLinkManifest remote,
-  MediaLinkManifest local,
-) {
-  bool endpointMatches(MediaLinkWireEndpoint a, MediaLinkWireEndpoint b) {
-    if (a.kind != b.kind) return false;
-    final Set<String> keys = a.allKeys.toSet();
-    return b.allKeys.any(keys.contains);
-  }
-
+  MediaLinkManifest local, {
+  int? nowMs,
+}) {
+  final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   for (final MediaLinkManifestEntry l in local.links) {
-    final bool undirected =
-        MediaLinkRelation.tryParse(l.relation)?.directed == false;
     final bool covered = remote.links.any((MediaLinkManifestEntry r) {
       if (r.relation != l.relation) return false;
       // 按 `mediaLinkRemoteWins` 的全序：远端比本机旧时本机会赢，远端还没有本机的
       // 知识。例外：远端是旧版（没说 confirmedBy）、同一时钟上的未删未确认行，而本机
       // 是 AI 生效——旧版存不下 AI 生效，POST 过去也只会原样当建议，不算缺知识。
-      if (compareMediaLinkVersions(r.version, l.version) < 0) {
+      if (compareMediaLinkVersions(r.version, l.version, nowMs: now) < 0) {
         final bool legacyHoldsAi =
             !r.confirmerKnown &&
             r.updatedAt == l.updatedAt &&
@@ -454,14 +478,43 @@ bool mediaLinkManifestCovers(
             l.confirmer == MediaLinkConfirmer.ai;
         if (!legacyHoldsAi) return false;
       }
-      if (endpointMatches(r.from, l.from) && endpointMatches(r.to, l.to)) {
-        return true;
-      }
-      return undirected &&
-          endpointMatches(r.from, l.to) &&
-          endpointMatches(r.to, l.from);
+      return _sameMediaLink(r, l);
     });
     if (!covered) return false;
   }
   return true;
+}
+
+/// [remote] 里 [local] 完全没有的那些连接（只补缺用：备份合并的「从覆盖前快照恢复」，
+/// 架构重构 B7）。本机已有的连接（同关系、同一对端点，无方向关系两端互换也算）一律
+/// 不碰——不按时钟改写、不压成墓碑；本机没有的整条照常经 [applyMediaLinkManifest] 落地。
+MediaLinkManifest mediaLinkManifestMissingFrom(
+  MediaLinkManifest remote,
+  MediaLinkManifest local,
+) => MediaLinkManifest(
+  links: <MediaLinkManifestEntry>[
+    for (final MediaLinkManifestEntry r in remote.links)
+      if (!local.links.any((MediaLinkManifestEntry l) => _sameMediaLink(r, l)))
+        r,
+  ],
+);
+
+/// 两条清单行是不是同一条连接：同关系，端点按种类 + 任一身份键对齐；无方向关系两端
+/// 互换也算对上。
+bool _sameMediaLink(MediaLinkManifestEntry a, MediaLinkManifestEntry b) {
+  if (a.relation != b.relation) return false;
+  bool endpointMatches(MediaLinkWireEndpoint x, MediaLinkWireEndpoint y) {
+    if (x.kind != y.kind) return false;
+    final Set<String> keys = x.allKeys.toSet();
+    return y.allKeys.any(keys.contains);
+  }
+
+  if (endpointMatches(a.from, b.from) && endpointMatches(a.to, b.to)) {
+    return true;
+  }
+  final bool undirected =
+      MediaLinkRelation.tryParse(b.relation)?.directed == false;
+  return undirected &&
+      endpointMatches(a.from, b.to) &&
+      endpointMatches(a.to, b.from);
 }

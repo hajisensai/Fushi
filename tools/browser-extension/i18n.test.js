@@ -13,7 +13,8 @@ const vm = require('node:vm');
 const { loadEn, loadDict } = require('./scripts/i18n-fixture.js');
 
 const LOCALES = path.join(__dirname, 'locales');
-const APP_I18N = path.join(__dirname, '..', '..', 'fushi', 'lib', 'i18n');
+// app 界面文案的真相源：fushi/i18n_src/<域>/<语言>.json（fushi/tool/i18n_source.dart）。
+const APP_I18N_SRC = path.join(__dirname, '..', '..', 'fushi', 'i18n_src');
 const I18N_SRC = fs.readFileSync(path.join(__dirname, 'i18n.js'), 'utf8');
 const EN_SRC = fs.readFileSync(path.join(LOCALES, 'en.js'), 'utf8');
 
@@ -42,10 +43,13 @@ test('字典守卫：每种语言键集、占位符与英文源逐键一致，�
 });
 
 test('SUPPORTED 与 app 的 Slang 语言清单一致，每个 tag（除 en）都有 locales/<tag>.json', () => {
-  const appTags = fs.readdirSync(APP_I18N)
-    .map((f) => /^strings(?:_([A-Za-z-]+))?\.i18n\.json$/.exec(f))
+  const appTags = [...new Set(fs.readdirSync(APP_I18N_SRC, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .flatMap((d) => fs.readdirSync(path.join(APP_I18N_SRC, d.name)))
+    .map((f) => /^([A-Za-z-]+)\.json$/.exec(f))
     .filter(Boolean)
-    .map((m) => m[1] || 'en');
+    .map((m) => m[1]))];
+  assert.ok(appTags.length >= 17, 'i18n_src 下至少 17 种语言');
   const m = /SUPPORTED = \[([\s\S]*?)\];/.exec(I18N_SRC);
   const supported = m[1].match(/'([^']+)'/g).map((s) => s.slice(1, -1));
   assert.deepStrictEqual(supported.slice().sort(), appTags.slice().sort(), '扩展支持的语言必须与 app 一致');
@@ -88,6 +92,7 @@ function loadI18n(opts) {
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(EN_SRC, sandbox, { filename: 'locales/en.js' });
   vm.runInContext(I18N_SRC, sandbox, { filename: 'i18n.js' });
@@ -236,6 +241,7 @@ test('各模块的 tr() 没有 i18n 时退回键名而不崩；HTML 与 JS 不�
   // 没装 i18n 的壳：tr 退回键名
   const sandbox = { window: {}, self: {}, console };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'connection-diagnostics.js'), 'utf8'), sandbox);
   assert.strictEqual(sandbox.self.FUSHI_CONNECTION.copy('connected', 19633).title, 'conn_state_connected_title');

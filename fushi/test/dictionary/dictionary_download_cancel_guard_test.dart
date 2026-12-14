@@ -59,7 +59,8 @@ void main() {
 
   const String dialogPagePath =
       'lib/src/pages/implementations/dictionary_dialog_page.dart';
-  const String appModelPath = 'lib/src/models/app_model.dart';
+  const String appModelPath =
+      'lib/src/models/dictionary_maintenance_service.dart';
   const String importManagerPath =
       'lib/src/models/dictionary_import_manager.dart';
 

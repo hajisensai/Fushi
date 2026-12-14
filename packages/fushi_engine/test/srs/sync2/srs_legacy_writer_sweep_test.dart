@@ -63,8 +63,7 @@ void main() {
 
   Future<SrsDbStore> device(String id) async {
     final SrsStorage st = await openTestSrsStorage();
-    st.core.sync2(<String, Object?>{
-      'op': 'identity',
+    st.core.sync2(SrsKernelOp.identity, <String, Object?>{
       'profile': kProfile,
       'now': t,
     });

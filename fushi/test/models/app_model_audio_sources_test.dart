@@ -17,7 +17,7 @@ FushiDatabase _testDb() {
 }
 
 /// 写一个「可用」的本地音频源库（entries + android schema + 一行音频字节），让
-/// [AppModel.importLocalAudioDbFile] → [LocalAudioManager.importFile] 的 BUG-779
+/// [LocalAudioManager.importFile] 的 BUG-779
 /// 内容校验通过。旧桩写 [1,2,3] 假字节现在会被 isUsableAudioSource 正确拒绝，故
 /// 这些导入用例的 fixture 统一改用真实最小音频库（用例意图不变）。
 void _writeValidAudioDb(String path) {
@@ -116,11 +116,11 @@ void main() {
   test(
     'setAudioSourceConfigs deletes files of removed local audio dbs',
     () async {
-      final LocalAudioDbEntry a = await appModel.importLocalAudioDbFile(
+      final LocalAudioDbEntry a = await appModel.localAudioManager.importFile(
         srcA.path,
         displayName: 'A',
       );
-      final LocalAudioDbEntry b = await appModel.importLocalAudioDbFile(
+      final LocalAudioDbEntry b = await appModel.localAudioManager.importFile(
         srcB.path,
         displayName: 'B',
       );
@@ -143,7 +143,7 @@ void main() {
   test(
     'local db enabled survives a setAudioSourceConfigs round-trip',
     () async {
-      final LocalAudioDbEntry a = await appModel.importLocalAudioDbFile(
+      final LocalAudioDbEntry a = await appModel.localAudioManager.importFile(
         srcA.path,
         displayName: 'A',
       );
@@ -155,18 +155,18 @@ void main() {
       final List<AudioSourceConfig> projected = appModel.audioSourceConfigs;
       await appModel.setAudioSourceConfigs(projected);
       // the db's real per-db enabled must be preserved across the round-trip
-      expect(appModel.localAudioDbs.single.enabled, isTrue);
+      expect(appModel.localAudioManager.entries.single.enabled, isTrue);
     },
   );
 
   test(
     'enabledAudioSourceConfigs gates local audio by per-db enabled only',
     () async {
-      final LocalAudioDbEntry a = await appModel.importLocalAudioDbFile(
+      final LocalAudioDbEntry a = await appModel.localAudioManager.importFile(
         srcA.path,
         displayName: 'A',
       );
-      final LocalAudioDbEntry b = await appModel.importLocalAudioDbFile(
+      final LocalAudioDbEntry b = await appModel.localAudioManager.importFile(
         srcB.path,
         displayName: 'B',
       );
@@ -195,6 +195,9 @@ void main() {
     final String appModel = File(
       'lib/src/models/app_model.dart',
     ).readAsStringSync();
+    final String manager = File(
+      'lib/src/models/local_audio_manager.dart',
+    ).readAsStringSync();
     final String dialog = File(
       'lib/src/pages/implementations/dictionary_settings_dialog_page.dart',
     ).readAsStringSync();
@@ -202,16 +205,18 @@ void main() {
       'lib/src/settings/settings_schema_lookup.dart',
     ).readAsStringSync();
 
-    test('reference flag is threaded through app model and UI', () {
+    test('reference flag is threaded through the manager and UI', () {
       expect(
-        appModel,
+        manager,
         contains('bool reference = false'),
-        reason: 'AppModel.importLocalAudioDbFile must forward reference.',
+        reason: 'LocalAudioManager.importFile must accept reference.',
       );
       expect(
         appModel,
-        contains('reference: reference'),
-        reason: 'AppModel must pass reference into the manager.',
+        isNot(contains('importLocalAudioDbFile')),
+        reason:
+            'AppModel no longer forwards the import; callers use '
+            'appModel.localAudioManager.importFile directly (F7 第二轮).',
       );
       expect(
         dialog,

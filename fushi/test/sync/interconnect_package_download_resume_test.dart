@@ -10,6 +10,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/repr_digest.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:path/path.dart' as p;
+import '../support/app_host_test_assembly.dart';
 
 /// 反馈 Sn4fYseBt4：互联大文件（本地音频库等）断点续传 + 整体校验 + 后台 isolate 收包。
 ///
@@ -123,7 +124,7 @@ void main() {
       final List<int> payload = _payload(5000);
       final _PkgService lib = _PkgService(payload);
       const String token = 'tok';
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: dir.path,
         port: 0,
         token: token,

@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_ai_commands.dart';
-import 'settings_model_commands.dart';
-import 'settings_ops_commands.dart';
-import 'settings_task_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ai_commands.dart';
+import 'package:fushi_cli/src/commands/settings_model_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ops_commands.dart';
+import 'package:fushi_cli/src/commands/settings_task_commands.dart';
 
 /// settings 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_settings_routes.dart`）。
 ///
@@ -76,7 +76,7 @@ const List<CtlCommandGroup> settingsCommandGroups = <CtlCommandGroup>[
         name: 'backdrop-image',
         summary:
             '用一张图当页面背景（外观 › 页面背景的「图片」；--portrait 竖屏图，'
-            '--module 只给某个主模块；直接用原图，不裁剪）',
+            '--module 只给某个主模块，--page 只给模块里的某一页；直接用原图，不裁剪）',
         usage: '<图片>',
         configure: _configureBackdropImage,
         build: _buildBackdropImage,
@@ -502,8 +502,9 @@ String _renderConfigEntry(Object? data) {
   }
   final Object? min = data['min'];
   final Object? max = data['max'];
-  if (min != null || max != null)
+  if (min != null || max != null) {
     out.write('\n  范围：${min ?? ''} … ${max ?? ''}');
+  }
   final Object? defaultLabel = data['default'];
   if (defaultLabel != null) {
     out.write('\n  默认：$defaultLabel${data['modified'] == true ? '（已改过）' : ''}');
@@ -574,8 +575,9 @@ String _renderModule(Object? data) {
 }
 
 CtlRequestSpec _buildModuleOrder(CtlCommandContext context) {
-  if (context.rest.isEmpty)
+  if (context.rest.isEmpty) {
     return const CtlRequestSpec.get('/api/admin/modules');
+  }
   return CtlRequestSpec.post(
     '/api/admin/modules/order',
     body: <String, Object?>{'order': context.rest},
@@ -796,8 +798,9 @@ String _renderStatsShow(Object? data) {
   final Object? byKind = data['byKind'];
   if (byKind is Map) {
     for (final MapEntry<Object?, Object?> e in byKind.entries) {
-      if (e.value is Map)
+      if (e.value is Map) {
         out.writeln('  ${e.key}: ${_statLine(e.value! as Map)}');
+      }
     }
   }
   final Object? top = data['topMedia'];
@@ -973,7 +976,8 @@ void _configureBackdropImage(ArgParser parser) {
       help:
           '只给这个主模块设（home / books / manga / video / music / browse / '
           'dictionaries / srs / games / web / settings）',
-    );
+    )
+    ..addOption('page', help: '只给模块里的这一页设（srs_review = 复习答题页；与 --module 二选一）');
 }
 
 CtlRequestSpec _buildBackdropImage(CtlCommandContext c) => CtlRequestSpec.post(
@@ -982,5 +986,6 @@ CtlRequestSpec _buildBackdropImage(CtlCommandContext c) => CtlRequestSpec.post(
     'path': ctlAbsolutePath(c.positional(0, '图片')),
     if (c.flag('portrait')) 'portrait': true,
     'module': ?c.option('module'),
+    'page': ?c.option('page'),
   },
 );

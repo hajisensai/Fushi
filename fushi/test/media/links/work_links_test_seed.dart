@@ -88,7 +88,7 @@ class WorkLinksSeed {
       bookKey: key,
       title: title,
       epubPath: '/tmp/$key.epub',
-      extractDir: '/tmp/$key',
+      extractDir: rootRegistry.toStored('/tmp/$key'),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: 0,

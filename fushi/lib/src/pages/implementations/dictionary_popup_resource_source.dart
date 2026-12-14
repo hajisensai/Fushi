@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 
 /// 查词弹窗渲染一份结果时要的**词典侧资源**：词典自带 CSS、词典媒体（外字 / 音调图
 /// / 词典脚本）与单词发音。
@@ -22,8 +23,9 @@ abstract interface class DictionaryPopupResourceSource {
   /// 词典媒体文件；取不到返回 null（WebView 回 404，图片降级为 alt）。
   Future<DictionaryPopupMedia?> mediaFile(String dictionary, String path);
 
-  /// 单词发音的可播放引用（URL / 本地文件路径）；没有返回 null。
-  Future<String?> wordAudioRef(String expression, String reading);
+  /// 单词发音的可播放引用（URL / 本地文件路径）；没有返回 null。[request] 是整个
+  /// 词条上下文（BUG-5946），原样交给结果所在的那台设备。
+  Future<String?> wordAudioRef(WordAudioRequest request);
 }
 
 /// [DictionaryPopupResourceSource.mediaFile] 的结果。
@@ -47,8 +49,7 @@ class RemoteDictionaryPopupResources implements DictionaryPopupResourceSource {
       String path,
     )
     fetchMedia,
-    required Future<String?> Function(String expression, String reading)
-    fetchWordAudio,
+    required Future<String?> Function(WordAudioRequest request) fetchWordAudio,
     this.mediaCacheMaxBytes = 16 * 1024 * 1024,
   }) : _fetchStyles = fetchStyles,
        _fetchMedia = fetchMedia,
@@ -56,7 +57,7 @@ class RemoteDictionaryPopupResources implements DictionaryPopupResourceSource {
 
   final Future<Map<String, String>> Function() _fetchStyles;
   final Future<DictionaryPopupMedia?> Function(String, String) _fetchMedia;
-  final Future<String?> Function(String, String) _fetchWordAudio;
+  final Future<String?> Function(WordAudioRequest) _fetchWordAudio;
 
   /// 媒体缓存的总字节上限（超出按最久未用淘汰）。
   final int mediaCacheMaxBytes;
@@ -156,6 +157,6 @@ class RemoteDictionaryPopupResources implements DictionaryPopupResourceSource {
   }
 
   @override
-  Future<String?> wordAudioRef(String expression, String reading) =>
-      _fetchWordAudio(expression, reading);
+  Future<String?> wordAudioRef(WordAudioRequest request) =>
+      _fetchWordAudio(request);
 }

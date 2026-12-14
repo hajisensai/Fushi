@@ -21,6 +21,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot '..\..\tool\native_atomic.ps1')
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outDir = Join-Path $scriptDir "prebuilt\windows-x64"
 $artifacts = @("fushi_shell_thumbs.dll", "fushi_shell_thumbs_host.exe")
@@ -38,7 +39,7 @@ New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 foreach ($name in $artifacts) {
     $built = Join-Path $scriptDir "target\$Target\release\$name"
     if (-not (Test-Path $built)) { throw "缺少构建产物 $built" }
-    Copy-Item $built (Join-Path $outDir $name) -Force
+    Install-NativeArtifact -Source $built -Destination (Join-Path $outDir $name)
     Write-Host ("==> Built: {0} ({1:N0} bytes)" -f (Join-Path $outDir $name), (Get-Item $built).Length)
 }
 
@@ -47,7 +48,7 @@ if ($InstallDirectory -ne "") {
         throw "InstallDirectory does not exist: $InstallDirectory"
     }
     foreach ($name in $artifacts) {
-        Copy-Item (Join-Path $outDir $name) (Join-Path $InstallDirectory $name) -Force
+        Install-NativeArtifact -Source (Join-Path $outDir $name) -Destination (Join-Path $InstallDirectory $name)
     }
     Write-Host "==> Installed into $InstallDirectory"
 }

@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_sessions.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
@@ -36,6 +36,9 @@ class _FakeLibrary extends ChangeNotifier implements AiAgentSessionLibrary {
   String? currentSessionId;
 
   bool _running = false;
+
+  @override
+  bool get sending => false;
 
   @override
   bool get running => _running;
@@ -143,9 +146,6 @@ void main() {
   ThemeData theme({required bool apple}) => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
-    designSystem: apple
-        ? FushiDesignSystem.cupertino
-        : FushiDesignSystem.material,
     glass: FushiGlassMaterial.off,
     glassDesign: apple,
   );

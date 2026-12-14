@@ -1,6 +1,14 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/fushi_cli/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// The tracking sites besides Bangumi (AniList, MangaBaka, ...) are tracking
 /// plugins only (docs/specs/2026-11-10-tracking-plugins.md). The app and the
@@ -39,13 +47,11 @@ void main() {
       '../packages/fushi_server/lib',
       '../packages/fushi_cli/lib',
     ]) {
-      final Directory dir = Directory(root);
-      if (!dir.existsSync()) continue;
-      for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      if (!Directory(root).existsSync()) continue;
+      for (final SourceFile entity in dartSourcesUnder(root)) {
         scanned++;
-        if (siteImport.hasMatch(entity.readAsStringSync())) {
-          offenders.add(entity.path.replaceAll(r'\', '/'));
+        if (siteImport.hasMatch(entity.text)) {
+          offenders.add(entity.path);
         }
       }
     }

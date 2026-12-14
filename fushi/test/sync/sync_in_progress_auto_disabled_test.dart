@@ -128,7 +128,7 @@ void main() {
           bookKey: 'abc',
           title: 'abc',
           epubPath: '/fake/abc.epub',
-          extractDir: '/fake/abc',
+          extractDir: rootRegistry.toStored('/fake/abc'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,

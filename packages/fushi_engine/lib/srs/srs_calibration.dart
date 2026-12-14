@@ -15,7 +15,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -25,6 +24,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_projections.dart';
 import 'package:fushi_engine/srs/srs_rwkv_service.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 进行到哪一步（进度条文案用）。
 enum SrsCalibrationPhase {
@@ -88,7 +88,7 @@ class SrsCalibrationData {
 }
 
 /// 主 isolate 实际加载的 fushi_fsrs 路径（iOS 静态链接时为 null，子 isolate 按默认规则重新解析）。
-String? srsFsrsLibraryPath() => FushiFsrs.instance?.libraryPath;
+String? srsFsrsLibraryPath() => FushiFsrs.instance.libraryPath;
 
 /// 第 1、2 步（见库注释）。[rwkv] 为 null 或模型没下载时只有 FSRS。[control] 的取消对 FSRS 各折与 RWKV 回放都生效。
 Future<SrsCalibrationData> srsCalibrationData(
@@ -204,7 +204,7 @@ Future<Float32List> _predictInIsolate(
     onProgress?.call(done, total);
   });
   try {
-    return await Isolate.run<Float32List>(
+    return await runIsolateWithRoots<Float32List>(
       _predictBody(
         items,
         algorithm,
@@ -228,12 +228,7 @@ Float32List Function() _predictBody(
   int cancelAddress,
   int progressAddress,
 ) => () {
-  final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
-    libraryPath: libraryPath,
-  );
-  if (engine == null) {
-    throw const SrsFsrsException('scheduling engine unavailable');
-  }
+  final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
   // 条目太少切不出一段（每段至少一条）：没有留出预测。
   if (items.itemCount < 6) {
     return Float32List(items.itemCount)
@@ -311,7 +306,7 @@ Future<SrsCalibrationReport> srsCalibrationReportInBackground(
   List<String>? scopeCardIds,
   int? fromMs,
   int? toMs,
-}) => Isolate.run<SrsCalibrationReport>(
+}) => runIsolateWithRoots<SrsCalibrationReport>(
   _reportBody(data, fsrsLibraryPath, scopeCardIds, fromMs, toMs),
 );
 
@@ -323,12 +318,7 @@ SrsCalibrationReport Function() _reportBody(
   int? fromMs,
   int? toMs,
 ) => () {
-  final FfiFsrsEngine? engine = FfiFsrsEngine.tryCreate(
-    libraryPath: libraryPath,
-  );
-  if (engine == null) {
-    throw const SrsFsrsException('scheduling engine unavailable');
-  }
+  final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
   return srsCalibrationReport(
     engine,
     data,

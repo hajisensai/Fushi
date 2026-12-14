@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/media/video/web_video_shaders.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -275,13 +276,15 @@ void main() {
     expect(again.length, wanted.length);
   });
 
-  test(
-    'applyWebVideoShaders：按视图 id 拼通道名、方法 setShaders、原样传文本；fork 回 true 才算启用',
-    () async {
-      final List<(String, String, Object?)> calls =
-          <(String, String, Object?)>[];
-      Future<Object?> fake(String channel, String method, Object? args) async {
-        calls.add((channel, method, args));
+  group('applyWebVideoShaders', () {
+    tearDown(() => debugFushiChannelPlatformOverride = null);
+
+    test('Windows：按视图 id 调 fork 的 setShaders、原样传文本；fork 回 true 才算启用', () async {
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
+      final List<(Object, String, Object?)> calls =
+          <(Object, String, Object?)>[];
+      Future<Object?> fake(Object viewId, String method, Object? args) async {
+        calls.add((viewId, method, args));
         return true;
       }
 
@@ -289,7 +292,7 @@ void main() {
         await applyWebVideoShaders(42, <String>['a', 'b'], invoke: fake),
         isTrue,
       );
-      expect(calls.single.$1, '${kWebVideoPlatformViewChannelPrefix}42');
+      expect(calls.single.$1, 42);
       expect(calls.single.$2, kWebVideoSetShadersMethod);
       expect(calls.single.$3, <String>['a', 'b']);
       expect(
@@ -302,11 +305,37 @@ void main() {
         await applyWebVideoShaders(
           7,
           const <String>[],
-          invoke: (String c, String m, Object? a) async => false,
+          invoke: (Object v, String m, Object? a) async => false,
         ),
         isFalse,
         reason: 'fork 回 false（DLL 缺失 / 窗口档）→ false',
       );
-    },
-  );
+    });
+
+    test('没有 fork 的平台按显式判据回 false、不发调用', () async {
+      for (final FushiChannelPlatform p in FushiChannelPlatform.values) {
+        if (p == FushiChannelPlatform.windows) continue;
+        debugFushiChannelPlatformOverride = p;
+        bool called = false;
+        expect(
+          await applyWebVideoShaders(
+            42,
+            <String>['a'],
+            invoke: (Object v, String m, Object? a) async {
+              called = true;
+              return true;
+            },
+          ),
+          isFalse,
+          reason: p.name,
+        );
+        expect(called, isFalse, reason: p.name);
+        expect(
+          () => invokeWebVideoPlatformView<bool>(42, kWebVideoSetShadersMethod),
+          throwsUnsupportedError,
+          reason: '${p.name}：漏判平台直接调是编程错误',
+        );
+      }
+    });
+  });
 }

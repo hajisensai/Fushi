@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
@@ -15,7 +17,7 @@ import '../helpers/source_guard.dart';
 /// 从浏览器扩展制的 YouTube 卡照样是动图。
 ///
 /// 本文件钉死两件事：
-/// 1. `mineImmersion` 的 YouTube 段真的把 `_appModel.videoMiningImageMode` 下发给
+/// 1. `mineImmersion` 的 YouTube 段真的把 `_appModel.prefsRepo.videoMiningImageMode` 下发给
 ///    `ImmersionMiningRequest`（源码扫描守卫——`mineImmersion` 内部 `new` 引擎、读
 ///    真 `AppModel`，没有可注入的缝，这是能落地的最强层）；
 /// 2. 这一处透传**单独就有效**，不依赖任何后续改动：服务端 YouTube 请求没有
@@ -143,6 +145,7 @@ void main() {
             compression: MiningMediaCompression.resolve(
               imageTier: 3,
               audioTier: 0,
+              audioFormat: SentenceAudioFormat.aac,
               format: MiningAnimatedFormat.avif,
             ),
             tempDir: tmp.path,
@@ -202,9 +205,9 @@ void main() {
     /// 假阳性；判据只应落在真实代码上。
     String codeOnly(String src) => maskComments(src);
 
-    test('ImmersionMiningRequest 收 _appModel.videoMiningImageMode', () {
+    test('ImmersionMiningRequest 收 _assembly._prefs.videoMiningImageMode', () {
       final String src = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
       ).readAsStringSync();
       final int start = src.indexOf('Future<RemoteMineResult> mineImmersion(');
       expect(start, greaterThan(0), reason: 'mineImmersion 改名了？守卫锚点失效，请同步更新。');
@@ -235,7 +238,7 @@ void main() {
       expect(
         RegExp(
           r'get _videoMiningImageMode =>\s*_view\?\.prefs\.videoMiningImageMode\s*\?\?\s*'
-          r'_appModel\.videoMiningImageMode;',
+          r'_assembly\._prefs\.videoMiningImageMode;',
         ).hasMatch(src),
         isTrue,
         reason: '_videoMiningImageMode 必须读用户偏好（视图或 AppModel），不能写死',
@@ -245,7 +248,7 @@ void main() {
       expect(
         RegExp(
           r'get _videoMiningStillFormat =>\s*_view\?\.prefs\.videoMiningStillFormat\s*\?\?\s*'
-          r'_appModel\.videoMiningStillFormat;',
+          r'_assembly\._prefs\.videoMiningStillFormat;',
         ).hasMatch(src),
         isTrue,
         reason: '_videoMiningStillFormat 必须读用户偏好（视图或 AppModel），不能写死',

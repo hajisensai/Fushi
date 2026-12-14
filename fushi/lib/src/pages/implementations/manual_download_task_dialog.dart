@@ -62,14 +62,14 @@ class _ManualDownloadBackend {
 
 Future<_ManualDownloadBackend> _resolveBackend(AppModel appModel) async {
   final VideoDownloadPipelineService? pipeline =
-      appModel.videoDownloadPipelineService;
+      appModel.downloadCenter.videoDownloadPipelineService;
   if (pipeline == null) return const _ManualDownloadBackend();
   try {
     return _ManualDownloadBackend(
       pipeline: pipeline,
-      target: await appModel.currentVideoDownloadBackendTarget(),
+      target: await appModel.downloadCenter.currentVideoDownloadBackendTarget(),
     );
-  } on Object catch (error) {
+  } on Exception catch (error) {
     return _ManualDownloadBackend(pipeline: pipeline, error: error);
   }
 }
@@ -158,7 +158,7 @@ Future<void> _showManualDownloadTaskDialogWith({
   // 远端只收磁链（`_canSubmit` 的远端分支拒绝 `.torrent`）：带种子进来时不走
   // 「仅远端」捷径，否则开出来的框一个都提交不了；照常引导配本机后端。
   if (!resolved.usable && remoteTarget != null && torrentPaths.isEmpty) {
-    final List<MediaSourceRow> sources = await appModel
+    final List<MediaSourceRow> sources = await appModel.downloadCenter
         .getManagedVideoDownloadSources();
     if (!context.mounted) return;
     await adaptiveModalSheet<bool>(
@@ -202,7 +202,7 @@ Future<void> _showManualDownloadTaskDialogWith({
   }
   final VideoDownloadPipelineService pipeline = resolved.pipeline!;
   final VideoDownloadBackendTarget target = resolved.target!;
-  final List<MediaSourceRow> sources = await appModel
+  final List<MediaSourceRow> sources = await appModel.downloadCenter
       .getManagedVideoDownloadSources();
   if (!context.mounted) return;
   // 宽屏居中 M3E 面板（圆角 28、图标 hero 头部），窄屏底部 sheet。

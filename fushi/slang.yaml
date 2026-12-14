@@ -1,6 +1,8 @@
 base_locale: en
 fallback_strategy: base_locale
-input_directory: lib/i18n
+# 入库的真相源是 i18n_src/<域>/<语言>.json（tool/i18n_source.dart）；tool/gen_i18n.dart
+# 先把它们合成每种语言一份整体表写进 .dart_tool/fushi_i18n/（不入库），slang 读那里。
+input_directory: .dart_tool/fushi_i18n
 input_file_pattern: .i18n.json
 output_directory: lib/i18n
 output_file_name: strings.g.dart

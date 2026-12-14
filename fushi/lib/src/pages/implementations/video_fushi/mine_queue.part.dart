@@ -12,7 +12,7 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
     final Directory support = await AppPaths.supportRootDirectory();
     return VideoMineQueue(
       db: appModel.database,
-      root: Directory(p.join(support.path, VideoMineQueue.dirName)),
+      root: Directory(AppStorageArea.videoMineQueue.pathUnder(support.path)),
     );
   }
 
@@ -20,11 +20,11 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
   /// （smoke / widget 测试没有 AppModel）直接当 0。
   Future<void> _refreshStagedMineCount() async {
     // 网页档的待制卡是 web_mine_queue（等内置档重放），不是看完再制卡的暂存。
-    if (_webMode) {
-      final int pending = await _webMineQueue.pendingCount(_activeBookUid);
-      if (mounted) _stagedMineCount.value = pending;
-      return;
-    }
+    await _driver.refreshStagedMineCount();
+  }
+
+  /// 本机播放器的待制卡暂存数。
+  Future<void> _refreshPlayerStagedMineCount() async {
     try {
       final VideoMineQueue queue = await _videoMineQueue();
       final int count = await queue.openCount(_activeBookUid);
@@ -130,12 +130,12 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
     );
     if (_stagedMineCount.value == 0 && inFlight.isEmpty) return;
     // 网页档的角标数是重放队列（留给内置档），退页不提交任何东西。
-    if (_webMode) return;
+    if (!_driver.commitsStagedMinesOnExit) return;
     final String bookUid = _activeBookUid;
     final BaseAnkiRepository repo;
     try {
       repo = _providerContainer.read(ankiRepositoryProvider);
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       // 不静默：这里失败 = 这批待制卡本次没写（行还在，下次进页可写）。dispose 不能
       // 因此中断，所以记日志后返回。
       ErrorLogService.instance.log('mineVideoCard.flushStaged', error, stack);
@@ -208,9 +208,11 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
             if (inFlight == 0 && staged == 0) return const SizedBox.shrink();
             final ColorScheme cs = _videoChromeColorScheme(context);
             final Color textColor = _osdTextColor(cs);
-            final String label = staged > 0
-                ? t.video_mine_queue_badge(count: staged)
-                : t.video_mine_in_progress(count: inFlight);
+            // 网页档的角标是重放队列：点一下逐句重放落卡。「画质优先」档的帧截不到，重放要换到
+            // 可截图的「制卡优先」——就是这里的提示（拍板 cbKi3PN0G7-r2）。
+            final String label = staged == 0
+                ? t.video_mine_in_progress(count: inFlight)
+                : _driver.stagedMineBadge(staged);
             return _followTopChrome(
               (BuildContext context, double top) => Align(
                 alignment: Alignment.topRight,
@@ -226,9 +228,7 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
                       onTap: staged > 0
                           ? () => unawaited(
                               // 网页档：切到可捕获的内置档逐句重放落卡。
-                              _webMode
-                                  ? _runWebMineQueue()
-                                  : _openVideoMineQueue(),
+                              _driver.openStagedMines(),
                             )
                           : null,
                       child: Padding(

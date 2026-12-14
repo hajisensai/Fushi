@@ -30,6 +30,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/platform/desktop/windows_process_query.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -314,23 +315,6 @@ bool _hasEnvProxy(Map<String, String> environment) =>
       return lower == 'https_proxy' || lower == 'http_proxy';
     });
 
-/// 移动端（Android）的系统代理读取器，由宿主经平台通道装配
-/// （[installPlatformSystemProxyReader]）。
-///
-/// 纯 Dart 引擎读不到移动端的系统代理：Android 的 Wi-Fi「代理：手动」只进
-/// `ConnectivityManager` / JVM 系统属性，Dart `HttpClient` 不认它。不装这个读取器，
-/// 自动模式在 Android 上恒为 DIRECT——WebView（走系统代理）能打开 YouTube，而同一台
-/// 设备上 Dart 侧的 YouTube 解析、刮削、字幕下载一律直连超时。
-Future<Map<String, String>> Function()? _platformSystemProxyReader;
-
-/// 宿主装配移动端系统代理读取器（返回 `findProxyFromEnvironment` 用的 environment
-/// 片段：`https_proxy` / `http_proxy` / `no_proxy`）。桌面三平台有原生读取，不调用它。
-void installPlatformSystemProxyReader(
-  Future<Map<String, String>> Function()? reader,
-) {
-  _platformSystemProxyReader = reader;
-}
-
 /// 纯函数：Android `ProxyInfo`（host / port / exclusionList）→ environment 片段。
 ///
 /// host 为空或 port 不在 1..65535 → 空 map（= 系统没配代理）。`exclusionList` 是
@@ -362,13 +346,17 @@ Map<String, String> androidSystemProxyEnvironment({
 }
 
 /// 按平台读 GUI 系统代理（Windows 注册表 / macOS scutil / Linux gsettings /
-/// 移动端经 [installPlatformSystemProxyReader] 装配的平台通道）。读不到返回空 map。
+/// 移动端经宿主装配的平台通道，[EngineHostBindings.platformSystemProxyReader]）。读不到返回空 map。
+///
+/// 移动端的读取器为什么要宿主给：Android 的 Wi-Fi「代理：手动」只进 `ConnectivityManager` / JVM
+/// 系统属性，Dart `HttpClient` 不认它。没接这个槽位，自动模式在 Android 上恒为 DIRECT——WebView
+/// （走系统代理）能打开 YouTube，而同一台设备上 Dart 侧的 YouTube 解析、刮削、字幕下载一律直连超时。
 Future<Map<String, String>> resolveSystemProxyEnvironment() async {
   if (Platform.isWindows) return readWindowsSystemProxyEnvironmentSync();
   if (Platform.isMacOS) return resolveMacSystemProxyEnvironment();
   if (Platform.isLinux) return resolveLinuxSystemProxyEnvironment();
-  final Future<Map<String, String>> Function()? reader =
-      _platformSystemProxyReader;
+  final PlatformSystemProxyReader? reader =
+      engineHostBindings.platformSystemProxyReader.valueOrNull;
   if (reader == null) return const <String, String>{};
   try {
     return await reader();

@@ -17,7 +17,7 @@ abstract final class MihonRuntimeFactory {
   static MihonRuntime create(Directory dataDirectory) {
     if (Platform.isAndroid) return AndroidMihonRuntime();
     if (usesDesktopSidecar) {
-      return DesktopMihonRuntime(dataDirectory: dataDirectory);
+      return DesktopMihonRuntime(runtimeDirectory: dataDirectory);
     }
     throw const MihonRuntimeException(
       'UNSUPPORTED_PLATFORM',

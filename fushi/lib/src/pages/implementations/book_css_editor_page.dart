@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 
 class BookCssEditorPage extends ConsumerStatefulWidget {
   const BookCssEditorPage({super.key, required this.extractDir});
@@ -52,7 +53,7 @@ class _BookCssEditorPageState extends ConsumerState<BookCssEditorPage>
       final row = await ref
           .read(appProvider)
           .database
-          .getEpubBookByExtractDir(widget.extractDir);
+          .getEpubBookByExtractDir(rootRegistry.toStored(widget.extractDir));
       final String? uid = row?.uid;
       if (mounted) _bookUid = (uid == null || uid.isEmpty) ? null : uid;
     } catch (_) {

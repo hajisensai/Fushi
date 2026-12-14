@@ -19,14 +19,15 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show parseContract;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/srs/srs_backup_merge.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart'
-    show srsCacheConfigFor, srsProfileHasUserData;
+    show srsCacheConfig, srsProfileHasUserData;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 清单条目名。
 const String kSrsBackupManifestEntry = 'srs/manifest.json';
@@ -225,7 +226,7 @@ Future<SrsBackupBundleManifest?> srsExportBackupStreams({
   final List<(String, String)> plain = <(String, String)>[
     for (final SrsBackupProfile pr in withData) (pr.uid, pr.name),
   ];
-  final List<Map<String, Object?>> raw = await Isolate.run(
+  final List<Map<String, Object?>> raw = await runIsolateWithRoots(
     () => _exportStreams(address, lib, plain, outDir),
     debugName: 'srs-backup-export',
   );
@@ -233,25 +234,32 @@ Future<SrsBackupBundleManifest?> srsExportBackupStreams({
   return SrsBackupBundleManifest(
     exportedAt: nowMs,
     units: <SrsBackupUnit>[
+      // 导出 isolate 交回的内核回包是契约数据：整份在一个 parseContract 里解，形状不符是编程错误。
       for (final Map<String, Object?> u in raw)
-        SrsBackupUnit(
-          n: u['n']! as int,
-          profiles: <SrsBackupProfile>[
-            for (final (String, String) pr
-                in (u['profiles']! as List<Object?>).cast<(String, String)>())
-              SrsBackupProfile(uid: pr.$1, name: pr.$2),
-          ],
-          collection: u['collection']! as String,
-          dir: u['dir']! as String,
-          salts: (u['salts']! as List<Object?>),
-          peers: (u['peers'] as List<Object?>?) ?? const <Object?>[],
-          counts:
-              (u['counts'] as Map?)?.cast<String, Object?>() ??
-              const <String, Object?>{},
+        parseContract(
+          'srs backup export unit',
+          u,
+          (Object? reply) => _unitOf(reply! as Map<String, Object?>),
         ),
     ],
   );
 }
+
+SrsBackupUnit _unitOf(Map<String, Object?> u) => SrsBackupUnit(
+  n: u['n']! as int,
+  profiles: <SrsBackupProfile>[
+    for (final (String, String) pr
+        in (u['profiles']! as List<Object?>).cast<(String, String)>())
+      SrsBackupProfile(uid: pr.$1, name: pr.$2),
+  ],
+  collection: u['collection']! as String,
+  dir: u['dir']! as String,
+  salts: u['salts']! as List<Object?>,
+  peers: (u['peers'] as List<Object?>?) ?? const <Object?>[],
+  counts:
+      (u['counts'] as Map?)?.cast<String, Object?>() ??
+      const <String, Object?>{},
+);
 
 /// [srsExportBackupStreams] 的后台一半：同一个集合只导一次（G9-5 关联过的几个 profile 共用一个集合）。
 List<Map<String, Object?>> _exportStreams(
@@ -267,8 +275,7 @@ List<Map<String, Object?>> _exportStreams(
   for (final (String uid, String name) in profiles) {
     final Map<String, Object?> info;
     try {
-      info = core.sync2(<String, Object?>{
-        'op': 'collection_info',
+      info = core.sync2(SrsKernelOp.collectionInfo, <String, Object?>{
         'profile': uid,
       }).map;
     } on SrsProfileUnboundException {
@@ -281,11 +288,10 @@ List<Map<String, Object?>> _exportStreams(
       continue;
     }
     final int n = out.length;
-    final Map<String, Object?> r = core.sync2(<String, Object?>{
-      'op': 'export',
-      'profile': uid,
-      'path': p.join(outDir, '$n.bin'),
-    }).map;
+    final Map<String, Object?> r = core.sync2(
+      SrsKernelOp.exportOp,
+      <String, Object?>{'profile': uid, 'path': p.join(outDir, '$n.bin')},
+    ).map;
     final Map<String, Object?> unit = <String, Object?>{
       'n': n,
       'profiles': <Object?>[(uid, name)],
@@ -367,10 +373,14 @@ Future<SrsBackupLanded> srsLandBackupUnit({
   required int nowMs,
   bool preflight = false,
 }) {
+  final SrsKernelOp op = switch (file) {
+    SrsBackupStreamFile() => SrsKernelOp.importOp,
+    SrsBackupLegacyDbFile() ||
+    SrsBackupLegacyEventsFile() => SrsKernelOp.legacyBackupImport,
+  };
   final Map<String, Object?> request = switch (file) {
     SrsBackupStreamFile(:final String path, :final SrsBackupUnit unit) =>
       <String, Object?>{
-        'op': 'import',
         'profile': targetUid,
         'now': nowMs,
         'path': path,
@@ -384,14 +394,13 @@ Future<SrsBackupLanded> srsLandBackupUnit({
       :final String backupProfile,
     ) =>
       <String, Object?>{
-        'op': 'legacy_backup_import',
         'profile': targetUid,
         'now': nowMs,
         'source': 'db',
         'path': path,
         'scratch': scratch,
         'backupProfile': backupProfile,
-        'caches': srsCacheConfigFor(backupProfile),
+        'caches': srsCacheConfig(),
         'confirmed': confirmed,
         'preflight': preflight,
       },
@@ -401,23 +410,22 @@ Future<SrsBackupLanded> srsLandBackupUnit({
       :final String backupProfile,
     ) =>
       <String, Object?>{
-        'op': 'legacy_backup_import',
         'profile': targetUid,
         'now': nowMs,
         'source': 'events',
         'path': path,
         'scratch': scratch,
         'backupProfile': backupProfile,
-        'caches': srsCacheConfigFor(backupProfile),
+        'caches': srsCacheConfig(),
         'confirmed': confirmed,
         'preflight': preflight,
       },
   };
   final int address = core.address;
   final String? lib = core.libraryPath;
-  return Isolate.run(
+  return runIsolateWithRoots(
     () => SrsBackupLanded(
-      SrsCore.fromAddress(address, libraryPath: lib).sync2(request).map,
+      SrsCore.fromAddress(address, libraryPath: lib).sync2(op, request).map,
     ),
     debugName: 'srs-backup-land',
   );

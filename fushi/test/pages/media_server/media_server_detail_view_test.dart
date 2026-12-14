@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_sessio
 import 'package:fushi/i18n/strings.g.dart';
 
 import 'fake_media_server_browser.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 剧详情：季 tab 切换重拉集；点集时播放请求的 members 是当前季**已加载的全部集**、
 /// index 是点中的下标；单季不显示季 tab；电影详情「播放」直接播。
@@ -49,16 +50,18 @@ void main() {
 
   Widget harness(MediaServerItem item, {String? initialSeasonId}) {
     return TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: MediaServerDetailView(
-            session: MediaServerSession(
-              browser: browser,
-              play: (BuildContext _, MediaServerPlayRequest request) =>
-                  played.add(request),
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaServerDetailView(
+              session: MediaServerSession(
+                browser: browser,
+                play: (BuildContext _, MediaServerPlayRequest request) =>
+                    played.add(request),
+              ),
+              item: item,
+              initialSeasonId: initialSeasonId,
             ),
-            item: item,
-            initialSeasonId: initialSeasonId,
           ),
         ),
       ),
@@ -352,17 +355,19 @@ void main() {
     final Completer<void> playerClosed = Completer<void>();
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: MediaServerDetailView(
-              session: MediaServerSession(
-                browser: browser,
-                play: (BuildContext _, MediaServerPlayRequest request) {
-                  played.add(request);
-                  return playerClosed.future;
-                },
+        child: withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: MediaServerDetailView(
+                session: MediaServerSession(
+                  browser: browser,
+                  play: (BuildContext _, MediaServerPlayRequest request) {
+                    played.add(request);
+                    return playerClosed.future;
+                  },
+                ),
+                item: series,
               ),
-              item: series,
             ),
           ),
         ),

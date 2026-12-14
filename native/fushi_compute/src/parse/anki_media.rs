@@ -376,13 +376,14 @@ pub unsafe extern "C" fn ffc_parse_anki_matcher_new(
     count: usize,
     out: *mut *mut MediaNameMatcher,
 ) -> i32 {
-    if out.is_null() || offsets.is_null() || (units_len > 0 && units.is_null()) {
-        return status::NULL_ARGUMENT;
-    }
-    if count >= u32::MAX as usize {
-        return status::INVALID_ARGUMENT;
-    }
     guard(|| {
+        if out.is_null() || offsets.is_null() || (units_len > 0 && units.is_null()) {
+            return status::NULL_ARGUMENT;
+        }
+        if count >= u32::MAX as usize {
+            return status::INVALID_ARGUMENT;
+        }
+
         let units = slice_or_empty(units, units_len);
         let offsets = std::slice::from_raw_parts(offsets, count + 1);
         let mut names = Vec::with_capacity(count);
@@ -429,16 +430,17 @@ pub unsafe extern "C" fn ffc_parse_anki_names_in(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if matcher.is_null()
-        || text_offsets.is_null()
-        || group_offsets.is_null()
-        || out_ptr.is_null()
-        || out_len.is_null()
-        || (units_len > 0 && units.is_null())
-    {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if matcher.is_null()
+            || text_offsets.is_null()
+            || group_offsets.is_null()
+            || out_ptr.is_null()
+            || out_len.is_null()
+            || (units_len > 0 && units.is_null())
+        {
+            return status::NULL_ARGUMENT;
+        }
+
         let matcher = &*matcher;
         let units = slice_or_empty(units, units_len);
         let text_offsets = std::slice::from_raw_parts(text_offsets, text_count + 1);
@@ -484,10 +486,11 @@ pub unsafe extern "C" fn ffc_parse_anki_names_in(
 /// `len > 0` 时 `units` 可读写 `len` 个 u16。
 #[no_mangle]
 pub unsafe extern "C" fn ffc_parse_anki_lower_utf16(units: *mut u16, len: usize) -> i32 {
-    if len > 0 && units.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if len > 0 && units.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         if len == 0 {
             return status::OK;
         }
@@ -587,7 +590,7 @@ mod tests {
             .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
         assert_eq!(words, vec![0, 2, 2, 3, 1, 0, 1]);
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let bad = [0u64, 5];
         let rc = unsafe {
             ffc_parse_anki_names_in(

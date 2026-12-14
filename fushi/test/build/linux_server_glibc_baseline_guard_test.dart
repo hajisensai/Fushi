@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 ///
 /// bundle 里除 glibc 外全是静态链 / 随包的，构建机的 glibc 就是产物的最低要求。
 /// ubuntu-latest 换到 26.04 后 `libfushi_compute.so` 要 GLIBC_2.43，而 README 写
-/// glibc ≥ 2.35，Debian 13（2.41）上 `serve` 直接抛 `FushiComputeUnavailableError`。
+/// glibc ≥ 2.35，Debian 13（2.41）上 `serve` 直接抛 `NativeLibraryUnavailableError`。
 ///
 /// * `.github/scripts/check_glibc_baseline.sh` 的 `GLIBC_BASELINE` == README 里
 ///   `glibc ≥ x.y` 的 x.y（脚本运行时也核一次，这里是不用等 CI 的静态面）；

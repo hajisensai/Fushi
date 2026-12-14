@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -51,8 +52,7 @@ class _Ops {
       context,
       SrsCtlDeps(
         store: () async => store,
-        moduleEnabled: () => true,
-        changed: () => changed++,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => true),
       ),
     );
     catalog = buildAppOpCatalog(context, buildDomainOpRoutes(context));
@@ -61,7 +61,6 @@ class _Ops {
 
   late final OpCatalog catalog;
   late final OpInvoker invoker;
-  int changed = 0;
 
   Future<(Object?, OpUndoRecord)> run(
     String id,
@@ -312,7 +311,11 @@ void main() {
 
     test('合并 → 撤销 → 拆开：被吸收的复活、补的字段与标签写回、复习历史各归各', () async {
       final String keep = await _addNote(store, '雪', 'ゆき');
-      final String other = await _addNote(store, '雪', 'ゆき', sentence: '雪が降る');
+      // 合并建议只认两台设备并发制的同词笔记（BUG-6135）：另一条在另一台设备上离线建。
+      final String other = await srsOnPeerDevice(
+        store,
+        (SrsDbStore peer) => _addNote(peer, '雪', 'ゆき', sentence: '雪が降る'),
+      );
       await store.updateNote(other, tags: <String>['jlpt']);
       final String keepCard = (await store.cardsOfNote(keep)).first.id;
       final String otherCard = (await store.cardsOfNote(other)).first.id;
@@ -402,7 +405,10 @@ void main() {
       final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore();
       addTearDown(db.close);
       final String a = await _addNote(store, '雨', 'あめ');
-      final String b = await _addNote(store, '雨', 'あめ');
+      final String b = await srsOnPeerDevice(
+        store,
+        (SrsDbStore peer) => _addNote(peer, '雨', 'あめ'),
+      );
       final _Ops ops = _Ops(store);
       final (Object? _, OpUndoRecord record) = await ops.run(
         'srs.duplicates.dismiss',

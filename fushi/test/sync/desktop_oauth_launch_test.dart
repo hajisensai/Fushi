@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/desktop_oauth.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-2120：桌面 loopback 授权必须把链接句柄交给观察者，且句柄的动作与信号各自真的
 /// 落到流程上：观察者拿到的 URL 与浏览器实际被拉起的逐字节一致、句柄在浏览器拉起**之前**
@@ -250,9 +251,7 @@ void main() {
             return buildAuthUrl(r);
           },
         );
-        for (int i = 0; i < 50 && seen == null; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
+        await untilReal(() => seen != null, what: 'seen != null');
         expect(seen, isNotNull, reason: '未显式传 onLaunched 时应落到观察者');
         await hitCallback(redirectUri, 'code=ok');
         return (await flow).code;

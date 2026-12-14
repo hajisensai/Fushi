@@ -45,7 +45,6 @@ void main() {
         'empty': false,
         'earliestDay': today,
         'firstDay': today - 29,
-        'retrievabilityAvailable': true,
         'todayStats': <Object?>[
           count,
           0,
@@ -96,7 +95,6 @@ void main() {
         'sources': <Object?>[],
         'todayByDeck': todayByDeck,
         'learningDueAts': <int>[],
-        'reviewsNextDay': 0,
       },
       range: SrsStatsRange.month,
       nowMs: 0,

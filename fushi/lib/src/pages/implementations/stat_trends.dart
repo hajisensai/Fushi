@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
-import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 
 /// 趋势聚合的粒度：日 / 周 / 月。阅读统计与视频统计共用。
 enum StatTrendGranularity { daily, weekly, monthly }
@@ -90,9 +90,12 @@ String monthKey(String dateKey) {
 /// [daily] 是按日期升序的 StatDayData（reading_statistics_page 的 _dailyData /
 /// video 的 agg.daily 都已是升序 30 天）。空桶（chars==0 && ms==0）也保留以呈现
 /// 完整时间轴。结果按 bucketKey 升序。
+///
+/// 周桶从 [calendar]（所看配置的统计历法）的周起始日起。
 List<StatTrendPoint> aggregateTrend(
   List<StatDayData> daily,
   StatTrendGranularity granularity,
+  StatCalendar calendar,
 ) {
   if (granularity == StatTrendGranularity.daily) {
     return daily
@@ -111,14 +114,14 @@ List<StatTrendPoint> aggregateTrend(
   final List<String> order = <String>[];
   for (final StatDayData d in daily) {
     final String key = granularity == StatTrendGranularity.weekly
-        ? StatWindow.weekStartOf(d.dateKey)
+        ? calendar.weekStartOf(d.dateKey)
         : monthKey(d.dateKey);
     final StatTrendPoint? existing = buckets[key];
     if (existing == null) {
       order.add(key);
       buckets[key] = StatTrendPoint(
         bucketKey: key,
-        label: _trendLabel(key, granularity),
+        label: _trendLabel(key, granularity, calendar),
         chars: d.chars,
         ms: d.ms,
       );
@@ -135,12 +138,16 @@ List<StatTrendPoint> aggregateTrend(
   return order.map((String k) => buckets[k]!).toList();
 }
 
-/// 周/月桶的横轴短标签。周键是该周第一天的 dateKey（[StatWindow.weekStartOf]，
+/// 周/月桶的横轴短标签。周键是该周第一天的 dateKey（[StatCalendar.weekStartOf]，
 /// 与「本周」/ 热力图同一个周起始日）：周一起时取 ISO 周号 `W25`（周一起的自然周
 /// 恰是 ISO 周），其余起始日没有通行周号，取第一天 `MM-DD`。月键 `2026-06` 取 `06`。
-String _trendLabel(String bucketKey, StatTrendGranularity granularity) {
+String _trendLabel(
+  String bucketKey,
+  StatTrendGranularity granularity,
+  StatCalendar calendar,
+) {
   if (granularity == StatTrendGranularity.weekly) {
-    if (StatWindow.weekStartDay == DateTime.monday) {
+    if (calendar.weekStartDay == DateTime.monday) {
       final String iso = isoWeekKey(bucketKey);
       final int idx = iso.indexOf('W');
       return idx >= 0 ? iso.substring(idx) : iso;

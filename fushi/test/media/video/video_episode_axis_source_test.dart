@@ -49,6 +49,8 @@ StudyClock _clock() {
   int seq = 0;
   return StudyClock(
     database: db,
+    calendar: () =>
+        const StatCalendar(dayResetHour: 0, weekStartDay: DateTime.monday),
     mediaKind: kActivityMediaVideo,
     mediaKey: 'ep',
     title: 'BOCCHI',

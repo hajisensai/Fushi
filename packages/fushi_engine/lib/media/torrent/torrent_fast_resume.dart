@@ -9,10 +9,17 @@
 ///
 /// 只做字节级拼接：定位顶层字典里 `save_path` 的值区间、替换那一段，其余字节
 /// 原样保留（不重新编码整份字典，libtorrent 的其它字段一个字节都不动）。
+///
+/// 挪动下载根的入口只有一套改写办法（[rebaseFastResumeDirectory]）：app 的数据根迁移 /
+/// 沙箱重定位 / 散书合并，服务端的布局步骤 `d2/layout_server` 与整机备份还原到另一个
+/// `data_dir`，都调它。
 library;
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:fushi_engine/foundation/engine_log.dart';
 
 /// resume 目录名（`<documents>/anime_downloads/<这个>`），app 侧派生内置引擎
 /// resume 目录与数据根迁移改写 resume 时共用。
@@ -57,6 +64,93 @@ Uint8List? rebaseFastResumeSavePath(
     ..add(encoded)
     ..add(Uint8List.sublistView(bytes, span.end));
   return out.toBytes();
+}
+
+/// 把 [resumeDirectory] 下每个内置引擎 resume 文件（扩展名
+/// [kEmbeddedTorrentFastResumeExtension]）里的 `save_path` 按 [rebase] 改写。
+///
+/// [rebase] 对作用域外的路径（用户自选的外部下载根、已改写过的新路径）必须返回原值：
+/// 那样的文件原样跳过，所以对同一目录重复调用是空操作（可重入）。不是合法 resume 的文件
+/// （libtorrent 本来也加载不了）原样跳过；目录不存在 = 什么都不改。
+///
+/// 先在内存里算好全部新字节，再逐个「写临时文件 → 同目录原子替换」；中途写失败就把已替换的
+/// 文件写回原字节再抛出——要么全改、要么全不改。返回值可在后续步骤失败时
+/// [FastResumeRebase.revert]。
+///
+/// 调用方必须保证引擎没有开着这个目录（否则引擎之后的落盘会把旧路径写回来）。
+Future<FastResumeRebase> rebaseFastResumeDirectory(
+  String resumeDirectory,
+  String Function(String savePath) rebase,
+) async {
+  final Directory dir = Directory(resumeDirectory);
+  if (!dir.existsSync()) return const FastResumeRebase._(<_FastResumeFile>[]);
+  final List<_FastResumeFile> pending = <_FastResumeFile>[];
+  for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
+    if (entity is! File ||
+        !entity.path.endsWith(kEmbeddedTorrentFastResumeExtension)) {
+      continue;
+    }
+    final Uint8List original = entity.readAsBytesSync();
+    final Uint8List? rebased = rebaseFastResumeSavePath(original, rebase);
+    if (rebased == null) continue;
+    pending.add(_FastResumeFile(entity, original, rebased));
+  }
+  final List<_FastResumeFile> written = <_FastResumeFile>[];
+  try {
+    for (final _FastResumeFile file in pending) {
+      _replaceFileBytes(file.file, file.rebased);
+      written.add(file);
+    }
+  } catch (_) {
+    await FastResumeRebase._(written).revert();
+    rethrow;
+  }
+  return FastResumeRebase._(written);
+}
+
+/// 一次 [rebaseFastResumeDirectory] 落盘的文件清单（BUG-3541），供后续步骤失败时写回原字节。
+final class FastResumeRebase {
+  const FastResumeRebase._(this._files);
+
+  final List<_FastResumeFile> _files;
+
+  /// 本次真正改写了的 resume 文件数。
+  int get rewrittenCount => _files.length;
+
+  /// 把改写过的文件写回原字节（尽力而为：单个文件写不回不影响其它，记日志）。
+  Future<void> revert() async {
+    for (final _FastResumeFile file in _files) {
+      try {
+        _replaceFileBytes(file.file, file.original);
+      } on FileSystemException catch (e, st) {
+        engineLog.log(
+          'rebaseFastResumeDirectory.revert ${file.file.path}',
+          e,
+          st,
+        );
+      }
+    }
+  }
+}
+
+final class _FastResumeFile {
+  const _FastResumeFile(this.file, this.original, this.rebased);
+
+  final File file;
+  final Uint8List original;
+  final Uint8List rebased;
+}
+
+/// 写临时文件再原子替换（同目录 rename），不留半截 resume。
+void _replaceFileBytes(File file, Uint8List bytes) {
+  final File temp = File('${file.path}.rebase-tmp');
+  try {
+    temp.writeAsBytesSync(bytes, flush: true);
+    temp.renameSync(file.path);
+  } catch (_) {
+    if (temp.existsSync()) temp.deleteSync();
+    rethrow;
+  }
 }
 
 class _SavePathSpan {

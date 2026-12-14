@@ -4,14 +4,17 @@
 // 内存库 + 确定性假排程内核；widget 测试里没有 WebView，卡面换成纯文本实现并记下每次的 face。
 // 数据库读写一律放 tester.runAsync（fake zone 里 await 真异步会挂死）。
 
+import 'dart:io';
+
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
@@ -28,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 class _SilentAudio implements SrsCardAudioOutput {
   @override
@@ -97,6 +101,7 @@ Future<void> _pumpReview(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel app = SrsTestAppModel();
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -117,7 +122,6 @@ Future<void> _pumpReview(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: false,
           ),
@@ -139,14 +143,14 @@ Future<void> _unmount(WidgetTester tester) async {
 ProviderContainer _container(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(SrsReviewPage)));
 
-/// 同步拉入了变更（与 runtime 的 `bumpPulledRevision` 同一条路径）。
-void _bumpPulled(WidgetTester tester) => SrsRevisionOrigin().bumpPulled(
-  _container(tester).read(srsRevisionProvider.notifier),
-);
+/// 同步拉入了变更（库发的事件，来源 pulled）。
+void _bumpPulled(WidgetTester tester) => _container(tester)
+    .read(srsStoreChangeFeedProvider.notifier)
+    .debugEmit(const SrsStoreChange.everything(SrsChangeOrigin.pulled));
 
 /// 本机别处写入（操作目录 / AI、压在上面的页面）后发的信号。
 void _bumpLocal(WidgetTester tester) =>
-    _container(tester).read(srsRevisionProvider.notifier).state++;
+    _container(tester).read(srsStoreChangeFeedProvider.notifier).debugEmit();
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -411,16 +415,76 @@ void main() {
     await _unmount(tester);
   });
 
+  // 应用内反馈 LAk5vHGWUe：「复习完」以前只在库变化时重查，过一会儿自己到期的卡（RWKV 间隔守卫只差时间、学习卡
+  // 进入 20 分钟提前窗口）要退出再进才看得到。现在按排队给的 wakeIn 定时重排，到点亮出入口，排程不变。
+  testWidgets('复习完时学习卡过一会儿才进入提前窗口：到点自己亮出入口，不自动出卡', (WidgetTester tester) async {
+    final SrsTestClock clock = SrsTestClock();
+    final (FushiDatabase db, SrsDbStore store) = (await tester.runAsync(
+      () => openSrsTestStore(clock: clock),
+    ))!;
+    addTearDown(() => tester.runAsync(db.close));
+    await tester.runAsync(
+      () => store.editFields(
+        SrsEntityKind.deck,
+        store.defaultDeckId,
+        <String, Object?>{
+          SrsFieldKeys.deckAlgorithm: <String, Object?>{
+            'alg': SrsAlgorithm.fsrs6.wire,
+            'auto': false,
+          },
+          SrsFieldKeys.deckSteps: <String, Object?>{
+            'learn': <double>[30],
+            'relearn': <double>[30],
+          },
+        },
+      ),
+    );
+    await _addLapis(tester, store, '食べる');
+    final String card = (await tester.runAsync(
+      () => store.cardIdsInDecks(<String>{store.defaultDeckId}),
+    ))!.single;
+    // 新卡按「重来」：进 30 分钟的学习步，离进入 20 分钟提前窗口还有 10 分钟。
+    await tester.runAsync(() => store.answer(card, 1));
+    final List<SrsCardFace> faces = <SrsCardFace>[];
+    await _pumpReview(
+      tester,
+      store: () async => store,
+      faces: faces,
+      deckId: store.defaultDeckId,
+    );
+    expect(find.byKey(finishedKey), findsOneWidget);
+    expect(find.byKey(moreDueKey), findsNothing);
+
+    clock.advance(const Duration(minutes: 9));
+    await tester.pump(const Duration(minutes: 9));
+    await _settle(tester);
+    expect(find.byKey(moreDueKey), findsNothing, reason: '还没到点');
+
+    clock.advance(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    await _settle(tester);
+    expect(find.byKey(finishedKey), findsOneWidget, reason: '不自动把卡塞到用户眼前');
+    expect(find.byKey(moreDueKey), findsOneWidget, reason: '到点自己重排，亮出「继续」');
+    expect(faces.where((SrsCardFace f) => f.cardId.isNotEmpty), isEmpty);
+
+    await tester.tap(find.byKey(moreDueKey));
+    await _settle(tester);
+    expect(find.byKey(finishedKey), findsNothing);
+    expect(faces.last.cardId, card);
+    await _unmount(tester);
+  });
+
   group('readSrsStore：打开失败原样抛出', () {
     testWidgets('复习页：打开失败显示真实错误（可重试），不报「排程内核不可用」', (WidgetTester tester) async {
       await _pumpReview(
         tester,
-        store: () => Future<SrsDbStore?>.error(StateError('srs.db corrupt')),
+        store: () => Future<SrsDbStore?>.error(
+          const FileSystemException('srs.db corrupt'),
+        ),
         faces: <SrsCardFace>[],
         deckId: 'deck',
       );
       expect(find.textContaining('srs.db corrupt'), findsOneWidget);
-      expect(find.text(t.srs_engine_unavailable), findsNothing);
       expect(
         find.byKey(const ValueKey<String>('srs-review-load-retry')),
         findsOneWidget,
@@ -439,7 +503,9 @@ void main() {
             ProviderScope(
               overrides: <Override>[
                 srsStoreProvider.overrideWith(
-                  (Ref ref) => Future<SrsDbStore?>.error(StateError('boom')),
+                  (Ref ref) => Future<SrsDbStore?>.error(
+                    const FileSystemException('boom'),
+                  ),
                 ),
               ],
               child: Consumer(
@@ -474,11 +540,7 @@ void main() {
       );
       unawaited(
         requireSrsCtlStore(
-          SrsCtlDeps(
-            store: () => readSrsStore(failing),
-            moduleEnabled: () => true,
-            changed: () {},
-          ),
+          SrsCtlDeps(store: () => readSrsStore(failing), gates: OpGates.fake()),
         ).then((_) {}, onError: (Object e) => ctlError = e),
       );
       unawaited(
@@ -490,8 +552,12 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(readError, isA<StateError>());
-      expect(ctlError, isA<StateError>(), reason: '操作目录的失败结果是真实错误，不是「复习库还没就绪」');
+      expect(readError, isA<FileSystemException>());
+      expect(
+        ctlError,
+        isA<FileSystemException>(),
+        reason: '操作目录的失败结果是真实错误，不是「复习库还没就绪」',
+      );
       expect(ctlError, isNot(isA<CtlFailure>()));
       expect(absentRead, isTrue);
       expect(none, isNull);

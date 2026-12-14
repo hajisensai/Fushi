@@ -2,621 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-// ---------------------------------------------------------------------------
-// 最小词法扫描：把注释（可选：字符串字面量）替换成**等长空白**
-// ---------------------------------------------------------------------------
-//
-// 为什么必须「等长」而不是「删掉」：所有守卫都用 indexOf/substring 在源码上切片。
-// 只要掩码后长度与换行位置与原文逐字节一致，就能在掩码串上算下标、回原串上取子串。
-// 删除式剥离（`replaceAll(..., '')`）做不到这点，切片会整体错位。
-//
-// 为什么必须词法扫描而不是「按行看开头 + 引号数量启发式」：
-// - `/* needle */` 既不以 `//` 开头也不以 `*` 开头，行式规则一概放行 ⇒ 要求型断言
-//   （isTrue）可以被「把断言字面量塞进块注释」骗绿；
-// - 「含引号的行整行放行」是用「可能漏剪」换「可能误剪」的权宜之计，
-//   `final u = 'https://x/a'; // Fnv1a` 会把注释里的 Fnv1a 当命中；
-// - 三引号多行串（全仓 27 个 .dart 在用，lib/src/reader/ 注入 JS/CSS 占 6 个）里的
-//   花括号会把 methodBody 的配对扫描当场带偏。
-// 三类洞的成因是同一个：没有真的分辨「这个字符处在什么词法状态里」。
+import 'source_mask.dart';
 
-void _emit(StringBuffer out, String c, bool mask) {
-  if (!mask) {
-    out.write(c);
-  } else {
-    out.write(c == '\n' ? '\n' : ' ');
-  }
-}
-
-final RegExp _identifierChar = RegExp(r'[A-Za-z0-9_$]');
-
-/// 扫一段字符串字面量，从开引号处 [i] 起，返回闭引号之后的下标。
-///
-/// 认得：单/双引号、三引号多行串、`r` 前缀原始串、反斜杠转义、`${...}` 插值
-/// （插值内部是真代码，可能再含引号与花括号，按深度配对跳过）。
-///
-/// [tripleSpans] 非空时，把每个**三引号串的内容区间** `[起, 止)` 追加进去（不含引号
-/// 本身）。这是 [maskCommentsAndScriptLines] 用来定位「内嵌 JS/CSS 语料」的唯一依据：
-/// 本仓把大段脚本放在三引号串里，而单引号串里放的多半是 URL 之类的普通常量，两者
-/// 必须区别对待，否则 `'https://x'` 会被 JS 词法器当成 `https:` + 行注释砍掉。
-int _scanStringLiteral(
-  String src,
-  int i,
-  StringBuffer out, {
-  required bool mask,
-  required bool raw,
-  List<List<int>>? tripleSpans,
-}) {
-  final int n = src.length;
-  final String quote = src[i];
-  final bool triple = i + 2 < n && src[i + 1] == quote && src[i + 2] == quote;
-  final int quoteLen = triple ? 3 : 1;
-  for (int k = 0; k < quoteLen; k++) {
-    _emit(out, quote, mask);
-  }
-  i += quoteLen;
-  final int contentStart = i;
-  while (i < n) {
-    final String c = src[i];
-    if (!raw && c == r'\' && i + 1 < n) {
-      _emit(out, c, mask);
-      _emit(out, src[i + 1], mask);
-      i += 2;
-      continue;
-    }
-    if (!triple && c == '\n') {
-      // 单行串没闭合（源码本就不该出现）：就地收口，绝不把文件剩余部分吞成串。
-      out.write('\n');
-      return i + 1;
-    }
-    if (c == quote) {
-      if (!triple) {
-        _emit(out, c, mask);
-        return i + 1;
-      }
-      if (i + 2 < n && src[i + 1] == quote && src[i + 2] == quote) {
-        for (int k = 0; k < 3; k++) {
-          _emit(out, quote, mask);
-        }
-        tripleSpans?.add(<int>[contentStart, i]);
-        return i + 3;
-      }
-    }
-    if (!raw && c == r'$' && i + 1 < n && src[i + 1] == '{') {
-      _emit(out, c, mask);
-      _emit(out, '{', mask);
-      i += 2;
-      int depth = 1;
-      while (i < n && depth > 0) {
-        final String d = src[i];
-        if (d == "'" || d == '"') {
-          i = _scanStringLiteral(
-            src,
-            i,
-            out,
-            mask: mask,
-            raw: false,
-            tripleSpans: tripleSpans,
-          );
-          continue;
-        }
-        if (d == '{') depth++;
-        if (d == '}') depth--;
-        _emit(out, d, mask);
-        i++;
-      }
-      continue;
-    }
-    _emit(out, c, mask);
-    i++;
-  }
-  return i;
-}
-
-String _mask(
-  String source, {
-  required bool lineComments,
-  required bool stringLiterals,
-  required bool maskStringContent,
-  bool nestedBlockComments = true,
-  List<List<int>>? tripleSpans,
-}) {
-  final StringBuffer out = StringBuffer();
-  final int n = source.length;
-  int i = 0;
-  while (i < n) {
-    final String c = source[i];
-    if (lineComments && c == '/' && i + 1 < n && source[i + 1] == '/') {
-      while (i < n && source[i] != '\n') {
-        out.write(' ');
-        i++;
-      }
-      continue;
-    }
-    if (c == '/' && i + 1 < n && source[i + 1] == '*') {
-      // Dart 的块注释**可嵌套**，按深度收口；CSS / JS 的**不嵌套**，首个 `*/` 就收口。
-      // 拿 Dart 规则去扫 CSS 会在「注释掉一段本身含注释的规则」时把文件剩余部分整段
-      // 吞掉（深度永远回不到 0）——那之后所有断言都对着空串跑，静默全绿。
-      int depth = 0;
-      while (i < n) {
-        if (nestedBlockComments &&
-            source[i] == '/' &&
-            i + 1 < n &&
-            source[i + 1] == '*') {
-          depth++;
-          out.write('  ');
-          i += 2;
-          continue;
-        }
-        if (!nestedBlockComments && depth == 0) {
-          depth = 1;
-          out.write('  ');
-          i += 2;
-          continue;
-        }
-        if (source[i] == '*' && i + 1 < n && source[i + 1] == '/') {
-          depth--;
-          out.write('  ');
-          i += 2;
-          if (depth <= 0) break;
-          continue;
-        }
-        out.write(source[i] == '\n' ? '\n' : ' ');
-        i++;
-      }
-      continue;
-    }
-    if (stringLiterals) {
-      if (c == "'" || c == '"') {
-        i = _scanStringLiteral(
-          source,
-          i,
-          out,
-          mask: maskStringContent,
-          raw: false,
-          tripleSpans: tripleSpans,
-        );
-        continue;
-      }
-      if ((c == 'r' || c == 'R') &&
-          i + 1 < n &&
-          (source[i + 1] == "'" || source[i + 1] == '"') &&
-          (i == 0 || !_identifierChar.hasMatch(source[i - 1]))) {
-        _emit(out, c, maskStringContent);
-        i = _scanStringLiteral(
-          source,
-          i + 1,
-          out,
-          mask: maskStringContent,
-          raw: true,
-          tripleSpans: tripleSpans,
-        );
-        continue;
-      }
-    }
-    out.write(c);
-    i++;
-  }
-  return out.toString();
-}
-
-/// 把 Dart / C++ / JS 源码里的 `//` 行注释与 `/* */` 块注释换成等长空白，
-/// **字符串字面量原样保留**（`'https://x'` 里的 `//` 不会被当注释）。
-///
-/// 长度与换行位置与 [source] 逐字节一致，可直接拿掩码串的下标回原串切片。
-String maskComments(String source) => _mask(
-  source,
-  lineComments: true,
-  stringLiterals: true,
-  maskStringContent: false,
-);
-
-/// 把注释掩掉后折叠全部空白，供必须跨 `dart format` 换行匹配的源码守卫使用。
-///
-/// 不能让消费端直接对原源码 `replaceAll(RegExp(r'\s+'), '')`：那会把注释里的
-/// needle 一并折进语料，删掉真实实现、只留同文字注释时仍然假绿。
-String compactCode(String source) =>
-    maskComments(source).replaceAll(RegExp(r'\s+'), '');
-
-/// 同 [maskComments]，并把字符串字面量的内容也换成空白。
-///
-/// 用于花括号 / 圆括号配对这类**结构**扫描：串里的花括号（尤其是三引号里注入的
-/// JS/CSS）不再参与配对。
-String maskCommentsAndStrings(String source) => _mask(
-  source,
-  lineComments: true,
-  stringLiterals: true,
-  maskStringContent: true,
-);
-
-/// CSS 版：只剥 `/* */`（CSS 没有 `//` 注释，也不按 Dart 规则解析引号）。
-/// CSS 的块注释**不嵌套**，首个 `*/` 收口。同样等长，可直接拿下标回原串切片。
-String maskCssComments(String source) => _mask(
-  source,
-  lineComments: false,
-  stringLiterals: false,
-  maskStringContent: false,
-  nestedBlockComments: false,
-);
-
-/// HTML 版：把 `<!-- ... -->` 换成等长空白。
-///
-/// 为什么不能用 `replaceAll(RegExp(r'<!--.*?-->'), '')`：删除式剥离会让后续
-/// `indexOf` 的下标与原文错位，「meta 是否出现在第一个 script 之前」这类**位置**断言
-/// 就只能在删除后的串里自洽，一旦还要回原串取证就全错。等长掩码没有这个问题。
-String maskHtmlComments(String source) {
-  final StringBuffer out = StringBuffer();
-  final int n = source.length;
-  int i = 0;
-  while (i < n) {
-    if (source.startsWith('<!--', i)) {
-      final int end = source.indexOf('-->', i + 4);
-      final int stop = end < 0 ? n : end + 3;
-      for (int k = i; k < stop; k++) {
-        out.write(source[k] == '\n' ? '\n' : ' ');
-      }
-      i = stop;
-      continue;
-    }
-    out.write(source[i]);
-    i++;
-  }
-  return out.toString();
-}
-
-/// `#` 行注释版（Makefile / CMake / shell / YAML / *.properties）：把 `#` 到行尾
-/// 换成**等长空白**。
-///
-/// 为什么需要单独一个：[maskComments] 只认 `//` 与 `/* */`，构建脚本里的 `#` 注释
-/// 一律原样留下——`isFalse` 型断言（「这里不许再出现 media-kit 的旧产物名」）会被
-/// 注释里的说明文字直接判红，而 `isTrue` 型断言会被注释里的同名字面量骗绿。
-///
-/// 为什么要跟引号状态：recipe 行里有 `sed 's/#x/y/'` 这类**引号内**的 `#`，
-/// 无脑掩到行尾会把半条命令抹成空白，要求型断言随之凭空变红。误报比漏报危险，
-/// 所以这里宁可漏掉引号内的注释，也不误剪命令。`\#`（转义的字面 `#`，Make 里表示
-/// 真的井号）同样不算注释起点。
-///
-/// 引号状态**逐行重置**：构建脚本里跨行的引号极少，而一个漏配的引号若能传染到文件
-/// 剩余部分，就会把后面所有内容当成串——那正是「静默全绿」的经典成因。
-String maskHashComments(String source) {
-  final StringBuffer out = StringBuffer();
-  String quote = '';
-  for (int i = 0; i < source.length; i++) {
-    final String c = source[i];
-    if (c == '\n') {
-      out.write('\n');
-      quote = '';
-      continue;
-    }
-    if (quote.isEmpty && (c == "'" || c == '"')) {
-      quote = c;
-    } else if (quote == c) {
-      quote = '';
-    } else if (quote.isEmpty && c == '#' && (i == 0 || source[i - 1] != r'\')) {
-      while (i < source.length && source[i] != '\n') {
-        out.write(' ');
-        i++;
-      }
-      i--; // 行末的 \n 留给下一轮；for 的 ++ 会把 i 抬回换行符上。
-      continue;
-    }
-    out.write(c);
-  }
-  return out.toString();
-}
-
-// ---------------------------------------------------------------------------
-// JS 词法掩码
-// ---------------------------------------------------------------------------
-//
-// 为什么 Dart 那套掩码扫 JS 会出错：JS 多了两种 Dart 没有的词法状态，而它们都能
-// 藏住 `/`：
-// - **模板串** `` `a ${b} c` ``：反引号在 Dart 里不是引号，[maskComments] 会把
-//   模板串里的 `//` 当行注释砍掉（假红），或把 `'` 当串起点后一路错到文件尾；
-// - **正则字面量** `/^https?:\/\//i`：里面就写着 `//`。按 Dart 规则扫，`/` 后面的
-//   `/` 触发行注释，从这里到行尾整段被抹掉——被守的代码凭空消失，要求型断言变红、
-//   禁止型断言变假绿。`str.split('/')` 这类除号/正则歧义同理。
-//
-// 所以 JS 语料必须用 JS 的词法器。下面这套认：`//`、`/* */`（JS 不嵌套）、
-// `'` / `"` 串、模板串（含 `${}` 里的真代码）、正则字面量（含 `[...]` 字符类里
-// 不收口的 `/`）。仍然**等长**，下标可回原串切片。
-
-/// 正则字面量前**允许**出现的字符。JS 里 `/` 是正则还是除号只能靠前一个有意义
-/// token 判定：这些之后必然是「求值起点」，`/` 只能是正则开头。
-///
-/// `)` 与 `]` 有意不在表里（`(a+b)/2`、`arr[0]/2` 是除法）；`}` 在表里，因为语句块
-/// 收口后跟正则是常见写法，而「对象字面量除以某数」在真实代码里不存在。
-const String _kJsRegexAllowedAfter = r'(,=:[!&|?{};+-*%^~<>';
-
-/// 这些关键字之后的 `/` 也只能是正则。
-const Set<String> _kJsRegexAllowedKeywords = <String>{
-  'return',
-  'typeof',
-  'instanceof',
-  'in',
-  'of',
-  'new',
-  'delete',
-  'void',
-  'throw',
-  'do',
-  'else',
-  'yield',
-  'await',
-  'case',
-};
-
-/// 从 [i]（一个 `/`）起试着扫一条正则字面量，返回**标志位之后**的下标；
-/// 不是合法正则（跨行未收口 / 空正则）返回 -1。
-///
-/// 先试扫再决定，避免「进了正则状态才发现不对」需要回退 [StringBuffer]。
-int _jsRegexEnd(String src, int i) {
-  final int n = src.length;
-  int j = i + 1;
-  if (j < n && (src[j] == '/' || src[j] == '*')) return -1; // 是注释不是正则。
-  bool inClass = false;
-  while (j < n) {
-    final String c = src[j];
-    if (c == '\n') return -1; // 正则不能跨行 ⇒ 这个 `/` 是除号或别的东西。
-    if (c == r'\') {
-      j += 2;
-      continue;
-    }
-    if (c == '[') inClass = true;
-    if (c == ']') inClass = false;
-    if (c == '/' && !inClass) {
-      j++;
-      while (j < n && _identifierChar.hasMatch(src[j])) {
-        j++; // 标志位 gimsuy。
-      }
-      return j;
-    }
-    j++;
-  }
-  return -1;
-}
-
-/// JS 词法掩码器。
-///
-/// 用类而不是一串嵌套闭包，是因为「代码 → 模板串 → `${}` 里又是代码」必须**互相
-/// 递归**：插值里可以再写注释、正则、模板串。第一版把插值当成「按花括号深度跳过」
-/// 的哑循环，结果 `${f(/* x */ 1)}` 里的注释掩不掉——单测当场抓到。
-class _JsMasker {
-  _JsMasker(this.src, {required this.maskLiteralContent});
-
-  final String src;
-  final bool maskLiteralContent;
-  final StringBuffer out = StringBuffer();
-
-  /// 最近一个有意义字符与它所在的标识符。注释是透明的，不更新这两个。
-  String _lastChar = '';
-  String _lastWord = '';
-
-  int get _n => src.length;
-
-  void _note(String c) {
-    if (c.trim().isEmpty) return;
-    if (_identifierChar.hasMatch(c)) {
-      _lastWord = _identifierChar.hasMatch(_lastChar) ? '$_lastWord$c' : c;
-    } else {
-      _lastWord = '';
-    }
-    _lastChar = c;
-  }
-
-  /// 刚吐出一个「值」（串 / 模板 / 正则）：其后的 `/` 必然是除号。
-  void _noteValue(String c) {
-    _lastChar = c;
-    _lastWord = '';
-  }
-
-  bool get _regexAllowed {
-    if (_lastChar.isEmpty) return true;
-    if (_identifierChar.hasMatch(_lastChar)) {
-      return _kJsRegexAllowedKeywords.contains(_lastWord);
-    }
-    return _kJsRegexAllowedAfter.contains(_lastChar);
-  }
-
-  /// 是注释就整段掩成等长空白并返回注释后的下标；不是返回 -1。
-  int _scanComment(int i) {
-    if (i + 1 >= _n || src[i] != '/') return -1;
-    if (src[i + 1] == '/') {
-      int j = i;
-      while (j < _n && src[j] != '\n') {
-        out.write(' ');
-        j++;
-      }
-      return j;
-    }
-    if (src[i + 1] == '*') {
-      // JS 的块注释**不嵌套**：首个 `*/` 就收口（写成嵌套是语法错）。
-      out.write('  ');
-      int j = i + 2;
-      while (j < _n) {
-        if (src[j] == '*' && j + 1 < _n && src[j + 1] == '/') {
-          out.write('  ');
-          return j + 2;
-        }
-        out.write(src[j] == '\n' ? '\n' : ' ');
-        j++;
-      }
-      return j;
-    }
-    return -1;
-  }
-
-  /// 扫 `'` / `"` 串：JS 的单双引号串不跨行（`\` 续行按转义吃掉）。
-  int _scanQuoted(int i) {
-    final String quote = src[i];
-    _emit(out, quote, maskLiteralContent);
-    int j = i + 1;
-    while (j < _n) {
-      final String c = src[j];
-      if (c == r'\' && j + 1 < _n) {
-        _emit(out, c, maskLiteralContent);
-        _emit(out, src[j + 1], maskLiteralContent);
-        j += 2;
-        continue;
-      }
-      if (c == '\n') {
-        out.write('\n');
-        return j + 1; // 未闭合：就地收口，绝不吞掉文件剩余部分。
-      }
-      _emit(out, c, maskLiteralContent);
-      j++;
-      if (c == quote) return j;
-    }
-    return j;
-  }
-
-  /// 扫模板串。`${}` 里是**真代码**，交回 [_scanCode] 递归处理。
-  int _scanTemplate(int i) {
-    _emit(out, '`', maskLiteralContent);
-    int j = i + 1;
-    while (j < _n) {
-      final String c = src[j];
-      if (c == r'\' && j + 1 < _n) {
-        _emit(out, c, maskLiteralContent);
-        _emit(out, src[j + 1], maskLiteralContent);
-        j += 2;
-        continue;
-      }
-      if (c == '`') {
-        _emit(out, c, maskLiteralContent);
-        return j + 1;
-      }
-      if (c == r'$' && j + 1 < _n && src[j + 1] == '{') {
-        _emit(out, c, maskLiteralContent);
-        _emit(out, '{', maskLiteralContent);
-        j = _scanCode(j + 2, stopAtCloseBrace: true);
-        if (j < _n && src[j] == '}') {
-          _emit(out, '}', maskLiteralContent);
-          j++;
-        }
-        continue;
-      }
-      _emit(out, c, maskLiteralContent);
-      j++;
-    }
-    return j;
-  }
-
-  /// 扫一段代码，直到源码末尾；[stopAtCloseBrace] 时在**多余的** `}` 处停下
-  /// 并把它留给调用方（模板插值的收口）。
-  int _scanCode(int i, {required bool stopAtCloseBrace}) {
-    int depth = 0;
-    while (i < _n) {
-      final String c = src[i];
-      final int afterComment = _scanComment(i);
-      if (afterComment >= 0) {
-        i = afterComment;
-        continue;
-      }
-      if (c == '/' && _regexAllowed) {
-        final int end = _jsRegexEnd(src, i);
-        if (end > 0) {
-          for (int k = i; k < end; k++) {
-            _emit(out, src[k], maskLiteralContent);
-          }
-          i = end;
-          _noteValue('/');
-          continue;
-        }
-      }
-      if (c == "'" || c == '"') {
-        i = _scanQuoted(i);
-        _noteValue(c);
-        continue;
-      }
-      if (c == '`') {
-        i = _scanTemplate(i);
-        _noteValue('`');
-        continue;
-      }
-      if (c == '}') {
-        if (stopAtCloseBrace && depth == 0) return i;
-        depth--;
-      }
-      if (c == '{') depth++;
-      out.write(c);
-      _note(c);
-      i++;
-    }
-    return i;
-  }
-
-  String run() {
-    _scanCode(0, stopAtCloseBrace: false);
-    return out.toString();
-  }
-}
-
-String _maskJs(String source, {required bool maskLiteralContent}) =>
-    _JsMasker(source, maskLiteralContent: maskLiteralContent).run();
-
-/// 把 **JS 源码**里的 `//` 行注释与 `/* */` 块注释换成等长空白，串 / 模板串 /
-/// 正则字面量的内容原样保留。
-///
-/// 扫 `.js` 资产（`assets/`、`tools/browser-extension/`、`lib/src/reader/` 注入的
-/// 脚本）的守卫一律用它，别用 [maskComments]——后者不认模板串与正则字面量，
-/// `/^https?:\/\//i` 会被当成「除号 + 行注释」，从正则处到行尾整段凭空消失。
-String maskJsComments(String source) =>
-    _maskJs(source, maskLiteralContent: false);
-
-/// 同 [maskJsComments]，并把串 / 模板串 / 正则的内容也换成空白。
-///
-/// 用于 JS 上的花括号 / 圆括号**结构**扫描（见 [methodBody] 的 [SourceLexicon.js]）：
-/// 串里的花括号不再参与配对。
-String maskJsCommentsAndStrings(String source) =>
-    _maskJs(source, maskLiteralContent: true);
-
-/// 取 [src] 里所有**三引号串的内容区间** `[起, 止)`。
-List<List<int>> _tripleQuotedSpans(String src) {
-  final List<List<int>> spans = <List<int>>[];
-  _mask(
-    src,
-    lineComments: true,
-    stringLiterals: true,
-    maskStringContent: false,
-    tripleSpans: spans,
-  );
-  return spans;
-}
-
-/// [maskComments] 的超集，专供**「Dart 文件里用三引号串装 JS/CSS」**这种语料：
-/// 先按 Dart 词法掩码，再对每个三引号串的内容按 **JS 词法**掩一遍。
-///
-/// 为什么需要它：本仓有一批 Dart 文件把大段 JS/CSS 放在三引号串里
-/// （`reader_fushi/webview.part.dart`、`reader_visual_novel_scripts.dart`、
-/// `reader_content_styles.dart`）。[maskComments] **按设计保留串内容**（这样
-/// `'https://x'` 里的 `//` 才不会被当注释砍掉），代价是串内的 JS/CSS 注释原样留着，
-/// 扫这些语料的守卫会被一条 JS 注释骗绿。
-///
-/// 为什么只对**三引号**串套 JS 词法、不对全文件套：单引号串里放的多半是 URL 之类
-/// 的普通常量，`'https://x'` 交给 JS 词法器会被读成 `https:` + 行注释而砍掉半行。
-/// 三引号串是本仓「这里面是脚本」的事实约定，边界就取在这里。
-///
-/// 相对旧版「整行以 `//` 开头就掩掉」的改进：行尾注释（`foo(); // note`）、块注释
-/// （`/* note */`）现在都掩得掉，而模板串与正则字面量里的 `//` 不再被误砍。为了
-/// 绝不比旧版**放松**，整行 `//` 那一遍仍然保留（取并集）。
-String maskCommentsAndScriptLines(String source) {
-  final List<String> chars = maskComments(source).split('');
-  for (final List<int> span in _tripleQuotedSpans(source)) {
-    final String masked = maskJsComments(source.substring(span[0], span[1]));
-    for (int k = 0; k < masked.length; k++) {
-      // JS 掩码只会把字符变空白，不会引入新内容：原本已被 Dart 掩掉的位置保持空白。
-      if (masked[k] == ' ' || masked[k] == '\n') chars[span[0] + k] = masked[k];
-    }
-  }
-  final List<String> masked = chars.join().split('\n');
-  final List<String> original = source.split('\n');
-  for (int i = 0; i < masked.length; i++) {
-    if (original[i].trimLeft().startsWith('//')) {
-      masked[i] = ' ' * masked[i].length;
-    }
-  }
-  return masked.join('\n');
-}
+export 'source_mask.dart';
 
 // ---------------------------------------------------------------------------
 // 窗口原语
@@ -632,10 +20,13 @@ String maskCommentsAndScriptLines(String source) {
 /// 两种漂移都不是「行为退化」，而是守卫自身塌掉——本仓已因此在 CI 上红过。
 /// [methodBody] 用花括号配对定边界：窗口由源码结构决定，与长度、嵌套无关。
 ///
-/// 三处词法保护：
+/// 四处词法保护：
 /// - 签名在**注释里**首现时不再锚错（先掩码注释再 indexOf）；
 /// - 命名参数 `foo({required int a})` 的左花括号在参数表里，先把参数表圆括号配对掉；
-/// - 方法体里字符串（含三引号 JS/CSS）与注释中的花括号不参与配对。
+/// - 方法体里字符串（含三引号 JS/CSS）与注释中的花括号不参与配对；
+/// - **返回的体里注释已换成等长空白**（字符串原样）：调用方几乎都拿体做 `contains`，
+///   带注释返回时把要求的那一行注释掉（`// _flag = true;`）`contains` 照样命中——
+///   要求型断言被注释喂绿（2026-12 复审 #4778 实测）。体只给代码，不给注释。
 ///
 /// 找不到签名、找不到方法体、括号不配对一律 `fail`，绝不返回空串也绝不返回**邻居的
 /// 实现**——两者都会让后续 `contains` 静默变假（要求型断言假红 / 禁止型断言假绿），
@@ -770,7 +161,8 @@ String methodBody(
       '这是个没有体的声明）：$signature',
     );
   }
-  return src.substring(start, bounds.close + 1);
+  // 体只给代码：注释掩成等长空白（见文件头第四条）。
+  return searchable.substring(start, bounds.close + 1);
 }
 
 /// 按**函数名**取 [src] 里那个函数 / 方法的**实现体**原文；`=> expr;` 与 `{ … }`
@@ -789,11 +181,13 @@ String methodBody(
 ///   是数据（来自另一处解析出的 callee），写不出固定签名文本。
 ///
 /// 返回的是**体本身**：花括号体含 `{}`，箭头体是 `=>` 与 `;` 之间的表达式原文（不含
-/// 两端）。调用方拿它做 [containsIdentifierCall] 之类的可达性判据。
+/// 两端），注释已换成等长空白（同 [methodBody]）。调用方拿它做
+/// [containsIdentifierCall] 之类的可达性判据。
 ///
 /// 收口逻辑与 [methodBody] 共用 [_arrowBodyEnd] / [_balancedBraceEnd]：箭头体的
 /// "深度 0 分号"规则只有一份，不会两处各写一遍再慢慢漂开。
 String? topLevelFunctionBody(String src, String name) {
+  final String code = maskComments(src);
   final String structural = maskCommentsAndStrings(src);
   final RegExp declaration = RegExp(
     r'(?<![A-Za-z0-9_$.])' + RegExp.escape(name) + r'\s*\(',
@@ -819,12 +213,12 @@ String? topLevelFunctionBody(String src, String name) {
         structural[i + 1] == '>') {
       final int semi = _arrowBodyEnd(structural, i + 2);
       if (semi < 0) return null;
-      return src.substring(i + 2, semi);
+      return code.substring(i + 2, semi);
     }
     if (i < structural.length && structural[i] == '{') {
       final int end = _balancedBraceEnd(structural, i);
       if (end < 0) return null;
-      return src.substring(i, end + 1);
+      return code.substring(i, end + 1);
     }
     // 既不是 `=>` 也不是 `{`：这一处是**调用**而不是声明，继续找下一处。
   }
@@ -852,7 +246,7 @@ int _skipAsyncModifier(String structural, int from) {
     if (!structural.startsWith(keyword, i)) continue;
     final int after = i + keyword.length;
     if (after < structural.length &&
-        _identifierChar.hasMatch(structural[after])) {
+        sourceIdentifierChar.hasMatch(structural[after])) {
       continue; // `asyncHelper(` 之类：不是修饰符。
     }
     i = after;
@@ -895,7 +289,7 @@ int _balancedBraceEnd(String structural, int open) {
 ///
 /// **不做「取第 N 处匹配」**：序号是脆的 —— 语料拼接顺序、part 文件改名、再多一份同
 /// 签名监听都会把序号挤歪，而挤歪后守卫照样绿着守错了对象。所以起点必须由调用方用
-/// **语义判据**定（如 [bodyEngineWheelListenerStart] 按块内 `fushiContinuousMode`
+/// **语义判据**定（如 [bodyEngineWheelListenerStart] 按块内 `viewportScrollsNatively()`
 /// 认正文那份），右边界才由本函数用结构配对定。
 ///
 /// 右边界用配对而不是「下一个固定文本」（旧写法 `indexOf('}, {passive:')`）：监听器
@@ -911,8 +305,9 @@ String balancedBlockFrom(
   int? openSearchFrom,
   String what = '结构块',
 }) {
-  if (start < 0 || start > src.length) {
-    fail('$what 的起点下标越界：$start（语料长度 ${src.length}）');
+  _requireSearchStart(src, start, what: '$what 的起点');
+  if (openSearchFrom != null) {
+    _requireSearchStart(src, openSearchFrom, what: '$what 找左花括号的起点');
   }
   final String structural = lexicon == SourceLexicon.js
       ? maskJsCommentsAndStrings(src)
@@ -1073,10 +468,8 @@ class EnclosingCall {
 /// 配对跑在掩码串上，注释与字符串里的括号不参与。方括号 / 花括号忽略不计——它们在
 /// 实参内部总是配平的，跳过后拿到的就是最近一层**调用**括号。
 EnclosingCall enclosingCall(String src, int index) {
+  _requireSearchStart(src, index, what: 'enclosingCall 的下标', allowEnd: false);
   final String structural = maskCommentsAndStrings(src);
-  if (index < 0 || index >= structural.length) {
-    fail('enclosingCall 的下标越界：$index');
-  }
   int depth = 0;
   int open = -1;
   for (int i = index - 1; i >= 0; i--) {
@@ -1118,7 +511,7 @@ EnclosingCall enclosingCall(String src, int index) {
   }
   int nameStart = nameEnd;
   while (nameStart > 0 &&
-      (_identifierChar.hasMatch(structural[nameStart - 1]) ||
+      (sourceIdentifierChar.hasMatch(structural[nameStart - 1]) ||
           structural[nameStart - 1] == '.')) {
     nameStart--;
   }
@@ -1154,12 +547,55 @@ EnclosingCall enclosingCall(String src, int index) {
 ///
 /// [anchor] 找不到直接 `fail`，不会像 `indexOf` 返回 -1 那样把 `substring` 变成
 /// RangeError 或把窗口静默锚到文件头。
-EnclosingCall enclosingCallOf(String src, String anchor, {int searchFrom = 0}) {
-  final int index = maskComments(src).indexOf(anchor, searchFrom);
+EnclosingCall enclosingCallOf(
+  String src,
+  String anchor, {
+  int searchFrom = 0,
+}) => enclosingCall(src, anchorIndex(src, anchor, from: searchFrom));
+
+/// [anchor] 在 [src] **代码**里（注释内的同名文本不算）从 [from] 起的首个下标；找不到
+/// 直接 `fail` 并点名锚点。
+///
+/// 带起点下标的 helper（[switchCaseBody] 的 `searchFrom`、[balancedBlockFrom] 的
+/// `start`、[enclosingCall] 的 `index`……）的起点都该从这里取，而不是裸
+/// `src.indexOf(锚点)`：后者在锚点改名后返回 -1，交给 helper 只能报「下标越界」，
+/// 看不出丢的是哪个锚点。helper 自己也统一经 [_requireSearchStart] 兜底越界。
+int anchorIndex(
+  String src,
+  String anchor, {
+  int from = 0,
+  SourceLexicon lexicon = SourceLexicon.dart,
+}) {
+  _requireSearchStart(src, from, what: '找锚点 $anchor 的起点');
+  final String searchable = lexicon == SourceLexicon.js
+      ? maskJsComments(src)
+      : maskComments(src);
+  final int index = searchable.indexOf(anchor, from);
   if (index < 0) {
-    fail('源码中找不到锚点（注释内的同名文本不算）：$anchor');
+    fail('源码中找不到锚点（注释内的同名文本不算；多半已改名或删掉）：$anchor');
   }
-  return enclosingCall(src, index);
+  return index;
+}
+
+/// 带起点下标的 helper 的统一入口校验：[at] 越界（典型是调用方拿 `indexOf(锚点)` 当
+/// 起点、锚点改名后是 -1）直接 `fail`，说清是哪个起点、可能的原因。
+///
+/// 不让越界下标流进 `String.indexOf` / `substring`：那里只会抛 RangeError，看不出
+/// 是哪个锚点丢了。[allowEnd] = 下标可以等于语料长度（`String.indexOf` 的起点允许
+/// 落在末尾，只有 start > length 才抛）；按下标取字符的调用方传 false。
+void _requireSearchStart(
+  String src,
+  int at, {
+  required String what,
+  bool allowEnd = true,
+}) {
+  final int limit = allowEnd ? src.length : src.length - 1;
+  if (at < 0 || at > limit) {
+    fail(
+      '$what越界：$at（语料长度 ${src.length}）。调用方多半拿 indexOf(锚点) 当起点，'
+      '锚点已改名或删掉；改用 anchorIndex(源码, 锚点) 取起点，丢锚点时会点名',
+    );
+  }
 }
 
 /// 取 [src] 里所有以**实参身份**出现的命名参数 `label:` 的实参表达式原文。
@@ -1217,7 +653,7 @@ List<String> namedArgumentValues(String src, String label) {
 /// 用于「某分支必须做某事」的守卫：右边界由下一个同级标签给出，而不是数字窗口。
 /// [searchFrom] 用来把搜索限制在目标 switch 之后（例如先定位到方法签名）。
 ///
-/// 找不到 [caseLabel] 直接 `fail`；找不到后继标签时退到 [src] 末尾（switch 是最后
+/// [searchFrom] 越界（典型是锚点 `indexOf` 返回 -1）、找不到 [caseLabel] 都直接 `fail`；找不到后继标签时退到 [src] 末尾（switch 是最后
 /// 一个分支的情形），不会像 `indexOf` 返回 -1 那样让 `substring` 抛 RangeError。
 ///
 /// 标签定位跑在掩码串上：注释里写着同样的 case 标签不会把窗口锚歪。
@@ -1227,6 +663,7 @@ String switchCaseBody(
   int searchFrom = 0,
   List<String> nextLabels = const <String>[],
 }) {
+  _requireSearchStart(src, searchFrom, what: '找 case 标签 $caseLabel 的起点');
   final String searchable = maskComments(src);
   final int start = searchable.indexOf(caseLabel, searchFrom);
   if (start < 0) {
@@ -1248,8 +685,8 @@ String switchCaseBody(
 /// 裸 `indexOf("addEventListener('wheel'")` 会锚到前者，让所有钉正文轴向门控的
 /// 守卫在「实现完全正确」时转红（本函数就是被这条实测打出来的）。
 ///
-/// 判据用**块内是否含 `fushiContinuousMode`**：连续/分页分流是正文那份独有的语义，
-/// 比「取第几个」稳——将来再多一份独立文档的 wheel 监听也不会把锚点挤歪。
+/// 判据用**块内是否问 mode 的策略方法 `viewportScrollsNatively()`**：按 mode 分流是正文
+/// 那份独有的语义，比「取第几个」稳——将来再多一份独立文档的 wheel 监听也不会把锚点挤歪。
 /// 找不到返回 -1，由调用方断言。
 int bodyEngineWheelListenerStart(String source) {
   const String needle = "addEventListener('wheel'";
@@ -1257,7 +694,7 @@ int bodyEngineWheelListenerStart(String source) {
   while (idx >= 0) {
     final int end = source.indexOf('}, {passive:', idx);
     if (end > idx &&
-        source.substring(idx, end).contains('fushiContinuousMode')) {
+        source.substring(idx, end).contains('viewportScrollsNatively()')) {
       return idx;
     }
     idx = source.indexOf(needle, idx + needle.length);

@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -6,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show lookupOverlayHitClaim;
 
-import '../helpers/source_guard.dart' show maskComments;
+import '../helpers/source_corpus.dart';
 
 /// BUG-2633 守卫：查词浮层的悬停探针 `MouseRegion(opaque: false)` 必须由
 /// [lookupOverlayHitClaim] 在**外面**认领命中，否则整个查词 overlay entry 对命中测试
@@ -183,11 +185,9 @@ void main() {
     final RegExp probe = RegExp(r'MouseRegion\(\s*opaque:\s*false');
     final List<String> hosts = <String>[];
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final String code = maskComments(entity.readAsStringSync());
+    // 生成文件（strings.g.dart 等）不会构造 LookupDismissBarrier，不收。
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String code = entity.masked;
       if (!code.contains('LookupDismissBarrier(')) continue;
       hosts.add(entity.path);
       for (final RegExpMatch m in probe.allMatches(code)) {

@@ -29,6 +29,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot '..\..\tool\native_atomic.ps1')
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $buildDir = Join-Path $scriptDir "build"
 $outDir = Join-Path $scriptDir "prebuilt\windows-x64"
@@ -71,7 +72,7 @@ foreach ($dll in $required) {
     if (-not (Test-Path $src)) {
         throw "缺少构建产物 $dll（$src）——检查 vcpkg libtorrent 是否装全"
     }
-    Copy-Item $src (Join-Path $outDir $dll) -Force
+    Install-NativeArtifact -Source $src -Destination (Join-Path $outDir $dll)
     Write-Host "  copied $dll"
 }
 

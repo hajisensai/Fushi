@@ -13,7 +13,14 @@ void main() {
     // 具体 SHA 由 Dependabot 升级，这里只确认镜像 job 仍走钉死的 checkout。
     expect(workflow, matches(RegExp(r'actions/checkout@[0-9a-f]{40} # v')));
     expect(workflow, contains('node --test tool/r2_mirror_plan.test.mjs'));
-    expect(workflow, contains("if: steps.capacity.outputs.allowed == 'true'"));
+    // 上传 / 写台账带显式 success()（ci_step_independence 规则 3：前面任何检查红了都
+    // 不入库），选择条件仍是容量判定。
+    expect(
+      workflow,
+      contains(
+        "if: \${{ success() && steps.capacity.outputs.allowed == 'true' }}",
+      ),
+    );
     expect(workflow, contains('Roll back partial upload on failure'));
     expect(workflow, contains('mirrored-rollback.json'));
     expect(workflow, contains('未知存量当 0'));

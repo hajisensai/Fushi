@@ -2,7 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -28,7 +28,7 @@ void main() {
         textTheme: Typography.material2021().black,
         glass:
             material ??
-            (glass ? FushiGlassMaterial.liquid : FushiGlassMaterial.off),
+            (glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off),
         glassDesign: glass,
       );
 
@@ -85,7 +85,7 @@ void main() {
         (_) => Column(
           children: <Widget>[
             FushiSwitch(value: true, onChanged: (_) {}),
-            FushiSwitch.adaptive(value: false, onChanged: (_) {}),
+            FushiSwitch(value: false, onChanged: (_) {}),
           ],
         ),
         glass: false,
@@ -103,7 +103,7 @@ void main() {
       final List<bool> focusChanges = <bool>[];
       await pumpHost(
         tester,
-        (StateSetter setState) => FushiSwitch.adaptive(
+        (StateSetter setState) => FushiSwitch(
           value: value,
           focusNode: node,
           onFocusChange: focusChanges.add,
@@ -263,13 +263,16 @@ void main() {
       );
       expect(find.byType(RangeSlider), findsNothing);
       expect(find.byType(GlassContainer), findsNothing);
-      final Finder thumbs = find.byWidgetPredicate(
-        (Widget w) =>
-            w is Container &&
-            w.decoration is BoxDecoration &&
-            (w.decoration as BoxDecoration).shape == BoxShape.circle &&
-            (w.decoration as BoxDecoration).color == Colors.white,
-      );
+      // iOS 27 滑块圆钮是 37×24 的白色胶囊（9c99cffa484），不再是正圆：
+      // 认白色实底 + 胶囊圆角（半高）或正圆。
+      final Finder thumbs = find.byWidgetPredicate((Widget w) {
+        if (w is! Container || w.decoration is! BoxDecoration) return false;
+        final BoxDecoration d = w.decoration! as BoxDecoration;
+        if (d.color != Colors.white) return false;
+        if (d.shape == BoxShape.circle) return true;
+        final double? h = w.constraints?.maxHeight;
+        return h != null && d.borderRadius == BorderRadius.circular(h / 2);
+      });
       expect(thumbs, findsNWidgets(2));
 
       // Tab 进第一个拇指（起点），→ 加一格。
@@ -292,6 +295,52 @@ void main() {
       expect(values.end, 10);
       expect(values.start, 3);
     });
+  });
+
+  // 紧约束父级比滑块自身高（视频音量浮层把滑条放进 40 高的行）时，外层
+  // SizedBox(height: m.height) 被撑高、轨道按实际高度画在正中；圆钮也必须按实际
+  // 高度居中，不能按 m.height 算 top（音量浮层把手比轨道高出半个差值）。
+  group('Apple slider thumbs stay centred in a taller tight parent', () {
+    Finder whiteThumbs() => find.byWidgetPredicate((Widget w) {
+      if (w is! Container || w.decoration is! BoxDecoration) return false;
+      final BoxDecoration d = w.decoration! as BoxDecoration;
+      if (d.color != Colors.white) return false;
+      if (d.shape == BoxShape.circle) return true;
+      final double? h = w.constraints?.maxHeight;
+      return h != null && d.borderRadius == BorderRadius.circular(h / 2);
+    });
+
+    for (final bool range in <bool>[false, true]) {
+      testWidgets(range ? 'FushiRangeSlider' : 'FushiSlider', (
+        WidgetTester tester,
+      ) async {
+        await pumpHost(
+          tester,
+          (_) => SizedBox(
+            height: 80,
+            child: range
+                ? FushiRangeSlider(
+                    values: const RangeValues(0.2, 0.8),
+                    onChanged: (_) {},
+                  )
+                : FushiSlider(value: 0.5, onChanged: (_) {}),
+          ),
+          glass: true,
+        );
+        final Rect slider = tester.getRect(
+          find.byType(range ? FushiRangeSlider : FushiAppleSlider),
+        );
+        expect(slider.height, 80, reason: '前提：滑块被紧约束撑到 80 高');
+        final Finder thumbs = whiteThumbs();
+        expect(thumbs, findsNWidgets(range ? 2 : 1));
+        for (final Element e in thumbs.evaluate()) {
+          expect(
+            tester.getRect(find.byWidget(e.widget)).center.dy,
+            closeTo(slider.center.dy, 0.01),
+          );
+        }
+      });
+    }
   });
 
   group('FushiCheckbox', () {
@@ -576,7 +625,7 @@ void main() {
     ) async {
       await pumpHost(
         tester,
-        (_) => FushiSwitchListTile.adaptive(
+        (_) => FushiSwitchListTile(
           value: true,
           onChanged: (_) {},
           title: const Text('Wifi'),
@@ -595,7 +644,7 @@ void main() {
       bool value = false;
       await pumpHost(
         tester,
-        (StateSetter setState) => FushiSwitchListTile.adaptive(
+        (StateSetter setState) => FushiSwitchListTile(
           value: value,
           focusNode: node,
           secondary: const Icon(Icons.wifi),
@@ -756,7 +805,7 @@ void main() {
   // 玻璃设计系统与表面材质正交：毛玻璃档与「降低透明度」（材质 off，玻璃变
   // 实心）下组件族不变，仍是玻璃组件。
   for (final FushiGlassMaterial material in <FushiGlassMaterial>[
-    FushiGlassMaterial.frosted,
+    FushiGlassMaterial.minimal,
     FushiGlassMaterial.off,
   ]) {
     testWidgets('glass design under ${material.name} surfaces stays glass', (

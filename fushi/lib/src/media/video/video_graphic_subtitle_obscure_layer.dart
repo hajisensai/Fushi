@@ -28,6 +28,7 @@ import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -113,7 +114,9 @@ bool graphicSubtitleObscureActive({
 
 class _VideoGraphicSubtitleObscureLayerState
     extends State<VideoGraphicSubtitleObscureLayer>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        StateResourceScope<VideoGraphicSubtitleObscureLayer> {
   bool _hovering = false;
 
   /// 自己抽好的位图时间表（对应 [_regionsFor]）；null = 还没有 / 拿不到。
@@ -149,36 +152,57 @@ class _VideoGraphicSubtitleObscureLayerState
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onControllerChanged);
-    widget.controller.positionMsListenable.addListener(_onPositionChanged);
-    widget.regionTrack?.addListener(_onRegionTrackChanged);
-    widget.touchControlsVisible?.addListener(_onTouchControlsChanged);
+    _bindController();
+    _bindRegionTrack();
+    _bindTouchControls();
     _syncVisibility();
     _syncRegions();
+  }
+
+  // 三组外部监听各占一个槽位：换对象时重挂，上一条自动摘掉；对象为 null 时用空撤销顶掉旧槽位。
+  void _bindController() {
+    final VideoPlayerController controller = widget.controller;
+    listenTo(controller, _onControllerChanged, slot: #controller);
+    listenTo(
+      controller.positionMsListenable,
+      _onPositionChanged,
+      slot: #position,
+    );
+  }
+
+  void _bindRegionTrack() {
+    final Listenable? track = widget.regionTrack;
+    if (track == null) {
+      onTeardown(() {}, slot: #regionTrack);
+      return;
+    }
+    listenTo(track, _onRegionTrackChanged, slot: #regionTrack);
+  }
+
+  void _bindTouchControls() {
+    final Listenable? visible = widget.touchControlsVisible;
+    if (visible == null) {
+      onTeardown(() {}, slot: #touchControls);
+      return;
+    }
+    listenTo(visible, _onTouchControlsChanged, slot: #touchControls);
   }
 
   @override
   void didUpdateWidget(VideoGraphicSubtitleObscureLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onControllerChanged);
-      oldWidget.controller.positionMsListenable.removeListener(
-        _onPositionChanged,
-      );
       unawaited(oldWidget.controller.setGraphicSubtitleVisible(true));
-      widget.controller.addListener(_onControllerChanged);
-      widget.controller.positionMsListenable.addListener(_onPositionChanged);
+      _bindController();
     }
     if (!identical(oldWidget.regionTrack, widget.regionTrack)) {
-      oldWidget.regionTrack?.removeListener(_onRegionTrackChanged);
-      widget.regionTrack?.addListener(_onRegionTrackChanged);
+      _bindRegionTrack();
     }
     if (!identical(
       oldWidget.touchControlsVisible,
       widget.touchControlsVisible,
     )) {
-      oldWidget.touchControlsVisible?.removeListener(_onTouchControlsChanged);
-      widget.touchControlsVisible?.addListener(_onTouchControlsChanged);
+      _bindTouchControls();
     }
     _syncVisibility();
     _syncRegions();
@@ -188,10 +212,6 @@ class _VideoGraphicSubtitleObscureLayerState
   void dispose() {
     _cancelRegionLoad();
     _ticker.dispose();
-    widget.regionTrack?.removeListener(_onRegionTrackChanged);
-    widget.touchControlsVisible?.removeListener(_onTouchControlsChanged);
-    widget.controller.removeListener(_onControllerChanged);
-    widget.controller.positionMsListenable.removeListener(_onPositionChanged);
     // 离开（换页 / 关遮蔽层）时把图形字幕还原成可见，不把「隐藏」留在播放器上。
     unawaited(widget.controller.setGraphicSubtitleVisible(true));
     super.dispose();

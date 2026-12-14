@@ -17,23 +17,23 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'bounded_log.dart';
+import 'dist_plan.dart' show distAnalyzeScopeParent;
 import 'heavy_budget.dart';
+import 'heavy_exit_codes.dart' show kHeavyCallerGoneExit;
+
+export 'heavy_exit_codes.dart'
+    show kHeavyCallerGoneExit, kHeavyIdleExit, kHeavySupersededExit;
 
 /// File name under the heavy state directory.
 const String kHeavyHistoryFile = 'history.jsonl';
 
 /// Past this size the older half is dropped (about 20 000 runs fit).
-const int kHeavyHistoryMaxBytes = 4 * 1024 * 1024;
+const int kHeavyHistoryMaxBytes = kBoundedLogMaxBytes;
 
-/// tool/heavy.dart's exit code (and the history's) for a run cancelled
-/// because whoever started it is gone (heavy_lease.dart HeavyCallerWatch):
-/// it left the queue, never started, or was killed while it ran. Before
-/// 2026-11-20 such runs were admitted anyway and their command died at once
-/// with -1073741502 (0xC0000142), which the history kept as a crash.
-const int kHeavyCallerGoneExit = 78;
-
-/// [HeavyHistoryEntry.via] of the tools that take the lease themselves; a
-/// heavy.dart run writes none.
+/// [HeavyHistoryEntry.via] of the tools that take a local lease themselves;
+/// a heavy.dart run writes none. [kHeavyViaDistLocal] is only in lines the
+/// old dist_test local worker wrote (before 2026-11-30).
 const String kHeavyViaDistLocal = 'dist-local';
 const String kHeavyViaPrePush = 'pre-push';
 const String kHeavyViaFlutterTestFailures = 'flutter_test_failures';
@@ -59,8 +59,10 @@ class HeavyHistoryEntry {
     this.bookMb,
     this.staticMb,
     this.peakMb,
+    this.capMb,
     this.cwd,
     this.via,
+    this.scope,
   });
 
   /// When the run ended.
@@ -89,6 +91,11 @@ class HeavyHistoryEntry {
   final int? staticMb;
   final int? peakMb;
 
+  /// The memory ceiling the run was held to (its Job's limit). A peak at it
+  /// is a run that met the ceiling, not a measurement of what it needs
+  /// ([heavyPastCapMb]). Null in lines before 2026-12-02.
+  final int? capMb;
+
   /// The worktree root the run was for (the lease's worktree lock). Null in
   /// lines written before 2026-11-20 and for a run outside a checkout.
   final String? cwd;
@@ -98,6 +105,14 @@ class HeavyHistoryEntry {
   /// of a booking class: its peak is the whole tool's ([heavyMeasuredBookMb]
   /// leaves it out).
   final String? via;
+
+  /// What part of its kind the run was, for memory: an analyze's scope
+  /// (dist_plan.dart distAnalyzeScope -- the package, or it and the paths
+  /// analyzed); null for the kind as a whole, and in lines before
+  /// 2026-12-02. Runs of different scopes are different booking classes
+  /// ([heavyMeasuredBookMb]): a part of a split analyze takes a fraction of
+  /// the whole run.
+  final String? scope;
 
   /// The booking class this run's peak is a sample of.
   int? get bookingClassMb => staticMb ?? bookMb;
@@ -113,8 +128,10 @@ class HeavyHistoryEntry {
     if (bookMb != null) 'bookMb': bookMb,
     if (staticMb != null) 'staticMb': staticMb,
     if (peakMb != null) 'peakMb': peakMb,
+    if (capMb != null) 'capMb': capMb,
     if (cwd != null) 'cwd': cwd,
     if (via != null) 'via': via,
+    if (scope != null) 'scope': scope,
   };
 
   /// Null for a line that is not an entry (cut off, another format).
@@ -162,8 +179,10 @@ class HeavyHistoryEntry {
       bookMb: book is int ? book : null,
       staticMb: fixed is int ? fixed : null,
       peakMb: peak is int ? peak : null,
+      capMb: j['capMb'] is int ? j['capMb']! as int : null,
       cwd: dir is String ? dir : null,
       via: tool is String ? tool : null,
+      scope: j['scope'] is String ? j['scope']! as String : null,
     );
   }
 }
@@ -177,21 +196,10 @@ void appendHeavyHistory(
 }) {
   try {
     stateDir.createSync(recursive: true);
-    final File file = File('${stateDir.path}/$kHeavyHistoryFile');
-    if (file.existsSync() && file.lengthSync() > maxBytes) {
-      // Keep the newer half, from a line start.
-      final List<String> lines = file.readAsLinesSync();
-      file.writeAsStringSync(
-        '${lines.sublist(lines.length ~/ 2).join('\n')}\n',
-        flush: true,
-      );
-    }
-    // One short write in append mode: lines of runs ending at the same
-    // moment do not interleave.
-    file.writeAsStringSync(
+    appendBoundedLog(
+      File('${stateDir.path}/$kHeavyHistoryFile'),
       '${jsonEncode(entry.toJson())}\n',
-      mode: FileMode.append,
-      flush: true,
+      maxBytes: maxBytes,
     );
   } on FileSystemException {
     // Not writable: the run's own last line still says what it waited.
@@ -259,8 +267,13 @@ List<HeavyHistoryEntry> readHeavyHistory(
 /// same) and keep their ceiling.
 const Set<String> kHeavyMeasuredKinds = <String>{'test', 'analyze'};
 
-/// Fewer measured runs than this in the window: the fixed booking stands.
-const int kHeavyMeasuredMinSamples = 20;
+/// Fewer measured runs than this: the class books its prior (the enclosing
+/// scope's measurement, else the fixed booking). One number for every
+/// booking by measurement, this machine's and the scheduler's for the
+/// other machines (sched_stats.dart schedMeasuredBookMb): 2026-12-02 the
+/// parts of a split analyze, each run once per whole-app analyze, would
+/// have needed weeks to reach the twenty this was.
+const int kHeavyMeasuredMinSamples = 5;
 
 /// Only the newest runs of a class count, and none older than the window.
 const int kHeavyMeasuredMaxSamples = 200;
@@ -270,23 +283,46 @@ const Duration kHeavyMeasuredWindow = Duration(days: 14);
 /// nothing about the class.
 const Duration kHeavyMeasuredMinRun = Duration(seconds: 20);
 
-/// What a run of [kind] whose fixed booking is [staticMb] books when the
-/// [history] holds enough heavy.dart runs of that class on this machine
-/// (lines [HeavyHistoryEntry.via] a tool are not samples): the 95th
-/// percentile of their Job peaks plus a tenth, rounded up to 256 MB, at
-/// least half of [staticMb] and at most the Job ceiling [capMb]. Null (the
-/// fixed booking stands) for other kinds and for a class with fewer than
-/// [kHeavyMeasuredMinSamples] runs since [now] minus [kHeavyMeasuredWindow].
-int? heavyMeasuredBookMb(
+/// What runs book by the [peaks] measured for their class (oldest first):
+/// the 95th percentile of the newest [kHeavyMeasuredMaxSamples] plus a
+/// tenth, rounded up to 256 MB; null with fewer than
+/// [kHeavyMeasuredMinSamples]. The one rule for a measured booking, here
+/// ([heavyMeasuredBookMb]) and on the other machines (sched_stats.dart
+/// schedMeasuredBookMb).
+int? heavyBookFromPeaks(List<int> peaks) {
+  if (peaks.length < kHeavyMeasuredMinSamples) return null;
+  final int from = peaks.length > kHeavyMeasuredMaxSamples
+      ? peaks.length - kHeavyMeasuredMaxSamples
+      : 0;
+  return heavyPadMb(heavyPercentile(peaks.sublist(from), 0.95));
+}
+
+/// [mb] plus a tenth, rounded up to 256 MB: what a measurement books.
+int heavyPadMb(int mb) => ((mb * 11 / 10) / 256).ceil() * 256;
+
+/// The fixed booking that is part of a run's class ([_classRuns]): a
+/// test's (its import-closure bucket and tester count); none for an
+/// analyze, whose class is what it analyzes (its scope) -- 2026-12-02 its
+/// fixed 8 GB went, an analyze books by measurement or its prior.
+int? heavyClassStaticMb(String kind, int? staticMb) =>
+    kind == HeavyKind.analyze.name ? null : staticMb;
+
+/// The runs of [history] that measure the class of [kind] and [scope] on
+/// this machine: heavy.dart runs here (lines [HeavyHistoryEntry.via] a tool
+/// are not samples) of the class, long enough to have compiled anything and
+/// not cut short by their caller, ended in the window before [now], oldest
+/// first. [staticMb] null: the class is the kind and the scope alone (an
+/// analyze: what it analyzes); else also that fixed booking (a test: its
+/// import-closure bucket and tester count).
+List<HeavyHistoryEntry> _classRuns(
   Iterable<HeavyHistoryEntry> history, {
   required String kind,
-  required int staticMb,
-  required int capMb,
+  required String? scope,
+  required int? staticMb,
   required DateTime now,
 }) {
-  if (!kHeavyMeasuredKinds.contains(kind)) return null;
   final DateTime since = now.subtract(kHeavyMeasuredWindow);
-  final List<HeavyHistoryEntry> runs = <HeavyHistoryEntry>[
+  return <HeavyHistoryEntry>[
     for (final HeavyHistoryEntry e in history)
       if (e.where == HeavyRanWhere.here &&
           // Killed part way through when its caller went: a peak of half a
@@ -294,24 +330,152 @@ int? heavyMeasuredBookMb(
           e.exitCode != kHeavyCallerGoneExit &&
           e.via == null &&
           e.kind == kind &&
-          e.bookingClassMb == staticMb &&
+          e.scope == scope &&
+          (staticMb == null || e.bookingClassMb == staticMb) &&
           e.peakMb != null &&
           e.ran >= kHeavyMeasuredMinRun &&
           !e.at.isBefore(since) &&
           e.at.isBefore(now))
         e,
   ]..sort((HeavyHistoryEntry a, HeavyHistoryEntry b) => a.at.compareTo(b.at));
-  if (runs.length < kHeavyMeasuredMinSamples) return null;
-  final int from = runs.length > kHeavyMeasuredMaxSamples
-      ? runs.length - kHeavyMeasuredMaxSamples
-      : 0;
-  final int p95 = heavyPercentile(<int>[
-    for (final HeavyHistoryEntry e in runs.skip(from)) e.peakMb!,
-  ], 0.95);
-  final int padded = ((p95 * 11 / 10) / 256).ceil() * 256;
-  final int floor = staticMb ~/ 2;
+}
+
+/// What a run of [kind] and [scope] (HeavyHistoryEntry.scope) books when
+/// [history] holds enough runs of its class on this machine
+/// ([heavyBookFromPeaks] of their Job peaks), at least half of [staticMb]
+/// when the class has one and at most the Job ceiling [capMb]. Null (the
+/// class books its prior) for other kinds and for a class with fewer than
+/// [kHeavyMeasuredMinSamples] runs. [staticMb]: see [_classRuns].
+int? heavyMeasuredBookMb(
+  Iterable<HeavyHistoryEntry> history, {
+  required String kind,
+  String? scope,
+  required int? staticMb,
+  required int capMb,
+  required DateTime now,
+}) {
+  if (!kHeavyMeasuredKinds.contains(kind)) return null;
+  final int? measured = heavyBookFromPeaks(<int>[
+    for (final HeavyHistoryEntry e in _classRuns(
+      history,
+      kind: kind,
+      scope: scope,
+      staticMb: staticMb,
+      now: now,
+    ))
+      e.peakMb!,
+  ]);
+  if (measured == null) return null;
+  final int floor = staticMb == null ? 0 : staticMb ~/ 2;
   final int ceiling = capMb < floor ? floor : capMb;
-  return padded.clamp(floor, ceiling);
+  return measured.clamp(floor, ceiling);
+}
+
+/// The most a run of the class reached when it met its memory ceiling
+/// ([HeavyHistoryEntry.capMb]) on this machine, in the window; null when
+/// none did. Such a run says the class needs at least that here: the next
+/// run books past it ([heavyLocalBook]) -- the local side of the
+/// scheduler's _pastCap. Lines before 2026-12-05 met the kind's ceiling
+/// (heavy_budget.dart heavyLocalCeilingMb: since then a run is held to
+/// this machine's limit). [staticMb]: see [_classRuns].
+int? heavyPastCapMb(
+  Iterable<HeavyHistoryEntry> history, {
+  required String kind,
+  String? scope,
+  required int? staticMb,
+  required DateTime now,
+}) {
+  int? most;
+  for (final HeavyHistoryEntry e in _classRuns(
+    history,
+    kind: kind,
+    scope: scope,
+    staticMb: staticMb,
+    now: now,
+  )) {
+    final int? cap = e.capMb;
+    final int peak = e.peakMb!;
+    if (cap != null && peak >= cap && peak > (most ?? 0)) most = peak;
+  }
+  return most;
+}
+
+/// What a heavy.dart run books here and the memory ceiling its Job holds
+/// it to ([heavyLocalBook]). [measured]: [bookMb] is a measurement of runs
+/// here (the scheduler checks it against this machine's budget,
+/// sched_model.dart schedBookMbOn); [why]: the line heavy.dart says when
+/// the booking is not the class's fixed one.
+typedef HeavyLocalBook = ({int bookMb, int capMb, bool measured, String? why});
+
+/// What a run of [kind] and [scope] books on this machine, by [history]:
+///
+/// - its class measured ([heavyMeasuredBookMb]): that;
+/// - else its prior: the first enclosing scope measured here (dist_plan.dart
+///   distAnalyzeScopeParent: a part of a split analyze -> the whole
+///   package -> the kind), else the class's fixed booking [staticMb];
+/// - a run of the class met its ceiling here ([heavyPastCapMb]): at least
+///   that plus a tenth. Past the limit the scheduler finds it cannot run
+///   here (sched_policy.dart _memoryLimitBar).
+///
+/// The Job's ceiling is this machine's whole limit [limitMb]
+/// (heavy_budget.dart heavyLocalCeilingMb), the kind's [kindCapMb] only
+/// where that is unknown: a run is held to what this machine could give it
+/// at all, not to its kind's number (BUG-5862).
+///
+/// The same booking rule as the scheduler's for the other machines
+/// (sched_model.dart schedBookMbOn).
+HeavyLocalBook heavyLocalBook(
+  Iterable<HeavyHistoryEntry> history, {
+  required String kind,
+  required String? scope,
+  required int staticMb,
+  required int kindCapMb,
+  required int? limitMb,
+  required DateTime now,
+}) {
+  final int? classMb = heavyClassStaticMb(kind, staticMb);
+  final int? past = heavyPastCapMb(
+    history,
+    kind: kind,
+    scope: scope,
+    staticMb: classMb,
+    now: now,
+  );
+  final int capMb = heavyLocalCeilingMb(kindCapMb: kindCapMb, limitMb: limitMb);
+  int? measuredOf(String? s) => heavyMeasuredBookMb(
+    history,
+    kind: kind,
+    scope: s,
+    staticMb: classMb,
+    capMb: capMb,
+    now: now,
+  );
+  final int? own = measuredOf(scope);
+  int? prior;
+  String? priorScope = scope;
+  while (own == null && prior == null && priorScope != null) {
+    priorScope = distAnalyzeScopeParent(priorScope);
+    prior = measuredOf(priorScope);
+  }
+  final int base = own ?? prior ?? staticMb;
+  final int? floor = past == null ? null : heavyPadMb(past);
+  final int bookMb = floor != null && floor > base ? floor : base;
+  final String? why = past != null
+      ? 'a run of this class met its $past MB ceiling here: books $bookMb '
+            'MB and is held to $capMb MB (heavy.dart --stats)'
+      : own != null && own != staticMb
+      ? 'books $own MB instead of $staticMb MB: what runs of this class '
+            'peaked at here (p95 + 10%, heavy.dart --stats)'
+      : prior != null
+      ? 'books $prior MB: not measured here yet, so what runs of '
+            '${priorScope ?? 'the whole kind'} peaked at here (p95 + 10%)'
+      : null;
+  return (
+    bookMb: bookMb,
+    capMb: capMb,
+    measured: own != null || past != null,
+    why: why,
+  );
 }
 
 /// Nearest-rank percentile [p] (0..1) of [values]; 0 for none.
@@ -429,3 +593,30 @@ String renderHeavyStats(List<HeavyHistoryEntry> all, {required int days}) {
 }
 
 int _sum(List<int> values) => values.fold<int>(0, (int s, int v) => s + v);
+
+/// How many recent runs of one kind here it takes to call their median
+/// typical.
+const int kHeavyTypicalMinRuns = 5;
+
+/// How far back the typical run times look.
+const Duration kHeavyTypicalWindow = Duration(days: 7);
+
+/// The median time a run of each kind held its slot here (kind name ->
+/// duration), from [entries]; a kind with fewer than [kHeavyTypicalMinRuns]
+/// such runs is left out. Runs cancelled because their caller was gone are
+/// not runs of their kind's length. The scheduler's estimate of a local
+/// lease (sched_daemon.dart).
+Map<String, Duration> heavyTypicalRuns(List<HeavyHistoryEntry> entries) {
+  final Map<String, List<int>> byKind = <String, List<int>>{};
+  for (final HeavyHistoryEntry e in entries) {
+    if (e.where != HeavyRanWhere.here || e.exitCode == kHeavyCallerGoneExit) {
+      continue;
+    }
+    (byKind[e.kind] ??= <int>[]).add(e.ran.inMilliseconds);
+  }
+  return <String, Duration>{
+    for (final MapEntry<String, List<int>> k in byKind.entries)
+      if (k.value.length >= kHeavyTypicalMinRuns)
+        k.key: Duration(milliseconds: heavyPercentile(k.value, 0.5)),
+  };
+}

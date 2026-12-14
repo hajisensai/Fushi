@@ -3,8 +3,9 @@ part of '../fushi_sync_server.dart';
 /// 远程更新域（反馈 Pp8XPyve0N）：`GET/POST /api/host/update`。
 ///
 /// 门禁顺序（每一道拒绝都带 `{"error": code}`，client 据此说清原因）：
-///   1. 装配方没接 [FushiSyncServer.hostSelfUpdater] → 404（老 host）；
-///   2. 必须是已配对 peer 的专属 token（共享 token 不收）→ 403 peer_token_required；
+///   1. 装配方没接 [FushiSyncServer.hostSelfUpdater] → 404 `not_available`；
+///   2. 必须是已配对 peer 的专属 token（共享 token 不收）→ 403 `paired_peer_required`；
+///      （这两道声明在端点表上——host_routes.part 的 `_HostFeatures.hostUpdate` 与路由的 `pairedPeer` 门——由表判）
 ///   3. GET：回状态 + 给这个 peer 签一个一次性 nonce；
 ///   4. POST：平台门 → 用户开关 → nonce 核销 → 交给 [HostSelfUpdater.startUpdate]。
 /// 不按信任区拒（反馈 d639PMD5mS）：能走到这里的请求已经带着配对时发的专属 token
@@ -15,16 +16,10 @@ extension _FushiSyncServerHostUpdate on FushiSyncServer {
   Future<shelf.Response> _handleHostUpdate(
     shelf.Request request,
     String method,
+    InterconnectPairedCaller caller,
+    HostSelfUpdater updater,
   ) async {
-    if (method != 'GET' && method != 'POST') return shelf.Response(405);
-    final HostSelfUpdater? updater = hostSelfUpdater;
-    if (updater == null) return shelf.Response.notFound('Host update off');
-    final String? authorization = request.headers['authorization'];
-    if (!await _validatePeerAuth(authorization)) {
-      return _hostUpdateDenied(request, HostUpdateDenial.peerTokenRequired);
-    }
-    // _validatePeerAuth 通过 ⇒ 能解出密码。
-    final String peerKey = hostUpdatePeerKey(_basicPassword(authorization!)!);
+    final String peerKey = hostUpdatePeerKey(caller.peerToken);
     if (method == 'GET') {
       final bool refresh = request.url.queryParameters['refresh'] == '1';
       final HostUpdateStatus status = await updater.status(refresh: refresh);

@@ -21,11 +21,15 @@ class EpubBuilder {
   /// the Hibiki → Fushi rename carry `'hibiki-'` / `'hibiki-text-'`). Nothing
   /// matches on the prefix (the importer only reads ISBNs out of
   /// `dc:identifier`), it just marks where the generated book came from.
+  ///
+  /// [chapterTitles] (index-aligned with [chapterXhtmls]) label the table of
+  /// contents; null = "Chapter N".
   static Uint8List assemble({
     required String title,
     required List<String> chapterXhtmls,
     required String uidPrefix,
     String? author,
+    List<String>? chapterTitles,
   }) {
     final EpubZip zip = EpubZip();
     final int chapterCount = chapterXhtmls.length;
@@ -47,11 +51,23 @@ class EpubBuilder {
     );
     zip.addDeflated(
       'OEBPS/toc.ncx',
-      utf8.encode(tocNcx(title: title, chapterCount: chapterCount)),
+      utf8.encode(
+        tocNcx(
+          title: title,
+          chapterCount: chapterCount,
+          chapterTitles: chapterTitles,
+        ),
+      ),
     );
     zip.addDeflated(
       'OEBPS/nav.xhtml',
-      utf8.encode(navXhtml(title: title, chapterCount: chapterCount)),
+      utf8.encode(
+        navXhtml(
+          title: title,
+          chapterCount: chapterCount,
+          chapterTitles: chapterTitles,
+        ),
+      ),
     );
 
     for (int i = 0; i < chapterCount; i++) {
@@ -123,12 +139,16 @@ class EpubBuilder {
         '</package>\n';
   }
 
-  static String tocNcx({required String title, required int chapterCount}) {
+  static String tocNcx({
+    required String title,
+    required int chapterCount,
+    List<String>? chapterTitles,
+  }) {
     final StringBuffer navPoints = StringBuffer();
     for (int i = 1; i <= chapterCount; i++) {
       navPoints.write(
         '  <navPoint id="chapter-$i" playOrder="$i">\n'
-        '    <navLabel><text>Chapter $i</text></navLabel>\n'
+        '    <navLabel><text>${escXml(_chapterTitle(chapterTitles, i))}</text></navLabel>\n'
         '    <content src="chapter-$i.xhtml"/>\n'
         '  </navPoint>\n',
       );
@@ -149,10 +169,17 @@ class EpubBuilder {
         '</ncx>\n';
   }
 
-  static String navXhtml({required String title, required int chapterCount}) {
+  static String navXhtml({
+    required String title,
+    required int chapterCount,
+    List<String>? chapterTitles,
+  }) {
     final StringBuffer items = StringBuffer();
     for (int i = 1; i <= chapterCount; i++) {
-      items.write('      <li><a href="chapter-$i.xhtml">Chapter $i</a></li>\n');
+      items.write(
+        '      <li><a href="chapter-$i.xhtml">'
+        '${escXml(_chapterTitle(chapterTitles, i))}</a></li>\n',
+      );
     }
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
@@ -168,6 +195,12 @@ class EpubBuilder {
         '</body>\n'
         '</html>\n';
   }
+
+  /// Title of the 1-based chapter [number]: [titles] entry, else "Chapter N".
+  static String _chapterTitle(List<String>? titles, int number) =>
+      titles != null && number - 1 < titles.length
+      ? titles[number - 1]
+      : 'Chapter $number';
 
   // ── XML escaping ──────────────────────────────────────────────────────────
 

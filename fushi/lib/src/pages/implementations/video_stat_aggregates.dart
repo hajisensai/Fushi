@@ -60,7 +60,7 @@ typedef _IdentityRow = ({
 VideoStatsAggregate computeVideoStats({
   required Iterable<StatFact> stats,
   required List<DateTime> completed,
-  required DateTime now,
+  required StatWindow window,
   List<LookupMiningCounterRow> counters = const <LookupMiningCounterRow>[],
   List<FavoriteWordRow> favorites = const <FavoriteWordRow>[],
 
@@ -71,7 +71,7 @@ VideoStatsAggregate computeVideoStats({
   Set<String> ambiguousTitles = const <String>{},
 }) {
   final VideoStatsAggregate agg = VideoStatsAggregate();
-  final StatWindow w = StatWindow(now);
+  final StatWindow w = window;
   final Map<String, StatDayData> dailyMap = <String, StatDayData>{};
   final List<StatFact> watchRows = <StatFact>[];
 
@@ -170,7 +170,7 @@ VideoStatsAggregate computeVideoStats({
 
   // 完成数按时间戳落入区间（天然去重：completedAt 只记首次）。
   for (final DateTime c in completed) {
-    final String key = FushiDatabase.statDateKeyOf(c);
+    final String key = w.calendar.dateKeyOf(c);
     agg.allCompleted++;
     if (w.isToday(key)) agg.todayCompleted++;
     if (w.inWeek(key)) agg.weekCompleted++;

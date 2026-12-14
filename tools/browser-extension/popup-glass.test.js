@@ -55,6 +55,7 @@ function loadSandbox() {
     flutter_inappwebview: { callHandler: noop },
   };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(DICT_MEDIA, 'utf8'), sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(fs.readFileSync(CONTENT, 'utf8'), sandbox, { filename: 'content.js' });
@@ -147,7 +148,7 @@ test('content.css：玻璃样式整段在 @supports 内，数值与 Flutter 侧�
   assert.match(reduced[1], /background-color:\s*rgb\(var\(--fushi-card-bg-rgb/);
   // @supports 段之外不得再出现任何**材质**（backdrop-filter / 半透明卡底）——不支持时保持不透明。
   // 例外两类：「选择音频源」菜单（.fushi-audio-menu.is-glass / .is-eink）自带材质；共享 popup.css 的
-  // 强调色段 `:where(html.fushi-glass-host, .fushi-glass) …` 只给标签 / 按钮上主题主色，不碰材质。
+  // 强调色段 `:where(html.fushi-apple, .fushi-glass) …` 只给标签 / 按钮上主题主色，不碰材质。
   const outside = css.replace(block, '').replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\.fushi-audio-menu[^{]*\{[^}]*\}/g, '')
     // theme.css 重根进来的玻璃兼容层只用 backdrop-filter 当 @supports 的**条件**（判断内核支不支持），
@@ -158,7 +159,7 @@ test('content.css：玻璃样式整段在 @supports 内，数值与 Flutter 侧�
 });
 
 // 共享 popup.css / content.css 里 @supports 段之外挂着 fushi-glass 钩子的规则，只能是强调色段：
-// 选择器以 :where(html.fushi-glass-host, .fushi-glass) 开头，声明里不得有材质（模糊 / 卡片底色）。
+// 选择器以 :where(html.fushi-apple, .fushi-glass) 开头，声明里不得有材质（模糊 / 卡片底色）。
 // app 内专用的 `html.fushi-glass-host` 透明文档宿主（Flutter 画玻璃卡面）由生成器丢弃，不得进扩展。
 function assertGlassHooksAreAccentOnly(css, where) {
   const rule = /([^{}]+)\{([^}]*)\}/g;
@@ -169,7 +170,7 @@ function assertGlassHooksAreAccentOnly(css, where) {
     assert.ok(!/backdrop-filter/.test(m[2]), `${where}的玻璃钩子规则带了模糊：${sel}`);
     if (/^html\.fushi-glass-host/.test(sel)) continue; // app 内透明宿主，只在 popup.css
     for (const part of sel.split(/,(?![^(]*\))/)) {
-      assert.match(part.trim(), /^:where\(html\.fushi-glass-host, \.fushi-glass\) /,
+      assert.match(part.trim(), /^:where\(html\.fushi-apple, \.fushi-glass\) /,
         `${where}出现强调色段以外的玻璃钩子：${part.trim()}`);
     }
   }

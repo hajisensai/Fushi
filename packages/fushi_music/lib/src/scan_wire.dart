@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 /// 批次格式版本，与 native/fushi_music/src/wire.rs 的 `BATCH_FORMAT_VERSION` 一致。
-const int kMusicScanBatchFormatVersion = 3;
+const int kMusicScanBatchFormatVersion = 4;
 
 /// 远程扫描清单格式版本，与 native/fushi_music/src/remote.rs 的 `LISTING_FORMAT_VERSION` 一致。
 const int kMusicListingFormatVersion = 1;
@@ -65,10 +65,14 @@ final class MusicScanPlaylist extends MusicScanRecord {
   const MusicScanPlaylist(
     super.path, {
     required this.mtimeMs,
+    required this.sizeBytes,
     required this.playlist,
   });
 
+  /// 列表文件的修改时刻与字节数：app 判「列表文件变了没」的指纹（自动导入歌单按文件
+  /// 更新，见 app 的 `music_local_playlists.dart`）。
   final int mtimeMs;
+  final int sizeBytes;
   final MusicPlaylistFile playlist;
 }
 
@@ -276,6 +280,7 @@ MusicScanBatch decodeMusicScanBatch(Uint8List bytes) {
           MusicScanPlaylist(
             r.str(),
             mtimeMs: r.i64(),
+            sizeBytes: r.i64(),
             playlist: _readPlaylist(r),
           ),
         );

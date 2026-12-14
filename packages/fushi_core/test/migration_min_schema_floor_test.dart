@@ -108,7 +108,9 @@ void main() {
             ),
       ),
     );
-    await db.close();
+    // 版本门槛在后台单次开库里就拒绝（F8），开库回调本身抛错，LazyDatabase.close
+    // 会把同一个异常再抛一次；这里只关心它不留连接，异常已在上面断言过。
+    await db.close().catchError((Object _) {});
 
     expect(
       File(dbPath).readAsBytesSync(),
@@ -124,8 +126,8 @@ void main() {
     expect(after.sentinel, 'kept');
   });
 
-  // 生产开库走后台 isolate 的 drift 连接，迁移钩子里抛的异常会被包成
-  // DriftRemoteException 送回来；app 层按类型分派专屏，所以开库路径必须把它还原。
+  // 生产开库在后台 isolate 里做（F8 单次打开）：版本门槛就在那里判、按类型回传，
+  // 不经 drift 请求通道被包成 DriftRemoteException；app 层按类型分派专屏。
   // 此前降级保护的测试全用同步 NativeDatabase，从没走过这条路径。
   test('生产开库路径（后台 isolate）抛出的是类型化异常，不是 DriftRemoteException', () async {
     final String dbPath = p.join(tmp.path, fushiDatabaseFileName);
@@ -147,7 +149,9 @@ void main() {
         ),
       ),
     );
-    await db.close();
+    // 版本门槛在后台单次开库里就拒绝（F8），开库回调本身抛错，LazyDatabase.close
+    // 会把同一个异常再抛一次；这里只关心它不留连接，异常已在上面断言过。
+    await db.close().catchError((Object _) {});
     expect(readBack(dbPath).userVersion, future);
   });
 
@@ -166,7 +170,9 @@ void main() {
         ),
       ),
     );
-    await db.close();
+    // 版本门槛在后台单次开库里就拒绝（F8），开库回调本身抛错，LazyDatabase.close
+    // 会把同一个异常再抛一次；这里只关心它不留连接，异常已在上面断言过。
+    await db.close().catchError((Object _) {});
     expect(readBack(dbPath).userVersion, 1);
   });
 

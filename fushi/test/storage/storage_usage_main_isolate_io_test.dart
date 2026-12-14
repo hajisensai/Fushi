@@ -6,16 +6,20 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/storage_test_owners.dart';
+import '../helpers/stored_playlist_fixture.dart';
 
 // settings-storage-page-open-jank：打开 设置 › 存储 时 UI isolate 卡顿。
 //
 // 1. 开页的清单取数只能读瘦投影：整行读 `epub_books` / `video_books` 会把每本
 //    几十 KB 的 chaptersJson / tocJson、playlistJson 等经 drift 后台 isolate 拷回
 //    UI isolate 解码（500 本书实测约 200 ms，全耗在 UI isolate 上）。
-// 2. 开页扫描（类目扫描、随包组件、Anime4K 占用）在调用方 isolate 上不做任何同步
+// 2. 开页扫描（类目扫描含 Anime4K 预设明细、随包组件）在调用方 isolate 上不做任何同步
 //    文件 IO——同步 stat / list 一律在后台 isolate 里。
 
 /// 记录落到存储页所用各表上的 SELECT 语句。
@@ -168,7 +172,7 @@ void main() {
             bookKey: 'book-a',
             title: 'Book A',
             epubPath: 'a.epub',
-            extractDir: '/docs/fushi_books/book-a',
+            extractDir: rootRegistry.toStored('/docs/fushi_books/book-a'),
             chapterCount: 200,
             chaptersJson: fatJson,
             tocJson: Value(fatJson),
@@ -179,9 +183,11 @@ void main() {
           db.audiobooks,
           AudiobooksCompanion.insert(
             bookKey: 'book-a',
-            audioRoot: const Value('/docs/audiobooks/book-a'),
+            audioRoot: Value(rootRegistry.toStored('/docs/audiobooks/book-a')),
             alignmentFormat: 'srt',
-            alignmentPath: '/docs/audiobooks/book-a/align.srt',
+            alignmentPath: rootRegistry.toStored(
+              '/docs/audiobooks/book-a/align.srt',
+            ),
           ),
         );
         b.insert(
@@ -189,8 +195,12 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video-1',
             title: 'Video 1',
-            videoPath: '/docs/videos/v1.mkv',
-            playlistJson: Value(fatJson),
+            videoPath: rootRegistry.toStored('/docs/videos/v1.mkv'),
+            playlistJson: Value<List<StoredPlaylistEntry>?>(
+              storedPlaylistOfPaths(
+                List<String>.filled(200, '/docs/videos/v1-episode.mkv'),
+              ),
+            ),
           ),
         );
       });
@@ -217,6 +227,48 @@ void main() {
       expect(refs.single.videoPath, '/docs/videos/v1.mkv');
       _expectNoFatSelect(recorder.statements);
     });
+
+    test('视频分组：取 id 最小的现存合集，别的媒体类型的成员不算；成员表不整表读回（BUG-5536）', () async {
+      await db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: 'video-2',
+              title: 'Video 2',
+              videoPath: rootRegistry.toStored('/docs/videos/v2.mkv'),
+            ),
+          );
+      final int older = await db.createMediaCollection('作品 A');
+      final int newer = await db.createMediaCollection('播放列表 B');
+      final int epubOnly = await db.createMediaCollection('书单 C');
+      expect(older < newer && newer < epubOnly, isTrue);
+      // video-1 同时在两个合集里：按建立先后取较早的那个。
+      await db.addToCollection(newer, MediaKind.video, 'video-1');
+      await db.addToCollection(older, MediaKind.video, 'video-1');
+      // 同 key 的非视频成员不能把视频归进书单。
+      await db.addToCollection(epubOnly, MediaKind.epub, 'video-2');
+      recorder.statements.clear();
+
+      final List<StorageVideoRef> refs = await loadStorageVideoRefs(db);
+      final Map<String, String?> groupOf = <String, String?>{
+        for (final StorageVideoRef r in refs) r.id: r.group,
+      };
+      expect(groupOf, <String, String?>{'video-1': '作品 A', 'video-2': null});
+
+      final List<String> memberReads = <String>[
+        for (final String sql in recorder.statements)
+          if (sql.contains('media_collection_items')) sql,
+      ];
+      expect(memberReads, isNotEmpty);
+      for (final String sql in memberReads) {
+        expect(
+          sql.contains('media_type = ?') && sql.contains('GROUP BY'),
+          isTrue,
+          reason: '合集成员必须在 SQL 侧按类型过滤并分组，不能整表读回: $sql',
+        );
+      }
+      _expectNoFatSelect(recorder.statements);
+    });
   });
 
   group('开页扫描不在调用方 isolate 上做同步文件 IO', () {
@@ -234,14 +286,14 @@ void main() {
       }
     });
 
-    test('类目扫描 + 随包组件 + Anime4K 占用', () async {
+    test('类目扫描（含 Anime4K 预设聚合明细）+ 随包组件', () async {
       final String docsPath = p.join(tempRoot.path, 'docs');
       final String supportPath = p.join(tempRoot.path, 'support');
       final String cachePath = p.join(tempRoot.path, 'cache');
-      final String shadersPath = p.join(tempRoot.path, 'shaders');
+      final String shadersPath = p.join(docsPath, 'mpv_shaders');
       final String booksRoot = p.join(
         docsPath,
-        kStorageCategoryDocumentsChildren[StorageCategoryId.books]!.first,
+        EngineStorageArea.epubBooks.relativePath,
       );
       _writeFile(p.join(booksRoot, 'book-a', 'content.xhtml'), 300);
       _writeFile(p.join(supportPath, 'fushi.db'), 200);
@@ -252,7 +304,6 @@ void main() {
       final ({
         List<StorageCategoryUsage> usage,
         List<BundledComponentUsage> bundled,
-        int anime4k,
       })
       result = await IOOverrides.runWithIOOverrides(() async {
         final StorageUsageService service = StorageUsageService(
@@ -263,7 +314,7 @@ void main() {
         );
         return (
           usage: await service
-              .scanCategories(
+              .scanWith(
                 books: <StorageBookRef>[
                   StorageBookRef(
                     id: 'book-a',
@@ -282,9 +333,6 @@ void main() {
               )
               .toList(),
           bundled: await service.scanBundledComponents(),
-          anime4k: await anime4kInstalledBytes(
-            shaderDirectory: () async => Directory(shadersPath),
-          ),
         );
       }, guard);
 
@@ -297,7 +345,15 @@ void main() {
       expect(bytes[StorageCategoryId.books], 300);
       expect(bytes[StorageCategoryId.database], greaterThanOrEqualTo(200));
       expect(bytes[StorageCategoryId.cache], 100);
-      expect(result.anime4k, 50);
+      expect(bytes[StorageCategoryId.shaders], 50);
+      final StorageEntryUsage presets = result.usage
+          .singleWhere(
+            (StorageCategoryUsage u) => u.id == StorageCategoryId.shaders,
+          )
+          .entries
+          .single;
+      expect(presets.id, Anime4kPresetsStorageOwner.kEntryId);
+      expect(presets.bytes, 50);
       expect(result.bundled, isA<List<BundledComponentUsage>>());
     });
 

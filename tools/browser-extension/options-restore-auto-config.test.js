@@ -105,6 +105,7 @@ function loadOptions({ saved, disk, statuses }) {
   };
   sandbox.self = sandbox;
   sandbox.window = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   // 装载顺序同 options.html：fushi-defaults.js（页面打开那一刻的旧值）在 auto-config.js 之前。
   vm.runInContext("self.FUSHI_DEFAULTS = { host: '127.0.0.1', port: 19633, token: 'old' };", sandbox);

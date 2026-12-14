@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // TODO-270 B/C2：AnkiDroid 后端「制卡返回真 noteId + 按 id 覆盖已有卡片」契约。
 //
@@ -13,7 +14,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 // 与 AnkiConnect 侧 ankiconnect_create_test / mining_tag_and_parallel_test 的
 // MockClient 范式对称（这里用 setMockMethodCallHandler 替代）。
 
-const MethodChannel _channel = MethodChannel('app.fushi.reader/anki');
+const MethodChannel _channel = FushiChannels.anki;
 
 class _ConfiguredAnkiRepository extends AnkiRepository {
   _ConfiguredAnkiRepository(this.settings);

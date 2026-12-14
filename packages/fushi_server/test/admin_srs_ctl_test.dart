@@ -25,15 +25,20 @@ import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/server_identity.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsEntityKind;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 const String kZh = '01928c3e-0000-7000-8000-00000000b0b0';
@@ -78,7 +83,7 @@ void main() {
           adminToken: kToken,
         );
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -88,7 +93,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
       // 单元测试不碰外网：RWKV 权重下载一律当场失败（服务转「出错」）。
       srsRwkvHttpClient: noNetworkHttpClient,
     );
@@ -110,7 +114,7 @@ void main() {
   });
 
   tearDown(() async {
-    serverLanguage = ServerConfig.defaultLanguage;
+    outputLanguage = ServerConfig.defaultLanguage;
     http.close(force: true);
     await server.stop();
     await host.stop();
@@ -173,6 +177,48 @@ void main() {
     },
   );
 
+  /// 另一台设备离线制了 [expression]，再与服务端的 [uid] 同步：同步后服务端上就有一条与本机已有同词笔记**并发创建**
+  /// 的笔记。合并建议只认这种（BUG-6135），同一台设备上先后建的同词笔记不算。返回那条笔记的 ID。
+  Future<String> addNoteOnPeer(String uid, String expression) async {
+    final SrsStorage st = await SrsStorage.open(
+      directory: (await Directory(
+        p.join(tmp.path, 'peer'),
+      ).create(recursive: true)).path,
+    );
+    final SrsDbStore peer = await SrsDbStore.open(
+      core: st.core,
+      profileUid: uid,
+      deviceId: 'peer',
+      engine: FfiFsrsEngine.create(),
+    );
+    final String id = await peer.createNote(
+      noteTypeId: peer.lapisNoteTypeId,
+      fieldsById: <String, String>{
+        srsLapisFieldId(uid, 'Expression'): expression,
+      },
+    );
+    final SrsMemoryLocationStore location = SrsMemoryLocationStore();
+    for (int r = 0; r < 2; r++) {
+      for (final SrsDbStore s in <SrsDbStore>[store(uid), peer]) {
+        await srsSync2Round(
+          host: s,
+          location: location,
+          locationId: 'peer-test',
+          nowMs: () => s.now().$1,
+        );
+      }
+    }
+    await st.close();
+    return id;
+  }
+
+  /// [a] 上记着「与 [b] 不是重复」的值（`notDup/<b>`；没写过 = null）。
+  Future<Object?> notDuplicate(String a, String b) async =>
+      (await store(kJa).entityEdits(
+        SrsEntityKind.note,
+        a,
+      )).value(SrsDuplicateNotes.notDuplicateKey(b));
+
   Future<String> sentence(String uid, String note) async =>
       (await store(uid).note(note))!.field(srsLapisFieldId(uid, 'Sentence'));
 
@@ -198,8 +244,9 @@ void main() {
         expect(body, <String, Object?>{'error': 'unauthorized'});
       }
     }
+    // 没鉴权的 merge / dismiss 都没落库：被吸收的还在，也没写「不是重复」。
     expect((await store(kJa).note(b))!.deletedAt, isNull);
-    expect(await store(kJa).duplicateNoteGroups(), hasLength(1));
+    expect(await notDuplicate(a, b), isNot(true));
 
     final (int code, Map<String, Object?> decks) = await request(
       'GET',
@@ -364,9 +411,9 @@ void main() {
       await serve(<String>[kJa, kZh]);
       final String fish = await addNote(kJa, '魚', sentence: '魚を食べる');
       await addNote(kJa, '雪');
-      await addNote(kJa, '雪');
+      await addNoteOnPeer(kJa, '雪');
 
-      serverLanguage = 'zh';
+      outputLanguage = 'zh';
       expect(await ctl(<String>['srs', 'decks', '--srs-profile', kJa]), 0);
       expect('$out', contains('牌组'));
       expect(await ctl(<String>['srs', 'notes', '魚', '--srs-profile', kJa]), 0);
@@ -397,7 +444,7 @@ void main() {
       expect(await ctl(<String>['srs', 'conflicts', '--srs-profile', kZh]), 0);
       expect('$out'.trim(), '没有冲突');
 
-      serverLanguage = 'en';
+      outputLanguage = 'en';
       expect(await ctl(<String>['srs', 'decks', '--srs-profile', kJa]), 0);
       expect('$out', contains('Deck'));
       expect('$out', isNot(contains('牌组')));
@@ -426,14 +473,14 @@ void main() {
       expect(await ctl(<String>['srs', 'note']), 64);
       expect(await ctl(<String>['srs', 'help']), 64);
       expect('$err', contains('find-replace <find> <replace>'));
-      serverLanguage = 'zh';
+      outputLanguage = 'zh';
       expect(await ctl(<String>['srs', 'help']), 64);
       expect('$err', contains('find-replace <查找> <替换为>'));
     });
 
     test('写：批量改笔记预演 / 真改、合并重复、标记不是重复、保留要 --yes', () async {
       await serve(<String>[kJa]);
-      serverLanguage = 'en';
+      outputLanguage = 'en';
       final String fish = await addNote(kJa, '魚', sentence: 'old');
 
       expect(
@@ -505,7 +552,8 @@ void main() {
       final String rainB = await addNote(kJa, '雨');
       expect(await ctl(<String>['srs', 'not-duplicate', rainA]), 64);
       expect(await ctl(<String>['srs', 'not-duplicate', rainA, rainB]), 0);
-      expect(await store(kJa).duplicateNoteGroups(), isEmpty);
+      expect(await notDuplicate(rainA, rainB), isTrue);
+      expect(await notDuplicate(rainB, rainA), isTrue);
 
       expect(await ctl(<String>['srs', 'conflict-keep', 'c1']), 64);
       expect('$err', contains('--yes'));
@@ -552,11 +600,19 @@ void main() {
       'server.srs.notes.find-replace',
     ];
 
-    OpCatalog catalog() =>
-        buildServerAdminOpCatalog(() => api.handle, srs: () => host.srs);
+    OpCatalog catalog() => buildServerAdminOpCatalog(
+      () => api.invoke,
+      downloads: () => null,
+      jobs: () => null,
+      srs: () => host.srs,
+    );
 
     test('接了复习库才有这组操作；没有可用的 profile 时不可用；风险分级与撤销齐全、都不常驻', () async {
-      final OpCatalog without = buildServerAdminOpCatalog(() => api.handle);
+      final OpCatalog without = buildServerAdminOpCatalog(
+        () => api.invoke,
+        downloads: () => null,
+        jobs: () => null,
+      );
       final OpCatalog with_ = catalog();
       for (final String id in kDataOps) {
         expect(without[id], isNull, reason: id);
@@ -695,10 +751,12 @@ void main() {
       final List<String> forwarded = <String>[];
       final OpInvoker invoker = OpInvoker(
         buildServerAdminOpCatalog(
-          () => (shelf.Request r) async {
+          () => shelfAdminInvoke((shelf.Request r) async {
             forwarded.add('${r.method} /${r.url.path}');
             return api.handle(r);
-          },
+          }),
+          downloads: () => null,
+          jobs: () => null,
           srs: () => host.srs,
         ),
       );

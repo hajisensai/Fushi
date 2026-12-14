@@ -75,4 +75,95 @@ void main() {
       ]);
     });
   });
+
+  group('orderAudiobookFiles', () {
+    test('orders an unordered selection naturally, input untouched', () {
+      final List<String> dropped = <String>[
+        '/drop/Part 10.mp3',
+        '/drop/Part 2.mp3',
+        '/drop/Part 1.mp3',
+      ];
+
+      final List<String> ordered = orderAudiobookFiles(dropped);
+
+      expect(ordered, <String>[
+        '/drop/Part 1.mp3',
+        '/drop/Part 2.mp3',
+        '/drop/Part 10.mp3',
+      ]);
+      // The caller's list keeps its order (it may be the stored list).
+      expect(dropped.first, '/drop/Part 10.mp3');
+      // Growable: callers may append (e.g. the manga drama list).
+      ordered.add('/drop/Part 11.mp3');
+      expect(ordered, hasLength(4));
+    });
+
+    test('is the same order as sorting with compareAudioFilePath', () {
+      final List<String> paths = <String>[
+        r'C:\b\disc 2 - 01.m4a',
+        '/a/disc 1 - 02.m4a',
+        '/c/第１０話.mp3',
+        '/c/第２話.mp3',
+        '/d/intro.mp3',
+        '/d/Chapter 01.mp3',
+      ];
+
+      expect(
+        orderAudiobookFiles(paths),
+        List<String>.of(paths)..sort(compareAudioFilePath),
+      );
+    });
+
+    test('empty and single selections pass through', () {
+      expect(orderAudiobookFiles(const <String>[]), isEmpty);
+      expect(orderAudiobookFiles(const <String>['/x/only.mp3']), <String>[
+        '/x/only.mp3',
+      ]);
+    });
+
+    test('a folder tree keeps disc folders together instead of interleaving '
+        'them by file name', () {
+      // A download job / extracted archive with one folder per disc. Name order
+      // alone would play CD1/01, CD2/01, CD1/02, ... (and CD10 before CD2).
+      final List<String> tree = <String>[
+        '/dl/Book/CD10/01.mp3',
+        '/dl/Book/CD2/02.mp3',
+        '/dl/Book/CD1/02.mp3',
+        r'/dl/Book/CD2\01.mp3',
+        '/dl/Book/CD1/01.mp3',
+        '/dl/Book/intro.mp3',
+      ];
+
+      expect(
+        orderAudiobookFiles(tree, layout: AudioIntakeLayout.folderTree),
+        <String>[
+          '/dl/Book/intro.mp3',
+          '/dl/Book/CD1/01.mp3',
+          '/dl/Book/CD1/02.mp3',
+          r'/dl/Book/CD2\01.mp3',
+          '/dl/Book/CD2/02.mp3',
+          '/dl/Book/CD10/01.mp3',
+        ],
+      );
+      // A hand-picked selection: directories carry no order.
+      expect(orderAudiobookFiles(tree).take(3), <String>[
+        '/dl/Book/CD1/01.mp3',
+        r'/dl/Book/CD2\01.mp3',
+        '/dl/Book/CD10/01.mp3',
+      ]);
+    });
+
+    test('a single-folder tree orders exactly like a selection', () {
+      final List<String> paths = <String>[
+        '/a/Part 10.mp3',
+        '/a/Part 2.mp3',
+        '/a/第１話.mp3',
+        '/a/Part 1.mp3',
+      ];
+      expect(
+        orderAudiobookFiles(paths, layout: AudioIntakeLayout.folderTree),
+        orderAudiobookFiles(paths),
+      );
+    });
+  });
 }

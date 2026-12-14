@@ -1,6 +1,10 @@
+// tests-for-changes: packages/flutter_inappwebview_linux/linux/plugin_scripts_js/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/pubspec_lock.dart';
 
 /// Source guard for the Linux / iOS / macOS bridge lock (BUG-3762, contract in
 /// `docs/specs/2026-10-23-dictionary-script-sandbox.md`).
@@ -60,14 +64,15 @@ void main() {
         js,
         'function _fushiPostToNative(handlerName, argsJson)',
       );
-      expect(post, contains("'_fushiBridgeToken': _fushiBridgeToken"));
+      expect(post, contains("body['_fushiBridgeToken'] = _fushiBridgeToken;"));
+      expect(post, contains('return _postMessage(body);'));
       // Both the lock request and ordinary calls go through the token helper.
       expect(js, contains("_fushiPostToNative('_fushiLockBridge', '[]')"));
       expect(
         js,
         contains(
           '_fushiPostToNative(handlerName, '
-          '_JSON_stringify(_Array_slice.call(arguments, 1)))',
+          '_fushiArgsJson(arguments))',
         ),
       );
       expect(js, contains(_lockedValue));
@@ -194,13 +199,8 @@ void main() {
           '$platform/Classes';
 
       test('pubspec.lock pins the patched version', () {
-        final RegExpMatch? m = RegExp(
-          'flutter_inappwebview_$platform:\\n(?:\\s{4}.*\\n)*?'
-          '\\s{4}version: "([^"]+)"',
-        ).firstMatch(_read('pubspec.lock'));
-        expect(m, isNotNull);
         expect(
-          m!.group(1),
+          PubspecLock.ofRepo().versionOf('flutter_inappwebview_$platform'),
           '1.1.2',
           reason:
               'version drift makes apply-patches.sh skip the overlay with a '

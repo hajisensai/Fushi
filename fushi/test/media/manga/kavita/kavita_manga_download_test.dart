@@ -138,7 +138,7 @@ void main() {
     );
     final EpubBookRow row = await library.add(_entry());
     bookKey = row.bookKey;
-    bookDir = row.extractDir;
+    bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
   });
 
   tearDown(() async {

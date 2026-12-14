@@ -6,9 +6,22 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/collections/collection_season_groups.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
+import 'package:fushi_engine/media/collections/library_organize/organize_convergence.dart'
+    show convergeOrganizedCollections;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/disc/disc_release_set.dart';
+import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
+    show discOrdinalEpisodeOverrides;
+import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show parsedEpisodeNumbersOf;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -51,8 +64,32 @@ void main() {
   /// 合集 [id] 的成员路径，按合集内顺序。
   Future<List<String>> memberPaths(int id) async => <String>[
     for (final MediaCollectionItemRow item in await db.getCollectionItems(id))
-      (await db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+      rootRegistry.localPathOrEmpty(
+        (await db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+      ),
   ];
+
+  /// 待确认的「移出成员」建议（原盘入库记的）。
+  Future<List<LibraryOrganizeProposalView>> pendingRemovals() async =>
+      <LibraryOrganizeProposalView>[
+        for (final LibraryOrganizeProposalView v
+            in await loadLibraryOrganizeProposals(db))
+          if (v.kind == OrganizeProposalKind.removeMembers) v,
+      ];
+
+  /// 用户逐条点「移出」。
+  Future<void> acceptAll(List<LibraryOrganizeProposalView> proposals) async {
+    for (final LibraryOrganizeProposalView v in proposals) {
+      expect(
+        await resolveLibraryOrganizeProposal(
+          db,
+          v.id,
+          decision: OrganizeProposalDecision.accept,
+        ),
+        OrganizeProposalState.accepted,
+      );
+    }
+  }
 
   List<String> allEpisodePaths() => <String>[
     for (int i = 1; i <= 6; i++) episodePath(disc1, i),
@@ -151,16 +188,19 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001 (13)'),
         title: const Value<String>('魔女の旅々　上巻 - 01'),
-        videoPath: Value<String>(whole),
-        lastPositionMs: const Value<int>(positionMs),
-        lastPlayedAt: const Value<int?>(1794318869583),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
       ),
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/00001 (13)'),
+      positionMs: positionMs,
+      at: 1794318869583,
     );
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00008 (5)'),
         title: const Value<String>('魔女の旅々　上巻 - 02'),
-        videoPath: Value<String>(loop),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(loop)),
       ),
     );
     final int oldCollection = await db.createMediaCollection(
@@ -179,13 +219,25 @@ void main() {
     final DiscLibraryImportReport report = await import(<String>[disc1, disc2]);
     final int collectionId = report.discs.first.collectionId;
     expect(collectionId, isNot(oldCollection));
-    expect(await db.getMediaCollectionById(oldCollection), isNull);
     expect(await memberPaths(collectionId), allEpisodePaths());
+    // 修前导入器建的合集都是 `user`：单盘合集不直接拆，记成待确认建议（用户
+    // 2026-11-24 拍板），用户同意后移空自删。
+    final LibraryOrganizeProposalView proposal =
+        (await pendingRemovals()).single;
+    expect(proposal.targetName, '魔女の旅々　上巻');
+    expect(proposal.reasonCode, kMemberRemovalReasonDiscSuperseded);
+    expect(await db.getMediaCollectionById(oldCollection), isNotNull);
+    await acceptAll(<LibraryOrganizeProposalView>[proposal]);
+    expect(await db.getMediaCollectionById(oldCollection), isNull);
 
     final VideoBookRow first = (await db.getVideoBookByBookUid(
       'video/00001 (13)',
     ))!;
-    expect(first.videoPath, episodePath(disc1, 1), reason: '同一行，身份不变');
+    expect(
+      rootRegistry.resolveNullable(first.videoPath),
+      episodePath(disc1, 1),
+      reason: '同一行，身份不变',
+    );
     expect(first.title, '魔女の旅々　上巻 - 01');
     expect(first.lastPositionMs, 0);
     expect(first.completedAt, isNotNull);
@@ -193,7 +245,7 @@ void main() {
 
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in await db.allVideoBooks())
-        row.videoPath: row,
+        rootRegistry.localPathOrEmpty(row.videoPath): row,
     };
     expect(byPath[episodePath(disc1, 2)]!.completedAt, isNotNull);
     final VideoBookRow third = byPath[episodePath(disc1, 3)]!;
@@ -214,9 +266,13 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
-        videoPath: Value<String>(whole),
-        lastPositionMs: const Value<int>(600 * 1000),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
       ),
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/00001'),
+      positionMs: 600 * 1000,
+      at: 0,
     );
     await import(<String>[disc1]);
     expect(await db.getVideoBookByBookUid('video/00001'), isNull);
@@ -225,7 +281,8 @@ void main() {
       for (int i = 1; i <= 6; i++) episodePath(disc1, i),
     ]);
     final VideoBookRow first = (await db.allVideoBooks()).singleWhere(
-      (VideoBookRow row) => row.videoPath == episodePath(disc1, 1),
+      (VideoBookRow row) =>
+          rootRegistry.localPathOrEmpty(row.videoPath) == episodePath(disc1, 1),
     );
     expect(first.lastPositionMs, 600 * 1000);
   });
@@ -233,13 +290,14 @@ void main() {
   test('菜单整卷行上的断点比分集行新：折算时覆盖那一集的旧断点（新者胜）', () async {
     await import(<String>[disc1]);
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
-      (VideoBookRow row) => row.videoPath == episodePath(disc1, 3),
+      (VideoBookRow row) =>
+          rootRegistry.localPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
     // 早先在分集行上看到第 3 集的第 300 秒。
-    await db.updateVideoBookPosition(
-      third.bookUid,
-      300 * 1000,
-      playedAt: 1794318000000,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(third.bookUid),
+      positionMs: 300 * 1000,
+      at: 1794318000000,
     );
     // 之后从原盘菜单「本編再生」播整卷，看到第 3 集的第 900 秒。
     final String whole = p.join(disc1, 'BDMV', 'PLAYLIST', '00001.mpls');
@@ -247,10 +305,13 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
-        videoPath: Value<String>(whole),
-        lastPositionMs: const Value<int>((2864 + 900) * 1000),
-        lastPlayedAt: const Value<int?>(1794318869583),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
       ),
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/00001'),
+      positionMs: (2864 + 900) * 1000,
+      at: 1794318869583,
     );
     await import(<String>[disc1]);
     expect(await db.getVideoBookByBookUid('video/00001'), isNull);
@@ -262,22 +323,26 @@ void main() {
   test('菜单整卷行上的断点比分集行旧：分集行自己的断点不被覆盖', () async {
     await import(<String>[disc1]);
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
-      (VideoBookRow row) => row.videoPath == episodePath(disc1, 3),
+      (VideoBookRow row) =>
+          rootRegistry.localPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
-    await db.updateVideoBookPosition(
-      third.bookUid,
-      300 * 1000,
-      playedAt: 1794318869583,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(third.bookUid),
+      positionMs: 300 * 1000,
+      at: 1794318869583,
     );
     final String whole = p.join(disc1, 'BDMV', 'PLAYLIST', '00001.mpls');
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
-        videoPath: Value<String>(whole),
-        lastPositionMs: const Value<int>((2864 + 900) * 1000),
-        lastPlayedAt: const Value<int?>(1794318000000),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
       ),
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey('video/00001'),
+      positionMs: (2864 + 900) * 1000,
+      at: 1794318000000,
     );
     await import(<String>[disc1]);
     final VideoBookRow after = (await db.getVideoBookByBookUid(third.bookUid))!;
@@ -292,7 +357,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001 (13)'),
         title: const Value<String>('魔女の旅々　上巻 - 01'),
-        videoPath: Value<String>(whole),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
       ),
     );
     final int oldCollection = await db.createMediaCollection(
@@ -319,10 +384,15 @@ void main() {
     final VideoBookRow untouched = (await db.getVideoBookByBookUid(
       'video/00001 (13)',
     ))!;
-    expect(untouched.videoPath, whole, reason: '被删的那张盘一行都不碰');
+    expect(
+      rootRegistry.resolveNullable(untouched.videoPath),
+      whole,
+      reason: '被删的那张盘一行都不碰',
+    );
     expect(
       (await db.allVideoBooks()).where(
-        (VideoBookRow row) => row.videoPath.startsWith(disc1),
+        (VideoBookRow row) =>
+            rootRegistry.localPathOrEmpty(row.videoPath).startsWith(disc1),
       ),
       hasLength(1),
     );
@@ -342,12 +412,13 @@ void main() {
       disc1,
     ])).discs.single.collectionId;
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
-      (VideoBookRow row) => row.videoPath == episodePath(disc1, 3),
+      (VideoBookRow row) =>
+          rootRegistry.localPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
-    await db.updateVideoBookPosition(
-      third.bookUid,
-      300 * 1000,
-      playedAt: 1794318869583,
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(third.bookUid),
+      positionMs: 300 * 1000,
+      at: 1794318869583,
     );
     // 第 3 集的片段还没拷过来：00001 这一轮选不成标题，只剩 90 秒的 00002。
     File(p.join(disc1, 'BDMV', 'STREAM', '00005.m2ts')).deleteSync();
@@ -359,7 +430,10 @@ void main() {
       for (int i = 1; i <= 6; i++) episodePath(disc1, i),
     ]);
     final VideoBookRow after = (await db.getVideoBookByBookUid(third.bookUid))!;
-    expect(after.videoPath, episodePath(disc1, 3));
+    expect(
+      rootRegistry.resolveNullable(after.videoPath),
+      episodePath(disc1, 3),
+    );
     expect(after.lastPositionMs, 300 * 1000);
     expect(await db.allVideoBooks(), hasLength(7));
   });
@@ -369,19 +443,26 @@ void main() {
       disc1,
     ])).discs.single.collectionId;
     final List<VideoBookRow> before = await db.allVideoBooks();
-    String uidAt(String path) =>
-        before.singleWhere((VideoBookRow row) => row.videoPath == path).bookUid;
+    String uidAt(String path) => before
+        .singleWhere(
+          (VideoBookRow row) =>
+              rootRegistry.localPathOrEmpty(row.videoPath) == path,
+        )
+        .bookUid;
     final String firstUid = uidAt(episodePath(disc1, 1));
     final String thirdUid = uidAt(episodePath(disc1, 3));
-    await db.markVideoCompleted(firstUid, DateTime(2026, 11, 1));
-    await db.markVideoCompleted(
-      uidAt(episodePath(disc1, 2)),
-      DateTime(2026, 11, 2),
+    await VideoProgressStore.of(db).markCompleted(
+      firstUid,
+      at: (DateTime(2026, 11, 1)).millisecondsSinceEpoch,
     );
-    await db.updateVideoBookPosition(
-      thirdUid,
-      100 * 1000,
-      playedAt: 1794318869583,
+    await VideoProgressStore.of(db).markCompleted(
+      uidAt(episodePath(disc1, 2)),
+      at: (DateTime(2026, 11, 2)).millisecondsSinceEpoch,
+    );
+    await VideoProgressStore.of(db).putPosition(
+      VideoProgressKey(thirdUid),
+      positionMs: 100 * 1000,
+      at: 1794318869583,
     );
     // 同一条 00001，但各集开头不再有章节点（只剩第一段开头那个）：切集判据给出
     // 「不切」，整条重新被选成标题。
@@ -403,7 +484,11 @@ void main() {
     await import(<String>[disc1]);
     final String whole = p.join(disc1, 'BDMV', 'PLAYLIST', '00001.mpls');
     final VideoBookRow reverted = (await db.getVideoBookByBookUid(firstUid))!;
-    expect(reverted.videoPath, whole, reason: '同一行，身份不变');
+    expect(
+      rootRegistry.resolveNullable(reverted.videoPath),
+      whole,
+      reason: '同一行，身份不变',
+    );
     expect(reverted.title, '魔女の旅々　上巻');
     expect(reverted.completedAt, isNull, reason: '第 1 集看完不等于整卷看完');
     // 第 1、2 集共 1442 + 1422 = 2864 秒，断点在第 3 集的第 100 秒。
@@ -411,7 +496,10 @@ void main() {
     expect(reverted.lastPlayedAt, 1794318869583);
 
     final VideoBookRow third = (await db.getVideoBookByBookUid(thirdUid))!;
-    expect(third.videoPath, episodePath(disc1, 3));
+    expect(
+      rootRegistry.resolveNullable(third.videoPath),
+      episodePath(disc1, 3),
+    );
     expect(third.lastPositionMs, 100 * 1000);
     // 6 行分集里 1 行改回整卷、5 行留着，加 1 条特典：一行都没删。
     expect(await db.allVideoBooks(), hasLength(7));
@@ -511,17 +599,22 @@ void main() {
             VideoBooksCompanion(
               bookUid: Value<String>(uid),
               title: Value<String>('BOCCHI THE ROCK! $n - 0$i'),
-              videoPath: Value<String>(episodePath(volume(n), i)),
+              videoPath: Value<StoredPath?>(
+                rootRegistry.toStored(episodePath(volume(n), i)),
+              ),
             ),
           );
           await db.addToCollection(id, MediaKind.video, uid, userIntent: false);
         }
       }
-      await db.markVideoCompleted('video/legacy-2-1', DateTime(2026, 11, 20));
-      await db.updateVideoBookPosition(
-        'video/legacy-2-2',
-        300 * 1000,
-        playedAt: 1794318869583,
+      await VideoProgressStore.of(db).markCompleted(
+        'video/legacy-2-1',
+        at: (DateTime(2026, 11, 20)).millisecondsSinceEpoch,
+      );
+      await VideoProgressStore.of(db).putPosition(
+        VideoProgressKey('video/legacy-2-2'),
+        positionMs: 300 * 1000,
+        at: 1794318869583,
       );
 
       final DiscLibraryImportReport report = await import(<String>[
@@ -535,6 +628,17 @@ void main() {
         <int>{collectionId},
       );
       expect(await memberPaths(collectionId), episodesOf(<int>[1, 2, 3]));
+      // 旧单盘合集是 `user`：不直接移，记三条建议；重跑不重复记。
+      final List<LibraryOrganizeProposalView> proposals =
+          await pendingRemovals();
+      expect(proposals, hasLength(3));
+      expect(
+        proposals.map((LibraryOrganizeProposalView v) => v.reasonCode).toSet(),
+        <String>{kMemberRemovalReasonDiscSuperseded},
+      );
+      await import(<String>[volume(1), volume(2), volume(3)]);
+      expect(await pendingRemovals(), hasLength(3));
+      await acceptAll(proposals);
       for (final int id in legacy) {
         expect(await db.getMediaCollectionById(id), isNull);
       }
@@ -553,6 +657,500 @@ void main() {
       ))!;
       expect(resumed.lastPositionMs, 300 * 1000, reason: '断点随原行保留');
       expect(resumed.lastPlayedAt, 1794318869583);
+    });
+
+    test('BUG-5391：长特典不进合集、不占集号；存量「- 03」行改回特典名，残留的集号刮削行清掉', () async {
+      // 真实盘：每卷 `00001` 串着两集，另有一条 9～95 分钟的采访 / Live 整播放列表。
+      // 修前它被选成第 3 个标题：合集里每卷三项，刮削按合集顺序编号，第 3 集成了
+      // vol.1 的采访、vol.2 的第 1 集成了第 4 集。
+      writeFixturePlaylist(volume(1), '00005', const <(String, int)>[
+        ('00060', 1970),
+      ]);
+      writeFixturePlaylist(volume(2), '00003', const <(String, int)>[
+        ('00061', 270),
+        ('00062', 234),
+        ('00063', 269),
+        ('00064', 255),
+        ('00065', 370),
+        ('00066', 338),
+      ]);
+      final int sourceId = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'bd',
+          mediaKind: 'video',
+          rootPath: release,
+          createdAt: 1,
+        ),
+      );
+      final String interview = p.join(
+        volume(1),
+        'BDMV',
+        'PLAYLIST',
+        '00005.mpls',
+      );
+      final String live = p.join(volume(2), 'BDMV', 'PLAYLIST', '00003.mpls');
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/interview'),
+          title: const Value<String>('BOCCHI THE ROCK! 1 - 03'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(interview)),
+          sourceId: Value<int?>(sourceId),
+        ),
+      );
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/live'),
+          title: const Value<String>('用户改过的名字'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(live)),
+          sourceId: Value<int?>(sourceId),
+        ),
+      );
+      // 修前的发布组合集：第 1 集、第 3 个「标题」（采访）、vol.2 的 Live。
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/legacy-ep1'),
+          title: const Value<String>('BOCCHI THE ROCK! 1 - 01'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(episodePath(volume(1), 1)),
+          ),
+          sourceId: Value<int?>(sourceId),
+        ),
+      );
+      final int legacy = await db.createMediaCollection(
+        'BOCCHI THE ROCK!',
+        collectionType: 'playlist',
+      );
+      for (final String uid in <String>[
+        'video/legacy-ep1',
+        'video/interview',
+        'video/live',
+      ]) {
+        await db.addToCollection(
+          legacy,
+          MediaKind.video,
+          uid,
+          userIntent: false,
+        );
+      }
+      await db.upsertVideoScrapeMeta(
+        VideoScrapeMetaCompanion.insert(
+          bookUid: 'video/interview',
+          source: 'anidb',
+          subjectId: '259958',
+          title: '馳せサンズ',
+          episodeNumber: const Value<int?>(3),
+          scrapedAt: DateTime(2026, 11, 20),
+        ),
+      );
+
+      final DiscLibraryImportReport report = await import(<String>[
+        volume(1),
+        volume(2),
+        volume(3),
+      ], sourceId: sourceId);
+      final int collectionId = report.discs.first.collectionId;
+      expect(collectionId, legacy, reason: '修前的无键合集按成员认领');
+      final MediaCollectionRow adopted = (await db.getMediaCollectionById(
+        legacy,
+      ))!;
+      expect(adopted.organizeKey, startsWith('d:video:set:'));
+      expect(adopted.origin, CollectionOrigin.user.dbValue, reason: '认领不改来源');
+      // 用户的合集：特典不直接移出，记成一条待确认建议；分集照常补进来、按卷序排。
+      expect(await memberPaths(collectionId), <String>[
+        episodePath(volume(1), 1),
+        episodePath(volume(1), 2),
+        interview,
+        episodePath(volume(2), 1),
+        episodePath(volume(2), 2),
+        live,
+        ...episodesOf(<int>[3]),
+      ]);
+      final LibraryOrganizeProposalView proposal =
+          (await pendingRemovals()).single;
+      expect(proposal.reasonCode, kMemberRemovalReasonDiscExtra);
+      expect(
+        proposal.members.map((OrganizeProposalMember m) => m.entryKey).toSet(),
+        <String>{'video/interview', 'video/live'},
+      );
+      // 特典留在合集里时详情页 / 播放器的分栏与集号：特典进 PV·特典、不占号。
+      final List<String> paths = await memberPaths(collectionId);
+      expect(collectionGroupKeysForPaths(paths), <String>[
+        's1',
+        's1',
+        kCollectionExtrasGroupKey,
+        's1',
+        's1',
+        kCollectionExtrasGroupKey,
+        's1',
+        's1',
+      ]);
+      expect(discEpisodeOrdinalsOf(paths), <int?>[
+        1,
+        2,
+        null,
+        3,
+        4,
+        null,
+        5,
+        6,
+      ]);
+      expect(
+        (await db.getVideoBookByBookUid('video/interview'))!.title,
+        'BOCCHI THE ROCK! 1 - 00005',
+        reason: '自动名改成特典的 MPLS 号形状，不再读成第 3 集',
+      );
+      expect((await db.getVideoBookByBookUid('video/live'))!.title, '用户改过的名字');
+
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final VideoSourceScrapeWork work = (await VideoSourceWorkPlanner(
+        db,
+      ).plan(source)).single;
+      final Map<String, (int, int)> overrides = discOrdinalEpisodeOverrides(
+        work,
+      );
+      expect(
+        <(int, int)?>[
+          for (final VideoBookRow member in work.members)
+            overrides[member.bookUid],
+        ],
+        <(int, int)>[for (int i = 1; i <= 6; i++) (1, i)],
+        reason: '集号按卷序 × 盘内集序连续编，特典不占号',
+      );
+
+      await VideoSourceMetadataIndexer(db).index(source);
+      expect(
+        await db.getVideoScrapeMeta('video/interview'),
+        isNull,
+        reason: '特典身上修前刮来的「第 3 集」不再顶着正片集名',
+      );
+
+      await acceptAll(<LibraryOrganizeProposalView>[proposal]);
+      expect(await memberPaths(collectionId), episodesOf(<int>[1, 2, 3]));
+      await import(<String>[volume(1), volume(2), volume(3)]);
+      expect(await pendingRemovals(), isEmpty, reason: '移出之后重扫不再提');
+    });
+
+    test('新建的发布组合集 origin=rule 带键；改名后重扫按键认回，不另建', () async {
+      final int id = (await import(<String>[
+        volume(1),
+        volume(2),
+      ])).discs.first.collectionId;
+      final MediaCollectionRow created = (await db.getMediaCollectionById(id))!;
+      expect(created.origin, CollectionOrigin.rule.dbValue);
+      expect(created.organizeKey, startsWith('d:video:set:'));
+      await db.renameMediaCollection(id, '孤独摇滚！');
+
+      final DiscLibraryImportReport again = await import(<String>[
+        volume(1),
+        volume(2),
+        volume(3),
+      ]);
+      expect(again.imported, 0);
+      expect(again.discs.first.collectionId, id);
+      expect(await db.getAllMediaCollections(), hasLength(1));
+      expect(await memberPaths(id), episodesOf(<int>[1, 2, 3]));
+    });
+
+    test('键已有主时不再认领无键合集：拆分时保留原合集拆出来的「第 1 季」不挂键、不被收敛并掉原合集', () async {
+      final int id = (await import(<String>[
+        volume(1),
+        volume(2),
+      ])).discs.first.collectionId;
+      // 合集详情页「拆分」并勾「保留原合集」：拆出来的是用户的无键 playlist 合集，
+      // 成员与原合集逐个相同。
+      final int split = await db.createMediaCollection(
+        '第 1 季',
+        collectionType: 'playlist',
+      );
+      for (final MediaCollectionItemRow item in await db.getCollectionItems(
+        id,
+      )) {
+        await db.addToCollection(split, MediaKind.video, item.entryKey);
+      }
+
+      final DiscLibraryImportReport again = await import(<String>[
+        volume(1),
+        volume(2),
+        volume(3),
+      ]);
+      expect(again.discs.first.collectionId, id);
+      final MediaCollectionRow kept = (await db.getMediaCollectionById(split))!;
+      expect(kept.organizeKey, isNull, reason: '键已归原合集，拆出来的合集不认领');
+      expect(await memberPaths(split), episodesOf(<int>[1, 2]));
+      expect(await memberPaths(id), episodesOf(<int>[1, 2, 3]));
+
+      expect(await convergeOrganizedCollections(db), 0);
+      expect(await db.getMediaCollectionById(id), isNotNull);
+      expect(await db.getMediaCollectionById(split), isNotNull);
+    });
+
+    test('被 AI 并进别的合集（键进别名）：重扫认回那个合集', () async {
+      final int id = (await import(<String>[
+        volume(1),
+        volume(2),
+      ])).discs.first.collectionId;
+      final MediaCollectionRow disc = (await db.getMediaCollectionById(id))!;
+      final int ai = await db.createMediaCollection(
+        'ぼっち・ざ・ろっく！',
+        collectionType: 'playlist',
+        origin: CollectionOrigin.ai,
+        organizeKey: 't:video:ぼっちざろっく!',
+      );
+      for (final MediaCollectionItemRow item in await db.getCollectionItems(
+        id,
+      )) {
+        await db.addToCollection(
+          ai,
+          MediaKind.video,
+          item.entryKey,
+          userIntent: false,
+        );
+      }
+      await db.absorbOrganizeIdentity(targetId: ai, source: disc);
+      await db.deleteMediaCollection(id);
+
+      final DiscLibraryImportReport again = await import(<String>[
+        volume(1),
+        volume(2),
+        volume(3),
+      ]);
+      expect(again.discs.first.collectionId, ai);
+      expect(await db.getAllMediaCollections(), hasLength(1));
+      expect(await memberPaths(ai), episodesOf(<int>[1, 2, 3]));
+    });
+
+    test('用户加进来的普通视频不动；用户合集里的特典只记建议', () async {
+      final int id = (await import(<String>[
+        volume(1),
+        volume(2),
+      ])).discs.first.collectionId;
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/bonus-mp4'),
+          title: const Value<String>('Bocchi the Rock! - S01E13'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(
+              p.join(temp.path, 'loose', 'Bocchi the Rock! - S01E13.mp4'),
+            ),
+          ),
+        ),
+      );
+      // 用户亲手加：合集转为用户的。
+      await db.addToCollection(id, MediaKind.video, 'video/bonus-mp4');
+      expect(
+        (await db.getMediaCollectionById(id))!.origin,
+        CollectionOrigin.user.dbValue,
+      );
+      // 修前混进来的特典（非用户亲手加）。
+      writeFixturePlaylist(volume(1), '00005', const <(String, int)>[
+        ('00060', 1970),
+      ]);
+      final String interview = p.join(
+        volume(1),
+        'BDMV',
+        'PLAYLIST',
+        '00005.mpls',
+      );
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: const Value<String>('video/interview'),
+          title: const Value<String>('BOCCHI THE ROCK! 1 - 03'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(interview)),
+        ),
+      );
+      await db.addToCollection(
+        id,
+        MediaKind.video,
+        'video/interview',
+        userIntent: false,
+      );
+
+      await import(<String>[volume(1), volume(2), volume(3)]);
+      final List<String> paths = await memberPaths(id);
+      expect(paths, contains(interview), reason: '用户的合集不直接移');
+      expect(
+        paths,
+        contains(p.join(temp.path, 'loose', 'Bocchi the Rock! - S01E13.mp4')),
+      );
+      final LibraryOrganizeProposalView proposal =
+          (await pendingRemovals()).single;
+      expect(
+        proposal.members.map((OrganizeProposalMember m) => m.entryKey),
+        <String>['video/interview'],
+        reason: '用户亲手加的普通视频不进建议',
+      );
+    });
+
+    test('混进普通视频（用户拍板：要支持）：不提议移出；原盘按顺位、普通视频按文件名定号，撞号相邻排', () async {
+      final int sourceId = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'bd',
+          mediaKind: 'video',
+          rootPath: temp.path,
+          createdAt: 1,
+        ),
+      );
+      final int id = (await import(<String>[
+        volume(1),
+        volume(2),
+        volume(3),
+      ], sourceId: sourceId)).discs.first.collectionId;
+      String loose(String name) => p.join(temp.path, 'loose', name);
+      for (final (String uid, String name) v in <(String, String)>[
+        ('video/e03', 'Bocchi the Rock! - S01E03.mkv'),
+        ('video/e13', 'Bocchi the Rock! - S01E13.mkv'),
+        ('video/making', 'Making of.mkv'),
+      ]) {
+        await db.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(v.$1),
+            title: Value<String>(v.$2),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(loose(v.$2))),
+            sourceId: Value<int?>(sourceId),
+          ),
+        );
+        await db.addToCollection(id, MediaKind.video, v.$1);
+      }
+
+      await import(<String>[
+        volume(1),
+        volume(2),
+        volume(3),
+      ], sourceId: sourceId);
+      expect(await pendingRemovals(), isEmpty, reason: '普通视频不提议移出');
+      final List<String> paths = await memberPaths(id);
+      expect(paths, contains(loose('Making of.mkv')), reason: '解不出集号的留在原位');
+      expect(
+        paths.where((String path) => path != loose('Making of.mkv')).toList(),
+        <String>[
+          episodePath(volume(1), 1),
+          episodePath(volume(1), 2),
+          episodePath(volume(2), 1),
+          loose('Bocchi the Rock! - S01E03.mkv'),
+          episodePath(volume(2), 2),
+          episodePath(volume(3), 1),
+          episodePath(volume(3), 2),
+          loose('Bocchi the Rock! - S01E13.mkv'),
+        ],
+        reason: '撞号的两个都留着、相邻排（原盘在前）；超出原盘集数的排在最后一集后面',
+      );
+      // 展示：原盘按顺位、普通视频按文件名（与刮削同口径），都在第 1 季。
+      final List<int?> ordinals = discEpisodeOrdinalsOf(paths);
+      final List<int?> parsed = parsedEpisodeNumbersOf(paths);
+      expect(
+        <int?>[
+          for (int i = 0; i < paths.length; i++)
+            if (paths[i] != loose('Making of.mkv')) ordinals[i] ?? parsed[i],
+        ],
+        <int?>[1, 2, 3, 3, 4, 5, 6, 13],
+      );
+      expect(collectionGroupKeysForPaths(paths).toSet(), <String>{
+        's1',
+        kCollectionExtrasGroupKey,
+      }, reason: '只有解不出集号的普通视频进 PV·特典');
+
+      // 刮削计划：原盘只在原盘成员之间编号，普通视频不占原盘的号。
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final VideoSourceScrapeWork work = (await VideoSourceWorkPlanner(db).plan(
+        source,
+      )).singleWhere((VideoSourceScrapeWork w) => w.collection?.id == id);
+      final Map<String, (int, int)> overrides = discOrdinalEpisodeOverrides(
+        work,
+      );
+      expect(overrides.keys, isNot(contains('video/e03')));
+      expect(overrides.values.toList(), <(int, int)>[
+        for (int i = 1; i <= 6; i++) (1, i),
+      ]);
+      expect(
+        work.members.map((VideoBookRow m) => m.bookUid),
+        containsAll(<String>['video/e03', 'video/e13']),
+      );
+    });
+
+    test('几个修前的无键合集：认领本轮标题最多的那个，其余单盘合集记建议', () async {
+      Future<int> legacy(String name, List<int> volumes) async {
+        final int id = await db.createMediaCollection(
+          name,
+          collectionType: 'playlist',
+        );
+        for (final int n in volumes) {
+          for (int i = 1; i <= 2; i++) {
+            final String uid = 'video/$name-$n-$i';
+            await db.upsertVideoBook(
+              VideoBooksCompanion(
+                bookUid: Value<String>(uid),
+                title: Value<String>('$name $n-$i'),
+                videoPath: Value<StoredPath?>(
+                  rootRegistry.toStored(episodePath(volume(n), i)),
+                ),
+              ),
+            );
+            await db.addToCollection(
+              id,
+              MediaKind.video,
+              uid,
+              userIntent: false,
+            );
+          }
+        }
+        return id;
+      }
+
+      final int small = await legacy('A', <int>[1]);
+      final int big = await legacy('B', <int>[2, 3]);
+      final DiscLibraryImportReport report = await import(<String>[
+        volume(1),
+        volume(2),
+        volume(3),
+      ]);
+      expect(report.discs.first.collectionId, big);
+      expect(report.imported, 0);
+      expect((await db.getMediaCollectionById(small))!.organizeKey, isNull);
+      expect(
+        (await pendingRemovals()).map(
+          (LibraryOrganizeProposalView v) => v.targetName,
+        ),
+        <String>['A'],
+      );
+    });
+
+    test('修前只有一卷在库时建的发布组合集（只跨一张盘、无键）：升级后同一轮到了第二卷，按名字认回、不另建', () async {
+      final int legacy = await db.createMediaCollection(
+        'BOCCHI THE ROCK!',
+        collectionType: 'playlist',
+      );
+      for (int i = 1; i <= 2; i++) {
+        final String uid = 'video/legacy-1-$i';
+        await db.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(uid),
+            title: Value<String>('BOCCHI THE ROCK! 1 - 0$i'),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored(episodePath(volume(1), i)),
+            ),
+          ),
+        );
+        await db.addToCollection(
+          legacy,
+          MediaKind.video,
+          uid,
+          userIntent: false,
+        );
+      }
+
+      final DiscLibraryImportReport report = await import(<String>[
+        volume(1),
+        volume(2),
+      ]);
+      expect(report.imported, 0);
+      expect(
+        report.discs.map((DiscLibraryImportedDisc d) => d.collectionId).toSet(),
+        <int>{legacy},
+      );
+      expect(await memberPaths(legacy), episodesOf(<int>[1, 2]));
+      expect(await db.getAllMediaCollections(), hasLength(1));
+      expect((await db.getMediaCollectionById(legacy))!.organizeKey, isNotNull);
+      expect(await pendingRemovals(), isEmpty);
     });
 
     test('切集判据改为不切（盘根外包 BD 目录）：其余分集行也从发布组合集解绑', () async {

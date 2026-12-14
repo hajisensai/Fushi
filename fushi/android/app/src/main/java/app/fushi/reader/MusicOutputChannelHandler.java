@@ -16,7 +16,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
@@ -30,7 +29,6 @@ import io.flutter.plugin.common.MethodChannel;
  * 设备提供的格式清单，不假装成功。
  */
 public final class MusicOutputChannelHandler {
-    static final String CHANNEL = "app.fushi.reader/music_output";
     private static final String METHOD_REQUEST = "requestBitPerfect";
     private static final String METHOD_CLEAR = "clearBitPerfect";
 
@@ -45,11 +43,12 @@ public final class MusicOutputChannelHandler {
         this.context = context.getApplicationContext();
     }
 
-    public void register(@NonNull FlutterEngine engine) {
-        final MethodChannel created =
-                new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL);
-        created.setMethodCallHandler(this::onMethodCall);
+    /** 拿到生成代码（FushiEngineChannels）按清单名建好的通道，交回它的 handler。 */
+    @NonNull
+    public MethodChannel.MethodCallHandler attach(@NonNull MethodChannel created) {
+        final MethodChannel.MethodCallHandler handler = this::onMethodCall;
         channel = created;
+        return handler;
     }
 
     public void destroy() {

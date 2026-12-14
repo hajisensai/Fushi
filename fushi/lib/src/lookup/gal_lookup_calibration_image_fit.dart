@@ -8,6 +8,7 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:image/image.dart' as img;
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// Geometry measurement of a frozen sample, not text recognition. The Hook
 /// supplies every character. Only a regular, horizontal full-width grid is
@@ -121,7 +122,7 @@ Future<GalCalibrationImageFit> fitGalCalibrationImages(
   if (isStale?.call() ?? false) {
     return const GalCalibrationImageFit(reason: kGalCalibrationImageFitStale);
   }
-  final GalCalibrationImageFit fit = await compute(
+  final GalCalibrationImageFit fit = await computeWithRoots(
     inferGalCalibrationGrid,
     fittingDraft,
   );

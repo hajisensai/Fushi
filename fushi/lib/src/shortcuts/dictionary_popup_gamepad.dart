@@ -6,15 +6,21 @@
 /// 依赖必须单向（pages → shortcuts）。controller 在自己那侧构造好钩子注册进来，
 /// 服务侧只见函数，不见弹窗类型。
 ///
-/// 分发次序（`GamepadService._dispatchButton` / `wrapWithGlobalNavigation`）：
-/// **页面 Actions 永远优先**，弹窗解析只吃页面没消费的按钮——与 universal
-/// 「返回上一级」同一哲学（页面专属键优先，兜底才轮到跨页面能力）。因此
-/// dictionaryPopup 的手柄默认键必须挑各媒体页没占用的位（dpad上下/X/Y 会被
-/// video 的音量与字幕句跳转先吃掉，那是**有意**的让位，不是 bug——视频页
-/// 弹窗内导航走字幕选字光标）。
+/// 分发次序由分派计划（`ShortcutSurface` 各界面层表里的查词弹窗覆盖层）决定：
+/// 阅读器 / 视频页把覆盖层排在页面层之前（页面手柄键位占满了 dpad 上下 / X / Y，
+/// 不先给弹窗就不可达），其余界面排在页面层之后。页面手柄处理器一律经
+/// `resolveSurfaceGamepadButton` 按层表解析；页面执行体让路的按钮由
+/// `GamepadService._dispatchButton` / `wrapWithGlobalNavigation` 经
+/// `tryDictionaryPopupGamepadButton` 再问一次覆盖层。
 library;
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show
+        Listenable,
+        ValueListenable,
+        ValueNotifier,
+        VoidCallback,
+        visibleForTesting;
 
 /// 一组由弹窗宿主（`DictionaryPopupController`）提供的执行回调。全部指向
 /// **栈顶可见**弹窗；无可见弹窗时 [hasVisiblePopup] 为 false，登记处直接跳过。
@@ -25,6 +31,7 @@ class DictionaryPopupGamepadHooks {
     required this.mineFirstEntry,
     required this.playFirstAudio,
     required this.scrollBy,
+    this.visibilityChanges,
   });
 
   /// 当前栈里是否有可见弹窗（常驻隐藏热槽不算）。
@@ -42,21 +49,56 @@ class DictionaryPopupGamepadHooks {
 
   /// 右摇杆连续滚动弹窗内容 [dy] CSS 像素（正=内容向下滚）。
   final Future<void> Function(double dy) scrollBy;
+
+  /// [hasVisiblePopup] 可能变化时通知（弹窗栈 controller 自己；独立弹窗 WebView 的
+  /// 「在不在台上」）。登记处据此维护 [DictionaryPopupGamepadRegistry.visible]，不轮询。
+  /// null = 可见性只随 push / pop 变化（测试里的常量钩子）。
+  final Listenable? visibilityChanges;
 }
 
-/// 进程级登记栈（与 `PageScrollRegistry` 同构）：每个弹窗 controller 构造时
-/// push、dispose 时 pop。[current] 取**最近注册且当前有可见弹窗**的一组钩子——
-/// 同一时刻现实中只有活跃路由的弹窗可见，可见性过滤天然消掉「首页 controller
-/// 常驻但视频页在顶」的歧义。
+/// 进程级登记栈（与 `PageScrollRegistry` 同构）：每个弹窗栈 controller 构造时 push、
+/// dispose 时 pop；不归 controller 管的独立弹窗 WebView 挂载时 push、卸载时 pop
+/// （`DictionaryPopupShortcutRouting`）。[current] 取**最近一次变为可见**的一组钩子：
+/// 钩子的可见性由 false 变 true 时移到栈顶，所以同时有两处弹窗在屏上时（根 Overlay
+/// 的共享查词浮层盖在页面弹窗上），后弹出的那个——也就是画在上面的那个——接动作；
+/// 「首页 controller 常驻但视频页在顶」的歧义由可见性过滤消掉。
+///
+/// [visible] 是 `current != null` 的可监听版本（BUG-5968）：网页键桥只在有可见弹窗时
+/// 才截获弹窗动作的键，第三方网站平时照常收到这些组合键（`webViewKeyBridgeScript` 的
+/// `popupKeys`），翻转由各钩子的 [DictionaryPopupGamepadHooks.visibilityChanges] 驱动。
 class DictionaryPopupGamepadRegistry {
   DictionaryPopupGamepadRegistry._();
 
   static final List<DictionaryPopupGamepadHooks> _stack =
       <DictionaryPopupGamepadHooks>[];
 
-  static void push(DictionaryPopupGamepadHooks hooks) => _stack.add(hooks);
+  /// 每组钩子的可见性监听与上次观察到的可见性（判上升沿用）。
+  static final Map<DictionaryPopupGamepadHooks, _HooksWatch> _watches =
+      <DictionaryPopupGamepadHooks, _HooksWatch>{};
 
-  static void pop(DictionaryPopupGamepadHooks hooks) => _stack.remove(hooks);
+  static final ValueNotifier<bool> _visible = ValueNotifier<bool>(false);
+
+  /// 当前是否有可见的 app 内查词弹窗（= [current] 非 null）。只在真正翻转时通知。
+  static ValueListenable<bool> get visible => _visible;
+
+  static void push(DictionaryPopupGamepadHooks hooks) {
+    if (_watches.containsKey(hooks)) return;
+    _stack.add(hooks);
+    final _HooksWatch watch = _HooksWatch(
+      shown: hooks.hasVisiblePopup(),
+      listener: () => _onVisibilityChanged(hooks),
+    );
+    _watches[hooks] = watch;
+    hooks.visibilityChanges?.addListener(watch.listener);
+    _syncVisible();
+  }
+
+  static void pop(DictionaryPopupGamepadHooks hooks) {
+    final _HooksWatch? watch = _watches.remove(hooks);
+    if (watch != null) hooks.visibilityChanges?.removeListener(watch.listener);
+    _stack.remove(hooks);
+    _syncVisible();
+  }
 
   static DictionaryPopupGamepadHooks? get current {
     for (int i = _stack.length - 1; i >= 0; i--) {
@@ -65,11 +107,42 @@ class DictionaryPopupGamepadRegistry {
     return null;
   }
 
+  static void _onVisibilityChanged(DictionaryPopupGamepadHooks hooks) {
+    final _HooksWatch? watch = _watches[hooks];
+    if (watch == null) return;
+    final bool shown = hooks.hasVisiblePopup();
+    if (shown && !watch.shown) {
+      // 上升沿：这组钩子的弹窗刚弹出，移到栈顶（见类注释）。
+      _stack
+        ..remove(hooks)
+        ..add(hooks);
+    }
+    watch.shown = shown;
+    _syncVisible();
+  }
+
+  static void _syncVisible() => _visible.value = current != null;
+
   @visibleForTesting
-  static void debugClear() => _stack.clear();
+  static void debugClear() {
+    for (final MapEntry<DictionaryPopupGamepadHooks, _HooksWatch> e
+        in _watches.entries) {
+      e.key.visibilityChanges?.removeListener(e.value.listener);
+    }
+    _watches.clear();
+    _stack.clear();
+    _visible.value = false;
+  }
 
   @visibleForTesting
   static int get debugDepth => _stack.length;
+}
+
+class _HooksWatch {
+  _HooksWatch({required this.shown, required this.listener});
+
+  bool shown;
+  final VoidCallback listener;
 }
 
 /// 手柄重设计 P5：游戏内查词卡片的**独占**手柄路由（仅 Windows galgame 链路）。

@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'reader_commands.dart';
-import 'shelf_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/reader_commands.dart';
+import 'package:fushi_cli/src/commands/shelf_commands.dart';
 
 /// library 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_library_routes.dart`）。
 ///
@@ -101,23 +101,37 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'organize-proposals',
-        summary: '列出 AI 整理产出的待确认建议（合并 / 改名你自己的合集）',
+        summary: '列出待确认建议（合并 / 改名你自己的合集、从你的合集移出成员）',
         configure: _configureOrganizeProposals,
         build: _buildOrganizeProposals,
         render: _renderOrganizeProposals,
       ),
       CtlCommandSpec(
         name: 'organize-accept',
-        summary: '接受一条待确认建议：以你的身份合并 / 改名合集（不进整理撤销）',
+        summary: '同意一条待确认建议：以你的身份执行（可用 organize-unaccept 撤销）',
         usage: '<建议 id>',
         build: _buildOrganizeAccept,
         render: _renderOrganizeResolve,
       ),
       CtlCommandSpec(
         name: 'organize-reject',
-        summary: '拒绝一条待确认建议（同样的建议以后不再提）',
+        summary: '永远不：拒绝一条待确认建议并钉住相关成员（各设备都不再提）',
         usage: '<建议 id>',
         build: _buildOrganizeReject,
+        render: _renderOrganizeResolve,
+      ),
+      CtlCommandSpec(
+        name: 'organize-defer',
+        summary: '这次不：本机暂缓一条待确认建议 7 天（到期后可能再提）',
+        usage: '<建议 id>',
+        build: _buildOrganizeDefer,
+        render: _renderOrganizeResolve,
+      ),
+      CtlCommandSpec(
+        name: 'organize-unaccept',
+        summary: '撤销一条已同意 / 已暂缓的建议（成员放回原位 / 拆回合并 / 改回原名），建议回到待确认',
+        usage: '<建议 id>',
+        build: _buildOrganizeUnaccept,
         render: _renderOrganizeResolve,
       ),
       CtlCommandSpec(
@@ -358,7 +372,10 @@ Map<String, Object?> _scrapeImage(String? raw, String kind) {
 String _renderScrapeMeta(Object? data) {
   if (data is! Map) return '完成';
   if (data['cleared'] == true) {
-    return '${data['key']} 的刮削资料已清除（删了 ${data['files'] ?? 0} 个图片文件）';
+    final Object? files = data['files'];
+    return files is int && files > 0
+        ? '${data['key']} 的刮削资料已清除（$files 个图片文件交给后台回收）'
+        : '${data['key']} 的刮削资料已清除（图片文件由后台回收）';
   }
   final StringBuffer out = StringBuffer()
     ..writeln('${data['key']}  [${data['mediaType']} ${data['entryKey']}]');
@@ -403,7 +420,15 @@ const List<String> kLibraryKinds = <String>[
 ];
 
 /// 来源库种类（`MediaSources.mediaKind`）。
-const List<String> kLibrarySourceKinds = <String>['book', 'video', 'manga'];
+/// `library source` / `library scan` 的 `--kind` 值域。CLI 不依赖 app，这里只能写字面量；
+/// 与 app 的 `kCtlSourceKindWireNames`（由来源种类登记派生）逐项一致，由 app 侧守卫
+/// `ctl_source_kinds_alignment_test.dart` 比对。
+const List<String> kLibrarySourceKinds = <String>[
+  'book',
+  'video',
+  'manga',
+  'audiobook',
+];
 
 /// 条目路径：键整体编码成一段。
 String libraryItemPath(String key) =>
@@ -782,10 +807,16 @@ String _renderOrganizeProposals(Object? data) {
   final StringBuffer out = StringBuffer();
   for (final Object? p in list) {
     if (p is! Map) continue;
-    final String what = p['kind'] == 'rename'
-        ? '改名「${p['collection']}」→「${p['newName']}」'
-        : '把 ${((p['sources'] as List?) ?? const <Object?>[]).map((Object? s) => '「$s」').join('、')} '
-              '并进「${p['collection']}」';
+    final String what = switch (p['kind']) {
+      'rename' => '改名「${p['collection']}」→「${p['newName']}」',
+      'removeMembers' =>
+        '从「${p['collection']}」移出 '
+            '${((p['members'] as List?) ?? const <Object?>[]).map((Object? m) => '「${m is Map ? m['title'] : m}」').join('、')}'
+            '${p['reasonCode'] == null ? '' : ' [${p['reasonCode']}]'}',
+      _ =>
+        '把 ${((p['sources'] as List?) ?? const <Object?>[]).map((Object? s) => '「$s」').join('、')} '
+            '并进「${p['collection']}」',
+    };
     out.writeln(
       '#${p['id']} ${p['state']} · $what · ${p['confidence']}'
       '${p['reason'] == null ? '' : '（${p['reason']}）'}',
@@ -807,6 +838,12 @@ CtlRequestSpec _buildOrganizeAccept(CtlCommandContext context) =>
 
 CtlRequestSpec _buildOrganizeReject(CtlCommandContext context) =>
     _buildOrganizeResolve(context, 'reject');
+
+CtlRequestSpec _buildOrganizeDefer(CtlCommandContext context) =>
+    _buildOrganizeResolve(context, 'defer');
+
+CtlRequestSpec _buildOrganizeUnaccept(CtlCommandContext context) =>
+    _buildOrganizeResolve(context, 'undo');
 
 String _renderOrganizeResolve(Object? data) =>
     data is Map ? '建议 #${data['id']}：${data['state']}' : '$data';
@@ -846,8 +883,9 @@ void _configureSourceAdd(ArgParser parser) => parser.addOption(
 CtlRequestSpec _buildSourceAdd(CtlCommandContext context) {
   final String path = context.positional(0, '目录');
   final String? kind = context.option('kind');
-  if (kind == null)
-    throw const CtlUsageError('需要 --kind（book / video / manga）');
+  if (kind == null) {
+    throw CtlUsageError('需要 --kind（${kLibrarySourceKinds.join(' / ')}）');
+  }
   return CtlRequestSpec.post(
     '$_root/sources',
     body: <String, Object?>{'path': ctlAbsolutePath(path), 'kind': kind},
@@ -1119,7 +1157,7 @@ String _renderCuratePending(Object? data) {
   if (proposals.isNotEmpty) {
     out.writeln(
       '合集建议 ${proposals.length} 条'
-      '（organize-proposals / organize-accept / organize-reject）',
+      '（organize-proposals / organize-accept / organize-defer / organize-reject）',
     );
   }
   for (final Object? i in items) {

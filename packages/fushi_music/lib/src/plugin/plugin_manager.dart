@@ -51,6 +51,7 @@ class InstalledMusicPlugin {
 class MusicPluginManager {
   MusicPluginManager({
     required this.rootDir,
+    required void Function(String what) ensureWritable,
     required MusicPluginHttpClientFactory httpClientFactory,
     required MusicPluginLogSink log,
     this.budgetMs = 2000,
@@ -60,7 +61,8 @@ class MusicPluginManager {
     MusicPluginAddressBlocker? addressBlocker,
     MusicPluginMediaProbe? mediaProbe,
     this.relay,
-  }) : _vaultKey = vaultKey,
+  }) : _ensureWritable = ensureWritable,
+       _vaultKey = vaultKey,
        _httpClientFactory = httpClientFactory,
        _httpPerformer = httpPerformer,
        _resolver = resolver,
@@ -76,6 +78,10 @@ class MusicPluginManager {
   StreamSubscription<void>? _relayChanges;
 
   final Directory rootDir;
+
+  /// 插件目录是宿主数据目录里的受管文件：安装 / 启停 / 卸载在动手之前调它（宿主的存储
+  /// 只读门；只读时抛，本类不认识那个异常类型，原样上抛）。
+  final void Function(String what) _ensureWritable;
   final MusicPluginHttpClientFactory _httpClientFactory;
   final MusicPluginLogSink _log;
   final MusicPluginHttpPerformer? _httpPerformer;
@@ -251,6 +257,7 @@ class MusicPluginManager {
   /// 安装用户确认过的包（[digest] 来自 [inspect]）。同 id 覆盖升级，旧实例关闭；签名者变了
   /// （[signerChanged]）时清掉旧插件的凭据与存储，按新插件处理。
   Future<MusicPluginPackageInfo> install(Uint8List zip, String digest) async {
+    _ensureWritable('music plugin install');
     final MusicPluginPackageInfo pending = await inspect(zip);
     final String id = pending.manifest.id;
     final bool reset = await signerChanged(pending);
@@ -290,6 +297,7 @@ class MusicPluginManager {
   }
 
   Future<void> setEnabled(String id, bool enabled) async {
+    _ensureWritable('music plugin enable $id');
     final Map<String, bool> state = await _enabledState();
     state[id] = enabled;
     await _writeEnabled(state);
@@ -307,6 +315,7 @@ class MusicPluginManager {
   /// 卸载：删包、插件存储与加密凭据。
   Future<void> uninstall(String id) async {
     if (!_idPattern.hasMatch(id)) return;
+    _ensureWritable('music plugin uninstall $id');
     _uninstalling.add(id);
     try {
       await _dropInstance(id);

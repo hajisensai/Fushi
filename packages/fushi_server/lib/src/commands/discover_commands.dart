@@ -6,20 +6,13 @@
 /// `media_discovery_service.dart`，无头服务端装不了，所以 `--domain` 只接受 `video`。
 library;
 
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:args/args.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_server/src/assistant_host.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
-
-const int _exitOk = 0;
-const int _exitUsage = 64;
-const int _exitUnavailable = 69;
 
 /// 一次搜索：返回聚合结果（结束后由调用方释放）。
 typedef DiscoverySearch =
@@ -81,10 +74,8 @@ Map<String, Object?> buildDiscoveryReport(
 }
 
 class DiscoverModule extends CliModule {
-  const DiscoverModule({this.out, this.err, this.portsFactory});
+  const DiscoverModule({this.portsFactory});
 
-  final StringSink? out;
-  final StringSink? err;
   final DiscoveryPortsFactory? portsFactory;
 
   @override
@@ -92,7 +83,7 @@ class DiscoverModule extends CliModule {
 
   @override
   void register(ArgParser parser) {
-    parser.addCommand('discover').addCommand('search')
+    addJsonFlag(parser.addCommand('discover').addCommand('search'))
       ..addOption(
         'domain',
         help: tr(
@@ -121,8 +112,7 @@ class DiscoverModule extends CliModule {
           '资料语言（缺省读配置 metadata_locale / 偏好）',
           'Metadata language (defaults to the metadata_locale config / preference)',
         ),
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      );
   }
 
   @override
@@ -138,33 +128,33 @@ discover search <query> [--category movie|tv|anime] [--year Y] [--page N] [--siz
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final StringSink o = out ?? stdout;
-    final StringSink e = err ?? stderr;
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null ||
         sub.name != 'search' ||
         sub.rest.isEmpty ||
         sub.rest.join(' ').trim().isEmpty) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '用法: discover search <query> [--category movie|tv|anime] [--json]',
           'Usage: discover search <query> [--category movie|tv|anime] [--json]',
         ),
       );
-      return _exitUsage;
     }
     final String domain = sub['domain'] as String;
     if (domain != 'video') {
-      e.writeln(
+      // 桌面 app 有的域（book / manga / game）是「这里不可用」，别的是用法错误。
+      return io.fail(
+        domain == 'book' || domain == 'manga' || domain == 'game'
+            ? kExitUnavailable
+            : kExitUsage,
         tr(
           '服务端只有视频发现（--domain video）；$domain 域的发现源在桌面 app 里',
           'The server only supports video discovery (--domain video); discovery sources for the $domain domain live in the desktop app',
         ),
       );
-      return domain == 'book' || domain == 'manga' || domain == 'game'
-          ? _exitUnavailable
-          : _exitUsage;
     }
     VideoDiscoveryCategory? category;
     final String? rawCategory = sub['category'] as String?;
@@ -173,13 +163,13 @@ discover search <query> [--category movie|tv|anime] [--year Y] [--page N] [--siz
           .where((VideoDiscoveryCategory c) => c.name == rawCategory)
           .firstOrNull;
       if (category == null) {
-        e.writeln(
+        return io.fail(
+          kExitUsage,
           tr(
             '--category 只接受 movie / tv / anime',
             '--category only accepts movie / tv / anime',
           ),
         );
-        return _exitUsage;
       }
     }
     final int? page = int.tryParse(sub['page'] as String);
@@ -192,13 +182,13 @@ discover search <query> [--category movie|tv|anime] [--year Y] [--page N] [--siz
         size < 1 ||
         size > 100 ||
         (rawYear != null && year == null)) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '--page 需 ≥1、--size 需 1..100、--year 需整数',
           '--page must be >= 1, --size must be 1..100, --year must be an integer',
         ),
       );
-      return _exitUsage;
     }
     final String query = sub.rest.join(' ').trim();
     final VideoDiscoveryRequest request = VideoDiscoveryRequest(
@@ -227,28 +217,28 @@ discover search <query> [--category movie|tv|anime] [--year Y] [--page N] [--siz
           result,
         );
         for (final ExternalProviderFailure f in result.failures) {
-          e.writeln(
+          io.err.writeln(
             tr(
               '来源 ${f.providerId} 失败（${f.kind.name}）: ${f.message}',
               'Source ${f.providerId} failed (${f.kind.name}): ${f.message}',
             ),
           );
         }
-        if (sub['json'] as bool) {
-          o.writeln(const JsonEncoder.withIndent('  ').convert(report));
+        if (io.json) {
+          io.writeJson(report);
         } else {
           final List<Object?> items = report['items']! as List<Object?>;
-          if (items.isEmpty) o.writeln(tr('（无结果）', '(No results)'));
+          if (items.isEmpty) io.out.writeln(tr('（无结果）', '(No results)'));
           for (final Object? row in items) {
             final Map<String, Object?> i = row! as Map<String, Object?>;
             final Object? year = i['year'];
-            o.writeln(
+            io.out.writeln(
               '[${i['provider']}:${i['id']}] ${i['title']}${year == null ? '' : ' ($year)'}  ${i['category']}',
             );
           }
         }
         // 所有来源都失败（断网 / 全被限流）才算依赖不可用；部分失败照常出结果。
-        return result.isTotalFailure ? _exitUnavailable : _exitOk;
+        return result.isTotalFailure ? kExitUnavailable : kExitOk;
       } finally {
         ports.release();
       }

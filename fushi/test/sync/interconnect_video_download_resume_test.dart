@@ -1,8 +1,8 @@
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +16,8 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+
+import '../support/app_host_test_assembly.dart';
 
 /// 互联视频下载（peer → 本机）的续传 / 取消 / 原片端到端：真 [FushiSyncServer]
 /// 进程内起在 127.0.0.1，client 走真 [InterconnectSyncBackend]。
@@ -109,7 +111,7 @@ void main() {
       setTranscodeAvailableForTesting(false);
     }
     lib = _FakeLibraryService(bytes);
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_vdl_srv').path,
       port: 0,
       token: token,
@@ -129,7 +131,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: base, enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
       (String url, String tok) async => true,
     );

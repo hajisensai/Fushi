@@ -4,8 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/popup_channel.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:image/image.dart' as img;
 
 /// 反馈 Gz7z6Y6Mbr：截屏识字 / 拍照查词制卡带图——卡图取所点文字所在文本块并留白、

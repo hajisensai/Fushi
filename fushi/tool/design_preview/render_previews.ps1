@@ -1,4 +1,4 @@
-# 生成 2026-10 UI / 动效重做的效果图（Windows 版，与 render_previews.sh 等价）。
+﻿# 生成 2026-10 UI / 动效重做的效果图（Windows 版，与 render_previews.sh 等价）。
 #   powershell -ExecutionPolicy Bypass -File fushi/tool/design_preview/render_previews.ps1 [-Out <目录>]
 param([string]$Out)
 $ErrorActionPreference = "Stop"
@@ -12,8 +12,10 @@ Write-Host "==> 渲染效果图到 $Out"
 $env:FUSHI_DESIGN_PREVIEW_OUT = $Out
 Push-Location $appDir
 try {
-  flutter test --no-pub test/design_preview/redesign_preview_test.dart
-  if ($LASTEXITCODE -ne 0) { throw "flutter test 失败（退出码 $LASTEXITCODE）" }
+  # flutter test loads the prebuilt native libraries: ensure_native_libs makes them match the source and
+  # runs the test under the same worktree lock (69: they could not be prepared).
+  dart tool/ensure_native_libs.dart -- flutter test --no-pub test/design_preview/redesign_preview_test.dart
+  if ($LASTEXITCODE -ne 0) { throw "flutter test 失败（退出码 $LASTEXITCODE；69 = 原生库与源码对不上且备不了）" }
 } finally {
   Pop-Location
   Remove-Item Env:FUSHI_DESIGN_PREVIEW_OUT

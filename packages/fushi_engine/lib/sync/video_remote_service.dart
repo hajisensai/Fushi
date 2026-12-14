@@ -8,14 +8,69 @@ abstract interface class VideoRemoteService {
 }
 
 final class VideoRemoteException implements Exception {
-  const VideoRemoteException(this.status, this.code);
+  const VideoRemoteException(this.status, this.code, {this.reason});
 
   final int status;
   final String code;
 
+  /// Optional refinement of [code], sent next to it as `reason` in the error
+  /// body (and as `errorReason` on the snapshot for asynchronous failures).
+  /// The code itself never changes, so phones that predate a reason still
+  /// read the failure they always knew; newer phones word the reason (e.g.
+  /// [videoRemoteFavoriteSourceReasons] for `favorite_source_unavailable`).
+  final String? reason;
+
   @override
-  String toString() => 'VideoRemoteException($status, $code)';
+  String toString() => reason == null
+      ? 'VideoRemoteException($status, $code)'
+      : 'VideoRemoteException($status, $code, $reason)';
 }
+
+/// The failure code of `openFavorite` when the favorite's video cannot be
+/// opened on the computer. Its `reason` says why (one of
+/// [videoRemoteFavoriteSourceReasons]); hosts that predate the reasons send
+/// the bare code.
+const String videoRemoteFavoriteSourceUnavailable =
+    'favorite_source_unavailable';
+
+/// Every `reason` a host may attach to [videoRemoteFavoriteSourceUnavailable].
+/// Phones map unknown reasons (a newer host) to the generic text of the code.
+const Set<String> videoRemoteFavoriteSourceReasons = <String>{
+  // The favorite has no video key.
+  'no_link',
+  // A library row whose local file is gone.
+  'local_file_missing',
+  // The favorite's episode is past the end of the playing video's episodes.
+  'episode_missing',
+  // An old favorite that recorded no source, and no signed-in source has it.
+  'origin_unknown',
+  // Media server: not signed in / item gone / unreachable.
+  'server_signed_out',
+  'server_item_missing',
+  'server_unreachable',
+  // Interconnect peer: interconnect off or not paired / peer offline / the
+  // peer's library no longer has the video.
+  'peer_unavailable',
+  'peer_offline',
+  'peer_item_missing',
+  // Cloud backup: off or switched to another cloud / unreachable / gone /
+  // a cloud that cannot stream (FTP).
+  'cloud_unavailable',
+  'cloud_unreachable',
+  'cloud_item_missing',
+  // Online video source: the extension is not installed or disabled / this
+  // device cannot run online video sources (the iOS store build, or no
+  // extension runtime on the platform).
+  'online_source_missing',
+  'online_source_unsupported',
+  // A source that has no way back (pasted stream URL, music MV, an online
+  // source favorite from before the work was recorded).
+  'not_reopenable',
+  // The video opened on the computer but its stream failed to play.
+  'playback_failed',
+  // The player in front (a web page) can only jump within its own video.
+  'other_video',
+};
 
 /// Error code returned (HTTP 500) when the adapter fails with an unexpected
 /// exception. Expected failures carry their own [VideoRemoteException.code].
@@ -32,6 +87,10 @@ const Set<String> videoRemoteOperations = <String>{
   // over instead of resuming and pausing again. Hosts that predate the field
   // ignore it and end the open lookup first, which is the old behaviour.
   'lookupBegin',
+  // `{contextId, requestId, resume?}`. `resume: false` (the phone mined and the
+  // user's "after mining" choice is "close, keep paused") lets go of the
+  // lookup's pause without resuming. Hosts that predate the field ignore it and
+  // resume as before.
   'lookupEnd',
   // Sentence context of the open lookup (the desktop video page's "adjust
   // context" draft): body `{contextId, requestId, action, ...}`, see
@@ -118,8 +177,16 @@ const Set<String> videoRemoteOperations = <String>{
 ///   lookup card opens on the computer screen ([videoRemoteCapabilityCaret]).
 ///   Answers `{ok, caret}` with the cursor's surface afterwards (see
 ///   [videoRemoteCaretSurfaces]); the snapshot carries the same `caret`.
+/// * `seekStep` — `{step: 'back'|'forward', size: 'short'|'long'}`
+///   ([videoRemoteSeekSteps] / [videoRemoteSeekStepSizes],
+///   [videoRemoteCapabilitySeekStep]): a relative seek by the computer's own
+///   configured step (its keyboard short / long seek), so the computer stays
+///   the single source of the step length. The snapshot carries the lengths
+///   as `seekSeconds` / `longSeekSeconds` (int seconds) for the phone's labels.
+///   A phone talking to a host without the capability falls back to an
+///   absolute `seek` by its own fixed step.
 ///
-/// The last five are newer than the protocol itself: a host that predates
+/// The last six are newer than the protocol itself: a host that predates
 /// them answers `400 invalid_action`, a host whose player cannot do one
 /// answers `409 action_unsupported`. Phones only offer an action when the
 /// snapshot's `capabilities` list names it, so neither reaches a user.
@@ -133,7 +200,15 @@ const Set<String> videoRemoteCommandActions = <String>{
   'subtitleTrack',
   'subtitleDownload',
   'caret',
+  'seekStep',
 };
+
+/// `step` values of the `seekStep` command.
+const Set<String> videoRemoteSeekSteps = <String>{'back', 'forward'};
+
+/// `size` values of the `seekStep` command: the computer's short (keyboard
+/// arrow) or long (Shift+arrow) seek step.
+const Set<String> videoRemoteSeekStepSizes = <String>{'short', 'long'};
 
 /// Steps of the `caret` command. The computer routes each by where its cursor
 /// is: on the subtitle `enter` starts it (pausing playback) on the first
@@ -177,6 +252,10 @@ const String videoRemoteCapabilityEpisodes = 'episodes';
 const String videoRemoteCapabilitySubtitleTracks = 'subtitleTracks';
 const String videoRemoteCapabilitySubtitleSearch = 'subtitleSearch';
 const String videoRemoteCapabilityCaret = 'caret';
+
+/// The player answers `seekStep` and publishes `seekSeconds` /
+/// `longSeekSeconds` in its state.
+const String videoRemoteCapabilitySeekStep = 'seekStep';
 
 /// The open video can be closed from the phone (`closeVideo`).
 const String videoRemoteCapabilityCloseVideo = 'closeVideo';

@@ -13,6 +13,7 @@ import 'package:fushi/src/settings/settings_schema_general.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../../tool/i18n_source.dart';
 
 /// 设置搜索（T4）：纯过滤函数的行为契约 + 主页/行渲染接线的源码守卫。
 /// 过滤不求值任何 visibility/value 谓词，故可用手工构造的 schema 片段直接测。
@@ -184,12 +185,14 @@ void main() {
       late SettingsContext sctx;
       await tester.pumpWidget(
         ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith((Ref ref) => _SearchTestAppModel()),
+          ],
           child: MaterialApp(
             home: Consumer(
               builder: (BuildContext context, WidgetRef ref, _) {
                 sctx = SettingsContext(
                   context: context,
-                  appModel: _SearchTestAppModel(),
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -336,7 +339,9 @@ void main() {
     // 滚动必须委托 FushiFocusScroll（焦点架构守卫禁止 lib/src 自持
     // Scrollable.ensureVisible，见 focus_architecture_static_test）。
     expect(search, contains('FushiFocusScroll.ensureVisible('));
-    expect(search, contains('addPostFrameCallback'));
+    // 帧后再滚：StateResourceScope.schedulePostFrame（成了孤儿 / 已 dispose 时不回调，
+    // BUG-5604）或裸 addPostFrameCallback。
+    expect(search, matches(RegExp(r'schedulePostFrame|addPostFrameCallback')));
   });
 
   test('阶段F：搜索「快捷键」同时命中快捷键设置导航项与上下文抓取行（标题命中优先于摘要命中）', () {
@@ -370,14 +375,12 @@ void main() {
   });
 
   test('阶段F：zh-CN 设置文案已把「热键」统一为「快捷键」', () {
-    final String zh = File(
-      'lib/i18n/strings_zh-CN.i18n.json',
-    ).readAsStringSync();
+    final String zh = appI18nText('zh-CN');
     // 旧「热键」全部改掉，zh-CN 不得残留。
     expect(zh, isNot(contains('热键')));
   });
 
-  test('阶段F/G：搜索面包屑在分区与分类同名时去重', () {
+  test('阶段F/G：搜索结果的位置行在分区与分类同名时去重', () {
     SettingsSearchEntry make(String dest, String? section) {
       return SettingsSearchEntry(
         destination: SettingsDestination(
@@ -391,12 +394,13 @@ void main() {
       );
     }
 
-    // 分区名为空 / 与分类同名 → 只显示分类（消灭「系统 › 系统」整类重复）。
-    expect(settingsSearchBreadcrumb(make('系统', '系统')), '系统');
-    expect(settingsSearchBreadcrumb(make('系统', null)), '系统');
-    expect(settingsSearchBreadcrumb(make('系统', '')), '系统');
-    // 分区名有独立含义 → 拼成「分类 › 分区」。
-    expect(settingsSearchBreadcrumb(make('系统', '更新')), '系统 › 更新');
+    // 结果按分类分组展示，位置行不重复分类名：分区名为空 / 与分类同名 → 空串
+    // （消灭「系统 › 系统」整类重复）。
+    expect(settingsSearchLocation(make('系统', '系统')), '');
+    expect(settingsSearchLocation(make('系统', null)), '');
+    expect(settingsSearchLocation(make('系统', '')), '');
+    // 分区名有独立含义 → 只显示分区。
+    expect(settingsSearchLocation(make('系统', '更新')), '更新');
   });
 }
 

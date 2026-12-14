@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
@@ -15,7 +16,9 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/profile/combo/settings_tree.dart' show ComboScope;
+import 'package:fushi_engine/profile/combo/settings_tree.dart'
+    show ComboScope, SettingKey;
+import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_anki_repository.dart';
@@ -52,19 +55,15 @@ void main() {
   final WorkProfileScope scope = WorkProfileScope.instance;
   final Object reader = Object();
 
+  /// 作品配置单独设置一个键（组合格式：所属叶子按此刻生效值拆出来再改这个键）。
   Future<void> putSnapshot(
     int profileId,
     String category,
     String key,
     String value,
-  ) => db.upsertProfileSetting(
-    ProfileSettingsCompanion.insert(
-      profileId: profileId,
-      category: category,
-      key: key,
-      value: value,
-    ),
-  );
+  ) => repo.combos.writeSettings(profileId, <SettingKey, String?>{
+    SettingKey(category, key): value,
+  });
 
   Future<String?> snapshotValue(
     int profileId,
@@ -150,14 +149,18 @@ void main() {
     );
     final ThemeNotifier theme = ThemeNotifier(db, () => const TextTheme());
     await theme.refreshFromDb();
-    expect(theme.designSystem, 'material');
+    expect(theme.designSystemPreference.designSystem, 'material');
 
     await openBook();
-    theme.onWorkProfileScopeChanged();
-    expect(theme.designSystem, 'glass', reason: '进书主题跟作品配置');
+    await appPrefsCore(db).settled;
+    expect(
+      theme.designSystemPreference.designSystem,
+      'glass',
+      reason: '进书主题跟作品配置',
+    );
 
-    await theme.setDesignSystem('auto');
-    expect(theme.designSystem, 'auto');
+    await theme.designSystemPreference.setDesignSystem('auto');
+    expect(theme.designSystemPreference.designSystem, 'auto');
     expect(
       await snapshotValue(boundId, ProfileKeys.categoryPref, 'design_system'),
       PrefCodec.encode('auto'),
@@ -169,7 +172,11 @@ void main() {
     );
 
     vm.leaveWorkSession(reader);
-    expect(theme.designSystem, 'material', reason: '退出会话恢复全局');
+    expect(
+      theme.designSystemPreference.designSystem,
+      'material',
+      reason: '退出会话恢复全局',
+    );
     theme.dispose();
   });
 
@@ -440,11 +447,14 @@ void main() {
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     await openBook();
-    expect(prefs.srsMiningTarget, 'anki');
+    expect(prefs.srsMiningTarget, SrsMiningTarget.anki);
     expect(prefs.srsMiningDeckId, 'bound-deck');
-    expect(prefs.withoutWorkScope(() => prefs.srsMiningTarget), 'srs');
+    expect(
+      prefs.withoutWorkScope(() => prefs.srsMiningTarget),
+      SrsMiningTarget.srs,
+    );
     expect(prefs.withoutWorkScope(() => prefs.srsMiningDeckId), 'global-deck');
-    expect(prefs.srsMiningTarget, 'anki', reason: '只在回调期间绕开会话');
+    expect(prefs.srsMiningTarget, SrsMiningTarget.anki, reason: '只在回调期间绕开会话');
   });
 
   test('writeWorkScopedAnkiSettings：非激活配置写快照，激活配置写 live', () async {
@@ -510,7 +520,7 @@ void main() {
     );
     expect(scope.active?.profileId, boundId);
     expect(
-      scope.scopedRaw('video_subtitle_style'),
+      scope.overlayRaw('video_subtitle_style'),
       PrefCodec.encode('{"x":1}'),
     );
     await scope.mirrorPublishedSession(
@@ -569,30 +579,30 @@ void main() {
       1,
       reason: '本机制卡链只有本地那条返回路径套本机复习层并跟着作品会话',
     );
-    expect(
-      anki.contains(
-        'return _withPendingQueue(ref, _withAutoReposition(ref, remote));',
-      ),
-      isTrue,
-      reason: '制卡到主机的返回路径不套本机复习层（§4.8）',
-    );
-    final String floating = File(
-      'lib/src/pages/implementations/floating_dict_page.dart',
-    ).readAsStringSync();
-    expect(
-      floating.contains('appModel.refreshForWarmDictionaryPopup()'),
-      isTrue,
-      reason: '悬浮词典热复用与 :popup 同一条对账（含镜像主进程作品会话）',
-    );
+    // 制卡到主机那条链不套本机复习层（§4.8）由链形状声明保证，见
+    // `test/anki/mining_chain_test.dart`（PairedHostDestination 的本机链没有 review 层）。
+    // 悬浮词典页（FloatingDictPage）已作为死代码删除（BUG-5670），不再有它的热复用对账。
     final String videoMining = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
     expect(
-      videoMining.contains(
-        'createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore())',
-      ),
+      videoMining.contains('remoteControlAnkiRepositoryProvider'),
       isTrue,
-      reason: '视频遥控制卡与普通制卡同一份作品会话 Anki 设置',
+      reason: '视频遥控制卡读装饰链拼好的遥控仓库',
+    );
+    final int remoteChain = anki.indexOf(
+      'remoteControlAnkiRepositoryProvider =',
+    );
+    expect(remoteChain, greaterThan(0));
+    final String remoteChainSrc = anki.substring(
+      remoteChain,
+      anki.indexOf('});', remoteChain),
+    );
+    expect(
+      remoteChainSrc.contains('WorkScopedAnkiSettingsStore()') &&
+          remoteChainSrc.contains('followWorkSession: true'),
+      isTrue,
+      reason: '视频遥控制卡与普通制卡同一份作品会话 Anki 设置与复习副本',
     );
     final String vmSrc = File(
       'lib/src/profile/profile_view_model.dart',
@@ -612,11 +622,20 @@ void main() {
       isTrue,
     );
     expect(
-      'await mirrorMainProcessWorkSession();'.allMatches(app).length,
-      2,
-      reason: '弹窗冷启动与热复用两条路径都要镜像主进程的作品会话',
+      app.contains('await mirrorMainProcessWorkSession();'),
+      isTrue,
+      reason: '弹窗冷启动要镜像主进程的作品会话',
     );
-    expect(app.contains('themeNotifier.onWorkProfileScopeChanged()'), isTrue);
+    expect(
+      File(
+        'lib/src/models/app_pref_mirrors.dart',
+      ).readAsStringSync().contains("'workSession.mirrorMainProcess',"),
+      isTrue,
+      reason: '弹窗热复用：别的进程改过偏好时由登记的镜像重新镜像作品会话',
+    );
+    // 主题不再有「作品会话变了」的专用入口：它是偏好缓存上的视图，叠加层进出由 PrefsCore
+    // 发「偏好快照替换」，主题自己登记的镜像重放。
+    expect(app.contains('onWorkProfileScopeChanged'), isFalse);
     final String video = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
@@ -625,9 +644,9 @@ void main() {
     );
     expect(resolve, greaterThan(0));
     expect(
-      video
-          .substring(resolve, resolve + 2500)
-          .contains('VideoSubtitleStyle.decode(appModel.videoSubtitleStyle)'),
+      RegExp(
+        r'VideoSubtitleStyle\.decode\(\s*appModel\.prefsRepo\.videoSubtitleStyle,?\s*\)',
+      ).hasMatch(video.substring(resolve, resolve + 2500)),
       isTrue,
     );
   });

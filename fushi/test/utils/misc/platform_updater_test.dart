@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/flatpak_updater.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
@@ -317,7 +318,7 @@ void main() {
 
     test('preflights installation directory write access before app exit', () {
       final String source = File(
-        'lib/src/utils/misc/platform_updater.dart',
+        'lib/src/utils/misc/updaters/windows_updater.dart',
       ).readAsStringSync();
 
       expect(source, contains('probeWindowsInstallTargetWritable'));
@@ -417,8 +418,9 @@ void main() {
       final String launcher = File(
         'windows/runner/update_launcher.cpp',
       ).readAsStringSync();
+      // BUG-5529：launcher 挪到独立目录（目录作用域改 /MT 静态 CRT），源码仍在 runner/。
       final String cmake = File(
-        'windows/runner/CMakeLists.txt',
+        'windows/update_launcher/CMakeLists.txt',
       ).readAsStringSync();
       final String rootCmake = File(
         'windows/CMakeLists.txt',
@@ -435,7 +437,7 @@ void main() {
       expect(launcher, contains('FushiSingleInstanceMutex'));
       expect(launcher, contains('WaitForMutexReleased'));
       expect(cmake, contains('add_executable(fushi_update_launcher WIN32'));
-      expect(cmake, contains('"update_launcher.cpp"'));
+      expect(cmake, contains('/../runner/update_launcher.cpp"'));
       expect(
         cmake,
         isNot(contains('fushi_update_launcher WIN32\n  "main.cpp"')),
@@ -625,7 +627,7 @@ void main() {
     // 但同一个用例里搭着的**不变式**依然要守：更新器只观察占用者，永不杀进程。
     test('更新器只观察占用者，永不终结任何进程', () {
       final String source = File(
-        'lib/src/utils/misc/platform_updater.dart',
+        'lib/src/utils/misc/updaters/windows_updater.dart',
       ).readAsStringSync();
       expect(source, isNot(contains('kill')));
       expect(source, isNot(contains('taskkill')));

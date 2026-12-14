@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
@@ -7,11 +6,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// Full-data backup: export packs the fushi_books + audiobooks trees and the
-/// db; import (on a DIFFERENT set of roots) restores the files AND rebases the
-/// stored absolute paths so the books resolve on the new device. (Task 4 + 5.)
+/// db; import (on a DIFFERENT set of roots) restores the files and the books
+/// resolve on the new device. (Task 4 + 5.)
+///
+/// 第 3 批 D2-backup 起库里的路径列存逻辑路径：源设备 documents 下的值是
+/// `fushi-root://documents/…`，树落回本机同一区域，换设备不改写就解析到本机。用例按两台
+/// 设备各自登记受管根（导出时源设备的、导入时本机的）。
 void main() {
   late Directory src; // source "device" app layout
   late Directory dst; // destination "device" app layout
@@ -21,6 +26,7 @@ void main() {
     dst = await Directory.systemTemp.createTemp('bk_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final d in [src, dst]) {
       if (d.existsSync()) await cleanupTempDir(d);
     }
@@ -40,6 +46,7 @@ void main() {
       final String srcBooks = p.join(src.path, 'fushi_books');
       final String srcAudio = p.join(src.path, 'audiobooks');
       Directory(srcDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: src.path, support: srcDbDir);
 
       // One book on disk + DB row pointing at source-absolute paths.
       await writeFile(p.join(srcBooks, 'Bk', 'original.epub'), 'EPUB-BYTES');
@@ -55,7 +62,7 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: p.join(srcBooks, 'Bk', 'original.epub'),
-          extractDir: p.join(srcBooks, 'Bk'),
+          extractDir: rootRegistry.toStored(p.join(srcBooks, 'Bk')),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -66,11 +73,16 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'Bk',
           alignmentFormat: 'srt',
-          alignmentPath: p.join(srcAudio, 'h', 'align.srt'),
-          audioRoot: Value(p.join(srcAudio, 'h')),
-          // Built via jsonEncode so Windows backslashes are escaped — mirrors how
-          // the app persists audio paths.
-          audioPathsJson: Value(jsonEncode([p.join(srcAudio, 'h', 'a.mp3')])),
+          alignmentPath: rootRegistry.toStored(
+            p.join(srcAudio, 'h', 'align.srt'),
+          ),
+          audioRoot: Value(rootRegistry.toStored(p.join(srcAudio, 'h'))),
+          // 路径列表列存逻辑路径文本的 JSON 数组（与写入边界一致）。
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[
+              rootRegistry.toStored(p.join(srcAudio, 'h', 'a.mp3')).encode(),
+            ]),
+          ),
         ),
       );
 
@@ -79,16 +91,15 @@ void main() {
         db: srcDb,
         dbDirectory: srcDbDir,
         appVersion: '1.0.0',
-        booksRootDirectory: srcBooks,
-        audiobooksRootDirectory: srcAudio,
       );
       final String zipPath = p.join(src.path, 'backup.zip');
       final meta = await service.createBackup(zipPath);
       await srcDb.close();
 
-      // Meta records the source roots; the zip carries both trees.
-      expect(meta.booksRoot, srcBooks);
-      expect(meta.audiobooksRoot, srcAudio);
+      // 格式 2 的清单不记源设备根（库里是逻辑路径）；zip 照样带着两棵树。
+      expect(meta.formatVersion, kBackupFormatVersion);
+      expect(meta.booksRoot, isNull);
+      expect(meta.audiobooksRoot, isNull);
       final input = InputFileStream(zipPath);
       final archive = ZipDecoder().decodeBuffer(input);
       expect(archive.findFile('fushi_books/Bk/original.epub'), isNotNull);
@@ -102,12 +113,11 @@ void main() {
       final String dstBooks = p.join(dst.path, 'fushi_books');
       final String dstAudio = p.join(dst.path, 'audiobooks');
       Directory(dstDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
 
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zipPath,
-        booksRootDirectory: dstBooks,
-        audiobooksRootDirectory: dstAudio,
       );
 
       // Files landed under the destination roots.
@@ -119,25 +129,34 @@ void main() {
       expect(File(p.join(dstAudio, 'h', 'a.mp3')).existsSync(), isTrue);
       expect(File(p.join(dstAudio, 'h', 'align.srt')).existsSync(), isTrue);
 
-      // DB paths were rebased to the destination roots AND resolve on disk.
+      // DB paths resolve onto the destination roots AND exist on disk.
       final dstDb = FushiDatabase(dstDbDir);
       try {
         final book = await dstDb.getEpubBook('Bk');
-        expect(book!.epubPath, p.join(dstBooks, 'Bk', 'original.epub'));
-        expect(book.extractDir, p.join(dstBooks, 'Bk'));
-        expect(book.coverPath, p.join(dstBooks, 'Bk', 'cover.jpg'));
+        final String? extractDir = rootRegistry.resolveNullable(
+          book!.extractDir,
+        );
+        expect(extractDir, p.join(dstBooks, 'Bk'));
         expect(
-          File(book.epubPath).existsSync(),
+          File(p.join(extractDir!, 'original.epub')).existsSync(),
           isTrue,
-          reason: 'rebased epubPath must resolve on the new device',
+          reason: '打开书只认 extract_dir：它在新设备上必须解析到落地的书目录',
         );
 
         final ab = await dstDb.getAudiobookByBookKey('Bk');
-        expect(ab!.audioRoot, p.join(dstAudio, 'h'));
-        expect(ab.alignmentPath, p.join(dstAudio, 'h', 'align.srt'));
-        final List<dynamic> audioPaths =
-            jsonDecode(ab.audioPathsJson!) as List<dynamic>;
-        expect(audioPaths, [p.join(dstAudio, 'h', 'a.mp3')]);
+        expect(
+          rootRegistry.resolveNullable(ab!.audioRoot),
+          p.join(dstAudio, 'h'),
+        );
+        expect(
+          rootRegistry.resolveNullable(ab.alignmentPath),
+          p.join(dstAudio, 'h', 'align.srt'),
+        );
+        final List<dynamic> audioPaths = rootRegistry.localPathsOrEmpty(
+          ab.audioPathsJson!,
+        );
+        // 仓库读口已按本机根换算成本机路径。
+        expect(audioPaths, <String>[p.join(dstAudio, 'h', 'a.mp3')]);
       } finally {
         await dstDb.close();
       }
@@ -149,6 +168,7 @@ void main() {
     // A db-only backup (no roots) must NOT wipe the destination's books tree.
     final String srcDbDir = p.join(src.path, 'db');
     Directory(srcDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: srcDbDir);
     final srcDb = FushiDatabase(srcDbDir);
     final zipPath = p.join(src.path, 'dbonly.zip');
     await BackupService(
@@ -161,12 +181,12 @@ void main() {
     final String dstDbDir = p.join(dst.path, 'db');
     final String dstBooks = p.join(dst.path, 'fushi_books');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await writeFile(p.join(dstBooks, 'Existing', 'keep.epub'), 'KEEP');
 
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: dstBooks,
     );
 
     expect(
@@ -182,6 +202,7 @@ void main() {
     final String srcDbDir = p.join(src.path, 'db');
     final String srcBooks = p.join(src.path, 'fushi_books');
     Directory(srcDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: srcDbDir);
     await writeFile(p.join(srcBooks, 'Bk', 'original.epub'), 'EPUB');
     final srcDb = FushiDatabase(srcDbDir);
     await srcDb.insertEpubBook(
@@ -189,7 +210,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: p.join(srcBooks, 'Bk', 'original.epub'),
-        extractDir: p.join(srcBooks, 'Bk'),
+        extractDir: rootRegistry.toStored(p.join(srcBooks, 'Bk')),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -200,7 +221,6 @@ void main() {
       db: srcDb,
       dbDirectory: srcDbDir,
       appVersion: '1.0.0',
-      booksRootDirectory: srcBooks,
     ).createBackup(zipPath);
     await srcDb.close();
 
@@ -208,6 +228,7 @@ void main() {
     final String dstDbDir = p.join(dst.path, 'db');
     final String dstBooks = p.join(dst.path, 'fushi_books');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await writeFile(
       '$dstBooks.import-old${Platform.pathSeparator}junk.txt',
       'x',
@@ -220,7 +241,6 @@ void main() {
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zipPath,
-      booksRootDirectory: dstBooks,
     );
 
     // Book restored; both stale leftover dirs are gone.

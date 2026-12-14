@@ -10,6 +10,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import '../helpers/source_guard.dart';
 
@@ -42,30 +43,30 @@ void main() {
 
     test('dpad下/上=词条导航、X=制卡、Y=发音', () {
       expect(
-        registry.resolveGamepad(
-          GamepadButton.dpadDown,
-          scope: ShortcutScope.dictionaryPopup,
+        registry.resolve(
+          ShortcutSurface.dictionaryPopup,
+          GamepadShortcutInput(GamepadButton.dpadDown),
         ),
         ShortcutAction.popupNextEntry,
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.dpadUp,
-          scope: ShortcutScope.dictionaryPopup,
+        registry.resolve(
+          ShortcutSurface.dictionaryPopup,
+          GamepadShortcutInput(GamepadButton.dpadUp),
         ),
         ShortcutAction.popupPrevEntry,
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.x,
-          scope: ShortcutScope.dictionaryPopup,
+        registry.resolve(
+          ShortcutSurface.dictionaryPopup,
+          GamepadShortcutInput(GamepadButton.x),
         ),
         ShortcutAction.popupMineEntry,
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.y,
-          scope: ShortcutScope.dictionaryPopup,
+        registry.resolve(
+          ShortcutSurface.dictionaryPopup,
+          GamepadShortcutInput(GamepadButton.y),
         ),
         ShortcutAction.popupPlayAudio,
       );
@@ -159,13 +160,116 @@ void main() {
       expect(homeCalls, isEmpty);
       expect(videoCalls, <String>['entry:next']);
     });
+  });
 
-    test('registry 为 null（测试宿主）时安全返回 false', () {
-      DictionaryPopupGamepadRegistry.push(recordingHooks(<String>[]));
-      expect(
-        tryDictionaryPopupGamepadButton(null, GamepadButton.dpadDown),
-        isFalse,
+  group('resolveSurfaceGamepadButton（页面经分派计划解析，含弹窗覆盖层）', () {
+    late FushiShortcutRegistry registry;
+
+    setUp(() {
+      registry = FushiShortcutRegistry();
+      registry.loadDefaults(TargetPlatform.windows);
+    });
+
+    test('弹窗可见：阅读器 X/Y 先给弹窗，在弹窗钩子上执行制卡 / 发音', () {
+      final List<String> calls = <String>[];
+      DictionaryPopupGamepadRegistry.push(recordingHooks(calls));
+      final ({ShortcutAction action, bool ranOnPopup})? x =
+          resolveSurfaceGamepadButton(
+            registry,
+            ShortcutSurface.reader,
+            GamepadButton.x,
+          );
+      final ({ShortcutAction action, bool ranOnPopup})? y =
+          resolveSurfaceGamepadButton(
+            registry,
+            ShortcutSurface.reader,
+            GamepadButton.y,
+          );
+      expect(x, (action: ShortcutAction.popupMineEntry, ranOnPopup: true));
+      expect(y, (action: ShortcutAction.popupPlayAudio, ranOnPopup: true));
+      expect(calls, <String>['mine', 'audio']);
+    });
+
+    test('弹窗可见：视频页 X/Y/十字上/十字下先给弹窗', () {
+      final List<String> calls = <String>[];
+      DictionaryPopupGamepadRegistry.push(recordingHooks(calls));
+      final List<({ShortcutAction action, bool ranOnPopup})?> hits =
+          <({ShortcutAction action, bool ranOnPopup})?>[
+            for (final GamepadButton b in <GamepadButton>[
+              GamepadButton.x,
+              GamepadButton.y,
+              GamepadButton.dpadUp,
+              GamepadButton.dpadDown,
+            ])
+              resolveSurfaceGamepadButton(registry, ShortcutSurface.video, b),
+          ];
+      expect(hits, <({ShortcutAction action, bool ranOnPopup})>[
+        (action: ShortcutAction.popupMineEntry, ranOnPopup: true),
+        (action: ShortcutAction.popupPlayAudio, ranOnPopup: true),
+        (action: ShortcutAction.popupPrevEntry, ranOnPopup: true),
+        (action: ShortcutAction.popupNextEntry, ranOnPopup: true),
+      ]);
+      expect(calls, <String>['mine', 'audio', 'entry:prev', 'entry:next']);
+    });
+
+    test('无可见弹窗：覆盖层不参与，键归页面、钩子不被调用', () {
+      final List<String> calls = <String>[];
+      DictionaryPopupGamepadRegistry.push(
+        recordingHooks(calls, visible: false),
       );
+      expect(
+        resolveSurfaceGamepadButton(
+          registry,
+          ShortcutSurface.reader,
+          GamepadButton.y,
+        ),
+        (action: ShortcutAction.readerToggleChrome, ranOnPopup: false),
+      );
+      expect(
+        resolveSurfaceGamepadButton(
+          registry,
+          ShortcutSurface.video,
+          GamepadButton.x,
+        ),
+        (action: ShortcutAction.videoPreviousSubtitle, ranOnPopup: false),
+      );
+      expect(calls, isEmpty);
+    });
+
+    test('覆盖层排在页面层之后的界面（首页）：弹窗可见时页面专属键仍归页面', () {
+      final List<String> calls = <String>[];
+      DictionaryPopupGamepadRegistry.push(recordingHooks(calls));
+      expect(
+        resolveSurfaceGamepadButton(
+          registry,
+          ShortcutSurface.home,
+          GamepadButton.y,
+        ),
+        (action: ShortcutAction.homeFocusSearch, ranOnPopup: false),
+      );
+      expect(calls, isEmpty);
+    });
+
+    test('弹窗界面自身（视频页弹窗面上的模态选词光标）：命中就在弹窗上执行', () {
+      final List<String> calls = <String>[];
+      DictionaryPopupGamepadRegistry.push(recordingHooks(calls));
+      expect(
+        resolveSurfaceGamepadButton(
+          registry,
+          ShortcutSurface.dictionaryPopup,
+          GamepadButton.x,
+        ),
+        (action: ShortcutAction.popupMineEntry, ranOnPopup: true),
+      );
+      expect(
+        resolveSurfaceGamepadButton(
+          registry,
+          ShortcutSurface.dictionaryPopup,
+          GamepadButton.a,
+        ),
+        isNull,
+      );
+      expect(calls, <String>['mine']);
     });
   });
 
@@ -301,23 +405,23 @@ void main() {
         TargetPlatform.windows,
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.dpadDown,
-          scope: ShortcutScope.dictionaryPopup,
+        registry.resolve(
+          ShortcutSurface.dictionaryPopup,
+          GamepadShortcutInput(GamepadButton.dpadDown),
         ),
         ShortcutAction.popupNextEntry,
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.x,
-          scope: ShortcutScope.dictionaryPopup,
+        registry.resolve(
+          ShortcutSurface.dictionaryPopup,
+          GamepadShortcutInput(GamepadButton.x),
         ),
         ShortcutAction.popupMineEntry,
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.y,
-          scope: ShortcutScope.dictionaryPopup,
+        registry.resolve(
+          ShortcutSurface.dictionaryPopup,
+          GamepadShortcutInput(GamepadButton.y),
         ),
         ShortcutAction.popupPlayAudio,
       );
@@ -347,9 +451,9 @@ void main() {
         <WheelBinding>[userWheel],
       );
       expect(
-        registry.resolveGamepad(
-          GamepadButton.dpadDown,
-          scope: ShortcutScope.dictionaryPopup,
+        registry.resolve(
+          ShortcutSurface.dictionaryPopup,
+          GamepadShortcutInput(GamepadButton.dpadDown),
         ),
         ShortcutAction.popupNextEntry,
       );

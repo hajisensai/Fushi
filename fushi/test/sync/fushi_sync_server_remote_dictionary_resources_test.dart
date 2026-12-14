@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 手机字幕遥控器查电脑的词典：结果来自电脑，弹框的词典样式与媒体也必须取自电脑。
 /// 两个配对鉴权端点 `POST /api/lookup/dictionary/{styles,media}` 的契约与安全边界。
@@ -33,7 +34,7 @@ void main() {
 
   setUp(() async {
     mediaCalls.clear();
-    server = FushiSyncServer(
+    server = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_dict_res').path,
       port: 0,
       token: token,
@@ -202,7 +203,7 @@ void main() {
   });
 
   test('both endpoints are 404 when the host wires no providers', () async {
-    final FushiSyncServer bare = FushiSyncServer(
+    final FushiSyncServer bare = partialSyncServer(
       syncDataDir: Directory.systemTemp.createTempSync('hbk_dict_bare').path,
       port: 0,
       token: token,

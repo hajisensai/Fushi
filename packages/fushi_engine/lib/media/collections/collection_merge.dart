@@ -1,8 +1,7 @@
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart';
 
 /// 把 [sourceIds] 这几个合集并进 [targetId]：源合集成员原样搬进目标（尾插、去重），
-/// 源合集解散（[deleteMediaCollectionWithAssets]，只删分组不删条目，写合集级墓碑）。
+/// 源合集解散（[FushiDatabase.deleteMediaCollection]，只删分组不删条目，写合集级墓碑）。
 ///
 /// 合并的**唯一入口**：书架 / 视频库的批量合并、AI 整理、整理收敛都调这里，
 /// 不在页面里各写一份搬成员的循环。
@@ -58,12 +57,18 @@ Future<int> mergeMediaCollectionsInto(
       );
     }
     await db.absorbOrganizeIdentity(targetId: targetId, source: source);
-    await deleteMediaCollectionWithAssets(
-      db,
+    await db.deleteMediaCollection(
       sourceId,
       deletedAt: deletedAt,
-      // 删除记下「并掉」：收到这条删除的设备知道它不是用户拒绝。
-      organizeMerged: true,
+      // 作品图谱连接跟着成员一起搬进目标合集（BUG-5457）。
+      linksMovedTo: targetId,
+      // 删除记下「并掉」：收到这条删除的设备知道它不是用户拒绝。只对整理器合集
+      // 记（BUG：并用户合集也记 true 时，同步的「对端用户接手胜过整理器并掉」规则
+      // 会把对端那份本来就归用户的旧副本当成「接手」，按原样重建被并掉的合集）。
+      // 用户合集被并（用户批量合并、AI 库管家经 library.changes.apply 合并）是对
+      // 用户合集的明确删除，走普通删除墓碑的新闻裁决；它的分组键已被目标吸收进别名，
+      // 不会被当成拒绝。
+      organizeMerged: CollectionOrigin.parse(source.origin).isOrganizerManaged,
     );
     merged++;
   }

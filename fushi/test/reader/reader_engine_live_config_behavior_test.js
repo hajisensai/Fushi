@@ -15,11 +15,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const enginePath = path.resolve(
-  __dirname,
-  '../../lib/src/pages/implementations/reader_fushi/webview.part.dart',
-);
-const source = fs.readFileSync(enginePath, 'utf8').replace(/\r\n/g, '\n');
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const source = engineFile('install');
 
 function sliceBetween(startMarker, endMarker, label) {
   const start = source.indexOf(startMarker);

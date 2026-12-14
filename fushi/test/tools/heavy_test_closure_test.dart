@@ -97,31 +97,12 @@ void main() {
       );
     });
 
-    test('needsFlutter: dart:ui anywhere in the closure; root skips', () {
+    test('dart:ui is an SDK library like any other: not counted', () {
       final String app = '${root.path}/app';
-      expect(
-        testClosureOf(app, <String>['test/a_test.dart'])!.needsFlutter,
-        isFalse,
-      );
       File(
         '${external.path}/lib/src/inner.dart',
       ).writeAsStringSync("import 'dart:ui';\nclass Inner {}\n");
-      expect(
-        testClosureOf(app, <String>['test/a_test.dart'])!.needsFlutter,
-        isTrue,
-      );
-      // A skipped root import is not followed; the same URI deeper still is.
-      File(
-        '$app/test/c_test.dart',
-      ).writeAsStringSync("import 'package:ext/ext.dart';\nimport 'x.dart';\n");
-      File('$app/test/x.dart').writeAsStringSync('');
-      final TestClosure skipped = testClosureOf(
-        app,
-        <String>['test/c_test.dart'],
-        rootSkipUris: const <String>{'package:ext/ext.dart'},
-      )!;
-      expect(skipped.needsFlutter, isFalse);
-      expect(skipped.files, 2);
+      expect(testClosureFiles(app, <String>['test/a_test.dart']), 6);
     });
 
     test('a missing target: null', () {

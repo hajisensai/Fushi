@@ -26,6 +26,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi/src/utils/net/github_mirrors.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 
 /// 把词典链路的 Dio 工厂接到全应用的代理解析层。幂等，可重复调用。
 void installDictionaryDioFactory() {
@@ -54,7 +55,7 @@ List<String> dictionaryDownloadUrlCandidates(String url) {
 
 /// 建一个走应用代理的 [Dio]。超时由 `createDictionaryDio` 统一兜底钉死，这里只管代理。
 Future<Dio> createProxiedDictionaryDio() async {
-  final HttpClient httpClient = HttpClient()
+  final HttpClient httpClient = createTrustedHttpClient()
     ..connectionTimeout = kDictionaryConnectTimeout;
   await applyAppProxy(httpClient);
   final Dio dio = Dio();

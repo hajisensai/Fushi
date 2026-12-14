@@ -1,6 +1,7 @@
 # fushi_compute
 
-Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 / 信号处理）的薄 C ABI，给 Dart FFI
+Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 / 信号处理）的薄 C ABI，外加几个进程级有状态引擎
+（音乐分析 / 超分 / Discord 动态 IPC 客户端，见下文各域），给 Dart FFI
 （`packages/fushi_compute/`，纯 Dart，无 Flutter / 插件依赖）用。五个平台 app、
 `packages/fushi_engine` 与无头服务端都调这一份 Rust。
 
@@ -8,7 +9,7 @@ Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 
 
 - 五个平台 app 与无头服务端的构建都必须产出并随包本库，缺产物**构建失败**（CMake /
   Gradle / Xcode 构建阶段都会报出要先跑哪个脚本），不是静默跳过；
-- Dart 侧加载失败抛 `FushiComputeUnavailableError`（逐个候选路径的失败原因：不存在 / 打不开 /
+- Dart 侧加载失败抛 `NativeLibraryUnavailableError`（逐个候选路径的失败原因：不存在 / 打不开 /
   ABI 不符 / 缺公共符号），某个域的符号缺失（库比绑定旧）同样抛；不返回 null；
 - 从 Dart 迁过来的内核，删 Dart 实现之前先用旧实现冻结「确定性输入 → 输出」向量做回归测试。
 
@@ -20,7 +21,7 @@ Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 
 
 | 符号 | 作用 |
 |---|---|
-| `ffc_abi_version() -> i32` | ABI 版本（当前 3）；Dart 侧不一致即抛加载异常 |
+| `ffc_abi_version() -> i32` | ABI 版本（当前 4）；Dart 侧不一致即抛加载异常 |
 | `ffc_free_bytes(u8*, usize)` | 释放本库分配并交给调用方的缓冲区 |
 | `ffc_hash_ed2k_new() -> ctx*` | 新建 AniDB ED2K 上下文（panic 时 NULL） |
 | `ffc_hash_ed2k_update(ctx*, const u8*, usize) -> i32` | 追加字节 |
@@ -38,9 +39,10 @@ Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 
 | `ffc_hash_pow_check(const u8* prefix, usize, const u8* nonce, usize, u32 bits) -> i32` | 校验：1 满足 / 0 不满足 / 负数参数错 |
 | `ffc_hash_bytes_equal(const u8*, usize, const u8*, usize) -> i32` | 两段字节是否相同：1 / 0 / 负数 |
 
-`finish` 之后再 `update` / `finish` 返回 -2（INVALID_ARGUMENT）。Dart 侧 lookup 名都写成字符串
-字面量，`verify_abi.sh` 递归抓 `packages/fushi_compute/lib/` 下所有 `'ffc_*'` 作期望符号集，
-新增域自动跟上。
+`finish` 之后再 `update` / `finish` 返回 -2（INVALID_ARGUMENT）。Dart 侧每个函数经 `NativeFn('<符号>', …)`
+声明（符号名写成字面量，报错标签只取自它），`verify_abi.sh` 把产物导出表交给 `python tool/native_crates.py abi-verify
+fushi_compute` 按集合求差（期望集同 `abi-expected`：`lib/` 下所有 `NativeFn('ffc_…')` 声明与 `abiSymbol` ∪ NativeCalls 公共导出 ∪ 登记的 `fcp_*`），新增域自动跟上；
+`native_crates.py check` 在每个 PR 的 guards 里拿同一个集合核对 Rust 源码。
 
 ## 哈希域
 
@@ -289,11 +291,11 @@ flutter_tester 有 94 个差 1 ULP，旧实现自己在两个宿主上也不一�
 低中高频段 / 起音 / 人声，按 folia 播放器 `AnalyserNode` 的同一套公式）、拍点 / 强拍 / BPM、每拍重音
 （folia `beatAccents`：impact、低中高占比、有无节奏、听感拍、整曲动感系数，`accents.rs`）、鼓点、人声起音，
 结果写成 `.fma` 文件（布局见 `format.rs` 头注，Dart 读取方 `fushi/lib/src/media/music/analysis/`）。
-进程级单例引擎（一个工作线程 + FIFO 队列），事件回调 `(kind, token, value)`。
+进程级单例引擎（一个工作线程 + FIFO 队列），事件经 Dart 原生端口发回，每条 `[kind, token, value]`（见下「原生线程回 Dart」）。
 
 | 符号 | 作用 |
 |---|---|
-| `ffc_mana_start(cb)` | 启动工作线程（幂等，再调换回调） |
+| `ffc_mana_start(post, port)` | 启动工作线程（幂等）；`post` = `NativeApi.postCObject`、`port` = `SendPort.nativePort`。换端口 = 旧 isolate 没了：它排队的任务丢掉、在跑的取消，事件只发提交者的端口 |
 | `ffc_mana_configure(ort, beat_this, htdemucs, threads, backend)` | 配置可选模型；有模型时经 `upscale::runtime` 接上本进程那份 ORT；`backend` 与超分同码（0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK），失败退 CPU 并发一次 `EVENT_BACKEND_FALLBACK` |
 | `ffc_mana_submit(token, pcm, out, flags)` / `ffc_mana_cancel(token)` | 排队一首（44.1 kHz 立体声 s16le raw）/ 取消 |
 | `ffc_mana_analyze_file(pcm, out, flags)` | 同步分析（无头 / 测试） |
@@ -304,6 +306,54 @@ flutter_tester 有 94 个差 1 ULP，旧实现自己在两个宿主上也不一�
 `.fma` 现为 v2（加重音段），读侧兼容 v1（重音按中性值）；旧管线版本的结果照样读、再补算。
 模型（MIT）按需下载、不随包。真文件手动验证：
 `FUSHI_MANA_PCM=<s16le> [FUSHI_MANA_ORT=… FUSHI_MANA_BEAT_THIS=… FUSHI_MANA_HTDEMUCS=…] cargo test --profile quick --lib real_file_sanity -- --nocapture`。
+
+## 原生线程回 Dart（`src/dart_port.rs`，BUG-5413）
+
+进程级引擎（音乐分析、超分）的工作线程与 libmpv 的核心线程都活得比 isolate 久（Android 上 audio_service 在
+Activity 走后销毁 FlutterEngine、进程留在后台）。`NativeCallable.listener` 随 isolate 删掉、之后再调 VM 会
+abort 整个进程，所以本库一律往 Dart `ReceivePort` 的原生端口发消息（`Dart_PostCObject`，由 Dart 传入
+`NativeApi.postCObject`）：isolate 没了端口就关了，消息丢掉。事件按提交者的端口发，登记端口换了之后旧 isolate
+的任务不会把事件落到新 isolate 上（两边令牌都从头数）。
+
+| 符号 | 作用 |
+|---|---|
+| `ffc_port_wakeup(void* d)` | `void (*)(void*)` 形态的唤醒跳板，`d` 指向 `{ post, port: i64, value: i64 }`，每次被调把 `value` 发到 `port`。media_kit 补丁的 `useNativePortWakeup` 用它当 libmpv 的唤醒回调 |
+
+## Discord 动态域（`ffc_presence_*`，`src/presence.rs`）
+
+Discord Rich Presence 的本地 IPC 客户端（设计与拍板：`docs/specs/2026-11-28-discord-presence.md`；Dart 绑定
+`packages/fushi_compute/lib/src/presence/ffc_presence.dart` 的 `FfcPresenceClient`，判定与组 payload 在
+`fushi/lib/src/presence/`）。
+
+**为什么在本库而不是新 crate**：它不是计算型，但本库已是五端硬依赖，已有「进程级单例 + 后台工作线程 + Dart
+原生端口事件」的引擎形态（音乐分析 / 超分）；新开 crate 要动原生登记表、五端构建脚本、CMake / Gradle / iOS
+伞形库与多个 CI workflow。移动端照样编进来，但从不调用。只用 std，没加依赖。
+
+| 符号 | 作用 |
+|---|---|
+| `ffc_presence_start(const u8* client_id, usize, post, port) -> i32` | 启动进程级客户端（一条工作线程）；`client_id` 为 Discord 应用 ID（纯数字，否则 `-2`）。同 ID 再调只把事件改发到新端口；换 ID 先清空、断开旧连接（最多等 2 s）再重启，想要的状态不带过去。启动本身不连 Discord |
+| `ffc_presence_set(const u8* activity_json, usize) -> i32` | 存下想要的状态（Discord `activity` 字段的 JSON 对象，Dart 组好，Rust 原样嵌入、不解读字段；不是单个对象回 `-2`）并唤醒线程，最新的为准；没启动回 `-30` |
+| `ffc_presence_clear() -> i32` | 想要的状态 = 无，唤醒线程（不受节流，立刻发） |
+| `ffc_presence_stop() -> i32` | 连着且显示过状态就先清空，再断开、结束线程；最多阻塞约 2 s（超时放线程自己收尾） |
+
+四个入口只做「加锁、存值、唤醒」，可在 UI isolate 上调。事件经 Dart 原生端口发回，每条 `[kind, code]`：
+1 已连接（握手 READY）/ 2 断开（只在「已连接 → 断开」时发）/ 3 状态已生效 / 4 已清空 / 5 被拒（`code` = Discord
+错误码，解析不出为 0）。
+
+- 协议：帧 = `u32 LE 操作码` + `u32 LE 长度` + UTF-8 JSON（0 握手 / 1 帧 / 2 关闭 / 3 PING / 4 PONG）；
+  `SET_ACTIVITY` 带 `pid` 与递增 `nonce`，按 `nonce` 配对应答，`evt = ERROR` 即被拒。应答只扫顶层键，不建 JSON 树。
+- 端点：Windows `\\?\pipe\discord-ipc-0..9`；Unix 在 `$XDG_RUNTIME_DIR` / `$TMPDIR` / `$TMP` / `$TEMP` / `/tmp`
+  下的根目录与 `app/com.discordapp.Discord/`、`snap.discord/`、`.flatpak/dev.vencord.Vesktop/xdg-run/`。
+- **Windows 同步管道的坑**：同一句柄上挂着阻塞 `ReadFile` 时 `WriteFile` 会卡住，所以没有常驻读线程：工作线程
+  「写一帧 → 限时读应答」，限时读用 `PeekNamedPipe` 轮询（有多少读多少）；Unix 用 socket 读超时，写时防 SIGPIPE
+  （Linux / Android `MSG_NOSIGNAL`，Apple `SO_NOSIGPIPE`）。超时 / I/O 失败即断开（Discord 随连接关闭清掉状态）。
+- 节奏：只在有事可做时连（从没发过状态不连）；Discord 不在时重连退避 2 s 起翻倍、封顶 60 s，连上复位；非空状态
+  至少间隔 15 s、窗口内只发最新的；清空不受节流但重置窗口；与已确认的相同不发；被拒的值不重发（旧状态顺手清掉）。
+  失败一律静默。
+- 测试：`cargo test --profile quick --lib presence`（帧编解码、握手、节流 / 合并、清空绕过节流、去重、退避表，
+  以及对假 Discord 的端到端：Windows 用 `CreateNamedPipeW` 起的命名管道、Unix 用临时目录里的 `UnixListener`，
+  端点列表可注入，从不碰真的 `discord-ipc-*`）；Dart 侧 `packages/fushi_compute/test/presence_binding_test.dart`
+  冒烟（用 Discord 不认的应用 ID，开着 Discord 也只会握手失败）。
 
 ## 解析域：EPUB 章节 DOM 派生量（BUG-3433）
 
@@ -573,10 +623,10 @@ crate 的 AES 指令，跳过）。
 | 平台 | 命令 | 产物 | 怎么进包（缺产物 = 构建失败） | 体积（2026-10-19 实测，含 parse 域） |
 |---|---|---|---|---|
 | Windows x64 | `powershell -ExecutionPolicy Bypass -File native/fushi_compute/build_windows_dll.ps1` | `prebuilt/windows-x64/fushi_compute.dll` | `fushi/windows/CMakeLists.txt` 拷到 exe 同级（缺则配置期 `FATAL_ERROR`）；服务端放 `bundle/lib/` | 1,888,256 B（依赖只有 KERNEL32 / VCRUNTIME140 / api-ms-win-crt） |
-| Android | `build_android_so.ps1 [-NdkRoot …] [-Abis …]` / `build_android_so.sh <ndk-root> [abi…]`（cargo-ndk，API 24） | `prebuilt/android/<abi>/libfushi_compute.so` | `fushi/android/app/build.gradle` 的 `jniLibs.srcDirs`；`preBuild` 上的 `checkFushiComputeNative` 按 Flutter 的 target-platform 逐 ABI 检查 | arm64-v8a 2,062,568 B / x86_64 2,291,104 B（NDK 28.2；armeabi-v7a 未重测；NEEDED 只有 libc / libdl） |
+| Android | `build_android_so.ps1 [-NdkRoot …] [-Abis …]` / `build_android_so.sh <ndk-root> [abi…]`（cargo-ndk，API 24） | `prebuilt/android/<abi>/libfushi_compute.so` | `fushi/android/app/build.gradle` 的 `jniLibs.srcDirs`；挂在每个变体 `merge<Variant>JniLibFolders` 上的 `checkFushiNativeLibs` 按 Flutter 的 target-platform 逐 ABI 检查 | arm64-v8a 2,062,568 B / x86_64 2,291,104 B（NDK 28.2；armeabi-v7a 未重测；NEEDED 只有 libc / libdl） |
 | Linux x64 | `build_linux_so.sh` | `prebuilt/linux-x64/libfushi_compute.so` | `fushi/linux/CMakeLists.txt` 装进 `bundle/lib/`（缺则 `FATAL_ERROR`）；服务端放 `bundle/lib/` | 本机无 Linux，CI 出 |
-| macOS | `build_macos_dylib.sh`（只出 arm64，部署目标 13.4） | `prebuilt/macos/libfushi_compute.dylib`（install name `@rpath/…`） | Runner 构建阶段（`fushi/macos/bundle_fushi_compute.sh`）拷进 `Contents/Frameworks`，缺则 `exit 1` | 1,725,464 B |
-| iOS | `native/fushi_ios_umbrella/build_ios_staticlib.sh [device\|simulator\|all]` | 伞形 `libfushi_ios_umbrella.a`（fushi_p2p + fushi_fsrs + fushi_compute） | `-force_load` 链进 Runner；Runner 构建阶段 `fushi/ios/check_fushi_compute.sh` 在缺 `.a` / `FUSHI_IOS_NATIVE_LDFLAGS` 为空 / `.a` 不导出 `ffc_abi_version` 时失败 | device `.a` 16,526,192 B（三合一，2026-10-18 测、未含 parse 域） |
+| macOS | `build_macos_dylib.sh`（只出 arm64，部署目标 13.4） | `prebuilt/macos/libfushi_compute.dylib`（install name `@rpath/…`） | Runner 构建阶段（`fushi/macos/bundle_native_libs.sh`）拷进 `Contents/Frameworks`，缺则 `exit 1` | 1,725,464 B |
+| iOS | `native/fushi_ios_umbrella/build_ios_staticlib.sh [device\|simulator\|all]` | 伞形 `libfushi_ios_umbrella.a`（fushi_p2p + fushi_fsrs + fushi_compute） | `-force_load` 链进 Runner；Runner 构建阶段 `fushi/ios/check_native_libs.sh` 在缺 `.a` / `FUSHI_IOS_NATIVE_LDFLAGS` 为空 / `.a` 不导出 `ffc_abi_version` 时失败 | device `.a` 16,526,192 B（三合一，2026-10-18 测、未含 parse 域） |
 
 - macOS 坑（2026-10-24 定根因）：macOS 27 的 dyld（dyld-27102）对链接 SDK ≥ 27 的 Mach-O 要求 LINKEDIT
   字符串表起点 8 字节对齐，否则 dlopen 报 `mis-aligned LINKEDIT string pool`。Apple ld 的输出是对齐的；
@@ -599,14 +649,16 @@ crate 的 AES 指令，跳过）。
 |---|---|
 | `native-compute-gate.yml`（PR，paths） | Android 三 ABI cargo-ndk + ELF 架构 + 符号；ubuntu `cargo test --release --locked` |
 | `build-multiplatform.yml` windows / linux-server / macos / ios | 编库 + `verify_abi.sh`；Windows / linux-server 跑 `packages/fushi_compute` 整个 `dart test`；出包后硬核对 bundle / Frameworks（install name、架构、ctypes 冒烟）/ iOS Runner 符号；路径门 `app_common` / `server_only` 收 `native/fushi_compute/`、`packages/fushi_compute/` |
-| `release.yml` build / tests | 三 ABI 编 + 核对、逐 APK 逐 ABI 核对 `libfushi_compute.so`；单测门先编 Linux .so 并设 `FUSHI_COMPUTE_LIB` |
+| `release.yml` build / tests | 三 ABI 编 + 核对、逐 APK 逐 ABI 核对 `libfushi_compute.so`；单测门经 `.github/actions/host-test-libs` 备库 |
 | `release-desktop.yml` windows / macos / ios | 编、出包后硬核对 |
 | `release-server.yml` linux / windows | 编、硬拷进 bundle、拿 bundle 里那份跑真 FFI 测试 |
-| `main.yml` build / unit-tests、`server-gate.yml`、`golden-tests.yml` | 经 `.github/actions/setup-fushi-compute` 先编库并导出 `FUSHI_COMPUTE_LIB` |
+| `main.yml` build / unit-tests / affected-tests、`release.yml` tests、`server-gate.yml`、`golden-tests.yml`、`ci-config-gate.yml` | 经 `.github/actions/host-test-libs` 备库并导出 `FUSHI_COMPUTE_LIB`（与其它主机测试库一起，清单读登记表） |
 
-`.github/actions/setup-fushi-compute`：Rust / cargo-ndk 版本取 `native-store-names/names.sh` 的
-`P2P_RUST` / `CARGO_NDK`，按 runner 平台编库并把 `FUSHI_COMPUTE_LIB` 写进后续步骤（可选同时编
-Android ABI）。守卫 `fushi/test/build/fushi_compute_hard_dependency_guard_test.dart`。
+`.github/actions/host-test-libs`：跑 `flutter test` 的 job 统一用它。读登记表 `native/crates.json` 的
+`host_test_lib`（服务端 job 带 `server: 'true'`），按 runner 平台逐个编出并导出 `<CRATE>_LIB`；Rust 版本取
+`native-store-names/names.sh` 的 `P2P_RUST`。Android 的 `.so` 由 `.github/actions/android-native-libs` 备。
+`.github/actions/setup-fushi-compute` 只剩本 crate 自己的门（`native-compute-gate.yml` 的 arm64 字幕逐位
+一致性 job）在用。守卫 `fushi/test/build/native_crate_registry_guard_test.dart`。
 
 ## 本地开发前提
 
@@ -673,4 +725,5 @@ spec `docs/specs/2026-11-22-game-ocr-line-stream-design.md`）。连续 OCR 的�
 | `ffc_ocrline_forget_frame(void*) -> i32` | 上一次交出的 OCR 帧识别失败：只忘帧标记（同一画面会再交出），上一句保留 |
 | `ffc_ocrline_configure(void*, u32 flags) -> i32` | 送 OCR 前的预处理选项：bit0 = Otsu 二值化（白底黑字）；未知位 `-2`。选项变了同一画面会按新选项再交出（BUG-5141） |
 | `ffc_ocrline_feed_png(void*, const u8* png, usize, const f32 region[4], u8** out, usize* out_len, u32 meta[3]) -> i32` | 整窗 PNG + 客户区归一化框 → `meta = [action, w, h]`（0 idle / 1 settling / 2 ocr / 3 cleared）；ocr 时交出裁好并预处理过的 RGBA（`ffc_free_bytes`；字高 < 16 px 时整数倍放大到约 24 px、最长边不超 2600，`w` / `h` 是放大后的尺寸）。稳定判据排除循环小动画的易变格。坏 PNG `-3`，框在图外 `-2` |
-| `ffc_ocrline_feed_text(void*, const u8* utf8, usize, u8** out, usize* out_len, u32* kind) -> i32` | OCR 全文（行间 `\n`）→ kind（0 empty / 1 duplicate / 2 new / 3 extend）；new / extend 交出这一句的显示文本（CJK 间空白已去；extend 是「上一句 + 新尾巴」） |
+| `ffc_ocrline_feed_text_geometry(void*, const u8* utf8, usize, const f32* boxes, usize box_floats, u8** text, usize* text_len, u8** glyphs, usize* glyphs_len, u32 meta[4]) -> i32` | OCR 全文（行间 `
+`）+ 可选逐字框（每个 Unicode 标量 `[l,t,r,b]`，送检图像素；`box_floats` 为 0 = 不带几何，否则须 = 4 × 字数，不符 `-2`）→ `meta = [kind, 字形数, 截图宽, 截图高]`（kind 0 empty / 1 duplicate / 2 new / 3 extend）；交出这一句的显示文本（CJK 间空白已去；extend 是「上一句 + 新尾巴」，duplicate 是上一句）与字形（小端 f32 × 6：UTF-16 起点、长度、**整张截图**像素 `l t r b`，放大倍数与裁框原点已撤回；续写 / 重复按非空白字序号对齐，重复句字数变了不给几何）。两块都用 `ffc_free_bytes` 释放（BUG-5299 ②） |

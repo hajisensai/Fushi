@@ -7,6 +7,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/leaderboard/local_shelf.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 引擎 `buildLocalShelf`：本机库 + 统计事实面 → 排行榜书架（真内存库，flutter test
 /// 下才有 sqlite 原生库）。
 void main() {
@@ -62,7 +64,7 @@ void main() {
       author: Value<String?>(author),
       coverPath: Value<String?>(coverPath),
       epubPath: '/x/$key.epub',
-      extractDir: '/x/$key',
+      extractDir: rootRegistry.toStored('/x/$key'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 0,
@@ -73,17 +75,19 @@ void main() {
     ),
   );
 
-  Future<void> video(String uid, {DateTime? completedAt, String? cover}) => db
-      .into(db.videoBooks)
-      .insert(
-        VideoBooksCompanion.insert(
-          bookUid: uid,
-          title: 'file $uid',
-          videoPath: '/v/$uid.mkv',
-          completedAt: Value<DateTime?>(completedAt),
-          coverPath: Value<String?>(cover),
-        ),
-      );
+  Future<void> video(String uid, {DateTime? completedAt, String? cover}) async {
+    await db
+        .into(db.videoBooks)
+        .insert(
+          VideoBooksCompanion.insert(
+            bookUid: uid,
+            title: 'file $uid',
+            videoPath: rootRegistry.toStored('/v/$uid.mkv'),
+            coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
+          ),
+        );
+    await seedVideoProgress(db, uid, completedAt: completedAt);
+  }
 
   Future<void> extension(String pkg, int warning, {String kind = 'manga'}) => db
       .into(db.mangaExtensions)
@@ -382,7 +386,9 @@ void main() {
             MediaCollectionsCompanion.insert(
               name: '剧合集',
               createdAt: 0,
-              coverPath: const Value<String?>('/c/show.jpg'),
+              coverPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable('/c/show.jpg'),
+              ),
             ),
           );
       final int c2 = await db
@@ -720,6 +726,45 @@ void main() {
       expect(m['video:c$scraped']!.upload.title, '葬送のフリーレン');
       expect(m['video:c$scraped']!.upload.refs, <String>['t:葬送のフリーレン|']);
     });
+
+    test('媒体服务器自带资料（BUG-5477）：只有 mediaserver 身份不上报；带 TMDB 交叉引用的'
+        '照常上报，但服务器图地址不当公开封面', () async {
+      await video('ms1', completedAt: DateTime(2026, 8, 1, 12));
+      await video('ms2', completedAt: DateTime(2026, 8, 1, 12));
+      // 服务器上没识别出来的电影：标题可能就是文件夹名。
+      await scrapedMovie('ms1', provider: 'mediaserver');
+      final int w = await scrapedMovie('ms2', provider: 'mediaserver');
+      await db
+          .into(db.videoMetadataProviderIdentities)
+          .insert(
+            VideoMetadataProviderIdentitiesCompanion.insert(
+              identityKey: 'work:$w:tmdb',
+              workId: Value<int?>(w),
+              provider: 'tmdb',
+              externalId: '555',
+              updatedAt: 0,
+            ),
+          );
+      await db
+          .into(db.videoMetadataImages)
+          .insert(
+            VideoMetadataImagesCompanion.insert(
+              workId: Value<int?>(w),
+              provider: 'mediaserver',
+              kind: 'cover',
+              remoteUrl:
+                  'http://192.168.1.5:8096/Items/abc/Images/Primary?maxWidth=600',
+              updatedAt: 0,
+            ),
+          );
+
+      final Map<String, LocalShelfEntry> m = byKey(
+        await buildLocalShelf(db, profileId: profile),
+      );
+      expect(m.keys, <String>['video:bms2']);
+      expect(m['video:bms2']!.upload.refs.first, 'tmdb:movie:555');
+      expect(m['video:bms2']!.upload.coverUrl, isNull);
+    });
   });
 
   group('服务端同口径', () {
@@ -847,12 +892,14 @@ void main() {
             GalgamesCompanion.insert(
               id: id,
               name: 'exe_$id',
-              exePath: 'C:/g/$id.exe',
-              workdir: 'C:/g',
+              exePath: rootRegistry.toStored('C:/g/$id.exe'),
+              workdir: rootRegistry.toStored('C:/g'),
               addedAt: 0,
               playStatus: Value<int>(status),
               completedAt: Value<int?>(completedAt),
-              coverPath: Value<String?>('/c/$id.jpg'),
+              coverPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable('/c/$id.jpg'),
+              ),
               customDataJson: id == 'g1'
                   ? const Value<String?>('{"developer":"自定义社"}')
                   : const Value<String?>(null),
@@ -1067,8 +1114,8 @@ void main() {
             GalgamesCompanion.insert(
               id: 'gp',
               name: 'exe_gp',
-              exePath: 'C:/g/gp.exe',
-              workdir: 'C:/g',
+              exePath: rootRegistry.toStored('C:/g/gp.exe'),
+              workdir: rootRegistry.toStored('C:/g'),
               addedAt: 0,
               playStatus: const Value<int>(2),
             ),
@@ -1265,8 +1312,8 @@ void main() {
           GalgamesCompanion.insert(
             id: id,
             name: 'local_$id',
-            exePath: 'C:/g/$id.exe',
-            workdir: 'C:/g',
+            exePath: rootRegistry.toStored('C:/g/$id.exe'),
+            workdir: rootRegistry.toStored('C:/g'),
             addedAt: 0,
             playStatus: const Value<int>(2),
             customDataJson: Value<String?>(custom),

@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 一条本机反馈记录。
 class FeedbackTicket {
@@ -164,7 +165,9 @@ class FeedbackTicketStore {
   final Directory supportRoot;
   final String fileName;
 
-  File get file => File(p.join(supportRoot.path, 'feedback', fileName));
+  File get file => File(
+    p.join(AppStorageArea.feedback.pathUnder(supportRoot.path), fileName),
+  );
 
   /// 读全部记录（新的在前）。文件不存在 / 损坏返回空清单（损坏的原文件改名留档，不覆盖）。
   Future<List<FeedbackTicket>> read() async {
@@ -202,6 +205,10 @@ class FeedbackTicketStore {
   /// 固定（`<文件>.tmp`），并发的两次写会互相把对方的临时文件 rename 走，后一次 rename
   /// 就找不到源文件（打开详情时的「已读」落盘与「从本机移除」同时发生就会撞上）。
   static final Map<String, Future<void>> _writeTails = <String, Future<void>>{};
+
+  /// 仅测试：还有排队 / 进行中的写入（widget 测试收尾要等它排空再删临时目录，
+  /// 见 test/helpers/pending_file_writes.dart，BUG-5913）。
+  static bool get debugHasPendingWrites => _writeTails.isNotEmpty;
 
   /// 整份覆盖写入。同一文件的并发调用按调用顺序依次落盘，最后一次调用的内容为准。
   Future<void> write(List<FeedbackTicket> tickets) {
@@ -256,8 +263,9 @@ class FeedbackPendingStore {
 
   final Directory supportRoot;
 
-  Directory get _root =>
-      Directory(p.join(supportRoot.path, 'feedback', 'pending'));
+  Directory get _root => Directory(
+    p.join(AppStorageArea.feedback.pathUnder(supportRoot.path), 'pending'),
+  );
 
   File _file(String id, String slot) =>
       File(p.join(_root.path, p.basename(id), p.basename(slot)));
@@ -477,8 +485,12 @@ class FeedbackContactStore {
 
   final Directory supportRoot;
 
-  File get file =>
-      File(p.join(supportRoot.path, 'feedback', 'last_contact.txt'));
+  File get file => File(
+    p.join(
+      AppStorageArea.feedback.pathUnder(supportRoot.path),
+      'last_contact.txt',
+    ),
+  );
 
   /// 没有记录返回空串。
   Future<String> read() async {

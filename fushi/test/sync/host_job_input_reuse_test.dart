@@ -1,6 +1,6 @@
 // 有声书转录交给互联 host 时「host 已有内容相同的文件就不上传」（反馈 j-LhVnQ6hL）。
 //
-// 端到端：真 InterconnectJobClient ←MockClient.streaming→ 真 handleHostJobRequest +
+// 端到端：真 InterconnectJobClient ←MockClient.streaming→ 真 HostJobsInterconnectModule.dispatch +
 // HostJobManager + HostInputMatcher + FileContentHashCache（原生 SHA-256）。判定只认
 // 内容哈希：host 上的文件名、目录都与本机不同；同名同大小但内容不同的文件不得命中。
 import 'dart:async';
@@ -26,6 +26,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
+import '../helpers/real_until.dart';
 
 const String _host = 'http://host-a.invalid:8080';
 
@@ -192,17 +193,15 @@ class _HostWire {
         return chunk;
       });
     }
-    final shelf.Response response = await handleHostJobRequest(
-      jobs,
-      shelf.Request(
-        request.method,
-        request.url,
-        body: counted,
-        headers: request.headers,
-      ),
-      request.method,
-      path,
-    );
+    final shelf.Response response = await HostJobsInterconnectModule(jobs)
+        .dispatch(
+          shelf.Request(
+            request.method,
+            request.url,
+            body: counted,
+            headers: request.headers,
+          ),
+        );
     if (path.endsWith('/inputs/match')) {
       final String text = await response.readAsString();
       final Object? decoded = jsonDecode(text);
@@ -259,9 +258,8 @@ void main() {
     cd2 = write(p.join(clientDir.path, 'CD2', '01.mp3'), cd2Content);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = SyncRepository(db);
-    await repo.setFushiClientToken('tok');
     await repo.setFushiClientUrls(const <FushiClientUrl>[
-      FushiClientUrl(url: _host, deviceName: 'Desk PC'),
+      FushiClientUrl(url: _host, deviceName: 'Desk PC', token: 'tok'),
     ]);
     runner = _ConcatRunner();
     hostCandidates = <String>[];
@@ -835,8 +833,13 @@ void main() {
       const String dead = 'http://host-a-old-lan.invalid:8080';
       await repo.setFushiClientUrls(const <FushiClientUrl>[
         // 关掉的旧地址排在前面；两条同属一台 host。
-        FushiClientUrl(url: dead, hostId: 'host-job-route', deviceName: 'PC'),
-        FushiClientUrl(url: _host, hostId: 'host-job-route'),
+        FushiClientUrl(
+          url: dead,
+          hostId: 'host-job-route',
+          deviceName: 'PC',
+          token: 'tok',
+        ),
+        FushiClientUrl(url: _host, hostId: 'host-job-route', token: 'tok'),
       ]);
       wire.deadHosts.add(Uri.parse(dead).host);
       debugInterconnectAddressProbeOverride =
@@ -868,8 +871,13 @@ void main() {
       final String lanHost = Uri.parse(lan).host;
       final String otherHost = Uri.parse(_host).host;
       await repo.setFushiClientUrls(const <FushiClientUrl>[
-        FushiClientUrl(url: lan, hostId: 'host-job-route', deviceName: 'PC'),
-        FushiClientUrl(url: _host, hostId: 'host-job-route'),
+        FushiClientUrl(
+          url: lan,
+          hostId: 'host-job-route',
+          deviceName: 'PC',
+          token: 'tok',
+        ),
+        FushiClientUrl(url: _host, hostId: 'host-job-route', token: 'tok'),
       ]);
       // 开跑时只有 LAN 地址核对得通：提交与前几次观测都走它。
       String reachable = lan;
@@ -967,13 +975,10 @@ void main() {
       );
       await jobs.start(next.id);
       release.complete();
-      for (
-        int i = 0;
-        i < 500 && jobs.get(next.id).state == HostJobState.running;
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await untilReal(
+        () => jobs.get(next.id).state != HostJobState.running,
+        what: 'jobs.get(next.id).state != HostJobState.running',
+      );
       expect(jobs.get(next.id).state, HostJobState.done);
       await jobs.whenIdle();
 
@@ -1017,17 +1022,6 @@ void main() {
       f.writeAsStringSync('changed!');
       expect(await cache.cachedFingerprint(f.path), isNull);
       expect(hashed, 1);
-    });
-
-    test('落盘文件名在给定缓存目录下', () {
-      final Directory dir = Directory(p.join(root.path, 'cache'));
-      expect(
-        p.equals(
-          contentHashCacheFile(dir).path,
-          p.join(dir.path, 'content_hash_cache.json'),
-        ),
-        isTrue,
-      );
     });
 
     test('大小 / 修改时刻没变就不重算；变了重算；落盘后新实例直接复用', () async {

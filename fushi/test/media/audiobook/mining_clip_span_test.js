@@ -23,19 +23,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const scriptsPath = path.resolve(
-  __dirname,
-  '../../../lib/src/reader/reader_selection_scripts.dart',
-);
-const dart = fs.readFileSync(scriptsPath, 'utf8');
-const TQ = String.fromCharCode(34).repeat(3);
-const startMarker = 'static String source() => r' + TQ;
-const startIdx = dart.indexOf(startMarker);
-assert.ok(startIdx >= 0, 'missing source() raw-string start marker');
-const bodyStart = startIdx + startMarker.length;
-const endIdx = dart.indexOf(TQ + ';', bodyStart);
-assert.ok(endIdx > bodyStart, 'missing source() raw-string end marker');
-const jsSource = dart.substring(bodyStart, endIdx);
+const { engineFile } = require('../../helpers/reader_engine_js.cjs');
+const jsSource = engineFile('selection');
 assert.ok(
   jsSource.includes('spanSentenceRange: function'),
   'extracted source must contain the TODO-1104 spanSentenceRange helper',
@@ -46,21 +35,10 @@ assert.ok(
 );
 
 // BUG-2058: getNormalizedOffset 的计数判据搬到了 window.fushiStudyUnits（真机由
-// ReaderPaginationScripts.engineShell 在任何 shell 之前注入）。这里同样从**真值常量**
+// install.js 在任何 mode 之前装上）。这里同样从**真值常量**
 // 里抽出来跑，不再自己造一个「每个字符都算数」的假判据 —— 假判据既会让 12 这种只在
 // 假宇宙里成立的期望固化下来，也让「调用点被改回 isMatchableChar」这类回归照绿。
-const unitScriptPath = path.resolve(
-  __dirname,
-  '../../../lib/src/reader/reader_study_unit_script.dart',
-);
-const unitDart = fs.readFileSync(unitScriptPath, 'utf8');
-const unitMarker = 'const String kStudyUnitJs = r' + TQ;
-const unitStart = unitDart.indexOf(unitMarker);
-assert.ok(unitStart >= 0, 'missing kStudyUnitJs raw-string start marker');
-const unitBodyStart = unitStart + unitMarker.length;
-const unitEnd = unitDart.indexOf(TQ + ';', unitBodyStart);
-assert.ok(unitEnd > unitBodyStart, 'missing kStudyUnitJs raw-string end marker');
-const studyUnitJs = unitDart.substring(unitBodyStart, unitEnd);
+const studyUnitJs = engineFile('study_unit');
 
 // 一份独立实例，只用来给假的 nodeStartOffsets 算基准（见 makeFushiReader）。
 const unitProbe = { window: {} };
@@ -165,7 +143,13 @@ function makeFushiReader(textNodesInOrder) {
     nodeStartOffsets.set(node, base);
     base += studyUnits.count(node.textContent);
   }
-  return { nodeStartOffsets, buildNodeOffsets() {} };
+  // 整章正文在 document 里的 mode：没有屏克隆 → 源章节映射（宿主契约 sourceTextPosition）。
+  return {
+    nodeStartOffsets,
+    buildNodeOffsets() {},
+    sourceTextPosition() { return null; },
+    sourceTextOffsetForNode() { return undefined; },
+  };
 }
 
 function loadFushiSelection(document, fushiReader) {
@@ -328,7 +312,7 @@ let passed = 0;
   // ②③ walker 兜底：把 en 从 nodeStartOffsets 里拿掉，逼 getNormalizedOffset 走
   // 「从 body 起逐节点累加」的第二条路径，结果必须与快路径逐值相同 —— 两条路径
   // 用同一个判据，错位一格会在这里立刻暴露。
-  const partial = { nodeStartOffsets: new Map([[ja, 0]]), buildNodeOffsets() {} };
+  const partial = { ...makeFushiReader([]), nodeStartOffsets: new Map([[ja, 0]]) };
   const sel2 = loadFushiSelection(document, partial);
   assert.strictEqual(sel2.getNormalizedOffset(en, 0), 5, 'F: 兜底路径 跨节点头 = 5');
   assert.strictEqual(sel2.getNormalizedOffset(en, 3), 5, 'F: 兜底路径 词中前缀不加 1');

@@ -1,10 +1,10 @@
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBookRow, discOwnNameIndex, discPathSegments, rootRegistry;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/video/bluray/bluray_menu_info.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
-import 'package:path/path.dart' as p;
 
 /// One physical disc inside a library entry (a collection or a standalone work).
 ///
@@ -18,6 +18,7 @@ class DiscRef {
     required this.rootPath,
     required this.book,
     required this.lastPlayedAt,
+    required this.label,
   });
 
   final String rootPath;
@@ -27,9 +28,48 @@ class DiscRef {
   /// when none of them was ever played.
   final int? lastPlayedAt;
 
-  /// The disc directory name (`Disc 2`), which is what the user sees on the
-  /// box and in the source folder.
-  String get label => p.basename(rootPath);
+  /// What the user sees for this disc: the folder name that tells it apart
+  /// from the other discs of the entry (`Disc 2`, `ぼっち・ざ・ろっく！ vol.3`),
+  /// never a generic wrapper like `BD` (see [discLabelsForRoots]; the wrapper
+  /// names live in fushi_core `disc_member_identity.dart`, shared with the
+  /// disc members' library identity).
+  final String label;
+}
+
+/// Display labels for the disc roots [roots] of one entry, same order.
+///
+/// A disc's own name is its root folder, skipping generic wrappers (a box set
+/// laid out as `vol.1/BD/BDMV` … `vol.6/BD/BDMV` is six `BD` folders: the
+/// user-facing name is the `vol.N` folder above). When two discs still end up
+/// with the same name (`Season 1/Disc 1` and `Season 2/Disc 1`), each label
+/// becomes the path from the first folder that differs down to its own name.
+List<String> discLabelsForRoots(List<String> roots) {
+  final List<List<String>> segments = <List<String>>[
+    for (final String root in roots) discPathSegments(root),
+  ];
+  final List<int> own = <int>[
+    for (final List<String> s in segments) discOwnNameIndex(s),
+  ];
+  final List<String> names = <String>[
+    for (int i = 0; i < roots.length; i++)
+      segments[i].isEmpty ? roots[i] : segments[i][own[i]],
+  ];
+  if (names.toSet().length == names.length) return names;
+  int common = segments.isEmpty ? 0 : segments.first.length;
+  for (final List<String> s in segments.skip(1)) {
+    int i = 0;
+    while (i < common && i < s.length && s[i] == segments.first[i]) {
+      i++;
+    }
+    common = i;
+  }
+  return <String>[
+    for (int i = 0; i < roots.length; i++)
+      if (segments[i].isEmpty || common > own[i])
+        names[i]
+      else
+        segments[i].sublist(common, own[i] + 1).join(' / '),
+  ];
 }
 
 /// The disc roots behind [members], sorted by disc number / directory name
@@ -40,13 +80,17 @@ class DiscRef {
 List<DiscRef> collectDiscRefs(Iterable<VideoBookRow> members) {
   final Map<String, List<VideoBookRow>> byRoot = <String, List<VideoBookRow>>{};
   for (final VideoBookRow book in members) {
-    final String? root = discRootForMemberPath(book.videoPath);
+    final String? root = discRootForMemberPath(
+      rootRegistry.localPathOrEmpty(book.videoPath),
+    );
     if (root == null) continue;
     byRoot.putIfAbsent(root, () => <VideoBookRow>[]).add(book);
   }
+  final List<String> roots = byRoot.keys.toList(growable: false);
+  final List<String> labels = discLabelsForRoots(roots);
   final List<DiscRef> discs = <DiscRef>[
-    for (final MapEntry<String, List<VideoBookRow>> entry in byRoot.entries)
-      _discRefFor(entry.key, entry.value),
+    for (int i = 0; i < roots.length; i++)
+      _discRefFor(roots[i], byRoot[roots[i]]!, labels[i]),
   ];
   discs.sort((DiscRef a, DiscRef b) {
     final int byName = naturalCompare(a.label, b.label);
@@ -55,7 +99,7 @@ List<DiscRef> collectDiscRefs(Iterable<VideoBookRow> members) {
   return discs;
 }
 
-DiscRef _discRefFor(String root, List<VideoBookRow> books) {
+DiscRef _discRefFor(String root, List<VideoBookRow> books, String label) {
   VideoBookRow chosen = books.first;
   int? latest;
   for (final VideoBookRow book in books) {
@@ -65,7 +109,12 @@ DiscRef _discRefFor(String root, List<VideoBookRow> books) {
       chosen = book;
     }
   }
-  return DiscRef(rootPath: root, book: chosen, lastPlayedAt: latest);
+  return DiscRef(
+    rootPath: root,
+    book: chosen,
+    lastPlayedAt: latest,
+    label: label,
+  );
 }
 
 /// The disc a one-tap "play disc" opens: the most recently watched one, else

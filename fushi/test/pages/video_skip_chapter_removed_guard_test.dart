@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'video_fushi_page_source_corpus.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-3218：「跳过片头 / 片尾」按钮按用户决定整条移除（反馈：OP/ED 章节强制
 /// 弹按钮、设置里无处关闭、影响看 OP/ED）。按章节名识别片头片尾 + 播放页右下角
@@ -61,8 +62,7 @@ void main() {
 
     test('no user-visible "skip intro / credits" or now-playing string', () {
       final Map<String, Object?> en =
-          jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-              as Map<String, Object?>;
+          jsonDecode(appI18nText('en')) as Map<String, Object?>;
       final RegExp skipText = RegExp(
         r'^skip (the )?(intro|opening|ending|credits|outro|op|ed)\b',
         caseSensitive: false,

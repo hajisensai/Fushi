@@ -7,9 +7,11 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_audio.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_glyph_atlas.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_scene.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -271,7 +273,36 @@ final LyricVisualizerEntry lumiereVisualizerEntry = LyricVisualizerEntry(
   background: (LyricVisualizerTuning _) =>
       LyricVisualizerBackgroundRequest.selected,
   sharedSubtitle: true,
+  // 切进绘光的首帧重活是同步建字形图集：宿主进歌词页时先在后台建好，切过来直接接手。
+  prewarm: (LyricVisualizerContext c, TextStyle base) =>
+      LumiereGlyphPrewarm.start(
+        lumiereSceneChars(
+          c.runtime,
+          title: c.title,
+          artist: c.artist,
+          album: c.album,
+        ),
+        lumiereGlyphStyleFor(c, base),
+      ),
   builder: (LyricVisualizerContext c) => LumiereVisualizer(context: c),
+);
+
+/// 绘光图集的字体：字族跟随宿主 / 主题，字重只认主题，没有就 w500（folia
+/// `resolveThemeFontWeight(theme, 500)`）——宿主默认文字样式的字重（Material 正文是 w400）不算。
+/// 预建图集与建场景都走这里，两边的字体才对得上。
+LumiereGlyphStyle lumiereGlyphStyleFor(
+  LyricVisualizerContext c,
+  TextStyle base,
+) => lumiereGlyphStyleOf(c.applyThemeFont(base), c.theme?.fontWeight);
+
+/// [themed]（已套主题字体）的字族 + 主题字重 [themeWeight]（null 时 w500）。
+LumiereGlyphStyle lumiereGlyphStyleOf(
+  TextStyle themed,
+  FontWeight? themeWeight,
+) => LumiereGlyphStyle(
+  fontFamily: themed.fontFamily,
+  fontFamilyFallback: themed.fontFamilyFallback,
+  fontWeight: themeWeight ?? FontWeight.w500,
 );
 
 class LumiereVisualizer extends StatefulWidget {
@@ -280,15 +311,30 @@ class LumiereVisualizer extends StatefulWidget {
   final LyricVisualizerContext context;
 
   @override
-  State<LumiereVisualizer> createState() => _LumiereVisualizerState();
+  State<LumiereVisualizer> createState() => LumiereVisualizerState();
 }
 
-class _LumiereVisualizerState extends State<LumiereVisualizer> {
+class LumiereVisualizerState extends State<LumiereVisualizer>
+    with StateResourceScope<LumiereVisualizer> {
   LumiereScene? _scene;
   Object? _sceneKey;
   final LumiereAudioSampler _audio = LumiereAudioSampler();
 
-  LumiereScene _sceneFor(LyricVisualizerContext c, TextStyle inherited) {
+  @visibleForTesting
+  LumiereScene? get debugScene => _scene;
+
+  @override
+  void initState() {
+    super.initState();
+    // 自定义字体是异步注册的：注册表一变（字体加载完）就让图集重画，不停在回落字体上。
+    listenTo(PaintingBinding.instance.systemFonts, _onSystemFontsChanged);
+  }
+
+  void _onSystemFontsChanged() => _scene?.glyphs.reload();
+
+  /// 场景只随歌词 / 种子 / 标题这些节目单输入重建；字体不在键里，换字体走
+  /// [LumiereGlyphs.requestStyle] 在后台重画图集，不重编节目单、不卡 UI 线程。
+  LumiereScene _sceneFor(LyricVisualizerContext c, LumiereGlyphStyle style) {
     final bool seamless = c.tuning.flag(
       LumiereTuningKeys.seamlessTransitions,
       true,
@@ -300,11 +346,12 @@ class _LumiereVisualizerState extends State<LumiereVisualizer> {
       c.title,
       c.artist,
       c.album,
-      inherited.fontFamily,
-      inherited.fontWeight,
     );
     final LumiereScene? existing = _scene;
-    if (existing != null && key == _sceneKey) return existing;
+    if (existing != null && key == _sceneKey) {
+      existing.glyphs.requestStyle(style);
+      return existing;
+    }
     existing?.dispose();
     _sceneKey = key;
     return _scene = LumiereScene(
@@ -314,9 +361,7 @@ class _LumiereVisualizerState extends State<LumiereVisualizer> {
       title: c.title,
       artist: c.artist,
       album: c.album,
-      fontFamily: inherited.fontFamily,
-      fontFamilyFallback: inherited.fontFamilyFallback,
-      fontWeight: inherited.fontWeight ?? FontWeight.w500,
+      glyphStyle: style,
     );
   }
 
@@ -332,8 +377,9 @@ class _LumiereVisualizerState extends State<LumiereVisualizer> {
     final LyricVisualizerContext c = widget.context;
     final LumiereScene scene = _sceneFor(
       c,
-      c.applyThemeFont(DefaultTextStyle.of(buildContext).style),
+      lumiereGlyphStyleFor(c, DefaultTextStyle.of(buildContext).style),
     );
+    final double devicePixelRatio = MediaQuery.devicePixelRatioOf(buildContext);
     final LyricVisualizerTheme? theme = c.theme;
     scene.themeIcons = theme?.glyphIcons ?? const <IconData>[];
     final bool keywords =
@@ -364,6 +410,7 @@ class _LumiereVisualizerState extends State<LumiereVisualizer> {
             audio: _audio,
             cameraMotion: lumiereCameraMotion(c.intensity),
             keywords: keywords ? theme : null,
+            devicePixelRatio: devicePixelRatio,
           ),
         ),
       ),
@@ -382,7 +429,10 @@ class _LumierePainter extends CustomPainter {
     required this.audio,
     required this.cameraMotion,
     required this.keywords,
-  }) : super(repaint: ticks);
+    required this.devicePixelRatio,
+  }) : super(
+         repaint: Listenable.merge(<Listenable>[ticks, scene.glyphs.changed]),
+       );
 
   final LumiereScene scene;
   final LyricVisualizerContext context;
@@ -393,6 +443,7 @@ class _LumierePainter extends CustomPainter {
   final LumiereAudioSampler audio;
   final double cameraMotion;
   final LyricVisualizerTheme? keywords;
+  final double devicePixelRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -421,6 +472,7 @@ class _LumierePainter extends CustomPainter {
         settings: settings,
         fontScale: context.fontScale,
         lightBackground: lightBackground,
+        devicePixelRatio: devicePixelRatio,
       ),
     );
     canvas.restore();
@@ -434,5 +486,6 @@ class _LumierePainter extends CustomPainter {
       old.settings != settings ||
       old.lightBackground != lightBackground ||
       old.cameraMotion != cameraMotion ||
+      old.devicePixelRatio != devicePixelRatio ||
       !identical(old.keywords, keywords);
 }

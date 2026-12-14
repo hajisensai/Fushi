@@ -1,8 +1,15 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ShortcutBindingScope;
 import 'package:fushi/src/shortcuts/input_binding.dart'
-    show domMouseButtonFromPointerButtons;
+    show WheelDirection, activeModifierKeys, domMouseButtonFromPointerButtons;
+import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart'
+    show ShortcutSurface, WheelShortcutInput;
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show resolveDictionaryPopupWheelAction, runDictionaryPopupShortcut;
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart'
     show isTouchLikePointer, swipeDismissThreshold;
 
@@ -17,8 +24,9 @@ import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart'
 /// 同一个手势语义散成四份、判轴完全交给手势竞技场，谁改一处都可能漂移；barrier 这种
 /// 「盖住整屏、下面压着 platform view」的东西尤其不该让每个调用点自由发挥。
 ///
-/// 本 widget 把「一层透明遮挡 + 点它关栈 + 横拖关一层 + hover/滚轮转发」收成一个
-/// 带类型签名的原语，四个表面只声明**策略**（关哪一层、tap 怎么分流），不再复制接线。
+/// 本 widget 把「一层透明遮挡 + 点它关栈 + 横拖关一层 + hover/滚轮转发 + 弹窗外滚轮
+/// 解析弹窗动作」收成一个带类型签名的原语，各表面只声明**策略**（关哪一层、tap 怎么
+/// 分流、自己是哪个快捷键界面），不再复制接线。
 ///
 /// ## 一个实测澄清：barrier 为什么会让下面的内容「点不动、滑不动」
 ///
@@ -47,6 +55,7 @@ class LookupDismissBarrier extends StatefulWidget {
     required this.onSwipeDismiss,
     required this.swipeEnabled,
     required this.sensitivity,
+    required this.shortcutSurface,
     this.touchSwipeEnabled,
     this.onPointerHover,
     this.onPointerSignal,
@@ -81,8 +90,23 @@ class LookupDismissBarrier extends StatefulWidget {
   /// 查词」、视频字幕盒）只剩这里。
   final void Function(PointerHoverEvent event)? onPointerHover;
 
-  /// 滚轮等指针信号（桌面：滚轮穿透到正文/缩放）。
+  /// 滚轮等指针信号（桌面：滚轮穿透到正文/缩放）。命中查词弹窗动作的滚轮不进这里
+  /// （见 [shortcutSurface]）。
   final void Function(PointerSignalEvent event)? onPointerSignal;
+
+  /// 宿主页面的快捷键界面（宿主的 `dictionaryPopupInputSurface`），没有就 null。
+  ///
+  /// 弹窗开着时本 barrier 盖住整个宿主页面，指针在弹窗矩形之外的滚轮只落到这里（页面
+  /// 自己的滚轮处理一个都收不到）。每次滚动先经 `resolveDictionaryPopupWheelAction`
+  /// 按本界面弹窗可见时的分派计划解析（null 时只问查词弹窗界面）：命中弹窗动作（默认
+  /// Alt+滚轮 = 上 / 下一个词条）就在弹窗上执行并认领这次滚动，不再交给
+  /// [onPointerSignal]（弹窗不关、正文不滚）；没命中（含裸滚轮——设置页不收裸滚轮绑定）
+  /// 原样交给 [onPointerSignal]，宿主的滚轮语义不变。
+  ///
+  /// 必传：漏传就等于这个宿主上「指针在字幕 / 正文上 Alt+滚轮切词条」静默失效，与其它
+  /// 宿主分叉（`popup_wheel_over_page_test` 的源码守卫要求每个构造点传宿主自己的
+  /// `dictionaryPopupInputSurface`）。
+  final ShortcutSurface? shortcutSurface;
 
   /// BUG-1995：指针落在 barrier 上（＝**所有弹窗矩形之外**的真空白）按下**非主键**
   /// （中键/右键/侧键）时的落点。参数是 [PointerDownEvent.buttons] 位掩码原样。
@@ -237,13 +261,43 @@ class _LookupDismissBarrierState extends State<LookupDismissBarrier> {
     _swipe.abort();
   }
 
+  /// 指针在弹窗矩形之外的滚轮：先问查词弹窗动作，没命中才交给宿主（见
+  /// [LookupDismissBarrier.shortcutSurface]）。
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      final ShortcutAction? popupAction = _popupWheelAction(event);
+      if (popupAction != null) {
+        // 经 resolver 认领：同一次滚动只执行这一个弹窗动作（一格滚轮 = 一次动作），祖先
+        // 里登记了 resolver 的滚动容器不再滚；宿主的滚轮语义（滚动关窗、关窗翻页）也不跑。
+        GestureBinding.instance.pointerSignalResolver.register(
+          event,
+          (PointerSignalEvent _) => runDictionaryPopupShortcut(popupAction),
+        );
+        return;
+      }
+    }
+    widget.onPointerSignal?.call(event);
+  }
+
+  ShortcutAction? _popupWheelAction(PointerScrollEvent event) {
+    final WheelDirection? direction = WheelDirection.fromScrollDy(
+      event.scrollDelta.dy,
+    );
+    if (direction == null) return null;
+    return resolveDictionaryPopupWheelAction(
+      ShortcutBindingScope.of(context),
+      widget.shortcutSurface,
+      WheelShortcutInput(direction, modifiers: activeModifierKeys()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Listener(
       // 旁路观察：不参与竞技场，故不会延迟/取消下层 platform view 的手势结算。
       behavior: HitTestBehavior.translucent,
       onPointerHover: widget.onPointerHover,
-      onPointerSignal: widget.onPointerSignal,
+      onPointerSignal: _onPointerSignal,
       onPointerDown: _onPointerDown,
       onPointerMove: _onPointerMove,
       onPointerUp: _onPointerUp,

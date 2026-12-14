@@ -14,7 +14,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsNoteView;
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsNoteView;
 import 'package:test/test.dart';
 
 import 'support/srs_test_storage.dart';
@@ -38,6 +38,7 @@ void main() {
       core: srs.core,
       profileUid: await db.profileUidOf(profileId),
       deviceId: 'd',
+      engine: FfiFsrsEngine.create(),
     );
     SrsDbStore store = await openStore();
     final SrsDbStore old = store;

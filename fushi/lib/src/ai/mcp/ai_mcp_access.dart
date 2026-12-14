@@ -46,13 +46,18 @@ Future<String> issueAiMcpToken(PreferencesRepository prefs) async {
   return token;
 }
 
+/// 命令行客户端的可执行文件名（不带扩展名）。
+const String _cliExecutableName = 'fushi_cli';
+
 /// 本机 `fushi_cli` 的路径：Windows 安装包把 `fushi_cli.exe` 放在 `fushi.exe` 旁边；
 /// 找不到（macOS / Linux / 开发构建）时回 `fushi_cli`，由用户按接入文档换成实际路径。
 String aiMcpCliCommand({String? appExecutable}) {
   final String exe = appExecutable ?? Platform.resolvedExecutable;
-  final String name = Platform.isWindows ? 'fushi_cli.exe' : 'fushi_cli';
+  final String name = Platform.isWindows
+      ? '$_cliExecutableName.exe'
+      : _cliExecutableName;
   final String sibling = p.join(p.dirname(exe), name);
-  return File(sibling).existsSync() ? sibling : 'fushi_cli';
+  return File(sibling).existsSync() ? sibling : _cliExecutableName;
 }
 
 /// 给 MCP 客户端的配置片段（Claude Desktop 的 `claude_desktop_config.json` 形状，

@@ -8,21 +8,28 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const sources = Object.fromEntries(Object.entries({
-  pagination: 'reader_pagination_scripts.dart',
-  // 翻页动画片段（分页 shell 的 fushiReader 里原样插入）：paginate → turnPageAnimated，
+const { engineFile, engineFiles } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
+const sources = {
+  // 共用方法（core）+ 分页 + 连续，同序：按出现次序取方法（paginate #0 = 分页、#1 = 连续）。
+  pagination: engineFiles('core', 'mode_paginated', 'mode_continuous'),
+  continuous: engineFile('mode_continuous'),
+  // 翻页动画片段（分页 mode 的 fushiReader 里原样合入）：paginate → turnPageAnimated，
   // setPagePosition → finishPageTurnAnimation + _setPagePositionNow。
-  pageTurn: 'reader_page_turn_script.dart',
-  selection: 'reader_selection_scripts.dart',
-  vn: 'reader_visual_novel_scripts.dart',
-}).map(([key, file]) => [key, fs.readFileSync(
-  path.resolve(__dirname, '../../lib/src/reader', file), 'utf8').replace(/\r/g, '')]));
+  pageTurn: engineFile('part_page_turn'),
+  selection: engineFile('selection'),
+  vn: engineFile('mode_vn'),
+};
 
 function method(source, name, occurrence = 0) {
   const marker = `  ${name}: function(`;
   let start = -1;
   for (let i = 0; i <= occurrence; i++) start = source.indexOf(marker, start + 1);
   assert(start >= 0, `missing production method ${name} #${occurrence}`);
+  // 单行方法（`  name: function() { return true; },`）到行尾的 `}` 为止。
+  const lineEnd = source.indexOf('\n', start);
+  const line = source.slice(start, lineEnd).replace(/,\s*$/, '');
+  if (line.endsWith('}')) return line.slice(`  ${name}: `.length);
   const end = source.indexOf('\n  }', start);
   assert(end > start, `missing end of ${name}`);
   return source.slice(start + `  ${name}: `.length, end + 4);
@@ -102,16 +109,17 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
       if (name === 'onEinkScrollPage') { stats.einkPages++; return; }
       assert.equal(name, 'onSelectionCleared'); stats.notifications.push(name);
       assert.equal(selection.selection, null, 'notify only after clearing JS state');
-      assert.equal(native.rangeCount, 0);
       assert.equal(end.style.display, 'none');
     }},
   };
+  installEventBridge(window);
   const frames = [], timers = [];
   const sandbox = vm.createContext({window, document: doc, CSS: {highlights}, Node: {TEXT_NODE: 3}, console, Date,
     requestAnimationFrame: callback => frames.push(callback), setTimeout: callback => timers.push(callback)});
   const fn = (kind, name, n = 0) => vm.runInContext(`(${method(sources[kind], name, n)})`, sandbox);  // NOSONAR: harness 在本地 Node 沙箱里执行从 Dart 源文件抽出的生产 JS，输入来自仓库自身、无用户可控数据（S1523 误报）
-  const reader = window.fushiReader = {isVertical: () => vertical};
-  for (const name of ['clearImageLateAnchor', '_setRestoreCharAnchor', '_isContinuousShell',
+  // buildNodeOffsets：宿主契约方法，降级包裹拆完后选区模块直接调；本夹具不验偏移表。
+  const reader = window.fushiReader = {isVertical: () => vertical, buildNodeOffsets() {}};
+  for (const name of ['clearImageLateAnchor', '_setRestoreCharAnchor',
     'noteUserScroll', '_clearSelectionOnViewportChange', '_readContinuousScroll',
     '_onContinuousViewportScroll',
     // 851b737b27 起连续模式实际滚动后按累计位移回传墨水屏全刷计数（_noteEinkScroll →
@@ -123,7 +131,20 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
   // BUG-4325 起 paginate 的 limit 分支先问 claimBoundaryTurn（无缝连章接管章界）。生产里
   // 它是对象字面量属性（默认恒 false，无缝连章时被覆盖），fn() 抽不出这种写法，这里照默认给。
   reader.claimBoundaryTurn = () => false;
-  if (continuous) reader.scrollToChapterEnd = () => {};
+  // 视口原生滚动与否由 mode 的策略方法回答（宿主契约）：连续 mode 用生产实现；分页 / VN
+  // 是 core 的 R.nonScrollingSemantics()（恒 false、两个通知空操作），这里照它给。
+  function useNonScrollingMode() {
+    Object.assign(reader, {viewportScrollsNatively: () => false,
+      noteViewportScroll() {}, noteNativeScrollIntent() {},
+      // 分页的几何重锚作废（core 的 clearImageLateAnchor 无条件调它）。
+      _invalidateGeometryReanchor: fn('pagination', '_invalidateGeometryReanchor', 0)});
+  }
+  if (continuous) {
+    for (const name of ['viewportScrollsNatively', 'noteViewportScroll',
+      'noteNativeScrollIntent', '_invalidateGeometryReanchor']) reader[name] = fn('continuous', name);
+  } else {
+    useNonScrollingMode();
+  }
   const start = html.appendChild(new Element('start-grip'));
   const end = html.appendChild(new Element('end-grip'));
   const selection = window.fushiSelection = {
@@ -136,10 +157,10 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
     'clearSelectionOnViewportChange', 'endRangeSelection', 'liveSelectionPoint',
     'selectionEndpoints', 'liveDragAnchor', 'notifySelectionDragStarted']) selection[name] = fn('selection', name);
   const clear = fn('selection', 'clearSelection');
-  selection.clearSelection = function() {
+  selection.clearSelection = function(options) {
     stats.clear++;
     stats.clearWhileConnected.push(this.selection?.ranges[0].node.isConnected ?? null);
-    return clear.call(this);
+    return clear.call(this, options);
   };
   function select(parent = body) {
     const text = new Element('text'); text.textContent = 'selected';
@@ -157,7 +178,7 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
   fn('selection', '_wireHandle').call(selection, end, 'end');
   function install() {
     vm.runInContext(intent, sandbox);  // NOSONAR: harness 在本地 Node 沙箱里执行从 Dart 源文件抽出的生产 JS，输入来自仓库自身、无用户可控数据（S1523 误报）
-    if (window.fushiReader._isContinuousShell()) vm.runInContext(motion, sandbox);  // NOSONAR: harness 在本地 Node 沙箱里执行从 Dart 源文件抽出的生产 JS，输入来自仓库自身、无用户可控数据（S1523 误报）
+    if (window.fushiReader.viewportScrollsNatively()) vm.runInContext(motion, sandbox);  // NOSONAR: harness 在本地 Node 沙箱里执行从 Dart 源文件抽出的生产 JS，输入来自仓库自身、无用户可控数据（S1523 误报）
   }
   install();
   function dispatch(type, target = doc, fields = {}) {
@@ -181,7 +202,7 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
     dispatch('scroll');
   }
   function paged(position = 0, pageSize = 100) {
-    delete reader.scrollToChapterEnd;
+    useNonScrollingMode();
     body.scrollLeft = body.scrollTop = position;
     // Mirrors production getScrollContext, including its turn axis ('y' for the
     // vertical single strip, 'x' for horizontal; 'xr' is the foldable spread).
@@ -211,7 +232,7 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
     }
   }
   function vn(index = 0, fallback = false) {
-    delete reader.scrollToChapterEnd;
+    useNonScrollingMode();
     const screen = body.appendChild(new Element('vn-screen'));
     if (fallback) screen.replaceChildren = undefined;
     // Move the selected range (including its fallback wrapper) onto the old screen.
@@ -231,7 +252,7 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
       currentScreenIndex: index, revealComplete: true, revealSpeed: 0, nativeSelectionActive: false,
       clearRevealTimer() {}, clearRevealRange() {}, clearCurrentSentenceAudioScreenTargets() {}, centerScreenInk() {},
       setupReaderImages() {}, buildNodeOffsets() {}, applyCurrentScreenHighlights() {},
-      refreshSentenceAudioCuePresentation() {}, sentenceAudioCues: []});
+      refreshSentenceAudioCuePresentation() {}, reportTextLeadsScreenCues() {}, sentenceAudioCues: []});
     // renderScreen 换屏后会预包本屏句子音频（BUG-3776）：用生产实现，夹具没有句子音频
     // （sentenceAudioCues 为空），它按生产语义直接返回、不动 DOM。
     for (const name of ['paginate', 'renderScreen', 'completeCurrentReveal',
@@ -246,8 +267,8 @@ function preserved(f) {
   assert.equal(f.end.style.display, 'block'); assert.equal(f.stats.clear, 0);
   assert.deepEqual(f.stats.notifications, []);
 }
-function cleared(f) {
-  assert.equal(f.selection.selection, null); assert.equal(f.native.rangeCount, 0);
+function cleared(f, nativeRangeCount = 0) {
+  assert.equal(f.selection.selection, null); assert.equal(f.native.rangeCount, nativeRangeCount);
   assert.equal(f.selection.dragAnchor, null); assert.equal(f.selection.activeHandle, null);
   assert.equal(f.end.style.display, 'none'); assert.equal(f.start.style.display, 'none');
   assert.equal(f.highlights.has('fushi-selection'), false);
@@ -283,8 +304,8 @@ for (const css of [true, false]) {
       f.dispatch('scroll'); f.body.scrollTop = 30; f.dispatch('scroll', f.body);
       preserved(f);
       f.move(writingMode === 'vertical-rl' ? -0.5 : 0.5);
-      cleared(f); assert.deepEqual(f.stats.clearWhileConnected, [true]);
-      f.dispatch('scroll'); cleared(f);
+      cleared(f, 1); assert.deepEqual(f.stats.clearWhileConnected, [true]);
+      f.dispatch('scroll'); cleared(f, 1);
     });
     for (const direction of ['forward', 'backward']) {
       test(`${kind}/${writingMode}: continuous ${direction} moves once, pending scroll cannot clear a new selection`, () => {
@@ -334,13 +355,13 @@ for (const [type, fields] of [['wheel', {deltaY: 1}], ['wheel', {deltaY: 0}],
 }
 test('forwarded popup scroll: note alone preserves; actual scroll clears', () => {
   const f = fixture(); f.reader.noteUserScroll(); preserved(f);
-  f.window.scrollBy({top: 60}); f.dispatch('scroll'); cleared(f);
+  f.window.scrollBy({top: 60}); f.dispatch('scroll'); cleared(f, 1);
 });
 test('eink page count follows actual root-axis motion only', () => {
   const f = fixture();
   f.dispatch('scroll'); f.body.scrollTop = 500; f.dispatch('scroll', f.body);
   assert.equal(f.stats.einkPages, 0);
-  f.move(60); assert.equal(f.stats.einkPages, 0); cleared(f);
+  f.move(60); assert.equal(f.stats.einkPages, 0); cleared(f, 1);
   f.move(120); assert.equal(f.stats.einkPages, 1);
   f.move(119); assert.equal(f.stats.einkPages, 1);
   f.move(1000); assert.equal(f.stats.einkPages, 2, 'one multi-screen jump counts at most one page');
@@ -350,7 +371,7 @@ for (const guard of ['dragAnchor', 'activeHandle']) test(`${guard}: motion durin
   const f = fixture(); f.beginDrag(guard);
   f.move(60); preserved(f);
   f.selection[guard] = null; f.dispatch('scroll'); preserved(f);
-  f.move(61); cleared(f);
+  f.move(61); cleared(f, 1);
 });
 for (const writingMode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
   for (const direction of ['forward', 'backward']) test(`${writingMode}/${direction}: continuous and paged limits preserve`, () => {
@@ -387,15 +408,15 @@ test('empty VN and native-selection limit do not clear or detach', () => {
   assert.equal(f.reader.paginate('backward'), 'limit');
   f.reader.renderScreen(0, true); preserved(f); assert(old.isConnected);
 });
-test('native-only desktop selection clears on actual scroll', () => {
+test('native-only desktop selection survives actual scroll', () => {
   const f = fixture(); f.selection.selection = null;
-  f.move(25); cleared(f);
+  f.move(25); cleared(f, 1);
 });
 test('install is idempotent and snapshots a reinstalled continuous shell', () => {
   const f = fixture({initial: 80}); f.install();
   assert.equal(f.doc.listeners.scroll.length, 1);
   assert.equal(f.doc.listeners.touchmove.length, 1);
-  f.move(90); cleared(f); f.select();
+  f.move(90); cleared(f, 1); f.select();
   const replacement = {...f.reader}; delete replacement.__selectionViewportScroll;
   f.window.fushiReader = replacement;
   f.html.scrollTop = 200; f.install(); f.dispatch('scroll');
@@ -426,7 +447,7 @@ for (const css of [true, false]) for (const guard of ['dragAnchor', 'activeHandl
       f.move(writingMode === 'vertical-rl' ? -60 : 60); preserved(f);
       assert.equal(f.selection[guard], session);
       f.selection[guard] = null; f.dispatch('scroll'); preserved(f);
-      f.move(writingMode === 'vertical-rl' ? -61 : 61); cleared(f);
+      f.move(writingMode === 'vertical-rl' ? -61 : 61); cleared(f, 1);
     });
     for (const continuous of [true, false]) for (const direction of ['forward', 'backward']) {
       test(`${label}/${writingMode}/continuous=${continuous}: explicit ${direction} ends drag`, () => {
@@ -505,7 +526,8 @@ for (const writingMode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
         for (const name of ['contentFirstPageScroll', 'contentLastPageScroll', 'alignToPage',
           'scrollToProgressPaged', 'scrollToCharOffset', 'alignToFragmentTarget',
           '_alignRangeToPage', '_realignRevealTarget', '_settleAndNotify', '_restoreCallback',
-          'registerImageLateAnchor', 'reapplyImageLateAnchor', 'turnSpan', 'pagedAxisOf'])
+          'registerImageLateAnchor', 'reapplyImageLateAnchor', '_alignLateAnchorTarget',
+          '_alignLateAnchorCharOffset', '_alignLateAnchorProgress', 'turnSpan', 'pagedAxisOf'])
           f.reader[name] = f.fn('pagination', name);
         // Geometry only: the target is on the preceding page; all navigation,
         // landing, drag validity and cleanup are the current production methods.

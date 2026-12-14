@@ -196,7 +196,7 @@ const int kAnkiMediaDedupIndexBatchSize = 100;
 /// 匹配只有一份实现：原生 `ffc_parse_anki_*`（native/fushi_compute/src/parse/
 /// anki_media.rs，按扩展名锚定的多模式匹配，成本与文件名个数无关；大小写按 Dart
 /// `toLowerCase` 的逐码点折叠表），没有 Dart 回退，原生库不可用抛
-/// `FushiComputeUnavailableError`。大批正文用 [namesInEach] 一次调用扫完，
+/// `NativeLibraryUnavailableError`。大批正文用 [namesInEach] 一次调用扫完，
 /// 免得逐字段 FFI 往返。
 class MediaNameMatcher {
   MediaNameMatcher(Iterable<String> names)

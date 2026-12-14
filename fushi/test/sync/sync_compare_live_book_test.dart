@@ -1,7 +1,7 @@
 import 'dart:typed_data';
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +13,8 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/sync_compare_dialog.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -235,7 +237,7 @@ Future<InterconnectSyncBackend> _buildLiveBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String url, String tok) async => true,
   );
@@ -259,7 +261,7 @@ void main() {
         } catch (_) {}
       });
 
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: '${tempDir.path}/server',
         port: 0,
         token: 'compare-live-token',
@@ -310,7 +312,7 @@ void main() {
       } catch (_) {}
     });
 
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: '${tempDir.path}/server',
       port: 0,
       token: 'compare-live-manga',

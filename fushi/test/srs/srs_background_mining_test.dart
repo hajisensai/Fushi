@@ -14,6 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import 'srs_test_support.dart';
 
@@ -84,6 +85,7 @@ void main() {
   });
 
   SrsMiningAnkiRepository repo() => SrsMiningAnkiRepository(
+    license: MiningChainLicense.forTesting,
     inner: inner,
     miner: () async => SrsMiner(store: store, media: media),
     backgroundMining: () => background,
@@ -192,6 +194,7 @@ void main() {
   test('判重复的那张带「仍要添加」：用同一份冻结载荷允许重复再写一次；成功不带', () async {
     final List<Future<void> Function()?> offered = <Future<void> Function()?>[];
     final SrsMiningAnkiRepository r = SrsMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
       inner: inner,
       miner: () async => SrsMiner(store: store, media: media),
       backgroundMining: () => background,
@@ -278,6 +281,7 @@ void main() {
 
   test('没接开关（互联主机替对端制卡 / 浏览器扩展）：恒同步', () async {
     final SrsMiningAnkiRepository r = SrsMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
       inner: inner,
       miner: () async => SrsMiner(store: store, media: media),
     );
@@ -290,6 +294,7 @@ void main() {
 
   test('复习不可用：入队前就报失败，不回假的 queued', () async {
     final SrsMiningAnkiRepository r = SrsMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
       inner: inner,
       miner: () async => null,
       backgroundMining: () => true,

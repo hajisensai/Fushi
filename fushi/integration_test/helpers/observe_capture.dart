@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/startup/observe_blank_detector.dart';
 import 'package:fushi/src/startup/test_environment.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 
 /// 一次离屏观察抓图的结果。
 class ObserveShot {

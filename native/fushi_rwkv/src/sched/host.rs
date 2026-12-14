@@ -83,6 +83,7 @@ pub const FX_DELETE_RETIRED: u8 = 12;
 pub const FX_REBUILD_HOOK: u8 = 13;
 pub const FX_OPEN_BACKEND: u8 = 14;
 pub const FX_BACKEND: u8 = 15;
+pub const FX_QUERY_ROWS_AT: u8 = 16;
 
 // `FX_BACKEND` 的调用号（只在 `backend = host` 时出现）。
 pub const BK_REPLAY: u8 = 1;
@@ -409,6 +410,19 @@ impl Host {
         (|| Ok((r.bytes()?.to_vec(), r.i64s()?)))().map_err(wire)
     }
 
+    /// 命令 `op` 的全部候选卡在 `times` 各个时刻的查询行（时刻在外、卡在内，一次取齐；直接查询不用锚点）。
+    pub async fn query_rows_at(&self, op: u32, times: &[i64]) -> R<Vec<u8>> {
+        let reply = self
+            .call(FX_QUERY_ROWS_AT, |w| {
+                w.u32(op).i64s(times);
+            })
+            .await?;
+        Reader::new(reply.body())
+            .bytes()
+            .map(<[u8]>::to_vec)
+            .map_err(wire)
+    }
+
     /// `SrsDbStore.sync2Ingesting`。
     pub async fn ingesting(&self) -> R<bool> {
         let reply = self.call(FX_INGESTING, |_| {}).await?;
@@ -610,8 +624,9 @@ impl RowsView<'_> {
 
 // ------------------------------------------------------------------ runtime 后端
 
-/// 排程用的状态精度（int4 卡状态 + int8 笔记状态）。
-pub const PRECISION: StatePrecision = StatePrecision::Int4;
+/// 排程用的状态精度：card / note 状态 int8（int4 已删，BUG-5594）。快照头带精度字节，int4 时代的
+/// 主快照 / 检查点读进来会被拒（「taken with another state precision」），按日志全量重建一次。
+pub const PRECISION: StatePrecision = StatePrecision::Int8;
 
 pub struct Backend {
     /// 第几个后端（判断「排队期间后台换上了新后端」用）。

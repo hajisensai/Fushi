@@ -9,6 +9,8 @@ environment:
   sdk: ">=3.8.0 <4.0.0"
 
 dependencies:
+  fushi_ffi_view:
+    path: ../fushi_ffi_view
   ffi: ^2.1.3
 
 dev_dependencies:

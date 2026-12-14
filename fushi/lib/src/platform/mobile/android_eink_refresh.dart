@@ -15,8 +15,8 @@ library;
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 设备自带全刷的抽象：返回 true = 已向设备的 EPD 控制器请求了一次全刷；
 /// false = 本机没有可用的厂商通道（调用方应退回黑屏闪刷）。

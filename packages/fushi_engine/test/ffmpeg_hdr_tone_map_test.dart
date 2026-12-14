@@ -256,6 +256,8 @@ void main() {
       final String sdr = '${dir.path}/sdr.png';
       final String pq = '${dir.path}/pq.mkv';
       // SDR 参考帧，再用 swscale 自己转成 PQ / BT.2020 的 10-bit 无损片源（ffv1）。
+      // scale 的 out_color_matrix 写 `bt2020`：FFmpeg 8.0.x 的 scale 不认 `bt2020nc` 这个别名
+      // （Undefined constant），新版才认；两者是同一个值。
       expect(
         Process.runSync('ffmpeg', <String>[
           '-hide_banner', '-loglevel', 'error', '-y', //
@@ -270,7 +272,7 @@ void main() {
         '-vf',
         'scale=in_transfer=bt709:in_primaries=bt709:'
             'out_transfer=smpte2084:out_primaries=bt2020:'
-            'out_color_matrix=bt2020nc,format=yuv420p10le',
+            'out_color_matrix=bt2020,format=yuv420p10le',
         '-c:v', 'ffv1',
         '-color_trc', 'smpte2084', '-color_primaries', 'bt2020',
         '-colorspace', 'bt2020nc',

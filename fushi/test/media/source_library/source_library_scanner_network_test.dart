@@ -19,6 +19,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
     show BookAudiobookTranscribeResult;
@@ -301,9 +302,11 @@ void main() {
     await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);
 
     final SourceLibraryRow after = (await db.getMediaSourceById(sid))!;
+    // 开扫前被拒是运行期状态：抛 [SourceScanRejectedException]，由 `on Exception` 边界记账；
+    // 不能是 Error（那会穿出扫描边界，而不是记成 lastScanError）。
     expect(
       after.lastScanError,
-      isNotNull,
+      startsWith('SourceScanRejectedException:'),
       reason: 'network video sources are unsupported and must record an error',
     );
     expect(
@@ -500,7 +503,9 @@ void main() {
           // 2 部直扫单集 + 清单拆出的 2 集。
           expect(videos, hasLength(4));
           final VideoBookRow e01 = videos.singleWhere(
-            (VideoBookRow v) => v.videoPath == '$root/Show A/Show A S01E01.mkv',
+            (VideoBookRow v) =>
+                rootRegistry.localPathOrEmpty(v.videoPath) ==
+                '$root/Show A/Show A S01E01.mkv',
           );
           expect(
             e01.title,
@@ -534,7 +539,9 @@ void main() {
 
           // 清单集：相对明文条目解析成编码后的远端 URL（可直接喂播放器）。
           final VideoBookRow clip1 = videos.singleWhere(
-            (VideoBookRow v) => v.videoPath == '$root/Lists/clip%201.mkv',
+            (VideoBookRow v) =>
+                rootRegistry.localPathOrEmpty(v.videoPath) ==
+                '$root/Lists/clip%201.mkv',
           );
           expect(clip1.sourceId, sid);
 
@@ -637,7 +644,8 @@ void main() {
           expect(videos, hasLength(2));
           final VideoBookRow e01 = videos.singleWhere(
             (VideoBookRow v) =>
-                v.videoPath == '$root/罗比哈奇 RobiHachi/#01 旅は道連れ.mkv',
+                rootRegistry.localPathOrEmpty(v.videoPath) ==
+                '$root/罗比哈奇 RobiHachi/#01 旅は道連れ.mkv',
           );
           expect(e01.sourceId, sid);
           expect(e01.title, '#01 旅は道連れ');
@@ -1023,7 +1031,11 @@ void main() {
       expect(books.single.coverPath, 'images/DLRAW.TO_00001.jpeg');
       expect(
         File(
-          p.join(books.single.extractDir, 'images', 'DLRAW.TO_00001.jpeg'),
+          p.join(
+            rootRegistry.localPathOrEmpty(books.single.extractDir),
+            'images',
+            'DLRAW.TO_00001.jpeg',
+          ),
         ).readAsBytesSync(),
         <int>[7, 7],
       );
@@ -1133,7 +1145,10 @@ void main() {
         final Map<String, Object?> manifest =
             jsonDecode(
                   File(
-                    p.join(books.first.extractDir, 'manga.json'),
+                    p.join(
+                      rootRegistry.localPathOrEmpty(books.first.extractDir),
+                      'manga.json',
+                    ),
                   ).readAsStringSync(),
                 )
                 as Map<String, Object?>;
@@ -1271,11 +1286,12 @@ void main() {
       final AudiobookRow? ab = await db.getAudiobookByBookKey(bookKey);
       expect(ab, isNotNull, reason: '网络来源的同名 srt + mp3 也要升级成有声书');
       expect(ab!.audioPathsJson, isNotNull);
-      final List<Object?> audio =
-          jsonDecode(ab.audioPathsJson!) as List<Object?>;
+      final List<String> audio = rootRegistry.localPathsOrEmpty(
+        ab.audioPathsJson!,
+      );
       expect(audio, hasLength(1));
       expect(
-        File(audio.single! as String).existsSync(),
+        File(audio.single).existsSync(),
         isTrue,
         reason: '音频必须落进书的持久目录，而不是指向已删除的临时文件',
       );
@@ -1304,6 +1320,13 @@ void main() {
     testWidgets('★ 分碟同名音轨各下到独立子目录，落库两轨内容不同', (WidgetTester tester) async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
+      // 单时间轴 srt 配多个音频文件要按各文件实测时长把 cue 分到各文件；探不出时长如实报成
+      // 部分失败（BUG-5829）。套件默认探测一律 0（= 探不出），这里两轨是假字节，按真实音频
+      // 都有时长来装：本用例测的是分碟同名音轨下载不互相覆盖，不是探测失败的上报。
+      final Future<int> Function(String path)? probeBefore =
+          AudiobookStorage.audioDurationProbeMs;
+      AudiobookStorage.audioDurationProbeMs = (String path) async => 60000;
+      addTearDown(() => AudiobookStorage.audioDurationProbeMs = probeBefore);
 
       final String epub = p.join(tmp.path, 'X.epub');
       _writeEpub(epub, 'DiscNovel');
@@ -1344,11 +1367,9 @@ void main() {
       expect(summary.attachedAudiobookCount, 1);
       final String bookKey = (await db.getAllEpubBooks()).single.bookKey;
       final AudiobookRow ab = (await db.getAudiobookByBookKey(bookKey))!;
-      final List<String> audio = <String>[
-        for (final Object? path
-            in jsonDecode(ab.audioPathsJson!) as List<Object?>)
-          path! as String,
-      ];
+      final List<String> audio = rootRegistry.localPathsOrEmpty(
+        ab.audioPathsJson!,
+      );
       expect(audio, hasLength(2));
       expect(audio.toSet(), hasLength(2), reason: '两条音频路径必须不同');
       expect(
@@ -1463,7 +1484,9 @@ void main() {
         ).listAll();
         expect(videos, hasLength(4), reason: '2 部直扫单集 + 清单拆出的 2 集');
         final VideoBookRow e01 = videos.singleWhere(
-          (VideoBookRow v) => v.videoPath == '$root/Show A/Show A S01E01.mkv',
+          (VideoBookRow v) =>
+              rootRegistry.localPathOrEmpty(v.videoPath) ==
+              '$root/Show A/Show A S01E01.mkv',
         );
         expect(e01.title, 'Show A S01E01');
         expect(e01.sourceId, sid);
@@ -1482,7 +1505,11 @@ void main() {
 
         // 清单条目：相对路径按正斜杠解析、不编码、`..` 仍在来源内。
         expect(
-          videos.map((VideoBookRow v) => v.videoPath).toSet(),
+          videos
+              .map(
+                (VideoBookRow v) => rootRegistry.resolveNullable(v.videoPath),
+              )
+              .toSet(),
           containsAll(<String>['$root/Lists/clip 1.mkv', '$root/50% off.mkv']),
         );
 
@@ -1537,9 +1564,13 @@ void main() {
       });
 
       final List<VideoBookRow> videos = await VideoBookRepository(db).listAll();
-      expect(videos.map((VideoBookRow v) => v.videoPath), <String>[
-        'sftp://nas.local:22/srv/video/Movie.mkv',
-      ], reason: '端口缺省 22；重扫按路径去重，不生成 X (2)');
+      expect(
+        videos.map(
+          (VideoBookRow v) => rootRegistry.resolveNullable(v.videoPath),
+        ),
+        <String>['sftp://nas.local:22/srv/video/Movie.mkv'],
+        reason: '端口缺省 22；重扫按路径去重，不生成 X (2)',
+      );
       expect((await db.getMediaSourceById(sid))!.lastScanError, isNull);
     });
 
@@ -1584,9 +1615,15 @@ void main() {
           db,
         ).listAll()).single;
         const String urlRoot = 'sftp://nas.local:22';
-        expect(movie.videoPath, '$urlRoot/~/Videos/Movie.mkv');
         expect(
-          sftpRemotePathOf(movie.videoPath, urlRoot),
+          rootRegistry.resolveNullable(movie.videoPath),
+          '$urlRoot/~/Videos/Movie.mkv',
+        );
+        expect(
+          sftpRemotePathOf(
+            rootRegistry.localPathOrEmpty(movie.videoPath),
+            urlRoot,
+          ),
           'Videos/Movie.mkv',
           reason: '起播按这个路径读字节，必须仍是相对路径',
         );

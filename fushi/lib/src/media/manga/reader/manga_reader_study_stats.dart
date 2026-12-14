@@ -36,7 +36,7 @@ ReaderPositionSnapshot mangaStatsPosition({
 /// （`StudyClockRunGate.setLocallyCovered`）。
 ///
 /// 换章装载中的加载指示（`_switchingChapter`）**不**算：换章时旧章末页要在新章
-/// `_presentPayload` 里 `leave()` 结算，那一刻时钟必须还在走，否则这页的字数 / 页数按
+/// 换章装载（`MangaChapterLoader` → 页面 `loaderHostAdoptChapter`）里 `leave()` 结算，那一刻时钟必须还在走，否则这页的字数 / 页数按
 /// 停表丢弃（BUG-2210 的对称丢弃口径）。装载通常一两秒，卡住的由空闲门兜底。
 bool mangaStudyContentAbsent({
   required bool loadFailed,

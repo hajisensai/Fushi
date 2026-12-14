@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/manga/external_mokuro_runner.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
@@ -33,6 +33,8 @@ import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_custom_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetProgress;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -187,7 +189,8 @@ class MangaOcrSettingsSection extends ConsumerStatefulWidget {
 }
 
 class _MangaOcrSettingsSectionState
-    extends ConsumerState<MangaOcrSettingsSection> {
+    extends ConsumerState<MangaOcrSettingsSection>
+    with StateResourceScope<MangaOcrSettingsSection> {
   late final TextEditingController _pathCtrl;
   late MangaOcrEnginePreference _enginePreference;
   late int _parallelTasks;
@@ -223,10 +226,9 @@ class _MangaOcrSettingsSectionState
 
   bool get _downloading => _downloads.isActive(_localModel);
 
-  MangaOcrModelDownloadProgress? get _progress =>
-      _downloads.progressOf(_localModel);
+  ModelAssetProgress? get _progress => _downloads.progressOf(_localModel);
 
-  String? get _downloadingFile => _progress?.currentFile;
+  String? get _downloadingFile => _progress?.currentItem;
 
   bool _deleting = false;
 
@@ -279,7 +281,7 @@ class _MangaOcrSettingsSectionState
     _ignoreFurigana = widget.ignoreFuriganaGetter?.call() ?? false;
     _downloads = ref.read(mangaOcrModelDownloadsProvider);
     _wasDownloading = _downloading;
-    _downloads.addListener(_onDownloadsChanged);
+    listenTo(_downloads, _onDownloadsChanged);
     // BUG-1780：这个位现在就是「本机能不能跑本地 ONNX 推理」（ORT native 可用性），
     // 不再是一份独立的平台白名单。它为真的每一端都要加载模型状态——整卷 / 点击 /
     // 框选区域重识别走的都是同一个本地 ONNX 引擎，闸门本来就是 ORT 可用性。
@@ -323,8 +325,7 @@ class _MangaOcrSettingsSectionState
 
   @override
   void dispose() {
-    // 只摘监听、不取消下载：下载在后台继续（完成提示由登记表弹）。
-    _downloads.removeListener(_onDownloadsChanged);
+    // 只摘监听（listenTo 登记）、不取消下载：下载在后台继续（完成提示由登记表弹）。
     _pathCtrl.dispose();
     super.dispose();
   }
@@ -341,7 +342,7 @@ class _MangaOcrSettingsSectionState
   String _readPath() {
     final String Function()? getter = widget.mokuroPathGetter;
     if (getter != null) return getter();
-    return ref.read(appProvider).mangaExternalMokuroPath;
+    return ref.read(preferencesRepositoryProvider).mangaExternalMokuroPath;
   }
 
   Future<void> _writePath(String value) async {
@@ -350,7 +351,9 @@ class _MangaOcrSettingsSectionState
       await setter(value);
       return;
     }
-    await ref.read(appProvider).setMangaExternalMokuroPath(value);
+    await ref
+        .read(preferencesRepositoryProvider)
+        .setMangaExternalMokuroPath(value);
   }
 
   String _readEnginePreference() {
@@ -2034,6 +2037,7 @@ class _MotionSize extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Duration duration = fushiMotionDuration(context, this.duration);
     if (duration == Duration.zero) return child;
     return AnimatedSize(
       duration: duration,

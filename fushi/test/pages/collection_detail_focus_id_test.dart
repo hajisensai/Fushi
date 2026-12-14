@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -18,6 +19,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// BUG-1009（预防性）：合集详情页成员卡的手柄/键盘焦点 id 不得与书架同名。
 ///
@@ -88,7 +91,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -111,6 +114,7 @@ void main() {
   Widget buildApp() => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),
@@ -119,14 +123,16 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        // 焦点根置于 Navigator 之上：书架与 push 出的详情页共用同一注册表，
-        // 复刻生产的「两条路由同时注册」环境。
-        builder: (BuildContext context, Widget? child) =>
-            FushiFocusRoot(child: child ?? const SizedBox.shrink()),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+      child: withShortcutScope(
+        MaterialApp(
+          // 焦点根置于 Navigator 之上：书架与 push 出的详情页共用同一注册表，
+          // 复刻生产的「两条路由同时注册」环境。
+          builder: (BuildContext context, Widget? child) =>
+              FushiFocusRoot(child: child ?? const SizedBox.shrink()),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
+            ),
           ),
         ),
       ),
@@ -201,10 +207,5 @@ void main() {
         .toList();
     expect(allIds, contains('reader-shelf-collection-$cid'));
     expect(allIds, contains('collection-detail-reader-shelf-book-$mediaId'));
-    // 重设计外壳的成员色块按封面取色（FushiCoverBlock → 进程级
-    // coverColorSchemeCache → extractImageProviderSeedArgb 给图片加载挂 10 秒超时）。
-    // 测试封面在 fakeAsync 里加载不完；这条取色请求属于进程级缓存、按设计不随页面
-    // 销毁，走完 10 秒（超时落 null），免得定时器挂到 widget 树销毁之后。
-    await tester.pump(const Duration(seconds: 11));
   });
 }

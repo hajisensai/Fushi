@@ -357,18 +357,19 @@ fn voids_in(runs: &[(u64, u64)], a: u64, b: u64) -> u64 {
 // ---------------------------------------------------------------------- 切段
 
 /// 切出的一段（还没签名）。
-struct Piece {
-    first: u64,
-    last: u64,
-    prev_chain: Chain,
-    items: Vec<NativeItem>,
+pub(crate) struct Piece {
+    pub(crate) first: u64,
+    pub(crate) last: u64,
+    pub(crate) prev_chain: Chain,
+    pub(crate) items: Vec<NativeItem>,
     est: u64,
 }
 
 /// 从 [from]（链值 [prev]）起把本机当前身份的原生日志切到 [last]：每段估计体积到 [target] 就切（只在链值已知处切：
 /// 一条操作之后、或一个空洞区间的末尾），累计到 [budget] 就不再切下一段（这一批到此为止）。同一个起点、同样的日志
-/// 切点总是相同（与 [budget] 无关），所以分批续传与一次传完切出同样的段。
-fn cut(
+/// 切点总是相同（与 [budget] 无关），所以分批续传与一次传完切出同样的段。[me] 可以是本机的旧身份（同一把钥匙，
+/// `cmd/sync_absorb.rs` 并入时切被并入集合里本机写过的日志）。
+pub(crate) fn cut(
     t: &Truth<'_>,
     col: i64,
     me: &Id,
@@ -1154,7 +1155,7 @@ pub fn ingest(
 /// 换了操作号）。
 pub fn ingest_finish(t: &Truth<'_>, col: i64, profile: &str, now: i64) -> Result<Value, String> {
     let Some(r) = fork::rotate_on_fork(t, col, now)? else {
-        // 没分叉也照样带上本机修订号与纪元：Dart 把 `ingest_finish` 当改投影的命令（`kSrsSync2ProjectingOps`），
+        // 没分叉也照样带上本机修订号与纪元：Dart 把 `ingest_finish` 当改投影的命令（目录 `op_catalog.rs` 里标了 projecting），
         // 回包缺这两项按契约错误报（每一轮收了段都会调它）。什么都没变，修订号不推进。
         let mut out = json!({"fork": false});
         bump_revision(t, profile, 0, &mut out)?;
@@ -1181,7 +1182,7 @@ thread_local! {
 }
 
 /// [outbox] 切段目标（`segBytes`）的上限：[SEGMENT_TARGET_BYTES]（测试可经 [SEG_CAP_FOR_TEST] 调小）。
-fn seg_cap() -> u64 {
+pub(crate) fn seg_cap() -> u64 {
     #[cfg(test)]
     if let Some(c) = SEG_CAP_FOR_TEST.with(std::cell::Cell::get) {
         return c;
@@ -1715,7 +1716,7 @@ pub fn location_forget(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, St
 /// 也照常忘别的集合，不报 `has no collection`。
 ///
 /// 不按 profile 收窄不算越权（第六波第二轮复核核过）：能发这条命令的只有本机同步调度器的待忘清单，而能把位置从
-/// 设备配置里移除的那个 profile 本来就让每个 profile 都不再同步它；远程复习的白名单（engine `kSrsRemoteKernelOps`）
+/// 设备配置里移除的那个 profile 本来就让每个 profile 都不再同步它；远程复习的白名单（engine `srs_kernel_op_policy.dart` 的 `remote`）
 /// 不含它（`srs_remote_store_test.dart` 白名单用例守着），ctl / 服务端没有入口；忘的只是同步状态与多余的转发原文，
 /// 卡片与复习记录一条不动。**前提是位置身份是设备级配置**：以后云盘通道 / 互联也接移除时，若它们的配置按 profile
 /// 分开，这里要改回按 profile 取集合。

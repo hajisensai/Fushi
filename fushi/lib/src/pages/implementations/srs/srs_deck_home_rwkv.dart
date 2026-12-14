@@ -40,9 +40,7 @@ class _SrsRwkvNowView extends StatelessWidget {
         Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
     final Color muted = block != null
         ? block.onContainer.withValues(alpha: 0.85)
-        : isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+        : FushiRoleColors.of(context).secondaryLabel;
     final TextStyle caption = block != null
         ? FushiPosterText.caption.on(base).copyWith(color: muted)
         : context.fushiType.bodySmall.copyWith(color: muted);

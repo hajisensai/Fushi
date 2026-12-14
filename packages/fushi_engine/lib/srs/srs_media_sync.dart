@@ -19,6 +19,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show Digest, sha256;
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
@@ -105,7 +106,8 @@ class SrsMediaSyncReport {
   final List<String> legacyWriterErrors = <String>[];
 }
 
-/// 本 profile 全部未删除笔记（含模板正文里下划线开头的静态文件）引用的媒体文件名。
+/// 本 profile 全部未删除笔记（含模板正文 / CSS 里下划线开头与按内容寻址的静态文件、笔记类型媒体别名指向的文件）
+/// 引用的媒体文件名。
 ///
 /// 笔记字段的引用读笔记缓存的 `media_refs` 列（[SrsDbStore.noteMediaRefs]）：它随笔记缓存同一次刷新算出，
 /// 每轮媒体同步不逐页读全部修改记录解析字段。[deletedAfterMs] 给出时，删除晚于它的已删笔记也算。
@@ -122,6 +124,9 @@ Future<Set<String>> srsReferencedMedia(
       out.addAll(srsMediaRefsIn(tpl.back, includeStatic: true));
     }
     out.addAll(srsMediaRefsIn(t.css, includeStatic: true));
+    // 运行时媒体别名指向的本机文件：模板正文里没有它们的名字（卡面脚本运行时才拼出来），不算进来就永远
+    // 不上传 / 不下载（BUG-5950）。
+    out.addAll(t.mediaAliases.storedNames);
   }
   return out.where(srsIsBareMediaName).toSet();
 }
@@ -255,7 +260,8 @@ class _Presence {
     final String? k = key;
     if (k == null) return listed = seed;
     final Map<String, Object?> known = (await store.sync2Command(
-      <String, Object?>{'op': 'media_known', 'location': k},
+      SrsKernelOp.mediaKnown,
+      <String, Object?>{'location': k},
     )).map;
     present.addAll((known['present']! as List<Object?>).cast<String>());
     knownAbsent.addAll((known['absent']! as List<Object?>).cast<String>());
@@ -272,8 +278,7 @@ class _Presence {
         !seeded) {
       return;
     }
-    await store.sync2Command(<String, Object?>{
-      'op': 'media_record',
+    await store.sync2Command(SrsKernelOp.mediaRecord, <String, Object?>{
       'location': k,
       'present': confirmedPresent.toList(),
       'absent': confirmedAbsent.toList(),
@@ -355,7 +360,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
   final Random rand = Random();
   File scratch(String tag) => File(
     p.join(
-      Directory.systemTemp.path,
+      scratchSessionDirectory().path,
       'fushi_srs_media_${tag}_${DateTime.now().microsecondsSinceEpoch}_'
       '${rand.nextInt(1 << 30)}',
     ),
@@ -387,8 +392,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
       min(prepared + kSrsMediaPrepareBatch, names.length),
     );
     files.addAll(
-      (await store.sync2Command(<String, Object?>{
-            'op': 'media_hash',
+      (await store.sync2Command(SrsKernelOp.mediaHash, <String, Object?>{
             'root': mediaRoot.path,
             'names': batch,
           })).map['files']!
@@ -397,13 +401,14 @@ Future<SrsMediaSyncReport> srsSyncMedia({
     prepared += batch.length;
   }
   report.deferred += names.length - prepared;
-  final Map<String, Object?> scanned =
-      (await store.sync2Command(<String, Object?>{
-        'op': 'media_scan',
-        'names': names.sublist(0, prepared),
-        'files': files,
-        'now': store.now().$1,
-      })).map;
+  final Map<String, Object?> scanned = (await store.sync2Command(
+    SrsKernelOp.mediaScan,
+    <String, Object?>{
+      'names': names.sublist(0, prepared),
+      'files': files,
+      'now': store.now().$1,
+    },
+  )).map;
   final List<_MediaItem> items = <_MediaItem>[
     for (final Object? m in scanned['items']! as List<Object?>)
       _MediaItem((m! as Map<Object?, Object?>).cast<String, Object?>()),
@@ -610,8 +615,7 @@ Future<SrsMediaSyncReport> srsSyncMedia({
     );
   } finally {
     if (landed.isNotEmpty) {
-      await store.sync2Command(<String, Object?>{
-        'op': 'media_landed',
+      await store.sync2Command(SrsKernelOp.mediaLanded, <String, Object?>{
         'root': mediaRoot.path,
         'items': <Map<String, String>>[
           for (final (String name, String sha) in landed)
@@ -676,11 +680,10 @@ Future<void> _reconcile({
       // 内容：只删过期名字绑定、且不被任何存活名字绑定的那几份（内核按绑定算，`media_doomed`）。
       final List<String> doomed = <String>[
         for (final Object? s
-            in (await store.sync2Command(<String, Object?>{
-                  'op': 'media_doomed',
-                  'expired': expired,
-                  'live': live,
-                })).map['sha']!
+            in (await store.sync2Command(
+                  SrsKernelOp.mediaDoomed,
+                  <String, Object?>{'expired': expired, 'live': live},
+                )).map['sha']!
                 as List<Object?>)
           if (content.present.contains(s) || content.suspect.contains(s))
             s! as String,

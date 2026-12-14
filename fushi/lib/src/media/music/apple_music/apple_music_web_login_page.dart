@@ -20,6 +20,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_web_bridge.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_web_login_flow.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -343,8 +344,8 @@ class _AppleMusicWebLoginPageState extends State<AppleMusicWebLoginPage> {
                     });
                   },
               onCreateWindow:
-                  (InAppWebViewController _, CreateWindowAction a) async {
-                    if (!mounted) return false;
+                  (InAppWebViewController c, CreateWindowAction a) async {
+                    if (!mounted) return declineWebViewNewWindow(c, a);
                     setState(() => _popupWindowId = a.windowId);
                     return true;
                   },
@@ -364,8 +365,8 @@ class _AppleMusicWebLoginPageState extends State<AppleMusicWebLoginPage> {
                   // 弹窗里再开窗口只有 Apple 授权页的订阅入口，已由 _kWrapWindowOpenJs 外开；
                   // 其余一律不接，不在登录页上叠第三层 WebView。
                   onCreateWindow:
-                      (InAppWebViewController _, CreateWindowAction _) async =>
-                          false,
+                      (InAppWebViewController c, CreateWindowAction a) =>
+                          declineWebViewNewWindow(c, a),
                   onWebContentProcessDidTerminate: _onWebContentTerminated,
                   onRenderProcessGone: _onRenderProcessGone,
                   onCloseWindow: (InAppWebViewController _) {

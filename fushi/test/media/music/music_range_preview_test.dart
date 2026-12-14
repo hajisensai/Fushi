@@ -16,6 +16,12 @@ class _Backend implements MusicOutputBackend {
   /// 每次 [replaceNext] 交给后端的「下一首」（null = 不预排，播到头即停）。
   final List<String?> nexts = <String?>[];
 
+  /// 卡住下一次 [openPair]（取流中）。
+  Completer<void>? holdOpen;
+
+  /// 下一次 [play] 时在后端里发生的事（如这一首播放失败）。
+  void Function()? onPlay;
+
   @override
   Stream<MusicBackendEvent> get events => controller.stream;
 
@@ -29,7 +35,12 @@ class _Backend implements MusicOutputBackend {
     required bool play,
     bool crossfadeNext = false,
     Duration startAt = Duration.zero,
-  }) async => log.add('open:${current.trackUid}');
+  }) async {
+    log.add('open:${current.trackUid}');
+    final Completer<void>? h = holdOpen;
+    holdOpen = null;
+    if (h != null) await h.future;
+  }
 
   @override
   Future<void> replaceNext(
@@ -38,7 +49,12 @@ class _Backend implements MusicOutputBackend {
   }) async => nexts.add(next?.trackUid);
 
   @override
-  Future<void> play() async => log.add('play');
+  Future<void> play() async {
+    log.add('play');
+    final void Function()? f = onPlay;
+    onPlay = null;
+    f?.call();
+  }
 
   @override
   Future<void> pause() async => log.add('pause');
@@ -237,5 +253,79 @@ void main() {
     expect(await playback.ended, RangePlaybackEnd.interrupted);
     expect(engine.current?.trackUid, 'a');
     expect(backend.log.where((String e) => e.startsWith('open:')), isEmpty);
+  });
+
+  // 复审 wave1j：起播在途（这一首正在重开 / 取流）不是起播失败。句柄照常挂着，跳转在
+  // 打开落定后落地，落定出声后按位置收尾。
+  test('起播在途（当前曲取流中）：不当失败，落定后从起点出声、越过终点按「播完」结束', () async {
+    final Completer<void> hold = backend.holdOpen = Completer<void>();
+    final Future<void> reopened = engine.reopenCurrent(
+      where: (MusicPlayItem _) => true,
+    );
+    await pumpEventQueue();
+    expect(engine.resolving, isTrue);
+
+    final RangePlayback playback = await preview.play(
+      const Duration(milliseconds: 3500),
+      const Duration(milliseconds: 8500),
+    );
+    expect(playback.isEnded, isFalse, reason: '起播在途，不是被拒');
+    expect(preview.active, isTrue);
+    expect(engine.playIntent, isTrue);
+    expect(engine.isPlaying, isFalse);
+
+    hold.complete();
+    await reopened;
+    expect(
+      backend.log.skipWhile((String e) => !e.startsWith('open:')).toList(),
+      <String>['open:a', 'seek:3500', 'play'],
+      reason: '打开落定后先跳到起点再出声',
+    );
+    expect(engine.isPlaying, isTrue);
+    expect(playback.isEnded, isFalse);
+
+    position(8500);
+    expect(await playback.ended, RangePlaybackEnd.reachedEnd);
+  });
+
+  test('起播在途期间打开失败：按「被打断」结束', () async {
+    final Completer<void> hold = backend.holdOpen = Completer<void>();
+    final Future<void> reopened = engine.reopenCurrent(
+      where: (MusicPlayItem _) => true,
+    );
+    await pumpEventQueue();
+    final RangePlayback playback = await preview.play(
+      const Duration(seconds: 1),
+      const Duration(seconds: 4),
+    );
+    expect(playback.isEnded, isFalse);
+    backend.controller.add(
+      const MusicBackendFailed(
+        'gone',
+        reason: MusicPlaybackFailure.trackUnavailable,
+        trackUid: 'a',
+      ),
+    );
+    hold.complete();
+    await reopened;
+    expect(await playback.ended, RangePlaybackEnd.interrupted);
+  });
+
+  test('起播被拒（起播时这一首播放失败）：立刻按「被打断」结束', () async {
+    backend.onPlay = () => backend.controller.add(
+      const MusicBackendFailed(
+        'gone',
+        reason: MusicPlaybackFailure.trackUnavailable,
+        trackUid: 'a',
+      ),
+    );
+    final RangePlayback playback = await preview.play(
+      const Duration(seconds: 1),
+      const Duration(seconds: 4),
+    );
+    expect(playback.isEnded, isTrue);
+    expect(await playback.ended, RangePlaybackEnd.interrupted);
+    expect(preview.active, isFalse);
+    expect(engine.isPlaying, isFalse);
   });
 }

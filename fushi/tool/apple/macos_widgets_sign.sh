@@ -54,7 +54,7 @@ case "$cmd" in
     expand "$fushi_root/macos/FushiWidgets/FushiWidgets.entitlements" "$group" "$ent"
     codesign --force --entitlements "$ent" "$@" "$appex"
     codesign --verify --strict --verbose=2 "$appex"
-    codesign --display --entitlements - "$appex" 2>/dev/null | grep -q 'com.apple.security.app-sandbox' || {
+    grep -q 'com.apple.security.app-sandbox' < <(codesign --display --entitlements - "$appex" 2>/dev/null) || {
       echo "error: FushiWidgets.appex lost its sandbox entitlement" >&2
       exit 1
     }

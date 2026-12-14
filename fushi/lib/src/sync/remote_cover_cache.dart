@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 远端封面读盘缓存（BUG-847）。
 ///
@@ -24,8 +25,7 @@ class RemoteCoverCache {
   static Future<Directory> Function() _dirResolver = _defaultDir;
 
   static Future<Directory> _defaultDir() async {
-    final Directory base = await AppPaths.tempRootDirectory();
-    return Directory(p.join(base.path, 'remote_cover_cache'));
+    return AppPaths.areaDirectory(AppStorageArea.remoteCoverCacheTemp);
   }
 
   /// 目录**路径**只解析一次（memoized）；目录本身存不存在不缓存。

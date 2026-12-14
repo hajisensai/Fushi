@@ -9,7 +9,9 @@ import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/episode_near_end.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
-import 'package:fushi_engine/media/video/video_duration_pref.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoSeasonToken;
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -32,8 +34,10 @@ enum TrackingMediaType {
   /// its episode number; also a do-not-track key covering those episodes.
   remoteSeries('remote_series'),
 
-  /// A book series collection (`media_collections.id`). Only a do-not-track
-  /// key: it covers every book of the collection, also ones added later.
+  /// A book series card (`media_collections.id`). As a do-not-track key it
+  /// covers every book of the card, also ones added later; as a link (a
+  /// series link) it counts every volume of the card, also ones added later
+  /// (see `book_series_link.dart`).
   bookCollection('book_collection');
 
   const TrackingMediaType(this.value);
@@ -320,7 +324,7 @@ final class MultiSeasonCollectionLinkError extends StateError {
 /// `video_collection` identity of its own, so it is never listed, linked or
 /// sent twice (T1 F3).
 bool isTrackedThroughMediaServer(VideoBookRow video) =>
-    isMediaServerVideoPath(video.videoPath);
+    isMediaServerVideoPath(rootRegistry.tryResolveNullable(video.videoPath));
 
 /// A hand link of a library row added from a media server, or of its
 /// collection, whose server identity is not known yet: no episode of it was
@@ -546,13 +550,30 @@ final class TrackingSeriesIndex {
   }
 }
 
-/// "Frieren S1" for a remembered media server episode's season (the
-/// episode's own title when the server named no series).
+/// "Frieren S01" for a remembered media server episode's season (the
+/// episode's own title when the server named no series). The season code is
+/// the shared [videoSeasonToken], same family as the episode titles'
+/// `S01E03`.
 String remoteSeasonTitle(MediaTrackingRemoteEpisodeRow row) {
   final String series = row.seriesTitle.trim();
   if (series.isEmpty) return row.title;
   final int? season = row.seasonNumber;
-  return season == null ? series : '$series S$season';
+  return season == null ? series : '$series ${videoSeasonToken(season)}';
+}
+
+/// Collection member types that are not books.
+final List<String> _nonBookMemberTypes = <String>[
+  MediaKind.video.dbValue,
+  MediaKind.game.dbValue,
+];
+
+/// Values per `IN (...)` list, well under SQLite's variable limit.
+const int _kInChunk = 500;
+
+Iterable<List<T>> _chunks<T>(List<T> values) sync* {
+  for (int i = 0; i < values.length; i += _kInChunk) {
+    yield values.sublist(i, math.min(i + _kInChunk, values.length));
+  }
 }
 
 /// `media_tracking_mappings.sent_progress` of a link made before v152:
@@ -575,6 +596,12 @@ class MediaTrackingRepository {
   const MediaTrackingRepository(this._db);
 
   final FushiDatabase _db;
+
+  /// 发送失败后的最长退避（6 小时）。
+  static const int _maxBackoffSeconds = 6 * 60 * 60;
+
+  /// `30 << 10` 已超过 [_maxBackoffSeconds]，移位次数钳在这里就永不溢出。
+  static const int _maxBackoffShift = 10;
 
   /// 作品级私密标记快照（口径见 [MediaPrivacySnapshot]）。
   Future<MediaPrivacySnapshot> loadPrivacy() => MediaPrivacySnapshot.load(_db);
@@ -744,6 +771,235 @@ class MediaTrackingRepository {
     return collections..sort(_compareBookSeries);
   }
 
+  /// The series card of book [bookKey]: its best collection when that is a
+  /// series ([bookSeriesRank] 0 or 1), null for a book in no series or only
+  /// in reading lists. What a series link (`book_collection`) is keyed by.
+  Future<MediaCollectionRow?> bookSeriesCard(String bookKey) async {
+    final MediaCollectionRow? best = (await bookSeriesCollections(
+      bookKey,
+    )).firstOrNull;
+    return best != null && bookSeriesRank(best) <= 1 ? best : null;
+  }
+
+  /// [bookSeriesCard] of every book at once: book key -> its series card
+  /// (books in no series, or only in reading lists, are left out). Three
+  /// queries whatever the library size.
+  Future<Map<String, MediaCollectionRow>> bookSeriesCards() async {
+    final Map<int, MediaCollectionRow> collections = <int, MediaCollectionRow>{
+      for (final MediaCollectionRow row in await _db.getAllMediaCollections())
+        row.id: row,
+    };
+    final String Function(String) bookKeyOf = await _bookKeyOfMember();
+    final Map<String, MediaCollectionRow> best = <String, MediaCollectionRow>{};
+    for (final MediaCollectionItemRow member in await (_db.select(
+      _db.mediaCollectionItems,
+    )..where((t) => t.mediaType.isNotIn(_nonBookMemberTypes))).get()) {
+      final MediaCollectionRow? collection = collections[member.collectionId];
+      if (collection == null) continue;
+      final String key = bookKeyOf(member.entryKey);
+      final MediaCollectionRow? current = best[key];
+      if (current == null || _compareBookSeries(collection, current) < 0) {
+        best[key] = collection;
+      }
+    }
+    return <String, MediaCollectionRow>{
+      for (final MapEntry<String, MediaCollectionRow> entry in best.entries)
+        if (bookSeriesRank(entry.value) <= 1) entry.key: entry.value,
+    };
+  }
+
+  /// Collection [id]; null when it was deleted.
+  Future<MediaCollectionRow?> loadCollection(int id) => (_db.select(
+    _db.mediaCollections,
+  )..where((t) => t.id.equals(id))).getSingleOrNull();
+
+  /// The books of collection [collectionId] in card order (videos and games
+  /// left out; members whose book is gone are skipped).
+  Future<List<EpubBookRow>> collectionBooks(int collectionId) async =>
+      (await collectionsBooks(<int>[collectionId]))[collectionId] ??
+      const <EpubBookRow>[];
+
+  /// [collectionBooks] of every collection in [collectionIds] at once:
+  /// collection id -> its books in card order (collections without a book are
+  /// left out). A fixed number of queries however many collections.
+  Future<Map<int, List<EpubBookRow>>> collectionsBooks(
+    Iterable<int> collectionIds,
+  ) async {
+    final List<int> ids = collectionIds.toSet().toList();
+    if (ids.isEmpty) return const <int, List<EpubBookRow>>{};
+    final List<MediaCollectionItemRow> items = <MediaCollectionItemRow>[
+      for (final List<int> chunk in _chunks(ids))
+        ...await (_db.select(_db.mediaCollectionItems)
+              ..where(
+                (t) =>
+                    t.collectionId.isIn(chunk) &
+                    t.mediaType.isNotIn(_nonBookMemberTypes),
+              )
+              // Card order, as [FushiDatabase.getCollectionItems].
+              ..orderBy(<OrderClauseGenerator<$MediaCollectionItemsTable>>[
+                (t) => OrderingTerm(expression: t.collectionId),
+                (t) => OrderingTerm(expression: t.sortIndex),
+                (t) => OrderingTerm(expression: t.entryKey),
+                (t) => OrderingTerm(expression: t.mediaType),
+              ]))
+            .get(),
+    ];
+    if (items.isEmpty) return const <int, List<EpubBookRow>>{};
+    final List<String> entryKeys = <String>{
+      for (final MediaCollectionItemRow item in items) item.entryKey,
+    }.toList();
+    // Members are keyed by the book's uid (v82); older rows by its book key.
+    final Map<String, EpubBookRow> byEntry = <String, EpubBookRow>{};
+    for (final List<String> chunk in _chunks(entryKeys)) {
+      for (final EpubBookRow book in await (_db.select(
+        _db.epubBooks,
+      )..where((t) => t.uid.isIn(chunk) | t.bookKey.isIn(chunk))).get()) {
+        byEntry[book.bookKey] = book;
+        if (book.uid.isNotEmpty) byEntry[book.uid] = book;
+      }
+    }
+    final Map<int, List<EpubBookRow>> books = <int, List<EpubBookRow>>{};
+    final Map<int, Set<String>> seen = <int, Set<String>>{};
+    for (final MediaCollectionItemRow item in items) {
+      final EpubBookRow? book = byEntry[item.entryKey];
+      if (book == null ||
+          !(seen[item.collectionId] ??= <String>{}).add(book.bookKey)) {
+        continue;
+      }
+      (books[item.collectionId] ??= <EpubBookRow>[]).add(book);
+    }
+    return books;
+  }
+
+  /// Books [bookKeys] by book key (gone ones left out), one query per
+  /// [_kInChunk] keys.
+  Future<Map<String, EpubBookRow>> loadBooks(Iterable<String> bookKeys) async {
+    final List<String> keys = bookKeys.toSet().toList();
+    return <String, EpubBookRow>{
+      for (final List<String> chunk in _chunks(keys))
+        for (final EpubBookRow book in await (_db.select(
+          _db.epubBooks,
+        )..where((t) => t.bookKey.isIn(chunk))).get())
+          book.bookKey: book,
+    };
+  }
+
+  /// `provider|bookKey` of every site's own link (`book`) of [bookKeys].
+  Future<Set<String>> bookLinkProviders(Iterable<String> bookKeys) async {
+    final List<String> keys = bookKeys.toSet().toList();
+    return <String>{
+      for (final List<String> chunk in _chunks(keys))
+        for (final MediaTrackingMappingRow row
+            in await (_db.select(_db.mediaTrackingMappings)..where(
+                  (t) =>
+                      t.mediaType.equals(TrackingMediaType.book.value) &
+                      t.mediaKey.isIn(chunk),
+                ))
+                .get())
+          '${row.provider}|${row.mediaKey}',
+    };
+  }
+
+  /// How far [book] is read, for a series link: [started] = a saved reader
+  /// position (or finished), [finished] as [isBookFinishedForTracking],
+  /// [evidenceAt] = newest local reading time (ms).
+  Future<({bool started, bool finished, int evidenceAt})> loadBookReadState(
+    EpubBookRow book, {
+    MangaReadProgressResolver? mangaProgress,
+  }) async => (await loadBookReadStates(<EpubBookRow>[
+    book,
+  ], mangaProgress: mangaProgress))[book.bookKey]!;
+
+  /// [loadBookReadState] of every book in [books]: book key -> its state.
+  /// Book positions come in one bulk read; only online
+  /// manga ask [mangaProgress] one by one.
+  Future<Map<String, ({bool started, bool finished, int evidenceAt})>>
+  loadBookReadStates(
+    List<EpubBookRow> books, {
+    MangaReadProgressResolver? mangaProgress,
+  }) async {
+    final List<String> uids = <String>{
+      for (final EpubBookRow book in books)
+        if (book.uid.isNotEmpty) book.uid,
+    }.toList();
+    // 书级进度（单卷漫画是它那一章状态的投影，设计 §3.9）一次读齐。
+    final Map<String, BookPosition> allPositions = await _db
+        .getAllBookPositions();
+    final Map<String, BookPosition> positions = <String, BookPosition>{
+      for (final String uid in uids)
+        if (allPositions[uid] case final BookPosition p) uid: p,
+    };
+    final Map<String, ({bool started, bool finished, int evidenceAt})> out =
+        <String, ({bool started, bool finished, int evidenceAt})>{};
+    for (final EpubBookRow book in books) {
+      final BookPosition? position = book.uid.isEmpty
+          ? null
+          : positions[book.uid];
+      final MangaReadProgress? manga =
+          BookFormat.parseOrEpub(book.format) == BookFormat.manga
+          ? await mangaProgress?.call(book)
+          : null;
+      final DateTime? completedAt = book.completedAt;
+      final bool finished = manga != null ? manga.allRead : completedAt != null;
+      out[book.bookKey] = (
+        started:
+            finished ||
+            position != null ||
+            (manga?.highestChapter ?? 0) > 0 ||
+            completedAt != null,
+        finished: finished,
+        evidenceAt: math.max(
+          math.max(
+            position?.updatedAt ?? 0,
+            completedAt?.millisecondsSinceEpoch ?? 0,
+          ),
+          manga?.lastReadAt ?? 0,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Book keys covered by a series link (`book_collection`) of [provider]
+  /// (null = any site): the books of every linked series card.
+  Future<Set<String>> booksCoveredBySeriesLinks({String? provider}) async {
+    final List<int> collectionIds = <int>[
+      for (final MediaTrackingMappingRow row in await listMappings(
+        provider: provider,
+      ))
+        if (row.mediaType == TrackingMediaType.bookCollection.value)
+          ?int.tryParse(row.mediaKey),
+    ];
+    if (collectionIds.isEmpty) return const <String>{};
+    final String Function(String) bookKeyOf = await _bookKeyOfMember();
+    return <String>{
+      for (final MediaCollectionItemRow item in await (_db.select(
+        _db.mediaCollectionItems,
+      )..where((t) => t.collectionId.isIn(collectionIds))).get())
+        if (item.mediaType != MediaKind.video.dbValue &&
+            item.mediaType != MediaKind.game.dbValue)
+          bookKeyOf(item.entryKey),
+    };
+  }
+
+  /// Series links (`book_collection`) whose series card was deleted: kept,
+  /// shown as "Series card removed" with a remove action, never sent.
+  Future<Set<int>> orphanSeriesMappingIds() async {
+    final List<MediaTrackingMappingRow> series = <MediaTrackingMappingRow>[
+      for (final MediaTrackingMappingRow row in await listMappings())
+        if (row.mediaType == TrackingMediaType.bookCollection.value) row,
+    ];
+    if (series.isEmpty) return const <int>{};
+    final Set<String> existing = <String>{
+      for (final MediaCollectionRow row in await _db.getAllMediaCollections())
+        row.id.toString(),
+    };
+    return <int>{
+      for (final MediaTrackingMappingRow row in series)
+        if (!existing.contains(row.mediaKey)) row.id,
+    };
+  }
+
   /// The series of every book (best [bookSeriesRank], then oldest), video
   /// (oldest collection holding it) and remembered media server episode
   /// (its season): what "Don't track the series" ignores from a member's
@@ -904,21 +1160,30 @@ class MediaTrackingRepository {
       ))
         '${row.mediaType}|${row.mediaKey}',
     };
+    // A book of a linked series card is linked through the series link.
+    final Set<String> seriesBooks = await booksCoveredBySeriesLinks(
+      provider: provider,
+    );
     bool isMapped(TrackingMediaType type, String key) =>
-        mapped.contains('${type.value}|$key');
+        mapped.contains('${type.value}|$key') ||
+        (type == TrackingMediaType.book && seriesBooks.contains(key));
 
     final List<VideoBookRow> videos = await _db.allVideoBooks();
-    final Map<String, int> durations = await loadKnownVideoDurationsMs(_db);
+    final Map<String, int> durations = await VideoProgressStore.of(
+      _db,
+    ).knownDurationsMs();
     final Map<String, VideoBookRow> videosByUid = <String, VideoBookRow>{
       for (final VideoBookRow video in videos) video.bookUid: video,
     };
     // 分栏与合集详情页同一入口（手动分栏 / 手动季集指定优先）。
     final Map<String, String> sectionKeys =
         await loadCollectionGroupKeysForVideos(_db, videos);
+    // 下面只认库内视频（videosByUid）：不含库内视频的合集（媒体服务器镜像的
+    // 播放列表可达数万成员）一条也贡献不了，不读进来。
     final List<MediaCollectionRow> collections = await _db
-        .getAllMediaCollections();
+        .getCollectionsOfLibraryVideos();
     final List<MediaCollectionItemRow> members = await _db
-        .getAllCollectionItems();
+        .getCollectionItemsOfLibraryVideos();
     final Map<int, List<MediaCollectionItemRow>> videoMembersByCollection =
         <int, List<MediaCollectionItemRow>>{};
     for (final MediaCollectionItemRow member in members) {
@@ -992,7 +1257,9 @@ class MediaTrackingRepository {
             for (final MediaCollectionItemRow member in collectionMembers)
               if (videosByUid[member.entryKey] case final VideoBookRow video)
                 sectionKeys[video.bookUid] ??
-                    collectionGroupKeyForFilename(video.videoPath),
+                    collectionGroupKeyForFilename(
+                      rootRegistry.localPathOrEmpty(video.videoPath),
+                    ),
           ]),
         ),
       );
@@ -1018,15 +1285,11 @@ class MediaTrackingRepository {
       );
     }
 
-    // v82：reader_positions 键 = 书 uid，按行 uid 直查（空 uid 视同无阅读记录）。
-    final Map<String, ReaderPositionRow> positions =
-        <String, ReaderPositionRow>{
-          for (final ReaderPositionRow position
-              in await _db.getAllReaderPositions())
-            position.bookUid: position,
-        };
+    // v82：进度键 = 书 uid，按行 uid 直查（空 uid 视同无阅读记录）；单卷漫画的书级
+    // 进度是它那一章状态的投影（设计 §3.9）。
+    final Map<String, BookPosition> positions = await _db.getAllBookPositions();
     for (final EpubBookMeta book in await _db.getEpubBookMetas()) {
-      final ReaderPositionRow? position = book.uid.isEmpty
+      final BookPosition? position = book.uid.isEmpty
           ? null
           : positions[book.uid];
       final DateTime? completedAt = book.completedAt;
@@ -1420,7 +1683,9 @@ class MediaTrackingRepository {
     return <String>[
       for (final VideoBookRow video in videos)
         sectionKeys[video.bookUid] ??
-            collectionGroupKeyForFilename(video.videoPath),
+            collectionGroupKeyForFilename(
+              rootRegistry.localPathOrEmpty(video.videoPath),
+            ),
     ];
   }
 
@@ -1971,9 +2236,9 @@ class MediaTrackingRepository {
       return (format: format, chapterProgress: null);
     }
     // v82：位置键 = 书 uid（行在手直接取；空 uid 视同无阅读记录）。
-    final ReaderPositionRow? position = book.uid.isEmpty
+    final BookPosition? position = book.uid.isEmpty
         ? null
-        : await _db.getReaderPosition(book.uid);
+        : await _db.getBookPosition(book.uid);
     if (position == null) {
       return (format: format, chapterProgress: math.max(0, fallbackProgress));
     }
@@ -2029,7 +2294,9 @@ class MediaTrackingRepository {
     )) {
       return result;
     }
-    final Map<String, int> durations = await loadKnownVideoDurationsMs(_db);
+    final Map<String, int> durations = await VideoProgressStore.of(
+      _db,
+    ).knownDurationsMs();
 
     for (final MediaTrackingMappingRow mapping in mappings) {
       if (mapping.progressMode != TrackingProgressMode.episode.value) {
@@ -2094,7 +2361,9 @@ class MediaTrackingRepository {
         for (final VideoBookRow? video in videos)
           if (video != null)
             sectionKeys[video.bookUid] ??
-                collectionGroupKeyForFilename(video.videoPath),
+                collectionGroupKeyForFilename(
+                  rootRegistry.localPathOrEmpty(video.videoPath),
+                ),
       ])) {
         continue;
       }
@@ -2174,9 +2443,9 @@ class MediaTrackingRepository {
       if (book == null) continue;
       // v82：mapping.mediaKey 是 bookKey（映射面貌冻结）；位置键 = 书 uid，
       // 从刚查到的行取（空 uid 视同无阅读记录）。
-      final ReaderPositionRow? position = book.uid.isEmpty
+      final BookPosition? position = book.uid.isEmpty
           ? null
-          : await _db.getReaderPosition(book.uid);
+          : await _db.getBookPosition(book.uid);
       final MangaReadProgress? manga =
           BookFormat.parseOrEpub(book.format) == BookFormat.manga
           ? await mangaProgress?.call(book)
@@ -2704,6 +2973,67 @@ class MediaTrackingRepository {
             ),
           );
 
+  /// Replaces the volume links [volumeLinkIds] of series card
+  /// [collectionId] with its series link on [provider], in one transaction:
+  /// makes the series link when missing, removes the volume links and lets
+  /// the series link start from the highest progress sent so far
+  /// ([sentProgress] < 0 = none). Returns false and changes nothing when the
+  /// card's series link points to another site entry.
+  Future<bool> mergeBookSeriesLink({
+    required String provider,
+    required int collectionId,
+    required String collectionName,
+    required TrackingKind kind,
+    required int subjectId,
+    required String subjectName,
+    required String linkSource,
+    required List<int> volumeLinkIds,
+    required int sentProgress,
+    required bool sentCompleted,
+  }) => _db.transaction(() async {
+    final String key = collectionId.toString();
+    MediaTrackingMappingRow? series = await findMapping(
+      mediaType: TrackingMediaType.bookCollection,
+      mediaKey: key,
+      provider: provider,
+    );
+    if (series != null &&
+        (series.subjectId != subjectId || series.kind != kind.value)) {
+      return false;
+    }
+    if (series == null) {
+      await saveMapping(
+        mediaType: TrackingMediaType.bookCollection,
+        mediaKey: key,
+        mediaTitle: collectionName,
+        kind: kind,
+        subjectId: subjectId,
+        subjectName: subjectName,
+        progressMode: TrackingProgressMode.volume,
+        progressOffset: 0,
+        provider: provider,
+        linkSource: linkSource,
+      );
+      series = await findMapping(
+        mediaType: TrackingMediaType.bookCollection,
+        mediaKey: key,
+        provider: provider,
+      );
+    }
+    for (final int id in volumeLinkIds) {
+      await deleteMapping(id);
+    }
+    final int had = series?.sentProgress ?? -1;
+    if (series != null && sentProgress > had) {
+      await adoptSentProgress(
+        series.id,
+        progress: sentProgress,
+        completed: sentCompleted,
+      );
+    }
+    return true;
+  });
+
   /// Takes [progress] / [completed] as already sent for link [mappingId]
   /// (a link made before v152 whose progress the old catch-up had covered).
   Future<void> adoptSentProgress(
@@ -2728,9 +3058,11 @@ class MediaTrackingRepository {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final int attempts = sent.attemptCount + 1;
     // 30s, 1m, 2m… 最长 6h；设置页“立即同步”会忽略此门槛主动重置。
+    // 指数先钳住再移位：2^(attempts-1) 在第 ~60 次失败后 int 溢出成负数 / 0，退避归零，
+    // 一行长期失败（如令牌过期）就每轮 5 秒重发、连带整库对账，拖慢别的同步（BUG-5453）。
     final int backoffSeconds = math.min(
-      6 * 60 * 60,
-      30 * math.pow(2, attempts - 1).toInt(),
+      _maxBackoffSeconds,
+      30 << math.min(attempts - 1, _maxBackoffShift),
     );
     final String message = error.toString();
     await (_db.update(_db.mediaTrackingOutbox)..where(

@@ -17,7 +17,7 @@ void main() {
     WidgetTester tester,
   ) async {
     // 生产里 AppModel.initialise() 先装好 prefsRepo 才有任何页面；视频页与加载并行解析
-    // 作品配置后会读生效的字幕样式（appModel.videoSubtitleStyle），所以替身必须带偏好。
+    // 作品配置后会读生效的字幕样式（appModel.prefsRepo.videoSubtitleStyle），所以替身必须带偏好。
     final VideoSheetHarness harness = await VideoSheetHarness.create();
     addTearDown(harness.dispose);
     final FushiDatabase db = harness.db;

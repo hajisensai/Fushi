@@ -2,11 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/shortcut_settings_page.dart';
 
+import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
 /// Real-device verification of the universal gamepad/keyboard navigation layer

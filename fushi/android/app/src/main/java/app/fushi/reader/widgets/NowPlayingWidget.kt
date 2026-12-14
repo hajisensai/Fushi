@@ -84,6 +84,8 @@ private val NOW_PLAYING_SIZES: SizeMode = SizeMode.Responsive(
 )
 
 class NowPlayingWidget : FushiGlanceWidget() {
+    override val options: Set<WidgetOption> = setOf(WidgetOption.PRIVACY)
+
     override val sizeMode: SizeMode = NOW_PLAYING_SIZES
 
     @Composable
@@ -104,9 +106,9 @@ class NowPlayingWidget : FushiGlanceWidget() {
 @Composable
 private fun NowPlayingEmpty(snapshot: WidgetSnapshot?) {
     val size = LocalSize.current
-    val title = snapshot?.label("nowPlaying", "Now playing") ?: "Now playing"
-    val empty = snapshot?.label("nothingPlaying", "Nothing playing") ?: "Nothing playing"
-    WidgetRoot(url = "fushi://widget/tab/music") {
+    val title = snapshot.label("nowPlaying")
+    val empty = snapshot.label("nothingPlaying")
+    WidgetRoot(url = WidgetLinks.TAB_MUSIC) {
         if (size.height < 100.dp) {
             Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Image(
@@ -153,7 +155,7 @@ private fun NowPlayingContent(
     // is killed mid-song the stored snapshot would otherwise show a ticking progress forever.
     val playing = np.playing && (live || now - np.updatedAt < STALE_PLAYING_MS)
     val shown = shownPosition(np, playing, now)
-    val kindLabel = snapshot.label("kind_${np.kind}", np.kind.replaceFirstChar { it.uppercase() })
+    val kindLabel = snapshot.kindLabel(np.kind)
     // Privacy: the kind label stands in for the title; artist / author and cover are hidden.
     val title = if (hide) kindLabel else np.title
     val subtitle = if (hide) "" else np.subtitle
@@ -193,7 +195,7 @@ private fun NowPlayingContent(
                         Spacer(GlanceModifier.width(10.dp))
                     }
                     Column(modifier = GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                        Label(snapshot.label("nowPlaying", "Now playing"), GlanceTheme.colors.primary, size = 11)
+                        Label(snapshot.label("nowPlaying"), GlanceTheme.colors.primary, size = 11)
                         Title(title, size = 15, maxLines = 1)
                         if (subtitle.isNotEmpty()) Label(subtitle, size = 12)
                     }
@@ -269,7 +271,7 @@ private fun controlsFor(
     val play = Control(
         icon = if (playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
         text = null,
-        description = if (playing) s.label("pause", "Pause") else s.label("play", "Play"),
+        description = if (playing) s.label("pause") else s.label("play"),
         action = act(CMD_TOGGLE),
         primary = true,
     )
@@ -278,14 +280,14 @@ private fun controlsFor(
     if (!showSkips) return listOf(play)
     val n = np.skipSeconds
     val back = if (audiobook && n > 0) {
-        Control(null, "-$n", s.template("skipBack", "Back {n} s", "n" to n.toString()), act(CMD_PREVIOUS))
+        Control(null, "-$n", s.template("skipBack", "n" to n.toString()), act(CMD_PREVIOUS))
     } else {
-        Control(R.drawable.ic_widget_skip_previous, null, s.label("previous", "Previous"), act(CMD_PREVIOUS))
+        Control(R.drawable.ic_widget_skip_previous, null, s.label("previous"), act(CMD_PREVIOUS))
     }
     val forward = if (audiobook && n > 0) {
-        Control(null, "+$n", s.template("skipForward", "Forward {n} s", "n" to n.toString()), act(CMD_NEXT))
+        Control(null, "+$n", s.template("skipForward", "n" to n.toString()), act(CMD_NEXT))
     } else {
-        Control(R.drawable.ic_widget_skip_next, null, s.label("next", "Next"), act(CMD_NEXT))
+        Control(R.drawable.ic_widget_skip_next, null, s.label("next"), act(CMD_NEXT))
     }
     return listOf(back, play, forward)
 }
@@ -431,7 +433,7 @@ class NowPlayingActionCallback : ActionCallback {
         if (NowPlayingControl.send(context, cmd)) return
         // The session went away between render and tap (process restarted, playback stopped):
         // fall back to opening the app on the player.
-        val link = parameters[LINK] ?: "fushi://widget/open"
+        val link = parameters[LINK] ?: WidgetLinks.OPEN
         try {
             context.startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(link))

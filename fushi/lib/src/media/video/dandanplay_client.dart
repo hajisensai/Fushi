@@ -11,6 +11,8 @@ import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_danmaku_source.dart';
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 // 指纹（文件名 + 前 16 MiB md5 + 字节数）在引擎层算：互联 host 要用同一份算法替
 // 远端流播的 client 出指纹（BUG-3614）。保持旧导入点可用。
@@ -298,6 +300,8 @@ class DandanplayClient {
   Future<DandanplayFetchResult> fetchBestDanmakuForFile(File file) async {
     try {
       return await fetchBestDanmakuForKey(await dandanplayFileKeyOf(file));
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       return DandanplayFetchResult(status: _statusForError(e), error: e);
     }
@@ -325,6 +329,8 @@ class DandanplayClient {
         matches: matched.matches,
         error: comments.error,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       return DandanplayFetchResult(status: _statusForError(e), error: e);
     }
@@ -434,6 +440,8 @@ class DandanplayClient {
         items: items,
         match: match,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e) {
       return DandanplayFetchResult(
         status: _statusForError(e),

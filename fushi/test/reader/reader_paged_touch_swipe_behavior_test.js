@@ -7,7 +7,7 @@
 // pointermove cleared `hasStart`, and touchend was swallowed, so the
 // touchstart/touchend -> _gestureEnd -> onSwipe page-turn never fired. This test
 // EXECUTES the real reader event handlers (extracted verbatim from
-// reader_fushi_page.dart) against a fake DOM and asserts that a paged-mode
+// install.js) against a fake DOM and asserts that a paged-mode
 // horizontal touch drag emits onSwipe FROM the touchend path, while pointerup
 // stays silent. Reverting the TODO-553 fix turns this red.
 //
@@ -29,25 +29,18 @@
 //  inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
 const vm = require('vm');
 const { readPayload } = require('./reader_harness_support.js');
 
-// TODO-589 batch8: reader setup script (_buildReaderSetupScript, which owns
-// the full handler slice below) was extracted verbatim to
-// reader_fushi/webview.part.dart. The slice markers are unchanged, so the
-// harness now reads the part file (the slice lives entirely inside it).
-const readerPath = path.resolve(
-  __dirname,
-  '../../lib/src/pages/implementations/reader_fushi/webview.part.dart',
-);
-const source = fs.readFileSync(readerPath, 'utf8');
 
-// Extract the self-contained handler slice: from the continuous-mode flag down
-// to (but excluding) the non-left mouse seek listener. Every function the
-// handlers call is declared inside this slice, so it runs standalone.
-const sliceStart = source.indexOf('var fushiContinuousMode = C.continuousMode;');
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
+const source = engineFile('install');
+
+// The handler slice installs the link interceptor alongside the gestures.
+// Use the engine module itself so click listeners run in production order.
+const linkInterceptor = engineFile('link_interceptor');
+const sliceStart = source.indexOf('  // 手势层不读 C.viewMode');
 assert.ok(sliceStart >= 0, 'missing handler slice start marker');
 const sliceEndMarker = '// 非左键';
 const sliceEnd = source.indexOf(sliceEndMarker, sliceStart);
@@ -145,9 +138,7 @@ function makeHarness(continuousMode, opts) {
   }
 
   const windowObj = {
-    fushiReader: opts.vnMode
-      ? { isVertical() { return false; }, paginate() {} }
-      : { isVertical() { return false; } },
+    fushiReader: readerStub(opts.vnMode ? 'vn' : (continuousMode ? 'continuous' : 'paginated'), opts),
     fushiSelection: opts.selection
       ? { selectText(x, y) { selects.push([x, y]); return true; } }
       : null,
@@ -164,6 +155,7 @@ function makeHarness(continuousMode, opts) {
       },
     },
   };
+  installEventBridge(windowObj);
 
   const sandbox = {
     // ELEMENT_NODE 不能少：缺了它，生产代码里
@@ -182,10 +174,8 @@ function makeHarness(continuousMode, opts) {
   // 同名 config 传进去即可（少一层「替身表漏一项就语法报错」的脆弱耦合）。
   // tapSlop 仍是 Dart 编译期常量插值（不随导航变化，故留在源码里），单独替换。
   const config = {
-    continuousMode: !!continuousMode,
-    // TODO-909: VN flags default false here (this harness exercises the paged
-    // path); keeps the slice self-contained when VN tap-advance was added.
-    vnMode: !!opts.vnMode,
+    // TODO-909: VN defaults off here (this harness exercises the paged path).
+    viewMode: opts.vnMode ? 'vn' : (continuousMode ? 'continuous' : 'paginated'),
     vnClickAdvance: !!opts.vnClickAdvance,
     hoverAutoLookup: false,
     swipeDistThreshold: SWIPE_DIST,
@@ -199,9 +189,10 @@ function makeHarness(continuousMode, opts) {
     highlightOnTap: opts.highlightOnTap === undefined ? true : !!opts.highlightOnTap,
     showChrome: true,
   };
-  const prepared = '(function(C){\n'
-    + rawSlice.replace(/\$tapSlop/g, '10')
-    + '\n})(' + JSON.stringify(config) + ');';
+  const prepared = '(function(C, K){\n'
+    + 'const M = { link_interceptor(C, K) {\n' + linkInterceptor + '\n} };\n'
+    + rawSlice
+    + '\n})(' + JSON.stringify(config) + ', { tapSlopPx: 10 });';
 
   vm.createContext(sandbox);
   vm.runInContext(prepared, sandbox, { filename: 'reader-handlers.js' });
@@ -219,6 +210,26 @@ function makeHarness(continuousMode, opts) {
   function advance(ms) { clockMs += ms; }
 
   return { dispatch, swipes, taps, advance, vnBlankTaps, selects };
+}
+
+// 手势层调到的宿主契约方法（R.INTERFACE）。输入策略按 mode 取值，与引擎三种 mode 的实现
+// 一致——那张表由 test/js/reader_engine_modes.test.mjs 在真引擎上逐 mode 断言；这里只给
+// 手势层要的那几项，拖动跟手一律关（本 harness 不测跟手）。
+function readerStub(mode, opts) {
+  return {
+    isVertical() { return false; },
+    paginate() {},
+    swipeTurnsPage() { return mode !== 'continuous'; },
+    touchDrivesPointerPan() { return mode === 'continuous'; },
+    viewportScrollsNatively() { return mode === 'continuous'; },
+    blankTapAdvances() { return mode === 'vn' && !!opts.vnClickAdvance; },
+    curlFollowDragEnabled() { return false; },
+    followDragEnabled() { return false; },
+    followDragUpdate() { return false; },
+    followDragEnd() { return null; },
+    followDragCancel() {},
+    finishPageTurnAnimation() {},
+  };
 }
 
 function pointerEvt(type, x, y, button, buttons) {

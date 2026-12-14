@@ -1,0 +1,11 @@
+## BUG-5902 · 浏览器扩展 YouTube 字幕已加载成功却弹「字幕轨 英语 加载失败」
+- **报告**：2026-12-01（用户：headless Chrome for Testing 录 YouTube 演示视频时观察到；覆盖层的人工英文字幕显示正常、能查词，但每次进页面都先弹失败提示）
+- **真实性**：✅ 真 bug。根因在 `tools/browser-extension/youtube-bridge.js` 的来源仲裁与按需取轨之间没有先后约束：
+  - `acquire()`（修前 `youtube-bridge.js:434-446`）逐路回退「运行态 captionTracks → Android Innertube → player response」，每一路在 `fetchAndPublish()` 里一拿到清单就先发 `'tracks'`（`youtube-bridge.js:366`），再急取头一条轨；
+  - 面板（`subtitle-panel.js` `requestLazyIfPending`）收到清单立刻把活动轨当占位轨，发 `fetchTrack`；
+  - `fetchLazyTrack()`（修前 `youtube-bridge.js:381-397`）用 `pendingTracks` 里**当时这一路**（运行态）的轨去取——headless 下运行态 timedtext 缺 PO token 回空正文 → `:393` 发 `cuesFailed 'no cues'` → `subtitle-panel.js:1613` 弹「字幕轨 英语 加载失败」；
+  - 随后 Android 那一路取到整轨并 `publish`，`fushiSubtitlePanelOnCues` 清掉失败标记，覆盖层照常出字。失败是在来源仲裁还没结束时下的结论。
+  - 复现：CfT 158 headless + 扩展 + https://www.youtube.com/watch?v=ZSch_NgZpQs ，开覆盖层 + 替代原生。正常网速下 Android 请求约 150ms 返回，窗口窄、4 次只撞上 0 次；用 CDP `Fetch` 把 `/youtubei/v1/player` 推迟 2.5s（模拟慢网络）后 2/2 稳定复现：`fetchTrack 英语` → 约 100ms 后 `cuesFailed 英语 no cues` + toast，2～4s 后 `cues 英语 163 条`。
+- **[x] ① 已修复** — `youtube-bridge.js`：`acquire()` 每轮登记 `acquiring = { id, done }`，三路试完（成功 / 失败 / 抛错）在 `finally` 兑现；`fetchLazyTrack()` 先占 `lazyInFlight`，同一视频的 acquire 还在跑就等它落定，再按落定后的状态决定——急取已发过这条轨就重放缓存，否则用最终来源的轨去取，仍取不到才发 `cuesFailed`（真失败照样提示）。没加延迟、没吞错。修后同一复现装置（推迟 2.5s）2/2：`fetchTrack 英语` 之后不再有 `cuesFailed` / toast，Android 落定后 `cues 英语 163 条`，覆盖层出字。
+- **[x] ② 已加自动化测试** — `tools/browser-extension/youtube-bridge-lazy-arbitration.test.js`（vm 载入真桥 + 假 fetch 挂住 Android 请求）：仲裁期间按需取活动轨不发失败、落定后整轨送达；非急取轨落定后按 Android URL 取、不再拿运行态 URL；三路都取不到仍回执 `cuesFailed`。修前 3/3 红，修后绿。
+- **备注**：普通（有界面、带 PO token）Chrome 下运行态 URL 能取到，窗口只在运行态取空时出现；只验了 headless。

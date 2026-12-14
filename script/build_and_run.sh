@@ -88,7 +88,7 @@ if [[ "$verify_only" == false ]]; then
   fi
 
   while IFS= read -r candidate; do
-    if file "$candidate" | grep -q 'Mach-O'; then
+    if grep -q 'Mach-O' < <(file "$candidate"); then
       codesign --force --sign - --timestamp=none "$candidate"
     fi
   done < <(find "$mihon_bundle" -type f)

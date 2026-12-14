@@ -79,7 +79,7 @@ final class FribbNative {
   FribbNative._(this._compute, this._entries);
 
   final FushiCompute _compute;
-  final _EntriesDart _entries;
+  final NativeFn<_EntriesDart> _entries;
 
   static FribbNative? _instance;
 
@@ -91,8 +91,10 @@ final class FribbNative {
     try {
       return FribbNative._(
         compute,
-        compute.library.lookupFunction<_EntriesC, _EntriesDart>(
+        NativeFn(
           'ffc_parse_fribb_entries',
+          (String s) =>
+              compute.library.lookupFunction<_EntriesC, _EntriesDart>(s),
         ),
       );
     } on ArgumentError catch (e) {
@@ -112,20 +114,19 @@ final class FribbNative {
     final Pointer<Size> errorOffset = calloc<Size>();
     try {
       input.asTypedListOutOfLine(utf8Json.length).setAll(0, utf8Json);
-      final int status = _entries(
-        input,
-        utf8Json.length,
-        outPtr,
-        outLen,
-        errorKind,
-        errorOffset,
+
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        _entries,
+        (f) =>
+            f(input, utf8Json.length, outPtr, outLen, errorKind, errorOffset),
       );
-      if (status == FfcStatus.badInput) {
-        if (errorKind.value == 2) throw const FfcFribbNotAList();
-        throw FfcFribbInvalidJson(errorOffset.value);
-      }
-      if (status != FfcStatus.ok) {
-        throw StateError('ffc_parse_fribb_entries failed with status $status');
+      if (failed != null) {
+        // badInput 的原因由出参结构化给出（不是列表 / 坏 JSON 的偏移），比 ffc_last_error 的文字更细。
+        if (failed.status == FfiStatus.badInput) {
+          if (errorKind.value == 2) throw const FfcFribbNotAList();
+          throw FfcFribbInvalidJson(errorOffset.value);
+        }
+        throw failed;
       }
       final Pointer<Uint8> ptr = outPtr.value;
       final int len = outLen.value;

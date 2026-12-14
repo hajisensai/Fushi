@@ -3,39 +3,17 @@ part of '../fushi_sync_server.dart';
 /// 「跟随已配对设备自动登录 Fushi 账户」端点（协议与门见
 /// `interconnect_leaderboard_link.dart` 文件头）。
 extension _FushiSyncServerLeaderboardLink on FushiSyncServer {
-  /// 本 host 是否在 `/api/capabilities` 声明 [kInterconnectLeaderboardLinkCapability]：
-  /// 装配了能力且走 HTTPS（明文下端点一律拒，声明了也用不了）。
-  bool get _leaderboardLinkAvailable =>
-      _securityContext != null && leaderboardLinkHost != null;
-
-  /// POST [kInterconnectLeaderboardLinkPath] {pubkey, time, proof}。
+  /// POST [kInterconnectLeaderboardLinkPath] {pubkey, time, proof}。门（已装配 → HTTPS → 已配对 →
+  /// 「我的设备」）声明在端点表上（host_routes.part 的 `leaderboardLink` 功能声明 + `leaderboardLinkOwner` 门），能力位从同一份声明派生；
+  /// 这里只剩 host 开关。
   Future<shelf.Response> _handleInterconnectLeaderboardLink(
     shelf.Request request,
-    String method,
+    InterconnectLeaderboardLinkHost host,
   ) async {
-    if (method != 'POST') return shelf.Response(405);
-    if (_securityContext == null) {
-      return _leaderboardLinkError(403, 'https_required');
-    }
-    final String? authorization = request.headers['authorization'];
-    if (!await _validatePeerAuth(authorization)) {
-      return _leaderboardLinkError(403, 'paired_peer_required');
-    }
-    final InterconnectLeaderboardLinkHost? host = leaderboardLinkHost;
-    if (host == null) {
-      return shelf.Response.notFound('Leaderboard device link capability off');
-    }
     if (!await host.isInterconnectLeaderboardLinkEnabled()) {
       return _leaderboardLinkError(
         403,
         InterconnectLeaderboardLinkError.disabled,
-      );
-    }
-    // 只认 host 主人标记过「我的设备」的 peer（_validatePeerAuth 已保证凭据是 per-peer token）。
-    if (!await host.isOwnerDevicePeer(_basicPassword(authorization!)!)) {
-      return _leaderboardLinkError(
-        403,
-        InterconnectLeaderboardLinkError.notOwnerDevice,
       );
     }
     final BytesBuilder bytes = BytesBuilder(copy: false);

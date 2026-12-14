@@ -140,6 +140,11 @@ window.__fushiReportJsError = function(source, message, stack) {
         }
     } catch (_) { /* 上报失败静默，避免二次错误 */ }
 };
+// catch 到的错误值（Error、被 reject 的任意值，含 null / undefined）一律经这里拆出
+// message + stack 再上报：取值规则只写这一处，各 catch 与 unhandledrejection 不各拼一份。
+window.__fushiReportCaughtError = function(source, error) {
+    window.__fushiReportJsError(source, error?.message || String(error), error?.stack || '');
+};
 // 只在真浏览器 / WebView（window.addEventListener 存在）注册全局监听。Node 行为测试
 // harness（vm.runInContext + stub window，无 addEventListener）与任何非浏览器宿主下跳过——
 // __fushiReportJsError 仍已定义（渲染 catch 直接调），只是这里不挂 window 事件，故 popup.js
@@ -160,10 +165,7 @@ window.__fushiReportJsError = function(source, message, stack) {
         window.__fushiReportJsError('window.onerror', message, stack);
     });
     window.addEventListener('unhandledrejection', function(e) {
-        var reason = e && e.reason;
-        var message = (reason && reason.message) ? reason.message : String(reason);
-        var stack = (reason && reason.stack) ? reason.stack : '';
-        window.__fushiReportJsError('unhandledrejection', message, stack);
+        window.__fushiReportCaughtError('unhandledrejection', e?.reason);
     });
 })();
 
@@ -189,19 +191,52 @@ const NUMERIC_TAG = /^\d+$/;
 const POS_TAGS = new Set(['n', 'adj-i', 'adj-na', 'adj-no', 'v1', 'vk', 'vs', 'vs-i', 'vs-s', 'vz', 'vi', 'vt']);
 const audioUrls = {};
 
-// matched（查词命中原文）也进键：同一下标上同一词头换了命中原文时，TTS 兜底念的字
-// 不同（见 fetchAudioUrl），不能复用上一条。
-function audioCacheKey(expression, reading, matched) {
-    return `${expression || ''}\u0000${reading || ''}\u0000${matched || ''}`;
+// 单词音频请求（BUG-5946）：「这段音频是给哪个词条的」。每一个单词音频桥调用
+// （resolveWordAudio / listWordAudioSources / openAdvancedMining，以及浏览器扩展
+// auto-read.js 的自动朗读）的 payload 都只由这里从词条构造，宿主一律由 Dart 的
+// WordAudioRequest.fromJson 一处解析——以前 expression / reading / matched 在各个调用点
+// 手拼，漏一个字段就静默退化（词典名就是全漏了：系统语音只能按文字猜语言）。
+//   expression：词头；reading：读音，缺省回落词头（♪ 一直如此）；
+//   matched：查词命中的原文，词头带替换写法时 TTS 兜底念它（反馈 WJFhjUGaTn）；
+//   dictionary：词条第一条释义所属的词典，系统语音兜底按它声明的词头语言念。关掉的词典的
+//   释义在宿主组弹窗 JSON 时已经摘掉（LookupDocument.withoutDictionaries，词典可见性的唯一
+//   实现），这里不再按隐藏名单过滤。
+// 音频源只按 expression / reading 查；不认新键的旧宿主原样忽略。
+function wordAudioRequestOf(entry) {
+    const source = entry || {};
+    const expression = String(source.expression || '');
+    let dictionary = '';
+    for (const g of (Array.isArray(source.glossaries) ? source.glossaries : [])) {
+        const name = g?.dictionary;
+        if (typeof name === 'string' && name) {
+            dictionary = name;
+            break;
+        }
+    }
+    return {
+        expression,
+        reading: String(source.reading || '') || expression,
+        matched: String(source.matched || ''),
+        dictionary,
+    };
+}
+// 扩展的 auto-read.js（与本文件同 realm、在其后加载）经它构造自动朗读的请求。
+window.fushiWordAudioRequestOf = wordAudioRequestOf;
+
+// 播放缓存键覆盖请求的全部字段：任何一个变了解析结果都可能不同（matched 决定 TTS 念
+// 什么，dictionary 决定用什么语言念），同一下标换了词条上下文不能复用上一条。
+function audioCacheKey(request) {
+    return [request.expression, request.reading, request.matched, request.dictionary]
+        .map((part) => part || '').join('\u0000');
 }
 
-async function resolveCachedAudioUrl(expression, reading, entryIndex, matched) {
-    const key = audioCacheKey(expression, reading, matched);
+async function resolveCachedAudioUrl(request, entryIndex) {
+    const key = audioCacheKey(request);
     const cached = audioUrls[entryIndex];
     if (cached?.key === key) {
         return cached.url;
     }
-    const url = await fetchAudioUrl(expression, reading, matched);
+    const url = await fetchAudioUrl(request);
     if (url) {
         audioUrls[entryIndex] = { key, url };
     } else {
@@ -236,8 +271,11 @@ let lastMinedEntryKey = null;
 
 // Stable identity for a popup entry (expression + reading): the same key the
 // Dart side and the lookup-time duplicateCheck use.
-function mineEntryKey(expression, reading) {
-    return `${expression || ''}\u0000${reading || ''}`;
+// [slot]（可选）：词条头的制卡按钮槽位（拍板台 b1JDe8McbS）。一键「+」（省略 / 'mine'）与
+// 以前同一个键；制卡方案按钮各自一个键——「最新可改」、查重探测去重都按「哪颗按钮的卡」分。
+function mineEntryKey(expression, reading, slot) {
+    const key = `${expression || ''}\u0000${reading || ''}`;
+    return slot && slot !== 'mine' ? `${key}\u0000${slot}` : key;
 }
 
 // 宿主回头刷新**已经画好**的「已制卡 ✓ / 可制卡 +」。
@@ -257,6 +295,11 @@ function mineEntryKey(expression, reading) {
 // 会把 BUG-1833 好不容易改成懒探测的整屏词条重新变成几十次桥调用。
 //
 // 返回真的重问了几个按钮（诊断与测试用）。
+// 词条头上全部制卡按钮：一键「+」与制卡方案按钮（拍板台 b1JDe8McbS）。宿主推来的刷新 /
+// 后台写卡结局要发给每一颗（各按自己的方案重问）；只认一键「+」的入口（快捷键、高级制卡
+// 回点、payload 预填）仍用 '.mine-button'。
+const FUSHI_MINE_CONTROL_SELECTOR = '.mine-button, .mine-scheme-button';
+
 async function refreshRenderedMineStates(target) {
     const wantedExpression = target && typeof target.expression === 'string'
         ? target.expression.trim()
@@ -267,7 +310,7 @@ async function refreshRenderedMineStates(target) {
     const pending = [];
     // 走 __fushiRootNode()（BUG-688）：扩展车道里弹窗活在 shadow root 里，裸 document
     // 一个按钮都找不到。与同族的 fushiPopupMineFirstEntry / 上下文选择器刷新同一口径。
-    for (const button of __fushiRootNode().querySelectorAll('.mine-button')) {
+    for (const button of __fushiRootNode().querySelectorAll(FUSHI_MINE_CONTROL_SELECTOR)) {
         const refresh = button.__fushiRefreshMineState;
         if (typeof refresh !== 'function') continue;
         if (wantedExpression) {
@@ -288,6 +331,68 @@ async function refreshRenderedMineStates(target) {
     return pending.length;
 }
 window.fushiRefreshMineStates = refreshRenderedMineStates;
+
+// review-gal-overlay-mine-fail —— 宿主推来的「后台写卡结局」。
+//
+// gal 查词制卡（反馈 y90oiVojic / BUG-5386）采样完就回 queued，按钮画成「已加入」的
+// ✓ 并解锁，写卡在宿主后台完成。以前结局只走主窗 toast：游戏全屏时主窗在后台，写卡
+// 失败（Anki 没开等）用户一个字也看不到，等于回退了 BUG-1908「失败要在弹窗就地说」；
+// 「已加入」也永远撤不掉——再点 ✓ 只会一直说「还在写入」。现在宿主在落地时推来
+// settlement = {expression, reading, outcome: 'landed'|'failed'|'duplicate',
+// noteId?, message?}，交给每颗同词按钮挂着的 __fushiSettleQueuedMine 闭包：只有本弹窗
+// 排过队的那颗才撤「已加入」、才就地说原因（同词的别的按钮只在落地时跟着重问一次）。
+//
+// 认领凭 settlement.token（宿主随 queued 回包发的 queuedToken，一次后台写卡一个）对号，
+// 不凭「同词 + 本按钮排过队」猜：同一个词先后排了两次队，旧那次的结局不能撤掉新那次的
+// 「已加入」。结局与 queued 回包走的是两条各自异步的宿主出口，写卡失败得够快时结局可能
+// **先于** queued 回包到达——那一刻还没有按钮认领它，先按 token 暂存进
+// __fushiEarlyQueuedSettlements，queued 回包一到就由排队的那颗按钮当场取走兑现
+// （takeEarlyQueuedSettlement），否则这颗按钮会永远挂着「已加入」。
+//
+// 返回认领了这次结局的按钮数（诊断与测试用；暂存不算认领）。
+const __fushiEarlyQueuedSettlements = new Map();
+const FUSHI_EARLY_QUEUED_SETTLEMENT_CAP = 32;
+
+function takeEarlyQueuedSettlement(token) {
+    if (typeof token !== 'number') return null;
+    const early = __fushiEarlyQueuedSettlements.get(token);
+    if (early === undefined) return null;
+    __fushiEarlyQueuedSettlements.delete(token);
+    return early;
+}
+
+async function settleQueuedMine(settlement) {
+    if (!settlement || typeof settlement.expression !== 'string') return 0;
+    const wantedExpression = settlement.expression.trim();
+    if (!wantedExpression) return 0;
+    const wantedReading = typeof settlement.reading === 'string'
+        ? settlement.reading.trim()
+        : '';
+    const pending = [];
+    for (const button of __fushiRootNode().querySelectorAll(FUSHI_MINE_CONTROL_SELECTOR)) {
+        const settle = button.__fushiSettleQueuedMine;
+        if (typeof settle !== 'function') continue;
+        if ((button.__fushiMineExpression || '').trim() !== wantedExpression) continue;
+        if (wantedReading &&
+            (button.__fushiMineReading || '').trim() !== wantedReading) {
+            continue;
+        }
+        pending.push(settle(settlement));
+    }
+    const claimed = (await Promise.all(pending))
+        .filter((value) => value === true).length;
+    if (claimed === 0 && typeof settlement.token === 'number') {
+        // 没有按钮认领：要么排队的那颗还没收到 queued 回包（见上），要么它已经不在了
+        // （换词 / 关卡，主窗 toast 已说过）。前者等回包来取；后者留着也只占一格，满了丢最早的。
+        __fushiEarlyQueuedSettlements.set(settlement.token, settlement);
+        while (__fushiEarlyQueuedSettlements.size > FUSHI_EARLY_QUEUED_SETTLEMENT_CAP) {
+            __fushiEarlyQueuedSettlements.delete(
+                __fushiEarlyQueuedSettlements.keys().next().value);
+        }
+    }
+    return claimed;
+}
+window.fushiSettleQueuedMine = settleQueuedMine;
 
 // Fushi 复习（SRS）词状态小标记（「复习中 · 3天后」/「新卡」/「已暂停」）。
 //
@@ -609,6 +714,9 @@ function parseMineResult(reply) {
             message,
             duplicate: reply.duplicate === true,
             queued: reply.queued === true,
+            // review-gal-overlay-mine-fail：这次后台写卡的凭据，宿主落地推结局时带同一个
+            // token（fushiSettleQueuedMine 凭它对号认领）。不是后台写卡的 queued 没有。
+            queuedToken: typeof reply.queuedToken === 'number' ? reply.queuedToken : null,
             // 拍板 EuOLprw_dV：用户在截屏识字的框选页点了「×」，自己放弃了这张卡。
             cancelled: reply.cancelled === true,
             // BUG-3652 续：宿主发现发起制卡的弹窗已不在屏上，已自己 toast 过这次失败
@@ -651,10 +759,10 @@ function reportMineFailure(button, result) {
 // Records the just-mined word as the editable "latest" card when the backend
 // returned a note id; clears it otherwise (AnkiDroid / failure) so the button
 // never shows a green ✓⤺ it cannot honour.
-function rememberLatestMined(expression, reading, noteId) {
+function rememberLatestMined(expression, reading, noteId, slot) {
     if (typeof noteId === 'number' && Number.isFinite(noteId)) {
         lastMinedNoteId = noteId;
-        lastMinedEntryKey = mineEntryKey(expression, reading);
+        lastMinedEntryKey = mineEntryKey(expression, reading, slot);
     } else {
         lastMinedNoteId = null;
         lastMinedEntryKey = null;
@@ -663,9 +771,9 @@ function rememberLatestMined(expression, reading, noteId) {
 
 // True when [expression]/[reading] is the single most-recently-mined word whose
 // card can still be overwritten in place (a real note id is held for it).
-function isLatestEditable(expression, reading) {
+function isLatestEditable(expression, reading, slot) {
     return lastMinedNoteId !== null &&
-        lastMinedEntryKey === mineEntryKey(expression, reading);
+        lastMinedEntryKey === mineEntryKey(expression, reading, slot);
 }
 
 // TODO-393/405「查词窗口句子上下文制卡」(取代 TODO-382 单按钮逐句追加)：弹窗里用「➕➖
@@ -804,11 +912,10 @@ function miningDictionaryFor(idx) {
     const entry = window.lookupEntries?.[idx];
     const glossaries = entry && Array.isArray(entry.glossaries) ? entry.glossaries : null;
     if (!glossaries) return '';
-    const hidden = window.hiddenDictionaryNames || [];
     for (const span of lastSelectionSpans) {
         if (span.entry !== idx) continue;
         const dictName = glossaries[span.gloss]?.dictionary;
-        if (typeof dictName === 'string' && dictName && !hidden.includes(dictName)) {
+        if (typeof dictName === 'string' && dictName) {
             return dictName;
         }
     }
@@ -874,10 +981,23 @@ function buildSentenceContextPicker() {
 // 日文链：中文界面串里日文字体没有的简体字（「音调」的「调」）掉到别的字体，同一枚药丸
 // 里两种字形（反馈 9GSrEkVLai）。标上界面语言后由 :lang(zh) / :lang(ja) 规则接管。
 // 浏览器扩展没有注入 __fushiUiLanguage → 不标，维持原样。
+//
+// 同时打 data-fushi-ui：Dart 侧（dictionaryUiFontCss）按它把「软件界面字体」链接到这些
+// 节点——界面串走 UI 字体，不吃词典字体（反馈 0UA6WZpiYn：「未找到搜索结果」用了词典
+// 字体）。凡是弹窗里渲染 app i18n 串的节点（空态、提示条、菜单、面板）都必须经此函数
+// （innerHTML 拼串的走 uiTextAttrs）；全树守卫 tools/browser-extension/popup-ui-text-lang.test.js。
 function uiText(element) {
+    element.setAttribute('data-fushi-ui', '');
     const lang = window.__fushiUiLanguage;
     if (typeof lang === 'string' && lang) element.setAttribute('lang', lang);
     return element;
+}
+
+// uiText 的 innerHTML 版：返回可直接拼进开标签的属性串。lang 只放行 BCP-47 字符。
+function uiTextAttrs() {
+    const lang = window.__fushiUiLanguage;
+    const safe = (typeof lang === 'string' && /^[A-Za-z0-9-]+$/.test(lang)) ? lang : '';
+    return ' data-fushi-ui' + (safe ? ' lang="' + safe + '"' : '');
 }
 
 function el(tag, props = {}, children = []) {
@@ -923,6 +1043,8 @@ const ICON_PATHS = {
     close: 'M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
     // tune（Niratan「调整上下文」按钮：打开制卡前句子上下文调整模态）
     tune: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
+    // Material Symbols「edit_note」：制卡前编辑例句（反馈 uEnwXmBIR0）。
+    editNote: 'M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13.71-.71c.39-.39 1.02-.39 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z',
     // open_in_new（TODO-1360：已制卡的词旁「在 Anki 中打开卡片」按钮，直接跳去
     // Anki 定位该词的已存在卡；仅 data-mined 时显示）
     openInAnki: 'M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z',
@@ -930,7 +1052,71 @@ const ICON_PATHS = {
     searchOff: 'M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3 6.08 3 3.28 5.64 3.03 9h2.02C5.3 6.75 7.18 5 9.5 5 11.99 5 14 7.01 14 9.5S11.99 14 9.5 14c-.17 0-.33-.03-.5-.05v2.02c.17.02.33.03.5.03 1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM6.47 10.82L4 13.29 1.53 10.82l-.71.71L3.29 14 .82 16.47l.71.71L4 14.71l2.47 2.47.71-.71L4.71 14l2.47-2.47z',
 };
 
+// Apple 设计系统（用户 2026-11-26「按钮都切换 SF」）：同一组语义名换成 SF 风格字形——取自
+// CupertinoIcons（MIT，Flutter 侧 Apple 设计系统 FushiIcon 用的同一套字体），fontTools 把字形
+// 轮廓导成 path（y 轴已翻转、按字形包围盒居中，四周留 28 单位余量，视觉大小与同排一致）。
+// 弹窗根挂 fushi-apple（app 内弹窗 / 桌面全局查词窗 = html.fushi-apple，扩展 = #entries-container.
+// fushi-apple，Cupertino 风格）时 iconSvg 出这一套；Material / 墨水屏照旧 ICON_PATHS。
+// 新增语义名时两张表都要补（缺了 Apple 回落 Material 路径，不会空白）。
+const APPLE_ICON_PATHS = {
+    // speaker.2
+    audio: { viewBox: '-34.5 -22 568 568', d: 'M244 459Q232 459 215 445L114 354Q113 353 109 353H45Q0 353 0 305V220Q0 172 45 172H109Q112 172 114 170L215 81Q234 65 244 65Q255 65 262.5 73.0Q270 81 270 92V434Q270 445 262.5 452.0Q255 459 244 459ZM430 415Q417 405 427 390Q465 336 465 263Q465 192 427 136Q417 121 430.0 111.0Q443 101 454 116Q499 179 499.0 263.0Q499 347 454 410Q444 425 430 415ZM232 413Q235 413 235 410V114Q235 111 232 111Q230 111 228 113L134 199Q129 204 118 204H47Q34 204 34 217V308Q34 320 47 320H118Q128 320 134 326L228 411Q230 413 232 413ZM344 357Q329 347 340 331Q360 303 360.0 263.0Q360 223 340 195Q328 180 344 169Q358 160 368 174Q395 211 395.0 263.0Q395 315 368 352Q357 366 344 357Z' },
+    // speaker.slash
+    audioOff: { viewBox: '-84 -22.2 568 568', d: 'M307 313 273 278V103Q273 100 270 100Q268 100 266 102L178 182L154 158L253 70Q271 55 282.0 55.0Q293 55 300.0 62.5Q307 70 307 81ZM372 463 5 96Q-6 84 5.0 73.0Q16 62 28 73L395 440Q406 450 395 463Q384 474 372 463ZM282 448Q270 448 253 434L152 344Q150 342 147 342H84Q38 342 38 293V210Q38 188 46 176L72 203V296Q72 309 86 309H157Q164 309 170 314L279 408L305 433Q298 448 282 448Z' },
+    // star
+    favorite: { viewBox: '-46.2 -23.3 568 568', d: 'M91 484Q79 474 86 451L131 318L16 235Q-5 221 1 205Q6 190 31 190L171 191L214 57Q222 33 238.0 33.0Q254 33 262 57L305 191L445 190Q470 190 475 205Q480 222 460 235L345 318L390 451Q397 474 385 484Q371 495 351 479L238 396L125 479Q105 495 91 484ZM122 442Q123 442 124 441L227 363Q238 355 249 363L352 441Q354 443 354 442V440L311 317Q306 304 317 297L424 223L425 222Q425 221 423 221L294 223Q280 223 276 211L239 87Q239 85 238 85Q237 86 237 87L200 211Q196 223 182 223L53 221Q51 221 51 222L52 223L159 297Q170 304 165 317L122 440Z' },
+    // star.fill
+    favorited: { viewBox: '-46.2 -23.3 568 568', d: 'M91 484Q79 474 86 451L131 318L16 235Q-5 221 1 205Q6 190 31 190L171 191L214 57Q222 33 238.0 33.0Q254 33 262 57L305 191L445 190Q470 190 475 205Q480 222 460 235L345 318L390 451Q397 474 385 484Q371 495 351 479L238 396L125 479Q105 495 91 484Z' },
+    // waveform
+    graphicEq: { viewBox: '-113 -22 568 568', d: 'M125 444V80Q125 65 140.0 65.0Q155 65 155 80V444Q155 459 140.0 459.0Q125 459 125 444ZM249 401V123Q249 108 264.0 108.0Q279 108 279 123V401Q279 416 264.0 416.0Q249 416 249 401ZM78 382Q71 382 66.5 377.5Q62 373 62 367V157Q62 151 66.5 146.5Q71 142 78 142Q93 142 93 157V367Q93 382 78 382ZM187 344V180Q187 165 202.0 165.0Q217 165 217 180V344Q217 359 202.0 359.0Q187 359 187 344ZM312 305V219Q312 204 327.0 204.0Q342 204 342 219V305Q342 320 327.0 320.0Q312 320 312 305ZM0 288V236Q0 221 15.0 221.0Q30 221 30 236V288Q30 303 15.0 303.0Q0 303 0 288Z' },
+    // plus
+    add: { viewBox: '-107 -22 568 568', d: 'M158 424V281H19Q12 281 6.0 275.5Q0 270 0.0 262.0Q0 254 6.0 248.5Q12 243 19 243H158V100Q158 93 163.5 87.5Q169 82 177.0 82.0Q185 82 190.5 87.5Q196 93 196 100V243H334Q342 243 348.0 249.0Q354 255 354.0 262.0Q354 269 348.0 275.0Q342 281 334 281H196V424Q196 431 190.5 436.5Q185 442 177.0 442.0Q169 442 163.5 436.5Q158 431 158 424Z' },
+    // minus
+    remove: { viewBox: '-107 -22 568 568', d: 'M19 281Q12 281 6.0 275.5Q0 270 0.0 262.0Q0 254 6.0 248.5Q12 243 19 243H334Q342 243 348.0 249.0Q354 255 354.0 262.0Q354 269 348.0 275.0Q342 281 334 281Z' },
+    // xmark
+    close: { viewBox: '-114 -22 568 568', d: 'M6 399 143 262 6 125Q-7 112 6.0 98.0Q19 84 33 98L170 235L307 98Q320 84 334 98Q348 111 334 125L197 262L334 399Q347 412 334 426Q320 440 307 426L170 289L33 426Q20 438 6 426Q-8 413 6 399Z' },
+    // slider.horizontal.3
+    tune: { viewBox: '-68 -22 568 568', d: 'M293 183Q256 183 244 149H17Q0 149 0 131Q0 114 17 114H244Q256 80 293 80Q329 80 341 114H415Q422 114 427.0 119.0Q432 124 432.0 131.0Q432 138 427.0 143.5Q422 149 415 149H341Q329 183 293 183ZM275.0 149.0Q282 156 293.0 156.0Q304 156 311.0 149.0Q318 142 318.0 131.0Q318 120 311.0 113.0Q304 106 293.0 106.0Q282 106 275.0 113.0Q268 120 268.0 131.0Q268 142 275.0 149.0ZM16 245H93Q105 211 141 211Q178 211 190 245H414Q432 245 432.0 262.0Q432 279 414 279H190Q178 314 141 314Q125 314 111.5 304.0Q98 294 93 279H16Q0 279 0.0 262.0Q0 245 16 245ZM123.0 279.5Q130 287 141.0 287.0Q152 287 159.0 279.5Q166 272 166.0 262.0Q166 252 159.0 244.5Q152 237 141.0 237.0Q130 237 123.0 244.5Q116 252 116.0 262.0Q116 272 123.0 279.5ZM293 444Q256 444 244 410H17Q0 410 0.0 393.0Q0 376 17 376H244Q256 342 293 342Q329 342 341 376H415Q422 376 427.0 381.0Q432 386 432.0 393.0Q432 400 427.0 405.0Q422 410 415 410H341Q329 444 293 444ZM275.0 411.0Q282 418 293.0 418.0Q304 418 311.0 411.0Q318 404 318.0 393.0Q318 382 311.0 375.0Q304 368 293.0 368.0Q282 368 275.0 375.0Q268 382 268.0 393.0Q268 404 275.0 411.0Z' },
+    // square.and.pencil
+    editNote: { viewBox: '-72 -21.4 568 568', d: 'M403 97 374 68 389 52Q402 39 414 51L418 56Q430 68 418 81ZM156 320Q153 321 150.5 318.5Q148 316 150 313L169 273L358 84L387 113L198 302ZM67 480Q0 480 0 413V166Q0 100 67 100H288L253 134H68Q34 134 34 168V411Q34 445 68 445H318Q330 445 337.5 436.0Q345 427 345 411V209L380 175V413Q380 480 319 480Z' },
+    // arrow.up.right.square
+    openInAnki: { viewBox: '-86.5 -22 568 568', d: 'M67 459Q0 459 0 393V131Q0 65 67 65H327Q395 65 395 131V393Q395 459 327 459ZM68 425H327Q360 425 360 391V133Q360 99 327 99H68Q35 99 35 133V391Q35 425 68 425ZM265 315Q249 315 249 298V261L252 228L221 261L143 339Q138 344 130 344Q114 344 114 329Q114 323 120 317L199 238L232 207L200 210H161Q144 210 144 195Q144 179 161 179H262Q280 179 280 197V298Q280 315 265 315Z' },
+    // search
+    searchOff: { viewBox: '-82 -22 568 568', d: 'M165 388Q97 388 48.5 339.5Q0 291 0.0 223.0Q0 155 48.5 106.5Q97 58 165.0 58.0Q233 58 281.5 106.5Q330 155 330 223Q330 278 296 323L397 424Q404 431 404 441Q404 452 397.0 459.0Q390 466 380 466Q369 466 362 459L261 357Q217 388 165 388ZM74.0 314.0Q112 352 165.0 352.0Q218 352 256.0 314.0Q294 276 294.0 223.0Q294 170 256.0 132.0Q218 94 165.0 94.0Q112 94 74.0 132.0Q36 170 36.0 223.0Q36 276 74.0 314.0Z' },
+    // checkmark
+    mined: { viewBox: '-99.5 -22 568 568', d: 'M140 445Q127 445 117 433L6 291Q0 284 0 275Q0 255 21 255Q32 255 39 266L139 396L331 90Q338 79 350 79Q369 79 369 98Q369 106 364 114L161 433Q154 445 140 445Z' },
+    // cloud
+    remote: { viewBox: '-39.5 -22 568 568', d: 'M101 424Q54 424 27.0 398.0Q0 372 0 333Q0 300 19.0 275.0Q38 250 68 242Q73 182 117.0 141.0Q161 100 222 100Q268 100 304.0 123.5Q340 147 361 187Q416 187 452.5 220.5Q489 254 489 305Q489 355 454.0 389.5Q419 424 367 424ZM100 390H369Q406 390 430.5 365.5Q455 341 455 306Q455 270 428.5 246.0Q402 222 356 222Q339 222 332 208Q297 134 222 134Q175 134 141.0 168.0Q107 202 103 254Q102 271 86 275Q34 289 34 334Q34 359 51.0 374.5Q68 390 100 390Z' },
+    // checkmark + arrow.uturn.left 角标（文本版的「✓↩」：已制卡、点一下覆盖更新最近这张）
+    latest: { viewBox: '-99.5 -22 600 600', d: 'M140 445Q127 445 117 433L6 291Q0 284 0 275Q0 255 21 255Q32 255 39 266L139 396L331 90Q338 79 350 79Q369 79 369 98Q369 106 364 114L161 433Q154 445 140 445Z', transform: 'translate(-4.3 11.2) scale(0.8)', badge: { d: 'M255 462H206Q197 462 191.5 456.5Q186 451 186.0 443.0Q186 435 191.5 429.5Q197 424 206 424H255Q308 424 337.5 396.0Q367 368 367.0 323.0Q367 278 338.0 251.5Q309 225 255 225H108L58 223L98 258L160 318Q165 323 165 331Q165 350 146 350Q138 350 132 344L6 220Q0 214 0.0 206.0Q0 198 6 192L132 68Q138 62 146 62Q165 62 165 81Q165 89 160 94L98 154L58 189L108 187H252Q324 187 364.5 224.5Q405 262 405.0 325.0Q405 388 365.5 425.0Q326 462 255 462Z', transform: 'translate(214.5 292) scale(0.56) translate(53.5 -6)' } },
+};
+
+// 当前弹窗是不是 Apple 设计系统：app 内弹窗与桌面全局查词窗是 html.fushi-apple（宿主主题注入段，
+// 只看设计系统、不看宿主是否透明），浏览器扩展（Cupertino 风格）是弹窗容器 #entries-container.fushi-apple
+// （theme.js applyPopupStyle；content script / 侧栏 / 嵌套弹窗三处，前者的 documentElement 是
+// 宿主网页，不能看它）。
+function __fushiAppleIcons() {
+    const has = (node) => !!(node && node.classList && typeof node.classList.contains === 'function'
+        && node.classList.contains('fushi-apple'));
+    const doc = document.documentElement;
+    if (has(doc)) return true;
+    // 图标路径绝不能抛（无 DOM 查询能力的宿主 / 测试桩按 Material 画）。
+    let container = null;
+    try { container = __fushiContainer(); } catch (_) { container = null; }
+    return has(container);
+}
+
 function iconSvg(name) {
+    const apple = __fushiAppleIcons() ? APPLE_ICON_PATHS[name] : null;
+    if (apple) {
+        const badge = apple.badge
+            ? '<path transform="' + apple.badge.transform + '" d="' + apple.badge.d + '"></path>'
+            : '';
+        return '<svg class="inline-action-icon fushi-sf-icon" viewBox="' + apple.viewBox
+            + '" fill="currentColor" aria-hidden="true"><path'
+            + (apple.transform ? ' transform="' + apple.transform + '"' : '')
+            + ' d="' + apple.d + '"></path>' + badge + '</svg>';
+    }
     const d = ICON_PATHS[name] || '';
     return '<svg class="inline-action-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="' + d + '"></path></svg>';
 }
@@ -940,6 +1126,68 @@ function setButtonIcon(button, name) {
     if (!button) return;
     button.dataset.icon = name;
     button.innerHTML = iconSvg(name);
+}
+
+// 设计系统切换后重盖已渲染按钮的字形（app 热槽 WebView 跨渲染常驻，宿主改设计系统后
+// 主题注入段 / 扩展 applyPopupStyle 调它；下次查词整页重渲染本来也会换）。
+window.__fushiRefreshIcons = function () {
+    const root = __fushiContainer() || document;
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    // 制卡按钮按 data-mine-glyph 认：Material 下 __fushiPaintMineGlyph 会删掉它的
+    // data-icon（画文本标记），只按 [data-icon] 找，Material → Apple 翻转时它会漏掉、
+    // 停在文本 '+' / '✓'。
+    root.querySelectorAll('[data-icon], [data-mine-glyph]').forEach(button => {
+        if (button.dataset.mineGlyph !== undefined) {
+            __fushiPaintMineGlyph(button);
+        } else {
+            button.innerHTML = iconSvg(button.dataset.icon);
+        }
+    });
+    // 远端词典角标（__fushiRemoteDictGlyph）没有 data-icon，同样按当前设计系统重建。
+    root.querySelectorAll('.dict-remote-glyph').forEach(glyph => {
+        glyph.replaceWith(__fushiRemoteDictGlyph());
+    });
+};
+
+// app 内：设计系统 class 由宿主主题注入段 toggle 在 documentElement 上（热槽 WebView 跨渲染
+// 常驻），这里自己盯 class 变化，Apple ↔ Material 翻转时重盖字形，不必改宿主注入段。
+// 扩展里弹窗容器的 class 由 theme.js applyPopupStyle 改，它翻转后直接调 __fushiRefreshIcons。
+(function watchAppleIconsFlip() {
+    if (typeof MutationObserver !== 'function' || !document.documentElement) return;
+    let last = null;
+    const check = () => {
+        const now = __fushiAppleIcons();
+        if (last !== null && now !== last) window.__fushiRefreshIcons();
+        last = now;
+    };
+    try {
+        new MutationObserver(check).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        check();
+    } catch (_) {}
+})();
+
+// 制卡按钮的字形。Material / 墨水屏：文本标记 + / ✓ / ✓↩（TODO-1325 应用户要求，静息 '+'
+// 由 popup.css 用两条矩形画十字）；Apple：SF 字形 plus / checkmark / checkmark + arrow.uturn.left
+// 角标（用户 2026-11-26「按钮都切换 SF」只针对 Apple 设计系统）。state 由 setMineState 写进
+// data-mine-glyph（'add' | 'mined' | 'latest'），这里只负责画。
+function __fushiPaintMineGlyph(button) {
+    const glyph = button.dataset.mineGlyph || 'add';
+    if (__fushiAppleIcons()) {
+        button.dataset.icon = glyph;
+        button.innerHTML = iconSvg(glyph);
+        return;
+    }
+    delete button.dataset.icon;
+    button.textContent = glyph === 'latest' ? '✓↩︎' : (glyph === 'mined' ? '✓' : '+');
+}
+
+// 制卡方案按钮（拍板台 b1JDe8McbS）的字形：与「+」同一套三态（+ / ✓ / ✓↩），后面跟方案名。
+// 文字按钮（两套设计系统都是），不换 SVG：方案名本身就是按钮的主体。
+function __fushiPaintSchemeGlyph(button, label) {
+    const glyph = button.dataset.mineGlyph || 'add';
+    const mark = glyph === 'latest' ? '✓↩︎' : (glyph === 'mined' ? '✓' : '+');
+    button.textContent = mark + (label || '');
+    button.setAttribute('aria-label', label || '');
 }
 
 function toHiragana(text) {
@@ -1643,10 +1891,10 @@ function enableDefinitionImagePreview(node, imageUrl, alt) {
 // AnkiDroid render cards in a WebView whose base URL is their local media
 // server (http://127.0.0.1:<random port>), so tapping such a link on a card
 // navigated to a dead localhost page. Inside the popup these clicks are
-// intercepted and re-looked-up by the anchor's visible headword
-// (handleGlossaryAnchorClick, BUG-767); a card has no interceptor, so bake the
-// same semantic into the exported bytes: internal cross references become
-// fushi://lookup?word=<visible text> deep links (Android :popup dict window /
+// intercepted and re-looked-up (handleGlossaryAnchorClick, BUG-767: by the
+// entry:// key, BUG-6136, else by the visible headword); a card has no
+// interceptor, so bake the same semantic into the exported bytes: internal
+// cross references become fushi://lookup?word=<key or visible text> deep links (Android :popup dict window /
 // Windows single-instance handoff open them as a lookup), real external
 // http(s) links are kept, `#` fragments stay (they never leave the card), and
 // dictionary media anchors (sound:// etc., whose bytes are not exported) lose
@@ -1662,11 +1910,13 @@ function rewriteExportedGlossaryAnchors(root) {
         if (/^https?:\/\//i.test(href) || href.startsWith('#')) {
             return;
         }
-        // 词头只取基字：textContent 会把 <rt> 振假名拼进去（「歯が立たない」→
-        // 「歯はが立たたない」），与 handleGlossaryAnchorClick 同一口径（BUG-2456）。
+        // entry://<键> / bword://<键> 按键深链（BUG-6136，与 handleGlossaryAnchorClick 同一口径）；
+        // 其余内部链接的词头只取基字：textContent 会把 <rt> 振假名拼进去（「歯が立たない」→
+        // 「歯はが立たたない」，BUG-2456）。
+        const target = dictEntryLinkTarget(href);
         const word = /^(?:sound|image|dictmedia):/i.test(href)
             ? ''
-            : linkVisibleBaseText(anchor);
+            : target ? target.key : linkVisibleBaseText(anchor);
         if (!word) {
             anchor.removeAttribute('href');
             return;
@@ -2044,15 +2294,9 @@ function constructSingleGlossaryHtml(entryIndex) {
         currentGlossary = '';
     };
     
-    // TODO-865 / BUG-419 sibling: hidden term dictionaries stay registered in the
-    // FFI engine (see AppModel.bucketDictPaths — filtering happens at render time),
-    // so entry.glossaries still carries their definitions. The mining payload path
-    // (constructSingleGlossaryHtml / constructGlossaryHtml) must drop them too, the
-    // same way createGlossarySectionWrapper does for the lookup popup, so a disabled
-    // dictionary's glossary never ends up in an Anki card field.
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
+    // 词典可见性不在这里过滤：window.lookupEntries 进 JS 之前，宿主已经按当前词典
+    // 选择把关掉的词典摘掉了（Dart 侧唯一的执行点），这里拿到的就是该显示 / 该制卡的。
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         const dictName = g.dictionary;
         const dictChanged = lastDict !== dictName;
@@ -2119,9 +2363,7 @@ function constructGlossaryHtml(entryIndex) {
     let lastDict = '';
     let prevTags = null;
     
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         const dictName = g.dictionary;
 
@@ -2409,11 +2651,9 @@ async function probeExportImageSizes(entryIndex) {
     if (!entry || typeof Image !== 'function') {
         return sizes;
     }
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     const seen = new Set();
     const probes = [];
     entry.glossaries.forEach(g => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         let content = g.content;
         if (typeof content === 'string') {
             try {
@@ -2580,16 +2820,11 @@ function createDefinitionImage(data, dictionary, exporting = false) {
         if (imageUrl === null) return node;
         enableDefinitionImagePreview(node, imageUrl, nodeData?.alt || title || '');
         const inlineSvg = !hasDimensions && isSvg;
-        // 用户 10-09：词典里的 SVG 小图标（◆ / ✓ / 「例」这类外字与记号）也按统一样式着色。
-        // <img> 里的 SVG 改不了 fill，只能把它当遮罩：.gloss-image-background 以同一张图为
-        // mask、底色取 currentColor（统一层里链接色 = primary），img 本身透明但保留占位。
-        // 只认「图标尺寸」的 SVG（无尺寸外字 1.2em，或 ≤3em 的 em 单位小图）：插图级 SVG
-        // 涂成单色剪影就毁了，不碰。真正生效与否由 popup.css 的 .fushi-dict-unified 作用域决定，
-        // 关掉统一样式时这个标记无任何效果。
-        if (isSvg && (inlineSvg || (useEmUnits && usedWidth <= 3 && usedWidth * invAspectRatio <= 3))) {
-            node.dataset.fushiSvgIcon = 'true';
-            imageBackground.style.setProperty('--fushi-svg-image', `url("${imageUrl.replace(/"/g, '%22')}")`);
-        }
+        // 颜色只听词典声明的 appearance（Yomitan 契约）：auto 原样显示，monochrome 走下面的
+        // canvas 着色。曾经按「图标尺寸」把 SVG 的 <img> 设透明、改用 CSS mask-image 以
+        // currentColor 重涂——mask-image 是 CORS 模式取图，而 image:// 与弹窗文档不同源、
+        // 响应不带 Access-Control-Allow-Origin，遮罩被浏览器拦下，整类 SVG 小图一张都不显示；
+        // 就算取到，单色遮罩也会把多色徽标（三省堂「由来」红底白字）压成一块实心色块。
         if (!inlineSvg && shouldRenderDefinitionImageToCanvas(path, appearance, usedWidth, invAspectRatio)) {
             imageContainer.appendChild(createDefinitionImageCanvas(imageUrl, nodeData?.alt || title || '', (canvas, sourceImage) => {
                 renderDefinitionImageToCanvas(canvas, sourceImage, usedWidth, invAspectRatio, appearance);
@@ -2742,7 +2977,11 @@ function renderDefinitionImageToCanvas(canvas, image, usedWidth, invAspectRatio,
     
     if (appearance === 'monochrome') {
         context.globalCompositeOperation = 'source-in';
-        context.fillStyle = (__fushiContainer() || document.documentElement).getAttribute('data-theme') === 'dark' ? '#ffffff' : '#000000';
+        // 与宿主重涂单色 SVG 同一个色值（dict-media.js fushiDictMediaInk = 词条容器的文字色）；
+        // 取不到时退回按主题黑 / 白。
+        const ink = typeof fushiDictMediaInk === 'function' ? fushiDictMediaInk() : '';
+        context.fillStyle = ink ? `#${ink}` :
+            ((__fushiContainer() || document.documentElement).getAttribute('data-theme') === 'dark' ? '#ffffff' : '#000000');
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.globalCompositeOperation = 'source-over';
     }
@@ -2893,7 +3132,11 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     const phoneticTranscriptions =
         constructPhoneticTranscriptionsHtml(normalizedPitches);
 
-    const audioReading = reading || expression;
+    // 与 ♪ 同一个请求（同一词条、同一缓存键）。下标对应的词条不在时（宿主直接调制卡）
+    // 用参数凑一个，仍经同一个构造点。
+    const audioRequest = wordAudioRequestOf(
+        window.lookupEntries?.[idx] || { expression, reading, matched });
+    const audioKey = audioCacheKey(audioRequest);
     let audio = '';
     if (window.audioSources?.length && window.needsAudio) {
         // TODO-766: mining must NOT reuse the playback cache. A remote host signs
@@ -2904,19 +3147,19 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
         // resolve here (re-signing a new token) and decouple it from the playback
         // cache. If the fresh resolve fails (host has no audio for this word),
         // fall back to whatever the cache holds rather than regressing to empty.
-        const fresh = await fetchAudioUrl(expression, audioReading, matched);
+        const fresh = await fetchAudioUrl(audioRequest);
         if (fresh) {
             audio = fresh;
-            audioUrls[idx] = { key: audioCacheKey(expression, audioReading, matched), url: fresh };
+            audioUrls[idx] = { key: audioKey, url: fresh };
         } else {
             const cached = audioUrls[idx];
-            if (cached?.key === audioCacheKey(expression, audioReading, matched)) {
+            if (cached?.key === audioKey) {
                 audio = cached.url;
             }
         }
     } else {
         const cached = audioUrls[idx];
-        if (cached?.key === audioCacheKey(expression, audioReading, matched)) {
+        if (cached?.key === audioKey) {
             audio = cached.url;
         }
     }
@@ -3024,7 +3267,8 @@ const MINED_ACTION_OPEN_CLASS = 'mined-action-open';
 //   - 键盘：按钮聚焦时 ContextMenu 键 / Shift+F10（打开后焦点进菜单首项）。
 // [isActive]：此刻是否提供次级菜单（未制卡的「+」不提供，原生菜单与单击照常）。
 // [isOpen]：菜单已开着时右键只吞原生菜单、不重复打开。
-// [open]({focusFirst})：打开次级菜单。
+// [open]({focusFirst})：打开次级菜单；可以是 async——返回的 Promise 由这里统一接住，失败经
+//   __fushiReportJsError 按「secondaryAction」上报，调用方不必各自处理（也不许丢掉返回值）。
 // 新增「长按 / 右键」次级动作的弹窗按钮一律走这里，不再自己挂 pointerdown 计时。
 const POPUP_LONG_PRESS_MS = 450;
 const POPUP_LONG_PRESS_MOVE_TOLERANCE_PX = 10;
@@ -3036,6 +3280,13 @@ function isPopupLongPressPointer(e) {
 function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
     const active = typeof isActive === 'function' ? isActive : () => true;
     const alreadyOpen = typeof isOpen === 'function' ? isOpen : () => false;
+    const invokeOpen = async (options) => {
+        try {
+            await open(options);
+        } catch (e) {
+            window.__fushiReportCaughtError('secondaryAction', e);
+        }
+    };
     let pressTimer = 0;
     let pressStart = null;
     const cancelPress = () => {
@@ -3054,7 +3305,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
             pressStart = null;
             if (!active()) return;
             button.dataset.fushiSuppressClick = '1';
-            open({ focusFirst: false });
+            void invokeOpen({ focusFirst: false });
         }, POPUP_LONG_PRESS_MS);
     });
     button.addEventListener('pointermove', (e) => {
@@ -3077,14 +3328,14 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
         if (e.pointerType === 'touch' || e.pointerType === 'pen') {
             button.dataset.fushiSuppressClick = '1';
         }
-        open({ focusFirst: false });
+        void invokeOpen({ focusFirst: false });
     });
     button.addEventListener('keydown', (e) => {
         const isMenuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
         if (!isMenuKey || !active()) return;
         e.preventDefault();
         e.stopPropagation();
-        open({ focusFirst: true });
+        void invokeOpen({ focusFirst: true });
     });
 }
 
@@ -3095,7 +3346,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
 function bindMinedCardManageTriggers(button, openManage) {
     bindPopupSecondaryActionTriggers(button, {
         isActive: () => button.dataset.mined === '1' && button.dataset.mining !== '1',
-        open: () => { openManage(); },
+        open: () => openManage(),
     });
 }
 
@@ -3115,10 +3366,12 @@ function hasNativeMinedCardAction() {
 // 扩展经 /api/duplicate 的 allowDuplicates 位），返回 MINED_TAP_MINE_NEW，调用方不弹面板、
 // 直接再制一张。
 const MINED_TAP_MINE_NEW = 'mineNew';
-async function findMinedMatches(expression, reading, openChooser) {
+async function findMinedMatches(expression, reading, openChooser, overrides) {
     try {
-        const reply = await window.flutter_inappwebview.callHandler(
-            'findMinedMatches', { expression, reading, openChooser: openChooser === true });
+        const args = { expression, reading, openChooser: openChooser === true };
+        // 制卡方案按钮（拍板台 b1JDe8McbS）：按方案的卡组 / 笔记类型 / 第一字段反查。
+        if (overrides && typeof overrides === 'object') args.overrides = overrides;
+        const reply = await window.flutter_inappwebview.callHandler('findMinedMatches', args);
         if (reply && !Array.isArray(reply) && reply.mineNew === true) return MINED_TAP_MINE_NEW;
         if (!Array.isArray(reply)) return null;
         return reply
@@ -3409,6 +3662,27 @@ function buildCrossAppAudioButton() {
         button.style.display = '';
         button.classList.add('crossapp-audio-revealed');
     });
+    return button;
+}
+
+// 反馈 uEnwXmBIR0：应用外查词卡「编辑例句后制卡」。点了带 {editSentence: true} 回点同一颗
+// 「+」（fushiPopupMineEntryByIndex，制卡桥仍只此一处调用）：宿主先弹编辑框让用户改例句，
+// 改完照常走这张卡的制卡路径，截图 / 句子音频由宿主照旧带上；在编辑框里取消 = 不制这张卡。
+// 编辑框在宿主那边（Flutter 对话框）：桌面覆盖窗收不到键盘，画不了输入框。
+function buildSentenceEditButton() {
+    const button = el('button', {
+        className: 'inline-action-button ctx-adjust-button sentence-edit-button',
+        // BUG-3210：回点「+」那条路没有 pointerdown，选区只能在这里快照。
+        onpointerdown: () => { snapshotSelection(); },
+        ontouchstart: () => { snapshotSelection(); },
+        onclick: () => {
+            window.fushiPopupMineEntryByIndex(
+                __fushiEntryIndexOf(button), { editSentence: true });
+        },
+    });
+    setButtonIcon(button, 'editNote');
+    if (__fushiPopupReducedMotion()) button.classList.add('no-motion');
+    setInlineButtonTip(button, window.i18nSentenceEdit || '');
     return button;
 }
 
@@ -3884,7 +4158,7 @@ function openCrossAppAudioPanel(idx) {
 function showInlineHint(button, message) {
     const stale = __fushiRootNode().querySelector('.inline-hint');
     if (stale) stale.remove();
-    const hint = el('div', { className: 'inline-hint', textContent: message });
+    const hint = uiText(el('div', { className: 'inline-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
     const btnRect = button.getBoundingClientRect();
     const hintRect = hint.getBoundingClientRect();
@@ -3943,7 +4217,7 @@ async function openWordInAnki(button, expression, reading) {
 async function runInPageMinedCardAction(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText,
         openChooser, miningOverrides) {
-    let matches = await findMinedMatches(expression, reading, openChooser);
+    let matches = await findMinedMatches(expression, reading, openChooser, miningOverrides);
     if (matches === MINED_TAP_MINE_NEW) {
         return { outcome: 'mineNew', result: { ankiConnect: false, noteId: null } };
     }
@@ -3955,7 +4229,9 @@ async function runInPageMinedCardAction(
         let stillMined = false;
         try {
             stillMined = await window.flutter_inappwebview.callHandler(
-                'duplicateCheck', { expression, reading }) === true;
+                'duplicateCheck', miningOverrides && typeof miningOverrides === 'object'
+                    ? { expression, reading, overrides: miningOverrides }
+                    : { expression, reading }) === true;
         } catch (_) {
             stillMined = false;
         }
@@ -4168,7 +4444,13 @@ function dictHtmlFragment(html, dictName) {
 // 沙箱 iframe 里的 HTML（序列化后进 srcdoc——在沙箱里重新解析无所谓，那边本来就
 // 允许脚本）：脚本与内联事件就是要保留的东西，只去掉能逃出沙箱语义或嵌入外部文档的
 // 元素，并切断外部网络引用（iframe 自己的 CSP 再兜一层）。
-function dictSandboxHtml(html, dictName) {
+//
+// [linkScripts]（app 内，BUG-6136）：外链 <script src> 改写成词典资源根下的真实地址
+// （dictResourceUrl）。源码仍由父页面取回内联（__dictSandboxInlineScripts），这个地址留在
+// 占位元素上当脚本的 document.currentScript.src：此前内联后 src 是空串，以自己位置为基址加载
+// 同包资源的词典脚本（物書堂转换版检索壳第一行 `new URL(document.currentScript.src)`）直接
+// 抛错。浏览器扩展不传：它的沙箱页没有这个资源根。
+function dictSandboxHtml(html, dictName, linkScripts = false) {
     const template = parseDictHtmlInert(html);
     const root = template.content;
     root.querySelectorAll('iframe,frame,frameset,object,embed,applet,portal,base,meta')
@@ -4186,6 +4468,10 @@ function dictSandboxHtml(html, dictName) {
         }
         if (element.tagName.toLowerCase() === 'style') {
             element.textContent = stripDictCssRemoteRefs(element.textContent);
+        }
+        if (linkScripts && element.tagName.toLowerCase() === 'script' && element.hasAttribute('src')) {
+            const url = dictResourceUrl(element.getAttribute('src'), dictName);
+            if (url) element.setAttribute('src', url);
         }
     });
     rewriteDictLinksInTree(root, dictName);
@@ -4263,24 +4549,275 @@ const __dictSandboxFrames = new Set();
 let __dictSandboxListening = false;
 let __dictSandboxLastAction = 0;
 
+// 不渲染文字的元素：它们下面的文字节点不算「看得见的字」。沙箱辅助脚本的 visibleText 与
+// 父文档的静态判据 __fushiGlossaryNodeEmpty 共用这一份（BUG-6133），改一处两边一起变。
+const __FUSHI_NON_RENDERED_TEXT_HOSTS = 'script,style,template,noscript';
+
 // iframe 内的辅助脚本（我们自己的，排在词典脚本之前）：把高度、链接点击、点词
 // 交给父页面。它和词典脚本同处沙箱，父页面因此只把这些消息当「用户在 iframe 里点了
 // 什么」的提示：类型白名单、长度封顶、要求真实用户激活、限频。
 const DICT_SANDBOX_HELPER_JS = `(function () {
+  var NON_RENDERED_TEXT_HOSTS = ${JSON.stringify(__FUSHI_NON_RENDERED_TEXT_HOSTS)};
   function post(message) {
     message.__fushiDictSandbox = 1;
     try { parent.postMessage(message, '*'); } catch (e) {}
   }
+  // 词典脚本与同包资源（BUG-6136）。MDX 阅读器的通行约定：释义脚本有真实的 src，脚本以
+  // document.currentScript.src 为基址再加载同一本词典里的资源（物書堂转换版检索壳：
+  // new URL(document.currentScript.src)，再动态 <script src> 载入索引分片，分片按
+  // currentScript.src 认领）。沙箱 frame 自己按 URL 取不到词典资源：Chromium 把它放进独立
+  // 进程，WebView2 的拦截器收不到它的请求（BUG-6132），各平台 WebView 也不一致。所以
+  // 脚本字节一律由父页面经桥取（getDictAsset），这里负责让脚本看到的语义与「按 src 加载」一致：
+  //   · 初始脚本（父页面内联进 srcdoc，__dictSandboxInlineScripts）：原位留一个不执行的占位
+  //     <script type=DICT_SCRIPT_TYPE src=资源地址>，紧跟带 data-fushi-dict-script 的内联
+  //     源码；源码执行期间 document.currentScript 指向占位元素（真实 src）。解析期执行、
+  //     顺序不变，document.write 照常。
+  //   · 运行时插入的 <script src=本词典资源根下的地址>：插入前改成不执行的类型，插入后向父
+  //     页面要源码，执行（currentScript 同样指向该元素），再派发 load / error。
+  var DICT_SCRIPT_TYPE = 'text/x-fushi-dict-script';
+  var RESOURCE_ROOT = 'image://dict/';
+  var forcedScript = null;
+  var currentScriptOf = (function () {
+    var d = Object.getOwnPropertyDescriptor(Document.prototype, 'currentScript');
+    return d && d.get;
+  })();
+  if (currentScriptOf) {
+    try {
+      Object.defineProperty(document, 'currentScript', { configurable: true, get: function () {
+        if (forcedScript) return forcedScript;
+        var running = currentScriptOf.call(document);
+        if (running && running.hasAttribute('data-fushi-dict-script')) {
+          var placeholder = running.previousElementSibling;
+          if (placeholder && placeholder.type === DICT_SCRIPT_TYPE) return placeholder;
+        }
+        return running;
+      } });
+    } catch (e) {}
+  }
+  function ownResource(url) {
+    return typeof url === 'string' && url.slice(0, RESOURCE_ROOT.length).toLowerCase() === RESOURCE_ROOT;
+  }
+  function claimScript(script, value) {
+    if (script.__fushiDictScript) return;
+    var url = '';
+    try { url = new URL(String(value), document.baseURI).href; } catch (e) { return; }
+    if (!ownResource(url)) return;
+    var type = (script.getAttribute('type') || '').trim().toLowerCase();
+    if (type && !new RegExp('^(text|application)/(x-)?(java|ecma)script$').test(type)) return;
+    script.__fushiDictScript = true;
+    script.type = DICT_SCRIPT_TYPE;
+  }
+  var scriptSrc = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, 'src');
+  if (scriptSrc && scriptSrc.set) {
+    Object.defineProperty(HTMLScriptElement.prototype, 'src', {
+      configurable: true, enumerable: scriptSrc.enumerable, get: scriptSrc.get,
+      set: function (value) { claimScript(this, value); scriptSrc.set.call(this, value); },
+    });
+  }
+  var setAttribute = Element.prototype.setAttribute;
+  HTMLScriptElement.prototype.setAttribute = function (name, value) {
+    if (String(name).toLowerCase() === 'src') claimScript(this, value);
+    return setAttribute.apply(this, arguments);
+  };
+  var assetWaiters = {};
+  var assetSeq = 0;
+  // 还在等父页面回字节的脚本数。等待期间内容还没出来（检索壳要等索引），不能判「空」：
+  // 判空的记录会被父页面收起，收起后 frame 不再渲染、ResizeObserver 不再触发，内容后到
+  // 也报不出来（Windows 真 WebView2 首次查词实测：frame 停在 0px）。
+  var pendingAssets = 0;
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (event.source !== parent || !data || data.__fushiDictHost !== 1 || data.type !== 'asset') return;
+    var waiter = assetWaiters[data.id];
+    if (!waiter) return;
+    delete assetWaiters[data.id];
+    waiter(typeof data.text === 'string' ? data.text : null);
+  });
+  function fire(target, type) {
+    try { target.dispatchEvent(new Event(type)); } catch (e) {}
+  }
+  function runScript(script, code) {
+    var runner = document.createElement('script');
+    runner.text = code;
+    forcedScript = script;
+    try {
+      (document.head || document.documentElement).appendChild(runner);
+    } finally {
+      forcedScript = null;
+      if (runner.parentNode) runner.parentNode.removeChild(runner);
+    }
+  }
+  function loadScript(script) {
+    if (script.__fushiDictLoading) return;
+    script.__fushiDictLoading = true;
+    var id = ++assetSeq;
+    pendingAssets += 1;
+    assetWaiters[id] = function (code) {
+      pendingAssets -= 1;
+      if (script.isConnected) {
+        if (code === null) {
+          fire(script, 'error');
+        } else {
+          runScript(script, code);
+          fire(script, 'load');
+        }
+      }
+      // 脚本跑完（它的 Promise 续体也跑完）后重量一次：frame 可能还是 0 高、不渲染，
+      // 等不到 ResizeObserver。
+      setTimeout(reportHeight, 0);
+    };
+    post({ type: 'asset', id: id, url: script.src });
+  }
+  function loadInserted(node) {
+    if (!node || node.nodeType !== 1) return;
+    var list = node.localName === 'script' ? [node] : node.getElementsByTagName('script');
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].__fushiDictScript) loadScript(list[i]);
+    }
+  }
+  try {
+    new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var added = records[i].addedNodes;
+        for (var j = 0; j < added.length; j++) loadInserted(added[j]);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
   var lastHeight = -1;
+  // 竖排释义（writing-mode: vertical-* / sideways-*，大辞林这类默认竖排的 MDX）：块方向是
+  // 水平的，每列的长度就是视口高度。「高度跟内容走」在这里会自锁——frame 初始很矮 → 每列
+  // 很短、内容向左溢出 → 量到的 scrollHeight 还是那么矮——于是整条释义挤成一条横向滚动带。
+  // 所以正文主体是竖排时只报「竖排」，高度交给父页面定一个阅读高度，内容在 frame 里横向
+  // 滚动（vertical-rl 文档初始就停在右端，正好是开头）。判据：竖排元素承载了一半以上的文字。
+  function isVertical() {
+    var body = document.body;
+    // 只数看得见的文字（visibleText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6134），
+    // 按 textContent 算，短词条的竖排正文只占一点点，会被误判成横排、frame 自锁成一条矮带。
+    var total = body ? visibleText(body).length : 0;
+    if (!total) return false;
+    var queue = [body];
+    for (var seen = 0; queue.length && seen < 400; seen++) {
+      var el = queue.shift();
+      var mode = getComputedStyle(el).writingMode || '';
+      if (mode.indexOf('vertical') === 0 || mode.indexOf('sideways') === 0) {
+        if (visibleText(el).length * 2 >= total) return true;
+        continue;
+      }
+      for (var child = el.firstElementChild; child; child = child.nextElementSibling) queue.push(child);
+    }
+    return false;
+  }
+  // 记录渲染完（含词典脚本的产出）仍没有可见文字、也没有图片 / 媒体 / 表单控件：父页面把
+  // 这一条连同它的序号收起（BUG-6046）。随内容变化重报，脚本稍后才填进内容也会再显示出来。
+  var MEDIA = 'img,svg,video,audio,canvas,object,embed,picture,math,input,select,textarea,button,iframe';
+  // 判据与 frame 渲不渲染无关（BUG-6133）：父页面收起记录（display:none）后 frame 不再渲染，
+  // 依赖布局的量（innerText、getClientRects）会换一套结论——渲染时按 innerText 判空 → 收起 →
+  // 不渲染时又判不空 → 重新显示……来回翻转。所以文字与媒体只看 DOM + computed style
+  // （computed style 不需要布局，frame 不渲染时照样取得到），收起前后结论一致。
+  // 唯一依赖布局的是「整体占高度」（只有背景色 / 边框的色块）：它只在渲染时成立，只能把
+  // 「显示着的记录」判成不空，不会把收起的记录翻回来。
+  function isEmpty() {
+    if (pendingAssets > 0) return false;
+    var body = document.body;
+    if (!body) return true;
+    if (body.scrollHeight > 1) return false;
+    if (/\\S/.test(visibleText(body))) return false;
+    var media = body.querySelectorAll(MEDIA);
+    var hidden = hiddenCheck();
+    for (var i = 0; i < media.length; i++) {
+      if (!hidden(media[i])) return false;
+    }
+    return true;
+  }
+  // el 自身是否看不见：自己或任一祖先 display:none，或自己的 computed visibility 不是 visible
+  // （visibility 是继承属性，子元素可以设回 visible，所以只看自己这一层）。祖先的 display
+  // 结论在一次判定内缓存。
+  function hiddenCheck() {
+    var displayNone = new Map();
+    function undisplayed(el) {
+      if (!el || el.nodeType !== 1) return false;
+      if (displayNone.has(el)) return displayNone.get(el);
+      var none = getComputedStyle(el).display === 'none' || undisplayed(el.parentElement);
+      displayNone.set(el, none);
+      return none;
+    }
+    return function (el) {
+      return undisplayed(el) || getComputedStyle(el).visibility !== 'visible';
+    };
+  }
+  // 看得见的文字：跳过脚本 / 样式 / template / noscript 里的文字节点，以及被 CSS 藏起来的。
+  function visibleText(root) {
+    var out = '';
+    var hidden = hiddenCheck();
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var parent = node.parentElement;
+      if (!parent || parent.closest(NON_RENDERED_TEXT_HOSTS) || hidden(parent)) continue;
+      out += node.data;
+    }
+    return out;
+  }
+  var lastEmpty = null;
+  // 按视口排版的内容（BUG-6136，物書堂转换版检索占位壳的结果面板：列表高度取
+  // visualViewport.height 减去自身位置）：内容把主体放进**自己的**纵向滚动容器、按视口
+  // 定它的高。frame 按内容撑高时视口就是内容本身，两者互相收缩，滚动容器被压到最小
+  // （64px）。与竖排同一个解法：父页面给固定阅读高度，frame 自己纵向滚动。判据（与竖排
+  // 「竖排元素承载了一半以上的文字」同一思路）：某个纵向滚动容器里藏着的内容不少于整个
+  // 文档露出来的高度——小的「例句框」那种局部滚动不算。一旦成立就不再回退，免得结果
+  // 变少时来回切换。
+  var viewportBound = false;
+  function isViewportBound() {
+    if (viewportBound) return true;
+    var body = document.body;
+    if (!body) return false;
+    var shown = Math.max(document.documentElement.scrollHeight, body.scrollHeight);
+    var all = body.getElementsByTagName('*');
+    for (var i = 0; i < all.length && i < 5000; i++) {
+      var el = all[i];
+      var hidden = el.scrollHeight - el.clientHeight;
+      if (hidden < 2 || hidden < shown) continue;
+      var overflow = getComputedStyle(el).overflowY;
+      if (overflow !== 'auto' && overflow !== 'scroll') continue;
+      viewportBound = true;
+      document.documentElement.style.overflowY = 'auto';
+      return true;
+    }
+    return false;
+  }
   function reportHeight() {
     var root = document.documentElement;
     var height = Math.ceil(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0));
-    if (height !== lastHeight) { lastHeight = height; post({ type: 'height', value: height }); }
+    var vertical = isVertical();
+    var viewport = !vertical && isViewportBound();
+    var empty = isEmpty();
+    var key = vertical ? 'vertical' : viewport ? 'viewport' : height;
+    if (key !== lastHeight || empty !== lastEmpty) {
+      lastHeight = key;
+      lastEmpty = empty;
+      post({ type: 'height', value: height, vertical: vertical, viewport: viewport, empty: empty });
+    }
   }
+  // 竖排时纵向滚轮翻成横向：读竖排就是从右往左翻；翻到头不拦，让外层照常滚。
+  window.addEventListener('wheel', function (event) {
+    if (lastHeight !== 'vertical' || event.ctrlKey) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    var scroller = document.scrollingElement || document.documentElement;
+    var before = scroller.scrollLeft;
+    var delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+    scroller.scrollLeft = before - delta;
+    if (scroller.scrollLeft !== before) event.preventDefault();
+  }, { passive: false });
   document.addEventListener('DOMContentLoaded', function () {
     reportHeight();
     try { new ResizeObserver(reportHeight).observe(document.documentElement); }
     catch (e) { setInterval(reportHeight, 500); }
+    // 已被收起的记录 frame 不渲染，ResizeObserver 不再触发；脚本晚填进内容、或改 class / style
+    // 让藏着的内容露出来时，靠 DOM 变化重判，记录才能重新显示出来（BUG-6133）。只在当前判为空时重判。
+    try {
+      new MutationObserver(function () { if (lastEmpty) reportHeight(); })
+        .observe(document.body || document.documentElement,
+          { childList: true, subtree: true, characterData: true, attributes: true });
+    } catch (e) {}
   });
   window.addEventListener('load', reportHeight);
   window.addEventListener('error', function (event) {
@@ -4304,7 +4841,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   }
   function anchorOf(event) {
     var target = event.target && event.target.nodeType === 3 ? event.target.parentElement : event.target;
-    return target && target.closest ? target.closest('a[href]') : null;
+    return target && target.nodeType === 1 ? rawClosest.call(target, 'a[href]') : null;
   }
   // caretRangeFromPoint 给的是离点最近的字间缝：点在字的右半边，偏移已经指向下一个字
   // （BUG-4753，点「訪」查成「問」）。与 selection.js getCharacterAtPoint 同一判据：在
@@ -4340,12 +4877,208 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     post({ type: 'link', href: anchor.getAttribute('href') || '', text: baseText(anchor),
            rect: rectOf(event.clientX, event.clientY, anchor) });
   }, true);
-  document.addEventListener('click', function (event) {
-    if (event.defaultPrevented) return;
+  // 词典脚本自己接管的点击（OALDPE 顶部的 noun / verb / All 词性切换、OALD 的 Verb Forms
+  // 折叠……）不能再被当成点词查词。这类控件多是没有 href 的 span，词典脚本用元素监听或
+  // jQuery 委托处理，通常既不 preventDefault 也不拦传播；点的若是已选中的那一项，或脚本
+  // 在定时器里才改 DOM，这次点击期间 DOM 根本不变。所以不看「点完变没变」，看「词典脚本
+  // 有没有认领被点的这个控件」（dictScriptClaims），DOM 同步变动只作补充（dictScriptReacted）。
+  // 本辅助脚本排在全部词典脚本之前执行，下面的记录在词典脚本注册任何监听之前就已就位。
+  //
+  // 「控件」= 被点元素自身或祖先里、文字不超过 CONTROL_TEXT_MAX 的元素（<html> / <body> 除外）：
+  // 词性标签、折叠标题、按钮都在此列；整条词条、整个释义容器不算——词典常在根节点上挂一个
+  // 总监听，若把它也算认领，整本词典的点词查词就废了。
+  var CLAIM_TYPES = { click: 1, mousedown: 1, mouseup: 1, pointerdown: 1, pointerup: 1, touchstart: 1, touchend: 1 };
+  var CLAIM_PROPS = ['onclick', 'onmousedown', 'onmouseup', 'onpointerdown', 'onpointerup', 'ontouchstart', 'ontouchend'];
+  var CONTROL_TEXT_MAX = 64;
+  var rawClosest = Element.prototype.closest;
+  var rawMatches = Element.prototype.matches;
+  function isContent(node) {
+    return !!node && node.nodeType === 1 && node !== document.documentElement && node !== document.body;
+  }
+  function isControl(node) {
+    return isContent(node) && (node.textContent || '').trim().length <= CONTROL_TEXT_MAX;
+  }
+  // ① 词典脚本在哪些元素上直接挂了点击类监听（jQuery 的 .on / .click 最终也落到这里）。
+  var boundListeners = new WeakMap();
+  (function () {
+    var proto = EventTarget.prototype;
+    var add = proto.addEventListener;
+    var remove = proto.removeEventListener;
+    proto.addEventListener = function (type, listener) {
+      if (listener && CLAIM_TYPES[type] && isContent(this)) {
+        boundListeners.set(this, (boundListeners.get(this) || 0) + 1);
+      }
+      return add.apply(this, arguments);
+    };
+    proto.removeEventListener = function (type, listener) {
+      if (listener && CLAIM_TYPES[type] && isContent(this)) {
+        var count = boundListeners.get(this) || 0;
+        if (count > 0) boundListeners.set(this, count - 1);
+      }
+      return remove.apply(this, arguments);
+    };
+  })();
+  // ② 委托式监听（挂在 document / 容器上，先用选择器认目标）：这次点击派发期间，词典代码
+  //    对哪些元素做过选择器判断并命中。jQuery 的委托不走原生 matches（带 seed 的选择器由它
+  //    自己的匹配器求值），另在 jQueryClaims 里按它登记的选择器比对。
+  var selectorHits = null;
+  function recordHit(element) {
+    if (selectorHits && element && selectorHits.length < 256) selectorHits.push(element);
+  }
+  Element.prototype.closest = function () {
+    var hit = rawClosest.apply(this, arguments);
+    if (hit) recordHit(hit);
+    return hit;
+  };
+  Element.prototype.matches = function () {
+    var hit = rawMatches.apply(this, arguments);
+    if (hit) recordHit(this);
+    return hit;
+  };
+  if (typeof Element.prototype.webkitMatchesSelector === 'function') {
+    var rawWebkitMatches = Element.prototype.webkitMatchesSelector;
+    Element.prototype.webkitMatchesSelector = function () {
+      var hit = rawWebkitMatches.apply(this, arguments);
+      if (hit) recordHit(this);
+      return hit;
+    };
+  }
+  // 词典自带的 jQuery 可能改过名（noConflict），按形状在全局里找。
+  function jQueries() {
+    var found = [];
+    var keys = [];
+    try { keys = Object.keys(window); } catch (e) {}
+    for (var i = 0; i < keys.length; i++) {
+      var value;
+      try { value = window[keys[i]]; } catch (e) { continue; }
+      if (typeof value === 'function' && value.fn && typeof value.fn.jquery === 'string' &&
+          typeof value._data === 'function' && found.indexOf(value) < 0) found.push(value);
+    }
+    return found;
+  }
+  function jQueryClaims(chain) {
+    var jqs = jQueries();
+    var holders = chain.concat([document]);
+    for (var j = 0; j < jqs.length; j++) {
+      for (var h = 0; h < holders.length; h++) {
+        var events = null;
+        try { events = jqs[j]._data(holders[h], 'events'); } catch (e) {}
+        if (!events) continue;
+        for (var type in events) {
+          if (!CLAIM_TYPES[type] || !events[type]) continue;
+          for (var k = 0; k < events[type].length; k++) {
+            var selector = events[type][k] && events[type][k].selector;
+            if (!selector) continue;
+            for (var c = 0; c < chain.length && chain[c] !== holders[h]; c++) {
+              if (!isControl(chain[c])) continue;
+              try { if (rawMatches.call(chain[c], selector)) return true; } catch (e) {}
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+  function dictScriptClaims(target) {
+    var chain = [];
+    for (var node = target; node && node.nodeType === 1; node = node.parentElement) chain.push(node);
+    var i;
+    var hits = selectorHits || [];
+    for (i = 0; i < hits.length; i++) {
+      if (chain.indexOf(hits[i]) >= 0 && isControl(hits[i])) return true;
+    }
+    for (i = 0; i < chain.length; i++) {
+      if (!isControl(chain[i])) continue;
+      if (boundListeners.get(chain[i]) > 0) return true;
+      for (var p = 0; p < CLAIM_PROPS.length; p++) {
+        if (typeof chain[i][CLAIM_PROPS[p]] === 'function') return true;
+      }
+    }
+    if (jQueryClaims(chain)) return true;
+    // ③ 词典 CSS 把控件标成可点（cursor: pointer），且不是从外层大容器继承来的。
+    var outer = null;
+    for (i = 0; i < chain.length; i++) {
+      if (isContent(chain[i]) && !isControl(chain[i])) { outer = chain[i]; break; }
+    }
+    var inherited = false;
+    try { inherited = !!outer && getComputedStyle(outer).cursor === 'pointer'; } catch (e) {}
+    if (!inherited) {
+      for (i = 0; i < chain.length && chain[i] !== outer; i++) {
+        if (!isControl(chain[i])) continue;
+        try { if (getComputedStyle(chain[i]).cursor === 'pointer') return true; } catch (e) {}
+      }
+    }
+    return false;
+  }
+  // ④ 补充：这次点击派发期间，词典脚本同步改了被点元素的祖先链或后代（<html> / <body> 除外，
+  //    免得「每次点击都顺手改别处」的全局监听把整本词典的点词废掉）。
+  var clickObserver = null;
+  try { clickObserver = new MutationObserver(function () {}); } catch (e) {}
+  window.addEventListener('click', function () {
+    selectorHits = [];
+    if (!clickObserver) return;
+    clickObserver.disconnect();
+    clickObserver.observe(document.documentElement,
+      { subtree: true, childList: true, attributes: true, characterData: true });
+  }, true);
+  function dictScriptReacted(target) {
+    if (!clickObserver) return false;
+    var records = clickObserver.takeRecords();
+    clickObserver.disconnect();
+    for (var i = 0; i < records.length; i++) {
+      var node = records[i].target;
+      if (node && node.nodeType !== 1) node = node.parentElement;
+      if (!node || node === document.documentElement || node === document.body) continue;
+      if (node === target || node.contains(target) || target.contains(node)) return true;
+    }
+    return false;
+  }
+  // 页内跳转（#id、MDict 的 entry://#id）：在本词典块里滚到目标，不拿链接文字去查词。
+  // iframe 按内容撑高、自己不滚动，真正滚动的是父页面，所以只报目标在 frame 里的纵坐标。
+  // 词典脚本自己也处理跳转时照样滚（它在不滚动的 iframe 里滚不动），所以不看认领判据。
+  function fragmentOf(anchor) {
+    var href = (anchor.getAttribute('href') || '').trim();
+    var match = /^(?:entry:\\/\\/)?#(.+)$/i.exec(href);
+    if (match) {
+      try { return decodeURIComponent(match[1]); } catch (e) { return match[1]; }
+    }
+    // entry://<键>#<锚>：锚在本条释义里就是页内跳转（词条自己的语义索引链接常这样写）；
+    // 不在就交给父页面按键回查（BUG-6136）。
+    match = /^entry:\\/\\/[^#]+#(.+)$/i.exec(href);
+    if (!match) return null;
+    var id;
+    try { id = decodeURIComponent(match[1]); } catch (e) { id = match[1]; }
+    return fragmentTarget(id) ? id : null;
+  }
+  function fragmentTarget(id) {
+    var byId = document.getElementById(id);
+    if (byId) return byId;
+    var named = document.getElementsByName(id);
+    return named.length ? named[0] : null;
+  }
+  window.addEventListener('click', function (event) {
+    var target = event.target && event.target.nodeType === 3 ? event.target.parentElement : event.target;
+    var reacted = target ? dictScriptReacted(target) : false;
+    // 必须在下面替链接 preventDefault 之前读：之后读到的就是我们自己设的。
+    var dictPrevented = event.defaultPrevented;
     var anchor = anchorOf(event);
-    if (anchor && isSoundLink(anchor)) return;
+    if (anchor && isSoundLink(anchor)) { selectorHits = null; return; }
     if (anchor) {
       event.preventDefault();
+      var fragment = fragmentOf(anchor);
+      if (fragment !== null) {
+        selectorHits = null;
+        var jumpTo = fragmentTarget(fragment);
+        if (jumpTo) post({ type: 'scroll', y: jumpTo.getBoundingClientRect().top });
+        return;
+      }
+    }
+    // 链接本来就是控件（UA 样式给它 cursor: pointer），认领判据只用在点词上；链接只在词典
+    // 脚本明确接管（preventDefault / 同步改了它）时不回查，交叉引用照常可用。
+    var claimed = dictPrevented || reacted || (!anchor && !!target && dictScriptClaims(target));
+    selectorHits = null;
+    if (claimed) return;
+    if (anchor) {
       post({ type: 'link', href: anchor.getAttribute('href') || '', text: baseText(anchor),
              rect: rectOf(event.clientX, event.clientY, anchor) });
       return;
@@ -4411,21 +5144,74 @@ function __dictSandboxOnMessage(event) {
     __dictSandboxHandleMessage(frame, data);
 }
 
+// 沙箱 frame 以 0 高挂进词典块时，净化后的静态副本先留着，等沙箱报出第一个高度再撤
+// （__dictSandboxReveal）。此前挂 frame 就直接换掉静态内容：frame 从 0 高撑到内容高度要
+// 等沙箱文档加载、词典脚本跑完、辅助脚本报出高度，这期间整块空白（OALDPEX 这类词条带好几个
+// 外联 <script src>、要先逐个取回的词典尤其明显）。沙箱迟迟不报高度，静态副本就一直顶在
+// 那里——它是这条释义的兜底，与「桥没锁定 → 只留静态内容」同一口径。
+const __dictSandboxPendingStatic = new WeakMap();
+
+function __dictSandboxKeepStatic(frame, wrapper) {
+    __dictSandboxPendingStatic.set(frame, [...wrapper.childNodes]);
+    wrapper.appendChild(frame);
+}
+
+function __dictSandboxReveal(frame) {
+    const nodes = __dictSandboxPendingStatic.get(frame);
+    if (!nodes) return;
+    __dictSandboxPendingStatic.delete(frame);
+    for (const node of nodes) node.remove();
+}
+
 // 沙箱消息的统一处理：app 内 srcdoc 沙箱（window message，上面按 event.source 认 frame）
 // 与浏览器扩展的两层 frame（MessageChannel port，见 __dictSandboxMountExtensionFrame）
 // 都走这里——类型白名单、长度封顶、用户激活与限频只有这一份。
+// 竖排释义 frame 的阅读高度：视口的六成，夹在 240–640px 之间（小弹窗也能读几列，
+// 大窗口不至于一屏只看到一条释义的一小段）。
+function __dictSandboxVerticalHeight() {
+    const viewport = window.innerHeight || 600;
+    return Math.round(Math.max(240, Math.min(viewport * 0.6, 640)));
+}
+
 function __dictSandboxHandleMessage(frame, data) {
     if (!data || typeof data !== 'object') return;
     const dictName = frame.getAttribute('data-dictionary') || '';
     if (data.type === 'height') {
         const height = Number(data.value);
         if (Number.isFinite(height)) {
-            frame.style.height = `${Math.max(0, Math.min(height, 20000))}px`;
+            // 竖排释义不跟内容高度（见 DICT_SANDBOX_HELPER_JS 的 isVertical）：给固定阅读高度，
+            // 内容在 frame 里横向滚动。
+            // 按视口排版的内容（data.viewport，BUG-6136）同理：高度跟内容走会互相收缩。
+            const vertical = data.vertical === true;
+            const viewport = data.viewport === true;
+            const target = vertical || viewport ? __dictSandboxVerticalHeight() : height;
+            frame.toggleAttribute('data-vertical', vertical);
+            frame.toggleAttribute('data-viewport', viewport);
+            frame.style.height = `${Math.max(0, Math.min(target, 20000))}px`;
+            if (typeof data.empty === 'boolean') {
+                const content = frame.closest('.glossary-content');
+                if (content) __fushiApplyGlossaryEmpty(content, data.empty);
+            }
+            // 同一个回调里先撑高再撤静态副本：中间不经过绘制，不会露出空白。
+            __dictSandboxReveal(frame);
         }
         return;
     }
     if (data.type === 'error') {
         reportDictScriptError(dictName, 'sandbox', { message: `${data.message || ''}`.slice(0, 500) });
+        return;
+    }
+    if (data.type === 'scroll') {
+        // 沙箱里点了页内跳转（#id / entry://#id）：frame 按内容撑高、不自己滚动，由这里
+        // 把 frame 内纵坐标 y 处滚到弹窗可视区顶端。只动弹窗自己的滚动，不碰原生桥，
+        // 所以不占下面的动作节流；仍要求用户激活，沙箱脚本不能自顾自地把弹窗滚走。
+        if (!__dictSandboxUserActive(frame)) return;
+        const y = Number(data.y);
+        if (Number.isFinite(y)) scrollPopupToElementOffset(frame, Math.max(0, Math.min(y, 20000)));
+        return;
+    }
+    if (data.type === 'asset') {
+        void __dictSandboxServeAsset(frame, data, dictName);
         return;
     }
     if (data.type !== 'link' && data.type !== 'select') return;
@@ -4473,20 +5259,72 @@ function __dictSandboxHandleMessage(frame, data) {
         return;
     }
     if (isDangerousDictUrl(href)) return;
-    const query = `${data.text || ''}`.trim().slice(0, 128);
+    // entry://<键>（MDict）/ bword://<键>：按链接里的键回查，不按可见文字（BUG-6136）。
+    const target = dictEntryLinkTarget(href);
+    const query = (target ? target.key : `${data.text || ''}`.trim()).slice(0, 128);
     if (!query) return;
     bridge.callHandler('onLinkClick', query, rect);
 }
 
-// 外链 <script src> 的源码由父页面经桥取回、内联进 srcdoc（沙箱里没有桥）。
+function escapeHtmlAttribute(value) {
+    return `${value}`.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+        .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// 沙箱里出现的词典资源地址（dictResourceUrl 生成、或词典脚本以它为基址拼出的）→ 本词典
+// 媒体库里的路径（BUG-6136）。只认这本词典资源根下的地址：别的词典、../ 越出资源根的一律 null。
+function __dictSandboxResourcePath(url, dictName) {
+    const value = `${url || ''}`;
+    if (!/^image:\/\/dict\//i.test(value) || typeof dictResourceBaseUrl !== 'function') return null;
+    const base = dictResourceBaseUrl(dictName);
+    if (!value.startsWith(base)) return null;
+    let segments;
+    try {
+        segments = value.slice(base.length).replace(/[?#][\s\S]*$/, '').split('/').map(decodeURIComponent);
+    } catch (_) {
+        return null;
+    }
+    if (segments.some((segment) => segment === '..' || segment === '.')) return null;
+    return normalizeDictMediaPath(segments.join('/')) || null;
+}
+
+// 沙箱里的词典脚本运行时要的同包脚本（见 DICT_SANDBOX_HELPER_JS 的资源加载）：按 frame 所属
+// 词典取，只回这本词典资源根下的 .js（getDictAsset 本身也只放行 .js），回包只投给这个 frame。
+// 不要求用户激活：检索壳打开时就要载入索引，这只是让脚本读到本来就属于它的字节。
+// 只要 id 合法就必回一条 asset 消息（取不到 / 中途抛错回 text:null）：沙箱里的脚本在等这条回包，
+// 等不到它就不派发 load / error，pendingAssets 也不归零，记录永远判「不空」。
+async function __dictSandboxServeAsset(frame, data, dictName) {
+    const id = Number(data.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    let text = null;
+    try {
+        const path = __dictSandboxResourcePath(`${data.url || ''}`.slice(0, 2048), dictName);
+        const source = path && /\.js$/i.test(path) ? await fetchDictAsset(dictName, path) : null;
+        if (typeof source === 'string') text = source;
+    } finally {
+        const target = frame.isConnected ? frame.contentWindow : null;
+        if (target) target.postMessage({ __fushiDictHost: 1, type: 'asset', id, text }, '*');
+    }
+}
+
+// 外链 <script src> 的源码由父页面经桥取回、内联进 srcdoc，原位留一个不执行的占位
+// <script type="text/x-fushi-dict-script" src=原地址>（BUG-6136）：源码执行时
+// document.currentScript 指向占位元素，脚本读得到自己的真实 src（见 DICT_SANDBOX_HELPER_JS）。
+// app 内地址已由 dictSandboxHtml 改写到词典资源根下；浏览器扩展的沙箱页没有这个资源根，
+// 运行时再按 src 取同包资源的脚本在扩展里仍跑不起来（登记的平台限制）。
 async function __dictSandboxInlineScripts(html, dictName) {
     const pattern = /<script\b([^>]*)\bsrc\s*=\s*([\u0027\u0022])([^\u0027\u0022]*)\2([^>]*)>\s*<\/script\s*>/gi;
     const matches = [...`${html}`.matchAll(pattern)];
     let out = `${html}`;
     for (const match of matches) {
-        const code = await fetchDictAsset(dictName, normalizeDictMediaPath(match[3]));
+        const src = match[3];
+        const path = /^image:\/\/dict\//i.test(src)
+            ? __dictSandboxResourcePath(src, dictName)
+            : normalizeDictMediaPath(src);
+        const code = path ? await fetchDictAsset(dictName, path) : null;
         const replacement = code
-            ? `<script>${code.replace(/<\/script/gi, '<\\/script')}</script>`
+            ? `<script type="text/x-fushi-dict-script"${match[1]}src=${match[2]}${src}${match[2]}${match[4]}></script>` +
+                `<script data-fushi-dict-script>${code.replace(/<\/script/gi, '<\\/script')}</script>`
             : '';
         out = out.replace(match[0], () => replacement);
     }
@@ -4500,9 +5338,76 @@ async function __dictSandboxInlineScripts(html, dictName) {
 const DICT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; " +
     "style-src 'unsafe-inline' image: dictmedia: data:; img-src image: dictmedia: data: blob:; " +
     "font-src image: dictmedia: data:; media-src image: dictmedia: data: blob:; " +
-    "connect-src 'none'; form-action 'none'; base-uri 'none'";
+    "connect-src 'none'; form-action 'none'; base-uri image:";
 
-function __dictSandboxDocument(bodyHtml, dictName, host) {
+// 沙箱 frame 的内联样式（app 内 srcdoc 沙箱与浏览器扩展的外层 frame 共用）。
+//
+// color-scheme 必须是 normal：color-scheme 是继承属性，不写的话 frame 元素从宿主的主题载体
+// 继承（app 内是 <html data-theme="dark">、浏览器扩展是 #entries-container[data-theme="dark"]，
+// 两边的样式表都给它 color-scheme: dark），而沙箱文档根没有声明（normal）。两边不一致时
+// Chromium 给子 frame 画一层**不透明**画布：深色主题下是白的，词典内容像被放进了一个白色
+// 弹窗（OALDPEX 这类按 prefers-color-scheme 配了深色的词典，沙箱里调色板是深的，衬在白底上
+// 整个变「浅色界面」）。沙箱文档自己 background: transparent、不带主题，嵌入它的元素不该替
+// 它声明配色方案；normal 与文档根始终一致，宿主热切换主题、系统明暗与宿主明暗不一致时
+// 也都成立。
+const DICT_SANDBOX_FRAME_STYLE =
+    'display:block;width:100%;height:0;border:0;background:transparent;color-scheme:normal;';
+
+// 沙箱文档拿不到宿主的明暗：不透明源 + 无 allow-same-origin，看不到宿主的 data-theme / CSS 变量；
+// prefers-color-scheme 又跟系统走、不跟 app（系统浅色 + app 深色时词典按浅色画，落在深色弹窗上）。
+// 所以宿主在生成沙箱文档时把明暗写进去：① <html data-theme> ② 词典 CSS / 内联 <style> 里的
+// prefers-color-scheme 媒体查询改写成恒真 / 恒假 ③ 辅助脚本里的 matchMedia 同样改写。
+// app 内 srcdoc 沙箱与浏览器扩展的两层 frame 都经 __dictSandboxDocument，一处收口。
+// 返回 'dark' / 'light'，找不到主题载体时 null（保持浏览器默认，不乱改）。
+function __dictSandboxHostTheme(host) {
+    try {
+        const carrier = (host && host.closest && host.closest('[data-theme]')) ||
+            (typeof __fushiContainer === 'function' && __fushiContainer()) ||
+            document.documentElement;
+        const theme = carrier && carrier.getAttribute && carrier.getAttribute('data-theme');
+        if (theme === 'dark' || theme === 'light') return theme;
+        const root = document.documentElement.getAttribute('data-theme');
+        return root === 'dark' || root === 'light' ? root : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+// 把 (prefers-color-scheme: dark|light) 按宿主明暗换成恒真 (min-width:0px) / 恒假 (min-width:1000000px)。
+const DICT_SANDBOX_SCHEME_RE = /\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi;
+function __dictSandboxRewriteScheme(text, theme) {
+    if (!theme) return `${text}`;
+    return `${text}`.replace(DICT_SANDBOX_SCHEME_RE, (_, v) =>
+        v.toLowerCase() === theme ? '(min-width:0px)' : '(min-width:1000000px)');
+}
+
+function __dictSandboxRewriteInlineStyles(html, theme) {
+    if (!theme) return html;
+    return `${html}`.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+        (_, open, css, close) => open + __dictSandboxRewriteScheme(css, theme) + close);
+}
+
+function __dictSandboxMatchMediaShim(theme) {
+    if (!theme) return '';
+    return '<script>(function(){var t=' + JSON.stringify(theme) + ';var o=window.matchMedia;' +
+        'if(typeof o!=="function")return;' +
+        'var re=/\\(\\s*prefers-color-scheme\\s*:\\s*(dark|light)\\s*\\)/gi;' +
+        'window.matchMedia=function(q){return o.call(window,String(q).replace(re,function(_,v){' +
+        'return v.toLowerCase()===t?"(min-width:0px)":"(min-width:1000000px)";}));};})();</script>';
+}
+
+// 注入沙箱 head 的词典 styles.css（剥掉外部引用）。app 内那条路先经 fushiDictSandboxInlineCss
+// 把其中的 url() 内联再交给 __dictSandboxDocument。
+function __dictSandboxDictCss(dictName) {
+    return stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? '');
+}
+
+// [dictCss]：词典 styles.css（__dictSandboxDictCss，app 内已内联 url()）。
+// [resourceBase]：词典资源根（dictResourceBaseUrl，BUG-6136），写成 <base href>，词典脚本运行时
+// 拼出的相对地址（动态 <script src>、<img src>）按它解析到同一本词典；浏览器扩展的沙箱页没有
+// 这个资源根，传 null。
+function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null) {
+    const theme = __dictSandboxHostTheme(host);
     let color = '';
     let font = '';
     try {
@@ -4510,13 +5415,17 @@ function __dictSandboxDocument(bodyHtml, dictName, host) {
         color = computed.color;
         font = `${computed.fontSize} ${computed.fontFamily}`;
     } catch (_) { /* 宿主未挂载时用浏览器默认 */ }
-    const dictCss = stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? '');
+    const themedDictCss = __dictSandboxRewriteScheme(dictCss, theme);
+    bodyHtml = __dictSandboxRewriteInlineStyles(bodyHtml, theme);
     const escapeStyle = (css) => `${css}`.replace(/<\/style/gi, '<\\/style');
-    return '<!doctype html><html><head><meta charset="utf-8">' +
+    return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
+        '><head><meta charset="utf-8">' +
         `<meta http-equiv="Content-Security-Policy" content="${DICT_SANDBOX_CSP}">` +
+        (resourceBase ? `<base href="${escapeHtmlAttribute(resourceBase)}">` : '') +
         '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
-        `<style>${escapeStyle(dictCss)}</style>` +
+        `<style>${escapeStyle(themedDictCss)}</style>` +
+        __dictSandboxMatchMediaShim(theme) +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
 }
@@ -4551,18 +5460,16 @@ function __dictSandboxMountExtensionFrame(wrapper, html, dictName, frameUrl) {
         // 扩展分叉 dict-media.js 的占位媒体（data-fushi-media-path）在主文档里由 MutationObserver
         // 兑现成 blob:——那是 content script 所在源的 blob，不透明源的沙箱页加载不了；这里先在
         // 父侧把字节取回、内联成 data: / <style>，再整份交给沙箱。
-        if (typeof fushiDictSandboxInlineMedia === 'function') {
-            body = await fushiDictSandboxInlineMedia(body);
-        }
+        body = await fushiDictSandboxInlineMedia(body);
         if (!wrapper.isConnected) return;
-        const documentHtml = __dictSandboxDocument(body, dictName, wrapper);
+        const documentHtml = __dictSandboxDocument(body, __dictSandboxDictCss(dictName), wrapper);
         // 不用 new URL().origin：非特殊 scheme 在不少 URL 实现里算出 'null'，postMessage 就投不出去。
         const frameOrigin = /^chrome-extension:\/\/[^/]+/i.exec(frameUrl)[0];
         const frame = document.createElement('iframe');
         frame.setAttribute('referrerpolicy', 'no-referrer');
         frame.setAttribute('data-dictionary', dictName);
         frame.className = 'dict-script-sandbox';
-        frame.style.cssText = 'display:block;width:100%;height:0;border:0;background:transparent;';
+        frame.style.cssText = DICT_SANDBOX_FRAME_STYLE;
         let port = null;
         const drop = (message) => {
             __dictSandboxExtensionFrames.delete(frame);
@@ -4601,11 +5508,12 @@ function __dictSandboxMountExtensionFrame(wrapper, html, dictName, frameUrl) {
                 __dictSandboxExtensionFrames.clear();
             });
         }
-        wrapper.replaceChildren(frame);
+        __dictSandboxKeepStatic(frame, wrapper);
     })().catch((error) => reportDictScriptError(dictName, 'sandbox', error));
 }
 
-// 带脚本的 HTML 释义：先放净化后的静态内容，桥锁定成功后再换成沙箱 iframe。
+// 带脚本的 HTML 释义：先放净化后的静态内容，桥锁定成功后挂沙箱 iframe（静态副本留到沙箱
+// 报出第一个高度，见 __dictSandboxKeepStatic）。
 // 浏览器扩展里不锁桥，换成扩展自己的两层沙箱 frame（__dictSandboxMountExtensionFrame）。
 function mountDictScriptSandbox(wrapper, html, dictName) {
     wrapper.replaceChildren(dictHtmlFragment(html, dictName));
@@ -4616,7 +5524,15 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
     }
     fushiLockBridge().then(async (locked) => {
         if (!locked) return;
-        const body = await __dictSandboxInlineScripts(dictSandboxHtml(html, dictName), dictName);
+        let body = await __dictSandboxInlineScripts(dictSandboxHtml(html, dictName, true), dictName);
+        // BUG-6132：图片 / 样式表（连同其中的字体）也先在父侧经桥取回内联，与扩展那条路同名同序
+        // （app 的 dict-media.js 走 getDictAsset 桥）。Windows 上隔离进程里的沙箱 frame 启动期
+        // 发出的 image:// / dictmedia:// 请求宿主收不到。
+        // 词典 styles.css 与正文里的 <style> / style 属性中的 url() 同理（沙箱 <base> 是词典资源根，
+        // 相对引用就是启动期请求）。一份预算，按文档序：head 里的 styles.css 先记账。
+        const budget = fushiDictInlineBudget();
+        const dictCss = await fushiDictSandboxInlineCss(__dictSandboxDictCss(dictName), dictName, budget);
+        body = await fushiDictSandboxInlineMedia(body, dictName, budget);
         if (!wrapper.isConnected) return;
         const frame = document.createElement('iframe');
         frame.setAttribute('sandbox', 'allow-scripts');
@@ -4624,7 +5540,7 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         frame.setAttribute('referrerpolicy', 'no-referrer');
         frame.setAttribute('data-dictionary', dictName);
         frame.className = 'dict-script-sandbox';
-        frame.style.cssText = 'display:block;width:100%;height:0;border:0;background:transparent;';
+        frame.style.cssText = DICT_SANDBOX_FRAME_STYLE;
         // srcdoc 只加载一次；再来一次 load 说明 frame 被词典脚本导航走了——那已经不是
         // 我们的文档，立刻拆掉，它发来的消息也不再被认（__dictSandboxFrameFor 只认在册 frame）。
         let loads = 0;
@@ -4635,10 +5551,10 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
             frame.remove();
             reportDictScriptError(dictName, 'sandbox', { message: 'sandbox navigated away; removed' });
         });
-        frame.srcdoc = __dictSandboxDocument(body, dictName, wrapper);
+        frame.srcdoc = __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName));
         __dictSandboxEnsureListener();
         __dictSandboxFrames.add(frame);
-        wrapper.replaceChildren(frame);
+        __dictSandboxKeepStatic(frame, wrapper);
     }).catch((error) => reportDictScriptError(dictName, 'sandbox', error));
 }
 
@@ -5435,21 +6351,13 @@ function isRedirectGlossary(glossary) {
 }
 
 function createGlossarySectionWrapper(entry) {
-    // TODO-804: a term dictionary disabled in 词典管理 (its show/hide switch off)
-    // is added to hiddenDictionaryNames by the host. Since BUG-3454 hidden
-    // dictionaries are no longer loaded into the native engine at all
-    // (AppModel.bucketDictPaths); this filter stays as a second line of defence
-    // for the window between a toggle and the scheduled engine reload. Drop them
-    // here, the single grouping point shared by every term-glossary render path,
-    // so a disabled dictionary's definitions never surface in the lookup popup.
-    // Mirrors how collapsedDictionaryNames is consumed in createGlossarySection.
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
+    // 关掉的词典（词典管理里的显示开关）不会出现在 entry.glossaries 里：宿主在把
+    // 词条交给 JS 之前就按当前词典选择过滤了，这里不再有第二层过滤。
     const grouped = {};
     // glossaryIndex 是**原始** entry.glossaries 下标，不是分组后的序号：它是屏幕 DOM 与
     // 制卡导出树之间唯一的共享坐标（选中高亮靠它对齐，见 collectGlossarySelectionSpans）。
-    // 分组、隐藏词典过滤、重定向过滤都会打乱顺序或留空洞，只有原始下标不受影响。
+    // 分组、重定向过滤都会打乱顺序或留空洞，只有原始下标不受影响。
     entry.glossaries.forEach((g, glossaryIndex) => {
-        if (hiddenDictionaryNames.includes(g.dictionary)) return;
         if (isRedirectGlossary(g)) return;
         if (!grouped[g.dictionary]) grouped[g.dictionary] = [];
         grouped[g.dictionary].push({
@@ -5468,13 +6376,10 @@ function createGlossarySectionWrapper(entry) {
     return { details: section, body, grouped, dictNames };
 }
 
-// matched：查词命中的原文（句子里实际出现的写法）。宿主只拿它决定 TTS 兜底念什么——
-// 词头带替换写法（`quite a/the something`）时念原文，不连斜杠念词头（反馈
-// WJFhjUGaTn）；音频源照旧按 expression / reading 查。不认这个键的旧宿主原样忽略。
-async function fetchAudioUrl(expression, reading, matched) {
+// request：wordAudioRequestOf(entry) 构造的单词音频请求，原样交给宿主。
+async function fetchAudioUrl(request) {
     try {
-        return await window.flutter_inappwebview.callHandler(
-            'resolveWordAudio', { expression, reading, matched: matched || '' });
+        return await window.flutter_inappwebview.callHandler('resolveWordAudio', request);
     } catch {
         return null;
     }
@@ -5587,7 +6492,7 @@ function __fushiShowButtonTip(button) {
         __fushiBtnTipHideTimer = 0;
     }
     if (!__fushiBtnTipEl || !__fushiBtnTipEl.isConnected) {
-        __fushiBtnTipEl = el('div', { className: 'fushi-btn-tip' });
+        __fushiBtnTipEl = uiText(el('div', { className: 'fushi-btn-tip' }));
         __fushiOverlayParent().appendChild(__fushiBtnTipEl);
     }
     __fushiBtnTipEl.textContent = text;
@@ -5667,7 +6572,7 @@ function showNoAudioHint(button) {
     // 移除可能残留的旧提示，避免叠加。
     const stale = __fushiRootNode().querySelector('.audio-hint');
     if (stale) stale.remove();
-    const hint = el('div', { className: 'audio-hint', textContent: message });
+    const hint = uiText(el('div', { className: 'audio-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
     // 先量尺寸再定位：置于按钮上方居中，空间不足翻到下方，并夹在视口内。
     const btnRect = button.getBoundingClientRect();
@@ -5687,7 +6592,8 @@ function showNoAudioHint(button) {
     }, 1800);
 }
 
-function createAudioButton(expression, reading, entryIndex, matched) {
+function createAudioButton(entry, entryIndex) {
+    const request = wordAudioRequestOf(entry);
     const button = el('button', {
         className: 'inline-action-button audio-button',
         onclick: async () => {
@@ -5696,7 +6602,7 @@ function createAudioButton(expression, reading, entryIndex, matched) {
                 delete button.dataset.fushiSuppressClick;
                 return;
             }
-            const audioUrl = await resolveCachedAudioUrl(expression, reading || expression, entryIndex, matched);
+            const audioUrl = await resolveCachedAudioUrl(request, entryIndex);
             if (!audioUrl) {
                 // TODO-1251: 无音频源 → 明确「暂无发音」提示，区别于播放失败。
                 showNoAudioHint(button);
@@ -5708,7 +6614,7 @@ function createAudioButton(expression, reading, entryIndex, matched) {
         }
     });
     setButtonIcon(button, 'audio');
-    bindAudioSourceMenuTriggers(button, expression, reading || expression, matched);
+    bindAudioSourceMenuTriggers(button, request);
     return button;
 }
 
@@ -5716,7 +6622,7 @@ function createAudioButton(expression, reading, entryIndex, matched) {
 // 单击 ♪ 播默认源（首个解析出的源，与原行为一致）；长按 ~450ms（触屏 / 触控笔 / 鼠标
 // 主键）/ 右键 / 按钮聚焦时 Shift+F10 或 ContextMenu 键 → 在按钮旁弹出菜单，列出当前词每个启用
 // 音频源各自解析出的候选（源名 + 变体），点项即播并关菜单。列表经宿主桥
-// `listWordAudioSources({expression, reading})` → `[{name, variant, url}]` 取得：
+// `listWordAudioSources(wordAudioRequestOf(entry))` → `[{name, variant, url}]` 取得：
 // app 内 / app 外由 Dart 逐源解析（listWordAudioWebViewChoices），扩展经 background
 // 打 /api/lookup/audio/list。旧宿主没有这根桥（抛错 / 回 null）时菜单退化为只列
 // 默认源一项，绝不报错。选中项只用于本次播放：制卡仍按 TODO-766 现解析默认源
@@ -5726,22 +6632,19 @@ function createAudioButton(expression, reading, entryIndex, matched) {
 let __fushiAudioMenu = null; // { menu, button, modal, onDocPointerDown, generation }
 let __fushiAudioMenuGeneration = 0;
 
-function bindAudioSourceMenuTriggers(button, expression, reading, matched) {
+function bindAudioSourceMenuTriggers(button, request) {
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-expanded', 'false');
     bindPopupSecondaryActionTriggers(button, {
         isOpen: () => !!(__fushiAudioMenu && __fushiAudioMenu.button === button),
-        open: ({ focusFirst }) => {
-            openAudioSourceMenu(button, expression, reading, { focusFirst, matched });
-        },
+        open: ({ focusFirst }) => openAudioSourceMenu(button, request, { focusFirst }),
     });
 }
 
-async function fetchAudioSourceChoices(expression, reading, matched) {
+async function fetchAudioSourceChoices(request) {
     let list = null;
     try {
-        list = await window.flutter_inappwebview.callHandler(
-            'listWordAudioSources', { expression, reading, matched: matched || '' });
+        list = await window.flutter_inappwebview.callHandler('listWordAudioSources', request);
     } catch (_) {
         list = null;
     }
@@ -5749,7 +6652,7 @@ async function fetchAudioSourceChoices(expression, reading, matched) {
         return list.filter((item) => item && typeof item.url === 'string' && item.url);
     }
     // 旧宿主没有列表桥：退化成只列默认源。
-    const url = await fetchAudioUrl(expression, reading, matched);
+    const url = await fetchAudioUrl(request);
     return url ? [{ name: '', variant: '', url }] : [];
 }
 
@@ -6064,7 +6967,7 @@ function renderAudioSourceMenuItems(menu, button, choices, reading) {
     });
 }
 
-async function openAudioSourceMenu(button, expression, reading, options) {
+async function openAudioSourceMenu(button, request, options) {
     if (!button || !button.isConnected) return;
     closeAudioSourceMenu(false);
     __fushiHideButtonTip();
@@ -6116,9 +7019,9 @@ async function openAudioSourceMenu(button, expression, reading, options) {
     requestAnimationFrame(() => menu.classList.add('visible'));
     try { menu.focus({ preventScroll: true }); } catch (_) { /* no-op */ }
 
-    const choices = await fetchAudioSourceChoices(expression, reading, options?.matched);
+    const choices = await fetchAudioSourceChoices(request);
     if (!__fushiAudioMenu || __fushiAudioMenu.generation !== generation) return;
-    renderAudioSourceMenuItems(menu, button, choices, reading);
+    renderAudioSourceMenuItems(menu, button, choices, request.reading);
     positionAudioSourceMenu(menu, button);
     const items = audioMenuItems(menu);
     if (items.length && (options && options.focusFirst)) {
@@ -6135,7 +7038,6 @@ const FAVORITE_GLOSSARY_MAX_CHARS = 2000;
 function favoriteGlossaryText(entryIndex) {
     const entry = window.lookupEntries?.[entryIndex];
     if (!entry || !Array.isArray(entry.glossaries)) return '';
-    const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     const sections = [];
     let lastDict = null;
     let current = [];
@@ -6146,7 +7048,6 @@ function favoriteGlossaryText(entryIndex) {
         current = [];
     };
     for (const g of entry.glossaries) {
-        if (hiddenDictionaryNames.includes(g.dictionary)) continue;
         if (isRedirectGlossary(g)) continue;
         if (g.dictionary !== lastDict) {
             flush();
@@ -6173,6 +7074,73 @@ function favoriteGlossaryText(entryIndex) {
 // 都获得此按钮；落库/计入统计的来源由 Dart 侧 dictionarySourceType 决定。
 // 带上释义快照：此前只传 {expression, reading}，收藏夹里的词只剩词形。原句与
 // 定位锚点由宿主（阅读器 / 视频页）在 Dart 侧补，JS 不知道当前句。
+// 拍板台 b1JDe8McbS：把词条头按钮按用户排布挂进按钮组。
+// [slots]：createEntryHeader 按出厂顺序登记的 {slot, nodes}；[config]：宿主注入的
+// window.__fushiHeaderButtons（{order, hidden}）。order 里有的槽位按 order 排，没提到的
+// （宿主没注入 / 新加的按钮）按登记顺序跟在后面——什么都不配就是改动前的排布。
+// 隐藏的槽位照样进 DOM、只挂 .fushi-user-hidden：快捷键与「高级制卡」确认回点找的是
+// .mine-button，隐藏「+」不能让它们失效。
+function fushiArrangeHeaderButtons(container, slots, config) {
+    const order = config && Array.isArray(config.order) ? config.order : [];
+    const hidden = new Set(config && Array.isArray(config.hidden) ? config.hidden : []);
+    const bySlot = new Map();
+    for (const entry of slots) {
+        if (!bySlot.has(entry.slot)) bySlot.set(entry.slot, entry);
+    }
+    const placed = new Set();
+    const place = (entry) => {
+        placed.add(entry.slot);
+        for (const node of entry.nodes) {
+            if (!node) continue;
+            if (hidden.has(entry.slot)) node.classList.add('fushi-user-hidden');
+            container.appendChild(node);
+        }
+    };
+    for (const slot of order) {
+        const entry = bySlot.get(slot);
+        if (entry && !placed.has(slot)) place(entry);
+    }
+    for (const entry of slots) {
+        if (!placed.has(entry.slot)) place(entry);
+    }
+    fushiFoldMineOverflow(container, slots, hidden);
+}
+
+// 拍板台 b1JDe8McbS 设计图 A：制卡按钮（「+」与制卡方案按钮）一行最多露
+// FUSHI_MINE_BUTTONS_INLINE 颗，按排布顺序第 4 颗起收进「⋯」——点「⋯」就地展开（不开浮层：
+// 窄弹窗里浮层会被卡片裁掉）。只算用户没隐藏的；收起的只挂 .mine-overflow-item，仍在 DOM 里。
+const FUSHI_MINE_BUTTONS_INLINE = 3;
+function fushiIsMineSlot(slot) {
+    return slot === 'mine' || (typeof slot === 'string' && slot.startsWith('scheme:'));
+}
+function fushiFoldMineOverflow(container, slots, hidden) {
+    const visibleMine = [];
+    for (const node of container.children) {
+        const entry = slots.find((e) => e.nodes.includes(node));
+        if (!entry || !fushiIsMineSlot(entry.slot) || hidden.has(entry.slot)) continue;
+        visibleMine.push(node);
+    }
+    if (visibleMine.length <= FUSHI_MINE_BUTTONS_INLINE) return;
+    const overflow = visibleMine.slice(FUSHI_MINE_BUTTONS_INLINE);
+    const toggle = el('button', {
+        className: 'inline-action-button mine-overflow-toggle',
+        onclick: (e) => {
+            if (e) e.stopPropagation();
+            container.classList.add('mine-overflow-open');
+            toggle.setAttribute('aria-expanded', 'true');
+            try { overflow[0].focus({ preventScroll: true }); } catch (_) { /* no-op */ }
+        },
+    });
+    toggle.textContent = '⋯';
+    uiText(toggle);
+    toggle.setAttribute('aria-expanded', 'false');
+    const moreLabel = window.i18nMineMoreButtons || '更多制卡按钮';
+    toggle.setAttribute('aria-label', moreLabel);
+    setInlineButtonTip(toggle, moreLabel);
+    for (const node of overflow) node.classList.add('mine-overflow-item');
+    container.insertBefore(toggle, overflow[0]);
+}
+
 function createFavoriteButton(expression, reading, entryIndex) {
     const button = el('button', {
         className: 'inline-action-button favorite-button',
@@ -6350,6 +7318,10 @@ function createEntryHeader(entry, idx) {
     header.appendChild(headerMain);
     
     const buttonsContainer = el('div', { className: 'header-buttons' });
+    // 拍板台 b1JDe8McbS：按钮先按槽位登记，末尾由 fushiArrangeHeaderButtons 按用户排布
+    // （设置 → 制卡 → 查词弹窗按钮）挂进按钮组。槽位名与 Dart PopupHeaderButton.wire 一致。
+    const headerSlots = [];
+    const addHeaderSlot = (slot, ...nodes) => { headerSlots.push({ slot, nodes }); };
 
     // 「制卡」功能模块（Dart 侧 ModuleId.cardCreation）关掉时，词条头上的「+」制卡
     // 按钮与跟它同源的「在 Anki 中打开」↗ 按钮**整颗不渲染**：模块关掉的语义是「该
@@ -6363,15 +7335,15 @@ function createEntryHeader(entry, idx) {
     const miningEnabled = window.__fushiMiningEnabled !== false;
     
     if (window.audioSources?.length) {
-        buttonsContainer.appendChild(createAudioButton(expression, reading, idx, matched));
+        addHeaderSlot('audio', createAudioButton(entry, idx));
     }
 
-    buttonsContainer.appendChild(createFavoriteButton(expression, reading, idx));
+    addHeaderSlot('favorite', createFavoriteButton(expression, reading, idx));
 
     // Fushi 复习词状态（复习模块关着时为 null，既不渲染也不发桥调用）。
     const srsBadge = createSrsStatusBadge(expression, reading);
     if (srsBadge) {
-        buttonsContainer.appendChild(srsBadge);
+        addHeaderSlot('srs', srsBadge);
     }
 
     // BUG-185 (TODO-084/087): the mine button's "已制卡 ✓ / 可制卡 +" state is
@@ -6403,346 +7375,6 @@ function createEntryHeader(entry, idx) {
     //   the last card is fixed in place — no delete-then-recreate. Mining another
     //   word, or re-querying, supersedes it back to an ordinary ✓ (only the most
     //   recent card stays editable). AnkiDroid returns no id → never green ✓⤺.
-    let queuedLocally = false;
-    const hostOwnsQueue = () => typeof window.fushiIsEntryQueued === 'function';
-    const isEntryQueued = () => hostOwnsQueue()
-        ? window.fushiIsEntryQueued({ expression, reading }) === true
-        : queuedLocally;
-    const setMineState = (isMined) => {
-        // BUG-3492：Anki 里已经有这张卡 = 后台那次制卡已经落地，本弹窗记的「已加入」
-        // 标记就此作废（宿主落地后推来的刷新、点击时的回问都经这里）。
-        if (isMined) queuedLocally = false;
-        // 本按钮的制卡态至少有过一次真值（lookup-time 探测，或点按钮后的回问）。
-        // 「范围未知」的宿主刷新只重问这类按钮，见 refreshRenderedMineStates。
-        mineButton.__fushiMineStateKnown = true;
-        const queued = isEntryQueued();
-        mineButton.dataset.queued = queued ? '1' : '';
-        // 已制卡的 ✓ 提示「管理」手势（右键 / 长按）在哪——单击在「允许重复」开着时会直接新增。
-        // BUG-842 / 反馈 3UHYaFPP8g：走 DOM 自绘提示，不用原生 title——离屏 WebView2 上
-        // 原生提示按未拉伸坐标定位，会飘到上一个词条上方。
-        setInlineButtonTip(mineButton, queued
-            ? (window.i18nMineQueued || '已加入制卡队列')
-            : (isMined
-                ? (window.i18nMinedManageHint || '右键或长按：覆写 / 查看已有卡片')
-                : fushiMineShortcutHint()));
-        mineButton.classList.toggle('queued', queued);
-        // Single source of truth for the button's lookup-time-detected state.
-        // The optional second flag is the "latest editable" sub-state; it is only
-        // meaningful when the word is the current latest-mined card.
-        const latest = isMined && isLatestEditable(expression, reading);
-        mineButton.dataset.mined = isMined ? '1' : '';
-        mineButton.dataset.latest = latest ? '1' : '';
-        // TODO-1325 还原：应用户要求，制卡按钮回到 ✓✓↩ 文本标记（+ 可制卡 /
-        // ✓ 已制卡 / ✓↩ 最新可改），不再走 SVG 图标（audio/favorite 等其余按钮保留 SVG）。
-        // TODO-1338：给 ↩ 追加 VS15(U+FE0E) 强制「文本呈现」，杜绝系统把 U+21A9 走彩色
-        // emoji 回退变乱码（字体隔离在 popup.css .mine-button 单色符号栈里，此处是双保险）。
-        mineButton.textContent = isMined ? (latest ? '✓↩︎' : '✓') : (queued ? '✓' : '+');
-        if (isMined || queued) {
-            mineButton.classList.add('duplicate');
-        } else {
-            mineButton.classList.remove('duplicate');
-        }
-        if (latest) {
-            mineButton.classList.add('latest');
-        } else {
-            mineButton.classList.remove('latest');
-        }
-        // TODO-1360：「在 Anki 中打开卡片」按钮的可见性跟随真实制卡态——已制卡（✓）时
-        // 显示、可制卡（+）时隐藏。与 mineButton 同源于 data-mined，绝不装饰。
-        if (openAnkiButton) {
-            openAnkiButton.classList.toggle('open-anki-hidden', !isMined);
-        }
-    };
-    // BUG-932/1895：挂 `inline-action-button` 基类是**有意的**，与上面 TODO-1325
-    // 「不再走 SVG 图标」不矛盾：基类只给**布局**（inline-flex 居中 + pointer
-    // 光标 + hover/active/disabled 三态），它自己既没有 padding 也没有 font-size，
-    // 而它的 SVG 尺寸规则是 `.inline-action-button > svg`（本按钮只有文本子节点，
-    // 永远不命中）。字形尺寸/内边距/单色符号字体栈全由 `.mine-button` 自己定
-    // （字体栈还带 !important）。去掉基类反而会丢掉同排居中与手形光标——
-    // 见 popup.css 那段 BUG-932/1895 注释与守卫 popup_cards_nav_icon_guard #8。
-    const mineButton = el('button', {
-        className: 'inline-action-button mine-button',
-        textContent: '+',
-        // Pointer-down runs before the button takes focus / the bubbling document
-        // click handler clears the native selection. Keep this unified mouse,
-        // pen, and touch path so selecting definition text can populate the
-        // card's popupSelectionText on desktop as well as mobile.
-        onpointerdown: () => {
-            snapshotSelection();
-        },
-        // Older embedded WebViews without Pointer Events keep the existing
-        // touch fallback. Duplicate snapshots are harmless and preserve the
-        // exact selected text until onclick builds the mining payload.
-        ontouchstart: () => {
-            snapshotSelection();
-        },
-        onclick: async () => {
-            // 本次请求的覆盖项（「调整句子音频」面板确认的起止偏移）：只有
-            // fushiPopupMineEntryByIndex(idx, overrides) 在调本处理器前一刻置一次性的
-            // __fushiMiningOverridesOnce；与 openChooser 同一纪律，第一个 await 之前先读后清，
-            // 之后只沿下面每一条组包路径显式传下去，不再经任何页面全局（HBK-AUDIT-211）。
-            const miningOverrides = mineButton.__fushiMiningOverridesOnce || null;
-            mineButton.__fushiMiningOverridesOnce = null;
-            // openChooser：false = 单击；true = 「管理」手势（右键 / 长按 / 菜单键，只对已制卡的
-            // ✓ 生效，见 bindMinedCardManageTriggers，它置一次性的 __fushiOpenChooserOnce 再调
-            // 本处理器）——永远弹覆写 / 新增 / 查看的选择单，不走「最新可改」原地覆写，也不因
-            // 「允许重复」直接新增（PR #2980 审查：开了允许重复，覆写指定旧卡 / 查看这两个入口
-            // 不能跟着消失）。先读后清：无论下面哪条早退，这个意图都只作用于这一次。
-            const openChooser = mineButton.__fushiOpenChooserOnce === true;
-            mineButton.__fushiOpenChooserOnce = false;
-            // 长按刚打开过「管理」选择单：内核随后补发的这次 click 不能再当单击制一张。
-            if (!openChooser && mineButton.dataset.fushiSuppressClick === '1') {
-                delete mineButton.dataset.fushiSuppressClick;
-                return;
-            }
-            // Single-flight guard against double-firing one click. Always cleared
-            // in finally — it is the ONLY thing that disables the button, never a
-            // permanent lock (BUG-077).
-            if (mineButton.dataset.mining === '1') return;
-            // 宿主自己持有制卡队列（浏览器扩展）：排队中就是排队中，它的队列会如实回答。
-            if (hostOwnsQueue() && isEntryQueued()) {
-                setMineState(mineButton.dataset.mined === '1');
-                return;
-            }
-            mineButton.dataset.mining = '1';
-            mineButton.disabled = true;
-            try {
-                // BUG-3492：app 内（在线视频后台制卡）的「已加入」只是本弹窗记下的一个
-                // 标记，卡落地后没有任何东西会把它撤掉——以前这里一律 return，于是同一个
-                // 弹窗里再点 ✓、或从「高级制卡」回点，都永远没反应，只有关掉弹窗重新查词
-                // （新弹窗没有这个标记）才能走覆盖。现在先问一次 Anki：卡已经在了 →
-                // setMineState(true) 撤掉标记，落到下面已制卡的正常路径（操作单 / 覆盖）；
-                // 还没落地 → 把这次覆盖交给宿主排队（所有者拍板的方案 B：写入落地后自动
-                // 覆盖、同词只留最后一次）；宿主不收（没有后台写入这条路）就就地说明。
-                if (queuedLocally && !hostOwnsQueue()) {
-                    const landed = await window.flutter_inappwebview.callHandler(
-                        'duplicateCheck', { expression, reading });
-                    if (landed !== true) {
-                        const reply = await queueOverwrite(
-                            expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                            miningOverrides);
-                        const accepted = !!(reply && reply.accepted === true);
-                        const message = reply && typeof reply.message === 'string' ? reply.message : '';
-                        // 宿主说这次后台写入在上面那次回问之后才结束（赛跑窗口）：落地了 →
-                        // 落到下面已制卡的正常路径；失败了 → 撤掉「已加入」，卡不在 Anki 里，
-                        // 不能再说「还在写入」。
-                        const settled = !accepted && reply ? reply.settled : null;
-                        if (settled !== 'landed') {
-                            if (settled === 'failed') queuedLocally = false;
-                            setMineState(false);
-                            const hint = message || (accepted
-                                ? ''
-                                : (window.i18nMineStillQueued || '还在写入 Anki，稍后再试'));
-                            if (hint) showInlineHint(mineButton, hint);
-                            return;
-                        }
-                    }
-                    setMineState(true);
-                }
-                // IntersectionObserver may not have delivered its first callback
-                // yet. Join/start the scheduled duplicateCheck before consulting
-                // data-mined, then invalidate late decoration work for this click.
-                await runEntryStateCheckNow(mineButton);
-                invalidateEntryStateCheck(mineButton);
-                // 「管理」手势只对已制卡有意义：探测后发现其实是 +（别处删了）就什么都不做。
-                if (openChooser && mineButton.dataset.mined !== '1') return;
-                // 单击「允许重复」直接新增时，这次 mineEntry 要带上重复标记（同 BUG-2605）。
-                let allowDuplicateThisClick = false;
-                if (!openChooser && mineButton.dataset.latest === '1' && isLatestEditable(expression, reading)) {
-                    // TODO-270 D green ✓⤺: this is the latest mined card and it
-                    // carries a real note id → OVERWRITE that note in place with
-                    // the freshly-built fields (does NOT create a second card).
-                    const reply = await updateEntry(
-                        lastMinedNoteId, expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                        miningOverrides);
-                    const result = parseMineResult(reply);
-                    // A successful update keeps the same note id (handler echoes it)
-                    // → stays the editable latest. A failed update drops the latest
-                    //   flag back to a plain ✓ (the card is still mined).
-                    rememberLatestMined(expression, reading, result.noteId);
-                    // BUG-1908：覆写失败以前把 result.message 直接丢掉。宿主
-                    // （gal_hook_text_overlay_controller）**专门为覆写失败算好了**本地化
-                    // 文案 —— toPopupReply(message: failureMessage)，updateNoteId != null
-                    // 就是这条路 —— 扔掉后那段 Dart 在覆写路上成了没有消费者的死代码，
-                    // 用户看到的是一个「成功」的绿勾外加零解释。
-                    //
-                    // 按钮态本身不用改：这条路进来时卡**已经**在 Anki 里，覆写成不成功它
-                    // 都还在，所以 ✓ 是真的；失败时 result.noteId 为 null，上一行的
-                    // rememberLatestMined 已经把「最新可改」降级回普通 ✓。要补的只是原因。
-                    if (!result.ankiConnect) {
-                        reportMineFailure(mineButton, result);
-                    }
-                    setMineState(true);
-                    return;
-                }
-
-                if (mineButton.dataset.mined === '1') {
-                    // TODO-1007/1008: the card already exists (detected at lookup
-                    // time, but NOT this session's editable latest). Instead of the
-                    // old silent re-verify-then-return (which made ✓ feel dead),
-                    // ALWAYS hand off to the host action sheet so the user can
-                    // explicitly choose: overwrite a specific matching card, add a
-                    // new duplicate, or view / open the card in Anki. Works for
-                    // cards created elsewhere / in a previous session.
-                    if (typeof window.flutter_inappwebview.callHandler === 'function') {
-                        // BUG-1064 两条车道，同一套选择：
-                        //   * 宿主有原生对话框（app 内）→ minedCardAction，Flutter 居中
-                        //     对话框（BUG-1040），行为逐字不变。
-                        //   * 宿主没有（app 外裸窗 / 扩展）→ 在本 WebView 里画页内面板。
-                        //     以前这里也调 minedCardAction，但那些宿主只会回 null，
-                        //     于是点 ✓ 完全没反应。
-                        // 两条车道回同一个 {outcome, result}，收尾只有一份。
-                        const action = hasNativeMinedCardAction()
-                            ? {
-                                outcome: 'handled',
-                                result: parseMineResult(await minedCardAction(
-                                    expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                    openChooser, miningOverrides)),
-                            }
-                            : await runInPageMinedCardAction(
-                                expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                                openChooser, miningOverrides);
-                        if (action.outcome === 'handled') {
-                            // The host applied the chosen action (or the user cancelled,
-                            // in which case it echoes the unchanged mined state). Refresh
-                            // from Anki and update the editable-latest flag.
-                            if (window.sentenceDraftEnabled) {
-                                sentenceCtxPrev = 0;
-                                sentenceCtxNext = 0;
-                                sentenceDraftCount = 0;
-                                refreshAllSentenceContextPickers();
-                            }
-                            window.resetSelectedDictionariesForEntry(idx);
-                            if (action.result.ankiConnect) {
-                                rememberLatestMined(expression, reading, action.result.noteId);
-                            }
-                            // BUG-1908：宿主给了原因就说出来。这条分支也覆盖「用户取消」
-                            // ——取消不带 message，所以判据是 message 非空，而不是
-                            // !ankiConnect（否则取消会被误报成失败）。
-                            if (action.result.message) {
-                                reportMineFailure(mineButton, action.result);
-                            }
-                            const stillMined = await window.flutter_inappwebview.callHandler('duplicateCheck', { expression, reading });
-                            setMineState(stillMined);
-                            return;
-                        }
-                        // outcome === 'fallthrough'：反查发现 Anki 里其实已经没有这张卡
-                        // （别处删了）→ 不弹面板，落到下面的新卡制卡路径重制，与 app 内
-                        // runAnkiMinedCardAction 的 matches.isEmpty → mineNew 同语义。
-                        // outcome === 'mineNew'：单击且「允许重复」开着（宿主判）→ 同样落到
-                        // 下面，带重复标记再制一张，与 app 内 mineNew 的 withAllowDuplicate 同口径。
-                        allowDuplicateThisClick = action.outcome === 'mineNew';
-                        mineButton.dataset.mined = '';
-                    }
-                    // 旧的「无桥退化宿主」分支（读从未注入的 window.allowDupes）已删：它在
-                    // callHandler 不是函数时还去调 callHandler，本身就跑不通；「允许重复」的
-                    // 判据只在宿主（见 findMinedMatches / minedCardAction）。
-                }
-
-                const reply = await mineEntry(
-                    expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
-                    allowDuplicateThisClick, miningOverrides);
-                const result = parseMineResult(reply);
-                // TODO-393：制卡后宿主清空草稿（合并卡已落地），同步把 JS 两个镜像标量
-                // 归零并刷新上下文选择器，使两端状态在同一事件归零、不漂移。仅在启用草稿
-                // 的表面才动 DOM（纯查词页未接入时不渲染上下文选择器）。
-                if (window.sentenceDraftEnabled) {
-                    sentenceCtxPrev = 0;
-                    sentenceCtxNext = 0;
-                    sentenceDraftCount = 0;
-                    refreshAllSentenceContextPickers();
-                }
-                // TODO-645 / BUG-358: the dictionary pick is one-shot too — drop
-                // THIS entry selection so the next card mined from the same
-                // (reused warm-slot) entryIdx does not inherit it. Per-entry only:
-                // sibling entries keep their own picks.
-                window.resetSelectedDictionariesForEntry(idx);
-                const refreshFromAnki = async () => {
-                    // Re-detect from Anki so the post-mine state is the real one.
-                    const wasAdded = await window.flutter_inappwebview.callHandler('duplicateCheck', { expression, reading });
-                    setMineState(wasAdded);
-                };
-
-                if (result.queued) {
-                    queuedLocally = true;
-                    setMineState(false);
-                } else if (result.cancelled) {
-                    // 拍板 EuOLprw_dV：用户自己在框选页放弃了这次制卡——不是失败，不说
-                    // 「制卡失败」，也不回查 Anki（TODO-448），按钮放回可点的 '+'。
-                    setMineState(false);
-                } else if (result.ankiConnect) {
-                    // TODO-270 D: a freshly mined card with a real note id becomes
-                    // the new "latest editable"; this also supersedes any prior
-                    // latest word (only one editable card at a time).
-                    rememberLatestMined(expression, reading, result.noteId);
-                    await refreshFromAnki();
-                    // BUG-4287：成功结果带回的提示（如「保存到」被主机退回默认）。只有 app 外
-                    // 浮窗的宿主会在成功回包里放 message（它那边没有结果 toast）；应用内表面
-                    // 成功不带 message，由宿主 toast 说，这里不会重复。
-                    if (result.message) showInlineHint(mineButton, result.message);
-                } else {
-                    // BUG-1908：制卡失败必须**就地**说出来。
-                    //
-                    // 此前这里整段没有 else：`ankiConnect:false` 是正常 resolve、不抛，
-                    // 既不进 catch 也不进 if —— 浮窗里零反馈。而 galgame 浮窗是独立的
-                    // native WebView2 窗口，宿主那边的 Flutter toast 画在主 app 窗口的
-                    // Overlay 上，游戏全屏时主窗在后台，用户一个也看不见（用户报
-                    // 「gal 制卡报错没有明显提示」）。
-                    //
-                    // showInlineHint 正是 BUG-1064 为「app 外没有 Flutter toast 可用」
-                    // 建的页内车道，锚在按钮屏幕坐标上，窗口被裁到卡片 bbox 也可见。
-                    // BUG-3652 续：按钮已被换掉 / 宿主已 toast 时不在这里画，见 reportMineFailure。
-                    reportMineFailure(mineButton, result);
-                    // TODO-448 原样保住：失败/不确定**绝不**回查 Anki 再把按钮翻成 ✓
-                    // （addNote 到了 Anki 但响应连接断了那次，延迟 duplicateCheck 会让用户
-                    // 先看到「失败」再看到 ✓）。所以这里不发任何 duplicateCheck。
-                    //
-                    // BUG-1908：但也不能再无条件写死 '+'。`MineResult.duplicate` 走的正是
-                    // success:false（error_log_service 的 duplicate 分支），此时 Anki 里
-                    // **确定**有这张卡 —— 画 '+' 是谎，↗「在 Anki 中打开」还会跟着藏起来，
-                    // 用户被告知「已存在」却没有任何入口。宿主把这个确定事实放进同一条
-                    // reply 的 `duplicate` 位，浮窗照它画，既不猜也不回查。
-                    setMineState(result.duplicate === true);
-                }
-            } catch (e) {
-                // BUG-077: a rejected mineEntry/duplicateCheck (Dart handler threw,
-                // or a JS payload-builder error) must never leave the button stuck
-                // disabled showing '+' with no feedback. Restore it to a clickable
-                // 可制卡 + so the user sees it failed and can retry.
-                console.error('mine button: mineEntry failed', e);
-                // BUG-1908：桥自身 reject（Dart handler 抛 / JS 组包出错）时以前只有
-                // console.error —— 对用户完全静默，与「点了没反应」无法区分。走同一条
-                // 页内提示车道说出来（app 外没有 Flutter toast 可用）。
-                showInlineHint(mineButton, window.i18nMineFailed || '制卡失败');
-                // 状态不可知（抛出的很可能就是桥本身，再发 duplicateCheck 只会再抛），
-                // 退回可点的 '+' 让用户重试 —— BUG-077 契约，也是 TODO-448 要的方向。
-                setMineState(false);
-            } finally {
-                // The single-flight guard is ALWAYS released; the button's
-                // long-term enabled/disabled is driven only by data-mined, never
-                // stuck disabled.
-                mineButton.dataset.mining = '';
-                mineButton.disabled = false;
-                // 制卡目标含 Fushi 复习时，这一下可能刚把卡写进复习库：重问一次词状态。
-                if (srsBadge) {
-                    srsBadge.__fushiRefreshSrsStatus();
-                }
-            }
-        }
-    });
-    bindMinedCardManageTriggers(mineButton, () => {
-        mineButton.__fushiOpenChooserOnce = true;
-        return mineButton.onclick();
-    });
-    // 反馈 -K86qlwBg6：「高级制卡」字段预填要的是**这颗按钮点下去会发出的那份** payload
-    // ——同一组闭包参数、同一个 buildMinePayload、同一份选区快照（lastSelection），
-    // 只是不走 mineEntry 桥、不改按钮状态。见 fushiPopupBuildMinePayloadByIndex。
-    mineButton.__fushiBuildMinePayload = () => buildMinePayload(
-        expression, reading, frequencies, pitches, rules, matched, idx, lastSelection);
-    if (miningEnabled) {
-        buttonsContainer.appendChild(mineButton);
-    }
-
     // TODO-1360：「在 Anki 中打开卡片」按钮——仅当该词已制卡（data-mined）时显示。点击
     // 让宿主据 expression/reading 反查 Anki 全部命中卡并直接跳转打开（单卡直开 / 多卡弹
     // 选择 / 无卡提示）。与制卡 ✓ 解耦：✓ 仍走覆写·新增·查看的操作单，本按钮只做「查找并
@@ -6775,28 +7407,434 @@ function createEntryHeader(entry, idx) {
     // 可徽标要 srsTermStatus 回非空才显示——回 null（状态还没取回 / 读音对不上 / 卡在别处）
     // 时已制卡条目就一个跳转入口都没有。现在两颗都在 DOM 里，徽标可见时由 CSS 兄弟选择器
     // 藏掉 ↗（见 popup.css `.open-anki-srs-owned`），徽标不可见时 ↗ 兜底。
-    if (miningEnabled) {
-        if (srsBadge !== null && srsBadgeOwnsOpenWord()) {
-            openAnkiButton.classList.add('open-anki-srs-owned');
+    // 一颗制卡按钮（拍板台 b1JDe8McbS）：[scheme] 为 null = 一键「+」（当前制卡设置）；否则是
+    // 「+假名」这类制卡方案按钮 {slot, label, overrides}。每颗按钮各有自己的制卡态（✓ / 最新可改 /
+    // 已加入队列 / 重试凭据）、各按自己的方案查重与反查同词卡（duplicateCheck / findMinedMatches 带
+    // overrides，宿主走 isDuplicateFor / findMatchingNotesFor），所以「+」已制卡不会让「+假名」也画 ✓，
+    // 「+」那张还在后台写入也不挡「+假名」另起一张。快捷键 / 高级制卡回点 / 宿主刷新入口找的
+    // `.mine-button` 只有一键「+」带，方案按钮挂 `.mine-scheme-button`。
+    const buildMineButton = (scheme) => {
+        const slot = scheme ? scheme.slot : 'mine';
+        const schemeOverrides = scheme && scheme.overrides && typeof scheme.overrides === 'object'
+            ? scheme.overrides
+            : null;
+        const dupArgs = schemeOverrides
+            ? { expression, reading, overrides: schemeOverrides }
+            : { expression, reading };
+        const idleTip = () => (scheme ? scheme.label : fushiMineShortcutHint());
+        const paintGlyph = scheme
+            ? (button) => __fushiPaintSchemeGlyph(button, scheme.label)
+            : __fushiPaintMineGlyph;
+        let queuedLocally = false;
+        // 本按钮那次后台写卡的凭据（宿主 queued 回包的 queuedToken），结局推来时凭它认领。
+        let queuedToken = null;
+        // 后台写卡失败、宿主还留着那张卡做好的画面与句音（结局带 retryable）时记着它的
+        // token：下一次点 + 不重新制卡（那会重抓已经换掉的游戏画面），而是请宿主原样重写。
+        let retryToken = null;
+        const hostOwnsQueue = () => typeof window.fushiIsEntryQueued === 'function';
+        const isEntryQueued = () => hostOwnsQueue()
+            ? window.fushiIsEntryQueued({ expression, reading }) === true
+            : queuedLocally;
+        const setMineState = (isMined) => {
+            // BUG-3492：Anki 里已经有这张卡 = 后台那次制卡已经落地，本弹窗记的「已加入」
+            // 标记就此作废（宿主落地后推来的刷新、点击时的回问都经这里）。
+            if (isMined) {
+                queuedLocally = false;
+                retryToken = null;
+            }
+            // 本按钮的制卡态至少有过一次真值（lookup-time 探测，或点按钮后的回问）。
+            // 「范围未知」的宿主刷新只重问这类按钮，见 refreshRenderedMineStates。
+            mineButton.__fushiMineStateKnown = true;
+            const queued = isEntryQueued();
+            mineButton.dataset.queued = queued ? '1' : '';
+            // 已制卡的 ✓ 提示「管理」手势（右键 / 长按）在哪——单击在「允许重复」开着时会直接新增。
+            // BUG-842 / 反馈 3UHYaFPP8g：走 DOM 自绘提示，不用原生 title——离屏 WebView2 上
+            // 原生提示按未拉伸坐标定位，会飘到上一个词条上方。
+            setInlineButtonTip(mineButton, queued
+                ? (window.i18nMineQueued || '已加入制卡队列')
+                : (isMined
+                    ? (window.i18nMinedManageHint || '右键或长按：覆写 / 查看已有卡片')
+                    : idleTip()));
+            mineButton.classList.toggle('queued', queued);
+            // Single source of truth for the button's lookup-time-detected state.
+            // The optional second flag is the "latest editable" sub-state; it is only
+            // meaningful when the word is the current latest-mined card.
+            const latest = isMined && isLatestEditable(expression, reading, slot);
+            mineButton.dataset.mined = isMined ? '1' : '';
+            mineButton.dataset.latest = latest ? '1' : '';
+            // TODO-1325 还原：应用户要求，制卡按钮回到 ✓✓↩ 文本标记（+ 可制卡 /
+            // ✓ 已制卡 / ✓↩ 最新可改），不再走 SVG 图标（audio/favorite 等其余按钮保留 SVG）。
+            // TODO-1338：给 ↩ 追加 VS15(U+FE0E) 强制「文本呈现」，杜绝系统把 U+21A9 走彩色
+            // emoji 回退变乱码（字体隔离在 popup.css .mine-button 单色符号栈里，此处是双保险）。
+            mineButton.dataset.mineGlyph = isMined ? (latest ? 'latest' : 'mined') : (queued ? 'mined' : 'add');
+            paintGlyph(mineButton);
+            if (isMined || queued) {
+                mineButton.classList.add('duplicate');
+            } else {
+                mineButton.classList.remove('duplicate');
+            }
+            if (latest) {
+                mineButton.classList.add('latest');
+            } else {
+                mineButton.classList.remove('latest');
+            }
+            // TODO-1360：「在 Anki 中打开卡片」按钮的可见性跟随真实制卡态——已制卡（✓）时
+            // 显示、可制卡（+）时隐藏。与 mineButton 同源于 data-mined，绝不装饰。
+            if (!scheme && openAnkiButton) {
+                openAnkiButton.classList.toggle('open-anki-hidden', !isMined);
+            }
+        };
+        // BUG-932/1895：挂 `inline-action-button` 基类是**有意的**，与上面 TODO-1325
+        // 「不再走 SVG 图标」不矛盾：基类只给**布局**（inline-flex 居中 + pointer
+        // 光标 + hover/active/disabled 三态），它自己既没有 padding 也没有 font-size，
+        // 而它的 SVG 尺寸规则是 `.inline-action-button > svg`（本按钮只有文本子节点，
+        // 永远不命中）。字形尺寸/内边距/单色符号字体栈全由 `.mine-button` 自己定
+        // （字体栈还带 !important）。去掉基类反而会丢掉同排居中与手形光标——
+        // 见 popup.css 那段 BUG-932/1895 注释与守卫 popup_cards_nav_icon_guard #8。
+        const mineButton = el('button', {
+            className: 'inline-action-button mine-button',
+            textContent: '+',
+            // Pointer-down runs before the button takes focus / the bubbling document
+            // click handler clears the native selection. Keep this unified mouse,
+            // pen, and touch path so selecting definition text can populate the
+            // card's popupSelectionText on desktop as well as mobile.
+            onpointerdown: () => {
+                snapshotSelection();
+            },
+            // Older embedded WebViews without Pointer Events keep the existing
+            // touch fallback. Duplicate snapshots are harmless and preserve the
+            // exact selected text until onclick builds the mining payload.
+            ontouchstart: () => {
+                snapshotSelection();
+            },
+            onclick: async () => {
+                // 本次请求的覆盖项（「调整句子音频」面板确认的起止偏移）：只有
+                // fushiPopupMineEntryByIndex(idx, overrides) 在调本处理器前一刻置一次性的
+                // __fushiMiningOverridesOnce；与 openChooser 同一纪律，第一个 await 之前先读后清，
+                // 之后只沿下面每一条组包路径显式传下去，不再经任何页面全局（HBK-AUDIT-211）。
+                // 制卡方案按钮（拍板台 b1JDe8McbS）的覆盖项与一次性覆盖项合并：方案定「这是
+                // 哪种卡」，一次性覆盖项只调这一笔的音频 / 画面。
+                const onceOverrides = mineButton.__fushiMiningOverridesOnce || null;
+                mineButton.__fushiMiningOverridesOnce = null;
+                const miningOverrides = schemeOverrides
+                    ? Object.assign({}, schemeOverrides, onceOverrides || {})
+                    : onceOverrides;
+                // openChooser：false = 单击；true = 「管理」手势（右键 / 长按 / 菜单键，只对已制卡的
+                // ✓ 生效，见 bindMinedCardManageTriggers，它置一次性的 __fushiOpenChooserOnce 再调
+                // 本处理器）——永远弹覆写 / 新增 / 查看的选择单，不走「最新可改」原地覆写，也不因
+                // 「允许重复」直接新增（PR #2980 审查：开了允许重复，覆写指定旧卡 / 查看这两个入口
+                // 不能跟着消失）。先读后清：无论下面哪条早退，这个意图都只作用于这一次。
+                const openChooser = mineButton.__fushiOpenChooserOnce === true;
+                mineButton.__fushiOpenChooserOnce = false;
+                // 长按刚打开过「管理」选择单：内核随后补发的这次 click 不能再当单击制一张。
+                if (!openChooser && mineButton.dataset.fushiSuppressClick === '1') {
+                    delete mineButton.dataset.fushiSuppressClick;
+                    return;
+                }
+                // Single-flight guard against double-firing one click. Always cleared
+                // in finally — it is the ONLY thing that disables the button, never a
+                // permanent lock (BUG-077).
+                if (mineButton.dataset.mining === '1') return;
+                // 宿主自己持有制卡队列（浏览器扩展）：排队中就是排队中，它的队列会如实回答。
+                if (hostOwnsQueue() && isEntryQueued()) {
+                    setMineState(mineButton.dataset.mined === '1');
+                    return;
+                }
+                mineButton.dataset.mining = '1';
+                mineButton.disabled = true;
+                try {
+                    // BUG-3492：app 内（在线视频后台制卡）的「已加入」只是本弹窗记下的一个
+                    // 标记，卡落地后没有任何东西会把它撤掉——以前这里一律 return，于是同一个
+                    // 弹窗里再点 ✓、或从「高级制卡」回点，都永远没反应，只有关掉弹窗重新查词
+                    // （新弹窗没有这个标记）才能走覆盖。现在先问一次 Anki：卡已经在了 →
+                    // setMineState(true) 撤掉标记，落到下面已制卡的正常路径（操作单 / 覆盖）；
+                    // 还没落地 → 把这次覆盖交给宿主排队（所有者拍板的方案 B：写入落地后自动
+                    // 覆盖、同词只留最后一次）；宿主不收（没有后台写入这条路）就就地说明。
+                    // review-gal-overlay-mine-fail：后台写卡失败、宿主说还能重写 → 这一下就是
+                    // 重试（与主窗 toast 的「重试」共用宿主同一个一次性入口）。先画回「已加入」，
+                    // 结局照常推来；宿主说入口已失效（toast 上已点过 / 被挤出）就撤回并就地说明。
+                    if (retryToken !== null && !openChooser) {
+                        const token = retryToken;
+                        retryToken = null;
+                        queuedLocally = true;
+                        queuedToken = token;
+                        setMineState(false);
+                        const reply = await window.flutter_inappwebview.callHandler(
+                            'retryQueuedMine', token);
+                        // 结局可能已先于这份回包推到并认领过（queuedToken 已变）：那就不动。
+                        if (!(reply && reply.accepted === true) &&
+                            queuedLocally && queuedToken === token) {
+                            queuedLocally = false;
+                            queuedToken = null;
+                            setMineState(false);
+                            showInlineHint(mineButton, window.i18nMineRetryUnavailable ||
+                                '这张卡已无法重试，请重新查词制卡。');
+                        }
+                        return;
+                    }
+                    if (queuedLocally && !hostOwnsQueue()) {
+                        if (scheme) {
+                            // 这颗方案按钮自己的上一张还在后台写入：宿主的「落地后自动覆盖」按词
+                            // 排队，会和一键「+」那张混在一起，所以方案卡不排覆盖，就地说明。
+                            // （别的按钮——包括一键「+」——排着队不挡这一颗，它们各管各的卡。）
+                            showInlineHint(mineButton, window.i18nMineStillQueued || '还在写入 Anki，稍后再试');
+                            return;
+                        }
+                        const landed = await window.flutter_inappwebview.callHandler(
+                            'duplicateCheck', dupArgs);
+                        if (landed !== true) {
+                            const reply = await queueOverwrite(
+                                expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                                miningOverrides);
+                            const accepted = !!(reply && reply.accepted === true);
+                            const message = reply && typeof reply.message === 'string' ? reply.message : '';
+                            // 宿主说这次后台写入在上面那次回问之后才结束（赛跑窗口）：落地了 →
+                            // 落到下面已制卡的正常路径；失败了 → 撤掉「已加入」，卡不在 Anki 里，
+                            // 不能再说「还在写入」。
+                            const settled = !accepted && reply ? reply.settled : null;
+                            if (settled !== 'landed') {
+                                if (settled === 'failed') queuedLocally = false;
+                                setMineState(false);
+                                const hint = message || (accepted
+                                    ? ''
+                                    : (window.i18nMineStillQueued || '还在写入 Anki，稍后再试'));
+                                if (hint) showInlineHint(mineButton, hint);
+                                return;
+                            }
+                        }
+                        setMineState(true);
+                    }
+                    // IntersectionObserver may not have delivered its first callback
+                    // yet. Join/start the scheduled duplicateCheck before consulting
+                    // data-mined, then invalidate late decoration work for this click.
+                    await runEntryStateCheckNow(mineButton);
+                    invalidateEntryStateCheck(mineButton);
+                    // 「管理」手势只对已制卡有意义：探测后发现其实是 +（别处删了）就什么都不做。
+                    if (openChooser && mineButton.dataset.mined !== '1') return;
+                    // 单击「允许重复」直接新增时，这次 mineEntry 要带上重复标记（同 BUG-2605）。
+                    let allowDuplicateThisClick = false;
+                    if (!openChooser && mineButton.dataset.latest === '1' && isLatestEditable(expression, reading, slot)) {
+                        // TODO-270 D green ✓⤺: this is the latest mined card and it
+                        // carries a real note id → OVERWRITE that note in place with
+                        // the freshly-built fields (does NOT create a second card).
+                        const reply = await updateEntry(
+                            lastMinedNoteId, expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                            miningOverrides);
+                        const result = parseMineResult(reply);
+                        // A successful update keeps the same note id (handler echoes it)
+                        // → stays the editable latest. A failed update drops the latest
+                        //   flag back to a plain ✓ (the card is still mined).
+                        rememberLatestMined(expression, reading, result.noteId, slot);
+                        // BUG-1908：覆写失败以前把 result.message 直接丢掉。宿主
+                        // （gal_hook_text_overlay_controller）**专门为覆写失败算好了**本地化
+                        // 文案 —— toPopupReply(message: failureMessage)，updateNoteId != null
+                        // 就是这条路 —— 扔掉后那段 Dart 在覆写路上成了没有消费者的死代码，
+                        // 用户看到的是一个「成功」的绿勾外加零解释。
+                        //
+                        // 按钮态本身不用改：这条路进来时卡**已经**在 Anki 里，覆写成不成功它
+                        // 都还在，所以 ✓ 是真的；失败时 result.noteId 为 null，上一行的
+                        // rememberLatestMined 已经把「最新可改」降级回普通 ✓。要补的只是原因。
+                        if (!result.ankiConnect) {
+                            reportMineFailure(mineButton, result);
+                        }
+                        setMineState(true);
+                        return;
+                    }
+
+                    if (mineButton.dataset.mined === '1') {
+                        // TODO-1007/1008: the card already exists (detected at lookup
+                        // time, but NOT this session's editable latest). Instead of the
+                        // old silent re-verify-then-return (which made ✓ feel dead),
+                        // ALWAYS hand off to the host action sheet so the user can
+                        // explicitly choose: overwrite a specific matching card, add a
+                        // new duplicate, or view / open the card in Anki. Works for
+                        // cards created elsewhere / in a previous session.
+                        if (typeof window.flutter_inappwebview.callHandler === 'function') {
+                            // BUG-1064 两条车道，同一套选择：
+                            //   * 宿主有原生对话框（app 内）→ minedCardAction，Flutter 居中
+                            //     对话框（BUG-1040），行为逐字不变。
+                            //   * 宿主没有（app 外裸窗 / 扩展）→ 在本 WebView 里画页内面板。
+                            //     以前这里也调 minedCardAction，但那些宿主只会回 null，
+                            //     于是点 ✓ 完全没反应。
+                            // 两条车道回同一个 {outcome, result}，收尾只有一份。
+                            const action = hasNativeMinedCardAction()
+                                ? {
+                                    outcome: 'handled',
+                                    result: parseMineResult(await minedCardAction(
+                                        expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                                        openChooser, miningOverrides)),
+                                }
+                                : await runInPageMinedCardAction(
+                                    expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                                    openChooser, miningOverrides);
+                            if (action.outcome === 'handled') {
+                                // The host applied the chosen action (or the user cancelled,
+                                // in which case it echoes the unchanged mined state). Refresh
+                                // from Anki and update the editable-latest flag.
+                                if (window.sentenceDraftEnabled) {
+                                    sentenceCtxPrev = 0;
+                                    sentenceCtxNext = 0;
+                                    sentenceDraftCount = 0;
+                                    refreshAllSentenceContextPickers();
+                                }
+                                window.resetSelectedDictionariesForEntry(idx);
+                                if (action.result.ankiConnect) {
+                                    rememberLatestMined(expression, reading, action.result.noteId, slot);
+                                }
+                                // BUG-1908：宿主给了原因就说出来。这条分支也覆盖「用户取消」
+                                // ——取消不带 message，所以判据是 message 非空，而不是
+                                // !ankiConnect（否则取消会被误报成失败）。
+                                if (action.result.message) {
+                                    reportMineFailure(mineButton, action.result);
+                                }
+                                const stillMined = await window.flutter_inappwebview.callHandler('duplicateCheck', dupArgs);
+                                setMineState(stillMined);
+                                return;
+                            }
+                            // outcome === 'fallthrough'：反查发现 Anki 里其实已经没有这张卡
+                            // （别处删了）→ 不弹面板，落到下面的新卡制卡路径重制，与 app 内
+                            // runAnkiMinedCardAction 的 matches.isEmpty → mineNew 同语义。
+                            // outcome === 'mineNew'：单击且「允许重复」开着（宿主判）→ 同样落到
+                            // 下面，带重复标记再制一张，与 app 内 mineNew 的 withAllowDuplicate 同口径。
+                            allowDuplicateThisClick = action.outcome === 'mineNew';
+                            mineButton.dataset.mined = '';
+                        }
+                        // 旧的「无桥退化宿主」分支（读从未注入的 window.allowDupes）已删：它在
+                        // callHandler 不是函数时还去调 callHandler，本身就跑不通；「允许重复」的
+                        // 判据只在宿主（见 findMinedMatches / minedCardAction）。
+                    }
+
+                    const reply = await mineEntry(
+                        expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                        allowDuplicateThisClick, miningOverrides);
+                    const result = parseMineResult(reply);
+                    // TODO-393：制卡后宿主清空草稿（合并卡已落地），同步把 JS 两个镜像标量
+                    // 归零并刷新上下文选择器，使两端状态在同一事件归零、不漂移。仅在启用草稿
+                    // 的表面才动 DOM（纯查词页未接入时不渲染上下文选择器）。
+                    if (window.sentenceDraftEnabled) {
+                        sentenceCtxPrev = 0;
+                        sentenceCtxNext = 0;
+                        sentenceDraftCount = 0;
+                        refreshAllSentenceContextPickers();
+                    }
+                    // TODO-645 / BUG-358: the dictionary pick is one-shot too — drop
+                    // THIS entry selection so the next card mined from the same
+                    // (reused warm-slot) entryIdx does not inherit it. Per-entry only:
+                    // sibling entries keep their own picks.
+                    window.resetSelectedDictionariesForEntry(idx);
+                    const refreshFromAnki = async () => {
+                        // Re-detect from Anki so the post-mine state is the real one.
+                        const wasAdded = await window.flutter_inappwebview.callHandler('duplicateCheck', dupArgs);
+                        setMineState(wasAdded);
+                    };
+
+                    if (result.queued) {
+                        queuedLocally = true;
+                        queuedToken = result.queuedToken;
+                        // 结局可能先于这份回包到了（见 settleQueuedMine）：当场兑现，不挂「已加入」。
+                        const early = takeEarlyQueuedSettlement(queuedToken);
+                        if (early && typeof mineButton.__fushiSettleQueuedMine === 'function') {
+                            await mineButton.__fushiSettleQueuedMine(early);
+                        } else {
+                            setMineState(false);
+                        }
+                    } else if (result.cancelled) {
+                        // 拍板 EuOLprw_dV：用户自己在框选页放弃了这次制卡——不是失败，不说
+                        // 「制卡失败」，也不回查 Anki（TODO-448），按钮放回可点的 '+'。
+                        setMineState(false);
+                    } else if (result.ankiConnect) {
+                        // TODO-270 D: a freshly mined card with a real note id becomes
+                        // the new "latest editable"; this also supersedes any prior
+                        // latest word (only one editable card at a time).
+                        rememberLatestMined(expression, reading, result.noteId, slot);
+                        await refreshFromAnki();
+                        // BUG-4287：成功结果带回的提示（如「保存到」被主机退回默认）。只有 app 外
+                        // 浮窗的宿主会在成功回包里放 message（它那边没有结果 toast）；应用内表面
+                        // 成功不带 message，由宿主 toast 说，这里不会重复。
+                        if (result.message) showInlineHint(mineButton, result.message);
+                    } else {
+                        // BUG-1908：制卡失败必须**就地**说出来。
+                        //
+                        // 此前这里整段没有 else：`ankiConnect:false` 是正常 resolve、不抛，
+                        // 既不进 catch 也不进 if —— 浮窗里零反馈。而 galgame 浮窗是独立的
+                        // native WebView2 窗口，宿主那边的 Flutter toast 画在主 app 窗口的
+                        // Overlay 上，游戏全屏时主窗在后台，用户一个也看不见（用户报
+                        // 「gal 制卡报错没有明显提示」）。
+                        //
+                        // showInlineHint 正是 BUG-1064 为「app 外没有 Flutter toast 可用」
+                        // 建的页内车道，锚在按钮屏幕坐标上，窗口被裁到卡片 bbox 也可见。
+                        // BUG-3652 续：按钮已被换掉 / 宿主已 toast 时不在这里画，见 reportMineFailure。
+                        reportMineFailure(mineButton, result);
+                        // TODO-448 原样保住：失败/不确定**绝不**回查 Anki 再把按钮翻成 ✓
+                        // （addNote 到了 Anki 但响应连接断了那次，延迟 duplicateCheck 会让用户
+                        // 先看到「失败」再看到 ✓）。所以这里不发任何 duplicateCheck。
+                        //
+                        // BUG-1908：但也不能再无条件写死 '+'。`MineResult.duplicate` 走的正是
+                        // success:false（error_log_service 的 duplicate 分支），此时 Anki 里
+                        // **确定**有这张卡 —— 画 '+' 是谎，↗「在 Anki 中打开」还会跟着藏起来，
+                        // 用户被告知「已存在」却没有任何入口。宿主把这个确定事实放进同一条
+                        // reply 的 `duplicate` 位，浮窗照它画，既不猜也不回查。
+                        setMineState(result.duplicate === true);
+                    }
+                } catch (e) {
+                    // BUG-077: a rejected mineEntry/duplicateCheck (Dart handler threw,
+                    // or a JS payload-builder error) must never leave the button stuck
+                    // disabled showing '+' with no feedback. Restore it to a clickable
+                    // 可制卡 + so the user sees it failed and can retry.
+                    console.error('mine button: mineEntry failed', e);
+                    // BUG-1908：桥自身 reject（Dart handler 抛 / JS 组包出错）时以前只有
+                    // console.error —— 对用户完全静默，与「点了没反应」无法区分。走同一条
+                    // 页内提示车道说出来（app 外没有 Flutter toast 可用）。
+                    showInlineHint(mineButton, window.i18nMineFailed || '制卡失败');
+                    // 状态不可知（抛出的很可能就是桥本身，再发 duplicateCheck 只会再抛），
+                    // 退回可点的 '+' 让用户重试 —— BUG-077 契约，也是 TODO-448 要的方向。
+                    setMineState(false);
+                } finally {
+                    // The single-flight guard is ALWAYS released; the button's
+                    // long-term enabled/disabled is driven only by data-mined, never
+                    // stuck disabled.
+                    mineButton.dataset.mining = '';
+                    mineButton.disabled = false;
+                    // 制卡目标含 Fushi 复习时，这一下可能刚把卡写进复习库：重问一次词状态。
+                    if (srsBadge) {
+                        srsBadge.__fushiRefreshSrsStatus();
+                    }
+                }
+            }
+        });
+        bindMinedCardManageTriggers(mineButton, () => {
+            mineButton.__fushiOpenChooserOnce = true;
+            return mineButton.onclick();
+        });
+        // 反馈 -K86qlwBg6：「高级制卡」字段预填要的是**这颗按钮点下去会发出的那份** payload
+        // ——同一组闭包参数、同一个 buildMinePayload、同一份选区快照（lastSelection），
+        // 只是不走 mineEntry 桥、不改按钮状态。见 fushiPopupBuildMinePayloadByIndex。
+        mineButton.__fushiBuildMinePayload = () => buildMinePayload(
+            expression, reading, frequencies, pitches, rules, matched, idx, lastSelection);
+        // 初始字形（未制卡）：Apple 下立即画 SF plus，查重回来后 setMineState 再改。
+        mineButton.dataset.mineGlyph = 'add';
+        paintGlyph(mineButton);
+        if (scheme) {
+            // 方案按钮换掉 `.mine-button`：快捷键 / 高级制卡回点 / 宿主刷新只认一键「+」那颗。
+            mineButton.className = 'inline-action-button mine-scheme-button';
+            uiText(mineButton);
+            if (__fushiPopupReducedMotion()) mineButton.classList.add('no-motion');
         }
-        buttonsContainer.appendChild(openAnkiButton);
-    }
-    // Lookup-time detection: query Anki's real card existence for THIS word as
-    // the popup renders it, and set the accurate 已制卡 ✓ / 可制卡 + state.
-    //
-    // TODO-614 (overwrite scope = all): when the card already exists but is NOT
-    // this session's most-recently-mined word, ask the host for an overwrite
-    // target note id. The host only returns a real id when the user set the
-    // overwrite range to "all" (AnkiConnect can resolve the id); it returns null
-    // for the default "latest" range or AnkiDroid. A real id promotes this
-    // earlier card to the editable ✓↩ latest state so a single click overwrites
-    // it in place — no need to have mined it in this popup session. A null reply
-    // keeps the ordinary two-state behaviour (Never break userspace).
-    // 制卡模块关掉时上面一颗制卡按钮都没渲染，这里的查重探测也一并停掉——模块
-    // 关掉 = 它的后台流量（每次查词一次 Anki 查重 + 可能的覆写目标反查）也一起停。
-    if (miningEnabled) {
+        // Lookup-time detection: query Anki's real card existence for THIS word as
+        // the popup renders it, and set the accurate 已制卡 ✓ / 可制卡 + state.
+        //
+        // TODO-614 (overwrite scope = all): when the card already exists but is NOT
+        // this session's most-recently-mined word, ask the host for an overwrite
+        // target note id. The host only returns a real id when the user set the
+        // overwrite range to "all" (AnkiConnect can resolve the id); it returns null
+        // for the default "latest" range or AnkiDroid. A real id promotes this
+        // earlier card to the editable ✓↩ latest state so a single click overwrites
+        // it in place — no need to have mined it in this popup session. A null reply
+        // keeps the ordinary two-state behaviour (Never break userspace).
+        // 制卡模块关掉时上面一颗制卡按钮都没渲染，这里的查重探测也一并停掉——模块
+        // 关掉 = 它的后台流量（每次查词一次 Anki 查重 + 可能的覆写目标反查）也一起停。
         // 查重探测是懒加载（滚进视口才问），回来之前「＋」就得带上快捷键提示。
-        setInlineButtonTip(mineButton, fushiMineShortcutHint());
+        setInlineButtonTip(mineButton, idleTip());
         // 宿主推来的刷新入口（window.fushiRefreshMineStates → 本闭包）。setMineState
         // 是 createEntryHeader 的闭包局部，外面拿不到，所以把重问+重画整条挂到按钮上。
         mineButton.__fushiMineExpression = expression || '';
@@ -6807,7 +7845,7 @@ function createEntryHeader(entry, idx) {
                 // 覆盖我们刚拿到的真值（applyIfCurrent 靠的就是这个 version）。
                 invalidateEntryStateCheck(mineButton);
                 const isMined = await window.flutter_inappwebview.callHandler(
-                    'duplicateCheck', { expression, reading });
+                    'duplicateCheck', dupArgs);
                 setMineState(isMined === true);
             } catch (e) {
                 // 刷新只是纠正装饰态：失败一律保持现状，绝不把 ✓ 抹回 +（那会诱导
@@ -6815,11 +7853,64 @@ function createEntryHeader(entry, idx) {
                 console.error('refreshMineState failed', e);
             }
         };
+        // 宿主推来的后台写卡结局（window.fushiSettleQueuedMine → 本闭包）。返回本按钮
+        // 是否认领了它（= 本弹窗排过这张卡的队）。
+        mineButton.__fushiSettleQueuedMine = async (settlement) => {
+            const outcome = settlement?.outcome;
+            const token = settlement?.token;
+            // 带 token 的结局只认那一次排队（同词排过两次时旧结局不撤新「已加入」）；
+            // 失败后留着重试入口的按钮也认同一个 token（主窗 toast 上点的重试推来 requeued）。
+            const mine = (queuedLocally &&
+                (typeof token !== 'number' || token === queuedToken)) ||
+                (typeof token === 'number' && token === retryToken);
+            if (!mine) {
+                // 不是本按钮排的队：只在卡真的进了 Anki 时，让已经探测过的同词按钮
+                // 跟着重问一次（失败 / 重复对它没有新信息，不动）。
+                if (outcome === 'landed' && mineButton.__fushiMineStateKnown === true) {
+                    await mineButton.__fushiRefreshMineState();
+                }
+                return false;
+            }
+            if (outcome === 'requeued') {
+                // 失败后点了重试：同一张卡又在后台写了，画回「已加入」等下一条结局。
+                retryToken = null;
+                queuedLocally = true;
+                queuedToken = token;
+                setMineState(false);
+                return true;
+            }
+            queuedLocally = false;
+            queuedToken = null;
+            retryToken = null;
+            if (outcome === 'landed') {
+                // 与陪等路径的成功分支同口径：带回真 note id 的这张卡成为「最新可改」✓↩。
+                rememberLatestMined(expression, reading,
+                    typeof settlement.noteId === 'number' ? settlement.noteId : null, slot);
+                await mineButton.__fushiRefreshMineState();
+                return true;
+            }
+            // 失败 / 重复：与陪等路径的失败分支同口径（TODO-448）——不回查 Anki，按宿主
+            // 给的确定事实画（重复 = 卡确实在 Anki 里 → ✓；失败 → 可点的 +，用户可重挖）。
+            setMineState(outcome === 'duplicate');
+            // 宿主还留着画面与句音：+ 成了「重试」，提示里跟着说一句。
+            const retryable = outcome === 'failed' && settlement.retryable === true &&
+                typeof token === 'number';
+            if (retryable) retryToken = token;
+            let message = typeof settlement.message === 'string' ? settlement.message : '';
+            if (retryable) {
+                const retryHint = window.i18nMineRetryHint || '点 + 用同一张截图和音频重试。';
+                message = message ? `${message} ${retryHint}` : retryHint;
+            }
+            if (message && mineButton.isConnected !== false) {
+                showInlineHint(mineButton, message);
+            }
+            return true;
+        };
         scheduleEntryStateCheck(
             mineButton,
-            `duplicate\u0000${mineEntryKey(expression, reading)}`,
+            `duplicate\u0000${mineEntryKey(expression, reading, slot)}`,
             () => window.flutter_inappwebview.callHandler(
-                'duplicateCheck', { expression, reading }),
+                'duplicateCheck', dupArgs),
             async (isDuplicate) => {
                 const stateEpoch = entryStateCheckEpoch;
                 const stateVersion = mineButton.__fushiEntryStateVersion || 0;
@@ -6827,7 +7918,9 @@ function createEntryHeader(entry, idx) {
                 // overwrite-target probe is a second Anki round trip and must not
                 // hold the basic lookup-time state hostage.
                 setMineState(isDuplicate);
-                if (isDuplicate && !isLatestEditable(expression, reading)) {
+                // 「覆写范围 = 全部」的覆写目标反查只按一键「+」的口径问（宿主
+                // findOverwriteTargetNoteId 没有方案维度）：方案按钮不把别处的卡提成「最新可改」。
+                if (!scheme && isDuplicate && !isLatestEditable(expression, reading)) {
                     try {
                         const noteId = await window.flutter_inappwebview.callHandler(
                             'overwriteTargetNoteId', { expression, reading });
@@ -6835,7 +7928,7 @@ function createEntryHeader(entry, idx) {
                             stateVersion !== (mineButton.__fushiEntryStateVersion || 0) ||
                             mineButton.isConnected === false) return;
                         if (typeof noteId === 'number' && Number.isFinite(noteId)) {
-                            rememberLatestMined(expression, reading, noteId);
+                            rememberLatestMined(expression, reading, noteId, slot);
                             setMineState(true);
                         }
                     } catch (e) {
@@ -6846,6 +7939,31 @@ function createEntryHeader(entry, idx) {
                 }
             },
         );
+        return mineButton;
+    };
+
+    if (miningEnabled) {
+        addHeaderSlot('mine', buildMineButton(null));
+        // 额外的制卡按钮，每颗绑一套制卡方案（只记和当前设置不一样的项）。
+        const schemes = window.__fushiHeaderButtons && window.__fushiHeaderButtons.schemes;
+        if (schemes && typeof schemes === 'object') {
+            for (const [schemeSlot, scheme] of Object.entries(schemes)) {
+                if (!scheme || typeof scheme !== 'object') continue;
+                const label = typeof scheme.label === 'string' ? scheme.label : '';
+                addHeaderSlot(schemeSlot, buildMineButton({
+                    slot: schemeSlot,
+                    label,
+                    overrides: scheme.overrides,
+                }));
+            }
+        }
+    }
+
+    if (miningEnabled) {
+        if (srsBadge !== null && srsBadgeOwnsOpenWord()) {
+            openAnkiButton.classList.add('open-anki-srs-owned');
+        }
+        addHeaderSlot('openAnki', openAnkiButton);
     }
 
     // TODO-393「查词窗口句子上下文制卡」：仅支持草稿的表面（书籍/有声书/视频；宿主接受
@@ -6855,7 +7973,7 @@ function createEntryHeader(entry, idx) {
     if (window.sentenceDraftEnabled) {
         const picker = buildSentenceContextPicker();
         refreshSentenceContextPicker(picker);
-        buttonsContainer.appendChild(picker);
+        const contextNodes = [picker];
 
         // TODO-382/393 可撤销：「清空已加句子」按钮（仅已选上下文时显示）。点一次把上下文
         // 句数归零（回到只制当前句），所有选择器同步——明确、可见的撤销入口。
@@ -6878,7 +7996,8 @@ function createEntryHeader(entry, idx) {
         });
         setButtonIcon(clearButton, 'close');
         refreshClearDraftButton(clearButton);
-        buttonsContainer.appendChild(clearButton);
+        contextNodes.push(clearButton);
+        addHeaderSlot('context', ...contextNodes);
     }
 
     // 「高级制卡」入口（原「调整上下文」按钮）：点开宿主的**原生**对话框，为这一张卡选
@@ -6897,7 +8016,12 @@ function createEntryHeader(entry, idx) {
     // __fushiCrossAppAudioHost（app 内表面 / 浏览器扩展）时不建、不发探测；建了也要等探测
     // 确认这次查词录到了声音才露出。确认制卡回点的是同一颗「+」，所以「+」不渲染时它也不渲染。
     if (miningEnabled && window.__fushiCrossAppAudioHost === true) {
-        buttonsContainer.appendChild(buildCrossAppAudioButton());
+        addHeaderSlot('crossAppAudio', buildCrossAppAudioButton());
+    }
+    // 反馈 uEnwXmBIR0：应用外查词卡（宿主注入 __fushiPreMineSentenceEdit）给「编辑例句后
+    // 制卡」。回点的是同一颗「+」，所以「+」不渲染时它也不渲染。
+    if (miningEnabled && window.__fushiPreMineSentenceEdit === true) {
+        buttonsContainer.appendChild(buildSentenceEditButton());
     }
 
     const advancedMining = window.advancedMiningEnabled === true;
@@ -6926,10 +8050,13 @@ function createEntryHeader(entry, idx) {
                 // 曾经独一份地 JSON.stringify 过，宿主 handler 只认 Map（args[0] is
                 // Map），于是 entryIndex 恒退化成 0、matched 恒为空——「确认制卡」永远去
                 // 点第一个词条的按钮（用户在第 2+ 个词条上点，看到的就是「没反应」）。
+                // entryIndex / matched / expression / reading 是词条身份（app 外覆盖窗转交主窗时
+                // 按它们找回同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，
+                // 同样只由 wordAudioRequestOf 构造（BUG-5946）。
                 if (advancedMining) {
                     window.flutter_inappwebview.callHandler(
                         'openAdvancedMining',
-                        { entryIndex: idx, matched: matched, expression: expression, reading: reading || '' });
+                        { entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestOf(entry) });
                 } else {
                     window.flutter_inappwebview.callHandler(
                         'openSentenceContextModal',
@@ -6945,9 +8072,10 @@ function createEntryHeader(entry, idx) {
         const ctxI18n = window.i18nCtx || {};
         setInlineButtonTip(adjustBtn,
             (advancedMining ? ctxI18n.advancedMining : ctxI18n.adjust) || '');
-        buttonsContainer.appendChild(adjustBtn);
+        addHeaderSlot('advanced', adjustBtn);
     }
 
+    fushiArrangeHeaderButtons(buttonsContainer, headerSlots, window.__fushiHeaderButtons);
     header.appendChild(buttonsContainer);
     
     return header;
@@ -6968,7 +8096,8 @@ function __fushiPopupEntryActionButton(selector) {
 }
 
 // 名字保留 MineFirstEntry：Dart（dictionary_popup_webview / gal 浮窗宿主）按名调用。
-window.fushiPopupMineFirstEntry = async function() {
+// 同步返回（不是 async）：滚轮监听要在同一帧里按「是否真的执行了」决定吞不吞这一格。
+window.fushiPopupMineFirstEntry = function() {
     const mineButton = __fushiPopupEntryActionButton('.mine-button');
     if (!mineButton || mineButton.disabled) {
         return false;
@@ -6983,7 +8112,7 @@ window.fushiPopupMineFirstEntry = async function() {
 // 手柄（Dart 侧 dictionaryPopup scope 派发，默认 Y）：播放当前词条（没移动过时是第一个
 // 词条）的发音。与 fushiPopupMineFirstEntry 同模板、同一套词条选择：点既有按钮复用其
 // 全部音源解析/回退/提示逻辑，绝不另起第二条音频桥。
-window.fushiPopupPlayFirstAudio = async function() {
+window.fushiPopupPlayFirstAudio = function() {
     const audioButton = __fushiPopupEntryActionButton('.audio-button');
     if (!audioButton || audioButton.disabled) {
         return false;
@@ -6992,8 +8121,54 @@ window.fushiPopupPlayFirstAudio = async function() {
     return true;
 };
 
+// 查词弹窗 scope 的动作 id（Dart 侧唯一登记源是 popup_settings_injection.dart 的
+// popupScopeJsActionIds；注入表 __fushiPopupKeyBindings / __fushiPopupWheelBindings 的
+// 键就是它们）。数组序 = 同一输入命中多条时的判定优先序。
+const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio'];
+
+// 执行一个弹窗动作，同步返回是否真的执行了。键盘 / 滚轮监听与 app 外宿主的手柄转发
+// （global_lookup_host.js gamepadAction）共用这一个执行体，不各写一份分派：
+//   · next / prev：只有词条焦点真的移动了（'moved'）才算执行；单词条 / 已到首尾是
+//     'blocked'，返回 false，调用方把这一下交还给页面（滚轮照常滚动内容）；
+//   · mine / audio：点当前词条的既有按钮（三态 / 单飞门 / 查重全在按钮 onclick 里，
+//     绝不另起第二条桥）；没有可点的按钮返回 false。
+window.fushiPopupRunAction = function(action) {
+    if (action === 'mine') return window.fushiPopupMineFirstEntry() === true;
+    if (action === 'audio') return window.fushiPopupPlayFirstAudio() === true;
+    if ((action === 'next' || action === 'prev') &&
+        typeof window.fushiFocusDictionaryEntryMove === 'function') {
+        return window.fushiFocusDictionaryEntryMove(action) === 'moved';
+    }
+    return false;
+};
+
+// 当前按下的修饰键集合（与 Dart 侧 ModifierKey.label 小写同名），键盘与滚轮共用。
+function fushiPopupPressedMods(e) {
+    const pressed = [];
+    if (e.altKey) pressed.push('alt');
+    if (e.ctrlKey) pressed.push('ctrl');
+    if (e.shiftKey) pressed.push('shift');
+    if (e.metaKey) pressed.push('meta');
+    return pressed;
+}
+
+// 在绑定表 cfg 里按 FUSHI_POPUP_ACTIONS 的顺序找第一个命中的动作：某条绑定满足
+// inputMatches(b)，且修饰键集合与 pressed **全等**（故 Ctrl+Enter 绝不会被
+// Ctrl+Shift+Enter 误触、Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。没有命中返回 null。
+function fushiPopupMatchAction(cfg, pressed, inputMatches) {
+    for (const action of FUSHI_POPUP_ACTIONS) {
+        const list = cfg[action];
+        if (Array.isArray(list) && list.some((b) => b && inputMatches(b) &&
+            Array.isArray(b.mods) && b.mods.length === pressed.length &&
+            b.mods.every((m) => pressed.indexOf(m) >= 0))) {
+            return action;
+        }
+    }
+    return null;
+}
+
 // 手柄右摇杆（Dart 侧连续派发）：滚动弹窗内容 dy CSS 像素（正=向下）。不走 wheel
-// 事件——那条路挂着词条导航绑定判定（__fushiEntryWheelBindings），纯滚动直接动
+// 事件——那条路挂着弹窗动作的滚轮绑定判定（__fushiPopupWheelBindings），纯滚动直接动
 // 文档滚动元素即可。
 window.fushiPopupScrollBy = function(dy) {
     const el = document.scrollingElement || document.documentElement;
@@ -7023,9 +8198,8 @@ const FUSHI_POPUP_KEY_DEFAULT_BINDINGS = {
     prev: [],
     audio: [],
 };
-// 本次 keydown 命中哪个弹窗动作：'mine' / 'next' / 'prev' / 'audio' / null。判据与滚轮那套同构：
-// 键名归一后相等，且当前按下的修饰键集合与某条绑定**全等**（故 Ctrl+Enter 绝不会被
-// Ctrl+Shift+Enter 误触）。
+// 本次 keydown 命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。判据与滚轮那套同构：
+// 键名归一后相等，且修饰键集合全等（fushiPopupMatchAction）。
 function fushiPopupKeyAction(e) {
     const raw = window.__fushiPopupKeyBindings;
     if (raw === null) return null;
@@ -7033,35 +8207,23 @@ function fushiPopupKeyAction(e) {
     // Flutter 侧 _webKeyName 的同款归一：全小写 + 去空格，空格键特判成 'space'。
     const name = e.key === ' ' ? 'space' : String(e.key || '').toLowerCase().replace(/ /g, '');
     if (!name) return null;
-    const pressed = [];
-    if (e.altKey) pressed.push('alt');
-    if (e.ctrlKey) pressed.push('ctrl');
-    if (e.shiftKey) pressed.push('shift');
-    if (e.metaKey) pressed.push('meta');
-    const matches = (list) => Array.isArray(list) && list.some((b) => b &&
-        String(b.key || '').toLowerCase() === name &&
-        Array.isArray(b.mods) && b.mods.length === pressed.length &&
-        b.mods.every((m) => pressed.indexOf(m) >= 0));
-    if (matches(cfg.mine)) return 'mine';
-    if (matches(cfg.next)) return 'next';
-    if (matches(cfg.prev)) return 'prev';
-    if (matches(cfg.audio)) return 'audio';
-    return null;
+    return fushiPopupMatchAction(cfg, fushiPopupPressedMods(e),
+        (b) => String(b.key || '').toLowerCase() === name);
 }
 // 扩展场景下本监听常驻在**宿主页面**的 document 上（弹窗是注入宿主页的 DOM，不是独立文档），
 // 所以每一层放行判据都要写足，绝不能在没有弹窗时吞掉网页自己的按键：
 //   · 输入框/可编辑区一律放行（宿主页的搜索框、弹窗自己的句子编辑框都靠这条）；
 //   · IME 组词期间放行（e.isComposing）——日语输入法的 Enter 是用来确认候选词的，抢了它
 //     就等于把输入法打坏，这在一个日语学习工具里是不可接受的回归；
-//   · 只有 fushiPopupMineFirstEntry() 真的点到了按钮（返回 true）才 preventDefault，
-//     没弹窗 / 按钮禁用时事件原样交还给页面。
+//   · 只有 fushiPopupRunAction() 真的执行了（制卡即 fushiPopupMineFirstEntry() 点到了
+//     按钮）才 preventDefault，没弹窗 / 按钮禁用 / 词条到首尾时事件原样交还给页面。
 function fushiPopupIsEditableTarget(t) {
     if (!t) return false;
     if (t.isContentEditable) return true;
     const tag = String(t.tagName || '').toUpperCase();
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
-window.__fushiPopupKeyListener = async function(e) {
+window.__fushiPopupKeyListener = function(e) {
     if (!e || e.isComposing || e.repeat) return;
     // 「选择音频源」菜单开着：按键归菜单（方向键 / Enter / Esc），弹窗动作不抢。
     if (window.__fushiAudioMenuOpen === true) return;
@@ -7069,17 +8231,9 @@ window.__fushiPopupKeyListener = async function(e) {
     const action = fushiPopupKeyAction(e);
     if (!action) return;
     let handled = false;
-    try {
-        if (action === 'mine') {
-            handled = (await window.fushiPopupMineFirstEntry()) === true;
-        } else if (action === 'audio') {
-            handled = (await window.fushiPopupPlayFirstAudio()) === true;
-        } else if (typeof window.fushiFocusDictionaryEntryMove === 'function') {
-            // 与 Alt+滚轮同一执行体：只有焦点真的移动了才算接管；单词条 / 已到首尾时返回
-            // 'blocked'，这一帧交还给页面（不吞按键）。
-            handled = window.fushiFocusDictionaryEntryMove(action) === 'moved';
-        }
-    } catch (_) { handled = false; }
+    // 与滚轮同一执行体（fushiPopupRunAction）：词条到首尾、没有可点的按钮时返回 false，
+    // 这一下交还给页面（不吞按键）。
+    try { handled = window.fushiPopupRunAction(action) === true; } catch (_) { handled = false; }
     if (handled) {
         e.preventDefault();
         e.stopPropagation();
@@ -7141,6 +8295,9 @@ window.fushiPopupBuildMinePayloadByIndex = async function(idx) {
 // 不保证一致，下标错一位就制错卡。
 // 尾批词条还在分片渲染（_renderInProgress）时 _entryDomIndex 还不全，回 -2，宿主等
 // 下一次 popupRendered（尾批画完必发）再问；找不到回 -1。
+// 覆盖窗那边的词条带了读音时，表记 + 读音必须都对上：同表记异读音（生 なま / 生 せい）
+// 是另一个词条，退到「只认表记」会把预填和制卡都套到错词上（HBK-AUDIT-005）。只有
+// 转交没带读音时才退到只认表记。
 window.fushiPopupEntryDomIndexFor = function(expression, reading, matched) {
     if (window._renderInProgress) return -2;
     const entries = window.lookupEntries;
@@ -7155,8 +8312,8 @@ window.fushiPopupEntryDomIndexFor = function(expression, reading, matched) {
             && (e.matched || '') === wantMatched,
         (e) => e.expression === wantExpression
             && (e.reading || '') === wantReading,
-        (e) => e.expression === wantExpression,
     ];
+    if (!wantReading) tiers.push((e) => e.expression === wantExpression);
     for (const tier of tiers) {
         for (let i = 0; i < entries.length; i++) {
             const dom = domIndex[i];
@@ -7174,15 +8331,14 @@ window.fushiPopupEntryDomIndexFor = function(expression, reading, matched) {
 // 流程自己做（它还要配句子音频 / 视频片段）。
 //
 // 选词条（下标是 lookupEntries 下标，与 buildMinePayload 的 entryIndex 同一套）：
-//   ① 表记 + 读音都相同；② 仅表记相同；③ 第一条。每一档都优先「至少有一本未隐藏词典
-//   给了释义」的词条——被隐藏词典过滤空了的词条弹窗里根本不渲染，拿它制卡是一张空卡。
+//   ① 表记 + 读音都相同；② 仅表记相同；③ 第一条。每一档都优先「至少有一条释义」
+//   的词条——没有释义的词条弹窗里根本不渲染，拿它制卡是一张空卡。
 // 没有任何词条时回 null（Dart 据此把这一条记为「词典里没有这个词」）。
 window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
     const entries = window.lookupEntries;
     if (!Array.isArray(entries) || entries.length === 0) return null;
-    const hidden = window.hiddenDictionaryNames || [];
     const hasVisibleGlossary = (entry) => Array.isArray(entry && entry.glossaries)
-        && entry.glossaries.some(g => !hidden.includes(g.dictionary));
+        && entry.glossaries.length > 0;
     const wantExpression = String(expression || '');
     const wantReading = String(reading || '');
     const tiers = [
@@ -7409,13 +8565,56 @@ function __fushiRemoteDictGlyph() {
     svg.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('fill', 'currentColor');
-    path.setAttribute('d', 'M19 15v4H5v-4h14m1-2H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 18.5c-.82 0-1.5-.67-1.5-1.5s.68-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM19 5v4H5V5h14m1-2H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 8.5c-.82 0-1.5-.67-1.5-1.5S6.18 5.5 7 5.5s1.5.68 1.5 1.5S7.83 8.5 7 8.5z');
+    // Apple 设计系统换 SF 的 cloud（同 iconSvg 的分流）。
+    const appleRemote = __fushiAppleIcons() ? APPLE_ICON_PATHS.remote : null;
+    if (appleRemote) svg.setAttribute('viewBox', appleRemote.viewBox);
+    path.setAttribute('d', appleRemote ? appleRemote.d : 'M19 15v4H5v-4h14m1-2H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-6c0-.55-.45-1-1-1zM7 18.5c-.82 0-1.5-.67-1.5-1.5s.68-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM19 5v4H5V5h14m1-2H4c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM7 8.5c-.82 0-1.5-.67-1.5-1.5S6.18 5.5 7 5.5s1.5.68 1.5 1.5S7.83 8.5 7 8.5z');
     svg.appendChild(path);
     const glyph = el('span', { className: 'dict-remote-glyph', title: label });
     glyph.setAttribute('role', 'img');
     glyph.setAttribute('aria-label', label);
     glyph.appendChild(svg);
     return glyph;
+}
+
+// BUG-6046：MDict 一个 headword 下可以有多条记录，有的记录渲染出来什么都没有（只有
+// <script> / <link> 的占位记录）。照样画出来就是一个空的「1.」。这类记录连同序号收起；
+// 判据只看渲染结果有没有可见文字或媒体，不认任何词典。带脚本的记录先按静态副本判，
+// 沙箱跑完词典脚本后按它回报的 empty 更正（__dictSandboxHandleMessage）。
+const __FUSHI_GLOSSARY_MEDIA =
+    'img,svg,video,audio,canvas,object,embed,picture,math,input,select,textarea,button,iframe:not(.dict-script-sandbox)';
+
+// 静态判据比沙箱保守：还没上屏量不了高度，所以带 class / style / id 的元素（可能靠样式表
+// 画出色块、图标）一律当作有内容，只收起真正光秃秃的记录。
+function __fushiGlossaryNodeEmpty(root) {
+    if (root.querySelector(__FUSHI_GLOSSARY_MEDIA)) return false;
+    for (const element of root.querySelectorAll('[class],[style],[id]')) {
+        if (element.closest('.dict-script-sandbox')) continue;
+        if (!/^(?:LINK|META|SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(element.tagName)) return false;
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (parent && parent.closest(__FUSHI_NON_RENDERED_TEXT_HOSTS)) continue;
+        if (/\S/.test(node.data)) return false;
+    }
+    return true;
+}
+
+function __fushiApplyGlossaryEmpty(content, empty) {
+    const item = content.parentElement;
+    if (!item) return;
+    // 有释义标签（词性等）的记录不算空：标签本身就是要给人看的内容。
+    const hide = empty && !item.querySelector(':scope > .glossary-tags');
+    item.toggleAttribute('data-fushi-empty-record', hide);
+    item.style.display = hide ? 'none' : '';
+    const list = item.parentElement;
+    if (list && list.tagName === 'OL') {
+        // 只剩一条可见时不编号，和单条记录的排法一致。
+        const visible = [...list.children].filter((li) => !li.hasAttribute('data-fushi-empty-record')).length;
+        list.style.listStyle = visible <= 1 ? 'none' : '';
+        list.style.paddingInlineStart = visible <= 1 ? '0' : '';
+    }
 }
 
 function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts) {
@@ -7605,6 +8804,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
             renderContent(content, item.content);
             li.appendChild(content);
             ol.appendChild(li);
+            __fushiApplyGlossaryEmpty(content, __fushiGlossaryNodeEmpty(content));
             prevTags = currentTags;
         });
         dictWrapper.appendChild(ol);
@@ -7620,6 +8820,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
             renderContent(content, item.content);
             wrapper.appendChild(content);
             dictWrapper.appendChild(wrapper);
+            __fushiApplyGlossaryEmpty(content, __fushiGlossaryNodeEmpty(content));
         });
     }
     
@@ -9627,8 +10828,23 @@ function updateEffectiveDictColumns() {
     if (!doc || !doc.style || typeof doc.style.setProperty !== 'function') {
         return;
     }
-    doc.style.setProperty(
-        '--dict-columns-effective', String(effectiveDictColumns()));
+    const cols = effectiveDictColumns();
+    doc.style.setProperty('--dict-columns-effective', String(cols));
+    // Apple 设计系统层（popup.css html.fushi-apple:not(.eink)）按「单列 = 一个 inset
+    // grouped 分组、多列 = 各自独立的圆角 cell」分两种卡片几何。判据必须是这里算好的有效
+    // 列数：data-masonry-cols 只在 masonry 接管后才有，CSS grid 回落（masonry 未跑 / 被跳过
+    // 渲染的词条）时多列也会被当成单列分组。
+    // app 内弹窗 / 桌面全局查词窗挂 documentElement（Dart 注入的 fushi-apple 在那里）；扩展挂弹窗容器
+    // （generate-content-css.mjs 把 html.fushi-apple:not(.eink) 重根成
+    // :where(#entries-container).fushi-apple:not(.eink)，.fushi-dict-multicol 跟在同一
+    // 复合选择器里）。扩展的 content script 里 documentElement 是宿主网页，绝不往上挂。
+    const container = __fushiContainer();
+    if (container && container.classList) {
+        container.classList.toggle('fushi-dict-multicol', cols > 1);
+    }
+    if (doc.classList && doc.classList.contains('fushi-apple')) {
+        doc.classList.toggle('fushi-dict-multicol', cols > 1);
+    }
 }
 if (typeof window.addEventListener === 'function'
     && !window.__fushiDictColsResizeHooked) {
@@ -9748,6 +10964,95 @@ function popupLoadingHoldRemaining(now, shownAt, minVisible) {
     return Math.max(0, minVisible - (now - shownAt));
 }
 
+// 拍板 design-clipboard-overlay-whole — 应用外覆盖窗根卡顶部的源文本条：整段文字（剪贴板 /
+// 选区）在卡上显示全文，点任意字在这张卡里原地重查（Yomitan 式扫描，与应用内查词页的
+// SourceLookupTextPanel 同一形态）。描述由宿主 Dart 每次渲染写进 window.__fushiSourceStrip
+// （global_lookup_render.dart，SourceLookupStrip.toRenderMap）：{chars: [...], highlight:
+// {start, length}}，没有条时为 null。分字、点字取后缀、高亮跨度、制卡例句全在 Dart
+// （clipboard_lookup_text_panel.dart / source_lookup_strip.dart）——这里只按 chars 逐字
+// 渲染、把被点的下标交回去，自己不切分、不算后缀，两个表面不会各写一套。
+// 应用内弹窗与浏览器扩展从不写这个全局，条不出现。
+const FUSHI_SOURCE_STRIP_ID = 'fushi-source-strip';
+var __fushiSourceStripLastHover = -1;
+
+function __fushiSourceStripLookup(strip, index) {
+    // 即时反馈：先只框住被点的那个字；宿主查完重渲时换成引擎命中的整词跨度。
+    strip.querySelectorAll('.fushi-source-strip-char.fushi-dict-highlight')
+        .forEach((n) => n.classList.remove('fushi-dict-highlight'));
+    const hit = strip.querySelector('[data-index="' + index + '"]');
+    if (hit) hit.classList.add('fushi-dict-highlight');
+    const bridge = window.flutter_inappwebview;
+    if (bridge && typeof bridge.callHandler === 'function') {
+        bridge.callHandler('sourceStripLookup', index);
+    }
+}
+
+function __fushiBuildSourceStrip(desc) {
+    const chars = desc && Array.isArray(desc.chars) ? desc.chars : null;
+    if (!chars || !chars.length) return null;
+    const hl = desc.highlight && typeof desc.highlight === 'object' ? desc.highlight : null;
+    const hlStart = hl && Number.isFinite(hl.start) ? hl.start : -1;
+    const hlEnd = hlStart >= 0 && Number.isFinite(hl.length) ? hlStart + hl.length : -1;
+    const strip = el('div', { id: FUSHI_SOURCE_STRIP_ID, className: 'fushi-source-strip' });
+    let firstLit = null;
+    chars.forEach((ch, i) => {
+        const lit = i >= hlStart && i < hlEnd;
+        // textContent（绝不 innerHTML）：剪贴板 / 前台程序的文字是不可信数据。
+        const span = el('span', {
+            className: 'fushi-source-strip-char' + (lit ? ' fushi-dict-highlight' : ''),
+            textContent: String(ch),
+        });
+        span.setAttribute('data-index', String(i));
+        if (lit && !firstLit) firstLit = span;
+        span.addEventListener('click', (e) => {
+            // 截住冒泡：文档级点击处理会把条上的点击当成「点了卡片外」。
+            e.preventDefault();
+            e.stopPropagation();
+            if (__fushiClickEndsTextSelection(e)) return;
+            __fushiSourceStripLastHover = i;
+            __fushiSourceStripLookup(strip, i);
+        });
+        // 按住 Shift 悬停 = 点字（与应用内源文本条同一手势）；同一个字只查一次。
+        span.addEventListener('mousemove', (e) => {
+            if (!e.shiftKey) { __fushiSourceStripLastHover = -1; return; }
+            if (__fushiSourceStripLastHover === i) return;
+            __fushiSourceStripLastHover = i;
+            __fushiSourceStripLookup(strip, i);
+        }, { passive: true });
+        strip.appendChild(span);
+    });
+    strip.__fushiFirstLit = firstLit;
+    return strip;
+}
+
+// 每次 renderPopup 都按当前描述重建（或摘掉）条。条挂在 #entries-container 之前，是词条
+// 容器的兄弟：换 innerHTML 不碰它，宿主量的 body 高度把它算进卡片尺寸。
+function __fushiRenderSourceStrip(container) {
+    const parent = container && container.parentNode;
+    if (!parent) return;
+    const old = parent.querySelector('#' + FUSHI_SOURCE_STRIP_ID);
+    if (old) old.remove();
+    __fushiSourceStripLastHover = -1;
+    const strip = __fushiBuildSourceStrip(window.__fushiSourceStrip);
+    if (!strip) return;
+    parent.insertBefore(strip, container);
+    // 条在自己的限高视口里滚：命中的字不在视口内时只滚条本身把它露出来。
+    const lit = strip.__fushiFirstLit;
+    if (lit && strip.scrollHeight > strip.clientHeight) {
+        const top = lit.offsetTop - strip.offsetTop;
+        if (top < strip.scrollTop || top + lit.offsetHeight > strip.scrollTop + strip.clientHeight) {
+            strip.scrollTop = Math.max(0, top - (strip.clientHeight - lit.offsetHeight) / 2);
+        }
+    }
+}
+
+// 指针是否落在源文本条里（条有自己的点字 / Shift 悬停，不走正文取词与卡外点击）。
+function __fushiInSourceStrip(e) {
+    const t0 = __fushiEventTarget(e);
+    const t = t0 && t0.nodeType === Node.TEXT_NODE ? t0.parentElement : t0;
+    return !!(t && typeof t.closest === 'function' && t.closest('.fushi-source-strip'));
+}
+
 window.renderPopup = function() {
     // 新的一次渲染 = 新的查词（或换了词条）：「有没有录到声音」重新问宿主。
     __fushiResetCrossAppAudioProbe();
@@ -9779,6 +11084,8 @@ window.renderPopup = function() {
     // returned before advancing this generation, so an old multi-entry timer
     // could append stale cards into the freshly-rendered empty state.
     const gen = ++window._renderGeneration;
+    // 单色 SVG 外字的着色色值（dict-media.js fushiDictMediaInk）按本轮主题重新取。
+    if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
     // 换词重渲染：上一个词的音频源菜单随旧 DOM 作废。
     if (typeof closeAudioSourceMenu === 'function') closeAudioSourceMenu(false);
     // 灯箱挂在 __fushiOverlayParent()（词条容器之外），换 innerHTML 摘不掉它：上一个词的
@@ -9814,6 +11121,7 @@ window.renderPopup = function() {
     updateEffectiveDictColumns();
     const container = __fushiContainer();
     if (!container) { _firePopupRendered(); return; }
+    __fushiRenderSourceStrip(container);
 
     const entries = window.lookupEntries;
     // TODO-094 S5: a kanji-dictionary card may be present even with NO term
@@ -9825,7 +11133,7 @@ window.renderPopup = function() {
         kanjiSection = buildKanjiCards();
     } catch (e) {
         console.error('[popup] renderPopup kanji card render failed', e);
-        window.__fushiReportJsError('renderPopup.kanjiCard', (e && e.message) || String(e), e && e.stack);
+        window.__fushiReportCaughtError('renderPopup.kanjiCard', e);
         kanjiSection = null;
     }
 
@@ -9853,10 +11161,11 @@ window.renderPopup = function() {
         // 整块在容器里水平垂直居中（.no-results 跨满所有分栏，见 popup.css）。旧版
         // 是一枚彩色 emoji 放大镜，各平台字形不同、不随主题变色。
         const hint = window._noResultsHint;
+        const ui = uiTextAttrs();
         container.innerHTML = '<div class="no-results">'
             + '<div class="no-results-icon">' + iconSvg('searchOff') + '</div>'
-            + '<div class="no-results-title">' + (window._noResultsMessage || 'No results found.') + '</div>'
-            + (hint ? '<div class="no-results-hint">' + hint + '</div>' : '')
+            + '<div class="no-results-title"' + ui + '>' + (window._noResultsMessage || 'No results found.') + '</div>'
+            + (hint ? '<div class="no-results-hint"' + ui + '>' + hint + '</div>' : '')
             + '</div>';
         window._renderedGlossaryCounts = [];
         _firePopupRendered();
@@ -9908,7 +11217,7 @@ window.renderPopup = function() {
     } catch (e) {
         // 渲染抛错也发信号让 Dart 翻可见（哪怕内容不全），杜绝永久挂起。
         console.error('[popup] renderPopup first-entry render failed', e);
-        window.__fushiReportJsError('renderPopup.firstEntry', (e && e.message) || String(e), e && e.stack);
+        window.__fushiReportCaughtError('renderPopup.firstEntry', e);
         try { firstEntry?.remove(); } catch (_) { /* partially appended first card */ }
         window._renderedGlossaryCounts = [];
         window._entryDomIndex = [];
@@ -10043,7 +11352,7 @@ window.renderPopup = function() {
                 }
             } catch (e) {
                 console.error('[popup] renderPopup rest-entries render failed', e);
-                window.__fushiReportJsError('renderPopup.restEntries', (e && e.message) || String(e), e && e.stack);
+                window.__fushiReportCaughtError('renderPopup.restEntries', e);
                 // Partial cards cannot satisfy the count/map contract. Remove the
                 // current card and publish only the trustworthy completed prefix.
                 rollbackActiveEntry();
@@ -10073,6 +11382,7 @@ window.renderPopup = function() {
 window.updatePopupIncremental = function() {
     const container = __fushiContainer();
     if (!container || !window.lookupEntries?.length) return;
+    if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
 
     // 首发 popupRendered 后、尾批完成前的窗口：counts/domIndex 是仅含首词条的
     // 临时值，增量 diff 不可靠（else 分支会把尾批在建的词条当新增追加成重复
@@ -10129,9 +11439,7 @@ window.updatePopupIncremental = function() {
                 body.querySelectorAll(':scope > .glossary-group > [data-dictionary]').forEach(
                     node => existingDicts.add(node.getAttribute('data-dictionary')));
                 const grouped = {};
-                const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
                 entry.glossaries.forEach(g => {
-                    if (hiddenDictionaryNames.includes(g.dictionary)) return;
                     if (isRedirectGlossary(g)) return;
                     if (!grouped[g.dictionary]) grouped[g.dictionary] = [];
                     grouped[g.dictionary].push({
@@ -10389,38 +11697,29 @@ function popupAncestorAbsorbsVerticalWheel(target, deltaPx) {
     }
     return false;
 }
-// 查词弹窗「上/下一个词条」的滚轮绑定（Yomitan 的 Next/Previous entry）。默认
-// Alt+滚轮下 = 下一条、Alt+滚轮上 = 上一条；in-app 由 popup_settings_injection 注入
-// window.__fushiEntryWheelBindings 覆盖成用户在「快捷键」设置里配的绑定（动作
-// ShortcutAction.popupNextEntry / popupPrevEntry）。浏览器扩展没有那条注入通道，
-// 就吃这里的默认值。
-const FUSHI_ENTRY_WHEEL_DEFAULT_BINDINGS = {
+// 查词弹窗 scope 的滚轮绑定（scope 全部动作：上/下一个词条 = Yomitan 的 Next/Previous
+// entry，默认 Alt+滚轮下/上；制卡 / 发音默认不绑）。in-app 与 app 外由
+// popup_settings_injection 注入 window.__fushiPopupWheelBindings 覆盖成用户在「快捷键」
+// 设置里配的绑定；浏览器扩展没有那条注入通道，就吃这里的默认值。
+const FUSHI_POPUP_WHEEL_DEFAULT_BINDINGS = {
+    mine: [],
     next: [{ dir: 'down', mods: ['alt'] }],
     prev: [{ dir: 'up', mods: ['alt'] }],
+    audio: [],
 };
-// 本次 wheel 事件命中哪个词条导航动作：'next' / 'prev' / null。
-// 判据：deltaY 的符号给方向，当前按下的修饰键集合必须与某条绑定**全等**（故
-// Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。裸滚轮永远留给内容滚动，绝不劫持。
-function popupEntryWheelAction(e) {
-    const raw = window.__fushiEntryWheelBindings;
+// 本次 wheel 事件命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。
+// 判据：deltaY 的符号给方向，修饰键集合全等（fushiPopupMatchAction）。裸滚轮永远留给
+// 内容滚动，绝不劫持。
+function popupWheelAction(e) {
+    const raw = window.__fushiPopupWheelBindings;
     const cfg = (raw && typeof raw === 'object')
         ? raw
-        : FUSHI_ENTRY_WHEEL_DEFAULT_BINDINGS;
+        : FUSHI_POPUP_WHEEL_DEFAULT_BINDINGS;
     const dir = e.deltaY > 0 ? 'down' : (e.deltaY < 0 ? 'up' : null);
     if (!dir) return null;
-    const pressed = [];
-    if (e.altKey) pressed.push('alt');
-    if (e.ctrlKey) pressed.push('ctrl');
-    if (e.shiftKey) pressed.push('shift');
-    if (e.metaKey) pressed.push('meta');
+    const pressed = fushiPopupPressedMods(e);
     if (pressed.length === 0) return null;
-    const matches = (list) => Array.isArray(list) && list.some((b) => b &&
-        b.dir === dir && Array.isArray(b.mods) &&
-        b.mods.length === pressed.length &&
-        b.mods.every((m) => pressed.indexOf(m) >= 0));
-    if (matches(cfg.next)) return 'next';
-    if (matches(cfg.prev)) return 'prev';
-    return null;
+    return fushiPopupMatchAction(cfg, pressed, (b) => b.dir === dir);
 }
 /* BUG-1078: this listener is non-passive by necessity (it preventDefault()s to
    re-implement popup scrolling), but a RESIDENT non-passive document wheel
@@ -10448,17 +11747,15 @@ const __fushiPopupWheelListener = (e) => {
     // 横滚、祖先自己能滚、词条导航 blocked）只是「不接管滚动」，事件却会继续冒到站点——
     // b 站播放器在祖先上监听 wheel 调音量。只截传播、不 preventDefault，原生滚动照常。
     if (scroller && inExtensionContentScript) e.stopPropagation();
-    // 词条导航先于一切滚动处理判定（否则 ctrlKey 早退会吃掉 Ctrl 系绑定）。只有
-    // 焦点真的移动了（返回 'moved'）才吞掉事件：单词条 / 已到首尾时返回 'blocked'，
-    // 这一帧继续走下面的正常滚动，弹窗不会「按住 Alt 就滚不动」。作用域判据由上面
-    // 的前置早退保证：走到这里的滚轮要么在弹窗 shadow 内（扩展），要么整份文档就是
-    // 弹窗（in-app）。
-    const entryAction = popupEntryWheelAction(e);
-    if (entryAction && typeof window.fushiFocusDictionaryEntryMove === 'function') {
-        if (window.fushiFocusDictionaryEntryMove(entryAction) === 'moved') {
-            e.preventDefault();
-            return;
-        }
+    // 弹窗动作的滚轮绑定先于一切滚动处理判定（否则 ctrlKey 早退会吃掉 Ctrl 系绑定）。
+    // 只有动作真的执行了（fushiPopupRunAction 返回 true）才吞掉事件：单词条 / 已到首尾、
+    // 没有可点的制卡 / 发音按钮时，这一帧继续走下面的正常滚动，弹窗不会「按住 Alt 就
+    // 滚不动」。作用域判据由上面的前置早退保证：走到这里的滚轮要么在弹窗 shadow 内
+    // （扩展），要么整份文档就是弹窗（in-app）。
+    const popupAction = popupWheelAction(e);
+    if (popupAction && window.fushiPopupRunAction(popupAction) === true) {
+        e.preventDefault();
+        return;
     }
     // Ignore zoom gestures (ctrl+wheel / pinch) and predominantly-horizontal wheels.
     if (e.ctrlKey) return;
@@ -10826,9 +12123,61 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     });
 }
 
+// 把 element 内纵坐标 offsetY 处滚到它所在滚动容器的可视区顶端。弹窗的滚动容器因宿主而异
+// （app 内是文档本身，扩展里是 shadow root 下的内层容器），所以沿祖先找第一个真能滚的。
+function scrollPopupToElementOffset(element, offsetY) {
+    let container = element.parentElement;
+    while (container && container !== document.body && container !== document.documentElement) {
+        const overflowY = getComputedStyle(container).overflowY;
+        if ((overflowY === 'auto' || overflowY === 'scroll') &&
+            container.scrollHeight > container.clientHeight) break;
+        container = container.parentElement;
+    }
+    const scroller = container && container !== document.body && container !== document.documentElement
+        ? container : (document.scrollingElement || document.documentElement);
+    const viewportTop = scroller === (document.scrollingElement || document.documentElement)
+        ? 0 : scroller.getBoundingClientRect().top;
+    scroller.scrollTop += element.getBoundingClientRect().top + offsetY - viewportTop;
+}
+
+// MDX 的页内跳转：`#id`，以及 MDict 约定的 `entry://#id`（= 当前词条内的锚点）。返回解码后
+// 的 id；不是页内跳转返回 null。`entry://word#id` 指向另一个词条，仍按交叉引用回查。
+function dictFragmentOf(href) {
+    const match = /^(?:entry:\/\/)?#(.+)$/i.exec(href);
+    if (!match) return null;
+    try { return decodeURIComponent(match[1]); } catch (_) { return match[1]; }
+}
+
+// MDX 指名记录的链接：`entry://<键>[#锚]`（MDict）与 `bword://<键>`（GoldenDict 惯例）。返回
+// `{ key, fragment }`（都已解码）；页内跳转（`entry://#id`）、空键、别的链接返回 null。
+function dictEntryLinkTarget(href) {
+    const match = /^(?:entry|bword):\/\/([^#]*)(?:#([\s\S]*))?$/i.exec(`${href || ''}`.trim());
+    if (!match) return null;
+    const decode = (value) => {
+        try { return decodeURIComponent(value); } catch (_) { return value; }
+    };
+    const key = decode(match[1]).trim();
+    if (!key) return null;
+    return { key, fragment: match[2] ? decode(match[2]) : '' };
+}
+
 function handleGlossaryAnchorClick(event, anchor) {
     event.preventDefault();
     const href = (anchor.getAttribute('href') || '').trim();
+    const fragment = dictFragmentOf(href);
+    if (fragment !== null) {
+        // OALD 的「Idioms」「Phrasal verbs」跳转等：在本词典块里滚到目标，不拿链接文字去查词
+        // （此前会查成「Idioms」这个词）。同一弹窗里多张词条卡可能各有一份同名 id，只在被点
+        // 的这一块里找；找不到就什么也不做。
+        const scope = anchor.closest('[data-dictionary]') || anchor.closest('.glossary-content');
+        const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(fragment)
+            : fragment.replace(/["\\]/g, '\\$&');
+        const jumpTo = scope
+            ? scope.querySelector(`[id="${escaped}"], [name="${escaped}"]`)
+            : null;
+        if (jumpTo) scrollPopupToElementOffset(jumpTo, 0);
+        return;
+    }
     if (/^https?:\/\//i.test(href)) {
         openExternalLink(href);
         return;
@@ -10851,8 +12200,22 @@ function handleGlossaryAnchorClick(event, anchor) {
         }
         return;
     }
-    // BUG-2456：查询词只取基字，不取振假名（见 linkVisibleBaseText）。
-    const query = linkVisibleBaseText(anchor);
+    // MDX 的 entry://<键>（与 GoldenDict 的 bword://<键>）指名的是记录的键：按键回查
+    // （BUG-6136；GoldenDict 把它当成对这个词的查询）。键带锚、而锚就在被点的这一块
+    // 释义里时是页内跳转（词条自己的语义索引链接 `entry://本条#D001`）。
+    const target = dictEntryLinkTarget(href);
+    if (target && target.fragment) {
+        const scope = anchor.closest('[data-dictionary]') || anchor.closest('.glossary-content');
+        const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(target.fragment)
+            : target.fragment.replace(/["\\]/g, '\\$&');
+        const jumpTo = scope ? scope.querySelector(`[id="${escaped}"], [name="${escaped}"]`) : null;
+        if (jumpTo) {
+            scrollPopupToElementOffset(jumpTo, 0);
+            return;
+        }
+    }
+    // 其余链接（相对 href 等）仍用可见基字文本，不取振假名（BUG-2456，见 linkVisibleBaseText）。
+    const query = target ? target.key : linkVisibleBaseText(anchor);
     if (!query) return;
     const rect = anchor.getBoundingClientRect();
     window.flutter_inappwebview.callHandler('onLinkClick', query, {
@@ -10885,13 +12248,16 @@ function __fushiPopupClick(e) {
     // 不在任何弹窗内部选择器内，点/拖它会落到本函数末尾的 tapOutside 关窗（用户报「拖动关窗」）。
     // 这里显式豁免：点/拖把手绝不关窗。app 内弹窗文档里无此元素，closest 永不命中 → no-op。
     if (target?.closest?.('#fushi-popup-resize-grip')) return;
+    // 源文本条（应用外覆盖窗根卡）的字自带点字处理；条的留白同样不是「卡片外」。
+    if (target?.closest('.fushi-source-strip')) return;
     // TODO-1189 — audio/mine/favorite are per-entry action buttons; a click on any
     // of them must NEVER reach the document dismiss path. .favorite-button was
     // missing here, so tapping ☆ on a PARENT card fell through to the .entry
     // branch below: with __hasChildPopup true it posted tapOutside ->
     // dismissDescendantsOf(parent), wrongly closing the child sub-popup (app-in).
     // It also hardens the app-OUT global overlay path (host frameIdAtPoint).
-    if (target?.closest('.mine-button') || target?.closest('.audio-button') ||
+    if (target?.closest(FUSHI_MINE_CONTROL_SELECTOR) || target?.closest('.mine-overflow-toggle') ||
+        target?.closest('.audio-button') ||
         target?.closest('.favorite-button') || target?.closest('.fushi-audio-menu')) return;
     // BUG-2041：语法说明浮层的钉住态是可交互的（选中复制 / 关闭按钮），且它挂在
     // __fushiOverlayParent() 顶层、**不在 .entry 内**——不豁免就会一路落到本函数末尾
@@ -10922,7 +12288,7 @@ function __fushiPopupClick(e) {
             window.flutter_inappwebview.callHandler('tapOutside');
             return;
         }
-        window.fushiSelection?.selectText(e.clientX, e.clientY, 20);
+        window.fushiSelection?.selectText(e.clientX, e.clientY, FUSHI_POPUP_SCAN_TEXT_MAX_LEN);
         return;
     }
     // TODO-859 方案1：用「点击是否落在某张词条卡片内」的正向判定取代旧黑名单。旧逻辑
@@ -10953,6 +12319,10 @@ function __fushiPopupClick(e) {
     window.flutter_inappwebview.callHandler('tapOutside');
 }
 
+// BUG-5485：弹窗内嵌套取词交给宿主的文本上限，不是扫描窗口（窗口由引擎按「扫描长度」设置切）。
+// 与 app 阅读器 / 内置浏览器 / 浏览器扩展页面取词同为 400；旧值 20 会截断更长的英文词，
+// 也让调到 20 以上的扫描长度在嵌套层不生效。
+const FUSHI_POPUP_SCAN_TEXT_MAX_LEN = 400;
 var _popupShiftLastX = -1, _popupShiftLastY = -1;
 // 弹窗内悬停扫描延迟（反馈 r4tpeIzVuD，与网页侧反馈 L4Vhk0hOjM 同一个设置）：浏览器扩展各 realm
 // 注入 __fushiScanDelayMs（content.js / side-panel.js / nested-popup.js，判据 = 各自的
@@ -10975,11 +12345,13 @@ function __fushiPopupScanAt(x, y) {
     if (dx * dx + dy * dy < 64) return;
     _popupShiftLastX = x; _popupShiftLastY = y;
     if (window.fushiSelection) {
-        window.fushiSelection.selectText(x, y, 20);
+        window.fushiSelection.selectText(x, y, FUSHI_POPUP_SCAN_TEXT_MAX_LEN);
     }
 }
 function __fushiPopupMouseMove(e) {
     if (!__fushiEventInsidePopup(e)) return;
+    // 源文本条上的 Shift 悬停由条自己换起点重查，不当成正文取词压嵌套子卡。
+    if (__fushiInSourceStrip(e)) { __fushiPopupCancelScanDelay(); return; }
     // 浏览器扩展里查词触发键可配置（content.js 注入 __fushiScanModifierHeld，反馈 ulS75hVkAK）；
     // app 内没有这个钩子，仍是 Shift。
     var scanHeld = typeof window.__fushiScanModifierHeld === 'function'

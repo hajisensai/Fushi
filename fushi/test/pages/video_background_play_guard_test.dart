@@ -5,6 +5,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/pref_defaults.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// vendored media_kit_video 的三份 `VideoOutput.swift`（iOS 实际编译的是
@@ -136,16 +137,16 @@ void main() {
         'VideoFushiPage.shouldKeepAudioInBackground(',
       );
       final int suspend = body.indexOf('suspendVideoForBackground()');
-      final int mark = body.indexOf('_pausedForBackground = true');
-      final int pause = body.indexOf('controller.pause()');
+      final int mark = body.indexOf(
+        '_playbackHolds.acquire(PlaybackHoldReason.background, pause: true)',
+      );
       expect(takeover, greaterThanOrEqualTo(0));
       // 只有「正在播」才谈得上后台继续放；用户自己暂停后切走的仍是暂停。
       expect(keep, greaterThan(takeover), reason: '先判是否接管，再判后台放声音');
       expect(suspend, greaterThan(keep));
-      expect(body.contains('appModel.videoBackgroundPlay'), isTrue);
-      // 挂起分支必须在置标记 / 暂停之前 return，否则回前台会被当成「我们停的」再 play。
+      expect(body.contains('appModel.prefsRepo.videoBackgroundPlay'), isTrue);
+      // 挂起分支必须在按住播放之前 return，否则回前台会被当成「我们停的」再 play。
       expect(mark, greaterThan(suspend));
-      expect(pause, greaterThan(suspend));
       final String keepBranch = body.substring(suspend, mark);
       expect(keepBranch.contains('return;'), isTrue);
     });
@@ -182,7 +183,9 @@ void main() {
       );
       final int suspend = pauseBody.indexOf('suspendVideoForBackground()');
       final int enter = pauseBody.indexOf('_enterBackgroundAudio(controller)');
-      final int mark = pauseBody.indexOf('_pausedForBackground = true');
+      final int mark = pauseBody.indexOf(
+        '_playbackHolds.acquire(PlaybackHoldReason.background, pause: true)',
+      );
       expect(enter, greaterThan(suspend));
       expect(mark, greaterThan(enter), reason: '只在后台放声音分支里认领会话');
       final String resumed = region(
@@ -262,14 +265,7 @@ void main() {
       expect(item.contains('visible: (_) => isMobilePlatform'), isTrue);
       expect(item.contains('defaultValue: false'), isTrue);
       expect(item.contains('setVideoBackgroundPlay('), isTrue);
-
-      final String prefs = File(
-        'lib/src/models/preferences_repository.dart',
-      ).readAsStringSync();
-      expect(
-        prefs.contains("getPref('video_background_play', defaultValue: false)"),
-        isTrue,
-      );
+      expect(emptyPrefsView().videoBackgroundPlay, isFalse);
     });
   });
 

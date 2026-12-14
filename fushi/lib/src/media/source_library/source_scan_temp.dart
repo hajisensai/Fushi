@@ -1,159 +1,16 @@
-/// 来源扫描的临时落盘区：按**进程会话**分目录，死会话留下的目录可被安全回收。
+/// 「仅此一次」导入留下的残留清理。
 ///
-/// 扫描器把网络来源的书 / 漫画卷 / 字幕 / 清单先下到本机临时盘再交导入器。此前每处
-/// 各自 `Directory.systemTemp.createTempSync('m1c_scan_*')`、只靠 `finally` 删：进程
-/// 被杀（移动端切后台被回收等价于被杀）时整卷漫画、整库书的副本就永远留在系统临时
-/// 目录里，没有任何清理。
-///
-/// 也不能「启动时按名字删 `m1c_scan_*`」：同一台机器常同时开着安装版与开发版（不同
-/// 数据根、同一个系统临时目录），一个实例启动会删掉另一个实例正在用的目录。
-///
-/// 所以归属用**操作系统文件锁**表达：
-///
-/// ```text
-/// <系统临时目录>/fushi_source_scan/
-///   s<pid>_<启动微秒>.lock      ← 本进程全程持有排他锁
-///   s<pid>_<启动微秒>/          ← 本进程的全部扫描临时目录
-///     m1c_scan_books_xxxx/ …
-/// ```
-///
-/// 进程一死（正常退出、闪退、被杀都一样）内核就放锁；[sweepDeadSourceScanSessions]
-/// 对每个别人的 `.lock` 试着上锁，**拿得到 = 持有者已死**，才删它的目录。活着的另一个
-/// 实例的锁拿不到，原样留着。先建锁文件再建目录，所以「有目录没锁文件」只可能是清到
-/// 一半的残留，同样可删。
+/// 扫描器把网络来源的书 / 漫画卷 / 字幕 / 清单先下到本机临时盘再交导入器，用的是专属
+/// 临时根里本进程的会话目录（fushi_core `createScratchTempSync`）：进程被杀（移动端切
+/// 后台被回收等价于被杀）时留下的整卷漫画、整库书的副本，随死会话一起被回收
+/// （`reclaimDeadScratchSessionsSync`，启动后清一次），活着的另一个实例（安装版与开发版
+/// 同时开着）的会话不会被碰。这里只剩库里的那一半残留：临时来源行。
 library;
-
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/source_library/source_scan_activity.dart'
     show SourceScanActivity, sourceScanActivity;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:path/path.dart' as p;
-
-/// 会话根目录名（系统临时目录下）。
-const String kSourceScanTempRootName = 'fushi_source_scan';
-
-const String _lockSuffix = '.lock';
-
-/// 测试替身：把会话根指到别处（默认 `<系统临时目录>/fushi_source_scan`）。
-@visibleForTesting
-Directory? debugSourceScanTempRoot;
-
-Directory _root() =>
-    debugSourceScanTempRoot ??
-    Directory(p.join(Directory.systemTemp.path, kSourceScanTempRootName));
-
-/// 本进程的会话：锁文件句柄活到进程结束（不关 = 一直持锁）。
-class _Session {
-  _Session(this.root, this.name, this.lock);
-
-  /// 建会话时的会话根（测试换根后要重建会话）。
-  final String root;
-  final String name;
-
-  /// 只为持锁而留着的句柄。
-  final RandomAccessFile lock;
-
-  Directory get dir => Directory(p.join(root, name));
-}
-
-_Session? _session;
-
-_Session _ensureSession() {
-  final Directory root = _root();
-  final _Session? live = _session;
-  if (live != null && live.root == root.path) return live;
-  root.createSync(recursive: true);
-  final String name = 's${pid}_${DateTime.now().microsecondsSinceEpoch}';
-  // 先建锁文件并上锁，再建目录：清扫方看到目录时锁一定已经在了。
-  final RandomAccessFile lock = File(
-    p.join(root.path, '$name$_lockSuffix'),
-  ).openSync(mode: FileMode.write);
-  lock.lockSync(FileLock.exclusive);
-  return _session = _Session(root.path, name, lock);
-}
-
-/// 测试收尾：放掉本进程会话的锁（否则 Windows 上测试删不掉自己的临时根）。
-@visibleForTesting
-void debugResetSourceScanTempSession() {
-  _session?.lock.closeSync();
-  _session = null;
-}
-
-/// 在本进程的会话目录下建一个扫描临时目录（名字以 [prefix] 开头）。
-///
-/// 调用方照旧在 `finally` 里删它；删不到的情形（进程被杀）由下一次
-/// [sweepDeadSourceScanSessions] 回收。
-Directory createSourceScanTempDir(String prefix) {
-  final Directory dir = _ensureSession().dir..createSync(recursive: true);
-  return dir.createTempSync(prefix);
-}
-
-/// 回收**已死进程**留下的扫描临时目录，返回回收的会话数。
-///
-/// 只动锁拿得到的会话（见库注释）；本进程自己的会话与其它活着的实例的会话都不碰。
-/// 单个目录删不掉（文件被杀毒软件占着等）时留给下一次，不影响其余会话。
-Future<int> sweepDeadSourceScanSessions() async {
-  final Directory root = _root();
-  if (!root.existsSync()) return 0;
-  final String? own = _session?.root == root.path ? _session!.name : null;
-  final List<FileSystemEntity> entries = root.listSync(followLinks: false);
-  final Set<String> lockedNames = <String>{
-    for (final FileSystemEntity e in entries)
-      if (e is File && e.path.endsWith(_lockSuffix))
-        p.basenameWithoutExtension(e.path),
-  };
-  int reclaimed = 0;
-  for (final String name in lockedNames) {
-    if (name == own) continue;
-    final File lockFile = File(p.join(root.path, '$name$_lockSuffix'));
-    final RandomAccessFile handle;
-    try {
-      handle = lockFile.openSync(mode: FileMode.append);
-    } on FileSystemException {
-      // 锁文件刚被另一个清扫方删掉 / 打不开：这一轮不管它。
-      continue;
-    }
-    bool dead = false;
-    try {
-      handle.lockSync(FileLock.exclusive);
-      // 拿到锁 = 持有者已死。
-      dead = await _deleteTree(Directory(p.join(root.path, name)));
-    } on FileSystemException {
-      // 拿不到锁 = 持有者还活着。
-    } finally {
-      // 关句柄即放锁；Windows 上不先关就删不掉锁文件。
-      handle.closeSync();
-    }
-    if (!dead) continue;
-    reclaimed++;
-    try {
-      lockFile.deleteSync();
-    } on FileSystemException {
-      // 另一个清扫方先删了，结果一样。
-    }
-  }
-  // 有目录没锁文件：清到一半的残留（锁文件先于目录创建，活会话不会是这个形状）。
-  for (final FileSystemEntity e in entries) {
-    if (e is! Directory) continue;
-    final String name = p.basename(e.path);
-    if (name == own || lockedNames.contains(name)) continue;
-    if (await _deleteTree(e)) reclaimed++;
-  }
-  return reclaimed;
-}
-
-/// 删整棵目录；不存在算成功，删不掉返回 false（留给下一次清扫）。
-Future<bool> _deleteTree(Directory dir) async {
-  try {
-    if (await dir.exists()) await dir.delete(recursive: true);
-    return true;
-  } on FileSystemException catch (e) {
-    debugPrint('source scan temp sweep: cannot delete ${dir.path}: $e');
-    return false;
-  }
-}
 
 // ── 「仅此一次」导入的临时来源行 ─────────────────────────────────────────────
 
@@ -220,9 +77,9 @@ Future<int> sweepStaleOneShotSources(
 
 final Expando<Future<void>> _leftoverSweeps = Expando<Future<void>>();
 
-/// 每个库实例只跑一次的残留清扫：以前的进程留下的临时来源行 + 临时目录。
+/// 每个库实例只跑一次的残留清扫：以前的进程留下的临时来源行。
 ///
-/// 清扫失败（库正忙、目录删不掉）不能连累调用它的那次扫描，所以错误在这里报进
+/// 清扫失败（库正忙）不能连累调用它的那次扫描，所以错误在这里报进
 /// 错误日志、不向上抛；下一次进程启动再试。谁先调都一样：正在被扫的来源由扫描锁
 /// 排除（[sweepStaleOneShotSources]），不依赖调用方是谁。
 Future<void> sweepSourceScanLeftoversOnce(
@@ -231,7 +88,6 @@ Future<void> sweepSourceScanLeftoversOnce(
 }) => _leftoverSweeps[db] ??= () async {
   try {
     await sweepStaleOneShotSources(db, releaseAccess: releaseAccess);
-    await sweepDeadSourceScanSessions();
   } catch (error, stack) {
     FlutterError.reportError(
       FlutterErrorDetails(

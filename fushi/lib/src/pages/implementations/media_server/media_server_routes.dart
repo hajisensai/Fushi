@@ -3,16 +3,19 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_detail_view.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_grid_view.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_session.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show activeContextMenuAnchor;
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiPopupMenuItem;
 
-/// 分区内三层视图之间的跳转全走这里。`Navigator.of(context)` 在浏览页里解析到的是
-/// 分区自己的嵌套 Navigator（见 `MediaServerBrowsePage`），所以这些 push 只在分区
-/// 内叠层，页签、返回键都还归分区管；**播放页**不在此列——它要压在整个 app 之上，
-/// 由 [MediaServerSession.play] 走根 Navigator。
+/// 服务器首页之下各视图之间的跳转全走这里。调用方（服务器首页 / 聚合搜索）本身
+/// 就是 push 到根 Navigator 的二级页面，所以 `Navigator.of(context)` 解析到的是
+/// 根 Navigator，网格叠在那一页之上、自带返回；分区内的嵌套栈只有服务器列表这一个
+/// 根页（见 `mediaServerNestedRootRoute`）。
 void openMediaServerGrid(
   BuildContext context,
   MediaServerSession session, {
@@ -167,38 +170,32 @@ Future<void> showMediaServerContinueMenu(
   MediaServerItem item, {
   List<MediaServerItem> siblings = const <MediaServerItem>[],
 }) async {
-  final RenderObject? overlay = Overlay.of(context).context.findRenderObject();
   final RenderObject? card = context.findRenderObject();
   assert(
     card is RenderBox,
     'showMediaServerContinueMenu needs the card’s own context, '
     'not a list / sliver context (got ${card.runtimeType})',
   );
-  if (overlay is! RenderBox || card is! RenderBox || !card.hasSize) return;
-  // 坐标经 Overlay 换算，消掉界面缩放（BUG-781 同族纪律）。
-  final Rect anchor = Rect.fromPoints(
-    card.localToGlobal(Offset.zero, ancestor: overlay),
-    card.localToGlobal(card.size.bottomRight(Offset.zero), ancestor: overlay),
-  );
-  PopupMenuItem<MediaServerContinueMenuAction> entry(
+  if (card is! RenderBox || !card.hasSize) return;
+  // 右键（[contextMenuInvoker] 同步派发期间）在指针处弹，长按 / 键盘锚在卡上；
+  // 坐标换算由菜单路由在它自己的 Overlay 里做（BUG-781 同族收口）。
+  final Offset? pointer = activeContextMenuAnchor;
+  FushiPopupMenuItem<MediaServerContinueMenuAction> entry(
     MediaServerContinueMenuAction value,
     IconData icon,
     String label,
-  ) => PopupMenuItem<MediaServerContinueMenuAction>(
+  ) => FushiPopupMenuItem<MediaServerContinueMenuAction>(
     key: ValueKey<String>('media-server-continue-menu-${value.name}'),
     value: value,
-    child: Row(
-      children: <Widget>[
-        FushiIcon(icon, size: 20),
-        const SizedBox(width: 12),
-        Text(label),
-      ],
-    ),
+    icon: icon,
+    label: label,
   );
   final MediaServerContinueMenuAction? action =
       await showFushiMenu<MediaServerContinueMenuAction>(
         context: context,
-        position: RelativeRect.fromRect(anchor, Offset.zero & overlay.size),
+        positionBuilder: pointer != null
+            ? fushiMenuPointerPosition(pointer)
+            : fushiMenuBoxPosition(card),
         items: <PopupMenuEntry<MediaServerContinueMenuAction>>[
           entry(
             MediaServerContinueMenuAction.resume,

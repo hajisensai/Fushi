@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 
 sealed class DownloadExecutionResolution {
   const DownloadExecutionResolution();
@@ -107,7 +108,7 @@ Future<DownloadExecutionResolution> resolveDownloadExecutionFor({
   // 按「那台 host」判：同一台 host 的地址会随它换 IP 被自动增删，偏好里那一条
   // 恰好被删不等于解绑了这台设备。
   final FushiClientUrl? paired = interconnectPeerRepresentativeOf(
-    await repo.getFushiClientUrls(),
+    await repo.getHostIdentityBook(),
     url,
   );
   if (paired == null) {
@@ -159,17 +160,18 @@ String downloadExecutionUnreachableMessage(DownloadExecutionUnreachable u) =>
 /// [url] 刚从 [previousHostId] 改归别的 host（地址归属闸里用户确认了「作为新设备
 /// 配对」）：偏好正指向它时改写为旧 host 剩余的代表地址；旧 host 一条地址都不剩
 /// → 清空（回本机，与 [resolveDownloadExecution]「解绑后回本机」同一语义）。偏好
-/// 按 URL 存，不改写就会把下载静默投给新 host。[rowsAfter] 是改归属后的地址列表。
+/// 按 URL 存，不改写就会把下载静默投给新 host。[rowsAfter] 是改归属后的配对身份账；
+/// 旧 host 剩下的地址按 [HostIdentity.of] 认（含被认领到它的老地址）。
 Future<void> reconcileDownloadExecutionHostAfterReassign(
   PreferencesRepository prefs,
-  List<FushiClientUrl> rowsAfter, {
+  HostIdentityBook<FushiClientUrl> rowsAfter, {
   required String url,
   required String previousHostId,
 }) async {
   if (prefs.downloadExecutionHostUrl != url) return;
-  final List<FushiClientUrl> previous = rowsAfter
-      .where((FushiClientUrl u) => u.hostId == previousHostId)
-      .toList(growable: false);
-  final List<FushiClientUrl> reps = interconnectPeerRepresentatives(previous);
+  final List<FushiClientUrl> reps = interconnectPeerRepresentatives(
+    rowsAfter,
+    rowsAfter.membersOf(HostIdentity.hostId(previousHostId)),
+  );
   await prefs.setDownloadExecutionHostUrl(reps.isEmpty ? '' : reps.first.url);
 }

@@ -1,6 +1,6 @@
 /// TODO-2482：外接 qBittorrent 后端「任务详情」能力的单测——
 /// 拆分统计字段解析、peers/trackers/transfer/pieceStates/filePrio 各纯
-/// parse 函数，以及 [QbTorrentBackend] 对 [TorrentDetailBackend] 的转发。
+/// parse 函数，以及 [QbTorrentBackend] 对详情能力的转发。
 library;
 
 import 'dart:convert';
@@ -382,8 +382,8 @@ void main() {
     );
   });
 
-  group('QbTorrentBackend（TorrentDetailBackend 转发）', () {
-    test('实现 TorrentDetailBackend 且能力恒可用', () {
+  group('QbTorrentBackend（详情能力转发）', () {
+    test('能力恒为全套（含 detail / bulkPriority）', () {
       final QbTorrentBackend backend = QbTorrentBackend(
         _client(
           _mockWithLogin(
@@ -391,8 +391,7 @@ void main() {
           ),
         ),
       );
-      expect(backend, isA<TorrentDetailBackend>());
-      expect(backend.detailAvailable, isTrue);
+      expect(backend.capabilities, TorrentBackendCapabilities.all);
       backend.close();
     });
 

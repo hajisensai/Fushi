@@ -35,7 +35,7 @@ void main() {
     await db.close();
   });
 
-  SrsMiningTarget target() => SrsMiningTarget.fromWire(repo.srsMiningTarget);
+  SrsMiningTarget target() => repo.srsMiningTarget;
   bool srsModule() => repo.moduleEnabled(ModuleId.srs);
 
   /// 重新从库里装载（模拟下次启动 / 另一个进程读同一个库）。
@@ -146,7 +146,7 @@ void main() {
       await repo.settleSrsMiningTargetInstallDefault();
       expect(target(), SrsMiningTarget.anki);
       await repo.setModuleEnabled(ModuleId.srs, true);
-      await repo.setSrsMiningTarget(SrsMiningTarget.srs.wire);
+      await repo.setSrsMiningTarget(SrsMiningTarget.srs);
       await reload();
       await repo.settleSrsMiningTargetInstallDefault();
       expect(srsModule(), isTrue);
@@ -165,7 +165,7 @@ void main() {
 
   group('显式选过的值不被迁移改动', () {
     test('显式 srs + 老用户信号：目标仍是 srs', () async {
-      await repo.setSrsMiningTarget('srs');
+      await repo.setSrsMiningTarget(SrsMiningTarget.srs);
       await repo.setModuleEnabled(ModuleId.srs, true);
       await repo.setPref('first_time_setup', false);
       await repo.settleSrsMiningTargetInstallDefault();
@@ -175,14 +175,15 @@ void main() {
     });
 
     test('显式 anki + 无信号：目标仍是 anki', () async {
-      await repo.setSrsMiningTarget('anki');
+      await repo.setSrsMiningTarget(SrsMiningTarget.anki);
       await repo.settleSrsMiningTargetInstallDefault();
       expect(target(), SrsMiningTarget.anki);
       expect(repo.getPref(_target), 'anki');
     });
 
     test('存量退役值 both 读成 anki，迁移不改写它', () async {
-      await repo.setSrsMiningTarget('both');
+      // 退役值只能是存量原值，类型化 setter 写不出它。
+      await repo.setPref(_target, 'both');
       await repo.settleSrsMiningTargetInstallDefault();
       expect(target(), SrsMiningTarget.anki);
       expect(repo.getPref(_target), 'both');
@@ -205,7 +206,7 @@ void main() {
     test('老用户切到没有该键的老快照（live 键被删）→ 回落 Anki', () async {
       await repo.setPref('first_time_setup', false);
       await repo.settleSrsMiningTargetInstallDefault();
-      await repo.setSrsMiningTarget('anki');
+      await repo.setSrsMiningTarget(SrsMiningTarget.anki);
       // ProfileRepository.applyProfile 对「快照里没有的键」执行 deletePref。
       await db.deletePref(_target);
       await reload();
@@ -214,7 +215,7 @@ void main() {
 
     test('新用户切到没有该键的快照 → 回落 Fushi 复习', () async {
       await repo.settleSrsMiningTargetInstallDefault();
-      await repo.setSrsMiningTarget('anki');
+      await repo.setSrsMiningTarget(SrsMiningTarget.anki);
       await db.deletePref(_target);
       await reload();
       expect(target(), SrsMiningTarget.srs);

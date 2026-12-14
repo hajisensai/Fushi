@@ -81,11 +81,11 @@ void main() {
     test('越界角度与非 .mpls 成员拒绝拼', () {
       expect(
         () => blurayAnglePath('/d/BDMV/PLAYLIST/00001.mpls', 9),
-        throwsRangeError,
+        throwsArgumentError,
       );
       expect(
         () => blurayAnglePath('/d/BDMV/PLAYLIST/00001.mpls', -1),
-        throwsRangeError,
+        throwsArgumentError,
       );
       expect(() => blurayAnglePath('/d/movie.mkv', 1), throwsArgumentError);
     });

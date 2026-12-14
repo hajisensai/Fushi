@@ -1,7 +1,7 @@
 /// 复习（SRS）控制通道路由的 app 侧装配。路由本体（牌组 / 笔记查询、统计、sync v2 冲突、重复笔记
 /// 合并、批量改笔记）在 engine `packages/fushi_engine/lib/srs/srs_ctl_routes.dart`，与无头服务端共用
 /// 同一份；这里只接 app 独有的三样：页面在用的那个 store（`srsStoreProvider`，当前 profile）、模块门
-/// （[ModuleId.srs]）、写后让打开着的复习页面重读（`bumpSrsRevision`）。CLI 侧命令见
+/// （[ModuleId.srs]）、写后打开着的复习页面自己重读（库发变更事件）。CLI 侧命令见
 /// `packages/fushi_cli/lib/src/commands/srs_commands.dart`（组 `srs`）。
 ///
 /// 云同步（书 / 进度）中途的冲突不在这里：见 `ctl_data_routes.dart` 的
@@ -29,31 +29,25 @@ import 'package:fushi/src/srs/srs_retained_copy.dart' show srsLibraryDirOf;
 
 export 'package:fushi_engine/srs/srs_ctl_routes.dart' show kSrsCtlRoot;
 
-/// 路由与撤销共用的依赖：store、模块门、写后通知界面刷新。测试注入假实现。
+/// 路由与撤销共用的依赖：store、模块门。测试注入假实现。写后不用通知界面——库自己发变更事件。
 class SrsCtlDeps {
-  const SrsCtlDeps({
-    required this.store,
-    required this.moduleEnabled,
-    required this.changed,
-    this.libraryDir,
-  });
+  const SrsCtlDeps({required this.store, required this.gates, this.libraryDir});
 
   /// 与页面同一个 store（`srsStoreProvider`）。null = 复习库没就绪。
   final Future<SrsDbStore?> Function() store;
 
-  /// 复习模块开着（[ModuleId.srs]）。
-  final bool Function() moduleEnabled;
+  /// 路由声明门用的判据来源。
+  final OpGates gates;
 
-  /// 写完后让打开着的复习页面重读（页面按钮写完也调同一个 `bumpSrsRevision`）。
-  final void Function() changed;
+  /// 复习模块开着（[ModuleId.srs]）：复习域每条路由都声明这一道。
+  OpGate get moduleGate => gates.module(ModuleId.srs, '复习模块已关闭（设置 › 模块里打开）');
 
   /// 复习库所在目录（旧版本保留副本的路由按它）；主库没开好 = null。
   final String? Function()? libraryDir;
 
   factory SrsCtlDeps.of(OpContext context) => SrsCtlDeps(
     store: () => readSrsStore(context.ref),
-    moduleEnabled: () => context.appModel.moduleEnabled(ModuleId.srs),
-    changed: () => bumpSrsRevision(context.ref),
+    gates: context.gates,
     libraryDir: () => srsLibraryDirOf(context.appModel),
   );
 
@@ -62,8 +56,7 @@ class SrsCtlDeps {
   SrsCtlHost get host => SrsCtlHost(
     open: (String? profile) async =>
         SrsCtlTarget(await requireSrsCtlStore(this)),
-    changed: (SrsCtlTarget target) => changed(),
-    libraryDir: libraryDir == null ? null : () => requireSrsCtlLibraryDir(this),
+    libraryDir: libraryDir,
   );
 }
 
@@ -81,17 +74,9 @@ void debugOverrideSrsCtlDeps(OpContext context, SrsCtlDeps deps) =>
 List<CtlRoute> buildSrsCtlRoutes(OpContext context) =>
     buildSrsCtlRoutesFor(srsCtlDeps(context));
 
-/// 复习模块门：模块关 → 422。
-void _requireSrsModule(SrsCtlDeps deps) {
-  if (!deps.moduleEnabled()) {
-    throw const CtlFailure.rejected('复习模块已关闭（设置 › 模块里打开）');
-  }
-}
-
 /// 门控后的 store：模块关 → 422；复习库没就绪 → 422；库卡在代际 / 身份状态（要升级、正在升级、上次升级失败……）
 /// → 409 + 稳定错误码（[srsCtlOpenBlockedFailure]）。其余打开失败是真错误，原样抛（ctl 回 500）。
 Future<SrsDbStore> requireSrsCtlStore(SrsCtlDeps deps) async {
-  _requireSrsModule(deps);
   final SrsDbStore? store;
   try {
     store = await deps.store();
@@ -106,12 +91,6 @@ Future<SrsDbStore> requireSrsCtlStore(SrsCtlDeps deps) async {
   return store;
 }
 
-/// 门控后的复习库目录（保留副本路由）：模块关 → 422；目录没就绪 = null（engine 路由回 422）。
-String? requireSrsCtlLibraryDir(SrsCtlDeps deps) {
-  _requireSrsModule(deps);
-  return deps.libraryDir?.call();
-}
-
 /// 复习库打开时报的「库处在某个代际 / 身份状态」→ 控制通道的 409 + 稳定错误码（调用方按 `code` 分支，不认文本）；
 /// 不是这类状态（真错误）回 null，由调用方原样抛出。码与复习页的代际状态页（`srs_generation_view.dart`）一一对应：
 ///
@@ -120,7 +99,7 @@ String? requireSrsCtlLibraryDir(SrsCtlDeps deps) {
 /// - `srs_upgrading`：别的进程正在升级（拿着换代锁），等它做完（与无头服务端的同名码同义）；
 /// - `srs_sealed_old_only`：只剩封存的旧库、新库不见了——要人工恢复；
 /// - `srs_legacy_unmigrated`：新库旁边还有一份没升级过的旧库；
-/// - `srs_legacy_main_db`：主库里还有协议 1 的复习表，先用能导入它的版本打开一次；
+/// - `srs_legacy_main_db`：主库里还有没导入的协议 1 复习数据——在主窗口复习页按「开始升级」（先导入再升级）；
 /// - `srs_profile_identity_pending`：辅助进程里这个 profile 还没有本机身份，先在主窗口打开一次复习；
 /// - `srs_open_blocked`：「就绪」却打不开（内核不该这样报；不猜，按「打不开」报）。
 CtlFailure? srsCtlOpenBlockedFailure(Object error) => switch (error) {
@@ -152,4 +131,10 @@ String _blockedCode(SrsStoreOpenBlocked e) => switch (e) {
 };
 
 /// 路由表：依赖按 [deps] 注入，测试不必起 [OpContext]。
-List<CtlRoute> buildSrsCtlRoutesFor(SrsCtlDeps deps) => srsCtlRoutes(deps.host);
+List<CtlRoute> buildSrsCtlRoutesFor(SrsCtlDeps deps) {
+  final OpGate module = deps.moduleGate;
+  return <CtlRoute>[
+    for (final CtlRoute route in srsCtlRoutes(deps.host))
+      route..bindAvailability(module),
+  ];
+}

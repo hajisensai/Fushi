@@ -437,9 +437,27 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
   /// 这时要是被当成空闲停掉（服务端抢显存），这批句子就会白白记成 `worker_exited`。
   bool get isBusy => _pending > 0;
 
+  /// [dispose] 之后为 true。启动是一串 `await`（等旧进程退出、[_launch]、spawn），
+  /// 任务队列也是异步续体：它们可能在 [dispose] 之后才走到下一步，那时既不能再拉起进程，
+  /// 也不能再发布状态（通知器已经拆了）。
+  bool _disposed = false;
+
+  /// 当前这次启动的就绪计时与 stdout / stderr 订阅；[dispose] 一并拆掉，免得假进程 /
+  /// 真进程在拆掉之后还回事件、改状态。
+  Timer? _readyTimer;
+  StreamSubscription<String>? _stdoutSub;
+  StreamSubscription<String>? _stderrSub;
+
   void _set(IrodoriBatchPhase next, [IrodoriBatchFailure? why]) {
     phase = next;
     failure = why;
+    _changed();
+  }
+
+  /// 发布状态变化。拆掉之后还在收尾的异步续体（排队中的任务拿到 `exited` 结果、
+  /// 被放弃的启动）不再发布：对象的状态已经不可观察，发布本身就是编程错误。
+  void _changed() {
+    if (_disposed) return;
     notifyListeners();
   }
 
@@ -452,6 +470,7 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
 
   /// 拉起并等模型加载完。已就绪直接返回 true；失败原因在 [failure]。
   Future<bool> start() {
+    if (_disposed) return Future<bool>.value(false);
     final Completer<bool>? pending = _ready;
     if (pending != null) return pending.future;
     if (phase == IrodoriBatchPhase.ready && _process != null) {
@@ -477,7 +496,11 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
     _set(IrodoriBatchPhase.starting);
     final Future<void>? stopping = _stopping;
     if (stopping != null) await stopping;
+    // 每个 await 之后都可能已被 dispose：dispose 已把 [ready] 判成 false，这里只需
+    // 放弃，不能再往下拉起进程（拉起来就没人管了）。
+    if (_disposed) return;
     final IrodoriBatchLaunch? spec = await _launch();
+    if (_disposed) return;
     if (spec == null || !File(spec.executable).existsSync()) {
       finish(false, IrodoriBatchFailure.notInstalled);
       return;
@@ -499,16 +522,20 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
       finish(false, IrodoriBatchFailure.spawnFailed);
       return;
     }
+    if (_disposed) {
+      process.kill();
+      return;
+    }
     _process = process;
     // 进程退出后的写入错误只会从 done 报出来；没人接会变成未捕获异常。
     unawaited(process.stdin.done.catchError((Object _) {}));
-    final Timer timer = Timer(readyTimeout, () {
+    final Timer timer = _readyTimer = Timer(readyTimeout, () {
       if (ready.isCompleted) return;
       _appendLog('[worker did not finish loading in $readyTimeout]');
       process.kill();
       finish(false, IrodoriBatchFailure.timeout);
     });
-    process.stdout
+    _stdoutSub = process.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((String line) {
@@ -520,7 +547,7 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
           switch (event) {
             case IrodoriWorkerLoading(:final String stage):
               loadingStage = stage;
-              notifyListeners();
+              _changed();
             case IrodoriWorkerReady(
               :final int protocol,
               device: final String d,
@@ -545,12 +572,12 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
               _job?.onLine(event);
               done = event.index + 1;
               total = event.total;
-              notifyListeners();
+              _changed();
             case IrodoriWorkerJobDone():
               _job?.onDone(event);
           }
         });
-    process.stderr
+    _stderrSub = process.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_appendLog);
@@ -587,7 +614,7 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
         result.completeError(e, st);
       } finally {
         _pending--;
-        notifyListeners();
+        _changed();
       }
     });
     return result.future;
@@ -626,7 +653,7 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
     _job = running;
     done = 0;
     total = job.items.length;
-    notifyListeners();
+    _changed();
     final void Function()? unregister = cancel?.onCancel(
       () => _send(process, encodeIrodoriCancelRequest(job.id)),
     );
@@ -634,7 +661,7 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
     final IrodoriBatchResult r = await running.result.future;
     unregister?.call();
     _job = null;
-    notifyListeners();
+    _changed();
     return r;
   }
 
@@ -676,9 +703,23 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
     }
   }
 
+  /// 拆掉：放弃进行中的启动（等着的 [start] 得到 false）、拆就绪计时与输出订阅、
+  /// 在跑的任务按 [IrodoriBatchFailure.exited] 收尾、杀进程。之后的异步续体既不
+  /// 拉起进程也不发布状态（见 [_disposed]）。
   @override
   void dispose() {
-    _process?.kill();
+    _disposed = true;
+    final Completer<bool>? ready = _ready;
+    _ready = null;
+    if (ready != null && !ready.isCompleted) ready.complete(false);
+    _readyTimer?.cancel();
+    unawaited(_stdoutSub?.cancel());
+    unawaited(_stderrSub?.cancel());
+    final Process? process = _process;
+    // 先摘掉：退出回调按 `identical(_process, process)` 判断，摘掉后它不再改状态。
+    _process = null;
+    _job?.onExit();
+    process?.kill();
     super.dispose();
   }
 }

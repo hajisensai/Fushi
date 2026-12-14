@@ -47,6 +47,8 @@ function dispatch(env, type, event) {
     },
     defaultPrevented: false,
     propagationStopped: false,
+    // 真实输入派发的事件都是可信的；合成事件的用例显式传 isTrusted: false（BUG-5952）。
+    isTrusted: true,
     ...event,
   };
   for (const fn of env.listeners[type] || []) fn(ev);
@@ -96,6 +98,23 @@ function key(over) {
   assert.ok(aux.defaultPrevented, '命中的侧键要压掉 auxclick 默认导航');
   const auxOther = dispatch(env, 'auxclick', { button: 1 });
   assert.ok(!auxOther.defaultPrevented, '未绑定按钮不得干预页面');
+}
+
+// ---- 1b. 页面脚本合成的事件不回传（BUG-5952）----------------------------
+// 桥回传的是宿主动作（评分、撤销、关窗……），WebView 里跑的常是不可信内容：
+// `dispatchEvent(new KeyboardEvent(...))` 的 isTrusted 恒为 false，不能被当成用户按键。
+{
+  const env = makeEnv();
+  run(env, scripts.escapeAndMouseBack);
+  const fake = dispatch(env, 'keydown', key({ isTrusted: false }));
+  const fakeMouse = dispatch(env, 'mousedown', { button: 3, isTrusted: false });
+  assert.deepStrictEqual(env.calls, [], '合成的按键 / 鼠标键不能交给宿主');
+  assert.ok(!fake.defaultPrevented && !fake.propagationStopped,
+    '合成事件原样交给页面：桥既不吞也不拦');
+  assert.ok(!fakeMouse.defaultPrevented, '合成的 mousedown 也不干预页面');
+  dispatch(env, 'keydown', key());
+  assert.deepStrictEqual(env.calls, [['hostInputToken', 'Escape']],
+    '同一座桥上的真实按键照常回传');
 }
 
 // ---- 2. 长按不重复触发 ---------------------------------------------------
@@ -248,6 +267,122 @@ function key(over) {
   dispatch(env, 'keydown', key({ key: ' ', code: 'Space' }));
   assert.deepStrictEqual(env.calls, [['onSpaceKey', ' ']],
     '未开 deferToPopupModal 的宿主不得被 popup 模态标志影响');
+}
+
+// ---- 鼠标按住连发（repeatMouseHold）：节奏、Dart 回 false 即停、松开即停 ------
+{
+  const env = makeEnv();
+  const winListeners = Object.create(null);
+  const timers = [];
+  let now = 0;
+  let nextId = 1;
+  env.sandbox.addEventListener = (type, fn) => {
+    (winListeners[type] ||= []).push(fn);
+  };
+  env.sandbox.setTimeout = (fn, ms) => {
+    const t = { fn, at: now + ms, id: nextId++, live: true };
+    timers.push(t);
+    return t.id;
+  };
+  env.sandbox.clearTimeout = (id) => {
+    const t = timers.find((x) => x.id === id);
+    if (t) t.live = false;
+  };
+  let reply = true;
+  env.sandbox.window.flutter_inappwebview = {
+    callHandler(name, ...args) {
+      env.calls.push([name, ...args]);
+      return Promise.resolve(reply);
+    },
+  };
+  const flush = () => new Promise((r) => setImmediate(r));
+  async function advance(ms) {
+    const target = now + ms;
+    for (;;) {
+      await flush();
+      const due = timers
+        .filter((t) => t.live && t.at <= target)
+        .sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      due.live = false;
+      now = due.at;
+      due.fn();
+    }
+    now = target;
+    await flush();
+  }
+
+  run(env, scripts.mouseHold);
+  dispatch(env, 'mousedown', { button: 3 });
+  assert.deepStrictEqual(env.calls, [['onMangaMouseButton', 'Mouse3']],
+    '按下当场回传一次，不带连发标记');
+  await advance(499);
+  assert.strictEqual(env.calls.length, 1, '起步延迟内不连发');
+  await advance(1);
+  assert.deepStrictEqual(env.calls[1], ['onMangaMouseButton', 'Mouse3', true],
+    '起步延迟到点后带 true 回传同一个 token');
+  await advance(33 * 3);
+  assert.strictEqual(env.calls.length, 5, '之后按 33ms 间隔连发');
+  dispatch(env, 'mouseup', { button: 4 });
+  await advance(33);
+  assert.strictEqual(env.calls.length, 6, '别的键松开不影响连发');
+  dispatch(env, 'mouseup', { button: 3 });
+  await advance(1000);
+  assert.strictEqual(env.calls.length, 6, '这颗键松开即停');
+
+  env.calls.length = 0;
+  reply = false;
+  dispatch(env, 'mousedown', { button: 3 });
+  await advance(500);
+  await advance(1000);
+  assert.strictEqual(env.calls.length, 2, 'Dart 回 false（动作不连发）后不再连发');
+
+  env.calls.length = 0;
+  reply = true;
+  dispatch(env, 'mousedown', { button: 3 });
+  await advance(500);
+  for (const fn of winListeners.blur || []) fn({});
+  await advance(1000);
+  assert.strictEqual(env.calls.length, 2, '窗口失焦即停');
+}
+
+// ---- 弹窗动作的键只在有可见弹窗时截获（BUG-5968 续）--------------------
+{
+  const env = makeEnv();
+  run(env, scripts.popupGated);
+  const ctrlEnter = () => key({ key: 'Enter', code: 'Enter', ctrlKey: true });
+
+  let ev = dispatch(env, 'keydown', ctrlEnter());
+  assert.deepStrictEqual(env.calls, [],
+    '开关未定义（新文档 / 弹窗没开）：弹窗键原样留给网页，第三方网站照常收到 Ctrl+Enter');
+  assert.ok(!ev.defaultPrevented, '没截获就不许 preventDefault');
+
+  ev = dispatch(env, 'keydown', key({ key: 's', code: 'KeyS' }));
+  assert.deepStrictEqual(env.calls, [['onWebKeys', 'KeyS']], '恒截获表不受开关影响');
+  assert.ok(ev.defaultPrevented);
+
+  env.calls.length = 0;
+  run(env, scripts.popupVisibleOn);
+  ev = dispatch(env, 'keydown', ctrlEnter());
+  assert.deepStrictEqual(env.calls, [['onWebKeys', 'Ctrl+Enter']],
+    '弹窗可见：弹窗键交回 Dart');
+  assert.ok(ev.defaultPrevented);
+
+  env.calls.length = 0;
+  ev = dispatch(env, 'keydown', { ...ctrlEnter(), target: { tagName: 'textarea' } });
+  assert.deepStrictEqual(env.calls, [], '弹窗可见时输入框里照样放行');
+
+  run(env, scripts.popupVisibleOff);
+  ev = dispatch(env, 'keydown', ctrlEnter());
+  assert.deepStrictEqual(env.calls, [], '弹窗关了：弹窗键又归网页');
+  assert.ok(!ev.defaultPrevented);
+
+  // 重新注入（改键 / 换窗）只换表，不影响开关。
+  run(env, scripts.popupVisibleOn);
+  run(env, scripts.popupGated);
+  dispatch(env, 'keydown', ctrlEnter());
+  assert.deepStrictEqual(env.calls, [['onWebKeys', 'Ctrl+Enter']],
+    '重注键桥不重置文档级开关');
 }
 
 console.log('all assertions passed');

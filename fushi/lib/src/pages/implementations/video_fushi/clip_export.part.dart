@@ -26,7 +26,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     }
     // 互联远端（反馈 6nBmSBj_2W）：host 裁原料段、本机烧字幕，见 [_exportRemoteClipFile]。
     // 其它远端（媒体服务器 / 在线源 / 直链）没有 host 端裁切，仍要求先下载到本机。
-    final String? sourceKey = _clipExportSourceKey();
+    final String? sourceKey = _driver.clipExportSourceKey;
     if (sourceKey == null) {
       _showOsd(
         t.video_clip_export_remote_download_required,
@@ -38,8 +38,8 @@ extension _VideoClipExport on _VideoFushiPageState {
     if (!_clipExportMarking) {
       // 标起点前先问 host 认不认这个端点：老 host 要在用户标完一整段之前就说清楚，
       // 而不是等按下导出才失败。能力位按 host 基址缓存，只有第一次真发请求。
-      if (_isRemote && !await _remoteHostSupportsClipExport()) return;
-      if (!mounted || _clipExportSourceKey() != sourceKey) return;
+      if (!await _driver.confirmClipExportSupported()) return;
+      if (!mounted || _driver.clipExportSourceKey != sourceKey) return;
       final int? positionMs = controller.positionMs;
       if (positionMs == null) {
         _showOsd(
@@ -49,7 +49,7 @@ extension _VideoClipExport on _VideoFushiPageState {
         return;
       }
       _rebuild(() {
-        _clipExportGeneration++;
+        _episodeSlot.cancelTask(VideoEpisodeTaskKind.clipExport);
         _clipExportMarking = true;
         _clipExportStartMs = positionMs;
         _clipExportStartPath = sourceKey;
@@ -83,17 +83,17 @@ extension _VideoClipExport on _VideoFushiPageState {
       return;
     }
 
-    final int generation = _clipExportGeneration;
+    final VideoEpisodeTask generation = _episodeSlot.currentTask(
+      VideoEpisodeTaskKind.clipExport,
+    );
     final int? audioStreamIndex = _clipExportStartAudioStreamIndex;
     final int? audioStreamCount = _clipExportStartAudioStreamCount;
     // 桌面弹「另存为」让用户自选目录/文件名（BUG-917 用户诉求「没法设导出路径」），
     // 移动端落 app 文档目录后走系统分享。dialog 是异步阻塞 UI，返回后需重核
     // mounted / generation（用户可能中途换源）。取消对话框视为放弃本次导出。
     final String defaultName = _clipExportFileName(
-      // 远端没有本机路径：用作品标题当文件名主干（扩展名随后恒换成 .mp4）。
-      inputPath: _isRemote
-          ? '${_effectiveRemoteInfo?.title ?? 'video'}.mp4'
-          : startPath,
+      // 远端没有本机路径：用作品标题当文件名主干（[_VideoPlaybackDriver.clipExportNameSource]）。
+      inputPath: _driver.clipExportNameSource(startPath),
       startMs: startMs,
       endMs: endMs,
     );
@@ -111,8 +111,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       _focusOwnership.reclaim(FocusReclaimCause.overlayClosed);
       return;
     }
-    if (generation != _clipExportGeneration ||
-        _clipExportSourceKey() != startPath) {
+    if (!generation.isCurrent || _driver.clipExportSourceKey != startPath) {
       _rebuild(_clearClipExportState);
       _showOsd(
         t.video_clip_export_source_changed,
@@ -123,24 +122,15 @@ extension _VideoClipExport on _VideoFushiPageState {
     _rebuild(() => _clipExporting = true);
     _showOsd(t.video_clip_exporting, severity: ToastSeverity.info);
 
-    final VideoClipExportResult result = _isRemote
-        ? await _exportRemoteClipFile(
-            controller: controller,
-            startMs: startMs,
-            endMs: endMs,
-            outputPath: outputPath,
-            audioStreamIndex: audioStreamIndex,
-            audioStreamCount: audioStreamCount,
-          )
-        : await _exportClipFile(
-            controller: controller,
-            inputPath: startPath,
-            startMs: startMs,
-            endMs: endMs,
-            outputPath: outputPath,
-            audioStreamIndex: audioStreamIndex,
-            audioStreamCount: audioStreamCount,
-          );
+    final VideoClipExportResult result = await _driver.exportClip(
+      controller: controller,
+      startPath: startPath,
+      startMs: startMs,
+      endMs: endMs,
+      outputPath: outputPath,
+      audioStreamIndex: audioStreamIndex,
+      audioStreamCount: audioStreamCount,
+    );
 
     if (!mounted) {
       // 页面在导出期间被卸载（退视频页 / 换集 / 进退全屏重建）。旧实现在这里把
@@ -160,8 +150,7 @@ extension _VideoClipExport on _VideoFushiPageState {
       }
       return;
     }
-    if (generation != _clipExportGeneration ||
-        _clipExportSourceKey() != startPath) {
+    if (!generation.isCurrent || _driver.clipExportSourceKey != startPath) {
       await _deleteClipOutput(result.outputPath ?? outputPath);
       if (mounted) {
         _rebuild(_clearClipExportState);
@@ -297,7 +286,7 @@ extension _VideoClipExport on _VideoFushiPageState {
     // 尺寸都在这里一次性取好。
     final VideoSubtitleStyle style = _subtitleStyle;
     final Size? area = context.size;
-    final bool respectAssStyle = appModel.videoRespectAssStyle;
+    final bool respectAssStyle = appModel.prefsRepo.videoRespectAssStyle;
 
     return (ClipSubtitleCue cue, ClipFrameSize frame) {
       final double viewportHeight = (area == null || frame.width <= 0)
@@ -370,25 +359,22 @@ extension _VideoClipExport on _VideoFushiPageState {
     subtitleRenderer: _clipExportSubtitleRenderer(),
     // 用户设的视频码率（0 = 跟随源，导出层归一成 null）。在这里取值而不是在
     // 标起点时取：用户常在标完起点、按导出前才去快捷面板改码率。
-    videoBitrateKbps: appModel.videoClipExportVideoBitrateKbps,
+    videoBitrateKbps: appModel.prefsRepo.videoClipExportVideoBitrateKbps,
   );
 
-  /// 片段导出的「源身份」：起点与终点必须落在同一个源上。本机 = 文件路径；互联远端 =
+  /// 远端流片段导出的「源身份」（[_VideoPlaybackDriver.clipExportSourceKey]）：互联远端 =
   /// `host 视频 id + host 集下标`（[_remoteHostVideoTarget]）；其它远端（媒体服务器 /
-  /// 在线源 / 直链，没有 host 端裁切）与无源 → null，入口据此要求先下载到本机。
-  String? _clipExportSourceKey() {
-    if (!_isRemote) return _currentVideoPath;
-    final (InterconnectSyncBackend, String, int)? target =
-        _remoteHostVideoTarget();
+  /// 在线源 / 直链，没有 host 端裁切）→ null，入口据此要求先下载到本机。
+  String? _remoteClipExportSourceKey() {
+    final InterconnectHostVideoTarget? target = _remoteHostVideoTarget();
     if (target == null) return null;
-    final (_, String id, int episode) = target;
-    return 'interconnect:$id#$episode';
+    final (_, String id, HostEpisodeIndex episode) = target;
+    return 'interconnect:$id#${episode.value}';
   }
 
   /// 互联 host 是否支持片段原料端点；不支持 / 探测失败时当场给出原因并返回 false。
   Future<bool> _remoteHostSupportsClipExport() async {
-    final (InterconnectSyncBackend, String, int)? target =
-        _remoteHostVideoTarget();
+    final InterconnectHostVideoTarget? target = _remoteHostVideoTarget();
     if (target == null) return false;
     try {
       if (await target.$1.hostSupportsVideoClipExport()) return true;
@@ -429,17 +415,18 @@ extension _VideoClipExport on _VideoFushiPageState {
     required int? audioStreamIndex,
     required int? audioStreamCount,
   }) async {
-    final (InterconnectSyncBackend, String, int)? target =
-        _remoteHostVideoTarget();
+    final InterconnectHostVideoTarget? target = _remoteHostVideoTarget();
     if (target == null) {
       return const VideoClipExportResult.failure(
         VideoClipExportFailure.inputMissing,
       );
     }
-    final (InterconnectSyncBackend backend, String id, int episode) = target;
-    final Directory tmp = await Directory.systemTemp.createTemp(
-      'fushi_remote_clip',
-    );
+    final (
+      InterconnectSyncBackend backend,
+      String id,
+      HostEpisodeIndex episode,
+    ) = target;
+    final Directory tmp = await createScratchTemp('fushi_remote_clip');
     try {
       final File source = File(p.join(tmp.path, 'source.mp4'));
       try {
@@ -464,7 +451,7 @@ extension _VideoClipExport on _VideoFushiPageState {
           detail: '$e',
         );
       }
-      if (!source.existsSync() || source.lengthSync() == 0) {
+      if (!await source.exists() || await source.length() == 0) {
         return const VideoClipExportResult.failure(
           VideoClipExportFailure.remoteSourceFailed,
         );
@@ -490,7 +477,7 @@ extension _VideoClipExport on _VideoFushiPageState {
   }
 
   void _clearClipExportState() {
-    _clipExportGeneration++;
+    _episodeSlot.cancelTask(VideoEpisodeTaskKind.clipExport);
     _clipExportMarking = false;
     _clipExporting = false;
     _clipExportStartMs = null;
@@ -531,8 +518,9 @@ extension _VideoClipExport on _VideoFushiPageState {
       return _ensureMp4Extension(picked);
     }
     // Android 落外部 app 专属目录（USB / 电脑可直接拿走），iOS 落「文件」App 可见的 Documents。
-    final Directory docs = await AppPaths.userExportsBaseDirectory();
-    final Directory dir = Directory(p.join(docs.path, 'video_clips'));
+    final Directory dir = await AppPaths.areaDirectory(
+      AppStorageArea.videoClips,
+    );
     return p.join(dir.path, defaultName);
   }
 
@@ -592,8 +580,22 @@ extension _VideoClipExport on _VideoFushiPageState {
   ///
   /// 去向由 [VideoScreenshotDestination] 决定：弹对话框（历史行为）/ 进剪贴板 /
   /// 静默写进指定目录。复用 [VideoPlayerController.screenshot]（制卡同源，JPEG）。
+  ///
+  /// 网页档同样走这里：非 DRM 站点的帧由页面 canvas 截（与暂停 OCR 同一条链路）；截不到
+  /// （[VideoPlayerController.canCaptureFrame] 为假：Netflix DRM，或页面里还没有视频）给 OSD
+  /// 说明，不静默吞掉按键（BUG-5417）。
   Future<void> _saveScreenshot({bool withSubtitles = false}) async {
     final VideoPlayerController? controller = _controller;
+    // 网页档截不到帧（「画质优先」档 / 加密站 / 画面还没出来）：说清楚为什么、给出能截的那一档，
+    // 不报一条「截图失败」，也不静默吞键（BUG-5417）。libmpv 恒可截。
+    if (controller != null && !controller.canCaptureFrame) {
+      _showOsd(
+        _driver.frameCaptureUnavailableMessage(
+          t.video_screenshot_web_unsupported,
+        ),
+      );
+      return;
+    }
     final Uint8List? raw = await controller?.screenshot();
     if (raw == null) {
       _showScreenshotFailure('no frame available');
@@ -617,15 +619,16 @@ extension _VideoClipExport on _VideoFushiPageState {
     if (!mounted) return;
 
     final String screenshotName = videoScreenshotBaseName(
-      sourcePathOrTitle: _screenshotSourcePathOrTitle(),
+      sourcePathOrTitle: _driver.screenshotSourcePathOrTitle(),
       positionMs: controller?.positionMs ?? 0,
       extension: extension,
     );
-    switch (appModel.videoScreenshotDestination) {
+    switch (appModel.prefsRepo.videoScreenshotDestination) {
       case VideoScreenshotDestination.clipboard:
         await _copyScreenshotToClipboard(bytes: bytes, extension: extension);
       case VideoScreenshotDestination.directory:
-        final String directory = appModel.videoScreenshotDirectory.trim();
+        final String directory = appModel.prefsRepo.videoScreenshotDirectory
+            .trim();
         if (directory.isEmpty) {
           // 没设过目录就退回对话框而不是静默丢文件：宁可多一次对话框，也不要把图
           // 写到用户不知道的地方。
@@ -730,14 +733,19 @@ extension _VideoClipExport on _VideoFushiPageState {
     required String directory,
     required String screenshotName,
   }) async {
+    String? claimedPath;
     try {
       final Directory dir = Directory(directory);
       if (!await dir.exists()) await dir.create(recursive: true);
-      final String finalPath = uniqueVideoScreenshotPath(
+      // 截图目录可以是用户选的网络盘：重名判定异步、且原子占名（独占新建），连按截图
+      // 两次交错 await 也不会拿到同一个名字互相覆盖。
+      final String finalPath = await uniqueVideoScreenshotPath(
         p.join(directory, screenshotName),
-        exists: (String path) => File(path).existsSync(),
+        claim: claimVideoScreenshotFile,
       );
+      claimedPath = finalPath;
       await File(finalPath).writeAsBytes(bytes);
+      claimedPath = null;
       if (!mounted) return;
       _showOsd(
         t.video_screenshot_saved_to(path: finalPath),
@@ -747,6 +755,13 @@ extension _VideoClipExport on _VideoFushiPageState {
       debugPrint(
         '[VideoFushiPage] screenshot directory write failed: $e\n$stack',
       );
+      // 占下了名字却没写成：删掉那个空壳，别在用户目录里留 0 字节截图。
+      final String? orphan = claimedPath;
+      if (orphan != null) {
+        try {
+          await File(orphan).delete();
+        } catch (_) {}
+      }
       if (mounted) _showScreenshotFailure(e);
     }
   }
@@ -763,10 +778,11 @@ extension _VideoClipExport on _VideoFushiPageState {
     final bool isDesktop =
         Platform.isWindows || Platform.isMacOS || Platform.isLinux;
     try {
-      final Directory tmpDir = await getTemporaryDirectory();
-      final String uniqueName = uniqueVideoScreenshotBaseName(
+      final Directory tmpDir = await AppPaths.sessionTempDirectory();
+      final String uniqueName = await uniqueVideoScreenshotBaseName(
         screenshotName,
-        exists: (String name) => File(p.join(tmpDir.path, name)).existsSync(),
+        claim: (String name) =>
+            claimVideoScreenshotFile(p.join(tmpDir.path, name)),
       );
       tmp = File(p.join(tmpDir.path, uniqueName));
       await tmp.writeAsBytes(bytes);
@@ -778,7 +794,7 @@ extension _VideoClipExport on _VideoFushiPageState {
           allowedExtensions: <String>[extension],
         );
         if (savePath != null) {
-          final String finalPath = _uniqueScreenshotSavePath(
+          final String finalPath = await _uniqueScreenshotSavePath(
             savePath,
             extension: extension,
           );
@@ -816,17 +832,24 @@ extension _VideoClipExport on _VideoFushiPageState {
     }
   }
 
-  String _screenshotSourcePathOrTitle() {
+  /// 截图文件名的来源（[_VideoPlaybackDriver.screenshotSourcePathOrTitle]）：本地片源取
+  /// 文件路径（取文件名主干），没有路径取 [title]；[preferTitle]（网页档：「路径」是观看页
+  /// URL，`watch?v=…` 当文件名没有意义，BUG-5417）时有标题先取标题。
+  String _screenshotSourceOf({
+    required String? title,
+    required bool preferTitle,
+  }) {
+    final String rawTitle = (title ?? '').trim();
+    final String? cleanTitle = rawTitle.isEmpty ? null : rawTitle;
+    if (cleanTitle != null && preferTitle) return cleanTitle;
     final String? currentVideoPath = _currentVideoPath;
     if (currentVideoPath != null && currentVideoPath.trim().isNotEmpty) {
       return currentVideoPath;
     }
-    final String? title = _title ?? widget.remoteInfo?.title;
-    if (title != null && title.trim().isNotEmpty) return title;
-    return 'video';
+    return cleanTitle ?? 'video';
   }
 
-  String _uniqueScreenshotSavePath(
+  Future<String> _uniqueScreenshotSavePath(
     String savePath, {
     String extension = 'jpg',
   }) {
@@ -835,7 +858,7 @@ extension _VideoClipExport on _VideoFushiPageState {
         : savePath;
     return uniqueVideoScreenshotPath(
       desiredPath,
-      exists: (String path) => File(path).existsSync(),
+      claim: claimVideoScreenshotFile,
     );
   }
 

@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/shortcut_scope.dart';
 
 DownloadTaskEntry _task(
   String id, {
@@ -54,16 +55,18 @@ Widget _host(
   double scale = 1,
   String? fontFamily,
 }) => TranslationProvider(
-  child: MaterialApp(
-    theme: ThemeData.dark(useMaterial3: true).copyWith(
-      textTheme: ThemeData.dark().textTheme.apply(fontFamily: fontFamily),
-    ),
-    home: MediaQuery(
-      data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-      child: Scaffold(
-        body: RepaintBoundary(
-          key: const ValueKey<String>('download-browser-capture'),
-          child: DownloadTaskBrowser(tasks: tasks),
+  child: withShortcutScope(
+    MaterialApp(
+      theme: ThemeData.dark(useMaterial3: true).copyWith(
+        textTheme: ThemeData.dark().textTheme.apply(fontFamily: fontFamily),
+      ),
+      home: MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+        child: Scaffold(
+          body: RepaintBoundary(
+            key: const ValueKey<String>('download-browser-capture'),
+            child: DownloadTaskBrowser(tasks: tasks),
+          ),
         ),
       ),
     ),

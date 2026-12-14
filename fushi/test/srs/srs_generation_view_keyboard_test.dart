@@ -10,7 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_generation_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_load_error.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
@@ -53,9 +53,6 @@ Future<void> _pumpApp(
           theme: buildFushiThemeData(
             scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
             textTheme: Typography.material2021().black,
-            designSystem: apple
-                ? FushiDesignSystem.cupertino
-                : FushiDesignSystem.material,
             glass: FushiGlassMaterial.off,
             glassDesign: apple,
           ),
@@ -121,7 +118,6 @@ Future<int> _tabToStart(WidgetTester tester, {int maxSteps = 20}) async {
 SrsGen4MigrationController _controller(FakeGen4Backend b) =>
     SrsGen4MigrationController(
       directory: 'dir',
-      profileUids: () async => <String>['p1'],
       onCommitted: () async {},
       backend: b,
       pollInterval: const Duration(milliseconds: 50),

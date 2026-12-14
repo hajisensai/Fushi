@@ -28,7 +28,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
@@ -353,25 +353,20 @@ class LeaderboardAvatar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
     final String? url = leaderboardMediaUrl(ref, account.avatar);
     final String initial = account.nickname.isEmpty
         ? '?'
         : String.fromCharCodes(account.nickname.runes.take(1));
-    // 无头像时的首字占位：中性底（MD3 surfaceContainerHigh / Apple fill），
-    // 不再是 primaryContainer 彩色圆。
-    final bool glass = isGlassDesign(context);
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    // 无头像时的首字占位：中性底（[FushiRoleColors.placeholderFill]），不再是
+    // primaryContainer 彩色圆。
     final Widget initialText = Text(
       initial,
       style: Theme.of(context).textTheme.titleSmall?.copyWith(
-        color: glass
-            ? appleColorsOf(context).secondaryLabel
-            : colors.onSurfaceVariant,
+        color: FushiRoleColors.of(context).secondaryLabel,
       ),
     );
     final Widget fallback = ColoredBox(
-      color: glass ? appleColorsOf(context).fill : tokens.surfaces.search,
+      color: FushiRoleColors.of(context).placeholderFill,
       // 大头像（大西瓜的球）首字按比例放大：仍是 titleSmall 字阶，只由
       // FittedBox 等比缩放；常规尺寸原样居中。
       child: size > 48
@@ -504,7 +499,10 @@ class _LeaderboardCoverState extends ConsumerState<LeaderboardCover> {
         onTap: () => setState(() => _revealed = true),
         borderRadius: isEinkTheme(context)
             ? tokens.radii.chipRadius
-            : shelfMaterialRadius(material),
+            : ShelfCoverShape.of(
+                context,
+                material,
+              ).radiusFor(Size(width, height)),
         child: box,
       ),
     );

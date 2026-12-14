@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/apkg/srs_anki_package.dart';
@@ -19,12 +20,12 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
 
 import 'apkg_test_support.dart';
 import '../support/srs_sync2_peers.dart';
 import '../support/srs_stats_rows.dart';
 import '../support/srs_test_storage.dart';
-import 'package:fushi_engine/srs/srs_storage.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-000000000001';
 const String kProfile2 = '01928c3e-0000-7000-8000-000000000002';
@@ -355,7 +356,9 @@ void main() {
   late SrsMemoryLocationStore dir;
   late List<String> stored;
 
-  Future<String> storeMedia(String name, Uint8List bytes) async {
+  // 哈希由媒体 worker 算好交来（BUG-5927）：每个导入测试都顺带核对它确实是这份字节的 SHA-1。
+  Future<String> storeMedia(String name, Uint8List bytes, String digest) async {
+    expect(digest, sha1.convert(bytes).toString(), reason: name);
     stored.add(name);
     return 'h_$name';
   }
@@ -711,7 +714,8 @@ void main() {
       pkg,
       zstd: (Uint8List b) => null,
     );
-    expect(p.fushiExt!['format'], 'fushi-ext');
+    expect(fushiExtJsonOf(pkg)['format'], 'fushi-ext');
+    expect(p.fushiExt!.usable, isTrue);
     final SrsAnkiCollection col = await SrsAnkiCollection.open(
       p.collectionBytes,
     );
@@ -766,6 +770,8 @@ void main() {
     expect((await other.note(noteId2))!.noteTypeId, other.lapisNoteTypeId);
     final SrsCardHistory h2 = await other.history(cardId2);
     expect(h2.all.single.id, SrsIds.remappedLog(cardId2, review.id));
+    // 原 ID 随日志落库（BUG-5930）：内核别名层按 remappedLog(卡, 原 ID) 验这条 ID，不再每次收尾整表重算。
+    expect(h2.all.single.extra[srsRemapOfKey], review.id);
     expect((await other.cardRow(cardId2))!.queue, before.queue);
   });
 
@@ -864,12 +870,15 @@ void main() {
       final String cardA = (await a.cardsOfNote(noteId)).single.id;
       t += 60000;
       await a.answer(cardA, 3);
+      final Uint8List exported = await exportAnkiPackage(store: a);
       final SrsAnkiPackage p = SrsAnkiPackage.open(
-        await exportAnkiPackage(store: a),
+        exported,
         zstd: (Uint8List b) => null,
       );
       // 只改 fushi-ext 的日志时刻、不改 revlog：伪造包绕不过 revlog 那道未来守卫。
-      final Map<String, Object?> ext = Map<String, Object?>.of(p.fushiExt!);
+      final Map<String, Object?> ext = Map<String, Object?>.of(
+        fushiExtJsonOf(exported),
+      );
       final List<Object?> logs = List<Object?>.of(
         ext['logs']! as List<Object?>,
       );
@@ -933,7 +942,7 @@ void main() {
     final Uint8List repacked = zipOf(<String, List<int>>{
       'collection.anki21': patched,
       'media': utf8.encode('{}'),
-      'fushi-ext': utf8.encode(jsonEncode(p.fushiExt)),
+      'fushi-ext': utf8.encode(jsonEncode(fushiExtJsonOf(pkg))),
     });
     final SrsImportReport rep = await importInto(s, repacked);
     expect(rep.revlogsVerifiedByExt, 1);
@@ -1056,7 +1065,7 @@ void main() {
     );
   });
 
-  test('新格式没有排程内核：明确报 needsKernel', () async {
+  test('新格式的 zstd 段解不开（坏包）：明确报 corrupt', () async {
     final SrsDbStore s = await openTestStore(
       profileUid: kProfile,
       deviceId: 'a',
@@ -1071,23 +1080,19 @@ void main() {
         isA<SrsImportException>().having(
           (SrsImportException e) => e.code,
           'code',
-          SrsImportException.needsKernel,
+          SrsImportException.corrupt,
         ),
       ),
     );
   });
 
   test('⑦ 新格式（anki21b + protobuf 配置 + zstd 媒体）端到端', () async {
-    final FushiFsrs? lib = FushiFsrs.tryLoad(
-      libraryPath: fushiFsrsPrebuiltPath(),
-    );
+    // 只捕获库路径（String）：解码闭包会被送进后台 isolate，DynamicLibrary 不能跨 isolate，
+    // 所以库在闭包里（isolate 内）按路径加载，不把已加载的 FushiFsrs 捕获进去。
+    final String libraryPath = fushiFsrsPrebuiltPath();
     final Uint8List? probe = await pythonZstd(<int>[1, 2, 3]);
-    if (lib == null || probe == null) {
-      markTestSkipped(
-        'new-format e2e skipped: fushi_fsrs native library '
-        '${lib == null ? 'not found' : 'ok'}, python zstandard '
-        '${probe == null ? 'not found' : 'ok'}',
-      );
+    if (probe == null) {
+      markTestSkipped('new-format e2e skipped: python zstandard not found');
       return;
     }
     final Uint8List collection = buildSqlite((Database db) {
@@ -1208,12 +1213,14 @@ void main() {
       store: s,
       bytes: pkg,
       options: kFullOptions,
-      storeMedia: (String name, Uint8List b) async {
+      storeMedia: (String name, Uint8List b, String _) async {
         mediaBytes.addAll(b);
         return 'h_$name';
       },
-      zstdDecompress: (Uint8List b) =>
-          FfiFsrsEngine.zstdDecompress(b, library: lib),
+      zstdDecompress: (Uint8List b) => FfiFsrsEngine.zstdDecompress(
+        b,
+        library: FushiFsrs.load(libraryPath: libraryPath),
+      ),
     );
     expect(rep.latestFormat, isTrue);
     expect(rep.notesAdded, 1);
@@ -2332,8 +2339,9 @@ void main() {
       expect(lang.fsrs7, isNull);
       expect(lang.desiredRetention, 0.8);
       expect(jp.ownParams, isFalse);
-      // 关 RWKV：步长照搬，≥ 1 天的被截掉并进报告。
-      expect(jp.learnSteps, <double>[1, 10]);
+      // 关 RWKV：步长照搬（只写在 own 的父牌组上，继承的子牌组随它），≥ 1 天的被截掉并进报告。
+      expect(lang.learnSteps, <double>[1, 10]);
+      expect(jp.learnStepsSet, isFalse);
       expect(rep.truncatedSteps, hasLength(1));
       expect(rep.truncatedSteps.single.preset, 'JP preset');
       expect(rep.truncatedSteps.single.removed, <double>[1440]);
@@ -2466,8 +2474,9 @@ void main() {
   group('子牌组参数继承', () {
     /// 子牌组 Lang::JP 改用预设 3：JP preset 的复制品，[edit] 再改它。
     Future<SrsDeckTree> importWithCopiedPreset(
-      void Function(Map<String, Object?> preset) edit,
-    ) async {
+      void Function(Map<String, Object?> preset) edit, {
+      SrsAnkiImportOptions options = kFullOptions,
+    }) async {
       final Map<String, Object?> dconf = legacyDconf();
       final Map<String, Object?> copy =
           jsonDecode(jsonEncode(dconf['2'])) as Map<String, Object?>;
@@ -2496,6 +2505,7 @@ void main() {
           ),
           'media': utf8.encode('{}'),
         }),
+        options: options,
       );
       return s.deckTree();
     }
@@ -2511,6 +2521,36 @@ void main() {
       expect(tree.paramsOwner(jp).id, lang);
       expect(tree[jp]!.newPerDay, 30);
       expect(tree[lang]!.newPerDay, 15);
+    });
+
+    // 步长随参数继承（拍板 design-subdeck-steps-inherit）：步长不同的子牌组要落成「单独设置」才保得住自己的步长；
+    // 相同的继承，步长只写在 own 牌组上。
+    test('关 RWKV 时重学步长不同 → 单独设置，生效的是子牌组自己的步长', () async {
+      final SrsDeckTree tree = await importWithCopiedPreset(
+        (Map<String, Object?> p) =>
+            (p['lapse']! as Map<String, Object?>)['delays'] = <double>[30],
+        options: kFullOptions.copyWith(useRwkv: false),
+      );
+      final String jp = srsImportedDeckId(kProfile, 'Lang::JP');
+      expect(tree[jp]!.ownParams, isTrue);
+      expect(tree.schedulingConfig(jp).relearnStepsMinutes, <double>[30]);
+    });
+
+    test('关 RWKV 时步长相同 → 继承，子牌组上不写步长，生效值来自父牌组', () async {
+      final SrsDeckTree tree = await importWithCopiedPreset(
+        (Map<String, Object?> p) {},
+        options: kFullOptions.copyWith(useRwkv: false),
+      );
+      final String lang = srsImportedDeckId(kProfile, 'Lang');
+      final String jp = srsImportedDeckId(kProfile, 'Lang::JP');
+      expect(tree[jp]!.ownParams, isFalse);
+      expect(tree[jp]!.learnStepsSet, isFalse);
+      expect(tree[jp]!.relearnStepsSet, isFalse);
+      expect(tree[lang]!.learnStepsSet, isTrue);
+      expect(
+        tree.schedulingConfig(jp).learnStepsMinutes,
+        tree.schedulingConfig(lang).learnStepsMinutes,
+      );
     });
 
     test('记忆率不同 → 单独设置', () async {
@@ -2748,6 +2788,45 @@ void main() {
     expect(await s.entityIds(SrsEntityKind.note), hasLength(63));
     expect(rep.notesAdded, 62, reason: 'x59 落库时已存在，不算新增');
     expect(rep.cardsAdded, 5 + 59);
+  });
+
+  test('进度按工作量分段：媒体少、笔记多的包，媒体段不再占掉半条进度（BUG-5926）', () async {
+    final SrsDbStore s = await openTestStore(
+      profileUid: kProfile,
+      deviceId: 'a',
+      now: () => t,
+    );
+    // 夹具 3 条（引用 1～2 个媒体）+ 120 条 Basic 笔记：媒体 2 个、修改记录约 400 条。
+    final Uint8List pkg = customApkg(
+      t,
+      patch: (Database db) => insertNotes(db, <FxNote>[
+        for (int i = 0; i < 120; i++)
+          FxNote(
+            id: ms(2026, 3, 1) + i,
+            guid: 'p$i',
+            mid: kBasic,
+            fields: <String>['w$i', 'm$i'],
+            cards: <FxCard>[FxCard(id: 2000 + i, ord: 0, did: kDeckLang)],
+          ),
+      ]),
+    );
+    final List<double> seen = <double>[];
+    await importAnkiPackage(
+      store: s,
+      bytes: pkg,
+      storeMedia: storeMedia,
+      options: kFullOptions,
+      zstdDecompress: (Uint8List b) => null,
+      onProgress: seen.add,
+    );
+    for (int i = 1; i < seen.length; i++) {
+      expect(seen[i], greaterThanOrEqualTo(seen[i - 1]), reason: '进度不倒退');
+    }
+    expect(seen.last, 1);
+    // 第一个笔记段回调在第 50 条笔记：以前媒体段固定占到 0.5，这里只剩约 0.42（50 / 123 条笔记的工作量）。
+    final double firstNotes = seen.firstWhere((double p) => p > 0.03);
+    expect(firstNotes, lessThan(0.5));
+    expect(firstNotes, greaterThan(0.3));
   });
 
   test('Lapis 牌组迁移改名成 Fushi Card 后再迁移：认回改名的牌组，不另建 Lapis、卡不拆走', () async {

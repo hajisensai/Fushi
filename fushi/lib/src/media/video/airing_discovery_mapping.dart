@@ -21,13 +21,11 @@ VideoMetadataMediaKind mediaKindFromAniListFormat(String? format) =>
     ? VideoMetadataMediaKind.movie
     : VideoMetadataMediaKind.tv;
 
-/// 合成发现条目。identity 与发现页 AniList 适配器同口径（providerId
+/// AniList 作品 → 发现身份。与发现页 AniList 适配器同口径（providerId
 /// `anilist` + mediaId = AniList id），因此详情页的 loadDetails 补全、订阅 /
-/// 在库状态匹配（`_discoveryIdentityMatches`）都直接可用。
-VideoDiscoveryItem discoveryItemFromAiringEpisode(
-  AniListAiringEpisode episode,
-) {
-  final AniListMedia media = episode.media;
+/// 在库状态匹配（`_discoveryIdentityMatches`）都直接可用。日历条目与「番剧下载」
+/// 对话框入队都经这一个映射，任务 / 订阅行的身份字段口径一致。
+VideoMediaReference videoMediaReferenceFromAniList(AniListMedia media) {
   // 与发现页 AniList 适配器同口径：日文原名作标题，罗马字 / 英文进 aliases
   // （资源 / 字幕搜索靠 aliases 里的罗马字命中）。
   final String title = media.nativeFirstTitle;
@@ -39,27 +37,30 @@ VideoDiscoveryItem discoveryItemFromAiringEpisode(
     ])
       if (alias != null && alias.trim().isNotEmpty && alias != title) alias,
   ];
-  return VideoDiscoveryItem(
-    reference: VideoMediaReference(
-      providerId: 'anilist',
-      mediaId: '${episode.mediaId}',
-      mediaKind: mediaKindFromAniListFormat(media.format),
-      discoveryCategory: VideoDiscoveryCategory.anime,
-      title: title,
-      aliases: aliases,
-      year: media.seasonYear,
-      anilistId: episode.mediaId,
-      externalIds: <String, String>{'anilist': '${episode.mediaId}'},
-    ),
-    posterUrl: media.coverUrl,
+  return VideoMediaReference(
+    providerId: 'anilist',
+    mediaId: '${media.id}',
+    mediaKind: mediaKindFromAniListFormat(media.format),
+    discoveryCategory: VideoDiscoveryCategory.anime,
+    title: title,
+    aliases: aliases,
+    year: media.seasonYear,
+    anilistId: media.id,
+    externalIds: <String, String>{'anilist': '${media.id}'},
   );
 }
 
+/// 合成发现条目（身份见 [videoMediaReferenceFromAniList]）。
+VideoDiscoveryItem discoveryItemFromAiringEpisode(
+  AniListAiringEpisode episode,
+) => VideoDiscoveryItem(
+  reference: videoMediaReferenceFromAniList(episode.media),
+  posterUrl: episode.media.coverUrl,
+);
+
 /// 发现页订阅行（`video_download_subscriptions`）→ AniList id；拿不到 = null。
 ///
-/// 日历的「相关」集合要认这张表：从日历点进发现详情页订阅，写的就是它，
-/// 只读旧版 `AnimeDownloadSubscriptionStore` 会让刚订阅的番在日历里「不相关」。
-/// 先认 identity_json 里的 anilistId（任何元数据源都可能带上），再认
+/// 日历的「相关」集合与首页「已更新未看」行都按它把订阅对到 AniList 作品。先认 identity_json 里的 anilistId（任何元数据源都可能带上），再认
 /// metadata_provider 本身就是 anilist 的 external_id；Bangumi / TMDB 的 id
 /// 不是 AniList id，绝不能拿来当 mediaId_in 查。
 int? anilistIdOfVideoDownloadSubscription(VideoDownloadSubscriptionRow row) {

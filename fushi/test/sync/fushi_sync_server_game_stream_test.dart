@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
+import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import '../support/app_host_test_assembly.dart';
 
 /// 自签一张 127.0.0.1 的证书，让被测 server 真的跑在 HTTPS 上。
 SecurityContext _selfSignedContext() {
@@ -34,14 +36,16 @@ void main() {
       );
       final FushiRemoteGameStreamService service =
           FushiRemoteGameStreamService();
-      final FushiSyncServer server = FushiSyncServer(
+      final FushiSyncServer server = partialSyncServer(
         syncDataDir: root.path,
         port: 0,
         token: 'shared',
         // 串流端点强制 HTTPS（见下一条用例），所以这条也得跑在 TLS 上。
         securityContext: _selfSignedContext(),
         gameStreamService: service,
-      )..pairedPeerTokensProvider = (() async => <String>{'phone', 'tablet'});
+
+        pairedPeerTokensProvider: (() async => <String>{'phone', 'tablet'}),
+      );
       final http.Client client = _selfSignedTrustingClient();
       addTearDown(() async {
         client.close();
@@ -75,7 +79,11 @@ void main() {
         <String, Object?>{},
       );
       expect(sharedToken.statusCode, 403);
-      expect(_code(sharedToken), 'unauthorized_peer');
+      // Admission refusals come from the route table in the shared format.
+      expect(
+        InterconnectDenial.parseBody(sharedToken.body),
+        InterconnectDenial.pairedPeerRequired,
+      );
       // No library attached (not Windows / Games module off at start): the
       // receiver must be told that, not that the host is outdated.
       final http.Response library = await post(
@@ -113,13 +121,15 @@ void main() {
       'stream_plain_',
     );
     final FushiRemoteGameStreamService service = FushiRemoteGameStreamService();
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: root.path,
       port: 0,
       token: 'shared',
       // securityContext 为 null = 明文 HTTP，本仓存量用户的默认形态。
       gameStreamService: service,
-    )..pairedPeerTokensProvider = (() async => <String>{'phone'});
+
+      pairedPeerTokensProvider: (() async => <String>{'phone'}),
+    );
     final http.Client client = http.Client();
     addTearDown(() async {
       client.close();
@@ -162,7 +172,11 @@ void main() {
         reason: '$suffix 在明文 HTTP 上必须拒绝（WebRTC 的信任链就在这条信令上）',
       );
       expect(res.body, contains('HTTPS'), reason: '$suffix 的拒绝理由要说清是 HTTPS');
-      expect(_code(res), 'https_required', reason: suffix);
+      expect(
+        InterconnectDenial.parseBody(res.body),
+        InterconnectDenial.httpsRequired,
+        reason: suffix,
+      );
     }
     // 明文下没有任何一条请求能建立会话。
     expect(service.sessions.single.sessionId, sessionId);
@@ -170,7 +184,7 @@ void main() {
 
   test('a server without the game-stream service says it is off', () async {
     final Directory root = await Directory.systemTemp.createTemp('stream_off_');
-    final FushiSyncServer server = FushiSyncServer(
+    final FushiSyncServer server = partialSyncServer(
       syncDataDir: root.path,
       port: 0,
       token: 'shared',
@@ -192,6 +206,9 @@ void main() {
       body: '{}',
     );
     expect(res.statusCode, 404);
-    expect(_code(res), 'game_stream_off');
+    expect(
+      InterconnectDenial.parseBody(res.body),
+      InterconnectDenial.notAvailable,
+    );
   });
 }

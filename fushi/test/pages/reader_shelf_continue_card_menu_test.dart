@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -22,6 +23,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/shell_layout.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 class _RecordingAppModel extends AppModel {
   _RecordingAppModel() : super(testPlatformServices());
@@ -110,7 +113,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -140,6 +143,7 @@ void main() {
   Widget buildApp() => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),
@@ -149,11 +153,13 @@ void main() {
       selectedTagIdsProvider.overrideWith((ref) => const <int>{}),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
+            ),
           ),
         ),
       ),
@@ -168,11 +174,6 @@ void main() {
     await tester.pumpWidget(buildApp());
     await tester.pumpAndSettle();
   }
-
-  /// 继续卡按封面取色（`CoverColorSchemeCache` 带 10 s 超时计时器）：推过超时再
-  /// 收尾，免得计时器挂到 widget 树卸载之后。
-  Future<void> drainCoverTint(WidgetTester tester) =>
-      tester.pump(const Duration(seconds: 11));
 
   /// 右键 [card]，断言弹出的是书条目菜单（菜单里的「详情」），点卡本身不开书。
   Future<void> expectBookMenuOnRightClick(
@@ -196,7 +197,6 @@ void main() {
       reason: '右键继续卡要弹出与书架书卡同一个书条目菜单',
     );
     expect(appModel.opened, isEmpty);
-    await drainCoverTint(tester);
   }
 
   testWidgets('继续阅读主卡：右键弹出书条目菜单', (WidgetTester tester) async {
@@ -234,6 +234,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(t.book_detail_open_action), findsOneWidget);
     expect(appModel.opened, isEmpty);
-    await drainCoverTint(tester);
   });
 }

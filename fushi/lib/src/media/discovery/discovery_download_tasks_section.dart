@@ -48,7 +48,7 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
   /// Parent owns unified filtering, sorting and grouping, including empty queues.
   final DownloadTasksBuilder? tasksBuilder;
 
-  /// 测试注入队列（null = 取 [AppModel.discoveryDownloadQueue]）。
+  /// 测试注入队列（null = 取 [DiscoveryHost.discoveryDownloadQueue]）。
   final DiscoveryDownloadQueue? queueOverride;
 
   /// 测试注入文件管理器调用（null = [revealInFileManager]）。
@@ -385,15 +385,19 @@ class DiscoveryDownloadTasksSection extends ConsumerWidget {
   /// widget 测试 / AppModel 桩渲染，空的可选任务区不该在这个窗口里去拉组装点。
   /// app 持有的直链队列；库没就绪时为 null。
   static DiscoveryDownloadQueue? appQueue(AppModel appModel) {
-    return appModel.isDatabaseReady ? appModel.discoveryDownloadQueue : null;
+    return appModel.isDatabaseReady
+        ? appModel.discoveryHost.discoveryDownloadQueue
+        : null;
   }
 
   /// 外部来源判据与发现页结果行同一个（[isExternalDiscoverySource]）。
   static bool Function(String sourceId) externalSourceResolver(
     AppModel appModel,
   ) {
-    return (String sourceId) =>
-        isExternalDiscoverySource(appModel.mediaDiscoveryService, sourceId);
+    return (String sourceId) => isExternalDiscoverySource(
+      appModel.discoveryHost.mediaDiscoveryService,
+      sourceId,
+    );
   }
 
   /// 手动重试可用的任务（与 [DiscoveryDownloadQueue.retry] 的受理条件同口径）。

@@ -700,7 +700,7 @@ void main() {
       expect(span.first.text, '一句');
     });
 
-    test('drops cross-file cues, keeps only first hit file', () {
+    test('cross-file selection → empty span (never drops half the audio)', () {
       final List<AudioCue> cues = <AudioCue>[
         _cue(
           startMs: 1000,
@@ -715,7 +715,7 @@ void main() {
           textFragmentId: _frag(0, 10, 20),
         )..audioFileIndex = 1,
       ];
-      // 两句都在 section 0 的选区 [0,20)，但属不同文件 → 只保留第一命中文件（file 0）。
+      // 两句都在 section 0 的选区 [0,20)，但属不同文件 → 整体拒绝，不只留 file 0。
       final List<AudioCue> span = miningSentenceCueSpan(
         cues: cues,
         cue: cues[0],
@@ -724,8 +724,7 @@ void main() {
         sentenceNormCharOffset: 0,
         sentenceNormCharLength: 20,
       );
-      expect(span.length, 1);
-      expect(span.first.audioFileIndex, 0);
+      expect(span, isEmpty);
     });
 
     test('empty cues → empty span', () {

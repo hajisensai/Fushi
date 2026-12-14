@@ -145,6 +145,16 @@ void main() {
       search.download(old),
       throwsA(remoteError(404, 'subtitle_candidate_missing')),
     );
+    // 页面重开（新实例，等同 app 重启后的空表）：手机手里的旧 id 查不到，不会落到
+    // 新检索里恰好同号的另一份字幕上（旧实现按 `<检索代次>.<序号>` 发号，两个实例的
+    // 第一次检索都发 `1.0`）。
+    final RemoteOnlineSubtitleSearch reopened = create();
+    final String fresh = (await reopened.search(context)).candidates.first.id;
+    expect(fresh, isNot(old));
+    await expectLater(
+      reopened.download(old),
+      throwsA(remoteError(404, 'subtitle_candidate_missing')),
+    );
     final String id = (await search.search(context)).candidates.first.id;
     provider.failDownload = true;
     await expectLater(

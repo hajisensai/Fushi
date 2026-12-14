@@ -24,6 +24,14 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/library_scanner.dart';
+import 'package:fushi_cli/cli_output.dart'
+    show
+        CommandIo,
+        kExitFailure,
+        kExitNoInput,
+        kExitOk,
+        kExitUnavailable,
+        kExitUsage;
 import 'package:fushi_server/src/commands/video_cli_support.dart';
 import 'package:fushi_server/src/commands/video_commands.dart';
 import 'package:fushi_server/src/server_runtime.dart';
@@ -78,9 +86,11 @@ void main() {
 
   Future<T> withRt<T>(Future<T> Function(ServerRuntime rt) body) async {
     late T value;
-    await withServerRuntime(config, false, (ServerRuntime rt) async {
+    await withServerRuntime(config, false, io: const CommandIo(), (
+      ServerRuntime rt,
+    ) async {
       value = await body(rt);
-      return 0;
+      return kExitOk;
     });
     return value;
   }
@@ -106,7 +116,7 @@ void main() {
       final StringBuffer out = StringBuffer();
       final int code = await videoHash(
         _parse(<String>['hash', file.path, '--json']),
-        io: CliIo(out: out, err: StringBuffer(), json: true),
+        io: CommandIo(out: out, err: StringBuffer(), json: true),
         deps: const VideoDeps(),
       );
       expect(code, kExitOk);
@@ -157,7 +167,7 @@ void main() {
         (ServerRuntime rt) => videoIdentify(
           _parse(<String>['identify', file.path, '--json']),
           rt: rt,
-          io: CliIo(out: out, err: StringBuffer(), json: true),
+          io: CommandIo(out: out, err: StringBuffer(), json: true),
           deps: VideoDeps(
             environment: const <String, String>{},
             identityServiceFactory: (AnidbUdpConfig c, FushiDatabase db) {
@@ -182,7 +192,7 @@ void main() {
         (ServerRuntime rt) => videoIdentify(
           _parse(<String>['identify', file.path, '--json']),
           rt: rt,
-          io: CliIo(out: out, err: StringBuffer(), json: true),
+          io: CommandIo(out: out, err: StringBuffer(), json: true),
           deps: VideoDeps(
             environment: const <String, String>{
               kAniDbUsernameEnv: 'someuser',
@@ -250,7 +260,7 @@ void main() {
         (ServerRuntime rt) => runVideoCommand(
           sub,
           rt: rt,
-          io: CliIo(
+          io: CommandIo(
             out: out,
             err: StringBuffer(),
             json: args.contains('--json'),
@@ -434,7 +444,7 @@ void main() {
     Future<int> clip(List<String> args, {VideoDeps deps = const VideoDeps()}) =>
         videoClip(
           _parse(args),
-          io: CliIo(out: StringBuffer(), err: StringBuffer()),
+          io: CommandIo(out: StringBuffer(), err: StringBuffer()),
           deps: deps,
         );
 
@@ -569,7 +579,7 @@ void main() {
             srt.path,
             '--json',
           ]),
-          io: CliIo(out: json, err: StringBuffer(), json: true),
+          io: CommandIo(out: json, err: StringBuffer(), json: true),
           deps: const VideoDeps(),
         );
         expect(code, kExitOk, reason: json.toString());
@@ -630,7 +640,7 @@ void main() {
       final StringBuffer out = StringBuffer();
       final int code = await videoProbeBluray(
         _parse(<String>['probe-bluray', root, '--json']),
-        io: CliIo(out: out, err: StringBuffer(), json: true),
+        io: CommandIo(out: out, err: StringBuffer(), json: true),
       );
       expect(code, kExitOk, reason: out.toString());
       final Map<String, Object?> json =
@@ -654,7 +664,7 @@ void main() {
     });
 
     test('不是盘目录 / 目录不存在 → 66；缺参数 64', () async {
-      final CliIo io = CliIo(out: StringBuffer(), err: StringBuffer());
+      final CommandIo io = CommandIo(out: StringBuffer(), err: StringBuffer());
       expect(
         await videoProbeBluray(
           _parse(<String>['probe-bluray', temp.path]),

@@ -76,16 +76,37 @@ class _RecordingAnki extends BaseAnkiRepository {
 
 /// [_target] 非 null 时把挖词目标钉死（本机链与替对端链都读它）；null = 照常读偏好（含作品会话）。
 class _TargetAppModel extends AppModel {
-  _TargetAppModel(super.platformServices, this._target);
+  _TargetAppModel(super.platformServices, this._target, this._db);
 
   final SrsMiningTarget? _target;
 
+  /// 制卡按主库里的配置 / 组合解析落哪份复习库（组合阶段 4，`srs_library_resolver.dart`）。
+  final FushiDatabase _db;
+
   @override
-  SrsMiningTarget get srsMiningTarget => _target ?? super.srsMiningTarget;
+  FushiDatabase get database => _db;
 
   @override
   SrsMiningTarget get hostSrsMiningTarget =>
       _target ?? super.hostSrsMiningTarget;
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TargetAppModelPrefs
+            ? prefsRepo
+            : _TargetAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TargetAppModel] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _TargetAppModelPrefs extends PreferencesRepository {
+  _TargetAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TargetAppModel _app;
+
+  @override
+  SrsMiningTarget get srsMiningTarget => _app._target ?? super.srsMiningTarget;
 }
 
 Map<String, String> _fields(String expression, String reading) =>
@@ -107,6 +128,11 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_host_mining_');
     (db, store) = await openSrsTestStore();
+    // 激活配置就是复习副本那份（还没迁成组合格式：复习库 = 激活配置自己的 uid）。
+    await db.customStatement(
+      'INSERT INTO profiles (id, name, uid, created_at, updated_at) '
+      "VALUES (1, 'Default', '$kSrsTestProfile', 0, 0)",
+    );
     media = SrsMediaStore(Directory('${tmp.path}/srs_media/$kSrsTestProfile'));
     anki = _RecordingAnki();
     prefs = PreferencesRepository(db);
@@ -133,6 +159,7 @@ void main() {
           (Ref ref) => _TargetAppModel(
             fakePlatformServices(createAnkiRepository: () => anki),
             target,
+            db,
           ),
         ),
         srsModuleEnabledProvider.overrideWithValue(srsEnabled),
@@ -173,7 +200,7 @@ void main() {
       final FushiRemoteMiningService service = wiredAppModel(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
-      ).createRemoteMiningService();
+      ).syncHost.createRemoteMiningService();
 
       final RemoteMineResult out = await service.mineEntry(
         fields: _fields('雪', 'ゆき'),
@@ -191,7 +218,7 @@ void main() {
       final FushiRemoteMiningService service = wiredAppModel(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
-      ).createRemoteMiningService();
+      ).syncHost.createRemoteMiningService();
 
       final RemoteMineResult out = await service.mineForwarded(
         forwarded('雨', 'あめ'),
@@ -221,7 +248,8 @@ void main() {
         srsEnabled: true,
         target: SrsMiningTarget.srs,
       );
-      final FushiRemoteMiningService service = app.createRemoteMiningService();
+      final FushiRemoteMiningService service = app.syncHost
+          .createRemoteMiningService();
       final String sourceId = CardSourceLink.newSourceId();
       final RemoteMineResult out = await service.mineForwarded(
         ForwardedMinePayload(
@@ -246,7 +274,8 @@ void main() {
       expect(anki.duplicateChecks, 0);
 
       final FushiRemoteSourceNoteService notes =
-          app.createRemoteLookupService() as FushiRemoteSourceNoteService;
+          app.syncHost.createRemoteLookupService()
+              as FushiRemoteSourceNoteService;
       final AnkiSourceNote? note = await notes.readSourceNote(sourceId);
       expect(note, isNotNull, reason: '对端制进主机复习的卡，回到出处时从复习读');
       expect(note!.sourceId, sourceId);
@@ -262,7 +291,7 @@ void main() {
       final FushiGameStreamMiningAdapter adapter = wiredAppModel(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
-      ).createGameStreamMiningAdapter();
+      ).syncHost.createGameStreamMiningAdapter();
 
       final MineOutcome out = await adapter.repository().mineEntry(
         rawPayloadJson: jsonEncode(_fields('霧', 'きり')),
@@ -307,13 +336,17 @@ void main() {
     }
 
     test('激活配置 = 复习、书的配置 = Anki：对端转发的卡仍落主机复习', () async {
-      await prefs.setSrsMiningTarget(SrsMiningTarget.srs.wire);
+      await prefs.setSrsMiningTarget(SrsMiningTarget.srs);
       final AppModel app = wiredAppModel(srsEnabled: true, target: null);
       openBoundWork(SrsMiningTarget.anki);
-      expect(app.srsMiningTarget, SrsMiningTarget.anki, reason: '本机制卡跟着书走');
+      expect(
+        app.prefsRepo.srsMiningTarget,
+        SrsMiningTarget.anki,
+        reason: '本机制卡跟着书走',
+      );
       expect(app.hostSrsMiningTarget, SrsMiningTarget.srs);
 
-      final RemoteMineResult out = await app
+      final RemoteMineResult out = await app.syncHost
           .createRemoteMiningService()
           .mineForwarded(forwarded('雪', 'ゆき'));
 
@@ -323,13 +356,13 @@ void main() {
     });
 
     test('激活配置 = Anki、书的配置 = 复习：对端转发的卡仍写主机 Anki', () async {
-      await prefs.setSrsMiningTarget(SrsMiningTarget.anki.wire);
+      await prefs.setSrsMiningTarget(SrsMiningTarget.anki);
       final AppModel app = wiredAppModel(srsEnabled: true, target: null);
       openBoundWork(SrsMiningTarget.srs);
-      expect(app.srsMiningTarget, SrsMiningTarget.srs);
+      expect(app.prefsRepo.srsMiningTarget, SrsMiningTarget.srs);
       expect(app.hostMiningAnkiRepository, same(anki), reason: '链上没有复习层');
 
-      final RemoteMineResult out = await app
+      final RemoteMineResult out = await app.syncHost
           .createRemoteMiningService()
           .mineForwarded(forwarded('雨', 'あめ'));
 
@@ -354,11 +387,11 @@ void main() {
         );
         expect(app.hostMiningAnkiRepository, same(anki), reason: '裸本机后端');
         expect(
-          app.createGameStreamMiningAdapter().repository(),
+          app.syncHost.createGameStreamMiningAdapter().repository(),
           same(anki),
           reason: '游戏串流卡与互联转发同走主机制卡仓库',
         );
-        final FushiRemoteMiningService service = app
+        final FushiRemoteMiningService service = app.syncHost
             .createRemoteMiningService();
 
         final RemoteMineResult a = await service.mineEntry(

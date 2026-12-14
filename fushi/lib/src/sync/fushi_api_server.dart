@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/lookup/lookup_word_audio_entries.dart'
+    show LookupWordAudioEntries;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:shelf/shelf.dart' as shelf;
@@ -168,7 +170,7 @@ class FushiApiServer {
     FushiRemoteMiningService? miningService,
     FushiRemoteHistoryService? historyService,
     RemoteThemeColorsProvider? themeColorsProvider,
-    List<String> Function()? audioSourcesProvider,
+    LookupWordAudioEntries Function()? audioSourcesProvider,
     bool Function()? autoReadOnLookupProvider,
     bool Function()? dictionaryUnifiedStyleProvider,
     String? Function()? extensionBuildProvider,
@@ -235,7 +237,7 @@ class FushiApiServer {
   // 扩展显式要求的明暗（请求体 `colorScheme`），null = 跟随 app 当前明暗。
   final RemoteThemeColorsProvider? _themeColorsProvider;
   // 单词音频：当前 app 已启用的音频源供给器，随查词响应下发给扩展弹窗。
-  final List<String> Function()? _audioSourcesProvider;
+  final LookupWordAudioEntries Function()? _audioSourcesProvider;
 
   /// 查词后自动朗读偏好（`autoReadOnLookup`）：随查词响应下发给浏览器扩展，让扩展弹窗
   /// 与 app 内/app 外三个表面用同一个开关自动发音。
@@ -539,7 +541,12 @@ class FushiApiServer {
       if (method != 'GET' && method != 'HEAD') {
         return shelf.Response(405, body: 'Method Not Allowed');
       }
-      return _lookupRoutes.handleAudioFile(request, headOnly: method == 'HEAD');
+      // 门是 `?id=` 里不可猜的短时 id（共享的 [RemoteLookupRoutes.admitAudioFile]），没过回 404。
+      final RemoteAudioToken? token = await _lookupRoutes.admitAudioFile(
+        request,
+      );
+      if (token == null) return shelf.Response.notFound('Not found');
+      return _lookupRoutes.serveAudioFile(token, headOnly: method == 'HEAD');
     }
     // 「试一试」页同样是裸 GET/HEAD（用户从 app 点开、浏览器直接访问）→ 405 门之前处理。
     if (path == kBrowserExtensionTestPagePath) {
@@ -640,6 +647,18 @@ class FushiApiServer {
           mining: services.mining,
         );
 
+  /// 本服务器没有端点表：「制卡此刻接没接」（[RemoteLookupRoutes.mining]）只在这里判一遍，接了才把
+  /// service 交给共享正文（[RemoteLookupRoutes] 的正文只收非空 service，不再自己判）。回包是扩展协议
+  /// 既有的 404 文本。查词 service 在本服务器恒在（构造参数必填），没有「没接」这一态。
+  static Future<shelf.Response> _miningOr404(
+    RemoteLookupRoutes routes,
+    Future<shelf.Response> Function(FushiRemoteMiningService service) body,
+  ) async {
+    final FushiRemoteMiningService? service = routes.mining;
+    if (service == null) return shelf.Response.notFound('Mining off');
+    return body(service);
+  }
+
   /// 反馈 biLEesNqWb：`/api/extension/profiles` → `{profiles:[{id,name}], activeProfileId}`。
   Future<shelf.Response> _handleExtensionProfiles() async {
     final ExtensionProfileApi? api = _profileApi;
@@ -670,19 +689,30 @@ class FushiApiServer {
       case '/api/lookup/dictionary':
         return _handleDictionaryLookup(request, services);
       case '/api/lookup/audio':
-        return _routesFor(services).handleAudioLookup(request);
+        return _routesFor(services).audioLookup(request, services.lookup);
       case '/api/lookup/audio/list':
-        return _routesFor(services).handleAudioList(request);
+        return _routesFor(services).audioList(request, services.lookup);
       case '/api/mine':
-        return _routesFor(
-          services,
-        ).handleMine(request, onMined: _reportMineStudyActivity);
+        return _miningOr404(
+          _routesFor(services),
+          (FushiRemoteMiningService service) => _routesFor(
+            services,
+          ).mine(request, service, onMined: _reportMineStudyActivity),
+        );
       case '/api/mine/forward':
-        return _lookupRoutes.handleMineForward(request);
+        return _miningOr404(
+          _lookupRoutes,
+          (FushiRemoteMiningService service) =>
+              _lookupRoutes.mineForward(request, service),
+        );
       case '/api/anki/note-type/read':
       case '/api/anki/note-type/styling':
       case '/api/anki/note-type/templates':
-        return _lookupRoutes.handleAnkiNoteType(request, path);
+        return _miningOr404(
+          _lookupRoutes,
+          (FushiRemoteMiningService service) =>
+              _lookupRoutes.ankiNoteType(request, service, path),
+        );
       case '/api/duplicate':
         return _routesFor(services).handleDuplicate(request);
       // Issue #1409：弹窗 ↗「在 Anki 中打开」（与 app 内 openInAnki 桥同一 repo 方法）。
@@ -921,7 +951,11 @@ class FushiApiServer {
           history: _history,
           popupTiming: popupTiming,
           themeColorsProvider: services.themeColorsProvider,
-          audioSourcesProvider: services.audioSourcesProvider,
+          audioSourcesProvider: switch (services.audioSourcesProvider) {
+            final LookupWordAudioEntries Function() entries =>
+              () => entries().entries,
+            null => null,
+          },
           autoReadOnLookupProvider: services.autoReadOnLookupProvider,
           dictionaryUnifiedStyleProvider:
               services.dictionaryUnifiedStyleProvider,

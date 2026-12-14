@@ -100,7 +100,7 @@ String resolveCtlVideoSubtitleSource(
 }
 
 Map<String, Object?> ctlVideoJobJson(VideoRemoteJob job) => <String, Object?>{
-  'id': job.id,
+  'id': job.id.value,
   'kind': job.kind.name,
   'status': job.status.name,
   'phase': job.phase,

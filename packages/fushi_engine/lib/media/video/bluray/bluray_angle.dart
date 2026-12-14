@@ -18,6 +18,7 @@
 // `readBlurayMemberPlaylist`（`bluray_source.dart`），它按角度换片段；「背后真实存在
 // 的文件」走 [blurayMemberBackingPlaylistPath]。
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/media/video/bluray/bluray_episode.dart'
     show blurayEpisodeBackingPlaylistPath;
 import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart';
@@ -57,14 +58,18 @@ BlurayAngleRef? parseBlurayAnglePath(String path) {
 
 /// 成员路径 [memberPath] 按角度下标 [angleIndex]（0 起）读的抽取路径：角度 0 就是
 /// [memberPath] 本身；1～8 得到角度成员路径。[memberPath] 已带角度时先去掉再按新角度
-/// 拼。角度越界抛 [RangeError]。
+/// 拼。角度越界、不是 .mpls 成员都是调用方违约，抛 [ContractError]。
 String blurayAnglePath(String memberPath, int angleIndex) {
   if (angleIndex < 0 || angleIndex >= kBlurayMaxAngles) {
-    throw RangeError.range(angleIndex, 0, kBlurayMaxAngles - 1, 'angleIndex');
+    throw ContractError.value(
+      angleIndex,
+      'angleIndex',
+      'must be in 0..${kBlurayMaxAngles - 1}',
+    );
   }
   final String base = blurayAngleBaseMemberPath(memberPath);
   if (!base.toLowerCase().endsWith('.mpls')) {
-    throw ArgumentError.value(memberPath, 'memberPath', 'not a .mpls member');
+    throw ContractError.value(memberPath, 'memberPath', 'not a .mpls member');
   }
   if (angleIndex == 0) return base;
   final int dot = base.length - 5; // '.mpls'

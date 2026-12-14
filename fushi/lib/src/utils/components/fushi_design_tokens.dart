@@ -275,13 +275,24 @@ class FushiSurfaceColors {
 /// FushiCard 的真实外圆角（拖拽浮层 / 预览框要与卡片同形时用它，别用
 /// [FushiRadii.cardRadius]——那是小件档 12，和卡片实际圆角对不上）：
 /// MD3 = [kFushiMd3CardRadius]（M3E 卡档 20）；Apple = inset grouped 分组圆角
-/// （[FushiAppleMetrics.groupBorderRadius]，iOS 24 / 桌面 12）。
+/// （[FushiAppleMetrics.groupBorderRadius]，iOS 26 / macOS 10，再乘 macOS 档缩放）。
 BorderRadius fushiCardBorderRadius(BuildContext context) {
   if (isGlassDesign(context)) {
     return FushiAppleMetrics.of(context).groupBorderRadius;
   }
   return const BorderRadius.all(Radius.circular(kFushiMd3CardRadius));
 }
+
+/// 概览 / 主视觉卡（hero）的圆角：MD3 是 M3E extra-large 28（与普通卡片 20 拉开层级）；
+/// Apple 与其它卡片同一分组圆角（[fushiCardBorderRadius]）。
+BorderRadius fushiHeroCardBorderRadius(BuildContext context) {
+  if (isGlassDesign(context)) return fushiCardBorderRadius(context);
+  return const BorderRadius.all(Radius.circular(28));
+}
+
+/// 弹层 / 面板里内嵌的独立白底卡（配对二维码卡）的圆角：M3E 卡档 20；Apple 16。
+double fushiInsetCardRadius(BuildContext context) =>
+    isGlassDesign(context) ? 16 : kFushiMd3CardRadius;
 
 class FushiTypeRoles {
   const FushiTypeRoles({
@@ -776,3 +787,10 @@ TextTheme fushiTextThemeFromRoles(List<FushiTypeSpec> r, TextStyle base) =>
       labelMedium: r[13].applyTo(base),
       labelSmall: r[14].applyTo(base),
     );
+
+/// 设置面板里的效果预览框（滤镜 / 配色示意图）圆角：Apple 14（分组行内的小预览）；
+/// M3E 走卡档 20（[kFushiMd3CardRadius]）。
+BorderRadius fushiPreviewBorderRadius(BuildContext context) =>
+    isGlassDesign(context)
+    ? const BorderRadius.all(Radius.circular(14))
+    : const BorderRadius.all(Radius.circular(kFushiMd3CardRadius));

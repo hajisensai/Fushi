@@ -149,7 +149,7 @@ void main() {
       importAnkiPackage(
         store: s,
         bytes: bytes,
-        storeMedia: (String n, Uint8List b) async => 'h_$n',
+        storeMedia: (String n, Uint8List b, String _) async => 'h_$n',
         options: const SrsAnkiImportOptions(
           withScheduling: true,
           withDeckConfigs: true,
@@ -201,6 +201,29 @@ void main() {
           .where((StatReviewRow r) => r.cardId == deletedCard)
           .map((StatReviewRow r) => r.rating),
       <int>[3, 3, 1],
+    );
+
+    // 删卡复习的日志带着来源卡 id（BUG-5930 同类）：内核别名层按 deletedAnkiCard(默认牌组, 来源卡 id) 验这张卡，
+    // 那一段导入不再每次收尾都整表重算。活卡的日志不带。
+    final Map<String, Set<Object?>> origins = <String, Set<Object?>>{};
+    for (final SrsEvent e in await s.exportAll()) {
+      if (e case SrsLogEvent(:final SrsReviewLog log)) {
+        (origins[log.cardId] ??= <Object?>{}).add(
+          log.extra[srsAnkiDeletedCardKey],
+        );
+      }
+    }
+    expect(origins[deletedCard], <Object?>{kDeletedCid});
+    expect(origins[noteLessCard], <Object?>{kNoteLessCid});
+    expect(
+      origins.entries
+          .where(
+            (MapEntry<String, Set<Object?>> e) =>
+                e.key != deletedCard && e.key != noteLessCard,
+          )
+          .expand((MapEntry<String, Set<Object?>> e) => e.value)
+          .toSet(),
+      <Object?>{null},
     );
 
     // 日历：删卡那几天都有复习计数，总数 = 全部复习。
@@ -293,7 +316,7 @@ void main() {
     final SrsImportReport rep = await importAnkiPackage(
       store: s,
       bytes: apkg(withDeleted: true),
-      storeMedia: (String n, Uint8List b) async => 'h_$n',
+      storeMedia: (String n, Uint8List b, String _) async => 'h_$n',
       options: const SrsAnkiImportOptions(withScheduling: false),
       zstdDecompress: (Uint8List b) => null,
     );

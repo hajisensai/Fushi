@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // AI 功能模块（ModuleId.ai）的入口守卫：每个 AI 入口在渲染前都经过唯一 UI 判据
 // `isAiModuleEnabled`，运行时由 `PreferencesRepository.aiFeatureAssignments` 兜底。
 //
@@ -7,6 +8,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 一类 AI 入口：[site] 匹配到的每一处接线都要有一处 [gate] 与之对应。
 class _EntrySite {
@@ -81,27 +84,25 @@ const Map<String, String> _selfGatedFiles = <String, String>{
   'lib/src/pages/implementations/discovery_ai_acquire_action.dart':
       '发现页的「AI 下载」（小说 / 漫画 / 游戏）',
   'lib/src/pages/implementations/home_page.dart': '视频发现的「AI 下视频」',
+  'lib/src/pages/implementations/srs/srs_field_ai_action.dart':
+      '复习卡片字段旁的 AI 键（笔记编辑页 / 浏览检查器）',
 };
 
 String _read(String path) => File(path).readAsStringSync();
 
 void main() {
-  final List<File> libFiles = Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
+  final List<SourceFile> libFiles = dartSourcesUnder('lib');
 
   for (final _EntrySite entry in _sites) {
     test('${entry.name}：每处接线都经过 isAiModuleEnabled', () {
       int sites = 0;
-      for (final File file in libFiles) {
-        final String path = file.path.replaceAll(r'\', '/');
+      for (final SourceFile file in libFiles) {
+        final String path = file.path;
         if (entry.definitionFile != null &&
             path.endsWith('/${entry.definitionFile}')) {
           continue;
         }
-        final String source = file.readAsStringSync();
+        final String source = file.text;
         final int found = entry.site.allMatches(source).length;
         if (found == 0) continue;
         sites += found;

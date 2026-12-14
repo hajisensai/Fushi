@@ -18,6 +18,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 Directory _repoRoot() {
   var dir = Directory.current;
   for (var i = 0; i < 6; i++) {
@@ -103,10 +105,12 @@ void main() {
     // 上传步骤本身必须挂在门的输出上，不能是 always() 或无条件。签名 IPA 的构建走
     // `signed`（build_only 也签、不传），上传只认 `testflight`。
     expect(
-      RegExp(
-        r"- name: Upload to TestFlight\n\s+if: needs\.ios\.outputs\.testflight == 'true'",
-      ).hasMatch(content),
-      isTrue,
+      ciConditionSelection(
+        RegExp(
+          r'- name: Upload to TestFlight\n\s+if: (.*)\n',
+        ).firstMatch(content)?.group(1),
+      ),
+      "needs.ios.outputs.testflight == 'true'",
       reason: 'TestFlight 上传步骤必须由 ios job 的 testflight 输出把关',
     );
     expect(
@@ -263,7 +267,8 @@ void main() {
     // 2026-10-17 起签名 IPA 经 run artifact 交给独立的 `testflight` job（审批门），
     // 所以 `fushi/build/ios/ipa` 会出现在 artifact 上传 / 下载里。守住的不变式不变：
     // 签名 IPA 只能进 `ios-testflight-signed-ipa` 这一个 artifact，它不带
-    // publish job 收 Release 资产的 `desktop-artifacts-` 前缀，且 publish 只按该前缀收。
+    // publish job 收 Release 资产的 `desktop-artifacts-` 前缀，且 publish 只按平台名逐个收
+    // （每个下载门控在它的平台 job 上，ci_step_independence 规则 7）。
     final List<RegExpMatch> signedUploads = RegExp(
       r'\n(\s+)name: ([^\n]+)\n\s+path: fushi/build/ios/ipa/\*\.ipa\n',
     ).allMatches(content).toList();
@@ -275,9 +280,21 @@ void main() {
       isFalse,
     );
     expect(
-      RegExp(r'pattern: desktop-artifacts-\*\n').allMatches(content).length,
-      1,
-      reason: 'publish job 必须只按 desktop-artifacts-* 收 Release 资产',
+      RegExp(
+        r'\n\s+name: (desktop-artifacts-[a-z]+)\n\s+path: fushi/build/release-artifacts\n',
+      ).allMatches(content).map((RegExpMatch m) => m.group(1)).toSet(),
+      <String>{
+        'desktop-artifacts-windows',
+        'desktop-artifacts-macos',
+        'desktop-artifacts-ios',
+        'desktop-artifacts-linux',
+      },
+      reason: 'publish job 必须只按 desktop-artifacts-<平台> 收 Release 资产',
+    );
+    expect(
+      content,
+      isNot(contains('pattern: desktop-artifacts')),
+      reason: '不按通配收 Release 资产：每个平台的下载各自门控在它的平台 job 上',
     );
     expect(
       RegExp(r'pattern: ios-testflight|pattern: \*\n').hasMatch(content),
@@ -360,31 +377,47 @@ void main() {
   });
 
   test('Apple 凭据缺失时不得让发布链路失败', () {
-    // 每个签名步骤都必须带条件；无条件的签名步骤会让 fork 和无账号状态下的
-    // 发布直接红掉。
-    for (final step in const [
-      'Import iOS distribution certificate',
-      'Install provisioning profile and signing xcconfig',
-      'Build signed iOS App Store IPA',
-      'Upload to TestFlight',
-    ]) {
-      expect(
-        RegExp('- name: ${RegExp.escape(step)}\\n\\s+if: ').hasMatch(content),
-        isTrue,
-        reason: '步骤「$step」必须带 if: 条件',
-      );
+    // 每个签名步骤的 if 都要有一个顶层 && 合取项读「签名模式」探测的输出：没配凭据时
+    // 探测出 false，签名链整段跳过，fork 和无账号状态下的发布不会红。只看 if 不为空
+    // 不够（`!cancelled() && steps.x.outcome == 'success'` 也不为空），按解析出的步骤读
+    // 它的合取项（id / env 等键在 if 前后的顺序不限）。
+    final CiWorkflow workflow = parseCiWorkflow('release-desktop.yml', content);
+    const String iosSigned = "steps.signing.outputs.signed == 'true'";
+    const String macosSigned = "steps.signing.outputs.macos_signed == 'true'";
+    const Map<String, String> gate = <String, String>{
+      'Import iOS distribution certificate': iosSigned,
+      'Install provisioning profile and signing xcconfig': iosSigned,
+      'Build signed iOS App Store IPA': iosSigned,
+      'Upload to TestFlight': "needs.ios.outputs.testflight == 'true'",
+      'Import Developer ID certificate': macosSigned,
+      'Sign macOS app with Developer ID': macosSigned,
+      'Notarize and staple macOS app': macosSigned,
+      'Sign and notarize macOS dmg': macosSigned,
+    };
+    for (final MapEntry<String, String> e in gate.entries) {
+      final List<CiStep> named = <CiStep>[
+        for (final CiJob job in workflow.jobs)
+          for (final CiStep s in job.steps)
+            if (s.name == e.key) s,
+      ];
+      expect(named, isNotEmpty, reason: 'release-desktop.yml 里找不到步骤「${e.key}」');
+      for (final CiStep s in named) {
+        expect(
+          s.condition == null
+              ? const <String>[]
+              : ciConditionConjuncts(s.condition!),
+          contains(e.value),
+          reason: '步骤「${e.key}」的 if 必须有顶层合取项 ${e.value}（签名模式探测的输出）',
+        );
+      }
     }
-    for (final step in const [
-      'Import Developer ID certificate',
-      'Sign macOS app with Developer ID',
-      'Notarize and staple macOS app',
-    ]) {
-      expect(
-        RegExp('- name: ${RegExp.escape(step)}\\n\\s+if: ').hasMatch(content),
-        isTrue,
-        reason: '步骤「$step」必须带 if: 条件',
-      );
-    }
+    // TestFlight 的门是 ios job 的输出，它必须就是签名模式探测的结果。
+    final CiJob ios = workflow.jobs.singleWhere((CiJob j) => j.id == 'ios');
+    expect(
+      ios.outputs['testflight'],
+      r'${{ steps.signing.outputs.testflight }}',
+      reason: 'ios job 的 testflight 输出必须取签名模式探测（steps.signing）',
+    );
   });
 
   test('ITSAppUsesNonExemptEncryption 已声明，TestFlight 不卡出口合规', () {

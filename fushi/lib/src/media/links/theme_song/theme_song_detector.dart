@@ -14,12 +14,14 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
@@ -135,7 +137,7 @@ class NativeThemeSongFingerprintEngine implements ThemeSongFingerprintEngine {
   int get version => AudioFingerprinter.instance.version;
 
   @override
-  Future<Uint32List> fingerprintRawPcm(String path) => Isolate.run(
+  Future<Uint32List> fingerprintRawPcm(String path) => runIsolateWithRoots(
     () => AudioFingerprinter.instance.computeRawPcmFile(path),
     debugName: 'theme-song-fingerprint',
   );
@@ -144,7 +146,7 @@ class NativeThemeSongFingerprintEngine implements ThemeSongFingerprintEngine {
   Future<AudioFingerprintMatch?> align(
     Uint32List needle,
     Uint32List haystack,
-  ) => Isolate.run(
+  ) => runIsolateWithRoots(
     () => AudioFingerprinter.instance.align(needle, haystack),
     debugName: 'theme-song-align',
   );
@@ -215,8 +217,7 @@ class ThemeSongDetector {
 
   Future<Directory> _workDir() async {
     final Directory dir =
-        _workDirectory ??
-        Directory(p.join(Directory.systemTemp.path, 'fushi_theme_song'));
+        _workDirectory ?? appScratchDirectory(AppStorageArea.themeSongTemp);
     if (!dir.existsSync()) await dir.create(recursive: true);
     return dir;
   }
@@ -445,7 +446,7 @@ class ThemeSongDetector {
       final Uint32List? hot = _lruGet(_mvPrints, key);
       if (hot != null) return hot;
       final Uint8List? stored = await database.getMusicVideoPrint(
-        mvPath,
+        rootRegistry.toStored(mvPath),
         fileSizeBytes: stamp.size,
         fileModifiedAt: stamp.mtimeMs,
       );
@@ -468,7 +469,7 @@ class ThemeSongDetector {
     }
     if (stamp == null || key == null) return print;
     await database.putMusicVideoPrint(
-      mvPath,
+      rootRegistry.toStored(mvPath),
       fileSizeBytes: stamp.size,
       fileModifiedAt: stamp.mtimeMs,
       print: encodeMusicVideoPrint(print),

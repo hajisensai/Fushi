@@ -126,7 +126,7 @@ void main() {
         bookKey: bookKey,
         title: 'Cross chapter fixture',
         epubPath: MangaStorage.kMangaJsonFileName,
-        extractDir: bookDir,
+        extractDir: rootRegistry.toStored(bookDir),
         chapterCount: entry.chapters.length,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,

@@ -228,7 +228,7 @@ void main() {
     resetPlatform();
   });
 
-  testWidgets('弹窗 scope 给滚轮 + 键盘 + 手柄入口，不给鼠标入口（不造死绑定）', (
+  testWidgets('弹窗 scope 给滚轮 + 键盘 + 手柄 + 鼠标入口（每条都有消费者）', (
     WidgetTester tester,
   ) async {
     // 契约变更史：本 scope 早先只开滚轮；加入 popupMineEntry（= 点弹窗里的「＋」，
@@ -240,7 +240,8 @@ void main() {
     // 开的，所以开一个通道就等于给本 scope 每个动作都开。键盘侧
     // popup_settings_injection 的绑定表覆盖全部动作（mine/next/prev/audio）、popup.js
     // 统一分派；手柄侧全部动作都进 tryDictionaryPopupGamepadButton 的分派表。
-    // 鼠标仍无解析入口，保持不给。
+    // 鼠标最后开：弹窗可见时 barrier 非主键与弹窗表面回传都经
+    // routeDictionaryPopupInputToken 解析全部四个动作（popup_mouse_binding_test）。
     usePlatform(TargetPlatform.windows);
     final FushiShortcutRegistry registry = buildRegistry(
       TargetPlatform.windows,
@@ -254,7 +255,7 @@ void main() {
     expect(find.byKey(const Key('shortcut_add_wheel')), findsOneWidget);
     expect(find.text(t.shortcut_keyboard), findsWidgets);
     expect(find.text(t.shortcut_gamepad), findsWidgets);
-    expect(find.byKey(const Key('shortcut_add_mouse')), findsNothing);
+    expect(find.byKey(const Key('shortcut_add_mouse')), findsOneWidget);
 
     resetPlatform();
   });

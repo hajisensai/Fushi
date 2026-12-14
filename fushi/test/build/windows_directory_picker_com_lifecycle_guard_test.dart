@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/pubspec_lock.dart';
+
 /// BUG-3321：Windows 选文件夹后几秒整个 app 0xC0000005 崩溃的源码守卫。
 ///
 /// 根因在 file_picker 8.3.7 的 `getDirectoryPath()`：它在平台线程上用 win32 5.x
@@ -16,7 +18,9 @@ import 'package:test/test.dart';
 /// ③ 每个 COM 包装对象创建即 `detach()`，并且都有显式 `release()`。
 void main() {
   final String repo = Directory(_fushiDir()).parent.path;
-  final String lockedVersion = _lockedVersion(repo, 'file_picker');
+  final String lockedVersion = PubspecLock.ofRepo(
+    repo,
+  ).versionOf('file_picker');
   final String overlayPath =
       '$repo/ci/patches/hosted/file_picker-$lockedVersion/lib/src/windows/'
       'file_picker_windows.dart';
@@ -78,17 +82,6 @@ String _between(String src, String start, String end) {
   expect(a, greaterThanOrEqualTo(0), reason: 'missing: $start');
   expect(b, greaterThan(a), reason: 'missing: $end');
   return src.substring(a, b);
-}
-
-String _lockedVersion(String repo, String package) {
-  final List<String> lines = _read('$repo/pubspec.lock').split('\n');
-  final int at = lines.indexOf('  $package:');
-  if (at < 0) throw StateError('$package not in pubspec.lock');
-  for (final String line in lines.skip(at + 1)) {
-    final RegExpMatch? m = RegExp(r'^    version: "([^"]+)"').firstMatch(line);
-    if (m != null) return m.group(1)!;
-  }
-  throw StateError('$package has no version in pubspec.lock');
 }
 
 String _fushiDir() {

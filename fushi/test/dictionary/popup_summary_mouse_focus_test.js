@@ -200,6 +200,9 @@ const context = {
   rewriteDictLinks: (html) => html,
   runDictScripts: () => {},
   __fushiChunkLongGlossary: () => {},
+  // BUG-6036 的空记录收起：只看渲染出的正文，与 summary 的聚焦无关。
+  __fushiGlossaryNodeEmpty: () => false,
+  __fushiApplyGlossaryEmpty: () => {},
   NUMERIC_TAG: /^\d+$/,
   isPartOfSpeech: () => false,
 };

@@ -3,6 +3,9 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+
 import 'fushi_rwkv_library.dart';
 import 'rwkv_native.dart';
 import 'rwkv_rows.dart';
@@ -24,7 +27,7 @@ class RwkvWorker {
   }
 
   /// 启动 worker，加载 [libraryPath]（null = 默认定位规则）与 [modelPath] 的权重，建 runtime。
-  /// 加载失败抛 [FushiRwkvUnavailableError] / [RwkvNativeException] / [FileSystemException]。
+  /// 加载失败抛 [NativeLibraryUnavailableError] / [RwkvNativeException] / [FileSystemException]。
   static Future<RwkvWorker> spawn({
     required String modelPath,
     RwkvPrecision precision = RwkvPrecision.recommended,
@@ -32,7 +35,7 @@ class RwkvWorker {
     String? libraryPath,
   }) async {
     final ReceivePort responses = ReceivePort('fushi-rwkv');
-    final Isolate isolate = await Isolate.spawn<_Boot>(
+    final Isolate isolate = await spawnOwnedIsolate<_Boot>(
       _main,
       _Boot(
         responses.sendPort,
@@ -43,16 +46,25 @@ class RwkvWorker {
       ),
       debugName: 'fushi-rwkv',
       errorsAreFatal: false,
+      // 未捕获错误 / 退出：判死——杀掉 isolate，在等的与之后的调用以 [isolateDeath] 结束（见
+      // [_onResponse]）。
+      onError: responses.sendPort,
+      onExit: responses.sendPort,
     );
     final StreamIterator<Object?> first = StreamIterator<Object?>(responses);
     await first.moveNext();
     final Object? hello = first.current;
-    if (hello is _Failure) {
+    if (hello is! _Ready) {
       responses.close();
       isolate.kill(priority: Isolate.immediate);
-      throw hello.rebuild();
+      // 启动失败经共享回信信封带回原错误对象（缺库仍是 NativeLibraryUnavailableError）。
+      if (hello is IsolateFailure) {
+        final (Object error, StackTrace stack) = hello.failure;
+        Error.throwWithStackTrace(error, stack);
+      }
+      throw isolateDeath(hello, 'fushi-rwkv');
     }
-    final _Ready ready = hello! as _Ready;
+    final _Ready ready = hello;
     final StreamController<Object?> rest = StreamController<Object?>();
     unawaited(() async {
       while (await first.moveNext()) {
@@ -75,29 +87,35 @@ class RwkvWorker {
   late final StreamSubscription<Object?> _subscription;
   final RwkvModelKind kind;
   final RwkvPrecision precision;
-  final Map<int, Completer<Object?>> _pending = <int, Completer<Object?>>{};
-  int _next = 0;
+
+  /// 在等回信的调用（共享回信信封：失败以 worker 里的原错误对象结束）。
+  final PendingIsolateReplies<Object?> _pending =
+      PendingIsolateReplies<Object?>();
   bool _closed = false;
 
+  /// worker 已判死（未捕获错误 / 意外退出）时的那个错误：之后的调用直接以它结束，不再发给一个
+  /// 已经没了的 isolate、挂住不回。
+  RemoteError? _death;
+
   void _onResponse(Object? message) {
-    final _Reply reply = message! as _Reply;
-    final Completer<Object?>? completer = _pending.remove(reply.id);
-    if (completer == null) return;
-    final Object? value = reply.value;
-    if (value is _Failure) {
-      completer.completeError(value.rebuild());
-    } else {
-      completer.complete(value);
+    if (message is IsolateReply) {
+      _pending.deliver(message);
+      return;
     }
+    // 未捕获错误时 isolate 其实还活着（errorsAreFatal 为 false）：宿主判它死了，就让它真的死掉。
+    final RemoteError death = _death ??= isolateDeath(message, 'fushi-rwkv');
+    _isolate.kill(priority: Isolate.immediate);
+    _pending.failAll(death);
   }
 
   Future<T> _call<T>(_Op op, [Object? argument]) {
+    final RemoteError? death = _death;
+    if (death != null) return Future<T>.error(death);
     if (_closed) return Future<T>.error(StateError('RWKV worker closed'));
-    final int id = _next++;
-    final Completer<Object?> completer = Completer<Object?>();
-    _pending[id] = completer;
-    _commands.send(_Command(id, op, argument));
-    return completer.future.then((Object? value) => value as T);
+    final ({IsolateRequestId id, Future<Object?> result}) request = _pending
+        .open();
+    _commands.send(_Command(request.id, op, argument));
+    return request.result.then((Object? value) => value as T);
   }
 
   /// 追加回放；[predictions] 为 true 时返回每行作答前的 R。
@@ -234,19 +252,26 @@ class RwkvWorker {
     );
   }
 
+  /// 只给测试用：不经 [close] 直接杀掉 worker isolate，模拟 worker 意外死亡（宿主随后收到
+  /// onExit、判死）。
+  void debugKillIsolate() => _isolate.kill(priority: Isolate.immediate);
+
   /// 释放 runtime 并结束 isolate；挂起的调用以 [StateError] 结束。
+  ///
+  /// worker 判死（调用前已死，或 close 已发出、等回信时才死）都算关闭成功：runtime 随
+  /// isolate 一起没了，没有东西可释放，判死的错误不从 close() 抛出。close 命令自己在
+  /// worker 里失败（释放 runtime 出错）照常抛给调用方。
   Future<void> close() async {
     if (_closed) return;
     try {
-      await _call<void>(_Op.close);
+      if (_death == null) await _call<void>(_Op.close);
+    } on RemoteError catch (error) {
+      if (!identical(error, _death)) rethrow;
     } finally {
       _closed = true;
       await _subscription.cancel();
       _isolate.kill(priority: Isolate.immediate);
-      for (final Completer<Object?> completer in _pending.values) {
-        completer.completeError(StateError('RWKV worker closed'));
-      }
-      _pending.clear();
+      _pending.failAll(StateError('RWKV worker closed'));
     }
   }
 }
@@ -296,42 +321,9 @@ class _Ready {
 
 class _Command {
   const _Command(this.id, this.op, this.argument);
-  final int id;
+  final IsolateRequestId id;
   final _Op op;
   final Object? argument;
-}
-
-class _Reply {
-  const _Reply(this.id, this.value);
-  final int id;
-  final Object? value;
-}
-
-/// 跨 isolate 传回的错误（异常对象本身不一定能发送）。
-class _Failure {
-  const _Failure(this.kind, this.code, this.message);
-
-  factory _Failure.of(Object error) => switch (error) {
-    RwkvNativeException(:final int code, :final String message) => _Failure(
-      0,
-      code,
-      message,
-    ),
-    FushiRwkvUnavailableError() => _Failure(1, 0, error.toString()),
-    FileSystemException() => _Failure(2, 0, error.toString()),
-    _ => _Failure(3, 0, error.toString()),
-  };
-
-  final int kind;
-  final int code;
-  final String message;
-
-  Object rebuild() => switch (kind) {
-    0 => RwkvNativeException(code, message),
-    1 => FushiRwkvUnavailableError(message),
-    2 => FileSystemException(message),
-    _ => StateError(message),
-  };
 }
 
 Future<void> _main(_Boot boot) async {
@@ -351,8 +343,8 @@ Future<void> _main(_Boot boot) async {
       ),
       threads: boot.threads,
     );
-  } catch (error) {
-    boot.reply.send(_Failure.of(error));
+  } catch (error, stack) {
+    IsolateFailure.send(boot.reply, error, stack);
     return;
   }
   final ReceivePort commands = ReceivePort();
@@ -361,13 +353,11 @@ Future<void> _main(_Boot boot) async {
   );
   await for (final Object? message in commands) {
     final _Command command = message! as _Command;
-    Object? value;
     try {
-      value = _run(runtime, command);
-    } catch (error) {
-      value = _Failure.of(error);
+      IsolateReply.sendValue(boot.reply, command.id, _run(runtime, command));
+    } catch (error, stack) {
+      IsolateReply.sendError(boot.reply, command.id, error, stack);
     }
-    boot.reply.send(_Reply(command.id, value));
     if (command.op == _Op.close) {
       commands.close();
     }

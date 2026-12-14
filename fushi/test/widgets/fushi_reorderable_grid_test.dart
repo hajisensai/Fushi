@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 把列表交给 [FushiReorderableGrid]，onReorder 时真正改顺序后重建——模拟真实调用方
 /// （合集详情页）用法。固定 300 宽、3 列、方形单元（cellW=cellH=100，无间距），几何
@@ -79,7 +80,9 @@ Future<void> _pumpGrid(
   if (scale != 1.0) {
     grid = FushiAppUiScale(scale: scale, child: grid);
   }
-  await tester.pumpWidget(MaterialApp(home: Scaffold(body: grid)));
+  await tester.pumpWidget(
+    withShortcutScope(MaterialApp(home: Scaffold(body: grid))),
+  );
 }
 
 void main() {
@@ -483,15 +486,17 @@ void main() {
       // 3 列 × 15 项 = 5 行、cellH=100 → 内容高 500、视口 240 → 需自动滚动才够得到底部。
       final List<String> order = <String>[for (int i = 0; i < 15; i++) 'i$i'];
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 300,
-                height: 240,
-                child: SingleChildScrollView(
-                  controller: controller,
-                  child: _Harness(items: order),
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  height: 240,
+                  child: SingleChildScrollView(
+                    controller: controller,
+                    child: _Harness(items: order),
+                  ),
                 ),
               ),
             ),
@@ -529,16 +534,18 @@ void main() {
       final ScrollController controller = ScrollController();
       addTearDown(controller.dispose);
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 300,
-                height: 240,
-                child: SingleChildScrollView(
-                  controller: controller,
-                  child: _Harness(
-                    items: <String>[for (int i = 0; i < 60; i++) 'i$i'],
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  height: 240,
+                  child: SingleChildScrollView(
+                    controller: controller,
+                    child: _Harness(
+                      items: <String>[for (int i = 0; i < 60; i++) 'i$i'],
+                    ),
                   ),
                 ),
               ),
@@ -580,23 +587,25 @@ void main() {
       final ValueNotifier<double> header = ValueNotifier<double>(1000);
       addTearDown(header.dispose);
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 300,
-                height: 240,
-                child: SingleChildScrollView(
-                  child: Column(
-                    children: <Widget>[
-                      ValueListenableBuilder<double>(
-                        valueListenable: header,
-                        builder: (_, double h, _) => SizedBox(height: h),
-                      ),
-                      _Harness(
-                        items: <String>[for (int i = 0; i < 60; i++) 'i$i'],
-                      ),
-                    ],
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 300,
+                  height: 240,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: <Widget>[
+                        ValueListenableBuilder<double>(
+                          valueListenable: header,
+                          builder: (_, double h, _) => SizedBox(height: h),
+                        ),
+                        _Harness(
+                          items: <String>[for (int i = 0; i < 60; i++) 'i$i'],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

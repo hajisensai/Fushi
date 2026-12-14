@@ -3,16 +3,17 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, immutable, kDebugMode, visibleForTesting;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show MissingPluginException, PlatformException;
 import 'package:fushi/src/media/import/external_storage_access.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// 真应用集成测试的目录选择结果注入；release 构建恒忽略。
 @visibleForTesting
@@ -141,7 +142,8 @@ class DirectoryImportCopyException implements Exception {
 }
 
 /// 暂存根所在的子目录名（在 app 临时目录下）。
-const String kImportStagingDirName = 'import_staging';
+final String kImportStagingDirName =
+    AppStorageArea.importStagingTemp.relativePath;
 
 /// 「选一个目录来**导入**（读内容）」的统一入口（BUG-2786）。
 ///
@@ -176,7 +178,10 @@ Future<PickedImportDirectory?> pickImportDirectory({
 
   final Directory tempRoot = await AppPaths.tempRootDirectory();
   final Directory staging = Directory(
-    p.join(tempRoot.path, kImportStagingDirName, stagingName),
+    p.join(
+      AppStorageArea.importStagingTemp.pathUnder(tempRoot.path),
+      stagingName,
+    ),
   );
   final String? copiedRoot;
   try {

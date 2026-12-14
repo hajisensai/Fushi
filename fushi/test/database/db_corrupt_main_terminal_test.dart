@@ -8,7 +8,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 /// BUG-4509：主库 `fushi.db` 文件头完好、页内容损坏时，开库的
 /// `PRAGMA journal_mode=WAL` 报 `SqliteException(11)`「database disk image is
-/// malformed」。此前 `_isSidecarOpenError` 不认 `SQLITE_CORRUPT`，`_openWithRecovery`
+/// malformed」。此前 `_isSidecarOpenError` 不认 `SQLITE_CORRUPT`，`_openSqliteWithRecovery`
 /// 把裸 [sqlite3.SqliteException] 原样 rethrow，app 层落进通用错误屏，「重试」对着同一个
 /// 坏文件无限循环（用户日志：19 次 sandboxRelocation/initialise + 11 次 retryInitialise）。
 ///

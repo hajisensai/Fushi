@@ -2,10 +2,50 @@ import 'dart:convert';
 
 import 'package:test/test.dart';
 import 'package:fushi/src/media/metadata/book_metadata_scraper.dart';
+import 'package:fushi_engine/media/metadata/mangabaka/mangabaka_models.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  group('mapMangaBakaSeries（BUG：MangaBaka 刮削丢简介）', () {
+    MangaBakaSeries series({String? description, double? rating}) =>
+        MangaBakaSeries(
+          id: 6029,
+          state: 'active',
+          type: 'manga',
+          contentRating: 'safe',
+          title: 'Horimiya',
+          nativeTitle: 'ホリミヤ',
+          authors: const <String>['HERO'],
+          artists: const <String>['Daisuke Hagiwara'],
+          cover: const MangaBakaRawImage(url: 'https://img/c.jpg'),
+          description: description,
+          year: 2011,
+          startDate: '2011-10-18',
+          rating: rating,
+          genres: const <String>['romance', 'slice_of_life'],
+        );
+
+    test('简介 / 日期 / 年份 / 评分 / 类型都带进候选', () {
+      final BookScrapeCandidate c = mapMangaBakaSeries(
+        series(description: 'A sweet tale.', rating: 8.35),
+      )!;
+      expect(c.source, BookScrapeSource.mangabaka);
+      expect(c.summary, 'A sweet tale.');
+      expect(c.year, 2011);
+      expect(c.date, '2011-10-18');
+      expect(c.rating, 8.35);
+      expect(c.tags, <String>['Romance', 'Slice of life']);
+      expect(c.author, 'HERO, Daisuke Hagiwara');
+    });
+
+    test('源站没给简介 / 评分时为空', () {
+      final BookScrapeCandidate c = mapMangaBakaSeries(series())!;
+      expect(c.summary, isNull);
+      expect(c.rating, isNull);
+    });
+  });
+
   group('parseBookSearchResponse 映射', () {
     test('name_cn 优先、封面取 large、year/summary/detailUrl 正确', () {
       const String body = '''
@@ -47,6 +87,24 @@ void main() {
       final List<BookScrapeCandidate> list = parseBookSearchResponse(body);
       expect(list, hasLength(1)); // 只有 id=2 有封面
       expect(list.first.coverUrl, 'https://lain.bgm.tv/pic/cover/l/a/b/c.jpg');
+    });
+
+    // BUG-5390：搜索结果带 infobox，作者要取出来（库管家只补缺作者的书全靠它）。
+    test('作者取 infobox 的 作者 / 作画 / 原作，去重，没有时为 null', () {
+      const String body = '''
+{"data":[
+  {"id":279871,"name":"魔法少女にあこがれて",
+   "images":{"large":"https://img/l.jpg"},
+   "infobox":[
+     {"key":"中文名","value":"梦想成为魔法少女"},
+     {"key":"作者","value":"小野中彰大"},
+     {"key":"作画","value":[{"v":"小野中彰大"},{"v":"助手"}]}
+   ]},
+  {"id":2,"name":"B","images":{"large":"https://img/b.jpg"},"infobox":[]}
+]}''';
+      final List<BookScrapeCandidate> list = parseBookSearchResponse(body);
+      expect(list.first.author, '小野中彰大, 助手');
+      expect(list.last.author, isNull);
     });
 
     test('data 缺失/非数组 → 空列表（不抛）；非法 JSON → 抛', () {

@@ -303,8 +303,8 @@ void main() {
       'lib/src/platform/desktop/desktop_lifecycle_service.dart',
     ]);
     final File? updater = firstExisting(<String>[
-      'fushi/lib/src/utils/misc/platform_updater.dart',
-      'lib/src/utils/misc/platform_updater.dart',
+      'fushi/lib/src/utils/misc/updaters/windows_updater.dart',
+      'lib/src/utils/misc/updaters/windows_updater.dart',
     ]);
     final File? managerSource = firstExisting(<String>[
       'packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview_manager.cpp',

@@ -33,7 +33,9 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 部署哪一家。
 enum VoicevoxLocalKind { voicevox, aivisSpeech }
@@ -658,7 +660,7 @@ class VoicevoxInstaller extends EngineChangeNotifier {
           return null;
         } on Object catch (e) {
           if (_cancelled) return _cancel();
-          detail = '$e';
+          detail = describeDownloadFailure(e);
           _set(VoicevoxInstallStep.failed, VoicevoxInstallFailure.network);
           return null;
         }
@@ -1095,7 +1097,7 @@ class VoicevoxLocalEngine extends EngineChangeNotifier {
   String get endpoint => 'http://127.0.0.1:${settings.port}';
 
   String defaultInstallDir(Directory supportRoot) =>
-      p.join(supportRoot.path, 'tts_engines');
+      EngineStorageArea.ttsEngines.pathUnder(supportRoot.path);
 
   /// 门面这一层的在途安装（含调安装器之前停服务、写记录的 await）。
   final LocalInstallRun _installRun = LocalInstallRun();

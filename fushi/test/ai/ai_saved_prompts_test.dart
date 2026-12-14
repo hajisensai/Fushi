@@ -1,10 +1,13 @@
 import 'dart:convert';
 
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
-import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/ai/ai_srs_field_actions.dart'
+    show aiSrsFieldBuiltinPresetVisible;
+import 'package:fushi/src/ai/ai_srs_field_assistant.dart' show AiSrsFieldTask;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -154,11 +157,45 @@ void main() {
       );
     });
 
-    test('每个场景都有 1–3 条内置预设，id 唯一且都是内置 id', () {
+    test('每个场景都有 1–3 条内置预设（字段场景按任务筛后每个任务 1–4 条），id 唯一且都是内置 id', () {
       final Set<String> ids = <String>{};
       for (final AiPromptScene scene in AiPromptScene.values) {
         final List<AiSavedPrompt> builtins = aiBuiltinPrompts(scene);
-        expect(builtins.length, inInclusiveRange(1, 3), reason: scene.name);
+        if (scene == AiPromptScene.srsField) {
+          // 整段任务式的旧预设已换成短修饰语（整段的做成了样例提示词）。
+          expect(
+            builtins.map((AiSavedPrompt p) => p.id.split(':').last),
+            isNot(
+              anyElement(
+                isIn(<String>[
+                  'concise',
+                  'example',
+                  'list',
+                  'sense',
+                  'monolingual',
+                  'literal',
+                  'nuance',
+                ]),
+              ),
+            ),
+          );
+          // 字段场景的预设按任务筛（`aiSrsFieldBuiltinPresetVisible`），抽屉里一次只
+          // 显示当前任务的那几条。
+          for (final AiSrsFieldTask task in AiSrsFieldTask.values) {
+            expect(
+              builtins
+                  .where(
+                    (AiSavedPrompt p) =>
+                        aiSrsFieldBuiltinPresetVisible(p, task),
+                  )
+                  .length,
+              inInclusiveRange(1, 4),
+              reason: task.name,
+            );
+          }
+        } else {
+          expect(builtins.length, inInclusiveRange(1, 3), reason: scene.name);
+        }
         for (final AiSavedPrompt p in builtins) {
           expect(p.isBuiltin, isTrue);
           expect(p.scene, scene);
@@ -203,7 +240,7 @@ void main() {
     });
 
     test('偏好键已登记；默认空列表；写入后读回一致', () async {
-      expect(kKnownPreferenceKeys, contains(kAiSavedPromptsPrefKey));
+      expect(isKnownPreferenceKey(kAiSavedPromptsPrefKey), isTrue);
       expect(prefs.aiSavedPrompts, isEmpty);
       const List<AiSavedPrompt> prompts = <AiSavedPrompt>[
         AiSavedPrompt(id: 'a', name: 'A', text: 'x', sceneWire: 'srs_field'),

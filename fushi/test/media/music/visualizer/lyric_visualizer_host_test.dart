@@ -5,6 +5,7 @@ library;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,9 +15,12 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.d
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
+import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
 
+import '../../../helpers/pump_real_until.dart';
+import '../../../helpers/real_until.dart';
 import 'visualizer_test_helpers.dart';
 
 String _l() => 'label';
@@ -600,20 +604,18 @@ void main() {
         ),
       );
       // 真实文件 IO 要在 runAsync 里推进，每一步 await 都要再推一次帧；等到 [until] 成立为止。
-      Future<void> settleIo([bool Function()? until]) async {
-        for (int i = 0; i < 60; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      Future<void> settleIo(bool Function() until, {required String what}) =>
+          pumpRealUntil(
+            tester,
+            until,
+            what: what,
+            realStep: const Duration(milliseconds: 10),
           );
-          await tester.pump();
-          if (until != null && until()) return;
-        }
-      }
 
       final Finder thumb = find.byKey(
         const ValueKey<String>('music_visualizer_asset_select_0000_a.png'),
       );
-      await settleIo(() => thumb.evaluate().isNotEmpty);
+      await settleIo(() => thumb.evaluate().isNotEmpty, what: '素材缩略图出现');
       final Finder editor = find.byKey(
         const ValueKey<String>('music_visualizer_asset_placement_pack'),
       );
@@ -631,12 +633,20 @@ void main() {
       await tester.tap(
         find.descendant(of: editor, matching: find.text('Right')),
       );
-      Map<String, LyricVisualizerAssetPlacement>? saved;
-      await settleIo(() => false);
-      saved = await tester.runAsync(
-        () => store.loadPlacements('tempera', 'default'),
+      // 落盘是一串真实文件 IO（续体挂在测试 zone 里，要 pump 才走）：等磁盘上的摆放真的
+      // 变成「靠右」，而不是转满固定轮数再读一次。
+      LyricVisualizerAssetPlacement? saved;
+      await tester.runAsync(
+        () => untilRealAsync(() async {
+          await tester.pump();
+          saved = (await store.loadPlacements(
+            'tempera',
+            'default',
+          ))['0000_a.png'];
+          return saved?.align == LyricVisualizerAssetAlign.right;
+        }, what: '摆放落盘成「靠右」'),
       );
-      expect(saved!['0000_a.png']!.align, LyricVisualizerAssetAlign.right);
+      expect(saved!.align, LyricVisualizerAssetAlign.right);
     });
 
     test('拒绝越界路径与非法名', () async {
@@ -649,12 +659,33 @@ void main() {
   });
 
   group('封面加载', () {
+    late Directory coverCache;
+    setUpAll(() async {
+      // 在线封面走 AppCachedHttpImage：构造即起磁盘缓存管理器，要 path_provider 应答。
+      coverCache = await Directory.systemTemp.createTemp('music-cover-cache-');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (MethodCall call) async => coverCache.path,
+          );
+    });
+    tearDownAll(() => coverCache.delete(recursive: true));
+
     test('没有封面：provider 为 null，加载器不抛', () {
       expect(lyricVisualizerCoverProvider(null), isNull);
       expect(lyricVisualizerCoverProvider('Z:/no/such/file.png'), isNull);
       expect(
         lyricVisualizerCoverProvider('https://example.com/a.jpg'),
         isNotNull,
+      );
+      // 在线封面落磁盘缓存：各尺寸 / 取色共用一次下载，切回听过的歌不重下。
+      expect(
+        lyricVisualizerCoverProvider('https://example.com/a.jpg'),
+        isA<AppCachedHttpImage>().having(
+          (AppCachedHttpImage p) => p.headers,
+          'headers',
+          kMusicCoverRequestHeaders,
+        ),
       );
       final LyricVisualizerImageLoader l = LyricVisualizerImageLoader()
         ..load(null);

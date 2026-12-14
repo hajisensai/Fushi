@@ -32,12 +32,14 @@ Future<EpubZipReader> _generateAndRead(
   required List<AudioCue> cues,
   String title = 'テスト',
   String? author,
+  List<AudioFileChapterSource> audioFiles = const <AudioFileChapterSource>[],
 }) async {
   final String path = '${dir.path}/out.epub';
   await CuesToEpub.convert(
     title: title,
     author: author,
     cues: cues,
+    audioFiles: audioFiles,
     outputPath: path,
   );
   return EpubZipReader(File(path).readAsBytesSync());
@@ -97,6 +99,7 @@ void main() {
       final file = await CuesToEpub.convert(
         title: 'My Book',
         cues: [_cue(idx: 0, startMs: 0, endMs: 1000, text: 'テスト')],
+        audioFiles: const <AudioFileChapterSource>[],
         outputPath: path,
       );
       expect(file.existsSync(), isTrue);
@@ -365,5 +368,103 @@ void main() {
       );
       expect(xhtml, contains('>断る<span class="tcy">!</span></span>'));
     });
+  });
+
+  // ── chapters from the audio's own structure (proposal 8) ──────────────────
+
+  group('chapters from embedded markers / file boundaries', () {
+    test('marker titles reach headings, nav.xhtml and toc.ncx', () async {
+      final zip = await _generateAndRead(
+        tmpDir,
+        cues: [
+          _cue(idx: 0, startMs: 1000, endMs: 2000, text: '一'),
+          _cue(idx: 1, startMs: 70000, endMs: 71000, text: '二'),
+        ],
+        audioFiles: const <AudioFileChapterSource>[
+          AudioFileChapterSource(
+            fileName: 'tale.m4b',
+            markers: <AudioChapterMarker>[
+              AudioChapterMarker(startMs: 0, title: 'Dawn & Dusk'),
+              AudioChapterMarker(startMs: 60000, title: 'Night'),
+            ],
+          ),
+        ],
+      );
+      expect(
+        zip['OEBPS/chapter-1.xhtml'],
+        contains('<h1>Dawn &amp; Dusk</h1>'),
+      );
+      expect(zip['OEBPS/chapter-2.xhtml'], contains('<h1>Night</h1>'));
+      expect(zip['OEBPS/nav.xhtml'], contains('>Dawn &amp; Dusk</a>'));
+      expect(zip['OEBPS/toc.ncx'], contains('<text>Night</text>'));
+    });
+
+    test('several files: one chapter per file', () async {
+      final zip = await _generateAndRead(
+        tmpDir,
+        cues: [
+          _cue(idx: 0, startMs: 0, endMs: 1000, text: 'a'),
+          _cue(idx: 1, startMs: 0, endMs: 1000, text: 'b')..audioFileIndex = 1,
+        ],
+        audioFiles: const <AudioFileChapterSource>[
+          AudioFileChapterSource(fileName: 'Part One.mp3'),
+          AudioFileChapterSource(fileName: 'Part Two.mp3'),
+        ],
+      );
+      expect(zip['OEBPS/chapter-1.xhtml'], contains('<h1>Part One</h1>'));
+      expect(zip['OEBPS/chapter-2.xhtml'], contains('<h1>Part Two</h1>'));
+    });
+
+    test('untitled fallback keeps the historical labels', () async {
+      final zip = await _generateAndRead(
+        tmpDir,
+        cues: [_cue(idx: 0, startMs: 0, endMs: 1000, text: 'a')],
+        title: 'Only Book',
+      );
+      expect(zip['OEBPS/chapter-1.xhtml'], contains('<h1>Only Book</h1>'));
+      expect(zip['OEBPS/nav.xhtml'], contains('>Chapter 1</a>'));
+    });
+
+    test(
+      'the body gives back exactly the planned cue → chapter mapping',
+      () async {
+        final List<AudioCue> cues = <AudioCue>[
+          for (int i = 0; i < 6; i++)
+            _cue(
+              idx: i,
+              startMs: i * 30000,
+              endMs: i * 30000 + 2000,
+              text: 'x$i',
+            )..audioFileIndex = i < 4 ? 0 : 1,
+        ];
+        const List<AudioFileChapterSource> audio = <AudioFileChapterSource>[
+          AudioFileChapterSource(
+            fileName: 'a.m4b',
+            markers: <AudioChapterMarker>[
+              AudioChapterMarker(startMs: 0, title: 'A1'),
+              AudioChapterMarker(startMs: 50000, title: 'A2'),
+            ],
+          ),
+          AudioFileChapterSource(fileName: 'b.m4b'),
+        ];
+        final zip = await _generateAndRead(
+          tmpDir,
+          cues: cues,
+          audioFiles: audio,
+        );
+        final List<CueChapter> planned = planCueChapters(cues, audio).chapters;
+        final GeneratedBodyCueChapters body =
+            GeneratedBodyCueChapters.fromChapterXhtmls(<String?>[
+              for (int i = 1; i <= planned.length; i++)
+                zip['OEBPS/chapter-$i.xhtml'],
+            ]);
+        expect(zip['OEBPS/chapter-${planned.length + 1}.xhtml'], isNull);
+        expect(body.chapterOfCue, <int, int>{
+          for (int ch = 0; ch < planned.length; ch++)
+            for (final AudioCue c in planned[ch].cues) c.sentenceIndex: ch,
+        });
+        expect(body.ranges, hasLength(3));
+      },
+    );
   });
 }

@@ -2976,6 +2976,46 @@ fn deleting_a_tagged_note_is_not_a_pending_decision() {
     assert_eq!(projection(&a), projection(&b));
 }
 
+/// BUG-5881：两台设备并发改同一字段（字段冲突待裁决），一台收到对方的修改之后删掉笔记——删除看见了两边的修改，
+/// 不与任何修改并发：已删的笔记不再待裁决（两台设备一致）；恢复后字段冲突照旧待裁决。
+#[test]
+fn deleting_a_note_with_a_field_conflict_is_not_a_pending_decision() {
+    let a = Device::new("a");
+    let b = Device::new("b");
+    let mut bucket = Bucket::default();
+    a.apply(T0, vec![edit("note", "N1", "f/x", json!("v1"))]);
+    a.sync(&mut bucket, "loc", T0);
+    b.sync(&mut bucket, "loc", T0);
+    a.apply(T0 + 1, vec![edit("note", "N1", "f/x", json!("from a"))]);
+    b.apply(T0 + 2, vec![edit("note", "N1", "f/x", json!("from b"))]);
+    for _ in 0..2 {
+        a.sync(&mut bucket, "loc", T0 + 3);
+        b.sync(&mut bucket, "loc", T0 + 3);
+    }
+    let v = materialized_note(&a, "N1");
+    assert_eq!(v["v"]["pd"], json!(true), "field conflict: {v}");
+    a.apply(T0 + 4, vec![edit("note", "N1", "deleted", json!(T0 + 4))]);
+    for _ in 0..2 {
+        a.sync(&mut bucket, "loc", T0 + 5);
+        b.sync(&mut bucket, "loc", T0 + 5);
+    }
+    for d in [&a, &b] {
+        let v = materialized_note(d, "N1");
+        assert_eq!(v["v"]["da"], json!(T0 + 4), "{v}");
+        assert_eq!(v["v"]["pd"], json!(false), "{v}");
+        assert_eq!(v["x"], json!([]), "{v}");
+    }
+    assert_eq!(projection(&a), projection(&b));
+    a.apply(T0 + 6, vec![edit("note", "N1", "deleted", Value::Null)]);
+    let v = materialized_note(&a, "N1");
+    assert_eq!(v["v"]["da"], Value::Null, "{v}");
+    assert_eq!(
+        v["v"]["pd"],
+        json!(true),
+        "restored: the field conflict is back: {v}"
+    );
+}
+
 /// 删除 ⟂ 另一台设备上改标签：sync2 照样扣住删除进冲突中心（合成行不被内核判，不等于不判）；选「删除」后
 /// 笔记已删、不待裁决、冲突清空，再收同样的段不重新冒出；选「保留」后笔记照旧在、标签是加胜的结果。
 #[test]

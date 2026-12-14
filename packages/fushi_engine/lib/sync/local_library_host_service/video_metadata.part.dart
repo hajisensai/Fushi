@@ -5,7 +5,20 @@ part of '../local_library_host_service.dart';
 ///
 /// 落库只有一条路：`VideoMetadataDatabaseStore.apply`（字段锁、旧投影、成员集号
 /// 绑定全在那里），本文件不写任何元数据表。
-mixin _LocalLibraryHostVideoMetadata on _LocalLibraryHostBase {
+@hostAssembly
+final class LocalVideoMetadataHost extends _LibraryHostModule
+    implements VideoMetadataHost, VideoMetadataOrderingHost {
+  LocalVideoMetadataHost({
+    required LibraryHostContext context,
+    required LibraryScrapeControllerResolver scrapeController,
+  }) : _scrapeController = scrapeController,
+       super(context);
+
+  /// 7a 远程刮削用的 host 刮削控制器解析器。控制器归 UI 层（HomePage）
+  /// 持有并按偏好重建，host 不自造第二个协调器（两个协调器会各自抢
+  /// `VideoScrapeOperationGate`），只在请求到来时取一次。此刻解析出 null →
+  /// candidates 回空、scrape 回 notPlanned。
+  final LibraryScrapeControllerResolver _scrapeController;
   // ── 7c：列出 ──────────────────────────────────────────────────────────────
 
   @override
@@ -79,8 +92,8 @@ mixin _LocalLibraryHostVideoMetadata on _LocalLibraryHostBase {
     required VideoMetadataWorkKey key,
     required String query,
   }) async {
-    final VideoSourceScrapeTaskController? controller = await _scrapeController
-        ?.call();
+    final VideoSourceScrapeTaskController? controller =
+        await _scrapeController();
     if (controller == null) return const <VideoMetadataCandidateEntry>[];
     final _PlannedUnitResolution resolved = await _plannedUnitForKey(key);
     final VideoPendingScrapeWork? unit = resolved.unit;
@@ -106,8 +119,8 @@ mixin _LocalLibraryHostVideoMetadata on _LocalLibraryHostBase {
     required VideoMetadataWorkKey key,
     required VideoMetadataLookup lookup,
   }) async {
-    final VideoSourceScrapeTaskController? controller = await _scrapeController
-        ?.call();
+    final VideoSourceScrapeTaskController? controller =
+        await _scrapeController();
     if (controller == null) {
       return const VideoMetadataWriteResult.conflict(
         VideoMetadataConflict.notPlanned,
@@ -180,8 +193,8 @@ mixin _LocalLibraryHostVideoMetadata on _LocalLibraryHostBase {
                   i.provider == VideoMetadataProviderKind.tmdb.name,
             )
             .firstOrNull;
-    final VideoSourceScrapeTaskController? controller = await _scrapeController
-        ?.call();
+    final VideoSourceScrapeTaskController? controller =
+        await _scrapeController();
     if (tmdb == null || controller == null) {
       return VideoMetadataEpisodeGroupListing(
         groups: const <VideoMetadataEpisodeGroupSummary>[],
@@ -227,8 +240,8 @@ mixin _LocalLibraryHostVideoMetadata on _LocalLibraryHostBase {
     // 先把「能不能重刮」判完再落库：控制器没接 / 作品没有身份时回 409，此时
     // 分组锁不能已经写进去——否则对端看到失败、库里却换了 episode_group_id，
     // 下一次任何重刮都按新分组走。
-    final VideoSourceScrapeTaskController? controller = await _scrapeController
-        ?.call();
+    final VideoSourceScrapeTaskController? controller =
+        await _scrapeController();
     if (controller == null || await lookupOfWork(_db, row.id) == null) {
       return const VideoMetadataWriteResult.conflict(
         VideoMetadataConflict.notPlanned,

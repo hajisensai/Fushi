@@ -22,14 +22,14 @@ void main() {
       isAndroid: false,
       isMobile: false,
       isWindows: true,
-      isApple: false,
+      isApplePlatform: false,
     );
     final Map<String, String> pOff = buildMpvProperties(
       off,
       isAndroid: false,
       isMobile: false,
       isWindows: true,
-      isApple: false,
+      isApplePlatform: false,
     );
 
     expect(_diffKeys(pOn, pOff), <String>{

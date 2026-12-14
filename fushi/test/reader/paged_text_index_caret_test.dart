@@ -9,9 +9,11 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// 路线图 m1 实测（桌面 headless Chrome，10 万字单章）：
 ///
@@ -40,7 +42,7 @@ void main() {
       addTearDown(db.close);
       final ReaderSettings settings = ReaderSettings(db);
       await settings.refreshFromDb();
-      await settings.setViewMode('paginated');
+      await settings.setViewMode(ReaderViewMode.paginated);
       final Map<String, String> css = <String, String>{};
       for (final String mode in <String>['horizontal-tb', 'vertical-rl']) {
         await settings.setWritingMode(mode);
@@ -51,15 +53,11 @@ void main() {
             nodeExe,
             'test/reader/paged_text_index_caret_harness.mjs',
             <String, Object?>{
-              'engine': ReaderPaginationScripts.engineShell(
-                vnMode: false,
-                continuousMode: false,
-              ),
+              'engine': readerEngineShellScript(ReaderViewMode.paginated),
               'caret': ReaderCaretScripts.source(),
               'css': css,
               'config': <String, Object?>{
-                'vnMode': false,
-                'continuousMode': false,
+                'viewMode': ReaderViewMode.paginated.storedName,
                 'perfTraceEnabled': false,
                 'chromeTopInset': 0,
                 'chromeBottomInset': 0,

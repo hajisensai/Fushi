@@ -12,7 +12,7 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
+import 'package:fushi_cli/fushi_cli.dart' show CtlFailure, ProcessLocalId;
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
@@ -74,7 +74,7 @@ class CtlMediaAcquireOutcome {
   final bool started;
 
   /// 有可查进度 / 可取消的 CLI 任务时（小说整本下载）的任务 id。
-  final String? taskId;
+  final ProcessLocalId? taskId;
 
   /// 没开始时的原因（或开始后的补充说明）。
   final String? message;
@@ -105,7 +105,7 @@ class CtlMediaAcquisitionSession implements HostAssistantSession {
       MediaAcquisitionCandidate candidate,
     )
     acquire,
-    void Function(String taskId)? cancelTask,
+    void Function(ProcessLocalId taskId)? cancelTask,
   }) : _ai = ai,
        _backends = backends,
        _acquire = acquire,
@@ -116,7 +116,7 @@ class CtlMediaAcquisitionSession implements HostAssistantSession {
   final List<MediaAcquisitionBackend> _backends;
   final Future<CtlMediaAcquireOutcome> Function(MediaAcquisitionCandidate)
   _acquire;
-  final void Function(String taskId)? _cancelTask;
+  final void Function(ProcessLocalId taskId)? _cancelTask;
   final StreamController<void> _changes = StreamController<void>.broadcast();
 
   int _revision = 0;
@@ -131,7 +131,7 @@ class CtlMediaAcquisitionSession implements HostAssistantSession {
   final Set<String> _selected = <String>{};
   final Map<String, CtlMediaCandidateStatus> _status =
       <String, CtlMediaCandidateStatus>{};
-  final Map<String, String> _taskIds = <String, String>{};
+  final Map<String, ProcessLocalId> _taskIds = <String, ProcessLocalId>{};
   final Map<String, String> _messages = <String, String>{};
 
   @override
@@ -181,8 +181,8 @@ class CtlMediaAcquisitionSession implements HostAssistantSession {
             'status':
                 (_status[candidates[i].id] ?? CtlMediaCandidateStatus.idle)
                     .name,
-            if (_taskIds[candidates[i].id] case final String taskId)
-              'taskId': taskId,
+            if (_taskIds[candidates[i].id] case final ProcessLocalId taskId)
+              'taskId': taskId.value,
             if (_messages[candidates[i].id] case final String message)
               'message': message,
           },
@@ -324,7 +324,7 @@ class CtlMediaAcquisitionSession implements HostAssistantSession {
         }
         if (_closed || generation != _generation) {
           // 会话已取消 / 换轮：刚起的可取消任务一并取消，不留孤儿。
-          if (outcome.taskId case final String taskId) {
+          if (outcome.taskId case final ProcessLocalId taskId) {
             _cancelTask?.call(taskId);
           }
           return;
@@ -332,7 +332,9 @@ class CtlMediaAcquisitionSession implements HostAssistantSession {
         _status[c.id] = outcome.started
             ? CtlMediaCandidateStatus.started
             : CtlMediaCandidateStatus.failed;
-        if (outcome.taskId case final String taskId) _taskIds[c.id] = taskId;
+        if (outcome.taskId case final ProcessLocalId taskId) {
+          _taskIds[c.id] = taskId;
+        }
         if (outcome.message case final String message) {
           _messages[c.id] = message;
         }
@@ -343,7 +345,7 @@ class CtlMediaAcquisitionSession implements HostAssistantSession {
 
   void _cancel() {
     _generation++;
-    for (final String taskId in _taskIds.values) {
+    for (final ProcessLocalId taskId in _taskIds.values) {
       _cancelTask?.call(taskId);
     }
     for (final MapEntry<String, CtlMediaCandidateStatus> e
@@ -413,12 +415,16 @@ Map<String, Object?> resolveCtlVideoChoice(
   };
 }
 
+/// 「AI 下载」在本平台构建 / 模块开关下不提供时的既有文案（会话协议的 `disabled` 与开会话
+/// 路由上声明的门同一句）。
+const String kCtlAiDownloadDisabledMessage = '本平台构建 / 模块开关不提供这项 AI 下载';
+
 /// 把会话表的「开不了」统一成控制通道失败。
 CtlFailure ctlAiDownloadUnavailable(HostAssistantUnavailable error) =>
     CtlFailure.rejected(switch (error.reason) {
       'no_provider' => '没有给「AI 下载」指派 LLM 提供商（设置 › 模型 › LLM）',
       'not_ready' => '下载后端未就绪或没有受管的视频来源（设置 › 下载）',
-      'disabled' => '本平台构建 / 模块开关不提供这项 AI 下载',
+      'disabled' => kCtlAiDownloadDisabledMessage,
       _ => 'AI 下载不可用：${error.reason}',
     });
 

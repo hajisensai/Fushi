@@ -1,11 +1,13 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
-/// 无头复现辅助（TODO-1229 / BUG-594）：把**真实**分页 / 连续横排 shell（`ReaderPaginationScripts
-/// .shellScript` 的完整产物，含 `_sharedJs` 与初始 `restoreProgress(0)` 引导）写到系统 temp，
+import '../helpers/reader_engine_sources.dart';
+
+/// 无头复现辅助（TODO-1229 / BUG-594）：把**真实**分页 / 连续横排 mode 的引擎 JS（core +
+/// mode 文件，见 `assets/reader_engine/manifest.json`）写到系统 temp，
 /// 供 `tool/reader_pitch_headless/*.mjs`（headless Chrome）注入真 shell 复现章首插图跳变。
 ///
 /// CI 跑不到真 WebView，故真实渲染层的「初始落插图页后被重锚二次跳到首文本」只能靠 headless
@@ -18,15 +20,16 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 /// 本测试永远 pass——它只是把真 shell 落盘，不断言渲染行为（那由 headless probe 断言）。
 void main() {
   test('dump paginated + continuous horizontal shell to systemTemp', () {
-    final String paginated = ReaderPaginationScripts.paginatedShellSource();
-    final String continuous = ReaderPaginationScripts.continuousShellSource();
+    final String paginated = readerEngineModeJs(ReaderViewMode.paginated);
+    final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
     final String tmp = Directory.systemTemp.path;
-    for (final bool continuousMode in <bool>[false, true]) {
+    for (final ReaderViewMode mode in <ReaderViewMode>[
+      ReaderViewMode.paginated,
+      ReaderViewMode.continuous,
+    ]) {
       File(
-        '$tmp/fushi_full_engine_${continuousMode ? 'continuous' : 'paginated'}.js',
-      ).writeAsStringSync(
-        readerFushiEngineSource(continuousMode: continuousMode),
-      );
+        '$tmp/fushi_full_engine_${mode.storedName}.js',
+      ).writeAsStringSync(ReaderEngineBundle.source(mode));
     }
     File('$tmp/fushi_shell_paginated.html').writeAsStringSync(paginated);
     File('$tmp/fushi_shell_continuous.html').writeAsStringSync(continuous);
@@ -35,12 +38,12 @@ void main() {
     // BUG-2205：shell 已改成运行时工厂（`window.__fushiShells.<mode>(C)`），裸 shell 无法
     // 自举；另写完整引擎产物（含学习单位 JS + `__fushiInstallShell`），探针按真实装配
     // 顺序 `__fushiInstallShell(C)` 安装后自动 boot initialize。
-    File('$tmp/fushi_engine_paginated.html').writeAsStringSync(
-      ReaderPaginationScripts.engineShell(vnMode: false, continuousMode: false),
-    );
-    File('$tmp/fushi_engine_continuous.html').writeAsStringSync(
-      ReaderPaginationScripts.engineShell(vnMode: false, continuousMode: true),
-    );
+    File(
+      '$tmp/fushi_engine_paginated.html',
+    ).writeAsStringSync(readerEngineShellScript(ReaderViewMode.paginated));
+    File(
+      '$tmp/fushi_engine_continuous.html',
+    ).writeAsStringSync(readerEngineShellScript(ReaderViewMode.continuous));
     expect(paginated.contains('window.fushiReader'), isTrue);
     expect(continuous.contains('window.fushiReader'), isTrue);
   });

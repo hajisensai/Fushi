@@ -1,4 +1,5 @@
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 
 /// 假互联后端（不连真 host）的基线作用域（BUG-4434）：固定无作用域
@@ -24,4 +25,4 @@ mixin LegacyInterconnectHostScope on InterconnectSyncBackend {
 /// 这类测试读基线要读这一槽——无后缀维度在绑定时已被搬空，对它断言 `isNull`
 /// 是空转。
 String credentialScopedDimension(String logical, String token) =>
-    remoteScopedKey(logical, InterconnectScopeIdentity.credential(token).tag);
+    remoteScopedKey(logical, HostIdentity.credentialTagOf(token));

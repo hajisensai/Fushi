@@ -1,6 +1,7 @@
 // 「整套下载」联网补全：AI 只能从正文列作品，列出的每一部都要回资料源核对。
 import 'package:test/test.dart';
 
+import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/ai/ai_video_franchise_assistant.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/media/video/discovery/video_franchise.dart';
@@ -260,7 +261,7 @@ void main() {
         anchor: anchor,
         known: known,
         web: _FakeWeb(<WebKnowledgePage>[_page('p', 't')]),
-        listWorks: (_, _) async => throw StateError('ai down'),
+        listWorks: (_, _) async => throw const AiChatFailure('network_error'),
         findCandidates: (_) async => const <VideoDiscoveryItem>[],
       );
       expect(identical(failed, known), isTrue);

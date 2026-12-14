@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show base64Decode;
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
@@ -13,7 +14,10 @@ import 'package:fushi/src/floating_ball/app_floating_ball_host.dart';
 import 'package:fushi/src/floating_ball/floating_ball_channel.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
+import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
+import 'package:fushi/src/lookup/main_window_excursion.dart'
+    show LookupCardSuspension, OverlayExcursionContext;
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart'
     show OverlayMiningHandler;
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
@@ -36,19 +40,28 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/reader/reader_floating_ball.dart';
+import 'package:fushi/src/sync/desktop_lookup_service.dart'
+    show DesktopLookupService, MainWindowPlacement, MainWindowPresentation;
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 class _ReadyAppModel extends AppModel {
-  _ReadyAppModel() : super(testPlatformServices());
+  _ReadyAppModel() : super(testPlatformServices()) {
+    themeNotifier = _ReadyAppModelTheme();
+  }
 
   @override
   bool get isInitialised => true;
+}
 
+/// [_ReadyAppModel] 覆写的 [ThemeNotifier] 成员。
+class _ReadyAppModelTheme extends Fake implements ThemeNotifier {
   // 桩没有主题子系统；宿主读它决定球要不要动画。
   @override
   bool get einkMode => false;
@@ -103,6 +116,7 @@ void main() {
     LocaleSettings.setLocale(AppLocale.en);
     FloatingBallSceneRegistry.instance.debugReset();
     FloatingLyricLookupNotifier.instance.debugReset();
+    DesktopLookupService.instance.clearPending();
     // 通道回调是进程级一次性安装：不重置的话后面的用例里原生消息会打到前一个
     // 用例已销毁的宿主上。
     FloatingBallChannel.debugResetHandler();
@@ -318,11 +332,9 @@ void main() {
     await expand(tester);
     await tester.tap(byKey('floating_ball_action_clipboard'));
     await tester.pump();
-    final FloatingLyricLookupRequest? request = FloatingLyricLookupNotifier
-        .instance
-        .consume();
-    expect(request?.text, '猫');
-    expect(request?.index, 0);
+    // 整段文字走主窗查词页（源文本条显示全文），不是下标 0 的单词查词。
+    expect(DesktopLookupService.instance.pendingText, '猫');
+    expect(FloatingLyricLookupNotifier.instance.consume(), isNull);
   });
 
   testWidgets('立即同步走与设置页同一个手动同步入口（已有同步在跑时只提示）', (WidgetTester tester) async {
@@ -482,7 +494,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(pendingExternalLookup.value, isNull);
-    expect(FloatingLyricLookupNotifier.instance.consume()?.text, '犬');
+    expect(DesktopLookupService.instance.pendingText, '犬');
   });
 
   testWidgets('关闭键只收起这一页：弹对话框仍收着，离开再回来自动恢复，不改设置', (WidgetTester tester) async {
@@ -820,9 +832,7 @@ void main() {
     /// 在真实异步里等 [done] 成立（起球要画图标 PNG、读球面资源，只在真实
     /// zone 里走得完）。
     Future<void> waitFor(bool Function() done) async {
-      for (int i = 0; i < 100 && !done(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(done, what: 'done()');
     }
 
     /// 原生报一条消息给 Dart（点了按钮 / 吸附了位置）。
@@ -1526,15 +1536,17 @@ void main() {
         expect(target.log, <String>['selection']);
       });
 
-      testWidgets('剪贴板：锚点按物理像素交给覆盖窗（不当逻辑像素再乘 DPR）', (
+      testWidgets('剪贴板：整段文字走覆盖窗整句路径，锚点按物理像素交出（不当逻辑像素再乘 DPR）', (
         WidgetTester tester,
       ) async {
-        mockClipboard(tester, ' 猫 ');
+        mockClipboard(tester, ' 猫が好き ');
         await pumpHost(tester);
         await tapAction(tester, 'clipboard');
-        expect(target.log, <String>['lookupText']);
+        // 拍板 design-clipboard-overlay-whole：整段文字交给覆盖窗的整句入口（卡片顶部
+        // 源文本条显示全文），不是按「已分好的词」查的 lookupText。
+        expect(target.log, <String>['lookupWholeText']);
         final _LookupTextCall call = target.lookups.single;
-        expect(call.text, '猫');
+        expect(call.text, '猫が好き');
         expect(call.anchorScreenRect, isNull, reason: '逻辑像素通道不得带锚点');
         expect(
           call.physicalPlacement?.anchorScreenRect,
@@ -1543,15 +1555,20 @@ void main() {
         // 拍板 design-cross-app-audio-desktop：应用外的剪贴板文字，查词这一刻钉住
         // 其他应用刚播的声音，默认制卡路径据此带句子音频。
         expect(call.sentenceAudio, isNotNull);
+        // 应用外不抢前台：不唤起主窗，也不进主窗查词页。
+        expect(DesktopLookupService.instance.pendingText, isNull);
       });
 
-      testWidgets('剪贴板：覆盖窗不可用时退回主窗查词弹窗', (WidgetTester tester) async {
+      testWidgets('剪贴板：覆盖窗不可用时退回主窗，走整句查词路径', (WidgetTester tester) async {
         target.overlayAvailable = false;
-        mockClipboard(tester, '犬');
+        mockClipboard(tester, ' 猫が好き ');
         await pumpHost(tester);
         await tapAction(tester, 'clipboard');
         expect(target.log, <String>['front']);
-        expect(FloatingLyricLookupNotifier.instance.consume()?.text, '犬');
+        expect(target.lookups, isEmpty);
+        // 整段文字进主窗查词页（源文本条显示全文），不是下标 0 的单词查词。
+        expect(DesktopLookupService.instance.pendingText, '猫が好き');
+        expect(FloatingLyricLookupNotifier.instance.consume(), isNull);
       });
 
       testWidgets('立即同步：唤起主窗再走手动同步入口（结果提示在主窗里）', (WidgetTester tester) async {
@@ -1970,28 +1987,33 @@ void main() {
           );
         });
 
-        testWidgets('反馈 Eemf0HOZhj：引擎跟随全局（出厂本机模型）而模型没下载 → 设备自带、按屏幕截图识别', (
-          WidgetTester tester,
-        ) async {
-          target.modelReady = false;
-          await startOcr(tester);
-          final SystemOcrPlatform? engine = target.recognizeEngines.single;
-          expect(engine, isA<MethodChannelSystemOcr>());
-          expect(
-            (engine! as MethodChannelSystemOcr).screenText,
-            isTrue,
-            reason: 'Apple 据此走行识别 + 逐字框，不对整屏做文档版面分析',
-          );
-          expect(
-            ErrorLogService.instance.diagnosticEntries
-                .lastWhere(
-                  (ErrorLogEntry e) =>
-                      e.source == 'floating_ball.screen_ocr_timing',
-                )
-                .error,
-            startsWith('engine=systemOcr '),
-          );
-        }, skip: !screenOcrHasSystemEngine);
+        testWidgets(
+          '反馈 Eemf0HOZhj：引擎跟随全局（出厂本机模型）而模型没下载 → 设备自带、按屏幕截图识别',
+          (WidgetTester tester) async {
+            target.modelReady = false;
+            await startOcr(tester);
+            final SystemOcrPlatform? engine = target.recognizeEngines.single;
+            expect(engine, isA<MethodChannelSystemOcr>());
+            expect(
+              (engine! as MethodChannelSystemOcr).screenText,
+              isTrue,
+              reason: 'Apple 据此走行识别 + 逐字框，不对整屏做文档版面分析',
+            );
+            expect(
+              ErrorLogService.instance.diagnosticEntries
+                  .lastWhere(
+                    (ErrorLogEntry e) =>
+                        e.source == 'floating_ball.screen_ocr_timing',
+                  )
+                  .error,
+              startsWith('engine=systemOcr '),
+            );
+          },
+          // screenOcrHasSystemEngine（screen_ocr_engine.dart）的条件直接写在这里：派发层
+          // 只读得到本文件里的平台检查，写成别的文件里的 getter 时它不知道这条只在
+          // Windows / macOS 上跑（dist_platform_gate_guard_test）。
+          skip: !(Platform.isMacOS || Platform.isWindows || Platform.isAndroid),
+        );
 
         testWidgets('反馈 Eemf0HOZhj：截屏识字单独选了 Google Lens → 交给 Lens 识别器', (
           WidgetTester tester,
@@ -2098,6 +2120,10 @@ void main() {
                     <int>[0, 2, 100, 200, 300, 250],
                     <int>[2, 2, 300, 200, 500, 250],
                   ],
+                  // BUG-5494：随行下发所在文本块（查词跨 OCR 折行接续文）。
+                  'blockText': '吾輩は猫',
+                  'blockOffset': 0,
+                  'blockRect': <int>[100, 200, 500, 251],
                 },
               ],
             });
@@ -2178,6 +2204,9 @@ void main() {
                   'rect': <int>[10, 20, 60, 70],
                   'vertical': true,
                   'segments': <Object?>[],
+                  'blockText': '猫',
+                  'blockOffset': 0,
+                  'blockRect': <int>[10, 20, 60, 70],
                 },
               ],
             });
@@ -2310,6 +2339,141 @@ void main() {
           );
           expect(target.log, <String>['dismiss']);
           expect(called('stopScreenOcr'), isFalse);
+        });
+
+        group('反馈 6RETmKY1TH：框选截图结束后不把主窗留在前台', () {
+          /// 1×1 透明 PNG：框选页要真解码卡图，[png] 那三个字节解不出来。
+          final Uint8List tinyPng = base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhf'
+            'DwAChwGA60e6kgAAAABJRU5ErkJggg==',
+          );
+
+          /// 开「制卡时框选截图」→ 截屏识字 → 点字 → 在卡上点「+」：委托推出框选页。
+          /// 返回委托的回包 Future（框选页关掉才完成；包一层 record，免得 async 把它压平）。
+          Future<({Future<Map<String, Object?>> reply})> mineWithFramePicker(
+            WidgetTester tester,
+          ) async {
+            await prefs.setScreenOcrCardFrameOnMine(true);
+            mockCapture(tester, <String, Object?>{
+              'png': tinyPng,
+              'screen': <double>[0, 0, 1920, 1080],
+            });
+            target.onRecognize = (Uint8List bytes) async =>
+                const SystemOcrPageResult(
+                  lines: <SystemOcrTextLine>[line],
+                  imageWidth: 1920,
+                  imageHeight: 1080,
+                );
+            await pumpHost(tester);
+            await tapAction(tester, 'screen_ocr');
+            expect(
+              target.presentationCaptures,
+              1,
+              reason: '冻结层抢前台之前就要记下主窗位置与用户前台',
+            );
+            await fromNative(tester, 'screenOcrTap', <String, Object?>{
+              'x': 350.0,
+              'y': 220.0,
+            });
+            final OverlayMiningHandler handler =
+                target.lookups.single.miningHandler!;
+            target.log.clear();
+            final Future<Map<String, Object?>> reply = handler(
+              fields: <String, String>{'expression': '猫'},
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 500));
+            return (reply: reply);
+          }
+
+          testWidgets('框选页放弃：主窗放回最小化、前台还给原程序、查词卡放回原位', (
+            WidgetTester tester,
+          ) async {
+            target.presentation = const MainWindowPresentation(
+              placement: MainWindowPlacement.minimized,
+              foregroundApp: 0x2468,
+            );
+            final Future<Map<String, Object?>> reply =
+                (await mineWithFramePicker(tester)).reply;
+            expect(called('stopScreenOcr'), isTrue);
+            // 查词卡是收起（留着 WebView 与 route）而不是关掉；主窗这时才拉到前台。
+            expect(target.log, <String>['suspend', 'front']);
+            appModel.navigatorKey.currentState!.pop(false);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 500));
+            final Map<String, Object?> result = await reply;
+            expect(result['cancelled'], isTrue);
+            expect(target.log, <String>[
+              'suspend',
+              'front',
+              'settle:minimized',
+              'restore:${target.suspendedGeneration}:${0x2468}',
+            ]);
+          });
+
+          testWidgets('反馈 uEnwXmBIR0：点字查词带上借主窗的上下文——冻结层之前记的主窗状态、先收冻结层', (
+            WidgetTester tester,
+          ) async {
+            const MainWindowPresentation before = MainWindowPresentation(
+              placement: MainWindowPlacement.minimized,
+              foregroundApp: 99,
+            );
+            target.presentation = before;
+            await prefs.setScreenOcrCardFrameOnMine(false);
+            mockCapture(tester, <String, Object?>{
+              'png': tinyPng,
+              'screen': <double>[0, 0, 1920, 1080],
+            });
+            target.onRecognize = (Uint8List bytes) async =>
+                const SystemOcrPageResult(
+                  lines: <SystemOcrTextLine>[line],
+                  imageWidth: 1920,
+                  imageHeight: 1080,
+                );
+            await pumpHost(tester);
+            await tapAction(tester, 'screen_ocr');
+            await fromNative(tester, 'screenOcrTap', <String, Object?>{
+              'x': 350.0,
+              'y': 220.0,
+            });
+            final OverlayExcursionContext excursion =
+                target.lookups.single.excursion!;
+            expect(excursion.presentation, same(before));
+            expect(called('stopScreenOcr'), isFalse);
+            await tester.runAsync(() async => excursion.prepare!());
+            expect(called('stopScreenOcr'), isTrue, reason: '冻结层盖满屏幕，会挡住主窗');
+          });
+
+          testWidgets('主窗原来收在托盘：框完再藏回托盘', (WidgetTester tester) async {
+            target.presentation = const MainWindowPresentation(
+              placement: MainWindowPlacement.hidden,
+              foregroundApp: 77,
+            );
+            final Future<Map<String, Object?>> reply =
+                (await mineWithFramePicker(tester)).reply;
+            appModel.navigatorKey.currentState!.pop(false);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 500));
+            await reply;
+            expect(target.log.sublist(2), <String>[
+              'settle:hidden',
+              'restore:${target.suspendedGeneration}:77',
+            ]);
+          });
+
+          testWidgets('查词卡收不起来：退回关卡，主窗留在前台说结果（不放回）', (
+            WidgetTester tester,
+          ) async {
+            target.suspendSucceeds = false;
+            final Future<Map<String, Object?>> reply =
+                (await mineWithFramePicker(tester)).reply;
+            expect(target.log, <String>['suspend', 'dismiss', 'front']);
+            appModel.navigatorKey.currentState!.pop(false);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 500));
+            await reply;
+            expect(target.log, <String>['suspend', 'dismiss', 'front']);
+          });
         });
 
         testWidgets('没装对应语言的识别器（默认日语）：冻结层提示去装语言，点任意处退出', (
@@ -2525,8 +2689,10 @@ class _LookupTextCall {
     this.sentence = '',
     this.miningHandler,
     this.sentenceAudio,
+    this.excursion,
   });
 
+  final OverlayExcursionContext? excursion;
   final String text;
   final String sentence;
   final OverlayMiningHandler? miningHandler;
@@ -2548,6 +2714,24 @@ class _RecordingActionTarget extends DesktopSystemBallActionTarget {
   Future<void> lookupSelection() async => log.add('selection');
 
   @override
+  Future<bool> lookupWholeText(
+    String text, {
+    GlobalLookupPhysicalPlacement? physicalPlacement,
+    Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  }) async {
+    log.add('lookupWholeText');
+    lookups.add(
+      _LookupTextCall(
+        text,
+        null,
+        physicalPlacement,
+        sentenceAudio: sentenceAudio,
+      ),
+    );
+    return true;
+  }
+
+  @override
   Future<bool> lookupText(
     String text, {
     String sentence = '',
@@ -2555,6 +2739,7 @@ class _RecordingActionTarget extends DesktopSystemBallActionTarget {
     GlobalLookupPhysicalPlacement? physicalPlacement,
     OverlayMiningHandler? miningHandler,
     Future<CrossAppAudioSnapshot?>? sentenceAudio,
+    OverlayExcursionContext? excursion,
   }) async {
     log.add('lookupText');
     lookups.add(
@@ -2565,6 +2750,7 @@ class _RecordingActionTarget extends DesktopSystemBallActionTarget {
         sentence: sentence,
         miningHandler: miningHandler,
         sentenceAudio: sentenceAudio,
+        excursion: excursion,
       ),
     );
     return true;
@@ -2639,4 +2825,49 @@ class _RecordingActionTarget extends DesktopSystemBallActionTarget {
 
   @override
   Future<void> bringMainWindowToFront() async => log.add('front');
+
+  /// [captureMainWindowPresentation] 回的呈现状态（反馈 6RETmKY1TH）。
+  MainWindowPresentation? presentation = const MainWindowPresentation(
+    placement: MainWindowPlacement.onScreen,
+  );
+
+  /// [captureMainWindowPresentation] 被调了几次（不进 [log]：既有截屏用例按 log 断言）。
+  int presentationCaptures = 0;
+
+  @override
+  Future<MainWindowPresentation?> captureMainWindowPresentation() async {
+    presentationCaptures++;
+    return presentation;
+  }
+
+  @override
+  Future<void> settleMainWindowPresentation(
+    MainWindowPresentation presentation,
+  ) async => log.add('settle:${presentation.placement.name}');
+
+  /// 查词卡收不收得起来。
+  bool suspendSucceeds = true;
+
+  /// [suspendLookup] 发出去的 generation。
+  final int suspendedGeneration = 4242;
+
+  @override
+  Future<LookupCardSuspension?> suspendLookup() async {
+    log.add('suspend');
+    return suspendSucceeds
+        ? LookupCardSuspension(
+            route: GlobalLookupChannel.currentRoute,
+            generation: suspendedGeneration,
+          )
+        : null;
+  }
+
+  @override
+  Future<bool> restoreLookup(
+    LookupCardSuspension suspension, {
+    int? returnForeground,
+  }) async {
+    log.add('restore:${suspension.generation}:$returnForeground');
+    return true;
+  }
 }

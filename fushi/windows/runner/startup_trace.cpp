@@ -1,4 +1,5 @@
 #include "startup_trace.h"
+#include "fushi_channel_names.h"
 
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
@@ -56,7 +57,7 @@ void StartupTraceMark(const char* phase) {
 
 void RegisterStartupTraceChannel(flutter::BinaryMessenger* messenger) {
   Channel() = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, "app.fushi.reader/startup_trace",
+      messenger, fushi_channels::kStartupTrace,
       &flutter::StandardMethodCodec::GetInstance());
   Channel()->SetMethodCallHandler(
       [](const flutter::MethodCall<flutter::EncodableValue>& call,

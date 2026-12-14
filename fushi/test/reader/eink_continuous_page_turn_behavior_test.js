@@ -16,6 +16,7 @@
 
 const assert = require('assert');
 const { readPayload, shellObjectLiteral, compileScript } = require('./reader_harness_support.js');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 
 const data = readPayload();
 
@@ -47,6 +48,7 @@ function makeEnv(writingMode) {
       }
     },
   };
+  installEventBridge(window);
   const document = {
     documentElement: root,
     body,

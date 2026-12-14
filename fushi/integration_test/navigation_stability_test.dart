@@ -2,8 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart'
@@ -24,6 +22,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiListItem;
 import 'package:fushi/i18n/strings.g.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart' show seedReaderBook;
 import 'test_helpers.dart';

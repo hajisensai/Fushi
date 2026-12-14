@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart' show MediaCollectionItemRow;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/media/metadata/books/book_catalog.dart'
     show findIsbnIn;
@@ -38,11 +37,11 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
     context.ref.invalidate(srtBooksProvider);
   }
 
-  void requireServices() {
-    if (!app().moduleVisibility.isEnabled(ModuleId.services)) {
-      throw const CtlFailure.rejected('「在线服务」模块已在设置里关闭，不能联网刮削');
-    }
-  }
+  final OpGates gates = context.gates;
+  final OpGate services = gates.module(
+    ModuleId.services,
+    '「在线服务」模块已在设置里关闭，不能联网刮削',
+  );
 
   /// 楽天要设备本地凭据；没填时与弹窗一样不可用（422，带去哪填的提示）。
   RakutenBooksCredentials requireSourceUsable(BookScrapeSource source) {
@@ -58,7 +57,6 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
 
   return <CtlRoute>[
     CtlRoute.get(kBookMetadataCtlSearch, (CtlCall call) async {
-      requireServices();
       final BookScrapeSource source = _source(call.optString('source'));
       final String query = call.requireString('query');
       if (source.isbnOnly && findIsbnIn(query) == null) {
@@ -80,6 +78,8 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
         return <String, Object?>{
           'source': source.name,
           'query': query,
+          // 原词零结果时实际命中的改写词（去卷号 / 拆混写名，BUG-5395）。
+          if (found.query != query.trim()) 'matchedQuery': found.query,
           'candidates': <Map<String, Object?>>[
             for (final BookScrapeCandidate c in found.candidates)
               bookScrapeCandidateJson(c),
@@ -89,9 +89,8 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
       } finally {
         facade.close();
       }
-    }),
+    }, availability: services),
     CtlRoute.get('$kBookMetadataCtlSearch/:source/:id', (CtlCall call) async {
-      requireServices();
       final BookScrapeSource source = _source(call.params['source']);
       final String id = call.params['id'] ?? '';
       final BookMetadataScrapeFacade facade = bookMetadataFacadeFactory(
@@ -108,11 +107,10 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
       } finally {
         facade.close();
       }
-    }),
+    }, availability: services),
     CtlRoute.get('$kBookMetadataCtlSearch/:source/:id/volumes', (
       CtlCall call,
     ) async {
-      requireServices();
       final BookScrapeSource source = _source(call.params['source']);
       if (source != BookScrapeSource.mangabaka) {
         throw const CtlFailure.badRequest('只有 mangabaka 提供每卷封面');
@@ -120,12 +118,19 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
       final String id = call.params['id'] ?? '';
       final BookMetadataScrapeFacade facade = bookMetadataFacadeFactory();
       try {
-        final List<BookVolumeCover> volumes = await _scrape(
-          () => facade.volumeCovers(id),
+        // language：书的版本语言（zh / ko…）；该语言没有卷封面时回落日文版。
+        final BookVolumeCoverSet set = await _scrape(
+          () => facade.volumeCoverSet(
+            id,
+            language: call.optString('language') ?? '',
+          ),
         );
+        final List<BookVolumeCover> volumes = set.covers;
         return <String, Object?>{
           'source': source.name,
           'id': id,
+          // 实际用的版本语言（与请求的不同 = 回落了日文版）。
+          'language': set.language,
           'volumes': <Map<String, Object?>>[
             for (final BookVolumeCover v in volumes)
               <String, Object?>{
@@ -141,177 +146,184 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
       } finally {
         facade.close();
       }
-    }),
-    CtlRoute.post('$kBookMetadataCtlItems/:key/scrape', (CtlCall call) async {
-      requireServices();
-      if (app().isMigrationReadonly) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
-      final MediaItem item = await resolveBookMetadataItem(
-        app(),
-        call.params['key'] ?? '',
-      );
-      final BookScrapeSource source = _source(call.optString('source'));
-      final String id = call.requireString('id');
-      final Set<BookMetadataField> fields = _fields(call.stringList('fields'));
-      final num? volume = _volume(call);
-      if (volume != null && source != BookScrapeSource.mangabaka) {
-        throw const CtlFailure.badRequest('volume 只对 mangabaka 有效');
-      }
-      final BookMetadataScrapeFacade facade = bookMetadataFacadeFactory(
-        rakuten: requireSourceUsable(source),
-      );
-      File? cover;
-      try {
-        // onlyEmpty：只填当前空着的字段（库管家自动写回用）。显示名覆盖 / 作者 /
-        // override 封面 / 条目资料都没有「谁设的」标记，有值就一律不碰。
-        if (call.optBool('onlyEmpty') ?? false) {
-          final BookMetadataState now = await facade.currentState(
+    }, availability: services),
+    CtlRoute.post(
+      '$kBookMetadataCtlItems/:key/scrape',
+      (CtlCall call) async {
+        final MediaItem item = await resolveBookMetadataItem(
+          app(),
+          call.params['key'] ?? '',
+        );
+        final BookScrapeSource source = _source(call.optString('source'));
+        final String id = call.requireString('id');
+        final Set<BookMetadataField> fields = _fields(
+          call.stringList('fields'),
+        );
+        final num? volume = _volume(call);
+        if (volume != null && source != BookScrapeSource.mangabaka) {
+          throw const CtlFailure.badRequest('volume 只对 mangabaka 有效');
+        }
+        final BookMetadataScrapeFacade facade = bookMetadataFacadeFactory(
+          rakuten: requireSourceUsable(source),
+        );
+        File? cover;
+        try {
+          // onlyEmpty：只填当前空着的字段（库管家自动写回用）。显示名覆盖 / 作者 /
+          // override 封面 / 条目资料都没有「谁设的」标记，有值就一律不碰。
+          if (call.optBool('onlyEmpty') ?? false) {
+            final BookMetadataState now = await facade.currentState(
+              appModel: app(),
+              item: item,
+            );
+            fields.removeWhere(
+              (BookMetadataField f) => switch (f) {
+                BookMetadataField.title =>
+                  (now.overrideTitle ?? '').trim().isNotEmpty,
+                BookMetadataField.author =>
+                  (now.author ?? '').trim().isNotEmpty,
+                BookMetadataField.cover => now.coverSha != null,
+                BookMetadataField.details => now.details != null,
+              },
+            );
+            if (fields.isEmpty) {
+              throw const CtlFailure.rejected('要写的字段都已有值（onlyEmpty），没有可写回的内容');
+            }
+          }
+          final BookScrapeCandidate? candidate = await _scrape(
+            () => facade.fetchById(source: source, id: id),
+          );
+          if (candidate == null) {
+            throw CtlFailure.notFound('${source.label} 没有 $id（或该条目没有封面）');
+          }
+          if (fields.contains(BookMetadataField.cover)) {
+            if (volume == null) {
+              cover = await _scrape(() => facade.downloadCover(candidate));
+            } else {
+              // 按这本书的版本语言挑卷封面（中文版用中文版封面，没有再回落日文版）。
+              final String language =
+                  await BookMetadataScrapeFacade.languageForItem(
+                    app().database,
+                    item,
+                  );
+              final List<BookVolumeCover> volumes = await _scrape(
+                () => facade.volumeCovers(
+                  candidate.subjectId,
+                  language: language,
+                ),
+              );
+              final BookVolumeCover? picked = volumes
+                  .where(
+                    (BookVolumeCover v) => (v.volume - volume).abs() < 0.01,
+                  )
+                  .firstOrNull;
+              if (picked == null) {
+                throw CtlFailure.notFound(
+                  'MangaBaka 上 ${candidate.title} 没有第 $volume 卷的日文封面',
+                );
+              }
+              cover = await _scrape(() => facade.downloadVolumeCover(picked));
+            }
+          }
+          final BookMetadataApplyResult result = await facade.applyToBook(
             appModel: app(),
             item: item,
+            cover: cover,
+            title: fields.contains(BookMetadataField.title)
+                ? candidate.title
+                : null,
+            author: fields.contains(BookMetadataField.author)
+                ? candidate.author
+                : null,
+            details: fields.contains(BookMetadataField.details)
+                ? candidate
+                : null,
+            keepBackup: true,
           );
-          fields.removeWhere(
-            (BookMetadataField f) => switch (f) {
-              BookMetadataField.title =>
-                (now.overrideTitle ?? '').trim().isNotEmpty,
-              BookMetadataField.author => (now.author ?? '').trim().isNotEmpty,
-              BookMetadataField.cover => now.coverSha != null,
-              BookMetadataField.details => now.details != null,
-            },
-          );
-          if (fields.isEmpty) {
-            throw const CtlFailure.rejected('要写的字段都已有值（onlyEmpty），没有可写回的内容');
-          }
-        }
-        final BookScrapeCandidate? candidate = await _scrape(
-          () => facade.fetchById(source: source, id: id),
-        );
-        if (candidate == null) {
-          throw CtlFailure.notFound('${source.label} 没有 $id（或该条目没有封面）');
-        }
-        if (fields.contains(BookMetadataField.cover)) {
-          if (volume == null) {
-            cover = await _scrape(() => facade.downloadCover(candidate));
-          } else {
-            final List<BookVolumeCover> volumes = await _scrape(
-              () => facade.volumeCovers(candidate.subjectId),
+          if (result.applied.isEmpty) {
+            throw const CtlFailure.rejected(
+              '没有可写回的内容（封面图片无法解码 / 候选没有作者 / 该书不支持改作者）',
             );
-            final BookVolumeCover? picked = volumes
-                .where((BookVolumeCover v) => (v.volume - volume).abs() < 0.01)
-                .firstOrNull;
-            if (picked == null) {
-              throw CtlFailure.notFound(
-                'MangaBaka 上 ${candidate.title} 没有第 $volume 卷的日文封面',
-              );
+          }
+          context.ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+          context.ref.invalidate(srtBooksProvider);
+          return <String, Object?>{
+            'key': call.params['key'],
+            'candidate': bookScrapeCandidateJson(candidate),
+            'requested': <String>[
+              for (final BookMetadataField f in fields) f.name,
+            ],
+            'applied': <String>[
+              for (final BookMetadataField f in result.applied) f.name,
+            ],
+            'before': result.before.toJson(),
+            'after': result.after.toJson(),
+          };
+        } finally {
+          facade.close();
+          if (cover != null && cover.existsSync()) {
+            try {
+              await cover.delete();
+            } on FileSystemException {
+              // 临时文件，删不掉由系统清理。
             }
-            cover = await _scrape(() => facade.downloadVolumeCover(picked));
           }
         }
-        final BookMetadataApplyResult result = await facade.applyToBook(
-          appModel: app(),
-          item: item,
-          cover: cover,
-          title: fields.contains(BookMetadataField.title)
-              ? candidate.title
-              : null,
-          author: fields.contains(BookMetadataField.author)
-              ? candidate.author
-              : null,
-          details: fields.contains(BookMetadataField.details)
-              ? candidate
-              : null,
-          keepBackup: true,
-        );
-        if (result.applied.isEmpty) {
-          throw const CtlFailure.rejected(
-            '没有可写回的内容（封面图片无法解码 / 候选没有作者 / 该书不支持改作者）',
-          );
-        }
-        context.ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
-        context.ref.invalidate(srtBooksProvider);
-        return <String, Object?>{
-          'key': call.params['key'],
-          'candidate': bookScrapeCandidateJson(candidate),
-          'requested': <String>[
-            for (final BookMetadataField f in fields) f.name,
-          ],
-          'applied': <String>[
-            for (final BookMetadataField f in result.applied) f.name,
-          ],
-          'before': result.before.toJson(),
-          'after': result.after.toJson(),
-        };
-      } finally {
-        facade.close();
-        if (cover != null && cover.existsSync()) {
-          try {
-            await cover.delete();
-          } on FileSystemException {
-            // 临时文件，删不掉由系统清理。
-          }
-        }
-      }
-    }),
+      },
+      availability: services,
+      availabilityFor: gates.writes,
+    ),
     // ── 每卷封面 + 横幅（刮削层，与 override 分开存） ──
-    CtlRoute.post('$kBookArtCtlCollections/:id/scrape-art', (
-      CtlCall call,
-    ) async {
-      requireServices();
-      final bool dryRun = call.optBool('dryRun') ?? false;
-      if (!dryRun && app().isMigrationReadonly) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
-      final int collectionId = _collectionId(call);
-      final BookArtScrapeService service = bookArtServiceFactory(app());
-      try {
-        final List<String> keys = await service.collectionBookKeys(
-          collectionId,
-        );
-        if (keys.isEmpty) {
-          throw CtlFailure.notFound('合集 $collectionId 里没有本地书');
-        }
-        final Map<String, BookArtSeriesPin> pins = _pins(call);
-        final BookArtRunResult result = await service.run(
-          keys,
-          dryRun: dryRun,
-          pins: pins,
-          onlyPinnedGroups: pins.isNotEmpty,
-        );
-        if (pins.isNotEmpty && result.series.isEmpty) {
-          throw CtlFailure.notFound(
-            '合集 $collectionId 里没有系列键 ${pins.keys.single}',
+    CtlRoute.post(
+      '$kBookArtCtlCollections/:id/scrape-art',
+      (CtlCall call) async {
+        final bool dryRun = call.optBool('dryRun') ?? false;
+        final int collectionId = _collectionId(call);
+        final BookArtScrapeService service = bookArtServiceFactory(app());
+        try {
+          final List<String> keys = await service.collectionBookKeys(
+            collectionId,
           );
+          if (keys.isEmpty) {
+            throw CtlFailure.notFound('合集 $collectionId 里没有本地书');
+          }
+          final Map<String, BookArtSeriesPin> pins = _pins(call);
+          final BookArtRunResult result = await service.run(
+            keys,
+            dryRun: dryRun,
+            pins: pins,
+            onlyPinnedGroups: pins.isNotEmpty,
+          );
+          if (pins.isNotEmpty && result.series.isEmpty) {
+            throw CtlFailure.notFound(
+              '合集 $collectionId 里没有系列键 ${pins.keys.single}',
+            );
+          }
+          if (!dryRun) invalidateBooks();
+          return <String, Object?>{
+            'collectionId': collectionId,
+            ...result.toJson(),
+            if (!dryRun) ...await _undoState(app(), result.snapshots),
+          };
+        } finally {
+          service.close();
         }
-        if (!dryRun) invalidateBooks();
-        return <String, Object?>{
-          'collectionId': collectionId,
-          ...result.toJson(),
-          if (!dryRun) ...await _undoState(app(), result.snapshots),
-        };
-      } finally {
-        service.close();
-      }
-    }),
+      },
+      availability: services,
+      availabilityFor: gates.writesUnless(isDryRunCall),
+    ),
     CtlRoute.delete('$kBookArtCtlCollections/:id/scrape-art', (
       CtlCall call,
     ) async {
-      if (app().isMigrationReadonly) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
       final int collectionId = _collectionId(call);
-      final List<String> keys = <String>[
-        for (final MediaCollectionItemRow r
-            in await app().database.getCollectionItems(collectionId))
-          if (r.mediaType == 'epub') r.entryKey,
-      ];
+      final List<String> keys = await collectionMemberBookKeys(
+        app().database,
+        collectionId,
+      );
       return _removeArt(app(), keys, invalidateBooks, reject: false);
-    }),
+    }, availabilityFor: gates.writes),
     CtlRoute.delete('$kBookMetadataCtlItems/:key/scraped-art', (
       CtlCall call,
     ) async {
-      if (app().isMigrationReadonly) {
-        throw const CtlFailure.rejected('数据已迁移到新版，旧版处于只读状态');
-      }
       final LibraryCtlKey? key = LibraryCtlKey.tryParse(
         call.params['key'] ?? '',
       );
@@ -319,7 +331,7 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
         throw CtlFailure.badRequest('只有本地书（book:<bookKey>）有已获取的封面');
       }
       return _removeArt(app(), <String>[key.id], invalidateBooks, reject: true);
-    }),
+    }, availabilityFor: gates.writes),
   ];
 }
 
@@ -340,7 +352,10 @@ Future<Map<String, Object?>> _removeArt(
   void Function() invalidate, {
   required bool reject,
 }) async {
-  final BookArtStore store = BookArtStore.of(app.thumbnailsDirectory);
+  final BookArtStore store = BookArtStore.of(
+    app.thumbnailsDirectory,
+    database: app.database,
+  );
   final List<BookArtSnapshot> snapshots = <BookArtSnapshot>[];
   for (final String key in bookKeys) {
     if (!store.hasCover(key) && store.recordFor(key) == null) continue;
@@ -363,7 +378,10 @@ Future<Map<String, Object?>> _undoState(
   AppModel app,
   List<BookArtSnapshot> snapshots,
 ) async {
-  final BookArtStore store = BookArtStore.of(app.thumbnailsDirectory);
+  final BookArtStore store = BookArtStore.of(
+    app.thumbnailsDirectory,
+    database: app.database,
+  );
   return <String, Object?>{
     'undo': <String, Object?>{
       'snapshots': <Map<String, Object?>>[
@@ -382,7 +400,7 @@ Future<Map<String, Object?>> _undoState(
 BookArtScrapeService Function(AppModel app) bookArtServiceFactory =
     (AppModel app) => BookArtScrapeService(
       database: app.database,
-      store: BookArtStore.of(app.thumbnailsDirectory),
+      store: BookArtStore.of(app.thumbnailsDirectory, database: app.database),
     );
 
 /// 合集每卷封面路由根（`/:id/scrape-art`）。
@@ -402,7 +420,7 @@ Map<String, BookArtSeriesPin> _pins(CtlCall call) {
   if (seriesKey == null && source == null && id == null) {
     return const <String, BookArtSeriesPin>{};
   }
-  final BookArtSource? parsed = BookArtSource.tryParse(source);
+  final BookArtSource? parsed = BookArtSource.tryParseSeries(source);
   if (seriesKey == null || parsed == null || id == null) {
     throw const CtlFailure.badRequest(
       '钉死系列要同时给 seriesKey、source（mangabaka / bangumi）与 seriesId',
@@ -439,6 +457,8 @@ Map<String, Object?> bookScrapeCandidateJson(BookScrapeCandidate c) =>
       'title': c.title,
       if (c.originalTitle != null) 'originalTitle': c.originalTitle,
       if (c.author != null) 'author': c.author,
+      // 形态：novel / manga / manhwa / manhua / oneShot（AniList 给，其余源不带）。
+      if (c.format != null) 'format': c.format!.name,
       if (c.year != null) 'year': c.year,
       if (c.publisher != null) 'publisher': c.publisher,
       if (c.series != null) 'series': c.series,

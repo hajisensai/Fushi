@@ -1,7 +1,13 @@
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/stat_contribution_heatmap.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// BUG-1917：桌面拖边缩放时首页仪表盘每步都重画整张热力图。
 ///
@@ -25,11 +31,13 @@ void main() {
       final StatHeatmapModel a = buildStatHeatmap(
         valueByDateKey: values,
         now: now,
+        calendar: _kCal,
         weeks: 30,
       );
       final StatHeatmapModel b = buildStatHeatmap(
         valueByDateKey: Map<String, int>.of(values),
         now: now,
+        calendar: _kCal,
         weeks: 30,
       );
       expect(identical(a, b), isFalse);
@@ -41,11 +49,13 @@ void main() {
       final StatHeatmapModel a = buildStatHeatmap(
         valueByDateKey: values,
         now: now,
+        calendar: _kCal,
         weeks: 30,
       );
       final StatHeatmapModel b = buildStatHeatmap(
         valueByDateKey: <String, int>{...values, '2026-08-20': 61},
         now: now,
+        calendar: _kCal,
         weeks: 30,
       );
       expect(a, isNot(equals(b)));
@@ -55,11 +65,13 @@ void main() {
       final StatHeatmapModel a = buildStatHeatmap(
         valueByDateKey: values,
         now: now,
+        calendar: _kCal,
         weeks: 30,
       );
       final StatHeatmapModel b = buildStatHeatmap(
         valueByDateKey: values,
         now: now,
+        calendar: _kCal,
         weeks: 31,
       );
       expect(a, isNot(equals(b)));
@@ -94,6 +106,7 @@ void main() {
                 child: StatContributionHeatmap(
                   valueByDateKey: year,
                   now: sunday,
+                  calendar: _kCal,
                   baseColor: Colors.green,
                   emptyColor: const Color(0xFFEEEEEE),
                   emptyBorderColor: const Color(0xFFCCCCCC),
@@ -168,6 +181,7 @@ void main() {
                       child: StatContributionHeatmap(
                         valueByDateKey: hostValues,
                         now: now,
+                        calendar: _kCal,
                         baseColor: Colors.green,
                         emptyColor: const Color(0xFFEEEEEE),
                         emptyBorderColor: const Color(0xFFCCCCCC),

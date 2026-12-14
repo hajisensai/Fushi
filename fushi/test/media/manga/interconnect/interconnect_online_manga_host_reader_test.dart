@@ -128,6 +128,36 @@ void main() {
     expect(adapter.resolveCalls, 3, reason: '首次 + 重启后重解析 + 丢缓存后重开');
   });
 
+  // 多库 host：bookKey 只在一个库里唯一。两个库里同名 bookKey 的书是不同作品，页表缓存按源身份分开，
+  // 不能把一部作品的页表端给另一部；同一作品挂两个库则共用一次解析。
+  test('页表缓存按源身份区分，不按 bookKey', () async {
+    final OnlineMangaLibraryEntry other = OnlineMangaLibraryEntry(
+      runtime: OnlineMangaRuntimeKind.web,
+      extensionPackage: 'example',
+      sourceId: '1',
+      series: const OnlineMangaSeries(
+        key: '/series/2',
+        title: 'Other',
+        raw: <String, Object?>{'url': '/series/2', 'title': 'Other'},
+      ),
+      chapters: const <OnlineMangaChapter>[],
+    );
+    await keys();
+    await reader.chapterPageKeys(
+      bookKey: 'book',
+      sourceMetadata: other.encode(),
+      chapter: chapterJson,
+    );
+    expect(adapter.resolvedSeries, <String>['/series/1', '/series/2']);
+    // 同一作品换了个 bookKey（挂在另一个库里）：命中同一份页表。
+    await reader.chapterPageKeys(
+      bookKey: 'book-in-library-2',
+      sourceMetadata: metadata,
+      chapter: chapterJson,
+    );
+    expect(adapter.resolveCalls, 2);
+  });
+
   test('取图在同一份页表上核对调用方给的页身份（HBK-AUDIT-205）', () async {
     final List<String?> before = await keys();
     expect(
@@ -160,6 +190,7 @@ class _RestartingAdapter extends Fake implements OnlineMangaRuntimeAdapter {
   int process = 1;
   int pageCount = 3;
   int resolveCalls = 0;
+  final List<String> resolvedSeries = <String>[];
 
   /// 源端这一章的版本：变了 = 源端换了页图（页身份跟着变）。
   int version = 1;
@@ -172,6 +203,7 @@ class _RestartingAdapter extends Fake implements OnlineMangaRuntimeAdapter {
     required OnlineMangaChapter chapter,
   }) async {
     resolveCalls++;
+    resolvedSeries.add(entry.series.key);
     return <OnlineMangaPageRef>[
       for (int i = 0; i < pageCount; i++)
         HttpMangaPageRef(

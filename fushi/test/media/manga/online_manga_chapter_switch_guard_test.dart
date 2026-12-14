@@ -4,15 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/source_guard.dart';
 
-/// BUG-1924 的两条链路不变式。两者都住在私有 `State` 方法里，行为测试够不到
-/// （`_openShelfChapter` / 两个 `catch` 分支都不是可从外部驱动的 API），所以在
-/// 源码层钉住。
+/// BUG-1924 的两条链路不变式。两者都住在装载链内部，行为测试够不到
+/// （`MangaChapterLoader.openShelfChapter` 要真源站、两个 `catch` 分支都不是可从
+/// 外部驱动的 API），所以在源码层钉住。
 void main() {
   test('书架在线章必须显式给 initialPage，不得回落到书级 reader_positions', () {
     final String source = File(
-      'lib/src/media/manga/reader/manga_fushi_page.dart',
+      'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
     ).readAsStringSync();
-    final String body = methodBody(source, 'Future<void> _openShelfChapter({');
+    final String body = methodBody(source, 'Future<void> openShelfChapter({');
     final String code = maskComments(body);
 
     // 关键判据：声明必须是**非空** `int`。写成 `int? initialPage;` 时，未读章
@@ -49,19 +49,27 @@ void main() {
     // 所以 `on Object` 那支基本收不到东西。这两处不记，用户报「漫画打不开 / 刷
     // 不出来」时事后捞日志就是空的 —— 而 stage/diagnostics 这套东西本来就是为
     // 排障建的。
-    final List<String> sites = <String>[
-      'MangaSeriesPage.refresh',
-      'MangaSeriesPage.openChapter',
-    ];
-    for (final String site in sites) {
-      final int typed = code.indexOf('} on OnlineMangaUnavailable catch');
-      expect(typed, greaterThanOrEqualTo(0));
-      expect(
-        code,
-        contains("ErrorLogService.instance.log(\n        '$site["),
-        reason: '$site 的 OnlineMangaUnavailable 分支必须记日志（带 reason 分流）',
-      );
-    }
+    expect(
+      code.indexOf('} on OnlineMangaUnavailable catch'),
+      greaterThanOrEqualTo(0),
+    );
+    expect(
+      code,
+      contains(
+        "ErrorLogService.instance.log(\n        'MangaSeriesPage.refresh[",
+      ),
+      reason: 'refresh 的 OnlineMangaUnavailable 分支必须记日志（带 reason 分流）',
+    );
+    // 开章走与阅读器同一个失败呈现（BUG-5729），日志键是
+    // `MangaSeriesPage.openChapter[<reason>]`。
+    expect(
+      code,
+      contains(
+        'reportMangaChapterNavigationFailure(\n'
+        "        'openChapter[\${error.reason.name}]',",
+      ),
+      reason: 'openChapter 的 OnlineMangaUnavailable 分支必须经失败呈现记日志（带 reason 分流）',
+    );
 
     // 负向：不得退回「只有兜底 on Object 记日志」的形状。
     expect(

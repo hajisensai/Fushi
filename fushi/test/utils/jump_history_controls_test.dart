@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 「跳转记录」共用件（2026-11-02 浮动胶囊改顶栏图标）：历史栈的条目 / 多步走、
 /// 旧设置折算、自动隐藏判据、面板行序、刻度几何、顶栏按钮长按。
@@ -168,16 +169,18 @@ void main() {
     int back = 0;
     int panel = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: FushiJumpHistoryActions(
-              items: jumpHistoryToolbarItems(
-                backLabel: '12.4%',
-                forwardLabel: null,
-                onBack: () => back++,
-                onForward: () {},
-                onOpenPanel: () => panel++,
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: FushiJumpHistoryActions(
+                items: jumpHistoryToolbarItems(
+                  backLabel: '12.4%',
+                  forwardLabel: null,
+                  onBack: () => back++,
+                  onForward: () {},
+                  onOpenPanel: () => panel++,
+                ),
               ),
             ),
           ),
@@ -372,28 +375,30 @@ void main() {
         addTearDown(source.dispose);
         addTearDown(prefs.dispose);
         await tester.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: Center(
-                child: ListenableBuilder(
-                  listenable: prefs,
-                  builder: (BuildContext context, Widget? _) =>
-                      FushiJumpHistoryActions(
-                        items:
-                            jumpHistoryToolbarVisible(
-                              enabled: prefs.value.toolbar,
-                              hasHistory: true,
-                              expired: false,
-                            )
-                            ? jumpHistoryToolbarItems(
-                                backLabel: '1:00',
-                                forwardLabel: null,
-                                onBack: () {},
-                                onForward: () {},
-                                onOpenPanel: () {},
+          withShortcutScope(
+            MaterialApp(
+              home: Scaffold(
+                body: Center(
+                  child: ListenableBuilder(
+                    listenable: prefs,
+                    builder: (BuildContext context, Widget? _) =>
+                        FushiJumpHistoryActions(
+                          items:
+                              jumpHistoryToolbarVisible(
+                                enabled: prefs.value.toolbar,
+                                hasHistory: true,
+                                expired: false,
                               )
-                            : const <FushiToolbarItem>[],
-                      ),
+                              ? jumpHistoryToolbarItems(
+                                  backLabel: '1:00',
+                                  forwardLabel: null,
+                                  onBack: () {},
+                                  onForward: () {},
+                                  onOpenPanel: () {},
+                                )
+                              : const <FushiToolbarItem>[],
+                        ),
+                  ),
                 ),
               ),
             ),
@@ -426,20 +431,22 @@ void main() {
         onOpenPanel: () => panel++,
       );
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Center(
-              child: FushiToolbarButton(
-                item: items.single,
-                foreground: Colors.black,
-                selectedContainer: Colors.grey,
-                selectedForeground: Colors.black,
-                iconBuilder: (BuildContext _, FushiToolbarItem it, Color _) =>
-                    IconButton(
-                      key: const ValueKey<String>('bare'),
-                      icon: const Icon(Icons.undo),
-                      onPressed: it.onPressed,
-                    ),
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: FushiToolbarButton(
+                  item: items.single,
+                  foreground: Colors.black,
+                  selectedContainer: Colors.grey,
+                  selectedForeground: Colors.black,
+                  iconBuilder: (BuildContext _, FushiToolbarItem it, Color _) =>
+                      IconButton(
+                        key: const ValueKey<String>('bare'),
+                        icon: const Icon(Icons.undo),
+                        onPressed: it.onPressed,
+                      ),
+                ),
               ),
             ),
           ),

@@ -1,43 +1,8 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/pre_push_selection.dart';
 
 void main() {
-  group('parseEnumerationGuards', () {
-    test('reads only the "### 清单" table, up to the next heading', () {
-      const String md = '''
-intro | `test/not_this_test.dart` |
-### 清单（51 条）
-
-| 测试 | 扫描根 | 守什么 |
-|---|---|---|
-| `test/a/one_test.dart` | lib | x |
-| `test/b/two_test.dart` | test | y |
-| `test/a/one_test.dart` | dup | z |
-
-## 另一半
-| `test/c/later_test.dart` | nope |
-''';
-      expect(parseEnumerationGuards(md), <String>[
-        'test/a/one_test.dart',
-        'test/b/two_test.dart',
-      ]);
-    });
-
-    test('the real fast-workflow.md still parses to the ~50-entry batch', () {
-      final String md = File(
-        '../docs/agent/fast-workflow.md',
-      ).readAsStringSync();
-      final List<String> guards = parseEnumerationGuards(md);
-      expect(guards.length, greaterThanOrEqualTo(40));
-      for (final String g in guards) {
-        expect(File(g).existsSync(), isTrue, reason: '$g listed but missing');
-      }
-    });
-  });
-
   group('importKeysForChange', () {
     const Map<String, String> names = <String, String>{
       'fushi_core': 'fushi_core',

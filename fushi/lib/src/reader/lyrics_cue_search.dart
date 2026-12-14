@@ -11,10 +11,10 @@
 /// 同时报总命中数供「仅显示前 N 条」提示。
 library;
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 
 import 'package:fushi/src/media/media_search_text.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// 结果列表最多显示的命中句数。
 const int kLyricsCueSearchMaxResults = 200;
@@ -124,7 +124,7 @@ LyricsCueTextSearch _searchEntry(({List<String> texts, String query}) args) =>
 Future<LyricsCueTextSearch> searchLyricsCueTextsOffUi(
   List<String> texts,
   String query,
-) => compute(_searchEntry, (texts: texts, query: query));
+) => computeWithRoots(_searchEntry, (texts: texts, query: query));
 
 /// 歌词模式导航侧板的字幕搜索接线（阅读器页面 → 面板）。
 ///

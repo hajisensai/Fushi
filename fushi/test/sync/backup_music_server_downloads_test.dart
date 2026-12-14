@@ -49,7 +49,7 @@ Future<Map<String, File>> _seedDevice(String dbDir, Directory files) async {
         trackUid: uid,
         sourceKey: _server,
         itemId: 'item-$uid',
-        filePath: f.path,
+        filePath: rootRegistry.toStored(f.path),
         downloadedAt: 0,
       ),
       track: _remote(uid, at: 100, inLibrary: true, title: 'Local $uid'),
@@ -187,7 +187,7 @@ void main() {
             trackUid: 'srvx',
             sourceKey: _server,
             itemId: 'item-x',
-            filePath: path,
+            filePath: rootRegistry.toStored(path),
             downloadedAt: 42,
           ),
         );

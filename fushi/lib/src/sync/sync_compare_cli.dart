@@ -13,15 +13,16 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/sync_compare_dialog.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart'
     show runExclusiveWithSync;
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart' show SyncDirection;
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show scratchSessionDirectory, NativeLibraryUnavailableError;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 
 /// 条目 id（见库注释）。
@@ -71,8 +72,8 @@ Map<String, Object?> _entryJson(SyncCompareEntry e, SyncChoice choice) =>
       if (e.remoteStatsCount != null) 'remoteStats': e.remoteStatsCount,
     };
 
-Future<SyncBackend> _requireBackend(AppModel appModel) async {
-  final SyncBackend? backend = await resolveSyncCompareBackend(
+Future<SyncRemote> _requireBackend(AppModel appModel) async {
+  final SyncRemote? backend = await resolveSyncCompareBackend(
     SyncRepository(appModel.database),
   );
   if (backend == null) {
@@ -83,7 +84,7 @@ Future<SyncBackend> _requireBackend(AppModel appModel) async {
 
 /// `sync compare`：列出差异（书 + 词典）与各自的默认选择。
 Future<Map<String, Object?>> listSyncCompareForCli(AppModel appModel) async {
-  final SyncBackend backend = await _requireBackend(appModel);
+  final SyncRemote backend = await _requireBackend(appModel);
   final ({List<SyncCompareEntry> books, List<SyncDictEntry> dicts}) data =
       await loadSyncCompareData(appModel.database, backend);
   final Map<String, SyncChoice> defaults = defaultSyncCompareChoices(
@@ -207,7 +208,7 @@ Future<Map<String, Object?>> applySyncCompareForCli(
   String? itemsJson,
 }) async {
   final Map<String, SyncChoice> items = parseSyncCompareItems(itemsJson);
-  final SyncBackend backend = await _requireBackend(appModel);
+  final SyncRemote backend = await _requireBackend(appModel);
   final ({List<SyncCompareEntry> books, List<SyncDictEntry> dicts}) data =
       await loadSyncCompareData(appModel.database, backend);
   final SyncCompareCliPlan plan = resolveSyncCompareCliPlan(
@@ -219,7 +220,7 @@ Future<Map<String, Object?>> applySyncCompareForCli(
   final List<SyncCompareEntry> books = plan.books;
   final List<SyncCompareEntry> downloads = plan.downloads;
 
-  final Directory tempDir = Directory.systemTemp;
+  final Directory tempDir = scratchSessionDirectory();
   final SyncCompareApplyResult result = await applySyncCompareChoices(
     db: appModel.database,
     backend: backend,
@@ -239,13 +240,15 @@ Future<Map<String, Object?>> applySyncCompareForCli(
           entry: e,
           tempDir: tempDir,
           audioDatabaseRoot: Directory(
-            p.join(appModel.appDirectory.path, 'audiobooks'),
+            EngineStorageArea.audiobooks.pathUnder(appModel.appDirectory.path),
           ),
         ),
       );
       if (imported) downloaded.add(e.title);
     } on DuplicateImportCancelledException {
       skippedDuplicates.add(e.title);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (err) {
       downloadErrors.add('${e.title}: $err');
     }

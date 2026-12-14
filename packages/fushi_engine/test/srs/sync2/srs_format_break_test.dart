@@ -370,10 +370,10 @@ void main() {
           );
           final SrsDbStore a = await device('a');
           await addNote(a, '猫');
-          final Object? collection = (await a.sync2Command(<String, Object?>{
-            'op': 'identity',
-            'now': t,
-          })).map['collection'];
+          final Object? collection = (await a.sync2Command(
+            SrsKernelOp.identity,
+            <String, Object?>{'now': t},
+          )).map['collection'];
           final Directory v3 = v3Root(loc)..createSync(recursive: true);
           File(p.join(v3.path, 'meta.json')).writeAsStringSync(
             jsonEncode(<String, Object?>{

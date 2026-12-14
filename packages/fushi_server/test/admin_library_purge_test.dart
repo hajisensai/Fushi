@@ -67,7 +67,7 @@ void main() {
       dataDir: p.join(tmp.path, 'data'),
     ).copyWith(adminToken: 'tok', libraries: libraries);
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -78,7 +78,6 @@ void main() {
       db: db,
       prefs: prefs,
       identity: identity,
-      p2pAvailable: () => false,
     );
     final AdminContext ctx = AdminContext(
       config: config,
@@ -114,11 +113,11 @@ void main() {
 
   Future<String> addVideo(String path) async {
     final String uid = 'video/${p.basename(path)}';
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(p.basenameWithoutExtension(path)),
-        videoPath: Value(path),
+        videoPath: Value(rootRegistry.toStored(path)),
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
     );
@@ -131,7 +130,7 @@ void main() {
     await addVideo(p.join(gone, 'b.mkv'));
     final (:AdminApi api, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'v', path: gone, kind: 'video'),
+        LibraryRootConfig(id: 'v', path: gone, kind: SourceLibraryKind.video),
       ],
     );
 
@@ -148,7 +147,7 @@ void main() {
     await addVideo(p.join(gone, 'a.mkv'));
     final (:AdminApi api, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'v', path: gone, kind: 'video'),
+        LibraryRootConfig(id: 'v', path: gone, kind: SourceLibraryKind.video),
       ],
     );
     final VideoScrapeOperationLease maintenance =
@@ -171,7 +170,11 @@ void main() {
     File(drop).writeAsStringSync('x');
     final (api: _, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'v', path: root.path, kind: 'video'),
+        LibraryRootConfig(
+          id: 'v',
+          path: root.path,
+          kind: SourceLibraryKind.video,
+        ),
       ],
       pruneOverride: false,
     );
@@ -210,7 +213,11 @@ void main() {
     );
     final (:AdminApi api, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'm', path: root.path, kind: 'manga'),
+        LibraryRootConfig(
+          id: 'm',
+          path: root.path,
+          kind: SourceLibraryKind.manga,
+        ),
       ],
     );
     expect((await ctx.scanLibraries()).mangaAdded, 1);
@@ -230,7 +237,7 @@ void main() {
         LibraryRootConfig(
           id: 'b',
           path: p.join(tmp.path, 'books'),
-          kind: 'book',
+          kind: SourceLibraryKind.book,
         ),
       ],
     );

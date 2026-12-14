@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 反馈 yjn-3h8B-7（BUG-4271 记下的遗留结构问题）：Android 的反馈回复后台检查改为纯原生
 // `FeedbackReplyWorker.kt`，不再经 workmanager 插件起一个自动注册全部插件的后台 Flutter 引擎
 // （audio_service 附着时会另起一个跑 main() 的主引擎常驻）。
@@ -19,9 +20,10 @@ import 'package:fushi/src/leaderboard/leaderboard_service.dart'
     show kLeaderboardDefaultBaseUrl;
 import 'package:fushi/src/updates/local_update_notifier.dart'
     show kUpdateNotificationChannelId;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart' show maskComments;
 
 const String _kotlinDir =
@@ -140,15 +142,11 @@ void main() {
     );
     // 别处也不许再排 workmanager 任务（否则 Android 又会起插件的后台引擎）。
     final List<String> offenders = <String>[
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (f is File &&
-            f.path.endsWith('.dart') &&
-            !f.path
-                .replaceAll(r'\', '/')
-                .endsWith('lib/src/feedback/feedback_reply_background.dart') &&
-            f.readAsStringSync().contains('package:workmanager/'))
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (!f.path.endsWith(
+              'lib/src/feedback/feedback_reply_background.dart',
+            ) &&
+            f.text.contains('package:workmanager/'))
           f.path,
     ];
     expect(offenders, isEmpty);
@@ -160,14 +158,8 @@ void main() {
       'app.fushi.reader/feedback_reply_work',
     );
     expect(
-      _read(
-        'android/app/src/main/java/app/fushi/reader/constants/ChannelNames.java',
-      ),
-      contains('FEEDBACK_REPLY_WORK = PREFIX + "/feedback_reply_work"'),
-    );
-    expect(
       _read('android/app/src/main/java/app/fushi/reader/MainActivity.java'),
-      contains('FeedbackReplyWorkChannel.registerWith('),
+      contains('FeedbackReplyWorkChannel.handler('),
     );
     // 原生 Worker 本身不碰 Flutter 引擎（这正是本次修复的全部意义）。判代码不判注释：
     // 类注释里正是在解释「旧实现用 FlutterEngine(applicationContext) 起后台引擎」。

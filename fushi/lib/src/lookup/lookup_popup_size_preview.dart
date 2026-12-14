@@ -12,9 +12,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show resolvePopupRect;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 
 /// 预览里「被查的词」放在哪：横排取屏幕左中偏上的一个词，竖排取右侧一列里的
@@ -101,18 +100,16 @@ class LookupPopupSizePreview extends StatelessWidget {
       topReserve: topReserve,
     );
 
-    final bool glass = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final FushiAppleColors? apple = glass ? appleColorsOf(context) : null;
-    final Color frameFill =
-        apple?.secondaryGroupedBackground ?? scheme.surfaceContainerLow;
-    final Color frameBorder = apple?.separator ?? scheme.outlineVariant;
-    final Color textLine = apple?.tertiaryFill ?? scheme.outlineVariant;
-    final Color accent = apple?.accent ?? scheme.primary;
-    final Color popupFill = apple?.fill ?? scheme.primaryContainer;
-    final TextStyle? caption = Theme.of(context).textTheme.bodySmall?.copyWith(
-      color: apple?.secondaryLabel ?? scheme.onSurfaceVariant,
-    );
+    final _PreviewPalette palette = _PreviewPalette.of(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color frameFill = palette.frameFill;
+    final Color frameBorder = roles.separator;
+    final Color textLine = palette.textLine;
+    final Color accent = roles.accent;
+    final Color popupFill = palette.popupFill;
+    final TextStyle? caption = Theme.of(
+      context,
+    ).textTheme.bodySmall?.copyWith(color: roles.secondaryLabel);
     final Duration motion = fushiMotionDuration(context, FushiMotion.short);
 
     return Padding(
@@ -264,4 +261,41 @@ class _TextLinesPainter extends CustomPainter {
   @override
   bool shouldRepaint(_TextLinesPainter oldDelegate) =>
       oldDelegate.color != color || oldDelegate.vertical != vertical;
+}
+
+/// 预览缩略图里成对不齐的面色：MD3 surfaceContainerLow 框 / outlineVariant 文字线 /
+/// primaryContainer 弹窗；Apple secondaryGroupedBackground 框 / tertiaryFill 文字线 /
+/// fill 弹窗。
+@immutable
+class _PreviewPalette implements FushiSkinStyle {
+  const _PreviewPalette({
+    required this.frameFill,
+    required this.textLine,
+    required this.popupFill,
+  });
+
+  factory _PreviewPalette.of(BuildContext context) =>
+      fushiStyleBySkin<_PreviewPalette>(
+        context,
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _PreviewPalette(
+            frameFill: scheme.surfaceContainerLow,
+            textLine: scheme.outlineVariant,
+            popupFill: scheme.primaryContainer,
+          );
+        },
+        apple: () {
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _PreviewPalette(
+            frameFill: apple.secondaryGroupedBackground,
+            textLine: apple.tertiaryFill,
+            popupFill: apple.fill,
+          );
+        },
+      );
+
+  final Color frameFill;
+  final Color textLine;
+  final Color popupFill;
 }

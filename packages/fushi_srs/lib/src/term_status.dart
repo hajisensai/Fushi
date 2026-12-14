@@ -4,13 +4,16 @@
 /// 改为「词形 + 读音」两段：查询时有读音就精确匹配两段，没有读音（或笔记没填读音）才按词形匹配。
 library;
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
+
 import 'review_log.dart';
 
 final RegExp _htmlTag = RegExp(r'<[^>]*>');
 final RegExp _rubyAnnotation = RegExp(r'\[[^\]]*\]');
 final RegExp _space = RegExp(r'\s+');
 
-/// 归一化：去 HTML、去 Anki 注音括号 `漢字[かんじ]` 的读音部分、去空白、NFKC 近似（全角 ASCII → 半角）、小写。
+/// 归一化：去 HTML、去 Anki 注音括号 `漢字[かんじ]` 的读音部分、去空白、全角 ASCII → 半角（刻意不是完整 NFKC：termKey 已落库）、小写。
 String srsNormalizeTerm(String raw) {
   String s = raw.replaceAll(_htmlTag, '');
   s = s.replaceAll(_rubyAnnotation, '');
@@ -18,11 +21,7 @@ String srsNormalizeTerm(String raw) {
   s = s.replaceAll(_space, '');
   final StringBuffer sb = StringBuffer();
   for (final int c in s.runes) {
-    if (c >= 0xFF01 && c <= 0xFF5E) {
-      sb.writeCharCode(c - 0xFEE0);
-    } else {
-      sb.writeCharCode(c);
-    }
+    sb.writeCharCode(fullwidthAsciiToHalfwidth(c));
   }
   return sb.toString().toLowerCase();
 }

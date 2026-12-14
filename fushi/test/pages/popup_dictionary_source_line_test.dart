@@ -1,24 +1,34 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/popup_main.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/utils/components/clipboard_lookup_text_panel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:drift/native.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_core/fushi_core.dart' show FavoriteWordRow, FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/fixed_popup_dictionary_entry.dart';
 
 /// BUG-2899 / BUG-2900：截屏识字 / 悬浮字幕点字把「被点字所在的整行 + 被点字下标」
 /// 交给 app 外查词窗。查词窗必须：
@@ -27,7 +37,10 @@ import '../helpers/popup_mining_target_overrides.dart';
 ///   - 制卡时用整行补 `{sentence}`（此前句子恒空）。
 /// 真页面 + 假词典 + 假 Anki 仓库跑，查词与制卡两段真实代码都在测试路径上。
 class _SourceLineAppModel extends AppModel {
-  _SourceLineAppModel() : super(testPlatformServices());
+  _SourceLineAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _SourceLineAppModelTheme();
+  }
 
   final List<String> searched = <String>[];
 
@@ -46,76 +59,55 @@ class _SourceLineAppModel extends AppModel {
   bool get isInitialised => true;
 
   @override
-  Future<bool> refreshPrefCacheIfChanged() async => false;
-
-  @override
-  Future<bool> refreshForWarmDictionaryPopup() async => false;
-
-  @override
-  ThemeData get theme => ThemeData.light();
-
-  @override
-  ThemeData get darkTheme => ThemeData.dark();
-
-  @override
-  ThemeMode get themeMode => ThemeMode.light;
-
-  @override
-  bool get lowMemoryMode => false;
+  PopupDictionaryEntry createPopupDictionaryEntry() =>
+      FixedPopupDictionaryEntry(this);
 
   @override
   int get maximumTerms => 10;
 
-  @override
-  double get popupMaxWidth => 400;
-
   // 外部查词卡宽高读「app 外覆盖窗有效最大宽高」（K9YPrjtZE1），本桩没有 prefsRepo。
   @override
   LookupSize get overlayLookupEffectiveSize =>
-      LookupSize(popupMaxWidth, kLookupPopupDefaultHeight);
-
-  @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => 1.0;
+      LookupSize(prefsRepo.popupMaxWidth, kLookupPopupDefaultHeight);
 
   @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    searched.add(searchTerm);
-    final String? word = wordHits[searchTerm];
+    searched.add(query.rawTerm);
+    final String? word = wordHits[query.rawTerm];
     if (word != null) {
       return DictionarySearchResult(
-        searchTerm: searchTerm,
+        searchTerm: query.rawTerm,
         entries: <DictionaryEntry>[
           DictionaryEntry(word: word, reading: '', meaning: 'm'),
         ],
       );
     }
-    if (kanjiHits.contains(searchTerm)) {
+    if (kanjiHits.contains(query.rawTerm)) {
       return DictionarySearchResult(
-        searchTerm: searchTerm,
+        searchTerm: query.rawTerm,
         kanjiResults: <FushiKanjiResult>[
           FushiKanjiResult(
-            character: searchTerm,
+            character: query.rawTerm,
             onyomi: '',
             kunyomi: '',
             radical: '',
@@ -126,8 +118,55 @@ class _SourceLineAppModel extends AppModel {
         ],
       );
     }
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SourceLineAppModelPrefs
+            ? prefsRepo
+            : _SourceLineAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SourceLineAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SourceLineAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  ThemeData get theme => ThemeData.light();
+
+  @override
+  ThemeData get darkTheme => ThemeData.dark();
+
+  @override
+  ThemeMode get themeMode => ThemeMode.light;
+
+  @override
+  double get appUiScale => 1.0;
+}
+
+/// [_SourceLineAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SourceLineAppModelPrefs extends PreferencesRepository {
+  _SourceLineAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get popupMaxWidth => 400;
+
+  @override
+  double get dictionaryFontSize => 16;
+}
+
+/// 带内存主库的桩：收藏真写 FavoriteWords 表（反馈 z26A3IZcKZ）。
+class _FavoriteAppModel extends _SourceLineAppModel {
+  _FavoriteAppModel(this._db);
+
+  final FushiDatabase _db;
+
+  @override
+  FushiDatabase get database => _db;
 }
 
 class _RecordingAnkiRepo extends BaseAnkiRepository {
@@ -245,6 +284,14 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pump();
 }
 
+/// 原文条里的那个字。查不到结果时空态会把查询词拆成可点的词块
+/// （`LookupRefinePanel`，拍板台 Um72dWD9Cz），同一个字会在词块里再出现一次，
+/// 所以按字找必须限定在原文条 [SourceLookupTextPanel] 里。
+Finder _sourceGlyph(String glyph) => find.descendant(
+  of: find.byType(SourceLookupTextPanel),
+  matching: find.text(glyph),
+);
+
 DictionaryPopupLayer _baseLayer(WidgetTester tester) =>
     tester.widget(find.byType(DictionaryPopupLayer).first);
 
@@ -263,6 +310,8 @@ Future<String?> _mineSentence(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   testWidgets(
@@ -274,6 +323,7 @@ void main() {
         (int i) => String.fromCharCode(0x4e00 + i),
       ).join();
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _buildApp(
           appModel: appModel,
@@ -341,9 +391,11 @@ void main() {
         400,
         (int i) => String.fromCharCode(0x4e00 + i),
       ).join();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: _RecordingAnkiRepo(),
           text: text,
           charIndex: 360,
@@ -358,7 +410,7 @@ void main() {
       expect(
         tester
             .getRect(viewport)
-            .contains(tester.getCenter(find.text(text[360]))),
+            .contains(tester.getCenter(_sourceGlyph(text[360]))),
         isTrue,
       );
       expect(
@@ -373,6 +425,7 @@ void main() {
     'collapsed source keeps the complete mining sentence and can reopen',
     (tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       const String text = '今日は良い天気ですね';
       await tester.pumpWidget(
@@ -404,6 +457,7 @@ void main() {
     'changing only the collapse flag toggles the source without a new lookup',
     (tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final ValueNotifier<bool> collapsed = ValueNotifier<bool>(false);
       addTearDown(collapsed.dispose);
       const String text = '今日は良い天気ですね';
@@ -452,9 +506,11 @@ void main() {
         400,
         (int i) => String.fromCharCode(0x4e00 + i),
       ).join();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: _RecordingAnkiRepo(),
           text: text,
           charIndex: 360,
@@ -467,7 +523,7 @@ void main() {
       final double height = tester.getSize(viewport).height;
       expect(height, greaterThan(0));
       expect(height, lessThan(200));
-      final Rect selected = tester.getRect(find.text(text[360]));
+      final Rect selected = tester.getRect(_sourceGlyph(text[360]));
       expect(tester.getRect(viewport).contains(selected.center), isTrue);
       expect(
         tester.getSize(find.byType(DictionaryPopupLayer).first).height,
@@ -482,6 +538,7 @@ void main() {
     'and scans from the tapped glyph',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       // 截屏识字的行文本是原生字符串；被点的是「天」（UTF-16 下标 5）。
       await tester.pumpWidget(
         _buildApp(
@@ -518,6 +575,7 @@ void main() {
       final _SourceLineAppModel appModel = _SourceLineAppModel()
         ..wordHits['呼んでいた'] = '呼ぶ'
         ..wordHits['私は'] = '私';
+      await ensureMemoryPrefs(appModel, tester: tester);
       final List<String> headwords = <String>[];
       await tester.pumpWidget(
         _buildApp(
@@ -543,6 +601,7 @@ void main() {
     'whole string',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       await tester.pumpWidget(
         _buildApp(
           appModel: appModel,
@@ -567,6 +626,7 @@ void main() {
     'line',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       await tester.pumpWidget(
         _buildApp(
@@ -607,6 +667,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _SourceLineAppModel appModel = _SourceLineAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
     await tester.pumpWidget(
       _buildApp(appModel: appModel, repo: repo, text: '天気', charIndex: -1),
@@ -631,6 +692,7 @@ void main() {
     'didUpdateWidget (second and later lookups)',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       final ValueNotifier<_Push> push = ValueNotifier<_Push>(
         const _Push('今日は良い天気ですね', 5, 1),
@@ -672,6 +734,7 @@ void main() {
     'previous line as the sentence',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       final ValueNotifier<_Push> push = ValueNotifier<_Push>(
         const _Push('今日は良い天気ですね', 5, 1),
@@ -695,6 +758,7 @@ void main() {
     'BUG-2900: mining after a search-bar submit carries no source sentence',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       await tester.pumpWidget(
         _buildApp(
@@ -723,6 +787,7 @@ void main() {
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel()
         ..kanjiHits.add('天');
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       await tester.pumpWidget(
         _buildApp(
@@ -757,6 +822,7 @@ void main() {
     'BUG-3487: a screen-OCR line mines the whole sentence from its text block',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       // 竖排：一句被 ML Kit 拆成三行；用户点的是第二行「良」。
       const String block = '今日は\n良い天気ですね。\n散歩に行こう。';
@@ -776,7 +842,10 @@ void main() {
       final SourceLookupTextPanel panel = tester.widget(
         find.byType(SourceLookupTextPanel),
       );
-      expect(panel.text, line, reason: '源文本条仍是被点的那一行');
+      // 反馈 8Su1XoCjtl：源文本条也是跨行拼回的整句，被点的「良」在条上第 3 个字。
+      expect(panel.text, '今日は良い天気ですね。');
+      expect(panel.initialCharIndex, 3);
+      expect(appModel.searched.first, '良い天気ですね。散歩に行こう。');
       expect(
         await _mineSentence(tester, repo),
         '今日は良い天気ですね。',
@@ -789,6 +858,7 @@ void main() {
     'BUG-3487: tapping another glyph on the strip re-picks its sentence',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       const String block = 'まだ早い。\nもう行く。今日は雨';
       const String line = 'もう行く。今日は雨';
@@ -806,10 +876,52 @@ void main() {
       expect(await _mineSentence(tester, repo), 'もう行く。');
 
       // 同一行上点「雨」：它在块里的下一句。
-      await tester.tap(find.text('雨'));
+      await tester.tap(_sourceGlyph('雨'));
       await _settle(tester);
       expect(appModel.searched.last, '雨');
       expect(await _mineSentence(tester, repo), '今日は雨');
+    },
+  );
+
+  testWidgets(
+    'feedback 8Su1XoCjtl: the source strip shows the whole sentence across '
+    'OCR line breaks, not only the tapped line',
+    (WidgetTester tester) async {
+      final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
+      final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
+      // 「スタンプ」被折成「…スタン」/「プが…」两行，句首还在上一行。点的是「ス」。
+      const String block = 'さっき\n新しいコラボLINEスタン\nプが映りました。次は';
+      const String line = '新しいコラボLINEスタン';
+      await tester.pumpWidget(
+        _buildApp(
+          appModel: appModel,
+          repo: repo,
+          text: line,
+          charIndex: line.indexOf('ス'),
+          sourceBlock: block,
+          sourceBlockOffset: block.indexOf(line),
+        ),
+      );
+      await _settle(tester);
+
+      final SourceLookupTextPanel panel = tester.widget(
+        find.byType(SourceLookupTextPanel),
+      );
+      expect(panel.text, 'さっき新しいコラボLINEスタンプが映りました。');
+      expect(
+        panel.initialCharIndex,
+        'さっき新しいコラボLINE'.length,
+        reason: '被点的「ス」换算到整句里的位置',
+      );
+      expect(appModel.searched.first, 'スタンプが映りました。次は');
+      expect(await _mineSentence(tester, repo), 'さっき新しいコラボLINEスタンプが映りました。');
+
+      // 下一行折过来的字也在条上，能直接点。
+      await tester.tap(_sourceGlyph('映'));
+      await _settle(tester);
+      expect(appModel.searched.last, '映りました。次は');
+      expect(await _mineSentence(tester, repo), 'さっき新しいコラボLINEスタンプが映りました。');
     },
   );
 
@@ -818,6 +930,7 @@ void main() {
     'line break, from the host and from the strip',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
       // 「天気」被折成两行：第一行末尾「天」、第二行开头「気」。用户点的是「天」。
       const String block = '今日は良い天\n気ですね。\n散歩に行こう。';
@@ -842,7 +955,9 @@ void main() {
       final SourceLookupTextPanel panel = tester.widget(
         find.byType(SourceLookupTextPanel),
       );
-      expect(panel.text, line, reason: '源文本条仍是被点的那一行');
+      // 反馈 8Su1XoCjtl：条上是跨行拼回的整句，被点的「天」在条上第 5 个字。
+      expect(panel.text, '今日は良い天気ですね。');
+      expect(panel.initialCharIndex, 5);
       expect(await _mineSentence(tester, repo), '今日は良い天気ですね。');
 
       // 条上再点「良」：后缀同样接上下一行。
@@ -858,6 +973,7 @@ void main() {
     'line with one space',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       // 行内后缀是 trim 后的行，续文的空格要按去掉行尾空白后的末字判断。
       const String block = 'I like the \nweather today';
       const String line = 'I like the ';
@@ -881,9 +997,11 @@ void main() {
     'falls back to the whole line',
     (WidgetTester tester) async {
       final _RecordingAnkiRepo repo = _RecordingAnkiRepo();
+      final _SourceLineAppModel hostApp = _SourceLineAppModel();
+      await ensureMemoryPrefs(hostApp, tester: tester);
       await tester.pumpWidget(
         _buildApp(
-          appModel: _SourceLineAppModel(),
+          appModel: hostApp,
           repo: repo,
           text: 'もう行く。今日は雨',
           charIndex: 0,
@@ -905,6 +1023,7 @@ void main() {
     'the page without cutting it into a word',
     (WidgetTester tester) async {
       final _SourceLineAppModel appModel = _SourceLineAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       const MethodChannel channel = FushiChannels.popup;
       final TestDefaultBinaryMessengerBinding binding =
           TestDefaultBinaryMessengerBinding.instance;
@@ -1014,6 +1133,67 @@ void main() {
       page = tester.widget(find.byType(PopupDictionaryPage));
       expect(page.sourceBlock, isNull);
       expect(page.sourceBlockOffset, -1);
+    },
+  );
+
+  testWidgets(
+    'z26A3IZcKZ: the external popup wires the star to FavoriteWords and '
+    'stores the source line as the sentence',
+    (WidgetTester tester) async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      final _FavoriteAppModel appModel = _FavoriteAppModel(db)
+        ..wordHits['天気ですね'] = '天気';
+      await ensureMemoryPrefs(appModel, tester: tester);
+      await tester.pumpWidget(
+        _buildApp(
+          appModel: appModel,
+          repo: _RecordingAnkiRepo(),
+          text: '今日は良い天気ですね',
+          charIndex: 5,
+        ),
+      );
+      await _settle(tester);
+      final DictionaryPopupLayer base = _baseLayer(tester);
+      expect(
+        base.onFavoriteEntry,
+        isNotNull,
+        reason: '回调为 null 时 favoriteEntry 桥直接回 false：☆ 点了没反应、不落库。',
+      );
+      expect(base.onFavoriteCheck, isNotNull);
+
+      final Map<String, String> fields = <String, String>{
+        'expression': '天気',
+        'reading': 'てんき',
+        'glossary': 'weather',
+        'sentence': '',
+      };
+      expect(await tester.runAsync(() => base.onFavoriteEntry!(fields)), true);
+      expect(
+        await tester.runAsync(() => base.onFavoriteCheck!('天気', 'てんき')),
+        true,
+      );
+      final List<FavoriteWordRow> rows = (await tester.runAsync(
+        db.getAllFavoriteWords,
+      ))!;
+      expect(rows, hasLength(1));
+      expect(rows.single.expression, '天気');
+      expect(rows.single.glossary, 'weather');
+      expect(
+        rows.single.sentence,
+        '今日は良い天気ですね',
+        reason: '原句与基础层制卡的 `{sentence}` 同源：外部入口带来的那一行。',
+      );
+
+      // 再点一次是取消收藏。
+      expect(await tester.runAsync(() => base.onFavoriteEntry!(fields)), false);
+      expect(await tester.runAsync(db.getAllFavoriteWords), isEmpty);
+
+      // 收起 toast 的计时器，再关库。
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(db.close);
     },
   );
 }

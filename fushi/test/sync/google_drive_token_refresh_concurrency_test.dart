@@ -15,6 +15,7 @@ import 'package:fushi/src/sync/google_drive_handler.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:googleapis_auth/googleapis_auth.dart' as auth;
 import 'package:http/http.dart' as http;
+import '../helpers/real_until.dart';
 
 /// 假的 Google 服务端 + 底层连接。只认 [validToken]；token 端点每次换发一个新令牌，
 /// 发令牌前等 [tokenGate]，好让多个 401 在刷新完成前全部到齐。
@@ -93,10 +94,7 @@ auth.AccessCredentials _staleCredentials() => auth.AccessCredentials(
 );
 
 Future<void> _pumpUntil(bool Function() condition) async {
-  for (int i = 0; i < 200 && !condition(); i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
-  expect(condition(), isTrue, reason: 'condition never became true');
+  await untilReal(condition, what: 'condition never became true');
 }
 
 void main() {

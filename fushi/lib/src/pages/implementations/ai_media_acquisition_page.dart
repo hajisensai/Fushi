@@ -9,15 +9,15 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
 import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -53,7 +53,7 @@ List<MediaAcquisitionBackend> mediaAcquisitionBackendsFor({
       LnReaderNovelAcquisitionBackend(appModel: appModel),
   ],
   AiMediaAcquisitionDomain.manga => <MediaAcquisitionBackend>[
-    if (includeOnlineSources && MihonRuntimeFactory.isSupported)
+    if (includeOnlineSources && OnlineSourceKind.manga.isAvailable)
       MihonMangaAcquisitionBackend(appModel: appModel),
     DiscoveryAcquisitionBackend(
       appModel: appModel,
@@ -287,7 +287,8 @@ class AiMediaAcquisitionPage extends StatefulWidget {
   State<AiMediaAcquisitionPage> createState() => _AiMediaAcquisitionPageState();
 }
 
-class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage> {
+class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage>
+    with StateResourceScope<AiMediaAcquisitionPage> {
   late final TextEditingController _input = TextEditingController(
     text: widget.initialQuery?.trim() ?? '',
   );
@@ -307,7 +308,7 @@ class _AiMediaAcquisitionPageState extends State<AiMediaAcquisitionPage> {
   void initState() {
     super.initState();
     if (_input.text.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (mounted) unawaited(_submit());
       });
     }

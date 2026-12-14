@@ -14,7 +14,7 @@ library;
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsCore;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:test/test.dart';
 import 'support/srs_raw_sql.dart';
@@ -42,6 +42,7 @@ void main() {
         core: srs.core,
         profileUid: profileUid,
         deviceId: 'bench',
+        engine: FfiFsrsEngine.create(),
       );
       Future<T> timed<T>(String label, Future<T> Function() body) async {
         final Stopwatch sw = Stopwatch()..start();
@@ -80,7 +81,7 @@ void main() {
         );
         await timed('deckTree', store.deckTree);
         await timed('dayContext', store.dayContext);
-        if (store.canSchedule) await timed('preview', () => store.preview(id));
+        await timed('preview', () => store.preview(id));
         stdout.writeln(
           'first card total           ${total.elapsedMilliseconds} ms',
         );

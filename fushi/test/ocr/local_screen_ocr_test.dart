@@ -290,7 +290,8 @@ class _FakeSession implements MangaOcrPageSession, MangaOcrTextImageSession {
   Future<void> close() async => closed = true;
 
   @override
-  Future<String> ocrPage(String relativeUrl) => throw StateError('text only');
+  Future<OcrPageResult> ocrPage(String relativeUrl) =>
+      throw StateError('text only');
 }
 
 class _FakeService implements MangaOcrService, MangaOcrPageService {

@@ -19,7 +19,12 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        DatabaseWorkCancelledException,
+        DatabaseWorkToken,
+        VideoBookRow,
+        rootRegistry;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
@@ -100,9 +105,14 @@ class CoverScraperService {
         VideoScrapeOperationGate.tryEnterOperation();
     if (lease == null) return const ScrapeFailed('scrape-cleanup-running');
     try {
-      return await _applySidecarCoverUnlocked(
-        book,
-        requireBatchEligibility: requireBatchEligibility,
+      // BUG-5387 审查遗留：复制 sidecar 海报 + 写封面指针登记成库的后台工作——换库
+      // 时关库等它停稳，被中断时抛 [DatabaseWorkCancelledException]。
+      return await _repo.database.runBackgroundWork<ScrapeOutcome>(
+        'video.sidecarCover',
+        (DatabaseWorkToken _) => _applySidecarCoverUnlocked(
+          book,
+          requireBatchEligibility: requireBatchEligibility,
+        ),
       );
     } finally {
       lease.release();
@@ -113,7 +123,7 @@ class CoverScraperService {
     VideoBookRow book, {
     required bool requireBatchEligibility,
   }) async {
-    final String path = book.videoPath;
+    final String path = rootRegistry.localPathOrEmpty(book.videoPath);
     if (path.isEmpty || _isRemotePath(path)) {
       return const ScrapeNotEligible('remote-or-empty-path');
     }
@@ -133,7 +143,10 @@ class CoverScraperService {
             (await _coverMeta.getFresh(book.bookUid))?.origin ??
             CoverOrigin.autoFrame;
         final bool becameCollectionMember =
-            (await _repo.multiMemberCollectionIds())[book.bookUid] != null;
+            (await _repo.multiMemberCollectionIds(
+              forVideos: <String>[book.bookUid],
+            ))[book.bookUid] !=
+            null;
         if (origin != CoverOrigin.autoFrame || becameCollectionMember) {
           return ScrapeSkippedProtected(origin);
         }
@@ -145,7 +158,7 @@ class CoverScraperService {
         const CoverMeta(origin: CoverOrigin.sidecar),
       );
       final String coverPath = await _copySidecarCover(poster, book.bookUid);
-      await _repo.updateCover(book.bookUid, coverPath);
+      await _repo.updateCover(book.bookUid, rootRegistry.toStored(coverPath));
       return ScrapeApplied(coverPath: coverPath);
     });
   }
@@ -154,12 +167,15 @@ class CoverScraperService {
   /// 多成员合集中的子篇均保持不动。
   Stream<BatchScrapeProgress> scrapeLibrary(List<VideoBookRow> books) async* {
     final Map<String, int> memberCollectionIds = await _repo
-        .multiMemberCollectionIds();
+        .multiMemberCollectionIds(
+          forVideos: books.map((VideoBookRow b) => b.bookUid),
+        );
     for (int index = 0; index < books.length; index++) {
       final VideoBookRow book = books[index];
       ScrapeOutcome outcome;
       try {
-        if (book.videoPath.isEmpty || _isRemotePath(book.videoPath)) {
+        if (rootRegistry.localPathOrEmpty(book.videoPath).isEmpty ||
+            _isRemotePath(rootRegistry.localPathOrEmpty(book.videoPath))) {
           outcome = const ScrapeNotEligible('remote-or-empty-path');
         } else {
           final CoverMeta? meta = await _coverMeta.get(book.bookUid);
@@ -171,6 +187,9 @@ class CoverScraperService {
               ? await applySidecarCover(book, requireBatchEligibility: true)
               : ScrapeSkippedProtected(origin);
         }
+      } on DatabaseWorkCancelledException {
+        // 换库 / 关库：整批停下，不当成这一本失败接着跑下一本。
+        rethrow;
       } catch (error) {
         outcome = ScrapeFailed(error);
       }

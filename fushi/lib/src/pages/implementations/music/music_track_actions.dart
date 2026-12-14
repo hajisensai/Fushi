@@ -91,7 +91,7 @@ typedef MusicMenuAnchor = Rect;
 MusicMenuAnchor? musicMenuAnchorOf(BuildContext context) {
   final RenderObject? box = context.findRenderObject();
   if (box is! RenderBox || !box.hasSize) return null;
-  return box.localToGlobal(Offset.zero) & box.size;
+  return fushiGlobalRectOf(box);
 }
 
 /// 右键派发期间的按下点（[activeContextMenuAnchor]）当锚点；不在右键派发里回 null。
@@ -114,19 +114,14 @@ Future<void> showMusicActionMenu(
   if (actions.isEmpty) return;
   final MusicMenuAnchor? at =
       anchor ?? musicContextMenuAnchor() ?? musicMenuAnchorOf(context);
-  final RenderObject? overlay = Overlay.of(context).context.findRenderObject();
-  if (at == null || overlay is! RenderBox) return;
-  // 全局 UI 缩放下 Overlay 与屏幕坐标不同尺度：经 globalToLocal 换算（BUG-781 同族）。
-  final Rect local = Rect.fromPoints(
-    overlay.globalToLocal(at.topLeft),
-    overlay.globalToLocal(at.bottomRight),
-  );
+  if (at == null) return;
   final TextStyle? sub = Theme.of(context).textTheme.bodySmall?.copyWith(
     color: Theme.of(context).colorScheme.onSurfaceVariant,
   );
   final MusicMenuAction? picked = await showFushiMenu<MusicMenuAction>(
     context: context,
-    position: RelativeRect.fromRect(local, Offset.zero & overlay.size),
+    // 窗口坐标锚点，换算到菜单路由的 Overlay 由 showFushiMenu 做（BUG-781 同族）。
+    positionBuilder: fushiMenuGlobalRectPosition(at),
     items: <PopupMenuEntry<MusicMenuAction>>[
       for (final MusicMenuAction a in actions)
         PopupMenuItem<MusicMenuAction>(
@@ -303,6 +298,27 @@ Future<MusicPlaylistTarget?> musicCreatePlaylist(
   return editor.createPlaylist(name, trackIds: trackIds);
 }
 
+/// 「新建歌单」动作本体：问名字建歌单，建好提示并回调 [onCreated]（调用方刷新
+/// 列表），失败按 [errorText] 提示。M3E 段头按钮与 Apple 段头裸字形同用这一份。
+Future<void> musicCreatePlaylistAndNotify(
+  BuildContext context,
+  MusicPlaylistEditor editor, {
+  required VoidCallback onCreated,
+  required String Function(Object error) errorText,
+}) async {
+  try {
+    final MusicPlaylistTarget? p = await musicCreatePlaylist(context, editor);
+    if (p == null) return;
+    FushiToast.show(
+      msg: t.music_action_playlist_created(name: p.title),
+      severity: ToastSeverity.success,
+    );
+    onCreated();
+  } on Object catch (e) {
+    FushiToast.show(msg: errorText(e), severity: ToastSeverity.error);
+  }
+}
+
 /// 歌单列表顶部的「新建歌单」按钮：建好后提示并回调 [onCreated]（调用方刷新列表）。
 Widget musicCreatePlaylistButton(
   BuildContext context,
@@ -315,22 +331,12 @@ Widget musicCreatePlaylistButton(
     key: key,
     // 段头里的次要动作：与同行的刷新图标、推荐页「私人电台」同为 S 号。
     size: FushiButtonSize.s,
-    onPressed: () async {
-      try {
-        final MusicPlaylistTarget? p = await musicCreatePlaylist(
-          context,
-          editor,
-        );
-        if (p == null) return;
-        FushiToast.show(
-          msg: t.music_action_playlist_created(name: p.title),
-          severity: ToastSeverity.success,
-        );
-        onCreated();
-      } on Object catch (e) {
-        FushiToast.show(msg: errorText(e), severity: ToastSeverity.error);
-      }
-    },
+    onPressed: () => musicCreatePlaylistAndNotify(
+      context,
+      editor,
+      onCreated: onCreated,
+      errorText: errorText,
+    ),
     icon: const FushiIcon(FushiIcons.add),
     label: Text(t.music_action_new_playlist),
   ),

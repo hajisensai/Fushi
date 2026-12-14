@@ -1,4 +1,6 @@
 build-check/
-# build_linux_so.sh 的构建树与产物——不入库（repo 不放二进制），CI 现编。
+# build_linux_so.sh / build_windows_dll.ps1 / build_macos_dylib.sh 的构建树与产物——不入库（repo 不放二进制），现编。
 build-linux-x64/
+build-windows-x64/
+build-macos/
 prebuilt/

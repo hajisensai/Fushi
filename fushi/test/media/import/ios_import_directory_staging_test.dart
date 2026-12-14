@@ -12,12 +12,12 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/source_guard.dart';
@@ -265,7 +265,7 @@ void main() {
       final String swift = maskComments(
         File('ios/Runner/FushiDirectoryImport.swift').readAsStringSync(),
       );
-      expect(swift, contains('"app.fushi.reader/saf"'));
+      expect(swift, contains('FushiChannelName.saf'));
       expect(swift, contains('"pickAndCopyDirectory"'));
       expect(swift, contains('"destPath"'));
       expect(swift, contains('code: "COPY_FAILED"'));
@@ -277,10 +277,6 @@ void main() {
         contains('forOpeningContentTypes: [.folder], asCopy: false'),
       );
       expect(swift, contains('FlutterMethodNotImplemented'));
-      final String dart = File(
-        'lib/src/utils/misc/channel_constants.dart',
-      ).readAsStringSync();
-      expect(dart, contains("MethodChannel('\$_prefix/saf')"));
     });
 
     test('Xcode 工程四处登记齐全', () {

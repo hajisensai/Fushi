@@ -36,6 +36,7 @@ MusicPluginPackageInfo _info() => const MusicPluginPackageInfo(
 class _FakeManager extends MusicPluginManager {
   _FakeManager()
     : super(
+        ensureWritable: (String _) {},
         rootDir: Directory('${Directory.systemTemp.path}/fushi-plug-drop-none'),
         httpClientFactory: HttpClient.new,
         log: (_, _, _) {},

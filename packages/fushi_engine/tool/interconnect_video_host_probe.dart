@@ -2,7 +2,7 @@
 // 让另一台设备 / 模拟器上的 client 连过来真播（含按档转码的 HLS 路径）。
 //
 //   FUSHI_FFMPEG=/opt/homebrew/bin/ffmpeg FUSHI_FFPROBE=/opt/homebrew/bin/ffprobe \
-//     dart run tool/interconnect_video_host_probe.dart --video /path/clip.mp4 --port 45777
+//     dart tool/interconnect_video_host_probe.dart --video /path/clip.mp4 --port 45777
 //
 // 打印一行 JSON（url / fingerprint / token / videoId），随后一直跑到 stdin 关闭或
 // --minutes 到期。纯 Dart，不需要 Flutter。
@@ -14,6 +14,8 @@ import 'package:fushi_engine/media/video/live_transcode.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
+
+import '../test/support/host_test_assembly.dart';
 
 const String kToken = 'interconnect-video-host-probe-token';
 const String kVideoId = 'video/probe-clip';
@@ -62,7 +64,7 @@ Future<void> main(List<String> args) async {
       : (SecurityContext()
           ..useCertificateChainBytes(utf8.encode(identity.certificatePem))
           ..usePrivateKeyBytes(utf8.encode(identity.privateKeyPem)));
-  final FushiSyncServer server = FushiSyncServer(
+  final FushiSyncServer server = partialSyncServer(
     syncDataDir: dataDir.path,
     port: port,
     token: kToken,

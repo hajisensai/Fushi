@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show MangaPageChanged;
@@ -20,7 +20,7 @@ import 'package:fushi_engine/sync/online_manga_host_reader.dart';
 class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
   InterconnectOnlineMangaHostReader(this._serviceFor);
 
-  /// 按 runtime 取书架服务（生产 = `AppModel.onlineMangaLibraryService`）。
+  /// 按 runtime 取书架服务（生产 = `OnlineSourcesHost.onlineMangaLibraryService`）。
   final OnlineMangaLibraryService Function(OnlineMangaRuntimeKind runtime)
   _serviceFor;
 
@@ -110,7 +110,7 @@ class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
     if (chapter == null) {
       throw StateError('malformed online manga chapter: $bookKey');
     }
-    final String cacheKey = '$bookKey\u0000${chapter.key}';
+    final String cacheKey = _pageTableKey(entry, chapter);
     final Future<OnlineMangaChapterPageRefs>? cached = _pageTables.remove(
       cacheKey,
     );
@@ -147,6 +147,20 @@ class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
     return resolving;
   }
 
+  /// 页表缓存键 = 决定这份页表的全部输入（`resolveChapterPages` 只看源与章）：运行时、扩展、源、作品、章。
+  /// 不用 host 侧的 `bookKey`：它只在一个库里唯一，多库 host 上两个库的同名书会互相拿到对方的页表；
+  /// 反过来同一部作品挂在两个库里，按源身份也能共用同一份解析结果。
+  static String _pageTableKey(
+    OnlineMangaLibraryEntry entry,
+    OnlineMangaChapter chapter,
+  ) => <String>[
+    entry.runtime.wireValue,
+    entry.extensionPackage,
+    entry.sourceId,
+    entry.series.key,
+    chapter.key,
+  ].join('\u0000');
+
   static OnlineMangaLibraryEntry _parse(String sourceMetadata) {
     final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(
       sourceMetadata,
@@ -157,14 +171,14 @@ class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
     return entry;
   }
 
-  /// 判据不碰 `AppModel.mihonManager`：它在没有 Mihon 宿主的平台上直接抛。
+  /// 判据不碰 `OnlineSourcesHost.mihonManager`：它在没有 Mihon 宿主的平台上直接抛。
   static bool _runtimeAvailable(OnlineMangaRuntimeKind runtime) {
-    if (!StoreRestrictedCapability.onlineMangaSource.isAvailable) return false;
     switch (runtime) {
       case OnlineMangaRuntimeKind.mihon:
-        return MihonRuntimeFactory.isSupported;
+        return OnlineSourceKind.manga.isAvailable;
       case OnlineMangaRuntimeKind.web:
-        return true;
+        // 网页漫画不需要扩展宿主，只过合规门。
+        return StoreRestrictedCapability.onlineMangaSource.isAvailable;
       case OnlineMangaRuntimeKind.aidoku:
       case OnlineMangaRuntimeKind.interconnect:
       // Kavita 条目在本机直连用户自己的服务器读，互联 host 不代读。

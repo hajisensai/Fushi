@@ -4,6 +4,8 @@
 
 #include <iostream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <thread>
@@ -24,41 +26,72 @@ G_DEFINE_TYPE(GamepadsLinuxPlugin, gamepads_linux_plugin, g_object_get_type())
 static FlMethodChannel* channel;
 
 bool keep_reading_events = false;
-std::map<std::string, gamepad::GamepadInfo> gamepads = {};
 
-static std::string parse_event_type(js_event event) {
-  switch (event.type & ~JS_EVENT_INIT) {
-    case JS_EVENT_BUTTON: {
-      return "button";
-    }
-    case JS_EVENT_AXIS: {
-      return "analog";
-    }
-    default: {
-      std::cerr << "Unknown event type " << event.type << std::endl;
-      throw std::invalid_argument("Unknown event type");
-    }
-  }
-}
+// Fushi patch (OnotMzNmJ-): the registry is touched by the connection-listener
+// thread (connect / disconnect) and the main thread (listGamepads); upstream
+// shared a bare std::map between them. Entries are shared-owned with their
+// reader thread (see gamepad.h), so erasing one here never frees memory a
+// reader is still using.
+static std::mutex gamepads_mutex;
+static std::map<std::string, std::shared_ptr<gamepad::GamepadInfo>> gamepads;
 
-static void emit_gamepad_event(gamepad::GamepadInfo* gamepad,
-                               const js_event& event) {
+// A controller event copied off the reader thread, delivered on the main
+// thread. Upstream called fl_method_channel_invoke_method straight from the
+// reader thread; Flutter's Linux embedder (like every platform channel) must
+// only be driven from the thread that runs the GLib main loop.
+struct PendingGamepadEvent {
+  std::string gamepad_id;
+  int vendor_id;
+  int product_id;
+  uint32_t time;
+  bool is_button;
+  uint8_t number;
+  int16_t value;
+};
+
+static gboolean deliver_gamepad_event(gpointer data) {
+  auto* event = static_cast<PendingGamepadEvent*>(data);
   if (channel) {
     g_autoptr(FlValue) map = fl_value_new_map();
     fl_value_set_string(map, "gamepadId",
-                        fl_value_new_string(gamepad->device_id.c_str()));
-    fl_value_set_string(map, "time", fl_value_new_int(event.time));
-    fl_value_set_string(map, "type",
-                        fl_value_new_string(parse_event_type(event).c_str()));
+                        fl_value_new_string(event->gamepad_id.c_str()));
+    fl_value_set_string(map, "time", fl_value_new_int(event->time));
     fl_value_set_string(
-        map, "key", fl_value_new_string(std::to_string(event.number).c_str()));
-    fl_value_set_string(map, "value", fl_value_new_float(event.value));
-    fl_value_set_string(map, "vendorId", fl_value_new_int(gamepad->vendor_id));
+        map, "type", fl_value_new_string(event->is_button ? "button" : "analog"));
+    fl_value_set_string(
+        map, "key",
+        fl_value_new_string(std::to_string(event->number).c_str()));
+    fl_value_set_string(map, "value", fl_value_new_float(event->value));
+    fl_value_set_string(map, "vendorId", fl_value_new_int(event->vendor_id));
     fl_value_set_string(map, "productId",
-                        fl_value_new_int(gamepad->product_id));
+                        fl_value_new_int(event->product_id));
     fl_method_channel_invoke_method(channel, "onGamepadEvent", map, nullptr,
                                     nullptr, nullptr);
   }
+  return G_SOURCE_REMOVE;
+}
+
+static void free_gamepad_event(gpointer data) {
+  delete static_cast<PendingGamepadEvent*>(data);
+}
+
+// Runs on the reader thread. gamepad::listen only forwards JS_EVENT_BUTTON /
+// JS_EVENT_AXIS events (upstream threw on anything else - on a detached
+// thread, i.e. std::terminate).
+static void emit_gamepad_event(const gamepad::GamepadInfo& gamepad,
+                               const js_event& event) {
+  auto* pending = new PendingGamepadEvent{
+      gamepad.device_id,
+      gamepad.vendor_id,
+      gamepad.product_id,
+      event.time,
+      (event.type & ~JS_EVENT_INIT) == JS_EVENT_BUTTON,
+      event.number,
+      event.value,
+  };
+  g_main_context_invoke_full(nullptr, G_PRIORITY_DEFAULT,
+                             deliver_gamepad_event, pending,
+                             free_gamepad_event);
 }
 
 static void respond_not_found(FlMethodCall* method_call) {
@@ -80,12 +113,13 @@ static void gamepads_linux_plugin_handle_method_call(
 
   if (strcmp(method, "listGamepads") == 0) {
     g_autoptr(FlValue) list = fl_value_new_list();
-    for (auto [device_id, gamepad] : gamepads) {
+    std::lock_guard<std::mutex> lock(gamepads_mutex);
+    for (const auto& [device_id, gamepad] : gamepads) {
       g_autoptr(FlValue) map = fl_value_new_map();
       fl_value_set(map, fl_value_new_string("id"),
                    fl_value_new_string(device_id.c_str()));
       fl_value_set(map, fl_value_new_string("name"),
-                   fl_value_new_string(gamepad.name.c_str()));
+                   fl_value_new_string(gamepad->name.c_str()));
       fl_value_append(list, map);
     }
     respond(method_call, list);
@@ -118,9 +152,9 @@ void gamepads_linux_plugin_register_with_registrar(
 
 void event_loop_listen();
 
-void process_connection_event(gamepad::GamepadInfo* gamepad) {
+static void read_gamepad(std::shared_ptr<gamepad::GamepadInfo> gamepad) {
   gamepad::listen(gamepad, [gamepad](const js_event& value) {
-    emit_gamepad_event(gamepad, value);
+    emit_gamepad_event(*gamepad, value);
   });
 }
 
@@ -142,16 +176,22 @@ void event_loop_listen() {
   connection_listener::listen(
       &keep_reading_events,
       [](const connection_listener::ConnectionEvent& event) {
-        std::string key = event.device_id;
-        std::optional<gamepad::GamepadInfo> existingGamepad = gamepads[key];
+        const std::string& key = event.device_id;
         if (event.type == connection_listener::ConnectionEventType::CONNECTED) {
-          if (existingGamepad && existingGamepad->alive) {
-            std::cout << "Existing gamepad found; skipping" << std::endl;
-            return;
+          {
+            // IN_ATTRIB fires repeatedly for a live node (udev permission
+            // fix-ups): only a node without a live reader is (re)opened.
+            // Upstream's `gamepads[key]` here inserted an empty entry on every
+            // lookup.
+            std::lock_guard<std::mutex> lock(gamepads_mutex);
+            auto it = gamepads.find(key);
+            if (it != gamepads.end() && it->second->alive.load()) {
+              return;
+            }
           }
 
-          std::optional<gamepad::GamepadInfo> info =
-              gamepad::get_gamepad_info(key);
+          std::shared_ptr<gamepad::GamepadInfo> info =
+              gamepad::open_gamepad(key);
           if (!info) {
             std::cerr << "Unable to open joystick for reading " << key
                       << std::endl;
@@ -160,15 +200,23 @@ void event_loop_listen() {
 
           std::cout << "Gamepad connected " << key << " - " << info->name
                     << std::endl;
-          gamepads[key] = *info;
-
-          std::thread input_thread(process_connection_event, &gamepads[key]);
+          {
+            std::lock_guard<std::mutex> lock(gamepads_mutex);
+            gamepads[key] = info;
+          }
+          // The thread owns its own reference: a disconnect erasing the
+          // registry entry can no longer free what the reader is using.
+          std::thread input_thread(read_gamepad, info);
           input_thread.detach();
         } else {
           std::cout << "Gamepad disconnected " << key << std::endl;
-          if (existingGamepad) {
-            gamepads[key].alive = false;
-            gamepads.erase(key);
+          std::lock_guard<std::mutex> lock(gamepads_mutex);
+          auto it = gamepads.find(key);
+          if (it != gamepads.end()) {
+            // The reader is normally already out (read() fails with ENODEV as
+            // the node goes away) and has released whatever was held.
+            it->second->alive.store(false);
+            gamepads.erase(it);
           }
         }
       });

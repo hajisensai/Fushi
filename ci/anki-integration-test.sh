@@ -40,7 +40,7 @@ source "$REPO_ROOT/ci/lib/provision-ankidroid.sh"
 cd "$REPO_ROOT/fushi"
 
 # --- 1. Device online ---
-if ! $ADB devices 2>/dev/null | grep -q "$DEVICE[[:space:]].*device"; then
+if ! grep -q "$DEVICE[[:space:]].*device" < <($ADB devices 2>/dev/null); then
   echo ">>> FAIL: device $DEVICE not connected. Start the emulator first." >&2
   exit 1
 fi

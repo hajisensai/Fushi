@@ -5,7 +5,12 @@
 /// 同步改这里的键；`test/web_ui_i18n_test.dart` 会列出缺的与多余的键。
 library;
 
+import 'package:fushi_server/src/admin/web_ui_backups.dart';
+import 'package:fushi_server/src/admin/web_ui_device_backups.dart';
+
 const Map<String, String> kWebUiEnglish = <String, String>{
+  // 「设备备份」页（web_ui_device_backups.dart）。
+  ...kDeviceBackupsWebUiEnglish,
   // ── 导航与通用 ──
   '状态': 'Status',
   '配对': 'Pairing',
@@ -119,6 +124,12 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'A single-use link carries its own ticket, so pairing needs no PIN. It works even while PIN pairing from the internet is paused.',
   '生成配对链接': 'Create pairing link',
   '复制': 'Copy',
+  '这是容器内的端口。要改设备连接用的端口，请改 compose 里端口映射的宿主机一侧（FUSHI_SYNC_PORT / FUSHI_WEBUI_PORT），并在「设置 › 远程访问」填写公网地址。':
+      'This is the port inside the container. To change the port devices connect to, change the host side of the port mapping in your compose file (FUSHI_SYNC_PORT / FUSHI_WEBUI_PORT), and set Settings › Remote access › Public addresses.',
+  '用手机上的 Fushi 扫码：互联 › 配对 › 扫码':
+      'Scan with Fushi on your phone: Interconnect › Pair › Scan',
+  '链接里只有容器内部 / 本机地址，手机连不上。请先在「设置 › 远程访问」的公网地址里填写手机能访问到的地址。':
+      'This link only contains container-internal or local addresses, so your phone cannot reach it. First enter an address your phone can reach under Settings › Remote access › Public addresses.',
   '{0} 分钟内有效，只能用一次。在 Fushi 的互联设置里点「粘贴配对链接」使用。':
       'Valid for {0} minutes, single use. In the interconnect settings of Fushi, tap "Paste pairing link".',
   '浏览器不让复制，请手动选中':
@@ -390,9 +401,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '算法是 RWKV 的牌组用哪个模型排程（整台设备一个设置，各份配置文件共用）。换了当场生效：需要时先下载新权重，没有这一档的快照时按全部复习历史重放一次，期间这些牌组不出复习卡。':
       'Which model schedules decks that use the RWKV algorithm (one setting for the whole device, shared by all profiles). A change applies at once: the new weights download if needed, and without a saved state for that size the whole review history is replayed once; those decks show no review cards meanwhile.',
   '使用的模型': 'Model',
-  'Small（默认，准确度最好）': 'Small (default, most accurate)',
-  'Tiny（每张卡省约 30% 内存，准确度略差）':
-      'Tiny (about 30% less memory per card, slightly less accurate)',
+  'Tiny（默认，每张卡省约 30% 内存，准确度只差约 0.6%）':
+      'Tiny (default, about 30% less memory per card, only about 0.6% less accurate)',
+  'Small（准确度最好）': 'Small (most accurate)',
   '已切换 RWKV 模型': 'RWKV model switched',
   'RWKV 下载权重中': 'RWKV downloading weights',
   'RWKV 准备中': 'RWKV preparing',
@@ -431,9 +442,6 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'The review library upgrade did not finish; handle it on the server (ctl srs migration)',
   '已开启': 'On',
   '未开启（没有勾选配置文件）': 'Off (no profile ticked)',
-  '调度器': 'Scheduler',
-  'FSRS 可用': 'FSRS available',
-  '没找到 fushi_fsrs（只能浏览 / 加卡）': 'fushi_fsrs not found (browse / add cards only)',
   '监听 {0}:{1}': 'Listening on {0}:{1}',
   '未监听': 'Not listening',
   ' · {0} 条笔记': ' · {0} notes',
@@ -496,6 +504,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '绑定地址': 'Bind address',
   '局域网配对必须 PIN': 'Require a PIN for LAN pairing',
   '字幕语言': 'Subtitle language',
+  '自动（跟随每个视频的语言）': "Auto (follow each video's language)",
   '刮削资料语言（BCP-47，如 ja / zh-CN）':
       'Metadata language (BCP-47, e.g. ja / en / zh-CN)',
   '扫描后自动补刮视频资料': 'Fetch video metadata after scans',
@@ -531,6 +540,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'Share ratio limit (0 = unlimited; applies when uploading is on)',
   '做种时长上限 分钟（0 = 不限；开上传时生效）':
       'Seeding time limit in minutes (0 = unlimited; applies when uploading is on)',
+  '新下载自动追加订阅的公共 Tracker（开着会联网拉取列表）':
+      'Add trackers from the subscribed public list to new downloads (fetches the list online while on)',
+  'Tracker 订阅地址': 'Tracker subscription URL',
   'qBittorrent WebUI 地址': 'qBittorrent WebUI address',
   'qBittorrent 用户名': 'qBittorrent username',
   'qBittorrent 密码': 'qBittorrent password',
@@ -557,8 +569,6 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '自建中继（每行一个，空 = iroh 公共中继）':
       'Self-hosted relays (one per line; empty = iroh public relays)',
   '这三项保存即生效，无需重启。': 'These three apply on save; no restart needed.',
-  '不可用：没找到 libfushi_p2p（放在 bin/../lib/ 或设环境变量 FUSHI_P2P_LIB）':
-      'Unavailable: libfushi_p2p not found (put it in bin/../lib/ or set FUSHI_P2P_LIB)',
   '未开启': 'Off',
   '互联 host 未运行': 'Interconnect host not running',
   '未生效：bind 只监听本机（127.0.0.1），隧道不对外开':
@@ -578,6 +588,29 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '提示': 'Notice',
   '本机': 'This server',
   '新对话': 'New chat',
+
+  // ── 仅进度记录 ──
+  '仅进度记录': 'Progress-only records',
+  '已配对设备上有、本机库里没有的书、有声书、视频与在线源漫画，本机替它们记着阅读 / 播放进度（在线源漫画按章记），几台设备之间就能接着看。记录不会过期；同一条目之后入了本机库，进度自动并入条目，记录随之消失。':
+      'For books, audiobooks, videos and online-source manga that paired devices have but this server\'s library does not, the server keeps their reading / playback progress (per chapter for online-source manga) so the devices can pick up where each other left off. Records never expire. If the same item is later added to this server\'s library, its progress moves into the item and the record goes away.',
+  '删除只清掉本机这一条记录；仍留着这个条目的设备下次同步进度时会重新建立。':
+      'Deleting removes only the record on this server. A device that still has the item creates it again the next time it syncs progress.',
+  '本机的互联库服务不支持仅进度记录':
+      'This server\'s interconnect library service does not support progress-only records',
+  '记录数 {0} / {1}': 'Records: {0} / {1}',
+  // 类型列用库分区名（复数），表头写「所属库」，单条记录读作 Library: Books。
+  '所属库': 'Library',
+  '还没有仅进度记录：已配对设备同步本机库里没有的书、有声书、视频或在线源漫画的进度时会出现在这里':
+      'No progress-only records yet. They appear here when paired devices sync progress for books, audiobooks, videos or online-source manga that are not in this server\'s library',
+  '条目': 'Item',
+  '位置': 'Position',
+  '最后更新': 'Last updated',
+  '建立于': 'Created',
+  '第 {0} 节 · 偏移 {1}': 'Section {0} · offset {1}',
+  '在线源漫画': 'Online-source manga',
+  '{0} 章 · 已读 {1}': '{0} chapters · {1} read',
+  '删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。':
+      'Delete the progress record for "{0}"? A device that still has the item creates it again the next time it syncs.',
 
   // ── 词典 ──
   '词典': 'Dictionaries',
@@ -601,10 +634,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '频率': 'Frequency',
   '音调': 'Pitch',
   '汉字': 'Kanji',
-  '引擎': 'Engine',
   '已加载': 'Loaded',
-  '不可用': 'Unavailable',
-  '不可用：{0}': 'Unavailable: {0}',
   '已装载': 'Loaded dictionaries',
   '{0} 本': '{0}',
   '变形表（去屈折）': 'Transform tables (deinflection)',
@@ -651,6 +681,11 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '已导入「{0}」（{1}，{2} 词条{3}）': 'Imported "{0}" ({1}, {2} entries{3})',
   '，{0} 汉字': ', {0} kanji',
   '导入失败：{0}': 'Import failed: {0}',
+  '{0} 个文件：{1}': '{0} files: {1}',
+  '（{0}/{1}）{2}：': '({0}/{1}) {2}: ',
+  '导入完成：{0} 个成功，{1} 个失败': 'Import finished: {0} succeeded, {1} failed',
+  '{0} / {1} 个词典导入失败': '{0} of {1} dictionaries failed to import',
+  '「{0}」导入失败：{1}': '"{0}" failed to import: {1}',
   '按「{0}」查': 'Looked up as "{0}"',
   '没有结果': 'No results',
   // ── 日志 / 标题栏 ──
@@ -746,4 +781,48 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '系统': 'System',
   '收起侧边栏': 'Collapse sidebar',
   '展开侧边栏': 'Expand sidebar',
+  // 路径框「浏览…」目录选择器
+  '浏览…': 'Browse…',
+  '选择文件夹': 'Choose a folder',
+  '选择文件': 'Choose a file',
+  '上一级': 'Up one level',
+  '输入路径后按回车': 'Type a path and press Enter',
+  '选择': 'Select',
+  '打不开：{0}': 'Cannot open: {0}',
+  '路径不存在，已打开最近的上级目录':
+      'That path does not exist; opened the nearest existing parent folder',
+  '只显示前 {0} 项': 'Showing the first {0} entries',
+  '这里是空的': 'This folder is empty',
+  '这里没有子文件夹': 'No subfolders here',
+  // 「库 → 内容」页签（设备推送的内容、扫描根扫进来的、代下载的，一并列出）。
+  '库视图': 'Library view',
+  '内容': 'Contents',
+  '已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其它已配对设备下次同步也会删除它。':
+      'Books, manga and videos that paired devices send are stored on the server directly. They do not need a library root and are marked "Sent from a device" here. Deleting one also deletes it on your other paired devices when they next sync.',
+  '来源': 'Source',
+  '搜索标题': 'Search titles',
+  '全部来源': 'Any source',
+  '设备推送': 'Sent from a device',
+  '扫描根与下载': 'Library roots and downloads',
+  '字幕书': 'Subtitle book',
+  '影片': 'Video',
+  '扫描根：{0}': 'Library root: {0}',
+  '服务端下载': 'Server download',
+  '已移除的扫描根：{0}': 'Removed library root: {0}',
+  '已移除的扫描根': 'Removed library root',
+  '进度 {0}%': '{0}% read',
+  '未开始': 'Not started',
+  '入库于 {0}': 'Added {0}',
+  '从服务端删除…': 'Delete from server…',
+  '含有声书': 'With audiobook',
+  '合集：{0}': 'Collection: {0}',
+  '已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。':
+      '{0} locked items are not listed here; unlock them in the app to see them.',
+  '没有符合筛选的条目': 'Nothing matches these filters',
+  '服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描':
+      'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
+  '从服务端删除「{0}」？\n其它已配对设备下次同步时也会删除它（同 app 里的「从所有设备删除」），无法撤销。':
+      'Delete "{0}" from the server?\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',
+  // ── 备份页（web_ui_backups.dart）──
+  ...kWebUiBackupsEnglish,
 };

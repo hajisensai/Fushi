@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// 源码守卫：锁定「文本钩子不再自称实验性功能」，防回归。
 ///
@@ -31,8 +32,8 @@ void main() {
     final String pageSrc = _read(
       'lib/src/pages/implementations/texthooker_page.dart',
     );
-    final String baseI18n = _read('lib/i18n/strings.i18n.json');
-    final String zhI18n = _read('lib/i18n/strings_zh-CN.i18n.json');
+    final String baseI18n = appI18nText('en');
+    final String zhI18n = appI18nText('zh-CN');
 
     test('页面不再渲染实验性横幅（方法与调用均已删除）', () {
       expect(

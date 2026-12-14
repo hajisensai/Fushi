@@ -39,7 +39,9 @@ void main() {
   /// 切出 `mineImmersion` 里的 bilibili 段：`clipSourceKind == 'bilibili'` 起，
   /// 到 Netflix 捕获段的锚点 `ImmersionCaptureResult cap =` 止。
   String bilibiliSegment() {
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
+    final String src = File(
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+    ).readAsStringSync();
     final int method = src.indexOf('Future<RemoteMineResult> mineImmersion(');
     expect(method, greaterThan(0), reason: 'mineImmersion 改名了？守卫锚点失效，请同步更新。');
     final int methodEnd = src.indexOf('void recordHistory(', method);

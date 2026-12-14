@@ -18,7 +18,6 @@ import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_study_goals.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -29,6 +28,11 @@ import 'helpers/library_fixture.dart';
 import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 const String _tag = '[goals-share]';
 
@@ -43,7 +47,7 @@ Future<void> _seedFacts(AppModel appModel) async {
     VideoBooksCompanion.insert(
       bookUid: 'share-video-zh',
       title: '中文剧 测试',
-      videoPath: 'C:/fixtures/zh.mp4',
+      videoPath: rootRegistry.toStored('C:/fixtures/zh.mp4'),
       language: const Value<String>('zh'),
     ),
   );
@@ -70,7 +74,7 @@ Future<void> _seedFacts(AppModel appModel) async {
         title: title,
         startAt: begin.millisecondsSinceEpoch,
         endAt: begin.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(begin),
+        dateKey: _kCal.dateKeyOf(begin),
         hour: begin.hour,
         durationMs: Value<int>(minutes * 60 * 1000),
         chars: Value<int>(chars),
@@ -259,12 +263,14 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       final AppModel appModel = await readyAppModel(tester);
       final NavigatorState nav = appModel.navigatorKey.currentState!;
-      _log('week start: ${StatWindow.weekStartDay}, today: ${DateTime.now()}');
+      _log('week start: ${_kCal.weekStartDay}, today: ${DateTime.now()}');
 
       await _seedFacts(appModel);
-      await appModel.setStudyGoals(_goals());
-      await appModel.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
-      await appModel.setShellContentLayout(ShellContentLayout.grid);
+      await appModel.prefsRepo.setStudyGoals(_goals());
+      await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
+      await appModel.themeNotifier.setShellContentLayout(
+        ShellContentLayout.grid,
+      );
 
       Future<void> tapKey(String key) async {
         final Finder f = find.byKey(ValueKey<String>(key));
@@ -287,11 +293,15 @@ void main() {
       for (final bool eink in <bool>[false, true]) {
         final String p = eink ? 'eink' : 'material';
         await _step('$p-apply', () async {
-          await appModel.themeNotifier.setDesignSystem('material');
-          await appModel.setBrightnessMode('light');
-          await appModel.setEinkMode(eink);
-          await appModel.setHomeTodayLayout(StudyGoalTodayLayout.focus);
-          await appModel.setHomeWidgetLayout(_layoutBig());
+          await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+            'material',
+          );
+          await appModel.themeNotifier.setBrightnessMode('light');
+          await appModel.themeNotifier.setEinkMode(eink);
+          await appModel.prefsRepo.setHomeTodayLayout(
+            StudyGoalTodayLayout.focus,
+          );
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutBig());
           HomePage.debugSelectTab?.call(HomeTab.settings);
           await _settle(tester);
           HomePage.debugSelectTab?.call(HomeTab.home);
@@ -306,7 +316,7 @@ void main() {
           ('m-ja', '04-focus-monthly'),
         ]) {
           await _step('$p-$name', () async {
-            await appModel.setHomeTodayMainGoal(id);
+            await appModel.prefsRepo.setHomeTodayMainGoal(id);
             await _settle(tester, 20);
             await _shot(tester, '$p-$name');
             logCard('$p $name today', 'home-study-card');
@@ -319,8 +329,8 @@ void main() {
 
         // C：小「今日」格与一行高的「语言目标」格带进度差。
         await _step('$p-small', () async {
-          await appModel.setHomeTodayMainGoal('w-ja');
-          await appModel.setHomeWidgetLayout(_layoutSmall());
+          await appModel.prefsRepo.setHomeTodayMainGoal('w-ja');
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutSmall());
           await _settle(tester, 20);
           await _shot(tester, '$p-05-small-tiles-pace');
           logCard('$p small today', 'home-study-card');
@@ -329,8 +339,10 @@ void main() {
         });
 
         await _step('$p-overview', () async {
-          await appModel.setHomeTodayLayout(StudyGoalTodayLayout.overview);
-          await appModel.setHomeWidgetLayout(_layoutOverview());
+          await appModel.prefsRepo.setHomeTodayLayout(
+            StudyGoalTodayLayout.overview,
+          );
+          await appModel.prefsRepo.setHomeWidgetLayout(_layoutOverview());
           await _settle(tester, 20);
           await _shot(tester, '$p-06-overview');
           logCard('$p overview', 'home-study-card');
@@ -369,9 +381,11 @@ void main() {
         });
       }
 
-      await appModel.setEinkMode(false);
-      await appModel.themeNotifier.setDesignSystem('auto');
-      await appModel.setBrightnessMode('system');
+      await appModel.themeNotifier.setEinkMode(false);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        'auto',
+      );
+      await appModel.themeNotifier.setBrightnessMode('system');
       _log('errors: ${errors.length}');
       for (final String e in errors.take(10)) {
         _log('error: $e');

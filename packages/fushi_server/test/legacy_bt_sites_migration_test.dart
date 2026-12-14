@@ -15,8 +15,7 @@ void main() {
 
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    prefs = ServerPrefs(db);
-    await prefs.warmUp();
+    prefs = await ServerPrefs.open(db);
   });
 
   tearDown(() => db.close());
@@ -24,7 +23,6 @@ void main() {
   test('老服务端（设备身份已在）：迁出 Nyaa / apibay / Knaben，按旧停用清单启停', () async {
     await prefs.setRaw(ServerIdentity.kDeviceIdKey, 'device-1');
     await prefs.setPref(kLegacyVideoResourceDisabledSourcesPref, 'knaben');
-    await prefs.warmUp();
 
     await settleServerLegacyBuiltinBtSites(db, prefs);
 

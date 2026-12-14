@@ -313,6 +313,9 @@ pub(super) struct Line {
     pub(super) rep: usize,
     /// 这一行判定用的 HLC 物理时刻（带旧戳的取旧戳的）。
     pub(super) physical: i64,
+    /// [json] 写成文本之前的那个对象：只有要求留着时有（[Index::edit_lines_with] 的 `keep`），读命令拿它直接交给寄存器
+    /// 内核物化，不再把 [json] 解析一遍（`registers::note_entity_of_objects`，BUG-5572）。
+    pub(super) obj: Option<Map<String, Value>>,
 }
 
 /// [Index::settle] / [Index::rebuild_all] 做了多少。
@@ -414,6 +417,10 @@ pub struct Index<'t, 'c> {
     pub(super) alias_held: bool,
     /// 只添了证据、等收尾时试增量证明的那些（`alias.rs`）。
     pub(super) alias_delta: super::alias::AliasDelta,
+    /// 逐条维护的别名闸问过、答「已出现过」的实体 (种类, 实体)（`alias.rs` [Index::entity_seen_before]）：同一个实体的
+    /// 下一条修改不再查索引。只记「是」：索引只往里添行时它一直成立；让它变回「否」的只有拿走行（[Index::remove]）与
+    /// 把行判成已清除（`weigh.rs` `mark_purged` → [Index::alias_purge_flipped]），两处都清空它。
+    pub(super) observed: BTreeSet<(i64, Ref)>,
     /// 带盐的操作进出过，或信任状态变了：盐集合要重算。
     pub(super) salts_dirty: bool,
     /// 这一批里缓存层要重看的（`cache.rs`）。
@@ -427,6 +434,9 @@ pub struct Index<'t, 'c> {
     pub(super) pass_writers: Option<std::rc::Rc<super::class::WriterAliases>>,
     /// 一次缓存层的物化期间缓存的内置实体规则表（`class.rs` [Index::rule_canon]；读的时候盐集合不变）。
     pub(super) pass_rules: Option<Rc<RuleCanon>>,
+    /// 一趟只读的按类读（[Index::in_read_pass]、读命令的 `read_pass`）里别名表的查询结果（`alias.rs` [PassMemo]）：
+    /// 读快照里别名表不变，同一个 ID 只查一次。只读的一趟之外是 None（写、收尾、缓存层里别名表会变）。
+    pub(super) pass_memo: Option<RefCell<super::alias::PassMemo>>,
     /// 物化之外按盐集合记住的同一张表（盐集合变了就重算）。
     pub(super) rule_memo: RefCell<Option<(Vec<String>, Rc<RuleCanon>)>>,
     /// 缓存层按类拼行时没走捷径、按类重判了的寄存器数（`class.rs` [Index::class_lines]；只增不减，测试与量测读）。
@@ -465,12 +475,14 @@ impl<'t, 'c> Index<'t, 'c> {
             alias_dirty: false,
             alias_held: false,
             alias_delta: Default::default(),
+            observed: BTreeSet::new(),
             salts_dirty: false,
             dirt: Dirt::default(),
             alias_moves: BTreeSet::new(),
             writers_moved: false,
             pass_writers: None,
             pass_rules: None,
+            pass_memo: None,
             rule_memo: RefCell::new(None),
             class_judged: 0,
             cache_touched: BTreeSet::new(),
@@ -516,6 +528,10 @@ impl<'t, 'c> Index<'t, 'c> {
 
     fn touch(&mut self, e: &Entry, add: bool) -> Result<(), String> {
         self.writing()?;
+        if !add {
+            // 拿走行：「已出现过」可能不再成立（[Index::observed]）。
+            self.observed.clear();
+        }
         if let SlotBody::Alias(a) = &e.body {
             // 副本记录不应用，但它的旧戳算进闭包（协议 3 的副本骨架同理）。
             if let Some(s) = &a.stamp {
@@ -938,25 +954,22 @@ impl<'t, 'c> Index<'t, 'c> {
         q: i64,
         class: Option<&super::class::Canon>,
     ) -> Result<bool, String> {
+        match writer_ids(w, class) {
+            None => Ok(false),
+            Some(ids) if prefix_covers(full, &ids, q) => Ok(true),
+            Some(_) => self.closure_seen(full, w, q, class),
+        }
+    }
+
+    /// [Index::seen] 的后一半：前缀本身不含 dot `(w, q)` 时，前缀覆盖到的旧闭包（整份或部分）含不含它。
+    fn closure_seen(
+        &mut self,
+        full: &Vv,
+        w: &str,
+        q: i64,
+        class: Option<&super::class::Canon>,
+    ) -> Result<bool, String> {
         use super::class::Span;
-        if w.starts_with(SYNTHETIC_PREFIX) {
-            return Ok(false);
-        }
-        let in_prefix = |name: &str| -> bool {
-            Id::parse(name)
-                .filter(|id| id.text() == name)
-                .is_some_and(|id| {
-                    let s = full.get(&id);
-                    s > 0 && q <= s as i64
-                })
-        };
-        let prefixed = match class {
-            None => in_prefix(w),
-            Some(c) => c.names(w).any(in_prefix),
-        };
-        if prefixed {
-            return Ok(true);
-        }
         let has = |at: (Id, Span, u64), d: &Dvv| -> bool {
             match class {
                 None => d.contains(w, q),
@@ -1123,7 +1136,7 @@ impl<'t, 'c> Index<'t, 'c> {
         class: Option<&super::class::Canon>,
     ) -> Result<Vec<i64>, String> {
         let ks: Vec<i64> = rows.iter().map(|r| r.0).collect();
-        let lines = self.edit_lines_as(&ks, &|_| true, class)?;
+        let lines = self.edit_lines_as(&ks, &|_| true, class, "")?;
         let stored: Vec<StoredEdit<'_>> = lines
             .iter()
             .map(|l| (l.json.as_str(), l.server_time, None))
@@ -1147,11 +1160,27 @@ impl<'t, 'c> Index<'t, 'c> {
     /// 全要）；Some 时按别名类拼（`class.rs` 文件头；按类判定与缓存层只要活着的，`cache.rs`）：dot 的写入者、HLC 的
     /// 写入者、旧上下文的键三处一起换成规范写入者（同一个规范 dot 的并成一次写入），实体、键换成规范形，值里嵌的 ID 归一。
     /// 不带旧戳的写入「见没见过」按规范 dot 问，闭包过同一个换名（[Index::seen]）。
+    ///
+    /// 分区键 `p` 填 [profile]：判定 / 缓存层用的行给空串（寄存器内核不看它），读命令直接给集合绑定的 profile uid，
+    /// 不再把拼好的行解开、换 `p`、再写回一遍（字段正文几十 KB 的笔记，那一遍比拼行本身还贵，BUG-5572）。
     pub(super) fn edit_lines_as(
         &mut self,
         ks: &[i64],
         emit: &dyn Fn(usize) -> bool,
         class: Option<&super::class::Canon>,
+        profile: &str,
+    ) -> Result<Vec<Line>, String> {
+        self.edit_lines_with(ks, emit, class, profile, false)
+    }
+
+    /// [Index::edit_lines_as]；[keep] = true 时每行另留着写成文本前的对象（[Line::obj]）。
+    pub(super) fn edit_lines_with(
+        &mut self,
+        ks: &[i64],
+        emit: &dyn Fn(usize) -> bool,
+        class: Option<&super::class::Canon>,
+        profile: &str,
+        keep: bool,
     ) -> Result<Vec<Line>, String> {
         struct Write {
             k: i64,
@@ -1165,6 +1194,10 @@ impl<'t, 'c> Index<'t, 'c> {
         }
         let mut writes = Vec::with_capacity(ks.len());
         for (i, &k) in ks.iter().enumerate() {
+            #[cfg(test)]
+            if emit(i) {
+                cost::bump(&cost::VALUE_READS);
+            }
             let (e, full) = self.edit_write(k, emit(i))?;
             writes.push(Write {
                 k,
@@ -1204,6 +1237,19 @@ impl<'t, 'c> Index<'t, 'c> {
                 .or_insert((i, st));
         }
         by_dot.retain(|_, (rep, _)| emit(*rep));
+        #[cfg(test)]
+        cost::bump(&cost::LINE_BUILDS);
+        #[cfg(test)]
+        if writes.first().is_some_and(|w| w.ed.kind == EntKind::Note) {
+            cost::bump(&cost::NOTE_LINE_BUILDS);
+        }
+        // 要输出的行的写入者 → 前缀那一问要看的设备 ID（[writer_ids]），每个写入者只解一次。
+        let mut names: HashMap<&str, Option<Vec<Id>>> = HashMap::new();
+        for (ow, _) in by_dot.keys() {
+            names
+                .entry(ow.as_str())
+                .or_insert_with(|| writer_ids(ow, class));
+        }
         let mut lines = Vec::with_capacity(by_dot.len());
         for ((writer, seq), &(rep, st)) in &by_dot {
             let w = &writes[rep];
@@ -1221,12 +1267,24 @@ impl<'t, 'c> Index<'t, 'c> {
                     }
                 }
                 None => {
+                    // 跨行的「见没见过」是每对行各问一次（一条笔记几十个字段 = 上千次）：写入者的设备 ID 每次调用
+                    // 只解一次（[writer_ids]），这一行的前缀覆盖不到、且前缀里没有一台设备有旧闭包时，闭包那一问
+                    // 必然是 false，不再逐对走 [Index::seen] 的闭包循环。判定与逐对调 [Index::seen] 逐条相同。
+                    let any_closure = {
+                        let closures = self.closures()?;
+                        w.full.0.keys().any(|d| closures.contains_key(d))
+                    };
                     let mut cloud = Map::new();
                     for (ow, oq) in by_dot.keys() {
                         if (ow, oq) == (writer, seq) {
                             continue;
                         }
-                        if self.seen(&w.full, ow, *oq, class)? {
+                        let seen = match &names[ow.as_str()] {
+                            None => false,
+                            Some(ids) if prefix_covers(&w.full, ids, *oq) => true,
+                            Some(_) => any_closure && self.closure_seen(&w.full, ow, *oq, class)?,
+                        };
+                        if seen {
                             let dots = cloud.entry(ow.clone()).or_insert_with(|| json!([]));
                             dots.as_array_mut().expect("array").push(json!(oq));
                         }
@@ -1255,7 +1313,7 @@ impl<'t, 'c> Index<'t, 'c> {
                 }
             };
             let mut m = Map::new();
-            m.insert("p".into(), json!(""));
+            m.insert("p".into(), json!(profile));
             m.insert("k".into(), json!(w.ed.kind.wire()));
             m.insert("e".into(), json!(entity));
             m.insert("f".into(), json!(key));
@@ -1268,10 +1326,11 @@ impl<'t, 'c> Index<'t, 'c> {
                 m.insert("m".into(), json!(true));
             }
             lines.push(Line {
-                json: Value::Object(m).to_string(),
+                json: serde_json::to_string(&m).map_err(|e| e.to_string())?,
                 server_time: st,
                 rep,
                 physical,
+                obj: keep.then_some(m),
             });
         }
         Ok(lines)
@@ -1393,7 +1452,22 @@ impl<'t, 'c> Index<'t, 'c> {
     /// 把 [Index::add] / [Index::remove] 攒下的变化判完：重算变了旧戳的设备的闭包，重判动过的寄存器，重选动过的
     /// 实体 / 日志 ID。闭包变了、或有旧戳被拿走过，就把写入不止一条的寄存器全部重判——不带旧戳的写入见过什么
     /// 依赖闭包（往日志末尾添旧戳而闭包没变时，任何前缀覆盖到的旧戳集合都没变，不用重判）。
+    ///
+    /// = [Index::settle_derived] + [Index::settle_caches]。
     pub fn settle(&mut self) -> Result<Settled, String> {
+        let mut out = self.settle_derived()?;
+        self.refresh_caches(&mut out)?;
+        Ok(out)
+    }
+
+    /// [Index::settle] 里缓存层（`notes` / `cards` / `stats` 三张物化表）以外的部分：派生索引（`ent_ix` / `reg_ix` /
+    /// `tag_ix` / `log_ix` / 别名表 / 摘要）判完，缓存层要重算的东西（[Index::dirt]、别名变动、写入者变动）攒着不动，
+    /// 留给之后的 [Index::settle_caches] / [Index::settle] 一次重算——缓存行只由最终的派生状态决定，攒几次再算一趟与
+    /// 每次都算逐行相同（别名表没重算时攒着本来就是 [Index::refresh_caches] 的做法）。
+    ///
+    /// 写命令里「先写后读」只读派生索引的那些读（实体定义、按类的修改行 / 标签、牌组树）用它（`cmd/writes.rs`
+    /// `Session::settled_derived`）：一批导入里每条笔记都要读一两次，以前每次都整趟重算缓存层，占导入原生耗时的七成。
+    pub fn settle_derived(&mut self) -> Result<Settled, String> {
         self.writing()?;
         let mut out = Settled::default();
         out.closures = self.settle_closures()?.1;
@@ -1432,6 +1506,14 @@ impl<'t, 'c> Index<'t, 'c> {
         }
         self.heads.clear();
         out.digests = self.digest_flush()?;
+        Ok(out)
+    }
+
+    /// 只重算缓存层：之前 [Index::settle_derived] 攒下的（见那里）。派生索引必须已经判完（调用方保证：两者之间没有
+    /// 新写入）。
+    pub fn settle_caches(&mut self) -> Result<Settled, String> {
+        self.writing()?;
+        let mut out = Settled::default();
         self.refresh_caches(&mut out)?;
         Ok(out)
     }
@@ -1459,6 +1541,8 @@ impl<'t, 'c> Index<'t, 'c> {
         stages.lap("clear");
         for d in t.devices(self.col)? {
             t.for_each(self.col, &d.id, 1, |e| {
+                // 批次边界（`cancel.rs`）：整层重建可能几十秒，关库时逐实体就停、整笔回滚。
+                t.check_cancelled()?;
                 out.scanned += 1;
                 self.touch(&e, true)
             })?;
@@ -1622,6 +1706,56 @@ impl<'t, 'c> Index<'t, 'c> {
     }
 }
 
+/// [Index::seen] 前缀那一问要看的设备 ID：写入者 [w]（按类问时连同归到它的每个原名，[super::class::Canon::names]）里
+/// 是规范设备 ID 文本的那些。合成写入者（[SYNTHETIC_PREFIX]，笔记 `tags` 的合成行）= None：它没有因果过去，谁都没
+/// 「见过」它。
+fn writer_ids(w: &str, class: Option<&super::class::Canon>) -> Option<Vec<Id>> {
+    #[cfg(test)]
+    cost::bump(&cost::WRITER_PARSES);
+    if w.starts_with(SYNTHETIC_PREFIX) {
+        return None;
+    }
+    let strict = |name: &str| Id::parse(name).filter(|id| id.text() == name);
+    Some(match class {
+        None => strict(w).into_iter().collect(),
+        Some(c) => c.names(w).filter_map(strict).collect(),
+    })
+}
+
+/// 测试钩子：本线程上拼修改行（[Index::edit_lines_with]）的次数、其中笔记的次数、读出值的写入条数，与解写入者设备
+/// ID（[writer_ids]）的次数（成本守卫 `cmd/writes_retype_cost_tests.rs`：一条笔记一块里只按类拼一次；解析次数随写入者数、不随行对数）。
+#[cfg(test)]
+pub(crate) mod cost {
+    use std::cell::Cell;
+    use std::thread::LocalKey;
+
+    thread_local! {
+        pub(crate) static LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static NOTE_LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
+        pub(crate) static WRITER_PARSES: Cell<u64> = const { Cell::new(0) };
+        /// 拼行时读出值（操作体里的修改值，笔记字段正文）的写入条数（[Index::edit_lines_with] 里 `emit` 要的）。
+        pub(crate) static VALUE_READS: Cell<u64> = const { Cell::new(0) };
+        /// 别名闸查索引问「实体出现过没有」的次数（`alias.rs` `entity_observed`）。
+        pub(crate) static OBSERVED_QUERIES: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn bump(c: &'static LocalKey<Cell<u64>>) {
+        c.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn get(c: &'static LocalKey<Cell<u64>>) -> u64 {
+        c.with(Cell::get)
+    }
+}
+
+/// 前缀 [full] 自己含不含 dot（[ids] 里任一设备, [q]）（[Index::seen] 的前一半）。
+fn prefix_covers(full: &Vv, ids: &[Id], q: i64) -> bool {
+    ids.iter().any(|id| {
+        let s = full.get(id);
+        s > 0 && q <= s as i64
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::Arc;
@@ -1673,6 +1807,50 @@ pub(crate) mod tests {
         assert_eq!(before.len(), after.len());
         for (a, b) in before.iter().zip(&after) {
             assert_eq!(a, b);
+        }
+        assert_rwkv_last_matches_replay(t, col);
+    }
+
+    /// 缓存层物化的 `rwkv_last`（`cmd/training.rs` `rwkv_last`）与逐卡重放（`rwkv_cards` 摘要里的 last）逐卡相同：
+    /// 每个调 [assert_rebuild_is_identity] 的场景（血统、重置、撤销、别名、Anki 副本……）都顺带核一遍（BUG-5525）。
+    pub(crate) fn assert_rwkv_last_matches_replay(t: &Truth<'_>, col: i64) {
+        let cards: Vec<String> = {
+            let mut stmt = t
+                .conn()
+                .prepare("SELECT id FROM cards WHERE col = ?1 ORDER BY id")
+                .unwrap();
+            stmt.query_map([col], |r| r.get::<_, Ref>(0))
+                .unwrap()
+                .map(|r| r.unwrap().text())
+                .collect()
+        };
+        if cards.is_empty() {
+            return;
+        }
+        let day = crate::projection::Day {
+            utc_offset_min: 0,
+            rollover_hour: 4,
+        };
+        let groups: Vec<Vec<String>> = cards.iter().map(|c| vec![c.clone()]).collect();
+        let ids: Vec<i64> = (0..cards.len() as i64 * 4).collect();
+        let full =
+            crate::store::gen4::cmd::training::rwkv_cards(t, col, &groups, &ids, &day).unwrap();
+        let last = crate::store::gen4::cmd::training::rwkv_last(t, col, &cards).unwrap();
+        let w = |b: &[u8], k: usize| i64::from_le_bytes(b[8 * k..8 * k + 8].try_into().unwrap());
+        assert_eq!(w(&last, 0), cards.len() as i64);
+        for (g, c) in cards.iter().enumerate() {
+            let b = 1 + 6 * g;
+            let want = if w(&full, b + 2) == crate::history::NONE_I64 {
+                [crate::history::NONE_I64, 0, 0]
+            } else {
+                [w(&full, b + 2), w(&full, b + 3), w(&full, b + 4)]
+            };
+            let got = [
+                w(&last, 1 + 3 * g),
+                w(&last, 2 + 3 * g),
+                w(&last, 3 + 3 * g),
+            ];
+            assert_eq!(got, want, "rwkv_last of card {c}");
         }
     }
 
@@ -2189,7 +2367,7 @@ pub(crate) mod tests {
                     })
                     .collect();
                 let mut fresh = Index::new(t, col);
-                fresh.edit_lines_as(&ks, &|_| true, None)?;
+                fresh.edit_lines_as(&ks, &|_| true, None, "")?;
                 assert_eq!(fresh.partial_stamps, 0);
                 // FIELD 寄存器（问 w1:n，整份含）：从检查点接着并。
                 let ks: Vec<i64> = [(0xd1, seen_at), (0xd1, n), (0xa1, 1)]
@@ -2207,7 +2385,7 @@ pub(crate) mod tests {
                     })
                     .collect();
                 let mut fresh = Index::new(t, col);
-                fresh.edit_lines_as(&ks, &|_| true, None)?;
+                fresh.edit_lines_as(&ks, &|_| true, None, "")?;
                 assert!(
                     fresh.partial_stamps > 0 && fresh.partial_stamps <= CLOSURE_STEP,
                     "{}",

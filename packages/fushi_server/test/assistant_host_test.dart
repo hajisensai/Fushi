@@ -23,6 +23,7 @@ import 'package:fushi_server/src/assistant_host.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:test/test.dart';
+import '../../fushi_engine/test/support/pipeline_test_hooks.dart';
 
 /// 无头服务端的「AI 下视频」助手会话（`/api/assistant`）：
 /// - 没配 `ai:` 段 / 没配全 → 能力位 no_provider、开会话被拒、AI 端点零请求；
@@ -41,6 +42,7 @@ void main() {
     ai = await _FakeAiEndpoint.start();
     registry = VideoResourceRegistry(<VideoResourceProvider>[_FakeResources()]);
     pipeline = VideoDownloadPipelineService(
+      hooks: testPipelineHooks(),
       database: db,
       resourceRegistry: registry,
       backendResolver: (_) async => null,

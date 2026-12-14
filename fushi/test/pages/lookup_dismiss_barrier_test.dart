@@ -110,6 +110,7 @@ void main() {
       _harness(
         controller: controller,
         barrier: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (_) {},
           onSwipeDismiss: () => dismissed++,
           swipeEnabled: true,
@@ -160,6 +161,7 @@ void main() {
       _harness(
         controller: controller,
         barrier: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (_) {},
           onSwipeDismiss: () => dismissed++,
           swipeEnabled: true,
@@ -186,6 +188,7 @@ void main() {
       _harness(
         controller: controller,
         barrier: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (_) {},
           onSwipeDismiss: () => dismissed++,
           swipeEnabled: true,
@@ -214,6 +217,7 @@ void main() {
       _harness(
         controller: controller,
         barrier: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (_) {},
           onSwipeDismiss: () => dismissed++,
           swipeEnabled: false,
@@ -240,6 +244,7 @@ void main() {
       _harness(
         controller: controller,
         barrier: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (_) {},
           onSwipeDismiss: () => dismissed++,
           swipeEnabled: true,
@@ -277,6 +282,7 @@ void main() {
       _harness(
         controller: controller,
         barrier: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (Offset p) => tapped = p,
           onSwipeDismiss: () {},
           swipeEnabled: true,
@@ -300,6 +306,7 @@ void main() {
       _harness(
         controller: controller,
         barrier: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (_) {},
           onSwipeDismiss: () => dismissed++,
           swipeEnabled: true,
@@ -339,6 +346,7 @@ void main() {
       return _harness(
         controller: _RecordingPlatformViewController(20),
         barrier: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (_) {},
           onSwipeDismiss: onSwipe ?? () {},
           swipeEnabled: swipeEnabled,

@@ -23,6 +23,7 @@
 #include "../types/web_history.h"
 #include "../webview_environment/webview_environment.h"
 #include "in_app_webview_settings.h"
+#include "main_frame_request_tracker.h"
 #include "user_content_controller.h"
 #include "webview_channel_delegate.h"
 
@@ -209,6 +210,10 @@ namespace flutter_inappwebview_plugin
 
     void rememberMainFrameInjectedOk(const std::string& rawUrl);
     bool consumeMainFrameInjectedOk(const std::string& rawUrl);
+    // Fushi patch: the app declines a NewWindowRequested it was offered through onCreateWindow
+    // (no window will be created for windowId). Completes the deferral now (Handled, no NewWindow;
+    // the opener's window.open returns null) instead of when this WebView is destroyed.
+    void declineNewWindow(const int64_t windowId);
   private:
     // custom_platform_view
     winrt::com_ptr<ABI::Windows::UI::Composition::IVisual> surface_;
@@ -256,6 +261,11 @@ namespace flutter_inappwebview_plugin
     int32_t primaryTouchPointerId_ = -1;
 
     std::map<UINT64, std::shared_ptr<NavigationAction>> navigationActions_ = {};
+    // BUG-6139: main-frame navigations still waiting for their document request,
+    // so WebResourceRequested can tell the main frame's document from an iframe's
+    // (WebView2 reports both as ResourceContext DOCUMENT). Fed by NavigationStarting
+    // / NavigationCompleted; read by every WebResourceRequest built from the event.
+    MainFrameRequestTracker mainFrameRequests_;
     // 已被 shouldInterceptRequest 注入 2xx 响应的主框架 document URL（去 fragment）。
     // 用于 NavigationCompleted 纠正 fushi.local 这类自定义拦截域的 DNS 假失败。
     std::set<std::string> mainFrameInjectedOkUrls_ = {};
@@ -269,6 +279,11 @@ namespace flutter_inappwebview_plugin
     std::string bridgeLockToken_;
     std::wstring bridgeLockSource_;
     void handleBridgeLockRequest(const std::wstring& source, int64_t callHandlerID);
+    // NewWindowRequested ids this WebView handed to Dart whose window WebView may still be
+    // pending in InAppWebViewManager::windowWebViews; ~InAppWebView completes the leftovers.
+    std::vector<int64_t> pendingNewWindowIds_;
+    void trackPendingNewWindow(const int64_t windowId);
+    void completePendingNewWindow(const int64_t windowId);
     bool isBridgeMessageAuthorized(const std::wstring& source, const std::string* token) const;
     // 对象存活标志：所有跨 Dart 桥异步回来的 WebResourceRequested deferral 回调都捕获它的
     // 拷贝，回调入口先解引用判断本对象是否仍存活。析构里翻成 false，使迟到回调不再触碰

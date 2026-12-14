@@ -39,7 +39,6 @@ SettingsContext withActiveVideoHost(SettingsContext c) {
   if (host is! VideoSettingsHost) return c;
   return SettingsContext(
     context: c.context,
-    appModel: c.appModel,
     ref: c.ref,
     readerSource: c.readerSource,
     refresh: c.refresh,
@@ -54,7 +53,9 @@ SettingsContext withActiveVideoHost(SettingsContext c) {
 String videoShaderTierNameFromPrefs(SettingsContext c) {
   final VideoShaderTier? tier = tierFromState(
     highQuality: currentVideoMpvConfig(c).highQuality,
-    enabledShaders: decodeEnabledShaders(c.appModel.videoShadersEnabled),
+    enabledShaders: decodeEnabledShaders(
+      c.appModel.prefsRepo.videoShadersEnabled,
+    ),
   );
   return tier?.name ?? 'custom';
 }
@@ -110,12 +111,14 @@ Future<Map<String, Object?>> selectVideoShaderTierForCli(
   if (host != null) {
     await host.onSelectShaderTier(tier, highQuality, enabled);
   } else {
-    await live.appModel.setVideoMpvConfig(
+    await live.appModel.prefsRepo.setVideoMpvConfig(
       VideoMpvConfig.encode(
         currentVideoMpvConfig(live).copyWith(highQuality: highQuality),
       ),
     );
-    await live.appModel.setVideoShadersEnabled(encodeEnabledShaders(enabled));
+    await live.appModel.prefsRepo.setVideoShadersEnabled(
+      encodeEnabledShaders(enabled),
+    );
   }
   return <String, Object?>{
     'tier': tier.name,
@@ -141,7 +144,7 @@ Future<void> setVideoMpvShaderDirForCli(SettingsContext c, String raw) async {
   if (viaPage != null) {
     await viaPage(dir);
   } else {
-    await live.appModel.setVideoMpvShaderDir(dir);
+    await live.appModel.prefsRepo.setVideoMpvShaderDir(dir);
   }
 }
 
@@ -154,7 +157,7 @@ Future<Map<String, Object?>> discoverVideoMpvShadersForCli(
   String? import,
 }) async {
   if (dir != null) await setVideoMpvShaderDirForCli(c, dir);
-  final String overrideDir = c.appModel.videoMpvShaderDir;
+  final String overrideDir = c.appModel.prefsRepo.videoMpvShaderDir;
   final List<String> found = await discoverLocalMpvShaders(
     overrideDir: overrideDir,
   );

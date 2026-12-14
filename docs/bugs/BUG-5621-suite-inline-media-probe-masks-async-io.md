@@ -1,0 +1,13 @@
+## BUG-5621 · 套件级媒体路径探测默认把 host 的异步判存在换成同步 existsSync，网络盘零同步 IO 测试在 flutter test 下红
+- **报告**：2026-11-29（来源：develop 尖端 9a147529a1 的「Build Release APK」`tests (0)` job，run 46160049313；PR #4640 的 `affected-tests` 同一条红）
+- **真实性**：✅ 真 bug（测试基础设施，不是产品代码回归）。
+  - 症状：`fushi/test/sync/interconnect_host_network_mount_async_io_test.dart`「视频端点全链路：网络盘零同步文件调用，字段与旧语义一致」`Expected: empty`，`Actual: ['File.Symbol("existsSync") …/__fushi_net_mount__/show/ep1.mkv']`。
+  - 根因：`fushi/test/flutter_test_config.dart:124`（提交 30a4f295ed）的 `installInlineMediaPathProbe()` 对**整个 `test/` 套件**执行 `debugOverrideMediaPathExists((path) async => File(path).existsSync())`，把 `media_path_probe.dart` 的底层判存在从异步 `File.exists()` 换成同步 `existsSync`。互联 host 的 `/clipaudio` 端点走 `clipVideoAudio → extractAudioSegmentViaFfmpeg → _ffmpegInputExists → awaitMediaPathExists`（`packages/fushi_engine/lib/utils/misc/desktop_audio_clipper.dart:2299` / `:67`），于是这次判存在在测试里变成了对网络盘路径的 `existsSync`，被该测试的 `IOOverrides` 记账。产品代码路径本身一直是异步的（`media_path_probe.dart:78` `_defaultExists`）。
+  - 为什么「只在 Linux 红」：不是平台分支。CI 用 `flutter test` 跑全部用例，会加载 `flutter_test_config.dart`；本机 `heavy.dart` 把 import 闭包不到 `dart:ui` 的用例改成 `dart test` 跑（c260958366），**不加载** `flutter_test_config.dart`，所以本机恒绿。本机在 Windows 上把这条用例与一个 flutter_test 文件放进同一条 `flutter test` 命令即原样复现（同一条断言、同一个 `existsSync`）。
+  - 引入范围佐证：4d853cf791 的同一 workflow（run 46125697638）里这条用例不红；30a4f295ed 落在 4d853cf791..9a147529a1 之间。
+- **[x] ① 已修复** — `installInlineMediaPathProbe` 的就地作答收窄到它真正需要的范围：只在 `testWidgets` 用例体内（`TestWidgetsFlutterBinding.inTest`，即 FakeAsync 生效期间）同步作答；普通 `test()` 用例拿到生产默认的异步 `File(path).exists()`。逐次调用现判，同文件混用两种用例也各得其所；没建过测试 binding 的纯 `test()` 文件不因这次询问去建 binding（`BindingBase.debugBindingType()`）。没有改测试断言、没有加平台跳过，产品代码不动。
+- **[x] ② 已加自动化测试** — `fushi/test/media/video/media_path_probe_suite_default_test.dart`：① 普通 `test()` 里 `awaitMediaPathExists` / `probeMediaPath` / `awaitLocalMediaFileExists` / `probeVideoMember` 对「同步成员一律抛错」的假文件零同步调用（修复前红：`Expected: true, Actual: false`）；② `testWidgets` 里探测不 pump 就能回来、不留超时定时器（30a4f295ed 要的行为没丢）。原红用例 `interconnect_host_network_mount_async_io_test.dart` 在 `flutter test` 下转绿。
+- **备注**：
+  - 同类盘点：`flutter_test_config.dart` 其余套件级默认（内存 prefs、假 specs / 时长探测、inline 统计、关封面回填……）里没有第二处把生产的异步文件 IO 换成同步调用的；host 端点路径（`sync/fushi_sync_server/**`、`sync/local_library_host_service/**`）产品代码里没有残留的同步 `existsSync`（本次沿全链路读过、grep 过）。
+  - 遗留的同一类风险（未在本条修，需要拍板）：纯 Dart 用例本机走 `dart test`、CI 走 `flutter test`，两边是否加载 `flutter_test_config.dart` 不一致——任何对纯 Dart 用例有可观察影响的套件级默认都会再造出「本机绿、CI 红」。本条把已知的这一处影响面收回到组件测试内。
+  - 没有 Linux 实机 / WSL / docker 复跑（本机没有，按要求不装）；结论依据是 Windows 上 `flutter test` 原样复现 + 修复后同命令转绿。

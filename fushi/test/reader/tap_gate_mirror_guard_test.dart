@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-712 ①（查词时延·触发段 3 跳并 1 跳）源码扫描守卫。
 ///
@@ -18,9 +19,9 @@ import 'package:test/test.dart';
 ///  3. Dart 侧 `_syncTapGateJs` 存在，且 chrome 翻转点（_toggleChrome）
 ///     与设置热更新（onSettingsChangedLive）都调用它。
 void main() {
-  final String webviewPart = File(
-    'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-  ).readAsStringSync();
+  final String webviewPart = readReaderSources(
+    engine: const <String>['install'],
+  );
   final String lookupPart = File(
     'lib/src/pages/implementations/reader_fushi/lookup.part.dart',
   ).readAsStringSync();
@@ -52,7 +53,7 @@ void main() {
       'window.fushiSelection.selectText(x, y, tapGate.maxLen || 400, false);',
     );
     final int fallback = webviewPart.indexOf(
-      "window.flutter_inappwebview.callHandler('onTap', x, y, shiftTap,",
+      "window.fushiBridge.emit('onTap', x, y, shiftTap,",
     );
     expect(gateCheck, greaterThan(-1), reason: '门控判定必须存在');
     expect(

@@ -17,6 +17,11 @@ void main() {
   final String src = File(
     'lib/src/pages/implementations/reader_fushi_page.dart',
   ).readAsStringSync();
+  // G6：已分页基线与容差判定收进 ReaderViewportController。
+  final String viewport = File(
+    'lib/src/pages/implementations/reader_fushi/controllers/'
+    'reader_viewport_controller.dart',
+  ).readAsStringSync();
 
   String syncPageSizeBody() {
     final int fnStart = src.indexOf('Future<void> _syncPageSize()');
@@ -39,7 +44,16 @@ void main() {
     '_syncPageSize routes width/height change through the tolerant helper',
     () {
       expect(
-        syncPageSizeBody().contains('readerViewportNeedsRepaginate('),
+        syncPageSizeBody().contains('_viewport.takeViewportResize('),
+        isTrue,
+        reason: '_syncPageSize 必须经视口 controller 的已分页基线判定视口变化。',
+      );
+      final int take = viewport.indexOf('takeViewportResize(Size size) {');
+      expect(take, isNonNegative);
+      expect(
+        viewport
+            .substring(take, take + 400)
+            .contains('readerViewportNeedsRepaginate('),
         isTrue,
         reason:
             '_syncPageSize 必须用 readerViewportNeedsRepaginate（宽高共用 1px 容差）'
@@ -54,14 +68,16 @@ void main() {
       // 宽、高都必须用 abs() >= tolerancePx，杜绝任一维度退回精确不等。
       // 直接全文匹配（两个表达式在文件里唯一），不再脆弱地按括号切片函数体。
       expect(
-        RegExp(r'\(width - lastWidth\)\.abs\(\) >= tolerancePx').hasMatch(src),
+        RegExp(
+          r'\(width - lastWidth\)\.abs\(\) >= tolerancePx',
+        ).hasMatch(viewport),
         isTrue,
         reason: '宽度必须用 1px 容差。',
       );
       expect(
         RegExp(
           r'\(height - lastHeight\)\.abs\(\) >= tolerancePx',
-        ).hasMatch(src),
+        ).hasMatch(viewport),
         isTrue,
         reason: '高度必须用同一 1px 容差（对称，消除特例）。',
       );

@@ -4,6 +4,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 音乐条与「正在听书」条共用的 [FushiNowPlayingBar]：两形态的排布、条身 / 播放键 /
 /// 额外动作的接线、滚动收起后的「先展开再进入」。
@@ -61,18 +62,20 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(useMaterial3: true),
-        builder: (BuildContext context, Widget? child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
-        ),
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.bottomCenter,
-            child: collapsed == null
-                ? child
-                : FushiNowPlayingCollapse(collapsed: collapsed, child: child),
+      withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: collapsed == null
+                  ? child
+                  : FushiNowPlayingCollapse(collapsed: collapsed, child: child),
+            ),
           ),
         ),
       ),

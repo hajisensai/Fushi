@@ -51,6 +51,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 宽度 ≥ 它时 [MediaDetailLayout] 无条件切两栏。
 const double kMediaDetailTwoPaneMinWidth = 1080;
@@ -124,7 +127,6 @@ class MediaDetailBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context);
     final FushiMotionScheme motion = context.fushiMotion;
     final ImageProvider? image = eink ? null : this.image;
     final Color base = cs.surface;
@@ -186,7 +188,6 @@ class MediaDetailBackdrop extends StatelessWidget {
             base: base,
             showArt: showArt,
             eink: eink,
-            apple: apple,
           );
         },
       ),
@@ -238,9 +239,8 @@ class MediaDetailBackdrop extends StatelessWidget {
     required Color base,
     required bool showArt,
     required bool eink,
-    required bool apple,
   }) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Color glow = FushiRoleColors.of(context).heroGlow;
     final ImageProvider? image = art == null ? null : this.image;
     return Stack(
       fit: StackFit.expand,
@@ -287,14 +287,7 @@ class MediaDetailBackdrop extends StatelessWidget {
               gradient: RadialGradient(
                 center: AlignmentDirectional.topStart,
                 radius: 1.25,
-                colors: <Color>[
-                  (apple ? cs.primary : cs.primaryContainer).withValues(
-                    alpha: apple ? 0.22 : 0.55,
-                  ),
-                  (apple ? cs.primary : cs.primaryContainer).withValues(
-                    alpha: 0,
-                  ),
-                ],
+                colors: <Color>[glow, glow.withValues(alpha: 0)],
               ),
             ),
           ),
@@ -376,17 +369,28 @@ class MediaDetailChipView extends StatelessWidget {
 
   final MediaDetailChip chip;
 
+  /// Apple 是胶囊（999），M3E 是 8 圆角方片（墨水屏加描边）。
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) =>
+        _buildChip(context, _appleColors(context), radius: 999),
+    material: (BuildContext context) =>
+        _buildChip(context, _materialColors(context), radius: 8),
+  );
+
+  Widget _buildChip(
+    BuildContext context,
+    (Color, Color) colors, {
+    required double radius,
+  }) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final (Color fill, Color fg) = _colors(context, cs, apple, eink);
+    final (Color fill, Color fg) = colors;
     final IconData? icon = chip.icon;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: fill,
-        borderRadius: BorderRadius.circular(apple ? 999 : 8),
+        borderRadius: BorderRadius.circular(radius),
         border: eink ? Border.all(color: cs.outline) : null,
       ),
       child: Padding(
@@ -420,24 +424,19 @@ class MediaDetailChipView extends StatelessWidget {
     );
   }
 
-  (Color, Color) _colors(
-    BuildContext context,
-    ColorScheme cs,
-    bool apple,
-    bool eink,
-  ) {
-    if (eink) return (cs.surface, cs.onSurface);
-    if (apple) {
-      final FushiAppleColors palette = appleColorsOf(context);
-      return switch (chip.tone) {
-        MediaDetailChipTone.neutral => (palette.tertiaryFill, palette.label),
-        MediaDetailChipTone.error => (
-          cs.error.withValues(alpha: 0.16),
-          cs.error,
-        ),
-        _ => (cs.primary.withValues(alpha: 0.16), cs.primary),
-      };
-    }
+  (Color, Color) _appleColors(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final FushiAppleColors palette = appleColorsOf(context);
+    return switch (chip.tone) {
+      MediaDetailChipTone.neutral => (palette.tertiaryFill, palette.label),
+      MediaDetailChipTone.error => (cs.error.withValues(alpha: 0.16), cs.error),
+      _ => (cs.primary.withValues(alpha: 0.16), cs.primary),
+    };
+  }
+
+  (Color, Color) _materialColors(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    if (isEinkTheme(context)) return (cs.surface, cs.onSurface);
     return switch (chip.tone) {
       MediaDetailChipTone.neutral => (
         cs.surfaceContainerHighest,
@@ -1217,18 +1216,13 @@ class _MediaDetailMoreButtonState extends State<MediaDetailMoreButton> {
     BuildContext context,
     List<MediaDetailMenuItem> items,
   ) async {
-    final RenderObject? box = context.findRenderObject();
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (box is! RenderBox || overlay is! RenderBox) return;
-    final Rect anchor = Rect.fromPoints(
-      box.localToGlobal(Offset(0, box.size.height), ancestor: overlay),
-      box.localToGlobal(box.size.bottomRight(Offset.zero), ancestor: overlay),
-    );
     final int? index = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(anchor, Offset.zero & overlay.size),
+      // 锚在按钮底边（与改造前同位），换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        context,
+        rect: (Size size) => Rect.fromLTWH(0, size.height, size.width, 0),
+      ),
       items: <PopupMenuEntry<int>>[
         for (int i = 0; i < items.length; i++)
           PopupMenuItem<int>(
@@ -1346,7 +1340,7 @@ class _MediaDetailSynopsisState extends State<MediaDetailSynopsis> {
         painter.dispose();
         final int? maxLines = overflows && !_expanded ? collapsedLines : null;
         final Widget body = widget.selectable
-            ? SelectableText(
+            ? FushiSelectableText(
                 text,
                 key: const ValueKey<String>('media-detail-synopsis-text'),
                 maxLines: maxLines,
@@ -1422,9 +1416,17 @@ class MediaDetailSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
     final int? count = this.count;
+    Widget countPill(Color fill, TextStyle style) => DecoratedBox(
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: const BorderRadius.all(Radius.circular(999)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        child: Text('$count', style: style),
+      ),
+    );
     return Padding(
       padding: padding,
       // 标题 + 计数胶囊收进一个 Expanded，[trailing] 才真正贴右缘。旧写法是
@@ -1446,26 +1448,17 @@ class MediaDetailSectionHeader extends StatelessWidget {
                 ),
                 if (count != null) ...<Widget>[
                   const SizedBox(width: 10),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: apple
-                          ? appleColorsOf(context).tertiaryFill
-                          : cs.secondaryContainer,
-                      borderRadius: const BorderRadius.all(
-                        Radius.circular(999),
-                      ),
+                  // 计数胶囊：Apple 字取页面前景（fushiType 自带）、M3E 取
+                  // onSecondaryContainer。
+                  FushiSkinSwitch(
+                    apple: (BuildContext context) => countPill(
+                      FushiRoleColors.of(context).badgeFill,
+                      context.fushiType.labelLargeEmphasized.tabular,
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 2,
-                      ),
-                      child: Text(
-                        '$count',
-                        style: context.fushiType.labelLargeEmphasized.tabular
-                            .copyWith(
-                              color: apple ? null : cs.onSecondaryContainer,
-                            ),
+                    material: (BuildContext context) => countPill(
+                      FushiRoleColors.of(context).badgeFill,
+                      context.fushiType.labelLargeEmphasized.tabular.copyWith(
+                        color: FushiRoleColors.of(context).onBadge,
                       ),
                     ),
                   ),
@@ -1586,13 +1579,13 @@ class MediaDetailItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
     final FushiTypography type = context.fushiType;
     final bool highlight = current && !eink;
-    final Color fg = highlight && !apple ? cs.onPrimaryContainer : cs.onSurface;
-    final Color fgVariant = highlight && !apple
-        ? cs.onPrimaryContainer.withValues(alpha: 0.78)
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color fg = highlight ? roles.onHighlight : cs.onSurface;
+    final Color fgVariant = highlight
+        ? roles.onHighlightVariant
         : cs.onSurfaceVariant;
     final String? subtitle = this.subtitle?.trim();
     final List<String> meta = <String>[
@@ -1616,9 +1609,7 @@ class MediaDetailItemRow extends StatelessWidget {
       index: index,
       count: count,
       margin: margin,
-      color: highlight
-          ? (apple ? cs.primary.withValues(alpha: 0.14) : cs.primaryContainer)
-          : null,
+      color: highlight ? roles.highlightTint : null,
       selected: selected ?? false,
       onTap: onTap,
       onLongPress: onLongPress,
@@ -1741,7 +1732,7 @@ class MediaDetailItemRow extends StatelessWidget {
             FushiIcons.filled(FushiIcons.success),
             key: const ValueKey<String>('media-detail-item-completed'),
             size: 20,
-            color: isGlassDesign(context) ? cs.primary : cs.tertiary,
+            color: FushiRoleColors.of(context).completion,
           ),
         ),
       ...switch (downloadState) {
@@ -1843,13 +1834,9 @@ class _NumberPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool apple = isGlassDesign(context);
-    final Color fill = current
-        ? cs.primary
-        : (apple ? appleColorsOf(context).tertiaryFill : cs.secondaryContainer);
-    final Color fg = current
-        ? cs.onPrimary
-        : (apple ? cs.onSurface : cs.onSecondaryContainer);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color fill = current ? cs.primary : roles.badgeFill;
+    final Color fg = current ? cs.onPrimary : roles.onBadge;
     return ConstrainedBox(
       constraints: const BoxConstraints(minWidth: 40, minHeight: 32),
       child: DecoratedBox(
@@ -2359,7 +2346,8 @@ class _MediaDetailFabHost extends StatefulWidget {
   State<_MediaDetailFabHost> createState() => _MediaDetailFabHostState();
 }
 
-class _MediaDetailFabHostState extends State<_MediaDetailFabHost> {
+class _MediaDetailFabHostState extends State<_MediaDetailFabHost>
+    with StateResourceScope<_MediaDetailFabHost> {
   final GlobalKey _anchor = GlobalKey(debugLabel: 'media-detail-primary');
   bool _visible = false;
 
@@ -2384,7 +2372,7 @@ class _MediaDetailFabHostState extends State<_MediaDetailFabHost> {
   void _scheduleEvaluate() {
     if (_evaluateScheduled) return;
     _evaluateScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       _evaluateScheduled = false;
       _evaluate();
     });

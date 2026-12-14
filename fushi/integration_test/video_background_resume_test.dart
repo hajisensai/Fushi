@@ -105,11 +105,11 @@ void main() {
         );
       }
       const String bookUid = 'video/itest-background-resume';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(bookUid),
           title: const Value('background resume probe'),
-          videoPath: Value(videoFile.absolute.path),
+          videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
         ),
       );
 
@@ -139,7 +139,7 @@ void main() {
       Future<void> sendLifecycle(List<String> states) async {
         for (final String state in states) {
           tester.binding.channelBuffers.push(
-            'flutter/lifecycle',
+            SystemChannels.lifecycle.name,
             const StringCodec().encodeMessage('AppLifecycleState.$state'),
             (ByteData? _) {},
           );

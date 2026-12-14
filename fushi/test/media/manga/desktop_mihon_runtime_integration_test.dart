@@ -29,7 +29,7 @@ void main() {
         ..writeAsBytesSync(<int>[0]);
       final http.Client realClient = http.Client();
       final DesktopMihonRuntime runtime = DesktopMihonRuntime(
-        dataDirectory: data,
+        runtimeDirectory: data,
         resourceDirectory: resourceDirectory,
         httpClient: MockClient((http.Request request) async {
           if (request.url.path != '/dalvik') {
@@ -112,7 +112,7 @@ void main() {
         'fushi-mihon-runtime-test-',
       );
       final DesktopMihonRuntime runtime = DesktopMihonRuntime(
-        dataDirectory: dataDirectory,
+        runtimeDirectory: dataDirectory,
         resourceDirectory: resourceDirectory,
       );
       try {
@@ -161,7 +161,7 @@ void main() {
       final http.Client realClient = http.Client();
       int timedOutCalls = 0;
       final DesktopMihonRuntime runtime = DesktopMihonRuntime(
-        dataDirectory: data,
+        runtimeDirectory: data,
         resourceDirectory: resourceDirectory,
         httpClient: MockClient((http.Request request) async {
           if (request.url.path != '/dalvik') {
@@ -237,7 +237,7 @@ void main() {
       final List<(String, String, int, int)> wire =
           <(String, String, int, int)>[];
       final DesktopMihonRuntime runtime = DesktopMihonRuntime(
-        dataDirectory: data,
+        runtimeDirectory: data,
         resourceDirectory: resourceDirectory,
         httpClient: MockClient((http.Request request) async {
           final http.Request forwarded =

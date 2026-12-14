@@ -15,7 +15,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -25,10 +24,11 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 一台已登录的媒体服务器（浏览器 + 展示用账号名 + 线路）。账号名与线路都不在
 /// [MediaServerBrowser] 契约里（契约只管浏览与播放），由装配处从服务器配置带来。
@@ -422,13 +422,18 @@ class MediaServerListRowData {
   final Widget? trailing;
 }
 
-/// 打开「设置 › 服务」（媒体服务器在这里增删）。
-void openMediaServerSettings(BuildContext context) {
-  Navigator.of(context, rootNavigator: true).push<void>(
+/// 打开媒体服务器管理页（[buildMediaServersDestination]：与 设置 › 在线服务 里
+/// 「媒体服务器」一节同一份内容）。
+///
+/// 不推整个在线服务分类：那个分类受「在线服务」模块门控，模块关着时
+/// [SettingsDetailPage] 判不可见、推上来当帧自 pop，入口点了没反应（BUG-5445）。
+/// 用户拍板：媒体服务器入口在就一定进得去服务器设置，与模块开关无关。
+Future<void> openMediaServerSettings(BuildContext context) {
+  return Navigator.of(context, rootNavigator: true).push<void>(
     adaptivePageRoute<void>(
       context: context,
       builder: (_) =>
-          SettingsDetailPage(destination: buildServicesDestination()),
+          const SettingsDetailPage.subPage(buildMediaServersDestination),
     ),
   );
 }
@@ -552,13 +557,12 @@ class _ServerRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final String? account = row.accountName;
     final Widget? trailing = row.trailing;
     const double badge = 40;
     final double rowPad = tokens.spacing.rowHorizontal;
     final TextStyle secondary = tokens.type.metadata.copyWith(
-      color: apple ? appleColorsOf(context).secondaryLabel : null,
+      color: FushiRoleColors.of(context).secondaryLabel,
     );
     return FushiGroupedListItem(
       index: index,
@@ -621,13 +625,13 @@ class _ServerRow extends StatelessWidget {
             ),
             if (trailing != null) trailing,
             const SizedBox(width: 4),
-            if (apple)
-              const FushiAppleChevron()
-            else
-              FushiIcon(
+            FushiSkinSwitch(
+              apple: (_) => const FushiAppleChevron(),
+              material: (_) => FushiIcon(
                 FushiIcons.chevronRight,
                 color: tokens.surfaces.onVariant,
               ),
+            ),
           ],
         ),
       ),
@@ -643,9 +647,7 @@ class _AddServerRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Color accent = isGlassDesign(context)
-        ? appleColorsOf(context).accent
-        : Theme.of(context).colorScheme.primary;
+    final Color accent = FushiRoleColors.of(context).accent;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: tokens.spacing.rowHorizontal,

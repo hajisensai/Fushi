@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../../tool/i18n_source.dart';
+
 /// TODO-1069 / TODO-1070 / TODO-1072：悬浮字幕设置三修的源码 + i18n 守卫。
 ///
 /// 这三处 bug 的根因都在「onChanged 少调一步」或「文案含糊」，回归极易再犯（复制别的
@@ -12,9 +15,6 @@ void main() {
   final String schema = File(
     'lib/src/settings/settings_schema_listening.dart',
   ).readAsStringSync();
-  final String appModel = File(
-    'lib/src/models/app_model.dart',
-  ).readAsStringSync();
 
   group('TODO-1069：悬浮字幕字号改值即时推给原生窗', () {
     test('字号 stepper 的 onChanged 在写 pref 后调 applyFloatingLyricStyle', () {
@@ -22,7 +22,7 @@ void main() {
       // 三项对齐：setFloatingLyricFontSize(...) 紧跟 applyFloatingLyricStyle()。
       expect(
         RegExp(
-          r'setFloatingLyricFontSize\(value\);[\s\S]*?'
+          r'setFloatingLyricFontSize\(\s*value,?\s*\);[\s\S]*?'
           r'applyFloatingLyricStyle\(\)',
         ).hasMatch(schema),
         isTrue,
@@ -59,22 +59,21 @@ void main() {
     );
 
     test(
-      'AppModel.setFloatingLyricEnabled 存在且是置位语义（非翻转），有会话时经 toggleFloatingLyric 显隐',
+      'AudiobookSessionHost.setFloatingLyricEnabled 存在且是置位语义（非翻转），有会话时经 toggleFloatingLyric 显隐',
       () {
-        final int idx = appModel.indexOf(
-          'Future<bool> setFloatingLyricEnabled(bool value) async {',
-        );
-        expect(
-          idx,
-          greaterThanOrEqualTo(0),
-          reason: '语义意图入口 setFloatingLyricEnabled 必须存在。',
-        );
-        // 方法体（到下一个顶层方法之前，取一段足够长的窗口）。
-        final String body = appModel.substring(idx, idx + 1400);
+        // 语义意图入口 setFloatingLyricEnabled 必须存在（找不到就红）。
+        final String body =
+            DartSource.library(
+              'lib/src/models/audiobook_session_host.dart',
+            ).declarationCode(
+              'setFloatingLyricEnabled',
+              owner: 'AudiobookSessionHost',
+            );
+        expect(body, startsWith('Future<bool> setFloatingLyricEnabled('));
 
         // 置位而非翻转：把 value 写进 pref（不是 !currentlyOn）。
         expect(
-          body.contains('await setShowFloatingLyric(value);'),
+          body.contains('await _prefsRepo.setShowFloatingLyric(value);'),
           isTrue,
           reason: '意图 pref 必须被置为 value（置位语义），不是翻转。',
         );
@@ -93,15 +92,9 @@ void main() {
     test(
       '退书 stop() 隐窗时不改意图 pref（_stopBackgroundSurfaces 不写 setShowFloatingLyric）',
       () {
-        final String session = File(
+        final String body = DartSource.library(
           'lib/src/media/audiobook/audiobook_session.dart',
-        ).readAsStringSync();
-        final int idx = session.indexOf(
-          'Future<void> _stopBackgroundSurfaces()',
-        );
-        expect(idx, greaterThanOrEqualTo(0));
-        final int end = session.indexOf('\n  }', idx);
-        final String body = session.substring(idx, end);
+        ).bodyCode('_stopBackgroundSurfaces', owner: 'AudiobookSession');
         // 退出即停只隐窗（hide），绝不触碰意图 pref——否则退书会把用户意图清成 false，
         // 下次进书悬浮窗就不再自动拉起（TODO-1070 反相根因之一）。
         expect(body.contains('FloatingLyricChannel.hide()'), isTrue);
@@ -118,30 +111,25 @@ void main() {
   group('TODO-1072：悬浮字幕描述文案更明确', () {
     test('floating_lyric_hint 的 en/zh 值已更新为「悬浮当前播放字幕句」的明确表述', () {
       final Map<String, String> want = <String, String>{
-        'lib/i18n/strings.i18n.json':
-            'Float the currently playing subtitle line on top of other apps.',
-        'lib/i18n/strings_zh-CN.i18n.json': '将当前播放的字幕句悬浮显示在其他应用之上。',
+        'en': 'Float the currently playing subtitle line on top of other apps.',
+        'zh-CN': '将当前播放的字幕句悬浮显示在其他应用之上。',
       };
-      want.forEach((String path, String value) {
-        final String src = File(path).readAsStringSync();
+      want.forEach((String locale, String value) {
         expect(
-          src.contains('"floating_lyric_hint": "$value"'),
-          isTrue,
-          reason: '$path 的 floating_lyric_hint 必须是更新后的明确文案。',
+          appI18nTable(locale)['floating_lyric_hint'],
+          value,
+          reason: '$locale 的 floating_lyric_hint 必须是更新后的明确文案。',
         );
       });
       // 生成文件同步（跑过 dart run slang）。
       final String gen = File('lib/i18n/strings.g.dart').readAsStringSync();
-      expect(gen.contains(want['lib/i18n/strings.i18n.json']!), isTrue);
-      expect(gen.contains(want['lib/i18n/strings_zh-CN.i18n.json']!), isTrue);
+      expect(gen.contains(want['en']!), isTrue);
+      expect(gen.contains(want['zh-CN']!), isTrue);
     });
 
     test('旧含糊文案已不复存在（防回退）', () {
-      for (final String path in <String>[
-        'lib/i18n/strings.i18n.json',
-        'lib/i18n/strings_zh-CN.i18n.json',
-      ]) {
-        final String src = File(path).readAsStringSync();
+      for (final String locale in <String>['en', 'zh-CN']) {
+        final String src = appI18nText(locale);
         expect(src.contains('Show current sentence over other apps.'), isFalse);
         expect(src.contains('在其他应用上方显示当前句子。'), isFalse);
       }

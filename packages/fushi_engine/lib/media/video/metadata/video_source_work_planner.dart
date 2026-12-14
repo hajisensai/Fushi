@@ -64,7 +64,7 @@ class VideoSourceScrapeWork {
 /// 范围刮削）。无来源范围（[sourcelessLocalVideoScrapeScope]）的目录模式按视频
 /// 自己记下的分组判（[videoBookInScrapeScope]）。
 bool videoSourcePlansScrapeWorks(SourceLibraryRow source) =>
-    source.mediaKind == 'video' &&
+    source.mediaKind == SourceLibraryKind.video.dbValue &&
     source.videoGroupingMode != 'folder' &&
     !isOneShotImportSource(source);
 
@@ -76,12 +76,17 @@ bool videoSourcePlansScrapeWorks(SourceLibraryRow source) =>
 /// 00002.m2ts`，BUG-4245 修复前逐文件入库留下的行）同理：文件名只是片段号，盘由
 /// 它的标题代表，各自当一部作品只会堆出一串认不出的「待确认」（BUG-5280）。
 bool videoBookJoinsScrapePlan(VideoBookRow book) =>
-    !isAudioOnlyMediaPath(book.videoPath) &&
-    classifyLocalVideoExtra(book.videoPath) == null &&
-    !isYtDlpYoutubeDownloadPath(book.videoPath) &&
-    !isDiscStreamFilePath(book.videoPath);
+    !isAudioOnlyMediaPath(rootRegistry.localPathOrEmpty(book.videoPath)) &&
+    classifyLocalVideoExtra(rootRegistry.localPathOrEmpty(book.videoPath)) ==
+        null &&
+    !isYtDlpYoutubeDownloadPath(
+      rootRegistry.localPathOrEmpty(book.videoPath),
+    ) &&
+    !isDiscStreamFilePath(rootRegistry.localPathOrEmpty(book.videoPath));
 
-/// [VideoSourceWorkPlanner.plan] 要读的三张整表的一次性快照。
+/// [VideoSourceWorkPlanner.plan] 要读的三张表的一次性快照。合集与成员只取含库内
+/// 视频的那些（[FushiDatabase.getCollectionItemsOfLibraryVideos]）：计划只为库内
+/// 视频归组，别的合集（媒体服务器镜像的播放列表）贡献不了任何一条。
 ///
 /// 计划只按 `sourceId` 过滤、按合集归组，三张表与来源无关；一轮里要规划多个
 /// 来源的调用方（后台补刮的待确认清单）读一次、每个来源复用，而不是每个来源
@@ -100,8 +105,8 @@ class VideoLibraryPlanSnapshot {
   static Future<VideoLibraryPlanSnapshot> load(FushiDatabase database) async =>
       VideoLibraryPlanSnapshot(
         books: await database.allVideoBooks(),
-        collectionItems: await database.getAllCollectionItems(),
-        collections: await database.getAllMediaCollections(),
+        collectionItems: await database.getCollectionItemsOfLibraryVideos(),
+        collections: await database.getCollectionsOfLibraryVideos(),
       );
 }
 
@@ -132,14 +137,18 @@ class VideoSourceWorkPlanner {
     // 列表）：盘名就是片名，各自拿去识别只会把制作特辑认成整部电影。正片不在库时
     // 最长的那条特典顶上、照常进计划（[discMemberExtras]）。
     final Map<String, String> discExtras = await discMemberExtras(
-      sourceBooks.map((VideoBookRow row) => row.videoPath),
+      sourceBooks.map(
+        (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
+      ),
     );
 
     final List<MediaCollectionItemRow> allItems =
-        snapshot?.collectionItems ?? await _database.getAllCollectionItems();
+        snapshot?.collectionItems ??
+        await _database.getCollectionItemsOfLibraryVideos();
     final Map<int, MediaCollectionRow> collections = <int, MediaCollectionRow>{
       for (final MediaCollectionRow row
-          in snapshot?.collections ?? await _database.getAllMediaCollections())
+          in snapshot?.collections ??
+              await _database.getCollectionsOfLibraryVideos())
         row.id: row,
     };
     // 目录合集是用户组织容器，切回作品模式后仍保留，但不能充当动画身份。
@@ -155,16 +164,22 @@ class VideoSourceWorkPlanner {
       // NCOP/NCED/预告/花絮仍是 VideoBook，继续出现在“全部视频”；但它们不是
       // 可独立识别的作品，不能让一次来源刮削多出四个必失败任务。
       if (!videoBookJoinsScrapePlan(book)) continue;
-      if (discExtras.containsKey(normalizeVideoPath(book.videoPath))) continue;
+      if (discExtras.containsKey(
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(book.videoPath)),
+      )) {
+        continue;
+      }
       final int? collectionId = primaryCollections[book.bookUid];
       final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(book.videoPath),
+        p.basename(storedPathNamingText(book.videoPath)),
       );
       // 原盘标题（BUG-4245）：盘合集整体是一部作品。成员名是 `00001.mpls` /
       // `TITLE_01.dvdtitle`，按文件名解集号要么解不出、要么把播放列表号当集号；
       // 修前每条标题被拆成一部单独的「作品」，各自拿盘名去搜、下载任务的确认身份
       // 也绑不回任何一部。
-      final bool discMember = isDiscMemberPath(book.videoPath);
+      final bool discMember = isDiscMemberPath(
+        rootRegistry.localPathOrEmpty(book.videoPath),
+      );
       if (collectionId == null ||
           collections[collectionId] == null ||
           (parsed.episode == null && !discMember)) {
@@ -190,7 +205,14 @@ class VideoSourceWorkPlanner {
       // `DiscLibraryImporter`），不按路径字典序（`MYGO_10` 会排到 `MYGO_2` 前面）；
       // 其余合集沿用路径序。
       final bool discWork = entry.value.every(
-        (VideoBookRow book) => isDiscMemberPath(book.videoPath),
+        (VideoBookRow book) =>
+            isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath)),
+      );
+      // 盘合集里混着用户自己加进来的普通视频（BUG-5391）：仍是这部作品，按合集顺序
+      // 排、不按「装着不同作品的清单」拆开。
+      final bool hasDiscMember = entry.value.any(
+        (VideoBookRow book) =>
+            isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath)),
       );
       if (discWork && entry.value.length == 1) {
         // 电影盘：盘合集里除正片外的标题都是特典（[discMemberExtras] 已剔除），
@@ -205,7 +227,7 @@ class VideoSourceWorkPlanner {
         );
         continue;
       }
-      if (!discWork &&
+      if (!hasDiscMember &&
           _membersAreDifferentWorks(entry.value) &&
           !await _collectionHasIdentity(collection.id)) {
         // 清单合集装的是几部不同的作品（「剧场版合集」「观看顺序」这类 m3u8：
@@ -225,12 +247,17 @@ class VideoSourceWorkPlanner {
         continue;
       }
       entry.value.sort((VideoBookRow a, VideoBookRow b) {
-        if (discWork) {
+        if (hasDiscMember) {
           final int byIndex = (sortIndex[(entry.key, a.bookUid)] ?? 0)
               .compareTo(sortIndex[(entry.key, b.bookUid)] ?? 0);
           if (byIndex != 0) return byIndex;
         }
-        return a.videoPath.toLowerCase().compareTo(b.videoPath.toLowerCase());
+        return rootRegistry
+            .localPathOrEmpty(a.videoPath)
+            .toLowerCase()
+            .compareTo(
+              rootRegistry.localPathOrEmpty(b.videoPath).toLowerCase(),
+            );
       });
       result.add(
         VideoSourceScrapeWork(
@@ -270,8 +297,14 @@ class VideoSourceWorkPlanner {
     final Set<(int, int)> slots = <(int, int)>{};
     bool slotConflict = false;
     for (final VideoBookRow member in members) {
-      if (!roots.add(videoWorkRootDirectory(member.videoPath))) return false;
-      final VideoNameInfo info = parseVideoPath(member.videoPath);
+      if (!roots.add(
+        videoWorkRootDirectory(rootRegistry.localPathOrEmpty(member.videoPath)),
+      )) {
+        return false;
+      }
+      final VideoNameInfo info = parseVideoPath(
+        rootRegistry.localPathOrEmpty(member.videoPath),
+      );
       final int? episode = info.episode;
       if (episode == null) continue;
       if (!slots.add((info.season ?? 1, episode))) slotConflict = true;

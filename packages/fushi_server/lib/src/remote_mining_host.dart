@@ -28,7 +28,7 @@ import 'package:fushi_server/src/anki_landing.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_server/src/server_srs.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 落一张卡：未渲染的载荷 JSON + 制卡上下文 → 结果。
 typedef ServerMineCard =
@@ -112,9 +112,7 @@ class ServerRemoteMiningService
     isDuplicateExpression: landing.available
         ? (String expression) => landingIsDuplicate(landing, expression)
         : null,
-    writeDictionaryMedia: dictionaries != null && dictionaries.available
-        ? dictionaries.writeDictionaryMediaCache
-        : null,
+    writeDictionaryMedia: dictionaries?.writeDictionaryMediaCache,
     srs: srs,
     srsConfig: srsConfig,
     ankiSettings: () => landing.settings,
@@ -131,9 +129,7 @@ class ServerRemoteMiningService
     mineCard: landing.mineCard,
     isDuplicateExpression: (String expression) =>
         landingIsDuplicate(landing, expression),
-    writeDictionaryMedia: dictionaries != null && dictionaries.available
-        ? dictionaries.writeDictionaryMediaCache
-        : null,
+    writeDictionaryMedia: dictionaries?.writeDictionaryMediaCache,
   );
 
   final ServerMineCard? _mineCard;
@@ -269,9 +265,6 @@ class ServerRemoteMiningService
               rawPayloadJson: raw,
               context: context,
             );
-      if (outcome.result == MineResult.success) {
-        _srs.notifyWrite(to.profile!);
-      }
     }
     return remoteMineLandingFor(
       serverRemoteMineResult(outcome, source: source),

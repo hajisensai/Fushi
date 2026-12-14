@@ -38,7 +38,6 @@ void main() {
     test('B. 消费方全部走常量，不留裸 Duration 超时', () {
       const List<String> consumers = <String>[
         'lib/src/pages/implementations/anime_download_dialog.dart',
-        'lib/src/media/torrent/anime_download_subscription.dart',
         // BUG-2079：NyaaClient 自己也是消费方——注册表路径
         // （nyaa_discovery_source / nyaa_resource_provider）的调用点没有外层
         // 超时，所以时限必须落在 client 上；同样不许在这里重新长出裸 20s。

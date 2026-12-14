@@ -68,14 +68,14 @@ int _atLeastOne(int count) => count < 1 ? 1 : count;
 /// `ffc_parse_tts_split_utf16`）。规则见那里的模块注释。
 ///
 /// 这是切句**唯一**的运行时实现：没有 Dart 回退。原生库或符号缺失时 [instance]
-/// 抛 [FushiComputeUnavailableError]。
+/// 抛 [NativeLibraryUnavailableError]。
 ///
 /// 原生缓冲区每次调用现分配（一整块）、返回前释放：整书计划跑在一次性的后台 isolate 里，
 /// 挂在 isolate 静态字段上的暂存区随 isolate 退出就泄漏了（原生内存不归 GC 管）。
 final class TtsSplitNative {
   TtsSplitNative._(this._split);
 
-  final _SplitDart _split;
+  final NativeFn<_SplitDart> _split;
 
   static TtsSplitNative? _instance;
 
@@ -84,12 +84,15 @@ final class TtsSplitNative {
 
   static TtsSplitNative _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return TtsSplitNative._(
-        compute.library.lookupFunction<_SplitC, _SplitDart>(
+        NativeFn(
           'ffc_parse_tts_split_utf16',
-          isLeaf: true,
+          (String s) => compute.library.lookupFunction<_SplitC, _SplitDart>(
+            s,
+            isLeaf: true,
+          ),
         ),
       );
     } on ArgumentError catch (e) {
@@ -166,28 +169,26 @@ final class TtsSplitNative {
       breakValues.setAll(0, blockEnds);
       breakValues.setAll(blockEnds.length, sceneBreaks);
 
-      final int status = _split(
-        textPtr,
-        length,
-        rubyPtr,
-        rubies.length,
-        readingPtr,
-        readingsLength,
-        breakPtr,
-        breakCount,
-        maxLength,
-        recordPtr,
-        recordCapacity,
-        poolPtr,
-        poolCapacity,
-        countPtr,
-        poolLengthPtr,
+      FushiCompute.require().calls.check(
+        _split,
+        (f) => f(
+          textPtr,
+          length,
+          rubyPtr,
+          rubies.length,
+          readingPtr,
+          readingsLength,
+          breakPtr,
+          breakCount,
+          maxLength,
+          recordPtr,
+          recordCapacity,
+          poolPtr,
+          poolCapacity,
+          countPtr,
+          poolLengthPtr,
+        ),
       );
-      if (status != FfcStatus.ok) {
-        throw StateError(
-          'ffc_parse_tts_split_utf16 failed with status $status',
-        );
-      }
       final int count = countPtr.value;
       final Int32List records = recordPtr.asTypedListOutOfLine(count * 4);
       final Uint16List pool = poolPtr.asTypedListOutOfLine(poolLengthPtr.value);

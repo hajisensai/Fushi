@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 2026-10-05 用户「都一起改，全部用浮动工具栏统一」：全应用顶 / 底栏统一为
@@ -28,14 +31,10 @@ void main() {
 
   test('lib/ 下除白名单外不直接构造框架实体顶 / 底栏', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final String path = entity.path.replaceAll(r'\', '/');
-      if (path.endsWith('.g.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String path = entity.path;
       if (allowlist.containsKey(path)) continue;
-      final String code = maskCommentsAndScriptLines(entity.readAsStringSync());
+      final String code = maskCommentsAndScriptLines(entity.text);
       if (rawBar.hasMatch(code)) offenders.add(path);
     }
     expect(

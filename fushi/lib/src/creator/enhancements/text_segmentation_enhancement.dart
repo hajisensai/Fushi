@@ -7,6 +7,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 
 /// An enhancement used to pick an appropriate term from a text field easily.
 class TextSegmentationEnhancement extends Enhancement {
@@ -47,13 +48,18 @@ class TextSegmentationEnhancement extends Enhancement {
       return;
     }
 
+    final PopupDictionaryEntry popupDictionary = ref.read(
+      popupDictionaryEntryProvider,
+    );
     await appModel.openTextSegmentationDialog(
       sourceText: sourceText,
       onSearch: (selection) {
         if (field is SentenceField) {
           creatorModel.setSentenceAndCloze(selection);
         }
-        appModel.openPopupDictionaryLookup(searchTerm: selection.textInside);
+        popupDictionary.openPopupDictionaryLookup(
+          searchTerm: selection.textInside,
+        );
       },
       onSelect: (selection) {
         if (field is SentenceField) {

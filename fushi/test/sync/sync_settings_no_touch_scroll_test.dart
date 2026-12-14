@@ -16,10 +16,10 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 // Regression (sync/backup page jumps down on open with the Fushi interconnect
 // backend): the page first renders the googleDrive default while
@@ -80,9 +80,6 @@ Future<double> _settledOffset(
           useMaterial3: true,
           platform: TargetPlatform.android,
           colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-          extensions: <ThemeExtension<dynamic>>[
-            FushiDesignSystemTheme(themeNotifier.designSystemTheme),
-          ],
         ),
         home: Scaffold(
           body: FushiFocusRoot(
@@ -92,7 +89,6 @@ Future<double> _settledOffset(
                 builder: (BuildContext context, WidgetRef ref, _) {
                   final SettingsContext sc = SettingsContext(
                     context: context,
-                    appModel: ref.read(appProvider),
                     ref: ref,
                     readerSource: ReaderFushiSource.instance,
                     refresh: () {},

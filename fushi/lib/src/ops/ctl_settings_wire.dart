@@ -14,6 +14,7 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 // ── 快捷键绑定 token ─────────────────────────────────────────────────────────
 
@@ -106,54 +107,6 @@ String ctlShortcutBindingToken(Object binding) => switch (binding) {
   _ => throw ArgumentError.value(binding, 'binding', 'unknown binding'),
 };
 
-/// 绑定对象落在哪条通道。
-ShortcutChannel ctlShortcutChannelOf(Object binding) => switch (binding) {
-  InputBinding() => ShortcutChannel.keyboard,
-  GamepadBinding() => ShortcutChannel.gamepad,
-  MouseBinding() => ShortcutChannel.mouse,
-  WheelBinding() => ShortcutChannel.wheel,
-  _ => throw ArgumentError.value(binding, 'binding', 'unknown binding'),
-};
-
-/// [set] 在 [channel] 上的绑定。
-List<Object> ctlShortcutChannelBindings(
-  ShortcutBindingSet set,
-  ShortcutChannel channel,
-) => switch (channel) {
-  ShortcutChannel.keyboard => List<Object>.of(set.keyboardBindings),
-  ShortcutChannel.gamepad => List<Object>.of(set.gamepadBindings),
-  ShortcutChannel.mouse => List<Object>.of(set.mouseBindings),
-  ShortcutChannel.wheel => List<Object>.of(set.wheelBindings),
-};
-
-/// 把 [set] 的 [channel] 通道整体换成 [bindings]，其余通道原样保留。
-ShortcutBindingSet ctlShortcutWithChannel(
-  ShortcutBindingSet set,
-  ShortcutChannel channel,
-  List<Object> bindings,
-) => switch (channel) {
-  ShortcutChannel.keyboard => set.copyWith(
-    keyboardBindings: List<InputBinding>.unmodifiable(
-      bindings.whereType<InputBinding>(),
-    ),
-  ),
-  ShortcutChannel.gamepad => set.copyWith(
-    gamepadBindings: List<GamepadBinding>.unmodifiable(
-      bindings.whereType<GamepadBinding>(),
-    ),
-  ),
-  ShortcutChannel.mouse => set.copyWith(
-    mouseBindings: List<MouseBinding>.unmodifiable(
-      bindings.whereType<MouseBinding>(),
-    ),
-  ),
-  ShortcutChannel.wheel => set.copyWith(
-    wheelBindings: List<WheelBinding>.unmodifiable(
-      bindings.whereType<WheelBinding>(),
-    ),
-  ),
-};
-
 /// `keys set` 的新绑定集：[replace] 时被提到的通道整体换成新绑定（没提到的
 /// 通道不动），否则追加到已有绑定之后（去重）。
 ShortcutBindingSet ctlShortcutMergedBindings(
@@ -165,16 +118,16 @@ ShortcutBindingSet ctlShortcutMergedBindings(
   for (final ShortcutChannel channel in ShortcutChannel.values) {
     final List<Object> incoming = <Object>[
       for (final Object binding in added)
-        if (ctlShortcutChannelOf(binding) == channel) binding,
+        if (shortcutBindingChannel(binding) == channel) binding,
     ];
     if (incoming.isEmpty) continue;
     final List<Object> merged = <Object>[
-      if (!replace) ...ctlShortcutChannelBindings(before, channel),
+      if (!replace) ...shortcutBindingsInChannel(before, channel),
     ];
     for (final Object binding in incoming) {
       if (!merged.contains(binding)) merged.add(binding);
     }
-    next = ctlShortcutWithChannel(next, channel, merged);
+    next = shortcutBindingSetWithChannel(next, channel, merged);
   }
   return next;
 }
@@ -186,14 +139,14 @@ ShortcutBindingSet ctlShortcutWithout(
 ) {
   ShortcutBindingSet next = before;
   for (final Object binding in removed) {
-    final ShortcutChannel channel = ctlShortcutChannelOf(binding);
-    final List<Object> current = ctlShortcutChannelBindings(next, channel);
+    final ShortcutChannel channel = shortcutBindingChannel(binding);
+    final List<Object> current = shortcutBindingsInChannel(next, channel);
     if (!current.contains(binding)) {
       throw CtlFailure.badRequest(
         '该动作没有绑定 ${ctlShortcutBindingToken(binding)}',
       );
     }
-    next = ctlShortcutWithChannel(
+    next = shortcutBindingSetWithChannel(
       next,
       channel,
       current.where((Object b) => b != binding).toList(),
@@ -205,7 +158,7 @@ ShortcutBindingSet ctlShortcutWithout(
 /// 全部绑定的持久化 token（`keys ls` 每行的 `tokens`）。
 List<String> ctlShortcutTokens(ShortcutBindingSet set) => <String>[
   for (final ShortcutChannel channel in ShortcutChannel.values)
-    for (final Object binding in ctlShortcutChannelBindings(set, channel))
+    for (final Object binding in shortcutBindingsInChannel(set, channel))
       ctlShortcutBindingToken(binding),
 ];
 
@@ -268,17 +221,11 @@ AiFeature? parseCtlAiFeature(String raw) {
 }
 
 /// 协议名：`openai` / `anthropic` / `gemini`（也接受完整枚举名）。
-AiWireProtocol parseCtlAiProtocol(String raw) {
-  switch (raw.trim().toLowerCase()) {
-    case 'openai' || 'openaicompatible':
-      return AiWireProtocol.openAiCompatible;
-    case 'anthropic' || 'anthropicmessages':
-      return AiWireProtocol.anthropicMessages;
-    case 'gemini' || 'geminigeneratecontent':
-      return AiWireProtocol.geminiGenerateContent;
-  }
-  throw CtlFailure.badRequest('协议只能是 openai / anthropic / gemini，收到「$raw」');
-}
+AiWireProtocol parseCtlAiProtocol(String raw) =>
+    AiWireProtocol.fromCliName(raw) ??
+    (throw CtlFailure.badRequest(
+      '协议只能是 ${AiWireProtocol.values.map((AiWireProtocol p) => p.cliName).join(' / ')}，收到「$raw」',
+    ));
 
 /// 推理档位名。
 AiReasoningEffort parseCtlAiReasoning(String raw) {

@@ -11,6 +11,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
 import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
+import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -43,7 +44,13 @@ class _Probe {
 
 class _PageSession implements MangaOcrPageSession {
   @override
-  Future<String> ocrPage(String relativeUrl) async => '';
+  Future<OcrPageResult> ocrPage(String relativeUrl) async =>
+      const OcrPageResult(
+        pageIndex: 0,
+        imageWidth: 1,
+        imageHeight: 1,
+        blocks: <OcrBlock>[],
+      );
 
   @override
   Future<void> close() async {}
@@ -732,12 +739,10 @@ void main() {
       installBuiltInDetectors();
       await store.importModel(modelPath: model.path, dictPath: yamlDict.path);
       final String first = await resolveCustomMangaOcrEngineSignature(slot);
-      final String firstDir = await serviceFor().resolvePageCacheDirPath(
-        imageDirPath: root.path,
-      );
+      final String firstService = await serviceFor().resolveEngineSignature();
       expect(first, startsWith('local-onnx-ctc-custom-'));
       expect(first, isNot(kCustomMangaOcrSlotGeneration.cacheSignature));
-      expect(p.basename(firstDir), first);
+      expect(firstService, first);
 
       // Same files again: same signature (same results).
       await store.importModel(modelPath: model.path, dictPath: yamlDict.path);
@@ -748,10 +753,7 @@ void main() {
       await store.importModel(modelPath: model.path, dictPath: yamlDict.path);
       final String second = await resolveCustomMangaOcrEngineSignature(slot);
       expect(second, isNot(first));
-      expect(
-        await serviceFor().resolvePageCacheDirPath(imageDirPath: root.path),
-        isNot(firstDir),
-      );
+      expect(await serviceFor().resolveEngineSignature(), isNot(firstService));
 
       // Different dictionary only: new signature too.
       File(
