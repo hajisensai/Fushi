@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "Ingat untuk situs ini",
   "web_browser_permission_request_title": "Izinkan ${site} menggunakan ${what}?",
   "web_browser_play_in_fushi": "Putar di Fushi",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "Sepanjang waktu",
   "web_browser_range_last_day": "24 jam terakhir",
   "web_browser_range_last_hour": "Satu jam terakhir",

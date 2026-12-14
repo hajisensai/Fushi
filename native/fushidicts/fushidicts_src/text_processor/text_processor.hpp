@@ -83,18 +83,55 @@ std::string reassemble_hangul_utf8(const std::string& text);
 
 namespace text_processor {
 /// 词头表（hash/headword_index.hpp，`headwords.index`）的检索键折叠规则版本。规则一改
-/// 就抬它：文件头里记着它，版本不符的索引全部当作没有、由 ensure_headword_index 重建。
-inline constexpr uint32_t kHeadwordFoldVersion = 1;
+/// 就抬它：文件头里记着它，版本不符的索引全部当作没有、由 ensure_headword_index 重建
+/// （启动期维护流程逐本补建，每本只重建一次：重建后头部就是新版本）。
+///   v1：删 Unicode Z* / P*；
+///   v2：再删全部 ASCII 非字母数字（[mdx_strip_removes]，含 `$+<=>^`|~` 符号与控制字符），
+///       与 MDX StripKey 同一判据（BUG-6053：StripKey 词典里 `C` 与 `C++` 互相定位不到）。
+inline constexpr uint32_t kHeadwordFoldVersion = 2;
 
-/// 词头折叠 fold v1（翻阅的前方 / 完全一致与首字分段用的检索键，spec
-/// docs/specs/2026-12-10-mdx-browse-mode.md §3.2）。对任何语言的词典都是同一套规则：
+/// MDX `StripKey="Yes"` 删掉的字符：ASCII 里一切非字母数字（空白、标点、符号、控制字符）。
+/// 这是唯一的判据：[mdx_key_form] 的 strip 与 [headword_fold] 第 6 步都调它，不各写一份。
+/// 非 ASCII（含全角 / CJK 标点）不在内。
+constexpr bool mdx_strip_removes(char32_t c) {
+  return c < 0x80 && !((c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z'));
+}
+
+/// 词头折叠 fold v2（翻阅的前方 / 完全一致与首字分段用的检索键，也是 StripKey 查词按
+/// headwords.index 定位候选的键；spec docs/specs/2026-12-10-mdx-browse-mode.md §3.2）。
+/// 对任何语言的词典都是同一套规则：
 ///   1. 非法 UTF-8 按 U+FFFD 参与折叠；
 ///   2. NFKC（全半角、兼容字统一）；
 ///   3. Unicode 大小写折叠（utf8proc CASEFOLD）；
-///   4. 去变音符：NFD 后删 Mn 类，但保留假名的浊点 / 半浊点（U+3099 / U+309A），再 NFC；
+///   4. 去变音符并删 ASCII 非字母数字：NFD 后删 Mn 类（但保留假名的浊点 / 半浊点
+///      U+3099 / U+309A）与 [mdx_strip_removes] 的字符，再 NFC。ASCII 非字母数字在合成与
+///      第 5 步之前删，删掉后两侧按「本来就没有它」处理（`ラ.ー` 同 `ラー`）；`C++` / `C#` /
+///      `C` 同为 `c`，全角 `＋` 经 NFKC 成 `+` 后同样删；
 ///   5. 片假名 → 平假名（长音符折成前一假名的元音：ラーメン → らあめん）；
-///   6. 删除空白与标点（Unicode Z* / P* 类）；
-///   7. 结果为空（键全是标点）时退回第 1–3 步的结果，并把 [fell_back] 置真。
+///   6. 删除空白与标点（Unicode Z* / P* 类，`【】・　` 等非 ASCII 的在这一步删）；
+///   7. 结果为空（键里没有字母数字以外的「实字」）时退回：对 `mdx_strip_key(key, true)`
+///      （删掉 ASCII 非字母数字、其余原样）做第 1–3 步；它也为空（键只由 ASCII 非字母数字
+///      组成，如 `+` `...` `$`）时对整个键做第 1–3 步。两种退回都把 [fell_back] 置真。
+///
+/// 第 7 步的两级退回保证：两键的 `mdx_strip_key` 相等且非空 ⇒ fold 相等（`。` 与 `。!`
+/// 都退回成 `。`），StripKey 查词按 fold 定位候选不漏。`mdx_strip_key` 为空的键（纯 ASCII
+/// 符号）MDict 下全都「相等」，那没有区分意义：query_stripped 不对它做 StripKey 匹配，
+/// 它的 fold 保留原形（`+` 与 `...` 在翻阅里各自独立、归「記号」段）。
 /// 第 2–4 步一次做：NFKD + 大小写折叠 → 删 Mn → NFC（NFD(NFKC(x)) 即 NFKD(x)）。
 std::string headword_fold(std::string_view key, bool* fell_back = nullptr);
+
+/// MDX `StripKey="Yes"` 的键比较形（util/mdx_key_compare.hpp）：删掉 [mdx_strip_removes]
+/// 的字符，[case_sensitive] 为假（头部 `KeyCaseSensitive="No"`）时再逐码点转小写；非 ASCII
+/// 字符（含全角 / CJK 标点）原样保留。这是 MDict 的比较语义：StripKey 词典的键表正是按
+/// 「此形的 UTF-8 字节序」排的（G6.EJ / G5.JE / OALD10 逆序对 0）。不做 NFKC / 去变音 /
+/// 假名折叠。非法 UTF-8 按 U+FFFD。
+///
+/// 与 [headword_fold] 的关系：此形相等且非空 ⇒ fold 相等（fold 第 4 步删的正是此形删的
+/// 字符，第 7 步退回走的就是此形）。query_stripped 先按 fold 在 headwords.index 找候选、再用此
+/// 形核对；此形为空（查询词只有 ASCII 符号 / 空白）时不做 StripKey 匹配。
+std::string mdx_strip_key(std::string_view key, bool case_sensitive);
+
+/// MDX 键表的排序形：[strip] 为真同 [mdx_strip_key]，为假只按 [case_sensitive] 转小写
+/// （没声明 StripKey 的词典的排序形）。ensure_mdx_key_rules 拿它比对存量词典的键序。
+std::string mdx_key_form(std::string_view key, bool strip, bool case_sensitive);
 }  // namespace text_processor

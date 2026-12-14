@@ -93,8 +93,12 @@ void main() {
         // fall through to the virtual host.
         expect(cpp.contains('url.rfind("image://", 0) == 0'), isTrue);
         expect(cpp.contains('url.rfind("dictmedia://", 0) == 0'), isTrue);
-        // Content-Type is derived from the URL, not hardcoded to image/png.
-        expect(cpp.contains('MediaContentTypeHeader('), isTrue);
+        // Content-Type is the one Dart sent with the bytes, never guessed
+        // from the URL (review-overlay-mime-single-source).
+        expect(
+          cpp.contains('MediaResponseHeaders(url, reply.content_type)'),
+          isTrue,
+        );
         expect(
           cpp.contains('L"Content-Type: image/png", &resp'),
           isFalse,

@@ -328,7 +328,9 @@ void main() {
           contains('if (this.dragAnchor || this.activeHandle) return;'),
         );
         expect(
-          viewport.indexOf('this.clearSelection();'),
+          viewport.indexOf(
+            'this.clearSelection({preserveNativeSelection: true});',
+          ),
           greaterThan(viewport.indexOf('return;')),
         );
         final String clear = js.substring(

@@ -787,6 +787,39 @@ impl CardFront {
         let nodes = self.0.as_ref().map_err(Clone::clone)?;
         Ok(front_nodes_empty(nodes, fields, ord))
     }
+
+    /// [is_empty] 的结果取决于什么：节点结构（文本 / 注释不参与判空，略去）与每个键的非空判定。键换成 [resolve] 给的
+    /// 记号（调用方保证：两个键记号相同 ⇒ 对任何笔记非空判定相同），语法错误统一成 `"E"`（判空时一律当「不空」，错误
+    /// 文本不影响结果）。两份正面的签名相同 ⇒ 对任何笔记、同一个 `ord`，[is_empty] 相同（`store/caches.rs`
+    /// `TypeInfo::cache_signature`）。
+    pub(crate) fn signature(&self, resolve: &dyn Fn(&str) -> String) -> serde_json::Value {
+        use serde_json::{Value, json};
+        fn nodes_sig(nodes: &[Node], resolve: &dyn Fn(&str) -> String) -> Value {
+            Value::Array(
+                nodes
+                    .iter()
+                    .filter_map(|n| match n {
+                        Node::Inert => None,
+                        Node::Replacement(key) => Some(json!(["r", resolve(key)])),
+                        Node::Conditional {
+                            key,
+                            negated,
+                            children,
+                        } => Some(json!([
+                            "c",
+                            negated,
+                            resolve(key),
+                            nodes_sig(children, resolve)
+                        ])),
+                    })
+                    .collect(),
+            )
+        }
+        match &self.0 {
+            Ok(nodes) => nodes_sig(nodes, resolve),
+            Err(_) => json!("E"),
+        }
+    }
 }
 
 fn front_nodes_empty(nodes: &[Node], fields: &[(String, String)], ord: i64) -> bool {

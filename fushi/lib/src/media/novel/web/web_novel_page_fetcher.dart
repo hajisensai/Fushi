@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 
 /// 取当前文档整页 HTML 的脚本：一次 `evaluateJavascript` 拿回 doctype + outerHTML。
 ///
@@ -67,6 +68,10 @@ class HeadlessWebNovelPageFetcher implements WebNovelPageFetcher {
         javaScriptEnabled: true,
         sharedCookiesEnabled: true,
       ),
+      // 无头抓取任意站点页面（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
+      onCreateWindow:
+          (InAppWebViewController controller, CreateWindowAction a) =>
+              declineWebViewNewWindow(controller, a),
       onLoadStop: (InAppWebViewController controller, WebUri? _) {
         if (!loaded.isCompleted) loaded.complete(controller);
       },

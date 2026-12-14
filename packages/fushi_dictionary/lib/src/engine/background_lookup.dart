@@ -318,8 +318,17 @@ FushiLookupOutcome _computeLookupOutcome({
       document
         ..toPopupJson()
         ..entries;
+      // 查询串里留给引擎的句尾缩写点没被匹配用上时（`dog.` 落到 `dog`），显示 / 历史
+      // 用的查询词不带它（lookup_text.dart lookupDisplayTerm）。
+      final String text = request.text;
       result = DictionarySearchResult.ofDocument(
-        searchTerm: request.text,
+        searchTerm: lookupDisplayTerm(
+          text,
+          fullMatchHeadwords: <String>[
+            for (final FushiLookupResult r in ffiResults)
+              if (r.matched == text) r.term.expression,
+          ],
+        ),
         document: document,
       );
     }

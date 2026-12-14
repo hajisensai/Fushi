@@ -15,6 +15,13 @@ struct LookupResult {
   int preprocessor_steps;
   // 与 LookupOptions::ruby_readings 的一致度（1 吻合 / 0 无从判断 / -1 冲突），比较器用。
   int ruby_agreement = 0;
+  // 经 MDX StripKey 比较命中时，词条键比查询形多出 / 少掉的标点空白字节数（0 = 不是
+  // StripKey 命中，或键本身没有标点）。同匹配长度、同样不是原样命中时，比较器让它小的
+  // 排前：查 Ph.D. 时 `PhD` 先于 `, Ph.D.`。
+  int key_punctuation = 0;
+  // StripKey 命中而大小写与查询原文不同（`Mr.` 命中 `MR`）为 1，其余 0。同匹配长度、同样
+  // 不是原样命中时，比较器先让大小写一致的排前（`Mr` 先于 `MR`），再看 key_punctuation。
+  int key_case_mismatch = 0;
 };
 
 // 查询串里一段带原文振假名的基字：[start, end) 是查询串的**码点**区间，reading 是该

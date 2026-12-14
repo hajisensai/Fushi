@@ -222,7 +222,7 @@ void main() {
     const OverlayWindowChannel panel = OverlayWindowChannel(kSecondChannel);
     OverlayReverseEvent? received;
     panel.setHandlers(
-      onGetMedia: (_) async => Uint8List(0),
+      onGetMedia: (_) async => null,
       onJsMessage: (_) {},
       onRoutedJsMessage: (OverlayReverseEvent event) => received = event,
     );

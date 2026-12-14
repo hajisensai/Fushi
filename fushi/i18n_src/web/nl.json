@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "Onthouden voor deze site",
   "web_browser_permission_request_title": "${site} toestaan ${what} te gebruiken?",
   "web_browser_play_in_fushi": "Afspelen in Fushi",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "Altijd",
   "web_browser_range_last_day": "Afgelopen 24 uur",
   "web_browser_range_last_hour": "Afgelopen uur",

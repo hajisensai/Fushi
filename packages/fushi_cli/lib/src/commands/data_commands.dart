@@ -72,6 +72,32 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         render: _renderMessage,
       ),
       CtlCommandSpec(
+        name: 'received',
+        summary: '列出本机当互联服务器时别的设备复制过来的备份（按设备分组；只能在原设备上恢复）',
+        op: RestorePointOps.receivedList,
+        call: _callBackupReceived,
+        render: _renderBackupReceived,
+      ),
+      CtlCommandSpec(
+        name: 'received-export',
+        summary:
+            '把别的设备复制过来的一份备份复制到本机（<to> 是已有文件夹时写成 fushi-backup-<设备键>-<id>.zip；'
+            '不覆盖已有文件）',
+        usage: '<device> <id> <to>',
+        op: RestorePointOps.receivedExport,
+        call: _callBackupReceivedExport,
+        render: _renderBackupReceivedExport,
+      ),
+      CtlCommandSpec(
+        name: 'received-delete',
+        summary: '删除别的设备复制过来的备份（给了 <id> 删那一份，否则删那台设备的全部；撤销不了）',
+        usage: '<device> [<id>]',
+        configure: _configureYes,
+        op: RestorePointOps.receivedDelete,
+        call: _callBackupReceivedDelete,
+        render: _renderMessage,
+      ),
+      CtlCommandSpec(
         name: 'auto',
         summary: '自动备份的设置与最近一次结果（间隔、时间、带哪些文件、文件夹、是否超期）',
         op: RestorePointOps.autoStatus,
@@ -689,6 +715,75 @@ CtlOpCall _callBackupPointRestore(CtlCommandContext c) {
       RestorePointOps.restoreId.name: id,
       RestorePointOps.restoreMode.name: fill ? 'fill' : 'replace',
       RestorePointOps.restoreConfirm.name: true,
+    },
+  );
+}
+
+CtlOpCall _callBackupReceived(CtlCommandContext c) => const CtlOpCall();
+
+String _renderBackupReceived(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final List<Object?> devices =
+      data['devices'] as List<Object?>? ?? const <Object?>[];
+  if (devices.isEmpty) return '（没有别的设备复制过来的备份）';
+  String time(Object? ms) => ms is int
+      ? DateTime.fromMillisecondsSinceEpoch(
+          ms,
+        ).toLocal().toString().substring(0, 16)
+      : '';
+  return <String>[
+    for (final Object? d in devices)
+      if (d is Map)
+        <String>[
+          '${d['name'] ?? '（未命名设备）'}  ${d['device']}  '
+              '${d['count']} 份 · ${_bytes(d['bytes'])}'
+              '${d['incomplete'] is int && (d['incomplete'] as int) > 0 ? ' · 不完整 ${d['incomplete']} 份' : ''}',
+          renderCtlTable(
+            <Map<String, Object?>>[
+              for (final Object? c
+                  in (d['copies'] as List<Object?>? ?? const <Object?>[]))
+                if (c is Map)
+                  <String, Object?>{
+                    ...c.cast<String, Object?>(),
+                    'time': time(c['createdAtMs']),
+                    'size': _bytes(c['bytes']),
+                  },
+            ],
+            const <(String, String)>[
+              ('id', 'id'),
+              ('时间', 'time'),
+              ('大小', 'size'),
+              ('版本', 'appVersion'),
+            ],
+            empty: '（没有完整的备份）',
+          ),
+        ].join('\n'),
+  ].join('\n\n');
+}
+
+CtlOpCall _callBackupReceivedExport(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    RestorePointOps.receivedDevice.name: c.positional(0, 'device'),
+    RestorePointOps.receivedExportId.name: c.positional(1, 'id'),
+    // app 与终端不一定同一个工作目录：相对路径按终端这边补成绝对路径。
+    RestorePointOps.receivedExportTo.name: p.absolute(c.positional(2, 'to')),
+  },
+);
+
+String _renderBackupReceivedExport(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  return '已导出到 ${data['path']}（${_bytes(data['bytes'])}）';
+}
+
+CtlOpCall _callBackupReceivedDelete(CtlCommandContext c) {
+  final String device = c.positional(0, 'device');
+  final String? id = c.optionalPositional(1);
+  _requireYes(c, '删除收到的备份');
+  return CtlOpCall(
+    args: <String, Object?>{
+      RestorePointOps.receivedDevice.name: device,
+      RestorePointOps.receivedId.name: ?id,
+      RestorePointOps.receivedConfirm.name: true,
     },
   );
 }

@@ -4,6 +4,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/device_backup_scope.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show measureTreeBytes;
 import 'package:fushi_core/fushi_core.dart'
     show
         createScratchTemp,
@@ -362,7 +365,9 @@ class _CredentialSnapshot {
     required String sharedToken,
     required Set<String> peerTokens,
     required Set<String> legacyPeerTokens,
+    Map<String, String> peerIdByToken = const <String, String>{},
   }) : peerTokens = Set<String>.unmodifiable(peerTokens),
+       peerIdByToken = Map<String, String>.unmodifiable(peerIdByToken),
        legacyPeerTokens = Set<String>.unmodifiable(legacyPeerTokens),
        fingerprints = Set<String>.unmodifiable(<String>{
          _credentialFingerprint(sharedToken),
@@ -384,6 +389,11 @@ class _CredentialSnapshot {
   /// `legacy-` 行的 token（[kFushiLegacyPeerIdPrefix]）：只过普通鉴权（`_identifyCredential`），认得出是哪台设备、但不到已配对设备信任级。
   /// 只有 [FushiSyncServer.pairedPeerCredentialsProvider] 能区分出来。
   final Set<String> legacyPeerTokens;
+
+  /// 带稳定 deviceId 配上的设备 token → 它的 peerId（= 那台设备的同步设备 id）。只有
+  /// [FushiSyncServer.pairedPeerCredentialsProvider] 给得出；设备备份命名空间据此认写入方是哪台设备
+  /// （device_backup_scope.dart）。
+  final Map<String, String> peerIdByToken;
 
   /// sha256hex(utf8(token))：共享 + peer + legacy。供派生凭据记签发者用。
   final Set<String> fingerprints;
@@ -616,7 +626,8 @@ final class FushiHostInternals {
       blurayClipRelays = BlurayClipRelayPool(),
       videoFingerprints = VideoSourceFingerprint.instance,
       videoFingerprintWarmDelay = const Duration(minutes: 1),
-      listNetworkInterfaces = _listNetworkInterfaces;
+      listNetworkInterfaces = _listNetworkInterfaces,
+      deviceBackupQuotaBytes = kDeviceBackupQuotaBytes;
 
   @visibleForTesting
   const FushiHostInternals({
@@ -625,6 +636,7 @@ final class FushiHostInternals {
     required this.videoFingerprints,
     required this.videoFingerprintWarmDelay,
     required this.listNetworkInterfaces,
+    required this.deviceBackupQuotaBytes,
   });
 
   final DateTime Function() now;
@@ -640,6 +652,9 @@ final class FushiHostInternals {
 
   /// 网卡枚举（地址集 / 配对链接里的网卡地址）。
   final Future<List<NetworkInterface>> Function() listNetworkInterfaces;
+
+  /// 每台设备在设备备份命名空间里最多占多少字节（生产 [kDeviceBackupQuotaBytes]，测试给小值）。
+  final int deviceBackupQuotaBytes;
 
   static Future<List<NetworkInterface>> _listNetworkInterfaces() =>
       NetworkInterface.list(includeLinkLocal: false);
@@ -661,6 +676,7 @@ class FushiSyncServer {
        _videoFingerprintWarmDelay = internals.videoFingerprintWarmDelay,
        _videoFingerprints = internals.videoFingerprints,
        _listNetworkInterfaces = internals.listNetworkInterfaces,
+       _deviceBackupQuotaBytes = internals.deviceBackupQuotaBytes,
        _videoFingerprintStore = VideoFingerprintStore(
          File(p.join(syncDataDir, kInterconnectVideoFingerprintsFileName)),
        ),
@@ -727,6 +743,9 @@ class FushiSyncServer {
 
   /// 网卡枚举（[FushiHostInternals.listNetworkInterfaces]）。
   final Future<List<NetworkInterface>> Function() _listNetworkInterfaces;
+
+  /// 每台设备的设备备份配额（[FushiHostInternals.deviceBackupQuotaBytes]）。
+  final int _deviceBackupQuotaBytes;
   FushiRemoteLookupService? get _remoteLookupService =>
       host.remoteLookupService.valueOrNull;
   FushiRemoteMiningService? get _miningService =>
@@ -1545,6 +1564,28 @@ class FushiSyncServer {
       return shelf.Response.forbidden('Path traversal denied');
     }
 
+    // 设备备份命名空间（device_backup_scope.dart）：写 / 删只许动自己的设备目录，删不了它的上级。
+    final DeviceBackupWriteTarget backupTarget =
+        (method == 'PUT' || method == 'MKCOL' || method == 'DELETE')
+        ? classifyDeviceBackupWrite(
+            deviceBackupRelativeSegments(p.normalize(syncDataDir), fsPath),
+          )
+        : const OutsideDeviceBackups();
+    switch (backupTarget) {
+      case OutsideDeviceBackups():
+        break;
+      case DeviceBackupsContainer(:final bool isNamespace):
+        if (method == 'DELETE' || (isNamespace && method == 'PUT')) {
+          return shelf.Response.forbidden(
+            'Device backups can only be removed per device',
+          );
+        }
+      case DeviceBackupSlot(:final String deviceKey):
+        if (deviceKey != await _callerBackupDeviceKey(caller)) {
+          return shelf.Response.forbidden("Not this device's backup folder");
+        }
+    }
+
     switch (method) {
       case 'PROPFIND':
         return _handlePropfind(request, reqPath, fsPath);
@@ -1553,6 +1594,34 @@ class FushiSyncServer {
       // BUG-908(d)：改动文件系统的写操作按目标路径串行化，避免并发 PUT/DELETE/MKCOL
       // 同一路径互相踩（截断/半写/删了又建的竞态）。读操作（PROPFIND/GET/HEAD）不入闸。
       case 'PUT':
+        if (backupTarget case DeviceBackupSlot(
+          :final List<String> slotRelative,
+        )) {
+          // 设备目录里的写先占这台设备的整个目录（再占目标路径）：量占用、判上限、写入一气呵成，同一台设备
+          // 并发的两个 PUT 不会各自看到「还有空间」一起写超。锁序恒为「设备目录 → 目标路径」，不会成环。
+          final String slot = p.joinAll(<String>[
+            p.normalize(syncDataDir),
+            ...slotRelative,
+          ]);
+          return _reportClientWrite(
+            reqPath,
+            await _serializeDavWrite(
+              slot,
+              () => _serializeDavWrite(fsPath, () async {
+                final int used = await measureTreeBytes(slot);
+                final int replaced =
+                    await _regularFileLength(File(fsPath)) ?? 0;
+                return _handlePut(
+                  request,
+                  fsPath,
+                  byteBudget: _deviceBackupQuotaBytes - (used - replaced),
+                );
+              }),
+            ),
+            published: true,
+            writer: caller?.deviceToken,
+          );
+        }
         return _reportClientWrite(
           reqPath,
           await _serializeDavWrite(fsPath, () => _handlePut(request, fsPath)),

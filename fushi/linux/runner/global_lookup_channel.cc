@@ -114,15 +114,27 @@ void OnMediaResponse(GObject* source, GAsyncResult* result, gpointer data) {
   }
   g_autoptr(FlValue) reply = fl_value_new_map();
   fl_value_set_string_take(reply, "mediaReply", fl_value_new_int(request->cid));
-  if (response != nullptr && FL_IS_METHOD_SUCCESS_RESPONSE(response)) {
-    FlValue* bytes = fl_method_success_response_get_result(
-        FL_METHOD_SUCCESS_RESPONSE(response));
+  // Dart answers {data: Uint8List, contentType: String} or null
+  // (fushi/lib/src/lookup/overlay_resource_reply.dart). Both travel to the card
+  // process together: the Content-Type has exactly one source, Dart.
+  FlValue* result =
+      response != nullptr && FL_IS_METHOD_SUCCESS_RESPONSE(response)
+          ? fl_method_success_response_get_result(
+                FL_METHOD_SUCCESS_RESPONSE(response))
+          : nullptr;
+  if (result != nullptr && fl_value_get_type(result) == FL_VALUE_TYPE_MAP) {
+    FlValue* bytes = fl_value_lookup_string(result, "data");
+    FlValue* content_type = fl_value_lookup_string(result, "contentType");
     if (bytes != nullptr &&
         fl_value_get_type(bytes) == FL_VALUE_TYPE_UINT8_LIST &&
-        fl_value_get_length(bytes) > 0) {
+        fl_value_get_length(bytes) > 0 && content_type != nullptr &&
+        fl_value_get_type(content_type) == FL_VALUE_TYPE_STRING) {
       g_autofree gchar* encoded = g_base64_encode(
           fl_value_get_uint8_list(bytes), fl_value_get_length(bytes));
       fl_value_set_string_take(reply, "data", fl_value_new_string(encoded));
+      fl_value_set_string_take(
+          reply, "contentType",
+          fl_value_new_string(fl_value_get_string(content_type)));
     }
   }
   request->lookup->SendValue(reply);
