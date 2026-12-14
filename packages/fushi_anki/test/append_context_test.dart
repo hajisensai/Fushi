@@ -33,7 +33,7 @@ void main() {
     fieldMappings: <String, String>{
       'Expression': '{expression}',
       'Sentence1': '{sentence}',
-      'Picture1': '{image}',
+      'Picture1': '{card-image}',
     },
     tags: 'mine',
     allowDupes: true,
