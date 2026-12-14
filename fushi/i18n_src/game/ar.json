@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "إدخال نافذة اللعبة",
   "game_stream_settings_input_focus_hint": "«النافذة فقط» تتيح للعبة البقاء في الخلفية. بعض المحركات تتجاهل الإدخال دون تركيز؛ بدّل إلى «إحضار إلى الواجهة» إذا لم تفعل النقرات شيئًا.",
   "game_stream_settings_input_foreground": "إحضار إلى الواجهة",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "كتم صوت كمبيوتر المضيف",
   "game_stream_settings_mute_host_failed": "تعذّر على المضيف كتم مكبرات الصوت؛ لا يزال صوت اللعبة مسموعًا هناك",
   "game_stream_settings_mute_host_hint": "إسكات اللعبة على مكبرات صوت المضيف؛ ويحتفظ البث بصوته",

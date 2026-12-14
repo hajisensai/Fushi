@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "Ввод в окно игры",
   "game_stream_settings_input_focus_hint": "«Только окно» позволяет игре оставаться в фоне. Некоторые движки игнорируют ввод без фокуса; переключитесь на «На передний план», если касания ничего не делают.",
   "game_stream_settings_input_foreground": "На передний план",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "Выключить звук на ПК-хосте",
   "game_stream_settings_mute_host_failed": "Хосту не удалось выключить звук динамиков; игру там по-прежнему слышно",
   "game_stream_settings_mute_host_hint": "Заглушить игру в динамиках хоста; звук в стриме сохраняется",
