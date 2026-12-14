@@ -887,6 +887,36 @@ void main() {
       await _unmount(tester);
     });
 
+    testWidgets('[$ds] 宽屏（iPad）触屏长按牌组行 = 弹牌组菜单，不再起拖动排序；菜单里有「移动到…」', (
+      WidgetTester tester,
+    ) async {
+      final SrsDbStore store = await _openStore(tester);
+      await tester.runAsync(() async {
+        await store.createDeck('Alpha');
+        await store.createDeck('Beta');
+      });
+      await _pumpPage(
+        tester,
+        store: store,
+        apple: apple,
+        page: const SrsDeckListPage(),
+        // 单栏且行宽 >= 480：非紧凑行，原先触屏长按在这里是拖动排序。
+        size: const Size(600, 900),
+      );
+      final TestGesture g = await tester.startGesture(
+        tester.getCenter(find.text('Beta')),
+        kind: PointerDeviceKind.touch,
+      );
+      await tester.pump(const Duration(milliseconds: 700));
+      await g.up();
+      await _settle(tester);
+      expect(find.text(t.srs_deck_rename), findsOneWidget);
+      expect(find.text(t.srs_deck_move), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      await _unmount(tester);
+    });
+
     testWidgets('[$ds] 牌组列表「导入」：一个入口列出 Anki 迁移 / 文件 / 制卡历史三种来源', (
       WidgetTester tester,
     ) async {

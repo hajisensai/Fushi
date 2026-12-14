@@ -1824,7 +1824,7 @@ class _DeckRow extends StatelessWidget {
         colors: colors,
         selected: selected,
         onTap: onTap,
-        onLongPress: compact ? onMenu : null,
+        onLongPress: onMenu,
         onSecondaryTap: onMenu,
         child: body,
       ),
@@ -1943,9 +1943,7 @@ class _DeckRow extends StatelessWidget {
                         count: count,
                         selected: selected,
                         onTap: onRowTap,
-                        onLongPress: compact
-                            ? () => unawaited(_showMenuFor(rowContext))
-                            : null,
+                        onLongPress: () => unawaited(_showMenuFor(rowContext)),
                         onSecondaryTap: () =>
                             unawaited(_showMenuFor(rowContext)),
                         child: FushiListItem(
@@ -2059,8 +2057,8 @@ class _DeckCountsDetailsTarget extends StatelessWidget {
   }
 }
 
-/// 只认 [devices] 的 [Draggable]：鼠标按下即可拖（桌面列表不靠拖动滚动），触摸走长按
-/// 版（[_DeviceLongPressDraggable]），两者设备不重叠、互不抢手势；触摸的滑动照常滚列表。
+/// 只认 [devices] 的 [Draggable]：鼠标按下即可拖（桌面列表不靠拖动滚动）；触摸不参与拖动，
+/// 长按留给牌组菜单，触摸滑动照常滚列表。
 class _DeviceDraggable<T extends Object> extends Draggable<T> {
   const _DeviceDraggable({
     required this.devices,
@@ -2084,36 +2082,6 @@ class _DeviceDraggable<T extends Object> extends Draggable<T> {
         ..onStart = onStart;
 }
 
-class _DeviceLongPressDraggable<T extends Object>
-    extends LongPressDraggable<T> {
-  const _DeviceLongPressDraggable({
-    required this.devices,
-    required super.child,
-    required super.feedback,
-    super.data,
-    super.childWhenDragging,
-    super.onDragStarted,
-    super.onDragEnd,
-    super.onDraggableCanceled,
-    super.dragAnchorStrategy,
-  });
-
-  final Set<PointerDeviceKind> devices;
-
-  @override
-  DelayedMultiDragGestureRecognizer createRecognizer(
-    GestureMultiDragStartCallback onStart,
-  ) =>
-      DelayedMultiDragGestureRecognizer(delay: delay, supportedDevices: devices)
-        ..onStart = (Offset position) {
-          final Drag? result = onStart(position);
-          if (result != null && hapticFeedbackOnStart) {
-            unawaited(HapticFeedback.selectionClick());
-          }
-          return result;
-        };
-}
-
 /// 拖放落地：把 dragged 放到 parentId 下（null = 顶层）、排在 beforeId 前（null = 末尾）。
 typedef _DeckPlace =
     void Function(SrsDeckSummary dragged, String? parentId, String? beforeId);
@@ -2125,7 +2093,7 @@ enum _DropZone { before, into, after }
 /// 上缘四分之一 = 排到本行前面，下缘四分之一 = 排到本行后面（都与本行同级），中间 =
 /// 挪成本行的子牌组。拖到自己 / 自己的子孙上不接（不高亮）。
 ///
-/// 鼠标：按下拖动即开始。触摸：宽屏长按开始；窄屏长按已是牌组菜单，触摸挪牌组走菜单
+/// 鼠标：按下拖动即开始。触摸 / 手写笔不拖：长按（含 iPad 宽屏）一律是牌组菜单，挪牌组走菜单
 /// 「移动到… / 上移 / 下移」。
 class _DeckDragShell extends StatefulWidget {
   const _DeckDragShell({
@@ -2273,21 +2241,7 @@ class _DeckDragShellState extends State<_DeckDragShell> {
             childWhenDragging: dimmed,
             onDragStarted: widget.onDragStarted,
             onDragEnd: (_) => widget.onDragEnded(),
-            child: compact
-                ? row
-                : _DeviceLongPressDraggable<SrsDeckSummary>(
-                    devices: const <PointerDeviceKind>{
-                      PointerDeviceKind.touch,
-                      PointerDeviceKind.stylus,
-                    },
-                    data: widget.deck,
-                    feedback: feedback,
-                    dragAnchorStrategy: pointerDragAnchorStrategy,
-                    childWhenDragging: dimmed,
-                    onDragStarted: widget.onDragStarted,
-                    onDragEnd: (_) => widget.onDragEnded(),
-                    child: row,
-                  ),
+            child: row,
           );
         }
         return DragTarget<SrsDeckSummary>(

@@ -487,7 +487,7 @@ extension _AppleDeckRowTile on _DeckRow {
         borderRadius: radius,
         selected: selected,
         onTap: onTap,
-        onLongPress: compact ? onMenu : null,
+        onLongPress: onMenu,
         child: Stack(
           children: <Widget>[
             body,
