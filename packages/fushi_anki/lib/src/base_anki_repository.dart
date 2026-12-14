@@ -389,7 +389,9 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     )).toSet();
     final Map<int, Map<String, String>> matches = <int, Map<String, String>>{};
     for (final int noteId in candidates) {
-      if (noteId <= 0) throw StateError('Invalid source note candidate');
+      if (noteId <= 0) {
+        throw const AnkiSourceNoteException('Invalid source note candidate');
+      }
       final Map<String, String>? fields = await sourceNoteFields(noteId);
       if (fields == null) continue;
       final bool carriesSource = fields.values.any(
@@ -401,7 +403,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     }
     if (matches.isEmpty) return null;
     if (matches.length != 1) {
-      throw StateError('Card source identity is not unique');
+      throw const AnkiSourceNoteException('Card source identity is not unique');
     }
     final MapEntry<int, Map<String, String>> match = matches.entries.single;
     return AnkiSourceNote(

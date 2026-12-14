@@ -285,10 +285,11 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
         try {
           note = await readSourceNote(sourceId);
         } on Object catch (e) {
-          // 出处读不到（Anki 没开、对端离线、复习暂不可用是 Exception；出处身份不唯一 /
-          // 后端不支持是 readSourceNote 约定的 StateError / UnsupportedError）：这里只是
-          // 取媒体前的预判，出处改卡自己会再读一次并把原因报给用户（留草稿）。别的错误照抛。
-          if (e is! Exception && e is! StateError && e is! UnsupportedError) {
+          // 出处读不到（Anki 没开、对端离线 / 回失败、复习暂不可用、出处身份不唯一都是
+          // Exception——后者是 [AnkiSourceNoteException]；后端不支持是 readSourceNote 约定的
+          // UnsupportedError）：这里只是取媒体前的预判，出处改卡自己会再读一次并把原因报给
+          // 用户（留草稿）。别的错误照抛。
+          if (e is! Exception && e is! UnsupportedError) {
             rethrow;
           }
           return null;
@@ -675,7 +676,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     }
     if (matches.isEmpty) return inner.readSourceNote(sourceId);
     if (matches.length != 1) {
-      throw StateError('Card source identity is not unique');
+      throw const AnkiSourceNoteException('Card source identity is not unique');
     }
     final MapEntry<String, Map<String, String>> match = matches.entries.single;
     return AnkiSourceNote(
