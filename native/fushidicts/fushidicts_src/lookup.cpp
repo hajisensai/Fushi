@@ -295,33 +295,68 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
         std::string form_of;
         std::vector<TransformGroup> trace;
         int language;
+        bool unlabeled;  // 重定向没带 rule 文本，trace 与源词条的相同（见 unlabeled_redirect）
       };
       std::vector<RedirectTarget> redirect_targets;
 
       // 把查库命中并入 result_map：纯重定向 glossary 摘掉（记下目标，跟随时 [follow]
       // 为真才记——Yomitan 只跟一层），摘空的词条不入结果。
+      //
+      // BUG-6166：经变形还原（[trace] 非空）查到的键已经被当成原形了。同一本词典对这个
+      // 键另有正式释义时，它就是那本词典里的一个原形，不再跟随它的重定向——那些重定向说的
+      // 是「这个键本身又是别的词的变形 / 异体」，接在变形还原后面就成了两层变形：
+      // running →(ing) run →(run 是 rin 的过去分词) rin、houses →(复数) house →(异体)
+      // housekey。只有这本词典里这个键**只剩**重定向（释义全在目标词条上：LDOCE 的
+      // brush off → brush somebody/something off、Jitendex 的异体词条）才跟随，否则这本
+      // 词典查不出任何东西。原样命中（trace 为空，含大小写等预处理）照旧全跟随：
+      // better 本身就是 good 的比较级。哪些行算数已由 filter_by_pos 逐行把过词性关。
       auto merge_terms = [&](std::vector<TermResult>& terms, const std::string& query_text,
-                             const std::vector<TransformGroup>& trace, int language, bool follow) {
+                             const std::vector<TransformGroup>& trace, int language, bool follow,
+                             int unlabeled_redirect = 0) {
         for (auto& term : terms) {
-          std::erase_if(term.glossaries, [&](const GlossaryEntry& g) {
-            if (!redirect_check_needed(g)) return false;
-            auto redirects = fushi::redirect_glossary::parse(
+          std::vector<std::optional<std::vector<fushi::redirect_glossary::Redirect>>> redirects(
+              term.glossaries.size());
+          bool any_redirect = false;
+          for (std::size_t i = 0; i < term.glossaries.size(); ++i) {
+            const GlossaryEntry& g = term.glossaries[i];
+            if (!redirect_check_needed(g)) continue;
+            redirects[i] = fushi::redirect_glossary::parse(
                 DictionaryQuery::decompress_glossary(g.compressed_data, g.compressed_size, g.zstd_dict));
-            if (!redirects) return false;
+            any_redirect = any_redirect || redirects[i].has_value();
+          }
+          if (any_redirect) {
             if (follow) {
-              for (auto& redirect : *redirects) {
-                if (redirect.form_of == term.expression) continue;
-                std::vector<TransformGroup> chained = trace;
-                for (auto& rule : redirect.rules) {
-                  chained.push_back(TransformGroup{.name = std::move(rule), .description = {}});
+              auto defined_in_same_dict = [&](const GlossaryEntry& source) {
+                for (std::size_t i = 0; i < term.glossaries.size(); ++i) {
+                  if (!redirects[i] && term.glossaries[i].dict_name == source.dict_name) return true;
                 }
-                redirect_targets.push_back({.form_of = std::move(redirect.form_of),
-                                            .trace = std::move(chained),
-                                            .language = language});
+                return false;
+              };
+              for (std::size_t i = 0; i < term.glossaries.size(); ++i) {
+                if (!redirects[i]) continue;
+                if (!trace.empty() && defined_in_same_dict(term.glossaries[i])) continue;
+                for (auto& redirect : *redirects[i]) {
+                  if (redirect.form_of == term.expression) continue;
+                  std::vector<TransformGroup> chained = trace;
+                  for (auto& rule : redirect.rules) {
+                    chained.push_back(TransformGroup{.name = std::move(rule), .description = {}});
+                  }
+                  const bool unlabeled = redirect.rules.empty();
+                  redirect_targets.push_back({.form_of = std::move(redirect.form_of),
+                                              .trace = std::move(chained),
+                                              .language = language,
+                                              .unlabeled = unlabeled});
+                }
               }
             }
-            return true;
-          });
+            std::size_t kept = 0;
+            for (std::size_t i = 0; i < term.glossaries.size(); ++i) {
+              if (redirects[i]) continue;
+              if (kept != i) term.glossaries[kept] = std::move(term.glossaries[i]);
+              ++kept;
+            }
+            term.glossaries.resize(kept);
+          }
           if (term.glossaries.empty()) continue;
 
           // deduplicate glossaries
@@ -339,7 +374,8 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
                                         .deinflected = query_text,
                                         .trace = trace,
                                         .term = std::move(term),
-                                        .preprocessor_steps = variant.steps};
+                                        .preprocessor_steps = variant.steps,
+                                        .unlabeled_redirect = unlabeled_redirect};
               continue;
             }
             if (kansai_short_match_wins(scan_window, held_result.matched.size(), held_result.trace,
@@ -367,14 +403,16 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
                                         .deinflected = query_text,
                                         .trace = trace,
                                         .term = std::move(term),
-                                        .preprocessor_steps = variant.steps};
+                                        .preprocessor_steps = variant.steps,
+                                        .unlabeled_redirect = unlabeled_redirect};
             }
           } else {
             result_map.emplace(key, LookupResult{.matched = search_str,
                                                  .deinflected = query_text,
                                                  .trace = trace,
                                                  .term = std::move(term),
-                                                 .preprocessor_steps = variant.steps});
+                                                 .preprocessor_steps = variant.steps,
+                                                 .unlabeled_redirect = unlabeled_redirect});
           }
         }
       };
@@ -444,7 +482,8 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
       // 也不再跟随第二层。匹配长度仍是本轮 search_str。
       for (RedirectTarget& target : redirect_targets) {
         auto terms = query_.query_raw(target.form_of, scope_for(target.language));
-        merge_terms(terms, target.form_of, target.trace, target.language, /*follow=*/false);
+        merge_terms(terms, target.form_of, target.trace, target.language, /*follow=*/false,
+                    target.unlabeled ? 1 : 0);
       }
     }
   }
@@ -615,9 +654,12 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
           return a.ruby_agreement > b.ruby_agreement;
         }
 
-        // 变形链长先于预处理步数（与 Yomitan 相反，见 more_direct）。
-        if (a.trace.size() != b.trace.size() || a.preprocessor_steps != b.preprocessor_steps) {
-          return more_direct(a.trace.size(), a.preprocessor_steps, b.trace.size(), b.preprocessor_steps);
+        // 变形链长先于预处理步数（与 Yomitan 相反，见 more_direct）。不带 rule 的重定向
+        // 跳转也算一步（BUG-6166，见 LookupResult::unlabeled_redirect）。
+        const std::size_t chain_a = a.trace.size() + static_cast<std::size_t>(a.unlabeled_redirect);
+        const std::size_t chain_b = b.trace.size() + static_cast<std::size_t>(b.unlabeled_redirect);
+        if (chain_a != chain_b || a.preprocessor_steps != b.preprocessor_steps) {
+          return more_direct(chain_a, a.preprocessor_steps, chain_b, b.preprocessor_steps);
         }
 
         auto match_a = a.term.expression == a.deinflected;
@@ -688,13 +730,37 @@ void Lookup::filter_by_pos(std::vector<TermResult>& terms, const DeinflectionRes
   // 只认词条自带的真词性，通配 "*" 不算数；其余位照常做词性匹配。
   const bool requires_pos = (d.conditions & fushi::kRequiresPartOfSpeechBit) != 0;
   const uint64_t pos_conditions = d.conditions & ~fushi::kRequiresPartOfSpeechBit;
-  std::erase_if(terms, [&](const TermResult& term) {
+  auto row_matches = [&](std::string_view rules) {
     if (requires_pos) {
-      const std::string own = explicit_rules(term.rules);
-      if (own.empty()) return true;
-      return pos_conditions != 0 && (deinflector_.rules_to_conditions(own) & pos_conditions) == 0;
+      const std::string own = explicit_rules(rules);
+      if (own.empty()) return false;
+      return pos_conditions == 0 || (deinflector_.rules_to_conditions(own) & pos_conditions) != 0;
     }
-    auto dict_conditions = deinflector_.rules_to_conditions(term.rules);
-    return (dict_conditions & pos_conditions) == 0;
-  });
+    return (deinflector_.rules_to_conditions(rules) & pos_conditions) != 0;
+  };
+  // BUG-6166：逐行（逐条 glossary）把关，不拿同键各行 rules 的并集——并集会让 `ly` 的
+  // 纯重定向行（rules v，「lie 的废弃异体」）替它的名词行放行 lying → ly，也会让名词行
+  // 替重定向行放行 lying → ly → light year。Yomitan 的 _addEntriesToDeinflections 同样
+  // 按行判。词条的 rules 改成留下那些行的并集，与 query_raw 的拼法一致。
+  for (TermResult& term : terms) {
+    std::string last_rules;  // 拷贝：erase_if 会挪动元素，不能留指向它们的视图
+    bool last_match = false;
+    bool have_last = false;
+    std::erase_if(term.glossaries, [&](const GlossaryEntry& g) {
+      if (!have_last || g.rules != last_rules) {
+        last_rules = g.rules;
+        last_match = row_matches(g.rules);
+        have_last = true;
+      }
+      return !last_match;
+    });
+    std::string rules;
+    for (const GlossaryEntry& g : term.glossaries) {
+      if (g.rules.empty()) continue;
+      if (!rules.empty()) rules += ' ';
+      rules += g.rules;
+    }
+    term.rules = std::move(rules);
+  }
+  std::erase_if(terms, [](const TermResult& term) { return term.glossaries.empty(); });
 }

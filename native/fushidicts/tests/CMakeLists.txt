@@ -323,6 +323,19 @@ add_test(NAME yomitan_redirect_lookup_test
          COMMAND yomitan_redirect_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
+# BUG-6166：跟随重定向遵守去变形规则与逐行 rules（wty non-lemma 行：lying → light year、
+# running → rin），不带 rule 的重定向排在原样命中之后。读真 en.json。
+add_executable(redirect_row_rules_lookup_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/redirect_row_rules_lookup_test.cpp")
+target_link_libraries(redirect_row_rules_lookup_test PRIVATE fushidicts)
+target_include_directories(redirect_row_rules_lookup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(redirect_row_rules_lookup_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME redirect_row_rules_lookup_test
+         COMMAND redirect_row_rules_lookup_test
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
+
 # BUG-6053：键比较规则 mdx_keys.flag 每种格式导入都写，存量补记按来源门控（Yomitan 不推断）。
 add_fushi_test(mdx_key_rules_source_gate_test mdx_key_rules_source_gate_test.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}" "${FUSHI_SRC}")
