@@ -857,6 +857,44 @@ try {
     passed++;
   }
 
+  step('21');
+  // 21. 词典翻阅整条阅读的页内锚点（entry://#id 指向沙箱里的目标）：父页面看不见沙箱内部，
+  //     经沙箱 frame 随 articleReady 交来的 MessagePort 问目标位置（frame 是不透明源，不对
+  //     '*' 广播），frame 回报后把目标滚到阅读区顶端，等着的锚点随之清掉。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const container = document.createElement('div');
+      container.id = 'entries-container';
+      container.style.cssText = 'height:300px;overflow-y:auto;';
+      document.body.appendChild(container);
+      window.__fushiSetArticle({ dictionary: 'D', vertical: false, scale: 1, emptyLabel: '' });
+      const html = '<p>top</p><div style="height:2000px"></div><p id="far">far</p><script>0;</script>';
+      container.appendChild(createGlossarySection('D', [{ content: html, definitionTags: '',
+        termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      const frame = () => document.querySelector('iframe.dict-script-sandbox');
+      for (const deadline = Date.now() + 4000; Date.now() < deadline &&
+        !(frame() && parseFloat(frame().style.height) > 2000);) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const before = container.scrollTop;
+      const local = window.__fushiArticleScrollTo('far');
+      for (const deadline = Date.now() + 4000; Date.now() < deadline &&
+        window.__fushiArticlePendingAnchor !== null;) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const after = container.scrollTop;
+      window.__fushiSetArticle(null);
+      return { local, height: frame() ? frame().style.height : null, before, after,
+        pending: window.__fushiArticlePendingAnchor };
+    })()`);
+    assert.equal(r.local, false, `the anchor lives in the sandbox, not the host doc (${JSON.stringify(r)})`);
+    assert.equal(r.pending, null, `the sandbox answered over its port (${JSON.stringify(r)})`);
+    assert.ok(r.after > r.before + 1500, `the reading area scrolled to the anchor (${JSON.stringify(r)})`);
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);

@@ -84,8 +84,12 @@ function frameIn(container, dict) {
   const frame = makeElement('iframe');
   frame.className = 'dict-script-sandbox';
   frame.setAttribute('data-dictionary', dict || '大辞林');
+  // 父页面往沙箱 frame 投递只走 frame 自己随 articleReady 交来的 port（不透明源，不对 '*'
+  // 广播）；contentWindow.postMessage 记下来只为断言它从未被用到。
   frame.posted = [];
-  frame.contentWindow = { postMessage: (msg) => frame.posted.push(msg) };
+  frame.broadcast = [];
+  frame.port = { postMessage: (msg) => frame.posted.push(msg) };
+  frame.contentWindow = { postMessage: (msg, origin) => frame.broadcast.push({ msg, origin }) };
   container.appendChild(frame);
   return frame;
 }
@@ -206,7 +210,22 @@ function frameIn(container, dict) {
     w.__fushiArticlePage(-1);
     assert.deepEqual(scrolls.pop(), { left: 450, behavior: 'auto' }, 'page back = right');
 
-    // 锚点：宿主文档里没有 → 问 frame；frame 回报位置后才滚，且只认正在等的那个。
+    // 锚点：frame 还没交 port 时不广播，等它的 articleReady。
+    assert.strictEqual(w.__fushiArticleScrollTo('mk0'), false, 'anchor not in host doc');
+    assert.strictEqual(frame.posted.length, 0, 'no port yet: nothing sent');
+    // articleReady 不带 port（或带多个）不认。
+    w.__test.sandboxMessage(frame, { type: 'articleReady' });
+    w.__test.sandboxMessage(frame, { type: 'articleReady' }, [frame.port, frame.port]);
+    assert.strictEqual(frame.posted.length, 0, 'articleReady without exactly one port ignored');
+    w.__test.sandboxMessage(frame, { type: 'articleReady' }, [frame.port]);
+    assert.deepEqual(frame.posted.pop(), { type: 'fushi-article-anchor', id: 'mk0' }, 'asked over the port on ready');
+    // 重复的 articleReady 换不掉已登记的 port。
+    const intruder = { sent: [], postMessage(msg) { this.sent.push(msg); } };
+    w.__test.sandboxMessage(frame, { type: 'articleReady' }, [intruder]);
+    assert.strictEqual(intruder.sent.length, 0, 'second articleReady cannot swap the port');
+    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk0', x: 0, y: 0, width: 0 });
+    scrolls.length = 0;
+    // 宿主文档里没有 → 经 port 问 frame；frame 回报位置后才滚，且只认正在等的那个。
     assert.strictEqual(w.__fushiArticleScrollTo('mk1'), false, 'anchor not in host doc');
     assert.deepEqual(frame.posted.pop(), { type: 'fushi-article-anchor', id: 'mk1' }, 'asked frame');
     w.__test.sandboxMessage(frame, { type: 'anchor', id: 'other', x: 0, y: 0, width: 10 });
@@ -217,11 +236,15 @@ function frameIn(container, dict) {
     w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk1', x: 0, y: 0, width: 10 });
     assert.strictEqual(scrolls.length, 0, 'anchor consumed once');
 
-    // frame 还没载完：articleReady 时再问一次。
+    // 第二个 frame 还没载完：articleReady 交来 port 时再问一次。
+    const late = frameIn(container);
+    late.getBoundingClientRect = frame.getBoundingClientRect;
     w.__fushiArticleScrollTo('mk2');
-    frame.posted.length = 0;
-    w.__test.sandboxMessage(frame, { type: 'articleReady' });
-    assert.deepEqual(frame.posted.pop(), { type: 'fushi-article-anchor', id: 'mk2' }, 're-asked on ready');
+    assert.deepEqual(frame.posted.pop(), { type: 'fushi-article-anchor', id: 'mk2' }, 'ready frame asked');
+    assert.strictEqual(late.posted.length, 0, 'loading frame not asked yet');
+    w.__test.sandboxMessage(late, { type: 'articleReady' }, [late.port]);
+    assert.deepEqual(late.posted.pop(), { type: 'fushi-article-anchor', id: 'mk2' }, 're-asked on ready');
+    assert.deepEqual([...frame.broadcast, ...late.broadcast], [], 'never window.postMessage to a sandbox frame');
 
     // 宿主文档的滚轮：竖排时 capture 监听器吃掉并横向滚。
     const wheel = (winListeners.wheel || []).find((l) => l.opts && l.opts.capture);

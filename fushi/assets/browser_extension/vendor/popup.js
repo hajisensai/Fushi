@@ -4541,9 +4541,9 @@ let __dictSandboxLastAction = 0;
 // 交给父页面。它和词典脚本同处沙箱，父页面因此只把这些消息当「用户在 iframe 里点了
 // 什么」的提示：类型白名单、长度封顶、要求真实用户激活、限频。
 const DICT_SANDBOX_HELPER_JS = `(function () {
-  function post(message) {
+  function post(message, transfer) {
     message.__fushiDictSandbox = 1;
-    try { parent.postMessage(message, '*'); } catch (e) {}
+    try { parent.postMessage(message, '*', transfer || []); } catch (e) {}
   }
   var lastHeight = -1;
   // 竖排释义（writing-mode: vertical-* / sideways-*，大辞林这类默认竖排的 MDX）：块方向是
@@ -4916,11 +4916,25 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       var width = Math.ceil(document.documentElement.scrollWidth);
       if (width !== lastWidth) { lastWidth = width; post({ type: 'width', value: width }); }
     };
+    // 父页面 → 本文档的锚点请求只走这里交出去的专用 port：本文档是不透明源，父页面若用
+    // window.postMessage 只能对 '*' 广播；port 由本文档自己建、随 articleReady 交给父页面，
+    // 父页面认 frame 的口径与其它沙箱消息相同（origin 'null' + 在册 frame 的 contentWindow）。
+    var anchorRequest = function (event) {
+      var data = event.data;
+      if (!data || data.type !== 'fushi-article-anchor') return;
+      var id = String(data.id || '');
+      var target = document.getElementById(id) || (document.getElementsByName(id)[0] || null);
+      if (!target) return;
+      var rect = target.getBoundingClientRect();
+      post({ type: 'anchor', id: id, x: rect.left, y: rect.top, width: rect.width });
+    };
     document.addEventListener('DOMContentLoaded', function () {
       reportWidth();
       try { new ResizeObserver(reportWidth).observe(document.documentElement); }
       catch (e) { setInterval(reportWidth, 500); }
-      post({ type: 'articleReady' });
+      var channel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
+      if (channel) channel.port1.onmessage = anchorRequest;
+      post({ type: 'articleReady' }, channel ? [channel.port2] : []);
     });
     if (articleMode === 'vertical') {
       window.addEventListener('wheel', function (event) {
@@ -4958,15 +4972,6 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         return false;
       };
     }
-    window.addEventListener('message', function (event) {
-      var data = event.data;
-      if (event.source !== parent || !data || data.type !== 'fushi-article-anchor') return;
-      var id = String(data.id || '');
-      var target = document.getElementById(id) || (document.getElementsByName(id)[0] || null);
-      if (!target) return;
-      var rect = target.getBoundingClientRect();
-      post({ type: 'anchor', id: id, x: rect.left, y: rect.top, width: rect.width });
-    });
   }
 })();`;
 
@@ -5011,7 +5016,7 @@ function __dictSandboxOnMessage(event) {
     if (event.origin !== 'null') return;
     const frame = __dictSandboxFrameFor(event.source);
     if (!frame) return;
-    __dictSandboxHandleMessage(frame, data);
+    __dictSandboxHandleMessage(frame, data, event.ports);
 }
 
 // 沙箱 frame 以 0 高挂进词典块时，净化后的静态副本先留着，等沙箱报出第一个高度再撤
@@ -5043,7 +5048,9 @@ function __dictSandboxVerticalHeight() {
     return Math.round(Math.max(240, Math.min(viewport * 0.6, 640)));
 }
 
-function __dictSandboxHandleMessage(frame, data) {
+// ports：随消息转交的 MessagePort（只有 app 内 srcdoc 沙箱的 articleReady 会带，见
+// __fushiArticleFrameMessage）；扩展的两层 frame 由中继逐字段重建消息，不转交 port。
+function __dictSandboxHandleMessage(frame, data, ports) {
     if (!data || typeof data !== 'object') return;
     const dictName = frame.getAttribute('data-dictionary') || '';
     if (data.type === 'height') {
@@ -5088,7 +5095,7 @@ function __dictSandboxHandleMessage(frame, data) {
     }
     if (data.type === 'width' || data.type === 'wheel' || data.type === 'anchor' ||
         data.type === 'articleReady') {
-        __fushiArticleFrameMessage(frame, data);
+        __fushiArticleFrameMessage(frame, data, ports);
         return;
     }
     if (data.type !== 'link' && data.type !== 'select') return;
@@ -5144,6 +5151,84 @@ function __dictSandboxHandleMessage(frame, data) {
     }
     if (!query) return;
     bridge.callHandler('onLinkClick', query, rect);
+}
+
+// ── 沙箱 ↔ 词典翻阅整条阅读（spec docs/specs/2026-12-10-mdx-browse-mode.md §6）──
+// 沙箱消息处理与沙箱文档拼装要读的整条阅读状态、frame 回报的处理放在沙箱段落里（这一段
+// 须自洽：dict-script-sandbox.test.js 按 FUSHI_BRIDGE_LOCKED ～「把文本节点里的裸 URL」
+// 截出来单独执行），整条阅读的呈现 / 翻页 / 监听在文件后部的「词典翻阅」段。
+function __fushiArticleState() {
+    const state = typeof window !== 'undefined' ? window.__fushiArticle : null;
+    return state && typeof state === 'object' ? state : null;
+}
+
+// 各沙箱 frame 随 articleReady 交来的锚点请求 port（见 DICT_SANDBOX_HELPER_JS）。父页面往
+// 不透明源的 frame 只能经它投递，不对 '*' 广播；frame 摘掉后随 WeakMap 一起回收。
+const __fushiArticleFramePorts = new WeakMap();
+
+// 沙箱 frame 回报的目标位置（frame 内坐标 x / width）：竖排时横向定位并返回 true。
+function __fushiArticleRevealFramePoint(frame, data) {
+    const state = __fushiArticleState();
+    if (!state || !state.vertical) return false;
+    const x = Math.max(-200000, Math.min(Number(data.x) || 0, 200000));
+    const width = Math.max(0, Math.min(Number(data.width) || 0, 200000));
+    __fushiArticleRevealRight(frame.getBoundingClientRect().left + x + width);
+    return true;
+}
+
+// 沙箱 frame 发来的整条阅读消息（见 DICT_SANDBOX_HELPER_JS 末尾）：竖排宽度、滚轮、锚点位置。
+function __fushiArticleFrameMessage(frame, data, ports) {
+    const state = __fushiArticleState();
+    if (!state) return;
+    if (data.type === 'width') {
+        const width = Number(data.value);
+        if (state.vertical && Number.isFinite(width)) {
+            frame.style.width = `${Math.max(0, Math.min(width, 200000))}px`;
+        }
+        return;
+    }
+    if (data.type === 'wheel') {
+        if (state.vertical) __fushiArticleWheelBy(data.dx, data.dy, data.mode);
+        return;
+    }
+    if (data.type === 'articleReady') {
+        const port = ports && ports.length === 1 ? ports[0] : null;
+        if (!port || typeof port.postMessage !== 'function') return;
+        // 一个 frame 一份文档、一次 articleReady；重复来的不换 port（先到的那份才是辅助脚本建的）。
+        if (__fushiArticleFramePorts.has(frame)) return;
+        __fushiArticleFramePorts.set(frame, port);
+        const pending = window.__fushiArticlePendingAnchor;
+        if (pending) __fushiArticleAskFrameForAnchor(frame, pending);
+        return;
+    }
+    if (data.type === 'anchor') {
+        // 只认宿主正在等的那个锚点：沙箱脚本不能自己把阅读区滚走。
+        const id = `${data.id || ''}`;
+        if (!id || id !== window.__fushiArticlePendingAnchor) return;
+        window.__fushiArticlePendingAnchor = null;
+        if (!__fushiArticleRevealFramePoint(frame, data)) {
+            scrollPopupToElementOffset(frame, Math.max(0, Math.min(Number(data.y) || 0, 200000)));
+        }
+        return;
+    }
+    if (data.type === 'swipe') {
+        if (state.vertical) return;
+        const now = Date.now();
+        if (now - __fushiArticleFrameSwipeAt < 400) return;
+        __fushiArticleFrameSwipeAt = now;
+        __fushiArticleSwipe(Number(data.dir) > 0 ? 1 : -1);
+    }
+}
+
+let __fushiArticleFrameSwipeAt = 0;
+
+// 还没报 articleReady 的 frame 没有 port：它载完时由 articleReady 再问（pending 锚点还在）。
+function __fushiArticleAskFrameForAnchor(frame, id) {
+    const port = __fushiArticleFramePorts.get(frame);
+    if (!port) return;
+    try {
+        port.postMessage({ type: 'fushi-article-anchor', id: id });
+    } catch (_) { /* port 已关 */ }
 }
 
 // 外链 <script src> 的源码由父页面经桥取回、内联进 srcdoc（沙箱里没有桥）。
@@ -12291,11 +12376,7 @@ document.addEventListener('scroll', function (event) {
 // 在宿主工具栏里），该词典强制展开；正文链接交原始 href 给宿主（onEntryLink）；竖排时正文根
 // 整屏高、右→左横向滚动，滚轮 / 方向键 / 翻页键按视口宽翻页（只用 scrollBy + 读尺寸，不读
 // scrollLeft 的正负号：竖排 RTL 横向滚动的 scrollLeft 口径各引擎不同）。查词弹窗从不调它，
-// 行为逐字不变。
-function __fushiArticleState() {
-    const state = typeof window !== 'undefined' ? window.__fushiArticle : null;
-    return state && typeof state === 'object' ? state : null;
-}
+// 行为逐字不变。沙箱消息要用的状态读取与 frame 回报处理在沙箱段落里（__fushiArticleState 起）。
 
 const __FUSHI_ARTICLE_STYLE = `
 html.fushi-article #entries-container .entry-header,
@@ -12515,64 +12596,6 @@ function __fushiArticleRevealElement(element) {
     if (!state || !state.vertical || !element) return false;
     __fushiArticleRevealRight(element.getBoundingClientRect().right);
     return true;
-}
-
-// 沙箱 frame 回报的目标位置（frame 内坐标 x / width）：竖排时横向定位并返回 true。
-function __fushiArticleRevealFramePoint(frame, data) {
-    const state = __fushiArticleState();
-    if (!state || !state.vertical) return false;
-    const x = Math.max(-200000, Math.min(Number(data.x) || 0, 200000));
-    const width = Math.max(0, Math.min(Number(data.width) || 0, 200000));
-    __fushiArticleRevealRight(frame.getBoundingClientRect().left + x + width);
-    return true;
-}
-
-// 沙箱 frame 发来的整条阅读消息（见 DICT_SANDBOX_HELPER_JS 末尾）：竖排宽度、滚轮、锚点位置。
-function __fushiArticleFrameMessage(frame, data) {
-    const state = __fushiArticleState();
-    if (!state) return;
-    if (data.type === 'width') {
-        const width = Number(data.value);
-        if (state.vertical && Number.isFinite(width)) {
-            frame.style.width = `${Math.max(0, Math.min(width, 200000))}px`;
-        }
-        return;
-    }
-    if (data.type === 'wheel') {
-        if (state.vertical) __fushiArticleWheelBy(data.dx, data.dy, data.mode);
-        return;
-    }
-    if (data.type === 'articleReady') {
-        const pending = window.__fushiArticlePendingAnchor;
-        if (pending) __fushiArticleAskFrameForAnchor(frame, pending);
-        return;
-    }
-    if (data.type === 'anchor') {
-        // 只认宿主正在等的那个锚点：沙箱脚本不能自己把阅读区滚走。
-        const id = `${data.id || ''}`;
-        if (!id || id !== window.__fushiArticlePendingAnchor) return;
-        window.__fushiArticlePendingAnchor = null;
-        if (!__fushiArticleRevealFramePoint(frame, data)) {
-            scrollPopupToElementOffset(frame, Math.max(0, Math.min(Number(data.y) || 0, 200000)));
-        }
-        return;
-    }
-    if (data.type === 'swipe') {
-        if (state.vertical) return;
-        const now = Date.now();
-        if (now - __fushiArticleFrameSwipeAt < 400) return;
-        __fushiArticleFrameSwipeAt = now;
-        __fushiArticleSwipe(Number(data.dir) > 0 ? 1 : -1);
-    }
-}
-
-let __fushiArticleFrameSwipeAt = 0;
-
-function __fushiArticleAskFrameForAnchor(frame, id) {
-    try {
-        frame.contentWindow && frame.contentWindow.postMessage(
-            { type: 'fushi-article-anchor', id: id }, '*');
-    } catch (_) { /* frame 已摘 */ }
 }
 
 // 滚到词条里的锚点（entry://X#id 打开后，或同一词条内的 entry://当前键#id）。先在宿主文档里

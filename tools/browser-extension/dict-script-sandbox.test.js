@@ -361,6 +361,30 @@ test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本
   assert.equal(frame.style.height, '150px');
 });
 
+// 沙箱段落须自洽（本文件按 SLICE_START ～ SLICE_END 截出来单独执行）：词典翻阅的整条阅读
+// 状态下，沙箱文档带呈现标记、frame 回报的宽度与锚点都在段内处理；父页面问锚点只经 frame
+// 随 articleReady 交来的 port，不对不透明源的 frame 用 window.postMessage 广播。
+test('popup.js（app 内 srcdoc 沙箱）：整条阅读状态下挂载、宽度与锚点回报只在沙箱段内处理', async () => {
+  const w = popupWorld({ lockReply: 'fushi-bridge-locked-v1' });
+  w.ctx.window.__fushiArticle = { dictionary: 'NLT', vertical: true, scale: 1, emptyLabel: '' };
+  w.ctx.window.__fushiArticlePendingAnchor = 'mk1';
+  w.mount('<p>語</p><script>draw()</script>');
+  await flush();
+  const frame = w.wrapper.children[1];
+  assert.equal(frame.tag, 'iframe');
+  assert.match(frame.srcdoc, /^<!doctype html><html[^>]*data-fushi-article="vertical"/);
+  const onMessage = vm.runInContext('__dictSandboxOnMessage', w.ctx);
+  const send = (data, ports) => onMessage({
+    data: { __fushiDictSandbox: 1, ...data }, origin: 'null', source: frame.contentWindow, ports,
+  });
+  send({ type: 'width', value: 1700 });
+  assert.equal(frame.style.width, '1700px');
+  const port = { sent: [], postMessage(d) { this.sent.push(d); } };
+  send({ type: 'articleReady' }, [port]);
+  eq(port.sent, [{ type: 'fushi-article-anchor', id: 'mk1' }], '经 frame 交来的 port 问锚点');
+  eq(w.posted, [], '不对沙箱 frame 用 window.postMessage');
+});
+
 test('popup.js（非扩展 / 非 chrome-extension 地址）：仍走原生桥锁定路径', async () => {
   for (const chrome of [undefined, { runtime: { id: 'x', getURL: (p) => `fushi-ext://asset/${p}` } }]) {
     const w = popupWorld({ chrome });
