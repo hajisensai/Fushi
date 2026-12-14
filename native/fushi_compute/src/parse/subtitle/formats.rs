@@ -306,10 +306,14 @@ pub fn parse_vtt(content: &[u16]) -> DResult<Vec<Cue>> {
             continue;
         }
         let first = lines[0];
-        if starts_with_ascii(first, b"WEBVTT")
-            || starts_with_ascii(first, b"NOTE")
-            || starts_with_ascii(first, b"STYLE")
-            || starts_with_ascii(first, b"REGION")
+        let keyword = first
+            .split(|&c| c == u(' ') || c == u('\t'))
+            .next()
+            .unwrap_or_default();
+        if eq_ascii(keyword, b"WEBVTT")
+            || eq_ascii(keyword, b"NOTE")
+            || eq_ascii(first, b"STYLE")
+            || eq_ascii(first, b"REGION")
         {
             continue;
         }
@@ -800,6 +804,28 @@ mod tests {
         assert_eq!(cues.len(), 1);
         assert_eq!((cues[0].start_ms, cues[0].end_ms), (62500, 63000));
         assert_eq!(parse_vtt(&w("--> 00:01.000\nx")).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn vtt_block_keywords_do_not_hide_cue_identifiers() {
+        for id in ["NOTE-1", "NOTES", "STYLE-A", "REGION-2", "WEBVTT-1"] {
+            let src = format!("WEBVTT\n\n{id}\n00:01.000 --> 00:02.000\nHello");
+            let cues = parse_vtt(&w(&src)).unwrap();
+            assert_eq!(cues.len(), 1, "{id}");
+            assert_eq!((cues[0].start_ms, cues[0].end_ms), (1000, 2000));
+            assert_eq!(cues[0].markup.plain_text, w("Hello"));
+        }
+        for marker in [
+            "WEBVTT - title",
+            "NOTE",
+            "NOTE text",
+            "NOTE\ttext",
+            "STYLE",
+            "REGION",
+        ] {
+            let src = format!("{marker}\n00:01.000 --> 00:02.000\nIgnored");
+            assert!(parse_vtt(&w(&src)).unwrap().is_empty(), "{marker}");
+        }
     }
 
     #[test]
