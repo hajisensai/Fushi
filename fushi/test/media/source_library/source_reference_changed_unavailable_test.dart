@@ -12,6 +12,7 @@ import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -77,6 +78,50 @@ void _writeEpub(String path, String title, {int chapters = 1}) {
 }
 
 const String _srt = '1\n00:00:01,000 --> 00:00:02,000\nhello\n';
+
+/// 网络书来源替身：一个远端 EPUB（[remotePath]），内容取本地夹具 [fixture]；列目录按
+/// 夹具的字节数 + [modifiedAt] 给出元数据（与真传输同口径的内容指纹），并数下载次数。
+class _RemoteOneBookFs implements SourceFileSystem {
+  _RemoteOneBookFs(this.remotePath, this.fixture);
+
+  final String remotePath;
+  final String fixture;
+  int modifiedAt = 1000;
+  int downloads = 0;
+
+  @override
+  bool get isLocal => false;
+
+  @override
+  Future<List<SourceFileEntry>> listFiles(
+    String dirPath, {
+    bool recursive = false,
+  }) async => <SourceFileEntry>[
+    SourceFileEntry(
+      name: p.url.basename(remotePath),
+      path: remotePath,
+      isDirectory: false,
+      sizeBytes: File(fixture).lengthSync(),
+      modifiedAt: modifiedAt,
+    ),
+  ];
+
+  @override
+  Future<List<String>> listSiblingNames(String filePath) async => <String>[
+    p.url.basename(remotePath),
+  ];
+
+  @override
+  Future<String> copyToLocal(String filePath, String destDir) async {
+    downloads++;
+    final String dest = p.join(destDir, p.url.basename(filePath));
+    File(fixture).copySync(dest);
+    return dest;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -515,6 +560,51 @@ void main() {
           );
       expect(refreshed!.structureChanged, false);
       expect(await entryState(db, source.id, 'novel.epub'), 'present');
+    });
+
+    testWidgets('网络来源：标着变更的书后续扫描不再整本重新下载，标记照旧', (WidgetTester tester) async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final String fixture = p.join(tmp.path, 'fixture.epub');
+      _writeEpub(fixture, 'RemoteNovel');
+      final _RemoteOneBookFs fs = _RemoteOneBookFs(
+        '/srv/books/novel.epub',
+        fixture,
+      );
+      final int sid = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'Remote books',
+          mediaKind: 'book',
+          rootPath: '/srv/books',
+          createdAt: 1000,
+        ),
+      );
+      final SourceLibraryRow source = (await db.getMediaSourceById(sid))!;
+      Future<SourceScanSummary> scanRemote() async => (await tester.runAsync(
+        () => SourceLibraryScanner(
+          db,
+          transcribeAudiobook: null,
+        ).scan(source, fs: fs),
+      ))!;
+
+      expect((await scanRemote()).error, isNull);
+      expect(fs.downloads, 1);
+      final EpubBookRow before = (await db.getAllEpubBooks()).single;
+
+      _writeEpub(fixture, 'RemoteNovel', chapters: 3);
+      fs.modifiedAt = 2000;
+      final SourceScanSummary changed = await scanRemote();
+      expect(changed.sourceChangedBookCount, 1);
+      expect(fs.downloads, 2, reason: '第一次见到变更：远端 EPUB 要下载下来才认得出标题');
+      expect(await entryState(db, sid, 'novel.epub'), 'changed');
+
+      final SourceScanSummary again = await scanRemote();
+      expect(again.sourceChangedBookCount, 1);
+      expect(fs.downloads, 2, reason: '已标着变更：凭标记认领，不再每轮整本重新下载');
+      expect(await entryState(db, sid, 'novel.epub'), 'changed');
+      final EpubBookRow row = (await db.getAllEpubBooks()).single;
+      expect(row.uid, before.uid);
+      expect(row.chapterCount, 1, reason: '只标记、不自动刷新');
     });
 
     testWidgets('标着变更的原件换回入库时那份 → 标记自己撤掉', (WidgetTester tester) async {

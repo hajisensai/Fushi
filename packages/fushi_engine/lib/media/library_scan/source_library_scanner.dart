@@ -1717,6 +1717,21 @@ class _BookSourceIdentity {
     return row;
   }
 
+  /// 书 [path] 是本来源早先导入、之后原件被换过、已标着「原件已变更」的那本（拍板台
+  /// 1DaVBFXQEIb）：是就返回它的书行。标着变更时记下的指纹故意不换成现在的（见
+  /// [record]），[knownRow] 因此每轮都认不出它；这条认领由标记本身担保（标上时已按
+  /// 「同一来源路径 + 同一标题」认过一次），不再每轮按标题重认——网络来源的 EPUB 要整本
+  /// 下载才知道标题，否则在用户刷新之前，每轮扫描都要把它重新下载一遍。
+  BookSourceRow? changedRow(String path, ScanBookItem item) {
+    final String rel = relOf(path);
+    if (!index.isChanged(rel)) return null;
+    final String? uid = index.uidOf(rel);
+    if (uid == null) return null;
+    final BookSourceRow? row = _rowByUid[uid];
+    if (row == null || !owns(path, item, row)) return null;
+    return row;
+  }
+
   /// [path] 的内容指纹与索引里记下的那份**确实不同**（两边都有值且不等）：文件在
   /// 入库之后被换过。拿不到其中任何一个都不算「变了」（旧版索引没有签名、传输不给
   /// 元数据），只是不知道。
@@ -3030,6 +3045,26 @@ class SourceLibraryScanner {
             identity.relOf(item.bookPath),
             changed: false,
           );
+        } else if (identity.changedRow(item.bookPath, item)
+            case final BookSourceRow changed) {
+          // 已标着「原件已变更」（拍板台 1DaVBFXQEIb）：仍是这本书，标记照旧，等用户
+          // 手动刷新。受管内容丢了的照 BUG-5569 拿（变更后的）原件重建，重建了标记随之撤掉。
+          bookKey = changed.bookKey;
+          final bool rebuilt = await _repairBookContent(
+            item,
+            changed,
+            fs,
+            tally,
+            sourceChanged: identity.fingerprintChanged(item.bookPath),
+          );
+          if (identity.record(
+            item.bookPath,
+            item,
+            changed,
+            contentCurrent: rebuilt,
+          )) {
+            tally.changedPaths.add(item.bookPath);
+          }
         } else {
           final String? title = await _BookSourceIdentity.predictTitle(
             item,

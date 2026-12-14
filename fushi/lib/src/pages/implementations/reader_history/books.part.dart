@@ -1019,7 +1019,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   bool _srtBookHasMissingAudio(SrtBook book) =>
       _srtMissingAudio.hasMissingAudio(book);
 
-  /// 反馈 IHgBrvHizT：断链书卡的处置（不再提示 / 转纯字幕书）与各自撤销的唯一入口。
   /// 「从原件刷新」（拍板台 1DaVBFXQEIb）：确认后由扫描引擎拿来源 [sourceId] 里变更后的
   /// 原件按原条目重建这本书（书 ID / 进度 / 统计不动），结果用 toast 报出来——章节结构
   /// 变了、挂着有声书时如实提示「位置 / 对齐可能对不上」，不静默。
@@ -1075,6 +1074,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     _rebuild(() {});
   }
 
+  /// 反馈 IHgBrvHizT：断链书卡的处置（不再提示 / 转纯字幕书）与各自撤销的唯一入口。
   SrtBookMissingAudio get _srtMissingAudio =>
       SrtBookMissingAudio(repository: SrtBookRepository(appModel.database));
 
