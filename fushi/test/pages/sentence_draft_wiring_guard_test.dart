@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
@@ -138,15 +139,11 @@ void main() {
   );
 
   test('reader snapshots merged cue text before awaiting media export', () {
-    final String mining = readSource(
-      'lib/src/pages/implementations/reader_fushi/mining.part.dart',
-    );
-    final String body = maskComments(
-      methodBody(
-        mining,
-        '_prepareMiningContext({MiningRequestOverrides? overrides}) async {',
-      ),
-    );
+    // 按「类型 + 成员名」取（BUG-5876）：签名随参数增减（repo / into）改写不影响守卫。
+    // bodyCode 已把注释掩成空白。
+    final String body = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    ).bodyCode('_prepareMiningContext', owner: '_ReaderMining');
     final RegExpMatch? firstAwait = RegExp(
       r'\bawait\b',
     ).firstMatch(maskCommentsAndStrings(body));
