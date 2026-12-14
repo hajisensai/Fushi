@@ -14,16 +14,21 @@ const String _donorId = '0123456789abcdef0123456789abcdef';
 final String _donorKey = 'a' * 64;
 const int _revlogAt = 1764000000000;
 
+/// 服务端的内容撤回代号（状态响应的 contentGen）。
+const int _gen = 3;
+
 Map<String, Object?> _status({
   bool extras = false,
   bool content = false,
   int at = _revlogAt,
+  int gen = _gen,
 }) => <String, Object?>{
   'donated': true,
   'reviews': 10,
   'cards': 3,
   'updatedAt': at,
   'format': 'revlog',
+  'contentGen': gen,
   if (extras) 'extrasBytes': 4,
   if (extras) 'extrasUpdatedAt': at + 5,
   if (content) 'contentBytes': 30,
@@ -153,6 +158,11 @@ void main() {
     expect(c.headers['Authorization'], 'Bearer $_donorKey');
     expect(c.headers['Content-Type'], 'application/octet-stream');
     expect(c.headers['x-donation-revlog-updated-at'], '$_revlogAt');
+    expect(
+      c.headers['x-donation-content-gen'],
+      '$_gen',
+      reason: '带上 .revlog 回包里的撤回代号',
+    );
     expect(s.hasContent, isTrue);
     expect(s.needsContent, isFalse);
     expect(pendingNames(), isEmpty);
@@ -173,7 +183,7 @@ void main() {
     final SrsDonationStatus s = await upload(client, withContent: true);
     expect(s.donated, isTrue);
     expect(s.hasExtras, isTrue);
-    expect(pendingNames(), <String>['$_donorId-$_revlogAt.content.age']);
+    expect(pendingNames(), <String>['$_donorId-$_revlogAt-$_gen.content.age']);
 
     pending.deleteSync(recursive: true);
     final (SrsDonationClient c2, List<http.BaseRequest> seen2) = clientWith(
@@ -182,7 +192,9 @@ void main() {
     final SrsDonationStatus s2 = await upload(c2, withContent: true);
     expect(seen2, hasLength(3));
     expect(s2.hasContent, isTrue);
-    expect(pendingNames(), <String>['$_donorId-$_revlogAt.extras.json.gz']);
+    expect(pendingNames(), <String>[
+      '$_donorId-$_revlogAt-$_gen.extras.json.gz',
+    ]);
     expect(seen, hasLength(3));
   });
 
@@ -191,7 +203,9 @@ void main() {
     final SrsDonationStatus s = await upload(client);
     expect(s.donated, isTrue);
     expect(s.needsExtras, isTrue);
-    expect(pendingNames(), <String>['$_donorId-$_revlogAt.extras.json.gz']);
+    expect(pendingNames(), <String>[
+      '$_donorId-$_revlogAt-$_gen.extras.json.gz',
+    ]);
   });
 
   test('附加文件 409 / 413 / 415（对齐的 .revlog 已变或文件被拒）：不留待补传', () async {
@@ -222,10 +236,10 @@ void main() {
   });
 
   group('补传', () {
-    void keep(int at) {
+    void keep(int at, {int gen = _gen}) {
       pending.createSync(recursive: true);
       File(
-        '${pending.path}/$_donorId-$at.extras.json.gz',
+        '${pending.path}/$_donorId-$at-$gen.extras.json.gz',
       ).writeAsBytesSync(extrasBytes);
     }
 
@@ -292,10 +306,10 @@ void main() {
       expect(seen, isEmpty);
     });
 
-    void keepContent(int at) {
+    void keepContent(int at, {int gen = _gen}) {
       pending.createSync(recursive: true);
       File(
-        '${pending.path}/$_donorId-$at.content.age',
+        '${pending.path}/$_donorId-$at-$gen.content.age',
       ).writeAsBytesSync(contentBytes);
     }
 
@@ -308,8 +322,29 @@ void main() {
         SrsDonationStatus.fromJson(_status(extras: true)),
       );
       expect(seen.single.url.path, '/v1/srs-donations/$_donorId/content');
+      expect(seen.single.headers['x-donation-content-gen'], '$_gen');
       expect(s.hasContent, isTrue);
       expect(pendingNames(), isEmpty);
+    });
+
+    test('留下内容文件之后关掉过词与查词数据（撤回代号变了）：不传、删掉', () async {
+      keepContent(_revlogAt, gen: _gen - 1);
+      final (SrsDonationClient client, List<http.BaseRequest> seen) =
+          clientWith();
+      await retry(client, SrsDonationStatus.fromJson(_status(extras: true)));
+      expect(seen, isEmpty);
+      expect(pendingNames(), isEmpty);
+    });
+
+    test('不带撤回代号的旧名待补传：说不清取自哪一版，不传', () async {
+      pending.createSync(recursive: true);
+      File(
+        '${pending.path}/$_donorId-$_revlogAt.content.age',
+      ).writeAsBytesSync(contentBytes);
+      final (SrsDonationClient client, List<http.BaseRequest> seen) =
+          clientWith();
+      await retry(client, SrsDonationStatus.fromJson(_status(extras: true)));
+      expect(seen, isEmpty);
     });
 
     test('附加文件与内容文件都待补传：两个都补', () async {

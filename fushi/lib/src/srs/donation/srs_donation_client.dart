@@ -43,18 +43,21 @@ const Duration kSrsDonationUploadTimeout = Duration(minutes: 10);
 /// `{donated: true, reviews, cards, updatedAt, format}`）。捐过时前三项都必须有，缺了按坏响应处理，
 /// 不拿 0 / 现在时刻顶上（那样会显示「捐出 0 次」）。`format` 是 `'apkg'`（旧格式，带单词）或
 /// `'revlog'`；没有这个字段（服务端还没升级）时不当旧格式，免得误报。有附加文件时还带
-/// `extrasBytes` / `extrasUpdatedAt`（[hasExtras]），有内容文件时还带 `contentBytes` / `contentUpdatedAt`（[hasContent]）。
+/// `extrasBytes` / `extrasUpdatedAt`（[hasExtras]），有内容文件时还带 `contentBytes` / `contentUpdatedAt`（[hasContent]）；
+/// 捐过时都带内容撤回代号 `contentGen`（[contentGen]）。
 class SrsDonationStatus {
   const SrsDonationStatus.none()
     : donation = null,
       revlogFormat = false,
       hasExtras = false,
-      hasContent = false;
+      hasContent = false,
+      contentGen = 0;
   const SrsDonationStatus.donated(
     SrsDonationRecord this.donation, {
     this.revlogFormat = false,
     this.hasExtras = false,
     this.hasContent = false,
+    this.contentGen = 0,
   });
 
   /// null = 没捐过 / 已撤回。
@@ -68,6 +71,11 @@ class SrsDonationStatus {
 
   /// 服务端上已有对齐这份 `.revlog` 的内容文件（词与查词数据的密文）。
   final bool hasContent;
+
+  /// 服务端的内容撤回代号：每次关掉「词与查词数据」（[SrsDonationClient.deleteContent]）+1。内容上传原样带回
+  /// （[SrsDonationClient.uploadContent] 的 `contentGen`），期间被撤回的上传服务端不收（409 content_revoked）。
+  /// 服务端还没有这一项（迁移 0036 之前）时为 0，与服务端列的默认值一致。
+  final int contentGen;
 
   bool get donated => donation != null;
 
@@ -96,6 +104,7 @@ class SrsDonationStatus {
       revlogFormat: json['format'] == srsDonationFormat,
       hasExtras: json['extrasUpdatedAt'] != null,
       hasContent: json['contentUpdatedAt'] != null,
+      contentGen: _int(json['contentGen']) ?? 0,
     );
   }
 
@@ -225,13 +234,15 @@ class SrsDonationClient {
     return _parse(res.statusCode, res.bodyBytes);
   });
 
-  /// 上传内容文件（age 密文，`.content.age`），对齐服务端上 updatedAt 为 [revlogUpdatedAt] 的那份 `.revlog`；
-  /// 那份已被重传 / 撤回时服务端回 409（[kSrsDonationExtrasStaleStatus]）。
+  /// 上传内容文件（age 密文，`.content.age`），对齐服务端上 updatedAt 为 [revlogUpdatedAt] 的那份 `.revlog`，并带上这次上传
+  /// 依据的内容撤回代号 [contentGen]（取自同一份状态的 [SrsDonationStatus.contentGen]）；那份 `.revlog` 已被重传 / 撤回，
+  /// 或期间用户关掉了「词与查词数据」时服务端回 409（[kSrsDonationExtrasStaleStatus]）。
   Future<SrsDonationStatus> uploadContent({
     required String donorId,
     required String donorKey,
     required File file,
     required DateTime revlogUpdatedAt,
+    required int contentGen,
   }) => _run((http.Client client) async {
     final http.Response res = await client
         .put(
@@ -243,6 +254,7 @@ class SrsDonationClient {
             'Content-Type': 'application/octet-stream',
             'x-donation-revlog-updated-at':
                 '${revlogUpdatedAt.millisecondsSinceEpoch}',
+            'x-donation-content-gen': '$contentGen',
           },
           body: await file.readAsBytes(),
         )

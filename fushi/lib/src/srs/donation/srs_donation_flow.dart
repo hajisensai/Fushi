@@ -125,33 +125,62 @@ Future<SrsDonationStatus> uploadSrsDonationFiles({
   // 新 .revlog 已就位：旧的待补传文件对齐的是旧 .revlog，作废。
   final Directory pending = await (pendingRoot ?? srsDonationPendingRoot)();
   await _discardPending(pending, donorId);
-  final DateTime? at = status.donation?.updatedAt;
-  if (at == null) return status;
+  final _SideVersion? version = _SideVersion.of(status);
+  if (version == null) return status;
   for (final (_PendingKind kind, File? f) in <(_PendingKind, File?)>[
     (_PendingKind.extras, extras),
     (_PendingKind.content, content),
   ]) {
     if (f == null) continue;
     try {
-      status = await kind.upload(client, donorId, donorKey, f, at);
+      status = await kind.upload(client, donorId, donorKey, f, version);
     } on SrsDonationHttpException catch (e, stack) {
       ErrorLogService.instance.log('runSrsDonation.${kind.name}', e, stack);
       if (!_dropPending(e.statusCode)) {
-        await _keepPending(pending, donorId, kind, f, at);
+        await _keepPending(pending, donorId, kind, f, version);
       }
     }
   }
   return status;
 }
 
-/// 待补传的两种文件：附加文件与内容文件。都按 `.revlog` 的 updatedAt 对齐、同一套补传 / 作废规则。
+/// 侧文件对齐的服务端版本：那份 `.revlog` 的 updatedAt 与内容撤回代号（[SrsDonationStatus.contentGen]）。待补传的文件
+/// 记下它取自哪一版，补传时版本不同就作废：`.revlog` 重传 / 撤回过，或用户关掉过「词与查词数据」。
+final class _SideVersion {
+  const _SideVersion(this.revlogUpdatedAtMs, this.contentGen);
+
+  final int revlogUpdatedAtMs;
+  final int contentGen;
+
+  /// 状态里的版本（没捐过为 null）。
+  static _SideVersion? of(SrsDonationStatus status) {
+    final DateTime? at = status.donation?.updatedAt;
+    return at == null
+        ? null
+        : _SideVersion(at.millisecondsSinceEpoch, status.contentGen);
+  }
+
+  DateTime get revlogUpdatedAt =>
+      DateTime.fromMillisecondsSinceEpoch(revlogUpdatedAtMs);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _SideVersion &&
+      other.revlogUpdatedAtMs == revlogUpdatedAtMs &&
+      other.contentGen == contentGen;
+
+  @override
+  int get hashCode => Object.hash(revlogUpdatedAtMs, contentGen);
+}
+
+/// 待补传的两种文件：附加文件与内容文件。都按服务端版本（[_SideVersion]）对齐、同一套补传 / 作废规则。
 enum _PendingKind {
   extras(srsDonationExtrasFileSuffix),
   content(srsDonationContentFileSuffix);
 
   const _PendingKind(this.suffix);
 
-  /// 文件名后缀（待补传文件 `<donorId>-<updatedAt>.<suffix>`）。
+  /// 文件名后缀（待补传文件 `<donorId>-<updatedAt>-<contentGen>.<suffix>`）。
   final String suffix;
 
   Future<SrsDonationStatus> upload(
@@ -159,19 +188,20 @@ enum _PendingKind {
     String donorId,
     String donorKey,
     File file,
-    DateTime revlogUpdatedAt,
+    _SideVersion version,
   ) => switch (this) {
     _PendingKind.extras => client.uploadExtras(
       donorId: donorId,
       donorKey: donorKey,
       file: file,
-      revlogUpdatedAt: revlogUpdatedAt,
+      revlogUpdatedAt: version.revlogUpdatedAt,
     ),
     _PendingKind.content => client.uploadContent(
       donorId: donorId,
       donorKey: donorKey,
       file: file,
-      revlogUpdatedAt: revlogUpdatedAt,
+      revlogUpdatedAt: version.revlogUpdatedAt,
+      contentGen: version.contentGen,
     ),
   };
 
@@ -198,19 +228,18 @@ Future<SrsDonationStatus> retrySrsDonationPendingUploads({
   try {
     final Directory pending = await (pendingRoot ?? srsDonationPendingRoot)();
     for (final _PendingKind kind in _PendingKind.values) {
-      final (File, int)? kept = _findPending(pending, donorId, kind);
+      final (File, _SideVersion)? kept = _findPending(pending, donorId, kind);
       if (kept == null) continue;
-      final (File file, int forUpdatedAt) = kept;
-      final DateTime? at = current.donation?.updatedAt;
+      final (File file, _SideVersion keptFor) = kept;
+      // 版本取自留下这份文件时的状态，不取现在的：期间关掉过「词与查词数据」（代号变了）的内容文件不再传。
       if ((kind == _PendingKind.content && !contentAllowed) ||
           !kind.missingOn(current) ||
-          at == null ||
-          at.millisecondsSinceEpoch != forUpdatedAt) {
+          _SideVersion.of(current) != keptFor) {
         await _discardPending(pending, donorId, kind: kind);
         continue;
       }
       try {
-        current = await kind.upload(client, donorId, donorKey, file, at);
+        current = await kind.upload(client, donorId, donorKey, file, keptFor);
         await _discardPending(pending, donorId, kind: kind);
       } on SrsDonationHttpException catch (e) {
         if (_dropPending(e.statusCode)) {
@@ -272,24 +301,28 @@ bool _dropPending(int? statusCode) =>
     statusCode == HttpStatus.requestEntityTooLarge ||
     statusCode == HttpStatus.unsupportedMediaType;
 
-/// 待补传文件名：`<donorId>-<对齐的 .revlog 的 updatedAt 毫秒>.<后缀>`。
-String _pendingName(String donorId, _PendingKind kind, int forUpdatedAt) =>
-    '$donorId-$forUpdatedAt.${kind.suffix}';
+/// 待补传文件名：`<donorId>-<对齐的 .revlog 的 updatedAt 毫秒>-<内容撤回代号>.<后缀>`。
+String _pendingName(String donorId, _PendingKind kind, _SideVersion v) =>
+    '$donorId-${v.revlogUpdatedAtMs}-${v.contentGen}.${kind.suffix}';
 
-(File, int)? _findPending(
+/// 找 [donorId] 待补传的 [kind] 文件与它对齐的版本。不带代号的旧名（迁移 0036 之前的版本留下的）不认：它说不清取自哪一
+/// 版，作废（[_discardPending] 按前缀删）。
+(File, _SideVersion)? _findPending(
   Directory pending,
   String donorId,
   _PendingKind kind,
 ) {
   if (!pending.existsSync()) return null;
   final RegExp re = RegExp(
-    '^${RegExp.escape(donorId)}-(\\d{1,15})\\.'
+    '^${RegExp.escape(donorId)}-(\\d{1,15})-(\\d{1,15})\\.'
     '${RegExp.escape(kind.suffix)}\$',
   );
   for (final FileSystemEntity e in pending.listSync()) {
     if (e is! File) continue;
     final RegExpMatch? m = re.firstMatch(e.uri.pathSegments.last);
-    if (m != null) return (e, int.parse(m.group(1)!));
+    if (m != null) {
+      return (e, _SideVersion(int.parse(m.group(1)!), int.parse(m.group(2)!)));
+    }
   }
   return null;
 }
@@ -321,13 +354,13 @@ Future<void> _keepPending(
   String donorId,
   _PendingKind kind,
   File file,
-  DateTime forUpdatedAt,
+  _SideVersion version,
 ) async {
   try {
     await pending.create(recursive: true);
     await file.copy(
       '${pending.path}${Platform.pathSeparator}'
-      '${_pendingName(donorId, kind, forUpdatedAt.millisecondsSinceEpoch)}',
+      '${_pendingName(donorId, kind, version)}',
     );
   } on FileSystemException catch (e, stack) {
     // 留不住就算了：这次捐赠只少了这份文件，下次捐赠会重新带上。
