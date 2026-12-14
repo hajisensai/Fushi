@@ -280,14 +280,21 @@ Future<void> runTtsCastPasses({
         );
       }
       final bool complete = _replyComplete(parsed.end, reply);
-      // 答完了整块都算数；没写完只认模型按顺序答到的那一段，其余接着问。
+      // 没写完时至少答到了一行：一个完整元素都没有的回复解析不出数组（上面按截断
+      // 缩块或报 bad_output），有元素却没一个合格编号的报 no usable entries。
+      assert(complete || parsed.covered > 0);
+      // 答完了整块都算数；没写完只认模型按顺序答到的那一段（块的前 covered
+      // 行），其余接着问。
       final TtsCastChunk answered = complete
           ? chunk
           : ttsCastChunkAt(
               sentences,
               flags,
               pos,
-              window: linesWindow.narrowedTo(chunk, parsed.covered),
+              window: TtsCastWindow(
+                maxSentences: parsed.covered,
+                maxChars: 1 << 30,
+              ),
             );
       final int n = answered.sentences.length;
       annotated.addAll(

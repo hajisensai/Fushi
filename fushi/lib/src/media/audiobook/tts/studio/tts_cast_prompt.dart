@@ -157,13 +157,17 @@ class TtsCastWindow {
   final int maxSentences;
   final int maxChars;
 
-  /// 收窄到「[chunk] 的前 [keep] 句那么大」（[keep] 至少算 1）。
+  /// 按「[chunk] 只留前 [keep] 句」的比例收窄（[keep] 至少算 1）：句数上限取
+  /// [keep]，字数上限按同一比例缩（向上取整）；只会缩，不会放大。
+  ///
+  /// 字数上限不取「前 [keep] 句恰好有多少字」：那是这一块开头几句碰巧的长短，
+  /// 不是窗口的大小。前半块碰巧是短句时，后面句子稍长就装不下同样句数——同一段
+  /// 拆半会多出一个零头块，后面的块也一路比缩过的块小，开头若是一串短台词，
+  /// 之后的块会缩到一两句。
   TtsCastWindow narrowedTo(TtsCastChunk chunk, int keep) {
-    final int n = keep.clamp(1, chunk.sentences.length);
-    int chars = 0;
-    for (int i = 0; i < n; i++) {
-      chars += chunk.sentences[i].text.length;
-    }
+    final int total = chunk.sentences.length;
+    final int n = keep.clamp(1, total);
+    final int chars = (maxChars * n + total - 1) ~/ total;
     return TtsCastWindow(
       maxSentences: n < maxSentences ? n : maxSentences,
       maxChars: chars < maxChars ? chars : maxChars,

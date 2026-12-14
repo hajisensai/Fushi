@@ -847,6 +847,7 @@ void main() {
           ops: const <TtsRosterOp>[],
           rawCount: 1,
           looping: true,
+          end: TtsCastReplyEnd.closed,
         )),
         'looping output',
       );
@@ -870,6 +871,8 @@ void main() {
           labels: const <TtsCastLabel>[],
           rawCount: 1,
           looping: true,
+          end: TtsCastReplyEnd.closed,
+          covered: 0,
         )),
         'looping output',
       );

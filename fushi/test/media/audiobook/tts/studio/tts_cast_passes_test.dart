@@ -625,7 +625,7 @@ void main() {
       );
     });
 
-    test('收窄到一块的前几句：句数与字数一起缩，至少一句', () {
+    test('按比例收窄：句数取前几句，字数上限按同一比例缩，至少一句', () {
       final TtsCastChunk chunk = ttsCastChunkAt(
         all,
         flags,
@@ -634,11 +634,18 @@ void main() {
       );
       final TtsCastWindow half = TtsCastWindow.lines.narrowedTo(chunk, 10);
       expect(half.maxSentences, 10);
+      expect(half.maxChars, kTtsCastChunkMaxChars ~/ 2);
+      // 缩过的窗口往后切，还是同样句数一块。
       expect(
-        half.maxChars,
-        all
-            .take(10)
-            .fold<int>(0, (int n, TtsPlanSentence s) => n + s.text.length),
+        ttsCastChunkAt(all, flags, 10, window: half).sentences,
+        all.sublist(10, 20),
+      );
+      expect(
+        TtsCastWindow(
+          maxSentences: 1 << 30,
+          maxChars: 100,
+        ).narrowedTo(chunk, 7).maxChars,
+        35,
       );
       expect(
         ttsCastChunkAt(all, flags, 0, window: half).sentences,
