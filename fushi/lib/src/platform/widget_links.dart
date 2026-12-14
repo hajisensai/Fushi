@@ -113,6 +113,17 @@ enum WidgetServerSource {
   }
 }
 
+/// 可以带 `profile`（固定配置的小组件实例）的落点动作，两端只认这一份：Android
+/// `WidgetLinks.PROFILE_SCOPED_ACTIONS` 只给这些链接追加 profile，Dart 只接受这些动作
+/// 带 profile；两边逐项比对由 `widget_native_text_guard_test.dart` 守。新增一个按配置
+/// 打开的落点两边一起加，否则固定配置的小组件点了会被整条丢弃。
+const Set<String> kProfileScopedWidgetActions = <String>{
+  'srs',
+  'stats',
+  'tab',
+  'settings',
+};
+
 /// 桌面小组件（Android Glance / iOS·macOS WidgetKit / 控制中心控件）点按产生的深链
 /// （`fushi://widget/...`）。两端共用这一套语法，Swift 侧的构造见
 /// `fushi/apple/HomeWidgets/Extension/FushiHomeWidgetViews.swift` 的 `FushiLinks`。
@@ -175,7 +186,7 @@ sealed class WidgetLink {
     if (profiles != null) {
       // 只允许有配置选择器的小组件的落点，非法 / 重复 ID 不能打开错误的复习库。
       if (profiles.length != 1 ||
-          !const <String>{'srs', 'stats', 'tab', 'settings'}.contains(action)) {
+          !kProfileScopedWidgetActions.contains(action)) {
         return null;
       }
       profileId = int.tryParse(profiles.single, radix: 10);

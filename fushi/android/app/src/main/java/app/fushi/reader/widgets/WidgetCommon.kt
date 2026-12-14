@@ -78,7 +78,10 @@ private val LocalPinnedProfile = staticCompositionLocalOf<Int?> { null }
 @Composable
 internal fun openLink(context: Context, url: String): Action {
     val uri = Uri.parse(url)
-    val target = LocalPinnedProfile.current?.let {
+    // Only destinations the app accepts with a profile get one; anything else opens with the
+    // active profile instead of being dropped by the Dart parser (WidgetLinks.PROFILE_SCOPED_ACTIONS).
+    val scoped = uri.pathSegments.firstOrNull()?.lowercase(Locale.ROOT) in WidgetLinks.PROFILE_SCOPED_ACTIONS
+    val target = LocalPinnedProfile.current?.takeIf { scoped }?.let {
         uri.buildUpon().appendQueryParameter("profile", it.toString()).build()
     } ?: uri
     return actionStartActivity(

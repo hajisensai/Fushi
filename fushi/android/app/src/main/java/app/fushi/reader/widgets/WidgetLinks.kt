@@ -19,4 +19,12 @@ internal object WidgetLinks {
     const val TAB_VIDEO = "fushi://widget/tab/video"
     const val TAB_MUSIC = "fushi://widget/tab/music"
     const val TAB_DICTIONARIES = "fushi://widget/tab/dictionaries"
+
+    /**
+     * Link actions (first path segment) that may carry the pinned instance's `profile`. Mirrors
+     * `kProfileScopedWidgetActions` in `lib/src/platform/widget_links.dart`, which drops a
+     * profile-carrying link for any other action; widget_native_text_guard_test.dart compares the
+     * two. [openLink] appends the profile only to these.
+     */
+    val PROFILE_SCOPED_ACTIONS: Set<String> = setOf("srs", "stats", "tab", "settings")
 }
