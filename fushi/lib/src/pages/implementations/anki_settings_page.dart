@@ -1362,8 +1362,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
         );
         if (rejection != null) {
           if (mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(FushiSnackBar(content: Text(rejection)));
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(FushiSnackBar(content: Text(rejection)));
           }
           return;
         }

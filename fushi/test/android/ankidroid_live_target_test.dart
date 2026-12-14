@@ -77,8 +77,9 @@ void main() {
       File('$javaRoot/AnkiDroidHelper.java').readAsStringSync(),
     );
     expect(
-      RegExp(r'private\s+(?:final\s+)?AnkiProvider\s+\w+\s*[;=]')
-          .hasMatch(helper),
+      RegExp(
+        r'private\s+(?:final\s+)?AnkiProvider\s+\w+\s*[;=]',
+      ).hasMatch(helper),
       isFalse,
       reason: 'A helper may outlive installation, removal or provider changes.',
     );

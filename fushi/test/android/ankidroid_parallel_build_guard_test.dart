@@ -25,8 +25,9 @@ void main() {
   String javaRaw(String name) =>
       File('${javaDir.path}/$name').readAsStringSync();
 
-  final String manifest = File('android/app/src/main/AndroidManifest.xml')
-      .readAsStringSync();
+  final String manifest = File(
+    'android/app/src/main/AndroidManifest.xml',
+  ).readAsStringSync();
 
   /// 从 `AnkiDroidTarget.CANDIDATE_PACKAGES` 里把候选包名读出来。
   List<String> candidatePackages() {
@@ -49,14 +50,16 @@ void main() {
         continue;
       }
       if (entry == 'KUMA3_PACKAGE') {
-        final RegExpMatch? kuma3 = RegExp(r'KUMA3_PACKAGE\s*=\s*"([^"]+)"')
-            .firstMatch(source);
+        final RegExpMatch? kuma3 = RegExp(
+          r'KUMA3_PACKAGE\s*=\s*"([^"]+)"',
+        ).firstMatch(source);
         expect(kuma3, isNotNull, reason: 'KUMA3_PACKAGE 必须是字面量常量');
         packages.add(kuma3!.group(1)!);
         continue;
       }
-      final RegExpMatch? m = RegExp(r'MAIN_PACKAGE\s*\+\s*"([^"]+)"')
-          .firstMatch(entry);
+      final RegExpMatch? m = RegExp(
+        r'MAIN_PACKAGE\s*\+\s*"([^"]+)"',
+      ).firstMatch(entry);
       expect(m, isNotNull, reason: '看不懂的候选项：$entry');
       packages.add('com.ichi2.anki${m!.group(1)}');
     }
@@ -264,8 +267,9 @@ void main() {
     expect(handler, isNot(contains('ThreadLocal')));
     expect(handler, isNot(contains('Collections.synchronized')));
     expect(
-      RegExp(r'private\s+(static\s+)?final\s+(Map|Set|List)<')
-          .hasMatch(handler),
+      RegExp(
+        r'private\s+(static\s+)?final\s+(Map|Set|List)<',
+      ).hasMatch(handler),
       isFalse,
     );
   });

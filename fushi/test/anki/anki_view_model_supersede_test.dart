@@ -161,7 +161,8 @@ void main() {
               if (call.method == 'setAnkiApp') {
                 return <String, Object?>{
                   'apps': <Object?>[],
-                  'preferred': (call.arguments as Map<Object?, Object?>)['package'],
+                  'preferred':
+                      (call.arguments as Map<Object?, Object?>)['package'],
                   'active': null,
                 };
               }
@@ -183,7 +184,8 @@ void main() {
         expect(
           calls.map((MethodCall c) => c.method),
           contains('setAnkiApp'),
-          reason: 'the user choice made while Lapis setup runs must reach native',
+          reason:
+              'the user choice made while Lapis setup runs must reach native',
         );
         expect(vm.state.isFetching, isFalse);
 
@@ -218,9 +220,7 @@ void main() {
     testWidgets('superseded shows no snackbar at all', (
       WidgetTester tester,
     ) async {
-      final GlobalKey<ScaffoldMessengerState> key = await pumpMessenger(
-        tester,
-      );
+      final GlobalKey<ScaffoldMessengerState> key = await pumpMessenger(tester);
       showLapisSetupResult(
         key.currentState!,
         const LapisSetupResult(LapisSetupOutcome.superseded),
@@ -244,7 +244,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.byWidgetPredicate((Widget w) => w is SnackBar), findsOneWidget);
+        expect(
+          find.byWidgetPredicate((Widget w) => w is SnackBar),
+          findsOneWidget,
+        );
         expect(find.text(t.anki_action_open_settings), findsNothing);
 
         key.currentState!.clearSnackBars();
