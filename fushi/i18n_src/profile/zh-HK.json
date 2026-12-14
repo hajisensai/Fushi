@@ -80,6 +80,7 @@
   "profile_delete_srs_backed_up": "配置已刪除，複習數據已備份到 $path",
   "profile_delete_srs_backup_failed": "複習數據備份失敗，配置未刪除。",
   "profile_delete_srs_impact": "它的複習數據也會一併刪除：$cards 張卡、$reviews 條複習記錄。刪除前會先在本機自動備份。",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "複習庫現在打不開，無法先備份這個配置的複習數據，所以暫時不能刪除。請先到複習頁完成升級或查看原因，再來刪除。",
   "profile_export": "導出",
   "profile_export_failed": "導出失敗",

@@ -80,6 +80,7 @@
   "profile_delete_srs_backed_up": "Profil gelöscht. Seine Wiederholungsdaten wurden gesichert unter $path",
   "profile_delete_srs_backup_failed": "Die Wiederholungsdaten konnten nicht gesichert werden, daher wurde das Profil nicht gelöscht.",
   "profile_delete_srs_impact": "Auch seine Wiederholungsdaten werden gelöscht: $cards Karten und $reviews Wiederholungseinträge. Zuvor wird eine Sicherung auf diesem Gerät gespeichert.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "Die Wiederholungsbibliothek kann gerade nicht geöffnet werden, daher können die Wiederholungsdaten dieses Profils nicht zuerst gesichert und das Profil noch nicht gelöscht werden. Öffne „Wiederholen“, um das Upgrade abzuschließen oder das Problem zu sehen, und versuche es dann erneut.",
   "profile_export": "Exportieren",
   "profile_export_failed": "Export fehlgeschlagen",

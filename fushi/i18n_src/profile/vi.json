@@ -80,6 +80,7 @@
   "profile_delete_srs_backed_up": "Đã xóa hồ sơ. Dữ liệu ôn tập đã được sao lưu vào $path",
   "profile_delete_srs_backup_failed": "Không thể sao lưu dữ liệu ôn tập nên hồ sơ chưa bị xóa.",
   "profile_delete_srs_impact": "Dữ liệu ôn tập của hồ sơ cũng sẽ bị xóa: $cards thẻ và $reviews bản ghi ôn tập. Một bản sao lưu sẽ được lưu trên thiết bị này trước.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "Hiện không thể mở thư viện ôn tập nên chưa thể sao lưu dữ liệu ôn tập của hồ sơ này và chưa thể xóa hồ sơ. Hãy mở Ôn tập để hoàn tất nâng cấp hoặc xem lỗi, rồi thử lại.",
   "profile_export": "Xuất",
   "profile_export_failed": "Xuất thất bại",

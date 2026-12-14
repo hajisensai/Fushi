@@ -80,6 +80,7 @@
   "profile_delete_srs_backed_up": "تم حذف الملف الشخصي. نُسخت بيانات مراجعته احتياطيًا إلى $path",
   "profile_delete_srs_backup_failed": "تعذّر النسخ الاحتياطي لبيانات المراجعة، لذا لم يُحذف الملف الشخصي.",
   "profile_delete_srs_impact": "ستُحذف بيانات مراجعته أيضًا: $cards بطاقة و$reviews سجل مراجعة. تُحفظ نسخة احتياطية على هذا الجهاز أولًا.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "لا يمكن فتح مكتبة المراجعة حاليًا، لذا لا يمكن نسخ بيانات مراجعة هذا الملف الشخصي احتياطيًا أولًا ولا يمكن حذفه بعد. افتح المراجعة لإكمال الترقية أو لمعرفة المشكلة، ثم حاول مرة أخرى.",
   "profile_export": "تصدير",
   "profile_export_failed": "فشل التصدير",

@@ -80,6 +80,7 @@
   "profile_delete_srs_backed_up": "ลบโปรไฟล์แล้ว ข้อมูลการทบทวนถูกสำรองไว้ที่ $path",
   "profile_delete_srs_backup_failed": "สำรองข้อมูลการทบทวนไม่ได้ จึงไม่ได้ลบโปรไฟล์",
   "profile_delete_srs_impact": "ข้อมูลการทบทวนจะถูกลบด้วย: การ์ด $cards ใบ และบันทึกการทบทวน $reviews รายการ ระบบจะสำรองข้อมูลไว้บนอุปกรณ์นี้ก่อน",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "ไม่สามารถเปิดคลังการทบทวนได้ในขณะนี้ จึงสำรองข้อมูลการทบทวนของโปรไฟล์นี้ก่อนไม่ได้ และยังลบโปรไฟล์ไม่ได้ เปิดหน้าทบทวนเพื่ออัปเกรดให้เสร็จหรือดูว่าเกิดอะไรขึ้น แล้วลองอีกครั้ง",
   "profile_export": "ส่งออก",
   "profile_export_failed": "ส่งออกล้มเหลว",
