@@ -70,7 +70,7 @@ import 'package:fushi/src/pages/implementations/library_recovery_page.dart'
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
-    show AutoBackupMirrorKind, AutoBackupOutcome;
+    show AutoBackupController, AutoBackupMirrorKind, AutoBackupOutcome;
 import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart'
     show autoBackupErrorText;
 import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart'
@@ -199,6 +199,7 @@ SettingsDestination buildSyncBackupDestination() {
     title: t.settings_destination_sync_backup,
     summary: t.settings_sync_summary_cloud_backup,
     icon: FushiIcons.sync,
+    prepare: _prepareSyncSettings,
     sections: <SettingsSection>[
       // ── Group 1: Sync method — the backend + its own auth/config ──────
       // Each control is scoped to the backend it actually applies to:
@@ -225,12 +226,14 @@ SettingsDestination buildSyncBackupDestination() {
             id: 'sync.mode',
             icon: FushiIcons.cloud,
             visible: _cloudSyncOn,
+            cliValue: _syncModeCliValue,
             builder: (SettingsContext ctx) =>
                 _BackendSelectorWidget(settingsContext: ctx),
           ),
           SettingsCustomItem(
             id: 'sync.account_status',
             icon: FushiIcons.account,
+            cliAction: _syncAccountCliAction,
             visible: (SettingsContext ctx) =>
                 _cloudSyncOn(ctx) &&
                 isOAuthSyncBackend(_syncSettings(ctx).backendType),
@@ -733,6 +736,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.webdav_config',
             icon: FushiIcons.server,
+            cliAction: _WebDavConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.webDav,
             builder: (SettingsContext ctx) =>
@@ -741,6 +745,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.ftp_config',
             icon: FushiIcons.server,
+            cliAction: _FtpConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.ftp,
             builder: (SettingsContext ctx) =>
@@ -749,6 +754,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.sftp_config',
             icon: FushiIcons.server,
+            cliAction: _SftpConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.sftp,
             builder: (SettingsContext ctx) =>
@@ -806,6 +812,7 @@ SettingsDestination buildInterconnectDestination() {
     title: t.settings_destination_interconnect,
     summary: t.interconnect_summary,
     icon: FushiIcons.devices,
+    prepare: _prepareSyncSettings,
     sections: <SettingsSection>[
       // 互联总开关（独立于云备份后端，二者可并存）。开关常显；关闭时下方配置区隐藏，
       // 副标题说明互联与云同步互不排斥。footer 用一句话讲清角色模型（哪台开服务器、
@@ -1793,6 +1800,11 @@ void resetSyncSettingsStateForTest() {
 /// 自动同步 / 资产传输行全部隐藏——它们在这台设备上已经不会生效。
 bool _cloudSyncOn(SettingsContext ctx) => _syncSettings(ctx).cloudSyncEnabled;
 
+/// 云备份 / 互联两页的 [SettingsDestination.prepare]：两页的行同步读
+/// [_SyncSettingsState]，而它的首载是异步的；控制通道 / 伴屏建索引前等它载完。
+Future<void> _prepareSyncSettings(SettingsContext ctx) =>
+    _syncSettings(ctx).ensureLoaded();
+
 _SyncSettingsState _syncSettings(SettingsContext ctx) {
   final AppModel owner = ctx.appModel;
   if (_activeSyncState == null || !identical(_activeSyncOwner, owner)) {
@@ -1800,7 +1812,7 @@ _SyncSettingsState _syncSettings(SettingsContext ctx) {
     // AppModel（测试/多 Profile 重建）就永久多一个监听者（BUG-1560）。
     _activeSyncState?.dispose();
     _activeSyncOwner = owner;
-    _activeSyncState = _SyncSettingsState(ctx)..load();
+    _activeSyncState = _SyncSettingsState(ctx)..ensureLoaded();
   }
   return _activeSyncState!;
 }
@@ -1886,6 +1898,13 @@ class _SyncSettingsState {
   bool interconnectRemoteUpdate = false;
   bool _loaded = false;
   bool _loading = false;
+  Future<void>? _loadFuture;
+
+  /// 首次加载（[load] 一辈子只跑一次）的 Future。不经设置页读本状态的入口（控制
+  /// 通道、伴屏）经两页的 [SettingsDestination.prepare]（[_prepareSyncSettings]）
+  /// 在建索引前等它；基于已加载值做写入的入口（选择器的 [_selectSyncBackend]）
+  /// 也先等它，否则还在路上的 load 会把刚写进内存态的值盖回旧值。
+  Future<void> ensureLoaded() => _loadFuture ??= load();
 
   /// Bumped whenever the persisted Fushi *client* config (URLs / token) is
   /// mutated from outside the client-config widget (e.g. LAN pairing). The

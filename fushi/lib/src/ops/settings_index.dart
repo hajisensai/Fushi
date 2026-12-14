@@ -327,6 +327,46 @@ abstract final class CtlSettingKind {
 
 const int _kSubPageMaxDepth = 3;
 
+/// 等各设置页声明的异步首载状态（[SettingsDestination.prepare]）就绪：与
+/// [buildSettingsIndex] 走同一棵树（含子页）。[buildSettingsIndex] 与各行的值闭包都是
+/// 同步读，不先等这一步，冷启动后第一次 `config get` 读到的就是首载落地前的默认值。
+/// 不经设置页读写设置的入口（控制通道、伴屏）一律经 [loadSettingsIndex] 或先调它。
+Future<void> prepareSettingsState(
+  SettingsContext context, {
+  List<SettingsDestination>? destinations,
+}) async {
+  final List<Future<void>> pending = <Future<void>>[];
+  void walk(SettingsDestination page, int depth) {
+    final Future<void> Function(SettingsContext)? prepare = page.prepare;
+    if (prepare != null) pending.add(prepare(context));
+    if (depth >= _kSubPageMaxDepth) return;
+    for (final SettingsSection section in page.sections) {
+      for (final SettingsItem item in section.items) {
+        final SettingsDestination Function()? subPage = item.subPage;
+        if (subPage != null) walk(subPage(), depth + 1);
+      }
+    }
+  }
+
+  for (final SettingsDestination destination
+      in destinations ?? buildSettingsSchema(context)) {
+    walk(destination, 0);
+  }
+  await Future.wait(pending);
+}
+
+/// [prepareSettingsState] 之后的 [buildSettingsIndex]：控制通道读写设置的唯一建索引口。
+Future<Map<String, SettingsIndexEntry>> loadSettingsIndex(
+  SettingsContext context, {
+  List<SettingsDestination>? destinations,
+  List<CtlBodyPage>? bodyPages,
+}) async {
+  final List<SettingsDestination> pages =
+      destinations ?? buildSettingsSchema(context);
+  await prepareSettingsState(context, destinations: pages);
+  return buildSettingsIndex(context, destinations: pages, bodyPages: bodyPages);
+}
+
 /// 把整棵 schema（含不可见项与子页）展平成「键 → 条目」：有值闭包的条目可读写；
 /// 动作行（[SettingsActionItem]）与带按钮的状态行可经 `run` 执行；状态行可读
 /// 副标题；自绘行声明了 [SettingsCustomReset] 的可读当前值并恢复默认（主题 /

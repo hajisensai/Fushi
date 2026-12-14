@@ -17,6 +17,176 @@ Future<void> _updateAutoBackupSettings(
   ctx.refresh();
 }
 
+/// 偏好时刻（当天第几分钟；null = 任意时间）：时间行的选择器 / 「任意时间」与
+/// `config set sync.auto_backup.time` 共用。
+Future<void> _setAutoBackupPreferredMinute(SettingsContext ctx, int? minute) =>
+    _updateAutoBackupSettings(
+      ctx,
+      (AutoBackupSettings s) => s.copyWith(preferredMinuteOfDay: () => minute),
+    );
+
+/// 带哪些文件树（只收 [kBackupFileCategories]）：内容勾选与
+/// `config set sync.auto_backup.contents` 共用。
+Future<void> _setAutoBackupCategories(
+  SettingsContext ctx,
+  Set<BackupCategory> categories,
+) => _updateAutoBackupSettings(
+  ctx,
+  (AutoBackupSettings s) => s.copyWith(categories: categories),
+);
+
+/// 桌面端自定义还原点文件夹（null = 默认目录）：落点行的「选择 / 改回默认」与
+/// `config set sync.auto_backup.folder` 共用。
+Future<void> _setAutoBackupCustomFolder(SettingsContext ctx, String? path) =>
+    _updateAutoBackupSettings(
+      ctx,
+      (AutoBackupSettings s) => s.copyWith(customFolder: () => path),
+    );
+
+/// 云端 / 服务器副本开关的写法：副本行与 CLI 共用。
+AutoBackupSettings Function(AutoBackupSettings) _autoBackupRemoteCopiesUpdate(
+  AutoBackupMirrorKind kind,
+  bool value,
+) =>
+    (AutoBackupSettings s) => kind == AutoBackupMirrorKind.server
+    ? s.copyWith(serverCopies: value)
+    : s.copyWith(cloudCopies: value);
+
+/// 没有可用的目标（[label] 为 null）时开关不可用；已经开着的仍可关掉（后端 /
+/// 服务器后来被移除了）。副本行与 CLI 共用。
+bool _autoBackupRemoteCopyCanToggle({
+  required String? label,
+  required bool on,
+}) => label != null || on;
+
+/// `config get|set sync.auto_backup.time`：`HH:MM`（24 小时制，本地时间）或 `any`。
+final SettingsCliValue _autoBackupTimeCliValue = SettingsCliValue(
+  help: 'HH:MM（24 小时制，本地时间）或 any（任意时间）',
+  read: (SettingsContext c) {
+    final int? minute = c.appModel.autoBackup.settings.preferredMinuteOfDay;
+    if (minute == null) return 'any';
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(minute ~/ 60)}:${two(minute % 60)}';
+  },
+  write: (SettingsContext c, String raw) async {
+    final String v = raw.trim().toLowerCase();
+    if (v == 'any' || v.isEmpty) {
+      return _setAutoBackupPreferredMinute(c, null);
+    }
+    final RegExpMatch? m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(v);
+    final int? hour = m == null ? null : int.parse(m.group(1)!);
+    final int? minute = m == null ? null : int.parse(m.group(2)!);
+    if (hour == null || minute == null || hour > 23 || minute > 59) {
+      throw FormatException('时间写成 HH:MM（如 03:30）或 any，收到「$raw」');
+    }
+    await _setAutoBackupPreferredMinute(c, hour * 60 + minute);
+  },
+);
+
+/// `config get|set sync.auto_backup.contents`：逗号分隔的文件树类别名
+/// （[kBackupFileCategories]），`none` = 一个都不带（数据恒在整库里）。
+final SettingsCliValue _autoBackupContentsCliValue = SettingsCliValue(
+  help:
+      '逗号分隔的类别（${kBackupFileCategories.map((BackupCategory c) => c.name).join(', ')}），'
+      'none = 只备份数据',
+  options: (SettingsContext _) => <String>[
+    for (final BackupCategory c in BackupCategory.values)
+      if (kBackupFileCategories.contains(c)) c.name,
+  ],
+  read: (SettingsContext c) {
+    final Set<BackupCategory> on = c.appModel.autoBackup.settings.categories;
+    final List<String> names = <String>[
+      for (final BackupCategory cat in BackupCategory.values)
+        if (on.contains(cat)) cat.name,
+    ];
+    return names.isEmpty ? 'none' : names.join(',');
+  },
+  write: (SettingsContext c, String raw) async {
+    final String v = raw.trim();
+    final Set<BackupCategory> next = <BackupCategory>{};
+    if (v.toLowerCase() != 'none' && v.isNotEmpty) {
+      for (final String part in v.split(RegExp(r'[,\s]+'))) {
+        if (part.isEmpty) continue;
+        final BackupCategory? cat = kBackupFileCategories
+            .where(
+              (BackupCategory k) => k.name.toLowerCase() == part.toLowerCase(),
+            )
+            .firstOrNull;
+        if (cat == null) {
+          throw ArgumentError(
+            '没有可选的备份类别「$part」；可选：'
+            '${kBackupFileCategories.map((BackupCategory k) => k.name).join(' / ')}',
+          );
+        }
+        next.add(cat);
+      }
+    }
+    await _setAutoBackupCategories(c, next);
+  },
+);
+
+/// `config get|set sync.auto_backup.folder`：还原点落点。桌面端写绝对路径
+/// （已存在的文件夹）或 `default`；移动端的「复制到文件夹」要经系统文件夹选择器
+/// 授权（SAF / 书签），CLI 只读。
+final SettingsCliValue _autoBackupFolderCliValue = SettingsCliValue(
+  help: '已存在文件夹的绝对路径，或 default（默认还原点目录）；仅桌面端可写',
+  read: (SettingsContext c) =>
+      c.appModel.autoBackup.settings.effectiveFolder(
+        supportsCustomFolder: autoBackupSupportsCustomFolder,
+      ) ??
+      'default',
+  write: (SettingsContext c, String raw) async {
+    if (!autoBackupSupportsCustomFolder) {
+      throw StateError('这台设备的备份文件夹要在系统文件夹选择器里授权，只能在 设置 › 同步与备份 › 自动备份 里选');
+    }
+    final String v = raw.trim();
+    if (v.isEmpty || v.toLowerCase() == 'default') {
+      return _setAutoBackupCustomFolder(c, null);
+    }
+    if (!p.isAbsolute(v)) throw ArgumentError('文件夹必须是绝对路径：$v');
+    if (!Directory(v).existsSync()) throw ArgumentError('文件夹不存在：$v');
+    await _setAutoBackupCustomFolder(c, v);
+  },
+);
+
+/// `config get|set sync.auto_backup.cloud|server`：`true` / `false`。打开前与副本行
+/// 同一判据：没有可用的同步服务 / 互联服务器时开不了（已开着的照样能关）。
+SettingsCliValue _autoBackupRemoteCopiesCliValue(AutoBackupMirrorKind kind) {
+  final bool server = kind == AutoBackupMirrorKind.server;
+  return SettingsCliValue(
+    help: server
+        ? 'true / false：每份定时还原点再复制一份到同步用的互联服务器'
+        : 'true / false：每份定时还原点再复制一份到已配置的同步后端',
+    options: (SettingsContext _) => const <String>['true', 'false'],
+    read: (SettingsContext c) {
+      final AutoBackupSettings s = c.appModel.autoBackup.settings;
+      return '${server ? s.serverCopies : s.cloudCopies}';
+    },
+    write: (SettingsContext c, String raw) async {
+      final bool value = _parseSyncCliBool(raw, 'value');
+      final AutoBackupController auto = c.appModel.autoBackup;
+      final AutoBackupSettings s = auto.settings;
+      final bool on = server ? s.serverCopies : s.cloudCopies;
+      if (value != on) {
+        final String? label = await (server
+            ? auto.host.serverLabel()
+            : auto.host.cloudBackendLabel());
+        if (!_autoBackupRemoteCopyCanToggle(label: label, on: on)) {
+          throw StateError(
+            server
+                ? '还没有设置同步用的互联服务器，先在 互联 页连上一台主机'
+                : '还没有可用的同步服务，先在 设置 › 同步与备份 里选好云备份后端并登录 / 配置',
+          );
+        }
+      }
+      await _updateAutoBackupSettings(
+        c,
+        _autoBackupRemoteCopiesUpdate(kind, value),
+      );
+    },
+  );
+}
+
 /// 间隔的界面文案。
 String autoBackupIntervalLabel(AutoBackupInterval interval) =>
     switch (interval) {
@@ -73,6 +243,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
       searchTitle: t.auto_backup_time,
       icon: FushiIcons.timer,
       visible: _autoBackupOn,
+      cliValue: _autoBackupTimeCliValue,
       builder: (SettingsContext ctx) =>
           _AutoBackupTimeRow(settingsContext: ctx),
     ),
@@ -81,6 +252,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
       searchTitle: t.auto_backup_contents_files,
       icon: FushiIcons.backup,
       visible: _autoBackupOn,
+      cliValue: _autoBackupContentsCliValue,
       rowsBuilder: _autoBackupContentRows,
     ),
     SettingsSwitchItem(
@@ -103,6 +275,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
       searchTitle: t.auto_backup_folder,
       icon: FushiIcons.folder,
       visible: _autoBackupOn,
+      cliValue: _autoBackupFolderCliValue,
       builder: (SettingsContext ctx) =>
           _AutoBackupFolderRow(settingsContext: ctx),
     ),
@@ -111,6 +284,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
       searchTitle: t.auto_backup_cloud,
       icon: FushiIcons.cloudUpload,
       visible: _autoBackupOn,
+      cliValue: _autoBackupRemoteCopiesCliValue(AutoBackupMirrorKind.cloud),
       builder: (SettingsContext ctx) => AutoBackupCloudRow(
         settings: ctx.appModel.autoBackup.settings,
         statusChanges: ctx.appModel.autoBackup.status,
@@ -126,6 +300,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
       searchTitle: t.auto_backup_server,
       icon: FushiIcons.devices,
       visible: _autoBackupOn,
+      cliValue: _autoBackupRemoteCopiesCliValue(AutoBackupMirrorKind.server),
       builder: (SettingsContext ctx) => AutoBackupServerRow(
         settings: ctx.appModel.autoBackup.settings,
         statusChanges: ctx.appModel.autoBackup.status,
@@ -199,15 +374,13 @@ List<Widget> _autoBackupContentRows(SettingsContext ctx) {
           icon: backupCategoryIcon(c),
           showIcon: true,
           value: settings.categories.contains(c),
-          onChanged: (bool on) => unawaited(
-            _updateAutoBackupSettings(ctx, (AutoBackupSettings s) {
-              final Set<BackupCategory> next = <BackupCategory>{
-                ...s.categories,
-              };
-              on ? next.add(c) : next.remove(c);
-              return s.copyWith(categories: next);
-            }),
-          ),
+          onChanged: (bool on) {
+            final Set<BackupCategory> next = <BackupCategory>{
+              ...settings.categories,
+            };
+            on ? next.add(c) : next.remove(c);
+            unawaited(_setAutoBackupCategories(ctx, next));
+          },
         ),
   ];
 }
@@ -227,11 +400,9 @@ class _AutoBackupTimeRow extends StatelessWidget {
       helpText: t.auto_backup_time,
     );
     if (picked == null) return;
-    await _updateAutoBackupSettings(
+    await _setAutoBackupPreferredMinute(
       settingsContext,
-      (AutoBackupSettings s) => s.copyWith(
-        preferredMinuteOfDay: () => picked.hour * 60 + picked.minute,
-      ),
+      picked.hour * 60 + picked.minute,
     );
   }
 
@@ -262,11 +433,7 @@ class _AutoBackupTimeRow extends StatelessWidget {
               child: FushiTextButton(
                 key: const ValueKey<String>('auto-backup-time-clear'),
                 onPressed: () => unawaited(
-                  _updateAutoBackupSettings(
-                    settingsContext,
-                    (AutoBackupSettings s) =>
-                        s.copyWith(preferredMinuteOfDay: () => null),
-                  ),
+                  _setAutoBackupPreferredMinute(settingsContext, null),
                 ),
                 child: Text(t.auto_backup_time_any),
               ),
@@ -328,10 +495,7 @@ class _AutoBackupFolderRow extends StatelessWidget {
       dialogTitle: t.auto_backup_folder_choose,
     );
     if (path == null || path.trim().isEmpty) return;
-    await _updateAutoBackupSettings(
-      settingsContext,
-      (AutoBackupSettings s) => s.copyWith(customFolder: () => path),
-    );
+    await _setAutoBackupCustomFolder(settingsContext, path);
   }
 
   @override
@@ -368,11 +532,7 @@ class _AutoBackupFolderRow extends StatelessWidget {
                             'auto-backup-folder-reset',
                           ),
                           onPressed: () => unawaited(
-                            _updateAutoBackupSettings(
-                              settingsContext,
-                              (AutoBackupSettings s) =>
-                                  s.copyWith(customFolder: () => null),
-                            ),
+                            _setAutoBackupCustomFolder(settingsContext, null),
                           ),
                           child: Text(t.auto_backup_folder_reset),
                         ),
@@ -790,8 +950,10 @@ class _AutoBackupRemoteCopyRowState extends State<_AutoBackupRemoteCopyRow> {
             snapshot.hasData;
         final String? label = snapshot.data;
         final bool on = server ? settings.serverCopies : settings.cloudCopies;
-        // 没有可用的目标时开关不可用；已经开着的仍可关掉（后端 / 服务器后来被移除了）。
-        final bool canToggle = label != null || on;
+        final bool canToggle = _autoBackupRemoteCopyCanToggle(
+          label: label,
+          on: on,
+        );
         final bool wifiOnly =
             widget.meteredNetworks && !settings.cloudAllowMetered;
         return Column(
@@ -817,9 +979,7 @@ class _AutoBackupRemoteCopyRowState extends State<_AutoBackupRemoteCopyRow> {
               value: on,
               onChanged: canToggle
                   ? (bool value) => _update(
-                      (AutoBackupSettings s) => server
-                          ? s.copyWith(serverCopies: value)
-                          : s.copyWith(cloudCopies: value),
+                      _autoBackupRemoteCopiesUpdate(widget.kind, value),
                     )
                   : null,
             ),
