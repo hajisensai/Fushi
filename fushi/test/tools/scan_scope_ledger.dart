@@ -304,6 +304,12 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_auto_gate.dart': (
+    sites: 1,
+    reason:
+        '_sweepOld 列自动认领的账本（<git common dir>/fushi-local-gate/auto-claims）与 '
+        '子进程日志目录（<调度器状态>/auto-gate）清 14 天前的旧文件：路径运行时给，不是仓库树',
+  ),
   'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
