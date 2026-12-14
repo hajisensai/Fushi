@@ -77,9 +77,10 @@ use serde_json::{Value, json};
 /// `STORE_LEGACY_UNMIGRATED`）；`ffsrs_store_sync2` 的命令经新代分发器；迁移的全局命令 `gen4_migrate_*` 走 [dispatch]。
 /// 同列车（G7-6）另删协议 1 主库搬迁的 `ffsrs_store_legacy_abort` / `_begin` / `_commit` / `_mark_none` / `_page` /
 /// `_state`（换代后只报 Unwired）；ABI 8 尚未发布（develop 仍是 7），所以不另升 9，verify_abi.sh 下界同步改 35。
-/// 9：加 `ffsrs_age_encrypt`（捐赠内容的设备端 age 加密，donation_seal.rs；收件人只认后量子 `age1pq1…`，
-/// 9 尚未发布（develop 仍是 8），从 X25519 改成后量子不另升版本）。
-pub const ABI_VERSION: i32 = 9;
+/// 9：develop 上的 `ffsrs_volume_free_bytes` / `ffsrs_volume_id`（本分支没有，合流时由 develop 带进来）。
+/// 10：加 `ffsrs_age_encrypt`（捐赠内容的设备端 age 加密，donation_seal.rs；收件人只认后量子 `age1pq1…`）。9 已被
+/// develop 占用，不与它共号：两种符号集都自报 9 时，Dart 的版本校验会对错配的库放行。
+pub const ABI_VERSION: i32 = 10;
 
 /// 钉定的 fsrs-rs 源码版本，写进参数组的 algorithmRev：crates.io `fsrs = "=7.0.0"` 包内 `.cargo_vcs_info.json`
 /// 记的发布提交（与 GitHub tag v7.0.0 的 `47b8a16f…` 是同父的两个 bump 提交，只差 Cargo.toml / Cargo.lock）。
@@ -953,7 +954,11 @@ pub extern "C" fn ffsrs_age_encrypt(
         let r = unsafe { CStr::from_ptr(recipient) }
             .to_str()
             .map_err(|_| AGE_ENCRYPT_BAD_RECIPIENT)?;
-        let plain: &[u8] = if len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(data, len) } };
+        let plain: &[u8] = if len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(data, len) }
+        };
         donation_seal::seal(r, plain).map_err(|e| match e {
             donation_seal::SealError::BadRecipient(_) => AGE_ENCRYPT_BAD_RECIPIENT,
             donation_seal::SealError::Encrypt(_) => AGE_ENCRYPT_FAILED,
@@ -1547,7 +1552,13 @@ mod tests {
         let recipient = CString::new(id.to_public().to_string()).unwrap();
         let plain = b"fushi donation content".repeat(5000);
         let (mut out_len, mut status) = (0usize, -1i32);
-        let ptr = ffsrs_age_encrypt(recipient.as_ptr(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
+        let ptr = ffsrs_age_encrypt(
+            recipient.as_ptr(),
+            plain.as_ptr(),
+            plain.len(),
+            &mut out_len,
+            &mut status,
+        );
         assert_eq!(status, AGE_ENCRYPT_OK);
         assert!(!ptr.is_null());
         let sealed = unsafe { std::slice::from_raw_parts(ptr, out_len) }.to_vec();
@@ -1562,22 +1573,49 @@ mod tests {
         assert_eq!(opened, plain);
 
         // 空明文（空指针 + 长度 0）合法。
-        let ptr = ffsrs_age_encrypt(recipient.as_ptr(), std::ptr::null(), 0, &mut out_len, &mut status);
+        let ptr = ffsrs_age_encrypt(
+            recipient.as_ptr(),
+            std::ptr::null(),
+            0,
+            &mut out_len,
+            &mut status,
+        );
         assert_eq!(status, AGE_ENCRYPT_OK);
         ffsrs_free_bytes(ptr, out_len);
 
         // 非法串与合法但非后量子的 X25519 公钥（age 规范示例）都回 BAD_RECIPIENT。
-        for bad in ["age1nope", "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"] {
+        for bad in [
+            "age1nope",
+            "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
+        ] {
             let bad = CString::new(bad).unwrap();
-            let ptr = ffsrs_age_encrypt(bad.as_ptr(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
+            let ptr = ffsrs_age_encrypt(
+                bad.as_ptr(),
+                plain.as_ptr(),
+                plain.len(),
+                &mut out_len,
+                &mut status,
+            );
             assert!(ptr.is_null());
             assert_eq!(status, AGE_ENCRYPT_BAD_RECIPIENT);
         }
 
-        let ptr = ffsrs_age_encrypt(std::ptr::null(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
+        let ptr = ffsrs_age_encrypt(
+            std::ptr::null(),
+            plain.as_ptr(),
+            plain.len(),
+            &mut out_len,
+            &mut status,
+        );
         assert!(ptr.is_null());
         assert_eq!(status, AGE_ENCRYPT_BAD_ARGS);
-        let ptr = ffsrs_age_encrypt(recipient.as_ptr(), std::ptr::null(), 3, &mut out_len, &mut status);
+        let ptr = ffsrs_age_encrypt(
+            recipient.as_ptr(),
+            std::ptr::null(),
+            3,
+            &mut out_len,
+            &mut status,
+        );
         assert!(ptr.is_null());
         assert_eq!(status, AGE_ENCRYPT_BAD_ARGS);
     }

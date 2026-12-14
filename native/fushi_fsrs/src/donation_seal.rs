@@ -27,7 +27,10 @@ pub enum SealError {
 impl std::fmt::Display for SealError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SealError::BadRecipient(e) => write!(f, "bad age recipient (need a post-quantum age1pq1… key): {e}"),
+            SealError::BadRecipient(e) => write!(
+                f,
+                "bad age recipient (need a post-quantum age1pq1… key): {e}"
+            ),
             SealError::Encrypt(e) => write!(f, "age encryption failed: {e}"),
         }
     }
@@ -35,7 +38,8 @@ impl std::fmt::Display for SealError {
 
 /// 解析后量子收件人（`age1pq1…`，前后空白不算；HRP 必须小写，与 age 参考实现一致）。
 pub fn parse_recipient(recipient: &str) -> Result<age::pq::Recipient, SealError> {
-    age::pq::Recipient::from_str(recipient.trim()).map_err(|e| SealError::BadRecipient(e.to_string()))
+    age::pq::Recipient::from_str(recipient.trim())
+        .map_err(|e| SealError::BadRecipient(e.to_string()))
 }
 
 /// 把 [plain] 加密给 [recipient]，回完整的 age 文件字节（头 + 载荷）。每次调用随机生成文件密钥与封装密钥，
@@ -46,8 +50,11 @@ pub fn seal(recipient: &str, plain: &[u8]) -> Result<Vec<u8>, SealError> {
         .map_err(|e| SealError::Encrypt(e.to_string()))?;
     // 头约 1.6 KB（ML-KEM-768 封装 1088 字节，base64 后），载荷每 64 KiB 一块多 16 字节标签。
     let mut out = Vec::with_capacity(plain.len() + plain.len() / 4096 + 2048);
-    let mut w = encryptor.wrap_output(&mut out).map_err(|e| SealError::Encrypt(e.to_string()))?;
-    w.write_all(plain).map_err(|e| SealError::Encrypt(e.to_string()))?;
+    let mut w = encryptor
+        .wrap_output(&mut out)
+        .map_err(|e| SealError::Encrypt(e.to_string()))?;
+    w.write_all(plain)
+        .map_err(|e| SealError::Encrypt(e.to_string()))?;
     w.finish().map_err(|e| SealError::Encrypt(e.to_string()))?;
     Ok(out)
 }
@@ -61,11 +68,14 @@ mod tests {
     /// age 规范示例里的 X25519 收件人（合法的经典公钥）。
     const X25519_RECIPIENT: &str = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p";
     /// 插件收件人形状（`age1<插件名>1…`，这里是 yubikey 插件）。
-    const PLUGIN_RECIPIENT: &str = "age1yubikey1q2w7u3vpya839jxxuq8g0sedh3d740d4xvn639sqhr95ejj8vu3hyfumptt";
+    const PLUGIN_RECIPIENT: &str =
+        "age1yubikey1q2w7u3vpya839jxxuq8g0sedh3d740d4xvn639sqhr95ejj8vu3hyfumptt";
 
     fn open(identity: &age::pq::Identity, sealed: &[u8]) -> Vec<u8> {
         let d = age::Decryptor::new(sealed).expect("age header");
-        let mut r = d.decrypt(iter::once(identity as &dyn age::Identity)).expect("decrypt");
+        let mut r = d
+            .decrypt(iter::once(identity as &dyn age::Identity))
+            .expect("decrypt");
         let mut out = Vec::new();
         r.read_to_end(&mut out).expect("payload");
         out
@@ -73,7 +83,10 @@ mod tests {
 
     /// 文件头里的 stanza 行（`-> <类型> …`）。
     fn stanza_lines(sealed: &[u8]) -> Vec<String> {
-        let head_end = sealed.windows(4).position(|w| w == b"\n---").expect("header MAC line");
+        let head_end = sealed
+            .windows(4)
+            .position(|w| w == b"\n---")
+            .expect("header MAC line");
         String::from_utf8(sealed[..head_end].to_vec())
             .unwrap()
             .lines()
@@ -88,7 +101,9 @@ mod tests {
         let recipient = id.to_public().to_string();
         assert!(recipient.starts_with("age1pq1"));
         // 跨越多个 64 KiB 载荷块，最后一块不满。
-        let plain: Vec<u8> = (0..200_003u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let plain: Vec<u8> = (0..200_003u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
         let sealed = seal(&recipient, &plain).unwrap();
         assert!(sealed.starts_with(b"age-encryption.org/v1\n"));
         assert!(sealed.len() > plain.len());
@@ -96,8 +111,18 @@ mod tests {
         // 恰好一个原生后量子混合 stanza（C2SP age 规范名），没有经典 X25519 stanza 混进来（age 另会随机加
         // grease stanza，类型名随机，不计）。
         let stanzas = stanza_lines(&sealed);
-        assert_eq!(stanzas.iter().filter(|l| l.starts_with("-> mlkem768x25519 ")).count(), 1, "{stanzas:?}");
-        assert!(!stanzas.iter().any(|l| l.starts_with("-> X25519 ")), "{stanzas:?}");
+        assert_eq!(
+            stanzas
+                .iter()
+                .filter(|l| l.starts_with("-> mlkem768x25519 "))
+                .count(),
+            1,
+            "{stanzas:?}"
+        );
+        assert!(
+            !stanzas.iter().any(|l| l.starts_with("-> X25519 ")),
+            "{stanzas:?}"
+        );
         // 空明文也是合法的 age 文件。
         assert_eq!(open(&id, &seal(&recipient, b"").unwrap()), Vec::<u8>::new());
     }
@@ -140,15 +165,27 @@ mod tests {
             // 插件收件人：设备端不调外部插件。
             PLUGIN_RECIPIENT,
         ] {
-            assert!(matches!(seal(bad, b"x"), Err(SealError::BadRecipient(_))), "{bad}");
+            assert!(
+                matches!(seal(bad, b"x"), Err(SealError::BadRecipient(_))),
+                "{bad}"
+            );
         }
         // 大写 HRP 不是规范的收件人写法（age 参考实现同样拒收）。
-        let upper = age::pq::Identity::generate().to_public().to_string().to_uppercase();
-        assert!(matches!(seal(&upper, b"x"), Err(SealError::BadRecipient(_))));
+        let upper = age::pq::Identity::generate()
+            .to_public()
+            .to_string()
+            .to_uppercase();
+        assert!(matches!(
+            seal(&upper, b"x"),
+            Err(SealError::BadRecipient(_))
+        ));
         // 私钥串不能当收件人用（防止误把私钥写进 app 常量还照常加密）。
         let secret = age::pq::Identity::generate().to_string();
         assert!(secret.expose_secret().starts_with("AGE-SECRET-KEY-PQ-1"));
-        assert!(matches!(seal(secret.expose_secret(), b"x"), Err(SealError::BadRecipient(_))));
+        assert!(matches!(
+            seal(secret.expose_secret(), b"x"),
+            Err(SealError::BadRecipient(_))
+        ));
         assert!(matches!(
             seal(&secret.expose_secret().to_lowercase(), b"x"),
             Err(SealError::BadRecipient(_))
@@ -170,36 +207,67 @@ mod tests {
         use std::path::PathBuf;
         use std::process::Command;
         let dir = PathBuf::from(std::env::var("FUSHI_AGE_CLI_DIR").expect("FUSHI_AGE_CLI_DIR"));
-        let exe = |n: &str| dir.join(if cfg!(windows) { format!("{n}.exe") } else { n.to_owned() });
-        let ver = Command::new(exe("age")).arg("--version").output().expect("age --version");
+        let exe = |n: &str| {
+            dir.join(if cfg!(windows) {
+                format!("{n}.exe")
+            } else {
+                n.to_owned()
+            })
+        };
+        let ver = Command::new(exe("age"))
+            .arg("--version")
+            .output()
+            .expect("age --version");
         assert_eq!(String::from_utf8_lossy(&ver.stdout).trim(), "v1.4.0");
 
         let tmp = std::env::temp_dir().join(format!("fushi_age_interop_{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();
-        let plain: Vec<u8> = (0..150_001u32).map(|i| (i.wrapping_mul(2_246_822_519) >> 11) as u8).collect();
-        let decrypt_with_cli = |identity_file: &std::path::Path, sealed: &[u8], tag: &str| -> Vec<u8> {
-            let input = tmp.join(format!("{tag}.age"));
-            std::fs::write(&input, sealed).unwrap();
-            let out = Command::new(exe("age"))
-                .arg("--decrypt")
-                .arg("-i")
-                .arg(identity_file)
-                .arg(&input)
-                .output()
-                .expect("age --decrypt");
-            assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
-            out.stdout
-        };
+        let plain: Vec<u8> = (0..150_001u32)
+            .map(|i| (i.wrapping_mul(2_246_822_519) >> 11) as u8)
+            .collect();
+        let decrypt_with_cli =
+            |identity_file: &std::path::Path, sealed: &[u8], tag: &str| -> Vec<u8> {
+                let input = tmp.join(format!("{tag}.age"));
+                std::fs::write(&input, sealed).unwrap();
+                let out = Command::new(exe("age"))
+                    .arg("--decrypt")
+                    .arg("-i")
+                    .arg(identity_file)
+                    .arg(&input)
+                    .output()
+                    .expect("age --decrypt");
+                assert!(
+                    out.status.success(),
+                    "{tag}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                out.stdout
+            };
 
         // ① CLI 生成的后量子密钥（age-keygen 默认）→ 内核加密 → CLI 解。
         let cli_key = tmp.join("cli_key.txt");
         let _ = std::fs::remove_file(&cli_key);
-        let gen = Command::new(exe("age-keygen")).arg("-o").arg(&cli_key).output().expect("age-keygen");
-        assert!(gen.status.success(), "{}", String::from_utf8_lossy(&gen.stderr));
-        let y = Command::new(exe("age-keygen")).arg("-y").arg(&cli_key).output().expect("age-keygen -y");
+        let gen = Command::new(exe("age-keygen"))
+            .arg("-o")
+            .arg(&cli_key)
+            .output()
+            .expect("age-keygen");
+        assert!(
+            gen.status.success(),
+            "{}",
+            String::from_utf8_lossy(&gen.stderr)
+        );
+        let y = Command::new(exe("age-keygen"))
+            .arg("-y")
+            .arg(&cli_key)
+            .output()
+            .expect("age-keygen -y");
         let cli_recipient = String::from_utf8(y.stdout).unwrap().trim().to_owned();
         assert!(cli_recipient.starts_with("age1pq1"), "{cli_recipient}");
-        assert_eq!(decrypt_with_cli(&cli_key, &seal(&cli_recipient, &plain).unwrap(), "cli_key"), plain);
+        assert_eq!(
+            decrypt_with_cli(&cli_key, &seal(&cli_recipient, &plain).unwrap(), "cli_key"),
+            plain
+        );
 
         // ② 内核（age crate）生成的身份 → 内核加密 → CLI 用同一身份串解。
         let id = age::pq::Identity::generate();
