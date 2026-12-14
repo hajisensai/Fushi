@@ -6,11 +6,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/game_stream_lookup_layout.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/game_stream_line_font_fit.dart';
 import 'package:fushi/src/pages/implementations/game_stream_page.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/sync/game_stream_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -386,7 +388,146 @@ void main() {
     });
   });
 
+  group('game text off (decision TakKGG0dRK)', () {
+    testWidgets('a stored "panel off" opens with the video on the whole page', (
+      WidgetTester tester,
+    ) async {
+      await _pumpPage(
+        tester,
+        layout: const GameStreamLookupLayout(panelVisible: false),
+      );
+      expect(find.byKey(GameStreamPage.transcriptKey), findsNothing);
+      expect(find.byKey(GameStreamPage.dictionaryKey), findsNothing);
+      expect(find.byKey(GameStreamPage.railResizeHandleKey), findsNothing);
+      expect(
+        tester.getSize(find.byKey(GameStreamPage.videoKey)),
+        _ipadLandscape,
+      );
+    });
+
+    testWidgets('hiding the panel is saved, geometry kept; showing it again '
+        'is saved too', (WidgetTester tester) async {
+      final List<GameStreamLookupLayout> saved = <GameStreamLookupLayout>[];
+      await _pumpPage(
+        tester,
+        layout: const GameStreamLookupLayout(railWidth: 444),
+        onChanged: saved.add,
+      );
+      expect(find.byKey(GameStreamPage.transcriptKey), findsOneWidget);
+
+      await tester.tap(find.byTooltip(t.game_stream_lookup_toggle));
+      await tester.pumpAndSettle();
+      expect(find.byKey(GameStreamPage.transcriptKey), findsNothing);
+      expect(saved, const <GameStreamLookupLayout>[
+        GameStreamLookupLayout(railWidth: 444, panelVisible: false),
+      ]);
+
+      await tester.tap(find.byTooltip(t.game_stream_lookup_toggle));
+      await tester.pumpAndSettle();
+      expect(find.byKey(GameStreamPage.transcriptKey), findsOneWidget);
+      expect(saved.last, const GameStreamLookupLayout(railWidth: 444));
+      expect(saved, hasLength(2));
+    });
+  });
+
+  group('full screen (decision TakKGG0dRK)', () {
+    late List<MethodCall> platformCalls;
+
+    setUp(() {
+      platformCalls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (
+            MethodCall call,
+          ) async {
+            if (call.method.startsWith('SystemChrome.setEnabledSystemUI')) {
+              platformCalls.add(call);
+            }
+            return null;
+          });
+    });
+
+    tearDown(() {
+      debugHostPlatformOverride = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    for (final HostPlatform mobile in <HostPlatform>[
+      HostPlatform.android,
+      HostPlatform.ios,
+    ]) {
+      testWidgets('${mobile.wireName}: the system bars are hidden while the '
+          'stream is open and given back to the home shell after', (
+        WidgetTester tester,
+      ) async {
+        debugHostPlatformOverride = mobile;
+        await _pumpPage(tester);
+        expect(platformCalls.map((MethodCall call) => call.arguments), <Object>[
+          'SystemUiMode.immersiveSticky',
+        ]);
+
+        // Back from the notification shade / another app: hidden again.
+        platformCalls.clear();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        expect(platformCalls.map((MethodCall call) => call.arguments), <Object>[
+          'SystemUiMode.immersiveSticky',
+        ]);
+
+        platformCalls.clear();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        // setHomeShellSystemUiMode: every overlay back, then edge-to-edge.
+        expect(platformCalls.map((MethodCall call) => call.method), <String>[
+          'SystemChrome.setEnabledSystemUIOverlays',
+          'SystemChrome.setEnabledSystemUIMode',
+        ]);
+        expect(platformCalls.last.arguments, 'SystemUiMode.edgeToEdge');
+      });
+    }
+
+    testWidgets('desktop has no system bars to manage', (
+      WidgetTester tester,
+    ) async {
+      debugHostPlatformOverride = HostPlatform.windows;
+      await _pumpPage(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(platformCalls, isEmpty);
+    });
+  });
+
   group('GameStreamLookupLayout', () {
+    test(
+      'panel visibility round-trips; values stored before it decode shown',
+      () {
+        const GameStreamLookupLayout hidden = GameStreamLookupLayout(
+          railWidth: 444,
+          panelVisible: false,
+        );
+        expect(GameStreamLookupLayout.fromJson(hidden.toJson()), hidden);
+        expect(hidden.copyWith(lineHeight: 200).panelVisible, isFalse);
+        expect(
+          GameStreamLookupLayout.fromJson(const <String, Object?>{
+            'railWidth': 444,
+            'lineHeight': 222,
+          }).panelVisible,
+          isTrue,
+        );
+        expect(
+          GameStreamLookupLayout.fromJson(const <String, Object?>{
+            'panelVisible': 'no',
+          }).panelVisible,
+          isTrue,
+        );
+      },
+    );
+
     test('json round-trips and clamps hostile values', () {
       const GameStreamLookupLayout layout = GameStreamLookupLayout(
         railWidth: 444,
@@ -437,6 +578,7 @@ void main() {
         railWidth: 500,
         lineHeight: 260,
         compactRailHeight: 320,
+        panelVisible: false,
       );
       await prefs.setGameStreamLookupLayout(layout);
       prefs.dispose();

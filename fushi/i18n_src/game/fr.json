@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "Saisie dans la fenêtre du jeu",
   "game_stream_settings_input_focus_hint": "« Fenêtre uniquement » laisse le jeu en arrière-plan. Certains moteurs ignorent la saisie sans le focus ; passez à « Mettre au premier plan » si les touchers ne font rien.",
   "game_stream_settings_input_foreground": "Mettre au premier plan",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "Couper le son du PC hôte",
   "game_stream_settings_mute_host_failed": "L'hôte n'a pas pu couper ses haut-parleurs ; le jeu reste audible sur l'hôte",
   "game_stream_settings_mute_host_hint": "Couper le son du jeu sur les haut-parleurs de l'hôte ; le flux garde son son",
