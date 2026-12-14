@@ -134,10 +134,7 @@ void main() {
       flags: <String, String>{'IsClickCard': 'x'},
     );
     final String noSentence = await _addFushiCard(store, '藍');
-    expect(
-      srsFushiFrontKind(await _byName(store, broken)),
-      CardType.word,
-    );
+    expect(srsFushiFrontKind(await _byName(store, broken)), CardType.word);
 
     final int revision = store.revision;
     final (Map<String, Object?> preview, _) = await ops.run(
@@ -151,10 +148,7 @@ void main() {
     expect(preview['notes'], 1);
     expect(preview['dryRun'], isTrue);
     expect(store.revision, revision, reason: '预演不写库');
-    expect(
-      srsFushiFrontKind(await _byName(store, broken)),
-      CardType.word,
-    );
+    expect(srsFushiFrontKind(await _byName(store, broken)), CardType.word);
 
     final (Map<String, Object?> done, OpUndoRecord record) = await ops.run(
       'srs.notes.card-type',
@@ -166,20 +160,11 @@ void main() {
       CardType.wordAndSentence,
     );
     // 查询外的笔记不动：点击卡仍是点击卡，没例句的仍是单词卡。
-    expect(
-      srsFushiFrontKind(await _byName(store, click)),
-      CardType.click,
-    );
-    expect(
-      srsFushiFrontKind(await _byName(store, noSentence)),
-      CardType.word,
-    );
+    expect(srsFushiFrontKind(await _byName(store, click)), CardType.click);
+    expect(srsFushiFrontKind(await _byName(store, noSentence)), CardType.word);
 
     expect(await ops.undo('srs.notes.card-type', record), OpUndoStatus.done);
-    expect(
-      srsFushiFrontKind(await _byName(store, broken)),
-      CardType.word,
-    );
+    expect(srsFushiFrontKind(await _byName(store, broken)), CardType.word);
   });
 
   test('卡型：设成例句卡会关掉其余开关；未知卡型 / 不给目标 → 400', () async {
