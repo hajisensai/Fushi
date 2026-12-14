@@ -263,6 +263,11 @@ final class TrackingWatchedItem {
   final DateTime? updatedAt;
 }
 
+/// What [MediaTrackingService.relinkBookAfterFormatChange] did: the sites
+/// whose stale link was removed ([replaced], provider ids) and those of them
+/// that have a link for the book's kind again ([linked]).
+typedef BookFormatRelinkResult = ({List<String> replaced, List<String> linked});
+
 /// What the home page shows about tracking, read in one go: every site's
 /// state, every link the user can see (on any site) and the local items no
 /// site is linked to. Local database and preferences only, no network.
@@ -274,6 +279,7 @@ class MediaTrackingHomeSnapshot {
     required this.unlinked,
     this.inertMappingIds = const <int>{},
     this.mediaServerInertMappingIds = const <int>{},
+    this.formatStaleMappingIds = const <int>{},
     this.mediaServerCoverage = MediaServerLibraryCoverage.empty,
     this.activity = const <MediaTrackingActivityRow>[],
     this.queued = const <PendingTrackingUpdate>[],
@@ -306,6 +312,12 @@ class MediaTrackingHomeSnapshot {
   /// The part of [inertMappingIds] that is a library link of a row added
   /// from a media server (tracked by its server identity instead).
   final Set<int> mediaServerInertMappingIds;
+
+  /// Book links in [mappings] made for another kind than the book's format
+  /// now has ([MediaTrackingRepository.formatStaleBookMappings], BUG-1318):
+  /// they send nothing until the user links the book again
+  /// ([MediaTrackingService.relinkBookAfterFormatChange]).
+  final Set<int> formatStaleMappingIds;
 
   /// The server identities that track library rows added from a media
   /// server ([MediaTrackingRepository.loadMediaServerLibraryCoverage]).
@@ -386,6 +398,7 @@ class MediaTrackingHomeSnapshot {
       unlinked: keptUnlinked,
       inertMappingIds: inertMappingIds,
       mediaServerInertMappingIds: mediaServerInertMappingIds,
+      formatStaleMappingIds: formatStaleMappingIds,
       mediaServerCoverage: mediaServerCoverage,
       activity: keptActivity,
       queued: keptQueued,
@@ -1424,6 +1437,11 @@ class MediaTrackingService {
       inertMappingIds: await _repository.inertMappingIds(),
       mediaServerInertMappingIds: await _repository
           .mediaServerLibraryMappingIds(),
+      formatStaleMappingIds: <int>{
+        for (final MediaTrackingMappingRow row
+            in await _repository.formatStaleBookMappings())
+          row.id,
+      },
       mediaServerCoverage: await _repository.loadMediaServerLibraryCoverage(),
     );
   }
@@ -1958,6 +1976,21 @@ class MediaTrackingService {
     // One link for several seasons would be saved and never send.
     if (await isMultiSeasonCollection(mediaType, mediaKey)) {
       throw MultiSeasonCollectionLinkError(mediaKey);
+    }
+    // So would a book link of a kind its format is not tracked as (BUG-1318).
+    if (mediaType == TrackingMediaType.book) {
+      final EpubBookRow? book = await _repository.loadBook(mediaKey);
+      if (book != null &&
+          !bookFormatTracksAs(
+            BookFormat.parseOrEpub(book.format),
+            kind.value,
+          )) {
+        throw ArgumentError.value(
+          kind.value,
+          'kind',
+          'a ${book.format} book is not tracked as this kind',
+        );
+      }
     }
     if (linkSource == TrackingLinkSource.manual) {
       // The latest explicit action wins over an earlier "removed by you".
@@ -2548,14 +2581,11 @@ class MediaTrackingService {
         fallbackProgress: completedChapterCount,
         mangaProgress: _mangaReadProgress,
       );
-      // BUG-1318: skip a link whose kind no longer matches the book (format
-      // changed since it was linked; a PDF may be either). Bangumi keeps its
-      // legacy behaviour.
-      if (!isBangumi && !bookFormatTracksAs(snapshot.format, mapping.kind)) {
-        continue;
-      }
+      // Null also for a link made for another kind than the book's format
+      // now has (BUG-1318): every site, Bangumi included.
       final int? localProgress = resolveBookTrackingLocalProgress(
         format: snapshot.format,
+        linkKind: mapping.kind,
         progressMode: progressMode,
         chapterProgress: snapshot.chapterProgress,
         completed: completed,
@@ -3321,6 +3351,7 @@ class MediaTrackingService {
         provider: provider.id,
         mediaType: TrackingMediaType.book,
         mediaKey: bookKey,
+        kinds: _bookSuggestionKinds(BookFormat.parseOrEpub(book.format)),
       )) {
         continue;
       }
@@ -3337,6 +3368,14 @@ class MediaTrackingService {
     }
     return missing;
   }
+
+  /// The suggestion kinds that say something about a book of [format]: the
+  /// kinds it may be tracked as. Suggestions kept from before a format change
+  /// are of another kind and do not stop linking (BUG-1318).
+  static List<String> _bookSuggestionKinds(BookFormat format) => <String>[
+    for (final TrackingKind kind in trackingKindsForBookFormat(format))
+      kind.value,
+  ];
 
   /// Whether some site may still link [bookKey] by itself — in the run
   /// [recordBookProgress] just started, or in a later one after a miss. The
@@ -3491,6 +3530,7 @@ class MediaTrackingService {
       provider: provider.id,
       mediaType: TrackingMediaType.book,
       mediaKey: bookKey,
+      kinds: _bookSuggestionKinds(source.format),
     )) {
       return (row: null, suggested: false);
     }
@@ -3629,17 +3669,24 @@ class MediaTrackingService {
       final TrackingSeriesCoverage coverage = seriesLink == null
           ? TrackingSeriesCoverage.empty
           : await seriesCoverage(seriesLink);
+      final MediaTrackingMappingRow? link = await _repository.findMapping(
+        mediaType: TrackingMediaType.book,
+        mediaKey: bookKey,
+        provider: provider.id,
+      );
       sites.add(
         BookTrackingSite(
           providerId: provider.id,
           connected: provider.isConfigured,
           kindEnabled: isKindEnabled(provider.id, kind),
           isDefaultSite: provider.capabilities.isOnByDefault(kind),
-          link: await _repository.findMapping(
-            mediaType: TrackingMediaType.book,
-            mediaKey: bookKey,
-            provider: provider.id,
-          ),
+          link: link,
+          linkFormatStale:
+              link != null &&
+              !bookFormatTracksAs(
+                BookFormat.parseOrEpub(book.format),
+                link.kind,
+              ),
           suggestions: <MediaTrackingSuggestionRow>[
             for (final MediaTrackingSuggestionRow row in suggestions)
               if (row.provider == provider.id && row.subjectKind == kind.value)
@@ -3967,6 +4014,83 @@ class MediaTrackingService {
       subjectKind: mapping.kind,
     );
     _statusRevision.value++;
+  }
+
+  /// The links of [bookKey] made for another kind than its format now has
+  /// (BUG-1318), on every site. They send nothing; see
+  /// [relinkBookAfterFormatChange].
+  Future<List<MediaTrackingMappingRow>> formatStaleBookLinks(String bookKey) =>
+      _repository.formatStaleBookMappings(bookKey: bookKey);
+
+  /// Links [bookKey] again as the kind its format now has, because the user
+  /// confirmed it (the format changed after it was linked, BUG-1318).
+  ///
+  /// The stale links are removed with their chapter companions and whatever
+  /// they still had queued. Nothing is taken back from the sites: what the
+  /// old entries were sent stays there. Then the book is linked the way a
+  /// book read for the first time is — Bangumi's own title match when the
+  /// stale link was Bangumi's, the other sites by id and by title — and the
+  /// current progress goes to every site that got a link.
+  ///
+  /// A site with no sure match is left without a link (`linked` does not
+  /// name it): the book is then listed as not linked, for the user to link
+  /// by hand. Unlike [unlinkBook] nothing here is remembered as "removed by
+  /// the user".
+  Future<BookFormatRelinkResult> relinkBookAfterFormatChange(
+    String bookKey,
+  ) async {
+    final List<MediaTrackingMappingRow> stale = await _repository
+        .formatStaleBookMappings(bookKey: bookKey);
+    if (stale.isEmpty) {
+      return (replaced: const <String>[], linked: const <String>[]);
+    }
+    for (final MediaTrackingMappingRow row in stale) {
+      await _repository.deleteMapping(row.id);
+    }
+    final List<String> replaced = <String>[
+      for (final MediaTrackingMappingRow row in stale) row.provider,
+    ];
+    _bookLinkMissAt.removeWhere(
+      (String key, int _) => key.endsWith(':$bookKey'),
+    );
+    for (final TrackingMediaType type in const <TrackingMediaType>[
+      TrackingMediaType.book,
+      TrackingMediaType.bookChapter,
+    ]) {
+      final String key = '${type.value}:$bookKey';
+      _autoMappingMissAt.remove(key);
+      _autoMappingRetry.remove(key);
+      _autoMappingErrors.remove(key);
+    }
+    _statusRevision.value++;
+    final EpubBookRow? book = await _repository.loadBook(bookKey);
+    if (!isOn ||
+        book == null ||
+        await _isIgnored(TrackingMediaType.book, bookKey)) {
+      return (replaced: replaced, linked: const <String>[]);
+    }
+    if (replaced.contains(kTrackingProviderBangumi) &&
+        _bangumiAcceptsKind(
+          trackingKindForBookFormat(BookFormat.parseOrEpub(book.format)),
+        )) {
+      final MediaTrackingMappingRow? mapping = await _ensureAutoBookMapping(
+        bookKey,
+      );
+      if (mapping != null) {
+        await _enqueueCurrentProgress(mapping);
+        _requestSync();
+      }
+    }
+    await refreshBookLinks(bookKey);
+    _statusRevision.value++;
+    return (
+      replaced: replaced,
+      linked: <String>[
+        for (final MediaTrackingMappingRow row
+            in await _repository.bookMappings(bookKey))
+          if (replaced.contains(row.provider)) row.provider,
+      ],
+    );
   }
 
   /// [book]'s link source, tracked as [kind] (a PDF's chosen kind) or else

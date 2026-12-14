@@ -48,6 +48,12 @@ enum TrackingAttentionReason {
   /// sends.
   inertMediaServer,
 
+  /// A book link made for another kind than the book's format now has (a
+  /// book ↔ manga conversion after it was linked, BUG-1318,
+  /// [MediaTrackingHomeSnapshot.formatStaleMappingIds]): it sends nothing
+  /// until the user links the book again.
+  formatChanged,
+
   /// A volume of a linked series card that its series link does not count
   /// and the user should look at: no volume number in a numbered series, or
   /// a title naming another series ([TrackingAttentionEntry.seriesMember]).
@@ -367,6 +373,13 @@ final class TrackingPageData {
               snapshot.mediaServerInertMappingIds.contains(mapping.id)
                   ? TrackingAttentionReason.inertMediaServer
                   : TrackingAttentionReason.inert,
+              mapping,
+              siteId: mapping.provider,
+            ),
+        for (final MediaTrackingMappingRow mapping in snapshot.mappings)
+          if (snapshot.formatStaleMappingIds.contains(mapping.id))
+            ofMapping(
+              TrackingAttentionReason.formatChanged,
               mapping,
               siteId: mapping.provider,
             ),
