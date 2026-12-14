@@ -321,6 +321,14 @@ List<FushiOp> buildDownloadOps(
 
 const Map<String, Object?> _ok = <String, Object?>{'ok': true};
 
+/// 「新建了一个下载任务」的撤销，全仓唯一一份（[_DownloadOps.addUndo]）：任务写锁内读
+/// 任务，已下完 / 已不在判 `superseded`，否则连同未下完的数据一起移除。`downloads.job.add`
+/// 用的就是它；别的入口新建的任务（app 发现页入队 `video.discovery.acquire`）回包带上
+/// `jobId`（最好连 `createdAt`）后直接挂这一份，不各写一遍「取消任务」的撤销——那样
+/// 就得自己再按类型认一次下载域异常（BUG-5854 的第二份映射）。
+OpUndo downloadJobAddUndo(DownloadOpHost opHost) =>
+    _DownloadOps(opHost).addUndo;
+
 /// 任务 id 的唯一判据：不能为空、不能带 `..` 或 `/`（三个面同一条）。
 String _validId(String id) {
   if (id.trim().isEmpty || id.contains('..') || id.contains('/')) {

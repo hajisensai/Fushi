@@ -43,26 +43,21 @@ import 'package:fushi/src/ops/op_context.dart';
 
 /// 下载任务操作（路由由 [FushiOp.route] 派生，挂在 `buildDomainOpRoutes` 下）。
 List<FushiOp> buildDownloadJobOps(OpContext context) => <FushiOp>[
-  ...buildDownloadOps(
-    DownloadOpMount.app,
-    DownloadOpHost(
-      facade:
-          (String? device, {required bool forAdd, required bool undoable}) =>
-              _facadeFor(
-                context.appModel,
-                device,
-                forAdd: forAdd,
-                undoable: undoable,
-              ),
-      targets: () => ctlDownloadTargets(context.appModel),
-      availability: context.gates.downloadCenter,
-    ),
-  ),
+  ...buildDownloadOps(DownloadOpMount.app, appDownloadOpHost(context)),
   ...buildDownloadJobPipelineOpsFor(
     () => context.appModel.downloadCenter.videoDownloadPipelineService,
     availability: context.gates.downloadCenter,
   ),
 ];
+
+/// app 这一面注入 engine 下载操作的宿主（门面、落点清单、下载中心门）。下载任务操作与
+/// 别处新建下载任务的操作（发现页入队的撤销，[downloadJobAddUndo]）用同一份。
+DownloadOpHost appDownloadOpHost(OpContext context) => DownloadOpHost(
+  facade: (String? device, {required bool forAdd, required bool undoable}) =>
+      _facadeFor(context.appModel, device, forAdd: forAdd, undoable: undoable),
+  targets: () => ctlDownloadTargets(context.appModel),
+  availability: context.gates.downloadCenter,
+);
 
 /// 按 `device` 选门面：null / `local` = 本机；其余解析到一台在线、宣告代下载能力的互联
 /// host（解析不到 404）。新建任务没给 `device` 时由本机门面按执行设备偏好决定。
