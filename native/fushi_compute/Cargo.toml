@@ -61,12 +61,16 @@ fushi_asr_cue_post = { git = "https://github.com/hajisensai/fushi-subtitles", re
 # ort：MIT / Apache-2.0；libloading：ISC。
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "alternative-backend", "api-23"] }
 libloading = "0.8"
-# archive.rs：导入链路的 zip / 7z 解包（含 ZipCrypto / WinZip AES / 7z AES-256 口令）。纯 Rust，
-# 五端交叉编译不要 C 工具链：zstd（C）不开；bzip2 0.6 默认走 libbz2-rs-sys（纯 Rust）。
-# RAR 不在这里（UnRAR 许可不能链进 GPL 本体），Dart 侧交随包 7-Zip 命令行。
+# archive.rs：导入链路的 zip / 7z / rar 解包（含 ZipCrypto / WinZip AES / 7z AES-256 / RAR 口令）。
+# 纯 Rust，五端交叉编译不要 C 工具链：zstd（C）不开；bzip2 0.6 默认走 libbz2-rs-sys（纯 Rust）。
 # zip：MIT；sevenz-rust2：Apache-2.0。
 zip = { version = "9.8", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz", "ppmd"] }
 sevenz-rust2 = { version = "0.25", default-features = false, features = ["aes256", "bzip2", "ppmd", "deflate"] }
+# rars：RAR 1.3–7.x 解码（archive/rar.rs）。按公开格式规格独立实现、不含 UnRAR 源码（UnRAR 许可
+# 不能链进 GPL 本体，所以不用 unrar 绑定），crate 内 `unsafe_code = "deny"`。只开 encryption（加密包）：
+# 不要写包（write）、恢复卷修复（recovery）、rayon 并行（parallel，解包本来就在后台 isolate 里）、
+# 自带的 CJK 码表（cjk-names，老式文件名与 zip 一样交 legacy_text 判编码）。Apache-2.0。
+rars = { version = "0.13.4", default-features = false, features = ["encryption"] }
 # unicode_norm.rs：NFKC 正规化（全仓唯一的完整 NFKC，`ffc_text_nfkc_batch`）。钉死 0.1.22 =
 # Unicode 15.0.0：galgame 校准 OCR 的字符折叠口径冻结在 Unicode 15（与参照的 Python 实现同版本），
 # 升级会改变校准结果，要随 `unicode_norm::tests::unicode_version_is_pinned` 一起改并重新对拍。
