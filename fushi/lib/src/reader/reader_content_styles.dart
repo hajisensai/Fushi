@@ -49,6 +49,7 @@ typedef _LayoutCssArgs = ({
   _ThemeColors colors,
   String resolvedFontFamily,
   String fontWeightCss,
+  String fontVariationCss,
   String textSpacingCss,
   String paddingCss,
   String gridCss,
@@ -259,6 +260,7 @@ html::after {
     required ReaderSettings settings,
     String? fontFaces,
     String? fontFamily,
+    String? fontVariationSettings,
     String? customBg,
     String? customFg,
     String? selectionColor,
@@ -276,7 +278,7 @@ html::after {
     ReaderSpreadLayout? spreadLayout,
     int? columnGapOverridePx,
   }) {
-    return '<style>\n${css(settings: settings, contentLanguage: contentLanguage, fontFaces: fontFaces, fontFamily: fontFamily, customBg: customBg, customFg: customFg, selectionColor: selectionColor, selectionTextColor: selectionTextColor, sentenceAudioHighlightColor: sentenceAudioHighlightColor, sentenceAudioTextColor: sentenceAudioTextColor, linkColor: linkColor, rubyColor: rubyColor, nativeSelectionColor: nativeSelectionColor, themeOverride: themeOverride, einkMode: einkMode, einkDark: einkDark, motionEnabled: motionEnabled, spreadLayout: spreadLayout, columnGapOverridePx: columnGapOverridePx)}\n</style>';
+    return '<style>\n${css(settings: settings, contentLanguage: contentLanguage, fontFaces: fontFaces, fontFamily: fontFamily, fontVariationSettings: fontVariationSettings, customBg: customBg, customFg: customFg, selectionColor: selectionColor, selectionTextColor: selectionTextColor, sentenceAudioHighlightColor: sentenceAudioHighlightColor, sentenceAudioTextColor: sentenceAudioTextColor, linkColor: linkColor, rubyColor: rubyColor, nativeSelectionColor: nativeSelectionColor, themeOverride: themeOverride, einkMode: einkMode, einkDark: einkDark, motionEnabled: motionEnabled, spreadLayout: spreadLayout, columnGapOverridePx: columnGapOverridePx)}\n</style>';
   }
 
   /// 正文 `font-family` 的值：用户字体 -> 内容语言的明朝体/宋体链 -> `serif`。
@@ -513,6 +515,7 @@ body::after {
     required ReaderSettings settings,
     String? fontFaces,
     String? fontFamily,
+    String? fontVariationSettings,
     String? customBg,
     String? customFg,
     String? selectionColor,
@@ -629,13 +632,15 @@ body::after {
 
     String resolvedFontFaces;
     String resolvedFontFamily;
+    String resolvedFontVariation;
     if (fontFaces != null && fontFamily != null) {
       resolvedFontFaces = fontFaces;
       resolvedFontFamily = _bodyFontFamily(fontFamily, contentLanguage);
+      resolvedFontVariation = fontVariationSettings ?? '';
     } else {
-      final ({String fontFamily, String fontFaces}) custom = settings
-          .buildCustomFontCss();
+      final ReaderFontCss custom = settings.buildCustomFontCss();
       resolvedFontFaces = custom.fontFaces;
+      resolvedFontVariation = custom.fontVariationSettings;
       resolvedFontFamily = _bodyFontFamily(
         custom.fontFamily.isNotEmpty ? custom.fontFamily : null,
         contentLanguage,
@@ -758,6 +763,13 @@ body::after {
     final String fontWeightCss = fontWeight == 400
         ? ''
         : 'font-weight: $fontWeight !important;';
+    // 正文字体链上手动设定的可变轴（opsz / wdth / GRAD…，按字体保存）。与字重同理
+    // 只声明在 `body` 上靠继承生效；字重轴不在其中（由上面的 font-weight 驱动）。
+    // 没有手动轴时整条声明不注入：`opsz` 交给浏览器默认的
+    // `font-optical-sizing: auto` 按字号自动取，其余轴用字体默认值。
+    final String fontVariationCss = resolvedFontVariation.isEmpty
+        ? ''
+        : 'font-variation-settings: $resolvedFontVariation !important;';
 
     // 行首禁则用 `normal` 而不是 `strict`（BUG-2929）：二者唯一的差别是 CJ 类（小假名 っゃゅょ…
     // 与长音 ー）在 `strict` 下也不许出现在行首，于是「たった」「コート」恰好落在列尾时，
@@ -870,6 +882,7 @@ svg.block-img.blurred {
       colors: colors,
       resolvedFontFamily: resolvedFontFamily,
       fontWeightCss: fontWeightCss,
+      fontVariationCss: fontVariationCss,
       textSpacingCss: textSpacingCss,
       paddingCss: paddingCss,
       gridCss: gridCss,
@@ -1447,6 +1460,7 @@ a {
     final _ThemeColors colors = a.colors;
     final String resolvedFontFamily = a.resolvedFontFamily;
     final String fontWeightCss = a.fontWeightCss;
+    final String fontVariationCss = a.fontVariationCss;
     final String textSpacingCss = a.textSpacingCss;
     final String paddingCss = a.paddingCss;
     final String gridCss = a.gridCss;
@@ -1478,6 +1492,7 @@ body {
   font-family: $resolvedFontFamily !important;
   font-size: ${settings.fontSize}px !important;
   $fontWeightCss
+  $fontVariationCss
   -webkit-text-size-adjust: none !important;
   /* 高亮窄条层（fushi-hl-lanes）的包含块与层叠上下文：层随正文滚动 / 翻页，z-index:-1 落在
      body 背景之上、正文之下。body 尺寸 / 几何不变（VN 下 body 即视口，舞台位置不变）。 */
@@ -1613,6 +1628,7 @@ html::before {
     final _ThemeColors colors = a.colors;
     final String resolvedFontFamily = a.resolvedFontFamily;
     final String fontWeightCss = a.fontWeightCss;
+    final String fontVariationCss = a.fontVariationCss;
     final String textSpacingCss = a.textSpacingCss;
     final String paddingCss = a.paddingCss;
     final String gridCss = a.gridCss;
@@ -1645,6 +1661,7 @@ body {
   font-family: $resolvedFontFamily !important;
   font-size: ${settings.fontSize}px !important;
   $fontWeightCss
+  $fontVariationCss
   -webkit-text-size-adjust: none !important;
   /* 高亮窄条层（fushi-hl-lanes）的包含块与层叠上下文：层随正文滚动 / 翻页，z-index:-1 落在
      body 背景之上、正文之下。body 尺寸 / 几何不变（VN 下 body 即视口，舞台位置不变）。 */
@@ -1731,6 +1748,7 @@ body {
     final _ThemeColors colors = a.colors;
     final String resolvedFontFamily = a.resolvedFontFamily;
     final String fontWeightCss = a.fontWeightCss;
+    final String fontVariationCss = a.fontVariationCss;
     final String textSpacingCss = a.textSpacingCss;
     final String paddingCss = a.paddingCss;
     final String gridCss = a.gridCss;
@@ -1810,6 +1828,7 @@ body {
   font-family: $resolvedFontFamily !important;
   font-size: ${settings.fontSize}px !important;
   $fontWeightCss
+  $fontVariationCss
   -webkit-text-size-adjust: none !important;
   /* 高亮窄条层（fushi-hl-lanes）的包含块与层叠上下文：层随正文滚动 / 翻页，z-index:-1 落在
      body 背景之上、正文之下。body 尺寸 / 几何不变（VN 下 body 即视口，舞台位置不变）。 */

@@ -3203,11 +3203,11 @@ class ReaderFushiSource extends ReaderMediaSource {
     await setCustomFonts(list);
   }
 
-  ({String fontFamily, String fontFaces}) buildCustomFontCss() {
+  ReaderFontCss buildCustomFontCss() {
     return customFontCssForEntries(customFonts);
   }
 
-  static ({String fontFamily, String fontFaces}) customFontCssForEntries(
+  static ReaderFontCss customFontCssForEntries(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
   }) => ReaderSettings.customFontCssForEntries(

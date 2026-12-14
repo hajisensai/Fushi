@@ -250,8 +250,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     // 歌词视图跟正文用同一份自定义字体（FontTarget.body）：它显示的就是这本书的
     // 文本，切个视图不该换字体。readerSettings 为 null（极早期调用）时退回空串，
     // 歌词页保持历史 Noto 链。
-    final ({String fontFamily, String fontFaces})? bodyFont = ReaderFushiSource
-        .readerSettings
+    final ReaderFontCss? bodyFont = ReaderFushiSource.readerSettings
         ?.buildCustomFontCss();
 
     final String html = LyricsModeHtml.generate(
@@ -278,6 +277,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       blur: ReaderFushiSource.instance.lyricsBlur,
       fontFamilyCss: bodyFont?.fontFamily ?? '',
       fontFaceCss: bodyFont?.fontFaces ?? '',
+      fontVariationSettings: bodyFont?.fontVariationSettings ?? '',
       theme: _lyrics.htmlTheme,
       textColorOverride: _lyricsCustomTextColor(),
       currentColorOverride: _lyricsCustomHighlightColor(),

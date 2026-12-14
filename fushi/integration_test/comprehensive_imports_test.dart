@@ -9,6 +9,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
+import 'package:fushi/src/reader/reader_settings.dart' show ReaderFontCss;
 
 import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
@@ -69,9 +70,7 @@ void main() {
           'enabled': true,
         },
       ]);
-      final ({String fontFamily, String fontFaces}) css = ReaderFushiSource
-          .instance
-          .buildCustomFontCss();
+      final ReaderFontCss css = ReaderFushiSource.instance.buildCustomFontCss();
       expect(css.fontFamily, contains('Comprehensive Test Font'));
       expect(css.fontFaces, contains('@font-face'));
 
