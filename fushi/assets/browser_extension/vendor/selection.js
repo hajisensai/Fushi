@@ -888,7 +888,7 @@ window.fushiSelection = {
         };
 
         const rect = this.getSelectionRect(x, y);
-        window.flutter_inappwebview.callHandler('textSelected', text, rect, rubyReadings, sentence);
+        window.__fushiPopupBridge.callHandler('textSelected', text, rect, rubyReadings, sentence);
 
         return text;
     },

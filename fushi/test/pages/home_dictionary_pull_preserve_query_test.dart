@@ -289,7 +289,7 @@ void main() {
     expect(clearFromPull, contains('_clearSearch();'));
 
     expect(webViewSrc, contains('final VoidCallback? onTopPullReleased;'));
-    expect(webViewSrc, contains("handlerName: 'topPullReleased'"));
+    expect(webViewSrc, contains('PopupBridge.topPullReleased => ('));
     // TODO-854 M1a-2：下滑关闭 JS 收口到 kPopupTopPullReleaseJs（桌面 in-app 弹窗 +
     // Windows 全局查词覆盖窗共用）。WebView 仍注入该脚本（_topPullReleaseJs ＝
     // kPopupTopPullReleaseJs），脚本本身回调 topPullReleased——保护意图不变，只是

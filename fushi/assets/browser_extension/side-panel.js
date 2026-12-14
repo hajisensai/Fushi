@@ -836,8 +836,10 @@
 
   // popup.js 与 app 内 WebView 共用。Side Panel 自己承接嵌套查词、发音与查重；只有制卡
   // 需要把字段和精确字幕时间窗发给当前视频页，词典 UI 从不回到宿主网页。
+  if (window.__fushiPopupRoutes) window.__fushiBridgeCaps = window.__fushiPopupRoutes.side;
   window.flutter_inappwebview = {
     callHandler: function (name) {
+      if (window.__fushiPopupRoutes && window.__fushiPopupRoutes.side[name] !== true) return Promise.resolve(null);
       var args = Array.prototype.slice.call(arguments, 1);
       if (name === 'textSelected' || name === 'popupRendered') return Promise.resolve(null);
       if (name === 'onLinkClick') {

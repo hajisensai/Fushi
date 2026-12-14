@@ -497,13 +497,14 @@ void main() {
       // the auto-expand ROW count; popup.js multiplies it by the effective
       // column count (autoExpandCount) to get the expanded block count.
       expect(
-        inject.contains('window.autoExpandRows ='),
+        inject.contains(r'${display.injectionJs}'),
         isTrue,
-        reason: 'the shared body must inject autoExpandRows',
+        reason: 'the shared body must inject all display preferences',
       );
+      expect(inject.contains('PopupDisplaySnapshot.read('), isTrue);
       expect(
-        inject.contains('appModel.popupDictionary.popupAutoExpandDictionaries'),
-        isTrue,
+        read('lib/src/lookup/popup_display_settings.dart'),
+        contains("jsGlobal: 'autoExpandRows',"),
       );
       // No second INJECTION of the flag in the app-outside file (a doc-comment
       // mention is fine; the actual `window.autoExpandRows =` must not
@@ -549,12 +550,12 @@ void main() {
           'lib/src/lookup/global_lookup_controller.dart',
         );
         expect(
-          controller.contains("handler == 'textSelected'"),
+          controller.contains('bridge == PopupBridge.textSelected'),
           isTrue,
           reason: 'controller must handle the textSelected (body tap) trigger',
         );
         expect(
-          controller.contains("handler == 'onLinkClick'"),
+          controller.contains('bridge == PopupBridge.onLinkClick'),
           isTrue,
           reason: 'onLinkClick (headword/kanji) must still dispatch',
         );
@@ -898,7 +899,10 @@ void main() {
         reason: 'the overlay frame body must inject the swipe-close JS',
       );
       // The controller still gates the resulting topPullReleased on the pref.
-      expect(controller.contains("handler == 'topPullReleased'"), isTrue);
+      expect(
+        controller.contains('bridge == PopupBridge.topPullReleased'),
+        isTrue,
+      );
       expect(
         controller.contains('ReaderFushiSource.instance.enableSwipeToClose'),
         isTrue,
@@ -971,7 +975,7 @@ void main() {
         );
         // The controller per-layer path (from popup.js tapOutside + __frameId)
         // stays wired: clicking the parent card closes only the child.
-        expect(controller.contains("handler == 'tapOutside'"), isTrue);
+        expect(controller.contains('bridge == PopupBridge.tapOutside'), isTrue);
         expect(controller.contains("message['__frameId'] as String?"), isTrue);
         expect(
           controller.contains(

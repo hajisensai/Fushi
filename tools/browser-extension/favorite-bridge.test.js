@@ -165,10 +165,9 @@ test('background favorite：旧 app 无端点（404）→ ok:false，不做连�
 
 // ── 另外两个弹窗宿主 ──────────────────────────────────────────────────────
 test('nested-popup-host：favoriteEntry / favoriteCheck 在转发白名单里', () => {
-  const src = fs.readFileSync(path.join(__dirname, 'nested-popup-host.js'), 'utf8');
-  const m = src.match(/const allowed = new Set\(\[([\s\S]*?)\]\)/);
-  assert.ok(m);
-  assert.ok(/'favoriteEntry'/.test(m[1]) && /'favoriteCheck'/.test(m[1]));
+  const { forward } = require('./scripts/popup-bridge-fixture.js')();
+  assert.equal(forward.favoriteEntry, true);
+  assert.equal(forward.favoriteCheck, true);
 });
 
 test('side-panel：callHandler 接两根收藏桥，经 background favorite 消息', () => {

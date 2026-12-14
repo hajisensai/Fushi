@@ -4309,7 +4309,9 @@
           ? win.__fushiSelectionPlainText(selection)
           : String(selection.toString() || '');
       text = String(text || '').trim();
-      var bridge = win.flutter_inappwebview;
+      // 走这个 realm 的 popup.js 能力闸门（与 iframe 内自己发 textSelected 同一条路），
+      // 卡片宿主没声明 textSelected 时就不代发。
+      var bridge = win.__fushiPopupBridge;
       if (!text || !bridge || typeof bridge.callHandler !== 'function') {
         return false;
       }
@@ -4343,7 +4345,7 @@
       if (helper && typeof helper === 'object') {
         helper.selection = null;
       }
-      bridge.callHandler('textSelected', text, rect);
+      win.__fushiPopupBridge.callHandler('textSelected', text, rect);
       return true;
     } catch (e) {
       window.console?.debug?.('[global-lookup] lookupSelection failed', e);

@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
@@ -31,7 +32,7 @@ _mineThroughBridge(
   final Completer<Object?> replied = Completer<Object?>();
   final bool handled = maybeHandleOverlayDeferredBridge(
     model: _UntouchedModel(),
-    handler: 'mineEntry',
+    handler: PopupBridge.mineEntry,
     message: <String, Object?>{
       '__bridgeId': 7,
       'args': <Object?>[fields],

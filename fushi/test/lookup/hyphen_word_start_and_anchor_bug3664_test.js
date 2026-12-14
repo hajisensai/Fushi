@@ -18,6 +18,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installPopupBridgeGate } = require('./popup_bridge_gate_fixture.js');
 
 // ---- 最小 fake DOM -------------------------------------------------------
 
@@ -154,6 +155,7 @@ function buildContext(src, segments) {
     console,
   };
   sandbox.globalThis = sandbox;
+  installPopupBridgeGate(window);
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox);
 

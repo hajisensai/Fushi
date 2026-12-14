@@ -36,7 +36,11 @@ const renderSignalSource = (() => {
   const start = popupSource.indexOf('function _reportPopupHeight()');
   const end = popupSource.indexOf('// ===== N 列 masonry', start);
   if (start < 0 || end <= start) throw new Error('popup render-signal source block must exist');
-  return popupSource.slice(start, end);
+  // 回报经过与按钮相同的能力检查，连同真实桥派发代码一起装载。
+  const bridge = popupSource.indexOf('function fushiHasBridge(');
+  const bridgeEnd = popupSource.indexOf('window.__fushiReportJsError = function(', bridge);
+  if (bridge < 0 || bridgeEnd <= bridge) throw new Error('popup bridge source block must exist');
+  return popupSource.slice(bridge, bridgeEnd) + popupSource.slice(start, end);
 })();
 
 const TEXT_NODE = 3;

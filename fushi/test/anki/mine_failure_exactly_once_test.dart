@@ -10,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -273,7 +274,7 @@ Future<Map<String, Object?>> _overlayRoundTrip(
   final Completer<Object?> replied = Completer<Object?>();
   final bool handled = maybeHandleOverlayDeferredBridge(
     model: _desktopModel(),
-    handler: handler,
+    handler: PopupBridge.fromWire(handler),
     message: <String, Object?>{
       '__bridgeId': 3,
       'args': <Object?>[args],
@@ -508,7 +509,7 @@ void main() {
     test('mineFailureUnseen 回执经共享桥 toast 一次', () {
       final bool handled = maybeHandleOverlayDeferredBridge(
         model: null,
-        handler: 'mineFailureUnseen',
+        handler: PopupBridge.mineFailureUnseen,
         message: <String, Object?>{
           'args': <Object?>[
             <String, Object?>{'message': _reason, 'duplicate': true},

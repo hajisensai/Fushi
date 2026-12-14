@@ -11,6 +11,7 @@ import 'dart:async';
 
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
@@ -129,10 +130,10 @@ class OverlayAutoRead {
   ///
   /// 返回 true = 已处理（调用方 `_onJsMessage` 直接 return）。
   bool maybeHandleWordAudioPlayed(
-    Object? handler,
+    PopupBridge? handler,
     Map<String, Object?> message,
   ) {
-    if (handler != 'wordAudioPlayed') {
+    if (handler != PopupBridge.wordAudioPlayed) {
       return false;
     }
     final Object? args = message['args'];

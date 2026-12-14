@@ -8,7 +8,7 @@
 //   其余恒 undefined——collapseDictionaries 缺 → `!undefined` 为真，所有词典全展开，
 //   自动展开行数形同虚设；harmonicFrequency 缺 → 词频永远不聚合。
 //
-// 修法：app 把这批偏好编进查词响应 theme（popup_theme_css.dart buildPopupDisplayPrefsThemeVars），
+// 修法：app 把这批偏好编进查词响应 theme（popup_display_settings.dart），
 // 扩展 vendor/dict-media.js 的 applyFushiPopupDisplayPrefs 解回同名全局，三个渲染面共用。
 // 本文件：① 解码器真执行；② 解码结果喂给**真的 popup.js**，钉住展开 / 折叠与词频聚合的
 // 实际渲染分支；③ 三个渲染面都调用解码器的接线。
@@ -88,7 +88,7 @@ function loadRealm() {
   return sandbox;
 }
 
-// 与 app 侧 buildPopupDisplayPrefsThemeVars 的编码一致（Dart 测试钉住那一侧的键名与格式）。
+// 与 app 侧 PopupDisplaySnapshot.themeVars 的编码一致（Dart 测试钉住那一侧的键名与格式）。
 function appTheme(overrides) {
   return Object.assign({
     '--fushi-dedup-pitch': '1',
@@ -116,6 +116,8 @@ test('解码器把 app 下发的显示偏好落到 popup.js 读的同名全局�
     '--fushi-auto-expand-rows': '3',
     '--fushi-collapsed-dicts': '["明鏡","大辞林 \\"第四版\\""]',
     '--fushi-expanded-dicts': '["JMdict"]',
+    '--fushi-kanji-collapsed-dicts': '["KANJIDIC",42]',
+    '--fushi-kanji-expanded-dicts': '["現代新国語辞典"]',
   }));
   const w = realm.window;
   assert.strictEqual(w.deduplicatePitchAccents, true);
@@ -126,6 +128,8 @@ test('解码器把 app 下发的显示偏好落到 popup.js 读的同名全局�
   assert.strictEqual(w.autoExpandRows, 3);
   assert.deepStrictEqual([...w.collapsedDictionaryNames], ['明鏡', '大辞林 "第四版"']);
   assert.deepStrictEqual([...w.expandedDictionaryNames], ['JMdict']);
+  assert.deepStrictEqual([...w.kanjiCollapsedDictionaryNames], ['KANJIDIC']);
+  assert.deepStrictEqual([...w.kanjiExpandedDictionaryNames], ['現代新国語辞典']);
 });
 
 test('旧 app（缺键）与坏数据：按关 / 未设处理，名单归空，绝不抛', () => {
@@ -139,6 +143,10 @@ test('旧 app（缺键）与坏数据：按关 / 未设处理，名单归空，�
   assert.strictEqual(w.expandedDictionaryNames.length, 0);
   realm.applyFushiPopupDisplayPrefs(appTheme({ '--fushi-auto-expand-rows': 'abc' }));
   assert.strictEqual(w.autoExpandRows, undefined);
+  realm.applyFushiPopupDisplayPrefs(appTheme({ '--fushi-auto-expand-rows': '-1' }));
+  assert.strictEqual(w.autoExpandRows, undefined);
+  assert.deepStrictEqual([...w.kanjiCollapsedDictionaryNames], []);
+  assert.deepStrictEqual([...w.kanjiExpandedDictionaryNames], []);
   realm.applyFushiPopupDisplayPrefs(null);
   assert.strictEqual(w.harmonicFrequency, true, 'null theme 不清掉上次的值');
 });
@@ -205,4 +213,14 @@ test('三个渲染面（页面弹窗 / 侧边栏 / 嵌套层）都经同一个�
     assert.ok(!/window\.(autoExpandRows|harmonicFrequency|collapseDictionaries|deduplicatePitchAccents)\s*=/.test(src),
       file + ' 不得另写一份解码（单一解码点在 vendor/dict-media.js）');
   }
+});
+
+test('Dart 描述表生成解码表，不能无声略过重复或未知类型的设置', async () => {
+  const {popupDisplaySettings, syncPopupDisplaySettings} = await import('./scripts/popup-display-settings.mjs');
+  const repo = path.resolve(__dirname, '..', '..');
+  const actions = [];
+  assert.strictEqual(syncPopupDisplaySettings({ repo, checkOnly: true, actions }), 0, actions.join('\n'));
+  const dart = fs.readFileSync(path.join(repo, 'fushi/lib/src/lookup/popup_display_settings.dart'), 'utf8');
+  assert.throws(() => popupDisplaySettings(dart.replace('--fushi-expression-tags', '--fushi-dedup-pitch')), /重复/);
+  assert.throws(() => popupDisplaySettings(dart.replace('PopupSetting<int>(', 'PopupSetting<double>(')), /无法读取/);
 });

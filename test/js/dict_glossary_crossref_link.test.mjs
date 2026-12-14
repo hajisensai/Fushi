@@ -44,6 +44,12 @@ function extract(name) {
 }
 
 const handlerSrc = extract("handleGlossaryAnchorClick");
+// 弹窗 realm 的桥调用都经 popup.js 的能力闸门 __fushiPopupBridge（handler 的真实依赖）：
+// 测试页不设 __fushiBridgeCaps，闸门按旧宿主放行，原样转给桩出的 flutter_inappwebview。
+const gateStart = src.indexOf("function fushiHasBridge(");
+const gateEnd = src.indexOf("window.__fushiReportJsError = function(");
+assert.ok(gateStart >= 0 && gateEnd > gateStart, "未能从 popup.js 提取能力闸门");
+const gateSrc = src.slice(gateStart, gateEnd);
 // BUG-2456：查询词改经 linkVisibleBaseText 取基字（剥 rt/rp/.ruby-rt/.ruby-reserve），
 // 与 handler 一起注入——它是 handler 的真实依赖，不桩。
 const baseTextSrc = extract("linkVisibleBaseText");
@@ -91,7 +97,7 @@ function clickAnchor(anchorHtml, { article = null } = {}) {
   win.__fushiArticle = article;
   // 把真实函数装进这个 window 作用域（它引用 openExternalLink /
   // rewriteDictionaryMediaPath / playWordAudio / window.flutter_inappwebview 这些全局）。
-  win.eval(`${dictMediaSrc}\n${baseTextSrc}\n${fragmentSrc}\n${scrollSrc}\n${entryTargetSrc}\n${articleStateSrc}\n${articleRevealSrc}\n${handlerSrc}\nwindow.__handleGlossaryAnchorClick = handleGlossaryAnchorClick;`);
+  win.eval(`${gateSrc}\n${dictMediaSrc}\n${baseTextSrc}\n${fragmentSrc}\n${scrollSrc}\n${entryTargetSrc}\n${articleStateSrc}\n${articleRevealSrc}\n${handlerSrc}\nwindow.__handleGlossaryAnchorClick = handleGlossaryAnchorClick;`);
   results.scrolled = [];
   // jsdom 不做布局：记下滚到了哪个元素，证明走的是页内跳转。
   win.eval(`scrollPopupToElementOffset = function (el) { window.__scrolled.push(el.id || el.getAttribute('name')); };`);

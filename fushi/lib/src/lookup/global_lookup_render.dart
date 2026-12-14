@@ -20,6 +20,10 @@ import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/lookup/global_lookup_layout.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
+import 'package:fushi/src/lookup/overlay_bridge_handlers.dart'
+    show OverlayPopupBridgeHost;
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/lookup/source_lookup_strip.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 
@@ -134,8 +138,16 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   final String sourceStripJson = sourceStrip == null
       ? 'null'
       : jsonEncode(sourceStrip.toRenderMap());
+  // 在 iframe 内的 renderPopup 之前写入。覆盖预热后的首帧、栈内复用和异步取回，
+  // 不改变共享字体静态段的 revision。
+  final OverlayPopupBridgeHost host = OverlayPopupBridgeHost(
+    advancedMiningHandoff: advancedMiningHandoff,
+    sourceStrip: sourceStrip != null,
+    crossAppAudio: CrossAppAudioCapture.instance.isDesktop,
+  );
   final String renderJs =
       '''
+    ${popupBridgeCapsScript(host)}
     $kPopupTopPullReleaseJs
     $kPopupTouchSideSwipeReleaseJs
     window.advancedMiningEnabled = $advancedMiningHandoff;

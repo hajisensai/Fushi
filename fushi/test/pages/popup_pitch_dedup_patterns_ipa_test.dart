@@ -2,7 +2,10 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/dart_decl_ast.dart';
+import 'package:fushi/src/lookup/popup_display_settings.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
+
+import '../helpers/pref_defaults.dart';
 
 /// BUG-2397：「音调去重」对 pattern 式音调与 IPA 完全不生效，且在浏览器扩展里
 /// **从来没生效过**。
@@ -23,8 +26,7 @@ import '../helpers/dart_decl_ast.dart';
 /// ① 行为级——用 Node 真执行 popup.js 的 `createPitchSection`（见同名 .js）。
 /// ② 源码级——扫描**三份 popup.js 镜像**，钉住三类可见条目各自入 seen、保活判据
 ///    用去重后的结果。无 node 时也能守住回归。
-/// ③ 接线级——钉住 app 侧下发 `--fushi-dedup-pitch` 与**两份** content.js 消费它，
-///    否则根因②会悄悄回来（那条链路上没有任何行为测试能覆盖）。
+/// ③ 接线级——钉住 app 侧音调去重的默认输出和扩展两份解码表。
 void main() {
   const Map<String, String> jsMirrors = <String, String>{
     'app popup': 'assets/popup/popup.js',
@@ -139,57 +141,32 @@ void main() {
     );
   });
 
-  test('the pitch dedup preference is wired through to the browser extension', () {
-    // 根因②的守卫。app 侧把偏好放进查词响应的 theme 字典（非 CSS 变量、仅 JS 消费，
-    // 与 --fushi-instant-scroll 同法），扩展 content.js 据此设 popup.js 读的全局。
-    final DartSource entry = DartSource.file(
-      'lib/src/lookup/popup_dictionary_entry.dart',
-    );
-    // BUG-4935：显示偏好的编码收口到 popup_theme_css.dart 的
-    // buildPopupDisplayPrefsThemeVars，theme 表展开它；theme 表本体随 F7 第二轮
-    // 拆进 BrowserExtensionHost（#4915），输入两路随 F7 第三轮（#4924）拆进
-    // PopupDictionaryEntry。
-    expect(
-      File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
-      contains('...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),'),
-    );
-    expect(
-      File('lib/src/utils/popup_theme_css.dart').readAsStringSync(),
-      contains("'--fushi-dedup-pitch': prefs.dedupPitch ? '1' : '0',"),
-      reason:
-          'app_model must send the pitch-dedup preference to the extension; '
-          'without it window.deduplicatePitchAccents is undefined in the '
-          'browser and the dedup branch never runs',
-    );
-    // 反馈 biLEesNqWb：theme 表的输入由 App 当前设置与扩展所选配置的只读视图两路
-    // 填，两路都必须接到「音调去重」偏好上。
-    expect(
-      entry.bodyCode('activePopupAppearance', owner: 'PopupDictionaryEntry'),
-      contains('displayPrefs: _activePopupDisplayPrefs,'),
-    );
-    expect(
-      entry.bodyCode('_activePopupDisplayPrefs', owner: 'PopupDictionaryEntry'),
-      contains('dedupPitch: _prefs.deduplicatePitchAccents,'),
-    );
-    expect(
-      entry.bodyCode('popupAppearanceForView', owner: 'PopupDictionaryEntry'),
-      contains('dedupPitch: p.deduplicatePitchAccents,'),
-    );
-
-    contentMirrors.forEach((String name, String relPath) {
-      final File file = File(relPath);
-      expect(file.existsSync(), isTrue, reason: '$relPath must exist');
-      expect(
-        file.readAsStringSync(),
-        contains(
-          "window.deduplicatePitchAccents = theme['--fushi-dedup-pitch'] === '1';",
-        ),
-        reason:
-            '[$name] the extension decoder must publish the preference on the shared '
-            'window that popup.js reads',
+  test(
+    'the pitch dedup preference is wired through to the browser extension',
+    () {
+      final PopupDisplaySnapshot snapshot = PopupDisplaySnapshot.read(
+        emptyPrefsView(),
+        const <Dictionary>[],
       );
-    });
-  });
+      expect(snapshot.themeVars['--fushi-dedup-pitch'], '1');
+      expect(
+        snapshot.injectionJs,
+        contains('window.deduplicatePitchAccents = true;'),
+      );
+      // 当前配置与扩展所选配置的两路实际下发见 browser_extension_theme_color_scheme_test。
+      contentMirrors.forEach((String name, String relPath) {
+        final File file = File(relPath);
+        expect(file.existsSync(), isTrue, reason: '$relPath must exist');
+        expect(
+          file.readAsStringSync(),
+          contains('["deduplicatePitchAccents","--fushi-dedup-pitch","bool"]'),
+          reason:
+              '[$name] the extension decoder must publish the preference on the shared '
+              'window that popup.js reads',
+        );
+      });
+    },
+  );
 }
 
 /// Resolve a usable `node` executable, returning null when none is on PATH.

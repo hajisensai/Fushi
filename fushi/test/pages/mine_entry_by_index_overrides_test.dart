@@ -10,7 +10,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import 'dictionary_popup_push_dedup_test.dart'
-    show PushDedupAppModel, makeResult, wrapPopup;
+    show PushDedupAppModel, makeResult, wrapPopup, testPopupHost;
 import '../helpers/memory_prefs.dart';
 
 /// 「高级制卡」往返：[DictionaryPopupWebViewState.mineEntryByIndex] 带上的
@@ -58,25 +58,37 @@ void main() {
         appModel: hostApp,
         popup: DictionaryPopupWebView(
           result: makeResult('語'),
-          onMineEntry: (Map<String, String> fields) async {
-            mined.add(fields);
-            return const MinePopupResult(ankiConnect: true, noteId: 1);
-          },
-          onMinedCardAction:
-              (Map<String, String> fields, {bool openChooser = false}) async {
-                actions.add(fields);
-                return const MinePopupResult(ankiConnect: true, noteId: 2);
+          host: testPopupHost(
+            mining: PopupMiningBridge(
+              isSessionOnScreen: null,
+              onDuplicateCheck: null,
+              onOverwriteTargetNoteId: null,
+              onOpenInAnki: null,
+              onOpenAdvancedMining: null,
+              onMineEntry: (Map<String, String> fields) async {
+                mined.add(fields);
+                return const MinePopupResult(ankiConnect: true, noteId: 1);
               },
-          onUpdateEntry: (int noteId, Map<String, String> fields) async {
-            updated.add((noteId, fields));
-            return MinePopupResult(ankiConnect: true, noteId: noteId);
-          },
-          onQueueOverwrite: queued == null
-              ? null
-              : (Map<String, String> fields) async {
-                  queued.add(fields);
-                  return queueReply;
-                },
+              onMinedCardAction:
+                  (
+                    Map<String, String> fields, {
+                    bool openChooser = false,
+                  }) async {
+                    actions.add(fields);
+                    return const MinePopupResult(ankiConnect: true, noteId: 2);
+                  },
+              onUpdateEntry: (int noteId, Map<String, String> fields) async {
+                updated.add((noteId, fields));
+                return MinePopupResult(ankiConnect: true, noteId: noteId);
+              },
+              onQueueOverwrite: queued == null
+                  ? null
+                  : (Map<String, String> fields) async {
+                      queued.add(fields);
+                      return queueReply;
+                    },
+            ),
+          ),
         ),
       ),
     );

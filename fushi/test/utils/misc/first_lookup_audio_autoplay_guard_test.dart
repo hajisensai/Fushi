@@ -49,7 +49,7 @@ void main() {
       );
       expect(
         popupWebView,
-        contains("handlerName: 'wordAudioPlayed'"),
+        contains('PopupBridge.wordAudioPlayed => ('),
         reason:
             'popup.js must report the real audio.play() result back over '
             'the wordAudioPlayed bridge (BUG-1093)',

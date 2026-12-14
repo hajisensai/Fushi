@@ -56,8 +56,8 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',
     ).readAsStringSync();
-    expect(src, contains("handlerName: 'favoriteEntry'"));
-    expect(src, contains("handlerName: 'favoriteCheck'"));
+    expect(src, contains('PopupBridge.favoriteEntry => ('));
+    expect(src, contains('PopupBridge.favoriteCheck => ('));
     expect(src, contains('onFavoriteEntry'));
     expect(src, contains('onFavoriteCheck'));
   });

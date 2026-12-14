@@ -373,9 +373,7 @@
       updateParents();
     });
   }
-  const allowed = new Set(['mineEntry', 'duplicateCheck', 'findMinedMatches', 'resolveWordAudio', 'listWordAudioSources', 'openLink', 'openInAnki',
-    'favoriteEntry', 'favoriteCheck', 'setSentenceContext', 'clearSentenceDraft', 'sentenceContextPreview',
-    'srsTermStatus', 'srsTermStatusBatch', 'srsOpenCard']);
+  const forward = window.__fushiPopupRoutes.forward;
   function receive(layer, message) {
     if (!layers.includes(layer) || !message || message.__fushiPopupFrame !== true) return;
     if (message.type === 'close') {
@@ -418,7 +416,7 @@
         },
         onConfirm: function (entryIndex) { if (layers.includes(layer)) send(layer, { type: 'mine', entryIndex }); },
       });
-    } else if (allowed.has(message.name)) {
+    } else if (typeof message.name === 'string' && forward[message.name] === true) {
       result = withContext(layer, () => window.flutter_inappwebview.callHandler(message.name, ...args));
     }
     Promise.resolve(result).then(value => {

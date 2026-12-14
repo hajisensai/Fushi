@@ -85,7 +85,7 @@ void main() {
       );
       expect(
         popupWebView,
-        isNot(contains("handlerName: 'playWordAudio'")),
+        isNot(contains('PopupBridge.playWordAudio => (')),
         reason:
             'the playWordAudio Dart bridge must be removed (unified to '
             '<audio>)',

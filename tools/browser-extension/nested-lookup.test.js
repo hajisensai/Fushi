@@ -280,6 +280,7 @@ function loadWorld(opts) {
   // 提供的顶层纯函数（parseWebVtt / findCueIndexAt / pickPrimaryCueTrack…）。沙箱漏装它就与
   // 真实运行环境不符，真代码没问题也会假红。
   vm.runInContext(fs.readFileSync(ADAPTERS, 'utf8'), sandbox, { filename: 'subtitle-adapters.js' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'popup-bridge.generated.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'nested-popup-host.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(CONTENT, 'utf8'), sandbox, { filename: 'content.js' });
 

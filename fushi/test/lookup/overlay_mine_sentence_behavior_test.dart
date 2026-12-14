@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
@@ -83,7 +84,7 @@ void main() {
 
     final bool handled = maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'mineEntry',
+      handler: PopupBridge.mineEntry,
       message: _mineMessage(<String, Object?>{
         'expression': '勝負',
         'reading': 'しょうぶ',
@@ -113,7 +114,7 @@ void main() {
 
     maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'mineEntry',
+      handler: PopupBridge.mineEntry,
       message: _mineMessage(<String, Object?>{
         'expression': '勝負',
         'sentence': 'JS が明示的に送った文',
@@ -136,7 +137,7 @@ void main() {
 
     maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'mineEntry',
+      handler: PopupBridge.mineEntry,
       message: _mineMessage(<String, Object?>{
         'expression': '勝負',
         'dictionaryMedia': '',
@@ -156,7 +157,7 @@ void main() {
 
     final bool handled = maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'mineEntry',
+      handler: PopupBridge.mineEntry,
       message: _mineMessage(<String, Object?>{
         'expression': '化け物',
         'reading': 'ばけもの',
@@ -193,7 +194,7 @@ void main() {
 
     maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'updateEntry',
+      handler: PopupBridge.updateEntry,
       message: <String, Object?>{
         '__bridgeId': 8,
         'args': <Object?>[
@@ -262,7 +263,7 @@ void main() {
         bool replied = false;
         maybeHandleOverlayDeferredBridge(
           model: _desktopModel(repo),
-          handler: 'mineEntry',
+          handler: PopupBridge.mineEntry,
           message: _mineMessage(fields()),
           resolveBridge: (int id, Object? value) async => replied = true,
           sentenceContext: '今日は真剣勝負だ。',
@@ -284,7 +285,7 @@ void main() {
       await capture.snapshot(); // 下一次查词顶替了它
       maybeHandleOverlayDeferredBridge(
         model: _desktopModel(repo),
-        handler: 'mineEntry',
+        handler: PopupBridge.mineEntry,
         message: _mineMessage(fields()),
         resolveBridge: (int id, Object? value) async {},
         sentenceAudio: stale,

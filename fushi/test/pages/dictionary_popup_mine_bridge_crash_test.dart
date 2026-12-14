@@ -27,17 +27,13 @@ void main() {
     ).readAsStringSync();
   });
 
-  // Extracts the body of an addJavaScriptHandler(handlerName: '<name>', ...)
-  // callback by brace-matching from its `callback: (args) async {` open brace.
+  // Match the actual callback in the exhaustive dispatch, not the capability predicate.
   String handlerBody(String name) {
-    final int hIdx = source.indexOf("handlerName: '$name'");
-    expect(
-      hIdx,
-      greaterThanOrEqualTo(0),
-      reason: "the '$name' JS handler must be registered",
+    final int cbIdx = source.indexOf(
+      'PopupBridge.$name => (',
+      source.indexOf('JavaScriptHandlerCallback _callbackFor('),
     );
-    final int cbIdx = source.indexOf('callback:', hIdx);
-    expect(cbIdx, greaterThan(hIdx));
+    expect(cbIdx, isNonNegative, reason: 'missing $name JS handler');
     final int open = source.indexOf('{', cbIdx);
     expect(open, greaterThan(cbIdx));
     int depth = 0;
@@ -110,12 +106,12 @@ void main() {
         fallbackSnippet: 'MinePopupResult().toJson()',
         guardedSnippets: <String>[
           'writeDictionaryMediaCache(',
-          'widget.onMineEntry!(',
+          'widget.host.mining!.onMineEntry!(',
         ],
       );
       final String body = handlerBody('mineEntry');
       expect(
-        body.contains('widget.onMineEntry!('),
+        body.contains('widget.host.mining!.onMineEntry!('),
         isTrue,
         reason: 'the mineEntry override invocation must be guarded.',
       );
@@ -130,12 +126,12 @@ void main() {
         fallbackSnippet: 'MinePopupResult().toJson()',
         guardedSnippets: <String>[
           'writeDictionaryMediaCache(',
-          'widget.onUpdateEntry!(',
+          'widget.host.mining!.onUpdateEntry!(',
         ],
       );
       final String body = handlerBody('updateEntry');
       expect(
-        body.contains('widget.onUpdateEntry!('),
+        body.contains('widget.host.mining!.onUpdateEntry!('),
         isTrue,
         reason:
             'the update-in-place override (green ✓↩ re-mine after delete) '

@@ -74,8 +74,8 @@ test('background 把两条消息转到 /api/srs/term-status 与 /api/srs/open；
   const bg = fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8');
   assert.ok(bg.includes("msg.type === 'srsTermStatus'") && bg.includes("'/api/srs/term-status'"));
   assert.ok(bg.includes("msg.type === 'srsOpenCard'") && bg.includes("'/api/srs/open'"));
-  const host = fs.readFileSync(path.join(__dirname, 'nested-popup-host.js'), 'utf8');
-  assert.ok(host.includes("'srsTermStatus'") && host.includes("'srsOpenCard'"));
+  const { forward } = require('./scripts/popup-bridge-fixture.js')();
+  assert.ok(forward.srsTermStatus === true && forward.srsOpenCard === true);
 });
 
 // srs_followup K：popup.js 一轮可见批次合成一次 srsTermStatusBatch → 一条
@@ -132,6 +132,6 @@ test('background / side-panel / 嵌套弹窗都接上批量桥', () => {
     bg.includes("'/api/srs/term-status-batch'"));
   const side = fs.readFileSync(path.join(__dirname, 'side-panel.js'), 'utf8');
   assert.ok(side.includes("name === 'srsTermStatusBatch'"));
-  const host = fs.readFileSync(path.join(__dirname, 'nested-popup-host.js'), 'utf8');
-  assert.ok(host.includes("'srsTermStatusBatch'"));
+  const { forward } = require('./scripts/popup-bridge-fixture.js')();
+  assert.ok(forward.srsTermStatusBatch === true);
 });

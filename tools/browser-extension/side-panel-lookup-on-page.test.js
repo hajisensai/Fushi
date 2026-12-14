@@ -217,6 +217,7 @@ function loadContent(lookupExtras, respondOverride) {
   vm.runInContext(WORD_AUDIO_REQUEST_OF, sandbox, { filename: 'popup.js#wordAudioRequestOf' });
   vm.runInContext(AUTO_READ, sandbox, { filename: 'auto-read.js' });
   vm.runInContext(POPUP_SIZE, sandbox, { filename: 'popup-size.js' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'popup-bridge.generated.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'nested-popup-host.js'), 'utf8'), sandbox);
   vm.runInContext(CONTENT, sandbox, { filename: 'content.js' });
   return {

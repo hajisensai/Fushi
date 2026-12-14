@@ -179,7 +179,7 @@ test('dict-frame：渲染后超过两次 load（被导航走）就拆掉内层',
 
 // ---------------------------------------------------------------- popup.js
 
-const POPUP = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
+const { popupSource: POPUP, popupBridgeSource } = require('./scripts/popup-source-fixture.js');
 const SLICE_START = "const FUSHI_BRIDGE_LOCKED = 'fushi-bridge-locked-v1';";
 const SLICE_END = '// 把文本节点里的裸 URL 换成 <a>';
 
@@ -264,7 +264,7 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     isDangerousDictUrl: () => false,
   };
   vm.createContext(ctx);
-  vm.runInContext(POPUP.slice(start, end), ctx);
+  vm.runInContext(popupBridgeSource + POPUP.slice(start, end), ctx);
   // 沙箱 link 消息按 entry://<键> 回查（BUG-6136）：真实解析函数在 popup.js 主文档链接那段。
   vm.runInContext(POPUP.match(/function dictEntryLinkTarget\(href\) \{[\s\S]*?\n\}/)[0], ctx);
   return { ctx, calls, posted, channels, wrapper, staticNode,

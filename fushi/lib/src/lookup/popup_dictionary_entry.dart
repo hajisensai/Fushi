@@ -30,14 +30,13 @@ import 'package:fushi/src/pages/implementations/popup_settings_injection.dart'
     show
         ExtensionDictionaryFont,
         browserExtensionDictionaryFont,
-        browserExtensionDictionaryFontForView,
-        popupKanjiCardNamesIn;
+        browserExtensionDictionaryFontForView;
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/reader/dictionary_style_css.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/utils/popup_theme_css.dart';
+import 'package:fushi/src/lookup/popup_display_settings.dart';
 
 /// 弹窗 / 悬浮词典入口：见文件头。通知（弹窗写回的偏好重读后）接到 AppModel 的全局广播。
 class PopupDictionaryEntry extends ChangeNotifier
@@ -272,50 +271,13 @@ class PopupDictionaryEntry extends ChangeNotifier
     wheelSpeed: _prefs.popupWheelSpeed,
     instantScroll: _prefs.popupInstantScroll,
     instantScrollWheelStep: _prefs.popupInstantScrollWheelStep,
-    displayPrefs: _activePopupDisplayPrefs,
+    displayPrefs: PopupDisplaySnapshot.read(
+      _prefs,
+      _app.lookupViewDictionaries,
+    ),
     einkMode: _theme.einkMode,
     overrideDictionaryColor: _app.overrideDictionaryColor,
   );
-
-  /// App 当前生效的查词弹窗显示偏好（与 popup_settings_injection 注入 in-app 弹窗的同一批
-  /// 值同源），随 theme 下发给浏览器扩展（BUG-4935）。
-  PopupDisplayPrefs get _activePopupDisplayPrefs {
-    final List<Dictionary> dictionaries = _app.lookupViewDictionaries;
-    return (
-      dedupPitch: _prefs.deduplicatePitchAccents,
-      harmonicFrequency: _prefs.harmonicFrequency,
-      showExpressionTags: _prefs.showExpressionTags,
-      collapseDictionaries: _prefs.collapseDictionaries,
-      compactGlossaries: _prefs.compactGlossaries,
-      autoExpandRows: popupAutoExpandDictionaries,
-      collapsedDictionaryNames: _popupCollapsedNamesOf(dictionaries),
-      expandedDictionaryNames: _popupExpandedNamesOf(dictionaries),
-      kanjiCollapsedDictionaryNames: popupKanjiCardNamesIn(
-        dictionaries,
-        DictionaryCollapseState.collapsed,
-      ),
-      kanjiExpandedDictionaryNames: popupKanjiCardNamesIn(
-        dictionaries,
-        DictionaryCollapseState.expanded,
-      ),
-    );
-  }
-
-  /// 词典管理里逐本「折叠」/「展开」的词典名（BUG-2158 三态），与 in-app 弹窗注入的
-  /// `collapsedDictionaryNames` / `expandedDictionaryNames` 同一判据（BUG-4935 扩展下发）。
-  static List<String> _popupCollapsedNamesOf(List<Dictionary> dictionaries) =>
-      dictionaries
-          .where((Dictionary d) => d.isCollapsed(JapaneseLanguage.instance))
-          .map((Dictionary d) => d.name)
-          .toList(growable: false);
-
-  static List<String> _popupExpandedNamesOf(List<Dictionary> dictionaries) =>
-      dictionaries
-          .where(
-            (Dictionary d) => d.isExplicitlyExpanded(JapaneseLanguage.instance),
-          )
-          .map((Dictionary d) => d.name)
-          .toList(growable: false);
 
   /// 反馈 biLEesNqWb：[activePopupAppearance] 按浏览器扩展所选的**非激活**配置算
   /// ——主题、弹窗列数 / 字号 / 尺寸 / 滚动 / 滑动关闭 / 音调去重都取 [view]；墨水屏是设备
@@ -338,24 +300,7 @@ class PopupDictionaryEntry extends ChangeNotifier
       wheelSpeed: p.popupWheelSpeed,
       instantScroll: p.popupInstantScroll,
       instantScrollWheelStep: p.popupInstantScrollWheelStep,
-      displayPrefs: (
-        dedupPitch: p.deduplicatePitchAccents,
-        harmonicFrequency: p.harmonicFrequency,
-        showExpressionTags: p.showExpressionTags,
-        collapseDictionaries: p.collapseDictionaries,
-        compactGlossaries: p.compactGlossaries,
-        autoExpandRows: p.popupAutoExpandDictionaries,
-        collapsedDictionaryNames: _popupCollapsedNamesOf(view.dictionaries),
-        expandedDictionaryNames: _popupExpandedNamesOf(view.dictionaries),
-        kanjiCollapsedDictionaryNames: popupKanjiCardNamesIn(
-          view.dictionaries,
-          DictionaryCollapseState.collapsed,
-        ),
-        kanjiExpandedDictionaryNames: popupKanjiCardNamesIn(
-          view.dictionaries,
-          DictionaryCollapseState.expanded,
-        ),
-      ),
+      displayPrefs: PopupDisplaySnapshot.read(p, view.dictionaries),
       einkMode: theme.einkMode,
       overrideDictionaryColor: _app.overrideDictionaryColor,
     );
