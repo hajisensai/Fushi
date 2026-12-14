@@ -495,9 +495,11 @@ class EpubBook {
     if (!uri.path.startsWith('/epub/')) return null;
 
     final String epubPath = _canonicalEpubPath(
-      _decodeHrefPath(uri.path.substring('/epub/'.length)),
+      decodeEpubHrefComponent(uri.path.substring('/epub/'.length)),
     );
-    final String? fragment = uri.fragment.isNotEmpty ? uri.fragment : null;
+    final String? fragment = uri.fragment.isNotEmpty
+        ? decodeEpubHrefComponent(uri.fragment)
+        : null;
 
     for (int i = 0; i < chapters.length; i++) {
       if (_canonicalEpubPath(chapters[i].href) == epubPath) {
@@ -531,17 +533,21 @@ class EpubBook {
     if (href == null) return -1;
     final String base = normalizeHref(href);
     if (base.isEmpty) return -1;
-    final String target = _canonicalEpubPath(_decodeHrefPath(base));
-    if (target.isEmpty) return -1;
-
-    for (int i = 0; i < chapters.length; i++) {
-      if (_canonicalEpubPath(chapters[i].href) == target) {
-        return i;
-      }
+    final String literal = _canonicalEpubPath(base);
+    final String decoded = _canonicalEpubPath(decodeEpubHrefComponent(base));
+    final Set<String> targets = <String>{literal, decoded}..remove('');
+    if (targets.isEmpty) return -1;
+    for (final String target in targets) {
+      final int index = chapters.indexWhere(
+        (EpubChapter chapter) => _canonicalEpubPath(chapter.href) == target,
+      );
+      if (index >= 0) return index;
     }
-    final String targetLower = target.toLowerCase();
+    final Set<String> folded = targets
+        .map((String path) => path.toLowerCase())
+        .toSet();
     for (int i = 0; i < chapters.length; i++) {
-      if (_canonicalEpubPath(chapters[i].href).toLowerCase() == targetLower) {
+      if (folded.contains(_canonicalEpubPath(chapters[i].href).toLowerCase())) {
         return i;
       }
     }
@@ -553,18 +559,6 @@ class EpubBook {
   bool isChapterNav(int index) {
     if (index < 0 || index >= chapters.length) return false;
     return chapters[index].isNav;
-  }
-
-  /// Percent-decodes a href path, degrading to the raw value on malformed
-  /// escapes (a TOC `src` is untrusted input — a stray `%` must not abort the
-  /// whole jump). Mirrors the percent-decoding [EpubParser] applies at parse
-  /// time so both sides of the comparison are decoded.
-  static String _decodeHrefPath(String path) {
-    try {
-      return Uri.decodeComponent(path);
-    } on ArgumentError {
-      return path;
-    }
   }
 
   // BUG-097: the WebView resolves a relative `<a href>` against the current
@@ -713,13 +707,7 @@ class EpubImageRef {
 /// [foldEpubImageKey].
 String? normalizeEpubImageKey(String href) {
   if (href.isEmpty) return null;
-  String decoded = href;
-  try {
-    decoded = Uri.decodeComponent(href);
-  } on ArgumentError {
-    // Malformed escape: keep it verbatim rather than dropping the image.
-  }
-  return foldEpubImageKey(decoded);
+  return foldEpubImageKey(decodeEpubHrefComponent(href));
 }
 
 /// 已 percent-decode 的解压根相对路径 [path] → 图片 key：正斜杠归一、折叠 `.` /
@@ -1059,24 +1047,28 @@ String normalizeHref(String href) => href
     .split('?')
     .first;
 
-/// 目录 href 的 `#fragment`（章内锚），没有 / 为空时 null。
-///
-/// 口径与 [EpubBook.resolveInternalLink] 一致：那里取 `Uri.fragment`（percent
-/// 已解码），锚点最终喂给 WebView 的 `getElementById`，两条路径必须给出同一个
-/// id，否则目录跳转和点书里的内链会落在不同地方。href 是不可信输入，
-/// percent 转义坏了就退回原文，绝不因此丢掉整条目录项。
+final RegExp _nonAsciiHrefText = RegExp(r'[^\x00-\x7f]+');
+
+String decodeEpubHrefComponent(String raw) {
+  if (!raw.contains('%')) return raw;
+  try {
+    final String encoded = raw.replaceAllMapped(
+      _nonAsciiHrefText,
+      (Match match) => Uri.encodeComponent(match[0]!),
+    );
+    return Uri.decodeComponent(encoded);
+  } on ArgumentError {
+    return raw;
+  } on FormatException {
+    return raw;
+  }
+}
+
 String? tocHrefFragment(String? href) {
   if (href == null) return null;
   final int hash = href.indexOf('#');
   if (hash < 0 || hash + 1 >= href.length) return null;
-  final String raw = href.substring(hash + 1);
-  if (raw.isEmpty) return null;
-  try {
-    final String decoded = Uri.decodeComponent(raw);
-    return decoded.isEmpty ? null : decoded;
-  } on ArgumentError {
-    return raw;
-  }
+  return decodeEpubHrefComponent(href.substring(hash + 1));
 }
 
 /// manifest 未声明 mediaType 时按扩展名兜底的 MIME（阅读器 WebView 拦截器 / 分享用）。
