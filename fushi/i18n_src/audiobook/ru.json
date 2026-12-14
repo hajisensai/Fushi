@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "Пауза",
   "audiobook_page_end_title": "Аудио в конце страницы",
   "audiobook_page_split_hint": "Действует при включённом следовании за аудио. Определяет, когда перелистывать страницу, если предложение разбито на две страницы.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "Ждать следующего предложения",
   "audiobook_page_split_page_edge": "Перелистывать на краю страницы",
   "audiobook_page_split_title": "Предложения на стыке страниц",

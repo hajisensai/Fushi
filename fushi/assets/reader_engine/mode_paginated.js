@@ -53,12 +53,378 @@ window.fushiReader = Object.assign({
       startRange.selectNode(target);
     }
     if (!startRange) return false;
+    // 「按行推进」（拍板 WAOxWX1qp3）：整句放得进本页就只挪行、不翻整页；分界在挪完之后的
+    // 排版上量（_advanceAudioCueLines 自己量），只有一屏装不下的长句才会剩分界。量不到
+    // 行几何（null）时走下面的整页路径。
+    var advanced = this._advanceAudioCueLines(key, span, startRange);
+    if (advanced !== null) return advanced;
     try {
       this._audioCueSplit = this._measureAudioCueSplit(key, span, startRange);
     } catch (e) {
       this._audioCueSplit = null;
     }
     return this.scrollToRange(startRange);
+  },
+  // ── 有声书「按行推进」（拍板 WAOxWX1qp3，GitHub #3300 后续）──────────────────
+  // 页网格一格不动（alignToPage / 相位 / 吸附 / 页步全部照旧），动的是**正文流相对页网格的
+  // 起点**：在正文流里垫一段空白（前导块 #fushi-flow-lead，块向尺寸 = --fushi-flow-lead），
+  // 它后面的正文整体往后让 k 行。k 每减一行，后面每一页的页界就往后让一行——当前页的
+  // 第一行退到上一页页尾，下一页的第一行补进当前页页尾，视口仍停在整页网格线上。所以页码、
+  // 恢复位置（按字符偏移）、翻页动效、手动翻页、跨页句分界（_measureAudioCueSplit）都还是
+  // 在一份合法的分页上工作，不需要第二套页几何。
+  //
+  // 前导块垫在第一次挪行时「新页首行」所在块的前面（_flowLeadHost）：它之前的页一页不变，
+  // 强制分页（插图页）之后的正文也照样挪得动——垫在章首的话，强制分页后的正文永远从栏顶
+  // 起排，前导对它无效。之后的挪行只改这一块的尺寸；只有锚字跑到它前面（往回跳）或改了
+  // 尺寸排版却没变（中间又隔了强制分页）时才拆掉重垫。
+  //
+  // 垫的行数 _flowLeadRows 取值 [0, 一屏行数)：减到负数就绕回一屏（多垫将近一屏，视口
+  // 跟到锚字所在屏）。
+  //
+  // 前提是正文按行填页：Dart 在选了这种跟读方式时下发「段落可跨页、孤行寡行不控制」的
+  // 分页样式（ReaderContentStyles.css 的 paginatedLineFlow）。行数只在行距均匀时精确；
+  // 标题、段间距、插图都会让某一页少排几行，所以每挪一次都按新排版重量，句尾还没进屏
+  // 且锚字还没顶到屏首就再挪；连着几步都没有进展（不可分割的块）就拆掉前导、退回整页翻。
+  //
+  // 状态只活在本章文档里：不落库，换章 / 重开书从 0 起，位置按字符偏移恢复，与垫了几行无关。
+  _flowLeadRows: 0,
+  _flowLeadEl: null,
+  _ensureFlowLeadStyle: function() {
+    var id = 'fushi-flow-lead-style';
+    if (document.getElementById(id)) return;
+    var style = document.createElement('style');
+    style.id = id;
+    style.textContent = '#fushi-flow-lead{display:block!important;margin:0!important;' +
+      'padding:0!important;border:0!important;float:none!important;position:static!important;' +
+      'break-inside:auto!important;inline-size:auto!important;' +
+      'block-size:var(--fushi-flow-lead,0px)!important;}';
+    (document.head || document.documentElement).appendChild(style);
+  },
+  // 一屏的行网格：pitch = 行距，rows = 每栏行数，fragments = 一屏栏数，fragTurn = 栏在翻页
+  // 轴上的周期。量不到（行高不是长度、栏放不下两行）回 null。
+  _flowLineGrid: function(context, hostNode) {
+    var host = hostNode && hostNode.nodeType === 3 ? hostNode.parentElement : hostNode;
+    var pitch = parseFloat(window.getComputedStyle(host || document.body).lineHeight);
+    if (!(pitch > 0) || !(context.pageSize > 0)) return null;
+    var body = document.body;
+    var cs = window.getComputedStyle(body);
+    var gap = context.columnGap || 0;
+    var bodyRect = body.getBoundingClientRect();
+    var pt = parseFloat(cs.paddingTop) || 0;
+    var pb = parseFloat(cs.paddingBottom) || 0;
+    var pl = parseFloat(cs.paddingLeft) || 0;
+    var pr = parseFloat(cs.paddingRight) || 0;
+    var fragTurn;
+    var fragBlock;
+    if (context.axis === 'xr') {
+      fragBlock = parseFloat(cs.columnHeight);
+      if (!(fragBlock > 0)) return null;
+      fragTurn = fragBlock + gap;
+    } else {
+      var columnWidth = parseFloat(cs.columnWidth);
+      fragTurn = columnWidth > 0 ? columnWidth + gap : context.pageSize;
+      fragBlock = context.axis === 'y'
+        ? bodyRect.width - pl - pr
+        : bodyRect.height - pt - pb;
+    }
+    var fragments = Math.max(1, Math.round(context.pageSize / fragTurn));
+    fragTurn = context.pageSize / fragments;
+    var rows = Math.floor((fragBlock + 0.5) / pitch);
+    if (rows < 2) return null;
+    return {
+      pitch: pitch,
+      rows: rows,
+      fragments: fragments,
+      screenRows: rows * fragments,
+      fragTurn: fragTurn,
+      // 栏内块向坐标的原点（client 坐标）：横排 = 正文框上缘，竖排单条 = 正文框右缘。
+      blockTop: bodyRect.top + pt,
+      blockRight: bodyRect.right - pr
+    };
+  },
+  // rect 所在行的全局行号（从页网格原点数起，跨栏连续）。按字形盒中心取行：行高小于字形
+  // 高时字形盒起始边会探出行框，中心不会。
+  _flowRowOf: function(context, grid, rect, scroll) {
+    var span = this.turnSpan(context.axis, rect);
+    var turn = span.start + scroll - (context.contentStart || 0);
+    var fragment = Math.max(0, Math.floor((turn + (context.columnGap || 0)) / grid.fragTurn));
+    var block;
+    if (context.axis === 'xr') {
+      block = (span.start + span.end) / 2 + scroll - (context.contentStart || 0)
+        - fragment * grid.fragTurn;
+    } else if (context.axis === 'y') {
+      block = grid.blockRight - (rect.left + rect.right) / 2;
+    } else {
+      block = (rect.top + rect.bottom) / 2 - grid.blockTop;
+    }
+    var row = Math.min(grid.rows - 1, Math.max(0, Math.floor(block / grid.pitch)));
+    return fragment * grid.rows + row;
+  },
+  _setFlowLeadRows: function(grid, leadRows) {
+    this._flowLeadRows = leadRows;
+    // 让出四分之一像素：行框整体早四分之一像素，栏底那一行不会因为亚像素取整被挤到下一栏。
+    var px = leadRows > 0 ? leadRows * grid.pitch - 0.25 : 0;
+    document.body.style.setProperty('--fushi-flow-lead', px + 'px');
+    // 页 ↔ 正文的对应关系变了：分页度量（页数 / 进度停靠点）作废。
+    this.paginationMetrics = null;
+  },
+  _dropFlowLead: function() {
+    var el = this._flowLeadEl;
+    this._flowLeadEl = null;
+    this._flowLeadRows = 0;
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    document.body.style.removeProperty('--fushi-flow-lead');
+    this.paginationMetrics = null;
+  },
+  // node 所在的最近块级盒（行内、注音、contents 这些不自成一块的一路往上）。到 body 为止回 null。
+  _flowBlockOf: function(node) {
+    var el = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+    while (el && el !== document.body) {
+      var display = window.getComputedStyle(el).display || '';
+      if (/^(block|flow-root|list-item|table|flex|grid)/.test(display)) return el;
+      el = el.parentElement;
+    }
+    return null;
+  },
+  // 前导块垫在哪个块前面：从锚字所在块往回找，第一个起点不晚于 topRow（新屏首行）的块。
+  // 它之后、新屏首行之前的行跟着一起让到上一屏屏尾，新屏正好从 topRow 那一行起。
+  _flowLeadHost: function(context, grid, anchorNode, topRow, scroll) {
+    var block = this._flowBlockOf(anchorNode);
+    for (var guard = 0; block && guard < 400; guard++) {
+      var range = document.createRange();
+      range.selectNodeContents(block);
+      var rect = range.getClientRects()[0];
+      if (rect && rect.width > 0 && rect.height > 0 &&
+          this._flowRowOf(context, grid, rect, scroll) <= topRow) {
+        return block;
+      }
+      var prev = block.previousElementSibling;
+      while (prev && prev === this._flowLeadEl) prev = prev.previousElementSibling;
+      if (prev) {
+        block = prev;
+      } else {
+        block = block.parentElement;
+        if (block === document.body || !block) return null;
+      }
+    }
+    return null;
+  },
+  // rect 塌成它的块向起始边（前导块自己可能高好几行，取行号要按它从哪一行起）。
+  _flowStartEdge: function(context, rect) {
+    if (context.axis === 'x') {
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.top };
+    }
+    return { left: rect.right, right: rect.right, top: rect.top, bottom: rect.bottom };
+  },
+  // 一步：按当前排版算出要让出几行。返回 {moved, grid, topRow, chars, gap, relocated,
+  // wrapped}（wrapped = 前导绕回了一屏）；
+  // moved = 0 表示不用挪（整段已在本屏，或锚字已在屏首、再挪就看不见它了）；gap = 句尾
+  // 超出本屏的行数（复核有没有进展用）。apply = true 时同时改前导（排版在下一次读几何时
+  // 生效）；relocated = 这一步只是把垫错位置的前导拆了，调用方重新落位后再走一步。
+  // 量不到几何回 null。调用前视口必须已在锚字所在屏或它的前一屏。
+  _flowLeadStep: function(context, span, anchorRange, apply) {
+    var anchorRect = this.getRect(anchorRange);
+    if (!anchorRect || !(anchorRect.width > 0 && anchorRect.height > 0)) return null;
+    var chars = this.audioCueChars(span);
+    var endRect = null;
+    for (var k = chars.length - 1; k >= 0 && !endRect; k--) {
+      endRect = this.audioCueCharRect(chars[k]);
+    }
+    if (!endRect) return null;
+    var grid = this._flowLineGrid(context, anchorRange.startContainer);
+    if (!grid) return null;
+    var scroll = this.getPagePosition(context);
+    var viewRow = Math.round(scroll / context.pageSize) * grid.screenRows;
+    var anchorRow = this._flowRowOf(context, grid, anchorRect, scroll);
+    var endRow = Math.max(anchorRow, this._flowRowOf(context, grid, endRect, scroll));
+    if (anchorRow < viewRow) return null;
+    // 句尾要落在屏内最后一行：屏首行 = 句尾行 − 一屏行数 + 1；但不能越过锚字所在行。
+    var topRow = Math.min(anchorRow, endRow - grid.screenRows + 1);
+    var moved = Math.max(0, topRow - viewRow);
+    var result = {
+      moved: moved, grid: grid, topRow: topRow, chars: chars,
+      gap: endRow - viewRow - grid.screenRows + 1, relocated: false, wrapped: false
+    };
+    if (!(moved > 0 && apply)) return result;
+    var el = this._flowLeadEl;
+    var anchorNode = anchorRange.startContainer;
+    if (el && el.parentNode) {
+      // 前导块必须排在新屏首行之前才挪得动整屏：往回跳到了它前面、或它落在新屏首行之后
+      // （它上面的行不会跟着动）就拆掉，下一步重垫。
+      var following = (el.compareDocumentPosition(anchorNode) & 4) !== 0; // DOCUMENT_POSITION_FOLLOWING
+      var leadRect = el.getClientRects()[0] || el.getBoundingClientRect();
+      if (!following ||
+          this._flowRowOf(context, grid, this._flowStartEdge(context, leadRect), scroll) > topRow) {
+        this._dropFlowLead();
+        result.relocated = true;
+        return result;
+      }
+    } else {
+      var host = this._flowLeadHost(context, grid, anchorNode, topRow, scroll);
+      if (!host) return null;
+      this._ensureFlowLeadStyle();
+      el = document.createElement('div');
+      el.id = 'fushi-flow-lead';
+      el.setAttribute('aria-hidden', 'true');
+      host.parentNode.insertBefore(el, host);
+      this._flowLeadEl = el;
+      this._flowLeadRows = 0;
+    }
+    var lead = ((this._flowLeadRows - moved) % grid.screenRows + grid.screenRows)
+      % grid.screenRows;
+    result.wrapped = lead > this._flowLeadRows;
+    this._setFlowLeadRows(grid, lead);
+    return result;
+  },
+  // 挪行之前按旧排版预估挪完后的跨页分界：屏首行定在 topRow 以后，句中第一个落在
+  // topRow + 一屏行数 及之后的字就是下一屏的第一个字（字的行号沿文档序单调，二分）。
+  // 动画在途时新排版还没生效，Dart 紧接着就要取分界挂句内观察，只能先给这份；落位后
+  // settle 再按真实排版量一遍换掉。整句放得下回 null。
+  _predictSplitAfterAdvance: function(context, key, span, step) {
+    var chars = step.chars;
+    var scroll = this.getPagePosition(context);
+    var limit = step.topRow + step.grid.screenRows;
+    var self = this;
+    var lo = 0;
+    var hi = chars.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      var rect = self.audioCueCharRect(chars[mid]);
+      if (!rect || self._flowRowOf(context, step.grid, rect, scroll) < limit) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo <= 0 || lo >= chars.length) return null;
+    var tail = document.createRange();
+    tail.setStart(chars[lo][0], chars[lo][1]);
+    tail.setEnd(chars[lo][0], chars[lo][1] + chars[lo][2]);
+    return { key: key, span: span, before: lo, total: chars.length, tail: tail };
+  },
+  // 锚字所在屏的滚动坐标（与 _alignRangeToPage 同一判据：起始边锚 + alignToPage）。
+  _flowAnchorScroll: function(context, anchorRange) {
+    var rect = this.getRect(anchorRange);
+    return this.alignToPage(context,
+      this.turnSpan(context.axis, rect).start + this.getPagePosition(context));
+  },
+  // 把视口带到「anchorRange 起、整句 span 止」这一段：整段在本屏就不动；否则让出最少的
+  // 行数使句尾进屏（锚字所在行至多顶到屏首）。返回 true = 动了，false = 没动，null = 量不到
+  // 行几何 / 卷页预览中 / 没开这种跟读方式（调用方走整页路径）。跨页分界（_audioCueSplit）
+  // 在这里量好，供 Dart 挂句内观察。
+  _advanceAudioCueLines: function(key, span, anchorRange) {
+    if (C.audiobookPageLineAdvance !== true) {
+      // 这种跟读方式关掉了（热更新）：前导块不再有人管，拆掉，回到不垫行的分页。
+      if (this._flowLeadEl) this._dropFlowLead();
+      return null;
+    }
+    if (!span || this._curl) return null;
+    var context = this.getScrollContext();
+    if (!(context.pageSize > 0)) return null;
+    if (!this.getRect(anchorRange)) return null;
+    if (!this._flowLineGrid(context, anchorRange.startContainer)) return null;
+    var self = this;
+    var scroll = this.getPagePosition(context);
+    var anchorScroll = this._flowAnchorScroll(context, anchorRange);
+    var screens = Math.round((anchorScroll - scroll) / context.pageSize);
+    // 锚字在视口之前、或在下一屏之后：这是「跳」不是「跟」，先瞬时落到锚字所在屏（与整页
+    // 路径相同），再看这一屏里句子放不放得下。
+    var jumped = false;
+    if (screens < 0 || screens > 1) {
+      this.registerImageLateAnchor({target: anchorRange});
+      this.setPagePosition(context, anchorScroll);
+      jumped = true;
+    }
+    var first = this._flowLeadStep(context, span, anchorRange, false);
+    if (first === null) {
+      if (!jumped) return null;
+      this._measureSplitQuietly(key, span, anchorRange);
+      return true;
+    }
+    this.registerImageLateAnchor({target: anchorRange});
+    if (first.moved <= 0) {
+      this._measureSplitQuietly(key, span, anchorRange);
+      return jumped;
+    }
+    var anchorGen = this.__imgAnchorGen;
+    var movedRows = 0;
+    var settle = function() {
+      var ctx = self.getScrollContext();
+      // 上一步之后句尾还超出本屏几行；这一步量出来没有变小 = 上一步白挪了。行距不齐（段
+      // 间距、标题）时让出一行不一定真有一行补进来，再让一行通常就够；连着三步都白挪才是
+      // 这一段挪不动（不可分割的块 / 中间隔着强制分页）：拆掉前导，落到锚字所在屏——等于
+      // 整页翻。
+      var gap = Infinity;
+      var stalls = 0;
+      var resynced = false;
+      for (var round = 0; round < 8; round++) {
+        var before = self.getPagePosition(ctx);
+        var step = self._flowLeadStep(ctx, span, anchorRange, true);
+        if (!step) {
+          // 锚字不在本屏 / 下一屏了（上一步挪过了头）：落到锚字所在屏再量一次。
+          if (resynced) break;
+          resynced = true;
+          self._setPagePositionNow(ctx, self._flowAnchorScroll(ctx, anchorRange));
+          continue;
+        }
+        if (step.moved <= 0) break;
+        if (step.relocated) {
+          gap = Infinity;
+          stalls = 0;
+          ctx = self.getScrollContext();
+          self._setPagePositionNow(ctx, self._flowAnchorScroll(ctx, anchorRange));
+          continue;
+        }
+        stalls = step.gap >= gap ? stalls + 1 : 0;
+        if (stalls >= 3) {
+          self._dropFlowLead();
+          movedRows = 0;
+          break;
+        }
+        movedRows += step.moved;
+        gap = step.gap;
+        ctx = self.getScrollContext();
+        // 前导减行：页号不变，正文往前让；绕回一屏：正文往后推了将近一屏，视口跟到下一屏。
+        // 不按锚字所在屏落位——这一步白挪时锚字还留在下一屏，跟过去就成了整页翻。
+        if (step.wrapped) self._setPagePositionNow(ctx, before + ctx.pageSize);
+      }
+      // 收尾：锚字必须在屏内（挪不动 / 轮数用完时等于整页翻到它所在屏）。
+      ctx = self.getScrollContext();
+      var landing = self._flowAnchorScroll(ctx, anchorRange);
+      if (Math.abs(landing - self.getPagePosition(ctx)) >= 1) {
+        self._setPagePositionNow(ctx, landing);
+      }
+      // 同一页号上换了内容：滚动坐标可能没变，选区 / 高亮窄条都要按新排版重来。
+      self._clearSelectionOnViewportChange(true);
+      if (window.__fushiLanes) window.__fushiLanes.repaint();
+      self._measureSplitQuietly(key, span, anchorRange);
+      return movedRows;
+    };
+    var animated = !jumped && this._audioRevealPageTurn === true &&
+      this.pageTurnEffect() !== 'none' && this.pageTurnAnimationSupported();
+    if (animated) {
+      this._audioCueSplit = this._predictSplitAfterAdvance(context, key, span, first);
+      // 只有一栏的屏挪行是正文整体平移，播「行移」；多栏 / 对开时正文跨栏回流，不是平移，淡入。
+      this.turnLinesAnimated(context, settle,
+        first.grid.fragments === 1 ? first.grid.pitch : 0);
+      this.whenPageTurnApplied(function() {
+        requestAnimationFrame(function() {
+          self._realignRevealTarget(anchorRange, anchorGen, true);
+        });
+      });
+    } else {
+      this.finishPageTurnAnimation();
+      settle();
+      window.fushiBridge.emit('onReaderScroll');
+      requestAnimationFrame(function() {
+        self._realignRevealTarget(anchorRange, anchorGen, false);
+      });
+    }
+    return true;
+  },
+  _measureSplitQuietly: function(key, span, anchorRange) {
+    try {
+      this._audioCueSplit = this._measureAudioCueSplit(key, span, anchorRange);
+    } catch (e) {
+      this._audioCueSplit = null;
+    }
   },
   // 以 anchorRange 的起始边所在页为落点页，量整句 span 在落点页之后的第一个字。
   // 返回 {key, span, before, total, tail}：before = 落点页及之前的可数字数，tail = 下一页
@@ -110,14 +476,13 @@ window.fushiReader = Object.assign({
     var tail = split.tail;
     this._audioTail = { key: key, range: tail };
     this._audioCueSplit = null;
-    try {
-      this._audioCueSplit = this._measureAudioCueSplit(key, split.span, tail);
-    } catch (e) {
-      this._audioCueSplit = null;
-    }
     this._audioRevealPageTurn = true;
     try {
-      this.scrollToRange(tail.cloneRange());
+      // 「按行推进」：后半截也只让出装得下它的行数（一屏装不下的长句每到页边挪一屏以内）。
+      if (this._advanceAudioCueLines(key, split.span, tail.cloneRange()) === null) {
+        this._measureSplitQuietly(key, split.span, tail);
+        this.scrollToRange(tail.cloneRange());
+      }
     } finally {
       this._audioRevealPageTurn = false;
     }

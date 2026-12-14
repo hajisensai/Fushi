@@ -10,8 +10,20 @@ import 'package:fushi_audio/fushi_audio.dart';
 ///   最后一个字就翻到下一页——仍是整页，页码 / 恢复位置 / 翻页动效不受影响。
 /// * [kAudiobookPageSplitNextSentence]：旧行为，翻页只看句首在哪一页，跨页句的后半截
 ///   要等下一句开始才看得见。
+/// * [kAudiobookPageSplitLineAdvance]（「按行推进」，拍板 WAOxWX1qp3，#3300 后续）：
+///   当前句没有整句落在本页时不翻整页，只让出装得下这句的那几行——页首几行退到上一页
+///   页尾，下一页开头几行补进本页页尾，视口仍停在整页上（分页 shell 的
+///   `_advanceAudioCueLines`：挪的是正文流相对页网格的起点，页网格不动）。一屏装不下的
+///   长句剩下的部分仍按「读到页边」的时刻推进。经 `C.audiobookPageLineAdvance` 下发。
 const String kAudiobookPageSplitPageEdge = 'page_edge';
 const String kAudiobookPageSplitNextSentence = 'next_sentence';
+const String kAudiobookPageSplitLineAdvance = 'line_advance';
+
+/// 分页「跨页句子」偏好值 [style] 是否要量句内的跨页分界、到点推进（「读到页边就翻」与
+/// 「按行推进」都要；「等下一句再翻」不要）。
+bool audiobookPageSplitWatchesCueEdge(String style) =>
+    style == kAudiobookPageSplitPageEdge ||
+    style == kAudiobookPageSplitLineAdvance;
 
 /// 连续模式「跟随滚动」（偏好 `audiobook_scroll_follow`）：
 /// * [kAudiobookScrollFollowLineAlign]（方案 B，默认，kadoki 的做法）：整句在屏内就不动；

@@ -4280,6 +4280,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _cssThemeSignature = _readerThemeSignature();
     return ReaderContentStyles.css(
       settings: _settings!,
+      // 有声书「按行推进」要正文按行填页（段落可跨页），只在分页模式下发。
+      paginatedLineFlow:
+          _settings!.viewMode == ReaderViewMode.paginated &&
+          _audiobookPageLineAdvance,
       // CSS 的 `_themeColors` 对预设 key 用写死纸色、忽略 customBg：预设明暗与 app
       // 不符（[readerPresetFor] 返回 null）时不能再把预设 key 传进去，否则 Dart 侧
       // 已回落到派生深色、正文却仍是浅纸。走 default 分支吃 customBg/customFg。

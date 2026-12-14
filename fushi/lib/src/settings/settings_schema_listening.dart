@@ -166,6 +166,11 @@ SettingsDestination buildListeningDestination() {
                 label: t.audiobook_page_split_page_edge,
                 tooltip: t.audiobook_page_split_page_edge,
               ),
+              SettingsSegmentOption<String>(
+                value: kAudiobookPageSplitLineAdvance,
+                label: t.audiobook_page_split_line_advance,
+                tooltip: t.audiobook_page_split_line_advance,
+              ),
             ],
             selected: (SettingsContext c) =>
                 c.readerSource.audiobookPageSplitFollow,

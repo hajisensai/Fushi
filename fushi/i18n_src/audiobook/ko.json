@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "일시정지",
   "audiobook_page_end_title": "페이지 끝에서 오디오",
   "audiobook_page_split_hint": "오디오 따라가기가 켜져 있을 때 적용됩니다. 문장이 두 페이지에 걸쳐 나뉘면 언제 페이지를 넘길지 정합니다.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "다음 문장까지 대기",
   "audiobook_page_split_page_edge": "페이지 끝에서 넘기기",
   "audiobook_page_split_title": "페이지에 걸쳐 나뉜 문장",
