@@ -70,6 +70,10 @@ flutter build apk --release --target-platform android-arm64 --split-per-abi
 
 升级 Slang 后若类结构不匹配，生成会报错。同步核对 `test/tools/i18n_literal_table_test.dart` 中的转义、语言差异和各表长度检查。实测用 17 种语言的 16,438 个键对照 Slang 原始代码，展开常量表后 279,446 项的方法签名和返回表达式全部吻合。其中 14,213 个固定文案键、2,151 个带参数的键共享代码，74 个键仍有独立实现。
 
+生成时统计共享键数占基类 String 成员数的比例，低于 90% 直接抛错（实测 99.5%），Slang 输出格式漂移不会悄悄退化回 14 GB 级的编译内存。测试从 `strings.g.dart` 的语法树读表长与下标，不用正则抠源码。
+
+**未验证（待实测）**：Release 的 AOT 体积与 tree-shaking（slang.yaml 已关 flat_map，原本未用到的 getter 可被摇掉；每种语言一张 const 表后全部文案都保留，需对比 Android arm64 与 iOS App.framework 体积）、Windows release gen_snapshot 能否通过（BUG-1589 前科：巨型生成代码致 SSA 构建爆栈）。另外 16GiB Mac 分析 `collection_episode_slot.dart` 仍可能撞 13GiB 上限：本 PR 只缓解；根本方案是按域拆翻译类或自研生成器取代 Slang，需另行拍板。
+
 2026-12-14 在 Windows 上用同一 Flutter SDK 的前端编译器做两组对照。每个版本独立冷编译三次，由 `heavy.dart` 记录峰值和运行时间，表中为中位数。每个入口都遍历 `AppLocale.values`，第一组只读 `action_exit`，第二组还调用 `activity_days_ago(n: 2)`。各组内比较，统计仅覆盖入口和翻译模块。
 
 | 对照 | 生成文件（字节） | 峰值（MiB） | 运行（秒） |

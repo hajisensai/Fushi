@@ -2,10 +2,14 @@
 // tests-for-changes: fushi/slang.yaml
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart' show parseString;
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:fushi/i18n/strings.g.dart' show AppLocale;
 import 'package:test/test.dart';
 
 import '../../tool/gen_i18n.dart' show compactLocaleLiterals;
+import '../../tool/i18n_source.dart' show I18nSource;
+import '../helpers/dart_decl_ast.dart' show nodesOf;
 
 const String _source = r"""/// Locales: 2
 class _StringsEn implements BaseTranslations<AppLocale, _StringsEn> {
@@ -115,17 +119,46 @@ void main() {
   test(
     'localized parameters preserve order, spelling and object conversion',
     () {
-      expect(AppLocale.en.translations.activity_days_ago(n: 7), '7 d ago');
-      expect(AppLocale.ja.translations.activity_days_ago(n: 7), '7日前');
+      // Expected values come from the i18n source, not from hard-coded copy.
+      final I18nSource source = I18nSource('.');
+      String fill(String locale, String key, Map<String, Object> args) {
+        String text = source.readLocale(locale)[key]!;
+        args.forEach((String name, Object value) {
+          text = text
+              .replaceAll('\${$name}', value.toString())
+              .replaceAll('\$$name', value.toString());
+        });
+        return text;
+      }
+
+      expect(
+        AppLocale.en.translations.activity_days_ago(n: 7),
+        fill('en', 'activity_days_ago', <String, Object>{'n': 7}),
+      );
+      expect(
+        AppLocale.ja.translations.activity_days_ago(n: 7),
+        fill('ja', 'activity_days_ago', <String, Object>{'n': 7}),
+      );
       expect(
         AppLocale.zhCn.translations.adaptation_progress_anchor(
           episode: 4,
           position: '02:19',
         ),
-        '第 4 集 ≈ 02:19',
+        fill('zh-CN', 'adaptation_progress_anchor', <String, Object>{
+          'episode': 4,
+          'position': '02:19',
+        }),
       );
     },
   );
+
+  test('a format drift that shares too few keys fails generation', () {
+    expect(
+      () => compactLocaleLiterals(_source, minSharedRatio: 0.9),
+      throwsStateError,
+    );
+    expect(() => compactLocaleLiterals(_source), returnsNormally);
+  });
 
   test('inconsistent locale layout or duplicate key fails generation', () {
     expect(
@@ -151,27 +184,32 @@ void main() {
   test(
     'the installed generator emits one table per locale with shared accessors',
     () {
-      final String text = File('lib/i18n/strings.g.dart').readAsStringSync();
-      final int locales = int.parse(
-        RegExp(r'/// Locales: (\d+)').firstMatch(text)![1]!,
-      );
-      expect('get _literalTable =>'.allMatches(text).length, locales);
-      final List<int> slots = RegExp(
-        r'_literalTable\[(\d+)\](?:;|\})',
-      ).allMatches(text).map((RegExpMatch m) => int.parse(m[1]!)).toList();
-      expect(slots, isNotEmpty);
-      final Iterable<RegExpMatch> rows = RegExp(
-        r'get _literalTable => const <String>\[\r?\n(.*?)\r?\n  \];',
-        dotAll: true,
-      ).allMatches(text);
-      expect(rows.length, locales);
-      for (final RegExpMatch row in rows) {
-        expect(row[1]!.split('\n').length, slots.length);
+      final CompilationUnit unit = parseString(
+        content: File('lib/i18n/strings.g.dart').readAsStringSync(),
+        throwIfDiagnostics: false,
+      ).unit;
+      final List<int> tableLengths = <int>[];
+      final Set<int> slots = <int>{};
+      for (final MethodDeclaration m in nodesOf<MethodDeclaration>(unit)) {
+        if (m.isGetter && m.name.lexeme == '_literalTable') {
+          final Expression body = (m.body as ExpressionFunctionBody).expression;
+          tableLengths.add((body as ListLiteral).elements.length);
+        }
       }
+      for (final IndexExpression e in nodesOf<IndexExpression>(unit)) {
+        final Expression? target = e.target;
+        if (target is SimpleIdentifier && target.name == '_literalTable') {
+          slots.add((e.index as IntegerLiteral).value!);
+        }
+      }
+      expect(tableLengths.length, AppLocale.values.length);
+      expect(tableLengths.toSet().length, 1, reason: 'one length for all');
+      expect(slots, isNotEmpty);
       expect(
         slots,
         orderedEquals(List<int>.generate(slots.length, (int i) => i)),
       );
+      expect(tableLengths.first, slots.length);
     },
   );
 }

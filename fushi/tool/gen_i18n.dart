@@ -106,7 +106,9 @@ Future<void> _generateIfStale(
     stderr.writeln('gen_i18n: slang reported success but wrote no $_output');
     exit(1);
   }
-  output.writeAsStringSync(compactLocaleLiterals(output.readAsStringSync()));
+  output.writeAsStringSync(
+    compactLocaleLiterals(output.readAsStringSync(), minSharedRatio: 0.9),
+  );
   await _run(dart, <String>['format', _output], app);
   stamp.parent.createSync(recursive: true);
   stamp.writeAsStringSync(
@@ -174,7 +176,13 @@ final RegExp _token = RegExp(r'\\.|(\$\{(\w+)\})');
 /// inherited getters or methods. Unsupported forms (links, fallbacks,
 /// complex expressions, differing signatures) keep their implementations.
 /// Use the generated Dart tokens verbatim. No runtime template parsing.
-String compactLocaleLiterals(String source) {
+///
+/// [minSharedRatio] is the floor of shared keys over the base class's String
+/// members. A Slang output format drift makes the regexes silently match
+/// fewer members while generation still succeeds, and the compile memory is
+/// back at the 14 GB level; below the floor that throws instead. Measured:
+/// 16,365 of 16,438 (99.5%).
+String compactLocaleLiterals(String source, {double minSharedRatio = 0}) {
   final RegExp roots = RegExp(
     r'^class (_Strings\w+) (?:implements BaseTranslations<[^>\r\n]+>|extends (_Strings\w+)) \{$',
     multiLine: true,
@@ -207,8 +215,9 @@ String compactLocaleLiterals(String source) {
     final Map<String, String> row = <String, String>{};
     for (final RegExpMatch m in literal.allMatches(body)) {
       final String signature = m[1] ?? m[3]!;
-      if (row.containsKey(signature))
+      if (row.containsKey(signature)) {
         throw StateError('Duplicate translation $signature');
+      }
       row[signature] = m[2] ?? m[4]!;
     }
     translations.add(row);
@@ -242,6 +251,17 @@ String compactLocaleLiterals(String source) {
       shared[signature] = result.$1;
       next = result.$2;
     }
+  }
+  final int total = RegExp(
+    r'^[ \t]+String (?:get )?\w+',
+    multiLine: true,
+  ).allMatches(bodies.first).length;
+  if (shared.length < total * minSharedRatio) {
+    throw StateError(
+      'Only ${shared.length} of $total Slang translations were shared '
+      '(floor ${(minSharedRatio * 100).round()}%). The Slang output format '
+      'probably changed; update compactLocaleLiterals.',
+    );
   }
   final StringBuffer out = StringBuffer();
   int start = 0;
