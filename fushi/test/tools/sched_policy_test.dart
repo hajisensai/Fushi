@@ -2051,9 +2051,8 @@ void main() {
       expect(schedKindSpeculates(SchedJobKind.build), isTrue);
     });
 
-    test('a copy goes where placement would put it, by cost, and only for '
-        'a gain in time there: no copy on a dearer node placement would '
-        'not pick', () {
+    test('a copy goes to the cheapest slot that gains enough time: a node '
+        'with no gain never hides one that has', () {
       List<SchedPlacement> place({
         required double local,
         required double other,
@@ -2081,9 +2080,10 @@ void main() {
       );
       // 150 s on the other remote, 2 x 150 s here: the remote, 150 s early.
       expect(place(local: 0.5, other: 0.5).single.node, 'other');
-      // 300 s on the other remote costs less than 2 x 200 s here and gains
-      // nothing: no copy, not one here.
-      expect(place(local: 2 / 3, other: 1), isEmpty);
+      // 300 s on the other remote costs less than 2 x 200 s here but gains
+      // nothing, so it is no candidate: the copy goes here (100 s early),
+      // as it would with the other remote gone.
+      expect(place(local: 2 / 3, other: 1).single.node, kSchedLocalNode);
       // 2 x 30 s here costs less than 300 s there, and ends 270 s early.
       expect(place(local: 0.1, other: 1).single.node, kSchedLocalNode);
     });

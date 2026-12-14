@@ -1248,6 +1248,14 @@ class _Round {
         final _Slot? slot = _slotFor(s.job, n, runs, reservedOn(n, s), commit);
         if (slot == null) continue;
         final int est = _estMs(weight, n, slot.slot, commit);
+        // A copy exists for the time it saves: a slot that would not finish
+        // it kSchedSpeculateGainMs earlier is no candidate, so an idle node
+        // with no gain cannot hide one that has (adding a candidate never
+        // makes the outcome worse).
+        if (world.nowUs + est * 1000 >
+            schedExpectedEndUs(r, world.nowUs) - kSchedSpeculateGainMs * 1000) {
+          continue;
+        }
         if (wantedByOthers(s, n)) continue;
         final _Choice c = _Choice(
           node: n,
@@ -1258,15 +1266,9 @@ class _Round {
         );
         if (top == null || _better(c, top)) top = c;
       }
-      // The destination first, by cost like any placement, then the gain,
-      // in time: where the cheapest free slot gains too little there is no
-      // copy -- not one on a dearer node that placement would not pick.
-      if (top != null &&
-          world.nowUs + top.estMs * 1000 <=
-              schedExpectedEndUs(r, world.nowUs) -
-                  kSchedSpeculateGainMs * 1000) {
-        out.add(start(s, top, r.task));
-      }
+      // Among the slots that gain enough, the cheapest by cost like any
+      // placement.
+      if (top != null) out.add(start(s, top, r.task));
     }
   }
 }
