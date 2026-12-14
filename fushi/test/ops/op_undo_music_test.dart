@@ -110,8 +110,9 @@ void main() {
   }
 
   Future<OpUndoStatus> undo(OpInvocation invocation) async {
+    // 持久化进操作记录的是带字段范围键的那一份（`storagePayload`）。
     final Map<String, Object?> payload =
-        jsonDecode(jsonEncode(invocation.undo!.payload))
+        jsonDecode(jsonEncode(invocation.undo!.storagePayload))
             as Map<String, Object?>;
     return (await catalog[invocation.op.id]!.undo!.revert(payload)).status;
   }

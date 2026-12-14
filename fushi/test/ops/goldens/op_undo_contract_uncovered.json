@@ -13,8 +13,6 @@
   "library.bookmark.add",
   "library.changes.apply",
   "library.collection.sort",
-  "library.collection.tag",
-  "library.collection.untag",
   "library.curate.links.infer",
   "library.curate.links.music",
   "library.curate.run",

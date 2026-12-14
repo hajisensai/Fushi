@@ -911,6 +911,10 @@ OpUndo _subtitleFileUndo() => opCustomUndo(
   describe: (Map<String, Object?> p) =>
       p['path'] == null ? 'no subtitle written' : opUndoDisplay(p['path']),
   ownedFields: const <String>{'installedPath'},
+  affectedFields: opUndoFieldsWhen(
+    (Map<String, Object?> p) => p['path'] != null,
+    const <String>{'installedPath'},
+  ),
   restore: ConditionalRestore((
     Map<String, Object?> payload,
     Set<String> ownedFields,
@@ -919,7 +923,7 @@ OpUndo _subtitleFileUndo() => opCustomUndo(
       return const OpUndoOutcome.superseded();
     }
     final String? path = payload['path'] as String?;
-    if (path == null) return const OpUndoOutcome.done();
+    if (path == null) return const OpUndoOutcome.failed('撤销记录里没有字幕路径');
     final int startedAt = (payload['startedAt'] as num?)?.toInt() ?? 0;
     final Object? stamp = payload['stamp'];
     if (stamp is! String ||
@@ -1164,6 +1168,10 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
           <String, Object?>{'jobId': _map(result)['jobId']?.toString()},
       describe: (Map<String, Object?> p) => 'subtitle fill ${p['jobId']}',
       ownedFields: _subtitleFillFields,
+      affectedFields: opUndoFieldsWhen(
+        (Map<String, Object?> p) => p['jobId'] != null,
+        _subtitleFillFields,
+      ),
       restore: ConditionalRestore((
         Map<String, Object?> payload,
         Set<String> ownedFields,
@@ -1172,7 +1180,7 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
           return const OpUndoOutcome.superseded();
         }
         final String? jobId = payload['jobId']?.toString();
-        if (jobId == null) return const OpUndoOutcome.done();
+        if (jobId == null) return const OpUndoOutcome.failed('撤销记录里没有任务 id');
         final int undone = await librarySubtitleFillController(
           kit.context.appModel,
         ).undo(jobId);

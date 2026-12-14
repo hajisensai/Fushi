@@ -115,6 +115,11 @@ List<OpDescription> describeDictionaryOps(OpDescribeKit kit) => <OpDescription>[
     ],
     undo: opCustomUndo(
       ownedFields: const <String>{'name', 'revision'},
+      // 一本都没导进去：没有可撤销的。
+      affectedFields: opUndoFieldsWhen(
+        (Map<String, Object?> p) => _stringList(p['names']).isNotEmpty,
+        const <String>{'name', 'revision'},
+      ),
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
           <String, Object?>{
             'names': _stringList(result is Map ? result['added'] : null),

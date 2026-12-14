@@ -33,6 +33,11 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
         },
     describe: (Map<String, Object?> p) => '${p['renamed'] ?? 0} file(s)',
     ownedFields: _organizePathFields,
+    // 什么都没搬成（全是 unchanged / 被挡下）：凭据里没有计划，没有可撤销的。
+    affectedFields: opUndoFieldsWhen(
+      (Map<String, Object?> p) => p['plan'] != null,
+      _organizePathFields,
+    ),
     restore: ConditionalRestore((
       Map<String, Object?> payload,
       Set<String> ownedFields,
@@ -43,8 +48,7 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
       final VideoFilenameOrganizePlan? plan = videoOrganizePlanFromJson(
         payload['plan'],
       );
-      // 什么都没搬成（全是 unchanged / 被挡下）：没有可撤销的。
-      if (plan == null) return const OpUndoOutcome.done();
+      if (plan == null) return const OpUndoOutcome.failed('撤销记录里的搬移计划读不懂');
       if (!await videoOrganizeUndoStillApplies(plan)) {
         return const OpUndoOutcome.superseded('这些文件之后又被挪过，不再搬回');
       }
@@ -437,6 +441,11 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
           return '${items is List ? items.length : 0} file(s)';
         },
         ownedFields: _regroupFields,
+        // 什么都没挪（全是 unchanged / 用户亲手放的成员）：没有可撤销的。
+        affectedFields: opUndoFieldsWhen(
+          (Map<String, Object?> p) => p['previous'] != null,
+          _regroupFields,
+        ),
         restore: ConditionalRestore((
           Map<String, Object?> payload,
           Set<String> ownedFields,
@@ -444,8 +453,6 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
           if (!ownedFields.containsAll(_regroupFields)) {
             return const OpUndoOutcome.superseded();
           }
-          // 什么都没挪（全是 unchanged / 用户亲手放的成员）：没有可撤销的。
-          if (payload['previous'] == null) return const OpUndoOutcome.done();
           final VideoRegroupRevert r = await revertVideoRegroup(
             kit.context.appModel.database,
             payload['previous'],

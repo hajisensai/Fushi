@@ -780,6 +780,10 @@ List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
       ],
       undo: opCustomUndo(
         ownedFields: mangaPackageFields,
+        affectedFields: opUndoFieldsWhen(
+          (Map<String, Object?> p) => p['runId'] != null,
+          mangaPackageFields,
+        ),
         payloadOf:
             (CtlCall call, Map<String, Object?> before, Object? result) =>
                 <String, Object?>{
@@ -797,7 +801,7 @@ List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
             return const OpUndoOutcome.failed('导入包的撤销范围不完整');
           }
           final Object? runId = payload['runId'];
-          if (runId == null) return const OpUndoOutcome.done();
+          if (runId == null) return const OpUndoOutcome.failed('撤销记录里没有任务 id');
           final MangaAudioPackageTask? task = deps.packageTasks().byId(
             '$runId',
           );

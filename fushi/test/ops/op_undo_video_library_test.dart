@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/collections/remote_series_overlay.dart'
+    show VirtualCollectionRegistry;
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
@@ -482,6 +484,82 @@ void main() {
       );
     });
 
+    test('虚拟合集（负 id 的媒体服务器剧名分组）不在操作面的 id 空间里：写入前拒绝、不物化；'
+        '凭据里记着负 id 的旧记录 → superseded，一行不写', () async {
+      await seedVideo('video/a');
+      final VirtualCollectionRegistry registry =
+          VirtualCollectionRegistry.instance..attachDatabase(() => db);
+      final MediaCollectionRow virtual = registry.rowFor('某部剧', 'collection');
+      expect(virtual.id, isNegative);
+      // 库层认得这个负 id（写入口会先物化成真合集再写）：操作面不拦就会走到那里。
+      expect(await db.getMediaCollectionById(virtual.id), virtual);
+
+      Future<void> expectRefused(String op, Map<String, Object?> args) async {
+        await expectLater(
+          run(op, <String, Object?>{'id': '${virtual.id}', ...args}),
+          throwsA(
+            isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
+          ),
+          reason: op,
+        );
+      }
+
+      const Map<String, Object?> keys = <String, Object?>{
+        'keys': <String>['video:video/a'],
+      };
+      await expectRefused('library.collection.remove-members', keys);
+      await expectRefused('library.collection.add', keys);
+      await expectRefused('library.collection.order', keys);
+      await expectRefused('library.collection.rename', <String, Object?>{
+        'name': '改名',
+      });
+      await expectRefused('library.collection.tag', <String, Object?>{
+        'tags': <String>['fav'],
+        'create': true,
+      });
+      expect(await db.getAllMediaCollections(), isEmpty);
+      expect(registry.materializedIdOf(virtual.id), isNull);
+      expect(await db.getAllTags(), isEmpty);
+
+      // 旧版本放进来过负 id：那一代的凭据（develop 形状）指不到任何确定的合集。
+      for (final (String op, Map<String, Object?> legacy)
+          in <(String, Map<String, Object?>)>[
+            (
+              'library.collection.remove-members',
+              <String, Object?>{
+                'order': <String>['video:video/a'],
+                'manualOrder': false,
+                'id': '${virtual.id}',
+                'removed': <String>['video:video/a'],
+                'collectionDeleted': false,
+              },
+            ),
+            (
+              'library.collection.add',
+              <String, Object?>{
+                'id': '${virtual.id}',
+                'added': <String>['video:video/a'],
+              },
+            ),
+            (
+              'library.collection.rename',
+              <String, Object?>{
+                'params': <String, Object?>{'id': '${virtual.id}'},
+                'old': '旧名',
+                'new': '某部剧',
+              },
+            ),
+          ]) {
+        expect(
+          (await catalog[op]!.undo!.revert(legacy)).status,
+          OpUndoStatus.superseded,
+          reason: op,
+        );
+      }
+      expect(await db.getAllMediaCollections(), isEmpty);
+      expect(registry.materializedIdOf(virtual.id), isNull);
+    });
+
     test('用户移出批量新增中的一项后，撤销不会只删除剩下的成员', () async {
       for (final String uid in <String>['video/a', 'video/b', 'video/c']) {
         await seedVideo(uid);
@@ -864,6 +942,62 @@ void main() {
       );
       expect(await undo(tagged), OpUndoStatus.superseded);
       expect(await db.countBooksForTag(replacement), 1);
+    });
+
+    test('合集打标签（顺手新建）→ 撤销摘掉并删掉新建的标签；摘标签 → 撤销打回；'
+        '之后被别处摘掉 / 打回 → superseded', () async {
+      final int id = await db.createMediaCollection('季');
+      final int keep = await db.createTag('已有', 0xFF000000);
+      Future<List<int>> tagIds() async => <int>[
+        for (final BookTagRow t in await db.getTagsForCollection(id)) t.id,
+      ];
+
+      final OpInvocation tagged = await run(
+        'library.collection.tag',
+        <String, Object?>{
+          'id': '$id',
+          'tags': <String>['已有', '新标签'],
+          'create': true,
+        },
+      );
+      expect(await tagIds(), hasLength(2));
+      expect(await undo(tagged), OpUndoStatus.done);
+      expect(await tagIds(), isEmpty);
+      expect((await db.getAllTags()).map((BookTagRow t) => t.id), <int>[keep]);
+
+      // 打上之后被别处摘掉了：没有属于这次操作的改动可撤。
+      final OpInvocation again = await run(
+        'library.collection.tag',
+        <String, Object?>{
+          'id': '$id',
+          'tags': <String>['已有'],
+        },
+      );
+      await db.removeTagFromCollection(id, keep);
+      expect(await undo(again), OpUndoStatus.superseded);
+      expect(await tagIds(), isEmpty);
+
+      await db.addTagToCollection(id, keep);
+      final Map<String, Object?> untag = <String, Object?>{
+        'id': '$id',
+        'tags': <String>['已有'],
+      };
+      final OpInvocation untagged = await run(
+        'library.collection.untag',
+        untag,
+      );
+      expect(await tagIds(), isEmpty);
+      expect(await undo(untagged), OpUndoStatus.done);
+      expect(await tagIds(), <int>[keep]);
+
+      // 摘掉之后又被别处打回：现状已经是「打着」，撤销不再重复写。
+      final OpInvocation untaggedAgain = await run(
+        'library.collection.untag',
+        untag,
+      );
+      await db.addTagToCollection(id, keep);
+      expect(await undo(untaggedAgain), OpUndoStatus.superseded);
+      expect(await tagIds(), <int>[keep]);
     });
 
     test('打标签（顺手新建）→ 撤销摘掉并删掉新建的标签；摘标签 → 撤销打回', () async {

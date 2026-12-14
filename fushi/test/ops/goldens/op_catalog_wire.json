@@ -7199,7 +7199,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7216,7 +7216,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7244,7 +7244,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7270,7 +7270,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "path": {
             "type": "string",
@@ -7350,7 +7350,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           }
@@ -7361,7 +7361,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           }
         },
         "required": [
@@ -7409,7 +7409,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7426,7 +7426,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7454,7 +7454,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7471,7 +7471,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           }
         },
         "required": [
@@ -7492,7 +7492,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7509,7 +7509,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7538,7 +7538,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7555,7 +7555,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "name": {
             "type": "string",
@@ -7581,7 +7581,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7608,7 +7608,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "by": {
             "type": "string",
@@ -7643,7 +7643,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7665,7 +7665,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "tags": {
             "type": "array",
@@ -7698,7 +7698,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7715,7 +7715,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "tags": {
             "type": "array",
@@ -19419,7 +19419,7 @@
     "video.discovery.acquire": {
       "describe": {
         "id": "video.discovery.acquire",
-        "summary": "Queue a resource for download into a managed video source. Returns the download job id (track with the downloads ops). Errors use the same codes as the downloads ops: 409 action_required when the download backend needs setup, 409 conflict when it is already queued. Undo cancels the job.",
+        "summary": "Queue a resource for download into a managed video source. Returns the download job id (track with the downloads ops). Errors use the same codes as the downloads ops: 409 action_required when the download backend needs setup, 409 conflict when it is already queued. Undo cancels the job and deletes its partial data (a finished download is kept).",
         "method": "POST",
         "path": "/api/admin/video/discovery/acquire",
         "risk": "write",

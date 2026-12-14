@@ -68,7 +68,9 @@ const String _goldenPath = 'test/ops/goldens/op_undo_legacy_payload.json';
 /// - `superseded` / `failed`：没进后端就判了，什么都没写；
 /// - `backend`：进了这个操作的存储后端——之后写不写由后端的条件比较决定（见下面的
 ///   说明）；
-/// - `error`：读载荷时就抛了（类型不对等），操作记录页把它报成撤销失败，什么都没写。
+/// - `error:type` / `error:format`：读载荷时就抛了（字段类型不对 / 不是数字等），操作
+///   记录页把它报成撤销失败，什么都没写。只认这两种「载荷读不懂」的异常；别的异常
+///   不是合法结论，原样抛出让用例红（不拿一个兜底把实现里的错记成「拒绝」）。
 Future<String> _verdict(OpUndo undo, Map<String, Object?> payload) async {
   try {
     final OpUndoOutcome outcome = await undo.revert(
@@ -77,10 +79,21 @@ Future<String> _verdict(OpUndo undo, Map<String, Object?> payload) async {
     return outcome.status.name;
   } on _ReachedBackend {
     return 'backend';
-  } on Object {
-    return 'error';
+  } on TypeError {
+    return 'error:type';
+  } on FormatException {
+    return 'error:format';
   }
 }
+
+/// 允许的结论（见 [_verdict]）。`done` / `partial` 不在里面。
+const Set<String> _allowedVerdicts = <String>{
+  'superseded',
+  'failed',
+  'backend',
+  'error:type',
+  'error:format',
+};
 
 void main() {
   /// 结论（拍板 pr5159a，2026-12-14）：
@@ -109,6 +122,7 @@ void main() {
     );
     final Map<String, Map<String, String>> table =
         <String, Map<String, String>>{};
+    final List<String> violations = <String>[];
     final List<FushiOp> undoable = <FushiOp>[
       for (final FushiOp op in catalog.ops)
         if (op.undo != null) op,
@@ -118,18 +132,29 @@ void main() {
       final Map<String, String> row = <String, String>{};
       for (final MapEntry<String, Map<String, Object?>> family
           in _legacyFamilies.entries) {
-        final String verdict = await _verdict(op.undo!, family.value);
-        expect(
-          verdict,
-          isIn(const <String>['superseded', 'failed', 'backend', 'error']),
-          reason:
-              '${op.id} 把升级前的 ${family.key} 载荷在没看现状的情况下判成了 '
-              '$verdict：旧记录没有写入凭据，只能拒绝或交后端的条件比较',
-        );
+        String verdict;
+        try {
+          verdict = await _verdict(op.undo!, family.value);
+        } on Object catch (error) {
+          // 不属于「载荷读不懂」的异常不是合法结论：记进违规清单，一次跑完全表。
+          verdict = 'threw ${error.runtimeType}: $error';
+        }
+        if (!_allowedVerdicts.contains(verdict)) {
+          violations.add('${op.id} × ${family.key} → $verdict');
+        }
         row[family.key] = verdict;
       }
       table[op.id] = row;
     }
+    expect(
+      violations,
+      isEmpty,
+      reason:
+          '这些操作把升级前的载荷在没看现状的情况下判成了已撤销 / 部分撤销：旧记录没有'
+          '写入凭据，只能拒绝或交后端的条件比较。「这次什么都没改」要由记账时冻结的字段'
+          '范围证明（OpUndo.affectedFields 回空集，由 OpUndo.revert 统一判），不在 '
+          'restore 里凭载荷缺某个键就回 done：\n${violations.join('\n')}',
+    );
 
     final File file = File(_goldenPath);
     final String actual =
