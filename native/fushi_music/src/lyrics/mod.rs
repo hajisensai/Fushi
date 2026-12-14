@@ -44,7 +44,7 @@ use model::*;
 /// 7：接口十六进制密文认旧接口 XML 的 CDATA 包装（`<content><![CDATA[hex]]></content>`）。
 /// 8：TTML 读 `<div itunes:song-part>` 段落标注（线格式 flags bit3 + 尾部段落表）。
 /// 9：LRC / 纯文本正文里的「漢字(かな)」内联读音挂成音节 ruby（[inline_ruby]）。
-pub const PARSER_VERSION: u32 = 9;
+pub const PARSER_VERSION: u32 = 10;
 
 /// 按格式提示（扩展名或格式名，大小写不敏感，可空）+ 内容嗅探解析。`duration_ms` 是曲长
 /// （补最后一行终点），未知传 None。
