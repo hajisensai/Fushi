@@ -344,7 +344,6 @@ void main() {
     test('lines not in the ledger or no longer in the plan are ignored', () {
       final TtsBackfillPlan plan = planTtsBackfill(
         cast: TtsCast(),
-        roster: kTtsNoSeriesRoster,
         ledger: ledgerWith(<String, List<String?>>{
           '9:0': <String?>['d'],
         }),
