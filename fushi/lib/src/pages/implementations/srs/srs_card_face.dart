@@ -2240,6 +2240,7 @@ class SrsCardFaceDocumentInputs {
         labels.frequency == other.labels.frequency &&
         labels.source == other.labels.source &&
         labels.showMore == other.labels.showMore &&
+        labels.showHint == other.labels.showHint &&
         theme == other.theme;
   }
 
@@ -2364,6 +2365,7 @@ SrsCardLabels srsCardLabels() => SrsCardLabels(
   frequency: t.srs_card_label_frequency,
   source: t.srs_card_label_source,
   showMore: t.srs_card_label_show_more,
+  showHint: t.srs_card_label_show_hint,
 );
 
 /// WebView 卡面。保留同一个平台视图、外壳页只加载一次；换卡 / 翻面 / 换主题经

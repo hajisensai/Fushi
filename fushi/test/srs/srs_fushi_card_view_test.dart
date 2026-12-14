@@ -1157,6 +1157,77 @@ void main() {
       expect(shown, isNot(contains('キャッチ')));
       expect(shown, contains('［…］'));
     });
+
+    testWidgets('挖空卡：正面只有挖空的例句（多处 <b> 都挖掉），不露出目标词、没有发音键', (
+      WidgetTester tester,
+    ) async {
+      await pump(
+        tester,
+        answer: false,
+        fields: card('IsClozeCard', <String, String>{
+          'Term': 'キャッチ',
+          'Sentence': '<b>キャッチ</b>して、また<b>キャッチ</b>。',
+          'SentenceAudio': '[sound:s.mp3]',
+          'Hint': '',
+        }),
+      );
+      final SrsRubyText text = tester.widget<SrsRubyText>(
+        find.byKey(const ValueKey<String>('srs-fushi-front-masked')),
+      );
+      final String shown = text.segments.map((SrsInline x) => x.text).join();
+      expect(shown, isNot(contains('キャッチ')));
+      expect('［…］'.allMatches(shown), hasLength(2));
+      expect(text.lookup, isFalse, reason: '挖掉的就是答案，不取词');
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-front-audio')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-front-term')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('挖空卡：提示默认折叠，Enter（焦点确认）揭示；其它卡型提示照常显示', (
+      WidgetTester tester,
+    ) async {
+      const ValueKey<String> hint = ValueKey<String>('srs-fushi-front-hint');
+      const ValueKey<String> folded = ValueKey<String>(
+        'srs-fushi-front-hint-folded',
+      );
+      await pump(
+        tester,
+        answer: false,
+        fields: card('IsClozeCard', <String, String>{
+          'Sentence': 'アタシが<b>キャッチ</b>。',
+          'Hint': '受け止める',
+        }),
+      );
+      expect(find.byKey(folded), findsOne);
+      expect(find.byKey(hint), findsNothing);
+      expect(find.text('受け止める'), findsNothing);
+      final Finder toggle = find.byKey(
+        const ValueKey<String>('srs-fushi-front-hint-toggle'),
+      );
+      expect(toggle, findsOne);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(hint), findsOne);
+      expect(find.text('受け止める'), findsOne);
+
+      await pump(
+        tester,
+        answer: false,
+        fields: card('IsSentenceCard', <String, String>{
+          'Sentence': 'アタシが<b>キャッチ</b>。',
+          'Hint': '受け止める',
+        }),
+      );
+      expect(find.byKey(hint), findsOne);
+      expect(find.byKey(folded), findsNothing);
+    });
   });
 
   testWidgets('正面例句：默认居中；选左对齐后左对齐并占满栏宽', (WidgetTester tester) async {
