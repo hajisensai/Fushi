@@ -562,6 +562,23 @@ add_custom_target(fushi_windows_attached_client_geometry_source_gate
 add_dependencies(${BINARY_NAME}
   fushi_windows_attached_client_geometry_source_gate)
 
+# What an inspection reports is decided by two independent facts (shield
+# handshake, client geometry). Keep the whole table executable: a first
+# inspection never has an acknowledged handshake, so the empty-client cell
+# must not be reachable only when the handshake is ready (BUG-6057).
+add_executable(fushi_windows_attached_inspect_outcome_test
+  "tests/attached_inspect_outcome_test.cpp"
+)
+apply_standard_settings(fushi_windows_attached_inspect_outcome_test)
+target_compile_definitions(fushi_windows_attached_inspect_outcome_test PRIVATE
+  "NOMINMAX")
+add_custom_target(fushi_windows_attached_inspect_outcome_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_attached_inspect_outcome_test>"
+  DEPENDS fushi_windows_attached_inspect_outcome_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_attached_inspect_outcome_gate)
+
 # WH_MOUSE_LL runs synchronously in the system input path. Lock regressions in
 # the attached down/up path can freeze all desktop mouse delivery, so guard the
 # non-blocking source contract in addition to the pure transaction reducer.

@@ -18,6 +18,7 @@
 #include "attached_layout_validation.h"
 #include "attached_bitmap_bounds.h"
 #include "attached_overlayability.h"
+#include "attached_inspect_outcome.h"
 #include "attached_shield_status_policy.h"
 #include "window_activation_policy.h"
 #include "lookup_hit_validation.h"
@@ -851,23 +852,18 @@ AttachedTextSurfaceWindow::InspectTarget(const Epoch &epoch,
   }
   const ShieldHandshakeState handshake = EnsureShieldHandshake();
   RefreshGeometryProviderStatus();
-  if (handshake != ShieldHandshakeState::kReady) {
-    HideSurface();
-    SetState("suspended", "shieldHandshakePending",
-             handshake == ShieldHandshakeState::kUnavailable
-                 ? "input_shield_handshake_unavailable"
-                 : "input_shield_rehandshake_pending");
-    EmitStateIfChanged(true);
-    return RequestResult::kApplied;
+  // Geometry and handshake are independent: the reply always carries the
+  // reference client exactly as measured (empty while geometry is pending),
+  // whatever the handshake says. See attached_inspect_outcome.h.
+  const fushi::attached_inspect_outcome::Outcome outcome =
+      fushi::attached_inspect_outcome::Classify(handshake, !geometry_pending);
+  if (!outcome.reference_client_available) {
+    target_.reference_client = ReferenceClient{};
+    live_reference_client_ = ReferenceClient{};
   }
-  if (geometry_pending) {
+  if (!outcome.target_ready)
     HideSurface();
-    SetState("suspended", "targetMappingUnavailable",
-             "target_client_unavailable");
-    EmitStateIfChanged(true);
-    return RequestResult::kApplied;
-  }
-  SetState("targetReady", "ready");
+  SetState(outcome.state, outcome.status, outcome.reason);
   EmitStateIfChanged(true);
   return RequestResult::kApplied;
 }
