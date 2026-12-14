@@ -90,7 +90,7 @@ import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
 export 'package:fushi/src/srs/srs_fushi_card_plan.dart'
-    show srsFushiBlockVisible, srsFushiFrontKind;
+    show srsFushiBlockVisible, srsFushiEffectiveFrontKind, srsFushiFrontKind;
 
 /// 注音字号 / 基字字号（与模板 `rt` 的 0.36em 同一比例）。
 const double _kSrsRubyRatio = 0.36;
@@ -529,7 +529,8 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
 
   Widget _buildFront(BuildContext context, _SrsCardStyle s, BoxConstraints c) {
     final Map<String, String> f = widget.fields;
-    final CardType kind = srsFushiFrontKind(f);
+    // 有效卡型：题面区块固定的卡型优先于笔记卡型（见 [srsFushiEffectiveFrontKind]）。
+    final CardType kind = _plan.frontKind;
     // 按正面区块布局自上而下（默认：词频角标 → 题面 → 提示）。
     final List<Widget> blocks = <Widget>[
       for (int i = 0; i < _plan.front.length; i++)

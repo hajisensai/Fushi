@@ -27,6 +27,7 @@ import 'package:fushi/src/srs/srs_card_video_channel.dart'
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart';
+import 'package:fushi/src/srs/srs_fushi_card_plan.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -1227,6 +1228,55 @@ void main() {
       );
       expect(find.byKey(hint), findsOne);
       expect(find.byKey(folded), findsNothing);
+    });
+
+    testWidgets('题面区块固定挖空（加模板 › 挖空）：笔记是听力卡也画挖空题面、提示折叠、正面不出声', (
+      WidgetTester tester,
+    ) async {
+      final Map<String, String> fields = card('IsAudioCard', <String, String>{
+        'Term': 'キャッチ',
+        'Sentence': 'アタシが<b>キャッチ</b>。',
+        'SentenceAudio': '[sound:s.mp3]',
+        'Hint': '受け止める',
+      });
+      final List<FushiCardItem> front = <FushiCardItem>[
+        FushiCardBlockItem(
+          FushiCardFrontBlock.prompt,
+          options: <String, String>{kFushiOptCard: CardType.cloze.wire},
+        ),
+        FushiCardBlockItem(FushiCardFrontBlock.hint),
+      ];
+      expect(srsFushiEffectiveFrontKind(fields, front), CardType.cloze);
+      final SrsFushiCardPlan plan = srsFushiCardPlan(
+        fields,
+        const SrsCardAppearance(),
+        front: front,
+      );
+      expect(plan.frontKind, CardType.cloze);
+      expect(plan.media.front, isEmpty, reason: '画什么 = 出什么声：挖空题面没有发音键');
+      await pump(tester, answer: false, fields: fields, front: front);
+      final SrsRubyText text = tester.widget<SrsRubyText>(
+        find.byKey(const ValueKey<String>('srs-fushi-front-masked')),
+      );
+      expect(
+        text.segments.map((SrsInline x) => x.text).join(),
+        isNot(contains('キャッチ')),
+      );
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-front-audio')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-front-hint-folded')),
+        findsOne,
+      );
+      expect(find.text('受け止める'), findsNothing);
+
+      // 默认布局（跟随笔记卡型）照旧是听力题面。
+      expect(
+        srsFushiEffectiveFrontKind(fields, kFushiCardDefaultFrontItems),
+        CardType.audio,
+      );
     });
   });
 

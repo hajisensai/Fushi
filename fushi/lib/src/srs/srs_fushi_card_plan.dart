@@ -58,6 +58,21 @@ bool srsFushiBlockVisible(
 CardType srsFushiFrontKind(Map<String, String> f) =>
     CardTypeSwitches.of(f.keys).typeOf(f);
 
+/// 这一面（正面布局 [front]）实际出的卡型：题面区块固定了卡型（`FushiCardBlockItem.fixedCardType`，
+/// 「添加卡片模板 › 挖空」）就用它，否则跟随笔记的卡型开关（[srsFushiFrontKind]）。与模板同义：
+/// 固定卡型的题面区块在模板里只剩那一段，Anki 里同样不看开关。
+CardType srsFushiEffectiveFrontKind(
+  Map<String, String> fields,
+  List<FushiCardItem> front,
+) {
+  for (final FushiCardItem x in front) {
+    if (x case FushiCardBlockItem(block: FushiCardFrontBlock.prompt)) {
+      return x.fixedCardType ?? srsFushiFrontKind(fields);
+    }
+  }
+  return srsFushiFrontKind(fields);
+}
+
 /// 布局项 [item] 在这张卡上画不画得出来：内置区块按 [srsFushiBlockVisible]（正面区块按
 /// 模板条件段：词频序位 / 提示有内容才有），字段区块按字段有没有内容（模板 `{{#字段}}`
 /// 同义），HTML 区块按展开后有没有内容。
@@ -107,7 +122,8 @@ class SrsFushiCardPlan {
     this.back = const <FushiCardItem>[],
   });
 
-  /// 正面卡型。
+  /// 正面**有效**卡型（[srsFushiEffectiveFrontKind]：题面区块固定的卡型优先于笔记卡型）。题面画法、
+  /// 提示折叠与正面音频都按它判。
   final CardType frontKind;
 
   /// 背面会画出来的内置区块。
@@ -149,7 +165,8 @@ SrsFushiCardPlan srsFushiCardPlan(
   List<FushiCardItem>? front,
   List<FushiCardItem>? back,
 }) {
-  final CardType kind = srsFushiFrontKind(fields);
+  final List<FushiCardItem> frontLayout = front ?? kFushiCardDefaultFrontItems;
+  final CardType kind = srsFushiEffectiveFrontKind(fields, frontLayout);
   final Set<Enum> seen = <Enum>{};
   List<FushiCardItem> shown(List<FushiCardItem> items) => <FushiCardItem>[
     for (final FushiCardItem x in items)
@@ -161,9 +178,7 @@ SrsFushiCardPlan srsFushiCardPlan(
   final List<FushiCardItem> backItems = shown(
     back ?? kFushiCardDefaultBackItems,
   );
-  final List<FushiCardItem> frontItems = shown(
-    front ?? kFushiCardDefaultFrontItems,
-  );
+  final List<FushiCardItem> frontItems = shown(frontLayout);
   final Set<FushiCardBlock> visible = <FushiCardBlock>{
     for (final FushiCardItem x in backItems)
       if (x case FushiCardBlockItem(:final FushiCardBlock block)) block,
