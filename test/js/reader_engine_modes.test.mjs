@@ -19,6 +19,7 @@ import {
   ENGINE_DIR,
   MODES,
   ENGINE_CONSTANTS,
+  engineConfig,
   installEngine,
   readEngineFile,
   readManifest,
@@ -37,6 +38,28 @@ for (const mode of MODES) {
     const restore = calls.find((c) => c[0] === "onRestoreComplete" || c[0] === "onRestoreFailed");
     assert.ok(restore, `no restore receipt: ${JSON.stringify(calls)}`);
     assert.equal(restore[0], "onRestoreComplete", JSON.stringify(restore));
+  });
+}
+
+for (const mode of MODES) {
+  test(`${mode}: promoted illustrations stay inside their paragraph after an HTML round trip`, async (t) => {
+    const { window, dispose } = await installEngine(mode);
+    t.after(dispose);
+    const { document } = window;
+    const p = document.createElement("p");
+    p.innerHTML = '前<img src="a.png">中<svg viewBox="0 0 400 300"><image href="b.png"/></svg>後';
+    document.body.appendChild(p);
+    Object.defineProperties(p.querySelector("img"), {
+      complete: { value: true },
+      naturalWidth: { value: 400 },
+    });
+    if (mode === "vn") window.fushiReader.promoteBlockImages(p);
+    else window.__fushiReaderCore.initImages(engineConfig(mode));
+    assert.equal(p.querySelectorAll(".block-img-wrapper > .block-img").length, 2);
+    const copy = new window.DOMParser().parseFromString(p.outerHTML, "text/html");
+    assert.equal(copy.body.querySelectorAll("p").length, 1);
+    assert.equal(copy.body.firstElementChild.textContent, "前中後");
+    assert.equal(copy.querySelectorAll("p > .block-img-wrapper > .block-img").length, 2);
   });
 }
 
