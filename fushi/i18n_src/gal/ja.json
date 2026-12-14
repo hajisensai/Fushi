@@ -132,7 +132,7 @@
   "gal_line_tts_voice_by_game": "ゲーム別",
   "gal_line_tts_voice_by_language": "言語別",
   "gal_line_tts_voice_follow": "読み上げ音声と同じ",
-  "gal_line_tts_voice_follow_hint": "「読み上げ音声」で現在選択している音声を使用します",
+  "gal_line_tts_voice_follow_language_hint": "Use the voice selected in Read-aloud voices; if it can't read the game's language, switch to a voice for that language",
   "gal_line_tts_voice_game_missing": "ライブラリから削除されたゲーム",
   "gal_line_tts_voice_no_games": "追加できるゲームがライブラリにもうありません",
   "gal_line_tts_voice_overrides": "言語・ゲーム別の音声",

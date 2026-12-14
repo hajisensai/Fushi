@@ -132,7 +132,7 @@
   "gal_line_tts_voice_by_game": "Oyuna göre",
   "gal_line_tts_voice_by_language": "Dile göre",
   "gal_line_tts_voice_follow": "Sesli okuma sesiyle aynı",
-  "gal_line_tts_voice_follow_hint": "Sesli okuma seslerinde şu anda seçili sesi kullan",
+  "gal_line_tts_voice_follow_language_hint": "Use the voice selected in Read-aloud voices; if it can't read the game's language, switch to a voice for that language",
   "gal_line_tts_voice_game_missing": "Oyun kitaplıktan kaldırıldı",
   "gal_line_tts_voice_no_games": "Kitaplıkta eklenecek başka oyun yok",
   "gal_line_tts_voice_overrides": "Dile veya oyuna göre sesler",

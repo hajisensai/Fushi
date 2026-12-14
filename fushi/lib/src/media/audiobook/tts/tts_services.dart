@@ -24,6 +24,7 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 
 import 'package:fushi/src/media/audiobook/tts/system_tts_provider.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_language_default_voice.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -173,6 +174,22 @@ class TtsServices {
     if (descriptor == null || !descriptor.isAvailable) return null;
     return (preset: preset, descriptor: descriptor);
   }
+
+  /// 没有任何一层点名声音时，读 [language] 内容用的声音：「使用中」声音读得了这门
+  /// 语言就用它，否则换成这门语言的声音（清单里的优先，没有就用内置微软 Edge）。
+  /// 规则见 [ttsDefaultPresetForLanguage]；用户删光了声音时返回 null。
+  TtsVoicePreset? defaultPresetForLanguage(String? language) =>
+      ttsDefaultPresetForLanguage(
+        active: store.activePreset(),
+        presets: store.loadPresets(),
+        language: language,
+        usable: (TtsVoicePreset preset) {
+          final TtsProviderDescriptor? descriptor = registry[preset.providerId];
+          return descriptor != null &&
+              descriptor.isAvailable &&
+              descriptor.validate(preset).isEmpty;
+        },
+      );
 
   /// [scope] 这部作品朗读用的声音：本书指定 → 系列 + 语言 → 全局「使用中」声音
   /// （[TtsMediaVoices]）。作品表里的声音已被删、或引擎在本机不可用时跳过它往下

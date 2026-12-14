@@ -132,7 +132,7 @@
   "gal_line_tts_voice_by_game": "حسب اللعبة",
   "gal_line_tts_voice_by_language": "حسب اللغة",
   "gal_line_tts_voice_follow": "مثل صوت القراءة بصوت عالٍ",
-  "gal_line_tts_voice_follow_hint": "استخدام الصوت المحدد حاليًا في أصوات القراءة بصوت عالٍ",
+  "gal_line_tts_voice_follow_language_hint": "Use the voice selected in Read-aloud voices; if it can't read the game's language, switch to a voice for that language",
   "gal_line_tts_voice_game_missing": "أُزيلت اللعبة من المكتبة",
   "gal_line_tts_voice_no_games": "لا توجد ألعاب أخرى في المكتبة لإضافتها",
   "gal_line_tts_voice_overrides": "الأصوات حسب اللغة أو اللعبة",

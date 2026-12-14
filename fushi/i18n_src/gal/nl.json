@@ -132,7 +132,7 @@
   "gal_line_tts_voice_by_game": "Per game",
   "gal_line_tts_voice_by_language": "Per taal",
   "gal_line_tts_voice_follow": "Zelfde als voorleesstem",
-  "gal_line_tts_voice_follow_hint": "De stem gebruiken die nu is geselecteerd bij Voorleesstemmen",
+  "gal_line_tts_voice_follow_language_hint": "Use the voice selected in Read-aloud voices; if it can't read the game's language, switch to a voice for that language",
   "gal_line_tts_voice_game_missing": "Game uit bibliotheek verwijderd",
   "gal_line_tts_voice_no_games": "Geen andere games in de bibliotheek om toe te voegen",
   "gal_line_tts_voice_overrides": "Stemmen per taal of game",

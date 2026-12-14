@@ -6,6 +6,9 @@
 ///    确定要读时音频多半已经合好，延迟只剩播放器开播；
 ///  - 正在读的这句后来配上了游戏原声（[GalLineVoiceEvidence.voiced]）→ 停，
 ///    除非这句是用户手动点的或被规则明确判为照读。
+///
+/// 声音：裁决给出点名的声音就用它；一层都没点名（`presetId == null`）时按这一局的
+/// 内容语言取默认声音（[resolveGalLineTtsVoice]）——英文游戏不会被交给日语声音读。
 library;
 
 import 'dart:async';
@@ -25,12 +28,19 @@ import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 
 /// 合成一段文本并返回可播放的本地文件路径。失败抛 [TtsFailure] 或 [GalLineTtsUnavailable]。
+/// [presetId] 为 null（没有任何一层点名声音）时按 [language]（这一局的内容语言）
+/// 取默认声音。
 typedef GalLineTtsSynthesizer =
     Future<String> Function(
       String text, {
       required String? presetId,
+      required String? language,
       required TtsCancelToken cancel,
     });
+
+/// 声音所属引擎的单次输入上限；声音的解析口径同 [GalLineTtsSynthesizer]。
+typedef GalLineTtsMaxInputLength =
+    int Function(String? presetId, String? language);
 
 /// 播放到结束；返回 true = 自然播完，false = 没开播 / 被打断。[speed] 是倍速
 /// （变速不变调）。
@@ -74,8 +84,14 @@ class _Utterance {
   /// 已开始播放（停的时候要连播放器一起停）。
   bool playing = false;
 
-  /// 预合成结果（文本 + 声音一致才复用）。
-  ({String text, String? presetId, Future<List<String>> files})? prepared;
+  /// 预合成结果（文本 + 声音 + 内容语言一致才复用）。
+  ({
+    String text,
+    String? presetId,
+    String? language,
+    Future<List<String>> files,
+  })?
+  prepared;
 }
 
 class GalLineTtsPlayer {
@@ -86,7 +102,7 @@ class GalLineTtsPlayer {
     GalLineTtsSynthesizer? synthesize,
     GalLineTtsPlayToEnd? playToEnd,
     GalLineTtsStopPlayback? stopPlayback,
-    int Function(String? presetId)? maxInputLength,
+    GalLineTtsMaxInputLength? maxInputLength,
   }) : _settings = settings,
        _voiceContext = voiceContext ?? (() => const GalLineTtsVoiceContext()),
        _synthesize =
@@ -94,11 +110,13 @@ class GalLineTtsPlayer {
            ((
              String text, {
              required String? presetId,
+             required String? language,
              required TtsCancelToken cancel,
            }) => synthesizeGalLineTtsWithServices(
              services!(),
              text,
              presetId: presetId,
+             language: language,
              cancel: cancel,
            )),
        _playToEnd =
@@ -112,8 +130,8 @@ class GalLineTtsPlayer {
        _stopPlayback = stopPlayback ?? DesktopAudioPlayback.stop,
        _maxInputLength =
            maxInputLength ??
-           ((String? presetId) =>
-               galLineTtsMaxInputLength(services!(), presetId));
+           ((String? presetId, String? language) =>
+               galLineTtsMaxInputLength(services!(), presetId, language));
 
   final GalLineTtsSettings Function() _settings;
 
@@ -123,7 +141,7 @@ class GalLineTtsPlayer {
   final GalLineTtsSynthesizer _synthesize;
   final GalLineTtsPlayToEnd _playToEnd;
   final GalLineTtsStopPlayback _stopPlayback;
-  final int Function(String? presetId) _maxInputLength;
+  final GalLineTtsMaxInputLength _maxInputLength;
 
   /// 正在朗读（含合成中）——浮窗「朗读」键的高亮。
   final ValueNotifier<bool> speaking = ValueNotifier<bool>(false);
@@ -233,6 +251,7 @@ class GalLineTtsPlayer {
           utterance,
           text: galLineTtsText(settings, line.text),
           presetId: settings.voiceFor(voiceContext),
+          language: voiceContext.language,
         );
       case GalLineTtsSpeak(:final String text, :final String? presetId):
         _settledLineId = line.id;
@@ -246,7 +265,14 @@ class GalLineTtsPlayer {
         // 复用预合成 utterance 时按这次触发提升（手动只升不降）。
         if (manual) utterance.manual = true;
         utterance.forcedByRule = _ruleForcesRead(settings, line.text);
-        unawaited(_speak(utterance, text: text, presetId: presetId));
+        unawaited(
+          _speak(
+            utterance,
+            text: text,
+            presetId: presetId,
+            language: voiceContext.language,
+          ),
+        );
     }
   }
 
@@ -278,38 +304,59 @@ class GalLineTtsPlayer {
     _Utterance utterance, {
     required String text,
     required String? presetId,
+    required String? language,
   }) {
-    final ({String text, String? presetId, Future<List<String>> files})?
+    final ({
+      String text,
+      String? presetId,
+      String? language,
+      Future<List<String>> files,
+    })?
     prepared = utterance.prepared;
     if (prepared != null &&
         prepared.text == text &&
-        prepared.presetId == presetId) {
+        prepared.presetId == presetId &&
+        prepared.language == language) {
       return prepared.files;
     }
     final Future<List<String>> files = _synthesizeChunks(
       text,
       presetId: presetId,
+      language: language,
       cancel: utterance.cancel,
     );
     // 预合成的失败等真正要读时再报；这里先把未处理异常吃进 Future 本身。
     unawaited(files.then((_) {}, onError: (Object _) {}));
-    utterance.prepared = (text: text, presetId: presetId, files: files);
+    utterance.prepared = (
+      text: text,
+      presetId: presetId,
+      language: language,
+      files: files,
+    );
     return files;
   }
 
   Future<List<String>> _synthesizeChunks(
     String text, {
     required String? presetId,
+    required String? language,
     required TtsCancelToken cancel,
   }) async {
     final List<String> chunks = splitTtsTextForInputLimit(
       text,
-      maxLength: _maxInputLength(presetId),
+      maxLength: _maxInputLength(presetId, language),
     );
     final List<String> files = <String>[];
     for (final String chunk in chunks) {
       if (cancel.isCancelled) throw const TtsFailure(TtsFailureCode.cancelled);
-      files.add(await _synthesize(chunk, presetId: presetId, cancel: cancel));
+      files.add(
+        await _synthesize(
+          chunk,
+          presetId: presetId,
+          language: language,
+          cancel: cancel,
+        ),
+      );
     }
     return files;
   }
@@ -318,6 +365,7 @@ class GalLineTtsPlayer {
     _Utterance utterance, {
     required String text,
     required String? presetId,
+    required String? language,
   }) async {
     speaking.value = true;
     try {
@@ -325,6 +373,7 @@ class GalLineTtsPlayer {
         utterance,
         text: text,
         presetId: presetId,
+        language: language,
       );
       // 每段开播前现读：用户在设置里拖了音量 / 倍速，下一段（长台词分段）就生效。
       for (final String path in files) {
@@ -371,9 +420,15 @@ class GalLineTtsPlayer {
   }
 }
 
-/// 解析这次要用的声音：[presetId] 指定的预设，否则「朗读声音」的当前声音。
+/// 解析这次要用的声音：[presetId] 点名的预设；没点名时是读 [language] 内容的默认
+/// 声音（[TtsServices.defaultPresetForLanguage]：「朗读声音」的当前声音读得了这门
+/// 语言就用它，否则换成这门语言的声音）。
 ({TtsVoicePreset preset, TtsProviderDescriptor descriptor})
-resolveGalLineTtsVoice(TtsServices services, String? presetId) {
+resolveGalLineTtsVoice(
+  TtsServices services,
+  String? presetId,
+  String? language,
+) {
   TtsVoicePreset? preset;
   if (presetId != null) {
     for (final TtsVoicePreset p in services.store.loadPresets()) {
@@ -381,7 +436,7 @@ resolveGalLineTtsVoice(TtsServices services, String? presetId) {
     }
     if (preset == null) throw const GalLineTtsUnavailable('preset_missing');
   } else {
-    preset = services.store.activePreset();
+    preset = services.defaultPresetForLanguage(language);
     if (preset == null) throw const GalLineTtsUnavailable('no_voice');
   }
   final TtsProviderDescriptor? descriptor =
@@ -400,12 +455,13 @@ Future<String> synthesizeGalLineTtsWithServices(
   TtsServices services,
   String text, {
   required String? presetId,
+  required String? language,
   required TtsCancelToken cancel,
 }) async {
   // 从没配过声音时与「朗读声音」页同一份开箱默认（微软 Edge）。
   await services.seedBuiltinVoiceIfUnset();
   final ({TtsVoicePreset preset, TtsProviderDescriptor descriptor}) voice =
-      resolveGalLineTtsVoice(services, presetId);
+      resolveGalLineTtsVoice(services, presetId, language);
   final TtsProvider provider = voice.descriptor.create(
     voice.preset,
     services.host,
@@ -432,11 +488,16 @@ Future<String> synthesizeGalLineTtsWithServices(
 }
 
 /// 生产的单次输入上限（取声音所属引擎的 [TtsCapabilities.maxInputLength]）。
-int galLineTtsMaxInputLength(TtsServices services, String? presetId) {
+int galLineTtsMaxInputLength(
+  TtsServices services,
+  String? presetId,
+  String? language,
+) {
   try {
     return resolveGalLineTtsVoice(
       services,
       presetId,
+      language,
     ).descriptor.capabilities.maxInputLength;
   } on GalLineTtsUnavailable {
     return 0;
