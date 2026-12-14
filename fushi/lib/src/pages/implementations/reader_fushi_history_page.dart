@@ -80,6 +80,7 @@ import 'package:fushi/src/media/manga/book_format_convert.dart';
 import 'package:fushi/src/media/manga/book_format_rebuild.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/library/manga_book_ocr.dart';
+import 'package:fushi/src/media/manga/library/manga_ocr_volume_picker.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_manager_page.dart';
@@ -3906,6 +3907,34 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       deleteMembersDisclosure: buildDeletionDisclosure(
         target: DeletionDisclosureTarget.shelfBook,
       ),
+      // 漫画合集「识别文字」（拍板 xermqKZnVP）：右键菜单里是一个子菜单行，宽屏
+      // 对话框里展开成下面两项。
+      extraListActions: <DialogListAction>[
+        if (_collectionOcrAvailable)
+          DialogWorkbenchAction(
+            label: t.manga_library_ocr_action,
+            icon: FushiIcons.ocr,
+            onPressed: () {},
+            children: <DialogListAction>[
+              DialogListAction(
+                label: t.manga_collection_ocr_all_action,
+                icon: FushiIcons.ocr,
+                group: DialogActionGroup.content,
+                onPressed: () => unawaited(
+                  _recognizeCollectionText(collection, pickVolumes: false),
+                ),
+              ),
+              DialogListAction(
+                label: t.manga_collection_ocr_pick_action,
+                icon: FushiIcons.checklist,
+                group: DialogActionGroup.content,
+                onPressed: () => unawaited(
+                  _recognizeCollectionText(collection, pickVolumes: true),
+                ),
+              ),
+            ],
+          ),
+      ],
     );
   }
 
@@ -3997,6 +4026,10 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             servicesEnabled: () =>
                 appModel.moduleVisibility.isEnabled(ModuleId.services),
           ),
+          // 「识别文字」：弹勾选面板，默认勾上全部未识别的卷（拍板 xermqKZnVP）。
+          onRecognizeText: _collectionOcrAvailable
+              ? () => _recognizeCollectionText(collection, pickVolumes: true)
+              : null,
           // 「横幅…」：合集自己的横版背景（附加图组，用户选的上来源锁）。
           onPickBanner: () => pickCollectionBanner(
             context: context,

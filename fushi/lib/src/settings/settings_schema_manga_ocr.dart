@@ -32,6 +32,18 @@ SettingsSection buildMangaOcrSection() {
         // 主家在「设置 › 模型 › OCR」；漫画分类留同一页的快捷入口。
         child: () => buildOcrSettingsPage(SettingsDestinationId.manga),
       ),
+      // 导入后自动识别文字（拍板 xermqKZnVP，默认关）：生效点是入库事件钩子
+      // `runAutoMangaOcrForImportedBook`，所有漫画导入入口共用。
+      SettingsSwitchItem(
+        id: 'manga.import_auto_ocr',
+        title: t.manga_import_auto_ocr,
+        subtitle: t.manga_import_auto_ocr_subtitle,
+        icon: FushiIcons.ocr,
+        value: (SettingsContext c) => c.appModel.prefsRepo.mangaImportAutoOcr,
+        onChanged: (SettingsContext c, bool value) =>
+            c.appModel.prefsRepo.setMangaImportAutoOcr(value),
+        defaultValue: false,
+      ),
     ],
   );
 }

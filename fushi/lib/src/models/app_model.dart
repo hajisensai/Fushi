@@ -238,6 +238,8 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi/src/media/manga/download/manga_download_auto_ocr.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
+import 'package:fushi/src/media/manga/import/manga_import_auto_ocr.dart';
+import 'package:fushi_engine/media/manga/manga_import_events.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
     show deleteRemovedMangaOcrModelDirs;
@@ -5545,7 +5547,61 @@ class AppModel
   );
 
   /// 启动章节下载 worker：复位上次进程死亡留下的 `running` 行并开始消费。幂等。
-  Future<void> startMangaDownloads() => mangaDownloadService.start();
+  ///
+  /// 同一时机挂上「导入后自动识别文字」的入库事件订阅（[_autoOcrImportedManga]）：
+  /// 它同样要 navigator 的 context 装配引擎。订阅不握库连接（事件到了才读当前
+  /// [database]），挂在进程级上，切 Profile 不用重挂。
+  Future<void> startMangaDownloads() {
+    _mangaImportAutoOcrSlot.obtain(
+      _processLifetime,
+      () => MangaImportEvents.imported.listen(
+        (MangaImportedEvent imported) =>
+            unawaited(_autoOcrImportedManga(imported)),
+      ),
+    );
+    return mangaDownloadService.start();
+  }
+
+  late final OwnedSlot<StreamSubscription<MangaImportedEvent>>
+  _mangaImportAutoOcrSlot = OwnedSlot<StreamSubscription<MangaImportedEvent>>(
+    'mangaImportAutoOcr',
+    (StreamSubscription<MangaImportedEvent> imports) => imports.cancel(),
+  );
+
+  /// 入库事件钩子（[MangaImportEvents]，所有漫画导入入口共用）：偏好
+  /// [PreferencesRepository.mangaImportAutoOcr] 开着时给新卷排后台整卷 OCR
+  /// （导入方声明识别自理的卷除外，见 [MangaImportedEvent.ocrOwner]）。
+  /// 装配方式与 [_autoOcrDownloadedMangaChapter] 相同；任何失败只记日志，导入
+  /// 本身已经完成、不受影响。
+  Future<void> _autoOcrImportedManga(MangaImportedEvent imported) async {
+    try {
+      if (!prefsRepo.mangaImportAutoOcr) return;
+      final BuildContext? context = navigatorKey.currentContext;
+      if (context == null) {
+        throw StateError('No navigator context to assemble OCR engines');
+      }
+      final ProviderContainer container = ProviderScope.containerOf(
+        context,
+        listen: false,
+      );
+      await runAutoMangaOcrForImportedBook(
+        database: database,
+        imported: imported,
+        engines: resolveMangaOcrWizardEngines(context: context, db: database),
+        registry: container.read(mangaOcrJobRegistryProvider),
+        preference: MangaOcrEnginePreferenceKey.fromKey(
+          prefsRepo.mangaOcrEnginePreference,
+        ),
+        lensLanguage: prefsRepo.mangaOcrLensLanguage,
+      );
+    } catch (error, stack) {
+      ErrorLogService.instance.log(
+        'MangaImportAutoOcr ${imported.bookKey}',
+        error,
+        stack,
+      );
+    }
+  }
 
   /// `auto_ocr` 的完成钩子：解析引擎并经注册表排整卷 OCR。
   ///

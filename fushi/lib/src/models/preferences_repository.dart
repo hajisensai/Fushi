@@ -8435,6 +8435,16 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 「导入后自动识别文字」（拍板 xermqKZnVP）：新入库的漫画卷自动排整卷 OCR
+  /// （`manga_import_auto_ocr.dart`）。默认关，理由同 [mangaDownloadAutoOcr]——
+  /// 自动 OCR 占本机算力或走已配对主机，要用户自己打开。
+  bool get mangaImportAutoOcr => prefOf<bool>('manga_import_auto_ocr', false);
+
+  Future<void> setMangaImportAutoOcr(bool value) async {
+    await setPref('manga_import_auto_ocr', value);
+    notifyListeners();
+  }
+
   /// 本机当互联 host 时，是否允许已配对设备远程使用 AI 助手（`/api/assistant` 的
   /// `agent` feature）。默认关，与服务端 `ai.agent_for_peers` 同一判据：远端会话会用
   /// 本机的 AI 指派、调本机操作目录，比配对本身给的权限多，只能由用户在设置页打开。
