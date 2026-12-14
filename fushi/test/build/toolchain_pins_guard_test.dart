@@ -29,7 +29,11 @@ Iterable<String> _violations(
   for (final YamlMap step in steps) {
     final String uses = step['uses'] as String? ?? '';
     final YamlMap? inputs = step['with'] as YamlMap?;
-    if (uses.startsWith('actions/checkout@')) checkout = step;
+    // 只有不带 path 的 checkout 填仓库根；带 path 的（如旧源码借安装文件的
+    // .ci-toolchain）是旁路副本，不决定后面 ./.github/actions/* 从哪来。
+    if (uses.startsWith('actions/checkout@') && inputs?['path'] == null) {
+      checkout = step;
+    }
     if (!composite && <String>{_flutter, _rust, _store}.contains(uses)) {
       final String condition = step['if'] as String? ?? '';
       if (checkout == null ||
@@ -73,6 +77,30 @@ Iterable<String> _violations(
   }
 }
 
+/// 旧源码借安装文件：先用一次带 path 的稀疏 checkout 取运行这份 workflow 的确切提交里的
+/// [files]，下一步只做复制并删掉副本——不调用被构建源码树里的任何脚本（旧源码里未必有）。
+void _expectToolchainBorrowedFromWorkflowCommit(
+  List<YamlMap> steps,
+  YamlMap prepare, {
+  required String ref,
+  required List<String> files,
+}) {
+  final YamlMap fetch = steps[steps.indexOf(prepare) - 1];
+  expect(fetch['uses'], startsWith('actions/checkout@'));
+  expect(fetch['if'], prepare['if'], reason: '两步必须同条件，否则会复制不存在的副本');
+  final YamlMap inputs = fetch['with'] as YamlMap;
+  expect(inputs['ref'], ref);
+  expect(inputs['path'], '.ci-toolchain');
+  expect(inputs['persist-credentials'], isFalse);
+  expect(inputs['sparse-checkout-cone-mode'], isFalse);
+  expect((inputs['sparse-checkout'] as String).trim().split('\n'), files);
+  final String run = prepare['run'] as String;
+  expect(run, contains('.ci-toolchain/'));
+  expect(run, contains('rm -rf .ci-toolchain'));
+  expect(run, isNot(contains('git ')), reason: '复制步骤不再 fetch / restore');
+  expect(run, isNot(contains('tool/')), reason: '不依赖被构建源码树里的脚本');
+}
+
 void main() {
   test('local tools and installers read the same pins as the native cache', () {
     expect(readPinnedFlutterVersion('..'), matches(r'^\d+\.\d+\.\d+$'));
@@ -92,6 +120,11 @@ void main() {
     YamlList installer(String path) =>
         actionYaml(path)['runs']['steps'] as YamlList;
     expect(installer(_rust).single['run'], contains(reader));
+    // 显式安装 rust-toolchain.toml 的工具链；不靠 rustup 已弃用的「缺了就自动装」。
+    expect(
+      installer(_rust).single['run'],
+      matches(RegExp(r'^rustup toolchain install$', multiLine: true)),
+    );
     final YamlList flutter = installer(_flutter);
     expect(flutter.first['id'], 'pin');
     expect(flutter.first['run'], contains('fushi/.fvmrc'));
@@ -146,29 +179,25 @@ source tool/linux/build_image.sh test-tag
       expect(setup, greaterThan(0));
       final YamlMap prepare = steps[setup - 1];
       expect(prepare['id'], 'old_head_flutter');
-      expect(prepare['if'], contains("github.event_name == 'pull_request'"));
+      final String condition = prepare['if'] as String;
+      expect(condition, contains("github.event_name == 'pull_request'"));
       expect(
-        prepare['if'],
+        condition,
         contains(
           'github.event.pull_request.head.repo.full_name == github.repository',
         ),
       );
       expect(
-        prepare['if'],
+        condition,
         contains(
           "hashFiles('.github/actions/setup-fushi-flutter/action.yml') == ''",
         ),
       );
-      expect(prepare['env']['WORKFLOW_SHA'], r'${{ github.workflow_sha }}');
-      expect(
-        prepare['run'],
-        contains(r'bash tool/git_fetch_commit.sh origin "$WORKFLOW_SHA"'),
-      );
-      expect(
-        prepare['run'],
-        contains(
-          r'git show "$WORKFLOW_SHA:.github/actions/setup-fushi-flutter/action.yml"',
-        ),
+      _expectToolchainBorrowedFromWorkflowCommit(
+        steps,
+        prepare,
+        ref: r'${{ github.workflow_sha }}',
+        files: <String>['/.github/actions/setup-fushi-flutter/action.yml'],
       );
       expect(prepare['run'], isNot(contains('.fvmrc')));
       final YamlMap cleanup = steps[setup + 1];
@@ -198,19 +227,15 @@ source tool/linux/build_image.sh test-tag
           steps.indexOf(prepare),
           lessThan(steps.indexWhere((YamlMap s) => s['uses'] == _flutter)),
         );
-        expect(
-          prepare['env']['WORKFLOW_SHA'],
-          r'${{ needs.channel.outputs.workflow_sha }}',
-        );
-        expect(
-          prepare['run'],
-          contains(r'bash tool/git_fetch_commit.sh origin "$WORKFLOW_SHA"'),
-        );
-        expect(
-          prepare['run'],
-          contains(
-            r'git restore --source="$WORKFLOW_SHA" --worktree -- rust-toolchain.toml',
-          ),
+        _expectToolchainBorrowedFromWorkflowCommit(
+          steps,
+          prepare,
+          ref: r'${{ needs.channel.outputs.workflow_sha }}',
+          files: <String>[
+            '/rust-toolchain.toml',
+            '/.github/actions/setup-fushi-rust/',
+            '/.github/actions/setup-fushi-flutter/',
+          ],
         );
         expect(prepare['run'], isNot(contains('.fvmrc')));
       }

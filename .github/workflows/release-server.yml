@@ -317,20 +317,41 @@ jobs:
         with:
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.source_sha }}
-      # A source tag may predate the two shared installers. In that case
-      # take only the missing toolchain files from this workflow's exact
-      # commit, keeping HEAD, the source .fvmrc and the Anki pin intact.
+      # Supported sources: every app release containing SERVER_BUILD_FLOOR
+      # (tool/server_release_plan.py, b3381069b8). Those already carry
+      # fushi/.fvmrc (added in 74f27f0e21), but sources before the shared
+      # installers (rust-toolchain.toml + setup-fushi-rust / -flutter) lack
+      # them. Take only those files from this workflow's exact commit through
+      # a separate sparse checkout, so nothing depends on scripts in the source
+      # tree being built; HEAD, the source .fvmrc and the Anki pin stay intact.
+      # Cleanup: delete these two steps once SERVER_BUILD_FLOOR contains
+      # rust-toolchain.toml (every buildable source then has the installers).
+      - name: Check out toolchain files for older source tags
+        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          repository: hajisensai/Fushi
+          ref: ${{ needs.channel.outputs.workflow_sha }}
+          path: .ci-toolchain
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /rust-toolchain.toml
+            /.github/actions/setup-fushi-rust/
+            /.github/actions/setup-fushi-flutter/
       - name: Provide toolchain files for older source tags
         if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
         shell: bash
         env:
           FUSHI_CI_EFFECT: none
-          WORKFLOW_SHA: ${{ needs.channel.outputs.workflow_sha }}
         run: |
           set -euo pipefail
-          bash tool/git_fetch_commit.sh origin "$WORKFLOW_SHA"
-          git restore --source="$WORKFLOW_SHA" --worktree -- rust-toolchain.toml \
-            .github/actions/setup-fushi-rust .github/actions/setup-fushi-flutter
+          cp .ci-toolchain/rust-toolchain.toml rust-toolchain.toml
+          mkdir -p .github/actions
+          cp -R .ci-toolchain/.github/actions/setup-fushi-rust .ci-toolchain/.github/actions/setup-fushi-flutter .github/actions/
+          rm -rf .ci-toolchain
       - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
         env:
@@ -669,20 +690,41 @@ jobs:
         with:
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.source_sha }}
-      # A source tag may predate the two shared installers. In that case
-      # take only the missing toolchain files from this workflow's exact
-      # commit, keeping HEAD, the source .fvmrc and the Anki pin intact.
+      # Supported sources: every app release containing SERVER_BUILD_FLOOR
+      # (tool/server_release_plan.py, b3381069b8). Those already carry
+      # fushi/.fvmrc (added in 74f27f0e21), but sources before the shared
+      # installers (rust-toolchain.toml + setup-fushi-rust / -flutter) lack
+      # them. Take only those files from this workflow's exact commit through
+      # a separate sparse checkout, so nothing depends on scripts in the source
+      # tree being built; HEAD, the source .fvmrc and the Anki pin stay intact.
+      # Cleanup: delete these two steps once SERVER_BUILD_FLOOR contains
+      # rust-toolchain.toml (every buildable source then has the installers).
+      - name: Check out toolchain files for older source tags
+        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          repository: hajisensai/Fushi
+          ref: ${{ needs.channel.outputs.workflow_sha }}
+          path: .ci-toolchain
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /rust-toolchain.toml
+            /.github/actions/setup-fushi-rust/
+            /.github/actions/setup-fushi-flutter/
       - name: Provide toolchain files for older source tags
         if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
         shell: bash
         env:
           FUSHI_CI_EFFECT: none
-          WORKFLOW_SHA: ${{ needs.channel.outputs.workflow_sha }}
         run: |
           set -euo pipefail
-          bash tool/git_fetch_commit.sh origin "$WORKFLOW_SHA"
-          git restore --source="$WORKFLOW_SHA" --worktree -- rust-toolchain.toml \
-            .github/actions/setup-fushi-rust .github/actions/setup-fushi-flutter
+          cp .ci-toolchain/rust-toolchain.toml rust-toolchain.toml
+          mkdir -p .github/actions
+          cp -R .ci-toolchain/.github/actions/setup-fushi-rust .ci-toolchain/.github/actions/setup-fushi-flutter .github/actions/
+          rm -rf .ci-toolchain
       - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
         env:

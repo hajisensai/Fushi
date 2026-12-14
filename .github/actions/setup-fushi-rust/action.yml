@@ -23,8 +23,12 @@ runs:
       run: |
         set -euo pipefail
         source .github/actions/setup-fushi-rust/pins.sh
-        # rustup reads the profile and components from the root TOML. Do not
-        # override the toolchain of later builds (notably fushi_anki_sync).
+        # Install explicitly: with no argument rustup (>= 1.28) installs the
+        # channel, profile and components of the root rust-toolchain.toml.
+        # Relying on `rustup show` to auto-install is deprecated upstream and
+        # may stop working. Do not override the toolchain of later builds
+        # (notably fushi_anki_sync, which has its own pin).
+        rustup toolchain install
         rustup show active-toolchain
         if [ -n "$TARGETS" ]; then
           IFS=, read -r -a targets <<< "$TARGETS"

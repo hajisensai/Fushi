@@ -446,21 +446,35 @@ jobs:
         SUITE_TIMINGS: ${{ needs.unit-plan.outputs.suite_timings }}
       run: bash tool/test_flow/suite_timings_ci.sh fetch "$SUITE_TIMINGS" "$RUNNER_TEMP/suite-timings/suite_timings.json"
 
-    # 同仓 PR 的分片测 head。旧 head 可能没有安装动作，只取运行这份 workflow
-    # 的确切提交中的安装动作。版本始终读 head 的 fushi/.fvmrc，不改 HEAD 或索引。
+    # 同仓 PR 的分片测 head。旧 head（早于 setup-fushi-flutter 的分支）没有安装动作：
+    # 另开一个稀疏 checkout，只取运行这份 workflow 的确切提交里的那一个文件，不依赖被测
+    # 源码树里的任何脚本。版本始终读 head 的 fushi/.fvmrc，不改 HEAD 或索引。
+    # 过渡期兼容（BUG-6162 登记）：所有开着的同仓 PR
+    # 的 head 都含 .github/actions/setup-fushi-flutter/action.yml 后，这两步连同下面的
+    # 「Restore the original PR head before testing」一起删（共三步）。
+    - name: Check out the Flutter installer for older PR heads
+      if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('.github/actions/setup-fushi-flutter/action.yml') == '' }}
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: .ci-toolchain
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /.github/actions/setup-fushi-flutter/action.yml
     - name: Provide Flutter installer for older PR heads
       id: old_head_flutter
       if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('.github/actions/setup-fushi-flutter/action.yml') == '' }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
-        WORKFLOW_SHA: ${{ github.workflow_sha }}
       run: |
         set -euo pipefail
-        [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
-        bash tool/git_fetch_commit.sh origin "$WORKFLOW_SHA"
         mkdir .github/actions/setup-fushi-flutter
-        git show "$WORKFLOW_SHA:.github/actions/setup-fushi-flutter/action.yml" > .github/actions/setup-fushi-flutter/action.yml
+        cp .ci-toolchain/.github/actions/setup-fushi-flutter/action.yml .github/actions/setup-fushi-flutter/action.yml
+        rm -rf .ci-toolchain
     - uses: ./.github/actions/setup-fushi-flutter
       if: ${{ success() }}
       env:
