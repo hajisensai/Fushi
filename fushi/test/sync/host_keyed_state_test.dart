@@ -852,7 +852,17 @@ void main() {
     expect(prefs.hiddenRemoteBooks, isEmpty);
   });
 
-  test('BUG-5720 认领提交后整批迁移明文 / 混淆目录，失败的地址可在启动时再次归并', () async {
+  Future<Map<String, Object?>> afterCommitPending() async {
+    final String raw = await db.getPrefTyped<String>(
+      kHostKeyAfterCommitPendingPrefKey,
+      '',
+    );
+    return raw.isEmpty
+        ? <String, Object?>{}
+        : (jsonDecode(raw) as Map<String, Object?>);
+  }
+
+  test('BUG-5720 认领提交后整批迁移明文 / 混淆目录；复习库失败时配对照样生效，待办在启动时重放', () async {
     const String url = 'http://ddns:8765';
     await rawPairing(const <FushiClientUrl>[
       FushiClientUrl(url: url, token: 'tk'),
@@ -860,24 +870,24 @@ void main() {
     final List<Map<String, String>> batches = <Map<String, String>>[];
     bindSrsDirectoryRenamer(db, (Map<String, String> locations) async {
       batches.add(locations);
-      final FushiClientUrl row = (await sync.getFushiClientUrls()).single;
-      expect(row.hostId, hostId);
-      expect(row.aliasMergePending, isTrue);
+      expect((await sync.getFushiClientUrls()).single.hostId, hostId);
       if (batches.length == 1) throw StateError('store unavailable');
     });
-    await expectLater(
-      SyncRepository(db).updateFushiClientUrls(
-        (List<FushiClientUrl> rows) => <FushiClientUrl>[
-          rows.single.copyWith(hostId: hostId),
-        ],
-      ),
-      throwsStateError,
-    );
-    expect((await sync.getFushiClientUrls()).single.aliasMergePending, isTrue);
+    // 主库已经提交：复习库改名失败不能让配对写入看起来失败。
+    final List<FushiClientUrl> written = await SyncRepository(db)
+        .updateFushiClientUrls(
+          (List<FushiClientUrl> rows) => <FushiClientUrl>[
+            rows.single.copyWith(hostId: hostId),
+          ],
+        );
+    expect(written.single.hostId, hostId);
+    expect(written.single.aliasMergePending, isFalse);
+    expect((await afterCommitPending())['srsSyncDirectory'], isNotEmpty);
+
     await sync.settleHostKeys();
-    expect((await sync.getFushiClientUrls()).single.aliasMergePending, isFalse);
+    expect(await afterCommitPending(), isEmpty);
     await sync.settleHostKeys();
-    expect(batches, hasLength(2));
+    expect(batches, hasLength(2), reason: '做完的待办摘掉后不再重放');
     for (final Map<String, String> batch in batches) {
       expect(batch['interconnect:$url'], 'interconnect:$hostId');
       expect(
@@ -885,6 +895,48 @@ void main() {
         'obfuscated:interconnect:$hostId',
       );
     }
+  });
+
+  test('本进程没装配复习库改名器：待办不当成功，留给装配了的进程消费', () async {
+    const String url = 'http://ddns:8765';
+    await rawPairing(const <FushiClientUrl>[
+      FushiClientUrl(url: url, token: 'tk'),
+    ]);
+    await sync.updateFushiClientUrls(
+      (List<FushiClientUrl> rows) => <FushiClientUrl>[
+        rows.single.copyWith(hostId: hostId),
+      ],
+    );
+    expect(
+      (await afterCommitPending())['srsSyncDirectory'],
+      containsPair(url, hostId),
+    );
+
+    final List<Map<String, String>> batches = <Map<String, String>>[];
+    bindSrsDirectoryRenamer(db, (Map<String, String> locations) async {
+      batches.add(locations);
+    });
+    await sync.settleHostKeys();
+    expect(batches.single['interconnect:$url'], 'interconnect:$hostId');
+    expect(await afterCommitPending(), isEmpty);
+  });
+
+  test('提交后待办：多次归并复合成一张映射', () {
+    expect(
+      composeHostKeyRenames(
+        const <String, String>{'a': 'b'},
+        const <String, String>{'b': 'c', 'x': 'y'},
+      ),
+      const <String, String>{'a': 'c', 'b': 'c', 'x': 'y'},
+    );
+    expect(
+      composeHostKeyRenames(
+        const <String, String>{'a': 'b'},
+        const <String, String>{'b': 'a'},
+      ),
+      const <String, String>{'b': 'a'},
+      reason: '绕回原键的项是空操作',
+    );
   });
 
   test('登记表：合并型都有搬键实现，transient 写明理由', () {

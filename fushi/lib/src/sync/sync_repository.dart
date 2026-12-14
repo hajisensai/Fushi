@@ -48,6 +48,7 @@ import 'package:fushi/src/sync/remote_audiobook_revision.dart'
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/host_keyed_state.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show applyIssuedInterconnectToken, InterconnectAddressOwnerConflict;
@@ -160,8 +161,9 @@ class FushiClientUrl implements HostAddressFacts {
   final bool lookupEnabled;
 
   /// v185 把这条老地址的认领实体化成行上 [hostId] 时打的标记：它升级前按自己的地址伪
-  /// id 记账的状态（旧口径别名）还没并进这台 host 的规范键。启动归并
-  /// （[SyncRepository.settleHostKeys]）和运行时写口在复习库也归并成功后才清掉。
+  /// id 记账的状态（旧口径别名）还没并进这台 host 的规范键。只由启动归并
+  /// （[SyncRepository.settleHostKeys]）消费：主库搬键并把复习库那一半记成持久待办的
+  /// 同一事务里清掉（运行时写口不再打这个标记，提交后待办见 host_keyed_state.dart）。
   final bool aliasMergePending;
 
   /// 这条地址此刻能否承担远端**词典**查词：已启用且没关掉 [lookupEnabled]。
@@ -1932,94 +1934,68 @@ class SyncRepository implements InterconnectPairingSource {
           before: HostIdentityBook<FushiClientUrl>(before),
           proven: issued?.provenScopes ?? const <CredentialScopeIdentity>{},
         );
-        // 认领已写回 hostId 后，启动时无法再从无 hostId 的行推出它的旧地址。
-        // 沿用 v185 行标记，直到独立复习库也提交成功。
-        final List<FushiClientUrl> marked = <FushiClientUrl>[
-          for (final FushiClientUrl u in after)
-            if (_isHostAlias(u, merges))
-              u.copyWith(aliasMergePending: true)
-            else
-              u,
-        ];
-        await _writeFushiClientUrls(marked);
+        await _writeFushiClientUrls(after);
+        // 主库里的搬键与「复习库也要跟着改名」的待办同一事务落盘（host_keyed_state.dart）。
         await mergeHostKeyedState(_db, merges);
-        return (marked, true);
+        return (after, true);
       },
     );
     if (!changed) return after;
+    // 主库已经提交，配对列表的观察者要看见新值。
+    fushiClientUrlsRevision.value++;
+    await _runAfterCommit('SyncRepository._updatePairing');
+    return after;
+  }
+
+  /// 提交后把独立存储那一半的键归并做掉。它失败不等于配对写入失败（主库已经生效）：
+  /// 待办留在主库里，下一次写口或启动归并（[settleHostKeys]）重放，这里只记日志。
+  Future<void> _runAfterCommit(String source) async {
     try {
-      await _finishHostMerges(merges);
-    } finally {
-      // 主库已经提交，即使复习库不可用，配对列表的观察者也要看见新值。
-      fushiClientUrlsRevision.value++;
+      await runPendingHostKeyAfterCommit(_db);
+    } catch (e, stack) {
+      ErrorLogService.instance.log(source, e, stack);
     }
-    return <FushiClientUrl>[
-      for (final FushiClientUrl u in after)
-        if (_mergedAlias(u, merges)) u.withoutAliasMergePending() else u,
-    ];
-  }
-
-  static bool _mergedAlias(FushiClientUrl u, List<HostKeyMerge> merges) =>
-      u.aliasMergePending && _isHostAlias(u, merges);
-
-  static bool _isHostAlias(FushiClientUrl u, List<HostKeyMerge> merges) {
-    final String? hostId = HostIdentity.ownHostIdOf(u);
-    if (hostId == null) return false;
-    final HostIdentity owner = HostIdentity.hostId(hostId);
-    return merges.any(
-      (HostKeyMerge m) =>
-          m.into == owner &&
-          (m.keys.contains(u.url) ||
-              m.keys.contains(HostIdentity.addressKeyOf(u.url))),
-    );
-  }
-
-  Future<void> _finishHostMerges(List<HostKeyMerge> merges) async {
-    if (merges.every((HostKeyMerge m) => m.keys.isEmpty)) return;
-    await mergeHostKeysAfterCommit(_db, merges);
-    // 不用事务之前的列表覆盖并发编辑，只清掉这一批归并确实处理过的行。
-    await _db.transaction<void>(() async {
-      final List<FushiClientUrl> rows = await getFushiClientUrls();
-      if (!rows.any((FushiClientUrl u) => _mergedAlias(u, merges))) return;
-      await _writeFushiClientUrls(<FushiClientUrl>[
-        for (final FushiClientUrl u in rows)
-          _mergedAlias(u, merges) ? u.withoutAliasMergePending() : u,
-      ]);
-    });
   }
 
   /// 启动时归并：同一份凭据下的多条老地址按旧口径（每条地址各自的伪 id）落库的状态不会
   /// 经历任何一次「写入」，所以启动时把别名并进规范键（[hostKeyMerges]，不带 before）；
   /// v185 把认领实体化成 hostId 的老地址（[FushiClientUrl.aliasMergePending]）的地址键
-  /// 一并并进它行上的 hostId，复习库也提交后清掉标记。之后的变化都由写口 [_updatePairing] 在
-  /// 写入事务里并掉。与写口一样在一个库事务里读列表并归并，两者互斥；幂等，失败下次
-  /// 启动重来。
+  /// 一并并进它行上的 hostId；复习库那一半与主库搬键同一事务记成持久待办，标记随之清掉，
+  /// 提交后重放全部待办（[runPendingHostKeyAfterCommit]，含写口留下没做完的）。之后的变化
+  /// 都由写口 [_updatePairing] 在写入事务里并掉。与写口一样在一个库事务里读列表并归并，
+  /// 两者互斥；幂等，失败下次启动重来。
   ///
   /// 由 `AppModel` 在仓库装载后、按 host 记账的服务（词典目录等）启动前调用一次；读身份
   /// 的地方（[getHostIdentityBook]）不触发写——读不该顺带开写事务。
   Future<void> settleHostKeys() async {
-    final List<HostKeyMerge> merges = await _db.transaction<List<HostKeyMerge>>(
-      () async {
-        final List<FushiClientUrl> rows = await getFushiClientUrls();
-        final Map<HostIdentity, Set<String>> aliases =
-            <HostIdentity, Set<String>>{};
-        for (final FushiClientUrl u in rows) {
-          final String? hostId = HostIdentity.ownHostIdOf(u);
-          if (!u.aliasMergePending || hostId == null) continue;
-          (aliases[HostIdentity.hostId(hostId)] ??= <String>{}).addAll(<String>{
-            u.url,
-            HostIdentity.addressKeyOf(u.url),
-          });
-        }
-        final List<HostKeyMerge> batch = hostKeyMerges(
-          HostIdentityBook<FushiClientUrl>(rows),
-          aliases: aliases,
-        );
-        await mergeHostKeyedState(_db, batch);
-        return batch;
-      },
-    );
-    await _finishHostMerges(merges);
+    await _db.transaction<void>(() async {
+      final List<FushiClientUrl> rows = await getFushiClientUrls();
+      final Map<HostIdentity, Set<String>> aliases =
+          <HostIdentity, Set<String>>{};
+      for (final FushiClientUrl u in rows) {
+        final String? hostId = HostIdentity.ownHostIdOf(u);
+        if (!u.aliasMergePending || hostId == null) continue;
+        (aliases[HostIdentity.hostId(hostId)] ??= <String>{}).addAll(<String>{
+          u.url,
+          HostIdentity.addressKeyOf(u.url),
+        });
+      }
+      final List<HostKeyMerge> batch = hostKeyMerges(
+        HostIdentityBook<FushiClientUrl>(rows),
+        aliases: aliases,
+      );
+      await mergeHostKeyedState(_db, batch);
+      // 复习库那一半已作为待办同事务落盘：v185 行标记的使命到此结束。
+      if (aliases.isNotEmpty) {
+        await _writeFushiClientUrls(<FushiClientUrl>[
+          for (final FushiClientUrl u in rows)
+            u.aliasMergePending && HostIdentity.ownHostIdOf(u) != null
+                ? u.withoutAliasMergePending()
+                : u,
+        ]);
+      }
+    });
+    await runPendingHostKeyAfterCommit(_db);
   }
 
   /// 配对地址行的身份账本（[HostIdentityBook]）：需要「这条地址是哪台 host」的地方都
@@ -3298,6 +3274,14 @@ class SyncRepository implements InterconnectPairingSource {
     // 设备会让那边的同一份远端书也莫名消失。
     PrefKey<String?>(
       'hidden_remote_books',
+      defaultValue: null,
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    // 主库已换键、复习库还没跟上的 host 键归并待办（host_keyed_state.dart）：描述的是这台
+    // 设备自己两份存储之间的差，带到别的设备上没有意义。
+    PrefKey<String?>(
+      kHostKeyAfterCommitPendingPrefKey,
       defaultValue: null,
       policy: PrefPolicy.local,
       kind: PrefKind.state,

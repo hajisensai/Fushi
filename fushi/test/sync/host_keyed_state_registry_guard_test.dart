@@ -61,73 +61,79 @@ const Set<String> _exempt = <String>{
 /// 而存储按 host 写的 API 只收 `HostKeyedScope`（`host_keyed_scope.dart`，只由
 /// `SyncRepository.updateHostKeyedState` 在库事务里按现读的配对账本规范化后构造）。
 /// 新文件直接碰这些写口 → 红：改成经存储的 HostKeyedScope API 写。
-final Map<RegExp, Map<String, String>> _storageWrites =
-    <RegExp, Map<String, String>>{
-      RegExp(
-        r'\bupsertRemoteDictionaryCatalog\(|\bmarkRemoteDictionariesMissing\(',
-      ): <String, String>{
-        'fushi/lib/src/sync/remote_dictionary_catalog_service.dart':
-            'reconcileHost 收 HostKeyedScope',
-        'packages/fushi_core/lib/src/database/database_content_misc.part.dart':
-            '表写方法定义处',
-      },
-      RegExp(
-        r'\bkSourceShareLedgerPrefKey\b|SourceShareLedger\.prefKey',
-      ): <String, String>{
-        'fushi/lib/src/sync/source_share_ledger.dart':
-            '按 host 读写只收 HostKeyedScope（entriesOf / updateHost），整本写回只给键归并',
-        'packages/fushi_engine/lib/sync/interconnect_source_share.dart':
-            '偏好键定义处',
-      },
-      RegExp(
-        r"\bkHiddenRemoteBooksPrefKey\b|'hidden_remote_books'",
-      ): <String, String>{
-        'fushi/lib/src/models/preferences_repository.dart':
-            '新增只经 hideRemoteBook（_putHiddenRemoteBook 收 HostKeyedScope）；其余写口只删',
-        'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
-        'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
-      },
-      // 隐藏清单的条目（带来源 host）只在存储里造：页面拿不到「造一条带任意 host 的条目
-      // 再交给存储」的写法。
-      RegExp(r'\bHiddenRemoteBook(\.of)?\('): <String, String>{
-        'fushi/lib/src/sync/hidden_remote_book.dart': '类型定义 / 解码',
-        'fushi/lib/src/models/preferences_repository.dart':
-            '_putHiddenRemoteBook 按 HostKeyedScope 的键造条目',
-        'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
-      },
-      // 已删的「任意改写」口（可新增带任意 host 的条目），不许再出现。
-      RegExp(r'\bupdateHiddenRemoteBooks\b'): <String, String>{},
-      RegExp(r'\bkInterconnectAudiobookRevisionsPrefKey\b'): <String, String>{
-        'fushi/lib/src/sync/remote_audiobook_revision.dart': '偏好键定义处',
-        'fushi/lib/src/sync/remote_audiobook_revision_store.dart':
-            '互联记录只经 recordHostedRevision（收 HostKeyedScope）',
-        'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
-        'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
-      },
-      // 复习同步位置偏好（关掉的位置 / 加密密钥，按位置身份 `interconnect:<host 键>` 记）：
-      // 读改写只经 PreferencesRepository._updateSrsLocation（互联位置经
-      // _srsLocationIdIn 收 HostKeyedScope 规范化）。
-      RegExp(
-        r'\bkSrsDisabledLocationsPrefKey\b|\bkSrsLocationKeysPrefKey\b|'
-        r'\bsrsDisabledLocationsKey\b|\bsrsLocationKeysKey\b|'
-        r"'srs_sync2_disabled_locations'|'srs_sync2_location_keys'",
-      ): <String, String>{
-        'fushi/lib/src/models/preferences_repository.dart':
-            '_updateSrsLocation：互联位置经 _srsLocationIdIn（收 HostKeyedScope）规范化',
-        'fushi/lib/src/sync/host_keyed_state.dart': '偏好键定义处 / 键归并',
-        'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
-      },
-      // 有声书版本记录（sourceId 里带 host 键）只在存储里造；不分 host 的写口只在存储文件
-      // 里用（recordRemoteAudiobookPackageDownload 按「有没有 host」分流）。
-      RegExp(
-        r'\bRemoteAudiobookRevisionRecord\(|\brecordUnhostedRevision\(',
-      ): <String, String>{
-        'fushi/lib/src/sync/remote_audiobook_revision.dart': '类型定义 / 解码',
-        'fushi/lib/src/sync/remote_audiobook_revision_store.dart':
-            'sourceId 由存储按 HostKeyedScope 的键拼',
-        'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
-      },
-    };
+final Map<RegExp, Map<String, String>>
+_storageWrites = <RegExp, Map<String, String>>{
+  RegExp(
+    r'\bupsertRemoteDictionaryCatalog\(|\bmarkRemoteDictionariesMissing\(',
+  ): <String, String>{
+    'fushi/lib/src/sync/remote_dictionary_catalog_service.dart':
+        'reconcileHost 收 HostKeyedScope',
+    'packages/fushi_core/lib/src/database/database_content_misc.part.dart':
+        '表写方法定义处',
+  },
+  RegExp(
+    r'\bkSourceShareLedgerPrefKey\b|SourceShareLedger\.prefKey',
+  ): <String, String>{
+    'fushi/lib/src/sync/source_share_ledger.dart':
+        '按 host 读写只收 HostKeyedScope（entriesOf / updateHost），整本写回只给键归并',
+    'packages/fushi_engine/lib/sync/interconnect_source_share.dart': '偏好键定义处',
+  },
+  RegExp(
+    r"\bkHiddenRemoteBooksPrefKey\b|'hidden_remote_books'",
+  ): <String, String>{
+    'fushi/lib/src/models/preferences_repository.dart':
+        '新增只经 hideRemoteBook（_putHiddenRemoteBook 收 HostKeyedScope）；其余写口只删',
+    'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
+    'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
+  },
+  // 隐藏清单的条目（带来源 host）只在存储里造：页面拿不到「造一条带任意 host 的条目
+  // 再交给存储」的写法。
+  RegExp(r'\bHiddenRemoteBook(\.of)?\('): <String, String>{
+    'fushi/lib/src/sync/hidden_remote_book.dart': '类型定义 / 解码',
+    'fushi/lib/src/models/preferences_repository.dart':
+        '_putHiddenRemoteBook 按 HostKeyedScope 的键造条目',
+    'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
+  },
+  // 已删的「任意改写」口（可新增带任意 host 的条目），不许再出现。
+  RegExp(r'\bupdateHiddenRemoteBooks\b'): <String, String>{},
+  RegExp(r'\bkInterconnectAudiobookRevisionsPrefKey\b'): <String, String>{
+    'fushi/lib/src/sync/remote_audiobook_revision.dart': '偏好键定义处',
+    'fushi/lib/src/sync/remote_audiobook_revision_store.dart':
+        '互联记录只经 recordHostedRevision（收 HostKeyedScope）',
+    'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
+    'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
+  },
+  // 复习同步位置偏好（关掉的位置 / 加密密钥，按位置身份 `interconnect:<host 键>` 记）：
+  // 读改写只经 PreferencesRepository._updateSrsLocation（互联位置经
+  // _srsLocationIdIn 收 HostKeyedScope 规范化）。
+  RegExp(
+    r'\bkSrsDisabledLocationsPrefKey\b|\bkSrsLocationKeysPrefKey\b|'
+    r'\bsrsDisabledLocationsKey\b|\bsrsLocationKeysKey\b|'
+    r"'srs_sync2_disabled_locations'|'srs_sync2_location_keys'",
+  ): <String, String>{
+    'fushi/lib/src/models/preferences_repository.dart':
+        '_updateSrsLocation：互联位置经 _srsLocationIdIn（收 HostKeyedScope）规范化',
+    'fushi/lib/src/sync/host_keyed_state.dart': '偏好键定义处 / 键归并',
+    'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
+  },
+  // 主库已换键、复习库还没跟上的提交后待办：只由键归并本身写与重放。
+  RegExp(
+    r"\bkHostKeyAfterCommitPendingPrefKey\b|'host_key_after_commit_pending'",
+  ): <String, String>{
+    'fushi/lib/src/sync/host_keyed_state.dart': '偏好键定义处 / 键归并与重放',
+    'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
+  },
+  // 有声书版本记录（sourceId 里带 host 键）只在存储里造；不分 host 的写口只在存储文件
+  // 里用（recordRemoteAudiobookPackageDownload 按「有没有 host」分流）。
+  RegExp(
+    r'\bRemoteAudiobookRevisionRecord\(|\brecordUnhostedRevision\(',
+  ): <String, String>{
+    'fushi/lib/src/sync/remote_audiobook_revision.dart': '类型定义 / 解码',
+    'fushi/lib/src/sync/remote_audiobook_revision_store.dart':
+        'sourceId 由存储按 HostKeyedScope 的键拼',
+    'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
+  },
+};
 
 /// 按 host 键**新建**条目的写方法：文件 → 必须出现的签名（参数表第一项是
 /// `HostKeyedScope`）。查签名本身，不是查文件里出现过 `HostKeyedScope` 这个字串。

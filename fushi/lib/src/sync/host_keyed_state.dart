@@ -5,7 +5,8 @@
 /// [kHostKeyedStates] 里登记一项。app 启动时（`SyncRepository.settleHostKeys`）与
 /// 配对列表每次写入时，`SyncRepository` 按 [hostKeyMerges] 算出的归并（别名 → 规范键、前任键 → 现键、
 /// 凭据作用域基线槽 → hostId 槽）在同一主库事务里逐项执行 [mergeHostKeyedState]，
-/// 提交后由 [mergeHostKeysAfterCommit] 把相同的别名交给复习库：
+/// 同一事务里把复习库那一半记成持久待办（[kHostKeyAfterCommitPendingPrefKey]），提交后由
+/// [runPendingHostKeyAfterCommit] 交给复习库、做完才摘掉：
 /// 升级前就按旧口径（每条地址各自的伪 id）落库的键、学到 / 认领到真实 hostId 时换掉的
 /// 键都并进规范键，读侧只认规范键，不留读时归一的第二套口径。不自造 id。
 ///
@@ -72,7 +73,7 @@ final class HostKeyedState {
 
   const HostKeyedState.afterCommit(
     this.name, {
-    required Future<void> Function(FushiDatabase, List<HostKeyMerge>)
+    required Future<bool> Function(FushiDatabase, Map<String, String>)
     this.afterCommit,
   }) : handling = HostKeyedStateHandling.afterCommit,
        merge = null,
@@ -86,7 +87,11 @@ final class HostKeyedState {
   /// [HostKeyedStateHandling.merged] 的搬键实现（在调用方的库事务里跑，不自开事务）。
   final Future<void> Function(FushiDatabase db, HostKeyMerge merge)? merge;
 
-  final Future<void> Function(FushiDatabase, List<HostKeyMerge>)? afterCommit;
+  /// [HostKeyedStateHandling.afterCommit] 的执行器：收「旧 host 键 → 新 host 键」的
+  /// 完整映射（多次归并已复合好，见 [kHostKeyAfterCommitPendingPrefKey]）。返回 true =
+  /// 这批已在独立存储里做完；返回 false = 本进程没装配执行方（辅助进程、测试的内存库），
+  /// 待办原样留着等装配了执行方的进程消费。执行失败直接抛，待办同样留着。
+  final Future<bool> Function(FushiDatabase, Map<String, String>)? afterCommit;
 
   /// transient 的理由。
   final String? note;
@@ -141,46 +146,139 @@ typedef SrsDirectoryRenamer =
 final Expando<SrsDirectoryRenamer> _renamers = Expando<SrsDirectoryRenamer>();
 
 void bindSrsDirectoryRenamer(FushiDatabase db, SrsDirectoryRenamer rename) {
-  // 同一库上连续发生 A→B、B→C 时，后台 isolate 的启动顺序不能颠倒两次改名。
-  Future<void> tail = Future<void>.value();
-  _renamers[db] = (Map<String, String> locations) async {
-    final Future<void> previous = tail;
-    final Completer<void> done = Completer<void>();
-    tail = done.future;
-    try {
-      await previous;
-      await rename(locations);
-    } finally {
-      done.complete();
-    }
-  };
+  _renamers[db] = rename;
 }
 
-Future<void> _renameSrsDirectories(
+/// 没装配改名器 = 这个进程不负责复习库（辅助进程 / 内存库）：返回 false，待办留给主进程。
+Future<bool> _renameSrsDirectories(
   FushiDatabase db,
-  List<HostKeyMerge> merges,
+  Map<String, String> keyRenames,
 ) async {
   final SrsDirectoryRenamer? rename = _renamers[db];
-  if (rename == null) return;
+  if (rename == null) return false;
   final Map<String, String> locations = <String, String>{};
-  for (final HostKeyMerge merge in merges) {
-    final List<String> into = srsInterconnectLocationIds(merge.into.key);
-    for (final String from in merge.keys) {
-      final List<String> ids = srsInterconnectLocationIds(from);
-      for (int i = 0; i < ids.length; i++) {
-        locations[ids[i]] = into[i];
-      }
+  for (final MapEntry<String, String> e in keyRenames.entries) {
+    final List<String> from = srsInterconnectLocationIds(e.key);
+    final List<String> into = srsInterconnectLocationIds(e.value);
+    for (int i = 0; i < from.length; i++) {
+      locations[from[i]] = into[i];
     }
   }
   if (locations.isNotEmpty) await rename(locations);
+  return true;
 }
 
-Future<void> mergeHostKeysAfterCommit(
+/// 偏好 `host_key_after_commit_pending`：主库已提交、独立存储（[HostKeyedStateHandling.afterCommit]）
+/// 还没跟上的键归并待办。JSON：状态名 → { 旧 host 键 → 新 host 键 }。
+///
+/// 与配对列表、主库里的搬键写在**同一个事务**里（[mergeHostKeyedState]），所以「主库换了键、
+/// 独立存储还在旧键下」这件事本身是持久化的：提交后的执行（[runPendingHostKeyAfterCommit]）
+/// 失败、或本进程根本没有执行方，待办都留着，下一次写口 / 启动时重放，不靠配对行上的
+/// 标记反推（那只覆盖得到地址别名，前任 hostId、凭据作用域槽这类归并推不回来）。
+const String kHostKeyAfterCommitPendingPrefKey =
+    'host_key_after_commit_pending';
+
+/// 把 [incoming] 复合进 [pending]：已有 a→b、新来 b→c 时 a 直接指向 c；自指的项丢掉。
+Map<String, String> composeHostKeyRenames(
+  Map<String, String> pending,
+  Map<String, String> incoming,
+) {
+  final Map<String, String> out = <String, String>{
+    for (final MapEntry<String, String> e in pending.entries)
+      e.key: incoming[e.value] ?? e.value,
+    ...incoming,
+  };
+  out.removeWhere((String from, String into) => from == into);
+  return out;
+}
+
+Future<Map<String, Map<String, String>>> _readAfterCommitPending(
   FushiDatabase db,
-  List<HostKeyMerge> merges,
 ) async {
+  final Map<String, Object?>? raw = _decodeObject(
+    await db.getPrefTyped<String>(kHostKeyAfterCommitPendingPrefKey, ''),
+  );
+  if (raw == null) {
+    // 待办本身是本机自己写的；读不出来说明库损坏，不能当作「没有待办」静默清空。
+    throw const FormatException(
+      'host_key_after_commit_pending is not a JSON object',
+    );
+  }
+  return <String, Map<String, String>>{
+    for (final MapEntry<String, Object?> e in raw.entries)
+      if (e.value is Map)
+        e.key: <String, String>{
+          for (final MapEntry<Object?, Object?> r
+              in (e.value! as Map<Object?, Object?>).entries)
+            if (r.key is String && r.value is String)
+              r.key! as String: r.value! as String,
+        },
+  };
+}
+
+Future<void> _writeAfterCommitPending(
+  FushiDatabase db,
+  Map<String, Map<String, String>> pending,
+) async {
+  pending.removeWhere((String _, Map<String, String> m) => m.isEmpty);
+  await db.setPrefTyped<String>(
+    kHostKeyAfterCommitPendingPrefKey,
+    pending.isEmpty ? '' : jsonEncode(pending),
+  );
+}
+
+/// 每个库一条串行链：同一库上的两次重放不并发执行同一批改名，A→B、B→C 也不会颠倒。
+final Expando<Future<void>> _afterCommitTails = Expando<Future<void>>();
+
+/// 把主库里登记的提交后待办交给各独立存储执行；做完的那几项（按值比对，期间又追加 / 复合
+/// 过的不动）在一个新事务里摘掉。没有执行方的状态原样留着。某个执行方抛错时其余状态照常
+/// 尝试，最后把第一个错误抛给调用方（待办都还在）。
+///
+/// 由配对写口提交后、启动归并（[SyncRepository.settleHostKeys]）调用；不能在主库事务里调用。
+Future<void> runPendingHostKeyAfterCommit(FushiDatabase db) {
+  final Future<void> previous = _afterCommitTails[db] ?? Future<void>.value();
+  final Future<void> run = previous
+      .catchError((Object _) {})
+      .then((_) => _runPendingHostKeyAfterCommit(db));
+  _afterCommitTails[db] = run;
+  return run;
+}
+
+Future<void> _runPendingHostKeyAfterCommit(FushiDatabase db) async {
+  final Map<String, Map<String, String>> pending =
+      await _readAfterCommitPending(db);
+  if (pending.isEmpty) return;
+  Object? firstError;
+  StackTrace? firstStack;
+  final Map<String, Map<String, String>> done = <String, Map<String, String>>{};
   for (final HostKeyedState state in kHostKeyedStates) {
-    if (state.afterCommit != null) await state.afterCommit!(db, merges);
+    final Map<String, String>? renames = pending[state.name];
+    if (renames == null || renames.isEmpty || state.afterCommit == null) {
+      continue;
+    }
+    try {
+      if (await state.afterCommit!(db, renames)) done[state.name] = renames;
+    } catch (e, stack) {
+      firstError ??= e;
+      firstStack ??= stack;
+    }
+  }
+  if (done.isNotEmpty) {
+    await db.transaction<void>(() async {
+      final Map<String, Map<String, String>> now =
+          await _readAfterCommitPending(db);
+      for (final MapEntry<String, Map<String, String>> d in done.entries) {
+        final Map<String, String>? left = now[d.key];
+        if (left == null) continue;
+        d.value.forEach((String from, String into) {
+          if (left[from] == into) left.remove(from);
+        });
+      }
+      await _writeAfterCommitPending(db, now);
+    });
+  }
+  if (firstError != null) {
+    Error.throwWithStackTrace(firstError, firstStack!);
   }
 }
 
@@ -197,6 +295,22 @@ Future<void> mergeHostKeyedState(
       if (run != null) await run(db, merge);
     }
   }
+  // 独立存储的那一半在提交后做：待办与上面的搬键同一事务落盘。
+  final Map<String, String> renames = <String, String>{
+    for (final HostKeyMerge merge in merges)
+      for (final String from in merge.keys) from: merge.into.key,
+  };
+  if (renames.isEmpty) return;
+  final Map<String, Map<String, String>> pending =
+      await _readAfterCommitPending(db);
+  for (final HostKeyedState state in kHostKeyedStates) {
+    if (state.handling != HostKeyedStateHandling.afterCommit) continue;
+    pending[state.name] = composeHostKeyRenames(
+      pending[state.name] ?? const <String, String>{},
+      renames,
+    );
+  }
+  await _writeAfterCommitPending(db, pending);
 }
 
 Future<void> _mergeRemoteDictionaryMetadata(
