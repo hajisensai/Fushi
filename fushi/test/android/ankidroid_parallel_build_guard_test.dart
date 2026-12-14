@@ -151,9 +151,9 @@ void main() {
   test('可用性判断不得回到写死主包 authority 的 getAnkiDroidPackageName', () {
     final String helper = java('AnkiDroidHelper.java');
     expect(
-      helper.contains('AnkiDroidTarget.resolve('),
+      helper.contains('AnkiTargetAccess.resolve('),
       isTrue,
-      reason: 'isApiAvailable 必须走逐候选探测',
+      reason: 'isApiAvailable 必须走跨进程一致的逐候选探测',
     );
     expect(
       helper.contains('AddContentApi.getAnkiDroidPackageName'),
@@ -162,10 +162,11 @@ void main() {
     );
   });
 
-  test('权限名按解析出的目标拼，不用 AAR 的写死常量', () {
+  test('权限名按解析出的目标拼，单次请求锁定同一权限名且不用 AAR 写死常量', () {
     final String helper = java('AnkiDroidHelper.java');
     expect(helper.contains('readWritePermission()'), isTrue);
-    // 三个用到权限名的地方（检查 / 申请 / rationale）都必须走那个方法。
+    // 三个用到权限名的地方（检查 / 申请 / rationale）都保留按目标派生，并提供
+    // 显式权限名重载供单次请求全程锁定同一权限名。
     expect(
       RegExp(r'readWritePermission\(\)').allMatches(helper).length,
       greaterThanOrEqualTo(4),
@@ -173,6 +174,7 @@ void main() {
           'checkSelfPermission / requestPermissions / '
           'shouldShowRequestPermissionRationale 三处 + 定义本身',
     );
+    expect(helper.contains('isPermissionRequestable('), isTrue);
   });
 
   test('grantUriPermission 授给解析出的包，不写死主包', () {
@@ -188,20 +190,131 @@ void main() {
     );
   });
 
-  test('我们自己发的 provider URI 都重挂过 authority', () {
+  test('所有 flashcards ContentProvider URI 都收口在 AnkiUris 集中绑定 authority', () {
     final String handler = java('AnkiChannelHandler.java');
-    // 契约常量里的 CONTENT_URI 带的是写死的主包 authority；凡是直接交给
-    // ContentResolver 的，都必须先过 rebase。
+    final String uris = java('AnkiUris.java');
     final Iterable<RegExpMatch> inserts = RegExp(
       r'resolver\.insert\(|contentResolver\.insert\(',
     ).allMatches(handler);
     expect(inserts.isNotEmpty, isTrue);
     expect(
-      handler.contains('.rebase('),
+      handler.contains('AnkiUris.media(mediaTarget)'),
       isTrue,
-      reason: 'AnkiMedia.CONTENT_URI 必须重挂 authority',
+      reason: 'AnkiMedia.CONTENT_URI 必须经 AnkiUris 重挂 authority',
+    );
+    expect(
+      uris.contains('.rebase(FlashCardsContract.AnkiMedia.CONTENT_URI)'),
+      isTrue,
+    );
+
+    // 强守卫：除 AnkiUris.java 与 AddContentApiProvider.deleteNote 外，任何生产
+    // Java/Kotlin 文件都不得直接引用裸 FlashCardsContract.*.CONTENT_*URI* 常量。
+    final RegExp bareContractUri = RegExp(
+      r'FlashCardsContract\.\w+\.CONTENT_\w*URI\w*',
+    );
+    final List<String> offenders = <String>[];
+    for (final File file
+        in Directory('android/app/src/main')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where(
+              (File f) => f.path.endsWith('.java') || f.path.endsWith('.kt'),
+            )) {
+      final String norm = file.path.replaceAll(r'\', '/');
+      if (norm.endsWith('/AnkiUris.java') ||
+          norm.endsWith('/AddContentApiProvider.java')) {
+        continue;
+      }
+      final String stripped = maskComments(file.readAsStringSync());
+      for (final RegExpMatch m in bareContractUri.allMatches(stripped)) {
+        offenders.add('$norm: ${m.group(0)}');
+      }
+    }
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '禁止绕过 AnkiUris 直接使用裸 FlashCardsContract URI 常量（会静默落回官方主包）：\n'
+          '${offenders.join('\n')}',
     );
   });
+
+  test('所有生产目标解析都经 AnkiTargetAccess（跨进程一致，不绕过主进程状态）', () {
+    final RegExp directTargetCall = RegExp(
+      r'AnkiDroidTarget\.(resolve|preferredPackage|setPreferredPackage)\(',
+    );
+    final List<String> offenders = <String>[];
+    for (final File file
+        in Directory('android/app/src/main')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where(
+              (File f) => f.path.endsWith('.java') || f.path.endsWith('.kt'),
+            )) {
+      final String norm = file.path.replaceAll(r'\', '/');
+      if (norm.endsWith('/AnkiDroidTarget.java') ||
+          norm.endsWith('/AnkiTargetAccess.java') ||
+          norm.endsWith('/AnkiTargetStateProvider.java')) {
+        continue;
+      }
+      final String stripped = maskComments(file.readAsStringSync());
+      for (final RegExpMatch m in directTargetCall.allMatches(stripped)) {
+        offenders.add('$norm: ${m.group(0)}');
+      }
+    }
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '辅助进程直读 SharedPreferences 不会同步主进程切换；所有调用方必须经 AnkiTargetAccess：\n'
+          '${offenders.join('\n')}',
+    );
+  });
+
+  test(
+    'manifest 中 Anki 权限与 queries 位于 <application> 之前，且目标状态 provider 不导出',
+    () {
+      final int appIdx = manifest.indexOf('<application');
+      final int queriesIdx = manifest.indexOf('<queries>');
+      final int kumaPermIdx = manifest.indexOf(
+        'io.github.pedrubik2000.kuma3.permission.READ_WRITE_DATABASE',
+      );
+      expect(appIdx, greaterThan(0));
+      expect(queriesIdx, greaterThan(0));
+      expect(kumaPermIdx, greaterThan(0));
+      expect(kumaPermIdx, lessThan(appIdx));
+      expect(queriesIdx, lessThan(appIdx));
+      expect(
+        manifest.contains('android:name=".AnkiTargetStateProvider"'),
+        isTrue,
+      );
+      expect(
+        manifest.contains(
+          r'android:authorities="${applicationId}.anki_target_state"',
+        ),
+        isTrue,
+      );
+      final RegExpMatch? providerTag = RegExp(
+        r'<provider\b[^>]*android:name="\.AnkiTargetStateProvider"[^>]*/>',
+        dotAll: true,
+      ).firstMatch(manifest);
+      expect(
+        providerTag,
+        isNotNull,
+        reason: '未找到 .AnkiTargetStateProvider 声明标签',
+      );
+      expect(
+        providerTag!.group(0),
+        contains('android:exported="false"'),
+        reason: '跨进程目标状态 provider 必须显式声明 android:exported="false"',
+      );
+      expect(
+        providerTag.group(0),
+        isNot(contains('android:exported="true"')),
+        reason: '跨进程目标状态 provider 绝不可对外导出',
+      );
+    },
+  );
 
   test('两个 provider 实现都存在，主包那条仍是纯委托', () {
     expect(
@@ -237,7 +350,7 @@ void main() {
     // 注释里允许出现（说明为什么要有这个类），代码里不许。
     final String code = java('DirectAnkiProvider.java');
     expect(code.contains('com.ichi2.anki.flashcards'), isFalse);
-    expect(code.contains('target.rebase('), isTrue);
+    expect(code.contains('AnkiUris.'), isTrue);
     expect(
       direct.contains('FIELD_SEPARATOR'),
       isTrue,

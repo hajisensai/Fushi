@@ -73,7 +73,12 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiDeck, AnkiNoteType, AnkiSettings, kAnkiDroidPlayStoreUrl;
+    show
+        AnkiDeck,
+        AnkiNoteType,
+        AnkiRepository,
+        AnkiSettings,
+        kAnkiDroidPlayStoreUrl;
 import 'package:fushi_audio/fushi_audio.dart'
     show AudiobookRepository, SrtBookRepository;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
@@ -943,6 +948,23 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
           ),
           SizedBox(width: FushiDesignTokens.of(context).spacing.gap),
           Text(t.anki_fetch, style: textTheme.bodySmall),
+        ],
+      );
+    }
+    if (anki.hasPermissionSettingsAction) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            anki.errorMessage ?? '',
+            style: textTheme.bodySmall!.copyWith(color: colors.error),
+          ),
+          SizedBox(height: FushiDesignTokens.of(context).spacing.gap / 2),
+          FushiTextButton(
+            key: const ValueKey<String>('onboarding-anki-open-settings'),
+            onPressed: () => unawaited(AnkiRepository.openPermissionSettings()),
+            child: Text(t.anki_action_open_settings),
+          ),
         ],
       );
     }

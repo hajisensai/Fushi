@@ -76,7 +76,7 @@ void main() {
     });
 
     test('pins the intent to the AnkiDroid package we mine into', () {
-      expect(openNote.contains('AnkiDroidTarget.resolve'), isTrue);
+      expect(openNote.contains('AnkiTargetAccess.resolve'), isTrue);
       expect(openNote.contains('setPackage('), isTrue);
     });
   });

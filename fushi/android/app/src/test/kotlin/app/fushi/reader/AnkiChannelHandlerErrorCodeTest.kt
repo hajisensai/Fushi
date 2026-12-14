@@ -24,6 +24,12 @@ class AnkiChannelHandlerErrorCodeTest {
                 RuntimeException("collection is not available"),
             ),
         )
+        assertEquals(
+            "ANKI_COLLECTION_UNAVAILABLE",
+            AnkiChannelHandler.providerErrorCode(
+                IllegalStateException("AnkiDroid storage is not configured"),
+            ),
+        )
     }
 
     @Test
