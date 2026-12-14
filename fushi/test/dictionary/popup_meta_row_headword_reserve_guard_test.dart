@@ -8,15 +8,14 @@ import '../helpers/source_guard.dart';
 ///
 /// 词头字号只有一个来源：`.entry-header` 上的 `--fushi-headword-size`（基础层 26px，
 /// M3E / Apple 层在自己的 `.entry-header` 上覆盖）。元数据行的预留只在基础层写一条、
-/// 读这个变量，各设计系统层不另写覆盖，也不写字面字号 / 第二个变量名。
+/// 读这个变量，各设计系统层不另写覆盖，也不写字面字号。
+///
+/// 「词头字号不另设第二个变量」「凡给 `.expression` 设字号的规则都读这个变量」由
+/// `popup_headword_descender_clip_bug6055_test.dart` 对全部弹窗样式表一并守，这里不重复。
 void main() {
   final String css = maskCssComments(
     File('assets/popup/popup.css').readAsStringSync(),
   );
-
-  test('词头字号不另设第二个变量', () {
-    expect(css, isNot(contains('--fushi-m3e-headword-size')));
-  });
 
   test('元数据行注音预留只有一条，读 --fushi-headword-size', () {
     final RegExp rule = RegExp(
@@ -33,25 +32,5 @@ void main() {
       contains('calc(var(--fushi-headword-size) * 0.66)'),
       reason: '预留必须随词头字号变量走，不写字面字号',
     );
-  });
-
-  test('.expression 的字号读同一个变量', () {
-    final RegExp sized = RegExp(r'\.expression\s*\{([^}]*)\}');
-    int seen = 0;
-    for (final RegExpMatch m in sized.allMatches(css)) {
-      final RegExpMatch? f = RegExp(
-        r'(?<![-\w])font-size:\s*([^;]+);',
-      ).firstMatch(m.group(1)!);
-      if (f == null) continue;
-      final String sel = css.substring(0, m.start).split('}').last;
-      if (sel.contains('source') || sel.contains('ruby')) continue;
-      if (!m.group(0)!.startsWith('.expression') &&
-          !sel.contains('html.fushi-')) {
-        continue;
-      }
-      seen++;
-      expect(f.group(1), contains('var(--fushi-headword-size)'));
-    }
-    expect(seen, greaterThanOrEqualTo(3), reason: '基础 / M3E / Apple 三层');
   });
 }
