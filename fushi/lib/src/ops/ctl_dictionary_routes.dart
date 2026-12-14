@@ -487,11 +487,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     }),
     CtlRoute.post('/api/admin/anki/pending/send', (CtlCall call) async {
       // 「全部发送」同一个 flush(interactive: true)；给 id 则只发那一张。
-      final PendingMiningAnkiRepository repo = _pendingRepo(anki());
+      final BaseAnkiRepository chain = anki();
+      final PendingMiningAnkiRepository repo = _pendingRepo(chain);
       final String? id = call.optString('id');
       final PendingFlushReport report;
       if (id == null) {
-        report = await repo.flush(interactive: true);
+        report = await repo.flush(chain: chain, interactive: true);
       } else {
         final PendingMineRow row = resolveCtlPendingMine(
           await repo.store.all(),

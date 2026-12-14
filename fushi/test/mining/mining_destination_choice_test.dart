@@ -4,12 +4,16 @@
 // 1. 「选过没有」是显式三态，老设备存过的值读出来等价于「选过」、永远不问；
 // 2. 去向解析（[resolveMiningDestination] 经 [localMiningInputs]）只在「互联 client + 没选过」
 //    时给出待选；
-// 3. 制卡链最外层的去向选择层：本机有 Anki 不问，没有才问，选了按新链落卡，没选成不落卡；
-// 4. 问不了的入口（操作目录 / 没有前台 UI）返回可读错误并记「下次打开时问」；
+// 3. 制卡链最外层的去向选择层：本机有 Anki 不问，没有才问，选了按新链落卡；没选成（问不了 /
+//    关掉了）不替用户选、也不丢卡——冻结成待发队列的「待定去向」（拍板台 pr5205b）；
+// 4. 问不了的入口（操作目录 / 没有前台 UI）记「下次打开时问」，选完队列放行冻结的卡；
+// 6. 选择只写设备本地键（拍板台 pr5205a）：选的内容与「选过」标记同一个作用域，不落进作品
+//    会话那层、不随 Profile / 设置同步出境。
 // 5. 真实装配（`ProviderContainer`）：选完写偏好 → 按键监听让 `ankiRepositoryProvider` 失效 →
 //    重新取到的链不再含选择层，这张卡落进所选去向的那条链（有没有作品会话都一样）。
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +21,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
     show ankiRepositoryChainLabel, ankiRepositoryProvider;
 import 'package:fushi/src/anki/mining_chain.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart';
+import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
@@ -25,6 +30,7 @@ import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/srs/srs_mining.dart' show SrsMiningAnkiRepository;
 import 'package:fushi/src/srs/srs_providers.dart' show srsStoreProvider;
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_host_assembly.dart';
@@ -41,7 +47,13 @@ import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlCall, CtlRoute;
-import 'package:fushi_core/fushi_core.dart' show PrefCodec, PrefTrait;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        PendingMineRow,
+        PendingMineStatus,
+        PrefCodec,
+        PrefTrait,
+        kStatDayResetHourPrefKey;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
@@ -200,18 +212,36 @@ void main() {
     late List<MiningDestinationChoiceOutcome> answers;
     late int asked;
     late List<Object> probeErrors;
+    late List<String> held;
+    late List<String?> heldNotices;
 
     MiningDestinationChoiceAnkiRepository layer() =>
         MiningDestinationChoiceAnkiRepository(
           license: MiningChainLicense.forTesting,
           inner: inner,
           localBackend: backend,
+          hold:
+              ({
+                required String rawPayloadJson,
+                required AnkiMiningContext context,
+                required MineOutcome unsaved,
+                String? notice,
+              }) async {
+                held.add(rawPayloadJson);
+                heldNotices.add(notice);
+                expect(
+                  unsaved.errorCode,
+                  AnkiErrorCode.miningDestinationUnchosen,
+                );
+                return MineOutcome.queued(notice: notice);
+              },
           deps: MiningDestinationChoiceLayerDeps(
             choose: () async {
               asked++;
               return answers.removeAt(0);
             },
             current: () => chosenChain,
+            heldNotice: () => 'choose first',
             reportProbeError: (Object e, StackTrace _) => probeErrors.add(e),
           ),
         );
@@ -223,6 +253,8 @@ void main() {
       answers = <MiningDestinationChoiceOutcome>[];
       asked = 0;
       probeErrors = <Object>[];
+      held = <String>[];
+      heldNotices = <String?>[];
     });
 
     test('本机有 Anki（桌面 AnkiConnect 开着 / 装了 AnkiDroid）：不问，照原来的链落卡', () async {
@@ -253,15 +285,16 @@ void main() {
           MiningDestinationChoiceOutcome.dismissed,
           MiningDestinationChoiceOutcome.cannotAsk,
         ]) {
-      test('本机没有 Anki、$notChosen：不落卡、不替用户选，回可读错误', () async {
+      test('本机没有 Anki、$notChosen：不替用户选、也不丢卡，冻结成「待定去向」', () async {
         backend.present = false;
         answers.add(notChosen);
         final MineOutcome outcome = await layer().mineEntry(
-          rawPayloadJson: '{}',
+          rawPayloadJson: '{"expression":"猫"}',
           context: _context,
         );
-        expect(outcome.result, MineResult.error);
-        expect(outcome.errorCode, AnkiErrorCode.miningDestinationUnchosen);
+        expect(outcome.result, MineResult.queued);
+        expect(outcome.notice, 'choose first');
+        expect(held, <String>['{"expression":"猫"}']);
         expect(inner.mined + chosenChain.mined, 0);
       });
     }
@@ -333,10 +366,11 @@ void main() {
       );
     });
 
-    test('选「本机 Anki」：挖词目标 = Anki，不碰转发开关', () async {
+    test('选「本机 Anki」：这台设备的本机落卡目标 = Anki，不碰转发开关', () async {
       chooser.asker = () async =>
           const MiningDestinationPicked(MiningDestinationOption.localAnki);
       await chooser.chooseForMining(app, host.prefs);
+      expect(host.prefs.deviceMiningTarget, SrsMiningTarget.anki);
       expect(host.prefs.srsMiningTarget, SrsMiningTarget.anki);
       expect(
         host.prefs.containsKey(PreferencesRepository.mineToServerKey),
@@ -348,12 +382,98 @@ void main() {
       );
     });
 
-    test('选「Fushi 复习」：打开复习模块、挖词目标 = 复习', () async {
+    test('选「Fushi 复习」：打开复习模块、这台设备的本机落卡目标 = 复习', () async {
       chooser.asker = () async =>
           const MiningDestinationPicked(MiningDestinationOption.review);
       await chooser.chooseForMining(app, host.prefs);
       expect(host.prefs.moduleEnabled(ModuleId.srs), isTrue);
+      expect(host.prefs.deviceMiningTarget, SrsMiningTarget.srs);
       expect(host.prefs.srsMiningTarget, SrsMiningTarget.srs);
+      expect(
+        host.prefs.miningDestinationChoice,
+        MiningDestinationChoiceState.chosen,
+      );
+    });
+
+    // 拍板台 pr5205a（按类）：选择写的键必须与「选过」标记同一个作用域。
+    for (final MiningDestinationOption option
+        in MiningDestinationOption.values) {
+      test('选择只写设备本地键：$option', () async {
+        // 激活配置里的挖词目标与选项相反，才看得出选择有没有去改它。
+        final SrsMiningTarget synced = option == MiningDestinationOption.review
+            ? SrsMiningTarget.anki
+            : SrsMiningTarget.srs;
+        await host.prefs.setSrsMiningTarget(synced);
+        final Map<String, String> before = Map<String, String>.of(
+          host.prefs.prefsSnapshot,
+        );
+        await applyMiningDestinationOption(app, host.prefs, option);
+        final Map<String, String> after = host.prefs.prefsSnapshot;
+        final List<String> changed = <String>[
+          for (final String key in <String>{...before.keys, ...after.keys})
+            if (before[key] != after[key] &&
+                key != PreferencesRepository.prefsVersionKey &&
+                // 复习模块第一次打开时模块开关自己定日界（`AppModel.setModuleEnabled`，与在
+                // 设置里打开同一行为），不是选择写的内容。
+                key != kStatDayResetHourPrefKey)
+              key,
+        ];
+        expect(changed, isNotEmpty);
+        for (final String key in changed) {
+          expect(
+            kFushiPrefRegistry.has(key, PrefTrait.unsyncable) &&
+                kFushiPrefRegistry.has(key, PrefTrait.outsideProfile) &&
+                !WorkProfileScope.isWorkScopedPrefKey(key),
+            isTrue,
+            reason: '$option 写了 $key：不是设备本地键（会随同步 / 配置 / 作品走）',
+          );
+        }
+        expect(
+          after[PreferencesRepository.srsMiningTargetKey],
+          before[PreferencesRepository.srsMiningTargetKey],
+        );
+      });
+    }
+
+    test('定过本机落卡目标的设备：别处同步来的 / 作品里的挖词目标不改去向，设置里改的是设备本地值', () async {
+      await host.prefs.setSrsMiningTarget(SrsMiningTarget.anki);
+      await applyMiningDestinationOption(
+        app,
+        host.prefs,
+        MiningDestinationOption.review,
+      );
+      final String? syncedRaw =
+          host.prefs.prefsSnapshot[PreferencesRepository.srsMiningTargetKey];
+      expect(host.prefs.srsMiningTarget, SrsMiningTarget.srs);
+      expect(app.miningDestination, const ReviewDestination());
+
+      // 设置页 / 操作目录 / 迁移向导都经这个 setter：改的是设备本地值，不动随同步走的键。
+      await host.prefs.setSrsMiningTarget(SrsMiningTarget.anki);
+      expect(host.prefs.deviceMiningTarget, SrsMiningTarget.anki);
+      expect(app.miningDestination, const AnkiDestination());
+      expect(
+        host.prefs.prefsSnapshot[PreferencesRepository.srsMiningTargetKey],
+        syncedRaw,
+      );
+      expect(
+        host.prefs.miningDestinationChoice,
+        MiningDestinationChoiceState.chosen,
+      );
+    });
+
+    test('选「交给已配对设备」/ 老设备：没有设备本地落卡目标，挖词目标照旧读写随配置走的键', () async {
+      await applyMiningDestinationOption(
+        app,
+        host.prefs,
+        MiningDestinationOption.pairedHost,
+      );
+      expect(host.prefs.deviceMiningTarget, isNull);
+      await host.prefs.setSrsMiningTarget(SrsMiningTarget.srs);
+      expect(host.prefs.deviceMiningTarget, isNull);
+      expect(
+        host.prefs.prefsSnapshot[PreferencesRepository.srsMiningTargetKey],
+        PrefCodec.encode(SrsMiningTarget.srs.wire),
+      );
     });
 
     test('关掉对话框：什么都不写，下次制卡再问', () async {
@@ -456,7 +576,23 @@ void main() {
       debugInterconnectAddressProbeOverride = null;
       resetInterconnectRaceCache();
       WorkProfileScope.instance.debugReset();
+      AppPaths.debugDataRootReader = null;
     });
+
+    /// 待发队列的载荷目录落在临时数据根里（单测里没有 path_provider）。
+    Future<void> usePendingQueueSandbox() async {
+      final Directory root = await Directory.systemTemp.createTemp(
+        'mining-destination-choice-',
+      );
+      addTearDown(() async {
+        try {
+          await root.delete(recursive: true);
+        } on FileSystemException {
+          // Windows 上偶有句柄未放：留给系统清理。
+        }
+      });
+      AppPaths.debugDataRootReader = () async => root.path;
+    }
 
     ProviderContainer container() {
       final ProviderContainer c = ProviderContainer(
@@ -505,11 +641,14 @@ void main() {
     /// 从外到内第一个装饰层的类型。
     Type outermost(BaseAnkiRepository repo) => repo.runtimeType;
 
+    late ProviderContainer c;
+
     /// 用户在弹窗里选 [option] 时制一张卡：返回选完重新取到的链与这张卡的结果。
     Future<(BaseAnkiRepository, MineOutcome)> mineChoosing(
-      ProviderContainer c,
+      ProviderContainer container,
       MiningDestinationOption option,
     ) async {
+      c = container;
       final BaseAnkiRepository before = c.read(ankiRepositoryProvider);
       expect(before, isA<MiningDestinationChoiceAnkiRepository>());
       int asked = 0;
@@ -568,6 +707,9 @@ void main() {
         );
         expect(forwarded, isEmpty);
         expect(host.prefs.srsMiningTarget, SrsMiningTarget.anki);
+        // 离开这本书去向不变（拍板台 pr5205a：此前写进作品会话那层，离开就变回去）。
+        WorkProfileScope.instance.debugReset();
+        expect(app.miningDestination, const AnkiDestination());
         // 本机 Anki 不在：待发队列把卡冻结下来或交给本机后端，总之没有丢、没有转发。
         expect(
           outcome.result == MineResult.success || backend.mined == 1,
@@ -584,8 +726,75 @@ void main() {
         expect(outcome.errorCode, AnkiErrorCode.srsNeedsMigration);
         expect(forwarded, isEmpty);
         expect(backend.mined, 0);
+        // 离开这本书去向不变（拍板台 pr5205a）。
+        WorkProfileScope.instance.debugReset();
+        expect(app.miningDestination, const ReviewDestination());
+        expect(
+          outermost(c.read(ankiRepositoryProvider)),
+          SrsMiningAnkiRepository,
+        );
       });
     }
+
+    // 拍板台 pr5205b：问不了时卡不丢——冻结进待发队列的「待定去向」，选完按新去向放行。
+    test('问不了（没有前台界面）：卡冻结成「待定去向」并记「下次打开时问」；选「交给已配对设备」后'
+        '补发入口把它转发给主机', () async {
+      await usePendingQueueSandbox();
+      final ProviderContainer c = container();
+      final BaseAnkiRepository before = c.read(ankiRepositoryProvider);
+      final MineOutcome outcome = await before.mineEntry(
+        rawPayloadJson: jsonEncode(<String, Object?>{'expression': '猫'}),
+        context: _context,
+      );
+      expect(outcome.result, MineResult.queued);
+      expect(outcome.notice, isNotEmpty);
+      expect(
+        host.prefs.miningDestinationChoice,
+        MiningDestinationChoiceState.promptDue,
+      );
+      final PendingMineStore store = pendingQueueLayerOf(before)!.store;
+      expect(
+        (await store.all()).single.status,
+        PendingMineStatus.awaitingDestination,
+      );
+      // 去向没定：回前台的自动补发不动它。
+      await pendingQueueLayerOf(before)!.flush(chain: before);
+      expect(forwarded, isEmpty);
+      expect(await store.count(), 1);
+
+      chooser.asker = () async =>
+          const MiningDestinationPicked(MiningDestinationOption.pairedHost);
+      await chooser.promptIfDue(app, host.prefs);
+      final BaseAnkiRepository after = c.read(ankiRepositoryProvider);
+      await pendingQueueLayerOf(after)!.flush(chain: after);
+      expect(forwarded.map((http.Request r) => r.url.path), <String>[
+        '/api/mine/forward',
+      ]);
+      expect(await store.count(), 0);
+    });
+
+    test('问不了后选「Fushi 复习」：冻结的卡经复习层重放，不发给本机 Anki；没落下的留着不丢', () async {
+      await usePendingQueueSandbox();
+      final ProviderContainer c = container();
+      final BaseAnkiRepository before = c.read(ankiRepositoryProvider);
+      await before.mineEntry(
+        rawPayloadJson: jsonEncode(<String, Object?>{'expression': '猫'}),
+        context: _context,
+      );
+      final PendingMineStore store = pendingQueueLayerOf(before)!.store;
+      chooser.asker = () async =>
+          const MiningDestinationPicked(MiningDestinationOption.review);
+      await chooser.promptIfDue(app, host.prefs);
+      final BaseAnkiRepository after = c.read(ankiRepositoryProvider);
+      expect(outermost(after), SrsMiningAnkiRepository);
+      await pendingQueueLayerOf(after)!.flush(chain: after);
+      expect(backend.mined, 0);
+      expect(forwarded, isEmpty);
+      // 这个装配里复习库回「要先升级」：卡进了复习层、没落下，仍在队列里等用户处理。
+      final PendingMineRow row = (await store.all()).single;
+      expect(row.status, PendingMineStatus.awaitingDestination);
+      expect(row.lastError, isNotNull);
+    });
   });
 }
 

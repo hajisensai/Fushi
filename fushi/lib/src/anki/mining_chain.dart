@@ -381,10 +381,17 @@ BaseAnkiRepository _layer(
         onBackgroundOutcome: review.onBackgroundOutcome,
       );
     case MiningChainLayer.destinationChoice:
+      // 没选成去向的卡冻结进同一条链上的待发队列（[miningChainLayers]：本机制卡链恒有它）。
+      final PendingMiningAnkiRepository queue =
+          pendingQueueLayerOf(inner) ??
+          (throw InvariantError(
+            '$role chain asks for a destination but has no pending queue',
+          ));
       return MiningDestinationChoiceAnkiRepository(
         license: _license,
         inner: inner,
         localBackend: localBackend,
+        hold: queue.holdAwaitingDestination,
         deps: _require(deps.destinationChoice, 'destinationChoice', role),
       );
   }

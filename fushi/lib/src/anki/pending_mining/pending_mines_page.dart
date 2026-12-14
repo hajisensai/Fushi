@@ -261,7 +261,10 @@ class _PendingMinesPageState extends ConsumerState<PendingMinesPage>
     if (repo == null || _sending) return;
     setState(() => _sending = true);
     try {
-      final PendingFlushReport report = await repo.flush(interactive: true);
+      final PendingFlushReport report = await repo.flush(
+        chain: ref.read(ankiRepositoryProvider),
+        interactive: true,
+      );
       if (!mounted || repo.switchesAppPerNote) return;
       FushiToast.show(
         msg: pendingFlushMessage(report),
@@ -347,6 +350,11 @@ class _PendingMinesPageState extends ConsumerState<PendingMinesPage>
     PendingMineStatus.failed => t.anki_pending_mines_status_failed(
       error: row.lastError ?? '',
     ),
+    // 制卡时这台设备的去向还没选：选好后才发（拍板台 pr5205b）。
+    PendingMineStatus.awaitingDestination =>
+      row.lastError == null
+          ? t.anki_pending_mines_status_awaiting_destination
+          : '${t.anki_pending_mines_status_awaiting_destination} · ${row.lastError}',
     _ =>
       row.lastError == null
           ? t.anki_pending_mines_status_pending

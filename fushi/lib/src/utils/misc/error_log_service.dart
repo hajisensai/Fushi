@@ -1093,9 +1093,13 @@ describeMineOutcome(MineOutcome outcome, {bool overwrite = false}) {
       // 代价：补发时若被 Anki 判重复，统计会多算这一张——可接受。
       // deckName 非空 = 进的是 Fushi 复习的后台写入队列（不是等着发往 Anki 的待发卡片），
       // 稍后就写进这个牌组（见 MineOutcome.queued）。
+      // notice 非空 = 这张卡在等的不是后端可达（去向还没选，见 MineOutcome.queued），原样说明。
       final String? queuedDeck = outcome.deckName;
+      final String? queuedNotice = outcome.notice;
       return (
-        message: queuedDeck == null
+        message: queuedNotice != null && queuedNotice.isNotEmpty
+            ? queuedNotice
+            : queuedDeck == null
             ? t.anki_pending_mine_queued
             : t.srs_mining_background_queued(
                 deck: queuedDeck.isEmpty ? t.srs_mining_target_srs : queuedDeck,

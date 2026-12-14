@@ -205,6 +205,8 @@ import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
 import 'package:fushi/src/mining/mining_destination_choice_dialog.dart'
     show miningDestinationAskerFor;
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show ChoicePendingDestination;
 import 'package:fushi/src/mining/mining_destination_chooser.dart'
     show MiningDestinationChooser;
 import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart';
@@ -1462,6 +1464,21 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ownSubscription(
       PendingMineRelay.arrivals.listen((_) => _flushPendingMines()),
     );
+    // 制卡去向定下来（在去向选择里选了，或在设置里改了）→ 放行去向没定时冻结的卡
+    // （拍板台 pr5205b，[PendingMiningAnkiRepository.flush]）。
+    // 偏好在初始化完成后才读得到，所以订阅的是「初始化完了没有 + 去向是不是待选」；选过的
+    // 设备（绝大多数）只读一个偏好就得出 false，不必每次通知都整套解析去向。
+    ref.listenManual<bool?>(
+      appProvider.select(
+        (AppModel app) => app.isInitialised
+            ? app.prefsRepo.miningDestinationChoice.pending &&
+                  app.miningDestination is ChoicePendingDestination
+            : null,
+      ),
+      (bool? wasPending, bool? pending) {
+        if (wasPending == true && pending == false) _flushPendingMines();
+      },
+    );
     // BUG-772：仅 Windows 挂 present-watchdog——runApp 后 30s 仍无一帧 rasterize
     // （firstFrameRasterized==false）判定 raster/present 楔死（快速进出视频的
     // libmpv/ANGLE/WGC churn 污染进程共享 D3D device），落盘取证 + 一次性自动重启。
@@ -1719,15 +1736,14 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     // 回到前台补一次。没登录时 syncNow 在读账号那一步就停，不会拉起 helper。
     final PlatformServices platform = ref.read(platformServicesProvider);
     if (platform.useAnkiSyncClient) platform.ankiSyncSession?.scheduleSync();
-    final PendingMiningAnkiRepository? repo = pendingQueueLayerOf(
-      ref.read(ankiRepositoryProvider),
-    );
+    final BaseAnkiRepository chain = ref.read(ankiRepositoryProvider);
+    final PendingMiningAnkiRepository? repo = pendingQueueLayerOf(chain);
     if (repo == null) return;
     // 补发失败只影响那几张待发卡（它们留在队列里），不能冒泡成未处理异常。
     // 自动补发不报张数，但送达的卡带回的提示（如「保存到」被主机退回默认）必须让用户看到：
     // 这条路径上没有别的结果提示能挂它（BUG-4287）。
     unawaited(
-      repo.flush().then((PendingFlushReport report) {
+      repo.flush(chain: chain).then((PendingFlushReport report) {
         final String? notice = report.notice;
         if (notice != null) {
           FushiToast.show(msg: notice, severity: ToastSeverity.warning);
@@ -1744,7 +1760,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         .read(popupDictionaryEntryProvider)
         .reloadPopupWrittenPrefs()
         .then<void>(
-          (bool _) {},
+          (void _) {},
           onError: (Object e, StackTrace s) => ErrorLogService.instance.log(
             'main.reloadPopupWrittenPrefs',
             e,

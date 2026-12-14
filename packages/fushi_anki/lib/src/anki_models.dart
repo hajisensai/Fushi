@@ -2436,11 +2436,13 @@ class MineOutcome {
   /// [deckName] 非空 = 卡进的是**本机后台写入队列**（挖词目标 = Fushi 复习时的
   /// 「后台制卡」，入队即返回、随后依次写进这个牌组），不是等着发往 Anki 的待发卡片；
   /// 提示文案据此区分。Anki 待发队列不知道补发时落进哪个牌组，恒为 null。
-  const MineOutcome.queued({this.deckName})
+  ///
+  /// [notice] 非空 = 这张卡不是在等后端可达，而是在等别的事（已本地化的整句，例如这台设备的
+  /// 制卡去向还没选）；提示用它代替「稍后发送到 Anki」。
+  const MineOutcome.queued({this.deckName, this.notice})
     : result = MineResult.queued,
       noteId = null,
       audioWarning = null,
-      notice = null,
       errorDetail = null,
       errorCode = null,
       error = null,
@@ -2495,7 +2497,8 @@ class MineOutcome {
   /// 下载成功（TODO-779）。
   final String? audioWarning;
 
-  /// 仅成功时可能非空：随结果一起提示的另一件事（见 [MineOutcome.success]）。
+  /// 成功时可能非空：随结果一起提示的另一件事（见 [MineOutcome.success]）。
+  /// [MineResult.queued] 时可能非空：这张卡在等什么（见 [MineOutcome.queued]）。
   final String? notice;
 
   /// 仅在 [result] == [MineResult.error] 时非空：简短的人类可读失败原因（回退文案）。
