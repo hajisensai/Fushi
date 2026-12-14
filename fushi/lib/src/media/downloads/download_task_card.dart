@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/downloads/apple/apple_download_task_row.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isEinkTheme;
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -20,7 +22,16 @@ import 'package:fushi/src/media/downloads/download_page_skin.dart';
 
 /// 任务卡的状态色调（M3E：下载中 primary、暂停中性、完成 tertiary、出错 error
 /// tonal；Apple 落到强调色 / 系统绿 / 系统红 / 次级灰）。
-enum DownloadTaskTone { active, paused, completed, error, neutral }
+enum DownloadTaskTone {
+  active,
+  paused,
+  completed,
+
+  /// 结论成立但有待用户核对的事（已完成任务在后端里数据不完整——待校验）。
+  warning,
+  error,
+  neutral,
+}
 
 /// 任务行第二行里的一项指标（速度 / 剩余 / 大小 / 做种比……）。
 class DownloadTaskMetric {
@@ -71,14 +82,31 @@ class DownloadTaskMenuAction {
   final bool destructive;
 }
 
-/// 状态色调 → 卡片色调（行首徽标的饱和色块）。
-FushiCardTone downloadTaskCardTone(DownloadTaskTone tone) => switch (tone) {
-  DownloadTaskTone.active => FushiCardTone.primary,
-  DownloadTaskTone.paused => FushiCardTone.secondary,
-  DownloadTaskTone.completed => FushiCardTone.tertiary,
-  DownloadTaskTone.error => FushiCardTone.error,
-  DownloadTaskTone.neutral => FushiCardTone.secondary,
-};
+/// 状态色调 → 行首徽标的色块（底色 + 图标色）；null 表示用中性底。
+///
+/// 卡片色调（[FushiCardTone]）没有 warning 槽位——MD3 配色方案里没有 warning
+/// container。[DownloadTaskTone.warning] 取语义警示色（[downloadTaskToneColor]，
+/// MD3 / Apple 两套各自的那一个）铺淡底，与 Apple 分支其它色调同一做法。
+FushiCardColors? downloadTaskBadgeColors(
+  BuildContext context,
+  DownloadTaskTone tone,
+) {
+  final FushiCardTone? cardTone = switch (tone) {
+    DownloadTaskTone.active => FushiCardTone.primary,
+    DownloadTaskTone.paused => FushiCardTone.secondary,
+    DownloadTaskTone.completed => FushiCardTone.tertiary,
+    DownloadTaskTone.warning => null,
+    DownloadTaskTone.error => FushiCardTone.error,
+    DownloadTaskTone.neutral => FushiCardTone.secondary,
+  };
+  if (cardTone != null) return fushiCardToneColors(context, cardTone);
+  if (isEinkTheme(context)) return null;
+  final Color accent = downloadTaskToneColor(context, tone);
+  return FushiCardColors(
+    container: accent.withValues(alpha: 0.15),
+    onContainer: accent,
+  );
+}
 
 /// 状态色调 → 强调色（进度条 / 状态字）。
 Color downloadTaskToneColor(BuildContext context, DownloadTaskTone tone) =>
@@ -232,10 +260,7 @@ class _DownloadTaskCardState extends State<DownloadTaskCard> {
   Widget _buildBadge(BuildContext context, DownloadTaskTone tone) {
     final Widget icon =
         widget.leading ?? FushiIcon(FushiIcons.downloading, size: 20);
-    final FushiCardColors? colors = fushiCardToneColors(
-      context,
-      downloadTaskCardTone(tone),
-    );
+    final FushiCardColors? colors = downloadTaskBadgeColors(context, tone);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Color container = colors?.container ?? cs.surfaceContainerHighest;
     final Color onContainer = colors?.onContainer ?? cs.onSurfaceVariant;

@@ -52,6 +52,7 @@ Color appleDownloadToneColor(BuildContext context, DownloadTaskTone tone) {
     DownloadTaskTone.active => apple.accent,
     DownloadTaskTone.paused => apple.secondaryLabel,
     DownloadTaskTone.completed => apple.success,
+    DownloadTaskTone.warning => apple.warning,
     DownloadTaskTone.error => apple.destructive,
     DownloadTaskTone.neutral => apple.accent,
   };
@@ -328,6 +329,7 @@ class _AppleDownloadTaskRowState extends State<AppleDownloadTaskRow> {
         );
     final Color statusColor = switch (widget.tone) {
       DownloadTaskTone.completed => apple.success,
+      DownloadTaskTone.warning => apple.warning,
       DownloadTaskTone.error => apple.destructive,
       _ => apple.secondaryLabel,
     };
