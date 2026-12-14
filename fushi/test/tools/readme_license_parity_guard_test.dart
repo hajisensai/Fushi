@@ -12,10 +12,9 @@ void main() {
   final List<File> readmes = <File>[
     File('../README.md'),
     File('../README.zh-CN.md'),
-    ...Directory('../docs/readme')
-        .listSync()
-        .whereType<File>()
-        .where((File f) => f.path.endsWith('.md')),
+    ...Directory(
+      '../docs/readme',
+    ).listSync().whereType<File>().where((File f) => f.path.endsWith('.md')),
   ];
 
   const List<String> requiredFragments = <String>[
