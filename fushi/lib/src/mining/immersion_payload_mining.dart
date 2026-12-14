@@ -31,7 +31,7 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
 import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart'
     show VideoMiningMediaChoice, resolveVideoMiningMediaChoice;
 import 'package:fushi/src/mining/bilibili_clip_miner.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart';
+import 'package:fushi/src/mining/immersion_capture.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart'
     show ImmersionMiningEngine;
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
@@ -387,8 +387,8 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
     return ImmersionMineLanded(biRes.outcome! as MineOutcome);
   }
   // 捕获来源优先级（Netflix GIF）：① 扩展在播放中录到的字幕片段 webm → ffmpeg 转 GIF+音频
-  // （唯一不回放的 Netflix GIF 路径，需用户关硬件加速才非黑）；② 后台软解 native 实例（未建
-  // 时返 error）；③ 都没有 → 用 2A 截图字节组卡（buildImmersionRequest 内降级）。
+  // （唯一不回放的 Netflix GIF 路径，需用户关硬件加速才非黑）；② 没录到
+  // 片段 → 用扩展给的截图字节组卡（buildImmersionRequest 内降级）。
   // 录片段还是录动图由**目标模板**决定（[resolveTargetMiningImageMode]）：模板不原样
   // 渲染图片字段时同步片段卡什么都显示不出来。必须在下面的转码之前求值；没录到
   // 片段的来源出不了同步片段，不必问模板。
@@ -440,17 +440,9 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
       // BUG-2192：裁掉录屏片段四周的播放器黑底（扩展按 <video> 几何给的比例矩形）。
       crop: payload.clipCrop,
     );
-  } else if (payload.netflixVideoId != null &&
-      payload.clipStartMs != null &&
-      payload.clipEndMs != null) {
-    cap = await ImmersionCaptureChannel.capture(
-      netflixVideoId: payload.netflixVideoId!,
-      clipStartMs: payload.clipStartMs!,
-      clipEndMs: payload.clipEndMs!,
-    );
   }
   // 片段模式下**录到了**片段却没导出同步视频，才是真失败（录制有声、导出坏了），
-  // 报错而不是悄悄降级成动图。没录到片段的来源（后台软解动图 / 2A 截图）没有视频可
+  // 报错而不是悄悄降级成动图。没录到片段的来源（只有截图）没有视频可
   // 同步，由 buildImmersionRequest 照常用手上的封面出卡——片段模式是默认值，不能让
   // 这些来源整体报错。
   if (imageMode == VideoMiningImageMode.videoClip &&
@@ -463,7 +455,7 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
     );
   }
   // TODO-1303：录制片段（clipBytes）来源本应带音频（Netflix 播放必有音轨）→ audioExpected，
-  // 引擎在最终无音频（转码丢音轨）时中止而非静默出无声卡；2A 截图 / 后台软解不可用 → 不强求
+  // 引擎在最终无音频（转码丢音轨）时中止而非静默出无声卡；没录到片段（只有截图）→ 不强求
   // （截图卡本就无音频不算失败）。
   final bool audioExpected = payload.clipBytes != null;
   final ImmersionMiningResult res = await ImmersionMiningEngine().mine(
