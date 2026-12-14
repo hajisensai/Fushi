@@ -27,6 +27,10 @@ struct LookupResult {
   // 原样命中打平、再按词频把单词压到短语前面（go back to the drawing board 排出
   // drawing）。比较器把它当一步变形算（BUG-6166）；带 rule 的重定向本来就多一步。
   int unlabeled_redirect = 0;
+  // 结果里出现最靠前的那本词典在注册顺序（DictionaryQuery 的 term 词典序）里的下标。
+  // 比较器其余各档都打平时，依次按「词头与原文的词数差」、本字段、(表记, 读音) 字典序
+  // 排，排序结果是全序、与输入排列无关（BUG-6174）。注册表外的名字记 INT_MAX。
+  int dictionary_rank = 0;
 };
 
 // 查询串里一段带原文振假名的基字：[start, end) 是查询串的**码点**区间，reading 是该

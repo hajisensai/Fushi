@@ -18,6 +18,10 @@
 // BUG-6172（W9–W11）：重定向的目标要在发出重定向的那本词典里有一行词性相容的正式释义才跟随
 // （wty 的 better → we'll）。把 lookup.cpp 跟随重定向处的 redirect_lands 判断去掉，W9 变红。
 //
+// BUG-6175（W12–W14）：经变形还原查到的键不再跟随带屈折标签的重定向；去掉 lookup.cpp 里
+// is_inflection_label 那一行 → W12 红。BUG-6174（W15–W17）：比较器打平时是全序；去掉比较器
+// 末尾的次级键 → W16 / W17 红（W15 两种排列在修前恰好也排成字典序，钉的是修后不再依赖运气）。
+//
 // Usage: redirect_row_rules_lookup_test <path/to/fushi/assets/transforms/en.json>
 #include <cstdio>
 #include <filesystem>
@@ -312,6 +316,116 @@ int main(int argc, char** argv) {
       }
       if (find_expr(lk3.lookup("thee", 16), "thou") == nullptr) {
         fail("W11 a redirect row tagged pron lands on the target's pron definition (tag outside en.json)");
+      }
+    }
+  }
+
+  // W12–W14（BUG-6175）：经变形还原查到的键只剩重定向时照旧跟随（W5），但带屈折标签的
+  // 重定向不跟——那是第二层屈折。wty-en-zh 原文：seed 只有「see 的过去分词」一行。
+  {
+    const std::string infl = import_dict(
+        "redirect_row_rules_infl", "WtyLikeInfl",
+        {
+            redirect_row("seed", "v", "see", "\"past participle\""),
+            def_row("see", "v"),
+            redirect_row("colour", "v", "color", "\"alt-of\""),
+            def_row("color", "v"),
+            redirect_row("ceiling", "n", "ceil", "\"present gerund participle and\""),
+            def_row("ceil", "v"),
+            redirect_row("wend", "v", "go", "\"past\""),
+            def_row("go", "v"),
+        });
+    if (!infl.empty()) {
+      DictionaryQuery q4;
+      q4.add_term_dict(infl);
+      Lookup lk4(q4, d);
+      if (find_expr(lk4.lookup("seeded", 16), "see") != nullptr) {
+        fail("W12 seeded ->(past) seed must not follow seed's past-participle redirect to see");
+      }
+      if (find_expr(lk4.lookup("ceilings", 16), "ceil") != nullptr) {
+        fail("W12 ceilings ->(plural) ceiling must not follow a joined inflection label to ceil");
+      }
+      if (find_expr(lk4.lookup("coloured", 16), "color") == nullptr) {
+        fail("W13 coloured ->(past) colour still follows the alt-of redirect to color");
+      }
+      // 原样命中（无变形）照旧跟随屈折重定向：went 的古体 wend 就是 go 的过去式。
+      const auto direct = lk4.lookup("wend", 16);
+      const LookupResult* go = find_expr(direct, "go");
+      if (go == nullptr || go->trace.size() != 1 || go->trace.front().name != "past") {
+        fail("W14 a direct hit on wend still follows its redirect to go [past]; got " + dump(direct));
+      }
+    }
+  }
+
+  // W15–W17（BUG-6174）：比较器其余各档全部打平时排序是全序，与输入排列无关。
+  {
+    auto order_of = [&](Lookup& lk, const std::string& text) {
+      std::vector<std::string> names;
+      for (const LookupResult& r : lk.lookup(text, 32)) names.push_back(r.term.expression);
+      return names;
+    };
+    auto join = [](const std::vector<std::string>& v) {
+      std::string s;
+      for (const auto& x : v) s += "[" + x + "] ";
+      return s;
+    };
+    // W15：同一个键的两条不带 rule 的重定向目标，词数相同、同一本词典：按表记字典序，
+    // 与词条在词库里的先后无关。
+    const std::vector<std::string> forward = {
+        redirect_row("meant", "", "beta target", "\"redirect\""),
+        redirect_row("meant", "", "alpha target", "\"redirect\""),
+        def_row("beta target", ""),
+        def_row("alpha target", ""),
+    };
+    const std::vector<std::string> backward(forward.rbegin(), forward.rend());
+    const std::string fwd = import_dict("redirect_row_rules_tie_fwd", "TieFwd", forward);
+    const std::string bwd = import_dict("redirect_row_rules_tie_bwd", "TieBwd", backward);
+    if (!fwd.empty() && !bwd.empty()) {
+      DictionaryQuery qf;
+      qf.add_term_dict(fwd);
+      Lookup lkf(qf, d);
+      DictionaryQuery qb;
+      qb.add_term_dict(bwd);
+      Lookup lkb(qb, d);
+      const auto a = order_of(lkf, "meant");
+      const auto b = order_of(lkb, "meant");
+      const std::vector<std::string> want = {"alpha target", "beta target"};
+      if (a != want || b != want) {
+        fail("W15 tied redirect targets must come out in headword order regardless of row order; got " + join(a) +
+             "| " + join(b));
+      }
+    }
+    // W16：完全打平的两条来自两本词典时，注册在前的词典先（哪怕它的表记字典序靠后）。
+    const std::string first = import_dict("redirect_row_rules_tie_first", "TieFirst",
+                                          {redirect_row("meant", "", "zeta target", "\"redirect\""),
+                                           def_row("zeta target", "")});
+    const std::string second = import_dict("redirect_row_rules_tie_second", "TieSecond",
+                                           {redirect_row("meant", "", "alpha target", "\"redirect\""),
+                                            def_row("alpha target", "")});
+    if (!first.empty() && !second.empty()) {
+      DictionaryQuery q5;
+      q5.add_term_dict(first);
+      q5.add_term_dict(second);
+      Lookup lk5(q5, d);
+      const auto got = order_of(lk5, "meant");
+      if (got.size() < 2 || got[0] != "zeta target" || got[1] != "alpha target") {
+        fail("W16 fully tied results from two dictionaries follow dictionary registration order; got " + join(got));
+      }
+    }
+    // W17：词数先于词典序与字典序——"bear it in mind" 的 bear something in mind（4 词）先于
+    // 丢了宾语的 bear in mind（3 词）。
+    const std::string idioms = import_dict(
+        "redirect_row_rules_tie_words", "TieWords",
+        {redirect_row("bear", "", "bear in mind", "\"redirect\""),
+         redirect_row("bear", "", "bear something in mind", "\"redirect\""), def_row("bear in mind", ""),
+         def_row("bear something in mind", "")});
+    if (!idioms.empty()) {
+      DictionaryQuery q6;
+      q6.add_term_dict(idioms);
+      Lookup lk6(q6, d);
+      const auto got = order_of(lk6, "bear it in mind");
+      if (got.size() < 2 || got[0] != "bear something in mind" || got[1] != "bear in mind") {
+        fail("W17 the target whose word count matches the clicked text ranks first; got " + join(got));
       }
     }
   }

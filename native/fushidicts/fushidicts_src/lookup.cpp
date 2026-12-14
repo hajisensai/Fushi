@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -152,6 +153,48 @@ std::string explicit_rules(std::string_view rules) {
       if (!out.empty()) out += ' ';
       out += token;
     }
+    pos = end;
+  }
+}
+
+// 以空格分隔的词数（BUG-6174 打平时的次级键）。
+int count_words(std::string_view text) {
+  int n = 0;
+  bool in_word = false;
+  for (const char c : text) {
+    if (c == ' ') {
+      in_word = false;
+    } else if (!in_word) {
+      in_word = true;
+      ++n;
+    }
+  }
+  return n;
+}
+
+// 重定向的 rule 文本是否说「这是一个屈折形」（BUG-6175）。wty / kaikki 的 form-of 行把
+// kaikki 的标准标签原样写进 rule（语言无关的英文标签：`past participle`、`plural`、
+// `third-person singular present indicative simple`、`comparative` …，几条标签有时被
+// 拼成一串 `past past participle simple and`），这里只认这套屈折标签词；`alt-of`、
+// `alternative`、`misspelling`、`abbreviation`、LDOCE 的 `redirect`、Jitendex 的
+// `alternative kanji`、wty-zh 的 `redirected from X`（X 是原页标题，可能恰好含这些词，
+// 整条跳过）都不算。
+bool is_inflection_label(std::string_view label) {
+  static constexpr std::string_view kInflectionTags[] = {
+      "past",       "participle",      "plural",      "present",   "singular",
+      "gerund",     "indicative",      "subjunctive", "preterite", "comparative",
+      "superlative", "third-person",   "second-person", "first-person", "first/second/third-person",
+  };
+  if (label.starts_with("redirected from")) return false;
+  constexpr std::string_view kSpace = " \t\n\v\f\r";
+  std::size_t pos = 0;
+  while (true) {
+    const std::size_t begin = label.find_first_not_of(kSpace, pos);
+    if (begin == std::string_view::npos) return false;
+    std::size_t end = label.find_first_of(kSpace, begin);
+    if (end == std::string_view::npos) end = label.size();
+    const std::string_view token = label.substr(begin, end - begin);
+    if (std::ranges::find(kInflectionTags, token) != std::end(kInflectionTags)) return true;
     pos = end;
   }
 }
@@ -396,6 +439,11 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
                 if (!trace.empty() && defined_in_same_dict(term.glossaries[i])) continue;
                 for (auto& redirect : *redirects[i]) {
                   if (redirect.form_of == term.expression) continue;
+                  // BUG-6175：经变形还原查到的键已被当成原形，再跟随「它是 X 的过去分词 /
+                  // 复数 / 比较级」就是第二层屈折（seeded →(past) seed →(wty-en-zh：seed 是
+                  // see 的过去分词) see）。只挡带屈折标签的；异体、拼写变体、LDOCE 短语
+                  // 重定向这类不改变形层数的照旧跟随（见 is_inflection_label）。
+                  if (!trace.empty() && std::ranges::any_of(redirect.rules, is_inflection_label)) continue;
                   std::vector<TransformGroup> chained = trace;
                   for (auto& rule : redirect.rules) {
                     chained.push_back(TransformGroup{.name = std::move(rule), .description = {}});
@@ -661,6 +709,22 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
     query_.enrich_freq(r.term, scope);
   }
 
+  // 打平时的次级键（BUG-6174）：结果里最靠前的词典在 term 词典注册顺序里的下标。
+  {
+    std::unordered_map<std::string_view, int> dictionary_index;
+    for (std::size_t i = 0; i < query_.term_dicts_.size(); ++i) {
+      dictionary_index.try_emplace(query_.term_dicts_[i].name, static_cast<int>(i));
+    }
+    for (auto& r : results) {
+      int rank = INT_MAX;
+      for (const GlossaryEntry& g : r.term.glossaries) {
+        const auto it = dictionary_index.find(g.dict_name);
+        if (it != dictionary_index.end()) rank = std::min(rank, it->second);
+      }
+      r.dictionary_rank = rank;
+    }
+  }
+
   // 原文振假名一致度每条只算一次（比较器里会被反复比较）。
   const ruby_reading::Matcher ruby_matcher(options.ruby_readings);
   if (!ruby_matcher.empty()) {
@@ -777,7 +841,32 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
 
         auto a_reading_expr_match = a.term.expression == a.term.reading;
         auto b_reading_expr_match = b.term.expression == b.term.reading;
-        return a_reading_expr_match > b_reading_expr_match;
+        if (a_reading_expr_match != b_reading_expr_match) {
+          return a_reading_expr_match > b_reading_expr_match;
+        }
+
+        // BUG-6174：以上全部打平时，partial_sort 不稳定，先后取决于输入排列——别的结果
+        // 增减一条，同分的两条就可能互换（LDOCE 的 "be meant to be something" 与
+        // "be meant to be good/excellent/bad etc" 随一条无关重定向的去留来回换首条）。
+        // 补成全序，依次：
+        //  1) 词头词数与点中的原文词数之差小的先（多词词条才会分出先后）："going to
+        //     press" 的 go to press 先于把 going to 当将来时剥掉的 press，"bear it in
+        //     mind" 的 bear something in mind 先于丢了宾语的 bear in mind，"falling to
+        //     pieces" 的 fall to pieces 先于多出 be 的 be falling to pieces/bits；
+        //  2) 词典注册顺序（用户排在前面的词典优先，与 Yomitan 的词典序一致）；
+        //  3) (表记, 读音) 字典序——result_map 的键，结果间唯一，所以是全序。
+        const int word_gap_a = std::abs(count_words(a.term.expression) - count_words(a.matched));
+        const int word_gap_b = std::abs(count_words(b.term.expression) - count_words(b.matched));
+        if (word_gap_a != word_gap_b) {
+          return word_gap_a < word_gap_b;
+        }
+        if (a.dictionary_rank != b.dictionary_rank) {
+          return a.dictionary_rank < b.dictionary_rank;
+        }
+        if (a.term.expression != b.term.expression) {
+          return a.term.expression < b.term.expression;
+        }
+        return a.term.reading < b.term.reading;
       });
 
   if (results.size() > static_cast<size_t>(max_results)) {
