@@ -116,6 +116,24 @@ typedef _ToRgbaDart =
 typedef _BgraToRgbaC =
     Int32 Function(Pointer<Uint8>, Size, Size, Uint32, Uint32);
 typedef _BgraToRgbaDart = int Function(Pointer<Uint8>, int, int, int, int);
+typedef _BackdropSubjectC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Uint32,
+      Uint32,
+      Pointer<Double>,
+      Pointer<Int32>,
+    );
+typedef _BackdropSubjectDart =
+    int Function(
+      Pointer<Uint8>,
+      int,
+      int,
+      int,
+      Pointer<Double>,
+      Pointer<Int32>,
+    );
 typedef _MosaicC =
     Int32 Function(
       Pointer<Uint8>,
@@ -609,6 +627,20 @@ class FushiComputeImage {
     }
   }
 
+  NativeFn<_BackdropSubjectDart>? _backdropSubject;
+
+  NativeFn<_BackdropSubjectDart> get _backdropSubjectFunction {
+    try {
+      return _backdropSubject ??= NativeFn(
+        'ffc_image_backdrop_subject',
+        (String s) => _lib.library
+            .lookupFunction<_BackdropSubjectC, _BackdropSubjectDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image backdrop subject', e.message ?? e);
+    }
+  }
+
   NativeFn<_ToPngDart>? _toPng;
 
   NativeFn<_ToPngDart> get _toPngFunction {
@@ -912,6 +944,37 @@ class FushiComputeImage {
     final int n = width * height * 4;
     return Uint8List(headerBytes + n)
       ..setRange(headerBytes, headerBytes + n, buf.asTypedListOutOfLine(n));
+  }
+
+  /// 横版背景图里主体的水平位置（`ffc_image_backdrop_subject`，判据与阈值见
+  /// native/fushi_compute/src/image/backdrop.rs）：[rgba] 是行紧排的非预乘 RGBA8888
+  /// （[width] × [height]，通常是缩到长边 160 像素的小图）。认出主体返回它的重心与左右缘
+  /// （占图宽的比例，0 = 左缘，`start <= center <= end`）；没有清楚的主体（满幅照片、空图、
+  /// 前景铺满、主体过宽、图太小）返回 null。
+  ///
+  /// 尺寸非正或 [rgba] 不够 `width * height * 4` 字节是调用方的错，抛 [ContractError]。
+  ({double center, double start, double end})? backdropSubject(
+    Uint8List rgba,
+    int width,
+    int height,
+  ) {
+    if (width <= 0 || height <= 0 || rgba.length < width * height * 4) {
+      throw ContractError(
+        'expected ${width * height * 4} RGBA bytes for ${width}x$height, '
+        'got ${rgba.length}',
+      );
+    }
+    final NativeFn<_BackdropSubjectDart> call = _backdropSubjectFunction;
+    final int n = width * height * 4;
+    final Pointer<Uint8> src = NativeScratch.input.reserve(n);
+    src.asTypedListOutOfLine(n).setRange(0, n, rgba);
+    // 输出槽：3 个 f64（重心 / 左缘 / 右缘）后接 1 个 i32（认出主体与否）。
+    final Pointer<Uint8> out = NativeScratch.output.reserve(32);
+    final Pointer<Double> values = out.cast<Double>();
+    final Pointer<Int32> found = (out + 24).cast<Int32>();
+    _check(call, (f) => f(src, n, width, height, values, found));
+    if (found.value == 0) return null;
+    return (center: values[0], start: values[1], end: values[2]);
   }
 
   /// 就地给 RGBA8888 缓冲 [rgba] 打码。[rects] 每项是已夹进图像的像素范围

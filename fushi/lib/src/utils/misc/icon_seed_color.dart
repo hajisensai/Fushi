@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
+import 'package:fushi/src/utils/misc/image_provider_rgba.dart';
 
 /// 取色解码边长：与 `ColorScheme.fromImageProvider` 的 112 同量级，够量化用。
 const int kIconSeedDecodeWidth = 112;
@@ -155,82 +156,24 @@ Future<List<int>> extractImageSeedCandidates(
 }
 
 /// 把任意 [ImageProvider]（封面 / 剧照）解析成图后，缩到长边不超过
-/// [kIconSeedDecodeWidth] 取非预乘 RGBA，在后台 isolate 跑 [iconSeedFromRgba]。
+/// [kIconSeedDecodeWidth] 取非预乘 RGBA（[sampleImageProviderRgba]），在后台
+/// isolate 跑 [iconSeedFromRgba]。
 ///
 /// 取代 `ColorScheme.fromImageProvider` 做封面取色：那条路在 UI isolate 上同步跑
 /// Celebi 量化，且透明 / 全灰阶图会落到 [Score] 的谷歌蓝兜底（无封面占位是透明
 /// 1×1 图，整张卡会被染成蓝色）。这里透明像素不参与、灰阶图得到灰种子，没有可用
-/// 像素返回 null（调用方退回中性色）。图片加载失败抛出错误。
+/// 像素返回 null（调用方退回中性色）。图片加载失败 / 超时抛 [ImageLoadFailure]。
 ///
 /// [loadTimeout] 为 null 时不设超时：加载不完的请求一直挂着，不起定时器。
 Future<int?> extractImageProviderSeedArgb(
   ImageProvider provider, {
   Duration? loadTimeout = const Duration(seconds: 10),
 }) async {
-  final ImageStream stream = provider.resolve(ImageConfiguration.empty);
-  final Completer<ImageInfo> loaded = Completer<ImageInfo>();
-  late final ImageStreamListener listener;
-  listener = ImageStreamListener(
-    (ImageInfo info, bool _) {
-      stream.removeListener(listener);
-      if (!loaded.isCompleted) loaded.complete(info);
-    },
-    onError: (Object error, StackTrace? stack) {
-      stream.removeListener(listener);
-      if (!loaded.isCompleted) loaded.completeError(error, stack);
-    },
+  final ImageRgba? sample = await sampleImageProviderRgba(
+    provider,
+    maxSide: kIconSeedDecodeWidth,
+    loadTimeout: loadTimeout,
   );
-  stream.addListener(listener);
-  final ImageInfo info;
-  try {
-    info = loadTimeout == null
-        ? await loaded.future
-        : await loaded.future.timeout(loadTimeout);
-  } on TimeoutException {
-    stream.removeListener(listener);
-    rethrow;
-  }
-  final ui.Image scaled;
-  try {
-    final ui.Image source = info.image;
-    final int longest = source.width > source.height
-        ? source.width
-        : source.height;
-    if (longest <= 0) return null;
-    final double scale = longest > kIconSeedDecodeWidth
-        ? kIconSeedDecodeWidth / longest
-        : 1;
-    final int w = (source.width * scale).round().clamp(1, kIconSeedDecodeWidth);
-    final int h = (source.height * scale).round().clamp(
-      1,
-      kIconSeedDecodeWidth,
-    );
-    final ui.PictureRecorder recorder = ui.PictureRecorder();
-    paintImage(
-      canvas: ui.Canvas(recorder),
-      rect: ui.Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
-      image: source,
-      filterQuality: ui.FilterQuality.low,
-    );
-    final ui.Picture picture = recorder.endRecording();
-    try {
-      scaled = await picture.toImage(w, h);
-    } finally {
-      picture.dispose();
-    }
-  } finally {
-    info.dispose();
-  }
-  try {
-    final ByteData? raw = await scaled.toByteData(
-      format: ui.ImageByteFormat.rawStraightRgba,
-    );
-    if (raw == null) return null;
-    return await computeWithRoots(
-      iconSeedFromRgba,
-      raw.buffer.asUint8List(raw.offsetInBytes, raw.lengthInBytes),
-    );
-  } finally {
-    scaled.dispose();
-  }
+  if (sample == null) return null;
+  return computeWithRoots(iconSeedFromRgba, sample.pixels);
 }

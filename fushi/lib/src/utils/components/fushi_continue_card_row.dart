@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/misc/icon_seed_color.dart';
+import 'package:fushi/src/utils/misc/image_analysis_cache.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 /// 「继续」区的并列取色卡（2026-11-01 用户从设计稿 `continue_card_styles.html`
@@ -764,37 +765,38 @@ final CoverColorSchemeCache coverColorSchemeCache = CoverColorSchemeCache();
 /// 不参与，全灰阶封面得到灰种子，没有可用像素（无封面的透明占位图）记 null，
 /// 卡面退回中性色——不会落到 `Score` 的谷歌蓝兜底。加载失败也记 null 不再重试。
 ///
-/// 已算好的结果按最近使用淘汰（LRU，上限 [capacity]）：书架 / 视频库条目多、
-/// 封面 provider 会被反复新建时，缓存不随浏览量无限增长。正在算的请求不计入上限
-/// （同一时刻在屏的卡片数量本身有限）。
+/// 缓存本身（LRU 上限、并发合并、换图驱逐、加载超时）是 [ImageAnalysisCache]：
+/// 书架 / 视频库条目多、封面 provider 会被反复新建时，缓存不随浏览量无限增长；
+/// 同路径换封面后（`evictLocalCoverCache`）不再沿用旧封面的色。
 class CoverColorSchemeCache {
-  CoverColorSchemeCache({this.capacity = 256, this.extractSeed})
-    : assert(capacity > 0);
+  CoverColorSchemeCache({int capacity = 256, this.extractSeed})
+    : _seeds = ImageAnalysisCache<int>(
+        name: 'cover seed',
+        capacity: capacity,
+        analyze: (ImageProvider image, Duration? loadTimeout) =>
+            extractSeed != null
+            ? extractSeed(image)
+            : extractImageProviderSeedArgb(image, loadTimeout: loadTimeout),
+      );
+
+  final ImageAnalysisCache<int> _seeds;
 
   /// 最多保留多少个已算好的种子色。
-  final int capacity;
+  int get capacity => _seeds.capacity;
 
   /// 取种子色的实现（测试注入）；null = [extractImageProviderSeedArgb]。
   final Future<int?> Function(ImageProvider image)? extractSeed;
 
-  /// 默认实现（[extractImageProviderSeedArgb]）等图片加载的超时；null = 不设超时。
-  ///
-  /// 取色请求属于进程级缓存，按设计不随页面销毁。组件测试跑在 FakeAsync 里，真实
-  /// 封面永远加载不完，10 秒超时定时器会挂到 widget 树销毁之后（`A Timer is still
-  /// pending`），以前每条挂封面的测试都得在末尾补 `pump(11 秒)`。测试套件统一置
-  /// null（`test/flutter_test_config.dart` 的 `installNoCoverSeedLoadTimeout`）：
-  /// 加载不完的请求只是一直挂着，卡面保持中性色，与超时落 null 观感一致。
+  /// 默认实现（[extractImageProviderSeedArgb]）等图片加载的超时；null = 不设超时
+  /// （见 [ImageAnalysisCache.loadTimeout]）。
   @visibleForTesting
-  Duration? loadTimeout = const Duration(seconds: 10);
-
-  // Dart 默认 Map 是 LinkedHashMap：按插入顺序迭代，命中时删了重插即「最近使用」。
-  final Map<ImageProvider, int?> _done = <ImageProvider, int?>{};
-  final Map<ImageProvider, Future<int?>> _pending =
-      <ImageProvider, Future<int?>>{};
+  Duration? get loadTimeout => _seeds.loadTimeout;
+  @visibleForTesting
+  set loadTimeout(Duration? value) => _seeds.loadTimeout = value;
 
   /// 当前缓存的已算好条目数（测试用）。
   @visibleForTesting
-  int get length => _done.length;
+  int get length => _seeds.length;
 
   static ColorScheme? _schemeOf(int? seed, Brightness brightness) =>
       seed == null
@@ -802,52 +804,18 @@ class CoverColorSchemeCache {
       : buildFushiColorScheme(seedColor: Color(seed), brightness: brightness);
 
   /// 已算好的配色；没算过 / 没有可用像素 / 算失败返回 null。
-  ColorScheme? peek(ImageProvider image, Brightness brightness) {
-    if (!_done.containsKey(image)) return null;
-    return _schemeOf(_touch(image), brightness);
-  }
+  ColorScheme? peek(ImageProvider image, Brightness brightness) =>
+      _schemeOf(_seeds.peek(image), brightness);
 
   Future<ColorScheme?> resolve(
     ImageProvider image,
     Brightness brightness,
-  ) async {
-    if (_done.containsKey(image)) return _schemeOf(_touch(image), brightness);
-    final int? seed = await (_pending[image] ??= _compute(image));
-    return _schemeOf(seed, brightness);
-  }
-
-  Future<int?> _compute(ImageProvider image) async {
-    int? seed;
-    try {
-      final Future<int?> Function(ImageProvider image)? inject = extractSeed;
-      seed = inject != null
-          ? await inject(image)
-          : await extractImageProviderSeedArgb(image, loadTimeout: loadTimeout);
-    } on Object {
-      seed = null;
-    }
-    _store(image, seed);
-    _pending.remove(image);
-    return seed;
-  }
+  ) async => _schemeOf(await _seeds.resolve(image), brightness);
 
   /// 直接写入一条种子色（测试用；正常路径经 [resolve]）。
   @visibleForTesting
-  void debugStoreSeed(ImageProvider image, int? seed) => _store(image, seed);
-
-  int? _touch(ImageProvider key) {
-    final int? seed = _done.remove(key);
-    _done[key] = seed;
-    return seed;
-  }
-
-  void _store(ImageProvider key, int? seed) {
-    _done.remove(key);
-    _done[key] = seed;
-    while (_done.length > capacity) {
-      _done.remove(_done.keys.first);
-    }
-  }
+  void debugStoreSeed(ImageProvider image, int? seed) =>
+      _seeds.store(image, seed);
 }
 
 /// 按封面取色（[coverColorSchemeCache]，与「继续」取色卡同一份）后交给

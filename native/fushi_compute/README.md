@@ -176,6 +176,20 @@ isolate，整页一次跨 FFI。处理失败返回 null，不可回退上传原�
 逐字节对照（多种 stride / 矩形，含原生缓冲视图）见 `packages/fushi_compute/test/image_bgra_to_rgba_test.dart`，
 耗时对比用 `packages/fushi_compute/benchmark/bgra_to_rgba_bench.dart`。
 
+## 图像域：背景图主体定位（拍板台 pr5177b）
+
+`ffc_image_backdrop_subject(rgba, len, width, height, out, out_found)`（`src/image/backdrop.rs`）在一张缩小后的
+非预乘 RGBA8888 图上判断「简单底色上有没有一个集中的主体」，认出时写 `[center, start, end]`（占图宽的比例）。
+色块（`FushiCoverBlock`）拿它把 MangaBaka / AniList 这类 3:1～4.75:1 的宽横幅往结束侧挪，让居中的主体落进不压字的空处。
+判据与全部阈值只在 Rust 这一份；Dart 侧只做两件事：`sampleImageProviderRgba` 把任意 `ImageProvider` 缩到长边 160 像素
+（走 Flutter 图片管线，必须在 Dart），`FushiComputeImage.backdropSubject` 调本函数。摆放算式
+（`fushiCoverBlockBackdropPlacement`）是纯布局，留在 Dart。
+
+「没有主体」是结论（`*out_found = 0`，返回 OK），尺寸 / 缓冲区对不上才是错误码。约 2.5 万像素、一次距离判断，
+远低于 1 ms，Dart 在调用方 isolate 上同步调。底色取边缘像素逐通道中位数（计数表上取，不动像素顺序），边缘一致率
+按**整像素**比——外部 PR #5177 的 Dart 版把三个通道各自排序后按下标拼三元组，多色边缘会算错
+（70% 一致算成 40%），单测 `mixed_colour_border_compares_whole_pixels` 钉住。
+
 ## 字体域
 
 `ffc_font_woff2_to_sfnt(const u8*, usize, u8** out, usize* out_len) -> i32`：WOFF2 → 裸 sfnt
