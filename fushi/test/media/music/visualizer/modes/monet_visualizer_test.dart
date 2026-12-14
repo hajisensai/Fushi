@@ -15,6 +15,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_rail.d
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_tuning.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_visualizer.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 
 import '../visualizer_test_helpers.dart';
 
@@ -790,11 +791,11 @@ void main() {
     });
 
     test('书写方向按第一个字母定', () {
-      expect(monetIsRtlText('שלום עולם'), isTrue);
-      expect(monetIsRtlText('12 مرحبا'), isTrue);
-      expect(monetIsRtlText('Hello שלום'), isFalse);
-      expect(monetIsRtlText('夜空'), isFalse);
-      expect(monetIsRtlText('...'), isFalse);
+      expect(isRtlContent('שלום עולם'), isTrue);
+      expect(isRtlContent('12 مرحبا'), isTrue);
+      expect(isRtlContent('Hello שלום'), isFalse);
+      expect(isRtlContent('夜空'), isFalse);
+      expect(isRtlContent('...'), isFalse);
     });
 
     test('计时词整词换行（不在词中间断开）；右起行贴右', () {

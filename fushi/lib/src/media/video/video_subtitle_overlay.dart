@@ -33,6 +33,7 @@ import 'package:fushi/src/media/video/video_simultaneous_cues.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 命中字幕某字符的结果：整条字幕、被点 grapheme 下标、该字符的全局屏幕矩形、
@@ -229,6 +230,10 @@ Set<AudioCue> resolveLookupHighlightOwners({
 /// `\fscy` 的字形连同描边被 span 缩放，外扩按同一缩放分轴（左右 × sx、上下 × sy）。
 /// 上下两侧每个字都外扩，左右只在区间首 / 尾外扩——中间字位相接处不外扩，半透明
 /// 底色不会叠出深色接缝。
+///
+/// 首 / 尾是**逻辑**位置，落在哪条物理边由所在行的 [Directionality] 决定
+/// （BUG-6163）：字幕行按内容方向排布，希伯来 / 阿拉伯行的首字在最右，首字的
+/// 圆角与外扩就在右边。所以这里全用 start / end，在 [build] 里按行方向解析。
 class SubtitleLookupHighlightBox extends StatelessWidget {
   const SubtitleLookupHighlightBox({
     required this.first,
@@ -247,23 +252,29 @@ class SubtitleLookupHighlightBox extends StatelessWidget {
 
   static const double _radius = 4;
 
-  /// 底色矩形相对布局盒的外扩量（测试直接断言）。
-  EdgeInsets get paintOutsets => EdgeInsets.fromLTRB(
+  /// 底色矩形相对布局盒的外扩量（测试直接断言）：首字向行首侧、尾字向行尾侧。
+  EdgeInsetsDirectional get paintOutsets => EdgeInsetsDirectional.fromSTEB(
     first ? bleedX : 0,
     bleedY,
     last ? bleedX : 0,
     bleedY,
   );
 
+  /// 底色矩形的圆角：只在区间首 / 尾收圆角。
+  BorderRadiusDirectional get paintRadius => BorderRadiusDirectional.horizontal(
+    start: first ? const Radius.circular(_radius) : Radius.zero,
+    end: last ? const Radius.circular(_radius) : Radius.zero,
+  );
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final TextDirection direction = Directionality.of(context);
     return CustomPaint(
       painter: _SubtitleLookupHighlightPainter(
         color: scheme.primary.withValues(alpha: 0.45),
-        outsets: paintOutsets,
-        radiusLeft: first ? _radius : 0,
-        radiusRight: last ? _radius : 0,
+        outsets: paintOutsets.resolve(direction),
+        radius: paintRadius.resolve(direction),
       ),
       child: child,
     );
@@ -274,27 +285,17 @@ class _SubtitleLookupHighlightPainter extends CustomPainter {
   const _SubtitleLookupHighlightPainter({
     required this.color,
     required this.outsets,
-    required this.radiusLeft,
-    required this.radiusRight,
+    required this.radius,
   });
 
   final Color color;
   final EdgeInsets outsets;
-  final double radiusLeft;
-  final double radiusRight;
+  final BorderRadius radius;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final Radius left = Radius.circular(radiusLeft);
-    final Radius right = Radius.circular(radiusRight);
     canvas.drawRRect(
-      RRect.fromRectAndCorners(
-        outsets.inflateRect(Offset.zero & size),
-        topLeft: left,
-        bottomLeft: left,
-        topRight: right,
-        bottomRight: right,
-      ),
+      radius.toRRect(outsets.inflateRect(Offset.zero & size)),
       Paint()..color = color,
     );
   }
@@ -303,8 +304,7 @@ class _SubtitleLookupHighlightPainter extends CustomPainter {
   bool shouldRepaint(_SubtitleLookupHighlightPainter oldDelegate) =>
       oldDelegate.color != color ||
       oldDelegate.outsets != outsets ||
-      oldDelegate.radiusLeft != radiusLeft ||
-      oldDelegate.radiusRight != radiusRight;
+      oldDelegate.radius != radius;
 }
 
 /// 在一组字符矩形里按物理方向移动选词光标（纯函数，可测）。
@@ -2644,34 +2644,46 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // 构建（Column→Wrap→Row 均按序 build，登记序不变）。crossAxisAlignment 取 start，
     // 与 Wrap run 内默认 WrapCrossAlignment.start 的顶对齐一致（组内混排缩放字形不位移）。
     // 已知极限：单词本身宽过容器时 Row 不再拆词（溢出裁切）——病态输入，接受。
+    // 行与词内的方向都取自内容，不继承界面方向（BUG-6163）：行用
+    // [ContentDirectionWrap]、词用 [ContentDirectionRow]，规则与已知限制见那两个类。
+    // 两者都按传入顺序持有 children，charWidget 的调用顺序（= 登记序）不变。
+    String textOf(List<int> indices) => indices.map((int i) => chars[i]).join();
+
     Widget layoutRows(_GlyphPass pass) {
-      final List<List<Widget>> rows = <List<Widget>>[
+      final List<Widget> rows = <Widget>[
         for (final List<int> row in rowIndices)
-          <Widget>[
-            for (final List<int> group in groupSubtitleGraphemesForWrap(
+          () {
+            final List<List<int>> groups = groupSubtitleGraphemesForWrap(
               chars,
               row,
-            ))
-              group.length == 1
-                  ? charWidget(group.single, pass: pass)
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        for (final int i in group) charWidget(i, pass: pass),
-                      ],
-                    ),
-          ],
+            );
+            return ContentDirectionWrap(
+              alignment: WrapAlignment.center,
+              texts: <String>[
+                for (final List<int> group in groups) textOf(group),
+              ],
+              children: <Widget>[
+                for (final List<int> group in groups)
+                  group.length == 1
+                      ? charWidget(group.single, pass: pass)
+                      : ContentDirectionRow(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          texts: <String>[for (final int i in group) chars[i]],
+                          children: <Widget>[
+                            for (final int i in group)
+                              charWidget(i, pass: pass),
+                          ],
+                        ),
+              ],
+            );
+          }(),
       ];
       return rows.length == 1
-          ? Wrap(alignment: WrapAlignment.center, children: rows.single)
+          ? rows.single
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                for (final List<Widget> row in rows)
-                  Wrap(alignment: WrapAlignment.center, children: row),
-              ],
+              children: rows,
             );
     }
 

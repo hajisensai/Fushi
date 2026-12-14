@@ -129,21 +129,6 @@ bool luminousIsInterlude(String text) {
   return t.isNotEmpty && RegExp(r'^[.。…·・]+$').hasMatch(t) && t.length >= 3;
 }
 
-/// 右到左文字（阿拉伯 / 希伯来 / 维吾尔…）：第一个强方向字符决定。
-bool luminousIsRtl(String text) {
-  for (final int c in text.runes) {
-    if ((c >= 0x0590 && c <= 0x08FF) ||
-        (c >= 0xFB1D && c <= 0xFDFF) ||
-        (c >= 0xFE70 && c <= 0xFEFF)) {
-      return true;
-    }
-    if ((c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c >= 0x3040) {
-      return false;
-    }
-  }
-  return false;
-}
-
 /// 主行字号（px）：CSS `clamp(2.25rem·s, 6vw·s, 4.5rem·s)`。
 double luminousFontSize(double viewportWidth, double scale) =>
     math.max(36 * scale, math.min(6 * scale * viewportWidth / 100, 72 * scale));

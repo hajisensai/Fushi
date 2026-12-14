@@ -13,6 +13,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/luminous/luminous_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/luminous/luminous_timing.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 
 /// 某一帧里要画的一句：入场中 / 常驻，或离场中。
 @immutable
@@ -259,7 +260,7 @@ LuminousLineLayout luminousLayoutLine({
     adaptive: !params.legacy,
   );
   final bool interlude = luminousIsInterlude(line.text);
-  final bool rtl = luminousIsRtl(line.text);
+  final bool rtl = isRtlContent(line.text);
   final double containerWidth = math.max(
     1,
     math.min(area.width - luminousAreaPadding * 2, luminousMaxLineWidth),
@@ -385,7 +386,7 @@ class LuminousScene {
       params: cfg.params,
       measure: _measure,
     );
-    final bool rtl = luminousIsRtl(line.text);
+    final bool rtl = isRtlContent(line.text);
     final TextDirection dir = rtl ? TextDirection.rtl : TextDirection.ltr;
     final LyricVisualizerRenderHints profile = line.renderHints;
     final TextStyle style = _style(layout.fontSize);
