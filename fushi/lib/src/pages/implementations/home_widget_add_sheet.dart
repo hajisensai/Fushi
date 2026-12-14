@@ -39,6 +39,7 @@ String homeWidgetLabel(HomeWidgetKind kind) => switch (kind) {
   HomeWidgetKind.panorama => t.home_panel_panorama_title,
   HomeWidgetKind.languageGoals => t.home_widget_language_goals,
   HomeWidgetKind.favorites => t.home_widget_favorites,
+  HomeWidgetKind.pendingCards => t.anki_pending_mines_title,
 };
 
 /// 组件一句话说明（添加面板）。
@@ -56,6 +57,7 @@ String homeWidgetDescription(HomeWidgetKind kind) => switch (kind) {
   HomeWidgetKind.panorama => t.home_panel_panorama_hint,
   HomeWidgetKind.languageGoals => t.home_widget_desc_language_goals,
   HomeWidgetKind.favorites => t.home_widget_desc_favorites,
+  HomeWidgetKind.pendingCards => t.home_widget_desc_pending_cards,
 };
 
 /// 布局里一块组件的名字（编辑态读屏 / 尺寸网格标题）：可配置的组件带上配置

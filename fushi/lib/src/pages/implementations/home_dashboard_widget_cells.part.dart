@@ -91,6 +91,11 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
               )
             : null,
       ),
+      HomeWidgetKind.pendingCards => HomePendingCardsCard(
+        key: const ValueKey<String>('home-pending-cards-card'),
+        onOpen: () => openPendingMinesPage(Navigator.of(context)),
+        poster: poster,
+      ),
     };
   }
 
