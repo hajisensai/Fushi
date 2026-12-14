@@ -533,11 +533,12 @@ void main() {
             Paint()..color = const Color(0xFF3366CC),
           );
           final ui.Image image = await recorder.endRecording().toImage(64, 32);
-          final ByteData? png = await image.toByteData(
-            format: ui.ImageByteFormat.png,
+          file.writeAsBytesSync(
+            (await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            ))!.buffer.asUint8List(),
           );
           image.dispose();
-          file.writeAsBytesSync(png!.buffer.asUint8List());
         });
         final List<MusicLyricsBackdropStyle> styles =
             <MusicLyricsBackdropStyle>[];
