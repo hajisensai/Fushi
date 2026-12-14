@@ -39,6 +39,25 @@ void main() {
       expect(first.sentence, '最初の文です。次は「とっつきにくい」と言った。');
     });
 
+    test('前后各一句：上一句以「。」」收尾时取整句，不只取到闭括号', () {
+      const String quoted = '「先に行くよ。」彼はとっつきにくい。「またね。」';
+      final MangaMiningSentence cut = cutMangaMiningSentence(
+        quoted,
+        quoted.indexOf('とっつき'),
+        4,
+        MangaMiningSentenceScope.neighbors,
+      );
+      expect(cut.sentence, quoted);
+      expect(cut.sentence.substring(cut.offset, cut.offset + 4), 'とっつき');
+      final MangaMiningSentence own = cutMangaMiningSentence(
+        quoted,
+        quoted.indexOf('とっつき'),
+        4,
+        MangaMiningSentenceScope.sentence,
+      );
+      expect(own.sentence, '彼はとっつきにくい。');
+    });
+
     test('整段 / 无被点偏移：保持整句', () {
       expect(
         cutMangaMiningSentence(

@@ -1,5 +1,5 @@
 import 'package:fushi/src/lookup/sentence_extraction.dart'
-    show sentenceBoundsAt;
+    show previousSentenceStart, sentenceBoundsAt;
 
 /// 漫画制卡例句截取范围。
 ///
@@ -58,7 +58,7 @@ MangaMiningSentence cutMangaMiningSentence(
   int end = own.end;
   if (scope == MangaMiningSentenceScope.neighbors) {
     if (start > 0) {
-      start = sentenceBoundsAt(groupText, start - 1, start - 1).start;
+      start = previousSentenceStart(groupText, start);
     }
     if (end < groupText.length) {
       end = sentenceBoundsAt(groupText, end, end).end;
