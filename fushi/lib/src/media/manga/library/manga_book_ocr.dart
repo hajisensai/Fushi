@@ -279,8 +279,9 @@ Future<List<MangaBookOcrStatus>> readMangaOcrStatuses(
     final List<MangaOcrUnit> units = <MangaOcrUnit>[];
     for (final _OcrUnitCandidate unit in candidates[i]) {
       final MangaOcrResultState? state = states[next++];
-      if (state != null)
+      if (state != null) {
         units.add(MangaOcrUnit(target: unit.target, state: state));
+      }
     }
     statuses.add(
       MangaBookOcrStatus(

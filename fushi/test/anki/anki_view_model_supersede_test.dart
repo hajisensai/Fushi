@@ -292,7 +292,7 @@ void main() {
             child: MaterialApp(
               home: Scaffold(
                 body: ListView(
-                  children: <Widget>[
+                  children: const <Widget>[
                     AnkiSettingsBody(row: AnkiSectionRow.fetch),
                   ],
                 ),

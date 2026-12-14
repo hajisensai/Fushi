@@ -24,7 +24,7 @@ void main() {
   });
 
   test('复制当前句：门控 / 桥名 / 宿主回调三处对齐', () {
-    expect(js, contains("window.__fushiCopySentenceHost === true"));
+    expect(js, contains('window.__fushiCopySentenceHost === true'));
     expect(js, contains("callHandler('copySentence')"));
     final String webview = File(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',

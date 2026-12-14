@@ -59,7 +59,7 @@ void main() {
   }
 
   /// 非空时 [newCleanup] 的离开记账改抛它（模拟支持目录写不了 / 磁盘满）。
-  Object? departureFailure;
+  FileSystemException? departureFailure;
 
   SrsProfileCleanup newCleanup() => SrsProfileCleanup(
     SrsProfileCleanupDeps(
@@ -70,7 +70,7 @@ void main() {
       supportRoot: () async => support,
       backupRoot: () => backupRoot(),
       recordDeparture: (SrsProfileDeparture d) async {
-        final Object? failure = departureFailure;
+        final FileSystemException? failure = departureFailure;
         if (failure != null) throw failure;
         departures.add(d);
       },

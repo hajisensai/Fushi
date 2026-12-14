@@ -110,6 +110,11 @@ class _FakeHostController implements FushiSyncServerController {
 
   @override
   Future<void> setP2pRelayUrls(List<String> urls) async {}
+
+  /// 这条路径不碰的口子：碰到就是测试替身漏了，直接报出是哪个成员。
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('主机控制器替身没实现：${invocation.memberName}');
 }
 
 class _UnusedAppModel implements AppModel {
