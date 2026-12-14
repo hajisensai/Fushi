@@ -38,6 +38,7 @@ Future<bool> openMangaOriginAtPage({
   required WidgetRef ref,
   required String bookKey,
   required int? pageIndex,
+  String? chapterKey,
 }) async {
   final AppModel app = ref.read(appProvider);
   final MediaItem? item = await ReaderFushiSource.instance.mediaItemForBookKey(
@@ -58,6 +59,7 @@ Future<bool> openMangaOriginAtPage({
     launchPageBuilder: () => MangaFushiSource.instance.buildChapterLaunchPage(
       item: item,
       initialPage: pageIndex,
+      chapterKey: chapterKey,
     ),
   );
   return true;

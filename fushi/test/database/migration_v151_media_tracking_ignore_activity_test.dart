@@ -4,6 +4,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v151: three new tracking tables: the do-not-track list
 /// (`media_tracking_ignored`), the capped log of sends
 /// (`media_tracking_activity`) and the media server episodes no site could be
@@ -16,17 +18,6 @@ void main() {
     'media_tracking_remote_episodes',
   ];
 
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   bool tableExists(sqlite.Database raw, String table) => raw.select(
     "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
     <Object>[table],
@@ -37,7 +28,7 @@ void main() {
       'tracking151',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     for (final String table in tables) {
@@ -132,7 +123,7 @@ void main() {
       'tracking151idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('PRAGMA user_version = 150');

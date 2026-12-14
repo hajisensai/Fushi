@@ -10,17 +10,22 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_web_inspector.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 
 /// 每建一次「平台视图」（假 WebView 的 State）+1。
 int _platformViewsCreated = 0;
+bool? _inspectable;
 
 class _CountingPlatform extends InAppWebViewPlatform {
   @override
   PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
     PlatformInAppWebViewWidgetCreationParams params,
-  ) => _CountingWebViewWidget(params);
+  ) {
+    _inspectable = params.initialSettings?.isInspectable;
+    return _CountingWebViewWidget(params);
+  }
 }
 
 class _CountingWebViewWidget extends PlatformInAppWebViewWidget {
@@ -76,6 +81,46 @@ void main() {
   tearDown(() {
     debugHostPlatformOverride = null;
     installFakeInAppWebViewPlatform();
+  });
+
+  testWidgets('macOS 复习卡面只在本次会话主动打开开发者开关时允许检查', (WidgetTester tester) async {
+    debugHostPlatformOverride = HostPlatform.macos;
+    late WidgetRef controls;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          srsCardAppearanceProvider.overrideWithValue(
+            const SrsCardAppearance(),
+          ),
+          srsCardFontsProvider.overrideWithValue(
+            const <Map<String, dynamic>>[],
+          ),
+          srsCardFontRootProvider.overrideWithValue(null),
+        ],
+        child: TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (BuildContext context, WidgetRef ref, Widget? child) {
+                  controls = ref;
+                  return ref.watch(srsCardFaceBuilderProvider)(
+                    context,
+                    _face('a', answer: true),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(_inspectable, isFalse);
+    controls.read(srsWebInspectorProvider.notifier).setEnabled(true);
+    await tester.pump();
+    expect(_inspectable, isTrue);
+    controls.read(srsWebInspectorProvider.notifier).setEnabled(false);
+    await tester.pump();
+    expect(_inspectable, isFalse);
   });
 
   // O1yqRPUyut：原生 Fushi 卡面的释义 WebView 正面在 Offstage 里预热（无查词作用域），

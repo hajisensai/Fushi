@@ -54,21 +54,29 @@ final class LnReaderSourceSession
   Future<OnlineBrowsePageResult<LnReaderNovelItem>> fetch(
     OnlineBrowseQuery query,
     int page,
-  ) async {
-    final List<LnReaderNovelItem> response = query.isSearch
-        ? await manager._runtime.search(
-            plugin.id,
-            query: query.text,
-            page: page,
-          )
-        : await manager._runtime.popular(
-            plugin.id,
-            page: page,
-            latest: query.listingId == latestListing,
-            // 只在用户动过筛选后才带：没动过时让插件用它自己的默认值。
-            filters: query.filtered ? lnReaderFilterValues(filters) : null,
-          );
-    return (items: response, hasNextPage: true);
+  ) => bindQuery(query)(page);
+
+  @override
+  OnlinePageLoader<LnReaderNovelItem> bindQuery(OnlineBrowseQuery query) {
+    final Map<String, Object?>? values = query.filtered
+        ? lnReaderFilterValues(filters)
+        : null;
+    return (int page) async {
+      final List<LnReaderNovelItem> response = query.isSearch
+          ? await manager._runtime.search(
+              plugin.id,
+              query: query.text,
+              page: page,
+            )
+          : await manager._runtime.popular(
+              plugin.id,
+              page: page,
+              latest: query.listingId == latestListing,
+              // 只在用户动过筛选后才带：没动过时让插件用它自己的默认值。
+              filters: values,
+            );
+      return (items: response, hasNextPage: true);
+    };
   }
 
   @override

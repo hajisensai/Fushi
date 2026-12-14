@@ -44,7 +44,7 @@ typedef HostUpdateInstaller =
       required UpdateAsset asset,
       required String version,
       required void Function(double progress) onProgress,
-      required void Function() onInstalling,
+      required void Function(UpdateDownloadTarget target) onInstalling,
     });
 
 /// 本机能否被已配对设备远程更新（平台门）。判据就是本机自更新能否应用内安装——
@@ -153,7 +153,8 @@ class AppHostSelfUpdater implements HostSelfUpdater {
         asset: asset,
         version: version,
         onProgress: (double value) => _progress = value,
-        onInstalling: () {
+        onInstalling: (UpdateDownloadTarget target) {
+          _latest = target;
           _phase = HostUpdatePhase.installing;
           _progress = null;
         },
@@ -254,7 +255,7 @@ AppHostSelfUpdater createAppHostSelfUpdater(AppHostSelfUpdaterContext host) {
           required UpdateAsset asset,
           required String version,
           required void Function(double progress) onProgress,
-          required void Function() onInstalling,
+          required void Function(UpdateDownloadTarget target) onInstalling,
         }) => HeadlessUpdateFlow.downloadAndApply(
           asset: asset,
           version: version,

@@ -92,7 +92,12 @@ class CtlOpCall {
     this.args = const <String, Object?>{},
     this.nulls = const <String>{},
     this.op,
+    this.recordUndo = false,
   });
+
+  /// 可撤销的写操作通过操作目录执行，记录撤销凭据，和 AI/MCP 用同一声明。端上没有操作目录
+  /// 入口（[CtlSurface.opsCallPath] 为 null）时直接打路由，不留记录。
+  final bool recordUndo;
 
   /// 这次改调的声明（缺省是命令自己的 [CtlCommandSpec.op]）。一条命令按位置参数在
   /// 两个声明之间选时用（`sub check` 不给 id = `sub check-all`）；改调的声明也必须
@@ -364,6 +369,22 @@ class CtlCommandSpec {
     final OpSpec? spec = op;
     if (spec == null) return _build!(context);
     final CtlOpCall opCall = call!(context);
+    // 留撤销记录要经本端的操作目录入口；没有入口的端（服务端 ctl）直接打路由、不留记录，
+    // 见 [CtlSurface.opsCallPath]。
+    final String? opsCallPath = context.surface.opsCallPath;
+    if (opCall.recordUndo && opsCallPath != null) {
+      return CtlRequestSpec.post(
+        opsCallPath,
+        body: <String, Object?>{
+          'id': (opCall.op ?? spec).id,
+          'args': <String, Object?>{
+            ...opCall.pathArgs,
+            ...opCall.args,
+            for (final String key in opCall.nulls) key: null,
+          },
+        },
+      );
+    }
     return CtlRequestSpec.op(
       opCall.op ?? spec,
       pathArgs: opCall.pathArgs,

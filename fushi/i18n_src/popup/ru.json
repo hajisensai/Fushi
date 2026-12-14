@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Свернуть исходный текст",
   "popup_source_text_expand": "Развернуть исходный текст",
   "popup_wheel_speed": "Скорость прокрутки попапа",
-  "popup_wheel_speed_hint": "Скорость прокрутки колёсиком мыши для словарного попапа (также применяется к расширению браузера)."
+  "popup_wheel_speed_hint": "Скорость прокрутки колёсиком мыши для словарного попапа (также применяется к расширению браузера).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

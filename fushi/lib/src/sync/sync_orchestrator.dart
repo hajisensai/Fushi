@@ -67,6 +67,8 @@ import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
 import 'package:fushi_engine/sync/override_title_lookup.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/peer_delete_operation.dart';
+import 'package:fushi_engine/sync/sync_channel_scope.dart' show remoteScopedKey;
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'
@@ -609,11 +611,12 @@ class SyncRunReport {
   final List<DeletionPropagationCandidate> deletionCandidates =
       <DeletionPropagationCandidate>[];
 
+  /// 与候选同批、按通道逐条携带。UI 复核后只提交这些版本。
+  final List<DeletionReview> deletionReviews = <DeletionReview>[];
+
   /// 本轮呈现的删除候选里最大的远端 deletedAt，**按通道分开记**（BUG-1579）。
   ///
-  /// UI 层在用户处理完确认框后据此推进
-  /// [SyncRepository.setDeletionTombstonesBaselineMs]（=已复核到此时刻的删除标记），
-  /// 恰好压制已复核的、放行更新的删除。空 map = 本轮无候选。
+  /// 仅供旧调用方和诊断使用，不能认定更早发生、尚未发布的删除也已经复核。
   ///
   /// 为什么是 map 而不是一个 int：手动同步会把两条通道的报告 [mergeFrom] 成一份，
   /// 一个标量在那一刻就把「这个时刻是相对哪个远端的」丢了——推进任一通道的基线都
@@ -700,6 +703,7 @@ class SyncRunReport {
         progressOnlyLimitReached || other.progressOnlyLimitReached;
     conflicts.addAll(other.conflicts);
     deletionCandidates.addAll(other.deletionCandidates);
+    deletionReviews.addAll(other.deletionReviews);
     // 逐槽位取 max：两条通道的复核时刻各归各的轴，绝不折成一个标量（那会用一条
     // 通道的时刻去推进另一条通道的基线）。
     other.deletionTombstonesHighWaterMsByScope.forEach((
@@ -1368,19 +1372,15 @@ class SyncOrchestrator {
   /// [markSyncDeletionPublished] 防每轮重发。
   ///
   /// **消费**：读命名空间下全部远端标记 → 与本地在库键求交（[computeDeletionPropagation]
-  /// 的 deleteLocal 方向）→ 过因果基线守卫（marker.deletedAt > 本设备
-  /// [getDeletionTombstonesBaselineMs]）→ 塞进 [SyncRunReport.deletionCandidates]，由
-  /// UI 层弹逐条确认框（orchestrator 无 context，绝不在此直接删）。基线**不在此推进**——
-  /// 否则 app 在弹框前被杀，用户永远看不到该删除；改由 UI 确认后推进
-  /// （[setDeletionTombstonesBaselineMs]，见 [deletionTombstonesHighWaterMs]）。
+  /// 的 deleteLocal 方向）→ 按通道、资产身份和版本跳过已复核项，交 UI 逐条确认。
+  /// [SyncRunReport.deletionReviews] 仅在用户提交选择后写入，关窗 / 杀进程都不算。
   ///
   /// 不自动 GC 远端标记：本设备仍持有该资产且 deletedAt <= 基线时，无法区分「保留」与
   /// 「删后重加」，误删标记会破坏其它设备的删除传播——书/视频不自动重导入，标记长存只是
   /// 极小的存储/新设备重弹成本，GC 留待 Phase F。整段 try/catch，错误进 report.errors。
   ///
-  /// **完整观测不变式**（BUG-1934）：只有本轮把列出的标记**全部**读成了 marker，才登记
-  /// [SyncRunReport.noteDeletionHighWater]（=允许 UI 推进基线）。少读一条就闭嘴——基线
-  /// 是标量，推过头会把那条没读到的、deletedAt 更小的删除永久压成「旧闻」。
+  /// 仅完整观测时向旧报告暴露标量高水位（BUG-1934）。新报告按实际展示的条目记账，
+  /// 未列出的离线删除和本轮没读到的标记都不会被连带抑制。
   Future<void> syncDeletionTombstones(SyncRunReport report) async {
     final CloudDeletionTombstoneScan scan = await _scanCloudDeletionTombstones(
       report,
@@ -1749,6 +1749,11 @@ class SyncOrchestrator {
       present,
       peerToLocalBookKey: await _db.getPeerToLocalBookKeys(),
     );
+    // 旧版复核记录仅作迁移下限，新版不再推进这个标量。
+    final String reviewDimension = deletionReviewDimension(_scope);
+    final Map<String, int> reviewed = await _db.getSyncBaselinesForDimension(
+      reviewDimension,
+    );
     int baseline = await repo.getDeletionTombstonesBaselineMs(_scope);
     if (baseline > nextBaseline) baseline = nextBaseline; // 时钟回拨钳制。
     bool heldBaseline = false;
@@ -1767,6 +1772,13 @@ class SyncOrchestrator {
       if (c.direction != DeletionPropagationDirection.deleteLocal) continue;
       final int? at = remoteTombstones[c.mediaType]?[c.itemKey];
       if (at == null || at <= baseline) continue; // 旧闻 / 已处理，不再弹。
+      final String asset = deletionReviewAsset(c.mediaType, c.itemKey);
+      if ((reviewed[asset] ?? 0) >= at) continue;
+      report.deletionReviews.add((
+        dimension: reviewDimension,
+        asset: asset,
+        version: at,
+      ));
       report.deletionCandidates.add(c);
       // BUG-1934：读失败的标记必须挡住基线推进。基线是**标量**，UI 复核完这批就把它
       // 推到本轮最大 deletedAt，于是任何 deletedAt 更小、本轮恰好没读出来的标记，下轮

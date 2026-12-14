@@ -195,7 +195,7 @@ public class ScreenOcrService extends Service {
     private VirtualDisplay virtualDisplay;
     private ImageReader imageReader;
     /** 最近一帧（只在 captureThread 上读写）。 */
-    private Image latestImage;
+    private final ScreenOcrFrameSlot<Image> frames = new ScreenOcrFrameSlot<>(Image::close);
     private boolean captureDone = false;
 
     private int screenWidth;
@@ -342,6 +342,7 @@ public class ScreenOcrService extends Service {
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "startForeground(mediaProjection) failed", e);
+            toast(label(LABEL_FAILED, "Screen capture failed"));
             finishFlow();
             return START_NOT_STICKY;
         }
@@ -432,7 +433,7 @@ public class ScreenOcrService extends Service {
                     final boolean inCapture = !captureDone;
                     if (inCapture) {
                         captureDone = true;
-                        closeLatestImage();
+                        frames.clear();
                     }
                     mainHandler.post(() -> onProjectionStopped(current, inCapture));
                 });
@@ -477,7 +478,7 @@ public class ScreenOcrService extends Service {
         captureHandler.postDelayed(maxWaitTimeout, MAX_WAIT_MS);
     }
 
-    /** maxImages = 3：手里压着 latestImage 时 acquireLatestImage 仍有余量。 */
+    /** maxImages = 3：手里持有一帧时 acquireLatestImage 仍有两个空槽可丢弃过期帧。 */
     private ImageReader newImageReader() {
         ImageReader reader = ImageReader.newInstance(
                 screenWidth, screenHeight, PixelFormat.RGBA_8888, 3);
@@ -485,14 +486,12 @@ public class ScreenOcrService extends Service {
             if (captureDone) return;
             Image next;
             try {
-                closeLatestImage();
                 next = r.acquireLatestImage();
             } catch (RuntimeException e) {
                 Log.w(TAG, "acquireLatestImage failed", e);
                 return;
             }
-            if (next == null) return;
-            latestImage = next;
+            if (!frames.offer(next)) return;
             captureHandler.removeCallbacks(settleTimeout);
             captureHandler.postDelayed(settleTimeout, SETTLE_MS);
         }, captureHandler);
@@ -593,7 +592,7 @@ public class ScreenOcrService extends Service {
             // 先在截屏线程上清状态，再挂 surface：挂上之后的帧都排在这条消息后面。
             captureHandler.post(() -> {
                 captureDone = false;
-                closeLatestImage();
+                frames.clear();
             });
             finished = false;
             recognition.begin();
@@ -630,6 +629,7 @@ public class ScreenOcrService extends Service {
         captureHandler.removeCallbacks(settleTimeout);
         captureHandler.removeCallbacks(maxWaitTimeout);
         Bitmap bitmap = null;
+        final Image latestImage = frames.current();
         if (latestImage != null) {
             try {
                 bitmap = imageToBitmap(latestImage);
@@ -637,7 +637,7 @@ public class ScreenOcrService extends Service {
                 Log.w(TAG, "frame conversion failed", e);
             }
         }
-        closeLatestImage();
+        frames.clear();
         final Bitmap frame = bitmap;
         mainHandler.post(() -> {
             if (keepSession && projection != null) {
@@ -645,8 +645,8 @@ public class ScreenOcrService extends Service {
             } else {
                 releaseCapture();
             }
-            // 画面已定格：Dart 可以立刻放回自己的 Flutter 球（识别与选取层不再截屏）。
-            FloatingBallChannel.notifyScreenOcrFinished();
+            // 定格还没有释放流程锁。应用内外的球都由 onFlowFinished 统一恢复，
+            // 不能在识别尚未完成时就把一个必定拒绝重入的按钮交还给用户。
             if (frame == null) {
                 toast(label(LABEL_FAILED, "Screen capture failed"));
                 finishFlow();
@@ -671,13 +671,6 @@ public class ScreenOcrService extends Service {
         Bitmap cropped = Bitmap.createBitmap(padded, 0, 0, width, height);
         padded.recycle();
         return cropped;
-    }
-
-    private void closeLatestImage() {
-        if (latestImage != null) {
-            latestImage.close();
-            latestImage = null;
-        }
     }
 
     /** 主线程：停掉投屏相关的一切，并退出前台（之后只剩选取层，不再持有录屏能力）。 */

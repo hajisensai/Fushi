@@ -6,7 +6,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 /// 阅读器下发章节 HTML / 书内 CSS 前的清洗链。
 ///
 /// 实现只有一份，在 `native/fushi_compute/src/parse/sanitize.rs`（经
-/// [ReaderSanitizeNative] 调用），输出与原 Dart 正则实现逐字节一致；这里只是门面。生产路径
+/// [ReaderSanitizeNative] 调用），原有步骤的输出与原 Dart 正则实现逐字节一致；这里只是门面。生产路径
 /// （`webview.part.dart`）走字节入口 [buildChapterHtml] / [sanitizeCssBytes]，整条链
 /// 一次 FFI。下面的 String 入口是同一份原生实现的单步视图，供测试与零散调用（String 先编成
 /// UTF-8 再过界，孤立代理会变成 U+FFFD——生产路径的输入是磁盘字节，不受影响）。
@@ -40,6 +40,7 @@ abstract final class ReaderResourceSanitizer {
   /// HBK-AUDIT-118），返回下发给 WebView 的最终 UTF-8 字节，以及同一次调用里从这份输出
   /// 建的 [ChapterTextMap]（章节坐标映射表，与 WebView 拿到的 DOM 同源）。顺序固定为 XHTML
   /// 自闭合 → 去掉插图 `loading` 属性 → 合并前导插图 [mergedImagesHtml] → head 注入。
+  /// 章节以 text/html 下发，原有文档声明保留，缺失时补 HTML5 doctype 以使用标准模式。
   /// 文档里 `</head>` 早于 `<head…>` 结束时抛 [RangeError]（与旧实现相同）。
   static SanitizedChapterHtml buildChapterHtml(
     Uint8List raw, {
@@ -53,7 +54,8 @@ abstract final class ReaderResourceSanitizer {
           ReaderSanitizeNative.stepXhtml |
           ReaderSanitizeNative.stepStripImageLoading |
           ReaderSanitizeNative.stepBodyImages |
-          ReaderSanitizeNative.stepReaderHead,
+          ReaderSanitizeNative.stepReaderHead |
+          ReaderSanitizeNative.stepDocument,
       images: _utf8(mergedImagesHtml),
       headStart: _utf8(headStart),
       headEnd: _utf8(headEnd),
@@ -63,7 +65,7 @@ abstract final class ReaderResourceSanitizer {
   }
 
   /// 一章的 [ChapterTextMap]，章节还没下发过（有声书跨章换算、TTS 朗读计划、后台重定位）
-  /// 时用：走 [buildChapterHtml] 同一条链里会改变 body 文本的那一步（XHTML 自闭合展开）。
+  /// 时用：同 [buildChapterHtml] 一样处理文档声明和 XHTML 自闭合展开。
   /// 其余几步不产生文本节点——去 `loading` 属性只改属性、合并插图只插 `<img>`、head 注入
   /// 只往 `<head>` 里加样式与 meta——所以映射表与下发出去的那份逐项相同（Rust 侧
   /// `text_map_comes_from_the_served_html` 钉住）。[chapterHtml] 是已解码的章节文本。

@@ -8,6 +8,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
     implements
         LibrarySyncStateHost,
         DeletionTombstoneHost,
+        PeerDeletionReceiptHost,
         PeerPushDeletionGate,
         InterconnectServiceConfigHost,
         TagSyncHost,

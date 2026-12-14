@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "A importação com substituição trocou sua biblioteca. A biblioteca, o progresso de leitura e as estatísticas de antes da importação ficam guardados em um snapshot ($size) até $date e depois são excluídos automaticamente. Se a substituição foi um engano, restaure-os em $path; lá você também pode excluir o snapshot agora para liberar espaço.",
   "backup_overwrite_snapshot_notice_open": "Abrir Recuperar biblioteca",
   "backup_overwrite_snapshot_notice_title": "Biblioteca anterior guardada como snapshot",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Este backup requer uma versão mais recente do app (esquema $version). Atualize primeiro.",
   "backup_srs_merge_confirm": "Os dados de revisão deste backup vêm de outra biblioteca de revisão, ou trazem IDs de perfil antigos ou dispositivos que esta biblioteca ainda não conhece. Mesclar os junta a esta biblioteca, e todos os dispositivos passam a sincronizar a biblioteca mesclada a partir daí. Só continue se o backup for seu.",
   "backup_srs_merge_confirm_ok": "Mesclar também os dados de revisão",

@@ -881,6 +881,9 @@ function _lyShiftStart(x0, v0) {
   _lyShiftCancel();
   var lc = document.getElementById('lc');
   if (!lc || typeof lc.animate !== 'function') return;
+  // 连按跳句突然反向时，旧速度会把下一帧继续推离新目标，随后才折返。
+  // 接续同向速度，反向则从当前视觉位置静止起步。
+  if (x0 * v0 >= 0) v0 = 0;
   var dur = __lyricsSpringSettleSec(x0, v0);
   if (dur <= 0) return;
   var anim = lc.animate(

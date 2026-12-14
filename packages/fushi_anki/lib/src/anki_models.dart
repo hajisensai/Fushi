@@ -1178,6 +1178,8 @@ class AnkiMiningContext {
   const AnkiMiningContext({
     required this.sentence,
     this.cueSentence,
+    this.sentenceFurigana = '',
+    this.sentenceReading = '',
     this.subtitleTracks,
     this.documentTitle,
     this.coverPath,
@@ -1196,6 +1198,10 @@ class AnkiMiningContext {
   });
   final String sentence;
   final String? cueSentence;
+
+  /// 来源明确标注的整句读音。没有来源 ruby 时两个映射都留空。
+  final String sentenceFurigana;
+  final String sentenceReading;
 
   /// 制卡句时间窗内主 / 副字幕流的原文（`{primary-subtitle}` / `{secondary-subtitle}`）。
   /// 只有带字幕流的来源（视频页）有值；其余来源为 null，两个占位符渲染成空串。
@@ -1280,6 +1286,8 @@ class AnkiMiningContext {
   AnkiMiningContext withSourceLink(CardSourceLink? value) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    sentenceFurigana: sentenceFurigana,
+    sentenceReading: sentenceReading,
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverPath,
@@ -1313,6 +1321,8 @@ class AnkiMiningContext {
   }) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    sentenceFurigana: sentenceFurigana,
+    sentenceReading: sentenceReading,
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverRef,
@@ -1352,6 +1362,8 @@ enum AnkiHandlebar {
   popupSelectionText('{popup-selection-text}'),
   popupSelectionHtml('{popup-selection-html}'),
   sentence('{sentence}'),
+  sentenceFurigana('{sentence-furigana}'),
+  sentenceReading('{sentence-reading}'),
   cueSentence('{cue-sentence}'),
   primarySubtitle('{primary-subtitle}'),
   secondarySubtitle('{secondary-subtitle}'),
@@ -1463,6 +1475,10 @@ class AnkiHandlebarRenderer {
         return popupSelectionHtmlValue(payload);
       case AnkiHandlebar.sentence:
         return _sentenceValue(payload, context);
+      case AnkiHandlebar.sentenceFurigana:
+        return context.sentenceFurigana;
+      case AnkiHandlebar.sentenceReading:
+        return context.sentenceReading;
       case AnkiHandlebar.cueSentence:
         return _cueSentenceValue(payload, context);
       case AnkiHandlebar.primarySubtitle:

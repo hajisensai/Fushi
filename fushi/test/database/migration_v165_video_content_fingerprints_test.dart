@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v165：`video_content_fingerprints`——视频内容指纹（搬家识别）。纯建表、幂等；设备
 /// 本地缓存不挂外键；删视频同事务清掉；孤儿行可清。
 void main() {
@@ -43,26 +45,21 @@ void main() {
 
   test('v164 → v165 建表；重跑不报错不清数据；无外键', () async {
     final String path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE video_content_fingerprints');
     raw.execute('PRAGMA user_version = 164');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await migrated.upsertVideoContentFingerprint(fp('video/a'));
     await migrated.close();
 
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(tableExists(probe, 'video_content_fingerprints'), isTrue);
     expect(

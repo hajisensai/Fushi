@@ -1059,6 +1059,7 @@ class VideoBookRepository {
     bool deleteLocalFiles = false,
     LocalVideoFileDeleteHooks? localFileHooks,
     Future<void> Function()? afterDeleteBeforeReclaim,
+    void Function(Future<void> Function() reclaim)? deferReclaim,
   }) {
     return deleteVideoBooksAndReclaimAssets(
       <String>[bookUid],
@@ -1067,6 +1068,7 @@ class VideoBookRepository {
       deleteLocalFiles: deleteLocalFiles,
       localFileHooks: localFileHooks,
       afterDeleteBeforeReclaim: afterDeleteBeforeReclaim,
+      deferReclaim: deferReclaim,
     ).then((int deletedCount) => deletedCount > 0);
   }
 
@@ -1095,6 +1097,10 @@ class VideoBookRepository {
   /// （sidecar 字幕扫描、原件删除，按实际条数折算）——所以 `total` 是删除条数的 2 或
   /// 4 倍，最后一个文件删完才报满。之后若要压缩数据库，再报一次
   /// [VideoReclaimPhase.compacting]。
+  ///
+  /// [deferReclaim]：调用方把删行包在自己的库事务里（对端删除与回执同一事务）时传它：
+  /// 本方法只删行与写墓碑，把磁盘回收（上面的全部尾活）交给它，由调用方在事务提交后、
+  /// 仍持有封面写入锁时执行；事务回滚则不执行。
   Future<int> deleteVideoBooksAndReclaimAssets(
     Iterable<String> bookUids, {
     DeleteScope scope = DeleteScope.keepLocalOnly,
@@ -1104,7 +1110,12 @@ class VideoBookRepository {
     LocalVideoFileDeleteHooks? localFileHooks,
     Future<void> Function()? afterDeleteBeforeReclaim,
     VideoReclaimProgressCallback? onReclaimProgress,
+    void Function(Future<void> Function() reclaim)? deferReclaim,
   }) {
+    assert(
+      deferReclaim == null || afterDeleteBeforeReclaim == null,
+      'deferReclaim 由调用方在提交后自己排回收',
+    );
     final VideoScrapeOperationLease? lease =
         VideoScrapeOperationGate.tryEnterOperation();
     if (lease == null) {
@@ -1120,6 +1131,7 @@ class VideoBookRepository {
         localFileHooks: localFileHooks,
         afterDeleteBeforeReclaim: afterDeleteBeforeReclaim,
         onReclaimProgress: onReclaimProgress,
+        deferReclaim: deferReclaim,
       ),
     ).whenComplete(lease.release);
   }
@@ -1133,6 +1145,7 @@ class VideoBookRepository {
     required LocalVideoFileDeleteHooks? localFileHooks,
     required Future<void> Function()? afterDeleteBeforeReclaim,
     required VideoReclaimProgressCallback? onReclaimProgress,
+    required void Function(Future<void> Function() reclaim)? deferReclaim,
   }) async {
     final List<String> uids = bookUids.toSet().toList(growable: false);
     final List<VideoBookDeleteFailure> failures = <VideoBookDeleteFailure>[];
@@ -1187,9 +1200,8 @@ class VideoBookRepository {
         ),
     ];
 
-    try {
-      await afterDeleteBeforeReclaim?.call();
-    } finally {
+    // 行删掉之后的尾活：派生缓存、（勾了时）原件、压缩。
+    Future<void> reclaim() async {
       // 删文件只有一种：用户勾了「同时删除本地文件」时删原件。app 自有副本（含选择器
       // 副本、收件箱批次）已由删行触发器释放给账本，回收器删，这里不碰。
       final bool deletesLocalFiles = deleted.isNotEmpty && deleteLocalFiles;
@@ -1280,6 +1292,18 @@ class VideoBookRepository {
       if (compactDatabase && deleted.isNotEmpty) {
         onReclaimProgress?.call(VideoReclaimPhase.compacting, total, total);
         await compactAfterVideoDeleteBestEffort();
+      }
+    }
+
+    if (deferReclaim != null) {
+      // 调用方在自己的事务里删行（对端删除连同回执同一事务）：磁盘回收交给它在提交后
+      // 执行，既不长时间占着写事务，也不会在事务回滚时留下「行还在、缓存已删」。
+      deferReclaim(reclaim);
+    } else {
+      try {
+        await afterDeleteBeforeReclaim?.call();
+      } finally {
+        await reclaim();
       }
     }
     if (failures.isNotEmpty) {

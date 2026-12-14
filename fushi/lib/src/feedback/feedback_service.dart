@@ -294,6 +294,7 @@ class FeedbackService extends ChangeNotifier {
 
   /// 进行中的那次 [refresh]；没有时为 null。并发的 [refresh] 合并到它上面。
   Future<void>? _refreshInFlight;
+  String? _refreshKey;
   Future<void>? _loading;
 
   /// 「我的反馈」：本机回执在前（新的在前），再接账户列表里本机没有回执的（新的在前）。
@@ -421,24 +422,32 @@ class FeedbackService extends ChangeNotifier {
   /// 它只取决于本机身份，不该等批量查进度成功——断网时那一步就抛了，旧账户的工单标题
   /// 会一直挂在列表里。
   ///
-  /// 已有一次刷新在进行时**合并**到那一次：返回它的 Future，等它真正结束、拿到同一个
+  /// 同一身份已有刷新在进行时合并到那一次：返回它的 Future，等它真正结束、拿到同一个
   /// 成败。不能直接返回——调用方（`FeedbackReplyNotifier`）会把「立刻返回、没抛」
   /// 当成刷新成功，记下刷新时刻后 15 分钟内不再查，而那次刷新可能随后失败，或者它的
   /// 结果在调用方读 [tickets] 时还没落下。
   Future<void> refresh() async {
     await load();
-    await _switchAccount(_client().identity?.accountId);
+    final LeaderboardClient client = _client();
+    final String? key = client.identity?.accountId;
+    await _switchAccount(key);
+    if (_client().identity?.accountId != key) return;
     final Future<void>? running = _refreshInFlight;
-    if (running != null) return running;
-    // _fetchProgress 是 async：同步调用不会立刻跑完，whenComplete 一定晚于下面的赋值。
-    // 进度查成功 = 刚刚连得上服务端：顺手把待传附件补传掉（不等它们传完，见
-    // [_resumePendingUploads]）。
-    final Future<void> run = _fetchProgress()
-        .then<void>((_) => _resumePendingUploads())
-        .whenComplete(() {
+    if (running != null && _refreshKey == key) return running;
+    // 两条凭据链相互独立。本机回执接口失败不应阻止本账户的跨设备工单加载。
+    // 只合并同一身份的刷新，不能让刚登录的设备等到的是匿名请求的结果。
+    late final Future<void> run;
+    run =
+        Future.wait<void>(<Future<void>>[
+          _fetchProgress(client),
+          _refreshAccount(client),
+        ]).then<void>((_) => _resumePendingUploads()).whenComplete(() {
+          if (!identical(_refreshInFlight, run)) return;
           _refreshInFlight = null;
+          _refreshKey = null;
           notifyListeners();
         });
+    _refreshKey = key;
     _refreshInFlight = run;
     notifyListeners();
     return run;
@@ -469,14 +478,15 @@ class FeedbackService extends ChangeNotifier {
     }
   }
 
-  /// 一次刷新的实际工作：批量查本机回执的进度，再拉账户列表。错误原样抛。
-  Future<void> _fetchProgress() async {
-    final LeaderboardClient client = _client();
+  /// 本机回执只凭 ticket 查询。只合并这次确实发出的记录，保留途中新增的工单。
+  Future<void> _fetchProgress(LeaderboardClient client) async {
+    final List<FeedbackTicket> snapshot = List<FeedbackTicket>.of(_tickets);
+    if (snapshot.isEmpty) return;
     final Map<String, FeedbackSummary> fresh = <String, FeedbackSummary>{};
-    for (int i = 0; i < _tickets.length; i += FeedbackLimits.statusBatch) {
-      final List<FeedbackTicket> batch = _tickets.sublist(
+    for (int i = 0; i < snapshot.length; i += FeedbackLimits.statusBatch) {
+      final List<FeedbackTicket> batch = snapshot.sublist(
         i,
-        (i + FeedbackLimits.statusBatch).clamp(0, _tickets.length),
+        (i + FeedbackLimits.statusBatch).clamp(0, snapshot.length),
       );
       final List<FeedbackSummary> got = await client.feedbackStatuses(
         <({String id, String ticket})>[
@@ -487,17 +497,21 @@ class FeedbackService extends ChangeNotifier {
         fresh[s.id] = s;
       }
     }
-    if (_tickets.isNotEmpty) {
+    if (_tickets.isNotEmpty && _refreshKey == client.identity?.accountId) {
+      final Set<String> requested = snapshot
+          .map((FeedbackTicket t) => t.id)
+          .toSet();
       _tickets = <FeedbackTicket>[
         for (final FeedbackTicket t in _tickets)
-          if (fresh[t.id] case final FeedbackSummary s)
+          if (!requested.contains(t.id))
+            t
+          else if (fresh[t.id] case final FeedbackSummary s)
             t.mergeSummary(s)
           else
             t.copyWith(missing: true),
       ];
       await _persist();
     }
-    await _refreshAccount();
   }
 
   /// 账户列表只属于 [_accountKey]：当前身份 [key] 不是它（换账户 / 退出登录 / 账户
@@ -549,21 +563,16 @@ class FeedbackService extends ChangeNotifier {
     await run;
   }
 
-  /// 账户列表最多拉几页（每页 [FeedbackLimits.minePageMax] 条）。
-  static const int _kMinePages = 5;
-
   /// 已登录排行榜账户时拉 GET /v1/feedback/mine，替换账户列表（保留各条的已读时刻）。
   /// 没登录 / 换了账户：丢掉旧账户的列表。网络错误原样抛（与 [refresh] 同口径）。
-  Future<void> _refreshAccount() async {
-    final LeaderboardClient client = _client();
+  Future<void> _refreshAccount(LeaderboardClient client) async {
     final String? key = client.identity?.accountId;
-    // 批量查进度的那段时间里也可能换了账户：这里再核对一次。
-    await _switchAccount(key);
     if (key == null || _accountKey != key) return;
     final int gen = _accountGeneration;
     final List<FeedbackSummary> items = <FeedbackSummary>[];
     String? cursor;
-    for (int page = 0; page < _kMinePages; page++) {
+    final Set<String> cursors = <String>{};
+    while (true) {
       final FeedbackInboxPage got = await client.myFeedback(
         cursor: cursor,
         limit: FeedbackLimits.minePageMax,
@@ -571,6 +580,10 @@ class FeedbackService extends ChangeNotifier {
       items.addAll(got.items);
       cursor = got.next;
       if (cursor == null) break;
+      if (_client().identity?.accountId != key) return;
+      if (!cursors.add(cursor)) {
+        throw const FormatException('feedback/mine repeated a page cursor');
+      }
     }
     // 拉的过程中换了账户：结果作废。
     if (_client().identity?.accountId != key) return;
@@ -585,7 +598,7 @@ class FeedbackService extends ChangeNotifier {
     final Map<String, FeedbackTicket> previous = <String, FeedbackTicket>{
       for (final FeedbackTicket t in _accountTickets) t.id: t,
     };
-    // 本机有回执的那条顺便刷新进度（status 批量接口只认 ticket，这里多一个来源无妨）。
+    // 同一工单优先保留本机回执，避免丢掉附件补传能力。
     _accountTickets = _withoutLocal(<FeedbackTicket>[
       for (final FeedbackSummary s in items)
         previous[s.id]?.mergeSummary(s) ?? FeedbackTicket.fromAccount(s),

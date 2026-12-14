@@ -81,6 +81,15 @@ const WALK = String.raw`(async () => {
     await new Promise((r) => setTimeout(r, 50));
   }
   await frames();
+  for (const wrapper of document.querySelectorAll('.block-img-wrapper')) {
+    if (wrapper.localName !== 'span' || getComputedStyle(wrapper).display !== 'flex') {
+      return { fatal: 'illustration wrapper must be phrasing content with flex layout' };
+    }
+  }
+  const inline = document.querySelector('[data-name="inline"]');
+  if (!inline.closest('p > span.block-img-wrapper')) {
+    return { fatal: 'illustration moved out of its paragraph' };
+  }
   const R = window.fushiReader;
   const bodyEl = document.body;
   const cs = getComputedStyle(bodyEl);

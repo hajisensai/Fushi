@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/startup/startup_preparation.dart';
 import 'package:fushi_core/fushi_core.dart' show InvariantError, parseContract;
 
 /// 阅读器 JS 引擎的源码文件：`assets/reader_engine/*.js`，装配顺序见同目录的
@@ -26,10 +27,10 @@ abstract final class ReaderEngineAssets {
 
   static ReaderEngineManifest? _manifest;
   static Map<String, String>? _files;
-  static Future<void>? _loading;
+  static final StartupTask<void> _loading = StartupTask<void>(_loadFromBundle);
 
   /// 从 asset bundle 读清单与全部文件（幂等，并发调用共用同一次读取）。
-  static Future<void> preload() => _loading ??= _loadFromBundle();
+  static Future<void> preload() => _loading.run();
 
   static Future<void> _loadFromBundle() async {
     final String manifestJson = await rootBundle.loadString(manifestPath);

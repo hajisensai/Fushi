@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "覆盖导入替换了书库。导入前的书库、阅读进度和统计另存为一份快照（$size），保留到 $date，之后自动删除。如果覆盖是误操作，可在「$path」里找回；也可以在那里现在就删掉快照、释放空间。",
   "backup_overwrite_snapshot_notice_open": "打开恢复书库",
   "backup_overwrite_snapshot_notice_title": "导入前的书库已另存为快照",
+  "backup_restore_recovery_pending": "上一次导入还要在应用启动时收尾。请重启 Fushi 后再导入。本次什么都没有改动。",
   "backup_schema_newer": "此备份需要更新版本的应用（schema $version）。请先更新。",
   "backup_srs_merge_confirm": "这份备份的复习数据来自另一个复习库，或带着本库还不认识的旧档案标识或设备。合并会把它们并进本库，之后所有设备同步合并后的库。只有确定备份是你自己的才继续。",
   "backup_srs_merge_confirm_ok": "连复习数据一起合并",

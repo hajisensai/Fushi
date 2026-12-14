@@ -321,10 +321,10 @@ abstract final class PlaybackPlaySites {
         'TTS 朗读中换声音：按换前的播放态续播（用户在设置里显式换声音）',
       ),
       Allowance(
-        'fushi/lib/src/media/audiobook/tts/tts_voice_settings_page.dart',
+        'fushi/lib/src/media/audiobook/tts/tts_voice_preview.dart',
         justAudioPlay,
         1,
-        '声音设置里的试听（用户点）',
+        '用户明确点击试听，声音设置及选择列表共用一个播放入口',
       ),
       Allowance(
         'fushi/lib/src/media/manga/audio/manga_audio_line_editor.dart',

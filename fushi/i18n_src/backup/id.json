@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "Impor timpa telah mengganti pustaka Anda. Pustaka, progres membaca, dan statistik dari sebelum impor disimpan sebagai snapshot ($size) hingga $date, lalu dihapus otomatis. Jika penimpaan itu tidak disengaja, pulihkan di $path; di sana Anda juga bisa menghapus snapshot sekarang untuk mengosongkan ruang.",
   "backup_overwrite_snapshot_notice_open": "Buka Pulihkan pustaka",
   "backup_overwrite_snapshot_notice_title": "Pustaka sebelumnya disimpan sebagai snapshot",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Cadangan ini memerlukan versi aplikasi yang lebih baru (skema $version). Mohon perbarui terlebih dahulu.",
   "backup_srs_merge_confirm": "Data ulasan cadangan ini berasal dari pustaka ulasan lain, atau membawa ID profil lama atau perangkat yang belum dikenal pustaka ini. Menggabungkan akan menyatukannya ke pustaka ini, dan setiap perangkat menyinkronkan pustaka gabungan sejak saat itu. Lanjutkan hanya jika cadangan ini milik Anda.",
   "backup_srs_merge_confirm_ok": "Gabungkan data ulasan juga",

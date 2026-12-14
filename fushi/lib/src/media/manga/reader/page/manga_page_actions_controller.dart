@@ -27,6 +27,7 @@ import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart'
     show MangaLookupSentence;
 import 'package:fushi/src/media/manga/reader/manga_page_sentences.dart'
     show mangaPageCopyText, mangaSentenceGroupCopyText;
+import 'package:fushi/src/media/manga/reader/page/manga_sentence_favorite.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_input.dart'
     show mangaSeekToClickedLineClaimsButton;
 import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart'
@@ -60,6 +61,7 @@ import 'package:path/path.dart' as p;
 enum _MangaContextAction {
   playFromSentence,
   copyText,
+  favoriteText,
   copyPageText,
   editAudioLine,
   previous,
@@ -108,6 +110,11 @@ abstract interface class MangaPageActionsHost {
   /// 本页书行（设为封面写回它）。
   EpubBookRow? get pageActionsHostBookRow;
 
+  /// 只有呈现完成的载荷才允许记录出处，章切换过程中身份与图片可能暂时不一致。
+  bool get pageActionsHostSwitchingChapter;
+  String? get pageActionsHostChapterKey;
+  String get pageActionsHostChapterName;
+
   /// 0-based 整卷页码对应的页图文件（本地卷按 manga.json，在线章取会话缓存）。
   Future<File?> pageActionsHostPageFileAt(int pageIndex);
 
@@ -153,6 +160,35 @@ class MangaPageActionsController {
   final AudioProductionHost _audioProduction;
   final String _bookKey;
 
+  /// 查词、右键和长按共享同一个原句解析与身份。OCR 缺失或命中越界时不提供收藏。
+  MangaSentenceFavorite? favoriteAt(int? page, int? group, {String? sentence}) {
+    final EpubBookRow? row = _host.pageActionsHostBookRow;
+    final MokuroPayload? payload = _host.pageActionsHostPayload;
+    if (_database.writeGate.isReadonly ||
+        _host.pageActionsHostSwitchingChapter ||
+        row == null ||
+        payload == null ||
+        page == null ||
+        group == null ||
+        page < 0 ||
+        page >= payload.images.length) {
+      return null;
+    }
+    final String? text =
+        sentence ?? mangaSentenceGroupCopyText(payload.images[page], group);
+    if (text == null || text.isEmpty) return null;
+    final String? chapter = _host.pageActionsHostChapterKey;
+    return MangaSentenceFavorite(
+      text: text,
+      bookKey: _bookKey,
+      bookTitle: row.title,
+      chapterKey: chapter,
+      chapterName: chapter == null ? null : _host.pageActionsHostChapterName,
+      page: page,
+      group: group,
+    );
+  }
+
   /// 触屏长按页图（JS `onMangaPageLongPress`，payload 带被按住那页的 `data-page`）：
   /// 弹与小说正文 / 歌词插图同一个图片动作面板，作用于那一页而不是当前跨页。
   Future<void> onPageLongPress(String payloadJson) async {
@@ -171,6 +207,14 @@ class MangaPageActionsController {
     final int? pageIndex = mangaHitPageIndex(decoded, payload.images.length);
     if (pageIndex == null) return;
     final _MangaOcrCopyTexts texts = _ocrCopyTextsAt(decoded);
+    final MangaSentenceFavorite? favorite = favoriteAt(
+      pageIndex,
+      switch (decoded['group']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
+      sentence: texts.sentence,
+    );
     fushiLiftHaptic(context);
     final MangaLookupSentence? playFrom = _playFromTargetAt(decoded);
     final MangaLookupSentence? audioLine = await _audioLineTargetAt(decoded);
@@ -184,6 +228,8 @@ class MangaPageActionsController {
       );
       return;
     }
+    if (!context.mounted) return;
+    final bool? saved = await favorite?.readStatus(_database);
     if (!context.mounted) return;
     final String? sentence = texts.sentence;
     final String? pageText = texts.page;
@@ -208,6 +254,17 @@ class MangaPageActionsController {
             icon: FushiIcons.copy,
             label: t.manga_ocr_copy_text,
             run: () => _copyOcrText(sentence),
+          ),
+        if (favorite != null && saved != null)
+          ImageSheetExtraAction(
+            id: 'manga_favorite_text',
+            icon: FushiIcons.star,
+            label: saved
+                ? t.video_remote_control_unfavorite
+                : t.widget_activity_favorite_sentence,
+            run: () async {
+              await favorite.apply(_database, save: !saved);
+            },
           ),
         if (pageText != null)
           ImageSheetExtraAction(
@@ -392,6 +449,21 @@ class MangaPageActionsController {
     // 沿真实渲染变换链做，这里只给窗口坐标。
     final Offset globalPosition = Offset(x, y);
     final _MangaOcrCopyTexts ocrTexts = _ocrCopyTextsAt(decoded);
+    final MangaSentenceFavorite? favorite = favoriteAt(
+      hitPage,
+      switch (decoded['group']) {
+        final num n => n.toInt(),
+        _ => null,
+      },
+      sentence: switch (decoded['selectedText']) {
+        final String text
+            when ocrTexts.sentence != null && text.trim().isNotEmpty =>
+          text.trim(),
+        _ => ocrTexts.sentence,
+      },
+    );
+    final bool? saved = await favorite?.readStatus(_database);
+    if (!context.mounted) return;
     final MangaLookupSentence? playFrom = _playFromTargetAt(decoded);
     final MangaLookupSentence? audioLine = await _audioLineTargetAt(decoded);
     if (!context.mounted) return;
@@ -417,6 +489,14 @@ class MangaPageActionsController {
                 value: _MangaContextAction.copyText,
                 icon: FushiIcons.copy,
                 label: t.manga_ocr_copy_text,
+              ),
+            if (favorite != null && saved != null)
+              FushiPopupMenuItem<_MangaContextAction>(
+                value: _MangaContextAction.favoriteText,
+                icon: FushiIcons.star,
+                label: saved
+                    ? t.video_remote_control_unfavorite
+                    : t.widget_activity_favorite_sentence,
               ),
             if (ocrTexts.page != null)
               FushiPopupMenuItem<_MangaContextAction>(
@@ -494,6 +574,11 @@ class MangaPageActionsController {
       case _MangaContextAction.copyText:
         final String? sentence = ocrTexts.sentence;
         if (sentence != null) await _copyOcrText(sentence);
+        return;
+      case _MangaContextAction.favoriteText:
+        if (favorite != null && saved != null) {
+          await favorite.apply(_database, save: !saved);
+        }
         return;
       case _MangaContextAction.copyPageText:
         final String? pageText = ocrTexts.page;

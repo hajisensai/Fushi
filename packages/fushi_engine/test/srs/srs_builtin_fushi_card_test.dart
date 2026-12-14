@@ -80,7 +80,9 @@ void main() {
         fushi.fields.map((SrsFieldDef f) => f.name),
         FushiCardNoteType.fields,
       );
-      expect(fushi.fields.last.name, 'SentenceTranslation');
+      expect(fushi.fields[22].name, 'SentenceTranslation');
+      expect(fushi.fields.last.name, 'IPA');
+      expect(fushi.fields.last.id, srsFushiCardFieldId(kProfile, 'IPA'));
       expect(fushi.css, FushiCardNoteType.template.css);
       expect(fushi.templates.single.name, FushiCardNoteType.cardName);
       // Lapis 的 ID 与改造前完全一致（存量数据不动）。

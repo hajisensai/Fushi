@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v155：`manga_download_jobs.status` 值域加 `paused`（拍板台 7LwxAtJ6r0：漫画下载
 /// 可暂停 / 恢复，暂停态跨重启保持）。内联 CHECK 只能重建表：升级后存量行原样、
 /// 两条索引仍在、`paused` 能写进去、非法值照旧被拒；已是新 shape 的表幂等跳过。
@@ -12,17 +14,6 @@ void main() {
       'INSERT INTO manga_download_jobs (job_id, kind, book_key, chapter_key, '
       'runtime, title, chapter_title, status, pages_done, pages_total, '
       'attempt_count, last_error, auto_ocr, created_at, updated_at) VALUES ';
-
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
 
   Set<String> indexNames(sqlite.Database raw) => raw
       .select(
@@ -46,7 +37,7 @@ void main() {
       'mangadownloadv155',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 退回 v154 形状：status 的 CHECK 不认 paused。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -148,7 +139,7 @@ void main() {
       'mangadownloadv155idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute(

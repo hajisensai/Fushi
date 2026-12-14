@@ -2843,7 +2843,12 @@ class _FushiMenuBodyState<T> extends State<_FushiMenuBody<T>>
             popupTheme.shape ??
             const RoundedRectangleBorder(borderRadius: FushiBorderRadius.menu),
         color: route.color ?? popupTheme.color ?? cs.surfaceContainer,
-        clipBehavior: route.clipBehavior,
+        // 菜单项的 InkWell 在这层 Material 上画悬停、焦点与水波。滚动视口只裁
+        // 子树，裁不到这里的墨迹。PopupMenuButton 默认传 Clip.none，也须按实际
+        // shape 收边，否则首末行会在圆角外留下方角（拍板台 3oMJSJNnRr）。
+        clipBehavior: route.clipBehavior == Clip.none
+            ? Clip.antiAlias
+            : route.clipBehavior,
         type: MaterialType.card,
         elevation: route.elevation ?? popupTheme.elevation ?? 3,
         shadowColor: route.shadowColor ?? popupTheme.shadowColor ?? cs.shadow,

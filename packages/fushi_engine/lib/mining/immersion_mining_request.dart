@@ -357,6 +357,11 @@ class CachedMediaSnapshot {
   final int zeroMs;
 }
 
+/// 静态封面取帧后、编码前的可选合成。当前画面与字幕起点是两份不同的快照。
+/// 返回 null 表示此帧没有要合成的内容，沿用原图。
+typedef MiningStillOverlay =
+    Future<Uint8List?> Function(Uint8List bytes, {required bool currentFrame});
+
 /// 统一沉浸制卡请求。任何来源（本地/YouTube/Netflix）都构造这个喂 [ImmersionMiningEngine]。
 ///
 /// [mediaSource] 是 ffmpeg 的 inputPath——本地绝对路径 或 可 seek 的 http 流 URL。
@@ -390,6 +395,7 @@ class ImmersionMiningRequest {
     this.sourceLinkResolver,
     this.sourceReviewMine,
     this.stillFallback,
+    this.stillOverlay,
     this.providedCoverBytes,
     this.providedCoverName,
     this.providedAudioBytes,
@@ -481,6 +487,9 @@ class ImmersionMiningRequest {
 
   /// 当前解码帧兜底（本地路径链全失败时）。本地传 `controller.screenshot`。
   final Future<Uint8List?> Function()? stillFallback;
+
+  /// 只处理抽出的静态封面，不改变动图、视频或调用方提供的成品封面。
+  final MiningStillOverlay? stillOverlay;
 
   /// 外部已抓好的封面/音频字节（Netflix 后台实例直接给字节，无本地文件）。
   final Uint8List? providedCoverBytes;
@@ -644,6 +653,7 @@ class ImmersionMiningRequest {
         sourceLinkResolver: sourceLinkResolver,
         sourceReviewMine: sourceReviewMine,
         stillFallback: stillFallback,
+        stillOverlay: stillOverlay,
         providedCoverBytes: providedCoverBytes,
         providedCoverName: providedCoverName,
         providedAudioBytes: providedAudioBytes,
@@ -711,6 +721,7 @@ class ImmersionMiningRequest {
     sourceLinkResolver: sourceLinkResolver,
     sourceReviewMine: sourceReviewMine,
     stillFallback: stillFallback,
+    stillOverlay: stillOverlay,
     providedCoverBytes: providedCoverBytes == null
         ? null
         : Uint8List.fromList(providedCoverBytes!),

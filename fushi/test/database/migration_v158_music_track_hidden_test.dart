@@ -7,6 +7,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v158：`music_tracks.hidden_at`——用户「从音乐库移除」本地曲目的墓碑（拍板台
 /// IDeN5PYaI7）。只从曲库隐藏、不碰磁盘文件，重扫见到同一个文件不复活；「恢复」清墓碑。
 /// 歌单批量移除 / 撤销（多选动作条）也钉在这里。
@@ -17,10 +19,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     await original.writeMusicScanBatch(_batch(<String>['t1']));
     await original.close();
 
@@ -29,10 +28,7 @@ void main() {
     raw.execute('PRAGMA user_version = 157');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     final MusicTrackRow row = (await migrated.getMusicTrack('t1'))!;
     expect(row.hiddenAt, isNull);
     expect(row.deletedAt, isNull);
@@ -42,7 +38,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(
       probe

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
@@ -186,26 +187,20 @@ void main() {
         openStart,
         loaderSource.indexOf('Future<bool> _openStreamingChapter({', openStart),
       );
-      expect(
-        open,
-        contains(
-          'int initialPage = landOnLastPage ? kMangaLandOnLastPage : 0;',
-        ),
-      );
-      // 起始页在页数已知处钳到末页：本地卷 / 已下载章走 _presentPayload，
-      // 在线直读的落点页也用同一个钳位（落点页就是先取的那一页）。
+      expect(open, contains('landOnLastPage ? kMangaLandOnLastPage : 0'));
+      expect(loaderSource, contains('clampMangaChapterStart('));
+      expect(loaderSource, contains('restoredPage = landing.page;'));
       expect(
         loaderSource,
-        contains(
-          'restoredPage = initialPage.clamp(\n'
-          '        0,\n'
-          '        math.max(0, payload.images.length - 1),\n'
-          '      );',
-        ),
+        contains('final int landing = start.page.clamp(0, pages.length - 1);'),
       );
       expect(
-        loaderSource,
-        contains('final int landing = initialPage.clamp(0, pages.length - 1);'),
+        clampMangaChapterStart(
+          mangaPageStart(kMangaLandOnLastPage),
+          pageCount: 42,
+          continuous: true,
+        ),
+        mangaPageStart(41),
       );
       expect(kMangaLandOnLastPage.clamp(0, 41), 41);
     });

@@ -32,7 +32,33 @@ class _UpdateDownloadSession {
   /// 这次下载的目标版本属于哪条更新时间线（HBK-AUDIT-230）。手动「检查更新」只拉回
   /// 与它要查的通道相同的会话：stable 下载在途时，调试版面板显式按 debug 查，不能被
   /// stable 浮层截走。
-  final UpdateChannel channel;
+  UpdateChannel channel;
+  String? _replacementKey;
+  bool _installing = false;
+
+  /// 旧版本流程仍须互斥，重选后也要占住新版本，直到整个安装交接结束。
+  void claimReplacement(UpdateDownloadTarget target) {
+    cancellation.throwIfCancelled();
+    final String key = UpdateChecker._updateFlowKey(target.version);
+    if (key == _registryKey) return;
+    if (UpdateChecker._activeUpdateFlows.containsKey(key)) {
+      throw StateError('update flow for ${target.version} already active');
+    }
+    UpdateChecker._activeUpdateFlows[key] =
+        UpdateChecker._activeUpdateFlows[_registryKey]!;
+    UpdateChecker._activeDownloadSessions[key] = this;
+    _replacementKey = key;
+    channel = channelForUpdateVersion(target.version);
+  }
+
+  /// 交接只在这里发生。即使取消发生在哈希、改名或清理期间，也不能进入安装器。
+  void beginInstall() {
+    cancellation.throwIfCancelled();
+    _installing = true;
+    cancellation.clearAbort();
+    _entry?.markNeedsBuild();
+    status.value = t.update_installing;
+  }
 
   final ValueNotifier<double> progress = ValueNotifier<double>(0);
   final ValueNotifier<String> status;
@@ -64,7 +90,7 @@ class _UpdateDownloadSession {
             notice: sourceNotice,
             diagnostics: diagnostics,
             onHide: () => overlayVisible.value = false,
-            onCancel: requestCancel,
+            onCancel: _installing ? null : requestCancel,
           );
         },
       ),
@@ -84,6 +110,7 @@ class _UpdateDownloadSession {
 
   /// 立即给反馈：置「正在取消…」并请求取消；引擎在下一个候选边界中断。
   void requestCancel() {
+    if (_installing) return;
     cancellation.cancel();
     status.value = t.update_cancelling;
   }
@@ -108,6 +135,12 @@ class _UpdateDownloadSession {
     if (identical(UpdateChecker._activeDownloadSessions[_registryKey], this)) {
       UpdateChecker._activeDownloadSessions.remove(_registryKey);
     }
+    final String? replacement = _replacementKey;
+    if (replacement != null &&
+        identical(UpdateChecker._activeDownloadSessions[replacement], this)) {
+      UpdateChecker._activeDownloadSessions.remove(replacement);
+      UpdateChecker._activeUpdateFlows.remove(replacement);
+    }
     _entry?.remove();
     _entry = null;
     progress.dispose();
@@ -125,6 +158,8 @@ class _UpdateDownloadSession {
 ({
   UpdateDownloadCancellation cancellation,
   void Function(double progress) onProgress,
+  void Function() beginInstall,
+  void Function(UpdateDownloadTarget target) claimReplacement,
   void Function() dispose,
 })
 showUpdateDownloadSessionForTest(
@@ -137,6 +172,8 @@ showUpdateDownloadSessionForTest(
   return (
     cancellation: session.cancellation,
     onProgress: session.onProgress,
+    beginInstall: session.beginInstall,
+    claimReplacement: session.claimReplacement,
     dispose: session.dispose,
   );
 }
@@ -162,6 +199,12 @@ class HeadlessUpdateCheck {
   /// 发布页 URL。
   final String? htmlUrl;
 }
+
+/// 版本取选包器的有效版本，旧清单中的资产可能没有独立版本字段。
+typedef UpdateDownloadTarget = ({String version, UpdateAsset asset});
+
+/// 同一个结果贯穿下载、缓存、回执和安装，404 重选不能只替换文件。
+typedef DownloadedUpdate = ({UpdateDownloadTarget target, File file});
 
 /// 不经「发现新版本」对话框的更新入口（互联 host 远程更新，反馈 Pp8XPyve0N）。
 ///
@@ -273,7 +316,7 @@ abstract final class HeadlessUpdateFlow {
     String customProxy = '',
     OverlayState? overlay,
     required void Function(double progress) onProgress,
-    required void Function() onInstalling,
+    required void Function(UpdateDownloadTarget target) onInstalling,
   }) {
     if (isActive(version)) {
       throw StateError('update flow for $version already active');
@@ -293,12 +336,12 @@ abstract final class HeadlessUpdateFlow {
               overlay: overlay,
               onProgress: onProgress,
             );
-            session.status.value = t.update_installing;
-            onInstalling();
+            session.beginInstall();
+            onInstalling((version: version, asset: asset));
             await updater.restartIntoStagedUpdate(version);
             return;
           }
-          final File outFile = await _downloadInSession(
+          final DownloadedUpdate result = await _downloadInSession(
             session,
             asset: asset,
             version: version,
@@ -307,9 +350,9 @@ abstract final class HeadlessUpdateFlow {
             overlay: overlay,
             onProgress: onProgress,
           );
-          session.status.value = t.update_installing;
-          onInstalling();
-          await updater.apply(outFile, version);
+          session.beginInstall();
+          onInstalling(result.target);
+          await updater.apply(result.file, result.target.version);
         } finally {
           session.dispose();
         }
@@ -323,7 +366,7 @@ abstract final class HeadlessUpdateFlow {
   ///
   /// [cancellation] 与浮层「取消」共用：任一处取消都以
   /// [UpdateDownloadCancelledException] 抛给调用方。已有同版本流在途时抛 [StateError]。
-  static Future<File> download({
+  static Future<DownloadedUpdate> download({
     required UpdateAsset asset,
     required String version,
     required PlatformUpdater updater,
@@ -335,7 +378,7 @@ abstract final class HeadlessUpdateFlow {
     if (isActive(version)) {
       throw StateError('update flow for $version already active');
     }
-    File? outFile;
+    DownloadedUpdate? outFile;
     await UpdateChecker._runExclusiveUpdateFlow(
       UpdateChecker._updateFlowKey(version),
       () async {
@@ -358,6 +401,7 @@ abstract final class HeadlessUpdateFlow {
         }
       },
     );
+    cancellation?.throwIfCancelled();
     return outFile!;
   }
 
@@ -416,10 +460,11 @@ abstract final class HeadlessUpdateFlow {
       },
       cancellation: session.cancellation,
     );
+    session.cancellation.throwIfCancelled();
   }
 
   /// [downloadAndApply] / [download] 共用的下载段（浮层、代理、强断、进度接线）。
-  static Future<File> _downloadInSession(
+  static Future<DownloadedUpdate> _downloadInSession(
     _UpdateDownloadSession session, {
     required UpdateAsset asset,
     required String version,
@@ -440,7 +485,7 @@ abstract final class HeadlessUpdateFlow {
         version: version,
         updater: updater,
         customProxy: customProxy,
-        cancellation: cancellation,
+        session: session,
         onProgress: (double value) {
           session.onProgress(value);
           onProgress(value);

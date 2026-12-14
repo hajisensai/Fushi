@@ -12,7 +12,7 @@
 // 按平台惯例 `isMouseFocusable` 恒为 false，释义正文与留白根本不可聚焦。
 //
 // 分层说明：
-//   * 本文件真执行 popup.js 里提取出的 `createGlossarySection`，拿到它**实际挂上去
+//   * 本文件加载完整 popup.js，执行 `createGlossarySection`，拿到它**实际挂上去
 //     的** mousedown 监听再派发事件，所以测的是出货代码，不是复刻品。
 //   * 「取消 mousedown 默认动作确实能阻止节点获焦」是 DOM 规范语义，只有真浏览器
 //     的真用户手势能验（合成事件不是 trusted，默认动作本就不跑），不在本层。
@@ -25,117 +25,17 @@
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
-
+const { buildSection, send } = require('./_popup_summary_host.js');
 const popupPath = path.resolve(
   __dirname, '..', '..', 'assets', 'popup', 'popup.js');
 const popupSrc = fs.readFileSync(popupPath, 'utf8');
 
-// ---- 最小 fake DOM ---------------------------------------------------------
-// 只实现被测代码真正用到的原语：属性赋值（el 用 `key in element` 分流）、子节点
-// 挂载、classList、以及 addEventListener/dispatchEvent（本测试的观测面）。
-class FakeEvent {
-  constructor(type, button) {
-    this.type = type;
-    this.button = button;
-    this.defaultPrevented = false;
-  }
-
-  preventDefault() {
-    this.defaultPrevented = true;
-  }
-}
-
-class FakeClassList {
-  constructor() {
-    this._set = new Set();
-  }
-
-  add(name) {
-    this._set.add(name);
-  }
-
-  remove(name) {
-    this._set.delete(name);
-  }
-
-  contains(name) {
-    return this._set.has(name);
-  }
-}
-
-class FakeElement {
-  constructor(tagName) {
-    this.nodeType = 1;
-    this.tagName = String(tagName).toUpperCase();
-    this.className = '';
-    this.textContent = '';
-    this.innerHTML = '';
-    this.open = false;
-    this.childNodes = [];
-    this.parentNode = null;
-    this.attributes = {};
-    this.classList = new FakeClassList();
-    this._listeners = new Map();
-  }
-
-  appendChild(child) {
-    this.childNodes.push(child);
-    if (child && typeof child === 'object') child.parentNode = this;
-    return child;
-  }
-
-  append(...children) {
-    for (const child of children) this.appendChild(child);
-  }
-
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-
-  getAttribute(name) {
-    return Object.prototype.hasOwnProperty.call(this.attributes, name)
-      ? this.attributes[name]
-      : null;
-  }
-
-  addEventListener(type, handler) {
-    if (!this._listeners.has(type)) this._listeners.set(type, []);
-    this._listeners.get(type).push(handler);
-  }
-
-  /// 派发到本节点上注册的监听（不冒泡：被测监听就挂在 summary 自己身上）。
-  dispatchEvent(event) {
-    for (const handler of this._listeners.get(event.type) || []) {
-      handler(event);
-    }
-    return !event.defaultPrevented;
-  }
-
-  querySelectorAll() {
-    return [];
-  }
-}
-
-// ---- 提取被测函数（不执行整个 popup.js：它依赖真实 DOM/window） -------------
 function extract(pattern, what) {
   const match = popupSrc.match(pattern);
   assert.ok(match, 'popup.js must define ' + what);
   return match[0];
 }
 
-const elFn = extract(
-  /function el\(tag, props = \{\}, children = \[\]\) \{[\s\S]*?\n\}/,
-  'el(tag, props, children)',
-);
-const displayNameFn = extract(
-  /function __fushiDictDisplayName\(name\)\{[\s\S]*?\n\}/,
-  '__fushiDictDisplayName(name)',
-);
-const autoExpandFn = extract(
-  /function autoExpandCount\(totalDicts\) \{[\s\S]*?\n\}/,
-  'autoExpandCount(totalDicts)',
-);
 const sectionFn = extract(
   /function createGlossarySection\(dictName, contents, dictIdx, entryIdx, totalDicts\) \{[\s\S]*?\n\}/,
   'createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts)',
@@ -166,69 +66,10 @@ for (const body of allSummaryMouseDownBodies) {
     '<summary> mousedown must preventDefault the primary button: ' + body);
 }
 
-const timers = [];
-const context = {
-  console,
-  JSON,
-  Set,
-  Math,
-  Number,
-  Object,
-  Array,
-  RegExp,
-  setTimeout: (fn, ms) => {
-    timers.push({ fn, ms });
-    return timers.length;
-  },
-  clearTimeout: (id) => {
-    if (id >= 1 && id <= timers.length) timers[id - 1].cancelled = true;
-  },
-  document: {
-    createElement: (tag) => new FakeElement(tag),
-  },
-  window: {},
-  selectedDictionaries: {},
-  // createGlossarySection 在本测试关心的那段之外还会碰到的协作者，一律最小桩：
-  // 它们与 summary 的鼠标聚焦语义无关，桩掉不影响本文件的判据。
-  dictColumns: () => 1,
-  ensureDictionaryStyle: () => {},
-  constructDictCss: (css) => css,
-  parseTags: () => [],
-  createGlossaryTags: () => null,
-  tagGlossaryContent: () => {},
-  renderStructuredContent: () => {},
-  rewriteDictLinks: (html) => html,
-  runDictScripts: () => {},
-  __fushiChunkLongGlossary: () => {},
-  // BUG-6036 的空记录收起：只看渲染出的正文，与 summary 的聚焦无关。
-  __fushiGlossaryNodeEmpty: () => false,
-  __fushiApplyGlossaryEmpty: () => {},
-  NUMERIC_TAG: /^\d+$/,
-  isPartOfSpeech: () => false,
-};
-vm.createContext(context);
-vm.runInContext(
-  elFn + '\n' + displayNameFn + '\n' + autoExpandFn + '\n' + sectionFn +
-  '\nthis.__createGlossarySection = createGlossarySection;',
-  context,
-);
-const createGlossarySection = context.__createGlossarySection;
-
-function buildSection() {
-  timers.length = 0;
-  context.selectedDictionaries = {};
-  const details = createGlossarySection(
-    '三省堂国語辞典', [{ content: 'かいせつ', glossaryIndex: 0 }], 0, 0, 1);
-  const summary = details.childNodes.find((n) => n.tagName === 'SUMMARY');
-  assert.ok(summary, 'createGlossarySection must build a <summary> header');
-  return { details, summary };
-}
-
 // ---- ① 主键 mousedown 必须取消默认动作（= 不让 <summary> 拿到 DOM 焦点）------
 {
-  const { summary } = buildSection();
-  const event = new FakeEvent('mousedown', 0);
-  summary.dispatchEvent(event);
+  const { summary } = buildSection('三省堂国語辞典', 'かいせつ');
+  const event = send(summary, 'mousedown', 0);
   assert.strictEqual(
     event.defaultPrevented, true,
     'primary-button mousedown on the dict <summary> must be default-prevented, '
@@ -238,9 +79,8 @@ function buildSection() {
 
 // ---- ② 非主键不受影响（中键/右键要留给弹窗输入桥的 Mouse<n> 转发）----------
 for (const button of [1, 2, 3, 4]) {
-  const { summary } = buildSection();
-  const event = new FakeEvent('mousedown', button);
-  summary.dispatchEvent(event);
+  const { summary } = buildSection('三省堂国語辞典', 'かいせつ');
+  const event = send(summary, 'mousedown', button);
   assert.strictEqual(
     event.defaultPrevented, false,
     'non-primary mousedown (button ' + button + ') on the dict <summary> must be '
@@ -250,8 +90,8 @@ for (const button of [1, 2, 3, 4]) {
 
 // ---- ③ 长按选词典（制卡用）没有被这条修复掐掉 ------------------------------
 {
-  const { summary } = buildSection();
-  summary.dispatchEvent(new FakeEvent('mousedown', 0));
+  const { summary, timers } = buildSection('三省堂国語辞典', 'かいせつ');
+  send(summary, 'mousedown');
   const armed = timers.filter((t) => !t.cancelled && t.ms === 500);
   assert.strictEqual(
     armed.length, 1,
@@ -265,9 +105,9 @@ for (const button of [1, 2, 3, 4]) {
 
 // ---- ④ mouseup / mouseleave 仍然撤销长按（回归防线）------------------------
 {
-  const { summary } = buildSection();
-  summary.dispatchEvent(new FakeEvent('mousedown', 0));
-  summary.dispatchEvent(new FakeEvent('mouseup', 0));
+  const { summary, timers } = buildSection('三省堂国語辞典', 'かいせつ');
+  send(summary, 'mousedown');
+  send(summary, 'mouseup');
   assert.strictEqual(
     timers.filter((t) => !t.cancelled).length, 0,
     'mouseup must still cancel the pending long-press timer');

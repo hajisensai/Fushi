@@ -267,6 +267,19 @@ final class UnsupportedBackupFormatException implements Exception {
       'than this app supports ($kBackupFormatVersion)';
 }
 
+/// 上一次覆盖导入已经换进了主库、但本机层的回灌还没做完（标记与换库前快照都在）：这一步
+/// 只能在开库之前由启动恢复（[BackupRestoreService.recoverPendingRestore]）做完，活库开着时
+/// 不能重放。新的导入在动任何文件之前拒绝，提示重启 app。没走到提交点的失败现场不走这里，
+/// 导入当场收尾。
+final class RestoreRecoveryPendingException implements Exception {
+  const RestoreRecoveryPendingException();
+
+  @override
+  String toString() =>
+      'RestoreRecoveryPendingException: the previous restore still has to be '
+      'finished at startup; restart the app before importing again';
+}
+
 class BackupMeta {
   BackupMeta({
     required this.appVersion,

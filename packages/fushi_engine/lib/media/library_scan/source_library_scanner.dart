@@ -2426,12 +2426,22 @@ class SourceLibraryScanner {
       ...out.grouping.createdCollectionIds,
       ...out.grouping.updatedCollectionIds,
     ]);
-    out.mediaCount += await _importPlaylists(
+    final ({int imported, List<String> failedPaths, Object? firstError})
+    playlists = await _importPlaylists(
       run.plan,
       run.source.id,
       run.files,
       restoreDissolvedGroups: run.restoreDissolvedGroups,
     );
+    out.mediaCount += playlists.imported;
+    if (playlists.failedPaths.isNotEmpty) {
+      out.notePartial(
+        'Imported ${playlists.imported} playlist(s); '
+        '${playlists.failedPaths.length} failed. First failure: '
+        '${p.basename(playlists.failedPaths.first)} — '
+        '${playlists.firstError}',
+      );
+    }
     out.mediaCount += await _importBlurayDiscs(
       run.plan,
       run.source.id,
@@ -4302,40 +4312,20 @@ class SourceLibraryScanner {
     }
   }
 
-  /// Imports every m3u8/m3u playlist in the plan into a playlist VideoBook;
-  /// returns the count successfully inserted (TODO-1237).
-  ///
-  /// Mirrors the dialog's manual / drag-drop playlist import but headless:
-  /// [parseM3u8] parses the manifest (episode paths resolved via
-  /// [resolveM3uEntryPath]: relative -> the m3u8's own dir, absolute /
-  /// backslash / UNC handled), then splits it into N independent per-episode
-  /// VideoBook rows + one `'playlist'` [MediaCollections] (统一合集 Phase 2, via
-  /// [VideoLibraryIntake.admitSplitPlaylist], byte-aligned with the v38
-  /// migration).
-  ///
-  /// Re-scan dedup: there is no single playlist row to key on any more, so the
-  /// manifest is deduped on whether its FIRST episode's path is already imported
-  /// ([VideoBookRepository.isDuplicateVideoPath], same key the dialog folder
-  /// import uses) — a re-scan of an already-imported folder skips it. Unlike the
-  /// old first-episode key this now runs after parse (parsing a small manifest
-  /// on re-scan is cheap); correctness of idempotency wins over the micro-cost.
-  ///
-  /// [fs] is the source file system: the manifest is read via
-  /// [SourceFileSystem.copyToLocal] (local = original path unchanged; network =
-  /// downloaded to a temp dir) then decoded with [readTextWithEncoding], reusing
-  /// the same charset detection as [_importVideos]. Cover extraction needs a
-  /// local path so it only runs for local transport (like [_importVideos]) and
-  /// is applied to the first episode; ffmpeg-missing / any failure degrades to a
-  /// null cover (shelf placeholder) and never aborts the scan. An empty /
-  /// unparsable manifest inserts nothing (skipped, not counted, not an error).
-  /// Returns the number of playlists (collections) newly imported.
-  Future<int> _importPlaylists(
+  /// 每份清单独立准入。与散装视频一样，单份清单的读取或导入失败只计入部分失败，
+  /// 不能让后续清单、已收集的 HLS 或光盘停止导入。空清单保留原合集，不计失败。
+  Future<({int imported, List<String> failedPaths, Object? firstError})>
+  _importPlaylists(
     ScanPlan plan,
     int sourceId,
     SourceFileSystem fs, {
     required bool restoreDissolvedGroups,
   }) async {
-    if (plan.playlists.isEmpty) return 0;
+    final List<String> failedPaths = <String>[];
+    Object? firstError;
+    if (plan.playlists.isEmpty) {
+      return (imported: 0, failedPaths: failedPaths, firstError: null);
+    }
 
     // 统一合集：拆集后无单条 playlist 行 → 用「同名 playlist 合集是否已存在」区分
     // 首次导入 vs 重扫。合集名 = m3u8 basename（**不随 manifest 内集路径编辑而变** →
@@ -4356,88 +4346,99 @@ class SourceLibraryScanner {
       int count = 0;
       for (final ScanPlaylistItem item in plan.playlists) {
         _host.activity.reportImportItem(sourceId, item.playlistPath);
-        // 合集名走解码 basename：网络清单的 href 是百分号编码的。
-        final String collectionName = p.basenameWithoutExtension(
-          sourceEntryBasename(item.playlistPath),
-        );
-
-        playlistTmp ??= createScratchTempSync('m1c_scan_pls_');
-        final String localM3u8 = await fs.copyToLocal(
-          item.playlistPath,
-          playlistTmp.path,
-        );
-        final String content = await readTextWithEncoding(File(localM3u8));
-        // baseDir is the ORIGINAL m3u8 path's directory (source namespace):
-        // locally the real on-disk dir, matching manual / drag-drop import when
-        // resolving relative episode paths; remotely the manifest's URL dir
-        // (resolveM3uEntryPath 对 URL 基底按 URL 语义 join，条目解析成可播的
-        // 远端流 URL，逐集入库后与直扫视频同一条 stream 播放链)。
-        final String baseDir = fs.isLocal
-            ? p.dirname(item.playlistPath)
-            : _remoteParentDir(item.playlistPath);
-        // HLS 媒体 / master 播放列表是**一条流**，不是分集清单：按行拆会把 `.ts`
-        // 分片（或码率档）当成一集一集入库。整份清单按单个视频入库，交给播放内核。
-        if (isHlsStreamPlaylist(content)) {
-          hlsStreams.add(ScanVideoItem(videoPath: item.playlistPath));
-          continue;
-        }
-        final List<PlaylistEntry> entries = parseM3u8(
-          content: content,
-          baseDir: baseDir,
-        );
-        // 空 / 不可解析清单：跳过（不当成「清单变空 → 清光成员」，避免读盘瞬时失败
-        // 误删已存在合集，保守降级）。
-        if (entries.isEmpty) continue;
-
-        final int? existingId = existingPlaylistIds[collectionName];
-        if (existingId != null) {
-          // 已存在同名 playlist 合集：以当前清单为准对齐成员（增删差异），不重导、
-          // 不计入「新增合集数」；封面首导时已抽，无需重抽。
-          await VideoLibraryIntake(_db).reconcileSplitPlaylist(
-            collectionId: existingId,
-            entries: entries,
-            sourceId: sourceId,
+        try {
+          // 合集名走解码 basename：网络清单的 href 是百分号编码的。
+          final String collectionName = p.basenameWithoutExtension(
+            sourceEntryBasename(item.playlistPath),
           );
-          continue;
-        }
 
-        // BUG-1739：用户删过同名 playlist 合集 → 重扫不复活（admitSplitPlaylist
-        // 的 createMediaCollection 会清墓碑，把删除静默撤销）。清单文件还在扫描
-        // 根里不代表用户想要回这个合集；显式重导（导入对话框）不走本路径。
-        if (!restoreDissolvedGroups &&
-            await _db.hasCollectionDeletionTombstone(
-              collectionName,
-              'playlist',
-            )) {
-          continue;
-        }
+          playlistTmp ??= createScratchTempSync('m1c_scan_pls_');
+          final String localM3u8 = await fs.copyToLocal(
+            item.playlistPath,
+            playlistTmp.path,
+          );
+          final String content = await readTextWithEncoding(File(localM3u8));
+          // baseDir is the ORIGINAL m3u8 path's directory (source namespace):
+          // locally the real on-disk dir, matching manual / drag-drop import when
+          // resolving relative episode paths; remotely the manifest's URL dir
+          // (resolveM3uEntryPath 对 URL 基底按 URL 语义 join，条目解析成可播的
+          // 远端流 URL，逐集入库后与直扫视频同一条 stream 播放链)。
+          final String baseDir = fs.isLocal
+              ? p.dirname(item.playlistPath)
+              : _remoteParentDir(item.playlistPath);
+          // HLS 媒体 / master 播放列表是**一条流**，不是分集清单：按行拆会把 `.ts`
+          // 分片（或码率档）当成一集一集入库。整份清单按单个视频入库，交给播放内核。
+          if (isHlsStreamPlaylist(content)) {
+            hlsStreams.add(ScanVideoItem(videoPath: item.playlistPath));
+            continue;
+          }
+          final List<PlaylistEntry> entries = parseM3u8(
+            content: content,
+            baseDir: baseDir,
+          );
+          // 空 / 不可解析清单：跳过（不当成「清单变空 → 清光成员」，避免读盘瞬时失败
+          // 误删已存在合集，保守降级）。
+          if (entries.isEmpty) continue;
 
-        final SplitPlaylistImportResult result = await VideoLibraryIntake(_db)
-            .admitSplitPlaylist(
-              collectionName: collectionName,
+          final int? existingId = existingPlaylistIds[collectionName];
+          if (existingId != null) {
+            // 已存在同名 playlist 合集：以当前清单为准对齐成员（增删差异），不重导、
+            // 不计入「新增合集数」；封面首导时已抽，无需重抽。
+            await VideoLibraryIntake(_db).reconcileSplitPlaylist(
+              collectionId: existingId,
               entries: entries,
               sourceId: sourceId,
-              reuseExistingPaths: true,
             );
-        // 记入 map：同一次扫描里遇到第二个同名清单时走 reconcile，不再重导致重复。
-        existingPlaylistIds[collectionName] = result.collectionId;
+            continue;
+          }
 
-        // BUG-1351：扫描首导的新 playlist 合集也是用户入库（用户把新清单放进扫描根
-        // 再扫描——对常用 m3u8 清单库的用户这就是主导入路径），整本记 1 条 added
-        // 活动事件（title=合集名、mediaKey=首集 uid，与对话框 / 拖拽导入同粒度）。
-        // 重扫走上面的 reconcile 分支天然不 emit；散装单视频扫描仍保持静默（首扫可
-        // 达数百文件，逐条 emit 才是刷屏）。best-effort：方法内自捕获异常，只 log
-        // 不影响导入。
-        await _videoRepo.recordVideoImportActivity(
-          bookUid: result.episodeUids.first,
-          title: collectionName,
-        );
+          // BUG-1739：用户删过同名 playlist 合集 → 重扫不复活（admitSplitPlaylist
+          // 的 createMediaCollection 会清墓碑，把删除静默撤销）。清单文件还在扫描
+          // 根里不代表用户想要回这个合集；显式重导（导入对话框）不走本路径。
+          if (!restoreDissolvedGroups &&
+              await _db.hasCollectionDeletionTombstone(
+                collectionName,
+                'playlist',
+              )) {
+            continue;
+          }
 
-        // BUG-2569：清单封面同样不在扫描里抽。`extractPlaylistCover` 会**逐集重试**
-        // 直到抽出一帧，每集最坏 30s，一个坏清单就能把整次扫描拖到分钟级；拆出来的
-        // 各集都是带真实路径的本地行，入库后增强队列的封面作业会逐个补上（那条产线
-        // 本来就是为「拆集导入只有首集有封面」写的，见 `VideoCoverEnrichment`）。
-        count++;
+          final SplitPlaylistImportResult result = await VideoLibraryIntake(_db)
+              .admitSplitPlaylist(
+                collectionName: collectionName,
+                entries: entries,
+                sourceId: sourceId,
+                reuseExistingPaths: true,
+              );
+          // 记入 map：同一次扫描里遇到第二个同名清单时走 reconcile，不再重导致重复。
+          existingPlaylistIds[collectionName] = result.collectionId;
+
+          // BUG-1351：扫描首导的新 playlist 合集也是用户入库（用户把新清单放进扫描根
+          // 再扫描——对常用 m3u8 清单库的用户这就是主导入路径），整本记 1 条 added
+          // 活动事件（title=合集名、mediaKey=首集 uid，与对话框 / 拖拽导入同粒度）。
+          // 重扫走上面的 reconcile 分支天然不 emit；散装单视频扫描仍保持静默（首扫可
+          // 达数百文件，逐条 emit 才是刷屏）。best-effort：方法内自捕获异常，只 log
+          // 不影响导入。
+          await _videoRepo.recordVideoImportActivity(
+            bookUid: result.episodeUids.first,
+            title: collectionName,
+          );
+
+          // BUG-2569：清单封面同样不在扫描里抽。`extractPlaylistCover` 会**逐集重试**
+          // 直到抽出一帧，每集最坏 30s，一个坏清单就能把整次扫描拖到分钟级；拆出来的
+          // 各集都是带真实路径的本地行，入库后增强队列的封面作业会逐个补上（那条产线
+          // 本来就是为「拆集导入只有首集有封面」写的，见 `VideoCoverEnrichment`）。
+          count++;
+        } on DatabaseWorkCancelledException {
+          rethrow;
+        } on Exception catch (error, stack) {
+          failedPaths.add(item.playlistPath);
+          firstError ??= error;
+          _log(
+            'SourceLibraryScanner playlist import failed for '
+            '${item.playlistPath}: $error\n$stack',
+          );
+        }
       }
       if (hlsStreams.isNotEmpty) {
         // 与散装视频同一条入库路径（重扫按路径去重、网络来源原地流播）。
@@ -4453,8 +4454,14 @@ class SourceLibraryScanner {
           fs,
         );
         count += imported.createdPaths.length;
+        failedPaths.addAll(imported.failedPaths);
+        firstError ??= imported.firstError;
       }
-      return count;
+      return (
+        imported: count,
+        failedPaths: failedPaths,
+        firstError: firstError,
+      );
     } finally {
       if (playlistTmp != null) {
         try {

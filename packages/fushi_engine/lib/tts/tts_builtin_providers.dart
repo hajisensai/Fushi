@@ -4,6 +4,7 @@
 library;
 
 import 'package:fushi_engine/tts/providers/azure_tts_provider.dart';
+import 'package:fushi_engine/tts/providers/cloud_voice_providers.dart';
 import 'package:fushi_engine/tts/providers/custom_http_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/edge_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/google_cloud_tts_provider.dart';
@@ -42,4 +43,6 @@ const List<TtsProviderDescriptor> kBuiltinTtsProviders =
       GoogleTranslateTtsDescriptor(),
       AzureTtsDescriptor(),
       GoogleCloudTtsDescriptor(),
+      ElevenLabsTtsDescriptor(),
+      FishAudioTtsDescriptor(),
     ];

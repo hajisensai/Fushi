@@ -21,6 +21,8 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;
 
+import '../video/dvd_fixture.dart' show writeTvDvdFixture;
+
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
 /// 记账用 ffmpeg 后端：任何一次调用都被记下来，且**立刻**返回失败。
@@ -221,6 +223,48 @@ void main() {
       ))!;
       expect(after.lastScanError, error, reason: '同一条错误要落回来源行');
       expect(after.mediaCount, 2);
+    });
+
+    test('清单中途消失，前后清单都计数、后续 DVD 照常导入', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final String first = p.join(tmp.path, 'first.m3u');
+      final String missing = p.join(tmp.path, 'missing.m3u8');
+      final String last = p.join(tmp.path, 'last.m3u8');
+      File(first).writeAsStringSync('#EXTM3U\nOne.mkv\n');
+      File(last).writeAsStringSync('#EXTM3U\nTwo.mkv\n');
+      final String disc = p.join(tmp.path, 'Show Vol.1');
+      writeTvDvdFixture(disc);
+
+      final SourceScanSummary result =
+          await SourceLibraryScanner(db, transcribeAudiobook: null).scan(
+            await _videoSource(db, tmp.path),
+            fs: _FakeLocalFs(<String>[
+              first,
+              missing,
+              last,
+              for (final File file in Directory(
+                disc,
+              ).listSync(recursive: true).whereType<File>())
+                file.path,
+            ]),
+          );
+
+      expect(result.error, contains('1 failed'));
+      expect(result.error, contains('missing.m3u8'));
+      expect(result.importedMediaCount, 3);
+      final SourceLibraryRow source = (await db.getMediaSourceById(
+        result.sourceId,
+      ))!;
+      expect(source.mediaCount, 3);
+      expect(source.lastScanError, result.error);
+      expect(
+        (await db.getAllMediaCollections()).map(
+          (MediaCollectionRow row) => row.name,
+        ),
+        unorderedEquals(<String>['first', 'last', 'Show Vol.1']),
+      );
+      expect(await VideoBookRepository(db).listAll(), hasLength(6));
     });
 
     test('全部文件都正常时不产生任何错误', () async {

@@ -81,7 +81,7 @@ class WebBrowserTabsController extends ChangeNotifier {
   bool isActive(WebBrowserTab tab) => identical(tab, _active);
 
   /// 该标签页此刻是否应当建着 WebView。没有地址的新标签页不建（显示起始页）。
-  bool isLive(WebBrowserTab tab) => tab.url != null && _live.contains(tab.id);
+  bool isLive(WebBrowserTab tab) => tab.needsWebView && _live.contains(tab.id);
 
   WebBrowserTab? tabById(String id) {
     for (final WebBrowserTab t in _tabs) {
@@ -210,6 +210,8 @@ class WebBrowserTabsController extends ChangeNotifier {
 
   /// 关掉 [keep] 以外的全部标签页。
   void closeOtherTabs(WebBrowserTab keep) {
+    // 菜单打开期间网页可以自行关闭。保留对象已失效时，整次操作作废。
+    if (_disposed || !_tabs.contains(keep)) return;
     for (final WebBrowserTab t in List<WebBrowserTab>.of(_tabs)) {
       if (!identical(t, keep)) closeTab(t);
     }

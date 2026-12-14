@@ -79,11 +79,15 @@ IconData statSessionIcon(StudySession s) => s.isVideo
     ? Icons.videogame_asset
     : Icons.menu_book;
 
+/// 页面持有重聚合结果。弹层在写入回调完成后重新读该结果，不能复用打开时的段集。
+/// 返回 null 表示页面已卸载或加载失败，此时收起弹层，不能在过期数据上继续写。
+typedef StatSessionSource = List<StudySession>? Function();
+
 /// 页面内的「最近会话」区块：标题行（右侧「全部会话」进 sheet）+ 最多 [limit] 行。
-/// [sessions] 已按结束时刻倒序（`StatFacts.sessions` 的契约）。
+/// [readSessions] 返回值已按结束时刻倒序（`StatFacts.sessions` 的契约）。
 Widget buildStatSessionSection(
   BuildContext context, {
-  required List<StudySession> sessions,
+  required StatSessionSource readSessions,
   required StatSessionTitleOf titleOf,
   required Future<void> Function(StudySession session) onDelete,
   required StatSessionEditOf onEdit,
@@ -93,6 +97,7 @@ Widget buildStatSessionSection(
   int limit = 8,
 }) {
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+  final List<StudySession> sessions = readSessions() ?? const <StudySession>[];
   final List<StudySession> shown = sessions.length <= limit
       ? sessions
       : sessions.sublist(0, limit);
@@ -109,7 +114,7 @@ Widget buildStatSessionSection(
               showStatSessionsSheet(
                 context,
                 title: t.stat_sessions_show_all,
-                sessions: sessions,
+                readSessions: readSessions,
                 titleOf: titleOf,
                 collectionOf: collectionOf,
                 coverOf: coverOf,
@@ -189,10 +194,8 @@ class _StatSessionsClearAllButton extends StatelessWidget {
   );
 }
 
-/// 会话列表（区块与 sheet 共用）。删除：确认 → [onDelete] → 行从列表移除。
-/// 编辑：弹 [showStatSessionEditDialog] → [onEdit] → 本地换成展示副本 + 通知调用方
-/// 整页重聚合（重聚合才算得出最终形态：改完日期的会话要重新按 gap 归并、重新排序，
-/// 甚至与相邻会话合并成一条）。
+/// 会话列表（区块与 sheet 共用）。行直接取自重聚合结果：编辑可能新增段、改变
+/// 排序或者合并多条会话，展示副本不能提供后续编辑和删除所需的段 uid。
 ///
 /// 两种形态：默认是一个 box（[Column]，区块里最多 limit 行，全量建无所谓）；
 /// [sliver] 为 true 时返回**懒加载**的 [SliverList]，只建视口内（含缓存区）的行，
@@ -209,7 +212,6 @@ class StatSessionList extends StatefulWidget {
     required this.onEdit,
     this.collectionOf,
     this.coverOf,
-    this.onDeleted,
     this.staggered = false,
     this.sliver = false,
     super.key,
@@ -229,9 +231,6 @@ class StatSessionList extends StatefulWidget {
   /// 2:3 封面槽（[buildStatCoverSlot]，无封面的行画域图标占位、左缘照样对齐）。
   final StatSessionCoverOf? coverOf;
 
-  /// 每删掉一行 / 改完一行后回调（sheet 用它记「动过」让调用方关 sheet 后重聚合）。
-  final VoidCallback? onDeleted;
-
   /// 行错峰进场（sheet 打开时用；页面区块整卡已在页面的错峰序列里，不再逐行）。
   final bool staggered;
 
@@ -243,15 +242,7 @@ class StatSessionList extends StatefulWidget {
 }
 
 class _StatSessionListState extends State<StatSessionList> {
-  late List<StudySession> _rows = List<StudySession>.of(widget.sessions);
-
-  @override
-  void didUpdateWidget(StatSessionList oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.sessions, widget.sessions)) {
-      _rows = List<StudySession>.of(widget.sessions);
-    }
-  }
+  List<StudySession> get _rows => widget.sessions;
 
   @override
   Widget build(BuildContext context) {
@@ -375,13 +366,6 @@ class _StatSessionListState extends State<StatSessionList> {
     return collection == null ? title : '$collection - $title';
   }
 
-  /// 改一行：弹编辑框 → 写库 → 通知调用方整页重聚合。
-  ///
-  /// 本地那行同时换成 [StudySession.withEdit] 的展示副本：区块里这一步会被随后
-  /// 重聚合传下来的新列表覆盖（[didUpdateWidget]），无所谓；在 sheet 里它是**唯一**
-  /// 会动的东西——sheet 拿的是打开那一刻的快照，页面在底下重聚合不会让 sheet 跟着
-  /// 变，不就地换用户改完看到的还是旧值。真相仍以重聚合为准（改完日期的会话可能
-  /// 与相邻会话合并成一条，副本算不出来），关掉 sheet 之后看到的才是最终形态。
   Future<void> _edit(StudySession s) async {
     final StudySessionEdit? edit = await showStatSessionEditDialog(
       context,
@@ -391,10 +375,6 @@ class _StatSessionListState extends State<StatSessionList> {
     );
     if (edit == null || !mounted) return;
     await widget.onEdit(s, edit);
-    if (!mounted) return;
-    final int at = _rows.indexOf(s);
-    if (at >= 0) setState(() => _rows[at] = s.withEdit(edit));
-    widget.onDeleted?.call();
   }
 
   Future<void> _confirmAndDelete(StudySession s) async {
@@ -405,21 +385,18 @@ class _StatSessionListState extends State<StatSessionList> {
     );
     if (!confirmed || !mounted) return;
     await widget.onDelete(s);
-    if (!mounted) return;
-    setState(() => _rows.remove(s));
-    widget.onDeleted?.call();
   }
 }
 
-/// 全部会话 / 某媒体的会话 sheet。返回是否动过（删 / 改，true = 调用方重聚合）。
+/// 全部会话 / 某媒体的会话 sheet。写入回调须等页面重聚合完成，随后再读同一范围。
 ///
 /// 与页面内区块用的是同一个 [StatSessionList]，所以「每条都能改、能删、能一次清光」
 /// 在这里和在区块里逐字节同形——用户 2026-09-10「所有会话都要可编辑」指的正是
 /// 「全部会话」这一屏也算数。
-Future<bool> showStatSessionsSheet(
+Future<void> showStatSessionsSheet(
   BuildContext context, {
   required String title,
-  required List<StudySession> sessions,
+  required StatSessionSource readSessions,
   required StatSessionTitleOf titleOf,
   required Future<void> Function(StudySession session) onDelete,
   required StatSessionEditOf onEdit,
@@ -427,75 +404,105 @@ Future<bool> showStatSessionsSheet(
   StatSessionCollectionOf? collectionOf,
   StatSessionCoverOf? coverOf,
 }) async {
-  bool touched = false;
+  final List<StudySession>? initial = readSessions();
+  if (initial == null) return;
+  List<StudySession> sessions = initial;
+  bool saving = false;
   // 移动端底部 sheet、桌面端居中对话框（[showStatDetailSurface]）。
   await showStatDetailSurface(
     context,
-    builder: (BuildContext sheetContext) {
-      final FushiDesignTokens tokens = FushiDesignTokens.of(sheetContext);
-      final double pad = tokens.spacing.card;
-      // 懒加载（反馈 bXmmmN1vLZ，见 [StatSessionList] 文档）：会话行是
-      // [SliverList]，只建视口内的行。shrinkWrap：会话少时 sheet 按内容高度收拢，
-      // 多时由 statSheetHeightCap / 桌面对话框的高度上限截住、在内部滚动——
-      // shrinkWrap 的视口照样只布局到上限为止，不会退化成全量建。
-      return SafeArea(
-        child: CustomScrollView(
-          shrinkWrap: true,
-          slivers: <Widget>[
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                pad,
-                pad,
-                pad,
-                sessions.isEmpty ? pad : 0,
-              ),
-              sliver: SliverToBoxAdapter(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    StatSheetHeader(
-                      title: title,
-                      subtitle: t.stat_sessions_count(n: sessions.length),
-                      trailing: sessions.isEmpty
-                          ? null
-                          : _StatSessionsClearAllButton(
-                              sessions: sessions,
-                              onClearAll: (List<StudySession> batch) async {
-                                touched = true;
-                                await onClearAll(batch);
-                                if (sheetContext.mounted) {
-                                  Navigator.of(sheetContext).pop();
-                                }
-                              },
-                            ),
+    builder: (BuildContext _) => StatefulBuilder(
+      builder: (BuildContext sheetContext, StateSetter setSheetState) {
+        // 重聚合期间不允许旧行再次提交。成功后一次替换表头、清空目标与列表。
+        Future<void> mutate(Future<void> Function() write) async {
+          if (saving) return;
+          setSheetState(() => saving = true);
+          try {
+            await write();
+            if (!sheetContext.mounted) return;
+            final List<StudySession>? refreshed = readSessions();
+            if (refreshed == null) {
+              if (ModalRoute.of(sheetContext)?.isCurrent ?? false) {
+                Navigator.of(sheetContext).pop();
+              }
+              return;
+            }
+            sessions = refreshed;
+          } finally {
+            if (sheetContext.mounted) setSheetState(() => saving = false);
+          }
+        }
+
+        final FushiDesignTokens tokens = FushiDesignTokens.of(sheetContext);
+        final double pad = tokens.spacing.card;
+        // 懒加载（反馈 bXmmmN1vLZ，见 [StatSessionList] 文档）：会话行是
+        // [SliverList]，只建视口内的行。shrinkWrap：会话少时 sheet 按内容高度收拢，
+        // 多时由 statSheetHeightCap / 桌面对话框的高度上限截住、在内部滚动——
+        // shrinkWrap 的视口照样只布局到上限为止，不会退化成全量建。
+        return AbsorbPointer(
+          absorbing: saving,
+          child: SafeArea(
+            child: CustomScrollView(
+              shrinkWrap: true,
+              slivers: <Widget>[
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    pad,
+                    pad,
+                    pad,
+                    sessions.isEmpty ? pad : 0,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        StatSheetHeader(
+                          title: title,
+                          subtitle: t.stat_sessions_count(n: sessions.length),
+                          trailing: sessions.isEmpty
+                              ? null
+                              : _StatSessionsClearAllButton(
+                                  sessions: sessions,
+                                  onClearAll: (List<StudySession> batch) =>
+                                      mutate(() async {
+                                        await onClearAll(batch);
+                                        if (sheetContext.mounted) {
+                                          Navigator.of(sheetContext).pop();
+                                        }
+                                      }),
+                                ),
+                        ),
+                        SizedBox(height: tokens.spacing.gap),
+                        if (sessions.isEmpty)
+                          Text(
+                            t.stat_sessions_empty,
+                            style: tokens.type.metadata,
+                          ),
+                      ],
                     ),
-                    SizedBox(height: tokens.spacing.gap),
-                    if (sessions.isEmpty)
-                      Text(t.stat_sessions_empty, style: tokens.type.metadata),
-                  ],
+                  ),
                 ),
-              ),
+                if (sessions.isNotEmpty)
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(pad, 0, pad, pad),
+                    sliver: StatSessionList(
+                      sessions: sessions,
+                      titleOf: titleOf,
+                      collectionOf: collectionOf,
+                      coverOf: coverOf,
+                      onDelete: (StudySession s) => mutate(() => onDelete(s)),
+                      onEdit: (StudySession s, StudySessionEdit edit) =>
+                          mutate(() => onEdit(s, edit)),
+                      staggered: true,
+                      sliver: true,
+                    ),
+                  ),
+              ],
             ),
-            if (sessions.isNotEmpty)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(pad, 0, pad, pad),
-                sliver: StatSessionList(
-                  sessions: sessions,
-                  titleOf: titleOf,
-                  collectionOf: collectionOf,
-                  coverOf: coverOf,
-                  onDelete: onDelete,
-                  onEdit: onEdit,
-                  onDeleted: () => touched = true,
-                  staggered: true,
-                  sliver: true,
-                ),
-              ),
-          ],
-        ),
-      );
-    },
+          ),
+        );
+      },
+    ),
   );
-  return touched;
 }

@@ -43,7 +43,7 @@ import io.flutter.plugin.common.MethodChannel;
 final class FloatingBallChannel {
     private static final String TAG = "FloatingBallChannel";
 
-    /** 原生 → Dart：截屏 OCR 已截到帧，或流程没截到就结束了。Dart 据此放回自己的球。 */
+    /** 原生 → Dart：截屏 OCR 流程已经结束。Dart 据此放回自己的球。 */
     static final String METHOD_SCREEN_OCR_FINISHED = "screenOcrFinished";
     /** 原生 → Dart：系统球「查词」，Fushi 已被拉到前台，请打开查词页。 */
     static final String METHOD_OPEN_LOOKUP_PAGE = "openLookupPage";
@@ -235,9 +235,9 @@ final class FloatingBallChannel {
     }
 
     /**
-     * 截到帧 / 流程无截屏地结束时调用（主线程）。每次 Dart 发起的 startScreenOcr 至多
+     * 截屏 OCR 流程结束时调用（主线程）。每次 Dart 发起的 startScreenOcr 至多
      * 回调一次（欠账记在 {@link ScreenCaptureRequestActivity#LATCH}；悬浮球发起的 OCR
-     * 不记账——Dart 没藏球，也就不需要回调），之后（例如截到帧后选取层关闭时的收尾）
+     * 不记账——Dart 没藏球，也就不需要回调），之后重复收尾时
      * 都是 no-op。
      *
      * <p>主引擎通道此刻不在（MainActivity 已销毁，但 audio_service 的缓存引擎与 Dart

@@ -6,9 +6,11 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v180：`favorite_sentences.origin_locator`——在线视频源收藏的重开规格（哪部作品的
 /// 哪一集），收藏夹 / 手机遥控据此跳回源条目。纯加列：存量行原样、新列 NULL；重跑
-/// 幂等。起点是真实的 v179 形状（建当前库再删掉新列）。
+/// 幂等。起点是真实的 v179 形状（建 v182 库再删掉新列）。
 void main() {
   late Directory tmp;
   late String path;
@@ -16,9 +18,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_v180_');
     path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
   });
 
   tearDown(() {

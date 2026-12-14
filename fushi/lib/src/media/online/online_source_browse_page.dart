@@ -67,9 +67,6 @@ abstract class OnlineSourceCatalog<T> {
   /// [OnlineSourceSession.filterTarget]。
   Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context);
 
-  Future<OnlineBrowsePageResult<T>> fetch(OnlineBrowseQuery query, int page) =>
-      session.fetch(query, page);
-
   /// 条目的稳定身份（去重、控件 key）。
   String keyOf(T item) => session.keyOf(item);
   String titleOf(T item) => session.titleOf(item);
@@ -182,7 +179,9 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
   bool _filtered = false;
   bool _loading = true;
   bool _hasNextPage = false;
-  int _page = 1;
+  // 输入框只保存草稿。页码、结果与重试都归属于最近一次显式提交。
+  late OnlinePageLoader<T> _fetchPage;
+  int _page = 0;
   int _generation = 0;
   Object? _error;
 
@@ -214,7 +213,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
       _listingId = _catalog.listings.isEmpty
           ? null
           : _catalog.listings.first.id;
-      await _load(reset: true);
+      await _submit();
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('OnlineSourceBrowse.prepare', error, stack);
       if (mounted) {
@@ -234,20 +233,29 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
     return _filtered ? query.withFiltered() : query;
   }
 
-  Future<void> _load({required bool reset}) async {
-    if (!_prepared) return;
-    if (!reset && (_loading || !_hasNextPage)) return;
-    final int generation = reset ? ++_generation : _generation;
-    if (reset) _autoLoadMaxExtent = null;
-    final int requestedPage = reset ? 1 : _page + 1;
-    final OnlineBrowseQuery query = _currentQuery();
+  Future<void> _submit() {
+    if (!_prepared) return Future<void>.value();
+    _fetchPage = _catalog.session.bindQuery(_currentQuery());
+    _generation++;
+    _autoLoadMaxExtent = null;
+    _items = <T>[];
+    _page = 0;
+    _hasNextPage = false;
+    return _load(first: true);
+  }
+
+  Future<void> _load({bool first = false}) async {
+    if (!mounted || !_prepared) return;
+    if (!first && (_loading || !_hasNextPage)) return;
+    final int generation = _generation;
+    final int requestedPage = _page + 1;
+    final bool reset = _page == 0;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final OnlineBrowsePageResult<T> response = await _catalog.fetch(
-        query,
+      final OnlineBrowsePageResult<T> response = await _fetchPage(
         requestedPage,
       );
       if (!mounted || generation != _generation) return;
@@ -284,18 +292,35 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
     }
   }
 
-  Future<void> _retry() => _prepared ? _load(reset: true) : _initialise();
+  // 验证页返回时原请求可能已经失效。只重试这次失败的页，不重读输入框。
+  Future<void> Function() _retryAction() {
+    final int generation = _generation;
+    final int page = _page;
+    return () async {
+      if (!mounted || _loading || _generation != generation || _page != page) {
+        return;
+      }
+      if (!_prepared) {
+        await _initialise();
+      } else if (_items.isEmpty) {
+        _page = 0;
+        await _load(first: true);
+      } else {
+        await _load();
+      }
+    };
+  }
 
   void _search(String value) {
     if (_catalog.searchRequiresQuery && value.trim().isEmpty) return;
     _listingId = null;
-    unawaited(_load(reset: true));
+    unawaited(_submit());
   }
 
   void _selectListing(String id) {
     _listingId = id;
     if (_catalog.clearQueryOnListingChange) _searchController.clear();
-    unawaited(_load(reset: true));
+    unawaited(_submit());
   }
 
   Future<void> _showFilters() async {
@@ -313,7 +338,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
             ? null
             : _catalog.listings.first.id;
     }
-    await _load(reset: true);
+    await _submit();
   }
 
   /// 上一次自动翻页时的可滚动总高度。
@@ -331,7 +356,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
         _hasNextPage &&
         !_loading) {
       _autoLoadMaxExtent = metrics.maxScrollExtent;
-      unawaited(_load(reset: false));
+      unawaited(_load());
     }
     return false;
   }
@@ -409,7 +434,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
               _catalog.buildVerifyAction(
                 context,
                 error: _error,
-                onVerified: () => _load(reset: false),
+                onVerified: _retryAction(),
               ),
           ],
         ),
@@ -470,7 +495,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               FushiFilledButton.tonalIcon(
-                onPressed: () => unawaited(_retry()),
+                onPressed: _retryAction(),
                 icon: const FushiIcon(FushiIcons.refresh),
                 label: Text(t.retry),
               ),
@@ -478,7 +503,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
               _catalog.buildVerifyAction(
                 context,
                 error: error,
-                onVerified: _retry,
+                onVerified: _retryAction(),
               ),
             ],
           ),
@@ -495,7 +520,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
               ? _catalog.buildVerifyAction(
                   context,
                   error: null,
-                  onVerified: _retry,
+                  onVerified: _retryAction(),
                 )
               : null,
         ),
@@ -548,7 +573,7 @@ class _OnlineSourceBrowsePageState<T> extends State<OnlineSourceBrowsePage<T>> {
                         : FushiIconButtonControl.filledTonal(
                             key: ValueKey<String>('${prefix}_more'),
                             size: ButtonSizeVariant.medium,
-                            onPressed: () => unawaited(_load(reset: false)),
+                            onPressed: () => unawaited(_load()),
                             icon: const FushiIcon(FushiIcons.add),
                           ),
                   );

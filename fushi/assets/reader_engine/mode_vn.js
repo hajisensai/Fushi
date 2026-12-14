@@ -2632,10 +2632,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var parent = element.parentNode;
     if (!parent) return;
     if (parent.classList && parent.classList.contains('block-img-wrapper')) return;
-    var wrapper = document.createElement('div');
-    wrapper.className = 'block-img-wrapper';
-    parent.insertBefore(wrapper, element);
-    wrapper.appendChild(element);
+    R.wrapBlockImage(element);
   },
   renderInitialScreen: function() {
     var index = -1;

@@ -1,6 +1,53 @@
 // GENERATED-NOTE: extracted from reader_fushi_history_page.dart (TODO-587).
 part of '../reader_fushi_history_page.dart';
 
+/// 同一份远端清单可同时出现在多张书架。确认后先占住这一项，直至删除请求结束。
+/// 只影响同一来源、同一类条目；不写「从本机隐藏」，新清单中的重新上传仍可见。
+typedef _ShelfDeleteKey = ({String source, String domain, String id});
+
+final ChangeNotifierProvider<_ShelfDeletes> _shelfDeletesProvider =
+    ChangeNotifierProvider<_ShelfDeletes>(
+      (ref) => _ShelfDeletes(ref.read(remoteLibraryCacheProvider)),
+    );
+
+class _ShelfDeletes extends ChangeNotifier {
+  _ShelfDeletes(this._cache);
+  final RemoteLibraryCache _cache;
+  final Set<_ShelfDeleteKey> _pending = <_ShelfDeleteKey>{};
+  final Map<_ShelfDeleteKey, int> _deletedAt = <_ShelfDeleteKey, int>{};
+  int _revision = 0;
+
+  // 成功后仅遮住删除前发出的请求及其旧快照。清单重拉失败时，回退快照也必须过这个门。
+  bool hidden(_ShelfDeleteKey key, int revision) =>
+      _pending.contains(key) || (_deletedAt[key] ?? 0) > revision;
+
+  // 空闲时书架每次重建无需为每张卡构造键、查表。
+  bool hidesBook(_RemoteBookState state, RemoteBookInfo book) =>
+      (_pending.isNotEmpty || state.revision != _revision) &&
+      hidden(state.bookKey(book), state.revision);
+
+  bool hidesSrt(_RemoteBookState state, RemoteAudiobookInfo book) =>
+      (_pending.isNotEmpty || state.revision != _revision) &&
+      hidden(state.srtKey(book), state.revision);
+
+  bool begin(_ShelfDeleteKey key, int revision) {
+    if (hidden(key, revision)) return false;
+    _pending.add(key);
+    notifyListeners();
+    return true;
+  }
+
+  void finish(_ShelfDeleteKey key, {required bool deleted}) {
+    _pending.remove(key);
+    if (deleted) {
+      // 离开页面也要作废发起删除时的来源。已有请求即使迟到也不能再占据缓存槽。
+      _cache.invalidateSource(key.source);
+      _deletedAt[key] = ++_revision;
+    }
+    if (hasListeners) notifyListeners();
+  }
+}
+
 /// remote domain methods extracted via part-of (TODO-587); shared private scope.
 extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Future<OwnLibraryRemoteSources<RemoteBookClient>>
@@ -70,6 +117,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     }
     final OwnLibraryRemoteSources<RemoteBookClient> resolved =
         await _resolveRemoteBookSources();
+    if (!mounted) return null;
     for (final OwnLibraryRemoteSourceFailure failure in resolved.failures) {
       debugPrint('[reader-shelf] remote book source failed: ${failure.error}');
     }
@@ -103,6 +151,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     required bool forceRefresh,
   }) async {
     final String sourceId = client.remoteLibrarySourceId;
+    final int revision = ref.read(_shelfDeletesProvider)._revision;
     try {
       // 「从所有设备删除」过的书（BUG-3508）：墓碑送达 host 前 host 清单里还有它，
       // 本地行一删去重就命不中，刚删的书会以云端占位卡回到书架上。**先于取清单读**
@@ -262,7 +311,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           ),
         ),
       );
-      return state.attributedTo(sourceId);
+      return state.attributedTo(sourceId, revision);
     } on Exception catch (e) {
       // spec §2.4 离线语义：拉取失败 → 这个来源的占位卡不出现（failed 门控）。
       debugPrint('[reader-shelf] remote book list failed ($sourceId): $e');
@@ -297,7 +346,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     if (!mounted) return;
     // 对账期间别处已经换上了更新的一次取数（下拉刷新、本地变动）：以那一次为准。
     if (!identical(_remoteBooksFuture, shownFuture)) return;
-    if (_remoteBookStateSignature(shown) == _remoteBookStateSignature(next)) {
+    if (shown?.revision == next?.revision &&
+        _remoteBookStateSignature(shown) == _remoteBookStateSignature(next)) {
       return;
     }
     _rebuild(() {
@@ -580,6 +630,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     RemoteBookInfo book, {
     VoidCallback? removeFromCollection,
   }) {
+    final _RemoteBookState? state = _lastRemoteState;
+    if (state == null ||
+        !state.bookSources.containsKey(book.downloadId) ||
+        ref.read(_shelfDeletesProvider).hidesBook(state, book)) {
+      return;
+    }
     final RemoteBookClient? client = _remoteBookOwnerOf(book);
     final InterconnectSyncBackend? hostDeleter = interconnectHostOf(client);
     // 云盘备份来源也能从远端删（反馈 R8duEiqRuy 那本书来自云盘，所有者 2026-10-31
@@ -646,9 +702,13 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                     onPressed: () {
                       Navigator.pop(dialogContext);
                       if (hostDeleter != null) {
-                        _confirmDeleteRemoteBook(book, hostDeleter);
+                        _confirmDeleteRemoteBook(book, hostDeleter, state);
                       } else {
-                        _confirmDeleteCloudRemoteBook(book, cloudDeleter!);
+                        _confirmDeleteCloudRemoteBook(
+                          book,
+                          cloudDeleter!,
+                          state,
+                        );
                       }
                     },
                   ),
@@ -765,7 +825,11 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Future<void> _confirmDeleteRemoteBook(
     RemoteBookInfo book,
     InterconnectSyncBackend backend,
+    _RemoteBookState state,
   ) async {
+    final _ShelfDeleteKey key = state.bookKey(book);
+    final _ShelfDeletes deletes = ref.read(_shelfDeletesProvider);
+    if (deletes.hidden(key, state.revision)) return;
     // 确认文案是给人看的 → 显示名（BUG-1488）；下面的删除仍走 downloadId 身份键。
     // 写明是哪台 host 上的哪本书（反馈 nvlhtczbro）。
     final String host = (await _describeInterconnectHost(backend)).label;
@@ -778,7 +842,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       ),
       confirmLabel: t.remote_book_delete_everywhere,
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted || !deletes.begin(key, state.revision)) {
+      return;
+    }
     // BUG-1565：删除是**两次**远端调用（书 + 有声书），必须分别记账。旧实现只有
     // 一个 failed 布尔：书删成功、有声书删失败时，它弹「无法在对端设备上删除」并
     // 直接 return 不刷新 —— 两句都是假的。书其实已经从 host 消失了，列表不刷新就
@@ -798,6 +864,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         e,
         stack,
       );
+    } finally {
+      deletes.finish(key, deleted: bookDeleted);
     }
     if (!mounted) return;
     // 书删掉了就必须刷新（哪怕有声书没删掉），否则幽灵卡留在原地。
@@ -822,7 +890,11 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Future<void> _confirmDeleteCloudRemoteBook(
     RemoteBookInfo book,
     CloudRemoteBookClient client,
+    _RemoteBookState state,
   ) async {
+    final _ShelfDeleteKey key = state.bookKey(book);
+    final _ShelfDeletes deletes = ref.read(_shelfDeletesProvider);
+    if (deletes.hidden(key, state.revision)) return;
     final bool? confirmed = await _confirmRemoteDelete(
       book.displayName,
       message: t.remote_book_delete_cloud_confirm(
@@ -831,7 +903,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       ),
       confirmLabel: t.remote_book_delete_everywhere,
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted || !deletes.begin(key, state.revision)) {
+      return;
+    }
     bool failed = false;
     try {
       await client.deleteRemoteBook(book);
@@ -842,6 +916,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         e,
         stack,
       );
+    } finally {
+      deletes.finish(key, deleted: !failed);
     }
     if (!mounted) return;
     if (failed) {
@@ -1910,6 +1986,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     RemoteAudiobookInfo book, {
     VoidCallback? removeFromCollection,
   }) {
+    final _RemoteBookState? state = _lastRemoteState;
+    if (state == null ||
+        !state.srtSources.containsKey(book.identity) ||
+        ref.read(_shelfDeletesProvider).hidesSrt(state, book)) {
+      return;
+    }
     final String title = book.title ?? book.identity;
     final RemoteBookClient? client = _remoteSrtOwnerOf(book);
     final InterconnectSyncBackend? deleter = interconnectHostOf(client);
@@ -1945,7 +2027,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                     disabledReason: deleteDisabledReason,
                     onPressed: () {
                       Navigator.pop(dialogContext);
-                      _confirmDeleteRemoteSrt(book, deleter);
+                      _confirmDeleteRemoteSrt(book, deleter, state);
                     },
                   ),
               ],
@@ -1959,10 +2041,16 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Future<void> _confirmDeleteRemoteSrt(
     RemoteAudiobookInfo book,
     InterconnectSyncBackend backend,
+    _RemoteBookState state,
   ) async {
+    final _ShelfDeleteKey key = state.srtKey(book);
+    final _ShelfDeletes deletes = ref.read(_shelfDeletesProvider);
+    if (deletes.hidden(key, state.revision)) return;
     final String title = book.title ?? book.identity;
     final bool? confirmed = await _confirmRemoteDelete(title);
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted || !deletes.begin(key, state.revision)) {
+      return;
+    }
     bool failed = false;
     try {
       await backend.deleteRemoteAudiobook(book.identity);
@@ -1973,6 +2061,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         e,
         stack,
       );
+    } finally {
+      deletes.finish(key, deleted: !failed);
     }
     if (!mounted) return;
     if (failed) {
@@ -2368,7 +2458,22 @@ class _RemoteBookState {
     this.audiobookUpdates = const <String>{},
     this.bookSources = const <String, String>{},
     this.srtSources = const <String, String>{},
+    this.revision = 0,
   });
+
+  final int revision;
+
+  _ShelfDeleteKey bookKey(RemoteBookInfo book) => (
+    source: bookSources[book.downloadId]!,
+    domain: RemoteLibraryCacheKeys.books,
+    id: book.downloadId,
+  );
+
+  _ShelfDeleteKey srtKey(RemoteAudiobookInfo book) => (
+    source: srtSources[book.identity]!,
+    domain: RemoteLibraryCacheKeys.audiobooks,
+    id: book.identity,
+  );
 
   /// 远端书 [RemoteBookInfo.downloadId] → 产出它的来源身份（`remoteLibrarySourceId`），
   /// 覆盖 [books] / [audiobookOnly] / [audiobookRefetch] 里的每一条（拍板台
@@ -2384,32 +2489,34 @@ class _RemoteBookState {
   final bool sourceFailed;
 
   /// 把这份单来源状态里的每一条归到来源 [sourceId]。
-  _RemoteBookState attributedTo(String sourceId) => _RemoteBookState(
-    books: books,
-    audiobookOnly: audiobookOnly,
-    audiobookRefetch: audiobookRefetch,
-    srtAudiobooks: srtAudiobooks,
-    srtRefetch: srtRefetch,
-    failed: failed,
-    srtFailed: srtFailed,
-    sourceFailed: sourceFailed,
-    audiobookUpdates: audiobookUpdates,
-    bookSources: <String, String>{
-      for (final RemoteBookInfo book in <RemoteBookInfo>[
-        ...books,
-        ...audiobookOnly.values,
-        ...audiobookRefetch.values,
-      ])
-        book.downloadId: sourceId,
-    },
-    srtSources: <String, String>{
-      for (final RemoteAudiobookInfo book in <RemoteAudiobookInfo>[
-        ...srtAudiobooks,
-        ...srtRefetch.values,
-      ])
-        book.identity: sourceId,
-    },
-  );
+  _RemoteBookState attributedTo(String sourceId, int revision) =>
+      _RemoteBookState(
+        revision: revision,
+        books: books,
+        audiobookOnly: audiobookOnly,
+        audiobookRefetch: audiobookRefetch,
+        srtAudiobooks: srtAudiobooks,
+        srtRefetch: srtRefetch,
+        failed: failed,
+        srtFailed: srtFailed,
+        sourceFailed: sourceFailed,
+        audiobookUpdates: audiobookUpdates,
+        bookSources: <String, String>{
+          for (final RemoteBookInfo book in <RemoteBookInfo>[
+            ...books,
+            ...audiobookOnly.values,
+            ...audiobookRefetch.values,
+          ])
+            book.downloadId: sourceId,
+        },
+        srtSources: <String, String>{
+          for (final RemoteAudiobookInfo book in <RemoteAudiobookInfo>[
+            ...srtAudiobooks,
+            ...srtRefetch.values,
+          ])
+            book.identity: sourceId,
+        },
+      );
 
   /// 该提示「对端有更新」的本机有声书（记录键，见 `remote_audiobook_revision.dart`）。
   final Set<String> audiobookUpdates;
@@ -2522,6 +2629,7 @@ _RemoteBookState _mergeRemoteBookStates(
     srtFailed = srtFailed || p.state.srtFailed;
   }
   return _RemoteBookState(
+    revision: ok.first.state.revision,
     books: merged.books,
     audiobookOnly: audiobookOnly,
     audiobookRefetch: audiobookRefetch,

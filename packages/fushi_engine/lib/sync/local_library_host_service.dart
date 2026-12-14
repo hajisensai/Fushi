@@ -119,6 +119,7 @@ import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/peer_delete_operation.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
@@ -337,6 +338,33 @@ abstract class _LibraryHostModule {
   LibraryExclusiveRunner get _runExclusive => _context.runExclusive;
   LibraryExclusiveRunner get _runSyncStateExclusive =>
       _context.runSyncStateExclusive;
+
+  /// 进入库锁前捕获请求，避免宿主排队跨 zone。回执与删除必须在同一事务落地，
+  /// 连「已经不在库」也要记账，否则下一次同键重新入库会被旧请求删掉。
+  Future<void> _runDeletion(
+    Future<void> Function(PeerDeleteOperation? operation) delete, {
+    LibraryExclusiveRunner? guard,
+    Future<void> Function()? afterCommit,
+  }) {
+    final PeerDeleteOperation? operation = PeerDeleteOperation.current;
+    Future<void> execute() async {
+      if (operation == null) {
+        await delete(null);
+      } else {
+        final FushiDatabase db = _db;
+        const String dimension = 'deletion.received';
+        await db.transaction(() async {
+          if (await db.getSyncBaseline(operation.id, dimension) != null) return;
+          await delete(operation);
+          await db.setSyncBaseline(operation.id, dimension, operation.cutoff);
+        });
+      }
+      await afterCommit?.call();
+    }
+
+    // 维持原来的库锁 → 媒体锁 → 数据库顺序，不能持库事务等待封面写入。
+    return _runExclusive(() => guard == null ? execute() : guard(execute));
+  }
 
   /// 在同步状态窄锁内跑 [body] 并取回它的值（[LibraryExclusiveRunner] 只收 `void` 体）。
   Future<T> _syncStateLocked<T>(Future<T> Function() body) async {

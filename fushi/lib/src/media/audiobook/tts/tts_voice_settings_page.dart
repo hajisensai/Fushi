@@ -26,10 +26,9 @@ import 'package:fushi_engine/tts/providers/voicevox_tts_provider.dart';
 import 'package:fushi_engine/tts/tts_audio_probe.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
-import 'package:fushi_engine/tts/tts_reject_split.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:just_audio/just_audio.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -102,6 +101,38 @@ bool ttsEndpointIsLoopback(String endpoint) {
       host == '::1' ||
       host == '[::1]' ||
       host.startsWith('127.');
+}
+
+/// 列表试听和正式选用同一份参数快照。只有选用才交给编辑器保存。
+TtsVoicePreset ttsPickedVoicePreset({
+  required TtsVoicePreset preset,
+  required TtsProviderDescriptor descriptor,
+  required String key,
+  required String current,
+  required TtsVoice? option,
+}) {
+  final Map<String, String> params = <String, String>{...preset.params};
+  if (option == null) {
+    params
+      ..remove(key)
+      ..remove('$key$_kVoiceNameSuffix');
+  } else {
+    params[key] = option.id;
+    params['$key$_kVoiceNameSuffix'] = option.displayName;
+  }
+  ttsApplyPickedOptionParams(
+    params,
+    descriptor.paramsForPickedOption(key, option),
+  );
+  // 系统语音的声音属于特定引擎，切换引擎时不能带上旧声音。
+  if (preset.providerId == SystemTtsDescriptor.providerId &&
+      key == SystemTtsDescriptor.engineKey &&
+      (option?.id ?? '') != current) {
+    params
+      ..remove(SystemTtsDescriptor.voiceKey)
+      ..remove('${SystemTtsDescriptor.voiceKey}$_kVoiceNameSuffix');
+  }
+  return preset.copyWith(params: params);
 }
 
 /// 参考音频的文件名常常就是它的台词（GPT-SoVITS 训练集的惯例，例如
@@ -568,9 +599,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
   bool _testing = false;
   bool _fetchingVoices = false;
   ({bool ok, String message})? _testResult;
-  AudioPlayer? _testPlayer;
-  StreamSubscription<PlayerState>? _testPlayerSub;
-  TtsCancelToken? _testCancel;
+  final TtsVoicePreview _preview = TtsVoicePreview();
 
   TtsVoicePreset get _preset => widget.preset;
 
@@ -602,8 +631,7 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
 
   @override
   void dispose() {
-    _testCancel?.cancel();
-    unawaited(_releaseTestPlayer());
+    _preview.dispose();
     for (final TextEditingController c in _controllers.values) {
       c.dispose();
     }
@@ -766,83 +794,34 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
     if (_testResult != null) setState(() => _testResult = null);
   }
 
-  Future<void> _releaseTestPlayer() async {
-    await _testPlayerSub?.cancel();
-    _testPlayerSub = null;
-    final AudioPlayer? player = _testPlayer;
-    _testPlayer = null;
-    await player?.dispose();
-  }
-
   Future<void> _test() async {
-    final TtsProviderDescriptor? descriptor = widget.descriptor;
     final String text = _testText.text.trim();
-    if (descriptor == null || text.isEmpty) return;
+    if (widget.descriptor == null || text.isEmpty) return;
     setState(() {
       _testing = true;
       _testResult = null;
     });
-    await _releaseTestPlayer();
-    final TtsCancelToken cancel = TtsCancelToken();
-    _testCancel = cancel;
-    final TtsProvider provider = descriptor.create(
-      _preset,
-      widget.services.host,
-    );
-    try {
-      final TtsAudioCache cache = await widget.services.cache();
-      final String key = TtsAudioCache.keyFor(
-        descriptor.audioIdentity(_preset),
-        text,
-      );
-      final TtsCachedAudio audio = await cache.obtain(
-        key,
-        (String out) => ttsSynthesizeSplittingOnReject(
-          provider,
-          text,
-          outputPath: out,
-          cancel: cancel,
-        ),
-      );
-      if (!mounted || cancel.isCancelled) return;
-      // 播完才释放：just_audio 的 play() 在桌面 media_kit 下发出命令即返回，
-      // 立刻 dispose 会把试听截断。
-      final AudioPlayer player = AudioPlayer();
-      _testPlayer = player;
-      cache.pin(key);
-      _testPlayerSub = player.playerStateStream.listen((PlayerState state) {
-        if (state.processingState == ProcessingState.completed) {
-          cache.unpin(key);
-          unawaited(_releaseTestPlayer());
+    await _preview.play(
+      id: _preset.id,
+      preset: _preset,
+      services: widget.services,
+      text: text,
+      onPlaying: () {
+        if (!mounted) return;
+        setState(() {
+          _testing = false;
+          _testResult = (ok: true, message: t.audiobook_tts_voice_test_playing);
+        });
+      },
+      onError: (String message) {
+        if (mounted) {
+          setState(() {
+            _testing = false;
+            _testResult = (ok: false, message: message);
+          });
         }
-      });
-      await player.setFilePath(audio.path);
-      setState(
-        () => _testResult = (
-          ok: true,
-          message: t.audiobook_tts_voice_test_playing,
-        ),
-      );
-      unawaited(player.play());
-    } on TtsFailure catch (failure) {
-      if (mounted && failure.code != TtsFailureCode.cancelled) {
-        setState(
-          () => _testResult = (ok: false, message: ttsFailureText(failure)),
-        );
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => _testResult = (
-            ok: false,
-            message: t.audiobook_tts_failure_bad_response,
-          ),
-        );
-      }
-    } finally {
-      await provider.dispose();
-      if (mounted) setState(() => _testing = false);
-    }
+      },
+    );
   }
 
   Future<void> _pickVoice(TtsParamSpec spec) async {
@@ -887,60 +866,67 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
         return byLocale != 0 ? byLocale : a.id.compareTo(b.id);
       });
     final String current = _preset.param(spec.key, fallback: spec.defaultValue);
-    final String? picked = await showFushiChoiceDialog<String>(
-      context: context,
-      title: ttsParamLabel(spec.key),
-      message: ttsParamHint(_preset.providerId, spec.key),
-      selected: current,
-      options: <FushiChoiceOption<String>>[
-        // 非必填的声音类参数（系统语音的引擎 / 声音）可以不选：空 = 引擎默认行为。
-        if (!spec.required)
-          FushiChoiceOption<String>(
-            value: '',
-            label: ttsParamEmptyLabel(spec.key),
-          ),
-        for (final TtsVoice v in sorted)
-          FushiChoiceOption<String>(
-            value: v.id,
-            label: v.displayName == v.id ? v.id : '${v.displayName} · ${v.id}',
-            subtitle: <String>[
-              if (v.locale.isNotEmpty) v.locale,
-              if (v.gender != null) v.gender!,
-            ].join(' · '),
-          ),
-      ],
+    final Map<String, TtsVoice> byId = <String, TtsVoice>{
+      for (final TtsVoice v in sorted) v.id: v,
+    };
+    TtsVoicePreset candidate(String id) => ttsPickedVoicePreset(
+      preset: _preset,
+      descriptor: descriptor,
+      key: spec.key,
+      current: current,
+      option: id.isEmpty ? null : byId[id],
     );
+    _preview.stop();
+    setState(() {
+      _testing = false;
+      _testResult = null;
+    });
+    final String? picked =
+        await showFushiChoiceDialog<String>(
+          trailingBuilder: (String id) => _preview.button(
+            id: id,
+            services: widget.services,
+            preset: () => candidate(id),
+            sample: (TtsVoicePreset voice) {
+              final String locale = byId[id]?.locale ?? '';
+              return _testText.text != _autoTestText &&
+                      _testText.text.trim().isNotEmpty
+                  ? _testText.text
+                  : ttsSampleTextFor(
+                      locale.isNotEmpty ? locale : ttsPresetLanguage(voice),
+                    );
+            },
+          ),
+          context: context,
+          title: ttsParamLabel(spec.key),
+          message: ttsParamHint(_preset.providerId, spec.key),
+          selected: current,
+          options: <FushiChoiceOption<String>>[
+            // 非必填的声音类参数（系统语音的引擎 / 声音）可以不选：空 = 引擎默认行为。
+            if (!spec.required)
+              FushiChoiceOption<String>(
+                value: '',
+                label: ttsParamEmptyLabel(spec.key),
+              ),
+            for (final TtsVoice v in sorted)
+              FushiChoiceOption<String>(
+                value: v.id,
+                label: v.displayName == v.id
+                    ? v.id
+                    : '${v.displayName} · ${v.id}',
+                subtitle: <String>[
+                  if (v.locale.isNotEmpty) v.locale,
+                  if (v.gender != null) v.gender!,
+                ].join(' · '),
+              ),
+          ],
+        ).whenComplete(() {
+          if (mounted) _preview.stop();
+        });
     if (picked == null || !mounted) return;
-    final Map<String, String> params = <String, String>{..._preset.params};
-    TtsVoice? chosen;
-    if (picked.isEmpty) {
-      params
-        ..remove(spec.key)
-        ..remove('${spec.key}$_kVoiceNameSuffix');
-    } else {
-      final TtsVoice option = sorted.firstWhere((TtsVoice v) => v.id == picked);
-      chosen = option;
-      // 显示名只给界面用（不在参数表里，不进缓存键）：Irodori 的声音 id 是不透明串。
-      params[spec.key] = picked;
-      params['${spec.key}$_kVoiceNameSuffix'] = option.displayName;
-      // 声音带语言（Edge / Azure / 系统语音等）：试听文本换成该语言的示例句。
-      if (option.locale.isNotEmpty) _followTestLanguage(option.locale);
-    }
-    // 引擎要一并快照的服务端属性（Unsloth Studio 声音的文字稿 / 参考语言，进缓存键）。
-    ttsApplyPickedOptionParams(
-      params,
-      descriptor.paramsForPickedOption(spec.key, chosen),
-    );
-    // 系统语音的声音属于某个引擎：换了引擎，旧引擎的声音名在新引擎里没有意义。
-    if (_preset.providerId == SystemTtsDescriptor.providerId &&
-        spec.key == SystemTtsDescriptor.engineKey &&
-        picked != current) {
-      params
-        ..remove(SystemTtsDescriptor.voiceKey)
-        ..remove('${SystemTtsDescriptor.voiceKey}$_kVoiceNameSuffix');
-    }
-    widget.onChanged(_preset.copyWith(params: params));
-    if (_testResult != null) setState(() => _testResult = null);
+    final String locale = byId[picked]?.locale ?? '';
+    if (locale.isNotEmpty) _followTestLanguage(locale);
+    widget.onChanged(candidate(picked));
   }
 
   /// 参考音频时长缓存（路径 → 毫秒，null = 读不出）。
@@ -1729,13 +1715,18 @@ Future<String?> showTtsVoicePickDialog({
   required String title,
   required List<FushiChoiceOption<String>> options,
   required Future<String?> Function() onAdd,
+  TtsPreviewSource? previewSource,
   String? selected,
   String? message,
 }) async {
+  final TtsVoicePreview preview = TtsVoicePreview();
   final String? picked = await showFushiChoiceDialog<String>(
     context: context,
     title: title,
     icon: FushiIcons.voice,
+    trailingBuilder: previewSource == null
+        ? null
+        : ttsPresetPreviewBuilder(preview, previewSource),
     message: message,
     selected: selected,
     options: <FushiChoiceOption<String>>[
@@ -1746,7 +1737,7 @@ Future<String?> showTtsVoicePickDialog({
         icon: FushiIcons.add,
       ),
     ],
-  );
+  ).whenComplete(preview.dispose);
   if (picked != kTtsVoicePickAddValue) return picked;
   if (!context.mounted) return null;
   return onAdd();

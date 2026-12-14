@@ -51,7 +51,7 @@ Duration? ttsParseRetryAfter(String? raw, {DateTime? now}) {
   }
 }
 
-/// 非 2xx 错误正文摘要的读取上限（4 KB，只用来识别参数错误码，绝不留存正文）。
+/// 非 2xx 错误正文摘要的读取上限（4 KB，只用来识别错误码，绝不留存正文）。
 const int kTtsErrorBodyCapBytes = 4096;
 
 final RegExp _kSafeParamName = RegExp(r'^[A-Za-z0-9_.-]{1,40}$');
@@ -74,13 +74,35 @@ String? _sanitizeTtsErrorParam(Object? raw) {
 ({bool isUnsupported, String? param}) ttsParseUnsupportedParameterError(
   List<int> bodyBytes,
 ) {
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(utf8.decode(bodyBytes, allowMalformed: true));
-  } on FormatException {
-    return (isUnsupported: false, param: null);
+  return _unsupportedParameter(_errorJson(bodyBytes));
+}
+
+Map<String, dynamic>? _errorJson(List<int>? bodyBytes) {
+  if (bodyBytes == null ||
+      bodyBytes.isEmpty ||
+      bodyBytes.length > kTtsErrorBodyCapBytes) {
+    return null;
   }
-  if (decoded is! Map) return (isUnsupported: false, param: null);
+  try {
+    final Object? decoded = jsonDecode(
+      utf8.decode(bodyBytes, allowMalformed: true),
+    );
+    return decoded is Map<String, dynamic> ? decoded : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// 只有服务明确确认当前密钥失效才允许使用备用密钥。账号受限和一般 401 不在此列。
+final class TtsInvalidApiKey extends TtsFailure {
+  TtsInvalidApiKey(int status)
+    : super(TtsFailureCode.unauthorized, 'HTTP $status');
+}
+
+({bool isUnsupported, String? param}) _unsupportedParameter(
+  Map<String, dynamic>? decoded,
+) {
+  if (decoded == null) return (isUnsupported: false, param: null);
 
   final Object? err = decoded['error'];
   if (err is Map) {
@@ -155,7 +177,8 @@ Future<TtsFailure> _failureForErrorResponse(HttpClientResponse response) async {
   final Duration? retryAfter = ttsParseRetryAfter(
     response.headers.value(HttpHeaders.retryAfterHeader),
   );
-  final List<int>? errorBody = (status == 400 || status == 422)
+  final List<int>? errorBody =
+      const <int>{400, 401, 403, 422, 429}.contains(status)
       ? await _readErrorSnippet(response)
       : null;
   if (errorBody == null) {
@@ -176,11 +199,45 @@ TtsFailure ttsFailureForStatus(
   Duration? retryAfter,
   List<int>? errorBody,
 }) {
-  if ((status == 400 || status == 422) &&
-      errorBody != null &&
-      errorBody.isNotEmpty) {
-    final ({bool isUnsupported, String? param}) parsed =
-        ttsParseUnsupportedParameterError(errorBody);
+  final Map<String, dynamic>? decoded = _errorJson(errorBody);
+  if (status == 402) {
+    return const TtsFailure(TtsFailureCode.quotaExceeded, 'HTTP 402');
+  }
+  if (decoded != null && status >= 400 && status < 500) {
+    // 只读结构化错误码，不保存 message / 正文。配额比鉴权优先，不能因 401 盲目换 Key。
+    final Set<String> codes = <String>{
+      for (final Object? node in <Object?>[
+        decoded,
+        decoded['detail'],
+        decoded['error'],
+      ])
+        if (node is Map)
+          for (final String key in const <String>[
+            'code',
+            'status',
+            'reason',
+            'type',
+          ])
+            if (node[key] case final String raw)
+              raw.trim().toLowerCase().replaceAll(' ', '_'),
+    };
+    if (codes.contains('quota_exceeded') ||
+        codes.contains('insufficient_quota') ||
+        codes.contains('insufficient_balance') ||
+        codes.contains('insufficient_credits')) {
+      return TtsFailure(TtsFailureCode.quotaExceeded, 'HTTP $status');
+    }
+    if ((status == 400 || status == 401) &&
+        (codes.contains('invalid_api_key') ||
+            codes.contains('api_key_expired') ||
+            codes.contains('expired_api_key'))) {
+      return TtsInvalidApiKey(status);
+    }
+  }
+  if (status == 400 || status == 422) {
+    final ({bool isUnsupported, String? param}) parsed = _unsupportedParameter(
+      decoded,
+    );
     if (parsed.isUnsupported) {
       return TtsFailure.unsupportedParameter(
         param: parsed.param,

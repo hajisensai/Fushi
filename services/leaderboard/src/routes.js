@@ -222,6 +222,8 @@ const WRITE_ROUTES = [
       const upload = normalizeUpload(body(c), c.now);
       const res = await applyShelfDelta(c.env, c.account, c.account.keyId, upload, c.now);
       await deleteMedia(c.env, res.coverKeys);
+      // 已提交清理批，但尚未接收新书架。旧客户端也不可把空 works 当作上传成功。
+      if (res.resetProgress) return json({ error: 'reset_progress', remaining: res.shelfCount }, 409);
       return json({ works: res.works, shelfCount: res.shelfCount });
     },
   },

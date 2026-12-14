@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v96（BUG-2158 词典折叠三态）：`dictionary_metadata` 加 `expanded_languages_json`。
 ///
 /// 守三件事：
@@ -33,13 +35,10 @@ void main() {
     return rows.any((sqlite3.Row r) => r['name'] == column);
   }
 
-  /// 建一个真实的 v95 形状库：当前 schema 建满、塞一本存量词典（显式折叠了 ja），
+  /// 建一个真实的 v95 形状库：v182 发版结构建满、塞一本存量词典（显式折叠了 ja），
   /// 再把新列 DROP 掉、版本写回 95。
   Future<void> seedV95() async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      dbPath,
-      isMainProcess: false,
-    );
+    final FushiDatabase fresh = createV182Database(dbPath);
     await fresh.customStatement(
       'INSERT INTO dictionary_metadata '
       '(name, format_key, "order", type, metadata_json, '

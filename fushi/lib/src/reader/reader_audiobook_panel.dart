@@ -16,6 +16,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart'
     show AudiobookFollowAudioButton, AudiobookPlayFab;
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
@@ -578,6 +579,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
                 ),
               ),
               const SizedBox(width: 8),
+              AudiobookJumpActions(controller: ctrl, color: fg),
               // 右端：剩余（-m:ss，按原速）在上、总时长在下。
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,

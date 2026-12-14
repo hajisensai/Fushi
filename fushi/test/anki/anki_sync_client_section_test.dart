@@ -9,6 +9,7 @@ import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_engine/anki_sync/anki_sync_journal.dart';
 import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_client.dart';
 import 'package:material_ui/material_ui.dart';
@@ -132,6 +133,43 @@ void main() {
     await closeSession(tester);
   });
 
+  testWidgets('重启后显示媒体待传告警，不显示全部同步', (WidgetTester tester) async {
+    await tester.runAsync(() async {
+      File('${root.path}/account.json').writeAsStringSync(
+        '{"server":null,"endpoint":null,"username":"u","hkey":"k"}',
+      );
+      final File audio = File('${root.path}/audio.mp3')
+        ..writeAsBytesSync(<int>[1]);
+      final AnkiSyncJournal journal = AnkiSyncJournal(
+        Directory('${root.path}/journal'),
+      );
+      final AnkiSyncJournalEntry entry = await journal.append(
+        AnkiSyncNote(
+          notetype: 'Basic',
+          deck: 'Mining',
+          fields: const <String>['猫', 'cat'],
+          fieldNames: const <String>['Front', 'Back'],
+          media: <(String, String)>[('a.mp3', audio.path)],
+        ),
+      );
+      await journal.confirm(<String>{entry.id}, mediaSynced: false);
+    });
+    await pumpSection(tester, enabled: true);
+    await pumpRealUntil(
+      tester,
+      () => find
+          .textContaining(t.anki_sync_client_status_pending_media)
+          .evaluate()
+          .isNotEmpty,
+      what: 'pending media warning',
+    );
+    expect(
+      find.textContaining(t.anki_sync_client_status_all_synced),
+      findsNothing,
+    );
+    await closeSession(tester);
+  });
+
   // 反馈 PT6NCk7Pbo：限流时状态行给人话与自动重试时刻，不给 Rust 调试原文。
   testWidgets('同步被限流（429）：状态行说明限流与自动重试，不显示 helper 原文', (
     WidgetTester tester,
@@ -151,13 +189,14 @@ void main() {
     expect(session.state.rateLimitedUntil, isNotNull);
 
     await pumpSection(tester, enabled: true);
-    // 账号读盘与状态刷新是真文件 IO，每一跳都要让出真实事件循环再泵一帧。
-    for (int i = 0; i < 10; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => find
+          .textContaining('The sync server is limiting requests')
+          .evaluate()
+          .isNotEmpty,
+      what: 'rate limit status',
+    );
     final String texts = tester
         .widgetList<Text>(find.byType(Text))
         .map((Text w) => w.data ?? w.textSpan?.toPlainText() ?? '')
@@ -183,19 +222,11 @@ void main() {
       '${root.path}/rate_limit.json',
     ).writeAsStringSync('{"until":$until,"strikes":1}');
     await pumpSection(tester, enabled: true);
-    // 账号 / 冷却 / 日志读盘都是真文件 IO，续体排在测试的假时钟 zone 里：每一跳都
-    // 让出真实事件循环再泵一帧，直到状态行带出限流说明；之后再多排几轮，让状态事件
-    // 触发的那次账号读盘也走完（否则文件句柄还开着，tearDown 删临时目录会失败）。
+    // 状态与账号同一事件抵达，显示后不再有第二次账号读盘。
     bool shown() =>
         find.textContaining('rate-limit').evaluate().isNotEmpty ||
         find.textContaining('limiting requests').evaluate().isNotEmpty;
     await pumpRealUntil(tester, shown, what: 'shown()');
-    for (int i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
   }
 
   String renderedText(WidgetTester tester) => tester

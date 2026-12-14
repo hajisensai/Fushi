@@ -11,6 +11,8 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 typedef _TestSession = ({
   UpdateDownloadCancellation cancellation,
   void Function(double progress) onProgress,
+  void Function() beginInstall,
+  void Function(UpdateDownloadTarget target) claimReplacement,
   void Function() dispose,
 });
 
@@ -63,12 +65,67 @@ void main() {
         reason: '「取消」必须置位下载引擎看的那个令牌',
       );
       expect(find.text(t.update_cancelling), findsOneWidget);
+      expect(
+        session.beginInstall,
+        throwsA(isA<UpdateDownloadCancelledException>()),
+      );
 
       session.dispose();
       await tester.pump();
       expect(find.text(t.update_cancel), findsNothing, reason: '会话收尾即撤掉浮层');
     },
   );
+
+  testWidgets('404 换包后两个版本都互斥，交接完成一并释放', (WidgetTester tester) async {
+    const String original = '1.1.0-debug.6421';
+    const String replacement = '1.1.0-debug.6425';
+    final OverlayState overlay = await _pumpHost(tester);
+    await UpdateChecker.runExclusiveUpdateFlowForTest(
+      'update|$original',
+      () async {
+        final _TestSession session = showUpdateDownloadSessionForTest(
+          overlay,
+          version: original,
+        );
+        try {
+          await tester.pump();
+          session.claimReplacement((
+            version: replacement,
+            asset: const UpdateAsset(name: 'new.apk', url: 'https://x/new.apk'),
+          ));
+          expect(HeadlessUpdateFlow.isActive(original), isTrue);
+          expect(HeadlessUpdateFlow.isActive(replacement), isTrue);
+          expect(
+            UpdateChecker.revealActiveDownload(version: replacement),
+            isTrue,
+          );
+          session.beginInstall();
+          await tester.pump();
+          expect(HeadlessUpdateFlow.isActive(replacement), isTrue);
+        } finally {
+          session.dispose();
+        }
+      },
+    );
+    await tester.pump();
+    expect(HeadlessUpdateFlow.isActive(original), isFalse);
+    expect(HeadlessUpdateFlow.isActive(replacement), isFalse);
+  });
+
+  testWidgets('installation handoff retires the cancel action', (
+    WidgetTester tester,
+  ) async {
+    final OverlayState overlay = await _pumpHost(tester);
+    final _TestSession session = showUpdateDownloadSessionForTest(overlay);
+    await tester.pump();
+    session.beginInstall();
+    await tester.pump();
+    expect(find.text(t.update_installing), findsOneWidget);
+    expect(find.text(t.update_cancel), findsNothing);
+    expect(find.text(t.update_hide), findsOneWidget);
+    session.dispose();
+    await tester.pump();
+  });
 
   // BUG-5168（应用内反馈 t0mmZroouh）：下载浮层点「隐藏」后，再「检查更新」只回一句
   // 「正在下载」，浮层与进度再也回不来。

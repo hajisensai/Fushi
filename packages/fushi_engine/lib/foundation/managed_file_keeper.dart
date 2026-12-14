@@ -464,6 +464,14 @@ final class ManagedFileKeeper {
         tombstones.add((path: path, tomb: key, key: key));
         return;
       }
+      // 收件箱里的文件已经从用户可见位置移走。扫描中断时部分视频可能已
+      // 写入又被撤销；没有成功标记的整批仍由续导流程接手，不递归删除。
+      if (row.areaId == kInboxImportsArea &&
+          row.isDir &&
+          type == FileSystemEntityType.directory &&
+          !await File(p.join(path, kInboxBatchImportedMarker)).exists()) {
+        return;
+      }
       final FileStat stat = await FileStat.stat(path);
       if (stat.modified.millisecondsSinceEpoch > row.stateSince) {
         // 释放之后又被写过（同名覆盖、重新导入到同一目录）：盘上已不是被释放的那份内容，

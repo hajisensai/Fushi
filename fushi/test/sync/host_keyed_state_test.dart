@@ -318,6 +318,10 @@ void main() {
 
     test('配对列表本身是事务的一部分：归并失败则列表也不落盘', () async {
       await seedAll('http://a:8765');
+      bool renamed = false;
+      bindSrsDirectoryRenamer(db, (Map<String, String> _) async {
+        renamed = true;
+      });
       await db.customStatement('DROP TABLE remote_dictionary_metadata');
       await expectLater(
         sync.updateFushiClientUrls(
@@ -327,6 +331,7 @@ void main() {
         ),
         throwsA(anything),
       );
+      expect(renamed, isFalse);
       expect(
         (await sync.getFushiClientUrls()).map(HostIdentity.ownHostIdOf),
         everyElement(isNull),
@@ -847,15 +852,103 @@ void main() {
     expect(prefs.hiddenRemoteBooks, isEmpty);
   });
 
-  test('登记表：合并型都有搬键实现，transient / pending 都写明理由', () {
+  Future<Map<String, Object?>> afterCommitPending() async {
+    final String raw = await db.getPrefTyped<String>(
+      kHostKeyAfterCommitPendingPrefKey,
+      '',
+    );
+    return raw.isEmpty
+        ? <String, Object?>{}
+        : (jsonDecode(raw) as Map<String, Object?>);
+  }
+
+  test('BUG-5720 认领提交后整批迁移明文 / 混淆目录；复习库失败时配对照样生效，待办在启动时重放', () async {
+    const String url = 'http://ddns:8765';
+    await rawPairing(const <FushiClientUrl>[
+      FushiClientUrl(url: url, token: 'tk'),
+    ]);
+    final List<Map<String, String>> batches = <Map<String, String>>[];
+    bindSrsDirectoryRenamer(db, (Map<String, String> locations) async {
+      batches.add(locations);
+      expect((await sync.getFushiClientUrls()).single.hostId, hostId);
+      if (batches.length == 1) throw StateError('store unavailable');
+    });
+    // 主库已经提交：复习库改名失败不能让配对写入看起来失败。
+    final List<FushiClientUrl> written = await SyncRepository(db)
+        .updateFushiClientUrls(
+          (List<FushiClientUrl> rows) => <FushiClientUrl>[
+            rows.single.copyWith(hostId: hostId),
+          ],
+        );
+    expect(written.single.hostId, hostId);
+    expect(written.single.aliasMergePending, isFalse);
+    expect((await afterCommitPending())['srsSyncDirectory'], isNotEmpty);
+
+    await sync.settleHostKeys();
+    expect(await afterCommitPending(), isEmpty);
+    await sync.settleHostKeys();
+    expect(batches, hasLength(2), reason: '做完的待办摘掉后不再重放');
+    for (final Map<String, String> batch in batches) {
+      expect(batch['interconnect:$url'], 'interconnect:$hostId');
+      expect(
+        batch['obfuscated:interconnect:$url'],
+        'obfuscated:interconnect:$hostId',
+      );
+    }
+  });
+
+  test('本进程没装配复习库改名器：待办不当成功，留给装配了的进程消费', () async {
+    const String url = 'http://ddns:8765';
+    await rawPairing(const <FushiClientUrl>[
+      FushiClientUrl(url: url, token: 'tk'),
+    ]);
+    await sync.updateFushiClientUrls(
+      (List<FushiClientUrl> rows) => <FushiClientUrl>[
+        rows.single.copyWith(hostId: hostId),
+      ],
+    );
+    expect(
+      (await afterCommitPending())['srsSyncDirectory'],
+      containsPair(url, hostId),
+    );
+
+    final List<Map<String, String>> batches = <Map<String, String>>[];
+    bindSrsDirectoryRenamer(db, (Map<String, String> locations) async {
+      batches.add(locations);
+    });
+    await sync.settleHostKeys();
+    expect(batches.single['interconnect:$url'], 'interconnect:$hostId');
+    expect(await afterCommitPending(), isEmpty);
+  });
+
+  test('提交后待办：多次归并复合成一张映射', () {
+    expect(
+      composeHostKeyRenames(
+        const <String, String>{'a': 'b'},
+        const <String, String>{'b': 'c', 'x': 'y'},
+      ),
+      const <String, String>{'a': 'c', 'b': 'c', 'x': 'y'},
+    );
+    expect(
+      composeHostKeyRenames(
+        const <String, String>{'a': 'b'},
+        const <String, String>{'b': 'a'},
+      ),
+      const <String, String>{'b': 'a'},
+      reason: '绕回原键的项是空操作',
+    );
+  });
+
+  test('登记表：合并型都有搬键实现，transient 写明理由', () {
     final Set<String> names = <String>{};
     for (final HostKeyedState s in kHostKeyedStates) {
       expect(names.add(s.name), isTrue, reason: '状态名重复：${s.name}');
       switch (s.handling) {
         case HostKeyedStateHandling.merged:
           expect(s.merge, isNotNull, reason: s.name);
+        case HostKeyedStateHandling.afterCommit:
+          expect(s.afterCommit, isNotNull, reason: s.name);
         case HostKeyedStateHandling.transient:
-        case HostKeyedStateHandling.pending:
           expect(s.note, isNotEmpty, reason: s.name);
       }
     }

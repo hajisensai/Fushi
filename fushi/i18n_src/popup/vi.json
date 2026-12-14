@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Thu gọn văn bản nguồn",
   "popup_source_text_expand": "Mở rộng văn bản nguồn",
   "popup_wheel_speed": "Tốc độ cuộn popup",
-  "popup_wheel_speed_hint": "Tốc độ cuộn chuột cho popup từ điển (cũng áp dụng cho tiện ích mở rộng trình duyệt)."
+  "popup_wheel_speed_hint": "Tốc độ cuộn chuột cho popup từ điển (cũng áp dụng cho tiện ích mở rộng trình duyệt).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

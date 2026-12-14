@@ -1752,6 +1752,10 @@ class SrsRemoteStoreService {
         await s.resetCard(card);
       },
     ),
+    SrsCollectionOp.resetCardWithReceipt => _Handler<String, String?>(
+      SrsCollectionOp.resetCardWithReceipt,
+      (SrsDbStore s, String card) => s.resetCard(card),
+    ),
     SrsCollectionOp.resetCards => _Handler<List<String>, List<SrsReviewLog>>(
       SrsCollectionOp.resetCards,
       (SrsDbStore s, List<String> cards) => s.resetCards(cards),

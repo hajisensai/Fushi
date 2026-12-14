@@ -6,9 +6,11 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v179：`favorite_sentences.origin_source_id`——远端条目收藏时的来源身份
 /// （BUG-5402：Plex / Emby 条目 id 跨服务器撞号，跳回原处按它找回那一台）。纯加列：
-/// 存量行原样、新列 NULL；重跑幂等。起点是真实的 v178 形状（建当前库再删掉新列）。
+/// 存量行原样、新列 NULL；重跑幂等。起点是真实的 v178 形状（建 v182 库再删掉新列）。
 void main() {
   late Directory tmp;
   late String path;
@@ -16,9 +18,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_v179_');
     path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
   });
 
   tearDown(() {

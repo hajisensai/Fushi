@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "Üzerine yazarak içe aktarma kitaplığınızı değiştirdi. İçe aktarmadan önceki kitaplık, okuma ilerlemesi ve istatistikler $date tarihine kadar bir anlık görüntüde ($size) saklanır, ardından otomatik olarak silinir. Üzerine yazma bir hataysa bunları $path bölümünden geri yükleyebilir; yer açmak için anlık görüntüyü orada hemen silebilirsiniz.",
   "backup_overwrite_snapshot_notice_open": "Kitaplığı kurtar'ı aç",
   "backup_overwrite_snapshot_notice_title": "Önceki kitaplık anlık görüntü olarak saklandı",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Bu yedek uygulamanın daha yeni bir sürümünü gerektiriyor (şema $version). Lütfen önce güncelleyin.",
   "backup_srs_merge_confirm": "Bu yedeğin tekrar verileri başka bir tekrar kitaplığından geliyor veya bu kitaplığın henüz tanımadığı eski profil kimlikleri ya da cihazlar içeriyor. Birleştirme onları bu kitaplığa katar ve o andan itibaren her cihaz birleştirilmiş kitaplığı eşitler. Yalnızca yedek size aitse devam edin.",
   "backup_srs_merge_confirm_ok": "Tekrar verilerini de birleştir",

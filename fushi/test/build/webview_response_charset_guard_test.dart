@@ -132,6 +132,7 @@ void main() {
     ).bytes;
     // 下发时声明 charset=utf-8 的前提：字节必须是严格合法的 UTF-8。
     final String decoded = utf8.decode(out);
+    expect(decoded, startsWith('<!DOCTYPE html>\n<?xml'));
     expect(decoded, contains('didn’t love school…'));
     expect(decoded, contains('“Sure I hate school,”'));
     expect(

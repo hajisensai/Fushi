@@ -68,6 +68,53 @@ void main() {
     );
   });
 
+  testWidgets('已提交 A 后修改草稿，翻页仍取 A 的第二页', (WidgetTester tester) async {
+    final _FakeCatalog catalog = _FakeCatalog(pageSize: 1);
+    await pumpPage(tester, catalog);
+    await tester.enterText(field(), 'A');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    await tester.pump();
+    final OnlineBrowseQuery submitted = catalog.calls.last.$1;
+    await tester.enterText(field(), 'B');
+    await tester.tap(find.byKey(const ValueKey<String>('fake_more')));
+    await tester.pump();
+    await tester.pump();
+    expect(catalog.calls.last, (submitted, 2));
+    expect(
+      find.byKey(const ValueKey<String>('fake_item_search:A-p2-0')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('新查询首页失败后，验证重试复用已提交的首页，丢弃旧列表', (WidgetTester tester) async {
+    final _FakeCatalog catalog = _FakeCatalog(pageSize: 1);
+    await pumpPage(tester, catalog);
+    final Completer<OnlineBrowsePageResult<String>> first =
+        Completer<OnlineBrowsePageResult<String>>();
+    catalog.pending = <Completer<OnlineBrowsePageResult<String>>>[first];
+    await tester.enterText(field(), 'B');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    final OnlineBrowseQuery submitted = catalog.calls.last.$1;
+    first.completeError(Exception('login required'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey<String>('fake_item_popular-p1-0')),
+      findsNothing,
+    );
+    await tester.enterText(field(), 'C');
+    await catalog.retry!();
+    await tester.pump();
+    await tester.pump();
+    expect(catalog.calls.last, (submitted, 1));
+    expect(
+      find.byKey(const ValueKey<String>('fake_item_search:B-p1-0')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('筛选落到第一个列表时清空搜索词，查询标记 filtered', (WidgetTester tester) async {
     final _FakeCatalog catalog = _FakeCatalog()
       ..filterTarget = OnlineBrowseFilterTarget.firstListing;
@@ -285,6 +332,7 @@ class _FakeCatalog extends OnlineSourceCatalog<String> {
 
   OnlineBrowseFilterTarget? filterTarget;
   int filterEdits = 0;
+  Future<void> Function()? retry;
 
   List<(OnlineBrowseQuery, int)> get calls => session.calls;
 
@@ -327,7 +375,10 @@ class _FakeCatalog extends OnlineSourceCatalog<String> {
     BuildContext context, {
     required Object? error,
     required Future<void> Function() onVerified,
-  }) => const SizedBox.shrink();
+  }) {
+    retry = onVerified;
+    return const SizedBox.shrink();
+  }
 }
 
 class _FakeSession extends OnlineSourceSession<String> {

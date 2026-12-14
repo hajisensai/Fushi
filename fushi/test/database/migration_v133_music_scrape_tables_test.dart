@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v133：音乐 P4 刮削三表（docs/specs/2026-10-23-music-module-design.md §8 / §10）。
 ///
 /// 迁移只建表、不动既有数据，重跑幂等；识别身份在曲库目录上的叠加（重扫后重放）、
@@ -28,9 +30,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     for (final String table in scrapeTables) {
@@ -39,10 +39,7 @@ void main() {
     raw.execute('PRAGMA user_version = 132');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await migrated.writeMusicScanBatch(
       MusicScanBatchWrite(
         tracks: <MusicTracksCompanion>[_track('t1', album: 'a1')],
@@ -57,7 +54,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     for (final String table in scrapeTables) {
       expect(tableExists(probe, table), isTrue, reason: table);

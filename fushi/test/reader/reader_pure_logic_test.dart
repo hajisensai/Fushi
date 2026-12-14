@@ -161,6 +161,21 @@ void main() {
     const List<int> charCounts = <int>[100, 200, 50];
     const List<int> cumulative = <int>[0, 100, 300];
 
+    test('字数跳转保留章内精确落点，只有末字之后才用章末分数', () {
+      for (final int offset in <int>[0, 50000, 99000, 99999, 100000, 100001]) {
+        final ChapterProgressTarget target =
+            resolveChapterProgressForGlobalOffset(
+              const <int>[0, 15],
+              const <int>[15, 100000],
+              15 + offset,
+            );
+        expect(target.chapter, 1);
+        expect(target.charOffset, offset < 100000 ? offset : null);
+        expect(target.offset, offset.clamp(0, 100000));
+        expect(target.progress, offset.clamp(0, 100000) / 100000);
+      }
+    });
+
     test('空表 → (0, 0)', () {
       final ChapterProgressTarget t = resolveChapterProgressForGlobalOffset(
         <int>[],

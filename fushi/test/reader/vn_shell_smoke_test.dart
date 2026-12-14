@@ -267,7 +267,8 @@ void main() {
       reason: 'setupReaderImages must promote block images before rendering',
     );
     expect(
-      shell.contains("wrapper.className = 'block-img-wrapper'"),
+      shell.contains('R.wrapBlockImage(element)') &&
+          shell.contains("wrapper.className = 'block-img-wrapper'"),
       isTrue,
       reason: 'promoted images must be centred via .block-img-wrapper',
     );

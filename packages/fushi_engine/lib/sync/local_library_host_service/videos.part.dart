@@ -1009,19 +1009,34 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         VideoScrapeOperationGate.tryEnterOperation();
     if (lease == null) throw VideoScrapeMaintenanceActiveError();
     try {
-      await _runExclusive(
-        () => VideoCoverMutationGate.runExclusive(() async {
+      VideoBookRow? removed;
+      Future<void> Function()? reclaim;
+      await _runDeletion(
+        (PeerDeleteOperation? operation) async {
           final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
-          if (row == null) return; // 幂等：不存在则静默跳过
+          if (row == null) return;
+          if (operation != null && (row.localAddedAt ?? 0) > operation.cutoff) {
+            return;
+          }
+          // 事务里只删行与写回执；派生缓存的磁盘回收排到提交之后（回执落库失败回滚时，
+          // 行还在、缓存也还在）。
           final bool deleted = await VideoBookRepository(_db)
               .deleteVideoBookAndReclaimAssets(
                 id,
                 scope: DeleteScope.syncEverywhere,
                 compactDatabase: false,
+                deferReclaim: (Future<void> Function() run) => reclaim = run,
               );
-          if (!deleted) return;
-          await _deleteUploadedVideoCopy(row);
-        }),
+          if (deleted) removed = row;
+        },
+        guard: (Future<void> Function() action) =>
+            VideoCoverMutationGate.runExclusive(action),
+        afterCommit: () async {
+          await reclaim?.call();
+          if (removed case final VideoBookRow row) {
+            await _deleteUploadedVideoCopy(row);
+          }
+        },
       );
     } finally {
       lease.release();

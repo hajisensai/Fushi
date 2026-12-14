@@ -1834,8 +1834,13 @@ class VideoPlayerController extends ChangeNotifier
   bool get muted => _muted;
 
   /// 截取当前解码帧为 JPEG 字节（制卡截图用）。未 [load] 返回 null。
-  Future<Uint8List?> screenshot() async {
-    return _player?.screenshot(format: 'image/jpeg');
+  /// 播放器自绘的轨道没有 Flutter 文本 cue，只能在抓取当前帧时一起截下。
+  Future<Uint8List?> screenshot({bool includePlayerSubtitles = false}) async {
+    return _player?.screenshot(
+      format: 'image/jpeg',
+      includeLibassSubtitles:
+          includePlayerSubtitles && isPlayerRenderedSubtitleActive,
+    );
   }
 
   /// 截取当前帧并合成 libmpv 自绘的字幕（mpv `screenshot-raw subtitles`），不透明 RGBA

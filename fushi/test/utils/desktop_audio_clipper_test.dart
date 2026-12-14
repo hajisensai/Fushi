@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
@@ -1442,7 +1443,6 @@ void main() {
         });
         await proc.finish(0);
       });
-      final Stopwatch sw = Stopwatch()..start();
       final EmbeddedSubtitleExtractResult result =
           await extractEmbeddedSubtitlesViaFfmpeg(
             inputPath: video,
@@ -1453,11 +1453,9 @@ void main() {
             backend: backend,
             stallTimeout: const Duration(milliseconds: 200),
           );
-      sw.stop();
-
       expect(
-        sw.elapsed,
-        greaterThan(const Duration(milliseconds: 600)),
+        backend.elapsedAtExit,
+        const Duration(milliseconds: 800),
         reason: '总耗时远超卡死判据（200 ms），以证明判据不是总时长',
       );
       expect(backend.processes.single.killed, isEmpty);
@@ -2093,6 +2091,7 @@ class _ScriptedWatchedBackend
   _ScriptedWatchedBackend(this.script);
 
   final _FakeFfmpegScript script;
+  Duration? elapsedAtExit;
   final List<List<String>> calls = <List<String>>[];
   final List<_FakeFfmpegProcess> processes = <_FakeFfmpegProcess>[];
   int plainRunCount = 0;
@@ -2114,10 +2113,37 @@ class _ScriptedWatchedBackend
     FfmpegWatch watch,
   ) {
     calls.add(args);
-    final _FakeFfmpegProcess proc = _FakeFfmpegProcess();
-    processes.add(proc);
-    unawaited(script(proc, _outputs(args)));
-    return watchFfmpegProcess(proc, watch, executable: 'fake-ffmpeg');
+    Future<ffmpeg.FfmpegRunResult> start(DateTime Function() clock) {
+      final _FakeFfmpegProcess proc = _FakeFfmpegProcess();
+      processes.add(proc);
+      unawaited(script(proc, _outputs(args)));
+      return watchFfmpegProcess(
+        proc,
+        watch,
+        executable: 'fake-ffmpeg',
+        clock: clock,
+      );
+    }
+
+    // 取消信号来自外部异步调用。其余脚本让进度、周期看门狗和判活时钟一起推进，
+    // 只虚拟子进程，不影响抽取入口的真实异步文件检查。
+    if (watch.cancel != null) return start(DateTime.now);
+    final ffmpeg.FfmpegRunResult result = fakeAsync((FakeAsync time) {
+      final DateTime epoch = DateTime.utc(2026);
+      ffmpeg.FfmpegRunResult? completed;
+      unawaited(
+        start(() => epoch.add(time.elapsed)).then((
+          ffmpeg.FfmpegRunResult value,
+        ) {
+          elapsedAtExit = time.elapsed;
+          completed = value;
+        }),
+      );
+      time.elapse(const Duration(seconds: 1));
+      expect(completed, isNotNull, reason: '脚本必须退出或由看门狗终止');
+      return completed!;
+    });
+    return Future<ffmpeg.FfmpegRunResult>.value(result);
   }
 
   @override

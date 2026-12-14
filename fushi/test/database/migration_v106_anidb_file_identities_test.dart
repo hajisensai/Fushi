@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v106（AniDB 文件级身份持久化，BUG-2586）：新表 `anidb_file_identities`，键是
 /// `(ed2k, file_size)`（对齐 Shoko），路径 / mtime 只是免重算哈希的附属提示；
 /// `anidb_file_id` 为空表示 AniDB 未收录（FILE 320），`resolved_at` 供到期复查。
@@ -18,10 +20,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       // drift 惰性打开：不发一条查询库文件根本不会创建。
       expect(await original.getCollectionBookAliases(), isEmpty);
       await original.close();

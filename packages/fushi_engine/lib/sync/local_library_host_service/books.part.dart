@@ -433,37 +433,48 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   @override
   Future<void> deleteBook(String title) async {
     _assertSafeName(title);
-    await _runExclusive(() async {
-      final List<EpubBookRow> rows = await _db.getAllEpubBooks();
-      final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
-      if (row == null) return; // 幂等：不存在则静默跳过
+    EpubBookRow? removed;
+    await _runDeletion(
+      (PeerDeleteOperation? operation) async {
+        final List<EpubBookRow> rows = await _db.getAllEpubBooks();
+        final EpubBookRow? row = _findBookByTitleOrKey(rows, title);
+        if (row == null) return; // 幂等：不存在则静默跳过
+        if (operation != null && (row.localAddedAt ?? 0) > operation.cutoff) {
+          return;
+        }
 
-      // DB 行外的清理（[_cleanupBookOnDisk]：override 书名与封面）放到删行**成功之后**——
-      // 先清再删行失败，书留着而它的封面已经没了。解压目录、有声书 / 配对字幕书持久目录
-      // 是这些行的受管文件，删行触发器释放引用、由回收器删（BUG-5825）。
+        // DB 行外的清理（[_cleanupBookOnDisk]：override 书名与封面）放到删行**成功之后**——
+        // 先清再删行失败，书留着而它的封面已经没了。解压目录、有声书 / 配对字幕书持久目录
+        // 是这些行的受管文件，删行触发器释放引用、由回收器删（BUG-5825）。
 
-      // DB 事务：删除 EpubBooks 行及其所有关联行（readerPositions / bookmarks /
-      // srtBooks / audioCues / audiobooks）。见 HBK-AUDIT-041。
-      // TODO-1195 part B：用户删书记墓碑，避免旧备份合并导入时复活。
-      final int deleted = await _db.deleteEpubBook(
-        row.bookKey,
-        tombstone: true,
-      );
-      if (deleted > 0) await _cleanupBookOnDisk?.call(row);
-      // BUG-2945：再记同步删除墓碑。上面的 tombstone 只防旧备份复活，其它设备
-      // 拉 /api/tombstones 读的是 sync_deletion_tombstones——host 不写，「从所有
-      // 设备删除」就只删掉了发起端与 host 两份。
-      if (deleted > 0) {
-        await _writeHostSyncTombstone(
-          SyncTombstoneKind.book,
+        // DB 事务：删除 EpubBooks 行及其所有关联行（readerPositions / bookmarks /
+        // srtBooks / audioCues / audiobooks）。见 HBK-AUDIT-041。
+        // TODO-1195 part B：用户删书记墓碑，避免旧备份合并导入时复活。
+        final int deleted = await _db.deleteEpubBook(
           row.bookKey,
-          cloudFolderName: sanitizeTtuFilename(row.title),
+          tombstone: true,
         );
-      }
+        if (deleted > 0) removed = row;
+        // BUG-2945：再记同步删除墓碑。上面的 tombstone 只防旧备份复活，其它设备
+        // 拉 /api/tombstones 读的是 sync_deletion_tombstones——host 不写，「从所有
+        // 设备删除」就只删掉了发起端与 host 两份。
+        if (deleted > 0) {
+          await _writeHostSyncTombstone(
+            SyncTombstoneKind.book,
+            row.bookKey,
+            cloudFolderName: sanitizeTtuFilename(row.title),
+          );
+        }
 
-      // 解压目录是这一行的受管文件：删行触发器已释放引用，由唯一回收器
-      // `ManagedFileKeeper` 删（BUG-5825），这里不碰磁盘。
-    });
+        // 解压目录是这一行的受管文件：删行触发器已释放引用，由唯一回收器
+        // `ManagedFileKeeper` 删（BUG-5825），这里不碰磁盘。
+      },
+      afterCommit: () async {
+        if (removed case final EpubBookRow row) {
+          await _cleanupBookOnDisk?.call(row);
+        }
+      },
+    );
   }
 
   /// 读 host 端书 [bookKey] 的阅读进度（TODO-767）。书在库 → 直读 host 自己的书级进度

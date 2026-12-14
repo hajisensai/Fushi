@@ -16,10 +16,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       await original
           .into(original.mediaSources)
           .insert(
@@ -38,15 +35,10 @@ void main() {
               createdAt: 456,
             ),
           );
-      await original
-          .into(original.videoBooks)
-          .insert(
-            VideoBooksCompanion.insert(
-              bookUid: 'lesson',
-              title: 'Lesson',
-              videoPath: rootRegistry.toStored('D:/lessons/easy/a.mp4'),
-            ),
-          );
+      await original.customStatement(
+        'INSERT INTO video_books (book_uid, title, video_path) '
+        "VALUES ('lesson', 'Lesson', 'D:/lessons/easy/a.mp4')",
+      );
       await original.close();
       forgeLegacyVersion(path, 97, (sqlite3.Database raw) {
         raw.execute('ALTER TABLE video_books DROP COLUMN video_grouping_mode');
@@ -57,10 +49,47 @@ void main() {
           'ALTER TABLE media_collections DROP COLUMN source_folder_path',
         );
       });
-      final FushiDatabase upgraded = FushiDatabase.atFile(
+      final FushiDatabase step = FushiDatabase.atFile(
         path,
         isMainProcess: false,
         hostContext: ladderTo(98),
+      );
+      // 先在 v98 核对该台阶的产物，再升至当前版验证 DAO（来源行的 last_scan_id 是 v183 才加的）。
+      try {
+        expect(
+          (await step.customSelect('PRAGMA user_version').getSingle())
+              .read<int>('user_version'),
+          98,
+        );
+        expect(
+          (await step
+                  .customSelect('SELECT video_grouping_mode FROM media_sources')
+                  .getSingle())
+              .read<String>('video_grouping_mode'),
+          'series',
+        );
+        expect(
+          (await step
+                  .customSelect('SELECT video_grouping_mode FROM video_books')
+                  .getSingle())
+              .readNullable<String>('video_grouping_mode'),
+          isNull,
+        );
+        expect(
+          (await step
+                  .customSelect(
+                    'SELECT source_folder_path FROM media_collections',
+                  )
+                  .getSingle())
+              .readNullable<String>('source_folder_path'),
+          isNull,
+        );
+      } finally {
+        await step.close();
+      }
+      final FushiDatabase upgraded = FushiDatabase.atFile(
+        path,
+        isMainProcess: false,
       );
       addTearDown(upgraded.close);
       expect(

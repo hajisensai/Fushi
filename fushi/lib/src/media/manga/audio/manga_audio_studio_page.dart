@@ -265,6 +265,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     bool allowInherit = true,
   }) => showTtsVoicePickDialog(
     context: context,
+    previewSource: (services: _tts, presets: _presets),
     title: title,
     message: message,
     selected: selected ?? (allowInherit ? '' : null),

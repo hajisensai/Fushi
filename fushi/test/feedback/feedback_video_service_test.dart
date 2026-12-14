@@ -425,6 +425,63 @@ void main() {
   group('跨设备「我的反馈」', () {
     setUp(() => identity = LeaderboardIdentity.generate());
 
+    test('旧账户的列表请求未完成时，换账户能独立取新列表，旧回包不得覆盖', () async {
+      final String old = identity!.accountId;
+      final Completer<void> arrived = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      handler = (http.Request r) async {
+        final bool previous = r.headers['X-Fushi-Account'] == old;
+        if (previous) {
+          arrived.complete();
+          await release.future;
+        }
+        return _json(<String, dynamic>{
+          'items': <Object>[_summary(previous ? 'olduser001' : 'newuser001')],
+          'next': null,
+        });
+      };
+      final FeedbackService s = service();
+      final Future<void> first = s.refresh();
+      await arrived.future;
+      identity = LeaderboardIdentity.generate();
+      final Future<void> second = s.refresh();
+      release.complete();
+      await Future.wait<void>(<Future<void>>[first, second]);
+      expect(s.tickets.map((FeedbackTicket t) => t.id), <String>['newuser001']);
+    });
+
+    test('本机查询失败仍能读到账户的第六页并保留原回执', () async {
+      await FeedbackTicketStore(root).write(<FeedbackTicket>[
+        const FeedbackTicket(
+          id: 'localloc00',
+          ticket: 'keep-ticket',
+          title: 'local',
+          category: FeedbackCategory.bug,
+          createdAt: 3000,
+          status: FeedbackStatus.open,
+          updatedAt: 3000,
+        ),
+      ]);
+      int page = 0;
+      handler = (http.Request r) async {
+        if (r.url.path == '/v1/feedback/status') {
+          return _json(<String, dynamic>{'error': 'not_found'}, 404);
+        }
+        expect(r.url.path, '/v1/feedback/mine');
+        page++;
+        final String id = 'otherdev0$page';
+        return _json(<String, dynamic>{
+          'items': <Object>[_summary(id, createdAt: 3000 - page)],
+          'next': page < 6 ? '${3000 - page}:$id' : null,
+        });
+      };
+      final FeedbackService s = service();
+      await expectLater(s.refresh(), throwsA(anything));
+      expect(s.byId('localloc00')!.ticket, 'keep-ticket');
+      expect(s.byId('otherdev06')!.viaAccount, isTrue);
+      expect(page, 6);
+    });
+
     test('已登录：合并本机回执与账户列表，按 id 去重（本机优先）；账户条目没有 ticket', () async {
       await FeedbackTicketStore(root).write(<FeedbackTicket>[
         const FeedbackTicket(

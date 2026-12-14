@@ -357,11 +357,20 @@ void main() {
       final int intercept = wrap.indexOf(
         'answerFrameBridgeLock(win, message, realmLock);',
       );
-      final int parked = wrap.indexOf('if (!record.active) {');
+      // A parked realm must be sufficient on its own to stop forwarding.
+      // The same branch may also handle host-owned messages such as pinLookup.
+      final String? parkedGate = RegExp(
+        r'if\s*\(\s*!record\.active\s*(?:\|\||\)\s*\{)',
+      ).stringMatch(wrap);
+      expect(parkedGate, isNotNull);
+      final int parked = wrap.indexOf(parkedGate!);
       final int forward = wrap.indexOf('topPost(out);');
       expect(intercept, isNonNegative);
       expect(parked, greaterThan(intercept));
-      expect(forward, greaterThan(intercept));
+      expect(forward, greaterThan(parked));
+      final String parkedBody = _functionBody(wrap, parkedGate);
+      expect(parkedBody, matches(RegExp(r'return;\s*\}$')));
+      expect(parkedBody, isNot(contains('topPost(')));
     });
   });
 }

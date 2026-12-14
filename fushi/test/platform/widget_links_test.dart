@@ -1,11 +1,18 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show ProfileRow;
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/platform/widget_link_actions.dart'
-    show isWidgetContinueItemOpen;
+    show isWidgetContinueItemOpen, prepareWidgetProfile;
 import 'package:fushi/src/platform/widget_links.dart';
+import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/inert_profile_repository.dart';
 
 /// Android 桌面小组件深链（`fushi://widget/...`）：解析、冷启动排队与落地行为。
 /// 纯 Navigator 装置，不挂 AppModel / ProviderScope（与 app_shortcut_router_test
@@ -23,6 +30,43 @@ void main() {
   });
 
   group('WidgetLink.tryParse', () {
+    test(
+      'only profile-aware widget targets accept one positive profile id',
+      () {
+        for (final String path in <String>[
+          'srs',
+          'stats',
+          'tab/books',
+          'settings/cards',
+          'settings/widgets',
+        ]) {
+          final String url = 'fushi://widget/$path';
+          expect(WidgetLink.tryParse(url)!.profileId, isNull);
+          expect(WidgetLink.tryParse('$url?profile=42')!.profileId, 42);
+        }
+        for (final String query in <String>[
+          '',
+          '-1',
+          '0',
+          '1.2',
+          '0x2',
+          '2&profile=3',
+          '1%20',
+          'no',
+        ]) {
+          expect(
+            WidgetLink.tryParse('fushi://widget/srs?profile=$query'),
+            isNull,
+          );
+        }
+        expect(
+          WidgetLink.tryParse('fushi://widget/clipboard_lookup?profile=2'),
+          isNull,
+        );
+        expect(WidgetLink.tryParse('fushi://widget/unknown?profile=2'), isNull);
+      },
+    );
+
     test('continue carries kind and id', () {
       final WidgetLink? link = WidgetLink.tryParse(
         'fushi://widget/continue?kind=manga&id=abc',
@@ -269,6 +313,97 @@ void main() {
   });
 
   group('WidgetLinkQueue (cold start)', () {
+    testWidgets(
+      'pinned link waits for applied profile, ignores deleted pins and never waits for page pop',
+      (WidgetTester tester) async {
+        final Completer<void> applied = Completer<void>();
+        int changes = 0;
+        final ProfileViewModel vm = ProfileViewModel(
+          InertProfileRepository(
+            profiles: const <ProfileRow>[
+              ProfileRow(id: 1, name: 'Default', createdAt: 0, updatedAt: 0),
+              ProfileRow(id: 2, name: 'Second', createdAt: 0, updatedAt: 0),
+            ],
+          ),
+          () {
+            changes++;
+            return applied.future;
+          },
+          ProfileDraftCoordinator(),
+        );
+        late WidgetRef host;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [profileViewModelProvider.overrideWith((Ref ref) => vm)],
+            child: Consumer(
+              builder: (BuildContext context, WidgetRef ref, Widget? child) {
+                host = ref;
+                return const SizedBox();
+              },
+            ),
+          ),
+        );
+        final List<int> opened = <int>[];
+        final Completer<void> pageClosed = Completer<void>();
+        final WidgetLinkQueue queue = WidgetLinkQueue(
+          isActive: () => true,
+          prepare: (WidgetLink link) => prepareWidgetProfile(link, host),
+          run: (WidgetLink link) {
+            opened.add(host.read(profileViewModelProvider).activeProfileId);
+            return pageClosed.future;
+          },
+        );
+        queue.enqueue(
+          WidgetLink.tryParse('fushi://widget/srs?profile=2')!,
+          ready: false,
+        );
+        queue.schedule();
+        await tester.pump();
+        expect(changes, 1);
+        expect(opened, isEmpty);
+        applied.complete();
+        await tester.pump();
+        expect(opened, <int>[2]);
+        queue.enqueue(const WidgetStatsLink(profileId: 99), ready: true);
+        await tester.pump();
+        expect(opened, <int>[2]);
+        queue.enqueue(const WidgetStatsLink(profileId: 2), ready: true);
+        await tester.pump();
+        queue.enqueue(const WidgetStatsLink(), ready: true);
+        await tester.pump();
+        expect(opened, <int>[2, 2, 2]);
+        expect(changes, 1);
+        pageClosed.complete();
+      },
+    );
+
+    testWidgets('a newer tap supersedes a pending switch before routing', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(const SizedBox());
+      final Completer<bool> first = Completer<bool>();
+      final List<int?> prepared = <int?>[];
+      final List<int?> opened = <int?>[];
+      final WidgetLinkQueue queue = WidgetLinkQueue(
+        isActive: () => true,
+        prepare: (WidgetLink link) {
+          prepared.add(link.profileId);
+          return link.profileId == 2 ? first.future : Future<bool>.value(true);
+        },
+        run: (WidgetLink link) async => opened.add(link.profileId),
+      );
+      queue.enqueue(const WidgetSrsLink(profileId: 2), ready: true);
+      await tester.pump();
+      queue.enqueue(const WidgetStatsLink(profileId: 3), ready: true);
+      await tester.pump();
+      expect(prepared, <int>[2]);
+      first.complete(true);
+      await tester.pump();
+      await tester.pump();
+      expect(prepared, <int>[2, 3]);
+      expect(opened, <int>[3]);
+    });
+
     testWidgets(
       'holds the link until ready, then runs only the last one once',
       (WidgetTester tester) async {

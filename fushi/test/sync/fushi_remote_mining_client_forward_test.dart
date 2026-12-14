@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
+import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
@@ -45,6 +46,79 @@ void main() {
   });
 
   tearDown(() => db.close());
+
+  group('BUG-6128 选路已判离线不串行再拨', () {
+    late SyncRepository repo;
+    late List<Uri> sent;
+    late Set<String> reachable;
+    late FushiRemoteMiningClient client;
+    const String pin = 'aa:bb:cc';
+    const List<FushiClientUrl> addresses = <FushiClientUrl>[
+      FushiClientUrl(
+        url: 'https://offline-a:8765',
+        fingerprintSha256: pin,
+        hostId: 'host-a',
+        token: 'tok-a',
+      ),
+      FushiClientUrl(
+        url: 'https://offline-b:8765',
+        fingerprintSha256: pin,
+        hostId: 'host-a',
+        token: 'tok-a',
+        learned: true,
+      ),
+    ];
+    setUp(() async {
+      repo = SyncRepository(db);
+      await repo.setFushiClientUrls(addresses);
+      sent = <Uri>[];
+      reachable = <String>{};
+      resetInterconnectRaceCache();
+      debugInterconnectAddressProbeOverride =
+          (FushiClientUrl row, String? hostId) async =>
+              reachable.contains(Uri.parse(row.url).host);
+      client = FushiRemoteMiningClient(
+        repo: repo,
+        pinnedClientFactory: (String fingerprint) => MockClient((
+          http.Request request,
+        ) async {
+          sent.add(request.url);
+          return http.Response('{"result":"success","duplicate":true}', 200);
+        }),
+      );
+    });
+    tearDown(() {
+      debugInterconnectAddressProbeOverride = null;
+      resetInterconnectRaceCache();
+    });
+
+    test('查重与落卡都跳过探测失败的 HTTPS 地址，未发出请求可暂存，恢复后可重发', () async {
+      expect(
+        await client.isDuplicate(expression: '猫', reading: ''),
+        RemoteDuplicateCheck.notDuplicate,
+      );
+      expect(await client.mineForward(_payload), isNull);
+      expect(sent, isEmpty);
+      reachable.add('offline-b');
+      expect((await client.mineForward(_payload))?['result'], 'success');
+      expect(sent.single.host, 'offline-b');
+    });
+
+    test('主机离线时仍可交给下一台在线主机', () async {
+      await repo.setFushiClientUrls(<FushiClientUrl>[
+        ...addresses,
+        const FushiClientUrl(
+          url: 'https://online:8765',
+          fingerprintSha256: pin,
+          hostId: 'host-b',
+          token: 'tok-b',
+        ),
+      ]);
+      reachable.add('online');
+      expect((await client.mineForward(_payload))?['result'], 'success');
+      expect(sent.single.host, 'online');
+    });
+  });
 
   test('主机连不上 → null（可入队重发）', () async {
     // 建连失败时请求体一个字节都没写出（RefuseConnectClient 不读请求体就抛）。

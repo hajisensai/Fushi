@@ -16,6 +16,7 @@ import 'package:test/test.dart';
 LocalShelfEntry _e(
   String key, {
   int chars = 0,
+  int ms = 0,
   String? title,
   int? finishedAt,
   int? lastActiveAt,
@@ -36,6 +37,7 @@ LocalShelfEntry _e(
     finishedAt: finishedAt,
     finishedDate: finishedAt == null ? null : '2026-09-01',
     chars: chars,
+    ms: ms,
   ),
 );
 
@@ -1195,6 +1197,87 @@ void main() {
         expect(s.entries, hasLength(501));
       }
       expect(caught, isNotNull);
+    });
+
+    test('接管已提交清理批后限流，断点持久化并在下次继续 reset，不重复接管', () async {
+      final LocalShelfEntry a = _e('book:a');
+      final LocalShelf local = _shelf(<LocalShelfEntry>[a]);
+      serverShelfCount = 1;
+      shelfErrors = <(int, String)>[
+        (409, 'reset_progress'),
+        (429, 'rate_limited'),
+      ];
+      try {
+        await syncShelf(
+          client(),
+          local,
+          _synced(<LocalShelfEntry>[a], <String, String>{'book:a': 'W1'}),
+          claim: true,
+        );
+        fail('应因日限额中断');
+      } on LeaderboardSyncException catch (e) {
+        expect(e.anyBatchAccepted, isTrue);
+        expect(shelfCalls, 2);
+        final LeaderboardSyncState saved = LeaderboardSyncState.fromJson(
+          jsonDecode(jsonEncode(e.partialState.toJson()))
+              as Map<String, dynamic>,
+        );
+        expect(saved.neverSynced, isTrue);
+        await syncShelf(client(), local, saved);
+        expect(shelfBodies.single['reset'], isTrue);
+        expect(shelfBodies.single['claim'], isNot(true));
+        expect(putTitles(shelfBodies.single), <String>['book:a']);
+      }
+    });
+
+    test('同作品补发失败，断点序列化后仍整组重传，确认后恢复正常增量', () async {
+      final LocalShelfEntry a = _e(
+        'book:a',
+        finishedAt: 1788256800000,
+        ms: 123,
+      );
+      final LocalShelfEntry b = _e('book:b', ms: 456);
+      final LocalShelf local = _shelf(<LocalShelfEntry>[a, b]);
+      serverShelfCount = 1;
+      workIdByTitle['book:a'] = 'W1';
+      workIdByTitle['book:b'] = 'W1';
+      failOnShelfCall = 1;
+      try {
+        await syncShelf(
+          client(),
+          local,
+          _synced(<LocalShelfEntry>[a], <String, String>{'book:a': 'W1'}),
+        );
+        fail('应在整组补发时中断');
+      } on LeaderboardSyncException catch (e) {
+        expect(putTitles(shelfBodies.first), <String>['book:b']);
+        final LeaderboardSyncState saved = LeaderboardSyncState.fromJson(
+          jsonDecode(jsonEncode(e.partialState.toJson()))
+              as Map<String, dynamic>,
+        );
+        expect(saved.workIds, <String>{'W1'});
+        expect(
+          saved.entries.values.every((SyncedEntry entry) => entry.hash.isEmpty),
+          isTrue,
+        );
+        failOnShelfCall = -1;
+        shelfBodies.clear();
+        final ShelfSyncOutcome repaired = await syncShelf(
+          client(),
+          local,
+          saved,
+        );
+        expect(putTitles(shelfBodies.single), <String>['book:a', 'book:b']);
+        final List<Map<Object?, Object?>> rows = putEntries(shelfBodies.single);
+        expect(rows.first['finished'], isTrue);
+        expect(rows.map((Map<Object?, Object?> row) => row['ms']), <int>[
+          123,
+          456,
+        ]);
+        shelfBodies.clear();
+        await syncShelf(client(), local, repaired.state);
+        expect(shelfBodies, isEmpty);
+      }
     });
 
     test('新条目落到已有作品上：该作品整组补发一轮（服务端那行不能只剩新条目）', () async {

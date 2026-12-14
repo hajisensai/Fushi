@@ -91,6 +91,8 @@ struct FushiWidgetSnapshot: Decodable {
   var rollover: Rollover?
   /// 全部配置（激活配置在前、不带 `blocks`）；单配置时为空。选了配置的组件见 [pinned(to:)]。
   var profiles: [Profile]
+  /// 只在本次解析成功的固定实例上携带；跟随激活配置时链接不带配置。
+  private var pinnedProfileId: Int?
 
   /// `profiles` 的一项：小组件「编辑」里的配置选项。
   struct Profile: Decodable {
@@ -151,6 +153,7 @@ struct FushiWidgetSnapshot: Decodable {
 
   /// 顶层 `profile`：名字与「配置多于一个」。
   struct ActiveProfile: Decodable {
+    var id: Int?
     var name: String
     var multi: Bool
 
@@ -161,6 +164,7 @@ struct FushiWidgetSnapshot: Decodable {
 
     init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: AnyKey.self)
+      id = try? c.decode(Int.self, forKey: AnyKey("id"))
       name = c.string("name")
       multi = c.bool("multi")
     }
@@ -548,12 +552,17 @@ struct FushiWidgetSnapshot: Decodable {
   /// `rollover`，所以先调这个再 [resolved(at:)]）。nil、激活配置（没有 `blocks`）、已删除的配置
   /// 都保持激活配置。与 Android `WidgetStore.resolveProfile` 同一规则。
   func pinned(to profileId: Int?) -> FushiWidgetSnapshot {
+    var out = self
+    if let profileId, profileId == profile.id {
+      out.pinnedProfileId = profileId
+      return out
+    }
     guard let profileId, let entry = profiles.first(where: { $0.id == profileId }),
       let blocks = entry.blocks
     else {
       return self
     }
-    var out = self
+    out.pinnedProfileId = profileId
     out.profile.name = entry.name
     out.today = blocks.today
     out.month = blocks.month
@@ -562,6 +571,17 @@ struct FushiWidgetSnapshot: Decodable {
     out.heatmap = blocks.heatmap
     out.rollover = blocks.rollover
     return out
+  }
+
+  /// 通过快照解析出的配置构造跳转目标，已删除的配置与跟随模式都用原链接。
+  func tapURL(_ link: String) -> URL? {
+    guard let pinnedProfileId, var components = URLComponents(string: link) else {
+      return URL(string: link)
+    }
+    components.queryItems = (components.queryItems ?? []) + [
+      URLQueryItem(name: "profile", value: String(pinnedProfileId))
+    ]
+    return components.url
   }
 
   /// `date` 时刻小组件该显示的快照：过了 `rollover.at` 就换上下一个统计日的块（`day`

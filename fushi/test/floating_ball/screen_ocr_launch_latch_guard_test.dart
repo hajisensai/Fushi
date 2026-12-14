@@ -97,6 +97,44 @@ void main() {
     expect(appResumed, contains('onFlowFinished();'));
   });
 
+  test('截到帧时仍在识别，释放流程锁后才允许应用内外的球重入', () {
+    final String service = _read('ScreenOcrService.java');
+    expect(
+      service,
+      isNot(contains('FloatingBallChannel.notifyScreenOcrFinished();')),
+    );
+    final String finish = _method(request, 'static void onFlowFinished() {');
+    final int release = finish.indexOf('flowActive = false;');
+    expect(release, isNonNegative);
+    expect(
+      finish.indexOf('FloatingBallService.setCaptureHidden(false);'),
+      greaterThan(release),
+    );
+    expect(
+      finish.indexOf('FloatingBallChannel.notifyScreenOcrFinished();'),
+      greaterThan(release),
+    );
+  });
+
+  test('同一批画面的多次通知必须先拿到新帧再替换', () {
+    final String service = _read('ScreenOcrService.java');
+    final String reader = _method(
+      service,
+      'private ImageReader newImageReader()',
+    );
+    final int acquire = reader.indexOf('r.acquireLatestImage()');
+    expect(acquire, isNonNegative);
+    expect(
+      reader.indexOf('if (!frames.offer(next)) return;'),
+      greaterThan(acquire),
+    );
+    expect(reader, isNot(contains('frames.clear()')));
+    expect(
+      _method(service, 'private void finishCapture()'),
+      contains('frames.current()'),
+    );
+  });
+
   test('screenOcrFinished 送不出去时不丢（记成未送达）', () {
     final String notify = _method(
       channel,

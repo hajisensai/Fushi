@@ -1,7 +1,10 @@
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:fushi_core/fushi_core.dart';
+
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v84（BUG-1502）：`preferences` 加 `updated_at`，让「是内容的偏好行」——书改名的
 /// `override_title://` 覆盖行——能跨端 last-write-wins。
@@ -17,13 +20,9 @@ const String _overrideKey =
     'src:reader_fushi:override_title://fushi://book/MyBook';
 
 /// v83 形状的 `preferences`：**只有 key/value 两列**。
-void _seedV83(dynamic rawDb) {
-  rawDb.execute('''
-CREATE TABLE preferences (
-  key TEXT NOT NULL PRIMARY KEY,
-  value TEXT NOT NULL
-)
-''');
+void _seedV83(CommonDatabase rawDb) {
+  seedV182Schema(rawDb);
+  rawDb.execute('ALTER TABLE preferences DROP COLUMN updated_at');
   rawDb.execute(
     'INSERT INTO preferences (key, value) VALUES '
     "('$_overrideKey', 's:母设备改的名'), "

@@ -31,6 +31,7 @@ import 'package:fushi/src/srs/kanji_stroke_library.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_web_inspector.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_followable_color_dialog.dart';
@@ -786,6 +787,14 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
             value: a.designSkin,
             onChanged: (bool v) => _set(a.copyWith(designSkin: v)),
           ),
+          if (srsWebInspectorSupported)
+            AdaptiveSettingsSwitchRow(
+              key: const ValueKey<String>('srs-web-inspector'),
+              title: t.srs_web_inspector_title,
+              subtitle: t.srs_web_inspector_hint,
+              value: ref.watch(srsWebInspectorProvider),
+              onChanged: ref.read(srsWebInspectorProvider.notifier).setEnabled,
+            ),
         ],
       ),
       AdaptiveSettingsSection(

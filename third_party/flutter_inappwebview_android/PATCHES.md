@@ -152,9 +152,8 @@ Added (androidx.webkit 1.12.0, already the plugin's dependency, has the
   `deleteProfile` on a profile used in this process wipes its cookies, web
   storage and geolocation grants once its last WebView is destroyed, and
   `deleteUnusedProfiles` (called at startup) deletes the directories later.
-  The plugin's `dispose()` only schedules `destroy()` (about:blank
-  `onPageFinished`), so a request made while views are alive is carried out
-  when the last one is destroyed.
+  A request made while views are alive is carried out when the last one
+  is destroyed, including views still navigating to about:blank.
 - `FlutterWebView.java`: reads `initialSettings["webViewProfileName"]` and
   calls `WebViewCompat.setProfile` right after constructing the view, before
   `prepare()` / the initial load (setProfile must precede any other use).
@@ -288,3 +287,15 @@ The key is only produced by the app's `WebViewFileBodyResponse`
 (`fushi/lib/src/webview/webview_resource_response.dart`), never from response
 headers, so remote content cannot point it at a file.
 Guard: `fushi/test/webview/webview_resource_response_test.dart`.
+
+## Renderer exit during WebView disposal (BUG-6127)
+
+`InAppWebView.dispose()` transfers the renderer callbacks to a per-view
+`WebViewDisposalClient` before releasing the Dart channel. Both active
+clients record a renderer exit and keep notifying Dart while the view is
+live. A dead renderer cannot load about:blank, so release completes directly
+in that case. Otherwise the blank navigation finishes normally or a renderer
+exit completes it. Both outcomes detach and destroy the view exactly once,
+preserving the named profile release in `InAppWebView.destroy()`.
+Remove this change when upstream covers renderer exit through teardown.
+Regression: `fushi/test/webview/webview_disposal_client_test.dart`.

@@ -90,7 +90,7 @@ void main() {
     repo = VideoBookRepository(db);
     server = _FakeSubtitleServer();
 
-    // 模拟「当初从服务端下载」的状态：字幕 v1（落在 video_subtitles/<uid>.srt，与
+    // 模拟「当初从服务端下载」的状态：字幕 v1（落在 video_subtitles/<视频键>/<uid>.srt，与
     // 首次下载同名）+ cue v1 + 已看到 12 分钟。
     await repo.database.upsertVideoBook(
       VideoBooksCompanion(
@@ -153,7 +153,7 @@ void main() {
     // 与首次下载同名 → 原位覆盖，不在 video_subtitles 里堆副本。
     expect(
       localSubtitleSourceText(after.subtitleSource),
-      p.join(destDir, '$uid.srt'),
+      p.join(videoSubtitleDirectoryFor(destDir, uid), '$uid.srt'),
     );
     expect(
       File(localSubtitleFileOf(after.subtitleSource)!).readAsStringSync(),
@@ -192,14 +192,17 @@ void main() {
     expect(result.outcome, SubtitleAttachOutcome.attached);
     expect(server.requestedStreams, <int?>[2]);
     final VideoBookRow after = (await repo.getByBookUid(uid))!;
+    // 新的一条轨按「视频 + 原名」发布进这本书的受管子目录（BUG-6069）。
     expect(
       localSubtitleSourceText(after.subtitleSource),
-      p.join(destDir, '$uid.s2.ass'),
+      p.join(videoSubtitleDirectoryFor(destDir, uid), '$uid.s2.ass'),
     );
     expect((await repo.loadCues(uid)).single.text, '内封の台詞');
     // 默认字幕文件原样保留，用户随时能切回去。
     expect(
-      File(p.join(destDir, '$uid.srt')).readAsStringSync(),
+      File(
+        p.join(videoSubtitleDirectoryFor(destDir, uid), '$uid.srt'),
+      ).readAsStringSync(),
       contains('旧い字幕その一'),
     );
   });
@@ -220,7 +223,9 @@ void main() {
 
     expect(result.outcome, SubtitleAttachOutcome.cueLoadFailed);
     expect(
-      File(p.join(destDir, '$uid.srt')).readAsStringSync(),
+      File(
+        p.join(videoSubtitleDirectoryFor(destDir, uid), '$uid.srt'),
+      ).readAsStringSync(),
       contains('旧い字幕その一'),
     );
     expect((await repo.loadCues(uid)).map((AudioCue c) => c.text), <String>[

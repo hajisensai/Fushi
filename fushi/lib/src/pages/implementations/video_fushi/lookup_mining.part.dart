@@ -617,17 +617,22 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final Future<Uint8List?>? frame = omitCover
         ? null
         : _advancedMiningSessionFor(controller)?.lookupFrame ??
-              controller.screenshot().then(
-                (Uint8List? bytes) => bytes,
-                onError: (Object error, StackTrace stack) {
-                  ErrorLogService.instance.log(
-                    'queueOverwrite.snapshotCurrentFrame',
-                    error,
-                    stack,
+              controller
+                  .screenshot(
+                    includePlayerSubtitles:
+                        _prefs.videoMiningScreenshotSubtitles,
+                  )
+                  .then(
+                    (Uint8List? bytes) => bytes,
+                    onError: (Object error, StackTrace stack) {
+                      ErrorLogService.instance.log(
+                        'queueOverwrite.snapshotCurrentFrame',
+                        error,
+                        stack,
+                      );
+                      return null;
+                    },
                   );
-                  return null;
-                },
-              );
     _pendingOverwrites.queue(
       key,
       _QueuedVideoOverwrite(
@@ -637,6 +642,9 @@ extension _VideoLookupMining on _VideoFushiPageState {
         controller: controller,
         episodeScope: _playingEpisodeScope,
         frame: frame,
+        stillOverlay: omitCover
+            ? null
+            : _snapshotMiningSubtitles(controller, range.stillFrameAtMs),
         repo: ref.read(ankiRepositoryProvider),
       ),
     );
@@ -738,6 +746,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
       overrides: request.overrides,
       updateNoteId: noteId,
       frozenCurrentFrame: request.frame,
+      frozenStillOverlay: request.stillOverlay,
       detachedFromDialog: true,
     );
   }
@@ -782,6 +791,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
     void Function(String code)? onFailure,
     Future<void> Function()? writeFieldsMedia,
     Future<Uint8List?>? frozenCurrentFrame,
+    MiningStillOverlay? frozenStillOverlay,
     bool detachedFromDialog = false,
     bool awaitLocalLanding = true,
   }) async {
@@ -953,22 +963,29 @@ extension _VideoLookupMining on _VideoFushiPageState {
         ? Future<Uint8List?>.value(null)
         : frozenCurrentFrame ??
               advancedSession?.lookupFrame ??
-              controller.screenshot().catchError((
-                Object error,
-                StackTrace stack,
-              ) {
-                // 截图在入队时就启动，必须立刻接住异常；否则任务排队期间 Future 已失败会
-                // 成为 unhandled async error。GIF/字幕起点帧路径仍可继续，截图只作为对应
-                // 模式/兜底。
-                try {
-                  ErrorLogService.instance.log(
-                    'mineVideoCard.snapshotCurrentFrame',
-                    error,
-                    stack,
-                  );
-                } catch (_) {}
-                return null;
-              });
+              controller
+                  .screenshot(
+                    includePlayerSubtitles:
+                        _prefs.videoMiningScreenshotSubtitles,
+                  )
+                  .catchError((Object error, StackTrace stack) {
+                    // 截图在入队时就启动，必须立刻接住异常；否则任务排队期间 Future 已失败会
+                    // 成为 unhandled async error。GIF/字幕起点帧路径仍可继续，截图只作为对应
+                    // 模式/兜底。
+                    try {
+                      ErrorLogService.instance.log(
+                        'mineVideoCard.snapshotCurrentFrame',
+                        error,
+                        stack,
+                      );
+                    } catch (_) {}
+                    return null;
+                  });
+    final MiningStillOverlay? overlay = detachedFromDialog
+        ? frozenStillOverlay
+        : omitCover
+        ? null
+        : _snapshotMiningSubtitles(controller, stillFrameAtMs);
     // 反馈 OeS0m8tLHc：不陪等的制卡（后台 / 看完再制）失败时，弹窗早就关了、视频在播，
     // 结果卡上的「重试」是唯一的重来入口。用这一次冻结的全部输入（字段 / 区间 / 覆盖项 /
     // 点击当下那一帧）重跑；换集 / 换播放器后区间对不上现在的媒体，不重跑、说一声。
@@ -1003,6 +1020,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
                 onFailure: onFailure,
                 writeFieldsMedia: writeFieldsMedia,
                 frozenCurrentFrame: currentFrameSnapshot,
+                frozenStillOverlay: overlay,
                 detachedFromDialog: true,
                 awaitLocalLanding: awaitLocalLanding,
               ),
@@ -1214,6 +1232,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         seriesTitle: _playlistTitle,
         updateNoteId: updateNoteId,
         stillFallback: () => currentFrameSnapshot,
+        stillOverlay: overlay,
         // 高级制卡「不要音频 / 不要图片」（只对这一张卡）：引擎跳过对应抽取，两者都
         // 省略时出纯文本卡。
         omitAudio: omitAudio,
@@ -1576,6 +1595,7 @@ class _QueuedVideoOverwrite {
     required this.controller,
     required this.episodeScope,
     required this.frame,
+    required this.stillOverlay,
     required this.repo,
   });
 
@@ -1592,6 +1612,7 @@ class _QueuedVideoOverwrite {
 
   /// 排队时的查词画面（高级制卡锁帧或当时截图）；不要图片时 null。
   final Future<Uint8List?>? frame;
+  final MiningStillOverlay? stillOverlay;
 
   /// 排队时的 Anki 仓库：落地时页面可能已经关了，不经 `ref` 读。
   final BaseAnkiRepository repo;

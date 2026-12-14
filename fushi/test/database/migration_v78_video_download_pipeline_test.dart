@@ -3,12 +3,24 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/common.dart' show CommonDatabase;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 void main() {
   Future<FushiDatabase> openV77Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
       hostContext: DatabaseHostContext.forTests(migrateToVersion: 78),
       NativeDatabase.memory(
         setup: (CommonDatabase rawDb) {
+          seedV182Schema(rawDb);
+          for (final String table in <String>[
+            'video_download_job_files',
+            'video_download_job_subtitles',
+            'video_download_subscription_items',
+            'video_download_jobs',
+            'video_download_subscriptions',
+          ]) {
+            rawDb.execute('DROP TABLE $table');
+          }
           rawDb.execute('PRAGMA foreign_keys = ON');
           rawDb.execute('PRAGMA user_version = 77');
         },
@@ -26,7 +38,7 @@ void main() {
           (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
             'user_version',
           );
-      expect(version, db.schemaVersion, reason: '阶梯必须一路升到当前版');
+      expect(version, db.schemaVersion, reason: '阶梯应升到 v78');
 
       final Set<String> tables =
           (await db

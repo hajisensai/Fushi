@@ -127,8 +127,7 @@ public class ScreenCaptureRequestActivity extends Activity {
     static void onFlowFinished() {
         flowActive = false;
         FloatingBallService.setCaptureHidden(false);
-        // 没截到帧就结束（拒绝 / 出错 / 服务被停）时这是 Dart 唯一的回调；截到帧时
-        // ScreenOcrService 已经提前回调过，这里是 no-op。
+        // Flutter 球和系统球同一时刻恢复：只要流程锁还在，点击就无法开始新一次。
         FloatingBallChannel.notifyScreenOcrFinished();
     }
 
@@ -154,6 +153,7 @@ public class ScreenCaptureRequestActivity extends Activity {
         FloatingBallService.setCaptureHidden(true);
         MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
         if (mpm == null) {
+            reportCaptureFailure();
             finishFlow();
             return;
         }
@@ -170,6 +170,7 @@ public class ScreenCaptureRequestActivity extends Activity {
             startActivityForResult(consent, REQUEST_CAPTURE);
         } catch (RuntimeException e) {
             Log.w(TAG, "screen capture consent could not be shown", e);
+            reportCaptureFailure();
             finishFlow();
         }
     }
@@ -203,6 +204,7 @@ public class ScreenCaptureRequestActivity extends Activity {
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "ScreenOcrService could not be started", e);
+            reportCaptureFailure();
             finishFlow();
             return;
         }
@@ -216,6 +218,15 @@ public class ScreenCaptureRequestActivity extends Activity {
         // 没拿到结果就被销毁（系统回收、确认框被别的方式打断）：不收尾的话球会被永久藏住。
         if (ownsFlow && isFinishing()) finishFlow();
         super.onDestroy();
+    }
+
+    /** 启动链异常不能和用户手动取消共用静默出口。 */
+    private void reportCaptureFailure() {
+        String text = fromBundle(getIntent().getBundleExtra(EXTRA_LABELS))
+                .get(ScreenOcrService.LABEL_FAILED);
+        Toast.makeText(getApplicationContext(),
+                text == null || text.isEmpty() ? "Screen capture failed" : text,
+                Toast.LENGTH_SHORT).show();
     }
 
     private void finishFlow() {

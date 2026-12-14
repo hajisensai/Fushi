@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "摺疊原文",
   "popup_source_text_expand": "展開原文",
   "popup_wheel_speed": "彈窗滾輪速度",
-  "popup_wheel_speed_hint": "查詞彈窗的滑鼠滾輪滾動速度（瀏覽器擴展彈窗同樣生效）。"
+  "popup_wheel_speed_hint": "查詞彈窗的滑鼠滾輪滾動速度（瀏覽器擴展彈窗同樣生效）。",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

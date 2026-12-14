@@ -244,4 +244,15 @@ kFushiCardTemplateHistory = <FushiCardTemplateVersion>[
       '025560cecaa6c27e350a0b3384ae146b4b2e6326968cf40c5cd144657e014c55',
     ),
   ),
+  FushiCardTemplateVersion(
+    commit: 'worktree',
+    cssSha256:
+        '8247e9daf87fc62b1e2a369d061ef66b3ee8e32d251502188be2054222ab514c',
+    front: FushiCardSideSpec.markers(
+      '02aa6ce886f04ad68f9842fbb47745fc8c46903241096b1ef49b948795203390',
+    ),
+    back: FushiCardSideSpec.markers(
+      '025560cecaa6c27e350a0b3384ae146b4b2e6326968cf40c5cd144657e014c55',
+    ),
+  ),
 ];

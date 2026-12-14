@@ -54,6 +54,10 @@ void main() {
         ),
         isFalse,
       );
+      expect(
+        ttsFailureIsPerLine(const TtsFailure(TtsFailureCode.quotaExceeded)),
+        isFalse,
+      );
       expect(ttsFailureIsPerLine(const FileSystemException('x')), isFalse);
       expect(ttsFailureIsPerLine(StateError('bug')), isFalse);
     });

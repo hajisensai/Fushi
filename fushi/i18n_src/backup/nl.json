@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "De overschrijvende import heeft je bibliotheek vervangen. De bibliotheek, leesvoortgang en statistieken van vóór de import worden bewaard als momentopname ($size) tot $date en daarna automatisch verwijderd. Was het overschrijven een vergissing, herstel ze dan via $path; daar kun je de momentopname ook nu verwijderen om ruimte vrij te maken.",
   "backup_overwrite_snapshot_notice_open": "Bibliotheek herstellen openen",
   "backup_overwrite_snapshot_notice_title": "Vorige bibliotheek bewaard als momentopname",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Deze back-up vereist een nieuwere versie van de app (schema $version). Werk eerst bij.",
   "backup_srs_merge_confirm": "De herhaalgegevens van deze back-up komen uit een andere herhaalbibliotheek, of bevatten oude profiel-ID's of apparaten die deze bibliotheek nog niet kent. Samenvoegen voegt ze toe aan deze bibliotheek, en elk apparaat synchroniseert vanaf dan de samengevoegde bibliotheek. Ga alleen door als de back-up van jou is.",
   "backup_srs_merge_confirm_ok": "Ook herhaalgegevens samenvoegen",

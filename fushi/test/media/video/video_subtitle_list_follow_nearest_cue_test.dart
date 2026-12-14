@@ -215,6 +215,44 @@ void main() {
     });
   });
 
+  for (final bool follow in <bool>[false, true]) {
+    testWidgets('句间弱高亮与跟随开关独立，跳转后按新位置重算 follow=$follow', (
+      WidgetTester tester,
+    ) async {
+      final VideoPlayerController controller = VideoPlayerController();
+      addTearDown(controller.dispose);
+      controller.setCues(<AudioCue>[
+        _cue(0, 5000, 7000, 'first'),
+        _cue(1, 15000, 17000, 'second'),
+      ]);
+      controller.applyExternalPlaybackState(positionMs: 1000, playing: false);
+      await tester.pumpWidget(_wrap(_panel(controller, autoScroll: follow)));
+      Future<void> check(int ms, int active, int previous) async {
+        controller.applyExternalPlaybackState(positionMs: ms, playing: false);
+        await tester.pumpAndSettle();
+        final List<SubtitleTranscriptRow> rows = tester
+            .widgetList<SubtitleTranscriptRow>(
+              find.byType(SubtitleTranscriptRow),
+            )
+            .toList();
+        expect(rows, hasLength(2));
+        for (int i = 0; i < rows.length; i++) {
+          expect(rows[i].selected, i == active, reason: 'active @ $ms');
+          expect(rows[i].previous, i == previous, reason: 'previous @ $ms');
+        }
+        expect(controller.currentCueIndex, active);
+      }
+
+      await check(1000, -1, -1);
+      await check(5500, 0, -1);
+      await check(10000, -1, 0);
+      await check(15500, 1, -1);
+      await check(21000, -1, 1);
+      await check(11000, -1, 0);
+      await check(1000, -1, -1);
+    });
+  }
+
   group('面板行为（用户原始路径）', () {
     testWidgets('跟随开启：打开面板时播放头在静默段 → 定位到最近一行', (WidgetTester tester) async {
       final VideoPlayerController controller = VideoPlayerController();

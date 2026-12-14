@@ -160,8 +160,8 @@ private fun NowPlayingContent(
     val title = if (hide) kindLabel else np.title
     val subtitle = if (hide) "" else np.subtitle
     val media = WidgetMedia(np.kind, "", np.title, np.subtitle, 0f, np.cover)
-    val controls = controlsFor(context, snapshot, np, playing, live)
     val body: Action = openLink(context, np.link)
+    val controls = controlsFor(body, snapshot, np, playing, live)
 
     WidgetRoot(url = null, action = body) {
         if (size.height < 100.dp) {
@@ -254,7 +254,7 @@ private class Control(
  * is set, otherwise sentences).
  */
 private fun controlsFor(
-    context: Context,
+    openPlayer: Action,
     s: WidgetSnapshot,
     np: WidgetNowPlaying,
     playing: Boolean,
@@ -265,7 +265,7 @@ private fun controlsFor(
         if (live) {
             actionRunCallback<NowPlayingActionCallback>(actionParametersOf(CMD to cmd, LINK to np.link))
         } else {
-            openLink(context, np.link)
+            openPlayer
         }
 
     val play = Control(

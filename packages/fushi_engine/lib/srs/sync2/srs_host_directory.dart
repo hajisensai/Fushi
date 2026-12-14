@@ -64,6 +64,21 @@ Future<List<String>> srsHostProfilesOfDir(SrsCore core, String dir) {
   });
 }
 
+/// 配对系统已确认的同一批目录别名，在整份复习库上原子改名，不为每个 profile 单发命令。
+Future<void> srsRenameHostDirectories(
+  SrsCore core,
+  Map<String, String> locations,
+) {
+  final int address = core.address;
+  final String? libraryPath = core.libraryPath;
+  return runIsolateWithRoots<void>(() {
+    SrsCore.fromAddress(address, libraryPath: libraryPath).sync2(
+      SrsKernelOp.locationRename,
+      <String, Object?>{'locations': locations},
+    );
+  });
+}
+
 /// 互联目录的身份（客户端连 host、host 读自己的目录，同一块目录给同一个值）。
 String srsInterconnectDirectoryKey(String hostId) => 'interconnect:$hostId';
 

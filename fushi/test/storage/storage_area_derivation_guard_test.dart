@@ -1306,9 +1306,6 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   },
   'lib/src/media/music/analysis/music_audio_analysis_service.dart':
       <String, int>{'MusicAudioAnalysisService._pump（拼名 mana_…）': 1},
-  'lib/src/media/video/remote_video_subtitle_refetch.dart': <String, int>{
-    'refetchRemoteVideoSubtitle（表达式）': 1,
-  },
   'lib/src/media/video/video_graphic_subtitle_regions.dart': <String, int>{
     'FfmpegGraphicSubtitleRegionLoader._loadUncached（拼名）': 1,
   },

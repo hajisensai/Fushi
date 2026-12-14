@@ -4,12 +4,14 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v91（合集级字幕偏好）：`media_collections` 加 `subtitle_language`（系列级默认
 /// 字幕语言代码）与 `subtitle_release_group`（系列级偏好的字幕版本组键），镜像
 /// v52 `subtitle_delay_ms` 的「系列共享、nullable」结构。
 ///
 /// 本文件守三件事：
-///  1. **加列不许并进已发布的版本号**：从「真实的 v88 库」出发（当前 schema 建满
+///  1. **加列不许并进已发布的版本号**：从「真实的 v88 库」出发（v182 发版结构建满
 ///     → DROP 掉这两列 → user_version 写回 88），只有 88 这个起点能区分「列在
 ///     v88 段」和「列在 v91 段」——塞进 `from < 88` 的列对已写成 88 的库永远不会
 ///     执行，读路径静默读成 NULL、写路径撞 no such column（v88 那次事故同款）。
@@ -33,12 +35,9 @@ void main() {
     }
   });
 
-  /// 建一个真实的 v88 形状库：当前 schema 建满，再摘掉 v91 的两列并把版本写回 88。
+  /// 建一个真实的 v88 形状库：v182 发版结构建满，再摘掉 v91 的两列并把版本写回 88。
   Future<void> seedV88() async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      dbPath,
-      isMainProcess: false,
-    );
+    final FushiDatabase fresh = createV182Database(dbPath);
     // 存量行：系列级调过主轨（-450），迁移必须无损带过去。
     await fresh.customStatement(
       'INSERT INTO media_collections (name, created_at, subtitle_delay_ms) '

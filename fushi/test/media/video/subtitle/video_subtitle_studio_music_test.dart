@@ -1,5 +1,8 @@
 // 拍板台 niQk_Ns4OV：音乐歌词进通用字幕工作台（音乐工具集 + 对时结果逐行微调）。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart';
+import 'package:fushi_engine/media/video/subtitle/srt_writer.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
@@ -78,17 +81,66 @@ void main() {
     return calls;
   }
 
-  testWidgets('music toolset lists generate and plain-text sync only', (
+  testWidgets(
+    'music toolset offers the common editor, generation and plain-text sync',
+    (WidgetTester tester) async {
+      final List<String> calls = await pump(tester, syncPlainText: () async {});
+      expect(byKey('video-subtitle-studio-edit-export'), findsOneWidget);
+      expect(byKey('video-subtitle-studio-generate'), findsOneWidget);
+      expect(byKey('video-subtitle-studio-sync-plain'), findsOneWidget);
+      expect(byKey('video-subtitle-studio-split'), findsNothing);
+      expect(byKey('video-subtitle-studio-retime'), findsNothing);
+      expect(byKey('video-subtitle-studio-align'), findsNothing);
+      expect(calls, isEmpty);
+    },
+  );
+
+  testWidgets('music opens a frozen export draft in the shared editor', (
     WidgetTester tester,
   ) async {
-    final List<String> calls = await pump(tester, syncPlainText: () async {});
-    expect(byKey('video-subtitle-studio-generate'), findsOneWidget);
-    expect(byKey('video-subtitle-studio-sync-plain'), findsOneWidget);
-    expect(byKey('video-subtitle-studio-split'), findsNothing);
-    expect(byKey('video-subtitle-studio-retime'), findsNothing);
-    expect(byKey('video-subtitle-studio-align'), findsNothing);
-    expect(calls, isEmpty);
+    await pump(tester);
+    await tester.tap(byKey('video-subtitle-studio-edit-export'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SubtitleExportEditor), findsOneWidget);
+    expect(byKey('subtitle-export-line-0'), findsOneWidget);
+    expect(byKey('subtitle-export-line-1'), findsOneWidget);
   });
+
+  testWidgets(
+    'edit one simultaneous line, keep timing and draft after cancelled save',
+    (WidgetTester tester) async {
+      final List<String> exports = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SubtitleExportEditor(
+            lines: const <SrtBlock>[
+              (startMs: 100, endMs: 1200, text: 'old'),
+              (startMs: 100, endMs: 1200, text: 'old'),
+            ],
+            save: (BuildContext context, String text) async {
+              exports.add(text);
+              return false;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(byKey('subtitle-export-line-1'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText).last, 'new');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.dialog_ok));
+      await tester.pumpAndSettle();
+      await tester.tap(byKey('subtitle-export-save'));
+      await tester.pumpAndSettle();
+      expect(
+        exports.single,
+        '1\n00:00:00,100 --> 00:00:01,200\nold\n\n'
+        '2\n00:00:00,100 --> 00:00:01,200\nnew\n\n',
+      );
+      expect(find.text('new'), findsOneWidget);
+    },
+  );
 
   testWidgets('plain-text sync runs its action', (WidgetTester tester) async {
     int runs = 0;

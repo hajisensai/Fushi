@@ -1088,19 +1088,19 @@ class UpdateChecker {
       final HttpClient abortClient = client;
       cancellation.registerAbort(() => abortClient.close(force: true));
 
-      final File outFile = await _downloadAssetForInstall(
+      final DownloadedUpdate result = await _downloadAssetForInstall(
         client: client,
         asset: asset,
         version: version,
         updater: updater,
         customProxy: customProxy,
-        cancellation: cancellation,
+        session: session,
         onProgress: session.onProgress,
         onDiagnostics: session.onDiagnostics,
         onSourceNotice: session.onSourceNotice,
       );
 
-      session.status.value = t.update_installing;
+      session.beginInstall();
 
       // BUG-427/TODO-852: on Android API 26+ without install permission the
       // native installApk throws PlatformException(INSTALL_PERMISSION_REQUIRED)
@@ -1114,8 +1114,8 @@ class UpdateChecker {
         await _applyWithInstallRetry(
           context: context,
           updater: updater,
-          apkFile: outFile,
-          version: version,
+          apkFile: result.file,
+          version: result.target.version,
           overlayVisible: session.overlayVisible,
           status: session.status,
         );
@@ -1123,7 +1123,7 @@ class UpdateChecker {
         // Context torn down during download: fall back to a plain install
         // (no permission-retry UI possible without a live context). Any
         // PlatformException here surfaces through the catch below as before.
-        await updater.apply(outFile, version);
+        await updater.apply(result.file, result.target.version);
       }
     } on UpdateDownloadCancelledException {
       // 用户主动取消（TODO-738）：不是失败，不记错误日志、不弹「下载失败」。
@@ -1171,7 +1171,7 @@ class UpdateChecker {
         overlay: Overlay.of(context),
         onProgress: (_) {},
       );
-      session.status.value = t.update_installing;
+      session.beginInstall();
       await updater.restartIntoStagedUpdate(version);
     } on UpdateDownloadCancelledException {
       if (context.mounted) {
@@ -1194,13 +1194,13 @@ class UpdateChecker {
   /// 一个 asset 的实际下载 + 404 换 URL 重试 + 下载后 GC（UI 流与互联 host 远程更新
   /// 共用；反馈 Pp8XPyve0N 之前它是 [_runDownloadAndInstall] 里的闭包）。进度 / 诊断 /
   /// 来源降级通告经回调交给调用方，本函数不碰任何界面。
-  static Future<File> _downloadAssetForInstall({
+  static Future<DownloadedUpdate> _downloadAssetForInstall({
     required HttpClient client,
     required UpdateAsset asset,
     required String version,
     required PlatformUpdater updater,
     required String customProxy,
-    required UpdateDownloadCancellation cancellation,
+    required _UpdateDownloadSession session,
     required void Function(double value) onProgress,
     void Function(UpdateDownloadDiagnostics value)? onDiagnostics,
     void Function(String? notice)? onSourceNotice,
@@ -1209,10 +1209,14 @@ class UpdateChecker {
     // 一个 asset 的实际下载（多镜像回退 + 分片 + 续传 + 校验全在引擎里）。抽成闭包，
     // 以便 TODO-1123 的「下载 404 → 重取 manifest 换新 URL 单次重试」复用同一套
     // 进度/诊断/取消接线，而不复制下载参数。
-    Future<File> downloadAsset(UpdateAsset target) {
+    final UpdateDownloadCancellation cancellation = session.cancellation;
+    Future<File> downloadAsset(UpdateDownloadTarget target) {
+      cancellation.throwIfCancelled();
       // 候选计划一次算清：候选序 + 用户所选来源钉在哪个候选上（钉住的来源在分片
       // 计划里是最优偏好档，见 _updateSourcePreference）+ 所选来源是否根本不适用于本资产。
-      final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(target.url);
+      final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
+        target.asset.url,
+      );
       final String? notice = updateDownloadSourceUnavailableNotice(plan);
       onSourceNotice?.call(notice);
       if (notice != null) {
@@ -1222,13 +1226,13 @@ class UpdateChecker {
         );
       }
       return downloadUpdateAsset(
-        asset: target,
-        version: version,
+        asset: target.asset,
+        version: target.version,
         updatesDir: updatesDir,
         candidateUrls: plan.candidates,
         pinnedCandidateUrl: plan.pinnedUrl,
         openUrl: (Uri uri, Map<String, String> headers) =>
-            openUpdateHttpDownload(client, uri, headers, version),
+            openUpdateHttpDownload(client, uri, headers, target.version),
         onProgress: onProgress,
         onDiagnostics: (UpdateDownloadDiagnostics value) =>
             onDiagnostics?.call(value),
@@ -1259,12 +1263,12 @@ class UpdateChecker {
     // 解析出的 asset.url 可能在真正下载前被 CI 删掉 → 404。此时不再直接失败，而是重取一次
     // manifest（重走 selectAsset）拿到新 URL，与旧不同则用新 URL 单次重试。只重试一次，
     // 避免无限循环；重取仍 404 或拿不到新 URL 才把错误冒泡走原有失败路径。
-    final File outFile = await downloadAssetWithStaleRetry(
-      asset: asset,
+    final DownloadedUpdate result = await downloadAssetWithStaleRetry(
+      target: (version: version, asset: asset),
+      onReplacement: session.claimReplacement,
       download: downloadAsset,
       reResolveAsset: () => _reResolveDownloadAsset(
         client: client,
-        staleAsset: asset,
         version: version,
         updater: updater,
         customProxy: customProxy,
@@ -1275,10 +1279,11 @@ class UpdateChecker {
     // protect 刚下好的这个包（activeAssetFileName）——它正等安装 / handoff，绝不能被回收。
     // best-effort：GC 全程 try/catch 吞异常，失败绝不影响安装流程。
     await _cleanupOldApks(
-      version,
-      activeAssetFileName: updatePathLeafName(outFile.path),
+      result.target.version,
+      activeAssetFileName: updatePathLeafName(result.file.path),
     );
-    return outFile;
+    cancellation.throwIfCancelled();
+    return result;
   }
 
   /// 更新检查 / 下载用的出站 client（TODO-808：建连超时从 30s 压到 10s——死镜像 TCP
@@ -1288,7 +1293,7 @@ class UpdateChecker {
     ..connectionTimeout = const Duration(seconds: 10)
     ..idleTimeout = const Duration(seconds: 60);
 
-  /// **可测的下载编排（TODO-1123 / BUG-539）**：先用 [asset] 下载；若失败被
+  /// **可测的下载编排（TODO-1123 / BUG-539）**：先用 [target] 下载；若失败被
   /// [isStaleAssetDownloadFailure] 判为 404（rolling tag prune 竞态导致手里 URL 过期），
   /// 调 [reResolveAsset] 重取一次 manifest 拿到新 asset，仅当新 URL 与旧不同才用它**单次**
   /// 重试下载。非 404 失败、重取拿不到新 asset、或新 URL 与旧相同 → 原样冒泡原错误
@@ -1296,13 +1301,14 @@ class UpdateChecker {
   ///
   /// 用注入的 [download] / [reResolveAsset] 闭包承载 HTTP，纯逻辑可单测（无需真网络）。
   @visibleForTesting
-  static Future<File> downloadAssetWithStaleRetry({
-    required UpdateAsset asset,
-    required Future<File> Function(UpdateAsset asset) download,
-    required Future<UpdateAsset?> Function() reResolveAsset,
+  static Future<DownloadedUpdate> downloadAssetWithStaleRetry({
+    required UpdateDownloadTarget target,
+    required Future<File> Function(UpdateDownloadTarget target) download,
+    required Future<UpdateDownloadTarget?> Function() reResolveAsset,
+    void Function(UpdateDownloadTarget target)? onReplacement,
   }) async {
     try {
-      return await download(asset);
+      return (file: await download(target), target: target);
     } catch (error, stack) {
       if (!isStaleAssetDownloadFailure(error)) {
         Error.throwWithStackTrace(error, stack);
@@ -1310,14 +1316,15 @@ class UpdateChecker {
       debugPrint(
         '[Fushi] download asset 404 (stale manifest?); re-resolving manifest',
       );
-      final UpdateAsset? fresh = await reResolveAsset();
-      if (fresh == null || fresh.url == asset.url) {
+      final UpdateDownloadTarget? fresh = await reResolveAsset();
+      if (fresh == null || fresh.asset.url == target.asset.url) {
         // 重取拿不到新 asset，或 URL 未变（asset 真被删且 manifest 尚未更新）——
         // 无可重试的新目标，冒泡原始 404 走既有失败路径。
         Error.throwWithStackTrace(error, stack);
       }
       debugPrint('[Fushi] retrying download with re-resolved asset url');
-      return download(fresh);
+      onReplacement?.call(fresh);
+      return (file: await download(fresh), target: fresh);
     }
   }
 
@@ -1327,9 +1334,8 @@ class UpdateChecker {
   /// 通道由 [version] 推断（[channelForUpdateVersion]，下载路径不显式携带 channel）。重取
   /// 用同一个已配代理的 [client]（走 [_fetchReleasesForChannel] 的镜像 manifest 优先 + API
   /// 回退）。任何失败/无匹配 → 返 null（调用方据此冒泡原始 404）。
-  static Future<UpdateAsset?> _reResolveDownloadAsset({
+  static Future<UpdateDownloadTarget?> _reResolveDownloadAsset({
     required HttpClient client,
-    required UpdateAsset staleAsset,
     required String version,
     required PlatformUpdater updater,
     required String customProxy,
@@ -1338,7 +1344,7 @@ class UpdateChecker {
       final UpdateChannel channel = channelForUpdateVersion(version);
       final List<Map<String, dynamic>> releases =
           await _fetchReleasesForChannel(client, channel);
-      // BUG-846：重取仅为换同版本的新下载 URL；本机 seq 从下载目标 [version] 串自取
+      // BUG-846：重选可能推进到下一版本；本机 seq 从下载目标 [version] 串自取
       // （预发布串自带 seq；正式版无 buildNumber 上下文 → null → 同基保守，不影响换 URL）。
       final UpdateReleaseSelection? selection =
           await selectUpdateReleaseForCurrentPlatform(
@@ -1351,7 +1357,9 @@ class UpdateChecker {
             channel: channel,
             updater: updater,
           );
-      return selection?.asset;
+      final UpdateAsset? asset = selection?.asset;
+      if (selection == null || asset == null) return null;
+      return (version: selection.version, asset: asset);
     } catch (e, stack) {
       ErrorLogService.instance.log('UpdateChecker.reResolveAsset', e, stack);
       debugPrint('[Fushi] re-resolve download asset failed: $e');

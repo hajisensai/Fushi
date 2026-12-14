@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidenc
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_span_overlap.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
@@ -59,6 +60,7 @@ class VideoSubtitleStudioReference {
     required this.primaryLanguage,
     this.captureFrame,
     this.jumpToCue,
+    this.exportSourcePath,
     this.notice,
     this.noticeListenable,
   });
@@ -92,6 +94,9 @@ class VideoSubtitleStudioReference {
 
   /// 点对照表某句跳过去；null = 只读。
   final void Function(AudioCue cue)? jumpToCue;
+
+  /// 当前外挂字幕（缺省取媒体文件），仅用来预填另存为对话框。
+  final String? Function()? exportSourcePath;
 }
 
 /// 工具跑出来的一条提示（进度 / 结果 / 失败原因）。
@@ -1239,6 +1244,20 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
               action: a.alignEmbedded,
             ),
           ],
+          if (_ref.primaryCues().any(_studioReadable))
+            (
+              key: 'edit-export',
+              icon: FushiIcons.edit,
+              title: t.video_subtitle_studio_edit_export,
+              hint: t.video_subtitle_studio_export_hint,
+              action: () async {
+                await openSubtitleExportEditor(
+                  context: context,
+                  timeline: _ref.primaryCues(),
+                  sourcePath: _ref.exportSourcePath?.call(),
+                );
+              },
+            ),
         ];
     return <Widget>[
       for (int i = 0; i < tools.length; i++)

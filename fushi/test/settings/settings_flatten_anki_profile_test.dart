@@ -443,31 +443,23 @@ void main() {
       find.byType(AdaptiveSettingsSliderRow),
       findsNWidgets(Platform.isWindows ? 5 : 4),
     );
-    // 开关只有「句子音频跟随播放倍速」（PR #1537，与音频质量同组）、「句子音频跟随
-    // 播放音量」（反馈 d7mXlstcv9，同组）与「动图只播放一次」（反馈 ZxyIMK-C5V，与动图
-    // 格式同组）；通用设置的开关一个都不该出现在这个子页。
-    expect(find.byType(AdaptiveSettingsSwitchRow), findsNWidgets(3));
+    // 限定媒体页开关的完整集合，既不能漏项，也不允许通用设置混进来。
+    const List<String> mediaSwitches = <String>[
+      'Match sentence audio to playback volume',
+      'Match sentence audio to playback speed',
+      'Play animated images once',
+      'Include subtitles in video card screenshots',
+    ];
     expect(
-      find.widgetWithText(
-        AdaptiveSettingsSwitchRow,
-        'Match sentence audio to playback volume',
-      ),
-      findsOneWidget,
+      find.byType(AdaptiveSettingsSwitchRow),
+      findsNWidgets(mediaSwitches.length),
     );
-    expect(
-      find.widgetWithText(
-        AdaptiveSettingsSwitchRow,
-        'Match sentence audio to playback speed',
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.widgetWithText(
-        AdaptiveSettingsSwitchRow,
-        'Play animated images once',
-      ),
-      findsOneWidget,
-    );
+    for (final String label in mediaSwitches) {
+      expect(
+        find.widgetWithText(AdaptiveSettingsSwitchRow, label),
+        findsOneWidget,
+      );
+    }
   });
 
   testWidgets(

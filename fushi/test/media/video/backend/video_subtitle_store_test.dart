@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
@@ -131,7 +132,7 @@ RemoteVideoPlaybackBackend _remote(RemoteVideoClient client) =>
 const EpisodeProgressKey _key = EpisodeProgressKey('book', 2);
 final List<AudioCue> _cues = <AudioCue>[
   AudioCue()
-    ..bookKey = ''
+    ..bookKey = _key.uid
     ..chapterHref = ''
     ..sentenceIndex = 0
     ..textFragmentId = ''
@@ -170,7 +171,7 @@ void main() {
   });
 
   group('本机库书', () {
-    test('单视频：cue 与指针原子写；合集里的一集只写指针', () async {
+    test('单视频保存 cue，合集换源清旧 cue，都与指针原子写', () async {
       await LibraryVideoSubtitleStore(
         _deps(_Prefs()),
       ).savePrimary(_key, const SubtitleTrackEmbedded(1), cues: _cues);
@@ -179,8 +180,44 @@ void main() {
       ).savePrimary(_key, const SubtitleTrackEmbedded(1), cues: _cues);
       expect(_calls, <String>[
         'save book embedded:1 1',
-        'update book embedded:1',
+        'save book embedded:1 0',
       ]);
+    });
+
+    test('合集批量指派后删除、关闭或换轨，重开不再命中旧台词', () async {
+      final VideoBookRepository repo = VideoBookRepository(_db);
+      await _db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value(_key.uid),
+          title: const Value('Episode'),
+          videoPath: Value(rootRegistry.toStored('/episode.mkv')),
+        ),
+      );
+      final LibraryVideoSubtitleStore store = LibraryVideoSubtitleStore(
+        VideoSubtitleStoreDeps(
+          library: repo,
+          playbackSettings: _settings,
+          prefs: _Prefs(),
+          singleVideo: false,
+        ),
+      );
+      for (final SubtitleTrackRef? next in <SubtitleTrackRef?>[
+        null,
+        const SubtitleTrackOff(),
+        const SubtitleTrackEmbedded(1),
+      ]) {
+        await repo.saveSubtitleSelection(
+          bookUid: _key.uid,
+          subtitleSource: storedSubtitleSourceOf('/episode.srt'),
+          cues: _cues,
+        );
+        expect(await repo.loadCues(_key.uid), hasLength(1));
+        await store.savePrimary(_key, next);
+        final VideoBookRepository reopened = VideoBookRepository(_db);
+        final VideoBookRow row = (await reopened.getByBookUid(_key.uid))!;
+        expect(localSubtitleSourceText(row.subtitleSource), next?.persisted);
+        expect(await reopened.loadCues(_key.uid), isEmpty);
+      }
     });
 
     test('图形轨（replaceStoredCues）合集里的一集也清库里的 cue（BUG-3103）', () async {

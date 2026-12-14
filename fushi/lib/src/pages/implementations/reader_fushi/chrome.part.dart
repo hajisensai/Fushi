@@ -4437,16 +4437,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
   AudioCue? _audioCueAtCharOffset(int section, int offset) {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return null;
-    for (final AudioCue cue in ctrl.sentenceAudioCuesForSection(section)) {
-      final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
-        cue.textFragmentId,
-      );
-      if (frag == null) continue;
-      if (frag.normCharStart <= offset && frag.normCharEnd > offset) {
-        return cue;
-      }
-    }
-    return null;
+    return audioCueNearStudyOffset(
+      ctrl.sentenceAudioCuesForSection(section),
+      section: section,
+      studyOffset: StudyOffset(offset),
+      studyRangeOf: _studyRangeForAudioFragment,
+      requireCoverage: true,
+    );
   }
 
   /// 导航抽屉「书内搜索」命中后的跳转（从 [_buildQuickSettingsSheet] 的内联闭包抽出；

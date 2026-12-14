@@ -283,7 +283,7 @@ void main() {
         "fushiTestDirectory('app-documents')",
       );
       final int productionBranch = diagnosticsBody.indexOf(
-        '_resolveDiagnosticsDirectory()',
+        'return _diagnosticsDirectory.run();',
       );
       expect(testBranch, greaterThanOrEqualTo(0));
       expect(productionBranch, greaterThan(testBranch));

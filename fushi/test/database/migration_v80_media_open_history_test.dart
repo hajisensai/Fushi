@@ -4,6 +4,8 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v80 迁移（media_items → media_open_history）：19 列旧最近打开表收敛为
 /// 身份 (media_source, media_id) + opened_at + 进度两列 + snapshot JSON；
 /// 遗留 base64 图片原样进 snapshot；旧表 DROP。
@@ -14,6 +16,8 @@ void main() {
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
+          seedV182Schema(rawDb);
+          rawDb.execute('DROP TABLE media_open_history');
           rawDb.execute('''
 CREATE TABLE media_items (
   id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,

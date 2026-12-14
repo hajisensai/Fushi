@@ -190,6 +190,10 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
 
   /// 勾了「同类都按这个选」的组（[_Conflict.group] / 扣住删除的 `held/<kind>`）。
   final Set<String> _applySame = <String>{};
+  final Set<String> _selectedDeletes = <String>{};
+  Set<String> _pendingDeletes = const <String>{};
+  SrsDbStore? _loadedStore;
+  SrsEditUndo _lastDecision = SrsEditUndo.empty;
 
   /// 每组的条数（键同 [_applySame]），随数据载入一趟算好，build 只查表（BUG-4950）。
   Map<String, int> _sameCounts = const <String, int>{};
@@ -327,6 +331,16 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
         for (final SrsNoteCacheRow r in pending)
           _PendingNote(r, labels.of(SrsEntityKind.note, r.id)),
       ];
+      if (!identical(store, _loadedStore)) {
+        _selectedDeletes.clear();
+        _lastDecision = SrsEditUndo.empty;
+      }
+      _loadedStore = store;
+      _pendingDeletes = <String>{
+        for (final _PendingNote n in _pending)
+          if (n.deleteConflict) n.id,
+      };
+      _selectedDeletes.retainAll(_pendingDeletes);
       _held = held;
       _sameCounts = sameCounts;
       _duplicates = duplicates;
@@ -442,11 +456,14 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     final List<_HeldDelete> targets = _applySame.contains(group)
         ? _held.where((_HeldDelete h) => _heldGroup(h) == group).toList()
         : <_HeldDelete>[c];
+    int done = 0;
     for (final _HeldDelete h in targets) {
-      await store.sync2Resolve(h.id, delete: delete);
+      if (await store.resolveHeldIfPresent(h.id, delete: delete) != null) {
+        done++;
+      }
     }
     _applySame.remove(group);
-    _toastMany(targets.length);
+    _toastMany(done);
     _dropResolved(held: <String>{for (final _HeldDelete h in targets) h.id});
     return true;
   }
@@ -527,11 +544,13 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
       case _BulkAction.heldKeep:
       case _BulkAction.heldDelete:
         for (final _HeldDelete h in held) {
-          await store.sync2Resolve(
-            h.id,
-            delete: action == _BulkAction.heldDelete,
-          );
-          done++;
+          if (await store.resolveHeldIfPresent(
+                h.id,
+                delete: action == _BulkAction.heldDelete,
+              ) !=
+              null) {
+            done++;
+          }
         }
         _applySame.removeWhere((String g) => g.startsWith('held/'));
         _dropResolved(held: <String>{for (final _HeldDelete h in held) h.id});
@@ -557,10 +576,10 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
         ], choice.writer!);
       case _BulkAction.pendingDeleteKeep:
       case _BulkAction.pendingDeleteApply:
-        done = await srsResolveNoteDeleteConflicts(store, <String>[
-          for (final _PendingNote p in _pending)
-            if (p.deleteConflict) p.id,
-        ], delete: action == _BulkAction.pendingDeleteApply);
+        return _decidePending(
+          _pendingDeletes,
+          delete: action == _BulkAction.pendingDeleteApply,
+        );
     }
     FushiToast.show(
       msg: t.srs_conflict_resolved_many(n: done),
@@ -674,6 +693,108 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     return _bulkResolve(choice);
   }
 
+  Future<bool> _decidePending(Set<String> ids, {required bool delete}) async {
+    final SrsDbStore? store = await readSrsStore(ref);
+    if (store == null || !identical(store, _loadedStore)) return true;
+    final SrsEditUndo receipt = await srsDecidePendingDeletes(
+      store,
+      ids: ids,
+      delete: delete,
+    );
+    if (mounted) {
+      setState(() {
+        _selectedDeletes.clear();
+        if (receipt.isNotEmpty) _lastDecision = receipt;
+      });
+      FushiToast.show(
+        msg: t.srs_conflict_resolved_many(n: receipt.entityCount),
+        severity: ToastSeverity.success,
+      );
+    }
+    return true;
+  }
+
+  Future<bool> _undoDecision() async {
+    final SrsDbStore? store = await readSrsStore(ref);
+    if (store == null || !identical(store, _loadedStore)) return true;
+    final SrsEditUndoResult result = await store.revertEdits(_lastDecision);
+    if (mounted) {
+      setState(() => _lastDecision = SrsEditUndo.empty);
+      FushiToast.show(
+        msg: result.complete
+            ? t.srs_browse_undone
+            : t.srs_undo_kept_changed(n: result.kept.length),
+        severity: result.complete
+            ? ToastSeverity.success
+            : ToastSeverity.warning,
+      );
+    }
+    return true;
+  }
+
+  void _actOnSelection(bool delete) {
+    final Set<String> ids = _selectedDeletes.toSet();
+    if (ids.isEmpty) return;
+    _act('SrsConflicts.selected', () async {
+      if (delete) {
+        final bool ok = await showFushiConfirmDialog(
+          context: context,
+          title: t.srs_conflicts_bulk_confirm_title(n: ids.length),
+          message: t.srs_browse_delete_confirm(n: ids.length),
+          confirmLabel: t.srs_conflict_apply_delete,
+          icon: FushiIcons.delete,
+          destructive: true,
+        );
+        if (!ok || !mounted) return false;
+      }
+      return _decidePending(ids, delete: delete);
+    });
+  }
+
+  Widget _deleteSelection(FushiDesignTokens tokens) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      FushiCheckboxListTile(
+        key: const ValueKey<String>('srs-pending-select-all'),
+        value: _selectedDeletes.length == _pendingDeletes.length,
+        onChanged: _acting
+            ? null
+            : (bool? checked) => setState(() {
+                _selectedDeletes.clear();
+                if (checked == true) _selectedDeletes.addAll(_pendingDeletes);
+              }),
+        title: Text(
+          '${t.srs_browse_select_all} · ${t.srs_note_delete_conflict} (${_pendingDeletes.length})',
+        ),
+      ),
+      if (_selectedDeletes.isNotEmpty)
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: tokens.spacing.gap,
+          runSpacing: tokens.spacing.gap,
+          children: <Widget>[
+            Text(t.srs_browse_selected_count(n: _selectedDeletes.length)),
+            FushiPressScale(
+              child: FushiOutlinedButton.icon(
+                key: const ValueKey<String>('srs-pending-delete'),
+                onPressed: _acting ? null : () => _actOnSelection(true),
+                icon: const FushiIcon(FushiIcons.delete),
+                label: Text(t.srs_conflict_apply_delete),
+              ),
+            ),
+            FushiPressScale(
+              child: FushiFilledButton.tonalIcon(
+                key: const ValueKey<String>('srs-pending-keep'),
+                onPressed: _acting ? null : () => _actOnSelection(false),
+                icon: const FushiIcon(FushiIcons.check),
+                label: Text(t.srs_conflict_keep),
+              ),
+            ),
+          ],
+        ),
+    ],
+  );
+
   Future<void> _openNote(_PendingNote note) async {
     await srsPushPage<void>(context, (_) => SrsNoteEditorPage(noteId: note.id));
     if (mounted) await _reload();
@@ -700,26 +821,41 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
   @override
   Widget build(BuildContext context) {
     final bool masthead = shellRedesignActive(context);
-    final FushiToolbarItem? bulk = _bulkItem;
+    // 正文铺到页头底下。与批量操作共用页头动作，空列表或滚到末尾时也能撤销。
+    final List<FushiToolbarItem> actions = <FushiToolbarItem>[
+      if (_lastDecision.isNotEmpty)
+        FushiToolbarItem(
+          key: const ValueKey<String>('srs-pending-undo'),
+          icon: FushiIcons.undo,
+          label: t.undo,
+          tooltip:
+              '${t.undo} · ${t.srs_conflict_resolved_many(n: _lastDecision.entityCount)}',
+          onPressed: _acting
+              ? null
+              : () => _act('SrsConflicts.undoPending', _undoDecision),
+        ),
+      if (_selectedDeletes.isEmpty) ?_bulkItem,
+    ];
     return FushiPageScaffold(
       title: t.srs_conflicts_title,
       masthead: true,
-      header: _buildTopBar(context, bulk),
-      actions: masthead && bulk != null
-          ? <Widget>[
-              FushiIconButton(
-                key: bulk.key,
-                icon: bulk.icon,
-                tooltip: bulk.label,
-                onTap: bulk.onPressed,
-              ),
-            ]
-          : const <Widget>[],
+      header: _buildTopBar(context, actions),
+      actions: <Widget>[
+        if (masthead)
+          for (final FushiToolbarItem item in actions)
+            FushiIconButton(
+              key: item.key,
+              icon: item.icon,
+              tooltip: item.tooltip ?? item.label,
+              enabled: item.onPressed != null,
+              onTap: item.onPressed,
+            ),
+      ],
       body: Builder(builder: _buildBody),
     );
   }
 
-  Widget _buildTopBar(BuildContext context, FushiToolbarItem? bulk) {
+  Widget _buildTopBar(BuildContext context, List<FushiToolbarItem> actions) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
@@ -739,9 +875,7 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
               onPressed: () => unawaited(navigator.maybePop()),
             ),
         ],
-        actions: <List<FushiToolbarItem>>[
-          if (bulk != null) <FushiToolbarItem>[bulk],
-        ],
+        actions: <List<FushiToolbarItem>>[if (actions.isNotEmpty) actions],
       ),
     );
   }
@@ -843,6 +977,7 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
       ],
       if (_pending.isNotEmpty) ...<Widget>[
         FushiSectionTitle(t.srs_conflicts_pending_notes),
+        if (_pendingDeletes.isNotEmpty) _deleteSelection(tokens),
         for (int i = 0; i < _pending.length; i++)
           FushiPressScale(
             child: FushiGroupedListItem(
@@ -854,10 +989,27 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
                 () => _openNote(_pending[i]),
               ),
               child: FushiListItem(
-                leading: const FushiListLeadingIcon(
-                  FushiIcons.warning,
-                  tone: FushiCardTone.error,
-                ),
+                leading: _pending[i].deleteConflict
+                    ? FushiCheckbox(
+                        key: ValueKey<String>(
+                          'srs-pending-select-${_pending[i].id}',
+                        ),
+                        semanticLabel: _pending[i].label,
+                        value: _selectedDeletes.contains(_pending[i].id),
+                        onChanged: _acting
+                            ? null
+                            : (bool? checked) => setState(() {
+                                if (checked == true) {
+                                  _selectedDeletes.add(_pending[i].id);
+                                } else {
+                                  _selectedDeletes.remove(_pending[i].id);
+                                }
+                              }),
+                      )
+                    : const FushiListLeadingIcon(
+                        FushiIcons.warning,
+                        tone: FushiCardTone.error,
+                      ),
                 title: Text(_pending[i].label),
                 subtitle: Text(
                   _pending[i].deleteConflict

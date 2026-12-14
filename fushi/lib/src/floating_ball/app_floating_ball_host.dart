@@ -668,12 +668,12 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     final bool foreground = switch (state) {
       AppLifecycleState.resumed => true,
       AppLifecycleState.paused || AppLifecycleState.hidden => false,
-      // inactive（下拉通知栏、系统对话框）与 detached 不改变谁该露面。
+      // 自动恢复和权限重查仍只认 resumed。显隐独立由 _lifecycle 的可见性决定。
       _ => _foreground,
     };
     if (foreground == _foreground) {
-      // 桌面失焦 / 拿回焦点只在 resumed ↔ inactive 间切，「在前台」不变，但
-      // 应用外球让不让位按 resumed 判，要跟着变。
+      // 桌面失焦、Android 从后台回到可见但未获焦的窗口时，自动恢复条件
+      // 没变，系统球的让位条件却可能已经变了。
       _pushSystemBallYield();
       return;
     }
@@ -872,7 +872,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     inAppBallEnabled:
         (_prefs?.floatingBallInApp ?? true) && _inAppBallHasButtons,
     lifecycle: _lifecycle,
-    mobileForeground: _foreground,
     desktop: isDesktopSystemBallPlatform,
     inPictureInPicture: _inPictureInPicture,
   );
@@ -1795,13 +1794,15 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     await openFeedbackCenter(ctx);
   }
 
-  /// Android 截屏 OCR 截到帧（或放弃）：把藏起来的球放回来。
+  /// Android 截屏 OCR 流程已结束：原生释放流程锁后才把球放回来。
   void _onScreenOcrFinished() {
     if (mounted && _capturing) setState(() => _capturing = false);
   }
 
   Future<void> _screenOcr() async {
     if (Platform.isAndroid) {
+      // 退场动画期间也不能重复触发，第二次被原生拒绝会提前取消首次调用的隐藏态。
+      if (_capturing) return;
       // 原生只藏得了原生球：Flutter 球要自己藏，等 screenOcrFinished 再放回来。
       setState(() => _capturing = true);
       final bool started = await FloatingBallChannel.startScreenOcr(

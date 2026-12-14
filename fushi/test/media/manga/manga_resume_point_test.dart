@@ -33,13 +33,14 @@ void main() {
     String key, {
     required int updatedAt,
     int lastPage = 0,
+    int lastFraction = -1,
     int? pageCount = 20,
     int? readAt,
   }) => MangaChapterStateRow(
     bookUid: 'u',
     chapterKey: key,
     lastPage: lastPage,
-    lastFraction: -1,
+    lastFraction: lastFraction,
     pageCount: pageCount,
     readAt: readAt,
     updatedAt: updatedAt,
@@ -218,14 +219,59 @@ void main() {
   });
 
   group('一章从第几页开始', () {
+    test('直读 / 下载共用的落点保留首图和后续长图偏移，换页与重读不继承偏移', () {
+      for (final int page in <int>[0, 2]) {
+        final MangaChapterStateRow row = state(
+          '/c/1',
+          updatedAt: 1,
+          lastPage: page,
+          lastFraction: 650,
+        );
+        for (final MangaResumeTarget target in MangaResumeTarget.values) {
+          final MangaChapterStart start = resolveMangaChapterResumePoint(
+            row,
+            target: target,
+          );
+          expect(
+            clampMangaChapterStart(start, pageCount: 20, continuous: true),
+            (page: page, fraction: 0.65),
+          );
+          expect(
+            clampMangaChapterStart(start, pageCount: 20, continuous: false),
+            mangaPageStart(page),
+          );
+          if (page > 0) {
+            expect(
+              clampMangaChapterStart(start, pageCount: 1, continuous: true),
+              mangaPageStart(0),
+            );
+          }
+        }
+        final MangaChapterStateRow reread = state(
+          '/c/1',
+          updatedAt: 2,
+          lastPage: page,
+          lastFraction: 650,
+          readAt: 1,
+        );
+        expect(resolveMangaChapterResumePoint(reread), mangaPageStart(0));
+        expect(
+          resolveMangaChapterResumePoint(
+            reread,
+            target: MangaResumeTarget.lastPosition,
+          ),
+          (page: page, fraction: 0.65),
+        );
+      }
+    });
     test('没有进度 / 没翻过页：第 1 页', () {
       for (final MangaResumeTarget target in MangaResumeTarget.values) {
-        expect(resolveMangaChapterResumePoint(null, target: target), 0);
+        expect(resolveMangaChapterResumePoint(null, target: target).page, 0);
         expect(
           resolveMangaChapterResumePoint(
             state('/c/1', updatedAt: 1),
             target: target,
-          ),
+          ).page,
           0,
         );
       }
@@ -238,7 +284,7 @@ void main() {
         lastPage: 6,
       );
       for (final MangaResumeTarget target in MangaResumeTarget.values) {
-        expect(resolveMangaChapterResumePoint(partial, target: target), 6);
+        expect(resolveMangaChapterResumePoint(partial, target: target).page, 6);
       }
     });
 
@@ -253,14 +299,14 @@ void main() {
         resolveMangaChapterResumePoint(
           reread,
           target: MangaResumeTarget.furthestProgress,
-        ),
+        ).page,
         0,
       );
       expect(
         resolveMangaChapterResumePoint(
           reread,
           target: MangaResumeTarget.lastPosition,
-        ),
+        ).page,
         6,
       );
     });
@@ -273,7 +319,7 @@ void main() {
         readAt: 1,
       );
       for (final MangaResumeTarget target in MangaResumeTarget.values) {
-        expect(resolveMangaChapterResumePoint(done, target: target), 0);
+        expect(resolveMangaChapterResumePoint(done, target: target).page, 0);
       }
     });
   });

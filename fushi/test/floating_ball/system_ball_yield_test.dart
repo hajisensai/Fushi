@@ -9,13 +9,11 @@ void main() {
   bool yields({
     bool inApp = true,
     AppLifecycleState lifecycle = AppLifecycleState.resumed,
-    bool mobileForeground = true,
     bool desktop = false,
     bool pip = false,
   }) => floatingBallSystemBallYieldsToInApp(
     inAppBallEnabled: inApp,
     lifecycle: lifecycle,
-    mobileForeground: mobileForeground,
     desktop: desktop,
     inPictureInPicture: pip,
   );
@@ -30,34 +28,24 @@ void main() {
         );
       }
     });
-
-    test('Android 的「在前台」判定不参与桌面', () {
-      expect(
-        yields(
-          desktop: true,
-          lifecycle: AppLifecycleState.inactive,
-          mobileForeground: true,
-        ),
-        isFalse,
-      );
-    });
   });
 
-  group('Android：按宿主维持的「在前台」', () {
-    test('在前台让位、在后台露面', () {
-      expect(yields(), isTrue);
-      expect(yields(mobileForeground: false), isFalse);
+  group('Android：可见即让位', () {
+    test('窗口回到前台、焦点仍在 WebView 时不依赖后续 resumed', () {
+      final List<bool> visibility = <AppLifecycleState>[
+        AppLifecycleState.resumed,
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+      ].map((AppLifecycleState state) => yields(lifecycle: state)).toList();
+      expect(visibility, <bool>[true, true, false, false, false, true]);
     });
 
-    test('inactive（通知栏 / 系统对话框 / 分屏）沿用原判，不闪', () {
-      expect(
-        yields(lifecycle: AppLifecycleState.inactive, mobileForeground: true),
-        isTrue,
-      );
-      expect(
-        yields(lifecycle: AppLifecycleState.inactive, mobileForeground: false),
-        isFalse,
-      );
+    test('宿主重建时直接读当前状态，未关联可见窗口时不让位', () {
+      expect(yields(lifecycle: AppLifecycleState.inactive), isTrue);
+      expect(yields(lifecycle: AppLifecycleState.detached), isFalse);
     });
 
     test('画中画：Fushi 只剩小窗，露面', () {

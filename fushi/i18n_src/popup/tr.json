@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Kaynak metni daralt",
   "popup_source_text_expand": "Kaynak metni genişlet",
   "popup_wheel_speed": "Açılır pencere kaydırma hızı",
-  "popup_wheel_speed_hint": "Sözlük açılır penceresi için fare tekerleği kaydırma hızı (tarayıcı uzantısı için de geçerlidir)."
+  "popup_wheel_speed_hint": "Sözlük açılır penceresi için fare tekerleği kaydırma hızı (tarayıcı uzantısı için de geçerlidir).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

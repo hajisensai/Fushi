@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v173：本地 MV 自动匹配的两张缓存 `music_video_prints` / `music_video_match_checks`。
 /// 纯建表、幂等、无外键；声纹按文件版本（大小 + 修改时刻）失效。
 void main() {
@@ -26,9 +28,7 @@ void main() {
 
   test('v172 → v173 建表；重跑不报错不清数据；无外键', () async {
     final String path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE music_video_prints');
@@ -36,10 +36,7 @@ void main() {
     raw.execute('PRAGMA user_version = 172');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await migrated.putMusicVideoPrint(
       rootRegistry.toStored('/bd/00001.m2ts'),
       fileSizeBytes: 10,
@@ -59,7 +56,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     for (final String t in <String>[
       'music_video_prints',

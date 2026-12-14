@@ -75,15 +75,18 @@ void main() {
     // Guard against dead UI: opening a video must resolve the video binding.
     // (TODO-2936: the resolve+compare+switch tail is converged into
     // ProfileViewModel.enterWorkSession; the page delegates to it.)
-    expect(
-      src.contains('enterWorkSession(') &&
-          src.contains('mediaType: ProfileMediaKind.video'),
-      isTrue,
-      reason:
-          'video page must call enterWorkSession(mediaType: ProfileMediaKind'
-          '.video) so the media-type binding actually takes effect (else it '
-          'is dead UI)',
-    );
+    final String resolver = File(
+      'lib/src/profile/book_profile_context.dart',
+    ).readAsStringSync();
+    final String routes = File(
+      'lib/src/ops/ctl_profile_combo_routes.dart',
+    ).readAsStringSync();
+    expect(resolver, contains('mediaType: ProfileMediaKind.video'));
+    expect(routes, contains('resolveWorkProfileContext('));
+    expect(src, contains('videoProfileContext(video)'));
+    expect(src, contains('enterWorkSession('));
+    expect(src, contains('mediaType: profile.mediaType'));
+    expect(src, contains('languageTag: profile.languageTag'));
     expect(
       src.contains('_resolveAndApplyVideoProfile()'),
       isTrue,

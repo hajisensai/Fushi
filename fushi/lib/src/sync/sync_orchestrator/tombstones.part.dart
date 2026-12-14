@@ -211,6 +211,11 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
       present,
       peerToLocalBookKey: await _db.getPeerToLocalBookKeys(),
     );
+    // 旧版复核记录仅作迁移下限，新版不再推进这个标量。
+    final String reviewDimension = deletionReviewDimension(_scope);
+    final Map<String, int> reviewed = await _db.getSyncBaselinesForDimension(
+      reviewDimension,
+    );
     int baseline = await repo.getDeletionTombstonesBaselineMs(_scope);
     if (baseline > nextBaseline) baseline = nextBaseline;
 
@@ -224,6 +229,13 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
       if (c.direction != DeletionPropagationDirection.deleteLocal) continue;
       final int? at = remoteTombstones[c.mediaType]?[c.itemKey];
       if (at == null || at <= baseline) continue;
+      final String asset = deletionReviewAsset(c.mediaType, c.itemKey);
+      if ((reviewed[asset] ?? 0) >= at) continue;
+      report.deletionReviews.add((
+        dimension: reviewDimension,
+        asset: asset,
+        version: at,
+      ));
       report.deletionCandidates.add(c);
       report.noteDeletionHighWater(_scope, at);
     }
@@ -240,8 +252,9 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
   /// 备份的设备永远跳过这条、只连云的第三台设备再也收不到这次删除。
   ///
   /// 两类失败区别对待：
-  /// * **异常**（网络 / host 5xx）→ 不推进基线，下轮整批重试。这类失败通常是整体性的
-  ///   （断网），整批重试正是想要的；DELETE 端点幂等，重推已成功的无害。
+  /// * **异常**（网络 / host 5xx）→ 不推进整批基线，逐项回执跳过成功项。
+  ///   请求未拿到回包时沿用同一个操作 ID 和第一次发出时的 host 时钟上限。
+  ///   旧 host 不支持回执，不确定是否成功时不能自动重删。
   /// * **host 不支持**（视频 DELETE 端点 404/405）→ 经 [_notePeerGapLive] 记一条（每轮
   ///   至多一条：对端版本过旧 / 对端不支持，拍板 other-sync-peer-version-errors）但
   ///   **不**阻塞基线。能力缺失不是暂时性故障，为它永久卡住基线会让书 / 有声书的
@@ -260,6 +273,8 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
     final List<SyncDeletionTombstoneRow> rows = await _db
         .getSyncDeletionTombstones();
     bool retryable = false;
+    InterconnectHostPin? pin;
+    int? clock;
     for (final SyncDeletionTombstoneRow row in rows) {
       // 窗口两端都要卡：晚于 nextBaseline 的（本地时钟超前写出的未来戳）留到下轮，
       // 否则推进基线会把它一并盖掉、这条删除就此蒸发。
@@ -269,11 +284,46 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
       if (kind == null) continue;
       if (!_hasInterconnectDeletionChannel(kind)) continue;
       try {
-        final bool supported = await _pushOneDeletionLive(
-          backend,
-          kind,
-          row.itemKey,
+        final InterconnectHostPin target = pin ??=
+            (await backend.liveHostScope()).pin;
+        final String dimension = remoteScopedKey(
+          'deletion.sent',
+          target.tag ?? 'legacy',
         );
+        final String operationId = sha1
+            .convert(
+              utf8.encode(
+                jsonEncode(<Object>[
+                  deviceId,
+                  row.mediaType,
+                  row.itemKey,
+                  row.deletedAt,
+                ]),
+              ),
+            )
+            .toString();
+        final int receipt =
+            await _db.getSyncBaseline(operationId, dimension) ?? 0;
+        if (receipt == row.deletedAt) continue;
+
+        // 先落待确认记录再发，崩溃或回包丢失也保留原操作代次。负数为首次发送
+        // 的 host 时钟上限，-1 表示老 host 没有回执，不能安全重放。
+        clock ??= await backend.deletionReceiptClock(target) ?? 1;
+        if (receipt == -1 || (receipt < 0 && clock == 1)) {
+          throw SyncBackendError(
+            'Previous delete unconfirmed on a host without deletion receipts',
+          );
+        }
+        final int cutoff = receipt < 0 ? -receipt : clock;
+        if (receipt == 0) {
+          await _db.setSyncBaseline(operationId, dimension, -cutoff);
+        }
+        final bool supported = await backend.dispatchPeerDeletion(
+          target,
+          cutoff == 1 ? null : PeerDeleteOperation(operationId, cutoff),
+          () => _pushOneDeletionLive(backend, kind, row.itemKey),
+        );
+        await _db.setSyncBaseline(operationId, dimension, row.deletedAt);
         // 只有视频会报「不支持」（[_pushOneDeletionLive]）。
         if (!supported) {
           await _notePeerGapLive(

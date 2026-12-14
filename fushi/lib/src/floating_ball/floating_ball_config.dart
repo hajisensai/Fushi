@@ -48,10 +48,8 @@ bool linuxSessionIsX11(Map<String, String> environment) {
 ///  - 「在前台」按平台分：
 ///    - 桌面（[desktop]）只认 [AppLifecycleState.resumed]：主窗失焦只到
 ///      inactive，那时用户在用别的程序，正是应用外球该露面的时候。
-///    - Android 认 [mobileForeground]（宿主按 resumed → true、paused / hidden →
-///      false、inactive / detached 维持原判算出的「在前台」）：下拉通知栏、系统
-///      对话框只到 inactive，不该让球闪一下。分屏多窗口时 Fushi 那一格是
-///      resumed，仍算前台、球照样让位（应用内球就在那一格里）。
+///    - Android 以窗口可见为准。inactive 仍能看到应用内球，可能是系统对话框、
+///      分屏，或主窗回来后焦点留在 WebView。不能沿用后台那一次的判定。
 ///    - Android 画中画（[inPictureInPicture]）一律不让位：Fushi 只剩一个小窗，
 ///      用户在用别的应用。
 ///
@@ -60,14 +58,18 @@ bool linuxSessionIsX11(Map<String, String> environment) {
 bool floatingBallSystemBallYieldsToInApp({
   required bool inAppBallEnabled,
   required AppLifecycleState lifecycle,
-  required bool mobileForeground,
   required bool desktop,
   required bool inPictureInPicture,
 }) {
   if (!inAppBallEnabled) return false;
   if (desktop) return lifecycle == AppLifecycleState.resumed;
   if (inPictureInPicture) return false;
-  return mobileForeground;
+  return switch (lifecycle) {
+    AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+    AppLifecycleState.hidden ||
+    AppLifecycleState.paused ||
+    AppLifecycleState.detached => false,
+  };
 }
 
 /// 悬浮球所处的场景：应用内按当前页面的语料分，应用外是 Android 系统球。

@@ -4,7 +4,9 @@
 /// `InterconnectSyncBackend.connectedHostIdentity` 那个值）作键落库的状态，都在
 /// [kHostKeyedStates] 里登记一项。app 启动时（`SyncRepository.settleHostKeys`）与
 /// 配对列表每次写入时，`SyncRepository` 按 [hostKeyMerges] 算出的归并（别名 → 规范键、前任键 → 现键、
-/// 凭据作用域基线槽 → hostId 槽）在**同一个库事务**里逐项执行 [mergeHostKeyedState]：
+/// 凭据作用域基线槽 → hostId 槽）在同一主库事务里逐项执行 [mergeHostKeyedState]，
+/// 同一事务里把复习库那一半记成持久待办（[kHostKeyAfterCommitPendingPrefKey]），提交后由
+/// [runPendingHostKeyAfterCommit] 交给复习库、做完才摘掉：
 /// 升级前就按旧口径（每条地址各自的伪 id）落库的键、学到 / 认领到真实 hostId 时换掉的
 /// 键都并进规范键，读侧只认规范键，不留读时归一的第二套口径。不自造 id。
 ///
@@ -22,6 +24,7 @@
 /// `sync_repository.dart` import 它，闭包里不许长出 app 上层。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -49,9 +52,8 @@ enum HostKeyedStateHandling {
   /// 探测 / 重新下载，没有要搬的。
   transient,
 
-  /// 落在配对列表所在库之外、此处够不到的存储；[HostKeyedState.note] 写明
-  /// 登记的 BUG 与根本方案。
-  pending,
+  /// 独立存储，配对列表的归并事务提交后按同一批键归并。
+  afterCommit,
 }
 
 /// [kHostKeyedStates] 的一项。
@@ -61,15 +63,21 @@ final class HostKeyedState {
     required Future<void> Function(FushiDatabase db, HostKeyMerge merge)
     this.merge,
   }) : handling = HostKeyedStateHandling.merged,
+       afterCommit = null,
        note = null;
 
   const HostKeyedState.transient(this.name, {required String this.note})
     : handling = HostKeyedStateHandling.transient,
-      merge = null;
+      merge = null,
+      afterCommit = null;
 
-  const HostKeyedState.pending(this.name, {required String this.note})
-    : handling = HostKeyedStateHandling.pending,
-      merge = null;
+  const HostKeyedState.afterCommit(
+    this.name, {
+    required Future<bool> Function(FushiDatabase, Map<String, String>)
+    this.afterCommit,
+  }) : handling = HostKeyedStateHandling.afterCommit,
+       merge = null,
+       note = null;
 
   /// 守卫表里引用的名字。
   final String name;
@@ -79,7 +87,13 @@ final class HostKeyedState {
   /// [HostKeyedStateHandling.merged] 的搬键实现（在调用方的库事务里跑，不自开事务）。
   final Future<void> Function(FushiDatabase db, HostKeyMerge merge)? merge;
 
-  /// transient 的理由 / pending 的 BUG 编号与根本方案。
+  /// [HostKeyedStateHandling.afterCommit] 的执行器：收「旧 host 键 → 新 host 键」的
+  /// 完整映射（多次归并已复合好，见 [kHostKeyAfterCommitPendingPrefKey]）。返回 true =
+  /// 这批已在独立存储里做完；返回 false = 本进程没装配执行方（辅助进程、测试的内存库），
+  /// 待办原样留着等装配了执行方的进程消费。执行失败直接抛，待办同样留着。
+  final Future<bool> Function(FushiDatabase, Map<String, String>)? afterCommit;
+
+  /// transient 的理由。
   final String? note;
 }
 
@@ -110,13 +124,9 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
   HostKeyedState.merged('hiddenRemoteBooks', merge: _mergeHiddenRemoteBooks),
   HostKeyedState.merged('audiobookRevisions', merge: _mergeAudiobookRevisions),
   HostKeyedState.merged('srsLocationPrefs', merge: _mergeSrsLocationPrefs),
-  HostKeyedState.pending(
+  HostKeyedState.afterCommit(
     'srsSyncDirectory',
-    note:
-        'BUG-5720：复习库同步目录键 `interconnect:<HostIdentity.key>` 在 Rust SRS '
-        'store（内核的位置表）里的位置 / 绑定，不在配对列表所在的库事务内；根本方案是'
-        '给内核加「目录键改名」命令，由归并事务提交后调用（要重编五端原生库）。同一位置'
-        '身份在 app 库里的设备本地偏好（关掉的位置、加密密钥）是 srsLocationPrefs，已归并。',
+    afterCommit: _renameSrsDirectories,
   ),
   HostKeyedState.transient(
     'sessionIdentity',
@@ -127,6 +137,150 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
     note: '视频遥控封面磁盘缓存的命名空间：键变了只是重新下载封面。',
   ),
 ];
+
+/// 复习库的持有者随数据库会话更换；不同入口临时构造的 SyncRepository 用同一个写口。
+/// 只在主进程装配，测试的内存主库不必为此打开原生复习库。
+typedef SrsDirectoryRenamer =
+    Future<void> Function(Map<String, String> locations);
+
+final Expando<SrsDirectoryRenamer> _renamers = Expando<SrsDirectoryRenamer>();
+
+void bindSrsDirectoryRenamer(FushiDatabase db, SrsDirectoryRenamer rename) {
+  _renamers[db] = rename;
+}
+
+/// 没装配改名器 = 这个进程不负责复习库（辅助进程 / 内存库）：返回 false，待办留给主进程。
+Future<bool> _renameSrsDirectories(
+  FushiDatabase db,
+  Map<String, String> keyRenames,
+) async {
+  final SrsDirectoryRenamer? rename = _renamers[db];
+  if (rename == null) return false;
+  final Map<String, String> locations = <String, String>{};
+  for (final MapEntry<String, String> e in keyRenames.entries) {
+    final List<String> from = srsInterconnectLocationIds(e.key);
+    final List<String> into = srsInterconnectLocationIds(e.value);
+    for (int i = 0; i < from.length; i++) {
+      locations[from[i]] = into[i];
+    }
+  }
+  if (locations.isNotEmpty) await rename(locations);
+  return true;
+}
+
+/// 偏好 `host_key_after_commit_pending`：主库已提交、独立存储（[HostKeyedStateHandling.afterCommit]）
+/// 还没跟上的键归并待办。JSON：状态名 → { 旧 host 键 → 新 host 键 }。
+///
+/// 与配对列表、主库里的搬键写在**同一个事务**里（[mergeHostKeyedState]），所以「主库换了键、
+/// 独立存储还在旧键下」这件事本身是持久化的：提交后的执行（[runPendingHostKeyAfterCommit]）
+/// 失败、或本进程根本没有执行方，待办都留着，下一次写口 / 启动时重放，不靠配对行上的
+/// 标记反推（那只覆盖得到地址别名，前任 hostId、凭据作用域槽这类归并推不回来）。
+const String kHostKeyAfterCommitPendingPrefKey =
+    'host_key_after_commit_pending';
+
+/// 把 [incoming] 复合进 [pending]：已有 a→b、新来 b→c 时 a 直接指向 c；自指的项丢掉。
+Map<String, String> composeHostKeyRenames(
+  Map<String, String> pending,
+  Map<String, String> incoming,
+) {
+  final Map<String, String> out = <String, String>{
+    for (final MapEntry<String, String> e in pending.entries)
+      e.key: incoming[e.value] ?? e.value,
+    ...incoming,
+  };
+  out.removeWhere((String from, String into) => from == into);
+  return out;
+}
+
+Future<Map<String, Map<String, String>>> _readAfterCommitPending(
+  FushiDatabase db,
+) async {
+  final Map<String, Object?>? raw = _decodeObject(
+    await db.getPrefTyped<String>(kHostKeyAfterCommitPendingPrefKey, ''),
+  );
+  if (raw == null) {
+    // 待办本身是本机自己写的；读不出来说明库损坏，不能当作「没有待办」静默清空。
+    throw const FormatException(
+      'host_key_after_commit_pending is not a JSON object',
+    );
+  }
+  return <String, Map<String, String>>{
+    for (final MapEntry<String, Object?> e in raw.entries)
+      if (e.value is Map)
+        e.key: <String, String>{
+          for (final MapEntry<Object?, Object?> r
+              in (e.value! as Map<Object?, Object?>).entries)
+            if (r.key is String && r.value is String)
+              r.key! as String: r.value! as String,
+        },
+  };
+}
+
+Future<void> _writeAfterCommitPending(
+  FushiDatabase db,
+  Map<String, Map<String, String>> pending,
+) async {
+  pending.removeWhere((String _, Map<String, String> m) => m.isEmpty);
+  await db.setPrefTyped<String>(
+    kHostKeyAfterCommitPendingPrefKey,
+    pending.isEmpty ? '' : jsonEncode(pending),
+  );
+}
+
+/// 每个库一条串行链：同一库上的两次重放不并发执行同一批改名，A→B、B→C 也不会颠倒。
+final Expando<Future<void>> _afterCommitTails = Expando<Future<void>>();
+
+/// 把主库里登记的提交后待办交给各独立存储执行；做完的那几项（按值比对，期间又追加 / 复合
+/// 过的不动）在一个新事务里摘掉。没有执行方的状态原样留着。某个执行方抛错时其余状态照常
+/// 尝试，最后把第一个错误抛给调用方（待办都还在）。
+///
+/// 由配对写口提交后、启动归并（[SyncRepository.settleHostKeys]）调用；不能在主库事务里调用。
+Future<void> runPendingHostKeyAfterCommit(FushiDatabase db) {
+  final Future<void> previous = _afterCommitTails[db] ?? Future<void>.value();
+  final Future<void> run = previous
+      .catchError((Object _) {})
+      .then((_) => _runPendingHostKeyAfterCommit(db));
+  _afterCommitTails[db] = run;
+  return run;
+}
+
+Future<void> _runPendingHostKeyAfterCommit(FushiDatabase db) async {
+  final Map<String, Map<String, String>> pending =
+      await _readAfterCommitPending(db);
+  if (pending.isEmpty) return;
+  Object? firstError;
+  StackTrace? firstStack;
+  final Map<String, Map<String, String>> done = <String, Map<String, String>>{};
+  for (final HostKeyedState state in kHostKeyedStates) {
+    final Map<String, String>? renames = pending[state.name];
+    if (renames == null || renames.isEmpty || state.afterCommit == null) {
+      continue;
+    }
+    try {
+      if (await state.afterCommit!(db, renames)) done[state.name] = renames;
+    } catch (e, stack) {
+      firstError ??= e;
+      firstStack ??= stack;
+    }
+  }
+  if (done.isNotEmpty) {
+    await db.transaction<void>(() async {
+      final Map<String, Map<String, String>> now =
+          await _readAfterCommitPending(db);
+      for (final MapEntry<String, Map<String, String>> d in done.entries) {
+        final Map<String, String>? left = now[d.key];
+        if (left == null) continue;
+        d.value.forEach((String from, String into) {
+          if (left[from] == into) left.remove(from);
+        });
+      }
+      await _writeAfterCommitPending(db, now);
+    });
+  }
+  if (firstError != null) {
+    Error.throwWithStackTrace(firstError, firstStack!);
+  }
+}
 
 /// 把 [merges] 逐项、逐个登记状态执行完。必须在调用方的库事务里调用（见库注释）；
 /// 任何一步抛错整个事务回滚，下次启动 / 写入重来。幂等：旧键名下没有行时是空操作。
@@ -141,6 +295,22 @@ Future<void> mergeHostKeyedState(
       if (run != null) await run(db, merge);
     }
   }
+  // 独立存储的那一半在提交后做：待办与上面的搬键同一事务落盘。
+  final Map<String, String> renames = <String, String>{
+    for (final HostKeyMerge merge in merges)
+      for (final String from in merge.keys) from: merge.into.key,
+  };
+  if (renames.isEmpty) return;
+  final Map<String, Map<String, String>> pending =
+      await _readAfterCommitPending(db);
+  for (final HostKeyedState state in kHostKeyedStates) {
+    if (state.handling != HostKeyedStateHandling.afterCommit) continue;
+    pending[state.name] = composeHostKeyRenames(
+      pending[state.name] ?? const <String, String>{},
+      renames,
+    );
+  }
+  await _writeAfterCommitPending(db, pending);
 }
 
 Future<void> _mergeRemoteDictionaryMetadata(

@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
 
+import 'package:fushi/src/models/dictionary_install.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
@@ -1010,15 +1013,103 @@ class DictionaryRepository {
     }
   }
 
+  /// 词典安装日志恢复失败的原因；null = 没有待处理的恢复。管理页据它显示错误与重试入口，
+  /// 新的安装在它清掉之前一律拒绝（[DictionaryInstallRecoveryPending] 带着这个原因）。
+  final ValueNotifier<Object?> installRecoveryFailure = ValueNotifier<Object?>(
+    null,
+  );
+
+  /// 启动时只由主进程在首次装载引擎前调用，辅助弹窗不能回滚主进程在途的导入。
+  ///
+  /// 恢复失败（日志损坏、暂存目录被删、回滚改名时文件被占用）收在词典子系统内部：
+  /// 日志原样保留，失败登记到 [installRecoveryFailure]，引擎照常按 DB 现状装载，应用
+  /// 初始化不受影响；之后由管理页的重试（[retryDictionaryInstallRecovery]）或下一次
+  /// 安装前的重试收尾。程序错误（[Error]）照常上抛。
+  Future<void> recoverDictionaryInstall(Directory root) =>
+      _writeMetadata(() => _recoverDictionaryInstall(root));
+
+  /// 管理页「重试」：引擎已装着词典，恢复要改名目录，先放开映射。
+  Future<void> retryDictionaryInstallRecovery(Directory root) => _writeMetadata(
+    () => withDictionaryMappingsReleased<void>(() async {
+      try {
+        await _recoverDictionaryInstall(root);
+      } finally {
+        rebuildEngine();
+      }
+    }),
+  );
+
+  Future<void> _recoverDictionaryInstall(Directory root) async {
+    try {
+      await DictionaryInstall.recover(root, (String name) {
+        for (final Dictionary d in _dictionariesCache) {
+          if (d.name == name) return d.metadata[DictionaryInstall.stampKey];
+        }
+        return null;
+      });
+      installRecoveryFailure.value = null;
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log('DictionaryInstall.recover', error, stack);
+      installRecoveryFailure.value = error;
+    }
+  }
+
+  /// 文件切换和元数据写入占同一条队列。先释放映射但不删行，DB 成功
+  /// 才切换缓存。失败时即使从未提交元数据也要重新装回引擎。
+  Future<void> installDictionary({
+    required Directory root,
+    required Dictionary dictionary,
+    required String? previous,
+    required Future<void> Function(Directory destination) publish,
+  }) => _writeMetadata(() async {
+    final Dictionary snapshot = _copyDictionary(dictionary);
+    await withDictionaryMappingsReleased<void>(() async {
+      bool committed = false;
+      try {
+        // 上次恢复失败：先在同一条写队列里再试一次，仍不行就带着原因拒绝这次安装。
+        if (installRecoveryFailure.value != null) {
+          await _recoverDictionaryInstall(root);
+          final Object? failure = installRecoveryFailure.value;
+          if (failure != null) throw DictionaryInstallRecoveryPending(failure);
+        }
+        final DictionaryInstall plan = await DictionaryInstall.prepare(
+          root,
+          snapshot.name,
+          previous,
+        );
+        snapshot.metadata[DictionaryInstall.stampKey] = plan.stamp;
+        try {
+          await plan.saveOriginals();
+          await publish(plan.destination);
+          await _commitDictionaries(
+            <Dictionary>[snapshot],
+            replacing: previous,
+            onCommitted: () => committed = true,
+          );
+        } finally {
+          await plan.finish(committed: committed);
+        }
+      } finally {
+        // 创建日志本身也可能因磁盘满失败，此时同样需要重新装载。
+        if (!committed) rebuildEngine();
+      }
+    });
+  });
+
   /// 元数据的唯一提交点：本机词典整行 upsert、服务器词典只写配置拥有的两列
   /// （[remote]），**同一个事务**——管理页一次混排重编号要么两张表一起落，要么都不落。
   /// 服务器词典不在本机引擎里：只有本机词典变了才重载引擎、清查词缓存。
   Future<void> _commitDictionaries(
     List<Dictionary> dictionaries, {
     List<RemoteDictionary> remote = const <RemoteDictionary>[],
+    String? replacing,
+    VoidCallback? onCommitted,
   }) async {
     if (dictionaries.isEmpty && remote.isEmpty) return;
     await _db.transaction(() async {
+      if (replacing != null && replacing != dictionaries.single.name) {
+        await _db.deleteDictionaryMeta(replacing);
+      }
       for (final Dictionary dictionary in dictionaries) {
         await _db.upsertDictionaryMeta(_dictionaryToCompanion(dictionary));
       }
@@ -1037,6 +1128,10 @@ class DictionaryRepository {
         }
       }
     });
+    onCommitted?.call();
+    if (replacing != null) {
+      _dictionariesCache.removeWhere((Dictionary d) => d.name == replacing);
+    }
     if (remote.isNotEmpty) _publishRemoteDictionaries(remote);
     if (dictionaries.isNotEmpty) {
       _publishDictionaries(dictionaries);

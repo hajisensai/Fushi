@@ -110,6 +110,7 @@ void main() {
     expect(enqueue, greaterThan(0));
     for (final String needle in <String>[
       'advancedSession?.lookupFrame',
+      '_snapshotMiningSubtitles(controller, stillFrameAtMs)',
       'resolveVideoMiningImageMode(',
       'advancedSession?.takeSnapshotCovering(',
     ]) {
@@ -120,6 +121,13 @@ void main() {
     final String compact = compactCode(maskComments(body));
     expect(compact, contains('omitAudio:omitAudio,'));
     expect(compact, contains('omitCover:omitCover,'));
+    expect(compact, contains('stillOverlay:overlay,'));
+    expect(
+      compact,
+      contains(
+        'controller.screenshot(includePlayerSubtitles:_prefs.videoMiningScreenshotSubtitles',
+      ),
+    );
     // 不要图片时不启动现场截图。
     expect(compact, contains('forceSubtitleStart||omitCover'));
     // 不再直接读设置值当图片方式（覆盖项会被绕开）。
@@ -129,15 +137,35 @@ void main() {
     );
   });
 
+  test('视频制卡静图仅在开启截图字幕时冻结并叠加相应帧的字幕', () {
+    final String snapshot = compactCode(
+      maskComments(
+        methodBody(src, 'MiningStillOverlay? _snapshotMiningSubtitles('),
+      ),
+    );
+    expect(
+      snapshot,
+      contains('if(!_prefs.videoMiningScreenshotSubtitles)returnnull;'),
+    );
+    expect(
+      snapshot,
+      contains(
+        '_composeSubtitleFrame(bytes,currentFrame?current:anchor,renderer,',
+      ),
+    );
+  });
+
   test('对话框打开时在任何 await 之前锁住查词画面', () {
     final String body = methodBody(
       src,
       'Future<AdvancedMiningSections> _buildAdvancedMiningSectionsImpl(',
     );
-    _expectBeforeFirstAwait(
-      body,
-      'controller.screenshot()',
-      '锁帧必须在任何试听之前（同步前缀里）启动',
+    _expectBeforeFirstAwait(body, '.screenshot(', '锁帧必须在任何试听之前（同步前缀里）启动');
+    expect(
+      compactCode(maskComments(body)),
+      contains(
+        'controller.screenshot(includePlayerSubtitles:_prefs.videoMiningScreenshotSubtitles',
+      ),
     );
     _expectBeforeFirstAwait(
       body,

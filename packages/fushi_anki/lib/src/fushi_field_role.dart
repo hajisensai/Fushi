@@ -89,8 +89,7 @@ final class FushiFieldDefault {
       isFlag ? 'x' : handlebars.map((AnkiHandlebar h) => h.wire).join(' ');
 }
 
-/// 卡片字段角色。**枚举顺序 = Lapis / Fushi 卡片的字段顺序**（Fushi 卡片在末尾多一个
-/// [sentenceTranslation]）。
+/// 卡片字段角色。**枚举顺序 = Lapis / Fushi 卡片的字段顺序**（Fushi 卡片的扩展字段追加在末尾）。
 enum FushiFieldRole {
   term(
     lapisName: 'Expression',
@@ -122,7 +121,7 @@ enum FushiFieldRole {
     fushiCardName: 'TermAudio',
     kind: FushiFieldKind.audio,
     defaultValue: FushiFieldDefault.handlebar(AnkiHandlebar.audio),
-    backOrder: 2,
+    backOrder: 3,
     fushiCardEditorPrimary: true,
   ),
 
@@ -259,6 +258,18 @@ enum FushiFieldRole {
     fushiCardName: 'SentenceTranslation',
     kind: FushiFieldKind.text,
     backOrder: 4,
+    fushiCardEditorPrimary: true,
+  ),
+
+  /// 专用词典提供的音标，独立于普通读音和声调。
+  ipa(
+    lapisName: null,
+    fushiCardName: 'IPA',
+    kind: FushiFieldKind.rich,
+    defaultValue: FushiFieldDefault.handlebar(
+      AnkiHandlebar.phoneticTranscriptions,
+    ),
+    backOrder: 2,
     fushiCardEditorPrimary: true,
   );
 

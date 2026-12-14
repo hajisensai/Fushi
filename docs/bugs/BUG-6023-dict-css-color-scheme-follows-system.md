@@ -7,6 +7,6 @@
   4. 主文档里 `html[data-theme="dark"] .x` 这类词典规则被 `constructDictCss` 加成 `[data-dictionary="…"] html[…] .x`，永不命中；沙箱里（BUG-6003 后有 `<html data-theme>`）会命中——两边又不一致。
   5. 热切换：`__dictSandboxDocument` 只在生成时取一次宿主明暗（`__dictSandboxHostTheme`），宿主热更新只改 `data-theme`、不重建词条时（`__fushiObserveM3eToneHosts` 的场景），已挂上的沙箱保持旧明暗，`matchMedia` 垫片也不会发 change；修前它至少跟系统实时变。
   6. 改写面不全：只改写词典 CSS 与内联 `<style>` 的内容，`<style media="(prefers-color-scheme: …)">`、`<picture><source media=…>`、脚本运行时拼出来再插入的 CSS 都不经过改写。
-- **[ ] ① 未修复** — 要先定机制（波及多个渲染面 + 浏览器扩展 + 热切换，按 CLAUDE.md 上拍板台）：A. 各平台 WebView 层把配色方案对齐 app 明暗（扩展里做不到，仍需 B）；B. 把 BUG-6003 的「宿主明暗改写 `prefers-color-scheme`」收进单一入口（比如 `constructDictCss` 前的一步，导出到 Anki 的 `exportedDictStyleTag` 除外），主文档 / 自定义 CSS / definition.js / 沙箱都走它，并在明暗观察器里重发样式、给沙箱投 theme 消息。另需守卫：新增词典 CSS 注入点没走该入口就红。
-- **[ ] ② 未加自动化测试** — 建议沿 `fushi/test/pages/popup_dict_sandbox_harness.mjs` 场景 16 扩：同一词典带脚本 / 不带脚本各一条，宿主 dark / light 各跑，像素一致；再加热切换一遍。
+- **[x] ① 已修复** — 拍板 _GLgTI6hhM 选择方案 B。dict-media.js 用同一个 rewriteDictScheme 处理宿主配色，作用域缓存区分明暗。主文档、用户样式、definition.js 与浏览器扩展按宿主重新求值，导出给 Anki 的原始条件不变。明暗变化时原地更新样式，通过原有 frame 和扩展私有端口通知沙箱。沙箱保留脚本状态，动态样式、media 属性和 matchMedia 监听器随之更新。
+- **[x] ② 已加自动化测试** — popup_dict_sandbox_harness.mjs 场景 16 验证深浅双向热切换、静态样式、用户 CSS、媒体属性、脚本动态插入样式、matchMedia change 与沙箱实际像素。popup_dict_sandbox_test.dart 守卫非导出入口，扩展 dict-script-sandbox.test.js 验证未加载完时的切换和私有端口消息边界。Chrome 18 个场景通过。
 - **备注**：BUG-6003（PR #5066）本身无回归：每个沙箱词条的最终明暗都更对了；本条是同类剩余面。

@@ -4,21 +4,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v152: `media_tracking_mappings` gains `sent_progress` + `sent_completed`
 /// (what a send of the link last succeeded with). Links made before read -1
 /// ("nothing recorded"), new links null.
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   Set<String> columnsOf(sqlite.Database raw, String table) => <String>{
     for (final sqlite.Row row in raw.select("PRAGMA table_info('$table')"))
       row['name'] as String,
@@ -31,7 +22,7 @@ void main() {
         'tracking152',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
-      final String path = await createDbAt(directory);
+      final String path = createV182In(directory);
 
       final sqlite.Database raw = sqlite.sqlite3.open(path);
       raw.execute(
@@ -104,7 +95,7 @@ void main() {
       'tracking152idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute(

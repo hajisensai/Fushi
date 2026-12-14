@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "덮어쓰기 가져오기로 라이브러리가 교체되었습니다. 가져오기 전의 라이브러리, 읽기 진행도, 통계는 스냅샷($size)으로 $date까지 보관된 뒤 자동으로 삭제됩니다. 덮어쓰기가 실수였다면 「$path」에서 복구할 수 있으며, 필요 없으면 그곳에서 지금 삭제해 공간을 확보할 수도 있습니다.",
   "backup_overwrite_snapshot_notice_open": "라이브러리 복구 열기",
   "backup_overwrite_snapshot_notice_title": "가져오기 전 라이브러리를 스냅샷으로 보관했습니다",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "이 백업에는 더 새로운 버전의 앱이 필요합니다 (스키마 $version). 먼저 업데이트해 주세요.",
   "backup_srs_merge_confirm": "이 백업의 복습 데이터는 다른 복습 라이브러리에서 왔거나, 이 라이브러리가 아직 모르는 이전 프로필 ID나 기기를 포함합니다. 병합하면 이 라이브러리에 합쳐지고 이후 모든 기기가 병합된 라이브러리를 동기화합니다. 본인의 백업인 경우에만 계속하세요.",
   "backup_srs_merge_confirm_ok": "복습 데이터도 병합",

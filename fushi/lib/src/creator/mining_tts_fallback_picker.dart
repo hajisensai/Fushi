@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
@@ -106,17 +107,28 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
   TtsServices services, {
   required MiningTtsFallbackVoice current,
 }) async {
+  final List<TtsVoicePreset> presets = services.store.loadPresets();
+  final TtsVoicePreview preview = TtsVoicePreview();
+  final Widget? Function(String) button = ttsPresetPreviewBuilder(preview, (
+    services: services,
+    presets: presets,
+  ));
   final String? picked = await showFushiChoiceDialog<String>(
     context: context,
+    trailingBuilder: (String wire) {
+      if (wire == kMiningTtsFallbackManageValue) return null;
+      final String? id = MiningTtsFallbackVoice.parse(wire).presetId;
+      return id == null ? null : button(id);
+    },
     title: t.models_tts_fallback_voice,
     icon: FushiIcons.voice,
     selected: current.wire,
     options: miningTtsFallbackChoiceOptions(
-      presets: services.store.loadPresets(),
+      presets: presets,
       descriptorOf: (String id) => services.registry[id],
       systemEngineName: systemTtsEngineName(),
     ),
-  );
+  ).whenComplete(preview.dispose);
   if (picked == null) return null;
   if (picked == kMiningTtsFallbackManageValue) {
     if (context.mounted) await openTtsVoiceSettingsPage(context, services);

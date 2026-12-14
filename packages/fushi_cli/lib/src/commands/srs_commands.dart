@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/cli_output.dart' show jsonLine, tr;
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
+import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 
 /// app 与 server admin 共用 engine 的 SRS 路由和同一份命令声明。
 /// server 另外还有配置面命令（在服务端登记）；桌面端单独提供制卡历史导入，
@@ -97,6 +101,57 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
         'Conflict center for held deletions, overwritten settings / flags, pending notes and likely duplicates',
     build: _buildConflicts,
     localizedRender: _renderConflicts,
+  ),
+  CtlCommandSpec(
+    name: 'model-templates',
+    summary: '读取复习笔记类型的正反面模板',
+    summaryEn: 'Read the front / back templates of a review note type',
+    usage: '<笔记类型名>',
+    usageEn: '<note type name>',
+    op: SrsModelOps.templates,
+    call: _readModel,
+    render: renderCtlJson,
+  ),
+  CtlCommandSpec(
+    name: 'model-styling',
+    summary: '读取复习笔记类型的 CSS',
+    summaryEn: 'Read the CSS of a review note type',
+    usage: '<笔记类型名>',
+    usageEn: '<note type name>',
+    op: SrsModelOps.styling,
+    call: _readModel,
+    render: renderCtlJson,
+  ),
+  CtlCommandSpec(
+    name: 'update-model-templates',
+    summary: '按模板名修改正反面，可撤销',
+    summaryEn: 'Update front / back templates by template name (undoable)',
+    usage: '<AnkiConnect model JSON（name、templates）>',
+    usageEn: '<AnkiConnect model JSON (name, templates)>',
+    op: SrsModelOps.updateTemplates,
+    call: _writeModel,
+    render: renderCtlJson,
+  ),
+  CtlCommandSpec(
+    name: 'update-model-styling',
+    summary: '替换笔记类型 CSS，可撤销',
+    summaryEn: 'Replace the note type CSS (undoable)',
+    usage: '<AnkiConnect model JSON（name、css）>',
+    usageEn: '<AnkiConnect model JSON (name, css)>',
+    op: SrsModelOps.updateStyling,
+    call: _writeModel,
+    render: renderCtlJson,
+  ),
+  CtlCommandSpec(
+    name: 'pending-resolve',
+    summary: '批量保留或删除待裁决的删除冲突，跳过字段冲突和已处理项，写入可撤销记录',
+    summaryEn:
+        'Keep or delete pending note deletions in bulk; field conflicts and resolved items are skipped (undoable)',
+    usage: 'keep|delete (--all | --note <id>...)',
+    op: SrsPendingOps.resolve,
+    configure: _configurePending,
+    call: _callPending,
+    localizedRender: _renderPending,
   ),
   CtlCommandSpec(
     name: 'conflict-delete',
@@ -208,6 +263,7 @@ void addCtlSrsOptions(ArgParser parser) {
   _configureNotes(parser, tr);
   _configureYes(parser, tr);
   _configureResolve(parser, tr);
+  _allPendingOption(parser, tr);
   _batchOptions(parser, tr, CtlSurface.server.srsQueryOption);
   _valueOption(parser, tr);
   _replaceOptions(parser, tr);
@@ -266,6 +322,66 @@ void _configureResolve(ArgParser parser, [CtlTranslate tr = _zh]) {
       'current = confirm the value in effect, replaced = restore the overwritten one',
     ),
   );
+}
+
+void _allPendingOption(ArgParser parser, CtlTranslate tr) {
+  parser.addFlag(
+    'all',
+    negatable: false,
+    help: tr(
+      'srs pending-resolve：选择全部待裁决的删除冲突',
+      'srs pending-resolve: select all pending note deletions',
+    ),
+  );
+}
+
+// 桌面端按子命令挂选项；服务端的平铺参数表里 --note 已由批量改笔记的选项登记，
+// --all 由 addCtlSrsOptions 补上。
+void _configurePending(ArgParser parser) {
+  _allPendingOption(parser, _zh);
+  parser.addMultiOption('note', help: '笔记 id，可重复');
+}
+
+CtlOpCall _callPending(CtlCommandContext c) {
+  final String decision = c.positional(0, 'keep|delete');
+  final bool all = c.flag('all');
+  final List<String> notes = c.multiOption('note');
+  if (c.rest.length != 1 ||
+      !SrsPendingOps.decision.enumValues!.contains(decision) ||
+      all == notes.isNotEmpty ||
+      notes.any((String id) => id.trim().isEmpty)) {
+    throw CtlUsageError(
+      c.text(
+        '用法：srs pending-resolve keep|delete (--all | --note <id>...)',
+        'Usage: srs pending-resolve keep|delete (--all | --note <id>...)',
+      ),
+    );
+  }
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      SrsPendingOps.decision.name: decision,
+      if (all) SrsPendingOps.all.name: true,
+      if (!all) SrsPendingOps.notes.name: notes,
+      ..._profileArg(c),
+    },
+  );
+}
+
+String _renderPending(Object? data, CtlTranslate tr) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? id = data[kCtlOpsUndoActionIdKey];
+  final bool deleted = data['decision'] == 'delete';
+  final Object? resolved = data['resolved'];
+  final Object? skipped = data['skipped'] ?? 0;
+  final String done = deleted
+      ? tr(
+          '已删除 $resolved 条，跳过 $skipped 条',
+          'Deleted $resolved, skipped $skipped',
+        )
+      : tr('已保留 $resolved 条，跳过 $skipped 条', 'Kept $resolved, skipped $skipped');
+  if (id == null || resolved == 0) return done;
+  return '$done${tr('；撤销：fushi_cli ai undo $id', '. Undo: fushi_cli ai undo $id')}';
 }
 
 void _batchOptions(ArgParser parser, CtlTranslate tr, String query) {
@@ -337,6 +453,11 @@ void _configureFindReplace(ArgParser parser) {
 String? _profile(CtlCommandContext c) => switch (c.surface.srsProfileOption) {
   final String option => c.option(option),
   null => null,
+};
+
+/// 经操作目录调用（[CtlOpCall]）的 SRS 命令同样要带上 profile：服务端多库时缺了它判 409。
+Map<String, Object?> _profileArg(CtlCommandContext c) => <String, Object?>{
+  'profile': ?_profile(c),
 };
 
 CtlRequestSpec _get(
@@ -852,7 +973,7 @@ String _renderConflicts(Object? response, CtlTranslate tr) {
   final Object? pending = response['pendingNotes'];
   if (pending is List && pending.isNotEmpty) {
     parts.add(
-      '${tr('待裁决的笔记（在 app 的笔记编辑页里处理）：', 'Notes waiting for a decision (resolve them in the app\'s note editor):')}\n'
+      '${tr('待裁决的笔记（删除冲突可用 srs pending-resolve keep|delete --all，字段冲突在笔记编辑页处理）：', 'Notes waiting for a decision (for deletions use srs pending-resolve keep|delete --all; resolve field conflicts in the note editor):')}\n'
       '${renderCtlTable(pending, <(String, String)>[(tr('笔记', 'Note'), 'label'), (tr('原因', 'Reason'), 'reason'), ('id', 'id')])}',
     );
   }
@@ -1039,4 +1160,31 @@ String _renderNoteBatch(Object? response, CtlTranslate tr) {
     }
   }
   return text.toString();
+}
+
+CtlOpCall _readModel(CtlCommandContext c) {
+  if (c.rest.length != 1) throw const CtlUsageError('请指定一个笔记类型名');
+  return CtlOpCall(
+    args: <String, Object?>{
+      SrsModelOps.modelName.name: c.positional(0, '笔记类型名'),
+      ..._profileArg(c),
+    },
+  );
+}
+
+CtlOpCall _writeModel(CtlCommandContext c) {
+  if (c.rest.length != 1) throw const CtlUsageError('请提供单个 model JSON 对象');
+  final Object? model;
+  try {
+    model = jsonDecode(c.positional(0, 'model JSON'));
+  } on FormatException {
+    throw const CtlUsageError('model 不是有效 JSON');
+  }
+  if (model is! Map<String, Object?> || model['name'] is! String) {
+    throw const CtlUsageError('model 必须是含 name 的 JSON 对象');
+  }
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{SrsModelOps.model.name: model, ..._profileArg(c)},
+  );
 }

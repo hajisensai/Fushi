@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "上書きインポートでライブラリが置き換えられました。インポート前のライブラリ・読書進捗・統計はスナップショット（$size）として $date まで保存され、その後自動的に削除されます。上書きが誤操作だった場合は「$path」から復元できます。不要ならそこで今すぐ削除して容量を空けることもできます。",
   "backup_overwrite_snapshot_notice_open": "ライブラリの復元を開く",
   "backup_overwrite_snapshot_notice_title": "インポート前のライブラリをスナップショットとして保存しました",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "このバックアップには新しいバージョンのアプリが必要です（スキーマ $version）。先にアップデートしてください。",
   "backup_srs_merge_confirm": "このバックアップの復習データは別の復習ライブラリのものか、このライブラリがまだ知らない古いプロファイル ID やデバイスを含んでいます。統合するとこのライブラリに取り込まれ、以降すべてのデバイスが統合後のライブラリを同期します。自分のバックアップである場合のみ続行してください。",
   "backup_srs_merge_confirm_ok": "復習データも統合",

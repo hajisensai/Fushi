@@ -6,6 +6,7 @@ import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart'
     show DatabaseConnectionUser, QueryRow, Variable, driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show backupCategoryShownInExport, importSelectableCategories;
@@ -357,6 +358,120 @@ void main() {
       utf8.decode(archive.findFile('backup_meta.json')!.content as List<int>),
     );
     expect(meta?.excludedCategories, contains(BackupCategory.srs.name));
+  });
+
+  for (final bool committed in <bool>[false, true]) {
+    test('覆盖导入在主库换入${committed ? "后" : "前"}中断，两次重启后档案与复习库仍配对', () async {
+      final incoming = await seedSource();
+      await incoming.srs!.close();
+      await incoming.db.close();
+      final String dir = await seedTarget(withLocalNote: true);
+      final local = await onTarget(dir, (
+        FushiDatabase db,
+        SrsStorage srs,
+      ) async {
+        final String uid = (await uidOfName(db, '日语'))!;
+        return (uid: uid, data: await tables(srs.core, uid));
+      });
+      expect(local.uid, isNot(incoming.uid));
+
+      // 精确构造主库 rename 两侧的落盘现场，主库、复习库均为真实且已关闭的测试库。
+      final File main = File(AppStorageArea.mainDatabase.pathUnder(dir));
+      await main.copy(AppStorageArea.preRestoreSnapshot.pathUnder(dir));
+      final File staged = await File(
+        AppStorageArea.mainDatabase.pathUnder(incoming.dbDir),
+      ).copy(AppStorageArea.restoreSourceDatabase.pathUnder(dir));
+      final Directory srsDir = await Directory(
+        p.join(dir, 'srs-restore-staged'),
+      ).create();
+      await File(
+        SrsStorage.gen4PathIn(incoming.dbDir),
+      ).copy(SrsStorage.gen4PathIn(srsDir.path));
+      final File marker = File(
+        AppStorageArea.restorePendingMarker.pathUnder(dir),
+      );
+      await marker.writeAsString(
+        jsonEncode(<String, Object?>{
+          'mode': 'prefs',
+          'preserveDeviceLocalTables': true,
+          'srs': <String, Object?>{
+            'gen4': true,
+            'rollback': 'srs4.db.pre-restore-test',
+          },
+        }),
+      );
+      if (committed) await staged.rename(main.path);
+      for (int boot = 0; boot < 2; boot++) {
+        await BackupRestoreService.recoverPendingRestore(dir);
+        expect(marker.existsSync(), isFalse);
+        expect(staged.existsSync(), isFalse);
+        expect(srsDir.existsSync(), isFalse);
+        expect(
+          File(AppStorageArea.preRestoreSnapshot.pathUnder(dir)).existsSync(),
+          isFalse,
+          reason: committed ? '已提交：换库前快照转成覆盖前快照保留' : '未提交：活库就是本机库，整份主库的快照没有用途',
+        );
+        await onTarget(dir, (FushiDatabase db, SrsStorage srs) async {
+          final String uid = (await uidOfName(db, '日语'))!;
+          expect(uid, committed ? incoming.uid : local.uid);
+          expect(
+            await tables(srs.core, uid),
+            committed ? incoming.tables : local.data,
+          );
+        });
+      }
+    });
+  }
+
+  test('同一会话里上一次覆盖导入没走到提交点：下一次导入当场收尾后照常进行，不要求重启', () async {
+    final e = await exportAll();
+    final String dbDir = await seedTarget(withLocalNote: true);
+    // 换库前失败留下的现场：标记、暂存主库、换库前快照都在。
+    await File(
+      AppStorageArea.mainDatabase.pathUnder(dbDir),
+    ).copy(AppStorageArea.restoreSourceDatabase.pathUnder(dbDir));
+    await File(
+      AppStorageArea.mainDatabase.pathUnder(dbDir),
+    ).copy(AppStorageArea.preRestoreSnapshot.pathUnder(dbDir));
+    await File(
+      AppStorageArea.restorePendingMarker.pathUnder(dbDir),
+    ).writeAsString(jsonEncode(<String, Object?>{'mode': 'settings'}));
+
+    await BackupRestoreService.restoreBackup(
+      dbDirectory: dbDir,
+      zipPath: e.zip,
+    );
+    expect(
+      File(AppStorageArea.restorePendingMarker.pathUnder(dbDir)).existsSync(),
+      isFalse,
+    );
+    expect(
+      File(AppStorageArea.restoreSourceDatabase.pathUnder(dbDir)).existsSync(),
+      isFalse,
+    );
+  });
+
+  test('上一次覆盖导入已提交、只差启动回灌：新的导入动文件之前拒绝，给出有类型的原因', () async {
+    final e = await exportAll();
+    final String dbDir = await seedTarget(withLocalNote: true);
+    final File marker = File(
+      AppStorageArea.restorePendingMarker.pathUnder(dbDir),
+    );
+    await marker.writeAsString(
+      jsonEncode(<String, Object?>{'mode': 'settings'}),
+    );
+    final List<int> before = File(
+      AppStorageArea.mainDatabase.pathUnder(dbDir),
+    ).readAsBytesSync();
+    await expectLater(
+      BackupRestoreService.restoreBackup(dbDirectory: dbDir, zipPath: e.zip),
+      throwsA(isA<RestoreRecoveryPendingException>()),
+    );
+    expect(marker.existsSync(), isTrue);
+    expect(
+      File(AppStorageArea.mainDatabase.pathUnder(dbDir)).readAsBytesSync(),
+      orderedEquals(before),
+    );
   });
 
   test('覆盖还原（档案来自备份）：复习数据逐表与源一致；本机原来的 srs4.db 改名留作回退、逐字节原样', () async {

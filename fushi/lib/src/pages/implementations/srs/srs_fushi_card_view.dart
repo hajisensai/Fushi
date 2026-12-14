@@ -85,8 +85,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
-import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
-    show showImageZoomViewer;
+import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
 
 export 'package:fushi/src/srs/srs_fushi_card_plan.dart'
     show SrsFushiFrontKind, srsFushiBlockVisible, srsFushiFrontKind;
@@ -793,6 +792,16 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
       children: <Widget>[
         // 声调核序号是每张图右上角的小角标（不再与词频同一个大标签，多声调时一一对应）。
         ..._pitchRow(s, badge: true, graph: opts?.flag(kFushiOptPitch) ?? true),
+        if (srsFieldFilled(f['IPA']))
+          Text(
+            srsPlainText(f['IPA']!),
+            key: const ValueKey<String>('srs-fushi-ipa'),
+            style: s.text(
+              s.tokens.emphasisLine,
+              scale: s.appearance.textScale,
+              height: 1.3,
+            ),
+          ),
         // 平均词频（聚合）：关了「显示词频」或读音区块的词频角标不出；下方明细区在时不重复。
         if (s.appearance.showFrequency &&
             (opts?.flag(kFushiOptFreq) ?? true) &&
@@ -2718,10 +2727,9 @@ class _MediaImageState extends ConsumerState<_MediaImage>
     );
     if (provider == null) return box;
     return FushiPressScale(
-      child: GestureDetector(
-        onTap: () => unawaited(
-          showImageZoomViewer(context, picture(fit: BoxFit.contain)),
-        ),
+      child: SrsImageActions(
+        provider: provider,
+        picture: () => picture(fit: BoxFit.contain),
         child: box,
       ),
     );
@@ -2730,7 +2738,6 @@ class _MediaImageState extends ConsumerState<_MediaImage>
 
 /// 卡面图片来源：媒体库文件名 → 文件；`data:image/<光栅格式>;base64` → 内存（样例卡用）。
 /// SVG、远程 URL 与解析失败一律 null（原生侧不渲染，不报错）。
-@visibleForTesting
 ImageProvider<Object>? srsCardImageProvider(String src, SrsMediaStore? store) {
   if (src.startsWith('data:')) {
     if (!src.startsWith('data:image/') || src.startsWith('data:image/svg')) {

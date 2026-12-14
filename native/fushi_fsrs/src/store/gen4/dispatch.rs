@@ -325,6 +325,7 @@ fn run(
         // profile 数据（G9-5，`cmd/profile_data.rs`）：不针对单个 profile 的几条。
         "profile_uids" => return c.read(cmd::profile_data::profile_uids),
         "profile_of_dir" => return c.read(|t| cmd::identity::profile_of_dir(t, req)),
+        "location_rename" => return c.write_local(|t| cmd::sync::rename::run(t, req)),
         // 只删本机状态行与写完成标记：不碰真相与派生层，不推进写入代数。
         "orphan_sweep_done" => {
             return c.write_local(|t| cmd::profile_data::orphan_sweep_done(t, req));

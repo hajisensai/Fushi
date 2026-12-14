@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v123：`srs_cards_cache.new_position`——新卡出卡位置（卡片修改记录 `newPos` 的
 /// 生效值，「按词频重排新卡」写它）。
 ///
@@ -24,9 +26,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     expect(columnsOf(raw, 'srs_cards_cache'), isEmpty, reason: '新库没有 SRS 表');
@@ -43,17 +43,14 @@ void main() {
     raw.execute('PRAGMA user_version = 122');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await migrated.getAllTags();
     await migrated.close();
 
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(columnsOf(probe, 'srs_cards_cache'), contains('new_position'));
     expect(

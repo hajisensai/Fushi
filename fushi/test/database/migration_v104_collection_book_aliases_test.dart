@@ -1,9 +1,10 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
+
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 void main() {
   test(
@@ -14,24 +15,13 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
-      await original.insertEpubBook(
-        EpubBooksCompanion.insert(
-          bookKey: 'actual-title',
-          uid: const Value<String>('book-uid'),
-          title: 'Title',
-          epubPath: '/book.epub',
-          extractDir: rootRegistry.toStored('/book'),
-          chapterCount: 1,
-          chaptersJson: '[]',
-          importedAt: 10,
-        ),
-      );
-      await original.close();
+      createV182File(path);
       final sqlite.Database raw = sqlite.sqlite3.open(path);
+      raw.execute(
+        'INSERT INTO epub_books (book_key, uid, title, epub_path, extract_dir, '
+        'chapter_count, chapters_json, imported_at) '
+        "VALUES ('actual-title', 'book-uid', 'Title', '/book.epub', '/book', 1, '[]', 10)",
+      );
       raw.execute('DROP TABLE collection_book_aliases');
       raw.execute('PRAGMA user_version = 103');
       raw.dispose();

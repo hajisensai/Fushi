@@ -943,7 +943,24 @@ class ImmersionMiningEngine {
               diagnosticOnly: diagnosticOnly,
             ),
       );
-      return produced?.path;
+      final String? path = produced?.path;
+      final MiningStillOverlay? overlay = req.stillOverlay;
+      if (path == null || overlay == null) return path;
+      final Uint8List? composed = await overlay(
+        await File(path).readAsBytes(),
+        currentFrame: false,
+      );
+      if (composed == null) return path;
+      final Uint8List encoded = await transcodeCardScreenshotAsync(
+        composed,
+        encoding: cardScreenshotEncodingFor(req.stillFormat),
+        quality: compression.screenshotQuality,
+      );
+      return _writeBytes(
+        tempDir,
+        providedCoverFileName('immersion_frame.jpg', encoded),
+        encoded,
+      );
     }
 
     // 当前解码帧（`controller.screenshot`，点词已自动暂停）→ 降采样写盘；无 stillFallback → null。
@@ -953,8 +970,12 @@ class ImmersionMiningEngine {
       if (shot == null) return null;
       // BUG-933：降采样（decode/resize/encodeJpg）卸到后台 isolate，避免 1080p/4K
       // 截图的纯 Dart CPU 重活阻塞 UI 线程（制卡「未响应」根因之一）。
-      final Uint8List small = await downsampleCardScreenshotAsync(
+      final Uint8List? composed = await req.stillOverlay?.call(
         shot,
+        currentFrame: true,
+      );
+      final Uint8List small = await downsampleCardScreenshotAsync(
+        composed ?? shot,
         maxLongEdge: compression.screenshotMaxLongEdge,
         quality: compression.screenshotQuality,
         encoding: cardScreenshotEncodingFor(req.stillFormat),

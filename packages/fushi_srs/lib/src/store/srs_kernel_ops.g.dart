@@ -111,6 +111,7 @@ enum SrsKernelOp {
   rotate('rotate'),
   locationSealed('location_sealed'),
   locationSeal('location_seal'),
+  locationRename('location_rename'),
   digest('digest'),
   locationForget('location_forget'),
   ingestBegin('ingest_begin'),

@@ -164,7 +164,10 @@ class ProfileRepository {
       (await loadComboSrsLibraries(_db)).hostsSharedLibrary(id);
 
   /// 删一份 Profile。承载共享复习库的那份不删，抛 [ProfileHostsSharedSrsLibraryException]。
-  Future<void> deleteProfile(int id) async {
+  Future<void> deleteProfile(int id) =>
+      inProfileTransaction(() => _deleteProfile(id));
+
+  Future<void> _deleteProfile(int id) async {
     final count = await _db.countProfiles();
     if (count <= 1) return;
     if (await hostsSharedSrsLibrary(id)) {
@@ -208,11 +211,16 @@ class ProfileRepository {
     }
   }
 
+  Future<void> _snapshotIfActive(int profileId) =>
+      inProfileTransaction(() async {
+        if (profileId == await getActiveProfileId()) {
+          await snapshotCurrentSettings(profileId);
+        }
+      });
+
+  /// 显式把实时设置存到目标（包括刚创建的副本）。按活跃身份保存时，必须在
+  /// 同一事务内决定归属，不能从可能已过时的界面状态取得 id。
   Future<void> snapshotCurrentSettings(int profileId) async {
-    // Profile ids are autoincrement (always >= 1); a non-positive id is the
-    // "no active profile" sentinel (e.g. ProfileViewModel.dispose fires before
-    // _load assigns a real id, so state.activeProfileId is still -1).
-    // Snapshotting it would write orphan profile_settings rows / trip the FK.
     if (profileId <= 0) return;
 
     await _parkPerProfileDeviceLocalPrefs(profileId);
@@ -438,14 +446,14 @@ class ProfileRepository {
       // 抬 prefs_version（F5 第一步），换进来的快照可能一个设置键都没写（空快照、只删不写、
       // 与当前值全同），所以这里显式发一次「快照已替换」，与逐键的抬法无关。
       await _db.signalPrefsSnapshotReplaced();
+      // 生产环境的 AnkiSettingsStore 使用同一 Drift 库。连同词典、偏好和
+      // prefs_version 一起提交，写入失败时整笔回滚。
+      if (ankiMap.isNotEmpty) {
+        final current = await _ankiRepo.loadSettings();
+        final updated = ProfileKeys.mapToAnkiSettings(ankiMap, current);
+        await _ankiRepo.saveSettings(updated);
+      }
     });
-
-    // Anki settings (Drift `anki_settings` row via the repository store)
-    if (ankiMap.isNotEmpty) {
-      final current = await _ankiRepo.loadSettings();
-      final updated = ProfileKeys.mapToAnkiSettings(ankiMap, current);
-      await _ankiRepo.saveSettings(updated);
-    }
   }
 
   /// 复制一份 Profile。组合格式的库里副本是普通组合：源是组合 → 同样的拆分；源是默认组合 →
@@ -830,11 +838,7 @@ class ProfileRepository {
       throw ProfileImportException('profile $profileId not found');
     }
 
-    final int activeId = await getActiveProfileId();
-    if (profileId == activeId) {
-      // 激活 Profile：导出前刷一次快照，确保拿到当前活偏好。
-      await snapshotCurrentSettings(profileId);
-    }
+    await _snapshotIfActive(profileId);
 
     // 组合格式的库：导出这份配置的**生效值全量**（组合 = 默认组合 + 它的拆分）+ 它单独设置了
     // 哪些叶子（分享 JSON v2）——别的设备导入时按自己的默认组合重新 diff，生效值全量保证不会把
@@ -1492,19 +1496,21 @@ class ProfileRepository {
   }
 
   Future<void> _ensureDefaultProfile() async {
-    final existing = await _db.getAllProfiles();
-    if (existing.isEmpty) {
-      final id = await createProfile('Default');
-      await setActiveProfileId(id);
-      await snapshotCurrentSettings(id);
-    } else {
-      final activeId = await getActiveProfileId();
-      final valid = existing.any((p) => p.id == activeId);
-      if (!valid) {
-        await setActiveProfileId(existing.first.id);
-        await applyProfile(existing.first.id);
+    await inProfileTransaction(() async {
+      final existing = await _db.getAllProfiles();
+      if (existing.isEmpty) {
+        final id = await createProfile('Default');
+        await setActiveProfileId(id);
+        await snapshotCurrentSettings(id);
+      } else {
+        final activeId = await getActiveProfileId();
+        final valid = existing.any((p) => p.id == activeId);
+        if (!valid) {
+          await setActiveProfileId(existing.first.id);
+          await applyProfile(existing.first.id);
+        }
       }
-    }
+    });
     // 组合归一失败（迁移备份写不了、落库出错……）时库原样（备份先于改写、改写在一个事务里），
     // 存量整份快照的读写路径照常可用：记进错误日志、下次启动再试，不让一次可选的格式升级把
     // 启动（`AppModel` 初始化等这一步）卡成每次都失败。
@@ -1686,9 +1692,7 @@ class ProfileRepository {
     if (defaultId == null || defaultId == profileId) {
       throw StateError('profile $profileId is not an editable combo');
     }
-    if (profileId == await getActiveProfileId()) {
-      await snapshotCurrentSettings(profileId);
-    }
+    await _snapshotIfActive(profileId);
     final DecodedComboRows decoded = decodeComboRows(
       combos.tree,
       await combos.rowsOf(profileId),
@@ -2081,7 +2085,7 @@ class ProfileRepository {
     final int activeId = await getActiveProfileId();
     // 默认组合（多半就是激活配置）要是最新的活偏好。
     if (settingsPending && profiles.any((ProfileRow p) => p.id == activeId)) {
-      await snapshotCurrentSettings(activeId);
+      await _snapshotIfActive(activeId);
     }
     final List<ComboMigrationProfile> inputs = <ComboMigrationProfile>[
       for (final ProfileRow p in profiles)

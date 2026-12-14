@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart'
     show contentLanguageLabelOf;
@@ -166,8 +167,17 @@ Future<TtsVoiceQuickSwitchChoice?> showTtsVoiceQuickSwitch(
   final TtsVoiceSwitchEntry? active = entries
       .where((TtsVoiceSwitchEntry e) => e.active)
       .firstOrNull;
+  final TtsVoicePreview preview = TtsVoicePreview();
+  final Widget? Function(String) button = ttsPresetPreviewBuilder(preview, (
+    services: services,
+    presets: <TtsVoicePreset>[
+      for (final TtsVoiceSwitchEntry e in entries) e.preset,
+    ],
+  ));
   return showFushiChoiceDialog<TtsVoiceQuickSwitchChoice>(
     context: context,
+    trailingBuilder: (TtsVoiceQuickSwitchChoice choice) =>
+        choice.presetId == null ? null : button(choice.presetId!),
     title: t.audiobook_tts_voices_section,
     icon: FushiIcons.voice,
     message: scope == null ? null : ttsVoiceScopeMessage(scope),
@@ -209,7 +219,7 @@ Future<TtsVoiceQuickSwitchChoice?> showTtsVoiceQuickSwitch(
         icon: FushiIcons.settings,
       ),
     ],
-  );
+  ).whenComplete(preview.dispose);
 }
 
 /// 把选中的声音 / 「使用默认声音」落到作品表；[scope] 为 null（不在作品里）时选中

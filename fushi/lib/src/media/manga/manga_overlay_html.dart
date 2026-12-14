@@ -3544,6 +3544,21 @@ String _mangaGestureJs({
     }
     return payload;
   }
+  // 在右键按下时冻结桌面原生拖选。只认落在选区矩形里的那一次，
+  // 防止换页或右键另一句时把旧选区当成新收藏。触屏长按始终取整句。
+  function _mangaSelectedTextAt(x, y){
+    if (!mouseOcrSelectionEnabled || !window.getSelection) return null;
+    var selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+    var rects = selection.getRangeAt(0).getClientRects();
+    for (var i = 0; i < rects.length; i++) {
+      var r = rects[i];
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        return selection.toString().trim() || null;
+      }
+    }
+    return null;
+  }
   function _armLongPress(e){
     _cancelLongPress();
     longPressFired = null;
@@ -3640,6 +3655,7 @@ String _mangaGestureJs({
     }
     if (e.button === 2) {
       rightDrag = {
+        selectedText:_mangaSelectedTextAt(e.clientX, e.clientY),
         startX:e.clientX, startY:e.clientY,
         lastX:e.clientX, lastY:e.clientY, moved:false
       };
@@ -3748,6 +3764,7 @@ String _mangaGestureJs({
         if (b) {
           var hit = _ocrHitPayload(e.clientX, e.clientY,
               _mangaPageIndexAt(e.clientX, e.clientY));
+          if (drag.selectedText && hit.group != null) hit.selectedText = drag.selectedText;
           hit.x = e.clientX;
           hit.y = e.clientY;
           b.callHandler('onMangaContextMenu', JSON.stringify(hit));

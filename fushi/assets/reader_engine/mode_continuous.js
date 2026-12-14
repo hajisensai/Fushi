@@ -42,11 +42,8 @@ window.fushiReader = Object.assign({
   //     重排不是同任务同步生效，这里会量到 1743 → 竖排 body 高度爆到 2.6 倍。而
   //     iOS 是**不占位**的 overlay 滚动条，本修复在 iOS 上收益为零——不能让一个
   //     零收益的平台替桌面的修复背回归。
-  //   · quirks mode：章节文档是**书自己给的** XHTML，Fushi 只做净化并注入 style、
-  //     全程不补 doctype（webview.part.dart _buildSanitizedChapterHtml），
-  //     而下发的 Content-Type 恒为 text/html（同文件:206-210）⇒ 走 HTML5 解析、
-  //     由 doctype 定模式。书没写 doctype 就落 quirks，clientHeight 退化成 html
-  //     自身 padding box 高度，不再是视口量。
+  //   · 书中原有的旧式 doctype 仍可能触发 quirks，clientHeight 会退化为
+  //     html 自身的 padding box 高度。没有声明的章节已由下发链补 HTML5 doctype。
   // 桌面竖排的正常值 690 <= 705，夹子不改变本 bug 的修复效果。
   _visibleViewportHeight: function(fallback) {
     var visible = document.documentElement.clientHeight;

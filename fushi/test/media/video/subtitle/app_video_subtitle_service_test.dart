@@ -399,6 +399,90 @@ void main() {
   });
 
   group('任务', () {
+    test('云端转录必须单独指派，已指派校对也不启动任务', () async {
+      settings.provider = testProvider();
+      await addBook('a', video('ep01.mkv'));
+      final AppVideoSubtitleService service = buildService();
+      final AppVideoSubtitleTarget target = await service.resolveBook('a');
+      expect(
+        () => service.start(
+          target,
+          const AppVideoSubtitleOptions(cloudTranscription: true),
+        ),
+        throwsA(
+          isA<AppVideoSubtitleStartRefused>().having(
+            (AppVideoSubtitleStartRefused r) => r.problem,
+            'problem',
+            AppVideoSubtitleStartProblem.noProvider,
+          ),
+        ),
+      );
+      expect(registry.recent, isEmpty);
+      expect(resolvedProfiles, isEmpty);
+    });
+
+    test('在线音频走云端稿，独立于本机和其他模型，无需本地模型或 AI 校对', () async {
+      final String audio = video('online.m4a');
+      final AiProviderConfig provider = testProvider();
+      settings.cloudTranscriptionProvider = provider;
+      final String id = cloudVideoSubtitleRecognizerId(provider);
+      expect(id, isNot(kSlidingVideoSubtitleRecognizerId));
+      expect(
+        id,
+        isNot(
+          cloudVideoSubtitleRecognizerId(provider.copyWith(model: 'another')),
+        ),
+      );
+      final File draft = File(
+        p.join(
+          jobs.path,
+          videoSubtitleJobId(audio),
+          VideoSubtitleJobFiles.drafts(id),
+        ),
+      );
+      await draft.parent.create(recursive: true);
+      // 保留真实导出规则：少于三句对白会被判成片段并跳过。
+      await draft.writeAsString(
+        encodeSubtitleDraftCues(const <SubtitleDraftCue>[
+          SubtitleDraftCue(startMs: 1000, endMs: 3000, text: '空がきれい'),
+          SubtitleDraftCue(startMs: 4000, endMs: 6000, text: 'そうですね'),
+          SubtitleDraftCue(startMs: 7000, endMs: 9000, text: 'また明日'),
+          SubtitleDraftCue(startMs: 10000, endMs: 12000, text: '気をつけて'),
+        ]),
+      );
+      final AppVideoSubtitleService service = buildService();
+      final AppVideoSubtitleTarget target = await service.resolveStream(
+        audioPath: audio,
+        title: 'Online',
+        key: 'k1',
+        exportDir: Directory(p.join(tmp.path, 'generated')),
+      );
+      final AppVideoSubtitleJob job = service.start(
+        target,
+        const AppVideoSubtitleOptions(cloudTranscription: true),
+      );
+      await job.done;
+      expect(
+        job.status,
+        AppVideoSubtitleJobStatus.succeeded,
+        reason: job.errorMessage,
+      );
+      expect(job.recognizerId, id);
+      expect(resolvedProfiles, isEmpty);
+      final VideoSubtitleEpisodeResult episode = job.result!.episodes.single;
+      expect(
+        episode.exported,
+        isTrue,
+        reason: '${episode.status} ${episode.reason}',
+      );
+      expect(
+        episode.outputPath,
+        p.join(tmp.path, 'generated', 'online.ja.srt'),
+      );
+      final File output = File(episode.outputPath!);
+      expect(await output.readAsString(), contains('空がきれい'));
+    });
+
     test('在线流：整集音频副本走完整管线，产物落 app 目录，按集记住选择后删副本', () async {
       final Directory staged = Directory(
         p.join(tmp.path, 'subs', 'stream_audio'),

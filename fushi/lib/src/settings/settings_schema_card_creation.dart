@@ -1091,6 +1091,16 @@ List<SettingsItem> _videoItems() => <SettingsItem>[
     write: (SettingsContext c, MiningStillFormat v) =>
         c.prefs.setVideoMiningStillFormat(v),
   ),
+  SettingsSwitchItem(
+    id: 'card_creation.anki.video_mining_screenshot_subtitles',
+    title: t.video_mining_screenshot_subtitles,
+    subtitle: t.video_mining_screenshot_subtitles_hint,
+    icon: FushiIcons.image,
+    defaultValue: false,
+    value: (SettingsContext c) => c.prefs.videoMiningScreenshotSubtitles,
+    onChanged: (SettingsContext c, bool v) =>
+        c.prefs.setVideoMiningScreenshotSubtitles(v),
+  ),
   // 在线视频（媒体服务器 / 在线源扩展等网络流）点制卡后卡往哪去：后台写入（默认）/
   // 看完再制卡。副标题随选中项说明取舍。本地视频恒后台写入，不受影响。
   SettingsSegmentedItem<VideoOnlineMiningMode>(

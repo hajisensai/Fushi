@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
@@ -60,7 +63,7 @@ class SubtitleAttachResult {
 /// 「拷盘 -> 解析 -> [VideoBookRepository.saveSubtitleSelection] 原子写源指针+cue」链路，
 /// 但不进播放页（拖卡时没有 VideoPlayerController）。与播放页共用：
 /// - [subtitleFormatForPath] / [parseSubtitleContentAsync]（同一套格式路由 + parser）；
-/// - 持久目录 `<appDocs>/video_subtitles/<basename>`（与导入/Jimaku 下载同处，BUG-132
+/// - 持久目录 `<appDocs>/video_subtitles/`（与导入/Jimaku 下载同处，BUG-132
 ///   恢复捷径据此按路径直接加载）；
 /// - [SubtitleSource.external] 的持久化值（绝对路径）= `subtitleSource` 列。
 ///
@@ -71,9 +74,8 @@ class SubtitleAttachResult {
 /// [book] 是命中的视频卡数据；播放列表（[playlistEpisodeCount] >= 2）整本无单一字幕
 /// 语义，返回 [SubtitleAttachOutcome.playlistNeedsPlayer]，不落库。
 ///
-/// **本函数是全函数（total）：任何失败都进返回值，绝不抛**（BUG-1504）。调用方
-/// 是 fire-and-forget 的拖放事件处理器，一旦异常从这里逃出去就没有任何调用栈能
-/// 承接它——用户看到的是「拖了一下，什么都没发生」。
+/// 拖放事件没有等待调用方，文件、字幕和数据库失败都进返回值供界面提示（BUG-1504）。
+/// 原生库加载失败属于运行环境错误，须原样抛出，不能误报成读文件或保存失败。
 ///
 /// [destDirOverride] / [contentReader] 仅供测试注入（默认走真实 appDocs 与
 /// [readTextWithEncoding]）。
@@ -81,6 +83,7 @@ Future<SubtitleAttachResult> attachSubtitleToVideoBook({
   required VideoBookRepository repo,
   required VideoBookRow book,
   required String subtitlePath,
+  bool refetchCurrentTrack = false,
   String? destDirOverride,
   Future<String> Function(File file)? contentReader,
 }) async {
@@ -102,61 +105,131 @@ Future<SubtitleAttachResult> attachSubtitleToVideoBook({
     );
   }
 
-  // 拷到持久目录 `<appDocs>/video_subtitles/<basename>`（与播放页导入同处），
-  // 持久化值为该副本的绝对路径——源文件被移走/换机也能恢复（BUG-132）。
-  // 建目录和拷贝都可能抛（无权限 / 磁盘满 / 路径非法），一起收进 persistFailed。
-  final String dest;
+  final String label = p.basename(subtitlePath);
   try {
-    final String destDir = destDirOverride ?? await _defaultSubtitleDir();
-    await Directory(destDir).create(recursive: true);
-    dest = p.join(destDir, p.basename(subtitlePath));
-    if (!p.equals(subtitlePath, dest)) {
-      await File(subtitlePath).copy(dest);
+    final ImportedVideoSubtitle imported = await importVideoSubtitleCopy(
+      subtitlePath,
+      book.bookUid,
+      destDirOverride: destDirOverride,
+      contentReader: contentReader,
+      replaceCurrentPath: refetchCurrentTrack
+          ? localSubtitleFileOf(book.subtitleSource)
+          : null,
+      bind: (String dest, SubtitleCueLoadResult loaded) =>
+          repo.saveSubtitleSelection(
+            bookUid: book.bookUid,
+            subtitleSource: storedSubtitleSourceOf(dest),
+            cues: loaded.cues,
+          ),
+    );
+    if (imported.result.isFailure) {
+      return SubtitleAttachResult(
+        outcome: SubtitleAttachOutcome.cueLoadFailed,
+        cueFailure: imported.result.failure,
+        label: label,
+      );
     }
-  } catch (e) {
-    debugPrint('[subtitle-attach] copy failed: $subtitlePath: $e');
     return SubtitleAttachResult(
-      outcome: SubtitleAttachOutcome.persistFailed,
-      label: p.basename(subtitlePath),
+      outcome: SubtitleAttachOutcome.attached,
+      cueCount: imported.result.cues.length,
+      label: label,
     );
-  }
-
-  // 读 + 解析走播放页同一入口：读不出 / 解不出分别是 fileUnreadable / parseFailed，
-  // 不抛（BUG-1490 的分类，BUG-1504 起主页拖放复用它，不再自己 read+parse）。
-  final SubtitleCueLoadResult loaded = await loadExternalSubtitleCueResult(
-    dest,
-    book.bookUid,
-    contentReader: contentReader,
-  );
-  if (loaded.isFailure) {
-    // 不落库、不覆盖现有可用字幕（与播放页同语义）。
-    return SubtitleAttachResult(
-      outcome: SubtitleAttachOutcome.cueLoadFailed,
-      cueFailure: loaded.failure,
-      label: p.basename(dest),
-    );
-  }
-
-  // 单视频：源指针 + cue 原子写入（BUG-081），下次进播放页 `loadCues` 直接命中。
-  try {
-    await repo.saveSubtitleSelection(
-      bookUid: book.bookUid,
-      subtitleSource: storedSubtitleSourceOf(dest),
-      cues: loaded.cues,
-    );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, stack) {
-    debugPrint('[subtitle-attach] save failed: ${book.bookUid}: $e\n$stack');
+    debugPrint('[subtitle-attach] import failed: ${book.bookUid}: $e\n$stack');
     return SubtitleAttachResult(
       outcome: SubtitleAttachOutcome.persistFailed,
-      label: p.basename(dest),
+      label: label,
     );
   }
-  return SubtitleAttachResult(
-    outcome: SubtitleAttachOutcome.attached,
-    cueCount: loaded.cues.length,
-    label: p.basename(dest),
-  );
 }
+
+typedef ImportedVideoSubtitle = ({String? path, SubtitleCueLoadResult result});
+
+/// BUG-6069：主页、播放页、互联和网页档共用的字幕发布口。
+///
+/// 受管副本的身份是「视频 + 原名」，不是「原名」：发布到
+/// `video_subtitles/<视频键>/<原名>`（[videoSubtitleDirectoryFor]），不同视频的同名字幕
+/// 天然不撞名，同一视频再导入同名字幕原位替换（解析通过后才替换，绑定失败回滚到旧内容），
+/// 受管目录不会因为反复导入而增长。
+///
+/// - 先在同卷私有目录解析快照，再发布这份快照：解析失败不动任何受管文件。
+/// - [source] 本来就在受管目录里（生成 / 重定时 / OCR / 变体字幕先落进受管目录、
+///   互联与网页档复用已有副本）：只解析并绑定，不再发布第二份。
+/// - [replaceCurrentPath] 是这本书当前绑定的受管文件：原名相同时原位替换它（服务端重拉
+///   同一条轨；也覆盖了升级前平铺在受管目录根下的旧副本）。
+Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
+  String source,
+  String bookUid, {
+  String? destDirOverride,
+  String? replaceCurrentPath,
+  Future<String> Function(File file)? contentReader,
+  Future<void> Function(String path, SubtitleCueLoadResult loaded)? bind,
+}) async {
+  final Directory root = Directory(
+    destDirOverride ?? await _defaultSubtitleDir(),
+  );
+  if (p.isWithin(p.normalize(root.path), p.normalize(source))) {
+    final SubtitleCueLoadResult loaded = await loadExternalSubtitleCueResult(
+      source,
+      bookUid,
+      contentReader: contentReader,
+    );
+    if (loaded.isFailure) return (path: null, result: loaded);
+    await bind?.call(source, loaded);
+    return (path: source, result: loaded);
+  }
+
+  final String name = p.basename(source);
+  final File target =
+      replaceCurrentPath != null &&
+          p.isWithin(p.normalize(root.path), p.normalize(replaceCurrentPath)) &&
+          p.basename(replaceCurrentPath) == name
+      ? File(replaceCurrentPath)
+      : File(p.join(videoSubtitleDirectoryFor(root.path, bookUid), name));
+  await target.parent.create(recursive: true);
+  final Directory stage = await root.createTemp('.subtitle-');
+  final File snapshot = File(p.join(stage.path, name));
+  try {
+    await File(source).copy(snapshot.path);
+    final SubtitleCueLoadResult loaded = await loadExternalSubtitleCueResult(
+      snapshot.path,
+      bookUid,
+      contentReader: contentReader,
+    );
+    if (loaded.isFailure) return (path: null, result: loaded);
+
+    final File? backup = await target.exists()
+        ? await target.copy(p.join(stage.path, 'previous.tmp'))
+        : null;
+    try {
+      await snapshot.rename(target.path);
+      await bind?.call(target.path, loaded);
+    } catch (_) {
+      if (backup != null) {
+        await backup.rename(target.path);
+      } else if (await target.exists()) {
+        await target.delete();
+      }
+      rethrow;
+    }
+    return (path: target.path, result: loaded);
+  } finally {
+    try {
+      await stage.delete(recursive: true);
+    } on FileSystemException catch (e) {
+      debugPrint('[subtitle-attach] staging cleanup failed: $e');
+    }
+  }
+}
+
+/// [bookUid] 那本视频书的受管字幕目录 `<root>/<视频键>`。视频键是 bookUid 的摘要：
+/// bookUid 里可能有路径分隔符 / 保留字符，也不该把书名原样摊在文件系统上。
+String videoSubtitleDirectoryFor(String root, String bookUid) => p.join(
+  root,
+  sha256.convert(utf8.encode(bookUid)).toString().substring(0, 16),
+);
 
 Future<String> _defaultSubtitleDir() async {
   // TODO-935 E0：字幕副本目录经唯一入口 [AppPaths] 派生 `<documents>/video_subtitles`。
