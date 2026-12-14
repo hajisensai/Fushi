@@ -674,4 +674,89 @@ void main() {
     expect(app.manager.log.lists.last.$1.filters, <MusicPluginTag>[_whisper]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('宽卡片开关与色块/行正交：切色块/行写共用的 albums 键，宽卡片开→关清键、这页继续跟专辑样式走', (
+    WidgetTester tester,
+  ) async {
+    app.manager.log.failPage1 = 0;
+    final MusicViewStyleStore store = MusicViewStyleStore.instance;
+    await pump(
+      tester,
+      MusicPluginBrowseListPage(
+        manifest: _manifest(),
+        initialQuery: const MusicPluginBrowseQuery(sort: 'sales'),
+      ),
+    );
+    final Finder styleToggle = find.byKey(
+      musicViewStyleToggleKey(MusicViewKind.albums),
+    );
+    final Finder wideToggle = find.byKey(
+      const ValueKey<String>('music-plugin-wide-cards-toggle'),
+    );
+    final Finder wideCard = find.byKey(
+      const ValueKey<String>('music-plugin-wide-card-p0-0'),
+    );
+    expect(wideCard, findsNothing);
+    // 缺省单列行；切换键写 albums 键，不碰 plugin_works。
+    await tester.tap(styleToggle);
+    await tester.pumpAndSettle();
+    expect(store.stored(MusicViewKind.albums), MusicViewStyle.blocks);
+    expect(store.stored(MusicViewKind.pluginWorks), isNull);
+    // 开宽卡片：plugin_works = wide，出宽卡，色块/行切换键隐藏。
+    await tester.tap(wideToggle);
+    await tester.pumpAndSettle();
+    expect(store.stored(MusicViewKind.pluginWorks), MusicViewStyle.wide);
+    expect(wideCard, findsOneWidget);
+    expect(styleToggle, findsNothing);
+    // 关：清键，不留脱钩的存值；回到专辑样式（blocks）。
+    await tester.tap(wideToggle);
+    await tester.pumpAndSettle();
+    expect(store.stored(MusicViewKind.pluginWorks), isNull);
+    expect(wideCard, findsNothing);
+    expect(styleToggle, findsOneWidget);
+    // 之后改专辑样式，这页仍跟着变（图标 / 文案对应「点了换成」的那一种）。
+    await store.set(MusicViewKind.albums, MusicViewStyle.list);
+    await tester.pumpAndSettle();
+    expect(store.stored(MusicViewKind.pluginWorks), isNull);
+    expect(
+      store.effective(MusicViewKind.albums, MusicViewStyle.blocks),
+      MusicViewStyle.list,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('宽卡片网格几何：窄窗口减列，行高随字号放大', (WidgetTester tester) async {
+    Future<SliverGridDelegateWithFixedCrossAxisCount> build(
+      double width,
+      double scale,
+    ) async {
+      late SliverGridDelegateWithFixedCrossAxisCount d;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: Builder(
+              builder: (BuildContext context) {
+                d =
+                    musicPluginWideGridDelegate(context, width)
+                        as SliverGridDelegateWithFixedCrossAxisCount;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      return d;
+    }
+
+    final int c360 = (await build(360, 1)).crossAxisCount;
+    final int c800 = (await build(800, 1)).crossAxisCount;
+    final int c1600 = (await build(1600, 1)).crossAxisCount;
+    expect(c360, 1);
+    expect(c800, greaterThanOrEqualTo(c360));
+    expect(c1600, greaterThan(c800));
+    final double h1 = (await build(800, 1)).mainAxisExtent!;
+    final double h2 = (await build(800, 2)).mainAxisExtent!;
+    expect(h2, greaterThan(h1));
+  });
 }

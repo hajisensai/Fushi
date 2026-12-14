@@ -32,7 +32,8 @@ enum MusicViewStyle {
   /// 落库值。
   final String prefValue;
 
-  /// 另一种（色块 / 行的切换键点了换成的那一种；宽卡片点切换键回到单列行）。
+  /// 另一种（色块 / 行的切换键点了换成的那一种）。[wide] 与色块 / 行正交，切换键
+  /// 从不拿到它（宽卡片开着时隐藏切换键）；这里只为总函数给个落点。
   MusicViewStyle get other =>
       this == MusicViewStyle.list ? MusicViewStyle.blocks : MusicViewStyle.list;
 
@@ -106,6 +107,20 @@ class MusicViewStyleStore extends ChangeNotifier {
     // 先通知再落库：界面立刻换，写库在后台完成（setPref 先写内存缓存，
     // 随后的读已是新值）。
     final Future<void> write = prefs.setPref(kind.prefKey, style.prefValue);
+    notifyListeners();
+    await write;
+  }
+
+  /// 清掉 [kind] 的选择（回到「没选过」，各页重新按原有画法 / 跟随别的种类）。
+  /// 与 [set] 同样先通知再落库（删偏好键）。
+  Future<void> clear(MusicViewKind kind) async {
+    final PreferencesRepository? prefs = _prefs;
+    if (prefs == null) {
+      _memory.remove(kind);
+      notifyListeners();
+      return;
+    }
+    final Future<void> write = prefs.removePref(kind.prefKey);
     notifyListeners();
     await write;
   }

@@ -515,22 +515,22 @@ class _MusicPluginBrowseListPageState
     );
   }
 
-  /// 页头的「宽卡片」开关：开 = [MusicViewStyle.wide]，关 = 回到 [fallback]（专辑样式）。
-  FushiToolbarItem _wideCardsToggle(
-    MusicViewStyle current,
-    MusicViewStyle fallback,
-  ) {
-    final bool on = current == MusicViewStyle.wide;
+  /// 页头的「宽卡片」开关：与「色块 / 行」正交，只管 [MusicViewKind.pluginWorks]
+  /// 这一维的开（[MusicViewStyle.wide]）与关（清键，不写死当时的专辑样式，这页
+  /// 继续跟专辑共用的色块 / 行选择走）。
+  FushiToolbarItem _wideCardsToggle(bool on) {
     return FushiToolbarItem(
       key: const ValueKey<String>('music-plugin-wide-cards-toggle'),
       icon: FushiIcons.image,
       label: t.music_plugin_view_wide_cards,
       selected: on,
       onPressed: () => unawaited(
-        MusicViewStyleStore.instance.set(
-          MusicViewKind.pluginWorks,
-          on ? fallback : MusicViewStyle.wide,
-        ),
+        on
+            ? MusicViewStyleStore.instance.clear(MusicViewKind.pluginWorks)
+            : MusicViewStyleStore.instance.set(
+                MusicViewKind.pluginWorks,
+                MusicViewStyle.wide,
+              ),
       ),
     );
   }
@@ -553,9 +553,11 @@ class _MusicPluginBrowseListPageState
     );
     // 作品（专辑）列表另可选 4:3 宽卡片：单独一份记忆，没选过跟专辑样式走。
     final bool wideCapable = _kind == MusicPluginHomeKind.albums;
-    final MusicViewStyle style = wideCapable
-        ? musicViewStyleOf(context, MusicViewKind.pluginWorks, baseStyle)
-        : baseStyle;
+    final bool wideOn =
+        wideCapable &&
+        musicViewStyleOf(context, MusicViewKind.pluginWorks, baseStyle) ==
+            MusicViewStyle.wide;
+    final MusicViewStyle style = wideOn ? MusicViewStyle.wide : baseStyle;
     final bool masthead = shellRedesignActive(context);
     final Widget header = _conditions(context);
     final Widget results;
@@ -701,11 +703,10 @@ class _MusicPluginBrowseListPageState
           scaffold(context, const <FushiToolbarItem>[]),
       material: (BuildContext context) => scaffold(context, <FushiToolbarItem>[
         if (musicViewStyleSwitchable(context)) ...<FushiToolbarItem>[
-          musicViewStyleToggle(
-            wideCapable ? MusicViewKind.pluginWorks : viewKind,
-            style,
-          ),
-          if (wideCapable) _wideCardsToggle(style, baseStyle),
+          // 色块 / 行切换键永远作用于共用的 [viewKind]；宽卡片开着时它没有可见效果，
+          // 隐藏（文案与动作才不会不一致）。
+          if (!wideOn) musicViewStyleToggle(viewKind, baseStyle),
+          if (wideCapable) _wideCardsToggle(wideOn),
         ],
       ]),
     );
