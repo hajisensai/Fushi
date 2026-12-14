@@ -90,6 +90,16 @@ void main() {
     });
   });
 
+  group('mediaServerBrowserOf', () {
+    test('来源是媒体服务器给出它的浏览能力；互联 / 云盘 / 不认识的来源为 null', () {
+      final _FakeJellyfin jellyfin = _FakeJellyfin();
+      expect(mediaServerBrowserOf(jellyfin), same(jellyfin));
+      expect(mediaServerBrowserOf(_FakeLive()), isNull);
+      expect(mediaServerBrowserOf(_FakeCloud()), isNull);
+      expect(mediaServerBrowserOf(null), isNull);
+    });
+  });
+
   group('resolveRemoteVideoSources', () {
     late FushiDatabase db;
     late PreferencesRepository prefs;
