@@ -457,6 +457,11 @@ FieldRoleMatch? fieldRoleOfName(String name, FieldRoleConsumer consumer) {
       : FieldRoleMatch(alias.roles);
 }
 
+/// [name] 是不是 [role] **自己的**字段名（Fushi 卡片名或 Lapis 名，归一后比），而不是靠同义名表
+/// 认出来的别的模板的叫法。卡型开关据此分模板族（`card_type.dart` 的 `CardTypeTemplateFamily`）。
+bool isFieldRoleOwnName(String name, FushiFieldRole role) =>
+    _roleByNormalizedOwnName[normalizeFieldRoleName(name)] == role;
+
 /// [fieldRoleOfName] 按 [consumer] 的取向选定的角色；认不出或歧义不认时为 null。
 FushiFieldRole? fieldRoleFor(String name, FieldRoleConsumer consumer) =>
     fieldRoleOfName(name, consumer)?.pick(consumer.preference);
