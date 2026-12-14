@@ -20,7 +20,8 @@ void main() {
     final CiStep flutter = linux.sequence.singleWhere(
       (CiStep step) => step.id == 'flutter',
     );
-    expect(flutter.uses, startsWith('subosito/flutter-action@'));
+    // Flutter 一律经唯一的安装器装（toolchain_pins_guard_test 守版本来源）。
+    expect(flutter.uses, './.github/actions/setup-fushi-flutter');
     expect(
       linux.sequence.indexOf(flutter),
       lessThan(linux.sequence.indexOf(patches)),

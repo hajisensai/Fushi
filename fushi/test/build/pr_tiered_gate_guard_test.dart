@@ -253,35 +253,24 @@ void main() {
       ]);
       expect(triggers.containsKey('workflow_dispatch'), isTrue);
       expect(
-        mainWorkflow,
-        contains(
-          r"  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}",
-        ),
+        (workflow['concurrency'] as YamlMap)['group'],
+        r"${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}",
       );
       for (final String root in <String>[
         'plan',
         'host-test-libs',
         'browser-extension',
       ]) {
-        expect(
-          job(root),
-          contains('    if: \${{ $reviewEvent }}\n'),
-          reason: root,
-        );
+        expect(jobs[root]['if'], '\${{ $reviewEvent }}', reason: root);
       }
       expect(
-        job('merge-permission'),
-        contains(
-          "    if: \${{ github.event_name == 'pull_request' && ($reviewEvent) }}\n",
-        ),
+        jobs['merge-permission']['if'],
+        "\${{ github.event_name == 'pull_request' && ($reviewEvent) }}",
       );
       // 纯改标题时上游全跳过，不能由 always() 汇总成 success。
+      expect(jobs['ci-required']['if'], '\${{ always() && ($reviewEvent) }}');
       expect(
-        job('ci-required'),
-        contains('    if: \${{ always() && ($reviewEvent) }}\n'),
-      );
-      expect(
-        job('gate-status'),
+        jobs['gate-status']['if'],
         contains("needs.ci-required.result == 'success'"),
       );
     });
