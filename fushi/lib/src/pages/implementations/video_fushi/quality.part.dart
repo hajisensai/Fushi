@@ -160,7 +160,7 @@ extension _VideoQuality on _VideoFushiPageState {
 
   /// 画质菜单此刻的样子（[buildVideoQualityMenu] 的唯一入口）：画质侧栏渲染它，控制
   /// 通道列它、按 id 查它。
-  VideoQualityMenu _qualityMenuSnapshot() {
+  VideoQualityMenu _qualityMenuSnapshot(VideoEpisodeState episode) {
     final RemoteVideoQualityLimit? server = _mediaServerQuality;
     return buildVideoQualityMenu(
       VideoQualityMenuInput(
@@ -182,28 +182,32 @@ extension _VideoQuality on _VideoFushiPageState {
         streamIndex: _streamVariantsClient?.streamVariantIndex ?? -1,
         isYoutube: _isYoutubeStream,
         youtubeLabels: <String>[
-          for (final YoutubeVideoVariant v in _episode.youtubeVariants) v.label,
+          for (final YoutubeVideoVariant v in episode.youtubeVariants) v.label,
         ],
-        youtubeIndex: _episode.selectedYoutubeVariantIndex,
-        youtubeLoading: _episode.youtubeVariantsLoading,
+        youtubeIndex: episode.selectedYoutubeVariantIndex,
+        youtubeLoading: episode.youtubeVariantsLoading,
         separatedAudioRefused: _separatedAudio.separatedAudioRefused,
         hlsLabels: <String>[
-          for (final HlsVariant v in _episode.hlsVariants) v.qualityLabel,
+          for (final HlsVariant v in episode.hlsVariants) v.qualityLabel,
         ],
-        hlsIndex: _episode.selectedHlsVariantIndex,
+        hlsIndex: episode.selectedHlsVariantIndex,
       ),
     );
   }
 
   /// 控制通道 `config run video.player.quality_entry` 列出的画质菜单。YouTube 流还没
   /// 解析过档位时先懒解析（同点开侧栏）。
+  ///
+  /// 本集在入口处捕获：懒解析的那段 await 期间若换了集，菜单仍按发起时那一集的状态答
+  /// （[_ensureYoutubeVariantsLoaded] 对换走的那集丢弃迟到结果），不读换集后的当前一程。
   Future<VideoQualityMenu> _qualityMenu() async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     if (_isYoutubeStream &&
-        !_episode.youtubeVariantsResolved &&
-        !_episode.youtubeVariantsLoading) {
+        !session.state.youtubeVariantsResolved &&
+        !session.state.youtubeVariantsLoading) {
       await _ensureYoutubeVariantsLoaded();
     }
-    return _qualityMenuSnapshot();
+    return _qualityMenuSnapshot(session.state);
   }
 
   /// 控制通道切到画质菜单里 [id] 那一档：与侧栏点选同一个 [_applyQualityChoice]。
@@ -753,7 +757,7 @@ extension _VideoQuality on _VideoFushiPageState {
     final ColorScheme cs = Theme.of(panelContext).colorScheme;
     // 选中行前景：M3E 交给面板列表主题（secondaryContainer 色块），Apple 强调色。
     final Color? selectedFg = videoPanelSelectedForeground(panelContext);
-    final VideoQualityMenu menu = _qualityMenuSnapshot();
+    final VideoQualityMenu menu = _qualityMenuSnapshot(_episode);
     if (menu.sections.isEmpty) {
       // YouTube 懒解析中显 spinner；解析失败 / 无分离流 / 没有档位留占位。UI 巡检
       // PR-4：空态用专属说明文案（此前复用面板标题「画质」当空态，看起来像面板坏了）。
