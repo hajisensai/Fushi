@@ -161,7 +161,7 @@ void main() {
           },
     };
     final Map<String, String> fromDeps = gaps(svc.hostDependencies.slots);
-    expect(fromDeps, isNotEmpty, reason: '夹具里四样依赖都没给：自测这条守卫看得见缺口');
+    expect(fromDeps, isNotEmpty, reason: '夹具里的依赖都没给：自测这条守卫看得见缺口');
     expect(gaps(svc.modules.slots), fromDeps);
   });
 

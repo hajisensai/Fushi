@@ -65,6 +65,10 @@ AppHostServices partialAppHostServices({
               bookDiskCleanup: HostNotApplicable<LibraryBookDiskCleanup>(
                 kTestNotWired,
               ),
+              dictionaryDeletedCleanup:
+                  HostNotApplicable<LibraryDictionaryDeletedCleanup>(
+                    kTestNotWired,
+                  ),
               onlineMangaReader: HostNotApplicable<OnlineMangaHostReader>(
                 kTestNotWired,
               ),

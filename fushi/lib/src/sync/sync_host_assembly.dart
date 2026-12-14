@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
@@ -52,6 +53,7 @@ import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/dictionary/dictionary_attached_data.dart';
 import 'package:fushi/src/models/media_history_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
@@ -621,6 +623,12 @@ class SyncHostAssembly extends ChangeNotifier
                     row: row,
                   ),
             ),
+            // 对端删词典时清它的附属数据（词典自带设置页存下的选项等）：与本机删词典
+            // （DictionaryMaintenanceService）调的是同一个实现，两条删除路径行为一致。
+            dictionaryDeletedCleanup:
+                HostProvided<LibraryDictionaryDeletedCleanup>(
+                  DictionaryAttachedData.instance.forget,
+                ),
             // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
             // 宿主，只能经互联读）。
             onlineMangaReader: HostProvided<OnlineMangaHostReader>(

@@ -402,6 +402,7 @@ LocalLibraryHostService partialLibraryHost({
   Future<String?> Function(File epubFile)? importBookFromFile,
   LibraryPdfBookImporter? importPdfBookFromFile,
   LibraryBookDiskCleanup? cleanupBookOnDisk,
+  LibraryDictionaryDeletedCleanup? dictionaryDeletedCleanup,
   List<LocalAudioDbEntry> localAudioEntries = const <LocalAudioDbEntry>[],
   List<LocalAudioDbEntry> Function()? localAudioEntriesProvider,
   Directory? localAudioStagingDir,
@@ -444,6 +445,9 @@ LocalLibraryHostService partialLibraryHost({
   hostDependencies: LibraryHostDependencies(
     pdfBookImporter: testSlot<LibraryPdfBookImporter>(importPdfBookFromFile),
     bookDiskCleanup: testSlot<LibraryBookDiskCleanup>(cleanupBookOnDisk),
+    dictionaryDeletedCleanup: testSlot<LibraryDictionaryDeletedCleanup>(
+      dictionaryDeletedCleanup,
+    ),
     onlineMangaReader: testSlot<OnlineMangaHostReader>(onlineMangaReader),
     onlineLibraryParticipant: testSlot<OnlineLibraryParticipant>(
       onlineLibraryParticipant,

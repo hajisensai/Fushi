@@ -9,7 +9,8 @@
 /// 一本词典一个文件 `<support>/dictionary_script_storage/<词典名的 SHA-256>.json`
 /// （[AppStorageArea.dictionaryScriptStorage]），词典之间互相读不到。放在词典资源目录之外：
 /// 覆盖导入 / 更新一本词典会整个换掉它的资源目录，用户在设置页选的东西不该跟着没；
-/// 用户删词典时由删除链显式清掉（[DictScriptStorage.delete]）。
+/// 词典被删除时由删除这件事本身清掉：本机删除与对端经互联删除都经
+/// `DictionaryAttachedData`（`dictionary_attached_data.dart`）调 [DictScriptStorage.delete]。
 ///
 /// 不在内存里留副本：Android 的应用外查词弹窗在 `:popup` 进程里有自己的引擎，两个进程
 /// 都会读写同一本词典的文件，每次操作都从磁盘读、改完整份换掉。

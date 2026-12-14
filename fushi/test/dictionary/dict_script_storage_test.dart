@@ -485,18 +485,16 @@ void main() {
       expect(popup, contains('__dictSandboxStorageScript(storage) +'));
     });
 
-    test('删词典清掉它的脚本存储；覆盖导入不清', () {
-      final String maintenance = read(
-        'lib/src/models/dictionary_maintenance_service.dart',
-      );
-      expect(
-        maintenance,
-        contains('DictScriptStorage.instance.delete(dictionary.name)'),
-      );
-      expect(maintenance, contains('DictScriptStorage.instance.deleteAll()'));
+    test('删词典清脚本存储只经 DictionaryAttachedData；覆盖导入不清', () {
+      // 删除时的清理见 dictionary_attached_data_test.dart（本机与对端经互联两条路径）。
       expect(
         read('lib/src/models/dictionary_import_manager.dart'),
-        isNot(contains('DictScriptStorage')),
+        isNot(
+          anyOf(
+            contains('DictScriptStorage'),
+            contains('DictionaryAttachedData'),
+          ),
+        ),
       );
     });
   });
