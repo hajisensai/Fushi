@@ -41,6 +41,13 @@ void main() {
                 createdAt: 2,
                 nickname: 'dev',
               ),
+              FeedbackMessage(
+                id: 3,
+                fromDeveloper: true,
+                body: '请\u200B更新\u202E到\u00AD最新版',
+                createdAt: 3,
+                nickname: 'dev',
+              ),
             ],
           ),
         ),
@@ -59,5 +66,15 @@ void main() {
     await tester.pump();
     expect(clip, '请更新到最新版');
     expect(find.text(t.feedback_reply_copied), findsOneWidget);
+
+    // 带隐藏字符的正文：复制到的必须与屏幕显示一致（已剥掉）。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('feedback-reply-copy-3')),
+    );
+    await tester.pump();
+    expect(clip, '请更新到最新版');
+    expect(clip, isNot(contains('\u200B')));
+    expect(clip, isNot(contains('\u202E')));
+    expect(clip, isNot(contains('\u00AD')));
   });
 }

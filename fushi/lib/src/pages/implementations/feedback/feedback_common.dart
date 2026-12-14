@@ -813,8 +813,11 @@ class _FeedbackMessageTile extends StatelessWidget {
   final FushiDesignTokens tokens;
   final ColorScheme colors;
 
+  /// 屏幕显示与复制共用同一个值：显示层剥掉的隐藏字符不进剪贴板。
+  String get _shownBody => feedbackSafeText(message.body);
+
   Future<void> _copyReply(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: message.body));
+    await Clipboard.setData(ClipboardData(text: _shownBody));
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -824,6 +827,7 @@ class _FeedbackMessageTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FeedbackMessage m = message;
+    final String shown = _shownBody;
     final String who = m.fromDeveloper
         ? t.feedback_detail_developer(name: m.nickname ?? '')
         : developerView
@@ -858,7 +862,7 @@ class _FeedbackMessageTile extends StatelessWidget {
                     ),
                   ),
                   // 开发者回复一键复制（贴给 AI 助手 / 别处用），不必再手动框选。
-                  if (m.fromDeveloper && m.body.isNotEmpty)
+                  if (m.fromDeveloper && shown.isNotEmpty)
                     FushiIconButton(
                       key: ValueKey<String>('feedback-reply-copy-${m.id}'),
                       icon: FushiIcons.copy,
@@ -878,10 +882,10 @@ class _FeedbackMessageTile extends StatelessWidget {
                         ),
                   style: tokens.type.metadata.copyWith(color: colors.primary),
                 ),
-              if (m.body.isNotEmpty)
+              if (shown.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: FushiSelectableText(feedbackSafeText(m.body)),
+                  child: FushiSelectableText(shown),
                 ),
             ],
           ),
