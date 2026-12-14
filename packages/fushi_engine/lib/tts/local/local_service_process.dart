@@ -260,8 +260,12 @@ class LocalServiceProcess extends EngineChangeNotifier {
 
   /// 启动并等就绪。已在跑 / 正在起时复用同一次（并发调用者共享结论）。
   /// 返回是否就绪。
+  /// 撤销正占用时排在它之后执行。
   Future<bool> start(LocalServiceLaunchSpec spec) {
-    if (!commandVersion.tryAdvance()) return Future<bool>.value(false);
+    if (commandVersion.busy) {
+      return commandVersion.whenFree().then((_) => start(spec));
+    }
+    commandVersion.advanceNow();
     final Completer<bool>? pending = _starting;
     if (pending != null) return pending.future;
     if (_phase == LocalServicePhase.running && _owns) {
@@ -386,8 +390,13 @@ class LocalServiceProcess extends EngineChangeNotifier {
 
   /// 停止本对象起的（或认领的）服务并等它真正退出（释放显存与端口）。启动中调用
   /// 会取消那次启动：不再 spawn，已 spawn 的进程一并杀掉。
-  Future<void> stop() async {
-    if (!commandVersion.tryAdvance()) return;
+  /// 撤销正占用时排在它之后执行。
+  Future<void> stop() => commandVersion.busy
+      ? commandVersion.whenFree().then((_) => stop())
+      : _stop();
+
+  Future<void> _stop() async {
+    commandVersion.advanceNow();
     _generation++;
     _starting = null;
     final Process? process = _process;

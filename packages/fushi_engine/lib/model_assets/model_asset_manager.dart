@@ -214,10 +214,14 @@ class ModelAssetManager extends EngineChangeNotifier {
   }) {
     final _Flight? running = _flights[asset.id];
     if (running != null && running.cancelling) {
-      return _ensureAfterCancel(running, asset, onCompanionError);
+      return _ensureWhen(() => running._done.future, asset, onCompanionError);
     }
     if (running != null && !identical(running.asset, asset)) {
       return _ensureAfter(running, asset, onCompanionError);
+    }
+    if (running == null && versionOf(asset.id).busy) {
+      // 撤销正占用这份目录：排在它之后起飞，命令不丢。
+      return _ensureWhen(versionOf(asset.id).whenFree, asset, onCompanionError);
     }
     final _Flight flight = running ?? _launch(asset);
     if (onCompanionError != null) {
@@ -226,10 +230,10 @@ class ModelAssetManager extends EngineChangeNotifier {
     return flight.watchProgress();
   }
 
-  /// [ensure] 遇上同键正在取消收尾的那一飞：等它结束（收尾完、键已放出）再
-  /// [ensure] 一次。
-  Stream<ModelAssetProgress> _ensureAfterCancel(
-    _Flight dying,
+  /// [ensure] 遇上暂时起不了飞的情形：同键那一飞正在取消收尾（等它结束、键已放出），
+  /// 或撤销正占用这份目录（等撤销连同收尾结束）。[ready] 完成后再 [ensure] 一次。
+  Stream<ModelAssetProgress> _ensureWhen(
+    Future<void> Function() ready,
     ModelAsset asset,
     void Function(Object error)? onCompanionError,
   ) {
@@ -239,7 +243,7 @@ class ModelAssetManager extends EngineChangeNotifier {
     out = StreamController<ModelAssetProgress>(
       onListen: () {
         unawaited(
-          dying._done.future.then((_) {
+          ready().then((_) {
             if (cancelled || out.isClosed) return;
             inner = ensure(asset, onCompanionError: onCompanionError).listen(
               out.add,
@@ -320,15 +324,21 @@ class ModelAssetManager extends EngineChangeNotifier {
       _flights[id]?.watchProgress();
 
   /// 在后台起一次安装，订阅归管理器（不归页面）；结束时回调 [onFinished]（取消
-  /// 不回调）。已在装时返回 false，不另起、也不改挂回调。
+  /// 不回调）。已在装时返回 false，不另起、也不改挂回调。撤销正占用这份目录时
+  /// 接下命令、排在撤销（含收尾）之后起飞，返回 true。
   bool start(
     ModelAsset asset, {
     void Function(ModelAssetOutcome outcome)? onFinished,
   }) {
-    if (_disposed ||
-        _flights.containsKey(asset.id) ||
-        versionOf(asset.id).busy) {
-      return false;
+    if (_disposed || _flights.containsKey(asset.id)) return false;
+    final ModelWriteRevision version = versionOf(asset.id);
+    if (version.busy) {
+      unawaited(
+        version.whenFree().then((_) {
+          start(asset, onFinished: onFinished);
+        }),
+      );
+      return true;
     }
     _launch(asset).onFinished = onFinished;
     return true;
@@ -337,14 +347,18 @@ class ModelAssetManager extends EngineChangeNotifier {
   /// 停掉 [id] 的安装，等安装方确认收尾（已落盘的 `.part` 留着，下次续传）后才
   /// 放出单飞键。它自己发起的随行资产一并停；它挂上去等的硬依赖（别人也可能在等）
   /// 不停。挂着的监听方收到 [ModelAssetCancelled]。
+  ///
+  /// 撤销正占用时排在它之后执行（不吞掉用户的取消）。
   Future<void> cancel(String id) async {
-    final _Flight? flight = _flights[id];
-    if (flight == null || !versionOf(id).tryAdvance()) return;
-    await flight.cancel();
+    if (!_flights.containsKey(id)) return;
+    await versionOf(id).advanceThen(() async {
+      await _flights[id]?.cancel();
+    });
   }
 
+  /// 起飞。调用方已确认这份资产没被撤销占用（[ModelWriteRevision.busy]）。
   _Flight _launch(ModelAsset asset) {
-    if (!versionOf(asset.id).tryAdvance()) throw ModelAssetCancelled(asset.id);
+    versionOf(asset.id).advanceNow();
     final _Flight flight = _Flight(this, asset);
     _flights[asset.id] = flight;
     _lastErrors.remove(asset.id);
@@ -363,6 +377,7 @@ class ModelAssetManager extends EngineChangeNotifier {
     final _Flight? running = _flights[asset.id];
     if (running != null) return (flight: running, launched: false);
     if ((await asset.readiness()).ready) return (flight: null, launched: false);
+    await versionOf(asset.id).whenFree();
     final _Flight? raced = _flights[asset.id];
     if (raced != null) return (flight: raced, launched: false);
     return (flight: _launch(asset), launched: true);

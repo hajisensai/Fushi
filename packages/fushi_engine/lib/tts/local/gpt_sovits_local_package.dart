@@ -391,18 +391,22 @@ class GptSovitsInstaller extends EngineChangeNotifier {
     notifyListeners();
   }
 
-  void cancel() {
-    if (!isBusy || !commandVersion.tryAdvance()) return;
-    _cancelled = true;
-    _client?.close(force: true);
-    _tar?.kill();
+  /// 取消进行中的安装。撤销正占用时排在它之后执行（不吞掉用户的取消）。
+  Future<void> cancel() {
+    if (!isBusy) return Future<void>.value();
+    return commandVersion.advanceThen(() {
+      if (!isBusy) return;
+      _cancelled = true;
+      _client?.close(force: true);
+      _tar?.kill();
+    });
   }
 
   /// 取消并等安装函数真正返回（下载 client / 子进程 / 文件句柄都已收尾）。
   /// 「删除」必须先等它，再动安装目录。
-  Future<void> cancelAndWait() {
-    cancel();
-    return _inFlight.idle;
+  Future<void> cancelAndWait() async {
+    await cancel();
+    await _inFlight.idle;
   }
 
   /// 装进 [installDir] 下的专属子目录（[gptSovitsPackageDir]）。返回装好的布局；
