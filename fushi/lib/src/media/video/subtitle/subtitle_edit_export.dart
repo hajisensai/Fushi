@@ -19,6 +19,8 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart'
     show prepareTtsAudiobookShareStagingDir;
 import 'package:fushi/src/media/video/subtitle/subtitle_export_file.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
+    show adaptivePageRoute;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -126,7 +128,8 @@ Future<bool> openSubtitleExportEditor({
           ? p.basename(local)
           : p.setExtension(p.basename(local), '.srt'));
   return await Navigator.of(context, rootNavigator: true).push<bool>(
-        MaterialPageRoute<bool>(
+        adaptivePageRoute<bool>(
+          context: context,
           fullscreenDialog: true,
           builder: (_) => SubtitleExportEditor(
             lines: lines,
@@ -188,7 +191,8 @@ class _SubtitleExportEditorState extends State<SubtitleExportEditor> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      // SRT 空行是块分隔符，正文保留非空行及原换行。过滤框只影响显示。
+      // SRT 空行是块分隔符，正文保留非空行及原换行。过滤框只影响显示。整句清空 = 删除这一句
+      // （空块由 writeSrtBlocks 在写出边界统一剔除）。
       final RegExp lineBreak = RegExp(r'\r\n?|\n');
       final String srt = writeSrtBlocks(<SrtBlock>[
         for (final (int i, SrtBlock cue) in widget.lines.indexed)

@@ -20,10 +20,16 @@ String formatSrtTimestamp(int ms) {
 }
 
 /// 把 [blocks] 按给定顺序写成 SRT 文本，序号从 1 起连续编号。空输入返回空串。
+///
+/// 正文为空（只有空白）的块不写出：「序号 / 时间轴 / 空行」的空块不是合法 SRT，各家解析器
+/// 处理不一（有的把下一块的序号当成正文）。这是格式本身的约束，不是某个来源的清洗规则，
+/// 所以收在写出边界一处——编辑导出里把一句清空即删除这一句，其余来源同理；序号跳过空块
+/// 后照样连续。
 String writeSrtBlocks(Iterable<SrtBlock> blocks) {
   final StringBuffer out = StringBuffer();
   int index = 0;
   for (final SrtBlock block in blocks) {
+    if (block.text.trim().isEmpty) continue;
     index++;
     out
       ..write('$index\n')
