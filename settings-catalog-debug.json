@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 992,
+ "count": 995,
  "settings": [
   {
    "key": "appearance.language",
@@ -14331,8 +14331,8 @@
     "zh-CN": "查词 › 查词页"
    },
    "description": {
-    "en": "How many characters from the cursor lookup and word splitting try as the longest candidate (8–32, default 16). Larger values match longer phrases but make each lookup slower.",
-    "zh-CN": "查词和分词从光标处最多取几个字作为最长候选（8–32，默认 16）。调大能匹配更长的词组，但每次查词会更慢。"
+    "en": "How many characters from the cursor lookup and word splitting try as the longest candidate (8–32, default 16, 32 for English). Larger values match longer phrases but make each lookup slower.",
+    "zh-CN": "查词和分词从光标处最多取几个字作为最长候选（8–32，默认 16，英语 32）。调大能匹配更长的词组，但每次查词会更慢。"
    },
    "min": 8,
    "max": 32,
@@ -19508,6 +19508,50 @@
     "en": "Sync & backup › Automatic backup",
     "zh-CN": "同步与备份 › 自动备份"
    }
+  },
+  {
+   "key": "sync.auto_backup.cloud",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Copy to cloud",
+    "zh-CN": "复制到云端"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   }
+  },
+  {
+   "key": "sync.auto_backup.server",
+   "kind": "custom",
+   "type": "custom",
+   "title": {
+    "en": "Copy to server",
+    "zh-CN": "复制到服务器"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   }
+  },
+  {
+   "key": "sync.auto_backup.metered",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Also upload on mobile data",
+    "zh-CN": "使用移动数据时也上传"
+   },
+   "path": {
+    "en": "Sync & backup › Automatic backup",
+    "zh-CN": "同步与备份 › 自动备份"
+   },
+   "description": {
+    "en": "For cloud and server copies. When off, uploads wait for Wi-Fi.",
+    "zh-CN": "云端与服务器副本共用。关闭时等连上 Wi-Fi 再上传。"
+   },
+   "default": false
   },
   {
    "key": "sync.auto_backup.status",

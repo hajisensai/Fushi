@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 992 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 995 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -642,7 +642,7 @@ How to read this:
 | `lookup.page_auto_show_keyboard` | Focus search when opening Lookup | 进入查词页时自动聚焦搜索框 | Lookup page | bool |  | `true` | Focus the search box when opening the lookup page or clearing the query (shows the keyboard on phones) |
 | `lookup.page_pull_to_clear` | Pull down at the top to clear the search | 结果顶部下拉清空查询 | Lookup page | bool |  | `true` | Pulling down past the top of the results clears the query and returns to search history |
 | `lookup.maximum_terms` | Maximum dictionary headwords in result | 结果中的词头数量上限 | Lookup page | number | 0 –  | `10` | Maximum headwords listed per lookup; lower is faster |
-| `lookup.scan_length` | Scan window length | 扫描窗口长度 | Lookup page | number | 8 – 32 | `16` | How many characters from the cursor lookup and word splitting try as the longest candidate (8–32, default 16). Larger values match longer phrases but make each lookup slower. |
+| `lookup.scan_length` | Scan window length | 扫描窗口长度 | Lookup page | number | 8 – 32 | `16` | How many characters from the cursor lookup and word splitting try as the longest candidate (8–32, default 16, 32 for English). Larger values match longer phrases but make each lookup slower. |
 | `lookup.ime_language` | Lookup input language | 查词输入法语言 | Lookup page | text | `none`, `ja`, `zh-Hans`, `zh-Hant`, `ko`, `en` | `none` | Which language the keyboard switches to when typing in the lookup box. · none / ja / zh-Hans / zh-Hant / ko / en（none = 未设置） |
 | `lookup.ime_language.cli.check` | Lookup input language · check | 查词输入法语言 · check | Lookup page › Lookup input language | action |  |  | 查询当前设定的输入法语言在系统里是否有可用输入法 |
 | `lookup.scan_non_japanese` | Scan non-Japanese text | 扫描非日文文本 | Selection and hover | bool |  | `true` | When off, selection stops at non-Japanese characters |
@@ -962,6 +962,9 @@ How to read this:
 | `sync.auto_backup.contents` | Files to include | 要带上的文件 | Automatic backup | custom |  |  |  |
 | `sync.auto_backup.srs_media` | Include review media | 包含复习媒体 | Automatic backup | bool |  | `false` | Card images and audio. Can make each backup much larger. |
 | `sync.auto_backup.folder` | Backup folder | 备份位置 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.cloud` | Copy to cloud | 复制到云端 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.server` | Copy to server | 复制到服务器 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.metered` | Also upload on mobile data | 使用移动数据时也上传 | Automatic backup | bool |  | `false` | For cloud and server copies. When off, uploads wait for Wi-Fi. |
 | `sync.auto_backup.status` | Back up now | 立即备份 | Automatic backup | custom |  |  |  |
 | `sync.auto_backup.restore_points` | Restore points | 还原点 | Automatic backup | action |  |  | Copies Fushi saved before updates and imports, and by automatic backup |
 
