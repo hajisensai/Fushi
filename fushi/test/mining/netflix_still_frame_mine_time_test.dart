@@ -9,6 +9,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// BUG-1416：Netflix（沉浸捕获）选「静态帧」时，取的必须是**制卡那一刻**对应时间点的帧。
@@ -407,16 +408,10 @@ void main() {
     // 「除号 + 行注释」砍掉半行）。两者都等长，下面 indexOf/substring 的下标不错位。
 
     test('mineImmersion 的 Netflix 段必须把静态帧目标下发给 transcodeClipToCapture', () {
-      final String src = maskComments(
-        File(
-          'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
-        ).readAsStringSync(),
-      );
-      final int start = src.indexOf('Future<RemoteMineResult> mineImmersion(');
-      expect(start, greaterThan(0), reason: 'mineImmersion 改名了？守卫锚点失效，请同步更新。');
-      final int end = src.indexOf('void recordHistory(', start);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      // 沉浸制卡的唯一媒体管线（主机替扩展制卡与 app 内浏览器弹窗制卡共用），注释已掩成空白。
+      final String body = DartSource.library(
+        'lib/src/mining/immersion_payload_mining.dart',
+      ).declarationCode('mineImmersionPayload');
       final int netflix = body.indexOf('ImmersionCaptureResult cap =');
       expect(
         netflix,
@@ -447,8 +442,13 @@ void main() {
       );
       expect(
         decision,
-        contains('_videoMiningImageMode'),
-        reason: '偏好必须真读 AppModel / 扩展所选配置的视图，不能写死。',
+        contains('media.imageMode'),
+        reason: '生效模式必须来自偏好叠覆盖项的解析结果（media），不能写死。',
+      );
+      expect(
+        body,
+        contains('preferred: settings.imageMode'),
+        reason: '偏好必须真读调用方给的媒体偏好（本机 / 扩展所选配置的视图），不能写死。',
       );
       expect(
         nf,

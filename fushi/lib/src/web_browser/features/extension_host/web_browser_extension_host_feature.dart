@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
+import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
@@ -13,6 +14,7 @@ import 'package:fushi/src/sync/fushi_extension_api_core.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_bundle.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_messages.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_storage.dart';
+import 'package:fushi/src/web_browser/features/extension_host/web_browser_lookup_mining.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_subtitle_panel.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_video_activity.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_video_remote.dart';
@@ -22,6 +24,10 @@ import 'package:fushi/src/webview/web_payload_limits.dart';
 
 /// 页内脚本调 Dart 的唯一 JS 处理器名（宿主运行时 `__fushiExtSend`）。
 const String kWebBrowserExtensionHandler = 'fushiExt';
+
+/// 弹窗制卡向页面要「立即出卡」素材的等待上限（B 站 playurl 由页面取，自身 8 秒封顶；
+/// 与手机遥控制卡的 `fushiRemoteMineContext` 同一上限）。
+const Duration _kLookupMineContextTimeout = Duration(seconds: 12);
 
 /// canvas 阅读器抓图取词截屏兜底（`canvasOcrCapture`）的单次截图上限。
 const Duration _kCanvasOcrCaptureTimeout = Duration(seconds: 8);
@@ -37,6 +43,9 @@ const Duration _kCanvasOcrCaptureTimeout = Duration(seconds: 8);
 /// - `chrome.storage.local` → [WebBrowserExtensionStorage]（设备本地偏好，有真源的键桥接真源）；
 /// - 查词 → content.js 的宿主适配口 → app 的查词弹窗（与页内取词同一个
 ///   [SrsCardLookupController]）；关窗回调 JS 续播，命中字数回调 JS 高亮；
+/// - 弹窗里制卡 → 扩展的取词表面向页面要扩展「立即出卡」同一份素材（解码帧 + 字幕时间窗 +
+///   可裁原始流，[kWebBrowserLookupMineContextMessage]），交给查词宿主走本机制卡链
+///   （[SrsCardLookupMediaSource]）；页面没有媒体时弹窗照常走纯文本制卡；
 /// - 字幕侧栏 → app 原生侧栏 [WebBrowserSubtitlePanel]（扩展 Side Panel 同一份消息契约）；
 /// - 扩展设置 → [openSettings]（app 原生「浏览器设置」里的扩展分组）。
 ///
@@ -435,6 +444,14 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
     final _ExtensionLookupSurface surface = _surfaces.putIfAbsent(tab.id, () {
       final _ExtensionLookupSurface s = _ExtensionLookupSurface(
         onClosed: () => unawaited(_evaluate(tab, _closedScript())),
+        mediaPayload:
+            (Map<String, String> fields, String? title, String? url) =>
+                lookupMinePayload(
+                  tab,
+                  fields,
+                  documentTitle: title,
+                  sourceUrl: url,
+                ),
       );
       c.register(s);
       return s;
@@ -457,6 +474,28 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
           ),
         ),
       ),
+    );
+  }
+
+  /// 扩展查词弹窗里制卡的媒体素材：向 [tab] 页要扩展「立即出卡」同一份素材。没有媒体
+  /// （普通网页、DRM 画面、页面没装整栈 / 超时）返回 null，弹窗照常走纯文本制卡。只取素材、
+  /// 不制卡——落卡归查词宿主的本机制卡链。公开给测试。
+  @visibleForTesting
+  Future<ImmersionMinePayload?> lookupMinePayload(
+    WebBrowserTab tab,
+    Map<String, String> fields, {
+    required String? documentTitle,
+    required String? sourceUrl,
+  }) async {
+    final Object? reply = await request(tab, <String, Object?>{
+      'type': kWebBrowserLookupMineContextMessage,
+      'popupSelectionText': fields['popupSelectionText'] ?? '',
+    }, timeout: _kLookupMineContextTimeout);
+    return webBrowserLookupMinePayload(
+      reply: reply,
+      fields: fields,
+      documentTitle: documentTitle,
+      sourceUrl: sourceUrl,
     );
   }
 
@@ -537,10 +576,26 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
 
 /// 扩展查词在查词控制器里的「取词表面」：只用来认出「这次弹窗是扩展发起的」，
 /// 弹窗栈整个关掉时回调 JS 续播（换词 / 被别的表面接手不算关）。
-class _ExtensionLookupSurface implements SrsCardLookupSurface {
-  _ExtensionLookupSurface({required this.onClosed});
+class _ExtensionLookupSurface
+    implements SrsCardLookupSurface, SrsCardLookupMediaSource {
+  _ExtensionLookupSurface({required this.onClosed, required this.mediaPayload});
 
   final VoidCallback onClosed;
+
+  /// 弹窗制卡的媒体素材（[WebBrowserExtensionHostFeature.lookupMinePayload]）。
+  final Future<ImmersionMinePayload?> Function(
+    Map<String, String> fields,
+    String? documentTitle,
+    String? sourceUrl,
+  )
+  mediaPayload;
+
+  @override
+  Future<ImmersionMinePayload?> miningMediaPayload(
+    Map<String, String> fields, {
+    required String? documentTitle,
+    required String? sourceUrl,
+  }) => mediaPayload(fields, documentTitle, sourceUrl);
 
   /// 扩展的查词会话在场（content.js 那边有视频等着续播）。
   bool session = false;

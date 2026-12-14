@@ -13,7 +13,7 @@ void main() {
     'browser sources without a video stream degrade instead of rejecting',
     () {
       final String source = File(
-        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+        'lib/src/mining/immersion_payload_mining.dart',
       ).readAsStringSync();
       final int youtubeStart = source.indexOf(
         'if (payload.youtubeVideoId != null',
@@ -32,7 +32,9 @@ void main() {
       expect(captureStart, greaterThan(bilibiliStart));
       final String youtube = source.substring(youtubeStart, bilibiliStart);
       final String bilibili = source.substring(bilibiliStart, captureStart);
-      expect(youtube, contains('imageMode: _videoMiningImageMode'));
+      // 偏好经覆盖项解析口（resolveVideoMiningMediaChoice）落成 media，YouTube 下发它。
+      expect(source, contains('preferred: settings.imageMode'));
+      expect(youtube, contains('imageMode: media.imageMode'));
       expect(
         youtube,
         isNot(contains('VideoMiningImageMode.videoClip')),
@@ -50,13 +52,13 @@ void main() {
         bilibili,
         isNot(contains('the browser resolver currently supplies audio only')),
       );
-      expect(youtube, contains('clipFormat: _videoMiningClipFormat'));
+      expect(youtube, contains('clipFormat: settings.clipFormat'));
     },
   );
 
   test('only a recorded clip that failed to export is a hard error', () {
     final String source = File(
-      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+      'lib/src/mining/immersion_payload_mining.dart',
     ).readAsStringSync();
     final int guard = source.indexOf("'同步视频制卡失败：录制片段未能导出为音画同步视频");
     expect(guard, greaterThan(0));
