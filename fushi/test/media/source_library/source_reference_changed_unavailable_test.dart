@@ -452,12 +452,13 @@ void main() {
       _writeEpub(path, 'RefreshNovel', chapters: 3);
       await scan(tester, db, source);
 
-      final BookSourceRefresh? refreshed = await tester.runAsync(
-        () => SourceLibraryScanner(
-          db,
-          transcribeAudiobook: null,
-        ).refreshBookFromSource(source, before.uid),
-      );
+      final BookSourceRefresh? refreshed = await tester
+          .runAsync<BookSourceRefresh?>(
+            () => SourceLibraryScanner(
+              db,
+              transcribeAudiobook: null,
+            ).refreshBookFromSource(source, before.uid),
+          );
 
       expect(refreshed, isNotNull);
       expect(refreshed!.bookKey, before.bookKey);
@@ -505,12 +506,13 @@ void main() {
       final SourceScanSummary summary = await scan(tester, db, source);
       expect(summary.sourceChangedBookCount, 1);
 
-      final BookSourceRefresh? refreshed = await tester.runAsync(
-        () => SourceLibraryScanner(
-          db,
-          transcribeAudiobook: null,
-        ).refreshBookFromSource(source, before.uid),
-      );
+      final BookSourceRefresh? refreshed = await tester
+          .runAsync<BookSourceRefresh?>(
+            () => SourceLibraryScanner(
+              db,
+              transcribeAudiobook: null,
+            ).refreshBookFromSource(source, before.uid),
+          );
       expect(refreshed!.structureChanged, false);
       expect(await entryState(db, source.id, 'novel.epub'), 'present');
     });
@@ -598,10 +600,9 @@ void main() {
         reason: '来源根目录读不到（盘没挂上）',
       );
 
-      // 来源行没了（书变成无来源）：只能重新导入。
+      // 来源行没了（书行上记的来源已不存在）：只能重新导入。
       await db.deleteMediaSource(source.id);
-      final EpubBookRow orphan = (await db.getAllEpubBooks()).single;
-      expect(orphan.sourceId, isNull);
+      expect(await db.getAllEpubBooks(), hasLength(1));
       expect(await reason(), BookUnavailableReason.needsReimport);
     });
   });
