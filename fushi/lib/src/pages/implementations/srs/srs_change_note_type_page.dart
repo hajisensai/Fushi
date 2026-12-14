@@ -293,14 +293,7 @@ class _SrsChangeNoteTypePageState extends ConsumerState<SrsChangeNoteTypePage> {
       ),
       child: FushiFloatingTopBar(
         title: t.srs_change_type_title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           <FushiToolbarItem>[_applyItem],
         ],

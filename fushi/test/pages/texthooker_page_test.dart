@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
@@ -672,7 +673,7 @@ void main() {
     expect(find.byType(AppBar), findsNothing);
     expect(find.textContaining('嵌'), findsWidgets);
 
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.tap(find.byIcon(FushiIcons.back));
     expect(returned, isTrue);
     await tester.tap(find.byIcon(Icons.delete_outline));
     await tester.pump();

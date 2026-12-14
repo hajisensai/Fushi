@@ -926,13 +926,7 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage>
               child: FushiFloatingTopBar(
                 title: widget.track.title,
                 adaptiveOverflow: true,
-                leading: <FushiToolbarItem>[
-                  FushiToolbarItem(
-                    icon: FushiIcons.back,
-                    label: MaterialLocalizations.of(context).backButtonTooltip,
-                    onPressed: () => unawaited(navigator.maybePop()),
-                  ),
-                ],
+                leading: <FushiToolbarItem>[fushiBackToolbarItem(context)],
                 actions: <List<FushiToolbarItem>>[controls],
               ),
             ),

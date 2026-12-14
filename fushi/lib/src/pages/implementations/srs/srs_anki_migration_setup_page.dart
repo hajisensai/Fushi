@@ -120,14 +120,7 @@ class _SrsAnkiMigrationSetupPageState extends State<SrsAnkiMigrationSetupPage> {
       ),
       child: FushiFloatingTopBar(
         title: t.srs_anki_migrate_setup_title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
       ),
     );
   }

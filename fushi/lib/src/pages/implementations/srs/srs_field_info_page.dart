@@ -328,14 +328,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
       ),
       child: FushiFloatingTopBar(
         title: title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           <FushiToolbarItem>[_saveItem],
         ],

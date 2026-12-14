@@ -4158,7 +4158,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                                         'reader_unloaded_back',
                                       ),
                                       tooltip: t.back,
-                                      icon: const FushiIcon(Icons.arrow_back),
+                                      icon: const FushiIcon(FushiIcons.back),
                                       onPressed: () =>
                                           Navigator.of(context).maybePop(),
                                     ),

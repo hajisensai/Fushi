@@ -885,14 +885,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
       child: FushiFloatingTopBar(
         title: title,
         subtitle: _deck?.name ?? '',
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           <FushiToolbarItem>[_saveItem],
         ],

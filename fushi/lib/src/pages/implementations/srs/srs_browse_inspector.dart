@@ -1488,14 +1488,7 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage>
           child: FushiFloatingTopBar(
             title: title,
             subtitle: position,
-            leading: <FushiToolbarItem>[
-              if (navigator != null && navigator.canPop())
-                FushiToolbarItem(
-                  icon: FushiIcons.back,
-                  label: MaterialLocalizations.of(context).backButtonTooltip,
-                  onPressed: () => unawaited(navigator.maybePop()),
-                ),
-            ],
+            leading: fushiRouteBackLeading(context),
             actions: <List<FushiToolbarItem>>[nav],
           ),
         ),

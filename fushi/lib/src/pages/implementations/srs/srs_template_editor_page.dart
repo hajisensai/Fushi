@@ -792,14 +792,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
       ),
       child: FushiFloatingTopBar(
         title: title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           <FushiToolbarItem>[?_aiItem, ?_restoreItem, _insertItem, _saveItem],
         ],

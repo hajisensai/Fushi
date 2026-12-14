@@ -317,11 +317,9 @@ class _UpdatesCenterPageState extends State<UpdatesCenterPage>
         inlineLabels: true,
         leading: <FushiToolbarItem>[
           if (canPop)
-            FushiToolbarItem(
+            fushiBackToolbarItem(
+              context,
               key: const ValueKey<String>('updates_back'),
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator!.maybePop()),
             ),
         ],
         actions: <List<FushiToolbarItem>>[

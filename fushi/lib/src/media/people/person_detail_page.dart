@@ -193,14 +193,7 @@ class _PersonDetailPageState extends ConsumerState<PersonDetailPage> {
             ),
             child: FushiFloatingTopBar(
               title: title,
-              leading: <FushiToolbarItem>[
-                if (navigator != null && navigator.canPop())
-                  FushiToolbarItem(
-                    icon: FushiIcons.back,
-                    label: MaterialLocalizations.of(context).backButtonTooltip,
-                    onPressed: () => unawaited(navigator.maybePop()),
-                  ),
-              ],
+              leading: fushiRouteBackLeading(context),
             ),
           ),
           // 加载骨架 → 正文交叉淡入（时长走动效令牌，墨水屏 / 减弱动效归零）。

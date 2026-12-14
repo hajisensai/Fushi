@@ -1923,11 +1923,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
               onPressed: _clearSelection,
             )
           else if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
+            fushiBackToolbarItem(context),
         ],
         actions: <List<FushiToolbarItem>>[_toolbarItems(), _layoutItems(wide)],
         overflow: _overflowItems(),

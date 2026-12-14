@@ -2029,7 +2029,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
               leading: widget.onShowLibrary == null
                   ? null
                   : FushiIconButton(
-                      icon: Icons.arrow_back,
+                      icon: FushiIcons.back,
                       tooltip: t.game_back_to_library,
                       onTap: widget.onShowLibrary,
                     ),

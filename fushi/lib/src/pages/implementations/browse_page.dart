@@ -1016,7 +1016,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
                   ),
                   material: (BuildContext context) => FushiPageChromeCircle(
                     child: FushiIconButton(
-                      icon: Icons.arrow_back,
+                      icon: FushiIcons.back,
                       tooltip: t.back,
                       onTap: () => Navigator.of(context).maybePop(),
                     ),

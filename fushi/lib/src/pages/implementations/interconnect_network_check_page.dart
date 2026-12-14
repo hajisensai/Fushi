@@ -273,14 +273,7 @@ class _InterconnectNetworkCheckPageState
       ),
       child: FushiFloatingTopBar(
         title: t.interconnect_netcheck_title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
       ),
     );
   }

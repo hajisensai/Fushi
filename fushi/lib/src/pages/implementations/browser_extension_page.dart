@@ -274,7 +274,7 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage>
               title: t.nav_browser_extension,
               leading: ModalRoute.of(context)?.isFirst == false
                   ? FushiIconButton(
-                      icon: Icons.arrow_back,
+                      icon: FushiIcons.back,
                       tooltip: t.back,
                       onTap: () => Navigator.of(context).maybePop(),
                     )

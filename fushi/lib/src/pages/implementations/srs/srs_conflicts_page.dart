@@ -731,14 +731,7 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
       ),
       child: FushiFloatingTopBar(
         title: t.srs_conflicts_title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           if (bulk != null) <FushiToolbarItem>[bulk],
         ],

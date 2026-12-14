@@ -34,6 +34,7 @@
 /// （阅读器用纸色调和的面，让胶囊落在米色纸上不突兀）。
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
@@ -137,6 +138,41 @@ class FushiToolbarItem {
   /// 进行中：纯图标按钮的图标位换成 Expressive 加载指示（形变多边形转圈），
   /// 按钮照常可点（漫画阅读器「整卷识别」进行中再点 = 取消）。
   final bool busy;
+}
+
+/// 顶栏 / 悬浮条 leading 里的**返回键**：全应用唯一的构造处。
+///
+/// 返回键的图标（[FushiIcons.back]）、默认文案（[MaterialLocalizations]
+/// `backButtonTooltip`，与二级页页头返回键同一份）和默认动作（`maybePop`，走
+/// PopScope）都在这里，页面不再各写一份 `FushiToolbarItem(icon: FushiIcons.back, …)`
+/// （用户 2026-12-14「各界面返回键 / 顶栏不一致」；`back_button_single_source_guard_test`
+/// 守卫）。[label] / [onPressed] 只给语义不同的返回（退出原盘、布局编辑器里的静态预览
+/// `onPressed: null` 需显式传 [inert]）。
+FushiToolbarItem fushiBackToolbarItem(
+  BuildContext context, {
+  Key? key,
+  String? label,
+  VoidCallback? onPressed,
+  bool inert = false,
+}) {
+  return FushiToolbarItem(
+    key: key,
+    icon: FushiIcons.back,
+    label: label ?? MaterialLocalizations.of(context).backButtonTooltip,
+    onPressed: inert
+        ? null
+        : (onPressed ?? () => unawaited(Navigator.of(context).maybePop())),
+  );
+}
+
+/// [FushiFloatingTopBar.leading] 的路由返回：当前路由栈能返回时给一枚返回键，
+/// 否则为空（根页不画）。
+List<FushiToolbarItem> fushiRouteBackLeading(BuildContext context, {Key? key}) {
+  final NavigatorState? navigator = Navigator.maybeOf(context);
+  if (navigator == null || !navigator.canPop()) {
+    return const <FushiToolbarItem>[];
+  }
+  return <FushiToolbarItem>[fushiBackToolbarItem(context, key: key)];
 }
 
 /// 悬浮工具栏配色。null 字段回落到主题：MD3 standard = surfaceContainer /

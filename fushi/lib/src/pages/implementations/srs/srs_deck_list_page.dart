@@ -921,18 +921,13 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         title: title,
         leading: <FushiToolbarItem>[
           if (nested)
-            FushiToolbarItem(
+            fushiBackToolbarItem(
+              context,
               key: const ValueKey<String>('srs_home_back'),
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
               onPressed: onBack,
             )
           else if (canPop && navigator != null)
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
+            fushiBackToolbarItem(context),
         ],
         actions: <List<FushiToolbarItem>>[_primaryItems(conflicts)],
         overflow: _secondaryItems(),
