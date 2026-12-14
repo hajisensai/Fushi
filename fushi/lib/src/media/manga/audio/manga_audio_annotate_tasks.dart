@@ -99,11 +99,13 @@ final class MangaAnnotateTaskSink {
 }
 
 /// 真正跑一次标注；整次中止抛 [MangaAnnotateAbort]，开不了抛 [MangaAudioAnnotateError]。
+/// `cancelled` 在用户取消时完成：交给发请求的客户端（`AiChatClient(cancelled: …)`），
+/// 在途的请求立刻放弃，不等它自己结束。
 typedef MangaAnnotateTaskRunner =
     Future<MangaAnnotateRunSummary> Function(
       MangaAnnotateRequest request,
       MangaAnnotateTaskSink sink,
-      bool Function() isCancelled,
+      Future<void> cancelled,
     );
 
 /// 一卷的一次标注任务。进度 / 阶段 / 失败账本 / 结束都 [notifyListeners]。
@@ -147,8 +149,10 @@ class MangaAnnotateTask extends ChangeNotifier {
   String? get errorCode => _errorCode;
   String? _errorCode;
 
-  bool get cancelRequested => _cancelRequested;
-  bool _cancelRequested = false;
+  bool get cancelRequested => _cancel.isCompleted;
+
+  /// 取消信号：[_requestCancel] 时完成，运行体拿它关掉在途的 AI 请求。
+  final Completer<void> _cancel = Completer<void>();
 
   bool get isRunning => _status == MangaAnnotateTaskStatus.running;
 
@@ -177,8 +181,8 @@ class MangaAnnotateTask extends ChangeNotifier {
   }
 
   bool _requestCancel() {
-    if (!isRunning || _cancelRequested) return false;
-    _cancelRequested = true;
+    if (!isRunning || _cancel.isCompleted) return false;
+    _cancel.complete();
     _notify();
     return true;
   }
@@ -267,10 +271,10 @@ class MangaAnnotateTasks extends ChangeNotifier {
       final MangaAnnotateRunSummary summary = await _runner(
         task.request,
         MangaAnnotateTaskSink._(task),
-        () => task._cancelRequested,
+        task._cancel.future,
       );
       task._finish(
-        task._cancelRequested
+        task.cancelRequested
             ? MangaAnnotateTaskStatus.cancelled
             : MangaAnnotateTaskStatus.completed,
         summary: summary,
@@ -302,7 +306,7 @@ Future<MangaAnnotateRunSummary> runMangaAnnotateRequest(
   AudioProductionHost appModel,
   MangaAnnotateRequest request,
   MangaAnnotateTaskSink sink,
-  bool Function() isCancelled,
+  Future<void> cancelled,
 ) async {
   final MangaAudioAnnotateSession session =
       await MangaAudioAnnotateSession.open(appModel, request.bookKey);
@@ -320,7 +324,7 @@ Future<MangaAnnotateRunSummary> runMangaAnnotateRequest(
       return await session.retry(
         failure,
         provider: request.provider,
-        isCancelled: isCancelled,
+        cancelled: cancelled,
         onProgress: onProgress,
       );
     }
@@ -330,7 +334,7 @@ Future<MangaAnnotateRunSummary> runMangaAnnotateRequest(
       withRoster:
           request.withRoster ??
           (session.script.annotatedPages.isEmpty || session.isStale),
-      isCancelled: isCancelled,
+      cancelled: cancelled,
       onProgress: onProgress,
     );
   } finally {
@@ -381,8 +385,8 @@ MangaAnnotateTasks mangaAnnotateTasksFor(AudioProductionHost appModel) =>
           (
             MangaAnnotateRequest request,
             MangaAnnotateTaskSink sink,
-            bool Function() isCancelled,
-          ) => runMangaAnnotateRequest(appModel, request, sink, isCancelled),
+            Future<void> cancelled,
+          ) => runMangaAnnotateRequest(appModel, request, sink, cancelled),
       onSettled: _toastSettled,
       blocker: (String bookKey) => mangaVolumeImportBlocker(bookKey),
     );

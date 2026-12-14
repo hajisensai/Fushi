@@ -133,7 +133,80 @@ List<bool> ttsCastDialogueFlags(List<TtsPlanSentence> sentences) {
   return flags;
 }
 
-/// 把一章的句子（计划顺序）切块。
+/// 一块最多装多少：句数与字数（显示文本 UTF-16 长度合计）两个上限，先到的为准；
+/// 至少装一句。
+///
+/// 主循环按它从章里一块一块往下切（[ttsCastChunkAt]）。模型的输出额度装不下一块的
+/// 回复时收窄（[narrowedTo]）并沿用到这次标注结束：同一个模型在后面的块上多半
+/// 照样装不下，每块都先整块撞一次上限再缩是白等。
+class TtsCastWindow {
+  const TtsCastWindow({required this.maxSentences, required this.maxChars});
+
+  /// 第二遍的起始大小。
+  static const TtsCastWindow lines = TtsCastWindow(
+    maxSentences: kTtsCastChunkMaxSentences,
+    maxChars: kTtsCastChunkMaxChars,
+  );
+
+  /// 第一遍的起始大小：只按字数（一章有多少句就多少句）。
+  static const TtsCastWindow roster = TtsCastWindow(
+    maxSentences: 1 << 30,
+    maxChars: kTtsRosterChunkMaxChars,
+  );
+
+  final int maxSentences;
+  final int maxChars;
+
+  /// 按「[chunk] 只留前 [keep] 句」的比例收窄（[keep] 至少算 1）：句数上限取
+  /// [keep]，字数上限按同一比例缩（向上取整）；只会缩，不会放大。
+  ///
+  /// 字数上限不取「前 [keep] 句恰好有多少字」：那是这一块开头几句碰巧的长短，
+  /// 不是窗口的大小。前半块碰巧是短句时，后面句子稍长就装不下同样句数——同一段
+  /// 拆半会多出一个零头块，后面的块也一路比缩过的块小，开头若是一串短台词，
+  /// 之后的块会缩到一两句。
+  TtsCastWindow narrowedTo(TtsCastChunk chunk, int keep) {
+    final int total = chunk.sentences.length;
+    final int n = keep.clamp(1, total);
+    final int chars = (maxChars * n + total - 1) ~/ total;
+    return TtsCastWindow(
+      maxSentences: n < maxSentences ? n : maxSentences,
+      maxChars: chars < maxChars ? chars : maxChars,
+    );
+  }
+}
+
+/// 从一章的第 [start] 句起按 [window] 切出一块；[flags] = 整章的台词标记
+/// （[ttsCastDialogueFlags]）。块前 / 块后各带 [contextSentences] 句参考上下文。
+TtsCastChunk ttsCastChunkAt(
+  List<TtsPlanSentence> sentences,
+  List<bool> flags,
+  int start, {
+  required TtsCastWindow window,
+  int contextSentences = kTtsCastContextSentences,
+}) {
+  int end = start;
+  int chars = 0;
+  while (end < sentences.length && end - start < window.maxSentences) {
+    final int len = sentences[end].text.length;
+    if (end > start && chars + len > window.maxChars) break;
+    chars += len;
+    end++;
+  }
+  return TtsCastChunk(
+    sentences: sentences.sublist(start, end),
+    before: sentences.sublist(
+      (start - contextSentences).clamp(0, start),
+      start,
+    ),
+    after: sentences.sublist(
+      end,
+      (end + contextSentences).clamp(end, sentences.length),
+    ),
+    dialogue: flags.sublist(start, end),
+  );
+}
+
+/// 把一章的句子（计划顺序）按固定大小切块。
 List<TtsCastChunk> chunkTtsCastSection(
   List<TtsPlanSentence> sentences, {
   int maxSentences = kTtsCastChunkMaxSentences,
@@ -141,99 +214,29 @@ List<TtsCastChunk> chunkTtsCastSection(
   int contextSentences = kTtsCastContextSentences,
 }) {
   final List<bool> flags = ttsCastDialogueFlags(sentences);
+  final TtsCastWindow window = TtsCastWindow(
+    maxSentences: maxSentences,
+    maxChars: maxChars,
+  );
   final List<TtsCastChunk> chunks = <TtsCastChunk>[];
-  int start = 0;
-  while (start < sentences.length) {
-    int end = start;
-    int chars = 0;
-    while (end < sentences.length && end - start < maxSentences) {
-      final int len = sentences[end].text.length;
-      if (end > start && chars + len > maxChars) break;
-      chars += len;
-      end++;
-    }
-    chunks.add(
-      TtsCastChunk(
-        sentences: sentences.sublist(start, end),
-        before: sentences.sublist(
-          (start - contextSentences).clamp(0, start),
-          start,
-        ),
-        after: sentences.sublist(
-          end,
-          (end + contextSentences).clamp(end, sentences.length),
-        ),
-        dialogue: flags.sublist(start, end),
-      ),
+  for (int start = 0; start < sentences.length;) {
+    final TtsCastChunk chunk = ttsCastChunkAt(
+      sentences,
+      flags,
+      start,
+      window: window,
+      contextSentences: contextSentences,
     );
-    start = end;
+    chunks.add(chunk);
+    start += chunk.sentences.length;
   }
   return chunks;
 }
 
-/// 第一遍的分块：大块、无上下文。
-List<TtsCastChunk> chunkTtsRosterSection(List<TtsPlanSentence> sentences) =>
-    chunkTtsCastSection(
-      sentences,
-      maxSentences: sentences.length,
-      maxChars: kTtsRosterChunkMaxChars,
-      contextSentences: 0,
-    );
-
-/// 回复被截断时拆半重问的下限：不超过这么多句的块不再拆，截断就报
-/// `output_limit`（BUG-5469）。100 句一块最多拆四层（100 → 50 → 25 → 13 → 7）。
+/// 模型一个字的进展都交不出来时块缩到多小为止：不超过这么多句的块不再缩，报
+/// `output_limit`（回复被截断，BUG-5469）或 `bad_output`（回复写坏）。100 句一块
+/// 最多缩四次（100 → 50 → 25 → 13 → 7）。
 const int kTtsCastSplitMinSentences = 8;
-
-/// 把一块按字数从中间拆成前后两半（BUG-5469：推理模型的思考把这块的输出额度用光，
-/// 要缩小这次要的输出）。两半的参考上下文从原块的前后文与另一半里取，各
-/// [contextSentences] 句（第一遍的块没有上下文，传 0）；台词标记沿用原块的。
-/// 不足 2 句返回 null。
-(TtsCastChunk, TtsCastChunk)? splitTtsCastChunk(
-  TtsCastChunk chunk, {
-  int contextSentences = kTtsCastContextSentences,
-}) {
-  final List<TtsPlanSentence> sentences = chunk.sentences;
-  final int n = sentences.length;
-  if (n < 2) return null;
-  int total = 0;
-  for (final TtsPlanSentence s in sentences) {
-    total += s.text.length;
-  }
-  int mid = 0;
-  int chars = 0;
-  while (mid < n - 1 && chars * 2 < total) {
-    chars += sentences[mid].text.length;
-    mid++;
-  }
-  if (mid == 0) mid = n ~/ 2;
-  final List<TtsPlanSentence> head = sentences.sublist(0, mid);
-  final List<TtsPlanSentence> tail = sentences.sublist(mid);
-  final List<TtsPlanSentence> headAfter = <TtsPlanSentence>[
-    ...tail,
-    ...chunk.after,
-  ].take(contextSentences).toList();
-  final List<TtsPlanSentence> tailBeforeAll = <TtsPlanSentence>[
-    ...chunk.before,
-    ...head,
-  ];
-  final List<TtsPlanSentence> tailBefore = tailBeforeAll.sublist(
-    (tailBeforeAll.length - contextSentences).clamp(0, tailBeforeAll.length),
-  );
-  return (
-    TtsCastChunk(
-      sentences: head,
-      before: contextSentences == 0 ? const <TtsPlanSentence>[] : chunk.before,
-      after: headAfter,
-      dialogue: chunk.dialogue.sublist(0, mid),
-    ),
-    TtsCastChunk(
-      sentences: tail,
-      before: tailBefore,
-      after: contextSentences == 0 ? const <TtsPlanSentence>[] : chunk.after,
-      dialogue: chunk.dialogue.sublist(mid),
-    ),
-  );
-}
 
 // ---------------------------------------------------------------------------
 // 说话人名解析
@@ -435,12 +438,27 @@ class TtsRosterOp {
 const int _kMaxSelfWords = 6;
 const int _kMaxSelfWordLength = 12;
 
+/// 回复里那个数组是怎么收尾的。「模型漏了 `]`」「输出撞上限被截断」「某个元素
+/// 写坏」是同一类事——数组没有完整写完——主循环据此决定这一块算不算答完
+/// （`tts_cast_passes.dart`），不在解析这一层各自特判。
+enum TtsCastReplyEnd {
+  /// 数组完整闭合。
+  closed,
+
+  /// 最后一个元素是完整的，后面再没有内容，只是少了 `]`（BUG-5466：小模型的笔误）。
+  unterminated,
+
+  /// 停在一个没写完 / 写坏的元素上：它后面本来还有没有内容，无从知道。
+  cut,
+}
+
 /// 解析结果：[rawCount] = 数组元素数（含不合格的）；[looping] = 元素数离谱或
-/// 大量重复，判定模型在复读。
+/// 大量重复，判定模型在复读；[end] = 数组怎么收尾的。
 typedef TtsRosterParseResult = ({
   List<TtsRosterOp> ops,
   int rawCount,
   bool looping,
+  TtsCastReplyEnd end,
 });
 
 const Set<String> _kGenders = <String>{'female', 'male'};
@@ -451,8 +469,9 @@ TtsRosterParseResult? parseTtsRosterReply(
   String reply, {
   CastPromptRoster? promptRoster,
 }) {
-  final List<Object?>? array = _replyJsonArray(_stripFences(reply));
-  if (array == null) return null;
+  final _ReplyArray? found = _replyJsonArray(_stripFences(reply));
+  if (found == null) return null;
+  final List<Object?> array = found.items;
   final List<TtsRosterOp> ops = <TtsRosterOp>[];
   for (final Object? entry in array) {
     if (entry is! Map) continue;
@@ -518,6 +537,7 @@ TtsRosterParseResult? parseTtsRosterReply(
     ops: ops,
     rawCount: array.length,
     looping: _looksLooping(array, _kMaxRosterOpsPerChunk),
+    end: found.end,
   );
 }
 
@@ -625,7 +645,7 @@ You attribute dialogue in a novel to speakers so an audiobook can give each char
 
 You get the cast list, the last few lines already attributed (for turn-taking), and numbered lines from one chapter (lines marked "context" only help you infer speakers; never label them). Return ONLY a JSON array, no prose, no code fence, and always close the array with "]":
 [{"i":3,"s":"${x.heroine}","k":"shout","e":"anger","ei":70,"tone":"${x.toneDesperate}","c":0.95,"ev":"explicit"},{"i":5,"s":"${x.hero}","k":"thought","beat":400,"c":0.6,"ev":"implicit"},{"i":8,"s":"unknown","c":0.2,"ev":"implicit"},{"i":11,"s":"narrator"}]
-- "i": the line number.
+- "i": the line number. Write the entries in ascending line order.
 - "s": who speaks the line: EXACTLY one canonical name from the cast list; "unknown" when it is dialogue but you cannot tell who says it; or "narrator" for a starred line that nobody says aloud (see Rules). Never use a name that is not in the cast list; never use an alias.
 - "k": optional, one of ${kTtsCastDialogueKinds.map((CastLineKind k) => '"${k.wire}"').join(' | ')}. "spoken" = normal speech (the default); "shout"; "mutter" = quiet talking to oneself; "thought" = inner voice written as a quoted thought, e.g. （…）; "monologue" = a longer first-person inner passage set off like dialogue.
 - "beat": optional extra pause after the line in milliseconds (0..${CastLineLimits.maxBeatMs}), only for dramatic timing.
@@ -949,11 +969,17 @@ class TtsCastLabel {
 }
 
 /// 解析结果：[rawCount] = 数组元素数（含不合格的），用来区分「模型说没有台词」与
-/// 「模型回了一堆认不出的东西」；[looping] 见 [parseTtsRosterReply]。
+/// 「模型回了一堆认不出的东西」；[looping] 见 [parseTtsRosterReply]；[end] = 数组
+/// 怎么收尾的；[covered] = 模型按顺序答到了第几行——回复里编号一路递增的那一段的
+/// 最后一个编号（一个合格编号都没有为 0）。数组没写完时，1..[covered] 行是模型
+/// 已经过完的（给了归属，或按规则略过），[covered] 之后的行它还没看到，要接着问；
+/// 乱序跳着答的回复只认到第一次回头之前，后面的不算过完。
 typedef TtsCastParseResult = ({
   List<TtsCastLabel> labels,
   int rawCount,
   bool looping,
+  TtsCastReplyEnd end,
+  int covered,
 });
 
 /// 解析第二遍回复。找不到可解析的 JSON 数组返回 null。编号越界 / 重复（取第一个）
@@ -966,13 +992,21 @@ TtsCastParseResult? parseTtsCastReply(
   required TtsCastSpeakerIndex speakers,
   CastPromptRoster? promptRoster,
 }) {
-  final List<Object?>? array = _replyJsonArray(_stripFences(reply));
-  if (array == null) return null;
+  final _ReplyArray? found = _replyJsonArray(_stripFences(reply));
+  if (found == null) return null;
+  final List<Object?> array = found.items;
   final Map<int, TtsCastLabel> byIndex = <int, TtsCastLabel>{};
+  int covered = 0;
+  bool ascending = true;
   for (final Object? entry in array) {
     if (entry is! Map) continue;
     final int? index = _asIndex(entry['i']);
     if (index == null || index < 1 || index > lineCount) continue;
+    if (ascending && index > covered) {
+      covered = index;
+    } else {
+      ascending = false;
+    }
     if (byIndex.containsKey(index)) continue;
     final String? raw = _cleanName(entry['s'], allowReserved: true);
     if (raw == null) continue;
@@ -1005,6 +1039,8 @@ TtsCastParseResult? parseTtsCastReply(
     labels: labels,
     rawCount: array.length,
     looping: _looksLooping(array, lineCount * 2 + 10),
+    end: found.end,
+    covered: covered,
   );
 }
 
@@ -1149,17 +1185,23 @@ bool _looksLooping(List<Object?> array, int maxEntries) {
 }
 
 /// 去掉代码围栏与推理模型夹在正文里的 `<think>…</think>`（思考里常复述示例数组）。
+/// 没闭合的 `<think>` 一直删到结尾：输出在思考途中被截断时后面全是思考，里面
+/// 复述的示例数组不是回复。
 String _stripFences(String reply) => reply
-    .replaceAll(RegExp(r'<think>[\s\S]*?</think>'), '')
+    .replaceAll(RegExp(r'<think>[\s\S]*?(?:</think>|$)'), '')
     .replaceAll(RegExp(r'```[a-zA-Z]*'), '');
+
+/// 回复里那个数组读出来的元素，以及它怎么收尾的。
+typedef _ReplyArray = ({List<Object?> items, TtsCastReplyEnd end});
 
 /// 回复里的那个 JSON 数组：第一个「`[` 后紧跟 `{` 或 `]`」的数组，即对象数组或
 /// 空数组。说明文字里的 `[passage]`、元素里的别名表 `["…"]` 都不是回复，跳过。
 ///
-/// 小模型偶尔漏掉末尾的 `]`、或最后一个元素写坏（BUG-5466：Qwen3.5 9B 回了三条
-/// 完整操作却没闭合数组）：这时收下数组里已经完整的 `{…}` 元素，不退到嵌套的
-/// 别名表——旧实现正是退到了 `["黑儀","戰原"]`，把整块判成「没有可用条目」。
-List<Object?>? _replyJsonArray(String text) {
+/// 数组没有完整写完（小模型漏掉末尾的 `]`、最后一个元素写坏、输出被截断）时收下
+/// 已经完整的 `{…}` 元素并如实报告收尾方式（[TtsCastReplyEnd]），不退到嵌套的别名
+/// 表——BUG-5466 的旧实现正是退到了 `["黑儀","戰原"]`，把整块判成「没有可用条目」。
+/// 一个完整元素都没有的不算找到。
+_ReplyArray? _replyJsonArray(String text) {
   for (
     int start = text.indexOf('[');
     start >= 0;
@@ -1167,7 +1209,7 @@ List<Object?>? _replyJsonArray(String text) {
   ) {
     final String? first = _nextNonSpace(text, start + 1);
     if (first != '{' && first != ']') continue;
-    final List<Object?>? array = _decodeArrayAt(text, start);
+    final _ReplyArray? array = _decodeArrayAt(text, start);
     if (array != null) return array;
   }
   return null;
@@ -1175,12 +1217,14 @@ List<Object?>? _replyJsonArray(String text) {
 
 /// 从 [start]（一个 `[`）起解出数组：括号能配上且整体合法就整个解码；否则逐个
 /// 收下完整的 `{…}` 元素，遇到坏元素 / 没闭合的结尾就停。一个都收不到返回 null。
-List<Object?>? _decodeArrayAt(String text, int start) {
+_ReplyArray? _decodeArrayAt(String text, int start) {
   final int? end = _matchingClose(text, start);
   if (end != null && text[end] == ']') {
     try {
       final Object? decoded = jsonDecode(text.substring(start, end + 1));
-      if (decoded is List) return decoded;
+      if (decoded is List) {
+        return (items: decoded, end: TtsCastReplyEnd.closed);
+      }
     } on FormatException {
       // 落到下面逐个收元素。
     }
@@ -1203,7 +1247,13 @@ List<Object?>? _decodeArrayAt(String text, int start) {
     items.add(item);
     i = close + 1;
   }
-  return items.isEmpty ? null : items;
+  if (items.isEmpty) return null;
+  // 停下的地方后面什么都没有（i 已越过空白与逗号）= 只是少了 `]`；还有内容 =
+  // 停在一个没写完 / 写坏的元素上。
+  return (
+    items: items,
+    end: i >= text.length ? TtsCastReplyEnd.unterminated : TtsCastReplyEnd.cut,
+  );
 }
 
 String? _nextNonSpace(String text, int from) {

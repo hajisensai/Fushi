@@ -217,9 +217,21 @@ void main() {
     });
 
     test('角色表分块：大块、无上下文', () {
-      final List<TtsCastChunk> chunks = chunkTtsRosterSection(
-        _lines(300, text: 'あ' * 60),
-      );
+      final List<TtsPlanSentence> lines = _lines(300, text: 'あ' * 60);
+      final List<bool> flags = ttsCastDialogueFlags(lines);
+      final List<TtsCastChunk> chunks = <TtsCastChunk>[];
+      for (int start = 0; start < lines.length;) {
+        chunks.add(
+          ttsCastChunkAt(
+            lines,
+            flags,
+            start,
+            window: TtsCastWindow.roster,
+            contextSentences: 0,
+          ),
+        );
+        start += chunks.last.sentences.length;
+      }
       expect(chunks.length, 2);
       expect(chunks.first.sentences.length, greaterThan(100));
       expect(chunks.every((TtsCastChunk c) => c.before.isEmpty), isTrue);
@@ -835,6 +847,7 @@ void main() {
           ops: const <TtsRosterOp>[],
           rawCount: 1,
           looping: true,
+          end: TtsCastReplyEnd.closed,
         )),
         'looping output',
       );
@@ -858,6 +871,8 @@ void main() {
           labels: const <TtsCastLabel>[],
           rawCount: 1,
           looping: true,
+          end: TtsCastReplyEnd.closed,
+          covered: 0,
         )),
         'looping output',
       );

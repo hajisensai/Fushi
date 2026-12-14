@@ -213,7 +213,6 @@ class AiAgentController extends ChangeNotifier
   McpClientToolbox? _mcp;
   ComposedAgentToolbox? _sessionToolbox;
   AgentSession? _session;
-  AiChatClient? _client;
   StreamSubscription<void>? _changes;
   String _scene = 'general';
   bool _pruned = false;
@@ -622,10 +621,7 @@ class AiAgentController extends ChangeNotifier
   AgentLlm _llm(AiProviderConfig provider) {
     final AgentLlm Function(AiProviderConfig provider)? factory = _llmFactory;
     if (factory != null) return factory(provider);
-    _client?.close();
-    final AiChatClient client = AiChatClient();
-    _client = client;
-    return AiClientAgentLlm(client: client, provider: provider);
+    return AiClientAgentLlm(provider: provider);
   }
 
   void _attach(AgentSession session) {
@@ -697,7 +693,6 @@ class AiAgentController extends ChangeNotifier
     _sessionsRevision.dispose();
     _toolbox?.dispose();
     unawaited(_mcp?.close());
-    _client?.close();
     super.dispose();
   }
 }
