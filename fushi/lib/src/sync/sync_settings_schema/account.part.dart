@@ -38,16 +38,14 @@ class _SyncAccountWidgetState extends State<_SyncAccountWidget> {
 
   Future<void> _checkAuth() async {
     try {
-      final backend = await _resolveBackend();
-      final repo = SyncRepository(widget.settingsContext.appModel.database);
-      await backend.restoreAuth(repo);
-
-      final authed = await backend.isAuthenticated;
-      final email = authed ? await backend.currentEmail : null;
+      final ({bool signedIn, String? email}) status = await _syncAccountStatus(
+        widget.settingsContext.appModel,
+        await _resolveBackend(),
+      );
       if (mounted) {
         setState(() {
-          _isAuthenticated = authed;
-          _email = email;
+          _isAuthenticated = status.signedIn;
+          _email = status.email;
         });
       }
     } catch (e, stack) {
@@ -184,12 +182,9 @@ class _SyncAccountWidgetState extends State<_SyncAccountWidget> {
   Future<void> _signOut() async {
     setState(() => _isLoading = true);
     try {
-      final backend = await _resolveBackend();
-      // BUG-1576：共用入口只清**这个账号所属通道**那格的目录缓存（登出云盘不该
-      // 顺手抹掉互联通道刚建好的目录映射），并忘掉这种云后端记下的账号。
-      await signOutSyncBackend(
-        widget.settingsContext.appModel.database,
-        backend,
+      await _signOutSyncAccount(
+        widget.settingsContext.appModel,
+        await _resolveBackend(),
       );
       _backend = null;
       await _checkAuth();
@@ -202,6 +197,65 @@ class _SyncAccountWidgetState extends State<_SyncAccountWidget> {
     }
   }
 }
+
+/// 云盘账号的登录状态：账号行与 `config run sync.account_status` 共用。
+Future<({bool signedIn, String? email})> _syncAccountStatus(
+  AppModel appModel,
+  SyncRemote backend,
+) async {
+  await backend.restoreAuth(SyncRepository(appModel.database));
+  final bool authed = await backend.isAuthenticated;
+  return (signedIn: authed, email: authed ? await backend.currentEmail : null);
+}
+
+/// 登出云盘账号：账号行的「退出登录」与 `config run sync.account_status
+/// --arg op=sign_out` 共用。
+Future<void> _signOutSyncAccount(AppModel appModel, SyncRemote backend) =>
+    // BUG-1576：共用入口只清**这个账号所属通道**那格的目录缓存（登出云盘不该
+    // 顺手抹掉互联通道刚建好的目录映射），并忘掉这种云后端记下的账号。
+    signOutSyncBackend(appModel.database, backend);
+
+/// `config run sync.account_status [--arg op=status|sign_out]`：看当前云盘账号 /
+/// 登出。登录要在浏览器里完成 OAuth 授权，CLI 代替不了，`op=sign_in` 报错指路。
+final SettingsCliAction _syncAccountCliAction = SettingsCliAction(
+  params: const <SettingsCliParam>[
+    SettingsCliParam(
+      'op',
+      help: 'status（缺省）= 看登录状态；sign_out = 退出登录',
+      required: false,
+    ),
+  ],
+  run: (SettingsContext c, Map<String, String> args) async {
+    final String op = (args['op'] ?? '').trim().toLowerCase();
+    final SyncBackendType type = await SyncRepository(
+      c.appModel.database,
+    ).getBackendType();
+    final SyncRemote backend = resolveSyncBackend(type);
+    switch (op) {
+      case '' || 'status':
+        break;
+      case 'sign_out' || 'signout' || 'logout':
+        await _signOutSyncAccount(c.appModel, backend);
+        c.refresh();
+      case 'sign_in' || 'signin' || 'login':
+        throw StateError(
+          '云盘登录要在浏览器里完成 OAuth 授权，CLI 代替不了：'
+          '请在 app 的 设置 › 同步与备份 › 账号 里点「登录」',
+        );
+      default:
+        throw ArgumentError('op 只能是 status / sign_out，收到「${args['op']}」');
+    }
+    final ({bool signedIn, String? email}) status = await _syncAccountStatus(
+      c.appModel,
+      backend,
+    );
+    return <String, Object?>{
+      'backend': type.name,
+      'signedIn': status.signedIn,
+      'email': ?status.email,
+    };
+  },
+);
 
 /// OAuth cloud backends authenticate via a browser sign-in (handled by the
 /// account row) rather than an inline credential box. Drives whether the

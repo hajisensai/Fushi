@@ -70,7 +70,7 @@ import 'package:fushi/src/pages/implementations/library_recovery_page.dart'
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
-    show AutoBackupMirrorKind, AutoBackupOutcome;
+    show AutoBackupController, AutoBackupMirrorKind, AutoBackupOutcome;
 import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart'
     show autoBackupErrorText;
 import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart'
@@ -224,12 +224,14 @@ SettingsDestination buildSyncBackupDestination() {
             id: 'sync.mode',
             icon: FushiIcons.cloud,
             visible: _cloudSyncOn,
+            cliValue: _syncModeCliValue,
             builder: (SettingsContext ctx) =>
                 _BackendSelectorWidget(settingsContext: ctx),
           ),
           SettingsCustomItem(
             id: 'sync.account_status',
             icon: FushiIcons.account,
+            cliAction: _syncAccountCliAction,
             visible: (SettingsContext ctx) =>
                 _cloudSyncOn(ctx) &&
                 isOAuthSyncBackend(_syncSettings(ctx).backendType),
@@ -723,6 +725,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.webdav_config',
             icon: FushiIcons.server,
+            cliAction: _WebDavConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.webDav,
             builder: (SettingsContext ctx) =>
@@ -731,6 +734,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.ftp_config',
             icon: FushiIcons.server,
+            cliAction: _FtpConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.ftp,
             builder: (SettingsContext ctx) =>
@@ -739,6 +743,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.sftp_config',
             icon: FushiIcons.server,
+            cliAction: _SftpConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.sftp,
             builder: (SettingsContext ctx) =>
@@ -1704,7 +1709,7 @@ _SyncSettingsState _syncSettings(SettingsContext ctx) {
     // AppModel（测试/多 Profile 重建）就永久多一个监听者（BUG-1560）。
     _activeSyncState?.dispose();
     _activeSyncOwner = owner;
-    _activeSyncState = _SyncSettingsState(ctx)..load();
+    _activeSyncState = _SyncSettingsState(ctx)..ensureLoaded();
   }
   return _activeSyncState!;
 }
@@ -1790,6 +1795,12 @@ class _SyncSettingsState {
   bool interconnectRemoteUpdate = false;
   bool _loaded = false;
   bool _loading = false;
+  Future<void>? _loadFuture;
+
+  /// 首次加载（[load] 一辈子只跑一次）的 Future。基于已加载值做写入的入口（如
+  /// `config set sync.mode`：刚建出来的状态还在 load）必须先等它，否则还在路上的
+  /// load 会把刚写进内存态的值盖回旧值。
+  Future<void> ensureLoaded() => _loadFuture ??= load();
 
   /// Bumped whenever the persisted Fushi *client* config (URLs / token) is
   /// mutated from outside the client-config widget (e.g. LAN pairing). The
