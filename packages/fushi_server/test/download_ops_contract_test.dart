@@ -273,6 +273,26 @@ void main() {
     expect(host.calls, <String>['resume j2']);
   });
 
+  test('互联条件撤销带 ifCreatedAt：同 id 不是那一次创建的任务就判 superseded、不动它', () async {
+    final _Surface peer = surfaces.first;
+    host.put('j3', lifecycle: VideoDownloadJobLifecycle.cancelled);
+    // 假宿主的任务行 createdAt 是 1：凭据里记的是另一次创建（id 被复用）。
+    final _Reply reused = await peer.send(
+      'POST',
+      '${peer.root}/j3/retry',
+      query: const <String, String>{'ifCurrent': 'true', 'ifCreatedAt': '7'},
+    );
+    expect(obj(reused)['restoreStatus'], 'superseded');
+    expect(host.calls, isEmpty);
+    final _Reply same = await peer.send(
+      'POST',
+      '${peer.root}/j3/retry',
+      query: const <String, String>{'ifCurrent': 'true', 'ifCreatedAt': '1'},
+    );
+    expect(obj(same)['restoreStatus'], 'done');
+    expect(host.calls, <String>['resume j3']);
+  });
+
   test('列表：三个面同一个形状（能力位 + 任务表，任务行字段同名）', () async {
     await onEach((_Surface s) async {
       host.put('j1', title: 'Frieren');
