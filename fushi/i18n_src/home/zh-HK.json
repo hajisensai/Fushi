@@ -96,6 +96,7 @@
   "home_widget_desc_continue_watching": "在看的影片",
   "home_widget_desc_favorites": "最近收藏的句子，點一句跳回原處",
   "home_widget_desc_language_goals": "一種語言的每日、每週和每月目標",
+  "home_widget_desc_pending_cards": "Cards waiting to be sent to Anki. Tap to view or delete them.",
   "home_widget_desc_recently_added": "最近加入的作品",
   "home_widget_desc_srs_review": "今天待複習的卡片和開始複習按鈕",
   "home_widget_desc_today": "今天讀了多少字、學了多久",

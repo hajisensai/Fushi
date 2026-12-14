@@ -81,6 +81,9 @@ import 'package:fushi/src/media/panorama/panorama_library.dart'
     show PanoramaWork, PanoramaWorkKind;
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
 import 'package:fushi/src/pages/implementations/home_favorites_panel.dart';
+import 'package:fushi/src/pages/implementations/home_pending_cards_panel.dart';
+import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart'
+    show openPendingMinesPage;
 import 'package:fushi/src/media/display_title.dart'
     show displayTitleForBook, displayTitleForVideo;
 import 'package:fushi/src/pages/implementations/stat_activity.dart'
