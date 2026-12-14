@@ -561,9 +561,14 @@ class AnkiRepository extends BaseAnkiRepository {
         payload.overrides,
       );
       final AnkiNoteType? noteType = settings.selectedNoteType;
-      final Set<String>? onlyFields = settings.overwriteFieldsFor(
-        noteType?.name ?? settings.selectedNoteTypeName,
-      );
+      final String? noteTypeName =
+          noteType?.name ?? settings.selectedNoteTypeName;
+      // 反馈 u1ikGj0ams：这种笔记类型选了「追加语境」时不覆写，写进下一个空编号槽；
+      // 「覆写哪些字段」只管覆写，此时不参与。
+      final bool append = settings.appendsContextFor(noteTypeName);
+      final Set<String>? onlyFields = append
+          ? null
+          : settings.overwriteFieldsFor(noteTypeName);
       // 拍板 lt2wobUYfE：一个字段都没勾就不渲染、不写，直接拒绝。
       final MineOutcome? noneSelected = rejectNoOverwriteFieldsSelectedOutcome(
         onlyFields,
@@ -582,23 +587,45 @@ class AnkiRepository extends BaseAnkiRepository {
         context: context,
         keepEmpty: true,
       );
-      // 整卡覆写：只发映射字段，其余由 native 的 clearUnspecified 按位置写空（它握着
-      // 整条 note，不必经通道回读）。只覆写选中字段：只点名选中字段，其余保留。
-      final Map<String, String> fields = onlyFields == null
-          ? rendered.fields
-          : BaseAnkiRepository.fieldsForOverwrite(
-              existingFieldNames: noteType?.fields ?? const <String>[],
-              rendered: rendered.fields,
-              onlyFields: onlyFields,
-            );
+      final Map<String, String> fields;
+      if (append) {
+        // 找空槽要看现有字段的值：这一条路径才经通道回读一次。读不到就没法知道哪个
+        // 槽是空的，明确失败而不是盲写 1 号槽（那就是覆盖）。
+        final Map<String, String>? existingFields = await noteFields(noteId);
+        if (existingFields == null) {
+          return MineOutcome.failure(
+            'AnkiDroid: the card to add context to could not be read '
+            '(was it deleted in Anki?).',
+          );
+        }
+        switch (planAppendContext(
+          existingFields: existingFields,
+          rendered: rendered.fields,
+        )) {
+          case final AnkiAppendContextRejected rejected:
+            return rejected.toOutcome();
+          case AnkiAppendContextWrite(fields: final Map<String, String> slot):
+            fields = slot;
+        }
+      } else {
+        // 整卡覆写：只发映射字段，其余由 native 的 clearUnspecified 按位置写空（它
+        // 握着整条 note，不必经通道回读）。只覆写选中字段：只点名选中字段，其余保留。
+        fields = onlyFields == null
+            ? rendered.fields
+            : BaseAnkiRepository.fieldsForOverwrite(
+                existingFieldNames: noteType?.fields ?? const <String>[],
+                rendered: rendered.fields,
+                onlyFields: onlyFields,
+              );
 
-      // 要写的字段渲染皆空白说明会把它们（整卡覆写时 = 整卡）清空——拒绝。部分字段
-      // 有内容时按覆盖语义替换（空字段随之清空，见 BUG-858）。
-      final MineOutcome? empty = BaseAnkiRepository.rejectEmptyOverwrite(
-        fields,
-        onlyFields: onlyFields,
-      );
-      if (empty != null) return empty;
+        // 要写的字段渲染皆空白说明会把它们（整卡覆写时 = 整卡）清空——拒绝。部分
+        // 字段有内容时按覆盖语义替换（空字段随之清空，见 BUG-858）。
+        final MineOutcome? empty = BaseAnkiRepository.rejectEmptyOverwrite(
+          fields,
+          onlyFields: onlyFields,
+        );
+        if (empty != null) return empty;
+      }
 
       // BUG-2606：与 [mineEntry] 同一组标签、同一个 helper。
       final List<String> tags = buildNoteTags(
@@ -615,7 +642,7 @@ class AnkiRepository extends BaseAnkiRepository {
         await _channel.invokeMethod('updateNoteFields', <String, dynamic>{
           'noteId': noteId,
           'fieldValues': fields,
-          'clearUnspecified': onlyFields == null,
+          'clearUnspecified': !append && onlyFields == null,
           'tags': tags,
         });
         // TODO-779: 覆盖路径同样把音频下载失败原因带给成功 toast。

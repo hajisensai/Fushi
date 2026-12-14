@@ -980,6 +980,13 @@ String? localizeAnkiMineError(String? code) {
     // 拍板台 pr5045a：没选过去向的互联 client、本机没有 Anki，这个入口又没法弹窗问。
     case AnkiErrorCode.miningDestinationUnchosen:
       return t.anki_error_destination_unchosen;
+    // 反馈 u1ikGj0ams：已有卡「追加语境」写不进去的三种情形。
+    case AnkiErrorCode.appendContextNoSlots:
+      return t.anki_error_append_context_no_slots;
+    case AnkiErrorCode.appendContextSlotsFull:
+      return t.anki_error_append_context_slots_full;
+    case AnkiErrorCode.appendContextEmpty:
+      return t.anki_error_append_context_empty;
     case AnkiErrorCode.syncClientSignedOut:
       return t.anki_error_sync_signed_out;
     case AnkiErrorCode.syncClientUnavailable:

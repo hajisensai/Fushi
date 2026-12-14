@@ -746,6 +746,66 @@ void main() {
     expect(out.errorCode, AnkiErrorCode.firstFieldEmpty);
   });
 
+  test('追加语境（反馈 u1ikGj0ams）：笔记类型有编号字段 → 写进下一个空槽，原句与出处不动', () async {
+    final String type = await createVocabType();
+    await store.editFields(SrsEntityKind.noteType, type, <String, Object?>{
+      SrsFieldKeys.fieldDef('fs2'): const SrsFieldDef(
+        id: 'fs2',
+        name: 'Sentence2',
+        ord: 3,
+      ).toValue(),
+    });
+    final _FakeAnki inner = _FakeAnki();
+    final SrsMiningAnkiRepository repo = SrsMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
+      inner: inner,
+      miner: () async => SrsMiner(
+        store: store,
+        media: media,
+        destination: SrsMiningDestination(
+          noteTypeId: type,
+          fieldMappingsByType: <String, Map<String, String>>{
+            type: <String, String>{'fw': '{expression}', 'fs': '{sentence}'},
+          },
+        ),
+      ),
+    );
+    final MineOutcome mined = await repo.mineEntry(
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: bookContext(),
+    );
+    expect(mined.result, MineResult.success);
+    final int handle = mined.noteId!;
+    final SrsNoteView before = await noteOf('雪', 'ゆき');
+    expect(before.field('fs'), contains('降る'));
+    expect(before.field('fs2'), isEmpty);
+
+    inner.settings = inner.settings.withAppendContext(
+      (await repo.overwriteNoteTypeName(handle))!,
+      append: true,
+    );
+    final MineOutcome out = await repo.updateMinedNote(
+      noteId: handle,
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: const AnkiMiningContext(sentence: '雪が積もる。'),
+    );
+    expect(out.result, MineResult.success);
+    final SrsNoteView after = (await store.note(before.id))!;
+    expect(after.field('fs'), before.field('fs'), reason: '原来那一份语境不动');
+    expect(after.field('fs2'), contains('積もる'));
+    expect(after.field('fw'), before.field('fw'));
+
+    // 槽满了：明确拒绝，笔记不动。
+    final MineOutcome full = await repo.updateMinedNote(
+      noteId: handle,
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: const AnkiMiningContext(sentence: '三つ目。'),
+    );
+    expect(full.result, MineResult.error);
+    expect(full.errorCode, AnkiErrorCode.appendContextSlotsFull);
+    expect((await store.note(before.id))!.field('fs2'), after.field('fs2'));
+  });
+
   test('落地：选中的牌组 / 笔记类型被删 → 回落默认牌组 + Lapis', () async {
     final String deck = await store.createDeck('Gone');
     final String type = await createVocabType();
@@ -1081,6 +1141,23 @@ void main() {
       );
       expect(out.result, MineResult.error);
       expect(out.errorCode, AnkiErrorCode.overwriteNoFieldsSelected);
+      final SrsNoteView after = (await store.note(before.id))!;
+      expect(after.field(fid('Sentence')), before.field(fid('Sentence')));
+      expect(inner.ankiCalls, 0);
+    });
+
+    test('追加语境（反馈 u1ikGj0ams）：笔记类型没有编号字段 → 拒绝，笔记不动', () async {
+      final int handle = await mine('雪', 'ゆき');
+      final SrsNoteView before = await noteOf('雪', 'ゆき');
+      final String typeName = (await repo.overwriteNoteTypeName(handle))!;
+      inner.settings = inner.settings.withAppendContext(typeName, append: true);
+      final MineOutcome out = await repo.updateMinedNote(
+        noteId: handle,
+        rawPayloadJson: _payload('雪', 'ゆき'),
+        context: const AnkiMiningContext(sentence: '雪が積もる。'),
+      );
+      expect(out.result, MineResult.error);
+      expect(out.errorCode, AnkiErrorCode.appendContextNoSlots);
       final SrsNoteView after = (await store.note(before.id))!;
       expect(after.field(fid('Sentence')), before.field(fid('Sentence')));
       expect(inner.ankiCalls, 0);
