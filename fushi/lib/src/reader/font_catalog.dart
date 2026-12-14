@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:path/path.dart' as p;
 
 class FontCatalogState {
@@ -163,6 +164,18 @@ class FontCatalogState {
     );
   }
 
+  /// 把 [identity]（`name\0path`）那款字体的手动轴值换成 [axes]；目录里没有这款
+  /// 字体时原样返回。
+  FontCatalogState withFontAxes(String identity, Map<String, double> axes) {
+    return FontCatalogState(
+      fonts: <FontCatalogEntry>[
+        for (final FontCatalogEntry font in fonts)
+          font.identity == identity ? font.withAxes(axes) : font,
+      ],
+      targets: targets,
+    );
+  }
+
   List<Map<String, dynamic>> fontListForTarget(String targetKey) {
     final Map<String, FontCatalogEntry> fontsById = <String, FontCatalogEntry>{
       for (final FontCatalogEntry font in fonts) font.id: font,
@@ -215,16 +228,32 @@ class FontCatalogState {
   }
 }
 
+/// 目录行与用途列表行里存「轴标签 → 手动值」的键。
+const String kFontAxesKey = 'axes';
+
 class FontCatalogEntry {
   const FontCatalogEntry({
     required this.id,
     required this.name,
     required this.path,
+    this.axes = const <String, double>{},
   });
 
   final String id;
   final String name;
   final String? path;
+
+  /// 这款字体手动设定的可变轴值（轴标签 → 值）。没设过的轴不在表里：字体按自己的
+  /// 默认值渲染，`opsz` 则由浏览器按字号自动取（见 `font_variation_axes.dart`）。
+  /// 按字体保存、各用途共享；目前由阅读器正文与歌词视图消费。
+  final Map<String, double> axes;
+
+  FontCatalogEntry withAxes(Map<String, double> next) => FontCatalogEntry(
+    id: id,
+    name: name,
+    path: path,
+    axes: Map<String, double>.unmodifiable(next),
+  );
 
   String get identity => identityOf(name, path);
 
@@ -239,6 +268,7 @@ class FontCatalogEntry {
       id: id,
       name: name,
       path: _nullableString(row['path']),
+      axes: parseFontAxisValues(row[kFontAxesKey]),
     );
   }
 
@@ -247,11 +277,25 @@ class FontCatalogEntry {
   }
 
   Map<String, dynamic> toJson() {
-    return <String, dynamic>{'id': id, 'name': name, 'path': path};
+    return <String, dynamic>{
+      'id': id,
+      'name': name,
+      'path': path,
+      // 没有手动轴值时不写这个键：静态字体 / 没调过的字体落盘内容与加这个字段前
+      // 逐字节相同。
+      if (axes.isNotEmpty) kFontAxesKey: axes,
+    };
   }
 
+  /// 用途列表行（`{name, path, enabled}`）。带手动轴值时多一个 [kFontAxesKey]，
+  /// 正文 CSS 生成器从这里取（`ReaderCustomFontCss.build`）。
   Map<String, dynamic> toFontListMap({required bool enabled}) {
-    return <String, dynamic>{'name': name, 'path': path, 'enabled': enabled};
+    return <String, dynamic>{
+      'name': name,
+      'path': path,
+      'enabled': enabled,
+      if (axes.isNotEmpty) kFontAxesKey: axes,
+    };
   }
 }
 

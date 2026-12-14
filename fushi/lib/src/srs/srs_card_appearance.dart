@@ -582,14 +582,13 @@ String srsCardAppearanceCss({
 }) {
   final SrsCardAppearance a = appearance;
   // 没有字体目录时只认系统字体（不带路径的条目）：build 在根为空时不做目录校验。
-  final ({String fontFamily, String fontFaces}) chain =
-      ReaderCustomFontCss.build(
-        fontRoot == null
-            ? fonts.where((Map<String, dynamic> f) => f['path'] == null)
-            : fonts,
-        allowedDirectories: <String>[?fontRoot],
-        fontUrlBuilder: fontUrl,
-      );
+  final ReaderFontCss chain = ReaderCustomFontCss.build(
+    fontRoot == null
+        ? fonts.where((Map<String, dynamic> f) => f['path'] == null)
+        : fonts,
+    allowedDirectories: <String>[?fontRoot],
+    fontUrlBuilder: fontUrl,
+  );
   String withChain(String defaults) =>
       chain.fontFamily.isEmpty ? defaults : '${chain.fontFamily}, $defaults';
 
