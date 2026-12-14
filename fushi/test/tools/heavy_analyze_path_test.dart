@@ -296,11 +296,11 @@ void main(List<String> a) {
       );
     });
 
-    test('这个仓库：fushi_lints 是插件', () {
-      expect(
-        heavyAnalyzePluginDirs(Directory.current.parent.path).single,
+    test('这个仓库：fushi_lints 是插件，它的依赖覆盖也算进内容键（BUG-6161）', () {
+      expect(heavyAnalyzePluginDirs(Directory.current.parent.path), <Matcher>[
         endsWith('/packages/fushi_lints'),
-      );
+        endsWith('/third_party/analysis_server_plugin'),
+      ]);
     });
   });
 }

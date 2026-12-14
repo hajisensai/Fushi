@@ -44,13 +44,19 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5360 条。点号进各自文件。
+> 共 5366 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6164](bugs/BUG-6164-subdl-tier-network-and-language-page.md) | ✅ | ✅ | subdl-tier-network-and-language-page |
+| [BUG-6163](bugs/BUG-6163-fushi-api-web-cors.md) | ✅ | ✅ | fushi-api-web-cors |
+| [BUG-6161](bugs/BUG-6161-analyzer-plugin-scope-whole-workspace.md) | ✅ | ✅ | 点名文件的 `dart analyze` 被 analyzer 插件放大成分析整个工作区 |
+| [BUG-6160](bugs/BUG-6160-fushi-api-nokey-csrf-simple-requests.md) | 🚧 | 🚧 | fushi-api-nokey-csrf-simple-requests |
 | [BUG-6159](bugs/BUG-6159-native-guard-inherited-module-path.md) | 🚧 | 🚧 | Python 拉起 Windows PowerShell 继承不兼容模块后找不到 Get-FileHash |
 | [BUG-6158](bugs/BUG-6158-ffmpeg-progress-wall-clock-assertion.md) | 🚧 | 🚧 | 持续上报进度的模拟抽取偶发耗时断言失败 |
 | [BUG-6157](bugs/BUG-6157-hosted-linux-native-scratch-mapping.md) | 🚧 | 🚧 | Linux 短命 isolate 退出后，NativeScratch 的旧地址仍有映射 |
+| [BUG-6156](bugs/BUG-6156-heavy-explicit-booking.md) | ✅ | ✅ | heavy 的显式内存上限被分析历史记账覆盖 |
+| [BUG-6155](bugs/BUG-6155-dist-exit-line-framing.md) | ✅ | ✅ | worker 末行无换行时退出报告粘连，丢失内存超限记录 |
 | [BUG-6153](bugs/BUG-6153-srs-late-field-alias-cache.md) | ✅ | ✅ | SRS 跨设备字段定义迟到后，已收笔记的排序字段仍为空 |
 | [BUG-6152](bugs/BUG-6152-windows-dist-runner-exit-255.md) | 🚧 | 🚧 | Windows 本机测试进程提前退出导致 32 个套件无有效结果 |
 | [BUG-6151](bugs/BUG-6151-local-gate-github-transport.md) | 🚧 | 🚧 | 本机门把 GitHub 连接中断判成测试失败或直接异常退出 |

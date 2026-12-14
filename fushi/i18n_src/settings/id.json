@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "Jeda buku audio / video selama pencarian dan lanjutkan saat popup ditutup",
   "settings_lookup_popup_summary": "Ukuran, posisi, gulir, dan penutupan",
   "settings_lookup_popup_title": "Popup pencarian",
-  "settings_lookup_scan_length_hint": "Berapa banyak karakter dari kursor yang dicoba pencarian dan pemenggalan kata sebagai kandidat terpanjang (8–32, default 16). Nilai lebih besar mencocokkan frasa lebih panjang tetapi membuat setiap pencarian lebih lambat.",
+  "settings_lookup_scan_length_hint": "Berapa banyak karakter dari kursor yang dicoba pencarian dan pemenggalan kata sebagai kandidat terpanjang (8–32, default 16, 32 untuk bahasa Inggris). Nilai lebih besar mencocokkan frasa lebih panjang tetapi membuat setiap pencarian lebih lambat.",
   "settings_lookup_scan_length_title": "Panjang jendela pindai",
   "settings_lookup_section_audio": "Pelafalan dan pemutaran",
   "settings_lookup_section_dictionaries": "Kamus",

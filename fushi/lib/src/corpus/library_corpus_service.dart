@@ -82,7 +82,8 @@ String corpusNormalizerSignature({
       d.path,
       d.modifiedMs,
     ],
-    if (scanLength != FushiDicts.defaultScanLength) 'scan:$scanLength',
+    // 钉在 16 而非出厂值：出厂值改了，16 下建的旧语料必须失效重建。
+    if (scanLength != FushiDicts.unsuffixedCacheScanLength) 'scan:$scanLength',
   ]);
 }
 
@@ -105,7 +106,8 @@ class FushiDictsCorpusNormalizer implements CorpusNormalizer {
         for (final String path in paths)
           (path: path, modifiedMs: await _modifiedMs(path)),
       ],
-      scanLength: FushiDicts.scanLength,
+      // 与 runWithCorpusTerms 同一个与语言无关的窗口（[FushiDicts.corpusScanLength]）。
+      scanLength: FushiDicts.corpusScanLength,
     );
   }
 
