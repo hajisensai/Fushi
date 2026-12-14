@@ -772,19 +772,19 @@ class GalAttachedTextController extends ChangeNotifier {
     final String exePath = inspection.exePath ?? '';
     final String exeSha256 = inspection.exeSha256 ?? '';
     final GalLookupReferenceClientV1? client = inspection.referenceClient;
-    // The runner confirms identity even while the game has no client area
-    // (minimized, display-mode switch) and reports that as
-    // `targetMappingUnavailable` with the surface already created. The client
-    // then arrives with a state event, so this is a wait, not a failure.
-    final bool clientPending =
-        client == null && inspection.status == 'targetMappingUnavailable';
     if (!inspection.ok ||
         exePath.trim().isEmpty ||
-        !GalLookupSurfaceProfileV1.isValidSha256(exeSha256) ||
-        (client == null && !clientPending)) {
+        !GalLookupSurfaceProfileV1.isValidSha256(exeSha256)) {
       _activationFailure(inspection.error ?? 'invalid_target_inspection');
       return;
     }
+    // An accepted inspection with a valid identity means the runner created
+    // the surface. A missing client is then purely a geometry fact (minimized,
+    // display-mode switch): the client arrives with a later state event, so
+    // this is a wait, not a failure. It is deliberately NOT read off
+    // `inspection.status`: a new surface epoch always starts with the shield
+    // handshake reset, and the status string may name that instead (BUG-6057).
+    final bool clientPending = client == null;
     _exePath = GalLookupSurfaceProfileV1.normalizeExePath(exePath);
     _exeSha256 = GalLookupSurfaceProfileV1.normalizeSha256(exeSha256);
     _currentClient = client;
@@ -795,7 +795,7 @@ class GalAttachedTextController extends ChangeNotifier {
       _surfaceVisible = false;
       _setStatus(
         GalAttachedTextStatus.suspended,
-        reason: inspection.reason ?? 'target_client_unavailable',
+        reason: 'target_client_unavailable',
       );
       return;
     }
