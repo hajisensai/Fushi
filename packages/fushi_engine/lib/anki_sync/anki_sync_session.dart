@@ -419,9 +419,8 @@ class AnkiSyncSession {
       final AnkiSyncJournalEntry entry = await journal.append(note);
       final (int, String) added;
       try {
-        final List<String> fields = _orderedFields(
-          entry.note,
-          await _guard(client.listMeta()),
+        final List<String> fields = entry.note.orderedFor(
+          _notetype(entry.note, await _guard(client.listMeta())).fields,
         );
         added = await _guard(_add(client, entry.note, fields));
       } catch (_) {
@@ -672,7 +671,9 @@ class AnkiSyncSession {
     int added = 0;
     // 不跨同步缓存，整库下载前后的字段定义可能不同。
     AnkiSyncMeta? meta;
-    for (final AnkiSyncJournalEntry e in entries) {
+    for (final AnkiSyncJournalEntry stored in entries) {
+      // 旧条目认领字段名后换成落盘的新条目；标失败 / 标已加都要写这一份。
+      AnkiSyncJournalEntry e = stored;
       if (e.mediaOnly) {
         if (!write) continue;
         // 与写笔记一样逐条隔离：一条附件的源文件没了 / 名字不合法只标这一条，不拖垮整轮。
@@ -691,13 +692,26 @@ class AnkiSyncSession {
       }
       if (!write) continue;
       try {
-        // 老日志没有字段名，只能确认原笔记，不能盲写到新定义中。
-        final List<String>? fields = e.note.fieldNames == null
-            ? null
-            : _orderedFields(
-                e.note,
-                meta ??= await _guard<AnkiSyncMeta>(client.listMeta()),
-              );
+        final AnkiSyncMeta current = meta ??= await _guard<AnkiSyncMeta>(
+          client.listMeta(),
+        );
+        // 升级前写的条目没有字段名：按当时的位置语义认领一次并落盘，之后与新条目
+        // 走同一条按字段名重放的路（拍板 pr5155b）。认领不了的先照常查重（卡可能
+        // 早就在库里），查不到再带着原因留在日志里。
+        StateError? unadoptable;
+        if (e.note.fieldNames == null) {
+          try {
+            e = await journal.rewriteNote(
+              e,
+              e.note.adoptingFieldNames(_notetype(e.note, current).fields),
+            );
+          } on StateError catch (err) {
+            unadoptable = err;
+          }
+        }
+        final List<String>? fields = unadoptable == null
+            ? e.note.orderedFor(_notetype(e.note, current).fields)
+            : null;
         // 没有 (note id, guid) 就没法确认它在不在库里：先查重，别盲写出重复卡。
         if ((e.noteId == null || e.guid == null) && !e.note.allowDuplicate) {
           final List<AnkiSyncNoteHit> hits = await _guard(
@@ -712,11 +726,7 @@ class AnkiSyncSession {
             continue;
           }
         }
-        if (fields == null) {
-          throw StateError(
-            'Cannot replay old Anki journal entry without field names.',
-          );
-        }
+        if (fields == null) throw unadoptable!;
         final (int noteId, String guid) = await _guard(
           _add(client, e.note, fields),
         );
@@ -755,14 +765,15 @@ class AnkiSyncSession {
     }
   }
 
-  List<String> _orderedFields(AnkiSyncNote note, AnkiSyncMeta meta) {
+  /// [note] 的笔记类型在当前库里的定义；没有或重名都不猜。
+  AnkiSyncNotetype _notetype(AnkiSyncNote note, AnkiSyncMeta meta) {
     final AnkiSyncNotetype? type = meta.notetypes
         .where((AnkiSyncNotetype t) => t.name == note.notetype)
         .singleOrNull;
     if (type == null) {
       throw StateError('Missing or ambiguous Anki note type: ${note.notetype}');
     }
-    return note.orderedFor(type.fields);
+    return type;
   }
 
   Future<(int, String)> _add(
