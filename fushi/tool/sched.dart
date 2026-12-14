@@ -163,7 +163,8 @@ Future<int> _serve(List<String> args) async {
   final Directory heavyDir = heavy == null
       ? stateDir.parent
       : Directory(heavy).absolute;
-  env['FUSHI_HEAVY_DIR'] = heavyDir.path;
+  // The daemon names its state in its own environment (SchedDaemon.env);
+  // [env] stays what it was started with (SchedDaemon.launchEnv).
   final SchedDaemon daemon = SchedDaemon(
     stateDir: stateDir,
     heavyDir: heavyDir,

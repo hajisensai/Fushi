@@ -28,13 +28,17 @@
 //    (test_flow/merge_permission.dart, the rule local_gate.dart applies
 //    again when it runs);
 //  - the head has no `gate` = success yet;
-//  - no local gate run of that head is going or on record: its lock
+//  - no local gate run of that head is going or concluded: its lock
 //    (test_flow/local_gate_lock.dart) is not held, the gate's records
 //    directory (local_gate_reuse.dart writeGateRecord, one `<sha>.json` per
-//    gated commit, green or red) has none, and the claim ledger beside them
-//    ([AutoGateLedger]) does not say it was claimed to a conclusion before.
-//    So a head that came out red is not run again by itself -- a red is
-//    answered by a push (a new head) or by a person running the gate.
+//    gated commit, green or red) holds no conclusion about it -- a whole
+//    run judged by the gate code this checkout would run
+//    (local_gate_reuse.dart readGateConclusion; an `--only` run's record, or
+//    one of other gate code, concludes nothing about `gate`) -- and the
+//    claim ledger beside them ([AutoGateLedger]) does not say it was claimed
+//    to a conclusion before. So a head that came out red is not run again
+//    by itself -- a red is answered by a push (a new head) or by a person
+//    running the gate.
 //
 // Priority: an `integ/*` head runs as the merge gate does (SchedPriority
 // .gate) -- it is what develop waits for. Any other PR runs with
@@ -49,9 +53,24 @@
 //
 // A new push to a PR ends the automatic run of its old head (the whole
 // process tree), and so does the PR being closed or the feature being
-// switched off. A daemon that stops ends the runs it started; the heads are
-// claimed again by the next daemon (a start without a conclusion may be
-// repeated once, [kAutoGateMaxStarts]).
+// switched off. A daemon that retires for a newer one
+// ([SchedAutoGate.retire]) starts nothing more but lets its runs finish --
+// an integration gate can take over an hour, and the successor leaves a
+// head whose lock is held alone -- still ending one on a new push, the PR
+// closing or the switch going off; it exits when they are done. A daemon
+// that shuts down ends the runs it started; the heads are claimed again by
+// the next daemon (a start without a conclusion may be repeated once,
+// [kAutoGateMaxStarts]).
+//
+// A run's environment is the one the daemon was started with, not the one
+// it runs under (the daemon adds FUSHI_HEAVY_DIR to its own, SchedDaemon
+// .env, which forces the shared scheduler scope): the gate's dist_test runs then choose their
+// scheduler by the gated commit's own tools (sched_launch.dart schedScope),
+// so a PR whose scheduler is unreleased gets a private daemon and cannot
+// retire the machine's shared one ([autoGateEnvironment]).
+//
+// A run's output goes to a capped log (test_flow/bounded_log.dart
+// BoundedLogLines): the newer half is kept past the cap.
 //
 // GitHub out of reach (or gh missing / signed out): one log line when it
 // starts and one when it ends, polls backed off up to
@@ -73,9 +92,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/bounded_log.dart' show BoundedLogLines;
 import '../test_flow/gh.dart';
 import '../test_flow/local_gate_lock.dart'
     show gateLocksDir, gateRecordsDir, gateRunLockHeld, kLocalGateStateDir;
+import '../test_flow/local_gate_reuse.dart'
+    show gateCodeHash, readGateConclusion;
 import '../test_flow/merge_permission.dart';
 import '../test_flow/suite_load_stall.dart' show killProcessTree;
 import 'sched_launch.dart' show kSchedScopeEnv, schedDartExecutable;
@@ -715,6 +737,12 @@ class SchedAutoGate {
   final Map<String, _Run> _running = <String, _Run>{};
   bool _polling = false;
   bool _closed = false;
+  bool _retired = false;
+
+  /// The gate code ([gateCodeHash]) of the checkout's local_gate.dart, read
+  /// once per poll; null when it cannot be read (then no record concludes
+  /// anything: the gate that would run is unknown).
+  String? _gateCode;
   int _nextPollUs = 0;
   int? _lastPollUs;
   int _failures = 0;
@@ -725,8 +753,10 @@ class SchedAutoGate {
 
   AutoGateConfig get config => _config;
 
-  /// On: the daemon that owns this must not exit for being idle.
-  bool get keepsAlive => _config.enabled && !_closed;
+  /// On: the daemon that owns this must not exit for being idle. Retired:
+  /// while runs it started are going (it exits when they are done).
+  bool get keepsAlive =>
+      !_closed && (_retired ? _running.isNotEmpty : _config.enabled);
 
   /// The automatic runs going now.
   List<AutoGateClaim> get running => <AutoGateClaim>[
@@ -780,6 +810,8 @@ class SchedAutoGate {
   /// Polls when one is due.
   void tick() {
     if (_closed || !_config.enabled || _polling) return;
+    // Retired with nothing left to watch over.
+    if (_retired && _running.isEmpty) return;
     final int now = _nowUs();
     if (now < _nextPollUs) return;
     _polling = true;
@@ -818,14 +850,15 @@ class SchedAutoGate {
     _lastError = null;
     _lastPollUs = now;
     _nextPollUs = now + c.pollEvery.inMicroseconds;
+    _gateCode = autoGateCodeOf(c.checkout);
     final AutoGatePlan plan = autoGatePlan(
       open: open,
       running: running,
       base: c.base,
       allowlist: allowlist,
       settled: _settled,
-      idleCapacity: idleCapacity(),
-      maxRunning: c.maxRunning,
+      idleCapacity: !_retired && idleCapacity(),
+      maxRunning: _retired ? 0 : c.maxRunning,
     );
     for (final MapEntry<AutoGateClaim, String> e in plan.cancel.entries) {
       _cancel(e.key.pr.sha, e.value);
@@ -862,8 +895,11 @@ class SchedAutoGate {
     final String? common = _common;
     if (common == null) return 'no repository';
     if (_running.containsKey(sha)) return 'its automatic run is stopping';
-    if (File('${gateRecordsDir(common).path}/$sha.json').existsSync()) {
-      return 'a local gate run of this head is on record';
+    final String? gateCode = _gateCode;
+    if (gateCode != null &&
+        readGateConclusion(gateRecordsDir(common), sha, gateCode: gateCode) !=
+            null) {
+      return 'a whole local gate run of this head is on record';
     }
     if (gateRunLockHeld(gateLocksDir(common), sha)) {
       return 'a local gate run of this head is going';
@@ -933,8 +969,21 @@ class SchedAutoGate {
     }
   }
 
-  /// The daemon stops: nothing more is polled and the runs it started are
-  /// ended (their heads are claimed again by the next daemon).
+  /// The daemon retires for a newer one: nothing more is started, the runs
+  /// going are left to finish (a new push, the PR closing or the switch
+  /// going off still ends them; the polls go on for that). The newer daemon
+  /// leaves their heads alone while their locks are held.
+  void retire() {
+    if (_closed || _retired) return;
+    _retired = true;
+    log(
+      'auto-gate: retiring -- starting nothing more'
+      '${_running.isEmpty ? '' : '; ${_running.length} run(s) left to finish'}',
+    );
+  }
+
+  /// The daemon shuts down: nothing more is polled and the runs it started
+  /// are ended (their heads are claimed again by the next daemon).
   void close(String why) {
     if (_closed) return;
     _cancelAll('the scheduler is $why');
@@ -944,6 +993,7 @@ class SchedAutoGate {
   /// For `--status`: the switch, the last poll, what runs and what waits.
   List<String> statusLines() {
     if (!_config.enabled) return <String>['auto-gate: off -- ${_config.why}'];
+    final String state = _retired ? 'retiring (starting nothing)' : 'on';
     final int now = _nowUs();
     String ago(int us) {
       final int s = (now - us) ~/ 1000000;
@@ -962,7 +1012,7 @@ class SchedAutoGate {
       poll = 'last poll ${ago(_lastPollUs!)} ago: $_lastSummary';
     }
     return <String>[
-      'auto-gate: on -- ${_config.repo} into ${_config.base}, every '
+      'auto-gate: $state -- ${_config.repo} into ${_config.base}, every '
           '${_config.pollEvery.inSeconds} s; $poll',
       for (final _Run r in _running.values)
         '  auto-gate running: ${r.claim.pr.label} '
@@ -1035,12 +1085,27 @@ String? autoGateCommonDir(String checkout) {
   }
 }
 
-/// The environment of a gate run the daemon starts, from the daemon's own
-/// [env]: without the daemon's scheduler scope (the gate's dist_test runs
-/// belong to whatever scheduler the gated checkout's tools choose -- with
-/// the daemon's forced `shared` a PR whose scheduler is newer would retire
-/// the machine's daemon), and with [kLocalGatePriorityEnv] saying [priority]
-/// and nothing inherited.
+/// The gate code ([gateCodeHash]) of the local_gate.dart a run in
+/// [checkout] executes; null when it cannot be read.
+String? autoGateCodeOf(String checkout) {
+  try {
+    return gateCodeHash(File('$checkout/fushi/tool/local_gate.dart'));
+  } on StateError {
+    return null;
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// The environment of a gate run the daemon starts, from [env], the
+/// environment the daemon was *started* with (SchedDaemon.launchEnv) --
+/// never the one it runs under (SchedDaemon.env, with FUSHI_HEAVY_DIR set):
+/// a FUSHI_HEAVY_DIR forces the shared scheduler scope
+/// (sched_launch.dart schedScope). Without a scheduler scope either (a
+/// launcher's forced `shared`): the gate's dist_test runs belong to whatever
+/// scheduler the gated checkout's tools choose, so a PR whose scheduler is
+/// unreleased gets a private daemon instead of retiring the machine's shared
+/// one. With [kLocalGatePriorityEnv] saying [priority]; nothing inherited.
 Map<String, String> autoGateEnvironment(
   Map<String, String> env,
   SchedPriority priority,
@@ -1067,7 +1132,8 @@ List<String> autoGateCommand(AutoGateConfig c, AutoGateClaim claim) {
 }
 
 /// [AutoGateLaunchFn]: `dart tool/local_gate.dart --pr=<N>` in the
-/// checkout's fushi/, output appended to [log].
+/// checkout's fushi/, output appended to [log] under its size cap
+/// ([BoundedLogLines]).
 ///
 /// A plain process, in no job of its own: local_gate.dart's children are
 /// supervisors themselves (local_gate.dart _run, BUG-5918). Ended by
@@ -1088,17 +1154,18 @@ Future<AutoGateChild> autoGateLaunch(
     environment: autoGateEnvironment(environment, claim.priority),
     includeParentEnvironment: false,
   );
-  final IOSink sink = log.openWrite(mode: FileMode.append);
-  sink.writeln(
-    '${DateTime.now().toIso8601String()} \$ $dart ${args.join(' ')}   '
-    '(in ${c.checkout}/fushi, ${claim.priority.name} priority)',
-  );
-  final Future<void> out = p.stdout
+  final BoundedLogLines sink = BoundedLogLines(log)
+    ..add(
+      '${DateTime.now().toIso8601String()} \$ $dart ${args.join(' ')}   '
+      '(in ${c.checkout}/fushi, ${claim.priority.name} priority)',
+    );
+  Future<void> pipe(Stream<List<int>> s) => s
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .transform(const LineSplitter())
       .listen(sink.add, onError: (Object _) {})
       .asFuture<void>();
-  final Future<void> err = p.stderr
-      .listen(sink.add, onError: (Object _) {})
-      .asFuture<void>();
+  final Future<void> out = pipe(p.stdout);
+  final Future<void> err = pipe(p.stderr);
   unawaited(p.stdin.close().catchError((Object _) {}));
   final Future<int> code = p.exitCode.then((int code) async {
     try {
@@ -1109,11 +1176,7 @@ Future<AutoGateChild> autoGateLaunch(
     } on Object {
       // A survivor holds the pipes: what came is the log.
     }
-    try {
-      await sink.close();
-    } on Object {
-      // The log is diagnostics.
-    }
+    sink.close();
     return code;
   });
   return AutoGateChild(p.pid, code);

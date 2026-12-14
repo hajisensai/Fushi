@@ -20,10 +20,12 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_auto_gate.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_launch.dart'
-    show kSchedScopeEnv, schedDartExecutable;
+    show SchedScope, kSchedScopeEnv, schedDartExecutable, schedScope;
 import '../../tool/sched/sched_model.dart';
+import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
 import '../../tool/sched/sched_remote.dart' show SchedRemote;
 import '../../tool/test_flow/local_gate_lock.dart';
+import '../../tool/test_flow/local_gate_reuse.dart';
 
 const List<String> _allow = <String>['hajisensai', 'W1ght'];
 
@@ -111,6 +113,9 @@ class _World {
 
   /// The daemon's own answer, when a daemon drives the gate.
   bool Function()? idleFn;
+
+  /// The environment the daemon gave for the runs, when a daemon drives it.
+  Map<String, String>? environment;
   int nowUs = 1000000000;
   final List<String> logs = <String>[];
   final List<AutoGateClaim> started = <AutoGateClaim>[];
@@ -152,6 +157,31 @@ class _World {
   );
 
   void advance(Duration d) => nowUs += d.inMicroseconds;
+
+  /// Puts a local_gate.dart into the checkout ([config]) and returns its
+  /// gate code, as a run there would compute it.
+  String gateCode() {
+    final File gate = File('${tmp.path}/fushi/tool/local_gate.dart')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('void main() {}\n');
+    return gateCodeHash(gate);
+  }
+
+  /// A gate record of [sha] with results for [items], by [gateCode].
+  void record(String sha, List<String> items, {required String gateCode}) =>
+      writeGateRecord(
+        gateRecordsDir(common),
+        GateRecord(
+          sha: sha,
+          mergeBase: _sha(999),
+          at: DateTime.now(),
+          gateCode: gateCode,
+          items: <String, GateItemRecord>{
+            for (final String i in items)
+              i: const GateItemRecord(ok: true, summary: 'ok'),
+          },
+        ),
+      );
 
   /// The run of [pid] ends with [code]; lets the gate take note.
   Future<void> end(int pid, int code) async {
@@ -652,15 +682,44 @@ void main() {
       expect(w.started, hasLength(1));
     });
 
-    test('a head with a gate record (a run by hand) is not claimed', () async {
-      gateRecordsDir(w.common).createSync(recursive: true);
-      File(
-        '${gateRecordsDir(w.common).path}/${_sha(1)}.json',
-      ).writeAsStringSync('{}');
+    test('a head with a whole gate record of this gate code (a run by '
+        'hand) is not claimed', () async {
+      final String code = w.gateCode();
+      w.record(_sha(1), kLocalGateItems, gateCode: code);
       w.open = <AutoGatePr>[_pr(1, head: 'integ/a'), _pr(2, head: 'integ/b')];
       final SchedAutoGate g = w.gate()..configure(w.config());
       await g.debugPoll();
       expect(_numbers(w.started), <int>[2]);
+    });
+
+    test('a record that concludes nothing about gate does not stop a claim: '
+        'an --only run\'s, or one of other gate code', () async {
+      final String code = w.gateCode();
+      // `--only=analyze` by hand: posts no gate.
+      w.record(_sha(1), <String>['analyze'], gateCode: code);
+      // A whole run judged by other gate code: local_gate re-uses none of it.
+      w.record(_sha(2), kLocalGateItems, gateCode: 'other-gate-code');
+      // Garbage.
+      File(
+        '${gateRecordsDir(w.common).path}/${_sha(3)}.json',
+      ).writeAsStringSync('{}');
+      w.open = <AutoGatePr>[
+        _pr(1, head: 'integ/a'),
+        _pr(2, head: 'integ/b'),
+        _pr(3, head: 'integ/c'),
+      ];
+      final SchedAutoGate g = w.gate()..configure(w.config(maxRunning: 3));
+      await g.debugPoll();
+      expect(_numbers(w.started), <int>[3, 2, 1]);
+    });
+
+    test('no readable local_gate.dart in the checkout: no record concludes '
+        'anything', () async {
+      w.record(_sha(1), kLocalGateItems, gateCode: 'whatever');
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      expect(_numbers(w.started), <int>[1]);
     });
 
     test('a head whose gate is going elsewhere (its lock is held) is not '
@@ -847,6 +906,54 @@ void main() {
       expect(w.started, hasLength(2));
     });
 
+    test('a retiring daemon starts nothing more and lets its runs finish; '
+        'it stays until they are done', () async {
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      g.retire();
+      expect(g.keepsAlive, isTrue, reason: 'a run of its own is going');
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a'), _pr(2, head: 'integ/b')];
+      await g.debugPoll();
+      expect(_numbers(w.started), <int>[1], reason: 'nothing new');
+      expect(w.killed, isEmpty, reason: 'the run is left to finish');
+      expect(g.statusLines().first, startsWith('auto-gate: retiring'));
+      await w.end(5001, 0);
+      expect(g.keepsAlive, isFalse);
+      // Its end is a conclusion like any other: not one of the starts that
+      // came to nothing.
+      expect(AutoGateLedger.of(w.common).read(_sha(1))!.settled, isNotNull);
+    });
+
+    test(
+      'a retiring daemon still ends a run whose PR got a new push',
+      () async {
+        w.open = <AutoGatePr>[_pr(1, head: 'integ/a', sha: _sha(100))];
+        final SchedAutoGate g = w.gate()..configure(w.config());
+        await g.debugPoll();
+        g.retire();
+        w.open = <AutoGatePr>[_pr(1, head: 'integ/a', sha: _sha(101))];
+        w.advance(const Duration(minutes: 3));
+        g.tick();
+        await pumpEventQueue();
+        expect(w.killed, <int>[5001]);
+        expect(
+          w.started,
+          hasLength(1),
+          reason:
+              'the new head is the next '
+              'daemon\'s',
+        );
+        expect(g.keepsAlive, isFalse);
+        // Nothing left to watch: no more polls.
+        final int lists = w.lists;
+        w.advance(const Duration(minutes: 3));
+        g.tick();
+        await pumpEventQueue();
+        expect(w.lists, lists);
+      },
+    );
+
     test('the status lines name what runs', () async {
       w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
       final SchedAutoGate g = w.gate()..configure(w.config());
@@ -886,22 +993,19 @@ void main() {
       );
     });
 
-    test('its environment: the daemon\'s without its scheduler scope; an '
-        'ordinary PR lowers the gate to normal priority', () {
+    test('its environment: what the daemon was started with, without a '
+        'scheduler scope; an ordinary PR lowers the gate to normal '
+        'priority', () {
       final Map<String, String> daemon = <String, String>{
         'PATH': '/bin',
         kSchedScopeEnv: 'shared',
-        'FUSHI_HEAVY_DIR': '/state',
         kLocalGatePriorityEnv: 'normal',
       };
       final Map<String, String> integ = autoGateEnvironment(
         daemon,
         SchedPriority.gate,
       );
-      expect(integ, <String, String>{
-        'PATH': '/bin',
-        'FUSHI_HEAVY_DIR': '/state',
-      });
+      expect(integ, <String, String>{'PATH': '/bin'});
       expect(localGatePriority(integ), SchedPriority.gate);
       final Map<String, String> plain = autoGateEnvironment(
         daemon,
@@ -938,14 +1042,17 @@ void main() {
       required _World w,
       Duration idleExit = const Duration(minutes: 30),
       String? config,
+      Map<String, String>? environment,
     }) async {
       final SchedDaemon d = SchedDaemon(
         stateDir: Directory('${tmp.path}/sched'),
         heavyDir: tmp,
-        environment: <String, String>{
-          'FUSHI_HEAVY_DIR': tmp.path,
-          'FUSHI_DIST_CONFIG': ?config,
-        },
+        environment:
+            environment ??
+            <String, String>{
+              'FUSHI_HEAVY_DIR': tmp.path,
+              'FUSHI_DIST_CONFIG': ?config,
+            },
         remotes: (String _) => const <SchedRemote>[],
         localExecutables: () async => const <String>{},
         localSlots: 1,
@@ -959,8 +1066,10 @@ void main() {
               required Directory logDir,
               required bool Function() idleCapacity,
               required void Function(String line) log,
+              required Map<String, String> environment,
             }) {
               w.idleFn = idleCapacity;
+              w.environment = environment;
               return w.gate();
             },
       );
@@ -1035,6 +1144,50 @@ void main() {
         ], reason: 'a stopping daemon ends its runs');
       },
     );
+
+    test('a gate run starts from the environment the daemon was started '
+        'with: a gated PR\'s unreleased scheduler gets a private daemon, '
+        'never this shared one', () async {
+      final _World w = _World(tmp);
+      // As a launcher starts the machine's daemon (sched.dart serve): no
+      // FUSHI_HEAVY_DIR of its own; a released `ensure` forced the scope.
+      final Map<String, String> started = <String, String>{
+        'PATH': '/bin',
+        kSchedScopeEnv: 'shared',
+        'FUSHI_DIST_CONFIG': configWith(<String, Object?>{}),
+      };
+      final SchedDaemon d = await start(
+        shared: true,
+        w: w,
+        environment: started,
+      );
+      // The daemon names its state for itself ...
+      expect(d.env['FUSHI_HEAVY_DIR'], tmp.path);
+      // ... and none of that reaches what it starts for a PR.
+      expect(w.environment, started);
+      final Map<String, String> run = autoGateEnvironment(
+        w.environment!,
+        SchedPriority.gate,
+      );
+      expect(run.containsKey('FUSHI_HEAVY_DIR'), isFalse);
+      // The gated checkout's scheduler is not the released one: its
+      // dist_test runs get a private daemon.
+      SchedScope scopeOf(Map<String, String> env) => schedScope(
+        environment: env,
+        toolDir: '${tmp.path}/pr/fushi/tool',
+        released: (String _) =>
+            (generation: kSchedGeneration, behaviourHash: 'released'),
+        behaviourHash: (String _) => 'the-pr-s-own',
+      );
+      expect(scopeOf(run).shared, isFalse, reason: scopeOf(run).why);
+      // What the daemon's own environment would have done (2026-12-14
+      // review of #5208): the shared daemon, which that PR's newer
+      // generation would retire and take over.
+      expect(
+        scopeOf(autoGateEnvironment(d.env, SchedPriority.gate)).shared,
+        isTrue,
+      );
+    });
 
     test('without "autoGate" the shared daemon shows it off and still exits '
         'when idle', () async {
