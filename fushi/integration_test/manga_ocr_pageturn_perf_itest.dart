@@ -11,9 +11,18 @@
 ///
 /// 需要本机私有素材（版权页图与模型都不入库），缺素材时跳过：
 ///
-///   --dart-define=OCR_MODEL_SEED=<本地 ONNX 模型目录（ocr_models/manga-ctc）>
-///   --dart-define=MANGA_VOLUME_SEED=<卷目录副本：manga.json + images/，可带
-///       manga_ocr_out/（逐页缓存命中时任务只重放结果，热替换路径与真识别相同）>
+///   OCR_MODEL_SEED=<本地 ONNX 模型目录（ocr_models/manga-ctc）>
+///   MANGA_VOLUME_SEED=<卷目录副本：manga.json + images/；路径只用 ASCII>
+///
+/// 两个 dart-define 要经 `-Command` 传成数组（`-File` 会把逗号后的那个并进前一个的值）：
+///
+///   dart tool/heavy.dart -- powershell -ExecutionPolicy Bypass -Command
+///     "& .\tool\run_windows_itest.ps1 integration_test/manga_ocr_pageturn_perf_itest.dart
+///        -KeepUserDirs -DartDefine 'OCR_MODEL_SEED=…','MANGA_VOLUME_SEED=…'"
+///
+/// 2026-12-14 本机实测（152 页真实卷，本机 ONNX，双页）：修复前 B 的文档 12148 个元素、
+/// 翻页中位数 457 ms、最长一帧 518 ms，A / C 是 555～596 个元素、106 ms；修复后三态
+/// 都是 ~600 个元素、104～106 ms。
 library;
 
 import 'dart:async';
@@ -163,7 +172,12 @@ void main() {
       'manga_ocr_pageturn_',
     );
     _copyTree(Directory(_volumeSeed), bookDir);
-    // 回到「没识别过」：页表留着，文字块与整卷元数据去掉（逐页缓存若在则照常命中）。
+    // 回到「没识别过」：页表留着，文字块、整卷元数据与逐页缓存都去掉——缓存齐全时开书
+    // 直接从缓存落定，根本不起整卷任务，测不到边识别边读的热替换。
+    final Directory pageCache = Directory(
+      p.join(bookDir.path, 'manga_ocr_out'),
+    );
+    if (pageCache.existsSync()) pageCache.deleteSync(recursive: true);
     final File mangaJson = File(p.join(bookDir.path, 'manga.json'));
     final Map<String, Object?> seed =
         (jsonDecode(mangaJson.readAsStringSync()) as Map)
@@ -357,6 +371,10 @@ void main() {
         }
         final Object? decoded = jsonDecode(await mangaJson.readAsString());
         finished = decoded is Map && decoded['ocr'] != null;
+        // 任务每识别完一页先写逐页缓存：一分半钟还没有缓存目录 = 任务没起来（没有引擎）。
+        if (!finished && attempt == 180 && !pageCache.existsSync()) {
+          fail('whole-volume OCR never started (local engine unavailable?)');
+        }
       }
       expect(finished, isTrue, reason: 'whole-volume OCR must finish');
       debugPrint(
@@ -401,11 +419,18 @@ void main() {
       );
       expect(settled['visible'], reopened['visible']);
       expect(
-        settled['elements'],
-        reopened['elements'],
+        settled['boxes'],
+        reopened['boxes'],
+        reason: 'live-OCR document must hold the same OCR nodes as a re-entry',
+      );
+      expect(live.after['boxes'], reentered.after['boxes']);
+      expect(live.after['ocrPages'], reentered.after['ocrPages']);
+      // 元素总数允许差几个瞬时节点（换页闪屏层之类），量级必须一致。
+      expect(
+        ((settled['elements']! as num) - (reopened['elements']! as num)).abs(),
+        lessThan(8),
         reason: 'live-OCR document must match the re-entered document',
       );
-      expect(live.after['elements'], reentered.after['elements']);
     } finally {
       navigator.popUntil((Route<dynamic> route) => route.isFirst);
       await tester.pump(const Duration(seconds: 1));
