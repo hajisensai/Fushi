@@ -61,11 +61,17 @@ void checkDownloadRestoreSupport({required bool supported}) {
 /// 远端撤销是单次条件命令。客户端不先列远端任务再据此发普通写入。
 enum DownloadRestoreAction { discard, reopen, cancel }
 
+/// 远端只有生命周期类的条件命令（作废新建 / 带回暂停的 / 再暂停）；远端协议没有优先级
+/// 等写入，撤销也就没有对应的条件命令（[DownloadOpsImpl] 对远端门面直接判 failed，
+/// 不在客户端「先读再写」）。
 abstract interface class RemoteDownloadRestore {
+  /// [createdAt]：凭据里记的任务创建时刻，host 在同一次条件命令里核对（id 被复用 =
+  /// superseded）；凭据里没有就不核对。
   Future<OpUndoOutcome> restoreLifecycle(
     String id,
-    DownloadRestoreAction action,
-  );
+    DownloadRestoreAction action, {
+    int? createdAt,
+  });
 }
 
 /// 一次操作背后的任务门面（宿主注入，见库文档）。按任务 id 取不到的一律抛 404
@@ -389,6 +395,8 @@ class _DownloadOps {
     }
     final OpUndoOutcome outcome = await undo.revert(<String, Object?>{
       'jobId': _validId(args.requiredText(DownloadOps.id)),
+      if (args.spec.params.contains(DownloadOps.ifCreatedAt))
+        'createdAt': ?args.integer(DownloadOps.ifCreatedAt),
     });
     return <String, Object?>{
       'restoreStatus': outcome.status.name,
@@ -518,9 +526,19 @@ class _DownloadOps {
           device is String && device.isNotEmpty ? device : null,
         );
         try {
-          if (action != null && f.remote) {
+          if (f.remote) {
+            // 远端任务只能经 host 的单次条件命令还原（比较与写入在 host 的任务写锁内）；
+            // 没有条件命令的写入（优先级）不在客户端先读再写。
+            if (action == null) {
+              return const OpUndoOutcome.failed('远端协议没有这项操作的条件撤销');
+            }
             if (f case final RemoteDownloadRestore remote) {
-              return await remote.restoreLifecycle(id, action);
+              final Object? createdAt = payload['createdAt'];
+              return await remote.restoreLifecycle(
+                id,
+                action,
+                createdAt: createdAt is int ? createdAt : null,
+              );
             }
             return const OpUndoOutcome.failed('远端不支持条件撤销');
           }
@@ -679,6 +697,7 @@ class _DownloadOps {
         payload: <String, Object?>{
           'jobId': args.requiredText(DownloadOps.id),
           'createdAt': ?job['createdAt'],
+          'device': _undoDevice(args, result),
           'old': job['previousPriority'],
           'new': after,
         },

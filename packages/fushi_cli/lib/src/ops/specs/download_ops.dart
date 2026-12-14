@@ -207,6 +207,16 @@ abstract final class DownloadOps {
         'Apply the inverse only if the job is still eligible on this host.',
   );
 
+  /// 条件撤销的身份核对：任务的创建时刻（host 任务行的 `createdAt`）。给了就只在
+  /// 同一 id 的任务仍是那一次创建的任务时执行（id 被复用 = 不是同一个任务，判
+  /// superseded）。只随 [ifCurrent] 一起有意义；老 host 不认、按 HTTP 宽松规则忽略。
+  static const OpParam ifCreatedAt = OpParam.integer(
+    'ifCreatedAt',
+    description:
+        'With ifCurrent: only if the job is still the one created at this '
+        'time (createdAt).',
+  );
+
   static const OpParam deleteFiles = OpParam.boolean(
     'deleteFiles',
     description:
@@ -742,7 +752,7 @@ abstract final class InterconnectDownloadOps {
     pattern: '$_root/:id/cancel',
     summary: _Shape.cancelSummary,
     risk: OpRisk.write,
-    params: <OpParam>[..._byId, DownloadOps.ifCurrent],
+    params: <OpParam>[..._byId, DownloadOps.ifCurrent, DownloadOps.ifCreatedAt],
   );
 
   static const OpSpec retry = OpSpec(
@@ -751,7 +761,7 @@ abstract final class InterconnectDownloadOps {
     pattern: '$_root/:id/retry',
     summary: _Shape.retrySummary,
     risk: OpRisk.write,
-    params: <OpParam>[..._byId, DownloadOps.ifCurrent],
+    params: <OpParam>[..._byId, DownloadOps.ifCurrent, DownloadOps.ifCreatedAt],
   );
 
   /// `deleteFiles` 走 query（`DELETE /api/downloads/<id>?deleteFiles=true`）；不给 = 旧
@@ -766,6 +776,7 @@ abstract final class InterconnectDownloadOps {
       DownloadOps.id,
       DownloadOps.deleteFiles,
       DownloadOps.ifCurrent,
+      DownloadOps.ifCreatedAt,
       DownloadOps.confirm,
     ],
   );

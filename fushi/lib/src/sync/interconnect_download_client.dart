@@ -339,8 +339,9 @@ class InterconnectDownloadClient {
   Future<Map<String, dynamic>> restore(
     HostDownloadTarget target,
     String id,
-    DownloadRestoreAction action,
-  ) {
+    DownloadRestoreAction action, {
+    int? createdAt,
+  }) {
     if (!target.conditionalRestore) {
       throw const HostDownloadException('conditional_restore_unsupported');
     }
@@ -356,6 +357,7 @@ class InterconnectDownloadClient {
       '$path$suffix',
       query: <String, String>{
         'ifCurrent': 'true',
+        if (createdAt != null) 'ifCreatedAt': '$createdAt',
         if (action == DownloadRestoreAction.discard) 'deleteFiles': 'true',
       },
     );

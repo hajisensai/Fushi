@@ -165,14 +165,15 @@ class RemoteDownloadOpFacade
   @override
   Future<OpUndoOutcome> restoreLifecycle(
     String id,
-    DownloadRestoreAction action,
-  ) async {
+    DownloadRestoreAction action, {
+    int? createdAt,
+  }) async {
     if (!_target.conditionalRestore) {
       return const OpUndoOutcome.failed('远端版本不支持条件撤销，请先升级');
     }
     final Map<String, dynamic> reply = await mapCtlHostErrors(
       _target,
-      () => _client.restore(_target, id, action),
+      () => _client.restore(_target, id, action, createdAt: createdAt),
     );
     final String? message = reply['message'] as String?;
     return switch (reply['restoreStatus']) {
