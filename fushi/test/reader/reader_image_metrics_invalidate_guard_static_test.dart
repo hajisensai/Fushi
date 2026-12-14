@@ -88,12 +88,14 @@ void main() {
           reason: '横排滚轮真试滚：window.scrollBy 纵向后读实际位移',
         );
         expect(
-          pageSource.contains('window.scrollBy({left: wheelDelta * sign'),
+          pageSource.contains(
+            'r.tryScrollAlongAxis(vertical ? wheelDelta * sign',
+          ),
           isTrue,
           reason: '竖排滚轮真试滚：deltaY 投影到横向 window.scrollBy 后读实际位移',
         );
         expect(
-          pageSource.contains('var moved = after !== before'),
+          pageSource.contains('var moved = tried.moved'),
           isTrue,
           reason: '靠实际位移 moved 判到没到边界',
         );

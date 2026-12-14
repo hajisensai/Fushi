@@ -4,7 +4,8 @@
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { readPayload } from './reader_harness_support.js';
 
-const helper = readPayload().helper;
+const payload = readPayload();
+const helper = payload.helper;
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
   process.exit(77);
@@ -26,13 +27,13 @@ window.__frames = (n) => new Promise((done) => {
   requestAnimationFrame(step);
 });
 window.__pos = (vertical) => (vertical ? window.scrollX : window.scrollY);
+// 试滚用生产的 tryScrollAlongAxis（连同它读位置的 _readContinuousScroll）原文，
+// 不在跑手里再写一份「moved」判据。
+window.fushiReader = (0, eval)('({isVertical: () => window.__vertical, ' + ${JSON.stringify(payload.scrollPrimitive)} + '})');
 window.__tick = (vertical, delta, smooth) => {
+  window.__vertical = !!vertical;
   const shown = _smoothWheelPrepare(vertical, smooth);
-  const before = window.__pos(vertical);
-  if (vertical) window.scrollBy({left: delta, top: 0, behavior: 'auto'});
-  else window.scrollBy({left: 0, top: delta, behavior: 'auto'});
-  const after = window.__pos(vertical);
-  const moved = after !== before;
+  const { after, moved } = window.fushiReader.tryScrollAlongAxis(delta);
   const easing = _smoothWheelCommit(vertical, shown, after);
   return {moved, easing, visible: window.__pos(vertical)};
 };

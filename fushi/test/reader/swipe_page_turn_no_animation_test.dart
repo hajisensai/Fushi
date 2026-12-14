@@ -178,14 +178,14 @@ void main() {
     );
     expect(
       continuousBranch,
-      contains('window.scrollBy({left: wheelDelta * sign'),
+      contains('r.tryScrollAlongAxis(vertical ? wheelDelta * sign'),
       reason:
           'vertical continuous wheel projects deltaY to a real horizontal '
           'window.scrollBy (browser will not map vertical wheel to the horizontal axis)',
     );
     expect(
       continuousBranch,
-      contains('var moved = after !== before'),
+      contains('var moved = tried.moved'),
       reason: 'edge is decided by measured real movement, not geometry/clamp',
     );
     // 连续分支不得回传翻页 handler（90% 整屏跳页与原生滚动轴向冲突）；跨章走
