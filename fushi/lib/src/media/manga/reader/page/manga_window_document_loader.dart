@@ -489,14 +489,17 @@ class MangaWindowDocumentLoader {
   /// （[loadedPageIndices]）里就整层替换它的文字层；不在就不往文档里挂节点，只更新这页的
   /// 文字框签名——结果已经在正文 payload 里，翻到它时 [replaceSpreadOcr] 再挂。
   Future<void> replacePageOcrOverlay(int pageIndex, MokuroImage page) async {
+    final bool inOcrWindow = loadedPageIndices().contains(pageIndex);
     await _host.navHostWebView?.evaluateJavascript(
       source: mangaPageOcrResultScript(
         pageIndex,
         page,
-        inOcrWindow: loadedPageIndices().contains(pageIndex),
+        inOcrWindow: inOcrWindow,
       ),
     );
-    _host.navHostUpscaleAfterOcrChange(pageIndex);
+    // 超分只关心窗口内的页：窗口外的页翻近时由 MangaUpscaleGlue.around / noteDemand
+    // 按当时的文字框重新请求（标签随框变），此刻通知只会白读整页原图去 submit。
+    if (inOcrWindow) _host.navHostUpscaleAfterOcrChange(pageIndex);
   }
 
   /// Move the OCR window to [spreadIndex]: only that spread (plus the adjacent
