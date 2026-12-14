@@ -38,6 +38,22 @@ Format: Layer, Start, End, Style, Actor, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:02:23.10,0:02:24.47,Default,,0,0,0,,{\fscx50\fscy200}Scaled
 ''';
 
+/// 同一样式（带描边）的希伯来文 cue：行按内容方向从右往左排（BUG-6163）。
+const String _kAssHebrew = r'''
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Trebuchet MS,45,&H00FFFFFF,&H000000FF,&H00020713,&H00000000,-1,0,0,0,100,100,0,0,1,1.7,0,2,10,10,15,1
+
+[Events]
+Format: Layer, Start, End, Style, Actor, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:02:23.10,0:02:24.47,Default,,0,0,0,,שלום עולם
+''';
+
 const int _kPosMs = 143500;
 
 /// BUG-3691：特效字幕把同一句拆成两层同文本、同起点的事件同位叠画（Layer 0 金色底、
@@ -80,6 +96,7 @@ Future<List<AudioCue>> _pumpAss(
   WidgetTester tester,
   String ass, {
   required SubtitleLookupHighlight? Function(List<AudioCue> cues) highlight,
+  TextDirection ui = TextDirection.ltr,
 }) async {
   final List<AudioCue> cues = AssParser.parseString(
     content: ass,
@@ -92,11 +109,14 @@ Future<List<AudioCue>> _pumpAss(
   c.debugUpdateCueForPosition(_kPosMs);
   await tester.pumpWidget(
     MaterialApp(
-      home: Scaffold(
-        body: VideoSubtitleOverlay(
-          controller: c,
-          respectAssStyle: true,
-          lookupHighlight: highlight(cues),
+      home: Directionality(
+        textDirection: ui,
+        child: Scaffold(
+          body: VideoSubtitleOverlay(
+            controller: c,
+            respectAssStyle: true,
+            lookupHighlight: highlight(cues),
+          ),
         ),
       ),
     ),
@@ -147,6 +167,26 @@ List<Text> _highlightedTexts(WidgetTester tester) {
         ),
       )
       .toList();
+}
+
+/// 高亮盒**实际交给画笔**的外扩与圆角（已按所在行方向解析成物理边）。painter 是
+/// 私有类型，经 dynamic 读它的两个字段：这里要钉的正是 build 里那一步解析。
+({EdgeInsets outsets, BorderRadius radius}) _paintedOf(
+  WidgetTester tester,
+  SubtitleLookupHighlightBox box,
+) {
+  final CustomPaint paint = tester.widget<CustomPaint>(
+    find
+        .descendant(of: find.byWidget(box), matching: find.byType(CustomPaint))
+        .first,
+  );
+  final dynamic painter = paint.painter;
+  return (
+    // ignore: avoid_dynamic_calls
+    outsets: painter.outsets as EdgeInsets,
+    // ignore: avoid_dynamic_calls
+    radius: painter.radius as BorderRadius,
+  );
 }
 
 /// 高亮盒里包着的字符。
@@ -268,14 +308,81 @@ void main() {
     expect(boxes.first.bleedX, closeTo(strokeWidth / 2, 1e-4));
     expect(boxes.first.bleedY, closeTo(strokeWidth / 2, 1e-4));
     // 上下每个字都外扩；左右只在首 / 尾外扩（中间相接不叠色）。
-    expect(boxes.first.paintOutsets.left, boxes.first.bleedX);
-    expect(boxes.first.paintOutsets.right, 0);
+    expect(boxes.first.paintOutsets.start, boxes.first.bleedX);
+    expect(boxes.first.paintOutsets.end, 0);
     expect(
       boxes[2].paintOutsets,
-      EdgeInsets.fromLTRB(0, boxes[2].bleedY, 0, boxes[2].bleedY),
+      EdgeInsetsDirectional.fromSTEB(0, boxes[2].bleedY, 0, boxes[2].bleedY),
     );
-    expect(boxes.last.paintOutsets.right, boxes.last.bleedX);
+    expect(boxes.last.paintOutsets.end, boxes.last.bleedX);
+    // LTR 行：首字在最左，外扩与圆角落在物理左边。
+    final ({EdgeInsets outsets, BorderRadius radius}) firstPaint = _paintedOf(
+      tester,
+      boxes.first,
+    );
+    expect(firstPaint.outsets.left, boxes.first.bleedX);
+    expect(firstPaint.outsets.right, 0);
+    expect(firstPaint.radius.topLeft, isNot(Radius.zero));
+    expect(firstPaint.radius.topRight, Radius.zero);
   });
+
+  // BUG-6163：字幕行按内容方向排布后，希伯来 / 阿拉伯行的首字在最右。高亮盒的
+  // 首 / 尾是逻辑位置，圆角与外扩必须跟着行方向落到物理右 / 左边，否则胶囊两端
+  // 形状反了、相邻字之间露缝。两种界面方向下都一样（方向取自内容）。
+  for (final TextDirection ui in TextDirection.values) {
+    testWidgets('RTL 行（界面 ${ui.name}）：首字的外扩与圆角在右、尾字在左', (
+      WidgetTester tester,
+    ) async {
+      await _pumpAss(
+        tester,
+        _kAssHebrew,
+        ui: ui,
+        highlight: (List<AudioCue> cues) => SubtitleLookupHighlight(
+          sentence: cues.single.text,
+          cueStartMs: cues.single.startMs,
+          graphemeStart: 0,
+          graphemeCount: 4,
+        ),
+      );
+      expect(_highlightedChars(tester), <String>['ש', 'ל', 'ו', 'ם']);
+      final List<SubtitleLookupHighlightBox> boxes = tester
+          .widgetList<SubtitleLookupHighlightBox>(
+            find.byType(SubtitleLookupHighlightBox),
+          )
+          .toList();
+      expect(boxes.first.bleedX, greaterThan(0));
+      // 首字确实排在尾字右边。
+      expect(
+        tester.getCenter(find.byWidget(boxes.first)).dx,
+        greaterThan(tester.getCenter(find.byWidget(boxes.last)).dx),
+      );
+      final ({EdgeInsets outsets, BorderRadius radius}) first = _paintedOf(
+        tester,
+        boxes.first,
+      );
+      expect(first.outsets.right, boxes.first.bleedX);
+      expect(first.outsets.left, 0);
+      expect(first.radius.topRight, isNot(Radius.zero));
+      expect(first.radius.bottomRight, isNot(Radius.zero));
+      expect(first.radius.topLeft, Radius.zero);
+      final ({EdgeInsets outsets, BorderRadius radius}) last = _paintedOf(
+        tester,
+        boxes.last,
+      );
+      expect(last.outsets.left, boxes.last.bleedX);
+      expect(last.outsets.right, 0);
+      expect(last.radius.topLeft, isNot(Radius.zero));
+      expect(last.radius.topRight, Radius.zero);
+      // 中间字位两侧都不外扩、不收圆角。
+      final ({EdgeInsets outsets, BorderRadius radius}) mid = _paintedOf(
+        tester,
+        boxes[1],
+      );
+      expect(mid.outsets.left, 0);
+      expect(mid.outsets.right, 0);
+      expect(mid.radius, BorderRadius.zero);
+    });
+  }
 
   // 审查 PR #2083：`\fscx` / `\fscy` 把字形连同描边一起缩放（_applySpanScale），
   // 高亮外扩必须按同一缩放分轴：左右 × sx、上下 × sy。
@@ -320,7 +427,7 @@ void main() {
       expect(b.bleedX, closeTo(strokeWidth / 2 * 0.5, 1e-4));
       expect(b.bleedY, closeTo(strokeWidth / 2 * 2.0, 1e-4));
     }
-    expect(boxes.first.paintOutsets.left, boxes.first.bleedX);
+    expect(boxes.first.paintOutsets.start, boxes.first.bleedX);
     expect(boxes.first.paintOutsets.top, boxes.first.bleedY);
   });
 

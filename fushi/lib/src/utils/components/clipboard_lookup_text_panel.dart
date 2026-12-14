@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/adaptive/popup_document_skin.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 
 /// 查词弹窗 headword 的字号，单位逻辑像素。
 ///
@@ -422,60 +423,68 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     // Align(topLeft) 在父级宽度有界时撑满该宽度并把内容钉左上角，宽度无界时
     // （如直接放进只给 left/top 的 Positioned）安全回退到内容宽度，不强行要求
     // 无限宽度。对齐由本组件决定，不依赖父级的 crossAxisAlignment。
-    return Align(
-      alignment: Alignment.topLeft,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: Wrap(
-          alignment: WrapAlignment.start,
-          spacing: 0,
-          runSpacing: 2,
-          children: <Widget>[
-            for (int i = 0; i < chars.length; i++)
-              Builder(
-                key: widget.revealHighlight && i == selectedIndex
-                    ? _selectedGlyphKey
-                    : null,
-                builder: (BuildContext charContext) {
-                  final bool lit = i >= highlightStart && i < highlightEnd;
-                  final Widget glyph = Text(
-                    chars[i],
-                    style: lit ? litStyle : charStyle,
-                  );
-                  return MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    onHover: (_) => _handleShiftHover(i, context, charContext),
-                    onExit: (_) {
-                      if (_lastShiftHoverIndex == i) {
-                        _lastShiftHoverIndex = null;
-                      }
-                    },
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _lookupAt(i, context, charContext),
-                      child: lit
-                          ? DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: highlightColor,
-                                // 只有命中段的两端收圆角，中间各字保持直角，拼起来
-                                // 才是一个整词框而不是一串独立药丸。
-                                borderRadius: BorderRadius.horizontal(
-                                  left: i == highlightStart
-                                      ? highlightCorner
-                                      : Radius.zero,
-                                  right: i == highlightEnd - 1
-                                      ? highlightCorner
-                                      : Radius.zero,
+    //
+    // 逐字的排布方向取自内容而不是界面（BUG-6163）：阿拉伯语界面下的英文 / 日文
+    // 从左往右排、钉左上角；希伯来 / 阿拉伯文从右往左排、钉右上角。对齐与命中底框
+    // 的圆角都写成 start / end，跟着所在方向走。
+    return ContentDirectionality(
+      text: widget.text,
+      child: Align(
+        alignment: AlignmentDirectional.topStart,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: ContentDirectionWrap(
+            runSpacing: 2,
+            texts: chars,
+            children: <Widget>[
+              for (int i = 0; i < chars.length; i++)
+                Builder(
+                  key: widget.revealHighlight && i == selectedIndex
+                      ? _selectedGlyphKey
+                      : null,
+                  builder: (BuildContext charContext) {
+                    final bool lit = i >= highlightStart && i < highlightEnd;
+                    final Widget glyph = Text(
+                      chars[i],
+                      style: lit ? litStyle : charStyle,
+                    );
+                    return MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      onHover: (_) =>
+                          _handleShiftHover(i, context, charContext),
+                      onExit: (_) {
+                        if (_lastShiftHoverIndex == i) {
+                          _lastShiftHoverIndex = null;
+                        }
+                      },
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _lookupAt(i, context, charContext),
+                        child: lit
+                            ? DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: highlightColor,
+                                  // 只有命中段的两端收圆角，中间各字保持直角，拼起来
+                                  // 才是一个整词框而不是一串独立药丸。
+                                  borderRadius:
+                                      BorderRadiusDirectional.horizontal(
+                                        start: i == highlightStart
+                                            ? highlightCorner
+                                            : Radius.zero,
+                                        end: i == highlightEnd - 1
+                                            ? highlightCorner
+                                            : Radius.zero,
+                                      ),
                                 ),
-                              ),
-                              child: glyph,
-                            )
-                          : glyph,
-                    ),
-                  );
-                },
-              ),
-          ],
+                                child: glyph,
+                              )
+                            : glyph,
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );

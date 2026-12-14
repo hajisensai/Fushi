@@ -419,6 +419,34 @@ void main() {
     );
   });
 
+  // BUG-6163：台词行逐词 Wrap、词内逐字 Row 的方向取自内容。阿拉伯语 / 希伯来语
+  // 界面下英文台词不倒排；希伯来文台词在任何界面下都从右往左，行里嵌的英文词
+  // 词内仍从左往右。
+  for (final TextDirection ui in TextDirection.values) {
+    testWidgets('Hook line glyph order follows the content, not the '
+        '${ui.name} UI', (WidgetTester tester) async {
+      TexthookerService.instance.appendLine('AB CD<br>אב XY ZW');
+
+      await tester.pumpWidget(
+        _wrapPage(
+          Directionality(textDirection: ui, child: const TexthookerPage()),
+        ),
+      );
+      await tester.pump();
+
+      double x(String ch) => tester.getCenter(find.text(ch)).dx;
+      expect(x('A'), lessThan(x('B')));
+      expect(x('B'), lessThan(x('C')));
+      expect(x('C'), lessThan(x('D')));
+
+      expect(x('א'), greaterThan(x('ב')));
+      expect(x('ב'), greaterThan(x('W')));
+      expect(x('X'), lessThan(x('Y')));
+      expect(x('Y'), lessThan(x('Z')));
+      expect(x('Z'), lessThan(x('W')));
+    });
+  }
+
   testWidgets('BUG-1597 bulk line uses a folded lightweight text widget', (
     WidgetTester tester,
   ) async {

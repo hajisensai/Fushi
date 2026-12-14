@@ -124,6 +124,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 // Cupertino（iOS 27 / macOS 27）捕获工作台：外观独立成 part，业务状态与动作
@@ -5711,7 +5712,10 @@ class _TexthookerLineTextState extends State<_TexthookerLineText> {
       // Wrap does not force a new row for a newline inside a word, so split
       // into rows while preserving each glyph's UTF-16 index in the full line.
       final List<List<(int, String)>> rows = _indexedWordRows(widget.words);
-      Widget buildRow(List<(int, String)> row) => Wrap(
+      // 每行的排布方向取自这一行的内容，不继承界面方向（BUG-6163）：阿拉伯语界面
+      // 下的日文 / 英文台词照样从左往右。
+      Widget buildRow(List<(int, String)> row) => ContentDirectionWrap(
+        texts: <String>[for (final (int _, String word) in row) word],
         children: <Widget>[
           for (final (int start, String word) in row)
             _WordSpan(
@@ -5979,7 +5983,12 @@ class _WordSpan extends StatelessWidget {
         ),
       );
     }
-    return Row(mainAxisSize: MainAxisSize.min, children: glyphs);
+    // 词内字序取自这个词自己的内容（RTL 行里嵌的英文词仍从左往右；还没分好词时
+    // 整行是一个「词」，里面的反向段由 ContentDirectionRow 各自成组）。
+    return ContentDirectionRow(
+      texts: word.characters.toList(growable: false),
+      children: glyphs,
+    );
   }
 }
 
