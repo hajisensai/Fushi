@@ -15,6 +15,8 @@
 /// 模型还拒收这个字段），这里用服务端默认值；稳定性靠严格 JSON 约束 + 本地校验。
 library;
 
+import 'dart:async';
+
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -39,20 +41,19 @@ export 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart'
         kTtsCastPhaseRoster;
 
 /// 单块回复的输出上限：100 句全是台词时约 4k token，给推理模型的思考留余量。
-/// 不再调大（gpt-4o-mini 等拒收 >16384）：思考把它用光时由主循环拆块重问
-/// （BUG-5469）。
+/// 不再调大（gpt-4o-mini 等拒收 >16384）：思考把它用光时由主循环缩块接着问
+/// （BUG-5469）。请求等多久也由它定（`aiChatRequestDeadline`，BUG-5467），这里
+/// 不另给时限。
 const int _kAnnotateMaxTokens = 8192;
-
-/// 单块请求的整体时限：上限 [_kAnnotateMaxTokens] 按消费级显卡上本地模型约
-/// 15 token/s 算要九分钟出头；默认的 90 秒在本地 14B 上几乎每块都超时，又被当成
-/// 网络抖动整块重生成（BUG-5467）。云端模型几十秒就回，不受影响。
-const Duration _kAnnotateRequestTimeout = Duration(minutes: 10);
 
 /// 两遍请 LLM 标注 [sections]（空 = 计划里的全部章）里每句的说话人，并入 [bookKey]
 /// 的选角表并落盘；用户手改过的行保留。返回更新后的选角表。
 ///
 /// [onProgress] = 两遍都完成的章数 / 待标章数；[onPhase] = 当前阶段
 /// （[kTtsCastPhaseRoster] / [kTtsCastPhaseLines]）内完成的章数 / 待标章数。
+///
+/// [cancelled] 完成 = 用户取消：在途的那次请求立刻放弃（不等模型把这一块写完——
+/// 本地模型一块要几分钟），抛 `cancelled`；已落盘的章不丢。
 Future<TtsCast> annotateTtsCast({
   required AudioProductionHost appModel,
   required String bookKey,
@@ -60,7 +61,7 @@ Future<TtsCast> annotateTtsCast({
   Set<int> sections = const <int>{},
   bool skipAnnotated = true,
   required void Function(int done, int total) onProgress,
-  required bool Function() isCancelled,
+  required Future<void> cancelled,
   void Function(String phase, int done, int total)? onPhase,
 }) async {
   final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
@@ -92,8 +93,13 @@ Future<TtsCast> annotateTtsCast({
           .toList()
         ..sort();
 
-  final AiChatClient client = AiChatClient(
-    requestTimeout: _kAnnotateRequestTimeout,
+  final AiChatClient client = AiChatClient();
+  bool isCancelled = false;
+  unawaited(
+    cancelled.then((_) {
+      isCancelled = true;
+      client.close();
+    }),
   );
   Future<TtsCastReply> ask(String system, String user) async {
     try {
@@ -107,8 +113,11 @@ Future<TtsCast> annotateTtsCast({
       );
       return (text: done.text, truncated: done.truncated);
     } on AiChatFailure catch (e) {
-      // 正文为空的截断（推理模型的思考把额度用光，BUG-5469）交给主循环拆块重问。
+      // 正文为空的截断（推理模型的思考把额度用光，BUG-5469）交给主循环缩块重问。
       if (e.message == kAiOutputLimitCode) return (text: '', truncated: true);
+      if (e.message == kAiCancelledCode) {
+        throw const TtsCastAnnotateFailure('cancelled');
+      }
       throw TtsCastAnnotateFailure('ai_failed', e.message);
     }
   }
@@ -122,7 +131,7 @@ Future<TtsCast> annotateTtsCast({
       ask: ask,
       save: () => store.save(bookKey, cast),
       onProgress: onProgress,
-      isCancelled: isCancelled,
+      isCancelled: () => isCancelled,
       onPhase: onPhase,
     );
   } on TtsCastAnnotateFailure catch (e, stack) {

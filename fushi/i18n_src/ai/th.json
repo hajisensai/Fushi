@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "โฮสต์ไม่มีผู้ให้บริการ AI ที่ใช้ได้ (หรือผู้ให้บริการที่เลือกถูกลบไปแล้ว) โปรดตั้งค่าบนโฮสต์",
   "ai_error_relay_operation_unsupported": "ผู้ให้บริการจากโฮสต์interconnectทำสิ่งนี้ไม่ได้ (ส่งต่อได้เฉพาะคำขอแชท)",
   "ai_error_relay_unavailable": "อุปกรณ์นี้ติดต่อโฮสต์interconnectเพื่อใช้ AI ไม่ได้",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API key ถูกปฏิเสธ",
   "ai_error_unsupported_protocol": "โปรโตคอลของผู้ให้บริการนี้ไม่มีเอนด์พอยต์ถอดเสียง (ใช้ผู้ให้บริการที่เข้ากันได้กับ OpenAI)",
   "ai_feature_acquire": "ดาวน์โหลดด้วย AI",

@@ -181,6 +181,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   /// 系列档案，跑完后重读）。
   bool get _castLocked => _annotating || (_seriesRun?.running ?? false);
   bool _annotateCancelled = false;
+
+  /// 这一次标注的取消信号：[_cancelAnnotate] 时完成，在途的 AI 请求立刻放弃。
+  Completer<void>? _annotateCancel;
   int _annotateDone = 0;
   int _annotateTotal = 0;
   String? _annotateFailureCode;
@@ -234,7 +237,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
 
   @override
   void dispose() {
-    _annotateCancelled = true;
+    _cancelAnnotate();
     _previewCancel?.cancel();
     unawaited(_releasePreview());
     super.dispose();
@@ -625,6 +628,13 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     check: (TtsVoicePreset p) => ttsVoiceCheck(_tts, p),
   ).isNotEmpty;
 
+  /// 取消正在跑的标注（没有在跑时无事发生）。
+  void _cancelAnnotate() {
+    _annotateCancelled = true;
+    final Completer<void>? cancel = _annotateCancel;
+    if (cancel != null && !cancel.isCompleted) cancel.complete();
+  }
+
   Future<void> _annotate({required bool again}) async {
     final TtsBookPlan? plan = _plan;
     if (plan == null || _selected.isEmpty || _castLocked) return;
@@ -638,6 +648,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       );
       if (!confirmed || !mounted) return;
     }
+    final Completer<void> cancel = _annotateCancel = Completer<void>();
     setState(() {
       _annotating = true;
       _annotateCancelled = false;
@@ -671,7 +682,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
             _annotateTotal = total;
           });
         },
-        isCancelled: () => _annotateCancelled,
+        cancelled: cancel.future,
       );
     } on TtsCastAnnotateFailure catch (failure) {
       _annotateFailureCode = failure.code;
@@ -1790,7 +1801,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
                 title: t.audiobook_studio_cancel,
                 onTap: _annotateCancelled
                     ? null
-                    : () => setState(() => _annotateCancelled = true),
+                    : () => setState(_cancelAnnotate),
               )
             else ...<Widget>[
               // 选中的章还有没标的：补标（跳过已标的章）。

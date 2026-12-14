@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "Máy chủ không có nhà cung cấp AI khả dụng (hoặc nhà cung cấp đã chọn đã bị xóa). Hãy thiết lập trên máy chủ",
   "ai_error_relay_operation_unsupported": "Nhà cung cấp máy chủ interconnect không làm được việc này (chỉ chuyển tiếp yêu cầu trò chuyện)",
   "ai_error_relay_unavailable": "Thiết bị này không kết nối được máy chủ interconnect để dùng AI",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API key bị từ chối",
   "ai_error_unsupported_protocol": "Giao thức của nhà cung cấp này không có endpoint phiên âm (hãy dùng nhà cung cấp tương thích OpenAI)",
   "ai_feature_acquire": "Tải bằng AI",
