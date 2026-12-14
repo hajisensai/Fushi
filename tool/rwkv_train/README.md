@@ -24,7 +24,7 @@ anki-revlogs-10k) into training rows, trains a pluggable model on the GPU, and w
 | `D:\fushi-train\jobs\pending` | job files | operator | fushitrain |
 | `D:\fushi-train\runs\<run>` | `job.log`, `metrics.jsonl`, `summary.json`, `config.json`, `model.pt` | fushitrain | operator |
 
-"operator" = the account that ran the setup (`wrds`).
+"operator" = the account that ran the setup (`-Operator`, default: the current user).
 
 ## One-time setup (elevated)
 
@@ -33,7 +33,7 @@ The venv on this machine was created and verified on 2026-12-11 (RTX 5090, compu
 has to be run once by the owner from an **elevated** PowerShell (agents are not elevated and must not trigger UAC):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File D:\APP\vs_claude_code\fushi\tool\rwkv_train\setup_train_account.ps1
+powershell -ExecutionPolicy Bypass -File <repo>\tool\rwkv_train\setup_train_account.ps1
 ```
 
 It is idempotent. In order: base Python copy + venv + pip install (`requirements-torch.txt` from
@@ -87,7 +87,8 @@ only uses the current identity) and must be re-uploaded by the clients. The X255
 ## Running a job
 
 Drop a JSON file (name `[A-Za-z0-9_.-]+.json`) into `D:\fushi-train\jobs\pending`; the task picks it up within
-5 minutes (or `schtasks /run /tn FushiRwkvTrain`). Job files carry no paths: inputs are fixed under `data\`,
+5 minutes (an elevated session can start it at once with `Start-ScheduledTask FushiRwkvTrain`; the operator
+account has no extra rights on the task object). Job files carry no paths: inputs are fixed under `data\`,
 outputs go to `runs\<run>` (which must not exist yet).
 
 ```json
@@ -152,7 +153,8 @@ recipient.
    `{format, setId, threshold, holders[{name, recipient, x, file}], identityRecipient, createdAt}`.
    `identityRecipient` must equal `public\recipient.txt` (and the app's embedded constant).
 3. Upload (non-elevated, as the operator; needs `gh auth login`):
-   `powershell -ExecutionPolicy Bypass -File tool\rwkv_train\backup_upload.ps1 [-SetId <setId>] [-Repo hajisensai/fushi-train-key-backup]`.
+   `powershell -ExecutionPolicy Bypass -File tool\rwkv_train\backup_upload.ps1 -Repo <owner>/<private-repo> [-SetId <setId>]`
+   (`-Repo` is required: the private key-backup repository is separate from this one and is not named here).
    It refuses a set whose files do not match its manifest or are not age files, creates the repository as
    private if missing, refuses a repository that is not private (checked again right before the push),
    commits the set under `<setId>/` in a working copy at `%LOCALAPPDATA%\fushi-train-backup\`, and pushes. The
@@ -235,7 +237,7 @@ generated headwords (must be zero hits). The runner script can be exercised the 
 
 ## Security boundary (honest version)
 
-What this protects against: an AI agent or any process running as `wrds` (non-elevated) that reads files,
+What this protects against: an AI agent or any process running as the operator (non-elevated) that reads files,
 greps the disk or the logs. It finds only age ciphertext in `data\`, a DPAPI blob it cannot open in
 `secrets\` (cannot even list the folder; DPAPI CurrentUser keys of fushitrain are derived from fushitrain's
 password, which nobody knows), and metric lines in `runs\`. It also cannot modify the code or the venv that
@@ -258,6 +260,5 @@ What it does **not** protect against:
   remapping are out of reach of a process.
 - `.revlog` / extras files are plaintext on purpose: they are the same files the anki-rwkv feed already shares.
 
-Not verified on this machine yet (needs the elevated run): CUDA from the task's non-interactive session,
-the task security descriptor that lets the operator start it on demand (if it fails the 5-minute poll
-still runs jobs), and the logon-right grants.
+Not verified on this machine yet (needs the elevated run): CUDA from the task's non-interactive session and
+the logon-right grants.

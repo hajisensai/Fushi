@@ -20,6 +20,7 @@
 #
 # 用法：. (Join-Path $PSScriptRoot 'hidden_task_action.ps1')，再
 #   Register-HiddenConsoleTask -TaskName X -Execute 'cmd.exe' -Argument '/c ...' -Trigger $t -Settings $s
+# 以另一个本地账户（存密码，登录类型 Password，不上交互桌面）跑的任务用 Register-AccountConsoleTask。
 # 同名任务被覆盖（-Force），重跑安装脚本即升级已装的任务。
 # 守卫：fushi/test/tools/no_console_window_test.dart（计划任务只许经这里注册）。
 
@@ -205,4 +206,46 @@ function Register-HiddenConsoleTask {
     if ($null -ne $Trigger) { $params.Trigger = $Trigger }
     if ($null -ne $Settings) { $params.Settings = $Settings }
     return Register-ScheduledTask @params
+}
+
+# Registers (or replaces) the task [TaskName] running `[Execute] [Argument]` as another local account
+# [User] with its stored password ([Password], a SecureString): logon type Password, the task runs in
+# that account's own non-interactive session ("run whether the user is logged on or not"), off the
+# interactive desktop, so no console window can show and the hidden launcher is not needed (it lives
+# in the registering user's %LOCALAPPDATA%, which the other account cannot read anyway). Running
+# processes as a dedicated account (the RWKV training account, tool/rwkv_train) goes through here.
+# [RunLevel]: Limited (default) or Highest. The plain-text password exists only for the duration of
+# the registration call.
+function Register-AccountConsoleTask {
+    param(
+        [Parameter(Mandatory = $true)][string]$TaskName,
+        [Parameter(Mandatory = $true)][string]$Execute,
+        [Parameter(Mandatory = $true)][string]$User,
+        [Parameter(Mandatory = $true)][Security.SecureString]$Password,
+        [string]$Argument = '',
+        [string]$WorkingDirectory = '',
+        [ValidateSet('Limited', 'Highest')][string]$RunLevel = 'Limited',
+        $Trigger = $null,
+        $Settings = $null
+    )
+    $actionParams = @{ Execute = $Execute }
+    if ($Argument) { $actionParams.Argument = $Argument }
+    if ($WorkingDirectory) { $actionParams.WorkingDirectory = $WorkingDirectory }
+    $params = @{
+        TaskName = $TaskName
+        Action   = (New-ScheduledTaskAction @actionParams)
+        RunLevel = $RunLevel
+        User     = $User
+        Force    = $true
+    }
+    if ($null -ne $Trigger) { $params.Trigger = $Trigger }
+    if ($null -ne $Settings) { $params.Settings = $Settings }
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Password)
+    try {
+        $params.Password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+        return Register-ScheduledTask @params
+    } finally {
+        $params.Remove('Password')
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
 }
