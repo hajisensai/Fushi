@@ -395,7 +395,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
   /// 卡片发到哪一份。选项与当前结果都来自 native 快照（[ankiDroidAppsProvider]）；
   /// 选完由 [AnkiViewModel.chooseAnkiDroidApp] 交给 native 并重新拉取牌组 / 笔记类型
   /// （新那份的权限框也在这一步弹）。
-  Widget _buildAnkiAppRow(AnkiUiState uiState, AnkiViewModel vm) {
+  Widget _buildAnkiAppRow(AnkiViewModel vm) {
     final AnkiDroidApps apps = ref.watch(ankiDroidAppsSnapshotProvider);
     final String? active = apps.activePackage;
     final String activeLabel = apps.appFor(active)?.label ?? active ?? '';
@@ -430,8 +430,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
           ),
       ],
       onChanged: (String? packageName) {
-        // 刷新或创建 Lapis 在途时禁止并发切应用，避免旧抓取结果与新应用配置交叉落盘。
-        if (uiState.isFetching || packageName == preferred) return;
+        // 刷新 / 建 Lapis 在途时照样接受：用户的最新选择优先，chooseAnkiDroidApp 会把
+        // 在途的那次顶掉（它的结果按 superseded 丢弃，不弹失败、不覆盖新状态）。
+        if (packageName == preferred) return;
         unawaited(() async {
           await vm.chooseAnkiDroidApp(packageName);
           if (!mounted) return;
@@ -452,7 +453,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
     return switch (row) {
       AnkiSectionRow.app => SettingsSearchTarget(
         id: 'card_creation.anki.app',
-        child: _buildAnkiAppRow(uiState, vm),
+        child: _buildAnkiAppRow(vm),
       ),
       // showIcon 与同组的刷新 / Lapis 行一致，左栏图标对齐。
       AnkiSectionRow.profile => SettingsSearchTarget(
@@ -473,8 +474,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
         child: _buildCreateLapisTile(uiState, vm),
       ),
       // 连接状态提示走共享的内联提示块。「点刷新加载牌组」只在还没加载到任何牌组
-      // 时出现（已加载、只是没选时不再误报）。权限被拒时就地给出「去设置」入口，
-      // 不让用户停在无法授权的死胡同。
+      // 时出现（已加载、只是没选时不再误报）。
       AnkiSectionRow.notice => Padding(
         padding: EdgeInsets.all(tokens.spacing.gap * 1.5),
         child: FushiInlineNotice(
@@ -483,18 +483,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
           severity: uiState.errorMessage != null
               ? FushiNoticeSeverity.error
               : FushiNoticeSeverity.info,
-          actions: uiState.hasPermissionSettingsAction
-              ? <Widget>[
-                  FushiTextButton(
-                    key: const ValueKey<String>(
-                      'anki-connection-open-settings',
-                    ),
-                    onPressed: () =>
-                        unawaited(AnkiRepository.openPermissionSettings()),
-                    child: Text(t.anki_action_open_settings),
-                  ),
-                ]
-              : const <Widget>[],
         ),
       ),
       AnkiSectionRow.deck => SettingsSearchTarget(
@@ -1374,9 +1362,8 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
         );
         if (rejection != null) {
           if (mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(FushiSnackBar(content: Text(rejection)));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(FushiSnackBar(content: Text(rejection)));
           }
           return;
         }

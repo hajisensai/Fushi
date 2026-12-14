@@ -49,6 +49,7 @@
   "anki_create_lapis_hint": "Adds the Lapis note type and a Lapis deck to Anki, then selects them as the mining target.",
   "anki_create_lapis_not_found": "Anki said the Lapis deck and note type were created, but they are still missing when Fushi reads the collection back. Open Anki, make sure it is not busy, and try again.",
   "anki_create_lapis_success": "Lapis note type and deck created.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "Deck",
   "anki_dedup_auto": "Automatic processing",
   "anki_dedup_auto_delete": "Delete automatically without asking",

@@ -49,6 +49,7 @@
   "anki_create_lapis_hint": "Menambahkan tipe catatan Lapis dan dek Lapis ke Anki, lalu memilihnya.",
   "anki_create_lapis_not_found": "Anki menyatakan dek dan tipe catatan Lapis telah dibuat, tetapi keduanya masih hilang saat Fushi membaca koleksi kembali. Buka Anki, pastikan tidak sibuk, lalu coba lagi.",
   "anki_create_lapis_success": "Tipe catatan dan dek Lapis berhasil dibuat.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "Dek",
   "anki_dedup_auto": "Pemrosesan otomatis",
   "anki_dedup_auto_delete": "Hapus otomatis tanpa bertanya",

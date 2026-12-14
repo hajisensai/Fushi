@@ -49,6 +49,7 @@
   "anki_create_lapis_hint": "Thêm loại ghi chú Lapis và bộ thẻ Lapis vào Anki, rồi tự chọn chúng.",
   "anki_create_lapis_not_found": "Anki báo đã tạo bộ thẻ và loại ghi chú Lapis, nhưng chúng vẫn bị thiếu khi Fushi đọc lại bộ sưu tập. Hãy mở Anki, đảm bảo nó không bận, rồi thử lại.",
   "anki_create_lapis_success": "Đã tạo loại ghi chú và bộ thẻ Lapis.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "Bộ thẻ",
   "anki_dedup_auto": "Xử lý tự động",
   "anki_dedup_auto_delete": "Xóa tự động không hỏi",

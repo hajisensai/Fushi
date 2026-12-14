@@ -49,6 +49,7 @@
   "anki_create_lapis_hint": "Fügt den Lapis-Notiztyp und einen Lapis-Stapel zu Anki hinzu und wählt sie aus.",
   "anki_create_lapis_not_found": "Anki meldete, dass der Lapis-Stapel und -Notiztyp erstellt wurden, doch beim erneuten Lesen der Sammlung durch Fushi fehlen sie noch. Öffne Anki, stelle sicher, dass es nicht beschäftigt ist, und versuche es erneut.",
   "anki_create_lapis_success": "Lapis-Notiztyp und -Stapel erstellt.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "Stapel",
   "anki_dedup_auto": "Automatische Verarbeitung",
   "anki_dedup_auto_delete": "Automatisch ohne Nachfrage löschen",

@@ -45,7 +45,6 @@ class AnkiUiState {
     this.settings = const AnkiSettings(),
     this.isFetching = false,
     this.errorMessage,
-    this.errorCode,
     this.mediaMaintenanceAvailable,
     this.deckRepositionAvailable,
     this.settingsLoaded = false,
@@ -53,15 +52,6 @@ class AnkiUiState {
   final AnkiSettings settings;
   final bool isFetching;
   final String? errorMessage;
-
-  /// 最近一次错误对应的稳定错误码（[AnkiErrorCode]）；无错误或未分类时为 null。
-  /// 与 [errorMessage] 同步更新与清空，供设置页 / 引导页据此提供「去设置」等恢复动作。
-  final String? errorCode;
-
-  /// 当前错误是否属于 AnkiDroid 权限拒绝（普通拒绝或永久拒绝），需要给出系统设置入口。
-  bool get hasPermissionSettingsAction =>
-      errorCode == AnkiErrorCode.permissionPermanentlyDenied ||
-      errorCode == AnkiErrorCode.permissionDenied;
 
   /// 媒体去重此刻真能不能用；null = 还没探测出结论（没探过 / 后端不可达）。
   /// 设置页用它做区块门控，未知时回落到后端静态能力。
@@ -87,7 +77,6 @@ class AnkiUiState {
     AnkiSettings? settings,
     bool? isFetching,
     String? errorMessage,
-    String? errorCode,
     bool clearError = false,
     bool? mediaMaintenanceAvailable,
     bool clearMediaMaintenanceAvailable = false,
@@ -98,9 +87,6 @@ class AnkiUiState {
     settings: settings ?? this.settings,
     isFetching: isFetching ?? this.isFetching,
     errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-    errorCode: clearError
-        ? null
-        : (errorMessage != null ? errorCode : (errorCode ?? this.errorCode)),
     mediaMaintenanceAvailable: clearMediaMaintenanceAvailable
         ? null
         : (mediaMaintenanceAvailable ?? this.mediaMaintenanceAvailable),
@@ -159,7 +145,6 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
     state = state.copyWith(
       isFetching: false,
       errorMessage: localizeAnkiFetchError(message, code),
-      errorCode: code,
     );
   }
 
@@ -183,7 +168,6 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
         state = state.copyWith(
           isFetching: false,
           errorMessage: localizeAnkiFetchError(message, code),
-          errorCode: code,
         );
         return false;
     }
@@ -390,7 +374,6 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
       state = state.copyWith(
         isFetching: false,
         errorMessage: localizeAnkiFetchError(e.message ?? e.code, code),
-        errorCode: code,
       );
       return;
     }
@@ -408,19 +391,19 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
         LapisNoteType.template,
       );
       if (!mounted || generation != _fetchGeneration) {
-        return const LapisSetupResult(LapisSetupOutcome.failed);
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
       }
       final bool deckCreated = await _repository.createDeck(
         LapisNoteType.deckName,
       );
       if (!mounted || generation != _fetchGeneration) {
-        return const LapisSetupResult(LapisSetupOutcome.failed);
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
       }
       final bool created = noteTypeCreated || deckCreated;
 
       final fetch = await _repository.fetchConfiguration();
       if (!mounted || generation != _fetchGeneration) {
-        return const LapisSetupResult(LapisSetupOutcome.failed);
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
       }
       if (fetch is AnkiFetchError) {
         // BUG-2098：这里此前直接用 `fetch.message`（后端英文原文），漏了
@@ -430,17 +413,13 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
           fetch.message,
           fetch.code,
         );
-        state = state.copyWith(
-          isFetching: false,
-          errorMessage: message,
-          errorCode: fetch.code,
-        );
+        state = state.copyWith(isFetching: false, errorMessage: message);
         return LapisSetupResult(LapisSetupOutcome.failed, message, fetch.code);
       }
 
       final settings = await _repository.loadSettings();
       if (!mounted || generation != _fetchGeneration) {
-        return const LapisSetupResult(LapisSetupOutcome.failed);
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
       }
       // BUG-2380：建完之后必须在后端**回读的清单里真的看见** Lapis 才算数。
       //
@@ -458,11 +437,7 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
       );
       if (noteType == null || deck == null) {
         final String message = t.anki_create_lapis_not_found;
-        state = state.copyWith(
-          isFetching: false,
-          errorMessage: message,
-          errorCode: AnkiErrorCode.lapisSetupMissing,
-        );
+        state = state.copyWith(isFetching: false, errorMessage: message);
         return LapisSetupResult(
           LapisSetupOutcome.failed,
           message,
@@ -480,7 +455,7 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
         ),
       );
       if (!mounted || generation != _fetchGeneration) {
-        return const LapisSetupResult(LapisSetupOutcome.failed);
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
       }
       state = state.copyWith(
         settings: updated,
@@ -492,14 +467,12 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
       );
     } catch (e, stack) {
       debugPrint('AnkiViewModel.createLapisSetup: $e\n$stack');
-      final failure = _lapisSetupFailure(e);
-      if (mounted && generation == _fetchGeneration) {
-        state = state.copyWith(
-          isFetching: false,
-          errorMessage: failure.message,
-          errorCode: failure.code,
-        );
+      // 已被新的刷新 / 切换应用顶掉：这次的失败针对的是旧状态，不该再报给用户。
+      if (!mounted || generation != _fetchGeneration) {
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
       }
+      final failure = _lapisSetupFailure(e);
+      state = state.copyWith(isFetching: false, errorMessage: failure.message);
       return LapisSetupResult(
         LapisSetupOutcome.failed,
         failure.message,
@@ -822,7 +795,11 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
   return (host: s.trim(), port: port, useHttps: useHttps);
 }
 
-enum LapisSetupOutcome { created, alreadyExisted, failed }
+/// 「创建并选用 Lapis」的结局。
+///
+/// [superseded]：建的过程中用户刷新了配置或切换了「Anki 应用」，这次的结果已经
+/// 不代表当前状态（新的那次接管了 [AnkiUiState]），不是失败——UI 不弹失败提示。
+enum LapisSetupOutcome { created, alreadyExisted, failed, superseded }
 
 class LapisSetupResult {
   const LapisSetupResult(this.outcome, [this.message, this.code]);

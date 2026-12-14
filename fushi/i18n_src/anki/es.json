@@ -49,6 +49,7 @@
   "anki_create_lapis_hint": "Añade el tipo de nota Lapis y un mazo Lapis a Anki y los selecciona.",
   "anki_create_lapis_not_found": "Anki indicó que se crearon el mazo y el tipo de nota Lapis, pero siguen sin aparecer cuando Fushi vuelve a leer la colección. Abre Anki, asegúrate de que no esté ocupado e inténtalo de nuevo.",
   "anki_create_lapis_success": "Tipo de nota y mazo Lapis creados.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "Mazo",
   "anki_dedup_auto": "Procesamiento automático",
   "anki_dedup_auto_delete": "Eliminar automáticamente sin preguntar",

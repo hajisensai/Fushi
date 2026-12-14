@@ -188,12 +188,14 @@ void showLapisSetupResult(
       message = t.anki_create_lapis_exists;
     case LapisSetupOutcome.failed:
       message = t.anki_create_lapis_failed(error: result.message ?? '');
+    case LapisSetupOutcome.superseded:
+      // 新的刷新 / 切换应用已经接管了界面状态，这次没有结论可报。
+      return;
   }
-  // BUG-2098：权限被拒（尤其永久拒绝或部分机型自定义权限状态异常时）系统可能不再弹授权框，
-  // 光给一句提示等于把用户堵死；直接把应用设置页里的权限入口做成 snackbar 上的按钮。
+  // BUG-2098：权限被永久拒绝时系统不再弹授权框，光给一句提示等于把用户堵死；
+  // 唯一出路是应用设置页里的权限项，所以直接把它做成 snackbar 上的一个按钮。
   final bool needsSettings =
-      result.code == AnkiErrorCode.permissionPermanentlyDenied ||
-      result.code == AnkiErrorCode.permissionDenied;
+      result.code == AnkiErrorCode.permissionPermanentlyDenied;
   messenger.showSnackBar(
     FushiSnackBar(
       content: Text(message),
@@ -246,5 +248,6 @@ Future<bool> promptCreateLapisIfCannotMine({
 
   final LapisSetupResult result = await viewModel.createLapisSetup();
   showLapisSetupResult(messenger, result);
-  return result.outcome != LapisSetupOutcome.failed;
+  return result.outcome == LapisSetupOutcome.created ||
+      result.outcome == LapisSetupOutcome.alreadyExisted;
 }

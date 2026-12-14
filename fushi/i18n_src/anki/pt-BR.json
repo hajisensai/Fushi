@@ -49,6 +49,7 @@
   "anki_create_lapis_hint": "Adiciona o tipo de nota Lapis e um baralho Lapis ao Anki e os seleciona.",
   "anki_create_lapis_not_found": "O Anki disse que o baralho e o tipo de nota Lapis foram criados, mas eles ainda não aparecem quando o Fushi relê a coleção. Abra o Anki, verifique se ele não está ocupado e tente novamente.",
   "anki_create_lapis_success": "Tipo de nota e baralho Lapis criados.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "Baralho",
   "anki_dedup_auto": "Processamento automático",
   "anki_dedup_auto_delete": "Excluir automaticamente sem perguntar",

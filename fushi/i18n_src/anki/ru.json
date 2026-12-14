@@ -49,6 +49,7 @@
   "anki_create_lapis_hint": "Добавляет тип заметки Lapis и колоду Lapis в Anki, затем выбирает их.",
   "anki_create_lapis_not_found": "Anki сообщил, что колода и тип заметок Lapis созданы, но Fushi не находит их при повторном чтении коллекции. Откройте Anki, убедитесь, что он не занят, и повторите попытку.",
   "anki_create_lapis_success": "Тип заметки и колода Lapis созданы.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "Колода",
   "anki_dedup_auto": "Автоматическая обработка",
   "anki_dedup_auto_delete": "Удалять автоматически без запроса",
