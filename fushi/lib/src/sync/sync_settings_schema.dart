@@ -19,8 +19,6 @@ import 'package:fushi/src/pages/implementations/interconnect_network_check_page.
 import 'package:fushi/src/pages/implementations/migration_import_page.dart';
 import 'package:fushi/src/pages/implementations/external_reader_import_page.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
-import 'package:fushi/src/profile/profile_repository.dart';
-import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_cli_values.dart'
@@ -116,6 +114,7 @@ import 'package:fushi/src/sync/onedrive_sync_backend.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/lan_discovery_service.dart';
+import 'package:fushi/src/sync/interconnect_settings_cli.dart';
 import 'package:fushi/src/sync/asset_transfer_cli.dart'
     show assetTransferCliAction;
 import 'package:fushi/src/sync/manual_sync_ui.dart';
@@ -1171,6 +1170,12 @@ SettingsDestination buildInterconnectDestination() {
           SettingsCustomItem(
             id: 'interconnect.backup_backend',
             icon: FushiIcons.backup,
+            cliAction: SettingsCliAction(
+              run: (SettingsContext c, Map<String, String> _) async =>
+                  <String, Object?>{
+                    'backend': (await useInterconnectAsBackupBackend(c)).name,
+                  },
+            ),
             builder: (SettingsContext ctx) =>
                 _InterconnectBackupBackendWidget(settingsContext: ctx),
           ),
@@ -1255,6 +1260,7 @@ SettingsDestination buildInterconnectDestination() {
             id: 'interconnect.profile_upload',
             searchTitle: t.interconnect_profile_upload,
             icon: FushiIcons.restoreBackup,
+            cliAction: interconnectProfileTransferCliAction(upload: true),
             builder: (SettingsContext ctx) =>
                 _InterconnectProfileTransferWidget(
                   settingsContext: ctx,
@@ -1265,6 +1271,7 @@ SettingsDestination buildInterconnectDestination() {
             id: 'interconnect.profile_download',
             searchTitle: t.interconnect_profile_download,
             icon: FushiIcons.restoreBackup,
+            cliAction: interconnectProfileTransferCliAction(upload: false),
             builder: (SettingsContext ctx) =>
                 _InterconnectProfileTransferWidget(
                   settingsContext: ctx,
@@ -1278,6 +1285,7 @@ SettingsDestination buildInterconnectDestination() {
             id: 'interconnect.host_update',
             searchTitle: t.interconnect_host_update_title,
             icon: FushiIcons.server,
+            cliAction: interconnectHostUpdateCliAction(),
             builder: (SettingsContext ctx) => InterconnectHostUpdateTile(
               remote: InterconnectHostUpdateRemote(
                 SyncRepository(ctx.appModel.database),
@@ -1407,12 +1415,18 @@ SettingsDestination _buildInterconnectDevicesPage() {
           SettingsCustomItem(
             id: 'sync.fushi_server_config',
             icon: FushiIcons.devices,
+            // 地址列表（增删改 / 启停 / 排序 / 按 host 的查词开关）+ 测试 / 手动令牌。
+            // 配对走 sync.lan_devices 的 connect 或 peer pair。
+            cliList: interconnectClientUrlsCliList,
+            cliAction: interconnectClientConfigCliAction(),
+            userOnly: true,
             builder: (SettingsContext ctx) =>
                 _FushiServerConfigWidget(settingsContext: ctx),
           ),
           SettingsCustomItem(
             id: 'sync.lan_devices',
             icon: FushiIcons.wifi,
+            cliAction: interconnectLanDevicesCliAction(),
             builder: (SettingsContext ctx) =>
                 _LanDiscoveryWidget(settingsContext: ctx),
           ),
@@ -1465,6 +1479,7 @@ SettingsDestination _buildSourceShareItemsPage() {
           SettingsCustomItem(
             id: 'interconnect.source_share_items.list',
             icon: FushiIcons.share,
+            cliList: interconnectSourceShareCliList,
             builder: (SettingsContext ctx) =>
                 InterconnectSourceShareItemsList(appModel: ctx.appModel),
           ),
@@ -1490,6 +1505,67 @@ SettingsDestination _buildInterconnectHostPage() {
           SettingsCustomItem(
             id: 'sync.server_mode',
             icon: FushiIcons.server,
+            // 端口 / TLS / 公网地址 / P2P 与中继 / 「我的设备」/ 重置令牌。改的是本机
+            // host 的服务配置（TLS 一翻已配对设备要重新配对、重置令牌旧令牌作废），
+            // 一律带 --yes。启停 host、吊销设备用 peer host start|stop / peer revoke。
+            cliAction: SettingsCliAction(
+              confirm: true,
+              params: const <SettingsCliParam>[
+                SettingsCliParam(
+                  'op',
+                  help: 'status（缺省）/ set / owner / reset_token',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'port',
+                  help: 'op=set：端口 1–65535（下次启动 host 时生效）',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'tls',
+                  help: 'op=set：true / false（host 在跑时立即重启）',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'public_urls',
+                  help: 'op=set：公网 / 反代 / DDNS 地址，逗号或换行分隔；空串 = 清空',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'p2p',
+                  help: 'op=set：true / false，允许经 P2P 隧道远程连接',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'relay_urls',
+                  help: 'op=set：自建中继地址，逗号或换行分隔；空串 = 用默认',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'peer',
+                  help: 'op=owner：已配对设备的 peerId（op=status 里列出）',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'owner',
+                  help: 'op=owner：true = 标成「我的设备」，false = 取消',
+                  required: false,
+                ),
+              ],
+              run: (SettingsContext c, Map<String, String> args) =>
+                  interconnectHostActionForCli(
+                    SyncRepository(c.appModel.database),
+                    c.ref.read(syncHostProvider).syncServerController,
+                    args,
+                    hooks: (
+                      portChanged: (int port) =>
+                          _syncSettings(c).serverPort = port,
+                      runningChanged: (bool running) =>
+                          _syncSettings(c).setServerEnabled(running),
+                    ),
+                  ),
+            ),
+            userOnly: true,
             builder: (SettingsContext ctx) =>
                 _ServerModeWidget(settingsContext: ctx),
           ),

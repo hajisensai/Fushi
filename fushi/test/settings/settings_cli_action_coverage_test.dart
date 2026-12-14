@@ -218,6 +218,8 @@ void main() {
       'ai.web_knowledge.custom',
       'services.media_server.jellyfin',
       'services.media_server.plex',
+      'interconnect.source_share_items.list',
+      'sync.fushi_server_config',
     ];
     for (final String id in valueRows) {
       expect(custom[id]?.cliValue, isNotNull, reason: '$id 缺 cliValue');
@@ -262,6 +264,35 @@ void main() {
         );
       }
     }
+  });
+
+  testWidgets('互联页自绘行（备份后端 / 配置搬运 / 主机更新 / 地址 / 局域网 / 主机服务）都能经 config run 执行', (
+    WidgetTester tester,
+  ) async {
+    await captureContext(tester);
+    final Map<String, SettingsItem> byId = <String, SettingsItem>{
+      for (final SettingsItem item in allItems()) item.id: item,
+    };
+    for (final String id in <String>[
+      'interconnect.backup_backend',
+      'interconnect.profile_upload',
+      'interconnect.profile_download',
+      'interconnect.host_update',
+      'sync.fushi_server_config',
+      'sync.lan_devices',
+      'sync.server_mode',
+    ]) {
+      expect(byId[id]?.cliAction?.run, isNotNull, reason: '$id 缺 cliAction');
+    }
+    // 重置令牌 / 翻 TLS 是破坏性的：整条主机服务动作要 --yes。
+    expect(byId['sync.server_mode']!.cliAction!.confirm, isTrue);
+    // 手动令牌只收 --secret-stdin / --secret-from-env。
+    expect(
+      byId['sync.fushi_server_config']!.cliAction!.params
+          .singleWhere((SettingsCliParam p) => p.name == 'token')
+          .secret,
+      isTrue,
+    );
   });
 
   /// 按类收口：自绘行（[SettingsCustomItem]）的控制通道入口全是 opt-in，「行尾画了个
@@ -323,11 +354,6 @@ const List<String> _kCliLessCustomRows = <String>[
   'ai.field_prompt.variants',
   'card_creation.anki.rows',
   'card_creation.popup_buttons.list',
-  'interconnect.backup_backend',
-  'interconnect.host_update',
-  'interconnect.profile_download',
-  'interconnect.profile_upload',
-  'interconnect.source_share_items.list',
   'listening.lyrics.control_layout_editor',
   'models.video_subtitle.moss_files',
   'study_goals.list',
@@ -338,10 +364,7 @@ const List<String> _kCliLessCustomRows = <String>[
   'sync.auto_backup.server',
   'sync.auto_backup.time',
   'sync.ftp_config',
-  'sync.fushi_server_config',
-  'sync.lan_devices',
   'sync.mode',
-  'sync.server_mode',
   'sync.sftp_config',
   'sync.webdav_config',
   'video.player.quality_entry',

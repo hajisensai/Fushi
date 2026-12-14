@@ -110,6 +110,21 @@ String hostUpdateStatusText(HostUpdateStatus status) {
       : '$available\n${t.interconnect_host_update_reason_disabled}';
 }
 
+/// 让 [host] 这台开始自更新：现取一张 nonce（单次有效、短 TTL，别用早先拿到的那张）
+/// 再触发；两步都只认 [host]（会话换到另一台时抛 [HostUpdateOtherHost]，不发请求）。
+/// 设置页「更新主机」按钮与 CLI 共用。
+Future<HostUpdateStatus> startInterconnectHostUpdate(
+  HostUpdateRemote remote, {
+  required String host,
+}) async {
+  final HostUpdateStatus? fresh = (await remote.status(onlyHost: host)).status;
+  final String? nonce = fresh?.nonce;
+  if (fresh == null || nonce == null) {
+    throw const HostUpdateRejected(HostUpdateDenial.unsupported);
+  }
+  return remote.trigger(nonce, onlyHost: host);
+}
+
 class InterconnectHostUpdateTile extends StatefulWidget {
   const InterconnectHostUpdateTile({
     super.key,
@@ -213,18 +228,10 @@ class _InterconnectHostUpdateTileState
     if (!confirmed || !mounted) return;
     setState(() => _loading = true);
     try {
-      // nonce 单次有效且短 TTL：触发前现取一张，别用页面打开时拿到的那张。
-      // 用户确认的是 [host] 这台的更新：现取与触发都只认它。
-      final HostUpdateStatus? fresh = (await widget.remote.status(
-        onlyHost: host,
-      )).status;
-      final String? nonce = fresh?.nonce;
-      if (fresh == null || nonce == null) {
-        throw const HostUpdateRejected(HostUpdateDenial.unsupported);
-      }
-      final HostUpdateStatus started = await widget.remote.trigger(
-        nonce,
-        onlyHost: host,
+      // 用户确认的是 [host] 这台的更新：现取 nonce 与触发都只认它（与 CLI 共用）。
+      final HostUpdateStatus started = await startInterconnectHostUpdate(
+        widget.remote,
+        host: host,
       );
       if (!mounted) return;
       setState(() {

@@ -22,8 +22,21 @@ void main() {
       isTrue,
       reason: '互联加密开关的 i18n 标题丢失（TLS 又变回无入口死代码）',
     );
+    // 写库 + 重启收进与 CLI 共用的 setInterconnectHostTls；开关只能经它写。
     expect(
-      source.contains('.setServerTlsEnabled(v)'),
+      containsIdentifierCall(
+        methodBody(source, '  Future<void> _setTlsEnabled(bool v)'),
+        'setInterconnectHostTls',
+      ),
+      isTrue,
+      reason: 'TLS 开关未经共享的 setInterconnectHostTls 写（写库 + 重启一处）',
+    );
+    final String shared = topLevelFunctionBody(
+      readInterconnectSettingsCliSource(),
+      'setInterconnectHostTls',
+    )!;
+    expect(
+      containsCodeLine(shared, '.setServerTlsEnabled('),
       isTrue,
       reason: 'TLS 开关未接 SyncRepository.setServerTlsEnabled',
     );
@@ -37,17 +50,13 @@ void main() {
     // BUG-1563 之后重启结果要被消费（失败上屏 + 开关回落），所以判据只钉「在
     // _setTlsEnabled 里、以 isRunning 为条件、真的调了 restart()」这个不变式，
     // 不再逐字匹配那一行的写法。
-    final String tls = methodBody(
-      source,
-      '  Future<void> _setTlsEnabled(bool v)',
-    );
     expect(
-      containsCodeLine(tls, '_serverController.isRunning'),
+      containsCodeLine(shared, 'controller.isRunning'),
       isTrue,
       reason: 'TLS 切换未按 host 是否在跑分流',
     );
     expect(
-      containsIdentifierCall(tls, '_serverController.restart'),
+      containsIdentifierCall(shared, 'controller.restart'),
       isTrue,
       reason: 'TLS 切换未重启运行中的 host（开关变成下次启动才生效的哑开关）',
     );

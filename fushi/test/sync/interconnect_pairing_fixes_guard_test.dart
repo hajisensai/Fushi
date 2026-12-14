@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import 'sync_settings_schema_source_corpus.dart';
 
 /// TODO-1330 源码守卫：互联配对三处修复的接线锚点，防被无意回退。
@@ -16,22 +17,37 @@ import 'sync_settings_schema_source_corpus.dart';
 /// （interconnect_test_connection_tls_test / fushi_sync_server_pair_v2_test）守住服务端
 /// 与后端契约，本文件在源码切片层钉住 UI 侧接线不被删。
 void main() {
-  test('BUG-616：_testAll 把地址钉扎指纹传进 testConnection', () {
-    final String source = readSyncSettingsSchemaSource();
-    final int start = source.indexOf('Future<void> _testAll() async {');
-    expect(start, greaterThanOrEqualTo(0), reason: '_testAll 丢失');
-    final int end = source.indexOf(
-      'Widget build(BuildContext context) {',
-      start,
-    );
-    expect(end, greaterThan(start));
-    final String testAll = source.substring(start, end);
-    expect(
-      testAll.contains('fingerprint: u.fingerprintSha256'),
-      isTrue,
-      reason: '测试连接漏传钉扎指纹——对默认开 TLS 的已配对 https host 会恒失败（BUG-616）。',
-    );
-  });
+  test(
+    'BUG-616：_testAll 经共享的 testInterconnectClientUrl 测，它把钉扎指纹传进 testConnection',
+    () {
+      final String source = readSyncSettingsSchemaSource();
+      final int start = source.indexOf('Future<void> _testAll() async {');
+      expect(start, greaterThanOrEqualTo(0), reason: '_testAll 丢失');
+      final int end = source.indexOf(
+        'Widget build(BuildContext context) {',
+        start,
+      );
+      expect(end, greaterThan(start));
+      final String testAll = source.substring(start, end);
+      expect(
+        containsIdentifierCall(testAll, 'testInterconnectClientUrl'),
+        isTrue,
+        reason: '「测试连接」没走与 CLI 共用的 testInterconnectClientUrl（指纹 / 逐行凭据都在里面）。',
+      );
+      // 探测本体搬进了共享函数；行为见 interconnect_settings_cli_test
+      // 「testInterconnectClientUrl」，这里再钉源码锚点。
+      final String? shared = topLevelFunctionBody(
+        readInterconnectSettingsCliSource(),
+        'testInterconnectClientUrl',
+      );
+      expect(shared, isNotNull, reason: 'testInterconnectClientUrl 丢失');
+      expect(
+        shared!.contains('fingerprint: url.fingerprintSha256'),
+        isTrue,
+        reason: '测试连接漏传钉扎指纹——对默认开 TLS 的已配对 https host 会恒失败（BUG-616）。',
+      );
+    },
+  );
 
   test('BUG-725 改判：两种角色可并存，「测试连接」不再按服务端身份藏'
       '（拍板台 review-interconnect-role-single-source 选 B）', () {
