@@ -343,6 +343,9 @@
     row-gap: 4px;
     padding-top: 4px;
     container-type: inline-size;
+    /* 词头字号的单一来源：.expression 的字号与元数据行的注音预留都读它，各设计系统层
+       只在自己的 .entry-header 上改这一个变量（不另设第二个变量，也不在别处写字面字号）。 */
+    --fushi-headword-size: 26px;
 }
 
 /* TODO-1325 #5 part1: 多词条焦点导航——当前词条(.entry-current)在其标题行左侧画一枚
@@ -463,9 +466,9 @@
    align-items:center 对的是整个盒心，比大字那一行的中线高出半个预留——元数据行于是
    浮在字的上半截。给元数据行补同样高的 padding-top，居中后正好落回大字行的中线
    （与 M3E 按钮组的对齐口径一致）。叠放到词头下方（.meta-stacked）时不需要。
-   词头字号逐主题不同：基础层 26px，M3E / Apple 层各自覆盖本条。 */
+   字号读 .entry-header 上的 --fushi-headword-size，各设计系统层不需要另写本条。 */
 .entry-header:not(.no-ruby):not(.meta-stacked) > .entry-header-main > .entry-header-meta {
-    padding-top: calc(26px * 0.66);
+    padding-top: calc(var(--fushi-headword-size) * 0.66);
 }
 
 /* 用户 10-23：元数据列换到词头下方时铺满整行（含按钮组下方），不再只占左簇那一截。
@@ -486,7 +489,7 @@
 }
 
 .expression {
-    font-size: 26px;
+    font-size: var(--fushi-headword-size);
     cursor: pointer;
     /* BUG-2568: vertical reserve for the native ruby annotation — see the
        `.expression ruby` block below for why the line box alone is not enough
@@ -3311,7 +3314,7 @@
 }
 
 :where(#entries-container).fushi-m3e .entry-header {
-    --fushi-m3e-headword-size: clamp(28px, 7vw, var(--md-sys-typescale-display-small-size));
+    --fushi-headword-size: clamp(28px, 7vw, var(--md-sys-typescale-display-small-size));
     /* 按钮组单钮尺寸：宽屏 40（M3 标准图标按钮），阅读器 / 视频里的窄弹窗收到 32，
        四五颗按钮不至于把词头挤成横向滚动。 */
     --fushi-m3e-action-size: clamp(32px, 9vw, 40px);
@@ -3329,7 +3332,7 @@
 /* Display small（36）；窄弹窗按视口宽收到 28，长词头不至于一上来就横向滚动。注音
    预留（padding-top 0.66em）与 rt 0.6em 都是 em，随字号等比，不需另调。 */
 :where(#entries-container).fushi-m3e .expression {
-    font-size: var(--fushi-m3e-headword-size);
+    font-size: var(--fushi-headword-size);
     line-height: 1.2;
     font-weight: var(--md-sys-typescale-weight-emphasized);
     letter-spacing: 0;
@@ -3349,12 +3352,12 @@
        下方）。按钮组改为贴顶，再下移到「注音预留 0.66em + 半个字行 0.6em」减半个
        按钮高——与大字同一条中线，无论左簇多高都钉在词头那一行。 */
     align-self: flex-start;
-    margin-top: max(0px, calc(var(--fushi-m3e-headword-size) * 1.26 - var(--fushi-m3e-action-size) / 2));
+    margin-top: max(0px, calc(var(--fushi-headword-size) * 1.26 - var(--fushi-m3e-action-size) / 2));
 }
 
 /* 无注音词头没有 0.66em 预留，大字行的中线在 0.6em 处。 */
 :where(#entries-container).fushi-m3e .entry-header.no-ruby .header-buttons {
-    margin-top: max(0px, calc(var(--fushi-m3e-headword-size) * 0.6 - var(--fushi-m3e-action-size) / 2));
+    margin-top: max(0px, calc(var(--fushi-headword-size) * 0.6 - var(--fushi-m3e-action-size) / 2));
 }
 
 /* BUG-3308（反馈 #qFuEIpcwsC「点制卡按钮按钮后面出现直角方块」）：会做按压形变的圆形
@@ -3478,10 +3481,6 @@
 :where(#entries-container).fushi-m3e .entry-header-meta > .category-section,
 :where(#entries-container).fushi-m3e .entry-header-meta > .frequency-section + .pitch-section {
     margin-top: 0;
-}
-
-:where(#entries-container).fushi-m3e .entry-header:not(.no-ruby):not(.meta-stacked) > .entry-header-main > .entry-header-meta {
-    padding-top: calc(var(--fushi-m3e-headword-size) * 0.66);
 }
 
 :where(#entries-container).fushi-m3e .glossary-section {
@@ -4138,12 +4137,13 @@
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .entry-header {
+    --fushi-headword-size: clamp(26px, 7vw, 32px);
     column-gap: 12px;
     padding-top: 0;
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .expression {
-    font-size: clamp(26px, 7vw, 32px);
+    font-size: var(--fushi-headword-size);
     line-height: 1.2;
     font-weight: 700;
     letter-spacing: 0;
@@ -4181,10 +4181,6 @@
 :where(#entries-container).fushi-apple:not(.eink) .entry-header-meta > .category-section,
 :where(#entries-container).fushi-apple:not(.eink) .entry-header-meta > .frequency-section + .pitch-section {
     margin-top: 0;
-}
-
-:where(#entries-container).fushi-apple:not(.eink) .entry-header:not(.no-ruby):not(.meta-stacked) > .entry-header-main > .entry-header-meta {
-    padding-top: calc(clamp(26px, 7vw, 32px) * 0.66);
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .glossary-section {

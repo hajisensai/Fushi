@@ -8663,6 +8663,37 @@ function entryHeaderChildByClass(parent, className) {
     return null;
 }
 
+// 元数据 section 排成一行的固有宽（只读）。section 里的 chip 行（频率 / 词形 / 变形的
+// .tag-row，音调的 .pitch-group）各自是「项宽之和 + 行 gap」；上下叠放的多行取最宽那行，
+// display:none 的行（宽 0，如调和频率的备用行）不计。项（chip）自身不会被 flex 压缩，所以
+// 这个宽与 section 当前被容器封顶成多宽无关。没有 chip 行的 section 退回自己的盒宽。
+function metaSectionRowWidth(section) {
+    if (!section) return 0;
+    const sectionWidth = section.offsetWidth || 0;
+    if (sectionWidth <= 0) return 0;
+    const rows = section.querySelectorAll('.tag-row, .pitch-group');
+    let widest = 0;
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (!(row.offsetWidth > 0)) continue;
+        const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+        let sum = 0;
+        let count = 0;
+        const items = row.children || [];
+        for (let j = 0; j < items.length; j++) {
+            const item = items[j];
+            const w = item.offsetWidth || 0;
+            if (w <= 0) continue;
+            const st = getComputedStyle(item);
+            sum += w + (parseFloat(st.marginLeft) || 0) + (parseFloat(st.marginRight) || 0);
+            count++;
+        }
+        if (count > 1) sum += gap * (count - 1);
+        if (sum > widest) widest = sum;
+    }
+    return widest > 0 ? Math.max(widest, 0) : sectionWidth;
+}
+
 // 只读：该 header 应不应挂 .meta-stacked；null = 不判定（未渲染 / 结构不符），保持原样。
 function measureEntryHeaderMetaStacked(header) {
     if (!header || !header.isConnected) return null;
@@ -8677,9 +8708,11 @@ function measureEntryHeaderMetaStacked(header) {
     const headerGap = parseFloat(getComputedStyle(header).columnGap) || 0;
     const mainGap = parseFloat(getComputedStyle(main).columnGap) || 0;
     const metaMin = 14 * (parseFloat(getComputedStyle(meta).fontSize) || 16);
-    // 元数据行排成**一行**要多宽：各 section 的宽之和 + 行内 gap。section 是换行 flex
-    // 行里的项，宽度就是它自己的 max-content（只有单项比容器还宽时才被封顶——那时
-    // 总和本来就放不下），与元数据行此刻折没折行、挂没挂类无关，不会来回振荡。
+    // 元数据行排成**一行**要多宽：各 section 的固有一行宽之和 + 行内 gap。不能读 section
+    // 自己的 offsetWidth：section 是换行 flex 行里的项，比容器宽时盒宽被封顶在容器宽，
+    // 求和会低估整行（单 section 内多枚频率 chip / 长变形链正是这种），长词头旁仍折成多层。
+    // 固有宽按 section 里 chip 行（.tag-row / .pitch-group）的各项宽度加行 gap 算——chip 本身
+    // 不被压缩，与元数据行此刻折没折行、挂没挂类都无关，不会来回振荡（见 metaSectionRowWidth）。
     // 用户 2026-12-12 群反馈：只留 14em 就肯贴在词头右侧，长词头旁边的频率 / 词形 /
     // 变形 chip 被折成两三层竖着叠，「上下排布、整体协调性极差」。现在一行放不下就整行
     // 换到词头下方，词头右侧要么是完整的一行，要么没有。
@@ -8688,7 +8721,7 @@ function measureEntryHeaderMetaStacked(header) {
     let metaItems = 0;
     const metaKids = meta.children || [];
     for (let i = 0; i < metaKids.length; i++) {
-        const w = metaKids[i].offsetWidth || 0;
+        const w = metaSectionRowWidth(metaKids[i]);
         if (w <= 0) continue;
         metaRow += w;
         metaItems++;

@@ -29,6 +29,9 @@ function extract(pattern, what) {
 const childFn = extract(
   /function entryHeaderChildByClass\(parent, className\) \{[\s\S]*?\n\}/,
   'entryHeaderChildByClass');
+const sectionWidthFn = extract(
+  /function metaSectionRowWidth\(section\) \{[\s\S]*?\n\}/,
+  'metaSectionRowWidth');
 const measureFn = extract(
   /function measureEntryHeaderMetaStacked\(header\) \{[\s\S]*?\n\}/,
   'measureEntryHeaderMetaStacked');
@@ -64,13 +67,26 @@ class FakeEl {
   }
   get firstElementChild() { return this.children[0] || null; }
   append(...kids) { this.children.push(...kids); return this; }
+  // 只认 `.a, .b` 形式的类名选择器，够测试用。
+  querySelectorAll(selector) {
+    const names = selector.split(',').map((x) => x.trim().replace(/^\./, ''));
+    const out = [];
+    const walk = (node) => {
+      for (const k of node.children) {
+        if (names.some((n) => k.classList.contains(n))) out.push(k);
+        walk(k);
+      }
+    };
+    walk(this);
+    return out;
+  }
 }
 
 const context = {
   getComputedStyle: (e) => e.style,
 };
 vm.createContext(context);
-vm.runInContext(`${childFn}\n${measureFn}\n${batchFn}\n${updateFn}\nthis.update = updateEntryHeaderMetaLayout;\nthis.updateAll = updateEntryHeaderMetaLayouts;`, context);
+vm.runInContext(`${childFn}\n${sectionWidthFn}\n${measureFn}\n${batchFn}\n${updateFn}\nthis.update = updateEntryHeaderMetaLayout;\nthis.updateAll = updateEntryHeaderMetaLayouts;`, context);
 
 // M3E 词头：行 gap 12、左簇 gap 12、元数据列 16px → 14em = 224。
 function buildHeader({ row, headword, buttons }) {
@@ -130,6 +146,31 @@ assert.strictEqual(stacked(tooNarrow), false, '按钮组都要换行时不拆左
   wide.clientWidth = 1045;
   context.update(wide);
   assert.strictEqual(stacked(wide), true, '差 1px 也整行换下去，不折成两层');
+}
+
+// 单个 section 比元数据列宽：section 盒宽被 flex 容器封顶（这里 300），但里面 3 枚 chip
+// 固有宽 160 + 180 + 140 + 2×4 = 488。旧判据读盒宽 300：608 + 12 + max(224, 300) = 920 ≤ 1000
+// 判「放得下」不挂类，chip 在词头右侧折成多层；按固有宽 608 + 12 + 488 = 1108 > 1000 必须挂。
+{
+  const capped = buildHeader({ row: 1000, headword: 420, buttons: 176 });
+  const meta = capped.children[0].children[1];
+  meta.style = { columnGap: '8px', fontSize: '16px' };
+  const row = new FakeEl('tag-row', { offsetWidth: 300 });
+  row.style = { columnGap: '4px', fontSize: '16px' };
+  row.append(
+    new FakeEl('', { offsetWidth: 160 }),
+    new FakeEl('', { offsetWidth: 180 }),
+    new FakeEl('', { offsetWidth: 140 }),
+  );
+  const section = new FakeEl('category-section frequency-section', { offsetWidth: 300 });
+  section.append(new FakeEl('category-body').append(row));
+  meta.append(section);
+  context.update(capped);
+  assert.strictEqual(stacked(capped), true,
+    'section 盒宽被封顶时按 chip 固有宽判定，一行放不下必须整行换下去');
+  capped.clientWidth = 1108;
+  context.update(capped);
+  assert.strictEqual(stacked(capped), false, '固有宽恰好放得下时贴词头右侧');
 }
 
 // 没有元数据列：什么也不做。

@@ -311,7 +311,7 @@ class _LookupHistoryCollageRowState extends State<LookupHistoryCollageRow> {
           count: widget.dictionaryCount,
           iconSize: 12,
           color: fg,
-          style: (tt.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
+          style: (tt.labelSmall ?? const TextStyle()).copyWith(
             fontWeight: FontWeight.w600,
           ),
         ),
