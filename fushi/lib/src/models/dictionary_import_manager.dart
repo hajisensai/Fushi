@@ -29,7 +29,7 @@ class DictionaryImportManager {
   final Directory _resourceDirectory;
   final Map<String, DictionaryFormat> _formats;
 
-  /// 词典包的解包点：导入链路唯一的 [ArchiveUnpacker]（zip / 7z 原生库、rar 交 7-Zip，
+  /// 词典包的解包点：导入链路唯一的 [ArchiveUnpacker]（zip / 7z / rar 都由原生库解，
   /// 加密包的口令对话框 / 记住的口令也在它里面）。native 词典导入器（fushidicts，C++）
   /// 只读未加密 zip，不往里加解密 / 7z——那会在 C++ 里再造一套解包与口令流程。
   final ArchiveUnpacker _archiveUnpacker;

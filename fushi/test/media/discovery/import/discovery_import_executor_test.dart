@@ -11,6 +11,8 @@ import 'package:fushi_engine/media/discovery/import/discovery_import_executor.da
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/utils/archive/archive_passwords.dart';
 
+import '../../../../../packages/fushi_engine/test/support/minimal_rar5.dart';
+
 DiscoveryDomainImporters _recordingImporters(List<String> log) {
   return DiscoveryDomainImporters(
     importEpub: (String path) async {
@@ -126,7 +128,7 @@ void main() {
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
       importers: _recordingImporters(log),
       // 强制走内置 zip 解码路径(不依赖本机 7-Zip)。
-      extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+      extractor: DiscoveryArchiveExtractor(),
       subtitleLangCode: 'ja',
     );
     final File zip = await _writeZip(tempDir, 'books.zip', <String, String>{
@@ -171,7 +173,7 @@ void main() {
       final List<String> log = <String>[];
       final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
         importers: _recordingImporters(log),
-        extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+        extractor: DiscoveryArchiveExtractor(),
         subtitleLangCode: 'ja',
       );
       await executor.importPaths(DiscoveryMediaKind.novel, input);
@@ -184,7 +186,7 @@ void main() {
     final List<String> log = <String>[];
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
       importers: _recordingImporters(log),
-      extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+      extractor: DiscoveryArchiveExtractor(),
       subtitleLangCode: 'ja',
     );
     final File zip = await _writeZip(tempDir, 'ab.zip', <String, String>{
@@ -207,7 +209,7 @@ void main() {
     final List<String> log = <String>[];
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
       importers: _recordingImporters(log),
-      extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+      extractor: DiscoveryArchiveExtractor(),
       subtitleLangCode: 'ja',
     );
     final File zip = await _writeZip(tempDir, 'game.zip', <String, String>{
@@ -226,41 +228,43 @@ void main() {
     expect(log.single, isNot(contains('unins')));
   });
 
-  test('缺 7-Zip 时 rar 包给稳定原因码（zip / 7z 由原生库解，不需要 7-Zip）', () async {
+  test('rar 游戏包由原生库解开（不需要外部工具）:挑主 exe 登记', () async {
+    final List<String> log = <String>[];
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
-      importers: _recordingImporters(<String>[]),
-      extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+      importers: _recordingImporters(log),
+      extractor: DiscoveryArchiveExtractor(),
       subtitleLangCode: 'ja',
     );
     final File archive = File('${tempDir.path}${Platform.pathSeparator}x.rar');
-    await archive.writeAsBytes(<int>[0x52, 0x61, 0x72]);
-
-    expect(
-      () => executor.importFile(DiscoveryMediaKind.game, archive),
-      throwsA(
-        isA<DiscoveryImportBlockedException>().having(
-          (DiscoveryImportBlockedException e) => e.blocker,
-          'blocker',
-          DiscoveryImportBlocker.archiveToolMissing,
-        ),
-      ),
+    await archive.writeAsBytes(
+      buildStoredRar5(<String, List<int>>{
+        'game/atri.exe': utf8.encode('gamegamegame'),
+        'game/unins000.exe': utf8.encode('u'),
+        'game/data.xp3': utf8.encode('d'),
+      }),
     );
+
+    final DiscoveryImportOutcome outcome = await executor.importFile(
+      DiscoveryMediaKind.game,
+      archive,
+    );
+    expect(outcome.importedCount, 1);
+    expect(log.single, startsWith('game:'));
+    expect(log.single, contains('atri.exe'));
+    expect(log.single, isNot(contains('unins')));
   });
 
-  test('注入 7za runner:命令形状正确,非零退出按解压失败', () async {
-    final List<List<String>> calls = <List<String>>[];
-    final DiscoveryArchiveExtractor extractor = DiscoveryArchiveExtractor(
-      sevenZipOverride: '/fake/7za',
-      runProcess: (String exe, List<String> args, {String? stdin}) async {
-        calls.add(<String>[exe, ...args]);
-        return ProcessResult(0, 2, '', 'ERROR: Data Error');
-      },
-    );
+  test('坏 rar（只有魔数）按解压失败', () async {
     final File archive = File('${tempDir.path}${Platform.pathSeparator}p.rar');
-    await archive.writeAsBytes(<int>[0x52, 0x61, 0x72]);
+    await archive.writeAsBytes(<int>[
+      0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, //
+    ]);
 
     await expectLater(
-      extractor.extract(archive.path, intoDir: '${tempDir.path}/out'),
+      DiscoveryArchiveExtractor().extract(
+        archive.path,
+        intoDir: '${tempDir.path}/out',
+      ),
       throwsA(
         isA<DiscoveryImportBlockedException>().having(
           (DiscoveryImportBlockedException e) => e.blocker,
@@ -269,36 +273,33 @@ void main() {
         ),
       ),
     );
-    // 先列目录（顺带判是否加密），列目录就失败了不再解压。
-    expect(calls.single.first, '/fake/7za');
-    expect(calls.single[1], 'l');
-    expect(calls.single, contains(archive.path));
   });
 
-  test('rar 条目表加密且没有口令来源 → archivePasswordRequired', () async {
-    final DiscoveryArchiveExtractor extractor = DiscoveryArchiveExtractor(
-      sevenZipOverride: '/fake/7za',
-      runProcess: (String exe, List<String> args, {String? stdin}) async =>
-          ProcessResult(
-            0,
-            2,
-            '',
-            'ERROR: p.rar : Can not open encrypted archive. Wrong password?',
+  for (final String fixture in <String>[
+    'header_encrypted.rar',
+    'rar4_password.rar',
+  ]) {
+    test('rar $fixture 加密且没有口令来源 → archivePasswordRequired', () async {
+      final File archive = File(
+        '${tempDir.path}${Platform.pathSeparator}$fixture',
+      );
+      File(
+        '../packages/fushi_compute/test/fixtures/archive/rar/$fixture',
+      ).copySync(archive.path);
+      await expectLater(
+        DiscoveryArchiveExtractor(
+          passwords: const StoredOnlyArchivePasswords(),
+        ).extract(archive.path, intoDir: '${tempDir.path}/out'),
+        throwsA(
+          isA<DiscoveryImportBlockedException>().having(
+            (DiscoveryImportBlockedException e) => e.blocker,
+            'blocker',
+            DiscoveryImportBlocker.archivePasswordRequired,
           ),
-    );
-    final File archive = File('${tempDir.path}${Platform.pathSeparator}p.rar');
-    await archive.writeAsBytes(<int>[0x52, 0x61, 0x72]);
-    await expectLater(
-      extractor.extract(archive.path, intoDir: '${tempDir.path}/out'),
-      throwsA(
-        isA<DiscoveryImportBlockedException>().having(
-          (DiscoveryImportBlockedException e) => e.blocker,
-          'blocker',
-          DiscoveryImportBlocker.archivePasswordRequired,
         ),
-      ),
-    );
-  });
+      );
+    });
+  }
 
   for (final String fixture in <String>['header_encrypted.7z', 'aes256.zip']) {
     test('加密 $fixture：经口令来源解开后照常分类入库', () async {
@@ -345,7 +346,7 @@ void main() {
   test('恶意 zip(条目带 ..)被拒', () async {
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
       importers: _recordingImporters(<String>[]),
-      extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+      extractor: DiscoveryArchiveExtractor(),
       subtitleLangCode: 'ja',
     );
     final File zip = await _writeZip(tempDir, 'evil.zip', <String, String>{
@@ -362,7 +363,7 @@ void main() {
     final List<String> log = <String>[];
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
       importers: _recordingImporters(log),
-      extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+      extractor: DiscoveryArchiveExtractor(),
       subtitleLangCode: 'ja',
     );
     final DiscoveryImportOutcome outcome = await executor.importPaths(
@@ -377,7 +378,7 @@ void main() {
     final List<String> log = <String>[];
     final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
       importers: _recordingImporters(log),
-      extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+      extractor: DiscoveryArchiveExtractor(),
       subtitleLangCode: 'ja',
     );
     final File zip = await _writeZip(tempDir, 'inner.zip', <String, String>{
@@ -459,7 +460,7 @@ void main() {
       final List<String> log = <String>[];
       final DiscoveryImportExecutor executor = DiscoveryImportExecutor(
         importers: _recordingImporters(log),
-        extractor: DiscoveryArchiveExtractor(sevenZipOverride: ''),
+        extractor: DiscoveryArchiveExtractor(),
         subtitleLangCode: 'ja',
       );
       final File mp3 = await touch('01.mp3');

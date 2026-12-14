@@ -121,7 +121,7 @@ class BookImportDialog extends StatefulWidget {
   final Future<bool> Function(String path)? imageArchiveProbe;
 
   /// 测试缝：「这个压缩包是不是装着一批书」。生产走引擎 [looksLikeBookArchive]
-  /// （zip 读条目名、rar 经 7-Zip 列目录、7z / 分卷第一卷解开后再定性）。
+  /// （zip 读条目名、rar 由原生库列条目名、7z / 分卷第一卷解开后再定性）。
   @visibleForTesting
   final Future<bool> Function(String path)? bookArchiveProbe;
 
