@@ -3790,7 +3790,7 @@ JSON.stringify((function(){
               if (!mounted) return false;
               if (sentence.isEmpty) {
                 FushiToast.show(
-                  msg: Translations.of(context).popup_copy_sentence_empty,
+                  msg: Translations.of(this.context).popup_copy_sentence_empty,
                 );
                 return false;
               }
