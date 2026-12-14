@@ -517,23 +517,10 @@ class MangaAudioAnnotateSession {
     ledger.clearPage(page);
   }
 
-  /// 角色改名 / 合并：本卷行、本卷角色表与系列档案一起改。
+  /// 角色改名 / 合并：本卷（行、角色表、声音指派，[MangaAudioScript.renameCharacter]）
+  /// 与系列档案一起改。
   void renameCharacter(String from, String to) {
-    for (int i = 0; i < script.lines.length; i++) {
-      if (script.lines[i].speaker == from) {
-        script.lines[i] = script.lines[i].copyWith(
-          speaker: to,
-          source: TtsCastSource.user,
-        );
-      }
-    }
-    final TtsCastCharacter? gone = script.roster.remove(from);
-    if (gone != null && to != kTtsUnknown && to != kTtsNarrator) {
-      mergeCastRoster(script.roster, <TtsCastCharacter>[
-        TtsCastCharacter(name: to, aliases: <String>[from, ...gone.aliases]),
-      ]);
-    }
-    script.voices.renameCharacter(from, to);
+    script.renameCharacter(from, to, known: roster[from]);
     _editSeries((SeriesCastProfile p) => p.renameCharacter(from, to));
   }
 
