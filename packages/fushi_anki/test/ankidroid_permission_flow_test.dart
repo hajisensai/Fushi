@@ -281,7 +281,10 @@ void main() {
 
     test('requirePermission 守卫不再自己发起请求（避免一次操作弹两次框）', () {
       final String src = handler.readAsStringSync();
-      final int idx = src.indexOf('private boolean requirePermission(');
+      // 返回类型不限（守卫现在把本次解析出的目标交给调用方），只按声明定位。
+      final int idx = src.indexOf(
+        RegExp(r'private\s+[\w.<>@ ]+\s+requirePermission\('),
+      );
       expect(idx, greaterThanOrEqualTo(0));
       final String body = src.substring(idx, idx + 600);
       expect(
