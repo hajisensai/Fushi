@@ -86,7 +86,7 @@ void main() {
       );
       expect(book.chapters.single.href, endsWith('第 1章.xhtml'));
       expect(book.chapterIndexForHref(book.toc.first.href), 0);
-      expect(normalizeEpubImageKey('図%201.png'), '図 1.png');
+      expect(resolveImageHref('OEBPS/c.xhtml', '図%201.png'), 'OEBPS/図 1.png');
     });
 
     test(
@@ -114,7 +114,7 @@ void main() {
 
     test('invalid UTF-8 escapes keep the raw reference', () {
       expect(tocHrefFragment('c.xhtml#%FF'), '%FF');
-      expect(normalizeEpubImageKey('image%FF.jpg'), 'image%FF.jpg');
+      expect(resolveImageHref('c.xhtml', 'image%FF.jpg'), 'image%FF.jpg');
     });
 
     test('percent-encoded TOC hrefs resolve to non-ASCII chapter files '

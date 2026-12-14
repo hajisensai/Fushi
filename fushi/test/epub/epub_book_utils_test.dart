@@ -536,10 +536,33 @@ void main() {
       expect(book.chapterIndexForHref('OEBPS//cover.xhtml'), 0);
     });
 
-    test('percent-encoded cover href resolves', () {
-      // %2F is '/', %63%6F%76%65%72 is 'cover' — a TOC that points at an escaped
-      // path must still land on the spine chapter, not -1.
-      expect(book.chapterIndexForHref('OEBPS%2Fcover.xhtml'), 0);
+    test('stored href is matched as-is, never percent-decoded again '
+        '(BUG-6169)', () {
+      // The contract: [chapterIndexForHref] takes the already-decoded form the
+      // parser stores (TOC / chapter hrefs are decoded once at the parse
+      // boundary). An escaped string here is a *literal* file name, so it must
+      // not be decoded a second time onto some other chapter.
+      expect(book.chapterIndexForHref('OEBPS%2Fcover.xhtml'), -1);
+      final EpubBook literal = EpubBook(
+        title: 'Test',
+        chapters: [
+          EpubChapter(
+            id: 'spaced',
+            href: 'OEBPS/part 1.xhtml',
+            mediaType: 'application/xhtml+xml',
+            html: '',
+          ),
+          EpubChapter(
+            id: 'literal',
+            href: 'OEBPS/part%201.xhtml',
+            mediaType: 'application/xhtml+xml',
+            html: '',
+          ),
+        ],
+      );
+      expect(literal.chapterIndexForHref('OEBPS/part%201.xhtml'), 1);
+      expect(literal.chapterIndexForHref('OEBPS/part 1.xhtml'), 0);
+      expect(literal.chapterIndexForHref('OEBPS/part%201.xhtml#top'), 1);
     });
 
     test('case-only difference recovers the spine chapter (cover fallback)', () {
@@ -550,7 +573,7 @@ void main() {
       expect(book.chapterIndexForHref('OEBPS/Cover.XHTML'), 0);
     });
 
-    test('percent-encoded Japanese cover href resolves', () {
+    test('decoded Japanese cover href resolves', () {
       final jpBook = EpubBook(
         title: 'Test',
         chapters: [
@@ -562,7 +585,8 @@ void main() {
           ),
         ],
       );
-      expect(jpBook.chapterIndexForHref('%E8%A1%A8%E7%B4%99.xhtml'), 0);
+      expect(jpBook.chapterIndexForHref('表紙.xhtml'), 0);
+      expect(jpBook.chapterIndexForHref('./表紙.xhtml#top'), 0);
     });
 
     test('null / empty href returns -1', () {
@@ -581,9 +605,7 @@ void main() {
       },
     );
 
-    test('malformed percent escape degrades to literal compare (no throw)', () {
-      // A stray '%' must not abort the whole jump; it falls back to a literal
-      // canonical compare instead of throwing.
+    test('a stray percent sign is a literal character (no throw)', () {
       expect(book.chapterIndexForHref('OEBPS/cover%.xhtml'), -1);
       expect(book.chapterIndexForHref('OEBPS/cover.xhtml'), 0);
     });
