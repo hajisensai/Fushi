@@ -352,6 +352,25 @@ List<String> _memberTokens(Object? detail) => <String>[
 Future<Object?> _collectionDetail(OpDescribeKit kit, String id) =>
     kit.callRoute('GET', _collection, params: <String, String>{'id': id});
 
+/// 撤销载荷里「移空自删的合集」的凭据键
+/// （[LibraryCtlShelf.captureCollectionForRevival]）；没移空的记录为 null。
+const String _kEmptiedCollection = 'emptiedCollection';
+
+/// [LibraryCtlShelf.reviveEmptiedCollection] 的结果 → 撤销结论。
+OpUndoOutcome _revivalOutcome(CollectionRevival revival) => switch (revival) {
+  CollectionRevival.restored => const OpUndoOutcome.done(),
+  CollectionRevival.restoredWithoutAssets => const OpUndoOutcome.partial(
+    'the collection is back with its members, tags and links; its own '
+    'cover / extra images had already been cleaned up and were not restored',
+  ),
+  CollectionRevival.superseded => const OpUndoOutcome.superseded(
+    'a collection with this name exists again or was deleted since; kept as is',
+  ),
+  CollectionRevival.unreadable => const OpUndoOutcome.failed(
+    'the undo record does not describe the deleted collection',
+  ),
+};
+
 /// 书架写入只在提交后失效。冲突回滚时不通知 UI。
 ConditionalRestore _shelfRestore(
   OpDescribeKit kit,
@@ -649,10 +668,17 @@ List<OpDescription> _describeCollectionOps(
     ],
     undo: opCustomUndo(
       aroundRun: captureDatabaseWrites(kit),
+      // 加之前合集是不是空的（刚建的空合集）：撤销把成员移回去会不会移空，取决于它。
+      capture: (CtlCall call) async => <String, Object?>{
+        'wasEmpty': (await kit.context.appModel.database.getCollectionItems(
+          int.parse(call.params['id']!),
+        )).isEmpty,
+      },
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
           <String, Object?>{
             'id': call.params['id'],
             'added': _resultField(result, 'added', 'key'),
+            'wasEmpty': before['wasEmpty'] == true,
           },
       describe: (Map<String, Object?> p) =>
           'added ${opUndoStrings(p['added']).length} member(s)',
@@ -667,17 +693,33 @@ List<OpDescription> _describeCollectionOps(
         }
         final List<String> added = opUndoStrings(payload['added']);
         if (added.isEmpty) return const OpUndoOutcome.done();
-        final Map<String, Object?> result = await libraryUndoShelf(kit.context)
-            .removeMembers(int.parse('${payload['id']}'), <LibraryCtlKey>[
-              for (final String key in added) LibraryCtlKey.tryParse(key)!,
-            ]);
-        // 移空会级联删除合集、标签和作品连接，超出成员操作的授权。
+        final int id = int.parse('${payload['id']}');
+        final LibraryCtlShelf shelf = libraryUndoShelf(kit.context);
+        // 移回去会把合集移空自删。加之前它就是空的（刚建的空合集）：先记下它，移完在
+        // 同一事务里按原 id 找回空合集（标签、作品连接、刮削资料一并回来）。加之前
+        // 不是空的却移空了 = 别的成员之后被移走了：合集已经变了，整体回滚、保留现状。
+        final Map<String, Object?>? revival = payload['wasEmpty'] == true
+            ? await shelf.captureCollectionForRevival(id)
+            : null;
+        final Map<String, Object?> result = await shelf.removeMembers(
+          id,
+          <LibraryCtlKey>[
+            for (final String key in added) LibraryCtlKey.tryParse(key)!,
+          ],
+        );
         // 任何一项已被移出也不能只撤销剩下一部分，由外层事务整体回滚。
-        if (result['collectionDeleted'] != false ||
-            _resultField(result, 'removed', 'key').length != added.length) {
+        if (_resultField(result, 'removed', 'key').length != added.length) {
           return const OpUndoOutcome.superseded('合集或成员已经变化，保留现状');
         }
-        return const OpUndoOutcome.done();
+        if (result['collectionDeleted'] == false) {
+          return const OpUndoOutcome.done();
+        }
+        if (revival == null) {
+          return const OpUndoOutcome.superseded('合集或成员已经变化，保留现状');
+        }
+        return _revivalOutcome(
+          await shelf.reviveEmptiedCollection(revival, withMembers: false),
+        );
       }),
     ),
   ),
@@ -687,7 +729,8 @@ List<OpDescription> _describeCollectionOps(
     pattern: '$_collection/members',
     summary:
         'Remove items from a collection (the items stay in the library). A '
-        'collection emptied this way is deleted automatically.',
+        'collection emptied this way is deleted automatically; undo brings '
+        'it back with its members, tags and work links.',
     risk: OpRisk.write,
     params: const <OpParam>[
       _collectionIdParam,
@@ -698,33 +741,42 @@ List<OpDescription> _describeCollectionOps(
       ),
     ],
     undo: opCustomUndo(
-      // 只有请求可撤销凭据的调用不能移空。直接调用保留移空自删的语义。
-      aroundRun:
-          (Future<Object?> Function() run, Map<String, Object?> before) =>
-              captureDatabaseWrites(kit)(() async {
-                final Object? result = await run();
-                if (_map(result)['collectionDeleted'] != false) {
-                  throw const CtlFailure.rejected('移空会删除合集，无法仅通过恢复成员撤销');
-                }
-                return result;
-              }, before),
+      // 前态与移出持同一把写锁：移空自删的合集凭 [_kEmptiedCollection] 里记下的那份
+      // 整个找回来，带不带撤销凭据的调用同一种行为（移空就自删）。
+      aroundRun: captureDatabaseWrites(kit),
       capture: (CtlCall call) async {
-        final Object? detail = await _collectionDetail(kit, call.params['id']!);
+        final String id = call.params['id']!;
+        final Object? detail = await _collectionDetail(kit, id);
         return <String, Object?>{
           'order': _memberTokens(detail),
           'manualOrder': _map(detail)['manualOrder'] == true,
+          _kEmptiedCollection: await libraryUndoShelf(
+            kit.context,
+          ).captureCollectionForRevival(int.parse(id)),
         };
       },
-      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
-          <String, Object?>{
-            ...before,
-            'id': call.params['id'],
-            'removed': _resultField(result, 'removed', 'key'),
-            'collectionDeleted': _map(result)['collectionDeleted'] == true,
-          },
-      describe: (Map<String, Object?> p) =>
-          'removed ${opUndoStrings(p['removed']).length} member(s)',
-      ownedFields: const <String>{'members', 'order'},
+      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) {
+        final bool emptied = _map(result)['collectionDeleted'] == true;
+        return <String, Object?>{
+          ...before,
+          // 没移空就用不上，不让每条记录都背一份合集快照。
+          _kEmptiedCollection: emptied ? before[_kEmptiedCollection] : null,
+          'id': call.params['id'],
+          'removed': _resultField(result, 'removed', 'key'),
+          'collectionDeleted': emptied,
+        };
+      },
+      describe: (Map<String, Object?> p) => p['collectionDeleted'] == true
+          ? 'removed ${opUndoStrings(p['removed']).length} member(s); the '
+                'emptied collection was deleted'
+          : 'removed ${opUndoStrings(p['removed']).length} member(s)',
+      ownedFields: const <String>{'members', 'order', 'collection'},
+      // 重建合集是比放回成员更大的写入：只有这次确实移空了的记录才带这项授权。
+      affectedFields: (Map<String, Object?> p) => <String>{
+        'members',
+        'order',
+        if (p['collectionDeleted'] == true) 'collection',
+      },
       restore: _shelfRestore(kit, (
         FushiDatabase db,
         Map<String, Object?> payload,
@@ -732,13 +784,22 @@ List<OpDescription> _describeCollectionOps(
       ) async {
         final List<String> removed = opUndoStrings(payload['removed']);
         if (removed.isEmpty) return const OpUndoOutcome.done();
+        final LibraryCtlShelf shelf = libraryUndoShelf(kit.context);
         if (payload['collectionDeleted'] == true) {
-          return const OpUndoOutcome.failed(
-            'the collection was deleted automatically when it became empty',
+          if (!ownedFields.contains('collection')) {
+            return const OpUndoOutcome.superseded();
+          }
+          // 条件撤销之前的记录没有这份凭据：合集已经没了，无从原样找回。
+          if (payload[_kEmptiedCollection] == null) {
+            return const OpUndoOutcome.failed(
+              'the collection was deleted automatically when it became empty',
+            );
+          }
+          return _revivalOutcome(
+            await shelf.reviveEmptiedCollection(payload[_kEmptiedCollection]),
           );
         }
         final int id = int.parse('${payload['id']}');
-        final LibraryCtlShelf shelf = libraryUndoShelf(kit.context);
         final List<String> order = opUndoStrings(payload['order']);
         final List<String> remaining = order
             .where((String key) => !removed.contains(key))

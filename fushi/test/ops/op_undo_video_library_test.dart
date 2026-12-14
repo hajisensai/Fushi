@@ -500,38 +500,220 @@ void main() {
       expect(await memberKeys(id), <String>['video/a', 'video/b']);
     });
 
-    test('要求可撤销时拒绝移空并回滚，直接移空仍自动删除合集', () async {
+    // 拍板 pr5159b：带不带撤销凭据，移空都自删；带凭据的那次能把合集整个撤回来。
+    Future<({int id, int tagId, MediaCollectionRow row})>
+    seedTaggedSeason() async {
+      for (final String uid in <String>['video/a', 'video/b']) {
+        await seedVideo(uid);
+      }
+      final int id = await db.createMediaCollection(
+        '季',
+        collectionType: 'playlist',
+        origin: CollectionOrigin.ai,
+        organizeKey: 'anilist:1',
+      );
+      await db.addToCollectionRaw(id, 'video', 'video/b', userIntent: false);
+      await db.addToCollectionRaw(
+        id,
+        'video',
+        'video/a',
+        userIntent: false,
+        pinnedByUser: true,
+      );
+      final int tagId = await db.getOrCreateTagByName('fav');
+      await db.addTagToCollection(id, tagId);
+      await db.upsertManualMediaLink(
+        relation: MediaLinkRelation.sameWork,
+        from: (kind: MediaLinkKind.book, key: 'vol1'),
+        to: (kind: MediaLinkKind.videoCollection, key: '$id'),
+      );
+      return (
+        id: id,
+        tagId: tagId,
+        row: (await db.getMediaCollectionById(id))!,
+      );
+    }
+
+    Future<List<MediaLinkRow>> linksOf(int id) => db.mediaLinksForEndpoint(
+      MediaLinkKind.videoCollection,
+      '$id',
+      includeRemoved: true,
+    );
+
+    test('移空自删 → 撤销按原 id 重建：合集行、成员（顺序 / 钉住）、标签、作品连接都回来，'
+        '成员墓碑清掉', () async {
+      final ({int id, int tagId, MediaCollectionRow row}) s =
+          await seedTaggedSeason();
+      final List<MediaCollectionItemRow> membersBefore = await db
+          .getCollectionItems(s.id);
+      final List<MediaLinkRow> linksBefore = await linksOf(s.id);
+      expect(linksBefore, hasLength(1));
+
+      final OpInvocation removed = await run(
+        'library.collection.remove-members',
+        <String, Object?>{
+          'id': '${s.id}',
+          'keys': <String>['video:video/a', 'video:video/b'],
+        },
+      );
+      expect((removed.result! as Map)['collectionDeleted'], isTrue);
+      expect(await db.getMediaCollectionById(s.id), isNull);
+      expect(await linksOf(s.id), isEmpty);
+      expect(
+        await db.collectionMemberTombstoneKeysFor('季', 'playlist'),
+        hasLength(2),
+      );
+
+      expect(await undo(removed), OpUndoStatus.done);
+      expect(
+        await db.getMediaCollectionById(s.id),
+        s.row,
+        reason: '全部列原样：来源仍是 ai（撤销不替用户接手合集）',
+      );
+      expect(await db.getCollectionItems(s.id), membersBefore);
+      expect(
+        (await db.getTagsForCollection(s.id)).map((BookTagRow t) => t.id),
+        <int>[s.tagId],
+      );
+      expect(await linksOf(s.id), unorderedEquals(linksBefore));
+      expect(
+        await db.collectionMemberTombstoneKeysFor('季', 'playlist'),
+        isEmpty,
+      );
+      // 同一条记录再撤一次：合集已经在了，不重复写。
+      expect(await undo(removed), OpUndoStatus.superseded);
+      expect(await db.getCollectionItems(s.id), membersBefore);
+    });
+
+    test('移空：带撤销凭据的调用与直连同一种行为（都自删），不再分叉', () async {
       await seedVideo('video/a');
-      final int id = await db.createMediaCollection('季');
-      await db.addToCollection(id, MediaKind.video, 'video/a');
       final Map<String, Object?> body = <String, Object?>{
         'keys': <String>['video:video/a'],
       };
-      await expectLater(
-        run('library.collection.remove-members', <String, Object?>{
-          'id': '$id',
-          ...body,
-        }),
-        throwsA(
-          isA<CtlFailure>().having(
-            (CtlFailure f) => f.code,
-            'code',
-            'rejected',
-          ),
-        ),
+      final int viaAi = await db.createMediaCollection('甲');
+      await db.addToCollection(viaAi, MediaKind.video, 'video/a');
+      final OpInvocation removed = await run(
+        'library.collection.remove-members',
+        <String, Object?>{'id': '$viaAi', ...body},
       );
-      expect(await memberKeys(id), <String>['video/a']);
-      expect(
-        await db.collectionMemberTombstoneKeysFor('季', 'collection'),
-        isEmpty,
-      );
-      await call(
+      final int direct = await db.createMediaCollection('乙');
+      await db.addToCollection(direct, MediaKind.video, 'video/a');
+      final Object? directResult = await call(
         'DELETE',
         '/api/admin/library/collections/:id/members',
-        params: <String, String>{'id': '$id'},
+        params: <String, String>{'id': '$direct'},
         body: body,
       );
-      expect(await db.getMediaCollectionById(id), isNull);
+      expect((removed.result! as Map)['collectionDeleted'], isTrue);
+      expect((directResult! as Map)['collectionDeleted'], isTrue);
+      expect(await db.getMediaCollectionById(viaAi), isNull);
+      expect(await db.getMediaCollectionById(direct), isNull);
+      // 没移空的记录不背合集快照，也没有重建合集的授权。
+      final int kept = await db.createMediaCollection('丙');
+      await seedVideo('video/b');
+      await db.addToCollection(kept, MediaKind.video, 'video/a');
+      await db.addToCollection(kept, MediaKind.video, 'video/b');
+      final OpInvocation partial = await run(
+        'library.collection.remove-members',
+        <String, Object?>{'id': '$kept', ...body},
+      );
+      expect(partial.undo!.payload['emptiedCollection'], isNull);
+      expect(partial.undo!.storagePayload['_fushiUndoFields'], <String>[
+        'members',
+        'order',
+      ]);
+      expect(removed.undo!.storagePayload['_fushiUndoFields'], <String>[
+        'collection',
+        'members',
+        'order',
+      ]);
+    });
+
+    test('移空后同名合集被重建 / 这个名字被明确删除过 → superseded，一行不写', () async {
+      ({int id, int tagId, MediaCollectionRow row}) s =
+          await seedTaggedSeason();
+      Map<String, Object?> args(int id) => <String, Object?>{
+        'id': '$id',
+        'keys': <String>['video:video/a', 'video:video/b'],
+      };
+      OpInvocation removed = await run(
+        'library.collection.remove-members',
+        args(s.id),
+      );
+      final int rebuilt = await db.createMediaCollection(
+        '季',
+        collectionType: 'playlist',
+      );
+      await db.addToCollection(rebuilt, MediaKind.video, 'video/b');
+      expect(await undo(removed), OpUndoStatus.superseded);
+      expect(await db.getMediaCollectionById(s.id), isNull);
+      expect(await memberKeys(rebuilt), <String>['video/b']);
+      expect(await db.getTagsForCollection(rebuilt), isEmpty);
+
+      // 用户随后明确删掉了重建的那个：这个名字带着合集级删除墓碑，撤销不复活它。
+      removed = await run(
+        'library.collection.remove-members',
+        <String, Object?>{
+          'id': '$rebuilt',
+          'keys': <String>['video:video/b'],
+        },
+      );
+      final int again = await db.createMediaCollection(
+        '季',
+        collectionType: 'playlist',
+      );
+      await db.deleteMediaCollection(again);
+      expect(await db.hasCollectionDeletionTombstone('季', 'playlist'), isTrue);
+      expect(await undo(removed), OpUndoStatus.superseded);
+      expect(await db.getMediaCollectionById(rebuilt), isNull);
+      expect(await db.hasCollectionDeletionTombstone('季', 'playlist'), isTrue);
+    });
+
+    test('条件撤销之前的记录（没有合集凭据）移空过 → failed，不凭名字造一个空壳', () async {
+      final ({int id, int tagId, MediaCollectionRow row}) s =
+          await seedTaggedSeason();
+      final OpInvocation removed = await run(
+        'library.collection.remove-members',
+        <String, Object?>{
+          'id': '${s.id}',
+          'keys': <String>['video:video/a', 'video:video/b'],
+        },
+      );
+      // develop 版本的载荷：{order, manualOrder, id, removed, collectionDeleted}，
+      // 没有字段范围键，也没有合集凭据。
+      final Map<String, Object?> legacy =
+          (jsonDecode(jsonEncode(removed.undo!.payload))
+                as Map<String, Object?>)
+            ..remove('emptiedCollection');
+      final OpUndoOutcome outcome = await catalog[removed.op.id]!.undo!.revert(
+        legacy,
+      );
+      expect(outcome.status, OpUndoStatus.failed);
+      expect(await db.getMediaCollectionById(s.id), isNull);
+      expect(await db.getMediaCollectionByNaturalKey('季', 'playlist'), isNull);
+    });
+
+    test('往空合集加成员 → 撤销：成员移回去，空合集按原 id 留着（标签还在）', () async {
+      await seedVideo('video/a');
+      final int id = await db.createMediaCollection('空');
+      final int tagId = await db.getOrCreateTagByName('fav');
+      await db.addTagToCollection(id, tagId);
+      final MediaCollectionRow before = (await db.getMediaCollectionById(id))!;
+      final OpInvocation added = await run(
+        'library.collection.add',
+        <String, Object?>{
+          'id': '$id',
+          'keys': <String>['video:video/a'],
+        },
+      );
+      expect(await memberKeys(id), <String>['video/a']);
+      expect(await undo(added), OpUndoStatus.done);
+      expect(await db.getMediaCollectionById(id), before);
+      expect(await memberKeys(id), isEmpty);
+      expect(
+        (await db.getTagsForCollection(id)).map((BookTagRow t) => t.id),
+        <int>[tagId],
+      );
     });
 
     test('手动定序 → 撤销还原旧顺序；之后又被重排 → superseded', () async {
