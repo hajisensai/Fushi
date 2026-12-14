@@ -6,6 +6,7 @@ import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart'
     show
         LibraryBookDiskCleanup,
+        LibraryDictionaryDeletedCleanup,
         LibraryHostDependencies,
         LibraryPdfBookImporter;
 import 'package:fushi_engine/sync/online_library_sync.dart'
