@@ -86,7 +86,7 @@ Directory _fushiRoot() {
 String normalizeDartForCompare(String src) =>
     src.replaceAll(RegExp(r'[\s,]'), '');
 
-/// 清单自检：标识符 / 名字唯一，Android 引擎与平台一致，方法名不重复。
+/// 清单自检：标识符 / 名字唯一，至少一个平台有原生侧，Android 引擎与平台一致，方法名不重复。
 List<String> validateChannelSpecs(List<ChannelSpec> specs) {
   final List<String> problems = <String>[];
   final Set<String> ids = <String>{};
@@ -97,6 +97,9 @@ List<String> validateChannelSpecs(List<ChannelSpec> specs) {
     if (!idShape.hasMatch(s.id)) problems.add('${s.id}: id 须是 lowerCamelCase');
     if (!ids.add(s.id)) problems.add('${s.id}: id 重复');
     if (!names.add(s.name)) problems.add('${s.name}: 名字重复');
+    if (s.platforms.isEmpty) {
+      problems.add('${s.id}: platforms 为空（没有原生侧的通道不登记，连 Dart 半边一起删）');
+    }
     final bool android = s.platforms.contains(ChannelPlatform.android);
     if (android && s.androidEngines.isEmpty) {
       problems.add('${s.id}: Android 实现了却没声明注册到哪些引擎');

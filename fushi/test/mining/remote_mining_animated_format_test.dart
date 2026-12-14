@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart';
+import 'package:fushi/src/mining/immersion_capture.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
@@ -406,9 +406,7 @@ void main() {
     });
 
     test('Netflix 捕获链路不得再出现 .gif 硬编码', () {
-      final String src = libFile(
-        'lib/src/mining/immersion_capture_channel.dart',
-      );
+      final String src = libFile('lib/src/mining/immersion_capture.dart');
       final String code = codeOnly(src);
       expect(
         code.contains('clip.gif'),

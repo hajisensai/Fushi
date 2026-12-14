@@ -7,7 +7,6 @@ import macos_window_utils
 @main
 class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
   private var activeSecurityScopedURLs: [String: URL] = [:]
-  private var challengeBrowser: FushiChallengeBrowser?
   private var pendingSourceUrls: [String] = []
   private var sourceUrlEventSink: FlutterEventSink?
   private var globalLookupOverlay: GlobalLookupOverlayController?
@@ -88,9 +87,6 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
         name: FushiChannelName.sourceUrls,
         binaryMessenger: controller.engine.binaryMessenger)
       sourceUrlChannel.setStreamHandler(self)
-      challengeBrowser = FushiChallengeBrowser(
-        binaryMessenger: controller.engine.binaryMessenger
-      ) { [weak self] in self?.mainFlutterWindow }
       let channel = FlutterMethodChannel(
         name: FushiChannelName.dataRootAccess,
         binaryMessenger: controller.engine.binaryMessenger)

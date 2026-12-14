@@ -84,8 +84,6 @@ enum FushiChannelName {
   #if os(iOS)
   static let screenBrightness = "app.fushi.reader/screen_brightness"
   #endif
-  /// Cloudflare 质询代理浏览器（`apple/FushiChallengeBrowser.swift`）。
-  static let cloudflareProxyBrowser = "app.fushi.reader/cloudflare_proxy_browser"
   /// TODO-617：桌面全局查词浮层（裸 WebView2 / WKWebView / GTK 窗）。
   #if os(macOS)
   static let globalLookup = "app.fushi.reader/global_lookup"

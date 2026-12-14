@@ -142,7 +142,7 @@ import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart';
+import 'package:fushi/src/mining/immersion_capture.dart';
 import 'package:fushi/src/mining/youtube_clip_miner.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi/src/models/module_id.dart';
