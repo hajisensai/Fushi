@@ -2238,6 +2238,7 @@ class SchedDaemon {
           memBudgetMb: n.memBudgetMb,
           memRoomMb: n.memRoomMbAt(now),
           measuredMb: _measuredOn(n.name),
+          standby: n.remote.standby,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,

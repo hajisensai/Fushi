@@ -33,13 +33,15 @@ void main() {
   final List<SchedClient> clients = <SchedClient>[];
   final List<Process> children = <Process>[];
 
-  Future<SchedDaemon> startDaemon({int slots = 2}) async {
+  /// [budgetMb]: this machine's budget there; null: none (slots alone).
+  Future<SchedDaemon> startDaemon({int slots = 2, int? budgetMb}) async {
     final SchedDaemon d = SchedDaemon(
       stateDir: Directory('${tmp.path}/heavy/sched'),
       environment: env,
       remotes: (String _) => const <Never>[],
       localSlots: slots,
-      budgetUnlimited: true,
+      budgetUnlimited: budgetMb == null,
+      localBudgetMb: budgetMb,
       compat: false,
       scanEvery: const Duration(milliseconds: 100),
     );
@@ -229,6 +231,45 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );
+
+  test('an explicit cap past this machine\'s whole budget books the budget and '
+      'runs here alone under the cap it asked for: it is not a run that can '
+      'never start here (review of #5186, decision pr5186a)', () async {
+    env['FUSHI_HEAVY_BUDGET_MB'] = '8192';
+    final SchedDaemon d = await startDaemon(budgetMb: 8192);
+    expect(d.debugWorld().nodes.first.memBudgetMb, 8192);
+    final ProcessResult r = await run(<String>[
+      '--here',
+      '--cap-mb=10000',
+      '--',
+      'dart',
+      '--version',
+    ], '${tmp.path}/plain');
+    expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+    expect(
+      '${r.stderr}',
+      contains(
+        'heavy: --cap-mb=10000 is more than this machine\'s whole 8192 MB '
+        'budget',
+      ),
+    );
+    final Map<String, Object?> task =
+        jsonDecode(
+              File(
+                '${tmp.path}/heavy/sched/tasks.jsonl',
+              ).readAsLinesSync().last,
+            )
+            as Map<String, Object?>;
+    expect(task['memMb'], 8192);
+    final Map<String, Object?> record =
+        jsonDecode(
+              File('${tmp.path}/heavy/history.jsonl').readAsLinesSync().last,
+            )
+            as Map<String, Object?>;
+    expect(record['exit'], 0);
+    expect(record['bookMb'], 8192);
+    expect(record['capMb'], 10000);
+  }, timeout: const Timeout(Duration(minutes: 3)));
 
   test('a dart test of a package goes to the scheduler as a test job; this '
       'machine runs its batch', () async {
