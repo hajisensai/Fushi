@@ -2,7 +2,8 @@
 # **PR 阶段门**。
 #
 # ── 补的是哪个缺口 ────────────────────────────────────────────────────────────────
-#   出包：release-desktop.yml 的 Windows job 用 build_windows_dll.ps1 编出两个产物放进安装包。
+#   出包：_build-windows.yml（release-desktop.yml / build-multiplatform.yml 的 Windows 构建）
+#   用 build_windows_dll.ps1 编出两个产物放进安装包。
 #   但那条只在 push 上跑，PR 阶段没人编它、更没人跑它的测试。本 workflow 在 windows 上：
 #     * `cargo test --release --locked`：封面选取 / epub OPF / 帧协议单测 + 端到端测试——照
 #       资源管理器的调用顺序走 COM（DllGetClassObject → IInitializeWithFile → GetThumbnail），
@@ -10,7 +11,7 @@
 #       解 rar5 / 7z，用**真的** pdfium.dll（与 app 的 pdfium_dart 同一个 chromium/7811 包、
 #       SHA-256 钉死）渲 pdf。`FUSHI_THUMBS_REQUIRE_DEPS=1`：缺依赖判红，不 skip。
 #     * 测试里还有 tests/registration_contract.rs：fushi.iss 的 CLSID / 注册键与 crate 常量一致，
-#       所以 fushi.iss 与 release-desktop.yml 也在路径门里。
+#       打包步骤排在签名之前，所以 fushi.iss 与 _build-windows.yml 也在路径门里。
 #
 # ── 退出码纪律 ────────────────────────────────────────────────────────────────────
 # 无 `continue-on-error`；下载失败、哈希不符、测试红都直接判红。
@@ -26,7 +27,7 @@ on:
       - 'native/fushi_shell_thumbs/**'
       - 'fushi/windows/installer/fushi.iss'
       - 'tools/bundle_7za.ps1'
-      - '.github/workflows/release-desktop.yml'
+      - '.github/workflows/_build-windows.yml'
       - '.github/workflows/native-shell-thumbs-gate.yml'
 
 permissions:
