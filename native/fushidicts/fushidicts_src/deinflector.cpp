@@ -186,8 +186,6 @@ uint64_t chain(uint64_t conditions, uint64_t rule_out) {
   return rule_out | (conditions & fushi::kRequiresPartOfSpeechBit);
 }
 
-// 语言为 [rule_language] 的规则能否接在语言为 [chain_language] 的链上：链首（-1）看
-// [allowed] 掩码，之后只接同一门语言。下标超出掩码位宽的语言恒允许起手。
 // 只折 ASCII 大小写：宾语插入的两张排除词表都是英语功能词，句首大写（"The"、"Was"）
 // 与小写形同等对待。
 std::string ascii_lower(std::string_view s) {
@@ -215,6 +213,8 @@ bool interposed_object_token_ok(std::string_view token) {
   return false;
 }
 
+// 语言为 [rule_language] 的规则能否接在语言为 [chain_language] 的链上：链首（-1）看
+// [allowed] 掩码，之后只接同一门语言。下标超出掩码位宽的语言恒允许起手。
 bool language_admits(int chain_language, int rule_language, uint64_t allowed) {
   if (chain_language >= 0) return rule_language == chain_language;
   return rule_language >= 64 || ((allowed >> rule_language) & 1) != 0;
