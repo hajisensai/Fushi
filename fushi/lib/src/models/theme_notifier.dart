@@ -1583,14 +1583,29 @@ class ThemeNotifier extends ChangeNotifier {
   PageBackdropModuleOverride? pageBackdropPageOverride(PageBackdropPage page) =>
       pageBackdropPageOverrides.value[page];
 
-  /// 给 [tab] 单独设预设；[preset] 为 null = 恢复跟随全局（连同本模块的图片一起删）。
+  /// [wire] 这一层（模块 / 页面）留着的横屏图是否在本机：只看图片表，不看这一层当前有没有
+  /// 单独的预设——恢复跟随只删预设、图留着，之后切回「自定义图片」靠它判断不必重新选图。
+  bool pageBackdropScopedHasLandscapeImage(String wire) =>
+      existingPageBackdropImagePath(
+        _resolvePageBackdropImage(
+          decodePageBackdropScopedImages(
+            _get(kPageBackdropModuleImagesPrefKey),
+          )[wire]?.landscape,
+        ),
+        exists: _pageBackdropImageKnownPresent,
+      ) !=
+      null;
+
+  /// 给 [tab] 单独设预设；[preset] 为 null = 恢复跟随全局。只删预设，这一模块的图片
+  /// 留着（换图 / 清图才动图片文件），所以 `settings.set` 的回读式撤销能原样写回
+  /// 「自定义图片」而不丢图。
   /// 选「自定义图片」但本模块还没有图时由调用方先走 [importPageBackdropModuleImage]。
   Future<void> setPageBackdropModulePreset(
     HomeTab tab,
     PageBackdropPreset? preset,
   ) => _setScopedPageBackdropPreset(pageBackdropModuleWire(tab), preset);
 
-  /// 给 [page] 单独设预设；[preset] 为 null = 恢复继承所属模块（连同本页的图片一起删），
+  /// 给 [page] 单独设预设；[preset] 为 null = 恢复继承所属模块（本页的图片留着，同上），
   /// [PageBackdropPreset.plain] = 在这一页关掉背景装饰。
   Future<void> setPageBackdropPagePreset(
     PageBackdropPage page,
@@ -1642,29 +1657,13 @@ class ThemeNotifier extends ChangeNotifier {
         );
     if (preset == null) {
       presets.remove(wire);
-      final Map<String, PageBackdropModuleImages> images =
-          decodePageBackdropScopedImages(
-            _get(kPageBackdropModuleImagesPrefKey),
-          );
-      final PageBackdropModuleImages? removed = images.remove(wire);
-      await _set(
-        kPageBackdropModulePresetsPrefKey,
-        encodePageBackdropScopedPresets(presets),
-      );
-      if (removed != null) {
-        await _set(
-          kPageBackdropModuleImagesPrefKey,
-          encodePageBackdropScopedImages(images),
-        );
-        await _sweepUnreferencedPageBackdropImages();
-      }
     } else {
       presets[wire] = preset;
-      await _set(
-        kPageBackdropModulePresetsPrefKey,
-        encodePageBackdropScopedPresets(presets),
-      );
     }
+    await _set(
+      kPageBackdropModulePresetsPrefKey,
+      encodePageBackdropScopedPresets(presets),
+    );
     _publishPageBackdrop();
   });
 

@@ -50,6 +50,7 @@ SettingsDestination buildPageBackdropDestination() {
             id: 'appearance.page_backdrop.preset',
             icon: FushiIcons.pageBackdrop,
             searchTitle: t.page_backdrop_style,
+            cliValue: pageBackdropPresetCliValue(null),
             builder: (SettingsContext settingsContext) =>
                 _PageBackdropPresetPicker(settingsContext: settingsContext),
           ),
@@ -186,6 +187,21 @@ SettingsDestination buildPageBackdropDestination() {
                 pageBackdropSettings.value.hasCustomImage &&
                 _theme(c).followPageBackdropAccent &&
                 _theme(c).pageBackdropSeedCandidates.isNotEmpty,
+            cliValue: SettingsCliValue(
+              read: (SettingsContext c) =>
+                  readPageBackdropAccentCandidate(_theme(c)),
+              write: (SettingsContext c, String raw) async {
+                await _theme(c).setPageBackdropAccentIndex(
+                  parsePageBackdropAccentCandidate(_theme(c), raw),
+                );
+                c.refresh();
+              },
+              help: '候选色 #RRGGBB（取值见 options），或候选序号 1..N',
+              options: (SettingsContext c) => <String>[
+                for (final Color color in _theme(c).pageBackdropSeedCandidates)
+                  _hexOf(color),
+              ],
+            ),
             builder: (SettingsContext c) =>
                 _PageBackdropAccentCandidates(settingsContext: c),
           ),
@@ -272,7 +288,7 @@ sealed class PageBackdropTier {
   /// 本层不单独设时实际生效的设置：模块继承全局，页面继承所属模块。
   PageBackdropSettings get inherited;
 
-  /// 写本层的预设；null = 恢复继承（连同本层的图片一起删）。
+  /// 写本层的预设；null = 恢复继承（只删预设，本层的图片留着）。
   Future<void> setPreset(ThemeNotifier theme, PageBackdropPreset? preset);
 
   Future<void> clearPortraitImage(ThemeNotifier theme);
@@ -447,6 +463,7 @@ SettingsDestination _layerDestination(
             id: '$prefix.preset',
             icon: FushiIcons.pageBackdrop,
             searchTitle: t.page_backdrop_style,
+            cliValue: pageBackdropPresetCliValue(layer),
             builder: (SettingsContext settingsContext) =>
                 _PageBackdropPresetPicker(
                   settingsContext: settingsContext,
@@ -612,6 +629,123 @@ int? pageBackdropCropMaxDimension(Size display) {
   return math.max(display.width, display.height).ceil();
 }
 
+/// 模块 / 页面层预设在 CLI 上「恢复继承」（跟随全局 / 跟随模块）的写法。
+const String kPageBackdropFollowCliValue = 'follow';
+
+/// 选 [preset] 前是否得先选图：「自定义图片」而这一层（[layer] 为 null = 全局）还没有图。
+/// 模块 / 页面层看图片表而不是 [PageBackdropTier.own]：恢复跟随后预设没了、图还在。
+/// 选择器据此改成弹选图，CLI 据此拒绝（先用 `config backdrop-image` 导入）。
+bool pageBackdropPresetNeedsImage(
+  ThemeNotifier theme,
+  PageBackdropTier? layer,
+  PageBackdropPreset? preset,
+) {
+  if (preset != PageBackdropPreset.custom) return false;
+  return layer == null
+      ? pageBackdropSettings.value.landscapeImagePath == null
+      : !theme.pageBackdropScopedHasLandscapeImage(layer.wire);
+}
+
+/// 写一层的预设：选择器的格子与 CLI `config set` 共用这一个写入函数。
+/// [layer] 为 null = 全局（此时 [preset] 不能为 null）；否则 null = 恢复继承。
+Future<void> applyPageBackdropPreset(
+  ThemeNotifier theme,
+  PageBackdropTier? layer,
+  PageBackdropPreset? preset,
+) async {
+  if (layer != null) return layer.setPreset(theme, preset);
+  if (preset == null) {
+    throw ArgumentError('全局背景没有「跟随」可选');
+  }
+  await theme.setPageBackdropPreset(preset);
+}
+
+/// 预设选择器那一行（全局 / 模块 / 页面同构的 13 行）在控制通道上的单值读写：
+/// 值是预设 wire（`plain` / `mesh` / … / `custom`），模块 / 页面层多一个
+/// [kPageBackdropFollowCliValue]（跟随全局 / 跟随模块）。
+SettingsCliValue pageBackdropPresetCliValue(PageBackdropTier? layer) {
+  List<String> options() => <String>[
+    if (layer != null) kPageBackdropFollowCliValue,
+    for (final PageBackdropPreset preset in PageBackdropPreset.values)
+      preset.wire,
+  ];
+  return SettingsCliValue(
+    read: (SettingsContext c) => layer == null
+        ? _theme(c).pageBackdropPreset.wire
+        : layer.own?.preset.wire ?? kPageBackdropFollowCliValue,
+    write: (SettingsContext c, String raw) async {
+      final String value = raw.trim();
+      if (!options().contains(value)) {
+        throw ArgumentError('未知背景预设「$raw」，可选：${options().join(' / ')}');
+      }
+      final PageBackdropPreset? preset = value == kPageBackdropFollowCliValue
+          ? null
+          : PageBackdropPreset.values.firstWhere(
+              (PageBackdropPreset p) => p.wire == value,
+            );
+      if (pageBackdropPresetNeedsImage(_theme(c), layer, preset)) {
+        final String scope = switch (layer) {
+          null => '',
+          PageBackdropModuleTier(:final String wire) => ' --module $wire',
+          PageBackdropPageTier(:final String wire) => ' --page $wire',
+        };
+        throw StateError(
+          '这一层还没有背景图：先用 fushi_cli config backdrop-image <图片>$scope 导入'
+          '（导入即切到 custom）',
+        );
+      }
+      await applyPageBackdropPreset(_theme(c), layer, preset);
+      c.refresh();
+    },
+    help: layer == null
+        ? '背景预设；custom 需先用 config backdrop-image 导入图片'
+        : '背景预设，或 $kPageBackdropFollowCliValue = ${layer.followLabel}；'
+              'custom 需先用 config backdrop-image 导入图片',
+    options: (SettingsContext _) => options(),
+  );
+}
+
+String _hexOf(Color color) {
+  final String rgb = (color.toARGB32() & 0xFFFFFF).toRadixString(16);
+  return '#${rgb.padLeft(6, '0').toUpperCase()}';
+}
+
+/// 当前选中的取色候选（`#RRGGBB`）；没有候选时为空串。与圆点排的选中态同一套夹取。
+String readPageBackdropAccentCandidate(ThemeNotifier theme) {
+  final List<Color> candidates = theme.pageBackdropSeedCandidates;
+  if (candidates.isEmpty) return '';
+  return _hexOf(
+    candidates[theme.pageBackdropAccentIndex.clamp(0, candidates.length - 1)],
+  );
+}
+
+/// CLI 写法 → 候选序号（0 起）：`#RRGGBB`（大小写不限）对上一个当前候选，或 1..N 的序号。
+/// 没有候选抛 [StateError]（409），写法不合法抛 [ArgumentError]（400）。
+int parsePageBackdropAccentCandidate(ThemeNotifier theme, String raw) {
+  final List<Color> candidates = theme.pageBackdropSeedCandidates;
+  if (candidates.isEmpty) {
+    throw StateError('当前没有取色候选：先把背景设成 custom 并导入图片、打开「从图片取色」');
+  }
+  final String value = raw.trim();
+  final int? ordinal = int.tryParse(value);
+  if (ordinal != null) {
+    if (ordinal < 1 || ordinal > candidates.length) {
+      throw ArgumentError('候选序号超出范围：1..${candidates.length}');
+    }
+    return ordinal - 1;
+  }
+  final int index = candidates.indexWhere(
+    (Color c) => _hexOf(c) == value.toUpperCase(),
+  );
+  if (index < 0) {
+    throw ArgumentError(
+      '「$raw」不是当前候选色，可选：'
+      '${candidates.map(_hexOf).join(' / ')}，或序号 1..${candidates.length}',
+    );
+  }
+  return index;
+}
+
 String _presetLabel(PageBackdropPreset preset) => switch (preset) {
   PageBackdropPreset.plain => t.page_backdrop_preset_plain,
   PageBackdropPreset.confetti => t.page_backdrop_preset_confetti,
@@ -705,6 +839,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
   /// 本选择器的格子：全局选择器是全部预设；模块 / 页面选择器先是「跟随全局 / 跟随模块」
   /// 再是全部预设。
   List<_PresetChoice> _choices() {
+    final ThemeNotifier theme = settingsContext.appModel.themeNotifier;
     final PageBackdropSettings global = pageBackdropSettings.value;
     final PageBackdropTier? layer = this.layer;
     if (layer == null) {
@@ -714,9 +849,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
             preset: preset,
             label: _presetLabel(preset),
             preview: global.copyWith(preset: preset),
-            needsImage:
-                preset == PageBackdropPreset.custom &&
-                global.landscapeImagePath == null,
+            needsImage: pageBackdropPresetNeedsImage(theme, null, preset),
             selected: global.preset == preset,
           ),
       ];
@@ -743,9 +876,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
               portraitImagePath: override?.portraitImagePath,
             ),
           ),
-          needsImage:
-              preset == PageBackdropPreset.custom &&
-              override?.landscapeImagePath == null,
+          needsImage: pageBackdropPresetNeedsImage(theme, layer, preset),
           selected: override?.preset == preset,
         ),
     ];
@@ -762,11 +893,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
       );
       return;
     }
-    if (layer != null) {
-      await layer.setPreset(theme, choice.preset);
-    } else if (choice.preset case final PageBackdropPreset preset) {
-      await theme.setPageBackdropPreset(preset);
-    }
+    await applyPageBackdropPreset(theme, layer, choice.preset);
     settingsContext.refresh();
   }
 }
