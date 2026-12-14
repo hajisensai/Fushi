@@ -204,12 +204,7 @@ List<String> sourceLookupStripGraphemes(String text) =>
 ) {
   final List<String> capped = sourceLookupStripGraphemes(text);
   if (graphemeIndex < 0 || graphemeIndex >= capped.length) return null;
-  int start = graphemeIndex;
-  if (isLatinWordGrapheme(capped[start])) {
-    while (start > 0 && isLatinWordGrapheme(capped[start - 1])) {
-      start--;
-    }
-  }
+  final int start = latinGraphemeWordStart(capped, graphemeIndex);
   return (suffix: capped.skip(start).join(), start: start);
 }
 

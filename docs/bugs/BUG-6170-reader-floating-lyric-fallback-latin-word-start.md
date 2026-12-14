@@ -7,5 +7,7 @@
 - **[x] ① 已修复**（2b449dd0806）— 回落路由改用 `lookupWordAtIndex(text, index)`，与覆盖窗同一把取词。
 - **[x] ② 已加自动化测试** — `fushi/test/lookup/floating_lyric_global_lookup_guard_test.dart`（回落段必须调 `lookupWordAtIndex`、不得直调
   日语分词器）。
-- **备注**：Galgame Hook 台词浮窗点词（`gal_hook_text_overlay_controller.dart:2547`）同样直调日语分词器，但该功能按
-  `docs/agent/galgame-hooking.md` 是日语游戏制卡专用，未改。
+- **备注**：同类的另一处是 Galgame Hook 台词浮窗点词（`gal_hook_text_overlay_controller.dart` 的 `_onLookupText`）也直调日语分词器；
+  复审时一并改走 `lookupWordAtIndex`（日文台词逐字节等价，只有台词里的拉丁词——片名、英文词、罗马字——改为从词首起查），
+  并由 `fushi/test/lookup/latin_word_start_single_source_guard_test.dart` 守住：`lib/` 里只有 `latin_word_lookup.dart` 可以直调
+  `JapaneseLanguage.instance.wordFromIndex`。

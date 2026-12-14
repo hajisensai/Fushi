@@ -8,9 +8,12 @@
 - **[x] ① 已修复**（2b449dd0806）— 四处统一加一步：后半截是英语缩合 / 所有格的固定写法（s t d m re ve ll，大小写不敏感）、撇号两侧都是
   词内字母时，起点再退到撇号前那个词的词首（可连退：shouldn’t’ve）。法语 / 意大利语省音的后半截是实词，不在表里，行为不变。
   阅读器版跨相邻文本节点（漫画 OCR 每个字格一个节点，DON’T 点 T 从 D 起查）。Dart 两处共用 `backOverContractionTails`。
+  复审补齐同类：源文本条（剪贴板面板 / 应用外覆盖窗，`clipboard_lookup_text_panel.dart` 的 `sourceLookupSuffixAt`）手抄了一份词首回退、
+  漏了本条规则；字位簇下标的两处（它与视频字幕）改为共用 `latinGraphemeWordStart`，不再各写回退循环。
 - **[x] ② 已加自动化测试** — `fushi/test/lookup/phrase_lookup_whitespace_bridge_bug1773_test.js` 的 `runContractionSuite`（popup + 阅读器
   真执行，含漫画逐字节点与 l’homme / dell’arte 负例）、`fushi/test/lookup/latin_word_lookup_test.dart`、
-  `fushi/test/media/video/subtitle_lookup_term_test.dart`。
+  `fushi/test/media/video/subtitle_lookup_term_test.dart`、`fushi/test/widgets/source_lookup_suffix_test.dart`；
+  `fushi/test/lookup/latin_word_start_single_source_guard_test.dart` 守住「`lib/` 里不再手抄 `isLatinWordGrapheme` 回退循环」。
 - **备注**：引擎侧弯 / 直撇号四格（文本 × 词典写法）本来就通（BUG-2056 的撇号归一），本条只修取词起点。
   2026-12-15 真 app 复测通过（Windows 离屏集成 runner，`fushi/integration_test/en_lookup_normalize_verify_itest.dart`，焦点驱动；
   测试词典刻意含字母词条 t / s / re / l）：paginated / continuous / vn 三模式里点 `don’t` 的 t → 扫描串 `don’t know.`、

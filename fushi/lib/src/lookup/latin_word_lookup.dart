@@ -77,6 +77,23 @@ int backOverContractionTails(
   return result;
 }
 
+/// 逐字（字位簇）切开的整句 [graphemes] 里点第 [index] 个字时的查词起点：拉丁单词字符
+/// 回退到词首（含英语缩合形后半截，见 [backOverContractionTails]），其余脚本起点就是
+/// [index] 本身。
+///
+/// 视频字幕点词（`subtitleTranscriptLookupSpan`）与源文本条点字（`sourceLookupSuffixAt`）
+/// 共用这一份——它们曾各自手抄「回退到词首」的循环，BUG-6169 只补进了其中一份，
+/// 剪贴板 / 应用外源文本条点 don’t 的 t 仍查 "t …"。按 UTF-16 下标取词的
+/// [latinWordRangeAt] 是同一规则的码元版。
+int latinGraphemeWordStart(List<String> graphemes, int index) {
+  if (!isLatinWordGrapheme(graphemes[index])) return index;
+  int start = index;
+  while (start > 0 && isLatinWordGrapheme(graphemes[start - 1])) {
+    start--;
+  }
+  return backOverContractionTails(graphemes, start, isLatinWordGrapheme);
+}
+
 /// [index]（UTF-16 下标）所在拉丁单词的 `[start, end)`；被点的不是拉丁单词字符时
 /// 返回 null。
 ({int start, int end})? latinWordRangeAt(String text, int index) {
