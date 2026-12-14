@@ -25,7 +25,7 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/tts/tts_reject_split.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show buildFfmpegAtempoFilter, retempoAudioFileViaFfmpeg;
-import 'package:material_ui/material_ui.dart' show immutable;
+import 'package:material_ui/material_ui.dart' show immutable, visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -342,8 +342,21 @@ String wordAudioTtsText({
 bool _hasAlternateSlash(String text) =>
     text.contains('/') || text.contains('／');
 
-/// 系统语音的固定输出文件名（沿用既有行为）。
-const String kSystemTtsTermAudioFileName = 'tts_term_audio.wav';
+/// 兜底产物（系统语音 / 预设）复制到调用方目录时的文件名前缀：
+/// `tts_term_<缓存键前 16 位>.<扩展名>`，同词同声音同名、不同词互不覆盖。
+const String kTtsTermAudioFilePrefix = 'tts_term_';
+
+/// 系统语音兜底在共用 [TtsAudioCache] 里的音色身份。系统声音随设备而变，身份里带
+/// 平台名；语言决定系统挑哪个声音，也进身份（同一个词按英语 / 日语念是两段音频）。
+@visibleForTesting
+Map<String, Object?> systemTtsFallbackAudioIdentity({
+  required String? languageTag,
+  String? platform,
+}) => <String, Object?>{
+  'provider': 'system_word_fallback',
+  'language': languageTag ?? '',
+  'platform': platform ?? Platform.operatingSystem,
+};
 
 /// 系统语音合成函数的形状（生产 = `TtsChannel.ttsToFile`）：成功返回写出的路径，
 /// 失败抛 [SystemTtsFailure]。
@@ -375,7 +388,10 @@ Future<String?> _ffmpegRetempo({
 
 /// 兜底链第 3 步：按 [choice] 合成 [text] 的单词音频。
 ///
-/// - 系统语音：`systemTts(text, <outputDir>/tts_term_audio.wav, languageTag)`，
+/// - 系统语音：经全应用共用的 [TtsAudioCache]（键 = [systemTtsFallbackAudioIdentity]
+///   + 文字）调 `systemTts(text, <缓存的 .part 临时文件>, languageTag)`，产物与预设
+///   一样复制成 [outputDir] 下按缓存键命名的文件——不同词、并发合成、上一段还在播放
+///   时合成下一段都互不覆盖（旧实现每次写同一个 `tts_term_audio.wav`，BUG-6180）。
 ///   [languageTag] 是要念的语言（[resolveSystemTtsLanguageTag] 的结果，null =
 ///   引擎默认语言）。失败抛带原因的 [WordAudioUnavailable]（cause 是
 ///   [SystemTtsFailure]），不再静默返回 null（BUG-3669）。
@@ -421,19 +437,72 @@ Future<File?> synthesizeMiningTtsFallback({
       '${audioFormat.extension}',
     ),
   );
-  // 预设产物按缓存键命名（同名 = 同词同音色），已变速过的直接复用；系统语音沿用
-  // 固定文件名、每次内容都不同，必须重做。
-  if (p.basename(source.path) != kSystemTtsTermAudioFileName &&
-      await out.exists() &&
-      await out.length() > 0) {
-    return out;
-  }
-  final String? written = await retempo(
-    inputPath: source.path,
-    outputPath: out.path,
-    tempo: tempo,
+  // 产物按缓存键命名（同名 = 同词同声音），已变速过的直接复用；同一份变速产物
+  // 并发请求时只做一次（两路 ffmpeg 同写一个文件会互相截断）。
+  return _onceByPath(out.path, () async {
+    if (await out.exists() && await out.length() > 0) return out;
+    final String? written = await retempo(
+      inputPath: source.path,
+      outputPath: out.path,
+      tempo: tempo,
+    );
+    return written == null ? source : File(written);
+  });
+}
+
+/// 同一个产物路径正在生成时，后到的请求等同一个 Future（并发查同一个词 / 连点 ♪）。
+final Map<String, Future<File>> _inFlightOutputs = <String, Future<File>>{};
+
+Future<File> _onceByPath(String path, Future<File> Function() produce) {
+  final Future<File>? running = _inFlightOutputs[path];
+  if (running != null) return running;
+  final Future<File> started = produce();
+  _inFlightOutputs[path] = started;
+  started.whenComplete(() => _inFlightOutputs.remove(path)).ignore();
+  return started;
+}
+
+/// 把缓存里的 [audio] 复制成 [outputDir] 下按 [key] 命名、带真实扩展名的文件。
+///
+/// 缓存文件是 `<key>.audio`（无可用扩展名，且会被淘汰），Anki 按扩展名推断 MIME，
+/// 所以复制一份出来。同名文件已在且大小一致就直接复用——它可能正被播放器打开，
+/// 不能覆盖（Windows 上写一个被打开的文件会失败）。新文件先写到独占的临时名再改名
+/// 发布，读者永远看不到写了一半的文件。
+Future<File> _publishCachedCopy({
+  required String key,
+  required TtsCachedAudio audio,
+  required Directory outputDir,
+}) {
+  final File out = File(
+    p.join(
+      outputDir.path,
+      '$kTtsTermAudioFilePrefix${key.substring(0, 16)}.'
+      '${audio.format.extension}',
+    ),
   );
-  return written == null ? source : File(written);
+  return _onceByPath(out.path, () async {
+    await outputDir.create(recursive: true);
+    final File cached = File(audio.path);
+    final int size = await cached.length();
+    if (await out.exists() && await out.length() == size) return out;
+    final File part = File(
+      '${out.path}.${DateTime.now().microsecondsSinceEpoch}.part',
+    );
+    try {
+      await cached.copy(part.path);
+      if (await out.exists()) await out.delete();
+      await part.rename(out.path);
+    } finally {
+      if (await part.exists()) {
+        try {
+          await part.delete();
+        } on FileSystemException {
+          // 临时区按 StorageLifecycle.cache 清理，残留不影响正确性。
+        }
+      }
+    }
+    return out;
+  });
 }
 
 Future<File?> _synthesizeAtSourceSpeed({
@@ -453,26 +522,13 @@ Future<File?> _synthesizeAtSourceSpeed({
     case MiningTtsFallbackKind.none:
       return null;
     case MiningTtsFallbackKind.system:
-      final String written;
-      try {
-        written = await systemTts(
-          text,
-          p.join(outputDir.path, kSystemTtsTermAudioFileName),
-          languageTag,
-        );
-      } on SystemTtsFailure catch (failure) {
-        throw WordAudioUnavailable(
-          systemTtsFailureText(failure),
-          cause: failure,
-        );
-      }
-      final File file = File(written);
-      if (file.existsSync()) return file;
-      final SystemTtsFailure missing = SystemTtsFailure(
-        SystemTtsFailureReason.synthesisFailed,
+      return _synthesizeWithSystemVoice(
+        text: text,
         languageTag: languageTag,
+        outputDir: outputDir,
+        systemTts: systemTts,
+        source: voices(),
       );
-      throw WordAudioUnavailable(systemTtsFailureText(missing), cause: missing);
     case MiningTtsFallbackKind.preset:
       return _synthesizeWithPreset(
         text: text,
@@ -481,6 +537,67 @@ Future<File?> _synthesizeAtSourceSpeed({
         source: voices(),
       );
   }
+}
+
+Future<File> _synthesizeWithSystemVoice({
+  required String text,
+  required String? languageTag,
+  required Directory outputDir,
+  required SystemTtsToFile systemTts,
+  required MiningTtsVoiceSource source,
+}) async {
+  final TtsAudioCache cache = await source.cache();
+  final String key = TtsAudioCache.keyFor(
+    systemTtsFallbackAudioIdentity(languageTag: languageTag),
+    text,
+  );
+  // 同一个词并发请求（连点 ♪、弹窗与制卡同时要）只合成一次：缓存本身不合并在途
+  // 合成，两路系统语音各占一个工作进程既慢又多余。
+  return _onceByPath(
+    'system:$key|${outputDir.path}',
+    () => _obtainSystemVoice(
+      cache: cache,
+      key: key,
+      text: text,
+      languageTag: languageTag,
+      outputDir: outputDir,
+      systemTts: systemTts,
+    ),
+  );
+}
+
+Future<File> _obtainSystemVoice({
+  required TtsAudioCache cache,
+  required String key,
+  required String text,
+  required String? languageTag,
+  required Directory outputDir,
+  required SystemTtsToFile systemTts,
+}) async {
+  final TtsCachedAudio audio;
+  try {
+    audio = await cache.obtain(key, (String partPath) async {
+      final String written = await systemTts(text, partPath, languageTag);
+      // 桌面实现可能写到别处（返回实际路径）：挪回缓存给的临时文件，由缓存校验发布。
+      if (written != partPath) await File(written).rename(partPath);
+      return const TtsResult(format: TtsAudioFormat.wav);
+    });
+  } on SystemTtsFailure catch (failure) {
+    throw WordAudioUnavailable(systemTtsFailureText(failure), cause: failure);
+  } on Object catch (error) {
+    // 说成功却没写出文件 / 写出的不是能播的音频（缓存校验不过）：按合成失败上报。
+    final SystemTtsFailure missing = SystemTtsFailure(
+      SystemTtsFailureReason.synthesisFailed,
+      languageTag: languageTag,
+    );
+    throw WordAudioUnavailable(
+      systemTtsFailureText(missing),
+      cause: error is FileSystemException || error is TtsFailure
+          ? missing
+          : error,
+    );
+  }
+  return _publishCachedCopy(key: key, audio: audio, outputDir: outputDir);
 }
 
 Future<File> _synthesizeWithPreset({
@@ -525,20 +642,11 @@ Future<File> _synthesizeWithPreset({
         cancel: TtsCancelToken(),
       ),
     );
-    // 缓存文件是 `<key>.audio`（无可用扩展名，且会被淘汰），Anki 按扩展名推断 MIME：
-    // 复制一份带真实扩展名的出来。文件名按缓存键取，不同词 / 音色互不覆盖。
-    await outputDir.create(recursive: true);
-    final File cached = File(audio.path);
-    final File out = File(
-      p.join(
-        outputDir.path,
-        'tts_term_${key.substring(0, 16)}.${audio.format.extension}',
-      ),
+    return await _publishCachedCopy(
+      key: key,
+      audio: audio,
+      outputDir: outputDir,
     );
-    if (await out.exists() && await out.length() == await cached.length()) {
-      return out;
-    }
-    return await cached.copy(out.path);
   } on WordAudioUnavailable {
     rethrow;
   } on TtsFailure catch (failure) {
