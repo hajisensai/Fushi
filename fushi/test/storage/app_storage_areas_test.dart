@@ -295,6 +295,7 @@ void main() {
       'sync-data': (StorageCategoryId.database, StorageEntryDeletability.no),
       'backups': (StorageCategoryId.database, StorageEntryDeletability.no),
       'gpu_runtime': (StorageCategoryId.models, StorageEntryDeletability.no),
+      'external_tools': (StorageCategoryId.models, StorageEntryDeletability.no),
       'asr_models': (StorageCategoryId.models, StorageEntryDeletability.no),
       'asr_runtimes': (StorageCategoryId.models, StorageEntryDeletability.no),
       'manga_upscale_models': (

@@ -71,6 +71,8 @@ import 'package:fushi/src/srs/srs_memory_probe.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/utils/archive/archive_passwords.dart'
     show ArchivePasswords;
+import 'package:fushi_engine/utils/archive/seven_zip_tool.dart'
+    show SevenZipProvisioning;
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
 import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
 import 'package:fushi/src/stats/wrapped/year_wrapped_handoff.dart';
@@ -221,6 +223,7 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart'
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi/src/media/import/android_open_with.dart';
 import 'package:fushi/src/media/import/archive_password_prompt.dart';
+import 'package:fushi/src/media/import/seven_zip_provisioner.dart';
 import 'package:fushi/src/media/import/external_book.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart'
     show DuplicateChoice;
@@ -1529,6 +1532,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     FushiToast.navigatorKey = ref.read(appProvider).navigatorKey;
     // 加密归档（zip / 7z / rar）导入的口令来源：所有走归档解包的导入入口共用。
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
+      ref.read(appProvider).navigatorKey,
+    );
+    // 解 RAR 时本机没有可用的 7-Zip：问用户后下载一份钉死版本（桌面三端）。
+    SevenZipProvisioning.provider = AppSevenZipProvisioner.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
     installAnkiVideoTemplateFallbackNotice(

@@ -299,6 +299,18 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 按需下载的外部命令行工具 `<support>/external_tools/<工具>/<版本>`（现在只有解 RAR 用的
+  /// 7-Zip，`seven_zip_provisioner.dart`）：能重新下载；解包进行中可执行文件被子进程占着，
+  /// 区域级不放开删除。
+  externalTools(
+    id: 'external_tools',
+    root: StorageRootId.support,
+    relativePath: 'external_tools',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 语音识别模型 `<support>/asr_models/<模型包 id>`。目录由上游 `fushi_subtitles` 的
   /// `AsrModelStore` 派生（本仓只登记名字）；转写进行中模型被进程占着，删除走设置里
   /// 模型管理自己的入口，存储页不放开。
