@@ -247,11 +247,11 @@ void main() {
       }
     }
 
-    test('第二遍 100 句一块回空正文截断：拆半重问到装得下，按序标全，滚动上下文接得上', () async {
+    test('第二遍 100 句一块回空正文截断：缩块重问到装得下，按序标全，滚动上下文接得上', () async {
       final ({TtsCast cast, List<List<int>> leaves, List<String> users}) r =
           await run(maxLines: 30);
       expectAllLabelled(r.cast);
-      // 100 → 50 → 25：叶子块按原顺序首尾相接，覆盖整章。
+      // 100 → 50 → 25 之后一路 25 句一块：按原顺序首尾相接，覆盖整章。
       expect(r.leaves.length, greaterThan(1));
       expect(r.leaves.every((List<int> l) => l.length <= 30), isTrue);
       expect(r.leaves.expand((List<int> l) => l).toList(), <int>[
@@ -272,14 +272,166 @@ void main() {
       }
     });
 
-    test('截断的前半截不拿来补救，同样拆块重问', () async {
-      final ({TtsCast cast, List<List<int>> leaves, List<String> users}) r =
-          await run(maxLines: 30, cut: '[{"i":1,"s":"B"},{"i":2,');
-      expectAllLabelled(r.cast);
-      expect(r.cast.roster.keys, isNot(contains('B')));
+    test('缩过的块大小沿用到后面的块：不再每块先整块撞一次上限', () async {
+      int truncations = 0;
+      final List<int> sizes = <int>[];
+      final TtsCast cast = TtsCast();
+      await runTtsCastPasses(
+        cast: cast,
+        bySection: <int, List<TtsPlanSentence>>{9: book},
+        todo: const <int>[9],
+        substitutions: const <CastTextSubstitution>[],
+        ask: (String system, String user) async {
+          if (system.startsWith('You build the cast list')) {
+            return (text: '[{"op":"add","name":"A"}]', truncated: false);
+          }
+          final List<int> lines = labelled(user);
+          sizes.add(lines.length);
+          if (lines.length > 30) {
+            truncations++;
+            return (text: '', truncated: true);
+          }
+          return (
+            text: jsonEncode(<Object?>[
+              for (int k = 0; k < lines.length; k++)
+                if (lines[k].isOdd) <String, Object?>{'i': k + 1, 's': 'A'},
+            ]),
+            truncated: false,
+          );
+        },
+        save: () async {},
+        onProgress: (int done, int total) {},
+        isCancelled: () => false,
+      );
+      expectAllLabelled(cast);
+      // 只有开头的 100 句、50 句两次撞了上限，之后都是 25 句一块。
+      expect(truncations, 2);
+      expect(sizes, <int>[100, 50, 25, 25, 25, 25]);
     });
 
-    test('第一遍截断也拆半：后一半看得到前一半刚登记的角色', () async {
+    test('截断的前半截：答到的行收下，从下一行接着问，没答到的不记成旁白 / 不明', () async {
+      final List<List<int>> asked = <List<int>>[];
+      final List<String> users = <String>[];
+      final TtsCast cast = TtsCast();
+      await runTtsCastPasses(
+        cast: cast,
+        bySection: <int, List<TtsPlanSentence>>{9: book},
+        todo: const <int>[9],
+        substitutions: const <CastTextSubstitution>[],
+        ask: (String system, String user) async {
+          if (system.startsWith('You build the cast list')) {
+            return (text: '[{"op":"add","name":"A"}]', truncated: false);
+          }
+          final List<int> lines = labelled(user);
+          asked.add(lines);
+          users.add(user);
+          final List<Map<String, Object?>> entries = <Map<String, Object?>>[
+            for (int k = 0; k < lines.length; k++)
+              if (lines[k].isOdd) <String, Object?>{'i': k + 1, 's': 'A'},
+          ];
+          if (asked.length > 1) {
+            return (text: jsonEncode(entries), truncated: false);
+          }
+          // 第一次：写到第 40 行（块内编号）的那一条就撞了上限，下一条只有半截。
+          final List<Map<String, Object?>> head = entries
+              .where((Map<String, Object?> e) => (e['i']! as int) <= 40)
+              .toList();
+          final String whole = jsonEncode(head);
+          return (
+            text: '${whole.substring(0, whole.length - 1)},{"i":42,"s":',
+            truncated: true,
+          );
+        },
+        save: () async {},
+        onProgress: (int done, int total) {},
+        isCancelled: () => false,
+      );
+      expectAllLabelled(cast);
+      // 第一块 100 句答到第 40 行；第二问从第 41 句（下标 40）起，不重问前 40 句。
+      expect(asked.first, <int>[for (int i = 0; i < 100; i++) i]);
+      expect(asked[1].first, 40);
+      expect(asked.expand((List<int> l) => l).skip(100).toList(), <int>[
+        for (int i = 40; i < 100; i++) i,
+      ]);
+      expect(
+        section(users[1], '[already attributed, just before]'),
+        contains('A: ${book[39].text}'),
+      );
+      expect(
+        section(users[1], '[context before]'),
+        contains('context: ${book[39].text}'),
+      );
+    });
+
+    test('数组停在半个元素上（没被截断）：同样从答到的下一行接着问', () async {
+      final List<List<int>> asked = <List<int>>[];
+      final TtsCast cast = TtsCast();
+      await runTtsCastPasses(
+        cast: cast,
+        bySection: <int, List<TtsPlanSentence>>{9: book},
+        todo: const <int>[9],
+        substitutions: const <CastTextSubstitution>[],
+        ask: (String system, String user) async {
+          if (system.startsWith('You build the cast list')) {
+            return (text: '[{"op":"add","name":"A"}]', truncated: false);
+          }
+          final List<int> lines = labelled(user);
+          asked.add(lines);
+          if (asked.length == 1) {
+            return (
+              text:
+                  '[{"i":2,"s":"A"},{"i":4,"s":"A"},{"i":6,s:"A"},{"i":8,"s":"A"}]',
+              truncated: false,
+            );
+          }
+          return (
+            text: jsonEncode(<Object?>[
+              for (int k = 0; k < lines.length; k++)
+                if (lines[k].isOdd) <String, Object?>{'i': k + 1, 's': 'A'},
+            ]),
+            truncated: false,
+          );
+        },
+        save: () async {},
+        onProgress: (int done, int total) {},
+        isCancelled: () => false,
+      );
+      expectAllLabelled(cast);
+      expect(asked[1].first, 4);
+      // 没被截断：块大小不缩，剩下的 96 句一块问完。
+      expect(asked[1], hasLength(96));
+    });
+
+    test('只是少了 ]、又没被截断：按答完算，不多问一次（BUG-5466）', () async {
+      final List<List<int>> asked = <List<int>>[];
+      final TtsCast cast = TtsCast();
+      await runTtsCastPasses(
+        cast: cast,
+        bySection: <int, List<TtsPlanSentence>>{9: book},
+        todo: const <int>[9],
+        substitutions: const <CastTextSubstitution>[],
+        ask: (String system, String user) async {
+          if (system.startsWith('You build the cast list')) {
+            return (text: '[{"op":"add","name":"A"}', truncated: false);
+          }
+          final List<int> lines = labelled(user);
+          asked.add(lines);
+          final String whole = jsonEncode(<Object?>[
+            for (int k = 0; k < lines.length; k++)
+              if (lines[k].isOdd) <String, Object?>{'i': k + 1, 's': 'A'},
+          ]);
+          return (text: whole.substring(0, whole.length - 1), truncated: false);
+        },
+        save: () async {},
+        onProgress: (int done, int total) {},
+        isCancelled: () => false,
+      );
+      expectAllLabelled(cast);
+      expect(asked, hasLength(1));
+      expect(cast.roster.keys, contains('A'));
+    });
+
+    test('第一遍截断也缩块：收下已完整的操作，重问时看得到刚登记的角色', () async {
       final List<String> rosterUsers = <String>[];
       final TtsCast cast = TtsCast();
       await runTtsCastPasses(
@@ -291,10 +443,14 @@ void main() {
           if (!system.startsWith('You build the cast list')) {
             return (text: '[]', truncated: false);
           }
-          if (section(user, '[passage]').length > 60) {
-            return (text: '', truncated: true);
-          }
           rosterUsers.add(user);
+          if (section(user, '[passage]').length > 60) {
+            // 写完一条操作、第二条写到一半撞了上限。
+            return (
+              text: '[{"op":"add","name":"R0"},{"op":"add","name":"R',
+              truncated: true,
+            );
+          }
           return (
             text: '[{"op":"add","name":"R${rosterUsers.length}"}]',
             truncated: false,
@@ -304,21 +460,23 @@ void main() {
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
-      expect(rosterUsers, hasLength(2));
-      expect(cast.roster.keys, containsAll(<String>['R1', 'R2']));
-      expect(
-        section(rosterUsers[0], '[passage]').length +
-            section(rosterUsers[1], '[passage]').length,
-        100,
-      );
+      // 100 句撞上限 → 50 句、50 句。
+      expect(rosterUsers, hasLength(3));
+      expect(cast.roster.keys, containsAll(<String>['R0', 'R2', 'R3']));
+      expect(section(rosterUsers[1], '[passage]').length, 50);
+      expect(section(rosterUsers[2], '[passage]').length, 50);
       expect(
         section(rosterUsers[1], '[current cast list]').join('\n'),
-        contains('R1'),
+        contains('R0'),
+      );
+      expect(
+        section(rosterUsers[2], '[current cast list]').join('\n'),
+        contains('R2'),
       );
       expect(cast.annotatedSections, <int>{9});
     });
 
-    test('拆到下限仍截断：报 output_limit，不并入半成品', () async {
+    test('缩到下限仍截断：报 output_limit，不并入半成品', () async {
       Object? error;
       final TtsCast cast = TtsCast();
       try {
@@ -351,7 +509,7 @@ void main() {
       expect(cast.annotatedSections, isEmpty);
     });
 
-    test('第一遍拆到下限仍截断：报 output_limit（roster），带上截断的前半截', () async {
+    test('第一遍缩到下限仍截断：报 output_limit（roster），带上截断的前半截', () async {
       await expectLater(
         run(maxRoster: 0, cut: '[{"op":'),
         throwsA(
@@ -376,46 +534,119 @@ void main() {
     });
   });
 
-  group('splitTtsCastChunk', () {
-    test('按字数对半拆，上下文取自原块前后文与另一半，台词标记跟着走', () {
-      final List<TtsPlanSentence> all = <TtsPlanSentence>[
-        for (int i = 0; i < 20; i++)
-          _s(1, i * 10, i.isOdd ? '「${i + 10}」' : '文${i + 10}。'),
-      ];
-      final TtsCastChunk chunk = chunkTtsCastSection(
-        all.sublist(0, 16),
-        maxSentences: 12,
-      ).first;
-      final (TtsCastChunk head, TtsCastChunk tail) = splitTtsCastChunk(chunk)!;
-      expect(<TtsPlanSentence>[
-        ...head.sentences,
-        ...tail.sentences,
-      ], chunk.sentences);
-      expect(head.sentences.length, 6);
-      expect(head.before, chunk.before);
-      expect(head.after, all.sublist(6, 6 + kTtsCastContextSentences));
-      expect(tail.before, all.sublist(6 - kTtsCastContextSentences, 6));
-      expect(tail.after, chunk.after);
-      expect(<bool>[...head.dialogue, ...tail.dialogue], chunk.dialogue);
+  group('回复数组的收尾方式', () {
+    final TtsCastSpeakerIndex speakers = TtsCastSpeakerIndex(
+      const <TtsCastCharacter>[TtsCastCharacter(name: 'A')],
+    );
 
-      final (TtsCastChunk rHead, TtsCastChunk rTail) = splitTtsCastChunk(
-        chunk,
-        contextSentences: 0,
-      )!;
-      expect(rHead.before, isEmpty);
-      expect(rHead.after, isEmpty);
-      expect(rTail.before, isEmpty);
-      expect(rTail.after, isEmpty);
+    test('闭合 / 只少 ] / 停在半个元素上', () {
       expect(
-        splitTtsCastChunk(
-          TtsCastChunk(
-            sentences: all.sublist(0, 1),
-            before: const <TtsPlanSentence>[],
-            after: const <TtsPlanSentence>[],
-          ),
+        parseTtsCastReply('[{"i":1,"s":"A"}]', 9, speakers: speakers)!.end,
+        TtsCastReplyEnd.closed,
+      );
+      expect(
+        parseTtsCastReply('[{"i":1,"s":"A"},\n', 9, speakers: speakers)!.end,
+        TtsCastReplyEnd.unterminated,
+      );
+      expect(
+        parseTtsCastReply(
+          '[{"i":1,"s":"A"},{"i":2,"s":',
+          9,
+          speakers: speakers,
+        )!.end,
+        TtsCastReplyEnd.cut,
+      );
+      // 闭合了但中间有坏元素：坏元素之后的没读到，不算写完。
+      expect(
+        parseTtsRosterReply(
+          '[{"op":"add","name":"A"},{"op":"add",name:"B"}]',
+        )!.end,
+        TtsCastReplyEnd.cut,
+      );
+      expect(
+        parseTtsRosterReply('[{"op":"add","name":"A"}')!.end,
+        TtsCastReplyEnd.unterminated,
+      );
+    });
+
+    test('covered：编号一路递增的那一段的最后一个编号，回头之后的不算', () {
+      TtsCastParseResult parse(String reply) =>
+          parseTtsCastReply(reply, 9, speakers: speakers)!;
+      expect(parse('[{"i":2,"s":"A"},{"i":5,"s":"A"}]').covered, 5);
+      expect(
+        parse('[{"i":5,"s":"A"},{"i":3,"s":"A"},{"i":9,"s":"A"}]').covered,
+        5,
+      );
+      // 越界 / 没有编号的元素不参与。
+      expect(parse('[{"i":2,"s":"A"},{"i":40,"s":"A"},{"s":"A"}]').covered, 2);
+    });
+
+    test('思考途中被截断（<think> 没闭合）：思考里复述的示例数组不当回复', () {
+      expect(
+        parseTtsRosterReply(
+          '<think>The example is [{"op":"add","name":"エミリア"}] so I',
         ),
         isNull,
       );
+      expect(
+        parseTtsRosterReply(
+          '<think>hm [{"op":"add","name":"X"}]</think>[{"op":"add","name":"A"}]',
+        )!.ops.single.name,
+        'A',
+      );
+    });
+  });
+
+  group('ttsCastChunkAt / TtsCastWindow', () {
+    final List<TtsPlanSentence> all = <TtsPlanSentence>[
+      for (int i = 0; i < 20; i++)
+        _s(1, i * 10, i.isOdd ? '「${i + 10}」' : '文${i + 10}。'),
+    ];
+    final List<bool> flags = ttsCastDialogueFlags(all);
+
+    test('从任意一句起切块：上下文取自前后文，台词标记跟着走', () {
+      final TtsCastChunk chunk = ttsCastChunkAt(
+        all,
+        flags,
+        6,
+        window: const TtsCastWindow(maxSentences: 5, maxChars: 1000),
+      );
+      expect(chunk.sentences, all.sublist(6, 11));
+      expect(chunk.before, all.sublist(6 - kTtsCastContextSentences, 6));
+      expect(chunk.after, all.sublist(11, 11 + kTtsCastContextSentences));
+      expect(chunk.dialogue, flags.sublist(6, 11));
+      // 与固定大小切块同一口径。
+      expect(
+        chunkTtsCastSection(
+          all,
+          maxSentences: 6,
+        ).map((TtsCastChunk c) => c.sentences.length),
+        <int>[6, 6, 6, 2],
+      );
+    });
+
+    test('收窄到一块的前几句：句数与字数一起缩，至少一句', () {
+      final TtsCastChunk chunk = ttsCastChunkAt(
+        all,
+        flags,
+        0,
+        window: TtsCastWindow.lines,
+      );
+      final TtsCastWindow half = TtsCastWindow.lines.narrowedTo(chunk, 10);
+      expect(half.maxSentences, 10);
+      expect(
+        half.maxChars,
+        all
+            .take(10)
+            .fold<int>(0, (int n, TtsPlanSentence s) => n + s.text.length),
+      );
+      expect(
+        ttsCastChunkAt(all, flags, 0, window: half).sentences,
+        all.sublist(0, 10),
+      );
+      expect(TtsCastWindow.lines.narrowedTo(chunk, 0).maxSentences, 1);
+      // 只会缩，不会放大。
+      expect(half.narrowedTo(chunk, 15).maxSentences, 10);
     });
   });
 

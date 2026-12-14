@@ -44,9 +44,10 @@ class TtsCastAnnotateFailure implements Exception {
   }
 }
 
-/// 拆到 [kTtsCastSplitMinSentences] 句以内的块回复仍被截断：模型（多半是推理模型
-/// 的思考）把整份输出额度用光，块再小也写不出标注（BUG-5469）。界面提示调低推理
-/// 强度；[TtsCastAnnotateFailure.detail] 记哪一遍、哪章、几句。
+/// 块已经缩到 [kTtsCastSplitMinSentences] 句以内，回复仍被截断得一点进展都没有：
+/// 模型（多半是推理模型的思考）把整份输出额度用光，块再小也写不出标注
+/// （BUG-5469）。界面提示调低推理强度；[TtsCastAnnotateFailure.detail] 记哪一遍、
+/// 哪章、几句。
 const String kTtsCastFailureOutputLimit = 'output_limit';
 
 /// 错误日志里原始回复最多留多少字符（台词遍一块的回复约 4k token）。
@@ -58,7 +59,7 @@ typedef TtsCastReply = ({String text, bool truncated});
 
 /// 问一次模型：[system] 系统提示词、[user] 用户提示词。
 /// 调用失败由实现方抛 [TtsCastAnnotateFailure]（`ai_failed`）；输出被截断（含正文
-/// 为空的截断）不是失败，返回 `truncated: true`，由 [runTtsCastPasses] 拆块重问。
+/// 为空的截断）不是失败，返回 `truncated: true`，由 [runTtsCastPasses] 接着问。
 typedef TtsCastAsk = Future<TtsCastReply> Function(String system, String user);
 
 /// 对 [todo]（升序章号）跑两遍标注，结果并进 [cast]：
@@ -66,14 +67,25 @@ typedef TtsCastAsk = Future<TtsCastReply> Function(String system, String user);
 ///    每章并完调一次 [save]；
 /// 2. `lines`：逐章逐块按角色表归属台词，一章标完并入 [cast] 后调一次 [save]。
 ///
-/// 回复不可用（缺 JSON 数组 / 复读 / 非空数组全废）抛 `bad_output`；模型回空数组
-/// `[]` 是合法的「本块没有新角色 / 没有说出口的台词」，不算失败（见
-/// [ttsRosterReplyFailureReason] / [ttsCastReplyFailureReason]）。
+/// **一块的回复没写完**——输出撞上限被截断（[TtsCastReply.truncated]）、模型漏了
+/// 数组末尾的 `]`、某个元素写坏——是同一类事，统一按「模型实际答到了哪儿」处理
+/// （[TtsCastReplyEnd] / [TtsCastParseResult.covered]），已经写完整的元素一律收下，
+/// 只把没答到的部分接着问，不整块作废、也不把没答到的行悄悄记成旁白 / 不明：
+/// - 第二遍的元素带行号：收下答到的那一段，从下一行起切新的一块接着问（滚动上下
+///   文与前文照常接上）；
+/// - 第一遍的操作不带位置：收下已完整的操作（并表幂等），同一段正文缩小一半再问，
+///   模型看到的是并过的角色表，只需要补剩下的；
+/// - 被截断又没法往下走（正文为空 / 一个完整元素都没有；第一遍缩到头仍截断）：
+///   把块缩小一半再问，缩到 [kTtsCastSplitMinSentences] 句仍然如此抛
+///   [kTtsCastFailureOutputLimit]（BUG-5469）；
+/// - 只是少了 `]`、又没被截断：模型已经把话说完，按答完算（BUG-5466）。
+/// 因截断缩小的块大小沿用到这次标注结束（[TtsCastWindow]）：同一个模型后面的块
+/// 多半照样装不下，不再每块先整块撞一次上限。
 ///
-/// 回复被截断（[TtsCastReply.truncated]，正文为空或只有前半截）：把这块按字数拆成
-/// 两半依次重问，递归到 [kTtsCastSplitMinSentences] 句为止，仍截断抛
-/// [kTtsCastFailureOutputLimit]（BUG-5469）。截断的前半截不拿来补救：缺的行会被
-/// 悄悄记成旁白 / 不明。拆块不影响进度计数（按章算）。
+/// 回复不可用（没被截断却找不到 JSON 数组 / 复读 / 非空数组全废）抛 `bad_output`；
+/// 模型回空数组 `[]` 是合法的「本块没有新角色 / 没有说出口的台词」，不算失败（见
+/// [ttsRosterReplyFailureReason] / [ttsCastReplyFailureReason]）。接着问不影响进度
+/// 计数（按章算）。
 ///
 /// [onProgress] = 两遍都完成的章数 / 待标章数；[onPhase] = 当前阶段
 /// （[kTtsCastPhaseRoster] / [kTtsCastPhaseLines]）内完成的章数 / 待标章数。
@@ -98,87 +110,117 @@ Future<void> runTtsCastPasses({
   final String rosterSystem = ttsRosterSystemPrompt(script);
   final String linesSystem = ttsCastLinesSystemPrompt(script);
 
-  /// 截断的块拆半；拆不动（已到下限）抛 [kTtsCastFailureOutputLimit]。
-  (TtsCastChunk, TtsCastChunk) splitTruncated(
+  /// 回复被截断、这块没法往下走：缩一半；已经到下限抛
+  /// [kTtsCastFailureOutputLimit]。
+  TtsCastWindow halved(
+    TtsCastWindow window,
     TtsCastChunk chunk,
     String where,
-    TtsCastReply reply, {
-    required int contextSentences,
-  }) {
-    final (TtsCastChunk, TtsCastChunk)? halves =
-        chunk.sentences.length > kTtsCastSplitMinSentences
-        ? splitTtsCastChunk(chunk, contextSentences: contextSentences)
-        : null;
-    if (halves == null) {
+    TtsCastReply reply,
+  ) {
+    final int n = chunk.sentences.length;
+    if (n <= kTtsCastSplitMinSentences) {
       throw TtsCastAnnotateFailure(
         kTtsCastFailureOutputLimit,
-        '$where: ${chunk.sentences.length} sentences',
+        '$where: $n sentences',
         reply.text.isEmpty ? null : reply.text,
       );
     }
-    return halves;
+    return window.narrowedTo(chunk, (n + 1) ~/ 2);
   }
 
-  /// 第一遍的一块：每次问都用最新角色表（拆开的后一半能看到前一半刚登记的人）。
-  Future<void> rosterChunk(int section, TtsCastChunk chunk) async {
-    if (isCancelled()) throw const TtsCastAnnotateFailure('cancelled');
-    final List<TtsCastCharacter> roster = _orderedRoster(cast);
-    final CastPromptRoster promptRoster = CastPromptRoster(
-      roster: roster,
-      substitutions: substitutions,
-    );
-    final TtsCastReply reply = await ask(
-      rosterSystem,
-      buildTtsRosterUserPrompt(
-        chunk,
-        roster: roster,
-        promptRoster: promptRoster,
-        substitutions: substitutions,
-      ),
-    );
-    if (reply.truncated) {
-      final (TtsCastChunk head, TtsCastChunk tail) = splitTruncated(
-        chunk,
-        'roster, section $section',
-        reply,
-        contextSentences: 0,
-      );
-      await rosterChunk(section, head);
-      await rosterChunk(section, tail);
-      return;
-    }
-    final TtsRosterParseResult? parsed = parseTtsRosterReply(
-      reply.text,
-      promptRoster: promptRoster,
-    );
-    final String? failure = ttsRosterReplyFailureReason(parsed);
-    if (parsed == null || failure != null) {
-      throw TtsCastAnnotateFailure(
-        'bad_output',
-        'roster, section $section: $failure',
-        reply.text,
-      );
-    }
-    applyTtsRosterOps(cast, parsed.ops, section: section);
-  }
-
+  // 第一遍。
+  TtsCastWindow rosterWindow = TtsCastWindow.roster;
   onPhase?.call(kTtsCastPhaseRoster, 0, todo.length);
   for (int done = 0; done < todo.length; done++) {
     final int section = todo[done];
+    final List<TtsPlanSentence> sentences = bySection[section]!;
+    final List<bool> flags = ttsCastDialogueFlags(sentences);
+    final String where = 'roster, section $section';
     // 这一章的叙述者由这一遍重新登记（重标时不留上一次的）。
     cast.clearNarrators(section);
-    for (final TtsCastChunk chunk in chunkTtsRosterSection(
-      bySection[section]!,
-    )) {
-      await rosterChunk(section, chunk);
+    // 只对当前这段正文生效的缩小（回复写坏、不是截断）：不带到后面的块。
+    TtsCastWindow? retry;
+    for (int pos = 0; pos < sentences.length;) {
+      if (isCancelled()) throw const TtsCastAnnotateFailure('cancelled');
+      final TtsCastWindow window = retry ?? rosterWindow;
+      final TtsCastChunk chunk = ttsCastChunkAt(
+        sentences,
+        flags,
+        pos,
+        window: window,
+        contextSentences: 0,
+      );
+      // 每次问都用最新角色表（缩小重问时看得到刚登记的人）。
+      final List<TtsCastCharacter> roster = _orderedRoster(cast);
+      final CastPromptRoster promptRoster = CastPromptRoster(
+        roster: roster,
+        substitutions: substitutions,
+      );
+      final TtsCastReply reply = await ask(
+        rosterSystem,
+        buildTtsRosterUserPrompt(
+          chunk,
+          roster: roster,
+          promptRoster: promptRoster,
+          substitutions: substitutions,
+        ),
+      );
+      final TtsRosterParseResult? parsed = parseTtsRosterReply(
+        reply.text,
+        promptRoster: promptRoster,
+      );
+      if (parsed == null) {
+        if (!reply.truncated) {
+          throw TtsCastAnnotateFailure(
+            'bad_output',
+            '$where: ${ttsRosterReplyFailureReason(null)}',
+            reply.text,
+          );
+        }
+        rosterWindow = halved(window, chunk, where, reply);
+        retry = null;
+        continue;
+      }
+      final String? failure = ttsRosterReplyFailureReason(parsed);
+      if (failure != null) {
+        throw TtsCastAnnotateFailure(
+          'bad_output',
+          '$where: $failure',
+          reply.text,
+        );
+      }
+      applyTtsRosterOps(cast, parsed.ops, section: section);
+      if (_replyComplete(parsed.end, reply)) {
+        pos += chunk.sentences.length;
+        retry = null;
+        continue;
+      }
+      // 没写完：操作不带位置，不知道模型读到了正文哪儿——同一段缩小再问。
+      if (reply.truncated) {
+        rosterWindow = halved(window, chunk, where, reply);
+        retry = null;
+      } else if (chunk.sentences.length > kTtsCastSplitMinSentences) {
+        retry = window.narrowedTo(chunk, (chunk.sentences.length + 1) ~/ 2);
+      } else {
+        // 没被截断、只是某个元素写坏，块也缩到头了：完整的操作已经并进表，再问
+        // 同样的几句拿不到更多，往下走。
+        pos += chunk.sentences.length;
+        retry = null;
+      }
     }
     await save();
     onPhase?.call(kTtsCastPhaseRoster, done + 1, todo.length);
   }
 
+  // 第二遍。
+  TtsCastWindow linesWindow = TtsCastWindow.lines;
   onPhase?.call(kTtsCastPhaseLines, 0, todo.length);
   for (int done = 0; done < todo.length; done++) {
     final int section = todo[done];
+    final List<TtsPlanSentence> sentences = bySection[section]!;
+    final List<bool> flags = ttsCastDialogueFlags(sentences);
+    final String where = 'lines, section $section';
     final List<TtsCastCharacter> roster = _orderedRoster(cast);
     // 自称按章解析：索引带上这一章的第一人称叙述者。
     final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(
@@ -190,14 +232,17 @@ Future<void> runTtsCastPasses({
       substitutions: substitutions,
     );
     final Map<String, TtsCastLine> annotated = <String, TtsCastLine>{};
-
-    // 第二遍的一块，结果并进 annotated。拆开时后一半的滚动上下文 = 进来的
-    // recent 接上前一半刚归属的台词——与不拆时模型在同一份编号列表里看到的一致。
-    Future<void> linesChunk(
-      TtsCastChunk chunk,
-      List<TtsCastRecentLine> recent,
-    ) async {
+    // 滚动上下文：前面最后几句已归属的台词。接着问时与不中断时模型在同一份编号
+    // 列表里看到的一致。
+    List<TtsCastRecentLine> recent = const <TtsCastRecentLine>[];
+    for (int pos = 0; pos < sentences.length;) {
       if (isCancelled()) throw const TtsCastAnnotateFailure('cancelled');
+      final TtsCastChunk chunk = ttsCastChunkAt(
+        sentences,
+        flags,
+        pos,
+        window: linesWindow,
+      );
       final TtsCastReply reply = await ask(
         linesSystem,
         buildTtsCastLinesUserPrompt(
@@ -209,41 +254,56 @@ Future<void> runTtsCastPasses({
           substitutions: substitutions,
         ),
       );
-      if (reply.truncated) {
-        final (TtsCastChunk head, TtsCastChunk tail) = splitTruncated(
-          chunk,
-          'lines, section $section',
-          reply,
-          contextSentences: kTtsCastContextSentences,
-        );
-        await linesChunk(head, recent);
-        await linesChunk(
-          tail,
-          _carryRecent(recent, ttsCastRecentDialogue(head, annotated)),
-        );
-        return;
-      }
       final TtsCastParseResult? parsed = parseTtsCastReply(
         reply.text,
         chunk.sentences.length,
         speakers: index,
         promptRoster: promptRoster,
       );
+      if (parsed == null) {
+        if (!reply.truncated) {
+          throw TtsCastAnnotateFailure(
+            'bad_output',
+            '$where: ${ttsCastReplyFailureReason(null)}',
+            reply.text,
+          );
+        }
+        linesWindow = halved(linesWindow, chunk, where, reply);
+        continue;
+      }
       final String? failure = ttsCastReplyFailureReason(parsed);
-      if (parsed == null || failure != null) {
+      if (failure != null) {
         throw TtsCastAnnotateFailure(
           'bad_output',
-          'lines, section $section: $failure',
+          '$where: $failure',
           reply.text,
         );
       }
-      annotated.addAll(ttsCastLinesForChunk(chunk, parsed.labels));
-    }
-
-    List<TtsCastRecentLine> recent = const <TtsCastRecentLine>[];
-    for (final TtsCastChunk chunk in chunkTtsCastSection(bySection[section]!)) {
-      await linesChunk(chunk, recent);
-      recent = ttsCastRecentDialogue(chunk, annotated);
+      final bool complete = _replyComplete(parsed.end, reply);
+      // 答完了整块都算数；没写完只认模型按顺序答到的那一段，其余接着问。
+      final TtsCastChunk answered = complete
+          ? chunk
+          : ttsCastChunkAt(
+              sentences,
+              flags,
+              pos,
+              window: linesWindow.narrowedTo(chunk, parsed.covered),
+            );
+      final int n = answered.sentences.length;
+      annotated.addAll(
+        ttsCastLinesForChunk(answered, <TtsCastLabel>[
+          for (final TtsCastLabel l in parsed.labels)
+            if (l.index <= n) l,
+        ]),
+      );
+      recent = _carryRecent(recent, ttsCastRecentDialogue(answered, annotated));
+      pos += n;
+      if (!complete && reply.truncated) {
+        // 输出额度只装得下这么多行的回复：后面的块别再整块去撞上限。答到的行数
+        // 可能恰好很少（这一块思考得久），所以不低于半块。
+        final int half = (chunk.sentences.length + 1) ~/ 2;
+        linesWindow = linesWindow.narrowedTo(chunk, n > half ? n : half);
+      }
     }
     cast.mergeLlm(section, annotated);
     await save();
@@ -252,8 +312,15 @@ Future<void> runTtsCastPasses({
   }
 }
 
-/// 拆开重问时接续滚动上下文：[before] 后面接上 [fresh]，只留最后
-/// [kTtsCastRecentDialogue] 句。
+/// 这一块的回复算不算答完：数组闭合了；或只是少了 `]`、输出又没被截断（模型自己
+/// 停的笔，话已说完）。被截断的、停在半个元素上的都不算。
+bool _replyComplete(TtsCastReplyEnd end, TtsCastReply reply) => switch (end) {
+  TtsCastReplyEnd.closed => true,
+  TtsCastReplyEnd.unterminated => !reply.truncated,
+  TtsCastReplyEnd.cut => false,
+};
+
+/// 接续滚动上下文：[before] 后面接上 [fresh]，只留最后 [kTtsCastRecentDialogue] 句。
 List<TtsCastRecentLine> _carryRecent(
   List<TtsCastRecentLine> before,
   List<TtsCastRecentLine> fresh,
