@@ -14,7 +14,6 @@
   "card_exported_audio_failed": "Kart aktarıldı ancak ses indirilemedi ($reason).",
   "card_exported_no_deck": "Kart dışa aktarıldı.",
   "card_mined_no_sentence_captured": "Kart oluşturuldu, ancak cümle yakalanamadı (kelimeyi yeniden seçin veya bu metinde tanınabilir bir cümle yok).",
-  "card_mined_unmapped_sentence_audio_field": "Kart cümle sesiyle oluşturuldu, ancak Anki not türünüzde buna eşlenmiş bir alan yok. Bir alanı {sentence-audio} ile eşleyin.",
   "card_mined_unmapped_sentence_field": "Kart oluşturuldu, ancak Anki not türünüzde cümleye eşlenmiş bir alan yok. Ayarlar -> 'Lapis destesi oluştur' seçeneğini kullanın veya bir alanı {sentence} ile eşleyin.",
   "card_mined_without_sentence_audio": "Kart cümle sesi olmadan oluşturuldu (bu seçim için bulunamadı).",
   "card_mining_pending": "Kart ekleniyor…",

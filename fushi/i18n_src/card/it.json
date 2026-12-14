@@ -14,7 +14,6 @@
   "card_exported_audio_failed": "Carta esportata, ma il download dell'audio non è riuscito ($reason).",
   "card_exported_no_deck": "Carta esportata.",
   "card_mined_no_sentence_captured": "Carta creata, ma nessuna frase catturata (ri-seleziona la parola, o questo testo non ha una frase riconoscibile).",
-  "card_mined_unmapped_sentence_audio_field": "Carta creata con audio della frase, ma il tipo di nota Anki non ha un campo mappato. Mappa un campo a {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Carta creata, ma il tipo di nota Anki non ha un campo mappato alla frase. Usa Impostazioni -> 'Crea mazzo Lapis' o mappa un campo a {sentence}.",
   "card_mined_without_sentence_audio": "Carta creata senza audio della frase (nessuno trovato per questa selezione).",
   "card_mining_pending": "Aggiunta carta…",

@@ -14,7 +14,6 @@
   "card_exported_audio_failed": "Kaart geëxporteerd, maar de audio kon niet worden gedownload ($reason).",
   "card_exported_no_deck": "Kaart geëxporteerd.",
   "card_mined_no_sentence_captured": "Kaart aangemaakt, maar er is geen zin vastgelegd (selecteer het woord opnieuw, of deze tekst bevat geen herkenbare zin).",
-  "card_mined_unmapped_sentence_audio_field": "Kaart aangemaakt met zinsaudio, maar je Anki-notetype heeft geen veld dat eraan is gekoppeld. Koppel een veld aan {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Kaart aangemaakt, maar je Anki-notetype heeft geen veld gekoppeld aan de zin. Gebruik Instellingen → 'Lapis-deck aanmaken' of koppel een veld aan {sentence}.",
   "card_mined_without_sentence_audio": "Kaart aangemaakt zonder zinsaudio (geen gevonden voor deze selectie).",
   "card_mining_pending": "Kaart toevoegen…",

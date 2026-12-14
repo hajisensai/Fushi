@@ -14,7 +14,6 @@
   "card_exported_audio_failed": "Card exported, but the audio failed to download ($reason).",
   "card_exported_no_deck": "Card exported.",
   "card_mined_no_sentence_captured": "Card created, but no sentence was captured (re-select the word, or this text has no recognizable sentence).",
-  "card_mined_unmapped_sentence_audio_field": "Card created with sentence audio, but your Anki note type has no field mapped to it. Map a field to {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Card created, but your Anki note type has no field mapped to the sentence. Use Settings -> 'Create Lapis deck' or map a field to {sentence}.",
   "card_mined_without_sentence_audio": "Card created without sentence audio (none found for this selection).",
   "card_mining_pending": "Adding card…",

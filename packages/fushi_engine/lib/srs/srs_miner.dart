@@ -618,6 +618,30 @@ class SrsMiner with AnkiNoteComposer {
     return target.deckName ?? '';
   }
 
+  /// 这张卡将落进的笔记类型实际用的字段映射（与 [mine] 同一套解析：「高级制卡」选的笔记类型
+  /// → 偏好 → 内置 Lapis，再叠这一次的字段模板）。键 = fieldId，值 = 模板。制卡入口据此判断
+  /// 有没有字段要句子音频等媒体——复习有自己的按类型映射，与 Anki 的映射无关。
+  Future<Map<String, String>> effectiveFieldMappings(
+    MiningRequestOverrides? overrides,
+  ) async {
+    final SrsResolvedMiningDestination target =
+        await resolveSrsMiningDestination(
+          store,
+          destination,
+          requestedDeckName: overrides?.deckName,
+          requestedNoteTypeName: overrides?.noteTypeName,
+        );
+    final SrsMiningDestination canonical =
+        target.destination ?? await _canonicalDestination();
+    final SrsNoteTypeView? noteType = target.noteType;
+    final Map<String, String> mapping = _mappingFor(noteType, canonical);
+    return overrides?.applyFieldTemplates(
+          mapping,
+          fieldNameOf: _fieldNamesFor(noteType),
+        ) ??
+        mapping;
+  }
+
   Future<MineOutcome> mine({
     required AnkiSettings settings,
     required String rawPayloadJson,

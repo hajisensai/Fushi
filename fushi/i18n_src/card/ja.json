@@ -14,7 +14,6 @@
   "card_exported_audio_failed": "カードを書き出しましたが、音声のダウンロードに失敗しました（$reason）。",
   "card_exported_no_deck": "カードをエクスポートしました。",
   "card_mined_no_sentence_captured": "カードを作成しましたが、文がキャプチャされませんでした（単語を再選択するか、このテキストには認識可能な文がありません）。",
-  "card_mined_unmapped_sentence_audio_field": "文の音声付きでカードを作成しましたが、Anki のノートタイプにマッピングされたフィールドがありません。{sentence-audio} にフィールドをマッピングしてください。",
   "card_mined_unmapped_sentence_field": "カードを作成しましたが、Anki のノートタイプに文にマッピングされたフィールドがありません。設定 → 「Lapis デッキ作成」を使用するか、{sentence} にフィールドをマッピングしてください。",
   "card_mined_without_sentence_audio": "カードを作成しましたが、今回の選択範囲では例文の音声が見つかりませんでした。",
   "card_mining_pending": "カードを追加中…",

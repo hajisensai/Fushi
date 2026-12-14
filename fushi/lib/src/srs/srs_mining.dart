@@ -252,6 +252,14 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     return note == null || note.deletedAt != null ? null : id;
   }
 
+  /// 落复习的卡用复习笔记类型自己的映射，不读 Anki 设置里的（反馈 fvCxyVxE9l：挖到复习的
+  /// 用户被问「Anki 笔记类型没映射句子音频」）。复习不可用 / 库在换代途中 = 无法判定（null），
+  /// 原因由真正的制卡（[mineEntry]）报给用户。
+  @override
+  Future<Map<String, String>?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+  }) async => (await _probeMiner())?.effectiveFieldMappings(overrides);
+
   // ------------------------------------------------------------ 制卡 / 查重
 
   @override

@@ -23,7 +23,8 @@ import 'package:fushi/src/mining/galgame_audio_encode.dart'
 import 'package:fushi/src/mining/galgame_audio_source.dart'
     show GalAudioSlice, LoopbackGalAudioSource;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
+import 'package:fushi_anki/fushi_anki.dart'
+    show BaseAnkiRepository, MiningRequestOverrides;
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:fushi_platform/fushi_channels.dart';
@@ -220,13 +221,16 @@ class CrossAppAudioCapture {
   /// 已按本进程编码器落实的格式（`prefs.miningAudioFormat`），这里不再降级。
   ///
   /// [overrides] 是这次制卡字段里带的覆盖项（查词卡「调整句子音频」面板 / 高级制卡）：
-  /// 不要句子音频时直接返回 null；起止偏移加在自动截句上（[crossAppAudioAdjustRange]）。
+  /// 不要句子音频、或 [repo] 的落点没有字段引用 `{sentence-audio}`
+  /// （[BaseAnkiRepository.wantsSentenceAudio]）时直接返回 null——没人要的音频不编码；
+  /// 起止偏移加在自动截句上（[crossAppAudioAdjustRange]）。
   Future<({String path, Directory dir})?> prepareSentenceAudio(
     CrossAppAudioSnapshot snapshot, {
     required SentenceAudioFormat audioFormat,
+    required BaseAnkiRepository repo,
     MiningRequestOverrides? overrides,
   }) async {
-    if (overrides?.omitAudio ?? false) return null;
+    if (!await repo.wantsSentenceAudio(overrides: overrides)) return null;
     final int startDeltaMs = overrides?.audioStartDeltaMs ?? 0;
     final int endDeltaMs = overrides?.audioEndDeltaMs ?? 0;
     if (_desktop || audioFormat != SentenceAudioFormat.aac) {

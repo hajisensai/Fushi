@@ -23,7 +23,10 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// 不要卡图；视频图片方式、漫画裁切对书没有意义，忽略。卡组覆盖由后端从同一份
   /// fields 里读，不经这里。
   Future<({AnkiMiningContext? context, void Function() cleanup})>
-  _prepareMiningContext({MiningRequestOverrides? overrides}) async {
+  _prepareMiningContext({
+    required BaseAnkiRepository repo,
+    MiningRequestOverrides? overrides,
+  }) async {
     final PreferencesRepository prefs = appModel.prefsRepo;
     final String currentSentence =
         appModel.currentMediaSource?.currentSentence.text ?? '';
@@ -70,6 +73,11 @@ extension _ReaderMining on _ReaderFushiPageState {
     final AudioPlaybackRange? sourceAudioRange = _miningSentenceAudioClip(
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
+    );
+    // 落点有没有字段要句子音频：在任何 await 之前**启动**（不等），下面取完可变成员
+    // 快照后才 await 结果，不拖后快照时刻。
+    final Future<bool> wantsSentenceAudioFuture = repo.wantsSentenceAudio(
+      overrides: overrides,
     );
     final String? sourceUid = _session.uid;
     final int sourceOffset =
@@ -124,7 +132,10 @@ extension _ReaderMining on _ReaderFushiPageState {
     //
     // 「高级制卡」选了不要音频：整块跳过（连「没有句子音频」的提示也不弹——是用户
     // 自己不要的）。
-    if (audioFiles != null && !(overrides?.omitAudio ?? false)) {
+    // 落点没有字段引用 {sentence-audio}（用户没映射、或挖到复习而复习笔记类型不要）：
+    // 不抽——抽取要重编码，抽出来也无处可放（反馈 fvCxyVxE9l）。
+    final bool wantsSentenceAudio = await wantsSentenceAudioFuture;
+    if (audioFiles != null && wantsSentenceAudio) {
       final AudioPlaybackRange? clip = sourceAudioRange;
       if (clip != null &&
           clip.audioFileIndex >= 0 &&
@@ -382,7 +393,10 @@ extension _ReaderMining on _ReaderFushiPageState {
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );
-    final prepared = await _prepareMiningContext(overrides: overrides);
+    final prepared = await _prepareMiningContext(
+      repo: repo,
+      overrides: overrides,
+    );
     final AnkiMiningContext? miningContext = prepared.context;
     if (miningContext == null) {
       prepared.cleanup();
@@ -393,7 +407,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     // 音频」。真因是运行时二选一——句子真空（抽句回空）或 Anki 卡片模板没有字段
     // 映射到 {sentence}/{sentence-audio}（字段恒空）。这里在制卡前把『为什么会空』
     // 摊到用户面前（toast + 日志），不改任何制卡行为（卡照常创建）。
-    await _emitSentenceDiagnostics(repo, miningContext);
+    await _emitSentenceDiagnostics(repo, miningContext, overrides);
 
     final MineOutcome outcome;
     try {
@@ -466,6 +480,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 覆写同样认「高级制卡」的媒体类覆盖项（卡组覆盖对覆写无效，卡留在原卡组）。
     final prepared = await _prepareMiningContext(
+      repo: repo,
       overrides: MiningRequestOverrides.readFrom(fields),
     );
     final AnkiMiningContext? miningContext = prepared.context;
@@ -509,9 +524,9 @@ extension _ReaderMining on _ReaderFushiPageState {
   ///
   /// - [context].sentence 为空 → 运行时根本没捕获到句子（无标点/无 <p> 等内容让
   ///   JS 抽句回空，或没选词）。
-  /// - 句子非空、但当前 Anki note-type 的 fieldMappings **没有任何字段消费**
-  ///   `{sentence}`/`{cue-sentence}`（句子）或 `{sentence-audio}`（句子音频）→ 字段
-  ///   渲染恒空，卡片上自然「没有句子」。判据复用 fushi_anki 的纯函数
+  /// - 句子非空、但卡落点的字段映射 **没有任何字段消费** `{sentence}`/`{cue-sentence}`
+  ///   → 字段渲染恒空，卡片上自然「没有句子」。句子音频不在这里提示：没字段要就不抽
+  ///   （[BaseAnkiRepository.wantsSentenceAudio]），用户没映射是有意的。判据复用 fushi_anki 的纯函数
   ///   [AnkiHandlebarOptions.anyFieldConsumesSentence] / [anyFieldConsumesToken]，
   ///   与 [AnkiHandlebarRenderer] 同一套 token 语义，不自己重造解析。
   ///
@@ -519,6 +534,7 @@ extension _ReaderMining on _ReaderFushiPageState {
   Future<void> _emitSentenceDiagnostics(
     BaseAnkiRepository repo,
     AnkiMiningContext context,
+    MiningRequestOverrides? overrides,
   ) async {
     if (context.sentence.trim().isEmpty) {
       debugPrint(
@@ -532,20 +548,21 @@ extension _ReaderMining on _ReaderFushiPageState {
       return;
     }
 
-    // 句子非空 → 检查卡片模板是否有字段接它。loadSettings 拿到的是用户持久化的
-    // fieldMappings（与 mineEntry 渲染同一来源）。读不到设置（未配置 Anki 等）时
-    // 静默跳过——制卡本会在 mineEntry 走 notConfigured 分支提示，这里不重复报噪。
-    final Map<String, String> fieldMappings;
+    // 句子非空 → 检查卡这一次真正落进的那一处有没有字段接它：落 Anki 读 Anki 的映射，
+    // 落复习读复习笔记类型自己的映射（[BaseAnkiRepository.effectiveFieldMappings]，
+    // 与 mineEntry 渲染同一来源）。读不到设置（未配置 Anki 等）时静默跳过——制卡本会在
+    // mineEntry 走 notConfigured 分支提示，这里不重复报噪。
+    final Map<String, String>? fieldMappings;
     try {
-      fieldMappings = (await repo.loadSettings()).fieldMappings;
+      fieldMappings = await repo.effectiveFieldMappings(overrides: overrides);
     } catch (e, st) {
       debugPrint(
-        '[mine-diag] loadSettings failed, skip mapping check: '
+        '[mine-diag] effectiveFieldMappings failed, skip mapping check: '
         '$e | $st',
       );
       return;
     }
-    if (fieldMappings.isEmpty) return;
+    if (fieldMappings == null || fieldMappings.isEmpty) return;
 
     if (!AnkiHandlebarOptions.anyFieldConsumesSentence(fieldMappings)) {
       debugPrint(
@@ -554,20 +571,6 @@ extension _ReaderMining on _ReaderFushiPageState {
       );
       FushiToast.showMine(
         msg: t.card_mined_unmapped_sentence_field,
-        status: MineToastStatus.addedWithWarning,
-      );
-      return;
-    }
-
-    final bool hasSentenceAudio = (context.sentenceAudioPath ?? '').isNotEmpty;
-    if (hasSentenceAudio &&
-        !AnkiHandlebarOptions.anyFieldConsumesSentenceAudio(fieldMappings)) {
-      debugPrint(
-        '[mine-diag] sentence audio attached but no field maps '
-        '{sentence-audio}; the audio will not land on the card.',
-      );
-      FushiToast.showMine(
-        msg: t.card_mined_unmapped_sentence_audio_field,
         status: MineToastStatus.addedWithWarning,
       );
     }

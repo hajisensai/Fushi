@@ -478,6 +478,54 @@ void main() {
     );
   });
 
+  test('fvCxyVxE9l：句子音频要不要抽看复习笔记类型自己的映射，不读 Anki 设置', () async {
+    final String type = await createVocabType();
+    // Anki 那边映射了 {sentence-audio}，也不能让复习目标去抽（它自己的映射里没有）。
+    final _FakeAnki anki = _FakeAnki()
+      ..settings = const AnkiSettings(
+        fieldMappings: <String, String>{'SentenceAudio': '{sentence-audio}'},
+      );
+    SrsMiningAnkiRepository repoOf(SrsMiningDestination d) =>
+        SrsMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
+          inner: anki,
+          miner: () async =>
+              SrsMiner(store: store, media: media, destination: d),
+        );
+
+    final SrsMiningAnkiRepository vocab = repoOf(
+      SrsMiningDestination(
+        noteTypeId: type,
+        fieldMappingsByType: <String, Map<String, String>>{
+          type: <String, String>{'fw': '{expression}', 'fm': '{glossary}'},
+        },
+      ),
+    );
+    expect(await vocab.wantsSentenceAudio(), isFalse);
+
+    // 「高级制卡」的字段模板给 Meaning 写了 {sentence-audio} → 这一张要。
+    expect(
+      await vocab.wantsSentenceAudio(
+        overrides: const MiningRequestOverrides(
+          fieldTemplates: <String, String>{'Meaning': '{sentence-audio}'},
+        ),
+      ),
+      isTrue,
+    );
+
+    // 内置 Lapis 有句子音频字段 → 要；但用户点了「不要音频」永远不要。
+    final SrsMiningAnkiRepository lapis = repoOf(
+      SrsMiningDestination(noteTypeId: store.lapisNoteTypeId),
+    );
+    expect(await lapis.wantsSentenceAudio(), isTrue);
+    expect(
+      await lapis.wantsSentenceAudio(
+        overrides: const MiningRequestOverrides(omitAudio: true),
+      ),
+      isFalse,
+    );
+  });
+
   test('BUG-5943：没设单词字段的笔记类型（Anki 导入）按字段名认：查词能查到、「不允许重复」挡得住', () async {
     final String type = await createVocabType(termField: false);
     final SrsNoteTypeView view = (await store.noteType(type))!;

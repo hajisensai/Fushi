@@ -677,6 +677,7 @@ Future<Map<String, Object?>> _mineEntry(
   final ({String path, Directory dir})? audio =
       await prepareOverlaySentenceAudio(
         sentenceAudio,
+        repo: repo,
         fields: fields,
         audioFormat: audioFormat,
       );
@@ -1238,6 +1239,7 @@ Future<Map<String, Object?>> _updateEntry(
   final ({String path, Directory dir})? audio =
       await prepareOverlaySentenceAudio(
         sentenceAudio,
+        repo: repo,
         fields: fields,
         audioFormat: audioFormat,
       );
@@ -1296,6 +1298,7 @@ Future<void> _resolveBridgeValue(
 /// design-cross-app-audio-trim-ui）。
 Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
   Future<CrossAppAudioSnapshot?>? snapshot, {
+  required BaseAnkiRepository repo,
   required SentenceAudioFormat audioFormat,
   Map<String, String> fields = const <String, String>{},
 }) async {
@@ -1307,6 +1310,7 @@ Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
       taken,
       overrides: MiningRequestOverrides.readFrom(fields),
       audioFormat: audioFormat,
+      repo: repo,
     );
   } on Exception catch (error, stack) {
     // 句子音频是附加项：取不到要留痕，但不能让整张卡制不出来。
