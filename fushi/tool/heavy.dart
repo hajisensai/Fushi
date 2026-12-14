@@ -113,6 +113,7 @@ import 'sched/sched_stats.dart';
 import 'sched/sched_work.dart' show SchedAnalyzeWork, SchedWork;
 import 'test_flow/bounded_log.dart';
 import 'test_flow/dist_plan.dart' show DistAnalyze, kDistAppPackage;
+import 'test_flow/heavy_analyze_label.dart';
 import 'test_flow/heavy_analyze_path.dart';
 import 'test_flow/heavy_analyze_split.dart';
 import 'test_flow/heavy_android_key.dart';

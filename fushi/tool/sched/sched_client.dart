@@ -79,9 +79,11 @@ class SchedLeaseRequest {
   final String? worktreeRoot;
   final int bookMb;
 
-  /// [bookMb] is what runs of it measured on this machine
-  /// (heavy_history.dart heavyMeasuredBookMb), not an estimate: past the
-  /// budget it cannot run here (sched_model.dart schedBookMbOn).
+  /// [bookMb] is authoritative for this machine, not an estimate: what runs
+  /// of it measured here (heavy_history.dart heavyMeasuredBookMb) or an
+  /// explicit `heavy.dart --cap-mb` (BUG-6156). The scheduler books it as
+  /// is, never re-estimates it by kind or history; past the budget it
+  /// cannot run here (sched_model.dart schedBookMbOn).
   final bool bookMeasured;
   final int capMb;
   final bool light;

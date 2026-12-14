@@ -18,7 +18,7 @@ import 'package:test/test.dart';
 import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_daemon.dart';
 import '../../tool/sched/sched_peaks.dart';
-import '../../tool/test_flow/heavy_analyze_split.dart';
+import '../../tool/test_flow/heavy_analyze_label.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart';
 
