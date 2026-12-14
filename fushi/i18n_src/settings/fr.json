@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "Mettre en pause les livres audio / vidéos pendant une recherche et reprendre à la fermeture de la fenêtre contextuelle",
   "settings_lookup_popup_summary": "Taille, position, défilement et fermeture",
   "settings_lookup_popup_title": "Fenêtre de recherche",
-  "settings_lookup_scan_length_hint": "Nombre de caractères à partir du curseur que la recherche et la segmentation essaient comme candidat le plus long (8–32, 16 par défaut). Des valeurs plus grandes reconnaissent des expressions plus longues mais ralentissent chaque recherche.",
+  "settings_lookup_scan_length_hint": "Nombre de caractères à partir du curseur que la recherche et la segmentation essaient comme candidat le plus long (8–32, 16 par défaut, 32 pour l’anglais). Des valeurs plus grandes reconnaissent des expressions plus longues mais ralentissent chaque recherche.",
   "settings_lookup_scan_length_title": "Longueur de la fenêtre d'analyse",
   "settings_lookup_section_audio": "Prononciation et lecture",
   "settings_lookup_section_dictionaries": "Dictionnaires",

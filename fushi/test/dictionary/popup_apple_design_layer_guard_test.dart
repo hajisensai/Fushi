@@ -119,11 +119,16 @@ void main() {
     expect(collapsed, contains('order: 1'));
     expect(collapsed, contains('width: 8px'));
     expect(collapsed, contains('height: 8px'));
-    expect(collapsed, contains('transform: rotate(-45deg)'));
+    // 用户 2026-12-12「收起按钮没对齐」：旋转后墨迹偏在盒心一侧 2.83px，先平移回来
+    // 再转（光学居中）；平移不参与布局，盒子仍恒为 8×8（BUG-2049）。
+    expect(
+      collapsed,
+      contains('transform: translate(-2.83px, 0) rotate(-45deg)'),
+    );
     final String open = ruleBody(
       'html.fushi-apple:not(.eink) .glossary-group[open] > summary::before',
     );
-    expect(open.trim(), 'transform: rotate(45deg);');
+    expect(open.trim(), 'transform: translate(0, -2.83px) rotate(45deg);');
   });
 
   final String js = File('assets/popup/popup.js').readAsStringSync();

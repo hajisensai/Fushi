@@ -790,7 +790,11 @@ class _HostRemoteLookupService
       // 与 _searchLocalDictionary 同键：带 ruby 的查询单独成键（无 ruby 后缀为空）；
       // 按配置视图查时带它的命名空间（App 自己的键不变），按请求方词典选择查时再加
       // 它的指纹命名空间。扫描窗口只取一次，键与交给引擎的是同一个值。
-      final int scanLength = FushiDicts.scanLength;
+      // 按请求方声明的查词语言取出厂窗口（英语 32、其余 16）。
+      final int scanLength = _host.lookupScanLengthFor(
+        query.language,
+        prefs: view?.prefs,
+      );
       final String searchCacheKey =
           (view?.lookupCacheNamespace ?? '') +
           DictionaryLookupService.requesterFiltersNamespace(requesterFilters) +

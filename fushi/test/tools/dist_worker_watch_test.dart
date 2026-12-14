@@ -9,6 +9,7 @@
 // lock fresh -- the machine answered "in use" to every later run.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -534,6 +535,40 @@ wp_reap "\$pid"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
+    test(
+      'a partial progress line cannot swallow the worker memory verdict',
+      () async {
+        const String nonce = '00112233445566778899aabbccddeeff';
+        File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" analyze
+printf 'Analyzing fushi...   '
+echo 13368 > "\$wp_peak_file"
+echo "13056 13368" > "\$wp_peak_file.over"
+wp_work_end "\$1" 0
+wp_exit 0
+''');
+        final ProcessResult r = await Process.run(
+          bash,
+          <String>['$checkout/runner.sh', state],
+          environment: workerScriptEnv(<String, String>{
+            'DIST_EXIT_NONCE': nonce,
+          }),
+        );
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        final List<String> output = <String>[];
+        final DistExitTail tail = DistExitTail(DistExitLine(nonce), output.add);
+        const LineSplitter().convert(r.stdout as String).forEach(tail.add);
+        expect(output, <String>['Analyzing fushi...   ']);
+        expect(
+          tail.marked,
+          const DistExitStatus(code: 0, overCap: (capMb: 13056, seenMb: 13368)),
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
     test('the work ends by saying what it took (its peak, on stderr) and, in '
         'its exit line with the code, that it was ended past its ceiling '
         '(BUG-5993: the stderr line was lost, flutter\'s 0 went down as a '
@@ -566,6 +601,7 @@ wp_exit 0
       expect(out, <String>[
         'over',
         '0',
+        '',
         '$kDistExitMarker $nonce 0 $kDistExitOverCapField=4000/4321',
       ], reason: 'its files are gone, the exit line is last');
       expect(

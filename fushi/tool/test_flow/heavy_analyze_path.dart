@@ -73,10 +73,12 @@ String heavyAnalyzeLinkPath(String stateDir, int slot, {String? pluginKey}) =>
     '${stateDir.replaceAll(r'\', '/').replaceFirst(RegExp(r'/+$'), '')}'
     '/analyze-$slot${pluginKey == null ? '' : '-$pluginKey'}';
 
-/// The analyzer plugin directories [checkout] declares: every `plugins:` /
-/// `<name>:` / `path:` of the analysis_options.yaml of `fushi/` and of each
+/// The analyzer plugin directories [checkout] declares: every `path:` under
+/// `plugins:` of the analysis_options.yaml of `fushi/` and of each
 /// `packages/<name>/` (the directories an analyze runs in), resolved, the
-/// ones that exist, sorted.
+/// ones that exist, sorted. That is the plugins and what
+/// `dependency_overrides:` swaps into them (BUG-6161): both are code the
+/// plugin isolate is compiled from.
 List<String> heavyAnalyzePluginDirs(String checkout) {
   final String root = checkout
       .replaceAll(r'\', '/')

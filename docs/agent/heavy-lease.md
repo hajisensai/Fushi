@@ -10,7 +10,7 @@
 - **heavy 自己的选项写在 `--` 前**：
   - `--wait-max-min=N`：从提交到**第一批开跑**最多等 N 分钟（默认 0 = 一直排到放行，用户 2026-10-03 拍板「应该丢进队列，而不是直接停掉放弃」）；超时或调度器已预测等不完都退 75，**绝不照跑**。`pre_push_check` 的同义选项是 `--gate-timeout-min=N`，`flutter_test_failures` 同名。
   - `--max-minutes=N`（默认 120，0 = 不限）：整段运行的上限，到点杀树退 124；外包的作业由客户端自己收尾（停远端批次、放锁）后退 124。
-  - `--cap-mb=N`：覆盖记账与 Job 内存上限（不再用实测记账）。
+  - `--cap-mb=N`：正整数，覆盖本机记账和命令 Job 内存上限。显式值优先于本机历史估算，实际峰值仍单独记录（BUG-6156）。远端仍受节点自己的预算和准入约束。
   - `--here`：只在本机跑（等价 `FUSHI_HEAVY_OFFLOAD=off`）。
   - `--check-only`：编译检查，允许把 `flutter build apk|appbundle|windows|macos` / `gradlew :app:assemble*|bundle*` 交给别的机器（只回日志和退出码，产物留在那边）。
   - `--no-cache`：跳过绿结果缓存。
@@ -113,6 +113,12 @@
   | 124 | `--max-minutes` 到点 | `heavy: <命令> still running after N min; killing it` / `VERDICT: FAILED - over the N min limit` |
   | 127 | 命令起不来 / 找不到 | `heavy: cannot start ...` |
   | 130 | 作业被 Ctrl-C | `heavy: interrupted; ending <命令>` |
+
+### 定向 analyze 的记录
+
+`heavy.dart` 的队列、历史和状态行会在多路径分析的首条路径后显示 `… [N paths]`。不认识的选项可能消耗下一项，改为标明还有多少个参数。旧日志只留命令前三项，例如 `dart analyze a.dart` 也可能带了另外 28 个文件。追查旧批次时用 `dist-batch-logs` 中的 `stdout.log` 核对原始 `Analyzing …`，同名文件还须对照 `memKey`（`dist_plan.dart` 的 `distAnalyzeScope`）。
+
+点名文件的 analyze 曾被 analyzer 插件放大成分析整个工作区（[BUG-6161](../bugs/BUG-6161-analyzer-plugin-scope-whole-workspace.md)）：上游 `analysis_server_plugin` 收到配置后按上下文根重建范围，而点名文件时上下文根是整个 pub workspace（14,210 个 Dart 文件）。各挂载点的 `analysis_options.yaml` 用 `plugins: dependency_overrides:` 换成 `third_party/analysis_server_plugin` 的补丁副本后，插件只分析点名的文件。2026-12-14 本机 Windows 实测，三个只 import SDK 的工具脚本作三个文件参数：修复前 141 秒撞 6000 MiB 上限，修复后冷启动 39 秒 / 975 MiB、再跑 3 秒 / 279 MiB。应用里的文件仍按 import 闭包计费（`audiobook_play_bar.dart` 单文件 123 秒 / 10,435 MiB），不能根据文件个数估算峰值。
 
 ### 全量 analyze 拆分（2026-12-02）
 
