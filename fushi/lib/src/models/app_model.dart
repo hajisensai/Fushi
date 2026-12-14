@@ -5571,30 +5571,41 @@ class AppModel
   /// 入库事件钩子（[MangaImportEvents]，所有漫画导入入口共用）：偏好
   /// [PreferencesRepository.mangaImportAutoOcr] 开着时给新卷排后台整卷 OCR
   /// （导入方声明识别自理的卷除外，见 [MangaImportedEvent.ocrOwner]）。
-  /// 装配方式与 [_autoOcrDownloadedMangaChapter] 相同；任何失败只记日志，导入
-  /// 本身已经完成、不受影响。
+  /// 装配方式与 [_autoOcrDownloadedMangaChapter] 相同：订阅在初始化完成后才挂
+  /// （[startMangaDownloads]），偏好直接读；拿不到 navigator context 就记日志跳过；
+  /// 排队 / 识别的运行期失败只记日志，导入本身已经完成、不受影响。
   Future<void> _autoOcrImportedManga(MangaImportedEvent imported) async {
-    try {
-      if (!prefsRepo.mangaImportAutoOcr) return;
-      final BuildContext? context = navigatorKey.currentContext;
-      if (context == null) {
-        throw StateError('No navigator context to assemble OCR engines');
-      }
-      final ProviderContainer container = ProviderScope.containerOf(
-        context,
-        listen: false,
+    if (!prefsRepo.mangaImportAutoOcr) return;
+    final BuildContext? context = navigatorKey.currentContext;
+    if (context == null) {
+      ErrorLogService.instance.log(
+        'MangaImportAutoOcr.noContext ${imported.bookKey}',
+        StateError('No navigator context to assemble OCR engines'),
+        StackTrace.current,
       );
+      return;
+    }
+    final ProviderContainer container = ProviderScope.containerOf(
+      context,
+      listen: false,
+    );
+    final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
+      context: context,
+      db: database,
+    );
+    final MangaOcrEnginePreference preference =
+        MangaOcrEnginePreferenceKey.fromKey(prefsRepo.mangaOcrEnginePreference);
+    final String lensLanguage = prefsRepo.mangaOcrLensLanguage;
+    try {
       await runAutoMangaOcrForImportedBook(
         database: database,
         imported: imported,
-        engines: resolveMangaOcrWizardEngines(context: context, db: database),
+        engines: engines,
         registry: container.read(mangaOcrJobRegistryProvider),
-        preference: MangaOcrEnginePreferenceKey.fromKey(
-          prefsRepo.mangaOcrEnginePreference,
-        ),
-        lensLanguage: prefsRepo.mangaOcrLensLanguage,
+        preference: preference,
+        lensLanguage: lensLanguage,
       );
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaImportAutoOcr ${imported.bookKey}',
         error,
