@@ -156,8 +156,9 @@ void main() {
       String prefix = '';
       for (final RegExpMatch m in RegExp(r'`([^`]+)`').allMatches(hint)) {
         final String seg = m.group(1)!.trim();
-        final RegExpMatch? cfg = RegExp(r'^config (set|run) (\S+)$')
-            .firstMatch(seg);
+        final RegExpMatch? cfg = RegExp(
+          r'^config (set|run) (\S+)$',
+        ).firstMatch(seg);
         if (cfg != null) {
           verb = cfg.group(1);
           final String key = cfg.group(2)!;

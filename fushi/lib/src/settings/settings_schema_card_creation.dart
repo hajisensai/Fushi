@@ -92,7 +92,8 @@ SettingsDestination buildCardCreationDestination() {
       _ankiDeliverySection(),
       _rowsSection(
         id: 'card_creation.content',
-        cliHint: '在命令行用 `config set card_creation.anki.cli.allow_duplicates` / `overwrite_scope` / `compact_glossaries` / `tag_char_position`',
+        cliHint:
+            '在命令行用 `config set card_creation.anki.cli.allow_duplicates` / `overwrite_scope` / `compact_glossaries` / `tag_char_position`',
         title: t.card_creation_section_content,
         rows: const <AnkiSectionRow>[
           AnkiSectionRow.allowDuplicates,
@@ -119,7 +120,8 @@ SettingsDestination buildCardCreationDestination() {
       ),
       _rowsSection(
         id: 'card_creation.notices',
-        cliHint: '在命令行用 `config set card_creation.anki.cli.notice_success` / `notice_duplicate`',
+        cliHint:
+            '在命令行用 `config set card_creation.anki.cli.notice_success` / `notice_duplicate`',
         title: t.card_creation_section_notices,
         rows: const <AnkiSectionRow>[
           AnkiSectionRow.noticeSuccess,
@@ -128,7 +130,8 @@ SettingsDestination buildCardCreationDestination() {
       ),
       _rowsSection(
         id: 'card_creation.tags',
-        cliHint: '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`',
+        cliHint:
+            '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`',
         title: t.anki_tag_default_section,
         rows: const <AnkiSectionRow>[
           AnkiSectionRow.globalTags,
@@ -770,7 +773,8 @@ SettingsSection _ankiSection() => SettingsSection(
     _rowsItem(
       'card_creation.anki.configured_rows',
       _ankiConfiguredRows,
-      cliHint: '在命令行用 `config run card_creation.anki.cli.reposition` / `reposition_preview` / `reposition_undo`，`config set card_creation.anki.cli.reposition_auto` / `duplicate_scope`',
+      cliHint:
+          '在命令行用 `config run card_creation.anki.cli.reposition` / `reposition_preview` / `reposition_undo`，`config set card_creation.anki.cli.reposition_auto` / `duplicate_scope`',
     ),
     SettingsNavigationItem(
       id: 'card_creation.maintenance.open',
@@ -798,7 +802,8 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
     _rowsItem(
       'card_creation.anki.delivery_rows',
       ankiDeliveryRowsFor,
-      cliHint: '在命令行用 `config set card_creation.anki.cli.batch_mining` 等；待发队列用 `fushi_cli anki pending` / `anki send` / `anki retry` / `anki discard`',
+      cliHint:
+          '在命令行用 `config set card_creation.anki.cli.batch_mining` 等；待发队列用 `fushi_cli anki pending` / `anki send` / `anki retry` / `anki discard`',
     ),
   ],
 );
