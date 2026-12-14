@@ -938,14 +938,28 @@ void main() {
         _hashC,
       );
       expect(await pc.pauseTorrent(_hashC), isTrue);
-      // 别的设备的租约点名也认领不走。
-      expect(await pc.listFiles(_hashD), isEmpty);
+      // 别的设备的租约点名也认领不走；host 如实答「有、但不归你」。
+      await expectLater(
+        pc.listFiles(_hashD),
+        throwsA(isA<TorrentBackendUnreachable>()),
+      );
+      expect(await pc.torrentPresence(_hashD), TorrentPresence.heldElsewhere);
       expect(await pc.pauseTorrent(_hashD), isFalse);
 
       final RemoteFushiTorrentBackend phone = await client(
         token: _otherPeerToken,
       );
-      expect(await phone.listFiles(_hashC), isEmpty, reason: '已被 pc 认领');
+      // 无主租约已被 pc 认领走：对 phone 是「有、但不归你」，不是「不在」——phone 的
+      // 补搬 / 摘种子不能据此绕过引擎动这颗的文件。
+      await expectLater(
+        phone.listFiles(_hashC),
+        throwsA(isA<TorrentBackendUnreachable>()),
+        reason: '已被 pc 认领',
+      );
+      expect(
+        await phone.torrentPresence(_hashC),
+        TorrentPresence.heldElsewhere,
+      );
       expect(
         (await phone.listTorrents()).map((TorrentSnapshot s) => s.hash),
         <String>[_hashD],
