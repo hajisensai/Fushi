@@ -698,6 +698,15 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 歌词页的自选背景图 `<平台 support>/music_lyrics_backdrop`（用户挑的图片的副本）。
+  musicLyricsBackdrop(
+    id: 'music_lyrics_backdrop',
+    root: StorageRootId.platformSupport,
+    relativePath: 'music_lyrics_backdrop',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 桌面小组件用的封面副本 `<平台 support>/widget_covers`（小组件进程读着，不放开删除）。
   widgetCovers(
     id: 'widget_covers',

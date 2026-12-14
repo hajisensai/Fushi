@@ -21,6 +21,7 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kMiningUntimedAudioModePref,
         kMiningUntimedAudioWindowMsPref,
         kMusicLyricsAlignPref,
+        kMusicLyricsBackdropBlurPref,
         kMusicLyricsFontScalePref,
         kMusicLyricsInactiveLinesPref,
         kMusicLyricsSyllableHighlightPref,
@@ -7069,6 +7070,14 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setMusicLyricsBackdropSaturation(double value) async {
     await setPref('music_lyrics_backdrop_saturation', value);
+    notifyListeners();
+  }
+
+  /// 歌词页静态铺图背景（封面 / 自选图片）的模糊强度倍数（0–2），默认 1.0。
+  double get musicLyricsBackdropBlur => get(kMusicLyricsBackdropBlurPref);
+
+  Future<void> setMusicLyricsBackdropBlur(double value) async {
+    await set(kMusicLyricsBackdropBlurPref, value);
     notifyListeners();
   }
 

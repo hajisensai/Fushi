@@ -538,6 +538,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'music_lyrics_backdrop': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'widget_covers': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,

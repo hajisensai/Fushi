@@ -1,6 +1,8 @@
 // 设置 › 音乐 › 歌词重写（设计稿 feedback_1210_design/lyrics_settings.html，用户 2026-12-10
 // 拍板）：一页四个页签 + 实时预览、新增字号 / 对齐 / 非当前行三态 / 逐字高亮、歌词页
 // 快捷面板是同一份 schema 的投影、偏移挪进面板。
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart'
     show kMusicLyricsFontScaleMax;
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
+import 'package:fushi/src/media/music/music_lyrics_backdrop_image.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
@@ -336,6 +339,115 @@ void main() {
       );
       expect(prefs.musicLyricsMvBackdrop, isTrue);
       expect(kind.selected(c), MusicLyricsBackdropKind.mv);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    // 反馈 z4z3oO-4Il：自选背景图。图片本身在自选背景图库里（不是偏好），背景选「图片」=
+    // 关 MV + 图片样式；控制通道用 path 参数代替文件选择器。
+    testWidgets('图片：已有自选图时直接切过去；移除图片回到出厂默认样式', (WidgetTester tester) async {
+      final VideoSheetHarness harness =
+          await tester.runAsync(VideoSheetHarness.create) as VideoSheetHarness;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      final Directory temp = Directory.systemTemp.createTempSync(
+        'fushi_lyrics_backdrop_settings_',
+      );
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final MusicLyricsBackdropImageStore store = MusicLyricsBackdropImageStore(
+        Directory('${temp.path}/store'),
+      );
+      MusicLyricsBackdropImageStore.debugSetShared(store);
+      addTearDown(() => MusicLyricsBackdropImageStore.debugSetShared(null));
+      final File picture = File('${temp.path}/wall.png')
+        ..writeAsBytesSync(<int>[1, 2, 3]);
+
+      final SettingsSegmentedItem<MusicLyricsBackdropKind> kind =
+          _item('music.lyrics_backdrop_kind')
+              as SettingsSegmentedItem<MusicLyricsBackdropKind>;
+      final SettingsActionItem image =
+          _item('music.lyrics_backdrop_image') as SettingsActionItem;
+      final SettingsSliderItem blur =
+          _item('music.lyrics_backdrop_blur') as SettingsSliderItem;
+      late SettingsContext c;
+      await tester.pumpWidget(
+        harness.scope(
+          child: MaterialApp(
+            home: Consumer(
+              builder: (BuildContext ctx, WidgetRef ref, Widget? _) {
+                c = SettingsContext(
+                  context: ctx,
+                  ref: ref,
+                  readerSource: ReaderFushiSource.instance,
+                  refresh: () {},
+                );
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      final PreferencesRepository prefs = c.appModel.prefsRepo;
+      expect(blur.isVisible(c), isFalse, reason: '流体样式不读模糊强度');
+
+      // 控制通道给图片文件：存进库并切到图片背景。
+      final Object? added = await tester.runAsync(
+        () => image.cli!.run!(c, <String, String>{'path': picture.path}),
+      );
+      final String? stored = store.image.value;
+      expect(stored, isNotNull);
+      expect(added, <String, Object?>{'image': stored});
+      expect(File(stored!).readAsBytesSync(), <int>[1, 2, 3]);
+      expect(prefs.musicLyricsMvBackdrop, isFalse);
+      expect(prefs.musicLyricsBackdropStyle, 'image');
+      expect(kind.selected(c), MusicLyricsBackdropKind.image);
+      expect(blur.isVisible(c), isTrue);
+
+      // 模糊强度：滑条按 % 读写。
+      await tester.runAsync(() async => blur.onChanged(c, 40));
+      expect(prefs.musicLyricsBackdropBlur, 0.4);
+      expect(blur.value(c), 40);
+
+      // 切走再切回「图片」：库里有图，不用再选。
+      await tester.runAsync(
+        () async => kind.onChanged(c, MusicLyricsBackdropKind.fluid),
+      );
+      expect(prefs.hasStoredMusicLyricsBackdropStyle, isFalse);
+      expect(kind.selected(c), MusicLyricsBackdropKind.fluid);
+      expect(blur.isVisible(c), isFalse);
+      await tester.runAsync(
+        () async => kind.onChanged(c, MusicLyricsBackdropKind.image),
+      );
+      expect(kind.selected(c), MusicLyricsBackdropKind.image);
+      expect(store.image.value, stored);
+
+      // 封面也是静态铺图：模糊强度同样可调。
+      await tester.runAsync(
+        () async => kind.onChanged(c, MusicLyricsBackdropKind.cover),
+      );
+      expect(blur.isVisible(c), isTrue);
+      await tester.runAsync(
+        () async => kind.onChanged(c, MusicLyricsBackdropKind.image),
+      );
+
+      // 控制通道不给 path = 移除：图删掉，正选着「图片」的样式回到出厂默认（删行）。
+      final Object? removed = await tester.runAsync(
+        () => image.cli!.run!(c, <String, String>{}),
+      );
+      expect(removed, <String, Object?>{'image': null});
+      expect(store.image.value, isNull);
+      expect(File(stored).existsSync(), isFalse);
+      expect(prefs.hasStoredMusicLyricsBackdropStyle, isFalse);
+      expect(kind.selected(c), MusicLyricsBackdropKind.fluid);
+
+      // 不存在的文件：拒绝，不改设置。
+      await tester.runAsync(() async {
+        await expectLater(
+          image.cli!.run!(c, <String, String>{
+            'path': '${temp.path}/missing.png',
+          }),
+          throwsArgumentError,
+        );
+      });
+      expect(kind.selected(c), MusicLyricsBackdropKind.fluid);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });

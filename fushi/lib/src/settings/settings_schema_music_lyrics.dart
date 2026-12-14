@@ -11,14 +11,18 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show pickSystemFilePath;
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
     show MusicAssRenderPreference;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
+import 'package:fushi/src/media/music/music_lyrics_backdrop_image.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/app_model.dart'
@@ -35,6 +39,8 @@ import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show FushiChoiceOption, showFushiChoiceDialog;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 页签 id（[SettingsSection.tab]）。
@@ -277,7 +283,7 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
       tab: _kTabBackdrop,
       title: t.music_lyrics_backdrop_title,
       items: <SettingsItem>[
-        // MV / 流体 / 封面：由存量两键派生（MusicLyricsBackdropKind），不另存一份。
+        // MV / 流体 / 封面 / 图片：由存量两键派生（MusicLyricsBackdropKind），不另存一份。
         SettingsSegmentedItem<MusicLyricsBackdropKind>(
           id: 'music.lyrics_backdrop_kind',
           title: t.music_lyrics_backdrop_kind_title,
@@ -296,6 +302,10 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
               value: MusicLyricsBackdropKind.cover,
               label: t.music_lyrics_backdrop_kind_cover,
             ),
+            SettingsSegmentOption<MusicLyricsBackdropKind>(
+              value: MusicLyricsBackdropKind.image,
+              label: t.music_lyrics_backdrop_kind_image,
+            ),
           ],
           defaultValue: MusicLyricsBackdropKind.mv,
           selected: (SettingsContext c) => MusicLyricsBackdropKind.of(
@@ -305,6 +315,27 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
             ),
           ),
           onChanged: _setBackdropKind,
+        ),
+        // 自选背景图（反馈 z4z3oO-4Il）：没有图时点了就选；有图时先问更换还是移除。
+        SettingsActionItem(
+          id: 'music.lyrics_backdrop_image',
+          title: t.music_lyrics_backdrop_image_title,
+          subtitle: t.music_lyrics_backdrop_image_hint,
+          icon: FushiIcons.image,
+          onTap: _editBackdropImage,
+          // CLI：给图片文件（代替文件选择器）= 换成这张并切到图片背景；不给 = 移除。
+          cli: const SettingsCliAction(
+            run: _runBackdropImageCli,
+            params: <SettingsCliParam>[
+              SettingsCliParam(
+                'path',
+                help: '图片文件（png / jpg / webp / gif / bmp，绝对路径）；不给 = 移除当前背景图',
+                required: false,
+                path: true,
+              ),
+            ],
+            offPageRunnable: true,
+          ),
         ),
         SettingsSegmentedItem<bool>(
           id: 'music.lyrics_backdrop_animate',
@@ -353,6 +384,26 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
             clear: (SettingsContext c) =>
                 _prefs(c).clearMusicLyricsBackdropStyle(),
           ),
+        ),
+        // 静态铺图（封面 / 图片）的模糊强度；流体样式不读它，那时不出这一行。
+        SettingsSliderItem(
+          id: 'music.lyrics_backdrop_blur',
+          title: t.music_lyrics_backdrop_blur_title,
+          subtitle: t.music_lyrics_backdrop_blur_hint,
+          icon: FushiIcons.image,
+          min: kMusicLyricsBackdropBlurMin * 100,
+          max: kMusicLyricsBackdropBlurMax * 100,
+          divisions: 20,
+          defaultValue: kMusicLyricsBackdropBlurDefault * 100,
+          titleReadout: true,
+          commitOnRelease: true,
+          label: (double v) => '${v.round()}%',
+          visible: (SettingsContext c) => MusicLyricsBackdropStyle.fromPref(
+            _prefs(c).musicLyricsBackdropStyle,
+          ).isStill,
+          value: (SettingsContext c) => _prefs(c).musicLyricsBackdropBlur * 100,
+          onChanged: (SettingsContext c, double v) =>
+              _prefs(c).setMusicLyricsBackdropBlur((v / 10).round() / 10),
         ),
         SettingsSliderItem(
           id: 'music.lyrics_backdrop_saturation',
@@ -697,8 +748,9 @@ List<SettingsItem> musicLyricsQuickItems(List<String> ids) {
 List<SettingsSection> musicLyricsTabSections(String tabId) =>
     buildMusicLyricsDestination().tabPage(tabId).sections;
 
-/// 背景三选一落到存量两键：MV = 打开 MV 背景；流体 = 关 MV，样式若是经典就回到出厂
-/// 默认的流体样式（删行，不把默认值钉成手选）；封面 = 关 MV + 经典样式。
+/// 背景四选一落到存量两键：MV = 打开 MV 背景；流体 = 关 MV，样式若是静态铺图（经典 /
+/// 图片）就回到出厂默认的流体样式（删行，不把默认值钉成手选）；封面 = 关 MV + 经典样式；
+/// 图片 = 关 MV + 图片样式，还没有自选图时先让用户选一张（取消就不切）。
 Future<void> _setBackdropKind(
   SettingsContext c,
   MusicLyricsBackdropKind kind,
@@ -711,8 +763,9 @@ Future<void> _setBackdropKind(
       unawaited(_music(c).musicVideoAutoMatch.schedule());
     case MusicLyricsBackdropKind.fluid:
       await prefs.setMusicLyricsMvBackdrop(false);
-      if (MusicLyricsBackdropStyle.fromPref(prefs.musicLyricsBackdropStyle) ==
-          MusicLyricsBackdropStyle.classic) {
+      if (MusicLyricsBackdropStyle.fromPref(
+        prefs.musicLyricsBackdropStyle,
+      ).isStill) {
         await prefs.clearMusicLyricsBackdropStyle();
       }
     case MusicLyricsBackdropKind.cover:
@@ -720,7 +773,108 @@ Future<void> _setBackdropKind(
       await prefs.setMusicLyricsBackdropStyle(
         MusicLyricsBackdropStyle.classic.prefValue,
       );
+    case MusicLyricsBackdropKind.image:
+      final MusicLyricsBackdropImageStore store =
+          await MusicLyricsBackdropImageStore.open();
+      if (store.image.value == null && !await _pickBackdropImage(c, store)) {
+        return;
+      }
+      await _useBackdropImage(prefs);
   }
+}
+
+/// 背景切到「图片」：关 MV + 图片样式。
+Future<void> _useBackdropImage(PreferencesRepository prefs) async {
+  await prefs.setMusicLyricsMvBackdrop(false);
+  await prefs.setMusicLyricsBackdropStyle(
+    MusicLyricsBackdropStyle.image.prefValue,
+  );
+}
+
+/// 让用户选一张图片存进自选背景图库；取消（或选的不是图片）返回 false。
+Future<bool> _pickBackdropImage(
+  SettingsContext c,
+  MusicLyricsBackdropImageStore store,
+) async {
+  final String? path = await pickSystemFilePath(
+    context: c.context,
+    allowedExtensions: kMusicLyricsBackdropImageExtensions,
+  );
+  if (path == null) return false;
+  await store.import(path);
+  return true;
+}
+
+/// 移除自选背景图；背景正选着「图片」时回到出厂默认样式（删行）。
+Future<void> _removeBackdropImage(
+  PreferencesRepository prefs,
+  MusicLyricsBackdropImageStore store,
+) async {
+  await store.clear();
+  if (MusicLyricsBackdropStyle.fromPref(prefs.musicLyricsBackdropStyle) ==
+      MusicLyricsBackdropStyle.image) {
+    await prefs.clearMusicLyricsBackdropStyle();
+  }
+}
+
+enum _BackdropImageAction { replace, remove }
+
+/// 「背景图片」行：没有图就选一张；有图先问更换还是移除。选好后背景切到「图片」。
+Future<void> _editBackdropImage(SettingsContext c) async {
+  final PreferencesRepository prefs = _prefs(c);
+  final MusicLyricsBackdropImageStore store =
+      await MusicLyricsBackdropImageStore.open();
+  if (store.image.value != null) {
+    if (!c.context.mounted) return;
+    final _BackdropImageAction? action =
+        await showFushiChoiceDialog<_BackdropImageAction>(
+          context: c.context,
+          title: t.music_lyrics_backdrop_image_title,
+          options: <FushiChoiceOption<_BackdropImageAction>>[
+            FushiChoiceOption<_BackdropImageAction>(
+              value: _BackdropImageAction.replace,
+              label: t.music_lyrics_backdrop_image_replace,
+              icon: FushiIcons.image,
+            ),
+            FushiChoiceOption<_BackdropImageAction>(
+              value: _BackdropImageAction.remove,
+              label: t.music_lyrics_backdrop_image_remove,
+              icon: FushiIcons.delete,
+            ),
+          ],
+        );
+    if (action == null) return;
+    if (action == _BackdropImageAction.remove) {
+      await _removeBackdropImage(prefs, store);
+      c.refresh();
+      return;
+    }
+  }
+  if (!c.context.mounted) return;
+  if (!await _pickBackdropImage(c, store)) return;
+  await _useBackdropImage(prefs);
+  c.refresh();
+}
+
+/// 控制通道上的「背景图片」：`path` = 换成这张图并切到图片背景；不给 = 移除。
+Future<Object?> _runBackdropImageCli(
+  SettingsContext c,
+  Map<String, String> args,
+) async {
+  final PreferencesRepository prefs = _prefs(c);
+  final MusicLyricsBackdropImageStore store =
+      await MusicLyricsBackdropImageStore.open();
+  final String? path = args['path'];
+  if (path == null || path.isEmpty) {
+    await _removeBackdropImage(prefs, store);
+    return <String, Object?>{'image': null};
+  }
+  if (!File(path).existsSync()) {
+    throw ArgumentError.value(path, 'path', 'file not found');
+  }
+  await store.import(path);
+  await _useBackdropImage(prefs);
+  return <String, Object?>{'image': store.image.value};
 }
 
 /// 流体样式的显示名（设置页下拉）。
@@ -730,4 +884,5 @@ String musicLyricsBackdropStyleLabel(MusicLyricsBackdropStyle style) =>
       MusicLyricsBackdropStyle.meshGradient =>
         t.music_lyrics_backdrop_style_mesh,
       MusicLyricsBackdropStyle.classic => t.music_lyrics_backdrop_style_classic,
+      MusicLyricsBackdropStyle.image => t.music_lyrics_backdrop_kind_image,
     };

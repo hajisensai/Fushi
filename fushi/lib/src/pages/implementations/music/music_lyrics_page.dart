@@ -120,6 +120,7 @@ import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_item_links.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_mv_backdrop.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_pref_backdrop.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_companion.dart';
 import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_shortcuts.dart';
@@ -1980,14 +1981,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     final Widget background = Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        MusicLyricsBackdrop(
+        MusicLyricsPrefBackdrop(
+          prefs: appModel.prefsRepo,
           coverPath: item?.coverPath,
           embeddedFromPath: item?.embeddedCoverPath,
-          style: MusicLyricsBackdropStyle.fromPref(
-            appModel.prefsRepo.musicLyricsBackdropStyle,
-          ),
-          animate: appModel.prefsRepo.musicLyricsBackdropAnimate,
-          saturation: appModel.prefsRepo.musicLyricsBackdropSaturation,
         ),
         MusicLyricsMvBackdrop(controller: _mvBackdrop),
       ],
