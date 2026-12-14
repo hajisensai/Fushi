@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-13T22:05:15Z",
+ "generatedAt": "2026-12-14T15:24:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "fb9be7fae26ce4967390c13ec0a45dbaea71a054",
-  "seq": 37299
+  "sha": "94bcf6840466c8bdec0a30fe98d0d3c8e7adb3a1",
+  "seq": 37345
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "99b8800c4115693d35c94e8cdfcb10d3cb7a8168",
    "unknown": false,
    "publishedAt": "2026-12-13T22:04:55Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 37175,
    "prs": [
     5181
@@ -27,7 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
+     "state": "failed",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/49163093633"
     },
     "windows": {
@@ -1410,10 +1410,16 @@
   }
  ],
  "pending": {
-  "headSha": "fb9be7fae26ce4967390c13ec0a45dbaea71a054",
-  "headSeq": 37299,
-  "prs": [],
+  "headSha": "94bcf6840466c8bdec0a30fe98d0d3c8e7adb3a1",
+  "headSeq": 37345,
+  "prs": [
+   5202
+  ],
   "direct": [
+   {
+    "sha": "b6ac06111d470d169f6097dea0f51f4897aaf1a6",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
    {
     "sha": "fb9be7fae26ce4967390c13ec0a45dbaea71a054",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 99b8800c4 [skip ci]"
@@ -1422,16 +1428,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49304120307"
    },
    "windows": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49304120579"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49304120579"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49304120579"
    }
   }
  },
@@ -2372,6 +2382,15 @@
    "mergedAt": "2026-12-13T20:59:31Z",
    "additions": 28461,
    "deletions": 1273,
+   "labels": []
+  },
+  "5202": {
+   "number": 5202,
+   "title": "integ: 12-14 审查批第一组（工具链、CORS、SubDL、弹窗对齐、英语短语）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-14T14:03:23Z",
+   "additions": 9768,
+   "deletions": 413,
    "labels": []
   }
  }
