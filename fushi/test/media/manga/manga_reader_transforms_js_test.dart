@@ -393,16 +393,33 @@ assert.equal(_releaseVelocity(drag,180),0);
           turnStart,
           splitDocument.indexOf('  // Bridge helper', turnStart),
         );
+        // 「这页分不分」的唯一判据：显示朝向（_pageDisplayBox）→ _currentPageSplits。
+        final int displayStart = splitDocument.indexOf(
+          '  var WIDE_PAGE_RATIO = ',
+        );
+        final String display = splitDocument.substring(
+          displayStart,
+          splitDocument.indexOf('  // 只排版、不换图', displayStart),
+        );
+        final int wideStart = splitDocument.indexOf(
+          '  function _currentPageIsWide(){',
+        );
+        final String wide = splitDocument.substring(
+          wideStart,
+          splitDocument.indexOf('  // 宽页自动放大的记账', wideStart),
+        );
         await runJs('''
 const assert=require('node:assert/strict');
 const page={style:{},offsetWidth:1000,offsetHeight:500,offsetLeft:0,offsetTop:0,
-  closest:()=>({offsetLeft:0}),getAttribute:(key)=>key==='data-pw'?'1000':'500'};
+  closest:()=>({offsetLeft:0}),dataset:{pw:'1000',ph:'500'}};
 const document={querySelector:()=>page};
 const window={innerWidth:1000,innerHeight:1000};
 const SPLIT_WIDE=true,USER_TURNS=0,ROTATE_WIDE=false,IS_WEBTOON=false,CURRENT=0;
 let PAGE_HALF=0,ZOOM=1,PAN_X=0,PAN_Y=0,SPLIT_ACTIVE=false;
 function _clampZoom(value){return value;}
 function _applyCanvas(){}
+$display
+$wide
 $half
 $turn
 _applyPageHalf();
@@ -656,6 +673,108 @@ for(const [x,y] of [[0,0],[1000,0],[0,600],[1000,600]]){
       }
     },
   );
+
+  test('宽页判据按显示朝向：转 90° 后横向源页不自动放大，竖向源页才放大（PR #5222 审查）', () async {
+    final String doc = mangaWindowDocument(
+      const <MokuroImage>[
+        MokuroImage(
+          url: 'page.png',
+          size: MokuroSize(1000, 600),
+          blocks: <MokuroBlock>[],
+        ),
+      ],
+      const <String>['page.png'],
+      mode: MangaReadingMode.spread,
+      spreadDirection: 'rtl',
+      inlineSelectionJs: '',
+      readerPreferences: const MangaReaderPreferences(
+        autoZoomWide: true,
+        pageRotation: '90',
+      ),
+    );
+    expect(doc, contains('var USER_TURNS = 1;'));
+    expect(doc, contains('var AUTO_ZOOM_WIDE = true;'));
+    String cut(String start, String end) {
+      final int from = doc.indexOf(start);
+      expect(from, greaterThanOrEqualTo(0), reason: start);
+      final int to = doc.indexOf(end, from);
+      expect(to, greaterThan(from), reason: end);
+      return doc.substring(from, to);
+    }
+
+    final String layout = cut(
+      '  function _layoutSource(page){',
+      '  function _inspectSource(page){',
+    );
+    final String wide = cut(
+      '  function _recenterPan(){',
+      '  function _applyPageHalf(){',
+    );
+    // 视口 1000×400（横屏）：竖向显示的页受高度限制，两侧留空——按原图把它当宽页
+    // 放大到视口宽，上下就被裁掉。
+    await runJs('''
+const assert=require('node:assert/strict');
+let USER_TURNS=1,ROTATE_WIDE=false,AUTO_ZOOM_WIDE=true,PAN_WIDE=false,SPLIT_WIDE=true;
+const IS_WEBTOON=false,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0,SPREAD_GUTTER=false;
+const CURRENT=0,ZOOM_MAX=5,ZOOM_REST_DEFAULT=1;
+let ZOOM=1,ZOOM_REST=1,PAN_X=0,PAN_Y=0,SPLIT_ACTIVE=false,halves=0,canvas=0;
+const window={innerWidth:1000,innerHeight:400};
+function makePage(pw,ph){
+  const source={style:{}};
+  return {dataset:{pw:String(pw),ph:String(ph),spreadPages:'1'},style:{},
+    querySelector:(selector)=>selector==='.manga-source'?source:null,
+    get offsetWidth(){ return parseFloat(this.style.width); }};
+}
+let page=null;
+const document={querySelector:()=>page};
+function _applyCanvas(){ canvas++; }
+function _clampPan(){}
+function _applyPageHalf(){ halves++; }
+${fitSection(doc)}
+$layout
+$wide
+function show(pw,ph){
+  page=makePage(pw,ph); ZOOM=1; ZOOM_REST=1; AUTO_ZOOM=null; PAN_X=0; PAN_Y=0;
+  _layoutSource(page); _applyWidePolicy();
+}
+const close=(a,b,m)=>assert.ok(Math.abs(a-b)<1e-9,m+'：'+a+' ≠ '+b);
+
+// 横向源页（1000×600）转 90°：显示成 240×400 的竖页，不是宽页。
+show(1000,600);
+assert.equal(page.__turns,1);
+close(page.offsetWidth,240,'显示框是竖的');
+assert.equal(_currentPageIsWide(),false,'显示成竖页的不算宽页');
+assert.equal(ZOOM,1,'不自动放大（此前放大到 1000/240，上下被裁）');
+assert.equal(AUTO_ZOOM,null);
+
+// 竖向源页（600×1000）转 90°：显示成 667×400 的横页，是宽页。
+show(600,1000);
+close(page.offsetWidth,400*1000/600,'显示框是横的');
+assert.equal(_currentPageIsWide(),true,'显示成横页的算宽页');
+close(ZOOM,1000/page.offsetWidth,'自动放大到视口宽');
+assert.deepEqual(AUTO_ZOOM,{from:1,to:ZOOM});
+// 转过的页不分半（分半只在没旋转时做）。
+assert.equal(halves,0);
+
+// 270° 与 90° 同理；180° 不对调，朝向同源图。
+USER_TURNS=3; show(1000,600); assert.equal(ZOOM,1,'270°：横向源页不放大');
+USER_TURNS=2; show(1000,600); assert.equal(_currentPageIsWide(),true,'180°：朝向不变');
+USER_TURNS=2; show(600,1000); assert.equal(_currentPageIsWide(),false);
+
+// 宽页自动旋转走同一判据：被转成竖页的宽页不再同时被放大。
+USER_TURNS=0; ROTATE_WIDE=true; show(1000,600);
+assert.equal(page.__turns,1);
+assert.equal(ZOOM,1,'自动旋转成竖页后不自动放大');
+
+// 对照：不旋转时横向源页照旧是宽页；裁边后按裁出来的框判断。
+ROTATE_WIDE=false; SPLIT_WIDE=false; show(1000,600);
+close(ZOOM,1000/page.offsetWidth,'未旋转的宽页照常自动放大');
+page=makePage(1000,600); page.__crop={x:300,y:0,width:400,height:600};
+assert.equal(_currentPageIsWide(),false,'裁边后显示成竖页');
+// 分半只认没转过的宽页。
+SPLIT_WIDE=true; show(1000,600); assert.equal(halves,1,'未旋转的宽页分半');
+''');
+  });
 }
 
 String _jsString(String source) =>

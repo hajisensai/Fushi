@@ -1605,19 +1605,35 @@ String _mangaGestureJs({
     _layoutSourceBox(page);
     _refitPage(page);
   }
+  // 一页「显示出来」的朝向与宽高（原图像素单位），全文只在这里算一次：裁边取 __crop，
+  // 圈数 = 用户旋转，没有时才轮到宽页自动旋转，奇数圈宽高对调。排版盒子（_layoutSourceBox）
+  // 与「是不是宽页」（_pageIsWide → 宽页分半 / 自动放大 / 平移开关）都读它，不各自去读
+  // data-pw / data-ph：按原图判断的话，转了 90° / 270° 的页朝向正好相反。
+  var WIDE_PAGE_RATIO = 1.15;
+  function _pageDisplayBox(page){
+    var pw = Number(page.dataset.pw), ph = Number(page.dataset.ph);
+    var crop = page.__crop || {x:0,y:0,width:pw,height:ph};
+    var turns = USER_TURNS ||
+        (ROTATE_WIDE && crop.width > crop.height * WIDE_PAGE_RATIO ? 1 : 0);
+    var rotated = turns % 2 === 1;
+    return {crop: crop, turns: turns, rotated: rotated,
+        width: rotated ? crop.height : crop.width,
+        height: rotated ? crop.width : crop.height};
+  }
+  function _pageIsWide(page){
+    var box = _pageDisplayBox(page);
+    return box.width > box.height * WIDE_PAGE_RATIO;
+  }
   // 只排版、不换图（manga-22）：拖窗口边框时 resize 一秒几十次，逐次换 `fit=` 档会
   // 让已加载的页每跨过一个 128 px 档就排一次整张转码，旧档请求也不会被丢弃。
   // resize 路径只重排盒子，换图交给 200 ms 合并的 _scheduleRefit，停手后只取最终档。
   function _layoutSourceBox(page){
     // 0×0 视口排出来的盒子是 0 宽（BUG-5938）：不排，保留上一次可用视口下的排版。
     if (!_viewportReady()) return;
-    var pw = Number(page.dataset.pw), ph = Number(page.dataset.ph);
-    var crop = page.__crop || {x:0,y:0,width:pw,height:ph};
-    var turns = USER_TURNS || (ROTATE_WIDE && crop.width > crop.height * 1.15 ? 1 : 0);
-    var rotated = turns % 2 === 1;
+    var box = _pageDisplayBox(page);
+    var crop = box.crop, turns = box.turns, rotated = box.rotated;
     page.__turns = turns;
-    var vw = rotated ? crop.height : crop.width;
-    var vh = rotated ? crop.width : crop.height;
+    var vw = box.width, vh = box.height;
     var slots = Number(page.dataset.spreadPages) || 1;
     var maxW = (window.innerWidth - RESERVE_R) / slots;
     var maxH = window.innerHeight - RESERVE_B;
@@ -1669,7 +1685,9 @@ String _mangaGestureJs({
     source.style.inset = 'auto'; source.style.left = '0'; source.style.top = '0';
     // Source layout stays proportional to original pixels; cqi text sizing and
     // normalized OCR boxes use this container rather than the cropped frame.
-    source.style.width = pw + 'px'; source.style.height = ph + 'px';
+    // 位图元素本身保持原图尺寸（裁边与旋转都在下面的矩阵里）。
+    source.style.width = Number(page.dataset.pw) + 'px';
+    source.style.height = Number(page.dataset.ph) + 'px';
     source.style.transformOrigin = '0 0';
     // 顺时针 turns 个四分之一圈；scaleX / scaleY 是显示框两条边各自的缩放。
     source.style.transform = turns === 1
@@ -1763,10 +1781,12 @@ String _mangaGestureJs({
   }
   function _currentPageIsWide(){
     var page = document.querySelector('.manga-page[data-spread="'+CURRENT+'"]');
-    if (!page) return false;
-    var pw = Number(page.getAttribute('data-pw') || 0);
-    var ph = Number(page.getAttribute('data-ph') || 1);
-    return pw > ph * 1.15;
+    return !!page && _pageIsWide(page);
+  }
+  // 宽页分半只在页没被转过时做（用户旋转 / 宽页自动旋转都让出）。_applyWidePolicy 与
+  // __mangaTurnWithinPage 共用这一条，两边不会对「这页分不分」各有一套答案。
+  function _currentPageSplits(){
+    return SPLIT_WIDE && !ROTATE_WIDE && !USER_TURNS && !IS_WEBTOON && _currentPageIsWide();
   }
   // 宽页自动放大的记账：{from: 放大前倍率, to: 自动放大到的倍率}，null = 没在放大。
   var AUTO_ZOOM = null;
@@ -1774,9 +1794,7 @@ String _mangaGestureJs({
   // ZOOM 不再等于它，换页时据此判断「整页适配仍是读者当前的状态」。
   var QUICK_FIT_ZOOM = null;
   function _applyWidePolicy(){
-    if (SPLIT_WIDE && !ROTATE_WIDE && !USER_TURNS && !IS_WEBTOON && _currentPageIsWide()) {
-      _applyPageHalf(); return;
-    }
+    if (_currentPageSplits()) { _applyPageHalf(); return; }
     // 快速缩回落定的整页状态跨页保持（见 _resetZoomForNewPage）：静止倍率跟着它，
     // 否则新页上的适应倍率会被当成「放大看细节」，点热区翻不了页。
     ZOOM_REST = QUICK_FIT_ZOOM !== null
@@ -2120,12 +2138,7 @@ String _mangaGestureJs({
   // same page DOM.  Dart may ask this function before a turn; true means that
   // the request was consumed by the second half of the current page.
   window.__mangaTurnWithinPage = function(forward){
-    if (!SPLIT_WIDE || ROTATE_WIDE || USER_TURNS || IS_WEBTOON) return false;
-    var page = document.querySelector('.manga-page[data-spread="'+CURRENT+'"]');
-    if (!page) return false;
-    var pw = Number(page.getAttribute('data-pw') || 0);
-    var ph = Number(page.getAttribute('data-ph') || 0);
-    if (!(pw > ph * 1.15)) return false;
+    if (!_currentPageSplits()) return false;
     var next = PAGE_HALF + (forward ? 1 : -1);
     if (next < 0 || next > 1) return false;
     PAGE_HALF = next;
