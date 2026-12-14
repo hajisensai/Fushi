@@ -1043,28 +1043,6 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                 );
               },
             ),
-          // 设计稿 3：每台已配对 host 的「用这台服务器查词典」+ 可用词典 / 刷新。
-          if (_urls.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 12),
-            Text(
-              t.interconnect_lookup_section_title,
-              style: settingsInlineSubheadStyle(context),
-            ),
-            const SizedBox(height: 8),
-            InterconnectDictionaryLookupSection(
-              book: _book,
-              summaries: _dictionarySummaries,
-              refreshingHosts: _refreshingDictionaryHosts,
-              onLookupChanged: (String hostId, bool enabled) =>
-                  unawaited(_setHostLookupEnabled(hostId, enabled)),
-              onRefresh:
-                  widget.settingsContext.appModel.remoteDictionaryCatalog ==
-                      null
-                  ? null
-                  : (String hostId) =>
-                        unawaited(_refreshHostDictionaries(hostId)),
-            ),
-          ],
           const SizedBox(height: 4),
           Wrap(
             spacing: 8,
@@ -1112,6 +1090,28 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                 ),
             ],
           ),
+          // 设计稿 3：每台已配对 host 的「用这台服务器查词典」+ 可用词典 / 刷新。
+          if (_urls.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              t.interconnect_lookup_section_title,
+              style: settingsInlineSubheadStyle(context),
+            ),
+            const SizedBox(height: 8),
+            InterconnectDictionaryLookupSection(
+              book: _book,
+              summaries: _dictionarySummaries,
+              refreshingHosts: _refreshingDictionaryHosts,
+              onLookupChanged: (String hostId, bool enabled) =>
+                  unawaited(_setHostLookupEnabled(hostId, enabled)),
+              onRefresh:
+                  widget.settingsContext.appModel.remoteDictionaryCatalog ==
+                      null
+                  ? null
+                  : (String hostId) =>
+                        unawaited(_refreshHostDictionaries(hostId)),
+            ),
+          ],
           const SizedBox(height: 12),
           // TODO-1330 ④（改）：客户端令牌在配对成功后由 host 自动签发并填入，值是 host 按
           // 设备铸造的 per-peer token，与 host 面板显示的共享令牌天生不同。旧设计把这枚
@@ -1120,16 +1120,39 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
           // 连接的回退路径仍在，只是不再和 host 端令牌摆成两个对不上的数字。per-peer 签发/
           // 鉴权/按设备吊销等后端安全机制一概不动。
           // 输入框里可能还留着手贴的凭据；没有任何对端时谈不上「已连接」。
-          if (_tokenPresent && _urls.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              // 「已连接」是成功态：M3E tertiary 色块（Apple 落系统绿淡染）。
-              child: _InterconnectStatusPill(
-                icon: FushiIcons.success,
-                label: t.sync_client_connected,
-                tone: FushiCardTone.tertiary,
-              ),
+          // 「已连接」状态（左）与「测试连接」（右）同一行。状态药丸自带 Align（loose 约束下
+          // 撑满 Flexible 分到的宽度，药丸本体靠左），窄屏时它的文字在这份宽度里折行，
+          // 按钮始终贴右；未连接时只剩 Spacer，按钮同样贴右。
+          // 「已连接」是成功态：M3E tertiary 色块（Apple 落系统绿淡染）。
+          // 「测试连接」探测配置的出站地址是否可达。两种角色可以并存：本机同时当主机也照样
+          // 连出到这些 host，所以恒显示（以前按「本机是服务端」藏起来，是角色互斥时代的门）。
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: <Widget>[
+                if (_tokenPresent && _urls.isNotEmpty)
+                  Flexible(
+                    child: _InterconnectStatusPill(
+                      icon: FushiIcons.success,
+                      label: t.sync_client_connected,
+                      tone: FushiCardTone.tertiary,
+                    ),
+                  ),
+                const Spacer(),
+                if (_isTesting)
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: adaptiveIndicator(context: context, strokeWidth: 2),
+                  )
+                else
+                  FushiFilledButton.tonal(
+                    onPressed: _testAll,
+                    child: Text(t.sync_test_connection),
+                  ),
+              ],
             ),
+          ),
           FushiExpansionTile(
             tilePadding: EdgeInsets.zero,
             // 唯一的展开子项是带浮动标签的轮廓边框输入框：浮动后的标签骑在
@@ -1153,27 +1176,6 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
               ),
             ],
           ),
-          // 「测试连接」探测配置的出站地址是否可达。两种角色可以并存：本机同时当主机也照样
-          // 连出到这些 host，所以恒显示（以前按「本机是服务端」藏起来，是角色互斥时代的门）。
-          ...<Widget>[
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerRight,
-              child: _isTesting
-                  ? SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: adaptiveIndicator(
-                        context: context,
-                        strokeWidth: 2,
-                      ),
-                    )
-                  : FushiFilledButton.tonal(
-                      onPressed: _testAll,
-                      child: Text(t.sync_test_connection),
-                    ),
-            ),
-          ],
         ],
       ),
     );
