@@ -1,15 +1,4 @@
-/// `fushi_cli` 命令行：驱动本机正在运行的 Fushi 桌面 app。
-///
-/// ```
-/// fushi_cli status            # app 是否在运行、是否初始化完成（不拉起 app）
-/// fushi_cli start             # 确保 app 在运行并就绪
-/// fushi_cli open <路径|URL>   # 打开视频 / fushi:// 深链 / 卡片来源 URL
-/// fushi_cli lookup <词>       # 弹出查词
-/// fushi_cli quit              # 落库后退出 app
-/// ```
-///
-/// 全局选项：`--json`、`--app <路径>`、`--timeout <秒>`、`--no-launch`。
-/// app 没在运行时，除 `status` / `quit` 外的命令都会自动拉起 app 并等它就绪。
+/// `fushi_cli` 驱动本机桌面 app。启动与发现只在本入口处理，域命令共享传输和分发。
 library;
 
 import 'dart:async';
@@ -21,6 +10,7 @@ import 'package:fushi_cli/src/cli_output.dart';
 import 'package:fushi_cli/src/ctl_client.dart';
 import 'package:fushi_cli/src/ctl_command_registry.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_dispatch.dart';
 import 'package:fushi_cli/src/ctl_endpoint.dart';
 import 'package:fushi_cli/src/ctl_launcher.dart';
 import 'package:fushi_cli/src/ctl_paths.dart';
@@ -28,6 +18,24 @@ import 'package:fushi_cli/src/ctl_protocol.dart';
 import 'package:fushi_cli/src/mcp/mcp_stdio_bridge.dart';
 
 const Duration _defaultTimeout = Duration(seconds: 90);
+
+/// 需要直接控制桌面进程生命周期或 stdio 的入口。解析、帮助和分发使用同一组名字。
+enum _AppCommand {
+  status('app 是否在运行（不拉起 app；未运行退出码 $kExitUnavailable）'),
+  start('确保 app 在运行并就绪'),
+  open('打开视频文件 / fushi:// 深链 / 卡片来源 URL', '<路径|URL>'),
+  lookup('弹出查词', '<词>'),
+  quit('落库后退出 app'),
+  mcp('MCP server（stdio）：让外部 AI 客户端调用 Fushi 的操作目录');
+
+  const _AppCommand(this.summary, [this.usage = '']);
+  final String summary;
+  final String usage;
+
+  String get synopsis => '$name $usage'.trimRight();
+
+  static final Map<String, _AppCommand> byName = values.asNameMap();
+}
 
 /// `fushi_cli` 的参数表（全局选项 + 内置命令 + [groups] 里登记的命令组）。
 ArgParser buildCtlCliParser([
@@ -45,23 +53,29 @@ ArgParser buildCtlCliParser([
     )
     ..addFlag('launch', defaultsTo: true, help: 'app 没在运行时自动拉起（--no-launch 关闭）')
     ..addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
-  parser.addCommand('status');
-  parser.addCommand('start');
-  parser.addCommand('open');
-  parser.addCommand('lookup');
-  parser.addCommand('quit');
-  parser.addCommand('mcp')
-    ..addOption(
-      'token',
-      help: '配对令牌（缺省读环境变量 $kMcpTokenEnv；放命令行会出现在进程列表里，优先用环境变量）',
-    )
-    ..addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
+  for (final _AppCommand command in _AppCommand.values) {
+    final ArgParser appParser = parser.addCommand(command.name);
+    if (command == _AppCommand.mcp) {
+      appParser
+        ..addOption(
+          'token',
+          help: '配对令牌（缺省读环境变量 $kMcpTokenEnv；放命令行会出现在进程列表里，优先用环境变量）',
+        )
+        ..addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
+    }
+  }
   for (final CtlCommandGroup group in groups) {
     final ArgParser groupParser = parser.addCommand(group.name)
       ..addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
+    for (final String alias in group.aliases) {
+      parser.addCommand(alias, groupParser);
+    }
     for (final CtlCommandSpec spec in group.commands) {
       final ArgParser commandParser = groupParser.addCommand(spec.name)
         ..addFlag('help', abbr: 'h', negatable: false, help: '显示帮助');
+      for (final String alias in spec.aliases) {
+        groupParser.addCommand(alias, commandParser);
+      }
       spec.configure?.call(commandParser);
     }
   }
@@ -75,10 +89,7 @@ void _groupUsage(CtlCommandGroup group, StringSink sink) {
     )
     ..writeln()
     ..writeln('commands:');
-  for (final CtlCommandSpec spec in group.commands) {
-    final String head = '${spec.name} ${spec.usage}'.trim();
-    sink.writeln('  ${head.padRight(28)} ${spec.summary}');
-  }
+  sink.writeln(ctlCommandList(<CtlCommandGroup>[group], server: false));
 }
 
 void _commandUsage(
@@ -106,23 +117,16 @@ void _usage(ArgParser parser, List<CtlCommandGroup> groups, StringSink sink) {
   sink
     ..writeln('fushi_cli <command> [options]')
     ..writeln()
-    ..writeln('commands:')
-    ..writeln(
-      '  status              app 是否在运行（不拉起 app；未运行退出码 $kExitUnavailable）',
-    )
-    ..writeln('  start               确保 app 在运行并就绪')
-    ..writeln('  open <路径|URL>     打开视频文件 / fushi:// 深链 / 卡片来源 URL')
-    ..writeln('  lookup <词>         弹出查词')
-    ..writeln('  quit                落库后退出 app')
-    ..writeln(
-      '  mcp                 MCP server（stdio）：让外部 AI 客户端调用 Fushi 的操作目录',
-    );
+    ..writeln('commands:');
+  for (final _AppCommand command in _AppCommand.values) {
+    sink.writeln(ctlHelpLine(command.synopsis, command.summary, 19));
+  }
   if (groups.isNotEmpty) {
     sink
       ..writeln()
       ..writeln('domains（fushi_cli <domain> --help 看子命令）:');
     for (final CtlCommandGroup group in groups) {
-      sink.writeln('  ${group.name.padRight(18)} ${group.summary}');
+      sink.writeln(ctlHelpLine(group.name, group.summary, 18));
     }
   }
   sink
@@ -269,42 +273,35 @@ class _Cli {
 
   Future<ExitCode> run(ArgResults command) async {
     try {
-      switch (command.name) {
-        case 'status':
+      switch (_AppCommand.byName[command.name]) {
+        case _AppCommand.status:
           return await _status();
-        case 'start':
+        case _AppCommand.start:
           final CtlAppStatus status = await _ensureReady();
           _emit(
             status.toJson(),
             '就绪：Fushi ${status.version ?? ''}（pid ${status.pid}）',
           );
           return kExitOk;
-        case 'open':
+        case _AppCommand.open:
           return await _open(command.rest);
-        case 'lookup':
+        case _AppCommand.lookup:
           return await _lookup(command.rest);
-        case 'quit':
+        case _AppCommand.quit:
           return await _quit();
-        case 'mcp':
+        case _AppCommand.mcp:
           return await _mcp(command);
+        case null:
+          final CtlCommandGroup? group = findCtlGroup(groups, command.name!);
+          if (group != null) return await _runGroup(group, command);
+          throw _CliFailure(kExitUsage, '未知命令：${command.name}');
       }
-      for (final CtlCommandGroup group in groups) {
-        if (group.name == command.name) return await _runGroup(group, command);
-      }
-      throw _CliFailure(kExitUsage, '未知命令：${command.name}');
     } on _CliFailure catch (failure) {
       return io.fail(failure.exitCode, failure.message);
     } on CtlException catch (error) {
-      return io.fail(_exitCodeOf(error), _describe(error));
+      return CliOutcome.failure(io, error);
     }
   }
-
-  static ExitCode _exitCodeOf(CtlException error) => switch (error.code) {
-    kCtlErrorUnauthorized => kExitNoPerm,
-    kCtlErrorNotReady || 'conflict' => kExitTempFail,
-    kCtlErrorUnreachable => kExitUnavailable,
-    _ => kExitFailure,
-  };
 
   Future<ExitCode> _runGroup(
     CtlCommandGroup group,
@@ -328,60 +325,21 @@ class _Cli {
       _commandUsage(group, spec, commandParser, out);
       return kExitOk;
     }
-    final CtlRequestSpec request;
-    final CtlCommandContext commandContext = CtlCommandContext(sub);
-    try {
-      request = spec.request(commandContext);
-    } on CtlUsageError catch (error) {
-      return io.fail(
-        kExitUsage,
-        '${error.message}\n'
-        '${_rendered((StringSink sink) => _commandUsage(group, spec, commandParser, sink))}',
-      );
-    }
-    await _ensureReady();
-    final Object? data;
-    try {
-      data = await _client!.call(
-        request.method,
-        request.path,
-        query: request.query,
-        body: request.body,
-      );
-    } on CtlException catch (error) {
-      final String? hint = group.errorHints[error.code];
-      if (hint == null) rethrow;
-      // 提示在前、宿主的原始消息在后：同一短码可能有不止一种原因（缺后端 / 这台
-      // host 不支持），只给提示会把真正的原因藏起来。
-      final String? detail = error.message;
-      throw _CliFailure(
-        _exitCodeOf(error),
-        detail == null || detail.isEmpty || detail == hint
-            ? hint
-            : '$hint\n$detail',
-      );
-    }
-    final Future<ExitCode> Function(CtlFollowContext, Object?)? follow =
-        spec.follow;
-    if (follow != null) {
-      return follow(
-        CtlFollowContext(
-          command: commandContext,
-          call: _client!.call,
-          io: io,
-          readLine: readLine,
-          delay: () => Future<void>.delayed(pollInterval),
-        ),
-        data,
-      );
-    }
-    if (json) {
-      io.writeJson(data);
-    } else {
-      out.writeln((spec.render ?? renderCtlJson)(data));
-    }
-    if (data is Map && data['ok'] == false) return kExitFailure;
-    return kExitOk;
+    return runCtlCommand(
+      spec: spec,
+      context: CtlCommandContext(sub, err: err),
+      io: io,
+      connect: () async {
+        await _ensureReady();
+        return _client!;
+      },
+      errorHints: group.errorHints,
+      usage: _rendered(
+        (StringSink sink) => _commandUsage(group, spec, commandParser, sink),
+      ),
+      readLine: readLine,
+      delay: () => Future<void>.delayed(pollInterval),
+    );
   }
 
   Future<ExitCode> _status() async {
@@ -399,7 +357,10 @@ class _Cli {
 
   Future<ExitCode> _open(List<String> rest) async {
     if (rest.length != 1) {
-      throw const _CliFailure(kExitUsage, '用法：fushi_cli open <路径|URL>');
+      throw _CliFailure(
+        kExitUsage,
+        '用法：fushi_cli ${_AppCommand.open.synopsis}',
+      );
     }
     final String target = ctlAbsolutePath(rest.single);
     await _ensureReady();
@@ -415,7 +376,10 @@ class _Cli {
   Future<ExitCode> _lookup(List<String> rest) async {
     final String word = rest.join(' ').trim();
     if (word.isEmpty) {
-      throw const _CliFailure(kExitUsage, '用法：fushi_cli lookup <词>');
+      throw _CliFailure(
+        kExitUsage,
+        '用法：fushi_cli ${_AppCommand.lookup.synopsis}',
+      );
     }
     await _ensureReady();
     await _client!.lookup(word);
@@ -591,15 +555,4 @@ class _Cli {
 
   void _emit(Map<String, Object?> payload, String human) =>
       io.emit(payload, human);
-
-  static String _describe(CtlException error) => switch (error.code) {
-    'not_found' ||
-    'bad_request' ||
-    'conflict' ||
-    'unsupported' => error.message ?? error.code,
-    kCtlErrorRejected => 'Fushi 拒绝：${error.message ?? '不支持的目标'}',
-    kCtlErrorUnauthorized => '控制通道鉴权失败（token 不匹配）',
-    kCtlErrorUnreachable => 'Fushi 已断开连接',
-    _ => '请求失败：$error',
-  };
 }

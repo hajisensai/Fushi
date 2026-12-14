@@ -1,0 +1,110 @@
+/// 命令表守卫用的探针：用合成的 argv 试拼 `build:` 写法的命令会发出的请求，再判断它
+/// 是否命中某条已登记的 [OpSpec]。命中说明同一个端点被声明了两份（op 的路径 / 风险 /
+/// 参数表一份，命令里的路径字面量一份），守卫据此判红。
+library;
+
+import 'package:args/args.dart';
+
+import 'package:fushi_cli/src/commands/srs_commands.dart'
+    show kSrsCardTypes, kSrsEntityKinds;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
+
+/// 位置参数的候选组合：覆盖「一个 id」「两个段」「id + JSON」「on|off」「枚举词」等形状。
+final List<List<String>> _kProbePositionals = <List<String>>[
+  <String>[],
+  <String>['probe'],
+  <String>['probe', 'probe'],
+  <String>['probe', 'probe', 'probe'],
+  <String>['probe', '{}'],
+  <String>['{}'],
+  <String>['on'],
+  <String>['probe', 'on'],
+  <String>['book', 'probe'],
+  <String>[kSrsCardTypes.first],
+  <String>[kSrsEntityKinds.first, 'probe', 'probe'],
+];
+
+/// 选项的候选值（只取 [ArgParser] 里真有的那些；限定了可选值的取第一个）。
+const Map<String, String> _kProbeOptions = <String, String>{
+  'keep': 'current',
+  'note': 'probe',
+  'query': 'probe',
+  'q': 'probe',
+  'provider': 'anidb',
+  'external-id': '1',
+  'episode-group': 'probe',
+  'feature': 'probe',
+  'value': 'probe',
+  'user': 'probe',
+};
+
+const Set<String> _kProbeFlags = <String>{'yes'};
+
+/// 用合成 argv 拼 [spec] 的请求；所有候选都拼不出（用法错误）时返回 null。
+/// [parser] 是这条命令实际使用的参数表。
+CtlRequestSpec? probeCtlRequest(
+  CtlCommandSpec spec,
+  ArgParser parser, {
+  CtlSurface surface = CtlSurface.desktop,
+}) {
+  final List<String> options = <String>[
+    for (final MapEntry<String, String> e in _kProbeOptions.entries)
+      if (parser.options[e.key] case final Option option
+          when !option.isFlag) ...<String>[
+        '--${e.key}',
+        option.allowed?.first ?? e.value,
+      ],
+    for (final String flag in _kProbeFlags)
+      if (parser.options[flag]?.isFlag ?? false) '--$flag',
+  ];
+  for (final List<String> positionals in _kProbePositionals) {
+    final ArgResults args = parser.parse(<String>[...options]);
+    final CtlCommandContext context = CtlCommandContext(
+      args,
+      rest: positionals,
+      surface: surface,
+      err: StringBuffer(),
+      readSecret: (String _) => 'probe',
+    );
+    try {
+      return spec.request(context);
+    } on CtlUsageError {
+      continue;
+    }
+  }
+  return null;
+}
+
+/// 桌面端的 [probeCtlRequest]：参数表就是命令自己的 `configure`（与 `fushi_cli` 按
+/// 子命令挂选项同一份）。
+CtlRequestSpec? probeDesktopCtlRequest(CtlCommandSpec spec) {
+  final ArgParser parser = ArgParser();
+  spec.configure?.call(parser);
+  return probeCtlRequest(spec, parser);
+}
+
+/// [request] 是否打在 [op] 声明的端点上（method 相同、路径能被它的模式匹配）。
+/// 原始端点（[OpSpec.raw]，如互联代调的 `*rest`）不算：它们本来就是透传。
+bool ctlRequestHitsOp(CtlRequestSpec request, OpSpec op) =>
+    !op.raw &&
+    ctlRequestHitsRoute(
+      request,
+      CtlRoute(op.method, op.pattern, _unusedHandler, paths: op.paths),
+    );
+
+/// [request] 是否打在 [route] 上（method 相同、路径能被它的模式匹配；原始路由不算）。
+bool ctlRequestHitsRoute(CtlRequestSpec request, CtlRoute route) {
+  if (route.isRaw || route.method != request.method) return false;
+  try {
+    return route.match(request.path) != null;
+  } on ArgumentError {
+    // 字面前缀对上、但段解码失败：仍是这条端点。
+    return true;
+  } on FormatException {
+    return true;
+  }
+}
+
+Future<Object?> _unusedHandler(CtlCall call) async => null;

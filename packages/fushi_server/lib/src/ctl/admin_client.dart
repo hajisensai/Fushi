@@ -5,7 +5,7 @@
 /// [AdminServer] 那一份。
 ///
 /// `tls: true` 时服务端用的是自签证书，这里**按指纹钉扎**接受它（与互联 client
-/// 同一判据 [certificateMatchesFingerprint]），绝不无条件放行证书错误。
+/// 同一判据 [createPinnedHttpClient]），绝不无条件放行证书错误。
 ///
 /// 另一种模式 [AdminClient.forInterconnect]：不经 fushi_server 的 admin 面，直接连
 /// 一台**互联 host**（正在运行的 Fushi app 或 fushi_server 的互联端口），用 Basic
@@ -16,6 +16,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show
+        CtlException,
+        CtlHttpTransport,
+        kCtlErrorUnauthorized,
+        kCtlErrorUnreachable;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
@@ -24,49 +31,67 @@ import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_cli/cli_output.dart';
 
-/// admin API 返回了非 2xx。[status] 为 0 表示根本没连上（服务没起 / 端口不对）。
-class AdminApiException implements Exception {
-  const AdminApiException(this.status, this.message, {this.body});
+/// admin / 互联的旧错误回包可能只有人读文本，甚至为空。只在 HTTP 边界把
+/// 这些状态翻成共享短码，原始 JSON（含业务 reason 等）保留在 [body]。
+class AdminApiException extends CtlException {
+  const AdminApiException(
+    int status,
+    String message, {
+    super.body,
+    String? code,
+  }) : super(
+         status == kCtlUsageErrorStatus
+             ? 'usage'
+             : status == 0
+             ? kCtlErrorUnreachable
+             : status == HttpStatus.unauthorized
+             ? kCtlErrorUnauthorized
+             : status == HttpStatus.conflict
+             ? 'conflict'
+             : code ?? 'http_$status',
+         statusCode: status,
+         message: message,
+       );
 
-  final int status;
-  final String message;
+  int get status => statusCode!;
 
-  /// 服务端回的 JSON（若能解析）；409 之类的响应里常带有用的上下文。
-  final Object? body;
+  @override
+  String get message => super.message!;
 
   @override
   String toString() => status <= 0 ? message : 'HTTP $status: $message';
 }
 
-/// 一个已经确定了地址与凭据的 admin API 客户端。
-class AdminClient {
-  AdminClient({
-    required this.baseUri,
-    required this.token,
+/// server ctl 连接的两种 HTTP 通道。认证和路由由具体类型决定，配置读取、
+/// TLS 装配和流式请求由二者共用。
+sealed class AdminClient extends CtlHttpTransport {
+  factory AdminClient({
+    required Uri baseUri,
+    required String token,
     HttpClient? httpClient,
-    this.timeout = const Duration(seconds: 30),
-  }) : interconnect = false,
-       _authorization = 'Bearer $token',
-       _http = withCredentialProxyPolicy(
-         httpClient ?? createTrustedHttpClient(),
-       );
-  // 每个请求都带 admin_token：回环 / 明文目标恒直连，绝不交给环境代理
-  // （见 credential_http_proxy.dart）。
+    Duration timeout,
+  }) = ServerAdminTransport;
 
-  /// 直连互联 host 的客户端：Basic 鉴权（用户名随意，密码 = host token），
-  /// 路径经 [interconnectPathFor] 改写。
-  AdminClient.interconnect({
-    required this.baseUri,
+  factory AdminClient.interconnect({
+    required Uri baseUri,
     required String password,
     HttpClient? httpClient,
-    this.timeout = const Duration(seconds: 60),
-  }) : interconnect = true,
-       token = password,
-       _authorization = 'Basic ${base64Encode(utf8.encode('fushi:$password'))}',
-       _http = withCredentialProxyPolicy(
-         httpClient ?? createTrustedHttpClient(),
+    Duration timeout,
+  }) = InterconnectTransport;
+
+  AdminClient._({
+    required super.baseUri,
+    required this.token,
+    required super.authorization,
+    required this.timeout,
+    required HttpClient? httpClient,
+  }) : super(
+         requestTimeout: timeout,
+         // 每个请求都带凭据。回环 / 明文目标恒直连，绝不交给环境代理。
+         httpClient: withCredentialProxyPolicy(
+           httpClient ?? createTrustedHttpClient(),
+         ),
        );
 
   /// 连 [url] 上的互联 host。
@@ -101,13 +126,14 @@ class AdminClient {
         ),
       );
     }
-    final HttpClient http = createTrustedHttpClient();
-    if (baseUri.scheme == 'https') {
-      final String? pin = _nonEmpty(fingerprint);
+    final String? pin = _nonEmpty(fingerprint);
+    final HttpClient http = baseUri.scheme == 'https' && pin != null
+        ? createPinnedHttpClient(expectedFingerprint: pin)
+        : createTrustedHttpClient();
+    if (baseUri.scheme == 'https' && pin == null) {
       http.badCertificateCallback =
-          (X509Certificate cert, String host, int port) => pin != null
-          ? certificateMatchesFingerprint(cert, pin)
-          : host == baseUri.host && port == baseUri.port;
+          (X509Certificate cert, String host, int port) =>
+              host == baseUri.host && port == baseUri.port;
     }
     return AdminClient.interconnect(
       baseUri: baseUri,
@@ -169,14 +195,12 @@ class AdminClient {
         port: config.adminPort,
       );
     }
-    final HttpClient http = createTrustedHttpClient();
-    if (baseUri.scheme == 'https') {
-      final String pin =
-          _nonEmpty(fingerprint) ?? await _localFingerprint(config);
-      http.badCertificateCallback =
-          (X509Certificate cert, String host, int port) =>
-              certificateMatchesFingerprint(cert, pin);
-    }
+    final HttpClient? http = baseUri.scheme == 'https'
+        ? createPinnedHttpClient(
+            expectedFingerprint:
+                _nonEmpty(fingerprint) ?? await _localFingerprint(config),
+          )
+        : null;
     return AdminClient(
       baseUri: baseUri,
       token: resolvedToken,
@@ -184,16 +208,12 @@ class AdminClient {
     );
   }
 
-  final Uri baseUri;
-
   /// admin 模式是 admin_token；互联模式是 host 密码。
   final String token;
   final Duration timeout;
 
   /// true = 直连互联 host（[AdminClient.forInterconnect]）。
-  final bool interconnect;
-  final String _authorization;
-  final HttpClient _http;
+  bool get interconnect;
 
   Future<Object?> get(String path, {Map<String, String>? query}) =>
       send('GET', path, query: query);
@@ -219,17 +239,7 @@ class AdminClient {
     String path, {
     Object? body,
     Map<String, String>? query,
-  }) => _send(
-    method,
-    path,
-    query: query,
-    write: (HttpClientRequest request) async {
-      if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
-      }
-    },
-  );
+  }) => call(method, path, query: query, body: body);
 
   /// 发一段原始字节（分块上传用）：[headers] 原样带上，[bytes] 作请求体。
   Future<Object?> sendBytes(
@@ -238,7 +248,7 @@ class AdminClient {
     required List<int> bytes,
     Map<String, String>? query,
     Map<String, String> headers = const <String, String>{},
-  }) => _send(
+  }) => sendRequest(
     method,
     path,
     query: query,
@@ -251,14 +261,14 @@ class AdminClient {
   );
 
   /// 把 [file] 作请求体流式发出（不整读进内存）：host 任务输入动辄几百 MB 到 GB。
-  /// 请求体写出阶段不受 [timeout] 约束（[_send] 只对建连与等响应计时），所以大文件
+  /// 请求体写出阶段不受 [timeout] 约束（[sendRequest] 只对建连与等响应计时），所以大文件
   /// 跨网上传不会被 30/60 s 超时切断。
   Future<Object?> sendFile(
     String method,
     String path, {
     required File file,
     Map<String, String>? query,
-  }) => _send(
+  }) => sendRequest(
     method,
     path,
     query: query,
@@ -269,66 +279,92 @@ class AdminClient {
     },
   );
 
-  Future<Object?> _send(
-    String method,
-    String path, {
-    required Future<void> Function(HttpClientRequest request) write,
-    Map<String, String>? query,
-  }) async {
-    final Uri uri = baseUri.replace(
-      path: _joinPath(
-        baseUri.path,
-        interconnect ? interconnectPathFor(path) : path,
-      ),
-      queryParameters: query == null || query.isEmpty ? null : query,
+  // 互联面的 400 和部分 host 响应是纯文本。
+  @override
+  String nonJsonResponse(int status, String text) => text;
+
+  @override
+  AdminApiException httpFailure(
+    int status,
+    String reason,
+    String text,
+    Object? body,
+  ) {
+    final Map<String, Object?> fields = body is Map<String, Object?>
+        ? body
+        : const <String, Object?>{};
+    final Object? code = fields['code'] ?? fields['reason'];
+    final String message =
+        (fields['error'] ?? fields['message'])?.toString() ??
+        (text.isEmpty ? reason : text);
+    return AdminApiException(
+      status,
+      message,
+      body: body,
+      code: code is String ? code : null,
     );
-    final HttpClientResponse response;
-    final String text;
-    try {
-      final HttpClientRequest request = await _http
-          .openUrl(method, uri)
-          .timeout(timeout);
-      request.headers.set(HttpHeaders.authorizationHeader, _authorization);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      await write(request);
-      response = await request.close().timeout(timeout);
-      text = await response.transform(utf8.decoder).join().timeout(timeout);
-    } on TimeoutException {
-      throw AdminApiException(
+  }
+
+  @override
+  AdminApiException connectionFailure(String method, Uri uri, Exception error) {
+    if (error is TimeoutException) {
+      return AdminApiException(
         0,
         tr('请求超时: $method $uri', 'Request timed out: $method $uri'),
       );
-    } on HandshakeException catch (e) {
-      throw AdminApiException(
+    }
+    if (error is HandshakeException) {
+      return AdminApiException(
         0,
         tr(
-          'TLS 握手失败（证书指纹不符？）: $uri ${e.message}',
-          'TLS handshake failed (certificate fingerprint mismatch?): $uri ${e.message}',
-        ),
-      );
-    } on SocketException catch (e) {
-      throw AdminApiException(
-        0,
-        tr(
-          '连不上 $uri（${interconnect ? 'Fushi 的互联服务开着吗？' : 'fushi_server serve 在跑吗？'}）: ${e.message}',
-          'Cannot connect to $uri (${interconnect ? 'is the Fushi interconnect service running?' : 'is fushi_server serve running?'}): ${e.message}',
+          'TLS 握手失败（证书指纹不符？）: $uri ${error.message}',
+          'TLS handshake failed (certificate fingerprint mismatch?): $uri ${error.message}',
         ),
       );
     }
-    final Object? decoded = _tryDecode(text);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      // admin 面回 `{error}`；互联面的 409 回 `{reason, message}`，400 回纯文本。
-      final String message = decoded is Map && decoded['error'] != null
-          ? decoded['error'].toString()
-          : decoded is Map && decoded['message'] != null
-          ? decoded['message'].toString()
-          : (text.isEmpty ? response.reasonPhrase : text);
-      throw AdminApiException(response.statusCode, message, body: decoded);
-    }
-    return decoded;
+    final String detail = switch (error) {
+      SocketException() => error.message,
+      HttpException() => error.message,
+      _ => error.toString(),
+    };
+    return AdminApiException(
+      0,
+      tr(
+        '连不上 $uri（${interconnect ? 'Fushi 的互联服务开着吗？' : 'fushi_server serve 在跑吗？'}）: $detail',
+        'Cannot connect to $uri (${interconnect ? 'is the Fushi interconnect service running?' : 'is fushi_server serve running?'}): $detail',
+      ),
+    );
   }
+}
 
-  void close() => _http.close(force: true);
+final class ServerAdminTransport extends AdminClient {
+  ServerAdminTransport({
+    required super.baseUri,
+    required String token,
+    super.httpClient,
+    super.timeout = const Duration(seconds: 30),
+  }) : super._(token: token, authorization: 'Bearer $token');
+
+  @override
+  bool get interconnect => false;
+}
+
+final class InterconnectTransport extends AdminClient {
+  InterconnectTransport({
+    required super.baseUri,
+    required String password,
+    super.httpClient,
+    super.timeout = const Duration(seconds: 60),
+  }) : super._(
+         token: password,
+         authorization: 'Basic ${base64Encode(utf8.encode('fushi:$password'))}',
+       );
+
+  @override
+  bool get interconnect => true;
+
+  @override
+  String routePath(String path) => interconnectPathFor(path);
 }
 
 /// 通配 bind（`0.0.0.0` / `::` / 空）换成对应的回环地址；具体地址原样用。
@@ -389,23 +425,6 @@ Future<String> _localFingerprint(ServerConfig config) async {
     );
   }
   return FushiTlsIdentityStore.fingerprintOf(await cert.readAsString());
-}
-
-String _joinPath(String base, String path) {
-  final String left = base.endsWith('/')
-      ? base.substring(0, base.length - 1)
-      : base;
-  final String right = path.startsWith('/') ? path : '/$path';
-  return '$left$right';
-}
-
-Object? _tryDecode(String text) {
-  if (text.isEmpty) return null;
-  try {
-    return jsonDecode(text);
-  } on FormatException {
-    return text;
-  }
 }
 
 String? _nonEmpty(String? value) {

@@ -91,7 +91,7 @@ void main() {
         io.kExitConflict,
         io.kExitTempFail,
         io.kExitNoPerm,
-        // ctl 的 HTTP 状态映射（ctl_commands.dart `_exitCodeFor`）。
+        // 两个 CLI 的结构化错误退出码（`CliOutcome.exitCodeFor`）。
         64, 69, 75, 77,
       ];
       expect(others, isNot(contains(io.kExitSelfUpdated)));

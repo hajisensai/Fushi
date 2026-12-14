@@ -168,6 +168,44 @@ void main() {
     );
   });
 
+  test('自拼请求的 CLI 命令不许打到已迁到 OpSpec 的路由上（同一端点不声明两份）', () {
+    // 已迁的路由，路径 / method / 风险 / 参数表只在 OpSpec 里写一次；CLI 命令用
+    // CtlCommandSpec(op:, call:) 引用它。这里用合成 argv 试拼每条 build 写法的命令
+    // （probeCtlRequest），打到 app 上已迁的路由就红。拼不出请求的命令由上面的
+    // legacyCliCommands 存量兜住（只减不增）。服务端命令表的同一条守卫在
+    // packages/fushi_server/test/admin_route_table_guard_test.dart。
+    final List<CtlRoute> migrated = <CtlRoute>[
+      for (final CtlRoute route in domain)
+        if (route.op != null) route,
+    ];
+    expect(migrated, isNotEmpty);
+    final List<String> duplicated = <String>[];
+    int probed = 0;
+    for (final CtlCommandGroup group in kCtlCommandGroups) {
+      for (final CtlCommandSpec command in group.commands) {
+        if (command.op != null) continue;
+        if (command.run != null && command.runWhen == null) continue;
+        final CtlRequestSpec? request = probeDesktopCtlRequest(command);
+        if (request == null) continue;
+        probed++;
+        for (final CtlRoute route in migrated) {
+          if (ctlRequestHitsRoute(request, route)) {
+            duplicated.add(
+              '${group.name} ${command.name} → ${request.method} '
+              '${request.path} 已由 ${route.method} ${route.pattern} 的 OpSpec 声明',
+            );
+          }
+        }
+      }
+    }
+    expect(probed, greaterThan(0));
+    expect(
+      duplicated,
+      isEmpty,
+      reason: '改成 CtlCommandSpec(op:, call:) 引用声明，删掉手写路径',
+    );
+  });
+
   test('已迁到 OpSpec 的操作不再被字符串引用（路由模式只写在声明里）', () {
     // 字符串引用（kit.callRoute 等）指向已迁路由要到执行撤销那一刻才抛错；这里在
     // 源码层面挡住：app 源码里不出现已迁操作的路由模式字面量，也不从声明对象上取

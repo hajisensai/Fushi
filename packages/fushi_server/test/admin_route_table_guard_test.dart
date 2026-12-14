@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:args/args.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -11,6 +12,7 @@ import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:fushi_server/src/config/server_config.dart';
+import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/server_identity.dart';
@@ -303,6 +305,68 @@ void main() {
       'admin_subscriptions.dart',
       'admin_api.dart',
     });
+  });
+
+  test('ctl 命令表：打到已登记端点的命令必须经 op 引用声明，不手写路径', () {
+    // 一条端点的路径、method、风险、参数表只在 OpSpec 里声明一次；命令表用
+    // CtlCommandSpec(op:, call:) 引用它。这里用合成 argv 试拼每条自拼请求（build 写法）
+    // 的命令，打到任何已登记端点（admin 端点声明 + 订阅 / 下载任务 / 宿主任务共用声明）
+    // 就判红。互联代调（/api/admin/host/*rest）是原始端点、不算；复习库数据命令打的是
+    // engine 的旧路由（srsCtlRoutes，没有 OpSpec），迁走之前留在 build 写法。
+    final List<OpSpec> declared = <OpSpec>[
+      ...api.endpoints,
+      for (final SubscriptionOpKind kind in SubscriptionOpMount.server.kinds)
+        SubscriptionOpMount.server[kind]!,
+      for (final DownloadOpKind kind in DownloadOpMount.server.routeKinds)
+        DownloadOpMount.server[kind]!,
+      for (final HostJobOpKind kind in HostJobOpMount.server.kinds)
+        HostJobOpMount.server[kind]!,
+    ];
+    // 透传命令：路径由用户在命令行上给出。
+    const Set<String> passthrough = <String>{'raw', 'host'};
+    final ArgParser parser = buildCtlParser();
+    final List<String> duplicated = <String>[];
+    final List<String> unprobed = <String>[];
+    int probed = 0;
+    for (final CtlCommandGroup group in kServerCtlGroups) {
+      if (passthrough.contains(group.name)) continue;
+      for (final CtlCommandSpec spec in group.commands) {
+        if (spec.op != null) continue;
+        // 纯多请求动作（上传、下载投递、互联任务）不经单条请求，路径取自声明或互联代调。
+        if (spec.run != null && spec.runWhen == null) continue;
+        final String label = '${group.name} ${spec.name}';
+        final CtlRequestSpec? request = probeCtlRequest(
+          spec,
+          parser,
+          surface: CtlSurface.server,
+        );
+        if (request == null) {
+          unprobed.add(label);
+          continue;
+        }
+        probed++;
+        for (final OpSpec op in declared) {
+          if (ctlRequestHitsOp(request, op)) {
+            duplicated.add(
+              '$label → ${request.method} ${request.path} 已由 ${op.id} 声明',
+            );
+          }
+        }
+      }
+    }
+    expect(probed, greaterThan(0));
+    expect(
+      unprobed,
+      isEmpty,
+      reason:
+          '探针拼不出这些命令的请求（守卫看不到它们打到哪）：改成 op + call，'
+          '或给 probeCtlRequest 补一种参数形状',
+    );
+    expect(
+      duplicated,
+      isEmpty,
+      reason: '改成 CtlCommandSpec(op:, call:) 引用声明，删掉手写路径',
+    );
   });
 
   test('admin 的路径按字面匹配：尾斜杠 / 连续斜杠回 404，不落到别的端点上', () async {
