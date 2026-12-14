@@ -289,7 +289,8 @@ void main() {
     test('查词类来源不把 pause 写死成 true', () {
       final RegExp hardcoded = RegExp(
         r'acquire\(\s*PlaybackHoldReason\.'
-        r'(?:lookup|companionLookup|remoteLookup|desktopLyricsLookup)\s*,\s*'
+        r'(?:lookup|companionLookup|remoteLookup|desktopLyricsLookup|'
+        r'floatingLyricLookup)\s*,\s*'
         r'pause:\s*true',
       );
       // 路径 → 写死的次数 + 为什么这里本就该停。
@@ -327,6 +328,14 @@ void main() {
         'lib/src/models/music_host.dart':
             'pause: _prefsRepo.musicLyricsLookupPause',
         'lib/src/sync/video_remote_host.dart': 'pause: pause',
+        // 有声书悬浮字幕点词：会话把注入的「查词时暂停」传给控制器，控制器原样传给 acquire。
+        'lib/src/media/audiobook/audiobook_session.dart':
+            'holdForFloatingLyricLookup(pause: _pauseOnLookup())',
+        'lib/src/media/audiobook/audiobook_controller.dart': 'pause: pause',
+        'lib/src/models/audiobook_session_host.dart':
+            'pauseOnLookup: () => _context.readerPauseOnLookup',
+        'lib/src/models/app_model.dart':
+            'bool get readerPauseOnLookup => ReaderFushiSource.instance.pauseOnLookup',
       };
       sites.forEach((String path, String arg) {
         expect(code[path], contains(arg), reason: path);

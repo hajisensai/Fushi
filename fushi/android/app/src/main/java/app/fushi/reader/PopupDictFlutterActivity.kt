@@ -94,6 +94,13 @@ class PopupDictFlutterActivity : FlutterActivity() {
          */
         const val EXTRA_SCREEN_OCR_SESSION: String = "screenOcrSession"
 
+        /**
+         * 悬浮字幕点词的会话号（非 0）。带了它，本窗把「显示出来了 / 不在了」报回主进程的
+         * [FloatingLyricService]，由它转给 Dart 按「查词时暂停」按住 / 放开播放。别的入口
+         * 不带，什么都不报。
+         */
+        const val EXTRA_FLOATING_LYRIC_SESSION: String = "floatingLyricSession"
+
         @Volatile
         private var webViewDataDirConfigured = false
 
@@ -134,6 +141,13 @@ class PopupDictFlutterActivity : FlutterActivity() {
     /** 交给 [ScreenOcrService] 的存活令牌：本进程一死，对方经 linkToDeath 收尾。 */
     private val screenOcrToken: Binder = Binder()
 
+    /**
+     * 悬浮字幕查词会话的回报取舍同样在纯状态机里（[FloatingLyricLookupReporter]，JVM 单测
+     * 钉住）。存活令牌与截屏识字共用 [screenOcrToken]：它代表的是「本进程还活着」。
+     */
+    private val floatingLyricReporter: FloatingLyricLookupReporter =
+        FloatingLyricLookupReporter { event, session -> reportFloatingLyric(event, session) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Give the :popup WebView its own data directory before anything in this
         // process touches WebView (the engine renders entries via inappwebview).
@@ -158,6 +172,7 @@ class PopupDictFlutterActivity : FlutterActivity() {
         HighRefreshRate.applyToActivity(this)
         clipboardReadPending = intent?.getBooleanExtra(EXTRA_READ_CLIPBOARD, false) == true
         screenOcrReporter.onCreate(extractScreenOcrSession(intent))
+        floatingLyricReporter.onCreate(extractFloatingLyricSession(intent))
         if (!engineWasCold) {
             // Warm reuse: Dart is already mounted and won't re-poll
             // getInitialProcessText, so push the new term explicitly.
@@ -192,6 +207,7 @@ class PopupDictFlutterActivity : FlutterActivity() {
         setIntent(intent)
         // 别的入口（悬浮字幕点字 / 系统划词）复用了本窗：原来那张截图的会话到此为止。
         screenOcrReporter.onNewIntent(extractScreenOcrSession(intent))
+        floatingLyricReporter.onNewIntent(extractFloatingLyricSession(intent))
         val text: String = extractProcessText(intent).orEmpty()
         PopupEngineHolder.pushProcessText(
             text,
@@ -256,12 +272,14 @@ class PopupDictFlutterActivity : FlutterActivity() {
         super.onResume()
         // 查词窗已在前台：选取层这时才隐藏（拉起失败时它留着，用户还能再点）。
         screenOcrReporter.onResume()
+        floatingLyricReporter.onResume()
     }
 
     override fun onPause() {
         super.onPause()
         // 用户关掉了查词窗（关闭键 / 点卡外 / 横滑 / 返回都走 finish）：恢复选取层。
         screenOcrReporter.onPause(isFinishing)
+        floatingLyricReporter.onPause(isFinishing)
     }
 
     override fun onStop() {
@@ -269,6 +287,7 @@ class PopupDictFlutterActivity : FlutterActivity() {
         // 已被别的透明窗压到 paused 再关掉时，finish 不会再走一次 onPause：在这里补报 CLOSED。
         // 没关窗却不可见了（回桌面 / 切 app / 锁屏）：截图已过时，整条流程收尾。
         screenOcrReporter.onStop(isFinishing)
+        floatingLyricReporter.onStop()
     }
 
     private fun extractScreenOcrSession(intent: Intent?): Long =
@@ -288,6 +307,27 @@ class PopupDictFlutterActivity : FlutterActivity() {
                 .putExtras(
                     Bundle().apply {
                         putBinder(ScreenOcrService.EXTRA_LOOKUP_TOKEN, screenOcrToken)
+                    },
+                ),
+        )
+    }
+
+    private fun extractFloatingLyricSession(intent: Intent?): Long =
+        intent?.getLongExtra(EXTRA_FLOATING_LYRIC_SESSION, 0L) ?: 0L
+
+    /** 回报给主进程的 [FloatingLyricService]；定向本包，对方接收端不导出。 */
+    private fun reportFloatingLyric(event: FloatingLyricLookupEvent, session: Long) {
+        val action: String = when (event) {
+            FloatingLyricLookupEvent.SHOWN -> FloatingLyricService.ACTION_LOOKUP_SHOWN
+            FloatingLyricLookupEvent.CLOSED -> FloatingLyricService.ACTION_LOOKUP_CLOSED
+        }
+        sendBroadcast(
+            Intent(action)
+                .setPackage(packageName)
+                .putExtra(FloatingLyricService.EXTRA_LOOKUP_SESSION, session)
+                .putExtras(
+                    Bundle().apply {
+                        putBinder(FloatingLyricService.EXTRA_LOOKUP_TOKEN, screenOcrToken)
                     },
                 ),
         )

@@ -2108,6 +2108,13 @@ class AppModel
   int get readerSkipActionSeconds =>
       ReaderFushiSource.instance.skipActionSeconds;
 
+  @override
+  bool get readerPauseOnLookup => ReaderFushiSource.instance.pauseOnLookup;
+
+  @override
+  bool get readerRestartSentenceAfterLookup =>
+      ReaderFushiSource.instance.restartSentenceAfterLookup;
+
   /// 桌面悬浮字幕 / 音乐桌面歌词点词的查词路由（[AudiobookSessionContext] /
   /// [MusicContext] 共用）：Windows 优先弹 867 app 外全局查词覆盖窗（TODO-872，主窗最小化 /
   /// 被遮挡也看得见）；覆盖窗不可用才回落常驻主窗口的 in-app 查词宿主

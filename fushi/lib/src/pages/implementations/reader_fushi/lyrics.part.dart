@@ -62,6 +62,7 @@ const List<ReaderControlItem> kLyricsOverlayMenuItems = <ReaderControlItem>[
   ReaderControlItem.audiobookFollow,
   ReaderControlItem.audiobookSeekBack,
   ReaderControlItem.audiobookSeekForward,
+  ReaderControlItem.floatingLyric,
   ReaderControlItem.statistics,
   ReaderControlItem.studyTimer,
   ReaderControlItem.fullscreen,
@@ -1787,6 +1788,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       index: index,
       wordRect: wordRect,
     )) {
+      // 查词卡弹在阅读器之外，页内弹窗那套「查词时暂停」管不到它：交给会话按住，
+      // 关卡信号也由会话自己接（阅读器这时关掉 / 被换走都不影响放手）。
+      appModel.audiobookHost.audiobookSession.noteFloatingLyricLookupShown();
       return;
     }
     if (!mounted) return;
