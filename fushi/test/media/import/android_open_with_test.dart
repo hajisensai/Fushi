@@ -116,20 +116,46 @@ void main() {
       }
     });
 
-    test('cbr / cb7 不收：导入要外部 7-Zip，APK 里没有', () {
+    test('cbr / cb7 收（RAR / 7z 由原生库解，APK 里就有）；裸 rar / 7z 不收', () {
       expect(
         androidOpenWithFileName(
           displayName: 'v.cbr',
           mimeType: 'application/vnd.comicbook-rar',
         ),
-        isNull,
+        'v.cbr',
       );
       expect(
         androidOpenWithFileName(displayName: 'v.cb7', mimeType: null),
+        'v.cb7',
+      );
+      expect(
+        androidOpenWithFileName(
+          displayName: 'incoming',
+          mimeType: 'application/x-cbr',
+        ),
+        'incoming.cbr',
+      );
+      expect(
+        androidOpenWithFileName(
+          displayName: 'incoming.tmp',
+          mimeType: 'application/x-cb7',
+        ),
+        'incoming.cb7',
+      );
+      expect(
+        androidOpenWithFileName(
+          displayName: 'v.rar',
+          mimeType: 'application/vnd.rar',
+        ),
         isNull,
       );
-      expect(kAndroidOpenWithExtensions, isNot(contains('.cbr')));
-      expect(kAndroidOpenWithExtensions, isNot(contains('.cb7')));
+      expect(
+        androidOpenWithFileName(
+          displayName: 'v.7z',
+          mimeType: 'application/x-7z-compressed',
+        ),
+        isNull,
+      );
     });
 
     test('认不出是书：返回 null（.mokuro 只有入口文件，打不开）', () {

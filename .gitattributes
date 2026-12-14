@@ -45,6 +45,9 @@ third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/**/LI
 *.zip   binary
 *.gz    binary
 *.7z    binary
+*.rar   binary
+*.cbr   binary
+*.r00   binary
 *.mp3   binary
 *.wav   binary
 *.m4a   binary
