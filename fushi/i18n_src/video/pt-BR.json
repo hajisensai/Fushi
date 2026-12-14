@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "Nenhum provedor de legendas configurado",
   "video_subtitle_no_source_configured": "Nenhuma legenda encontrada · configure uma fonte de legendas online",
   "video_subtitle_off": "Desativar legendas",
+  "video_subtitle_preferred_language_missing": "No $language subtitles found; showing other languages",
   "video_subtitle_prev_cue_align": "Alinhar linha anterior ao momento atual",
   "video_subtitle_preview_label": "Prévia da legenda",
   "video_subtitle_preview_translation": "Que tempo lindo hoje, não é?",

@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "Aucun fournisseur de sous-titres configuré",
   "video_subtitle_no_source_configured": "Aucun sous-titre trouvé · configurez une source de sous-titres en ligne",
   "video_subtitle_off": "Désactiver les sous-titres",
+  "video_subtitle_preferred_language_missing": "No $language subtitles found; showing other languages",
   "video_subtitle_prev_cue_align": "Aligner la ligne précédente sur maintenant",
   "video_subtitle_preview_label": "Aperçu des sous-titres",
   "video_subtitle_preview_translation": "Il fait beau aujourd'hui, n'est-ce pas ?",

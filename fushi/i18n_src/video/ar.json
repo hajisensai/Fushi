@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "لم يتم تكوين مزوّد ترجمات",
   "video_subtitle_no_source_configured": "لم يتم العثور على ترجمة · أعدّ مصدر ترجمة عبر الإنترنت",
   "video_subtitle_off": "إيقاف الترجمة",
+  "video_subtitle_preferred_language_missing": "No $language subtitles found; showing other languages",
   "video_subtitle_prev_cue_align": "محاذاة السطر السابق إلى الآن",
   "video_subtitle_preview_label": "معاينة الترجمة",
   "video_subtitle_preview_translation": "الطقس جميل اليوم، أليس كذلك؟",

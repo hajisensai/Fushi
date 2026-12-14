@@ -299,6 +299,12 @@ SubdlExtractedSubtitle? pickSubdlSubtitle(
   int? episode,
 }) => pickArchivedSubtitle(files, episode: episode);
 
+/// 一次 SubDL 检索的结果：恰好一个字段非空。
+typedef _SubdlSearchOutcome = ({
+  SubdlSearchPage? page,
+  ExternalProviderFailure? failure,
+});
+
 class SubdlClient implements VideoSubtitleProvider {
   SubdlClient({
     required String apiKey,
@@ -371,18 +377,19 @@ class SubdlClient implements VideoSubtitleProvider {
             <String, String>{...query, 'languages': preferred.join(',')},
           query,
         ];
+        // 首选语言与全部语言两次请求互不依赖，并行发：一档的等待约减半，额度不变。
+        final List<_SubdlSearchOutcome> outcomes = await Future.wait(
+          attempts.map(_searchOutcome),
+        );
         final List<VideoSubtitleCandidate> candidates =
             <VideoSubtitleCandidate>[];
         final Set<String> seen = <String>{};
-        for (final Map<String, String> attempt in attempts) {
-          final SubdlSearchPage page;
-          try {
-            page = await _requestSearch(attempt);
-          } on Object catch (error) {
+        for (final _SubdlSearchOutcome outcome in outcomes) {
+          final ExternalProviderFailure? failure = outcome.failure;
+          if (failure != null) {
             // 一档失败（多为网络瞬断）不连坐后面几档：IMDb 档 TLS 握手失败时此前
             // 整次搜索直接报错，片名档根本没机会查。鉴权 / 额度类失败换档也一样
             // 失败，直接报。
-            final ExternalProviderFailure failure = _failure('search', error);
             if (_failsEveryTier(failure)) {
               return ProviderBatchResult<VideoSubtitleCandidate>.failure(
                 failure,
@@ -391,6 +398,7 @@ class SubdlClient implements VideoSubtitleProvider {
             tierFailure ??= failure;
             continue;
           }
+          final SubdlSearchPage page = outcome.page!;
           for (final SubdlSubtitleRecord record in page.subtitles) {
             // 服务端的 episode_number 已经筛过一轮，这里再按响应自报的集号 / 区间
             // 复核一次：很多剧集条目 season/episode 是 0，服务端筛不掉的这里也不硬
@@ -427,6 +435,28 @@ class SubdlClient implements VideoSubtitleProvider {
       return ProviderBatchResult<VideoSubtitleCandidate>.failure(
         _failure('search', error),
       );
+    }
+  }
+
+  /// 一次检索的结果：成功带 [SubdlSearchPage]，失败带已脱敏的
+  /// [ExternalProviderFailure]（不抛，便于同档并行的几次请求各自收尾）。
+  ///
+  /// 网络层失败（TLS 握手 / socket 断开，`network` 类）同一请求立即再试一次：
+  /// 这类失败来自外部链路抖动、与请求内容无关，实测到 api.subdl.com 的握手间歇
+  /// 失败而紧接着的同一请求成功。超时不重试（已等满 [requestTimeout]，再等一轮
+  /// 只会让面板转圈翻倍）；HTTP 错误与业务错误不重试。
+  Future<_SubdlSearchOutcome> _searchOutcome(Map<String, String> query) async {
+    for (int attempt = 0; ; attempt++) {
+      try {
+        return (page: await _requestSearch(query), failure: null);
+      } on Object catch (error) {
+        final ExternalProviderFailure failure = _failure('search', error);
+        if (attempt == 0 &&
+            failure.kind == ExternalProviderFailureKind.network) {
+          continue;
+        }
+        return (page: null, failure: failure);
+      }
     }
   }
 

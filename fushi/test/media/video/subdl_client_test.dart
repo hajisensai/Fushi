@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -358,7 +359,7 @@ void main() {
             );
         expect(result.failures, isEmpty);
         expect(result.items, hasLength(2));
-        expect(seen, hasLength(2));
+        expect(seen, hasLength(3), reason: 'IMDb 档原地重试一次仍失败，才换 TMDB');
         expect(seen.last.queryParameters['tmdb_id'], '1399');
       },
     );
@@ -382,7 +383,7 @@ void main() {
                 query: 'Some Show',
               ),
             );
-        expect(calls, 3, reason: '三档都要试过');
+        expect(calls, 6, reason: '三档都要试过，每档网络失败原地重试一次');
         expect(result.items, isEmpty);
         expect(
           result.failures.single.kind,
@@ -442,6 +443,72 @@ void main() {
           ],
           reason: '首选语言在前，两轮重复的同一条只留一次',
         );
+      },
+    );
+
+    test('a transient network failure is retried once in place', () async {
+      int calls = 0;
+      final SubdlClient client = SubdlClient(
+        apiKey: 'k',
+        client: MockClient((http.Request request) async {
+          calls++;
+          if (calls == 1) throw const HandshakeException('reset');
+          return http.Response(_searchBody, 200);
+        }),
+      );
+      final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+          .search(
+            VideoSubtitleSearchRequest(
+              media: _media(imdbId: 'tt0944947'),
+              episode: 1,
+            ),
+          );
+      expect(result.failures, isEmpty);
+      expect(result.items, hasLength(2));
+      expect(calls, 2);
+    });
+
+    test('timeouts are not retried in place', () async {
+      int calls = 0;
+      final SubdlClient client = SubdlClient(
+        apiKey: 'k',
+        requestTimeout: const Duration(milliseconds: 20),
+        client: MockClient((http.Request request) async {
+          calls++;
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          return http.Response(_searchBody, 200);
+        }),
+      );
+      final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+          .search(VideoSubtitleSearchRequest(media: _media(imdbId: 'tt1')));
+      expect(calls, 2, reason: 'IMDb 档 + 片名档各一次，不原地重试');
+      expect(result.failures.single.kind, ExternalProviderFailureKind.timeout);
+    });
+
+    test(
+      'preferred-language and all-language requests run in parallel',
+      () async {
+        // 两个请求互相等对方到达才返回：串行发会卡死在第一个上（测试超时即红）。
+        final Completer<void> bothArrived = Completer<void>();
+        int arrived = 0;
+        final SubdlClient client = SubdlClient(
+          apiKey: 'k',
+          client: MockClient((http.Request request) async {
+            if (++arrived == 2) bothArrived.complete();
+            await bothArrived.future;
+            return http.Response(_searchBody, 200);
+          }),
+        );
+        final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+            .search(
+              VideoSubtitleSearchRequest(
+                media: _media(imdbId: 'tt0944947'),
+                preferredLanguages: const <String>['ja'],
+              ),
+            )
+            .timeout(const Duration(seconds: 5));
+        expect(arrived, 2);
+        expect(result.items, isNotEmpty);
       },
     );
 

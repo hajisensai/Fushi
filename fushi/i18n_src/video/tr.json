@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "Altyazı sağlayıcısı yapılandırılmadı",
   "video_subtitle_no_source_configured": "Altyazı bulunamadı · çevrimiçi altyazı kaynağı ayarlayın",
   "video_subtitle_off": "Altyazıları kapat",
+  "video_subtitle_preferred_language_missing": "No $language subtitles found; showing other languages",
   "video_subtitle_prev_cue_align": "Önceki satırı şimdiye hizala",
   "video_subtitle_preview_label": "Altyazı önizlemesi",
   "video_subtitle_preview_translation": "Bugün hava çok güzel, değil mi?",

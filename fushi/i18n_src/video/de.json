@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "Kein Untertitelanbieter konfiguriert",
   "video_subtitle_no_source_configured": "Kein Untertitel gefunden · richten Sie eine Online-Untertitelquelle ein",
   "video_subtitle_off": "Untertitel ausschalten",
+  "video_subtitle_preferred_language_missing": "No $language subtitles found; showing other languages",
   "video_subtitle_prev_cue_align": "Vorherige Zeile auf jetzt ausrichten",
   "video_subtitle_preview_label": "Untertitelvorschau",
   "video_subtitle_preview_translation": "Schönes Wetter heute, nicht wahr?",

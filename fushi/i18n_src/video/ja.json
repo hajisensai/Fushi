@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "字幕プロバイダーが未設定",
   "video_subtitle_no_source_configured": "字幕が見つかりません · オンライン字幕ソースを設定してください",
   "video_subtitle_off": "字幕をオフ",
+  "video_subtitle_preferred_language_missing": "No $language subtitles found; showing other languages",
   "video_subtitle_prev_cue_align": "前の行を現在位置に合わせる",
   "video_subtitle_preview_label": "字幕プレビュー",
   "video_subtitle_preview_translation": "今日はいい天気ですね。",

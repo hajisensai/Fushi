@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "No subtitle provider configured",
   "video_subtitle_no_source_configured": "No subtitle found · set up an online subtitle source",
   "video_subtitle_off": "Turn off subtitles",
+  "video_subtitle_preferred_language_missing": "No $language subtitles found; showing other languages",
   "video_subtitle_prev_cue_align": "Align previous line to now",
   "video_subtitle_preview_label": "Subtitle preview",
   "video_subtitle_preview_translation": "Lovely weather today, isn't it?",

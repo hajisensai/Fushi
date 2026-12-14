@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "未配置字幕来源",
   "video_subtitle_no_source_configured": "没找到字幕 · 去配置在线字幕来源",
   "video_subtitle_off": "关闭字幕",
+  "video_subtitle_preferred_language_missing": "没有找到$language字幕，下面是其它语言",
   "video_subtitle_prev_cue_align": "上一句对齐到当前",
   "video_subtitle_preview_label": "字幕预览",
   "video_subtitle_preview_translation": "今天天气真好啊。",

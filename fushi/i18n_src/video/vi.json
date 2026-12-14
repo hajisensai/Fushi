@@ -1549,6 +1549,7 @@
   "video_subtitle_no_provider_title": "Chưa cấu hình nhà cung cấp phụ đề",
   "video_subtitle_no_source_configured": "Không tìm thấy phụ đề · thiết lập nguồn phụ đề trực tuyến",
   "video_subtitle_off": "Tắt phụ đề",
+  "video_subtitle_preferred_language_missing": "No $language subtitles found; showing other languages",
   "video_subtitle_prev_cue_align": "Căn dòng trước đến thời điểm hiện tại",
   "video_subtitle_preview_label": "Xem trước phụ đề",
   "video_subtitle_preview_translation": "Hôm nay trời đẹp quá nhỉ?",
