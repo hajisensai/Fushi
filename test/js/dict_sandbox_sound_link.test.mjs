@@ -15,15 +15,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
+import { dictSandboxHelperJs } from "./dict_sandbox_helper_source.mjs";
 
 const src = readFileSync(
   new URL("../../fushi/assets/popup/popup.js", import.meta.url),
   "utf8",
 );
-const literal = src.match(/const DICT_SANDBOX_HELPER_JS = `([\s\S]*?)`;/);
-assert.ok(literal, "未能从 popup.js 提取 DICT_SANDBOX_HELPER_JS");
-// 按模板字面量求值，得到真正注入 iframe 的脚本文本（\\s → \s 等转义与运行时一致）。
-const helperJs = new Function("return `" + literal[1] + "`;")();
+// 按模板字面量求值（连同拼进去的父文档常量），得到真正注入 iframe 的脚本文本。
+const helperJs = dictSandboxHelperJs(src);
 
 const SPEAKER_HREF = "sound://media/english/breProns/ld5_000.mp3";
 const ENTRY_HTML =

@@ -1,4 +1,6 @@
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart'
+    show WindowsWebResourceContext, WindowsWebResourceRequest;
 import 'package:fushi/src/web_adblock/web_adblock_capability.dart';
 import 'package:fushi/src/web_adblock/web_content_rule_list.dart';
 import 'package:fushi/src/webview/web_payload_limits.dart';
@@ -403,11 +405,17 @@ WebAdblockWiring applyAdblockTo(
   );
 }
 
-/// 从请求推断 adblock 资源类型：优先 `Sec-Fetch-Dest`（Chromium / WebView2 会带），
-/// 其次 `Accept`，最后看扩展名。推断不出就是 `other`（`$script` 之类带类型的规则不命中，
-/// 不带类型的照常命中——宁可少拦，不误拦）。
+/// 从请求推断 adblock 资源类型：平台给了真实资源类型就用它（Windows：WebView2 的
+/// `ResourceContext`，BUG-6139），否则依次看 `Sec-Fetch-Dest`、`Accept`、扩展名。推断不出
+/// 就是 `other`（`$script` 之类带类型的规则不命中，不带类型的照常命中——宁可少拦，不误拦）。
 AdblockRequestType inferAdblockRequestType(WebResourceRequest request) {
   if (request.isForMainFrame ?? false) return AdblockRequestType.document;
+  if (request is WindowsWebResourceRequest) {
+    final AdblockRequestType? reported = _adblockRequestTypeOfWebView2Context(
+      request.resourceContext,
+    );
+    if (reported != null) return reported;
+  }
   String? dest;
   String? accept;
   final Map<String, String>? headers = request.headers;
@@ -455,6 +463,43 @@ AdblockRequestType inferAdblockRequestType(WebResourceRequest request) {
   final String scheme = request.url.scheme;
   if (scheme == 'ws' || scheme == 'wss') return AdblockRequestType.websocket;
   return AdblockRequestType.other;
+}
+
+/// WebView2 报的资源类型 → adblock 类型；没报或报 `other` / `manifest` 这类 adblock
+/// 无对应项的返回 null，交给请求头 / 扩展名推断。`document` 走到这里一定不是主框架
+/// （主框架在上面已判），即 iframe 文档。
+AdblockRequestType? _adblockRequestTypeOfWebView2Context(
+  WindowsWebResourceContext? context,
+) {
+  switch (context) {
+    case WindowsWebResourceContext.document:
+      return AdblockRequestType.subdocument;
+    case WindowsWebResourceContext.stylesheet:
+      return AdblockRequestType.stylesheet;
+    case WindowsWebResourceContext.image:
+      return AdblockRequestType.image;
+    case WindowsWebResourceContext.media:
+    case WindowsWebResourceContext.textTrack:
+      return AdblockRequestType.media;
+    case WindowsWebResourceContext.font:
+      return AdblockRequestType.font;
+    case WindowsWebResourceContext.script:
+      return AdblockRequestType.script;
+    case WindowsWebResourceContext.xmlHttpRequest:
+    case WindowsWebResourceContext.fetch:
+    case WindowsWebResourceContext.eventSource:
+      return AdblockRequestType.xmlhttprequest;
+    case WindowsWebResourceContext.websocket:
+      return AdblockRequestType.websocket;
+    case WindowsWebResourceContext.ping:
+      return AdblockRequestType.ping;
+    case WindowsWebResourceContext.cspViolationReport:
+    case WindowsWebResourceContext.manifest:
+    case WindowsWebResourceContext.signedExchange:
+    case WindowsWebResourceContext.other:
+    case null:
+      return null;
+  }
 }
 
 /// 按 MIME 归类请求（扩展名推断的兜底一级）；归不了类返回 null。

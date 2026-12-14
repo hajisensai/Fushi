@@ -112,6 +112,70 @@ public final class FushiEngineChannels {
         };
     }
 
+    /** {@code app.fushi.reader/backup_folder} 在 Android 上的方法实现（清单登记的每个方法一个）。 */
+    public interface BackupFolderMethodHandler {
+        void backupFolderPick(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
+        void backupFolderRelease(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
+        void backupFolderCheck(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
+        void backupFolderList(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
+        void backupFolderUpload(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
+        void backupFolderDownload(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
+        void backupFolderDelete(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
+    }
+
+    /** 按清单分发 {@code app.fushi.reader/backup_folder}；清单外的方法一律 notImplemented。 */
+    @NonNull
+    public static MethodChannel.MethodCallHandler dispatchBackupFolder(
+            @NonNull BackupFolderMethodHandler handler) {
+        return (call, result) -> {
+            switch (call.method) {
+                case ChannelNames.BackupFolderMethods.PICK:
+                    handler.backupFolderPick(call, result);
+                    return;
+                case ChannelNames.BackupFolderMethods.RELEASE:
+                    handler.backupFolderRelease(call, result);
+                    return;
+                case ChannelNames.BackupFolderMethods.CHECK:
+                    handler.backupFolderCheck(call, result);
+                    return;
+                case ChannelNames.BackupFolderMethods.LIST:
+                    handler.backupFolderList(call, result);
+                    return;
+                case ChannelNames.BackupFolderMethods.UPLOAD:
+                    handler.backupFolderUpload(call, result);
+                    return;
+                case ChannelNames.BackupFolderMethods.DOWNLOAD:
+                    handler.backupFolderDownload(call, result);
+                    return;
+                case ChannelNames.BackupFolderMethods.DELETE:
+                    handler.backupFolderDelete(call, result);
+                    return;
+                default:
+                    result.notImplemented();
+            }
+        };
+    }
+
+    /** {@code app.fushi.reader/network_status} 在 Android 上的方法实现（清单登记的每个方法一个）。 */
+    public interface NetworkStatusMethodHandler {
+        void networkStatusIsUnmetered(@NonNull MethodCall call, @NonNull MethodChannel.Result result);
+    }
+
+    /** 按清单分发 {@code app.fushi.reader/network_status}；清单外的方法一律 notImplemented。 */
+    @NonNull
+    public static MethodChannel.MethodCallHandler dispatchNetworkStatus(
+            @NonNull NetworkStatusMethodHandler handler) {
+        return (call, result) -> {
+            switch (call.method) {
+                case ChannelNames.NetworkStatusMethods.IS_UNMETERED:
+                    handler.networkStatusIsUnmetered(call, result);
+                    return;
+                default:
+                    result.notImplemented();
+            }
+        };
+    }
+
     /** 提供 {@code app.fushi.reader/splash} 的 handler。 */
     public interface SplashBinder {
         @NonNull
@@ -188,6 +252,18 @@ public final class FushiEngineChannels {
     public interface SafBinder {
         @NonNull
         MethodChannel.MethodCallHandler safHandler(@NonNull FlutterEngine engine, @NonNull MethodChannel channel);
+    }
+
+    /** 提供 {@code app.fushi.reader/backup_folder} 的 handler。 */
+    public interface BackupFolderBinder {
+        @NonNull
+        BackupFolderMethodHandler backupFolderHandler(@NonNull FlutterEngine engine, @NonNull MethodChannel channel);
+    }
+
+    /** 提供 {@code app.fushi.reader/network_status} 的 handler。 */
+    public interface NetworkStatusBinder {
+        @NonNull
+        NetworkStatusMethodHandler networkStatusHandler(@NonNull FlutterEngine engine, @NonNull MethodChannel channel);
     }
 
     /** 提供 {@code app.fushi.reader/migration} 的 handler。 */
@@ -366,6 +442,8 @@ public final class FushiEngineChannels {
             LifecycleBinder,
             FontsBinder,
             SafBinder,
+            BackupFolderBinder,
+            NetworkStatusBinder,
             MigrationBinder,
             DownloadKeepAliveBinder,
             IconSwitchBinder,
@@ -422,6 +500,10 @@ public final class FushiEngineChannels {
         fontsChannel.setMethodCallHandler(require(binder.fontsHandler(engine, fontsChannel), ChannelNames.FONTS));
         final MethodChannel safChannel = new MethodChannel(messenger, ChannelNames.SAF);
         safChannel.setMethodCallHandler(require(binder.safHandler(engine, safChannel), ChannelNames.SAF));
+        final MethodChannel backupFolderChannel = new MethodChannel(messenger, ChannelNames.BACKUP_FOLDER);
+        backupFolderChannel.setMethodCallHandler(dispatchBackupFolder(require(binder.backupFolderHandler(engine, backupFolderChannel), ChannelNames.BACKUP_FOLDER)));
+        final MethodChannel networkStatusChannel = new MethodChannel(messenger, ChannelNames.NETWORK_STATUS);
+        networkStatusChannel.setMethodCallHandler(dispatchNetworkStatus(require(binder.networkStatusHandler(engine, networkStatusChannel), ChannelNames.NETWORK_STATUS)));
         final MethodChannel migrationChannel = new MethodChannel(messenger, ChannelNames.MIGRATION);
         migrationChannel.setMethodCallHandler(require(binder.migrationHandler(engine, migrationChannel), ChannelNames.MIGRATION));
         final MethodChannel downloadKeepAliveChannel = new MethodChannel(messenger, ChannelNames.DOWNLOAD_KEEP_ALIVE);

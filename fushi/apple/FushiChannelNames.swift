@@ -51,6 +51,12 @@ enum FushiChannelName {
   #if os(iOS)
   static let saf = "app.fushi.reader/saf"
   #endif
+  /// 当前默认网络是否不计流量（自动备份的云端副本只在不计流量的网络上传）。Android
+  /// `NetworkStatusChannel.java`（`isActiveNetworkMetered`），iOS `FushiNetworkStatus`
+  /// （`NWPath` 的 `isExpensive` / `isConstrained`）。
+  #if os(iOS)
+  static let networkStatus = "app.fushi.reader/network_status"
+  #endif
   /// 下载保活（Android dataSync 前台服务 + 进度通知 / iOS beginBackgroundTask）。原生侧
   /// `DownloadKeepAliveService.java` / `FushiBackgroundDownload.swift`，Dart 门面
   /// `android_download_keep_alive.dart`。
@@ -185,6 +191,16 @@ enum FushiChannelMethod {
     #endif
   }
   #endif
+  /// 当前默认网络是否不计流量（自动备份的云端副本只在不计流量的网络上传）。Android
+  /// `NetworkStatusChannel.java`（`isActiveNetworkMetered`），iOS `FushiNetworkStatus`
+  /// （`NWPath` 的 `isExpensive` / `isConstrained`）。
+  #if os(iOS)
+  enum NetworkStatus {
+    #if os(iOS)
+    static let isUnmetered = "isUnmetered"
+    #endif
+  }
+  #endif
   /// 桌面窗口命令（标题栏配色、背景材质、启动显示、心跳等）。
   #if os(macOS)
   enum Window {
@@ -268,6 +284,31 @@ extension FushiChannelMethod.SubtitleFontFallback {
       #if os(macOS)
       case FushiChannelMethod.SubtitleFontFallback.resolveFallbackFaces:
         handler.subtitleFontFallbackResolveFallbackFaces(call, result: result)
+      #endif
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+}
+#endif
+
+#if os(iOS)
+/// `app.fushi.reader/network_status` 在本系统上的方法实现（清单登记的每个方法一个）。
+protocol FushiNetworkStatusMethodHandler: AnyObject {
+  #if os(iOS)
+  func networkStatusIsUnmetered(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+  #endif
+}
+
+extension FushiChannelMethod.NetworkStatus {
+  /// 按清单分发 `app.fushi.reader/network_status`；清单外的方法一律 FlutterMethodNotImplemented。
+  static func dispatch(to handler: FushiNetworkStatusMethodHandler) -> FlutterMethodCallHandler {
+    return { call, result in
+      switch call.method {
+      #if os(iOS)
+      case FushiChannelMethod.NetworkStatus.isUnmetered:
+        handler.networkStatusIsUnmetered(call, result: result)
       #endif
       default:
         result(FlutterMethodNotImplemented)

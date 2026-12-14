@@ -382,6 +382,9 @@ html {
    container-type：.expression-scroll 的 100cqw 按词头行自身宽度解析；词条宽度由弹窗 /
    网格列决定，不靠内容撑。 */
 .entry-header {
+    /* 词头字号的唯一来源（BUG-6138）：.expression 的 font-size 与 .expression-scroll 的下行部
+       留量都只读它；M3E / Apple 层在各自的 .entry-header 上改它，不另设字号。 */
+    --fushi-headword-size: 26px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -447,6 +450,18 @@ html {
        `auto` already clipped (both are scroll containers), but is not
        user-scrollable, so the wheel goes to the popup body instead. */
     overflow-y: hidden;
+    /* 英文词头下行部被裁（「at first glance/sight」的 g、y、p、q 底部切平）：上面那条
+       BUG-3288 的「底部溢出约 2px」并不只是内容区——下行部的字形墨迹本身就落在行盒之外
+       （M3E 词头 line-height 1.2 比任何常见 UI 字体的 ascent+descent 都矮），而本盒为横向
+       滚动必须是滚动容器，裁切边界是 padding box。日文词头没有下行部所以一直没露出来。
+       修法：在滚动容器底部留一条透明 padding 让墨迹落在裁切边界之内，再用等量负 margin
+       抵掉它对布局的影响——词头行高、按钮组中线、下一行位置都不变，只是裁切边界往下挪了。
+       留量按词头字号 0.3em 计（下行部最深的常见字体约在基线下 0.25em，行盒底只比基线低
+       约 0.16em，0.3em 有余量），字号取 .entry-header 上的 --fushi-headword-size（各设计系统层改它）。
+       透明 padding 叠在下一行（重定向标签 / 元数据列）上方几 px，但后者 DOM 顺序在后，
+       绘制与命中都在上层，不会挡点击。 */
+    padding-bottom: calc(var(--fushi-headword-size) * 0.3);
+    margin-bottom: calc(var(--fushi-headword-size) * -0.3);
 }
 
 .expression-scroll::-webkit-scrollbar {
@@ -514,7 +529,7 @@ html {
 }
 
 .expression {
-    font-size: 26px;
+    font-size: var(--fushi-headword-size);
     cursor: pointer;
     /* BUG-2568: vertical reserve for the native ruby annotation — see the
        `.expression ruby` block below for why the line box alone is not enough
@@ -3437,7 +3452,7 @@ html.fushi-m3e .entry:first-child {
 }
 
 html.fushi-m3e .entry-header {
-    --fushi-m3e-headword-size: clamp(28px, 7vw, var(--md-sys-typescale-display-small-size));
+    --fushi-headword-size: clamp(28px, 7vw, var(--md-sys-typescale-display-small-size));
     /* 按钮组单钮尺寸：宽屏 40（M3 标准图标按钮），阅读器 / 视频里的窄弹窗收到 32，
        四五颗按钮不至于把词头挤成横向滚动。 */
     --fushi-m3e-action-size: clamp(32px, 9vw, 40px);
@@ -3452,10 +3467,10 @@ html.fushi-m3e .expression-scroll {
     flex: 0 1 auto;
 }
 
-/* Display small（36）；窄弹窗按视口宽收到 28，长词头不至于一上来就横向滚动。注音
-   预留（padding-top 0.66em）与 rt 0.6em 都是 em，随字号等比，不需另调。 */
+/* 字号（Display small 36，窄弹窗按视口宽收到 28）在 html.fushi-m3e .entry-header 的
+   --fushi-headword-size。注音预留（padding-top 0.66em）与 rt 0.6em 都是 em，随字号等比，
+   不需另调。 */
 html.fushi-m3e .expression {
-    font-size: var(--fushi-m3e-headword-size);
     line-height: 1.2;
     font-weight: var(--md-sys-typescale-weight-emphasized);
     letter-spacing: 0;
@@ -3475,12 +3490,12 @@ html.fushi-m3e .header-buttons {
        下方）。按钮组改为贴顶，再下移到「注音预留 0.66em + 半个字行 0.6em」减半个
        按钮高——与大字同一条中线，无论左簇多高都钉在词头那一行。 */
     align-self: flex-start;
-    margin-top: max(0px, calc(var(--fushi-m3e-headword-size) * 1.26 - var(--fushi-m3e-action-size) / 2));
+    margin-top: max(0px, calc(var(--fushi-headword-size) * 1.26 - var(--fushi-m3e-action-size) / 2));
 }
 
 /* 无注音词头没有 0.66em 预留，大字行的中线在 0.6em 处。 */
 html.fushi-m3e .entry-header.no-ruby .header-buttons {
-    margin-top: max(0px, calc(var(--fushi-m3e-headword-size) * 0.6 - var(--fushi-m3e-action-size) / 2));
+    margin-top: max(0px, calc(var(--fushi-headword-size) * 0.6 - var(--fushi-m3e-action-size) / 2));
 }
 
 html.fushi-m3e .entry-header-meta > :first-child {
@@ -4256,12 +4271,12 @@ html.fushi-apple:not(.eink) .entry:first-child {
 }
 
 html.fushi-apple:not(.eink) .entry-header {
+    --fushi-headword-size: clamp(26px, 7vw, 32px);
     column-gap: 12px;
     padding-top: 0;
 }
 
 html.fushi-apple:not(.eink) .expression {
-    font-size: clamp(26px, 7vw, 32px);
     line-height: 1.2;
     font-weight: 700;
     letter-spacing: 0;

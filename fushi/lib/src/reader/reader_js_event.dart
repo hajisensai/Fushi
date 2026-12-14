@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
+import 'package:fushi/src/webview/webview_bridge_capability.dart';
 
 /// 阅读器里会把事件交回 Dart 的 WebView 表面。每个表面一个 [ReaderJsRouter] 实例，
 /// 各自铸自己的文档 id。
@@ -82,12 +83,14 @@ sealed class ReaderJsEvent {
       _both,
       (List<Object?> a, ReaderJsEnvelope e) =>
           ReaderTextSelected.decode(_string(_at(a, 0))),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec(
       'onSelectionMenu',
       _both,
       (List<Object?> a, ReaderJsEnvelope e) =>
           ReaderSelectionMenu.decode(_string(_at(a, 0))),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec('onShiftHover', _both, (
       List<Object?> a,
@@ -95,7 +98,7 @@ sealed class ReaderJsEvent {
     ) {
       if (a.length < 2) return null;
       return ReaderShiftHover(x: _double(a[0]) ?? 0, y: _double(a[1]) ?? 0);
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec(
       'onTapEmpty',
       _both,
@@ -105,12 +108,14 @@ sealed class ReaderJsEvent {
         viewportWidth: _double(_at(a, 2)),
         viewportHeight: _double(_at(a, 3)),
       ),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec(
       'onReaderMouseHoldRepeat',
       _both,
       (List<Object?> a, ReaderJsEnvelope e) =>
           ReaderMouseHoldRepeat(button: _integer(_at(a, 0)) ?? -1),
+      origin: ReaderJsEventOrigin.pageInput,
     ),
     // ── 正文 ──
     ReaderJsEventSpec(
@@ -118,11 +123,13 @@ sealed class ReaderJsEvent {
       _body,
       (List<Object?> a, ReaderJsEnvelope e) =>
           const ReaderSelectionDragStarted(),
+      origin: ReaderJsEventOrigin.pageInput,
     ),
     ReaderJsEventSpec(
       'onSelectionCleared',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) => const ReaderSelectionCleared(),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec(
       kReaderInjectionSegmentFailedHandler,
@@ -131,6 +138,7 @@ sealed class ReaderJsEvent {
         segment: _string(_at(a, 0)) ?? 'unknown',
         error: a.length > 1 ? '${a[1]}' : '',
       ),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec('onTextMapMismatch', _body, (
       List<Object?> a,
@@ -155,12 +163,13 @@ sealed class ReaderJsEvent {
         expectedMatchableLength: expectedMatchable,
         actualMatchableLength: actualMatchable,
       );
-    }),
+    }, origin: ReaderJsEventOrigin.engine),
     ReaderJsEventSpec(
       'onRestoreComplete',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) =>
           ReaderRestoreComplete(generation: e.gen, perfSnapshot: _at(a, 0)),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec(
       'onRestoreFailed',
@@ -169,6 +178,7 @@ sealed class ReaderJsEvent {
         generation: e.gen,
         reason: a.isEmpty ? '' : '${a.first}',
       ),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec('onSeamlessChapterActivated', _body, (
       List<Object?> a,
@@ -179,21 +189,24 @@ sealed class ReaderJsEvent {
       final int? seq = _integer(_at(a, 2));
       if (to == null || from == null || seq == null) return null;
       return ReaderSeamlessChapterActivated(to: to, from: from, seq: seq);
-    }),
+    }, origin: ReaderJsEventOrigin.engine),
     ReaderJsEventSpec(
       'onReanchorSettled',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) => const ReaderReanchorSettled(),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec(
       'onReaderScroll',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) => const ReaderScrolled(),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec(
       'onEinkScrollPage',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) => const ReaderEinkScrollPage(),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec('onInternalLink', _body, (
       List<Object?> a,
@@ -201,7 +214,7 @@ sealed class ReaderJsEvent {
     ) {
       final String? url = _string(_at(a, 0));
       return url == null ? null : ReaderInternalLink(url: url);
-    }),
+    }, origin: ReaderJsEventOrigin.pageActivation),
     ReaderJsEventSpec('onTap', _body, (List<Object?> a, ReaderJsEnvelope e) {
       if (a.length < 2) return null;
       return ReaderTap(
@@ -211,16 +224,18 @@ sealed class ReaderJsEvent {
         viewportWidth: _double(_at(a, 3)),
         viewportHeight: _double(_at(a, 4)),
       );
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec(
       'onVnBlankTap',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) => const ReaderVnBlankTap(),
+      origin: ReaderJsEventOrigin.pageInput,
     ),
     ReaderJsEventSpec(
       'onSpreadTapEmpty',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) => const ReaderSpreadTapEmpty(),
+      origin: ReaderJsEventOrigin.pageInput,
     ),
     ReaderJsEventSpec('onSpreadKey', _body, (
       List<Object?> a,
@@ -228,7 +243,7 @@ sealed class ReaderJsEvent {
     ) {
       final String? token = _string(_at(a, 0));
       return token == null ? null : ReaderSpreadKey(token: token);
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec('onPageCurlDrag', _body, (
       List<Object?> a,
       ReaderJsEnvelope e,
@@ -246,11 +261,11 @@ sealed class ReaderJsEvent {
         startX: at(4),
         startY: at(5),
       );
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec('onSwipe', _body, (List<Object?> a, ReaderJsEnvelope e) {
       final String? dir = _string(_at(a, 0));
       return dir == null ? null : ReaderSwipe(direction: dir);
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec('onWheelPaginate', _body, (
       List<Object?> a,
       ReaderJsEnvelope e,
@@ -266,11 +281,12 @@ sealed class ReaderJsEvent {
         pointerKind:
             _string(_at(a, 2)) ?? (axis == 'horizontal' ? 'trackpad' : 'mouse'),
       );
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec(
       'onSpaceKey',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) => const ReaderSpaceKey(),
+      origin: ReaderJsEventOrigin.pageInput,
     ),
     ReaderJsEventSpec('onBoundarySwipe', _body, (
       List<Object?> a,
@@ -283,11 +299,12 @@ sealed class ReaderJsEvent {
         direction: dir,
         pointerKind: _string(_at(a, 1)) ?? 'wheel',
       );
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec(
       'onImageDetected',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) => const ReaderImageDetected(),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec('onTextLeadsScreenCues', _body, (
       List<Object?> a,
@@ -298,21 +315,21 @@ sealed class ReaderJsEvent {
         payload: a[0]?.toString() ?? '',
         adoptOnly: _at(a, 1) == 'adopt',
       );
-    }),
+    }, origin: ReaderJsEventOrigin.engine),
     ReaderJsEventSpec('onImageRevealed', _body, (
       List<Object?> a,
       ReaderJsEnvelope e,
     ) {
       if (a.isEmpty) return null;
       return ReaderImageRevealed(key: a[0]?.toString() ?? '');
-    }),
+    }, origin: ReaderJsEventOrigin.engine),
     ReaderJsEventSpec('onImageTap', _body, (
       List<Object?> a,
       ReaderJsEnvelope e,
     ) {
       final String? url = _string(_at(a, 0));
       return url == null ? null : ReaderImageTap(url: url);
-    }),
+    }, origin: ReaderJsEventOrigin.engine),
     ReaderJsEventSpec('onImageContextMenu', _body, (
       List<Object?> a,
       ReaderJsEnvelope e,
@@ -324,19 +341,20 @@ sealed class ReaderJsEvent {
         x: _double(_at(a, 1)) ?? 0,
         y: _double(_at(a, 2)) ?? 0,
       );
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec('onImageLongPress', _body, (
       List<Object?> a,
       ReaderJsEnvelope e,
     ) {
       final String? url = _string(_at(a, 0));
       return url == null ? null : ReaderImageLongPress(url: url);
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec(
       'spreadReady',
       _body,
       (List<Object?> a, ReaderJsEnvelope e) =>
           ReaderSpreadReady(generation: e.gen),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec('onPointerSeek', _body, (
       List<Object?> a,
@@ -350,12 +368,13 @@ sealed class ReaderJsEvent {
         x: _double(a[1]) ?? 0,
         y: _double(a[2]) ?? 0,
       );
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     // ── 歌词 ──
     ReaderJsEventSpec(
       'onLyricsTapEmpty',
       _lyrics,
       (List<Object?> a, ReaderJsEnvelope e) => const LyricsTapEmpty(),
+      origin: ReaderJsEventOrigin.pageInput,
     ),
     ReaderJsEventSpec('onLyricsPointerSeek', _lyrics, (
       List<Object?> a,
@@ -365,11 +384,12 @@ sealed class ReaderJsEvent {
       final int button = _integer(a[0]) ?? -1;
       if (button < 0) return null;
       return LyricsPointerSeek(button: button, cueIndex: _integer(a[1]) ?? -1);
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec(
       'onLyricsFollowResume',
       _lyrics,
       (List<Object?> a, ReaderJsEnvelope e) => const LyricsFollowResume(),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec('onLyricsKey', _lyrics, (
       List<Object?> a,
@@ -377,18 +397,19 @@ sealed class ReaderJsEvent {
     ) {
       if (a.isEmpty) return null;
       return LyricsKey(token: '${a[0]}');
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec('onLyricsCueTap', _lyrics, (
       List<Object?> a,
       ReaderJsEnvelope e,
     ) {
       if (a.isEmpty) return null;
       return LyricsCueTap(cueIndex: _integer(a[0]) ?? -1);
-    }),
+    }, origin: ReaderJsEventOrigin.pageInput),
     ReaderJsEventSpec(
       'onLyricsReady',
       _lyrics,
       (List<Object?> a, ReaderJsEnvelope e) => LyricsReady(generation: e.gen),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec('onLyricsEdge', _lyrics, (
       List<Object?> a,
@@ -398,23 +419,25 @@ sealed class ReaderJsEvent {
       final int? view = _integer(_at(a, 2));
       if (dir == null || view == null) return null;
       return LyricsEdge(forward: dir > 0, viewIndex: view);
-    }),
+    }, origin: ReaderJsEventOrigin.engine),
     ReaderJsEventSpec('onLyricsBrowse', _lyrics, (
       List<Object?> a,
       ReaderJsEnvelope e,
     ) {
       if (a.isEmpty) return null;
       return LyricsBrowse(browsing: a[0] == true);
-    }),
+    }, origin: ReaderJsEventOrigin.engine),
     ReaderJsEventSpec(
       'onLyricsVisible',
       _lyrics,
       (List<Object?> a, ReaderJsEnvelope e) => const LyricsVisible(),
+      origin: ReaderJsEventOrigin.engine,
     ),
     ReaderJsEventSpec(
       'onLyricsBrowseDiag',
       _lyrics,
       (List<Object?> a, ReaderJsEnvelope e) => LyricsBrowseDiag(fields: a),
+      origin: ReaderJsEventOrigin.engine,
     ),
   ];
 
@@ -429,19 +452,66 @@ sealed class ReaderJsEvent {
     ReaderJsSurface.lyrics,
   };
 
+  /// [surface] 上经能力网关转发的事件及其门（[ReaderJsEventOrigin.gate] 非 null 的那些）。
+  /// 只在该表面装了能力闭包时生效（[ReaderJsRouter] 带 capability）。
+  static Map<String, WebViewBridgeGate> gatesFor(
+    ReaderJsSurface surface,
+  ) => <String, WebViewBridgeGate>{
+    for (final ReaderJsEventSpec spec in specsFor(surface))
+      if (spec.origin.gate case final WebViewBridgeGate gate) spec.name: gate,
+  };
+
   /// [surface] 上要注册的事件。
   static Iterable<ReaderJsEventSpec> specsFor(ReaderJsSurface surface) =>
       specs.where((ReaderJsEventSpec s) => s.surfaces.contains(surface));
 }
 
+/// 一种事件在 JS 侧由什么触发（BUG-6140）。每条登记都必须写明，新增事件因此要先回答
+/// 「书内脚本能不能伪造它」。
+///
+/// 正文是不可信内容：EPUB 自带的脚本与阅读器引擎同处一个 realm，`fushiBridge.emit` /
+/// `callHandler` 对谁都开放。能挡住伪造的只有文档起始能力闭包看到的 trusted 输入
+/// （`WebViewBridgeCapability`）：[pageInput] / [pageActivation] 两类在有能力闭包的表面
+/// （正文，见 [ReaderJsRouter]）上只以秘密名字注册、只经网关转发。
+enum ReaderJsEventOrigin {
+  /// 页内 trusted 指针 / 按键 / 滚轮输入的处理器直接发出（翻页、点按、右键、按键桥）：网关按
+  /// [WebViewBridgeGate.recentInput] 放行。
+  pageInput,
+
+  /// 用户激活（点击链接）发出，宿主可能因此拉起外部应用：网关按
+  /// [WebViewBridgeGate.activation] 放行，每次激活一次；宿主据此记作已确认的用户激活
+  /// （`webview_escape_policy.dart`）。
+  pageActivation,
+
+  /// 引擎状态回报，或宿主经 `evaluateJavascript` 驱动（光标 / 手柄 / 有声书 / Dart 发起的
+  /// 选词）的结果：页内网关看不到对应的输入，只能按公开名注册。宿主按不可信输入处理——
+  /// 这类事件不得让宿主离开视图（拉起外部应用 / 开窗）。
+  engine;
+
+  /// 有能力闭包的表面上该事件走的网关；null = 按公开名注册。
+  WebViewBridgeGate? get gate => switch (this) {
+    ReaderJsEventOrigin.pageInput => WebViewBridgeGate.recentInput,
+    ReaderJsEventOrigin.pageActivation => WebViewBridgeGate.activation,
+    ReaderJsEventOrigin.engine => null,
+  };
+}
+
 /// [ReaderJsEvent.specs] 的一行登记。
 final class ReaderJsEventSpec {
-  const ReaderJsEventSpec(this.name, this.surfaces, this.decode);
+  const ReaderJsEventSpec(
+    this.name,
+    this.surfaces,
+    this.decode, {
+    required this.origin,
+  });
 
   /// wire 上的 handler 名（存量名，冻结不改）。
   final String name;
 
   final Set<ReaderJsSurface> surfaces;
+
+  /// JS 侧由什么触发（决定有能力闭包的表面上是否经网关、按秘密名字注册）。
+  final ReaderJsEventOrigin origin;
 
   /// [args] 是剥掉信封后的位置参数。
   final ReaderJsEvent? Function(List<Object?> args, ReaderJsEnvelope envelope)

@@ -52,8 +52,8 @@ class EngineSnapshot {
 /// 一本词典的目录维护 / 探测（[_CmdMaintain]）。都在引擎 isolate 起的维护 isolate 里
 /// 跑、登记在借用账本里（期间映射 / 打开着词典文件，释放映射要等它）：
 ///
-/// * [redirectFlag] / [upgrade] / [tidy] / [headwordIndex]：改写 / 补写词典目录（返回
-///   原生返回码）；
+/// * [redirectFlag] / [upgrade] / [tidy] / [headwordIndex] / [inlinedStylesheets]：改写 /
+///   补写词典目录（返回原生返回码）；
 /// * [probeContent]：原生内容探测（`fushidicts_probe_dict_content`，返回位掩码）；
 /// * [metaType]：读记录文件头的 meta mode 串（返回 `(type: DictionaryType?)`）。
 enum _Maintenance {
@@ -61,6 +61,7 @@ enum _Maintenance {
   upgrade,
   tidy,
   headwordIndex,
+  inlinedStylesheets,
   probeContent,
   metaType,
 }
@@ -620,6 +621,8 @@ class _EngineOwner {
               debugName: switch (kind) {
                 _Maintenance.redirectFlag => kRedirectFlagIsolateName,
                 _Maintenance.headwordIndex => kHeadwordIndexIsolateName,
+                _Maintenance.inlinedStylesheets =>
+                  kInlinedStylesheetsIsolateName,
                 _Maintenance.upgrade ||
                 _Maintenance.tidy => kDictUpgradeIsolateName,
                 _Maintenance.probeContent ||
@@ -748,6 +751,10 @@ Object _maintainIn(String? libraryPath, _Maintenance kind, String dir) {
       _Maintenance.headwordIndex => _required(
         lookupEnsureHeadwordIndex(),
         'fushidicts_ensure_headword_index',
+      )(p),
+      _Maintenance.inlinedStylesheets => _required(
+        lookupEnsureInlinedStylesheets(),
+        'fushidicts_ensure_inlined_stylesheets',
       )(p),
       _Maintenance.probeContent =>
         (FushiDictsEngine._bindings ??= FushidictsFfiBindings())

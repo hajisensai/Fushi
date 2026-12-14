@@ -131,7 +131,8 @@ int main() {
     ImportResult r = dictionary_importer::import(base + "/Stubby.mdx", base + "/out");
     if (!r.success) {
       fail(r.errors.empty() ? "import failed" : r.errors.front());
-    } else if (read_text(base + "/out/" + r.title + "/styles.css") != css) {
+    } else if (read_text(base + "/out/" + r.title + "/styles.css") !=
+               "/* fushi-inlined-stylesheets: [\"Dup.css\"] */\n" + css) {
       fail("styles.css not written: the <link> after 120 link-less records was never scanned");
     }
   }

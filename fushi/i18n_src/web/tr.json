@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "Bu site için hatırla",
   "web_browser_permission_request_title": "${site} sitesinin ${what} kullanmasına izin verilsin mi?",
   "web_browser_play_in_fushi": "Fushi'de oynat",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "Tüm zamanlar",
   "web_browser_range_last_day": "Son 24 saat",
   "web_browser_range_last_hour": "Son bir saat",

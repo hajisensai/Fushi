@@ -28,6 +28,10 @@ struct MdxMeta {
   std::string encoding;
   int version_major = 0;
   int version_minor = 0;
+  // 头部 StripKey / KeyCaseSensitive（MDict 的键比较规则，见 util/mdx_key_compare.hpp）。
+  // 属性名的大小写各家工具写法不一（StripKey / Stripkey），都认。
+  bool strip_key = false;
+  bool key_case_sensitive = false;
   // Decoded key count -- the number of entries the sink will see, minus any the
   // reader has to skip. Comes from the parsed key table, not a header claim, so
   // it is safe to size buffers against.
