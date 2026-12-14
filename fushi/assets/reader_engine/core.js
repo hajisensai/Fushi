@@ -1936,7 +1936,7 @@ R.initImages = function(C) {
     }
     if ((iw > 256 || ih > 256) && !svg.closest('.block-img-wrapper')) {
       svg.classList.add('block-img');
-      var swrap = document.createElement('div');
+      var swrap = document.createElement('span');
       swrap.className = 'block-img-wrapper';
       svg.parentNode.insertBefore(swrap, svg);
       swrap.appendChild(svg);
@@ -1957,7 +1957,7 @@ R.initImages = function(C) {
     if (img.naturalWidth > 256 || img.naturalHeight > 256) {
       if (img.closest('.block-img-wrapper')) return false;
       img.classList.add('block-img');
-      var wrapper = document.createElement('div');
+      var wrapper = document.createElement('span');
       wrapper.className = 'block-img-wrapper';
       img.parentNode.insertBefore(wrapper, img);
       wrapper.appendChild(img);
