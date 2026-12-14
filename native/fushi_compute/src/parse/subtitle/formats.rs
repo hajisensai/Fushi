@@ -221,12 +221,12 @@ pub fn parse_srt(content: &[u16]) -> DResult<Vec<Cue>> {
     let mut cues = Vec::new();
     for block in split_blank_lines(&normalized) {
         let lines: Vec<&[u16]> = split_unit(block, 0x0A).into_iter().map(trim).collect();
-        if lines.len() < 3 {
-            continue;
-        }
         let Some(idx) = lines.iter().position(|l| contains_ascii(l, b"-->")) else {
             continue;
         };
+        if idx + 1 == lines.len() {
+            continue;
+        }
         let Some((start, end)) = srt_time_line(lines[idx])? else {
             continue;
         };

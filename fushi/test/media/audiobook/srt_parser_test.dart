@@ -43,6 +43,28 @@ void main() {
       expect(cues[2].endMs, 12000);
     });
 
+    test('无序号的单行字幕与多行字幕均保留，空块不占下标', () {
+      final List<AudioCue> cues = SrtParser.parseString(
+        content:
+            '00:00:01,000 --> 00:00:02,000\r\n<i>第一句</i>\r\n\r\n'
+            '00:00:02,000 --> 00:00:03,000\r\n第二句\r\n译文\r\n\r\n'
+            '3\r\n00:00:03,000 --> 00:00:04,000\r\n\r\n'
+            '4\r\n00:00:04,000 --> 00:00:05,000\r\n带序号\r\n\r\n'
+            '00:00:05,000 --> 00:00:06,000\r\n末句',
+        bookKey: 'test/book.srt',
+      );
+
+      expect(cues.map((AudioCue cue) => cue.text), <String>[
+        '第一句',
+        '第二句 译文',
+        '带序号',
+        '末句',
+      ]);
+      expect(cues.map((AudioCue cue) => cue.sentenceIndex), <int>[0, 1, 2, 3]);
+      expect(cues.first.startMs, 1000);
+      expect(cues.last.endMs, 6000);
+    });
+
     test('多行文本合并为空格连接', () {
       final List<AudioCue> cues = SrtParser.parseString(
         content: '''
