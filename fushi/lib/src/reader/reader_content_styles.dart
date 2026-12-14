@@ -551,6 +551,10 @@ body::after {
     /// 竖向折痕时加宽到盖住铰链（见 [foldColumnGapPx]）。列宽推算与 `column-gap` 同用
     /// 这一个值，JS 的页步又从计算样式回读 column-gap，三者同源、翻页网格不失配。
     int? columnGapOverridePx,
+
+    /// 分页模式有声书跟读选了「按行推进」（偏好 `audiobook_page_split_follow` ==
+    /// `line_advance`）：正文按行填页，段落可以跨页。调用方只在分页模式下置 true。
+    bool paginatedLineFlow = false,
   }) {
     final ReaderSpreadLayout layout =
         spreadLayout ??
@@ -774,7 +778,20 @@ text-align: start !important;
 hanging-punctuation: allow-end !important;
 line-break: normal !important;''';
 
-    const String pageBreakCss = '''
+    // 段落默认不跨页（放不下就整段去下一页）。有声书「按行推进」（拍板 WAOxWX1qp3）要
+    // 正文按行填页——挪一行就得真有一行从下一页补进来——所以这种跟读方式下段落可以跨页，
+    // 孤行寡行也不控制（默认各 2 行：只挪一行时那一行会被扣在下一页）。
+    final String pageBreakCss = paginatedLineFlow
+        ? '''
+p {
+  break-inside: auto !important;
+  -webkit-column-break-inside: auto !important;
+}
+body, body * {
+  orphans: 1 !important;
+  widows: 1 !important;
+}'''
+        : '''
 p {
   break-inside: avoid !important;
   -webkit-column-break-inside: avoid !important;

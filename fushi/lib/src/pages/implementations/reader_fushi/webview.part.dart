@@ -921,6 +921,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           s.visualNovelMergeCrossScreenSentenceAudioCues,
       sentenceAudioCuesJson: sentenceAudioCuesJson,
       audiobookLineAlignFollow: _audiobookLineAlignFollow,
+      audiobookPageLineAdvance: _audiobookPageLineAdvance,
       seamlessChapters: seamless.active,
       seamlessChapterIndex: seamless.index,
       seamlessChapterOrder: seamless.order,
@@ -970,6 +971,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       continuousTurnPinMidGesture:
           s.continuousChapterTurnResistance.pinMidGesture,
       audiobookLineAlignFollow: _audiobookLineAlignFollow,
+      audiobookPageLineAdvance: _audiobookPageLineAdvance,
     );
   }
 
@@ -977,6 +979,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
   bool get _audiobookLineAlignFollow =>
       ReaderFushiSource.instance.audiobookScrollFollow ==
       kAudiobookScrollFollowLineAlign;
+
+  /// 分页模式有声书跟读是否按行推进（偏好 `audiobook_page_split_follow`，拍板 WAOxWX1qp3）。
+  bool get _audiobookPageLineAdvance =>
+      ReaderFushiSource.instance.audiobookPageSplitFollow ==
+      kAudiobookPageSplitLineAdvance;
 
   /// 实际播放的翻页效果：用户所选按墨水屏 / 系统「减弱动态效果」降级（规则唯一出处
   /// [effectivePageTurnAnimation]）。JS 侧只认这个结果，不再自己判减弱动态效果。

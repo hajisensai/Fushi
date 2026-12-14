@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "Duraklat",
   "audiobook_page_end_title": "Sayfa sonunda ses",
   "audiobook_page_split_hint": "Sesi takip et açıkken geçerlidir. Bir cümle iki sayfaya bölündüğünde sayfanın ne zaman çevrileceğini belirler.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "Sonraki cümleyi bekle",
   "audiobook_page_split_page_edge": "Sayfa kenarında çevir",
   "audiobook_page_split_title": "Sayfalara bölünen cümleler",

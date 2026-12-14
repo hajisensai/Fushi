@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "Pauzeren",
   "audiobook_page_end_title": "Audio aan het einde van de pagina",
   "audiobook_page_split_hint": "Geldt als Audio volgen aan staat. Bepaalt wanneer de pagina wordt omgeslagen als een zin over twee pagina's is verdeeld.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "Wachten op volgende zin",
   "audiobook_page_split_page_edge": "Omslaan bij paginarand",
   "audiobook_page_split_title": "Zinnen verdeeld over pagina's",

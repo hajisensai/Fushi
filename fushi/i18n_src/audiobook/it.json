@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "Pausa",
   "audiobook_page_end_title": "Audio a fine pagina",
   "audiobook_page_split_hint": "Si applica quando Segui l'audio è attivo. Decide quando girare pagina se una frase è divisa tra due pagine.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "Attendi la frase successiva",
   "audiobook_page_split_page_edge": "Gira al bordo della pagina",
   "audiobook_page_split_title": "Frasi divise tra pagine",

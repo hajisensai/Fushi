@@ -2830,8 +2830,9 @@ class ReaderFushiSource extends ReaderMediaSource {
   bool get audiobookTextLeads =>
       audiobookLinkDirection == kAudiobookLinkDirectionText;
 
-  /// 分页模式「跨页句子」：[kAudiobookPageSplitPageEdge]（默认，读到页边就翻）或
-  /// [kAudiobookPageSplitNextSentence]（等下一句再翻）。全局偏好，见
+  /// 分页模式「跨页句子」：[kAudiobookPageSplitPageEdge]（默认，读到页边就翻）、
+  /// [kAudiobookPageSplitNextSentence]（等下一句再翻）或
+  /// [kAudiobookPageSplitLineAdvance]（按行推进，不翻整页）。全局偏好，见
   /// `media/audiobook/audiobook_follow_style.dart`。
   String get audiobookPageSplitFollow => getPreference<String>(
     key: 'audiobook_page_split_follow',
