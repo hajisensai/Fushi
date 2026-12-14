@@ -2,8 +2,9 @@
 /// xermqKZnVP）。列出一组漫画卷各自的识别状态，默认勾上全部还没识别的卷——直接
 /// 确认就是「一键识别整套」，取消几项勾选就是「只识别指定的卷」。
 ///
-/// 状态与目标都来自 [mangaOcrTargetsForBook]（书卡「识别文字」、作品页、ctl 路由
-/// 的同一个判据），排队走 [enqueueMangaOcrTargets]，本文件不另写识别逻辑。
+/// 状态与目标都来自 [loadMangaOcrStatusesForBooks]（书卡「识别文字」、多选、ctl
+/// 路由的同一份判据：每份 `manga.json` 只读一次、在后台 isolate 上读），排队走
+/// [enqueueMangaOcrTargets]，本文件不另写识别逻辑。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -21,56 +22,38 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi_core/fushi_core.dart';
 
-/// 一卷漫画在勾选面板里的识别状态。
-@immutable
-class MangaOcrVolumeStatus {
-  const MangaOcrVolumeStatus({
-    required this.bookKey,
-    required this.title,
-    required this.pending,
-    required this.recognizableCount,
-  });
-
-  final String bookKey;
-  final String title;
-
-  /// 还没识别的目标（本地卷至多一个；在线作品是已下载且未识别的章）。
-  final List<MangaOcrTarget> pending;
-
-  /// 能识别的单元总数（含已识别的）：本地卷 0 或 1，在线作品 = 已下载且读得出的
-  /// 章数。0 = 这一卷没有可识别的内容（没下载 / `manga.json` 读不出）。
-  final int recognizableCount;
-
-  bool get hasPending => pending.isNotEmpty;
-}
-
-/// [bookKeys]（保持给定顺序、去重）里每一卷**漫画**的识别状态；不在库里的、不是
-/// 漫画格式的直接略过。
-Future<List<MangaOcrVolumeStatus>> loadMangaOcrVolumeStatuses(
-  FushiDatabase database,
-  Iterable<String> bookKeys,
-) async {
-  final List<MangaOcrVolumeStatus> volumes = <MangaOcrVolumeStatus>[];
-  for (final String bookKey in <String>{...bookKeys}) {
-    final EpubBookRow? row = await database.getEpubBook(bookKey);
-    if (row == null || row.format != BookFormat.manga.dbValue) continue;
-    final List<MangaOcrTarget> recognizable = await mangaOcrTargetsForBook(
-      row,
-      force: true,
-    );
-    volumes.add(
-      MangaOcrVolumeStatus(
-        bookKey: bookKey,
-        title: row.title,
-        pending: await pendingMangaOcrTargets(row),
-        recognizableCount: recognizable.length,
-      ),
-    );
-  }
-  return volumes;
-}
+/// 一组漫画卷（一个合集）的「识别文字」入口，合集右键菜单与合集页头部按钮共用：
+/// [pickVolumes] 为假 = 一键把这组里还没识别的卷全部排上（与书卡 / 多选同一条
+/// [enqueuePendingMangaOcrForBooks]）；为真 = 弹勾选面板只识别勾中的卷。返回排上的
+/// 任务数。
+///
+/// [enginesOverride] / [lensGate] 只是测试缝，生产传 null。
+Future<int> recognizeMangaTextForBooks({
+  required BuildContext context,
+  required AppModel appModel,
+  required MangaOcrJobRegistry registry,
+  required Iterable<String> bookKeys,
+  required bool pickVolumes,
+  MangaOcrWizardEngines? enginesOverride,
+  GoogleLensDisclosureGate? lensGate,
+}) => pickVolumes
+    ? showMangaOcrVolumePicker(
+        context: context,
+        appModel: appModel,
+        registry: registry,
+        bookKeys: bookKeys,
+        enginesOverride: enginesOverride,
+        lensGate: lensGate,
+      )
+    : enqueuePendingMangaOcrForBooks(
+        context: context,
+        appModel: appModel,
+        registry: registry,
+        bookKeys: bookKeys,
+        enginesOverride: enginesOverride,
+        lensGate: lensGate,
+      );
 
 /// 弹勾选面板并把勾中的卷排进识别队列。返回排上的任务数（取消 / 没有可排的 → 0）。
 ///
@@ -122,7 +105,7 @@ class MangaOcrVolumePickerDialog extends StatefulWidget {
 
 class _MangaOcrVolumePickerDialogState
     extends State<MangaOcrVolumePickerDialog> {
-  List<MangaOcrVolumeStatus>? _volumes;
+  List<MangaBookOcrStatus>? _volumes;
   final Set<String> _selected = <String>{};
   bool _starting = false;
 
@@ -133,7 +116,7 @@ class _MangaOcrVolumePickerDialogState
   }
 
   Future<void> _load() async {
-    final List<MangaOcrVolumeStatus> volumes = await loadMangaOcrVolumeStatuses(
+    final List<MangaBookOcrStatus> volumes = await loadMangaOcrStatusesForBooks(
       widget.appModel.database,
       widget.bookKeys,
     );
@@ -146,13 +129,13 @@ class _MangaOcrVolumePickerDialogState
     });
   }
 
-  static Iterable<String> _pendingKeys(List<MangaOcrVolumeStatus> volumes) =>
+  static Iterable<String> _pendingKeys(List<MangaBookOcrStatus> volumes) =>
       <String>[
-        for (final MangaOcrVolumeStatus volume in volumes)
+        for (final MangaBookOcrStatus volume in volumes)
           if (volume.hasPending) volume.bookKey,
       ];
 
-  String _statusLabel(MangaOcrVolumeStatus volume) {
+  String _statusLabel(MangaBookOcrStatus volume) {
     if (volume.recognizableCount == 0) {
       return t.manga_ocr_picker_status_unavailable;
     }
@@ -163,10 +146,10 @@ class _MangaOcrVolumePickerDialogState
   }
 
   Future<void> _start() async {
-    final List<MangaOcrVolumeStatus>? volumes = _volumes;
+    final List<MangaBookOcrStatus>? volumes = _volumes;
     if (volumes == null || _starting) return;
     final List<MangaOcrTarget> targets = <MangaOcrTarget>[
-      for (final MangaOcrVolumeStatus volume in volumes)
+      for (final MangaBookOcrStatus volume in volumes)
         if (_selected.contains(volume.bookKey)) ...volume.pending,
     ];
     if (targets.isEmpty) return;
@@ -191,7 +174,7 @@ class _MangaOcrVolumePickerDialogState
 
   @override
   Widget build(BuildContext context) {
-    final List<MangaOcrVolumeStatus>? volumes = _volumes;
+    final List<MangaBookOcrStatus>? volumes = _volumes;
     final List<String> pendingKeys = volumes == null
         ? const <String>[]
         : _pendingKeys(volumes).toList(growable: false);
@@ -224,7 +207,7 @@ class _MangaOcrVolumePickerDialogState
   }
 
   Widget _buildList(
-    List<MangaOcrVolumeStatus> volumes,
+    List<MangaBookOcrStatus> volumes,
     List<String> pendingKeys,
   ) {
     final bool all = _selected.length == pendingKeys.length;
@@ -256,7 +239,7 @@ class _MangaOcrVolumePickerDialogState
                 BuildContext context,
                 int index,
               ) {
-                final MangaOcrVolumeStatus volume = volumes[index];
+                final MangaBookOcrStatus volume = volumes[index];
                 return FushiCheckboxListTile(
                   key: ValueKey<String>(
                     'manga_ocr_picker_volume_${volume.bookKey}',

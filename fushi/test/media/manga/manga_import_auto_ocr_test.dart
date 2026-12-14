@@ -2,10 +2,13 @@
 // 「导入后自动识别文字」设置项（默认关）。
 //
 // 这里钉三件事：
-//   · 入库事件（MangaImportEvents）由落库口发出，导入钩子按它给没有文字层的新卷
-//     排后台 OCR；自带文字层的卷、偏好是 Google Lens 时不排；
-//   · 勾选面板的状态来自与书卡「识别文字」相同的判据；
+//   · 入库事件（MangaImportEvents）由落库口发出，载荷带「这一卷的识别归谁」；导入
+//     钩子按它给没有文字层的新卷排后台 OCR；导入方自理的卷、自带文字层的卷、偏好
+//     是 Google Lens 时不排；
+//   · 一本漫画的识别状态（待识别目标 / 可识别数）只读一次 manga.json 得出；
 //   · 入口接线（合集菜单 / 合集页 / 书卡 / 设置项 / 事件订阅）的源码守卫。
+// 勾选面板与各入口的行为测试在 manga_ocr_volume_picker_test.dart，OCR 导入向导的
+// 识别归属在 manga_ocr_wizard_import_ownership_test.dart。
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -14,7 +17,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/import/manga_import_auto_ocr.dart';
-import 'package:fushi/src/media/manga/library/manga_ocr_volume_picker.dart';
+import 'package:fushi/src/media/manga/library/manga_book_ocr.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
@@ -251,7 +254,7 @@ void main() {
     expect(registry.entries(), isEmpty);
   });
 
-  test('勾选面板状态：未识别可勾、已识别 / 非漫画不进待识别，顺序与去重照给定', () async {
+  test('识别状态：未识别有待识别目标、已识别没有；非漫画 / 不在库的略过，顺序与去重照给定', () async {
     final String raw = await importVolume('raw', recognized: false);
     final String done = await importVolume('done', recognized: true);
     await db.insertEpubBook(
@@ -267,20 +270,66 @@ void main() {
       ),
     );
 
-    final List<MangaOcrVolumeStatus> volumes = await loadMangaOcrVolumeStatuses(
+    final List<MangaBookOcrStatus> volumes = await loadMangaOcrStatusesForBooks(
       db,
       <String>[done, 'novel', raw, done, 'missing'],
     );
 
-    expect(volumes.map((MangaOcrVolumeStatus v) => v.bookKey), <String>[
+    expect(volumes.map((MangaBookOcrStatus v) => v.bookKey), <String>[
       done,
       raw,
     ]);
     expect(volumes[0].hasPending, isFalse);
     expect(volumes[0].recognizableCount, 1);
+    expect(volumes[0].targets(), isEmpty);
+    // 整卷重跑：已识别的卷也算，目标丢逐页缓存。
+    expect(volumes[0].targets(force: true).single.onlyMissing, isFalse);
     expect(volumes[1].hasPending, isTrue);
     expect(volumes[1].pending.single.bookKey, raw);
+    expect(volumes[1].pending.single.onlyMissing, isTrue);
     expect(volumes[1].recognizableCount, 1);
+  });
+
+  test('识别状态：manga.json 读不出的卷没有可识别内容（不排、也不能整卷重跑）', () async {
+    final String broken = await importVolume('broken', recognized: false);
+    final EpubBookRow row = (await db.getEpubBook(broken))!;
+    File(
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+    ).writeAsStringSync('{not json');
+    final MangaBookOcrStatus status = (await loadMangaOcrStatusesForBooks(
+      db,
+      <String>[broken],
+    )).single;
+    expect(status.units.single.state, MangaOcrResultState.unreadable);
+    expect(status.recognizableCount, 0);
+    expect(status.hasPending, isFalse);
+    expect(status.targets(force: true), isEmpty);
+  });
+
+  test('识别状态：每份 manga.json 只读一次，整批在后台 isolate 上读（源码守卫）', () {
+    final String source = _source(
+      'lib/src/media/manga/library/manga_book_ocr.dart',
+    );
+    final int start = source.indexOf(
+      'Future<List<MangaBookOcrStatus>> readMangaOcrStatuses(',
+    );
+    final int end = source.indexOf(
+      'Future<List<MangaBookOcrStatus>> loadMangaOcrStatusesForBooks(',
+    );
+    expect(start, greaterThanOrEqualTo(0));
+    expect(end, greaterThan(start));
+    final String body = source.substring(start, end);
+    expect(body, contains('computeWithRoots('));
+    // 主 isolate 这一侧不读、不解析 manga.json。
+    expect(body, isNot(contains('readMangaOcrResultState(')));
+    expect(body, isNot(contains('parseMangaJson(')));
+    // 面板不另算一遍状态：直接用共享的那一份。
+    final String picker = _source(
+      'lib/src/media/manga/library/manga_ocr_volume_picker.dart',
+    );
+    expect(picker, contains('loadMangaOcrStatusesForBooks('));
+    expect(picker, isNot(contains('mangaOcrTargetsForBook(')));
+    expect(picker, isNot(contains('pendingMangaOcrTargets(')));
   });
 
   test('入库事件只由落库口发：MangaImporter 拷图插行 + PDF 直进漫画库（源码守卫）', () {
@@ -375,18 +424,9 @@ void main() {
       detail,
       contains("ValueKey<String>('collection_detail_header_ocr')"),
     );
-    // 两条路都落到共享的排队函数，不另写识别逻辑。
-    expect(books, contains('showMangaOcrVolumePicker('));
-    expect(
-      'enqueuePendingMangaOcrForBooks('.allMatches(books),
-      hasLength(3),
-      reason: '多选底栏 + 合集整套 + 漫画书卡',
-    );
+    // 合集的两条路由一个共享入口分派（行为在 manga_ocr_volume_picker_test.dart
+    // 里测：整套 = 排全部未识别的卷，勾选 = 只排勾中的卷）。
+    expect(books, contains('await recognizeMangaTextForBooks('));
     expect(books, contains('case BookMenuAction.mangaOcr:'));
-    final String picker = _source(
-      'lib/src/media/manga/library/manga_ocr_volume_picker.dart',
-    );
-    expect(picker, contains('await enqueueMangaOcrTargets('));
-    expect(picker, isNot(contains('probeMangaOcrEngines(')));
   });
 }

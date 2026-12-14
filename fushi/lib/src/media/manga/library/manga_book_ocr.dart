@@ -46,16 +46,20 @@ enum MangaOcrResultState { empty, hasResult, unreadable }
 /// 读 [mangaJson] 的识别状态（见 [MangaOcrResultState]）。
 Future<MangaOcrResultState> readMangaOcrResultState(File mangaJson) async {
   try {
-    final MokuroPayload payload = parseMangaJson(
-      await mangaJson.readAsString(),
+    return mangaOcrResultStateOf(
+      parseMangaJson(await mangaJson.readAsString()),
     );
-    final bool empty =
-        payload.images.isNotEmpty &&
-        payload.images.every((MokuroImage image) => image.blocks.isEmpty);
-    return empty ? MangaOcrResultState.empty : MangaOcrResultState.hasResult;
   } on Object {
     return MangaOcrResultState.unreadable;
   }
+}
+
+/// 已解析的 [payload] 的识别状态（[MangaOcrResultState.empty] / `hasResult`）。
+MangaOcrResultState mangaOcrResultStateOf(MokuroPayload payload) {
+  final bool empty =
+      payload.images.isNotEmpty &&
+      payload.images.every((MokuroImage image) => image.blocks.isEmpty);
+  return empty ? MangaOcrResultState.empty : MangaOcrResultState.hasResult;
 }
 
 /// [chapterKeys] 里**已有识别结果**的章（章 `manga.json` 至少一个 block，
@@ -110,58 +114,215 @@ MangaOcrTarget mangaChapterOcrTarget({
   );
 }
 
+/// 一个可识别单元（本地卷本身 / 在线作品的一个已下载章）和它当前的识别状态。
+@immutable
+class MangaOcrUnit {
+  const MangaOcrUnit({required this.target, required this.state});
+
+  /// 「只补还没识别的」形态的目标（`onlyMissing: true`）。
+  final MangaOcrTarget target;
+
+  final MangaOcrResultState state;
+}
+
+/// 一本漫画的识别状态：每个单元的 `manga.json` **只读一次**得出的结果。书卡 /
+/// 多选 / 合集的「识别文字」、勾选面板、导入钩子、ctl 路由的「待识别目标」「可识别
+/// 数」「整卷重跑目标」都从这一份派生，不各自再读一遍文件。
+@immutable
+class MangaBookOcrStatus {
+  const MangaBookOcrStatus({
+    required this.bookKey,
+    required this.title,
+    required this.units,
+  });
+
+  final String bookKey;
+  final String title;
+
+  /// 本地卷恰好一个（卷本身）；在线作品 = 已下载的章（旧到新）。未下载的章不在内，
+  /// `manga.json` 读不出的单元在内（[MangaOcrResultState.unreadable]）。
+  final List<MangaOcrUnit> units;
+
+  /// 还没识别的目标（本地卷至多一个；在线作品是已下载且未识别的章）。
+  List<MangaOcrTarget> get pending => <MangaOcrTarget>[
+    for (final MangaOcrUnit unit in units)
+      if (unit.state == MangaOcrResultState.empty) unit.target,
+  ];
+
+  bool get hasPending =>
+      units.any((MangaOcrUnit unit) => unit.state == MangaOcrResultState.empty);
+
+  /// 能识别的单元数（含已识别的）：本地卷 0 或 1，在线作品 = 已下载且读得出的章数。
+  /// 0 = 这本没有可识别的内容（没下载 / `manga.json` 读不出）。
+  int get recognizableCount => units
+      .where(
+        (MangaOcrUnit unit) => unit.state != MangaOcrResultState.unreadable,
+      )
+      .length;
+
+  /// 识别目标。[force] 为假 = [pending]；为真 = 连已识别的部分也算进来，且目标带
+  /// `onlyMissing: false`（丢掉逐页缓存整卷重跑，阅读器「重新识别本卷」同一语义）。
+  /// 读不出的 `manga.json` 两种模式都跳过。
+  List<MangaOcrTarget> targets({bool force = false}) {
+    if (!force) return pending;
+    return <MangaOcrTarget>[
+      for (final MangaOcrUnit unit in units)
+        if (unit.state != MangaOcrResultState.unreadable)
+          MangaOcrTarget(
+            bookKey: unit.target.bookKey,
+            directory: unit.target.directory,
+            mangaJsonPath: unit.target.mangaJsonPath,
+            title: unit.target.title,
+            onlyMissing: false,
+          ),
+    ];
+  }
+}
+
+/// 一个候选单元：目标 + 「是否已下载」要查的章（本地卷为 null，卷目录就是书目录）。
+typedef _OcrUnitCandidate = ({
+  MangaOcrTarget target,
+  String? bookDir,
+  String? chapterKey,
+});
+
+/// 后台 isolate 要读的一个单元：`manga.json` 路径；在线章另带书目录 + 章 key，
+/// 「下没下载」与识别状态由同一次解析得出。
+typedef _OcrUnitProbe = ({
+  String mangaJsonPath,
+  String? bookDir,
+  String? chapterKey,
+});
+
+/// [row] 的候选单元（纯计算，不碰磁盘）：本地卷一个，在线作品每章一个（旧到新）。
+List<_OcrUnitCandidate> _ocrUnitCandidates(EpubBookRow row) {
+  // [row] 是书架行本身（不是章目录副本），extractDir 就是书目录。
+  final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
+  final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(
+    row.sourceMetadata,
+  );
+  if (entry == null) {
+    return <_OcrUnitCandidate>[
+      (
+        target: MangaOcrTarget(
+          bookKey: row.bookKey,
+          directory: bookDir,
+          mangaJsonPath: p.join(bookDir, row.epubPath),
+          title: row.title,
+        ),
+        bookDir: null,
+        chapterKey: null,
+      ),
+    ];
+  }
+  return <_OcrUnitCandidate>[
+    for (final OnlineMangaChapter chapter in entry.chapters.reversed)
+      (
+        target: mangaChapterOcrTarget(
+          bookKey: row.bookKey,
+          bookDir: bookDir,
+          entry: entry,
+          chapter: chapter,
+        ),
+        bookDir: bookDir,
+        chapterKey: chapter.key,
+      ),
+  ];
+}
+
+/// 后台 isolate 入口：逐个单元读识别状态，未下载的章回 null。
+Future<List<MangaOcrResultState?>> _probeOcrUnits(List<_OcrUnitProbe> probes) =>
+    Future.wait(<Future<MangaOcrResultState?>>[
+      for (final _OcrUnitProbe probe in probes) _probeOcrUnit(probe),
+    ]);
+
+Future<MangaOcrResultState?> _probeOcrUnit(_OcrUnitProbe probe) async {
+  final String? bookDir = probe.bookDir;
+  final String? chapterKey = probe.chapterKey;
+  if (bookDir == null || chapterKey == null) {
+    return readMangaOcrResultState(File(probe.mangaJsonPath));
+  }
+  // 「已下载」的判据本身就要解析这一章的 `manga.json`（见
+  // [readDownloadedChapterPayload]）：判过关的 payload 直接拿来定识别状态。
+  final MokuroPayload? payload = await readDownloadedChapterPayload(
+    mangaChapterDirectory(bookDir, chapterKey),
+  );
+  return payload == null ? null : mangaOcrResultStateOf(payload);
+}
+
+/// [rows]（每行都是漫画）各自的识别状态，顺序与 [rows] 一致。
+///
+/// 每个单元的 `manga.json` 只读、只解析一次；识别过的卷这份文件常见几百 KB 到数
+/// MB，一套合集几十卷就是几十份——与 [ocrCompletedChapterKeys] 同样放后台 isolate，
+/// 整批一次往返，不在 UI isolate 上逐卷解析。
+Future<List<MangaBookOcrStatus>> readMangaOcrStatuses(
+  Iterable<EpubBookRow> rows,
+) async {
+  final List<EpubBookRow> books = rows.toList(growable: false);
+  if (books.isEmpty) return const <MangaBookOcrStatus>[];
+  final List<List<_OcrUnitCandidate>> candidates = <List<_OcrUnitCandidate>>[
+    for (final EpubBookRow row in books) _ocrUnitCandidates(row),
+  ];
+  final List<MangaOcrResultState?> states =
+      await computeWithRoots(_probeOcrUnits, <_OcrUnitProbe>[
+        for (final List<_OcrUnitCandidate> units in candidates)
+          for (final _OcrUnitCandidate unit in units)
+            (
+              mangaJsonPath: unit.target.mangaJsonPath,
+              bookDir: unit.bookDir,
+              chapterKey: unit.chapterKey,
+            ),
+      ]);
+  final List<MangaBookOcrStatus> statuses = <MangaBookOcrStatus>[];
+  int next = 0;
+  for (int i = 0; i < books.length; i++) {
+    final List<MangaOcrUnit> units = <MangaOcrUnit>[];
+    for (final _OcrUnitCandidate unit in candidates[i]) {
+      final MangaOcrResultState? state = states[next++];
+      if (state != null)
+        units.add(MangaOcrUnit(target: unit.target, state: state));
+    }
+    statuses.add(
+      MangaBookOcrStatus(
+        bookKey: books[i].bookKey,
+        title: books[i].title,
+        units: units,
+      ),
+    );
+  }
+  return statuses;
+}
+
+/// [bookKeys]（保持给定顺序、去重）里每一本**漫画**的识别状态；不在库里的、不是
+/// 漫画格式的直接略过。
+Future<List<MangaBookOcrStatus>> loadMangaOcrStatusesForBooks(
+  FushiDatabase database,
+  Iterable<String> bookKeys,
+) async {
+  final List<EpubBookRow> rows = <EpubBookRow>[];
+  for (final String bookKey in <String>{...bookKeys}) {
+    final EpubBookRow? row = await database.getEpubBook(bookKey);
+    if (row == null || row.format != BookFormat.manga.dbValue) continue;
+    rows.add(row);
+  }
+  return readMangaOcrStatuses(rows);
+}
+
 /// [row] 这本漫画里**还没识别**的目标：在线作品 = 已下载且未识别的章（旧到新），
 /// 本地卷 = 未识别的卷本身。已识别 / 未下载 / 读不出的都不在内。
 Future<List<MangaOcrTarget>> pendingMangaOcrTargets(EpubBookRow row) =>
     mangaOcrTargetsForBook(row);
 
-/// [pendingMangaOcrTargets] 的一般形态：[force] 为真时连已识别的部分也算进来，
-/// 且目标带 `onlyMissing: false`（丢掉逐页缓存整卷重跑，阅读器「重新识别本卷」
-/// 同一语义）；读不出的 manga.json 两种模式都跳过。未下载的章永远不在内。
+/// [pendingMangaOcrTargets] 的一般形态（[force] 见 [MangaBookOcrStatus.targets]）。
+/// 未下载的章永远不在内。
 Future<List<MangaOcrTarget>> mangaOcrTargetsForBook(
   EpubBookRow row, {
   bool force = false,
 }) async {
-  Future<bool> wanted(File json) async {
-    final MangaOcrResultState state = await readMangaOcrResultState(json);
-    return force
-        ? state != MangaOcrResultState.unreadable
-        : state == MangaOcrResultState.empty;
-  }
-
-  final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(
-    row.sourceMetadata,
+  final List<MangaBookOcrStatus> statuses = await readMangaOcrStatuses(
+    <EpubBookRow>[row],
   );
-  if (entry == null) {
-    final File json = File(
-      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
-    );
-    if (!await wanted(json)) return const <MangaOcrTarget>[];
-    return <MangaOcrTarget>[
-      MangaOcrTarget(
-        bookKey: row.bookKey,
-        directory: rootRegistry.localPathOrEmpty(row.extractDir),
-        mangaJsonPath: json.path,
-        title: row.title,
-        onlyMissing: !force,
-      ),
-    ];
-  }
-  // [row] 是书架行本身（不是章目录副本），extractDir 就是书目录。
-  final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
-  final List<MangaOcrTarget> targets = <MangaOcrTarget>[];
-  for (final OnlineMangaChapter chapter in entry.chapters.reversed) {
-    if (!await isChapterDownloaded(bookDir, chapter.key)) continue;
-    final MangaOcrTarget target = mangaChapterOcrTarget(
-      bookKey: row.bookKey,
-      bookDir: bookDir,
-      entry: entry,
-      chapter: chapter,
-      onlyMissing: !force,
-    );
-    if (await wanted(File(target.mangaJsonPath))) targets.add(target);
-  }
-  return targets;
+  return statuses.single.targets(force: force);
 }
 
 /// 解析引擎（一次）、逐个目标排任务。返回排上的任务数；解析不到可用引擎 /
@@ -238,18 +399,23 @@ Future<int> enqueueMangaOcrTargets({
 
 /// 库页入口（卡菜单「识别文字」/ 多选「识别文字」）：把 [bookKeys] 里每本漫画
 /// 还没识别的部分排上，并给出结果提示。返回排上的任务数。
+///
+/// [enginesOverride] / [lensGate] 只是测试缝，生产传 null。
 Future<int> enqueuePendingMangaOcrForBooks({
   required BuildContext context,
   required AppModel appModel,
   required MangaOcrJobRegistry registry,
   required Iterable<String> bookKeys,
+  MangaOcrWizardEngines? enginesOverride,
+  GoogleLensDisclosureGate? lensGate,
 }) async {
-  final List<MangaOcrTarget> targets = <MangaOcrTarget>[];
-  for (final String bookKey in bookKeys.toSet()) {
-    final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
-    if (row == null || row.format != BookFormat.manga.dbValue) continue;
-    targets.addAll(await pendingMangaOcrTargets(row));
-  }
+  final List<MangaBookOcrStatus> statuses = await loadMangaOcrStatusesForBooks(
+    appModel.database,
+    bookKeys,
+  );
+  final List<MangaOcrTarget> targets = <MangaOcrTarget>[
+    for (final MangaBookOcrStatus status in statuses) ...status.pending,
+  ];
   if (!context.mounted) return 0;
   if (targets.isEmpty) {
     FushiToast.show(msg: t.manga_library_ocr_none);
@@ -260,6 +426,8 @@ Future<int> enqueuePendingMangaOcrForBooks({
     appModel: appModel,
     registry: registry,
     targets: targets,
+    enginesOverride: enginesOverride,
+    lensGate: lensGate,
   );
   if (queued > 0) FushiToast.show(msg: t.manga_series_ocr_queued);
   return queued;

@@ -1373,30 +1373,21 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       _mangaOnly && _moduleVisibility.isEnabled(ModuleId.manga);
 
   /// 合集「识别文字」（拍板 xermqKZnVP）：[pickVolumes] 为假 = 一键把整套里还没
-  /// 识别的卷全部排上；为真 = 弹勾选面板（[showMangaOcrVolumePicker]）只识别勾中的
-  /// 卷。两条都落到与书卡 / 多选相同的排队路径。
+  /// 识别的卷全部排上；为真 = 弹勾选面板只识别勾中的卷。分派在
+  /// [recognizeMangaTextForBooks]，两条都落到与书卡 / 多选相同的排队路径。
   Future<void> _recognizeCollectionText(
     MediaCollectionRow collection, {
     required bool pickVolumes,
   }) async {
     final List<String> bookKeys = await _collectionBookKeys(collection.id);
     if (!mounted) return;
-    final MangaOcrJobRegistry registry = ref.read(mangaOcrJobRegistryProvider);
-    if (pickVolumes) {
-      await showMangaOcrVolumePicker(
-        context: context,
-        appModel: appModel,
-        registry: registry,
-        bookKeys: bookKeys,
-      );
-    } else {
-      await enqueuePendingMangaOcrForBooks(
-        context: context,
-        appModel: appModel,
-        registry: registry,
-        bookKeys: bookKeys,
-      );
-    }
+    await recognizeMangaTextForBooks(
+      context: context,
+      appModel: appModel,
+      registry: ref.read(mangaOcrJobRegistryProvider),
+      bookKeys: bookKeys,
+      pickVolumes: pickVolumes,
+    );
   }
 
   /// 批量「重置阅读状态」：与单卡同一确认框、同一落地函数 [resetBookReadingState]。
