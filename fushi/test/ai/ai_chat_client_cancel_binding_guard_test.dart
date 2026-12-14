@@ -151,6 +151,9 @@ const Map<String, String> _notCancellable = <String, String>{
       '下载助手的一问一答，界面没有取消入口',
   'fushi/lib/src/anki/lapis_style_editor_page.dart::_LapisStyleEditorPageState._runAi':
       '样式编辑页「AI 生成」一次性请求，没有取消入口',
+  'fushi/lib/src/media/audiobook/tts/studio/tts_cast_name_referents.dart::castNameReferentAskOn':
+      '人名指代判定（有声书工作室「判定人名指代」、漫画有声配同名操作）一次性请求，'
+      '两处入口都没有取消入口',
   'fushi/lib/src/media/collections/collection_ai_order.dart::runCollectionAiOrder':
       '合集「AI 排序」一次性请求，没有取消入口',
   'fushi/lib/src/media/collections/collection_ai_order.dart::_runAutomaticBatch':
