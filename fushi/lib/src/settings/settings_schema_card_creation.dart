@@ -752,7 +752,7 @@ SettingsSection _ankiSection() => SettingsSection(
       'card_creation.anki.configured_rows',
       _ankiConfiguredRows,
       cliHint:
-          '在命令行用 `config run card_creation.anki.cli.reposition` / `reposition_auto` / `reposition_preview` / `reposition_undo` / `backup_import`，`config set card_creation.anki.cli.duplicate_scope`',
+          '在命令行用 `config run card_creation.anki.cli.reposition` / `reposition_preview` / `reposition_undo`，`config set card_creation.anki.cli.reposition_auto` / `duplicate_scope`',
     ),
     SettingsNavigationItem(
       id: 'card_creation.maintenance.open',

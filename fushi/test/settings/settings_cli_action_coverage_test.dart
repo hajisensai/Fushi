@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show CtlCommandGroup, kCtlCommandGroups;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,7 +8,12 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/settings_flow_ops.dart';
-import 'package:fushi/src/ops/settings_index.dart' show settingsIndexVirtuals;
+import 'package:fushi/src/ops/settings_index.dart'
+    show
+        CtlSettingKind,
+        SettingsIndexEntry,
+        buildSettingsIndex,
+        settingsIndexVirtuals;
 import 'package:fushi/src/settings/settings_cli_values.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -99,6 +106,87 @@ void main() {
         expect(names.add(param.name), isTrue, reason: '${action.id} 参数重名');
       }
     }
+  });
+
+  testWidgets('unsupported 指路里写的 config set/run 键与 fushi_cli 命令都真实存在且种类相符', (
+    WidgetTester tester,
+  ) async {
+    await captureContext(tester);
+    final Map<String, SettingsIndexEntry> index = buildSettingsIndex(settings);
+    final Map<String, CtlCommandGroup> groups = <String, CtlCommandGroup>{
+      for (final CtlCommandGroup g in kCtlCommandGroups) g.name: g,
+    };
+    final List<String> problems = <String>[];
+    int checked = 0;
+
+    void checkKey(String owner, String verb, String key) {
+      checked++;
+      final SettingsIndexEntry? entry = index[key];
+      if (entry == null) {
+        problems.add('$owner: `config $verb $key` 的键不存在');
+        return;
+      }
+      final bool ok = verb == 'run'
+          ? entry.kind == CtlSettingKind.action &&
+                entry.item?.cliAction?.unsupportedHint == null
+          : entry.kind == CtlSettingKind.value;
+      if (!ok) {
+        problems.add('$owner: `config $verb $key` 种类不符（实际 ${entry.kind}）');
+      }
+    }
+
+    void checkCommand(String owner, String group, String names) {
+      checked++;
+      final CtlCommandGroup? g = groups[group];
+      if (g == null) {
+        problems.add('$owner: fushi_cli 没有命令组 `$group`');
+        return;
+      }
+      for (final String name in names.split('|')) {
+        if (g.find(name.trim()) == null) {
+          problems.add('$owner: `fushi_cli $group $name` 不存在');
+        }
+      }
+    }
+
+    for (final SettingsItem item in allItems()) {
+      final String? hint = item.cliAction?.unsupportedHint;
+      if (hint == null) continue;
+      String? verb;
+      String prefix = '';
+      for (final RegExpMatch m in RegExp(r'`([^`]+)`').allMatches(hint)) {
+        final String seg = m.group(1)!.trim();
+        final RegExpMatch? cfg = RegExp(
+          r'^config (set|run) (\S+)$',
+        ).firstMatch(seg);
+        if (cfg != null) {
+          verb = cfg.group(1);
+          final String key = cfg.group(2)!;
+          prefix = key.substring(0, key.lastIndexOf('.') + 1);
+          checkKey(item.id, verb!, key);
+          continue;
+        }
+        if (verb != null && RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(seg)) {
+          checkKey(item.id, verb, '$prefix$seg');
+          continue;
+        }
+        verb = null;
+        final List<String> words = seg
+            .replaceFirst(RegExp(r'^fushi_cli '), '')
+            .split(RegExp(r'\s+'));
+        if (words.length >= 2 && groups.containsKey(words[0])) {
+          checkCommand(item.id, words[0], words[1]);
+        } else if (words.length >= 2 && seg.startsWith('fushi_cli ')) {
+          checkCommand(item.id, words[0], words[1]);
+        } else {
+          problems.add(
+            '${item.id}: 指路里的 `$seg` 既不是 config set/run 键也不是 fushi_cli 命令',
+          );
+        }
+      }
+    }
+    expect(checked, greaterThan(15), reason: '没解析到指路引用');
+    expect(problems, isEmpty);
   });
 
   testWidgets('点名要求可经 CLI 读写的自绘行都声明了 cliValue / cliList', (
