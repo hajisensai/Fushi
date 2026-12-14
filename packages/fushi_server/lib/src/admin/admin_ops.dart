@@ -376,6 +376,12 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
     ServerOps.settingsSet,
     undo: OpUndo(
       ownedFields: kServerAgentSettingKeys.toSet(),
+      // 这一次实际写到的键才是撤销范围：一个键都没给的调用没有可撤销的东西（done）。
+      affectedFields: (Map<String, Object?> payload) => <String>{
+        for (final Object? key
+            in (payload['old'] as Map? ?? const <Object?, Object?>{}).keys)
+          '$key',
+      },
       aroundRun: _captureConfig,
       capture: (OpArgs call) async {
         final Map<String, Object?> current = await _getMap(
