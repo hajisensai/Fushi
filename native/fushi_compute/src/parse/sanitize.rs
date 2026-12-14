@@ -51,7 +51,8 @@ pub const INPUT_IS_TEXT: u32 = 0x100;
 /// `map_ptr` / `map_len`：映射表与下发给 WebView 的 DOM 同源。输出解析失败（`package:html`
 /// 会抛异常的输入）时映射表为空（`map_len = 0`、`map_ptr` 为空），HTML 照常输出。
 pub const WANT_TEXT_MAP: u32 = 0x200;
-const ALL_FLAGS: u32 = ALL_STEPS | INPUT_IS_TEXT | WANT_TEXT_MAP;
+pub const CHAPTER_DOCUMENT: u32 = 0x400;
+const ALL_FLAGS: u32 = ALL_STEPS | INPUT_IS_TEXT | WANT_TEXT_MAP | CHAPTER_DOCUMENT;
 
 /// head 注入时 `</head>` 出现在 `<head…>` 结束之前：旧实现在这里 `substring` 抛 RangeError，
 /// 调用方（资源拦截）把它当失败处理。原样保留这个失败，不另行「修正」。
@@ -435,15 +436,43 @@ pub fn inject_images_after_body_open<'a>(s: &'a [u8], images: &[u8]) -> Cow<'a, 
     Cow::Owned(out)
 }
 
+fn chapter_doctype_end(s: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    loop {
+        while s.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        if s[i..].starts_with(b"<!--") {
+            i += 4;
+            i += s[i..].windows(3).position(|w| w == b"-->")? + 3;
+        } else if s[i..].starts_with(b"<?") {
+            i = find_byte(s, i + 2, b'>')? + 1;
+        } else {
+            break;
+        }
+    }
+    if !starts_with_ci(s, i, b"<!doctype") || !s.get(i + 9)?.is_ascii_whitespace() {
+        return None;
+    }
+    i += 9;
+    while *s.get(i)? != b'>' {
+        i = attr_token_end(s, i)?;
+    }
+    Some(i + 1)
+}
+
 /// 旧 `injectReaderHead`。
-pub fn inject_reader_head(
+fn inject_reader_head(
+    prefix: &[u8],
     s: &[u8],
     head_start: &[u8],
     head_end: &[u8],
 ) -> Result<Vec<u8>, HeadOrderError> {
     let open = first_open_tag_end(s, b"head");
     let close = first_head_close_start(s);
-    let mut out = Vec::with_capacity(s.len() + head_start.len() + head_end.len() + 3);
+    let mut out =
+        Vec::with_capacity(prefix.len() + s.len() + head_start.len() + head_end.len() + 3);
+    out.extend_from_slice(prefix);
     match (open, close) {
         (Some(open), Some(close)) => {
             if close < open {
@@ -487,7 +516,15 @@ pub fn sanitize_chapter(
     head_end: &[u8],
 ) -> Result<Vec<u8>, HeadOrderError> {
     let decoded = decode_lossy(input, steps);
-    let mut html: Cow<'_, [u8]> = Cow::Borrowed(decoded.as_bytes());
+    let bytes = decoded.as_bytes();
+    let (prefix, content) = if steps & CHAPTER_DOCUMENT == 0 {
+        (&[][..], bytes)
+    } else if let Some(end) = chapter_doctype_end(bytes) {
+        bytes.split_at(end)
+    } else {
+        (b"<!DOCTYPE html>".as_slice(), bytes)
+    };
+    let mut html = Cow::Borrowed(content);
     if steps & STEP_XHTML != 0 {
         if let Some(v) = changed(sanitize_xhtml(&html)) {
             html = Cow::Owned(v);
@@ -504,7 +541,10 @@ pub fn sanitize_chapter(
         }
     }
     if steps & STEP_READER_HEAD != 0 {
-        return inject_reader_head(&html, head_start, head_end);
+        return inject_reader_head(prefix, &html, head_start, head_end);
+    }
+    if !prefix.is_empty() {
+        return Ok([prefix, &html].concat());
     }
     Ok(html.into_owned())
 }
@@ -972,6 +1012,44 @@ mod tests {
             Some(m)
         };
         (html, map)
+    }
+
+    #[test]
+    fn chapter_document_keeps_doctype_ahead_of_injections() {
+        let input = b"<?xml version='1.0'?><!-- <!DOCTYPE html> --><html><head></head><body><p>a<table><tr><td>b</td></tr></table>c</p></body></html>";
+        let (served, map) = chapter_with_map(
+            input,
+            ALL_STEPS | CHAPTER_DOCUMENT,
+            b"<img>",
+            b"<style></style>",
+        );
+        assert!(served.starts_with(b"<!DOCTYPE html>"));
+        let (offline, offline_map) =
+            chapter_with_map(input, STEP_XHTML | CHAPTER_DOCUMENT, b"", b"");
+        assert!(offline.starts_with(b"<!DOCTYPE html>"));
+        assert!(map.is_some());
+        assert_eq!(map, offline_map);
+
+        let declared = b"<?xml version='1.0'?>\n<!-- book -->\n<!DoCtYpE html>";
+        let fragment = [declared.as_slice(), b"<p>book</p>"].concat();
+        let (served, _) = chapter_with_map(
+            &fragment,
+            ALL_STEPS | CHAPTER_DOCUMENT,
+            b"<img>",
+            b"<style></style>",
+        );
+        assert!(served.starts_with(declared));
+        assert_eq!(
+            served
+                .windows(9)
+                .filter(|w| w.eq_ignore_ascii_case(b"<!doctype"))
+                .count(),
+            1
+        );
+        assert_eq!(
+            sanitize_chapter(b"<p/>", STEP_XHTML, b"", b"", b"").unwrap(),
+            b"<p></p>"
+        );
     }
 
     #[test]

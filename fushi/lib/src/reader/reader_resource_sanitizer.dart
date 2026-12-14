@@ -53,7 +53,8 @@ abstract final class ReaderResourceSanitizer {
           ReaderSanitizeNative.stepXhtml |
           ReaderSanitizeNative.stepStripImageLoading |
           ReaderSanitizeNative.stepBodyImages |
-          ReaderSanitizeNative.stepReaderHead,
+          ReaderSanitizeNative.stepReaderHead |
+          ReaderSanitizeNative.chapterDocument,
       images: _utf8(mergedImagesHtml),
       headStart: _utf8(headStart),
       headEnd: _utf8(headEnd),

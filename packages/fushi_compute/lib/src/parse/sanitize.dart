@@ -89,6 +89,7 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 同一次调用里再从**输出的** HTML 生成 [ChapterTextMap]（与下发给 WebView 的 DOM 同源）。
   /// 只由 [chapterHtml] 的 `withTextMap` 置上，调用方不直接传。
   static const int _wantTextMap = 0x200;
+  static const int chapterDocument = 0x400;
 
   final NativeFn<_ChapterDart> _chapter;
   final NativeFn<_CssDart> _css;
@@ -216,7 +217,7 @@ final class ReaderSanitizeNative implements Finalizable {
   ChapterTextMap? chapterTextMapOfText(String chapterHtml) => this
       .chapterHtml(
         chapterHtml.isEmpty ? Uint8List(0) : utf8.encode(chapterHtml),
-        steps: stepXhtml | inputIsText,
+        steps: stepXhtml | inputIsText | chapterDocument,
         withTextMap: true,
       )
       .textMap;
