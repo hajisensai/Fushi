@@ -412,7 +412,15 @@ const int kSchedProtocol = 1;
 /// unchanged. The class rides the delegate wire too (`submit` field
 /// `priority`, kSchedDelegateProtocol 2), so a gate job a private
 /// daemon's client hands the shared daemon keeps its class there.
-const int kSchedGeneration = 44;
+///
+/// 45: the shared daemon claims open pull requests for the local merge
+/// gate by itself (sched_auto_gate.dart; workers config `"autoGate"`): it
+/// lists them with gh, starts `tool/local_gate.dart --pr=N` for each head
+/// that qualifies -- never a fork's -- and, while that is on, does not exit
+/// when idle. No message or field changed; an older shared daemon simply
+/// claims nothing, which is why it must be replaced for the switch to do
+/// anything.
+const int kSchedGeneration = 45;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

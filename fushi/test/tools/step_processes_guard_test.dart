@@ -109,6 +109,27 @@ const List<_Allowed> _allowed = <_Allowed>[
         'in a Job Object of their own; started inside a step job, both '
         'dist_test clients of a gate run died mid-run (0xC0000409 / 255)',
   ),
+  (
+    call: _start,
+    file: 'tool/sched/sched_auto_gate.dart',
+    anchor: 'BUG-5918: the gate is not a step job',
+    why: _Why.defect,
+    reason:
+        'BUG-5918 again, one level up: the scheduler daemon starts '
+        'local_gate.dart itself for a pull request it claims; the gate and '
+        'the dist_test runs under it are supervisors of their own and die '
+        'inside a step job',
+  ),
+  (
+    call: _kill,
+    file: 'tool/sched/sched_auto_gate.dart',
+    anchor: 'Ends a gate run by process tree',
+    why: _Why.defect,
+    reason:
+        'the other half of the entry above: a gate run that is in no step '
+        'job (BUG-5918) can only be ended by its process tree -- on a new '
+        'push to its pull request, or when the daemon stops',
+  ),
 ];
 
 /// One use of a forbidden call: [line] 1-based, [invocation] the call as a

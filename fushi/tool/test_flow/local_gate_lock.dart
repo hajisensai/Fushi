@@ -35,6 +35,43 @@ import 'dart:io';
 /// setup / usage / permission code of the gate.
 const int kLocalGateAlreadyRunning = 75;
 
+/// Where the merge gate keeps what it remembers, under the repository's git
+/// common directory (one per repository, shared by every worktree).
+const String kLocalGateStateDir = 'fushi-local-gate';
+
+/// The run locks and ledgers of the repository whose git common directory
+/// is [commonDir] (`<sha>.lock`, `<sha>.json`).
+Directory gateLocksDir(String commonDir) =>
+    Directory('$commonDir/$kLocalGateStateDir/locks');
+
+/// The run records of that repository (test_flow/local_gate_reuse.dart
+/// writeGateRecord: one `<sha>.json` per gated commit, green or red).
+Directory gateRecordsDir(String commonDir) =>
+    Directory('$commonDir/$kLocalGateStateDir/records');
+
+/// Whether a gate run of [sha] is going: its lock in [dir] is held by a
+/// live process. Looks only -- no ledger is read, written or taken over
+/// (unlike [acquireGateRunLock], whose winner rewrites the ledger).
+bool gateRunLockHeld(Directory dir, String sha) {
+  final File f = File('${dir.path}/$sha.lock');
+  if (!f.existsSync()) return false;
+  final RandomAccessFile raf;
+  try {
+    raf = f.openSync(mode: FileMode.append);
+  } on FileSystemException {
+    return false;
+  }
+  try {
+    raf.lockSync(FileLock.exclusive, 0, 1);
+  } on FileSystemException {
+    raf.closeSync();
+    return true;
+  }
+  raf.unlockSync(0, 1);
+  raf.closeSync();
+  return false;
+}
+
 /// A run's id: unique among the runs of one head (start time, base 36).
 String gateRunId(DateTime start) =>
     start.microsecondsSinceEpoch.toRadixString(36);

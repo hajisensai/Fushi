@@ -84,6 +84,27 @@ enum SchedPriority {
 /// know it ignores (its job queues as normal) instead of refusing the run.
 const String kSchedPriorityEnv = 'FUSHI_SCHED_PRIORITY';
 
+/// The environment variable that lowers a whole tool/local_gate.dart run to
+/// [SchedPriority.normal]: set to `normal` by the scheduler's automatic gate
+/// claim of an ordinary pull request (sched_auto_gate.dart), which must not
+/// push ahead of the dev sessions' jobs. Anything else, or nothing -- every
+/// run a person or a merge task starts, and the automatic claim of an
+/// `integ/*` pull request -- is [SchedPriority.gate].
+///
+/// A variable, not a flag, for the reason [kSchedPriorityEnv] is one: the
+/// daemon starts the gate of the checkout it is configured with, whose
+/// local_gate.dart may predate a flag and would refuse the run (exit 64);
+/// one that predates the variable runs at gate priority, as it always did.
+/// It can only lower: no value of it asks for more than a gate run has.
+const String kLocalGatePriorityEnv = 'FUSHI_LOCAL_GATE_PRIORITY';
+
+/// The priority of a local_gate.dart run started in [env]
+/// ([kLocalGatePriorityEnv]).
+SchedPriority localGatePriority(Map<String, String> env) =>
+    env[kLocalGatePriorityEnv] == SchedPriority.normal.name
+    ? SchedPriority.normal
+    : SchedPriority.gate;
+
 /// How a slot is named in every log line, note and status: the node and
 /// the slot counted from 1 (`self-linux#1`), the way a worker numbers its
 /// checkouts (`work`, `work-2`; the shim's `lock 1 ...`). Slots are 0-based
