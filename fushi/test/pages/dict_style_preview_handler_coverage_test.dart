@@ -25,7 +25,9 @@ import 'dictionary_popup_push_dedup_test.dart'
 // 真实挂载预览，检查所有清单成员均有无副作用的应答，并且渲染前就关闭全部动作。
 // popup.html 各脚本与清单的对齐由共享协议测试检查。
 void main() {
-  testWidgets('预览注册所有词典桥，禁用动作但保留样例渲染和样式点选', (WidgetTester tester) async {
+  testWidgets('预览注册所有词典桥，只声明词条头按钮能力，动作全是空实现，保留样式点选', (
+    WidgetTester tester,
+  ) async {
     final RecordingWebViewHarness harness = RecordingWebViewHarness();
     InAppWebViewPlatform.instance = RecordingInAppWebViewPlatform(harness);
     addTearDown(installFakeInAppWebViewPlatform);
@@ -41,19 +43,33 @@ void main() {
     );
     await tester.pump();
 
-    final PopupBridgeHost inert = PopupBridgeHost.inert();
+    const PopupBridgeHost preview = DictStylePreviewBridgeHost();
     final String render = harness.scripts.singleWhere(
       (String script) => script.contains('window.renderPopup();'),
     );
     expect(
-      render.indexOf(popupBridgeCapsScript(inert)),
+      render.indexOf(popupBridgeCapsScript(preview)),
       inInclusiveRange(0, render.indexOf('window.renderPopup();') - 1),
     );
     expect(render, contains('window.lookupEntries = '));
     expect(render, contains("callHandler('fushiStylePickPart', hit.name)"));
     expect(harness.handlers, isNot(contains('_fushiLockBridge')));
+    // 预览只为画出和真弹窗同样的词条头声明 + / ☆ / ↗ 及其渲染时就发的查询，
+    // 其余一律不建入口（样式预览不改用户可见的按钮集合）。
+    expect(
+      <PopupBridge>{
+        for (final PopupBridge bridge in PopupBridge.values)
+          if (preview.supports(bridge)) bridge,
+      },
+      <PopupBridge>{
+        PopupBridge.mineEntry,
+        PopupBridge.duplicateCheck,
+        PopupBridge.favoriteEntry,
+        PopupBridge.favoriteCheck,
+        PopupBridge.openInAnki,
+      },
+    );
     for (final PopupBridge bridge in PopupBridge.values) {
-      expect(inert.supports(bridge), isFalse, reason: bridge.wireName);
       expect(harness.handlers, contains(bridge.wireName));
       expect(
         await harness.handlers[bridge.wireName]!(<dynamic>['expression']),

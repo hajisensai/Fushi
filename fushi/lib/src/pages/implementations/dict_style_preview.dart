@@ -158,7 +158,7 @@ class _DictStylePreviewState extends State<DictStylePreview> {
       source:
           '''
         document.documentElement.setAttribute('data-theme', '${dark ? 'dark' : 'light'}');
-        ${popupBridgeCapsScript(PopupBridgeHost.inert())}
+        ${popupBridgeCapsScript(const DictStylePreviewBridgeHost())}
         window.lookupEntries = ${jsonEncode(kDictStylePreviewEntries)};
         window.kanjiResults = [];
         // 不开这个就没有 .expr-tag 那一段，对应部位在预览里选不中。
@@ -262,6 +262,69 @@ class _DictStylePreviewState extends State<DictStylePreview> {
     final int argb = c.toARGB32();
     return '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
   }
+}
+
+/// 样式预览的桥能力：只为「画出和真弹窗一样的词条头」声明能力，不发起任何业务动作。
+///
+/// popup.js 按能力决定建不建词条头的 + / ☆ / ↗（`mineEntry` / `favoriteEntry` /
+/// `openInAnki`，+ 建好后立刻 `duplicateCheck`，☆ 立刻 `favoriteCheck`）。预览要和真弹窗
+/// 同宽、同换行，这几颗按钮必须在；它们的桥在 [DictStylePreview] 里一律注册为回 null 的
+/// 空实现，点了不会真的制卡 / 收藏 / 跳转。其余能力（播音、嵌套查词、句子草稿、复习状态、
+/// 上报等）在预览里没有宿主，声明 false，popup.js 就不建对应入口、不发调用。
+final class DictStylePreviewBridgeHost implements PopupBridgeHost {
+  const DictStylePreviewBridgeHost();
+
+  @override
+  bool supports(PopupBridge bridge) => switch (bridge) {
+    PopupBridge.mineEntry ||
+    PopupBridge.duplicateCheck ||
+    PopupBridge.favoriteEntry ||
+    PopupBridge.favoriteCheck ||
+    PopupBridge.openInAnki => true,
+    PopupBridge.getDictAsset ||
+    PopupBridge.reportJsError ||
+    PopupBridge.hostInputToken ||
+    PopupBridge.wordAudioPlayed ||
+    PopupBridge.tapOutside ||
+    PopupBridge.popupZoomFont ||
+    PopupBridge.scrolledToBottom ||
+    PopupBridge.popupScrolledUnder ||
+    PopupBridge.popupHostScroll ||
+    PopupBridge.popupSelectionChanged ||
+    PopupBridge.topPullReleased ||
+    PopupBridge.popupContentResized ||
+    PopupBridge.popupEntriesFetchFailed ||
+    PopupBridge.popupRendered ||
+    PopupBridge.mineFailureUnseen ||
+    PopupBridge.minedCardAction ||
+    PopupBridge.queueOverwrite ||
+    PopupBridge.updateEntry ||
+    PopupBridge.srsTermStatus ||
+    PopupBridge.srsTermStatusBatch ||
+    PopupBridge.srsOpenCard ||
+    PopupBridge.overwriteTargetNoteId ||
+    PopupBridge.appendSentence ||
+    PopupBridge.setSentenceContext ||
+    PopupBridge.clearSentenceDraft ||
+    PopupBridge.openAdvancedMining ||
+    PopupBridge.crossAppAudioAvailable ||
+    PopupBridge.crossAppAudioPreview ||
+    PopupBridge.textSelected ||
+    PopupBridge.openLink ||
+    PopupBridge.onLinkClick ||
+    PopupBridge.queryLocalAudio ||
+    PopupBridge.resolveWordAudio ||
+    PopupBridge.listWordAudioSources ||
+    PopupBridge.playWordAudioNative ||
+    PopupBridge.findMinedMatches ||
+    PopupBridge.openMinedNote ||
+    PopupBridge.retryQueuedMine ||
+    PopupBridge.sourceStripLookup ||
+    PopupBridge.popupZoomFontStep ||
+    PopupBridge.sideSwipeReleased ||
+    PopupBridge.sentenceContextPreview ||
+    PopupBridge.openSentenceContextModal => false,
+  };
 }
 
 /// 注入预览 WebView 的点选逻辑。
