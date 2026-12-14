@@ -22,6 +22,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_compute/fushi_compute.dart' show katakanaToHiragana;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_srs/fushi_srs.dart' show uuidV7;
@@ -160,9 +161,8 @@ DictionaryEntry? _jmdictEntryFor(
 }
 
 /// 片假名折成平假名（ァ..ヶ → ぁ..ゖ），其余原样：读音比较不计平片假名之差。
-String _foldKana(String s) => String.fromCharCodes(
-  s.trim().runes.map((int c) => c >= 0x30A1 && c <= 0x30F6 ? c - 0x60 : c),
-);
+String _foldKana(String s) =>
+    String.fromCharCodes(s.trim().runes.map(katakanaToHiragana));
 
 /// 弹窗里收下的一张卡：制卡回包的整数句柄（同步落卡），或后台写入落地后才有的句柄。
 final class LookupMinedCard {

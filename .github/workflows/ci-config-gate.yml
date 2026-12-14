@@ -182,3 +182,37 @@ jobs:
           fi
           printf '%s\n' "${files[@]}"
           flutter test --no-pub "${files[@]}"
+
+  # tool/rwkv_train（RWKV 重训的训练端，Python）的单元测试：内容文件互通（Dart 导出器写的 fixture 由训练端解密解析，
+  # test_content_interop）、内存解密的捐赠加载 / 特征 / 训练管线（test_pipeline）、私钥 Shamir 备份（test_keybackup）。
+  # 以前只在训练机上手跑；训练端与 app 导出器之间的内容格式是线上契约，这里守住。
+  # Windows：测试用钉版 age CLI（age_pin.json，Windows 发行包，SHA-256 校验）与 DPAPI。torch 装 CPU 版（训练循环的测试
+  # 不需要 GPU）。run_tests.py --no-skips：跳过即红（离线下载不到 age、或平台不对时测试会 skip，CI 上不许当成绿）。
+  rwkv-train:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        id: python
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          python-version: '3.12'
+      - name: Install the training test dependencies (CPU torch)
+        id: deps
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -q -r tool/rwkv_train/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --disable-pip-version-check -q torch --index-url https://download.pytorch.org/whl/cpu
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: tool/rwkv_train unit tests
+        if: ${{ success() }}
+        shell: pwsh
+        run: python -I tool/rwkv_train/run_tests.py --no-skips

@@ -1,4 +1,4 @@
-// 捐赠内容的收件人公钥（srs_donation_content_recipient.dart）：没提交时为 null、内容上传整体不可用；提交了就必须是
+// 捐赠内容的收件人公钥（srs_donation_content_recipient.dart）：必须是
 // 原生后量子 age 收件人 `age1pq1…`（不是私钥、不是经典 X25519 或别的格式），Rust 内核能用它加密出 age 文件。
 import 'dart:typed_data';
 
@@ -11,12 +11,8 @@ import 'package:fushi_srs/fushi_srs.dart'
 final RegExp _pqRecipient = RegExp(r'^age1pq1[02-9ac-hj-np-z]+$');
 
 void main() {
-  test('app 内收件人公钥：null = 不可用；非 null 就必须是后量子收件人且能加密出 age 文件', () {
-    const String? recipient = kSrsDonationContentRecipient;
-    if (recipient == null) {
-      // 训练账户的后量子密钥还没生成：页面显示「暂不可用」（srs_donation_widgets_test.dart 覆盖）。
-      return;
-    }
+  test('app 内收件人公钥是后量子收件人且能加密出 age 文件', () {
+    const String recipient = kSrsDonationContentRecipient;
     expect(
       recipient,
       matches(_pqRecipient),

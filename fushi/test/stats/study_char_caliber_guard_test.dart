@@ -249,6 +249,9 @@ void main() {
         // 复习卡面点词查词：点击位置的码元偏移折成字素下标（查词高亮定位），以及
         // 查词串的长度上限（100 字素）保护；是定位 / 校验不是记账。
         'lib/src/pages/implementations/srs/srs_card_lookup.dart': 2,
+        // 捐赠内容文件的 `chars` 特征（srsDonationCharCount）：词头码点数，是与训练端
+        // tool/rwkv_train content.py（Python len = 码点数）的线上契约，不是学习计数。
+        'packages/fushi_engine/lib/srs/apkg/srs_donation_content.dart': 1,
       };
 
       final RegExp naked = RegExp(r'\.(runes|characters)\.length\b');

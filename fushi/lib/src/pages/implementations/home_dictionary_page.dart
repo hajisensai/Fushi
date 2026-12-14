@@ -273,8 +273,15 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 因离屏结束的那次查词的序号：回到屏上不再算一次新查词。
   int _resultLookupRetired = -1;
 
-  /// 把结果区此刻的状态交给 [_resultLookupEvents]（每次 build 调，幂等）。
-  void _syncResultLookupEvents({required bool onScreen}) {
+  /// 结果区此刻在不在屏上（保活 tab 切走 / 被不透明路由盖住时宿主的 [TickerMode] 关闭）。由
+  /// [didChangeDependencies] 按 [TickerMode] 更新，状态迁移（[_confirmResultLookup]）直接用它同步，不经重建。
+  bool _resultOnScreen = true;
+
+  /// 把结果区此刻的状态交给 [_resultLookupEvents]（幂等）。两类触发：状态迁移当场调（定下一次查词：
+  /// [_confirmResultLookup]；可见性变化：[didChangeDependencies]），以及 build 时对齐结果本身的变化（换词 / 清空 /
+  /// 加载更多都在 setState 里改 [_result]）。查词的开始时刻不依赖重建时序。
+  void _syncResultLookupEvents() {
+    final bool onScreen = _resultOnScreen;
     final DictionarySearchResult? result = _result;
     final int seq = _resultLookupSeq;
     final bool live =
@@ -657,24 +664,34 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     }
   }
 
-  /// 当前这次查词已定下（见 [_resultLookupEvents]）；随后的 build 开始计。
+  /// 当前这次查词已定下（见 [_resultLookupEvents]）：当场开始计，不等重建。
   void _confirmResultLookup() {
     if (_resultLookupConfirmed == _resultLookupSeq) return;
     _resultLookupConfirmed = _resultLookupSeq;
-    if (mounted) setState(() {});
+    _syncResultLookupEvents();
   }
 
+  /// 失焦提交：写查词历史，并把这次结果定为一次查词。
   void _commitHistory() {
-    if (_historyWritten) return;
-    final trimmed = _controller.text.trim();
-    if (trimmed.isEmpty || _result == null || _result!.entries.isEmpty) return;
-    _historyWritten = true;
+    if (!_writeHistory()) return;
     _confirmResultLookup();
+  }
+
+  /// 把当前结果写进查词历史（已写过 / 没有可写的结果时返回 false）。只写历史，不碰查词事件：销毁时也调它，
+  /// 那时查词事件已经全部结束（[dispose]）。
+  bool _writeHistory() {
+    if (_historyWritten) return false;
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty || _result == null || _result!.entries.isEmpty) {
+      return false;
+    }
+    _historyWritten = true;
     appModel.mediaHistoryRepo.addToSearchHistory(
       historyKey: mediaType.uniqueKey,
       searchTerm: trimmed,
     );
     appModel.addToDictionaryHistory(result: _result!);
+    return true;
   }
 
   void _onDictionaryEntriesChanged() {
@@ -773,7 +790,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     _sourceScrollController.dispose();
     _searchFocusNode.removeListener(_onFocusChanged);
     _imeBinding.detach();
-    _commitHistory();
+    // 销毁只写历史、不再「定下」查词：页面已经没了，这一刻定下的查词停留为零（查词事件上面已全部结束）。
+    _writeHistory();
     _debounceTimer?.cancel();
     _searchFocusNode.dispose();
     _controller.dispose();
@@ -798,6 +816,12 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       this,
       TickerMode.of(context) && sharedLookupPopupOwnerActive,
     );
+    // 结果区离屏 / 回屏是查词事件的状态迁移：当场同步（离屏结束这次查词，回屏不算新的一次）。
+    final bool onScreen = TickerMode.valuesOf(context).enabled;
+    if (onScreen != _resultOnScreen) {
+      _resultOnScreen = onScreen;
+      _syncResultLookupEvents();
+    }
     // 保活 tab 由藏转显：补做「切入查词页」时要做的事——消费切过来之前排入的
     // 待查词（TODO-376）与聚焦请求。本页不保活时这两件事靠每次切入重新挂载、在
     // initState 的后帧回调里做；现在是同一条路换了个触发点。排后帧：外层分区此刻
@@ -921,7 +945,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   @override
   Widget build(BuildContext context) {
-    _syncResultLookupEvents(onScreen: TickerMode.valuesOf(context).enabled);
+    _syncResultLookupEvents();
     // BUG-3685：探针挂在本页路由里，路由被压住 / 回到栈顶时刷新根 Overlay 浮层。
     return LookupOwnerRouteProbe(
       onChanged: _onLookupOwnerRouteChanged,

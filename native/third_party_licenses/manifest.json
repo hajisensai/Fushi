@@ -49,6 +49,22 @@
       }
     },
     "licenseTexts": {
+      "age-core@0.13.0": {
+        "upstream": "https://github.com/str4d/rage/tree/be76859e15521b697a69a22db6dd6253027a9fc0",
+        "texts": [
+          "native/third_party_licenses/texts/crates/str4d-rage-be76859e/LICENSE-APACHE",
+          "native/third_party_licenses/texts/crates/str4d-rage-be76859e/LICENSE-MIT"
+        ],
+        "note": "age-core lives in the age-core/ subdirectory of the rage repo (same commit as age 0.13.0); the repo-root license files cover it"
+      },
+      "age@0.13.0": {
+        "upstream": "https://github.com/str4d/rage/tree/be76859e15521b697a69a22db6dd6253027a9fc0",
+        "texts": [
+          "native/third_party_licenses/texts/crates/str4d-rage-be76859e/LICENSE-APACHE",
+          "native/third_party_licenses/texts/crates/str4d-rage-be76859e/LICENSE-MIT"
+        ],
+        "note": "age lives in the age/ subdirectory of the rage repo and its crate ships no license file; the repo-root LICENSE-APACHE / LICENSE-MIT at the .cargo_vcs_info.json commit cover the workspace (MIT OR Apache-2.0)"
+      },
       "alloc-stdlib@0.3.0": {
         "upstream": "https://github.com/dropbox/rust-alloc-no-stdlib/tree/0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
         "texts": [
@@ -63,6 +79,13 @@
         ],
         "appendSpdx": true,
         "note": "Upstream LICENSE.md only names the licenses and carries no license body or copyright line; it also notes the crates are derived from Apple SDKs"
+      },
+      "cookie-factory@0.3.3": {
+        "upstream": "https://github.com/rust-bakery/cookie-factory/tree/d36b805dbd7dd65f2df947235c5bcc573afe2c76",
+        "texts": [
+          "native/third_party_licenses/texts/crates/rust-bakery-cookie-factory-d36b805d/MIT.txt"
+        ],
+        "note": "The crate ships no license file; upstream uses REUSE (.reuse/dep5: Files: * Copyright 2017-2023 Geoffroy Couprie, License: MIT) with the text in LICENSES/MIT.txt at the .cargo_vcs_info.json commit"
       },
       "difflib@0.4.0": {
         "upstream": "https://github.com/DimaKudosh/difflib/tree/6fd59b0c089e3baece7ac200b8220ce25d025e02",
@@ -110,6 +133,11 @@
           "native/third_party_licenses/texts/crates/zbraniecki-pluralrules-d0715d5b/intl_pluralrules/LICENSE-APACHE",
           "native/third_party_licenses/texts/crates/zbraniecki-pluralrules-d0715d5b/intl_pluralrules/LICENSE-MIT"
         ]
+      },
+      "io_tee@0.1.1": {
+        "upstream": "https://github.com/TheOnlyMrCat/io_tee/tree/8a7adecebf3429cbc58a0368751d1851dfaf58ed",
+        "texts": [],
+        "note": "Upstream has never had a license file (the repository holds only .gitignore, Cargo.toml, README.md and src/ at every commit); README and Cargo.toml state MIT OR Apache-2.0 and Cargo.toml lists no authors, so no copyright line exists to copy"
       },
       "iroh-base@1.2.0": {
         "upstream": "https://github.com/n0-computer/iroh/tree/17c0612f80f78f5288e97b818b1360ae6ea0a51a",

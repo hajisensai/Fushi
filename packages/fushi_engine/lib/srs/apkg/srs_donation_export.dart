@@ -11,7 +11,7 @@
 /// 用时，以及整份的 UTC 偏移、「次日开始」小时、app 版本与格式版本。只有数字与枚举，不含任何卡面内容。
 ///
 /// 用户同意了「词与查词数据」时还导出第三份：**内容文件**（`<donorId>.content.age`，srs_donation_content.dart）——
-/// 卡片的词与全部查词事件，明文只在内存里，由 Rust 内核加密成 age 文件（收件人是训练账户的 X25519 公钥）后才落盘；
+/// 卡片的词与全部查词事件，明文只在内存里，由 Rust 内核加密成 age 文件（收件人是训练账户的 age 后量子混合公钥 `age1pq1…`，ML-KEM-768 + X25519）后才落盘；
 /// 只 Fushi 自用，不进 anki-rwkv feed（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）。
 library;
 

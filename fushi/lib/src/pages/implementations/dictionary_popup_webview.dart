@@ -181,15 +181,34 @@ class MinePopupResult {
   /// 不回查 Anki、也不把它当成功记「最新可改」——那张卡此刻还不存在。真实结局由宿主
   /// 在后台完成时用 OSD 报告。
   ///
-  /// [landed]：宿主手里有这次后台写入的结局时交出来（落地后的结果；查词事件据此把这张卡关联到发起它的
-  /// 那次查词，见 [lookupMinedCard]）。不进 popup.js 回包。
-  const MinePopupResult.queued({this.landed})
+  /// 宿主手里有这次后台写入的结局时用 [MinePopupResult.queuedLanding]。
+  const MinePopupResult.queued()
     : ankiConnect = false,
       noteId = null,
       duplicate = false,
       queued = true,
       cancelled = false,
-      message = null;
+      message = null,
+      landed = null;
+
+  /// 同 [MinePopupResult.queued]，并交出这次后台写入的结局 [landing]（查词事件据此把落地的卡关联到发起它的那次
+  /// 查词，见 [lookupMinedCard]；不进 popup.js 回包）。
+  ///
+  /// [landed] 的契约在这里收成一处：**永不以错误完成**，失败也是一个结果（[accepted] 为 false 的
+  /// [MinePopupResult]）。[landing] 出错（后台任务抛错、落地收尾抛错）时映射成失败结果；错误本身由宿主自己那条
+  /// 链报告与重试（视频车道 `_trackBackgroundMine`，SRS 车道的后台写入本来就不抛），不靠 [landed] 的监听者。
+  /// 这样从 [landed] 派生出的 future（[lookupMinedCard] 的句柄）无论有没有人等，都不会成为未处理的异步错误。
+  MinePopupResult.queuedLanding(Future<MinePopupResult> landing)
+    : ankiConnect = false,
+      noteId = null,
+      duplicate = false,
+      queued = true,
+      cancelled = false,
+      message = null,
+      landed = landing.then<MinePopupResult>(
+        (MinePopupResult r) => r,
+        onError: (Object _, StackTrace _) => const MinePopupResult(),
+      );
 
   /// 用户自己放弃了这次制卡（截屏识字「制卡时框选」页点了「×」，拍板 EuOLprw_dV）。
   ///
@@ -213,8 +232,9 @@ class MinePopupResult {
       return MinePopupResult(ankiConnect: true, noteId: outcome.noteId);
     }
     final Future<MineOutcome>? landed = outcome.landed;
-    return MinePopupResult.queued(
-      landed: landed?.then(
+    if (landed == null) return const MinePopupResult.queued();
+    return MinePopupResult.queuedLanding(
+      landed.then(
         (MineOutcome o) => o.result == MineResult.success
             ? MinePopupResult.mined(o)
             : MinePopupResult.failed(o),
@@ -274,7 +294,7 @@ class MinePopupResult {
   /// 见 [MinePopupResult.cancelled]。
   final bool cancelled;
 
-  /// 见 [MinePopupResult.queued]：后台写入的结局（没有为 null）。
+  /// 见 [MinePopupResult.queuedLanding]：后台写入的结局（没有为 null）；永不以错误完成。
   final Future<MinePopupResult>? landed;
 
   /// 失败原因（仅 [MinePopupResult.failed] 传入时非空），见那里。

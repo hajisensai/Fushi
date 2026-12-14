@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   ONE-TIME, ELEVATED setup of the isolated RWKV training environment (idempotent; safe to re-run).
 
@@ -18,7 +18,7 @@
   4. ACLs: secrets\ = fushitrain + SYSTEM only; data\ and jobs\pending\ writable by the operator account
      (the pull script and job authors), runs\ readable by the operator.
   5. Scheduled task "FushiRwkvTrain" running <Root>\code\run_task.ps1 as fushitrain (polls jobs\pending
-     every 5 minutes; the operator may also start it on demand).
+     every 5 minutes; an elevated session may also start it at once).
   6. A keygen job run as fushitrain: creates the post-quantum age identity (pinned age-keygen.exe) under fushitrain's DPAPI
      (CurrentUser) in secrets\, and writes only the public recipient to public\recipient.txt.
 
@@ -67,6 +67,9 @@ if (-not $BasePython) {
     if (-not $operatorProfile) { throw "Cannot find the profile of operator '$Operator'; pass -BasePython." }
     $BasePython = Join-Path $operatorProfile 'AppData\Local\Programs\Python\Python312'
 }
+
+# Scheduled tasks are registered only through the repository's single home for them.
+. (Join-Path (Split-Path -Parent $scriptPath) '..\hidden_task_action.ps1')
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -320,17 +323,13 @@ Set-TreeAcl $paths.runs @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "*${acco
 $runner = Join-Path $paths.code 'run_task.ps1'
 $arg = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$runner`" -Root `"$Root`""
 if (-not $task) {
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $paths.code
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Days 7) `
         -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($password)
-    try {
-        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -RunLevel Limited `
-            -User "$env:COMPUTERNAME\$Account" -Password ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)) | Out-Null
-    } finally {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-    }
+    # The single registration home (tool/hidden_task_action.ps1): runs as fushitrain with its stored password,
+    # off the interactive desktop.
+    Register-AccountConsoleTask -TaskName $TaskName -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $paths.code `
+        -User "$env:COMPUTERNAME\$Account" -Password $password -RunLevel Limited -Trigger $trigger -Settings $settings | Out-Null
     Remove-Variable password, plain -ErrorAction SilentlyContinue
 } else {
     $current = ($task.Actions | Select-Object -First 1)
@@ -338,15 +337,9 @@ if (-not $task) {
         Write-Warning "Task $TaskName exists with a different action; leaving it unchanged (changing it needs the account password). Expected: $arg"
     }
 }
-# let the operator start it on demand (read + execute on the task object)
-try {
-    $svc = New-Object -ComObject Schedule.Service
-    $svc.Connect()
-    $t = $svc.GetFolder('\').GetTask($TaskName)
-    $t.SetSecurityDescriptor("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;$operatorSid)", 0)
-} catch {
-    Write-Warning "Could not grant $Operator run access to the task ($($_.Exception.Message)); it still runs every 5 minutes."
-}
+# The task polls pending\ every 5 minutes; an elevated session can start it at once (Start-ScheduledTask). The
+# operator account gets no extra rights on the task object: changing a task's security descriptor needs the COM
+# Task Scheduler API, which the repository does not use (fushi/test/tools/no_console_window_guard_test.dart).
 
 # ---- 6. keygen as fushitrain ---------------------------------------------------------------------------
 if ($NoKeygen) {

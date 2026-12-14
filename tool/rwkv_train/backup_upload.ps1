@@ -16,12 +16,16 @@
 
   The local copy in <Root>\public\backup stays where it is.
 
+.PARAMETER Repo
+  The PRIVATE GitHub repository (<owner>/<name>) holding the backup sets. Required: it is a separate repository
+  from this one and is not named in this repository.
+
 .PARAMETER SetId
   The backup set to upload (16 hex chars). Default: the only set under <Root>\public\backup (error if several).
 #>
 [CmdletBinding()]
 param(
-    [string]$Repo = 'hajisensai/fushi-train-key-backup',
+    [Parameter(Mandatory = $true)][string]$Repo,
     [string]$SetId = '',
     [string]$Root = 'D:\fushi-train',
     [string]$WorkDir = ''
