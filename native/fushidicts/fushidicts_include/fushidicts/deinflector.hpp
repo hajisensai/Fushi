@@ -99,7 +99,7 @@ class Deinflector {
   struct PhrasalLanguage {
     std::string lang;
     int language = -1;  // languages_ 的下标
-    uint64_t conditions_out = 0;  // `phrasalVerbs.condition` 解析出的条件位（en: v_phr）
+    uint64_t conditions_out = 0;  // `phrasalVerbs.condition` 解析出的条件位（en: v_phr_base）
     std::unordered_set<std::string> words;      // particles ∪ prepositions
     std::unordered_set<std::string> particles;  // 宾语插入规则只认 particles
     std::vector<InterposedObjectRule> interposed;

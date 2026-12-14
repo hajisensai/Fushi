@@ -52,7 +52,7 @@ struct Transform {
 // Yomitan english-transforms.js 的 phrasalVerbParticles / phrasalVerbPrepositions：
 // 那边是正则型 `other` 规则，JSON 表达不了，所以这里把词表声明成数据、匹配逻辑进引擎。
 struct PhrasalVerbs {
-  std::string condition;  // 动词头还原后的输出条件名（en: "v_phr"）
+  std::string condition;  // 动词头还原后的输出条件名（en: "v_phr_base"）
   std::vector<std::string> particles;
   std::vector<std::string> prepositions;
 };
@@ -535,12 +535,12 @@ void Deinflector::deinflect_recursive(const std::string& text, uint64_t conditio
 //
 //   1) 动词头变形：`^\w*<inflected> (?:WORDS)` → 把第一个空格前的动词头单独过一遍
 //      打了 phrasalVerb 标记的 suffix/wholeWord 规则，小品词原样接回去，输出条件
-//      是 phrasalVerbs.condition（en: v_phr）。"gave up" → "give up"、"walked away"
+//      是 phrasalVerbs.condition（en: v_phr_base）。"gave up" → "give up"、"walked away"
 //      → "walk away"。Yomitan 只给 past/ing/3sg 三组生成，这里由数据标记决定，
 //      en_irregular.json 的动词组也打了标记，所以替补形一样能还原。
 //   2) 宾语插入：`^\w* (?:(?!\b(WORDS)\b).)+ (?:PARTICLES)` → 动词头之后、第一个
 //      小品词之前若夹着一段不含任何短语动词用词的宾语，把宾语抠掉。"picked it up"
-//      → "picked up"（条件 v_phr），再由 1) 链到 "pick up"。
+//      → "picked up"（条件 v_phr_infl），再由 1) 链到 "pick up"。
 //
 // 与 Yomitan 的两处刻意差异：小品词按**整个空格分隔的 token** 匹配（Yomitan 的正则
 // 不封尾，"gave upstairs" 也会被当成 "gave up…"）；动词头的 prefix 规则不参与
@@ -564,7 +564,8 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
     // 1) 首词变形：与主循环同一套后缀扫描，只放行本语言打了标记的规则。
     //    不要求下一个词是小品词：动词起头的多词词条（"broke the ice" → "break the ice"、
     //    "is in error" → "be in error"、"knew no bounds" → "know no bounds"）同样只有
-    //    首词带屈折，主循环的整串后缀扫描够不到它。phrasalVerb 组输出 v_phr，只有自带
+    //    首词带屈折，主循环的整串后缀扫描够不到它。phrasalVerb 组输出 v_phr_base（v_phr 的
+    //    子条件，不满足屈折组的输入条件，所以首词不会被剥两次），只有自带
     //    动词词性（或无词性）的词条收得下；phraseHead 组（名词复数）输出规则自己的条件
     //    （ns），"birds of prey" → "bird of prey" 只落到名词词条上。
     {
@@ -582,10 +583,22 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
             const bool noun_head = rule.head_lang == static_cast<int>(li);
             if (!verb_head && !noun_head) continue;
             if (rule.is_whole_word && !prefix.empty()) continue;
-            if (!admits(conditions, rule.conditions_in)) continue;
+            // 链上的条件说的是上一步改过的那个词。主循环的后缀规则剥的是末词，这里改的是
+            // 首词（至少两个 token，不是同一个词）。屈折组输出 v_base 后不再满足屈折组的
+            // 输入条件（BUG-6173，挡住 singing → s 这种同一个词剥两次），可末词刚剥成动词
+            // 原形并不妨碍首词再还原："made the front pages" →(末词 -s) "made the front page"
+            // →(首词 irregular past) "make the front page"。所以首词还没还原过（条件里不带
+            // 首词输出位 pl.conditions_out，en: v_phr_base）、且上一步把末词剥成了本规则输出的
+            // 那类原形时，照样放行——与修前 v → v 时的放行范围相同，只少了首词剥两次。
+            const bool head_untouched = (conditions & pl.conditions_out) == 0;
+            const bool tail_reduced_alike =
+                (conditions & rule.conditions_out & ~fushi::kRequiresPartOfSpeechBit) != 0;
+            if (!admits(conditions, rule.conditions_in) && !(verb_head && head_untouched && tail_reduced_alike)) {
+              continue;
+            }
             if (!stem_admitted(rule, prefix + rule.to)) continue;
             std::string transformed = prefix + rule.to + " " + tail;
-            // 动词头输出 v_phr（Yomitan 短语动词的条件），名词头输出规则自己的条件。
+            // 动词头输出 phrasalVerbs.condition（en: v_phr_base），名词头输出规则自己的条件。
             const uint64_t out = verb_head
                 ? pl.conditions_out | (rule.conditions_out & fushi::kRequiresPartOfSpeechBit)
                 : rule.conditions_out;

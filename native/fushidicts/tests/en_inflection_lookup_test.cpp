@@ -423,7 +423,7 @@ int main(int argc, char** argv) {
     expect_no_lemma(lk, "on it", "on somebody", "G9 'it' never stands for 'somebody'");
     // 首个 token 不换。
     expect_no_lemma(lk, "my call", "your call", "G10 the first token is never a placeholder");
-    // 动词规则作用于首词时输出 v_phr，名词词条收不下。
+    // 动词规则作用于首词时输出 v_phr_base（v_phr 的子条件），名词词条收不下。
     expect_no_lemma(lk, "birding of prey", "bird of prey", "G11 verb head rule does not land on a noun entry");
 
     // 每种代词组合只生成一次：代词本身也是占位词（"your" 的占位词里有 "your"）时，
@@ -441,6 +441,68 @@ int main(int argc, char** argv) {
              std::to_string(hits) + " times, want exactly 1");
       }
     }
+  }
+
+  // ---- H) 变形不自我叠加（BUG-6173）--------------------------------------------
+  // en.json 照 Yomitan 把 past / ing / 3sg / 比较级 / 最高级都写成 v → v、adj → adj，输出条件
+  // 又满足自己的输入条件，于是一个词能被同一组（或另一组屈折）剥两次：singing → s[ing, ing]、
+  // seeded → see[past, past]、ceilings → ceil[3sg, ing]、bitterer → bit[comparative, comparative]。
+  // 修法同 Yomitan 名词 np → ns 的写法：屈折组输入 v_infl / v_phr_infl、输出 v_base（形容词
+  // adj_infl → adj_base），屈折剥完的原形不再接受屈折规则；un- / dropped g / archaic / 宾语
+  // 插入等合法前置步骤仍输出可再屈折的条件。词典词性 v / adj 照旧收得下（父条件含子条件）。
+  // 把 en.json 改回 v → v（或 deinflect_phrasal 的首词放行改回只看 admits）→ H2~H9 / H14
+  //（或 H17）红。
+  {
+    std::vector<SimpleEntry> entries;
+    for (const char* w : {"s", "se", "sing", "seed", "see", "ceiling", "ceil", "bitter", "bit", "do", "undo",
+                          "pick up", "sing up", "s up", "walk", "happy", "dirt", "proper", "prop",
+                          "make the front page"}) {
+      entries.push_back({w, std::string("definition of ") + w});
+    }
+    ImportResult r = dictionary_importer::write_simple_dict("EnStackSimple", entries, out_dir);
+    if (!r.success) {
+      fail(r.errors.empty() ? "write_simple_dict failed" : r.errors.front());
+      return 1;
+    }
+    DictionaryQuery q;
+    q.add_term_dict(out_dir + "/" + r.title);
+    Lookup lk(q, d);
+    expect_lemma(lk, "singing", "sing", "H1 singing -> sing");
+    expect_no_lemma(lk, "singing", "s", "H2 -ing does not stack on -ing (singing -> s)");
+    expect_no_lemma(lk, "singing", "se", "H3 -ing does not stack on -ing (singing -> se)");
+    expect_lemma(lk, "seeded", "seed", "H4 seeded -> seed");
+    expect_no_lemma(lk, "seeded", "see", "H5 -ed does not stack on -ed (seeded -> see)");
+    expect_no_lemma(lk, "ceilings", "ceil", "H6 -ing does not stack under 3sg -s (ceilings -> ceil)");
+    expect_lemma(lk, "bitterer", "bitter", "H7 bitterer -> bitter");
+    expect_no_lemma(lk, "bitterer", "bit", "H8 comparative does not stack on comparative (bitterer -> bit)");
+    expect_no_lemma(lk, "properly", "prop", "H9 comparative does not stack under -ly (properly -> prop)");
+    // 合法叠用不受影响。
+    expect_lemma(lk, "undoing", "do", "H10 un- + -ing still chain");
+    expect_lemma(lk, "singin'", "sing", "H11 dropped g + -ing still chain");
+    expect_lemma(lk, "picked it up", "pick up", "H12 interposed object + past head still chain");
+    expect_lemma(lk, "singing it up", "sing up", "H13 interposed object + -ing head still chain");
+    expect_no_lemma(lk, "singing it up", "s up", "H14 the phrasal head is not deinflected twice");
+    expect_lemma(lk, "unhappier", "happy", "H15 un- + comparative still chain");
+    expect_lemma(lk, "dirtily", "dirt", "H16 -ly + -y still chain");
+    // 末词与首词是两个词：末词剥过屈折不妨碍首词还原（Deinflector::deinflect_phrasal 1)）。
+    expect_lemma(lk, "made the front pages", "make the front page", "H17 last-word -s + head irregular past", 32);
+  }
+
+  // ---- I) -able 的条件方向（BUG-6173 顺带）：Yomitan 是 adj → v（readable 是形容词，原形
+  // read 是动词）；本仓曾写反成 v → adj，带词性词典上 kickable 落不到动词 kick。
+  {
+    const std::string dict_dir = import_yomitan("en_able", "EnAble",
+                                                {term_row("kick", "v"), term_row("read", "v"),
+                                                 term_row("unread", "adj"), term_row("wash", "n")},
+                                                out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "kickable", "kick", "I1 -able lands on a POS-tagged verb");
+    expect_lemma(lk, "unreadable", "read", "I2 un- + -able lands on a POS-tagged verb");
+    expect_no_lemma(lk, "unreadable", "unread", "I3 -able does not land on an adjective");
+    expect_no_lemma(lk, "washable", "wash", "I4 -able does not land on a noun-only entry");
   }
 
   if (g_fail) {
