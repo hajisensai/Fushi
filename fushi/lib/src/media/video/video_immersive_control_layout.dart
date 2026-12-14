@@ -126,6 +126,21 @@ class VideoImmersiveControlLayout {
     return VideoImmersiveControlLayout._(core);
   }
 
+  /// 控制通道写入用的严格解码（[ControlLayout.decodeSlotsStrict]）：坏输入抛
+  /// [FormatException]，不像 [decode] 那样回落出厂布局；JSON 里缺席的按钮按
+  /// 由 [base] 派生的默认 的位置回填。
+  static VideoImmersiveControlLayout decodeStrict(
+    Object? raw, {
+    required VideoControlLayout base,
+  }) => VideoImmersiveControlLayout._(
+    ControlLayout.decodeSlotsStrict<VideoImmersiveSlot, VideoImmersiveItem>(
+      scheme,
+      raw,
+      versions: const <int>{1},
+      fallbackAssignments: _derivedAssignments(base),
+    ),
+  );
+
   /// 解码持久化值。空串 / 坏值 / 未知结构一律回派生默认（不抛）；缺失的按钮按派生默认
   /// 回填（锁回到派生那一侧，其余进隐藏托盘），所以以后新增可放按钮不会凭空冒出来。
   static VideoImmersiveControlLayout decode(

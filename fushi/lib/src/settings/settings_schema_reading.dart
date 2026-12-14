@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -1726,8 +1727,8 @@ Future<void> resetReaderControlLayouts(SettingsContext c) async {
 }
 
 /// 阅读器控件布局在控制通道上的读写：`{"wide": <布局 JSON>, "compact": <布局
-/// JSON>}`（任一段可省略，省略的不改）。布局解码器对坏输入静默回落出厂布局，
-/// 所以写入前先校验结构。写入与编辑器同一组 setter + 重锚。
+/// JSON>}`（任一段可省略，省略的不改）。每份布局严格解码（坏输入报错，不会静默
+/// 写成出厂布局）。写入与编辑器同一组 setter + 重锚。
 final SettingsCliValue readerControlLayoutCli = SettingsCliValue(
   help:
       '{"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}'
@@ -1741,26 +1742,10 @@ final SettingsCliValue readerControlLayoutCli = SettingsCliValue(
     ),
   }),
   write: (SettingsContext c, String raw) async {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(raw);
-    } on FormatException catch (e) {
-      throw FormatException('不是 JSON：${e.message}');
-    }
-    if (decoded is! Map<String, dynamic> ||
-        !(decoded.containsKey('wide') || decoded.containsKey('compact'))) {
-      throw const FormatException('写成 {"wide": …, "compact": …}');
-    }
-    ReaderControlLayout? parse(Object? layout, String name) {
-      if (layout == null) return null;
-      if (layout is! Map<String, dynamic> || layout['slots'] is! Map) {
-        throw FormatException('$name 布局必须含 slots 对象');
-      }
-      return ReaderControlLayout.decode(jsonEncode(layout));
-    }
-
-    final ReaderControlLayout? wide = parse(decoded['wide'], 'wide');
-    final ReaderControlLayout? compact = parse(decoded['compact'], 'compact');
+    final ({ReaderControlLayout? wide, ReaderControlLayout? compact}) parsed =
+        parseReaderControlLayoutCli(raw);
+    final ReaderControlLayout? wide = parsed.wide;
+    final ReaderControlLayout? compact = parsed.compact;
     if (wide != null) await c.appModel.prefsRepo.setReaderControlLayout(wide);
     if (compact != null) {
       await c.appModel.prefsRepo.setReaderCompactControlLayout(compact);
@@ -1768,6 +1753,19 @@ final SettingsCliValue readerControlLayoutCli = SettingsCliValue(
     notifyReaderChromeReanchored(c);
   },
 );
+
+/// [readerControlLayoutCli] 的写法解析（纯函数，便于单测）；无效抛 [FormatException]。
+({ReaderControlLayout? wide, ReaderControlLayout? compact})
+parseReaderControlLayoutCli(String raw) =>
+    parseWideCompactControlLayoutCli<ReaderControlLayout>(
+      raw,
+      (Object? layout, bool compact) => ReaderControlLayout.decodeStrict(
+        layout,
+        fallback: compact
+            ? ReaderControlLayout.compactDefaults
+            : ReaderControlLayout.defaults,
+      ),
+    );
 
 Widget buildReaderControlLayoutEditor(SettingsContext context) {
   return Column(

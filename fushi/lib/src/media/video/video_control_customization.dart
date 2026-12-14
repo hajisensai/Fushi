@@ -736,6 +736,28 @@ class VideoControlLayout {
     });
   }
 
+  /// Strict decode for control-channel writes ([ControlLayout.decodeSlotsStrict]):
+  /// accepts the v2 / v3 slot table only and throws [FormatException] on anything
+  /// [decode] would silently drop or replace with [currentChrome]. Missing
+  /// buttons are backfilled from current chrome, like [decode].
+  static VideoControlLayout decodeStrict(Object? raw) {
+    if (raw is Map<String, dynamic> &&
+        raw['version'] == 2 &&
+        raw.containsKey('removed')) {
+      throw const FormatException(
+        'version 2 的布局没有 removed（移除的按钮写进 hidden 槽，或改用 version 3）',
+      );
+    }
+    return VideoControlLayout._(
+      ControlLayout.decodeSlotsStrict<VideoControlSlot, VideoControlItem>(
+        scheme,
+        raw,
+        versions: const <int>{2, 3},
+        fallbackAssignments: _currentChromeAssignments(),
+      ),
+    );
+  }
+
   /// Decode persisted string; auto-detects v1 (old placements), v2 (slots where
   /// hidden entries migrate to removed items), and v3 (slots + explicit removed).
   /// Missing buttons in old/partial payloads are backfilled from current chrome.

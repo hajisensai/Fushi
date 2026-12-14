@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/services.dart';
+import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
@@ -1801,7 +1801,7 @@ SettingsDestination buildVideoRemoteLayoutSettingsDestination() {
 
 /// 遥控器按钮布局在控制通道上的读写：布局 JSON（`{"version":1,"slots":{"primary":
 /// [...],"secondary":[...]},"removed":[...]}`，config get 的输出可改后原样写回）。
-/// 解码器对坏输入静默回落出厂布局，所以写入前先校验结构；落盘与编辑器同一个
+/// 严格解码（坏输入报错，不会静默写成出厂布局）；落盘与编辑器同一个
 /// `setVideoRemoteControlLayout`（开着的遥控页经偏好通知重建）。
 final SettingsCliValue videoRemoteControlLayoutCli = SettingsCliValue(
   help: '<遥控器布局 JSON，含 version 与 slots>（config get 的输出可改后原样写回）',
@@ -1813,20 +1813,8 @@ final SettingsCliValue videoRemoteControlLayoutCli = SettingsCliValue(
 
 /// [videoRemoteControlLayoutCli] 的写法解析（纯函数，便于单测）；结构不对抛
 /// [FormatException]（→ 400）。
-VideoRemoteControlLayout parseVideoRemoteControlLayoutCli(String raw) {
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(raw);
-  } on FormatException catch (e) {
-    throw FormatException('不是 JSON：${e.message}');
-  }
-  if (decoded is! Map<String, dynamic> ||
-      decoded['version'] != 1 ||
-      decoded['slots'] is! Map) {
-    throw const FormatException('遥控器布局必须是 {"version":1,"slots":{...}}');
-  }
-  return VideoRemoteControlLayout.decode(raw);
-}
+VideoRemoteControlLayout parseVideoRemoteControlLayoutCli(String raw) =>
+    VideoRemoteControlLayout.decodeStrict(decodeControlLayoutCliJson(raw));
 
 /// 遥控器按钮布局编辑器（设置页版）：直接读写偏好，开着的遥控页经偏好通知重建。
 /// 与遥控页 sheet 同一写法：本地先换布局再异步落盘。

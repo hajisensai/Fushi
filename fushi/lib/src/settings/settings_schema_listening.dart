@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
@@ -952,7 +953,7 @@ SettingsDestination buildLyricsControlLayoutSettingsDestination() {
 
 /// 歌词模式按钮布局在控制通道上的读写：`{"wide": <布局 JSON>, "compact": <布局
 /// JSON>}`（任一段可省略，省略的不改；与阅读器 `readerControlLayoutCli` 同形）。
-/// 布局解码器对坏输入静默回落出厂布局，所以写入前先校验结构。读写与编辑器同一对
+/// 每份布局严格解码（坏输入报错，不会静默写成出厂布局）。读写与编辑器同一对
 /// [ReaderFushiSource] 访问器，写完同样通知阅读器重载 chrome。
 final SettingsCliValue lyricsControlLayoutCli = SettingsCliValue(
   help:
@@ -987,34 +988,16 @@ final SettingsCliValue lyricsControlLayoutCli = SettingsCliValue(
 /// [lyricsControlLayoutCli] 的写法解析（纯函数，便于单测）；结构不对抛
 /// [FormatException]（→ 400）。
 ({LyricsControlLayout? wide, LyricsControlLayout? compact})
-parseLyricsControlLayoutCli(String raw) {
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(raw);
-  } on FormatException catch (e) {
-    throw FormatException('不是 JSON：${e.message}');
-  }
-  if (decoded is! Map<String, dynamic> ||
-      !(decoded.containsKey('wide') || decoded.containsKey('compact'))) {
-    throw const FormatException('写成 {"wide": …, "compact": …}');
-  }
-  final Map<String, dynamic> map = decoded;
-  LyricsControlLayout? parse(String name, LyricsControlLayout fallback) {
-    final Object? layout = map[name];
-    if (layout == null) return null;
-    if (layout is! Map<String, dynamic> ||
-        layout['version'] != 1 ||
-        layout['slots'] is! Map) {
-      throw FormatException('$name 布局必须是 {"version":1,"slots":{...}}');
-    }
-    return LyricsControlLayout.decode(jsonEncode(layout), fallback: fallback);
-  }
-
-  return (
-    wide: parse('wide', LyricsControlLayout.defaults),
-    compact: parse('compact', LyricsControlLayout.compactDefaults),
-  );
-}
+parseLyricsControlLayoutCli(String raw) =>
+    parseWideCompactControlLayoutCli<LyricsControlLayout>(
+      raw,
+      (Object? layout, bool compact) => LyricsControlLayout.decodeStrict(
+        layout,
+        fallback: compact
+            ? LyricsControlLayout.compactDefaults
+            : LyricsControlLayout.defaults,
+      ),
+    );
 
 /// 歌词模式按钮布局编辑器（设置页版）：读写走 [ReaderFushiSource] 的同一对
 /// 访问器（开着书时写书内设置层，否则写全局偏好），写完通知阅读器重载 chrome。
