@@ -58,6 +58,9 @@ void main() {
     );
   }
 
+  /// 非空时 [newCleanup] 的离开记账改抛它（模拟支持目录写不了 / 磁盘满）。
+  Object? departureFailure;
+
   SrsProfileCleanup newCleanup() => SrsProfileCleanup(
     SrsProfileCleanupDeps(
       storage: () async => storage,
@@ -66,7 +69,11 @@ void main() {
       engine: () => const SrsTestEngine(),
       supportRoot: () async => support,
       backupRoot: () => backupRoot(),
-      recordDeparture: (SrsProfileDeparture d) async => departures.add(d),
+      recordDeparture: (SrsProfileDeparture d) async {
+        final Object? failure = departureFailure;
+        if (failure != null) throw failure;
+        departures.add(d);
+      },
       clock: () => DateTime(2026, 10, 27, 9, 30, 5),
     ),
   );
@@ -174,6 +181,29 @@ void main() {
         // 句柄滞后；留给系统清理。
       }
     });
+  });
+
+  test('a failing departure record does not fail the delete or lose the '
+      'backup path', () async {
+    departureFailure = const FileSystemException('disk full');
+    addTearDown(() => departureFailure = null);
+    final ProfileViewModel vm = await loadedVm();
+    final int goneId = await repo.createProfile('日语 学习');
+    final String goneUid = await uidOf(goneId);
+    await activeStore();
+    await seed(goneUid, notes: 2, reviews: 1);
+
+    final ProfileDeletionOutcome? outcome = await vm.deleteProfile(goneId);
+
+    expect(outcome, isNotNull);
+    expect(outcome!.backupPath, isNotNull);
+    expect(File(outcome.backupPath!).existsSync(), isTrue);
+    expect(departures, isEmpty);
+    expect(
+      (await repo.getAllProfiles()).any((ProfileRow r) => r.id == goneId),
+      isFalse,
+    );
+    expect((await footprintOf(goneUid)).rows, 0);
   });
 
   test(

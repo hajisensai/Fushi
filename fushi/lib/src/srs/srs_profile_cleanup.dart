@@ -27,6 +27,7 @@ import 'dart:io';
 import 'package:fushi_srs/fushi_srs.dart'
     show FsrsEngine, SrsColumns, SrsStringColumn;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart' show ProfileRow;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart';
@@ -251,7 +252,6 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
     }
     final SrsDbStore store;
     final File backup;
-    final _Membership? membership;
     try {
       final SrsDbStore? active = await _deps.activeStore();
       final bool isActive = active != null && active.profileUid == uid;
@@ -266,22 +266,28 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
             );
       backup = await _backupFile(label);
       await srsExportFushiSrs(store, backup, mediaRoot: mediaDir);
-      // 这份 profile 在同步集合里的身份（位置目录名 + 本机设备）：清完之后行都没了，现在记下，供离开通知用。
-      final String? dir = store.sync2Dir;
-      final String? device = store.sync2Device;
-      if (dir == null || device == null) {
-        membership = null;
-      } else {
-        final Object? name = (await store.sync2DeviceInfo())['name'];
-        membership = _Membership(
-          dir: dir,
-          device: device,
-          deviceName: name is String ? name : '',
-          profileName: profileName,
-        );
-      }
     } on Object catch (e, stack) {
       Error.throwWithStackTrace(ProfileDeletionBackupException(e), stack);
+    }
+    // 这份 profile 在同步集合里的身份（位置目录名 + 本机设备）：清完之后行都没了，现在记下，供离开通知用。
+    // 备份已经导出成功，读设备名失败只丢提醒里的名字（取空串），不能算成「备份失败」中止删除。
+    final String? dir = store.sync2Dir;
+    final String? device = store.sync2Device;
+    _Membership? membership;
+    if (dir != null && device != null) {
+      String deviceName = '';
+      try {
+        final Object? name = (await store.sync2DeviceInfo())['name'];
+        if (name is String) deviceName = name;
+      } catch (e, stack) {
+        ErrorLogService.instance.log('SrsProfileCleanup.deviceName', e, stack);
+      }
+      membership = _Membership(
+        dir: dir,
+        device: device,
+        deviceName: deviceName,
+        profileName: profileName,
+      );
     }
     return _SrsCleanup(
       owner: this,
@@ -406,15 +412,21 @@ class _SrsCleanup implements ProfileDeletionCleanup {
     await owner._deleteRwkvSnapshots(uid);
     final _Membership? m = membership;
     if (m != null) {
-      await owner._deps.recordDeparture(
-        SrsProfileDeparture(
-          dir: m.dir,
-          device: m.device,
-          deviceName: m.deviceName,
-          profileName: m.profileName,
-          at: owner._deps.clock().millisecondsSinceEpoch,
-        ),
-      );
+      // 离开记账只是给对端的提醒：此刻数据已不可逆删完，记账 IO 失败只记日志、不能让删除报失败
+      // （否则用户拿不到备份路径）。丢的只是这一次提醒。
+      try {
+        await owner._deps.recordDeparture(
+          SrsProfileDeparture(
+            dir: m.dir,
+            device: m.device,
+            deviceName: m.deviceName,
+            profileName: m.profileName,
+            at: owner._deps.clock().millisecondsSinceEpoch,
+          ),
+        );
+      } catch (e, stack) {
+        ErrorLogService.instance.log('SrsProfileCleanup.departure', e, stack);
+      }
     }
   }
 }
