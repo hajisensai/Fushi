@@ -155,6 +155,9 @@ SettingsSection _autoBackupSection() => SettingsSection(
     ),
     SettingsCustomItem(
       id: 'sync.auto_backup.status',
+      cliAction: const SettingsCliAction.unsupported(
+        '在命令行用 `fushi_cli backup auto` 查看自动备份状态，`fushi_cli backup auto-run` 立即备份',
+      ),
       searchTitle: t.auto_backup_now,
       icon: FushiIcons.backup,
       builder: (SettingsContext ctx) =>

@@ -479,6 +479,9 @@ SettingsDestination buildSyncBackupDestination() {
           ),
           SettingsCustomItem(
             id: 'sync.sync_now',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli sync run [cloud | interconnect]` 立即同步',
+            ),
             icon: FushiIcons.sync,
             applicability: kManualSyncApplicability,
             builder: (SettingsContext ctx) =>
@@ -602,12 +605,18 @@ SettingsDestination buildSyncBackupDestination() {
         items: <SettingsItem>[
           SettingsCustomItem(
             id: 'sync.backup_export',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli backup create [--all | --book ...]` 导出备份',
+            ),
             icon: FushiIcons.upload,
             builder: (SettingsContext ctx) =>
                 _BackupExportWidget(settingsContext: ctx),
           ),
           SettingsCustomItem(
             id: 'sync.backup_import',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli backup restore <文件> --merge | --replace` 导入备份',
+            ),
             icon: FushiIcons.download,
             builder: (SettingsContext ctx) =>
                 _BackupImportWidget(settingsContext: ctx),
@@ -774,6 +783,9 @@ SettingsSection buildDataStorageLocationSection() {
     items: <SettingsItem>[
       SettingsCustomItem(
         id: 'sync.data_storage_location',
+        cliAction: const SettingsCliAction.unsupported(
+          '在命令行用 `fushi_cli storage migrate <目录>` 迁移数据位置，`fushi_cli storage root` 查看当前位置',
+        ),
         icon: FushiIcons.folder,
         visible: (SettingsContext ctx) => _dataStorageLocationAvailable,
         builder: (SettingsContext ctx) => _DataRootWidget(settingsContext: ctx),
@@ -1286,6 +1298,9 @@ SettingsDestination buildInterconnectDestination() {
         items: <SettingsItem>[
           SettingsCustomItem(
             id: 'interconnect.remote_debug',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli debug open [--hours N]` / `debug close` / `debug status` 管理限时远程调试窗口',
+            ),
             searchTitle: t.interconnect_remote_debug_title,
             icon: FushiIcons.timer,
             builder: (SettingsContext ctx) => RemoteDebugWindowTile(
@@ -1421,6 +1436,9 @@ SettingsDestination _buildRemoteDebugViewerPage() {
         items: <SettingsItem>[
           SettingsCustomItem(
             id: 'interconnect.remote_debug_viewer.sources',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli debug host-logs` / `debug peers` / `debug peer-logs [-f]` 查看远程调试日志',
+            ),
             icon: FushiIcons.code,
             builder: (SettingsContext ctx) => RemoteDebugSourcesList(
               repository: SyncRepository(ctx.appModel.database),

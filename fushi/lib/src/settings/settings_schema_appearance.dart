@@ -198,6 +198,9 @@ List<ModuleId> _orderedNavModules(
 
 SettingsCustomItem _navModuleOrderItem() => SettingsCustomItem(
   id: 'appearance.nav_module_order',
+  cliAction: const SettingsCliAction.unsupported(
+    '在命令行用 `fushi_cli module order <id>...` 调整顺序，`fushi_cli module enable|disable <id>` 开关模块',
+  ),
   searchTitle: t.settings_module_nav_order,
   subtitle: t.settings_navigation_module_order_hint,
   // 合成一个列表后各模块不再是独立的 schema 行；把模块名挂成关键词，搜「视频」
