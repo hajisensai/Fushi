@@ -38,6 +38,7 @@ import 'package:fushi/src/sync/browser_extension_test_page.dart'
 import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi/src/sync/extension_profile_api.dart';
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
+import 'package:fushi/src/sync/fushi_api_cors.dart';
 import 'package:fushi/src/sync/fushi_extension_api_core.dart';
 import 'package:fushi/src/sync/yomitan_term_entries_adapter.dart';
 import 'package:fushi/src/sync/yomitan_tokenize_adapter.dart';
@@ -369,6 +370,17 @@ class FushiApiServer {
     if (_server != null) return;
     final shelf.Handler handler = const shelf.Pipeline()
         .addMiddleware(_networkAccessMiddleware())
+        .addMiddleware(
+          fushiApiCorsMiddleware(
+            keyConfigured: () {
+              final String? key = _apiKey;
+              return key != null && key.isNotEmpty;
+            },
+            // AnkiConnect 兼容端点（根路径）自带 Origin 白名单与预检应答。
+            skip: (shelf.Request request) =>
+                request.url.path.isEmpty && _ankiConnect != null,
+          ),
+        )
         .addMiddleware(bodyLimitMiddleware())
         .addMiddleware(_authMiddleware())
         .addHandler(_handleRequest);
@@ -999,8 +1011,6 @@ class FushiApiServer {
         ),
         if (popupTiming.measured) 'X-Fushi-Lookup-Cache': popupTiming.cache,
         if (traceId != null) 'X-Fushi-Lookup-Id': traceId,
-        'Access-Control-Expose-Headers':
-            'Server-Timing, X-Fushi-Lookup-Cache, X-Fushi-Lookup-Id',
       },
     );
   }

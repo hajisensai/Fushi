@@ -409,11 +409,42 @@ class OpenSubtitlesClient implements VideoSubtitleProvider {
           query,
         );
         if (records.isEmpty) continue;
-        return ProviderBatchResult<VideoSubtitleCandidate>.success(
-          records.map(
+        // 与 SubDL 同一类问题：一页混全部语言、有页大小上限，用户想要的语言可能被
+        // 挤出第一页。没有硬语言过滤时，命中的这一档再按想要的语言补查一轮；补查
+        // 失败不吞——带着结果一起报出去，面板说「没查全」而不是「没有该语言」。
+        final List<String> preferred = request.languages.isEmpty
+            ? normalizeOpenSubtitlesLanguages(request.preferredLanguages)
+            : const <String>[];
+        final Map<int, OpenSubtitlesSearchRecord> merged =
+            <int, OpenSubtitlesSearchRecord>{
+              for (final OpenSubtitlesSearchRecord r in records) r.fileId: r,
+            };
+        final List<ExternalProviderFailure> failures =
+            <ExternalProviderFailure>[];
+        if (preferred.isNotEmpty) {
+          try {
+            for (final OpenSubtitlesSearchRecord r in await _requestSearch(
+              <String, String>{...query, 'languages': preferred.join(',')},
+            )) {
+              merged.putIfAbsent(r.fileId, () => r);
+            }
+          } on Object catch (error) {
+            failures.add(
+              ExternalProviderFailure.fromException(
+                providerId: id,
+                operation: 'search',
+                error: error,
+              ),
+            );
+          }
+        }
+        return ProviderBatchResult<VideoSubtitleCandidate>(
+          items: merged.values.map(
             (OpenSubtitlesSearchRecord record) =>
                 _OpenSubtitlesCandidate(record, priority),
           ),
+          failures: failures,
+          successfulProviderCount: 1,
         );
       }
       return ProviderBatchResult<VideoSubtitleCandidate>.success(

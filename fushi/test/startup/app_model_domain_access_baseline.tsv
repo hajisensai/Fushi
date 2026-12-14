@@ -298,7 +298,7 @@ lib/src/settings/settings_schema_game.dart	53
 lib/src/settings/settings_schema_home_widgets.dart	6
 lib/src/settings/settings_schema_listening.dart	65
 lib/src/settings/settings_schema_local_services.dart	28
-lib/src/settings/settings_schema_lookup.dart	94
+lib/src/settings/settings_schema_lookup.dart	92
 lib/src/settings/settings_schema_manga.dart	45
 lib/src/settings/settings_schema_manga_ocr.dart	4
 lib/src/settings/settings_schema_media_privacy.dart	4

@@ -41,10 +41,10 @@ String buildFfiLookupCacheKey({
       '${chineseSimpToTrad ? '/zh' : ''}';
 }
 
-/// 扫描窗口长度的缓存键后缀：出厂值为空串（旧键逐字不变），其余 `/s<n>`。
-/// 原始引擎结果缓存与 app 的查词结果缓存共用这一份。
+/// 扫描窗口长度的缓存键后缀：窗口 [FushiDicts.unsuffixedCacheScanLength]（16）为空串
+/// （旧键逐字不变），其余 `/s<n>`。原始引擎结果缓存与 app 的查词结果缓存共用这一份。
 String scanLengthCacheSuffix(int scanLength) =>
-    scanLength == FushiDicts.defaultScanLength ? '' : '/s$scanLength';
+    scanLength == FushiDicts.unsuffixedCacheScanLength ? '' : '/s$scanLength';
 
 /// [excludedDictionaries]（交给引擎排除的词典）的缓存键后缀。引擎在截断前排除这些
 /// 词典，结果集随集合变化，必须单独成键；空集返回空串，旧键逐字不变。名字按码元排序

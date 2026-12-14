@@ -140,8 +140,9 @@ class SchedTestJobSpec {
   final bool remoteAllowed;
   final int localBookMb;
 
-  /// [localBookMb] is a measurement of runs on this machine
-  /// (SchedJobRequest.localBookMeasured).
+  /// [localBookMb] is the client's authoritative booking for this machine
+  /// (SchedJobRequest.localBookMeasured: measured here or an explicit
+  /// --cap-mb).
   final bool localBookMeasured;
   final int localCapMb;
   final String label;
@@ -197,8 +198,9 @@ class SchedSingleJobSpec {
   final bool localAllowed;
   final int localBookMb;
 
-  /// [localBookMb] is a measurement of runs on this machine
-  /// (SchedJobRequest.localBookMeasured).
+  /// [localBookMb] is the client's authoritative booking for this machine
+  /// (SchedJobRequest.localBookMeasured: measured here or an explicit
+  /// --cap-mb).
   final bool localBookMeasured;
   final int localCapMb;
   final bool light;
