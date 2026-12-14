@@ -311,6 +311,13 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
   @override
   Future<bool?> rendersSynchronizedClip() async => null;
 
+  /// 卡在主机上按主机的设置 / 复习映射建，本机读不到 → 无法判定。
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => null;
+
   @override
   Future<bool> updateNoteTypeStyling(String modelName, String css) =>
       _client.updateNoteTypeStyling(modelName, css);

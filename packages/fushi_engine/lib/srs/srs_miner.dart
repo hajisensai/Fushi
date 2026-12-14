@@ -556,7 +556,8 @@ class SrsMiner with AnkiNoteComposer {
   Map<String, String> _fieldNamesFor(SrsNoteTypeView? type) =>
       srsMiningFieldNamesFor(store, type);
 
-  /// 这一次制卡实际用的字段映射（键 = fieldId）：出厂 / 用户映射依次叠设置卡型、按钮字段模板、
+  /// 这一次制卡实际用的字段映射（键 = fieldId）。渲染（[_renderFor]）与「这张卡要哪些媒体」
+  /// 的预判（[effectiveFieldMappings] / [fieldMappingsOfNote]）共用这一处，两边不会各算各的：出厂 / 用户映射依次叠设置卡型、按钮字段模板、
   /// 按钮卡型（[MiningRequestOverrides.effectiveMapping]，与 Anki 后端同一实现）。卡型开关不在
   /// 内置类型的出厂映射里，所以「键 → 字段名」要给这个类型的**全部**字段（Lapis 的 [noteType]
   /// 为 null，取它的类型记录）；按钮字段模板照旧按 [_fieldNamesFor] 的名字认。
@@ -648,6 +649,49 @@ class SrsMiner with AnkiNoteComposer {
           requestedDeckName: requested,
         );
     return target.deckName ?? '';
+  }
+
+  /// 这张卡将落进的笔记类型实际用的字段映射（与 [mine] 同一套解析：「高级制卡」选的笔记类型
+  /// → 偏好 → 内置 Lapis，再叠设置卡型与这一次的字段模板 / 卡型，见 [_effectiveMappingFor]）。键 = fieldId，值 = 模板。制卡入口据此判断
+  /// 有没有字段要句子音频等媒体——复习有自己的按类型映射，与 Anki 的映射无关。
+  Future<Map<String, String>> effectiveFieldMappings(
+    AnkiSettings settings,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final SrsResolvedMiningDestination target =
+        await resolveSrsMiningDestination(
+          store,
+          destination,
+          requestedDeckName: overrides?.deckName,
+          requestedNoteTypeName: overrides?.noteTypeName,
+        );
+    final SrsMiningDestination canonical =
+        target.destination ?? await _canonicalDestination();
+    return _effectiveMappingFor(
+      target.noteType,
+      canonical,
+      settings,
+      overrides,
+    );
+  }
+
+  /// 现存笔记 [noteId] 被覆写（[overwrite]）/ 出处改卡（[prepareFieldsFor]）时实际用的
+  /// 字段映射：按**它自己的**笔记类型解析，与那两处渲染同一套（内置 Lapis 用内置映射），
+  /// 与当前制卡落点选了哪种类型无关。不存在 / 已删为 null。
+  Future<Map<String, String>?> fieldMappingsOfNote(
+    String noteId,
+    AnkiSettings settings,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
+    if (live == null) return null;
+    final SrsNoteTypeView type = live.$2;
+    return _effectiveMappingFor(
+      _isLapis(type) ? null : type,
+      await _canonicalDestination(),
+      settings,
+      overrides,
+    );
   }
 
   Future<MineOutcome> mine({

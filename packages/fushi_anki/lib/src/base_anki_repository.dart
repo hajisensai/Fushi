@@ -584,6 +584,46 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     String modelName,
   ) async => null;
 
+  /// 这一张卡实际要用的字段映射（已叠上 [overrides] 的笔记类型 / 字段模板），连同它
+  /// 出自哪一处（[MiningFieldMappings.store]）。
+  ///
+  /// 制卡入口据此在**取媒体之前**判断「这张卡有没有字段要这段媒体」（句子音频抽取要
+  /// 重编码，没人要就不抽），也据此提示「句子没有字段接」。映射必须出自**卡真正落进的
+  /// 那一处**：落 Anki 读 Anki 的设置；落 Fushi 复习读复习笔记类型自己的映射（见
+  /// `SrsMiningAnkiRepository`），不能让复习目标去读 Anki 的映射。
+  ///
+  /// [into] = 这次写进的现存笔记（覆写 / 回到出处改卡）；不给 = 新建，落当前制卡落点。
+  /// 按笔记自己的类型渲染的后端（复习）必须按 [into] 那条笔记的类型回答，与它的
+  /// `updateMinedNote` / `prepareSourceNoteFields` 同一套解析；Anki 后端的覆写本来就
+  /// 按设置里的映射渲染（笔记类型不符直接拒绝覆写），所以这里读设置。
+  ///
+  /// `null` = 无法判定（卡在别的设备上按那边的设置建、要写的笔记读不到），调用方当作
+  /// 「要」处理。
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async => MiningFieldMappings(
+    store: MiningCardStore.anki,
+    byField: (await loadSettings()).forRequest(overrides).fieldMappings,
+  );
+
+  /// 这一张卡要不要抽句子音频：没选「不要音频」，且卡落进的那一处有字段引用
+  /// `{sentence-audio}`。没人要的音频不抽——抽取要重编码，是制卡慢的大头，抽出来也只是
+  /// 白丢（反馈 fvCxyVxE9l）。读不到映射（[effectiveFieldMappings] 为 null）时当作要。
+  /// 所有会裁句子音频的制卡入口都问这一处，不各自重写判据；覆写 / 回到出处改卡必须把
+  /// 要写的那条笔记经 [into] 交进来（否则按当前落点的类型判，原卡的句子音频会被写空）。
+  Future<bool> wantsSentenceAudio({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async {
+    if (overrides?.omitAudio ?? false) return false;
+    final MiningFieldMappings? mappings = await effectiveFieldMappings(
+      overrides: overrides,
+      into: into,
+    );
+    return mappings == null || mappings.consumesSentenceAudio;
+  }
+
   /// 本次制卡的目标笔记类型能否承载音画同步片段（判据见
   /// [noteTypeRendersSynchronizedClip]）。`null` = 无法判定（后端读不到模板、没选
   /// 笔记类型、模板列表为空），调用方据此保持用户偏好。

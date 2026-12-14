@@ -13,6 +13,7 @@ import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
+import 'package:fushi/src/anki/mining_sentence_field_notice.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/sync_host_assembly.dart';
@@ -475,6 +476,238 @@ void main() {
         context: bookContext(),
       )).result,
       MineResult.duplicate,
+    );
+  });
+
+  test('fvCxyVxE9l：句子音频要不要抽看复习笔记类型自己的映射，不读 Anki 设置', () async {
+    final String type = await createVocabType();
+    // Anki 那边映射了 {sentence-audio}，也不能让复习目标去抽（它自己的映射里没有）。
+    final _FakeAnki anki = _FakeAnki()
+      ..settings = const AnkiSettings(
+        fieldMappings: <String, String>{'SentenceAudio': '{sentence-audio}'},
+      );
+    SrsMiningAnkiRepository repoOf(SrsMiningDestination d) =>
+        SrsMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
+          inner: anki,
+          miner: () async =>
+              SrsMiner(store: store, media: media, destination: d),
+        );
+
+    final SrsMiningAnkiRepository vocab = repoOf(
+      SrsMiningDestination(
+        noteTypeId: type,
+        fieldMappingsByType: <String, Map<String, String>>{
+          type: <String, String>{'fw': '{expression}', 'fm': '{glossary}'},
+        },
+      ),
+    );
+    expect(await vocab.wantsSentenceAudio(), isFalse);
+
+    // 「高级制卡」的字段模板给 Meaning 写了 {sentence-audio} → 这一张要。
+    expect(
+      await vocab.wantsSentenceAudio(
+        overrides: const MiningRequestOverrides(
+          fieldTemplates: <String, String>{'Meaning': '{sentence-audio}'},
+        ),
+      ),
+      isTrue,
+    );
+
+    // 内置 Lapis 有句子音频字段 → 要；但用户点了「不要音频」永远不要。
+    final SrsMiningAnkiRepository lapis = repoOf(
+      SrsMiningDestination(noteTypeId: store.lapisNoteTypeId),
+    );
+    expect(await lapis.wantsSentenceAudio(), isTrue);
+    expect(
+      await lapis.wantsSentenceAudio(
+        overrides: const MiningRequestOverrides(omitAudio: true),
+      ),
+      isFalse,
+    );
+  });
+
+  // PR #5223 审查：覆写按被覆写笔记自己的类型渲染并写回它的全部字段（没渲染出值的写空）。
+  // 判据若按当前落点的类型问，落点类型不要句子音频时原卡的句子音频就被写空。
+  test('覆写：句子音频要不要抽按被覆写笔记自己的类型判；落点类型不要、原卡类型要 → 抽，原卡句子音频不被清空', () async {
+    final String vocab = await createVocabType();
+    final SrsMiningDestination vocabDestination = SrsMiningDestination(
+      noteTypeId: vocab,
+      fieldMappingsByType: <String, Map<String, String>>{
+        vocab: <String, String>{'fw': '{expression}', 'fm': '{glossary}'},
+      },
+    );
+    // 原卡落在内置 Fushi 卡片（有句子音频字段）。
+    final MineOutcome mined = await repoWith(
+      const SrsMiningDestination(),
+    ).mineEntry(rawPayloadJson: _payload('雪', 'ゆき'), context: bookContext());
+    expect(mined.result, MineResult.success);
+    final int handle = mined.noteId!;
+    final String audioField = fid('SentenceAudio');
+    expect((await noteOf('雪', 'ゆき')).field(audioField), contains('[sound:'));
+
+    // 之后用户把落点换成不含句子音频字段的自定义类型。
+    final SrsMiningAnkiRepository repo = repoWith(vocabDestination);
+    final ExistingNoteTarget into = ExistingNoteTarget.note(handle);
+    expect(await repo.wantsSentenceAudio(), isFalse, reason: '新建：落点类型不要');
+    expect(
+      await repo.wantsSentenceAudio(into: into),
+      isTrue,
+      reason: '覆写：被覆写的那条是 Fushi 卡片，它有句子音频字段',
+    );
+    expect(
+      await repo.wantsSentenceAudio(
+        overrides: const MiningRequestOverrides(omitAudio: true),
+        into: into,
+      ),
+      isFalse,
+    );
+    final MiningFieldMappings? ofNote = await repo.effectiveFieldMappings(
+      into: into,
+    );
+    expect(ofNote!.store, MiningCardStore.review);
+    expect(ofNote.byField[audioField], contains('{sentence-audio}'));
+
+    // 制卡入口的形状：判据说要才把句子音频交给覆写。
+    final File newLine = File('${tmp.path}/line2.mp3')
+      ..writeAsBytesSync(<int>[8, 8, 8, 8]);
+    final bool wants = await repo.wantsSentenceAudio(into: into);
+    final MineOutcome out = await repo.updateMinedNote(
+      noteId: handle,
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: AnkiMiningContext(
+        sentence: '雪が止む。',
+        sentenceAudioPath: wants ? newLine.path : null,
+        source: AnkiMiningSource.book,
+      ),
+    );
+    expect(out.result, MineResult.success, reason: out.errorDetail);
+    final SrsNoteView after = await noteOf('雪', 'ゆき');
+    expect(after.noteTypeId, store.fushiCardNoteTypeId);
+    expect(after.field(fid('Sentence')), contains('止む'));
+    expect(
+      after.field(audioField),
+      contains(
+        '[sound:${SrsMediaStore.contentName('x.mp3', <int>[8, 8, 8, 8])}]',
+      ),
+      reason: '原卡的句子音频字段换成新句子的音频，不是被写空',
+    );
+  });
+
+  test('覆写：反方向（落点类型要、被覆写笔记类型不要）不白抽；句柄读不到 = 无法判定', () async {
+    final String vocab = await createVocabType();
+    final MineOutcome mined = await repoWith(
+      SrsMiningDestination(
+        noteTypeId: vocab,
+        fieldMappingsByType: <String, Map<String, String>>{
+          vocab: <String, String>{'fw': '{expression}', 'fm': '{glossary}'},
+        },
+      ),
+    ).mineEntry(rawPayloadJson: _payload('雪', 'ゆき'), context: bookContext());
+    expect((await noteOf('雪', 'ゆき')).noteTypeId, vocab);
+    final SrsMiningAnkiRepository repo = repoWith(const SrsMiningDestination());
+    expect(await repo.wantsSentenceAudio(), isTrue);
+    expect(
+      await repo.wantsSentenceAudio(
+        into: ExistingNoteTarget.note(mined.noteId!),
+      ),
+      isFalse,
+    );
+    expect(
+      await repo.effectiveFieldMappings(
+        into: const ExistingNoteTarget.note(987654321),
+      ),
+      isNull,
+    );
+    expect(
+      await repo.wantsSentenceAudio(
+        into: const ExistingNoteTarget.note(987654321),
+      ),
+      isTrue,
+    );
+  });
+
+  test('回到出处改卡：按出处笔记自己的类型判；出处不在复习里由 Anki 答（答案标明落在 Anki）', () async {
+    final String vocab = await createVocabType();
+    final _FakeAnki anki = _FakeAnki()
+      ..settings = const AnkiSettings(
+        fieldMappings: <String, String>{'Word': '{expression}'},
+      );
+    SrsMiningAnkiRepository repoOf(SrsMiningDestination d) =>
+        SrsMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
+          inner: anki,
+          miner: () async =>
+              SrsMiner(store: store, media: media, destination: d),
+        );
+    // 出处笔记是内置 Fushi 卡片。
+    final AnkiMiningContext ctx = bookContext();
+    await repoOf(
+      const SrsMiningDestination(),
+    ).mineEntry(rawPayloadJson: _payload('雪', 'ゆき'), context: ctx);
+    final SrsMiningAnkiRepository repo = repoOf(
+      SrsMiningDestination(
+        noteTypeId: vocab,
+        fieldMappingsByType: <String, Map<String, String>>{
+          vocab: <String, String>{'fw': '{expression}', 'fm': '{glossary}'},
+        },
+      ),
+    );
+    final ExistingNoteTarget inReview = ExistingNoteTarget.source(
+      ctx.sourceLink!.sourceId,
+    );
+    expect(await repo.wantsSentenceAudio(), isFalse);
+    expect(await repo.wantsSentenceAudio(into: inReview), isTrue);
+    expect(
+      (await repo.effectiveFieldMappings(into: inReview))!.store,
+      MiningCardStore.review,
+    );
+
+    // 切换前制进 Anki 的卡：复习里没有这个出处 → Anki 的映射。
+    final String ankiSource = CardSourceLink.newSourceId();
+    anki.sourceNote = AnkiSourceNote(
+      sourceId: ankiSource,
+      noteId: 7,
+      fields: const <String, String>{},
+      location: const LocalAnkiSourceNoteLocation(),
+    );
+    final MiningFieldMappings? inAnki = await repo.effectiveFieldMappings(
+      into: ExistingNoteTarget.source(ankiSource),
+    );
+    expect(inAnki!.store, MiningCardStore.anki);
+    expect(inAnki.byField, <String, String>{'Word': '{expression}'});
+
+    // 哪里都找不到这个出处 → 无法判定（改卡自己会报「出处已不在」）。
+    expect(
+      await repo.effectiveFieldMappings(
+        into: ExistingNoteTarget.source(CardSourceLink.newSourceId()),
+      ),
+      isNull,
+    );
+  });
+
+  // PR #5223 审查：拍板「复习目标不弹 Anki 提示」——落复习的卡没字段接句子时用复习自己的文案。
+  test('句子没有字段接：落复习的提示用复习文案（不提 Anki），落点类别由仓库的答案带出', () async {
+    final String vocab = await createVocabType();
+    final SrsMiningAnkiRepository repo = repoWith(
+      SrsMiningDestination(noteTypeId: vocab),
+    );
+    // Vocab 的 Sentence 字段默认接 {sentence} → 不提示。
+    expect(
+      unmappedSentenceFieldNotice(await repo.effectiveFieldMappings()),
+      isNull,
+    );
+    // 这一张把 Sentence 换成别的内容 → 没有字段接句子。
+    final MiningFieldMappings? mappings = await repo.effectiveFieldMappings(
+      overrides: const MiningRequestOverrides(
+        fieldTemplates: <String, String>{'Sentence': '{glossary}'},
+      ),
+    );
+    expect(mappings!.store, MiningCardStore.review);
+    expect(mappings.consumesSentence, isFalse);
+    expect(
+      unmappedSentenceFieldNotice(mappings),
+      t.card_mined_unmapped_sentence_field_review,
     );
   });
 

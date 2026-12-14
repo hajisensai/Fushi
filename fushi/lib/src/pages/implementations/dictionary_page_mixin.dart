@@ -799,10 +799,13 @@ mixin DictionaryPageMixin {
 
   /// 按 [miningAudioSnapshot] 截出本次制卡的句子音频；没有快照 / 截不出返回 null。
   /// [overrides] 带着查词卡「调整句子音频」面板拖出的起止偏移（拍板
-  /// design-cross-app-audio-trim-ui），或高级制卡的「不要句子音频」。
+  /// design-cross-app-audio-trim-ui），或高级制卡的「不要句子音频」。[into] = 这次覆写的
+  /// 那条现存笔记（新建不给）：要不要音频按它自己的笔记类型判。
   Future<({String path, Directory dir})?> _prepareMiningSentenceAudio(
-    MiningRequestOverrides? overrides,
-  ) async {
+    BaseAnkiRepository repo,
+    MiningRequestOverrides? overrides, {
+    ExistingNoteTarget? into,
+  }) async {
     final Future<CrossAppAudioSnapshot?>? pending = miningAudioSnapshot;
     if (pending == null) return null;
     final CrossAppAudioSnapshot? snapshot = await pending;
@@ -810,6 +813,8 @@ mixin DictionaryPageMixin {
     return CrossAppAudioCapture.instance.prepareSentenceAudio(
       snapshot,
       overrides: overrides,
+      repo: repo,
+      into: into,
       audioFormat: _mixinPrefs.miningAudioFormat,
     );
   }
@@ -838,7 +843,7 @@ mixin DictionaryPageMixin {
       overrides,
     );
     final ({String path, Directory dir})? audio =
-        await _prepareMiningSentenceAudio(overrides);
+        await _prepareMiningSentenceAudio(repo, overrides);
     try {
       return await _mineEntryWithCover(repo, fields, cover?.path, audio?.path);
     } finally {
@@ -968,7 +973,11 @@ mixin DictionaryPageMixin {
       overrides,
     );
     final ({String path, Directory dir})? audio =
-        await _prepareMiningSentenceAudio(overrides);
+        await _prepareMiningSentenceAudio(
+          repo,
+          overrides,
+          into: ExistingNoteTarget.note(noteId),
+        );
     try {
       return await _updateEntryWithCover(
         repo,

@@ -1318,13 +1318,20 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
-    final bool wantAudio = !(overrides?.omitAudio ?? false);
     final bool wantImage = !(overrides?.omitImage ?? false);
     final int lookupGeneration = activeLookupGeneration;
     final String sentence = window?.text.isNotEmpty ?? false
         ? window!.text
         : (fields['sentence'] ?? '');
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+    // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
+    // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
+    final Future<bool> wantAudioFuture = repo.wantsSentenceAudio(
+      overrides: overrides,
+      into: overwriteNoteId == null
+          ? null
+          : ExistingNoteTarget.note(overwriteNoteId),
+    );
     final String rawPayloadJson = jsonEncode(fields);
     appModel.musicHost.musicStudy.noteLearningAction();
     Directory? tempDir;
@@ -1334,7 +1341,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       // 成功提示里说明原因。
       bool audioProtected = false;
       MusicClipSource? source;
-      if (wantAudio && item != null && window != null && trackClip != null) {
+      if (await wantAudioFuture &&
+          item != null &&
+          window != null &&
+          trackClip != null) {
         // 逻辑曲目路径（插件 / CD / 光盘章节 / Apple Music）不能直接交给 ffmpeg：先解析成可读源。
         try {
           source = await resolveMusicClipSource(

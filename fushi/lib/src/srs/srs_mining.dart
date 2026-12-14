@@ -252,6 +252,60 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     return note == null || note.deletedAt != null ? null : id;
   }
 
+  /// 落复习的卡用复习笔记类型自己的映射，不读 Anki 设置里的（反馈 fvCxyVxE9l：挖到复习的
+  /// 用户被问「Anki 笔记类型没映射句子音频」）。
+  ///
+  /// 写进现存笔记（[into]）时按**那条笔记自己的类型**答，与 [updateMinedNote] /
+  /// [prepareSourceNoteFields] 的渲染同一套解析——它的类型可以不是当前落点的类型（换过
+  /// 落点类型、覆写范围「全部」命中旧类型的卡），按落点答会让原卡的句子音频被写空。
+  /// 出处笔记不在复习里（切换前制进 Anki 的卡）时由 [inner] 答，答案自带它落在 Anki。
+  ///
+  /// 复习不可用 / 库在换代途中 / 要写的笔记读不到 = 无法判定（null），原因由真正的写入
+  /// （[mineEntry] / [updateMinedNote] / 出处改卡）报给用户。
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) async {
+    final SrsMiner? miner = await _probeMiner();
+    if (miner == null) return null;
+    // 设置卡型也改映射（与 [mineEntry] 渲染同一份设置）。
+    final AnkiSettings settings = await inner.loadSettings();
+    final Map<String, String>? byField;
+    switch (into) {
+      case null:
+        byField = await miner.effectiveFieldMappings(settings, overrides);
+      case ExistingNoteById(:final int noteId):
+        final String? id = await _noteIdOf(miner, noteId);
+        byField = id == null
+            ? null
+            : await miner.fieldMappingsOfNote(id, settings, overrides);
+      case ExistingNoteBySource(:final String sourceId):
+        final AnkiSourceNote? note;
+        try {
+          note = await readSourceNote(sourceId);
+        } on Object catch (e) {
+          // 出处读不到（Anki 没开、对端离线、复习暂不可用是 Exception；出处身份不唯一 /
+          // 后端不支持是 readSourceNote 约定的 StateError / UnsupportedError）：这里只是
+          // 取媒体前的预判，出处改卡自己会再读一次并把原因报给用户（留草稿）。别的错误照抛。
+          if (e is! Exception && e is! StateError && e is! UnsupportedError) {
+            rethrow;
+          }
+          return null;
+        }
+        final AnkiSourceNoteLocation? at = note?.location;
+        if (note != null && at is! _ReviewSourceNoteLocation) {
+          return inner.effectiveFieldMappings(overrides: overrides, into: into);
+        }
+        byField = at is _ReviewSourceNoteLocation
+            ? await miner.fieldMappingsOfNote(at.noteId, settings, overrides)
+            : null;
+    }
+    return byField == null
+        ? null
+        : MiningFieldMappings(store: MiningCardStore.review, byField: byField);
+  }
+
   // ------------------------------------------------------------ 制卡 / 查重
 
   @override

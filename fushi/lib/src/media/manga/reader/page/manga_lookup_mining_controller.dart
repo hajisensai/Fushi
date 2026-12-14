@@ -655,6 +655,16 @@ final class MangaLookupMiningController {
     Directory? sentenceAudioTempDir;
     final BaseAnkiRepository repo = _host.lookupHostAnkiRepository;
     final SourceReviewSession? reviewSession = _host.lookupHostReviewSession;
+    // 落点没有字段要句子音频就不取（含「不要音频」）；回到出处改卡 / 覆写按被写的那条
+    // 笔记自己的类型判。同步启动、取音频处才 await。
+    final Future<bool> wantsSentenceAudioFuture = reviewSession != null
+        ? reviewSession.wantsSentenceAudio(overrides: overrides)
+        : repo.wantsSentenceAudio(
+            overrides: overrides,
+            into: overwriteNoteId == null
+                ? null
+                : ExistingNoteTarget.note(overwriteNoteId),
+          );
     final String bookKey = _host.lookupHostBookKey;
     final String? bookUid = _host.lookupHostBookUid;
     final String? title = _host.lookupHostBookTitle;
@@ -736,7 +746,7 @@ final class MangaLookupMiningController {
       String? sentenceAudioPath;
       if (miningPageIndex != null &&
           miningSentenceBlocks != null &&
-          !(overrides?.omitAudio ?? false)) {
+          await wantsSentenceAudioFuture) {
         final ({String path, Directory dir})? audio = await _mangaSentenceAudio(
           payload: miningPayload,
           pageIndex: miningPageIndex,
