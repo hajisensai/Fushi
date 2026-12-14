@@ -11,4 +11,9 @@
   `reflow_spaced_text` 折成一个空格、拼回 well-known。
 - **[x] ② 已加自动化测试** — `fushi/test/lookup/phrase_lookup_whitespace_bridge_bug1773_test.js` 的 `runCollapseSuite`（node 真执行
   popup 与阅读器两份 `selectFromPosition`，由同名 `.dart` 驱动进 CI）。
-- **备注**：阅读器类修复按 CLAUDE.md 需在真机 / 模拟器的 paginated / continuous / vn 三种模式肉眼复测，本轮未做（无可用设备会话），待补。
+- **备注**：2026-12-15 真 app 复测通过（Windows 离屏集成 runner，WebView2，`fushi/integration_test/en_lookup_normalize_verify_itest.dart`，
+  焦点驱动：键盘正文光标 Tab 逐字前移、Enter 查词；英语书 OPF `dc:language en`，查词语言 en）。paginated / continuous / vn
+  三模式各一遍：源码里 `look`⏎`forward to` 的段落（white-space: normal）点 look，扫描串 `look\nforward to it.`、首条词头
+  `look forward to`、高亮覆盖整个短语；`white-space: pre` 段落同一文本点 look，扫描串只有 `look`、词头只有 look（换行仍是终点）。
+  runner 退出码 0、`+1: All tests passed!`。证据：`D:\fushi-wt\verify-evidence\pr5247-en-normalize-20261215\`
+  （`en-normalize.json` 逐条记录扫描串 / 词头，`screenshots/en-lookup-<mode>-look-*.png` 为 CDP 抓的真实像素）。

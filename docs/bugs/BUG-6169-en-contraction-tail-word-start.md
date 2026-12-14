@@ -11,4 +11,11 @@
 - **[x] ② 已加自动化测试** — `fushi/test/lookup/phrase_lookup_whitespace_bridge_bug1773_test.js` 的 `runContractionSuite`（popup + 阅读器
   真执行，含漫画逐字节点与 l’homme / dell’arte 负例）、`fushi/test/lookup/latin_word_lookup_test.dart`、
   `fushi/test/media/video/subtitle_lookup_term_test.dart`。
-- **备注**：引擎侧弯 / 直撇号四格（文本 × 词典写法）本来就通（BUG-2056 的撇号归一），本条只修取词起点。阅读器 / 漫画真机复测待补。
+- **备注**：引擎侧弯 / 直撇号四格（文本 × 词典写法）本来就通（BUG-2056 的撇号归一），本条只修取词起点。
+  2026-12-15 真 app 复测通过（Windows 离屏集成 runner，`fushi/integration_test/en_lookup_normalize_verify_itest.dart`，焦点驱动；
+  测试词典刻意含字母词条 t / s / re / l）：paginated / continuous / vn 三模式里点 `don’t` 的 t → 扫描串 `don’t know.`、
+  词头 know（en.json imperative negative 把 `don't know` 还原成 know，与 Yomitan 同序排前）+ don't；点 `it’s` 的 s → `it’s fine.`
+  → it's；点 `they’re` 的 r → `they’re here.` → they're；点 `l’homme` 的 h → `homme.` → homme；均未命中 t / s / re / l。
+  漫画 OCR（逐字节点，生产控制器光标脚本）点 `DON’T` 的 T → 选区从 D 起 `DON’T GO`；`L’HOMME` 点 H → `HOMME`。
+  runner 退出码 0、`+1: All tests passed!`。证据：`D:\fushi-wt\verify-evidence\pr5247-en-normalize-20261215\`
+  （`en-normalize.json`、`screenshots/en-lookup-<mode>-*.png`、`screenshots/observe-en-manga-ocr.png`）。
