@@ -345,6 +345,13 @@ class _HostRemoteLookupService
       // 把 AVIF 的顶格档参数喂给 GIF 编码器正是 BUG-1039。
       format: animatedFormat,
     );
+    // 本次覆盖项（「高级制卡」/ 制卡按钮方案：不要音频、不要图片、打码、图片方式），三条
+    // 分支都按它出卡。与本机视频页同一个解析口；此前这里从不读，「不要图片 / 不要音频」
+    // 在扩展、手机遥控、网页视频、app 内浏览器上一律不生效。
+    final VideoMiningMediaChoice media = resolveVideoMiningMediaChoice(
+      preferred: _videoMiningImageMode,
+      overrides: MiningRequestOverrides.readFrom(payload.fields),
+    );
     // 优先级 0（YouTube，非 DRM）：有 videoId + 视频时间窗 → 从真实视频流精确裁，不录屏/不回放。
     // 复用应用内播放器已验证的引擎（mediaSource=挖矿流，audioSource=分离音频流或 null）。
     if (payload.youtubeVideoId != null &&
@@ -411,7 +418,10 @@ class _HostRemoteLookupService
           // tryStartFrame（immersion_mining_engine.dart:311-318 的排列本就互为兜底）
           // → 静态模式根本不进 extractAnimatedClipWithFallback，不存在 BUG-1039 那种
           // 「格式与编码参数不成对」的风险：静态帧压根不吃 gifFps/gifWidth。
-          imageMode: _videoMiningImageMode,
+          imageMode: media.imageMode,
+          omitAudio: media.omitAudio,
+          omitCover: media.omitCover,
+          coverMosaic: media.coverMosaic,
           // 静图编码格式（默认 JPG）：服务端路径的两种静态档都落到引擎
           // tryStartFrame，抽帧按它选编码器与扩展名，失败退回 JPG。
           stillFormat: _videoMiningStillFormat,
@@ -545,6 +555,9 @@ class _HostRemoteLookupService
               : 'web_shot.jpg',
           // 有真实音频源 → 缺音频即失败（与 YouTube、app 内一致），不出无声卡。
           requireAudio: true,
+          omitAudio: media.omitAudio,
+          omitCover: media.omitCover,
+          coverMosaic: media.coverMosaic,
           // 这里**不**下发动图格式与「动图 vs 静态帧」偏好，不是漏了：这条路
           // mediaSource 恒为 null（封面走扩展的解码帧字节），于是引擎里那三个封面来源
           // 闭包全部前置守卫失败——抽动图与抽起点帧都要求有 src，抽当前帧要求
@@ -584,8 +597,8 @@ class _HostRemoteLookupService
     // 渲染图片字段时同步片段卡什么都显示不出来。必须在下面的转码之前求值；没录到
     // 片段的来源出不了同步片段，不必问模板。
     final VideoMiningImageMode imageMode = payload.clipBytes == null
-        ? _videoMiningImageMode
-        : await resolveTargetMiningImageMode(_videoMiningImageMode, repo: repo);
+        ? media.imageMode
+        : await resolveTargetMiningImageMode(media.imageMode, repo: repo);
     ImmersionCaptureResult cap = const ImmersionCaptureResult(error: 'skip');
     if (payload.clipBytes != null) {
       // Netflix 批量录制的片段边界即句子边界（seek 到句首 → 录到字幕变化停），整段转码 [0,时长]。
@@ -663,6 +676,9 @@ class _HostRemoteLookupService
         cap,
         audioExpected: audioExpected,
         imageMode: imageMode,
+        omitAudio: media.omitAudio,
+        omitCover: media.omitCover,
+        coverMosaic: media.coverMosaic,
       ),
       compression: compression,
       tempDir: scratchSessionDirectory().path,

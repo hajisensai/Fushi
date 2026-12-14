@@ -227,7 +227,12 @@ void main() {
 
       expect(
         youtube,
-        contains('imageMode: _videoMiningImageMode'),
+        contains('preferred: _videoMiningImageMode'),
+        reason: '偏好必须经覆盖项解析口（resolveVideoMiningMediaChoice）读进 media。',
+      );
+      expect(
+        youtube,
+        contains('imageMode: media.imageMode'),
         reason:
             'YouTube 的 ImmersionMiningRequest 必须收 imageMode，否则值对象默认 '
             'gif → 用户选的「字幕开头截图 / 制卡时截图」在扩展这条链路上恒被吞成'

@@ -4,7 +4,8 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/immersion_capture_channel.dart';
-import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show MiningMosaicRegion, SubtitleTrackTexts;
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 
@@ -38,6 +39,32 @@ void main() {
         audioExpected: true,
       );
       expect(req.subtitleTracks, tracks);
+    });
+
+    // BUG-6160 附带：「高级制卡」/ 制卡按钮方案的不要音频 / 不要图片 / 打码进落卡请求。
+    test('覆盖项（不要音频 / 不要图片 / 打码）原样进 request；默认都不省', () {
+      final ImmersionCaptureResult cap = ImmersionCaptureResult(
+        gifBytes: Uint8List.fromList([1]),
+        audioBytes: Uint8List.fromList([2]),
+      );
+      final plain = buildImmersionRequest(_payload(), cap, audioExpected: true);
+      expect(plain.omitAudio, isFalse);
+      expect(plain.omitCover, isFalse);
+      expect(plain.coverMosaic, isEmpty);
+      const List<MiningMosaicRegion> mosaic = <MiningMosaicRegion>[
+        MiningMosaicRegion(left: 0.1, top: 0.1, right: 0.3, bottom: 0.3),
+      ];
+      final req = buildImmersionRequest(
+        _payload(),
+        cap,
+        audioExpected: true,
+        omitAudio: true,
+        omitCover: true,
+        coverMosaic: mosaic,
+      );
+      expect(req.omitAudio, isTrue);
+      expect(req.omitCover, isTrue);
+      expect(req.coverMosaic, mosaic);
     });
 
     // ── BUG-2080：卡面时间窗 vs 抽取意图，两层语义拆开 ──────────────────────

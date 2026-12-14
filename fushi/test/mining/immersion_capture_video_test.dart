@@ -32,7 +32,9 @@ void main() {
       expect(captureStart, greaterThan(bilibiliStart));
       final String youtube = source.substring(youtubeStart, bilibiliStart);
       final String bilibili = source.substring(bilibiliStart, captureStart);
-      expect(youtube, contains('imageMode: _videoMiningImageMode'));
+      // 偏好经覆盖项解析口（resolveVideoMiningMediaChoice）落成 media，YouTube 下发它。
+      expect(source, contains('preferred: _videoMiningImageMode'));
+      expect(youtube, contains('imageMode: media.imageMode'));
       expect(
         youtube,
         isNot(contains('VideoMiningImageMode.videoClip')),

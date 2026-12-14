@@ -40,6 +40,8 @@ import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart'
+    show VideoMiningMediaChoice, resolveVideoMiningMediaChoice;
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/startup/database_session.dart';

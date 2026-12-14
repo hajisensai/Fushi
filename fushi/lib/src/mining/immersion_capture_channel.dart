@@ -15,7 +15,8 @@ import 'package:fushi_engine/media/video/video_clip_exporter.dart';
 import 'package:fushi_engine/utils/misc/synchronized_video_exporter.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
-import 'package:fushi_anki/fushi_anki.dart' show AnkiMiningSource;
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiMiningSource, MiningMosaicRegion;
 import 'package:fushi_platform/fushi_channels.dart';
 
 /// 第二层B（TODO-1000）：驱动后台专用软解 WebView2 实例抓 Netflix 片段音画。仅 Windows。
@@ -204,6 +205,9 @@ ImmersionMiningRequest buildImmersionRequest(
   ImmersionCaptureResult cap, {
   required bool audioExpected,
   VideoMiningImageMode imageMode = VideoMiningImageMode.gif,
+  bool omitAudio = false,
+  bool omitCover = false,
+  List<MiningMosaicRegion> coverMosaic = const <MiningMosaicRegion>[],
 }) {
   final bool useCapture = cap.ok;
   // 同步片段只在捕获**真的**给出了音画片段时成立。片段模式是默认值：没录到片段的来源
@@ -266,6 +270,10 @@ ImmersionMiningRequest buildImmersionRequest(
         ? null
         : '${origin}_audio.${cap.audioFormat.extension}',
     requireAudio: synchronizedVideo || audioExpected,
+    // 本次覆盖项（「高级制卡」/ 制卡按钮方案）：不要音频 / 不要图片 / 打码。
+    omitAudio: omitAudio,
+    omitCover: omitCover,
+    coverMosaic: coverMosaic,
   );
 }
 

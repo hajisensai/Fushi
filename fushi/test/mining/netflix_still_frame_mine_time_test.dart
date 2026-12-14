@@ -447,7 +447,12 @@ void main() {
       );
       expect(
         decision,
-        contains('_videoMiningImageMode'),
+        contains('media.imageMode'),
+        reason: '生效模式必须来自偏好叠覆盖项的解析结果（media），不能写死。',
+      );
+      expect(
+        body,
+        contains('preferred: _videoMiningImageMode'),
         reason: '偏好必须真读 AppModel / 扩展所选配置的视图，不能写死。',
       );
       expect(
