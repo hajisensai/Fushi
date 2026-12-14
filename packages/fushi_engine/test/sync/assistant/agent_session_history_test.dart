@@ -232,7 +232,7 @@ class _Authority implements InterconnectGateAuthority {
       credentialFingerprint: 'fp-${peer ?? 'shared'}',
       password: peer ?? 'shared',
       sharedCredential: peer == null,
-      isPairedPeer: () async => peer != null,
+      pairedPeerIdentity: () async => peer,
     );
   }
 

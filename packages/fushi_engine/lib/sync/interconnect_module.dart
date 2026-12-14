@@ -758,16 +758,16 @@ class InterconnectCaller {
     required this.credentialFingerprint,
     required String password,
     required bool sharedCredential,
-    required Future<bool> Function() isPairedPeer,
+    required Future<String?> Function() pairedPeerIdentity,
   }) : _password = password,
        _sharedCredential = sharedCredential,
-       _isPairedPeer = isPairedPeer;
+       _pairedPeerIdentity = pairedPeerIdentity;
 
   InterconnectCaller._from(InterconnectCaller other)
     : credentialFingerprint = other.credentialFingerprint,
       _password = other._password,
       _sharedCredential = other._sharedCredential,
-      _isPairedPeer = other._isPairedPeer,
+      _pairedPeerIdentity = other._pairedPeerIdentity,
       _pairedPeer = other._pairedPeer;
 
   /// 凭据的指纹（sha256 hex）。派生凭据（流票等）据此记签发者，凭据被吊销即连带作废（BUG-4393）。
@@ -775,7 +775,9 @@ class InterconnectCaller {
 
   final String _password;
   final bool _sharedCredential;
-  final Future<bool> Function() _isPairedPeer;
+
+  /// 凭据是某台已配对设备自己的专属口令时回那台设备的稳定身份（配对记录的 peerId），否则 null。
+  final Future<String?> Function() _pairedPeerIdentity;
   Future<InterconnectPairedCaller?>? _pairedPeer;
 
   /// 第 1 层：这枚凭据所属设备的 token（配对表里的那一枚，据此比对是不是同一台 / 查设备名）。共享口令
@@ -790,8 +792,9 @@ class InterconnectCaller {
   Future<InterconnectPairedCaller?> asPairedPeer() =>
       _pairedPeer ??= _sharedCredential
       ? Future<InterconnectPairedCaller?>.value()
-      : _isPairedPeer().then(
-          (bool paired) => paired ? InterconnectPairedCaller._(this) : null,
+      : _pairedPeerIdentity().then(
+          (String? peerId) =>
+              peerId == null ? null : InterconnectPairedCaller._(this, peerId),
         );
 
   /// 请求体里的字段才决定要不要「已配对设备」的操作用：是就回它，不是就抛
@@ -803,19 +806,22 @@ class InterconnectCaller {
 
 /// 已配对设备（凭据是它自己的专属口令）。
 class InterconnectPairedCaller extends InterconnectCaller {
-  InterconnectPairedCaller._(super.other) : super._from();
+  InterconnectPairedCaller._(super.other, this.peerIdentity) : super._from();
 
   /// 这台设备的专属口令。
   String get peerToken => _password;
 
-  /// 这台设备的稳定身份键（口令的 sha256，即 [credentialFingerprint]）：记归属用，不落明文口令。
-  /// 注意：它是活凭据的确定性哈希，不要写进日志。
-  String get peerIdentity => credentialFingerprint;
+  /// 这台设备的稳定身份键：配对记录的 peerId（那台设备的同步设备 id）。重新配对同一台设备只轮换口令、
+  /// 不换它，所以记归属（种子租约、遥控权、推流会话、调试收件箱）一律用它——**不要**用
+  /// [credentialFingerprint]：那是口令的哈希，口令一轮换，按它记的归属就全部认不回来
+  /// （BUG-5589：重新配对后旧种子租约对本机全 404）。
+  final String peerIdentity;
 }
 
 /// host 主人标记过「我的设备」的已配对设备。
 final class InterconnectOwnerCaller extends InterconnectPairedCaller {
-  InterconnectOwnerCaller._(super.other) : super._();
+  InterconnectOwnerCaller._(InterconnectPairedCaller peer)
+    : super._(peer, peer.peerIdentity);
 }
 
 /// 票据凭证：[grant] 是校验器从票上取出的授权内容（只认它，不认 URL 里的别的东西）。

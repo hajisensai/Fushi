@@ -135,7 +135,7 @@ void main() {
       'Future<_CredentialOwner?> _identifyCredential(String password) async {',
     );
     expect(start, greaterThanOrEqualTo(0), reason: '_identifyCredential 丢失');
-    final int end = s.indexOf('Future<bool> _isPairedPeerToken(', start);
+    final int end = s.indexOf('Future<String?> _pairedPeerIdentity(', start);
     expect(end, greaterThan(start));
     final String body = compactCode(s.substring(start, end));
     expect(

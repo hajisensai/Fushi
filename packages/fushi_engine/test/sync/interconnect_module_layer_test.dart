@@ -249,7 +249,9 @@ class _FakeAuthority implements InterconnectGateAuthority {
       credentialFingerprint: 'fp-$password',
       password: password!,
       sharedCredential: password == 'shared',
-      isPairedPeer: () async => password == 'peer' || password == 'owner',
+      // 已配对设备的稳定身份是配对记录的 peerId，与口令（及其指纹）无关。
+      pairedPeerIdentity: () async =>
+          password == 'peer' || password == 'owner' ? 'id-$password' : null,
     );
   }
 
@@ -916,7 +918,7 @@ void main() {
       );
       expect(
         await serve(table, 'GET', '/api/g', credential: 'owner'),
-        '200 owner fp-owner the-host',
+        '200 owner id-owner the-host',
       );
       expect(seen, <String>[
         'resolve',
@@ -972,7 +974,7 @@ void main() {
       );
       expect(
         await serve(table, 'GET', '/api/p', credential: 'peer', tls: false),
-        '200 peer fp-peer',
+        '200 peer id-peer',
       );
     });
 
@@ -1866,7 +1868,7 @@ void main() {
           e.key: primitive.allMatches(e.value).length,
     };
     expect(callers('_identifyCredential('), <String, int>{'auth.part.dart': 2});
-    expect(callers('_isPairedPeerToken('), <String, int>{
+    expect(callers('_pairedPeerIdentity('), <String, int>{
       'auth.part.dart': 2,
       'plugin_relay.part.dart': 1,
     });
