@@ -2,7 +2,7 @@
 ///
 /// 词与查词数据（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）：新捐赠者默认开，按下「捐赠」即按页上的
 /// 文案同意；按旧文案捐过的人页上先出一张选择卡，选定之前不上传内容文件（[srsDonationIncludesContent]）。
-/// 收件人公钥还没提交（[kSrsDonationContentRecipient] 为 null）时整项显示「暂不可用」。
+/// 收件人不可用（[srsDonationContentRecipientProvider] 为 null，只有测试会这样覆盖）时整项显示「暂不可用」。
 /// 关掉这一项时立即删服务端上的内容文件（[deleteSrsDonationContent]），删成了才记成「不包含」；删失败开关保持开、
 /// 页上出失败说明与重试——偏好始终与服务端上有没有这份数据一致。
 ///
@@ -319,8 +319,9 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     });
     final AppModel app = ref.read(appProvider);
     final SrsDonationContentPlan? content = await _contentPlan();
-    // 只有网络这一步的失败归「捐赠失败」：偏好写入不在这个 try 里，没就绪就照常抛出去，
-    // 不被当成一次上传失败吞掉。
+    // 只有网络与服务端这一步的失败（[SrsDonationHttpException]，客户端把连不上 / 超时 / 非 2xx 都收成它）归
+    // 「捐赠失败」。导出与加密走原生内核（复习库、age 加密），原生库缺失或 ABI 不符照常抛出、不被当成一次上传
+    // 失败吞掉；偏好写入也不在这个 try 里。
     final SrsDonationStatus status;
     try {
       status = await runSrsDonation(
@@ -342,7 +343,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
           setState(() => _progress = sent / total);
         },
       );
-    } catch (e, stack) {
+    } on SrsDonationHttpException catch (e, stack) {
       ErrorLogService.instance.log('SrsDonationPage.donate', e, stack);
       if (!mounted) return;
       setState(() {
@@ -350,6 +351,10 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         _error = _errorText(e);
       });
       return;
+    } on Object {
+      // 别的失败原样抛出；只把按钮从「忙」放回来，页面不卡在进度上。
+      if (mounted) setState(() => _busy = _Busy.none);
+      rethrow;
     }
     await ref.read(srsDonationStatusProvider.notifier).set(status);
     await updateSrsDonationPrefs(ref, (SrsDonationPrefs p) => p.clearSnooze());
