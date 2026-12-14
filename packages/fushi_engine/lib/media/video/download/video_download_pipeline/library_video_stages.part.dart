@@ -443,15 +443,22 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
     }
   }
 
-  /// 把 [job] 滞留在原位的外挂件经后端改名搬到视频旁（[_strandedCompanionMoves]），
-  /// 与整理同一条 `backend.renameFile` 路径（种子继续做种）。返回搬动数。
+  /// 把 [job] 滞留在原位的外挂件搬到视频旁（[_strandedCompanionMoves]）。返回搬动数。
   ///
-  /// 幂等：后端里的文件已经叫目标名（上一轮改名成功、没来得及写库）就只补写文件行；
-  /// 文件既不在原名也不在目标名、视频已不在磁盘上、目标已被别的文件占用的，跳过并记
-  /// 日志。[checkpoint] 在持租约的调用方里每步核一次租约。
+  /// 怎么搬由种子此刻在不在后端决定，调用方先判好再交进来：
+  /// - [backend] 非 null：种子还在后端里（继续做种），与整理同一条 `backend.renameFile`
+  ///   路径，引擎自己改名。后端列不出文件表时 `listFiles` 按契约抛
+  ///   [TorrentBackendUnreachable]，整条任务这一轮不动（调用方记一条），不把「答不上来」
+  ///   当成每个文件都 `<missing>`。
+  /// - [backend] 为 null：种子已经不在后端里（做种已摘 / 后端确认没有这颗），没有引擎
+  ///   在读这些文件，直接在磁盘上改名。
+  ///
+  /// 幂等：文件已经在目标名上（上一轮改名成功、没来得及写库）就只补写文件行；文件既
+  /// 不在原名也不在目标名、视频已不在磁盘上、目标已被别的文件占用的，跳过并记日志。
+  /// [checkpoint] 在持租约的调用方里每步核一次租约。
   Future<int> _relocateStrandedCompanions(
     VideoDownloadJobRow job, {
-    required TorrentBackend backend,
+    required TorrentBackend? backend,
     required String torrentId,
     void Function()? checkpoint,
     List<String>? movedFrom,
@@ -466,8 +473,9 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
             if (row.backendFileIndex != null) row.backendFileIndex!: row,
         };
     final Map<int, String> backendNames = <int, String>{
-      for (final TorrentFileEntry file in await backend.listFiles(torrentId))
-        file.index: _portableRelative(file.name),
+      if (backend != null)
+        for (final TorrentFileEntry file in await backend.listFiles(torrentId))
+          file.index: _portableRelative(file.name),
     };
     checkpoint?.call();
     int moved = 0;
@@ -496,9 +504,24 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       final String finalPath = p.normalize(
         p.joinAll(<String>[root, ...move.targetRelativePath.split('/')]),
       );
-      final String? backendName = backendNames[move.backendFileIndex];
-      final bool alreadyRenamed = backendName == move.targetRelativePath;
-      if (!alreadyRenamed) {
+      final String originalPath = p.normalize(
+        p.joinAll(<String>[
+          root,
+          ..._portableRelative(move.originalRelativePath).split('/'),
+        ]),
+      );
+      if (backend == null) {
+        if (!await _moveCompanionOnDisk(
+          job,
+          move,
+          from: originalPath,
+          to: finalPath,
+        )) {
+          continue;
+        }
+      } else if (backendNames[move.backendFileIndex] !=
+          move.targetRelativePath) {
+        final String? backendName = backendNames[move.backendFileIndex];
         if (backendName != _portableRelative(move.originalRelativePath)) {
           engineLog.log(
             'VideoDownloadCompanions',
@@ -544,17 +567,55 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         ),
       );
       // 上一轮已改名、没来得及写库的也报：那一轮的通知同样没发出去。
-      movedFrom?.add(
-        p.normalize(
-          p.joinAll(<String>[
-            root,
-            ..._portableRelative(move.originalRelativePath).split('/'),
-          ]),
-        ),
-      );
+      movedFrom?.add(originalPath);
       moved++;
     }
     return moved;
+  }
+
+  /// 种子已不在后端时的搬法：在磁盘上把外挂件从 [from] 改名到 [to]（同一来源根下，
+  /// 不跨盘）。返回文件此刻是否已在 [to]（true = 调用方补写文件行）。
+  ///
+  /// [to] 已在、[from] 不在 = 上一轮已搬、没来得及写库，直接算成功；两处都在（目标被
+  /// 别的文件占着）、两处都不在、改名失败的，记日志返回 false。
+  Future<bool> _moveCompanionOnDisk(
+    VideoDownloadJobRow job,
+    VideoCompanionMove move, {
+    required String from,
+    required String to,
+  }) async {
+    final bool sourceExists = await File(from).exists();
+    final bool targetExists = await File(to).exists();
+    if (!sourceExists) {
+      if (targetExists) return true;
+      engineLog.log(
+        'VideoDownloadCompanions',
+        'Skip ${move.originalRelativePath} of job ${job.jobId}: it is no '
+            'longer on disk ($from)',
+      );
+      return false;
+    }
+    if (targetExists) {
+      engineLog.log(
+        'VideoDownloadCompanions',
+        'Skip ${move.originalRelativePath} of job ${job.jobId}: target '
+            'already exists ($to)',
+      );
+      return false;
+    }
+    try {
+      await Directory(p.dirname(to)).create(recursive: true);
+      await File(from).rename(to);
+    } on FileSystemException catch (error, stack) {
+      engineLog.log(
+        'VideoDownloadCompanions',
+        'Failed to move ${move.originalRelativePath} of job ${job.jobId} on '
+            'disk: $error',
+        stack,
+      );
+      return false;
+    }
+    return true;
   }
 
   /// 种子内相对路径统一成 `/` 分隔、去掉开头的分隔符。
@@ -1635,20 +1696,9 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       if (_strandedCompanionMoves(job, rows).isEmpty) return 0;
       final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
           .trim();
-      if (torrentId.isEmpty) {
-        engineLog.log(
-          'VideoDownloadCompanions',
-          'Skip job ${job.jobId}: stranded release companions but the '
-              'torrent is no longer attached to a backend',
-        );
-        return 0;
-      }
-      final VideoDownloadBackendBinding? binding = await _pipeline
-          ._resolveBackend(job);
-      VideoDownloadPipelineService._validateBackendBinding(job, binding);
       return await _relocateStrandedCompanions(
         job,
-        backend: binding!.backend,
+        backend: await _seedingBackendOf(job, torrentId),
         torrentId: torrentId,
         movedFrom: movedFrom,
       );
@@ -1661,6 +1711,25 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       );
       return 0;
     }
+  }
+
+  /// [job] 的种子此刻所在的后端；种子已经不在任何后端里（没有引擎在读它的文件）→ null。
+  ///
+  /// 「不在」只有两种确证：任务行上的种子身份已清（做种已摘，
+  /// [VideoDownloadPipelineService._releaseCompletedSeeds]），或任务自己绑定的那台后端
+  /// 连上了、明确答没有这颗（[findTorrentByHash]）。后端没配置 / 身份对不上 / 连不上都
+  /// 不是「不在」：照常抛（`_validateBackendBinding` / [TorrentBackendUnreachable]），
+  /// 调用方整条任务跳过——种子可能还在做种，不能绕过引擎在磁盘上动它的文件。
+  Future<TorrentBackend?> _seedingBackendOf(
+    VideoDownloadJobRow job,
+    String torrentId,
+  ) async {
+    if (torrentId.isEmpty) return null;
+    final VideoDownloadBackendBinding? binding = await _pipeline
+        ._resolveBackend(job);
+    VideoDownloadPipelineService._validateBackendBinding(job, binding);
+    final TorrentBackend backend = binding!.backend;
+    return await findTorrentByHash(backend, torrentId) == null ? null : backend;
   }
 
   @override

@@ -3375,8 +3375,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 幂等，可重复跑。返回本次搬动的文件数。
   ///
   /// 只看「整理已完成、没有 worker 会再改文件」的任务：已完成，或停在整理之后的
-  /// 阶段（字幕 / 入库 / 刮削，那些阶段不改名）。没有后端会话（种子已摘）、后端
-  /// 绑定对不上、视频已不在磁盘上的，跳过并记日志，不硬搬。
+  /// 阶段（字幕 / 入库 / 刮削，那些阶段不改名）。种子还在后端里的经引擎改名（做种
+  /// 不断）；种子已经不在后端里的（做种已摘 / 后端确认没有这颗）没有引擎在读文件，
+  /// 直接在磁盘上搬。后端绑定对不上、后端此刻答不上来（连不上 / 列不出文件表）的整条
+  /// 任务跳过并记一条日志，下次启动再来；视频已不在磁盘上的逐个跳过。
   Future<int> relocateStrandedReleaseCompanions() async {
     int moved = 0;
     final List<String> movedFrom = <String>[];
