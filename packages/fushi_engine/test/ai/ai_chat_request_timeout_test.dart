@@ -186,6 +186,67 @@ void main() {
     });
   });
 
+  test('构造时给的取消信号一完成：在途请求立刻 cancelled，之后的请求也不再发出', () {
+    fakeAsync((FakeAsync async) {
+      final List<http.Request> sent = <http.Request>[];
+      final Completer<void> cancel = Completer<void>();
+      final AiChatClient client = AiChatClient(
+        client: MockClient((http.Request request) async {
+          sent.add(request);
+          await Future<void>.delayed(const Duration(minutes: 9));
+          return _ok();
+        }),
+        rateLimiter: AiRateLimiter(),
+        cancelled: cancel.future,
+      );
+      Object? outcome;
+      client
+          .complete(provider: _provider, messages: _messages, maxTokens: 8192)
+          .then<void>(
+            (String value) {
+              outcome = value;
+            },
+            onError: (Object error) {
+              outcome = error;
+            },
+          );
+      async.elapse(const Duration(seconds: 5));
+      expect(outcome, isNull);
+      cancel.complete();
+      async.flushMicrotasks();
+      expect(
+        outcome,
+        isA<AiChatFailure>().having(
+          (AiChatFailure f) => f.message,
+          'message',
+          kAiCancelledCode,
+        ),
+      );
+      Object? later;
+      client
+          .complete(provider: _provider, messages: _messages)
+          .then<void>(
+            (String value) {
+              later = value;
+            },
+            onError: (Object error) {
+              later = error;
+            },
+          );
+      async.flushMicrotasks();
+      expect(
+        later,
+        isA<AiChatFailure>().having(
+          (AiChatFailure f) => f.message,
+          'message',
+          kAiCancelledCode,
+        ),
+      );
+      async.elapse(const Duration(minutes: 20));
+      expect(sent, hasLength(1));
+    });
+  });
+
   test('互联主机提供商：通道时限跟着输出上限走，close() 把取消传给通道', () {
     fakeAsync((FakeAsync async) {
       final _RecordingRelay relay = _RecordingRelay();

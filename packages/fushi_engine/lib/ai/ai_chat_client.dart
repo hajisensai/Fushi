@@ -311,6 +311,12 @@ bool aiFailureStopsBatch(String code) => switch (code) {
   _ => false,
 };
 
+/// 造一件可取消的工作要用的客户端：[cancelled] 原样交给 [AiChatClient.new]。
+/// 生产默认就是 `AiChatClient.new`；测试注入假上游时也必须把信号接上（见
+/// [AiChatClient] 的「取消」一节）。
+typedef AiCancellableClientFactory =
+    AiChatClient Function({Future<void>? cancelled});
+
 /// 按 [AiProviderConfig.protocol] 分派的调用客户端。
 ///
 /// [client] 可注入，测试用假客户端断言 wire 形状，不打真网。
@@ -320,6 +326,13 @@ bool aiFailureStopsBatch(String code) => switch (code) {
 /// 失败时抛最有信息量的真实错误（[_KeyRoundFailure.reported]）。例外是 [ping]（用户点「测试连接」）：它逐把真打，
 /// 冷却中的也打。健康记录存在 `healthStore`（默认全局 [aiKeyHealthStore]，app
 /// 装配成持久化实现）。
+///
+/// **取消**：一件可取消的工作（用户能点「取消 / 停止」、任务能被撤）给它自己的
+/// 客户端时把取消信号交给 [cancelled]——信号一完成客户端就 [close]，在途的请求
+/// 立刻以 [kAiCancelledCode] 收场。这是全仓唯一的「取消即放弃在途请求」接法：
+/// 一次请求的时限随输出上限伸缩（[aiChatRequestDeadline]，长的十几分钟），只在
+/// 请求之间轮询取消标志，点了取消就要等这么久。新的构造点要么接 [cancelled]，要么在
+/// `fushi/test/ai/ai_chat_client_cancel_binding_guard_test.dart` 里登记为不可取消。
 class AiChatClient {
   AiChatClient({
     http.Client? client,
@@ -327,12 +340,16 @@ class AiChatClient {
     DateTime Function()? clock,
     AiRateLimiter? rateLimiter,
     AiRelayTransport? relayTransport,
+    Future<void>? cancelled,
   }) : _client = client ?? createAppHttpIoClient(),
        _relayTransport = relayTransport,
        _ownsClient = client == null,
        _healthStore = healthStore,
        _clock = clock ?? DateTime.now,
-       _rateLimiter = rateLimiter ?? AiRateLimiter.shared;
+       _rateLimiter = rateLimiter ?? AiRateLimiter.shared {
+    // 信号只表示「不要了」，不带值、不该以错误完成。
+    if (cancelled != null) unawaited(cancelled.then<void>((void _) => close()));
+  }
 
   final http.Client _client;
   final bool _ownsClient;

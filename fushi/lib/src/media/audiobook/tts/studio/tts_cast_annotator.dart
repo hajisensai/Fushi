@@ -93,14 +93,9 @@ Future<TtsCast> annotateTtsCast({
           .toList()
         ..sort();
 
-  final AiChatClient client = AiChatClient();
+  final AiChatClient client = AiChatClient(cancelled: cancelled);
   bool isCancelled = false;
-  unawaited(
-    cancelled.then((_) {
-      isCancelled = true;
-      client.close();
-    }),
-  );
+  unawaited(cancelled.then<void>((void _) => isCancelled = true));
   Future<TtsCastReply> ask(String system, String user) async {
     try {
       final AiChatCompletion done = await client.completeWithUsage(
