@@ -10,12 +10,12 @@ Fushi 通过「互联」配对后，把这些活丢给它：
 | 漫画整卷 OCR | `/api/manga_ocr/*` | 客户端上传卷，服务端跑 ONNX 检测+识别，回传 mokuro |
 | 截屏识字 | `POST /api/ocr/screen[?region=x,y,w,h]`（能力位 `screenOcrV1`） | body 是一帧截图（JPEG / PNG / WebP），返回逐行文字、行框与逐字框（截图像素坐标）；整帧当文字图走 PP 行检测 + 逐行识别，常驻会话空闲 5 分钟释放。给 Steam Deck 游戏内识字等用，模型同上（`ocr models pull`） |
 | 字幕识别（ASR） | `/api/jobs`（kind=`asr`） | 客户端上传音轨或指定 host 视频，服务端转录成 SRT + token 时间轴 |
-| 代下载 | `/api/downloads` | 内置 libtorrent 引擎或外接 qBittorrent，落 `<data>/documents/downloads` 后自动入库。能力位 `kinds` = `video` / `novel` / `manga` / `audiobook`：非视频整包走引擎发现导入执行器按域入库（小说 EPUB / 文本转 EPUB、漫画 cbz/zip 图包、有声书正文+字幕+音频对齐）。**不收游戏**（服务端没有游戏库，投了 400）；小说包里的 **PDF** 不能导入（要 app 的 pdfrx 栅格化），任务以 `unsupportedOnThisHost` 挡下；cbr / cb7 / rar 需要服务端有 7-Zip（`FUSHI_7ZA` 或 PATH 上的 `7z` / `7za`），否则 `archiveToolMissing` |
-| 借出 BT 引擎 | `/api/torrent-engine` | 已配对设备把本机引擎当自己的**下载后端**用（app「下载后端 = 互联设备」）：任务、整理、入库都在对端，这里只跑 BT。只认已配对设备自己的凭据（共享 token 403）；远程只看得见、改得了经本路由加进来的种子（租约存 `<support>/torrent/peer_leases.json`，并进内置引擎的 resume 保留集合，重启不丢）；保存目录 / 移动目标只能落在本机下载根或 `torrent.peer_roots` 之下 |
+| 代下载 | `/api/downloads` | 内置 libtorrent 引擎或外接 qBittorrent，落 `<data>/documents/anime_downloads/content` 后自动入库。能力位 `kinds` = `video` / `novel` / `manga` / `audiobook`：非视频整包走引擎发现导入执行器按域入库（小说 EPUB / 文本转 EPUB、漫画 cbz/zip 图包、有声书正文+字幕+音频对齐）。**不收游戏**（服务端没有游戏库，投了 400）；小说包里的 **PDF** 不能导入（要 app 的 pdfrx 栅格化），任务以 `unsupportedOnThisHost` 挡下；cbr / cb7 / rar 需要服务端有 7-Zip（`FUSHI_7ZA` 或 PATH 上的 `7z` / `7za`），否则 `archiveToolMissing` |
+| 借出 BT 引擎 | `/api/torrent-engine` | 已配对设备把本机引擎当自己的**下载后端**用（app「下载后端 = 互联设备」）：任务、整理、入库都在对端，这里只跑 BT。只认已配对设备自己的凭据（共享 token 403）；远程只看得见、改得了经本路由加进来的种子（租约存 `<documents>/anime_downloads/peer_leases.json`，并进内置引擎的 resume 保留集合，重启不丢）；保存目录 / 移动目标只能落在本机下载根或 `torrent.peer_roots` 之下 |
 | 内容订阅 | `/api/subscriptions` | 订阅在 host 上创建、由 host 周期检查（用户添加的 BT 站 / Torznab）并投进自己的下载管线；客户端发现页可选「运行在 host」 |
 | 配置文件（Profile）寄存 | `/api/interconnect/profile`（GET / PUT，仅 TLS） | 设备「互联 → 上传配置」把配置方案推到服务端寄存，另一台设备「下载配置」拉走；服务端只寄存不应用。默认关（`profile_transfer`） |
 | 跟随已配对设备登录 Fushi 账户 | `/api/interconnect/leaderboard-link`（POST，仅 TLS） | 标为「我的设备」的已配对设备在本机没有账户时，跟随服务端当前 Profile 的排行榜账户自动登录（服务端代绑对端公钥）。总闸 `leaderboard_link` 默认开，但配对从不自动标「我的设备」，要管理员手动标 |
-| WebUI / admin API | `http(s)://<host>:38780/` | 状态、配对 PIN、库根管理、上传、任务、下载、模型、设置、日志 |
+| WebUI / admin API | `http(s)://<host>:38780/` | 状态、配对 PIN、库内容（设备推送 / 扫描根 / 代下载的全部条目）与库根管理、上传、任务、下载、模型、设置、日志 |
 
 设计文档：[`docs/specs/2026-09-08-fushi-server-headless-design.md`](../../docs/specs/2026-09-08-fushi-server-headless-design.md)。
 
@@ -218,11 +218,13 @@ trusted_proxies: []           # 可信反代地址（IP / CIDR，如 - "127.0.0.
 p2p: false                    # 允许经 iroh P2P 隧道远程连接（无公网 IP 时用；会连 iroh 公共中继与发现服务）。需随包 libfushi_p2p（bin/../lib/ 或 FUSHI_P2P_LIB）
 p2p_relays: []                # 自建 iroh-relay 地址；空 = iroh 公共中继
 torrent:
-  engine: "auto"              # auto | embedded | qbittorrent
+  engine: "auto"              # auto | embedded | qbittorrent（显式选的不可用就不起下载后端，不会换用另一个；只有 auto 在内置库缺失时退到 qBittorrent）
   # library: "/opt/fushi_server/lib/libfushi_torrent_ffi.so"   # 缺省找 bundle/lib，再找系统路径
   listen: "0.0.0.0:6881,[::]:6881"
   # peer_roots:                 # 借出引擎时除下载根外允许落盘的目录（绝对路径；典型是挂载进来的 app 媒体库共享）
   #   - "/mnt/pc-video"
+  tracker_subscription: true    # 新下载自动追加订阅的公共 Tracker 列表（内置引擎与 qBittorrent 都用；开着时会联网拉取列表，与 app 默认一致）；false = 不拉
+  tracker_subscription_url: "https://cf.trackerslist.com/best.txt"   # Tracker 订阅地址（http/https）
 qbittorrent:                  # engine=qbittorrent 或 auto 无内置库时用
   url: "http://127.0.0.1:8080"
   username: "admin"
@@ -243,6 +245,11 @@ ai:                           # 「AI 下视频」助手会话、补字幕前候
   #   kind: "searxng"         # searxng / brave
   #   endpoint: "https://searx.example.org"  # searxng 实例根地址，实例需在 settings.yml 打开 json 格式
   #   api_key: ""             # brave 的 X-Subscription-Token
+backup:                       # 自动整机备份（见下文「备份与还原」）；不写这一段 = 下面的默认值
+  interval: "daily"           # off | daily | every3Days | weekly
+  time: "04:00"               # 服务端本地时间；停机错过了，下次启动补跑
+  documents: false            # 自动备份带不带 documents/（书 / 封面 / 有声书 / 下载）
+  max_total_gb: 5             # 自动备份总大小上限（0 = 不限）；最新一份总是留着
 srs:                          # Fushi 复习（见下文「Fushi 复习」）；profiles 为空 = 关闭（默认）
   profiles: []                # 提供哪几份配置文件（uid；每门语言一份）。WebUI「复习」页从同步目录里勾选
   default_profile: ""         # 默认那份；空 = 列表第一份
@@ -295,7 +302,10 @@ fushi_server admin reset-tls           重签 TLS 证书（须先停服；旧版
 fushi_server models status | pull <lang|ocr>   模型状态 / 拉取
 fushi_server transcribe <media> --lang ja [--cpu]   本地跑一次 ASR（调试）
 fushi_server backup create -o <file> [--no-documents]   整机备份（服务停着时；在跑时用 ctl backup create）
-fushi_server backup restore <file> --yes [--no-config]  从备份还原（须先停服）
+fushi_server backup restore <file> --yes [--no-config] [--source-data-dir <dir>]  从备份还原（须先停服）
+fushi_server backup status                              自动备份计划、上次结果、<data>/backups/ 里的备份
+fushi_server backup run [--if-due]                      立即写一份自动备份并修剪（--if-due：没到期 / 没变化就不写，给 cron 用）
+fushi_server backup settings [--interval …] [--time HH:MM] [--[no-]auto-documents] [--max-gb N]   看 / 改自动备份计划（须先停服）
 ```
 
 所有子命令接受 `--config <path>`（默认当前目录 `fushi_server.yaml`）和 `--verbose`。
@@ -304,18 +314,68 @@ fushi_server backup restore <file> --yes [--no-config]  从备份还原（须先
 
 备份的是这台服务端自己（换机 / 重装 / 回滚用），一个 zip：数据库的一致快照（`VACUUM INTO`，
 serve 在跑也安全）、复习库 `srs.db` 的一致快照（有才带）、配置文件、数据目录里其余文件（互联身份与 TLS 证书、配对、词典、任务、寄存的
-配置方案……）。不进包：`tmp/`、`logs/`、`backups/`、锁文件。`documents/`（书 / 封面 / 有声书 /
-下载）默认带上，`--no-documents` 只留设置与状态——还原后库里的条目会指向缺失文件，要重新扫描 /
-下载。**备份里有 `admin_token`、qBittorrent 密码、AI key 等凭据，要当密钥保管。**
+配置方案……）。不进包：`tmp/`、`cache/`、`logs/`、`backups/`、锁文件。`documents/`（书 / 封面 / 有声书 /
+下载）默认带上，`--no-documents` 只留设置与状态（`documents/` 下的词典、手动添加的 .torrent、续传
+数据照样带上）——还原后库里的条目会指向缺失文件，要重新扫描 / 下载。**备份里有 `admin_token`、
+qBittorrent 密码、AI key 等凭据，要当密钥保管。**
+
+包格式 3（数据库 schema 183 起）：库里的文件引用是逻辑路径（根 + 相对路径），还原到另一个 `data_dir`
+不用改写；manifest 记下备份那台机器的绝对 `data_dir`。还原到另一个 `data_dir` 时只改两类仍存绝对路径
+的东西：落在数据目录里的来源根（服务端自己的下载来源），和内置引擎续传文件（`.resume`）里的保存路径——
+都按相对位置换到本机。旧版写的格式 2 包照样能还原：按包里配置记的源 `data_dir` 先把库升上来，旧布局的
+目录在下次启动时搬到新布局；包里没有配置、或配置里的 `data_dir` 是相对路径时认不出源路径，拒绝还原，
+用 `--source-data-dir <备份那台机器上 data_dir 的绝对路径>` 指定（原地还原就填本机的 data_dir）。
+
+**数据目录布局（schema 183 起与桌面 / 移动端 app 相同）**：词典在 `documents/dictionaryResources/`、
+下载在 `documents/anime_downloads/content/`、续传在 `documents/anime_downloads/resume/`、手动 .torrent 在
+`documents/manual_torrents/`、互联身份与 WebDAV 根（`sync-data/`、`sync-tls/`）直接在 `support/` 下、本地
+音频库在 `support/local_audio/`、可重建缓存在 `cache/`。旧版的 `interconnect/`、`support/dictionaries/`、
+`support/manual_torrents/`、`support/torrent/`、`documents/downloads/` 在升级后第一次启动时自动搬过来（同盘改名，
+不复制），内置引擎续传文件里的保存路径同时改到新位置；新位置上已有同名的不同文件时拒绝启动并在日志里写明
+两边路径，手工处理后重启即可。**单独把 `documents/downloads` 挂成卷的部署要把挂载点改成
+`documents/anime_downloads/content`。** **用过外接 qBittorrent 的部署**：qBittorrent 自己记着每个种子的
+保存路径，服务端改不了它；只要旧版的下载任务 / 远程引擎记录表明 `documents/downloads` 里有交给 qBittorrent
+的种子、且那里还有文件，升级后的第一次启动就拒绝搬并写明两边路径（按旧版实际用过的后端判，与这次
+`torrent.engine` 解析成哪个无关：`auto` 下旧版缺内置库用的是 qBittorrent、新版带上了内置库，照样拦）——
+先在 qBittorrent 里把这些种子「设置保存位置」到 `documents/anime_downloads/content`（连文件一起移；
+qBittorrent 里已经没有的就直接把文件移走），再重启。
 
 - 服务停着：`fushi_server backup create -o /backup/fushi.zip`。
 - 服务在跑：`fushi_server ctl backup create [--no-documents]` 在后台生成到 `<data>/backups/`，
   `ctl backup ls` 看进度，下载走 `GET /api/admin/backups/<name>`（admin_token 鉴权），
-  `ctl backup rm <name>` 删除。
+  `ctl backup rm <name>` 删除。`ctl backup run` 立即跑一次自动备份，`ctl backup schedule` 看计划与状态，
+  `ctl backup schedule '{"interval":"weekly","time":"03:30"}'` 改计划（也可在 WebUI「备份」页改）。
 - 还原（先停服）：`fushi_server backup restore fushi.zip --yes`。当前数据目录的内容整体挪到
   `<data_dir>.pre-restore-<时间>/`、配置存成 `<配置>.pre-restore-<时间>`，都不删除；包里配置的
   `data_dir` 换成本机这份。`--no-config` 只还原数据。比本版本新的数据库 schema 拒绝还原（先升级）。
-  中途失败会把原数据挪回去。
+  中途失败会把原数据挪回去。不在包里的几样留在现场：`<data>/backups/` 留在原处，还原之后所有备份照样都在；
+  已配对设备复制来的备份（`interconnect/sync-data/fushi-data/__backups__/`）随新数据留在原位置；包不含
+  `documents/`（自动 / 更新前备份默认如此）时，现有的 `documents/`（书 / 封面 / 有声书 / 下载）原地不动、
+  不挪进 pre-restore 目录。
+
+**自动备份**（默认开）：`serve` 在跑时按 `backup:` 段的计划（默认每天 04:00，服务端本地时间）在
+`<data>/backups/` 写 `fushi_server-auto-<时间>.zip`（设置 + 数据，默认不带 `documents/`）。停机错过了时刻，
+下次启动约 30 秒后补跑；与上次成功那份相比库文件与数据目录清单都没变（大小 + 修改时间）就跳过；复习库正在
+换代迁移时跳过、15 分钟后再查。保留与 app 的定时还原点相同：48 小时内全留，之后 7 天每天、4 周每周、3 个月
+每月各留一份，超过 `max_total_gb` 从最旧的删起，最新一份始终留。**手动备份（`fushi_server-backup-*`）与
+更新前备份从不被它删除。** 状态（上次成功 / 失败 / 跳过原因 / 在跑）在 `<data>/backups/auto_backup_status.json`，
+WebUI「备份」页、`ctl backup schedule`、`fushi_server backup status` 都能看。写到一半进程被杀，下次启动记成
+「中断」、删掉半截文件，这一时段不再重跑。同一时刻只跑一份备份（手动 / 自动 / 更新前共用）。
+
+**写之前查空间**：每份备份（手动 / 自动 / 更新前 / 离线 `backup create`）动笔之前先估这次要写多少（要进包的文件
+按不压缩算、库的临时快照另算在 `tmp/` 那个卷上，外加 64 MiB 余量），比 `backups/` 所在卷的可用空间（按卷合计）大就不开始：
+自动备份记失败 `not_enough_space`（状态 / 日志 / WebUI 都能看），WebUI「立即备份」「立即跑」与 admin API 回 **507**，
+更新前备份跳过、更新照样进行，离线 `backup create` 报错退出。估算本身失败（数据目录里有读不了的子目录）回 500 +
+`preflight_failed`。查不到可用空间时照常写。环境变量 `FUSHI_SERVER_FREE_BYTES_OVERRIDE=<字节数>` **只给测试 / 手工验证用**：
+把所有卷的可用空间报成这个数（启动打警告、每次备份的日志里写明），别在正式部署里设。
+
+**远程更新前备份**：互联远程更新把新版换进安装目录之前，先写一份 `fushi_server-pre_update-<时间>.zip`
+（设置 + 数据，不带 `documents/`，留最新 3 份）。写失败只记进状态与日志，更新照样进行。新版首次启动会把数据库
+迁移到新 schema；想回到旧版：停服 → 用**现在这版**程序
+`fushi_server backup restore <data>/backups/fushi_server-pre_update-<时间>.zip --yes`（还原完先别启动；新版能读
+旧版的包，还原时 `backups/`、设备备份、`documents/` 都留在原处）→ 装回旧版发布包 → 启动。顺序别反过来：
+第 4B 期之前的旧程序还原时会把 `backups/` 与 `documents/` 一起挪进 `<data_dir>.pre-restore-<时间>/`。
+（数据库另有更新前还原点 `support/restore_points/`，只含 `fushi.db`；整机回滚用这份 zip。）
 
 ### `ctl`：操作正在运行的 serve
 
@@ -327,6 +387,7 @@ fushi_server ctl status | logs | p2p
 fushi_server ctl pairing [ls] | revoke <peerId> | owner <peerId> on|off   已配对设备 / 标记「我的设备」
 fushi_server ctl pairing link                                         出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
 fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
+fushi_server ctl lib contents [ls] | contents rm book|video <id>   服务端提供给配对设备的全部内容与来源；只能删设备推送的
 fushi_server ctl scan [--prune|--no-prune]                             后台扫描，回包带 taskId
 fushi_server ctl tasks [ls] | get <taskId>                            后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态与终态；只在进程内，重启后清空
   终态口径（四个动作同一张表，按结果对象判、不只看有没有抛）：被取消 → failed `cancelled`；有出错 / 被跳过没真正跑、
@@ -441,6 +502,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 | `GET pairing` / `DELETE pairing/peers/<id>` | 待输入 PIN + 已配对列表（每台带 `deviceKeyVerified` / `ownerDevice`，另有 `leaderboardLink` 开关状态）/ 吊销（同时清掉「我的设备」标记与设备钥匙指纹） |
 | `PUT pairing/peers/<id>/owner {owner}` | 标记 / 取消「我的设备」；配对时没证明设备钥匙的 peer 回 409 `device_key_unverified`，不存在的 peer 404 |
 | `GET|POST libraries` / `DELETE libraries/<id>` / `POST scan` | 库根管理（写回 yaml）/ 触发扫描（单飞） |
+| `GET library/contents` / `DELETE library/contents/books/<id>` / `DELETE library/contents/videos/<id>` | 库内容（WebUI「库 → 内容」）：服务端提供给配对设备的全部书 / 漫画 / PDF / 字幕书 / 视频，每条带 `source`（`root` 扫描根 + `libraryId` / `downloads` 代下载 / `removedRoot` 已移出配置的库根 / `device` 设备推送或 `import` 命令导入）、格式、进度、`deletable`。删除只收 `device` 来源（其余回 409 `not_device_content`：删了下次扫描会按源文件建回来），与 app 里「同时从 host 删除」同一份实现，写同步删除墓碑，其它已配对设备下次同步也会删除 |
 | `GET jobs` / `DELETE jobs/<id>` | 互联任务（ASR 等） |
 | `GET|POST downloads` / `POST downloads/<id>/cancel|retry` / `DELETE downloads/<id>` | 代下载 |
 | `GET|POST subscriptions` / `POST subscriptions/check` / `POST subscriptions/<id>/enable|check` / `DELETE subscriptions/<id>` | 内容订阅（WebUI 只按搜索词建；客户端发现页建的带完整作品身份） |
@@ -482,7 +544,7 @@ client 首次连接的 TOFU，其它主机名 / 端口的坏证书照样拒绝�
 
 手机「设置 → 下载 → 下载执行设备」选了这台服务端后，首页「AI 下视频」的整场对话都在服务端跑：
 一句话交给**服务端自己配的** AI（`ai:` 段）解析，搜作品走服务端的资料源（同刮削：TMDB 需要 `tmdb_api_key`），
-搜资源走服务端的索引器（内置 + Torznab），选定后直接进服务端下载管线（`<data>/documents/downloads`）或建订阅。
+搜资源走服务端的索引器（内置 + Torznab），选定后直接进服务端下载管线（`<data>/documents/anime_downloads/content`）或建订阅。
 手机只收与语言无关的快照、按自己的语言渲染，并按手机的界面语言写 AI 提示词。
 
 - 没有 `ai:` 段或没配全（缺 key / 模型）时，能力位报 `no_provider`，手机据此提示去服务端配置；**不发任何 AI 请求**。
@@ -547,16 +609,19 @@ NFO sidecar，随后自动补刮一轮（`scan_scrape`，默认开）。补刮�
 ### 扫描对账（`scan_prune`）
 
 文件被删掉的视频条目会在扫描后回收（行 + 刮削资料 + 封面；不删任何用户文件、不写跨设备删除墓碑）。
-护栏：库根不存在、库根下一个视频都没有（空挂载点）、失效占比超过一半且多于 10 条时拒绝；失效文件所在
+「哪个文件属于哪个条目」记在来源成员表 `source_entries`（每个成员文件一行，多集合集的各集共享同一条目），
+扫描收尾整份对齐并标出缺失。判失效按库行：一行的**全部**成员（主文件加合集里每一集）都在本库根下且磁盘上
+都不存在才回收——合集少了几集不动整行，全部集都没了才连行回收（以前的版本永不回收合集行）；有一集在库根外
+（m3u 引用的外部路径、网络地址）就整行保留。护栏：库根不存在、库根下一个视频都没有（空挂载点）、失效占比超过一半且多于 10 条时拒绝；失效文件所在
 目录只剩空壳或读不出来（子挂载点掉线）时这些行保留。拦下的原因在状态页可见。库根列表的「移除并清理」
 是显式操作，越过这些推测性护栏；清理没做成（刮削资料清理在跑等）时返回 409、库根保留。
 
 书 / 漫画根同样对账（同一套护栏，`library_prune_guard.dart`）：源 EPUB / `.mokuro` 卷 / 页图卷目录
 被删掉后回收那本书（行 + 导入时拷进 `fushi_books/` 的正文副本；不删源文件、不写备份 / 跨设备墓碑，源文件
-放回来下次扫描照常再导入）。因为这类导入把正文拷进数据目录、行里记不住源文件，服务端扫描时额外在
-`preferences` 表 `media_source_scan_index_<来源 id>` 里记「源相对路径 → 书 uid」，并给书行写上
-`sourceId`（每个书 / 漫画根登记一行 `media_sources`，与 app 来源库同构）；已认领的源重扫时不再重复
-解压导入。判据只认**本服务端扫描认领过**的书：
+放回来下次扫描照常再导入）。因为这类导入把正文拷进数据目录、行里记不住源文件，服务端扫描时在来源成员表
+`source_entries` 里记「源相对路径 → 书 uid」（每个书 / 漫画根登记一行 `media_sources`，与 app 来源库
+同构；来源删除时成员行随外键级联清掉），并给书行写上 `sourceId`；已认领的源重扫时不再重复解压导入。
+每轮扫描收尾把这轮没见到的成员标成缺失，对账只回收标了缺失的那些。判据只认**本服务端扫描认领过**的书：
 
 - 旧版服务端扫描进来的存量书（没记来源）在下次扫描撞上同名时回填：EPUB 要求标题身份相同且行里记的
   源文件名一致，漫画卷按标题 + 格式认；属于别的库根的书绝不抢。
@@ -642,7 +707,7 @@ host 开关三道门；开关关着回 403，能力位 `liveLibrary.profileTrans
 
 没装 Anki 的手机也能把卡送进 Anki：手机把 Fushi 的同步后端设为本服务端（互联），制卡时
 Anki 不可达 / 开了「批量制卡」的卡进待发队列，同步时经互联写进本机
-`<data>/interconnect/sync-data/fushi-data/__pending_mines__/`。本服务端当「落地设备」：
+`<data>/support/sync-data/fushi-data/__pending_mines__/`。本服务端当「落地设备」：
 收下这些卡，用 WebUI 里配的牌组 / 笔记类型 / 字段映射渲染，写进本地 Anki 牌组集合，
 再同步到 **自建 Anki 同步服务器** 或 **AnkiWeb**；落完写回执，手机下次同步出队。
 
@@ -739,9 +804,9 @@ helper，或者提供了复习库时接线：落到上面「Anki 落地」的同
 
 - 不做游戏串流：`/api/game-stream/*` 恒回 `501 {"error":"unsupported","feature":"gameStream"}`，`/api/capabilities` 报 `gameStream: false`。
 - 不做浸入式制卡（`mineImmersion` 回错误）与「在 Anki 里打开」/ 笔记类型编辑 / 媒体去重；查词结果不带词条发音（`lookupAudio` 恒空）。
-- 不做查词发音：本地音频库（`/api/library/localaudio`）同词典包一样只做存储中转——客户端推上来的库落 `<data_dir>/support/local_audio_<n>.db`、登记进 `preferences` 表的 `local_audio_dbs`（与 app 同键同形），其它客户端可列出 / 拉取 / 删除；服务端自己不播发音。
+- 不做查词发音：本地音频库（`/api/library/localaudio`）同词典包一样只做存储中转——客户端推上来的库落 `<data_dir>/support/local_audio/local_audio_<n>.db`、登记进 `preferences` 表的 `local_audio_dbs`（与 app 同键同形），其它客户端可列出 / 拉取 / 删除；服务端自己不播发音。
 - 不做发现页 UI：host 的订阅由客户端发现页（带作品身份）或 WebUI（只按搜索词）创建；host 自己搜用户添加的 BT 站与 Torznab（Fushi 不内置任何 BT 站；BT 站与 Torznab indexer 读同一张 `preferences` 表的 `resource_bt_sites` / `video_resource_torznab_config`，与 app 同一编码；旧的内置源停用清单键已冻结、不再读写；在 WebUI「订阅」页的「资源索引器」卡片编辑，保存即生效；不能经互联「配置文件」设——Torznab 配置含 API key，出境时按凭据剔除，服务端寄存的配置文件也不应用到自己身上）。
-- 漫画根只认 `.mokuro` 卷与纯页图目录：cbz / cbr / cb7 / pdf 暂不扫描（压缩包导入器还在 app 侧、rar 需外部 7-Zip），这类文件仍走客户端导入。
+- 漫画根不扫 PDF（服务端没有 PDF 栅格化），这类漫画仍走客户端导入；`.mokuro` 卷、单文件卷（cbz / zip / cbr / rar / cb7）与纯页图目录都扫，cbr / rar / cb7 需要服务端有 7-Zip（`FUSHI_7ZA` 或 PATH 上的 `7z` / `7za`）。
 - 书 / 漫画根的对账只认本服务端扫描认领过的书：客户端上传 / 手动导入的同名书、以及升级前源文件就已删掉的存量书，不会因源文件消失被回收（见「扫描对账」）。
 
 ## 开发

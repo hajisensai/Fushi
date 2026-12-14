@@ -97,7 +97,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(file),
-        videoPath: Value<String>('/anime/Show/$file'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/anime/Show/$file'),
+        ),
       ),
     );
     await db.addToCollection(collectionId, MediaKind.video, uid);
@@ -276,7 +278,7 @@ void main() {
           bookKey: title,
           title: title,
           epubPath: '/b/$title',
-          extractDir: '/b/$title',
+          extractDir: rootRegistry.toStored('/b/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -294,7 +296,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt_v1',
         title: '物語 1（有声书）',
-        srtPath: '/s/1.srt',
+        srtPath: rootRegistry.toStored('/s/1.srt'),
         importedAt: 1000,
         bookKey: const Value<String>('物語 1'),
       ),

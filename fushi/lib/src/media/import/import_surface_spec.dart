@@ -6,10 +6,11 @@
 /// - 方式按规范顺序声明（主方式 → 导入文件夹 → 其他 → 网络共享），组件不再重排
 ///   （IM1：旧快速导入区把次按钮重排成 [last, ...middle]，书的顺序被排反）；
 /// - 格式从导入器真认的扩展名集合派生（[importFormatLabels]），网络说明从
-///   [importNetworkTransports] 派生（IM10：副标题与真实传输不符）。
+///   [SourceLibraryKind.networkTransports] 派生（IM10：副标题与真实传输不符）。
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart'
     show FileDropCallback;
@@ -313,18 +314,6 @@ class ImportSurfaceSpec {
   int get sourceEntranceIndex => methods.length + 2;
 }
 
-/// 本域网络来源可选的传输（唯一真相源，`_NetworkSourceFormDialog` 的协议分段
-/// 与「网络共享」说明都从这里派生，IM10）：
-/// - 书 / 漫画：SFTP / FTP / WebDAV / AList（远端文件下载后导入）；
-/// - 视频 / 音乐：SFTP / WebDAV / AList（原地流播 / 按区间读标签；FTP 读不了区间，
-///   扫描器会拒）；
-/// - 游戏：没有网络来源（exe 要在本机拉起）。
-List<String> importNetworkTransports(String mediaKind) => switch (mediaKind) {
-  'game' => const <String>[],
-  'video' || 'music' => const <String>['sftp', 'webdav', 'alist'],
-  _ => const <String>['sftp', 'ftp', 'webdav', 'alist'],
-};
-
 /// 传输 id 的显示名（协议名不翻译）。
 String importNetworkTransportLabel(String transport) => switch (transport) {
   'sftp' => 'SFTP',
@@ -334,8 +323,8 @@ String importNetworkTransportLabel(String transport) => switch (transport) {
 };
 
 /// 「网络共享」块 / 「添加来源 › 网络」的说明：按本域真实传输派生，
-/// 如 `SFTP · WebDAV · AList`。
-String importNetworkTransportsSummary(String mediaKind) =>
-    importNetworkTransports(
-      mediaKind,
-    ).map(importNetworkTransportLabel).join(' · ');
+/// 如 `SFTP · WebDAV · AList`。本域网络来源可选的传输取自种类登记
+/// [SourceLibraryKind.networkTransports]（唯一真相源；`_NetworkSourceFormDialog` 的协议
+/// 分段、「网络共享」说明与扫描器的传输校验都从它派生，IM10）。
+String importNetworkTransportsSummary(SourceLibraryKind kind) =>
+    kind.networkTransports.map(importNetworkTransportLabel).join(' · ');

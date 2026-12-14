@@ -6,8 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show calcPopupPosition, choosePopupAnchorRect;
-import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 void main() {
   group('dispatchMangaSelection', () {
@@ -174,11 +175,7 @@ void main() {
         ],
       );
 
-      final String? resolved = MangaFushiPage.resolveMangaPageImage(
-        payload,
-        root.path,
-        1,
-      );
+      final String? resolved = resolveMangaPageImage(payload, root.path, 1);
 
       expect(resolved, isNotNull);
       expect(File(resolved!).readAsBytesSync(), <int>[2]);
@@ -186,10 +183,7 @@ void main() {
         File(resolved).readAsBytesSync(),
         isNot(spreadFirst.readAsBytesSync()),
       );
-      expect(
-        MangaFushiPage.resolveMangaPageImage(payload, root.path, 2),
-        isNull,
-      );
+      expect(resolveMangaPageImage(payload, root.path, 2), isNull);
     });
   });
 
@@ -334,11 +328,11 @@ void main() {
   // 防串框契约——漫画页与 EPUB 阅读器各自恰好一个 onTextSelected 注册点。
   group('选词路径收敛不变式（ERRATA H2/C1）', () {
     test('漫画页恰好注册一个 onTextSelected JS handler', () {
-      final File page = File(
+      // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮）；页面库与它合起来恰好一处。
+      final String src = <String>[
         'lib/src/media/manga/reader/manga_fushi_page.dart',
-      );
-      expect(page.existsSync(), isTrue);
-      final String src = page.readAsStringSync();
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+      ].map((String path) => File(path).readAsStringSync()).join('\n');
       final int handlerCount = "handlerName: 'onTextSelected'"
           .allMatches(src)
           .length;
@@ -352,18 +346,27 @@ void main() {
     });
 
     test('漫画页绝不再挂第二个 pointerup JS 监听', () {
-      final File page = File(
+      final String src = <String>[
         'lib/src/media/manga/reader/manga_fushi_page.dart',
-      );
-      final String src = page.readAsStringSync();
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
+      ].map((String path) => File(path).readAsStringSync()).join('\n');
       // 全工程唯一的 pointerup 选词监听内嵌在 manga_overlay_html（mangaWindowDocument）。
       expect(src.contains("addEventListener('pointerup'"), isFalse);
       expect(src.contains('addEventListener("pointerup"'), isFalse);
     });
 
     test('漫画页按本次 OCR 命中的书写方向驱动根弹窗布局', () {
-      final String src = File(
+      final String page = File(
         'lib/src/media/manga/reader/manga_fushi_page.dart',
+      ).readAsStringSync();
+      expect(
+        page.contains(
+          'bool get popupVerticalWriting => _lookup.popupVerticalWriting;',
+        ),
+        isTrue,
+      );
+      final String src = File(
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync();
       expect(
         src.contains('bool get popupVerticalWriting => _popupVerticalWriting;'),
@@ -378,13 +381,13 @@ void main() {
 
     test('制卡只在旧 payload 回退当前 spread，新 payload 使用精确命中页', () {
       final String src = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart',
       ).readAsStringSync();
       expect(src.contains('selectPageForMining: _selectPageForMining'), isTrue);
       expect(
         src.contains(
           '_miningPageIndex == null\n'
-          '          ? _currentPageImagePath\n'
+          '          ? _host.lookupHostCurrentPageImagePath\n'
           '          : _miningPageImagePath',
         ),
         isTrue,

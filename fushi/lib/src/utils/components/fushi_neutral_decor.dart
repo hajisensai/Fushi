@@ -81,6 +81,20 @@ Color fushiAccentForeground(BuildContext context) {
   );
 }
 
+/// 小号不可交互标签（与 [fushiNeutralTagColors] 配套）的圆角：Apple 胶囊（与
+/// FushiTag 同口径），M3E 小件圆角 8（corner-small）。
+BorderRadius fushiNeutralTagRadius(BuildContext context) =>
+    BorderRadius.circular(isGlassDesign(context) ? 999 : 8);
+
+/// 拖放落点悬停时的罩色（书架 / 合集等拖放落点同一口径）：MD3 是 [accent] 12%
+/// 状态层；Apple 是中性 systemFill 灰罩（强调色描边由调用方画）；墨水屏不罩
+/// （半透明在墨水屏上合成抖动灰，只留描边 + 图标）。
+Color? fushiDropHoverFill(BuildContext context, Color accent) {
+  if (isEinkTheme(context)) return null;
+  if (isGlassDesign(context)) return appleColorsOf(context).fill;
+  return accent.withValues(alpha: 0.12);
+}
+
 /// 状态语义。
 enum FushiStatusTone { success, warning, error }
 

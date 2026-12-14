@@ -93,21 +93,15 @@ void main() {
       );
     });
 
-    test('Anthropic / Gemini 载荷从不带这个字段 → 不收', () {
-      for (final AiWireProtocol protocol in <AiWireProtocol>[
-        AiWireProtocol.anthropicMessages,
-        AiWireProtocol.geminiGenerateContent,
-      ]) {
-        expect(
-          aiModelAcceptsReasoningEffort(
-            protocol: protocol,
-            baseUrl: Uri.parse('https://api.anthropic.com'),
-            model: 'claude-sonnet-5',
-          ),
-          isFalse,
-          reason: protocol.name,
-        );
-      }
+    test('Gemini 载荷从不带这个字段 → 不收', () {
+      expect(
+        aiModelAcceptsReasoningEffort(
+          protocol: AiWireProtocol.geminiGenerateContent,
+          baseUrl: Uri.parse('https://generativelanguage.googleapis.com'),
+          model: 'gemini-3-pro',
+        ),
+        isFalse,
+      );
     });
 
     test('effectiveAiReasoningEffort：不收时归 none，收时原样', () {

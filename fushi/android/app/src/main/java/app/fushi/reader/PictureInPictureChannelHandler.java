@@ -20,9 +20,7 @@ import androidx.core.content.ContextCompat;
 
 import java.util.Collections;
 
-import app.fushi.reader.constants.ChannelNames;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -112,11 +110,10 @@ public final class PictureInPictureChannelHandler {
         this.activity = activity;
     }
 
-    public void register(@NonNull FlutterEngine engine) {
-        final MethodChannel created = new MethodChannel(
-                engine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.PICTURE_IN_PICTURE);
-        created.setMethodCallHandler((call, result) -> {
+    /** 拿到生成代码（FushiEngineChannels）按清单名建好的通道，交回它的 handler。 */
+    @NonNull
+    public MethodChannel.MethodCallHandler attach(@NonNull MethodChannel created) {
+        final MethodChannel.MethodCallHandler handler = (call, result) -> {
             switch (call.method) {
                 case METHOD_IS_SUPPORTED:
                     result.success(isSupported());
@@ -140,9 +137,10 @@ public final class PictureInPictureChannelHandler {
                 default:
                     result.notImplemented();
             }
-        });
+        };
         channel = created;
         registerActionReceiver();
+        return handler;
     }
 
     /**

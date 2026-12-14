@@ -269,9 +269,10 @@ void main() {
       expect(back.annotatedSections, <int>{0});
       expect((await store.load('book-b')).isEmpty, isTrue);
       expect(
-        Directory('${root.path}/cast').listSync().whereType<File>().where(
-          (File f) => f.path.endsWith('.tmp'),
-        ),
+        Directory('${root.path}/cast')
+            .listSync()
+            .whereType<File>()
+            .where((File f) => f.path.endsWith('.tmp')),
         isEmpty,
       );
     });

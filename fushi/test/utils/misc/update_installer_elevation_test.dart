@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
+import 'package:fushi/src/utils/misc/update_transfer.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart'
     show
         WindowsUpdateHandoff,

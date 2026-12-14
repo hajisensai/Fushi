@@ -11,7 +11,6 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data' show Uint8List;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -35,9 +34,9 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 
 /// 按封面取色后的色块配色（[FushiCoverBlockColors.resolve]，与封面色块同一份
 /// [coverColorSchemeCache] 与同一套 HSL）交给 [builder]。图源与 [MusicCover] 同一
-/// 条来源链：目录 / 缓存 / 服务器封面（[musicCoverImageProvider]）优先，没有时取
-/// 曲目内嵌封面（[MusicEmbeddedCoverCache] 同一份字节，[MemoryImage] 作缓存 key
-/// 稳定）。都没有时：给了 [fallbackHue] 用它折叠出的海报色，否则中性色。与
+/// 条来源链（[musicCoverImageProvider]）：目录 / 缓存 / 服务器封面优先，没有时取
+/// 曲目内嵌封面（按音频路径判等的 [MusicEmbeddedCoverImage]，缩到取色尺寸解码）。
+/// 都没有时：给了 [fallbackHue] 用它折叠出的海报色，否则中性色。与
 /// `FushiCoverTint` 不同，Apple 设计系统下照样取色（色块两套设计系统都取封面色）。
 class MusicCoverPalette extends StatefulWidget {
   const MusicCoverPalette({
@@ -59,13 +58,12 @@ class MusicCoverPalette extends StatefulWidget {
 }
 
 class _MusicCoverPaletteState extends State<MusicCoverPalette> {
-  /// 目录 / 服务器封面的图源（按 [MusicCoverPalette.coverPath] 缓存，不每帧查文件）。
-  String? _fileFor;
-  ImageProvider? _file;
-
-  /// 内嵌封面字节做的图源（按音频路径缓存）。
-  String? _embeddedFor;
-  ImageProvider? _embedded;
+  /// 取色图源（[musicCoverImageProvider]：目录 / 服务器封面优先，没有时取内嵌封面），
+  /// 按两条来源缓存，不每次 build 查文件。内嵌封面按音频路径判等
+  /// （[MusicEmbeddedCoverImage]），与字节缓存淘汰无关，同一首恒是同一个取色 key。
+  String? _coverFor;
+  String? _audioFor;
+  ImageProvider? _image;
 
   ColorScheme? _scheme;
   ImageProvider? _resolvedFor;
@@ -83,27 +81,17 @@ class _MusicCoverPaletteState extends State<MusicCoverPalette> {
     _sync();
   }
 
-  ImageProvider? get _image => _file ?? _embedded;
-
   void _sync() {
     final String? cover = widget.coverPath;
-    if (cover != _fileFor) {
-      _fileFor = cover;
-      _file = musicCoverImageProvider(cover, size: 128);
-    }
-    final String? audio = _file == null ? widget.embeddedFromPath : null;
-    if (audio != _embeddedFor) {
-      _embeddedFor = audio;
-      _embedded = null;
-      if (audio != null) {
-        unawaited(
-          MusicEmbeddedCoverCache.instance.load(audio).then((Uint8List? bytes) {
-            if (!mounted || _embeddedFor != audio || bytes == null) return;
-            setState(() => _embedded = MemoryImage(bytes));
-            _resolve();
-          }),
-        );
-      }
+    final String? audio = widget.embeddedFromPath;
+    if (cover != _coverFor || audio != _audioFor) {
+      _coverFor = cover;
+      _audioFor = audio;
+      _image = musicCoverImageProvider(
+        cover,
+        size: 128,
+        embeddedFromPath: audio,
+      );
     }
     _resolve();
   }

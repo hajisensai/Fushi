@@ -16,6 +16,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -61,7 +62,7 @@ Future<InterconnectSyncBackend> _clientBackend({
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -72,7 +73,7 @@ Future<InterconnectSyncBackend> _clientBackend({
 
 SyncOrchestrator _orchestrator({
   required FushiDatabase db,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required Directory tmp,
 }) => SyncOrchestrator(
   db: db,
@@ -80,13 +81,7 @@ SyncOrchestrator _orchestrator({
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncVideoFiles: true,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.videoFiles},
 );
 
 void main() {
@@ -147,7 +142,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/movie',
           title: 'Movie',
-          videoPath: vid.path,
+          videoPath: rootRegistry.toStored(vid.path),
           embeddedSubtitleTrack: const Value<int?>(0),
         ),
       );
@@ -170,7 +165,7 @@ void main() {
       expect(landed.readAsStringSync(), _srtContent);
 
       final VideoBookRow row = (await db.getVideoBookByBookUid('video/movie'))!;
-      expect(row.subtitleSource, landed.path);
+      expect(localSubtitleSourceText(row.subtitleSource), landed.path);
       expect(row.subtitleFormat, 'srt');
       expect(
         row.embeddedSubtitleTrack,
@@ -260,7 +255,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/movie',
           title: 'Movie',
-          videoPath: vid.path,
+          videoPath: rootRegistry.toStored(vid.path),
         ),
       );
 
@@ -280,15 +275,22 @@ void main() {
       );
 
       final VideoBookRow hosted = (await hostDb.allVideoBooks()).single;
-      final String hostedDir = p.dirname(hosted.videoPath);
-      final String hostedStem = p.basenameWithoutExtension(hosted.videoPath);
+      final String hostedDir = p.dirname(
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
+      );
+      final String hostedStem = p.basenameWithoutExtension(
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
+      );
       expect(File(p.join(hostedDir, '$hostedStem.srt')).existsSync(), isTrue);
       expect(
         File(p.join(hostedDir, '$hostedStem.ja.ass')).existsSync(),
         isTrue,
       );
       // host 端首选 sidecar 按学习语言（ja）解析并落行：.ja.ass 优先于 .srt。
-      expect(hosted.subtitleSource, endsWith('.ja.ass'));
+      expect(
+        localSubtitleSourceText(hosted.subtitleSource),
+        endsWith('.ja.ass'),
+      );
       expect(hosted.subtitleFormat, 'ass');
       expect(hosted.embeddedSubtitleTrack, isNull);
 
@@ -322,7 +324,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep1',
           title: 'Ep1',
-          videoPath: vid.path,
+          videoPath: rootRegistry.toStored(vid.path),
         ),
       );
 
@@ -334,7 +336,7 @@ void main() {
       await _orchestrator(db: localDb, backend: backend, tmp: work).run();
       final VideoBookRow hosted = (await hostDb.allVideoBooks()).single;
       final int videoMtime = File(
-        hosted.videoPath,
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
       ).lastModifiedSync().millisecondsSinceEpoch;
 
       // 本地补了字幕后再 sweep：字幕补推、视频不重传。
@@ -345,16 +347,23 @@ void main() {
         tmp: work,
       ).run();
       expect(report2.videosExported, 0, reason: '同尺寸视频不得重传');
-      final String hostedStem = p.basenameWithoutExtension(hosted.videoPath);
+      final String hostedStem = p.basenameWithoutExtension(
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
+      );
       expect(
         File(
-          p.join(p.dirname(hosted.videoPath), '$hostedStem.ja.srt'),
+          p.join(
+            p.dirname(rootRegistry.localPathOrEmpty(hosted.videoPath)),
+            '$hostedStem.ja.srt',
+          ),
         ).existsSync(),
         isTrue,
         reason: 'host 缺字幕时后续 sweep 必须补推',
       );
       expect(
-        File(hosted.videoPath).lastModifiedSync().millisecondsSinceEpoch,
+        File(
+          rootRegistry.localPathOrEmpty(hosted.videoPath),
+        ).lastModifiedSync().millisecondsSinceEpoch,
         videoMtime,
       );
     });

@@ -23,6 +23,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_mining.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
 /// 输出视频长边上限（与小说片段视频的 1080×1920 同一量级）。
 const int kMangaClipVideoMaxSide = 1920;
@@ -193,6 +195,8 @@ Future<MangaAudioClipExportResult> synthMangaAudioClipVideo({
       );
     }
     return MangaAudioClipExportResult.success(videoPath);
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } on Object catch (error, stack) {
     ErrorLogService.instance.log('MangaAudioClipExport', error, stack);
     return const MangaAudioClipExportResult.failure(

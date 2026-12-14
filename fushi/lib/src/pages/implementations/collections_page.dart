@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -16,7 +16,6 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -66,6 +65,10 @@ import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/fushi_action_menu.dart'
+    show FushiMenuAction, showFushiActionMenu;
 
 enum _CollectionType { sentence, mined, word }
 
@@ -223,7 +226,11 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
   final int episodeCount = playlistEpisodeCount(row.playlistJson);
   if (episodeCount <= 0) {
     // 单视频：直接用 videoPath（与播放器单视频路径一致）。
-    return (filePath: row.videoPath, startMs: startMs, endMs: endMs);
+    return (
+      filePath: rootRegistry.localPathOrEmpty(row.videoPath),
+      startMs: startMs,
+      endMs: endMs,
+    );
   }
 
   // 多集播放列表：按收藏的集索引取那一集的绝对路径。
@@ -231,17 +238,12 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
     0,
     episodeCount - 1,
   );
-  try {
-    final dynamic decoded = jsonDecode(row.playlistJson!);
-    if (decoded is! List) return null;
-    final PlaylistEntry entry = PlaylistEntry.fromJson(
-      decoded[episodeIndex] as Map<String, dynamic>,
-    );
-    if (entry.path.isEmpty) return null;
-    return (filePath: entry.path, startMs: startMs, endMs: endMs);
-  } catch (_) {
-    return null;
-  }
+  // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+  final String? path = rootRegistry.tryResolveElement(
+    row.playlistJson![episodeIndex].path,
+  );
+  if (path == null || path.isEmpty) return null;
+  return (filePath: path, startMs: startMs, endMs: endMs);
 }
 
 /// 用「跳回原文」所需的最小信息重建一条 [MediaItem]。
@@ -296,6 +298,7 @@ class _CollectionItem {
     this.headwordReading,
     this.originSourceId,
     this.originLocator,
+    this.subtitleTracks,
   });
 
   /// 收藏句表的一行（收藏夹列表与首页「收藏句子」小组件同一映射）。
@@ -316,6 +319,7 @@ class _CollectionItem {
         headwordReading: fav.reading,
         originSourceId: fav.originSourceId,
         originLocator: fav.originLocator,
+        subtitleTracks: fav.subtitleTracks,
       );
 
   final _CollectionType type;
@@ -365,6 +369,10 @@ class _CollectionItem {
   /// 收藏时远端条目的重开规格（[FavoriteSentence.originLocator]，收藏句专用）：在线
   /// 视频源的一集据此重建播放客户端。
   final String? originLocator;
+
+  /// 收藏那一刻冻结的主 / 副字幕原文（v187，收藏句 / 收藏词；制卡历史没有），批量制卡
+  /// 原样带进 [FavoriteMiningItem.subtitleTracks]。
+  final SubtitleTrackTexts? subtitleTracks;
 
   bool get isWord => type == _CollectionType.word;
 
@@ -435,7 +443,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       : _items.where((_CollectionItem i) => i.type == _typeFilter).toList();
   Map<String, String> _bookTitleMap = {};
   Map<String, List<AudioCue>> _cueMap = {};
-  Map<String, List<File>> _audioFileMap = {};
+  Map<String, AudiobookPlaybackFiles> _audioFileMap = {};
 
   /// 视频来源收藏句的 [VideoBookRow]（按 bookUid 索引），由 [_load] 填充。视频句的
   /// 播放音频不走 [_cueMap]/[_audioFileMap]——收藏句字段自带 cue 时间窗，配上这里的
@@ -477,7 +485,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    schedulePostFrame((_) => _load());
   }
 
   /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品的收藏 / 制卡不列、不导出）。
@@ -596,6 +604,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: w.sectionIndex,
           normCharOffset: w.normCharOffset,
           normCharLength: w.normCharLength,
+          subtitleTracks: w.subtitleTracks,
           wordReading: w.reading,
           wordSourceType: w.sourceType,
           source: w.sourceType,
@@ -676,43 +685,21 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     }
 
     final cueMap = <String, List<AudioCue>>{};
-    final audioFileMap = <String, List<File>>{};
+    final audioFileMap = <String, AudiobookPlaybackFiles>{};
 
-    final audiobookByKey = await abRepo.buildBookKeyMap();
-
+    // 每本书的有声书按单一身份取（v183 I1），cue 与音频文件与会话启动器同一条口径
+    // （[AudiobookRepository.playbackMaterial]）。
     for (final bookKey in allBookKeys) {
-      // SrtBook
-      final srtBook = await srtBookRepo.findByBookKey(bookKey);
-      if (srtBook != null) {
-        final cues = await srtBookRepo.cuesFor(srtBook.uid);
-        if (cues.isNotEmpty) {
-          final audioFiles = await _resolveAudioFiles(
-            audioPaths: srtBook.audioPaths,
-            audioRoot: srtBook.audioRoot,
-          );
-          if (audioFiles.isNotEmpty) {
-            cueMap[bookKey] = cues;
-            audioFileMap[bookKey] = audioFiles;
-            continue;
-          }
-        }
-      }
-
-      // Audiobook (Sasayaki)
-      final ab = audiobookByKey[bookKey];
-      if (ab == null) continue;
-
-      final cues = await abRepo.cuesForBook(ab.bookKey);
-      if (cues.isEmpty) continue;
-
-      final audioFiles = await _resolveAudioFiles(
-        audioPaths: ab.audioPaths,
-        audioRoot: ab.audioRoot,
+      final AudiobookSessionRecord? record = await abRepo.resolveReaderBook(
+        bookKey,
       );
-      if (audioFiles.isEmpty) continue;
-
-      cueMap[bookKey] = cues;
-      audioFileMap[bookKey] = audioFiles;
+      if (record == null) continue;
+      final AudiobookPlaybackMaterial? material = await abRepo.playbackMaterial(
+        record,
+      );
+      if (material == null) continue;
+      cueMap[bookKey] = material.cues;
+      audioFileMap[bookKey] = material.audioFiles;
     }
 
     if (mounted) {
@@ -809,33 +796,6 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     rawSnapshot: item.bookTitle,
   );
 
-  Future<List<File>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final files = <File>[];
-      for (final path in audioPaths) {
-        final f = File(path);
-        if (await f.exists()) files.add(f);
-      }
-      return files;
-    }
-    if (audioRoot != null) {
-      final dir = Directory(audioRoot);
-      if (!await dir.exists()) return [];
-      final entries = await dir.list().toList();
-      final files =
-          entries
-              .whereType<File>()
-              .where((f) => AudiobookStorage.isAudioFile(f.path))
-              .toList()
-            ..sort((a, b) => compareAudioFilePath(a.path, b.path));
-      return files;
-    }
-    return [];
-  }
-
   Future<void> _playItemAudio(_CollectionItem item) async {
     final String? bookKey = item.bookKey;
     if (bookKey == null || bookKey.isEmpty) {
@@ -859,7 +819,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       return;
     }
 
-    final List<File>? audioFiles = _audioFileMap[bookKey];
+    final AudiobookPlaybackFiles? audioFiles = _audioFileMap[bookKey];
     if (audioFiles == null || audioFiles.isEmpty) {
       FushiToast.show(
         msg: t.srt_audio_unresolved,
@@ -898,10 +858,19 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       );
       return;
     }
+    // 这句所在的那个文件不在盘上：照实说缺文件，绝不拿别的文件顶上（BUG-6019）。
+    final File? inputFile = audioFiles.fileAt(range.audioFileIndex);
+    if (inputFile == null) {
+      FushiToast.show(
+        msg: t.audiobook_audio_missing,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
 
     await _extractAndPlay(
       itemKey: _itemKey(item),
-      inputPath: audioFiles[range.audioFileIndex].path,
+      inputPath: inputFile.path,
       startMs: range.startMs,
       endMs: range.endMs,
     );
@@ -1484,6 +1453,99 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         _audioFileMap.containsKey(item.bookKey);
   }
 
+  /// 跳回原文按钮 / 菜单项的图标（对话框与右键菜单同一份）。
+  static IconData _originIcon(SentenceSourceKind kind) => switch (kind) {
+    SentenceSourceKind.video => FushiIcons.video,
+    SentenceSourceKind.audiobook => FushiIcons.audio,
+    SentenceSourceKind.lyrics => FushiIcons.lyrics,
+    SentenceSourceKind.book => FushiIcons.books,
+    SentenceSourceKind.game => FushiIcons.games,
+    SentenceSourceKind.manga => FushiIcons.manga,
+    SentenceSourceKind.music => FushiIcons.music,
+    SentenceSourceKind.web => FushiIcons.openInNew,
+  };
+
+  /// 跳回原文按钮 / 菜单项的文字（对话框与右键菜单同一份）。
+  static String _originLabel(SentenceSourceKind kind) => switch (kind) {
+    SentenceSourceKind.video => t.nav_video,
+    SentenceSourceKind.game => t.nav_game,
+    SentenceSourceKind.music => t.nav_music,
+    SentenceSourceKind.web => t.collection_web_page_open,
+    SentenceSourceKind.book ||
+    SentenceSourceKind.audiobook ||
+    SentenceSourceKind.lyrics ||
+    SentenceSourceKind.manga => t.dialog_read,
+  };
+
+  /// 桌面右键：在指针处弹统一右键菜单，动作与详情对话框底部那排按钮一一对应，
+  /// 外加「详情」打开对话框本身。此前右键直接弹屏幕居中的详情对话框，与其它页面的
+  /// 右键菜单不一致（同类问题见反馈 FE1HAf43Nb，守卫 `context_menu_unified_guard_test`）。
+  /// 长按 / 手柄 / 点按仍进详情对话框。
+  Future<void> _showItemContextMenu(
+    _CollectionItem item,
+    Offset globalPosition,
+  ) async {
+    final SentenceSourceKind kind = item.sourceKind;
+    final bool canNavigate = _canNavigateTo(item);
+    final FavoriteMiningItem? miningItem = _miningItemOf(item);
+    final bool canMine = miningItem != null && _cardCreationEnabled;
+    final bool canPlay = _hasAudio(item) && _playingItemKey != _itemKey(item);
+    final String? text = item.text;
+    final Color error = Theme.of(context).colorScheme.error;
+    final VoidCallback? picked = await showFushiActionMenu<VoidCallback>(
+      context: context,
+      title: text ?? '',
+      anchor: globalPosition,
+      actions: <FushiMenuAction<VoidCallback>>[
+        if (canNavigate)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-open'),
+            value: () => _openOrigin(item, kind),
+            icon: _originIcon(kind),
+            label: _originLabel(kind),
+          ),
+        FushiMenuAction<VoidCallback>(
+          key: const ValueKey<String>('collection-item-menu-details'),
+          value: () => unawaited(_showItemDialog(item)),
+          icon: FushiIcons.info,
+          label: t.collection_item_details,
+        ),
+        if (canPlay)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-play'),
+            value: () => _playItemAudio(item),
+            icon: FushiIcons.volumeUp,
+            label: t.dialog_play,
+          ),
+        if (text != null)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-copy'),
+            value: () => Clipboard.setData(ClipboardData(text: text)),
+            icon: FushiIcons.copy,
+            label: t.copy,
+          ),
+        if (canMine)
+          FushiMenuAction<VoidCallback>(
+            key: const ValueKey<String>('collection-item-menu-mine'),
+            value: () => showFavoriteBatchMining(context, <FavoriteMiningItem>[
+              miningItem,
+            ]),
+            icon: FushiIcons.ankiCard,
+            label: t.collection_mine_card,
+          ),
+        FushiMenuAction<VoidCallback>(
+          key: const ValueKey<String>('collection-item-menu-delete'),
+          value: () => _deleteItem(item),
+          icon: FushiIcons.delete,
+          label: t.dialog_delete,
+          color: error,
+        ),
+      ],
+    );
+    if (!mounted) return;
+    picked?.call();
+  }
+
   Future<void> _showItemDialog(_CollectionItem item) async {
     // BUG-1120：四值来源穷尽 switch（旧 isVideoSentence bool 把 audiobook/lyrics
     // 静默展示成书）。audiobook/lyrics 的 bookKey 共享 hoshi://book/ 身份，打开
@@ -1518,7 +1580,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final String? contextSentence = item.isWord ? item.contextSentence : null;
     final List<Widget> details = <Widget>[
       if (headword != null && headword.isNotEmpty)
-        SelectableText(
+        FushiSelectableText(
           (reading != null && reading.isNotEmpty && reading != headword)
               ? '$headword【$reading】'
               : headword,
@@ -1528,16 +1590,16 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           reading != null &&
           reading.isNotEmpty &&
           reading != item.text)
-        SelectableText(reading, style: textTheme.titleSmall),
+        FushiSelectableText(reading, style: textTheme.titleSmall),
       if (glossary != null && glossary.isNotEmpty)
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 240),
           child: SingleChildScrollView(
-            child: SelectableText(glossary, style: textTheme.bodyMedium),
+            child: FushiSelectableText(glossary, style: textTheme.bodyMedium),
           ),
         ),
       if (contextSentence != null && contextSentence.isNotEmpty)
-        SelectableText(
+        FushiSelectableText(
           contextSentence,
           style: textTheme.bodyMedium?.copyWith(fontStyle: FontStyle.italic),
         ),
@@ -1546,7 +1608,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     await showAppDialog<void>(
       context: context,
       builder: (ctx) => CollectionItemDialogFrame(
-        title: SelectableText(displayTitle, maxLines: 3),
+        title: FushiSelectableText(displayTitle, maxLines: 3),
         content:
             details.isNotEmpty || bookDisplayTitle != null || blockedByModule
             ? Column(
@@ -1617,26 +1679,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           ),
           if (canNavigate)
             FushiFilledButton.icon(
-              icon: FushiIcon(switch (kind) {
-                SentenceSourceKind.video => FushiIcons.video,
-                SentenceSourceKind.audiobook => FushiIcons.audio,
-                SentenceSourceKind.lyrics => FushiIcons.lyrics,
-                SentenceSourceKind.book => FushiIcons.books,
-                SentenceSourceKind.game => FushiIcons.games,
-                SentenceSourceKind.manga => FushiIcons.manga,
-                SentenceSourceKind.music => FushiIcons.music,
-                SentenceSourceKind.web => FushiIcons.openInNew,
-              }, size: 18),
-              label: Text(switch (kind) {
-                SentenceSourceKind.video => t.nav_video,
-                SentenceSourceKind.game => t.nav_game,
-                SentenceSourceKind.music => t.nav_music,
-                SentenceSourceKind.web => t.collection_web_page_open,
-                SentenceSourceKind.book ||
-                SentenceSourceKind.audiobook ||
-                SentenceSourceKind.lyrics ||
-                SentenceSourceKind.manga => t.dialog_read,
-              }),
+              icon: FushiIcon(_originIcon(kind), size: 18),
+              label: Text(_originLabel(kind)),
               onPressed: () {
                 Navigator.pop(ctx);
                 _openOrigin(item, kind);
@@ -1883,6 +1927,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: item.sectionIndex,
           normCharOffset: item.normCharOffset,
           normCharLength: item.normCharLength,
+          subtitleTracks: item.subtitleTracks,
         );
       case _CollectionType.sentence:
         final String? headword = item.headword;
@@ -1897,6 +1942,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           sectionIndex: item.sectionIndex,
           normCharOffset: item.normCharOffset,
           normCharLength: item.normCharLength,
+          subtitleTracks: item.subtitleTracks,
         );
       case _CollectionType.mined:
         return null;
@@ -2137,9 +2183,11 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         // Gamepad: hold-A opens the same item menu a mouse long-press does.
         onLongPress: () => _showItemDialog(item),
         child: ContextMenuTrigger(
-          // 桌面右键打开与触屏长按相同的条目菜单。菜单是居中模态框，不需要按下坐标。
-          // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
-          onInvoke: (Offset _) => _showItemDialog(item),
+          // 桌面右键在指针处弹条目菜单（动作同详情对话框，外加「详情」），长按 / 手柄
+          // 进详情对话框。右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的
+          // 动作占用时自动让位。
+          onInvoke: (Offset position) =>
+              unawaited(_showItemContextMenu(item, position)),
           child: GestureDetector(
             onLongPress: () => _showItemDialog(item),
             child: FushiListItem(
@@ -2149,11 +2197,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                   FushiIcon(
                     icon,
                     size: 20,
-                    // Apple 色板里 tertiary 是系统橙（warning），类型图标在
-                    // Apple 下走单色 secondaryLabel，不给内容行上彩。
-                    color: isGlassDesign(context)
-                        ? appleColorsOf(context).secondaryLabel
-                        : Theme.of(context).colorScheme.tertiary,
+                    color: _CollectionItemRowStyle.of(context).typeIconColor,
                   ),
                   Text(
                     typeLabel,
@@ -2212,14 +2256,10 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                       },
                     ),
                   if (canNavigate)
-                    // Apple 行尾 chevron：小号 tertiaryLabel（iOS disclosure
-                    // indicator 观感）；MD3 维持 24 号 onSurfaceVariant。
                     FushiIcon(
                       FushiIcons.chevronRight,
-                      size: isGlassDesign(context) ? 16 : null,
-                      color: isGlassDesign(context)
-                          ? appleColorsOf(context).tertiaryLabel
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                      size: _CollectionItemRowStyle.of(context).chevronSize,
+                      color: FushiRoleColors.of(context).tertiaryLabel,
                     ),
                 ],
               ),
@@ -2518,7 +2558,7 @@ class FavoriteOriginNavigator {
         originSourceId: item.originSourceId,
         originLocator: item.originLocator,
         expectedTitle: item.bookTitle ?? '',
-        sources: appModel.favoriteVideoOriginSources(
+        sources: appModel.onlineSourcesHost.favoriteVideoOriginSources(
           cache: ref.read(remoteLibraryCacheProvider),
         ),
       );
@@ -3283,4 +3323,31 @@ class _BatchMineSheetState extends State<_BatchMineSheet> {
     if (text == null || text.isEmpty) return null;
     return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
+}
+
+/// 合集条目行的样式契约。类型图标：MD3 tertiary；Apple 色板里 tertiary 是系统橙
+/// （warning），类型图标走单色 secondaryLabel，不给内容行上彩。行尾 chevron：Apple
+/// 小号 16（iOS disclosure indicator 观感）；MD3 维持默认 24 号。
+@immutable
+class _CollectionItemRowStyle implements FushiSkinStyle {
+  const _CollectionItemRowStyle({
+    required this.typeIconColor,
+    required this.chevronSize,
+  });
+
+  factory _CollectionItemRowStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_CollectionItemRowStyle>(
+        context,
+        material: () => _CollectionItemRowStyle(
+          typeIconColor: Theme.of(context).colorScheme.tertiary,
+          chevronSize: null,
+        ),
+        apple: () => _CollectionItemRowStyle(
+          typeIconColor: appleColorsOf(context).secondaryLabel,
+          chevronSize: 16,
+        ),
+      );
+
+  final Color typeIconColor;
+  final double? chevronSize;
 }

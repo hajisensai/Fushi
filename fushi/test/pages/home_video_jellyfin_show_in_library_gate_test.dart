@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -23,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// B4：Jellyfin/Emby 条目混排进首页 / 系列 / 全部视频改为显式 opt-in
@@ -32,6 +34,8 @@ import '../helpers/test_platform_services.dart';
 /// 拿**（loader 零调用、清单零请求）；再以闸门开为对照，证明同一路径确实会取数
 /// ——否则上面的 0 只是「根本没走到」。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 

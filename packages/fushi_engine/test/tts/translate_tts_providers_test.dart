@@ -214,36 +214,33 @@ void main() {
           speechBase: fake.speechBase,
         );
 
-    test(
-      'signs the token request, then synthesizes MP3 with the bearer',
-      () async {
-        final MicrosoftTranslatorTtsProvider p = provider(session());
-        final String out = '${tmp.path}/a.mp3';
-        final TtsResult result = await p.synthesize(
-          'こんにちは<世界>',
-          outputPath: out,
-          cancel: TtsCancelToken(),
-        );
-        expect(result.format, TtsAudioFormat.mp3);
-        expect(File(out).readAsBytesSync().take(2), <int>[0xff, 0xf3]);
-        expect(fake.tokenRequests, 1);
-        expect(
-          fake.signatures.single,
-          matches(
-            RegExp(
-              r'^POST MSTranslatorAndroidApp::[A-Za-z0-9+/=]+::'
-              r'[a-z]{3}, \d\d [a-z]{3} \d{4} \d\d:\d\d:\d\d gmt::[0-9a-f]{32}$',
-            ),
+    test('signs the token request, then synthesizes MP3 with the bearer', () async {
+      final MicrosoftTranslatorTtsProvider p = provider(session());
+      final String out = '${tmp.path}/a.mp3';
+      final TtsResult result = await p.synthesize(
+        'こんにちは<世界>',
+        outputPath: out,
+        cancel: TtsCancelToken(),
+      );
+      expect(result.format, TtsAudioFormat.mp3);
+      expect(File(out).readAsBytesSync().take(2), <int>[0xff, 0xf3]);
+      expect(fake.tokenRequests, 1);
+      expect(
+        fake.signatures.single,
+        matches(
+          RegExp(
+            r'^POST MSTranslatorAndroidApp::[A-Za-z0-9+/=]+::'
+            r'[a-z]{3}, \d\d [a-z]{3} \d{4} \d\d:\d\d:\d\d gmt::[0-9a-f]{32}$',
           ),
-        );
-        expect(fake.regions, <String>['eastasia']);
-        expect(fake.authorizations.single, startsWith('Bearer '));
-        expect(fake.speechContentTypes.single, 'application/ssml+xml');
-        expect(fake.outputFormats.single, 'audio-24khz-48kbitrate-mono-mp3');
-        expect(fake.ssmlBodies.single, contains("name='ja-JP-NanamiNeural'"));
-        expect(fake.ssmlBodies.single, contains('こんにちは&lt;世界&gt;'));
-      },
-    );
+        ),
+      );
+      expect(fake.regions, <String>['eastasia']);
+      expect(fake.authorizations.single, startsWith('Bearer '));
+      expect(fake.speechContentTypes.single, 'application/ssml+xml');
+      expect(fake.outputFormats.single, 'audio-24khz-48kbitrate-mono-mp3');
+      expect(fake.ssmlBodies.single, contains("name='ja-JP-NanamiNeural'"));
+      expect(fake.ssmlBodies.single, contains('こんにちは&lt;世界&gt;'));
+    });
 
     test('reuses one token across sentences and concurrent calls', () async {
       final MicrosoftTranslatorTtsProvider p = provider(session());

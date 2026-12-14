@@ -4,14 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show kCustomThemeDefaultSeed;
 import 'package:fushi/src/pages/implementations/custom_theme_page.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1841：主题 swatch 行的「+新建」圈和「编辑」按钮（当前不在自定义主题上时）
 /// 以前先 `upsertCustomTheme` 一条空主题再进编辑页——用户只是点开看看、什么都
@@ -28,7 +28,9 @@ class _RecordingAppModel extends AppModel {
     String themeKey = 'system-theme',
   }) : _themes = List<CustomThemeEntry>.from(themes),
        _themeKey = themeKey,
-       super(testPlatformServices());
+       super(testPlatformServices()) {
+    themeNotifier = _RecordingAppModelTheme(this);
+  }
 
   final List<CustomThemeEntry> _themes;
   String _themeKey;
@@ -41,13 +43,23 @@ class _RecordingAppModel extends AppModel {
   /// 当前覆盖主题配色的取色来源（测试可改）。
   ThemeAccentOverrideSource? overrideSource;
 
+  /// 主题替身改了生效主题：像生产里主题变更转发那样通知本模型的监听者。
+  void themeChanged() => notifyListeners();
+}
+
+/// [_RecordingAppModel] 覆写的 [ThemeNotifier] 成员。
+class _RecordingAppModelTheme extends Fake implements ThemeNotifier {
+  _RecordingAppModelTheme(this._app);
+
+  final _RecordingAppModel _app;
+
   @override
   List<CustomThemeEntry> get customThemes =>
-      List<CustomThemeEntry>.unmodifiable(_themes);
+      List<CustomThemeEntry>.unmodifiable(_app._themes);
 
   @override
   CustomThemeEntry? customThemeById(String id) {
-    for (final CustomThemeEntry e in _themes) {
+    for (final CustomThemeEntry e in _app._themes) {
       if (e.id == id) return e;
     }
     return null;
@@ -56,20 +68,20 @@ class _RecordingAppModel extends AppModel {
   @override
   CustomThemeEntry? get activeCustomThemeEntry {
     const String prefix = 'custom-theme:';
-    if (!_themeKey.startsWith(prefix)) return null;
-    return customThemeById(_themeKey.substring(prefix.length));
+    if (!_app._themeKey.startsWith(prefix)) return null;
+    return customThemeById(_app._themeKey.substring(prefix.length));
   }
 
   @override
   Future<void> upsertCustomTheme(CustomThemeEntry entry) async {
-    upserts.add(entry);
-    final int idx = _themes.indexWhere(
+    _app.upserts.add(entry);
+    final int idx = _app._themes.indexWhere(
       (CustomThemeEntry e) => e.id == entry.id,
     );
     if (idx >= 0) {
-      _themes[idx] = entry;
+      _app._themes[idx] = entry;
     } else {
-      _themes.add(entry);
+      _app._themes.add(entry);
     }
   }
 
@@ -78,28 +90,29 @@ class _RecordingAppModel extends AppModel {
 
   @override
   Future<void> deleteCustomTheme(String id) async {
-    _themes.removeWhere((CustomThemeEntry e) => e.id == id);
+    _app._themes.removeWhere((CustomThemeEntry e) => e.id == id);
   }
 
   @override
-  String get appThemeKey => _themeKey;
+  String get appThemeKey => _app._themeKey;
 
   @override
   Future<void> setAppThemeKey(String key) async {
-    themeKeyWrites.add(key);
-    _themeKey = key;
+    _app.themeKeyWrites.add(key);
+    _app._themeKey = key;
   }
 
   @override
   Future<void> pickAppThemeKey(String key) async {
-    themePicks.add(key);
-    _themeKey = key;
-    overrideSource = null;
-    notifyListeners();
+    _app.themePicks.add(key);
+    _app._themeKey = key;
+    _app.overrideSource = null;
+    _app.themeChanged();
   }
 
   @override
-  ThemeAccentOverrideSource? get activeAccentOverrideSource => overrideSource;
+  ThemeAccentOverrideSource? get activeAccentOverrideSource =>
+      _app.overrideSource;
 
   @override
   Future<void> setAudioHighlightColor(Color? color) async {}
@@ -132,7 +145,12 @@ const CustomThemeEntry _existing = CustomThemeEntry(
   primaryColor: 0xFF112233,
 );
 
-Widget _host(_RecordingAppModel appModel, Widget home) {
+Future<Widget> _host(
+  WidgetTester tester,
+  _RecordingAppModel appModel,
+  Widget home,
+) async {
+  await ensureMemoryPrefs(appModel, tester: tester);
   return ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
@@ -150,8 +168,13 @@ Widget _host(_RecordingAppModel appModel, Widget home) {
 
 /// 真实 swatch 行：`buildThemeSelector` 吃的就是生产 `SettingsContext`，
 /// 不自拟副本，保证测的是用户点到的那两个入口。
-Widget _swatchRowHost(_RecordingAppModel appModel) {
+Future<Widget> _swatchRowHost(
+  WidgetTester tester,
+  _RecordingAppModel appModel,
+) async {
+  await ensureMemoryPrefs(appModel, tester: tester);
   return _host(
+    tester,
     appModel,
     Scaffold(
       body: Consumer(
@@ -160,7 +183,6 @@ Widget _swatchRowHost(_RecordingAppModel appModel) {
             builder: (BuildContext context, StateSetter setState) {
               final SettingsContext settingsContext = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () => setState(() {}),
@@ -217,7 +239,7 @@ void main() {
         final _RecordingAppModel appModel = _RecordingAppModel(
           themes: <CustomThemeEntry>[_existing],
         );
-        await tester.pumpWidget(_swatchRowHost(appModel));
+        await tester.pumpWidget(await _swatchRowHost(tester, appModel));
         await tester.pumpAndSettle();
 
         await _tapIcon(tester, Icons.add);
@@ -227,7 +249,11 @@ void main() {
         );
         expect(page.themeId, isNull, reason: '+新建必须打开草稿而不是某个已落库 id');
         expect(appModel.upserts, isEmpty, reason: '打开编辑页不得写主题列表（BUG-1841 原症状）');
-        expect(appModel.customThemes, hasLength(1), reason: '列表不能因为点了 + 就多出一条');
+        expect(
+          appModel.themeNotifier.customThemes,
+          hasLength(1),
+          reason: '列表不能因为点了 + 就多出一条',
+        );
       },
     );
 
@@ -243,7 +269,7 @@ void main() {
           themes: <CustomThemeEntry>[_existing],
           themeKey: 'light-theme',
         );
-        await tester.pumpWidget(_swatchRowHost(appModel));
+        await tester.pumpWidget(await _swatchRowHost(tester, appModel));
         await tester.pumpAndSettle();
 
         final Finder editIcon = find.byIcon(Icons.edit_outlined);
@@ -271,7 +297,7 @@ void main() {
           reason: '禁用的编辑按钮不得打开编辑页——那正是与「+」重合的旧行为',
         );
         expect(appModel.upserts, isEmpty, reason: '编辑按钮在预设主题上不得先造一条空主题');
-        expect(appModel.customThemes, hasLength(1));
+        expect(appModel.themeNotifier.customThemes, hasLength(1));
       },
     );
 
@@ -282,7 +308,7 @@ void main() {
         themes: <CustomThemeEntry>[_existing],
         themeKey: 'custom-theme:${_existing.id}',
       );
-      await tester.pumpWidget(_swatchRowHost(appModel));
+      await tester.pumpWidget(await _swatchRowHost(tester, appModel));
       await tester.pumpAndSettle();
 
       await _tapIcon(tester, Icons.edit_outlined);
@@ -303,7 +329,9 @@ void main() {
         final _RecordingAppModel appModel = _RecordingAppModel(
           themes: <CustomThemeEntry>[_existing],
         );
-        await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+        await tester.pumpWidget(
+          await _host(tester, appModel, const CustomThemePage()),
+        );
         await tester.pumpAndSettle();
 
         expect(appModel.upserts, isEmpty, reason: 'initState 不得落库草稿');
@@ -333,7 +361,7 @@ void main() {
         expect(saved.fontColor, isNull);
         expect(saved.bgColor, isNull);
         expect(saved.id, isNot(_existing.id));
-        expect(appModel.customThemes, hasLength(2));
+        expect(appModel.themeNotifier.customThemes, hasLength(2));
         // 「应用」走用户选主题入口（会关掉取色覆盖），不走只换键的 setAppThemeKey。
         expect(appModel.themePicks, <String>['custom-theme:${saved.id}']);
         expect(appModel.themeKeyWrites, isEmpty);
@@ -344,15 +372,19 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       // 模拟返回：直接把页面卸掉（等价于 pop），草稿随 State 一起丢弃。
-      await tester.pumpWidget(_host(appModel, const SizedBox.shrink()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const SizedBox.shrink()),
+      );
       await tester.pumpAndSettle();
 
       expect(appModel.upserts, isEmpty);
-      expect(appModel.customThemes, isEmpty);
+      expect(appModel.themeNotifier.customThemes, isEmpty);
       expect(appModel.themeKeyWrites, isEmpty);
       expect(appModel.themePicks, isEmpty);
     });
@@ -364,7 +396,7 @@ void main() {
           themes: <CustomThemeEntry>[_existing],
         );
         await tester.pumpWidget(
-          _host(appModel, CustomThemePage(themeId: _existing.id)),
+          await _host(tester, appModel, CustomThemePage(themeId: _existing.id)),
         );
         await tester.pumpAndSettle();
 
@@ -397,14 +429,18 @@ void main() {
         expect(find.text(t.delete_custom_theme_confirm), findsOneWidget);
         await tester.tap(find.text(t.dialog_close));
         await tester.pumpAndSettle();
-        expect(appModel.customThemes, hasLength(1), reason: '取消确认不得删除');
+        expect(
+          appModel.themeNotifier.customThemes,
+          hasLength(1),
+          reason: '取消确认不得删除',
+        );
 
         await _tapApply(tester);
 
         expect(appModel.upserts, hasLength(1));
         expect(appModel.upserts.single.id, _existing.id);
         expect(appModel.upserts.single.primaryColor, _existing.primaryColor);
-        expect(appModel.customThemes, hasLength(1));
+        expect(appModel.themeNotifier.customThemes, hasLength(1));
       },
     );
   });
@@ -419,7 +455,7 @@ void main() {
       final _RecordingAppModel appModel = _RecordingAppModel(
         themes: <CustomThemeEntry>[_existing],
       )..overrideSource = ThemeAccentOverrideSource.pageBackdrop;
-      await tester.pumpWidget(_swatchRowHost(appModel));
+      await tester.pumpWidget(await _swatchRowHost(tester, appModel));
       await tester.pumpAndSettle();
       expect(find.text(t.theme_accent_override_page_backdrop), findsOneWidget);
 
@@ -446,7 +482,9 @@ void main() {
       (WidgetTester tester) async {
         final _RecordingAppModel appModel = _RecordingAppModel()
           ..overrideSource = ThemeAccentOverrideSource.appIcon;
-        await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+        await tester.pumpWidget(
+          await _host(tester, appModel, const CustomThemePage()),
+        );
         await tester.pumpAndSettle();
         final Finder note = find.byKey(
           const ValueKey<String>('custom-theme-accent-override-note'),
@@ -471,7 +509,9 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel plain = _RecordingAppModel();
-      await tester.pumpWidget(_host(plain, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, plain, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey<String>('custom-theme-apply')),

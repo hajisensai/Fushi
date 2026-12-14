@@ -22,6 +22,7 @@ import 'package:fushi_anki/fushi_anki.dart' show CardSourceLink;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
@@ -30,8 +31,6 @@ import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart'
     show srsCardImageWidget, srsRubyWidgetSpan;
 import 'package:fushi/src/srs/srs_card_appearance.dart'
     show SrsCardAppearance, kSrsCardDefaultFontZh;
-import 'package:fushi/src/srs/srs_card_design_skin.dart'
-    show srsCardDesignSkinFont;
 import 'package:fushi/src/srs/srs_card_tokens.dart';
 import 'package:fushi/src/srs/srs_fushi_card_items.dart'
     show kSrsHtmlFragmentHostCss;
@@ -48,6 +47,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
@@ -168,7 +168,8 @@ class SrsHtmlCardView extends ConsumerStatefulWidget {
   ConsumerState<SrsHtmlCardView> createState() => _SrsHtmlCardViewState();
 }
 
-class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView> {
+class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView>
+    with StateResourceScope<SrsHtmlCardView> {
   final ScrollController _scroll = ScrollController();
   final FocusNode _selectionFocus = FocusNode(
     debugLabel: 'srs-html-selection',
@@ -188,15 +189,24 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView> {
   @override
   void initState() {
     super.initState();
-    widget.bottomInset?.addListener(_onBottomInset);
+    _listenBottomInset();
+  }
+
+  /// 挂 / 换底部留白监听；没有时用空撤销顶掉旧槽位。
+  void _listenBottomInset() {
+    final Listenable? inset = widget.bottomInset;
+    if (inset != null) {
+      listenTo(inset, _onBottomInset, slot: #bottomInset);
+    } else {
+      onTeardown(() {}, slot: #bottomInset);
+    }
   }
 
   @override
   void didUpdateWidget(SrsHtmlCardView old) {
     super.didUpdateWidget(old);
     if (old.bottomInset != widget.bottomInset) {
-      old.bottomInset?.removeListener(_onBottomInset);
-      widget.bottomInset?.addListener(_onBottomInset);
+      _listenBottomInset();
     }
     if (old.face.cardId != widget.face.cardId ||
         old.face.showingAnswer != widget.face.showingAnswer) {
@@ -206,7 +216,6 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView> {
 
   @override
   void dispose() {
-    widget.bottomInset?.removeListener(_onBottomInset);
     _scroll.dispose();
     _selectionFocus.dispose();
     super.dispose();
@@ -309,7 +318,7 @@ class _SrsHtmlCardViewState extends ConsumerState<SrsHtmlCardView> {
     );
   }
 
-  Widget _selectable(Widget child) => SelectionArea(
+  Widget _selectable(Widget child) => FushiSelectionArea(
     focusNode: _selectionFocus,
     onSelectionChanged: srsCardSelectionReporter(widget.face),
     child: child,
@@ -333,7 +342,7 @@ class _Skin {
        _font = srsCssFontFamilies(
          (languageCode ?? '').toLowerCase().startsWith('zh')
              ? 'system-ui, $kSrsCardDefaultFontZh'
-             : srsCardDesignSkinFont(apple: tokens.apple),
+             : tokens.fontFamily,
        );
 
   final bool on;

@@ -65,7 +65,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/$k',
             title: 'Video $k',
-            videoPath: p.join(videos, '$k.mp4'),
+            videoPath: rootRegistry.toStored(p.join(videos, '$k.mp4')),
           ),
         );
       }
@@ -147,8 +147,9 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'v/$k',
             title: 'Show $k',
-            videoPath:
-                '/gone/$k.mp4', // file no longer exists → nothing to pack
+            videoPath: rootRegistry.toStored(
+              '/gone/$k.mp4',
+            ), // file no longer exists → nothing to pack
           ),
         );
       }
@@ -201,7 +202,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/$k',
             title: 'Video $k',
-            videoPath: p.join(videos, '$k.mp4'),
+            videoPath: rootRegistry.toStored(p.join(videos, '$k.mp4')),
           ),
         );
       }

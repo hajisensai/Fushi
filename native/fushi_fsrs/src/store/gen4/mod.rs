@@ -77,10 +77,12 @@ pub(crate) mod pack;
 #[cfg(test)]
 pub(crate) mod parity;
 pub(crate) mod prepare;
+pub mod proto1;
 #[cfg(test)]
 mod rebuild_scale_tests;
 pub mod receive;
 pub mod refresh;
+pub mod restore_point;
 pub mod retained;
 pub mod schema;
 pub(crate) mod scrub;

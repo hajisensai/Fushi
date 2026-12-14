@@ -31,27 +31,40 @@ void main() {
   });
 
   test('存在派生 getter _videoControlsTransitionDuration（桌面 150ms / 移动 300ms）', () {
-    // UI 巡检 PR-4：getter 外层套 einkSafeDuration（eink 下动画时长归零防残影），
+    // UI 巡检 PR-4：getter 外层套 fushiMotionDuration（墨水屏 / 减弱动态效果下归零），
     // 桌面 / 移动派生仍在其内、仍是单一真相源。
     expect(
       src.contains(
-        'Duration get _videoControlsTransitionDuration => einkSafeDuration(',
+        'Duration get _videoControlsTransitionDuration => fushiMotionDuration(',
       ),
       isTrue,
-      reason: '应有按桌面 / 移动派生（外层 einkSafeDuration）的单一真相源 getter',
+      reason: '应有按桌面 / 移动派生（外层 fushiMotionDuration）的单一真相源 getter',
     );
     expect(
       src.contains('_isDesktopVideoControls'),
       isTrue,
       reason: '仍按桌面 / 移动派生时长',
     );
+    // 两档时长是带文档的具名常量（动画时长不写裸 Duration 字面量，见
+    // motion_type_token_guard_test.dart），getter 按桌面 / 移动在两者之间选。
     expect(
-      src.contains('? const Duration(milliseconds: 150)'),
+      RegExp(
+        r'\?\s*_kDesktopVideoControlsFade\s*:\s*_kMobileVideoControlsFade',
+      ).hasMatch(src),
+      isTrue,
+      reason: 'getter 应按桌面 / 移动在两档具名常量之间选',
+    );
+    expect(
+      src.contains(
+        'const Duration _kDesktopVideoControlsFade = Duration(milliseconds: 150);',
+      ),
       isTrue,
       reason: '桌面应为 150ms（对齐 media_kit 桌面默认）',
     );
     expect(
-      src.contains(': const Duration(milliseconds: 300)'),
+      src.contains(
+        'const Duration _kMobileVideoControlsFade = Duration(milliseconds: 300);',
+      ),
       isTrue,
       reason: '移动应为 300ms（对齐 media_kit 移动默认）',
     );

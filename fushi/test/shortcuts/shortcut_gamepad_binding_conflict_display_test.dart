@@ -8,6 +8,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/shortcut_settings_page.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_labels.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/visual/gamepad_glyphs.dart';
@@ -37,14 +38,17 @@ void main() {
     ShortcutScope scope,
     GamepadButton button,
   ) {
-    for (;;) {
-      final ShortcutAction? owner = registry.hasGamepadConflict(
-        scope,
-        GamepadBinding(button),
-        exclude: null,
-      );
-      if (owner == null) return;
+    final GamepadBinding binding = GamepadBinding(button);
+    final List<ShortcutAction> mine = ShortcutAction.actionsForScope(scope);
+    for (final ShortcutAction owner in ShortcutAction.values) {
       final ShortcutBindingSet set = registry.bindingsFor(owner);
+      if (!set.gamepadBindings.contains(binding)) continue;
+      final bool visible =
+          mine.contains(owner) ||
+          mine.any(
+            (ShortcutAction a) => shortcutBindingsConflict(a, owner, binding),
+          );
+      if (!visible) continue;
       registry.updateBinding(
         owner,
         set.copyWith(

@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:path/path.dart' as p;
@@ -45,7 +46,7 @@ Future<void> _seedPdf({
       bookKey: sanitizeTtuFilename(title),
       title: title,
       epubPath: 'document.pdf',
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 2,
       chaptersJson: '[]',
       importedAt: 1,
@@ -82,7 +83,7 @@ Future<void> _seedEpub({
       bookKey: title,
       title: title,
       epubPath: 'original.epub',
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '["ch1"]',
       importedAt: 1,
@@ -99,7 +100,7 @@ Future<InterconnectSyncBackend> _clientBackend(
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(token);
+  await repo.applyManualFushiClientToken(token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String u, String t) async => true,
   );
@@ -179,12 +180,11 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: true,
-      syncMangaContent: true,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{
+        SyncToggle.favorites,
+        SyncToggle.bookFiles,
+        SyncToggle.mangaFiles,
+      },
     ).run();
   }
 

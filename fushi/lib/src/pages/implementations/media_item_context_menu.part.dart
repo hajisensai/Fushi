@@ -348,22 +348,20 @@ class _ItemMenuSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final OutlinedBorder shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(apple ? 12 : 20)),
-    );
-    if (apple) {
+    return FushiSkinSwitch(
       // 与 showFushiMenu 同一块 Apple 菜单面板（随玻璃画质、菜单圆角）。
-      return FushiAppleMenuSurface(child: child);
-    }
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainer,
-      shape: shape,
-      elevation: 3,
-      shadowColor: Colors.black.withValues(alpha: 0.5),
-      surfaceTintColor: Colors.transparent,
-      clipBehavior: Clip.antiAlias,
-      child: child,
+      apple: (_) => FushiAppleMenuSurface(child: child),
+      material: (BuildContext context) => Material(
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(20)),
+        ),
+        elevation: 3,
+        shadowColor: Colors.black.withValues(alpha: 0.5),
+        surfaceTintColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      ),
     );
   }
 }
@@ -377,19 +375,10 @@ class _ItemMenuHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final TextTheme textTheme = Theme.of(context).textTheme;
-    final Color titleColor = apple
-        ? appleColorsOf(context).secondaryLabel
-        : Theme.of(context).colorScheme.onSurface;
-    // iOS 27 上下文菜单顶部的标题：13pt secondaryLabel（不抢菜单行的视觉）。
-    final TextStyle? appleTitle = apple
-        ? context.fushiType.bodySmall.copyWith(
-            fontWeight: FontWeight.w600,
-            color: titleColor,
-            letterSpacing: 0,
-          )
-        : null;
+    final _ItemMenuHeaderStyle headerStyle = _ItemMenuHeaderStyle.of(
+      context,
+      frame,
+    );
     final String? line = frame.progressLabel ?? frame.author;
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 10),
@@ -417,12 +406,7 @@ class _ItemMenuHeader extends StatelessWidget {
                     key: const ValueKey<String>('item_menu_title'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style:
-                        appleTitle ??
-                        (textTheme.titleSmall ?? const TextStyle()).copyWith(
-                          color: titleColor,
-                          fontWeight: FontWeight.w700,
-                        ),
+                    style: headerStyle.title,
                   ),
                 ),
                 if (line != null && line.isNotEmpty)
@@ -431,14 +415,7 @@ class _ItemMenuHeader extends StatelessWidget {
                     key: const ValueKey<String>('item_menu_progress'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: apple
-                        ? context.fushiType.bodySmall.copyWith(
-                            color: appleColorsOf(context).tertiaryLabel,
-                            letterSpacing: 0,
-                          )
-                        : (textTheme.bodySmall ?? const TextStyle()).copyWith(
-                            color: frame._authorStyle(context).color,
-                          ),
+                    style: headerStyle.progress,
                   ),
               ],
             ),
@@ -455,10 +432,13 @@ class _ItemMenuSectionLabel extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return FushiAppleMenuSectionHeader(text, alignWithCheck: false);
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) =>
+        FushiAppleMenuSectionHeader(text, alignWithCheck: false),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final Color color = Theme.of(context).colorScheme.onSurfaceVariant;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
@@ -545,25 +525,14 @@ class _ItemPrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final FushiAppleColors? palette = apple ? appleColorsOf(context) : null;
-    // Apple：iOS 27 上下文菜单顶部那排横排动作——一律 secondaryFill 圆角底、
-    // 图标在上文字在下、label 色，不着强调色（「继续」也一样；选中项底色
-    // 加深成 fill）。MD3 不变。
-    final bool tile = apple || !filled;
-    final Color background = apple
-        ? (selected ? palette!.fill : palette!.secondaryFill)
-        : filled
-        ? scheme.primary
-        : (selected
-              ? scheme.secondaryContainer
-              : scheme.surfaceContainerLowest);
-    final Color foreground = apple
-        ? palette!.label
-        : filled
-        ? scheme.onPrimary
-        : (selected ? scheme.onSecondaryContainer : scheme.onSurface);
+    final _QuickActionStyle style = _QuickActionStyle.of(
+      context,
+      filled: filled,
+      selected: selected,
+    );
+    final bool tile = style.axis == Axis.vertical;
+    final Color background = style.background;
+    final Color foreground = style.foreground;
     final TextTheme text = Theme.of(context).textTheme;
     final Widget content = !tile
         ? Row(
@@ -593,14 +562,7 @@ class _ItemPrimaryButton extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: apple
-                    ? context.fushiType.labelMedium.copyWith(
-                        color: foreground,
-                        letterSpacing: 0,
-                      )
-                    : (text.labelSmall ?? const TextStyle()).copyWith(
-                        color: foreground,
-                      ),
+                style: style.stackedLabel,
               ),
             ],
           );
@@ -609,19 +571,13 @@ class _ItemPrimaryButton extends StatelessWidget {
       child: FushiPressScale(
         child: Material(
           color: background,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(apple ? 12 : 16)),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: style.radius),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
-            focusColor: apple
-                ? palette!.tertiaryFill
-                : (filled ? null : scheme.secondaryContainer),
-            hoverColor: apple
-                ? palette!.tertiaryFill
-                : (filled ? null : scheme.secondaryContainer),
-            splashFactory: apple ? NoSplash.splashFactory : null,
+            focusColor: style.stateOverlay,
+            hoverColor: style.stateOverlay,
+            splashFactory: style.splashFactory,
             child: Semantics(
               button: true,
               selected: selected,
@@ -746,55 +702,55 @@ class _ItemWorkbenchTile extends StatelessWidget {
   final ValueChanged<bool>? onHover;
 
   @override
-  Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
-    if (apple) {
-      // iOS 27 菜单行：[图标][文字 / 状态副标题][›]。
-      final String? status = this.status;
-      return MouseRegion(
-        onEnter: (_) => onHover?.call(true),
-        onExit: (_) => onHover?.call(false),
-        child: Semantics(
-          button: true,
-          label: status == null ? label : '$label, $status',
-          excludeSemantics: true,
-          child: FushiAppleMenuItemRow(
-            icon: icon,
-            label: label,
-            subtitle: status,
-            onPressed: onPressed,
-            focusNode: focusNode,
-            trailing: FushiIcon(
-              FushiIcons.chevronRight,
-              size: fushiAppleCompact(context)
-                  ? 11 * fushiAppleMacScale(context)
-                  : 17,
-              color: appleColorsOf(context).label,
-            ),
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  Widget _buildApple(BuildContext context) {
+    // iOS 27 菜单行：[图标][文字 / 状态副标题][›]。
+    final String? status = this.status;
+    return MouseRegion(
+      onEnter: (_) => onHover?.call(true),
+      onExit: (_) => onHover?.call(false),
+      child: Semantics(
+        button: true,
+        label: status == null ? label : '$label, $status',
+        excludeSemantics: true,
+        child: FushiAppleMenuItemRow(
+          icon: icon,
+          label: label,
+          subtitle: status,
+          onPressed: onPressed,
+          focusNode: focusNode,
+          trailing: FushiIcon(
+            FushiIcons.chevronRight,
+            size: fushiAppleCompact(context)
+                ? 11 * fushiAppleMacScale(context)
+                : 17,
+            color: appleColorsOf(context).label,
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final FushiAppleColors? palette = apple ? appleColorsOf(context) : null;
     final Color background = emphasized
-        ? palette?.accent.withValues(alpha: 0.14) ?? scheme.primaryContainer
-        : palette?.fill ?? scheme.surfaceContainerHighest;
-    final Color foreground =
-        palette?.label ??
-        (emphasized ? scheme.onPrimaryContainer : scheme.onSurface);
-    final Color secondary =
-        palette?.secondaryLabel ??
-        (emphasized
-            ? scheme.onPrimaryContainer.withValues(alpha: 0.78)
-            : scheme.onSurfaceVariant);
+        ? scheme.primaryContainer
+        : scheme.surfaceContainerHighest;
+    final Color foreground = emphasized
+        ? scheme.onPrimaryContainer
+        : scheme.onSurface;
+    final Color secondary = emphasized
+        ? scheme.onPrimaryContainer.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
     final TextTheme text = Theme.of(context).textTheme;
     final String? status = this.status;
     return FushiPressScale(
       child: Material(
         color: background,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(apple ? 10 : 14)),
+          borderRadius: BorderRadius.all(Radius.circular(14)),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -923,9 +879,9 @@ class _ItemToggleRowState extends State<_ItemToggleRow> {
   Widget build(BuildContext context) {
     final ItemMenuToggleState? state = _state;
     final bool on = state?.value ?? false;
-    if (isGlassDesign(context)) {
+    return FushiSkinSwitch(
       // iOS 菜单的开关项：行首 ✓ 表示开着，不放开关控件。
-      return Semantics(
+      apple: (BuildContext context) => Semantics(
         checked: state == null ? null : on,
         child: FushiAppleMenuItemRow(
           key: ValueKey<String>('item_menu_toggle_${widget.action.label}'),
@@ -935,31 +891,33 @@ class _ItemToggleRowState extends State<_ItemToggleRow> {
           checkColumn: true,
           onPressed: () => unawaited(_toggle()),
         ),
-      );
-    }
-    return Semantics(
-      toggled: state == null ? null : on,
-      child: _ContextMenuRow(
-        icon: widget.action.icon,
-        label: widget.action.label,
-        onPressed: () => unawaited(_toggle()),
-        trailing: ExcludeFocus(
-          child: IgnorePointer(
-            child: SizedBox(
-              height: 24,
-              child: FittedBox(
-                child: FushiSwitch(
-                  key: ValueKey<String>(
-                    'item_menu_toggle_${widget.action.label}',
+      ),
+      material: (BuildContext context) {
+        return Semantics(
+          toggled: state == null ? null : on,
+          child: _ContextMenuRow(
+            icon: widget.action.icon,
+            label: widget.action.label,
+            onPressed: () => unawaited(_toggle()),
+            trailing: ExcludeFocus(
+              child: IgnorePointer(
+                child: SizedBox(
+                  height: 24,
+                  child: FittedBox(
+                    child: FushiSwitch(
+                      key: ValueKey<String>(
+                        'item_menu_toggle_${widget.action.label}',
+                      ),
+                      value: on,
+                      onChanged: state == null || state.locked ? null : (_) {},
+                    ),
                   ),
-                  value: on,
-                  onChanged: state == null || state.locked ? null : (_) {},
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -1105,9 +1063,7 @@ class _ItemSubmenuRowState extends State<_ItemSubmenuRow> {
 
   @override
   Widget build(BuildContext context) {
-    final Color chevron = isGlassDesign(context)
-        ? appleColorsOf(context).label
-        : Theme.of(context).colorScheme.onSurfaceVariant;
+    final Color chevron = FushiRoleColors.of(context).menuChevron;
     final Widget row = widget.workbench
         ? _ItemWorkbenchTile(
             icon: widget.icon,
@@ -1314,4 +1270,127 @@ class _SubmenuLayout extends SingleChildLayoutDelegate {
       row != oldDelegate.row ||
       padding != oldDelegate.padding ||
       flip != oldDelegate.flip;
+}
+
+/// 上下文菜单头部字样的契约。Apple：iOS 27 菜单顶部标题 13pt semibold
+/// secondaryLabel（不抢菜单行的视觉）、进度行 tertiaryLabel；M3E：titleSmall 粗体
+/// onSurface、进度行沿用作者行的色。
+@immutable
+class _ItemMenuHeaderStyle implements FushiSkinStyle {
+  const _ItemMenuHeaderStyle({required this.title, required this.progress});
+
+  factory _ItemMenuHeaderStyle.of(
+    BuildContext context,
+    MediaItemDialogFrame frame,
+  ) => fushiStyleBySkin<_ItemMenuHeaderStyle>(
+    context,
+    material: () {
+      final TextTheme textTheme = Theme.of(context).textTheme;
+      return _ItemMenuHeaderStyle(
+        title: (textTheme.titleSmall ?? const TextStyle()).copyWith(
+          color: Theme.of(context).colorScheme.onSurface,
+          fontWeight: FontWeight.w700,
+        ),
+        progress: (textTheme.bodySmall ?? const TextStyle()).copyWith(
+          color: frame._authorStyle(context).color,
+        ),
+      );
+    },
+    apple: () {
+      final FushiAppleColors palette = appleColorsOf(context);
+      return _ItemMenuHeaderStyle(
+        title: context.fushiType.bodySmall.copyWith(
+          fontWeight: FontWeight.w600,
+          color: palette.secondaryLabel,
+          letterSpacing: 0,
+        ),
+        progress: context.fushiType.bodySmall.copyWith(
+          color: palette.tertiaryLabel,
+          letterSpacing: 0,
+        ),
+      );
+    },
+  );
+
+  final TextStyle title;
+  final TextStyle progress;
+}
+
+/// 菜单顶部横排快捷动作的样式契约。
+///
+/// - Apple：iOS 27 上下文菜单顶部那排横排动作——一律 secondaryFill 圆角底（选中
+///   加深成 fill）、图标在上文字在下、label 色，不着强调色（「继续」也一样）；
+///   悬停 / 焦点 tertiaryFill、无水波。
+/// - M3E：强调动作 primary 实底横排（图标 + 文字），其余 surfaceContainerLowest
+///   （选中 secondaryContainer）竖排小块。
+@immutable
+class _QuickActionStyle implements FushiSkinStyle {
+  const _QuickActionStyle({
+    required this.axis,
+    required this.background,
+    required this.foreground,
+    required this.stackedLabel,
+    required this.radius,
+    required this.stateOverlay,
+    required this.splashFactory,
+  });
+
+  factory _QuickActionStyle.of(
+    BuildContext context, {
+    required bool filled,
+    required bool selected,
+  }) => fushiStyleBySkin<_QuickActionStyle>(
+    context,
+    material: () {
+      final ColorScheme scheme = Theme.of(context).colorScheme;
+      final Color foreground = filled
+          ? scheme.onPrimary
+          : (selected ? scheme.onSecondaryContainer : scheme.onSurface);
+      return _QuickActionStyle(
+        axis: filled ? Axis.horizontal : Axis.vertical,
+        background: filled
+            ? scheme.primary
+            : (selected
+                  ? scheme.secondaryContainer
+                  : scheme.surfaceContainerLowest),
+        foreground: foreground,
+        stackedLabel:
+            (Theme.of(context).textTheme.labelSmall ?? const TextStyle())
+                .copyWith(color: foreground),
+        radius: const BorderRadius.all(Radius.circular(16)),
+        stateOverlay: filled ? null : scheme.secondaryContainer,
+        splashFactory: null,
+      );
+    },
+    apple: () {
+      final FushiAppleColors palette = appleColorsOf(context);
+      return _QuickActionStyle(
+        axis: Axis.vertical,
+        background: selected ? palette.fill : palette.secondaryFill,
+        foreground: palette.label,
+        stackedLabel: context.fushiType.labelMedium.copyWith(
+          color: palette.label,
+          letterSpacing: 0,
+        ),
+        radius: const BorderRadius.all(Radius.circular(12)),
+        stateOverlay: palette.tertiaryFill,
+        splashFactory: NoSplash.splashFactory,
+      );
+    },
+  );
+
+  /// 图标与文字的排列方向：竖排小块（图标在上、文字在下）或横排。
+  final Axis axis;
+  final Color background;
+  final Color foreground;
+
+  /// 竖排小块的文字样式。
+  final TextStyle stackedLabel;
+  final BorderRadius radius;
+
+  /// 悬停 / 焦点状态层色；null = 主题默认。
+  final Color? stateOverlay;
+
+  /// 水波；null = 主题默认。
+  final InteractiveInkFeatureFactory? splashFactory;
 }

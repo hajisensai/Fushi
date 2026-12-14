@@ -168,40 +168,41 @@ void main() {
       ),
     );
 
-    test(
-      '_flushReadingStats 只委托 StudyClock；时钟写链 fail-open 保持 dirty 并 debugPrint',
-      () {
-        // v92：阅读统计的 DB 写挪进 fushi_audio 的 StudyClock（页面侧没有 try/catch 可
-        // 补日志了）。fail-open 语义现在由时钟写链承担：写失败不冒泡、段留 dirty、
-        // 下个 tick 用绝对值重写。fushi_audio 不依赖 ErrorLogService，只能 fushiDebugPrint。
-        final String body = fnBody(src, 'Future<void> _flushReadingStats(');
-        expect(
-          body,
-          contains('_studyClock?.flushNow()'),
-          reason: '_flushReadingStats 只能是结算时钟，不得再自己写库。',
-        );
-        final String clock = libFile(
-          '../packages/fushi_audio/lib/src/audiobook/study_clock.dart',
-        );
-        final String enqueue = fnBody(clock, 'void _enqueueWrite(');
-        expect(
-          enqueue,
-          contains('catchError('),
-          reason: 'StudyClock 写链必须捕获写失败（fail-open：不阻塞阅读 / 播放）。',
-        );
-        expect(
-          enqueue,
-          contains('seg.dirty = true'),
-          reason: '写失败保持 dirty，下个 tick 用绝对值重写。',
-        );
-        expect(
-          enqueue,
-          contains("fushiDebugPrint('[study-clock] write error"),
-          reason:
-              'fail-open 未变：保留 fushiDebugPrint 诊断（fushi_audio 零 Flutter 后的装配点）。',
-        );
-      },
-    );
+    test('阅读计时 flush 只委托 StudyClock；时钟写链 fail-open 保持 dirty 并 debugPrint', () {
+      // v92：阅读统计的 DB 写挪进 fushi_audio 的 StudyClock（页面侧没有 try/catch 可
+      // 补日志了）。fail-open 语义现在由时钟写链承担：写失败不冒泡、段留 dirty、
+      // 下个 tick 用绝对值重写。fushi_audio 不依赖 ErrorLogService，只能 fushiDebugPrint。
+      final String clockController = libFile(
+        'lib/src/pages/implementations/reader_fushi/controllers/'
+        'reader_study_clock_controller.dart',
+      );
+      final String body = fnBody(clockController, 'Future<void> flush(');
+      expect(
+        body,
+        contains('_clock?.flushNow()'),
+        reason: '阅读计时 flush 只能是结算时钟，不得再自己写库。',
+      );
+      final String clock = libFile(
+        '../packages/fushi_audio/lib/src/audiobook/study_clock.dart',
+      );
+      final String enqueue = fnBody(clock, 'void _enqueueWrite(');
+      expect(
+        enqueue,
+        contains('catchError('),
+        reason: 'StudyClock 写链必须捕获写失败（fail-open：不阻塞阅读 / 播放）。',
+      );
+      expect(
+        enqueue,
+        contains('seg.dirty = true'),
+        reason: '写失败保持 dirty，下个 tick 用绝对值重写。',
+      );
+      expect(
+        enqueue,
+        contains("fushiDebugPrint('[study-clock] write error"),
+        reason:
+            'fail-open 未变：保留 fushiDebugPrint 诊断（fushi_audio 零 Flutter 后的装配点）。',
+      );
+    });
 
     test('_persistPosition 的 repo.save 包 catch 并补 ErrorLogService.log', () {
       final String body = fnBody(src, 'Future<void> _persistPosition(');

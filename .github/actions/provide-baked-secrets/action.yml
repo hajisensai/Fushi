@@ -21,20 +21,20 @@ description: >
 #
 # ## 调用约定
 #
-# 所有输入都可以不传（默认空串）。空串 = 不注入真值，占位文件保持入库的空值，
+# 所有输入都可以不传（默认空串）。空串 = 不注入真值，目标文件保持模板里的空值，
 # 对应功能静默降级——这正是 fork / PR / 无 secret 环境下应有的行为。
+#
+# ## 目标文件从不入库
+#
+# 每个 `dst=` 都是 fushi/lib 下被 .gitignore 忽略的 `*_secret.dart`；入库的只有同目录
+# 的 `*_secret.example.dart`（全空值模板）。目标缺失时各步先从模板拷一份（gen-i18n
+# 跑过的 job 里 fushi/tool/gen_i18n.dart 已经拷过），有 secret 才写真值。以前这些是
+# 「入库占位 + 本机 skip-worktree 藏真值」，那个标志被并发 index 写入冲掉后真值两次被
+# 提交进 develop，所以改成了不入库的路径；守卫 tool/git_hooks/secret_guard.sh。
 
 inputs:
   google-oauth-client-secret:
     description: secrets.GOOGLE_OAUTH_CLIENT_SECRET
-    required: false
-    default: ''
-  log-upload-endpoint:
-    description: secrets.LOG_UPLOAD_ENDPOINT
-    required: false
-    default: ''
-  log-upload-token:
-    description: secrets.LOG_UPLOAD_TOKEN
     required: false
     default: ''
   dandanplay-app-id:
@@ -61,38 +61,44 @@ inputs:
 runs:
   using: composite
   steps:
-    # opensubtitles_default_key.dart 入库的是**空占位**（key = ''）且**不在**
-    # fushi/analysis_options.yaml 的 analyzer.exclude 里，所以写进去的必须是
-    # **单引号** Dart 字面量：json.dumps 那种双引号会触发 prefer_single_quotes
-    # （info），而 CI 的 analyze 门把 info 也当失败（exit 1）——本地
-    # `flutter analyze` 看到的是入库的单引号占位，所以本地恒绿、只有 CI 红。
-    # 下面几步的 google_oauth_secret.dart / log_upload_secret.dart 能用双引号，
-    # 只因为那两个文件在 exclude 列表里；别把它们的写法照抄到不在 exclude 的
+    # opensubtitles_secret.dart **不在** fushi/analysis_options.yaml 的
+    # analyzer.exclude 里，所以写进去的必须是**单引号** Dart 字面量：json.dumps
+    # 那种双引号会触发 prefer_single_quotes（info），而 CI 的 analyze 门把 info
+    # 也当失败（exit 1）——本地 `flutter analyze` 看到的是模板生成的单引号空值，
+    # 所以本地恒绿、只有 CI 红。
+    # 下面 google_oauth_secret.dart 那步能用双引号，
+    # 只因为它在 exclude 列表里；别把它们的写法照抄到不在 exclude 的
     # 文件上。转义（\ ' 与 $ 三者，$ 在单引号串里仍是插值符）交给独立脚本，
     # 免去 YAML→bash→sed 三层转义。守卫：
     # fushi/test/tools/baked_secret_stub_quotes_guard_test.dart
     - name: Provide OpenSubtitles API key stub
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         OPENSUBTITLES_API_KEY: ${{ inputs.opensubtitles-api-key }}
       run: |
-        dst=packages/fushi_engine/lib/media/video/subtitle/opensubtitles_default_key.dart
+        dst=fushi/lib/src/media/video/subtitle/opensubtitles_secret.dart
+        [ -f "$dst" ] || cp fushi/lib/src/media/video/subtitle/opensubtitles_secret.example.dart "$dst"
         python3 "$GITHUB_ACTION_PATH/write_opensubtitles_key.py" "$dst"
-    # 音乐刮削的 AcoustID 应用 key（2026-10-24 所有者提供，应用名 Fushi）。入库是
-    # 空占位、不在 analyzer.exclude 里，同 OpenSubtitles 一样只写单引号字面量。
+    # 音乐刮削的 AcoustID 应用 key（2026-10-24 所有者提供，应用名 Fushi）。模板是
+    # 空值、不在 analyzer.exclude 里，同 OpenSubtitles 一样只写单引号字面量。
     # 用户在设置里填的 key 优先，内置 key 只是兜底（resolveMusicAcoustidApiKey）。
     - name: Provide AcoustID API key stub
+      if: ${{ success() }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         ACOUSTID_API_KEY: ${{ inputs.acoustid-api-key }}
       run: |
         dst=fushi/lib/src/media/music/acoustid_secret.dart
+        [ -f "$dst" ] || cp fushi/lib/src/media/music/acoustid_secret.example.dart "$dst"
         python3 "$GITHUB_ACTION_PATH/write_acoustid_key.py" "$dst"
-    # google_oauth_secret.dart 是 gitignored 的（真值只存在于仓库 secret 与本机），
-    # 所以这里连占位都可能不存在，缺文件时才从 .example.dart 复制。
+    # 下面几个目标同理：不入库，缺文件时从 .example.dart 复制，有 secret 才写真值。
     - name: Provide gitignored Google OAuth secret stub
+      if: ${{ success() }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         GOOGLE_OAUTH_CLIENT_SECRET: ${{ inputs.google-oauth-client-secret }}
       run: |
         dst=fushi/lib/src/sync/google_oauth_secret.dart
@@ -105,27 +111,11 @@ runs:
           cp fushi/lib/src/sync/google_oauth_secret.example.dart "$dst"
         fi
 
-    - name: Provide gitignored log upload secret stub
-      shell: bash
-      env:
-        LOG_UPLOAD_ENDPOINT: ${{ inputs.log-upload-endpoint }}
-        LOG_UPLOAD_TOKEN: ${{ inputs.log-upload-token }}
-      run: |
-        dst=fushi/lib/src/utils/misc/log_upload_secret.dart
-        if [ -n "$LOG_UPLOAD_ENDPOINT" ]; then
-          log_endpoint_literal="$(python3 -c 'import json,os; print(json.dumps(os.environ["LOG_UPLOAD_ENDPOINT"]))')"
-          log_token_literal="$(python3 -c 'import json,os; print(json.dumps(os.environ.get("LOG_UPLOAD_TOKEN","")))')"
-          printf 'const String kLogUploadEndpoint = %s;\nconst String kLogUploadToken = %s;\n' \
-            "$log_endpoint_literal" \
-            "$log_token_literal" \
-            > "$dst"
-        elif [ ! -f "$dst" ]; then
-          cp fushi/lib/src/utils/misc/log_upload_secret.example.dart "$dst"
-        fi
-
     - name: Provide gitignored dandanplay secret stub
+      if: ${{ success() }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         DANDANPLAY_APP_ID: ${{ inputs.dandanplay-app-id }}
         DANDANPLAY_APP_SECRET: ${{ inputs.dandanplay-app-secret }}
       run: |
@@ -139,16 +129,18 @@ runs:
           cp fushi/lib/src/media/video/dandanplay_secret.example.dart "$dst"
         fi
 
-    # tmdb_default_key.dart 入库的是**空占位**（key = ''），所以一定存在；只重写
-    # const 那一行，文件注释、pref-key const 与 resolveTmdbApiKey() 全部保留。
+    # tmdb_secret.dart 只有内置 key 一个常量（取值规则在入库的 tmdb_default_key.dart）；
+    # 缺文件时从模板复制，再只重写 const 那一行。
     - name: Provide gitignored TMDB API key stub
+      if: ${{ success() }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         TMDB_API_KEY: ${{ inputs.tmdb-api-key }}
       run: |
-        dst=fushi/lib/src/media/video/scraper/tmdb_default_key.dart
+        dst=fushi/lib/src/media/video/scraper/tmdb_secret.dart
         if [ ! -f "$dst" ]; then
-          cp fushi/lib/src/media/video/scraper/tmdb_default_key.example.dart "$dst"
+          cp fushi/lib/src/media/video/scraper/tmdb_secret.example.dart "$dst"
         fi
         if [ -n "$TMDB_API_KEY" ]; then
           # -i.bak（后缀紧贴 -i，中间不留空格）是 GNU sed 与 BSD/macOS sed 都

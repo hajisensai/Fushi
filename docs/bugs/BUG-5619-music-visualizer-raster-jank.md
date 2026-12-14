@@ -1,0 +1,19 @@
+## BUG-5619 · music-visualizer-raster-jank
+- **报告**：2026-11-29（用户：雾笺渲染很卡，由绘光切到雾笺也卡；顺带把有性能问题的音乐场景都优化）
+- **真实性**：✅ 真 bug。Windows Impeller 真引擎 FrameTiming 实测雾笺稳态 raster p50 81ms（12～13 fps），切入首秒 raster max 265ms。根因：
+  - 雾层把录满光点的整张窗外 Picture 在清晰一遍 + 两层整屏模糊里各重放一遍，一帧光栅化三次（`modes/nebbia/nebbia_painter.dart` 雾层段）；
+  - 窗外每个光点是椭圆 + 与半径成正比的 `MaskFilter.blur`，每笔一次离屏 + 两遍高斯（`modes/nebbia/nebbia_window.dart` `nebbiaGlow`）；
+  - 楼宇窗格逐个 `drawRect`（`nebbia_window.dart` `_recordBuilding`）。
+  - 町景景深同理：每条景深横带把整幅场景 Picture 重放一遍（`modes/machi/machi_runtime.dart` `paint`）。
+  - 温彩 / 隐喻 / 花火首帧一次性构建全部镜头 / 纹理（`tempera_scene.dart`、`metaphor_textures.dart`、`hanabi_scene.dart`）。
+- **[x] ① 已修复** —
+  - 新增 `lyric_visualizer_scene_raster.dart`：一帧场景只光栅化一次成与屏幕像素对齐的纹理，清晰一遍与各模糊层复用（模糊仍是原 `saveLayer` + `ImageFilter.blur`），雾笺雾层、町景景深都改用它；
+  - 雾笺光点改为按纵横比缓存的单位高斯光晕贴图（σ = 0.7r 的光晕是同一形状的缩放）、窗格合批成一次 `drawVertices`；
+  - 町景倒影光带、浮名背景星芒、回环副歌光轴改为缓存模糊遮罩（字的辉光因字形按子像素相位栅格化、缓存对不齐，保持原画法）；
+  - 温彩按镜头惰性构建、花火重活放到 paint 后分摊、隐喻噪声查表（输出逐位不变）；
+  - 音乐歌词动画宿主加按样式起停的帧耗时探针（`music-visualizer:<样式>`，诊断关闭时零开销），以后反馈日志能看出是哪个样式卡。
+  - 结果（真引擎）：雾笺稳态 raster p50 81ms → ~4–5ms，切入首秒 raster max 265ms → ~11ms。
+- **[x] ② 已加自动化测试** — `test/media/music/visualizer/modes/visualizer_render_cost_test.dart`（光晕贴图 vs 原画法、场景纹理 vs 重放 Picture 逐像素对照，清晰与模糊层）、machi / fume / claddagh 测试里的遮罩 vs 原画法对照（只在 Impeller 上断言像素差）、`lyric_visualizer_frame_probe_test.dart`（探针接线）、tempera / hanabi / metaphor 的惰性构建与输出不变测试。
+- **绘光切入首帧（已修）**：切进绘光时 `LumiereGlyphs` 在 UI 线程同步建整首歌的字形图集（`modes/lumiere/lumiere_glyph_atlas.dart` `LumiereGlyphs` 构造）；系统字体缓存（DirectWrite）冷时这一步要排几百个字的字形，profile 实测切入帧 build 55～81ms（冷字体，199 字），热时约 17ms。改为样式注册项新增 `prewarm`：歌词页宿主在当前不是绘光时，把同一份字表 + 字体的最低一档图集在后台分片排字、异步光栅化（`LumiereGlyphPrewarm`，进程内只留一份，换歌 / 换字体作废重建，离开歌词页放掉），切进绘光时直接接手。图集与同步建逐像素相同。冷字体 profile 实测切入帧 build 2.9～8.4ms、最大帧间隔 6.9～10.7ms；预建期间 UI 线程无长帧，raster 线程每页光栅化 13～16ms（最大帧间隔 14～21ms）。测试：`lumiere_glyph_atlas_test.dart`「进歌词页预建」组、`lyric_visualizer_prewarm_test.dart`。
+- **备注**：像素等价在 Windows Impeller 集成测试里实测（雾层 / 场景纹理 max 0，光晕 max ≤ 3/255）；tester 是 Skia 软件光栅，结论不算数。
+- **商籁故障条残余内存尖峰（不修，外部限制）**：故障条每个撕裂帧需要一次整幅离屏（`toImageSync` 每次新建渲染目标、带 4×MSAA，`impeller/display_list/dl_dispatcher.cc:1305-1325`），每次撕裂固定瞬时 +80～100MB、用完回收；离屏尺寸固定后（9a89e1da0d8）中位从 +600MB 降到约 +106MB。另有约 1/3～2/3 轮在撕裂结束后出现 +300～530MB、约 0.5 s 回落的尖峰：同一应用侧离屏序列有时有有时无、关掉故障条 0/6 轮出现，判定为 Windows 上 ANGLE / D3D11 的延迟回收（不在引擎仓，按实测推断）。Dart 侧绕开逐帧离屏的办法要么回到撕裂帧 110～140ms 的 14 次重放，要么单图层着色器丢屏外内容改变观感，故保持现状；清理条件：引擎 / ANGLE 侧回收行为变化后用同一探针复测。

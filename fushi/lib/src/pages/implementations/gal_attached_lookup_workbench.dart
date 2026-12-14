@@ -11,19 +11,21 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/pages/implementations/gal_lookup_samples_dialog.dart';
 import 'package:fushi/src/pages/implementations/gal_workbench_chrome.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_apple_surface.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// Compact, always-present controls for the Windows no-OCR lookup surface.
 ///
@@ -82,8 +84,12 @@ class GalAttachedLookupWorkbench extends StatelessWidget {
                   : t.game_lookup_attached_risk_safe}',
         ].join('\n');
 
-        if (isGlassDesign(context)) {
-          return _buildApple(
+        // 2026-11 拼贴改版：「游戏内查词」从一行混杂的灰标签改成一组能力小卡——
+        // 分区标题（+ 技术细节信息钮 / 风险确认）下面是等宽小卡：查词模式（点开
+        // 模式菜单）、启用状态（语义色状态签）、校准档案（可校准时点卡直接校准）、
+        // 对话校准。每格都是「小标签 + 当前值」，状态一眼可读、样式统一。
+        return FushiSkinSwitch(
+          apple: (BuildContext context) => _buildApple(
             context,
             profile: profile,
             mode: mode,
@@ -93,189 +99,187 @@ class GalAttachedLookupWorkbench extends StatelessWidget {
             showThreadRequiredPill: showThreadRequiredPill,
             profileValue: profileValue,
             detailsMessage: detailsMessage,
-          );
-        }
-        // 2026-11 拼贴改版：「游戏内查词」从一行混杂的灰标签改成一组能力小卡——
-        // 分区标题（+ 技术细节信息钮 / 风险确认）下面是等宽小卡：查词模式（点开
-        // 模式菜单）、启用状态（语义色状态签）、校准档案（可校准时点卡直接校准）、
-        // 对话校准。每格都是「小标签 + 当前值」，状态一眼可读、样式统一。
-        return Material(
-          key: const ValueKey<String>('game-attached-lookup-workbench'),
-          type: MaterialType.transparency,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              GalWorkbenchSectionHeader(
-                icon: FushiIcons.touch,
-                title: t.game_lookup_attached_title,
-                trailing: <Widget>[
-                  if (riskRequest != null)
-                    FushiTextButton.icon(
-                      key: const ValueKey<String>(
-                        'game-attached-lookup-accept-risk',
-                      ),
-                      onPressed: () => _acceptRisk(context, riskRequest),
-                      icon: const FushiIcon(FushiIcons.warning, size: 18),
-                      label: Text(t.game_lookup_attached_risk_accept),
-                    ),
-                  FushiTooltip(
-                    message:
-                        '${t.game_lookup_attached_no_ocr}\n$detailsMessage',
-                    child: const Padding(
-                      key: ValueKey<String>('game-attached-lookup-details'),
-                      padding: EdgeInsets.all(8),
-                      child: FushiIcon(FushiIcons.info, size: 18),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              GalWorkbenchTileGrid(
-                minTileWidth: 140,
-                children: <Widget>[
-                  FushiPopupMenuButton<String>(
-                    key: const ValueKey<String>('game-attached-lookup-mode'),
-                    tooltip: t.game_lookup_attached_mode,
-                    onSelected: (String action) {
-                      if (action.startsWith('mode:')) {
-                        final GalLookupSurfaceMode selected =
-                            GalLookupSurfaceMode.values.firstWhere(
-                              (GalLookupSurfaceMode value) =>
-                                  value.wireName == action.substring(5),
-                            );
-                        unawaited(controller.setMode(selected));
-                      } else if (action == 'calibrate') {
-                        unawaited(_openCalibration(context));
-                      } else if (action == 'clear') {
-                        unawaited(_clearProfile(context));
-                      }
-                    },
-                    itemBuilder: (BuildContext context) =>
-                        <PopupMenuEntry<String>>[
-                          PopupMenuItem<String>(
-                            enabled: false,
-                            child: Text(t.game_lookup_attached_no_ocr),
-                          ),
-                          for (final GalLookupSurfaceMode value
-                              in GalLookupSurfaceMode.values)
-                            CheckedPopupMenuItem<String>(
-                              value: 'mode:${value.wireName}',
-                              checked: value == mode,
-                              enabled: controller.target != null,
-                              child: Text(_modeLabel(value)),
-                            ),
-                          if (calibrationExposed)
-                            PopupMenuItem<String>(
-                              key: const ValueKey<String>(
-                                'game-attached-lookup-calibrate',
-                              ),
-                              value: 'calibrate',
-                              enabled: canOpenCalibration,
-                              child: Text(t.game_lookup_attached_calibrate),
-                            ),
-                          if (profile != null)
-                            PopupMenuItem<String>(
-                              key: const ValueKey<String>(
-                                'game-attached-lookup-clear-profile',
-                              ),
-                              value: 'clear',
-                              child: Text(t.game_lookup_attached_profile_clear),
-                            ),
-                        ],
-                    child: GalWorkbenchCapabilityFace(
-                      icon: FushiIcons.filter,
-                      label: t.game_lookup_attached_mode,
-                      value: Text(_modeLabel(mode)),
-                      trailingIcon: FushiIcons.expandMore,
-                    ),
-                  ),
-                  // 状态枚举一律本地化（此前 `status.name` 原样上屏，界面上出现
-                  // 「状态: disabled」），并按语义着色：可用 = 成功、待处理 = 警告、
-                  // 过渡态 = 强调、其余中性。
-                  GalWorkbenchCapabilityFace(
-                    icon: galAttachedTextStatusIcon(controller.status),
-                    label: t.game_lookup_attached_status,
-                    value: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: GalWorkbenchStatusChip(
+          ),
+          material: (BuildContext context) => Material(
+            key: const ValueKey<String>('game-attached-lookup-workbench'),
+            type: MaterialType.transparency,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                GalWorkbenchSectionHeader(
+                  icon: FushiIcons.touch,
+                  title: t.game_lookup_attached_title,
+                  trailing: <Widget>[
+                    if (riskRequest != null)
+                      FushiTextButton.icon(
                         key: const ValueKey<String>(
-                          'game-attached-lookup-status',
+                          'game-attached-lookup-accept-risk',
                         ),
-                        icon: galAttachedTextStatusIcon(controller.status),
-                        label: galAttachedTextStatusLabel(controller.status),
-                        tone: galAttachedTextStatusTone(controller.status),
-                        tooltip: t.game_lookup_attached_status,
+                        onPressed: () => _acceptRisk(context, riskRequest),
+                        icon: const FushiIcon(FushiIcons.warning, size: 18),
+                        label: Text(t.game_lookup_attached_risk_accept),
+                      ),
+                    FushiTooltip(
+                      message:
+                          '${t.game_lookup_attached_no_ocr}\n$detailsMessage',
+                      child: const Padding(
+                        key: ValueKey<String>('game-attached-lookup-details'),
+                        padding: EdgeInsets.all(8),
+                        child: FushiIcon(FushiIcons.info, size: 18),
                       ),
                     ),
-                  ),
-                  // 校准档案：能校准时整卡就是校准入口（与模式菜单里的「校准」同一
-                  // 动作），不能校准时只读。
-                  GalWorkbenchCapabilityTile(
-                    focusId: const FushiFocusId(
-                      'game-attached-lookup-profile-tile',
-                    ),
-                    onTap: calibrationExposed && canOpenCalibration
-                        ? () => unawaited(_openCalibration(context))
-                        : null,
-                    tooltip: calibrationExposed && canOpenCalibration
-                        ? t.game_lookup_attached_calibrate
-                        : null,
-                    face: GalWorkbenchCapabilityFace(
-                      icon: Icons.straighten_outlined,
-                      label: t.game_lookup_attached_profile,
-                      value: Text(profileValue),
-                      filled: false,
-                      warning: showThreadRequiredPill,
-                      trailingIcon: calibrationExposed && canOpenCalibration
-                          ? FushiIcons.chevronRight
-                          : null,
-                    ),
-                  ),
-                  if (calibrationExposed)
-                    GalWorkbenchCapabilityTile(
-                      key: const ValueKey<String>(
-                        'game-attached-lookup-dialogue-samples',
-                      ),
-                      focusId: const FushiFocusId(
-                        'game-attached-lookup-dialogue-samples',
-                      ),
-                      onTap:
-                          hasSelectedBodyThread &&
-                              controller.executableSha256 != null &&
-                              controller.currentClient != null
-                          ? () => unawaited(
-                              _openSamples(
-                                context,
-                                slot: GalLookupCalibrationSlotV1.dialogue,
+                  ],
+                ),
+                const SizedBox(height: 4),
+                GalWorkbenchTileGrid(
+                  minTileWidth: 140,
+                  children: <Widget>[
+                    FushiPopupMenuButton<String>(
+                      key: const ValueKey<String>('game-attached-lookup-mode'),
+                      tooltip: t.game_lookup_attached_mode,
+                      onSelected: (String action) {
+                        if (action.startsWith('mode:')) {
+                          final GalLookupSurfaceMode selected =
+                              GalLookupSurfaceMode.values.firstWhere(
+                                (GalLookupSurfaceMode value) =>
+                                    value.wireName == action.substring(5),
+                              );
+                          unawaited(controller.setMode(selected));
+                        } else if (action == 'calibrate') {
+                          unawaited(_openCalibration(context));
+                        } else if (action == 'clear') {
+                          unawaited(_clearProfile(context));
+                        }
+                      },
+                      itemBuilder: (BuildContext context) =>
+                          <PopupMenuEntry<String>>[
+                            PopupMenuItem<String>(
+                              enabled: false,
+                              child: Text(t.game_lookup_attached_no_ocr),
+                            ),
+                            for (final GalLookupSurfaceMode value
+                                in GalLookupSurfaceMode.values)
+                              CheckedPopupMenuItem<String>(
+                                value: 'mode:${value.wireName}',
+                                checked: value == mode,
+                                enabled: controller.target != null,
+                                child: Text(_modeLabel(value)),
                               ),
-                            )
+                            if (calibrationExposed)
+                              PopupMenuItem<String>(
+                                key: const ValueKey<String>(
+                                  'game-attached-lookup-calibrate',
+                                ),
+                                value: 'calibrate',
+                                enabled: canOpenCalibration,
+                                child: Text(t.game_lookup_attached_calibrate),
+                              ),
+                            if (profile != null)
+                              PopupMenuItem<String>(
+                                key: const ValueKey<String>(
+                                  'game-attached-lookup-clear-profile',
+                                ),
+                                value: 'clear',
+                                child: Text(
+                                  t.game_lookup_attached_profile_clear,
+                                ),
+                              ),
+                          ],
+                      child: GalWorkbenchCapabilityFace(
+                        icon: FushiIcons.filter,
+                        label: t.game_lookup_attached_mode,
+                        value: Text(_modeLabel(mode)),
+                        trailingIcon: FushiIcons.expandMore,
+                      ),
+                    ),
+                    // 状态枚举一律本地化（此前 `status.name` 原样上屏，界面上出现
+                    // 「状态: disabled」），并按语义着色：可用 = 成功、待处理 = 警告、
+                    // 过渡态 = 强调、其余中性。
+                    GalWorkbenchCapabilityFace(
+                      icon: galAttachedTextStatusIcon(controller.status),
+                      label: t.game_lookup_attached_status,
+                      value: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: GalWorkbenchStatusChip(
+                          key: const ValueKey<String>(
+                            'game-attached-lookup-status',
+                          ),
+                          icon: galAttachedTextStatusIcon(controller.status),
+                          label: galAttachedTextStatusLabel(controller.status),
+                          tone: galAttachedTextStatusTone(controller.status),
+                          tooltip: t.game_lookup_attached_status,
+                        ),
+                      ),
+                    ),
+                    // 校准档案：能校准时整卡就是校准入口（与模式菜单里的「校准」同一
+                    // 动作），不能校准时只读。
+                    GalWorkbenchCapabilityTile(
+                      focusId: const FushiFocusId(
+                        'game-attached-lookup-profile-tile',
+                      ),
+                      onTap: calibrationExposed && canOpenCalibration
+                          ? () => unawaited(_openCalibration(context))
+                          : null,
+                      tooltip: calibrationExposed && canOpenCalibration
+                          ? t.game_lookup_attached_calibrate
                           : null,
                       face: GalWorkbenchCapabilityFace(
-                        icon: FushiIcons.quote,
-                        label: t.game_lookup_samples_dialogue,
-                        value: Text(t.game_lookup_attached_calibrate),
+                        icon: Icons.straighten_outlined,
+                        label: t.game_lookup_attached_profile,
+                        value: Text(profileValue),
                         filled: false,
-                        enabled:
-                            hasSelectedBodyThread &&
-                            controller.executableSha256 != null &&
-                            controller.currentClient != null,
-                        trailingIcon: FushiIcons.chevronRight,
+                        warning: showThreadRequiredPill,
+                        trailingIcon: calibrationExposed && canOpenCalibration
+                            ? FushiIcons.chevronRight
+                            : null,
                       ),
                     ),
-                ],
-              ),
-              if (showThreadRequiredPill)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                  child: FushiTagChip(
-                    label:
-                        '${t.game_lookup_attached_calibrate}: '
-                        '${t.game_lookup_attached_thread_required}',
-                    status: FushiStatusTone.warning,
-                  ),
+                    if (calibrationExposed)
+                      GalWorkbenchCapabilityTile(
+                        key: const ValueKey<String>(
+                          'game-attached-lookup-dialogue-samples',
+                        ),
+                        focusId: const FushiFocusId(
+                          'game-attached-lookup-dialogue-samples',
+                        ),
+                        onTap:
+                            hasSelectedBodyThread &&
+                                controller.executableSha256 != null &&
+                                controller.currentClient != null
+                            ? () => unawaited(
+                                _openSamples(
+                                  context,
+                                  slot: GalLookupCalibrationSlotV1.dialogue,
+                                ),
+                              )
+                            : null,
+                        face: GalWorkbenchCapabilityFace(
+                          icon: FushiIcons.quote,
+                          label: t.game_lookup_samples_dialogue,
+                          value: Text(t.game_lookup_attached_calibrate),
+                          filled: false,
+                          enabled:
+                              hasSelectedBodyThread &&
+                              controller.executableSha256 != null &&
+                              controller.currentClient != null,
+                          trailingIcon: FushiIcons.chevronRight,
+                        ),
+                      ),
+                  ],
                 ),
-            ],
+                if (showThreadRequiredPill)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                    child: FushiTagChip(
+                      label:
+                          '${t.game_lookup_attached_calibrate}: '
+                          '${t.game_lookup_attached_thread_required}',
+                      status: FushiStatusTone.warning,
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -951,7 +955,8 @@ class GalAttachedCalibrationDialog extends StatefulWidget {
 }
 
 class _GalAttachedCalibrationDialogState
-    extends State<GalAttachedCalibrationDialog> {
+    extends State<GalAttachedCalibrationDialog>
+    with StateResourceScope<GalAttachedCalibrationDialog> {
   late GalLookupNormalizedRectV1 _rect;
   late GalLookupTextLayoutV1 _layout;
   late final TextEditingController _fontController;
@@ -970,12 +975,11 @@ class _GalAttachedCalibrationDialogState
     _layout = widget.initialLayout;
     _fontController = TextEditingController(text: _layout.fontFamily);
     _previewTextGeneration = widget.controller.textGeneration;
-    widget.controller.addListener(_adoptNativeDraft);
+    listenTo(widget.controller, _adoptNativeDraft);
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_adoptNativeDraft);
     _fontController.dispose();
     super.dispose();
   }
@@ -1138,52 +1142,57 @@ class _GalAttachedCalibrationDialogState
 
   /// 状态卡：校准状态是这张对话框的「现在在哪一步」。M3E 铺饱和色块（失败 /
   /// 文本已变 = error，其余 secondary），色块随状态切换；Apple 是系统提示横幅。
-  Widget _statusCard(BuildContext context, {required bool apple}) {
+  Widget _statusCard() {
     final bool statusFailed =
         !_previewCurrent ||
         widget.controller.calibrationStatus ==
             GalAttachedCalibrationStatus.failed;
-    // 状态卡前景：主题字阶自带 onSurface，色块上要显式换成 on 色。
-    final Color? statusForeground = apple
-        ? null
-        : fushiCardToneColors(
-            context,
-            statusFailed ? FushiCardTone.error : FushiCardTone.secondary,
-          )?.onContainer;
-    final Widget statusText = Semantics(
+    Widget statusText(TextStyle? style) => Semantics(
       liveRegion: true,
       child: Text(
         _calibrationStatusText(),
         key: const ValueKey<String>('game-attached-calibration-status'),
-        style: apple
-            ? null
-            : context.fushiType.bodyMediumEmphasized.copyWith(
-                color: statusForeground,
-              ),
+        style: style,
       ),
     );
-    if (apple) {
-      return FushiInlineNotice(
+    return FushiSkinSwitch(
+      material: (BuildContext context) {
+        final FushiCardTone tone = statusFailed
+            ? FushiCardTone.error
+            : FushiCardTone.secondary;
+        // 状态卡前景：主题字阶自带 onSurface，色块上要显式换成 on 色。
+        final Color? foreground = fushiCardToneColors(
+          context,
+          tone,
+        )?.onContainer;
+        return FushiCard(
+          tone: tone,
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          child: Row(
+            children: <Widget>[
+              FushiIcon(
+                statusFailed ? FushiIcons.warning : FushiIcons.settings,
+                size: 20,
+                color: foreground,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: statusText(
+                  context.fushiType.bodyMediumEmphasized.copyWith(
+                    color: foreground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+      apple: (BuildContext context) => FushiInlineNotice(
         severity: statusFailed
             ? FushiNoticeSeverity.error
             : FushiNoticeSeverity.info,
         icon: statusFailed ? FushiIcons.warning : FushiIcons.settings,
-        message: statusText,
-      );
-    }
-    return FushiCard(
-      tone: statusFailed ? FushiCardTone.error : FushiCardTone.secondary,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Row(
-        children: <Widget>[
-          FushiIcon(
-            statusFailed ? FushiIcons.warning : FushiIcons.settings,
-            size: 20,
-            color: statusForeground,
-          ),
-          const SizedBox(width: 10),
-          Expanded(child: statusText),
-        ],
+        message: statusText(null),
       ),
     );
   }
@@ -1191,42 +1200,25 @@ class _GalAttachedCalibrationDialogState
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来时
-    // 才有这个 scope）；M3E 仍是对话框。内容体与状态只有这一份。
-    final FushiAppleSurfaceForm? appleForm = FushiAppleSurfaceScope.maybeFormOf(
-      context,
-    );
-    final bool apple = appleForm != null;
-    final TextStyle sectionStyle = apple
-        ? appleTextStyle(
-            context,
-            size: FushiAppleMetrics.of(context).titleSize,
-            weight: FontWeight.w600,
-          )
-        : context.fushiType.labelLargeEmphasized;
+    final _CalibrationTypeStyle type = _CalibrationTypeStyle.of(context);
     final Widget body = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _statusCard(context, apple: apple),
+        _statusCard(),
         const SizedBox(height: 16),
-        Text(t.game_lookup_attached_preview, style: sectionStyle),
+        Text(t.game_lookup_attached_preview, style: type.section),
         const SizedBox(height: 6),
         FushiCard(
           padding: EdgeInsets.all(tokens.spacing.rowVertical),
-          child: SelectableText(widget.previewText),
+          child: FushiSelectableText(widget.previewText),
         ),
         const SizedBox(height: 16),
         if (_layout.cellGrid != null) ...[
           Text(t.game_lookup_samples_auto_grid),
           Text(t.game_lookup_samples_auto_success),
         ] else ...[
-          Text(
-            t.game_lookup_attached_body_rect,
-            style: apple
-                ? sectionStyle
-                : context.fushiType.titleSmallEmphasized,
-          ),
+          Text(t.game_lookup_attached_body_rect, style: type.subsection),
           Text(t.game_lookup_attached_calibration_region_help),
           _RatioSlider(
             label: t.game_lookup_attached_left,
@@ -1487,17 +1479,13 @@ class _GalAttachedCalibrationDialogState
             : Text(t.game_lookup_attached_calibration_commit),
       ),
     ];
-    if (apple) {
-      return FushiAppleSurfaceFrame(
-        title: t.game_lookup_attached_calibration_title,
-        actions: actions,
-        body: body,
-      );
-    }
-    return FushiAlertDialog(
-      title: Text(t.game_lookup_attached_calibration_title),
-      content: SizedBox(width: 620, child: body),
+    // Apple：macOS 档窗口 sheet / iOS 档整页（showAdaptiveDialogSurface 推出来）；
+    // M3E 仍是对话框。内容体与状态只有这一份，外壳由组件按呈现给。
+    return FushiDialogSurfaceFrame(
+      title: t.game_lookup_attached_calibration_title,
+      dialogWidth: 620,
       actions: actions,
+      body: body,
     );
   }
 
@@ -1561,11 +1549,7 @@ class _RatioSlider extends StatelessWidget {
             safeValue.toStringAsFixed(fractionDigits),
             textAlign: TextAlign.end,
             // 等宽数字：拖动时数值不左右抖。
-            style:
-                (isGlassDesign(context)
-                        ? FushiAppleMetrics.of(context).subtitleStyle(context)
-                        : context.fushiType.labelLarge)
-                    .tabular,
+            style: _CalibrationTypeStyle.of(context).value.tabular,
           ),
         ),
       ],
@@ -1597,16 +1581,7 @@ class _AlignSegments extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Text(
-          label,
-          style: isGlassDesign(context)
-              ? appleTextStyle(
-                  context,
-                  size: FushiAppleMetrics.of(context).subtitleSize,
-                  weight: FontWeight.w600,
-                )
-              : context.fushiType.labelLargeEmphasized,
-        ),
+        Text(label, style: _CalibrationTypeStyle.of(context).label),
         const SizedBox(height: 6),
         FushiSegmentedButton<String>(
           showSelectedIcon: false,
@@ -1627,4 +1602,55 @@ class _AlignSegments extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 校准对话框的字样（样式契约）：数值读数、选项标题与分节标题。M3E 取 labelLarge /
+/// labelLargeEmphasized / titleSmallEmphasized；Apple 取副标题字号（标题
+/// semibold），分节标题取标题字号 semibold。
+@immutable
+class _CalibrationTypeStyle implements FushiSkinStyle {
+  const _CalibrationTypeStyle({
+    required this.value,
+    required this.label,
+    required this.section,
+    required this.subsection,
+  });
+
+  factory _CalibrationTypeStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_CalibrationTypeStyle>(
+        context,
+        material: () => _CalibrationTypeStyle(
+          value: context.fushiType.labelLarge,
+          label: context.fushiType.labelLargeEmphasized,
+          section: context.fushiType.labelLargeEmphasized,
+          subsection: context.fushiType.titleSmallEmphasized,
+        ),
+        apple: () {
+          final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+          final TextStyle section = appleTextStyle(
+            context,
+            size: metrics.titleSize,
+            weight: FontWeight.w600,
+          );
+          return _CalibrationTypeStyle(
+            value: metrics.subtitleStyle(context),
+            label: appleTextStyle(
+              context,
+              size: metrics.subtitleSize,
+              weight: FontWeight.w600,
+            ),
+            section: section,
+            subsection: section,
+          );
+        },
+      );
+
+  final TextStyle value;
+  final TextStyle label;
+
+  /// 「预览」这类分节标题。
+  final TextStyle section;
+
+  /// 「正文区域」这类小节标题（Apple 下与 [section] 同级）。
+  final TextStyle subsection;
 }

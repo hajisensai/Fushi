@@ -40,6 +40,7 @@ void main() {
               'reviews': 1234,
               'cards': 56,
               'updatedAt': 1764000000000,
+              'format': 'revlog',
             }),
           ),
         ),
@@ -63,6 +64,7 @@ void main() {
     );
     expect(seen.headers['Authorization'], 'Bearer $donorKey');
     expect(seen.headers['Content-Type'], 'application/octet-stream');
+    expect(seen.headers['x-donation-format'], 'revlog');
     expect(seen.headers['x-donation-reviews'], '1234');
     expect(seen.headers['x-donation-cards'], '56');
     expect(seen.headers['x-donation-app-version'], '1.2.3');
@@ -73,29 +75,42 @@ void main() {
     expect(status.donated, isTrue);
     expect(status.donation?.reviews, 1234);
     expect(status.donation?.cards, 56);
+    expect(status.donation?.legacyFormat, isFalse);
     expect(
       status.donation?.updatedAt,
       DateTime.fromMillisecondsSinceEpoch(1764000000000),
     );
   });
 
-  test('GET 解析状态；无记录 donated=false', () async {
+  test('GET 解析状态与格式；无记录 donated=false', () async {
     int calls = 0;
     final MockClient mock = MockClient((http.Request request) async {
       calls++;
       expect(request.method, 'GET');
       expect(request.headers['Authorization'], 'Bearer $donorKey');
-      return calls == 1
-          ? http.Response(
-              jsonEncode(<String, Object?>{
-                'donated': true,
-                'reviews': 5000,
-                'cards': 300,
-                'updatedAt': '2026-11-20T10:00:00Z',
-              }),
-              200,
-            )
-          : http.Response('{"donated":false}', 200);
+      return switch (calls) {
+        1 => http.Response(
+          jsonEncode(<String, Object?>{
+            'donated': true,
+            'reviews': 5000,
+            'cards': 300,
+            'updatedAt': '2026-11-20T10:00:00Z',
+            'format': 'apkg',
+          }),
+          200,
+        ),
+        // 服务端还没升级（不回 format）：不当旧格式。
+        2 => http.Response(
+          jsonEncode(<String, Object?>{
+            'donated': true,
+            'reviews': 1,
+            'cards': 1,
+            'updatedAt': 1,
+          }),
+          200,
+        ),
+        _ => http.Response('{"donated":false}', 200),
+      };
     });
     final SrsDonationClient client = clientWith(mock);
     final SrsDonationStatus a = await client.status(
@@ -106,12 +121,112 @@ void main() {
     expect(a.donation?.reviews, 5000);
     expect(a.donation?.cards, 300);
     expect(a.donation?.updatedAt, DateTime.utc(2026, 11, 20, 10));
+    expect(a.donation?.legacyFormat, isTrue, reason: '旧格式 .apkg');
+    final SrsDonationStatus unknown = await client.status(
+      donorId: donorId,
+      donorKey: donorKey,
+    );
+    expect(unknown.donation?.legacyFormat, isFalse);
     final SrsDonationStatus b = await client.status(
       donorId: donorId,
       donorKey: donorKey,
     );
     expect(b.donated, isFalse);
     expect(b.donation, isNull);
+  });
+
+  test('状态带附加文件字段：hasExtras / needsExtras', () async {
+    final SrsDonationStatus with_ =
+        SrsDonationStatus.fromJson(<String, Object?>{
+          'donated': true,
+          'reviews': 1,
+          'cards': 1,
+          'updatedAt': 5,
+          'format': 'revlog',
+          'extrasBytes': 9,
+          'extrasUpdatedAt': 6,
+        });
+    expect(with_.hasExtras, isTrue);
+    expect(with_.needsExtras, isFalse);
+    final SrsDonationStatus without = SrsDonationStatus.fromJson(
+      <String, Object?>{
+        'donated': true,
+        'reviews': 1,
+        'cards': 1,
+        'updatedAt': 5,
+        'format': 'revlog',
+      },
+    );
+    expect(without.needsExtras, isTrue);
+    // 旧格式 .apkg 不带附加文件，也不该补传。
+    final SrsDonationStatus legacy = SrsDonationStatus.fromJson(
+      <String, Object?>{
+        'donated': true,
+        'reviews': 1,
+        'cards': 1,
+        'updatedAt': 5,
+        'format': 'apkg',
+      },
+    );
+    expect(legacy.needsExtras, isFalse);
+    expect(const SrsDonationStatus.none().needsExtras, isFalse);
+  });
+
+  test('PUT extras：附加文件原始字节、gzip 类型、对齐的 updatedAt；409 带状态码', () async {
+    final File file = File('${tmp.path}/x.extras.json.gz')
+      ..writeAsBytesSync(<int>[0x1f, 0x8b, 3]);
+    late http.Request seen;
+    int code = 200;
+    final MockClient mock = MockClient((http.Request request) async {
+      seen = request;
+      return code == 200
+          ? http.Response(
+              jsonEncode(<String, Object?>{
+                'donated': true,
+                'reviews': 1,
+                'cards': 1,
+                'updatedAt': 1764000000000,
+                'format': 'revlog',
+                'extrasBytes': 3,
+                'extrasUpdatedAt': 1764000000009,
+              }),
+              200,
+            )
+          : http.Response('{"error":"revlog_changed"}', code);
+    });
+    final SrsDonationClient client = clientWith(mock);
+    final SrsDonationStatus s = await client.uploadExtras(
+      donorId: donorId,
+      donorKey: donorKey,
+      file: file,
+      revlogUpdatedAt: DateTime.fromMillisecondsSinceEpoch(1764000000000),
+    );
+    expect(seen.method, 'PUT');
+    expect(
+      seen.url.toString(),
+      'https://rank.example.test/v1/srs-donations/$donorId/extras',
+    );
+    expect(seen.headers['Authorization'], 'Bearer $donorKey');
+    expect(seen.headers['Content-Type'], 'application/gzip');
+    expect(seen.headers['x-donation-revlog-updated-at'], '1764000000000');
+    expect(seen.bodyBytes, <int>[0x1f, 0x8b, 3]);
+    expect(s.hasExtras, isTrue);
+    code = 409;
+    await expectLater(
+      client.uploadExtras(
+        donorId: donorId,
+        donorKey: donorKey,
+        file: file,
+        revlogUpdatedAt: DateTime.fromMillisecondsSinceEpoch(1),
+      ),
+      throwsA(
+        isA<SrsDonationHttpException>().having(
+          (SrsDonationHttpException e) => e.statusCode,
+          'statusCode',
+          kSrsDonationExtrasStaleStatus,
+        ),
+      ),
+    );
   });
 
   // BUG：PUT 曾只回 {donated, updatedAt}，页面拿 `reviews ?? 0` 显示「捐出 0 次」。捐过却缺计数 = 坏响应，

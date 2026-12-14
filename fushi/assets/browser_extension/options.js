@@ -13,63 +13,12 @@ const on = (id, type, handler) => {
 let D = self.FUSHI_DEFAULTS || { host: '127.0.0.1', port: 19633, token: '' };
 // 界面文案统一走 i18n.js（fushiT）。
 const tr = (key, params) => (typeof self.fushiT === 'function' ? self.fushiT(key, params) : key);
-const settingDefaults = Object.freeze({
-  // 按住 Shift 悬停查词（网页正文与侧边栏字幕行）。默认开；关掉只留点击等其余查词入口。
-  shiftHoverLookup: true,
-  netflixSubtitlePanel: false,
-  subtitleOverlayEnabled: true,
-  subtitleDragDropEnabled: true,
-  subtitleAutoScroll: true,
-  netflixHideNextEpisode: true,
-  // 默认开启，对齐 app 侧 pauseOnLookup 默认 true（TODO-1108）；显式选择（含旧键）优先。
-  subtitlePauseOnLookup: true,
-  // 悬停查词离开字幕与弹窗即自动关窗续播（默认开，对齐 app 侧 resume_on_lookup_leave）。
-  subtitleResumeOnLookupLeave: true,
-  subtitleOverlayAutoLookup: false,
-  // 侧边栏查词结果显示在网页上（默认开）：side panel 的 DOM 画不出面板边界，面板内的弹窗
-  // 只能有面板那么宽；交给宿主页渲染才有完整空间。关掉则回到面板内那份窄弹窗。
-  subtitleLookupOnPage: true,
-  subtitleOverlayBlur: false,
-  subtitleOverlayAllTracks: false,
-  // 视频上字幕的半透明底板（默认开；关掉只剩描边字）。
-  subtitleOverlayBackground: true,
-  // 网页视频观看时长计入 Fushi 学习统计（视频域，首次覆盖口径）；
-  // 具体什么情况才计由 studyTrackVideoCondition（selectSettings）决定。
-  studyTrackVideo: true,
-  // 用扩展预取的整集轨自绘整句字幕并藏掉站点原生字幕（默认关：改变站点观感的行为要用户点头）。
-  subtitleReplaceNative: false,
-  // YouTube 自动字幕按标点 / 停顿合成整句（默认关：日语 ASR 常无标点，断句是启发式，用户点头再开）。
-  subtitleMergeAsrSentences: false,
-  // 隐藏字幕是实际显示状态；Shift+H 是否接管由独立快捷键开关控制。
-  subtitleHidden: false,
-  // 触屏查词：点按默认开（手机端没有 Shift 悬停，点按是主入口），长按默认关
-  // （与系统长按选词菜单天然打架）。两者都只在真触屏手势上生效，桌面零影响。
-  touchLookupTap: true,
-  touchLookupHold: false,
-  // 深色下页面底为真黑（与 app「纯黑深色背景」同义）；只作用于预设 / 自定义调色板。
-  extensionPureBlack: false,
-  // 安卓没有 chrome.sidePanel：触屏设备视频页边缘的「字幕列表」抽屉（mobile-drawer.js）。
-  mobileSubtitleDrawer: true,
-  // 播放器控制栏里的 Fushi 字幕按钮（player-controls.js）。关掉后视频页一个节点都不挂。
-  playerControls: true,
-  videoShortcutPrevCue: true,
-  videoShortcutNextCue: true,
-  videoShortcutReplayCue: true,
-  videoShortcutTogglePanel: true,
-  videoShortcutToggleSubtitleHide: true,
-  videoShortcutToggleSubtitleMask: true,
-  videoShortcutOffsetMinus: true,
-  videoShortcutOffsetPlus: true,
-  videoShortcutOffsetReset: true,
-  videoShortcutCopyCue: true,
-  videoShortcutFavoriteCue: true,
-  videoShortcutRateDown: true,
-  videoShortcutRateUp: true,
-  videoShortcutSeekBack: true,
-  videoShortcutSeekForward: true,
-  // 裸键 E：默认关（video-shortcuts.js DEFAULT_OFF），旧总开关 videoShortcutsEnabled 不把它带开。
-  videoShortcutHoldSpeed: false,
-});
+// 开关 / 下拉的缺省值只在 settings-manifest.js（self.FUSHI_SETTINGS_MANIFEST，本页先于本文件
+// 加载）里写一次；app 的「浏览器设置」从同一份生成的 const 表取（架构重构 M3）。
+const SETTINGS_MANIFEST = globalThis.FUSHI_SETTINGS_MANIFEST;
+const settingDefaults = Object.freeze(Object.fromEntries(
+  Object.entries(SETTINGS_MANIFEST.toggles).map(([key, spec]) => [key, spec.default]),
+));
 const toggleIds = Object.freeze({
   shiftHoverLookup: 'shiftHoverLookup',
   nfSubList: 'netflixSubtitlePanel',
@@ -111,20 +60,10 @@ const toggleIds = Object.freeze({
   videoShortcutHoldSpeed: 'videoShortcutHoldSpeed',
 });
 const shortcutKeys = Object.freeze(Object.values(toggleIds).filter((key) => key.startsWith('videoShortcut')));
-// 下拉型设置：控件 id → 存储键 → 默认值。主题（theme.js 读）与语言（i18n.js 读）。
-const selectSettings = Object.freeze({
-  extensionTheme: { key: 'extensionTheme', fallback: 'auto' },
-  extensionLanguage: { key: 'extensionLanguage', fallback: 'app' },
-  // 悬停查词的触发键（content.js / side-panel.js fushiScanModifierHeld 读）：shift / ctrl / alt / meta / none。
-  scanModifier: { key: 'scanModifier', fallback: 'shift' },
-  // 网页视频计入沉浸时间的条件（study-tracker.js 的字幕门）：
-  // fushiSubtitle = 正在用 Fushi / 外挂字幕（默认）；anySubtitle = 这个视频有字幕轨即可；
-  // always = 旧行为，任何正片都计。
-  studyTrackVideoCondition: { key: 'studyTrackVideoCondition', fallback: 'fushiSubtitle' },
-  // 快退 / 快进秒数与按住临时倍速（video-shortcuts.js SEEK_SECONDS_* / HOLD_RATE_*，取值表在那里）。
-  videoSeekSeconds: { key: 'videoSeekSeconds', fallback: '5' },
-  videoHoldSpeedRate: { key: 'videoHoldSpeedRate', fallback: '2' },
-});
+// 下拉型设置：控件 id → 存储键 → 默认值（控件 id 与存储键同名）。取值说明见 settings-manifest.js。
+const selectSettings = Object.freeze(Object.fromEntries(
+  Object.entries(SETTINGS_MANIFEST.selects).map(([key, spec]) => [key, Object.freeze({ key, fallback: spec.default })]),
+));
 
 let toastTimer = null;
 function toast(message) {
@@ -188,26 +127,39 @@ function effectivePort() {
   return parseInt($('port').value, 10) || Number(D.port) || 19633;
 }
 
-async function refreshConnection(force) {
+// 连接探测结果（null = 探测中）。文案由 renderConnectionCopy 按当前语言现算：语言包异步到货 /
+// 用户在本页换语言后要按新语言重画（见文末 fushiI18n.onChange，BUG-5906 同类）。
+let connectionShown = null;
+function renderConnectionCopy() {
   const card = $('connectionCard');
   const title = $('connTitle');
   const detail = $('connDetail');
+  if (!connectionShown) {
+    if (card) card.dataset.tone = 'loading';
+    if (title) title.textContent = tr('opt_connTitle_heading');
+    if (detail) detail.textContent = tr('opt_connDetail_text');
+    return;
+  }
+  const c = connectionShown;
+  const copy = self.FUSHI_CONNECTION.copy(c.state, c.port, c.manual, c.reason);
+  if (card) card.dataset.tone = copy.tone;
+  if (title) title.textContent = copy.title;
+  if (detail) detail.textContent = copy.detail;
+}
+
+async function refreshConnection(force) {
   const endpoint = $('connEndpoint');
   const button = $('check');
-  if (card) card.dataset.tone = 'loading';
-  if (title) title.textContent = tr('opt_connTitle_heading');
-  if (detail) detail.textContent = tr('opt_connDetail_text');
+  connectionShown = null;
+  renderConnectionCopy();
   if (button) button.disabled = true;
 
   const response = await runtimeMessage({ type: 'connectionStatus', force: force === true });
   const connection = response && response.connection
     ? response.connection
     : { state: 'offline', port: effectivePort(), base: 'http://127.0.0.1:' + effectivePort() };
-  const copy = self.FUSHI_CONNECTION.copy(
-    connection.state, connection.port, connection.manual, connection.reason);
-  if (card) card.dataset.tone = copy.tone;
-  if (title) title.textContent = copy.title;
-  if (detail) detail.textContent = copy.detail;
+  connectionShown = connection;
+  renderConnectionCopy();
   if (endpoint) endpoint.textContent = connection.base || ('http://127.0.0.1:' + effectivePort());
   if (button) button.disabled = false;
   // 状态卡就地给出解法：只在「恢复自动配置」确实能解决当前状态时出现（用户手动覆盖过连接设置）。
@@ -738,6 +690,20 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // 手动“重新检测”本来就是 force=true，首次自动检测保持同一语义。
 loadSettings().then(() => refreshConnection(true));
 refreshUpdateCard();
+
+// 语言包是异步取的（i18n.js loadLocale），用户也能在本页直接换界面语言：applyToDocument 只重写挂
+// data-i18n 的静态节点，脚本按当前状态画的文案（连接卡、自动配置占位、更新卡、性能日志摘要、配色格）
+// 要自己按新语言重画（BUG-5906 同类；字幕字体下拉在 loadSubtitleStyle 里另行订阅）。
+if (self.fushiI18n && typeof self.fushiI18n.onChange === 'function') {
+  self.fushiI18n.onChange(() => {
+    applyAutoDefaultPlaceholders();
+    renderConnectionCopy();
+    refreshUpdateCard();
+    const perfPanel = $('lookupPerfPanel');
+    if (perfPanel && perfPanel.open) refreshLookupPerfLogs();
+    renderPaletteGrid();
+  });
+}
 
 // ── 配色主题（与 Fushi 本体同一套：跟随 Fushi / 预设 / 自定义，见 theme-palette.js / theme.js）──
 // 选中项写 extensionPalette；自定义主题列表写 extensionCustomThemes（每项 {id, name, seed,

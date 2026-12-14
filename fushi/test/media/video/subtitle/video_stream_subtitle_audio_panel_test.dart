@@ -7,6 +7,7 @@ import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio_panel
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import '../../../helpers/pump_real_until.dart';
 
 /// 工作台内嵌「生成字幕」在在线流上的前置一步：不自动开拉（耗流量），点「拉取音频」后
 /// 显示进度、可取消；拉好原地换成生成面板；已有副本 / 同一集正在拉时直接接上；失败显示
@@ -94,13 +95,7 @@ void main() {
   /// 真实 IO（副本存在性、写文件）要在 runAsync 里跑：一边让出真实时间一边 pump，直到
   /// [cond] 成立（AnimatedSwitcher 的转场也一并走完）。
   Future<void> until(WidgetTester tester, bool Function() cond) async {
-    for (int i = 0; i < 300 && !cond(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
-    expect(cond(), isTrue);
+    await pumpRealUntil(tester, cond, what: 'cond()');
     await tester.pump(const Duration(seconds: 1));
   }
 

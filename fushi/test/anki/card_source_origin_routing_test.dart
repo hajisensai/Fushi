@@ -19,6 +19,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 「回到出处」L3（docs/specs/2026-10-24-cross-media-links.md §4）的跳转路由：
 /// - 复习卡片的游戏来源链接经 [openCardSource] 落到游戏详情页；
@@ -89,13 +90,15 @@ void main() {
         ProviderScope(
           overrides: <Override>[appProvider.overrideWith((_) => app)],
           child: TranslationProvider(
-            child: MaterialApp(
-              navigatorKey: app.navigatorKey,
-              home: Consumer(
-                builder: (BuildContext context, WidgetRef ref, _) {
-                  captured = ref;
-                  return const Scaffold(body: Text('review'));
-                },
+            child: withShortcutScope(
+              MaterialApp(
+                navigatorKey: app.navigatorKey,
+                home: Consumer(
+                  builder: (BuildContext context, WidgetRef ref, _) {
+                    captured = ref;
+                    return const Scaffold(body: Text('review'));
+                  },
+                ),
               ),
             ),
           ),
@@ -150,7 +153,7 @@ void main() {
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((_) => m.app)],
         child: TranslationProvider(
-          child: const MaterialApp(home: CollectionsPage()),
+          child: withShortcutScope(const MaterialApp(home: CollectionsPage())),
         ),
       ),
     );

@@ -16,7 +16,7 @@ import 'package:flutter/foundation.dart';
 /// 能解出崩溃帧偏移）。本类把它们暴露给「诊断区 → 崩溃转储」，用户即可一键打开
 /// 目录 / 分享给开发者，不必再手动翻 `%LOCALAPPDATA%`。
 ///
-/// 设计成纯函数（注入目录），与 `WgcCaptureLog.resolveLogFile` 同一可测范式：
+/// 设计成纯函数（注入目录），与 `NativeEvidenceChannel.resolve`（`diag_channels.dart`）同一可测范式：
 /// 列目录 + 解析路径都不绑死真实环境，便于在临时目录里单测。
 class CrashDumpLocator {
   CrashDumpLocator._();

@@ -20,7 +20,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -36,42 +35,41 @@ import io.flutter.plugin.common.MethodChannel;
  */
 final class SrsWriteRelayClient {
     private static final String TAG = "SrsWriteRelayClient";
-    static final String CHANNEL = "app.fushi.reader/srs_write_relay";
     /** 比主进程那端（{@link SrsWriteRelay} 150 秒）长一点：正常情况下总是那端先给出结论。 */
     private static final long REQUEST_TIMEOUT_MS = 170_000L;
     private static final long IDLE_UNBIND_MS = 60_000L;
 
     private SrsWriteRelayClient() {}
 
-    static void registerWith(@NonNull FlutterEngine engine, @NonNull Context context) {
+    @NonNull
+    static MethodChannel.MethodCallHandler handler(@NonNull Context context) {
         final Context app = context.getApplicationContext();
         final boolean inMainProcess =
                 JavaCrashCapture.currentProcessName(app).equals(app.getPackageName());
-        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL)
-                .setMethodCallHandler((call, result) -> {
-                    if (!"forward".equals(call.method)) {
-                        result.notImplemented();
-                        return;
-                    }
-                    final Object args = call.arguments;
-                    if (!(args instanceof String)) {
-                        result.error("bad_request", "request must be a JSON string", null);
-                        return;
-                    }
-                    final SrsWriteRelay.Reply reply = (String json, String error) -> {
-                        if (json != null) {
-                            result.success(json);
-                        } else {
-                            result.error("relay_failed",
-                                    error != null ? error : "no reply from the main app", null);
-                        }
-                    };
-                    if (inMainProcess) {
-                        SrsWriteRelay.submit(app, (String) args, reply);
-                    } else {
-                        Connection.get(app).send((String) args, reply);
-                    }
-                });
+        return (call, result) -> {
+            if (!"forward".equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
+            final Object args = call.arguments;
+            if (!(args instanceof String)) {
+                result.error("bad_request", "request must be a JSON string", null);
+                return;
+            }
+            final SrsWriteRelay.Reply reply = (String json, String error) -> {
+                if (json != null) {
+                    result.success(json);
+                } else {
+                    result.error("relay_failed",
+                            error != null ? error : "no reply from the main app", null);
+                }
+            };
+            if (inMainProcess) {
+                SrsWriteRelay.submit(app, (String) args, reply);
+            } else {
+                Connection.get(app).send((String) args, reply);
+            }
+        };
     }
 
     /** 辅助进程到 {@link SrsWriteRelayService} 的一条绑定。 */

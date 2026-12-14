@@ -95,8 +95,9 @@ class TtsAudioCache extends EngineChangeNotifier {
     try {
       final Object? raw = jsonDecode(await meta.readAsString());
       if (raw is! Map) return null;
+      final Object? formatName = raw['format'];
       final TtsAudioFormat? format = TtsAudioFormat.parse(
-        raw['format'] as String?,
+        formatName is String ? formatName : null,
       );
       final Object? duration = raw['durationMs'];
       final Object? size = raw['bytes'];

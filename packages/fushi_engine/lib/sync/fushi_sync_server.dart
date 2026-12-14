@@ -1,22 +1,27 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/device_backup_scope.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show measureTreeBytes;
 import 'package:fushi_core/fushi_core.dart'
     show
         createScratchTemp,
+        ProgressOnlyPositionKind,
         SyncTombstoneKind,
         fushiDebugPrint,
-        mimeTypeForFilePath;
+        mimeTypeForFilePath,
+        runIsolateWithRoots;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_remote_title.dart';
 import 'package:fushi_engine/media/video/live_transcode.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
@@ -44,12 +49,9 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
         sidecarSubtitleLanguageTag;
 import 'package:fushi_engine/utils/net/bounded_read.dart'
     show readBoundedRequestBody;
-import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/repr_digest.dart';
-import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
-import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
@@ -58,6 +60,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart'
+    show CanonicalJsonManifest;
 import 'package:fushi_engine/sync/http_etag.dart';
 import 'package:fushi_engine/sync/host_request_observer.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
@@ -72,10 +77,13 @@ import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/library_media_relay.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/music_library_host_module.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
@@ -85,7 +93,7 @@ import 'package:fushi_engine/sync/assistant/host_assistant_routes.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/downloads/host_download_routes.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_routes.dart';
 import 'package:fushi_engine/sync/interconnect_dav_tree_listing.dart';
@@ -95,6 +103,7 @@ import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
@@ -108,6 +117,7 @@ import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:meta/meta.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -166,7 +176,7 @@ const int _kGzipOffloadMinBytes = 256 * 1024;
 /// 在一次性 isolate 里 gzip [plain]。必须是顶层函数：闭包只捕获 [plain]，不把
 /// 中间件作用域里的请求 / 响应（含不可发送的流）带进 `Isolate.run`。
 Future<List<int>> _gzipInIsolate(Uint8List plain) =>
-    Isolate.run(() => gzip.encode(plain), debugName: 'gzip-response');
+    runIsolateWithRoots(() => gzip.encode(plain), debugName: 'gzip-response');
 
 /// 请求上下文里标记信任区的键：P2P 隧道监听口进来的请求为 `'p2p'`。
 const String kFushiRequestZone = 'fushi.zone';
@@ -355,7 +365,9 @@ class _CredentialSnapshot {
     required String sharedToken,
     required Set<String> peerTokens,
     required Set<String> legacyPeerTokens,
+    Map<String, String> peerIdByToken = const <String, String>{},
   }) : peerTokens = Set<String>.unmodifiable(peerTokens),
+       peerIdByToken = Map<String, String>.unmodifiable(peerIdByToken),
        legacyPeerTokens = Set<String>.unmodifiable(legacyPeerTokens),
        fingerprints = Set<String>.unmodifiable(<String>{
          _credentialFingerprint(sharedToken),
@@ -377,6 +389,11 @@ class _CredentialSnapshot {
   /// `legacy-` 行的 token（[kFushiLegacyPeerIdPrefix]）：只过普通鉴权（`_identifyCredential`），认得出是哪台设备、但不到已配对设备信任级。
   /// 只有 [FushiSyncServer.pairedPeerCredentialsProvider] 能区分出来。
   final Set<String> legacyPeerTokens;
+
+  /// 带稳定 deviceId 配上的设备 token → 它的 peerId（= 那台设备的同步设备 id）。只有
+  /// [FushiSyncServer.pairedPeerCredentialsProvider] 给得出；设备备份命名空间据此认写入方是哪台设备
+  /// （device_backup_scope.dart）。
+  final Map<String, String> peerIdByToken;
 
   /// sha256hex(utf8(token))：共享 + peer + legacy。供派生凭据记签发者用。
   final Set<String> fingerprints;
@@ -572,7 +589,7 @@ final class _ListenAddressNic implements NetworkInterface {
 /// app 在 `<support>` 下（登记为 `AppStorageArea.interconnectSyncData`）。
 const String kInterconnectSyncDataDirName = 'sync-data';
 
-/// 互联 host 基目录下的视频来源指纹表文件名（[HostSubsystemArea.videoFingerprints]，
+/// 互联 host 基目录下的视频来源指纹表文件名（[EngineStorageArea.videoFingerprints]，
 /// 两个宿主的落点表都引用它）。
 const String kInterconnectVideoFingerprintsFileName = 'video_fingerprints.json';
 
@@ -609,7 +626,8 @@ final class FushiHostInternals {
       blurayClipRelays = BlurayClipRelayPool(),
       videoFingerprints = VideoSourceFingerprint.instance,
       videoFingerprintWarmDelay = const Duration(minutes: 1),
-      listNetworkInterfaces = _listNetworkInterfaces;
+      listNetworkInterfaces = _listNetworkInterfaces,
+      deviceBackupQuotaBytes = kDeviceBackupQuotaBytes;
 
   @visibleForTesting
   const FushiHostInternals({
@@ -618,6 +636,7 @@ final class FushiHostInternals {
     required this.videoFingerprints,
     required this.videoFingerprintWarmDelay,
     required this.listNetworkInterfaces,
+    required this.deviceBackupQuotaBytes,
   });
 
   final DateTime Function() now;
@@ -633,6 +652,9 @@ final class FushiHostInternals {
 
   /// 网卡枚举（地址集 / 配对链接里的网卡地址）。
   final Future<List<NetworkInterface>> Function() listNetworkInterfaces;
+
+  /// 每台设备在设备备份命名空间里最多占多少字节（生产 [kDeviceBackupQuotaBytes]，测试给小值）。
+  final int deviceBackupQuotaBytes;
 
   static Future<List<NetworkInterface>> _listNetworkInterfaces() =>
       NetworkInterface.list(includeLinkLocal: false);
@@ -654,6 +676,7 @@ class FushiSyncServer {
        _videoFingerprintWarmDelay = internals.videoFingerprintWarmDelay,
        _videoFingerprints = internals.videoFingerprints,
        _listNetworkInterfaces = internals.listNetworkInterfaces,
+       _deviceBackupQuotaBytes = internals.deviceBackupQuotaBytes,
        _videoFingerprintStore = VideoFingerprintStore(
          File(p.join(syncDataDir, kInterconnectVideoFingerprintsFileName)),
        ),
@@ -673,11 +696,14 @@ class FushiSyncServer {
          HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
          HostAssistantInterconnectModule(host.assistant.valueOrNull),
          MusicLibraryHostModule(host.musicLibrary.valueOrNull),
+         RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
          ...host.modules,
          // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
          // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。
          MangaChapterProgressInterconnectModule(
            host.library.valueOrNull?.mangaChapterProgress.valueOrNull,
+           progressOnly:
+               host.library.valueOrNull?.progressOnlyMangaChapters.valueOrNull,
          ),
        ],
        _now = internals.now {
@@ -717,6 +743,9 @@ class FushiSyncServer {
 
   /// 网卡枚举（[FushiHostInternals.listNetworkInterfaces]）。
   final Future<List<NetworkInterface>> Function() _listNetworkInterfaces;
+
+  /// 每台设备的设备备份配额（[FushiHostInternals.deviceBackupQuotaBytes]）。
+  final int _deviceBackupQuotaBytes;
   FushiRemoteLookupService? get _remoteLookupService =>
       host.remoteLookupService.valueOrNull;
   FushiRemoteMiningService? get _miningService =>
@@ -763,6 +792,9 @@ class FushiSyncServer {
   /// Injected rather than depending on the FushiDicts singleton directly, so
   /// the server has no compile-time coupling to the dictionary engine and
   /// stays unit-testable. Returns null -> the media endpoint answers 404.
+  ///
+  /// 可以异步：宿主的词典引擎在它自己的 isolate 里，媒体字节是一条命令的回信，
+  /// HTTP isolate 上不做词典 FFI。
   HostDictionaryMediaProvider? get _dictionaryMediaProvider =>
       host.dictionaryMediaProvider.valueOrNull;
 
@@ -771,6 +803,11 @@ class FushiSyncServer {
   /// 装了也可能是另一个版本。null = 端点 404（老调用方 / 单测不接线）。
   HostDictionaryStylesProvider? get _dictionaryStylesProvider =>
       host.dictionaryStylesProvider.valueOrNull;
+
+  /// 浏览器扩展直连本 host 时的弹窗外观（主题 / 语言 / 尺寸回写）。null = 字段省略、
+  /// `/api/extension/popup-size` 404。
+  ExtensionPopupAppearance? get _extensionPopupAppearance =>
+      host.extensionPopupAppearance.valueOrNull;
 
   /// `/api/lookup/dictionary` 的 `stylesRevision` 门控用的样式快照（BUG-3425），按
   /// [_dictionaryStylesProvider] 返回的 map **身份**复用：词典集合不变就不重算指纹。
@@ -1432,8 +1469,14 @@ class FushiSyncServer {
         final shelf.Response innerResponse = await innerHandler(request);
         final String type = (innerResponse.headers['content-type'] ?? '')
             .toLowerCase();
+        // 只认 JSON 与 XML 文档类型本身（WebDAV 207 是 application/xml）。`image/svg+xml`
+        // 这类 `+xml` 后缀的是媒体文件（词典外字 SVG 走 /api/media/dictionary），按上面
+        // 「文件流一律不碰」不压：拿子串 `xml` 判会把它也压了。
+        final String mime = type.split(';').first.trim();
         final bool compressible =
-            (type.contains('application/json') || type.contains('xml')) &&
+            (type.contains('application/json') ||
+                mime == 'application/xml' ||
+                mime == 'text/xml') &&
             innerResponse.headers['content-encoding'] == null;
         if (!compressible) return innerResponse;
         // 表示随 Accept-Encoding 变（RFC 9110 §12.5.5）：发不发 gzip 都声明，缓存
@@ -1521,6 +1564,28 @@ class FushiSyncServer {
       return shelf.Response.forbidden('Path traversal denied');
     }
 
+    // 设备备份命名空间（device_backup_scope.dart）：写 / 删只许动自己的设备目录，删不了它的上级。
+    final DeviceBackupWriteTarget backupTarget =
+        (method == 'PUT' || method == 'MKCOL' || method == 'DELETE')
+        ? classifyDeviceBackupWrite(
+            deviceBackupRelativeSegments(p.normalize(syncDataDir), fsPath),
+          )
+        : const OutsideDeviceBackups();
+    switch (backupTarget) {
+      case OutsideDeviceBackups():
+        break;
+      case DeviceBackupsContainer(:final bool isNamespace):
+        if (method == 'DELETE' || (isNamespace && method == 'PUT')) {
+          return shelf.Response.forbidden(
+            'Device backups can only be removed per device',
+          );
+        }
+      case DeviceBackupSlot(:final String deviceKey):
+        if (deviceKey != await _callerBackupDeviceKey(caller)) {
+          return shelf.Response.forbidden("Not this device's backup folder");
+        }
+    }
+
     switch (method) {
       case 'PROPFIND':
         return _handlePropfind(request, reqPath, fsPath);
@@ -1529,6 +1594,34 @@ class FushiSyncServer {
       // BUG-908(d)：改动文件系统的写操作按目标路径串行化，避免并发 PUT/DELETE/MKCOL
       // 同一路径互相踩（截断/半写/删了又建的竞态）。读操作（PROPFIND/GET/HEAD）不入闸。
       case 'PUT':
+        if (backupTarget case DeviceBackupSlot(
+          :final List<String> slotRelative,
+        )) {
+          // 设备目录里的写先占这台设备的整个目录（再占目标路径）：量占用、判上限、写入一气呵成，同一台设备
+          // 并发的两个 PUT 不会各自看到「还有空间」一起写超。锁序恒为「设备目录 → 目标路径」，不会成环。
+          final String slot = p.joinAll(<String>[
+            p.normalize(syncDataDir),
+            ...slotRelative,
+          ]);
+          return _reportClientWrite(
+            reqPath,
+            await _serializeDavWrite(
+              slot,
+              () => _serializeDavWrite(fsPath, () async {
+                final int used = await measureTreeBytes(slot);
+                final int replaced =
+                    await _regularFileLength(File(fsPath)) ?? 0;
+                return _handlePut(
+                  request,
+                  fsPath,
+                  byteBudget: _deviceBackupQuotaBytes - (used - replaced),
+                );
+              }),
+            ),
+            published: true,
+            writer: caller?.deviceToken,
+          );
+        }
         return _reportClientWrite(
           reqPath,
           await _serializeDavWrite(fsPath, () => _handlePut(request, fsPath)),
@@ -1808,6 +1901,9 @@ ByteRange? parseByteRange(String? rangeHeader, int fileLength) {
 /// `If-Range`，必须照常 206；而带了 `If-Range` 的下载续传仍按验证器精确匹配，
 /// 不匹配（host 上文件已被替换）照样 200 全量（RFC 7233 §3.2 的原本语义）。
 ///
+/// [playback]：送的是播放字节（视频 / 音轨 / 原盘 / 音乐），送的期间算媒体播放会话，见
+/// [_maybePlaybackBody]。封面、漫画页、导出包等不传。
+///
 /// [reprDigest]：整份表示（不是本次 Range 片段）的 RFC 9530 `Repr-Digest` 头值
 /// （`sha-256=:<base64>:`）。200 / 206 都带：续传的 client 把各段拼完后据它做整体
 /// 校验，判定「拼出来的就是 host 那份字节」（Sn4fYseBt4）。
@@ -1819,6 +1915,7 @@ Future<shelf.Response> serveFileWithRange(
   String? etag,
   bool ifRangeRequired = true,
   String? reprDigest,
+  bool playback = false,
 }) async {
   // 一次 async stat 同时拿存在性与长度：视频流 / 漫画页 / 导出包都经这里，源文件
   // 可能在网络盘上，同步 existsSync + lengthSync 会冻结 host 所在 isolate（BUG-3756）。
@@ -1852,7 +1949,7 @@ Future<shelf.Response> serveFileWithRange(
   // 无 Range 头：200 全量
   if (range == null) {
     return shelf.Response.ok(
-      file.openRead(),
+      _maybePlaybackBody(file.openRead(), file.path, playback),
       headers: <String, String>{
         'Content-Type': contentType,
         'Content-Length': '$fileLength',
@@ -1879,7 +1976,11 @@ Future<shelf.Response> serveFileWithRange(
   final int rangeLength = range.length;
   return shelf.Response(
     206,
-    body: file.openRead(range.start, range.end + 1),
+    body: _maybePlaybackBody(
+      file.openRead(range.start, range.end + 1),
+      file.path,
+      playback,
+    ),
     headers: <String, String>{
       'Content-Type': contentType,
       'Content-Length': '$rangeLength',
@@ -1889,6 +1990,27 @@ Future<shelf.Response> serveFileWithRange(
       if (reprDigest != null) kReprDigestHeader: reprDigest,
     },
   );
+}
+
+/// [serveFileWithRange] 的 `playback`：这是在给另一台设备送**播放**字节（视频 / 音轨 /
+/// 原盘 / 音乐），送的期间算一个媒体播放会话（[MediaPlaybackActivity]），送完再续一个
+/// 活动窗口盖住 seek / 下一个 Range 之间的空隙。客户端暂停时连接通常还挂着、body 没读完，
+/// 照样算在播。网络卷上的整文件哈希据此让路（BUG-5890）。
+Stream<List<int>> _maybePlaybackBody(
+  Stream<List<int>> body,
+  String path,
+  bool playback,
+) => playback ? _playbackBody(body, path) : body;
+
+Stream<List<int>> _playbackBody(Stream<List<int>> body, String path) async* {
+  final MediaPlaybackActivity activity = MediaPlaybackActivity.instance;
+  final void Function() end = activity.begin();
+  try {
+    yield* body;
+  } finally {
+    activity.touch(path);
+    end();
+  }
 }
 
 /// 视频源文件的强验证器（`"vid-<size>-<mtimeMs>"`），给 `/stream` 的 ETag /

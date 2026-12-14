@@ -17,7 +17,7 @@ app 内**网页内容**的计算核心（Rust），给 Dart FFI（`packages/fush
 - **FFI 边界要粗**：不在循环里逐元素跨 FFI；大块数据（列表原文、图片）以字节指针传，不来回编码成字符串；
   慢调用（引擎编译、整批图片判定）放后台 isolate。
 - UI、平台插件、WebView 桥、i18n、**联网**留在 Dart（联网必须走 app 的 `createAppHttpClient` 全局代理）。
-- 原生库是**硬依赖**：Dart 侧没有「缺库判不可用」的分支，缺库抛 `FushiWebCoreLibraryMissing`；
+- 原生库是**硬依赖**：Dart 侧没有「缺库判不可用」的分支，缺库抛 `NativeLibraryUnavailableError`；
   登记表 `native/crates.json` 五端都是 `required: always`——缺库任何构建配置（Debug 也一样）都直接构建失败；
   测试找不到库就失败，不 skip。
 
@@ -169,6 +169,7 @@ fushi_fsrs 合成一个归档，同理。
   `package:fushi_web_core/testing.dart` 找本目录 `target/release/` 或 `prebuilt/<平台>/` 的库（或
   `FUSHI_WEB_CORE_LIB`），找不到就失败。CI 的单测 job 先编 Linux `.so`。
 - `verify_abi.sh <二进制> [nm]`：按 Dart 绑定里 lookup 的 `fwc_*` 名逐个核对导出表（ELF / Mach-O）。
-  期望集取自绑定文件里**单引号包住的** `fwc_` 名字面量，注释里别那样写。
+  导出表交给 `python tool/native_crates.py abi-verify fushi_web_core` 按集合求差，期望集从 `packages/fushi_web_core/lib/`
+  的 `fwc_*` 字符串字面量派生（注释里的不算）；`native_crates.py check` 核对每个名字都是 Rust 侧的导出。
 
 `target/`、`prebuilt/` 不入库。访问 crates.io 不稳时设 `CARGO_HTTP_PROXY` / `HTTPS_PROXY`。

@@ -85,7 +85,7 @@ void main() {
       ).readAsStringSync();
       final int init = source.indexOf('Future<void> _initBookInner()');
       final int validate = source.indexOf(
-        'validateReaderSourceLocator(_book!, sourceLink)',
+        'validateReaderSourceLocator(_session.book!, sourceLink)',
         init,
       );
       expect(validate, greaterThan(init));

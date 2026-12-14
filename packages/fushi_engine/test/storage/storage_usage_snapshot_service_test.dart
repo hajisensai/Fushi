@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show ManagedFileOwner;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_scanner.dart';
@@ -10,6 +11,7 @@ import 'package:fushi_engine/storage/storage_usage_snapshot.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 「删除 = 删路径」的兜底所有者，记下被要求删了什么。
 class _FilesOwner extends StorageEntryOwner {
@@ -98,28 +100,32 @@ void main() {
       ..writeAsBytesSync(List<int>.filled(bytes, 0));
   }
 
-  /// [failDocuments] 返回 true 的那一次解析文档根就抛（扫描在解析根目录阶段失败）。
-  StorageUsageSnapshotService service({bool Function()? failDocuments}) =>
-      StorageUsageSnapshotService(
-        StorageUsageHost(
-          areas: StorageAreaRegistry(EngineStorageArea.values),
-          documentsRoot: () async {
-            if (failDocuments?.call() ?? false) {
-              throw const FileSystemException('documents root unavailable');
-            }
-            return documents;
-          },
-          supportRoot: () async => support,
-          platformSupportRoot: () async => support,
-          cacheRoots: () async => <Directory>[cache],
-          documentsRootIsOwned: () async => true,
-          sharedDocumentsRoots: () async => const <Directory>[],
-          run: <R>(R Function() computation) async {
-            hops++;
-            return computation();
-          },
-        ),
-      );
+  /// [failDocuments] 返回 true 的那一次解析文档根就抛（扫描在解析根目录阶段失败）；
+  /// [ledger] 是受管文件账本的快照来源（BUG-5818）。
+  StorageUsageSnapshotService service({
+    bool Function()? failDocuments,
+    Future<StorageLedgerView?> Function()? ledger,
+  }) => StorageUsageSnapshotService(
+    StorageUsageHost(
+      ledger: ledger,
+      areas: StorageAreaRegistry(EngineStorageArea.values),
+      documentsRoot: () async {
+        if (failDocuments?.call() ?? false) {
+          throw const FileSystemException('documents root unavailable');
+        }
+        return documents;
+      },
+      supportRoot: () async => support,
+      platformSupportRoot: () async => support,
+      cacheRoots: () async => <Directory>[cache],
+      documentsRootIsOwned: () async => true,
+      sharedDocumentsRoots: () async => const <Directory>[],
+      run: <R>(R Function() computation) async {
+        hops++;
+        return computation();
+      },
+    ),
+  );
 
   int bytesOf(StorageUsageReport report, StorageCategoryId id) =>
       report.category(id).bytes;
@@ -201,7 +207,7 @@ void main() {
       expect(wire['totalBytes'], 129);
       expect(
         (wire['categories']! as List<Map<String, Object?>>).first.keys,
-        <String>['id', 'bytes', 'entries'],
+        <String>['id', 'bytes', 'entries', 'unmeasured'],
       );
     });
 
@@ -264,6 +270,56 @@ void main() {
         bytesOf(await s.report(owners: owners), StorageCategoryId.books),
         542,
       );
+    });
+
+    test('账本给的字节不进快照：撤掉账本后的那一轮整树重量，不沿用账本的数（BUG-5818 复审）', () async {
+      write(documents, 'fushi_books/b1/page', 40);
+      write(documents, 'fushi_books/b2/page', 7);
+      final StreamController<void> changes = StreamController<void>.broadcast(
+        sync: true,
+      );
+      addTearDown(changes.close);
+      bool attached = true;
+      int measureRequests = 0;
+      final StorageUsageSnapshotService s =
+          service(
+            ledger: () async => attached
+                ? StorageLedgerView(
+                    areaIds: const <String>{'epub_books'},
+                    entries: <StorageLedgerEntry>[
+                      StorageLedgerEntry(
+                        path: p.join(documents.path, 'fushi_books', 'b1'),
+                        areaId: 'epub_books',
+                        isDir: true,
+                        bytes: null,
+                        owners: const <ManagedFileOwner>{},
+                      ),
+                    ],
+                    requestMeasure: () async {
+                      measureRequests++;
+                      return false;
+                    },
+                  )
+                : null,
+          )..track(const <StorageArea>{
+            EngineStorageArea.epubBooks,
+          }, changes.stream);
+      addTearDown(s.untrackAll);
+
+      final StorageUsageReport withLedger = await s.report(owners: owners);
+      expect(
+        bytesOf(withLedger, StorageCategoryId.books),
+        7,
+        reason: 'b1 是账本条目、还没测过（按 0 计、不走盘）；b2 没登记，照常量',
+      );
+      expect(withLedger.category(StorageCategoryId.books).unmeasured, 1);
+      expect(measureRequests, 1);
+
+      // 这一代库关了：账本撤掉，没有任何改动通知。b1 不能沿用账本给的 0。
+      attached = false;
+      final StorageUsageReport detached = await s.report(owners: owners);
+      expect(bytesOf(detached, StorageCategoryId.books), 47);
+      expect(detached.category(StorageCategoryId.books).unmeasured, 0);
     });
 
     test('撤掉期间盘上变了，再接上时不沿用订阅之前的测量', () async {
@@ -503,7 +559,7 @@ void main() {
           cacheRoots: () async => <Directory>[cache],
           documentsRootIsOwned: () async => true,
           sharedDocumentsRoots: () async => const <Directory>[],
-          run: Isolate.run,
+          run: runIsolateWithRoots,
         ),
       );
       final StorageUsageReport report = await s.report(

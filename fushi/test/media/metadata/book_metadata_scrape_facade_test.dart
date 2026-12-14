@@ -272,7 +272,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: uid,
         title: 'Lemon',
-        srtPath: srtPath,
+        srtPath: rootRegistry.toStored(srtPath),
         importedAt: 0,
       ),
     );
@@ -308,14 +308,14 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'epub-song',
           alignmentFormat: 'lrc',
-          alignmentPath: 'C:/a/song.lrc',
+          alignmentPath: rootRegistry.toStored('C:/a/song.lrc'),
         ),
       );
       await db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'epub-novel',
           alignmentFormat: 'smil',
-          alignmentPath: 'C:/a/novel.smil',
+          alignmentPath: rootRegistry.toStored('C:/a/novel.smil'),
         ),
       );
       Future<bool> isSong(String key) => BookMetadataScrapeFacade.isSongForItem(

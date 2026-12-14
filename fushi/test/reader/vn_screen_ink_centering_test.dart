@@ -2,8 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2711：VN 拆屏判据认「字形墨迹落在内容盒内」，flex 居中却认段落 margin 盒。
@@ -20,7 +21,7 @@ void main() {
   late String centerBody;
 
   setUpAll(() {
-    shell = ReaderVisualNovelScripts.vnShellScript();
+    shell = readerEngineModeJs(ReaderViewMode.vn);
     final String method = methodBody(
       shell,
       'centerScreenInk: function(content)',
@@ -63,7 +64,14 @@ void main() {
       'fushi-vn-ink-center-',
     );
     final File payload = File('${temp.path}/payload.json')
-      ..writeAsStringSync(jsonEncode(<String, String>{'body': centerBody}));
+      ..writeAsStringSync(
+        jsonEncode(<String, String>{
+          'body': centerBody,
+          // 生产里 selection.js 在 mode 之前装好（install.js），墨迹量取经它的
+          // renderedTextWalker 判据；这里同样先装真 selection 模块。
+          'selection': readerEngineModuleScript('selection'),
+        }),
+      );
     late final ProcessResult result;
     try {
       result = Process.runSync(
@@ -88,7 +96,10 @@ void main() {
 
 const String _inkCenterRunner = r'''
 const fs = require('fs');
-const body = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')).body;
+const payload = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+const body = payload.body;
+const Node = {TEXT_NODE: 3, ELEMENT_NODE: 1};
+const NodeFilter = {SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2};
 function assert(value, message) {
   if (!value) throw new Error(message);
 }
@@ -114,11 +125,20 @@ function run({vertical, inkRects, hasMedia = false}) {
       return {left: 0, right: 526, top: 0, bottom: 800};
     },
   };
-  const nodes = inkRects.map((rects) => ({textContent: '字', rects}));
+  const paragraph = {nodeType: Node.ELEMENT_NODE, closest() { return null; }};
+  const nodes = inkRects.map((rects) => ({
+    nodeType: Node.TEXT_NODE, parentElement: paragraph, textContent: '字', rects,
+  }));
   const document = {
-    createTreeWalker() {
+    createTreeWalker(root, whatToShow, filter) {
       let i = 0;
-      return {nextNode() { return nodes[i++] || null; }};
+      return {nextNode() {
+        while (i < nodes.length) {
+          const node = nodes[i++];
+          if (!filter || filter.acceptNode(node) === NodeFilter.FILTER_ACCEPT) return node;
+        }
+        return null;
+      }};
     },
     createRange() {
       let current = null;
@@ -134,9 +154,11 @@ function run({vertical, inkRects, hasMedia = false}) {
               paddingTop: '20px', paddingBottom: '40px'};
     },
   };
+  new Function('window', 'document', 'Node', 'NodeFilter', payload.selection)(
+    window, document, Node, NodeFilter);
   const self = {screen, isVertical() { return vertical; }};
   const fn = new Function('document', 'window', 'NodeFilter', 'content', body);
-  fn.call(self, document, window, {SHOW_TEXT: 4}, content);
+  fn.call(self, document, window, NodeFilter, content);
   return {props, removed, untouched: offsetProps.every((p) => !(p in props))};
 }
 

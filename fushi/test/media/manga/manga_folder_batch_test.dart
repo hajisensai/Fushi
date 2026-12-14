@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_series.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/manga/manga_folder_plan.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/manga/import/manga_folder_batch.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';

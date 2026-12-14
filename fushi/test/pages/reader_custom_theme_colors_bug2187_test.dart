@@ -182,11 +182,11 @@ void main() {
 
     test('chrome 只经 activeCustomTheme* getter 取自定义角色色', () {
       for (final String legacy in <String>[
-        'appModel.customThemeFontColor',
-        'appModel.customThemeBackgroundColor',
-        'appModel.customThemeSelectionColor',
-        'appModel.customThemeLinkColor',
-        'appModel.customThemePrimaryColor',
+        'appModel.themeNotifier.customThemeFontColor',
+        'appModel.themeNotifier.customThemeBackgroundColor',
+        'appModel.themeNotifier.customThemeSelectionColor',
+        'appModel.themeNotifier.customThemeLinkColor',
+        'appModel.themeNotifier.customThemePrimaryColor',
       ]) {
         expect(
           chrome.contains(legacy),
@@ -194,9 +194,14 @@ void main() {
           reason: '$legacy 仍被 chrome 读取',
         );
       }
-      expect(chrome.contains('appModel.activeCustomThemeFontColor'), isTrue);
       expect(
-        chrome.contains('appModel.activeCustomThemeBackgroundColor'),
+        chrome.contains('appModel.themeNotifier.activeCustomThemeFontColor'),
+        isTrue,
+      );
+      expect(
+        chrome.contains(
+          'appModel.themeNotifier.activeCustomThemeBackgroundColor',
+        ),
         isTrue,
       );
       expect(

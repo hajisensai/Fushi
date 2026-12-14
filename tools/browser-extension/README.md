@@ -330,7 +330,7 @@ app 视频页的自动对轴 / 波形对轴读的是媒体文件（ffmpeg 抽逐
 - **字典**：`locales/en.js` 是源（同步装入 content script / 扩展页 / SW，`importScripts`），其余
   16 种 `locales/<tag>.json` 按需 `fetch(chrome.runtime.getURL(...))`（列在 web_accessible_resources）；
   键集、占位符、`<kbd>/<b>` 标签集合逐键与英文一致，`i18n.test.js` 钉死，同时钉「HTML / JS 不再残留
-  裸中文界面文案」。支持的 tag 与 app 的 Slang 清单（`fushi/lib/i18n/strings_<tag>.i18n.json`）一致。
+  裸中文界面文案」。支持的 tag 与 app 的 Slang 清单（`fushi/i18n_src/<域>/<tag>.json`）一致。
   **新增文案**：先加 `en.js`，再逐个 json 补同键（守卫会红到补齐为止）。
 - **语言决议**：`extensionLanguage` = `app`（默认）/ `browser` / 固定 tag。`app` 读 `appLocale`——
   `background.js` 从 `/api/extension/status` 响应的 `locale` 与查词响应的 `appLocale` 记下 app 当前

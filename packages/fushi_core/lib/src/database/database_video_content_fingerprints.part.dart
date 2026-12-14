@@ -11,6 +11,13 @@ mixin _FushiDbVideoContentFingerprints on _$FushiDatabase {
       row.bookUid: row,
   };
 
+  /// [bookUid] 的指纹行；没有时 null。
+  Future<VideoContentFingerprintRow?> videoContentFingerprintOf(
+    String bookUid,
+  ) => (select(
+    videoContentFingerprints,
+  )..where((t) => t.bookUid.equals(bookUid))).getSingleOrNull();
+
   /// 写一行指纹（同 `book_uid` 覆盖：首次记录 / 文件换了重算 / 搬家后刷新修改时刻）。
   Future<void> upsertVideoContentFingerprint(
     VideoContentFingerprintsCompanion row,

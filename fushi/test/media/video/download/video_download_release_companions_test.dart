@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import '../../../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 /// 随视频发布的外挂字幕 / 外挂音轨跟视频一起整理（用户库实证：110 个 `.ass`、9 个
 /// `.mka` 停在原发布目录，视频已改名搬走；留下的整片 `.mka` 被当成「歌」收进音乐库）。
@@ -382,7 +383,7 @@ void main() {
         '$season/Show (2026) - S01E01.chs.ass',
       );
       expect(
-        rows[1]!.finalAbsolutePath,
+        rootRegistry.resolveNullable(rows[1]!.finalAbsolutePath),
         p.join(
           env.root.path,
           'Show (2026)',
@@ -601,7 +602,7 @@ class _Env {
         ),
       ),
       workerId: 'companion-test-worker',
-      onReleaseCompanionsRelocated: onRelocated,
+      hooks: testPipelineHooks(releaseCompanionsRelocated: onRelocated),
     );
     return _Env._(database, root, sourceId, backend, service);
   }
@@ -654,10 +655,12 @@ class _Env {
       originalRelativePath: original,
       currentRelativePath: current,
       targetRelativePath: Value<String?>(target),
-      finalAbsolutePath: Value<String?>(
-        target == null
-            ? null
-            : p.joinAll(<String>[root.path, ...target.split('/')]),
+      finalAbsolutePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(
+          target == null
+              ? null
+              : p.joinAll(<String>[root.path, ...target.split('/')]),
+        ),
       ),
       kind: Value<String>(kind),
       status: Value<String>(
@@ -689,7 +692,9 @@ class _Env {
 }
 
 /// 按种子内相对路径真改磁盘上的文件（保存位置 = 来源根），模拟内置引擎的改名。
-class _RenamingBackend implements TorrentBackend {
+class _RenamingBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _RenamingBackend(this.root);
 
   final Directory root;
@@ -738,14 +743,17 @@ class _RenamingBackend implements TorrentBackend {
   }) async => true;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   void close() {}

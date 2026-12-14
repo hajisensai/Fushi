@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -14,6 +15,7 @@ import 'package:fushi/src/reader/reader_navigation_widgets.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-2545：导航「章节列表」一行都不标当前章。
 ///
@@ -135,6 +137,11 @@ void main() {
     // 读在 spine 4：「一章」（index 2）名下第三个 xhtml，没有任何目录项指向它。
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          appProvider.overrideWith((Ref ref) => model),
+        ],
+
         child: MaterialApp(
           theme: ThemeData(useMaterial3: true),
           home: Scaffold(
@@ -146,7 +153,6 @@ void main() {
                     readerProgress: const (4, 15),
                     onJumpSection: (_, __) async {},
                     onExitReader: () {},
-                    appModel: model,
                     ref: ref,
                     isFushiReader: true,
                     presentation:

@@ -59,7 +59,6 @@ function load() {
   vm.runInContext(sliceBetween(POPUP_JS, 'function __fushiContainer()', '\n'), ctx);
   vm.runInContext(sliceBetween(POPUP_JS, 'const ICON_PATHS = {', 'function toHiragana('), ctx);
   const setApple = (on) => {
-    container.classList.toggle('fushi-glass-host', on);
     container.classList.toggle('fushi-apple', on);
   };
   return {

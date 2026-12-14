@@ -21,7 +21,7 @@
 //!
 //! 输入（第一个字节是种类；空消息 = 接着跑）：
 //! - 1 命令：`op u32, cmd u8`，再按命令：1 start `force u8`；2 rebuild；3 refresh；
-//!   4 instant `cards u32, at_ms i64`；5 current `cards u32, now_ms i64`；6 answered；
+//!   4 instant `cards u32, at_ms i64`；5 current `cards u32, times i64[]`（结果时刻在外、卡在内）；6 answered；
 //!   7 purged `ids i64[]`；8 close。
 //! - 2 回复：`effect u32, ok u8`，成功时后面整段是正文，失败时是 `str` 错误文本。
 //! - 3 进度：`effect u32, done i64, total i64`（下载）。
@@ -46,7 +46,8 @@
 //!   7 正在收段 → `u8`；8 等收段结束 → 空；9 调度日序 `a i64, b i64` → `i64, i64`；
 //!   10 权重 → `ready u8, path str`；11 下载（进度走输入 3，完成走回复）；12 清理已移除的模型 → 空；
 //!   13 重建钩子（测试）→ 空；14 打开后端 `backend u32, weights str` → 空（仅宿主后端模式）；
-//!   15 后端调用 `backend u32, call u8, …`（仅宿主后端模式，调用号与参数见 `host.rs` 的 `BK_*`）。
+//!   15 后端调用 `backend u32, call u8, …`（仅宿主后端模式，调用号与参数见 `host.rs` 的 `BK_*`）；
+//!   16 多时刻查询行 `op u32, times i64[]` → `rows bytes`（全部候选卡，时刻在外、卡在内）。
 //! - 4 日志：`str`。
 //! - 5 原生调用开始：`id u32, name str, bytes i64, rows i64`；6 原生调用结束：`id u32`（宿主记进操作账本）。
 //! - 7 定时器：`generation u32, after_ms i64`（< 0 = 取消；新的一个顶掉旧的）。
@@ -135,7 +136,7 @@ impl FrwkvSched {
                     },
                     CMD_CURRENT => Command::Current {
                         cards: r.u32()?,
-                        now_ms: r.i64()?,
+                        times: r.i64s()?,
                     },
                     CMD_ANSWERED => Command::Answered,
                     CMD_PURGED => Command::Purged { ids: r.i64s()? },

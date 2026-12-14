@@ -15,6 +15,9 @@
 /// 「正则替换」加 AI 辅助生成规则来覆盖。
 library;
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show foldWidthCodePoint, halfwidthKatakanaToFullwidth;
+
 /// 一个处理步骤的种类。
 ///
 /// 枚举名进持久化（`storageKey`），**改名即破坏用户已存的管线**，要改必须带迁移。
@@ -760,9 +763,18 @@ RegExp? tryCompileGalTextPattern(String pattern) {
 // 全角/半角正规化
 // ---------------------------------------------------------------------------
 
-/// 半角片假名 → 全角片假名（清音）。索引 = 码位 - 0xFF61。
-const String _halfwidthKatakana =
-    '。「」、・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜';
+/// 半角片假名区（U+FF61..U+FF9F）→ 全角：假名本体查共用表
+/// [halfwidthKatakanaToFullwidth]，表外的半角标点与独立浊点 / 半浊点在这里补齐。
+String _fullwidthKatakana(int c) => String.fromCharCode(switch (c) {
+  0xFF61 => 0x3002, // ｡ → 。
+  0xFF62 => 0x300C, // ｢ → 「
+  0xFF63 => 0x300D, // ｣ → 」
+  0xFF64 => 0x3001, // ､ → 、
+  0xFF65 => 0x30FB, // ･ → ・
+  0xFF9E => 0x309B, // ﾞ → ゛
+  0xFF9F => 0x309C, // ﾟ → ゜
+  _ => halfwidthKatakanaToFullwidth(c),
+});
 
 /// 能加浊点的半角片假名 → 浊音全角。
 const Map<String, String> _voicedKatakana = <String, String>{
@@ -800,23 +812,16 @@ const Map<String, String> _semiVoicedKatakana = <String, String>{
 
 /// 全角 ASCII → 半角、全角空格 → 半角空格、半角片假名 → 全角（合成浊点）。
 ///
-/// 不是完整的 Unicode NFKC（Dart 标准库没有，为一步清洗引一个正规化依赖不划算）；
-/// 覆盖的是 VN 文本里真正出现的宽度差异。
+/// **刻意不是**完整 NFKC（完整的在 `package:fushi_compute` 的 `UnicodeNormalizer`）：NFKC 会把
+/// `…` 展开成 `...`、丸数字展开成数字、独立的半角浊点变成组合用浊点，改掉 VN 台词本身；这里只
+/// 折 VN 文本里真正出现的宽度差异（宽度折叠走 `foldWidthCodePoint`）。
 String normalizeGalTextWidth(String text) {
   final StringBuffer out = StringBuffer();
   final List<int> units = text.codeUnits;
   for (int i = 0; i < units.length; i += 1) {
     final int c = units[i];
-    if (c >= 0xFF01 && c <= 0xFF5E) {
-      out.writeCharCode(c - 0xFEE0); // 全角 ASCII → 半角
-      continue;
-    }
-    if (c == 0x3000) {
-      out.writeCharCode(0x20); // 全角空格
-      continue;
-    }
     if (c >= 0xFF61 && c <= 0xFF9F) {
-      final String base = _halfwidthKatakana[c - 0xFF61];
+      final String base = _fullwidthKatakana(c);
       final int? next = i + 1 < units.length ? units[i + 1] : null;
       if (next == 0xFF9E && _voicedKatakana.containsKey(base)) {
         out.write(_voicedKatakana[base]);
@@ -831,7 +836,7 @@ String normalizeGalTextWidth(String text) {
       out.write(base);
       continue;
     }
-    out.writeCharCode(c);
+    out.writeCharCode(foldWidthCodePoint(c)); // 全角 ASCII / 全角空格 → 半角
   }
   return out.toString();
 }

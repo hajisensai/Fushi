@@ -1,4 +1,5 @@
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show MatchableOffset;
 
 /// 有声书查词「按音频坐标反查 cue」的预解码索引（查词卡顿 P2）。
 ///
@@ -44,10 +45,11 @@ class AudioCueOffsetIndex {
   bool matches(List<AudioCue> cues, int section) =>
       identical(source, cues) && sectionIndex == section;
 
-  /// 音频坐标 [matchableOffset] 所在的 cue；无命中返回 null。
-  AudioCue? cueAt(int matchableOffset) {
+  /// 可匹配坐标 [matchableOffset] 所在的 cue；无命中返回 null。
+  AudioCue? cueAt(MatchableOffset matchableOffset) {
+    final int offset = matchableOffset.value;
     for (final _CueSpan span in _entries) {
-      if (span.start <= matchableOffset && span.end > matchableOffset) {
+      if (span.start <= offset && span.end > offset) {
         return span.cue;
       }
     }

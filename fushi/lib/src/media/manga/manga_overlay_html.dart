@@ -9,11 +9,12 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_text_join.dart';
+import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
     show
         MangaFitQuality,
-        kMangaEnhancedFitStep,
+        kMangaEnhancedMaxPixels,
+        kMangaEnhancedMaxUpscale,
         kMangaFitEnhancedQueryParam,
         kMangaFitQueryParam,
         kMangaFitTextBoxQueryParam,
@@ -677,6 +678,13 @@ bool _mangaRegionsHaveWordGap(
 /// 像素尺寸（`data-pw` / `data-ph`）供补扫模式把视口矩形换算回**页图像素坐标**：
 /// div 的 aspect-ratio 与页图一致 + `object-fit:contain`，图恒铺满 div（无信箱
 /// 留白），故 div getBoundingClientRect 与页图像素是纯线性映射。
+///
+/// [geometryPending]（只在 [fitToDisplay] 时有意义）：本页的 `data-pw` / `data-ph` 还是
+/// 占位值（在线直读章没取到的页）。按占位尺寸算不出该要多宽的降采样图，所以这页打
+/// `data-fit-pending`，脚本先给它挂原图（`data-src`）；原图到了、真实尺寸回填后页面脚本
+/// 摘掉标记，再按显示宽度换成降采样 / 画质缩放的图。
+///
+/// 页图的 src 一律不写进 HTML（只写 `data-src`），由文档脚本在视口可用后挂（BUG-5938）。
 String mangaPageDivHtml(
   MokuroImage page,
   String imgSrc, {
@@ -692,7 +700,9 @@ String mangaPageDivHtml(
   bool rotateWidePages = false,
   double spreadGutterPx = 0,
   bool fitToDisplay = false,
+  bool geometryPending = false,
 }) {
+  final bool fitPending = fitToDisplay && geometryPending;
   // div 内联声明：
   // - position:relative —— OCR 框绝对定位的包含块。
   // - container-type:inline-size —— cqi 参照宽（自包含，不依赖外部 style 块）。
@@ -739,6 +749,7 @@ String mangaPageDivHtml(
       'data-crop-borders="${cropBorders ? '1' : '0'}" '
       'data-split-wide="${splitWidePages ? '1' : '0'}" '
       'data-rotate-wide="${rotateWidePages ? '1' : '0'}" '
+      '${fitPending ? 'data-fit-pending="1" ' : ''}'
       // 文字感知 Gamma 校正的文字框签名：_refitPage 挂到 URL 的 `tb=` 上，后台 OCR 补框后由
       // __mangaReplaceOcr 换新签名并重取页图（manga_page_fit.dart 的 mangaTextBoxSignature）。
       '${fitToDisplay ? 'data-tb="${mangaTextBoxSignature(mangaTextBoxesOf(page))}" ' : ''}'
@@ -746,10 +757,12 @@ String mangaPageDivHtml(
       '$sizingCss'
       'aspect-ratio:${_num(w)}/${_num(h)};">'
       '<div class="manga-source" style="position:absolute;inset:0;container-type:inline-size;">'
-      // fitToDisplay（BUG-4704）：不在 HTML 里写 src，只留 data-src；文档脚本按本页排版
-      // 宽度 × devicePixelRatio 算出需要的像素宽，再把带 `fit=` 的 src 挂上去（_refitPage），
-      // 浏览器就不会先把整张原图取来解码一遍。
-      '<img ${fitToDisplay ? 'data-src' : 'src'}="${_escapeAttr(imgSrc)}" loading="$loading" '
+      // 页图一律不在 HTML 里写 src，只留 data-src，由文档脚本在视口有了真实尺寸之后挂上
+      // （_refitPage）：降采样时按本页排版宽度 × devicePixelRatio 要带 `fit=` 的图（BUG-4704，
+      // 浏览器不会先把整张原图取来解码一遍）；不降采样 / 尺寸未知（fitPending）的页挂原图。
+      // BUG-5938：新建的 WebView 可能先按 0×0 解析文档——此刻写在 HTML 里的 src 全部「在视口
+      // 里」，loading="lazy" 拦不住，整卷原图一次全取；src 只能等脚本确认视口可用再挂。
+      '<img data-src="${_escapeAttr(imgSrc)}" loading="$loading" '
       'fetchpriority="$fetchPriority" decoding="async" '
       'style="pointer-events:none;object-fit:${scaleType == MangaScaleType.stretch ? 'fill' : 'contain'};">'
       '${mangaOcrBoxesHtml(page)}'
@@ -829,17 +842,19 @@ String mangaWindowDocument(
   bool enableMouseTextSelection = false,
   // 折叠屏书本姿态：双页之间留出的铰链缝（逻辑像素，见 fushiHingeGutterPx）。0 = 无缝。
   double spreadGutterPx = 0,
-  // BUG-4704：页图按显示尺寸降采样（见 manga_page_fit.dart）。只给 manga.json 带真实
-  // 像素尺寸的页（本地卷 / 已下载章）开：降采样图的 naturalWidth 不再是原图宽，页几何
-  // 必须以 manga.json 的尺寸为准。
+  // BUG-4704：页图按显示尺寸降采样（见 manga_page_fit.dart）。降采样图的 naturalWidth
+  // 不再是原图宽，页几何必须以已知的真实像素尺寸为准。
   bool fitImagesToDisplay = false,
+  // 尺寸还是占位值的页（整卷页码，data-page 语义）：在线直读章没取到的页。这些页先挂
+  // 原图，真实尺寸回填后再换降采样图（见 mangaPageDivHtml 的 geometryPending）。
+  Set<int>? geometryPendingPages,
   // 气泡放大浮层的展开 / 收起时长（Dart 侧 fushiMotionDuration(FushiMotion.*) 注入，
   // 减弱动态效果时为 0；墨水屏在脚本里另判归零）。
   int bubbleZoomOpenMs = 325,
   int bubbleZoomCloseMs = 165,
-  // 浮层按钮（「×」收起、「⤢」逐格读）走 Apple 设计系统的外观（Dart 侧 isGlassDesign）；
-  // false = MD3。
-  bool bubbleZoomAppleStyle = false,
+  // 浮层按钮（「×」收起、「⤢」逐格读）的外观：页面按设计系统从
+  // `MangaChromeSkin.bubbleZoomButtonCss` 拿；null = MD3。
+  MangaBubbleZoomButtonCss? bubbleZoomButtonCss,
   // 文字条 / 台词栏（方案 C）：移动端底部文字条、桌面右侧台词栏。
   MangaTextStripLayout textStripLayout = MangaTextStripLayout.strip,
   // 逐格读：浮层「⤢」按钮的无障碍名；跨窗翻页重建文档时接着聚焦的首 / 末气泡
@@ -936,6 +951,7 @@ String mangaWindowDocument(
       rotateWidePages: rotateWidePages,
       spreadGutterPx: spreadGutterPx,
       fitToDisplay: fitImagesToDisplay,
+      geometryPending: geometryPendingPages?.contains(pageNumber) ?? false,
       // 当前 spread 与前后相邻 spread 立即解码；窗口里更远的页继续 lazy，
       // 兼顾无白屏翻页与超清页图内存。
       eager: !isWebtoon && (spreadIndex - currentSpread).abs() <= 1,
@@ -1092,8 +1108,8 @@ String mangaWindowDocument(
       '.manga-zoom-page{overflow:hidden;}'
       '$reserveCss'
       // 浮层角上的按钮：左上「×」收起（manga_bubble_zoom_js.dart）、右上「⤢ 逐格读」
-      // （manga_bubble_focus_js.dart）。外观按设计系统分 MD3 / Apple，见 [mangaBubbleZoomButtonCss]。
-      '${mangaBubbleZoomButtonCss(einkMode: preferences.einkMode, appleStyle: bubbleZoomAppleStyle, motionMs: bubbleZoomCloseMs)}'
+      // （manga_bubble_focus_js.dart）。外观按设计系统分 MD3 / Apple，见 [mangaMaterialBubbleZoomButtonCss]。
+      '${(bubbleZoomButtonCss ?? mangaMaterialBubbleZoomButtonCss)(einkMode: preferences.einkMode, motionMs: bubbleZoomCloseMs)}'
       // 逐格读压暗：一个与当前气泡同大的透明洞，四周用超大 box-shadow 压暗。
       '.manga-focus-dim{position:fixed;pointer-events:none;z-index:5;border-radius:12px;'
       'outline:2px solid rgba(255,196,0,.9);}'
@@ -1129,6 +1145,8 @@ String mangaWindowDocument(
       '${preferences.einkMode ? 'border:2px solid #000;' : 'box-shadow:0 10px 32px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.35);'}}'
       '.manga-page img,.manga-zoom-page img{display:block;width:100%;height:100%;'
       'object-fit:contain;-webkit-user-drag:none;user-drag:none;}'
+      // 点对点上屏（_updateCrisp）：只在页图与屏幕像素 1:1 时由 JS 打上 data-crisp。
+      '.manga-page img[data-crisp]{image-rendering:pixelated;}'
       // 全为恒等值时写 none：哪怕 invert(0)…saturate(1) 也会让每张页图走一次滤镜
       // 离屏渲染，长条漫的超高页图（数万像素高）会把滤镜面撑过纹理上限画成空白，
       // 滚动时逐帧重做滤镜也是卡顿的大头。
@@ -1420,9 +1438,23 @@ String _mangaGestureJs({
   // 缩放档只给屏上那一页（跨页模式的当前跨页 / 条漫里与视口相交的页），1 / 2 / 4 / 8：
   // 放大看细节时换更高的档，清晰度不降；屏外的页恒取 1 档，预热的邻页不跟着放大。
   var FIT_IMAGES = $fitImagesToDisplay;
-  // 画质缩放：取整档收细，并在 URL 上带画质档（`fq=1` / `fq=g`）——响应由 URL 完全决定，切开关后
-  // WebView 的 max-age 缓存不会把另一种缩放的图端回来。
-  var FIT_STEP = ${preferences.enhancedScaling ? kMangaEnhancedFitStep : 128};
+  // 视口可用（BUG-5938）：新建的 WebView 常在 Flutter 给它尺寸之前就解析文档，收起时也会
+  // 缩成 0×0。0×0 下排版缩放 ≤ 0、每个跨页 0 宽叠在一处——此刻挂 src，loading="lazy" 认为
+  // 整卷每页都在视口里，原图一次全取；等真实尺寸到了再按显示宽度把每页重取一遍。排版与挂图
+  // 一律以它为闸：不可用时什么都不做，等第一次可用的 resize 再排（_layoutPagesWhenReady）。
+  function _viewportReady(){
+    return window.innerWidth > 0 && window.innerHeight > 0;
+  }
+  // 画质缩放（FIT_EXACT）：不取整档，按屏上**精确的物理像素宽**要图（屏上的页连 ZOOM 一起算），
+  // 拿到的图与屏幕像素一一对应，再由 _updateCrisp 点对点上屏——画面只经过内核一次重采样。
+  // URL 上带画质档（`fq=1` / `fq=g`）——响应由 URL 完全决定，切开关后 WebView 的 max-age 缓存
+  // 不会把另一种缩放的图端回来。
+  var FIT_EXACT = ${preferences.enhancedScaling};
+  // 画质档预放大的上限（与 mangaEnhancedFitTarget 同一组常量）：超过它内核也只出封顶的图，
+  // 放大到不同 ZOOM 不该各要一份内容相同、URL 不同的图（各转一遍、各占一格 LRU）。
+  var FIT_MAX_UPSCALE = $kMangaEnhancedMaxUpscale;
+  var FIT_MAX_PIXELS = $kMangaEnhancedMaxPixels;
+  var FIT_STEP = 128;
   var FIT_HQ = '${_fitQualityQuery(preferences)}';
   // 文字感知 Gamma 校正：转码要用本页 OCR 文字框，URL 带上框签名（data-tb）。
   var FIT_TEXT_GAMMA = ${MangaFitQuality.fromPreferences(enhanced: preferences.enhancedScaling, gammaCorrect: preferences.gammaCorrectScaling) == MangaFitQuality.enhancedTextGamma};
@@ -1435,27 +1467,96 @@ String _mangaGestureJs({
     var r = page.getBoundingClientRect();
     return r.bottom > 0 && r.top < window.innerHeight;
   }
+  // 预热窗口（BUG-5938 同族）：分页模式下当前跨页 ±WARM_RADIUS（_warmNeighbours 提成
+  // eager 的那几页），长条模式下视口上下各一屏。窗口外已有画面的页转屏 / 改窗口大小后不换档，
+  // 记成过期（__fitStale，计数 _staleFitPages），回到窗口里再换——不然转屏时
+  // _scheduleRefit 给每张读过的页各发一张新档图，又是一波在途回复堆在 Java 堆里。
+  var WARM_RADIUS = 2;
+  var _staleFitPages = 0;
+  function _pageInWarmWindow(page){
+    if (IS_WEBTOON) {
+      var r = page.getBoundingClientRect();
+      var h = window.innerHeight;
+      return r.bottom > -h && r.top < 2 * h;
+    }
+    return Math.abs(Number(page.getAttribute('data-spread')) - CURRENT) <= WARM_RADIUS;
+  }
   function _fitWidthFor(page){
     var pw = Number(page.dataset.pw) || 0;
     var scale = page.__fitScale || 0;
     if (!(pw > 0) || !(scale > 0)) return 0;
+    if (FIT_EXACT) {
+      var sw = page.__srcScaleW || scale;
+      var z = _pageOnScreen(page) && ZOOM > 0 ? ZOOM : 1;
+      var exact = Math.round(pw * sw * (window.devicePixelRatio || 1) * z);
+      var ph = Number(page.dataset.ph) || 0;
+      var cap = pw * FIT_MAX_UPSCALE;
+      if (ph > 0) cap = Math.min(cap, Math.floor(Math.sqrt(FIT_MAX_PIXELS * pw / ph)));
+      return Math.max(1, Math.min(exact, cap));
+    }
     var tier = _pageOnScreen(page) ? _zoomTier() : 1;
     var need = pw * scale * (window.devicePixelRatio || 1) * tier;
     return Math.ceil(need / FIT_STEP) * FIT_STEP;
   }
+  // ── 点对点上屏（2026-12-01 用户反馈「比别的阅读器糊」）──
+  // 页图像素与屏幕物理像素一一对应时（画质缩放按精确宽度要来的图，或原图正好同尺寸），给 <img>
+  // 打 data-crisp → image-rendering:pixelated，最近邻采样在 1:1 下就是原样拷贝。不打的话
+  // Chromium 在非整数 DPR（1.25 / 1.5 / 1.75 / 2.625）或带小数平移时仍按双线性重采样一遍，
+  // 1 px 细节只剩 0%～44%（本机 Chromium 实测）；整数 DPR 下小数平移也一样。
+  // 比例不是 1:1（缩放手势途中、放大超过预放大上限、在线直读的原图）就摘掉，交回平滑缩放，
+  // 不出锯齿。判据只用已知几何（原图尺寸 × 排版缩放 × DPR × ZOOM）与 naturalWidth，不读布局。
+  // 选择器挂在 .manga-page 下：气泡放大浮层的克隆改了类名，按自己的倍率照常平滑缩放。
+  var _crispZoom = null;
+  function _updateCrisp(page){
+    var img = page.__crispImg || (page.__crispImg = page.querySelector('img'));
+    if (!img) return;
+    var ok = false;
+    var nw = img.naturalWidth, nh = img.naturalHeight;
+    var sw = page.__srcScaleW, sh = page.__srcScaleH;
+    var pw = Number(page.dataset.pw) || 0, ph = Number(page.dataset.ph) || 0;
+    if (img.complete && nw > 0 && nh > 0 && sw > 0 && sh > 0 && pw > 0 && ph > 0) {
+      var k = (window.devicePixelRatio || 1) * ZOOM;
+      ok = Math.abs(pw * sw * k - nw) <= 1 && Math.abs(ph * sh * k - nh) <= 1;
+    }
+    if (ok === (img.getAttribute('data-crisp') === '1')) return;
+    if (ok) img.setAttribute('data-crisp', '1');
+    else img.removeAttribute('data-crisp');
+  }
+  function _updateCrispAll(){
+    _crispZoom = ZOOM;
+    document.querySelectorAll('.manga-page').forEach(_updateCrisp);
+  }
   function _isFittedImage(img){
     return (img.getAttribute('src') || '').indexOf('$kMangaFitQueryParam=') >= 0;
   }
+  // 给页图挂 src（页图的 src 只由这里挂，HTML 里只有 data-src）。原图只在「没有可适配的
+  // 宽度」时取：不降采样、尺寸还是占位值（在线直读没取到的页：按占位尺寸算的档是错的，先取
+  // 原图、回填真实尺寸后再换档）、manga.json 没给尺寸。排版缩放还不知道（视口不可用 / 还没
+  // 排版）不是取原图的理由——那正是 BUG-5938 整卷原图齐取的来路；这时什么都不挂，排版后
+  // _layoutSource 会再调到这里。
   function _refitPage(page){
-    if (!FIT_IMAGES || page.getAttribute('data-nofit') === '1') return;
+    if (!_viewportReady()) return;
     var img = page.querySelector('img');
     var base = img && img.getAttribute('data-src');
-    if (!base) return;
-    var width = _fitWidthFor(page);
-    var next = width > 0
-        ? base + (base.indexOf('?') < 0 ? '?' : '&') + '$kMangaFitQueryParam=' + width + FIT_HQ +
-            (FIT_TEXT_GAMMA ? '&$kMangaFitTextBoxQueryParam=' + (page.getAttribute('data-tb') || '0') : '')
-        : base;
+    if (!base || page.getAttribute('data-nofit') === '1') return;
+    var next = base;
+    if (FIT_IMAGES && page.getAttribute('data-fit-pending') !== '1' &&
+        Number(page.dataset.pw) > 0) {
+      var width = _fitWidthFor(page);
+      if (!(width > 0)) return;
+      next = base + (base.indexOf('?') < 0 ? '?' : '&') + '$kMangaFitQueryParam=' + width + FIT_HQ +
+          (FIT_TEXT_GAMMA ? '&$kMangaFitTextBoxQueryParam=' + (page.getAttribute('data-tb') || '0') : '');
+    }
+    // 预热窗口外、已经有画面的页不换档（BUG-5938 同族）：只记一笔过期，等它回到窗口里
+    // （翻页的 _warmNeighbours / 长条滚动）再换。浏览器对显示过的页图不再懒加载，改它的
+    // src 会立刻去取：读过一百页后转屏，每张读过的页都会各取一张新档图。
+    var stale = !_pageInWarmWindow(page) && img.naturalWidth > 0 &&
+        !!img.getAttribute('src') && img.getAttribute('src') !== next;
+    if (stale !== !!page.__fitStale) {
+      page.__fitStale = stale;
+      _staleFitPages += stale ? 1 : -1;
+    }
+    if (stale) return;
     _swapPageSrc(img, next);
   }
   // 换掉正在显示的页图（BUG-5351）：缩放档变了（双击放大 / 缩回后 200ms 的 _scheduleRefit）
@@ -1504,6 +1605,8 @@ String _mangaGestureJs({
   // 让已加载的页每跨过一个 128 px 档就排一次整张转码，旧档请求也不会被丢弃。
   // resize 路径只重排盒子，换图交给 200 ms 合并的 _scheduleRefit，停手后只取最终档。
   function _layoutSourceBox(page){
+    // 0×0 视口排出来的盒子是 0 宽（BUG-5938）：不排，保留上一次可用视口下的排版。
+    if (!_viewportReady()) return;
     var pw = Number(page.dataset.pw), ph = Number(page.dataset.ph);
     var crop = page.__crop || {x:0,y:0,width:pw,height:ph};
     var rotated = ROTATE_WIDE && crop.width > crop.height * 1.15;
@@ -1548,6 +1651,10 @@ String _mangaGestureJs({
     page.style.width = (vw * scaleX) + 'px';
     page.style.height = (vh * scaleY) + 'px';
     page.__fitScale = Math.max(scaleX, scaleY);
+    // 原图宽 / 高两条边各自的排版缩放（旋转时对调），_fitWidthFor 与 _updateCrisp 用。
+    page.__srcScaleW = rotated ? scaleY : scaleX;
+    page.__srcScaleH = rotated ? scaleX : scaleY;
+    _updateCrisp(page);
     // A short vertical page keeps its true hit-test frame. Empty space between
     // pages supplies the viewport-sized paging step without stretching OCR.
     if($isVerticalPaged) page.style.marginBottom=Math.max(${preferences.showPageGaps ? 12 : 0},maxH-vh*scaleY)+'px';
@@ -1616,10 +1723,24 @@ String _mangaGestureJs({
       document.documentElement.style.background=page.__background;
     }
   }
-  document.querySelectorAll('.manga-page').forEach(function(page){
-    _layoutSource(page);
-  });
+  // 首次排版 + 挂图（BUG-5938）：视口可用才做；文档按 0×0 解析时推迟到第一次可用的
+  // resize，届时立刻排、立刻挂当前页的图（不走 200 ms 合并），loading="lazy" 也才按真实
+  // 视口判远近。返回是否刚做了首排。
+  var _pagesLaidOut = false;
+  function _layoutPagesWhenReady(){
+    if (_pagesLaidOut || !_viewportReady()) return false;
+    _pagesLaidOut = true;
+    document.querySelectorAll('.manga-page').forEach(_layoutSource);
+    return true;
+  }
+  _layoutPagesWhenReady();
   window.addEventListener('resize',function(){
+    // 缩成 0×0（WebView 被收起 / 还没给尺寸）：保留现有排版与页图，不按 0 宽换档。
+    if (!_viewportReady()) return;
+    if (_layoutPagesWhenReady()) {
+      _applyWidePolicy();
+      return;
+    }
     document.querySelectorAll('.manga-page').forEach(_layoutSourceBox);
     _applyWidePolicy();
     _scheduleRefit();
@@ -1753,6 +1874,9 @@ String _mangaGestureJs({
     var canvas = document.getElementById('manga-canvas');
     if (!canvas) return;
     _scheduleRefit();
+    // ZOOM 一变，屏上页图就不再 1:1：立刻摘掉点对点（不然手势途中最近邻缩放出锯齿），
+    // 新档的图到货后由 load 监听重新判。
+    if (ZOOM !== _crispZoom) _updateCrispAll();
     _hintWillChange(canvas, 200);
     canvas.style.transform =
       'translate(' + PAN_X + 'px,' + PAN_Y + 'px) scale(' + ZOOM + ')';
@@ -2042,9 +2166,10 @@ String _mangaGestureJs({
   // 一块空白，松手动画里再补解码掉帧。每次落位都把 ±2 跨页提成 eager 并请求
   // 异步解码（decode() 只排队、不阻塞主线程）。
   function _warmNeighbours(target){
-    // 落到新跨页：旧的当前页退回 1 档，新的当前页按缩放档取图。
+    // 落到新跨页：旧的当前页退回 1 档，新的当前页按缩放档取图；转屏后积下的
+    // 过期页（_refitPage 的 __fitStale）进了预热窗口也在这一轮换档。
     _scheduleRefit();
-    for (var d = -2; d <= 2; d++) {
+    for (var d = -WARM_RADIUS; d <= WARM_RADIUS; d++) {
       var imgs = document.querySelectorAll(
         '.manga-page[data-spread="'+(target + d)+'"] img');
       for (var i = 0; i < imgs.length; i++) {
@@ -2622,6 +2747,7 @@ String _mangaGestureJs({
     if (!image) return;
     var apply = function(){
       if (!(image.naturalWidth > 0 && image.naturalHeight > 0)) return;
+      _updateCrisp(page);
       // 降采样图（BUG-4704）的 naturalWidth 是显示尺寸，不是原图宽：页几何留用
       // manga.json 的真实尺寸，只校宽高比。比例对不上（manga.json 记错了尺寸）就放弃
       // 降采样、换回原图，由下一次 load 按原图的真实尺寸纠正几何。
@@ -2639,6 +2765,10 @@ String _mangaGestureJs({
         }
         return;
       }
+      // 原图到了，真实尺寸就是它的 naturalWidth / naturalHeight：先摘掉「尺寸未知」标记，
+      // 回填几何时 _inspectSource → _layoutSource → _refitPage 就按显示宽度换成降采样图
+      // （_swapPageSrc 先离屏解码再换，不闪）。
+      page.removeAttribute('data-fit-pending');
       window.__mangaUpdatePageGeometry(
         Number(page.getAttribute('data-page')),
         image.naturalWidth,
@@ -3967,8 +4097,9 @@ String _mangaGestureJs({
               LAST_VISIBLE_PAGES.indexOf(index) < 0;
         });
         LAST_VISIBLE_PAGES = visiblePages;
-        // 放大状态下滚进视口的页换缩放档、滚出去的退回 1 档（BUG-4704）。
-        if (ZOOM > 1.01) _scheduleRefit();
+        // 放大状态下滚进视口的页换缩放档、滚出去的退回 1 档（BUG-4704）；转屏后积下的
+        // 过期页滚回预热窗口时换成新档（BUG-5938 同族）。
+        if (ZOOM > 1.01 || _staleFitPages > 0) _scheduleRefit();
         b.callHandler('onMangaScroll', JSON.stringify({ fraction: fraction, topPage: topPage, visiblePages: visiblePages }));
       }, 120);
     }, {passive: true});

@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart'
     show mangaAddSourceHint;
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_shelf.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_source_block.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
@@ -68,9 +69,9 @@ void main() {
       'lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart',
     ).readAsStringSync();
 
-    test('build 先按 isGlassDesign 分派到 Apple 外壳，M3E 一级页签照旧', () {
+    test('build 先经 FushiSkinSwitch 分派到 Apple 外壳，M3E 一级页签照旧', () {
       final int dispatch = page.indexOf(
-        'if (isGlassDesign(context)) return _buildApple(tabs, controller);',
+        'apple: (BuildContext context) => _buildApple(tabs, controller),',
       );
       expect(dispatch, greaterThan(0));
       expect(
@@ -233,7 +234,7 @@ void main() {
     expect(scrollable.position.pixels, greaterThan(0));
   });
 
-  group('iOS 合规：添加来源引导走 StoreRestrictedCapability', () {
+  group('添加来源引导走漫画域的组合门（合规 × 宿主）', () {
     tearDown(() => debugHostPlatformOverride = null);
 
     test('iOS 不引导去装扩展，改为连接自己的服务器', () {
@@ -241,9 +242,17 @@ void main() {
       expect(mangaAddSourceHint(), t.discovery_source_add_hint_server);
     });
 
-    test('其它平台引导去「扩展」装源', () {
+    test('其它平台按组合门：有 Mihon 宿主去「扩展」装，没有宿主说明只能用内置 / 服务器', () {
       debugHostPlatformOverride = HostPlatform.android;
-      expect(mangaAddSourceHint(), t.discovery_source_add_hint_extensions);
+      final OnlineSourceAvailability availability =
+          OnlineSourceKind.manga.availability;
+      expect(availability, isNot(OnlineSourceAvailability.storeRestricted));
+      expect(
+        mangaAddSourceHint(),
+        availability == OnlineSourceAvailability.available
+            ? t.discovery_source_add_hint_extensions
+            : t.discovery_source_add_hint_no_host,
+      );
     });
 
     test('书 / 游戏发现的 Apple 引导同口径', () {

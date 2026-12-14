@@ -104,6 +104,14 @@ class FavoriteSentence {
           final String raw when raw.isNotEmpty => raw,
           _ => null,
         },
+        primarySubtitle: switch (json['primarySubtitle']) {
+          final String raw => raw,
+          _ => null,
+        },
+        secondarySubtitle: switch (json['secondarySubtitle']) {
+          final String raw => raw,
+          _ => null,
+        },
       );
   FavoriteSentence({
     required this.text,
@@ -123,8 +131,12 @@ class FavoriteSentence {
     this.reading,
     this.originSourceId,
     this.originLocator,
+    String? primarySubtitle,
+    String? secondarySubtitle,
   }) : id = id ?? _generateFavoriteId(),
-       source = source ?? kFavoriteSentenceSourceBook;
+       source = source ?? kFavoriteSentenceSourceBook,
+       primarySubtitle = _nonEmptyOrNull(primarySubtitle),
+       secondarySubtitle = _nonEmptyOrNull(secondarySubtitle);
 
   final String id;
   final String text;
@@ -174,6 +186,23 @@ class FavoriteSentence {
   /// 读到会忽略。
   final String? originLocator;
 
+  /// 收藏那一刻这句时间窗内**主字幕流**的原文（v187，拍板台
+  /// `design-favorite-mining-subtitle-tracks`），批量制卡渲染 `{primary-subtitle}`。这句出自
+  /// 主流还是副流不另记：它落在哪一侧，那一侧的原文就含它，另一侧是另一条流同一时间窗的原文。
+  /// 只有带字幕流的来源（视频页 / 网页视频）在收藏时冻结；其余来源、v187 之前的旧收藏为
+  /// null。空串一律归一成 null。wire 可选字段 `primarySubtitle`，旧版本读到会忽略。
+  final String? primarySubtitle;
+
+  /// 同一时间窗内**副字幕流**的原文（`{secondary-subtitle}`），口径同 [primarySubtitle]。
+  final String? secondarySubtitle;
+
+  /// 主 / 副字幕原文都没有（旧收藏 / 无字幕流的来源）。
+  bool get hasSubtitleTracks =>
+      primarySubtitle != null || secondarySubtitle != null;
+
+  static String? _nonEmptyOrNull(String? value) =>
+      value == null || value.isEmpty ? null : value;
+
   // BUG-494 (TODO-1053 Bug C)：id 生成必须无碰撞。旧 'hl_<microsecondsSinceEpoch>' 在同一
   // 微秒内连续 new 两条（快速连续收藏 / 测试）会撞出相同 id → id 身份键坍缩（add 按 id 去重
   // 误判重复丢第二条、removeById 连坐）。加进程内单调计数器后缀，保证同微秒也唯一。
@@ -203,6 +232,8 @@ class FavoriteSentence {
     if (reading != null) 'reading': reading,
     if (originSourceId != null) 'originSourceId': originSourceId,
     if (originLocator != null) 'originLocator': originLocator,
+    if (primarySubtitle != null) 'primarySubtitle': primarySubtitle,
+    if (secondarySubtitle != null) 'secondarySubtitle': secondarySubtitle,
   };
 
   /// 只换来源身份与重开规格的副本（合并时另一侧记着来源、本侧没有：同一条收藏在
@@ -228,6 +259,35 @@ class FavoriteSentence {
     reading: reading,
     originSourceId: originSourceId,
     originLocator: originLocator,
+    primarySubtitle: primarySubtitle,
+    secondarySubtitle: secondarySubtitle,
+  );
+
+  /// 只换主 / 副字幕原文的副本（合并时另一侧记着、本侧没有：同一条收藏从 v187 之前的设备
+  /// 同步过来时不带它们）。两侧成对换，不拼两边——它们是同一刻冻结的一对。
+  FavoriteSentence withSubtitleTracks({
+    required String? primarySubtitle,
+    required String? secondarySubtitle,
+  }) => FavoriteSentence(
+    id: id,
+    text: text,
+    bookTitle: bookTitle,
+    chapterLabel: chapterLabel,
+    createdAt: createdAt,
+    bookKey: bookKey,
+    sectionIndex: sectionIndex,
+    normCharOffset: normCharOffset,
+    normCharLength: normCharLength,
+    color: color,
+    colorUpdatedAt: colorUpdatedAt,
+    source: source,
+    dateKey: dateKey,
+    expression: expression,
+    reading: reading,
+    originSourceId: originSourceId,
+    originLocator: originLocator,
+    primarySubtitle: primarySubtitle,
+    secondarySubtitle: secondarySubtitle,
   );
 
   /// 只换颜色与颜色时钟的副本（合并取较新颜色、收藏夹改色后更新本地镜像用）。
@@ -250,6 +310,8 @@ class FavoriteSentence {
         reading: reading,
         originSourceId: originSourceId,
         originLocator: originLocator,
+        primarySubtitle: primarySubtitle,
+        secondarySubtitle: secondarySubtitle,
       );
 }
 
@@ -257,6 +319,10 @@ class FavoriteSentenceRepository {
   FavoriteSentenceRepository(this._db);
 
   final FushiDatabase _db;
+
+  /// 写入侧统计历法（激活配置，[FushiDatabase.resolveActiveStatCalendar]）：收藏句的
+  /// `dateKey` 按它派生。
+  Future<StatCalendar> resolveStatCalendar() => _db.resolveActiveStatCalendar();
 
   /// 表行 → 模型（v166 起收藏句存 `favorite_sentences` 表）。
   static FavoriteSentence fromRow(FavoriteSentenceRow r) => FavoriteSentence(
@@ -280,6 +346,8 @@ class FavoriteSentenceRepository {
     },
     originSourceId: r.originSourceId,
     originLocator: r.originLocator,
+    primarySubtitle: r.primarySubtitle,
+    secondarySubtitle: r.secondarySubtitle,
   );
 
   /// 模型 → 表行。
@@ -302,6 +370,8 @@ class FavoriteSentenceRepository {
         reading: Value<String?>(s.reading),
         originSourceId: Value<String?>(s.originSourceId),
         originLocator: Value<String?>(s.originLocator),
+        primarySubtitle: Value<String?>(s.primarySubtitle),
+        secondarySubtitle: Value<String?>(s.secondarySubtitle),
       );
 
   /// 跨设备稳定的内容身份键（**唯一真源**：aggregate 去重、删除墓碑 itemKey、接收端删除
@@ -374,6 +444,69 @@ class FavoriteSentenceRepository {
         colorUpdatedAtUs: (at ?? DateTime.now()).microsecondsSinceEpoch,
       ) >
       0;
+
+  /// 把一条书内收藏句 [row] 的锚点迁到新坐标（字幕书正文按 cue 重建后按句子迁移，
+  /// `remapSubtitleBodyAnchors`）。行在迁移途中被改过（锚点已不是 [row] 的）就不动，返回
+  /// false。
+  ///
+  /// 锚点是跨设备内容键（[itemKey]）的一部分：改了锚点就是换了键。旧键写删除墓碑、新键
+  /// 清墓碑（与 [add] 同律），否则别的设备上旧键那一份会在 aggregate 并集里原样回来，
+  /// 本机多出一条指着旧坐标的重复收藏。
+  Future<bool> relocateAnchor(
+    FavoriteSentenceRow row, {
+    required int sectionIndex,
+    required int normCharOffset,
+    required int? normCharLength,
+  }) async {
+    final FavoriteSentence before = fromRow(row);
+    final bool changed = await _db.transaction(() async {
+      final int n = await _db.updateFavoriteSentenceAnchor(
+        row.id,
+        expected: (
+          sectionIndex: row.sectionIndex,
+          normCharOffset: row.normCharOffset,
+          normCharLength: row.normCharLength,
+        ),
+        sectionIndex: sectionIndex,
+        normCharOffset: normCharOffset,
+        normCharLength: normCharLength,
+      );
+      if (n == 0) return false;
+      final String oldKey = itemKeyOf(before);
+      final String newKey = itemKey(
+        text: before.text,
+        bookKey: before.bookKey,
+        sectionIndex: sectionIndex,
+        normCharOffset: normCharOffset,
+      );
+      if (oldKey != newKey) {
+        // 旧键只在本机已没有任何一条收藏句持有时才写墓碑：同文本的另一条收藏句可能刚被
+        // 迁到这个坐标（重复短句「はい。」前面删了一句，A 迁到 B 原来的位置、B 再往前挪），
+        // 先迁 A 再迁 B 时 B 的旧键就是 A 的新键，无条件写墓碑会在下次聚合同步把 A 剔掉。
+        final bool oldKeyStillHeld =
+            await _db.findFavoriteSentenceByContent(
+              text: before.text,
+              bookKey: before.bookKey,
+              sectionIndex: before.sectionIndex,
+              normCharOffset: before.normCharOffset,
+            ) !=
+            null;
+        if (!oldKeyStillHeld) {
+          await _db.writeSyncDeletionTombstone(
+            kFavoriteSentenceTombstoneType,
+            oldKey,
+            DateTime.now().millisecondsSinceEpoch,
+          );
+        }
+        await _db.clearSyncDeletionTombstone(
+          kFavoriteSentenceTombstoneType,
+          newKey,
+        );
+      }
+      return true;
+    });
+    return changed;
+  }
 
   /// 查已收藏项：返回**匹配到的条目 id**（未收藏 → null）。按内容键（含 normCharOffset）
   /// 精确匹配，命中即返回该条 id 供 [removeById] 精确删除，杜绝 Bug C 的身份键坍缩误删 /

@@ -15,7 +15,7 @@ import 'dart:io';
 
 import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 本机排行榜账户（字段语义见 app 侧同名类）。

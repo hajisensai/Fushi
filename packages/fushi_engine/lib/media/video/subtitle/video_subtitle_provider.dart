@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart'
+    show VideoDownloadSubtitlePin, VideoSubtitlePinProvider;
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_archive.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
@@ -17,6 +19,39 @@ class LocalVideoFingerprint {
   final String? fileName;
 }
 
+/// 字幕搜索的「钉选条目」：只在这个来源的这个条目里找（拍板台
+/// `design-b3-n1-jimaku-pin`）。
+///
+/// 带了它的请求只交给 [provider] 那一家来源（`VideoSubtitleRegistry` 负责分流），该来源
+/// 按条目 id 直取、不再按作品身份 / 标题模糊搜。语言不在这里：钉选的语言由调用方并进
+/// [VideoSubtitleSearchRequest.languages]，与不钉选时同一条语言通道。
+final class VideoSubtitlePinnedEntry {
+  /// [entryId] 是来源侧条目 id 的文本（Jimaku entry id 的十进制）。
+  const VideoSubtitlePinnedEntry({
+    required this.provider,
+    required this.entryId,
+  });
+
+  /// 任务 / 订阅持久化的钉选里取条目部分（语言由调用方另行并进请求）。
+  factory VideoSubtitlePinnedEntry.of(VideoDownloadSubtitlePin pin) =>
+      VideoSubtitlePinnedEntry(provider: pin.provider, entryId: pin.entryId);
+
+  final VideoSubtitlePinProvider provider;
+  final String entryId;
+
+  /// 来源 id（与 [VideoSubtitleProvider.id] 同一套值）。
+  String get providerId => provider.stored;
+
+  @override
+  bool operator ==(Object other) =>
+      other is VideoSubtitlePinnedEntry &&
+      other.provider == provider &&
+      other.entryId == entryId;
+
+  @override
+  int get hashCode => Object.hash(VideoSubtitlePinnedEntry, provider, entryId);
+}
+
 class VideoSubtitleSearchRequest {
   VideoSubtitleSearchRequest({
     this.media,
@@ -28,6 +63,7 @@ class VideoSubtitleSearchRequest {
     this.fingerprint,
     this.page = 1,
     this.anime,
+    this.pinnedEntry,
   }) : alternateTitles = List<String>.unmodifiable(alternateTitles),
        languages = List<String>.unmodifiable(languages),
        assert(page > 0);
@@ -44,6 +80,9 @@ class VideoSubtitleSearchRequest {
   /// 内容类型提示（目前只有 Jimaku 消费）：Jimaku 的 `anime` 是硬相等过滤且服务端默认
   /// true——真人剧/日剧必须显式 false 才搜得到。null = 不带参数（旧行为，只搜番剧）。
   final bool? anime;
+
+  /// 钉选条目（见 [VideoSubtitlePinnedEntry]）；null = 按作品身份 / 标题自动匹配。
+  final VideoSubtitlePinnedEntry? pinnedEntry;
 
   String get effectiveQuery => query?.trim().isNotEmpty == true
       ? query!.trim()

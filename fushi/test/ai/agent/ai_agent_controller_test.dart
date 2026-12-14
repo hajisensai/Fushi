@@ -26,6 +26,7 @@ import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_transport.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import '../../helpers/real_until.dart';
 
 class _UnusedRef implements WidgetRef {
   @override
@@ -776,11 +777,11 @@ void main() {
     }
 
     Future<void> until(Future<bool> Function() ready) async {
-      for (int i = 0; i < 400; i++) {
-        if (await ready()) return;
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
-      fail('condition never became true');
+      await untilRealAsync(
+        ready,
+        what: 'agent 条件',
+        interval: const Duration(milliseconds: 2),
+      );
     }
 
     /// 起一个长任务、对话存档后切走（任务还在跑）；返回那场会话的 id。
@@ -854,6 +855,7 @@ void main() {
       expect(c.toolbox.tasks.watchCount, 0);
       expect(await c.switchToSession(sessionId), isTrue);
       expect(c.toolbox.tasks.watchCount, 1);
+      // 屏障：任务轮询已读满三次，这段时间里本该发生的模型请求都已发生（断言的是没发）。
       await until(() async => reads >= 3);
       expect(llmRequests, requestsBefore, reason: '任务没结束，不发模型请求');
       expect(notices(c), isEmpty);
@@ -1081,7 +1083,7 @@ void main() {
           if (route.method != method) continue;
           final Map<String, String>? params = route.match(path);
           if (params == null) continue;
-          final Object? result = await route.handler(
+          final Object? result = await route.invoke(
             CtlCall(method: method, path: path, params: params, body: body),
           );
           return result is Map
@@ -1100,11 +1102,11 @@ void main() {
           )!.stateOf(askId)?.wire;
 
       Future<void> until(Future<bool> Function() ready) async {
-        for (int i = 0; i < 400; i++) {
-          if (await ready()) return;
-          await Future<void>.delayed(const Duration(milliseconds: 2));
-        }
-        fail('condition never became true');
+        await untilRealAsync(
+          ready,
+          what: 'agent 条件',
+          interval: const Duration(milliseconds: 2),
+        );
       }
 
       test('回显 askId；进了对话 → running → delivered；重发同一个 id 不再问', () async {
@@ -1128,6 +1130,7 @@ void main() {
         );
         expect(opened, hasLength(1));
         llm.gate!.complete();
+        // 屏障：问到 delivered 之前模型请求已经发出。
         await until(() async => await askState(sessionId, 'a1') == 'delivered');
         expect(llm.requests, 1);
         expect(
@@ -1146,6 +1149,7 @@ void main() {
           body: <String, Object?>{'text': '你好', 'askId': 'a1'},
         );
         final String sessionId = first['sessionId']! as String;
+        // 屏障：MCP 进入准备中时会话已排队，随后读到的就是排队态。
         await until(() async => mcp!.preparing);
         final Map<String, Object?> queued = await call(
           'GET',
@@ -1199,6 +1203,7 @@ void main() {
         );
         expect(first.keys, <String>['sessionId']);
         final String sessionId = first['sessionId']! as String;
+        // 屏障：会话不再忙说明这一轮已落盘，随后读的会话视图就是收尾后的样子。
         await until(() async => !opened.single.busy);
         expect(
           (await call(
@@ -1288,9 +1293,7 @@ void main() {
       );
       final AiAgentController c = scripted(llm, mcp: mcp);
       final Future<AiAgentSendResult> sent = c.send('你好');
-      for (int i = 0; i < 200 && connects == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
+      await untilReal(() => connects != 0, what: 'connects != 0');
       expect((connects, c.sending, c.running), (1, true, false));
 
       c.cancel();
@@ -1333,9 +1336,7 @@ void main() {
       final _ScriptedLlm llm = _ScriptedLlm()..gate = Completer<void>();
       final AiAgentController c = scripted(llm);
       final Future<AiAgentSendResult> sent = c.send('把字幕调大');
-      for (int i = 0; i < 200 && llm.requests == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
+      await untilReal(() => llm.requests != 0, what: 'llm.requests != 0');
       expect(llm.requests, 1);
       await db.close();
       llm.gate!.complete();

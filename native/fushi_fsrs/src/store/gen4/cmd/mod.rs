@@ -11,6 +11,7 @@
 //! - [stats]：复习统计 `stats_report` / `stats_recall` / `stats_rows`（协议 3 `store/stats.rs`，同一份聚合）。
 //! - [center]：冲突中心与时间线的只读命令 `conflicts` / `checkpoints` / `undo_check`（G7-4e）。
 //! - [profile]：按集合的 `binding_get` / `profile_footprint`（G7-4e）。
+//! - [collection_merge]：手动把独立复习库并进共享复习库（组合阶段 5，`collection_merge*`）。
 //! - [identity]：身份命令 `identity` / `binding_set` / `collection_*` / `canonical_ids` / `key_evidence` / `divergence`
 //!   （G9-4；存储层是 `store/gen4/identity.rs` 与 `truth.rs`）。
 //! - [study]：出卡与牌组计数 `study`（协议 3 `store/study.rs`，同一份排队规则；常驻会话与索引的取舍见那里的文件头）。
@@ -57,6 +58,7 @@ use crate::sync2::vv::OpId;
 pub mod backup;
 pub mod browse;
 pub mod center;
+pub mod collection_merge;
 pub mod columns;
 pub mod fushisrs;
 pub mod history;
@@ -77,6 +79,8 @@ pub mod sync;
 pub mod sync_oldroot;
 // 转发（G8-7b）：见 [sync_relay] 文件头。
 pub mod sync_relay;
+// 并入时补发被并入集合的作者段（BUG-5908）：见 [sync_absorb] 文件头。
+pub mod sync_absorb;
 // 重切件的停放（第六波）：见 [sync_park] 文件头。
 pub mod sync_park;
 pub mod training;
@@ -136,6 +140,8 @@ mod training_tests;
 mod views_realdb_bench_tests;
 #[cfg(test)]
 mod views_tests;
+#[cfg(test)]
+mod writes_retype_cost_tests;
 #[cfg(test)]
 mod writes_tests;
 
@@ -443,20 +449,49 @@ pub(super) fn edit_rows(
     c: &Ref,
     profile: &str,
 ) -> Result<Vec<(String, String, Option<i64>)>, String> {
-    edit_rows_with(t, ix, kind, c, profile, true)
+    Ok(edit_rows_where(t, ix, kind, c, profile, None)?.0)
 }
 
-/// [edit_rows]；[tags] = false 时不拼笔记的合成 `tags` 行（调用方只要字段键时省掉 [tags_line] 的那几次查询，浏览
-/// `browse.rs` `edits_with`），别的行一样。
-pub(super) fn edit_rows_with(
+/// 限键读（[edit_rows_where]）的结果行：(修改键, 行 JSON, 服务器时刻)。与 [PickedLines] 同理：`keys` 给了时不带旧戳的
+/// 写入的 `ctx.cloud` 只列出的行的 dot，只能逐键喂寄存器求值，不能算整实体的判定（笔记的待裁决）；不是 [edit_rows] 的
+/// `Vec`，误当整类读用在编译期就过不去。`keys` 为 `None` 时内容与 [edit_rows] 相同，类型仍是它。
+pub(super) struct PickedRows(Vec<(String, String, Option<i64>)>);
+
+impl PickedRows {
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, (String, String, Option<i64>)> {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for PickedRows {
+    type Item = (String, String, Option<i64>);
+    type IntoIter = std::vec::IntoIter<(String, String, Option<i64>)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+/// [edit_rows]；[keys] 给了 = 只要（规范）修改键过它的行：别的键不判、不读操作体、不拼行（[Index::class_lines_picked]），
+/// 笔记的合成 `tags` 行只在 `keys("tags")` 时拼（[tags_row] 那几次查询也省掉）。只要一个或几个键的调用方（读命令
+/// `edits` 的 `key` / `prefix`、撤销校验、浏览、`lapis_backfill`）走这里，不为一个键拼整条笔记几十个字段的正文。
+///
+/// 出的行 = [edit_rows] 里键过 [keys] 的那些，逐行相同，只是不带旧戳的写入的 `ctx.cloud` 只列出的行的 dot：在出的行上
+/// 算出的寄存器值、冲突、「与删除并发」都与 [edit_rows] 再按键筛相同（契约与理由见 [Index::class_lines_picked]）。
+pub(super) fn edit_rows_where(
     t: &Truth<'_>,
     ix: &mut Index<'_, '_>,
     kind: EntKind,
     c: &Ref,
     profile: &str,
-    tags: bool,
-) -> Result<Vec<(String, String, Option<i64>)>, String> {
-    let (lines, _) = ix.class_lines_keyed(kind, c, profile)?;
+    keys: Option<&dyn Fn(&str) -> bool>,
+) -> Result<PickedRows, String> {
+    let lines: Vec<(String, String, Option<i64>)> = match keys {
+        None => ix.class_lines_keyed(kind, c, profile)?.0,
+        Some(keys) => ix
+            .class_lines_picked(kind, c, &|_| true, keys, profile)?
+            .into_iter()
+            .collect(),
+    };
     let mut rows: Vec<(String, String, Option<i64>)> = Vec::with_capacity(lines.len() + 1);
     for (f, json, st) in lines {
         if kind == EntKind::Note && f == "tags" {
@@ -464,13 +499,22 @@ pub(super) fn edit_rows_with(
         }
         rows.push((f, json, st));
     }
-    if kind == EntKind::Note && tags {
-        if let Some(row) = tags_row(t, ix, c, profile)? {
-            rows.push(("tags".to_owned(), canonical(&row), None));
-        }
+    if kind == EntKind::Note && keys.is_none_or(|k| k("tags")) {
+        rows.extend(tags_edit_row(t, ix, c, profile)?);
     }
     rows.sort();
-    Ok(rows)
+    Ok(PickedRows(rows))
+}
+
+/// [edit_rows] 里笔记的那一行合成 `tags`（[tags_row]，没碰过标签的笔记没有）：只要这一行的调用方（`writes.rs`
+/// `attach_rows` 给只写了标签的笔记补行）不必为它按类拼整条笔记的修改行。
+pub(super) fn tags_edit_row(
+    t: &Truth<'_>,
+    ix: &mut Index<'_, '_>,
+    c: &Ref,
+    profile: &str,
+) -> Result<Option<(String, String, Option<i64>)>, String> {
+    Ok(tags_row(t, ix, c, profile)?.map(|row| ("tags".to_owned(), canonical(&row), None)))
 }
 
 /// 一条修改行连同写成文本前的行对象：(修改键, 行 JSON, 服务器时刻, 行对象)。

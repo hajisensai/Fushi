@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/best_known_position.dart';
 
 /// BUG-2330：多文件有声书的播放位置此前持久化的是 `_player.position`（文件内毫秒）
 /// 且不存文件下标，`load()` 又裸 `seek(savedMs)` → 重开恒落文件 0 的同一毫秒；
@@ -93,7 +94,7 @@ void main() {
     expect(at, isNotNull);
     expect(at!.audioFileIndex, 1);
     expect(at.startMs, 0);
-    expect(c.globalPosition.inMilliseconds, 13000);
+    expect(bestKnownMs(c.globalPosition)!, 13000);
   });
 
   test('flushPosition / stopPlayback persist the global position after '
@@ -157,7 +158,7 @@ void main() {
       audioFiles: <File>[makeFile('fushi-mf-single.mp3')],
       initialPositionMs: 13000,
     );
-    expect(c.globalPosition.inMilliseconds, 13000);
+    expect(bestKnownMs(c.globalPosition)!, 13000);
     expect(c.fileDurationsMs, isEmpty);
   });
 
@@ -226,7 +227,7 @@ void main() {
       await c.seekGlobalMs(95000);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(
-        c.globalPosition.inMilliseconds,
+        bestKnownMs(c.globalPosition)!,
         95000,
         reason: 'must not be clamped back to the last cue end (10000)',
       );
@@ -257,7 +258,7 @@ void main() {
       await c.seekGlobalMs(70000);
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(c.currentFilePosition.fileIndex, 1);
-      expect(c.globalPosition.inMilliseconds, 70000);
+      expect(bestKnownMs(c.globalPosition)!, 70000);
       await c.disposeAndRelease();
     });
   });
@@ -307,13 +308,13 @@ void main() {
 
       expect(c.currentFilePosition.fileIndex, 1);
       expect(
-        c.currentFilePosition.positionMs,
+        bestKnownMs(c.currentFilePosition)!,
         60000,
         reason:
             'must not be clamped to the last cue end (8000) before the '
             'real duration of the last file is known',
       );
-      expect(c.globalPosition.inMilliseconds, 70000);
+      expect(bestKnownMs(c.globalPosition)!, 70000);
       // 首次激活前末文件真实时长仍未知：时间轴末端至少要盖住当前位置，否则进度条
       // 显示「1:10 / 0:18」，按 totalDuration 夹目标的相对跳转（远程 ctl）会把
       // 片尾位置拽回末句结束。
@@ -334,7 +335,7 @@ void main() {
       await c.pause();
       expect(c.currentFilePosition.fileIndex, 1);
       // 播放期间 just_audio 按墙钟外推几十毫秒。
-      expect(c.globalPosition.inMilliseconds, inInclusiveRange(70000, 70999));
+      expect(bestKnownMs(c.globalPosition)!, inInclusiveRange(70000, 70999));
       expect(c.totalDuration.inMilliseconds, 110000);
       await c.disposeAndRelease();
     });
@@ -360,10 +361,10 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await c.pause();
       expect(plat.player!.loadedPositionMs, 150000);
-      expect(c.activationRestorePendingForTesting, isFalse);
+      expect(c.pendingSeekKindForTesting, isNull);
       expect(c.currentFilePosition.fileIndex, 1);
       expect(
-        c.currentFilePosition.positionMs,
+        bestKnownMs(c.currentFilePosition)!,
         100000,
         reason: 'the upper bound is the real duration reported by the platform',
       );

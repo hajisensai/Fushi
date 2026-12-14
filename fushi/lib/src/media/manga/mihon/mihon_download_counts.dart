@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// 扩展仓库索引本身**没有下载量字段**（keiyoushi 的 `index.pb` / `index.json`、
 /// Aidoku 的 `index.min.json` 都没有）。唯一的公开热度真相源是 GitHub Release
@@ -185,7 +186,7 @@ class MihonDownloadCountsClient {
         if (bytes.length > maxBytes) return null;
       }
       final String body = utf8.decode(bytes, allowMalformed: true);
-      return await compute(parseGitHubReleaseAssetCounts, body);
+      return await computeWithRoots(parseGitHubReleaseAssetCounts, body);
     } on Object {
       // 超时 / DNS 失败 / TLS / 限流 / 坏 JSON —— 全都只是「这次没有热度数据」。
       return null;

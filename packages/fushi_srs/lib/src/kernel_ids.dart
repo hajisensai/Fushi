@@ -9,7 +9,7 @@
 /// 目录向绑定要，`identity` 回包的 `dir`）。写命令落下的实体以回包的 `entityWrites` 为准（`SrsDbStore` 建实体的入口）。
 ///
 /// 一批一次 FFI（[SrsKernelIds.ask]），同步调用（纯函数，不碰库），原生库是硬依赖：加载失败抛
-/// [FushiFsrsUnavailableError]，没有 Dart 回退。由父 ID 派生、不带盐的规则（字段、模板、卡、导入日志……）
+/// [NativeLibraryUnavailableError]，没有 Dart 回退。由父 ID 派生、不带盐的规则（字段、模板、卡、导入日志……）
 /// 仍在 [SrsIds]。
 library;
 

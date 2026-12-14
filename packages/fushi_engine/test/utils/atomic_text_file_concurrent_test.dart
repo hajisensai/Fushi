@@ -7,13 +7,14 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 目录里残留的临时文件（任何以 `.tmp` 结尾的）。
 List<String> _leftoverTemporaries(Directory dir) => <String>[
@@ -51,7 +52,7 @@ void main() {
 
   test('四个 isolate 并发写同一个目标：都成功，目标是完整内容', () async {
     final String targetPath = p.join(temporary.path, 'page.json');
-    Future<void> writer(int seed) => Isolate.run<void>(() async {
+    Future<void> writer(int seed) => runIsolateWithRoots<void>(() async {
       for (int i = 0; i < 40; i++) {
         await writeTextFileAtomically(
           File(targetPath),
@@ -77,8 +78,9 @@ void main() {
     final Directory cacheDir = Directory(p.join(temporary.path, 'cache'));
     MangaOcrFilePageCache cache() => MangaOcrFilePageCache(
       cacheDir: cacheDir,
-      pageNames: const <String>['p1.png'],
-      pageFiles: <File>[page],
+      pages: <MangaOcrPageFile>[
+        MangaOcrPageFile(file: page, relativeUrl: 'p1.png'),
+      ],
     );
     OcrPageResult result(int width) => OcrPageResult(
       pageIndex: 0,
@@ -98,12 +100,12 @@ void main() {
     final MangaOcrFilePageCache newJob = cache();
     await Future.wait(<Future<void>>[
       for (int i = 0; i < 6; i++) ...<Future<void>>[
-        oldJob.write('manga_ocr', result(40)),
-        newJob.write('manga_ocr', result(50)),
+        oldJob.write(0, result(40)),
+        newJob.write(0, result(50)),
       ],
     ]);
 
-    final OcrPageResult? read = await cache().read('manga_ocr', 0);
+    final OcrPageResult? read = await cache().read(0);
     expect(read, isNotNull, reason: '半截 JSON 会被当成缓存未命中');
     expect(read!.blocks, hasLength(400));
     expect(<int>[40, 50], contains(read.imageWidth));
@@ -153,7 +155,7 @@ void main() {
       File(targetPath),
       jsonEncode(List<int>.filled(20000, 0)),
     );
-    Future<int> reader() => Isolate.run<int>(() async {
+    Future<int> reader() => runIsolateWithRoots<int>(() async {
       int reads = 0;
       while (!File(stopPath).existsSync()) {
         final Object? decoded = jsonDecode(
@@ -191,8 +193,9 @@ void main() {
     final Directory cacheDir = Directory(p.join(temporary.path, 'cache'));
     MangaOcrFilePageCache cache() => MangaOcrFilePageCache(
       cacheDir: cacheDir,
-      pageNames: const <String>['p1.png'],
-      pageFiles: <File>[page],
+      pages: <MangaOcrPageFile>[
+        MangaOcrPageFile(file: page, relativeUrl: 'p1.png'),
+      ],
     );
     OcrPageResult result(int width) => OcrPageResult(
       pageIndex: 0,
@@ -210,12 +213,12 @@ void main() {
 
     final MangaOcrFilePageCache volumeJob = cache();
     final MangaOcrFilePageCache pageSession = cache();
-    await pageSession.write('manga_ocr', result(1));
+    await pageSession.write(0, result(1));
     bool writing = true;
     int hits = 0;
     Future<void> reader() async {
       while (writing) {
-        final OcrPageResult? read = await volumeJob.read('manga_ocr', 0);
+        final OcrPageResult? read = await volumeJob.read(0);
         expect(read, isNotNull);
         expect(read!.blocks, hasLength(400));
         hits += 1;
@@ -225,14 +228,90 @@ void main() {
     final Future<void> reading = reader();
     try {
       for (int i = 2; i <= 200; i++) {
-        await pageSession.write('manga_ocr', result(i));
+        await pageSession.write(0, result(i));
       }
     } finally {
       writing = false;
     }
     await reading;
     expect(hits, greaterThan(0));
-    expect((await cache().read('manga_ocr', 0))!.imageWidth, 200);
+    expect((await cache().read(0))!.imageWidth, 200);
     expect(_leftoverTemporaries(temporary), isEmpty);
   });
+
+  // BUG-5651：不经读写锁的元数据探测（existsSync / stat，别的代码、杀软、索引器）
+  // 在 Windows 内核里也会短暂打开目标；经典替换撞上就「拒绝访问」，约 5%。
+  test('别的 isolate 循环 existsSync / stat 目标，这边循环写：写入全部成功', () async {
+    final String targetPath = p.join(temporary.path, 'page.json');
+    final String stopPath = p.join(temporary.path, 'stop');
+    await writeTextFileAtomically(
+      File(targetPath),
+      jsonEncode(List<int>.filled(20000, 0)),
+    );
+    final Future<int> prober = runIsolateWithRoots<int>(() {
+      int probes = 0;
+      while (!File(stopPath).existsSync()) {
+        File(targetPath).existsSync();
+        File(targetPath).statSync();
+        probes += 1;
+      }
+      return probes;
+    });
+
+    try {
+      for (int i = 1; i <= 600; i++) {
+        await writeTextFileAtomically(
+          File(targetPath),
+          jsonEncode(List<int>.filled(20000, i)),
+        );
+      }
+    } finally {
+      File(stopPath).writeAsStringSync('');
+    }
+    expect(await prober, greaterThan(0));
+    expect(
+      jsonDecode(File(targetPath).readAsStringSync()),
+      List<int>.filled(20000, 600),
+    );
+    expect(_leftoverTemporaries(temporary), isEmpty);
+  });
+
+  test('逐页缓存：页还没写过时读是未命中，不抛', () async {
+    final File page = File(p.join(temporary.path, 'p1.png'))
+      ..writeAsBytesSync(<int>[1, 2, 3]);
+    final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
+      cacheDir: Directory(p.join(temporary.path, 'cache')),
+      pages: <MangaOcrPageFile>[
+        MangaOcrPageFile(file: page, relativeUrl: 'p1.png'),
+      ],
+    );
+    expect(await cache.read(0), isNull);
+  });
+
+  test('readAtomicallyWrittenTextFileIfExists：不存在返回 null，存在返回内容', () async {
+    final File target = File(p.join(temporary.path, 'page.json'));
+    expect(await readAtomicallyWrittenTextFileIfExists(target), isNull);
+    await writeTextFileAtomically(target, 'content');
+    expect(await readAtomicallyWrittenTextFileIfExists(target), 'content');
+  });
+
+  test(
+    'readAtomicallyWrittenTextFileIfExists 的 maxBytes：超过返回 null，不超过返回内容',
+    () async {
+      final File target = File(p.join(temporary.path, 'page.json'));
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 4),
+        isNull,
+      );
+      await writeTextFileAtomically(target, '日本');
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 6),
+        '日本',
+      );
+      expect(
+        await readAtomicallyWrittenTextFileIfExists(target, maxBytes: 5),
+        isNull,
+      );
+    },
+  );
 }

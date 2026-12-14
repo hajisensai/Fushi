@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi/src/srs/srs_conflict_groups.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   test('按组计数正确，groupOf 对每个元素恰好调用一次（线性，不随卡片数平方增长）', () {
     const int n = 5000;
@@ -30,12 +32,11 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/srs/srs_conflicts_page.dart',
     ).readAsStringSync();
-    final RegExp sameCount = RegExp(
-      r'int _sameCount\(String group\)\s*=>\s*([^;]*);',
+    // 按语法树取箭头体：不是箭头体（`=> expr;`）arrowExpression 直接 fail。
+    expect(
+      DartSource(src).arrowExpression('_sameCount').toSource(),
+      '_sameCounts[group] ?? 0',
     );
-    final RegExpMatch? m = sameCount.firstMatch(src);
-    expect(m, isNotNull, reason: '_sameCount 应是一行表达式');
-    expect(m!.group(1)!.trim(), '_sameCounts[group] ?? 0');
     expect(
       src.contains('srsSameGroupCounts(held, _heldGroup)') &&
           src.contains(

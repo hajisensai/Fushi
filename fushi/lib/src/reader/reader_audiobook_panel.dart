@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart'
     show AudiobookFollowAudioButton, AudiobookPlayFab;
@@ -31,6 +32,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
@@ -38,14 +40,14 @@ import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
 import 'package:fushi/src/reader/ttu_toc_flatten.dart'
     show resolveCurrentTocEntry;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/reader/reader_panel_skin.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 /// 「信息卡固定 + tab 内容独立滚动」形态所需的最小可用高度（dp）。
@@ -84,6 +86,7 @@ class ReaderAudiobookPanel extends StatefulWidget {
     required this.chapterLabel,
     required this.coverPath,
     this.onAudioImport,
+    this.onOpenAudiobookStudio,
     this.onPickAlignment,
     this.onTranscribe,
     this.onStopTts,
@@ -116,6 +119,10 @@ class ReaderAudiobookPanel extends StatefulWidget {
   final String? coverPath;
 
   final VoidCallback? onAudioImport;
+
+  /// 「有声书工作室」（BUG-5827）：挂着有声书 / 朗读时顶栏按钮与快捷键 B 打开的是
+  /// 本面板，工作室要在「工具」卡里有一颗按钮。null = 本书不能进工作室，不渲染。
+  final VoidCallback? onOpenAudiobookStudio;
   final VoidCallback? onPickAlignment;
   final VoidCallback? onTranscribe;
 
@@ -127,11 +134,12 @@ class ReaderAudiobookPanel extends StatefulWidget {
   /// 换声音可能重起会话，面板持有的控制器会失效）。
   final VoidCallback? onSwitchTtsVoice;
 
-  /// cue 音频坐标（[SubtitleRematchFragment.normCharStart]）→ 章内学习单位偏移
-  /// （与 [TtuTocEntry.anchorCharOffset] 同尺）。阅读器页给出；null / 映射不出时
-  /// 退回 cue 自身的 normCharStart。用于「同一 spine 内按锚点分节」的目录项把
-  /// 音频定位到锚点处的那句，而不是整个 spine 的首句（HBK040）。
-  final int? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
+  /// cue 可匹配坐标（[SubtitleRematchFragment.normCharStart]）→ 章内学习单位偏移
+  /// （与 [TtuTocEntry.anchorCharOffset] 同尺），经阅读器的章节坐标映射表换算。阅读器页
+  /// 给出；没给时带锚点的目录项退回该 spine 首句，映射不出的 cue 不参与比较（不拿可匹配
+  /// 偏移顶替）。用于「同一 spine 内按锚点分节」的目录项把音频定位到锚点处的那句，而不是
+  /// 整个 spine 的首句（HBK040）。
+  final StudyOffset? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
 
   /// 进度条刷新周期（控制器只在 cue 切换 / 播放暂停时 notify，拖动条需要秒级 tick）。
   final Duration tick;
@@ -140,27 +148,15 @@ class ReaderAudiobookPanel extends StatefulWidget {
   State<ReaderAudiobookPanel> createState() => _ReaderAudiobookPanelState();
 }
 
-class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
-  Timer? _ticker;
-
-  /// 拖动整书进度条期间 / 跨文件 seek 落定前本地保留的目标位置（毫秒），避免松手
-  /// 后拇指先跳回旧位置再追上。位置追上（±1.5s）或超过 2s 自动放手。
-  int? _scrubTargetMs;
-  DateTime? _scrubSetAt;
-
-  int? _effectiveScrubMs(Duration livePos) {
-    final int? target = _scrubTargetMs;
-    final DateTime? at = _scrubSetAt;
-    if (target == null || at == null) return null;
-    final bool stale = DateTime.now().difference(at).inMilliseconds > 2000;
-    final bool caughtUp = (livePos.inMilliseconds - target).abs() < 1500;
-    if (stale || caughtUp) {
-      _scrubTargetMs = null;
-      _scrubSetAt = null;
-      return null;
-    }
-    return target;
-  }
+class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
+    with StateResourceScope<ReaderAudiobookPanel> {
+  /// 正在拖整书进度条时手指所在的位置（毫秒）；没在拖为 null。
+  ///
+  /// 只管「拖动中」：松手即清空、交给 [AudiobookPlayerController.seekGlobalMs]。
+  /// seek 在途期间控制器的 [AudiobookPlayerController.globalPosition] 报的就是目标
+  /// （最佳已知位置），拇指不会跳回旧位置，也就不需要再拿「位置追上目标没有」去猜
+  /// 这次 seek 落没落地。
+  int? _dragMs;
 
   /// 侧板路由的进场动画是否已落定。错峰进场在它落定之后才开窗：之前进场窗口从
   /// 面板挂载起算（600ms），恰好和侧板自己的滑入（约 300–400ms）重叠，各卡的
@@ -171,9 +167,11 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
   @override
   void initState() {
     super.initState();
-    _ticker = Timer.periodic(widget.tick, (_) {
-      if (mounted) setState(() {});
-    });
+    ownTimer(
+      Timer.periodic(widget.tick, (_) {
+        if (mounted) setState(() {});
+      }),
+    );
   }
 
   @override
@@ -181,32 +179,31 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     super.didChangeDependencies();
     final Animation<double>? anim = ModalRoute.of(context)?.animation;
     if (identical(anim, _routeAnimation)) return;
-    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    releaseSlot(#routeStatus);
     _routeAnimation = anim;
     final bool animating =
         anim != null &&
         anim.status == AnimationStatus.forward &&
         fushiMotionEnabled(context);
     _routeSettled = !animating;
-    if (animating) anim.addStatusListener(_onRouteStatus);
+    if (animating) {
+      onTeardown(
+        () => anim.removeStatusListener(_onRouteStatus),
+        slot: #routeStatus,
+      );
+      anim.addStatusListener(_onRouteStatus);
+    }
   }
 
   void _onRouteStatus(AnimationStatus status) {
     if (status == AnimationStatus.forward) return;
-    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    releaseSlot(#routeStatus);
     if (mounted && !_routeSettled) {
       setState(() {
         _routeSettled = true;
         // 内容重挂载（进场窗口此刻才开）：章节列表从顶部展示概览与资源入口。
       });
     }
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    _routeAnimation?.removeStatusListener(_onRouteStatus);
-    super.dispose();
   }
 
   static String _formatDuration(Duration d) => FushiTimeFormat.clockPadded(d);
@@ -229,10 +226,13 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     }
     return _entryCueMemo.putIfAbsent(i, () {
       final TtuTocEntry e = widget.toc[i];
+      final StudyOffset? Function(SubtitleRematchFragment)? studyOffsetOf =
+          widget.cueStudyOffset;
+      if (studyOffsetOf == null) return ctrl.sectionFirstCue(e.index);
       return ctrl.sectionCueFrom(
         e.index,
-        e.charOffsetInChapter,
-        offsetOf: widget.cueStudyOffset,
+        StudyOffset(e.charOffsetInChapter),
+        studyOffsetOf: studyOffsetOf,
       );
     });
   }
@@ -361,23 +361,13 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
                 DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.all(
-                      Radius.circular(isGlassDesign(context) ? 10 : 20),
+                      Radius.circular(ReaderPanelSkin.of(context).coverRadius),
                     ),
-                    boxShadow: isGlassDesign(context)
-                        ? const <BoxShadow>[]
-                        : <BoxShadow>[
-                            BoxShadow(
-                              color: theme.colorScheme.shadow.withValues(
-                                alpha: 0.28,
-                              ),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
+                    boxShadow: ReaderPanelSkin.of(context).coverShadows,
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.all(
-                      Radius.circular(isGlassDesign(context) ? 10 : 20),
+                      Radius.circular(ReaderPanelSkin.of(context).coverRadius),
                     ),
                     // NSFW 书（祖先挂了要模糊的 [ShelfCoverNsfw]）封面打模糊。
                     child: NsfwCoverBlur(
@@ -469,14 +459,12 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     AudiobookPlayerController ctrl,
     Color fg,
   ) {
-    final bool glass = isGlassDesign(context);
-    final Duration livePos = ctrl.globalPosition;
     final Duration dur = ctrl.totalDuration;
     final int durMs = dur.inMilliseconds;
-    final int? scrub = _effectiveScrubMs(livePos);
-    final Duration pos = scrub == null
-        ? livePos
-        : Duration(milliseconds: scrub);
+    final Duration pos = Duration(
+      // 汇点：整书进度条与大号时间（显示）。
+      milliseconds: _dragMs ?? ctrl.globalPosition.sinkMs,
+    );
     final double value = durMs > 0
         ? (pos.inMilliseconds / durMs).clamp(0.0, 1.0)
         : 0.0;
@@ -492,87 +480,83 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
         (back: const <double>[], forward: const <double>[]);
     final ColorScheme scheme = theme.colorScheme;
     final ButtonStyle flat = IconButton.styleFrom(foregroundColor: fg);
+    Widget slider(SliderThemeData data, {required bool? year2023}) =>
+        SliderTheme(
+          data: data,
+          child: FushiSlider(
+            key: const ValueKey<String>('fushi_audiobook_panel_slider'),
+            value: value,
+            ticks: ticks,
+            year2023: year2023,
+            label: _formatDuration(pos),
+            onChangeStart: durMs > 0
+                ? (double v) => setState(() => _dragMs = (v * durMs).round())
+                : null,
+            onChanged: durMs > 0
+                ? (double v) => setState(() => _dragMs = (v * durMs).round())
+                : null,
+            onChangeEnd: durMs > 0
+                ? (double v) {
+                    setState(() => _dragMs = null);
+                    unawaited(ctrl.seekGlobalMs((v * durMs).round()));
+                  }
+                : null,
+          ),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         // M3E：粗轨道滑块（S 档 24，竖条把手、按下变窄、拖动时时间气泡），章节刻度
-        // 与跳转落点刻度画在同一条轨道上；Apple 保持细轨道 iOS 滑块。
-        Builder(
-          builder: (BuildContext context) {
+        // 与跳转落点刻度画在同一条轨道上；Apple 保持细轨道 iOS 滑块（year2023 跟主题）。
+        FushiSkinSwitch(
+          apple: (BuildContext context) {
             final SliderThemeData base = SliderTheme.of(context);
-            final SliderThemeData data = glass
-                ? base.copyWith(
-                    trackHeight: 3,
-                    trackShape: ReaderAudiobookChapterTrackShape(
-                      fractions: ticks,
-                      tickColor: fg.withValues(alpha: 0.55),
-                      jumpBack: jumps.back,
-                      jumpForward: jumps.forward,
-                      jumpBackColor: scheme.tertiary,
-                      jumpForwardColor: scheme.secondary,
-                      jumpHaloColor: scheme.surface,
-                    ),
-                    thumbShape: const RoundSliderThumbShape(
-                      enabledThumbRadius: 7,
-                    ),
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 14,
-                    ),
-                  )
-                : fushiSliderSizeTheme(
-                    base.copyWith(
-                      activeTrackColor: fg,
-                      inactiveTrackColor: fg.withValues(alpha: 0.22),
-                      thumbColor: fg,
-                      valueIndicatorColor: theme.colorScheme.inverseSurface,
-                      trackShape: ReaderAudiobookChapterTrackShape(
-                        fractions: ticks,
-                        tickColor: theme.colorScheme.primaryContainer
-                            .withValues(alpha: 0.9),
-                        inner: const GappedSliderTrackShape(),
-                        jumpBack: jumps.back,
-                        jumpForward: jumps.forward,
-                        jumpBackColor: scheme.tertiary,
-                        jumpForwardColor: scheme.secondary,
-                        jumpHaloColor: scheme.surface,
-                      ),
-                      thumbShape: const HandleThumbShape(),
-                      showValueIndicator: ShowValueIndicator.onDrag,
-                    ),
-                    FushiSliderSize.s,
-                  );
-            return SliderTheme(
-              data: data,
-              child: FushiSlider(
-                key: const ValueKey<String>('fushi_audiobook_panel_slider'),
-                value: value,
-                ticks: ticks,
-                year2023: glass ? null : false,
-                label: _formatDuration(pos),
-                onChangeStart: durMs > 0
-                    ? (double v) => setState(() {
-                        _scrubTargetMs = (v * durMs).round();
-                        _scrubSetAt = DateTime.now();
-                      })
-                    : null,
-                onChanged: durMs > 0
-                    ? (double v) => setState(() {
-                        _scrubTargetMs = (v * durMs).round();
-                        _scrubSetAt = DateTime.now();
-                      })
-                    : null,
-                onChangeEnd: durMs > 0
-                    ? (double v) {
-                        final int target = (v * durMs).round();
-                        setState(() {
-                          _scrubTargetMs = target;
-                          _scrubSetAt = DateTime.now();
-                        });
-                        unawaited(ctrl.seekGlobalMs(target));
-                      }
-                    : null,
+            return slider(
+              base.copyWith(
+                trackHeight: 3,
+                trackShape: ReaderAudiobookChapterTrackShape(
+                  fractions: ticks,
+                  tickColor: fg.withValues(alpha: 0.55),
+                  jumpBack: jumps.back,
+                  jumpForward: jumps.forward,
+                  jumpBackColor: scheme.tertiary,
+                  jumpForwardColor: scheme.secondary,
+                  jumpHaloColor: scheme.surface,
+                ),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
               ),
+              year2023: null,
+            );
+          },
+          material: (BuildContext context) {
+            final SliderThemeData base = SliderTheme.of(context);
+            return slider(
+              fushiSliderSizeTheme(
+                base.copyWith(
+                  activeTrackColor: fg,
+                  inactiveTrackColor: fg.withValues(alpha: 0.22),
+                  thumbColor: fg,
+                  valueIndicatorColor: theme.colorScheme.inverseSurface,
+                  trackShape: ReaderAudiobookChapterTrackShape(
+                    fractions: ticks,
+                    tickColor: theme.colorScheme.primaryContainer.withValues(
+                      alpha: 0.9,
+                    ),
+                    inner: const GappedSliderTrackShape(),
+                    jumpBack: jumps.back,
+                    jumpForward: jumps.forward,
+                    jumpBackColor: scheme.tertiary,
+                    jumpForwardColor: scheme.secondary,
+                    jumpHaloColor: scheme.surface,
+                  ),
+                  thumbShape: const HandleThumbShape(),
+                  showValueIndicator: ShowValueIndicator.onDrag,
+                ),
+                FushiSliderSize.s,
+              ),
+              year2023: false,
             );
           },
         ),
@@ -801,6 +785,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
           icon: const FushiIcon(FushiIcons.importFile, size: 18),
           label: Text(t.audio_import),
         ),
+      ?_buildStudioButton(closeThen),
     ];
     return ReaderPanelCard(
       key: const ValueKey<String>('fushi_audiobook_source_card'),
@@ -880,6 +865,24 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
   }
 
   /// TTS 朗读时的「音频来源」卡：当前声音 + 引擎，操作是换声音 / 停止朗读。
+  /// 「工具」卡里的「有声书工作室」按钮（录音有声书与 TTS 朗读两种来源卡共用）。
+  /// 先关面板再开工作室（与同排其它资源操作同一约定）；没有回调时不渲染。按钮自带
+  /// 文字标签，读屏按标签朗读；外观随设计系统分派（[FushiFilledButton]）。
+  Widget? _buildStudioButton(void Function(VoidCallback action) closeThen) {
+    final VoidCallback? open = widget.onOpenAudiobookStudio;
+    if (open == null) return null;
+    return Semantics(
+      identifier: 'fushi.reader.audiobook.studio',
+      child: FushiFilledButton.tonalIcon(
+        key: const ValueKey<String>('fushi_audiobook_panel_studio'),
+        size: FushiButtonSize.xs,
+        onPressed: () => closeThen(open),
+        icon: const FushiIcon(FushiIcons.voice, size: 18),
+        label: Text(t.audiobook_studio_title),
+      ),
+    );
+  }
+
   Widget _buildTtsSourceCard(ThemeData theme, TtsReadAlong tts) {
     void closeThen(VoidCallback action) {
       Navigator.of(context).pop();
@@ -952,6 +955,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
                   icon: const FushiIcon(FushiIcons.stop, size: 18),
                   label: Text(t.audiobook_tts_stop),
                 ),
+              ?_buildStudioButton(closeThen),
             ],
           ),
         ],
@@ -967,7 +971,8 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     AudiobookPlayerController ctrl, {
     required int? chapterEndMs,
   }) {
-    final int posMs = ctrl.globalPosition.inMilliseconds;
+    // 汇点：概览卡的剩余时长（显示）。
+    final int posMs = ctrl.globalPosition.sinkMs;
     final int durMs = ctrl.totalDuration.inMilliseconds;
     final double speed = ctrl.speed > 0 ? ctrl.speed : 1.0;
     final int leftMs = durMs > posMs ? ((durMs - posMs) / speed).round() : 0;
@@ -1080,7 +1085,8 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
       if (ctrl != null ||
           widget.onPickAlignment != null ||
           widget.onTranscribe != null ||
-          widget.onAudioImport != null) ...<Widget>[
+          widget.onAudioImport != null ||
+          widget.onOpenAudiobookStudio != null) ...<Widget>[
         ReaderPanelSectionLabel(t.reader_audiobook_section_tools),
         _buildSourceCard(theme, ctrl),
       ],
@@ -1231,7 +1237,8 @@ class _AudiobookChapterList extends StatefulWidget {
   State<_AudiobookChapterList> createState() => _AudiobookChapterListState();
 }
 
-class _AudiobookChapterListState extends State<_AudiobookChapterList> {
+class _AudiobookChapterListState extends State<_AudiobookChapterList>
+    with StateResourceScope<_AudiobookChapterList> {
   /// 目标行没被懒构建时最多迭代估算几轮；每轮一帧，收敛不了就放手（不无界重试）。
   static const int _maxRevealAttempts = 12;
 
@@ -1284,7 +1291,7 @@ class _AudiobookChapterListState extends State<_AudiobookChapterList> {
   }
 
   void _revealStep(int entry, int attempt) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       if (entry != widget.currentEntry) {
         // 当前章在定位途中变了：放弃这一轮，交给新章的定位。
@@ -1504,9 +1511,7 @@ class _OverviewStat extends StatelessWidget {
       context,
       ReaderPanelCardTone.neutral,
     );
-    final Color accent = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : theme.colorScheme.primary;
+    final Color accent = ReaderPanelSkin.of(context).quietAccent;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
@@ -1718,18 +1723,9 @@ class _SleepTimerChip extends StatelessWidget {
         selected: remaining != null,
         showCheckmark: false,
         onSelected: (_) async {
-          final RenderObject? box = anchor.findRenderObject();
-          final RenderObject? overlay = Overlay.of(
-            anchor,
-          ).context.findRenderObject();
-          if (box is! RenderBox || overlay is! RenderBox) return;
-          final Offset at = box.localToGlobal(Offset.zero, ancestor: overlay);
           final int? choice = await showFushiMenu<int>(
             context: anchor,
-            position: RelativeRect.fromRect(
-              at & box.size,
-              Offset.zero & overlay.size,
-            ),
+            positionBuilder: fushiMenuAnchorPosition(anchor),
             items: <PopupMenuEntry<int>>[
               PopupMenuItem<int>(
                 value: 0,

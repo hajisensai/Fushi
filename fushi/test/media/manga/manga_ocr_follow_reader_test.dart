@@ -16,6 +16,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import '../../helpers/real_until.dart';
 
 class _EmptyDetector implements OcrDetector {
   @override
@@ -172,7 +173,6 @@ void main() {
       detector: _EmptyDetector(),
       recognizer: _NeverRecognizer(),
     ).processBook(
-      bookId: 'follow',
       pageCount: 6,
       loadPage: (int pageIndex) async {
         loaded.add(pageIndex);
@@ -442,9 +442,10 @@ void main() {
       ], reason: '大模型挂着时本地识别照常推进下一页');
 
       ai.clients.releaseAll();
-      for (int i = 0; i < 50 && delivered.length < 2; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () => !(delivered.length < 2),
+        what: '!(delivered.length < 2)',
+      );
       expect(delivered, <(int, String)>[(0, 'p0.jpg'), (0, '機嫌')]);
       await ocr.close();
     });

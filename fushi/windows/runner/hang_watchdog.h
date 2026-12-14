@@ -25,7 +25,7 @@
 //  - 停泵 >= kStallDumpThresholdMs：当场从旁路线程抓一份全线程栈 minidump
 //    （`crashdumps\hang-<pid>-<tick>.dmp`，诊断区「崩溃转储」页自动列出、可
 //    分享），并往同目录 hang_watchdog.log 追加一行（下次启动由 Dart
-//    `HangWatchdogLog` 折进错误日志）；恢复时再补一行实际时长。每进程最多抓
+//    `diag_channels.dart` 的 hangWatchdogChannel 折进错误日志）；恢复时再补一行实际时长。每进程最多抓
 //    kMaxHangDumpsPerProcess 份，目录里 hang-*.dmp 最多留 kMaxHangDumpsKept 份。
 //
 //  - 启动期限（startup_reveal_policy.h）：主窗建好后 kStartupRevealDeadlineMs 仍从没

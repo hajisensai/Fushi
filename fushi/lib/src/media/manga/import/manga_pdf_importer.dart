@@ -1,10 +1,8 @@
-import 'dart:io';
-
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/media/manga/book_format_convert.dart';
 import 'package:fushi/src/media/manga/book_format_rebuild.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 「一份 PDF 直接进漫画库」的落地路径。
@@ -44,7 +42,7 @@ Future<String> importMangaFromPdf({
   try {
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     if (row == null) {
-      throw StateError('PDF 行导入后立刻查不到：$bookKey');
+      throw InvariantError('PDF 行导入后立刻查不到：$bookKey');
     }
     await BookFormatRebuild.convert(
       db: db,
@@ -60,24 +58,13 @@ Future<String> importMangaFromPdf({
   return bookKey;
 }
 
-/// 删掉本次操作刚建出来的书：行 + 书目录。回滚自身失败只记日志，不掩盖原始异常。
+/// 删掉本次操作刚建出来的书。只删行：书目录是这一行的受管文件，删行后账本把它交给回收器
+/// （受管区域只有回收器删，BUG-5825），这里不再直接删目录。回滚自身失败只记日志，不掩盖
+/// 原始异常。
 Future<void> _rollbackBook(FushiDatabase db, String bookKey) async {
-  String? bookDir;
-  try {
-    bookDir = (await db.getEpubBook(bookKey))?.extractDir;
-  } catch (e, stack) {
-    ErrorLogService.instance.log('importMangaFromPdf.rollbackLookup', e, stack);
-  }
   try {
     await db.deleteEpubBook(bookKey);
   } catch (e, stack) {
     ErrorLogService.instance.log('importMangaFromPdf.rollbackDelete', e, stack);
-  }
-  if (bookDir == null) return;
-  try {
-    final Directory dir = Directory(bookDir);
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
-  } catch (e, stack) {
-    ErrorLogService.instance.log('importMangaFromPdf.rollbackDir', e, stack);
   }
 }

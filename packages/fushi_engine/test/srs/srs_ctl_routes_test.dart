@@ -21,6 +21,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
+import 'support/srs_sync2_peers.dart';
 import 'support/srs_test_storage.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-0000000000a1';
@@ -49,7 +50,7 @@ Future<Object?> _call(
     if (route.method != method) continue;
     final Map<String, String>? params = route.match(path);
     if (params == null) continue;
-    return route.handler(
+    return route.invoke(
       method == 'GET'
           ? CtlCall(
               method: method,
@@ -286,11 +287,82 @@ void main() {
 
     setUp(() async => env = await _Env.open());
 
+    test(
+      '执行途中库被关（SrsCoreClosedException）：每条路由一律 409 conflict，不落成 500 / 400',
+      () async {
+        // BUG-5724：Dart 侧已关从 StateError 改成 SrsCoreClosedException 后，merge 的 `on StateError` 不再接它
+        // （以前误落成 400），其余路由一直落成 500 internal。现在由路由表统一映射。
+        final String keep = await _addNote(env.ja, '雪');
+        final String other = await _addNote(env.ja, '雪');
+        await env.ja.core.close();
+        const Map<String, Object?> ja = <String, Object?>{'profile': kJa};
+
+        await expectLater(
+          _call(env.routes, 'GET', '$kSrsCtlRoot/decks', ja),
+          _failure(409, 'conflict'),
+        );
+        await expectLater(
+          _call(
+            env.routes,
+            'POST',
+            '$kSrsCtlRoot/duplicates/merge',
+            <String, Object?>{
+              ...ja,
+              'keep': keep,
+              'absorb': <String>[other],
+            },
+          ),
+          _failure(409, 'conflict'),
+        );
+      },
+    );
+
+    test('合并被内核拒绝按类型分：笔记不在 404、笔记类型不同 400；副本已作废 409', () async {
+      final String keep = await _addNote(env.ja, '雪');
+      final String other = await env.ja.createNote(
+        noteTypeId: env.ja.fushiCardNoteTypeId,
+        fieldsById: <String, String>{
+          srsFushiCardFieldId(kJa, 'Expression'): '雪',
+        },
+      );
+      const Map<String, Object?> ja = <String, Object?>{'profile': kJa};
+      Future<Object?> merge(List<String> absorb) => _call(
+        env.routes,
+        'POST',
+        '$kSrsCtlRoot/duplicates/merge',
+        <String, Object?>{...ja, 'keep': keep, 'absorb': absorb},
+      );
+
+      await expectLater(merge(<String>[other]), _failure(400));
+      await expectLater(
+        merge(<String>['01928c3e-0000-7000-8000-00000000dead']),
+        _failure(404),
+      );
+      await expectLater(
+        env.ja.mergeNotes(keepId: keep, absorbIds: <String>[other]),
+        throwsA(
+          isA<SrsMergeRejected>().having(
+            (SrsMergeRejected e) => e.reason,
+            'reason',
+            SrsMergeRejectReason.differentNoteTypes,
+          ),
+        ),
+      );
+
+      // 副本被换掉（retire）之后的写入：SrsStoreRetiredError → 409，不当成请求不成立的 400 / 404。
+      await env.ja.retire(() async {});
+      await expectLater(merge(<String>[other]), _failure(409, 'conflict'));
+    });
+
     test('conflicts 列出重复建议；merge 写的是点名的那份并通知；dismiss 之后建议消失', () async {
       final String keep = await _addNote(env.ja, '雪');
-      final String other = await _addNote(env.ja, '雪');
       final String rainA = await _addNote(env.ja, '雨');
-      final String rainB = await _addNote(env.ja, '雨');
+      // 合并建议只认两台设备并发制的同词笔记（BUG-6135）：另一条在另一台设备上离线建。
+      final (String other, String rainB) = await srsOnPeerDevice(
+        env.ja,
+        (SrsDbStore peer) async =>
+            (await _addNote(peer, '雪'), await _addNote(peer, '雨')),
+      );
       await env.wrote(); // 上面铺数据的写入不算
       const Map<String, Object?> ja = <String, Object?>{'profile': kJa};
 
@@ -530,7 +602,10 @@ void main() {
     test('点名的 profile 里没有这些笔记（id 是另一份的）：当不存在，两份都没被写错', () async {
       final String ja = await _addNote(env.ja, '魚', sentence: 'old');
       final String dupA = await _addNote(env.ja, '雪');
-      final String dupB = await _addNote(env.ja, '雪');
+      final String dupB = await srsOnPeerDevice(
+        env.ja,
+        (SrsDbStore peer) => _addNote(peer, '雪'),
+      );
       final String zh = await _addNote(env.zh, '鱼', sentence: 'old');
       await env.wrote(); // 上面铺数据的写入不算
       // 本机操作日志条数（内核 `status` 的 `ops`）：一条都不该多。
@@ -782,7 +857,10 @@ void main() {
     test('合并 / 不是重复：撤销拆回原样；之后又被改过的字段保留现值、报 partial', () async {
       final OpInvoker invoker = OpInvoker(catalogOf(env.host));
       final String keep = await _addNote(env.zh, '雪');
-      final String other = await _addNote(env.zh, '雪', sentence: '下雪了');
+      final String other = await srsOnPeerDevice(
+        env.zh,
+        (SrsDbStore peer) => _addNote(peer, '雪', sentence: '下雪了'),
+      );
 
       final OpInvocation merged = await invoker.invoke(
         'server.srs.duplicates.merge',
@@ -832,7 +910,10 @@ void main() {
       );
 
       final String rainA = await _addNote(env.zh, '雨');
-      final String rainB = await _addNote(env.zh, '雨');
+      final String rainB = await srsOnPeerDevice(
+        env.zh,
+        (SrsDbStore peer) => _addNote(peer, '雨'),
+      );
       final OpInvocation dismissed = await invoker.invoke(
         'server.srs.duplicates.dismiss',
         <String, Object?>{

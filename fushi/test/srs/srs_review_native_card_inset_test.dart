@@ -16,7 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
@@ -35,6 +35,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 Future<SrsDbStore> _openStore(WidgetTester tester) async {
   final (FushiDatabase db, SrsDbStore store) = (await tester.runAsync(
@@ -86,6 +87,7 @@ Future<void> _pumpReview(
   // 复习页按快捷键注册表解析按键（空格翻面）：装出厂默认（真 app 在 initialise 里装）。
   final AppModel app = AppModel(testPlatformServices())
     ..shortcutRegistry.loadDefaults(TargetPlatform.windows);
+  await ensureMemoryDictionaries(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[

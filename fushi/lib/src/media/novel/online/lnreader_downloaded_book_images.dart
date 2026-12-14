@@ -9,7 +9,7 @@ import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart'
     show LnReaderOnlinePluginMissing, lnReaderOnlineChapterFile;
-import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
 import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -92,9 +92,6 @@ class LnReaderDownloadedBookImages implements OnlineNovelMissingImagesRetrier {
         prepare: () async {
           manager = _manager ??= _managerFactory();
           download = _download ??= _downloadFactory(manager);
-          // ensureReady 而不是 initialise：state.json 读不出来时 initialise 不抛、
-          // 已装列表是空占位，下面就会误报「插件没装」，把读盘错误藏起来。
-          await manager.ensureReady();
           client = download.openClient();
           opened = true;
         },
@@ -111,7 +108,7 @@ class LnReaderDownloadedBookImages implements OnlineNovelMissingImagesRetrier {
                 return null;
               }
               final LnReaderPluginInfo info = infos[pluginId] ??= await manager
-                  .load(_installed(manager, pluginId));
+                  .load(await _installed(manager, pluginId));
               return download.fetchChapterImage(
                 client: client,
                 info: info,
@@ -134,16 +131,14 @@ class LnReaderDownloadedBookImages implements OnlineNovelMissingImagesRetrier {
     }
   }
 
-  /// 已装列表里的插件；没装（被删了）抛 [LnReaderOnlinePluginMissing]，整轮不补。
-  static LnReaderInstalledPlugin _installed(
+  /// 已装的插件（直接查表）；没装（被删了）抛 [LnReaderOnlinePluginMissing]，整轮
+  /// 不补。旧状态没导入时抛导入错误，不误报成「插件没装」。
+  static Future<LnReaderInstalledPlugin> _installed(
     LnReaderManager manager,
     String pluginId,
-  ) {
-    for (final LnReaderInstalledPlugin candidate in manager.installed) {
-      if (candidate.id == pluginId) return candidate;
-    }
-    throw LnReaderOnlinePluginMissing(pluginId);
-  }
+  ) async =>
+      await manager.findInstalled(pluginId) ??
+      (throw LnReaderOnlinePluginMissing(pluginId));
 }
 
 /// 阅读器开书时调用（没有按需取章加载器的书）：给出下载书的缺图补取。
@@ -158,7 +153,9 @@ LnReaderDownloadedBookImages? lnReaderDownloadedBookImagesFor({
   required LnReaderManager Function() manager,
   bool? onlineSourcesAvailable,
 }) {
-  if (!(onlineSourcesAvailable ?? isNovelOnlineSourcesAvailable)) return null;
+  if (!(onlineSourcesAvailable ?? OnlineSourceKind.novel.isAvailable)) {
+    return null;
+  }
   if (row == null) return null;
   return LnReaderDownloadedBookImages(
     extractDir: extractDir,

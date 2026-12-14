@@ -148,7 +148,7 @@ void main() {
       final String fixture = _requireWoff2();
 
       final Uint8List woff2 = File(fixture).readAsBytesSync();
-      // 原生库是硬依赖：库不可用时这里抛 FushiComputeUnavailableError，测试失败而不是 skip。
+      // 原生库是硬依赖：库不可用时这里抛 NativeLibraryUnavailableError，测试失败而不是 skip。
       final Uint8List? sfnt = FushiFont.instance.woff2ToSfnt(woff2);
       expect(sfnt, isNotNull, reason: 'decode returned null for $fixture');
 

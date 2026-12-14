@@ -52,10 +52,12 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '  _reanchorPending: false,' +
   '  isVertical: function() { return false; },' +
   '  notifyRestoreComplete: function() {},' +
+  '  clearSearchHighlight: function() {},' +
   '  claimBoundaryTurn: function() { return false; },' +
   '  chapterTurnEpoch: function() { return 0; }' +
   '};' +
-  'window.__install = function(C) {' + scripts.seamless + '};' +
+  'window.__fushiReaderParts = {};' + scripts.seamless +
+  'window.__install = function(C) { window.__fushiReaderParts.seamlessChapters(C); };' +
   'window.__extend = function() {' + scripts.extend + '};' +
   'window.__extendStale = function() {' + scripts.extendStale + '};' +
   '</script></head><body class="ch1"><p>chapter 1 text</p></body></html>';

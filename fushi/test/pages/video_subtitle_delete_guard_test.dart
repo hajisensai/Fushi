@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
@@ -11,7 +13,7 @@ import 'video_fushi_page_source_corpus.dart';
 ///  - 四处外挂字幕行（主 / 副 × 本地 / 远端导入）都经 `_withSubtitleFileMenu` 包装
 ///    （远端两处经共享行模型 `_remoteSubtitleFileTile` 包，BUG-3984）；
 ///  - 包装只给外挂源挂手势，内嵌轨原样返回（没有可删的东西、不给菜单）；
-///  - 长按与右键都落到同一个菜单；菜单坐标经 Overlay.globalToLocal 换算（BUG-781）；
+///  - 长按与右键都落到同一个菜单；菜单坐标交统一右键菜单 showFushiContextMenu 换算（BUG-781）；
 ///  - 删除前经共享 FushiDestructiveConfirmDialog 二次确认并显示路径；菜单与对话框
 ///    都经 guardOverlay 归还焦点；
 ///  - **先**清掉当前主 / 副字幕的 cue 与持久化指针，**再**删文件（顺序不是风格：
@@ -153,7 +155,7 @@ void main() {
     );
   });
 
-  test('菜单：抽取进行中不弹；坐标经 Overlay.globalToLocal 换算；'
+  test('菜单：抽取进行中不弹；坐标交统一右键菜单换算；'
       '唯一一项是共享 FushiPopupMenuItem；showMenu 经 guardOverlay 归还焦点', () {
     final String menu = region(
       'Future<void> _showSubtitleFileMenu(',
@@ -166,18 +168,14 @@ void main() {
           '行本身在抽取期间是 enabled: false，菜单要一致，'
           '否则能删掉正在抽取 / 解析的那个档案',
     );
+    // 锚点换算（BUG-781 同族）收进统一右键菜单：窗口坐标原样交出去，由菜单路由在
+    // 它自己所在的 Overlay 上换算；调用点不再取 Overlay、不再算 RelativeRect。
     expect(
-      _flat(
-        menu,
-      ).contains(_flat('Overlay.of(context).context.findRenderObject()')),
+      menu.contains('globalPosition: globalPosition'),
       isTrue,
-      reason: '菜单锚点要落在根 Navigator Overlay 坐标系',
+      reason: '窗口坐标交给 showFushiContextMenu 换算',
     );
-    expect(
-      menu.contains('overlay.globalToLocal(globalPosition)'),
-      isTrue,
-      reason: '界面大小≠100% 时视口坐标直接喂 showMenu 会偏移（BUG-781 同族）',
-    );
+    expect(menu.contains('RelativeRect'), isFalse);
     expect(
       count(menu, 'FushiPopupMenuItem<bool>('),
       1,
@@ -195,9 +193,9 @@ void main() {
     expect(menu.contains('label: t.video_subtitle_delete,'), isTrue);
     expect(
       // `\s*\.\s*`：tall style 会在 `.` 之前换行（`await _focusOwnership\n    .guardOverlay(`）。
-      // 菜单走共享 showFushiMenu（showMenu 同签名的自绘菜单）。
+      // 菜单走统一右键菜单 showFushiContextMenu。
       RegExp(
-        r'_focusOwnership\s*\.\s*guardOverlay\(\s*\(\)\s*=>\s*showFushiMenu<bool>\(',
+        r'_focusOwnership\s*\.\s*guardOverlay\(\s*\(\)\s*=>\s*showFushiContextMenu<bool>\(',
       ).hasMatch(menu),
       isTrue,
       reason:
@@ -237,13 +235,13 @@ void main() {
       _flat('await _forgetDeletedSubtitleSelection(controller);'),
     );
     final int offSecondary = del.indexOf(
-      _flat('_selectSecondarySubtitleOff(controller)'),
+      _flat('_driver.subtitleRoute.turnOffSecondary(controller)'),
     );
     final int removeEnumerated = del.indexOf(
       _flat('_subtitleMenuSources = _subtitleMenuSources.where(notDeleted)'),
     );
     final int removeImported = del.indexOf(
-      _flat('_importedSubtitleSources.where(notDeleted)'),
+      _flat('.importedSubtitleSources.where(notDeleted)'),
     );
     expect(
       confirm,
@@ -308,8 +306,30 @@ void main() {
           '副字幕没有自动选择，null 与 off: 恢复行为相同，'
           '所以直接复用既有 _selectSecondarySubtitleOff',
     );
+    // 关副字幕按字幕路线：本机复用 _selectSecondarySubtitleOff，远端是
+    // _clearRemoteSecondarySubtitle。
+    final String route = _flat(
+      File(
+        'lib/src/pages/implementations/video_fushi/subtitle_route.part.dart',
+      ).readAsStringSync(),
+    );
     expect(
-      del.contains(_flat('_clearRemoteSecondarySubtitle(controller)')),
+      route.contains(
+        _flat(
+          'Future<void> turnOffSecondary(VideoPlayerController controller) =>\n'
+          '      _state._selectSecondarySubtitleOff(controller);',
+        ),
+      ),
+      isTrue,
+      reason: '本机路线副字幕的关闭路径是 _selectSecondarySubtitleOff',
+    );
+    expect(
+      route.contains(
+        _flat(
+          'Future<void> turnOffSecondary(VideoPlayerController controller) =>\n'
+          '      _state._clearRemoteSecondarySubtitle(controller);',
+        ),
+      ),
       isTrue,
       reason: '远端模式副字幕的关闭路径是 _clearRemoteSecondarySubtitle',
     );
@@ -343,27 +363,21 @@ void main() {
       reason: '内存态 overlay cue 要清空',
     );
     expect(
-      forget.contains('setRemoteSubtitleSource(uid, ep, null)'),
+      forget.contains(
+        '_subtitleStore.savePrimary(_progressKeyOf(session), null)',
+      ),
       isTrue,
-      reason: '远端：清回 null，下次起播恢复 host 默认字幕',
+      reason:
+          '清回 null（远端下次起播恢复 host 默认字幕；三种落点由后端的字幕存取策略定，'
+          '见 video_subtitle_store_test）',
     );
     expect(
-      forget.contains('_remoteSubtitleUserDismissed'),
+      forget.contains('remoteSubtitleUserDismissed'),
       isFalse,
       reason: '用户没有表达「不要字幕」，不得置 userDismissed',
     );
     expect(
-      forget.contains('subtitleSource: null,'),
-      isTrue,
-      reason: '单视频：cue + 指针原子写（BUG-081），指针为 null',
-    );
-    expect(
-      forget.contains('updateSubtitleSource(_activeBookUid, null)'),
-      isTrue,
-      reason: '播放列表：只写指针，为 null',
-    );
-    expect(
-      forget.contains('offSentinel'),
+      forget.contains('SubtitleTrackOff'),
       isFalse,
       reason: 'off: 会短路下次起播的自动选择（TODO-818）',
     );

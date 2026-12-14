@@ -8,6 +8,11 @@ import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:test/test.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 // 拍板台 4KOWK3c2mn 方案 b（2026-11-23）：查词与字数 / 时长同一小时粒度，编辑会话
 // 改日期时查词随会话一起挪。
 //
@@ -41,6 +46,7 @@ StudyClock _clock(
     idleTimeout: idleTimeout,
     deviceId: () async => 'dev',
     now: now,
+    calendar: () => _kCal,
   );
   addTearDown(clock.stop);
   return clock;
@@ -190,8 +196,8 @@ void main() {
     // 同一天另有一次时钟没在跑时的查词（按天计数表，不随会话挪）。
     await _lookup(db, 'b1', now);
 
-    final String from = FushiDatabase.statDateKeyOf(DateTime(2026, 9, 8, 10));
-    final String to = FushiDatabase.statDateKeyOf(DateTime(2026, 9, 1, 10));
+    final String from = _kCal.dateKeyOf(DateTime(2026, 9, 8, 10));
+    final String to = _kCal.dateKeyOf(DateTime(2026, 9, 1, 10));
     StatFacts facts = await loadStatFacts(db, includeCounters: true);
     expect(_lookupsByDay(facts.counters), <String, int>{from: 2});
 

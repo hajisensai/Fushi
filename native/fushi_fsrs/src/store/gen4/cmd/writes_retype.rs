@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 
-use super::writes::{ApplyOpts, Origin, Session, apply_in, draft, stored};
+use super::writes::{ApplyOpts, Lines, Origin, Session, apply_in, draft, stored};
 use super::writes_intent::dart_blank;
 use crate::registers;
 use crate::sync2::op::EntKind;
@@ -259,13 +259,18 @@ pub(super) fn retype(s: &mut Session<'_, '_>, now: i64, req: &Value) -> Result<V
     s.set_echo_edits(false);
     for chunk in plan.notes.chunks(CHUNK) {
         let mut items: Vec<Value> = Vec::new();
+        // 这一块每条笔记按类拼好的修改行：读现值、判「写过没有」、交给 [apply_in] 判 `chg` 都用这同一份（这一块落库
+        // 之前读，期间没有写入），一条笔记只按类拼一次。
+        let mut known: HashMap<(EntKind, String), Lines> = HashMap::new();
         for id in chunk {
-            let Some(info) = s.note_info(id)? else {
+            let Some((info, lines)) = s.note_snapshot(id)? else {
                 if plan.from.is_some() {
                     return Err(format!("change.retype: note {id} not found"));
                 }
                 continue;
             };
+            let slot = (EntKind::Note, info.id.clone());
+            known.insert(slot.clone(), lines);
             let note_type = s.canon_text(&info.note_type)?;
             // 这次换类型写下的字段值（目标字段 → 值）：补迁按「换完之后」的值判。
             let mut mapped: HashMap<&str, String> = HashMap::new();
@@ -336,8 +341,7 @@ pub(super) fn retype(s: &mut Session<'_, '_>, now: i64, req: &Value) -> Result<V
             if plan.fill.is_empty() || info.deleted_at.is_some() {
                 continue;
             }
-            let lines = s.lines(EntKind::Note, &info.id)?;
-            let authored = registers::has_registers(&stored(&lines), &fill_keys)?;
+            let authored = registers::has_registers(&stored(&known[&slot]), &fill_keys)?;
             let current = |f: &str| -> &str {
                 match mapped.get(f) {
                     Some(v) => v.as_str(),
@@ -378,6 +382,7 @@ pub(super) fn retype(s: &mut Session<'_, '_>, now: i64, req: &Value) -> Result<V
                     chg: true,
                     compact: true,
                     origin: Origin::Synthesized,
+                    known: Some(&known),
                 },
             )?;
         }

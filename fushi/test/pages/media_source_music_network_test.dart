@@ -27,7 +27,7 @@ void main() {
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
         child: MaterialApp(
           home: Scaffold(
-            body: MediaSourcesView(key: viewKey, mediaKind: 'music'),
+            body: MediaSourcesView(key: viewKey, kind: SourceLibraryKind.music),
           ),
         ),
       ),

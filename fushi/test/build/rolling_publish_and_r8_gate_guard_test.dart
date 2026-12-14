@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// 守卫两条 2026-09-30 的 CI 修正，松了都是静默的：
 ///
 /// 1. rolling debug 发布的 `target_commitish` 必须是默认分支，不能是
@@ -49,7 +51,7 @@ void main() {
     expect(
       body,
       contains(
-        r'if ! changed="$(git diff --name-only "$BASE_SHA"...HEAD)"; then',
+        r'if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"...HEAD)"; then',
       ),
     );
     expect(body, contains('echo "needed=true"'));
@@ -65,11 +67,18 @@ void main() {
     ]) {
       expect(body, contains(dir), reason: '触发路径缺 $dir');
     }
-    // 五个 R8 相关步骤全部挂在判定上。
+    // 五个 R8 相关步骤全部挂在判定上。看 if 的「选择」部分（CiStep.selection）：
+    // `!cancelled()` / `steps.<id>.outcome == 'success'` 只是 job 内的先后依赖
+    // （tool/test_flow/ci_step_independence.dart）。
+    final RegExp gated = RegExp(
+      r"^github\.event_name == 'pull_request' && steps\.r8\.outputs\.needed == 'true' && env\.HAS_KEYSTORE [!=]= 'true'$",
+    );
     expect(
-      RegExp(
-        r"if: github\.event_name == 'pull_request' && steps\.r8\.outputs\.needed == 'true' && env\.HAS_KEYSTORE [!=]= 'true'",
-      ).allMatches(yaml).length,
+      parseCiWorkflow('main.yml', yaml).jobs
+          .singleWhere((CiJob j) => j.id == 'build')
+          .sequence
+          .where((CiStep s) => gated.hasMatch(s.selection ?? ''))
+          .length,
       5,
     );
     expect(

@@ -291,6 +291,29 @@ void main() {
       expect(round.toJson()['newField'], 'kept');
     });
 
+    test('翻面前用时 qdur：一等字段往返，不进 extra；没记就不写', () {
+      final Map<String, Object?> json = <String, Object?>{
+        ..._log(
+          card: 'c',
+          kind: SrsLogKind.review,
+          at: kT0,
+          rating: 3,
+        ).toJson(),
+        'dur': 5000,
+        'qdur': 3200,
+      };
+      final SrsReviewLog withQ = SrsReviewLog.fromJson(json);
+      expect(withQ.durationMs, 5000);
+      expect(withQ.questionMs, 3200);
+      expect(withQ.extra, isNot(contains('qdur')));
+      expect(withQ.toJson()['qdur'], 3200);
+      final SrsReviewLog without = SrsReviewLog.fromJson(
+        <String, Object?>{...json}..remove('qdur'),
+      );
+      expect(without.questionMs, isNull);
+      expect(without.toJson(), isNot(contains('qdur')));
+    });
+
     test('导入复习与原生复习等价：1 秒内、同卡同评分；只比评分类', () {
       final SrsReviewLog native = _log(
         card: 'c',

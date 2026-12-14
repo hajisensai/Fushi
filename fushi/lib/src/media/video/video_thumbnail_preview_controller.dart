@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/video/media_path_probe.dart'
     show whenMediaVolumeRecovered;
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show MediaPathPresence, probeVideoMember;
+import 'package:fushi_engine/platform/media_disk_identity.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
 /// 缩略图预览浮层的四态（TODO-669）。把所有 if 分支收敛成一个枚举，浮层只 switch
@@ -390,7 +391,9 @@ class OffscreenVideoFrameGrabber {
     Future<void> Function(String videoPath)? whenSourceRecovered,
   }) : _frameExtractor = frameExtractor ?? _extractThumbnailFrameViaFfmpeg,
        _sourceProbe = sourceProbe ?? _probeSource,
-       _whenSourceRecovered = whenSourceRecovered ?? whenMediaVolumeRecovered {
+       _whenSourceRecovered = whenSourceRecovered ?? whenMediaVolumeRecovered,
+       _onRemoteVolume = isRemoteMediaVolume(videoPath) {
+    _onRemoteVolume.then((bool remote) => _remoteVolume = remote);
     _mediaHandleRegistration = MediaHandleRegistry.instance.register(
       _releaseMediaHandles,
       mediaPath: () => videoPath,
@@ -460,12 +463,22 @@ class OffscreenVideoFrameGrabber {
   /// 源暂停（[isSourceSuspended]）也算不可用，但它是**暂时**的：卷卡住引起的暂停在卷
   /// 恢复后自动解除；探测答「暂不可用」与 ffmpeg 跑满时限都不计入上面的熔断计数，
   /// 调度器每次 hover 仍会来问，恢复后缩略图自然回来。
+  ///
+  /// 视频在网络卷上（[isRemoteMediaVolume]：SMB 共享、rclone 云盘挂载…）时**始终**
+  /// 停用（BUG-5890）：每取一帧 ffmpeg 都要 seek 到新位置，挂载层随之从那里另开一路
+  /// 下载（rclone 还带上百 MB 预读），和正在播的那条流抢同一条带宽，播放直接卡缓冲。
+  /// 只显时间戳。与上面的源暂停不同，这不是卷读不动，而是读了会拖垮播放。
   bool get isUnavailable =>
+      _remoteVolume ||
       _sourceSuspended ||
       (!_everSucceeded && _consecutiveFailures >= consecutiveFailureLimit);
 
   /// 源是否处于暂停（挂载卡住 / ffmpeg 连续超时，见类注释）。
   bool get isSourceSuspended => _sourceSuspended;
+
+  /// 视频所在卷是不是网络卷（构造时开始判，[grab] 前等它出结果）。
+  final Future<bool> _onRemoteVolume;
+  bool _remoteVolume = false;
 
   /// 预热：hover 刚进入进度条时由调度器调用，取一次片头帧。
   ///
@@ -505,6 +518,7 @@ class OffscreenVideoFrameGrabber {
     final ui.Image? cached = cachedFrame(targetMs);
     if (cached != null) return cached;
     if (isUnavailable) return null;
+    if (await _onRemoteVolume || _disposed) return null;
 
     // 单飞：已有取帧在跑就等它收尾；期间又来了更新的请求，这个就作废（调度器会去追
     // 最新那一格）。挂载卡住时这样最多只有一个 ffmpeg / 一个探测压在上面。

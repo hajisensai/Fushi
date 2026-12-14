@@ -16,7 +16,9 @@ class AppPeerTorrentEngine implements HostTorrentEngine {
     required PeerTorrentLeaseStore? Function() leases,
     required Future<List<String>> Function() roots,
     required TorrentBackend? Function() backend,
-    required ({String backend, bool? pause, bool? detail})? Function() traits,
+    required ({String backend, TorrentBackendCapabilities? capabilities})?
+    Function()
+    traits,
   }) : _leases = leases,
        _roots = roots,
        _backend = backend,
@@ -29,7 +31,8 @@ class AppPeerTorrentEngine implements HostTorrentEngine {
   final TorrentBackend? Function() _backend;
 
   /// 本机后端的只读能力快照（不建 session）；没有可借的后端 → null。
-  final ({String backend, bool? pause, bool? detail})? Function() _traits;
+  final ({String backend, TorrentBackendCapabilities? capabilities})? Function()
+  _traits;
 
   @override
   Future<PeerTorrentLeaseStore?> leases() async => _leases();
@@ -54,7 +57,8 @@ class AppPeerTorrentEngine implements HostTorrentEngine {
 
   @override
   Future<TorrentEngineCapability> capability() async {
-    final ({String backend, bool? pause, bool? detail})? traits = _traits();
+    final ({String backend, TorrentBackendCapabilities? capabilities})? traits =
+        _traits();
     if (traits == null || _leases() == null) {
       return TorrentEngineCapability(
         supported: false,
@@ -64,10 +68,7 @@ class AppPeerTorrentEngine implements HostTorrentEngine {
     return TorrentEngineCapability(
       supported: true,
       backend: traits.backend,
-      // 内置引擎代理与 qb 后端都实现全套可选能力。
-      features: kAllTorrentEngineFeatures,
-      pauseControlAvailable: traits.pause,
-      detailAvailable: traits.detail,
+      capabilities: traits.capabilities,
       allowedRoots: (await paths()).roots,
     );
   }

@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show IOException;
 
+import 'package:clock/clock.dart';
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 
@@ -624,7 +625,8 @@ class DlsiteClient {
     // 不限速的实例（测试注入 zero）既不等也不占坑：它不该被别的实例的节奏拖住，
     // 也不该把共享时刻改回「现在」、让限速实例的预约失效。
     if (minRequestInterval <= Duration.zero) return;
-    final DateTime now = DateTime.now();
+    // 时刻经 [clock] 读：生产即墙钟；fake_async 测试里与 `Future.delayed` 同一个虚拟时间源。
+    final DateTime now = clock.now();
     final DateTime? last = _lastRequestStart;
     final DateTime start =
         (last == null || now.difference(last) >= minRequestInterval)

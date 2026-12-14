@@ -22,7 +22,7 @@ for f in "$ROOT"/bin/* "$ROOT"/lib/*.so*; do
   esac
 done
 if [ "$bad" != 0 ]; then
-  echo "bundle does not run on $(ldd --version | head -n 1)" >&2
+  echo "bundle does not run on $(ldd --version | sed -n 1p)" >&2
   exit 1
 fi
 echo "bundle libraries ok"

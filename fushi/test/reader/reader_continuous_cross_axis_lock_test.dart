@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -33,7 +34,7 @@ Future<String> _css({
   addTearDown(db.close);
   final ReaderSettings settings = ReaderSettings(db);
   await settings.refreshFromDb();
-  await settings.setViewMode(viewMode);
+  await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
   await settings.setWritingMode(writingMode);
   return ReaderContentStyles.css(settings: settings);
 }

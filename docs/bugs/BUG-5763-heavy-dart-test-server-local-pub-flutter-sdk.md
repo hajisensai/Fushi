@@ -1,0 +1,6 @@
+## BUG-5763 · heavy-dart-test-server-local-pub-flutter-sdk
+- **报告**：2026-12-02（集成方复审流 nits-ops-infra，PR #4784 定向验证时撞到）
+- **真实性**：✅ 真（工具链伪红，不是被测代码的红）。在 `packages/fushi_server/` 下跑 `dart ../../fushi/tool/heavy.dart -- dart test test/storage_area_derivation_guard_test.dart`，heavy 外包给 dist（`dist_test.dart --package=packages/fushi_server`），本机 Windows 那一批 0 执行、exit 65，stderr 只有 `Running build hooks...` / `Because gamepads_windows requires the Flutter SDK, version solving failed. Flutter users should use flutter pub instead of dart pub.`；同一快照在 self-linux 重跑判 `onlyOriginal`（只在本机红）。同一 worktree 里不经 heavy 直接 `dart test test/storage_area_derivation_guard_test.dart` 4 条全过、exit 0。现象说明 dist 本机 worker 跑纯 Dart 包测试时，触发的隐式 pub 解析没走 Flutter SDK 自带的 dart（或丢了 `FLUTTER_ROOT`），workspace 里依赖 Flutter 的成员（`packages/gamepads_windows`）因此解析失败。根因 `file:line` 待定位：入口在 `fushi/tool/dist_test.dart` 的 `_dartTestsOf` / `--package=` 分支与本机 worker 起 `dart test` 的那段（`fushi/tool/test_flow/test_entry.dart:78` `testCommandFor` 只换命令，不管用哪个 dart / 环境）。
+- **[ ] ① 未修复** — 修法方向：本机 worker 起纯 Dart 包测试时用 Flutter SDK 的 `bin/cache/dart-sdk/bin/dart` 并带上 `FLUTTER_ROOT`，与 CI / Linux worker 的环境一致；不靠 `--here` 或改走直跑绕开。
+- **[ ] ② 未加自动化测试** — 应补：dist 本机 worker 跑 `--package=packages/fushi_server` 的命令构造测试，断言用的是 Flutter SDK 的 dart 与带 `FLUTTER_ROOT` 的环境。
+- **备注**：判绿时零执行的红不算红；遇到这条时 Linux 重跑结论 + 直跑 `dart test` 的执行数可作证据。

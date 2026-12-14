@@ -5,8 +5,7 @@ import 'package:test/test.dart';
 /// 加载路径性能守卫（性能三轮优化第三轮）。这些都活在私有方法 / 启动序列上，
 /// 无法用 widget 测试量时间，源码级是最强可落地层。
 ///
-/// - 视频书架的封面路径自愈不再对每一行 `existsSync`（目录列一次成集合）。
-/// - 视频页封面回填不再每抽成一张就整页重列（节流）。
+/// - 视频书库维护的封面路径自愈不再对每一行 stat（目录列一次成集合）。
 /// - 视频页 / 首页 / 统计事实面的独立全表查询一次全部发出（Future.wait），
 ///   不再逐个串行 await。
 /// - 三条字体链并发解析，WOFF/WOFF2 解码进后台 isolate。
@@ -24,73 +23,26 @@ void main() {
   }
 
   group('video shelf', () {
-    final String repo = read(
-      '../packages/fushi_engine/lib/media/video/video_book_repository.dart',
+    final String maintenance = read(
+      '../packages/fushi_engine/lib/media/video/library/video_library_maintenance.dart',
     );
     final String page = read(
       'lib/src/pages/implementations/home_video_page.dart',
     );
 
-    test('_repairMovedCoverPaths judges existence via one dir snapshot', () {
+    test('repairMovedCoverPaths judges existence via one dir snapshot', () {
       final String body = methodBody(
-        repo,
-        'Future<List<VideoBookRow>> _repairMovedCoverPaths(',
+        maintenance,
+        'Future<int> repairMovedCoverPaths(',
       );
       expect(body.contains('_CoverDirSnapshot.take()'), isTrue);
       expect(
-        body.contains('File(cover).existsSync()'),
+        body.contains('existsSync('),
         isFalse,
-        reason: '每行一次同步 stat 在每次库页刷新都走',
+        reason: '每行一次同步 stat，书库大时整轮卡在网络盘上',
       );
-      expect(repo.contains('class _CoverDirSnapshot'), isTrue);
+      expect(maintenance.contains('class _CoverDirSnapshot'), isTrue);
     });
-
-    test('cover backfill throttles the shelf re-list', () {
-      final String body = methodBody(
-        page,
-        'Future<void> _maybeBackfillCovers() async {',
-      );
-      expect(body.contains('refreshShelfThrottled('), isTrue);
-      // 直接重列只允许出现一次——在节流闭包里；循环体里不得再裸调。钉的是「几次
-      // 重列」这个不变式，不是那行的写法（写法从箭头体改成了块体，见下一条）。
-      // 书架重列统一走 `_listForShelf()`（顺带让「已知不存在」的封面重探一次）；
-      // 它本身只是一次 `widget.repo.listForShelf()` 的薄包装。两种写法合计必须
-      // 恰好一次，且包装函数里也只能有一次——绕过包装裸调或在包装里多列都会红。
-      final String wrapper = methodBody(
-        page,
-        'Future<List<VideoBookRow>> _listForShelf() {',
-      );
-      expect(
-        'widget.repo.listForShelf()'.allMatches(wrapper).length,
-        1,
-        reason: '_listForShelf 只是一次重列的薄包装',
-      );
-      expect(
-        '_listForShelf()'.allMatches(body).length +
-            'widget.repo.listForShelf()'.allMatches(body).length,
-        1,
-        reason: '每张封面一次全库重列 + 整页重建',
-      );
-      expect(page.contains('_coverBackfillRefreshInterval'), isTrue);
-    });
-
-    test(
-      'cover backfill never hands setState a closure returning a Future',
-      () {
-        final String body = methodBody(
-          page,
-          'Future<void> _maybeBackfillCovers() async {',
-        );
-        // `setState(() => _future = ...)` 的箭头体会把赋值结果（Future）当返回值
-        // 交给 setState，debug 断言当场抛出并掀掉整个回填循环；release 因断言被
-        // 编译掉而侥幸跑通，于是这条失效路径只在 debug 生效、长期无人发现。
-        expect(
-          body.contains('setState(() => _future'),
-          isFalse,
-          reason: 'setState() callback argument returned a Future',
-        );
-      },
-    );
 
     test('returning from the player does not rerun the whole library load', () {
       final String open = methodBody(
@@ -108,22 +60,18 @@ void main() {
         reason: '全量 _refresh 会重算 12 张与观看无关的表并拖起封面回填产线',
       );
 
-      final String narrow = methodBody(page, 'void _refreshAfterPlayback() {');
-      expect(
-        narrow.contains('_listForShelf()') ||
-            narrow.contains('widget.repo.listForShelf()'),
-        isTrue,
-        reason: '断点 / 完成时刻 / 字幕源 / 音轨都在 video_books 上',
+      // 书库行（断点 / 完成时刻 / 字幕源 / 音轨）由读缓存按 uid 自己带到，窄刷新
+      // 只剩「最近观看」那两张表。
+      final int narrowAt = page.indexOf('void _refreshAfterPlayback()');
+      expect(narrowAt, greaterThanOrEqualTo(0));
+      final String narrow = page.substring(
+        narrowAt,
+        page.indexOf(';\n', narrowAt),
       );
       expect(
         narrow.contains('_loadWatchRecency()'),
         isTrue,
         reason: 'study_segments 驱动的「最近观看」会变',
-      );
-      expect(
-        narrow.contains('_maybeBackfillCovers('),
-        isFalse,
-        reason: '播放不产生新的缺封面行，回填是后台产线不该压在退出这一帧上',
       );
       expect(
         narrow.contains('_loadLibraryMaps('),
@@ -136,12 +84,12 @@ void main() {
         page,
         'Future<void> _loadWatchRecency() async {',
       );
-      expect(recency.contains('buildVideoWatchRecency('), isTrue);
+      expect(recency.contains('loadVideoWatchRecency('), isTrue);
       final String full = methodBody(
         page,
         'Future<void> _loadLibraryMapsInner(int requestGeneration)',
       );
-      expect(full.contains('buildVideoWatchRecency('), isTrue);
+      expect(full.contains('loadVideoWatchRecency('), isTrue);
       // 两条路径各记各的代，互不取消。
       expect(recency.contains('_watchRecencyRequestGeneration'), isTrue);
       expect(full.contains('_libraryMapsRequestGeneration'), isTrue);
@@ -156,7 +104,6 @@ void main() {
       for (final String q in <String>[
         'db.getAllMediaCollections()',
         'db.getAllCollectionItems()',
-        'db.getAllVideoWatchStatistics()',
         'db.getAllMediaImages()',
       ]) {
         expect(
@@ -247,7 +194,7 @@ void main() {
       );
       expect(loader.contains('_inFlight'), isTrue, reason: '并发下同名家族只注册一次');
       expect(
-        loader.contains('await Isolate.run('),
+        loader.contains('await runIsolateWithRoots('),
         isTrue,
         reason: 'WOFF/WOFF2 解码不得留在 UI isolate',
       );
@@ -257,7 +204,7 @@ void main() {
       final String main = read('lib/main.dart');
       expect(main.contains('await Future.wait<void>(<Future<void>>['), isTrue);
       expect(main.contains('await DebugLogService.instance.init();'), isFalse);
-      expect(main.contains('await WgcCaptureLog.foldIntoErrorLog();'), isFalse);
+      expect(main.contains('await foldNativeEvidence();'), isFalse);
     });
   });
 
@@ -287,7 +234,7 @@ void main() {
         src,
         'static Future<String> sha256OfFile(File file)',
       );
-      expect(body.contains('Isolate.run('), isTrue);
+      expect(body.contains('runIsolateWithRoots('), isTrue);
     });
   });
 }

@@ -8,9 +8,10 @@ import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_views.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -18,10 +19,16 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
+import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
+import 'package:fushi/src/utils/components/fushi_backdrop_frost.dart'
+    show FushiBackdropFrostPlate;
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
-    show kFushiHeaderOverflowMenuKey;
+    show FushiCard, kFushiHeaderOverflowMenuKey;
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart'
     show FushiCheckbox, FushiFilledButton;
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiGroupedListItem;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_browse.dart' show srsDeckQuery;
@@ -44,6 +51,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 每个测试一个可拨的时钟：笔记的新建时间确定、互不相同（默认排序按它）。
 SrsTestClock _clock = SrsTestClock();
@@ -85,10 +94,26 @@ class _ColumnsPrefAppModel extends SrsTestAppModel {
   String columns = '';
 
   @override
-  String get srsBrowseTableColumns => columns;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ColumnsPrefAppModelPrefs
+            ? prefsRepo
+            : _ColumnsPrefAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_ColumnsPrefAppModel] 在 [SrsTestAppModelPrefs] 之上再覆写的成员。
+class _ColumnsPrefAppModelPrefs extends SrsTestAppModelPrefs {
+  _ColumnsPrefAppModelPrefs(super.base, this._app);
+
+  final _ColumnsPrefAppModel _app;
 
   @override
-  Future<void> setSrsBrowseTableColumns(String value) async => columns = value;
+  String get srsBrowseTableColumns => _app.columns;
+
+  @override
+  Future<void> setSrsBrowseTableColumns(String value) async =>
+      _app.columns = value;
 }
 
 /// 加一条带出处的 Lapis 笔记。
@@ -138,11 +163,13 @@ Future<void> _pump(
   Widget page = const SrsBrowsePage(),
   AppModel? app,
   List<Override> overrides = const <Override>[],
+  bool backdrop = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final AppModel appModel = app ?? SrsTestAppModel();
+  await ensureMemoryPrefs(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -156,16 +183,19 @@ Future<void> _pump(
         ),
       ],
       child: TranslationProvider(
-        child: MaterialApp(
-          theme: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glass: FushiGlassMaterial.off,
-            glassDesign: apple,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glass: FushiGlassMaterial.off,
+              glassDesign: apple,
+            ),
+            builder: (BuildContext context, Widget? child) =>
+                FushiGlassScope(child: child!),
+            // backdrop：像路由层那样垫页面背景（背景图 / 形状），页底换成透明。
+            home: backdrop ? FushiPageBackdrop(child: page) : page,
           ),
-          builder: (BuildContext context, Widget? child) =>
-              FushiGlassScope(child: child!),
-          home: page,
         ),
       ),
     ),
@@ -392,6 +422,128 @@ void main() {
       );
       expect(_row('食べる'), findsOneWidget);
       expect(_row('飲む'), findsNothing);
+      await _unmount(tester);
+    });
+
+    testWidgets('[$ds] BUG-5920：宽屏检查器编辑页签的字段坐在卡上，不直接压在页底（背景图）上', (
+      WidgetTester tester,
+    ) async {
+      final SrsDbStore store = await _openStore(tester);
+      await _add(tester, store, '素人', 'amateur');
+      await _pump(
+        tester,
+        store: store,
+        apple: apple,
+        size: const Size(1300, 900),
+      );
+
+      // Apple 的分段控件按文字重建分段（不带 Text 的 key）：两套都按页签文字点。
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey<String>('srs-browse-inspector')),
+              matching: find.text(t.srs_browse_tab_edit),
+            )
+            .first,
+      );
+      await _settle(tester, rounds: 6);
+
+      final Finder panel = find.byKey(
+        const ValueKey<String>('srs-browse-edit-panel'),
+      );
+      expect(panel, findsOneWidget);
+      expect(tester.widget(panel), isA<FushiCard>());
+      // 字段列表与字段编辑器（含字段名、提示小字）都在卡里（列表是懒构建，
+      // 末尾的标签框在这个窗口高度下还没建出来，由列表在卡里间接保证）。
+      for (final String key in <String>[
+        'srs-browse-edit-fields',
+        'srs-browse-field-Expression',
+        'srs-browse-field-MainDefinition',
+      ]) {
+        expect(
+          find.descendant(
+            of: panel,
+            matching: find.byKey(ValueKey<String>(key)),
+          ),
+          findsOneWidget,
+          reason: '$key 不在编辑页签的卡里',
+        );
+      }
+      // 卡占满检查器的内容区：卡下沿之下没有露在页底上的字段。
+      final Rect card = tester.getRect(panel);
+      final Rect list = tester.getRect(
+        find.byKey(const ValueKey<String>('srs-browse-edit-fields')),
+      );
+      expect(card.contains(list.topLeft), isTrue);
+      expect(card.contains(list.bottomRight - const Offset(1, 1)), isTrue);
+      await _unmount(tester);
+    });
+
+    testWidgets('[$ds] BUG-5920：自定义背景图下检查器三个页签直接压在页底上的说明字与按钮行都垫毛玻璃，评分记录成组', (
+      WidgetTester tester,
+    ) async {
+      final SrsDbStore store = await _openStore(tester);
+      final String noteId = await _add(tester, store, '素人', 'amateur');
+      await tester.runAsync(() async {
+        final String cardId = (await store.cardsOfNote(noteId)).first.id;
+        await store.answer(cardId, 3);
+        await store.answer(cardId, 1);
+      });
+      final PageBackdropSettings saved = pageBackdropSettings.value;
+      addTearDown(() => pageBackdropSettings.value = saved);
+      // 不存在的文件：图片层画空，这里只验「页底是自定义图片」这条分支。
+      pageBackdropSettings.value = const PageBackdropSettings(
+        preset: PageBackdropPreset.custom,
+        landscapeImagePath: 'missing-wallpaper.png',
+      );
+      await _pump(
+        tester,
+        store: store,
+        apple: apple,
+        size: const Size(1300, 900),
+        backdrop: true,
+      );
+      Finder plateIn(String key) => find.descendant(
+        of: find.byKey(ValueKey<String>(key)),
+        matching: find.byType(FushiBackdropFrostPlate),
+      );
+      Future<void> openTab(String label) async {
+        await tester.tap(
+          find
+              .descendant(
+                of: find.byKey(const ValueKey<String>('srs-browse-inspector')),
+                matching: find.text(label),
+              )
+              .first,
+        );
+        await _settle(tester, rounds: 6);
+      }
+
+      // 预览：卡面上方的说明行、卡面下的按钮行、三页共用的底栏。
+      expect(plateIn('srs-browse-preview-caption'), findsOneWidget);
+      expect(plateIn('srs-browse-preview-controls'), findsOneWidget);
+      expect(plateIn('srs-browse-inspector-actions'), findsOneWidget);
+
+      // 历史：「添加于」小字垫毛玻璃；两次评分读作一组分段卡。
+      await openTab(t.srs_browse_tab_history);
+      expect(plateIn('srs-browse-history-added'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('srs-browse-history')),
+          matching: find.byType(FushiGroupedListItem),
+        ),
+        findsNWidgets(2),
+      );
+
+      // 编辑：字段坐在卡上。
+      await openTab(t.srs_browse_tab_edit);
+      expect(
+        tester.widget(
+          find.byKey(const ValueKey<String>('srs-browse-edit-panel')),
+        ),
+        isA<FushiCard>(),
+      );
+      expect(plateIn('srs-browse-inspector-actions'), findsOneWidget);
       await _unmount(tester);
     });
   }

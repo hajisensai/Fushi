@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../../tool/pack/recommended_pack_database.dart';
+import '../helpers/file_test_database.dart';
 
 void main() {
   test(
@@ -181,7 +182,7 @@ void main() {
       });
       final File databaseFile = File('${directory.path}/fushi.db');
       final FushiDatabase db = FushiDatabase.forTesting(
-        NativeDatabase(databaseFile),
+        fileTestNativeDatabase(databaseFile),
       );
       bool closed = false;
       addTearDown(() async {

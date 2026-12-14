@@ -9,6 +9,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_apple.dart
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/shared/lyrics_shell/lyrics_shell_backgrounds.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// Apple 歌词页背景的两层整屏高斯模糊（sigma 36 / 48）只在输入变化时离屏算一次，
 /// 之后当静态图合成：Impeller 没有栅格缓存，用 ImageFiltered 层时覆盖层每出一帧
@@ -220,13 +221,7 @@ void main() {
 
   /// 让真实图片解码跑完（解码走引擎异步回调，fake async 里推不动）。
   Future<void> settleDecode(WidgetTester tester, bool Function() done) async {
-    for (int i = 0; i < 100 && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
-    expect(done(), isTrue, reason: '封面解码没有在时限内完成');
+    await pumpRealUntil(tester, done, what: '封面解码没有在时限内完成');
   }
 
   testWidgets('覆盖层其它部分反复重绘时模糊只算一次；输入变化才重算；图片按时释放', (WidgetTester tester) async {

@@ -30,6 +30,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 FushiDatabase _testDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -151,7 +152,6 @@ Widget _harness({
             builder: (BuildContext context, WidgetRef ref, _) {
               final SettingsContext sctx = SettingsContext(
                 context: context,
-                appModel: ref.read(appProvider),
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

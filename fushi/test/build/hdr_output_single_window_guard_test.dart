@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/windows/runner/*
+// tests-for-changes: fushi/windows/runner/*/*
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -121,8 +123,8 @@ void main() {
     final String dart = _read(
       '${_fushiDir()}/lib/src/media/video/video_hdr_output.dart',
     );
-    expect(dart, contains("'app.fushi/hdr_output'"));
-    expect(window, contains('"app.fushi/hdr_output"'));
+    expect(dart, contains('FushiChannels.hdrOutput'));
+    expect(window, contains('fushi_channels::kHdrOutput'));
     for (final String method in <String>[
       'displayInfo',
       'compositorHdrSupported',

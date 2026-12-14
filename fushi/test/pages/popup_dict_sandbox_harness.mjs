@@ -10,8 +10,9 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
+import { decodePng, pngPixel } from '../../../tool/reader_pitch_headless/png.mjs';
+import { dictSandboxHelperJs } from '../../../test/js/dict_sandbox_helper_source.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -21,6 +22,12 @@ if (!resolveChrome()) {
 const scripts = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));  // NOSONAR: path comes from the Dart test harness
 
 const LOCKED = 'fushi-bridge-locked-v1';
+
+// 场景 14 的像素级断言：截 clip（client 坐标）中心那个像素的 RGB。
+async function centrePixel(clip) {
+  const image = decodePng(Buffer.from(await driver.capture(clip), 'base64'));
+  return pngPixel(image, Math.floor(clip.width / 2), Math.floor(clip.height / 2));
+}
 
 // 「攻击者服务器」：记录收到的每个请求（`/page` 除外——那是下面 evalOnServedPage 供测试页
 // 用的）。外联场景的测试页从 http://localhost 供、攻击者地址用 127.0.0.1：两者不同源，
@@ -63,6 +70,24 @@ async function evalOnServedPage(html, expr) {
   return driver.evalHere(expr);
 }
 
+// 场景 18 的词典媒体（URL → getDictAsset 回包）。PNG 是两张不同颜色的 1×1 图；样式表放在
+// css/ 下，里面的相对 url() 必须按样式表自己的目录解析（../img/bg.png → img/bg.png，
+// fonts/f.woff → css/fonts/f.woff），超单文件上限的 big.png 保留成可解析的绝对 image:// URL。
+const PNG_RED = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+const PNG_BLUE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==';
+const FONT_STUB = 'd09GRgABAAA=';
+const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50%;' +
+  'background:url("../img/bg.png")}\n' +
+  '@font-face{font-family:DictF;src:url(fonts/f.woff?#iefix) format("woff")}\n' +
+  ".big{background-image:url('big.png')}\n";
+const MEDIA_FIXTURE = {
+  'image://?dictionary=D&path=img%2Fa.png': { mime: 'image/png', data: PNG_RED },
+  'image://?dictionary=D&path=img%2Fbg.png': { mime: 'image/png', data: PNG_BLUE },
+  'image://?dictionary=D&path=css%2Ffonts%2Ff.woff': { mime: 'font/woff', data: FONT_STUB },
+  'image://?dictionary=D&path=css%2Fbig.png': { tooLarge: true, size: 9 * 1024 * 1024 },
+  'dictmedia://css%2Fs.css?dictionary=D': { mime: 'text/css', data: Buffer.from(SHEET).toString('base64') },
+};
+
 // parentActive：把父页面的 navigator.userActivation 钉成 isActive = true，模拟「用户刚在
 // 释义里随便点了一下」——这正是沙箱脚本借机伪造动作消息的前提。
 function page(lockReply, dictStyles, parentActive) {
@@ -73,11 +98,22 @@ function page(lockReply, dictStyles, parentActive) {
       callHandler(name, ...args) {
         window.__calls.push({ name, args: JSON.parse(JSON.stringify(args)) });
         if (name === '_fushiLockBridge') return Promise.resolve(${JSON.stringify(lockReply)});
-        if (name === 'getDictAsset') return Promise.resolve('window.__extLoaded = 1;');
+        // 场景 18（BUG-6132）：getDictAsset 的 url 请求回词典媒体字节（宿主那边是 Dart 的
+        // dictAssetBridgeReply）；不在表里的 URL 回 null。
+        if (name === 'getDictAsset' && args[0] && typeof args[0].url === 'string') {
+          return Promise.resolve(Object.prototype.hasOwnProperty.call(MEDIA, args[0].url)
+            ? MEDIA[args[0].url] : null);
+        }
+        if (name === 'getDictAsset') {
+          const assets = window.__dictAssets || {};
+          const path = args[0] && args[0].path;
+          return Promise.resolve(path in assets ? assets[path] : 'window.__extLoaded = 1;');
+        }
         return Promise.resolve(null);
       },
     };
     window.dictionaryStyles = ${JSON.stringify(dictStyles || {})};
+    const MEDIA = ${JSON.stringify(MEDIA_FIXTURE)};
   `;
   const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
   return '<!doctype html><html><head><meta charset="utf-8">' +
@@ -140,7 +176,7 @@ function renderExpr(content, { until, observeMs } = {}) {
       hrefs: [...document.body.querySelectorAll('[href]')].map((el) => el.getAttribute('href')),
       srcs: [...document.body.querySelectorAll('[src]')].map((el) => el.getAttribute('src')),
       frames: frames.map((f) => ({ sandbox: f.getAttribute('sandbox'), csp: f.getAttribute('csp'),
-        height: f.style.height })),
+        height: f.style.height, srcdoc: f.getAttribute('srcdoc') || '' })),
       documentCsp: (document.querySelector('meta[data-fushi-popup-csp]') || {}).content || null,
       calls: window.__calls.map((c) => c.name),
       lookups: window.__calls.filter((c) => c.name === 'onLinkClick').map((c) => c.args[0]),
@@ -243,11 +279,17 @@ try {
     assert.ok(r.frames[0].csp && /default-src 'none'/.test(r.frames[0].csp),
       'embedder csp attribute constrains the frame after navigation too');
     assert.ok(r.calls.includes('_fushiLockBridge'), 'page asked the host to lock the bridge');
-    assert.ok(r.calls.includes('getDictAsset'), 'external script fetched by the parent');
+    // 外链脚本的源码由父页面经桥取回内联；原位留不执行的占位元素，带词典资源根下的真实 src
+    // （BUG-6136：脚本执行时 document.currentScript 指向它）。
+    assert.ok(r.calls.includes('getDictAsset'), 'external script is fetched by the parent');
+    // 媒体内联（BUG-6132）会把正文过一遍 DOM 再序列化，布尔属性写成 attr=""；两种写法是同一个元素。
+    assert.ok(/<script type="text\/x-fushi-dict-script" src="image:\/\/dict\/D\/ext\.js"><\/script><script data-fushi-dict-script(="")?>window\.__extLoaded = 1;<\/script>/
+      .test(r.frames[0].srcdoc),
+      `placeholder with the real src, then the inlined source (${r.frames[0].srcdoc.slice(-300)})`);
     const probe = r.reports.find((m) => m.includes('probe:'));
     assert.ok(probe, `sandbox reported back (${r.reports})`);
     assert.ok(probe.includes('probe:ran:blocked:1'),
-      `script ran inside the sandbox, could not reach the parent bridge, external script inlined (${probe})`);
+      `script ran inside the sandbox and could not reach the parent bridge (${probe})`);
     assert.ok(!r.calls.includes('textSelected'), 'unsolicited select from the sandbox is dropped');
     assert.ok(!r.calls.includes('openLink'), 'unsolicited link from the sandbox is dropped');
     assert.notEqual(r.frames[0].height, '0px', 'iframe height follows its content');
@@ -382,9 +424,7 @@ try {
 
   // 辅助脚本是 popup.js 里的模板串常量：取出字面量、按 JS 模板串求值，得到真正塞进
   // srcdoc 的那段源码（场景 11、12 共用）；装进一张不带 popup.js 的空白页，只测它自己。
-  const helperLiteral = /const DICT_SANDBOX_HELPER_JS = (`[\s\S]*?`);/.exec(scripts.popup);
-  assert.ok(helperLiteral, 'DICT_SANDBOX_HELPER_JS literal found in popup.js');
-  const helperJs = vm.runInNewContext(helperLiteral[1]);
+  const helperJs = dictSandboxHelperJs(scripts.popup);
 
   step('11');
   // 11. BUG-4753：沙箱里点字取词，起点是「字框真包含点」的那个字。caretRangeFromPoint 给的
@@ -553,6 +593,465 @@ try {
     assert.equal(r.lookups, 0, 'in-page jump must not look up the link text');
     passed++;
   }
+
+  step('14');
+  // 14. 沙箱 frame 不带走宿主的 color-scheme：深色主题下沙箱画布透明。color-scheme 是继承
+  //     属性，frame 元素原本从 <html data-theme="dark"> 继承到 color-scheme: dark，而沙箱文档
+  //     根是 normal；两者不一致时 Chromium 给子 frame 画一层**不透明**画布（白色），词典内容
+  //     衬在白底上成了「浅色界面」。像素级断言：截 frame 里没有内容的一角，必须与 frame 外
+  //     的页面底色逐通道相同。浅色主题、宿主热切换主题之后同样必须透明。
+  {
+    // 释义内容是一块 60px 的空白 + 一句空脚本（只为进沙箱）：frame 整块都不画东西。
+    const blank = '<div style="height:60px"></div><script>0;</script>';
+    const rect = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const style = document.createElement('style');
+      style.textContent = 'html[data-theme="dark"]{color-scheme:dark}' +
+        'html[data-theme="light"]{color-scheme:light}body{margin:0;background:rgb(10,200,90)}';
+      document.head.appendChild(style);
+      document.documentElement.setAttribute('data-theme', 'dark');
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(blank)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => f.style.height === '0px');) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const box = document.querySelector('iframe').getBoundingClientRect();
+      return { x: box.left, y: box.top, width: box.width, height: box.height };
+    })()`);
+    // 参照点取 frame 正下方的页面底色，与 frame 内取样点出自同一张截图：不押具体色值，
+    // 颜色管理 / 压缩怎么处理两边都一样。
+    const inside = { x: rect.x + rect.width - 40, y: rect.y + 10, width: 40, height: 20 };
+    const below = { x: rect.x + rect.width - 40, y: rect.y + rect.height + 20, width: 40, height: 20 };
+    const pageColour = await centrePixel(below);
+    const dark = await centrePixel(inside);
+    assert.deepEqual(dark, pageColour,
+      `dark theme: the sandbox canvas must stay transparent (inside rgb(${dark}), page rgb(${pageColour}))`);
+    // 宿主热切换到浅色：frame 元素不能因为跟着主题变成 color-scheme: light 而重新错配。
+    await driver.evalHere(`(document.documentElement.setAttribute('data-theme', 'light'),
+      new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))`);
+    const light = await centrePixel(inside);
+    assert.deepEqual(light, pageColour,
+      `light theme after a host theme switch: still transparent (inside rgb(${light}), page rgb(${pageColour}))`);
+    passed++;
+  }
+
+  step('15');
+  // 15. 沙箱报出第一个高度之前，净化后的静态副本留在词典块里。此前挂 frame 时就换掉静态
+  //     内容，而 frame 以 0 高挂入、要等沙箱文档加载、词典脚本跑完、辅助脚本报出高度才撑开，
+  //     这期间整块空白；沙箱迟迟不报高度就一直空白。
+  {
+    // ① 沙箱报不出高度：静态副本必须还在（它是这条释义的兜底），frame 保持 0 高。
+    //    「报不出」在父页面这边确定性地模拟——先于 popup.js 注册 message 监听，把沙箱的
+    //    height 消息截在这里（真实浏览器里 document.open() 不会抹掉辅助脚本挂在 window 上的
+    //    load 监听，沙箱照样报高度，拿它造不出「不报」）。
+    const silent = await driver.evalOnPage(page(LOCKED), `(async () => {
+      window.addEventListener('message', (event) => {
+        if (event.data && event.data.__fushiDictSandbox === 1 && event.data.type === 'height') event.stopImmediatePropagation();
+      });
+      return await ${renderExpr('<div id="t">static</div><script>document.getElementById("t").textContent = "ran";</script>', { observeMs: 300 })};
+    })()`);
+    assert.equal(silent.frames.length, 1, `sandbox frame stays mounted (${JSON.stringify(silent.frames)})`);
+    assert.equal(silent.frames[0].height, '0px', 'a sandbox that never reports its height takes no space');
+    assert.ok(silent.text.includes('static'), `static copy kept while the sandbox is silent (${JSON.stringify(silent.text)})`);
+    assert.ok(!silent.text.includes('ran'), 'the script output lives in the sandbox only');
+
+    // ② 正常沙箱：frame 挂入那一刻静态副本还在（同一回调里量），报出第一个高度后撤掉。
+    const ran = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const content = ${JSON.stringify('<div id="t">static</div><script>document.getElementById("t").textContent = "ran";</script>')};
+      const details = createGlossarySection('D', [{ content, definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1);
+      document.body.appendChild(details);
+      const atInsert = [];
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.tagName === 'IFRAME') atInsert.push({ siblings: node.parentNode.childNodes.length, height: node.style.height });
+          }
+        }
+      }).observe(details, { childList: true, subtree: true });
+      await ${SETTLE};
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => f.style.height === '0px');) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const frame = document.querySelector('iframe');
+      return { atInsert, after: { siblings: frame.parentNode.childNodes.length,
+        staticInDom: !!document.getElementById('t') } };
+    })()`);
+    assert.deepEqual(ran.atInsert, [{ siblings: 2, height: '0px' }],
+      `the static copy must sit next to the 0-height frame when it is inserted (${JSON.stringify(ran.atInsert)})`);
+    assert.deepEqual(ran.after, { siblings: 1, staticInDom: false },
+      `the first height report swaps the static copy for the sandbox (${JSON.stringify(ran.after)})`);
+    passed++;
+  }
+  step('16');
+  // 16. 沙箱文档跟随宿主（app）明暗，不跟系统：prefers-color-scheme 按宿主 data-theme 求值
+  //     （CSS 媒体查询与脚本里的 matchMedia 两条路都要对），<html data-theme> 也带进沙箱。
+  //     词条两条色带：A 靠 CSS @media，B 靠脚本 matchMedia；深色 = 红、浅色 = 蓝（默认绿）。
+  //     宿主 dark / light 各跑一遍：系统实际是哪个都不影响结果。
+  {
+    const content = '<style>.a,.b{height:30px;background:rgb(0,200,0)}' +
+      '@media (prefers-color-scheme: dark){.a{background:rgb(255,0,0)}}' +
+      '@media (prefers-color-scheme: light){.a{background:rgb(0,0,255)}}' +
+      'html[data-theme="dark"] .c{background:rgb(255,0,0)}.c{height:30px;background:rgb(0,0,255)}</style>' +
+      '<div class="a"></div><div class="b"></div><div class="c"></div>' +
+      '<script>document.querySelector(".b").style.background=' +
+      'matchMedia("(prefers-color-scheme: dark)").matches?"rgb(255,0,0)":"rgb(0,0,255)";</script>';
+    for (const theme of ['dark', 'light']) {
+      const rect = await driver.evalOnPage(page(LOCKED), `(async () => {
+        document.body.replaceChildren();
+        document.documentElement.setAttribute('data-theme', '${theme}');
+        document.body.style.margin = '0';
+        document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        await ${SETTLE};
+        for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+          [...document.querySelectorAll('iframe')].some((f) => f.style.height === '0px');) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        const box = document.querySelector('iframe').getBoundingClientRect();
+        return { x: box.left, y: box.top, width: box.width };
+      })()`);
+      const expected = theme === 'dark' ? [255, 0, 0] : [0, 0, 255];
+      for (const [index, name] of ['CSS media query', 'matchMedia', 'html[data-theme]'].entries()) {
+        const pixel = await centrePixel({ x: rect.x, y: rect.y + index * 30 + 5, width: 20, height: 20 });
+        assert.deepEqual([...pixel].slice(0, 3), expected,
+          `host ${theme}: sandbox ${name} must follow the host theme (got rgb(${pixel}))`);
+      }
+    }
+    passed++;
+  }
+
+  step('17');
+  // 17. 竖排释义（BUG-6045）：writing-mode: vertical-rl 的正文不能按内容高度撑 frame——那会
+  //     自锁成一条矮的横向滚动带（列长 = frame 高度）。要拿到固定阅读高度（≥ 240px），内容在
+  //     frame 里横向滚动；同一页横排释义仍按内容高度（场景 3）。
+  {
+    const vertical = '<div style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+      '冬の季語。'.repeat(120) + '</div><script>0;</script>';
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(vertical)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => !f.hasAttribute('data-vertical'));) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const f = document.querySelector('iframe');
+      return { height: f.style.height, vertical: f.hasAttribute('data-vertical'),
+        expected: Math.round(Math.max(240, Math.min(window.innerHeight * 0.6, 640))) };
+    })()`);
+    assert.ok(r.vertical, `vertical body must be reported as vertical (${JSON.stringify(r)})`);
+    assert.equal(r.height, `${r.expected}px`,
+      `vertical frame gets the fixed reading height, not its collapsed content height (${JSON.stringify(r)})`);
+    // 判据只数渲染出来的文字：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（大辞林每条都有
+    // 一段约 45 KB 的共享脚本），短词条的竖排正文相对 textContent 只占一点点，不能因此判成横排。
+    const shortVertical = '<div style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+      'きくあき【菊秋】菊月。きくづき。</div><script>/*' + 'x'.repeat(40000) + '*/</script>';
+    const rs = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(shortVertical)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      for (const deadline = Date.now() + 4000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => !f.hasAttribute('data-vertical'));) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const f = document.querySelector('iframe');
+      return { height: f.style.height, vertical: f.hasAttribute('data-vertical') };
+    })()`);
+    assert.ok(rs.vertical,
+      `a short vertical entry next to a large inline script is still vertical (${JSON.stringify(rs)})`);
+    passed++;
+  }
+
+  step('18');
+  // 18. 无可见内容的记录收起（BUG-6046）：同一 headword 的多条记录里，静态空记录、只有脚本的
+  //     占位记录（脚本跑完也没产出）连同序号收起；脚本稍后才填内容的记录照常显示；只剩一条
+  //     可见时不编号。
+  {
+    const items = [
+      '<div></div>',
+      '<div data-stub="1"><script>0;</script></div>',
+      '<div id="late"></div><script>setTimeout(function(){document.getElementById("late").textContent="late text";},300);</script>',
+      '<p>real text</p>',
+    ];
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const contents = ${JSON.stringify(items)}.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      const section = createGlossarySection('D', contents, 0, 0, 1);
+      const lis = () => [...section.querySelectorAll('ol > li')];
+      // 晚填记录的每一次收起 / 显示（BUG-6133）。观察器在挂上文档前装好：沙箱消息都是之后的任务，
+      // 一次切换也漏不掉。
+      const lateStates = [];
+      new MutationObserver(() => {
+        const hidden = lis()[2].style.display === 'none';
+        if (lateStates[lateStates.length - 1] !== hidden) lateStates.push(hidden);
+      }).observe(lis()[2], { attributes: true, attributeFilter: ['style'] });
+      document.body.appendChild(section);
+      await ${SETTLE};
+      // 等事件而不是等墙钟：晚填记录先按沙箱首报（内容还没填）收起，脚本填完再显示回来——
+      // 「收起过、现在显示着」才读（真不发生由整份 harness 的看门狗判红）。只等「现在显示着」
+      // 不够：沙箱首报晚于 SETTLE 时（CPU 4–6 倍节流下 5 次红 4 次），记录还没收起就读了，
+      // 读完它才收起；而 Chrome 把隐藏的跨源 frame 的计时器对齐到约 1 s，300 ms 的填充要再过
+      // 约 1 s 才到——PR #5141 头上 CI 的 [true,true,true,false] 就是这样读早了。
+      while (lis()[1].style.display !== 'none' || !lateStates.includes(true) ||
+        lis()[2].style.display === 'none') {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return { hidden: lis().map((li) => li.style.display === 'none'), lateStates,
+        listStyle: document.querySelector('ol').style.listStyle };
+    })()`);
+    assert.deepEqual(r.lateStates, [true, false],
+      `the late-filled record collapses once, then comes back once (${JSON.stringify(r)})`);
+    assert.deepEqual(r.hidden, [true, true, false, false],
+      `empty and script-only records collapse; late-filled and static records stay (${JSON.stringify(r)})`);
+    assert.equal(r.listStyle, '', `two visible records keep their numbering (${JSON.stringify(r)})`);
+    const single = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const contents = ['<div></div>', '<p>only</p>'].map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      await ${SETTLE};
+      return { hidden: [...document.querySelectorAll('ol > li')].map((li) => li.style.display === 'none'),
+        listStyle: document.querySelector('ol').style.listStyle };
+    })()`);
+    assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
+      `a single visible record is not numbered (${JSON.stringify(single)})`);
+    // 收起后的两处竞态（BUG-6133）：
+    //  a) 收起后 frame 不渲染，依赖布局的判据（innerText）会换结论——占位记录、只有 CSS 藏起来的
+    //     文字的记录（display:none 的数据块）都不能在「收起 / 显示」之间来回翻转：一旦收起，
+    //     之后 1.5 s 内一直收着；
+    //  b) 收起后 ResizeObserver 不再触发——脚本在记录已收起之后才填进内容，记录要重新显示。
+    const flip = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const items = ['<div data-stub="1"><script>0;</script></div>',
+        '<div id="later"></div><script>setTimeout(function(){document.getElementById("later").textContent="later text";},1500);</script>',
+        '<p>real text</p>',
+        '<div><div style="display:none">hidden data</div><script>0;</script></div>'];
+      const contents = items.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      const lis = () => [...document.querySelectorAll('ol > li')];
+      const hidden = (i) => lis()[i].style.display === 'none';
+      const t0 = Date.now();
+      for (const deadline = t0 + 8000; Date.now() < deadline && !(hidden(0) && hidden(1) && hidden(3));) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const laterHiddenAt = hidden(1) ? Date.now() - t0 : -1;
+      const cssHiddenCollapsed = hidden(3);
+      let reshown = 0;
+      let cssHiddenReshown = 0;
+      for (const until = Date.now() + 1500; Date.now() < until;) {
+        if (!hidden(0)) reshown++;
+        if (!hidden(3)) cssHiddenReshown++;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      for (const deadline = Date.now() + 6000; Date.now() < deadline && hidden(1);) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return { stubHidden: hidden(0), reshown, laterHiddenAt, laterShown: !hidden(1),
+        cssHiddenCollapsed, cssHiddenReshown, cssHiddenEnd: hidden(3) };
+    })()`);
+    assert.ok(flip.laterHiddenAt >= 0 && flip.laterHiddenAt < 1500,
+      `precondition: the late record collapses before its script fills it (${JSON.stringify(flip)})`);
+    assert.equal(flip.reshown, 0,
+      `a collapsed placeholder record stays collapsed, no flip-flop (${JSON.stringify(flip)})`);
+    assert.ok(flip.stubHidden, `placeholder record ends collapsed (${JSON.stringify(flip)})`);
+    assert.ok(flip.cssHiddenCollapsed,
+      `a record whose only text is display:none collapses (${JSON.stringify(flip)})`);
+    assert.equal(flip.cssHiddenReshown, 0,
+      `a collapsed record with only CSS-hidden text stays collapsed, no flip-flop (${JSON.stringify(flip)})`);
+    assert.ok(flip.cssHiddenEnd, `CSS-hidden-only record ends collapsed (${JSON.stringify(flip)})`);
+    assert.ok(flip.laterShown,
+      `content filled in after the record collapsed brings it back (${JSON.stringify(flip)})`);
+    passed++;
+  }
+
+  step('19');
+  // 19. 沙箱 srcdoc 的媒体内联（BUG-6132）：Windows 上隔离进程里的沙箱 frame 启动期发出的
+  //     image:// / dictmedia:// 请求宿主收不到，所以父侧先经 getDictAsset 桥取回字节：
+  //     <img> → data:，<link> → <style>，样式表里的相对 url()（背景图、字体）按样式表自己的
+  //     路径解析后同样内联。srcdoc 里除超单文件上限的那一张外不能再有自定义 scheme 引用；
+  //     沙箱里样式真的生效、图真的画出来（这个 Chrome 不认 image://，不内联就是裂图、没样式）。
+  {
+    const content = '<link rel="stylesheet" href="css/s.css"><img id="a" src="img/a.png">' +
+      '<span class="btn" id="b">\u2315</span><span class="big">x</span>' +
+      '<script>(function () {' +
+      'var img = document.getElementById("a");' +
+      'function done() { var cs = getComputedStyle(document.getElementById("b"));' +
+      'parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "media:" + img.naturalWidth + ":" +' +
+      ' cs.borderTopLeftRadius + ":" + (cs.backgroundImage.indexOf("data:image/png") >= 0 ? "bg" : cs.backgroundImage) }, "*");' +
+      `parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*"); }` +
+      'if (img.complete) done(); else { img.onload = done; img.onerror = done; }' +
+      '})();</script>';
+    const r = await driver.evalOnPage(page(LOCKED), renderExpr(content, { until: sandboxDone }));
+    assert.equal(r.frames.length, 1, 'scripted block mounted into one iframe');
+    const srcdoc = r.frames[0].srcdoc;
+    assert.ok(!srcdoc.includes('dictmedia://'), `no dictmedia:// left in the srcdoc (${srcdoc.slice(0, 400)})`);
+    // 资源根（BUG-6136）本身不是媒体请求：<base href="image://dict/<词典>/"> 与辅助脚本里的
+    // 资源根前缀常量 image://dict/ 不算，其余自定义 scheme 引用一个都不能剩。
+    const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
+      .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
+    assert.deepEqual(custom, ['image://?dictionary=D&path=css%2Fbig.png'],
+      `only the over-limit file keeps a (resolved) image:// URL (${custom})`);
+    assert.ok(!/<link\b/i.test(srcdoc), 'stylesheet <link> replaced by an inline <style>');
+    assert.ok(srcdoc.includes(`src="data:image/png;base64,${PNG_RED}"`), 'img inlined as a data: URL');
+    assert.ok(srcdoc.includes(`url(&quot;data:image/png;base64,${PNG_BLUE}&quot;)`) ||
+      srcdoc.includes(`url("data:image/png;base64,${PNG_BLUE}")`),
+      'stylesheet ../img/bg.png resolved against css/ and inlined');
+    assert.ok(srcdoc.includes(`data:font/woff;base64,${FONT_STUB}`),
+      'stylesheet font resolved against css/ (query and fragment dropped) and inlined');
+    assert.equal(r.frames[0].sandbox, 'allow-scripts', 'sandbox stays without allow-same-origin');
+    assert.ok(!/https?:/i.test(r.frames[0].csp), 'sandbox CSP stays without network sources');
+    const probe = r.reports.find((m) => m.includes('media:'));
+    assert.ok(probe && probe.includes('media:1:50%:bg'),
+      `inlined image decodes and the inlined stylesheet applies inside the sandbox (${r.reports})`);
+    passed++;
+  }
+
+  step('20');
+  // 20. 按视口排版的内容（BUG-6136）：物書堂转换版检索占位壳的结果面板把列表放进自己的纵向
+  //     滚动容器，高度 = 视口高度 - 自身位置（visualViewport / innerHeight）。frame 按内容撑高时
+  //     视口就是内容本身，列表被压到最小 64px。与竖排同一解法：固定阅读高度、frame 自己滚。
+  {
+    const rows = Array.from({ length: 60 }, (_, i) => `<li>row ${i}</li>`).join('');
+    const panel = `<h2>Word</h2><ul id="l" style="overflow-y:auto;margin:0">${rows}</ul><script>
+      function fit() {
+        var l = document.getElementById('l');
+        l.style.maxHeight = Math.max(64, Math.floor(window.innerHeight - l.getBoundingClientRect().top - 20)) + 'px';
+      }
+      fit();
+      window.addEventListener('resize', fit);
+    </script>`;
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(panel)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      const expected = Math.round(Math.max(240, Math.min(window.innerHeight * 0.6, 640)));
+      const f = () => document.querySelector('iframe');
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        !(f() && f().style.height === expected + 'px');) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      return { height: f() && f().style.height, viewport: !!f() && f().hasAttribute('data-viewport'), expected };
+    })()`);
+    assert.ok(r.viewport, `viewport-bound content must be reported as such (${JSON.stringify(r)})`);
+    assert.equal(r.height, `${r.expected}px`,
+      `viewport-bound frame gets the fixed reading height, not its collapsed content height (${JSON.stringify(r)})`);
+    passed++;
+  }
+
+  step('21');
+  // 21. 词典资源根（BUG-6136）：沙箱文档带 <base href="image://dict/<词典>/">，词典脚本运行时拼的
+  //     相对地址解析到同一本词典；CSP 放行 image: 脚本。此前脚本被内联、没有基址：
+  //     document.baseURI 是 about:srcdoc，以自身 src 为基址的脚本第一行 new URL('') 就抛错。
+  {
+    const content = `<div id="t"></div><script>
+      parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: 'base:' + document.baseURI +
+        '|rel:' + new URL('monokakido-search/manifest.js', document.baseURI).href }, '*');
+      parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: '${SANDBOX_DONE}' }, '*');
+    </script>`;
+    const r = await driver.evalOnPage(page(LOCKED), renderExpr(content, { until: sandboxDone }));
+    const base = r.reports.find((m) => m.includes('base:'));
+    assert.ok(base, `sandbox reported its base (${r.reports})`);
+    const dict = encodeURIComponent('D');
+    assert.ok(base.includes(`base:image://dict/${dict}/|rel:image://dict/${dict}/monokakido-search/manifest.js`),
+      `relative resources resolve inside the same dictionary (${base})`);
+    // 脚本一律经父页面取字节（下一场景），沙箱自己不按 URL 加载脚本。
+    assert.ok(!/script-src [^;]*image:/.test(r.frames[0].csp), `no script loads by URL (${r.frames[0].csp})`);
+    passed++;
+  }
+
+  step('22');
+  // 22. 沙箱里的 entry://<键>（BUG-6136）：父页面按链接里的键回查，不按可见文字。物書堂转换版检索
+  //     结果行是 <a href="entry://run%20%2840872%29">run</a>，按文字回查又落回同名占位壳。
+  {
+    const content = `<div></div><script>
+      parent.postMessage({ __fushiDictSandbox: 1, type: 'link', href: 'entry://run%20%2840872%29',
+        text: 'run', rect: {} }, '*');
+      parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: '${SANDBOX_DONE}' }, '*');
+    </script>`;
+    const r = await driver.evalOnPage(page(LOCKED, null, true), renderExpr(content, { until: sandboxDone }));
+    assert.deepEqual(r.lookups, ['run (40872)'], `entry:// resolves by its key (${JSON.stringify(r.lookups)})`);
+    passed++;
+  }
+
+  step('23');
+  // 23. 词典脚本以自己的 src 为基址再载入同包脚本（BUG-6136，物書堂转换版检索壳的做法）：
+  //     初始脚本读到真实的 currentScript.src；运行时插入的 <script src=相对地址> 由父页面按 frame
+  //     所属词典经桥取回、在沙箱里执行（currentScript 指向该元素），再派发 load；越出资源根的
+  //     请求不给字节、派发 error。修复前：内联脚本 currentScript.src 为空串，new URL('') 抛错。
+  //     内联脚本与外链脚本的先后不变（库在前、用库的内联脚本在后）。
+  {
+    const assets = {
+      'search.js': `(function () {
+        var self = document.currentScript;
+        var base = new URL(self.src);
+        window.__lib = 'lib';
+        var report = function (m) { parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: m }, '*'); };
+        report('self:' + self.src + '|in-stub:' + (document.querySelector('#stub script[src]') === self));
+        var put = {};
+        window.mkPut = function (v) { put[document.currentScript.src] = v; };
+        var rows = document.createElement('script');
+        rows.src = new URL('idx/rows-1.js', base).href;
+        rows.onload = function () {
+          report('rows:' + put[rows.src] + '|type:' + rows.type);
+          var bad = document.createElement('script');
+          bad.src = new URL('../../Other/x.js', base).href;
+          bad.onerror = function () { report('escape-blocked'); report('${SANDBOX_DONE}'); };
+          bad.onload = function () { report('escape-loaded'); report('${SANDBOX_DONE}'); };
+          document.head.append(bad);
+        };
+        rows.onerror = function () { report('rows-error'); report('${SANDBOX_DONE}'); };
+        document.head.append(rows);
+      })();`,
+      'idx/rows-1.js': 'mkPut("ok:" + document.currentScript.src);',
+    };
+    const content = `<div id="stub" data-mk-search-query="run"><script src="search.js"></script></div>
+      <script>parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: 'order:' + (window.__lib || 'none') }, '*');</script>`;
+    const r = await driver.evalOnPage(page(LOCKED), `(window.__dictAssets = ${JSON.stringify(assets)}, ` +
+      `${renderExpr(content, { until: sandboxDone })})`);
+    const messages = r.reports.map((m) => m.replace(/^\[D\] sandbox: /, ''));
+    const pick = (prefix) => messages.find((m) => m.startsWith(prefix)) || `(missing ${prefix}: ${messages})`;
+    assert.equal(pick('self:'), 'self:image://dict/D/search.js|in-stub:true');
+    assert.equal(pick('order:'), 'order:lib', 'inline script after the external one still runs after it');
+    assert.equal(pick('rows:'), 'rows:ok:image://dict/D/idx/rows-1.js|type:text/x-fushi-dict-script');
+    assert.ok(messages.includes('escape-blocked'), `a URL outside the resource root gets no bytes (${messages})`);
+    passed++;
+  }
+
+  step('24');
+  // 24. 样式文本里的相对 url() 启动即生效（BUG-6132 × BUG-6136）：沙箱以词典资源根为 <base href>，
+  //     释义里的 <style>、style 属性、注入 head 的词典 styles.css 中的相对 url() 都按词典根解析——
+  //     不内联就是启动期的 image:// 请求（Windows 上隔离进程里的 frame 收不到；这个 Chrome 不认
+  //     image://）。父侧要把三处都内联成 data:，沙箱里的脚本一开始就读到 data: 背景。
+  {
+    const content = '<style>.s{width:20px;height:20px;background:url(img/a.png)}</style>' +
+      '<div class="s" id="s"></div>' +
+      '<div id="p" style="width:20px;height:20px;background-image:url(\'img/bg.png\')"></div>' +
+      '<div class="d" id="d"></div>' +
+      '<script>(function () {' +
+      'function bg(id) { var v = getComputedStyle(document.getElementById(id)).backgroundImage;' +
+      ' return v.indexOf("data:image/png") >= 0 ? "data" : v; }' +
+      'parent.postMessage({ __fushiDictSandbox: 1, type: "error",' +
+      ' message: "css:" + bg("s") + "|" + bg("p") + "|" + bg("d") }, "*");' +
+      `parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*");` +
+      '})();</script>';
+    const dictStyles = { D: '.d{width:20px;height:20px;background:url("img/bg.png")}' };
+    const r = await driver.evalOnPage(page(LOCKED, dictStyles), renderExpr(content, { until: sandboxDone }));
+    assert.equal(r.frames.length, 1, 'scripted block mounted into one iframe');
+    const srcdoc = r.frames[0].srcdoc;
+    const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
+      .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
+    assert.deepEqual(custom, [], `no image:// reference left in any CSS text (${custom})`);
+    const probe = r.reports.find((m) => m.includes('css:'));
+    assert.ok(probe && probe.includes('css:data|data|data'),
+      `<style>, style attribute and dictionary styles.css url() are data: at startup (${r.reports})`);
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);

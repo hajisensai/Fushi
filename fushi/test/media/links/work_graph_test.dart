@@ -487,7 +487,7 @@ void main() {
           bookKey: 'bk:$title',
           title: title,
           epubPath: '/b/$title',
-          extractDir: '/b/$title',
+          extractDir: rootRegistry.toStored('/b/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -554,7 +554,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt_paired',
           title: '志乃と恋 2',
-          srtPath: '/s/a.srt',
+          srtPath: rootRegistry.toStored('/s/a.srt'),
           importedAt: 1000,
           bookKey: const Value<String>('bk:志乃と恋 2'),
         ),
@@ -563,7 +563,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt_lonely',
           title: 'lonely',
-          srtPath: '/s/b.srt',
+          srtPath: rootRegistry.toStored('/s/b.srt'),
           importedAt: 1000,
         ),
       );
@@ -695,7 +695,9 @@ void main() {
           db.mediaCollections,
         )..where(($MediaCollectionsTable t) => t.id.equals(id))).write(
           MediaCollectionsCompanion(
-            sourceFolderPath: Value<String?>('/lib/$id'),
+            sourceFolderPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable('/lib/$id'),
+            ),
             origin: Value<String>(CollectionOrigin.folder.dbValue),
           ),
         );

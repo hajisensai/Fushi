@@ -1,18 +1,18 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/code_integrity_log.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 
 /// BUG-5484：智能应用控制 / WDAC 拦截记录的自动取证。
 ///
 /// native 端（`fushi/windows/runner/code_integrity_probe.cpp`）自己读 CodeIntegrity 事件日志、
-/// 把指向 Fushi 文件的拦截记录写进 `crashdumps\code_integrity.log`；[CodeIntegrityLog] 下次启动
+/// 把指向 Fushi 文件的拦截记录写进 `crashdumps\code_integrity.log`；[codeIntegrityChannel] 下次启动
 /// 折进错误日志随反馈上传——用户不用自己翻事件查看器。这里钉：路径与 native 一致、读后清、
 /// 以及两端的接线（native 两个触发点、链接 wevtapi、纯函数测试闸、Dart 启动折入）都在。
 void main() {
-  group('CodeIntegrityLog.resolveLogFile', () {
+  group('codeIntegrityChannel.resolve', () {
     test('Windows + LOCALAPPDATA → crashdumps 同目录 code_integrity.log', () {
-      final File? f = CodeIntegrityLog.resolveLogFile(
+      final File? f = codeIntegrityChannel.resolve(
         isWindows: true,
         localAppData: r'C:\Users\u\AppData\Local',
       );
@@ -24,24 +24,21 @@ void main() {
 
     test('非 Windows / LOCALAPPDATA 缺失 → null', () {
       expect(
-        CodeIntegrityLog.resolveLogFile(
-          isWindows: false,
-          localAppData: r'C:\x',
-        ),
+        codeIntegrityChannel.resolve(isWindows: false, localAppData: r'C:\x'),
         isNull,
       );
       expect(
-        CodeIntegrityLog.resolveLogFile(isWindows: true, localAppData: null),
+        codeIntegrityChannel.resolve(isWindows: true, localAppData: null),
         isNull,
       );
       expect(
-        CodeIntegrityLog.resolveLogFile(isWindows: true, localAppData: ''),
+        codeIntegrityChannel.resolve(isWindows: true, localAppData: ''),
         isNull,
       );
     });
   });
 
-  group('CodeIntegrityLog.readAndClear', () {
+  group('readAndClearTextFile（code_integrity.log）', () {
     late Directory tmp;
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('fushi_code_integrity_test');
@@ -59,20 +56,17 @@ void main() {
           'smart app control=on (enforcing); 1 new blocked load(s)\r\n',
         );
       expect(
-        CodeIntegrityLog.readAndClear(f),
+        readAndClearTextFile(f),
         contains('smart app control=on (enforcing)'),
       );
       expect(f.readAsStringSync(), isEmpty);
     });
 
     test('不存在 / 只有空白 → null', () {
-      expect(
-        CodeIntegrityLog.readAndClear(File('${tmp.path}/missing.log')),
-        isNull,
-      );
+      expect(readAndClearTextFile(File('${tmp.path}/missing.log')), isNull);
       final File blank = File('${tmp.path}/blank.log')
         ..writeAsStringSync(' \n');
-      expect(CodeIntegrityLog.readAndClear(blank), isNull);
+      expect(readAndClearTextFile(blank), isNull);
     });
   });
 
@@ -91,7 +85,7 @@ void main() {
     expect(
       probe,
       contains(r'\\code_integrity.log'),
-      reason: '文件名必须与 CodeIntegrityLog._relativePath 一致',
+      reason: '文件名必须与 codeIntegrityChannel.relativePath 一致',
     );
     expect(
       probe,
@@ -117,6 +111,8 @@ void main() {
       ),
       reason: '纯函数测试随每次 runner 构建执行',
     );
-    expect(mainDart, contains('CodeIntegrityLog.foldIntoErrorLog()'));
+    expect(mainDart, contains('foldNativeEvidence()'));
+    expect(kNativeEvidenceChannels, contains(codeIntegrityChannel));
+    expect(codeIntegrityChannel.severity, DiagSeverity.error);
   });
 }

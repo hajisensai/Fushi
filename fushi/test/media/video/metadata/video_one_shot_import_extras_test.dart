@@ -144,15 +144,21 @@ void main() {
       final VideoMetadataExtraRow? extra = await db.getVideoMetadataExtraByBook(
         book.bookUid,
       );
-      if (_isExtraFile(book.videoPath)) {
+      if (_isExtraFile(rootRegistry.localPathOrEmpty(book.videoPath))) {
         extras++;
         expect(
           extra?.workId,
           work!.id,
-          reason: '${p.basename(book.videoPath)} 没挂到作品下',
+          reason:
+              '${p.basename(rootRegistry.localPathOrEmpty(book.videoPath))} 没挂到作品下',
         );
       } else {
-        expect(extra, isNull, reason: '${p.basename(book.videoPath)} 是正片');
+        expect(
+          extra,
+          isNull,
+          reason:
+              '${p.basename(rootRegistry.localPathOrEmpty(book.videoPath))} 是正片',
+        );
       }
     }
     expect(extras, 13);
@@ -167,7 +173,7 @@ void main() {
     final SourceScanSummary? summary = await importLocalFolderOnceAt(
       db: db,
       transcribeAudiobook: null,
-      mediaKind: 'video',
+      kind: SourceLibraryKind.video,
       path: show,
     );
 
@@ -187,7 +193,7 @@ void main() {
     await importLocalFolderOnceAt(
       db: db,
       transcribeAudiobook: null,
-      mediaKind: 'video',
+      kind: SourceLibraryKind.video,
       path: show,
     );
     // 修前状态：无来源视频从没被本地索引过，没有作品、没有特典绑定（FK 级联删 extras）。
@@ -195,7 +201,10 @@ void main() {
     expect(
       await db.getVideoMetadataExtraByBook(
         (await db.allVideoBooks())
-            .firstWhere((VideoBookRow b) => _isExtraFile(b.videoPath))
+            .firstWhere(
+              (VideoBookRow b) =>
+                  _isExtraFile(rootRegistry.localPathOrEmpty(b.videoPath)),
+            )
             .bookUid,
       ),
       isNull,

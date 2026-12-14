@@ -157,7 +157,7 @@ List<String> srsDupeNormBatch(List<String> fields, {FushiFsrs? library}) {
       at += encoded[i].length;
       o[i + 1] = at;
     }
-    final Pointer<Uint8> out = lib.bindings.ffsrs_search_dupe_norm_batch(
+    final Pointer<Uint8> out = lib.bindings.ffsrs_search_dupe_norm_batch.fn(
       text,
       total,
       offs,
@@ -188,7 +188,7 @@ List<String> srsDupeNormBatch(List<String> fields, {FushiFsrs? library}) {
       }
       return result;
     } finally {
-      lib.bindings.ffsrs_free_bytes(out, len);
+      lib.bindings.ffsrs_free_bytes.fn(out, len);
     }
   } finally {
     malloc

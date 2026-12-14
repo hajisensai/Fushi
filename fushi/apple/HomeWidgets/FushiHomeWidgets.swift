@@ -35,8 +35,8 @@ import WidgetKit
 ///   `action` 交给 Dart，Dart 返回是否接住。
 final class FushiHomeWidgets {
   static let shared = FushiHomeWidgets()
-  static let channelName = "app.fushi.reader/home_widgets"
-  static let snapshotChannelName = "app.fushi.reader/widgets"
+  static let channelName = FushiChannelName.homeWidgets
+  static let snapshotChannelName = FushiChannelName.widgets
 
   private var channel: FlutterMethodChannel?
   private var snapshotChannel: FlutterMethodChannel?

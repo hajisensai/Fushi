@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout_editor.dart'
     show lyricsControlItemIcon, lyricsControlItemLabel;
@@ -366,15 +367,14 @@ class LyricsClockSecondsBuilder extends StatefulWidget {
       _LyricsClockSecondsBuilderState();
 }
 
-class _LyricsClockSecondsBuilderState extends State<LyricsClockSecondsBuilder> {
+class _LyricsClockSecondsBuilderState extends State<LyricsClockSecondsBuilder>
+    with StateResourceScope<LyricsClockSecondsBuilder> {
   late int _second = widget.clock.position.inSeconds;
   late int _total = widget.clock.duration.inSeconds;
-  Timer? _timer;
-
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+    ownTimer(Timer.periodic(const Duration(seconds: 1), (_) => _poll()));
   }
 
   @override
@@ -393,12 +393,6 @@ class _LyricsClockSecondsBuilderState extends State<LyricsClockSecondsBuilder> {
         _total = total;
       });
     }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
   }
 
   @override
@@ -426,14 +420,13 @@ class LyricsStatsBuilder extends StatefulWidget {
   State<LyricsStatsBuilder> createState() => _LyricsStatsBuilderState();
 }
 
-class _LyricsStatsBuilderState extends State<LyricsStatsBuilder> {
+class _LyricsStatsBuilderState extends State<LyricsStatsBuilder>
+    with StateResourceScope<LyricsStatsBuilder> {
   late LyricsPlayerStats _stats = widget.clock.stats;
-  Timer? _timer;
-
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _poll());
+    ownTimer(Timer.periodic(const Duration(seconds: 1), (_) => _poll()));
   }
 
   @override
@@ -446,12 +439,6 @@ class _LyricsStatsBuilderState extends State<LyricsStatsBuilder> {
     if (!mounted) return;
     final LyricsPlayerStats next = widget.clock.stats;
     if (next != _stats) setState(() => _stats = next);
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
   }
 
   // 自带重绘边界：读数每秒一变只重录这一小块，不连带播放卡投影与封面。
@@ -528,7 +515,7 @@ class LyricsSpringEntrance extends StatelessWidget {
     final FushiMotionScheme motion = context.fushiMotion;
     final double d = delay.clamp(0.0, 0.6);
     Duration total(Duration base) =>
-        base == Duration.zero ? Duration.zero : base * (1 / (1 - d));
+        fushiMotionDuration(context, base * (1 / (1 - d)));
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
       duration: total(motion.effectsSlow.duration),
@@ -585,10 +572,10 @@ class LyricsAspectThumb extends StatefulWidget {
   State<LyricsAspectThumb> createState() => _LyricsAspectThumbState();
 }
 
-class _LyricsAspectThumbState extends State<LyricsAspectThumb> {
+class _LyricsAspectThumbState extends State<LyricsAspectThumb>
+    with StateResourceScope<LyricsAspectThumb> {
   double _aspect = 0.72;
   ImageStream? _stream;
-  ImageStreamListener? _listener;
 
   @override
   void didChangeDependencies() {
@@ -628,15 +615,15 @@ class _LyricsAspectThumbState extends State<LyricsAspectThumb> {
       final double aspect = w / h;
       if ((aspect - _aspect).abs() > 0.001) setState(() => _aspect = aspect);
     }, onError: (Object error, StackTrace? stack) {});
-    _stream = next..addListener(listener);
-    _listener = listener;
+    next.addListener(listener);
+    onTeardown(() => next.removeListener(listener), slot: #stream);
+    _stream = next;
   }
 
   void _detach() {
-    final ImageStreamListener? listener = _listener;
-    if (listener != null) _stream?.removeListener(listener);
+    // 只经槽位摘：清单收尾还会再摘，流已销毁时重复 removeListener 会抛。
+    releaseSlot(#stream);
     _stream = null;
-    _listener = null;
   }
 
   @override

@@ -114,7 +114,7 @@ void main() {
 
   test('扫描主流程只经后台入口归类，不在调用方 isolate 直接跑 planScanFromFileList', () {
     final String src = File(
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
     ).readAsStringSync();
     const String helperEnd = "debugName: 'source-scan-classify'";
     final int end = src.indexOf(helperEnd);

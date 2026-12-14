@@ -45,6 +45,7 @@ Future<int> _updatedAtOf(FushiDatabase db, String key) async {
 void main() {
   FushiDatabase openUpgraded() {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 84),
       NativeDatabase.memory(setup: _seedV83),
     );
     addTearDown(db.close);
@@ -57,8 +58,7 @@ void main() {
     final QueryRow version = await db
         .customSelect('PRAGMA user_version')
         .getSingle();
-    expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
+    expect(version.read<int>('user_version'), 84, reason: '阶梯只跑到被测这一步');
 
     // 存量行零丢失——改名是用户数据，迁移丢一行就是丢一个书名。
     expect(await db.getPref(_overrideKey), 's:母设备改的名');

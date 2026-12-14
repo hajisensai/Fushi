@@ -34,7 +34,7 @@ import 'package:fushi/src/web_browser/web_browser_sites.dart';
 /// CLI 侧是 `fushi_cli web …`（`packages/fushi_cli/lib/src/commands/web_commands.dart`）。
 List<CtlRoute> buildWebCtlRoutes(OpContext context) => buildWebCtlRoutesFor(
   store: () => context.ref.read(webBrowserStoreProvider),
-  webEnabled: () => context.appModel.moduleVisibility.isEnabled(ModuleId.web),
+  gates: context.gates,
   adblock: () =>
       ServiceWebAdblockPort(context.ref.read(webAdblockServiceProvider)),
   resolveInput: (String input) => resolveWebBrowserInput(
@@ -106,27 +106,39 @@ class ServiceWebAdblockPort implements WebAdblockCtlPort {
 /// 可注入依赖的路由表（测试换掉 store、广告拦截与开页面）。
 List<CtlRoute> buildWebCtlRoutesFor({
   required WebBrowserStore Function() store,
-  required bool Function() webEnabled,
+  required OpGates gates,
   required WebAdblockCtlPort Function() adblock,
   required Uri? Function(String input) resolveInput,
   required Future<void> Function(Uri url) openUrl,
 }) {
   final _WebCtl ctl = _WebCtl(
     store: store,
-    webEnabled: webEnabled,
     adblock: adblock,
     resolveInput: resolveInput,
     openUrl: openUrl,
   );
   const String adblockRoot = '$kWebCtlRoot/adblock';
+  final OpGate web = gates.module(ModuleId.web, '「浏览器」模块已关闭（设置 › 功能模块）');
   return <CtlRoute>[
-    CtlRoute.post('$kWebCtlRoot/open', ctl.open),
-    CtlRoute.get('$kWebCtlRoot/history', ctl.history),
-    CtlRoute.post('$kWebCtlRoot/history/clear', ctl.clearHistory),
-    CtlRoute.get('$kWebCtlRoot/bookmarks', ctl.bookmarks),
-    CtlRoute.post('$kWebCtlRoot/bookmarks', ctl.addBookmark),
-    CtlRoute.put('$kWebCtlRoot/bookmarks/:id', ctl.updateBookmark),
-    CtlRoute.delete('$kWebCtlRoot/bookmarks/:id', ctl.deleteBookmark),
+    CtlRoute.post('$kWebCtlRoot/open', ctl.open, availability: web),
+    CtlRoute.get('$kWebCtlRoot/history', ctl.history, availability: web),
+    CtlRoute.post(
+      '$kWebCtlRoot/history/clear',
+      ctl.clearHistory,
+      availability: web,
+    ),
+    CtlRoute.get('$kWebCtlRoot/bookmarks', ctl.bookmarks, availability: web),
+    CtlRoute.post('$kWebCtlRoot/bookmarks', ctl.addBookmark, availability: web),
+    CtlRoute.put(
+      '$kWebCtlRoot/bookmarks/:id',
+      ctl.updateBookmark,
+      availability: web,
+    ),
+    CtlRoute.delete(
+      '$kWebCtlRoot/bookmarks/:id',
+      ctl.deleteBookmark,
+      availability: web,
+    ),
     CtlRoute.get(adblockRoot, ctl.adblockStatus),
     CtlRoute.post('$adblockRoot/enabled', ctl.setAdblockEnabled),
     CtlRoute.post('$adblockRoot/lists/:id', ctl.setListEnabled),
@@ -180,23 +192,15 @@ Map<String, Object?> webCtlAdblockJson(AdblockSnapshot s) => <String, Object?>{
 class _WebCtl {
   _WebCtl({
     required this.store,
-    required this.webEnabled,
     required this.adblock,
     required this.resolveInput,
     required this.openUrl,
   });
 
   final WebBrowserStore Function() store;
-  final bool Function() webEnabled;
   final WebAdblockCtlPort Function() adblock;
   final Uri? Function(String input) resolveInput;
   final Future<void> Function(Uri url) openUrl;
-
-  void _requireWeb() {
-    if (!webEnabled()) {
-      throw const CtlFailure.rejected('「浏览器」模块已关闭（设置 › 功能模块）');
-    }
-  }
 
   void _requireConfirm(CtlCall call, String what) {
     if (call.optBool('confirm') != true) {
@@ -208,7 +212,6 @@ class _WebCtl {
 
   /// `web open <网址|搜索词>`：与入口页地址栏同一判据，在全屏浏览页打开。
   Future<Object?> open(CtlCall call) async {
-    _requireWeb();
     final String input = call.requireString('url');
     final Uri? url = resolveInput(input);
     if (url == null) throw CtlFailure.badRequest('打不开「$input」');
@@ -224,7 +227,6 @@ class _WebCtl {
 
   /// `web history [关键词]`：最近访问倒序。
   Future<Object?> history(CtlCall call) async {
-    _requireWeb();
     final int limit = call.optInt('limit') ?? 50;
     final int offset = call.optInt('offset') ?? 0;
     if (limit <= 0 || offset < 0) {
@@ -252,7 +254,6 @@ class _WebCtl {
   /// `web history-clear --range <…> | --id <…> --yes`：历史页「清除历史」/ 多选删除
   /// 的同一组 store 方法。删掉的历史找不回来。
   Future<Object?> clearHistory(CtlCall call) async {
-    _requireWeb();
     final String? rangeName = call.optString('range');
     final List<String> rawIds = call.stringList('ids');
     if ((rangeName == null) == rawIds.isEmpty) {
@@ -324,7 +325,6 @@ class _WebCtl {
 
   /// `web bookmarks [--folder <id>] [--all]`：书签页同一份数据（文件夹与书签混排）。
   Future<Object?> bookmarks(CtlCall call) async {
-    _requireWeb();
     if (call.optBool('recursive') == true) {
       return <String, Object?>{'bookmarks': await _tree(null)};
     }
@@ -343,7 +343,6 @@ class _WebCtl {
   /// `web bookmark-add <网址> [--title] [--folder]` / `web folder-add <名称>`：书签页
   /// 「新建文件夹」与浏览页「加书签」的 `addFolder` / `addBookmark`（排到目标目录末尾）。
   Future<Object?> addBookmark(CtlCall call) async {
-    _requireWeb();
     final String type = call.optString('type') ?? 'bookmark';
     if (type != 'bookmark' && type != 'folder') {
       throw CtlFailure.badRequest('type 只能是 bookmark / folder，收到「$type」');
@@ -370,7 +369,6 @@ class _WebCtl {
   /// `web bookmark-edit <id> [--title] [--url] [--folder|--root] [--index]`：书签页「编辑」
   /// 「移动到」「上移 / 下移」背后的 `updateBookmark`（只改给了的字段）。
   Future<Object?> updateBookmark(CtlCall call) async {
-    _requireWeb();
     final int id = _idParam(call);
     final Map<String, Object?>? current = await _find(id);
     if (current == null) throw CtlFailure.notFound('没有书签 $id');
@@ -422,7 +420,6 @@ class _WebCtl {
   /// `web bookmark-rm <id>`：书签页「删除」的 `deleteBookmark`（文件夹连同其下全部内容；
   /// 非空文件夹与页面一样要先确认）。
   Future<Object?> deleteBookmark(CtlCall call) async {
-    _requireWeb();
     final int id = _idParam(call);
     final Map<String, Object?>? current = await _find(id);
     if (current == null) throw CtlFailure.notFound('没有书签 $id');

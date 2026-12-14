@@ -60,6 +60,7 @@ function loadPanel(initialState) {
     requestAnimationFrame() {}, performance: { now: () => 0 },
     navigator: { language: 'zh-CN' }, URL, console,
   };
+  context.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.runInNewContext(source, context, { filename: 'side-panel.js' });
   return {
     scrolls,

@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
 
 // TODO-708 P2: 悬浮字幕「圆角半径」+「宽度」自定义，镜像现成透明度偏好链路。守卫：
@@ -156,7 +156,7 @@ void main() {
   group('source guards: 两个样式构造点都喂入圆角/宽度偏好', () {
     test('app 级 + reader 级样式都读圆角/宽度偏好', () {
       final String appModel = File(
-        'lib/src/models/app_model.dart',
+        'lib/src/models/audiobook_session_host.dart',
       ).readAsStringSync();
       final String reader = readReaderPageSource();
 

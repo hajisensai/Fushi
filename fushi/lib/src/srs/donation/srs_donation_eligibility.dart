@@ -4,17 +4,18 @@
 ///   ≥ [kSrsDonationMinDays] 天；
 /// - 「以后再说」：[kSrsDonationSnooze]（30 天）内不再出现；「不再提示」：横幅永不出现
 ///   （复习页「⋯」里的捐赠入口照常可用）；
-/// - 已捐过：复习数比上次捐赠多 ≥ max(1000, 上次的 50%) 且距上次 ≥ 30 天时，横幅改为「更新捐赠」。
+/// - 已捐过：复习数比上次捐赠多 ≥ max(1000, 上次的 50%) 且距上次 ≥ 30 天时，横幅改为「更新捐赠」；
+/// - 服务端记着的是旧格式（2026-12 前的 .apkg，带词头 / 读音）：提示一次「已改成不含内容的新格式」
+///   （[SrsDonationPromptKind.reformat]），不受「以后再说」/「不再提示」与复习量门槛影响。
 ///
 /// 判据是纯函数 [srsDonationPromptOf]，偏好读写收在 [SrsDonationPrefs]；两者都不碰平台
 /// （平台门是 `store_compliance.dart` 的 `srsDonationAvailable`，由调用方传进 `available`）。
 ///
 /// 「捐没捐过、捐了多少、什么时候」只认服务端（[SrsDonationRecord]，来自 GET / PUT 的同一形状响应），
 /// 本机偏好不存镜像：捐赠身份按 profile 算、跨设备共享，镜像在别的设备上必然缺失（电脑上捐了、
-/// 手机上照样弹「了解并捐赠」）。偏好只留本机的横幅选择与预览选项。
+/// 手机上照样弹「了解并捐赠」）。偏好只留本机的横幅选择。
 library;
 
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:fushi_engine/foundation/pref_store.dart';
@@ -42,14 +43,18 @@ const String kSrsDonationNeverPrefKey = 'srs_donation_never';
 /// int（毫秒时间戳，0 = 没有）：「以后再说」到期时刻。
 const String kSrsDonationSnoozeUntilPrefKey = 'srs_donation_snooze_until';
 
-/// String（JSON 字符串数组，笔记 id）：用户在预览里排除的单词。
-const String kSrsDonationExcludedPrefKey = 'srs_donation_excluded';
+/// bool：旧格式捐赠的「已改成新格式」提示已处理过（提示过一次，或已确认服务端上不是旧格式）。
+const String kSrsDonationReformatPromptedPrefKey =
+    'srs_donation_reformat_prompted';
 
-/// bool（默认 true）：「包含我学的单词」（词头 + 读音）。
-const String kSrsDonationIncludeWordsPrefKey = 'srs_donation_include_words';
-
-/// 服务端记着的一份捐赠（GET / PUT 成功响应）：包里的复习条数、卡片数与上传时刻。
-typedef SrsDonationRecord = ({int reviews, int cards, DateTime updatedAt});
+/// 服务端记着的一份捐赠（GET / PUT 成功响应）：文件里的复习条数、卡片数、上传时刻，以及它是不是
+/// 旧格式（[legacyFormat]：2026-12 前上传的 .apkg，带词头 / 读音；新格式 .revlog 只有复习记录）。
+typedef SrsDonationRecord = ({
+  int reviews,
+  int cards,
+  DateTime updatedAt,
+  bool legacyFormat,
+});
 
 /// 横幅形态。
 enum SrsDonationPromptKind {
@@ -58,6 +63,9 @@ enum SrsDonationPromptKind {
 
   /// 捐过、又攒了足够多的新复习：「更新捐赠」。
   update,
+
+  /// 服务端上是旧格式（带单词）的捐赠：「已改成不含内容的新格式，更新捐赠」，只提示一次。
+  reformat,
 }
 
 /// 捐赠相关偏好的快照。
@@ -65,14 +73,14 @@ class SrsDonationPrefsState {
   const SrsDonationPrefsState({
     this.never = false,
     this.snoozeUntil,
-    this.excludedNoteIds = const <String>{},
-    this.includeWords = true,
+    this.reformatPrompted = false,
   });
 
   final bool never;
   final DateTime? snoozeUntil;
-  final Set<String> excludedNoteIds;
-  final bool includeWords;
+
+  /// 见 [kSrsDonationReformatPromptedPrefKey]。
+  final bool reformatPrompted;
 }
 
 /// 已捐过时再次提示所需的新增复习数：max(1000, 上次的 50%)。
@@ -96,6 +104,20 @@ bool srsDonationPromptGateOpen({
       daysSinceFirstReview >= kSrsDonationMinDays;
 }
 
+/// 要不要为「旧格式提示」去问服务端：平台可用、这条提示还没处理过，且复习量过了首次门槛（捐过的人当时
+/// 必然过过）。与 [srsDonationPromptGateOpen] 取或：「不再提示」/「以后再说」挡不住它。
+bool srsDonationReformatGateOpen({
+  required bool available,
+  required int totalReviews,
+  required int? daysSinceFirstReview,
+  required SrsDonationPrefsState prefs,
+}) =>
+    available &&
+    !prefs.reformatPrompted &&
+    totalReviews >= kSrsDonationMinReviews &&
+    daysSinceFirstReview != null &&
+    daysSinceFirstReview >= kSrsDonationMinDays;
+
 /// 首页该不该出捐赠横幅、出哪一种；null = 不出。
 ///
 /// [totalReviews] 是当前 profile 全部历史的评分复习次数，[daysSinceFirstReview] 是最早一次
@@ -109,6 +131,16 @@ SrsDonationPromptKind? srsDonationPromptOf({
   required SrsDonationRecord? donation,
   required DateTime now,
 }) {
+  if (donation != null &&
+      donation.legacyFormat &&
+      srsDonationReformatGateOpen(
+        available: available,
+        totalReviews: totalReviews,
+        daysSinceFirstReview: daysSinceFirstReview,
+        prefs: prefs,
+      )) {
+    return SrsDonationPromptKind.reformat;
+  }
   final bool gate = srsDonationPromptGateOpen(
     available: available,
     totalReviews: totalReviews,
@@ -141,12 +173,12 @@ class SrsDonationPrefs {
       snoozeUntil: _time(
         _prefs.getPref(kSrsDonationSnoozeUntilPrefKey, defaultValue: 0),
       ),
-      excludedNoteIds: srsDonationDecodeExcluded(
-        _prefs.getPref(kSrsDonationExcludedPrefKey, defaultValue: ''),
-      ),
-      includeWords:
-          _prefs.getPref(kSrsDonationIncludeWordsPrefKey, defaultValue: true) !=
-          false,
+      reformatPrompted:
+          _prefs.getPref(
+            kSrsDonationReformatPromptedPrefKey,
+            defaultValue: false,
+          ) ==
+          true,
     );
   }
 
@@ -159,34 +191,11 @@ class SrsDonationPrefs {
   /// 「不再提示」。
   Future<void> never() => _prefs.setPref(kSrsDonationNeverPrefKey, true);
 
-  Future<void> setIncludeWords(bool value) =>
-      _prefs.setPref(kSrsDonationIncludeWordsPrefKey, value);
-
-  Future<void> setExcluded(Set<String> noteIds) => _prefs.setPref(
-    kSrsDonationExcludedPrefKey,
-    jsonEncode((noteIds.toList()..sort())),
-  );
+  /// 「旧格式提示」处理过了（用户点过提示上的按钮，或服务端上已不是旧格式）。
+  Future<void> markReformatPrompted() =>
+      _prefs.setPref(kSrsDonationReformatPromptedPrefKey, true);
 
   /// 上传成功：清掉「以后再说」（捐赠记录本身在服务端）。
   Future<void> clearSnooze() =>
       _prefs.setPref(kSrsDonationSnoozeUntilPrefKey, 0);
-
-  /// 撤回成功：清掉排除集合（「不再提示」保留，那是用户对横幅的选择）。
-  Future<void> clearExcluded() =>
-      _prefs.setPref(kSrsDonationExcludedPrefKey, '');
-}
-
-/// 排除集合的解码：空串 / 坏值一律当空集合。
-Set<String> srsDonationDecodeExcluded(Object? raw) {
-  if (raw is! String || raw.isEmpty) return const <String>{};
-  try {
-    final Object? decoded = jsonDecode(raw);
-    if (decoded is! List) return const <String>{};
-    return <String>{
-      for (final Object? e in decoded)
-        if (e is String) e,
-    };
-  } on FormatException {
-    return const <String>{};
-  }
 }

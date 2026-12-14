@@ -10,6 +10,7 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_ffi_view/native_library.dart';
 import 'package:fushi_srs/src/algorithm.dart';
 import 'package:fushi_srs/src/ffi/ffi_fsrs_engine.dart';
 import 'package:fushi_srs/src/ffi/fushi_fsrs_library.dart';
@@ -92,25 +93,25 @@ Future<List<double>> _computeInIsolate({
 }
 
 void main() {
-  test('点名的库加载不了 => 抛 FushiFsrsUnavailableError，带库名与那条路径', () {
+  test('点名的库加载不了 => 抛 NativeLibraryUnavailableError，带库名与那条路径', () {
     final String bogus =
         '${Directory.systemTemp.path}'
         '${Platform.pathSeparator}no_such_dir_fushi_fsrs'
-        '${Platform.pathSeparator}${FushiFsrs.defaultLibraryName()}';
+        '${Platform.pathSeparator}${kFushiFsrsSpec.fileName!}';
     final Matcher missing = throwsA(
-      isA<FushiFsrsUnavailableError>()
+      isA<NativeLibraryUnavailableError>()
           .having(
-            (FushiFsrsUnavailableError e) => e.message,
-            'message',
-            contains(FushiFsrs.defaultLibraryName()),
+            (NativeLibraryUnavailableError e) => e.library,
+            'library',
+            'fushi_fsrs',
           )
           .having(
-            (FushiFsrsUnavailableError e) => e.attempts,
+            (NativeLibraryUnavailableError e) => e.attempts,
             'attempts',
             <String>['$bogus: not found'],
           )
           .having(
-            (FushiFsrsUnavailableError e) => '$e',
+            (NativeLibraryUnavailableError e) => '$e',
             'toString',
             allOf(contains(bogus), contains(kFushiFsrsLibEnv)),
           ),
@@ -122,14 +123,14 @@ void main() {
     // 指向一个存在但不是动态库的文件：点名的就是它，打不开同样报错，不换别的副本。
     final File notALib = File(
       '${Directory.systemTemp.createTempSync('fushi_fsrs_bad').path}'
-      '${Platform.pathSeparator}${FushiFsrs.defaultLibraryName()}',
+      '${Platform.pathSeparator}${kFushiFsrsSpec.fileName!}',
     )..writeAsStringSync('not a library');
     addTearDown(() => notALib.parent.deleteSync(recursive: true));
     expect(
       () => FushiFsrs.load(libraryPath: notALib.path),
       throwsA(
-        isA<FushiFsrsUnavailableError>().having(
-          (FushiFsrsUnavailableError e) => e.attempts.single,
+        isA<NativeLibraryUnavailableError>().having(
+          (NativeLibraryUnavailableError e) => e.attempts.single,
           'attempt',
           startsWith('${notALib.path}: cannot open'),
         ),
@@ -137,28 +138,11 @@ void main() {
     );
   });
 
-  test('candidate order: explicit, env, exe dir, bin/../lib, bare name', () {
-    final String sep = Platform.pathSeparator;
-    final String exe = '${sep}opt${sep}fushi${sep}bin${sep}fushi_server';
-    final List<String> candidates = FushiFsrs.libraryCandidates(
-      libraryPath: '${sep}explicit$sep${FushiFsrs.defaultLibraryName()}',
-      environment: <String, String>{kFushiFsrsLibEnv: '${sep}from_env'},
-      executablePath: exe,
-    );
-    final String name = FushiFsrs.defaultLibraryName();
-    expect(candidates, hasLength(5));
-    expect(candidates[0], endsWith('explicit$sep$name'));
-    expect(candidates[1], '${sep}from_env');
-    expect(candidates[2], endsWith('bin$sep$name'));
-    expect(candidates[3], endsWith('lib$sep$name'));
-    expect(candidates[4], name);
-  });
-
   test(
     'test hosts find the repository prebuilt; shipped executables do not',
     () {
       final String sep = Platform.pathSeparator;
-      final String name = FushiFsrs.defaultLibraryName();
+      final String name = kFushiFsrsSpec.fileName!;
       final String platformDir = Platform.isWindows
           ? 'windows-x64'
           : Platform.isMacOS
@@ -175,7 +159,8 @@ void main() {
       final Directory cwd = Directory('${repo.path}${sep}fushi${sep}test')
         ..createSync(recursive: true);
 
-      final List<String> asTest = FushiFsrs.libraryCandidates(
+      final List<String> asTest = NativeLibraryLoader.candidates(
+        kFushiFsrsSpec,
         environment: const <String, String>{},
         executablePath: '${sep}sdk${sep}bin${sep}dart',
         currentDirectory: cwd.path,
@@ -191,21 +176,26 @@ void main() {
       File('${worktree.path}$sep.git').writeAsStringSync('gitdir: x');
       final Directory wtCwd = Directory('${worktree.path}${sep}fushi${sep}test')
         ..createSync(recursive: true);
-      final List<String> inWorktree = FushiFsrs.libraryCandidates(
+      final List<String> inWorktree = NativeLibraryLoader.candidates(
+        kFushiFsrsSpec,
         environment: const <String, String>{},
         executablePath: '${sep}sdk${sep}bin${sep}dart',
         currentDirectory: wtCwd.path,
       );
       expect(inWorktree, isNot(contains(lib.path)));
 
-      final List<String> asApp = FushiFsrs.libraryCandidates(
+      final List<String> asApp = NativeLibraryLoader.candidates(
+        kFushiFsrsSpec,
         environment: const <String, String>{},
         executablePath: '${sep}opt${sep}fushi${sep}bin${sep}fushi_server',
         currentDirectory: cwd.path,
       );
       expect(asApp, isNot(contains(lib.path)));
-      expect(FushiFsrs.isTestHost(r'C:\sdk\bin\flutter_tester.exe'), isTrue);
-      expect(FushiFsrs.isTestHost(r'C:\app\fushi.exe'), isFalse);
+      expect(
+        NativeLibraryLoader.isTestHost(r'C:\sdk\bin\flutter_tester.exe'),
+        isTrue,
+      );
+      expect(NativeLibraryLoader.isTestHost(r'C:\app\fushi.exe'), isFalse);
     },
   );
 
@@ -213,7 +203,7 @@ void main() {
   // 没有它——它不随包，发布构建就算跑在一个摆着这份库的仓库里也不加载。
   group('the id_audit variant is a debug-build-only candidate', () {
     final String sep = Platform.pathSeparator;
-    final String name = FushiFsrs.defaultLibraryName();
+    final String name = kFushiFsrsSpec.fileName!;
     final String platformDir = Platform.isWindows
         ? 'windows-x64'
         : Platform.isMacOS
@@ -239,11 +229,12 @@ void main() {
     });
 
     test('this test process is a debug build', () {
-      expect(FushiFsrs.isDebugBuild, isTrue);
+      expect(NativeLibraryLoader.isDebugBuild, isTrue);
     });
 
     test('test hosts: the variant comes before the plain prebuilt', () {
-      final List<String> c = FushiFsrs.libraryCandidates(
+      final List<String> c = NativeLibraryLoader.candidates(
+        kFushiFsrsSpec,
         environment: const <String, String>{},
         executablePath: '${sep}sdk${sep}bin${sep}dart',
         currentDirectory: cwd.path,
@@ -257,17 +248,16 @@ void main() {
       expect(FushiFsrs.isIdAuditVariantPath(null), isFalse);
     });
 
-    test('an explicit path and FUSHI_FSRS_LIB still win', () {
-      final List<String> c = FushiFsrs.libraryCandidates(
-        libraryPath: '${sep}explicit$sep$name',
+    test('FUSHI_FSRS_LIB still wins', () {
+      final List<String> c = NativeLibraryLoader.candidates(
+        kFushiFsrsSpec,
         environment: <String, String>{kFushiFsrsLibEnv: '${sep}from_env'},
         executablePath: '${sep}sdk${sep}bin${sep}dart',
         currentDirectory: cwd.path,
         debugBuild: true,
       );
-      expect(c[0], endsWith('explicit$sep$name'));
-      expect(c[1], '${sep}from_env');
-      expect(c[2], audited.path);
+      expect(c[0], '${sep}from_env');
+      expect(c[1], audited.path);
     });
 
     test('a debug app finds it from its build tree, not from the cwd', () {
@@ -282,7 +272,8 @@ void main() {
       ]) {
         final String exePath = '${repo.path}$sep$exe';
         Directory(File(exePath).parent.path).createSync(recursive: true);
-        final List<String> c = FushiFsrs.libraryCandidates(
+        final List<String> c = NativeLibraryLoader.candidates(
+          kFushiFsrsSpec,
           environment: const <String, String>{},
           executablePath: exePath,
           currentDirectory: Directory.systemTemp.path,
@@ -304,7 +295,8 @@ void main() {
         exePath,
         '${sep}sdk${sep}bin${sep}dart',
       ]) {
-        final List<String> c = FushiFsrs.libraryCandidates(
+        final List<String> c = NativeLibraryLoader.candidates(
+          kFushiFsrsSpec,
           environment: const <String, String>{},
           executablePath: exe,
           currentDirectory: cwd.path,
@@ -317,7 +309,8 @@ void main() {
 
     test('FUSHI_FSRS_ID_AUDIT=0 turns it off; other values do not', () {
       List<String> candidates(Map<String, String> env) =>
-          FushiFsrs.libraryCandidates(
+          NativeLibraryLoader.candidates(
+            kFushiFsrsSpec,
             environment: env,
             executablePath: '${sep}sdk${sep}bin${sep}dart',
             currentDirectory: cwd.path,
@@ -335,7 +328,8 @@ void main() {
 
     test('no variant on disk: the candidates are the ones from before', () {
       audited.deleteSync();
-      final List<String> c = FushiFsrs.libraryCandidates(
+      final List<String> c = NativeLibraryLoader.candidates(
+        kFushiFsrsSpec,
         environment: const <String, String>{},
         executablePath: '${sep}sdk${sep}bin${sep}dart',
         currentDirectory: cwd.path,
@@ -352,7 +346,8 @@ void main() {
       File('${worktree.path}$sep.git').writeAsStringSync('gitdir: x');
       final Directory wtCwd = Directory('${worktree.path}${sep}fushi${sep}test')
         ..createSync(recursive: true);
-      final List<String> c = FushiFsrs.libraryCandidates(
+      final List<String> c = NativeLibraryLoader.candidates(
+        kFushiFsrsSpec,
         environment: const <String, String>{},
         executablePath: '${sep}sdk${sep}bin${sep}dart',
         currentDirectory: wtCwd.path,

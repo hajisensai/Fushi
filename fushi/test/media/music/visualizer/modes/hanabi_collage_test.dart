@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/media/music/lyrics/visualizer/modes/hanabi/**
+
 import 'dart:io';
 import 'dart:ui' as ui;
 

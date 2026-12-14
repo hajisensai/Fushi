@@ -39,7 +39,7 @@ final AsrCuePostLibrary _cuePostLibrary = AsrCuePostLibrary.fromDynamicLibrary(
 ///   有合并时返回新列表：没并的 cue 仍是原对象（就地改），并成的一条是新对象（书 / 章 / 句号 /
 ///   片段 id 取首条，文本与 token 首尾相接），匹配区间取首条起点、末条终点、分数取最低。
 ///
-/// 原生库不可用抛 `FushiComputeUnavailableError` / `AsrCuePostUnavailableError`（硬依赖）。
+/// 原生库不可用抛 `NativeLibraryUnavailableError` / `AsrCuePostUnavailableError`（硬依赖）。
 TranscribedCuePostResult postProcessTranscribedCues({
   required List<AudioCue> cues,
   required MatchResult result,

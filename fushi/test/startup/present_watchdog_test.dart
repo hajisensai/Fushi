@@ -89,40 +89,6 @@ void main() {
     );
     tearDown(() => tmp.deleteSync(recursive: true));
 
-    test('resolveFile 仅 Windows + 有 LOCALAPPDATA 才返回', () {
-      expect(
-        PresentStallLog.resolveFile(
-          'Fushi\\x.log',
-          isWindows: false,
-          localAppData: 'C:\\x',
-        ),
-        isNull,
-      );
-      expect(
-        PresentStallLog.resolveFile(
-          'Fushi\\x.log',
-          isWindows: true,
-          localAppData: null,
-        ),
-        isNull,
-      );
-      expect(
-        PresentStallLog.resolveFile(
-          'Fushi\\x.log',
-          isWindows: true,
-          localAppData: '',
-        ),
-        isNull,
-      );
-      final File? f = PresentStallLog.resolveFile(
-        'Fushi\\x.log',
-        isWindows: true,
-        localAppData: 'C:\\ad',
-      );
-      expect(f, isNotNull);
-      expect(f!.path, 'C:\\ad\\Fushi\\x.log');
-    });
-
     test('appendStall 写入一行含时间戳/秒数/BUG 号', () {
       final File f = File('${tmp.path}/present_stall.log');
       PresentStallLog.appendStall(
@@ -152,13 +118,6 @@ void main() {
         f.readAsLinesSync().where((String l) => l.trim().isNotEmpty).length,
         2,
       );
-    });
-
-    test('readAndClear 读出并清空', () {
-      final File f = File('${tmp.path}/present_stall.log')
-        ..writeAsStringSync('line1\n');
-      expect(PresentStallLog.readAndClear(f), 'line1');
-      expect(PresentStallLog.readAndClear(f), isNull);
     });
 
     test('claimRestart 首次 true 写 marker，二次 false 防循环', () {

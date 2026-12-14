@@ -64,6 +64,8 @@ class SearchDictionaryEnhancement extends Enhancement {
       }
     }
 
-    appModel.openPopupDictionaryLookup(searchTerm: searchTerm);
+    ref
+        .read(popupDictionaryEntryProvider)
+        .openPopupDictionaryLookup(searchTerm: searchTerm);
   }
 }

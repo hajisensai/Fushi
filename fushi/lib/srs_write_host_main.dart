@@ -11,6 +11,7 @@ import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
 import 'package:fushi/src/srs/srs_write_relay.dart';
 import 'package:fushi/src/srs/srs_write_relay_channel.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// Android 主进程里的无界面复习写入执行引擎（BUG-5542，拍板 D10「弹窗里的制卡转交主进程」）。
 ///
@@ -20,6 +21,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// 收到 `release`——做完手上的请求、关库，由原生销毁。同一进程里同一时刻只有一个 Primary。
 @pragma('vm:entry-point')
 void srsWriteHostMain() {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.srsWriteHost);
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();

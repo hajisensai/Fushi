@@ -20,7 +20,7 @@ void main() {
   ).readAsStringSync();
   // BUG-2434：弹窗覆盖主题的决策已抽成纯函数，断言面跟着搬到这里。
   final String popupTheme = File(
-    'lib/src/pages/implementations/dictionary_popup_theme.dart',
+    'lib/src/utils/adaptive/dictionary_popup_theme.dart',
   ).readAsStringSync();
 
   test('词典弹窗：配色即 app ColorScheme，不 fromSeed(纸色)、不叠纸色梯度', () {
@@ -88,32 +88,30 @@ void main() {
     // 只在歌词模式下喂封面 scheme；普通阅读传 null，弹窗颜色不变。
     expect(
       body.contains(
-        'lyricsCoverScheme: _lyricsMode ? _lyricsThemeHost?.coverScheme : null',
+        'lyricsCoverScheme: _lyrics.mode ? _lyrics.themeHost?.coverScheme : null',
       ),
       isTrue,
     );
     // 封面取色异步到达 / 覆盖层撤下时宿主发布新主题，弹窗主题跟着重算。
+    // 换宿主时经同一槽位重挂（BUG-5604：退场 / 成了孤儿都会摘掉）。
     expect(
-      page.contains(
-        'themeHost?.themeChanges.addListener(_onLyricsThemeHostChanged)',
-      ),
+      RegExp(
+        r'listenTo\(\s*themeHost\?\.themeChanges,\s*_onLyricsThemeHostChanged,',
+      ).hasMatch(page),
       isTrue,
     );
-    expect(
-      page.contains(
-        '_lyricsThemeHost?.themeChanges.removeListener(_onLyricsThemeHostChanged)',
-      ),
-      isTrue,
-    );
+    // 摘旧宿主不再手写 removeListener：同一槽位重挂即先摘旧的，dispose / 孤儿由
+    // StateResourceScope 收尾。
+    expect(page.contains('slot: #lyricsThemeHost'), isTrue);
     // Apple 歌词页恒深色档：弹窗经 lyricsMode 走同一配方。
-    expect(body.contains('lyricsMode: _lyricsMode,'), isTrue);
+    expect(body.contains('lyricsMode: _lyrics.mode,'), isTrue);
     // 进入歌词模式当场重算（app 已是深色时宿主主题不变、不会发通知）。
     // 判据是「同一段同步代码里、任何 await 之前」：中间允许正文 WebView 换了
     // 一个的通知（[notifyPopupBodyWebViewChanged]，查词弹窗静态层闸门要求它紧跟
-    // _lyricsMode 翻转，见 popup_body_static_layer_wiring_guard_test.dart）。
+    // _lyrics.mode 翻转，见 popup_body_static_layer_wiring_guard_test.dart）。
     expect(
       RegExp(
-        r'_rebuild\(\(\) => _lyricsMode = true\);\s*'
+        r'_rebuild\(_lyrics\.enter\);\s*'
         r'(notifyPopupBodyWebViewChanged\(\);\s*)?(//[^\n]*\n\s*)*'
         r'_syncDictionaryTheme\(\);',
       ).hasMatch(lyrics),
@@ -122,7 +120,7 @@ void main() {
     // 退出歌词模式当场恢复阅读器原覆盖值。
     expect(
       RegExp(
-        r'_rebuild\(\(\) => _lyricsMode = false\);\s*'
+        r'_rebuild\(_lyrics\.leave\);\s*'
         r'(notifyPopupBodyWebViewChanged\(\);\s*)?(//[^\n]*\n\s*)*'
         r'_syncDictionaryTheme\(\);',
       ).hasMatch(lyrics),

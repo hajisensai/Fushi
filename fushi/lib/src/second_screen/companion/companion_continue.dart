@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -16,6 +16,8 @@ import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 import 'package:fushi/src/platform/widget_links.dart';
 import 'package:fushi/src/second_screen/companion/companion_covers.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 // The home dashboard's "continue" candidates in the main engine, shared by the
 // daily summary (one Continue entry, `companion_main_services.dart`) and the
@@ -82,7 +84,7 @@ Future<List<CompanionContinueCandidate>> collectCompanionContinueCandidates(
 /// `onSourceExit`), several awaits after the top context already went back to
 /// "none" and the summary was collected, so the summary showed the progress
 /// from before the reading session. Collections are triggered by the
-/// database's own change stream (`watchDashboardDataChanges`), so the data
+/// database's own change stream (`watchHomeDataChanges`), so the data
 /// they read must come from the same place.
 Future<List<CompanionContinueCandidate>> _bookCandidates(
   AppModel appModel,
@@ -98,10 +100,8 @@ Future<List<CompanionContinueCandidate>> _bookCandidates(
           when key == null || !lockVisibility.hidesBook(key))
         item,
   ];
-  final Map<String, int> lastReadByUid = <String, int>{
-    for (final ReaderPositionRow r in await db.getAllReaderPositions())
-      r.bookUid: r.updatedAt,
-  };
+  // 与书架「最近阅读」同一来源（漫画的进度只在章状态上，设计 §3.9）。
+  final Map<String, int> lastReadByUid = await db.getBookLastReadAt();
   final Map<String, String> uidByKey = <String, String>{
     for (final EpubBookMeta r in await db.getEpubBookMetas())
       if (r.uid.isNotEmpty) r.bookKey: r.uid,
@@ -152,7 +152,7 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
 ) async {
   final MediaVisibility lockVisibility = await MediaVisibility.load(db);
   final List<VideoBookRow> videos = <VideoBookRow>[
-    for (final VideoBookRow v in await VideoBookRepository(db).listForShelf())
+    for (final VideoBookRow v in await VideoLibraryProjection.of(db).rows())
       if (!lockVisibility.hidesVideo(v.bookUid)) v,
   ];
   final List<VideoBookRow> watching = <VideoBookRow>[
@@ -167,9 +167,11 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
       watchAt[w.mediaKey] = w.lastActiveMs;
     }
   }
-  final Map<String, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
-    <String>[for (final VideoBookRow v in watching) v.videoPath],
-  );
+  final Map<String, VideoFileSpecRow> specs =
+      await videoFileSpecsByLocalPath(db, <String>[
+        for (final VideoBookRow v in watching)
+          rootRegistry.localPathOrEmpty(v.videoPath),
+      ]);
   return <CompanionContinueCandidate>[
     for (final VideoBookRow v in watching)
       CompanionContinueCandidate(
@@ -179,7 +181,8 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
           progress: dashboardVideoContinueProgress(
             completed: false,
             positionMs: v.lastPositionMs,
-            durationMs: specs[v.videoPath]?.durationMs,
+            durationMs:
+                specs[rootRegistry.localPathOrEmpty(v.videoPath)]?.durationMs,
             currentEpisode: v.currentEpisode,
             playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
           ).fraction,
@@ -193,7 +196,7 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
         resolveCover: () async =>
             await dashboardVideoCoverPath(
               collectionCovers: const <String?>[],
-              ownCover: v.coverPath,
+              ownCover: rootRegistry.tryResolveNullable(v.coverPath),
               exists: (String path) => File(path).exists(),
             ) ??
             '',

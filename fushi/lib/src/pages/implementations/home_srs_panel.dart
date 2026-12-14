@@ -20,6 +20,7 @@ import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show formatStatTime;
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
+import 'package:fushi/src/srs/srs_due_eta.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiSkeleton, FushiSkeletonShimmer;
@@ -55,6 +56,14 @@ final FutureProvider<SrsTodayReviewSummary?> srsTodayReviewSummaryProvider =
       final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
       return store?.todayReviewSummary();
     });
+
+/// 首页用的每卡期望用时（[srsDueCostProvider]，「做完还要多久」）：与 [homeSrsDeckListProvider] 同一条订阅规则。
+final Provider<AsyncValue<SrsDueCosts?>> homeSrsDueCostProvider =
+    Provider<AsyncValue<SrsDueCosts?>>(
+      (Ref ref) => ref.watch(homeSrsLiveProvider)
+          ? ref.watch(srsDueCostProvider)
+          : ref.read(srsDueCostProvider),
+    );
 
 /// 首页用的「今日」复习汇总：与 [homeSrsDeckListProvider] 同一条订阅规则（首页看不见时不订阅、不重算）。
 final Provider<AsyncValue<SrsTodayReviewSummary?>> homeSrsTodayReviewsProvider =
@@ -103,7 +112,9 @@ bool homeSrsAutoDefault({
 /// 挖词目标是复习时不读卡数。只在首页布局要现算迁移时订阅。
 final Provider<bool> homeSrsAutoDefaultProvider = Provider<bool>((Ref ref) {
   if (!ref.watch(srsModuleEnabledProvider)) return false;
-  final bool miningToReview = ref.watch(srsMiningToReviewProvider);
+  final bool miningToReview = ref
+      .watch(miningDestinationProvider)
+      .reviewsInFushi;
   if (miningToReview) return true;
   return homeSrsAutoDefault(
     miningToReview: false,
@@ -151,6 +162,7 @@ class HomeSrsPanel extends ConsumerWidget {
     final SrsTodayReviewSummary? today = ref
         .watch(homeSrsTodayReviewsProvider)
         .valueOrNull;
+    final SrsDueCosts? cost = ref.watch(homeSrsDueCostProvider).valueOrNull;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
         final bool dense = homeWidgetIsDense(c.maxHeight);
@@ -167,6 +179,7 @@ class HomeSrsPanel extends ConsumerWidget {
             data: data,
             target: target,
             today: today,
+            cost: cost,
             wide: homeWidgetIsWide(c.maxWidth),
             dense: dense,
             onStartReview: onStartReview,
@@ -182,6 +195,7 @@ class _HomeSrsBody extends StatelessWidget {
     required this.data,
     required this.target,
     required this.today,
+    required this.cost,
     required this.wide,
     required this.dense,
     required this.onStartReview,
@@ -190,6 +204,9 @@ class _HomeSrsBody extends StatelessWidget {
   final SrsDeckListData? data;
   final SrsDeckSummary? target;
   final SrsTodayReviewSummary? today;
+
+  /// 每卡期望用时（整体 + 每个顶层牌组）；null = 还没读到 / 没有复习库，不画「做完还要多久」。
+  final SrsDueCosts? cost;
 
   /// 宽格（有横向余量放计数与按钮）。
   final bool wide;
@@ -239,15 +256,39 @@ class _HomeSrsBody extends StatelessWidget {
     } else {
       final int remaining = d.todayNew + d.todayLearn + d.todayReview;
       final String counted = t.srs_home_deck_cards(n: remaining);
+      final SrsDueCosts? c = cost;
+      // RWKV 还没给出到期数（rwkvPending）时复习数不全，估出来的用时会偏少：不估算。
+      final ({String short, String long})? etaText =
+          c == null || remaining == 0 || d.rwkvPending
+          ? null
+          // 每个顶层牌组的计数乘它自己的每卡用时（慢牌组与快牌组分开），和就是 [remaining] 张的用时。
+          : formatSrsDueEta(c.etaFor(d.decks));
+      final Widget? eta = etaText == null
+          ? null
+          : _HomeSrsEta(
+              text: t.srs_due_eta_to_finish(eta: etaText.long),
+              style: caption,
+              color: style.muted,
+            );
+      final String? unit = homePosterUnitOf(counted, '$remaining');
       final Widget figure = Semantics(
         key: const ValueKey<String>('home-srs-panel-remaining'),
         label: counted,
         excludeSemantics: true,
-        child: HomeWidgetFigure(
-          value: '$remaining',
-          unit: homePosterUnitOf(counted, '$remaining'),
-        ),
+        child: HomeWidgetFigure(value: '$remaining', unit: unit),
       );
+      // 窄格放不下「做完还要多久」那一行时，把短写法并进大字后的单位（「张 · 12分」），不整个丢掉。
+      final Widget? figureWithEta = etaText == null
+          ? null
+          : Semantics(
+              key: const ValueKey<String>('home-srs-panel-remaining'),
+              label: '$counted, ${t.srs_due_eta_to_finish(eta: etaText.long)}',
+              excludeSemantics: true,
+              child: HomeWidgetFigure(
+                value: '$remaining',
+                unit: <String>[?unit, etaText.short].join(' · '),
+              ),
+            );
       final SrsDeckSummary? go = target;
       final Widget? start = go == null || dense
           ? null
@@ -273,11 +314,23 @@ class _HomeSrsBody extends StatelessWidget {
           key: const ValueKey<String>('counts'),
           builder: (BuildContext context, BoxConstraints c) {
             final bool fits = c.maxHeight >= buttonHeight * 2;
+            // 「做完还要多久」排在按钮之后：按钮之外还剩一行说明文字的高度才挂。
+            final double etaHeight = MediaQuery.textScalerOf(
+              context,
+            ).scale((caption.fontSize ?? 12) * (caption.height ?? 1.34));
+            final bool etaFits =
+                c.maxHeight >=
+                buttonHeight * (start == null ? 1 : 2) + etaHeight;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
-                Flexible(child: figure),
+                Flexible(
+                  child: etaFits || figureWithEta == null
+                      ? figure
+                      : figureWithEta,
+                ),
+                if (etaFits) ?eta,
                 if (fits) ?start,
               ],
             );
@@ -298,7 +351,14 @@ class _HomeSrsBody extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   spacing: 8,
                   children: <Widget>[
-                    figure,
+                    if (eta == null)
+                      figure
+                    else
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[figure, eta],
+                      ),
                     SrsCountTriple(
                       key: const ValueKey<String>('home-srs-panel-counts'),
                       newCount: d.todayNew,
@@ -358,6 +418,42 @@ class _HomeSrsBody extends StatelessWidget {
                   ),
           ),
       ],
+    );
+  }
+}
+
+/// 「约 12 分钟可做完」一行：小钟 + 说明文字（内容层，与设计系统无关）。一段 [Text.rich]、不用弹性子项：宽格里它在
+/// [FittedBox] 的不限宽行里，窄格里在定宽列里，两处都按一行省略。
+class _HomeSrsEta extends StatelessWidget {
+  const _HomeSrsEta({
+    required this.text,
+    required this.style,
+    required this.color,
+  });
+
+  final String text;
+  final TextStyle style;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text.rich(
+      key: const ValueKey<String>('home-srs-panel-eta'),
+      TextSpan(
+        children: <InlineSpan>[
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 4),
+              child: FushiIcon(FushiIcons.schedule, size: 14, color: color),
+            ),
+          ),
+          TextSpan(text: text),
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
     );
   }
 }

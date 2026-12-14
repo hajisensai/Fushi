@@ -27,7 +27,7 @@ Future<String> _insertVideoBook(FushiDatabase db, String uid) async {
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(uid),
-      videoPath: Value('/abs/$uid.mp4'),
+      videoPath: Value(rootRegistry.toStored('/abs/$uid.mp4')),
     ),
   );
   return uid;
@@ -120,7 +120,7 @@ void main() {
           bookKey: 'novel',
           title: 'Novel',
           epubPath: '/tmp/n.epub',
-          extractDir: '/tmp/n',
+          extractDir: rootRegistry.toStored('/tmp/n'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -167,9 +167,12 @@ void main() {
     test('updateVideoBookCover writes through', () async {
       final db = await _openDb();
       final uid = await _insertVideoBook(db, 'video/1');
-      await db.updateVideoBookCover(uid, '/abs/cover.jpg');
+      await db.updateVideoBookCover(
+        uid,
+        rootRegistry.toStored('/abs/cover.jpg'),
+      );
       final row = await db.getVideoBookByBookUid(uid);
-      expect(row!.coverPath, '/abs/cover.jpg');
+      expect(rootRegistry.resolveNullable(row!.coverPath), '/abs/cover.jpg');
     });
 
     test('deleteVideoBook removes the row', () async {

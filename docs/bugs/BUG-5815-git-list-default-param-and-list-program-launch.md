@@ -1,0 +1,8 @@
+## BUG-5815 · git 登记面守卫：形参默认值里以 git 打头的表、程序取自列表变量的起进程，两处仍看不见
+- **报告**：2026-12-03（PR #4771 第十轮复审处理时盘点同类：「以 git 打头的表只认直接写在起 git 进程的调用里」收成白名单后，剩下两处不经这条判据的写法）
+- **真实性**：✅ 真（守卫漏网，按代码路径确认；仓库里目前没有借这两处写 git 配置的代码）。
+  1. 形参默认值：`fushi/test/tools/git_entry_env_test.dart` 的 `_scanOpaqueArgSources` 末段遇到函数定义里的表（`_definitionAt`）整段跳过，不交 `_readGitList`。这条跳过原本是为 Dart 可选位置形参组 `[...]`（`_git(List<String> args, [String? cwd])` 会被 `_gitCallBeforeList` 当成参数表）设的，但同时放过了以 git 打头的默认值：`def zz(r, cmd=["git", "-C", "."]):` 之后 `cmd += ["config", "merge.t.driver", …]; subprocess.run(cmd)` 不判红。默认值就是绑到形参这个变量上，与 `cmd = ["git", …]` 同类。
+  2. 程序取自列表变量：`fushi/tool/sched/sched_worker_scripts.dart:315` 的 `gitCommand = const <String>['git']`，`:328` 起 `Process.run(gitCommand.first, <String>[...gitCommand.skip(1), '-c', …])`。程序名不是 `'git'` 字面量、也不是 `gitExe` 这类变量，`_gitArgsExpression` / `_gitCallBeforeList` 都认不出这是起 git，整张参数表在登记面上看不见（内容是 `-c protocol.allow=never` 等无害键，所以现在不红）。测试经它注入 `[bash, fakeGit]`（`fushi/test/tools/sched_worker_scripts_test.dart:207`）。
+- **[ ] ① 未修复** — 根本解：① 末段的定义跳过只留给「不以 git 打头、由 `_gitCallBeforeList` 认出来的形参组」，以 git 打头的默认值交 `_readGitList`，按「不在起 git 进程的调用里」判红；② `sched_worker_scripts.dart` 的测试接缝改成不经列表变量起 git：真实路径写成名字带 git 的包装 `Process.run('git', <String>[…, ...args])`，测试接缝改为注入整个起进程函数（测试里起的是 bash，不是 git），删掉 `gitCommand` 形参；`fushi/test/helpers/git_https_server.dart:28` 的用法说明同步改。②动的是 dist worker 取官方脚本的安全路径与它的测试夹具，不在 PR #4771（钩子入口清 GIT_* 变量）的范围里，单独做。
+- **[ ] ② 未加自动化测试** — 修时在 `git_entry_env_test.dart` 的「以 git 打头的参数表必须直接写在起 git 进程的调用里」测试补反例：Python 可变默认值 + `+=`、Dart `List<String> cmd = const <String>['git', …]` 默认值；对照组 Dart 可选位置形参组 `[String? cwd]` 不红。
+- **备注**：影响面只是登记面守卫的覆盖，不是运行时缺陷；在修之前，这两种写法不会被守卫拦住，审查时按本条人工看。

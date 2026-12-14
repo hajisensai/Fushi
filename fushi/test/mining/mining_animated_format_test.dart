@@ -9,6 +9,9 @@
 
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
+import 'package:analyzer/dart/ast/ast.dart' show IfStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegBackend, FfmpegRunResult, setFfmpegBackendForTesting;
@@ -18,6 +21,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import '../helpers/dart_decl_ast.dart';
 
 class _RecordingRepo extends BaseAnkiRepository {
   AnkiMiningContext? minedContext;
@@ -134,6 +138,7 @@ void main() {
         final MiningMediaCompression r = MiningMediaCompression.resolve(
           imageTier: MiningMediaCompression.imageTierMax,
           audioTier: 0,
+          audioFormat: SentenceAudioFormat.aac,
           format: f,
         );
         expect(r.gifFps, f.maxTierFps, reason: '$f 顶格档帧率必须取自格式自己的声明');
@@ -145,11 +150,13 @@ void main() {
       final MiningMediaCompression avif = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.avif,
       );
       final MiningMediaCompression gif = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.gif,
       );
       expect(avif.gifFps, greaterThan(gif.gifFps));
@@ -189,6 +196,7 @@ void main() {
               (MiningAnimatedFormat f) => MiningMediaCompression.resolve(
                 imageTier: tier,
                 audioTier: 0,
+                audioFormat: SentenceAudioFormat.aac,
                 format: f,
               ),
             )
@@ -211,6 +219,7 @@ void main() {
       final MiningMediaCompression legacy = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
       );
       expect(legacy.gifFps, MiningMediaCompression.gifMaxTierFps);
       expect(legacy.gifWidth, MiningMediaCompression.gifMaxTierWidth);
@@ -444,6 +453,7 @@ void main() {
       final MiningMediaCompression top = MiningMediaCompression.resolve(
         imageTier: MiningMediaCompression.imageTierMax,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.avif,
       );
       expect(top.gifFps, MiningAnimatedFormat.avif.maxTierFps);
@@ -497,6 +507,7 @@ void main() {
       final MiningMediaCompression std = MiningMediaCompression.resolve(
         imageTier: 1,
         audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
         format: MiningAnimatedFormat.avif,
       );
       await ImmersionMiningEngine(
@@ -707,15 +718,19 @@ void main() {
     // gal 窗口捕获走同一条契约，但它是 Windows 专属且没有注入缝（真 WindowCaptureChannel
     // + 真 ffmpeg 进程），只能源码扫描。
     test('galgame_window_gif 的降级尝试同样只记诊断日志', () {
-      final String src = File(
+      final DartSource src = DartSource.file(
         'lib/src/mining/galgame_window_gif.dart',
-      ).readAsStringSync();
-      final Match? branch = RegExp(
-        r'if \(attempt == attempts\.last\) \{([\s\S]*?)\n\s*\} else \{([\s\S]*?)\n\s*\}',
-      ).firstMatch(src);
-      expect(branch, isNotNull, reason: '编码失败必须按「是不是末次尝试」分流日志级别');
-      final String lastAttempt = branch!.group(1)!;
-      final String willRetry = branch.group(2)!;
+      );
+      // 按语法树找分流：注释掉的分支 / 注释里的 `.log(` 都不算。
+      final List<IfStatement> branches = <IfStatement>[
+        for (final IfStatement s in nodesOf<IfStatement>(src.unit))
+          if (sameCode(s.expression.toSource(), 'attempt == attempts.last') &&
+              s.elseStatement != null)
+            s,
+      ];
+      expect(branches, hasLength(1), reason: '编码失败必须按「是不是末次尝试」分流日志级别');
+      final String lastAttempt = src.code(branches.single.thenStatement);
+      final String willRetry = src.code(branches.single.elseStatement!);
       expect(
         lastAttempt.contains('.log('),
         isTrue,

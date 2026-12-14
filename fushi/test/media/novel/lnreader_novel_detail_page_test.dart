@@ -13,6 +13,7 @@ import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
@@ -29,6 +30,8 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import 'fake_lnreader_runtime.dart';
+import 'lnreader_test_store.dart';
+import '../../helpers/real_until.dart';
 
 /// 小说作品页的主操作区（2026-09-27「浏览」阶段 2）：「加入书架」只建在线书、
 /// 不开阅读器，建好后同一位置变成「移出书架」；「下载」与加入书架分开，弹章节
@@ -59,6 +62,8 @@ void main() {
           (MethodCall call) async => p.join(root.path, call.method),
         );
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 偏好（来源偏好 + 测试 AppModel 的偏好仓库）都读这份库：先装载。
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
     runtime = FakeLnReaderRuntime(
       novelResult: const LnReaderNovel(
@@ -70,17 +75,23 @@ void main() {
     );
     final Directory pluginRoot = Directory(p.join(root.path, 'lnreader'));
     await pluginRoot.create(recursive: true);
-    await File(p.join(pluginRoot.path, 'state.json')).writeAsString(
-      '{"stores":[],"installed":[{"id":"syosetu","name":"Syosetu",'
-      '"site":"https://syosetu.example/","lang":"日本語","version":"1.0.0",'
-      '"url":"","iconUrl":"","storeUrl":"$builtin","enabled":true,'
-      '"pinned":false,"sortOrder":0,"installedAt":0}]}',
+    await seedLnReaderState(
+      LnReaderStateStore(db),
+      plugins: <LnReaderInstalledPlugin>[
+        testInstalledLnReaderPlugin(
+          'syosetu',
+          name: 'Syosetu',
+          site: 'https://syosetu.example/',
+          storeUrl: builtin,
+        ),
+      ],
     );
     manager = LnReaderManager(
       rootDirectory: pluginRoot,
       runtime: runtime,
       httpClientFactory: HttpClient.new,
-      legacyBuiltinStoreUrl: builtin,
+      store: LnReaderStateStore(db),
+      ensureImported: lnReaderAlreadyImported,
     );
     await manager.initialise();
     await manager.pluginFile('syosetu').create(recursive: true);
@@ -99,15 +110,16 @@ void main() {
   });
 
   /// 建书走真实 EPUB 导入（`Isolate.run` 解析 + 落盘），并发跑测试时可能要好几秒：
-  /// 兜底给 30 秒，条件一达成立即返回。
-  Future<void> pumpUntil(WidgetTester tester, Finder finder) async {
-    for (int i = 0; i < 600; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+  /// 只看状态，条件一达成立即返回，时限是测试自己的超时。
+  Future<void> pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+    () async {
+      if (finder.evaluate().isNotEmpty) return true;
       await tester.pump();
-      if (finder.evaluate().isNotEmpty) return;
-    }
-    fail('never found $finder');
-  }
+      return finder.evaluate().isNotEmpty;
+    },
+    what: '$finder 出现',
+    interval: const Duration(milliseconds: 20),
+  );
 
   Future<_TestAppModel> pumpDetail(
     WidgetTester tester, {
@@ -155,7 +167,8 @@ void main() {
           rootDirectory: Directory(p.join(root.path, 'lnreader')),
           runtime: runtime,
           httpClientFactory: HttpClient.new,
-          legacyBuiltinStoreUrl: builtin,
+          store: LnReaderStateStore(db),
+          ensureImported: lnReaderAlreadyImported,
           cloudflare: LnReaderCloudflare(
             MangaCookieJar(File(p.join(root.path, 'novel-cookies.json'))),
           ),
@@ -350,7 +363,8 @@ void main() {
         rootDirectory: Directory(p.join(root.path, 'lnreader')),
         runtime: gated,
         httpClientFactory: HttpClient.new,
-        legacyBuiltinStoreUrl: builtin,
+        store: LnReaderStateStore(db),
+        ensureImported: lnReaderAlreadyImported,
       );
       addTearDown(gatedManager.dispose);
       await gatedManager.initialise();
@@ -442,10 +456,11 @@ void main() {
         expect(await storedDetails(), LnReaderNovelDetails.empty);
         gated.gate.complete();
         await pumpUntil(tester, find.text('Author A'));
-        for (int i = 0; i < 200; i++) {
-          if ((await storedDetails()).author != null) break;
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-        }
+        await untilRealAsync(
+          () async => (await storedDetails()).author != null,
+          what: 'refreshed novel details (author) stored',
+          interval: const Duration(milliseconds: 50),
+        );
         final LnReaderNovelDetails details = await storedDetails();
         expect(details.author, 'Author A');
         expect(details.summary, 'Summary A');
@@ -543,7 +558,8 @@ void main() {
           rootDirectory: Directory(p.join(root.path, 'lnreader')),
           runtime: gated,
           httpClientFactory: HttpClient.new,
-          legacyBuiltinStoreUrl: builtin,
+          store: LnReaderStateStore(db),
+          ensureImported: lnReaderAlreadyImported,
         );
         await gatedManager.initialise();
         await pumpDetail(tester, withManager: gatedManager);

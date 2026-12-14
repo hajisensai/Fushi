@@ -33,6 +33,7 @@ import 'package:test/test.dart';
 
 import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'support/fake_rwkv.dart';
+import 'support/poll_until.dart';
 
 /// 夹具里有笔记与复习的 profile（与 server_srs_migration_e2e_test.dart 同一个）。
 const String kMain = '0193a1b2-0000-7000-8000-00000000beef';
@@ -58,7 +59,7 @@ void main() {
           tls: false,
           srs: const ServerSrsConfig(profiles: <String>[kMain]),
         );
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     token = identity.hostToken;
     final ServerPaths paths = ServerPaths(config.dataDir);
@@ -123,10 +124,11 @@ void main() {
 
   test('服务端先升级、客户端还是旧版本：同步被围栏挡住，远程复习明确拒绝，制卡照常落进新代库', () async {
     final ServerSrs srs = host.srs!;
-    for (int i = 0; i < 1500 && srs.migrationRunning; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    expect(srs.migrationRunning, isFalse);
+    await pollUntil(
+      () => !srs.migrationRunning,
+      reason: '后台迁移跑完',
+      interval: const Duration(milliseconds: 20),
+    );
     expect(srs.generation.verdict, 'committed', reason: '启动即无头迁移');
     await srs.applyConfig();
     await srs.syncNow(kMain);

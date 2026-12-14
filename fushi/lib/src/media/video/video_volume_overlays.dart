@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 const Key videoVolumePopoverFrameKey = ValueKey<String>(
   'video-volume-popover-frame',
@@ -68,15 +69,13 @@ class VideoControlPopoverFrame extends StatelessWidget {
 
   /// 浮层内文字（读数 / 百分比）的前景：Apple 取深色档 label，MD3E / 墨水屏取
   /// 外框配色的 onSurface。[context] 必须在外框内部。
-  static Color foregroundOf(BuildContext context) => videoAppleChrome(context)
-      ? appleColorsOf(context).label
-      : Theme.of(context).colorScheme.onSurface;
+  static Color foregroundOf(BuildContext context) =>
+      FushiRoleColors.of(context).label;
 
   /// 浮层内图标的颜色：Apple 与前景同一 label（AVKit 播放控件不上强调色），
   /// MD3E / 墨水屏取外框配色的 primary。[context] 必须在外框内部。
-  static Color accentOf(BuildContext context) => videoAppleChrome(context)
-      ? appleColorsOf(context).label
-      : Theme.of(context).colorScheme.primary;
+  static Color accentOf(BuildContext context) =>
+      FushiRoleColors.of(context).controlGlyph;
 
   /// 外框整块是命中面（BUG-4250）：浮层压在进度条 / 控制条之上，落在外框内、却
   /// 不在任何控件上的点按（内边距、控件间缝、百分比读数旁）必须被外框吃掉，不能
@@ -92,18 +91,20 @@ class VideoControlPopoverFrame extends StatelessWidget {
     );
   }
 
-  Widget _buildSurface(BuildContext context) {
-    if (videoAppleChrome(context)) {
-      return SizedBox(
-        key: frameKey,
-        width: width,
-        child: VideoGlassHud(
-          padding: padding,
-          radius: FushiRadii.menuValue,
-          child: FushiAppleDarkTier(child: child),
-        ),
-      );
-    }
+  Widget _buildSurface(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext _) => SizedBox(
+      key: frameKey,
+      width: width,
+      child: VideoGlassHud(
+        padding: padding,
+        radius: FushiRadii.menuValue,
+        child: FushiAppleDarkTier(child: child),
+      ),
+    ),
+    material: _buildMaterialSurface,
+  );
+
+  Widget _buildMaterialSurface(BuildContext context) {
     final bool eink = isEinkTheme(context);
     final Color surface = !eink && m3eSurfaceColor != null
         ? m3eSurfaceColor!
@@ -462,9 +463,28 @@ class VideoLevelHudCard extends StatelessWidget {
     final double clamped = value.clamp(0.0, max).toDouble();
     final double rowHeight = 24 * scale;
     final double progressHeight = 4 * scale;
-    if (videoAppleChrome(context)) {
-      return _buildApple(context, scale: scale, fraction: clamped / max);
-    }
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildApple(context, scale: scale, fraction: clamped / max),
+      material: (BuildContext context) => _buildMaterial(
+        context,
+        scale: scale,
+        clamped: clamped,
+        max: max,
+        rowHeight: rowHeight,
+        progressHeight: progressHeight,
+      ),
+    );
+  }
+
+  Widget _buildMaterial(
+    BuildContext context, {
+    required double scale,
+    required double clamped,
+    required double max,
+    required double rowHeight,
+    required double progressHeight,
+  }) {
     return Align(
       alignment: alignment,
       child: SafeArea(

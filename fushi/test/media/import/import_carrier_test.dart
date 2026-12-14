@@ -10,7 +10,7 @@ library;
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 
 /// 默认判据：什么都不是目录、什么都不是图片压缩包、没有目录含页图或整卷文件。
 ImportCarrier classify(

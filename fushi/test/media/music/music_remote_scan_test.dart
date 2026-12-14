@@ -1,3 +1,4 @@
+// tests-for-changes: native/fushi_music/tests/fixtures/library/**
 // 反馈 QAondMh4M5：SFTP / WebDAV / AList 音乐来源经来源访问层列目录、按区间取字节，
 // 分类 / CUE / 标签 / uid 在 Rust 远程游标里——经真原生库扫 native/fushi_music 的 fixture
 // 曲库（与 Rust golden 同一份样本），远程地址 `https://dav.test/m/…`。
@@ -103,6 +104,45 @@ class _FixtureRemoteFs implements SourceFileSystem, SourceByteReader {
       throw UnimplementedError();
 }
 
+/// 记同时在途的读取数峰值。
+class _CountingReader implements SourceByteReader {
+  int inFlight = 0;
+  int peak = 0;
+
+  @override
+  Future<Uint8List> readBytes(String filePath) async {
+    inFlight++;
+    if (inFlight > peak) peak = inFlight;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    inFlight--;
+    return Uint8List.fromList(<int>[int.parse(filePath.substring(1))]);
+  }
+
+  @override
+  Future<Uint8List> readRange(String filePath, int offset, int length) =>
+      throw UnimplementedError();
+}
+
+/// 读到 [failAt] 时抛错的读取器：记下每次领到的路径，验证失败后不再发新往返。
+class _FailingReader implements SourceByteReader {
+  _FailingReader(this.failAt);
+
+  final String failAt;
+  final List<String> started = <String>[];
+
+  @override
+  Future<Uint8List> readBytes(String filePath) async {
+    started.add(filePath);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    if (filePath == failAt) throw const SocketException('offline');
+    return Uint8List(0);
+  }
+
+  @override
+  Future<Uint8List> readRange(String filePath, int offset, int length) =>
+      throw UnimplementedError();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late FushiDatabase db;
@@ -166,7 +206,9 @@ void main() {
     // M4B 按章节拆）。
     expect(tracks, hasLength(_goldenTrackCount()));
     expect(
-      tracks.every((MusicTrackRow t) => t.path.startsWith('$_root/')),
+      tracks.every(
+        (MusicTrackRow t) => rootRegistry.resolve(t.path).startsWith('$_root/'),
+      ),
       isTrue,
     );
     expect(tracks.every((MusicTrackRow t) => t.sourceId == sourceId), isTrue);
@@ -181,7 +223,7 @@ void main() {
     final MusicAlbumRow albumA = (await db.listMusicAlbums()).singleWhere(
       (MusicAlbumRow a) => a.title == 'Album A',
     );
-    final String cover = albumA.coverPath!;
+    final String cover = rootRegistry.resolve(albumA.coverPath!);
     expect(p.isWithin(covers.path, cover), isTrue, reason: cover);
     expect(
       File(cover).readAsBytesSync(),
@@ -203,6 +245,55 @@ void main() {
     final MusicScanSummary third = await scan();
     expect(third.removedTrackCount, 1);
     expect(await db.listMusicTracks(), hasLength(_goldenTrackCount() - 1));
+  });
+
+  test(
+    'an imported playlist file is not fetched again; CUE sheets are',
+    () async {
+      final File m3u = File(p.join(covers.path, 'mix.m3u8'))
+        ..writeAsStringSync('#EXTM3U\nAlbum A/01 First Song.flac\n');
+      fs.files['$_root/mix.m3u8'] = m3u.path;
+      final MusicScanSummary first = await scan();
+      expect(first.importedPlaylistCount, 1);
+      expect(fs.bytesReads, contains('$_root/mix.m3u8'));
+
+      fs.bytesReads.clear();
+      final MusicScanSummary again = await scan();
+      expect(again.importedPlaylistCount, 0);
+      // 导入过的列表（按路径派生的歌单 uid 已占）不再取字节；CUE 仍要读（库里没记 CUE
+      // 自身的修改时刻与覆盖关系，跳过会把分轨当成消失）。
+      expect(fs.bytesReads, isNot(contains('$_root/mix.m3u8')));
+      expect(fs.bytesReads, contains('$_root/Cue Album/full.cue'));
+      expect(again.trackCount, _goldenTrackCount());
+    },
+  );
+
+  test('readMusicRemoteFiles keeps at most N reads in flight and returns '
+      'every file', () async {
+    final _CountingReader reader = _CountingReader();
+    final Map<String, Uint8List> out = await readMusicRemoteFiles(
+      <String>[for (int i = 0; i < 10; i++) 'f$i'],
+      reader,
+      concurrency: 3,
+    );
+    expect(out.keys, hasLength(10));
+    expect(out['f7'], Uint8List.fromList(<int>[7]));
+    expect(reader.peak, 3);
+  });
+
+  test('readMusicRemoteFiles stops taking new paths after a read fails and '
+      'rethrows once in-flight reads finish', () async {
+    final _FailingReader reader = _FailingReader('f0');
+    await expectLater(
+      readMusicRemoteFiles(
+        <String>[for (int i = 0; i < 10; i++) 'f$i'],
+        reader,
+        concurrency: 2,
+      ),
+      throwsA(isA<SocketException>()),
+    );
+    // f0 与 f1 同时在途；f0 失败后 f1 那个 worker 读完 f1 就停，不再领 f2..f9。
+    expect(reader.started, <String>['f0', 'f1']);
   });
 
   test(

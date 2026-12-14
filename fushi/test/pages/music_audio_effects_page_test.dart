@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/test_music_host.dart';
 import '../helpers/test_platform_services.dart';
 
 class _Backend implements MusicOutputBackend {
@@ -108,13 +110,13 @@ class _App extends AppModel {
     engine: _engine,
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
   );
 
   @override
-  MusicSession get musicSession => _session;
+  MusicHost createMusicHost() => TestMusicHost(this, session: () => _session);
 }
 
 void main() {
@@ -131,7 +133,7 @@ void main() {
       dir: dir,
       signalPath: signalPath,
     );
-    await app.musicSession.engine.playQueue(<MusicPlayItem>[
+    await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
       MusicPlayItem(
         trackUid: 'uid-1',
         path: '${dir.path}${Platform.pathSeparator}song.flac',
@@ -189,8 +191,8 @@ void main() {
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: panel
-                      ? MusicAudioEffectsPanel(host: app)
-                      : MusicAudioEffectsBody(host: app),
+                      ? MusicAudioEffectsPanel(host: app.musicHost)
+                      : MusicAudioEffectsBody(host: app.musicHost),
                 ),
               ),
             ),

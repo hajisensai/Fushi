@@ -1,5 +1,7 @@
 # 报错日志上传到服务器 — 实现计划
 
+> **已废弃（2026-12-02）**：独立日志上传端已删除，日志改走应用内反馈（`fushi/lib/src/feedback/feedback_service.dart`）。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 在日志页加「上传到服务器」按钮，把日志+元信息经 EdgeOne 反代发到自建 Linux 上的 Go 源站，开发者用带密码的只读网页查看。

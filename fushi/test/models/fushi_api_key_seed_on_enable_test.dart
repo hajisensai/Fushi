@@ -62,34 +62,34 @@ void main() {
 
   test('关 → 开且 key 为空：播种一枚非空 key', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    expect(appModel.fushiApiServerEnabled, isFalse);
-    expect(appModel.fushiApiKey, isEmpty);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isFalse);
+    expect(appModel.prefsRepo.fushiApiKey, isEmpty);
 
-    await appModel.setFushiApiServerEnabledByUser(true);
+    await appModel.browserExtensionHost.setFushiApiServerEnabledByUser(true);
 
-    expect(appModel.fushiApiServerEnabled, isTrue);
-    expect(appModel.fushiApiKey, isNotEmpty);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
+    expect(appModel.prefsRepo.fushiApiKey, isNotEmpty);
   });
 
   test('关 → 开但 key 非空：原样保留，绝不覆盖', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    await appModel.setFushiApiKey('user-existing-key');
+    await appModel.prefsRepo.setFushiApiKey('user-existing-key');
 
-    await appModel.setFushiApiServerEnabledByUser(true);
+    await appModel.browserExtensionHost.setFushiApiServerEnabledByUser(true);
 
-    expect(appModel.fushiApiServerEnabled, isTrue);
-    expect(appModel.fushiApiKey, 'user-existing-key');
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
+    expect(appModel.prefsRepo.fushiApiKey, 'user-existing-key');
   });
 
   test('已开着 + 空 key 的存量用户：不播种', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    await appModel.setFushiApiServerEnabled(true);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
-    await appModel.setFushiApiServerEnabledByUser(true);
+    await appModel.browserExtensionHost.setFushiApiServerEnabledByUser(true);
 
-    expect(appModel.fushiApiServerEnabled, isTrue);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     expect(
-      appModel.fushiApiKey,
+      appModel.prefsRepo.fushiApiKey,
       isEmpty,
       reason: '已开着的空 key 用户不动，否则其不带 key 的本机客户端会突然 401',
     );
@@ -97,23 +97,29 @@ void main() {
 
   test('关闭不播种', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    await appModel.setFushiApiServerEnabled(true);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
 
-    await appModel.setFushiApiServerEnabledByUser(false);
+    await appModel.browserExtensionHost.setFushiApiServerEnabledByUser(false);
 
-    expect(appModel.fushiApiServerEnabled, isFalse);
-    expect(appModel.fushiApiKey, isEmpty);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isFalse);
+    expect(appModel.prefsRepo.fushiApiKey, isEmpty);
   });
 
   test('seedFushiApiKeyIfEmpty：空才播种，非空返回 false 且不改', () async {
     final AppModel appModel = await _prefsBackedAppModel();
 
-    expect(await appModel.seedFushiApiKeyIfEmpty(), isTrue);
-    final String seeded = appModel.fushiApiKey;
+    expect(
+      await appModel.browserExtensionHost.seedFushiApiKeyIfEmpty(),
+      isTrue,
+    );
+    final String seeded = appModel.prefsRepo.fushiApiKey;
     expect(seeded, isNotEmpty);
 
-    expect(await appModel.seedFushiApiKeyIfEmpty(), isFalse);
-    expect(appModel.fushiApiKey, seeded);
+    expect(
+      await appModel.browserExtensionHost.seedFushiApiKeyIfEmpty(),
+      isFalse,
+    );
+    expect(appModel.prefsRepo.fushiApiKey, seeded);
   });
 
   test('生产接线：设置开关走 ByUser 入口，生成密钥按钮只在空 key 时出现', () {
@@ -147,11 +153,15 @@ void main() {
 
   test('访问范围：缺省局域网（老用户不断连），白名单非法条目只丢弃不放宽', () async {
     final AppModel appModel = await _prefsBackedAppModel();
-    expect(appModel.fushiApiAccessMode, FushiApiAccessMode.lan);
+    expect(appModel.prefsRepo.fushiApiAccessMode, FushiApiAccessMode.lan);
 
-    await appModel.setFushiApiAccessMode(FushiApiAccessMode.allowList);
-    await appModel.setFushiApiAllowedNetworks('192.168.1.0/24\nbogus');
-    final FushiApiAccessPolicy policy = appModel.fushiApiAccessPolicy;
+    await appModel.prefsRepo.setFushiApiAccessMode(
+      FushiApiAccessMode.allowList,
+    );
+    await appModel.prefsRepo.setFushiApiAllowedNetworks(
+      '192.168.1.0/24\nbogus',
+    );
+    final FushiApiAccessPolicy policy = appModel.prefsRepo.fushiApiAccessPolicy;
     expect(policy.mode, FushiApiAccessMode.allowList);
     expect(policy.allowedNetworks.map((FushiIpNetwork n) => n.source), <String>[
       '192.168.1.0/24',
@@ -171,15 +181,18 @@ void main() {
       0,
     );
     addTearDown(blocker.close);
-    addTearDown(appModel.stopFushiApiServer);
+    addTearDown(appModel.browserExtensionHost.stopFushiApiServer);
 
-    await appModel.setFushiApiPort(oldPort);
-    await appModel.setFushiApiServerEnabled(true);
-    await appModel.startFushiApiServer();
+    await appModel.prefsRepo.setFushiApiPort(oldPort);
+    await appModel.prefsRepo.setFushiApiServerEnabled(true);
+    await appModel.browserExtensionHost.startFushiApiServer();
 
-    expect(await appModel.changeFushiApiPort(blocker.port), isFalse);
-    expect(appModel.fushiApiPort, oldPort);
-    expect(appModel.fushiApiServerEnabled, isTrue);
+    expect(
+      await appModel.browserExtensionHost.changeFushiApiPort(blocker.port),
+      isFalse,
+    );
+    expect(appModel.prefsRepo.fushiApiPort, oldPort);
+    expect(appModel.prefsRepo.fushiApiServerEnabled, isTrue);
     final Socket s = await Socket.connect(
       InternetAddress.loopbackIPv4,
       oldPort,

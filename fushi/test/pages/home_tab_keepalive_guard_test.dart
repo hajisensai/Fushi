@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_history/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -121,7 +123,7 @@ void main() {
     expect(deps, isNonNegative);
     final String depsBody = dictSrc.substring(
       deps,
-      dictSrc.indexOf('void deactivate()', deps),
+      dictSrc.indexOf('\n  }', deps),
     );
     expect(
       depsBody.contains('SectionVisibility.of(context)') &&
@@ -132,17 +134,11 @@ void main() {
     );
 
     // 复习页：切回时刷新已配对主机（原先靠每次挂载在 initState 里做）。
+    // 经 StateResourceScope.listenTo 登记：dispose 与挂载失败都会移除（BUG-5604）。
     expect(
-      srsSrc.contains('homeShellTabNotifier.addListener(_onShellTabActivated)'),
+      srsSrc.contains('listenTo(homeShellTabNotifier, _onShellTabActivated)'),
       isTrue,
-      reason: '复习页必须监听 tab 信号',
-    );
-    expect(
-      srsSrc.contains(
-        'homeShellTabNotifier.removeListener(_onShellTabActivated)',
-      ),
-      isTrue,
-      reason: '复习页 dispose 必须移除监听（防泄漏）',
+      reason: '复习页必须监听 tab 信号，且经 listenTo 登记以便退场时移除（防泄漏）',
     );
     expect(
       srsSrc.contains('SectionPopScope('),
@@ -220,15 +216,14 @@ void main() {
       'lib/src/pages/implementations/reader_fushi_history_page.dart',
     ).readAsStringSync();
 
+    // 监听经 StateResourceScope 的 listenTo 登记：dispose 与 initState 半途失败
+    // 共用同一份撤销（BUG-5604），不再手写 removeListener。
     expect(
-      moduleTabSrc.contains('homeShellTabNotifier.addListener'),
+      moduleTabSrc.contains(
+        'listenTo(homeShellTabNotifier, _onShellTabChanged)',
+      ),
       isTrue,
-      reason: 'BUG-994：模块 tab 基类必须监听 tab 信号',
-    );
-    expect(
-      moduleTabSrc.contains('homeShellTabNotifier.removeListener'),
-      isTrue,
-      reason: 'BUG-994：模块 tab 基类 dispose 必须移除监听（防泄漏）',
+      reason: 'BUG-994：模块 tab 基类必须监听 tab 信号，且登记撤销（防泄漏）',
     );
     expect(
       RegExp(r'HomeTab get shellTab => HomeTab\.video').hasMatch(videoSrc),
@@ -242,14 +237,9 @@ void main() {
     );
 
     expect(
-      bookSrc.contains('homeShellTabNotifier.addListener'),
+      bookSrc.contains('listenTo(homeShellTabNotifier, _onShellTabActivated)'),
       isTrue,
-      reason: 'BUG-992：书架页必须监听 tab 信号',
-    );
-    expect(
-      bookSrc.contains('homeShellTabNotifier.removeListener'),
-      isTrue,
-      reason: 'BUG-992：书架页 dispose 必须移除监听（防泄漏）',
+      reason: 'BUG-992：书架页必须监听 tab 信号，且登记撤销（防泄漏）',
     );
     expect(
       RegExp(r'HomeTab\.books').hasMatch(bookSrc),

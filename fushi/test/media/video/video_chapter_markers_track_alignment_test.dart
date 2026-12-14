@@ -340,12 +340,24 @@ void main() {
     });
 
     test('_videoSeekBarTrackCenter 由容器底缘 + M3E 轨道中线函数组成', () {
-      final String body = maskComments(
-        methodBody(src, 'double get _videoSeekBarTrackCenter'),
+      // 页面只问 chrome 契约（[_VideoChromeSkin.seekTrackCenter]），M3E 一侧的
+      // 实现把容器底缘与轨道中线函数拼起来。
+      expect(
+        src.replaceAll(RegExp(r'\s+'), ''),
+        contains(
+          'doubleget_videoSeekBarTrackCenter=>'
+          '_chromeSkin.seekTrackCenter(this);',
+        ),
       );
-      expect(body.contains('_videoSeekBarContainerBottom'), isTrue);
+      final String m3e = src.substring(
+        src.indexOf('final class _VideoM3eChromeSkin'),
+      );
+      final String body = maskComments(
+        methodBody(m3e, 'double seekTrackCenter(_VideoFushiPageState s)'),
+      );
+      expect(body.contains('s._videoSeekBarContainerBottom'), isTrue);
       expect(body.contains('videoM3eSeekTrackCenterFromBottom('), isTrue);
-      expect(body.contains('_controlsDensityScale'), isTrue);
+      expect(body.contains('s._controlsDensityScale'), isTrue);
     });
 
     test('刻度层 / 缩略图层 / 自动连播卡都按 _videoSeekBarTrackCenter 锚定', () {

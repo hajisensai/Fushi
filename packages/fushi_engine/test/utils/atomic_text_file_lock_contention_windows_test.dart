@@ -16,28 +16,10 @@ import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../support/peak_rss_subprocess.dart';
+
 const String _kWorkerScript =
     'test/utils/atomic_text_file_lock_contention_worker.dart';
-
-/// 跑子进程用的 Dart VM。`dart test` 下就是 [Platform.resolvedExecutable]；包测试
-/// 走 `flutter test` 时它是 `flutter_tester`，配套的 VM 在同一份 Flutter SDK 的
-/// `bin/cache/dart-sdk/bin/` 下，沿祖先目录找。找不到就让测试失败，不静默跳过。
-String _dartExecutable() {
-  final File self = File(Platform.resolvedExecutable);
-  final String name = p.basename(self.path).toLowerCase();
-  if (name == 'dart' || name == 'dart.exe') return self.path;
-  for (
-    Directory dir = self.parent;
-    dir.parent.path != dir.path;
-    dir = dir.parent
-  ) {
-    final File candidate = File(
-      p.join(dir.path, 'dart-sdk', 'bin', 'dart.exe'),
-    );
-    if (candidate.existsSync()) return candidate.path;
-  }
-  throw StateError('找不到 Dart VM：${self.path} 不是 dart，祖先目录下也没有 dart-sdk');
-}
 
 /// 子进程最后一行 `done <次数>` 里的次数。
 int _doneCount(ProcessResult result) {
@@ -68,7 +50,7 @@ void main() {
     final File target = File(p.join(data.path, 'page.json'))
       ..writeAsStringSync(jsonEncode(List<int>.filled(2000, 0)));
     final File stop = File(p.join(temporary.path, 'stop'));
-    final String dart = _dartExecutable();
+    final String dart = dartExecutable();
 
     Future<ProcessResult> spawn(String role, [int? count]) => Process.run(
       dart,

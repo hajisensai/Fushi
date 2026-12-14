@@ -38,6 +38,7 @@
 - 99% 花在 Opus 类型（`general-purpose` / `general` / `reviewer`）上：每个平均 110～130 轮，上下文峰值中位 25～27 万，每一轮都把整段重读一遍。`scout` + `worker` 合计 14 个、占 0.7%，`worker` 只被派过 1 次。
 - 这些 Opus 子代理 93.5% 的轮次只发一个工具调用；每个平均自己跑 8.5 次测试 / 构建，「起跑 / 等待 / 看日志」三类轮次合计占输入的 21%。
 - 对策按预期收益排（①② 是从上面的数字推出来的做法，还没有前后对照数据）：① 一个子代理一个交付物，不让它拖着调查期的上下文一路跑到开 PR——调查 → 实现 → 验证跨阶段的大活，阶段之间用回报交接、换新子代理（经验判据：预计超过约 150 轮，或调查与实现各自成块）；② 主代理手头还有别的事时，测试 / analyze 派 `worker` 后台跑，不让 Opus 子代理在 25 万上下文里等；③ 并行读取、重活一条命令跑完这类逐轮纪律写在 `.claude/agents/*.md` 里，只有子代理加载，派工 prompt 不用再写。
+- 2026-12-05 起默认模型改成 Sonnet（`general` 及所有隐式派发），Opus 只剩 `reviewer` / `architect` 两个按任务内容选的类型；判据与升级规则见 CLAUDE.md「模型调度」。上面「Opus 类型」指改之前的映射。
 
 **测试重复与排队**（2026-11-22 审计：本机租约历史 11-15～11-21 共 3730 条 + 同期 2121 个代理的会话记录）：
 - 本机 test 排队 86 h、运行 45 h，排队是运行的两倍；单日（11-16）排队 143 h。排队 p90 约 8 分钟，301 次超过 10 分钟，最长近 2 小时。来源是 workflow 一次扇出几十个 Opus 代理、各自跑测试，挤 3 个槽位。
@@ -71,14 +72,14 @@ S/A 级同理裁剪：S 级连 worktree bootstrap 都可 `-SkipBootstrap` 到底
 - **定向测试** = 改动直接覆盖的 test 文件 + 相邻功能的 test 文件，`flutter test test/<路径> --no-pub`。
   - 🔴 **别靠脑子想「相邻功能」是哪些，机器能算**：改了 `fushi/lib/**` 时用
     `dart run tool/tests_for_changes.dart --include-dart --explain <改的文件…>` 反查
-    「谁在源码里读这个文件」。**`--include-dart` 不加就恒为空**——工具默认把 Dart 树的
-    改动整条过滤掉（`isDefaultBatchCoveredChange`，理由是「整批 51 条 + 定向测试兜底」），
-    而**点名单个生产文件的守卫既不在那 51 条里、也不按功能域取名**，正好落在两道门的缝里。
+    「谁在源码里读这个文件」。**不加 `--include-dart` 只剩声明了扫描面的守卫**——工具默认
+    不按路径字面量匹配 Dart 树的改动（`isDefaultBatchCoveredChange`），而**点名单个生产
+    文件的守卫既不声明扫描面、也不按功能域取名**，正好落在两道门的缝里。
     实测漏网：PR#764 收口弹窗复制入口，`test/dictionary/popup_touch_copy_actionmode_guard_test.dart`
     只被 `test/lookup` 的定向测试擦肩而过，红直接进了 develop（TODO-2745）。
 - **`flutter analyze` 全量只在合并时跑一次**（含 test 目录；2026-11-24 用户拍板：开 PR 前不跑，PR 上由 CI 快门跑，合并任务在合并结果上跑一次）——它每次要 2–3 分钟（实测 125–171 s，不含排队）、一个 3.4–4 GB 的 analysis server，开发中改一处就全量跑一遍、批量合并时逐分支各跑一遍都是白烧（2026-10-25 用户拍板：开发中用 `dart tool/heavy.dart -- dart analyze <改动文件>`，全量留到合并 / 集成结果上一次）。租约上 analyze 是轻量任务：不占测试槽位、不排队，只记 4.5 GB 内存预算（[heavy-lease.md](heavy-lease.md)）。
 - **分支 draft PR**：`dart format` + 定向测试做完即可 push（2026-11-24 起开 PR 前不跑全量 analyze；定向测试在开发中按需跑）；守卫与受影响的测试由 PR CI 的快门跑（`Build Android APK` 的 `build` + `affected-tests`，2026-11-18 起 PR 上默认不跑全量；全量在合并后的 `develop` 上由 **Build Release APK 的 Run unit tests** 跑，按需在分支上跑见 [build.md](build.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）。**推完就结束会话，不等 PR CI**；快门结论由合并任务在合并前读一次（[等待与缓存](#等待与缓存)）。声明「修好了」的真机复测门槛**不变**（[integration-testing.md](integration-testing.md)）。
-- **合入 `develop`**：integration owner 本地全量 analyze + 定向 test + 「目录枚举型守卫」整批；**不再本地跑全量 test**（用户 2026-09-06 拍板：`dart run tool/flutter_test_failures.dart` 全量 / 裸 `flutter test` 全量一律不跑，全量只由 PR CI 兜底）。真要跑全量 / 成片目录时走跨机分流 `dart tool/dist_test.dart --config=D:/fushi-dist/workers.local.json`（2026-10-27 用户拍板，见根 `CLAUDE.md`「验证」），不单机裸跑。别 `| tail` 吞退出码；重叠跑会互抢 `sqlite3.dll`，见下节。
+- **合入 `develop`**：integration owner 本地全量 analyze + 定向 test + 「目录枚举型守卫」整批；**不再本地跑全量 test**（用户 2026-09-06 拍板：`dart run tool/flutter_test_failures.dart` 全量 / 裸 `flutter test` 全量一律不跑，全量只由 PR CI 兜底）。真要跑全量 / 成片目录时走跨机分流 `dart tool/dist_test.dart`（节点取 `FUSHI_DIST_CONFIG`，主力机设为 `D:/fushi-dist/workers.local.json`；`--config=` 已删；2026-10-27 用户拍板，见根 `CLAUDE.md`「验证」），不单机裸跑。别 `| tail` 吞退出码；重叠跑会互抢 `sqlite3.dll`，见下节。
 
 ## 并发伪红判别
 
@@ -94,7 +95,7 @@ S/A 级同理裁剪：S 级连 worktree bootstrap 都可 `-SkipBootstrap` 到底
 
 出处：② PR#716 实测（7 路并发 / 27 个 dart+flutter_tester 进程；分片对账 325 + 2602 = 2927 ≈ 2923 完成 + 4 个没装载上）；③ PR#728 实测。
 
-**2026-10-01 起这三类与下面的僵尸变体都有结构性规避**——前提是运行走了本机重活租约（`dart tool/heavy.dart -- <命令>`；`pre_push_check` / `flutter_test_failures` 已内置，见根 `CLAUDE.md`「本机重活一律走租约」）：同一 worktree 写 `build/` 的运行互斥（①③不再在同一 checkout 里重叠）、全机并发由槽位封顶（②的 7 路并发不会再出现；2026-10-03 起不再做内存准入）、Job Object 关闭时连带杀掉残留 `flutter_tester`（僵尸变体）。**所以裸跑撞上这些形态，第一反应是改成走租约重跑，而不是去分型**；走了租约仍红，才按下表分型。`dart tool/heavy.dart --status` 能直接看到本机此刻谁占着槽位。
+**2026-10-01 起这三类与下面的僵尸变体都有结构性规避**——前提是运行经过本机调度器（`dart tool/heavy.dart -- <命令>`；`pre_push_check` / `flutter_test_failures` 本身就是调度器客户端，见根 `CLAUDE.md`「本机重活一律经 heavy.dart」与 [heavy-lease.md](heavy-lease.md)）：本机上写 `build/` 的运行在同一 worktree 里互斥（heavy 直跑的 test / build、作业放到本机的批次、`pre_push_check` / `flutter_test_failures` 都算；①③不再在同一 checkout 里重叠）、全机并发由槽位与 3/4 内存预算封顶（②的 7 路并发不会再出现）、Job Object 关闭时连带杀掉残留 `flutter_tester`（僵尸变体）。**所以裸跑撞上这些形态，第一反应是改成经 heavy.dart 重跑，而不是去分型**；经过调度器仍红，才按下表分型。`dart tool/heavy.dart --status` 能直接看到本机此刻在跑什么、谁在排队。
 
 **形态 ① 有一个很具体、且不需要别人并发就能自己撞上的变体：僵尸 `flutter_tester` 锁住自己 worktree 的 `sqlite3.dll`。** 症状是
 
@@ -104,7 +105,7 @@ PathAccessException: Deletion failed, path = '…\fushi\build\native_assets\wind
 FLUTTER TEST VERDICT: FAILED - … Tests completed: 0
 ```
 
-来源是**上一轮被超时/被 kill 的测试留下的 `flutter_tester` 子进程没跟着死**——父进程标记 killed 不等于它真死。它一直握着 `build/native_assets/windows/sqlite3.dll`，于是**下一轮在同一个 worktree 里必然零测试执行**，看起来像编译失败。TODO-2755 自校验期间实测撞了两次，两次都是自己上一条命令的残留。
+来源是**上一轮被超时/被 kill 的测试留下的 `flutter_tester` 子进程没跟着死**——父进程标记 killed 不等于它真死。（Windows dist worker 上这一形态已由 `worker_proc.sh` 的 `wp_spawn` 把工作放进 Windows job 对象兜住：工作结束、被杀或持有进程被杀时整个 job 一并结束，不再依赖父子链；2026-12-10 wight-win 三个孤儿 tester 锁 `sqlite3.dll` 六小时、整机被隔离即因此。本机直接跑的测试仍按下面手工处置。）它一直握着 `build/native_assets/windows/sqlite3.dll`，于是**下一轮在同一个 worktree 里必然零测试执行**，看起来像编译失败。TODO-2755 自校验期间实测撞了两次，两次都是自己上一条命令的残留。
 
 定性和处置（🔴 **按 worktree 名过滤，别盲杀所有 `dart` / `flutter_tester`——本机有别的 agent 在跑**）：
 
@@ -116,13 +117,15 @@ Get-CimInstance Win32_Process |
 # Stop-Process -Id <pid> -Force
 ```
 
+**不是并发伪红、但长得像的：真 Chrome 测试在提权 shell 里秒退（BUG-5891）。** 症状是 `chrome exited before DevTools was ready (code 0, signal null, after ~60ms) (chrome wrote no stderr)`，或 `--dump-dom` 测试拿到空输出；develop 基线同样红。原因是本机 agent shell 跑在管理员（High Mandatory Level）下，新版 Windows Chrome 检测到提权会经 shell 降权自重启，我们 spawn 的那个进程立刻 exit 0，重启出来的浏览器（命令行末尾多了 `--noerrdialogs --no-first-run --do-not-de-elevate`）成了孤儿、还握着临时 profile。CI 的 Windows runner 不开 UAC 拆分令牌，不触发，所以只在本机红。仓库里所有真 Chrome 启动点已带 `--do-not-de-elevate`，由 `fushi/test/build/chrome_launch_do_not_de_elevate_guard_test.dart` 守住：**新写 Chrome 启动参数表时紧挨 headless 那项加上它**。再撞上同症状先看启动点是不是绕开了这条约束；清孤儿只按命令行里自己的临时 profile 路径找 PID 杀，不按名字杀 `chrome.exe`（用户自己的浏览器也叫这个名）。
+
 ### 判别纪律（三条，不可打折）
 
 1. **先分型再动手**：先看是断言失败、suite 装载失败还是零输出。只有断言失败才是「被测代码可能坏了」，另两类先按并发伪红查。
 2. 🔴 **不许拿「可能是并发伪红」当借口跳过真红**。伪红是要**证明**出来的（进程数、分片对账、并发结果文件），不是默认假设。判不明就如实写一句「这条红我没判明，交给 CI」并继续推进——**不要反复重跑碰运气，也不要默认它是假的**。
 3. 🔴 **零测试执行的红也不算红**。变异测试里删掉整行造成编译失败、`0 tests ran` 的，那不是行为红，是**无效变异**，必须把变异改成能编译的形态再跑。这与「零测试执行的绿是假绿」（BUG-1157）是同一枚硬币的两面：**`N tests ran` 的 N 本身就是判据的一部分**，N=0 时 PASSED 和 FAILED 都不成立。
 
-## 合并后必跑：目录枚举型守卫清单
+## 合并后必跑：目录枚举型守卫
 
 ### 由来（真事，不是预防性条款）
 
@@ -136,168 +139,39 @@ Get-CimInstance Win32_Process |
 
 补上「每条 PR 合入后固定加跑这批」之后，累计 **30 条合并零红**。
 
-### 判据：目录枚举型 vs 点名清单型
+### 判据：谁要声明扫描面
 
 区分只有一条，**不看名字、不看所在目录、不看叫不叫 guard**——看**被检对象是怎么来的**：
 
-| 类型 | 被检对象来源 | 新 PR 的新文件 | 进清单？ |
+| 类型 | 被检对象来源 | 新 PR 的新文件 | 怎么被选中 |
 |---|---|---|---|
-| **目录枚举型** | `Directory(...).listSync(recursive: true)` 现场枚举 | **自动纳入扫描面** | ✅ 进 |
-| **点名清单型** | 源码里硬编码的文件路径常量表 | **天然在扫描集外** | ❌ 不进 |
+| **目录枚举型** | `Directory(...).listSync(recursive: true)` 现场枚举 | **自动纳入扫描面** | 文件里写 `// tests-for-changes: <glob>` 声明扫描面 |
+| **点名清单型** | 源码里硬编码的文件路径常量表 | **天然在扫描集外** | 路径字面量（`tests_for_changes.dart` 自动提取） |
 
-点名清单型是本仓「静态守卫」的大多数（例如 `m3e_design_system_static_test.dart` 63 个 test 里有 62 个是点名的）。它们对新 PR 的新文件**零覆盖**——加进清单不会多抓到任何东西，只会让清单变长。它们由定向测试覆盖，位置正确。
+### 清单：不再手写，扫描面登记在守卫自己的文件里（2026-12-02 起）
 
-**只枚举某个子树**的同样不进（`lib/src/sync` 的空 catch / PIN / TLS 三条、`lib/src/settings` 的旧 pref key、5 个媒体页根的焦点所有权……）：改动落在那个子树时，定向测试本来就会挑到它。
+这里原先是一张手写的 59 行表，`pre_push_check.dart` 解析它当「整批」、合并后照它加跑。表**漏登记**就整条失明：`test/build/regex_declaration_body_guard_test.dart` 扫 `test/` 全树却不在表里，`pre_push_check --list --files fushi/test/build/baked_secret_files_untracked_guard_test.dart` 实测选出的 62 条里没有它（`test/` 下文件远超路径字面量的 60 个预算，字面量那条路也不触发）。表已删，现在：
 
-### 清单（51 条，2026-08-02 反向枚举全量得出；TODO-2707 补入三份新语料守卫；BUG-1498 补入出站装配守卫；BUG-2064 补入分享入口守卫；2026-09-03 反向枚举复核补入 14 条）
+- **扫描面只登记一处**：扫描写在哪个文件，就在哪个文件里写 `// tests-for-changes: <glob>`（行首、可多行）。写在 helper 里（`test/pages/*_source_corpus.dart`、`test/helpers/native_registry.dart`、`tool/test_flow/ci_workflows.dart` …）的，经相对 import / export / part **可传递**带给每个用它的测试，一行管上百个调用方。
+- **选测器从声明派生**：`tool/tests_for_changes.dart` 的 `buildReferenceIndex` 取测试自己与它相对 import 闭包里的全部声明，声明的 glob 对任何改动都触发（不受 60 个文件预算、不受 `--include-dart` 过滤）；`pre_push_check.dart`（PR CI 的 affected-tests 同一份实现）`--list` 里标 `[scope]`。
+- **漏声明会红，判据 fail-closed**：`test/tools/scan_scope_declaration_guard_test.dart` 对每个测试（连同它经相对 import / export / part 拉进来的文件）里每一处 `listSync` / `list` / `Glob(…)` / `git ls-files`（`Process.run('git', ['ls-files', …])` 的 pathspec，或包在 helper 里的）按数据流追根（`test/helpers/scan_scope_scan.dart`：字面量与插值、`path` 包任意别名、`Directory.current` / `Directory('.')`（= `fushi/`）、`.path` / `.absolute` / `.parent`、`Directory.fromUri`、级联、调用点实参（多层转传、命名实参、块体 `return`）、for-in 与集合回调（`roots.map(Directory.new)`、tear-off）、按词法作用域的局部变量与 `late` 赋值、类字段 / `this.x` 构造实参 / 对象字段、类静态常量、`import … as h` 的成员、列目录得到的子目录 `<根>/*` 再列、`x.split(<分隔符>).last` 取末段）。变量的取值不只看初值：作用域里的重新赋值、集合写（`add` / `addAll` / `insert` / `[i] = e`、级联 `..add`，顶层变量与静态字段在别处的写也算）都并进来，复合赋值（`+=`）与算不出写了什么的集合写（`fillRange` …）记追不到；集合有了别名（赋给别的变量 / 字段、放进别的集合）、加元素的方法被当 tear-off 取走（`forEach(out.add)`）或作为实参交给不确定只读的调用（不在只读名单、也不是程序里查得到「对应形参不被写」的函数）同样记追不到。列目录所在函数在调用图的环上（自己调自己或互相调用）按递归算；`.whereType<File>()` 直接收的列目录只看文件、不加子目录探针。`package:` 引进来的本仓库产品代码：先给其中「形参决定根」的列目录生成摘要（哪个库外调得到的函数 / 构造形参流到接收者、路径模板、递不递归），再沿产品代码里的调用往上推到不动点（`a(r) => b(r)` 跨文件转交、拼后缀都推得出，转交时算不出路径就是「算不出」的摘要），测试侧在命名空间里看得见的调用点按摘要把实参的根代进去；实参是仓库路径而摘要算不出路径的，该调用点记追不到。另断言这些产品代码自身没有追得到仓库目录的列目录。三种结论：
+  - **追到仓库目录**：写出根的那个文件自己的声明必须**覆盖整个根**——根下实际出现的每种扩展名、任意深度都命中（探针），glob / pathspec 按模式本身造探针（git pathspec 的 `*` 跨目录）。只声明子树、只声明 `**/*.dart` 而根下还有 `.json` 都红。也可在那个文件里 `// tests-for-changes-ignore: <根>` 明说只是 fixture。
+  - **只追到临时目录来源**（`Directory.systemTemp`、`createTemp*`）：不算扫描。
+  - **追不到**：进 `test/tools/scan_scope_ledger.dart` 的 `kUnscopedListings`（逐文件处数 + 理由，处数精确相等，多了少了、过期条目都红）。
+- **宽泛声明要登记理由**：`**`、`**/*.ps1`、`*`、`*/*`（一段字面段都没有）与 `fushi/**`、`packages/**`（带 `**`、字面段只有 `fushi` / `packages`）让测试随仓库根 / 整棵树的任何改动都跑，进同一账本的 `kBroadScopeGlobs`。只要各包 `lib/` 的，用 `test/helpers/product_source_roots.dart` 的 `productSourceRoots()`（只列 `packages/` 这一层），声明窄到 `packages/*/lib/**`，不递归整个 `packages/` 再按 `/lib/` 筛。
 
-| 测试 | 扫描根 | 守什么 |
-|---|---|---|
-| `test/tools/source_guard_adoption_test.dart` | `test/` 全树 | 禁手写注释剥离，一律走 `helpers/source_guard.dart` |
-| `test/settings/m3e_design_system_static_test.dart` | `lib/src` 全树（仅其中 1 个 test） | 页面 chrome 不得重开本地 M3E 决策（裸 `Card(`/`ListTile(`/`fontSize:`/数字字面量 `BorderRadius.circular(`/不处理 Apple 分支就直读 `surfaceContainer*`…；形状走 `FushiM3eShape` 等 token、面色走 `FushiDesignTokens.surfaces`） |
-| `test/tools/dart_source_no_raw_nul_guard_test.dart` | `fushi/{lib,test}` + `packages/<非 vendored>/{lib,test}`（**磁盘枚举**，BUG-2378） | `.dart` 不得含裸 NUL（git 判 binary 会静默丢改动） |
-| `test/tools/duplicate_policy_naming_guard_test.dart` | `lib` + `test` 全树 | 7 个淘汰命名不得复活 |
-| `test/tools/media_kind_persistence_guard_test.dart` | 6 个生产 `lib` 根 | MediaKind 持久化只经 `dbValue`/`compositeKey` |
-| `test/tools/book_format_discipline_guard_test.dart` | `lib`+`test`+`fushi_core/lib` | `BookFormat` 只经枚举落库/比较 |
-| `test/tools/file_picker_discipline_guard_test.dart` | `lib` 全树 | 选择器走统一入口，裸调须登记 |
-| `test/tools/image_picker_usage_guard_test.dart` | `lib` 全树 | 桌面可达代码不得直接用 `image_picker` |
-| `test/tools/safe_file_name_guard_test.dart` | `lib` 全树 | Windows 非法文件名字符集单一真相源 |
-| `test/tools/integration_test_no_tester_tap_guard_test.dart` | `integration_test/` 全树 | 集成测试禁坐标点击 |
-| `test/tools/itest_focus_navigation_prerequisite_guard_test.dart` | `integration_test/` 全树 | 起真 app 的 itest 必须先开焦点导航 |
-| `test/database/package_schema_version_literal_guard_test.dart` | `packages/*/test` 全树 | package 测试禁 `schemaVersion` 等值断言 |
-| `test/sync/no_hardcoded_google_secret_test.dart` | `lib` 全树 | 源码不得出现 OAuth secret 明文 |
-| `test/sync/mime_types_test.dart` | 6 个 `lib` 根 | 禁新增「扩展名 → image MIME」switch 副本 |
-| `test/sync/desktop_lookup_foreground_guard_static_test.dart` | `lib/src` 全树 | 抢前台/任务栏闪烁只能走单一封装 |
-| `test/storage/path_rebase_coverage_guard_test.dart` | `lib` 全树（pref 扫描） | 新增路径形 pref / DB 列必须双向登记 |
-| `test/storage/storage_area_derivation_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_audio/lib` | 受管目录只从存储区域登记表派生：「根 + 路径段」（字面量 / 平台分隔符 / 命名常量，持久根与缓存根都算）的手拼派生点零容忍，判据与 `fushi_server` 的同名守卫共用一条（`test/helpers/storage_derivation_scan.dart`）；已登记区域名不在登记表外手写；平台 support 目录只经 `AppPaths.platformSupportRootDirectory` 取 |
-| `test/storage/storage_owner_model_guard_test.dart` | `lib` + `fushi_engine/lib` + `fushi_server/lib` | 存储条目的知识只在所有者里：扫描器够不着所有者布局，扫描器 / 页面 / 控制通道不写可删性、不裸删、不按种类分流 |
-| `test/storage/scratch_root_guard_test.dart` | `lib` + `packages/*/lib` | 临时文件只落专属临时根：产品代码零 `Directory.systemTemp`（唯一入口 fushi_core `scratch_root.dart`，写代码时由 analyzer 规则 `fushi_platform_dirs_via_app_paths` 报），操作系统临时目录本身（`systemTempRootDirectory`）与专属临时根的跨进程共享层（`scratchRootDirectory`）的调用点逐个登记——在途文件一律进本进程的会话目录；依赖闭包有 fushi_core 的包恰好等于 `fushi_lints` `scratch_root_reach.dart` 的名单（两条规则 `fushi_process_entry_claims_scratch_session`——每个入口必经会话认领、入口按解析出的 pragma 常量认——与 `fushi_tree_bytes_via_storage_walk` 的作用域从它派生），名单里的包都挂了 fushi_lints |
-| `test/storage/storage_usage_snapshot_guard_test.dart` | `lib` + `packages/*/lib` | 存储占用只有一份遍历、一份快照：「列目录 + 累加列出来的文件的大小」的第二份实现（不论 `recursive:`、手写递归、`+=` / `fold` / `map`、读大小放在 helper 里）在 app 与碰得到专属临时根的包里由 analyzer 规则 `fushi_tree_bytes_via_storage_walk` 按数据流报（存量豁免在它的账本里），规则作用域外的包由守卫按源码兜底（零容忍）；缓存容量整理要逐个文件的大小与时刻用 `measureTreeFiles` / `treeFilesSync`，扫描 / 快照 / 服务只在装配处构造，出口一律经 `StorageUsageService.shared` |
-| `test/focus/focus_architecture_static_test.dart` | `lib/src` 全树 | 焦点滚动必须走 `FushiFocusScroll` |
-| `test/lookup/auto_read_surface_coverage_guard_test.dart` | `lib` 全树 | 每个 `searchDictionary(` 调用点须声明接不接自动朗读 |
-| `test/pages/lookup_overlay_dialog_gate_guard_test.dart` | `lib` 全树 | 查词浮层每个子项都能走到对话框隐藏计数 |
-| `test/shortcuts/shortcut_channel_wiring_guard_test.dart` | `lib` 全树 | 开放的输入通道必须真有解析入口 |
-| `test/webview/webview_render_process_gone_guard_test.dart` | `lib` 全树 | 每处 WebView 构造必须传 `onRenderProcessGone` |
-| `test/widgets/horizontal_drag_scroll_guard_test.dart` | `lib` 全树 | 横向滚动区必须包 `HorizontalDragScrollable` |
-| `test/widgets/reorderable_scale_safety_guard_test.dart` | `lib` 全树 | 禁用 SDK `ReorderableListView`/`GridView` |
-| `test/media/collections/collection_asset_reclaim_test.dart` | `lib` 全树 | 禁裸调 DAO 删合集（须回收磁盘资产） |
-| `test/media/drag_drop/drag_drop_platform_guard_test.dart` | `lib` 全树 | `desktop_drop` 只能被平台门控 wrapper 导入 |
-| `test/media/media_cover_write_guard_test.dart` | `lib` 全树 | 封面写盘 → 驱逐缓存收口在 `MediaCoverService` |
-| `test/media/sources/book_history_split_guard_test.dart` | `lib` 全树 | 书族源恒 `implementsHistory: false` |
-| `test/media/video/real_path_directory_picker_test.dart` | `lib` 全树 | 生产代码不得用 iOS `FileType.audio` |
-| `test/ios/info_plist_media_permission_guard_test.dart` | `lib` 全树（作谓词） | 用了相机/相册/音频就必须有 `Info.plist` 声明 |
-| `test/i18n/i18n_completeness_test.dart` | `lib/i18n` 全部 17 份 | 17 语言 key 完整、无孤儿、插值一致 |
-| `test/pages/reader_fushi_page_source_corpus_test.dart` | `reader_fushi/` part 目录枚举 | 合并语料覆盖每个 part（漏登记会让 90+ 条守卫真空通过） |
-| `test/pages/reader_history_source_corpus_test.dart` | `reader_history/` part 目录枚举 | 同上，书架页语料 |
-| `test/pages/video_fushi_page_source_corpus_test.dart` | `video_fushi/` part 目录枚举 | 同上，视频页语料 |
-| `test/sync/sync_settings_schema_source_corpus_test.dart` | `sync_settings_schema/` part 目录枚举 | 同上，同步设置 schema 语料 |
-| `test/tools/outbound_http_discipline_guard_test.dart` | `fushi/lib` + 6 个 `packages/*/lib` | 裸 `HttpClient(`/`http.Client(`/`IOClient(`/`Dio(` 必须经统一装配点，例外须登记（BUG-1498） |
-| `test/utils/share_entry_point_guard_test.dart` | `lib` 全树 | 系统分享只能走 `FushiShare` 入口，裸 `Share.share`/`SharePlus*` 会丢 iOS popover 锚点（BUG-2064） |
-| `test/dictionary/parked_realm_host_registration_guard_test.dart` | `lib` 全树 | 每个建 `DictionaryPopupController` 的宿主都要登记停驻 realm（自带 `hosts >= 7` 哨兵） |
-| `test/lookup/popup_static_revision_dedup_guard_test.dart` | `lib` 全树 | 每个 `buildStackRenderScript` 调用方必须 commit 版本并接 `staticSettingsRequired` 回补 |
-| `test/models/preference_keys_guard_test.dart` | `lib` + `../packages/*/lib` | `getPref*`/`setPref*` 的字面量键必须在 `kKnownPreferenceKeys` 里 |
-| `test/pages/legacy_video_scrape_surface_guard_test.dart` | `lib` 全树 | legacy 在线刮削（TMDB 直连 / 候选链 / 弹窗）不得复活 |
-| `test/pages/library_view_labels_unique_test.dart` | `lib` 全树 | 库页壳的视图标签全仓唯一（新壳自动入网） |
-| `test/pages/open_in_anki_wiring_static_test.dart` | `lib` 全树 + `packages/fushi_anki/lib` | 「按词打开 Anki」只有登记的三条车道，禁第二处自制反查拼装（BUG-2051） |
-| `test/shortcuts/video_pointer_channel_reachability_test.dart` | `lib` 全树 | 视频指针通道的每条腿都得有真宿主接住（两处 `expectScanScale`） |
-| `test/stats/study_char_caliber_guard_test.dart` | `lib` + `../packages/*/lib` | 裸 `.runes/.characters.length` 计字口径必须登记 |
-| `test/tools/epub_chapter_parse_entry_guard_test.dart` | `lib` + `../packages/*/lib` | EPUB 章节解析只有单一入口 |
-| `test/tools/fushi_rename_guard_test.dart` | `lib` + 6 个 `packages/*/lib`（另加路径形态扫描根） | 旧代号 `Hibiki` 在代码位零残留 + 白名单无过期豁免 |
-| `test/tools/outbound_user_agent_guard_test.dart` | `lib` 全树 | 对外 UA 不得再报旧名（本次补入 `expectScanScale`） |
-| `test/tools/statistics_write_convergence_guard_test.dart` | `lib` 全树 | 统计写入口收敛，legacy 四表禁直写 |
-| `test/tools/tests_for_changes_guard_test.dart` | `test/` 全树 + 全仓路径索引 | 「按触发条件加跑」的推导规则本身：索引规模 + 逐树下界 + 声明 glob 有效 |
-| `test/torrent/download_http_client_proxy_test.dart` | `lib` + 4 个 `packages/*/lib` | 下载链路的 HttpClient 必须走统一代理装配 |
-| `test/utils/net/network_image_proxy_guard_test.dart` | `lib` 全树 | 远端图片必须走 `AppHttpImage`/`AppCachedHttpImage`，裸 provider 会绕过全应用代理装配（自带 `expectScanScale` 哨兵） |
-| `test/build/ui_idle_wait_guard_test.dart` | `lib` + `../packages/*/lib`（循环动画那条只扫 `lib`） | 禁调裸 `WidgetsFlutterBinding.ensureInitialized()`（所有入口用带 `FramePacedTaskScheduler` 的 binding，裸 binding 碰上常驻动画零延迟空转饿死 Windows 输入）；每个 `.repeat(` 循环动画必须表态：常驻装饰走 ambient ticker，其余写明跟着什么停（BUG-4387 / BUG-4725 / BUG-4893，两处 `expectScanScale`） |
-| `test/build/helper_isolate_lifetime_guard_test.dart` | `lib` + `../packages/*/lib` | 辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），裸 `Isolate.spawn` 只留给登记过的按任务起、任务结束自己退出的文件：常驻池与归对象 close 的 isolate 在所有者先走时漏整个 isolate 组（2026-11-30，`dart test` 单进程下 fushi_engine 全包 12 GB 封顶崩溃） |
+### 合并后必跑的整批：从声明派生
 
-一条命令跑完，**当前基线 362 tests**（2026-09-03 反向枚举复核后实测，51 条 ~62 秒；上一基线 256 / 37 条）——比争论「这条该不该跑」便宜得多，所以**不要挑，整批跑**：
-
-**N 的演进链要留着，别只写当前值**——「N 应该是多少」本身就是判空转的信号，只写当前值就丢掉了「它为什么变」：
-
-| N | 条数 | 变化来源 |
-|---|---|---|
-| 194 | 32 | 初版（34 秒） |
-| 207 | 35 | PR#756 补入三条合并语料守卫 |
-| 225 | 35 | PR#760 给禁止型判据补 18 条自校验 |
-| 227 | 35 | 期间合入的 PR 又补了 2 条（这一格是**事后补记**：`develop` 上实测 227，没人在改动那刻更新这张表——N 的演进链只有当场记才准） |
-| 239 | 35 | BUG-1489 给 `media_kind_persistence_guard` 补冻结迁移登记出口 + 10 条合成语料自校验 + 2 条登记自校验（3→15） |
-| 250 | 36 | BUG-1498 新增 `outbound_http_discipline_guard`（11 例：登记制 + 规模哨兵 + 陈旧检测 + 总数常量 + 5 组合成语料自校验） |
-| **252** | **36** | 又一次**事后补记**：2026-09-02 实测 252，守卫条数没变。多出的 2 例是 08-11 之后合入的 PR 往 `m3e_design_system_static_test` / `path_rebase_coverage_guard_test` 这类**点名清单型**用例里补的登记（`git log --since` 可查到一串）。**定性方法值得记住**：先按 suite 数一遍每条守卫的用例数——这批没有一条是「每个被扫文件生成一个 test」的，全是固定条数，所以**新增源码文件结构上改不了 N**；N 变了只可能是守卫文件自己被改过，`git log -- <那几个守卫>` 一查即知。（此后被 BUG-2064 与 09-03 的清单复核取代） |
-| 256 | 37 | BUG-2064 新增 `share_entry_point_guard`（2 例：入口唯一性 + 锚点双路径）。**+6 里只有 +2 是本条**——同一棵树上先跑旧的 36 条实测 254，250→254 的 +4 来自这期间合入的其它改动。这一格就是「N 变了要能说出是哪一行变的」的样例：不实测旧清单就会把 +6 整个记到新守卫头上 |
-| **360** | **51** | 2026-09-03 反向枚举复核（`develop@6441344d66`）：清单已过期，14 条符合判据的守卫从未被登记。**+104 的拆解**：先在同一棵树上跑旧的 37 条实测 **257**，256→257 的 **+1** 是期间漂移——PR#1152（`599bb36e86`）给 `test/pages/lookup_overlay_dialog_gate_guard_test.dart` 加了一条「恒不可见不动点真的解析出了停驻层」，4→5；剩下的 **+103** 全部来自新登记的 14 条，其中 **102 是它们本来就有的用例**、**1 是本次给 `legacy_video_scrape_surface_guard` 补的扫描规模哨兵**（`outbound_user_agent_guard` 的哨兵是并进既有用例的内联断言，不产生新用例） |
-| **362** | **51** | BUG-2099 给 `file_picker_discipline_guard` 新增 2 条（`FileType.custom` 禁止型 + 该豁免清单不得虚挂）。**守卫条数没变，+2 全部来自本条**：同一棵树上跑完 51 条实测 362，与 360 的差恰好等于新增用例数，无期间漂移 |
-| **368** | **51** | 2026-09-09（`develop@74ea365c63`，BUG-2378/2379 合入后实测）。**+6 全部是期间漂移，本次改动贡献 0**——这一格的价值在于**怎么证明的**：BUG-2378 只是把 `dart_source_no_raw_nul_guard` 的扫描根从写死清单改成磁盘枚举，并在**既有那一个 `test()` 内部**加了条包数哨兵，没有新增 `test()`。为了不靠「我觉得没加」下结论，把基底 `cdbca51416` 上的旧版守卫 `git show` 出来当临时探针跑了一遍：**旧 1 例、新 1 例**，差 0。所以 +6 只能来自 09-03 基线之后合入的其它 PR（未逐条归因）。**这个探针手法值得复用**：改了某条守卫又要解释 N 时，不必重建整棵旧树，把那一个文件的旧版本取出来单跑即可（**当前基线**） |
-
-⚠️ **N 变了不一定是坏事，但必须能说出是哪一行变的**；反过来，**N 没变也不一定是漏跑**——见下面「判 N 之前先问：新增用例落在哪一批里」。
-
+整批 = **有效声明**（测试自己、它的 part、经相对 import / export 拉进来的 helper——与选测器同一份闭包）里有 Dart 源码树扫描面的测试：声明写在树里（`fushi/{lib,test,integration_test}/…`、`packages/*/{lib,test}/…`，整树或子树），或宽到盖住树里的新文件（`**`、`fushi/**`、`packages/**`、`**/*.dart`，拿各树下零到两层的探针路径实测，`isDartSourceTreeGlob`），由工具从声明派生，不再手抄（工具只用 LF 断行，Git Bash 的 `$(…)` 展开不带 CR）：
 
 ```bash
-cd fushi && dart run tool/flutter_test_failures.dart --no-pub \
-  --output-dir=../.codex-test/flutter-test-guards \
-  test/tools/source_guard_adoption_test.dart test/settings/m3e_design_system_static_test.dart \
-  test/tools/dart_source_no_raw_nul_guard_test.dart test/tools/duplicate_policy_naming_guard_test.dart \
-  test/tools/media_kind_persistence_guard_test.dart test/tools/book_format_discipline_guard_test.dart \
-  test/tools/file_picker_discipline_guard_test.dart test/tools/image_picker_usage_guard_test.dart \
-  test/tools/safe_file_name_guard_test.dart test/tools/integration_test_no_tester_tap_guard_test.dart \
-  test/tools/itest_focus_navigation_prerequisite_guard_test.dart \
-  test/database/package_schema_version_literal_guard_test.dart \
-  test/sync/no_hardcoded_google_secret_test.dart test/sync/mime_types_test.dart \
-  test/sync/desktop_lookup_foreground_guard_static_test.dart \
-  test/storage/path_rebase_coverage_guard_test.dart \
-  test/storage/storage_area_derivation_guard_test.dart \
-  test/storage/storage_owner_model_guard_test.dart \
-  test/storage/scratch_root_guard_test.dart \
-  test/storage/storage_usage_snapshot_guard_test.dart \
-  test/focus/focus_architecture_static_test.dart test/lookup/auto_read_surface_coverage_guard_test.dart \
-  test/pages/lookup_overlay_dialog_gate_guard_test.dart test/shortcuts/shortcut_channel_wiring_guard_test.dart \
-  test/webview/webview_render_process_gone_guard_test.dart test/widgets/horizontal_drag_scroll_guard_test.dart \
-  test/widgets/reorderable_scale_safety_guard_test.dart test/media/collections/collection_asset_reclaim_test.dart \
-  test/media/drag_drop/drag_drop_platform_guard_test.dart test/media/media_cover_write_guard_test.dart \
-  test/media/sources/book_history_split_guard_test.dart test/media/video/real_path_directory_picker_test.dart \
-  test/ios/info_plist_media_permission_guard_test.dart test/i18n/i18n_completeness_test.dart \
-  test/pages/reader_fushi_page_source_corpus_test.dart \
-  test/pages/reader_history_source_corpus_test.dart \
-  test/pages/video_fushi_page_source_corpus_test.dart \
-  test/sync/sync_settings_schema_source_corpus_test.dart \
-  test/tools/outbound_http_discipline_guard_test.dart \
-  test/utils/share_entry_point_guard_test.dart \
-  test/dictionary/parked_realm_host_registration_guard_test.dart \
-  test/lookup/popup_static_revision_dedup_guard_test.dart \
-  test/models/preference_keys_guard_test.dart \
-  test/pages/legacy_video_scrape_surface_guard_test.dart \
-  test/pages/library_view_labels_unique_test.dart \
-  test/pages/open_in_anki_wiring_static_test.dart \
-  test/shortcuts/video_pointer_channel_reachability_test.dart \
-  test/stats/study_char_caliber_guard_test.dart \
-  test/tools/epub_chapter_parse_entry_guard_test.dart \
-  test/tools/fushi_rename_guard_test.dart \
-  test/tools/outbound_user_agent_guard_test.dart \
-  test/tools/statistics_write_convergence_guard_test.dart \
-  test/tools/tests_for_changes_guard_test.dart \
-  test/torrent/download_http_client_proxy_test.dart \
-  test/utils/net/network_image_proxy_guard_test.dart
+cd fushi && dart run tool/tests_for_changes.dart --scope-guards | dart tool/dist_test.dart --files-from=-
+# 判绿看末行 DIST TEST VERDICT + 退出码；PowerShell 里同一条管道照用
 ```
 
-### 清单会过期——怎么重新推导
+清单**走管道 / 文件交给 `--files-from=`，不用 `$(…)` 展开到命令行**：Windows 上 Git Bash 与 PowerShell 的 `dart` 都是 SDK 的 `dart.bat`，cmd.exe 单条命令上限 8191 字符，约 580 条路径（3 万字符）在 `dart.bat` 这一层就报「命令行太长」，`dist_test` 根本没起来（2026-12-06，对半分也超）。`--files-from=<文件>` / `--files-from=-`（stdin）一行一个路径，CRLF、空行、`#` 注释都认；清单为空或读不到直接退 64，不会退化成跑整个 `test/`。往下各批的 `flutter test` 命令行由调度器自己切（`sched_local_runner.dart` 按 `kLocalMaxCommandChars`，远端 `worker_run.sh` 走 stdin），不用再手工分组。`test/tools/test_list_command_line_guard_test.dart` 守着：`docs/agent/` 与根 `CLAUDE.md` 里再写 `$(dart run tool/tests_for_changes.dart …)` 就红。
 
-**按行为反向枚举，不按名字猜**。名字里带 `guard` / `static` / `adoption` 的既不充分也不必要：`i18n_completeness_test.dart` 不带 guard 却必须进，`resume_prune_guard_test.dart` 带 guard 却是定点。
-
-```bash
-cd fushi
-grep -rlE "listSync|\.list\(" test/ --include=*.dart | sort > /tmp/a
-grep -rlE "['\"](\.\./)*(lib|test|assets|integration_test|packages|\.github|tools|docs|third_party)(/[^'\"]*)?['\"]" \
-  test/ --include=*.dart | sort > /tmp/b
-comm -12 /tmp/a /tmp/b   # 候选集，再逐个读代码定性
-```
-
-🔴 **两个已被实测踩到的坑**：
-
-1. **`listSync(` 会被 `dart format` 折行**成 `listSync(\n  recursive: true,\n)`。单行正则 `listSync\(recursive: true\)` 漏掉 `source_guard_adoption_test.dart` 本身——本清单第一版就是这么漏的。要么用多行匹配，要么只 grep `listSync` 裸词再逐个看。（同一个坑也存在于被守的一侧：`test/storage/data_root_migrator_test.dart` 里 `contains('listSync(recursive: true')` 这条断言就抓不到折行写法——**PR#760 已改成折行容忍正则**；例子留在这里不是因为它还没修，而是因为「精确字面量断言被 `dart format` 折行打断」这个形态还会再出现。）
-2. **grep 只能定位不能定性**。命中后必须**读代码**确认扫描根是仓库源码树而不是 `Directory.systemTemp` 临时目录——63 个候选里超过一半是「在临时目录造文件再遍历」的行为测试。
-3. 🔴 **这条 grep 本身有一个已实测的漏网面：枚举被委托给了共享 helper 的守卫，`listSync` 不在自己文件里**。2026-09-03 复核时，清单里 4 条合并语料守卫（`reader_fushi_page` / `reader_history` / `video_fushi_page` / `sync_settings_schema`）**一条都没进候选集**——它们的目录枚举全在 `expectPartManifestMatchesDisk` 里。也就是说：**候选集是下界，不是全集**；已在清单里的条目**不许**因为「这次 grep 没命中」而被摘掉，摘之前必须去看它调的 helper。反向推导只用来**找漏登记的**，不用来**裁既有的**。
-
-**2026-09-03 复核实测**（`develop@6441344d66`）：候选 97 个，其中 33 个已在清单里（另 4 条走 helper 未进候选）、64 个未登记。逐个读代码定性后 **14 条该进、50 条不该进**。50 条的排除理由分四类，比例大致是：**临时目录行为测试**（`Directory.systemTemp.createTemp*` 造文件再遍历）约 15 条；**native / 资产 / 配置树**（`.github/workflows`、`third_party/`、`native/`、`tools/browser-extension`、`android/app/src/main/res`）约 20 条——它们归下面「按触发条件加跑」那一半，不进本清单；**固定小目录**（`lib/i18n` 的 17 份、`assets/transforms`）约 8 条——新 PR 不会往里加文件，扫描面不生长；**子树枚举 / 点名清单**（`lib/src/sync`、`lib/src/settings`、`lib/src/media/video/discovery`、`_ScanRoot` 常量表）约 7 条，按上面「只枚举某个子树的不进」的既定判据排除。
+2026-12-03 实测派生出 556 条（含靠语料 helper 写死 Dart 树根的调用方）。原手写表的 59 条必须全在：`test/tools/tests_for_changes_guard_test.dart` 的 `_handListedMergeBatch` 抄着这 59 条（`be8d97a2a2` 的表），派生清单漏掉任何一条就红（守卫被删 / 改名时从那里同步删）。`--scope-guards=all` 列出有效声明非空的全部测试。
 
 ### 扫描规模哨兵（TODO-2707 已补完）
 
@@ -319,7 +193,7 @@ TODO-2707（PR#756）已把这条补完：**35 条现在条条有扫描规模哨
 
 应对：给禁止型守卫补**判据自校验**——手写一小段必然违规的语料，喂给判据，要求它必须报出来。自校验语料必须与磁盘扫描**互不依赖、独立枚举**，否则同一个缺陷让两边一起失明。PR#760 做了新旧判据 A/B 实测：一条真假红（旧红新绿）、两条真假绿（旧绿新红）。
 
-配套关系：**「合并后必跑清单」管的是「该跑的守卫有没有跑到」，判据自校验管的是「跑到的守卫判得准不准」**——两层都塌过，缺一层就是另一种形式的假绿。
+配套关系：**「扫描面声明」管的是「该跑的守卫有没有跑到」，判据自校验管的是「跑到的守卫判得准不准」**——两层都塌过，缺一层就是另一种形式的假绿。
 
 **新写目录枚举型守卫时，扫描规模下界断言是必需项，不是加分项**；语料型守卫的「磁盘再枚举一遍」必须与生产侧用**不同**实现，否则枚举器自身的缺陷会让守卫与被守方在同一处同时失明。
 
@@ -339,7 +213,7 @@ TODO-2707（PR#756）已把这条补完：**35 条现在条条有扫描规模哨
 
 ## 另一半：按触发条件加跑——**不点名，按树推导**
 
-上面那 51 条扫的是 Dart 源码树。另一半守卫读的是 **native / 资产 / 配置树**：`fushi/windows`、`fushi/android`、`fushi/{ios,macos,linux}`、`packages/*/windows`、`native/`、`tools/browser-extension`、`.github/workflows`、`third_party/`。整批清单抓不到它们，因为它们只在碰对应资产时才可能红。
+上面那批扫的多是 Dart 源码树。另一半守卫读的是 **native / 资产 / 配置树**：`fushi/windows`、`fushi/android`、`fushi/{ios,macos,linux}`、`packages/*/windows`、`native/`、`tools/browser-extension`、`.github/workflows`、`third_party/`。整批清单抓不到它们，因为它们只在碰对应资产时才可能红。
 
 ### 这里曾经挂着一份手写的 9 个测试名，它烂了——而且是必然烂的
 
@@ -370,15 +244,13 @@ dart run tool/tests_for_changes.dart --base=origin/develop            # 该加�
 dart run tool/tests_for_changes.dart --base=origin/develop --explain  # 顺带说明被哪条路径命中
 dart run tool/tests_for_changes.dart fushi/windows/runner/x.cpp      # 也可以直接给文件
 
-# 直接串给测试入口：
-dart run tool/flutter_test_failures.dart --no-pub \
-  --output-dir=../.codex-test/flutter-test-trigger \
-  $(dart run tool/tests_for_changes.dart --base=origin/develop)
+# 直接串给测试入口（清单走管道，几百条也不会撑爆 Windows 命令行）：
+dart run tool/tests_for_changes.dart --base=origin/develop | dart tool/dist_test.dart --files-from=-
 ```
 
 > **推送前不需要跑这两条**：2026-11-24 起开 PR 前不跑全量，全量 `flutter analyze` 只在合并时跑一次（CLAUDE.md「验证」节），守卫与测试交给 PR CI。想在本地先筛一遍时，`dart run tool/pre_push_check.dart`（可选，不是门）已经把它们、本节的目录枚举守卫整批、直接 import 受影响的测试、全量 analyze 与改动包测试合成一条命令，改动为空时直接退出、不会退化成跑全量。2026-11-29 起它还按各 workflow 自己的路径过滤跑 CI 每推必跑的其余门（Rust / Dart format、history / 浅 fetch 守卫、Claude hook 与 `tool/` 的 Python 测试、release policy、fushi_lints 门、leaderboard worker 测试、goldens、被改动的原生库的 quick 测试），跑的就是 workflow 步骤自己的命令行，在步骤自己的目录与环境下跑（步骤带 `if:`、CI 现算的 env 或管道时拒绝硬跑，报「这一步要写专门的门」）；判据不在工具里另抄一份——no-old-history 的规则只在 `tool/history_guard.sh`，workflow 步骤与本机跑的是同一条 `bash tool/history_guard.sh`。哪个 CI 步骤对本机哪一步、哪些只留在 CI 及原因，登记在 `fushi/tool/test_flow/pre_push_ci_gates.dart`：每库一份的 `native-*-gate.yml` 不逐库手列，按 job 形状归类（用 `tool/rust_test.sh <库>` 的步骤 = 本机门，下一个库的 PR 门改成 quick profile 时本机自动接上；库清单只在 `native/crates.json`）。哪些门会跑、按什么顺序跑只在 `fushi/tool/test_flow/pre_push_gate_plan.dart` 一处定（`scheduledGates` / `runGates`，每个门的道、跑法、调度规则都是穷尽 switch，新增一个门不补齐就编不过），`pre_push_check.dart` 没有第二条起步骤的路。workflow 新增 job / 步骤而没登记、命令门的步骤变得本机重现不了、或被调度的门与实际执行的门不相等时，`pre_push_ci_gate_parity_guard_test.dart` 红。这里的手工串法留给只想看某棵树触发面的场合。
 
-⚠️ 最后那条里 `$( )` **展开为空时不是空跑**：`flutter_test_failures.dart` 不带目标就跑全量。`--base` 选错（比如指到自己这条分支的 tip、diff 为空）会白等十几分钟，而输出看起来完全正常。跑之前先单独执行一遍上面第一条，确认它真的吐出了路径。
+最后那条清单为空时（`--base` 选错、diff 为空）`--files-from=` 直接退 64 报「lists no path」，不会像原先 `$( )` 展开为空那样退化成跑全量、白等十几分钟。
 
 判据一句话：
 
@@ -402,7 +274,7 @@ dart run tool/flutter_test_failures.dart --no-pub \
 
 **扫全仓的守卫声明 `**`，并且在 CI 上不靠路径过滤。** 目前只有 `shallow_fetch_guard_test.dart`（脚本不得把完整克隆截成浅克隆）：它扫 `git ls-files` 的全部被追踪文件，任何文件被改都可能让它红，所以声明的 glob 是 `**`（本地预检与 `main.yml` 快门每次都选中它），而 PR / 推送上由**不带路径过滤**的 `.github/workflows/history-guard.yml` 直接跑同一份实现 `dart fushi/test/tools/shallow_fetch_guard.dart`（纯 dart:io、十秒左右，不要 pub get）——`main.yml` 与 `ci-config-gate.yml` 的 `paths` 都盖不住 `tools/`、`services/` 这些树。那份测试自己钉住两点：声明的 glob 盖得住扫描面里的每一个文件；`history-guard.yml` 的触发没有 `paths` / `paths-ignore`。新写一条扫描面是「全仓」的守卫照这个形状做，不要给它配一份文件类型清单——上一版就是清单没跟上扫描面，无辜的 PR 过了 PR CI、合并后才把 develop 弄红。
 
-**反方向的例外：只是 fixture 的字面量。** 典型是 `bug_tool_number_pool_test.dart` / `bug_tool_renumber_scope_test.dart`：它们在临时 git 仓库里写 `docs/BUGS.md` 当 fixture，字面量恰好与真仓库的索引同名，于是每个走 BUG 流程的 PR（reindex 必改 `docs/BUGS.md`）都会把这两套起 git 子进程、单跑近 5 分钟、负载一高就 30 秒超时的测试拉进推送前检查。它们真正守的是 `tool/bug.dart`（那条引用照旧触发）。这类测试在**自己文件里**声明：
+**反方向的例外：只是 fixture 的字面量。** 典型是 `bug_tool_number_pool_test.dart` / `bug_tool_renumber_scope_test.dart`：它们在临时 git 仓库里写 `docs/BUGS.md` 当 fixture，字面量恰好与真仓库的索引同名，于是每个走 BUG 流程的 PR（必加 `docs/bugs/` 下的文件）都会把这两套起 git 子进程、单跑近 5 分钟、负载一高就 30 秒超时的测试拉进推送前检查。它们真正守的是 `tool/bug.dart`（那条引用照旧触发）。这类测试在**自己文件里**声明：
 
 ```dart
 // tests-for-changes-ignore: docs/BUGS.md docs/bugs
@@ -430,9 +302,9 @@ dart run tool/flutter_test_failures.dart --no-pub \
 
 ⇒ 建议**把签名解析一次性收敛成单一实现**（三个原语共用一份），而不是每个原语各修各的；并给上面每一种形态各写一条**合成语料**的判据自校验（`test/helpers/source_guard_lexer_test.dart` 已经是这个形状）。理由不是洁癖：三次翻车分别落在三个不同的原语上，说明缺陷跟着「谁来解析签名」走，不跟着「谁在用它」走——**修好一个不会连带修好另外两个，这已经被实证三次了**。
 
-### 改共享原语时的门：不是 51 条，是按 import 反查爆炸半径
+### 改共享原语时的门：不是扫描面选测，是按 import 反查爆炸半径
 
-51 条清单守的是「目录枚举型守卫扫到新文件」，`tests_for_changes.dart` 守的是「改了哪棵树」。共享测试原语两边都漏：它既不是被扫描的生产文件，也不是被守卫用字面量点名的仓库路径——它是被 `import` 进来的。原语坏了，**所有**用它的守卫都可能静默拿错窗口，而它们散布在全仓各功能域，定向测试同样挑不到。
+扫描面声明守的是「目录枚举型守卫扫到新文件」，`tests_for_changes.dart` 守的是「改了哪棵树」。共享测试原语两边都漏：它既不是被扫描的生产文件，也不是被守卫用字面量点名的仓库路径——它是被 `import` 进来的。原语坏了，**所有**用它的守卫都可能静默拿错窗口，而它们散布在全仓各功能域，定向测试同样挑不到。
 
 正确的门是按 import 反查，整批跑：
 

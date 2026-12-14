@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 第三方阅读器备份的来源种类。目前只认 Hoshi Reader（iOS / Android 共用同一
 /// `.hoshi` 书库备份格式）；以后再接别家时在这里加值，而不是另起一套模型。
@@ -166,7 +166,7 @@ class ExternalReaderBackupFormatException implements Exception {
 /// `statistics`），`.epub` 本体留到导入时再按条目抽取，所以多 GB 的备份也只
 /// 占用 JSON 那点内存。在后台 isolate 里跑。
 Future<ExternalReaderBackup> scanExternalReaderBackup(String archivePath) =>
-    Isolate.run(() => scanExternalReaderBackupSync(archivePath));
+    runIsolateWithRoots(() => scanExternalReaderBackupSync(archivePath));
 
 /// [scanExternalReaderBackup] 的同步实现（测试与 isolate 共用）。
 ExternalReaderBackup scanExternalReaderBackupSync(String archivePath) {
@@ -214,7 +214,7 @@ Future<void> extractExternalReaderBackupEntry({
   required String archivePath,
   required String entryName,
   required String outPath,
-}) => Isolate.run(() {
+}) => runIsolateWithRoots(() {
   final InputFileStream input = InputFileStream(archivePath);
   try {
     final Archive archive = ZipDecoder().decodeBuffer(input);

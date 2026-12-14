@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -30,6 +31,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:transparent_image/transparent_image.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 MediaItem _book(String title, {required int position}) => MediaItem(
   mediaIdentifier: 'shelf-test-$title',
@@ -105,6 +107,7 @@ void main() {
   }) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(books),
       ),
@@ -117,7 +120,7 @@ void main() {
         home: Scaffold(
           body: ReaderFushiHistoryPage(
             key: pageKey,
-            remoteBookClientLoader: () async => null,
+            remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
           ),
         ),
       ),

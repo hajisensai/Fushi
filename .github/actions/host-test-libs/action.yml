@@ -71,6 +71,7 @@ runs:
       id: plan
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         SERVER: ${{ inputs.server }}
         UPLOAD_ARTIFACT: ${{ inputs.upload-artifact }}
         FROM_ARTIFACT: ${{ inputs.from-artifact }}
@@ -119,9 +120,11 @@ runs:
         } >> "$GITHUB_OUTPUT"
         cut -f1 <<< "$libs" | sed 's/^/host test library: /'
     - name: Install pinned Rust toolchain
-      if: inputs.from-artifact == ''
+      id: rust
+      if: ${{ success() && inputs.from-artifact == '' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
       run: |
         set -euo pipefail
@@ -129,20 +132,25 @@ runs:
         if [ "$RUNNER_OS" = macOS ]; then rustup target add --toolchain "$TOOLCHAIN" aarch64-apple-darwin; fi
         rustup run "$TOOLCHAIN" cargo --version
     - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
-      if: inputs.from-artifact == '' && steps.plan.outputs.cpp != '' && runner.os == 'Linux'
+      if: ${{ success() && inputs.from-artifact == '' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: |
         set -euo pipefail
         sudo apt-get update
         sudo apt-get install -y ninja-build cmake gcc-14 g++-14 libstdc++-14-dev
     - name: Cache Rust build (host test libraries)
-      if: inputs.from-artifact == '' && inputs.rust-cache == 'true'
+      if: ${{ success() && inputs.from-artifact == '' && inputs.rust-cache == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ steps.plan.outputs.workspaces }}
         key: host-test-libs-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.plan.outputs.toolchain }}
     - name: Build the host test libraries
-      if: inputs.from-artifact == ''
+      id: build
+      if: ${{ !cancelled() && inputs.from-artifact == '' && steps.plan.outcome == 'success' && steps.rust.outcome == 'success' }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}
@@ -189,9 +197,10 @@ runs:
           fi
         done 3<<< "$libs"
     - name: Stage the libraries for upload
-      if: inputs.from-artifact == '' && inputs.upload-artifact != ''
+      if: ${{ success() && inputs.from-artifact == '' && inputs.upload-artifact != '' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
@@ -208,7 +217,9 @@ runs:
             cp "$rel" "$stage/$rel"
           done
     - name: Upload the host test libraries
-      if: inputs.from-artifact == '' && inputs.upload-artifact != ''
+      if: ${{ success() && inputs.from-artifact == '' && inputs.upload-artifact != '' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.upload-artifact }}
@@ -216,7 +227,10 @@ runs:
         if-no-files-found: error
         retention-days: 3
     - name: Fetch the host test libraries
-      if: inputs.from-artifact != ''
+      id: fetch
+      if: ${{ success() && inputs.from-artifact != '' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
       with:
         name: ${{ inputs.from-artifact }}
@@ -224,6 +238,8 @@ runs:
     # Runs in producer and consumer jobs alike (after the build, after the download): what the
     # tests are about to load is what the registry describes. No `if:` on purpose.
     - name: Verify the test features of the host test libraries
+      id: verify
+      if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.fetch.outcome == 'success') }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}
@@ -241,6 +257,7 @@ runs:
     # Fails when a library is missing (a producer that built a different set, a wrong artifact):
     # the tests must not start and then report the library as unavailable suite by suite.
     - name: Point the tests at the libraries
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}

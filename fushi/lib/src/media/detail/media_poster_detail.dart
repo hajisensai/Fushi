@@ -41,7 +41,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellClip, shellShape;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_block_color_scope.dart'
-    show fushiBlockAppleColors, fushiBlockColorScheme;
+    show fushiBlockAppleColorsOverride, fushiBlockColorScheme;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
@@ -69,6 +69,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 // =============================================================================
 // 配色
@@ -84,13 +86,14 @@ ThemeData mediaPosterDetailTheme(ThemeData base, FushiCoverBlockColors colors) {
   Color mix(double alpha) => Color.alphaBlend(on.withValues(alpha: alpha), bg);
   // 配色与带色卡片的局部配色同一份（fushiBlockColorScheme / fushiBlockAppleColors）。
   final ColorScheme scheme = fushiBlockColorScheme(base.colorScheme, colors);
-  final FushiAppleColors? apple = base.extension<FushiAppleColors>();
-  // ThemeData 按扩展类型建表、后者覆盖前者，所以把面板版 FushiAppleColors 追加
-  // 在原扩展之后即可替换掉原值。不写 `ThemeExtension<dynamic>` 元素类型注解：前端编译器把它按上界展开，与
-  // analyzer 的推断不一致，显式注解会编不过（video_side_panel.dart 同款写法）。
-  final List<FushiAppleColors> panelApple = <FushiAppleColors>[
-    if (apple != null) fushiBlockAppleColors(apple, colors),
-  ];
+  // ThemeData 按扩展类型建表、后者覆盖前者，所以把面板版 FushiAppleColors（主题
+  // 挂了 Apple 色板时才有）追加在原扩展之后即可替换掉原值。不写
+  // `ThemeExtension<dynamic>` 元素类型注解：前端编译器把它按上界展开，与 analyzer
+  // 的推断不一致，显式注解会编不过（video_side_panel.dart 同款写法）。
+  final List<FushiAppleColors> panelApple = fushiBlockAppleColorsOverride(
+    base,
+    colors,
+  );
   return base.copyWith(
     colorScheme: scheme,
     scaffoldBackgroundColor: bg,
@@ -1130,7 +1133,7 @@ class MediaPosterDetailHero extends StatelessWidget {
       child: selectableHeading
           // minLines: 1——SelectableText 只给 maxLines 时按 maxLines 行固定占高，
           // 一行标题下面空出两三行（2026-11-16 游戏详情标题与开发商之间的空白）。
-          ? SelectableText(
+          ? FushiSelectableText(
               title,
               key: titleKey,
               minLines: 1,
@@ -1171,7 +1174,7 @@ class MediaPosterDetailHero extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: selectableHeading
-                ? SelectableText(
+                ? FushiSelectableText(
                     originalTitle,
                     key: originalTitleKey,
                     minLines: 1,
@@ -1423,7 +1426,9 @@ class _HeroImageAspect extends StatefulWidget {
 }
 
 class _HeroImageAspectState extends State<_HeroImageAspect>
-    with CoverAspectProbe<_HeroImageAspect> {
+    with
+        StateResourceScope<_HeroImageAspect>,
+        CoverAspectProbe<_HeroImageAspect> {
   @override
   ImageProvider probedImageOf(_HeroImageAspect widget) => widget.image;
 
@@ -1478,7 +1483,9 @@ class _HeroPosterAspect extends StatefulWidget {
 }
 
 class _HeroPosterAspectState extends State<_HeroPosterAspect>
-    with CoverAspectProbe<_HeroPosterAspect> {
+    with
+        StateResourceScope<_HeroPosterAspect>,
+        CoverAspectProbe<_HeroPosterAspect> {
   @override
   ImageProvider probedImageOf(_HeroPosterAspect widget) => widget.image;
 

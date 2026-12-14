@@ -22,8 +22,11 @@ import 'package:fushi/src/mining/galgame_line_voice_window.dart';
 import 'package:fushi/src/mining/gal_loopback_voice_detector.dart';
 import 'package:fushi/src/mining/galgame_play_tracker.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/mining/gal_hook_tick_clock.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
+import 'package:fushi/src/mining/gal_measured_text_feed.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
 import 'package:fushi/src/mining/knife_text_websocket.dart';
 import 'package:fushi/src/mining/gal_voice_resource_name.dart';
@@ -48,7 +51,6 @@ import 'package:fushi/src/sync/texthooker_ws_client.dart';
 import 'package:fushi/src/sync/texthooker_ws_client_manager.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 /// hook 台词到达后多久把字数写穿（去抖：连续几行只写一次）。
 ///
@@ -572,6 +574,7 @@ class GalHookSessionState {
     this.ocrRegion,
     this.ocrBinarize = false,
     this.ocrIssue = GalOcrSourceIssue.none,
+    this.ocrPaused = false,
   });
 
   final GalHookSessionPhase phase;
@@ -648,6 +651,10 @@ class GalHookSessionState {
   /// OCR 泵的健康状况（截不到窗口 / 识别器不可用…），UI 据此提示。非 OCR 模式恒为 none。
   final GalOcrSourceIssue ocrIssue;
 
+  /// OCR 游戏模式的识别被用户暂停了（[GalHookSessionController.setOcrPaused]）：不截窗、
+  /// 不出句、游戏画面上没有命中框。按会话复位，非 OCR 模式恒为 false。
+  final bool ocrPaused;
+
   bool get isOcrMode => ocrRegion != null;
 
   bool get isActive =>
@@ -696,6 +703,7 @@ class GalHookSessionState {
     bool clearOcrRegion = false,
     bool? ocrBinarize,
     GalOcrSourceIssue? ocrIssue,
+    bool? ocrPaused,
   }) {
     return GalHookSessionState(
       phase: phase ?? this.phase,
@@ -764,6 +772,7 @@ class GalHookSessionState {
       ocrIssue: clearOcrRegion
           ? GalOcrSourceIssue.none
           : ocrIssue ?? this.ocrIssue,
+      ocrPaused: clearOcrRegion ? false : ocrPaused ?? this.ocrPaused,
     );
   }
 }
@@ -894,6 +903,8 @@ class GalHookSessionController extends ChangeNotifier {
     GalInjectorResolver? injectorResolver,
     DateTime Function()? now,
     bool? isWindows,
+    // Discord 动态（`presence_hub.dart`）的汇总点；测试注入独立实例。
+    PresenceHub? presenceHub,
     // 滚动窗口录制（制卡「视频片段」画面）的启停口。默认走 runner 的
     // window_capture channel；测试注入 fake，避免碰 MethodChannel。
     GalWindowRecordingStart? startWindowRecording,
@@ -985,6 +996,7 @@ class GalHookSessionController extends ChangeNotifier {
        _windowListLoader = windowListLoader ?? WindowCaptureChannel.listWindows,
        _injectorResolver = injectorResolver ?? defaultInjectorResolver,
        _now = now ?? DateTime.now,
+       _presenceHub = presenceHub ?? PresenceHub.instance,
        _isWindows = isWindows ?? Platform.isWindows,
        _startWindowRecording =
            startWindowRecording ?? _defaultStartWindowRecording,
@@ -1514,6 +1526,10 @@ class GalHookSessionController extends ChangeNotifier {
   /// 避免 start 时急切解引用未初始化的 late 字段。
   FushiDatabase? Function()? _activityDatabaseResolver;
 
+  /// 游玩时钟段 dateKey 的统计历法（激活配置的偏好），与 [_activityDatabaseResolver]
+  /// 一起由 [attachActivityDatabase] 注入。
+  StatCalendar Function()? _activityCalendarResolver;
+
   /// 由桌面启动流程注入的窗口超分编排器（见 [attachMagpieUpscaling]）。
   ///
   /// 可空是刻意的：超分是**纯附加能力**，未注入（测试替身、非 Windows、用户没开）时
@@ -1543,6 +1559,10 @@ class GalHookSessionController extends ChangeNotifier {
 
   /// 登记进 [ExitFlushRegistry] 的退出清理回调；未注入超分时为 null。
   ExitFlushCallback? _magpieExitFlush;
+
+  /// Discord 动态的汇总点与本会话的槽位（只报库内游戏：隐私要能按 `galgames.id` 判）。
+  final PresenceHub _presenceHub;
+  PresenceSlot? _presence;
 
   /// 当前会话归属的游戏显示名（窗口标题 / 可执行文件名）；null = 无可归属标题。
   String? _activityGameTitle;
@@ -1690,6 +1710,12 @@ class GalHookSessionController extends ChangeNotifier {
 
   /// 当前已连上的 DOM 源（查词几何的实测排版路线消费）；未连接为 null。
   TyranoDomFeed? get tyranoDomFeed => _tyranoDomFeed;
+
+  /// 查词几何「实测排版路线」的数据源：TyranoScript DOM 源在线时是它；OCR 游戏模式下是 OCR 泵的
+  /// 逐字几何（BUG-5299 ②，游戏画面内嵌查词）；都没有为 null（走校准 profile）。两者不会同时
+  /// 存在：OCR 会话不注入、不连 DOM，任何新会话都先经 [_stopSourcesInternal] 收掉另一个。
+  GalMeasuredTextFeed? get measuredTextFeed =>
+      _tyranoDomFeed ?? _ocrSource?.measuredFeed;
 
   /// 正文来源仲裁：DOM 源已连上，**且**本次连接已经产出过一句完成的正文。
   ///
@@ -2519,6 +2545,7 @@ class GalHookSessionController extends ChangeNotifier {
         ocrRegion: region,
         ocrBinarize: binarize,
         ocrIssue: GalOcrSourceIssue.none,
+        ocrPaused: false,
       ),
     );
     _record(
@@ -2566,6 +2593,8 @@ class GalHookSessionController extends ChangeNotifier {
     );
     _ocrSource = source;
     source.start();
+    // 查词几何的实测数据源出现了（[measuredTextFeed]）：central overlay sync 据此切到实测路线。
+    notifyListeners();
   }
 
   /// 会话中换识别区域（「调整识别区域」）。不是 OCR 模式时无动作。
@@ -2599,6 +2628,22 @@ class GalHookSessionController extends ChangeNotifier {
       'ocr.binarize_changed',
       'Screen OCR binarize ${binarize ? 'on' : 'off'}',
       details: <String, Object?>{'binarize': binarize},
+    );
+  }
+
+  /// 会话中暂停 / 恢复识别（游戏画面上的 OCR 浮条、台词工作台、`game.ocr.pause`）。不是
+  /// OCR 模式时无动作。暂停只属于本局，不进按游戏的捕获记忆。
+  void setOcrPaused(bool paused) {
+    final GalOcrLineSource? source = _ocrSource;
+    if (source == null || !_state.isOcrMode) return;
+    if (paused == _state.ocrPaused) return;
+    source.setPaused(paused);
+    _setState(_state.copyWith(ocrPaused: paused));
+    _record(
+      GalHookEventSeverity.info,
+      'ocr',
+      paused ? 'ocr.paused' : 'ocr.resumed',
+      paused ? 'Screen OCR paused' : 'Screen OCR resumed',
     );
   }
 
@@ -3520,6 +3565,7 @@ class GalHookSessionController extends ChangeNotifier {
     _activityPendingChars = 0;
     _activityGameTitle = null;
     _activityGameKey = null;
+    _endPresence();
     if (_state.phase == GalHookSessionPhase.idle && _audioSource == null) {
       _setState(
         _state.copyWith(
@@ -5718,6 +5764,7 @@ class GalHookSessionController extends ChangeNotifier {
   /// [gameExitedCount] 通知器（BUG-4002 移植时补）。
   @override
   void dispose() {
+    _endPresence();
     unawaited(_stopTyranoDom(notify: false));
     _gameExitTimer?.cancel();
     _gameExitTimer = null;
@@ -5728,8 +5775,15 @@ class GalHookSessionController extends ChangeNotifier {
   /// 注入统计落库用的 DB 惰性解析器（桌面启动流程
   /// [GalHookTextOverlayController.start] 调用一次；首行有归属台词到达时才解析，
   /// App 尚未初始化完则返回 null、字数先攒着）。是首页「游戏」活动的唯一数据来源。
-  void attachActivityDatabase(FushiDatabase? Function() resolve) {
+  ///
+  /// [calendar] 是段 dateKey 的统计历法（激活配置的偏好，每次派生现取）：与库一起注入，
+  /// 没有「只有库句柄、自己去猜日界」的路径。
+  void attachActivityDatabase(
+    FushiDatabase? Function() resolve, {
+    required StatCalendar Function() calendar,
+  }) {
     _activityDatabaseResolver = resolve;
+    _activityCalendarResolver = calendar;
   }
 
   /// 注入窗口超分编排器（桌面启动流程 [GalHookTextOverlayController.start] 调用一次）。
@@ -5881,7 +5935,7 @@ class GalHookSessionController extends ChangeNotifier {
   ///
   /// 时长与字符数是**互补的两条写入**（契约 §3.1）：hook 文本路径只写 `charsDelta`
   /// （durationMs 恒 null），这里只写 `durationMs`（charsDelta 刻意不传）——
-  /// `getActivityDailyTotals` 的 SUM 才不会把同一次游玩计两遍。
+  /// 统计事实面（`loadStatFacts`）的游戏日面才不会把同一次游玩计两遍。
   /// `galgame_sessions` 刻意无统计投影，读取端一律现算 GROUP BY（表注释）。
   GalgamePlaySessionSink _makePlaySessionSink({
     required String gameId,
@@ -5891,9 +5945,6 @@ class GalHookSessionController extends ChangeNotifier {
       final FushiDatabase? database = _activityDatabaseResolver?.call();
       if (database == null) return;
       try {
-        final String dateKey = FushiTimeFormat.dayKey(
-          DateTime.fromMillisecondsSinceEpoch(result.endMs),
-        );
         // 快进 / 跳过流的停留不算游玩（阅读）时长：字数已经撤回，时长也扣掉，阅读
         // 速度（字 / 时）才不被这两头一起扭曲（反馈 LUgHjyc8By）。
         final int skippedSeconds = _activitySkippedMs ~/ 1000;
@@ -5908,14 +5959,12 @@ class GalHookSessionController extends ChangeNotifier {
           );
         }
         if (durationSeconds <= 0) return;
+        // 日键由 DB 层按结束时刻派生（统计日，与 hook 字数段同一语义，BUG-5700）。
         await database.insertGalgameSession(
-          GalgameSessionsCompanion.insert(
-            gameId: result.gameId,
-            startMs: result.startMs,
-            endMs: result.endMs,
-            durationSeconds: durationSeconds,
-            dateKey: dateKey,
-          ),
+          gameId: result.gameId,
+          startMs: result.startMs,
+          endMs: result.endMs,
+          durationSeconds: durationSeconds,
         );
         // v92：时长只落 galgame_sessions 这一张事实表；首页活动流 / 热力图从它
         // 派生，不再另写 activity 行（那是第二本账）。
@@ -5953,6 +6002,46 @@ class GalHookSessionController extends ChangeNotifier {
     _activityGameTitle = trimmed.isEmpty ? null : trimmed;
     _activityGameKey = mediaKey == null || mediaKey.isEmpty ? null : mediaKey;
     _ensureActivityClock();
+    _beginPresence();
+  }
+
+  /// 开一段游戏动态：换游戏 / 新会话时把上一段清掉，按 `galgames.id` 从库里读回条目
+  /// （成人向标记要合并刮削源才准，见 [galgameEntryFromRow]）后再报。读不到条目
+  /// （不在库 / DB 未接上）就不报——判不了成人向宁可不发。只上报，不碰任何 hook 行为。
+  void _beginPresence() {
+    final String? gameId = _activityGameKey;
+    final PresenceSlot slot = _presence ??= _presenceHub.open();
+    slot.update(null);
+    if (gameId == null) return;
+    unawaited(_resolvePresence(slot, gameId, startedAt: _now()));
+  }
+
+  Future<void> _resolvePresence(
+    PresenceSlot slot,
+    String gameId, {
+    required DateTime startedAt,
+  }) async {
+    final FushiDatabase? database = _activityDatabaseResolver?.call();
+    if (database == null) return;
+    final GalgameEntry entry;
+    try {
+      final GalgameRow? row = await database.getGalgame(gameId);
+      if (row == null) return;
+      entry = galgameEntryFromRow(
+        row,
+        sources: await database.getGalgameSources(gameId),
+      );
+    } on Object {
+      return;
+    }
+    // 读库期间换了游戏 / 停了会话：这段结果作废。
+    if (slot.isClosed || _activityGameKey != gameId) return;
+    slot.update(galgamePresenceActivity(entry, startedAt: startedAt));
+  }
+
+  void _endPresence() {
+    _presence?.close();
+    _presence = null;
   }
 
   /// 本会话的字数时钟；有归属身份且 DB 已接上时才建（并起表），否则 null。
@@ -5965,9 +6054,11 @@ class GalHookSessionController extends ChangeNotifier {
     final String? mediaKey = _activityGameKey;
     if (title == null || mediaKey == null) return null;
     final FushiDatabase? database = _activityDatabaseResolver?.call();
-    if (database == null) return null;
+    final StatCalendar Function()? calendar = _activityCalendarResolver;
+    if (database == null || calendar == null) return null;
     final StudyClock clock = StudyClock(
       database: database,
+      calendar: calendar,
       mediaKind: kActivityMediaGame,
       mediaKey: mediaKey,
       title: title,
@@ -6782,6 +6873,9 @@ class GalHookSessionController extends ChangeNotifier {
     // 只看泵会把「OCR 模式」留给下一局附着 / 启动。
     final GalOcrLineSource? ocr = _ocrSource;
     _ocrSource = null;
+    // 先把实测数据源换成 null 再通知（同 [_releaseTyranoDomConnection]）：central sync 看到
+    // 「没有 feed」就撤掉查词几何；泵停下时 feed 关闭，attached 控制器也会自行 detach。
+    if (ocr != null) notifyListeners();
     if (ocr != null) await ocr.stop();
     if (_state.isOcrMode) {
       _setState(_state.copyWith(clearOcrRegion: true));
@@ -8573,3 +8667,19 @@ class _TyranoDomVoiceGroup {
   /// 这一句入库后的 texthooker 行 id（续行折叠后指向最新一行）。
   String? lineId;
 }
+
+/// 一局 galgame 的动态作品事实。空闲判定靠 hook 字数时钟的 touch（`kActivityMediaGame` /
+/// `galgames.id`，与 [GalHookSessionController] 的活动时钟同一身份）。封面只用刮削源给的
+/// 远程 URL（`GalgameMetadataDraft.coverUrl`），本地封面不报。
+PresenceActivity galgamePresenceActivity(
+  GalgameEntry entry, {
+  required DateTime startedAt,
+}) => PresenceActivity(
+  kind: PresenceKind.game,
+  subject: PresenceGameSubject(entry.id, adult: entry.isNsfw),
+  title: entry.displayName,
+  remoteCoverUrl: presenceRemoteCoverUrl(entry.metadata.coverUrl),
+  startedAt: startedAt,
+  studyMediaKind: kActivityMediaGame,
+  studyMediaKey: entry.id,
+);

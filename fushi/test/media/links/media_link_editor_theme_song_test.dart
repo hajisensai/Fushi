@@ -19,7 +19,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'ep1',
         title: '第一集',
-        videoPath: '/nonexistent/ep1.mkv',
+        videoPath: rootRegistry.toStored('/nonexistent/ep1.mkv'),
       ),
     );
     await db.writeMusicScanBatch(
@@ -27,7 +27,7 @@ void main() {
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 'op',
-            path: '/nonexistent/op.flac',
+            path: rootRegistry.toStored('/nonexistent/op.flac'),
             title: '夜明けの窓',
             albumUid: const Value<String?>('al'),
             fileMtimeAt: 1,

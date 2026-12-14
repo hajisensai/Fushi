@@ -80,7 +80,7 @@ void main() {
   test('action bar「更新全部词典」常驻，桌面/移动动作栏同样有', () {
     expect(
       src.contains(
-        'appModel.dictionaries.any((Dictionary d) => d.isUpdatable)',
+        'appModel.dictRepo.dictionaries.any((Dictionary d) => d.isUpdatable)',
       ),
       isFalse,
       reason: '更新全部词典按钮不得再按可更新词典存在性隐藏',
@@ -181,12 +181,13 @@ void main() {
   // 新版地址下载、并把它回写进 metadata。本地记录的 downloadUrl 可能钉在旧版本
   // 目录（Pixiv Light）或旧包名（COBUILD8），拿它下载等于把旧包重导一遍。
   test('BUG-2707：更新链路按远端 index 的新版地址下载与回写', () {
-    final String appModelSrc = File(
-      'lib/src/models/app_model.dart',
+    // 启动自动更新链路在 DictionaryMaintenanceService（F7 第二轮从 AppModel 拆出）。
+    final String maintenanceSrc = File(
+      'lib/src/models/dictionary_maintenance_service.dart',
     ).readAsStringSync();
     for (final MapEntry<String, String> e in <String, String>{
       'dictionary_dialog_page.dart': src,
-      'app_model.dart': appModelSrc,
+      'dictionary_maintenance_service.dart': maintenanceSrc,
     }.entries) {
       expect(
         e.value.contains('remote.resolveDownloadUrl('),

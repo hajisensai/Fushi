@@ -1,8 +1,8 @@
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_expansion_state.dart';
 import 'package:fushi/src/settings/settings_search.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
 /// Shared disclosure for schema sections and complex body forms.
@@ -36,7 +36,8 @@ class SettingsSectionContainer extends StatefulWidget {
       _SettingsSectionContainerState();
 }
 
-class _SettingsSectionContainerState extends State<SettingsSectionContainer> {
+class _SettingsSectionContainerState extends State<SettingsSectionContainer>
+    with StateResourceScope<SettingsSectionContainer> {
   SettingsExpansionState get _state =>
       widget.expansionState ?? SettingsExpansionState.instance;
   bool _searchExpanded = false;
@@ -45,7 +46,7 @@ class _SettingsSectionContainerState extends State<SettingsSectionContainer> {
   @override
   void initState() {
     super.initState();
-    _state.addListener(_refresh);
+    listenTo(_state, _refresh, slot: #state);
     _load();
   }
 
@@ -72,21 +73,13 @@ class _SettingsSectionContainerState extends State<SettingsSectionContainer> {
       _searchGeneration = -1;
     }
     if (oldWidget.expansionState != widget.expansionState) {
-      (oldWidget.expansionState ?? SettingsExpansionState.instance)
-          .removeListener(_refresh);
-      _state.addListener(_refresh);
+      listenTo(_state, _refresh, slot: #state);
       _load();
     }
   }
 
   void _refresh() {
     if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _state.removeListener(_refresh);
-    super.dispose();
   }
 
   Future<void> _toggle(bool expanded) async {
@@ -118,11 +111,7 @@ class _SettingsSectionContainerState extends State<SettingsSectionContainer> {
     return AdaptiveSettingsSection(
       title: widget.title,
       summary: widget.summary,
-      // 「玻璃」设计系统：不可折叠分组的标题在卡片上方（Apple inset grouped /
-      // macOS 系统设置的分组标题），可折叠分组仍把披露头放在卡片里。
-      titlePlacement: isGlassDesign(context) && !collapsible
-          ? SettingsSectionTitlePlacement.outside
-          : SettingsSectionTitlePlacement.inside,
+      titlePlacement: SettingsSectionTitlePlacement.adaptive,
       collapsible: collapsible,
       expanded:
           debugSettingsForceExpandAllSections ||

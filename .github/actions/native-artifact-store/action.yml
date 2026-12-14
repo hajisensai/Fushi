@@ -48,11 +48,18 @@ outputs:
 runs:
   using: composite
   steps:
+    # 下面的 restore 用 unzip 解 artifact；20261207 起的 Windows 镜像 PATH 上没有它，缺了会被当成
+    # 「没命中」静默从源码重编（BUG-6148，清理条件见 .github/actions/ensure-unzip）。
+    - uses: ./.github/actions/ensure-unzip
+      if: ${{ success() && inputs.mode == 'restore' }}
+      env:
+        FUSHI_CI_EFFECT: none
     - name: Restore native artifact (${{ inputs.name }})
       id: restore
-      if: inputs.mode == 'restore'
+      if: ${{ success() && inputs.mode == 'restore' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: read
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         REPO_ID: ${{ github.repository_id }}
@@ -121,9 +128,10 @@ runs:
 
     - name: Stage native artifact (${{ inputs.name }})
       id: stage
-      if: inputs.mode == 'save'
+      if: ${{ success() && inputs.mode == 'save' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         STORE_NAME: ${{ inputs.name }}
         STORE_PATH: ${{ inputs.path }}
         IS_TRUSTED_REF: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
@@ -156,7 +164,9 @@ runs:
         echo "retention=$retention" >> "$GITHUB_OUTPUT"
 
     - name: Upload native artifact (${{ inputs.name }})
-      if: inputs.mode == 'save'
+      if: ${{ success() && inputs.mode == 'save' }}
+      env:
+        FUSHI_CI_EFFECT: store
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.name }}

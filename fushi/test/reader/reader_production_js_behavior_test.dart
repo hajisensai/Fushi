@@ -2,17 +2,21 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   test('production reader JS executes terminal and VN media behavior', () {
     final String payload = jsonEncode(<String, String>{
-      'paged': ReaderPaginationScripts.paginatedShellSource(),
-      'continuous': ReaderPaginationScripts.continuousShellSource(),
-      'vn': ReaderVisualNovelScripts.vnShellScript(),
-      'engine': readerFushiEngineSourceUncompacted(),
+      'paged': readerEngineModeJs(ReaderViewMode.paginated),
+      'support': File('test/reader/reader_harness_support.js').absolute.path,
+      'continuous': readerEngineModeJs(ReaderViewMode.continuous),
+      'vn': readerEngineModeJs(ReaderViewMode.vn),
+      'engine': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
+      'bridge': webViewEventBridgeScript(),
     });
     final Directory temp = Directory.systemTemp.createTempSync(
       'fushi-reader-production-js-',
@@ -48,13 +52,7 @@ function assert(value, message) {
   if (!value) throw new Error(message);
 }
 function objectLiteral(source) {
-  const marker = 'window.fushiReader = {';
-  const start = source.indexOf(marker);
-  if (start < 0) throw new Error('fushiReader object missing');
-  const brace = source.indexOf('{', start);
-  const end = source.indexOf('\n};', brace);
-  if (end < 0) throw new Error('fushiReader object terminator missing');
-  return source.slice(brace, end + 2);
+  return require(data.support).shellObjectLiteral(source);
 }
 function fragment() {
   return {
@@ -64,6 +62,8 @@ function fragment() {
 }
 function instantiate(source) {
   const window = {scrollX: 0, CSS: {}, Highlight: function() {}};
+  // 生产发送口：宿主通道（flutter_inappwebview）在 emit 时现读，测试稍后再挂。
+  new Function('window', data.bridge)(window);
   const document = {
     documentElement: {},
     scrollingElement: null,
@@ -184,19 +184,26 @@ assert(progressStart >= 0 && progressEnd > progressStart,
 const progressSource = data.engine.slice(progressStart, progressEnd + 5);
 const progressWindow = {};
 new Function('window', progressSource)(progressWindow);
+// 章级总数是宿主契约 chapterCharTotal；mode 给不出（0）时在 document 上现数（这里空文档）。
+let chapterTotal = 100;
 const progressReader = {
   calculateProgress: () => 0.9,
-  paginationMetrics: {totalChars: 100},
+  chapterCharTotal: () => chapterTotal,
+  // 宿主契约：没有几何持锚（-1）。
+  heldReadingAnchorCharOffset: () => -1,
+  createWalker: () => ({nextNode: () => null}),
+  countChars: () => 0,
   getFirstVisibleCharOffset: () => 7,
+  getLastVisibleCharOffset: () => 19,
   isAtEnd: () => false
 };
 progressWindow.fushiReader = progressReader;
-assert(progressWindow.fushiProgressDetails() === '90,100,7',
+assert(progressWindow.fushiProgressDetails() === '90,100,7,19',
   'non-terminal progress must remain fractional');
 progressReader.isAtEnd = () => true;
-assert(progressWindow.fushiProgressDetails() === '100,100,7',
+assert(progressWindow.fushiProgressDetails() === '100,100,7,100',
   'physical terminal must clamp to total');
-progressReader.paginationMetrics = {totalChars: 0};
+chapterTotal = 0;
 progressReader.isAtEnd = () => false;
 assert(progressWindow.fushiProgressDetails() === '',
   'pure-image middle page must not complete');

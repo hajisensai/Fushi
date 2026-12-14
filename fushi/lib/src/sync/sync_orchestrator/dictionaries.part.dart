@@ -52,11 +52,13 @@ extension _SyncOrchestratorDictionaries on SyncOrchestrator {
     // 服务器托管词典目录（v153）：连接中这台 host 的清单已经拿在手上，顺手对账进
     // `remote_dictionary_metadata`，不另发请求。对账失败只记进报告，不影响词典同步。
     try {
-      await RemoteDictionaryCatalogService.reconcileHost(
-        _db,
-        hostId: await backend.connectedHostIdentity(),
-        infos: remoteDicts,
-        now: DateTime.now().millisecondsSinceEpoch,
+      await SyncRepository(_db).updateHostKeyedState(
+        await backend.connectedHostIdentity(),
+        (HostKeyedScope scope) => RemoteDictionaryCatalogService.reconcileHost(
+          scope,
+          infos: remoteDicts,
+          now: DateTime.now().millisecondsSinceEpoch,
+        ),
       );
     } catch (e) {
       _noteDimensionError(report, 'refresh server dictionary catalog', e);
@@ -165,10 +167,10 @@ extension _SyncOrchestratorDictionaries on SyncOrchestrator {
       onImporting?.call();
       await _importDictionaryPackage(tmp, restoring: restoring);
       if (restoring == null) {
-        await DictionaryRepository.adoptCatalogPlacement(
-          _db,
-          hostId: await backend.connectedHostIdentity(),
-          name: name,
+        await SyncRepository(_db).updateHostKeyedState(
+          await backend.connectedHostIdentity(),
+          (HostKeyedScope scope) =>
+              DictionaryRepository.adoptCatalogPlacement(scope, name: name),
         );
       }
     } finally {

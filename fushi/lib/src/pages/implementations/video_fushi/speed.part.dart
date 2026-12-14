@@ -67,7 +67,12 @@ extension _VideoSpeed on _VideoFushiPageState {
     _speedPersistDebounce?.cancel();
     _speedPersistDebounce = null;
     _pendingSpeedPersist = null;
-    await appModel.prefsRepo.setPref(_speedPrefKey, pending);
+    // 作为播放列表合集某一集打开时写**系列**（全系列共享），单视频写本条目。
+    await _playbackSettings.setSpeed(
+      videoUid: _activeBookUid,
+      collectionId: widget.playlistCollectionId,
+      value: pending,
+    );
   }
 
   void _handleVideoLongPressStart(LongPressStartDetails details) {

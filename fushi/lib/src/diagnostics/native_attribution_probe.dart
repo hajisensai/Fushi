@@ -17,11 +17,11 @@
 // 每 30 s 一次，开销在毫秒级。
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
 import 'package:fushi/src/diagnostics/native_heap_probe.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 汇总里最多列几项。
 const int kNativeAttributionTop = 8;
@@ -355,7 +355,7 @@ void maybeDumpNativeAttribution(
   final String cpu =
       describeThreadCpuDelta(const <int, ProcThreadStat>{}, threads, top: 40) ??
       '-';
-  Isolate.run<String>(() {
+  runIsolateWithRoots<String>(() {
         try {
           return describeSmapsRss(File('/proc/self/smaps').readAsStringSync());
         } on Object catch (e) {

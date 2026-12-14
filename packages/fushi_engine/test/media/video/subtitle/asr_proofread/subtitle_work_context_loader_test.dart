@@ -20,7 +20,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(title ?? uid),
-          videoPath: Value<String>(path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
         ),
       );
 
@@ -117,7 +117,7 @@ void main() {
       ed2k: ed2k,
       fileSize: 100,
       kanjiTitle: Value<String>(kanji),
-      filePath: Value<String?>(path),
+      filePath: Value<StoredPath?>(rootRegistry.toStoredNullable(path)),
       resolvedAt: updatedAt,
       updatedAt: updatedAt,
     ),

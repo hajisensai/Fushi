@@ -5,7 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery;
+    show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -69,6 +69,7 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 一张专辑要显示的格式徽章（去重、按出现顺序；混格式专辑各列一枚）+ 是否 Hi-Res。
 ({List<String> badges, bool hiRes}) musicAlbumBadges(
@@ -119,18 +120,18 @@ class MusicAlbumPage extends ConsumerStatefulWidget {
   ConsumerState<MusicAlbumPage> createState() => _MusicAlbumPageState();
 }
 
-class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
+class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
+    with StateResourceScope<MusicAlbumPage> {
   late MusicAlbumRow album = widget.album;
 
   /// 播放来源（最近播放按它归组，推荐页「最近播放」点回这张专辑）。
   MusicPlaySource get _source => MusicPlaySource.album(
     album.albumUid,
     title: album.title,
-    cover: album.coverPath,
+    cover: rootRegistry.tryResolveNullable(album.coverPath),
   );
   late List<MusicTrackRow> tracks = widget.tracks;
   late MusicDiscSourceRow? disc = widget.disc;
-  StreamSubscription<Set<TableUpdate>>? _dbSub;
   bool _busy = false;
 
   /// 已经在退回曲库（专辑被移除）。
@@ -218,7 +219,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
 
   Widget _selectionBar(Map<String, MusicAlbumRow> albums) {
     final AppModel app = _app;
-    final MusicPlayerEngine engine = app.musicSession.engine;
+    final MusicPlayerEngine engine = app.musicHost.musicSession.engine;
     final bool db = app.isDatabaseReady;
     final bool queue = musicQueueEditable(engine);
     return MusicTrackSelectionBar(
@@ -309,24 +310,20 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
       final FushiDatabase db = _app.database;
       // 表级变更流（不是 drift .watch()：长驻页面订阅 watch 会在 dispose 时挂死测试）。
       // 章节导入 / MusicBrainz 对号 / 重扫都在别处落库，这里跟着重读。
-      _dbSub = db
-          .tableUpdates(
-            TableUpdateQuery.onAllTables(
-              <ResultSetImplementation<Object?, Object?>>[
-                db.musicTracks,
-                db.musicAlbums,
-                db.musicDiscSources,
-              ],
-            ),
-          )
-          .listen((_) => unawaited(_reload()));
+      ownSubscription(
+        db
+            .tableUpdates(
+              TableUpdateQuery.onAllTables(
+                <ResultSetImplementation<Object?, Object?>>[
+                  db.musicTracks,
+                  db.musicAlbums,
+                  db.musicDiscSources,
+                ],
+              ),
+            )
+            .listen((_) => unawaited(_reload())),
+      );
     }
-  }
-
-  @override
-  void dispose() {
-    unawaited(_dbSub?.cancel());
-    super.dispose();
   }
 
   Future<void> _reload() async {
@@ -422,7 +419,10 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
   Widget _buildPage(BuildContext context, MusicViewStyle style) {
     final String? embeddedCoverPath = widget.embeddedCoverPath;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     final ({List<String> badges, bool hiRes}) fmt = musicAlbumBadges(tracks);
     final Map<int?, List<MusicTrackRow>> discs = groupTracksByDisc(tracks);
     final Map<String, MusicAlbumRow> albumMap = <String, MusicAlbumRow>{
@@ -482,7 +482,8 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
       ),
       // 广播剧 CD 一类整张专辑：一键排队生成日语字幕（已有生成字幕的曲目跳过）。
       if (musicSubtitleGenerationAvailableForAny(<String>[
-        for (final MusicTrackRow t in tracks) t.path,
+        for (final MusicTrackRow t in tracks)
+          rootRegistry.localPathOrEmpty(t.path),
       ]))
         FushiPressScale(
           child: FushiFilledButton.tonalIcon(
@@ -572,7 +573,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
 
     final Widget header = MusicDetailHero(
       title: album.title,
-      coverPath: album.coverPath,
+      coverPath: rootRegistry.tryResolveNullable(album.coverPath),
       embeddedFromPath: embeddedCoverPath,
       eyebrow: t.music_section_albums,
       meta: meta,
@@ -590,7 +591,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
           // 徽标挪到右侧格式徽章那一排。
           musicAlbumDetailCover(
             MusicCover(
-              coverPath: album.coverPath,
+              coverPath: rootRegistry.tryResolveNullable(album.coverPath),
               embeddedFromPath: embeddedCoverPath,
               size: kMusicAlbumDetailCoverSize,
             ),
@@ -640,7 +641,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
         MusicAlbumDlsiteSection(
           album: album,
           tracks: tracks,
-          scraper: _app.musicScrape.dlsite,
+          scraper: _app.musicHost.musicScrape.dlsite,
         ),
       for (final MapEntry<int?, List<MusicTrackRow>> disc
           in discs.entries) ...<Widget>[
@@ -766,7 +767,8 @@ class _AlbumDiscList extends ConsumerStatefulWidget {
   ConsumerState<_AlbumDiscList> createState() => _AlbumDiscListState();
 }
 
-class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
+class _AlbumDiscListState extends ConsumerState<_AlbumDiscList>
+    with StateResourceScope<_AlbumDiscList> {
   /// 这一碟的断点：挂上时按块查齐，之后只吃这一碟里那几首的改动。
   late final MusicResumePointsWatch _resume;
 
@@ -778,12 +780,13 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
   @override
   void initState() {
     super.initState();
-    _resume =
-        ref
-            .read(appProvider)
-            .musicSession
-            .watchResumePoints(_uids(widget.tracks))
-          ..addListener(_onResumeChanged);
+    _resume = ref
+        .read(musicHostProvider)
+        .musicSession
+        .watchResumePoints(_uids(widget.tracks));
+    // 先登记 dispose、后挂监听：撤销逆序 = 先摘监听、再 dispose。
+    onTeardown(_resume.dispose);
+    listenTo(_resume, _onResumeChanged);
   }
 
   @override
@@ -794,21 +797,16 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
     }
   }
 
-  @override
-  void dispose() {
-    _resume
-      ..removeListener(_onResumeChanged)
-      ..dispose();
-    super.dispose();
-  }
-
   void _onResumeChanged() {
     if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     final MusicResumeMode mode = watchMusicResumeMode(ref);
     final List<MusicTrackRow> allTracks = widget.allTracks;
     final MusicAlbumRow album = widget.album;
@@ -828,7 +826,7 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
         source: MusicPlaySource.album(
           album.albumUid,
           title: album.title,
-          cover: album.coverPath,
+          cover: rootRegistry.tryResolveNullable(album.coverPath),
         ),
       ),
     );
@@ -891,8 +889,12 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
                               tracks[i].artistCredit != album.albumArtistCredit)
                             tracks[i].artistCredit!,
                         ].join(' · '),
-                        coverPath: album.coverPath,
-                        embeddedFromPath: tracks[i].path,
+                        coverPath: rootRegistry.tryResolveNullable(
+                          album.coverPath,
+                        ),
+                        embeddedFromPath: rootRegistry.localPathOrEmpty(
+                          tracks[i].path,
+                        ),
                         durationText: musicTrackTimeLabel(
                           tracks[i].durationMs,
                           resumes[i],
@@ -925,8 +927,12 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
                       title: tracks[i].title,
                       subtitleWidget: subtitleOf(i),
                       ordinal: tracks[i].trackNo?.toString() ?? '',
-                      coverPath: album.coverPath,
-                      embeddedFromPath: tracks[i].path,
+                      coverPath: rootRegistry.tryResolveNullable(
+                        album.coverPath,
+                      ),
+                      embeddedFromPath: rootRegistry.localPathOrEmpty(
+                        tracks[i].path,
+                      ),
                       durationText: musicTrackTimeLabel(
                         tracks[i].durationMs,
                         resumes[i],

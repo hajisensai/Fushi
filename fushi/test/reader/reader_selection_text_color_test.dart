@@ -6,6 +6,7 @@ import 'package:fushi/src/models/theme_notifier.dart' show CustomThemeEntry;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,7 +19,7 @@ import 'package:material_ui/material_ui.dart';
 ///    墨水屏恒 null（跟随正文）。
 /// 3. 正文 CSS：分页 / 滚动 / VN 三种 view mode 共用同一份 CSS，每种都要输出同一组
 ///    字色规则；没设时与历史输出逐字相同（`color: inherit`），墨水屏不输出。
-Future<ReaderSettings> _settings(String viewMode) async {
+Future<ReaderSettings> _settings(ReaderViewMode viewMode) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -141,8 +142,8 @@ void main() {
   });
 
   group('ReaderContentStyles.css · 查词高亮文字色（三种 view mode）', () {
-    for (final String viewMode in <String>['paginated', 'continuous', 'vn']) {
-      test('$viewMode：设了字色 → 查词各绘制路径都换色，振假名留原色', () async {
+    for (final ReaderViewMode viewMode in ReaderViewMode.values) {
+      test('${viewMode.storedName}：设了字色 → 查词各绘制路径都换色，振假名留原色', () async {
         final ReaderSettings settings = await _settings(viewMode);
         final String css = ReaderContentStyles.css(
           settings: settings,
@@ -205,45 +206,48 @@ void main() {
         );
       });
 
-      test('$viewMode：没设字色 → 与历史输出一致（inherit），不写 rt / ::selection 规则', () async {
-        final ReaderSettings settings = await _settings(viewMode);
-        final String css = ReaderContentStyles.css(
-          settings: settings,
-          customBg: '#ffffff',
-          customFg: _black,
-          selectionColor: _black,
-        );
-        expect(
-          css,
-          contains(
-            '::highlight(fushi-selection) {\n'
-            '  background-color: transparent;\n'
-            '  color: inherit;\n'
-            '}',
-          ),
-        );
-        expect(
-          css,
-          contains(
-            'ruby.fushi-selection-ruby-active {\n'
-            '  background-color: transparent !important;\n'
-            '  color: inherit;\n'
-            '}',
-          ),
-        );
-        expect(
-          css,
-          contains(
-            'ruby.fushi-selection-ruby-active.fushi-sentence-audio-ruby-active {\n'
-            '  color: inherit !important;\n'
-            '}',
-          ),
-        );
-        expect(css, isNot(contains('ruby.fushi-selection-ruby-active > rt')));
-        expect(css, isNot(contains('::selection {')));
-      });
+      test(
+        '${viewMode.storedName}：没设字色 → 与历史输出一致（inherit），不写 rt / ::selection 规则',
+        () async {
+          final ReaderSettings settings = await _settings(viewMode);
+          final String css = ReaderContentStyles.css(
+            settings: settings,
+            customBg: '#ffffff',
+            customFg: _black,
+            selectionColor: _black,
+          );
+          expect(
+            css,
+            contains(
+              '::highlight(fushi-selection) {\n'
+              '  background-color: transparent;\n'
+              '  color: inherit;\n'
+              '}',
+            ),
+          );
+          expect(
+            css,
+            contains(
+              'ruby.fushi-selection-ruby-active {\n'
+              '  background-color: transparent !important;\n'
+              '  color: inherit;\n'
+              '}',
+            ),
+          );
+          expect(
+            css,
+            contains(
+              'ruby.fushi-selection-ruby-active.fushi-sentence-audio-ruby-active {\n'
+              '  color: inherit !important;\n'
+              '}',
+            ),
+          );
+          expect(css, isNot(contains('ruby.fushi-selection-ruby-active > rt')));
+          expect(css, isNot(contains('::selection {')));
+        },
+      );
 
-      test('$viewMode：墨水屏忽略查词高亮文字色', () async {
+      test('${viewMode.storedName}：墨水屏忽略查词高亮文字色', () async {
         final ReaderSettings settings = await _settings(viewMode);
         final String css = ReaderContentStyles.css(
           settings: settings,

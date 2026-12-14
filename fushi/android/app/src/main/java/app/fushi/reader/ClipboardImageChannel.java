@@ -11,7 +11,6 @@ import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.core.content.FileProvider;
 
-import app.fushi.reader.constants.ChannelNames;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -20,7 +19,6 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -59,23 +57,20 @@ public final class ClipboardImageChannel {
     private ClipboardImageChannel() {
     }
 
-    public static void registerWith(@NonNull FlutterEngine flutterEngine,
-                                    @NonNull Context context) {
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull Context context) {
         final Context appContext = context.getApplicationContext();
-        new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.CLIPBOARD_IMAGE)
-            .setMethodCallHandler((call, result) -> {
-                if (METHOD_READ_IMAGE.equals(call.method)) {
-                    handleReadImage(appContext, result);
-                    return;
-                }
-                if (!METHOD_COPY_IMAGE_FILE.equals(call.method)) {
-                    result.notImplemented();
-                    return;
-                }
-                handleCopyImageFile(appContext, call.argument(ARG_PATH), result);
-            });
+        return (call, result) -> {
+            if (METHOD_READ_IMAGE.equals(call.method)) {
+                handleReadImage(appContext, result);
+                return;
+            }
+            if (!METHOD_COPY_IMAGE_FILE.equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
+            handleCopyImageFile(appContext, call.argument(ARG_PATH), result);
+        };
     }
 
     /**

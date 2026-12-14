@@ -1,12 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi/src/models/module_registry.dart';
-import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
-import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart'
-    show createInterconnectMangaOcrRunner, mangaAiOcrProviderReady;
-import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
-import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -35,7 +29,6 @@ class MangaOcrSettingsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel appModel = ref.watch(appProvider);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return SettingsKitScaffold(
       title: t.manga_ocr_section,
@@ -57,32 +50,7 @@ class MangaOcrSettingsPage extends ConsumerWidget {
               tokens.spacing.page,
               tokens.spacing.page + MediaQuery.paddingOf(context).bottom,
             ),
-            child: MangaOcrSettingsSection(
-              service: ref.watch(mangaOcrServiceProvider),
-              enginePreferenceGetter: () => appModel.mangaOcrEnginePreference,
-              enginePreferenceSetter: appModel.setMangaOcrEnginePreference,
-              parallelTasksGetter: () => appModel.mangaOcrParallelTasks,
-              parallelTasksSetter: appModel.setMangaOcrParallelTasks,
-              ignoreFuriganaGetter: () => appModel.mangaOcrIgnoreFurigana,
-              ignoreFuriganaSetter: appModel.setMangaOcrIgnoreFurigana,
-              localModelGetter: () => appModel.mangaOcrLocalModel,
-              localModelSetter: appModel.setMangaOcrLocalModel,
-              lensLanguageGetter: () => appModel.mangaOcrLensLanguage,
-              lensLanguageSetter: appModel.setMangaOcrLensLanguage,
-              pairedHostModelGetter: () => appModel.mangaOcrPairedHostModel,
-              pairedHostModelSetter: appModel.setMangaOcrPairedHostModel,
-              // AI 档位面板按 aiModeGetter 是否为 null 自我门控：AI 模块关掉时不传。
-              aiModeGetter: isAiModuleEnabled(appModel.moduleVisibility)
-                  ? () => appModel.mangaOcrAiMode
-                  : null,
-              aiModeSetter: appModel.setMangaOcrAiMode,
-              aiProviderReady: () => mangaAiOcrProviderReady(appModel),
-              openAiSettings: pushAiSettingsPage,
-              remoteRunner: createInterconnectMangaOcrRunner(
-                appModel,
-                appModel.database,
-              ),
-            ),
+            child: wiredMangaOcrSettingsSection(ref),
           ),
     );
   }

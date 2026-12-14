@@ -501,7 +501,10 @@ void main() {
         isTrue,
         reason: 'the shared body must inject autoExpandRows',
       );
-      expect(inject.contains('appModel.popupAutoExpandDictionaries'), isTrue);
+      expect(
+        inject.contains('appModel.popupDictionary.popupAutoExpandDictionaries'),
+        isTrue,
+      );
       // No second INJECTION of the flag in the app-outside file (a doc-comment
       // mention is fine; the actual `window.autoExpandRows =` must not
       // be duplicated there).
@@ -527,7 +530,7 @@ void main() {
         reason: 'app-outside must not compute zoom inline (drift source)',
       );
       expect(
-        inject.contains('appModel.appUiScale * ('),
+        inject.contains('appModel.themeNotifier.appUiScale * ('),
         isFalse,
         reason: 'the shared builder must defer zoom to popupContentZoom',
       );

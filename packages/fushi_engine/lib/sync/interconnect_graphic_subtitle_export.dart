@@ -42,7 +42,7 @@ typedef GraphicSubtitleTrackExtract =
 /// 带缓存与在途合并的图形字幕整轨抽取。
 class InterconnectGraphicSubtitleExporter {
   /// [locateExportDirectory] 给出导出缓存的目录：宿主从登记表取
-  /// （`HostSubsystemArea.graphicSubTracks` 在它自己布局里的落点），引擎不自己找临时目录。
+  /// （`EngineStorageArea.graphicSubTracks` 在它自己布局里的落点），引擎不自己找临时目录。
   InterconnectGraphicSubtitleExporter({
     required Future<Directory> Function() locateExportDirectory,
     GraphicSubtitleTrackExtract? extract,

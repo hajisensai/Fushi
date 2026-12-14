@@ -95,26 +95,29 @@ void main() {
             'retryInitialiseWithDefaultRoot 必须置 forceDefaultRootForSession=true',
       );
 
-      // catch 子句：DataRootUnavailableException → 只设 _dataRootUnavailable。
-      final int cIdx = src.indexOf('on DataRootUnavailableException catch');
+      // 初始化总出口 _recordInitFailure 的分支：DataRootUnavailableException → 只设
+      // _dataRootUnavailable。
+      final int cIdx = src.indexOf(
+        'case final DataRootUnavailableException unavailable:',
+      );
       expect(
         cIdx,
         greaterThanOrEqualTo(0),
-        reason: 'initialise 必须 catch DataRootUnavailableException 走逃生屏',
+        reason: '初始化总出口必须把 DataRootUnavailableException 分到逃生屏',
       );
-      // 仅限定到**本 catch 块**（下一个 `} on ` 之前），否则会越界读到相邻 downgrade
-      // catch 里的 `_initError = '$e'` 造成误判。
-      final int cEnd = src.indexOf('} on ', cIdx + 10);
+      // 仅限定到**本分支**（下一个 `case ` 之前），否则会越界读到相邻 downgrade
+      // 分支里的 `_initError = '$e'` 造成误判。
+      final int cEnd = src.indexOf('      case ', cIdx + 10);
       final String cBody = src.substring(cIdx, cEnd > cIdx ? cEnd : cIdx + 600);
       expect(
-        cBody.contains('_dataRootUnavailable = e'),
+        cBody.contains('_dataRootUnavailable = unavailable'),
         isTrue,
-        reason: 'catch 必须置 _dataRootUnavailable = e',
+        reason: '分支必须置 _dataRootUnavailable',
       );
       expect(
         cBody.contains('_initError = '),
         isFalse,
-        reason: 'catch 不得设 _initError，否则通用错误屏会盖住数据位置逃生屏',
+        reason: '分支不得设 _initError，否则通用错误屏会盖住数据位置逃生屏',
       );
     },
   );

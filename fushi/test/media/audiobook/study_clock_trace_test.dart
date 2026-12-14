@@ -3,6 +3,11 @@ import 'package:test/test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// `StudyClock.trace`（统计诊断流水的时钟侧，用户 2026-09-12 导出日志排查读速异常）
 /// 行为测试：起停表、开 / 封段、守卫拒窗（带原因）、字数入账 / 撤回、停表期间丢弃、
 /// 落库失败，每一件都得留一行，前缀 `kind:key`；sink 为 null 时零开销、不抛。
@@ -26,6 +31,7 @@ void main() {
       deviceId: () async => 'dev-A',
       now: () => now,
       uidFactory: () => 'uid-${++uidSeq}-abcdefgh',
+      calendar: () => _kCal,
     );
   }
 

@@ -67,20 +67,27 @@ class InterconnectLanRelocator {
   /// 等待上限是一轮 [browseTimeout]（赶上一轮已经提前结束、又没覆盖到自己的浏览时
   /// 至多再等一轮）：原生 browser 的起停走 method channel，可能很慢甚至不归，选路
   /// 不能被它拖住——起 browser 不在等待链上，停 browser 在后台做。
-  Future<List<String>> urlsFor(String hostId) async {
+  Future<List<String>> urlsFor(String hostId) async =>
+      _urlsIn(await devicesFor(hostId), hostId);
+
+  /// [hostId] 那台 host 此刻在局域网上的广播记录（含明文 host；没找到 → 空）。
+  /// 与 [urlsFor] 共用同一轮浏览与快照。TXT 无鉴权：拿到的只是「自称是它」的地址，
+  /// 用之前必须按本组身份核对（网络检测的「换成新地址」见
+  /// `interconnect_network_check.dart`）。
+  Future<List<FushiDevice>> devicesFor(String hostId) async {
     while (true) {
       final Future<void>? flight = _flight;
       if (flight != null) {
         _wanted.add(hostId);
         await flight;
-        if (_covers(hostId)) return _urlsIn(_snapshot, hostId);
+        if (_covers(hostId)) return _devicesIn(_snapshot, hostId);
         continue;
       }
       final DateTime? at = _snapshotAt;
       if (at != null &&
           _now().difference(at) < snapshotTtl &&
           _covers(hostId)) {
-        return _urlsIn(_snapshot, hostId);
+        return _devicesIn(_snapshot, hostId);
       }
       _wanted.add(hostId);
       _flight = _browse().whenComplete(() {
@@ -101,6 +108,14 @@ class InterconnectLanRelocator {
           if (d.deviceId == hostId && d.tlsEnabled)
             Uri(scheme: 'https', host: d.host, port: d.port).toString(),
       ];
+
+  static List<FushiDevice> _devicesIn(
+    List<FushiDevice> devices,
+    String hostId,
+  ) => <FushiDevice>[
+    for (final FushiDevice d in devices)
+      if (d.deviceId == hostId) d,
+  ];
 
   Future<void> _browse() async {
     List<FushiDevice> seen = const <FushiDevice>[];
@@ -163,6 +178,11 @@ class InterconnectLanRelocator {
     }
   }
 }
+
+/// app 进程里装好的那一个重新定位器（[installInterconnectLanRelocation] 的调用方同时
+/// 记在这里）：网络检测页借它做「这台 host 现在在局域网哪个地址」，与选路共用同一轮
+/// 浏览快照，不另起 browser。没装（测试 / 无头）→ null，检测页按「找不到」处理。
+InterconnectLanRelocator? appInterconnectLanRelocator;
 
 /// 启动时装一次：选路的局域网重新定位用 [lookup]（app 里是
 /// [InterconnectLanRelocator.urlsFor]），核对通过的地址经

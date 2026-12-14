@@ -101,4 +101,8 @@ class DesktopLifecycleService implements PlatformLifecycleService {
 
   @override
   Future<void> moveTaskToBack() async {}
+
+  /// 桌面上库只被这一个进程打开。
+  @override
+  Future<void> stopDatabaseHolderProcesses() async {}
 }

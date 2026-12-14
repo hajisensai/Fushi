@@ -19,6 +19,7 @@ import 'package:fushi/src/web_browser/data/web_browser_site_settings.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_page_settings.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_permissions.dart';
 import 'package:fushi/src/web_browser/web_browser_prefs.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 class _MemPrefs implements PrefStore {
   final Map<String, Object?> values = <String, Object?>{};
@@ -291,9 +292,7 @@ void main() {
     expect(src, contains('webVideoSurfaceWiring(policy: policy)'));
     // 必需项只在 web_video_browser_settings.dart 写一次，宿主不再手写一份 InAppWebViewSettings。
     expect(src, isNot(contains('mediaPlaybackRequiresUserGesture: false')));
-    final String page = File(
-      'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-    ).readAsStringSync();
+    final String page = readWebVideoControllerSource();
     expect(page, contains('adblock: adblock,'));
     expect(page, contains('browserPrefs: appModel.prefsRepo,'));
     // 播放器层不再是第二个浏览器：没有地址栏 / 档位切换 / 自己的设置入口，站点设置只在

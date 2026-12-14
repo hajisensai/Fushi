@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../../helpers/fake_just_audio.dart';
 import '../../helpers/source_guard.dart';
+import '../../helpers/best_known_position.dart';
 
 // 反馈 0AwuVqrNFn：有声书「返回原位置」胶囊的跳转阈值。
 //   1) 出厂默认 2 分钟（旧值写死 15 秒：往回拖 1 分钟也弹胶囊）；
@@ -111,12 +112,12 @@ void main() {
       c.onBeforeAudioJump = (int fromMs, JumpSource _) =>
           departures.add(fromMs);
       // 只看阈值判据：出发点取的是控制器当时的全书位置。
-      final int from = c.globalPosition.inMilliseconds;
+      final int from = bestKnownMs(c.globalPosition)!;
       await c.seekGlobalMs(from + 20000);
       expect(departures, isEmpty);
 
       thresholdSec = 15;
-      final int from2 = c.globalPosition.inMilliseconds;
+      final int from2 = bestKnownMs(c.globalPosition)!;
       await c.seekGlobalMs(from2 + 20000);
       expect(departures, <int>[from2]);
     });
@@ -174,13 +175,16 @@ void main() {
     });
   });
 
-  test('设置接线：AppModel → 会话闭包 → 控制器每次跳转读实时值', () {
-    final String appModel = maskComments(
-      File('lib/src/models/app_model.dart').readAsStringSync(),
+  test('设置接线：AudiobookSessionHost → 会话闭包 → 控制器每次跳转读实时值', () {
+    // 会话装配随 F7 第二轮拆进 AudiobookSessionHost（#4918）。
+    final String sessionHost = maskComments(
+      File('lib/src/models/audiobook_session_host.dart').readAsStringSync(),
     );
     expect(
-      appModel,
-      contains('audioJumpThresholdSec: () => audiobookJumpThresholdSec'),
+      sessionHost,
+      contains(
+        'audioJumpThresholdSec: () => _prefsRepo.audiobookJumpThresholdSec',
+      ),
     );
     final String session = maskComments(
       File('lib/src/media/audiobook/audiobook_session.dart').readAsStringSync(),

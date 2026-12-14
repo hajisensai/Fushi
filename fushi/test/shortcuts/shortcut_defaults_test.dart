@@ -1,7 +1,9 @@
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
+import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' hide ModifierKey;
 import 'package:fushi/src/shortcuts/input_binding.dart'
     as bindings
@@ -159,61 +161,48 @@ void main() {
       }
     });
 
-    test('no reader-group gamepad button is owned by more than one action '
-        '(no shadowed gamepad default on the reader page)', () {
+    /// 阅读器界面上的出厂默认不得互相遮蔽（同一界面两层抢同一个键，低层永远触发
+    /// 不到）。有意的平行（Enter：readerLookupAtCursor / readerEnterCaret；书内手柄
+    /// B：audiobookPrevSentence / globalBack，TODO-700）登记在
+    /// [ScopeLayer.intentionalShadows]，由 [shortcutBindingsConflict] 统一放行。
+    void expectNoReaderShadow(ShortcutChannel channel) {
       final defaults = ShortcutDefaults.forPlatform(TargetPlatform.windows);
-      final seen = <GamepadButton, ShortcutAction>{};
-      for (final scope in ShortcutScope.reader.coactiveScopes) {
-        for (final action in ShortcutAction.actionsForScope(scope)) {
-          // TODO-700 T7: readerEnterCaret intentionally PARALLELS
-          // readerLookupAtCursor on Enter (one = "enter the cursor", the other
-          // = "look up once inside"). It is never resolved via resolveGamepad —
-          // the enter-trigger predicate queries bindingsFor(readerEnterCaret)
-          // directly — so there is no enum-order ambiguity to guard against here.
-          // (Both lost their gamepad channel in the 2026-11-22 gamepad lookup
-          // unification.)
-          if (action == ShortcutAction.readerEnterCaret) continue;
-          for (final gp in defaults[action]!.gamepadBindings) {
+      final List<ShortcutAction> actions = <ShortcutAction>{
+        for (final ScopeLayer layer in ShortcutSurface.reader.resolvedLayers)
+          ...layer.actionsOn(channel),
+      }.toList();
+      for (int i = 0; i < actions.length; i++) {
+        for (int j = i + 1; j < actions.length; j++) {
+          final List<Object> mine = shortcutBindingsInChannel(
+            defaults[actions[i]]!,
+            channel,
+          );
+          final List<Object> theirs = shortcutBindingsInChannel(
+            defaults[actions[j]]!,
+            channel,
+          );
+          for (final Object binding in mine.where(theirs.contains)) {
             expect(
-              seen.containsKey(gp.button),
+              shortcutBindingsConflict(actions[i], actions[j], binding),
               isFalse,
               reason:
-                  '${gp.button} bound to both ${seen[gp.button]?.key} '
-                  'and ${action.key} — the later one is shadowed',
+                  '$binding bound to both ${actions[i].key} and '
+                  '${actions[j].key} on the reader surface — one is shadowed',
             );
-            seen[gp.button] = action;
           }
         }
       }
+    }
+
+    test('no reader-surface gamepad default shadows another', () {
+      expectNoReaderShadow(ShortcutChannel.gamepad);
     });
 
-    test('no reader-group keyboard binding is owned by more than one action '
-        '(no shadowed keyboard default on the reader page)', () {
-      // Mirrors the gamepad guard above. The Esc=exit bug came from Escape
-      // being double-bound to readerToggleChrome AND readerDismissDict; enum
-      // order silently picked one and the other never fired. Keyed on the full
-      // InputBinding (key+modifiers) so Space vs Shift+Space stay distinct.
-      final defaults = ShortcutDefaults.forPlatform(TargetPlatform.windows);
-      final seen = <String, ShortcutAction>{};
-      for (final scope in ShortcutScope.reader.coactiveScopes) {
-        for (final action in ShortcutAction.actionsForScope(scope)) {
-          // TODO-700 T7: see the gamepad guard above — readerEnterCaret is a
-          // deliberate Enter parallel of readerLookupAtCursor, queried as a
-          // predicate (not via resolveKeyboard), so it is excluded here.
-          if (action == ShortcutAction.readerEnterCaret) continue;
-          for (final kb in defaults[action]!.keyboardBindings) {
-            final key = kb.serialize();
-            expect(
-              seen.containsKey(key),
-              isFalse,
-              reason:
-                  '$key bound to both ${seen[key]?.key} and '
-                  '${action.key} — the later one is shadowed',
-            );
-            seen[key] = action;
-          }
-        }
-      }
+    test('no reader-surface keyboard default shadows another', () {
+      // The Esc=exit bug came from Escape being double-bound to
+      // readerToggleChrome AND readerDismissDict; enum order silently picked
+      // one and the other never fired.
+      expectNoReaderShadow(ShortcutChannel.keyboard);
     });
 
     test('reader bottom-bar toggle is on M (keyboard) and Y (gamepad); '
@@ -280,8 +269,8 @@ void main() {
       );
       // No default gamepad binding (reader-group buttons are all taken).
       expect(win[ShortcutAction.readerOpenMenu]!.gamepadBindings, isEmpty);
-      // T is not owned by any other reader co-active action (no shadow).
-      for (final scope in ShortcutScope.reader.coactiveScopes) {
+      // T is not owned by any other reader surface action (no shadow).
+      for (final scope in ShortcutSurface.reader.resolvedScopes) {
         for (final action in ShortcutAction.actionsForScope(scope)) {
           if (action == ShortcutAction.readerOpenMenu) continue;
           expect(
@@ -311,24 +300,19 @@ void main() {
       );
     });
 
-    test('global scroll-page RB/LB are not a reader-group conflict '
-        '(they live in the [home, global] group)', () {
-      // RB/LB are reader page-turn in the reader group; global scroll lives in
-      // the [home, global] group, so scanning the reader group must still see
-      // RB/LB owned ONLY by reader page-turn (no global action leaked in).
-      final defaults = ShortcutDefaults.forPlatform(TargetPlatform.windows);
-      final seen = <GamepadButton, ShortcutAction>{};
-      for (final scope in ShortcutScope.reader.coactiveScopes) {
-        for (final action in ShortcutAction.actionsForScope(scope)) {
-          for (final gp in defaults[action]!.gamepadBindings) {
-            seen[gp.button] = action;
-          }
-        }
-      }
-      expect(seen[GamepadButton.rb], ShortcutAction.readerPageForward);
-      expect(seen[GamepadButton.lb], ShortcutAction.readerPageBackward);
-      expect(seen[GamepadButton.dpadRight], ShortcutAction.readerPageForward);
-      expect(seen[GamepadButton.dpadLeft], ShortcutAction.readerPageBackward);
+    test('global scroll-page RB/LB do not reach the reader surface', () {
+      // RB/LB are reader page-turn on the reader page; global scroll only
+      // resolves there on the mouse channel, so the gamepad keys stay page-turn.
+      final registry = FushiShortcutRegistry()
+        ..loadDefaults(TargetPlatform.windows);
+      ShortcutAction? pad(GamepadButton button) => registry.resolve(
+        ShortcutSurface.reader,
+        GamepadShortcutInput(button),
+      );
+      expect(pad(GamepadButton.rb), ShortcutAction.readerPageForward);
+      expect(pad(GamepadButton.lb), ShortcutAction.readerPageBackward);
+      expect(pad(GamepadButton.dpadRight), ShortcutAction.readerPageForward);
+      expect(pad(GamepadButton.dpadLeft), ShortcutAction.readerPageBackward);
     });
 
     test('home tab prev/next cycle on LT/RT and focus-search on Y', () {

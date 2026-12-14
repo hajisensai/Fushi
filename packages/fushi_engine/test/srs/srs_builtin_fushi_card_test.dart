@@ -113,11 +113,17 @@ void main() {
     () async {
       final SrsDbStore a = await device('a');
       final String nt = a.fushiCardNoteTypeId;
-      final String term = srsFushiCardFieldId(kProfile, FushiCardFields.term);
-      final String media = srsFushiCardFieldId(kProfile, FushiCardFields.media);
+      final String term = srsFushiCardFieldId(
+        kProfile,
+        FushiFieldRole.term.fushiCardName,
+      );
+      final String media = srsFushiCardFieldId(
+        kProfile,
+        FushiFieldRole.media.fushiCardName,
+      );
       final String source = srsFushiCardFieldId(
         kProfile,
-        FushiCardFields.source,
+        FushiFieldRole.source.fushiCardName,
       );
       // 旧版本写下的整份快照：名字是旧默认名（调序 / 改说明前的写法）。
       await a.renameField(nt, term, 'Expression');
@@ -132,8 +138,8 @@ void main() {
       ]);
       final SrsNoteTypeView v = (await a.noteType(nt))!;
       expect(v.fields.first.id, media, reason: '调过的顺序保留');
-      expect(v.fields.first.name, FushiCardFields.media);
-      expect(v.fieldById(term)!.name, FushiCardFields.term);
+      expect(v.fields.first.name, FushiFieldRole.media.fushiCardName);
+      expect(v.fieldById(term)!.name, FushiFieldRole.term.fushiCardName);
       expect(v.fieldById(source)!.name, '出典');
       // 只在读时认：再物化一次结果不变。
       final SrsNoteTypeView again = (await a.noteType(nt))!;

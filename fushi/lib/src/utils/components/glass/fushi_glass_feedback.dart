@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -233,12 +234,11 @@ class _FushiAppleLinearProgressState extends State<FushiAppleLinearProgress>
 
   /// 只在不定态且允许动画时跑往返动画；确定态不留常驻 ticker。
   void _syncSweep() {
-    final bool reduceMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bool reduceMotion = !fushiMotionEnabled(context);
     if (widget.value == null && !reduceMotion) {
       final AnimationController sweep = _sweep ??= AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 1100),
+        duration: _kIndeterminateSweepPeriod,
       );
       if (!sweep.isAnimating) sweep.repeat(reverse: true);
     } else {
@@ -267,7 +267,7 @@ class _FushiAppleLinearProgressState extends State<FushiAppleLinearProgress>
     if (value != null) {
       bar = TweenAnimationBuilder<double>(
         tween: Tween<double>(end: value.clamp(0.0, 1.0)),
-        duration: const Duration(milliseconds: 200),
+        duration: fushiMotionDuration(context, Durations.short4),
         curve: Curves.easeOut,
         builder: (BuildContext context, double v, Widget? _) {
           return Align(
@@ -367,7 +367,7 @@ class FushiAppleProgressRing extends StatelessWidget {
         dimension: size,
         child: TweenAnimationBuilder<double>(
           tween: Tween<double>(end: v),
-          duration: const Duration(milliseconds: 200),
+          duration: fushiMotionDuration(context, Durations.short4),
           curve: Curves.easeOut,
           builder: (BuildContext context, double animated, Widget? _) {
             return CustomPaint(
@@ -845,3 +845,6 @@ Offset fushiTooltipEdgePosition(TooltipPositionContext context) {
     margin: 8,
   );
 }
+
+/// 不定态进度条往返一次的周期；只在 [fushiMotionEnabled] 时创建并 repeat。
+const Duration _kIndeterminateSweepPeriod = Duration(milliseconds: 1100);

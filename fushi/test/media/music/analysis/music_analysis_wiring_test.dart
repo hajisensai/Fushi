@@ -91,22 +91,17 @@ void main() {
       engine: () => throw UnsupportedError('no engine in this test'),
       desktop: false,
       threads: 1,
-      download:
-          (
-            Directory dir,
-            List<MusicAnalysisModelFile> files,
-            onProgress,
-          ) async {
-            dir.createSync(recursive: true);
-            for (final MusicAnalysisModelFile f in files) {
-              final RandomAccessFile raf = File(
-                p.join(dir.path, f.fileName),
-              ).openSync(mode: FileMode.write);
-              raf
-                ..truncateSync(f.expectedBytes)
-                ..closeSync();
-            }
-          },
+      download: (Directory dir, List<MusicAnalysisModelFile> files) async* {
+        dir.createSync(recursive: true);
+        for (final MusicAnalysisModelFile f in files) {
+          final RandomAccessFile raf = File(
+            p.join(dir.path, f.fileName),
+          ).openSync(mode: FileMode.write);
+          raf
+            ..truncateSync(f.expectedBytes)
+            ..closeSync();
+        }
+      },
     );
     await tester.runAsync(service.refreshModels);
 

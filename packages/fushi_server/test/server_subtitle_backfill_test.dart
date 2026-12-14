@@ -50,7 +50,7 @@ void main() {
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('fushi_server_sub_backfill_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    prefs = ServerPrefs(db);
+    prefs = await ServerPrefs.open(db);
     // 假视频没有内嵌字幕轨，关掉对齐免得去跑 ffmpeg。
     await prefs.setPref(kSubtitleReferenceSyncEnabledPref, false);
     provider = _FakeSubtitleProvider();
@@ -91,7 +91,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/$name',
         title: name,
-        videoPath: video.path,
+        videoPath: rootRegistry.toStored(video.path),
       ),
     );
     return (await db.getVideoBookByBookUid('video/$name'))!;
@@ -120,9 +120,13 @@ void main() {
       VideoDownloadJobFilesCompanion.insert(
         jobId: jobId,
         backendFileIndex: const Value<int?>(0),
-        originalRelativePath: p.basename(book.videoPath),
-        currentRelativePath: p.basename(book.videoPath),
-        finalAbsolutePath: Value<String?>(book.videoPath),
+        originalRelativePath: p.basename(
+          rootRegistry.localPathOrEmpty(book.videoPath),
+        ),
+        currentRelativePath: p.basename(
+          rootRegistry.localPathOrEmpty(book.videoPath),
+        ),
+        finalAbsolutePath: Value<StoredPath?>(book.videoPath),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(3),
@@ -255,9 +259,11 @@ void main() {
       expect(row.subtitleId, subtitleId);
       expect(row.status, VideoDownloadJobSubtitleStatus.placed);
       final String sidecar = p.join(tmp.path, 'videos', 'Show - 03.ja.srt');
-      expect(row.finalPath, sidecar);
+      expect(rootRegistry.resolveNullable(row.finalPath), sidecar);
       expect(
-        (await db.getVideoBookByBookUid(book.bookUid))!.subtitleSource,
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid(book.bookUid))!.subtitleSource,
+        ),
         sidecar,
       );
     });

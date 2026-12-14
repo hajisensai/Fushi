@@ -80,7 +80,7 @@ class ProfileSettingsView {
       );
 
   /// 查词用的过滤与排序（与 `DictionaryRepository.lookupFilters` 同一判据）。
-  final DictionaryLookupFilters lookupFilters;
+  final DictionarySelection lookupFilters;
 
   /// 查词结果缓存键的命名空间前缀：带配置 id + 本视图词典过滤的指纹。
   ///

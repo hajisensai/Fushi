@@ -1,49 +1,30 @@
-/// data 域控制通道：磁链 / `.torrent` 任务的完整入队（目标库、字幕策略、文件选择、
-/// 作品身份、优先级、执行设备），以及 `dl targets` 的落点清单。
+/// data 域控制通道：下载任务的执行设备解析、互联 host 上的任务门面
+/// （[RemoteDownloadOpFacade]），以及 `dl targets` 的落点清单。
 ///
-/// 业务全在 app 既有入口里：参数校验复用互联代下载的 [HostDownloadAddRequest.fromJson]
-/// （与 `/api/downloads`、无头服务端同一份规则），本机入队走「添加任务」对话框同一个
-/// [VideoDownloadPipelineService.enqueueManual]，交给互联 host 走对话框远端分支同一个
-/// [InterconnectDownloadClient.addMagnet]，「执行设备」偏好的解析复用
-/// [resolveDownloadExecution]。这里只做参数拼装与错误映射。
+/// 下载操作本身（参数、回包、撤销）是 engine `download_ops.dart` 的同一份实现（服务端
+/// admin 与互联 `/api/downloads` 也挂它），app 只注入门面：本机的在
+/// `ctl_download_job_routes.dart`，互联 host 的在这里——交给互联 host 走对话框远端分支
+/// 同一个 [InterconnectDownloadClient]，「执行设备」偏好的解析复用 [resolveDownloadExecution]。
 library;
-
-import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
-import 'package:fushi_engine/media/discovery/discovery_models.dart'
-    show DiscoveryMediaKind;
-import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
-import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
+import 'package:fushi_engine/sync/downloads/download_ops.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
-    show HostDownloadAddRequest;
-import 'package:path/path.dart' as p;
+    show
+        HostDownloadAddRequest,
+        hostDownloadAddRequestOf,
+        kHostDownloadDeleteFilesParamCapability;
 
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show InterconnectHostFailure;
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-
-/// 下载中心（含订阅）的门：合规门（iOS 无下载中心）+「浏览」模块开关（下载页签挂在
-/// 它下面）。
-void requireCtlDownloadCenter(AppModel appModel) {
-  if (!StoreRestrictedCapability.downloads.isAvailable) {
-    throw const CtlFailure.unsupported('本平台不提供下载中心');
-  }
-  if (!appModel.moduleVisibility.isEnabled(ModuleId.browse)) {
-    throw const CtlFailure.rejected('「浏览」模块已关闭（设置 › 功能模块）');
-  }
-}
 
 /// 执行设备的解析结果：本机，或某台宣告了代下载能力的互联 host。
 sealed class CtlDownloadDevice {
@@ -121,7 +102,7 @@ Future<CtlDownloadDevice> _resolveCtlDownloadDeviceWith(
   if (selector == 'local') return const CtlDownloadDeviceLocal();
   final HostDownloadTarget? target = matchDownloadHost(
     await client.probeAll(),
-    await repo.getFushiClientUrls(),
+    await repo.getHostIdentityBook(),
     selector,
   );
   if (target == null) {
@@ -175,235 +156,208 @@ Future<HostDownloadJob> requireCtlHostJob(
   throw CtlFailure.notFound('host「${remote.target.label}」上没有这个任务：$jobId');
 }
 
-/// 磁链 / `.torrent` 入队。[torrentPath] 与 [magnet] 恰好给一个。
-Future<Map<String, Object?>> addCtlTorrentDownload({
-  required AppModel appModel,
-  required CtlCall call,
-  String? magnet,
-  String? torrentPath,
-}) async {
-  final ({String mediaKind, String? discoveryKind}) kind = splitDownloadKind(
-    call.optString('mediaKind'),
+/// 互联 host 上的任务门面（`dl … --device <host>`；新建任务时也可能来自「下载执行
+/// 设备」偏好）：与下载页「远端任务」段同一套客户端、同一组动作判据。远端代下载协议
+/// 只有列表 / 新建（磁链）/ 字幕 / 取消 / 重试 / 删除，继续 / 优先级 / 详情明确拒绝。
+/// 门面持有自建的客户端，[release] 时关掉。
+class RemoteDownloadOpFacade implements DownloadOpFacade {
+  RemoteDownloadOpFacade(this._remote);
+
+  final CtlDownloadDeviceRemote _remote;
+
+  HostDownloadTarget get _target => _remote.target;
+  InterconnectDownloadClient get _client => _remote.client;
+
+  @override
+  String get device => _target.label;
+
+  @override
+  bool get remote => true;
+
+  static const CtlFailure _localOnly = CtlFailure.badRequest(
+    '互联 host 上的任务只支持 ls / get / subtitles / cancel / retry / rm'
+    '（远端协议没有这项操作）',
   );
-  final int? sourceId = call.optInt('source');
-  final int? priority = call.optInt('priority');
-  if (kind.discoveryKind != null && sourceId != null) {
-    throw const CtlFailure.badRequest('--source 只用于视频任务（movie / tv）');
-  }
-  // 线格式与 `/api/downloads` 一致，交给 HostDownloadAddRequest.fromJson 统一校验
-  // （文件下标范围、年份、资料源 + id 成对、字幕策略取值）。
-  final Map<String, Object?> wire = <String, Object?>{
-    'mediaKind': kind.mediaKind,
-    'discoveryKind': ?kind.discoveryKind,
-    'files': ?parseDownloadFileIndexes(call.stringList('files')),
-    'year': ?call.optInt('year'),
-    'metadataProvider': ?call.optString('metadataProvider'),
-    'externalId': ?call.optString('externalId'),
-    'subtitlePolicy': ?call.optString('subtitlePolicy'),
+
+  Future<HostDownloadJob> _job(String id) => requireCtlHostJob(_remote, id);
+
+  @override
+  Future<Map<String, Object?>> capability() async => <String, Object?>{
+    'supported': true,
+    'backend': _target.backend,
+    'kinds': _target.kinds,
+    kHostDownloadDeleteFilesParamCapability: _target.deleteFilesParam,
   };
-  String? title = call.optString('title');
-  if (magnet != null) {
-    wire['magnet'] = magnet;
-    title ??= magnetTaskTitle(magnet, null);
-    if (title == null) {
-      throw const CtlFailure.badRequest('磁链里没有显示名（dn），请用 --title 指定');
-    }
-  } else {
-    final String path = torrentPath!;
-    if (!p.isAbsolute(path) || !await File(path).exists()) {
-      throw CtlFailure.notFound('种子文件不存在：$path');
-    }
-    final Uint8List bytes = await File(path).readAsBytes();
-    if (title == null) {
-      try {
-        title = inspectTorrentMetainfo(bytes).suggestedName;
-      } on TorrentMetainfoException catch (e) {
-        throw CtlFailure.badRequest('不是有效的 .torrent 文件：${e.message}');
-      }
-      title ??= p.basenameWithoutExtension(path);
-    }
-    wire['torrent'] = base64Encode(bytes);
-  }
-  wire['title'] = title;
-  final HostDownloadAddRequest request;
-  try {
-    request = HostDownloadAddRequest.fromJson(wire);
-  } on FormatException catch (e) {
-    throw CtlFailure.badRequest(e.message);
-  }
 
-  final CtlDownloadDevice device = await resolveCtlDownloadDevice(
-    appModel,
-    call.optString('device'),
-  );
-  switch (device) {
-    case CtlDownloadDeviceRemote(
-      :final HostDownloadTarget target,
-      :final InterconnectDownloadClient client,
-    ):
-      try {
-        return await _addRemote(
-          request: request,
-          target: target,
-          client: client,
-          sourceId: sourceId,
-          priority: priority,
-        );
-      } finally {
-        device.release();
-      }
-    case CtlDownloadDeviceLocal():
-      return _addLocal(
-        appModel: appModel,
-        request: request,
-        sourceId: sourceId,
-        priority: priority,
-      );
-  }
-}
-
-/// 本机：与「添加任务」对话框本机分支同一序列（后端落点 → 目标来源 → enqueueManual）。
-Future<Map<String, Object?>> _addLocal({
-  required AppModel appModel,
-  required HostDownloadAddRequest request,
-  required int? sourceId,
-  required int? priority,
-}) async {
-  final VideoDownloadPipelineService pipeline =
-      appModel.videoDownloadPipelineService ??
-      (throw const CtlFailure.rejected('本机下载后端没有配好（浏览 › 下载 里配置）'));
-  if (appModel.readyVideoDownloadBackend == null) {
-    throw const CtlFailure.rejected('本机下载后端没有配好（浏览 › 下载 里配置）');
-  }
-  final String? discoveryName = request.discoveryKind;
-  final DiscoveryMediaKind? discoveryKind = discoveryName == null
-      ? null
-      : DiscoveryMediaKind.values.byName(discoveryName);
-  int? targetSourceId;
-  if (discoveryKind == null) {
-    final List<MediaSourceRow> sources = await appModel
-        .getManagedVideoDownloadSources();
-    if (sourceId != null) {
-      if (!sources.any((MediaSourceRow s) => s.id == sourceId)) {
-        throw CtlFailure.notFound('没有这个受管视频来源：$sourceId（dl targets 查看）');
-      }
-      targetSourceId = sourceId;
-    } else {
-      // 与对话框默认值同一规则：用户选的默认来源，没选就第一个可用的。
-      final int? preferred = appModel.prefsRepo.videoDownloadTargetSourceId;
-      targetSourceId =
-          sources.any((MediaSourceRow s) => s.id == preferred) &&
-              preferred != null
-          ? preferred
-          : sources.firstOrNull?.id;
-    }
-    if (targetSourceId == null) {
-      throw const CtlFailure.rejected('没有可用的受管视频来源（先在视频库添加本地来源）');
-    }
-  }
-  final VideoDownloadBackendTarget backendTarget;
-  try {
-    backendTarget = await appModel.currentVideoDownloadBackendTarget();
-  } on VideoDownloadBackendUnavailable catch (e) {
-    throw CtlFailure.rejected(e.message);
-  }
-  final String jobId;
-  try {
-    jobId = await pipeline.enqueueManual(
-      request.toEnqueueRequest(
-        backendTarget: backendTarget,
-        discoveryKind: discoveryKind,
-        targetSourceId: targetSourceId,
-      ),
-    );
-    if (priority != null && priority != 0) {
-      await pipeline.setJobPriority(jobId, priority);
-    }
-  } on VideoDownloadAlreadyQueued catch (e) {
-    throw CtlFailure.conflict(e.message);
-  } on VideoDownloadPipelineActionRequired catch (e) {
-    throw CtlFailure.rejected(e.message);
-  } on ArgumentError catch (e) {
-    throw CtlFailure.badRequest('${e.message}');
-  }
-  return <String, Object?>{
-    'jobId': jobId,
-    'title': request.title,
-    'device': 'local',
-    'targetSourceId': ?targetSourceId,
-    'subtitlePolicy':
-        (request.subtitlePolicy ?? VideoDownloadSubtitlePolicy.none).name,
-    if (request.selectedFileIndexes != null)
-      'files': request.selectedFileIndexes!.toList()..sort(),
-    'priority': priority ?? 0,
-  };
-}
-
-/// 互联 host：与对话框远端分支同一入口，host 只收磁链（不收 `.torrent`、文件选择、
-/// 字幕策略、作品身份——那几项远端协议客户端没有，硬塞只会被静默丢掉）。
-Future<Map<String, Object?>> _addRemote({
-  required HostDownloadAddRequest request,
-  required HostDownloadTarget target,
-  required InterconnectDownloadClient client,
-  required int? sourceId,
-  required int? priority,
-}) async {
-  final String? magnet = request.magnetUri;
-  if (magnet == null) {
-    throw CtlFailure.badRequest(
-      '交给互联 host「${target.label}」只能用磁链（.torrent 用 --device local 在本机下）',
-    );
-  }
-  final List<String> unsupported = <String>[
-    if (sourceId != null) '--source',
-    if (priority != null) '--priority',
-    if (request.subtitlePolicy != null) '--subtitles',
-    if (request.year != null) '--year',
-    if (request.metadataProvider != null) '--provider / --external-id',
+  @override
+  Future<List<Map<String, Object?>>> listJobs() async => <Map<String, Object?>>[
+    for (final HostDownloadJob job in await mapCtlHostErrors(
+      _target,
+      () => _client.listJobs(_target),
+    ))
+      hostDownloadJobToWire(job, device: _target.label),
   ];
-  if (unsupported.isNotEmpty) {
-    throw CtlFailure.badRequest(
-      '交给互联 host 的任务不支持 ${unsupported.join('、')}（由 host 按它的默认值处理）',
+
+  @override
+  Future<Map<String, Object?>> getJob(String id) async =>
+      hostDownloadJobToWire(await _job(id), device: _target.label);
+
+  @override
+  Future<Map<String, Object?>> details(String id) => throw _localOnly;
+
+  @override
+  Future<List<Map<String, Object?>>> subtitles(String id) async {
+    await _job(id);
+    return mapCtlHostErrors(_target, () => _client.subtitles(_target, id));
+  }
+
+  /// 与对话框远端分支同一入口：host 只收磁链（不收 `.torrent`、目标库、优先级、字幕
+  /// 策略、作品身份——远端协议客户端没有这几项，硬塞只会被静默丢掉）。
+  @override
+  Future<Map<String, Object?>> add(Map<String, Object?> values) async {
+    final String target = '${values[DownloadOps.target.name]}';
+    switch (classifyDownloadTarget(target)) {
+      case CtlDownloadTargetKind.url:
+        throw const CtlFailure.badRequest('http 直链只能在本机下（直链队列不经互联 host）');
+      case CtlDownloadTargetKind.torrentFile:
+        throw CtlFailure.badRequest(
+          '交给互联 host「${_target.label}」只能用磁链（.torrent 用 --device local 在本机下）',
+        );
+      case CtlDownloadTargetKind.magnet:
+        break;
+    }
+    final List<String> unsupported = <String>[
+      if (values[DownloadOps.source.name] != null) '--source',
+      if (values[DownloadOps.addPriority.name] != null) '--priority',
+      if (values[DownloadOps.subtitlePolicy.name] != null) '--subtitles',
+      if (values[DownloadOps.year.name] != null) '--year',
+      if (values[DownloadOps.metadataProvider.name] != null)
+        '--provider / --external-id',
+    ];
+    if (unsupported.isNotEmpty) {
+      throw CtlFailure.badRequest(
+        '交给互联 host 的任务不支持 ${unsupported.join('、')}（由 host 按它的默认值处理）',
+      );
+    }
+    final HostDownloadAddRequest request = hostDownloadAddRequestOf(
+      <String, Object?>{...values, DownloadOps.magnetHashOnly.name: target}
+        ..remove(DownloadOps.target.name),
+    );
+    if (!_target.supportsKind(request.discoveryKind)) {
+      throw CtlFailure.rejected(
+        'host「${_target.label}」不收这类内容：${request.discoveryKind}',
+      );
+    }
+    final String jobId;
+    try {
+      jobId = await _client.addMagnet(
+        _target,
+        magnetUri: target,
+        title: request.title,
+        mediaKind: request.mediaKind,
+        discoveryKind: request.discoveryKind,
+      );
+    } on HostDownloadException catch (e) {
+      throw CtlFailure.rejected(
+        'host「${_target.label}」拒绝了任务：${redactCtlSecrets('$e')}',
+      );
+    }
+    return <String, Object?>{'jobId': jobId, 'title': request.title};
+  }
+
+  /// 远端任务卡同一判据：只有未结束的任务有「取消」。
+  @override
+  Future<void> cancel(String id) async {
+    final HostDownloadJob job = await _job(id);
+    if (hostDownloadJobFinished(job)) {
+      throw CtlFailure.conflict('任务已结束，不能取消（当前：${job.lifecycle}）');
+    }
+    await mapCtlHostErrors(_target, () => _client.cancel(_target, id));
+  }
+
+  @override
+  Future<void> retry(String id) async {
+    final HostDownloadJob job = await _job(id);
+    if (!hostDownloadJobRetryable(job)) {
+      throw CtlFailure.conflict('只有失败 / 需要处理的任务能重试（当前：${job.lifecycle}）');
+    }
+    await mapCtlHostErrors(_target, () => _client.retry(_target, id));
+  }
+
+  @override
+  Future<Map<String, Object?>> resume(String id) => throw _localOnly;
+
+  @override
+  Future<Map<String, Object?>> setPriority(String id, int priority) =>
+      throw _localOnly;
+
+  /// 远端任务卡同一判据：只有已结束的任务有「删除」。host 宣告 deleteFilesParam 时
+  /// `--delete-files` 按字面生效（不给 = 保留文件，与下载页勾选框同义，BUG-3437）；老 host
+  /// 不认这个参数，给了就明确拒绝，不给则按它的历史缺省。
+  @override
+  Future<DownloadDeleteOutcome> delete(String id, {bool? deleteFiles}) async {
+    final bool wanted = deleteFiles ?? false;
+    final bool supported = _target.deleteFilesParam;
+    if (wanted && !supported) {
+      throw CtlFailure.rejected(
+        'host「${_target.label}」版本较旧，不支持选择是否删除文件（--delete-files）；'
+        '不加这个参数时按它的缺省处理：Fushi app 当 host 保留文件、无头 fushi_server 连数据一起删',
+      );
+    }
+    final HostDownloadJob job = await _job(id);
+    if (!hostDownloadJobFinished(job)) {
+      throw CtlFailure.conflict('任务还没结束，先 dl cancel（当前：${job.lifecycle}）');
+    }
+    final DownloadDeleteOutcome reply = await mapCtlHostErrors(
+      _target,
+      () => _client.delete(_target, id, deleteFiles: supported ? wanted : null),
+    );
+    // host 删了任务但有文件被占用没删掉（BUG-5864）：原样转述它的回包。
+    if (reply.undeletedFiles.isNotEmpty) return reply;
+    return (
+      // 老 host：删不删由它决定、这里分不出是哪种 → null，如实说明。
+      deletedFiles: supported ? wanted : null,
+      undeletedFiles: const <String>[],
+      message: supported
+          ? '已删除 host「${_target.label}」上的任务'
+                '${wanted ? '，并删除了已下载文件' : '，已下载文件保留'}'
+          : '已删除 host「${_target.label}」上的任务。这台 host 版本较旧，'
+                '文件去留由它决定：Fushi app 当 host 保留文件，无头 fushi_server 连下载数据一起删除',
     );
   }
-  if (!target.supportsKind(request.discoveryKind)) {
-    throw CtlFailure.rejected(
-      'host「${target.label}」不收这类内容：${request.discoveryKind}',
+
+  /// 远端协议没有暂停态：撤销「取消」= 重试（host 续传）。
+  @override
+  Future<void> reopen(String id) =>
+      mapCtlHostErrors(_target, () => _client.retry(_target, id));
+
+  @override
+  Future<List<String>> discard(String id) async {
+    final HostDownloadJob job = await _job(id);
+    if (!hostDownloadJobFinished(job)) {
+      await mapCtlHostErrors(_target, () => _client.cancel(_target, id));
+    }
+    final bool supported = _target.deleteFilesParam;
+    final DownloadDeleteOutcome outcome = await mapCtlHostErrors(
+      _target,
+      () => _client.delete(_target, id, deleteFiles: supported ? true : null),
     );
+    return outcome.undeletedFiles;
   }
-  final String jobId;
-  try {
-    jobId = await client.addMagnet(
-      target,
-      magnetUri: magnet,
-      title: request.title,
-      mediaKind: request.mediaKind,
-      discoveryKind: request.discoveryKind,
-    );
-  } on HostDownloadException catch (e) {
-    throw CtlFailure.rejected(
-      'host「${target.label}」拒绝了任务：${redactCtlSecrets('$e')}',
-    );
-  }
-  return <String, Object?>{
-    'jobId': jobId,
-    'title': request.title,
-    'device': target.label,
-    'remote': true,
-  };
+
+  @override
+  void release() => _remote.release();
 }
 
 /// `dl targets`：视频任务可投的目标库 + 当前执行设备偏好 + 在线且能代下载的 host。
 Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
   final SyncRepository repo = SyncRepository(appModel.database);
-  final List<FushiClientUrl> paired = await repo.getFushiClientUrls();
-  final List<MediaSourceRow> sources = await appModel
+  final HostIdentityBook<FushiClientUrl> paired = await repo
+      .getHostIdentityBook();
+  final List<MediaSourceRow> sources = await appModel.downloadCenter
       .getManagedVideoDownloadSources();
-  final int? preferred = appModel.prefsRepo.videoDownloadTargetSourceId;
   final int? defaultId =
-      preferred != null && sources.any((MediaSourceRow s) => s.id == preferred)
-      ? preferred
-      : sources.firstOrNull?.id;
+      (await appModel.downloadCenter.defaultVideoDownloadSource())?.id;
   final String executionUrl = appModel.prefsRepo.downloadExecutionHostUrl;
   final InterconnectDownloadClient client = InterconnectDownloadClient(
     repo: repo,
@@ -415,7 +369,7 @@ Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
     client.close();
   }
   return <String, Object?>{
-    'localBackend': appModel.readyVideoDownloadBackend ?? 'none',
+    'localBackend': appModel.downloadCenter.readyVideoDownloadBackend ?? 'none',
     'executionDevice': executionUrl.isEmpty ? 'local' : executionUrl,
     'sources': <Map<String, Object?>>[
       for (final MediaSourceRow s in sources)

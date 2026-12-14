@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli op ls|describe|call`：操作目录的通用命令（spec §3 第 4 点）。
 ///

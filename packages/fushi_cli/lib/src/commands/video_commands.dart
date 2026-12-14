@@ -1,12 +1,14 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_ops_commands.dart' show videoSettingsOpsCommands;
-import 'video_organize_commands.dart';
-import 'video_player_commands.dart';
-import 'video_subtitle_commands.dart';
-import 'video_subtitle_fetch_commands.dart';
-import 'video_subtitle_fill_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
+    show videoSettingsOpsCommands;
+import 'package:fushi_cli/src/commands/video_discovery_commands.dart';
+import 'package:fushi_cli/src/commands/video_organize_commands.dart';
+import 'package:fushi_cli/src/commands/video_player_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_fetch_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_fill_commands.dart';
 
 /// video 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_video_routes.dart`）：
 /// 视频库刮削（作品列表 / 重刮 / 回答待确认 / 手动候选 / 手动指定身份）、视频发现
@@ -74,30 +76,7 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
         build: _buildIdentify,
         render: _renderIdentify,
       ),
-      CtlCommandSpec(
-        name: 'discover',
-        summary: '在视频发现源里搜作品（结果 id 用于 video resources）',
-        usage: '<关键词...>',
-        configure: _configureDiscover,
-        build: _buildDiscover,
-        render: _renderDiscover,
-      ),
-      CtlCommandSpec(
-        name: 'resources',
-        summary: '为发现到的作品搜下载资源（结果 id 用于 video get）',
-        usage: '<作品结果 id>',
-        configure: _configureResources,
-        build: _buildResources,
-        render: _renderResources,
-      ),
-      CtlCommandSpec(
-        name: 'get',
-        summary: '把一条资源交给下载管线（完成后自动入库，dl get <jobId> 看进度）',
-        usage: '<资源结果 id>',
-        configure: _configureGet,
-        build: _buildGet,
-        render: _renderGet,
-      ),
+      ...videoDiscoveryCommands,
       ...videoOrganizeCommands,
       ...videoPlayerCommands,
       ...videoSubtitleCommands,
@@ -128,8 +107,9 @@ String _workId(CtlCommandContext context) {
 }
 
 String _provider(String? raw) {
-  if (raw == null)
+  if (raw == null) {
     throw const CtlUsageError('缺少 --provider（anidb | mal | tmdb）');
+  }
   final String name = raw.toLowerCase();
   if (!_providers.contains(name)) {
     throw CtlUsageError('不支持的资料源：$raw（anidb | mal | tmdb）');
@@ -545,130 +525,3 @@ String _renderIdentify(Object? data) {
     '${data['workId']} → $who ${data['title'] ?? ''}',
   );
 }
-
-// ── discover / resources / get ───────────────────────────────────────────
-
-void _configureDiscover(ArgParser parser) {
-  parser
-    ..addOption('category', help: 'anime | tv | movie（缺省不限）')
-    ..addOption('page', help: '页码（从 1 开始）');
-}
-
-CtlRequestSpec _buildDiscover(CtlCommandContext context) {
-  final String query = context.joinedRest(0, '关键词');
-  final String? category = context.option('category')?.toLowerCase();
-  if (category != null &&
-      !const <String>['anime', 'tv', 'movie', 'all'].contains(category)) {
-    throw CtlUsageError('--category 只能是 anime | tv | movie：$category');
-  }
-  final int? page = context.intOption('page');
-  if (page != null && page < 1) throw const CtlUsageError('--page 从 1 开始');
-  return CtlRequestSpec.get(
-    '/api/admin/video/discovery/search',
-    query: <String, String>{
-      'q': query,
-      if (category != null) 'category': category,
-      if (page != null) 'page': '$page',
-    },
-  );
-}
-
-String _failures(Object? data) {
-  if (data is! Map || data['failures'] is! List) return '';
-  return <String>[
-    for (final Object? f in data['failures'] as List<Object?>)
-      if (f is Map) '  来源失败 ${f['source']}: ${f['message']}',
-  ].join('\n');
-}
-
-String _withFailures(String table, Object? data) {
-  final String failures = _failures(data);
-  return failures.isEmpty ? table : '$table\n$failures';
-}
-
-String _renderDiscover(Object? data) => _withFailures(
-  renderCtlTable(
-    data,
-    const <(String, String)>[
-      ('id', 'id'),
-      ('标题', 'title'),
-      ('原名', 'originalTitle'),
-      ('年份', 'year'),
-      ('类型', 'kind'),
-      ('资料源', 'provider'),
-    ],
-    listKey: 'works',
-    empty: '没有结果',
-  ),
-  data,
-);
-
-void _configureResources(ArgParser parser) {
-  parser.addOption('query', abbr: 'q', help: '资源搜索词（缺省用作品的首选检索词）');
-}
-
-CtlRequestSpec _buildResources(CtlCommandContext context) => CtlRequestSpec.get(
-  '/api/admin/video/discovery/works/'
-  '${_seg(context.positional(0, '作品结果 id'))}/resources',
-  query: <String, String>{
-    if (context.option('query') case final String q) 'q': q,
-  },
-);
-
-String _renderResources(Object? data) {
-  final String table = renderCtlTable(
-    data,
-    const <(String, String)>[
-      ('id', 'id'),
-      ('标题', 'title'),
-      ('来源', 'provider'),
-      ('大小', 'size'),
-      ('做种', 'seeders'),
-      ('分辨率', 'resolution'),
-    ],
-    listKey: 'resources',
-    empty: '没有资源',
-  );
-  final String head = data is Map
-      ? '${data['title']} · 搜索「${data['query']}」\n'
-      : '';
-  return _withFailures('$head$table', data);
-}
-
-void _configureGet(ArgParser parser) {
-  parser
-    ..addOption('source', help: '落地的受管视频来源 id（缺省用下载设置里的默认来源）')
-    ..addOption(
-      'subtitles',
-      help: '字幕策略：none | bestEffort | required（缺省 bestEffort）',
-    );
-}
-
-CtlRequestSpec _buildGet(CtlCommandContext context) {
-  final String id = context.positional(0, '资源结果 id');
-  final int? source = context.intOption('source');
-  final String? subtitles = context.option('subtitles');
-  if (subtitles != null &&
-      !const <String>[
-        'none',
-        'besteffort',
-        'required',
-      ].contains(subtitles.toLowerCase())) {
-    throw CtlUsageError(
-      '--subtitles 只能是 none | bestEffort | required：$subtitles',
-    );
-  }
-  return CtlRequestSpec.post(
-    '/api/admin/video/discovery/acquire',
-    body: <String, Object?>{
-      'id': id,
-      if (source != null) 'sourceId': source,
-      if (subtitles != null) 'subtitles': subtitles,
-    },
-  );
-}
-
-String _renderGet(Object? data) => data is Map
-    ? '已入队：${data['title']} → ${data['source']}，任务 ${data['jobId']}'
-          '（fushi_cli dl get ${data['jobId']} 查看进度）'
-    : '完成';

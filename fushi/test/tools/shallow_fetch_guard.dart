@@ -1,3 +1,5 @@
+// tests-for-changes: **
+// tests-for-changes: fushi/**
 // 守卫：仓库里的脚本不得把一个完整克隆变成浅克隆。
 //
 // 背景（真实事故，2026-11-28）：packages/fushi_lints/tool/ci_gate.sh 为了在 CI 的
@@ -399,12 +401,34 @@ final List<Reviewed> reviewedLines = <Reviewed>[
     },
   ),
   ...reviewedIn(
+    'fushi/tool/dist_test/worker_shim.sh',
+    ReviewedKind.newDirectory,
+    r'do_update 的 git clone --bare 进 $repo（"$tmp/repo"）：$tmp 在 do_update 里只赋值一次、取自 '
+        r'mktemp -d "$u/fetch.XXXXXX"（worker 账户的 ~/.fushi-worker/update 下新建），trap 退出即删；'
+        '只取官方 develop 尖端的树与清单里几份 worker 文件，不碰任何已有仓库',
+    <String, int>{
+      r'safe_git clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
+          1,
+    },
+  ),
+  ...reviewedIn(
     'fushi/tool/patched_pub.dart',
     ReviewedKind.ownRepository,
     'gitTree() 取补丁包上游提交：先 `git init --bare` 一个工具自建的临时仓库（OwnedTemp，'
         '<store>/.tmp/<包>-git-<pid>-<时间>），这一行的 fetch 带 --git-dir 指向它，只取那一个提交，'
         '用完整个目录删掉；不碰开发者的 .git',
     <String, int>{r"'-¦-depth',": 1},
+  ),
+  ...reviewedIn(
+    'fushi/tool/sched/sched_worker_scripts.dart',
+    ReviewedKind.newDirectory,
+    r'schedFetchOfficialScripts：git clone --bare 进 repo（${tmp.path}/repo），tmp 是同一函数里 '
+        'tempParent.createTempSync 新建、finally 删掉的目录；clone 与这个参数同在这一行（dart format off）；'
+        '与 worker_shim.sh do_update 同一取法（只要官方 develop 尖端的几份 worker 文件）',
+    <String, int>{
+      r"'clone', '--quiet', '--bare', '-¦-depth', '1', '--filter=blob:none',":
+          1,
+    },
   ),
   ...reviewedIn(
     'native/fushi_anki_sync/build.ps1',
@@ -625,7 +649,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 53;
+const int reviewedTotal = 55;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =

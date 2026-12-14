@@ -13,7 +13,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -76,11 +75,7 @@ IconData? srsReviewGestureActionIcon(SrsReviewGestureAction a) => switch (a) {
   final ColorScheme cs = Theme.of(context).colorScheme;
   final int? rating = action.rating;
   if (rating != null) {
-    return srsRatingColors(
-      SrsRatingTone.values[rating - 1],
-      cs,
-      apple: isGlassDesign(context),
-    );
+    return srsRatingColors(context, SrsRatingTone.values[rating - 1]);
   }
   if (action == SrsReviewGestureAction.none) {
     return (

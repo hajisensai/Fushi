@@ -7,6 +7,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart'
     show pickPairedGameResources;
 
 import '../helpers/source_guard.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   late Directory tempDirectory;
@@ -404,9 +405,5 @@ String _fileBaseName(String path) {
 }
 
 Future<void> _waitUntil(bool Function() predicate) async {
-  for (int i = 0; i < 100; i++) {
-    if (predicate()) return;
-    await Future<void>.delayed(Duration.zero);
-  }
-  fail('condition did not become true');
+  await untilReal(predicate, what: '声音转储索引条件', interval: Duration.zero);
 }

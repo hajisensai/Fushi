@@ -18,6 +18,7 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart'
     show SrsPageWindowLink;
 
@@ -72,7 +73,8 @@ class SrsDefsScrollWindow extends StatefulWidget {
   State<SrsDefsScrollWindow> createState() => _SrsDefsScrollWindowState();
 }
 
-class _SrsDefsScrollWindowState extends State<SrsDefsScrollWindow> {
+class _SrsDefsScrollWindowState extends State<SrsDefsScrollWindow>
+    with StateResourceScope<SrsDefsScrollWindow> {
   /// 平台视图当前摆放的窗口起点（内容坐标）。
   double _top = 0;
 
@@ -84,7 +86,7 @@ class _SrsDefsScrollWindowState extends State<SrsDefsScrollWindow> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_reposition);
+    listenTo(widget.controller, _reposition, slot: #controller);
     _schedule();
   }
 
@@ -92,8 +94,7 @@ class _SrsDefsScrollWindowState extends State<SrsDefsScrollWindow> {
   void didUpdateWidget(SrsDefsScrollWindow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_reposition);
-      widget.controller.addListener(_reposition);
+      listenTo(widget.controller, _reposition, slot: #controller);
     }
     final bool wasWindowed = oldWidget.contentHeight > oldWidget.maxFrameHeight;
     if (wasWindowed && !_windowed) {
@@ -107,14 +108,13 @@ class _SrsDefsScrollWindowState extends State<SrsDefsScrollWindow> {
 
   @override
   void dispose() {
-    widget.controller.removeListener(_reposition);
     if (widget.link.top != null) unawaited(widget.link.apply(null));
     super.dispose();
   }
 
   /// 布局完成后再量自己在外层滚动里的位置。
   void _schedule() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _reposition();
     });
   }

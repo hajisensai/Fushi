@@ -193,7 +193,7 @@ extension _VideoCompanion on _HomeVideoPageState {
   }
 
   VideoBookRow? _companionVideo(String uid) {
-    for (final VideoBookRow b in _videosCache ?? const <VideoBookRow>[]) {
+    for (final VideoBookRow b in _libraryRows ?? const <VideoBookRow>[]) {
       if (b.bookUid == uid) return b;
     }
     return null;
@@ -212,7 +212,7 @@ extension _VideoCompanion on _HomeVideoPageState {
           )
         : _bookPositionFraction(book);
     final bool started = fraction != null && fraction > 0;
-    final String? cover = book.coverPath;
+    final String? cover = rootRegistry.tryResolveNullable(book.coverPath);
     return CompanionLibraryItem(
       ref: CompanionLibraryRef.video(book.bookUid),
       kind: CompanionLibraryItemKind.video,

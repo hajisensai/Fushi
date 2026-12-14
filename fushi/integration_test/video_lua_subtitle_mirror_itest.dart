@@ -42,7 +42,8 @@ import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
 import 'package:fushi/src/storage/app_paths.dart' show AppPaths;
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
 import 'package:fushi_engine/media/video/video_library_import.dart'
@@ -205,11 +206,13 @@ void main() {
 
       final String bookUid = singleVideoBookUid(videoPath);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value(bookUid),
           title: const Value('Lua Mirror Test'),
-          videoPath: Value(File(videoPath).absolute.path),
+          videoPath: Value(
+            rootRegistry.toStored(File(videoPath).absolute.path),
+          ),
         ),
       );
 
@@ -326,7 +329,7 @@ void main() {
       // ── 1) 装着脚本：打开页面，等镜像轨挂上 ──────────────────────────────────
       // 暂停 OCR（2026-10-13 起默认对所有视频识别暂停帧）与本测试无关：脚本一停，
       // 隔离根里首次识别就弹 Lens 上传同意框，压在视频页上吞掉后面的返回。
-      await appModel.setVideoPauseOcrScope(VideoPauseOcrScope.off);
+      await appModel.prefsRepo.setVideoPauseOcrScope(VideoPauseOcrScope.off);
       final VideoPlayerController c = await openPage();
       await c.pause();
       await c.seekMs(0);

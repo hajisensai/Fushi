@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_background.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart';
@@ -26,6 +27,21 @@ List<String> _list(Directory d, {Set<String>? seen}) =>
     listDiscMusicVideoStreams(d, seen: seen, minBytes: _min, maxBytes: _max);
 
 void main() {
+  group('musicMvBackdropRunsIn', () {
+    // BUG：桌面端切到别的窗口时引擎报 inactive（窗口仍可见、只是没焦点），MV 背景
+    // 曾按「非 resumed 即后台」停掉、回落成模糊封面。
+    test('窗口看得见就放：resumed 与 inactive（桌面失焦 / 移动端系统浮层）', () {
+      expect(musicMvBackdropRunsIn(AppLifecycleState.resumed), isTrue);
+      expect(musicMvBackdropRunsIn(AppLifecycleState.inactive), isTrue);
+    });
+
+    test('看不见才停：hidden（最小化 / 进后台）、paused、detached', () {
+      expect(musicMvBackdropRunsIn(AppLifecycleState.hidden), isFalse);
+      expect(musicMvBackdropRunsIn(AppLifecycleState.paused), isFalse);
+      expect(musicMvBackdropRunsIn(AppLifecycleState.detached), isFalse);
+    });
+  });
+
   group('planMusicMvBackdropSync', () {
     test('对齐时可见、跟着音频放，不 seek', () {
       final MusicMvBackdropSyncPlan plan = planMusicMvBackdropSync(

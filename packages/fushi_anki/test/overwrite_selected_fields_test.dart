@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 反馈 nWWjBp3Clo：覆写已有卡时只改用户勾选的字段（按笔记类型记住）。
 ///
@@ -264,7 +265,7 @@ void main() {
   });
 
   group('AnkiDroid 只覆写勾选的字段', () {
-    const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+    const MethodChannel channel = FushiChannels.anki;
 
     test('只点名勾选的字段 + clearUnspecified:false，native 保留其余字段', () async {
       final List<MethodCall> calls = <MethodCall>[];

@@ -1,9 +1,12 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
@@ -15,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/music_ctl_fakes.dart';
+import '../../helpers/source_corpus.dart';
 
 /// BUG-5504（反馈 qGNRXaXNEv / EMjx7gJftH）：只有内嵌封面、没有目录封面的本地曲目，
 /// 曲目行有图，播放页 / 迷你播放条 / 队列却是占位音符——播放项只带目录封面。
@@ -25,7 +29,7 @@ MusicTrackRow _track(
   bool hasEmbeddedCover = false,
 }) => MusicTrackRow(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'Title $uid',
   albumUid: albumUid,
   isLossless: true,
@@ -39,7 +43,7 @@ MusicAlbumRow _album(String uid, {String? coverPath, String? coverTrackUid}) =>
     MusicAlbumRow(
       albumUid: uid,
       title: 'Album $uid',
-      coverPath: coverPath,
+      coverPath: rootRegistry.toStoredNullable(coverPath),
       coverTrackUid: coverTrackUid,
       addedAt: 1,
       updatedAt: 1,
@@ -111,7 +115,8 @@ void main() {
           tracks[1],
           album: album,
           pathByUid: <String, String>{
-            for (final MusicTrackRow t in tracks) t.trackUid: t.path,
+            for (final MusicTrackRow t in tracks)
+              t.trackUid: rootRegistry.resolve(t.path),
           },
         ).embeddedFromPath,
         item.embeddedCoverPath,
@@ -153,8 +158,7 @@ void main() {
       player = FakeMusicPlayer();
       routes = buildMusicCtlRoutesFor(
         database: () => db,
-        musicEnabled: () => true,
-        isReadonly: () => false,
+        gates: OpGates.fake(),
         player: () => player,
         scraper: () => FakeMusicScraper(db).port,
         removeSource: (FushiDatabase d, int id) async {},
@@ -182,7 +186,7 @@ void main() {
           (CtlRoute r) =>
               r.method == 'POST' && r.pattern == '$kMusicCtlRoot/player/play',
         )
-        .handler(
+        .invoke(
           CtlCall(
             method: 'POST',
             path: '$kMusicCtlRoot/player/play',
@@ -251,13 +255,10 @@ void main() {
       'lib/src/media/music/music_history.dart',
     };
     final List<String> missing = <String>[];
-    for (final FileSystemEntity f in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (f is! File || !f.path.endsWith('.dart')) continue;
-      final String path = f.path.replaceAll(r'\', '/');
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final String path = f.path;
       if (exempt.contains(path)) continue;
-      final String src = f.readAsStringSync();
+      final String src = f.text;
       int from = 0;
       while (true) {
         final int at = src.indexOf('musicPlayItemOf(', from);

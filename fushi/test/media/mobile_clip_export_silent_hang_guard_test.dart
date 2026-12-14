@@ -32,7 +32,7 @@ void main() {
     });
 
     test('防重入门必须给用户反馈，不得是裸 return', () {
-      final int gate = audiobookPart.indexOf('if (_audiobookClipExporting) {');
+      final int gate = audiobookPart.indexOf('if (_audiobook.clipExporting) {');
       expect(
         gate,
         greaterThan(-1),
@@ -48,20 +48,20 @@ void main() {
 
     test('防重入标志与 try/finally 同域：置位后不得再有可抛语句落在 try 之外', () {
       final int setFlag = audiobookPart.indexOf(
-        '_audiobookClipExporting = true;',
+        '_audiobook.beginClipExport();',
       );
       expect(setFlag, greaterThan(-1));
       final int tryStart = audiobookPart.indexOf('try {', setFlag);
       expect(tryStart, greaterThan(setFlag));
 
       // 置位与 try 之间只允许不可能抛的局部声明。这三个读取（主题色 / 设置 /
-      // Overlay）必须在 try **内**——它们曾在外面，抛出后因调用点是 unawaited
+      // 振假名模式）必须在 try **内**——它们曾在外面，抛出后因调用点是 unawaited
       // 而无人接管，标志永久为真。
       //
       // 匹配**带类型的完整声明**而不是裸符号名：源码注释里会引用这些符号，裸名
       // 匹配会命中解释性注释而不是真正的语句。
       for (final String risky in <String>[
-        'final OverlayState? overlay = Overlay.maybeOf(context);',
+        'final AudiobookClipFurigana furigana = audiobookClipFuriganaFor(',
         'final ReaderThemeColors themeColors = _readerThemeColors;',
         'msg: t.audiobook_export_clip_in_progress,',
       ]) {
@@ -92,7 +92,7 @@ void main() {
       );
       for (final String caller in <String>[
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
-        'lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+        'lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
       ]) {
         final String source = libFile(caller);
         expect(
@@ -140,7 +140,7 @@ void main() {
       final int unmounted = clipExportPart.indexOf('if (!mounted) {\n      //');
       expect(unmounted, greaterThan(-1), reason: '导出返回后的 !mounted 分支必须带说明性块体');
       final int nextBranch = clipExportPart.indexOf(
-        'if (generation != _clipExportGeneration',
+        'if (!generation.isCurrent',
         unmounted,
       );
       expect(nextBranch, greaterThan(unmounted));

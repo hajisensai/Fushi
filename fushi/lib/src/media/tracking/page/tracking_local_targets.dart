@@ -1,7 +1,7 @@
 /// The local side of a manual tracking link: which local items can be linked,
 /// with which kind and progress unit by default, and the search text a link
 /// dialog starts with. Shared by the Tracking page's link dialog and the
-/// control channel (`ctl_settings_body_tracking.dart`).
+/// control channel (`ops/settings_flow_ops_media_tracking.dart`).
 library;
 
 import 'package:fushi/src/media/tracking/page/tracking_row_facts.dart';
@@ -177,7 +177,8 @@ Future<List<MediaTrackingLocalTarget>> loadMediaTrackingLocalTargets(
       .map((MediaCollectionItemRow row) => row.collectionId)
       .toSet();
   final Map<String, String> videoPathByUid = <String, String>{
-    for (final VideoBookRow video in videos) video.bookUid: video.videoPath,
+    for (final VideoBookRow video in videos)
+      video.bookUid: rootRegistry.localPathOrEmpty(video.videoPath),
   };
   // 分栏与合集详情页同一入口（手动分栏 / 手动季集指定优先）。
   final Map<String, String> sectionKeys =

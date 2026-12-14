@@ -72,7 +72,8 @@ def prepareMihonSourceApi = tasks.register("prepareMihonSourceApi") {
 // the ABI (`Video` with and without `memo`, hoster API, `SEpisode.fillermark`,
 // combined `getAnimeEpisodeUpdate`, ...) plus the shared host loader
 // `animesource/host/AnimeVideoLoader.kt` and the `torrentutils` helper that
-// extensions link against. It is a plain copy of files already in the
+// extensions link against, and the host preference-snapshot rule
+// `mextensionserver/impl/HostPreferenceSnapshot.kt`. It is a plain copy of files already in the
 // repository: no download, no hash. The one file not shared is the lib-17
 // `animesource/model/HttpServer.kt`: the sidecar's extends NanoHTTPD, which
 // the app does not ship, so the app compiles its own (same FQCN) from
@@ -107,6 +108,14 @@ def prepareAniyomiSourceApi = tasks.register("prepareAniyomiSourceApi", Sync) {
     }
     from(new File(aniyomiSourceRoot, "eu/kanade/tachiyomi/util/lang")) {
         into "eu/kanade/tachiyomi/util/lang"
+    }
+    // 源偏好快照的台账规则（「Drift 变了才写」，BUG-3520 / 第 3 批 M2a）：桌面 sidecar 与
+    // Android 原生宿主（MihonPreferenceBridge）共用这一份，改语义只改这一个文件。
+    // 源只给这一个文件，不给 impl 目录再 include：子 spec 的 include 会与下面父 spec 的
+    // `**/*.kt` 取并集，整个 impl 目录（依赖 NanoHTTPD / jackson / 日志库的 sidecar 代码）
+    // 都会被抄进来，app 编译失败。
+    from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostPreferenceSnapshot.kt")) {
+        into "mextensionserver/impl"
     }
     include "**/*.kt", "**/*.java"
     into aniyomiSourceOutput
@@ -553,11 +562,21 @@ def ensureFushiAndroidNative = tasks.register("ensureFushiAndroidNative") {
             '-Android', '-Abis', abis.join(','))
         pb.redirectErrorStream(true)
         Process p = pb.start()
-        p.inputStream.eachLine('UTF-8') { String line -> logger.lifecycle(line) }
+        // `flutter build apk` 不显示 Gradle 的 lifecycle 日志，脚本说出的失败原因（缺哪个工具、
+        // 哪个 crate 编不过）只在 -v 下看得见。失败时把最后一段输出放进异常消息，原因随报错一起出来，
+        // 不再只剩一句笼统的「要 Rust + cargo-ndk + NDK」（BUG-5932）。
+        final int tailLines = 40
+        ArrayDeque<String> tail = new ArrayDeque<String>(tailLines)
+        p.inputStream.eachLine('UTF-8') { String line ->
+            logger.lifecycle(line)
+            if (tail.size() == tailLines) tail.removeFirst()
+            tail.addLast(line)
+        }
         if (p.waitFor() != 0) {
             throw new GradleException(
                 "tool/native_libs.ps1 -Android failed (exit ${p.exitValue()}); the Android native libraries " +
-                "could not be prepared (needs Rust + cargo-ndk + the NDK; see docs/agent/build.md).")
+                "could not be prepared (see docs/agent/build.md). Last ${tail.size()} lines of its output:\n" +
+                tail.join('\n'))
         }
     }
 }

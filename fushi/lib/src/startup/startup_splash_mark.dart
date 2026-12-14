@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 
 /// 启动品牌标的前景图：与 Android 12+ 系统启动画面
@@ -37,8 +39,8 @@ class DelayedReveal extends StatefulWidget {
   State<DelayedReveal> createState() => _DelayedRevealState();
 }
 
-class _DelayedRevealState extends State<DelayedReveal> {
-  Timer? _timer;
+class _DelayedRevealState extends State<DelayedReveal>
+    with StateResourceScope<DelayedReveal> {
   bool _revealed = false;
 
   @override
@@ -47,16 +49,12 @@ class _DelayedRevealState extends State<DelayedReveal> {
     if (widget.delay <= Duration.zero) {
       _revealed = true;
     } else {
-      _timer = Timer(widget.delay, () {
-        if (mounted) setState(() => _revealed = true);
-      });
+      ownTimer(
+        Timer(widget.delay, () {
+          if (mounted) setState(() => _revealed = true);
+        }),
+      );
     }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
   }
 
   @override
@@ -64,7 +62,7 @@ class _DelayedRevealState extends State<DelayedReveal> {
     if (!_revealed) return const SizedBox.shrink();
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
-      duration: widget.fadeDuration,
+      duration: fushiMotionDuration(context, widget.fadeDuration),
       curve: Curves.easeOut,
       builder: (BuildContext context, double opacity, Widget? child) =>
           Opacity(opacity: opacity, child: child),
@@ -118,7 +116,10 @@ class StartupSplashMark extends StatelessWidget {
                           if (wasSynchronouslyLoaded) return child;
                           return AnimatedOpacity(
                             opacity: frame == null ? 0 : 1,
-                            duration: const Duration(milliseconds: 150),
+                            duration: fushiMotionDuration(
+                              context,
+                              Durations.short3,
+                            ),
                             child: child,
                           );
                         },

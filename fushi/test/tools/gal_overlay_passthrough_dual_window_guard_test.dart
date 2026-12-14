@@ -583,6 +583,33 @@ void main() {
         ).readAsStringSync(),
         executorRegisterCall: 'GalHookTextOverlayChannel.setEventHandlers(',
       );
+      // OCR 游戏模式（拍板台 wkU3PmrlF0）：同一个 hook 浮窗切过去，hook 键原序不变，
+      // 「跟随」后插两颗 OCR 键（都由 Dart 执行）。
+      checkTable(
+        countName: 'kGalOcrSlotCount',
+        tableName: 'kGalOcrSlotActions',
+        expected: const <String>[
+          'replayVoice',
+          'recaptureVoice',
+          'speakLine',
+          'toggleAutoSpeak',
+          'toggleFollow',
+          'toggleOcrPause',
+          'adjustOcrRegion',
+          'togglePassThrough',
+          'toggleTransparency',
+          'lock',
+          'openWorkbench',
+          'copyLine',
+          'topmost',
+          'close',
+        ],
+        dartConsumer: dartChannel,
+        dartExecutor: File(
+          'lib/src/lookup/gal_hook_text_overlay_controller.dart',
+        ).readAsStringSync(),
+        executorRegisterCall: 'GalHookTextOverlayChannel.setEventHandlers(',
+      );
       checkTable(
         countName: 'kAudiobookSlotCount',
         tableName: 'kAudiobookSlotActions',

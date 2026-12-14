@@ -7,7 +7,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/drag_drop/reader_shelf_drop_router.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
-import 'package:fushi/src/media/import/import_carrier.dart'
+import 'package:fushi_engine/media/import/import_carrier.dart'
     show kMangaCarrierFileExtensions;
 import 'package:fushi/src/media/import/import_page_layout.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
@@ -24,10 +24,10 @@ import 'package:fushi/src/pages/implementations/media_sources_view.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 漫画库「导入」视图（导入稿 v2「1. 漫画」）：引导首块 + 三种方式块（导入漫画 →
 /// 导入文件夹 → 网络共享）+ 常驻来源色块。
@@ -155,7 +155,7 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
             icon: FushiIcons.folderOpen,
             label: t.media_import_inbox,
             description: importInboxHintText(
-              folder: ImportInbox.folderNameFor('manga') ?? '',
+              folder: ImportInbox.folderNameFor(SourceLibraryKind.manga) ?? '',
             ),
             destination: ImportDestination.dialog,
             enabled: _localSourcesKey.currentState?.isBusy != true,
@@ -166,7 +166,7 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
           kind: ImportMethodKind.network,
           icon: FushiIcons.cloud,
           label: t.media_source_add_network,
-          description: importNetworkTransportsSummary('manga'),
+          description: importNetworkTransportsSummary(SourceLibraryKind.manga),
           destination: ImportDestination.source,
           onTap: _addNetworkSource,
         ),
@@ -210,7 +210,11 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
       kind: DesktopContentKind.readerShelf,
       child: Column(
         children: <Widget>[
-          if (!isGlassDesign(context)) _buildHeader(),
+          // 自绘页头只在 M3E；Apple 走标准导航栏。
+          FushiSkinSwitch(
+            apple: (BuildContext _) => const SizedBox.shrink(),
+            material: (BuildContext _) => _buildHeader(),
+          ),
           Expanded(
             child: ImportPageLayout(
               spec: spec,
@@ -219,7 +223,7 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
               addSourceEnabled: _localSourcesKey.currentState?.isBusy != true,
               sources: MediaSourcesView(
                 key: _localSourcesKey,
-                mediaKind: 'manga',
+                kind: SourceLibraryKind.manga,
                 presentation: MediaSourcesPresentation.blocks,
                 entranceIndexOffset: spec.sourceEntranceIndex,
                 onBrowseInterconnect: _browseInterconnect,

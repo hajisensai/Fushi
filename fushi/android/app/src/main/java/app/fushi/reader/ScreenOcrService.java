@@ -1212,10 +1212,21 @@ public class ScreenOcrService extends Service {
         lookupDeath = null;
     }
 
+    /**
+     * 拆选取层。主线程。
+     *
+     * <p>用 removeViewImmediate 而不是 removeView：后者只是给 ViewRootImpl 排一条 MSG_DIE，
+     * 排在它前面的重绘（点按 / 抬起时 invalidate 出来的那一帧）仍会走
+     * {@link SelectionView#onDraw} 去画定格帧。定格帧随后由 {@link #releaseFrame} 回收，
+     * 两者一交错就是 libhwui「cannot access an invalid/free'd bitmap」SIGABRT（反馈
+     * v0de7i39_3 / J3eTuO_fTi / IeECC-5k_S / fugnhirKuO）。立即摘除时 View 当场
+     * detach，之后不会再有 onDraw；正处在遍历中（极少见）时系统退回排 MSG_DIE，
+     * 由 releaseFrame 把回收排到主线程队尾兜住。
+     */
     private void removeSelectionView() {
         if (selectionView != null) {
             try {
-                windowManager.removeView(selectionView);
+                windowManager.removeViewImmediate(selectionView);
             } catch (RuntimeException e) {
                 Log.w(TAG, "selection overlay removal failed", e);
             }
@@ -1224,16 +1235,27 @@ public class ScreenOcrService extends Service {
         selectionParams = null;
     }
 
+    /**
+     * 放掉定格帧。主线程，且必须在 {@link #removeSelectionView} 之后调。
+     *
+     * <p>定格帧同时被两方用着：选取层在主线程画它，卡图写盘在 cardWriter 上读它。回收
+     * 要等两方都放手——先排在写盘之后（同一条单线程队列），写完再转回主线程回收。
+     * 回收一律在主线程做：onDraw 的 isRecycled 检查与回收同线程，才不是 TOCTOU；
+     * 而且这条主线程消息排在拆选取层（含退回的 MSG_DIE）之后，View 已 detach、
+     * 不会再画（反馈 v0de7i39_3 等：此前在 cardWriter 线程直接 recycle，主线程
+     * 排队中的重绘画到已回收位图，SIGABRT）。
+     */
     private void releaseFrame() {
         cardFrameFile = null;
         final Bitmap frame = frozenFrame;
         frozenFrame = null;
         if (frame == null) return;
-        // 卡图可能还在写：排在写盘之后回收（同一条单线程队列）。
+        final Runnable recycleOnMain = () -> mainHandler.post(frame::recycle);
         try {
-            cardWriter.execute(frame::recycle);
+            cardWriter.execute(recycleOnMain);
         } catch (RejectedExecutionException e) {
-            frame.recycle();
+            // 写盘队列已停（服务销毁后）：没有在写的了，直接排主线程。
+            recycleOnMain.run();
         }
     }
 
@@ -1329,6 +1351,8 @@ public class ScreenOcrService extends Service {
         protected void onDraw(@NonNull Canvas canvas) {
             super.onDraw(canvas);
             getLocationOnScreen(origin);
+            // 定格帧只在主线程、且本 View 摘除之后回收（releaseFrame），这里的检查与回收
+            // 同线程，不是 TOCTOU；留着只防回归。
             if (frame != null && !frame.isRecycled()) {
                 canvas.drawBitmap(frame, -origin[0], -origin[1], framePaint);
             }

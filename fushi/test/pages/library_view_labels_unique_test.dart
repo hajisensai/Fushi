@@ -1,10 +1,12 @@
-import 'dart:convert';
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, PrefixedIdentifier, SimpleIdentifier;
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-1710 的根因守卫：**同一个 tab 栏里不得出现两个字面相同的标签**。
 ///
@@ -20,80 +22,52 @@ import '../helpers/source_guard.dart';
 ///
 /// 扫描面是 `lib/` 全树（`listSync(recursive: true)`），新库页壳自动落进来，不用
 /// 维护清单。
-List<File> _dartFiles(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File file) => file.path.endsWith('.dart'))
-    .toList(growable: false);
-
-/// `MediaLibraryViewSpec(` 的**使用点**（构造器声明是 `MediaLibraryViewSpec({`，
-/// 后面跟的是 `required this.kind`，不是 `kind:`）。
-final RegExp _specUse = RegExp(r'MediaLibraryViewSpec\(\s*kind:');
-
-/// 使用点总数（含构造器声明），用来反证上面的正则没漏掉某个 spec。
-final RegExp _specAny = RegExp(r'MediaLibraryViewSpec\(');
-
-final RegExp _label = RegExp(r'label:\s*([^,\n]+),');
-
 /// 只接受 `t.<key>` 形式的标签：拼接出来的字符串没法在源码层面比对，
 /// 也就等于给这条守卫开了个后门。
-final RegExp _tKey = RegExp(r'^t\.([A-Za-z0-9_]+)$');
+String? _tKey(Expression label) => switch (label) {
+  PrefixedIdentifier(prefix: SimpleIdentifier(name: 't'), :final identifier) =>
+    identifier.name,
+  _ => null,
+};
 
-Map<String, String> _translations(String file) {
-  final Map<String, Object?> json =
-      jsonDecode(File(p.join('lib', 'i18n', file)).readAsStringSync())
-          as Map<String, Object?>;
-  return json.map(
-    (String key, Object? value) => MapEntry<String, String>(key, '$value'),
-  );
-}
+Map<String, String> _translations(String locale) => appI18nTable(locale);
 
 /// 扫全树，返回「源文件 -> 该文件声明的视图标签 i18n key（按声明顺序）」。
 ///
 /// 内含 `expect`，必须在测试体里调用（每个用例各扫一遍，几百个文件毫秒级）。
 Map<String, List<String>> _collectLabels() {
   final Map<String, List<String>> labelsByFile = <String, List<String>>{};
-  for (final File file in _dartFiles('lib')) {
-    // 掩注释：本仓真实抓到过「把断言字面量塞进注释骗绿」，反过来说明注释里的
-    // `MediaLibraryViewSpec(` 也会把这条守卫打成假红。
-    final String source = maskComments(file.readAsStringSync());
+  // 生成文件不会声明 MediaLibraryViewSpec，不收。
+  for (final SourceFile file in dartSourcesUnder('lib')) {
+    final String source = file.text;
     if (!source.contains('MediaLibraryViewSpec(')) continue;
-    // 构造器声明所在的文件（`media_library_shell.dart`）没有使用点，跳过。
-    final int uses = _specUse.allMatches(source).length;
-    if (uses == 0) continue;
-    final int total = _specAny.allMatches(source).length;
-    expect(
-      uses,
-      total,
-      reason:
-          '${file.path}：有 ${total - uses} 个 MediaLibraryViewSpec 没被本守卫的'
-          '正则认出来（`kind:` 不再是第一个具名参数？），标签会漏检',
+    // 按语法树认 `MediaLibraryViewSpec(...)` 调用（构造器声明不是调用；注释里的
+    // 示例不是 AST 节点，不会打成假红），取各自的 `label:` 实参。
+    final List<Expression> specs = callsNamed(
+      DartSource(source).unit,
+      'MediaLibraryViewSpec',
     );
+    if (specs.isEmpty) continue;
     final List<String> keys = <String>[];
-    for (final RegExpMatch use in _specUse.allMatches(source)) {
-      // 一个 spec 的三个具名参数挨在一起，往后取一小段足够覆盖 label。
-      final int end = (use.start + 600).clamp(0, source.length);
-      final RegExpMatch? label = _label.firstMatch(
-        source.substring(use.start, end),
-      );
+    for (final Expression spec in specs) {
+      final Expression? label = namedArgumentOf(spec, 'label');
       expect(
         label,
         isNotNull,
         reason: '${file.path}：MediaLibraryViewSpec 必须显式给 label',
       );
-      final String expression = label!.group(1)!.trim();
-      final RegExpMatch? key = _tKey.firstMatch(expression);
+      final String? key = _tKey(label!);
       expect(
         key,
         isNotNull,
         reason:
             '${file.path}：tab 标签必须是 `t.<key>` 直引用（拿到的是 '
-            '`$expression`）。拼接出来的标签没法在源码层面比对重复，'
+            '`${label.toSource()}`）。拼接出来的标签没法在源码层面比对重复，'
             '等于给这条守卫开后门',
       );
-      keys.add(key!.group(1)!);
+      keys.add(key!);
     }
-    labelsByFile[file.path.replaceAll(r'\', '/')] = keys;
+    labelsByFile[file.path] = keys;
   }
   return labelsByFile;
 }
@@ -135,9 +109,9 @@ void main() {
       }
     });
 
-    for (final String locale in <String>['strings', 'strings_zh-CN']) {
+    for (final String locale in <String>['en', 'zh-CN']) {
       test('同一栏内的 $locale 文案不重复（BUG-1710 的直接判据）', () {
-        final Map<String, String> table = _translations('$locale.i18n.json');
+        final Map<String, String> table = _translations(locale);
         for (final MapEntry<String, List<String>> entry
             in _collectLabels().entries) {
           final Map<String, String> seen = <String, String>{};

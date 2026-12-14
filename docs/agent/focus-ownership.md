@@ -8,7 +8,7 @@
 
 | 层 | 真相源 | 状态 |
 |---|---|---|
-| 绑定：哪个键触发哪个动作 | `lib/src/shortcuts/`（`ShortcutRegistry.resolveKeyboard` / `resolveGamepad` / `resolveMouse`、`InputBinding`、`WheelBinding`、`ShortcutScope`） | 早已统一。视频页、阅读器页全量接入 |
+| 绑定：哪个键触发哪个动作 | `lib/src/shortcuts/`（分派计划 `ShortcutSurface.layers`；`FushiShortcutRegistry.resolve(surface, input)` / `triggers` / `findConflict`、`InputBinding`、`WheelBinding`、`ShortcutScope`） | 早已统一。视频页、阅读器页全量接入 |
 | 所有权：此刻谁持有键盘焦点 | `lib/src/focus/page_focus_ownership.dart`（`PageFocusOwnership`） | 2026-07 统一（PR #480） |
 
 **丢键和丢鼠标是同一个机制的两个表现**：原生 WebView2 / media_kit surface 在任一指针手势后捕获 OS 焦点，Flutter 的 `FocusNode` 静默变孤儿，此后键盘和指针一起失联。所以先查所有权，别一上来翻 registry 绑定。
@@ -21,9 +21,17 @@
 - `reclaimAfterFrame(cause)` — 需要等新宿主 build / reparent 时（进出全屏）。**它内部会 `ensureVisualUpdate()`**，因为 `addPostFrameCallback` 本身不调度帧——树静止（视频暂停）时裸用它，回调永不触发（BUG-1168）
 - `guardOverlay(() => showDialog(...))` — 包裹一切会夺焦的覆盖层。`try/finally` 覆盖正常返回 / 抛异常 / 被 pop 三条路径
 
-守卫 `fushi/test/focus/media_page_focus_ownership_guard_test.dart` 禁止媒体页出现**任何形式**的 `requestFocus`（按裸 token 扫、按文件放行——`FocusScope.of(context).requestFocus(node)` 和经局部变量中转同样拦得住）。**别为了省事绕过它**：统一之前视频页 29 处、阅读器页 28 处补丁各带一套略有出入的门控，新增一个覆盖层就漏一处归还（BUG-1167 即此），这是回不去的老路。
+`reclaim` 判据放行后**同时恢复两层焦点**：Flutter 节点 `requestFocus`，再经 `lib/src/focus/native_surface_focus_arbiter.dart`（`NativeSurfaceFocusArbiter.reclaimViewFocus`）请求 OS 视图焦点（`requestViewFocusChange`）。原生表面抢走的是 OS 焦点，只挪 Flutter 节点时引擎不会 `SetFocus(FlutterView)`（BUG-3704）。仲裁只在主窗拥有 OS 焦点时请求（与 `main_window_focus_gate.dart` 同一判据，BUG-1619）。页面不再各写一份 `requestViewFocusChange`。
 
-唯一豁免：整个 `reader_fushi/caret.part.dart`——popup header ↔ 正文之间的焦点来回是**页面内部**焦点转移（两个都归 Flutter 的节点之间搬运），不是「从原生控件手里夺回」。
+守卫 `fushi/test/focus/native_surface_focus_guard_test.dart`：
+
+- `requestViewFocusChange` 只许出现在仲裁文件里；
+- 构造 `PageFocusOwnership` 的页面（连同 part 文件，自动推导）不得出现**任何形式**的 `requestFocus`（按裸 token 扫、按文件放行——`FocusScope.of(context).requestFocus(node)` 和经局部变量中转同样拦得住）；
+- lib/ 下每个挂屏上原生表面（`InAppWebView` / media_kit `Video` / 平台视图）的文件都要归类：属于持焦页面，或登记进守卫的 `_nonOwnerSurfaceHosts` 并写明理由（登录页 / 浏览器要让网页拿 OS 焦点打字、预览、装饰背景）。新页面挂了原生表面而没归类就红。
+
+**别为了省事绕过它**：统一之前视频页 29 处、阅读器页 28 处补丁各带一套略有出入的门控，新增一个覆盖层就漏一处归还（BUG-1167 即此），这是回不去的老路。
+
+页面内焦点转移豁免（守卫里的 `_intraPageFocusTransfer`）：`reader_fushi/caret.part.dart`——popup header ↔ 正文之间的焦点来回；`srs/srs_browse_page.dart`——快捷键聚焦搜索框。两者都是两个 Flutter 节点之间搬运，不是「从原生控件手里夺回」。
 
 ## cause 不是装饰，判据真的按它分流
 
@@ -59,7 +67,7 @@
 
 生成结果整体裹在 `;(function () { … })();` 里，键表关在闭包中：同一 document 注入多份桥（阅读器的 Space 桥、漫画的导航键桥）时，若键表是脚本级全局 `var`，后注入的一份会把先注入的整个覆盖掉而两个 listener 都还在，表现为「某一页的键突然全不响应」。前导 `;` 是拼接安全惯例（本脚本插在 setup 大脚本中间）。
 
-改动注入脚本后注意 `fushi/test/reader/reader_script_compactor_test.dart`：给 setup 模板新增插值必须在它的替身表里登记，否则该守卫直接 `StateError`（它保证最终拼装脚本的压缩有覆盖，并用 node `--check` 真解析）。
+改动注入脚本后跑 `test/js` 的 jsdom 测试（`reader_engine_modes.test.mjs` 等）：三种 view mode 的引擎按 Dart 装配出的同一份产物（`test/js/fixtures/reader_engine_dart.json`）在那里真执行一遍。装章那一次注入由 `ReaderInjectionBatch` 拼成：每段只隔离运行时异常；有语法错误时整批不执行，由成败表缺失归因。
 
 ## 漫画页（已接入，注意两处与阅读器相反的规则）
 
@@ -73,6 +81,6 @@
 
 键盘桥用 `forwardRepeats: true` + `reportRepeats: true`（回传 `e.repeat`）+ `stopPropagation: true`：长按 ← → 连发翻页，但每次等上一页翻页动画落定才放行下一次（`MangaHeldTurnGate`，反馈 uz_2m0E_Eu ②），Esc / F11 的长按在 Dart 侧按「不可连发」丢掉。Flutter 持焦路径（`_handleReaderKey` 的 `KeyRepeatEvent`）与键桥回传共用同一个 `_heldInputVerdict`，两条路手感必须一致；被节流的重复返回 handled（冒泡上去会被全局方向键焦点导航当成移焦）。注意桥从旧手写版的 **capture 阶段**（`addEventListener(..., true)`）改成了共享生成器的**冒泡阶段**（仍带 `stopImmediatePropagation`）——漫画文档目前没有别的 `keydown` 监听，所以行为等价；若将来给漫画页图注入了自己的键盘处理，要重新核这条。桥每次换加载窗口都会重新注入，靠生成器自带的幂等守卫防 listener 叠加（否则一次按键翻两页）。
 
-**③ 漫画只接了键盘通道，没接手柄/鼠标。** `ShortcutScope.manga.channels` 因此只开 `keyboard`，默认表里也**不许**有手柄绑定。曾经配过 RB/LB/dpad/B，但本页既没有 `resolveGamepad`、也没有 `GamepadButtonIntent` 的 Action（Android 的 `gameButton*` 键事件同样匹配不到纯键盘绑定），结果是用户在设置里能配、按下去毫无反应——**比压根没这个选项更糟**，用户会以为自己手柄坏了。要加回来必须先照 reader 的 `_handleGamepadButton`（`caret.part.dart`）接上解析入口 + 在 build 里挂 `Actions(GamepadButtonIntent: …)`，并真机验证过再开通道。滚轮同理：本页翻页走硬编码的 `wheelInputAction`，不查注册表。
+**③ 漫画只接了键盘通道，没接手柄/鼠标。** `ShortcutScope.manga.channels` 因此只开 `keyboard`，默认表里也**不许**有手柄绑定。曾经配过 RB/LB/dpad/B，但本页既没有手柄的 `resolve(surface, GamepadShortcutInput)` 解析入口、也没有 `GamepadButtonIntent` 的 Action（Android 的 `gameButton*` 键事件同样匹配不到纯键盘绑定），结果是用户在设置里能配、按下去毫无反应——**比压根没这个选项更糟**，用户会以为自己手柄坏了。要加回来必须先照 reader 的 `_handleGamepadButton`（`caret.part.dart`）接上解析入口 + 在 build 里挂 `Actions(GamepadButtonIntent: …)`，并真机验证过再开通道。滚轮同理：本页翻页走硬编码的 `wheelInputAction`，不查注册表。
 
 两条守卫分工别搞混：`shortcut_action_wiring_guard` 只看「`ShortcutAction.<名>` 这个符号在执行体文件里出现过没有」，抓不到「键盘接了、手柄没接」这种半接线；`shortcut_channel_wiring_guard` 才是按 **(scope, channel)** 核解析入口的那条——新增 action 后报「死项」找前者，开了通道却没接线报红找后者。

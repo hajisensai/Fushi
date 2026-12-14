@@ -9,8 +9,8 @@
 /// 后端决定，模型选不了主机，所以没有地址类参数。
 library;
 
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 abstract final class WebSearchOps {
   /// 一次搜索默认 / 最多回几条。

@@ -9,6 +9,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
@@ -169,14 +170,14 @@ Future<void> srsSync4TakeOldRoot({
         if (r['drainMore'] != true) return;
         // 收尾投递按片：投递片必有进展，否则契约坏了，不原地打转。
         if (rest.isEmpty && spent == 0) {
-          throw StateError('oldroot ingest drain made no progress: $r');
+          throw InvariantError('oldroot ingest drain made no progress: $r');
         }
         rest = const <String>[];
         blobs = const <Uint8List>[];
         continue;
       }
       if (done == 0 && spent == 0) {
-        throw StateError('oldroot ingest slice made no progress: $r');
+        throw InvariantError('oldroot ingest slice made no progress: $r');
       }
       rest = rest.sublist(done);
       blobs = blobs.sublist(done);

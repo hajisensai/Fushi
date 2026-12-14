@@ -19,7 +19,6 @@ import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart'
     show KavitaApiFactory;
 import 'package:fushi/src/media/media_search_text.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_browse_page.dart'
     show KavitaSeriesCover, usableKavitaServers;
 import 'package:fushi/src/pages/implementations/kavita/kavita_book_series_page.dart';
@@ -38,6 +37,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 class KavitaBooksView extends ConsumerStatefulWidget {
   /// 从「媒体服务器」页签点进某台时整页 push：页头与返回键归外层页面脚手架，
@@ -73,7 +73,7 @@ class _KavitaBooksViewState extends ConsumerState<KavitaBooksView> {
   int _generation = 0;
 
   List<KavitaServerConfig> get _servers => usableKavitaServers(
-    widget.servers ?? ref.read(appProvider).prefsRepo.kavitaServers,
+    widget.servers ?? ref.read(preferencesRepositoryProvider).kavitaServers,
   );
 
   KavitaServerConfig? get _server {

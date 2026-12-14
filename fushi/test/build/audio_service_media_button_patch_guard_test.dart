@@ -1,3 +1,5 @@
+// tests-for-changes: ci/patches/hosted/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

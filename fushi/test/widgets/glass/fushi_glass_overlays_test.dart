@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart';
@@ -496,7 +496,7 @@ void main() {
         glass: true,
         onOpen: (BuildContext c) => result = showFushiMenu<int>(
           context: c,
-          position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+          positionBuilder: fushiMenuPointerPosition(const Offset(10, 10)),
           items: const <PopupMenuEntry<int>>[
             PopupMenuItem<int>(value: 7, child: Text('seven')),
             PopupMenuDivider(),
@@ -536,7 +536,9 @@ void main() {
                     child: ElevatedButton(
                       onPressed: () => showFushiMenu<int>(
                         context: context,
-                        position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+                        positionBuilder: fushiMenuPointerPosition(
+                          const Offset(10, 10),
+                        ),
                         items: const <PopupMenuEntry<int>>[
                           PopupMenuItem<int>(value: 1, child: Text('one')),
                         ],

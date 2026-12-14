@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:fushi/src/models/module_registry.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/bt_site_settings_section.dart'
     show btSiteProbeErrorMessage;
@@ -8,7 +8,6 @@ import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
@@ -43,14 +42,8 @@ List<CtlBodyPage> buildCtlVideoProvidersBodyPages() => <CtlBodyPage>[
 AppVideoExternalSettingsStore _store(SettingsContext c) =>
     AppVideoExternalSettingsStore(c.appModel);
 
-bool _servicesVisible(SettingsContext c) => isSettingsDestinationVisible(
-  SettingsDestinationId.services,
-  c.appModel.moduleVisibility,
-);
-
 /// 资源索引器两页在 iOS 上整节不渲染（App Store 合规，与 schema 同一判据）。
-bool _resourcesVisible(SettingsContext c) =>
-    _servicesVisible(c) &&
+bool _resourcesAvailable(SettingsContext c) =>
     StoreRestrictedCapability.externalDiscovery.isAvailable;
 
 String _servicesCrumb(String leaf) =>
@@ -60,13 +53,13 @@ String _servicesCrumb(String leaf) =>
 
 CtlBodyPage _jimakuPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb('Jimaku'),
-  visible: _servicesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
   items: <SettingsItem>[
     SettingsSwitchItem(
       id: 'services.jimaku.cli.enabled',
       title: 'Jimaku · ${t.video_external_enabled}',
       subtitle: t.video_jimaku_enabled_hint,
-      value: (SettingsContext c) => c.appModel.jimakuEnabled,
+      value: (SettingsContext c) => c.appModel.prefsRepo.jimakuEnabled,
       onChanged: (SettingsContext c, bool v) => _store(c).saveJimakuEnabled(v),
       defaultValue: true,
     ),
@@ -75,7 +68,7 @@ CtlBodyPage _jimakuPage() => CtlBodyPage(
       title: t.video_jimaku_api_key,
       subtitle: t.video_jimaku_api_key_hint,
       secret: true,
-      value: (SettingsContext c) => c.appModel.jimakuApiKey,
+      value: (SettingsContext c) => c.appModel.prefsRepo.jimakuApiKey,
       onChanged: (SettingsContext c, String v) => _store(c).saveJimakuApiKey(v),
     ),
   ],
@@ -83,13 +76,14 @@ CtlBodyPage _jimakuPage() => CtlBodyPage(
 
 CtlBodyPage _subdlPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb('SubDL'),
-  visible: _servicesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
   items: <SettingsItem>[
     SettingsSwitchItem(
       id: 'services.subdl.cli.enabled',
       title: 'SubDL · ${t.video_external_enabled}',
       subtitle: t.video_subdl_enabled_hint,
-      value: (SettingsContext c) => c.appModel.videoSubtitleSubdlEnabled,
+      value: (SettingsContext c) =>
+          c.appModel.prefsRepo.videoSubtitleSubdlEnabled,
       onChanged: (SettingsContext c, bool v) => _store(c).saveSubdlEnabled(v),
       defaultValue: true,
     ),
@@ -98,7 +92,8 @@ CtlBodyPage _subdlPage() => CtlBodyPage(
       title: 'SubDL · ${t.video_external_api_key}',
       subtitle: t.video_subdl_api_key_hint,
       secret: true,
-      value: (SettingsContext c) => c.appModel.videoSubtitleSubdlApiKey,
+      value: (SettingsContext c) =>
+          c.appModel.prefsRepo.videoSubtitleSubdlApiKey,
       onChanged: (SettingsContext c, String v) => _store(c).saveSubdlApiKey(v),
     ),
   ],
@@ -157,7 +152,7 @@ Future<void> _writeOpenSubtitles(
 
 CtlBodyPage _openSubtitlesPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.video_opensubtitles_settings_title),
-  visible: _servicesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
   items: <SettingsItem>[
     SettingsCustomItem(
       id: 'services.opensubtitles.cli.enabled',
@@ -346,7 +341,7 @@ BtSiteParserRule? _parseBtSiteParserField(String raw) {
 }
 
 BtSiteConfig _requireBtSite(SettingsContext c, String id) {
-  for (final BtSiteConfig site in c.appModel.btSites) {
+  for (final BtSiteConfig site in c.appModel.prefsRepo.btSites) {
     if (site.id == id) return site;
   }
   throw ArgumentError('没有 id 为「$id」的 BT 站');
@@ -380,7 +375,7 @@ Future<BtSiteProbeResult> _detectBtSite(
   String cookie = '',
 }) async {
   try {
-    return await c.appModel.detectBtSite(
+    return await c.appModel.discoveryHost.detectBtSite(
       url,
       allowInsecureHttp: allowInsecureHttp,
       parser: parser,
@@ -427,7 +422,8 @@ const List<SettingsCliParam> _btSiteFields = <SettingsCliParam>[
 
 CtlBodyPage _btSitesPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.bt_site_section_title),
-  visible: _resourcesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
+  visible: _resourcesAvailable,
   items: <SettingsItem>[
     SettingsCustomItem(
       id: 'services.bt_sites.cli.sites',
@@ -436,7 +432,7 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
       cliList: SettingsCliList(
         fields: _btSiteFields,
         list: (SettingsContext c) async => <Map<String, Object?>>[
-          for (final BtSiteConfig site in c.appModel.btSites)
+          for (final BtSiteConfig site in c.appModel.prefsRepo.btSites)
             _btSiteRecord(site),
         ],
         add: (SettingsContext c, Map<String, String> fields) async {
@@ -469,8 +465,8 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
             allowInsecureHttp: allowInsecureHttp,
             cookie: cookie,
           );
-          await c.appModel.setBtSites(<BtSiteConfig>[
-            ...c.appModel.btSites,
+          await c.appModel.discoveryHost.setBtSites(<BtSiteConfig>[
+            ...c.appModel.prefsRepo.btSites,
             site,
           ]);
           return _btSiteRecord(site);
@@ -524,16 +520,16 @@ CtlBodyPage _btSitesPage() => CtlBodyPage(
                   enabled: enabled,
                 );
               }
-              await c.appModel.setBtSites(<BtSiteConfig>[
-                for (final BtSiteConfig site in c.appModel.btSites)
+              await c.appModel.discoveryHost.setBtSites(<BtSiteConfig>[
+                for (final BtSiteConfig site in c.appModel.prefsRepo.btSites)
                   site.id == id ? next : site,
               ]);
               return _btSiteRecord(next);
             },
         remove: (SettingsContext c, String id) async {
           _requireBtSite(c, id);
-          await c.appModel.setBtSites(<BtSiteConfig>[
-            for (final BtSiteConfig site in c.appModel.btSites)
+          await c.appModel.discoveryHost.setBtSites(<BtSiteConfig>[
+            for (final BtSiteConfig site in c.appModel.prefsRepo.btSites)
               if (site.id != id) site,
           ]);
         },
@@ -638,7 +634,8 @@ const List<SettingsCliParam> _torznabFields = <SettingsCliParam>[
 
 CtlBodyPage _torznabPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.video_torznab_settings_title),
-  visible: _resourcesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
+  visible: _resourcesAvailable,
   items: <SettingsItem>[
     SettingsCustomItem(
       id: 'services.torznab.cli.indexers',
@@ -809,10 +806,7 @@ Future<Object?> _targetSourceCandidates(
 
 CtlBodyPage _downloadRoutingPage() => CtlBodyPage(
   breadcrumb: '${t.nav_downloads} › ${t.settings_downloads_routing_title}',
-  visible: (SettingsContext c) => isSettingsDestinationVisible(
-    SettingsDestinationId.downloads,
-    c.appModel.moduleVisibility,
-  ),
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     SettingsCustomItem(
       id: 'downloads.routing.cli.path_mappings',

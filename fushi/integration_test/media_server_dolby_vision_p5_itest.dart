@@ -140,7 +140,7 @@ void main() {
             VideoHdrOutputMode.auto,
             VideoHdrOutputMode.off,
           ]) {
-            await appModel.setVideoHdrOutputMode(mode);
+            await appModel.prefsRepo.setVideoHdrOutputMode(mode);
             final VideoFushiTestHooks hooks = await openAndPlay(mode.name);
             final int before = hooks.debugPositionMs ?? 0;
             for (int i = 0; i < 20; i++) {
@@ -173,7 +173,9 @@ void main() {
             await closePage();
           }
         } finally {
-          await appModel.setVideoHdrOutputMode(VideoHdrOutputMode.auto);
+          await appModel.prefsRepo.setVideoHdrOutputMode(
+            VideoHdrOutputMode.auto,
+          );
         }
       },
     );

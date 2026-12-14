@@ -4,16 +4,16 @@
 // - 拒绝 → 卡片转「已拒绝」，笔记仍可见；
 // - 同步页设备列表里 C 标「待确认」。
 // MD3 与 Apple 两套设计系统各跑一遍；数据库读写一律放 tester.runAsync。
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'dart:io';
 
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_conflicts_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_history_page.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart';
@@ -29,6 +29,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/pump_real_until.dart';
 
 Future<T> _io<T>(WidgetTester tester, Future<T> Function() body) async =>
     (await tester.runAsync(body)) as T;
@@ -43,17 +44,14 @@ Future<void> _settle(WidgetTester tester, {int rounds = 20}) async {
 }
 
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 200; i++) {
-    if (finder.evaluate().isNotEmpty) {
-      await _settle(tester, rounds: 4);
-      return;
-    }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-  fail('timed out waiting: $finder');
+  await pumpRealUntil(
+    tester,
+    () => finder.evaluate().isNotEmpty,
+    what: '$finder 出现',
+    realStep: const Duration(milliseconds: 20),
+    pumpStep: const Duration(milliseconds: 50),
+  );
+  await _settle(tester, rounds: 4);
 }
 
 class _Env {

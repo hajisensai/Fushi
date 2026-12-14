@@ -82,7 +82,9 @@ void main() {
     await srsSyncPeers(<SrsDbStore>[a, b], loc);
     // 两台设备第一次互相认识时都已有内容，彼此待确认（BUG-4276）：A 合并时删掉被吸收笔记的那条删除
     // 在 B 上扣到确认，被吸收的笔记在 B 上还在；B 确认 A 之后才落地、两端收敛。
-    final SrsNoteView? beforeTrust = (await b.notes(<String>[nb]))[nb];
+    final SrsNoteView? beforeTrust = (await b.notesForTesting(<String>[
+      nb,
+    ]))[nb];
     expect(beforeTrust?.deletedAt, isNull);
     final Map<String, Object?> pending = <Map<String, Object?>>[
       for (final Object? d
@@ -94,7 +96,7 @@ void main() {
     await b.sync2Trust(a.sync2Device!, trust: true);
     await a.sync2Trust(b.sync2Device!, trust: true);
     await srsSyncPeers(<SrsDbStore>[a, b], loc);
-    final SrsNoteView? absorbed = (await b.notes(<String>[nb]))[nb];
+    final SrsNoteView? absorbed = (await b.notesForTesting(<String>[nb]))[nb];
     expect(
       absorbed == null || absorbed.deletedAt != null,
       isTrue,
@@ -125,11 +127,16 @@ void main() {
 
   test('找重复组只读「不是重复」记录，不把组里笔记的字段正文读回来（BUG-4187）', () async {
     final SrsDbStore a = await device('A');
-    // 几组重复笔记，每条都带字段修改记录；只有一组标了「不是重复」。
-    for (final String w in <String>['雪', '雨', '風', '空', '海']) {
-      await addNote(a, w, 'よみ$w');
+    // 几组重复笔记（两台设备各制一条），每条都带字段修改记录；只有一组标了「不是重复」。
+    const List<String> words = <String>['雪', '雨', '風', '空', '海'];
+    for (final String w in words) {
       await addNote(a, w, 'よみ$w');
     }
+    await srsOnPeerDevice(a, (SrsDbStore b) async {
+      for (final String w in words) {
+        await addNote(b, w, 'よみ$w');
+      }
+    });
     final List<SrsDuplicateGroup> before = await a.duplicateNoteGroups();
     expect(before, hasLength(5));
     // 没有任何「不是重复」记录时一行都不该读。

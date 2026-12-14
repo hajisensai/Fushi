@@ -2,6 +2,8 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 /// 「可浏览的外部媒体服务器」契约（Jellyfin / Emby 是第一个实现；Plex 等之后照抄）。
 ///
@@ -197,6 +199,35 @@ RemoteCollectionMembership? mediaServerCollectionOf(MediaServerItem item) {
   );
 }
 
+/// 条目「作品级」背景图 / logo（[kind] 只认 [MediaServerImageKind.backdrop] /
+/// [MediaServerImageKind.logo]）所在的条目 id：集先认所属剧的那张（上级 id，服务器
+/// 报了才有）——集代表的是那部剧，系列色块 / hero 要的是剧的背景与艺术字，不是这
+/// 一集；剧没有再退回集自己的。电影 / 剧 / 季先看自己，没有再借上级。都没有为
+/// null。服务器页、首页「继续」与视频库的远端占位（`RemoteVideoInfo.workBackdropItemId`
+/// / `workLogoItemId`）共用这一条判据。
+String? mediaServerWorkImageItemId(
+  MediaServerItem item,
+  MediaServerImageKind kind,
+) {
+  final (String? parentId, bool own) = switch (kind) {
+    MediaServerImageKind.backdrop => (
+      item.parentBackdropItemId,
+      item.hasBackdrop,
+    ),
+    MediaServerImageKind.logo => (item.parentLogoItemId, item.hasLogo),
+    MediaServerImageKind.primary ||
+    MediaServerImageKind.thumb => throw ArgumentError.value(
+      kind,
+      'kind',
+      'only backdrop / logo have a work-level owner',
+    ),
+  };
+  final bool hasParent = parentId != null && parentId.isNotEmpty;
+  if (item.type == MediaServerItemType.episode && hasParent) return parentId;
+  if (own) return item.id;
+  return hasParent ? parentId : null;
+}
+
 /// 网格一页的条目数。桌面 6 列 × 10 行，移动端 3 列 × 20 行，都在一页内可滚一段。
 const int kMediaServerPageSize = 60;
 
@@ -312,6 +343,7 @@ class MediaServerItem {
     this.hasLogo = false,
     this.parentThumbItemId,
     this.parentBackdropItemId,
+    this.parentLogoItemId,
     this.seriesCoverItemId,
     this.overview,
     this.communityRating,
@@ -381,6 +413,12 @@ class MediaServerItem {
   final String? parentThumbItemId;
   final String? parentBackdropItemId;
 
+  /// 集 / 季可借用的上级 logo（标题艺术字）所在条目 id（通常是剧；Jellyfin / Emby
+  /// `ParentLogoItemId` + `ParentLogoImageTag`，Plex 集的 `clearLogo` 图挂在剧上时
+  /// 取剧的 ratingKey）。只在服务器确实报了 logo 时非 null，用法同
+  /// [parentBackdropItemId]。
+  final String? parentLogoItemId;
+
   /// 集所属剧的竖版海报所在条目 id（Jellyfin / Emby `SeriesId` +
   /// `SeriesPrimaryImageTag`，Plex `grandparentThumb`）；只在服务器确实报了剧海报时
   /// 非 null。集自己的 Primary 是 16:9 截图：竖槽（条目卡 / 首页海报位）要「剧封面」
@@ -444,8 +482,7 @@ class MediaServerItem {
         episodeNumber == null) {
       return '';
     }
-    return 'S${seasonNumber.toString().padLeft(2, '0')}'
-        'E${episodeNumber.toString().padLeft(2, '0')}';
+    return videoEpisodeToken(seasonNumber!, episodeNumber!);
   }
 }
 

@@ -287,17 +287,45 @@ double videoSubtitleMaxBaseFontSize(Size viewport) {
       .toDouble();
 }
 
-/// 字幕实际渲染字号 = 基准 [baseFontSize] × 屏幕因子，再夹到本视口的实际上限
-/// [videoSubtitleMaxEffectiveFontSize]。播放页 overlay 与设置页字幕预览同源调用。
+/// 字幕实际渲染字号 = 基准 [baseFontSize] × 屏幕因子 × 画面占屏比，再夹到本视口的
+/// 实际上限 [videoSubtitleMaxEffectiveFontSize]。播放页 overlay 与设置页字幕预览同源调用。
 ///
 /// 夹上限的意义：在大窗口里调大的基准（如 81）拿到小窗口 / 手机上播放时，不会按基准
-/// 直接放大到占满画面，而是收在与该视口相称的最大观感；基准 ≤ 48 时本函数恒等于
-/// `base × factor`（历史行为）。
-double videoSubtitleEffectiveFontSize(double baseFontSize, Size viewport) {
-  return math.min(
+/// 直接放大到占满画面，而是收在与该视口相称的最大观感。
+///
+/// [surface] 是字幕层实际所在的画面区域（逻辑像素）。字幕是画在画面上的，占画面的比例
+/// 应与全屏时一致：画面只占屏幕一部分时（手机竖屏学习版式的视频条、设置页预览的缩略
+/// 画面）按「画面短边 / 视口短边」同比缩小（拍板台 jJt0PSb1LO：此前视频条按整屏缩放，
+/// 约 200dp 高的视频条上主 + 副字幕挤满画面）。画面铺满视口（横屏全屏、桌面窗口、小窗 /
+/// 画中画——这些视口本身就是那块画面）时比例为 1，结果与历史像素级一致。
+/// 同比缩小后不低于 `min(基准 × 屏幕因子, [kVideoSubtitleMinFontSize])`：再小的画面
+/// 字幕也不缩到用户能选的最小字号以下（用户自己选得更小时尊重用户）。
+double videoSubtitleEffectiveFontSize(
+  double baseFontSize,
+  Size viewport, {
+  required Size surface,
+}) {
+  final double screenSized = math.min(
     baseFontSize * subtitleScreenScaleFactor(viewport),
     videoSubtitleMaxEffectiveFontSize(viewport),
   );
+  final double fraction = videoSubtitleSurfaceFraction(viewport, surface);
+  if (fraction >= 1) return screenSized;
+  return math.max(
+    screenSized * fraction,
+    math.min(screenSized, kVideoSubtitleMinFontSize),
+  );
+}
+
+/// 字幕层画面 [surface] 占视口 [viewport] 的比例（短边比，夹在 (0, 1]）：画面铺满视口
+/// 或任一尺寸未布局（短边 <= 0 / 非有限）时为 1（不缩）。
+double videoSubtitleSurfaceFraction(Size viewport, Size surface) {
+  final double screen = viewport.shortestSide;
+  final double area = surface.shortestSide;
+  if (!screen.isFinite || !area.isFinite || screen <= 0 || area <= 0) {
+    return 1;
+  }
+  return math.min(1, area / screen);
 }
 
 /// 字幕层的**用户垂直锚定**（TODO-2838）：决定该层 padding 基线量的是「离底距离」

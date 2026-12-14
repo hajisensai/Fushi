@@ -12,6 +12,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/pages/implementations/updates_center_open.dart';
 import 'package:fushi/src/pages/implementations/updates_center_page.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -20,10 +21,12 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/fushi_color_roles.dart' show FushiTone;
 
 class UpdatesDashboardBanner extends StatefulWidget {
   const UpdatesDashboardBanner({super.key, required this.service});
@@ -39,12 +42,12 @@ class UpdatesDashboardBanner extends StatefulWidget {
   State<UpdatesDashboardBanner> createState() => _UpdatesDashboardBannerState();
 }
 
-class _UpdatesDashboardBannerState extends State<UpdatesDashboardBanner> {
+class _UpdatesDashboardBannerState extends State<UpdatesDashboardBanner>
+    with StateResourceScope<UpdatesDashboardBanner> {
   /// 用户关掉横幅时的未读总数（进程级；null = 没关过）。见库注释。
   static int? _dismissedAtTotal;
 
   Map<UpdateFeedKind, int> _counts = const <UpdateFeedKind, int>{};
-  StreamSubscription<void>? _changes;
 
   @override
   void initState() {
@@ -52,14 +55,8 @@ class _UpdatesDashboardBannerState extends State<UpdatesDashboardBanner> {
     // 走 service 的 tableUpdates 信号流，**不是**裸 `select(...).watch()`：drift 的
     // QueryStream 在 dispose 取消时会排一个 Timer.run，widget 测试里「构建再卸载」
     // 的用例会因此全红（BUG-834）。
-    _changes = widget.service.watchChanged().listen((_) => _reload());
+    ownSubscription(widget.service.watchChanged().listen((_) => _reload()));
     _reload();
-  }
-
-  @override
-  void dispose() {
-    unawaited(_changes?.cancel());
-    super.dispose();
   }
 
   Future<void> _reload() async {
@@ -92,11 +89,11 @@ class _UpdatesDashboardBannerState extends State<UpdatesDashboardBanner> {
     // 下间距挂在**有内容的那一支**上，不在调用方：调用方在构建时还不知道计数
     // （异步），在外面写死一个 SizedBox 会让没有更新时首页顶部空出一条。
     return AnimatedSize(
-      duration: einkSafeDuration(context, const Duration(milliseconds: 220)),
+      duration: fushiMotionDuration(context, Durations.short4),
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,
       child: AnimatedSwitcher(
-        duration: einkSafeDuration(context, const Duration(milliseconds: 180)),
+        duration: fushiMotionDuration(context, FushiMotion.short),
         child: visible
             ? Padding(
                 key: const ValueKey<String>('updates-banner'),
@@ -113,19 +110,18 @@ class _UpdatesDashboardBannerState extends State<UpdatesDashboardBanner> {
 
   Widget _banner(BuildContext context, FushiDesignTokens tokens, int total) {
     final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final Color fill = apple
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : theme.colorScheme.secondaryContainer;
-    final Color onFill = apple
-        ? tokens.surfaces.onSurface
-        : theme.colorScheme.onSecondaryContainer;
+    final FushiBannerStyle banner = FushiBannerStyle.of(
+      context,
+      FushiTone.secondary,
+    );
+    final Color fill = banner.fill;
+    final Color onFill = banner.onFill;
     return FushiPressScale(
       child: Material(
         color: eink ? Colors.transparent : fill,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(apple ? 12 : 28),
+          borderRadius: banner.radius,
           side: eink
               ? BorderSide(color: tokens.surfaces.outline)
               : BorderSide.none,

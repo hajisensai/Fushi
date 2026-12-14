@@ -141,6 +141,14 @@ class SrsParamSet {
     if (logLoss != null) 'logLoss': logLoss,
   };
 
+  /// 牌组视图（`ffsrs` deck 视图的 `f6` / `f7`）里的参数组寄存器。
+  ///
+  /// 这两项**不是内核校验过的契约字段**：内核物化时把库里的 `fsrs6Params` /
+  /// `fsrs7Params` 寄存器原样透传（`native/fushi_fsrs/src/registers.rs` 的 `"f6"` / `"f7"`），
+  /// 值可能是别的设备、旧版本或同步对端写下的，属于库内数据。所以按库内数据容错读，与内核
+  /// 自己读同一份寄存器的口径一致（`params` 里非数字项丢弃）：不是对象 → null；`params`
+  /// 不是数组 → 空参数；`rev` / `at` / `n` / `logLoss` 类型不符 → 当没写。一份坏寄存器
+  /// 不会让整棵牌组树的物化失败。
   static SrsParamSet? fromValue(Object? v) {
     if (v is! Map) return null;
     final Object? p = v['params'];
@@ -148,10 +156,22 @@ class SrsParamSet {
       params: p is List
           ? p.whereType<num>().map((num x) => x.toDouble()).toList()
           : const <double>[],
-      algorithmRev: v['rev'] as String?,
-      optimizedAt: v['at'] as int?,
-      trainCount: (v['n'] as int?) ?? 0,
-      logLoss: (v['logLoss'] as num?)?.toDouble(),
+      algorithmRev: switch (v['rev']) {
+        final String rev => rev,
+        _ => null,
+      },
+      optimizedAt: switch (v['at']) {
+        final int at => at,
+        _ => null,
+      },
+      trainCount: switch (v['n']) {
+        final int n => n,
+        _ => 0,
+      },
+      logLoss: switch (v['logLoss']) {
+        final num loss => loss.toDouble(),
+        _ => null,
+      },
     );
   }
 }
@@ -477,6 +497,7 @@ class SrsDeckView {
     required this.maxIntervalDays,
     this.autoplayAudio = true,
     this.replayQuestionAudio = true,
+    this.ttsFillFields = const <String>{},
     this.rwkvQueue = const SrsRwkvQueueSettings(),
     this.newCardOrder = SrsNewCardOrder.frequency,
     this.reviewCardOrder = SrsReviewCardOrder.retrievability,
@@ -568,6 +589,11 @@ class SrsDeckView {
   /// 答案面重播时先播问题音频（Anki 默认；false = 「重播答案时跳过问题」）。
   /// 只看 own 祖先上的值。
   final bool replayQuestionAudio;
+
+  /// 复习时这些音频字段（规范名）没有音频就出朗读键（[SrsFieldKeys.deckTtsFill]；空 = 不出）。
+  /// 只看 own 祖先上的值（[SrsDeckTree.paramsOwner]）。认哪些字段名由渲染方（fushi_engine
+  /// `srs_card_tts.dart`）筛。
+  final Set<String> ttsFillFields;
 
   /// RWKV-Instant 排队设置。只看 own 祖先上的值（[SrsDeckTree.paramsOwner]）。
   final SrsRwkvQueueSettings rwkvQueue;

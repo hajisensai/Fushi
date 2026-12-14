@@ -8,6 +8,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'managed_content_sink_fake.dart';
+
 /// BUG-4810：换音频是「拷新 → 写库 → 删旧」，任何一步失败都原样撤回。
 ///
 /// 旧实现先把持久目录里不在新清单里的音频删光、再逐个拷新文件、最后才由调用方
@@ -60,20 +62,28 @@ void main() {
     'a copy that fails midway leaves the old audio exactly as it was',
     () async {
       final Directory dir = persistDir();
-      await AudiobookStorage.syncAudioFiles(dir, <String>[
-        source('old1.mp3', 'OLD-1').path,
-        source('old2.mp3', 'OLD-2').path,
-      ]);
+      await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
+        dir,
+        <String>[
+          source('old1.mp3', 'OLD-1').path,
+          source('old2.mp3', 'OLD-2').path,
+        ],
+      );
       File(p.join(dir.path, 'book.srt')).writeAsStringSync('SRT');
       final Map<String, String> before = snapshot(dir);
       failTranscode();
 
       await expectLater(
-        AudiobookStorage.syncAudioFiles(dir, <String>[
-          source('new1.mp3', 'NEW-1').path,
-          source('new2.aiff', 'NEW-2').path,
-          source('new3.mp3', 'NEW-3').path,
-        ]),
+        AudiobookStorage.syncAudioFiles(
+          contentSink: testContentSink,
+          dir,
+          <String>[
+            source('new1.mp3', 'NEW-1').path,
+            source('new2.aiff', 'NEW-2').path,
+            source('new3.mp3', 'NEW-3').path,
+          ],
+        ),
         throwsA(isA<FileSystemException>()),
       );
 
@@ -89,6 +99,7 @@ void main() {
 
     await expectLater(
       AudiobookStorage.persistFileWithProgress(
+        contentSink: testContentSink,
         source('new.mp3', 'NEW'),
         dir,
       ).timeout(const Duration(seconds: 10)),
@@ -99,16 +110,22 @@ void main() {
 
   test('an unreadable source fails before anything on disk moves', () async {
     final Directory dir = persistDir();
-    await AudiobookStorage.syncAudioFiles(dir, <String>[
-      source('old.mp3', 'OLD').path,
-    ]);
+    await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
+      dir,
+      <String>[source('old.mp3', 'OLD').path],
+    );
     final Map<String, String> before = snapshot(dir);
 
     await expectLater(
-      AudiobookStorage.syncAudioFiles(dir, <String>[
-        source('new.mp3', 'NEW').path,
-        p.join(root.path, 'src', 'gone.mp3'),
-      ]),
+      AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
+        dir,
+        <String>[
+          source('new.mp3', 'NEW').path,
+          p.join(root.path, 'src', 'gone.mp3'),
+        ],
+      ),
       throwsA(isA<FileSystemException>()),
     );
     expect(snapshot(dir), before);
@@ -117,11 +134,14 @@ void main() {
   test('a same-named replacement keeps the name instead of becoming '
       '"<stem> _1"', () async {
     final Directory dir = persistDir();
-    await AudiobookStorage.syncAudioFiles(dir, <String>[
-      source('01.mp3', 'OLD').path,
-    ]);
+    await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
+      dir,
+      <String>[source('01.mp3', 'OLD').path],
+    );
 
     final List<String> got = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[source('01.mp3', 'NEW', dir: 'src2').path],
     );
@@ -133,13 +153,16 @@ void main() {
   test('commit runs with the new files in place and the old ones not yet '
       'deleted; they go only after it returns', () async {
     final Directory dir = persistDir();
-    await AudiobookStorage.syncAudioFiles(dir, <String>[
-      source('old.mp3', 'OLD').path,
-    ]);
+    await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
+      dir,
+      <String>[source('old.mp3', 'OLD').path],
+    );
 
     Map<String, String>? duringCommit;
     List<String>? handed;
     final List<String> got = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[source('new.mp3', 'NEW').path],
       commit: (List<String> persisted) async {
@@ -159,6 +182,7 @@ void main() {
   test('a commit that throws puts the directory back', () async {
     final Directory dir = persistDir();
     final List<String> first = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[source('01.mp3', 'OLD-1').path, source('02.mp3', 'OLD-2').path],
     );
@@ -166,6 +190,7 @@ void main() {
 
     await expectLater(
       AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[
           first[0], // 沿用
@@ -183,14 +208,17 @@ void main() {
 
   test('reference import drops the old copies only after commit', () async {
     final Directory dir = persistDir();
-    await AudiobookStorage.syncAudioFiles(dir, <String>[
-      source('old.mp3', 'OLD').path,
-    ]);
+    await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
+      dir,
+      <String>[source('old.mp3', 'OLD').path],
+    );
     final Map<String, String> before = snapshot(dir);
     final String original = source('lib.mp3', 'LIB', dir: 'library').path;
 
     await expectLater(
       AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         <String>[original],
         copy: false,
@@ -202,6 +230,7 @@ void main() {
     expect(snapshot(dir), before, reason: '写库没成，旧副本仍是库里指着的那份');
 
     final List<String> got = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[original],
       copy: false,
@@ -216,6 +245,7 @@ void main() {
       'sync', () async {
     final Directory dir = persistDir();
     final List<String> first = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[source('01.mp3', 'OLD-1').path, source('02.mp3', 'OLD-2').path],
     );
@@ -229,6 +259,7 @@ void main() {
 
     // 库里还指着 first：把它原样喂回来（「沿用现有音频」）。
     final List<String> again = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       first,
     );
@@ -244,6 +275,7 @@ void main() {
       'the old file', () async {
     final Directory dir = persistDir();
     final List<String> first = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[source('01.mp3', 'OLD-1').path, source('02.mp3', 'OLD-2').path],
     );
@@ -254,6 +286,7 @@ void main() {
     File(first[0]).writeAsStringSync('NEW-1-NEVER-COMMITTED');
 
     final List<String> again = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       first,
     );
@@ -269,6 +302,7 @@ void main() {
       'retired one', () async {
     final Directory dir = persistDir();
     final List<String> current = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[source('01.mp3', 'NEW').path],
     );
@@ -280,6 +314,7 @@ void main() {
     ).writeAsStringSync('');
 
     final List<String> again = await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       current,
     );
@@ -291,9 +326,11 @@ void main() {
   test('a successful swap marks its retired batch committed before '
       'deleting it', () async {
     final Directory dir = persistDir();
-    await AudiobookStorage.syncAudioFiles(dir, <String>[
-      source('01.mp3', 'OLD').path,
-    ]);
+    await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
+      dir,
+      <String>[source('01.mp3', 'OLD').path],
+    );
     // 更早一次没走完、旧文件也没能挪回去的批次：这次写库成立后它同样作废。
     final Directory stale = retiredBatch(dir, 3);
     File(p.join(stale.path, 'ghost.mp3')).writeAsStringSync('GHOST');
@@ -302,6 +339,7 @@ void main() {
 
     Map<String, String>? duringCommit;
     await AudiobookStorage.syncAudioFiles(
+      contentSink: testContentSink,
       dir,
       <String>[source('01.mp3', 'NEW', dir: 'src2').path],
       commit: (List<String> persisted) async {
@@ -321,20 +359,25 @@ void main() {
     test('an old file that cannot be moved aside aborts the swap and puts '
         'the others back', () async {
       final Directory dir = persistDir();
-      final List<String> first =
-          await AudiobookStorage.syncAudioFiles(dir, <String>[
-            source('01.mp3', 'OLD-1').path,
-            source('02.mp3', 'OLD-2').path,
-            source('03.mp3', 'OLD-3').path,
-          ]);
+      final List<String> first = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
+        dir,
+        <String>[
+          source('01.mp3', 'OLD-1').path,
+          source('02.mp3', 'OLD-2').path,
+          source('03.mp3', 'OLD-3').path,
+        ],
+      );
       final Map<String, String> before = snapshot(dir);
       // 播放器还开着 02.mp3。
       final RandomAccessFile held = File(first[1]).openSync();
       try {
         await expectLater(
-          AudiobookStorage.syncAudioFiles(dir, <String>[
-            source('new.mp3', 'NEW').path,
-          ]),
+          AudiobookStorage.syncAudioFiles(
+            contentSink: testContentSink,
+            dir,
+            <String>[source('new.mp3', 'NEW').path],
+          ),
           throwsA(isA<FileSystemException>()),
         );
         expect(snapshot(dir), before);
@@ -346,9 +389,11 @@ void main() {
     test('leftovers that cannot be deleted do not block the next '
         'sync', () async {
       final Directory dir = persistDir();
-      await AudiobookStorage.syncAudioFiles(dir, <String>[
-        source('01.mp3', 'CURRENT').path,
-      ]);
+      await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
+        dir,
+        <String>[source('01.mp3', 'CURRENT').path],
+      );
       // 上一次换音频已成立，但回收批次里的旧文件、暂存里的同名残留都还被占着。
       final Directory batch = retiredBatch(dir, 1);
       final File oldFile = File(p.join(batch.path, '00.mp3'))
@@ -366,9 +411,11 @@ void main() {
       ];
       final List<String> got;
       try {
-        got = await AudiobookStorage.syncAudioFiles(dir, <String>[
-          source('new.mp3', 'NEW').path,
-        ]);
+        got = await AudiobookStorage.syncAudioFiles(
+          contentSink: testContentSink,
+          dir,
+          <String>[source('new.mp3', 'NEW').path],
+        );
       } finally {
         for (final RandomAccessFile f in held) {
           f.closeSync();
@@ -383,6 +430,7 @@ void main() {
 
       // 占用解除后的下一次同步把残留收干净，且不把作废的旧文件挪回来。
       final List<String> again = await AudiobookStorage.syncAudioFiles(
+        contentSink: testContentSink,
         dir,
         got,
       );

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 const OpParam _key = OpParam.string(
@@ -306,8 +307,8 @@ void main() {
         handler: (OpArgs args) async => ++ran,
         gates: <OpParam, OpGateRule>{_gateParam: OpGateRule(refusal: refusal)},
       );
-      await expectLater(op.route.handler(call()), refused);
-      await expectLater(op.route.handler(call(confirm: false)), refused);
+      await expectLater(op.route.invoke(call()), refused);
+      await expectLater(op.route.invoke(call(confirm: false)), refused);
       final OpInvoker invoker = OpInvoker(
         OpCatalog.build(<CtlRoute>[op.route], const <OpDescription>[]),
       );
@@ -316,7 +317,7 @@ void main() {
         refused,
       );
       expect(ran, 0);
-      expect(await op.route.handler(call(confirm: true)), 1);
+      expect(await op.route.invoke(call(confirm: true)), 1);
       final OpInvocation invoked = await invoker.invoke(
         'thing.wipe',
         const <String, Object?>{},
@@ -344,12 +345,12 @@ void main() {
           ),
         },
       );
-      await expectLater(op.route.handler(call()), refused);
+      await expectLater(op.route.invoke(call()), refused);
       expect(order, isEmpty);
-      expect(await op.route.handler(call(confirm: true)), 'done');
+      expect(await op.route.invoke(call(confirm: true)), 'done');
       expect(order, <String>['granted', 'run']);
       // 同意已记下：之后不带表态参数也放行，不再记一次。
-      expect(await op.route.handler(call()), 'done');
+      expect(await op.route.invoke(call()), 'done');
       expect(order, <String>['granted', 'run', 'run']);
     });
 
@@ -359,7 +360,7 @@ void main() {
         gates: <OpParam, OpGateRule>{_gateParam: OpGateRule(refusal: refusal)},
       );
       await expectLater(
-        op.route.handler(
+        op.route.invoke(
           const CtlCall(
             method: 'POST',
             path: '/api/admin/things/wipe',
@@ -871,6 +872,116 @@ void main() {
       expect(bind(_fetch).spec.needsConfirmation, isTrue);
     });
 
+    test('旧名与别的参数的正式名 / 旧名撞名：bind 抛错', () {
+      OpSpec withParams(List<OpParam> params) => OpSpec(
+        id: 'thing.peek',
+        method: 'GET',
+        pattern: '/api/admin/peek',
+        summary: 'Peek.',
+        params: params,
+      );
+      expect(
+        () => bind(
+          withParams(<OpParam>[
+            OpParam.string('a', description: 'x', legacyNames: <String>['b']),
+            OpParam.string('b', description: 'x'),
+          ]),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => bind(
+          withParams(<OpParam>[
+            OpParam.string('a', description: 'x', legacyNames: <String>['old']),
+            OpParam.string('b', description: 'x', legacyNames: <String>['old']),
+          ]),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => bind(
+          withParams(<OpParam>[
+            OpParam.string('a', description: 'x', legacyNames: <String>['a']),
+          ]),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        bind(
+          withParams(<OpParam>[
+            OpParam.string('a', description: 'x', legacyNames: <String>['old']),
+            OpParam.string('b', description: 'x'),
+          ]),
+        ).spec.params.length,
+        2,
+      );
+    });
+
+    test('撞名在每个登记入口与每次解析都拒绝：bindRoute / bindRaw / OpArgs.parse', () {
+      const List<OpParam> clashing = <OpParam>[
+        OpParam.string('a', description: 'x', legacyNames: <String>['b']),
+        OpParam.string('b', description: 'x'),
+      ];
+      const OpSpec json = OpSpec(
+        id: 'thing.peek',
+        method: 'GET',
+        pattern: '/api/admin/peek',
+        summary: 'Peek.',
+        params: clashing,
+      );
+      const OpSpec raw = OpSpec.raw(
+        id: 'thing.raw',
+        method: 'GET',
+        pattern: '/api/admin/raw',
+        summary: 'Raw.',
+        params: clashing,
+      );
+      expect(
+        () => json.bindRoute((CtlCall call) async => null),
+        throwsArgumentError,
+      );
+      expect(
+        () => raw.bindRaw(
+          (shelf.Request request, Map<String, String> params) async =>
+              throw StateError('unused'),
+        ),
+        throwsArgumentError,
+      );
+      // 绕过登记直接解析也建不出静默覆盖的映射：索引只有 opParamsByWireName 一处。
+      expect(
+        () => OpArgs.parse(
+          json,
+          CtlCall(
+            method: 'GET',
+            path: '/api/admin/peek',
+            body: const <String, Object?>{'b': 'v'},
+          ),
+          typedHandler: true,
+        ),
+        throwsArgumentError,
+      );
+      // 旧名撞到 inPath 参数的正式名同样算撞名。
+      expect(
+        () => opParamsByWireName(
+          const OpSpec(
+            id: 'thing.get',
+            method: 'GET',
+            pattern: '/api/admin/things/:id',
+            summary: 'Get.',
+            params: <OpParam>[
+              OpParam.string('id', description: 'x', inPath: true),
+              OpParam.string(
+                'q',
+                description: 'x',
+                legacyNames: <String>['id'],
+              ),
+            ],
+          ),
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('名字是地址类的参数必须显式选语义角色（默认拒绝）', () {
       for (final String name in <String>[
         'url',
@@ -1099,7 +1210,7 @@ void main() {
       expect(op.route.op, same(op));
       expect(op.route.method, 'GET');
       expect(op.route.pattern, '/api/admin/things/:key');
-      final Object? result = await op.route.handler(
+      final Object? result = await op.route.invoke(
         const CtlCall(
           method: 'GET',
           path: '/api/admin/things/k',
@@ -1110,7 +1221,7 @@ void main() {
       expect(result, <String, Object?>{'limit': 3});
       // HTTP 直连与进程内同一口径：未声明的参数 400。
       await expectLater(
-        op.route.handler(
+        op.route.invoke(
           const CtlCall(
             method: 'GET',
             path: '/api/admin/things/k',

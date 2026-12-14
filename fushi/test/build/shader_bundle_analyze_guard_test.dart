@@ -1,3 +1,5 @@
+// tests-for-changes: .github/workflows/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -61,6 +63,10 @@ void main() {
     final String heavy = read('fushi/tool/heavy.dart');
     expect(heavy, contains('heavyCommandAnalyzesApp('));
     expect(heavy, contains("'\$checkout/fushi/$genScript'"));
+    // dist_test 排到本机跑的 analyze 不经 heavy.dart，自己先生成。
+    final String dist = read('fushi/tool/dist_test.dart');
+    expect(dist, contains('heavyCommandAnalyzesApp('));
+    expect(dist, contains("'\$repoRoot/fushi/$genScript'"));
     final String worker = stripComments(
       read('fushi/tool/dist_test/worker_analyze.sh'),
     );

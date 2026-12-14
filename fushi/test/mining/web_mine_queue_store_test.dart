@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/mining/web_mine_queue_store.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_core/fushi_core.dart';
 
 /// 记下每条 SELECT 的 SQL：窄查询的测试断言它们不碰 `fields_json`。
@@ -39,6 +40,7 @@ void main() {
     String book,
     int start, {
     String href = 'https://www.netflix.com/watch/81001',
+    SubtitleTrackTexts? subtitleTracks,
   }) => store.enqueue(
     bookUid: book,
     videoKey: 'www.netflix.com/watch/81001',
@@ -47,8 +49,46 @@ void main() {
     cueEndMs: start + 2000,
     sentence: '六万年前',
     cueSentence: '六万年前',
+    subtitleTracks: subtitleTracks,
     fields: <String, String>{'term': '六万', 'sentence': '六万年前'},
   );
+
+  // 拍板台 design-di6Ket2Np7-web-queue：入队冻结的主 / 副字幕原文进 v187 列，行上读回同形；
+  // 空串 / 缺一侧不落列，两侧都空读回 null（老行同理）。
+  test('主 / 副字幕原文随入队落列、按行读回', () async {
+    final int both = await enqueue(
+      'video/stream/a',
+      1000,
+      subtitleTracks: const SubtitleTrackTexts(
+        primary: '六万年前',
+        secondary: 'Sixty thousand years ago',
+      ),
+    );
+    final int onlyPrimary = await enqueue(
+      'video/stream/a',
+      2000,
+      subtitleTracks: const SubtitleTrackTexts(primary: '六万年前', secondary: ''),
+    );
+    final int none = await enqueue('video/stream/a', 3000);
+    final Map<int, WebMineQueueRow> rows = <int, WebMineQueueRow>{
+      for (final WebMineQueueRow r in await store.pending('video/stream/a'))
+        r.id: r,
+    };
+    expect(
+      rows[both]!.subtitleTracks,
+      const SubtitleTrackTexts(
+        primary: '六万年前',
+        secondary: 'Sixty thousand years ago',
+      ),
+    );
+    expect(rows[onlyPrimary]!.secondarySubtitle, isNull);
+    expect(
+      rows[onlyPrimary]!.subtitleTracks,
+      const SubtitleTrackTexts(primary: '六万年前'),
+    );
+    expect(rows[none]!.primarySubtitle, isNull);
+    expect(rows[none]!.subtitleTracks, isNull);
+  });
 
   test('v90 表存在且 fresh 库 user_version 与 schemaVersion 一致', () async {
     final QueryRow ver = await db

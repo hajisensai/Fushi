@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -45,6 +46,8 @@ void main() {
     );
     expect(untrusted.signerTrusted, isFalse);
     expect(untrusted.inspection.signerSha256, 'AA:BB');
+    // 提案占着包名，放弃后才能再拿同一个包的提案。
+    await manager.discardProposal(untrusted);
 
     await database.trustMangaSigner(
       MangaTrustedSignersCompanion.insert(
@@ -59,6 +62,147 @@ void main() {
       second.path,
     );
     expect(trusted.signerTrusted, isTrue);
+  });
+
+  // 复审：占用以前由调用方「先查 isExtensionBusy 再卸」，两步之间有 await；扩展页
+  // 的卸载入口根本没占。现在由 uninstallExtension 自己原子地占，被占时什么都不动。
+  test('卸载原子地占住扩展：正被安装 / 预览占着时抛 ExtensionBusyException，不碰运行时', () async {
+    final File apk = await _fixtureApk(root, 'busy.apk', <int>[4, 5, 6]);
+    runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
+    final MihonInstallProposal proposal = await manager.prepareLocalInstall(
+      apk.path,
+    );
+    await manager.commitInstall(proposal, trustSigner: true);
+    final MangaExtensionRow row = manager.installed.single;
+
+    expect(manager.tryBeginExtensionAction(row.packageName), isTrue);
+    // 假运行时的 uninstallPrivateExtension 没实现：真走到运行时会抛别的错。
+    await expectLater(
+      manager.uninstallExtension(row),
+      throwsA(
+        isA<ExtensionBusyException>().having(
+          (ExtensionBusyException e) => e.id,
+          'id',
+          row.packageName,
+        ),
+      ),
+    );
+    expect(manager.installed.single.packageName, row.packageName);
+    expect(manager.isExtensionBusy(row.packageName), isTrue);
+    manager.endExtensionAction(row.packageName);
+    expect(manager.isExtensionBusy(row.packageName), isFalse);
+  });
+
+  // 复审 nit：契约写「占用由宿主入口原子地拿」，但两步安装以前由调用方经
+  // tryBeginExtensionAction 占。现在提案一产出就占着包名，commit（无论成败）/
+  // discard 释放，与卸载同一语义；通用调用方照契约写不会漏占。
+  test('安装提案占住包名：同包再拿提案抛 ExtensionBusyException，discard / commit 释放', () async {
+    runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
+    final MihonInstallProposal first = await manager.prepareLocalInstall(
+      (await _fixtureApk(root, 'claim-a.apk', <int>[7, 7, 1])).path,
+    );
+    final String packageName = first.inspection.packageName;
+    expect(manager.isExtensionBusy(packageName), isTrue);
+
+    final File other = await _fixtureApk(root, 'claim-b.apk', <int>[7, 7, 2]);
+    await expectLater(
+      manager.prepareLocalInstall(other.path),
+      throwsA(isA<ExtensionBusyException>()),
+    );
+    // 撞占用的那份已落地的包当场删掉，不留残骸。
+    expect(
+      Directory('${root.path}${Platform.pathSeparator}tmp')
+          .listSync()
+          .whereType<File>()
+          .where((File f) => f.path != first.tempPath),
+      isEmpty,
+    );
+    expect(manager.isExtensionBusy(packageName), isTrue);
+
+    await manager.discardProposal(first);
+    expect(manager.isExtensionBusy(packageName), isFalse);
+
+    final MihonInstallProposal second = await manager.prepareLocalInstall(
+      other.path,
+    );
+    expect(manager.isExtensionBusy(packageName), isTrue);
+    // 签名没信任又不给 trustSigner：commit 失败，提案作废，照样释放。
+    await expectLater(
+      manager.commitInstall(second, trustSigner: false),
+      throwsA(isA<MihonRuntimeException>()),
+    );
+    expect(manager.isExtensionBusy(packageName), isFalse);
+    await manager.discardProposal(second);
+
+    final MihonInstallProposal third = await manager.prepareLocalInstall(
+      other.path,
+    );
+    await manager.commitInstall(third, trustSigner: true);
+    expect(manager.isExtensionBusy(packageName), isFalse);
+    expect(manager.installed.single.packageName, packageName);
+  });
+
+  // 第 3 轮复审：ops 拿到提案后、进入 commit / discard 之前解析参数抛了 400，提案
+  // 就一直占着包名（之后安装 / 卸载全是 409，要重启）。现在提案只经作用域拿：
+  // 作用域里抛什么，提案都会被结清——占用放掉、暂存包删掉。
+  test('提案作用域：body 在 commit 之前抛出时提案被丢弃，占用放掉、暂存包删掉', () async {
+    runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
+    final File apk = await _fixtureApk(root, 'scope.apk', <int>[8, 8, 1]);
+    MihonInstallProposal? seen;
+    final StateError failure = StateError('trustSigner 不是布尔值');
+
+    await expectLater(
+      manager.withLocalInstallProposal(apk.path, (
+        MihonInstallProposal proposal,
+      ) async {
+        seen = proposal;
+        expect(
+          manager.isExtensionBusy(proposal.inspection.packageName),
+          isTrue,
+        );
+        throw failure;
+      }),
+      throwsA(same(failure)),
+    );
+
+    expect(manager.isExtensionBusy(seen!.inspection.packageName), isFalse);
+    expect(File(seen!.tempPath).existsSync(), isFalse);
+    expect(manager.installed, isEmpty);
+  });
+
+  test('提案作用域：commit 失败即结清（暂存包当场删），作用域收尾的丢弃是空操作', () async {
+    runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
+    final File apk = await _fixtureApk(root, 'scope-commit.apk', <int>[
+      8,
+      8,
+      2,
+    ]);
+    MihonInstallProposal? seen;
+
+    await expectLater(
+      manager.withLocalInstallProposal(apk.path, (
+        MihonInstallProposal proposal,
+      ) async {
+        seen = proposal;
+        // 签名没信任又不给 trustSigner：commit 失败。
+        await manager.commitInstall(proposal, trustSigner: false);
+      }),
+      throwsA(isA<MihonRuntimeException>()),
+    );
+    expect(manager.isExtensionBusy(seen!.inspection.packageName), isFalse);
+    expect(File(seen!.tempPath).existsSync(), isFalse);
+
+    // 已结清的提案上丢弃是空操作：同一份字节的新提案落在同一个暂存路径上，
+    // 旧提案的丢弃不能把它删掉、也不能放掉它的占用。
+    final MihonInstallProposal next = await manager.prepareLocalInstall(
+      apk.path,
+    );
+    expect(next.tempPath, seen!.tempPath);
+    await manager.discardProposal(seen!);
+    expect(File(next.tempPath).existsSync(), isTrue);
+    expect(manager.isExtensionBusy(next.inspection.packageName), isTrue);
+    await manager.discardProposal(next);
+    expect(manager.isExtensionBusy(next.inspection.packageName), isFalse);
   });
 
   test(
@@ -639,7 +783,7 @@ void main() {
           .where((String url) => url.endsWith('/index.json'))
           .length;
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           _bulkSnapshot(0),
           _bulkSnapshot(1),
@@ -679,7 +823,7 @@ void main() {
       ], trustSigner: true);
       runtime.invalidatedBatches.clear();
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[_bulkSnapshot(0), _bulkSnapshot(1)],
         trustSigner: true,
       );
@@ -720,7 +864,7 @@ void main() {
       await manager.reload();
       runtime.invalidatedBatches.clear();
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           _bulkSnapshot(0),
           _bulkSnapshot(1),
@@ -784,7 +928,7 @@ void main() {
         await manager.reload();
         runtime.invalidatedBatches.clear();
 
-        final MihonBulkInstallReport report = await manager.installMany(
+        final ExtensionBulkReport report = await manager.installMany(
           <MihonAvailableExtension>[_bulkSnapshot(0), _bulkSnapshot(1)],
           trustSigner: false,
           upgrade: true,
@@ -816,7 +960,7 @@ void main() {
     test('单条失败不中断整批，失败原因逐条留在报告里', () async {
       await useBulkRepository(count: 3, brokenApks: <String>{'/apk/bulk1.apk'});
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           _bulkSnapshot(0),
           _bulkSnapshot(1),
@@ -849,7 +993,7 @@ void main() {
       await useBulkRepository(count: 3);
       int seen = 0;
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           _bulkSnapshot(0),
           _bulkSnapshot(1),
@@ -875,7 +1019,7 @@ void main() {
       );
       for (int index = 0; index < 3; index++) {
         expect(
-          manager.isExtensionActionBusy('org.example.bulk$index'),
+          manager.isExtensionBusy('org.example.bulk$index'),
           isFalse,
           reason: 'bulk$index 的互斥必须在 installMany 返回前放掉',
         );
@@ -899,7 +1043,7 @@ void main() {
       );
       final List<String> progressOrder = <String>[];
 
-      final MihonBulkInstallReport report = await manager.installMany(
+      final ExtensionBulkReport report = await manager.installMany(
         <MihonAvailableExtension>[
           for (int index = 0; index < 7; index++) _bulkSnapshot(index),
         ],
@@ -921,10 +1065,7 @@ void main() {
       );
       expect(runtime.invalidatedBatches, <List<String>>[expected]);
       for (int index = 0; index < 7; index++) {
-        expect(
-          manager.isExtensionActionBusy('org.example.bulk$index'),
-          isFalse,
-        );
+        expect(manager.isExtensionBusy('org.example.bulk$index'), isFalse);
       }
     });
   });

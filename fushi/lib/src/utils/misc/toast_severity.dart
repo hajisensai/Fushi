@@ -115,7 +115,7 @@ bool mineToastShown(
 ///
 /// 住在这个文件而不是 `fushi_toast.dart`，理由同文件头：视频页要用它。
 /// 各 entry point 拿到 `AppModel` 后经 [filter] 装上读偏好的闭包
-/// （`AppModel.mineNoticeShown` → [mineToastShown]）；没装时一律说（存量行为）。
+/// （`AppModel.mineNoticeFilter` → [mineToastShown]）；没装时一律说（存量行为）。
 abstract final class MineNotices {
   static bool Function(MineToastStatus status) filter = _showEvery;
 

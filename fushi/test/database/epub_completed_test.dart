@@ -13,7 +13,7 @@ Future<String> _insertBook(FushiDatabase db, String key) => db.insertEpubBook(
     bookKey: key,
     title: key,
     epubPath: '/tmp/$key.epub',
-    extractDir: '/tmp/$key',
+    extractDir: rootRegistry.toStored('/tmp/$key'),
     chapterCount: 1,
     chaptersJson: '[]',
     importedAt: DateTime.now().millisecondsSinceEpoch,

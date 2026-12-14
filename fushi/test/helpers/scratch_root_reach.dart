@@ -1,3 +1,4 @@
+// tests-for-changes: packages/*/*
 import 'dart:io';
 
 /// 专属临时根相关守卫（`test/storage/scratch_root_guard_test.dart`、

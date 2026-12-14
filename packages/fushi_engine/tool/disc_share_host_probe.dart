@@ -2,7 +2,7 @@
 // 共享会话，打印会话根 URL，供 `tool/bluray/verify_menu_render.py --remote-disc` /
 // `--remote-dvd` 让 libmpv 经 HTTP 读这张盘的原盘菜单。
 //
-//   dart run tool/disc_share_host_probe.dart --disc "D:/video/<盘>" [--port N] [--minutes N]
+//   dart tool/disc_share_host_probe.dart --disc "D:/video/<盘>" [--port N] [--minutes N]
 //
 // 明文 http、只听 loopback（取证链里不需要 TLS——生产路径的 TLS 由 app 中继终结，
 // libmpv 永远只看到 loopback 明文）。打印一行 JSON（baseUrl / device / manifest 概要），

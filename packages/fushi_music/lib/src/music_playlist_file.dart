@@ -34,8 +34,9 @@ const List<String> kMusicPlaylistFileExtensions = <String>['m3u', 'm3u8'];
 class _PlaylistBindings {
   _PlaylistBindings(this._lib) {
     try {
-      parse = _lib.library.lookupFunction<_ParseC, _ParseDart>(
+      parse = NativeFn(
         'ffm_playlist_parse',
+        (String s) => _lib.library.lookupFunction<_ParseC, _ParseDart>(s),
       );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('playlist', e);
@@ -43,7 +44,7 @@ class _PlaylistBindings {
   }
 
   final FushiMusic _lib;
-  late final _ParseDart parse;
+  late final NativeFn<_ParseDart> parse;
 
   static _PlaylistBindings? _instance;
   static _PlaylistBindings get instance =>
@@ -65,17 +66,19 @@ MusicPlaylistFile parseMusicPlaylistFile(Uint8List bytes, {String? baseDir}) {
     final Uint8List base = utf8.encode(baseDir ?? '');
     final Pointer<Pointer<Uint8>> outPtr = arena<Pointer<Uint8>>();
     final Pointer<Size> outLen = arena<Size>();
-    final int rc = b.parse(
-      _copyIn(bytes, arena),
-      bytes.length,
-      _copyIn(base, arena),
-      base.length,
-      outPtr,
-      outLen,
+
+    final NativeCallException? failed = b._lib.calls.failure(
+      b.parse,
+      (f) => f(
+        _copyIn(bytes, arena),
+        bytes.length,
+        _copyIn(base, arena),
+        base.length,
+        outPtr,
+        outLen,
+      ),
     );
-    if (rc != FfmStatus.ok) {
-      throw MusicScanWireError('ffm_playlist_parse failed (status $rc)');
-    }
+    if (failed != null) throw MusicScanWireError(failed.toString());
     final int len = outLen.value;
     final Uint8List copy = Uint8List.fromList(
       outPtr.value.asTypedListOutOfLine(len),

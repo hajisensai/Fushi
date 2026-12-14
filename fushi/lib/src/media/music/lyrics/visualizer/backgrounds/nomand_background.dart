@@ -8,7 +8,6 @@
 library;
 
 import 'dart:async';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -20,6 +19,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/backgrounds/background_s
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 // ---------------------------------------------------------------------------
 // 参数（folia `DEFAULT_NOMAND_BACKGROUND_TUNING`，键名沿用字段名）
@@ -1232,7 +1232,7 @@ class NomandBackgroundScene extends LyricVisualizerBackgroundScene {
 }
 
 Future<Uint8List> _renderInIsolate(NomandJob job) =>
-    Isolate.run(() => nomandRender(job));
+    runIsolateWithRoots(() => nomandRender(job));
 
 /// 源图 → 后台逐像素效果 → `ui.Image`。[source] 归调用方。
 Future<ui.Image> bakeNomandBackground(

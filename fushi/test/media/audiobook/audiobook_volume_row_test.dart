@@ -11,6 +11,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 
 import '../../widgets/widget_test_helpers.dart';
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 有声书音量粒度（飞书 row50「音量调整要更细一点」）：
 /// 旧实现 divisions: 20（0–200% 共 20 档）= 拖动和方向键都是 10% 一跳。
@@ -43,7 +44,11 @@ void main() {
       theme: ThemeData.light(useMaterial3: true),
       home: Scaffold(body: body),
       builder: (BuildContext context, Widget? child) =>
-          wrapWithGlobalNavigation(navigatorKey: navKey, child: child!),
+          wrapWithGlobalNavigation(
+            registry: defaultShortcutRegistry(),
+            navigatorKey: navKey,
+            child: child!,
+          ),
     );
   }
 

@@ -86,15 +86,23 @@
 
   // 键名保留旧名以兼容既有用户设置，语义已是启用原生 Side Panel 字幕能力。
   var SETTING_KEY = 'netflixSubtitlePanel';
+  // 开关缺省值只在 settings-manifest.js（manifest.json 先于本文件装入）。
+  var SETTINGS = globalThis.FUSHI_SETTINGS_MANIFEST;
   function readEnabled(cb) {
+    function fromStored(c) { cb(SETTINGS.toggle(c, SETTING_KEY)); }
+    function fallback() { cb(SETTINGS.toggleDefault(SETTING_KEY)); }
     try {
       var p = chrome.storage.local.get(SETTING_KEY);
       if (p && typeof p.then === 'function') {
-        p.then(function (c) { cb(!!(c && c[SETTING_KEY] === true)); }, function () { cb(false); });
+        p.then(fromStored, fallback);
       } else {
-        chrome.storage.local.get(SETTING_KEY, function (c) { cb(!!(c && c[SETTING_KEY] === true)); });
+        chrome.storage.local.get(SETTING_KEY, fromStored);
       }
-    } catch (_) { cb(false); }
+    } catch (_) {
+      // 扩展被重载 / 更新后旧内容脚本的上下文失效，chrome.storage 同步抛
+      // 「Extension context invalidated」；此时读不到存储，按 manifest 缺省值走。
+      fallback();
+    }
   }
   function teardownAll() {
     endOverlayDrag(false);
@@ -280,14 +288,14 @@
 
   function applySubtitlePreferences(c) {
     c = c || {};
-    st.overlayEnabled = c.subtitleOverlayEnabled !== false;
-    st.dragDropEnabled = c.subtitleDragDropEnabled !== false;
-    st.autoScroll = c.subtitleAutoScroll !== false;
-    st.overlayAutoLookup = c.subtitleOverlayAutoLookup === true;
-    st.overlayBlur = c.subtitleOverlayBlur === true;
-    st.overlayAllTracks = c.subtitleOverlayAllTracks === true;
-    st.overlayBackground = c.subtitleOverlayBackground !== false;
-    st.replaceNative = c.subtitleReplaceNative === true;
+    st.overlayEnabled = SETTINGS.toggle(c, 'subtitleOverlayEnabled');
+    st.dragDropEnabled = SETTINGS.toggle(c, 'subtitleDragDropEnabled');
+    st.autoScroll = SETTINGS.toggle(c, 'subtitleAutoScroll');
+    st.overlayAutoLookup = SETTINGS.toggle(c, 'subtitleOverlayAutoLookup');
+    st.overlayBlur = SETTINGS.toggle(c, 'subtitleOverlayBlur');
+    st.overlayAllTracks = SETTINGS.toggle(c, 'subtitleOverlayAllTracks');
+    st.overlayBackground = SETTINGS.toggle(c, 'subtitleOverlayBackground');
+    st.replaceNative = SETTINGS.toggle(c, 'subtitleReplaceNative');
     st.overlayPos = normalizeOverlayPos(c[OVERLAY_POS_KEY]);
     st.overlayStyle = (c[OVERLAY_STYLE_KEY] && typeof c[OVERLAY_STYLE_KEY] === 'object') ? c[OVERLAY_STYLE_KEY] : null;
     // 外观变了（字号/行高/底板尺寸/自适应开关…）：下一次重摆必须重算自适应倍率，否则
@@ -622,14 +630,17 @@
 
   // content.js 的 Shift 悬停查词命中自绘覆盖层时用：指针所在那一行的 cue 窗。多行同屏（BUG-4719）
   // 时按播放时刻只能取到一句，不带窗会让悬停上一行配上下一行的例句。不在覆盖层里 / 没指着行 → null。
-  window.fushiSubtitleOverlayCueWindowAt = function (node) {
+  // 节点是否在自绘覆盖层里（制卡取句判「词在哪个区域」用：覆盖层里的词例句取字幕，覆盖层外的取页面正文）。
+  window.fushiSubtitleOverlayContainsNode = function (node) {
     var el = st.overlayEl;
-    if (!el || !node) return null;
-    var inside = false;
+    if (!el || !node) return false;
     for (var n = node; n; n = n.parentNode) {
-      if (n === el) { inside = true; break; }
+      if (n === el) return true;
     }
-    if (!inside) return null;
+    return false;
+  };
+  window.fushiSubtitleOverlayCueWindowAt = function (node) {
+    if (!window.fushiSubtitleOverlayContainsNode(node)) return null;
     var cue = overlayCueForNode(node);
     return cue ? { text: cue.text, startMs: cue.startMs, endMs: cue.endMs } : null;
   };
@@ -2104,7 +2115,11 @@
   try {
     chrome.storage.onChanged.addListener(function (changes, area) {
       if (area !== 'local' || !changes) return;
-      if (changes[SETTING_KEY]) applyEnabled(changes[SETTING_KEY].newValue === true);
+      if (changes[SETTING_KEY]) {
+        var gate = {};
+        gate[SETTING_KEY] = changes[SETTING_KEY].newValue;
+        applyEnabled(SETTINGS.toggle(gate, SETTING_KEY));
+      }
       // 以当前值快照为底、只覆盖真正变化的键——单键变更绝不把其它偏好刷回默认。
       var prefs = prefsSnapshot();
       var changed = false;

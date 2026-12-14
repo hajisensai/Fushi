@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
@@ -20,7 +19,6 @@ import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 
 /// 页图来源目录归谁——决定页图是**拷**进书目录还是**移**进去。
@@ -297,7 +295,9 @@ class MangaImporter {
     String relativeUrl,
   ) async {
     final Uint8List bytes = await src.readAsBytes();
-    final Uint8List? png = await Isolate.run(() => encodeImageAsPng(bytes));
+    final Uint8List? png = await runIsolateWithRoots(
+      () => encodeImageAsPng(bytes),
+    );
     if (png == null) {
       throw MangaImportException('Could not decode manga page: $relativeUrl');
     }
@@ -693,7 +693,7 @@ class MangaImporter {
         restore: (EpubBookRow existing) async {
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(stagedDir!),
-            targetDir: existing.extractDir,
+            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -735,7 +735,8 @@ class MangaImporter {
                 srcDir: Directory(stagedDir!),
                 targetDir: await MangaStorage.bookPath(bookKey),
                 liveExtractDirs: liveBooks.map(
-                  (EpubBookMeta b) => b.extractDir,
+                  (EpubBookMeta b) =>
+                      rootRegistry.localPathOrEmpty(b.extractDir),
                 ),
               );
               placedDir = bookDir;
@@ -772,9 +773,6 @@ class MangaImporter {
           mediaType: kActivityMediaBook,
           title: placed.storedTitle,
           mediaKey: placed.bookKey,
-          dateKey: FushiTimeFormat.dayKey(
-            DateTime.fromMillisecondsSinceEpoch(placed.importedAtMs),
-          ),
           timestampMs: placed.importedAtMs,
         );
       } catch (e) {
@@ -793,11 +791,16 @@ class MangaImporter {
           engineLog.log('MangaImporter.rollbackDelete', rollbackError, stack);
         }
       }
-      for (final String? own in <String?>[placedDir, stagedDir]) {
-        if (own == null) continue;
+      // 行已插成的：上面删掉那一行，账本把落位的书目录交给回收器（受管区域只有回收器
+      // 删，BUG-5825），这里不删第二遍。
+      for (final (String? own, WriteResidueKind kind)
+          in <(String?, WriteResidueKind)>[
+            if (inserted == null) (placedDir, WriteResidueKind.uncommitted),
+            (stagedDir, WriteResidueKind.staging),
+          ]) {
+        if (own == null || (inserted != null && own == placedDir)) continue;
         try {
-          final Directory dir = Directory(own);
-          if (dir.existsSync()) dir.deleteSync(recursive: true);
+          deleteWriteResidueSync(Directory(own), kind);
         } catch (cleanupError, stack) {
           engineLog.log('MangaImporter.rollbackDir', cleanupError, stack);
         }
@@ -853,8 +856,7 @@ class MangaImporter {
       return target.bookKey;
     } catch (_) {
       try {
-        final Directory dir = Directory(staged);
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
+        deleteWriteResidueSync(Directory(staged), WriteResidueKind.staging);
       } catch (cleanupError, stack) {
         engineLog.log('MangaImporter.rebuildInPlace', cleanupError, stack);
       }
@@ -879,7 +881,7 @@ class MangaImporter {
       title: title,
       coverPath: Value(coverRel),
       epubPath: MangaStorage.kMangaJsonFileName,
-      extractDir: bookDir,
+      extractDir: rootRegistry.toStored(bookDir),
       chapterCount: pageCount,
       chaptersJson: '[]',
       importedAt: importedAt,
@@ -1011,8 +1013,10 @@ class MangaImporter {
     Map<String, Object?> root,
     String mokuroPath,
   ) {
-    final String title = (root['title'] as String?)?.trim() ?? '';
-    final String volume = (root['volume'] as String?)?.trim() ?? '';
+    final Object? rawTitle = root['title'];
+    final Object? rawVolume = root['volume'];
+    final String title = rawTitle is String ? rawTitle.trim() : '';
+    final String volume = rawVolume is String ? rawVolume.trim() : '';
     final String base = p.basenameWithoutExtension(mokuroPath);
     if (title.isEmpty) return base.isNotEmpty ? base : 'manga';
     if (volume.isNotEmpty && !title.contains(volume)) return '$title $volume';

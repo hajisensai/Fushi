@@ -5,6 +5,8 @@
 import 'dart:async';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -28,7 +30,7 @@ Future<Object?> _call(
     if (route.method != method) continue;
     final Map<String, String>? params = route.match(path);
     if (params == null) continue;
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -91,7 +93,7 @@ List<CtlRoute> _routesFor(SrsDbStore? store, {bool Function()? enabled}) =>
     buildSrsCtlRoutesFor(
       SrsCtlDeps(
         store: () async => store,
-        moduleEnabled: enabled ?? () => true,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => enabled?.call() ?? true),
       ),
     );
 
@@ -122,7 +124,7 @@ void main() {
       final List<CtlRoute> routes = buildSrsCtlRoutesFor(
         SrsCtlDeps(
           store: () async => null,
-          moduleEnabled: () => false,
+          gates: OpGates.fake(moduleOn: (ModuleId _) => false),
           libraryDir: () {
             dirAsked = true;
             return 'D:/lib';
@@ -272,7 +274,11 @@ void main() {
 
     test('conflicts 列出建议；merge 后被吸收的删除、复习历史并入、建议消失', () async {
       final String keep = await _addNote(store, '雪', 'ゆき');
-      final String other = await _addNote(store, '雪', 'ゆき');
+      // 合并建议只认两台设备并发制的同词笔记（BUG-6135）：另一条在另一台设备上离线建。
+      final String other = await srsOnPeerDevice(
+        store,
+        (SrsDbStore peer) => _addNote(peer, '雪', 'ゆき'),
+      );
       final String keepCard = (await store.cardsOfNote(keep)).first.id;
       await store.answer(keepCard, 3);
       await store.answer((await store.cardsOfNote(other)).first.id, 1);
@@ -333,7 +339,10 @@ void main() {
 
     test('dismiss：少于两条 400；标记后建议消失、两条都在', () async {
       final String a = await _addNote(store, '雨', 'あめ');
-      final String b = await _addNote(store, '雨', 'あめ');
+      final String b = await srsOnPeerDevice(
+        store,
+        (SrsDbStore peer) => _addNote(peer, '雨', 'あめ'),
+      );
       await expectLater(
         _call(
           routes,

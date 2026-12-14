@@ -633,6 +633,7 @@ pub(crate) fn check_kind(conn: &Connection) -> Result<(), String> {
             "gen4 store: schema {v} is newer than this build ({SCHEMA})"
         ));
     }
+    // 比 SCHEMA 旧的只有 [ADDITIVE_FROM] 里的号能就地升级（[open] 在写锁内先留还原点再升级），其余一律拒绝。
     if v != SCHEMA && !ADDITIVE_FROM.contains(&v) {
         return Err(format!(
             "gen4 store: not a generation 4 library of this build (schema {v})"
@@ -803,6 +804,9 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     check_kind(&conn)?;
     configure(&conn)?;
     in_write_tx(&conn, |c| {
+        // 写锁已在手、本事务还没写任何东西：升级前还原点拍到的一定是升级前的原样库（另一个连接 / 进程
+        // 不可能在这期间把它升了一半），拍不成就整笔回滚、拒绝开库。
+        snapshot_before_additive_upgrade(c, path)?;
         // 还没有任何表 = 这一笔建库：从第一页起就开着 `secure_delete`，记下来（`scrub.rs` 第 3 条：有这个标记的库
         // 清除时不必整库整理）。
         let born = !c
@@ -817,6 +821,35 @@ pub fn open(path: &Path) -> Result<Connection, String> {
         Ok(())
     })?;
     Ok(conn)
+}
+
+/// [check_kind] 放行的库若停在 [ADDITIVE_FROM] 的旧号，[install] 马上会把它就地升到 [SCHEMA]（升完旧版本就打不开了）：
+/// 动手之前先留一份 `pre_update` 还原点（`restore_point.rs`，与 Dart 侧主库同一套格式与目录）。调用方（[open]）已拿着
+/// 写锁、还没写：快照由另一条只读连接 `VACUUM INTO`，读到的是升级前最后一次提交的状态。快照失败（含空间不足）返回
+/// `Err`，[open] 整笔回滚、拒绝开库——与主库「拍不成还原点就拒绝升级」同一口径，不跳过快照照常升级。新建库 / 已是
+/// [SCHEMA] 的库什么都不做。
+fn snapshot_before_additive_upgrade(conn: &Connection, path: &Path) -> Result<(), String> {
+    let Some(from) = stored_schema(conn) else {
+        return Ok(());
+    };
+    if !ADDITIVE_FROM.contains(&from) {
+        return Ok(());
+    }
+    super::restore_point::snapshot_before_upgrade(path, from, SCHEMA, None)
+        .map(|_| ())
+        .map_err(|e| {
+            format!("gen4 store: refusing to upgrade schema {from} without a restore point: {e}")
+        })
+}
+
+/// `srs_meta` 里记的 `schema`；没有这张表 / 这一行 / 不是数字时为 `None`。只读。
+fn stored_schema(conn: &Connection) -> Option<i64> {
+    conn.query_row("SELECT value FROM srs_meta WHERE key = 'schema'", [], |r| {
+        r.get::<_, String>(0)
+    })
+    .ok()?
+    .parse::<i64>()
+    .ok()
 }
 
 /// [open] 给连接设的忙等时长（别的连接拿着锁时等多久再报 `database is locked`）。与协议 3 `store/mod.rs` 的
@@ -940,9 +973,14 @@ mod tests {
         (String::from_utf8(out).unwrap(), i + 1)
     }
 
-    /// 一个文件（测试模块之前的部分）里的全部 SQL 语句字面量。
+    /// 一个文件的产品代码（`guards_tests.rs` [live_code]：去掉注释与每个 `#[cfg(test)]` 条目，不截到文件尾）里的全部 SQL
+    /// 语句字面量。以前按第一个 `#[cfg(test)]` 截断：函数体里的测试计数、只给测试用的方法也带这个属性，cache.rs 从第
+    /// 331 行起一条都没查。
+    ///
+    /// [live_code]: super::super::guards_tests::live_code
     fn statements(src: &str) -> Vec<String> {
-        let src = src.split("#[cfg(test)]").next().unwrap().as_bytes();
+        let code = super::super::guards_tests::live_code(src);
+        let src = code.as_bytes();
         let mut out = Vec::new();
         let mut i = 0;
         while i < src.len() {
@@ -1017,7 +1055,8 @@ mod tests {
                 }
             }
         }
-        assert!(seen > 60, "only {seen} statements found");
+        // 五个文件的产品语句有 140 多条：明显少了就是又漏了一片。
+        assert!(seen > 120, "only {seen} statements found");
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
@@ -1418,6 +1457,94 @@ mod tests {
             })
             .unwrap();
         assert_eq!(probe, "1");
+    }
+
+    /// 停在 [ADDITIVE_FROM] 旧号的库：[open] 就地升级之前先留一份 `pre_update` 还原点（schema 旧号 → [SCHEMA]，快照里
+    /// 还是旧号）；已是 [SCHEMA] 的库再打开不留。
+    #[test]
+    fn open_snapshots_before_an_additive_upgrade_only() {
+        let dir = crate::store::sync2::tests::tempdir::new("gen4-open-snapshot");
+        let path = dir.0.join("srs4.db");
+        let store = dir.0.join(super::super::restore_point::STORE_DIR);
+        let from = *ADDITIVE_FROM.iter().min().unwrap();
+        {
+            let conn = open(&path).unwrap();
+            conn.execute(
+                "UPDATE srs_meta SET value = ?1 WHERE key = 'schema'",
+                [from.to_string()],
+            )
+            .unwrap();
+        }
+        assert!(
+            super::super::restore_point::list(&store, super::super::restore_point::DATABASE)
+                .is_empty(),
+            "a fresh install takes no restore point"
+        );
+        drop(open(&path).unwrap());
+        let points =
+            super::super::restore_point::list(&store, super::super::restore_point::DATABASE);
+        assert_eq!(points.len(), 1);
+        let (id, meta) = &points[0];
+        assert_eq!(meta.kind, "pre_update");
+        assert_eq!((meta.from_schema, meta.to_schema), (from, SCHEMA));
+        let snap = Connection::open(store.join(id).join("srs4.db")).unwrap();
+        let v: String = snap
+            .query_row("SELECT value FROM srs_meta WHERE key = 'schema'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            v,
+            from.to_string(),
+            "the snapshot holds the pre-upgrade library"
+        );
+        drop(open(&path).unwrap());
+        assert_eq!(
+            super::super::restore_point::list(&store, super::super::restore_point::DATABASE).len(),
+            1,
+            "an up-to-date library takes no further restore point"
+        );
+    }
+
+    /// 升级前还原点拍不成（这里用一个占住 `restore_points` 名字的文件造「建不了目录」）：[open] 拒绝开库、整笔回滚，
+    /// 库仍停在旧号（不跳过快照照常升级）；挪开障碍后照常拍点并升级。
+    #[test]
+    fn open_refuses_the_upgrade_when_the_restore_point_cannot_be_written() {
+        let dir = crate::store::sync2::tests::tempdir::new("gen4-open-snapshot-refused");
+        let path = dir.0.join("srs4.db");
+        let store = dir.0.join(super::super::restore_point::STORE_DIR);
+        let from = *ADDITIVE_FROM.iter().min().unwrap();
+        {
+            let conn = open(&path).unwrap();
+            conn.execute(
+                "UPDATE srs_meta SET value = ?1 WHERE key = 'schema'",
+                [from.to_string()],
+            )
+            .unwrap();
+        }
+        std::fs::write(&store, b"blocker").unwrap();
+        let err = open(&path).unwrap_err();
+        assert!(err.contains("restore point"), "{err}");
+        let schema_of = |p: &Path| -> String {
+            Connection::open(p)
+                .unwrap()
+                .query_row("SELECT value FROM srs_meta WHERE key = 'schema'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(
+            schema_of(&path),
+            from.to_string(),
+            "the library stays at the old schema"
+        );
+        std::fs::remove_file(&store).unwrap();
+        drop(open(&path).unwrap());
+        assert_eq!(schema_of(&path), SCHEMA.to_string());
+        assert_eq!(
+            super::super::restore_point::list(&store, super::super::restore_point::DATABASE).len(),
+            1
+        );
     }
 
     /// [in_write_tx] 在跑 [f] 之前就拿到写锁：闭包里只读，别的连接也已经拿不到写锁（延迟事务这时还没锁，读完再升级

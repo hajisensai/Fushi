@@ -13,20 +13,20 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 /// 纯函数：集号 + 集名 → 展示名。
 ///
-/// 格式 `E<零填充集号> <集名>`（如 `E01 出会い`；无集名时只有 `E01`）。
-/// [padWidth] 是集号最小宽度（默认 2；三位数集号的长番由调用方按最大集号传
-/// 3），语言中立、可被文件名排序。
+/// 格式 `<集记号> <集名>`（如 `E01 出会い`；无集名时只有 `E01`）。集记号是全应用
+/// 唯一的 [videoEpisodeToken]（无季号、至少两位补零），语言中立。
 String proposeEpisodeDisplayName({
   required int episodeNumber,
   String? episodeTitle,
-  int padWidth = 2,
 }) {
-  final String number = episodeNumber.toString().padLeft(padWidth, '0');
+  final String code = videoEpisodeToken(null, episodeNumber);
   final String? title = episodeTitle?.trim();
-  return (title == null || title.isEmpty) ? 'E$number' : 'E$number $title';
+  return (title == null || title.isEmpty) ? code : '$code $title';
 }
 
 /// 一条改名提案：旧名 → 新名（`newTitle != oldTitle` 才产出）。
@@ -77,15 +77,6 @@ Future<List<EpisodeRenameProposal>> renameCollectionEpisodes({
   }
   if (scraped.isEmpty) return const <EpisodeRenameProposal>[];
 
-  int maxEpisode = 0;
-  for (final ({VideoBookRow book, VideoScrapeMetaRow meta, int episode}) s
-      in scraped) {
-    if (s.episode > maxEpisode) maxEpisode = s.episode;
-  }
-  final int padWidth = maxEpisode.toString().length < 2
-      ? 2
-      : maxEpisode.toString().length;
-
   final List<EpisodeRenameProposal> proposals = <EpisodeRenameProposal>[];
   for (final ({VideoBookRow book, VideoScrapeMetaRow meta, int episode}) s
       in scraped) {
@@ -97,7 +88,6 @@ Future<List<EpisodeRenameProposal>> renameCollectionEpisodes({
     final String newTitle = proposeEpisodeDisplayName(
       episodeNumber: s.episode,
       episodeTitle: episodeTitle,
-      padWidth: padWidth,
     );
     if (newTitle == s.book.title) continue;
     proposals.add(

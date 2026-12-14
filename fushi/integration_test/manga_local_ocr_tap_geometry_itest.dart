@@ -26,7 +26,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_audio/fushi_audio.dart'
+    show LocalProgressWrite, ReaderCharAnchor, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show kMangaOcrPipelineRevision;
@@ -127,7 +128,7 @@ void main() {
           bookKey: key,
           title: 'Tap geometry fixture',
           epubPath: 'manga.json',
-          extractDir: bookDir.path,
+          extractDir: rootRegistry.toStored(bookDir.path),
           chapterCount: beforePages.length,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -147,18 +148,23 @@ void main() {
           'ocrTrigger': 'manual',
         },
       );
-      await ReaderPositionRepository(
-        appModel.database,
-      ).save(bookUid: book.uid, sectionIndex: probePage, normCharOffset: 0);
+      await ReaderProgressStore(appModel.database).commit(
+        LocalProgressWrite(
+          bookUid: book.uid,
+          sectionIndex: probePage,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.unmeasured,
+        ),
+      );
 
-      final String engineBefore = appModel.mangaOcrEnginePreference;
-      final String spreadBefore = appModel.mangaSpreadPreference;
-      final bool floatingBefore = appModel.mangaChromeFloating;
+      final String engineBefore = appModel.prefsRepo.mangaOcrEnginePreference;
+      final String spreadBefore = appModel.prefsRepo.mangaSpreadPreference;
+      final bool floatingBefore = appModel.prefsRepo.mangaChromeFloating;
       final NavigatorState navigator = appModel.navigatorKey.currentState!;
       try {
-        await appModel.setMangaOcrEnginePreference('local_onnx');
-        await appModel.setMangaSpreadPreference('single');
-        await appModel.setMangaChromeFloating(false);
+        await appModel.prefsRepo.setMangaOcrEnginePreference('local_onnx');
+        await appModel.prefsRepo.setMangaSpreadPreference('single');
+        await appModel.prefsRepo.setMangaChromeFloating(false);
         final BuildContext context = navigator.context;
         if (!context.mounted) fail('navigator unmounted');
         unawaited(
@@ -295,9 +301,9 @@ void main() {
       } finally {
         navigator.popUntil((Route<dynamic> route) => route.isFirst);
         await tester.pump(const Duration(seconds: 1));
-        await appModel.setMangaOcrEnginePreference(engineBefore);
-        await appModel.setMangaSpreadPreference(spreadBefore);
-        await appModel.setMangaChromeFloating(floatingBefore);
+        await appModel.prefsRepo.setMangaOcrEnginePreference(engineBefore);
+        await appModel.prefsRepo.setMangaSpreadPreference(spreadBefore);
+        await appModel.prefsRepo.setMangaChromeFloating(floatingBefore);
         if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
       }
     },

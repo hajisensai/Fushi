@@ -215,11 +215,22 @@ Future<Set<int>> applyOrganizeActions(
       case OrganizeActionKind.create:
         // `createMediaCollection` 遇到同 (name, type) 的已有行会直接返回它的 id。
         // 查重与新建放进同一个事务，分清这次是真新建还是落进了已有合集：落进已有的
-        // 一律按「并入」处理——空合集清理与撤销只能删这次真正建出来的合集。
-        final ({int id, bool created}) made = await db.transaction(() async {
+        // 一律按「并入」处理——撤销只能删这次真正建出来的合集。
+        // 要新建时先确认至少有一个成员放得进去（成员墓碑按自然键查，不需要行）：
+        // 全被用户移出过就不建，绝不留一行空合集（BUG-5715 复审）。
+        final ({int id, bool created})? made = await db.transaction(() async {
           final MediaCollectionRow? existing = await db
               .getMediaCollectionByNaturalKey(a.name!, a.collectionType);
           if (existing != null) return (id: existing.id, created: false);
+          if (!_anyPlaceable(
+            await db.collectionMemberTombstoneKeysFor(
+              a.name!,
+              a.collectionType,
+            ),
+            a.entries,
+          )) {
+            return null;
+          }
           final int id = await db.createMediaCollection(
             a.name!,
             collectionType: a.collectionType,
@@ -230,17 +241,12 @@ Future<Set<int>> applyOrganizeActions(
           );
           return (id: id, created: true);
         });
+        if (made == null) continue;
         final MediaCollectionRow c = (await db.getMediaCollectionById(
           made.id,
         ))!;
         final List<OrganizeMemberRow> added = await _addRows(db, c, a.entries);
-        if (added.isEmpty) {
-          // 成员全被用户移出过：不留这次新建出来的空合集。
-          if (made.created && (await db.getCollectionItems(made.id)).isEmpty) {
-            await db.deleteMediaCollectionRaw(made.id);
-          }
-          continue;
-        }
+        if (added.isEmpty) continue;
         touched.add(made.id);
         await _record(
           db,
@@ -428,6 +434,17 @@ Future<Set<String>> _memberKeysOf(FushiDatabase db, int collectionId) async =>
       ))
         '${i.mediaType}\u0000${i.entryKey}',
     };
+
+/// [entries] 里是否至少有一行不在成员墓碑 [tombstoned] 里（与 [_addRows] 同一判据）。
+bool _anyPlaceable(Set<String> tombstoned, List<OrganizeEntry> entries) {
+  for (final OrganizeEntry e in entries) {
+    if (tombstoned.contains(e.tombstoneKey)) continue;
+    for (final OrganizeMemberRow r in e.rows) {
+      if (!tombstoned.contains(r.tombstoneKey)) return true;
+    }
+  }
+  return false;
+}
 
 Future<List<OrganizeMemberRow>> _addRows(
   FushiDatabase db,

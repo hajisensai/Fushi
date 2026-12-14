@@ -7,8 +7,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:fushi_cli/fushi_cli.dart' show CtlCall, CtlRoute;
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_projections.dart';
@@ -22,12 +24,14 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:test/test.dart' as package_test;
+import 'package:fushi_engine/srs/srs_storage.dart';
 
 import 'support/srs_fake_engine.dart';
 import 'support/srs_rwkv_transcript.dart';
+import 'support/srs_rwkv_wait.dart';
 import 'support/srs_stats_rows.dart';
 import 'support/srs_test_storage.dart';
-import 'package:fushi_engine/srs/srs_storage.dart';
+import '../support/poll_until.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000000aa';
 const int kDay = 86400000;
@@ -75,6 +79,13 @@ class _FakeBackend implements SrsRwkvBackend {
   int restores = 0;
   int queries = 0;
   int appends = 0;
+
+  /// 直接查询（[query]，不进分数表）的次数与行数：浏览页的保持率、统计页的此刻 R、检查器曲线走这里。
+  int directQueries = 0;
+  int directRows = 0;
+
+  /// 每次直接查询的行数（按调用顺序）。
+  final List<int> directBatches = <int>[];
 
   /// 经 [append] 进撤销日志的行数 / 经 [replay] 整块回放的行数。
   int appendedRows = 0;
@@ -313,6 +324,9 @@ class _FakeBackend implements SrsRwkvBackend {
       ],
     );
     queries++;
+    directQueries++;
+    directRows += rows.length;
+    directBatches.add(rows.length);
     return Float32List.fromList(<double>[
       for (int i = 0; i < rows.length; i++) _r(rows.cardIdAt(i)),
     ]);
@@ -447,23 +461,26 @@ class _RecordedService extends SrsRwkvService {
     return out;
   }
 
+  /// 「此刻」打分（[currentRetrievability] 也经这里）：每个时刻记一条，与一次一个时刻时的记录同形。
   @override
-  Future<List<double>?> currentRetrievability(
+  Future<List<List<double>>?> currentRetrievabilityAt(
     List<SrsRwkvCandidate> cards, {
-    required int nowMs,
+    required List<int> atMs,
   }) async {
-    final List<double>? out = await super.currentRetrievability(
+    final List<List<double>>? out = await super.currentRetrievabilityAt(
       cards,
-      nowMs: nowMs,
+      atMs: atMs,
     );
-    _scores.add(<Object?>[
-      'current',
-      _t.time(nowMs),
-      cards.length,
-      out != null,
-      _result(cards, out),
-    ]);
-    _t.events++;
+    for (int t = 0; t < atMs.length; t++) {
+      _scores.add(<Object?>[
+        'current',
+        _t.time(atMs[t]),
+        cards.length,
+        out != null,
+        _result(cards, out?[t]),
+      ]);
+      _t.events++;
+    }
     return out;
   }
 }
@@ -495,14 +512,19 @@ class _Fixture {
 
   /// 用例结束：等后台的编排停下来，关掉还开着的服务（存快照），再与夹具比较。
   Future<void> _finish(String name) async {
-    Future<void> quiesce() async {
-      int stable = 0;
+    // 连续 4 次（相隔 5 ms）事件数不变才算安静；不设轮数上限，等不到就是真没停下来。
+    Future<void> quiesce() {
+      int stable = -1;
       int seen = transcript.events;
-      for (int i = 0; i < 400 && stable < 4; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-        stable = transcript.events == seen ? stable + 1 : 0;
-        seen = transcript.events;
-      }
+      return pollUntil(
+        () {
+          stable = transcript.events == seen ? stable + 1 : 0;
+          seen = transcript.events;
+          return stable >= 4;
+        },
+        reason: 'RWKV 事件流安静下来',
+        interval: const Duration(milliseconds: 5),
+      );
     }
 
     if (_services.isEmpty) return;
@@ -680,15 +702,8 @@ Future<void> _idle(SrsRwkvService service) async {
   await pumpEventQueue();
 }
 
-Future<void> _settled(SrsRwkvService service) async {
-  for (int i = 0; i < 500; i++) {
-    if (service.status.phase == SrsRwkvPhase.ready) return;
-    await Future<void>.delayed(const Duration(milliseconds: 2));
-  }
-  fail(
-    'RWKV service did not become ready: ${service.status.phase} ${service.status.error}',
-  );
-}
+Future<void> _settled(SrsRwkvService service) =>
+    srsRwkvAwaitPhase(service, SrsRwkvPhase.ready);
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -847,6 +862,52 @@ void main() {
   });
 
   group('服务', () {
+    test('原生库加载失败：原异常经状态事件报出，这一次与之后的命令都回 null，不漏进 zone', () async {
+      final _Fixture f = await _Fixture.create();
+      final List<Object> leaked = <Object>[];
+      await runZonedGuarded(() async {
+        final SrsRwkvService service = SrsRwkvService(
+          store: f.store,
+          models: f.models(),
+          snapshotDir: Directory('${f.dir.path}/state-no-library'),
+          // 注入加载失败：只试这一个不存在的文件。
+          libraryPath: p.join(f.dir.path, 'missing', 'fushi_rwkv_lib'),
+        );
+        try {
+          final Future<SrsRwkvStatus> failed = service.statusChanges.firstWhere(
+            (SrsRwkvStatus s) => s.phase == SrsRwkvPhase.failed,
+          );
+          // 第一批：在起内核上等着的命令。
+          final List<List<double>?>
+          first = await Future.wait(<Future<List<double>?>>[
+            service.instantRetrievability(const <SrsRwkvCandidate>[], atMs: 0),
+            service.currentRetrievability(const <SrsRwkvCandidate>[], nowMs: 0),
+          ]);
+          expect(first, <List<double>?>[null, null]);
+          final SrsRwkvStatus status = await failed;
+          expect(status.error, isA<NativeLibraryUnavailableError>());
+          expect(service.status.error, same(status.error));
+          // 之后的命令：同一种形态，不另起内核、不换成别的错误。
+          expect(
+            await service.instantRetrievability(
+              const <SrsRwkvCandidate>[],
+              atMs: 0,
+            ),
+            isNull,
+          );
+          expect(await service.refresh(), isFalse);
+          // 只为触发准备、不等结果（srs_db_store 排队里的那一处）。
+          unawaited(
+            service.instantRetrievability(const <SrsRwkvCandidate>[], atMs: 0),
+          );
+          await pumpEventQueue();
+        } finally {
+          await service.close();
+        }
+      }, (Object error, StackTrace stack) => leaked.add(error));
+      expect(leaked, isEmpty);
+    });
+
     test('流式保存失败保留旧快照和元数据，关闭后仍能恢复并追加新日志', () async {
       final _Fixture f = await _Fixture.create();
       final List<String> cards = await f.cards(2);
@@ -1362,10 +1423,7 @@ void main() {
         SrsStudyState? s = await f.store.studyState(f.store.defaultDeckId);
         expect(s!.next, isNull);
         expect(s.rwkvPending, isTrue);
-        for (int i = 0; i < 500; i++) {
-          if (service.status.phase == SrsRwkvPhase.failed) break;
-          await Future<void>.delayed(const Duration(milliseconds: 2));
-        }
+        await srsRwkvAwaitPhase(service, SrsRwkvPhase.failed);
         expect(service.status.phase, SrsRwkvPhase.failed);
         expect(backend.queries, 0);
         // 过了 FSRS 存下的到期日也不出：那是回退到 FSRS-7 排程（#时钟偏差反馈：不可接受）。
@@ -1598,6 +1656,100 @@ void main() {
         reason: 'stats at now no longer moves the table off the day-end time',
       );
       expect(backend.scoredRows, 8, reason: 'queue keeps hitting the table');
+    });
+
+    test('浏览页按需要保持率：一次刷新最多打一次分，复用 / 不用保持率不打分（BUG-5999）', () async {
+      final String deck = f.store.defaultDeckId;
+      await f.store.nextCard(deck);
+      final SrsBrowseSession browse = SrsBrowseSession(f.store);
+      addTearDown(browse.close);
+      ({int calls, int rows}) since(({int calls, int rows}) before) => (
+        calls: backend.directQueries - before.calls,
+        rows: backend.directRows - before.rows,
+      );
+      ({int calls, int rows}) mark() =>
+          (calls: backend.directQueries, rows: backend.directRows);
+
+      // 浏览页的一次刷新：查询 + 两次计数（快捷视图 / 积木面板），再取可见的那页行。
+      Future<SrsBrowseResult> refresh({
+        SrsBrowseSort sort = const SrsBrowseSort(),
+        List<String> views = const <String>['is:due', 'is:new'],
+        bool reuse = false,
+      }) async {
+        final SrsBrowseResult r = await browse.query(sort: sort, reuse: reuse);
+        await browse.counts(views);
+        await browse.counts(views, mode: SrsBrowseMode.notes);
+        await r.all();
+        return r;
+      }
+
+      // 不用保持率的查询与计数一张都不打；取行只为这一页按 RWKV 排队的卡打一次。
+      ({int calls, int rows}) before = mark();
+      final SrsBrowseResult first = await browse.query();
+      await browse.counts(const <String>['is:due', 'is:new']);
+      await browse.counts(const <String>['is:due'], mode: SrsBrowseMode.notes);
+      expect(since(before), (calls: 0, rows: 0));
+      final List<SrsBrowseRow> rows = await first.all();
+      expect(since(before), (calls: 1, rows: 8));
+      expect(rows.where((SrsBrowseRow r) => r.retention != null), hasLength(8));
+
+      // 没有写入、同一个时间桶：复用命中，重取行也是表命中，一次都不打。
+      before = mark();
+      final SrsBrowseResult again = await refresh(reuse: true);
+      expect(again, same(first));
+      again.invalidateRows();
+      await again.all();
+      expect(since(before), (calls: 0, rows: 0));
+
+      // 过了一个时间桶、整页都用保持率（按保持率排序 + `prop:r` 计数 + 取行）：整次刷新只打一次分。
+      f.advance(kSrsBrowseRecallBucketMs);
+      before = mark();
+      await refresh(
+        sort: const SrsBrowseSort(column: SrsBrowseSortColumn.retention),
+        views: const <String>['prop:r<0.9', 'is:due'],
+      );
+      expect(since(before), (calls: 1, rows: 8));
+
+      // 有新日志（作答）：钥匙变了，下一次刷新重新打一次（8 行那一次）。其余 1 行的直接查询是排队给「今天答过」的那张卡
+      // 打此刻的分（浏览上下文的 RWKV 此刻会出的卡，与回忆率表无关）。
+      await f.store.answer((await f.store.nextCard(deck))!, 3);
+      final int batchesBefore = backend.directBatches.length;
+      await refresh(
+        sort: const SrsBrowseSort(column: SrsBrowseSortColumn.retention),
+      );
+      expect(
+        backend.directBatches.skip(batchesBefore).where((int rows) => rows > 1),
+        <int>[8],
+      );
+    });
+
+    test('检查器曲线：一张卡几十个时刻是一次内核往返、一次查询（BUG-5999）', () async {
+      final String deck = f.store.defaultDeckId;
+      await f.store.nextCard(deck);
+      final String id = cards.first;
+      final int nowMs = f.store.now().$1;
+      final List<int> times = <int>[
+        for (int i = 0; i < 49; i++) nowMs + i * 3600000,
+      ];
+      final int queriesBefore = backend.queries;
+      final List<double>? curve = await f.store.instantRecallAt(id, times);
+      expect(curve, hasLength(49));
+      expect(backend.queries - queriesBefore, 1, reason: '49 个时刻一次查询');
+      // 与逐个时刻单独打分同值、同序。
+      final SrsRwkvCandidate card = SrsRwkvCandidate(
+        id: id,
+        noteId: (await f.store.cardRow(id))!.noteId,
+        deckId: deck,
+        lastLogId: (await f.store.cardRow(id))!.lastLogId,
+      );
+      for (final int i in <int>[0, 24, 48]) {
+        expect(
+          (await service.currentRetrievability(<SrsRwkvCandidate>[
+            card,
+          ], nowMs: times[i]))!.single,
+          curve![i],
+        );
+      }
     });
 
     test('撤销最近一次作答：撤回日志、只重算那张卡；撤更早的作答 → 退回重放（不重建）', () async {
@@ -2336,6 +2488,24 @@ void main() {
           r.cardId: r,
       };
       expect(byId[cards[0]]!.dueInDays, isNull);
+      // 行自己说清「按回忆率、此刻会不会出」：只给 null 时浏览页把整个 RWKV 牌组都显示成今天到期。
+      expect(
+        byId[cards[0]]!.due,
+        isA<SrsBrowseDueByRecall>().having(
+          (SrsBrowseDueByRecall d) => d.dueNow,
+          'dueNow',
+          isTrue,
+        ),
+      );
+      expect(
+        byId[cards[1]]!.due,
+        isA<SrsBrowseDueByRecall>().having(
+          (SrsBrowseDueByRecall d) => d.dueNow,
+          'dueNow',
+          isFalse,
+        ),
+        reason: 'R 0.95 高于目标：按回忆率排队，但今天不出',
+      );
       await browse.close();
 
       final Map<String, SrsTermStatus> term = await f.store.lookupTermStatus(
@@ -2351,6 +2521,148 @@ void main() {
       expect(fallback.byRecall, 0);
       expect(fallback.total, 3);
     });
+
+    // ctl / CLI / AI 读到的卡：按回忆率排队的复习卡写明 byRecall 与此刻会不会出，不给存下的 dueDay（那个不排队，
+    // 被当成到期日就是浏览页把整个 RWKV 牌组显示成今天到期的同一类错）。
+    test(
+      'ctl / 浏览：srs/notes 与 srs/notes/:id 标出按回忆率排队与 dueNow；RWKV 用不了时回到存下的到期日',
+      () async {
+        final _Fixture f = await _Fixture.create();
+        final List<String> cards = await f.cards(2);
+        await f.graduate(cards);
+        final _FakeBackend backend = _FakeBackend()..defaultR = 0.95;
+        final SrsRwkvService service = f.service(backend);
+        f.store.rwkv = service;
+        await service.start();
+        await _settled(service);
+        f.advance(kDay);
+        backend.setR(cards[0], 0.42);
+        final List<CtlRoute> routes = srsCtlRoutes(
+          SrsCtlHost(open: (String? _) async => SrsCtlTarget(f.store)),
+        );
+        Future<Map<String, Object?>> get(
+          String path, [
+          Map<String, Object?> body = const <String, Object?>{},
+        ]) async {
+          for (final CtlRoute route in routes) {
+            if (route.method != 'GET') continue;
+            final Map<String, String>? params = route.match(path);
+            if (params == null) continue;
+            return (await route.invoke(
+                  CtlCall(
+                    method: 'GET',
+                    path: path,
+                    params: params,
+                    body: body,
+                  ),
+                ))!
+                as Map<String, Object?>;
+          }
+          throw StateError('没有路由 $path');
+        }
+
+        final Map<String, Map<String, Object?>> items =
+            <String, Map<String, Object?>>{
+              for (final Object? i
+                  in (await get('$kSrsCtlRoot/notes', <String, Object?>{
+                        'mode': 'cards',
+                      }))['items']!
+                      as List<Object?>)
+                (i! as Map<String, Object?>)['cardId']! as String:
+                    i as Map<String, Object?>,
+            };
+        expect(items[cards[0]], containsPair('byRecall', true));
+        expect(items[cards[0]], containsPair('dueNow', true));
+        expect(items[cards[0]], containsPair('dueInDays', null));
+        expect(items[cards[1]], containsPair('dueNow', false));
+
+        for (final (String card, bool due) in <(String, bool)>[
+          (cards[0], true),
+          (cards[1], false),
+        ]) {
+          final String noteId = (await f.store.cardRow(card))!.noteId;
+          final Map<String, Object?> json =
+              ((await get('$kSrsCtlRoot/notes/$noteId'))['cards']!
+                          as List<Object?>)
+                      .single!
+                  as Map<String, Object?>;
+          expect(json, containsPair('byRecall', true));
+          expect(json, containsPair('dueNow', due));
+          expect(json.containsKey('dueDay'), isFalse, reason: '存下的到期日不排队，不给');
+          expect(
+            json.containsKey('intervalDays'),
+            isFalse,
+            reason: '存下的间隔是 FSRS 排的，RWKV 不按它出卡',
+          );
+        }
+
+        // 保持率：按回忆率排队的卡给 RWKV 此刻的回忆率（与统计页同一来源），不是 FSRS 曲线。
+        final SrsBrowseSession browse = SrsBrowseSession(f.store);
+        final Map<String, SrsBrowseRow> rows = <String, SrsBrowseRow>{
+          for (final SrsBrowseRow r in await (await browse.query()).all())
+            r.cardId: r,
+        };
+        await browse.close();
+        expect(rows[cards[0]]!.retention, closeTo(0.42, 1e-6));
+        expect(rows[cards[1]]!.retention, closeTo(0.95, 1e-5));
+        // 间隔：同理没有（显示「—」），不给存下的 FSRS 间隔。
+        expect(rows[cards[0]]!.intervalDays, isNull);
+        expect(rows[cards[1]]!.intervalDays, isNull);
+        // 暂停 / 搁置的 RWKV 复习卡在浏览页照样列出、照样按回忆率排队口径：保持率也是 RWKV 回忆率（与统计页
+        // 同一批卡），不因为此刻不出就没有。
+        await f.store.setSuspended(cards[0], true);
+        await f.store.buryUntil(
+          cards[1],
+          (await f.store.dayContext()).dayIndexOf(f.store.now().$1) + 1,
+        );
+        expect(await f.store.instantRecallNow(), <String, Matcher>{
+          cards[0]: closeTo(0.42, 1e-6),
+          cards[1]: closeTo(0.95, 1e-5),
+        });
+        final SrsBrowseSession held = SrsBrowseSession(f.store);
+        final Map<String, SrsBrowseRow> heldRows = <String, SrsBrowseRow>{
+          for (final SrsBrowseRow r in await (await held.query()).all())
+            r.cardId: r,
+        };
+        await held.close();
+        expect(heldRows[cards[0]]!.retention, closeTo(0.42, 1e-6));
+        expect(heldRows[cards[1]]!.retention, closeTo(0.95, 1e-5));
+        await f.store.setSuspended(cards[0], false);
+        await f.store.buryUntil(cards[1], null);
+        // 检查器「历史」页的曲线：同一张卡在各个时刻的 RWKV 回忆率，与请求的时刻同序。
+        final int nowMs = f.store.now().$1;
+        expect(
+          await f.store.instantRecallAt(cards[0], <int>[nowMs, nowMs + kDay]),
+          <Matcher>[closeTo(0.42, 1e-6), closeTo(0.42, 1e-6)],
+        );
+        expect(await f.store.instantRecallAt('nope', <int>[nowMs]), isNull);
+
+        // RWKV 用不了：照旧按存下的到期日，不标 byRecall。
+        await service.close();
+        expect(await f.store.instantRecallNow(), isNull);
+        expect(await f.store.instantRecallAt(cards[0], <int>[nowMs]), isNull);
+        final String noteId = (await f.store.cardRow(cards[1]))!.noteId;
+        final Map<String, Object?> fallback =
+            ((await get('$kSrsCtlRoot/notes/$noteId'))['cards']!
+                        as List<Object?>)
+                    .single!
+                as Map<String, Object?>;
+        expect(fallback.containsKey('byRecall'), isFalse);
+        expect(fallback['dueDay'], isA<int>());
+        expect(fallback['intervalDays'], isA<int>());
+        final SrsBrowseSession fallbackBrowse = SrsBrowseSession(f.store);
+        for (final SrsBrowseRow r
+            in await (await fallbackBrowse.query()).all()) {
+          expect(
+            r.due,
+            isA<SrsBrowseDueInDays>(),
+            reason: 'RWKV 用不了：浏览也按存下的到期日',
+          );
+          expect(r.intervalDays, isNotNull, reason: '也照旧给存下的间隔');
+        }
+        await fallbackBrowse.close();
+      },
+    );
   });
 
   // 上面的用例没走到的编排分支，补进对拍记录（support/srs_rwkv_transcript.dart）。

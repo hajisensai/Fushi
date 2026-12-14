@@ -57,6 +57,7 @@ String _optionLabel(String name) => switch (name) {
   kFushiOptTranslation => t.srs_fushi_opt_translation,
   kFushiOptExpand => t.srs_fushi_opt_expand,
   kFushiOptLabel => t.srs_fushi_opt_label,
+  kFushiOptStrokes => t.srs_fushi_opt_strokes,
   _ => name,
 };
 

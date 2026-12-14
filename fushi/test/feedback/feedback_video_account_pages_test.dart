@@ -29,6 +29,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import '../helpers/pump_real_until.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response.bytes(
   utf8.encode(jsonEncode(body)),
@@ -230,12 +231,14 @@ void main() {
   }
 
   Future<void> settleIo(WidgetTester tester, bool Function() done) async {
-    for (int i = 0; i < 300 && (i < 10 || !done()); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 10),
+      pumpStep: const Duration(milliseconds: 20),
+      minRounds: 10,
+    );
   }
 
   Future<void> seed(FeedbackTicket t) =>
@@ -429,15 +432,17 @@ void main() {
     expect(byKey('feedback-compose-error'), findsNothing);
     expect(find.text('压缩时补充的描述'), findsOneWidget);
     expect(find.text(t.feedback_compose_submit), findsOneWidget);
-    // 等一会儿也不会悄悄发出没有视频的反馈。
-    await settleIo(tester, () => false);
-    expect(sent('/v1/feedback', method: 'POST'), isFalse);
     final Directory work = Directory(
       p.join(root.path, 'feedback', 'video_work'),
     );
+    // 屏障：被取消的压缩收尾（删掉半成品）是它这条链的最后一步：等到它，再看那次排队的提交
+    // 有没有被悄悄发出去——不是「等一会儿」。
+    await settleIo(tester, () => !work.existsSync() || work.listSync().isEmpty);
+    expect(sent('/v1/feedback', method: 'POST'), isFalse);
     expect(
-      work.existsSync() ? work.listSync() : const <FileSystemEntity>[],
-      isEmpty,
+      find.text(t.feedback_compose_submit),
+      findsOneWidget,
+      reason: '排队的提交已撤销：按钮回到「提交」，没有进入发送中',
     );
   });
 
@@ -598,6 +603,8 @@ void main() {
       findsNothing,
     );
     await tester.tap(retry);
+    // 屏障：待传槽位只在附件上传成功（或被永久拒收）后才移出，清空时 v0 的上传请求
+    // 必已发出。
     await settleIo(tester, () => f.pendingSlots('pendpend00').isEmpty);
     await tester.pump();
     expect(sent('/v1/feedback/pendpend00/attachments/v0'), isTrue);

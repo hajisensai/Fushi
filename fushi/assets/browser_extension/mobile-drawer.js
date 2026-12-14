@@ -527,7 +527,9 @@
 
   function applySettings(saved) {
     saved = saved || {};
-    if (typeof saved.mobileSubtitleDrawer === 'boolean') st.enabled = saved.mobileSubtitleDrawer;
+    if ('mobileSubtitleDrawer' in saved) {
+      st.enabled = globalThis.FUSHI_SETTINGS_MANIFEST.toggle(saved, 'mobileSubtitleDrawer');
+    }
     var g = saved.mobileSubtitleDrawerGeom;
     if (g && typeof g === 'object') {
       if (typeof g.landW === 'number' && isFinite(g.landW)) st.geom.landW = g.landW;

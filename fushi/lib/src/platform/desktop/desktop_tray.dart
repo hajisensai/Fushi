@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 托盘菜单里的一项动作。
 ///
@@ -170,7 +171,7 @@ List<DesktopTrayMenuItem> buildDesktopTrayMenu({
 class DesktopTray {
   @visibleForTesting
   DesktopTray({required this.platformSupported, MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel('app.fushi/tray');
+    : _channel = channel ?? FushiChannels.tray;
 
   static final DesktopTray instance = DesktopTray(
     platformSupported: hostPlatform.isWindows,

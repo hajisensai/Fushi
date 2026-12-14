@@ -26,12 +26,12 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import app.fushi.reader.constants.ChannelNames;
-import io.flutter.embedding.engine.FlutterEngine;
+import app.fushi.reader.constants.FushiEngineChannels;
+import app.fushi.reader.constants.FushiEngineChannels.TtsMethodHandler;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
-public class TtsChannelHandler {
-    private static final String CHANNEL = ChannelNames.TTS;
+public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
 
     // BUG-3740：不再要求 Activity。本 handler 既挂在主 Activity 的引擎上，也挂在
     // `:popup` 进程的 app 外查词引擎上（[FloatingDictPluginRegistrant]，那里只有
@@ -70,53 +70,77 @@ public class TtsChannelHandler {
         this.systemTts = new SystemTtsController(context);
     }
 
-    public void register(@NonNull FlutterEngine engine) {
-        MethodChannel channel =
-            new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL);
-        channel.setMethodCallHandler((call, result) -> {
-                switch (call.method) {
-                    case "ttsToFile":
-                        handleTtsToFile(call, result);
-                        break;
-                    case "getEngines":
-                        result.success(systemTts.listEngines());
-                        break;
-                    case "getVoices":
-                        systemTts.listVoices(call.argument("engine"), result);
-                        break;
-                    case "stop":
-                        handleStop(result);
-                        break;
-                    case "playUrl":
-                        handlePlayUrl(call, result);
-                        break;
-                    case "playFile":
-                        handlePlayFile(call, result);
-                        break;
-                    case "setLocalAudioDb":
-                        handleSetLocalAudioDb(call, result);
-                        break;
-                    case "queryLocalAudio":
-                        handleQueryLocalAudio(call, result);
-                        break;
-                    case "listLocalAudioSources":
-                        handleListLocalAudioSources(call, result);
-                        break;
-                    case "extractLocalAudio":
-                        handleExtractLocalAudio(call, result);
-                        break;
-                    case "extractEmbeddedCover":
-                        handleExtractEmbeddedCover(call, result);
-                        break;
-                    default:
-                        result.notImplemented();
-                }
-            });
+    /**
+     * 拿到生成代码（{@link FushiEngineChannels}）按清单名建好的 tts 通道，交回本 handler；
+     * 方法分发由清单生成，清单外的方法一律 notImplemented。
+     */
+    @NonNull
+    public TtsMethodHandler attach(@NonNull MethodChannel channel) {
         // 本 handler 挂在 Activity 上、每次 onCreate 新建且本地音频库列表为空，而引擎
         // 被 audio_service 缓存、比 Activity 活得久：Dart 只在 initialise() 推过一次
         // 库配置。挂上后主动通知 Dart 重推（TtsChannel.onNativeHandlerAttached，
-        // BUG-3439）；Dart 还没装监听时消息由 ChannelBuffers 暂存。
-        channel.invokeMethod("nativeHandlerAttached", null);
+        // BUG-3439）；Dart 还没装监听时消息由 ChannelBuffers 暂存。Dart 的回推是之后才
+        // 到的平台消息，届时生成代码已把本 handler 挂上。
+        channel.invokeMethod(ChannelNames.TtsMethods.NATIVE_HANDLER_ATTACHED, null);
+        return this;
+    }
+
+    @Override
+    public void ttsTtsToFile(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handleTtsToFile(call, result);
+    }
+
+    @Override
+    public void ttsGetEngines(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        result.success(systemTts.listEngines());
+    }
+
+    @Override
+    public void ttsGetVoices(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        systemTts.listVoices(call.argument("engine"), result);
+    }
+
+    @Override
+    public void ttsStop(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handleStop(result);
+    }
+
+    @Override
+    public void ttsPlayUrl(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handlePlayUrl(call, result);
+    }
+
+    @Override
+    public void ttsPlayFile(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handlePlayFile(call, result);
+    }
+
+    @Override
+    public void ttsSetLocalAudioDb(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handleSetLocalAudioDb(call, result);
+    }
+
+    @Override
+    public void ttsQueryLocalAudio(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handleQueryLocalAudio(call, result);
+    }
+
+    @Override
+    public void ttsListLocalAudioSources(
+            @NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handleListLocalAudioSources(call, result);
+    }
+
+    @Override
+    public void ttsExtractLocalAudio(
+            @NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handleExtractLocalAudio(call, result);
+    }
+
+    @Override
+    public void ttsExtractEmbeddedCover(
+            @NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        handleExtractEmbeddedCover(call, result);
     }
 
     public void destroy() {

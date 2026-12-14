@@ -3,63 +3,33 @@
 /// 定位见 `system_ocr_channel.dart`：装完即用、完全离线、零上传，但对竖排气泡和
 /// 手写体明显不如 manga-ocr。它是兜底档，不是主力。
 ///
-/// 编排刻意照着 Google Lens 那条：同样的「当前页优先 → 逐页发布 → per-page 缓存
-/// → 原子写 manga.json」。两者的差别只有一个——识别是发给云端还是问系统要。
+/// 整卷编排与 Lens 是同一份（fushi_engine 的 `MangaOcrVolume`）：本文件只管「识别
+/// 一页」——切片、交给平台识别、跨片合并。
 library;
 
-import 'dart:async';
-import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
 import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:image/image.dart' as img;
-import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/manga/manga_json_writeback.dart';
+import 'package:fushi/src/media/manga/manga_json_writeback.dart'
+    show estimateMangaBlockFontSize;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart'
     show MangaOcrEngineId;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart'
-    show GoogleLensPageCache;
-import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
-import 'package:fushi_engine/ocr/manga_ocr_pipeline.dart'
-    show MangaOcrPageScheduler, OcrCancelledException;
-import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_page_tiling.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 单页识别超时。系统识别器正常是几百毫秒级，30 秒只用来兜住「彻底卡住」。
 const Duration kSystemOcrPageTimeout = Duration(seconds: 30);
 
-/// 系统 OCR 逐页缓存目录名的前缀（后接语言），签名与重开书恢复
-/// （`manga_ocr_cache_recovery.dart`）共用这一个常量。
-///
-/// 前缀**带版本**。`v2`：切片识别 + 跨片合并（BUG-2767）。Apple 上旧结果只认出
-/// 一成不到的字，签名不换的话，已经跑过的卷会一直命中那份缓存、永远拿不到新
-/// 结果；恢复按这个前缀枚举目录，同样不会把 v1 的旧目录收进来。
-const String kSystemOcrEngineSignaturePrefix = 'system_ocr_v2_';
-
-/// 缓存目录名。带语言后缀，换语言不复用旧结果。
-String systemOcrEngineSignature(String language) =>
-    '$kSystemOcrEngineSignaturePrefix$language';
-
-/// 系统 OCR 的整卷 runner。接口与 Lens 那条对齐，因此能直接接进
-/// `manga_ocr_job_stream.dart` 的引擎分发。
+/// 系统 OCR 的「识别一页」与可用性探测。整卷编排（页表、逐页缓存、取消、改道、
+/// manga.json）不在这里：所有逐页引擎共用 fushi_engine 的 `MangaOcrVolume`。
 abstract interface class SystemOcrMangaRunner {
-  /// [focus]：运行中跟着读者当前页改道（[MangaOcrPageScheduler]）。
-  Stream<MangaOcrVolumeEvent> ocrFolder({
-    required String imageDirPath,
-    String? volumeTitle,
-    int startPage,
-    bool onlyMissing,
-    required String language,
-    MangaOcrPageFocus? focus,
-  });
-
   /// 识别一张已取到的页图（在线直读章的逐页识别用；不读写任何缓存）。
   Future<MokuroImage> recognizePageBytes(
     Uint8List bytes, {
@@ -117,148 +87,6 @@ class SystemOcrMangaService implements SystemOcrMangaRunner {
   }
 
   @override
-  Stream<MangaOcrVolumeEvent> ocrFolder({
-    required String imageDirPath,
-    String? volumeTitle,
-    int startPage = 0,
-    bool onlyMissing = true,
-    required String language,
-    MangaOcrPageFocus? focus,
-  }) {
-    late final StreamController<MangaOcrVolumeEvent> controller;
-    bool cancelled = false;
-    controller = StreamController<MangaOcrVolumeEvent>(
-      onListen: () {
-        unawaited(() async {
-          try {
-            final String output = await _runFolder(
-              imageDirPath: imageDirPath,
-              startPage: startPage,
-              onlyMissing: onlyMissing,
-              language: language,
-              focus: focus,
-              isCancelled: () => cancelled || controller.isClosed,
-              onProgress: (int done, int total, int pageIndex) {
-                if (!controller.isClosed) {
-                  controller.add(
-                    MangaOcrVolumeEvent.page(
-                      pagesDone: done,
-                      pagesTotal: total,
-                      pageIndex: pageIndex,
-                    ),
-                  );
-                }
-              },
-            );
-            if (!controller.isClosed) {
-              final int pages = enumerateMangaPages(
-                Directory(imageDirPath),
-              ).length;
-              controller.add(
-                MangaOcrVolumeEvent.finished(
-                  pagesTotal: pages,
-                  mangaJsonPath: output,
-                ),
-              );
-              await controller.close();
-            }
-          } on Object catch (error, stack) {
-            if (!controller.isClosed) {
-              controller.addError(error, stack);
-              await controller.close();
-            }
-          }
-        }());
-      },
-      onCancel: () {
-        cancelled = true;
-      },
-    );
-    return controller.stream;
-  }
-
-  Future<String> _runFolder({
-    required String imageDirPath,
-    required int startPage,
-    required bool onlyMissing,
-    required String language,
-    required MangaOcrPageFocus? focus,
-    required bool Function() isCancelled,
-    required void Function(int done, int total, int pageIndex) onProgress,
-  }) async {
-    final List<MangaOcrPageFile> pages = enumerateMangaPages(
-      Directory(imageDirPath),
-    );
-    if (pages.isEmpty) {
-      throw StateError('no images found in $imageDirPath');
-    }
-    final GoogleLensPageCache cache = GoogleLensPageCache(
-      Directory(
-        p.join(
-          imageDirPath,
-          kMangaOcrOutDirName,
-          kMangaOcrPagesCacheDirName,
-          systemOcrEngineSignature(language),
-        ),
-      ),
-    );
-    await cache.writeManifest(pages);
-
-    // 当前页优先，扫到末页后绕回开头补齐。用户点的那一页最先出结果——这条
-    // 顺序正是「点一下就查词」能成立的前提；读者翻页后跟着读者改道（[focus]）。
-    final MangaOcrPageScheduler scheduler = MangaOcrPageScheduler(
-      pages.length,
-      startPage,
-    );
-
-    final List<MokuroImage?> results = List<MokuroImage?>.filled(
-      pages.length,
-      null,
-    );
-    int done = 0;
-    while (true) {
-      // 改道请求带的是页身份，在本任务的页表里找下标（阅读器页号不是本任务页号）。
-      final int? focused = mangaOcrFocusIndex(pages, focus?.take());
-      if (focused != null) scheduler.focus(focused);
-      final int? pageIndex = scheduler.next();
-      if (pageIndex == null) break;
-      // 取消 = 抛出，不落整卷产物（与 Lens 同一语义）。已识别的页都在逐页缓存
-      // 里，续跑从那里接；半卷的 `manga_ocr_out/manga.json` 只会让后来的引擎
-      // 看到一份「空页占位 + 本引擎署名」的假整卷（BUG-4815）。
-      if (isCancelled()) throw const OcrCancelledException();
-      final MangaOcrPageFile page = pages[pageIndex];
-      MokuroImage? image;
-      if (onlyMissing) {
-        image = await cache.read(pageIndex, page);
-      }
-      image ??= await _recognizePage(page, language);
-      results[pageIndex] = image;
-      // 先写缓存再报进度。顺序不能反：进度事件是 UI 热替换该页文字层的信号，
-      // 而 UI 拿该页数据读的正是这个 per-page 缓存（见 mangaOcrSystemEvents）；
-      // 先通知后落盘，热替换会读到空。
-      //
-      // 中途取消的成果也由这个缓存兜住，**不**逐页重写整份 manga.json——那是
-      // 同一个目的的第二套持久化，而且是 O(n²)：200 页的卷、每份 json 几 MB，
-      // 累计写入能到 GB 级。Lens 那条链同样只在最后写一次。
-      await cache.write(pageIndex, page, image);
-      done++;
-      onProgress(done, pages.length, pageIndex);
-    }
-
-    if (isCancelled()) throw const OcrCancelledException();
-    return _writePayload(imageDirPath, results.cast<MokuroImage>(), language);
-  }
-
-  Future<MokuroImage> _recognizePage(
-    MangaOcrPageFile page,
-    String language,
-  ) async => recognizePageBytes(
-    await page.file.readAsBytes(),
-    relativeUrl: page.relativeUrl,
-    language: language,
-  );
-
-  @override
   Future<MokuroImage> recognizePageBytes(
     Uint8List bytes, {
     required String relativeUrl,
@@ -304,30 +132,6 @@ class SystemOcrMangaService implements SystemOcrMangaRunner {
         .timeout(kSystemOcrPageTimeout);
     return buildSystemOcrPage(relativeUrl, mergeSystemOcrTiles(result, tiles));
   }
-
-  Future<String> _writePayload(
-    String imageDirPath,
-    List<MokuroImage> images,
-    String language,
-  ) async {
-    final MokuroPayload payload = MokuroPayload(
-      images: images,
-      ocr: MangaOcrMetadata(
-        engine: 'system_ocr',
-        engineSignature: systemOcrEngineSignature(language),
-        schemaVersion: 1,
-        completedAt: DateTime.now().toUtc(),
-      ),
-    );
-    final String output = p.join(
-      imageDirPath,
-      kMangaOcrOutDirName,
-      kMangaOcrOutputFileName,
-    );
-    await File(output).parent.create(recursive: true);
-    await writeMangaJsonAtomically(output, payload);
-    return output;
-  }
 }
 
 /// 系统 OCR 把页图字节交给平台自己的解码器（WIC / ImageIO / ImageDecoder），AVIF 在
@@ -341,11 +145,13 @@ class SystemOcrMangaService implements SystemOcrMangaRunner {
 Future<Uint8List> systemOcrDecodableBytes(Uint8List bytes) async {
   final FfcImageFormat? format = probeImageNative(bytes)?.format;
   if (format == FfcImageFormat.tiff) {
-    final Uint8List? png = await Isolate.run(() => encodeImageAsPng(bytes));
+    final Uint8List? png = await runIsolateWithRoots(
+      () => encodeImageAsPng(bytes),
+    );
     return png ?? bytes;
   }
   if (format != FfcImageFormat.avif) return bytes;
-  final Uint8List? jpeg = await Isolate.run(
+  final Uint8List? jpeg = await runIsolateWithRoots(
     () => encodeImageAsJpeg(bytes, quality: 95),
   );
   return jpeg ?? bytes;

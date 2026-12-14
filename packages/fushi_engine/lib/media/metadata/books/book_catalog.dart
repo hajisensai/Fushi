@@ -9,6 +9,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 
@@ -222,7 +223,8 @@ class BookCatalogHttp {
     if (!throttle) return;
     final Duration interval = kBookCatalogMinIntervals[host] ?? Duration.zero;
     if (interval <= Duration.zero) return;
-    final DateTime now = DateTime.now();
+    // 时刻经 [clock] 读（同 `DlsiteClient._reserveSlot`）。
+    final DateTime now = clock.now();
     final DateTime? last = _lastStart[host];
     final DateTime start = (last == null || now.difference(last) >= interval)
         ? now

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/shortcut_scope.dart';
 
 AudioCue _cue(int i, int s, int e, String text) => AudioCue()
   ..bookKey = 'video/1'
@@ -40,27 +41,29 @@ void main() {
       final List<bool> persisted = <bool>[];
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Stack(
-              children: <Widget>[
-                VideoSubtitleJumpPanel(
-                  layout: layout,
-                  controller: controller,
-                  onTapCue: (AudioCue c) => seeked = c,
-                  onLookupCue: (AudioCue c, int _, Rect __) => lookedUp = c,
-                  initialTapLookup: false,
-                  onTapLookupChanged: persisted.add,
-                  onCopyCue: (_) => true,
-                  onFavoriteCue: (_) async {},
-                  isCueFavorited: (_) => false,
-                  onClose: () {},
-                  colorScheme: const ColorScheme.dark(),
-                  title: 'Subtitle list',
-                  emptyHint: 'empty',
-                  width: 520,
-                ),
-              ],
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: <Widget>[
+                  VideoSubtitleJumpPanel(
+                    layout: layout,
+                    controller: controller,
+                    onTapCue: (AudioCue c) => seeked = c,
+                    onLookupCue: (AudioCue c, int _, Rect __) => lookedUp = c,
+                    initialTapLookup: false,
+                    onTapLookupChanged: persisted.add,
+                    onCopyCue: (_) => true,
+                    onFavoriteCue: (_) async {},
+                    isCueFavorited: (_) => false,
+                    onClose: () {},
+                    colorScheme: const ColorScheme.dark(),
+                    title: 'Subtitle list',
+                    emptyHint: 'empty',
+                    width: 520,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -103,24 +106,26 @@ void main() {
       addTearDown(controller.dispose);
       controller.setCues(<AudioCue>[_cue(0, 0, 1000, 'seek me')]);
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Stack(
-              children: <Widget>[
-                VideoSubtitleJumpPanel(
-                  layout: layout,
-                  controller: controller,
-                  onTapCue: (_) {},
-                  onCopyCue: (_) => true,
-                  onFavoriteCue: (_) async {},
-                  isCueFavorited: (_) => false,
-                  onClose: () {},
-                  colorScheme: const ColorScheme.dark(),
-                  title: 'Subtitle list',
-                  emptyHint: 'empty',
-                  width: 520,
-                ),
-              ],
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: <Widget>[
+                  VideoSubtitleJumpPanel(
+                    layout: layout,
+                    controller: controller,
+                    onTapCue: (_) {},
+                    onCopyCue: (_) => true,
+                    onFavoriteCue: (_) async {},
+                    isCueFavorited: (_) => false,
+                    onClose: () {},
+                    colorScheme: const ColorScheme.dark(),
+                    title: 'Subtitle list',
+                    emptyHint: 'empty',
+                    width: 520,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

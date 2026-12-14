@@ -40,6 +40,7 @@ void main() {
     await repo.setWebDavUrl('https://dav.example.com/fushi');
     await repo.setWebDavUsername('alice');
     await repo.setInterconnectEnabled(true);
+    await _pairHost(repo);
 
     await repo.setCloudSyncEnabled(false);
 
@@ -79,7 +80,7 @@ void main() {
     final ({int ran, List<Object> errors}) result =
         await runOnAuthenticatedSyncChannels(
           db: db,
-          body: (SyncBackend _) async => calls++,
+          body: (SyncRemote _) async => calls++,
         );
     expect(result.ran, 0);
     expect(result.errors, isEmpty);
@@ -92,6 +93,7 @@ void main() {
     final SyncRepository repo = SyncRepository(db);
     await repo.setBackendType(SyncBackendType.fushiServer);
     await repo.setInterconnectEnabled(true);
+    await _pairHost(repo);
 
     await repo.setCloudSyncEnabled(false);
 
@@ -106,6 +108,7 @@ void main() {
     final SyncRepository repo = SyncRepository(db);
     await repo.setBackendType(SyncBackendType.dropbox);
     await repo.setInterconnectEnabled(true);
+    await _pairHost(repo);
     await repo.setCloudSyncEnabled(false);
 
     await repo.setCloudSyncEnabled(true);
@@ -117,6 +120,46 @@ void main() {
     expect(channels[1].isInterconnect, isTrue);
   });
 
+  group('互联角色（review-interconnect-role-single-source，选 B 可并存）', () {
+    test('互联总开关关着：备份后端选成互联、对端地址也在，一条互联链路都不跑', () async {
+      final FushiDatabase db = _testDb();
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      await repo.setBackendType(SyncBackendType.fushiServer);
+      await _pairHost(repo);
+
+      expect(await enabledSyncChannelBackends(repo), isEmpty);
+    });
+
+    test('互联开着但没配过任何 host：不是 client，互联通道不列出', () async {
+      final FushiDatabase db = _testDb();
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      await repo.setBackendType(SyncBackendType.webDav);
+      await repo.setInterconnectEnabled(true);
+
+      final List<SyncChannel> channels = await enabledSyncChannelBackends(repo);
+      expect(channels, hasLength(1));
+      expect(channels.single.isInterconnect, isFalse);
+    });
+
+    test('本机当主机、同时连着别的 host：互联通道照跑（两种角色并存）', () async {
+      final FushiDatabase db = _testDb();
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      await repo.setBackendType(SyncBackendType.webDav);
+      await repo.setInterconnectEnabled(true);
+      await repo.setServerEnabled(true);
+      await _pairHost(repo);
+
+      final List<SyncChannel> channels = await enabledSyncChannelBackends(repo);
+      expect(channels.map((SyncChannel c) => c.isInterconnect), <bool>[
+        false,
+        true,
+      ]);
+    });
+  });
+
   test('开关设备本地：不随备份 / 设置同步漂到别的设备', () {
     expect(
       SyncRepository.deviceLocalPrefKeys.keys,
@@ -124,3 +167,8 @@ void main() {
     );
   });
 }
+
+/// 配一台 host：互联开着时本机才是互联 client，互联通道才会列出（互联角色判据）。
+Future<void> _pairHost(SyncRepository repo) => repo.setFushiClientUrls(
+  <FushiClientUrl>[FushiClientUrl(url: 'https://192.168.1.7:8443')],
+);

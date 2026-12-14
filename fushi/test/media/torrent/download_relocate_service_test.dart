@@ -11,14 +11,17 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:fushi/src/media/torrent/download_relocate_service.dart';
+import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart';
 import 'package:path/path.dart' as p;
 
 /// 可编程后端：记录收到的调用，按需返回成功/失败。
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _FakeBackend({
     this.result = const TorrentStorageResult(ok: true, path: 'x'),
     this.files = const <TorrentFileEntry>[],
@@ -52,7 +55,8 @@ class _FakeBackend implements TorrentBackend {
   void close() => closed = true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<bool> prepareCategory(String category) async => true;
@@ -67,8 +71,10 @@ class _FakeBackend implements TorrentBackend {
   }) async => true;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async => files;
@@ -174,8 +180,8 @@ void main() {
           const <VideoDownloadPathMapping>[],
       Future<int> Function(DownloadRelocation relocation)? apply,
     }) => DownloadRelocateService(
-      backendFactory: () => backend,
-      pathMappings: () async => mappings,
+      backendFactory: () => RoutedTorrentBackend.single('qbittorrent', backend),
+      pathMappings: (String _) async => mappings,
       applyRelocation: apply ?? (DownloadRelocation _) async => 0,
     );
 

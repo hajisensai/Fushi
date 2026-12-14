@@ -64,7 +64,7 @@ void main() {
     });
 
     // galgame 一键制卡（docs/specs/galgame-mining）：audioBytes 接线。
-    test('有音频字节 -> providedAudioBytes 透传，requireAudio 开，默认名带扩展', () {
+    test('有音频字节 -> providedAudioBytes 透传，requireAudio 开，没给名字交引擎按格式命名', () {
       final req = buildExternalWindowRequest(
         fields: const {'expression': '声'},
         sentence: '君の声',
@@ -73,8 +73,10 @@ void main() {
         source: AnkiMiningSource.game,
       );
       expect(req.providedAudioBytes, [1, 2, 3, 4]);
-      // 桌面/Android 默认 aac；iOS m4a。两种都以 galgame_audio. 前缀。
-      expect(req.providedAudioName, startsWith('galgame_audio.'));
+      // 句子音频格式是逐请求的单一真相源（26f8933717，KVaud-OVEf）：调用方没给名字时
+      // 不在这里猜扩展名，由引擎按本次媒体档的格式命名 `immersion_audio.<扩展名>`
+      // （immersion_mining_engine_test 覆盖）。
+      expect(req.providedAudioName, isNull);
       // 本应有音频 -> 守卫开（最终丢音=失败，不静默出无声卡）。
       expect(req.requireAudio, true);
     });

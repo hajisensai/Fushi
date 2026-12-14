@@ -493,7 +493,7 @@ void main() {
       final SourceScanSummary? summary = await importLocalFolderOnceAt(
         db: db,
         transcribeAudiobook: null,
-        mediaKind: 'video',
+        kind: SourceLibraryKind.video,
         path: dirWith('ripped', <String>[]).path,
         videoGroupingMode: 'folder',
         onScanning: (int id) => scanningId = id,

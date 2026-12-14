@@ -1,6 +1,10 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
+
+import 'dart:convert';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// BUG-4220 守卫：函数里自己建的输入控制器（`TextEditingController` / `FocusNode` /
 /// `ScrollController`）交给弹窗 / 底部弹层用，又在同一个函数里 `await` 完弹窗后
@@ -19,13 +23,9 @@ void main() {
     final RegExp showsOverlay = RegExp(r'show\w*(?:Dialog|Sheet)\w*\s*[<(]');
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      if (e.path.endsWith('.g.dart')) continue;
+    for (final SourceFile e in dartSourcesUnder('lib')) {
       scanned++;
-      final List<String> lines = e.readAsLinesSync();
+      final List<String> lines = const LineSplitter().convert(e.text);
       for (int i = 0; i < lines.length; i++) {
         final RegExpMatch? m = decl.firstMatch(lines[i]);
         if (m == null) continue;

@@ -6,7 +6,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
 
 /// 记录 close 调用的内存库：断言「连接最后关、只关一次」。
-class _RecordingDatabase extends FushiDatabase {
+final class _RecordingDatabase extends FushiDatabase {
   _RecordingDatabase(this.events) : super.forTesting(NativeDatabase.memory());
 
   final List<String> events;

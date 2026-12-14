@@ -29,12 +29,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show FfcSha256Hasher;
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 指纹格式前缀；算法变了就换前缀（旧前缀的身份与新前缀互不相等，退回按名匹配
 /// 之前先各自重算）。`la1-`（不读音频 BLOB）已作废：不再被认作身份。
@@ -129,7 +129,7 @@ final class _CanonicalHashSink {
 /// 同步计算 [dbPath] 的内容身份；文件不存在 / 不是本地音频库 / 读失败返回 null。
 /// 只读打开，不改动库文件（排序键落在连接私有的 TEMP 库）。要扫整库（含音频
 /// BLOB），调用方放后台 isolate（见 [computeLocalAudioContentIdInBackground]）。
-/// native/fushi_compute 缺失抛 `FushiComputeUnavailableError`（原生库是硬依赖，
+/// native/fushi_compute 缺失抛 `NativeLibraryUnavailableError`（原生库是硬依赖，
 /// 不静默退回）。
 String? computeLocalAudioContentId(String dbPath) {
   if (dbPath.isEmpty || !File(dbPath).existsSync()) return null;
@@ -220,7 +220,7 @@ Future<String?> computeLocalAudioContentIdInBackground(String dbPath) async {
       hit.modifiedMs == st.modifiedMs) {
     return hit.id;
   }
-  final String? id = await Isolate.run(
+  final String? id = await runIsolateWithRoots(
     () => computeLocalAudioContentId(dbPath),
   );
   // 读不出（不是音频库 / 一时打不开）不进缓存：下次再试，不把一次失败钉成

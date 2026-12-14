@@ -11,17 +11,15 @@
 // friends 存有序对 (a<b) + requester：一对人只有一行，「互相申请」自然落成同一行的
 // 状态转换（upsert 一条语句完成，不存在先查后写的竞态）。被管理员隐藏的账户从所有
 // 列表里消失，也不能被加好友 / 屏蔽（对外等同不存在）。
-// 写接口的签名、防重放与 social:<id> 限流在 worker.js 统一做，这里只管业务。
+// 写接口的签名、防重放与 social:<id> 限流由路由表（routes.js）声明、worker.js 分发器统一做，这里只管业务。
 
-import { HttpError, json, parseJsonBytes } from './util.js';
+import { HttpError } from './util.js';
 import { publicAccount } from './views.js';
 
-/** 账户 id / 作品 id 的形状（与 worker.js 的路由 ID 一致）。 */
+/** 账户 id / 作品 id 的形状（与 routes.js 的路由 ID 一致）。 */
 const ID_RE = /^[A-Za-z0-9_-]{1,32}$/;
 export const REPORT_REASON_MAX = 500;
 export const REPORT_KINDS = ['account', 'work'];
-
-const noContent = () => new Response(null, { status: 204 });
 
 /**
  * 有序对：friends 行主键。
@@ -204,31 +202,4 @@ export async function fileReport(env, me, body, now) {
      RETURNING id`,
   ).bind(me.id, targetKind, targetId, reason, now).first();
   return { id: row.id };
-}
-
-const TARGET = '([A-Za-z0-9_-]{1,32})';
-/**
- * 写路由表：[方法, 路径正则, 处理函数(env, me, 路径参数, 已解析 body 字节, now) → Response]。
- * @type {Array<[string, RegExp, (env: any, me: any, id: string, bytes: Uint8Array, now: number) => Promise<Response>]>}
- */
-const WRITES = [
-  ['POST', new RegExp(`^/v1/friends/${TARGET}$`), async (env, me, id, _b, now) => json(await addFriend(env, me, id, now))],
-  ['DELETE', new RegExp(`^/v1/friends/${TARGET}$`), async (env, me, id) => (await removeFriend(env, me, id), noContent())],
-  ['POST', new RegExp(`^/v1/blocks/${TARGET}$`), async (env, me, id, _b, now) => (await blockAccount(env, me, id, now), noContent())],
-  ['DELETE', new RegExp(`^/v1/blocks/${TARGET}$`), async (env, me, id) => (await unblockAccount(env, me, id), noContent())],
-  ['POST', /^\/v1\/reports$/, async (env, me, _id, bytes, now) => json(await fileReport(env, me, parseJsonBytes(bytes), now), 201)],
-];
-
-/**
- * 匹配社交写路由；不是社交写请求返回 null。返回的函数在鉴权与限流之后调用。
- * @param {string} method
- * @param {string} path
- * @returns {((env: any, me: any, bytes: Uint8Array, now: number) => Promise<Response>) | null}
- */
-export function matchSocialWrite(method, path) {
-  for (const [m, re, handler] of WRITES) {
-    const hit = m === method ? re.exec(path) : null;
-    if (hit) return (env, me, bytes, now) => handler(env, me, hit[1], bytes, now);
-  }
-  return null;
 }

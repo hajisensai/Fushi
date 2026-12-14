@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:material_ui/material_ui.dart';
@@ -50,10 +51,6 @@ double _appleLinearMaxHeight(BuildContext context) {
   };
 }
 
-/// 是否允许动画（系统「减少动态效果」时为 false）。
-bool _motionAllowed(BuildContext context) =>
-    !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-
 /// 确定态的值停止变化多久后波形停止流动（形状保留，只是相位定住）。
 const Duration kWavyProgressFlowSettle = Duration(seconds: 3);
 
@@ -64,7 +61,7 @@ const Duration kWavyProgressFlowSettle = Duration(seconds: 3);
 /// 详情、选集栏）。原先确定态无条件常驻 ticker，静止进度条也每个 vsync 整帧
 /// 重绘，首页一张继续观看卡片就让主线程常年 ~17% 占用（启动后持续卡顿的来源）。
 mixin _RepeatingTicker<T extends StatefulWidget>
-    on State<T>, SingleTickerProviderStateMixin<T> {
+    on State<T>, SingleTickerProviderStateMixin<T>, StateResourceScope<T> {
   AnimationController? _ticker;
   Timer? _settleTimer;
   double? _lastValue;
@@ -100,10 +97,13 @@ mixin _RepeatingTicker<T extends StatefulWidget>
     if (value != null && _lastValue != null && value != _lastValue) {
       _valueMoving = true;
       _settleTimer?.cancel();
-      _settleTimer = Timer(kWavyProgressFlowSettle, () {
-        _valueMoving = false;
-        if (mounted) syncTicker();
-      });
+      _settleTimer = ownTimer(
+        Timer(kWavyProgressFlowSettle, () {
+          _valueMoving = false;
+          if (mounted) syncTicker();
+        }),
+        slot: #settle,
+      );
     }
     _lastValue = value;
   }
@@ -192,6 +192,7 @@ class FushiWavyLinearProgress extends StatefulWidget {
 class _FushiWavyLinearProgressState extends State<FushiWavyLinearProgress>
     with
         SingleTickerProviderStateMixin<FushiWavyLinearProgress>,
+        StateResourceScope<FushiWavyLinearProgress>,
         _RepeatingTicker<FushiWavyLinearProgress> {
   // 不定态一轮 1.8 秒（与 Material 线性不定态同节拍）；确定态复用同一个控制器
   // 推波形相位（一轮流过一个波长）。
@@ -205,7 +206,7 @@ class _FushiWavyLinearProgressState extends State<FushiWavyLinearProgress>
   // 不跑控制器——否则「已看完」贴底满条这类静止装饰会永远每帧重绘。
   @override
   bool wantsAnimation(BuildContext context) {
-    if (!_motionAllowed(context) || isGlassDesign(context)) return false;
+    if (!fushiMotionEnabled(context) || isGlassDesign(context)) return false;
     final double? value = widget.value;
     if (value != null && !widget.waving) return false;
     return value == null || _amplitudeEase(value.clamp(0.0, 1.0)) > 0;
@@ -228,7 +229,7 @@ class _FushiWavyLinearProgressState extends State<FushiWavyLinearProgress>
       );
     }
     final double? value = widget.value;
-    final bool motion = _motionAllowed(context);
+    final bool motion = fushiMotionEnabled(context);
     final double stroke = widget.strokeWidth;
     final double amp = motion ? FushiWavyLinearProgress.amplitude : 0;
     return Semantics(
@@ -249,14 +250,12 @@ class _FushiWavyLinearProgressState extends State<FushiWavyLinearProgress>
             tween: Tween<double>(
               end: value != null && !widget.waving ? 0 : amp,
             ),
-            duration: motion
-                ? const Duration(milliseconds: 300)
-                : Duration.zero,
+            duration: fushiMotionDuration(context, Durations.medium2),
             curve: FushiMotion.enter,
             builder: (BuildContext context, double liveAmp, Widget? _) {
               return TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: (value ?? 0).clamp(0.0, 1.0)),
-                duration: const Duration(milliseconds: 250),
+                duration: fushiMotionDuration(context, Durations.medium1),
                 curve: FushiMotion.enter,
                 builder:
                     (BuildContext context, double animatedValue, Widget? _) {
@@ -484,6 +483,7 @@ class FushiWavyCircularProgress extends StatefulWidget {
 class _FushiWavyCircularProgressState extends State<FushiWavyCircularProgress>
     with
         SingleTickerProviderStateMixin<FushiWavyCircularProgress>,
+        StateResourceScope<FushiWavyCircularProgress>,
         _RepeatingTicker<FushiWavyCircularProgress> {
   // 不定态：一轮 8 秒里 6 次「伸长—收缩」呼吸（每次 1.333 秒，与 Material
   // 圆形不定态同节拍）；确定态同一个控制器推波形相位。
@@ -495,13 +495,13 @@ class _FushiWavyCircularProgressState extends State<FushiWavyCircularProgress>
 
   @override
   bool wantsAnimation(BuildContext context) =>
-      _motionAllowed(context) && !isGlassDesign(context);
+      fushiMotionEnabled(context) && !isGlassDesign(context);
 
   @override
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) return _buildApple(context);
     final double? value = widget.value;
-    final bool motion = _motionAllowed(context);
+    final bool motion = fushiMotionEnabled(context);
     return Semantics(
       label: widget.semanticsLabel,
       value:
@@ -514,7 +514,7 @@ class _FushiWavyCircularProgressState extends State<FushiWavyCircularProgress>
           child: RepaintBoundary(
             child: TweenAnimationBuilder<double>(
               tween: Tween<double>(end: (value ?? 0).clamp(0.0, 1.0)),
-              duration: const Duration(milliseconds: 250),
+              duration: fushiMotionDuration(context, Durations.medium1),
               curve: FushiMotion.enter,
               builder: (BuildContext context, double animatedValue, Widget? _) {
                 return CustomPaint(
@@ -724,6 +724,7 @@ class FushiSegmentedProgressRing extends StatefulWidget {
 class _FushiSegmentedProgressRingState extends State<FushiSegmentedProgressRing>
     with
         SingleTickerProviderStateMixin<FushiSegmentedProgressRing>,
+        StateResourceScope<FushiSegmentedProgressRing>,
         _RepeatingTicker<FushiSegmentedProgressRing> {
   // 不定态的滑块一个来回 2.4 秒；确定态同一个控制器推波形相位。
   @override
@@ -742,12 +743,12 @@ class _FushiSegmentedProgressRingState extends State<FushiSegmentedProgressRing>
 
   @override
   bool wantsAnimation(BuildContext context) =>
-      _motionAllowed(context) && !isGlassDesign(context);
+      fushiMotionEnabled(context) && !isGlassDesign(context);
 
   @override
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
-    final bool motion = _motionAllowed(context) && !apple;
+    final bool motion = fushiMotionEnabled(context) && !apple;
     return Semantics(
       label: widget.semanticsLabel,
       child: SizedBox.square(
@@ -948,6 +949,7 @@ class _FushiExpressiveLoadingIndicatorState
     extends State<FushiExpressiveLoadingIndicator>
     with
         SingleTickerProviderStateMixin<FushiExpressiveLoadingIndicator>,
+        StateResourceScope<FushiExpressiveLoadingIndicator>,
         _RepeatingTicker<FushiExpressiveLoadingIndicator> {
   /// 每次变形 650ms，一轮走完全部形状。
   static const int _morphMs = 650;
@@ -962,7 +964,7 @@ class _FushiExpressiveLoadingIndicatorState
 
   @override
   bool wantsAnimation(BuildContext context) =>
-      _motionAllowed(context) && !isGlassDesign(context);
+      fushiMotionEnabled(context) && !isGlassDesign(context);
 
   @override
   Widget build(BuildContext context) {
@@ -991,7 +993,7 @@ class _FushiExpressiveLoadingIndicatorState
       child: CustomPaint(
         painter: _MorphPainter(
           progress: ticker,
-          animate: _motionAllowed(context),
+          animate: fushiMotionEnabled(context),
           color: color,
           containerColor: widget.contained
               ? (widget.containerColor ?? cs.primaryContainer)
@@ -1072,4 +1074,29 @@ class _MorphPainter extends CustomPainter {
       oldDelegate.color != color ||
       oldDelegate.containerColor != containerColor ||
       oldDelegate.progress != progress;
+}
+
+/// 静止的读数条（匹配置信度、评分这类「值」而不是「进度」）：不跑动画、不每帧
+/// 重绘。M3E 是停了波的 [FushiWavyLinearProgress]（主题进度色 / 轨道色）；Apple 与
+/// 墨水屏本来就是实线，走共享指示器 [FushiLinearProgressIndicator]。
+class FushiStillMeter extends StatelessWidget {
+  const FushiStillMeter({super.key, required this.value});
+
+  final double value;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isGlassDesign(context) || isEinkTheme(context)) {
+      return FushiLinearProgressIndicator(value: value);
+    }
+    final ThemeData theme = Theme.of(context);
+    return FushiWavyLinearProgress(
+      value: value,
+      color: theme.progressIndicatorTheme.color ?? theme.colorScheme.primary,
+      trackColor:
+          theme.progressIndicatorTheme.linearTrackColor ??
+          theme.colorScheme.secondaryContainer,
+      waving: false,
+    );
+  }
 }

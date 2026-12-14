@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/sync/backup_service/**
+
 import '../helpers/part_corpus.dart';
 
 /// B1 分家：`backup_service.dart` 拆成主壳 + `backup_service/*.part.dart`

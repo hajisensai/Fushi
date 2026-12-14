@@ -59,6 +59,54 @@ test('backslashes and leading ./ are normalized before rewriting', () => {
   assert.ok(out.includes('path=' + encodeURIComponent('sub/a.svg')), out);
 });
 
+// ── 拍板台 design-popup-svg-mono-tint：.svg 媒体 URL 带 ink=<当前文字色> ─────────────
+// 宿主（app 的 image:// 处理 / 本端点）判定单色 SVG 后换成 ink；页面只负责把色值带上。
+
+function loadInk(windowObj, color) {
+  const calls = { n: 0 };
+  const ctx = {
+    window: windowObj,
+    document: { documentElement: {} },
+    getComputedStyle: () => { calls.n += 1; return { color }; },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  return { ctx, calls };
+}
+
+test('ink：app 环境 .svg 的 image:// 带 ink，位图不带', () => {
+  const { ctx } = loadInk({}, 'rgb(224, 224, 224)');
+  assert.strictEqual(
+    ctx.rewriteDictionaryMediaPath('gaiji/a.svg', 'D'),
+    'image://?dictionary=D&path=' + encodeURIComponent('gaiji/a.svg') + '&ink=e0e0e0',
+  );
+  assert.ok(!ctx.rewriteDictionaryMediaPath('gaiji/a.png', 'D').includes('ink='));
+});
+
+test('ink：扩展环境的媒体端点（含占位兑现用的端点）同样带 ink', () => {
+  const media = { base: 'http://h:1', token: 't' };
+  const { ctx } = loadInk({ __fushiDictMedia: media }, 'rgba(26, 28, 25, 0.87)');
+  assert.ok(ctx.rewriteDictionaryMediaPath('a.SVG', 'D').endsWith('&token=t&ink=1a1c19'));
+  assert.ok(ctx.fushiDictMediaEndpoint(media, 'D', encodeURIComponent('b.svg')).endsWith('&ink=1a1c19'));
+  assert.ok(!ctx.fushiDictMediaEndpoint(media, 'D', encodeURIComponent('b.png')).includes('ink='));
+});
+
+test('ink：每轮渲染只读一次计算样式，重置后按新主题重取', () => {
+  const { ctx, calls } = loadInk({}, 'rgb(0 0 0 / 0.9)');
+  ctx.rewriteDictionaryMediaPath('a.svg', 'D');
+  ctx.rewriteDictionaryMediaPath('b.svg', 'D');
+  assert.strictEqual(calls.n, 1);
+  assert.strictEqual(ctx.fushiDictMediaInk(), '000000');
+  ctx.fushiResetDictMediaInk();
+  ctx.fushiDictMediaInk();
+  assert.strictEqual(calls.n, 2);
+});
+
+test('ink：取不到文字色就不带参数（宿主原样返回）', () => {
+  const { ctx } = loadInk({}, 'currentcolor');
+  assert.ok(!ctx.rewriteDictionaryMediaPath('a.svg', 'D').includes('ink='));
+});
+
 // ── BUG-1718：词典自带 CSS / 词条内嵌资源在扩展侧的兑现 ──────────────────────
 //
 // 症状：同一本 mdx 词典（OALDPE），app 内查词样式正常，浏览器插件里词头/音标/徽标/义项缩进

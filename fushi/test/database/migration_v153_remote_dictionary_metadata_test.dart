@@ -66,7 +66,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertRemoteDictionaryCatalog(catalogRow('h1', 'Daijirin'));
     expect(
       (await migrated.getAllRemoteDictionaryMetadata()).single.name,

@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// TODO-1213：视频加载态覆盖层（有上下文的加载反馈，替代裸 `CircularProgressIndicator`）。
 ///
@@ -62,47 +64,51 @@ class VideoLoadingOverlay extends StatelessWidget {
               onPressed: onBack,
             ),
           ),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (title.isNotEmpty) ...<Widget>[
+          FloatingBallLane(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (title.isNotEmpty) ...<Widget>[
+                      Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 20),
+                    ],
+                    SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: FushiCircularProgressIndicator(value: p),
+                    ),
+                    const SizedBox(height: 16),
                     Text(
-                      title,
+                      p != null
+                          ? '$phaseText  ${(p * 100).round()}%'
+                          : phaseText,
                       textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 20),
-                  ],
-                  SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: FushiCircularProgressIndicator(value: p),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    p != null ? '$phaseText  ${(p * 100).round()}%' : phaseText,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: cs.onSurfaceVariant,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
-                  ),
-                  if (readSpeed != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: VideoReadSpeedLabel(
-                        readSpeed: readSpeed!,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
                       ),
                     ),
-                ],
+                    if (readSpeed != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: VideoReadSpeedLabel(
+                          readSpeed: readSpeed!,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -184,14 +190,18 @@ class VideoBufferingIndicator extends StatelessWidget {
       seedColor: cs.primary,
       brightness: Brightness.dark,
     );
-    final Widget spinner = isGlassDesign(context) || isEinkTheme(context)
-        ? const FushiCircularProgressIndicator(color: color)
-        : FushiExpressiveLoadingIndicator(
-            size: 64,
-            contained: true,
-            color: chrome.onPrimaryContainer,
-            containerColor: chrome.primaryContainer.withValues(alpha: 0.85),
-          );
+    const Widget plainSpinner = FushiCircularProgressIndicator(color: color);
+    final Widget spinner = FushiSkinSwitch(
+      apple: (_) => plainSpinner,
+      material: (BuildContext context) => isEinkTheme(context)
+          ? plainSpinner
+          : FushiExpressiveLoadingIndicator(
+              size: 64,
+              contained: true,
+              color: chrome.onPrimaryContainer,
+              containerColor: chrome.primaryContainer.withValues(alpha: 0.85),
+            ),
+    );
     if (speed == null) return spinner;
     return Column(
       mainAxisSize: MainAxisSize.min,

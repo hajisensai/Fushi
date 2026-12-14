@@ -18,6 +18,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/utils/net/transient_fetch_retry.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../../helpers/real_until.dart';
 
 /// BUG-2450：封面取图退避重试 / 排队超时 / 失败态可点重试。
 void main() {
@@ -401,10 +402,14 @@ void main() {
       WidgetTester tester,
       bool Function() condition,
     ) async {
-      for (int i = 0; i < 200 && !condition(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        await tester.pump();
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return condition();
+        },
+        what: 'condition()',
+        interval: const Duration(milliseconds: 10),
+      );
       expect(condition(), isTrue, reason: '等待条件在 2s 内没有满足');
     }
 

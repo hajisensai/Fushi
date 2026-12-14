@@ -173,10 +173,11 @@ void main() {
       'lib/src/pages/implementations/stat_activity.dart',
     ).readAsStringSync();
     expect(
-      containsCodeLine(src, 'String statTodayKey() =>'),
+      containsCodeLine(src, 'String statTodayKey(StatCalendar calendar) =>'),
       isTrue,
       reason: 'reader/mixin 记账共用同一个 today dateKey 实现，避免各写一遍',
     );
-    expect(containsCodeLine(src, 'String statDateKey(DateTime d) =>'), isTrue);
+    // 历法按值传入（所用配置的偏好），没有默认读进程级镜像的版本。
+    expect(src, isNot(contains('String statDateKey(')));
   });
 }

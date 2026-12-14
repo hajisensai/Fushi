@@ -629,7 +629,7 @@ run "$FIXTURE_FFMPEG" -hide_banner -loglevel error -i "$WORK/seg2.ts" -f null -
 seg_key_dts() {
   "$FFPROBE_MIN" -v error -select_streams v:0 -show_packets \
     -show_entries packet=dts_time,flags -of csv=p=0 -read_intervals '%+#40' "$1" \
-    | awk -F, '$2 ~ /K/ { print $1; exit }'
+    | awk -F, '$2 ~ /K/ && !n++ { print $1 }'
 }
 for probe in "seg.ts 6" "seg2.ts 7"; do
   set -- $probe

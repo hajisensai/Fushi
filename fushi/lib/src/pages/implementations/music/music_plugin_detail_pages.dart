@@ -76,7 +76,7 @@ Future<void> _openPluginMv(
   String? coverUrl,
 }) {
   final MusicPluginSource src = ref
-      .read(appProvider)
+      .read(musicHostProvider)
       .musicPluginManager
       .source(manifest.id);
   return openMusicOnlineMvPage(
@@ -107,7 +107,7 @@ List<Widget> _introBlocks(BuildContext context, String raw) => <Widget>[
         padding: EdgeInsets.only(
           bottom: FushiDesignTokens.of(context).spacing.gap,
         ),
-        child: SelectableText(b.text, style: context.fushiType.bodyMedium),
+        child: FushiSelectableText(b.text, style: context.fushiType.bodyMedium),
       ),
     },
 ];
@@ -319,7 +319,8 @@ String? _collectionCover(_Collection c) =>
         .firstOrNull;
 
 class _MusicPluginCollectionPageState
-    extends ConsumerState<MusicPluginCollectionPage> {
+    extends ConsumerState<MusicPluginCollectionPage>
+    with StateResourceScope<MusicPluginCollectionPage> {
   late Future<_Collection> _data = _load();
 
   /// 歌单模式下订阅的收藏状态：这张歌单是该插件账号的喜欢歌单时，喜欢集合一变就重拉
@@ -334,18 +335,13 @@ class _MusicPluginCollectionPageState
     super.initState();
     if (widget.playlist == null) return;
     final MusicPluginFavorites? favorites = ref
-        .read(appProvider)
+        .read(musicHostProvider)
         .musicSession
         .favorites;
     if (favorites == null) return;
-    _favorites = favorites..addListener(_onFavoritesChanged);
+    _favorites = favorites;
+    listenTo(favorites, _onFavoritesChanged);
     _seenLikedRevision = _likedRevision();
-  }
-
-  @override
-  void dispose() {
-    _favorites?.removeListener(_onFavoritesChanged);
-    super.dispose();
   }
 
   /// 这张歌单是喜欢歌单时返回喜欢集合修订号，否则 null。
@@ -374,7 +370,7 @@ class _MusicPluginCollectionPageState
 
   Future<_Collection> _load() async {
     final MusicPluginSource src = ref
-        .read(appProvider)
+        .read(musicHostProvider)
         .musicPluginManager
         .source(widget.manifest.id);
     final MusicPluginAlbum? album = widget.album;
@@ -843,7 +839,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
   final _PagedFeed<MusicPluginMv> _mvs = _PagedFeed<MusicPluginMv>();
 
   MusicPluginSource get _src =>
-      ref.read(appProvider).musicPluginManager.source(widget.manifest.id);
+      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
 
   bool _can(MusicPluginCapability c) => widget.manifest.can(c);
 

@@ -261,7 +261,7 @@ class Git:
         self.repo_dir = repo_dir
         self._count: Dict[str, Optional[int]] = {}
 
-    def _run(self, args: List[str], check: bool = True) -> Optional[str]:
+    def _git(self, args: List[str], check: bool = True) -> Optional[str]:
         proc = subprocess.run(
             ["git", "-C", self.repo_dir, *args],
             stdout=subprocess.PIPE,
@@ -279,19 +279,19 @@ class Git:
 
     def resolve(self, rev: str) -> Optional[str]:
         """Full sha of a commit-ish, or None when it is not in local history."""
-        out = self._run(["rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], check=False)
+        out = self._git(["rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], check=False)
         return out.strip() if out else None
 
     def count(self, sha: str) -> Optional[int]:
         """``git rev-list --count <sha>``; None when the commit is unknown."""
         if sha not in self._count:
-            out = self._run(["rev-list", "--count", f"{sha}^{{commit}}", "--"], check=False)
+            out = self._git(["rev-list", "--count", f"{sha}^{{commit}}", "--"], check=False)
             self._count[sha] = int(out.strip()) if out and out.strip().isdigit() else None
         return self._count[sha]
 
     def parents(self, head: str) -> Dict[str, List[str]]:
         """Every commit reachable from head -> its parents (one git call)."""
-        out = self._run(["rev-list", "--parents", head]) or ""
+        out = self._git(["rev-list", "--parents", head]) or ""
         graph: Dict[str, List[str]] = {}
         for line in out.splitlines():
             parts = line.split()
@@ -301,12 +301,12 @@ class Git:
 
     def first_parent_shas(self, head: str) -> List[str]:
         """develop's first-parent chain, newest first."""
-        out = self._run(["rev-list", "--first-parent", head]) or ""
+        out = self._git(["rev-list", "--first-parent", head]) or ""
         return out.split()
 
     def first_parent_log(self, base: str, head: str, limit: int) -> List[Tuple[str, str]]:
         """``git log --first-parent base..head`` as (sha, subject), newest first."""
-        out = self._run(
+        out = self._git(
             ["log", "--first-parent", f"-n{limit}", "--format=%H%x1f%s", f"{base}..{head}"]
         ) or ""
         rows: List[Tuple[str, str]] = []

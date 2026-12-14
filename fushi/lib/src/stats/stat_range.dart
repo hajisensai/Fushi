@@ -62,19 +62,19 @@ class StatRangeSelection {
 
 /// 已解析的统计范围：闭区间 `[fromKey, toKey]`（零填充 dateKey，字典序即时间序）。
 ///
-/// 与 [StatWindow] 同一套 key 算术（今日 = [FushiDatabase.statDateKeyOf]，窗口
+/// 与 [StatWindow] 同一套 key 算术（今日 = [StatCalendar.dateKeyOf]，窗口
 /// 边界走 [FushiDatabase.statDateKeyPlusDays]），不合成本地午夜。区间**不越过
 /// 今日**：本周 / 本月 / 今年只算到今天为止，未来日不进聚合也不进图表。
 ///
 /// - 日：锚点那一天；
-/// - 周：锚点所在自然周（周一起，与 Niratan / ISO 周同口径）；
+/// - 周：锚点所在自然周（起始日 = [calendar] 的周起始日，缺省周一，与 Niratan / ISO 周同口径）；
 /// - 月：锚点所在自然月；
 /// - 年：锚点所在自然年；
 /// - 全部：`[earliestKey, 今日]`（该域最早有数据的一天；无数据时退化成今日）；
 /// - 自定义：用户选的起止统计日（都含），整体夹到今日，起止颠倒时摆正。
 ///
 /// 日界（含跨午夜）不在这里判：每条事实的 dateKey 在写入时已按
-/// [FushiDatabase.statDayResetHour] 定好（凌晨 2 点、重置 = 4 时的段记在前一天），
+/// 写入配置的 [StatCalendar.dayResetHour] 定好（凌晨 2 点、重置 = 4 时的段记在前一天），
 /// 区间只按 dateKey 的字典序取舍，与日 / 周 / 月同一口径。
 class StatRange {
   StatRange._({
@@ -84,14 +84,17 @@ class StatRange {
     required this.toKey,
     required this.todayKey,
     required this.earliestKey,
+    required this.calendar,
   });
 
   /// 把 [selection] 解析成区间。[todayKey] 由调用方的 [StatWindow] 给出（同一轮
   /// 加载只有一个「今日」，BUG-2219）；[earliestKey] 是该域最早有数据的统计日，
-  /// 只影响「全部」的起点与「上一段」按钮能退到哪里。
+  /// 只影响「全部」的起点与「上一段」按钮能退到哪里。[calendar] 是所看配置的统计历法
+  /// （「周」从它的周起始日起），与给出 [todayKey] 的那个 [StatWindow] 同一份。
   factory StatRange.resolve(
     StatRangeSelection selection, {
     required String todayKey,
+    required StatCalendar calendar,
     String? earliestKey,
   }) {
     String anchor = selection.anchorKey ?? todayKey;
@@ -108,7 +111,7 @@ class StatRange {
         from = anchor;
         to = anchor;
       case StatRangeMode.week:
-        from = StatWindow.weekStartOf(anchor);
+        from = calendar.weekStartOf(anchor);
         to = FushiDatabase.statDateKeyPlusDays(from, 6);
       case StatRangeMode.month:
         from = FushiDatabase.statCalendarDayKeyOf(
@@ -141,6 +144,7 @@ class StatRange {
       toKey: to,
       todayKey: todayKey,
       earliestKey: earliest,
+      calendar: calendar,
     );
   }
 
@@ -154,6 +158,9 @@ class StatRange {
   final String toKey;
   final String todayKey;
   final String earliestKey;
+
+  /// 解析本区间所用的统计历法（周粒度的分桶也按它的周起始日）。
+  final StatCalendar calendar;
 
   bool contains(String dateKey) =>
       dateKey.compareTo(fromKey) >= 0 && dateKey.compareTo(toKey) <= 0;
@@ -212,6 +219,7 @@ class StatRange {
     final StatRange next = StatRange.resolve(
       StatRangeSelection(mode: mode, anchorKey: key),
       todayKey: todayKey,
+      calendar: calendar,
       earliestKey: earliestKey,
     );
     return StatRangeSelection(

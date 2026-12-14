@@ -51,6 +51,10 @@ List<String> _pageKeys() {
     keys.add(m.group(1)!);
   }
   keys.add('Token 不正确');
+  // 扫描根种类表在出页时注入（webUiLibraryKinds），名称 / 说明在页面里经 T() 翻译。
+  for (final WebUiLibraryKind kind in webUiLibraryKinds()) {
+    keys.addAll(kind.texts);
+  }
   return keys.toList();
 }
 

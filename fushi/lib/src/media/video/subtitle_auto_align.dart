@@ -206,7 +206,7 @@ List<double> normalizeAudioEnergyEnvelope(
 /// shift 步长 = [binMs]；搜索范围 `[-maxShiftMs, +maxShiftMs]` 换算成格数枚举。
 /// 计算在 Rust（native/fushi_compute `ffc_signal_xcorr_best_shift`，一次调用扫完全部
 /// shift；20 分钟 × ±15 s 是 12000 格 × 301 个 shift）。库不可用抛
-/// `FushiComputeUnavailableError`。
+/// `NativeLibraryUnavailableError`。
 SubtitleAutoAlignResult bestOffsetMsByCrossCorrelation(
   List<double> audioActivity,
   List<double> cueActivity, {

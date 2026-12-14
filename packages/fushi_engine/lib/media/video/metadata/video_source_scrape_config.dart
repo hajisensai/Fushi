@@ -250,7 +250,7 @@ class VideoSourceScrapeGlobalConfig {
     AniDbAppClientIdentity bundledAniDbHttpClient = kBundledAniDbHttpClient,
   }) {
     String read(String key, [String fallback = '']) =>
-        (preferences.getPref(key, defaultValue: fallback) as String).trim();
+        (preferences.prefOf<String>(key, fallback)).trim();
     int readLimit(String key) {
       final Object? raw = preferences.getPref(
         key,
@@ -280,21 +280,15 @@ class VideoSourceScrapeGlobalConfig {
       anidbClientVersion: clients.udp.version,
       anidbHttpClientName: clients.http.name,
       anidbHttpClientVersion: clients.http.version,
-      hashEnabled:
-          preferences.getPref(
-                kVideoAniDbHashEnabledPref,
-                defaultValue: kVideoAniDbHashEnabledDefault,
-              )
-              as bool,
+      hashEnabled: preferences.prefOf<bool>(
+        kVideoAniDbHashEnabledPref,
+        kVideoAniDbHashEnabledDefault,
+      ),
       anidbUsername: read(kVideoAniDbUsernamePref),
       // Password whitespace is significant; do not apply the display-string trimmer.
-      anidbPassword:
-          preferences.getPref(kVideoAniDbPasswordPref, defaultValue: '')
-              as String,
+      anidbPassword: preferences.prefOf<String>(kVideoAniDbPasswordPref, ''),
       // 同密码：空白有意义，不 trim。
-      anidbUdpApiKey:
-          preferences.getPref(kVideoAniDbUdpApiKeyPref, defaultValue: '')
-              as String,
+      anidbUdpApiKey: preferences.prefOf<String>(kVideoAniDbUdpApiKeyPref, ''),
       locale: locale.isEmpty ? uiLocale : locale,
       followsWorkOriginalLanguage:
           locale.isEmpty && emptyLocaleFollowsWorkOriginal,
@@ -305,18 +299,15 @@ class VideoSourceScrapeGlobalConfig {
           kDefaultVideoMetadataPrimaryProvider,
       // 解析失败不抛：非法行在这里被丢弃，错误说明由设置页自己再解析一次展示。
       identifierWords: ScrapeIdentifierWords.parse(
-        preferences.getPref(kVideoMetadataIdentifierWordsPref, defaultValue: '')
-            as String,
+        preferences.prefOf<String>(kVideoMetadataIdentifierWordsPref, ''),
       ).identifierWords,
       maxCovers: readLimit(kVideoMetadataMaxCoversPref),
       maxBackdrops: readLimit(kVideoMetadataMaxBackdropsPref),
       maxLogos: readLimit(kVideoMetadataMaxLogosPref),
-      downloadStaffImages:
-          preferences.getPref(
-                kVideoMetadataStaffImagesPref,
-                defaultValue: false,
-              )
-              as bool,
+      downloadStaffImages: preferences.prefOf<bool>(
+        kVideoMetadataStaffImagesPref,
+        false,
+      ),
     );
   }
 }

@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 视频库「整理文件名」交互（反馈 ZDYNkAP3Ln）：排计划 → 预览确认（可切换「只改
 /// 文件名 / 同时整理目录」，做种联动查不清时明确告诉用户、让用户选）→ 执行 →
@@ -470,7 +471,7 @@ class _VideoFilenameOrganizeFailuresDialog extends StatelessWidget {
                 if (index >= failures.length) {
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: SelectableText(
+                    child: FushiSelectableText(
                       t.video_filename_organize_collection_failed(
                         reason: collectionErrors[index - failures.length],
                       ),
@@ -490,12 +491,12 @@ class _VideoFilenameOrganizeFailuresDialog extends StatelessWidget {
                         failure.item.title,
                         style: theme.textTheme.titleSmall,
                       ),
-                      SelectableText(
+                      FushiSelectableText(
                         failure.error ?? '',
                         style: theme.textTheme.bodySmall,
                       ),
                       if (failure.rollbackError != null)
-                        SelectableText(
+                        FushiSelectableText(
                           t.video_filename_organize_rollback_failed(
                             reason: failure.rollbackError!,
                           ),

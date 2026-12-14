@@ -168,23 +168,24 @@ void main() {
   // 上面的回放器把「闸门 → reclaim → _paginate」写死在 fixture 里，所以它抓不到
   // 「有人把 reclaim 挪到闸门之前」这种改法（那会让**每一个** tick 都 reclaim，
   // 包括已认领手势内的 25 个，频次从 O(手势) 掉到 O(事件)）。这一条由下面的结构
-  // 守卫兜住：窗口由 addJavaScriptHandler 的圆括号配对给出，语料先做词法掩码，
+  // 守卫兜住：窗口由 _onBodyWheelPaginate 的花括号配对给出，语料先做词法掩码，
   // 注释里出现同名符号一律不算数。
   group('TODO-2617 reclaim stays downstream of the wheel gesture gate', () {
     late String handlerBody;
 
     setUpAll(() {
       final String source = maskCommentsAndScriptLines(readReaderPageSource());
-      final EnclosingCall handler = enclosingCallOf(
-        source,
-        "handlerName: 'onWheelPaginate'",
-      );
+      // onWheelPaginate 在正文 router 的事件 switch 里落地（G3），处理体是
+      // `_onBodyWheelPaginate`，窗口由方法体的花括号配对给出。
       expect(
-        handler.name,
-        endsWith('addJavaScriptHandler'),
-        reason: 'onWheelPaginate 必须仍以 addJavaScriptHandler 的具名实参注册',
+        containsCodeLine(source, '_onBodyWheelPaginate(event);'),
+        isTrue,
+        reason: 'case ReaderWheelPaginate() 必须交给 _onBodyWheelPaginate',
       );
-      handlerBody = handler.text;
+      handlerBody = methodBody(
+        source,
+        'void _onBodyWheelPaginate(ReaderWheelPaginate event)',
+      );
     });
 
     test(
@@ -207,7 +208,7 @@ void main() {
         );
 
         final int gate = handlerBody.indexOf(
-          '_pagedWheelGestureGate.shouldStartNewGesture',
+          '_pageTurn.wheelGate.shouldStartNewGesture',
         );
         final int reclaim = handlerBody.indexOf(
           '_focusOwnership.reclaim(FocusReclaimCause',
@@ -228,7 +229,7 @@ void main() {
       'the gate branch really early-returns before reaching the reclaim',
       () {
         final int gate = handlerBody.indexOf(
-          '_pagedWheelGestureGate.shouldStartNewGesture',
+          '_pageTurn.wheelGate.shouldStartNewGesture',
         );
         expect(gate, isNonNegative);
         // 闸门所在 `if (...)` 的块本体：从条件表达式之后的第一个 `{` 起做花括号配对。

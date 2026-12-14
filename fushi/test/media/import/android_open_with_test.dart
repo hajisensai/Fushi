@@ -12,7 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/android_open_with.dart';
 import 'package:fushi/src/media/import/external_book.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 const String _manifestPath = 'android/app/src/main/AndroidManifest.xml';
@@ -223,10 +223,6 @@ void main() {
     });
 
     test('channel 名 Java / Dart 两端一致', () {
-      final String java = File(
-        'android/app/src/main/java/app/fushi/reader/constants/ChannelNames.java',
-      ).readAsStringSync();
-      expect(java, contains('OPEN_WITH = PREFIX + "/open_with"'));
       expect(FushiChannels.openWith.name, 'app.fushi.reader/open_with');
     });
   });

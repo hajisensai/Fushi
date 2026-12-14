@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/host_jobs/host_job_routes.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
+import '../helpers/real_until.dart';
 
 /// 通用 host 任务协议（设计 §3.4）的路由 + 管理器契约：
 /// create → upload → start → poll → result → delete，以及重启后 running→error。
@@ -65,7 +66,7 @@ Future<shelf.Response> _call(
         ? null
         : const <String, String>{'Content-Type': 'application/json'},
   );
-  return handleHostJobRequest(jobs, request, method, path);
+  return HostJobsInterconnectModule(jobs).dispatch(request);
 }
 
 Future<Map<String, dynamic>> _json(shelf.Response r) async =>
@@ -120,11 +121,14 @@ void main() {
 
     // 轮询直到终态（runner 是同步完成的，几轮内必到）。
     Map<String, dynamic> status = <String, dynamic>{};
-    for (int i = 0; i < 400; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-      status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
-      if (status['state'] == 'done') break;
-    }
+    await untilRealAsync(
+      () async {
+        status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
+        return status['state'] == 'done';
+      },
+      what: 'host job $id reached done',
+      interval: const Duration(milliseconds: 25),
+    );
     expect(status['state'], 'done');
     // 终态可见 ≠ 已落盘：DELETE 自己会等这笔落盘，这里显式等一次把契约钉住。
     await jobs.whenIdle();
@@ -211,9 +215,10 @@ void main() {
       bytes: utf8.encode('x'),
     );
     await _call(jobs, 'POST', '/api/jobs/$id/start');
-    for (int i = 0; i < 400 && jobs.get(id).state != HostJobState.done; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-    }
+    await untilReal(
+      () => jobs.get(id).state == HostJobState.done,
+      what: 'jobs.get(id).state == HostJobState.done',
+    );
     // 终态落盘还在飞时 tearDown 删作业根目录会让 rename 抛 PathNotFound。
     await jobs.whenIdle();
     final shelf.Response late = await _call(
@@ -251,11 +256,14 @@ void main() {
     );
     await _call(jobs, 'POST', '/api/jobs/$id/start');
     Map<String, dynamic> status = <String, dynamic>{};
-    for (int i = 0; i < 400; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-      status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
-      if (status['state'] == 'error') break;
-    }
+    await untilRealAsync(
+      () async {
+        status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
+        return status['state'] == 'error';
+      },
+      what: 'host job $id reached error',
+      interval: const Duration(milliseconds: 25),
+    );
     expect(status['state'], 'error');
     await jobs.whenIdle();
     expect(status['error'], contains('boom'));
@@ -351,11 +359,14 @@ void main() {
       );
       await _call(jobs, 'POST', '/api/jobs/$id/start');
       Map<String, dynamic> status = <String, dynamic>{};
-      for (int i = 0; i < 400; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-        status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
-        if (status['state'] == 'done') break;
-      }
+      await untilRealAsync(
+        () async {
+          status = await _json(await _call(jobs, 'GET', '/api/jobs/$id'));
+          return status['state'] == 'done';
+        },
+        what: 'host job $id reached done',
+        interval: const Duration(milliseconds: 25),
+      );
       expect(status['state'], 'done');
       await jobs.whenIdle();
 
@@ -389,9 +400,10 @@ void main() {
       expect(jobs.get(id).state, HostJobState.running);
       gate.release.complete();
       // 等任务走到终态、终态落盘完成，再让 tearDown 删作业根目录。
-      for (int i = 0; i < 400 && !jobs.get(id).isTerminal; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-      }
+      await untilReal(
+        () => jobs.get(id).isTerminal,
+        what: 'jobs.get(id).isTerminal',
+      );
       expect(jobs.get(id).state, HostJobState.done);
       await jobs.whenIdle();
     });

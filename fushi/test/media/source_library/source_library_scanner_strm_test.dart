@@ -108,18 +108,25 @@ void main() {
 
     final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
-      for (final VideoBookRow r in rows) r.videoPath: r,
+      for (final VideoBookRow r in rows)
+        rootRegistry.localPathOrEmpty(r.videoPath): r,
     };
 
     // .strm：videoPath 是 .strm 自身，标题取文件名，字幕 cue 照常解析。
     final VideoBookRow strm = byPath[p.join(show.path, 'Show S01E01.strm')]!;
     expect(strm.title, 'Show S01E01');
-    expect(strm.subtitleSource, p.join(show.path, 'Show S01E01.srt'));
+    expect(
+      localSubtitleSourceText(strm.subtitleSource),
+      p.join(show.path, 'Show S01E01.srt'),
+    );
 
     // HLS media playlist：整份一条，分片不入库。
     expect(byPath.containsKey(p.join(tmp.path, 'live.m3u8')), isTrue);
     expect(
-      rows.where((VideoBookRow r) => r.videoPath.endsWith('.ts')),
+      rows.where(
+        (VideoBookRow r) =>
+            rootRegistry.localPathOrEmpty(r.videoPath).endsWith('.ts'),
+      ),
       isEmpty,
       reason: 'HLS 分片不是分集',
     );

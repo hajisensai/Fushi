@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/assets/licenses/**
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,6 +18,14 @@ import '../../tool/native_licenses.dart';
 /// 的指纹写进 `index.json`；这里只比指纹、不需要 cargo——改了依赖却没重跑生成就红。
 /// 清单 `prebuilt` 节登记 pub 包随带的预编译原生库（libmpv / onnxruntime / sqlite3 / pdfium 等），
 /// `rust.licenseTexts` 登记包内无许可文件的 crate 的上游原文，同样受指纹约束。
+///
+/// 扫描面（`native/*/Cargo.*`）是运行时发现的，源码里没有它们的路径字面量，
+/// `tool/tests_for_changes.dart` 看不出改 Cargo 的 PR 该加跑本守卫——2026-12-02
+/// `9894076fdf` 给 fushi_compute 加 dev-dependency 没重生成，红一路进了 develop。
+/// 所以在下面显式声明触发面（清单与许可原文目录在源码里有字面量，已能推出来）。
+// tests-for-changes: native/*/Cargo.lock native/*/Cargo.toml
+// tests-for-changes: native/*
+// tests-for-changes: native/*/*
 void main() {
   final Directory repoRoot = Directory('..');
   final Directory outDir = Directory(kNativeLicenseAssetDir);

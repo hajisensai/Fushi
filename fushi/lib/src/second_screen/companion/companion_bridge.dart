@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/platform/widget_links.dart' show WidgetLink;
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/second_screen/companion/companion_context.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
@@ -33,6 +34,7 @@ typedef CompanionMinedListener = void Function(String? term);
 abstract interface class CompanionNowPlayingSource implements Listenable {
   CompanionNowPlaying? get current;
 
+  @startsPlayback
   Future<void> toggle();
 }
 

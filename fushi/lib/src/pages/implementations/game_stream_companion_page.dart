@@ -6,6 +6,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/models/game_stream_lookup_layout.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
+    show DictionaryPopupShortcutRouting;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/game_stream_line_font_fit.dart';
@@ -17,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -58,11 +61,32 @@ class GameStreamCompanionController extends ChangeNotifier {
         _revision = message.revision;
         resources.updateStyles(message.dictionaryStyles);
         final String? json = message.resultJson;
-        _result = json == null
-            ? null
-            : (DictionarySearchResult.fromJson(json)
-                ..popupJson = message.popupJson);
-        notifyListeners();
+        if (json == null) {
+          _result = null;
+          notifyListeners();
+          return;
+        }
+        // 大结果在后台 isolate 里解码成形；回来时已有更新的结果就丢掉这份。两条路的
+        // 失败（主引擎发来的结果 JSON 坏了）都交给 [_rejectResult]。
+        final int revision = message.revision;
+        final FutureOr<DictionarySearchResult> decoded;
+        try {
+          decoded = DictionarySearchResult.decode(json);
+        } on FormatException catch (error, stack) {
+          _rejectResult(revision, error, stack);
+          return;
+        }
+        if (decoded is DictionarySearchResult) {
+          _adoptResult(revision, decoded);
+        } else {
+          unawaited(
+            decoded.then(
+              (DictionarySearchResult r) => _adoptResult(revision, r),
+              onError: (Object error, StackTrace stack) =>
+                  _rejectResult(revision, error, stack),
+            ),
+          );
+        }
       case GameStreamCompanionCommand():
         _commands.add(message.command);
       case GameStreamCompanionReply():
@@ -71,8 +95,33 @@ class GameStreamCompanionController extends ChangeNotifier {
     }
   }
 
+  void _adoptResult(int revision, DictionarySearchResult result) {
+    if (revision != _revision || _disposed) return;
+    _result = result;
+    notifyListeners();
+  }
+
+  /// 第 [revision] 次结果解不出来：失败交给 [FlutterError.reportError]；它仍是最新的一次
+  /// 时清掉旧结果（旧结果属于更早的一次查词，留着会被当成这次的）。
+  void _rejectResult(int revision, Object error, StackTrace stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        library: 'game stream companion',
+        context: ErrorDescription('while decoding a companion lookup result'),
+      ),
+    );
+    if (revision != _revision || _disposed) return;
+    _result = null;
+    notifyListeners();
+  }
+
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     link.close();
     unawaited(_commands.close());
     super.dispose();
@@ -109,7 +158,8 @@ class GameStreamCompanionPage extends StatefulWidget {
       _GameStreamCompanionPageState();
 }
 
-class _GameStreamCompanionPageState extends State<GameStreamCompanionPage> {
+class _GameStreamCompanionPageState extends State<GameStreamCompanionPage>
+    with StateResourceScope<GameStreamCompanionPage> {
   final GlobalKey<DictionaryPopupWebViewState> _dictionaryKey =
       GlobalKey<DictionaryPopupWebViewState>();
   StreamSubscription<GameStreamCompanionDictionaryCommand>? _commands;
@@ -119,15 +169,20 @@ class _GameStreamCompanionPageState extends State<GameStreamCompanionPage> {
   @override
   void initState() {
     super.initState();
-    _commands = _controller.commands.listen(_runCommand);
+    _commands = ownSubscription(
+      _controller.commands.listen(_runCommand),
+      slot: #commands,
+    );
   }
 
   @override
   void didUpdateWidget(GameStreamCompanionPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      unawaited(_commands?.cancel());
-      _commands = _controller.commands.listen(_runCommand);
+      _commands = ownSubscription(
+        _controller.commands.listen(_runCommand),
+        slot: #commands,
+      );
     }
   }
 
@@ -450,6 +505,11 @@ class _GameStreamCompanionPageState extends State<GameStreamCompanionPage> {
     return DictionaryPopupLayer(
       result: result,
       webViewKey: _dictionaryKey,
+      // 副屏面板跑在独立引擎里（second_screen_main），那里没有快捷键派发（没有
+      // wrapWithGlobalNavigation / GamepadService）：这块词典的词条导航 / 制卡 / 发音由
+      // 串流页按手柄键转成 [GameStreamCompanionDictionaryCommand] 发过来（[_runCommand]），
+      // 输入归串流页，不进本引擎的登记处。
+      shortcutRouting: DictionaryPopupShortcutRouting.none,
       // Styles come with the result; media and audio are fetched by the
       // stream page, which holds the host connection.
       resourceSource: _controller.resources,
@@ -466,7 +526,12 @@ class _GameStreamCompanionPageState extends State<GameStreamCompanionPage> {
       onLinkClick: (String text, Rect rect) =>
           _send(GameStreamCompanionLookupText(text)),
       onMineEntry: _mine,
-      onDuplicateCheck: _controller.link.isDuplicate,
+      // 串流副屏的查重走主机链路，只认一键「+」的口径；制卡方案按钮（改了卡身份）问不到，
+      // 画可点的 +（与 BaseAnkiRepository.isDuplicateFor 的默认同口径）。
+      onDuplicateCheck: (String expression, String reading, overrides) async =>
+          overrides != null && overrides.changesNoteIdentity
+          ? false
+          : _controller.link.isDuplicate(expression, reading),
     );
   }
 }

@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -222,7 +222,12 @@ void main() {
     final String bar = File(
       'lib/src/media/audiobook/audiobook_play_bar.dart',
     ).readAsStringSync();
-    expect(bar, contains('fushiPlayButtonBorder()'));
+    // O2 后底栏主播放键样式收进 fushiPlayKeyStyle（M3E 分支取 fushiPlayButtonBorder）。
+    expect(bar, contains('fushiPlayKeyStyle(context, fg)'));
+    expect(
+      File('lib/src/utils/components/fushi_m3e_player.dart').readAsStringSync(),
+      contains('shape: fushiPlayButtonBorder(),'),
+    );
     expect(bar, contains('playButton: true'));
     // 首页「正在听书」条与音乐条共用 FushiNowPlayingBar，播放键是共享的
     // FushiExpressivePlayButton（内部取 fushiPlayButtonBorder）。

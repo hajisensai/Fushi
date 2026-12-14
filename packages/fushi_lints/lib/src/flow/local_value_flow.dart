@@ -1,8 +1,9 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
+
+import '../code_visitor.dart';
 
 /// 规则共用的「局部值流」：一个编译单元里，值在表达式与量之间怎么传。
 ///
@@ -785,13 +786,10 @@ Set<FlowValue> _returnsIn(LocalValueFlow flow, AstNode function) {
 }
 
 /// 一轮收集：所有绑定点（见 [LocalValueFlow]）。
-class _Collect extends RecursiveAstVisitor<void> {
+class _Collect extends CodeVisitor {
   _Collect(this.flow);
 
   final LocalValueFlow flow;
-
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
@@ -965,7 +963,7 @@ class _Collect extends RecursiveAstVisitor<void> {
 }
 
 /// 本编译单元里的可调用声明。
-class _IndexDeclarations extends RecursiveAstVisitor<void> {
+class _IndexDeclarations extends CodeVisitor {
   final Map<Element, AstNode> callables = <Element, AstNode>{};
   final Set<Element> constructors = <Element>{};
   final Map<Element, FunctionExpression> locals =
@@ -1002,7 +1000,7 @@ class _IndexDeclarations extends RecursiveAstVisitor<void> {
 }
 
 /// 子树里有没有引用装着某个值的量。
-class _Refers extends RecursiveAstVisitor<void> {
+class _Refers extends CodeVisitor {
   _Refers(this.flow, this.value);
 
   final LocalValueFlow flow;
@@ -1017,7 +1015,7 @@ class _Refers extends RecursiveAstVisitor<void> {
 
 /// 一个函数（声明或闭包）的返回值表达式：`=>` 的表达式与 `return` 的表达式，不进嵌套
 /// 的闭包。
-class FlowReturns extends RecursiveAstVisitor<void> {
+class FlowReturns extends CodeVisitor {
   FlowReturns(this.root);
 
   /// 被看的那个函数。

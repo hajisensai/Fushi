@@ -3,7 +3,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// Source-scan guard: the reader page must wire the non-left mouse button to
 /// the seek-to-clicked-sentence path (JS mousedown → onPointerSeek →
-/// resolveMouse gate → cueIdAtPoint → playCueAndContinue). Prevents a refactor
+/// resolve(reader, mouse) gate → cueIdAtPoint → playCueAndContinue). Prevents a refactor
 /// from silently dropping the middle-click seek or its binding gate.
 void main() {
   // TODO-589 batch8: onPointerSeek handler + setup mousedown 已搬到
@@ -12,8 +12,8 @@ void main() {
 
   test('reader page reports non-left mouse button via onPointerSeek', () {
     expect(src.contains("'mousedown'"), isTrue);
-    expect(src.contains("callHandler('onPointerSeek'"), isTrue);
-    expect(src.contains("handlerName: 'onPointerSeek'"), isTrue);
+    expect(src.contains("fushiBridge.emit('onPointerSeek'"), isTrue);
+    expect(src.contains('case ReaderPointerSeek():'), isTrue);
   });
 
   test('onPointerSeek is gated by the configurable mouse binding', () {

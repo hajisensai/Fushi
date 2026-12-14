@@ -15,7 +15,6 @@ analyzer:
     - '**.g.dart'
     - '**/generated_plugin_registrant.dart'
     - '**/google_oauth_secret.dart'
-    - '**/log_upload_secret.dart'
     - build/**
     - android/**
     - ios/**

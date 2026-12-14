@@ -97,12 +97,15 @@ void main() {
         htdemucsModel: null,
         threads: 1,
       ),
-      FfcStatus.ok,
+      isNull,
     );
     final String pcm = synthPcm('sync', 12);
     final String out = '${dir.path}/sync.fma';
-    final int status = engine.analyzeFileSync(pcmPath: pcm, outPath: out);
-    expect(status, FfcStatus.ok, reason: engine.takeLastError());
+    final NativeCallException? failed = engine.analyzeFileSync(
+      pcmPath: pcm,
+      outPath: out,
+    );
+    expect(failed, isNull, reason: engine.takeLastError());
     final r = readResult(out);
     expect(r.flags, 0);
     expect(r.frames, closeTo(12 * 22050 / 256, 2));
@@ -112,7 +115,7 @@ void main() {
   });
 
   test('queued analysis reports started, updated and done', () async {
-    expect(engine.start(), FfcStatus.ok);
+    expect(engine.start(), isNull);
     final String pcm = synthPcm('queued', 8);
     final String out = '${dir.path}/queued.fma';
     final List<FfcManaEventKind> kinds = <FfcManaEventKind>[];
@@ -135,7 +138,7 @@ void main() {
         outPath: out,
         flags: FfcManaSubmitFlags.deleteInput | FfcManaSubmitFlags.urgent,
       ),
-      FfcStatus.ok,
+      isNull,
     );
     final FfcManaEvent last = await done.future.timeout(
       const Duration(seconds: 60),
@@ -145,7 +148,7 @@ void main() {
     expect(kinds, contains(FfcManaEventKind.updated));
     expect(File(pcm).existsSync(), isFalse, reason: 'deleteInput');
     expect(readResult(out).beats, greaterThanOrEqualTo(10));
-    expect(engine.cancel(987654), FfcManaStatus.unknownToken);
+    expect(engine.cancel(987654), FfcManaCancelResult.unknownToken);
   });
 
   // BUG-5413（反馈 Wgbo462Sfc）：引擎是进程级的，登记事件出口的 isolate 却可能先没（Android 上
@@ -163,7 +166,7 @@ void main() {
         deadPcm,
         deadOut,
       ]);
-      expect(await reply.first, FfcStatus.ok);
+      expect(await reply.first, FfiStatus.ok);
       // 子 isolate 已退出；等工作线程做出第一步结果（STARTED / PROGRESS 已经发往已关端口）。
       final Stopwatch waited = Stopwatch()..start();
       while (!File(deadOut).existsSync()) {
@@ -171,7 +174,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       // 进程还活着；本 isolate 重新登记后照常收到下一首的事件。
-      expect(engine.start(), FfcStatus.ok);
+      expect(engine.start(), isNull);
       final String pcm = synthPcm('after_dead_isolate', 4);
       final Completer<FfcManaEvent> done = Completer<FfcManaEvent>();
       final StreamSubscription<FfcManaEvent> sub = engine.events.listen((
@@ -191,7 +194,7 @@ void main() {
           pcmPath: pcm,
           outPath: '${dir.path}/after_dead_isolate.fma',
         ),
-        FfcStatus.ok,
+        isNull,
       );
       final FfcManaEvent last = await done.future.timeout(
         const Duration(seconds: 60),
@@ -205,14 +208,13 @@ void main() {
 void _submitFromShortLivedIsolate(List<Object> args) {
   final SendPort reply = args[0] as SendPort;
   final FushiComputeMusicAnalysis child = FushiComputeMusicAnalysis.instance;
-  int status = child.start();
-  if (status == FfcStatus.ok) {
-    status = child.submit(
-      token: 5150,
-      pcmPath: args[1] as String,
-      outPath: args[2] as String,
-      flags: FfcManaSubmitFlags.urgent,
-    );
-  }
-  Isolate.exit(reply, status);
+  final NativeCallException? failed =
+      child.start() ??
+      child.submit(
+        token: 5150,
+        pcmPath: args[1] as String,
+        outPath: args[2] as String,
+        flags: FfcManaSubmitFlags.urgent,
+      );
+  Isolate.exit(reply, failed?.status ?? FfiStatus.ok);
 }

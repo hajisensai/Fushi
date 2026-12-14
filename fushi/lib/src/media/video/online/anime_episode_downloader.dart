@@ -458,8 +458,9 @@ Uint8List hlsSequenceIv(int sequence) {
 
 /// AES-128-CBC + PKCS7 解一个分片（native/fushi_compute，整片一次 FFI 调用）。
 ///
-/// 原生库是硬依赖：缺失时抛 [FushiComputeUnavailableError]。长度不是块长整数倍 /
-/// key、IV 长度非法 / 填充非法抛 [ArgumentError]（与原 pointycastle 实现同形态）。
+/// 原生库是硬依赖：缺失时抛 [NativeLibraryUnavailableError]。分片与 key 来自源站：长度不是
+/// 块长整数倍 / key、IV 长度非法 / 填充非法抛 [FormatException]（消息与原 pointycastle 实现
+/// 一致）。
 Uint8List decryptHlsSegment(Uint8List data, Uint8List key, Uint8List iv) =>
     FushiComputeCrypto.instance.aesCbcPkcs7Decrypt(data, key, iv);
 
@@ -632,7 +633,9 @@ class AnimeEpisodeDownloader {
           );
         }
       }
-    } on Object {
+    } on Exception {
+      // 取消强断在途连接抛出的网络错误收尾成「已取消」；原生库加载失败（Error）不经这里，
+      // 照原样抛出，不被说成用户取消。
       if (cancelled) throw const RemoteDownloadCancelled();
       rethrow;
     } finally {
@@ -725,7 +728,7 @@ class AnimeEpisodeDownloader {
         readyBytes += await audios[i].length();
       } on RemoteDownloadCancelled {
         rethrow;
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
         if (cancelled) throw const RemoteDownloadCancelled();
         firstError ??= error;
         firstStack ??= stack;

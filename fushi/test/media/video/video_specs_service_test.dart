@@ -78,7 +78,9 @@ void main() {
     expect(cached.video!.dynamicRange, VideoDynamicRange.hdr10);
 
     // 真落库了
-    final VideoFileSpecRow? row = await db.videoFileSpec(path);
+    final VideoFileSpecRow? row = await db.videoFileSpec(
+      rootRegistry.toStored(path),
+    );
     expect(row, isNotNull);
     expect(row!.width, 3840);
     expect(row.colorTransfer, 'smpte2084');
@@ -194,7 +196,11 @@ void main() {
     addTearDown(service.dispose);
 
     expect(await service.resolve(path), isNull);
-    expect(await db.videoFileSpec(path), isNull, reason: '空结果不该在库里留一行');
+    expect(
+      await db.videoFileSpec(rootRegistry.toStored(path)),
+      isNull,
+      reason: '空结果不该在库里留一行',
+    );
     expect(service.isResolved(path), isTrue, reason: '本次会话内不重试');
   });
 
@@ -372,21 +378,43 @@ void main() {
     addTearDown(service.dispose);
 
     await service.resolve(path);
-    expect(await db.videoFileSpec(path), isNotNull);
+    expect(await db.videoFileSpec(rootRegistry.toStored(path)), isNotNull);
 
     await service.invalidate(path);
     expect(service.specsFor(path), isNull);
     expect(service.isResolved(path), isFalse);
-    expect(await db.videoFileSpec(path), isNull);
+    expect(await db.videoFileSpec(rootRegistry.toStored(path)), isNull);
   });
 
   group('删书时回收规格缓存（表以文件路径为键、与 book 无 FK，没人清就只增不减）', () {
+    // 第 3 批起路径列存逻辑路径（StoredPath），行经类型化 companion 写入，与生产写入同一编码。
+    Future<void> insertBook(
+      String bookUid,
+      String videoPath, {
+      List<String>? episodes,
+    }) => db
+        .into(db.videoBooks)
+        .insert(
+          VideoBooksCompanion.insert(
+            bookUid: bookUid,
+            title: bookUid,
+            videoPath: rootRegistry.toStored(videoPath),
+            importedAt: const Value<int?>(1700000000),
+            playlistJson: episodes == null
+                ? const Value<List<StoredPlaylistEntry>?>.absent()
+                : Value<List<StoredPlaylistEntry>?>(<StoredPlaylistEntry>[
+                    for (int i = 0; i < episodes.length; i++)
+                      StoredPlaylistEntry(
+                        title: '${i + 1}',
+                        path: rootRegistry.toStored(episodes[i]),
+                      ),
+                  ]),
+          ),
+        );
+
     test('单视频：删书清掉它的规格行', () async {
       const String main = r'D:\media\solo.mkv';
-      await db.customStatement(
-        'INSERT INTO video_books (book_uid, title, video_path, imported_at) '
-        "VALUES ('solo', '单片', '$main', 1700000000)",
-      );
+      await insertBook('solo', main);
       await db.upsertVideoFileSpec(
         videoFileSpecCompanion(
           filePath: main,
@@ -395,25 +423,17 @@ void main() {
           fileModifiedAt: 1,
         ),
       );
-      expect(await db.videoFileSpec(main), isNotNull);
+      expect(await db.videoFileSpec(rootRegistry.toStored(main)), isNotNull);
 
       await db.deleteVideoBook('solo');
-      expect(await db.videoFileSpec(main), isNull);
+      expect(await db.videoFileSpec(rootRegistry.toStored(main)), isNull);
     });
 
     test('播放列表：每一集的规格行都要清', () async {
       const String main = r'D:\media\ep1.mkv';
       const String ep2 = r'D:\media\ep2.mkv';
       const String ep3 = r'D:\media\ep3.mkv';
-      const String playlist =
-          r'[{"title":"1","path":"D:\\media\\ep1.mkv"},'
-          r'{"title":"2","path":"D:\\media\\ep2.mkv"},'
-          r'{"title":"3","path":"D:\\media\\ep3.mkv"}]';
-      await db.customStatement(
-        'INSERT INTO video_books (book_uid, title, video_path, playlist_json, '
-        'imported_at) VALUES (?, ?, ?, ?, ?)',
-        <Object?>['series', '连续剧', main, playlist, 1700000000],
-      );
+      await insertBook('series', main, episodes: <String>[main, ep2, ep3]);
       for (final String path in <String>[main, ep2, ep3]) {
         await db.upsertVideoFileSpec(
           videoFileSpecCompanion(
@@ -428,17 +448,18 @@ void main() {
       await db.deleteVideoBook('series');
 
       for (final String path in <String>[main, ep2, ep3]) {
-        expect(await db.videoFileSpec(path), isNull, reason: '$path 该被清');
+        expect(
+          await db.videoFileSpec(rootRegistry.toStored(path)),
+          isNull,
+          reason: '$path 该被清',
+        );
       }
     });
 
     test('别的书的规格行不受牵连', () async {
       const String mine = r'D:\media\mine.mkv';
       const String other = r'D:\media\other.mkv';
-      await db.customStatement(
-        'INSERT INTO video_books (book_uid, title, video_path, imported_at) '
-        "VALUES ('mine', 'A', '$mine', 1700000000)",
-      );
+      await insertBook('mine', mine);
       for (final String path in <String>[mine, other]) {
         await db.upsertVideoFileSpec(
           videoFileSpecCompanion(
@@ -452,16 +473,21 @@ void main() {
 
       await db.deleteVideoBook('mine');
 
-      expect(await db.videoFileSpec(mine), isNull);
-      expect(await db.videoFileSpec(other), isNotNull, reason: '只清这本书涉及的文件');
+      expect(await db.videoFileSpec(rootRegistry.toStored(mine)), isNull);
+      expect(
+        await db.videoFileSpec(rootRegistry.toStored(other)),
+        isNotNull,
+        reason: '只清这本书涉及的文件',
+      );
     });
 
     test('坏 playlist_json 不让删除事务回滚（只清主视频）', () async {
       const String main = r'D:\media\broken.mkv';
+      await insertBook('broken', main);
+      // 播放列表列直接写坏文本（模拟脏库），绕过类型化编码。
       await db.customStatement(
-        'INSERT INTO video_books (book_uid, title, video_path, playlist_json, '
-        'imported_at) VALUES (?, ?, ?, ?, ?)',
-        <Object?>['broken', 'B', main, '{not json at all', 1700000000],
+        'UPDATE video_books SET playlist_json = ? WHERE book_uid = ?',
+        <Object?>['{not json at all', 'broken'],
       );
       await db.upsertVideoFileSpec(
         videoFileSpecCompanion(
@@ -474,10 +500,10 @@ void main() {
 
       await db.deleteVideoBook('broken');
 
-      expect(await db.videoFileSpec(main), isNull);
+      expect(await db.videoFileSpec(rootRegistry.toStored(main)), isNull);
       expect(
         await (db.select(
-          db.videoBooks,
+          db.videoBookEntries,
         )..where((t) => t.bookUid.equals('broken'))).getSingleOrNull(),
         isNull,
         reason: '书本身必须删掉——不能因为一条脏缓存键让整个事务回滚',

@@ -32,6 +32,8 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 class CollectionDetailHeroCard extends StatelessWidget {
   const CollectionDetailHeroCard({
     required this.name,
@@ -73,14 +75,13 @@ class CollectionDetailHeroCard extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final bool apple = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
     final double coverWidth = wide ? 184 : 96;
 
     final Widget cover = _StackedCovers(covers: covers, width: coverWidth);
     final Color accent = eink
         ? scheme.onSurface
-        : (apple ? appleColorsOf(context).accent : scheme.primary);
+        : (FushiRoleColors.of(context).accent);
     final String? nextName = continueLabel;
 
     final TextStyle? titleStyle =
@@ -162,34 +163,63 @@ class CollectionDetailHeroCard extends StatelessWidget {
       ],
     );
 
-    if (apple && onContinue == null) {
-      return Padding(padding: EdgeInsets.all(tokens.spacing.card), child: body);
-    }
-    if (onContinue == null) {
-      // M3E：primaryContainer 色块分区（圆角 28），把 hero 和成员区分开。
-      return Container(
-        padding: EdgeInsets.all(tokens.spacing.card * (wide ? 1.5 : 1)),
-        decoration: BoxDecoration(
-          color: eink ? scheme.surface : collectionHeroBackground(scheme),
+    final VoidCallback? continueTap = onContinue;
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => continueTap == null
+          ? Padding(padding: EdgeInsets.all(tokens.spacing.card), child: body)
+          // 可续播：与「继续」卡一样落在分组底色上（卡圆角走组件默认）。
+          : _continueCard(
+              context,
+              color: tokens.surfaces.group,
+              borderRadius: null,
+              onContinue: continueTap,
+              body: body,
+            ),
+      material: (BuildContext context) {
+        final Color color = eink
+            ? scheme.surface
+            : collectionHeroBackground(scheme);
+        if (continueTap == null) {
+          // M3E：primaryContainer 色块分区（圆角 28），把 hero 和成员区分开。
+          return Container(
+            padding: EdgeInsets.all(tokens.spacing.card * (wide ? 1.5 : 1)),
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: FushiM3eShape.containerLargeRadius,
+              border: eink ? Border.all(color: scheme.outline) : null,
+            ),
+            child: body,
+          );
+        }
+        return _continueCard(
+          context,
+          color: color,
+          borderColor: eink ? scheme.outline : null,
           borderRadius: FushiM3eShape.containerLargeRadius,
-          border: eink ? Border.all(color: scheme.outline) : null,
-        ),
-        child: body,
-      );
-    }
-    // 可续播：与「继续」大卡同一套整卡交互（点按 / 焦点环 / 按压下沉 / 悬停抬升），
-    // 色块与圆角同上；Apple 与「继续」卡一样落在分组底色上。
+          onContinue: continueTap,
+          body: body,
+        );
+      },
+    );
+  }
+
+  /// 可续播：与「继续」大卡同一套整卡交互（点按 / 焦点环 / 按压下沉 / 悬停抬升）。
+  Widget _continueCard(
+    BuildContext context, {
+    required Color color,
+    required BorderRadius? borderRadius,
+    required VoidCallback onContinue,
+    required Widget body,
+    Color? borderColor,
+  }) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return FushiHoverLift(
       scale: 1.01,
       builder: (BuildContext _, bool __) => FushiCard(
         key: const ValueKey<String>('collection_detail_hero_card'),
-        color: eink
-            ? scheme.surface
-            : (apple
-                  ? tokens.surfaces.group
-                  : collectionHeroBackground(scheme)),
-        borderColor: eink ? scheme.outline : null,
-        borderRadius: apple ? null : FushiM3eShape.containerLargeRadius,
+        color: color,
+        borderColor: borderColor,
+        borderRadius: borderRadius,
         padding: EdgeInsets.all(tokens.spacing.card * (wide ? 1.5 : 1)),
         onTap: onContinue,
         child: body,
@@ -260,21 +290,19 @@ class CollectionDetailHeroProgress extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool apple = isGlassDesign(context);
     final double v = value.clamp(0.0, 1.0);
     final int percent = (v * 100).round();
-    final Widget bar = apple || isEinkTheme(context)
-        ? ClipRRect(
-            borderRadius: FushiBorderRadius.chip,
-            child: FushiLinearProgressIndicator(
-              value: v,
-              minHeight: 4,
-              color: scheme.primary,
-              backgroundColor: apple
-                  ? appleColorsOf(context).tertiaryFill
-                  : scheme.surfaceContainerHighest,
-            ),
-          )
+    Widget thinBar(Color track) => ClipRRect(
+      borderRadius: FushiBorderRadius.chip,
+      child: FushiLinearProgressIndicator(
+        value: v,
+        minHeight: 4,
+        color: scheme.primary,
+        backgroundColor: track,
+      ),
+    );
+    final Widget materialBar = isEinkTheme(context)
+        ? thinBar(scheme.surfaceContainerHighest)
         : SizedBox(
             height: 12,
             child: FushiWavyLinearProgress(
@@ -283,6 +311,18 @@ class CollectionDetailHeroProgress extends StatelessWidget {
               trackColor: scheme.primary.withValues(alpha: 0.22),
             ),
           );
+    Widget row(TextStyle? percentStyle, Widget bar) => Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: <Widget>[
+        Text(
+          '$percent%',
+          key: const ValueKey<String>('collection_detail_hero_percent'),
+          style: percentStyle,
+        ),
+        SizedBox(width: tokens.spacing.gap * 1.5),
+        Expanded(child: bar),
+      ],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -292,27 +332,27 @@ class CollectionDetailHeroProgress extends StatelessWidget {
           style: tokens.type.sectionLabel,
         ),
         SizedBox(height: tokens.spacing.gap / 2),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            Text(
-              '$percent%',
-              key: const ValueKey<String>('collection_detail_hero_percent'),
-              style:
-                  (apple
-                          ? theme.textTheme.titleLarge
-                          : compact
-                          ? theme.textTheme.headlineMedium
-                          : theme.textTheme.displaySmall)
-                      ?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: apple ? null : scheme.primary,
-                        height: 1,
-                      ),
+        // Apple：titleLarge 默认色百分比 + 细线条（tertiaryFill 轨）；M3E：强调色
+        // Display / headline 百分比 + 波浪进度（墨水屏细线条）。
+        FushiSkinSwitch(
+          apple: (BuildContext context) => row(
+            theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w800,
+              height: 1,
             ),
-            SizedBox(width: tokens.spacing.gap * 1.5),
-            Expanded(child: bar),
-          ],
+            thinBar(appleColorsOf(context).tertiaryFill),
+          ),
+          material: (BuildContext context) => row(
+            (compact
+                    ? theme.textTheme.headlineMedium
+                    : theme.textTheme.displaySmall)
+                ?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: scheme.primary,
+                  height: 1,
+                ),
+            materialBar,
+          ),
         ),
       ],
     );
@@ -336,8 +376,12 @@ class _HeroActionChip extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return FushiTagChip(label: label, onTap: onTap);
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) => FushiTagChip(label: label, onTap: onTap),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
     final Color fill = eink

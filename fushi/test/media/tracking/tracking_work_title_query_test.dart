@@ -19,7 +19,7 @@ void main() {
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: title,
-      videoPath: 'C:/anime/$title.mkv',
+      videoPath: rootRegistry.toStored('C:/anime/$title.mkv'),
     ),
   );
 

@@ -7,7 +7,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/library_organize_history_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -41,7 +41,7 @@ void main() {
         bookKey: title,
         title: title,
         epubPath: '/m/$title',
-        extractDir: '/m/$title',
+        extractDir: rootRegistry.toStored('/m/$title'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,

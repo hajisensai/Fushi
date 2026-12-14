@@ -13,7 +13,7 @@ void main() {
       bookKey: 'override-book',
       title: 'Override book',
       epubPath: '/tmp/override-book',
-      extractDir: '/tmp/override-book',
+      extractDir: rootRegistry.toStored('/tmp/override-book'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1,
@@ -37,7 +37,7 @@ void main() {
     expect(
       await db.mergeMangaReaderOverride(
         book.uid,
-        overrides: <String, Object?>{'mode': 'pagedVertical'},
+        overridesJson: '{"mode":"pagedVertical"}',
         updatedAt: first.updatedAt - 1,
         deleted: false,
       ),
@@ -51,7 +51,7 @@ void main() {
     expect(
       await db.mergeMangaReaderOverride(
         book.uid,
-        overrides: const <String, Object?>{},
+        overridesJson: '{}',
         updatedAt: first.updatedAt + 10,
         deleted: true,
       ),
@@ -62,5 +62,36 @@ void main() {
     ))!;
     expect(reset.deleted, isTrue);
     expect(reset.overridesJson, '{}');
+  });
+
+  // wave1f 复审：坏文本 / 非对象 JSON 不当空表（空表会落成删除墓碑按 LWW 删掉本机
+  // 覆写），抛 FormatException 交给调用方，本机那行原样不动。
+  test('坏覆写文本抛 FormatException，不写删除墓碑', () async {
+    final String bookKey = await addBook();
+    final EpubBookRow book = (await db.getEpubBook(bookKey))!;
+    await db.setMangaReaderOverride(book.uid, <String, Object?>{
+      'mode': 'longStripGaps',
+    });
+    final MangaReaderOverrideRow before = (await db.getMangaReaderOverride(
+      book.uid,
+    ))!;
+    for (final String bad in <String>['{"mode":', '[]', '"x"', 'null']) {
+      await expectLater(
+        db.mergeMangaReaderOverride(
+          book.uid,
+          overridesJson: bad,
+          updatedAt: before.updatedAt + 10,
+          deleted: false,
+        ),
+        throwsFormatException,
+        reason: bad,
+      );
+    }
+    final MangaReaderOverrideRow after = (await db.getMangaReaderOverride(
+      book.uid,
+    ))!;
+    expect(after.deleted, isFalse);
+    expect(after.updatedAt, before.updatedAt);
+    expect(after.overridesJson, before.overridesJson);
   });
 }

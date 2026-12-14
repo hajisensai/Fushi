@@ -4,6 +4,8 @@
 // 路由本身不知道 profile。
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_srs_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -30,7 +32,7 @@ Future<Object?> _call(
     if (route.method != method) continue;
     final Map<String, String>? params = route.match(path);
     if (params == null) continue;
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -55,7 +57,10 @@ Future<(int, String)> _failureOf(
 }
 
 List<CtlRoute> _routesFor(SrsDbStore store) => buildSrsCtlRoutesFor(
-  SrsCtlDeps(store: () async => store, moduleEnabled: () => true),
+  SrsCtlDeps(
+    store: () async => store,
+    gates: OpGates.fake(moduleOn: (ModuleId _) => true),
+  ),
 );
 
 Future<String> _addNote(SrsDbStore s, String expression) => s.createNote(

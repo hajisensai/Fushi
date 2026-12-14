@@ -20,8 +20,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
 /// 从连续 shell 源码里抽出 `_visibleViewportHeight` 的**函数字面量**（含函数体），
@@ -59,8 +60,8 @@ void main() {
   late String paginated;
 
   setUpAll(() {
-    continuous = ReaderPaginationScripts.continuousShellSource();
-    paginated = ReaderPaginationScripts.paginatedShellSource();
+    continuous = readerEngineModeJs(ReaderViewMode.continuous);
+    paginated = readerEngineModeJs(ReaderViewMode.paginated);
   });
 
   group('BUG-2013 行为：生产 JS 的 _visibleViewportHeight 在 node 真跑', () {

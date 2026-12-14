@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
@@ -16,6 +15,7 @@ import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import 'sync_settings_schema_source_corpus.dart';
 import '../helpers/glass_unwrap.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-1560：互联总开关有**两个**写入口——同步设置页的「启用互联」开关，和库页来源
 /// 视图里的互联虚拟来源行——而两边各自缓存着一份内存态：
@@ -93,7 +93,7 @@ void main() {
         child: const MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
-              child: MediaSourcesView(mediaKind: 'book'),
+              child: MediaSourcesView(kind: SourceLibraryKind.book),
             ),
           ),
         ),
@@ -163,12 +163,10 @@ void main() {
   });
 
   test('互联上传区页脚文案与真实门控一致（不再自称与「启用互联」互不影响）', () {
-    final Map<String, dynamic> en =
-        jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final Map<String, dynamic> en = appI18nTable('en');
     final String footer = en['interconnect_upload_section_footer'] as String;
-    // 该 section 的 visible 谓词是 interconnectActive(ctx) && !_isHostingInterconnect(ctx)，
-    // 通道枚举（enabledSyncChannelBackends）也只在互联启用时才追加互联通道——
+    // 该 section 的显隐判据是互联 client 角色（kInterconnectClientApplicability：互联开着
+    // 且有已配对的 host），通道枚举（enabledSyncChannelBackends）读同一个判据——
     // 「与启用互联互不影响」在两处都不成立。
     expect(
       RegExp('[Ii]ndependent from[^.]*Enable interconnect').hasMatch(footer),
@@ -182,14 +180,13 @@ void main() {
     );
 
     // 17 个语言文件都得有这个 key（Slang 缺 key 直接编译报错）。
-    for (final FileSystemEntity f in Directory('lib/i18n').listSync()) {
-      if (f is! File || !f.path.endsWith('.i18n.json')) continue;
-      final Map<String, dynamic> map =
-          jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+    final List<String> locales = appI18nLocales();
+    expect(locales.length, 17);
+    for (final String locale in locales) {
       expect(
-        map.containsKey('interconnect_upload_section_footer'),
+        appI18nTable(locale).containsKey('interconnect_upload_section_footer'),
         isTrue,
-        reason: '${f.path} 缺 interconnect_upload_section_footer',
+        reason: '$locale 缺 interconnect_upload_section_footer',
       );
     }
   });

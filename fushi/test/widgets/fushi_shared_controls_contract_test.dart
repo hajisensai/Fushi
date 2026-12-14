@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
@@ -45,7 +45,9 @@ void main() {
               onPressed: () {
                 result = showFushiMenu<int>(
                   context: context,
-                  position: const RelativeRect.fromLTRB(100, 100, 100, 100),
+                  positionBuilder: fushiMenuPointerPosition(
+                    const Offset(100, 100),
+                  ),
                   items: <PopupMenuEntry<int>>[
                     PopupMenuItem<int>(
                       value: 7,

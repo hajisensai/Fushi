@@ -119,7 +119,7 @@ bool isFocusNavigationPresetEnabled(
 /// 关闭时只移除这几枚键，用户自己加的其它键原样保留。
 ///
 /// 预设键可能已被**同组**另一个焦点动作占着（例如用户把 W 绑成了「确认」）：
-/// 打开时先从同组其它动作上摘掉这枚键再追加——同一 co-active 组里一键只能归一个
+/// 打开时先从同组其它动作上摘掉这枚键再追加——同一界面里一键只能归一个
 /// 动作，否则按声明序解析会让后者永远不触发。跨组（页面 scope）不动：页面优先是
 /// 设计（见 [ShortcutScope.gamepad]），不是冲突。
 void setFocusNavigationPreset(

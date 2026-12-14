@@ -5,11 +5,12 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_library_client.
     show AppleMusicUserCredentials;
 
 import 'package:fushi/src/media/music/apple_music/apple_music_native_bridge.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const MethodChannel channel = MethodChannel(kAppleMusicNativeChannel);
+  const MethodChannel channel = FushiChannels.appleMusic;
   final List<MethodCall> calls = <MethodCall>[];
 
   setUp(() {

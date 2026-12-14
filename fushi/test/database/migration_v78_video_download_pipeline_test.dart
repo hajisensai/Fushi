@@ -6,6 +6,7 @@ import 'package:sqlite3/common.dart' show CommonDatabase;
 void main() {
   Future<FushiDatabase> openV77Db() async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 78),
       NativeDatabase.memory(
         setup: (CommonDatabase rawDb) {
           rawDb.execute('PRAGMA foreign_keys = ON');

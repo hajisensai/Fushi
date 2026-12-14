@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_conflicts_page.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/pump_real_until.dart';
 
 Future<T> _io<T>(WidgetTester tester, Future<T> Function() body) async =>
     (await tester.runAsync(body)) as T;
@@ -34,17 +35,14 @@ Future<void> _settle(WidgetTester tester, {int rounds = 20}) async {
 }
 
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 200; i++) {
-    if (finder.evaluate().isNotEmpty) {
-      await _settle(tester, rounds: 4);
-      return;
-    }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-  fail('timed out waiting: $finder');
+  await pumpRealUntil(
+    tester,
+    () => finder.evaluate().isNotEmpty,
+    what: '$finder 出现',
+    realStep: const Duration(milliseconds: 20),
+    pumpStep: const Duration(milliseconds: 50),
+  );
+  await _settle(tester, rounds: 4);
 }
 
 final String _sentence = srsLapisFieldId(kSrsTestProfile, 'Sentence');

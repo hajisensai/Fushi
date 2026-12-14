@@ -9,7 +9,6 @@
 library;
 
 import 'dart:async';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi/src/media/manga/manga_ocr_service_factory.dart'
@@ -19,6 +18,7 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_burned_in_evidence.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:image/image.dart' as img;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 生产实现：[modelKey] 现读设置里的本机 OCR 模型（换了模型下一次调用就跟着换）。
 class AppBurnedInSubtitleOcr implements SubtitleFrameTextReader {
@@ -55,7 +55,7 @@ class AppBurnedInSubtitleOcr implements SubtitleFrameTextReader {
 
   @override
   Future<List<SubtitleFrameTextLine>> read(Uint8List frame) async {
-    final SubtitleBandCrop? band = await Isolate.run(
+    final SubtitleBandCrop? band = await runIsolateWithRoots(
       () => cropSubtitleBand(frame),
     );
     if (band == null) {

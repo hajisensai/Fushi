@@ -42,6 +42,7 @@ import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkStreamUrl;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -429,15 +430,23 @@ Future<IptvPlaylistImportResult> importIptvChannels({
         if (!desiredSet.add(uid)) continue;
         desired.add(uid);
         if (existingOwnUids.add(uid)) {
-          await repo.saveVideoBook(
-            VideoBooksCompanion(
-              bookUid: Value(uid),
-              title: Value(c.title),
-              videoPath: Value(c.url),
-              embeddedSubtitleTrack: const Value<int?>(0),
-              importedAt: Value(nowMs),
-            ),
-          );
+          (await VideoLibraryIntake(db).admitRemoteReferences(
+            <RemoteVideoReferenceAdmission>[
+              RemoteVideoReferenceAdmission(
+                path: c.url,
+                identity: VideoUidIdentity(uid),
+                prepare: videoRowDraft(
+                  VideoRowDraft(
+                    title: c.title,
+                    fields: VideoBooksCompanion(
+                      embeddedSubtitleTrack: const Value<int?>(0),
+                      importedAt: Value(nowMs),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          )).single.admittedOrThrow;
         }
       }
       desiredAll.addAll(desired);
@@ -668,8 +677,7 @@ Future<int> _applyIptvChannelLogosInWork(
       if (cancelToken?.isCancelled ?? false) break;
       final List<VideoBookRow> needing = <VideoBookRow>[
         for (final String uid in e.value)
-          if (byUid[uid] case final VideoBookRow row
-              when (row.coverPath ?? '').isEmpty)
+          if (byUid[uid] case final VideoBookRow row when row.coverPath == null)
             row,
       ];
       if (needing.isEmpty) continue;
@@ -691,7 +699,7 @@ Future<int> _applyIptvChannelLogosInWork(
                 videoCoverFileName(row.bookUid),
               );
               await writeCoverBytesAtomically(bytes: bytes, destPath: out);
-              await repo.updateCover(row.bookUid, out);
+              await repo.updateCover(row.bookUid, rootRegistry.toStored(out));
               await store.markAutoFrameAfterWrite(row.bookUid);
               return true;
             },

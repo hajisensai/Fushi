@@ -22,7 +22,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_anki/fushi_anki.dart' show CardSourceKind, CardSourceLink;
 import 'package:fushi_core/fushi_core.dart';
@@ -199,7 +198,7 @@ typedef CardSourceBookRelocator =
 Future<List<ReaderSourceRelocation>> relocateInBackgroundIsolate(
   String extractDir,
   List<ReaderSourceRelocationRequest> requests,
-) => Isolate.run(
+) => runIsolateWithRoots(
   () => relocateReaderSourceSpansInExtractedBook((
     extractDir: extractDir,
     requests: requests,
@@ -407,13 +406,6 @@ Iterable<CardSourceLink> _bookLinks(String field) =>
           l.charOffset != null,
     );
 
-/// 按 SQLite 变量上限分块。
-Iterable<List<String>> _chunks(List<String> ids, [int size = 500]) sync* {
-  for (int i = 0; i < ids.length; i += size) {
-    yield ids.sublist(i, i + size > ids.length ? ids.length : i + size);
-  }
-}
-
 /// [store] 里字段带书籍出处链接的笔记，每条链接一项。卡上文字取**不带出处链接**的字段
 /// （去注音 / 标签后的纯文字）：带链接的字段只有锚文本（书名），拿它去章里找会找错。
 /// [extractDirOf] 按链接找本机书的解压目录（没有为 null）。
@@ -424,10 +416,11 @@ Future<List<CardSourceRelocationItem>> loadSrsNoteRelocationItems(
   final List<String> ids = await store.sourceNoteCandidates(_kBookLinkNeedle);
   final Map<String, String?> dirs = <String, String?>{};
   final List<CardSourceRelocationItem> out = <CardSourceRelocationItem>[];
-  for (final List<String> chunk in _chunks(ids)) {
-    final Map<String, SrsNoteView?> views = await store.notes(chunk);
-    for (final String noteId in chunk) {
-      final SrsNoteView? note = views[noteId];
+  // 按块物化（[SrsNoteViewChunks.forEachNoteViews]），一次只持有一块，只留下链接项。
+  await store.forEachNoteViews(ids, (Map<String, SrsNoteView?> views) async {
+    for (final MapEntry<String, SrsNoteView?> e in views.entries) {
+      final String noteId = e.key;
+      final SrsNoteView? note = e.value;
       if (note == null || note.deletedAt != null) continue;
       final List<String> texts = <String>[
         for (final String value in note.fields.values)
@@ -468,7 +461,7 @@ Future<List<CardSourceRelocationItem>> loadSrsNoteRelocationItems(
         }
       }
     }
-  }
+  });
   return out;
 }
 
@@ -483,7 +476,7 @@ Future<bool> _writeSrsLink(
   required int offset,
   required int length,
 }) async {
-  final SrsNoteView? note = (await store.notes(<String>[noteId]))[noteId];
+  final SrsNoteView? note = await store.note(noteId);
   if (note == null || note.deletedAt != null) return false;
   final String current = note.field(fieldId);
   if (!_bookLinks(

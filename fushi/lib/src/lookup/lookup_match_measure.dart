@@ -1,5 +1,6 @@
 import 'package:characters/characters.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// [measureLookupMatchUnits] 要的查词能力：与页内查词同一查询入口与同一条目上限
 /// （AppModel 实现、调用方注入）。只依赖这个窄接口，本文件与它的调用方不必为量命中
@@ -8,13 +9,8 @@ abstract interface class LookupMatchSearchHost {
   /// 页内查词的条目上限（偏好 `maximumTerms`）。
   int get maximumTerms;
 
-  /// 带原文振假名的查词（[rubySpans] 为空时等价于普通查词），结果走查词缓存。
-  Future<DictionarySearchResult> searchDictionaryWithRuby({
-    required String searchTerm,
-    required List<FushiRubySpan> rubySpans,
-    bool searchWithWildcards = false,
-    int? overrideMaximumTerms,
-  });
+  /// 本机用户查词（[LookupQuery.rubySpans] 带原文振假名），结果走查词缓存。
+  Future<DictionarySearchResult> lookup(LookupQuery query);
 }
 
 /// Number of characters of the body text that the looked-up word actually
@@ -47,8 +43,8 @@ int lookupHighlightCharCount({
 }
 
 /// 量 [term] 查词会命中的长度：与页内查词（`searchDictionaryResult`）同一查询——同上限
-/// （[LookupMatchSearchHost.maximumTerms]）、同振假名分叉（[rubySpans] 非空走
-/// [LookupMatchSearchHost.searchDictionaryWithRuby]），结果走查词缓存——但不建弹窗、不记查词历史。
+/// （[LookupMatchSearchHost.maximumTerms]）、同一份振假名（[rubySpans] 进
+/// [LookupQuery.rubySpans]），结果走查词缓存——但不建弹窗、不记查词历史。
 /// 返回 [term] 的命中前缀长度（UTF-16 码元，与 [lookupHighlightCharCount] 同口径），查
 /// 不到 = 0。
 ///
@@ -61,10 +57,12 @@ Future<int> measureLookupMatchUnits(
   List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
 }) async {
   if (term.isEmpty) return 0;
-  final DictionarySearchResult result = await host.searchDictionaryWithRuby(
-    searchTerm: term,
-    rubySpans: rubySpans,
-    overrideMaximumTerms: host.maximumTerms,
+  final DictionarySearchResult result = await host.lookup(
+    LookupQuery(
+      rawTerm: term,
+      maxTerms: host.maximumTerms,
+      rubySpans: rubySpans,
+    ),
   );
   return lookupHighlightCharCount(
     result: result,

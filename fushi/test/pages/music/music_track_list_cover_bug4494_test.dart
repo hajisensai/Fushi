@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,7 @@ import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/test_music_host.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// BUG-4494：「歌曲」分区（及艺人页 / 歌单）的本地曲目行写死音符图标，不画封面；
@@ -27,7 +29,7 @@ MusicTrackRow _track(
   bool hasEmbeddedCover = false,
 }) => MusicTrackRow(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'Title $uid',
   albumUid: albumUid,
   isLossless: true,
@@ -41,7 +43,7 @@ MusicAlbumRow _album(String uid, {String? coverPath, String? coverTrackUid}) =>
     MusicAlbumRow(
       albumUid: uid,
       title: 'Album $uid',
-      coverPath: coverPath,
+      coverPath: rootRegistry.toStoredNullable(coverPath),
       coverTrackUid: coverTrackUid,
       addedAt: 1,
       updatedAt: 1,
@@ -74,13 +76,13 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: _Backend.new),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
   );
 
   @override
-  MusicSession get musicSession => _session;
+  MusicHost createMusicHost() => TestMusicHost(this, session: () => _session);
 }
 
 void main() {

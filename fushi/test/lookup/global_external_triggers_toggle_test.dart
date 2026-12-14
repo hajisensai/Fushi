@@ -14,10 +14,13 @@ import 'package:fushi/src/shortcuts/global_external_lookup_route.dart';
 import 'package:fushi/src/shortcuts/global_hotkey_backend.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 拍板台 pr3605：app 外热键单独一个总开关（`app_external_hotkeys_enabled`），
 /// 不挂在查词页模块上。关着时 OS 热键后端、鼠标侧键 RawInput 监听、手柄触发
@@ -70,11 +73,16 @@ void main() {
     });
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
+    // 初始化完成的宿主形态：主题（载入偏好后的）与书库根目录也接上——覆盖窗预热读界面缩放，
+    // 查词渲染读字体白名单目录。
     final AppModel appModel = AppModel(testPlatformServices())
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir)
-      ..wireDatabaseForTesting(db);
-    expect(appModel.appExternalHotkeysEnabled, isTrue, reason: '默认开');
-    await appModel.setAppExternalHotkeysEnabled(false);
+      ..wireDatabaseForTesting(db)
+      ..themeNotifier = (ThemeNotifier(db, () => const TextTheme())
+        ..onPreferencesLoaded());
+    wireTempAppDirectory(appModel);
+    expect(appModel.prefsRepo.appExternalHotkeysEnabled, isTrue, reason: '默认开');
+    await appModel.prefsRepo.setAppExternalHotkeysEnabled(false);
     appModel.shortcutRegistry.loadDefaults(TargetPlatform.windows);
     // 再给全局查词绑一个鼠标侧键（后退键 = 3），验证 RawInput 那条也受开关管。
     final ShortcutBindingSet defaults = appModel.shortcutRegistry.bindingsFor(
@@ -114,7 +122,7 @@ void main() {
     expect(mouseTriggerButtons.where((int b) => b != 0), isEmpty);
 
     // 打开：按当前绑定装上三条触发源。
-    await appModel.setAppExternalHotkeysEnabled(true);
+    await appModel.prefsRepo.setAppExternalHotkeysEnabled(true);
     await controller.applyAppExternalTriggersEnabled();
     await pumpEventQueue();
     expect(backends, hasLength(1));
@@ -131,7 +139,7 @@ void main() {
     expect(mouseTriggerButtons.last, 3);
 
     // 再关：后端拆掉、状态清空、手柄入口注销、侧键监听撤掉。
-    await appModel.setAppExternalHotkeysEnabled(false);
+    await appModel.prefsRepo.setAppExternalHotkeysEnabled(false);
     await controller.applyAppExternalTriggersEnabled();
     await pumpEventQueue();
     expect(backends.single.disposed, isTrue);

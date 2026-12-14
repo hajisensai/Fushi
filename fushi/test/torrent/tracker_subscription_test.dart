@@ -26,37 +26,6 @@ not a URL
     });
   });
 
-  group('appendTrackersToMagnet', () {
-    test('preserves the magnet and only appends missing trackers', () {
-      const String first = 'udp://one.example:80/announce';
-      const String second = 'https://two.example/announce';
-      final String magnet =
-          'magnet:?xt=urn:btih:abc&dn=Example&tr=${Uri.encodeQueryComponent(first)}';
-
-      final String result = appendTrackersToMagnet(magnet, const <String>[
-        first,
-        second,
-        second,
-      ]);
-
-      expect(result, startsWith(magnet));
-      expect(Uri.parse(result).queryParametersAll['tr'], <String>[
-        first,
-        second,
-      ]);
-    });
-
-    test('leaves non-magnet inputs unchanged', () {
-      expect(
-        appendTrackersToMagnet(
-          'https://example.test/file.torrent',
-          const <String>['udp://tracker.example:80/announce'],
-        ),
-        'https://example.test/file.torrent',
-      );
-    });
-  });
-
   group('TrackerSubscriptionService', () {
     test('fetches once and reuses the cache', () async {
       int requests = 0;

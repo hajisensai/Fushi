@@ -1,0 +1,24 @@
+KanjiVG (https://kanjivg.tagaini.net)
+Copyright (C) 2009/2010/2011 Ulrich Apel.
+
+Used by: the "Kanji stroke order" tiles on review cards. Fushi downloads the
+KanjiVG release r20260714 (kanjivg-20260714-main.zip) on demand and draws the
+stroke paths and stroke numbers; Fushi Card templates exported to Anki fetch
+the same per-character SVG files from
+https://cdn.jsdelivr.net/gh/KanjiVG/kanjivg@r20260714/kanji/.
+The data is not modified.
+
+This work is distributed under the conditions of the Creative Commons
+Attribution-Share Alike 3.0 Licence. This means you are free:
+* to Share - to copy, distribute and transmit the work
+* to Remix - to adapt the work
+
+Under the following conditions:
+* Attribution. You must attribute the work by stating your use of KanjiVG in
+  your own copyright header and linking to KanjiVG's website
+  (http://kanjivg.tagaini.net)
+* Share Alike. If you alter, transform, or build upon this work, you may
+  distribute the resulting work only under the same or similar license to this
+  one.
+
+See http://creativecommons.org/licenses/by-sa/3.0/ for more details.

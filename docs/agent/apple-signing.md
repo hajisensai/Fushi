@@ -43,9 +43,10 @@ Gatekeeper 拦」的正解。
 方案是**桥包迁移**而不是「不改」——老包出一版带导出器的过渡版，新包 `app.fushi.reader`
 带导入器（`lib/src/migration/`，旧包身份收口在常量 `kHibikiPackageName`），完整决策与
 阶段见 [docs/plans/2026-08-06-rename-fushi-migration.md](../plans/2026-08-06-rename-fushi-migration.md)。
-MethodChannel 前缀已同批切到 `app.fushi.reader/*`（Dart 真相源
-`fushi/lib/src/utils/misc/channel_constants.dart` 的 `FushiChannels._prefix`，Java 侧
-`app.fushi.reader.constants.ChannelNames` 必须同步）。
+MethodChannel 前缀已同批切到 `app.fushi.reader/*`（现在唯一源是通道清单
+`fushi/tool/platform_channels/manifest.dart`，Dart `FushiChannels`（生成进
+`packages/fushi_platform`）与 Java `ChannelNames` 等各端常量都由
+`dart tool/gen_platform_channels.dart` 生成）。
 
 ## 仓库 Secrets 清单
 

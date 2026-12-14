@@ -42,7 +42,7 @@ void main() {
       );
       // available 的置位必须在 LoadLibraryW 探测的早退 return 之后，确保缺 DLL
       // 时它保持 false（=触发提示）。
-      final int probeReturn = gamepadCpp.indexOf('gamepad support disabled');
+      final int probeReturn = gamepadCpp.indexOf('GameInput.dll not available');
       final int setTrue = gamepadCpp.indexOf('game_input_available = true');
       expect(probeReturn, greaterThanOrEqualTo(0));
       expect(

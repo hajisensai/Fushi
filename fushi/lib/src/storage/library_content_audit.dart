@@ -7,8 +7,8 @@
 /// 音频 / 字幕文件丢了）。
 ///
 /// 本模块拿数据库当账本：读出 `epub_books` / `audiobooks` / `srt_books` / `video_books` 里
-/// 指向**数据根内受管目录**的路径（[AndroidLibraryDbWitness.libraryRelativeTail] 能取出
-/// 数据根内尾段的那些；外部来源、原地播放的视频不算），逐条只做一次 stat，统计「有行、没
+/// 指向**书库根内受管目录**的路径（归 documents 根的逻辑路径，
+/// [AndroidLibraryDbWitness.managedRelativeTail]；外部来源、原地播放的视频不算），逐条只做一次 stat，统计「有行、没
 /// 文件」的条目。缺失成片（[LibraryContentLoss.isSignificant]）就留下现场
 /// （[LibraryContentLoss]，写进 support 根的 [LibraryContentAudit.fileName]），首页请用户
 /// 重新扫描 / 从同步恢复 / 带日志反馈。
@@ -18,8 +18,8 @@
 ///    什么都不判；
 ///  - 某个顶层受管目录（`fushi_books`、`audiobooks` …）存在却列不出来 → 它下面的条目记作
 ///    「不可读」，不算缺失；顶层目录整个不在（书库根本身可读）才是真缺失。
-///  - 一条路径按库里原样的绝对路径、和把尾段接到本次书库根上的路径各看一次，任一处在就算在
-///    （库里的前缀可能还是旧根，[SandboxRelocation] / 迁移会改写，但不能因此误报）。
+///  - 对账在开库之后跑，库已是 v183：书库内容存 `fushi-root://documents/<rel>`，按本次的书库根
+///    接上 rel 看一次（与库里根的位置无关，不倒推）。
 ///
 /// 读库与 stat 整段放在后台 isolate（只读另开一条 SQLite 连接，同 [AndroidLibraryDbWitness]），
 /// 不挡冷启动。**只判定、只写现场文件，绝不删除或改动任何数据库行与书库文件。**
@@ -27,13 +27,13 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/android_library_db_witness.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 对账的媒体种类（现场里的键，进日志；冻结名）。
 enum LibraryContentKind {
@@ -351,7 +351,7 @@ class LibraryContentAudit {
       final List<String> missingSamples = <String>[];
       final Set<String> seen = <String>{};
       for (final String stored in row.paths) {
-        final String? tail = AndroidLibraryDbWitness.libraryRelativeTail(
+        final String? tail = AndroidLibraryDbWitness.managedRelativeTail(
           stored,
         );
         if (tail == null || !seen.add(tail)) continue;
@@ -367,12 +367,10 @@ class LibraryContentAudit {
           unreadable.add(bucket);
           continue;
         }
-        if (exists(stored) ||
-            exists(p.joinAll(<String>[libraryRoot, ...parts]))) {
-          continue;
-        }
+        final String local = p.joinAll(<String>[libraryRoot, ...parts]);
+        if (exists(local)) continue;
         missing++;
-        missingSamples.add(stored);
+        missingSamples.add(local);
       }
       if (managed == 0) continue;
       final LibraryContentKindTally k = kinds.putIfAbsent(
@@ -440,25 +438,28 @@ class LibraryContentAudit {
         );
       }
       final ({bool rootReadable, LibraryContentLoss? loss})? scanned =
-          await Isolate.run<({bool rootReadable, LibraryContentLoss? loss})?>(
-            () {
-              if (directoryReadable(root) != true) {
-                return (rootReadable: false, loss: null);
-              }
-              final List<LibraryContentRow>? rows = readRowsSync(databasePath);
-              if (rows == null) return null;
-              return (
-                rootReadable: true,
-                loss: tally(
-                  rows: rows,
-                  libraryRoot: root,
-                  exists: pathExists,
-                  bucketReadable: directoryReadable,
-                  at: at,
-                ),
-              );
-            },
-          ).timeout(timeout, onTimeout: () => null);
+          await runIsolateWithRoots<
+                ({bool rootReadable, LibraryContentLoss? loss})?
+              >(() {
+                if (directoryReadable(root) != true) {
+                  return (rootReadable: false, loss: null);
+                }
+                final List<LibraryContentRow>? rows = readRowsSync(
+                  databasePath,
+                );
+                if (rows == null) return null;
+                return (
+                  rootReadable: true,
+                  loss: tally(
+                    rows: rows,
+                    libraryRoot: root,
+                    exists: pathExists,
+                    bucketReadable: directoryReadable,
+                    at: at,
+                  ),
+                );
+              })
+              .timeout(timeout, onTimeout: () => null);
       if (scanned == null) {
         return const LibraryContentAuditResult(
           LibraryContentAuditStatus.error,

@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'tts_test_helpers.dart';
+import '../support/poll_until.dart';
 
 /// 两种模型进程的存活计数 + 事件序列；任何重叠记进 [violations]。
 class _Gpu {
@@ -131,12 +132,7 @@ const IrodoriBatchJob _job = IrodoriBatchJob(
 );
 
 /// 让事件循环把排着的微任务 / 计时器跑完，直到 [done] 成立。
-Future<void> _until(bool Function() done) async {
-  for (int i = 0; i < 500 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 2));
-  }
-  expect(done(), isTrue, reason: '等待的状态没出现');
-}
+Future<void> _until(bool Function() done) => pollUntil(done, reason: '等待的状态出现');
 
 void main() {
   late Directory dir;

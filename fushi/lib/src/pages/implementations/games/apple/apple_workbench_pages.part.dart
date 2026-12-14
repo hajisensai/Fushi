@@ -39,7 +39,7 @@ extension _AppleWorkbenchPages on _TexthookerPageState {
   }
 
   /// macOS 档窗口 sheet / iOS 档整页（健康状态、音频降级档位），形态分派走公共的
-  /// [showFushiAppleSurface]。整页返回即关，所以「关闭」只在 sheet 底部给。
+  /// [showFushiAppleSurface]。整页返回即关，「关闭」由外壳只排在 sheet 底部。
   Future<void> _presentAppleSurface({
     required String title,
     required WidgetBuilder content,
@@ -49,12 +49,12 @@ extension _AppleWorkbenchPages on _TexthookerPageState {
       builder: (BuildContext surfaceContext) => FushiAppleSurfaceFrame(
         title: title,
         actions: <Widget>[
-          if (FushiAppleSurfaceScope.maybeFormOf(surfaceContext) ==
-              FushiAppleSurfaceForm.sheet)
-            FushiTextButton(
+          FushiSurfaceDismissAction(
+            child: FushiTextButton(
               onPressed: () => Navigator.of(surfaceContext).maybePop(),
               child: Text(t.dialog_close),
             ),
+          ),
         ],
         body: ListenableBuilder(
           listenable: Listenable.merge(<Listenable>[

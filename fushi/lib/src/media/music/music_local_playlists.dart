@@ -1,8 +1,9 @@
 /// 播放列表文件（`.m3u` / `.m3u8`）导入本地歌单与歌单导出 `.m3u8`。
 ///
-/// 导入的歌单是**独立副本**：导入后在 Fushi 里怎么改都不写回文件，文件之后的改动也不同步
-/// 进来。同一个文件只导入一次：歌单 uid 由文件路径派生（[importedMusicPlaylistUid]），已有
-/// 这个 uid（哪怕被用户删了、软删墓碑还在）就不再导入。
+/// 歌单 uid 由文件路径派生（[importedMusicPlaylistUid]）。在 Fushi 里怎么改都不写回文件。
+/// 扫描自动导入的歌单跟随文件：文件变了且歌单自导入后没被用户改过，就按文件原地更新同一
+/// 歌单；用户改过的保留用户版本；用户删掉的（软删墓碑还在）不复活。判据只在
+/// [musicPlaylistFileAutoImportAction]。手动导入的是快照，不跟随文件。
 ///
 /// 条目对曲库：先按路径键精确对（[musicTrackPathKey]），对不上的再按路径尾段对（别的机器
 /// 写的列表，音乐库挪过盘符 / 目录）。指向 CUE 整轨文件的条目展开成该文件的全部虚拟
@@ -69,7 +70,10 @@ List<String> matchMusicPlaylistEntries(
   for (final MusicTrackRow t in tracks) {
     byPath
         .putIfAbsent(
-          musicTrackPathKey(t.path, context: context),
+          musicTrackPathKey(
+            rootRegistry.localPathOrEmpty(t.path),
+            context: context,
+          ),
           () => <MusicTrackRow>[],
         )
         .add(t);
@@ -124,47 +128,216 @@ List<String> matchMusicPlaylistEntries(
   return out;
 }
 
-/// 一次导入的结果。
-enum MusicPlaylistImportOutcome {
-  /// 新建了歌单。
-  imported,
+/// 列表文件此刻的指纹：修改时刻（毫秒）与字节数。来源报不出的记 -1（未知）：未知不当
+/// 「没变」，自动导入改取内容比对（[autoImportMusicPlaylistFile]）。
+typedef MusicPlaylistFileStamp = ({int mtimeMs, int sizeBytes});
 
-  /// 这个文件导入过（歌单还在或被用户删了）：什么都没做。
-  alreadyImported,
+/// 扫描遇到一份列表文件时自动导入该做什么（唯一判据 [musicPlaylistFileAutoImportAction]）。
+enum MusicPlaylistFileAutoImportAction {
+  /// 不动：没变、用户改过、用户删了、或不是按文件跟随的歌单。
+  skip,
 
-  /// 一条都没对上曲库：没建歌单（之后曲库扫到对应文件时再试）。
-  noMatches,
+  /// 这个文件还没导入过：新建歌单。
+  create,
+
+  /// 文件变了且歌单自导入后没被用户改过：按文件原地更新同一歌单。
+  update,
 }
 
-/// 导入一份解析好的列表文件。[libraryTracks] 是在库曲目（一次扫描导入多份列表时由调用方
-/// 查一次传进来）；不传则现查。[forceNewCopy] 用于用户手动导入：文件导入过、但那份歌单
-/// 已被删掉时，按普通歌单再建一份（新 uid；自动导入不这么做）。
-Future<({MusicPlaylistImportOutcome outcome, String playlistUid, int matched})>
-importMusicPlaylistFile(
-  FushiDatabase db, {
-  required String path,
-  required MusicPlaylistFile file,
-  required int now,
-  List<MusicTrackRow>? libraryTracks,
-  bool forceNewCopy = false,
+bool _stampKnown(MusicPlaylistFileStamp s) =>
+    s.mtimeMs >= 0 && s.sizeBytes >= 0;
+
+/// 落库的指纹：不全的整份记成未知（修改时刻 -1、大小 0；`file_size` 列要求非负）。修改
+/// 时刻 -1 的记录与任何报全了的指纹都不相等，所以未知的那次之后总是取内容比对。
+MusicPlaylistFileStamp _storedStamp(MusicPlaylistFileStamp s) =>
+    _stampKnown(s) ? s : (mtimeMs: -1, sizeBytes: 0);
+
+bool _sameStamp(MusicPlaylistFileImportRow record, MusicPlaylistFileStamp s) =>
+    _stampKnown(s) &&
+    record.fileMtimeMs == s.mtimeMs &&
+    record.fileSize == s.sizeBytes;
+
+/// 列表文件（解析后：列表名 + 条目）的摘要：只 touch、只改注释 / `#EXTINF` 的不算变。
+String _musicPlaylistFileDigest(MusicPlaylistFile file) => sha1
+    .convert(utf8.encode(jsonEncode(<Object?>[file.name, file.entries])))
+    .toString();
+
+/// 歌单内容（名字 + 按位置的曲目 uid）的摘要：与导入时记下的比，不等就是用户改过。
+String _musicPlaylistEntriesDigest(String name, List<String> trackUids) => sha1
+    .convert(utf8.encode(jsonEncode(<Object>[name, ...trackUids])))
+    .toString();
+
+Future<String> _currentEntriesDigest(
+  FushiDatabase db,
+  MusicPlaylistRow playlist,
+) async => _musicPlaylistEntriesDigest(playlist.name, <String>[
+  for (final MusicPlaylistEntryRow e in await db.listMusicPlaylistEntries(
+    playlist.playlistUid,
+  ))
+    e.trackUid,
+]);
+
+/// 这份列表文件自动导入（扫描时）该做什么：**自动导入的唯一判据**。扫描在取字节 / 读曲库
+/// 前的预筛与 [autoImportMusicPlaylistFile] 都只调它。
+///
+/// 歌单 uid 由路径派生（[importedMusicPlaylistUid]）。uid 没占过 → 新建；占过但没有导入
+/// 指纹（v185 之前导入、手动导入、别的设备同步来的）→ 当用户的歌单，不动；歌单已软删 →
+/// 不复活；指纹没变 → 不动；指纹变了但歌单内容与导入 / 上次更新时不一样（用户增删、排序、
+/// 改名过）→ 保留用户版本；否则按文件原地更新。
+Future<MusicPlaylistFileAutoImportAction> musicPlaylistFileAutoImportAction(
+  FushiDatabase db,
+  String path, {
+  required MusicPlaylistFileStamp stamp,
   p.Context? context,
 }) async {
   final String uid = importedMusicPlaylistUid(path, context: context);
-  bool asNewCopy = false;
-  if (await db.musicPlaylistUidTaken(uid)) {
-    // 歌单还在（getMusicPlaylist 不回软删的），或自动导入：都不再导入。
-    if (!forceNewCopy || await db.getMusicPlaylist(uid) != null) {
-      return (
-        outcome: MusicPlaylistImportOutcome.alreadyImported,
-        playlistUid: uid,
-        matched: 0,
+  if (!await db.musicPlaylistUidTaken(uid)) {
+    return MusicPlaylistFileAutoImportAction.create;
+  }
+  final MusicPlaylistFileImportRow? record = await db
+      .getMusicPlaylistFileImport(uid);
+  if (record == null || _sameStamp(record, stamp)) {
+    return MusicPlaylistFileAutoImportAction.skip;
+  }
+  final MusicPlaylistRow? playlist = await db.getMusicPlaylist(uid);
+  if (playlist == null) return MusicPlaylistFileAutoImportAction.skip;
+  if (await _currentEntriesDigest(db, playlist) != record.entriesDigest) {
+    return MusicPlaylistFileAutoImportAction.skip;
+  }
+  return MusicPlaylistFileAutoImportAction.update;
+}
+
+/// 一次自动导入的结果。
+enum MusicPlaylistAutoImportOutcome {
+  /// 新建了歌单。
+  created,
+
+  /// 按文件原地更新了歌单。
+  updated,
+
+  /// 指纹变了但列表内容没变：只刷新了指纹。
+  unchanged,
+
+  /// 判据说不动（[MusicPlaylistFileAutoImportAction.skip]）。
+  skipped,
+
+  /// 一条都没对上曲库：没建 / 没改歌单（之后曲库扫到对应文件时再试）。
+  noMatches,
+}
+
+/// 扫描时自动导入一份解析好的列表文件（判据 [musicPlaylistFileAutoImportAction]）。
+/// [libraryTracks] 是在库曲目（一次扫描导入多份列表时由调用方查一次传进来）；不传则现查。
+/// 判据与写入在同一事务里：扫描与用户编辑并发时，不会把用户刚做的改动冲掉。
+Future<({MusicPlaylistAutoImportOutcome outcome, String playlistUid})>
+autoImportMusicPlaylistFile(
+  FushiDatabase db, {
+  required String path,
+  required MusicPlaylistFile file,
+  required MusicPlaylistFileStamp stamp,
+  required int now,
+  List<MusicTrackRow>? libraryTracks,
+  p.Context? context,
+}) => db.transaction(() async {
+  final String uid = importedMusicPlaylistUid(path, context: context);
+  ({MusicPlaylistAutoImportOutcome outcome, String playlistUid}) result(
+    MusicPlaylistAutoImportOutcome o,
+  ) => (outcome: o, playlistUid: uid);
+  final MusicPlaylistFileAutoImportAction action =
+      await musicPlaylistFileAutoImportAction(
+        db,
+        path,
+        stamp: stamp,
+        context: context,
       );
+  if (action == MusicPlaylistFileAutoImportAction.skip) {
+    return result(MusicPlaylistAutoImportOutcome.skipped);
+  }
+  final String fileDigest = _musicPlaylistFileDigest(file);
+  final MusicPlaylistFileStamp stored = _storedStamp(stamp);
+  Future<void> record(String entriesDigest) => db.recordMusicPlaylistFileImport(
+    playlistUid: uid,
+    fileMtimeMs: stored.mtimeMs,
+    fileSize: stored.sizeBytes,
+    fileDigest: fileDigest,
+    entriesDigest: entriesDigest,
+    at: now,
+  );
+  if (action == MusicPlaylistFileAutoImportAction.update) {
+    // update 的前提就是有记录（判据里刚查过，同一事务）。
+    final MusicPlaylistFileImportRow previous = (await db
+        .getMusicPlaylistFileImport(uid))!;
+    if (previous.fileDigest == fileDigest) {
+      await record(previous.entriesDigest);
+      return result(MusicPlaylistAutoImportOutcome.unchanged);
     }
-    asNewCopy = true;
   }
   final List<String> trackUids = matchMusicPlaylistEntries(
     file.entries,
     libraryTracks ?? await db.listMusicTracks(),
+    context: context,
+  );
+  if (trackUids.isEmpty) {
+    return result(MusicPlaylistAutoImportOutcome.noMatches);
+  }
+  final String name = musicPlaylistFileTitle(path, file, context: context);
+  if (action == MusicPlaylistFileAutoImportAction.create) {
+    await db.createImportedMusicPlaylist(
+      playlistUid: uid,
+      name: name,
+      trackUids: trackUids,
+      at: now,
+    );
+  } else {
+    await db.replaceMusicPlaylistContents(
+      uid,
+      name: name,
+      trackUids: trackUids,
+      at: now,
+    );
+  }
+  await record(_musicPlaylistEntriesDigest(name, trackUids));
+  return result(
+    action == MusicPlaylistFileAutoImportAction.create
+        ? MusicPlaylistAutoImportOutcome.created
+        : MusicPlaylistAutoImportOutcome.updated,
+  );
+});
+
+/// 一次手动导入的结果。
+enum MusicPlaylistImportOutcome {
+  /// 新建了歌单。
+  imported,
+
+  /// 这个文件导入的歌单还在：什么都没做。
+  alreadyImported,
+
+  /// 一条都没对上曲库：没建歌单。
+  noMatches,
+}
+
+/// 用户手动导入一份解析好的列表文件。路径派生的 uid 没占过就用它建；那份歌单还在就不再
+/// 导入；被删掉了就按普通歌单另建一份（新 uid）。手动导入的是快照：不写导入指纹，之后
+/// 不随文件更新（[musicPlaylistFileAutoImportAction] 对它回 skip）。
+Future<({MusicPlaylistImportOutcome outcome, String playlistUid, int matched})>
+importMusicPlaylistFileManually(
+  FushiDatabase db, {
+  required String path,
+  required MusicPlaylistFile file,
+  required int now,
+  p.Context? context,
+}) async {
+  final String uid = importedMusicPlaylistUid(path, context: context);
+  final bool taken = await db.musicPlaylistUidTaken(uid);
+  if (taken && await db.getMusicPlaylist(uid) != null) {
+    return (
+      outcome: MusicPlaylistImportOutcome.alreadyImported,
+      playlistUid: uid,
+      matched: 0,
+    );
+  }
+  final List<String> trackUids = matchMusicPlaylistEntries(
+    file.entries,
+    await db.listMusicTracks(),
     context: context,
   );
   if (trackUids.isEmpty) {
@@ -175,7 +348,7 @@ importMusicPlaylistFile(
     );
   }
   final String name = musicPlaylistFileTitle(path, file, context: context);
-  if (asNewCopy) {
+  if (taken) {
     final MusicPlaylistRow copy = await db.createMusicPlaylist(
       name,
       at: now,

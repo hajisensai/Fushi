@@ -18,7 +18,7 @@ void main() {
     );
     expect(
       loadLyrics,
-      contains('_lyricsCueIndexOffset'),
+      contains('_lyrics.adoptWindow(cueWindow);'),
       reason: '窗口化后 Dart→JS 当前 cue index 必须能从全书索引换算为窗口内索引。',
     );
     expect(
@@ -58,7 +58,7 @@ void main() {
       );
       expect(
         lyricsSync,
-        contains('_lyricsCueIndexOffset'),
+        contains('_lyrics.cueIndexOffset'),
         reason: '歌词页只渲染窗口时，cue 更新必须扣除窗口起点。',
       );
       expect(

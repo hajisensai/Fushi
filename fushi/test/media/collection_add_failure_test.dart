@@ -127,7 +127,7 @@ void main() {
 
 /// 写入必失败的库：只让 `addToCollection` 抛（读成员照常成功），精确复现
 /// 「查得到、写不进」这条真实故障面（DB 锁 / 磁盘满 / 约束冲突）。
-class _FailingWriteDatabase extends FushiDatabase {
+final class _FailingWriteDatabase extends FushiDatabase {
   _FailingWriteDatabase() : super.forTesting(NativeDatabase.memory());
 
   @override

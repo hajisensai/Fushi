@@ -1,0 +1,13 @@
+## BUG-5624 · Flatpak 版应用外快捷键永远绑不上：GlobalShortcuts portal 的屏障调用 Peer.Ping 被沙箱总线拒（AccessDenied）
+- **报告**：2026-11-29（外部用户反馈「Linux 主页卡死」时附的日志，见 BUG-5625）
+- **真实性**：✅ 真 bug。日志：`GlobalLookupController.PortalGlobalHotKeyBackend: org.freedesktop.DBus.Error.AccessDenied` ← `DBusClient.ping` ← `DBusGlobalShortcutsPortal._request` ← `createSession` ← `PortalGlobalHotKeyBackend._bind`。
+  - 根因 1：`fushi/lib/src/shortcuts/global_shortcuts_portal.dart:448`（修前）`_request` 用 `client.ping()` 当 match rule 屏障。`ping()` 不带 destination，发的是总线守护进程上的 `org.freedesktop.DBus.Peer.Ping`。Flatpak 的会话总线是 `xdg-dbus-proxy --filter`，对总线守护进程只放行自己的白名单（Hello / AddMatch / GetId / GetNameOwner …），Peer 接口直接回 AccessDenied。所以 Flatpak 里每次 CreateSession / BindShortcuts 都失败，Wayland 桌面上的应用外快捷键从来没生效过。
+    - 实测（VM103 Ubuntu 26.04，`xdg-dbus-proxy --filter --talk=org.freedesktop.portal.*`）：Peer.Ping 回 `org.freedesktop.DBus.Error.AccessDenied`，错误文本与日志一字不差；GetId、GetNameOwner、AddMatch 正常应答；不经代理的 Peer.Ping 正常。
+  - 根因 2（契约缺口）：`_request` 只把 portal 方法调用的 D-Bus 错误转成 `GlobalShortcutsPortalException`，屏障调用的原始 `DBusMethodResponseException` 漏出去。`PortalGlobalHotKeyBackend._bind`（`fushi/lib/src/shortcuts/portal_global_hotkey_backend.dart`）只 `on GlobalShortcutsPortalException`，状态于是停在 `idle`：设置页不显示失败，也不出「重新绑定」按钮。
+  - **与「主页卡死」无关**：这个错误是异步的，被 `_serial` 的 `catchError` 接住并记日志，UI isolate 照常运行。VM103 上用 3.4.2 发布包、同样的过滤总线和 `XDG_SESSION_TYPE=wayland` 启动，能进到主页，UI 线程空闲，没有卡死（见 BUG-5625）。
+- **[x] ① 已修复** — 屏障改成白名单内的 `client.getId()`（同样由总线守护进程按序应答）；整个 round trip（含屏障）的 D-Bus 错误一律转成 `GlobalShortcutsPortalException`；`_bind` 对契约之外的错误也把状态置成 `portalFailed` 再交给 `_serial` 记日志。按类：`fushi/lib`、`packages/*/lib` 里所有用 package:dbus 的文件（另有 `linux_atspi_context.dart`、`flatpak_updater.dart`）都已排查，没有其它 Peer 调用。
+- **[x] ② 已加自动化测试** —
+  - `fushi/test/shortcuts/global_shortcuts_portal_dbus_test.dart`「Flatpak bus filter (real xdg-dbus-proxy)」：真 dbus-daemon + 真 xdg-dbus-proxy，按 Flatpak 的规则过滤，跑 CreateSession + BindShortcuts。先断言过滤确实生效（Peer.Ping 回 AccessDenied）。屏障换回 `ping()` 时这条测试红，报的就是日志里那条 AccessDenied；修复后 13/13 绿（VM103 实测）。机器上没有 xdg-dbus-proxy / dbus-daemon 时跳过；dist 的 self-linux worker 两者都有，GitHub 单测 runner 上会跳过。
+  - `fushi/test/shortcuts/dbus_sandbox_bus_driver_calls_guard_test.dart`：源码守卫，在 Flatpak 会打包进去的代码里禁止 D-Bus Peer 调用（`.ping(` / `.getMachineId(` / `'org.freedesktop.DBus.Peer'`），各平台都跑。
+  - `fushi/test/shortcuts/portal_global_hotkey_backend_test.dart`：契约之外的错误 → 状态 `portalFailed`、只记一次日志、`rebind` 能恢复。
+- **备注**：没在真 Flatpak + 带 GlobalShortcuts 的桌面（KDE / GNOME 48+）上复测，VM 上没有这样的桌面。上面的代理测试用的就是 Flatpak 那套过滤器本身。

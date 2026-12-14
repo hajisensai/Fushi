@@ -151,4 +151,4 @@ make -j"${JOBS}"
 make install
 
 echo "build_ffmpeg_msys2: FFmpeg ${FFMPEG_VERSION} (+patches) -> ${PREFIX}"
-"${PREFIX}/bin/ffmpeg.exe" -hide_banner -version | head -1
+"${PREFIX}/bin/ffmpeg.exe" -hide_banner -version | sed -n 1p

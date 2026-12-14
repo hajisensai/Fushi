@@ -34,7 +34,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_manual_edit.dar
 ) {
   final (int, int)? override = episodeOverrides[book.bookUid];
   if (override != null) return override;
-  final VideoNameInfo parsed = parseVideoFilename(p.basename(book.videoPath));
+  final VideoNameInfo parsed = parseVideoFilename(
+    p.basename(storedPathNamingText(book.videoPath)),
+  );
   final int? episode = parsed.episode;
   if (episode == null) return null;
   return (parsed.season ?? 1, episode);
@@ -115,6 +117,16 @@ class VideoMetadataDatabaseStore {
             localWork.collection!.id,
           );
     if (row == null) return const <VideoMetadataLookup>[];
+    return lookupsForWorkRow(row, primaryOnly: primaryOnly);
+  }
+
+  /// [row] 这部已落库作品的全部可联网身份（主身份在前；[primaryOnly] 只要主身份）。
+  /// 本地 / 媒体服务器 / fanart 身份不算（没有可再拉的源）。「横幅…」面板按它找
+  /// TMDB 身份去列全部背景图。
+  Future<List<VideoMetadataLookup>> lookupsForWorkRow(
+    VideoMetadataWorkRow row, {
+    bool primaryOnly = false,
+  }) async {
     final VideoMetadataMediaKind? kind = VideoMetadataMediaKind.values
         .asNameMap()[row.mediaType];
     if (kind == null) return const <VideoMetadataLookup>[];
@@ -1331,8 +1343,8 @@ class VideoMetadataDatabaseStore {
     final Map<(String, String, String), String> existingLocalPaths =
         <(String, String, String), String>{
           for (final VideoMetadataImageRow row in existing)
-            if (row.localPath case final String localPath
-                when localPath.isNotEmpty)
+            if (rootRegistry.tryResolveNullable(row.localPath)
+                case final String localPath when localPath.isNotEmpty)
               (row.provider, row.kind, row.remoteUrl): localPath,
         };
     final Map<VideoMetadataImageKind, int> positions =
@@ -1351,7 +1363,7 @@ class VideoMetadataDatabaseStore {
           position: Value<int>(row.position),
           language: Value<String?>(row.language),
           remoteUrl: row.remoteUrl,
-          localPath: Value<String?>(row.localPath),
+          localPath: Value<StoredPath?>(row.localPath),
           rating: Value<double?>(row.rating),
           voteCount: Value<int?>(row.voteCount),
           updatedAt: row.updatedAt,
@@ -1375,13 +1387,15 @@ class VideoMetadataDatabaseStore {
           position: Value<int>(position),
           language: Value<String?>(image.language),
           remoteUrl: image.url,
-          localPath: Value<String?>(
-            localPathByRemoteUrl[image.url] ??
-                existingLocalPaths[(
-                  image.provider.name,
-                  image.kind.name,
-                  image.url,
-                )],
+          localPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              localPathByRemoteUrl[image.url] ??
+                  existingLocalPaths[(
+                    image.provider.name,
+                    image.kind.name,
+                    image.url,
+                  )],
+            ),
           ),
           rating: Value<double?>(image.voteAverage),
           voteCount: Value<int?>(image.voteCount),
@@ -1437,7 +1451,7 @@ class VideoMetadataDatabaseStore {
             episodeCount: Value<int?>(metadata.episodeCount),
             tagsJson: Value<String?>(tags),
             infoboxJson: Value<String?>(infobox),
-            backdropPath: const Value<String?>(null),
+            backdropPath: const Value<StoredPath?>(null),
             detailUrl: Value<String?>(_detailUrl(metadata)),
             scrapedAt: scrapedAt,
           ),
@@ -1541,7 +1555,9 @@ class VideoMetadataDatabaseStore {
   }
 
   static bool _isImportedFilenameTitle(VideoBookRow book) {
-    final String stem = p.basenameWithoutExtension(book.videoPath).trim();
+    final String stem = p
+        .basenameWithoutExtension(rootRegistry.localPathOrEmpty(book.videoPath))
+        .trim();
     return stem.isNotEmpty &&
         stem.toLowerCase() == book.title.trim().toLowerCase();
   }

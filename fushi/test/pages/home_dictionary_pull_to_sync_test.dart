@@ -4,12 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 词典页「下拉 = 手动同步」的手势可达性测试。
 ///
@@ -20,40 +26,109 @@ import '../helpers/test_platform_services.dart';
 /// RefreshIndicator，下拉却毫无反应）。所以这里不只断言「有 RefreshIndicator」，还断言
 /// 它下面挂着能响应下拉的 Scrollable。
 class _PullSyncAppModel extends AppModel {
-  _PullSyncAppModel({required this.history}) : super(testPlatformServices());
+  _PullSyncAppModel({required this.history}) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    wireMemoryHost(this, _testHost);
+  }
+
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _PullSyncAppModelTheme
+        ? theme
+        : (_PullSyncAppModelTheme(theme)..onPreferencesLoaded()),
+  );
 
   final List<DictionarySearchResult> history;
 
   @override
-  List<DictionarySearchResult> get dictionaryHistory => history;
+  int get maximumTerms => 10;
 
   @override
-  bool get autoSearchEnabled => false;
+  List<String> get enabledAudioSources => const <String>[];
+
+  /// 没接库的用例（不开库会话）也读到覆写的词典成员：退到建在永不打开的底库上的覆写版。
+  @override
+  DictionaryRepository get dictRepo =>
+      databaseSessionForTesting == null ? _unwiredDict : super.dictRepo;
+
+  late final _PullSyncAppModelDict _unwiredDict = _PullSyncAppModelDict(
+    unwiredTestDatabase(),
+    this,
+  );
+
+  @override
+  void wireDatabaseForTesting(
+    FushiDatabase db, {
+    DictionaryRepository? dictionaryRepository,
+  }) => super.wireDatabaseForTesting(
+    db,
+    dictionaryRepository:
+        dictionaryRepository ??
+        _PullSyncAppModelDict(
+          db,
+          this,
+          onHistoryLoaded: notifyListeners,
+          isLowMemory: () => prefsRepo.lowMemoryMode,
+        ),
+  );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _PullSyncAppModelPrefs
+            ? prefsRepo
+            : _PullSyncAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_PullSyncAppModel] 覆写的 [DictionaryRepository] 成员（接库时注入这一代的库会话，其余照真仓库）。
+class _PullSyncAppModelDict extends DictionaryRepository {
+  _PullSyncAppModelDict(
+    super.db,
+    this._app, {
+    super.onHistoryLoaded,
+    super.isLowMemory,
+  });
+
+  final _PullSyncAppModel _app;
+
+  @override
+  List<DictionarySearchResult> get dictionaryHistory => _app.history;
 
   @override
   List<Dictionary> get dictionaries => <Dictionary>[
     Dictionary(name: 'Test', formatKey: 'test', order: 0),
   ];
+}
+
+/// [_PullSyncAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _PullSyncAppModelPrefs extends PreferencesRepository {
+  _PullSyncAppModelPrefs(super.base) : super.sharing();
 
   @override
-  int get maximumTerms => 10;
+  bool get autoSearchEnabled => false;
 
   @override
   double get defaultDictionaryFontSize => 26;
 
   @override
   double get dictionaryFontSize => 26;
+}
+
+/// [_PullSyncAppModel] 覆写的 [ThemeNotifier] 成员。
+class _PullSyncAppModelTheme extends ThemeNotifier {
+  _PullSyncAppModelTheme(super.base) : super.sharing();
 
   @override
   double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
 }
 
 Widget _wrap(_PullSyncAppModel appModel) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -87,7 +162,12 @@ ScrollPhysics? _refreshablePhysics(WidgetTester tester) {
   return tester.widget<Scrollable>(scrollable.first).physics;
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);

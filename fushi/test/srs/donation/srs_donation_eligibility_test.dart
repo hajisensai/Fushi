@@ -113,6 +113,7 @@ void main() {
             reviews: 1000,
             cards: 10,
             updatedAt: now.subtract(const Duration(days: 400)),
+            legacyFormat: false,
           ),
         ),
         isNull,
@@ -125,6 +126,7 @@ void main() {
       reviews: reviews,
       cards: 10,
       updatedAt: now.subtract(Duration(days: ago)),
+      legacyFormat: false,
     );
 
     test('阈值取 max(1000, 上次的 50%)', () {
@@ -159,34 +161,66 @@ void main() {
     });
   });
 
+  group('旧格式捐赠：提示一次「已改成不含内容的新格式」', () {
+    SrsDonationRecord legacy({bool legacyFormat = true}) => (
+      reviews: 5000,
+      cards: 10,
+      updatedAt: now.subtract(const Duration(days: 1)),
+      legacyFormat: legacyFormat,
+    );
+
+    test('旧格式：出 reformat，不受「不再提示」/「以后再说」挡', () {
+      expect(prompt(donation: legacy()), SrsDonationPromptKind.reformat);
+      expect(
+        prompt(
+          donation: legacy(),
+          prefs: SrsDonationPrefsState(
+            never: true,
+            snoozeUntil: now.add(const Duration(days: 3)),
+          ),
+        ),
+        SrsDonationPromptKind.reformat,
+      );
+    });
+
+    test('提示过一次就不再出；新格式不出', () {
+      expect(
+        prompt(
+          donation: legacy(),
+          prefs: const SrsDonationPrefsState(reformatPrompted: true),
+        ),
+        isNull,
+      );
+      expect(prompt(donation: legacy(legacyFormat: false)), isNull);
+    });
+
+    test('平台不可用不出', () {
+      expect(prompt(available: false, donation: legacy()), isNull);
+    });
+  });
+
   group('偏好读写', () {
-    test('上传成功清掉以后再说；撤回清掉排除集合，保留不再提示', () async {
+    test('以后再说 / 清掉；不再提示；旧格式提示已处理', () async {
       final _MapPrefs store = _MapPrefs();
       final SrsDonationPrefs prefs = SrsDonationPrefs(store);
       await prefs.snooze(now);
-      await prefs.setExcluded(<String>{'n2', 'n1'});
-      await prefs.setIncludeWords(false);
+      expect(prefs.read().snoozeUntil, now.add(kSrsDonationSnooze));
       await prefs.clearSnooze();
       SrsDonationPrefsState s = prefs.read();
       expect(s.snoozeUntil, isNull);
-      expect(s.excludedNoteIds, <String>{'n1', 'n2'});
-      expect(s.includeWords, isFalse);
+      expect(s.reformatPrompted, isFalse);
       await prefs.never();
-      await prefs.clearExcluded();
+      await prefs.markReformatPrompted();
       s = prefs.read();
-      expect(s.excludedNoteIds, isEmpty);
       expect(s.never, isTrue);
+      expect(s.reformatPrompted, isTrue);
     });
 
-    test('默认值与坏值', () {
-      final _MapPrefs store = _MapPrefs()
-        ..values[kSrsDonationExcludedPrefKey] = 'not json';
-      final SrsDonationPrefsState s = SrsDonationPrefs(store).read();
+    test('默认值', () {
+      final SrsDonationPrefsState s = SrsDonationPrefs(_MapPrefs()).read();
       expect(s.never, isFalse);
-      expect(s.includeWords, isTrue);
-      expect(s.excludedNoteIds, isEmpty);
-      expect(srsDonationDecodeExcluded('{"a":1}'), isEmpty);
-      expect(srsDonationDecodeExcluded('["a",1,"b"]'), <String>{'a', 'b'});
+      expect(s.snoozeUntil, isNull);
+      expect(s.reformatPrompted, isFalse);
     });
   });
 
@@ -229,6 +263,7 @@ void main() {
             reviews: 2900,
             cards: 300,
             updatedAt: now.subtract(const Duration(days: 1)),
+            legacyFormat: false,
           )),
         ),
       );
@@ -247,13 +282,37 @@ void main() {
       expect(await settle(c), isNull);
     });
 
-    test('本机门没开（不再提示）就不去问服务端', () async {
-      final _FixedStatus remote = _FixedStatus(const SrsDonationStatus.none());
+    test('旧格式捐赠：「不再提示」了也去问一次服务端，出 reformat', () async {
+      final _FixedStatus remote = _FixedStatus(
+        SrsDonationStatus.donated((
+          reviews: 2900,
+          cards: 300,
+          updatedAt: now.subtract(const Duration(days: 1)),
+          legacyFormat: true,
+        )),
+      );
       final ProviderContainer c = ProviderContainer(
         overrides: <Override>[
           srsHomeStatsProvider.overrideWith((Ref ref) async => stats),
           srsDonationPrefsProvider.overrideWithValue(
             const SrsDonationPrefsState(never: true),
+          ),
+          srsDonationStatusProvider.overrideWith(() => remote),
+          srsDonationClockProvider.overrideWithValue(() => now),
+        ],
+      );
+      addTearDown(c.dispose);
+      expect(await settle(c), SrsDonationPromptKind.reformat);
+      expect(remote.builds, 1);
+    });
+
+    test('本机门没开（不再提示，旧格式提示也已处理）就不去问服务端', () async {
+      final _FixedStatus remote = _FixedStatus(const SrsDonationStatus.none());
+      final ProviderContainer c = ProviderContainer(
+        overrides: <Override>[
+          srsHomeStatsProvider.overrideWith((Ref ref) async => stats),
+          srsDonationPrefsProvider.overrideWithValue(
+            const SrsDonationPrefsState(never: true, reformatPrompted: true),
           ),
           srsDonationStatusProvider.overrideWith(() => remote),
           srsDonationClockProvider.overrideWithValue(() => now),

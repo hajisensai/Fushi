@@ -9,6 +9,8 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show buildParsedSubtitleResponse;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show resolveYoutubeCaptionsForExtension;
+import 'package:fushi_engine/sync/extension_popup_appearance.dart'
+    show kExtensionPopupSizePath;
 import 'package:fushi/src/media/favorites/web_video_favorite.dart'
     show ExtensionVideoFavoriteHandler, ExtensionVideoFavoriteRequest;
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart'
@@ -86,7 +88,7 @@ class FushiExtensionApiCore {
   static const String jimakuSearchPath = '/api/subtitle/jimaku/search';
   static const String jimakuFetchPath = '/api/subtitle/jimaku/fetch';
   static const String fontsPath = '/api/extension/fonts';
-  static const String popupSizePath = '/api/extension/popup-size';
+  static const String popupSizePath = kExtensionPopupSizePath;
   static const String studyPath = '/api/extension/study';
 
   /// 反馈 KGC1ifR1a3：看网页视频时收藏当前句 / 视频本身（写 App 收藏夹同一份收藏句）。

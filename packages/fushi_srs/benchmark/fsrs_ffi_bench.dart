@@ -68,9 +68,9 @@ void main(List<String> args) {
 void _raw(FfiFsrsEngine engine, String request) {
   final Pointer<Char> req = request.toNativeUtf8().cast<Char>();
   try {
-    final Pointer<Char> resp = engine.library.bindings.ffsrs_call(req);
+    final Pointer<Char> resp = engine.library.bindings.ffsrs_call.fn(req);
     jsonDecode(resp.cast<Utf8>().toDartString());
-    engine.library.bindings.ffsrs_free_string(resp);
+    engine.library.bindings.ffsrs_free_string.fn(resp);
   } finally {
     calloc.free(req);
   }

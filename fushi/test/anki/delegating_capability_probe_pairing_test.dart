@@ -1,7 +1,12 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/source_corpus.dart';
 
 // 「静态能力位 + 当场探测」成对覆盖守卫（BUG-4122）。
 //
@@ -116,14 +121,15 @@ void main() {
       );
     }
 
-    final List<File> candidates = <File>[
-      ..._dartFiles(Directory('lib')),
-      ..._dartFiles(Directory(p.join('..', 'packages'))),
+    // (路径, 原文)：app 的 lib 走共享语料；packages 整层（含 example 等）保持原扫描面。
+    final List<(String, String)> candidates = <(String, String)>[
+      for (final SourceFile f in dartSourcesUnder('lib')) (f.path, f.text),
+      for (final File f in _dartFiles(Directory(p.join('..', 'packages'))))
+        (f.path, f.readAsStringSync()),
     ];
     final Map<String, Set<String>> subclasses = <String, Set<String>>{};
-    for (final File f in candidates) {
-      if (p.equals(f.path, decoratorFile.path)) continue;
-      final String src = f.readAsStringSync();
+    for (final (String path, String src) in candidates) {
+      if (p.equals(path, decoratorFile.path)) continue;
       if (!src.contains('extends DelegatingAnkiRepository')) continue;
       _delegatingClassBodies(src).forEach((String name, String body) {
         subclasses[name] = _overriddenMembers(body);

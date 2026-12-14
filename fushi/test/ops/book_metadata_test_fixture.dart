@@ -20,14 +20,17 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 书的元数据刮削（路由 / 撤销 / 门面）测试共用的夹具：内存库 + 书族源注册 +
 /// 离线 Bangumi + 假图片。
 
 /// 只覆盖书架 / 刮削用到的 AppModel 面。
 class BookMetaTestModel extends AppModel {
-  BookMetaTestModel(this._db, this._prefs, this._thumbs)
+  BookMetaTestModel(this._db, PreferencesRepository prefs, this._thumbs)
     : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    wirePreferencesForTesting(prefs);
     mediaTypes = <String, MediaType>{
       ReaderMediaType.instance.uniqueKey: ReaderMediaType.instance,
     };
@@ -39,7 +42,6 @@ class BookMetaTestModel extends AppModel {
   }
 
   final FushiDatabase _db;
-  final PreferencesRepository _prefs;
   final Directory _thumbs;
 
   /// 关掉的模块。
@@ -49,16 +51,25 @@ class BookMetaTestModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  PreferencesRepository get prefsRepo => _prefs;
-
-  @override
   Directory get thumbnailsDirectory => _thumbs;
 
   @override
-  bool get isMigrationReadonly => false;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BookMetaTestModelPrefs
+            ? prefsRepo
+            : _BookMetaTestModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [BookMetaTestModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BookMetaTestModelPrefs extends PreferencesRepository {
+  _BookMetaTestModelPrefs(super.base, this._app) : super.sharing();
+
+  final BookMetaTestModel _app;
 
   @override
-  bool moduleEnabled(ModuleId module) => !disabled.contains(module);
+  bool moduleEnabled(ModuleId module) => !_app.disabled.contains(module);
 }
 
 /// 路由只用 `ref.read(appProvider)` 与刷新书架的 `invalidate`。
@@ -98,7 +109,7 @@ Future<String> seedBook(
       bookKey: bookKey,
       title: bookKey,
       epubPath: '/x/$bookKey.epub',
-      extractDir: '/x/$bookKey',
+      extractDir: rootRegistry.toStored('/x/$bookKey'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1000,

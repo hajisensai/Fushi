@@ -3,13 +3,13 @@
 /// 渲染结果。新增命令只动对应域文件，不碰 CLI 主循环。
 library;
 
-import 'dart:convert';
-
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
-import 'ops/fushi_op.dart' show OpParam;
-import 'ops/op_spec.dart';
+import 'package:fushi_cli/src/cli_output.dart'
+    show CommandIo, ExitCode, formatJson;
+import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 用法错误：CLI 打印 [message] 与该命令用法，退出码 64。
 class CtlUsageError implements Exception {
@@ -38,15 +38,22 @@ class CtlRequestSpec {
 
   /// 调一个 [OpSpec]：method 与路径取自声明（[pathArgs] 代入 `:段`），[args] 里
   /// 非 null 的值 GET / DELETE 进 query（字符串化），其余进 body。CLI 不写路径字面量。
+  /// [nulls] 是要显式发 `null` 的参数（「清掉这一项」，只有带 body 的 method 能表达；
+  /// GET / DELETE 给了抛 [ArgumentError]，是调用方的编程错误）。
   factory CtlRequestSpec.op(
     OpSpec op, {
     Map<String, String> pathArgs = const <String, String>{},
     Map<String, Object?> args = const <String, Object?>{},
+    Set<String> nulls = const <String>{},
   }) {
-    final Map<String, Object> present = <String, Object>{
+    final Map<String, Object?> present = <String, Object?>{
       for (final MapEntry<String, Object?> e in args.entries)
         if (e.value case final Object value) e.key: value,
+      for (final String key in nulls) key: null,
     };
+    if (nulls.isNotEmpty && (op.method == 'GET' || op.method == 'DELETE')) {
+      throw ArgumentError('${op.id}：${op.method} 不能显式发 null（$nulls）');
+    }
     final String path = op.fillPath(pathArgs);
     // 没有参数时与手写的 `CtlRequestSpec.get(path)` / `.post(path)` 一样不带 query / body。
     return switch (op.method) {
@@ -56,7 +63,7 @@ class CtlRequestSpec {
         query: present.isEmpty
             ? null
             : <String, String>{
-                for (final MapEntry<String, Object> e in present.entries)
+                for (final MapEntry<String, Object?> e in present.entries)
                   e.key: '${e.value}',
               },
       ),
@@ -79,10 +86,20 @@ class CtlOpCall {
   const CtlOpCall({
     this.pathArgs = const <String, String>{},
     this.args = const <String, Object?>{},
+    this.nulls = const <String>{},
+    this.op,
   });
+
+  /// 这次改调的声明（缺省是命令自己的 [CtlCommandSpec.op]）。一条命令按位置参数在
+  /// 两个声明之间选时用（`sub check` 不给 id = `sub check-all`）；改调的声明也必须
+  /// 被某条命令直接引用（操作目录覆盖守卫按 [CtlCommandSpec.op] 数）。
+  final OpSpec? op;
 
   final Map<String, String> pathArgs;
   final Map<String, Object?> args;
+
+  /// 显式发 `null` 的参数（见 [CtlRequestSpec.op]）。
+  final Set<String> nulls;
 }
 
 /// 解析后的命令参数，带取值助手。
@@ -154,9 +171,7 @@ class CtlFollowContext {
   const CtlFollowContext({
     required this.command,
     required this.call,
-    required this.out,
-    required this.err,
-    required this.json,
+    required this.io,
     required this.readLine,
     required this.delay,
   });
@@ -172,9 +187,9 @@ class CtlFollowContext {
     Map<String, Object?>? body,
   })
   call;
-  final StringSink out;
-  final StringSink err;
-  final bool json;
+
+  /// 这次调用的输出端（分发处建的那一个）：结果写 [CommandIo.out]，失败 `return io.fail(…)`。
+  final CommandIo io;
 
   /// 读终端一行（stdin 关了返回 null）。
   final Future<String?> Function() readLine;
@@ -232,9 +247,10 @@ class CtlCommandSpec {
     if (spec == null) return _build!(context);
     final CtlOpCall opCall = call!(context);
     return CtlRequestSpec.op(
-      spec,
+      opCall.op ?? spec,
       pathArgs: opCall.pathArgs,
       args: opCall.args,
+      nulls: opCall.nulls,
     );
   }
 
@@ -243,7 +259,8 @@ class CtlCommandSpec {
 
   /// 交互式后续：[build] 的请求回来后接管终端（轮询、提问），返回退出码。
   /// 有它时不走 [render]。
-  final Future<int> Function(CtlFollowContext context, Object? first)? follow;
+  final Future<ExitCode> Function(CtlFollowContext context, Object? first)?
+  follow;
 }
 
 /// 一个域的命令组：`fushi_cli <name> <command>`。
@@ -252,11 +269,18 @@ class CtlCommandGroup {
     required this.name,
     required this.summary,
     required this.commands,
+    this.errorHints = const <String, String>{},
   });
 
   final String name;
   final String summary;
   final List<CtlCommandSpec> commands;
+
+  /// 错误短码 → 给终端用户的处理提示（「本机下载后端没有配好（浏览 › 下载 里配置）」）。
+  /// 提示是 CLI 这一层的渲染：宿主回的是各面共用的短码与原始消息（同一份实现挂在
+  /// app、服务端、互联三个面上，界面文案不进实现），命中的短码在终端先显示这句话，
+  /// 下一行仍带宿主的原始消息（同一短码可能不止一种原因，不能藏掉）。
+  final Map<String, String> errorHints;
 
   CtlCommandSpec? find(String command) {
     for (final CtlCommandSpec spec in commands) {
@@ -275,8 +299,7 @@ String ctlAbsolutePath(String raw) {
 }
 
 /// 缺省渲染：缩进 JSON。
-String renderCtlJson(Object? data) =>
-    const JsonEncoder.withIndent('  ').convert(data);
+String renderCtlJson(Object? data) => formatJson(data);
 
 /// 把 `List<Map>` 渲染成对齐的文本表；[columns] 是 `(表头, 字段名)`。
 String renderCtlTable(

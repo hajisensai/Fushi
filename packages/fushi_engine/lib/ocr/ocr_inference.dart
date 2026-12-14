@@ -2,8 +2,9 @@
 ///
 /// 会话 / 张量 / 工厂 / EP / 降级结果这套与业务无关的类型如今**唯一定义**在
 /// `lib/src/onnx/onnx_inference.dart`（OCR / ASR 共用）；本文件里的 `Ocr*` 名字
-/// 是它们的 typedef 别名，OCR 调用方与测试零改动。真实现见
-/// `onnx_inference_ort.dart`（共享）与 `ocr_inference_ort.dart`（OCR 薄封装）。
+/// 是它们的 typedef 别名，OCR 调用方与测试零改动。真实现：桌面 / 服务端是
+/// `fushi_asr_onnx_ffi`（dart:ffi），app 移动端是 `onnx_inference_ort.dart`（插件），
+/// OCR 薄封装在 app 的 `ocr_inference_ort.dart`。
 ///
 /// OCR 特有的部分——模型种类、平台、EP 偏好表与选择函数——仍住在这里。
 library;
@@ -90,7 +91,7 @@ enum OcrPlatform { windows, macos, ios, linux, android }
 ///   （每步 GPU 往返开销远大于小 batch 计算本身）。
 ///
 /// - **Windows 结论：一个加速 EP 都不要**。DirectML 由上面两条排除。CUDA 也不
-///   要：随包的只有 ORT CPU core（`third_party/flutter_onnxruntime/windows/CMakeLists.txt`），
+///   要：随包的只有 ORT CPU core（`fushi/windows/onnxruntime.cmake`），
 ///   DirectML core 与 CUDA plugin EP 都是 app 为**语音转录**按需下载的 GPU 环境
 ///   （`fushi/lib/src/asr_host/gpu_runtime_pack.dart`）——OCR 不触发它的下载，也
 ///   不该假设它在。即使本进程因为转录换上了 DirectML core 或注册了 CUDA，
@@ -181,7 +182,7 @@ const String kOcrLogName = 'fushi.ocr';
 
 /// 本平台是否内置 ONNX Runtime native 库（本地 OCR 推理是否可用）。
 ///
-/// 真相源是共享层的同名 getter（`onnx_inference_ort.dart`，五端全真的理由与
+/// 真相源是共享层的同名 getter（`fushi_asr_core` 的 onnx 抽象，五端全真的理由与
 /// 「保留具名闸门」的理由都写在那里）；这里只转发，让 `MangaOcrServiceImpl` 的
 /// 闸门与既有测试继续从 OCR 层拿到它。
 bool get isLocalOnnxRuntimeAvailable => onnx.isLocalOnnxRuntimeAvailable;
@@ -240,8 +241,8 @@ Map<String, OcrTensor> resolveOcrSessionInputs({
 
 /// [resolveOcrSessionInputs] 适配到共享工厂钩子的位置参数形态。
 
-/// OCR 用的 flutter_onnxruntime 会话工厂：共享 [OrtOnnxSessionFactory] +
-/// manga-ocr 输入名对齐钩子 + `fushi.ocr` 日志通道。
+/// OCR 用的会话工厂（app 的 `buildAppOcrFactory` / 服务端的 `buildServerOcrSessionFactory`）：
+/// 本平台共享工厂 + manga-ocr 输入名对齐钩子 + `fushi.ocr` 日志通道。
 ///
 /// `availableAcceleratedProviders()`（BUG-2050 的探测语义边界）与带
 /// `onProviderResolved` 的 `createSession` 均由父类提供，注释见那里。

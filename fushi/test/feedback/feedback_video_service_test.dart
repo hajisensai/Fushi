@@ -482,7 +482,10 @@ void main() {
       );
       expect(mine.headers['X-Fushi-Account'], identity!.accountId);
       expect(mine.headers['X-Fushi-Sig'], isNotNull);
-      expect(mine.url.queryParameters['limit'], '${FeedbackLimits.minePage}');
+      expect(
+        mine.url.queryParameters['limit'],
+        '${FeedbackLimits.minePageMax}',
+      );
 
       // 看别的设备提交的那条：账户签名、不带 ticket。
       final FeedbackDetail d = await s.detail('otherdev01');

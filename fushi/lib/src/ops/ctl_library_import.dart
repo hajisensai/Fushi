@@ -19,6 +19,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindUiOf;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show kLearningLanguageCode;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
@@ -37,13 +39,13 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/import/external_book.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/manga/import/manga_folder_batch.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 
 /// 「只有音频」的有声书排进转录队列（`AudiobookTranscribeImportQueue.enqueue` 的
@@ -159,7 +161,7 @@ class LibraryCtlImporter {
             ],
           ),
         );
-      } catch (e) {
+      } on Exception catch (e) {
         results.add(
           LibraryCtlImportResult(
             path: path,
@@ -498,10 +500,10 @@ class LibraryCtlImporter {
     if (gated != null) return gated;
     final AddLocalFolderResult result = await addLocalFolderAsSource(
       db: _db,
-      transcribeAudiobook: sourceKind == SourceLibraryKind.book
+      transcribeAudiobook: sourceKindUiOf(sourceKind)?.bookAudiobooks == true
           ? _folderTranscribeAudiobook
           : null,
-      mediaKind: sourceKind.dbValue,
+      kind: sourceKind,
       path: path,
     );
     final bool added = result.outcome == AddLocalFolderOutcome.added;
@@ -651,10 +653,10 @@ class LibraryCtlImporter {
         );
       }
       // 独立字幕书的正文 EPUB 生成失败时导入器回的是 SrtBook.uid（bookKey 为空）。
-      final SrtBookRepository srtRepo = SrtBookRepository(_db);
+      final AudiobookRepository audiobooks = AudiobookRepository(_db);
       final SrtBook? srt =
-          await srtRepo.findByBookKey(bookKey) ??
-          await srtRepo.findByUid(bookKey);
+          (await audiobooks.resolveReaderBook(bookKey))?.srtBook ??
+          (await audiobooks.resolveSrtBook(bookKey))?.srtBook;
       return LibraryCtlImportResult(
         path: label,
         status: LibraryCtlImportStatus.imported,
@@ -759,10 +761,13 @@ String libraryCtlBlockerMessage(DiscoveryImportBlocker blocker) =>
         '同名正文已在库，不自动附着音频；请在书架该书的菜单里导入有声书',
       DiscoveryImportBlocker.gameNoExecutable => '找不到游戏主程序',
       DiscoveryImportBlocker.archiveToolMissing => '解压需要 7-Zip 命令行',
+      DiscoveryImportBlocker.archiveToolOutdated =>
+        '本机 7-Zip 版本过旧，解 RAR 需要 24.03 或更新版本',
       DiscoveryImportBlocker.archiveExtractionFailed => '解压失败',
       DiscoveryImportBlocker.unsupportedOnThisHost => '本机不支持这种导入',
       DiscoveryImportBlocker.archivePasswordRequired =>
         '压缩包有密码，没拿到口令（取消了口令对话框或当前不能交互）',
       DiscoveryImportBlocker.archiveVolumesMissing =>
         '分卷压缩包不全：要从第一卷（.001）导入，其余各卷放在同一个文件夹里',
+      DiscoveryImportBlocker.documentUnreadable => '文件打不开（损坏、加密或没有页面）',
     };

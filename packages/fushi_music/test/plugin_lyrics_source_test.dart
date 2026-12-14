@@ -49,6 +49,7 @@ void main() {
   });
 
   MusicPluginManager newManager() => MusicPluginManager(
+    ensureWritable: (String _) {},
     rootDir: root,
     vaultKey: testVaultKey,
     httpClientFactory: HttpClient.new,

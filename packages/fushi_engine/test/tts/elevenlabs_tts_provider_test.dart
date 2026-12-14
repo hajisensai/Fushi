@@ -255,30 +255,26 @@ void main() {
     },
   );
 
-  test(
-    'free plan using a paid-only feature is quotaExceeded (upgrade, not a new key)',
-    () async {
-      ttsError = (
-        status: 403,
-        body: <String, Object?>{
-          'detail': <String, Object?>{
-            'type': 'authorization_error',
-            'code': 'subscription_required',
-          },
+  test('free plan using a paid-only feature is planRequired (not quota: switch voice or upgrade)', () async {
+    ttsError = (
+      status: 403,
+      body: <String, Object?>{
+        'detail': <String, Object?>{
+          'type': 'authorization_error',
+          'code': 'subscription_required',
         },
-      );
-      await expectLater(
-        provider().synthesize('a', outputPath: out(), cancel: TtsCancelToken()),
-        failsWith(TtsFailureCode.quotaExceeded),
-      );
-    },
-  );
+      },
+    );
+    await expectLater(
+      provider().synthesize('a', outputPath: out(), cancel: TtsCancelToken()),
+      failsWith(TtsFailureCode.planRequired),
+    );
+  });
 
   test('a wrong key stays unauthorized; rate limits stay transient', () async {
     await expectLater(
-      provider(
-        apiKey: 'wrong',
-      ).synthesize('a', outputPath: out(), cancel: TtsCancelToken()),
+      provider(apiKey: 'wrong')
+          .synthesize('a', outputPath: out(), cancel: TtsCancelToken()),
       failsWith(TtsFailureCode.unauthorized),
     );
     ttsError = (

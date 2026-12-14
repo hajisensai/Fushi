@@ -241,7 +241,7 @@ Future<EpubBookRow> _insertBook(
       bookKey: bookKey,
       title: title,
       epubPath: 'book.epub',
-      extractDir: extractDir,
+      extractDir: rootRegistry.toStored(extractDir),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -260,12 +260,13 @@ Future<SyncBookResult> _exportBook(
   bool syncContent = true,
   bool syncMangaContent = true,
 }) async {
-  await db.upsertReaderPosition(
-    ReaderPositionsCompanion(
-      bookUid: Value(book.uid),
-      sectionIndex: const Value(0),
-      normCharOffset: const Value(0),
-      updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
+  await db.putBookPosition(
+    BookPosition(
+      bookUid: book.uid,
+      sectionIndex: 0,
+      normCharOffset: 0,
+      charOffset: 0,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
     ),
   );
   return SyncManager(db: db, backend: backend).syncBook(
@@ -384,7 +385,12 @@ void main() {
     // 身份取远端资产名去扩展名，不含临时文件的时间戳（否则每次下载漂成新书）。
     expect(rows.single.bookKey, sanitizeTtuFilename('ワンピース 01'));
     expect(
-      File(p.join(rows.single.extractDir, kMangaPackageMarker)).existsSync(),
+      File(
+        p.join(
+          rootRegistry.localPathOrEmpty(rows.single.extractDir),
+          kMangaPackageMarker,
+        ),
+      ).existsSync(),
       isTrue,
       reason: '页图与 manga.json 必须真的落盘',
     );

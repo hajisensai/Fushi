@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
-
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 经 `app.fushi.reader/system_proxy` 读一次 Android 系统代理，换成
 /// `findProxyFromEnvironment` 用的 environment 片段（无代理 → 空 map）。

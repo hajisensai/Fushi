@@ -1,4 +1,5 @@
-import 'package:fushi_core/fushi_core.dart' show BookFormat, EpubBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show BookFormat, EpubBookRow, rootRegistry;
 import 'package:fushi_engine/sync/pdf_sync_package.dart' show pdfBookFilePath;
 import 'package:path/path.dart' as p;
 
@@ -23,10 +24,13 @@ import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 String bookMainFilePath(EpubBookRow row) {
   final BookFormat format = BookFormat.parseOrEpub(row.format);
   return switch (format) {
-    BookFormat.epub => row.extractDir,
+    BookFormat.epub => rootRegistry.localPathOrEmpty(row.extractDir),
     // PDF 与互联 PDF 通道（导出 / 推送）共用引擎侧同一口径。
     BookFormat.pdf => pdfBookFilePath(row),
-    BookFormat.manga => p.join(row.extractDir, row.epubPath),
+    BookFormat.manga => p.join(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+      row.epubPath,
+    ),
   };
 }
 
@@ -42,6 +46,6 @@ Future<bool> revealBookLocation(
 }) async {
   final String mainFile = bookMainFilePath(row);
   if (await reveal(mainFile)) return true;
-  if (mainFile == row.extractDir) return false;
-  return reveal(row.extractDir);
+  if (mainFile == rootRegistry.localPathOrEmpty(row.extractDir)) return false;
+  return reveal(rootRegistry.localPathOrEmpty(row.extractDir));
 }

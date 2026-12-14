@@ -6,19 +6,22 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 import 'package:fushi_engine/epub/epub_book.dart' show fallbackMimeType;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiSkinSwitch;
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiPopupMenuItem;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -104,10 +107,7 @@ class ImageZoomFrame extends StatelessWidget {
     // M3E 图片查看器：图从 0.92 弹到原尺寸（expressive spatial），右上角一枚
     // 浮在 scrim 上的 tonal 关闭圆钮（点图 / 点遮罩关闭照旧，这枚给鼠标与
     // 不知道「点图关闭」的人一个明确出口）。减弱动态效果 / 墨水屏不弹。
-    final Duration enter = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 420),
-    );
+    final Duration enter = fushiMotionDuration(context, FushiMotion.long);
     final ColorScheme cs = Theme.of(context).colorScheme;
     return Stack(
       fit: StackFit.expand,
@@ -130,16 +130,22 @@ class ImageZoomFrame extends StatelessWidget {
           child: SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: FushiIconButton(
-                icon: FushiIcons.close,
-                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                backgroundColor: isGlassDesign(context)
-                    ? null
-                    : cs.secondaryContainer.withValues(alpha: 0.92),
-                enabledColor: isGlassDesign(context)
-                    ? null
-                    : cs.onSecondaryContainer,
-                onTap: () => Navigator.pop(context),
+              // M3E：secondaryContainer 92% 圆底；Apple：组件自带的玻璃圆钮。
+              child: FushiSkinSwitch(
+                material: (BuildContext context) => FushiIconButton(
+                  icon: FushiIcons.close,
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  backgroundColor: cs.secondaryContainer.withValues(
+                    alpha: 0.92,
+                  ),
+                  enabledColor: cs.onSecondaryContainer,
+                  onTap: () => Navigator.pop(context),
+                ),
+                apple: (BuildContext context) => FushiIconButton(
+                  icon: FushiIcons.close,
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  onTap: () => Navigator.pop(context),
+                ),
               ),
             ),
           ),
@@ -204,64 +210,23 @@ Future<void> showImageCopyContextMenu(
   required Future<void> Function() onCopy,
   Future<void> Function()? onSave,
 }) async {
-  final RenderBox overlay =
-      Overlay.of(context).context.findRenderObject()! as RenderBox;
-  // BUG-381: [globalPosition] 是真实屏幕坐标（右键路径来自阅读器 State 的 RenderBox
-  // localToGlobal，放大图路径来自 details.globalPosition；两者都在「净缩放=1 的真实
-  // 视口空间」——阅读器被 FushiAppUiScaleNeutralizer 中和回 1.0）。但 showMenu 的
-  // RelativeRect 落在它路由 Overlay 的坐标系，而该 Overlay 在全局 FushiAppUiScale 的
-  // FittedBox 之内（缩放后的画布空间）。直接把真实屏幕坐标当画布坐标喂给 showMenu，
-  // 界面大小≠100% 时菜单会偏离图片 factor≈scale（BUG-261 同型，视频右键已修）。
-  //
-  // 修法与 BUG-129/261 同范式：不读 scale 数值逆算（自动模式下生效 scale ≠
-  // appModel.appUiScale），而用 Overlay 的 RenderBox 把锚点从真实屏幕坐标沿真实渲染
-  // 变换链映射到 Overlay 本地坐标系——其间的 FittedBox 缩放被 render transform 自动
-  // 吸收，对任意 scale（含自动模式）自洽无残差；scale=1 时变换为单位阵，逐像素等价
-  // （向后兼容）。
-  //
-  // BUG-1438：菜单内容**不能**再乘界面缩放。菜单渲染在根 Overlay，也就是全局
-  // FushiAppUiScale 的缩放画布内，画布→屏幕这一跳已经把它按 scale 放大了一次；
-  // 阅读器 chrome 之所以要手动 ×_readerChromeScale，是因为 chrome 在
-  // FushiAppUiScaleNeutralizer **之内**（净缩放=1，不跟随），而菜单在**之外**。
-  // 旧代码把 chrome 的规则错套到菜单上 → 视觉尺寸是 scale²：实测同样写
-  // `fontSize: 14 * menuScale`，chrome 渲染成 40 而菜单 80（scale=2）。所以这里
-  // 写常量，让菜单与 app 其它右键菜单（视频 / 合集 / 标签管理）口径一致。
-  final Offset anchor = overlay.globalToLocal(globalPosition);
-  final String? action = await showFushiMenu<String>(
+  // BUG-381 / 1438：[globalPosition] 是窗口坐标；换算到菜单路由所在 Overlay 的本地
+  // 坐标（吸收全局界面缩放的 FittedBox）由 [showFushiContextMenu] 统一做，菜单内容
+  // 也不再乘界面缩放——菜单在缩放画布内，已经天然跟随界面大小。
+  final String? action = await showFushiContextMenu<String>(
     context: context,
-    position: RelativeRect.fromRect(
-      Rect.fromLTWH(anchor.dx, anchor.dy, 1, 1),
-      Offset.zero & overlay.size,
-    ),
-    constraints: const BoxConstraints(minWidth: 112.0, maxWidth: 280.0),
-    menuPadding: const EdgeInsets.symmetric(vertical: 8.0),
+    globalPosition: globalPosition,
     items: <PopupMenuEntry<String>>[
       if (onSave != null)
-        PopupMenuItem<String>(
+        FushiPopupMenuItem<String>(
           value: 'save',
-          height: kMinInteractiveDimension,
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const FushiIcon(FushiIcons.download, size: 18.0),
-              const SizedBox(width: 12.0),
-              Text(t.reader_image_save, style: const TextStyle(fontSize: 14.0)),
-            ],
-          ),
+          icon: FushiIcons.download,
+          label: t.reader_image_save,
         ),
-      PopupMenuItem<String>(
+      FushiPopupMenuItem<String>(
         value: 'copy',
-        height: kMinInteractiveDimension,
-        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            const FushiIcon(FushiIcons.copy, size: 18.0),
-            const SizedBox(width: 12.0),
-            Text(t.reader_copy_image, style: const TextStyle(fontSize: 14.0)),
-          ],
-        ),
+        icon: FushiIcons.copy,
+        label: t.reader_copy_image,
       ),
     ],
   );

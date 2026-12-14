@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Linux x64 版词典引擎 libfushidicts_ffi.so：无头服务端 fushi_server 随包（bundle/lib/），
-# 服务端按 `<exe>/../lib/libfushidicts_ffi.so` 定位（packages/fushi_server/lib/src/
-# dictionary_host.dart 的 resolveFushiDictsLibraryPath → native_libs.dart）。
+# 服务端按 `<exe>/../lib/libfushidicts_ffi.so` 定位（唯一加载器 NativeLibraryLoader，
+# packages/fushi_ffi_view/lib/src/native_library.dart，spec 是 fushidicts_ffi_bindings.dart 的 kFushiDictsSpec）。
 # 同一份产物也是 Linux 上的主机测试库（native/crates.json：host_test_lib；tool/bootstrap.sh、
 # dist worker 的 worker_prepare.sh、.github/actions/host-test-libs 按登记表调用本脚本），
 # `flutter test` / `dart test` 的测试宿主从 prebuilt/linux-x64/ 加载它。
@@ -41,7 +41,7 @@ for tool in cmake ninja; do
 done
 
 echo "==> compiler: ${CXX:-<cmake default>}"
-"${CXX:-c++}" --version | head -n 1
+"${CXX:-c++}" --version | sed -n 1p
 
 echo "==> cmake configure (Release, static libstdc++)"
 cmake -G Ninja -S "$SCRIPT_DIR" -B "$build_dir" \
@@ -85,7 +85,7 @@ done
 # 会与目标进程里别的 libstdc++ / zstd 抢符号）。
 if grep -Eq '[[:space:]]T[[:space:]]+(ZSTD_|_ZNSt)' "$syms_out"; then
   echo "libfushidicts_ffi.so 导出了静态依赖的符号（--exclude-libs 未生效）：" >&2
-  grep -E '[[:space:]]T[[:space:]]+(ZSTD_|_ZNSt)' "$syms_out" | head -n 20 >&2
+  grep -E '[[:space:]]T[[:space:]]+(ZSTD_|_ZNSt)' "$syms_out" | sed -n '1,20p' >&2
   exit 1
 fi
 

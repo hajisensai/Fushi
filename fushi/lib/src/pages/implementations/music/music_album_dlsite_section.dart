@@ -28,6 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart';
 import 'package:fushi_engine/media/music/metadata/music_dlsite_album.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 专辑认得出 DLsite 作品编号（专辑页据此决定挂不挂 [MusicAlbumDlsiteSection]，
 /// 普通音乐专辑不多占一格列表间距）。
@@ -38,7 +39,10 @@ DlsiteWorkId? _workIdOf(MusicAlbumRow album, List<MusicTrackRow> tracks) =>
     musicAlbumDlsiteWorkId(
       title: album.title,
       catalogNo: album.catalogNo,
-      trackPaths: <String>[for (final MusicTrackRow t in tracks) t.path],
+      trackPaths: <String>[
+        for (final MusicTrackRow t in tracks)
+          rootRegistry.localPathOrEmpty(t.path),
+      ],
     );
 
 /// 专辑页 DLsite 区块。[album] / [tracks] 换了（重扫）会重新认编号、重读缓存。
@@ -188,7 +192,7 @@ class _MusicAlbumDlsiteSectionState extends State<MusicAlbumDlsiteSection> {
               child: FushiListItem(
                 density: FushiListDensity.compact,
                 title: Text(facts[i].$1),
-                subtitle: SelectableText(facts[i].$2),
+                subtitle: FushiSelectableText(facts[i].$2),
                 subtitleMaxLines: 4,
               ),
             ),

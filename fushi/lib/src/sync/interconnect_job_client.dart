@@ -21,6 +21,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
@@ -162,26 +163,24 @@ class InterconnectJobClient {
   /// 本机输入的内容哈希（带持久缓存）；null = 不做「host 已有就不上传」。
   final FileContentHashCache? _hashCache;
 
-  InterconnectHostChannel _channelFor(
-    InterconnectHostRef host,
-    http.Client? plain,
-  ) => InterconnectHostChannel(
-    repo: _repo,
-    host: host,
-    plainClient: plain,
-    pinnedClientFactory: _pinnedClientFactory,
-  );
+  InterconnectHostChannel _channelFor(InterconnectHostRef host) =>
+      InterconnectHostChannel(
+        repo: _repo,
+        host: host,
+        plainClientFactory: _plainClientFactory,
+        pinnedClientFactory: _pinnedClientFactory,
+      );
 
   /// 找到第一台支持 [kind] 的已配对 host（按配对清单的组序逐台探测）。
   Future<HostJobTarget?> probe(String kind) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
-    final http.Client? plain = _plainClientFactory?.call();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
     final List<InterconnectHostChannel> channels = <InterconnectHostChannel>[];
     try {
-      for (final InterconnectHostRef host in interconnectPairedHostRefs(rows)) {
-        final InterconnectHostChannel channel = _channelFor(host, plain);
+      for (final InterconnectHostRef host in interconnectPairedHostRefs(book)) {
+        final InterconnectHostChannel channel = _channelFor(host);
         channels.add(channel);
-        final HostJobTarget? target = await _capabilitiesOf(channel, rows);
+        final HostJobTarget? target = await _capabilitiesOf(channel, book);
         if (target != null && target.supports(kind)) return target;
       }
       return null;
@@ -189,7 +188,6 @@ class InterconnectJobClient {
       for (final InterconnectHostChannel channel in channels) {
         channel.close();
       }
-      plain?.close();
     }
   }
 
@@ -201,29 +199,28 @@ class InterconnectJobClient {
   /// 该 kind 的 host，多台 host 时可能是另一台，那边根本没有这个视频 id。认的是
   /// 「那台 host」而不是那一条地址：由通道在组内选路。
   Future<HostJobTarget?> probeHost(String baseUrl) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
-    final InterconnectHostRef? host = _hostForUrl(rows, baseUrl);
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final InterconnectHostRef? host = _hostForUrl(book, baseUrl);
     if (host == null) return null;
-    final http.Client? plain = _plainClientFactory?.call();
-    final InterconnectHostChannel channel = _channelFor(host, plain);
+    final InterconnectHostChannel channel = _channelFor(host);
     try {
-      return await _capabilitiesOf(channel, rows);
+      return await _capabilitiesOf(channel, book);
     } finally {
       channel.close();
-      plain?.close();
     }
   }
 
   /// [url]（可能是本次的 P2P 转发口、可能带结尾斜杠）所属的那台已配对 host；不在
   /// 配对清单里 → null。
   static InterconnectHostRef? _hostForUrl(
-    List<FushiClientUrl> rows,
+    HostIdentityBook<FushiClientUrl> book,
     String url,
   ) {
     final String wanted = _normalized(interconnectPersistedUrl(url));
-    for (final FushiClientUrl u in rows) {
+    for (final FushiClientUrl u in book.rows) {
       if (_normalized(u.url) == wanted) {
-        return interconnectHostRefForUrl(rows, u.url);
+        return interconnectHostRefForUrl(book, u.url);
       }
     }
     return null;
@@ -241,13 +238,13 @@ class InterconnectJobClient {
   /// （没有 `jobs`）返回 kinds 为空的 target。
   Future<HostJobTarget?> _capabilitiesOf(
     InterconnectHostChannel channel,
-    List<FushiClientUrl> rows,
+    HostIdentityBook<FushiClientUrl> book,
   ) async {
     final InterconnectHostRef host = channel.host;
     String? groupName;
-    for (final FushiClientUrl u in rows) {
+    for (final FushiClientUrl u in book.rows) {
       final String? name = u.deviceName;
-      if (host.matches(u) && name != null && name.isNotEmpty) {
+      if (host.matches(u, book) && name != null && name.isNotEmpty) {
         groupName = name;
         break;
       }
@@ -255,7 +252,7 @@ class InterconnectJobClient {
     final InterconnectCapabilityOutcome<HostJobTarget> outcome =
         await probeInterconnectCapability<HostJobTarget>(
           channel,
-          label: interconnectHostLabel(rows, host),
+          label: interconnectHostLabel(book, host),
           timeout: _probeTimeout,
           parse: (Map<String, dynamic> caps, FushiClientUrl via) {
             final Object? jobs = caps['jobs'];
@@ -298,9 +295,8 @@ class InterconnectJobClient {
     bool cancelled = false;
     String? jobId;
 
-    /// 本次 run 的通道与工厂建出的明文 client：主循环结束且全部清理落地后才关。
+    /// 本次 run 的通道：主循环结束且全部清理落地后才关。
     InterconnectHostChannel? channel;
-    http.Client? plain;
 
     /// 已发起的全部清理（含 onCancel 触发的）；主循环收尾时等它们落地再关通道。
     Future<void> cleanupDone = Future<void>.value();
@@ -485,10 +481,9 @@ class InterconnectJobClient {
         try {
           final InterconnectHostRef? host =
               target.host ??
-              _hostForUrl(await _repo.getFushiClientUrls(), target.baseUrl);
+              _hostForUrl(await _repo.getHostIdentityBook(), target.baseUrl);
           if (host == null) throw const HostJobRemoteException('no_host');
-          plain = _plainClientFactory?.call();
-          final InterconnectHostChannel c = channel = _channelFor(host, plain);
+          final InterconnectHostChannel c = channel = _channelFor(host);
           bool reuse =
               _hashCache != null &&
               inputs.isNotEmpty &&
@@ -521,7 +516,6 @@ class InterconnectJobClient {
           // 不让关通道把在途的清理请求一并掐掉。
           await cleanupDone;
           channel?.close();
-          plain?.close();
         }
       }());
     };

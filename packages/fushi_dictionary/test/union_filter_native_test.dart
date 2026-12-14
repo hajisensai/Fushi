@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_dictionary/engine_testing.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
 /// 联合过滤器（原生引擎的跨词典键过滤器）在真原生库上的 Dart 侧接线：装载词典后引擎
@@ -64,7 +65,7 @@ void main() {
 
     Future<void> waitReady() async {
       final Stopwatch watch = Stopwatch()..start();
-      while (!FushiDicts.instance.unionFilterReady) {
+      while (!EngineUnderTest.instance.unionFilterReady) {
         if (watch.elapsed > const Duration(seconds: 30)) {
           fail('联合过滤器 30 秒内没有就绪');
         }
@@ -73,7 +74,7 @@ void main() {
     }
 
     void load() {
-      FushiDicts.initializeTyped(
+      EngineUnderTest.load(
         termPaths: <String>[firstPath, secondPath],
         freqPaths: <String>[freqPath],
       );
@@ -106,8 +107,7 @@ void main() {
 
     tearDownAll(() async {
       FushiDicts.unionFilterCacheDirectory = null;
-      FushiDicts.releaseAllMappings();
-      await FushiDicts.whenBackgroundBorrowsSettled();
+      EngineUnderTest.dispose();
       root.deleteSync(recursive: true);
     });
 
@@ -126,7 +126,8 @@ void main() {
       load();
       await waitReady();
       final List<String> inMemory = <String>[
-        for (final String q in queries) describe(FushiDicts.instance.lookup(q)),
+        for (final String q in queries)
+          describe(EngineUnderTest.instance.lookup(q)),
       ];
 
       final Directory cache = Directory('${root.path}/index_cache');
@@ -135,11 +136,13 @@ void main() {
       // 装完立刻查一遍（过滤器多半还没就绪，那时走各词典自己的过滤器；时序不
       // 保证，所以它只是多一道一致性检查，不是「无过滤器」对照），再等就绪后查。
       final List<String> early = <String>[
-        for (final String q in queries) describe(FushiDicts.instance.lookup(q)),
+        for (final String q in queries)
+          describe(EngineUnderTest.instance.lookup(q)),
       ];
       await waitReady();
       final List<String> ready = <String>[
-        for (final String q in queries) describe(FushiDicts.instance.lookup(q)),
+        for (final String q in queries)
+          describe(EngineUnderTest.instance.lookup(q)),
       ];
 
       expect(early, inMemory);
@@ -197,9 +200,8 @@ void main() {
       }
       FushiDicts.unionFilterCacheDirectory = '${root.path}/index_cache';
       for (int round = 0; round < 5; round++) {
-        FushiDicts.initializeTyped(termPaths: <String>[copy.path]);
-        FushiDicts.releaseAllMappings();
-        await FushiDicts.whenBackgroundBorrowsSettled();
+        EngineUnderTest.load(termPaths: <String>[copy.path]);
+        EngineUnderTest.dispose();
         final File table = File('${copy.path}/key.index');
         final File moved = table.renameSync('${copy.path}/key.index.moved');
         moved.renameSync(table.path);

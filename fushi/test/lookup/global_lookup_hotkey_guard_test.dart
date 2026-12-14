@@ -154,10 +154,19 @@ void main() {
     });
 
     test('制卡 sentenceContext 仍用完整 _currentSentence（横幅删掉也不空）', () {
+      // 制卡桥读 _miningSentence：调用方捕获的句子（_currentSentence）优先，整段文字
+      // 查词没给句子时才退到源文本条上那一句（拍板 design-clipboard-overlay-whole）。
       expect(
-        controllerSrc.contains('sentenceContext: _currentSentence'),
+        controllerSrc.contains('sentenceContext: _miningSentence'),
         isTrue,
         reason: 'BUG-730：热键窗整句仍进制卡 {sentence}，与横幅无关',
+      );
+      expect(
+        controllerSrc.contains(
+          'if (_currentSentence.isNotEmpty) return _currentSentence;',
+        ),
+        isTrue,
+        reason: '捕获到的整句必须优先于源文本条推出来的句子',
       );
     });
 

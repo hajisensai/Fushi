@@ -45,7 +45,11 @@ void main() {
   }
 
   Future<void> insertVideo(String uid, File file) => db.upsertVideoBook(
-    VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: file.path),
+    VideoBooksCompanion.insert(
+      bookUid: uid,
+      title: uid,
+      videoPath: rootRegistry.toStored(file.path),
+    ),
   );
 
   /// 两集合集 + 作品 + 一条绑定在作品上的本地特典行。
@@ -95,7 +99,9 @@ void main() {
         lifecycle: Value<String>(lifecycle),
         stage: const Value<String>(VideoDownloadJobStage.scrape),
         // 整理后任务记的后端保存位置就是来源根（BUG-3540），同机视角。
-        observedSavePath: Value<String?>(root.path),
+        observedSavePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(root.path),
+        ),
         createdAt: now,
         updatedAt: now,
       ),
@@ -116,10 +122,12 @@ void main() {
         backendFileIndex: Value<int?>(index),
         originalRelativePath: relative,
         currentRelativePath: relative,
-        finalAbsolutePath: Value<String?>(
-          organized
-              ? p.joinAll(<String>[root.path, ...relative.split('/')])
-              : null,
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(
+            organized
+                ? p.joinAll(<String>[root.path, ...relative.split('/')])
+                : null,
+          ),
         ),
         kind: Value<String>(kind),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),

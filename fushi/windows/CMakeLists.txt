@@ -128,6 +128,9 @@ if(PLUGIN_BUNDLED_LIBRARIES)
     COMPONENT Runtime)
 endif()
 
+# ONNX Runtime（dart:ffi 后端 fushi_asr_onnx_ffi 的运行时；见该文件头）。
+include("${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime.cmake")
+
 # Copy the native assets provided by the build.dart from all packages.
 #
 # BUG-2419：这两句是官方 Windows 模板自带的（templates/app/windows.tmpl/

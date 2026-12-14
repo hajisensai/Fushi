@@ -1,9 +1,11 @@
+import 'package:analyzer/dart/ast/ast.dart' as ast;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// BUG-391：视频字幕列表 / 选集列表侧栏鼠标光标消失（r5·声明式 opaque 根因修）。
@@ -284,16 +286,31 @@ void main() {
         // BUG-1798：查词浮层 [_lookupOverlayActive] 成为第三个豁免项。断言改为**锁语义**——
         // 只要求取值是 `!( 豁免条件 )` 且两个列表 notifier 都在豁免条件里，不再把豁免项的
         // 个数与顺序写死（本条守卫要守的是「列表开时必须豁免」，不是「有且只有两项」）。
-        final RegExp negatedExpr = RegExp(
-          r'hideMouseOnControlsRemoval:\s*!\(([\s\S]*?)\),',
-        );
-        final RegExpMatch? m = negatedExpr.firstMatch(src);
+        // 按语法树取命名实参的值：注释掉的 `// hideMouseOnControlsRemoval: …` 不是 AST 节点。
+        final DartSource dart = DartSource.files(videoFushiPageFiles());
+        final List<ast.Expression> values = <ast.Expression>[
+          for (final ast.CompilationUnit u in dart.units)
+            ...namedArgumentNodes(u, 'hideMouseOnControlsRemoval'),
+        ];
         expect(
-          m,
-          isNotNull,
+          values,
+          hasLength(1),
+          reason: '管 1·2a：桌面 controls theme 里应恰好一处 hideMouseOnControlsRemoval',
+        );
+        expect(
+          values.single,
+          isA<ast.PrefixExpression>().having(
+            (ast.PrefixExpression e) => e.operator.lexeme,
+            'operator',
+            '!',
+          ),
           reason: '管 1·2a：hideMouseOnControlsRemoval 必须是 `!( 豁免条件 )` 形式',
         );
-        final String exemptions = m!.group(1)!.replaceAll(RegExp(r'\s+'), '');
+        final Set<String> exemptions = <String>{
+          for (final ast.PrefixedIdentifier e
+              in nodesOf<ast.PrefixedIdentifier>(values.single))
+            e.toSource(),
+        };
         expect(
           exemptions.contains('_subtitleListVisible.value'),
           isTrue,

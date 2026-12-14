@@ -41,7 +41,8 @@ Future<Map<String, String>> loadCollectionGroupKeysForVideos(
 ) async {
   final List<VideoBookRow> rows = videos.toList(growable: false);
   final List<String> derived = collectionGroupKeysForPaths(<String>[
-    for (final VideoBookRow video in rows) video.videoPath,
+    for (final VideoBookRow video in rows)
+      rootRegistry.localPathOrEmpty(video.videoPath),
   ]);
   final Map<String, CollectionSectionResolution> resolved =
       await loadCollectionSections(db, <String, String>{

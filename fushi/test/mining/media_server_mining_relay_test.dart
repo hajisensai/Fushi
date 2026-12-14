@@ -252,6 +252,9 @@ void main() {
         reason: '查询串（api_key / PlaySessionId）经中继原样送达',
       );
     },
+    // 随包统一 FFmpeg 只有 Windows / macOS 有：写成 testOn 派发层才把文件排到这两处
+    // （dist_platform_gate_guard_test）；skip 只管本机没解出来的情形。
+    testOn: 'windows || mac-os',
     skip: bundled == null ? '只在带随包统一 FFmpeg 的平台跑（Windows / macOS）' : false,
     timeout: const Timeout(Duration(seconds: 90)),
   );

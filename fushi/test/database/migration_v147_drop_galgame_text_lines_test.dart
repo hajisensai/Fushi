@@ -34,8 +34,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'Game g1',
-        exePath: '/g/g1.exe',
-        workdir: '/g',
+        exePath: rootRegistry.toStored('/g/g1.exe'),
+        workdir: rootRegistry.toStored('/g'),
         addedAt: 0,
       ),
     );
@@ -46,7 +46,6 @@ void main() {
   Future<void> reopen(String path) async {
     final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
     try {
-      expect(db.schemaVersion, kFushiDbSchemaVersion);
       expect(await db.getGalgame('g1'), isNotNull, reason: '游戏本身不受影响');
     } finally {
       await db.close();

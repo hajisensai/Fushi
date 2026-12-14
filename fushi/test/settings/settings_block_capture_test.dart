@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,9 +10,10 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_lookup.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 阶段 E：查词设置页「防截屏」开关。守卫：
 /// 1) 查词 destination 确有此开关，且 Windows 门控；
@@ -62,12 +64,12 @@ void main() {
     late SettingsContext sctx;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sctx = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -150,7 +152,7 @@ void main() {
         reason: 'GlobalLookupController 必须经本窗通道推 setBlockCapture',
       );
       expect(
-        controllerSrc.contains('appModel.lookupBlockCapture'),
+        controllerSrc.contains('appModel.prefsRepo.lookupBlockCapture'),
         isTrue,
         reason: 'GlobalLookupController.start 必须推「防截屏」pref 初值',
       );
@@ -169,7 +171,7 @@ void main() {
       'lib/src/settings/settings_schema_lookup.dart',
     ).readAsStringSync();
     expect(
-      lookupSrc.contains('setLookupBlockCapture(value)'),
+      RegExp(r'setLookupBlockCapture\(\s*value,?\s*\)').hasMatch(lookupSrc),
       isTrue,
       reason: '开关必须写穿 pref',
     );
@@ -201,17 +203,34 @@ void main() {
 
 /// 记录 pref 写穿的 AppModel：绕开 prefsRepo，直接记住最后写入值。
 class _RecordingAppModel extends AppModel {
-  _RecordingAppModel() : super(testPlatformServices());
+  _RecordingAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final List<bool> recorded = <bool>[];
   bool _stored = true;
 
   @override
-  bool get lookupBlockCapture => _stored;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _RecordingAppModelPrefs
+            ? prefsRepo
+            : _RecordingAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_RecordingAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _RecordingAppModelPrefs extends PreferencesRepository {
+  _RecordingAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _RecordingAppModel _app;
+
+  @override
+  bool get lookupBlockCapture => _app._stored;
 
   @override
   Future<void> setLookupBlockCapture(bool value) async {
-    recorded.add(value);
-    _stored = value;
+    _app.recorded.add(value);
+    _app._stored = value;
   }
 }

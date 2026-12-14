@@ -215,7 +215,7 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
         case LibraryAgentReviewKind.full:
           await _reviewFull(state, startedAt, providerKey);
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       engineLog.log('libraryAgentReview', error, stack);
     } finally {
       _running = false;

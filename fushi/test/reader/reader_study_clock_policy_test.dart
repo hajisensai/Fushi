@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_study_clock_controller.dart';
 
 /// 阅读器页面层时钟判据的纯函数语义（页面把判据抽成顶层纯函数，页面接线由
 /// `test/pages/reader_study_clock_gate_guard_static_test.dart` 源码守卫钉死）。
@@ -28,7 +28,7 @@ void main() {
       );
     });
 
-    test('手动暂停 → 不可跑（BUG-2209 旧 _ensureStudyClock 只看这一枚）', () {
+    test('手动暂停 → 不可跑（BUG-2209 旧 ensure 只看这一枚）', () {
       expect(
         studyClockMayRun(
           manualPause: true,

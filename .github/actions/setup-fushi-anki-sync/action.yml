@@ -17,6 +17,8 @@ runs:
   using: composite
   steps:
     - name: Install pinned Rust toolchain
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: |
         set -euo pipefail
@@ -29,7 +31,16 @@ runs:
         rustup toolchain install "$channel" --profile minimal
         rustup run "$channel" rustc --version
         rustup run "$channel" cargo --version
+    # protoc 的 zip 用 unzip 解；20261207 起的 Windows 镜像 PATH 上没有它（BUG-6148，清理条件见
+    # .github/actions/ensure-unzip）。
+    - uses: ./.github/actions/ensure-unzip
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
     - name: Install pinned protoc (v31.1)
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: |
         set -euo pipefail

@@ -1,0 +1,811 @@
+// 受管文件账本的引擎侧（设计 §3.2「回收」）：跟随者排空待分类队列、单一回收器删文件（含
+// 锁内权威核对、同名覆盖作废待删、目录墓碑（删到一半失败后接着删）、失败行不饿死后面的待删）、对账（磁盘核对 / 孤儿与
+// 墓碑扫描）。真实临时目录 + 内存库。
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show QueryRow, Variable;
+import 'package:drift/native.dart';
+import 'package:fushi_audio/fushi_audio_core.dart' show AudiobookStorage;
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+final ManagedAreaTable _areas = ManagedAreaTable(const <ManagedArea>[
+  ManagedArea('video_covers', StorageRootId.support, 'video_covers'),
+  ManagedArea('audiobooks', StorageRootId.documents, 'audiobooks'),
+  ManagedArea('epub_books', StorageRootId.documents, 'fushi_books'),
+  ManagedArea(kPickedVideoCopiesArea, StorageRootId.support, 'imported_videos'),
+  ManagedArea(kInboxImportsArea, StorageRootId.documents, 'inbox_imports'),
+  ManagedArea('game_covers', StorageRootId.documents, 'game_covers'),
+]);
+
+void main() {
+  late Directory tmp;
+  late String support;
+  late String documents;
+  late FushiDatabase db;
+  late ManagedFileKeeper keeper;
+  int clock = 0;
+
+  File file(String root, String rel) => File(p.join(root, rel));
+
+  Future<File> write(String root, String rel, {DateTime? modified}) async {
+    final File f = file(root, rel);
+    await f.parent.create(recursive: true);
+    await f.writeAsString(rel);
+    if (modified != null) await f.setLastModified(modified);
+    return f;
+  }
+
+  Future<String?> state(String rel) async =>
+      (await db
+              .customSelect(
+                'SELECT state FROM managed_files WHERE rel_path = ?',
+                variables: <Variable<Object>>[Variable<String>(rel)],
+              )
+              .getSingleOrNull())
+          ?.read<String>('state');
+
+  Future<List<String>> rows() async => <String>[
+    for (final QueryRow row
+        in await db
+            .customSelect(
+              'SELECT rel_path, state FROM managed_files ORDER BY rel_path',
+            )
+            .get())
+      '${row.read<String>('rel_path')}:${row.read<String>('state')}',
+  ];
+
+  Future<void> video(String uid, String? cover) => db.customStatement(
+    'INSERT INTO video_books (book_uid, title, video_path, cover_path) '
+    'VALUES (?, ?, ?, ?)',
+    <Object?>[uid, uid, 'fushi-ext:E:/v/$uid.mkv', cover],
+  );
+
+  setUp(() async {
+    tmp = await Directory.systemTemp.createTemp('managed_keeper_');
+    support = p.join(tmp.path, 'support');
+    documents = p.join(tmp.path, 'documents');
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{
+        StorageRootId.support: support,
+        StorageRootId.documents: documents,
+      }, managedAreas: _areas),
+    );
+    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 时钟：账本时刻都晚于测试里写下的文件（文件 mtime 是墙钟）。
+    clock = DateTime.now().millisecondsSinceEpoch + 60000;
+    keeper = ManagedFileKeeper(db, now: () => clock);
+  });
+
+  tearDown(() async {
+    await keeper.stop();
+    await db.close();
+    rootRegistry.reset();
+    await tmp.delete(recursive: true);
+  });
+
+  test('删属主：跟随者登记过的封面由回收器删掉、账本行收掉；共享的留到最后一个属主', () async {
+    final File a = await write(support, 'video_covers/a.jpg');
+    await video('v1', 'fushi-root://support/video_covers/a.jpg');
+    await video('v2', 'fushi-root://support/video_covers/a.jpg');
+    await keeper.runPass();
+    expect(await state('video_covers/a.jpg'), 'live');
+
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v1'");
+    await keeper.runPass();
+    expect(a.existsSync(), isTrue);
+
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v2'");
+    await keeper.runPass();
+    expect(a.existsSync(), isFalse);
+    expect(await rows(), isEmpty);
+  });
+
+  test('删合集：自有封面与附加图（外键级联删行）一起回收；区域外的用户图不登记、不删', () async {
+    // 与生产连接同一 PRAGMA：附加图行靠外键级联随合集删。
+    final FushiDatabase fk = FushiDatabase.forTesting(
+      NativeDatabase.memory(
+        setup: (raw) => raw.execute('PRAGMA foreign_keys = ON'),
+      ),
+    );
+    final ManagedFileKeeper k = ManagedFileKeeper(fk, now: () => clock);
+    addTearDown(() async {
+      await k.stop();
+      await fk.close();
+    });
+    final File own = await write(support, 'video_covers/collections/1.jpg');
+    final File disc = await write(
+      support,
+      'video_covers/collections/1_disc.jpg',
+    );
+    final File user = await write(tmp.path, 'user/pic.jpg');
+    final int id = await fk.createMediaCollection(
+      'c',
+      collectionType: 'playlist',
+    );
+    await fk.updateMediaCollectionCoverPath(
+      id,
+      rootRegistry.toStored(own.path),
+    );
+    await fk.setCollectionDiscImage(
+      id,
+      MediaImageKind.discArt,
+      rootRegistry.toStored(disc.path),
+    );
+    final int other = await fk.createMediaCollection(
+      'd',
+      collectionType: 'playlist',
+    );
+    await fk.updateMediaCollectionCoverPath(
+      other,
+      rootRegistry.toStored(user.path),
+    );
+    await k.runPass();
+
+    await fk.deleteMediaCollection(id);
+    await fk.deleteMediaCollection(other);
+    await k.runPass();
+    expect(own.existsSync(), isFalse);
+    expect(disc.existsSync(), isFalse);
+    expect(user.existsSync(), isTrue, reason: '受管区之外的文件账本从不登记');
+  });
+
+  test('权威核对：待删文件仍被别的路径列指着就复活、不删', () async {
+    final File a = await write(support, 'video_covers/a.jpg');
+    await video('v1', 'fushi-root://support/video_covers/a.jpg');
+    await keeper.runPass();
+    // 另一行的**非账本**路径列也指着这张图（账本永远不会为它登记引用）。
+    await db.customStatement(
+      'INSERT INTO video_books (book_uid, title, video_path) VALUES '
+      "('v2', 'v2', 'fushi-root://support/video_covers/a.jpg')",
+    );
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v1'");
+    expect(await state('video_covers/a.jpg'), 'pending_delete');
+    final ManagedReconcileReport report = await keeper.reconcile();
+    expect(a.existsSync(), isTrue);
+    expect(await state('video_covers/a.jpg'), 'live');
+    expect(report.reclaim.reclaimed, 0);
+  });
+
+  // 拍板台 design-b3-d3-playlist-ledger：选择器副本与 iOS 收件箱批次只由账本回收，
+  // 删视频行的仓库路径不再自己删副本（VideoBookRepository 只删用户勾选的原件）。
+  test('视频副本：video_path / playlist_json 成员里的选择器副本与收件箱批次由回收器删；原件不碰', () async {
+    final File picked = await write(support, 'imported_videos/v1/0/a.mp4');
+    final File inbox = await write(documents, 'inbox_imports/video/b1/b.mp4');
+    final File ep1 = await write(support, 'imported_videos/p/0/ep1.mp4');
+    final File ep2 = await write(documents, 'inbox_imports/video/b2/ep2.mp4');
+    final File own = await write(tmp.path, 'user/own.mp4');
+    Future<void> row(
+      String uid,
+      String path, {
+      String? list,
+    }) => db.customStatement(
+      'INSERT INTO video_books (book_uid, title, video_path, playlist_json) '
+      'VALUES (?, ?, ?, ?)',
+      <Object?>[uid, uid, path, list],
+    );
+    await row('v1', rootRegistry.toStored(picked.path).encode());
+    await row('v2', rootRegistry.toStored(inbox.path).encode());
+    await row(
+      'video/playlist/p',
+      '',
+      list: jsonEncode(<Map<String, String>>[
+        for (final File f in <File>[ep1, ep2, own])
+          <String, String>{'path': rootRegistry.toStored(f.path).encode()},
+      ]),
+    );
+    await keeper.runPass();
+    expect(await state('imported_videos/v1/0/a.mp4'), 'live');
+    expect(await state('inbox_imports/video/b1/b.mp4'), 'live');
+    expect(await state('imported_videos/p/0/ep1.mp4'), 'live');
+    expect(await state('inbox_imports/video/b2/ep2.mp4'), 'live');
+
+    await db.customStatement('DELETE FROM video_books');
+    await keeper.runPass();
+    expect(picked.existsSync(), isFalse);
+    expect(inbox.existsSync(), isFalse);
+    expect(ep1.existsSync(), isFalse);
+    expect(ep2.existsSync(), isFalse);
+    expect(own.existsSync(), isTrue, reason: '用户原件不在受管区，账本从不登记');
+    expect(await rows(), isEmpty);
+  });
+
+  test('视频副本转交给音乐曲目（纯音频搬进音乐库，BUG-4175）：删视频行后曲目还指着就不删', () async {
+    final File audio = await write(documents, 'inbox_imports/video/b1/d.flac');
+    final String stored = rootRegistry.toStored(audio.path).encode();
+    await db.customStatement(
+      'INSERT INTO video_books (book_uid, title, video_path) VALUES (?, ?, ?)',
+      <Object?>['v1', 'v1', stored],
+    );
+    await keeper.runPass();
+    await db.customStatement(
+      'INSERT INTO music_tracks (track_uid, source_id, path, title, '
+      "file_mtime_at, file_size, added_at) VALUES ('t', 4, ?, 'T', 1, 1, 1)",
+      <Object?>[stored],
+    );
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v1'");
+    await keeper.runPass();
+    await keeper.reconcile();
+    expect(audio.existsSync(), isTrue);
+  });
+
+  test('同名覆盖：释放之后又被写过的文件作废待删、不删；再跑回收 / 对账也不删', () async {
+    await video('v1', 'fushi-root://support/video_covers/a.jpg');
+    final File a = await write(support, 'video_covers/a.jpg');
+    await keeper.runPass();
+    await db.customStatement(
+      "UPDATE video_books SET cover_path = NULL WHERE book_uid = 'v1'",
+    );
+    // 触发器记的释放时刻是库里的墙钟；把它拨回去，模拟「释放之后文件又被写过」（新属主
+    // 行还没落库）。账本时钟只比文件 mtime 晚一点：上一版把释放时刻推到「现在」，下一轮
+    // mtime 就早于它、照删不误。
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    await db.customStatement(
+      'UPDATE managed_files SET state_since = ? WHERE rel_path = ?',
+      <Object?>[now - 60000, 'video_covers/a.jpg'],
+    );
+    await a.setLastModified(DateTime.fromMillisecondsSinceEpoch(now));
+    clock = now + 1000;
+    await keeper.runPass();
+    expect(a.existsSync(), isTrue);
+    expect(await rows(), isEmpty, reason: '待删作废：账本行删掉、文件留着');
+
+    clock += 1000;
+    await keeper.runPass();
+    expect(a.existsSync(), isTrue, reason: '再跑一轮也不删');
+    final ManagedReconcileReport report = await keeper.reconcile();
+    expect(a.existsSync(), isTrue, reason: '对账扫描不把刚写下的未登记文件当孤儿');
+    expect(report.orphans, 0);
+
+    // 新内容的属主行落库：经待分类队列重新登记，live。
+    await video('v2', 'fushi-root://support/video_covers/a.jpg');
+    await keeper.runPass();
+    expect(await state('video_covers/a.jpg'), 'live');
+    expect(a.existsSync(), isTrue);
+  });
+
+  test('目录：先改名成墓碑再递归删，账本行收掉', () async {
+    await write(documents, 'audiobooks/s1/01.mp3');
+    await db.customStatement(
+      'INSERT INTO srt_books (uid, title, audio_root, srt_path, imported_at, '
+      "book_key, audiobook_id) VALUES ('s1', 's1', "
+      "'fushi-root://documents/audiobooks/s1', 'fushi-ext:E:/s.srt', 1, '', "
+      "'srt:s1')",
+    );
+    await keeper.runPass();
+    expect(await state('audiobooks/s1'), 'live');
+    await db.customStatement("DELETE FROM srt_books WHERE uid = 's1'");
+    await keeper.runPass();
+    expect(
+      Directory(p.join(documents, 'audiobooks', 's1')).existsSync(),
+      isFalse,
+    );
+    expect(
+      Directory(p.join(documents, 'audiobooks')).listSync(),
+      isEmpty,
+      reason: '墓碑也删掉了',
+    );
+    expect(await rows(), isEmpty);
+  });
+
+  test('墓碑删到一半失败后 mtime 被刷新：下一轮照样接着删，不当同名覆盖作废', () async {
+    // 上一轮改名成墓碑后递归删到一半失败（目录里有文件被占用）或中途崩溃：账本记着墓碑、
+    // 释放时刻沿用改名前的，删掉的子项把墓碑目录的 mtime 刷成了删的那一刻。
+    const String tombRel =
+        'audiobooks/s1$kManagedReclaimTombstoneMarker'
+        '1000';
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    await db.customStatement(
+      'INSERT INTO managed_files (root_id, rel_path, area_id, state, '
+      "state_since, created_at, attempts, last_error) VALUES ('documents', ?, "
+      "'audiobooks', 'pending_delete', ?, 1, 1, 'in use')",
+      <Object>[tombRel, now - 60000],
+    );
+    await write(documents, '$tombRel/01.mp3');
+    final File deleted = await write(documents, '$tombRel/02.mp3');
+    await deleted.delete();
+    final Directory tomb = Directory(p.join(documents, tombRel));
+    expect(
+      tomb.statSync().modified.millisecondsSinceEpoch,
+      greaterThan(now - 60000),
+      reason: '前提：删子项刷新了墓碑目录的 mtime',
+    );
+    clock = now + 1000;
+    await keeper.runPass();
+    expect(tomb.existsSync(), isFalse, reason: '墓碑按构造就是被释放的内容，接着删掉');
+    expect(await rows(), isEmpty, reason: '删完才收账本行');
+  });
+
+  test('对账：磁盘上不在的置 missing、补 bytes；扫目录把旧孤儿交给回收器', () async {
+    await write(support, 'video_covers/a.jpg');
+    await video('v1', 'fushi-root://support/video_covers/a.jpg');
+    await video('v2', 'fushi-root://support/video_covers/gone.jpg');
+    final DateTime old = DateTime.now().subtract(const Duration(days: 2));
+    final File orphan = await write(
+      support,
+      'video_covers/orphan.jpg',
+      modified: old,
+    );
+    final File fresh = await write(support, 'video_covers/fresh.jpg');
+    final File meta = await write(
+      support,
+      'video_covers/cover_meta.json',
+      modified: old,
+    );
+    final ManagedReconcileReport report = await keeper.reconcile();
+    expect(report.missing, 1);
+    expect(report.orphans, 1);
+    expect(orphan.existsSync(), isFalse);
+    expect(fresh.existsSync(), isTrue, reason: '刚写下的不算孤儿');
+    expect(meta.existsSync(), isTrue, reason: '只扫图片');
+    expect(await rows(), <String>[
+      'video_covers/a.jpg:live',
+      'video_covers/gone.jpg:missing',
+    ]);
+    Future<Map<String, int?>> usage() async => <String, int?>{
+      for (final ManagedUsageEntry e in await keeper.ledger.usageEntries())
+        e.key.rel: e.bytes,
+    };
+    expect(await usage(), <String, int?>{
+      'video_covers/a.jpg': 'video_covers/a.jpg'.length,
+    }, reason: 'gone.jpg 不在盘上，不占空间');
+
+    // 文件型：测过之后在 Fushi 之外被覆盖写成别的大小（属主行没动），低频对账全量重量时
+    // 账本字节跟上。
+    await file(support, 'video_covers/a.jpg').writeAsString('y' * 300);
+    await keeper.reconcile();
+    expect(await usage(), <String, int?>{'video_covers/a.jpg': 300});
+    // 不在盘上：置 missing 并清掉字节；重新出现时重测。
+    await file(support, 'video_covers/a.jpg').delete();
+    await keeper.reconcile();
+    expect(await usage(), isEmpty);
+    await write(support, 'video_covers/a.jpg');
+    await keeper.reconcile();
+    expect(await usage(), <String, int?>{
+      'video_covers/a.jpg': 'video_covers/a.jpg'.length,
+    });
+  });
+
+  test('属主写下后在跟随者登记前就被删（导入失败后补偿删行）：目录照样由回收器删掉', () async {
+    final Directory book = Directory(p.join(documents, 'fushi_books', 'bk'));
+    await write(documents, 'fushi_books/bk/ch1.xhtml');
+    keeper.start();
+    await db.customStatement(
+      'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+      "chapter_count, chapters_json, imported_at) VALUES ('bk', 'bk', "
+      "'book.epub', 'fushi-root://documents/fushi_books/bk', 0, '[]', 1)",
+    );
+    await db.customStatement("DELETE FROM epub_books WHERE book_key = 'bk'");
+    await keeper.runPass();
+    expect(book.existsSync(), isFalse);
+    expect(await rows(), isEmpty);
+    expect(
+      Directory(p.join(documents, 'fushi_books')).listSync(),
+      isEmpty,
+      reason: '墓碑也删掉了',
+    );
+  });
+
+  test('删不掉的待删再多也不饿死后面的：新的待删照样轮得到', () async {
+    // 一批落在本机没有的根上的待删（tryResolve 为 null，每轮都删失败），释放得比后面的早。
+    await db.batch((b) {
+      for (int i = 0; i < 260; i++) {
+        b.customStatement(
+          'INSERT INTO managed_files (root_id, rel_path, area_id, state, '
+          "state_since, created_at) VALUES ('androidAltDocuments', ?, "
+          "'audiobooks', 'pending_delete', 1, 1)",
+          <Object>['audiobooks/x$i'],
+        );
+      }
+    });
+    await keeper.runPass();
+    final File a = await write(support, 'video_covers/a.jpg');
+    await video('v1', 'fushi-root://support/video_covers/a.jpg');
+    await keeper.runPass();
+    expect(await state('video_covers/a.jpg'), 'live');
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'v1'");
+    await keeper.runPass();
+    expect(a.existsSync(), isFalse);
+    expect(await state('video_covers/a.jpg'), isNull);
+    final QueryRow failed = await db
+        .customSelect(
+          'SELECT COUNT(*) AS n, MIN(attempts) AS lo FROM managed_files '
+          "WHERE root_id = 'androidAltDocuments'",
+        )
+        .getSingle();
+    expect(failed.read<int>('n'), 260);
+    expect(failed.read<int>('lo'), greaterThanOrEqualTo(1));
+  });
+
+  test('对账收回收器自己的残留墓碑（改名后、删完前进程被杀，账本行已丢）', () async {
+    final ManagedFileKeeper sweeper = ManagedFileKeeper(
+      db,
+      now: () => clock,
+      orphanMinAge: Duration.zero,
+    );
+    await write(documents, 'fushi_books/b1.fushi-reclaim-5/ch1.xhtml');
+    await write(documents, 'fushi_books/b2/ch1.xhtml');
+    await write(documents, 'audiobooks/s1.fushi-reclaim-5/01.mp3');
+    final ManagedReconcileReport report = await sweeper.reconcile();
+    expect(report.orphans, 2);
+    expect(
+      Directory(
+        p.join(documents, 'fushi_books', 'b1.fushi-reclaim-5'),
+      ).existsSync(),
+      isFalse,
+    );
+    expect(
+      Directory(
+        p.join(documents, 'audiobooks', 's1.fushi-reclaim-5'),
+      ).existsSync(),
+      isFalse,
+    );
+    expect(
+      Directory(p.join(documents, 'fushi_books', 'b2')).existsSync(),
+      isTrue,
+      reason: '没登记的书目录不当孤儿（孤儿书找回列给用户）',
+    );
+    await sweeper.stop();
+  });
+
+  group('游戏封面（换封面的写口不删旧图）', () {
+    Future<void> game(String id) => db.upsertGalgame(
+      GalgamesCompanion.insert(
+        id: id,
+        name: id,
+        exePath: null,
+        workdir: null,
+        addedAt: 1,
+      ),
+    );
+
+    StoredPath cover(String rel) =>
+        StoredPath.inRoot(StorageRootId.documents, rel);
+
+    test('换扩展名：指针改写释放旧图，由回收器删；新图留着', () async {
+      final File oldCover = await write(documents, 'game_covers/g1.jpg');
+      await game('g1');
+      await db.setGalgameCover(
+        'g1',
+        path: cover('game_covers/g1.jpg'),
+        origin: GalgameCoverOrigin.userFile,
+      );
+      await keeper.runPass();
+      expect(await state('game_covers/g1.jpg'), 'live');
+
+      // 写口只落新图（galgame_cover_resolver 不再先删旧图），再成对改写指针。
+      final File newCover = await write(documents, 'game_covers/g1.png');
+      await db.setGalgameCover(
+        'g1',
+        path: cover('game_covers/g1.png'),
+        origin: GalgameCoverOrigin.userFile,
+      );
+      await keeper.runPass();
+
+      expect(oldCover.existsSync(), isFalse);
+      expect(await state('game_covers/g1.jpg'), isNull);
+      expect(newCover.existsSync(), isTrue);
+      expect(await state('game_covers/g1.png'), 'live');
+    });
+
+    test('落盘后指针没写成的新图没人引用：对账扫描当孤儿收走，指着的不动', () async {
+      final ManagedFileKeeper sweeper = ManagedFileKeeper(
+        db,
+        now: () => clock,
+        orphanMinAge: Duration.zero,
+      );
+      final File kept = await write(documents, 'game_covers/g2.png');
+      await game('g2');
+      await db.setGalgameCover(
+        'g2',
+        path: cover('game_covers/g2.png'),
+        origin: GalgameCoverOrigin.exeIcon,
+      );
+      final File orphan = await write(documents, 'game_covers/g3.png');
+      final ManagedReconcileReport report = await sweeper.reconcile();
+      expect(report.orphans, 1);
+      expect(orphan.existsSync(), isFalse);
+      expect(kept.existsSync(), isTrue);
+      await sweeper.stop();
+    });
+  });
+
+  group('有声书持久目录（BUG-5825）', () {
+    String home(String key) => 'audiobooks/${audiobookPersistDirName(key)}';
+
+    Future<void> srt(String uid, {String? audioPaths}) => db.customStatement(
+      'INSERT INTO srt_books (uid, title, audio_paths_json, srt_path, '
+      "imported_at, book_key) VALUES (?, ?, ?, 'fushi-ext:E:/s.srt', 1, '')",
+      <Object?>[uid, uid, audioPaths],
+    );
+
+    test('删书：按书键派生登记的持久目录由回收器整目录删（没有别的删除者）', () async {
+      final File audio = await write(documents, '${home('u1')}/01.mp3');
+      final File manifest = await write(documents, '${home('u1')}/c1.json');
+      await srt(
+        'u1',
+        audioPaths: '["fushi-root://documents/${home('u1')}/01.mp3"]',
+      );
+      await keeper.runPass();
+      expect(await state(home('u1')), 'live');
+      expect(await state('${home('u1')}/01.mp3'), 'live');
+
+      await db.customStatement("DELETE FROM srt_books WHERE uid = 'u1'");
+      await keeper.runPass();
+      expect(audio.existsSync(), isFalse);
+      expect(manifest.existsSync(), isFalse, reason: '没登记的副产物随目录一起删');
+      expect(Directory(p.join(documents, home('u1'))).existsSync(), isFalse);
+      expect(await rows(), isEmpty);
+    });
+
+    test('对账：没登记、里面也没有登记文件的旧目录与散文件交给回收器；在册的、暂存的、刚写的留着', () async {
+      // 账本时钟比墙钟晚两天：此刻写下的都已过了孤儿最小年龄（一小时）。
+      final int future = DateTime.now().millisecondsSinceEpoch + 2 * 86400000;
+      final ManagedFileKeeper sweeper = ManagedFileKeeper(
+        db,
+        now: () => future,
+      );
+      addTearDown(sweeper.stop);
+      // 导入失败没落库的持久目录 / 被同名覆盖作废后再没人认领的目录、散文件。
+      await write(documents, 'audiobooks/orphan/01.mp3');
+      final File stray = await write(documents, 'audiobooks/stray.mp3');
+      // 在册：持久目录（按键派生）、同步来的明文目录（目录本身没登记，里面的音频登记了）。
+      await write(documents, '${home('keep')}/01.mp3');
+      await srt('keep');
+      await write(documents, 'audiobooks/Plain Title/01.mp3');
+      await srt(
+        'plain',
+        audioPaths: '["fushi-root://documents/audiobooks/Plain Title/01.mp3"]',
+      );
+      // 导入暂存，与正在慢慢写的目录（里面的文件比孤儿最小年龄新）。
+      await write(documents, 'audiobooks/.staging/x.part');
+      await write(
+        documents,
+        'audiobooks/importing/sub/01.mp3',
+        modified: DateTime.fromMillisecondsSinceEpoch(future),
+      );
+
+      final ManagedReconcileReport report = await sweeper.reconcile();
+      expect(report.orphans, 2);
+      expect(
+        Directory(p.join(documents, 'audiobooks', 'orphan')).existsSync(),
+        isFalse,
+      );
+      expect(stray.existsSync(), isFalse);
+      expect(Directory(p.join(documents, home('keep'))).existsSync(), isTrue);
+      expect(
+        Directory(p.join(documents, 'audiobooks', 'Plain Title')).existsSync(),
+        isTrue,
+      );
+      expect(
+        Directory(p.join(documents, 'audiobooks', '.staging')).existsSync(),
+        isTrue,
+      );
+      expect(
+        Directory(p.join(documents, 'audiobooks', 'importing')).existsSync(),
+        isTrue,
+        reason: '按整棵树最新的修改时间判年龄',
+      );
+    });
+
+    test('存储页的账本快照：待测条目经 requestMeasure 唤醒一轮测量补上字节（BUG-5818）', () async {
+      final ManagedFileKeeper live = ManagedFileKeeper(
+        db,
+        firstReconcileAfter: const Duration(hours: 1),
+      );
+      addTearDown(live.stop);
+      live.start();
+      final File audio = await write(documents, '${home('m1')}/01.mp3');
+      await srt('m1');
+      await live.runPass();
+
+      final StorageLedgerView before = await live.storageView();
+      final StorageLedgerEntry entry = before.entries.single;
+      expect(
+        p.normalize(entry.path),
+        p.normalize(p.join(documents, home('m1'))),
+      );
+      expect(entry.bytes, isNull, reason: '登记后还没测过');
+      expect(entry.owners, <ManagedFileOwner>{
+        (kind: ManagedFileOwnerKind.srtBookPersistDir, id: '1'),
+      });
+
+      expect(await before.requestMeasure(), isTrue, reason: '补了字节 = 改了账本');
+      final StorageLedgerView after = await live.storageView();
+      expect(after.entries.single.bytes, audio.lengthSync());
+      expect(
+        await after.requestMeasure(),
+        isFalse,
+        reason: '盘上没变：这一轮不写库（页面不会因此再重读）',
+      );
+    });
+
+    test('字节沿用到属主行变动为止：存储页打开只补量待测的，属主行一写才重量（BUG-5818 复审）', () async {
+      final ManagedFileKeeper live = ManagedFileKeeper(
+        db,
+        firstReconcileAfter: const Duration(hours: 1),
+      );
+      addTearDown(live.stop);
+      live.start();
+      final File first = await write(documents, '${home('g1')}/01.mp3');
+      await srt('g1');
+      await live.runPass();
+      await live.requestMeasure();
+      Future<int?> bytes() async =>
+          (await live.storageView()).entries.single.bytes;
+      expect(await bytes(), first.lengthSync());
+
+      // 盘上变了但属主行没写：存储页打开不重新走盘（不整账本重量），账本字节沿用。
+      final File second = await write(documents, '${home('g1')}/sub/02.mp3');
+      expect(await live.requestMeasure(), isFalse, reason: '没有待测条目，不走盘');
+      expect(await bytes(), first.lengthSync());
+
+      // 重新制作 / 换音频以写属主行收尾：触发器清成待测，下一次打开补量。
+      await db.customStatement(
+        "UPDATE srt_books SET title = 'redone' WHERE uid = 'g1'",
+      );
+      expect(await bytes(), isNull, reason: '待测：存储页显示「测量中」');
+      expect(await live.requestMeasure(), isTrue);
+      expect(await bytes(), first.lengthSync() + second.lengthSync());
+
+      // 变小同理。
+      await first.delete();
+      await db.customStatement(
+        "UPDATE srt_books SET title = 'trimmed' WHERE uid = 'g1'",
+      );
+      expect(await live.requestMeasure(), isTrue);
+      expect(await bytes(), second.lengthSync());
+
+      // Fushi 之外的改动由低频对账（全量重量）兜底。
+      await second.writeAsString('x' * 100);
+      await live.reconcile();
+      expect(await bytes(), 100);
+    });
+
+    test('测量与回收并发（测量不占串行锁）：量到一半被删的书不写回、照删，其余照常补上', () async {
+      final ManagedFileKeeper live = ManagedFileKeeper(
+        db,
+        firstReconcileAfter: const Duration(hours: 1),
+      );
+      addTearDown(live.stop);
+      live.start();
+      for (int i = 0; i < 3; i++) {
+        await write(documents, '${home('m$i')}/01.mp3');
+        await srt('m$i');
+      }
+      await live.runPass();
+      final Future<bool> measuring = live.requestMeasure();
+      await db.customStatement("DELETE FROM srt_books WHERE uid = 'm0'");
+      await live.runPass();
+      expect(
+        Directory(p.join(documents, home('m0'))).existsSync(),
+        isFalse,
+        reason: '回收照常删',
+      );
+      expect(await measuring, isTrue);
+      expect(
+        (await live.storageView()).entries.map(
+          (StorageLedgerEntry e) => e.bytes,
+        ),
+        everyElement(isNotNull),
+      );
+    });
+
+    test(
+      '换音频写库之后才删旧音频：同步原语收尾时让持久目录字节失效，写库后量出的含旧音频的字节不留（BUG-5818 第三轮复审）',
+      () async {
+        final ManagedFileKeeper live = ManagedFileKeeper(
+          db,
+          firstReconcileAfter: const Duration(hours: 1),
+        );
+        addTearDown(live.stop);
+        live.start();
+        AudiobookStorage.documentsRootResolver = () async =>
+            Directory(documents);
+        addTearDown(() => AudiobookStorage.documentsRootResolver = null);
+        final File old = await write(documents, '${home('s1')}/old.mp3');
+        await old.writeAsString('o' * 50);
+        await srt('s1');
+        await live.runPass();
+        await live.requestMeasure();
+        Future<int?> bytes() async =>
+            (await live.storageView()).entries.single.bytes;
+        expect(await bytes(), 50);
+
+        final File fresh = await write(tmp.path, 'src/new.mp3');
+        await fresh.writeAsString('n' * 20);
+        int? measuredAfterCommit;
+        await AudiobookStorage.syncAudioFiles(
+          Directory(p.join(documents, home('s1'))),
+          <String>[fresh.path],
+          contentSink: ManagedLedgerContentSink(db),
+          commit: (List<String> landed) async {
+            // 写属主行（触发器清字节）；存储页开着时紧接着补量——旧音频还在回收批次里。
+            await db.customStatement(
+              "UPDATE srt_books SET title = 'swapped' WHERE uid = 's1'",
+            );
+            await live.requestMeasure();
+            measuredAfterCommit = await bytes();
+          },
+        );
+        expect(measuredAfterCommit, 70, reason: '写库之后、删旧音频之前量到的含旧音频');
+        expect(old.existsSync(), isFalse);
+        expect(await bytes(), isNull, reason: '删完旧音频由同步原语让目录待测，不沿用偏大的字节');
+        expect(await live.requestMeasure(), isTrue);
+        expect(await bytes(), 20);
+      },
+    );
+
+    test('回收器删掉持久目录里交回的文件：同一个事务里让罩着它的目录字节失效（BUG-5818 第三轮复审）', () async {
+      final ManagedFileKeeper live = ManagedFileKeeper(
+        db,
+        firstReconcileAfter: const Duration(hours: 1),
+      );
+      addTearDown(live.stop);
+      live.start();
+      final File audio = await write(documents, '${home('s2')}/01.mp3');
+      final File copy = await write(documents, '${home('s2')}/old.srt');
+      await srt('s2');
+      await live.runPass();
+      await live.requestMeasure();
+      Future<int?> bytes() async =>
+          (await live.storageView()).entries.single.bytes;
+      expect(await bytes(), audio.lengthSync() + copy.lengthSync());
+
+      // 量到一半（已取令牌）时文件被交回、删掉：写回作废，目录待测。
+      final ManagedFileLedger ledger = ManagedFileLedger(db, _areas);
+      final ManagedMeasureTicket ticket = (await ledger.checkoutForMeasure(
+        unmeasuredOnly: false,
+      )).single;
+      expect(
+        await discardIntoManagedReclaim(db, copy.path, isDir: false),
+        isTrue,
+      );
+      await live.runPass();
+      expect(copy.existsSync(), isFalse);
+      expect(
+        await ledger.recordMeasured(ticket, present: true, bytes: 999),
+        isFalse,
+        reason: '令牌已被回收器清掉：删之前量出的字节写不回去',
+      );
+      expect(await bytes(), isNull);
+      expect(await live.requestMeasure(), isTrue);
+      expect(await bytes(), audio.lengthSync());
+    });
+
+    test('同名覆盖作废的持久目录：再没人认领时由对账兜底收回', () async {
+      final Directory dir = Directory(p.join(documents, home('u2')));
+      await write(documents, '${home('u2')}/01.mp3');
+      await srt('u2');
+      await keeper.runPass();
+      await db.customStatement("DELETE FROM srt_books WHERE uid = 'u2'");
+      // 释放时刻早于目录最后一次写入：回收器把它当同名覆盖、作废待删、不删。
+      clock = DateTime.now().millisecondsSinceEpoch - 60000;
+      await db.customStatement(
+        'UPDATE managed_files SET state_since = ? WHERE rel_path = ?',
+        <Object>[clock, home('u2')],
+      );
+      await keeper.runPass();
+      expect(dir.existsSync(), isTrue);
+      expect(await state(home('u2')), isNull, reason: '待删作废，账本不再记它');
+
+      // 过了孤儿最小年龄、仍没人认领：对账收回。
+      clock = DateTime.now().millisecondsSinceEpoch + 2 * 3600 * 1000;
+      final ManagedReconcileReport report = await keeper.reconcile();
+      expect(report.orphans, 1);
+      expect(dir.existsSync(), isFalse);
+    });
+  });
+
+  test('宿主没给区域表时 start 抛（装配错误，不静默）', () async {
+    final ManagedFileKeeper bare = ManagedFileKeeper(
+      db,
+      areas: ManagedAreaTable.none,
+    );
+    expect(bare.start, throwsStateError);
+  });
+}

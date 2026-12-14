@@ -7,8 +7,16 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/data_root_migrator.dart';
+import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 
 import '../helpers/source_guard.dart';
+
+/// 用户原位的外部视频（根外路径）。盘符路径在库内规范形里一律是 Windows 路径、分隔符
+/// 统一成反斜杠，与宿主无关（`packages/fushi_core/lib/src/storage/stored_path.dart`
+/// 的 `_windowsDriveAbsolute`）；不能用宿主的 `p.join` 拼：Windows 上 `p.join('E:', …)`
+/// 得到盘符相对路径 `E:anime\…`，POSIX 上得到 `E:/anime/…`，都不是它读回的样子（BUG-5981）。
+const String _externalVideo = r'E:\anime\Bk.mkv';
 
 /// TODO-935 E1 块2 单测：数据根迁移引擎 [DataRootMigrator]。
 ///
@@ -34,9 +42,12 @@ void main() {
       ..createSync(recursive: true);
     oldDocsPath = oldDocs.path;
     oldSupportPath = oldSupport.path;
+    // 生产宿主开库前按当前根登记：库里的数据根内路径是 fushi-root:// 值（第 3 批 D2）。
+    registerTestStorageRoots(documents: oldDocsPath, support: oldSupportPath);
   });
 
   tearDown(() {
+    restoreEmptyTestStorageRoots();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -64,14 +75,19 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsBytesSync(<int>[10, 11, 12]);
 
-    final FushiDatabase db = FushiDatabase(oldSupportPath);
+    final FushiDatabase db = FushiDatabase(
+      oldSupportPath,
+      hostContext: appPrefsTestHostContext(),
+    );
     try {
       await db.insertEpubBook(
         EpubBooksCompanion.insert(
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
-          extractDir: p.join(oldDocsPath, 'fushi_books', 'Bk'),
+          extractDir: rootRegistry.toStored(
+            p.join(oldDocsPath, 'fushi_books', 'Bk'),
+          ),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -84,10 +100,14 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'Bk',
           alignmentFormat: 'srt',
-          alignmentPath: p.join(oldDocsPath, 'audiobooks', 'Bk', 'align.srt'),
-          audioRoot: Value(p.join(oldDocsPath, 'audiobooks', 'Bk')),
-          audioPathsJson: Value(
-            jsonEncode(<String>[
+          alignmentPath: rootRegistry.toStored(
+            p.join(oldDocsPath, 'audiobooks', 'Bk', 'align.srt'),
+          ),
+          audioRoot: Value(
+            rootRegistry.toStored(p.join(oldDocsPath, 'audiobooks', 'Bk')),
+          ),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[
               p.join(oldDocsPath, 'audiobooks', 'Bk', 'a.mp3'),
             ]),
           ),
@@ -98,15 +118,21 @@ void main() {
           uid: 'srtbook_1',
           title: 'SRT Only',
           author: const Value('tester'),
-          audioRoot: Value(p.join(oldDocsPath, 'audiobooks', 'SrtOnly')),
-          audioPathsJson: Value(
-            jsonEncode(<String>[
+          audioRoot: Value(
+            rootRegistry.toStored(p.join(oldDocsPath, 'audiobooks', 'SrtOnly')),
+          ),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[
               p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'line.mp3'),
             ]),
           ),
-          srtPath: p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'line.srt'),
+          srtPath: rootRegistry.toStored(
+            p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'line.srt'),
+          ),
           coverPath: Value(
-            p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'c.jpg'),
+            rootRegistry.toStored(
+              p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'c.jpg'),
+            ),
           ),
           importedAt: 1234,
           bookKey: const Value(''),
@@ -120,8 +146,12 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/Bk',
           title: 'Video Bk',
-          videoPath: p.join('E:', 'anime', 'Bk.mkv'),
-          coverPath: Value(p.join(oldDocsPath, 'video_covers', 'video_Bk.jpg')),
+          videoPath: rootRegistry.toStored(_externalVideo),
+          coverPath: Value(
+            rootRegistry.toStored(
+              p.join(oldDocsPath, 'video_covers', 'video_Bk.jpg'),
+            ),
+          ),
         ),
       );
       // local_audio_dbs pref points at the internal copy under support root.
@@ -204,49 +234,96 @@ void main() {
         expect(wroteDataRoot, equals(newDataRoot));
 
         // DB 内绝对路径已 rebase 到新根。
-        final FushiDatabase db = FushiDatabase(newSupport.path);
+        // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+        registerTestStorageRoots(
+          documents: newDocs.path,
+          support: newSupport.path,
+        );
+        final FushiDatabase db = FushiDatabase(
+          newSupport.path,
+          hostContext: appPrefsTestHostContext(),
+        );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
-          expect(b.epubPath, startsWith(newDocs.path));
-          expect(b.extractDir, startsWith(newDocs.path));
-          expect(b.coverPath, startsWith(newDocs.path));
+          expect(
+            b.epubPath,
+            p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+            reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+          );
+          expect(
+            rootRegistry.resolveNullable(b.extractDir),
+            startsWith(newDocs.path),
+          );
+          expect(
+            b.coverPath,
+            p.join(oldDocsPath, 'fushi_books', 'Bk', 'cover.jpg'),
+            reason: 'epub_books.cover_path 不是路径列（相对 extract_dir 的 href）',
+          );
 
           final AudiobookRow a = (await db.getAllAudiobooks()).single;
-          expect(a.audioRoot, startsWith(newDocs.path));
-          expect(a.alignmentPath, startsWith(newDocs.path));
-          final List<dynamic> paths =
-              jsonDecode(a.audioPathsJson!) as List<dynamic>;
+          expect(
+            rootRegistry.resolveNullable(a.audioRoot),
+            startsWith(newDocs.path),
+          );
+          expect(
+            rootRegistry.resolveNullable(a.alignmentPath),
+            startsWith(newDocs.path),
+          );
+          final List<dynamic> paths = rootRegistry.localPathsOrEmpty(
+            a.audioPathsJson!,
+          );
           expect(paths.single as String, startsWith(newDocs.path));
 
           final SrtBookRow s = (await db.getAllSrtBooks()).single;
           expect(s.uid, equals('srtbook_1'));
-          expect(s.audioRoot, startsWith(newDocs.path));
-          expect(s.srtPath, startsWith(newDocs.path));
-          expect(s.coverPath, startsWith(newDocs.path));
-          final List<dynamic> srtAudioPaths =
-              jsonDecode(s.audioPathsJson!) as List<dynamic>;
+          expect(
+            rootRegistry.resolveNullable(s.audioRoot),
+            startsWith(newDocs.path),
+          );
+          expect(
+            rootRegistry.resolveNullable(s.srtPath),
+            startsWith(newDocs.path),
+          );
+          expect(
+            rootRegistry.resolveNullable(s.coverPath),
+            startsWith(newDocs.path),
+          );
+          final List<dynamic> srtAudioPaths = rootRegistry.localPathsOrEmpty(
+            s.audioPathsJson!,
+          );
           expect(srtAudioPaths.single as String, startsWith(newDocs.path));
 
           // TODO-1255：video_books.cover_path 已 rebase 到新根（即便 video_path 是外部
           // 路径未变），且封面文件随迁移搬到新根。videoPath 是外部路径，仍留原位不变。
           final VideoBookRow vb = (await db.allVideoBooks()).single;
-          expect(vb.coverPath, startsWith(newDocs.path));
-          expect(File(vb.coverPath!).existsSync(), isTrue);
-          expect(vb.videoPath, equals(p.join('E:', 'anime', 'Bk.mkv')));
+          expect(
+            rootRegistry.resolveNullable(vb.coverPath),
+            startsWith(newDocs.path),
+          );
+          expect(
+            File(rootRegistry.resolve(vb.coverPath!)).existsSync(),
+            isTrue,
+          );
+          // 根外路径存规范形（v187，BUG-5878），按路径自己的形态归一、不看本机平台。
+          expect(
+            rootRegistry.resolveNullable(vb.videoPath),
+            equals(_externalVideo),
+          );
 
-          final Map<String, String> prefs = await db.getAllPrefs();
+          // 低层读口交库内形态；按本机路径断言经同一个读出换算。
+          final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
           // local_audio_dbs rebased onto new support root.
-          expect(prefs['local_audio_dbs'], contains('local_audio_1.db'));
-          expect(prefs['local_audio_dbs'], startsWith('[{"path":'));
+          expect(prefs.rawOf('local_audio_dbs'), contains('local_audio_1.db'));
+          expect(prefs.rawOf('local_audio_dbs'), startsWith('[{"path":'));
           final List<dynamic> la =
-              jsonDecode(prefs['local_audio_dbs']!) as List<dynamic>;
+              jsonDecode(prefs.rawOf('local_audio_dbs')!) as List<dynamic>;
           expect(
             (la.single as Map)['path'] as String,
             startsWith(newSupport.path),
           );
           // font catalog rebased onto new documents root.
           final Map<String, dynamic> cat =
-              jsonDecode(prefs['src:reader_fushi:font_catalog']!)
+              jsonDecode(prefs.rawOf('src:reader_fushi:font_catalog')!)
                   as Map<String, dynamic>;
           final String fpath =
               ((cat['fonts'] as List).single as Map)['path'] as String;
@@ -332,34 +409,56 @@ void main() {
       );
       expect(File(p.join(oldSupportPath, 'fushi.db')).existsSync(), isTrue);
 
-      final FushiDatabase db = FushiDatabase(oldSupportPath);
+      final FushiDatabase db = FushiDatabase(
+        oldSupportPath,
+        hostContext: appPrefsTestHostContext(),
+      );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(oldDocsPath));
-        expect(b.extractDir, startsWith(oldDocsPath));
+        expect(
+          rootRegistry.resolveNullable(b.extractDir),
+          startsWith(oldDocsPath),
+        );
         expect(b.coverPath, startsWith(oldDocsPath));
 
         final AudiobookRow a = (await db.getAllAudiobooks()).single;
-        expect(a.audioRoot, startsWith(oldDocsPath));
-        expect(a.alignmentPath, startsWith(oldDocsPath));
-        final List<dynamic> audioPaths =
-            jsonDecode(a.audioPathsJson!) as List<dynamic>;
+        expect(
+          rootRegistry.resolveNullable(a.audioRoot),
+          startsWith(oldDocsPath),
+        );
+        expect(
+          rootRegistry.resolveNullable(a.alignmentPath),
+          startsWith(oldDocsPath),
+        );
+        final List<dynamic> audioPaths = rootRegistry.localPathsOrEmpty(
+          a.audioPathsJson!,
+        );
         expect(audioPaths.single as String, startsWith(oldDocsPath));
 
         final SrtBookRow s = (await db.getAllSrtBooks()).single;
-        expect(s.audioRoot, startsWith(oldDocsPath));
-        expect(s.srtPath, startsWith(oldDocsPath));
-        expect(s.coverPath, startsWith(oldDocsPath));
+        expect(
+          rootRegistry.resolveNullable(s.audioRoot),
+          startsWith(oldDocsPath),
+        );
+        expect(
+          rootRegistry.resolveNullable(s.srtPath),
+          startsWith(oldDocsPath),
+        );
+        expect(
+          rootRegistry.resolveNullable(s.coverPath),
+          startsWith(oldDocsPath),
+        );
 
-        final Map<String, String> prefs = await db.getAllPrefs();
+        final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
         final List<dynamic> localAudio =
-            jsonDecode(prefs['local_audio_dbs']!) as List<dynamic>;
+            jsonDecode(prefs.rawOf('local_audio_dbs')!) as List<dynamic>;
         expect(
           (localAudio.single as Map)['path'] as String,
           startsWith(oldSupportPath),
         );
         final Map<String, dynamic> fontCatalog =
-            jsonDecode(prefs['src:reader_fushi:font_catalog']!)
+            jsonDecode(prefs.rawOf('src:reader_fushi:font_catalog')!)
                 as Map<String, dynamic>;
         final String fontPath =
             ((fontCatalog['fonts'] as List).single as Map)['path'] as String;
@@ -506,10 +605,22 @@ void main() {
         );
 
         // DB 内绝对路径仍正确 rebase 到新根（选择性搬移不破坏 rebase）。
-        final FushiDatabase db = FushiDatabase(newSupport.path);
+        // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+        registerTestStorageRoots(
+          documents: newDocs.path,
+          support: newSupport.path,
+        );
+        final FushiDatabase db = FushiDatabase(
+          newSupport.path,
+          hostContext: appPrefsTestHostContext(),
+        );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
-          expect(b.epubPath, startsWith(newDocs.path));
+          expect(
+            b.epubPath,
+            p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+            reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+          );
         } finally {
           await db.close();
         }
@@ -749,10 +860,22 @@ void main() {
       expect(Link(p.join(newDocs.path, 'My Music')).existsSync(), isFalse);
       // pref 已写、DB 绝对路径已 rebase 到新根。
       expect(wrote, equals(newDataRoot));
-      final FushiDatabase db = FushiDatabase(newSupport.path);
+      // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+      registerTestStorageRoots(
+        documents: newDocs.path,
+        support: newSupport.path,
+      );
+      final FushiDatabase db = FushiDatabase(
+        newSupport.path,
+        hostContext: appPrefsTestHostContext(),
+      );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
-        expect(b.epubPath, startsWith(newDocs.path));
+        expect(
+          b.epubPath,
+          p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+          reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+        );
       } finally {
         await db.close();
       }
@@ -815,10 +938,22 @@ void main() {
       expect(userDoc.readAsStringSync(), equals('user data, do not touch'));
       // pref 已写，DB 路径 rebase 到新根。
       expect(wrote, equals(newDataRoot));
-      final FushiDatabase db = FushiDatabase(newSupport.path);
+      // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+      registerTestStorageRoots(
+        documents: newDocs.path,
+        support: newSupport.path,
+      );
+      final FushiDatabase db = FushiDatabase(
+        newSupport.path,
+        hostContext: appPrefsTestHostContext(),
+      );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
-        expect(b.epubPath, startsWith(newDocs.path));
+        expect(
+          b.epubPath,
+          p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+          reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+        );
       } finally {
         await db.close();
       }
@@ -1202,11 +1337,17 @@ void main() {
       expect(Directory(p.join(newDataRoot, 'documents')).existsSync(), isFalse);
       expect(Directory(p.join(newDataRoot, 'support')).existsSync(), isFalse);
       // 旧根 DB 从未被改写（原始 DB 仍指向旧路径）——数据可直接继续使用。
-      final FushiDatabase db = FushiDatabase(oldSupportPath);
+      final FushiDatabase db = FushiDatabase(
+        oldSupportPath,
+        hostContext: appPrefsTestHostContext(),
+      );
       try {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(oldDocsPath));
-        expect(b.extractDir, startsWith(oldDocsPath));
+        expect(
+          rootRegistry.resolveNullable(b.extractDir),
+          startsWith(oldDocsPath),
+        );
       } finally {
         await db.close();
       }
@@ -1222,9 +1363,11 @@ void main() {
       await seedDb();
       final String newDataRoot = p.join(tmp.path, 'progress_bound');
       // 分母应等于搬移前旧根里**会被搬**的真实文件数：prefs 留原地，不计。
+      // 开库 / 换库锁（seedDb 开过库留下的 `fushi.db.open.lock`）是旧位置上的协调文件、不搬。
       int countFiles(Directory d) => d
           .listSync(recursive: true, followLinks: false)
           .whereType<File>()
+          .where((File f) => p.basename(f.path) != kDatabaseOpenLockFileName)
           .length;
       final int sourceFiles = countFiles(oldDocs) + countFiles(oldSupport);
       File(
@@ -1302,10 +1445,22 @@ void main() {
         expect(oldSupport.existsSync(), isFalse);
         expect(wrote, equals(newDataRoot));
         // DB 内绝对路径已 rebase 到新根。
-        final FushiDatabase db = FushiDatabase(newSupport.path);
+        // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+        registerTestStorageRoots(
+          documents: newDocs.path,
+          support: newSupport.path,
+        );
+        final FushiDatabase db = FushiDatabase(
+          newSupport.path,
+          hostContext: appPrefsTestHostContext(),
+        );
         try {
           final EpubBookRow b = (await db.getAllEpubBooks()).single;
-          expect(b.epubPath, startsWith(newDocs.path));
+          expect(
+            b.epubPath,
+            p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+            reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+          );
         } finally {
           await db.close();
         }

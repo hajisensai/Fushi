@@ -1,10 +1,12 @@
 /// Windows ORT 运行时端到端，两种模式（一个进程只能绑定一个 onnxruntime core，
 /// 所以分两次跑）：
 ///
-/// * `ASR_ORT_MODE=cuda`（默认）：随包的最新 CPU core（1.31）上 probeCuda ->
-///   registerCudaRuntime -> CUDA 会话跑一批真实 Kitsune 特征 -> 与 CPU 参考 ids
+/// 走 app 桌面的 ONNX 后端 `fushi_asr_onnx_ffi`（dart:ffi）：
+///
+/// * `ASR_ORT_MODE=cuda`（默认）：随包的最新 CPU core（1.31）上 CudaDriver.probe ->
+///   CudaPluginEp.register -> CUDA 会话跑一批真实 Kitsune 特征 -> 与 CPU 参考 ids
 ///   比对；同时断言随包 core 不含 DirectML（DirectML 改为按需下载）。
-/// * `ASR_ORT_MODE=dml`：任何 ORT 调用前 selectOrtRuntime(下载的 DirectML
+/// * `ASR_ORT_MODE=dml`：任何 ORT 调用前 OrtRuntime.selectCore(下载的 DirectML
 ///   core) -> 断言绑定的就是它（1.24.x）-> DirectML 会话跑同一批 -> 比对。
 ///
 /// 参数走环境变量（run_windows_itest.ps1 不透传 dart-define）：
@@ -19,12 +21,11 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'package:fushi_asr_core/asr_core.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart';
 
 String _env(String key) => Platform.environment[key] ?? '';
 
@@ -104,14 +105,14 @@ int _diff(List<int> a, Int64List ref) {
 }
 
 Future<void> _runCuda(
-  OrtOnnxSessionFactory factory,
+  FfiOnnxSessionFactory factory,
   String rtDir,
   String model,
   _Batch batch,
   Int64List? ref,
 ) async {
   // 1. 驱动探测：不依赖运行库，也不绑定 ORT。
-  final CudaProbe probe = await factory.probeCuda();
+  final CudaProbe probe = CudaDriver.probe();
   _log('probe: $probe');
   expect(probe.driverVersion, isNotNull);
   expect(probe.devices, isNotEmpty);
@@ -120,7 +121,7 @@ Future<void> _runCuda(
   //    显式失败（不能静默跑到别处）。
   final Set<OnnxExecutionProvider> before = await factory
       .availableAcceleratedProviders();
-  final OrtRuntimeInfo info = await factory.runtimeInfo();
+  final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
   _log('runtime: $info; providers before register: $before');
   expect(info.loaded, isTrue);
   expect(info.selectedPath, isEmpty);
@@ -137,27 +138,22 @@ Future<void> _runCuda(
     unregisteredError = e;
   }
   _log('CUDA before register -> $unregisteredError');
-  expect(unregisteredError, isA<PlatformException>());
-  expect((unregisteredError! as PlatformException).code, 'PROVIDER_ERROR');
+  expect(unregisteredError, isNotNull);
 
   // 3. 注册：坏目录失败且可重试；好目录成功；同目录幂等；换目录被拒。
-  final CudaRegistration bad = await factory.registerCudaRuntime(
-    '$rtDir\\__missing__',
-  );
+  final CudaRegistration bad = CudaPluginEp.register('$rtDir\\__missing__');
   _log('register(bad dir): $bad');
   expect(bad.ok, isFalse);
   final String gpuBefore = await _gpuSnapshot();
   final Stopwatch regWatch = Stopwatch()..start();
-  final CudaRegistration reg = await factory.registerCudaRuntime(rtDir);
+  final CudaRegistration reg = CudaPluginEp.register(rtDir);
   _log('register: $reg in ${regWatch.elapsedMilliseconds}ms');
   expect(reg.ok, isTrue, reason: reg.error);
   expect(reg.deviceCount, greaterThan(0));
-  final CudaRegistration again = await factory.registerCudaRuntime('$rtDir\\');
+  final CudaRegistration again = CudaPluginEp.register('$rtDir\\');
   _log('register(again): $again');
   expect(again.ok, isTrue);
-  final CudaRegistration other = await factory.registerCudaRuntime(
-    'C:\\Windows',
-  );
+  final CudaRegistration other = CudaPluginEp.register('C:\\Windows');
   _log('register(other dir): $other');
   expect(other.ok, isFalse);
 
@@ -192,39 +188,39 @@ Future<void> _runCuda(
 }
 
 Future<void> _runDml(
-  OrtOnnxSessionFactory factory,
+  FfiOnnxSessionFactory factory,
   String core,
   String model,
   _Batch batch,
   Int64List? ref,
 ) async {
   // 1. 选 core 之前：ORT 尚未绑定（probe / info 都不绑定）。
-  final OrtRuntimeInfo before = await factory.runtimeInfo();
+  final OrtRuntimeInfo before = OrtRuntime.runtimeInfo();
   _log('runtime before select: $before');
   expect(before.loaded, isFalse);
 
-  final OrtRuntimeSelection missing = await selectOrtRuntime(
+  final OrtCoreSelection missing = OrtRuntime.selectCore(
     '$core.__missing__.dll',
   );
   _log('select(missing): $missing');
   expect(missing.ok, isFalse);
-  final OrtRuntimeSelection selection = await selectOrtRuntime(core);
+  final OrtCoreSelection selection = OrtRuntime.selectCore(core);
   _log('select: $selection');
   expect(selection.ok, isTrue, reason: selection.error);
 
   // 2. 首次真正用 ORT：绑定的必须是选中的 DirectML core。
   final Set<OnnxExecutionProvider> providers = await factory
       .availableAcceleratedProviders();
-  final OrtRuntimeInfo info = await factory.runtimeInfo();
+  final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
   _log('runtime: $info; providers: $providers');
   expect(info.loaded, isTrue);
   expect(info.version, startsWith('1.24.'));
   expect(providers, contains(OnnxExecutionProvider.directml));
 
   // 绑定后换 core 被拒，同一路径仍 ok。
-  final OrtRuntimeSelection same = await selectOrtRuntime(core);
+  final OrtCoreSelection same = OrtRuntime.selectCore(core);
   expect(same.ok, isTrue, reason: same.error);
-  final OrtRuntimeSelection other = await selectOrtRuntime(
+  final OrtCoreSelection other = OrtRuntime.selectCore(
     'C:\\Windows\\System32\\onnxruntime.dll',
   );
   _log('select(other after bind): $other');
@@ -275,7 +271,7 @@ void main() {
       return;
     }
     await tester.runAsync(() async {
-      final OrtOnnxSessionFactory factory = OrtOnnxSessionFactory();
+      final FfiOnnxSessionFactory factory = FfiOnnxSessionFactory();
       final _Batch batch = _readBatch(batchPath);
       final Int64List? ref = refPath.isEmpty
           ? null

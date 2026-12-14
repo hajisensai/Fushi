@@ -11,6 +11,7 @@ import 'package:fushi/src/media/manga/discovery/manga_source_display_name.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 
@@ -103,15 +104,16 @@ Future<MangaDiscoverySourcePage> _loadMihonPopular(
   MihonSourceImageLoadQueue imageQueue,
   int pageNumber,
 ) async {
-  final MihonSourceContext sourceContext = await manager.contextForSource(row);
-  final MihonMangaPage page = await manager.runtime.getPopular(
-    sourceContext.extension,
-    sourceContext.source,
-    page: pageNumber,
-    preferences: sourceContext.preferences,
+  // 与源浏览页同一个取数会话（热门列表）。
+  final MihonSourceSession session = MihonSourceSession.forRow(manager, row);
+  await session.prepare();
+  final MihonSourceContext sourceContext = session.context;
+  final OnlineBrowsePageResult<MihonCatalogueEntry> page = await session.fetch(
+    const OnlineBrowseQuery.listing(MihonSourceSession.popularListing),
+    pageNumber,
   );
   final List<MangaDiscoverySourceItem> items = <MangaDiscoverySourceItem>[
-    for (final MihonManga manga in page.items)
+    for (final MihonManga manga in page.items.whereType<MihonManga>())
       MangaDiscoverySourceItem(
         title: manga.title,
         buildCover: (BuildContext context) => MihonSourceImage(

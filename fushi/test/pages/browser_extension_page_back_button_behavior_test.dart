@@ -5,8 +5,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/browser_extension_page.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1748 行为测试：源码守卫只钉住 `leading: Navigator.of(context).canPop()`
 /// 这个字面量存在，钉不住**运行时真的渲染出返回键**。用户在 12067 版本（已含
@@ -14,7 +16,22 @@ import '../helpers/test_platform_services.dart';
 /// 说明必须黑盒 pump 真页面断言箭头。
 /// 页面只读这几项状态；未初始化的 `prefsRepo` 会 NPE，逐项覆盖成常量。
 class _FakeAppModel extends AppModel {
-  _FakeAppModel() : super(testPlatformServices());
+  _FakeAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _FakeAppModelPrefs
+            ? prefsRepo
+            : _FakeAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _FakeAppModelPrefs extends PreferencesRepository {
+  _FakeAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get fushiApiServerEnabled => false;

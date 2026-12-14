@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/web_adblock/web_content_rule_list.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/pubspec_lock.dart';
@@ -75,7 +76,7 @@ void main() {
         final String helper = read(
           '$classes/InAppWebView/FushiContentRuleLists.swift',
         );
-        expect(helper, contains('"$kContentRuleListChannelName"'));
+        expect(helper, contains('"${FushiChannels.contentRuleList.name}"'));
         expect(helper, contains('"$kContentRuleListIdentifierPrefix"'));
         expect(helper, contains('"$kContentRuleListReferencePrefix"'));
         expect(

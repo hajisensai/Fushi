@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
+import 'package:fushi_engine/sync/remote_json.dart';
 
 /// 作品自然键：合集级 `(name, collectionType)` 或单条目 `bookUid`。跨端唯一，不依赖
 /// 自增 id（与 `CollectionManifestEntry` / `RemoteVideoInfo.id` 同域）。
@@ -106,6 +107,7 @@ class VideoMetadataWorkEntry {
     'work': encodeVideoMetadataWork(work),
   };
 
+  @remoteJsonParser
   static VideoMetadataWorkEntry fromJson(Object? json) {
     if (json is! Map) throw const FormatException('entry must be an object');
     final Object? work = json['work'];
@@ -139,6 +141,7 @@ class VideoMetadataCandidateEntry {
     'work': encodeVideoMetadataWork(work),
   };
 
+  @remoteJsonParser
   static VideoMetadataCandidateEntry fromJson(Object? json) {
     if (json is! Map) {
       throw const FormatException('candidate must be an object');
@@ -208,6 +211,7 @@ class VideoMetadataWriteResult {
             ],
         };
 
+  @remoteJsonParser
   static VideoMetadataWriteResult fromJson(Object? json) {
     if (json is! Map) throw const FormatException('result must be an object');
     if (json['ok'] == true) {
@@ -257,6 +261,7 @@ class VideoMetadataEpisodeGroupListing {
     'current': current,
   };
 
+  @remoteJsonParser
   static VideoMetadataEpisodeGroupListing fromJson(Object? raw) {
     if (raw is! Map) throw const FormatException('episode group listing');
     final Object? groups = raw['groups'];

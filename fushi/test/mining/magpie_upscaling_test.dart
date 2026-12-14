@@ -12,13 +12,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-
-import '../helpers/source_guard.dart';
 import 'package:fushi/src/mining/magpie_upscaling.dart';
 import 'package:fushi/src/mining/magpie_upscaling_service.dart';
 import 'package:fushi/src/mining/magpie_upscaling_text.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/source_guard.dart';
 
 /// 一份「Magpie 已经跑过一次、配置完整」的最小 config。
 Map<String, dynamic> baseConfig({

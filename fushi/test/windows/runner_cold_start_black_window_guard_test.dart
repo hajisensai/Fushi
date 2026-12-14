@@ -240,7 +240,9 @@ void main() {
       expect(body, contains('DWMWA_CLOAK'));
       expect(body, contains('ShowWindow(window_handle_, SW_SHOW)'));
       expect(cpp, contains('message == ::fushi::ForceStartupRevealMessage()'));
-      final int channel = flutterWindowCpp.indexOf('"showStartupWindow"');
+      final int channel = flutterWindowCpp.indexOf(
+        'void FlutterWindow::WindowShowStartupWindow(',
+      );
       expect(channel, isNonNegative);
       final String handler = flutterWindowCpp.substring(
         channel,
@@ -257,7 +259,10 @@ void main() {
 
     test('Dart reveals through the runner in one round trip and falls back '
         'to window_manager', () {
-      expect(channelDart, contains('!Platform.isMacOS && !Platform.isWindows'));
+      expect(
+        channelDart,
+        contains('FushiWindowMethods.showStartupWindow.isSupported'),
+      );
       final int start = mainDart.indexOf('Future<void> _revealStartupWindow()');
       final int end = mainDart.indexOf(
         'Future<void> _revealStartupWindowFallback()',

@@ -20,6 +20,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
 import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 书籍合集详情页（[MediaCollectionGridDetailPage]）网格拖排 + 长按/右键上下文菜单
 /// 真穿库验证：
@@ -35,8 +36,29 @@ void main() {
     return db;
   }
 
-  Future<({FushiDatabase db, MediaCollectionRow col})> seed() async {
+  /// [localBooks]：成员书在本机（`epub_books` 行，成员键 = bookKey）。不在本机的
+  /// 成员 = 只在其它设备上，删除确认会改走另一套文案（BUG-5889）。
+  Future<({FushiDatabase db, MediaCollectionRow col})> seed({
+    bool localBooks = false,
+  }) async {
     final FushiDatabase db = await openDb();
+    if (localBooks) {
+      for (final String k in <String>['k1', 'k2', 'k3']) {
+        await db
+            .into(db.epubBooks)
+            .insert(
+              EpubBooksCompanion.insert(
+                bookKey: k,
+                title: k,
+                epubPath: '/tmp/$k.epub',
+                extractDir: StoredPath.external('/tmp/$k'),
+                chapterCount: 1,
+                chaptersJson: '[]',
+                importedAt: 1000,
+              ),
+            );
+      }
+    }
     final int cid = await db.createMediaCollection('C');
     await db.addToCollection(cid, MediaKind.epub, 'k1');
     await db.addToCollection(cid, MediaKind.epub, 'k2');
@@ -69,14 +91,16 @@ void main() {
     FushiDatabase db, {
     void Function(String mediaType, String entryKey)? onOpenMember,
   }) => TranslationProvider(
-    child: MaterialApp(
-      theme: gridShellTheme(),
-      home: MediaCollectionGridDetailPage(
-        database: db,
-        collection: col,
-        memberCardBuilder: cardBuilder,
-        onOpenMember: onOpenMember,
-        onChanged: () {},
+    child: withShortcutScope(
+      MaterialApp(
+        theme: gridShellTheme(),
+        home: MediaCollectionGridDetailPage(
+          database: db,
+          collection: col,
+          memberCardBuilder: cardBuilder,
+          onOpenMember: onOpenMember,
+          onChanged: () {},
+        ),
       ),
     ),
   );
@@ -187,21 +211,23 @@ void main() {
     addTearDown(refresh.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: gridShellTheme(),
-          home: MediaCollectionGridDetailPage(
-            database: s.db,
-            collection: s.col,
-            memberCardBuilder: cardBuilder,
-            onOpenMember: (String mediaType, String entryKey) {},
-            onChanged: () {},
-            memberInfoOf: (String mediaType, String entryKey) =>
-                CollectionMemberInfo(
-                  title: 'T-$entryKey',
-                  progress: progress[entryKey],
-                  completed: done.contains(entryKey),
-                ),
-            memberInfoRefresh: refresh,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: gridShellTheme(),
+            home: MediaCollectionGridDetailPage(
+              database: s.db,
+              collection: s.col,
+              memberCardBuilder: cardBuilder,
+              onOpenMember: (String mediaType, String entryKey) {},
+              onChanged: () {},
+              memberInfoOf: (String mediaType, String entryKey) =>
+                  CollectionMemberInfo(
+                    title: 'T-$entryKey',
+                    progress: progress[entryKey],
+                    finished: done.contains(entryKey),
+                  ),
+              memberInfoRefresh: refresh,
+            ),
           ),
         ),
       ),
@@ -290,13 +316,15 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: gridShellTheme(),
-          home: MediaCollectionGridDetailPage(
-            database: db,
-            collection: col,
-            memberCardBuilder: filteredBuilder,
-            onChanged: () {},
+        child: withShortcutScope(
+          MaterialApp(
+            theme: gridShellTheme(),
+            home: MediaCollectionGridDetailPage(
+              database: db,
+              collection: col,
+              memberCardBuilder: filteredBuilder,
+              onChanged: () {},
+            ),
           ),
         ),
       ),
@@ -365,13 +393,15 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: gridShellTheme(),
-          home: MediaCollectionGridDetailPage(
-            database: s.db,
-            collection: s.col,
-            memberCardBuilder: capturingBuilder,
-            onChanged: () {},
+        child: withShortcutScope(
+          MaterialApp(
+            theme: gridShellTheme(),
+            home: MediaCollectionGridDetailPage(
+              database: s.db,
+              collection: s.col,
+              memberCardBuilder: capturingBuilder,
+              onChanged: () {},
+            ),
           ),
         ),
       ),
@@ -404,14 +434,16 @@ void main() {
     )?
     onDeleteMembersMedia,
   }) => TranslationProvider(
-    child: MaterialApp(
-      theme: gridShellTheme(),
-      home: MediaCollectionGridDetailPage(
-        database: db,
-        collection: col,
-        memberCardBuilder: cardBuilder,
-        onChanged: () {},
-        onDeleteMembersMedia: onDeleteMembersMedia,
+    child: withShortcutScope(
+      MaterialApp(
+        theme: gridShellTheme(),
+        home: MediaCollectionGridDetailPage(
+          database: db,
+          collection: col,
+          memberCardBuilder: cardBuilder,
+          onChanged: () {},
+          onDeleteMembersMedia: onDeleteMembersMedia,
+        ),
       ),
     ),
   );
@@ -443,7 +475,9 @@ void main() {
 
   testWidgets('删除合集：复选框默认不勾 → 回调不触发，只解散容器', (WidgetTester tester) async {
     useDesktopView(tester);
-    final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();
+    final ({FushiDatabase db, MediaCollectionRow col}) s = await seed(
+      localBooks: true,
+    );
     final List<MediaCollectionItemRow> passed = <MediaCollectionItemRow>[];
     await tester.pumpWidget(
       wrapPageWithDelete(
@@ -473,9 +507,46 @@ void main() {
     expect(await s.db.getMediaCollectionById(s.col.id), isNull);
   });
 
-  testWidgets('删除合集：勾选「同时删除其中的书」→ 回调收到全部成员再解散容器', (WidgetTester tester) async {
+  // BUG-5889：与库页合集菜单同一判据 / 文案（collection_remote_only.dart）。
+  testWidgets('删除合集：成员全不在本机 → 写明会同步删除其它设备上的合集，无连带删勾选', (
+    WidgetTester tester,
+  ) async {
     useDesktopView(tester);
     final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();
+    final List<MediaCollectionItemRow> passed = <MediaCollectionItemRow>[];
+    await tester.pumpWidget(
+      wrapPageWithDelete(
+        s.col,
+        s.db,
+        onDeleteMembersMedia:
+            (
+              List<MediaCollectionItemRow> members,
+              bool deleteLocalFiles,
+              bool deleteStatistics,
+            ) async => passed.addAll(members),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip(t.delete_collection));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(t.delete_collection_remote_only_warning),
+      findsOneWidget,
+    );
+    expect(find.text(t.delete_collection_also_books), findsNothing);
+
+    await tester.tap(find.text(t.delete_collection).last);
+    await tester.pumpAndSettle();
+    expect(passed, isEmpty);
+    expect(await s.db.getMediaCollectionById(s.col.id), isNull);
+  });
+
+  testWidgets('删除合集：勾选「同时删除其中的书」→ 回调收到全部成员再解散容器', (WidgetTester tester) async {
+    useDesktopView(tester);
+    final ({FushiDatabase db, MediaCollectionRow col}) s = await seed(
+      localBooks: true,
+    );
     final List<String> passed = <String>[];
     await tester.pumpWidget(
       wrapPageWithDelete(
@@ -592,25 +663,27 @@ void main() {
       VoidCallback? entry;
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
-            theme: gridShellTheme(),
-            home: MediaCollectionGridDetailPage(
-              database: s.db,
-              collection: s.col,
-              memberCardBuilder: cardBuilder,
-              onShowMemberMenu:
-                  (
-                    String mediaType,
-                    String entryKey, {
-                    required VoidCallback onRemoveFromCollection,
-                  }) async {
-                    // 调用方（库页）用自己的 context 弹菜单：同步派发期间读到的
-                    // 必须是合集页的入口。
-                    entry = libraryReorderEntryOf(
-                      tester.element(find.byType(MaterialApp)),
-                    );
-                  },
-              onChanged: () {},
+          child: withShortcutScope(
+            MaterialApp(
+              theme: gridShellTheme(),
+              home: MediaCollectionGridDetailPage(
+                database: s.db,
+                collection: s.col,
+                memberCardBuilder: cardBuilder,
+                onShowMemberMenu:
+                    (
+                      String mediaType,
+                      String entryKey, {
+                      required VoidCallback onRemoveFromCollection,
+                    }) async {
+                      // 调用方（库页）用自己的 context 弹菜单：同步派发期间读到的
+                      // 必须是合集页的入口。
+                      entry = libraryReorderEntryOf(
+                        tester.element(find.byType(MaterialApp)),
+                      );
+                    },
+                onChanged: () {},
+              ),
             ),
           ),
         ),
@@ -646,12 +719,12 @@ void main() {
         switch (entryKey) {
           'k1' => const CollectionMemberInfo(
             title: 'T-k1',
-            completed: true,
+            finished: true,
             lastReadAt: 100,
           ),
           'k2' => const CollectionMemberInfo(
             title: 'T-k2',
-            completed: true,
+            finished: true,
             lastReadAt: 200,
           ),
           _ => null,
@@ -662,22 +735,24 @@ void main() {
       List<String>? opened,
       List<String>? menus,
     }) => TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: MediaCollectionGridDetailPage(
-          database: s.db,
-          collection: s.col,
-          memberCardBuilder: cardBuilder,
-          onOpenMember: (String mediaType, String entryKey) =>
-              opened?.add(entryKey),
-          onShowMemberMenu:
-              (
-                String mediaType,
-                String entryKey, {
-                required VoidCallback onRemoveFromCollection,
-              }) async => menus?.add(entryKey),
-          onChanged: () {},
-          memberInfoOf: seriesInfo,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: MediaCollectionGridDetailPage(
+            database: s.db,
+            collection: s.col,
+            memberCardBuilder: cardBuilder,
+            onOpenMember: (String mediaType, String entryKey) =>
+                opened?.add(entryKey),
+            onShowMemberMenu:
+                (
+                  String mediaType,
+                  String entryKey, {
+                  required VoidCallback onRemoveFromCollection,
+                }) async => menus?.add(entryKey),
+            onChanged: () {},
+            memberInfoOf: seriesInfo,
+          ),
         ),
       ),
     );
@@ -791,20 +866,22 @@ void main() {
       final ({FushiDatabase db, MediaCollectionRow col}) s = await seedSeries();
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
-            theme: gridShellTheme(),
-            home: MediaCollectionGridDetailPage(
-              database: s.db,
-              collection: s.col,
-              memberCardBuilder: cardBuilder,
-              onOpenMember: (_, __) {},
-              onShowMemberMenu:
-                  (
-                    String mediaType,
-                    String entryKey, {
-                    required VoidCallback onRemoveFromCollection,
-                  }) async => anchors.add(activeContextMenuAnchor),
-              onChanged: () {},
+          child: withShortcutScope(
+            MaterialApp(
+              theme: gridShellTheme(),
+              home: MediaCollectionGridDetailPage(
+                database: s.db,
+                collection: s.col,
+                memberCardBuilder: cardBuilder,
+                onOpenMember: (_, __) {},
+                onShowMemberMenu:
+                    (
+                      String mediaType,
+                      String entryKey, {
+                      required VoidCallback onRemoveFromCollection,
+                    }) async => anchors.add(activeContextMenuAnchor),
+                onChanged: () {},
+              ),
             ),
           ),
         ),
@@ -854,22 +931,77 @@ void main() {
     });
   });
 
+  testWidgets('调用方判读完（finished=true，进度未满）在 hero 统计与列表态同判为已读完', (
+    WidgetTester tester,
+  ) async {
+    useDesktopView(tester);
+    final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();
+    CollectionMemberInfo? infoOf(String mediaType, String entryKey) =>
+        switch (entryKey) {
+          'k1' => const CollectionMemberInfo(title: 'T-k1', finished: true),
+          'k2' => const CollectionMemberInfo(
+            title: 'T-k2',
+            progress: 0.99,
+            finished: true,
+          ),
+          'k3' => const CollectionMemberInfo(title: 'T-k3', progress: 0.4),
+          _ => null,
+        };
+
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          theme: gridShellTheme(),
+          home: MediaCollectionGridDetailPage(
+            database: s.db,
+            collection: s.col,
+            memberCardBuilder: cardBuilder,
+            onOpenMember: (_, __) {},
+            onChanged: () {},
+            memberInfoOf: infoOf,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(
+        t.collection_detail_finished_count(done: 2, total: 3),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('collection_detail_view_list')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text(t.shelf_filter_read_status_finished), findsNWidgets(2));
+    expect(
+      find.text('${t.shelf_filter_read_status_reading} · 40%'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('重设计外壳：裸图标页头 + 合集头部，拼贴布局下成员排库墙同款色块', (WidgetTester tester) async {
     useDesktopView(tester);
     final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();
     final List<String> opened = <String>[];
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          // 默认库页布局 2026-11-15 起是封面网格：本例守拼贴，显式钉住。
-          theme: shellLayoutTheme(ShellContentLayout.collage),
-          home: MediaCollectionGridDetailPage(
-            database: s.db,
-            collection: s.col,
-            memberCardBuilder: cardBuilder,
-            onOpenMember: (String mediaType, String entryKey) =>
-                opened.add(entryKey),
-            onChanged: () {},
+        child: withShortcutScope(
+          MaterialApp(
+            // 默认库页布局 2026-11-15 起是封面网格：本例守拼贴，显式钉住。
+            theme: shellLayoutTheme(ShellContentLayout.collage),
+            home: MediaCollectionGridDetailPage(
+              database: s.db,
+              collection: s.col,
+              memberCardBuilder: cardBuilder,
+              onOpenMember: (String mediaType, String entryKey) =>
+                  opened.add(entryKey),
+              onChanged: () {},
+            ),
           ),
         ),
       ),

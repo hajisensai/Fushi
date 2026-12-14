@@ -97,7 +97,7 @@ void main() {
     expect(resolveReaderBookCoverFilePath(), isNull);
   });
 
-  // 制卡 / 播放条 / 快捷设置 / TTS 通知 / 伴屏都得走 `_bookCoverFilePath`；直接调
+  // 制卡 / 播放条 / 快捷设置 / TTS 通知 / 伴屏都得走开书会话的 `coverFilePath`；直接调
   // EPUB-only 的 resolveCoverFilePath 就是本 bug 的原样回归。歌词插图那一处只拿 OPF
   // 封面去重插图（不是展示封面），保留。
   test('阅读器的封面消费点不绕过共享入口直读 EPUB 封面', () {
@@ -120,6 +120,6 @@ void main() {
     final String mining = File(
       p.join(dir, 'mining.part.dart'),
     ).readAsStringSync();
-    expect(mining, contains(': _bookCoverFilePath;'));
+    expect(mining, contains(': _session.coverFilePath;'));
   });
 }

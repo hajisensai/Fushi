@@ -272,7 +272,10 @@ const progressWindow = {};
 compileScript(['window'], progressSource, 'paged_first_visible_scan_axis_behavior_test-3.js')(progressWindow);
 const progressReader = {
   calculateProgress: () => 0.9,
-  paginationMetrics: { totalChars: 100 },
+  // 章级总数是宿主契约 chapterCharTotal（分页 mode 由分页度量回答）。
+  chapterCharTotal: () => 100,
+  // 宿主契约：没有几何持锚（-1）。
+  heldReadingAnchorCharOffset: () => -1,
   getFirstVisibleCharOffset: () => 0,
   getLastVisibleCharOffset: () => -1,
   isAtEnd: () => true,

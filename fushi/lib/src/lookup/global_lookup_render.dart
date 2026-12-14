@@ -20,6 +20,7 @@ import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/lookup/global_lookup_layout.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
+import 'package:fushi/src/lookup/source_lookup_strip.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 
 // TODO-867 P3c — buildOverlayRenderScript (the single-frame TOP-LEVEL direct
@@ -79,6 +80,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   GlobalLookupEntriesStore? entriesStore,
   bool advancedMiningHandoff = false,
   bool preMineSentenceEdit = false,
+  SourceLookupStrip? sourceStrip,
 }) {
   final PopupStaticSettingsJs staticSettings = buildPopupStaticSettingsJs(
     appModel: appModel,
@@ -124,22 +126,33 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   //
   // 反馈 uEnwXmBIR0 — `window.__fushiPreMineSentenceEdit`（「编辑例句后制卡」入口）同理
   // 按表面走这里：同一个宿主上的游戏内查词卡（galCard）借不了主窗弹编辑框，不给入口。
+  //
+  // 拍板 design-clipboard-overlay-whole — `window.__fushiSourceStrip`：整段文字查词的
+  // 根卡顶部源文本条（[SourceLookupStrip.toRenderMap]：逐字序列 + 高亮跨度）。每次都
+  // 写（没有条时写 null）：根卡 iframe realm 跨查词复用，上一次的条不能留到下一张卡。
+  // 它随这次根查词的结果一起定下，同一帧同一结果重渲时字节不变。
+  final String sourceStripJson = sourceStrip == null
+      ? 'null'
+      : jsonEncode(sourceStrip.toRenderMap());
   final String renderJs =
       '''
     $kPopupTopPullReleaseJs
     $kPopupTouchSideSwipeReleaseJs
     window.advancedMiningEnabled = $advancedMiningHandoff;
     window.__fushiPreMineSentenceEdit = $preMineSentenceEdit;
+    window.__fushiSourceStrip = $sourceStripJson;
     if (window.resetSentenceContextMirror) window.resetSentenceContextMirror();
     if (window.resetSelectedDictionaries) window.resetSelectedDictionaries();
     window.renderPopup && window.renderPopup();
 ''';
+  // 词典可见性的执行点（popup.js 不过滤）：见 [buildPopupEntriesJs]。
+  final DictionarySelection selection = appModel.lookupSelection;
   if (entriesStore == null) {
     return GlobalLookupFrameSettingsJs(
       staticHeadJs: staticSettings.head,
       staticTailJs: staticSettings.tail,
       staticRevision: staticSettings.revision,
-      entriesJs: buildPopupEntriesJs(result),
+      entriesJs: buildPopupEntriesJs(result, selection: selection),
       renderJs: renderJs,
     );
   }
@@ -148,7 +161,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   // 只有令牌变了它才会自行作废，不会把旧词条盖到新卡上。令牌按结果对象稳定，
   // 同一帧同一结果重渲时这段字节不变，宿主照旧跳过父卡重渲。
   final int token = entriesStore.tokenFor(result);
-  final String entriesJson = popupEntriesJsonOf(result);
+  final String entriesJson = result.popupJsonFor(selection);
   final String? url = entriesStore.register(token, entriesJson);
   final String tokenJs = '    window.__fushiRenderToken = $token;\n';
   if (url == null) {
@@ -156,7 +169,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
       staticHeadJs: staticSettings.head,
       staticTailJs: staticSettings.tail,
       staticRevision: staticSettings.revision,
-      entriesJs: '$tokenJs${buildPopupEntriesJs(result)}',
+      entriesJs: '$tokenJs${buildPopupEntriesJs(result, selection: selection)}',
       renderJs: renderJs,
     );
   }
@@ -286,10 +299,14 @@ class GlobalLookupFramePayload {
     required this.frame,
     required this.result,
     this.anchorRect,
+    this.sourceStrip,
   });
 
   final GlobalLookupFrame frame;
   final DictionarySearchResult result;
+
+  /// 这张卡顶部的源文本条（只有整段文字查词的根卡有，见 [SourceLookupStrip]）。
+  final SourceLookupStrip? sourceStrip;
 
   /// Screen-space CSS px anchor rect (selection / clicked word). Null when the
   /// caller has no anchor yet (placeholder cascade offset is used instead).
@@ -569,6 +586,7 @@ StackRenderScript buildStackRenderScript({
       entriesStore: entriesStore,
       advancedMiningHandoff: advancedMiningHandoff,
       preMineSentenceEdit: preMineSentenceEdit,
+      sourceStrip: p.sourceStrip,
     );
     final Map<String, Object?> map = p.frame.toRenderMap();
     map['theme'] = shellTheme;

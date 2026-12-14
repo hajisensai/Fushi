@@ -16,6 +16,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
+import 'package:fushi_engine/sync/remote_json.dart' show remoteJsonParser;
 
 /// 蓝光分段端点的路径尾（`/api/library/videos/<id>/bdclip.m2ts?token=&n=`）。
 const String kBlurayClipPathSuffix = 'bdclip.m2ts';
@@ -157,6 +158,7 @@ class BlurayRemoteTitle {
   };
 
   /// 任何一段解析不了就整体判 null：少一段的 EDL 时间轴是错的，比没有更糟。
+  @remoteJsonParser
   static BlurayRemoteTitle? fromJson(Object? json) {
     if (json is! Map) return null;
     final Object? rawClips = json['clips'];

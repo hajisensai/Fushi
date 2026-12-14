@@ -4,15 +4,22 @@ import 'package:fushi/src/sync/external_reader_import/hoshi_stat_segments.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 int _ms(int y, int m, int d, [int h = 0, int min = 0]) =>
     DateTime(y, m, d, h, min).millisecondsSinceEpoch;
 
-const ExternalReaderSegmentTarget _target = ExternalReaderSegmentTarget(
+/// 每次现取：历法随用例里改的 [_kCal]（导入目标带着该配置自己的历法）。
+ExternalReaderSegmentTarget get _target => ExternalReaderSegmentTarget(
   mediaKey: 'book-key',
   title: 'Book',
   format: 'epub',
   profileId: 7,
   profileName: 'Main',
+  calendar: _kCal,
 );
 
 TtuStatistics _day(
@@ -33,7 +40,10 @@ TtuStatistics _day(
 );
 
 void main() {
-  tearDown(() => FushiDatabase.statDayResetHour = 0);
+  tearDown(
+    () =>
+        _kCal = StatCalendar(dayResetHour: 0, weekStartDay: _kCal.weekStartDay),
+  );
 
   group('splitReadingSpanByLocalHour', () {
     test('keeps a span inside one hour as a single piece', () {
@@ -122,7 +132,7 @@ void main() {
     );
 
     test('maps a session onto import segments with Fushi day keys', () {
-      FushiDatabase.statDayResetHour = 4;
+      _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
       final int start = _ms(2026, 9, 2, 2, 30); // 重置前的凌晨 → 昨日。
       final List<StudySegmentsCompanion> rows = studySegmentsForSession(
         session(
@@ -158,12 +168,13 @@ void main() {
       );
       final String a = studySegmentsForSession(s, _target).single.uid.value;
       final String b = studySegmentsForSession(s, _target).single.uid.value;
-      const ExternalReaderSegmentTarget other = ExternalReaderSegmentTarget(
+      final ExternalReaderSegmentTarget other = ExternalReaderSegmentTarget(
         mediaKey: 'book-key',
         title: 'Book',
         format: 'epub',
         profileId: 8,
         profileName: 'Other',
+        calendar: _kCal,
       );
       final String c = studySegmentsForSession(s, other).single.uid.value;
       expect(a, b);
@@ -251,7 +262,7 @@ void main() {
     test(
       'falls back to the stat day reset hour when the anchor is off-day',
       () {
-        FushiDatabase.statDayResetHour = 5;
+        _kCal = StatCalendar(dayResetHour: 5, weekStartDay: _kCal.weekStartDay);
         final List<StudySegmentsCompanion> rows = studySegmentsForDailyRecord(
           _day(
             '2026-09-01',
@@ -312,12 +323,13 @@ void main() {
         seconds: 60,
         modified: 1,
       );
-      const ExternalReaderSegmentTarget suffixed = ExternalReaderSegmentTarget(
+      final ExternalReaderSegmentTarget suffixed = ExternalReaderSegmentTarget(
         mediaKey: 'Book (2)',
         title: 'Book (2)',
         format: 'epub',
         profileId: 7,
         profileName: 'Main',
+        calendar: _kCal,
       );
       final String a = studySegmentsForDailyRecord(
         day,

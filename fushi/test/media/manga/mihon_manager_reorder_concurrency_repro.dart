@@ -76,7 +76,7 @@ void main() {
 
 class _UnusedRuntime extends Fake implements MihonRuntime {}
 
-class _GatedDatabase extends FushiDatabase {
+final class _GatedDatabase extends FushiDatabase {
   _GatedDatabase() : super.forTesting(NativeDatabase.memory());
 
   final Completer<void> firstWriteEntered = Completer<void>();

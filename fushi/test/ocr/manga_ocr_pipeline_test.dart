@@ -57,17 +57,17 @@ class FakeRecognizer implements OcrRecognizer {
 }
 
 class MemoryCache implements OcrPageCache {
+  /// 键形如 `b/<页号>`（一卷一个缓存实例；前缀只为断言可读）。
   final Map<String, OcrPageResult> store = <String, OcrPageResult>{};
   final List<int> writes = <int>[];
 
   @override
-  Future<OcrPageResult?> read(String bookId, int pageIndex) async =>
-      store['$bookId/$pageIndex'];
+  Future<OcrPageResult?> read(int pageIndex) async => store['b/$pageIndex'];
 
   @override
-  Future<void> write(String bookId, OcrPageResult result) async {
-    writes.add(result.pageIndex);
-    store['$bookId/${result.pageIndex}'] = result;
+  Future<void> write(int pageIndex, OcrPageResult result) async {
+    writes.add(pageIndex);
+    store['b/$pageIndex'] = result;
   }
 }
 
@@ -437,19 +437,14 @@ void main() {
             for (int i = 0; i < fillers.length; i++) fillers[i]: 'extra$i',
           });
       final MemoryCache cache = MemoryCache();
-      final List<OcrPageResult> results =
-          await MangaOcrPipeline(
-            detector: _FixedDetector(<DetectedTextRegion>[
-              for (final OcrRect box in order.reversed)
-                _region(box, identical(box, parent) ? 0.9 : 0.8),
-            ]),
-            recognizer: recognizer,
-            cache: cache,
-          ).processBook(
-            bookId: 'nested',
-            pageCount: 1,
-            loadPage: (int _) async => pageImage(0),
-          );
+      final List<OcrPageResult> results = await MangaOcrPipeline(
+        detector: _FixedDetector(<DetectedTextRegion>[
+          for (final OcrRect box in order.reversed)
+            _region(box, identical(box, parent) ? 0.9 : 0.8),
+        ]),
+        recognizer: recognizer,
+        cache: cache,
+      ).processBook(pageCount: 1, loadPage: (int _) async => pageImage(0));
       expect(recognizer.calls, isEmpty);
       expect(recognizer.batches.map((List<OcrRect> b) => b.length), [8, 1]);
       expect(recognizer.batches.expand((List<OcrRect> b) => b), order);
@@ -461,7 +456,7 @@ void main() {
         'TITLEBODY',
         for (int i = 0; i < 7; i++) 'extra$i',
       ]);
-      expect(cache.store['nested/0'], same(results.single));
+      expect(cache.store['b/0'], same(results.single));
     });
   });
 
@@ -500,7 +495,6 @@ void main() {
             detector: _FixedDetector(_columns(19)),
             recognizer: recognizer,
           ).processBook(
-            bookId: 'batch',
             pageCount: 2,
             loadPage: (int index) async => pageImage(index),
           );
@@ -552,7 +546,6 @@ void main() {
             recognizer: recognizer,
             cache: cache,
           ).processBook(
-            bookId: 'bad',
             pageCount: 1,
             loadPage: (int index) async => pageImage(index),
           ),
@@ -573,7 +566,6 @@ void main() {
           recognizer: recognizer,
           cache: cache,
         ).processBook(
-          bookId: 'cancel',
           pageCount: 1,
           loadPage: (int index) async => pageImage(index),
           cancelToken: token,
@@ -617,7 +609,6 @@ void main() {
       );
       final List<List<int>> progress = <List<int>>[];
       final List<OcrPageResult> results = await pipeline.processBook(
-        bookId: 'book',
         pageCount: 3,
         loadPage: (int page) async => pageImage(page),
         onProgress: (int done, int total, int pageIndex) =>
@@ -659,7 +650,6 @@ void main() {
       final OcrCancelToken token = OcrCancelToken();
       await expectLater(
         pipeline.processBook(
-          bookId: 'book',
           pageCount: 5,
           loadPage: (int page) async => pageImage(page),
           cancelToken: token,
@@ -677,7 +667,6 @@ void main() {
       // 第二轮：页 0/1 命中缓存，检测器只跑 2..4。
       final List<List<int>> progress = <List<int>>[];
       final List<OcrPageResult> results = await pipeline.processBook(
-        bookId: 'book',
         pageCount: 5,
         loadPage: (int page) async {
           expect(page, greaterThanOrEqualTo(2), reason: '缓存命中页不应再加载图像');
@@ -710,7 +699,6 @@ void main() {
       final List<int> loaded = <int>[];
       final List<List<int>> progress = <List<int>>[];
       final List<OcrPageResult> results = await pipeline.processBook(
-        bookId: 'book',
         pageCount: 5,
         startPage: 3,
         loadPage: (int page) async {
@@ -756,7 +744,7 @@ void main() {
       // 先只把第 0、3 页跑进缓存（模拟边看边识别留下的页）。
       for (final int page in <int>[0, 3]) {
         await cache.write(
-          'book',
+          page,
           await pipeline.processPage(pageIndex: page, image: pageImage(page)),
         );
       }
@@ -764,7 +752,6 @@ void main() {
 
       final List<int> progressPages = <int>[];
       await pipeline.processBook(
-        bookId: 'book',
         pageCount: 4,
         startPage: 2,
         loadPage: (int page) async => pageImage(page),
@@ -793,7 +780,6 @@ void main() {
         cache: cache,
       );
       final List<OcrPageResult> results = await pipeline.processBook(
-        bookId: 'book',
         pageCount: 1,
         loadPage: (int page) async => pageImage(page),
       );
@@ -840,7 +826,6 @@ void main() {
       );
       await expectLater(
         pipeline.processBook(
-          bookId: 'book',
           pageCount: 1,
           loadPage: (int page) async => pageImage(page),
           cancelToken: token,
@@ -921,7 +906,7 @@ void main() {
           ),
         ],
       );
-      await legacy.write('b', old);
+      await legacy.write(0, old);
       final _FixedDetector detector = _FixedDetector(
         const <DetectedTextRegion>[],
       );
@@ -932,7 +917,6 @@ void main() {
             recognizer: recognizer,
             cache: current,
           ).processBook(
-            bookId: 'b',
             pageCount: 1,
             loadPage: (int page) async => pageImage(page),
             legacyCaches: <OcrPageCache>[legacy],
@@ -951,7 +935,7 @@ void main() {
     test('旧版缓存的页尺寸与当前页图不符：不补几何，整页重新识别', () async {
       final MemoryCache legacy = MemoryCache();
       await legacy.write(
-        'b',
+        0,
         const OcrPageResult(
           pageIndex: 0,
           imageWidth: 499,
@@ -964,7 +948,6 @@ void main() {
         detector: oneTallBlock,
         recognizer: recognizer,
       ).processBook(
-        bookId: 'b',
         pageCount: 1,
         loadPage: (int page) async => pageImage(page),
         legacyCaches: <OcrPageCache>[legacy],
@@ -1011,7 +994,7 @@ void main() {
       ) async {
         final MemoryCache legacy = MemoryCache();
         await legacy.write(
-          'b',
+          0,
           OcrPageResult(
             pageIndex: 0,
             imageWidth: 500,
@@ -1027,7 +1010,6 @@ void main() {
               detector: detector,
               recognizer: recognizer,
             ).processBook(
-              bookId: 'b',
               pageCount: 1,
               loadPage: (int page) async => pageImage(page),
               legacyCaches: <OcrPageCache>[legacy],

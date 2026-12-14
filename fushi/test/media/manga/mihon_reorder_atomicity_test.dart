@@ -100,7 +100,7 @@ void main() {
 
 class _UnusedRuntime extends Fake implements MihonRuntime {}
 
-class _FailingDatabase extends FushiDatabase {
+final class _FailingDatabase extends FushiDatabase {
   _FailingDatabase() : super.forTesting(NativeDatabase.memory());
 
   int writes = 0;

@@ -1,0 +1,964 @@
+// The wire format between the scheduler's clients (sched_client.dart) and
+// its daemon (sched_daemon.dart): JSON objects, one per line, over a
+// loopback TCP connection whose port and token are in
+// <state>/sched/endpoint.json (sched_launch.dart).
+//
+// Every message is an object with a type field `t`. The first line a client
+// sends is `hello`; the daemon answers `welcome` (the connection is a
+// session from then on) or `refuse` and closes. `hello` with purpose
+// `retire` and a higher generation than the daemon's asks it to retire
+// instead (that form never changes, so a newer client can always retire an
+// older daemon whatever else changed).
+//
+// Compatibility: [kSchedProtocol] names the wire format, [kSchedGeneration]
+// the behaviour. A daemon serves clients of its own protocol whose
+// generation is not newer than its own and not older than
+// [kSchedOldestClientGeneration]; a client that finds an older generation
+// retires that daemon and starts its own. Support for an older client's
+// form is dropped by raising that floor, never kept as a per-message
+// legacy branch. Any change to the
+// message set or to a message's fields MUST bump [kSchedGeneration] (and
+// [kSchedProtocol] when an older peer could no longer parse it):
+// test/tools/sched_protocol_test.dart pins a snapshot of [kSchedMessageFields]
+// per (protocol, generation) and fails when the fields change under the
+// same numbers.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/heavy_budget.dart' show HeavyKind;
+import 'sched_model.dart';
+import 'sched_work.dart';
+
+/// The wire format version.
+const int kSchedProtocol = 1;
+
+/// The behaviour version: bump it for any change of what the daemon does
+/// (a peer of the previous one would get it wrong, or the running daemon
+/// should be replaced). sched_launch.dart schedBehaviourHash +
+/// sched_generation.json make a behaviour change without a bump fail
+/// test/tools/sched_protocol_test.dart.
+///
+/// 2: prefetch only to nodes the policy may give the job, remote slot locks
+/// recorded by the node (released when idle / at exit even when only a
+/// prefetch took them).
+///
+/// 3: runs outside every checkout for real: worker_slot.sh bundled next to
+/// the kernel and loaded at start (--resources), relative paths refused
+/// (wire fields, workers config, state dir).
+///
+/// 4: one judgment of a unit's way out (sched_policy.dart schedUnitOutlet)
+/// asked for every pending unit every round: never placeable -> handed back
+/// at once, stalled (unhealthy / cannot prepare / every slot busy elsewhere)
+/// -> handed back after kSchedStalledFor; a second unreachable / prepare
+/// failure of a unit on a node avoids that node.
+///
+/// 5: a connection whose write fails (peer reset) ends like a read error
+/// instead of raising an uncaught error.
+///
+/// 6: host executables (node, ffmpeg, python, headless Chrome) are node
+/// capabilities only by probe (sched_exes.dart: this machine at start,
+/// worker_slot.sh `exes` remotely), never by the workers config; tasks.jsonl
+/// journals `outcome` (sched_stats.dart SchedTaskOutcome: busy apart from
+/// infra), `nodeSlots`, and `queuedUs` from when the batch's units last
+/// entered the queue.
+///
+/// 7: `unplaceable.noNode` only when the config has no node for the unit at
+/// all (schedNoConfiguredNode); speculation and hold-back see a straggler
+/// far past its estimate as needing that long again (schedExpectedEndUs)
+/// and node speed is corrected by the batches running there
+/// (schedLiveSpeed); worktree-exclusive runs compare checkouts as
+/// SchedWorktree (one spelling: heavyWorktreeKey); this machine's capacity
+/// comes from one node view, foreign light lanes included, and a local slot
+/// is taken against what older tools hold at that moment; remote nodes are
+/// closed (every lock, held or being taken, let go) on reload and exit, and
+/// a kill that comes before a batch's process starts is kept.
+///
+/// 8: the process a local grant goes to holds its grant file
+/// (`granted.hold` / `runLocal.hold`, SchedGrantHold): a daemon that dies
+/// leaves its running grants visible to the next one as held, which counts
+/// them against slots and budget until their holders let go; grant files
+/// are scanned with the transition layer off too.
+///
+/// 9: a remote slot that answered busy is a node fact
+/// (SchedNode.busySlots, taken with no expected end), no longer a running
+/// task ending when the backoff does: hold-back, the earliest finish,
+/// speculation and the ETA wait only for this scheduler's own tasks; the
+/// busy backoff doubles for each busy answer in a row (up to 8x).
+///
+/// 10: only analyze / compile-check jobs get speculative copies
+/// (schedKindSpeculates), and a copy that came to no verdict (`localDone`
+/// `infra`) never stops the other; the memory-reservation clock starts at
+/// the first memory block and runs until a batch starts
+/// (schedBlockedSince); each daemon holds `grant-<tag>.alive` for its life,
+/// and an untaken grant of a live issuer counts as held (the issuer drops
+/// it when its task ends) -- no longer covered only by the transition
+/// layer; the prepare key comes from the snapshot's own worker_prepare.sh.
+///
+/// 11: a remote batch announced with `remoteStarted` that ends without a
+/// verdict (infrastructure failure, busy at run time, killed) is announced
+/// as `remoteLost`, so a client never waits for a batch that is over (a
+/// single job whose remote copy failed waited for it forever); a daemon
+/// takes its `.alive` lock under admission.lock, where the scan that
+/// deletes unheld `.alive` files runs.
+///
+/// 12: an analyze job is the analyzer as typed (`flutter analyze` or `dart
+/// analyze`) run from its package directory (fushi/ or packages/<name>/)
+/// over checkout-relative paths in any dist package (SchedAnalyzeWork
+/// tool / dir; worker_analyze.sh reads `<tool> <dir>` and then the paths on
+/// stdin). (A generation-11 client's analyze went out in its old form
+/// until generation 32.)
+///
+/// 13: remote nodes have a memory budget (defaultHeavyBudgetMb of the RAM
+/// their probe reports as `mem_total_mb`) and a remote task books its job's
+/// memory against it, as a local one does; before, remote tasks booked 0 MB
+/// and self-linux (16 GB, no swap, 2 slots) OOM-killed the analysis server
+/// of a full analyze that ran next to a test batch (exit 247).
+///
+/// 14: an analyze on another machine books by that machine's OS
+/// (schedAnalyzeBookMbOn), not the number its client measured here.
+///
+/// 15: remote workers report the peak memory of their work's process group
+/// and end it past DIST_MEM_CAP_MB; a remote batch books the p90 of what its
+/// kind measured on that node (else the kind's ceiling) instead of a table
+/// per OS; a prepare the machine itself refuses (untrusted mount point)
+/// leaves the node unhealthy for hours.
+///
+/// 16: a kind not yet measured on a remote node books its ceiling held to
+/// the node's budget (schedUnmeasuredBookMb), so a slot someone else holds
+/// no longer keeps every batch of it off the node.
+///
+/// 17: 16 withdrawn -- an unmeasured kind books its ceiling again (beside a
+/// slot someone else holds an analyze held to the budget is the OOM 13
+/// fixed); this number only retires a running 16.
+///
+/// 18: remote workers on trusted Linux / macOS admit each batch by the
+/// machine's available memory (DIST_MEM_NEED_MB / DIST_MEM_FLOOR_MB, a
+/// reservation per admitted batch); there a slot someone else holds no
+/// longer ends a node's idleness, and a refusal rests the node
+/// (SchedRemoteFailureKind.memory).
+///
+/// 19: the admission by memory counts only for a job whose snapshot's
+/// worker_proc.sh admits (SchedJob.workerAdmitsMemory, read from the
+/// snapshot): an older snapshot keeps the older rule beside a slot someone
+/// else holds. Worker scripts wait for their children through wp_wait.
+///
+/// 20: budgets are 3/4 of the RAM (was 5/8; a worker's `memBudgetShare`
+/// sets its own, DistWorkerConfig) and a node's budget is its
+/// limit: a job one batch of which books more there cannot run on it -- it
+/// is not queued for it nor counted in its ETA, and its queued line names
+/// the limit (schedWaits, the policy's own judgment, replaces the daemon's
+/// copy); the idle-node exception and the per-snapshot admission flag
+/// (SchedJob.workerAdmitsMemory, SchedNode.checksMemory) are gone, a remote
+/// batch's ceiling is the node's budget, and a red remote batch during
+/// which the kernel's OOM killer struck (worker_proc.sh WP_OOM_KILL) is a
+/// memory failure of the node, not a verdict.
+///
+/// 23 (21 and 22 went to unmerged branches): feasibility by what a job is measured to need (sched_model.dart
+/// schedBookMbOn): unmeasured, a job books the kind's ceiling held to the
+/// node's budget and may try the node alone, so only a measurement past the
+/// budget -- p95 + 10% of its peaks, or one batch ended at the node's
+/// ceiling -- keeps it off (generation 20 judged unmeasured analyzes and builds by
+/// the 16 GB ceiling and so could never place or measure them remotely);
+/// this machine likewise, a client saying whether its booking is a
+/// measurement (`bookMeasured` / `localBookMeasured`). Memory is measured
+/// and booked per memory key (kind + analyze scope, SchedJob.memKey;
+/// journal `memKey`, `overCapMb`), so the parts of a split analyze are not
+/// booked as the whole run. A remote work ended by a SIGKILL from outside
+/// its worker (worker_proc.sh WP_KILLED: OOM killer, jetsam) is a memory
+/// failure on every platform; the machine-wide OOM counter only for a red
+/// that is not the command's 1. One budget rule (schedBudgetFits) for the
+/// policy and the daemon's last local check.
+/// Also from 23: only the released scheduler (its generation and
+/// behaviour hash as origin/develop's sched_generation.json records) runs
+/// as the machine's shared daemon; any other checkout gets a private one
+/// (sched_launch.dart schedScope), so an unmerged branch never takes the
+/// shared daemon over and branches no longer race for generation numbers.
+/// Also from 23: a memory key not measured on a node books its prior there,
+/// the first enclosing key measured (schedMemKeyChain: a part of a split
+/// analyze, its package, the kind); measured keys book p95 + 10% like this
+/// machine (heavy_history heavyBookFromPeaks); a key ended at the kind's
+/// ceiling is held to the node's whole limit next time (schedRemoteCapMb).
+/// Also from 23: what remote nodes measured is the machine's, shared by
+/// every daemon on it (sched_peaks.dart: <heavyDir>/remote_peaks.jsonl), so
+/// a private daemon books by what the shared one learned; a batch ended at
+/// a node's ceiling holds its key there only when the key's batches are of
+/// one shape (schedMemKeyFixedShape: an analyze scope, a build -- not a
+/// test, whose key carries its batch shape, heavy_budget testMemScope); and
+/// `placeable` asks which other machines could run some works at all
+/// (sched_policy.dart schedRemoteCandidates), answered once every remote
+/// node has been probed (or [kSchedPlaceableProbeWait] passed): a whole-app
+/// analyze is split into parts only when one of them may leave this
+/// machine (heavy.dart _analyzeParts).
+///
+/// 24: the daemon reads develop's worker-files version and asks a shim
+/// worker whose owner allows it (AUTO_UPDATE=1) and that is behind to
+/// update its installed scripts (sched_worker_scripts.dart); --status
+/// shows each shim worker's version, whether it is behind and whether
+/// auto-update is on; only to a node it holds no slot of and runs nothing
+/// on, and develop is read only while some node is a shim worker.
+///
+/// 25: a prepare's errno 448 on a path under .dart_tool/fushi_patched is
+/// that snapshot's failure (a pre-BUG-5805 patched_pub.dart made junctions
+/// there), no longer a machine failure that takes the node out for hours.
+///
+/// 26: a trusted worker runs develop's worker files, installed by the
+/// daemon under their version (sched_remote_ssh.dart
+/// schedTrustedInstallScript), a shim worker its installed copies; never a
+/// snapshot's own. A node whose worker_prepare.sh lacks something
+/// (`prepare_missing`) or that has no worker files yet gets no work; a
+/// remote node's limit is held to its RAM less what it keeps free
+/// (schedRemoteLimitMb), so a batch its worker turns down for memory is a
+/// rest of the node, never a "cannot"; a suite no node can ever run ends
+/// at once (`DIST TEST VERDICT: NOT RUN`, exit 72), one no node was
+/// available for during kSchedStalledFor ends with exit 75 (`unplaceable`
+/// carries `stalled`). A trusted take pins its worker-files version in
+/// the slot's lock and an install keeps every pinned version; a machine
+/// whose steps cannot start (no perl) says so in its log and --status, and
+/// its remotes are not reported unreachable.
+///
+/// 27: a suite's placement reads `Platform.operatingSystem != 'x'` outside
+/// a test's gate like `!Platform.isX`: it pins to the platform compared
+/// with, as `==` does (dist_plan.dart scanSuiteRequirement).
+///
+/// 28: a daemon made with neither injected remotes nor loaded resources is
+/// refused when it is made again (#4821 had deferred it to the first
+/// remote use), and a relative state directory before anything is read
+/// under it; a Windows step's pipes copy through package:fushi_ffi_view's
+/// out-of-line views (sched_daemon.dart, step_processes_windows.dart).
+///
+/// 29: a remote slot is this machine's, not one scheduler's: its tenure,
+/// lock state, pushed and prepared commits live in
+/// <heavyDir>/remote-slots/ (sched_remote_claims.dart), and a scheduler
+/// claims the slot (an OS lock) only from a batch's take to its end, a
+/// prefetch only for its push. Another scheduler here uses the slot under
+/// the same lock the moment the claim is let go; a slot claimed by one is
+/// placed around (SchedNode.busySlots) without a backoff, and a claim lost
+/// to a race is `taken`, never `busy`. A lock found lost is taken again
+/// under the same tenure. 2026-12-04: the shared daemon met slots held by
+/// this machine's private daemons busy 471 times.
+///
+/// 30: an inherited-stdio step of a process without a console (a detached
+/// daemon) gets CREATE_NO_WINDOW instead of a visible console window, and
+/// the WMI-started daemon's own console window is hidden (SW_HIDE) rather
+/// than a focus-taking Windows Terminal window (step_processes_windows.dart,
+/// sched_launch.dart schedSpawnViaWmi).
+///
+/// 31: a remote slot's lock is taken with consent to hand it over between
+/// batches (worker_slot.sh `take ... handover`): another machine's
+/// scheduler gets it once nobody worked on the checkout for HOLDER_GRACE
+/// seconds, instead of being turned away busy until the owner's idle
+/// release or the 15-minute stale takeover. Every step is checked against
+/// the tenure (trusted: the owner check; shim: `as <tenure> <verb>`), and
+/// a batch that finds its lock gone never started (busy, no fault of its
+/// units). Leftovers that cannot be ended are `leftovers` (the slot rests).
+/// The slot records moved to <heavyDir>/remote-slots-2/ so daemons of
+/// generation 30 and older, which send plain shim steps, never share a
+/// tenure with them. (BUG-5831, 2026-12-04.)
+///
+/// 32: a client older than [kSchedOldestClientGeneration] is refused at
+/// hello, saying to merge develop, instead of being served through a legacy
+/// branch of the message it sends: the generation-11 analyze form
+/// (SchedAnalyzeWork.legacy, BUG-5737) is gone, and so is its
+/// `legacyAnalyzeFrom` field in tasks.jsonl. A slot file an older tool
+/// holds is journaled once per holder in <heavyDir>/sched-transition.jsonl
+/// (kSchedTransitionJournal): the transition layer's clean-up condition
+/// (BUG-5648) reads 7 days of it, which daemon.log does not keep.
+///
+/// 33: local batches run on the checkout's Flutter SDK entry
+/// (fushi/tool/flutter_sdk_store.dart, recorded in
+/// .dart_tool/fushi_flutter_root): the installed SDK is no longer patched in
+/// place, so an older daemon would build on an unpatched framework. A
+/// checkout that has the store but no entry yet is refused instead.
+///
+/// 34: the node probe also measures dbus-daemon / xdg-dbus-proxy
+/// (kDistHostExecutables in tool/test_flow/dist_plan.dart), and a suite that
+/// launches them asks for them, so an older daemon would place it on a node
+/// without them.
+///
+/// 35: a `Platform.isX` check that names every worker platform (windows,
+/// macos, linux) joined by `||` -- the same value on every node -- no longer
+/// pins its suite (dist_plan.dart `_platformInvariantChecks`, BUG-5917), so
+/// an older daemon would still hold such a suite for a macOS node.
+/// And a remote test batch's need (DIST_MEM_NEED_MB) is what batches of its
+/// size took on that node (sched_model.dart schedBatchMeasuredMb, sizes in
+/// <heavyDir>/remote_peaks_v2.jsonl), so an older daemon would still send a
+/// 2-suite batch at its key's fattest batches' 7680 MB.
+/// A node whose worker refused a batch for memory gets, at once, the most
+/// units whose need fits the room the worker reported, units only some
+/// nodes may run first (sched_daemon.dart _unitsThatFit, sched_policy.dart
+/// _cut, SchedJob.memShortUnits); it rests only when not one unit fits:
+/// an older daemon would rest it and offer the same fat batch until the
+/// Mac-only suites in it stalled out.
+///
+/// 36: a memory refusal rests the node only for the job whose batch was
+/// refused (sched_daemon.dart _Job.memShort, SchedJob.memShortWhy /
+/// memShortUnits), kept by the daemon that sent it instead of in the node's
+/// record every scheduler of this machine shares (BUG-5969): an older
+/// daemon would rest the node for every job of every scheduler after one
+/// job's fat batch was refused, and cut every job's batch to that job's fit.
+/// A unit kept off only by other work on healthy nodes (their slots held by
+/// other runs, or a memory refusal while other work held the memory) is
+/// congested, waited out for kSchedCongestedFor (60 min) instead of being
+/// handed back after kSchedStalledFor: an older daemon would end Mac-only
+/// suites NOT RUN after 10 minutes of other gates' batches on the Mac.
+///
+/// 37: a remote batch is judged by the exit line its worker script writes
+/// last on stdout (sched_worker_config.dart DistExitLine, distRemoteEnd;
+/// BUG-5974) under a nonce the daemon sends each step (`DIST_EXIT_NONCE`,
+/// a shim's `exit-line <nonce>` when its hello says `exit_line=yes`): only
+/// that exact line, as the last one, counts. With it, its code is the
+/// verdict (the work's own 255 is red); without it, ssh's 255 is a lost
+/// connection and a negative code a remote process ended abnormally (a
+/// signal), both infra -- for every ssh step, the control steps included.
+/// An older daemon took every 255 for a lost connection and passed a -1 on
+/// as the tests' exit code. Each batch's ssh runs with `-E <file> -o LogLevel=DEBUG1`; a batch
+/// that does not end clean keeps its ssh log, stdout and stderr under
+/// <heavyStateDir>/dist-batch-logs (sched_batch_logs.dart, bounded), named
+/// in daemon.log; a batch whose temp directory was gone at its end says so
+/// to the job (SchedRemoteResult.tmpGone, BUG-5973). A batch whose stdout
+/// is still open kSchedOutputDrain after its ssh exited is infra (cut on
+/// the way, BUG-5983), and a trusted worker's `"scratchDir"` goes to its
+/// batches as DIST_SCRATCH_DIR (BUG-5982).
+///
+/// 38: a node whose batches keep ending in infra failures (3 in a row from
+/// 2 jobs, any kind) is quarantined in the machine's record until a
+/// single-unit trial batch comes to a verdict (sched_remote_nodes.dart
+/// SchedRemoteNodeState.noteInfra, BUG-5975); the old machine failure is
+/// its immediate trigger. An older daemon ignores the quarantine and keeps
+/// sending a failing node whole batches (wight-win: 205 of 207 infra).
+/// This machine's dist_test batches book what batches of their memory key
+/// measured here, not the test ceiling (BUG-5976): an older daemon books
+/// 12 GB for each and leaves this machine's slots idle behind its budget.
+/// A remote step whose far end was not seen to end (ssh 255 without the
+/// exit line, a signal, a kill the far end did not confirm) leaves its slot
+/// unsettled on the machine's record (SchedRemoteSlotRecord.unsettled), and
+/// whichever scheduler here takes it next reclaims it -- ends what is left
+/// there -- before any batch (BUG-5980): an older daemon let the next batch
+/// start beside the last one under the same tenure.
+///
+/// 40 (two branches each took 39 with different behaviour; neither 39
+/// reached develop, so the union is 40): other machines take work only
+/// from the machine's shared daemon. A private daemon (`serve --private`) gives no job another machine
+/// (SchedDaemon.drivesRemotes); its checkout's clients hand every job that
+/// may go elsewhere to the shared daemon over the delegate wire
+/// ([kSchedDelegatePurpose]), which the shared daemon serves whatever the
+/// client's generation, so those jobs queue in the one fair order with
+/// everyone else's (decision infra-sched-private-daemon-fairness: a private
+/// daemon's full dist_test held a 12 GB slot of self-linux outside it). An
+/// older shared daemon refuses delegation (the client then keeps the job
+/// here); an older private daemon still drives other machines. And a
+/// trusted node's probe reports what its admission could grant with no
+/// fushi work there (`mem_idle_mb`, worker_proc.sh wp_mem_idle_mb): its
+/// room (sched_model.dart schedRemoteRoomMb), to which estimates, batch
+/// sizes and the node's budget are held (decision
+/// infra-sched-remote-limit-vs-admission: an unmeasured analyze asked
+/// self-mac for its 13056 MB limit against 11.5 GB available idle and was
+/// refused every time). An older daemon asks for the limit.
+///
+/// Also in 40: how a remote work ended is its exit line's alone
+/// (BUG-5993): the worker writes `over-cap=<cap>/<seen>` (its sampler ended it past its
+/// ceiling) and `oom-kill=<n>` into that line (sched_worker_config.dart
+/// DistExitStatus), a SIGKILL from outside is read from the code, and the
+/// stderr lines `over-cap` / `oom-kill` / `killed` are gone; a step sent a
+/// nonce whose work ran (ssh 0, or output on stdout) and brought no exit
+/// line is infra (DistRemoteNoExitLine). An older daemon read the sampler's
+/// end from a stderr line that self-mac's long batches lost, and took
+/// `flutter test`'s 0 after the sampler's TERM for a verdict: 100+ suites
+/// went down as red. Test units carry `memHeavy` (dist_plan.dart
+/// kDistMemHeavyTag): a batch holds no more of them than its ceiling
+/// (sched_model.dart schedMemHeavyMost) and its worker's estimate is at
+/// least what they take (schedMemHeavyNeedMb); an older daemon cut batches
+/// by time alone and put five whole-repo AST guards in one.
+///
+/// 41: a test batch that failed without one test event ran no test and is
+/// no verdict on its units (BUG-6029): they go elsewhere. With a line that
+/// says the machine refuses it (distNodeRefusalLine: a file of the checkout
+/// held by a process outside the batch, access denied) the node is
+/// quarantined at once (SchedRemoteFailureKind.machine); otherwise two in a
+/// row since a verdict quarantine it (SchedRemoteFailureKind.noEvents,
+/// kSchedNoEventsQuarantineAfter). An older daemon took such a batch's exit
+/// 1 for a verdict: wight-win, its sqlite3.dll held by a stray process,
+/// ended every batch in 40 s and 1017 suites went down as new reds that
+/// never started.
+///
+/// 42: a test batch whose runner exited non-zero before the harness
+/// reported a result (no done event) with no test error in it is no
+/// verdict either (DistBatchResult.runAborted, BUG-6030): the dist job
+/// re-runs it once on another node like a timed-out batch. An older
+/// daemon took it for a verdict: local `flutter test` dying with exit 255
+/// and an empty stderr mid-batch put every suite it had not started down
+/// as a new red that never started (111 in one gate run).
+///
+/// 43: what a batch books against a remote node's budget is held to the
+/// node's room (SchedJob.bookMbOn, schedRoomBookMb, BUG-6031), so a job the
+/// node is available to always fits there with nothing else booked; the
+/// limit still judges the unheld measurement. An older daemon booked a
+/// measurement past the room as is: 3 Mac-only suites queued "self-mac
+/// 0/9444 MB booked, needs 9984 MB" for over an hour, a memory wait no
+/// stall clock bounds.
+///
+/// 44 (this branch took 39 before develop reached 43; its behaviour
+/// lands as 44): a job has a priority class (`submit` field `priority`,
+/// sched_model.dart SchedPriority; absent: `normal`). Placement serves
+/// every `gate` job (the merge gate's dist_test runs, local_gate.dart)
+/// before any `normal` one, and a gate job reserves this machine's memory
+/// as soon as memory is what keeps it off here (sched_policy.dart): an
+/// older daemon would queue the gate behind ordinary dev-session jobs
+/// (2026-12-09: 80 min wall for 33 min of batches). Older clients' submits
+/// still parse (no field: normal), so the oldest client served is
+/// unchanged. The class rides the delegate wire too (`submit` field
+/// `priority`, kSchedDelegateProtocol 2), so a gate job a private
+/// daemon's client hands the shared daemon keeps its class there.
+const int kSchedGeneration = 44;
+
+/// The delegate wire's version: the part of the protocol
+/// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
+/// what they carry -- units, work, snapshot) that a client of any
+/// generation uses to hand the machine's shared daemon a job
+/// (sched_client.dart; hello purpose [kSchedDelegatePurpose] with
+/// `delegate` = this). The shared daemon serves such a client whatever its
+/// generation as long as this number is its own. Bump it for any change of
+/// those messages' fields, of what they carry, or of what the daemon does
+/// with them that a client of the other number would get wrong:
+/// test/tools/sched_protocol_test.dart pins the delegate surface per
+/// version. A client whose number differs runs its jobs on this machine
+/// only, saying why, until its branch and the shared daemon agree again.
+///
+/// 2: `submit` carries `priority` (generation 44); a shared daemon of
+/// delegate 1 would queue a delegated gate job as normal.
+const int kSchedDelegateProtocol = 2;
+
+/// The hello purpose of a delegating client ([kSchedDelegateProtocol]).
+const String kSchedDelegatePurpose = 'delegate';
+
+/// The messages of the delegate wire (both ways): a job's, `placeable`
+/// and `status`. Leases are never delegated: a checkout's leases stay with
+/// its own daemon.
+const Set<String> kSchedDelegateMessages = <String>{
+  'submit',
+  'localDone',
+  'more',
+  'cancel',
+  'placeable',
+  'status',
+  'queued',
+  'failed',
+  'runLocal',
+  'cancelLocal',
+  'remoteStarted',
+  'remoteLine',
+  'note',
+  'remoteDone',
+  'remoteLost',
+  'unplaceable',
+  'jobDone',
+  'jobEnded',
+  'statusReply',
+  'placeableReply',
+  'retiring',
+};
+
+/// The oldest client generation a daemon serves ([kSchedGeneration] is the
+/// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
+/// stops understanding what older clients send, and delete their form
+/// outright: such a client is refused at hello with what to do (merge
+/// develop), rather than kept working through a legacy branch that needs a
+/// clean-up condition of its own (BUG-5737 was one, 2026-12-06).
+///
+/// 12: the analyze job with `tool` / `dir` (generation 12); a
+/// generation-11 client sent paths relative to fushi/ without them.
+const int kSchedOldestClientGeneration = 12;
+
+/// How long a `placeable` question waits for remote nodes not yet probed
+/// (a daemon just started) before it is answered with what is known.
+const Duration kSchedPlaceableProbeWait = Duration(seconds: 30);
+
+/// Every message type and the fields it may carry (besides `t`). Encoders
+/// go through [schedMessage], which rejects a field not listed here, so this
+/// table is the whole wire surface.
+const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
+  // client -> daemon
+  'hello': <String>[
+    'proto',
+    'generation',
+    'token',
+    'pid',
+    'purpose',
+    'distConfig',
+    'delegate',
+  ],
+  'lease': <String>[
+    'id',
+    'kind',
+    'label',
+    'cwd',
+    'worktreeRoot',
+    'bookMb',
+    'bookMeasured',
+    'capMb',
+    'light',
+    'worktreeExclusive',
+    'runKey',
+    'waitMaxMs',
+    'via',
+  ],
+  'release': <String>['id', 'exitCode', 'peakMb', 'ranMs'],
+  'submit': <String>[
+    'id',
+    'kind',
+    'label',
+    'cwd',
+    'worktreeRoot',
+    'units',
+    'work',
+    'localBookMb',
+    'localBookMeasured',
+    'localCapMb',
+    'localAllowed',
+    'snapshot',
+    'flutterVersion',
+    'prepareKey',
+    'nodes',
+    'light',
+    'worktreeExclusive',
+    'runKey',
+    'waitMaxMs',
+    'maxRunMs',
+    'priority',
+  ],
+  'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
+  'more': <String>['id', 'seq', 'units', 'avoid'],
+  'cancel': <String>['id'],
+  'status': <String>['id'],
+  'placeable': <String>[
+    'id',
+    'kind',
+    'works',
+    'flutterVersion',
+    'nodes',
+    'capMb',
+  ],
+  'retire': <String>['generation'],
+  // daemon -> client
+  'welcome': <String>[
+    'proto',
+    'generation',
+    'pid',
+    'session',
+    'hash',
+    'delegate',
+  ],
+  'refuse': <String>['why', 'proto', 'generation', 'delegate'],
+  'queued': <String>['id', 'ahead', 'etaMs', 'why'],
+  'granted': <String>['id', 'slot', 'waitedMs', 'env', 'hold'],
+  'hopeless': <String>['id', 'etaMs', 'waitedMs'],
+  'superseded': <String>['id'],
+  'failed': <String>['id', 'why', 'retiring'],
+  'runLocal': <String>['id', 'task', 'units', 'slot', 'env', 'hold'],
+  'cancelLocal': <String>['id', 'task'],
+  'remoteStarted': <String>['id', 'task', 'node', 'slot', 'units'],
+  'remoteLine': <String>['id', 'task', 'line'],
+  'note': <String>['id', 'text'],
+  'remoteDone': <String>['id', 'task', 'node', 'exitCode', 'ranMs'],
+  'remoteLost': <String>['id', 'task', 'node', 'why'],
+  'unplaceable': <String>['id', 'units', 'why', 'noNode', 'stalled'],
+  'jobDone': <String>['id', 'seq'],
+  'jobEnded': <String>['id', 'reason', 'etaMs', 'waitedMs', 'limitMs', 'why'],
+  'statusReply': <String>['id', 'lines'],
+  'placeableReply': <String>['id', 'nodes'],
+  'retiring': <String>['pid'],
+};
+
+/// `jobEnded.reason` values.
+const String kSchedEndHopeless = 'hopeless';
+const String kSchedEndSuperseded = 'superseded';
+const String kSchedEndTimedOut = 'timedOut';
+const String kSchedEndCancelled = 'cancelled';
+const String kSchedEndFailed = 'failed';
+
+/// Builds message [type] with [fields] (null values are dropped). Throws
+/// [ArgumentError] for an unknown type or a field the table does not list.
+Map<String, Object?> schedMessage(String type, Map<String, Object?> fields) {
+  final List<String>? allowed = kSchedMessageFields[type];
+  if (allowed == null) throw ArgumentError('unknown message type $type');
+  final Map<String, Object?> out = <String, Object?>{'t': type};
+  for (final MapEntry<String, Object?> e in fields.entries) {
+    if (!allowed.contains(e.key)) {
+      throw ArgumentError('message $type has no field ${e.key}');
+    }
+    if (e.value != null) out[e.key] = e.value;
+  }
+  return out;
+}
+
+/// Encodes [unit] for the wire.
+Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
+  'id': unit.id,
+  'path': unit.path,
+  'weightMs': unit.weightMs,
+  if (unit.platforms != null)
+    'platforms': <String>[for (final DistPlatform p in unit.platforms!) p.name],
+  if (unit.capabilities.isNotEmpty)
+    'capabilities': unit.capabilities.toList()..sort(),
+  if (unit.memHeavy) 'memHeavy': true,
+};
+
+/// Decodes a unit encoded by [schedUnitToJson].
+SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
+  id: j['id']! as int,
+  path: j['path']! as String,
+  weightMs: j['weightMs']! as int,
+  platforms: j['platforms'] == null
+      ? null
+      : <DistPlatform>{
+          for (final Object? p in j['platforms']! as List<Object?>)
+            DistPlatform.values.byName(p! as String),
+        },
+  capabilities: j['capabilities'] == null
+      ? const <String>{}
+      : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
+  memHeavy: j['memHeavy'] == true,
+);
+
+/// The `lease` message fields of a local lease request (sched_client.dart
+/// SchedLeaseRequest) under client id [id].
+Map<String, Object?> schedLeaseMessage({
+  required String id,
+  required HeavyKind kind,
+  required String label,
+  required String cwd,
+  required String? worktreeRoot,
+  required int bookMb,
+  required bool bookMeasured,
+  required int capMb,
+  required bool light,
+  required bool worktreeExclusive,
+  required String? runKey,
+  required Duration? waitMax,
+  required String? via,
+}) => schedMessage('lease', <String, Object?>{
+  'id': id,
+  'kind': kind.name,
+  'label': label,
+  'cwd': cwd,
+  'worktreeRoot': worktreeRoot,
+  'bookMb': bookMb,
+  'bookMeasured': bookMeasured,
+  'capMb': capMb,
+  'light': light,
+  'worktreeExclusive': worktreeExclusive,
+  'runKey': runKey,
+  'waitMaxMs': waitMax?.inMilliseconds,
+  'via': via,
+});
+
+/// A decoded `lease` message.
+class SchedLeaseWire {
+  const SchedLeaseWire({
+    required this.id,
+    required this.kind,
+    required this.label,
+    required this.cwd,
+    required this.worktreeRoot,
+    required this.bookMb,
+    this.bookMeasured = false,
+    required this.capMb,
+    required this.light,
+    required this.worktreeExclusive,
+    required this.runKey,
+    required this.waitMax,
+    required this.via,
+  });
+
+  final String id;
+  final HeavyKind kind;
+  final String label;
+  final String cwd;
+  final String? worktreeRoot;
+  final int bookMb;
+
+  /// [bookMb] is what runs of it measured on this machine (sched_model.dart
+  /// schedBookMbOn); older clients do not say: an estimate.
+  final bool bookMeasured;
+  final int capMb;
+  final bool light;
+  final bool worktreeExclusive;
+  final String? runKey;
+  final Duration? waitMax;
+  final String? via;
+
+  /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree):
+  /// what the daemon compares, never the string as the client spelled it.
+  SchedWorktree? get worktree =>
+      worktreeRoot == null ? null : SchedWorktree.of(worktreeRoot!);
+
+  static SchedLeaseWire fromJson(Map<String, Object?> j) => SchedLeaseWire(
+    id: j['id']! as String,
+    kind: HeavyKind.values.byName(j['kind']! as String),
+    label: j['label']! as String,
+    cwd: schedWirePath('cwd', j['cwd']! as String)!,
+    worktreeRoot: schedWirePath('worktreeRoot', j['worktreeRoot'] as String?),
+    bookMb: j['bookMb']! as int,
+    bookMeasured: j['bookMeasured'] == true,
+    capMb: j['capMb']! as int,
+    light: j['light'] == true,
+    worktreeExclusive: j['worktreeExclusive'] == true,
+    runKey: j['runKey'] as String?,
+    waitMax: _ms(j['waitMaxMs']),
+    via: j['via'] as String?,
+  );
+}
+
+/// A decoded `submit` message: a job request (sched_client.dart
+/// SchedJobRequest) under client id [id].
+class SchedSubmitWire {
+  const SchedSubmitWire({
+    required this.id,
+    required this.kind,
+    required this.label,
+    required this.cwd,
+    required this.worktreeRoot,
+    required this.units,
+    required this.work,
+    required this.localBookMb,
+    this.localBookMeasured = false,
+    required this.localCapMb,
+    required this.localAllowed,
+    required this.snapshot,
+    required this.flutterVersion,
+    required this.prepareKey,
+    required this.nodes,
+    required this.light,
+    required this.worktreeExclusive,
+    required this.runKey,
+    required this.waitMax,
+    required this.maxRun,
+    this.priority = SchedPriority.normal,
+  });
+
+  final String id;
+  final SchedJobKind kind;
+  final String label;
+  final String cwd;
+  final String? worktreeRoot;
+  final List<SchedUnit> units;
+  final SchedWork work;
+  final int localBookMb;
+
+  /// [localBookMb] is a measurement of runs on this machine (as
+  /// [SchedLeaseWire.bookMeasured]).
+  final bool localBookMeasured;
+  final int localCapMb;
+  final bool localAllowed;
+  final SchedSnapshot? snapshot;
+  final String? flutterVersion;
+  final String? prepareKey;
+  final Set<String>? nodes;
+  final bool light;
+  final bool worktreeExclusive;
+  final String? runKey;
+  final Duration? waitMax;
+  final Duration? maxRun;
+
+  /// Its class (sched_model.dart SchedPriority); on the wire only when not
+  /// `normal`, which is also what a submit without the field is.
+  final SchedPriority priority;
+
+  /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
+  SchedWorktree? get worktree =>
+      worktreeRoot == null ? null : SchedWorktree.of(worktreeRoot!);
+
+  Map<String, Object?> toJson() => schedMessage('submit', <String, Object?>{
+    'id': id,
+    'kind': kind.name,
+    'label': label,
+    'cwd': cwd,
+    'worktreeRoot': worktreeRoot,
+    'units': <Map<String, Object?>>[
+      for (final SchedUnit u in units) schedUnitToJson(u),
+    ],
+    'work': work.toJson(),
+    'localBookMb': localBookMb,
+    'localBookMeasured': localBookMeasured,
+    'localCapMb': localCapMb,
+    'localAllowed': localAllowed,
+    'snapshot': snapshot?.toJson(),
+    'flutterVersion': flutterVersion,
+    'prepareKey': prepareKey,
+    'nodes': nodes == null ? null : (nodes!.toList()..sort()),
+    'light': light,
+    'worktreeExclusive': worktreeExclusive,
+    'runKey': runKey,
+    'waitMaxMs': waitMax?.inMilliseconds,
+    'maxRunMs': maxRun?.inMilliseconds,
+    'priority': priority == SchedPriority.normal ? null : priority.name,
+  });
+
+  static SchedSubmitWire fromJson(Map<String, Object?> j) => SchedSubmitWire(
+    id: j['id']! as String,
+    kind: SchedJobKind.values.byName(j['kind']! as String),
+    label: j['label']! as String,
+    cwd: schedWirePath('cwd', j['cwd']! as String)!,
+    worktreeRoot: schedWirePath('worktreeRoot', j['worktreeRoot'] as String?),
+    units: <SchedUnit>[
+      for (final Object? u in j['units']! as List<Object?>)
+        schedUnitFromJson(
+          (u! as Map<Object?, Object?>).cast<String, Object?>(),
+        ),
+    ],
+    work: SchedWork.fromJson(
+      (j['work']! as Map<Object?, Object?>).cast<String, Object?>(),
+    ),
+    localBookMb: j['localBookMb']! as int,
+    localBookMeasured: j['localBookMeasured'] == true,
+    localCapMb: j['localCapMb']! as int,
+    localAllowed: j['localAllowed'] != false,
+    snapshot: j['snapshot'] == null
+        ? null
+        : _absoluteSnapshot(
+            SchedSnapshot.fromJson(
+              (j['snapshot']! as Map<Object?, Object?>).cast<String, Object?>(),
+            ),
+          ),
+    flutterVersion: j['flutterVersion'] as String?,
+    prepareKey: j['prepareKey'] as String?,
+    nodes: j['nodes'] == null
+        ? null
+        : (j['nodes']! as List<Object?>).cast<String>().toSet(),
+    light: j['light'] == true,
+    worktreeExclusive: j['worktreeExclusive'] == true,
+    runKey: j['runKey'] as String?,
+    waitMax: _ms(j['waitMaxMs']),
+    maxRun: _ms(j['maxRunMs']),
+    priority: schedPriorityFromWire(j['priority']),
+  );
+}
+
+/// A `priority` field as sent ([SchedSubmitWire.toJson]): absent is
+/// [SchedPriority.normal]; anything that names no class fails the request
+/// (FormatException) rather than running it as some other class.
+SchedPriority schedPriorityFromWire(Object? v) {
+  if (v == null) return SchedPriority.normal;
+  final SchedPriority? p = v is String ? SchedPriority.parse(v) : null;
+  if (p == null) throw FormatException('unknown priority $v');
+  return p;
+}
+
+/// An optional millisecond field as a duration.
+Duration? schedMs(Object? v) => _ms(v);
+
+Duration? _ms(Object? v) => v is int ? Duration(milliseconds: v) : null;
+
+/// [value] of path field [field] as the daemon takes it: absolute only. The
+/// daemon runs with <state>/sched as its working directory, so a relative
+/// path would silently name something under it; the request fails instead
+/// (FormatException). Null stays null.
+String? schedWirePath(String field, String? value) {
+  if (value == null) return null;
+  if (!File(value).isAbsolute) {
+    throw FormatException('$field is not absolute: $value');
+  }
+  return value;
+}
+
+SchedSnapshot _absoluteSnapshot(SchedSnapshot s) {
+  schedWirePath('snapshot.repoRoot', s.repoRoot);
+  return s;
+}
+
+/// String map (`env`) from a decoded message.
+Map<String, String> schedStringMap(Object? v) => v is Map
+    ? <String, String>{
+        for (final MapEntry<Object?, Object?> e in v.entries)
+          '${e.key}': '${e.value}',
+      }
+    : const <String, String>{};
+
+/// Int list (`units`) from a decoded message.
+List<int> schedIntList(Object? v) =>
+    v is List ? <int>[for (final Object? e in v) e! as int] : const <int>[];
+
+/// One end of a connection: decoded messages in, encoded messages out.
+class SchedWire {
+  SchedWire(this.socket) {
+    socket.setOption(SocketOption.tcpNoDelay, true);
+    _sub = utf8.decoder
+        .bind(socket)
+        .transform(const LineSplitter())
+        .listen(
+          _line,
+          onError: (Object e) => _close(e),
+          onDone: () => _close(null),
+          cancelOnError: true,
+        );
+    // A write that fails (the peer reset the connection: errno 54 on macOS
+    // when a client process ends with a reply in flight) completes the
+    // socket's sink with the error. It ends this connection like a read
+    // error; left unheard it is an uncaught error of the whole process.
+    socket.done.then<void>((_) {}, onError: (Object e) => _close(e));
+  }
+
+  final Socket socket;
+  late final StreamSubscription<String> _sub;
+  final StreamController<Map<String, Object?>> _in =
+      StreamController<Map<String, Object?>>();
+  final Completer<Object?> _closed = Completer<Object?>();
+  bool _isClosed = false;
+
+  /// Every decoded message, in order. Ends when the connection does.
+  Stream<Map<String, Object?>> get messages => _in.stream;
+
+  /// Completes (with the error, or null) once the connection is gone.
+  Future<Object?> get closed => _closed.future;
+  bool get isClosed => _isClosed;
+
+  void _line(String line) {
+    if (line.trim().isEmpty) return;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(line);
+    } on FormatException catch (e) {
+      _close(e);
+      return;
+    }
+    if (decoded is! Map) {
+      _close(FormatException('not a message: $line'));
+      return;
+    }
+    _in.add(decoded.cast<String, Object?>());
+  }
+
+  /// Sends [message] (built with [schedMessage]); a no-op once closed.
+  void send(Map<String, Object?> message) {
+    if (_isClosed) return;
+    try {
+      socket.write('${jsonEncode(message)}\n');
+    } on Object catch (e) {
+      _close(e);
+    }
+  }
+
+  /// Flushes what was sent and closes the connection.
+  Future<void> close() async {
+    if (_isClosed) return;
+    try {
+      await socket.flush();
+    } on Object {
+      // Already broken: closing is all that is left.
+    }
+    socket.destroy();
+    _close(null);
+  }
+
+  void _close(Object? error) {
+    if (_isClosed) return;
+    _isClosed = true;
+    unawaited(_sub.cancel());
+    socket.destroy();
+    unawaited(_in.close());
+    _closed.complete(error);
+  }
+}

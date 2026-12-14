@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/second_screen/companion/companion_context.dart';
 import 'package:fushi/src/second_screen/companion/companion_page_link.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
@@ -11,7 +12,7 @@ import 'package:fushi/src/second_screen/companion/modules/video_companion_schema
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
+    show SubtitleTrackOff, SubtitleTrackRef;
 import 'package:material_ui/material_ui.dart' show Route;
 
 /// An audio or subtitle track as the companion lists it. [id] is the audio
@@ -472,8 +473,10 @@ Map<String, Object?> buildVideoCompanionSnapshot(
           VideoCompanionKeys.selected: t.selected,
         },
     ],
-    VideoCompanionKeys.subtitlesOff:
-        source == null || source.isEmpty || SubtitleSource.isOff(source),
+    VideoCompanionKeys.subtitlesOff: switch (SubtitleTrackRef.parse(source)) {
+      null || SubtitleTrackOff() => true,
+      _ => false,
+    },
     VideoCompanionKeys.subtitleLoading: frame.subtitleLoading,
     if (infoJson.isNotEmpty) VideoCompanionKeys.info: infoJson,
     VideoCompanionKeys.autoPause: frame.autoPause,
@@ -533,6 +536,7 @@ abstract interface class VideoCompanionPage {
 
   /// Line study: replays the current line (the last one before the playhead
   /// between lines) and pauses at its end.
+  @startsPlayback
   Future<void> replayLineThenPause();
 
   /// Line study: pause after each line on / off.

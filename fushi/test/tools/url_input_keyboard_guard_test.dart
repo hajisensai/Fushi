@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 守卫：语义是 URL / 主机 / 地址的输入框，必须显式声明 `keyboardType`。
 //
 // 背景（BUG-1804 / BUG-1807，真实用户事故）：`mihon_extensions_page.dart` 的
@@ -26,21 +27,9 @@
 //
 // 纯 dart:io，不依赖 Flutter 运行时。
 
-import 'dart:io';
-
 import 'package:test/test.dart';
 
-/// 从当前 cwd 向上找含 docs/BUGS.md 的仓库根。
-Directory _repoRoot() {
-  Directory dir = Directory.current;
-  for (int i = 0; i < 6; i++) {
-    if (File('${dir.path}/docs/BUGS.md').existsSync()) return dir;
-    final Directory parent = dir.parent;
-    if (parent.path == dir.path) break;
-    dir = parent;
-  }
-  fail('找不到含 docs/BUGS.md 的仓库根（从 ${Directory.current.path} 向上）');
-}
+import '../helpers/source_corpus.dart';
 
 /// 被扫描的输入组件构造式。三个共享组件 + 原生 `TextField`/`TextFormField`
 /// + 它们的设计系统分派版（`FushiTextFieldControl` / `FushiTextFormFieldControl`，
@@ -134,20 +123,14 @@ String _stripComments(String source) {
 
 void main() {
   test('URL / 主机语义的输入框必须显式声明 keyboardType（BUG-1804/1807）', () {
-    final Directory root = _repoRoot();
-    final Directory libDir = Directory('${root.path}/fushi/lib');
-    expect(libDir.existsSync(), isTrue, reason: '找不到 fushi/lib');
-
     final List<String> offenders = <String>[];
     int scannedFiles = 0;
     int scannedWidgets = 0;
 
-    for (final FileSystemEntity entity in libDir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      // 生成文件不由人手写，不在守卫范围内。
-      if (entity.path.endsWith('.g.dart')) continue;
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      // 生成文件不由人手写，不在守卫范围内（语料默认已排除 `*.g.dart`）。
       scannedFiles++;
-      final String source = _stripComments(entity.readAsStringSync());
+      final String source = _stripComments(entity.text);
 
       for (final String widget in _widgetNames) {
         int from = 0;
@@ -174,9 +157,7 @@ void main() {
             continue;
           }
           final int line = '\n'.allMatches(source.substring(0, hit)).length + 1;
-          final String relative = entity.path
-              .replaceAll(root.path, '')
-              .replaceAll(r'\', '/');
+          final String relative = '/fushi/${entity.path}';
           offenders.add('$relative:$line  $widget');
         }
       }

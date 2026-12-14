@@ -71,9 +71,10 @@ export function parseBugFile(fileName, text) {
     }
   }
   if (number === null || !Number.isSafeInteger(number) || number < 1) return null;
-  // 与 tool/bug.dart statusIcons 同一口径。
+  // 与 tool/bug.dart statusIcons 同一口径：分几行记 ① 时，还有一行 `[ ] ①` 就不算修完。
+  // 两边各跑同一份样本 tool/bug_status_samples.json 对齐，改口径先改样本。
   const hasFixMark = src.includes('① ') || src.includes('①未');
-  const fixDone = src.includes('[x] ①');
+  const fixDone = src.includes('[x] ①') && !src.includes('[ ] ①');
   let reality = '';
   for (const l of lines) {
     const m = REALITY_RE.exec(l);

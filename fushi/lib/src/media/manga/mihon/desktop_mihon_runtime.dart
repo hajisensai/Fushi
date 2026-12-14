@@ -126,54 +126,25 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
   @override
   MihonCookieJar get cookieJar => _cookies;
 
-  Process? _process;
-  int? _port;
-  String? _token;
-  _SidecarLogSink? _log;
-  Future<void>? _starting;
-  bool _disposed = false;
-  MihonProxyPolicyServer? _proxyPolicy;
+  /// sidecar 进程的状态：唯一的状态字段，换进程就是整个值一次性换掉（见
+  /// [_SidecarSession]）。
+  _SidecarState _state = const _SidecarIdle();
 
-  /// 当前进程退出后删它的 JVM 临时目录（BUG-5046）。[dispose] 要等它：否则
-  /// 「dispose 返回」时目录还在删，调用方紧接着删数据目录会和它撞上。
-  Future<void>? _tempDirRelease;
+  /// 下一个会话的代号（单调递增，页引用凭它认「是不是现在这个进程发的」）。
+  int _nextGeneration = 0;
 
   /// APK 路径 → 摘要。只是「这个文件的 sha256 是多少」的缓存，不记「哪个 sidecar
   /// 进程收到过哪些 APK」——那个真值只在 sidecar 手里，未命中由它回 409 说。
   final Map<String, _CachedApk> _apkCache = <String, _CachedApk>{};
-  final Map<String, http.Client> _imageClients = <String, http.Client>{};
   int _imageRequestSequence = 0;
 
-  /// 每个页引用是哪个 sidecar 进程发的。页图 URL 是那个进程的
-  /// `http://127.0.0.1:<端口>/image/...`，只在它活着时有效；装 / 更新 / 卸任何
-  /// 扩展都会 [_restart]，之后旧页表整份作废（BUG-4917）。按进程对象身份比，
-  /// 不按端口比：新进程可能恰好拿到同一个临时端口。
-  final Expando<Process> _pageIssuer = Expando<Process>('mihonPageIssuer');
-
   @visibleForTesting
-  int? get processId => _process?.pid;
-
-  Uri _uri(String path) {
-    final int? port = _port;
-    if (port == null) {
-      throw const MihonRuntimeException(
-        'NOT_STARTED',
-        'M-Extension-Server is not running',
-      );
-    }
-    return Uri.parse('http://127.0.0.1:$port$path');
-  }
-
-  Map<String, String> get _headers => <String, String>{
-    'Authorization': 'Bearer $_token',
-    // NanoHTTPD 2.3.1 falls back to US-ASCII when a request content type
-    // omits its charset. Mihon manga URLs commonly contain CJK text, so
-    // omitting this parameter corrupts those URLs into U+FFFD on the
-    // bridge round trip and makes otherwise valid detail pages return 404.
-    'Content-Type': 'application/json; charset=utf-8',
+  int? get processId => switch (_state) {
+    _SidecarRunning(:final _SidecarSession session) => session.process.pid,
+    _ => null,
   };
 
-  /// [_headers] 再加上 [source] 站点的登录 cookie。
+  /// [headers]（会话的鉴权头）再加上 [source] 站点的登录 cookie。
   ///
   /// sidecar 的 `DalvikHandler` 把收到的 `Cookie:` 头解析后灌进该源的 okhttp
   /// jar，域取自 `source.getBaseUrl()`——所以这里必须用**同一个 baseUrl** 挑
@@ -190,8 +161,10 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
   /// 在那之前，`dart:io` 无条件带上的 `User-Agent: Dart/x.y (dart:io)` 会被当成
   /// 源的 UA 全局写下去。将来补解题时，UA 必须与 cookie 一起作为「登录身份」整体
   /// 存取，而不是在这里单独塞一个默认值。
-  Future<Map<String, String>> _headersFor(MihonSource? source) async {
-    final Map<String, String> headers = _headers;
+  Future<Map<String, String>> _headersFor(
+    Map<String, String> headers,
+    MihonSource? source,
+  ) async {
     final Uri? base = _sourceBaseUri(source);
     if (base == null) return headers;
     await _cookies.ensureLoadedBestEffort();
@@ -208,7 +181,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
   /// 两边就能各自正确、合起来还是不发 cookie。
   @visibleForTesting
   Future<Map<String, String>> debugRequestHeaders(MihonSource? source) =>
-      _headersFor(source);
+      _headersFor(<String, String>{}, source);
 
   /// 测试缝：同上，跑生产的响应 cookie 吸收。
   @visibleForTesting
@@ -249,10 +222,8 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
   }
 
   @override
-  Future<MihonCapabilities> getCapabilities() async {
-    await _ensureStarted();
-    return _readCapabilities();
-  }
+  Future<MihonCapabilities> getCapabilities() async =>
+      _readCapabilities(await _ensureSession());
 
   @override
   Future<MihonExtensionInspection> inspectExtension(String apkPath) async {
@@ -327,13 +298,12 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
       preferences: preferences,
     );
     // 应答来自此刻的进程：调用途中若发生重启，旧进程已被杀，请求只会失败。
-    final Process? issuer = _process;
-    if (issuer != null) {
-      for (final MihonPage page in pages) {
-        _pageIssuer[page] = issuer;
-      }
-    }
-    return pages;
+    final _SidecarState state = _state;
+    if (state is! _SidecarRunning) return pages;
+    return <MihonPage>[
+      for (final MihonPage page in pages)
+        page.issuedBy(state.session.generation),
+    ];
   }
 
   @override
@@ -358,9 +328,9 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     required String requestId,
     List<MihonPreference> preferences = const <MihonPreference>[],
   }) async {
-    await _ensureStarted();
-    final Process? issuer = _pageIssuer[page];
-    if (issuer != null && !identical(issuer, _process)) {
+    final _SidecarSession session = await _ensureSession();
+    final int? issuer = page.issuerGeneration;
+    if (issuer != null && issuer != session.generation) {
       throw const MihonRuntimeException(
         kMihonStalePageReferenceCode,
         'The page list was issued by an M-Extension-Server process that has '
@@ -368,39 +338,29 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
       );
     }
     final Uri requested = Uri.parse(page.resolvedUrl);
-    final int? port = _port;
-    if (requested.scheme != 'http' ||
-        requested.host != '127.0.0.1' ||
-        requested.port != port ||
-        !requested.path.startsWith('/image/')) {
+    if (!session.servesImage(requested)) {
       throw const MihonRuntimeException(
         'INVALID_IMAGE_URL',
         'Mihon bridge returned an image URL outside its authenticated proxy',
       );
     }
-    final http.Client imageClient = http.Client();
-    final http.Client? replaced = _imageClients[requestId];
-    replaced?.close();
-    _imageClients[requestId] = imageClient;
+    final http.Client imageClient = session.openImageClient(requestId);
     try {
       return await fetchMihonPageImageBytes(
         imageClient,
         requested,
-        headers: _headers,
+        headers: session.headers,
       );
     } finally {
-      if (identical(_imageClients[requestId], imageClient)) {
-        _imageClients.remove(requestId);
-      }
-      imageClient.close();
+      session.releaseImageClient(requestId, imageClient);
     }
   }
 
   @override
   Future<void> cancelImageRequests(Iterable<String> requestIds) async {
-    for (final String requestId in requestIds) {
-      _imageClients.remove(requestId)?.close();
-    }
+    final _SidecarState state = _state;
+    if (state is! _SidecarRunning) return;
+    state.session.cancelImageRequests(requestIds);
   }
 
   @override
@@ -423,15 +383,16 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     String url,
     List<MihonPreference> preferences,
   ) async {
-    await _ensureStarted();
-    final http.Request request = http.Request('POST', _uri('/source-image'))
-      ..headers.addAll(await _headersFor(source))
-      ..body = jsonEncode(<String, Object?>{
-        'apkSha256': apkSha256,
-        'sourceId': source.id,
-        'url': url,
-        'preferences': mihonBridgePreferences(source, preferences),
-      });
+    final _SidecarSession session = await _ensureSession();
+    final http.Request request =
+        http.Request('POST', session.uri('/source-image'))
+          ..headers.addAll(await _headersFor(session.headers, source))
+          ..body = jsonEncode(<String, Object?>{
+            'apkSha256': apkSha256,
+            'sourceId': source.id,
+            'url': url,
+            'preferences': mihonBridgePreferences(source, preferences),
+          });
     final http.StreamedResponse response = await _http
         .send(request)
         .timeout(kMihonSourceImageHeaderTimeout);
@@ -519,82 +480,92 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
 
   @override
   Future<void> dispose() async {
-    if (_disposed) return;
-    _disposed = true;
-    final _SidecarLogSink? log = _log;
+    final _SidecarState state = _state;
+    if (state is _SidecarDisposed) return;
+    _state = const _SidecarDisposed();
     try {
-      if (_process != null && _port != null) {
-        await _http
-            .post(_uri('/stop'), headers: _headers)
-            .timeout(const Duration(milliseconds: 600));
-      }
-    } catch (_) {
-      // Process identity is retained below; a failed graceful stop never causes
-      // a port/PID scan or termination of unrelated processes.
-    }
-    try {
-      final Process? process = _process;
-      if (process != null) {
-        try {
-          await process.exitCode.timeout(const Duration(milliseconds: 700));
-        } on TimeoutException {
-          process.kill();
-          try {
-            await process.exitCode.timeout(const Duration(milliseconds: 500));
-          } on TimeoutException {
-            // Closing the Windows Job Object below is the final exact-process
-            // backstop. The app-level exit barrier must remain bounded.
-          }
-        }
+      final _SidecarSession? session = switch (state) {
+        _SidecarRunning(:final _SidecarSession session) => session,
+        // 起到一半：等它起完（或失败）再按同一条路径收掉；[_ensureSession] 看到
+        // 状态已是 disposed 不会再把它装回来。
+        _SidecarStarting(:final Future<_SidecarSession> session) =>
+          await session.then<_SidecarSession?>(
+            (_SidecarSession s) => s,
+            onError: (Object _) => null,
+          ),
+        _ => null,
+      };
+      if (session != null) {
+        await session.shutdown(_http, graceful: true);
+      } else if (state is _SidecarStarting) {
+        // 启动途中失败 / 放弃（DISPOSED、托管失败、端口没报出）：会话没建成，但进程
+        // 可能已经起过、临时目录正等它退出后删。也要等它，「dispose 返回 = 临时目录
+        // 已释放」才在所有路径上成立（BUG-5046）。
+        await state.awaitTempDirRelease();
       }
     } finally {
       _processContainment.close();
     }
-    final Future<void>? tempDirRelease = _tempDirRelease;
-    _tempDirRelease = null;
-    if (tempDirRelease != null) {
-      try {
-        // 进程已退出（或刚被 Job Object 收掉）时只剩几次删文件；仍设上限，
-        // 退出屏障不能被删不动的文件拖住（那种目录留给下次启动清扫）。
-        await tempDirRelease.timeout(const Duration(seconds: 2));
-      } on TimeoutException {
-        // 见上。
-      }
-    }
-    _process = null;
-    _port = null;
-    _token = null;
     _apkCache.clear();
-    for (final http.Client client in _imageClients.values) {
-      client.close();
-    }
-    _imageClients.clear();
     _http.close();
-    await log?.close();
-    await _proxyPolicy?.close();
-    _proxyPolicy = null;
   }
 
-  Future<void> _ensureStarted() async {
-    if (_disposed) {
+  /// 当前会话；没有就起一个。并发调用共用同一次启动。
+  Future<_SidecarSession> _ensureSession() async {
+    final _SidecarState state = _state;
+    switch (state) {
+      case _SidecarDisposed():
+        throw const MihonRuntimeException(
+          'DISPOSED',
+          'Mihon runtime has been disposed',
+        );
+      case _SidecarRunning(:final _SidecarSession session):
+        return session;
+      case _SidecarStarting(:final Future<_SidecarSession> session):
+        return session;
+      case _SidecarIdle():
+        break;
+    }
+    final _SidecarStarting starting = _SidecarStarting();
+    _state = starting;
+    final Future<_SidecarSession> start = _start(_nextGeneration++, starting);
+    starting.session = start;
+    final _SidecarSession session;
+    try {
+      session = await start;
+    } catch (_) {
+      if (identical(_state, starting)) _state = const _SidecarIdle();
+      rethrow;
+    }
+    if (identical(_state, starting)) {
+      _state = _SidecarRunning(session);
+      return session;
+    }
+    // 启动途中被 dispose / 重启换掉了：这个进程不归任何人，原样收掉。
+    await session.shutdown(_http, graceful: false);
+    if (_state is _SidecarDisposed) {
       throw const MihonRuntimeException(
         'DISPOSED',
-        'Mihon runtime has been disposed',
+        'Mihon runtime was disposed while the sidecar was starting',
       );
     }
-    if (_process != null && _port != null) return;
-    final Future<void>? current = _starting;
-    if (current != null) return current;
-    final Future<void> start = _start();
-    _starting = start;
-    try {
-      await start;
-    } finally {
-      if (identical(_starting, start)) _starting = null;
+    return _ensureSession();
+  }
+
+  /// [session] 的进程退出了：它若还是当前会话，状态回到 idle（下一次调用重起）。
+  void _sessionExited(_SidecarSession session) {
+    final _SidecarState state = _state;
+    if (state is _SidecarRunning && identical(state.session, session)) {
+      _state = const _SidecarIdle();
     }
   }
 
-  Future<void> _start() async {
+  /// [starting] 是这次启动在状态机里的占位：进程一起来就把它的临时目录释放登记上去，
+  /// 会话没建成就被 dispose 时由 [dispose] 等它。
+  Future<_SidecarSession> _start(
+    int generation,
+    _SidecarStarting starting,
+  ) async {
     final File java = File(_javaExecutablePath());
     final File server = File(
       p.join(resourceDirectory.path, 'm-extension-server.jar'),
@@ -615,15 +586,17 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     final String token = base64UrlEncode(
       List<int>.generate(32, (_) => random.nextInt(256)),
     ).replaceAll('=', '');
-    await _proxyPolicy?.close();
     final MihonProxyPolicyServer proxyPolicy =
         await MihonProxyPolicyServer.start(token);
-    _proxyPolicy = proxyPolicy;
     // JVM 的临时目录归宿主管、随这个进程退出删掉（BUG-5046）：上传的扩展 APK、解出的
     // 扩展 jar（强杀后会残留）都在这里，以前落在系统临时目录里永不回收。
-    final MihonSidecarTempDir tempDir = await MihonSidecarTempDir.create(
-      runtimeDirectory,
-    );
+    final MihonSidecarTempDir tempDir;
+    try {
+      tempDir = await MihonSidecarTempDir.create(runtimeDirectory);
+    } catch (_) {
+      await proxyPolicy.close();
+      rethrow;
+    }
     final Process process;
     try {
       process = await Process.start(
@@ -652,18 +625,28 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
       );
     } catch (_) {
       await tempDir.release();
+      await proxyPolicy.close();
       rethrow;
     }
     // 进程真退出了（含下面各条启动失败路径里的 kill）才删：Windows 上 JVM 还开着的
     // 文件删不掉。宿主自己被强杀时这里不会跑，留给下一次启动的清扫。
-    _tempDirRelease = process.exitCode.then((int _) => tempDir.release());
-    if (_disposed) {
+    final Future<void> tempDirRelease = process.exitCode.then(
+      (int _) => tempDir.release(),
+    );
+    starting.tempDirRelease = tempDirRelease;
+    // 起进程之前没有会话可收：启动失败的各条路径只需杀掉这个进程、关掉这两样。
+    Future<void> abandon() async {
       process.kill();
       try {
         await process.exitCode.timeout(const Duration(seconds: 1));
       } on TimeoutException {
-        // Process identity is exact; the runtime is already shutting down.
+        // Process identity is exact; the retained child is the only target.
       }
+      await proxyPolicy.close();
+    }
+
+    if (_state is _SidecarDisposed) {
+      await abandon();
       throw const MihonRuntimeException(
         'DISPOSED',
         'Mihon runtime was disposed while the sidecar was starting',
@@ -672,21 +655,15 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     try {
       _processContainment.attach(process.pid);
     } catch (error) {
-      process.kill();
-      try {
-        await process.exitCode.timeout(const Duration(seconds: 1));
-      } on TimeoutException {
-        // This is still the exact retained child. Startup fails rather than
-        // allowing an uncontained JVM to outlive Fushi.
-      }
+      // This is still the exact retained child. Startup fails rather than
+      // allowing an uncontained JVM to outlive Fushi.
+      await abandon();
       throw MihonRuntimeException(
         'PROCESS_CONTAINMENT_FAILED',
         'Failed to contain the Mihon sidecar process',
         cause: error,
       );
     }
-    _process = process;
-    _token = token;
 
     // The child prints its real listening port once NanoHTTPD has bound it.
     // `null` means "it will never arrive" (the process is gone).
@@ -696,7 +673,6 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     // 被整段扔空，栈随进程退出永久消失，桌面端只剩 UI 上一行没有出处的错误文本。
     // 落盘到数据目录，跟随用户自定义数据根。
     final _SidecarLogSink log = await _SidecarLogSink.open(runtimeDirectory);
-    _log = log;
     // Never cancelled: stdout has to keep being drained or the pipe fills up
     // and blocks the JVM.
     process.stdout
@@ -712,18 +688,19 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(log.write);
+    // 会话对象在端口报出后才有；进程退出时它若已建好，交给它收尾。
+    _SidecarSession? session;
     unawaited(
       process.exitCode.then((int _) {
-        unawaited(proxyPolicy.close());
-        if (identical(_proxyPolicy, proxyPolicy)) _proxyPolicy = null;
         if (!announced.isCompleted) announced.complete(null);
-        if (identical(_process, process)) {
-          _process = null;
-          _port = null;
-          _token = null;
+        final _SidecarSession? exited = session;
+        if (exited != null) {
+          _sessionExited(exited);
+          unawaited(exited.closeResources());
+        } else {
+          unawaited(proxyPolicy.close());
+          unawaited(log.close());
         }
-        if (identical(_log, log)) _log = null;
-        unawaited(log.close());
       }),
     );
 
@@ -734,9 +711,6 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     );
     if (readyPort == null || readyPort <= 0) {
       process.kill();
-      _process = null;
-      _port = null;
-      _token = null;
       throw const MihonRuntimeException(
         'START_TIMEOUT',
         'M-Extension-Server did not report a listening port',
@@ -744,7 +718,16 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     }
     // Only now is a port known to be held by *this* child, so only now may the
     // per-process Bearer token leave the app.
-    _port = readyPort;
+    final _SidecarSession ready = _SidecarSession(
+      generation: generation,
+      process: process,
+      port: readyPort,
+      token: token,
+      log: log,
+      proxyPolicy: proxyPolicy,
+      tempDirRelease: tempDirRelease,
+    );
+    session = ready;
 
     Object? lastError;
     while (DateTime.now().isBefore(deadline)) {
@@ -752,23 +735,20 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
       // child must not be sent another authenticated request first.
       if (await _hasExited(process)) break;
       try {
-        final MihonCapabilities capabilities = await _readCapabilities();
+        final MihonCapabilities capabilities = await _readCapabilities(ready);
         if (!capabilities.isUsable) {
           throw const MihonRuntimeException(
             'INCOMPATIBLE_BRIDGE',
             'Bundled M-Extension-Server lacks required Mihon capabilities',
           );
         }
-        return;
+        return ready;
       } catch (error) {
         lastError = error;
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
     }
     process.kill();
-    _process = null;
-    _port = null;
-    _token = null;
     throw MihonRuntimeException(
       'START_TIMEOUT',
       'M-Extension-Server did not become ready',
@@ -869,9 +849,9 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     );
   }
 
-  Future<MihonCapabilities> _readCapabilities() async {
+  Future<MihonCapabilities> _readCapabilities(_SidecarSession session) async {
     final http.Response response = await _http
-        .get(_uri('/capabilities'), headers: _headers)
+        .get(session.uri('/capabilities'), headers: session.headers)
         .timeout(const Duration(seconds: 2));
     if (response.statusCode != HttpStatus.ok) {
       throw MihonRuntimeException(
@@ -919,12 +899,12 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     Map<String, Object?> body, {
     MihonSource? source,
   }) async {
-    await _ensureStarted();
+    final _SidecarSession session = await _ensureSession();
     try {
       final http.Response response = await _http
           .post(
-            _uri(path),
-            headers: await _headersFor(source),
+            session.uri(path),
+            headers: await _headersFor(session.headers, source),
             body: jsonEncode(body),
           )
           .timeout(kMihonBridgeRequestTimeout);
@@ -954,18 +934,16 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     }
   }
 
+  /// 杀掉当前 sidecar 进程，下一次调用重起一个（装 / 卸扩展、清源数据之后）。
+  ///
+  /// 状态先整体换成 idle，再收旧会话：收的途中进来的调用起的是新进程，不会再拿到
+  /// 旧会话。起到一半的会话由 [_ensureSession] 发现状态已被换掉后自己收。
   Future<void> _restart() async {
-    final Process? process = _process;
-    _process = null;
-    _port = null;
-    _token = null;
-    if (process != null) {
-      process.kill();
-      try {
-        await process.exitCode.timeout(const Duration(seconds: 2));
-      } on TimeoutException {
-        // The retained Process object is the only identity we ever terminate.
-      }
+    final _SidecarState state = _state;
+    if (state is! _SidecarRunning && state is! _SidecarStarting) return;
+    _state = const _SidecarIdle();
+    if (state is _SidecarRunning) {
+      await state.session.shutdown(_http, graceful: false);
     }
   }
 
@@ -1031,13 +1009,13 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
       size: stat.size,
       sha256: apkSha256,
     );
-    await _ensureStarted();
+    final _SidecarSession session = await _ensureSession();
     try {
       final http.Response response = await _http
           .put(
-            _uri('/apk/$apkSha256'),
+            session.uri('/apk/$apkSha256'),
             headers: <String, String>{
-              'Authorization': 'Bearer $_token',
+              'Authorization': 'Bearer ${session.token}',
               'Content-Type': 'application/vnd.android.package-archive',
             },
             body: bytes,
@@ -1099,6 +1077,185 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
 }
 
 const String _kApkUnknownKind = 'apkUnknown';
+
+/// sidecar 进程状态（[DesktopMihonRuntime._state]）。
+sealed class _SidecarState {
+  const _SidecarState();
+}
+
+/// 没有进程；下一次调用起一个。
+final class _SidecarIdle extends _SidecarState {
+  const _SidecarIdle();
+}
+
+/// 正在起；并发调用共用这一次启动。
+///
+/// 除了启动的结果，还带着「半成品」的临时目录释放：进程起来之后、会话建成之前
+/// 失败或被放弃时，会话对象不存在，临时目录的释放只挂在这里。
+final class _SidecarStarting extends _SidecarState {
+  _SidecarStarting();
+
+  /// 这次启动的结果（[DesktopMihonRuntime._start] 一调用就赋值）。
+  late final Future<_SidecarSession> session;
+
+  /// 进程起来后才有：进程退出后删它的 JVM 临时目录（BUG-5046）。
+  Future<void>? tempDirRelease;
+
+  /// 等临时目录释放（上限同 [_SidecarSession.shutdown]：退出屏障不能被删不动的
+  /// 文件拖住，那种目录留给下次启动清扫）。
+  Future<void> awaitTempDirRelease() async {
+    final Future<void>? release = tempDirRelease;
+    if (release == null) return;
+    try {
+      await release.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      // 见上。
+    }
+  }
+}
+
+/// 进程在跑且已就绪。
+final class _SidecarRunning extends _SidecarState {
+  const _SidecarRunning(this.session);
+
+  final _SidecarSession session;
+}
+
+/// runtime 已 dispose，不再起进程。
+final class _SidecarDisposed extends _SidecarState {
+  const _SidecarDisposed();
+}
+
+/// 一个 sidecar 进程的一生（架构重构 M3，审计 sidecar-session-state）。
+///
+/// 端口、令牌、日志、代理策略服务、临时目录、在途的取图客户端都属于某一个进程。
+/// 以前它们是 runtime 上的平行可空字段，dispose / 进程退出 / 两处启动超时 / 重启
+/// 五条路径各自手工清零；「页引用是哪个进程发的」另靠一个 `Expando<Process>` 补
+/// （BUG-4917）。现在一个进程 = 一个会话对象：runtime 只持有一个状态值，换进程就是
+/// 整个值换掉；资源只由 [closeResources] / [shutdown] 一处收；页引用带
+/// [generation]（[MihonPage.issuerGeneration]），失效判断只比它——新进程恰好拿到
+/// 同一个临时端口也认得出来。
+final class _SidecarSession {
+  _SidecarSession({
+    required this.generation,
+    required this.process,
+    required this.port,
+    required this.token,
+    required this.log,
+    required this.proxyPolicy,
+    required this.tempDirRelease,
+  });
+
+  final int generation;
+  final Process process;
+  final int port;
+  final String token;
+  final _SidecarLogSink log;
+  final MihonProxyPolicyServer proxyPolicy;
+
+  /// 进程退出后删它的 JVM 临时目录（BUG-5046）。[shutdown] 要等它：否则「dispose
+  /// 返回」时目录还在删，调用方紧接着删数据目录会和它撞上。
+  final Future<void> tempDirRelease;
+
+  /// 本进程在途的取图请求（请求号 → 客户端）。只属于这个进程，随它一起关。
+  final Map<String, http.Client> _imageClients = <String, http.Client>{};
+  Future<void>? _closing;
+
+  Uri uri(String path) => Uri.parse('http://127.0.0.1:$port$path');
+
+  Map<String, String> get headers => <String, String>{
+    'Authorization': 'Bearer $token',
+    // NanoHTTPD 2.3.1 falls back to US-ASCII when a request content type
+    // omits its charset. Mihon manga URLs commonly contain CJK text, so
+    // omitting this parameter corrupts those URLs into U+FFFD on the
+    // bridge round trip and makes otherwise valid detail pages return 404.
+    'Content-Type': 'application/json; charset=utf-8',
+  };
+
+  /// [url] 是不是这个进程鉴权图片代理的地址。
+  bool servesImage(Uri url) =>
+      url.scheme == 'http' &&
+      url.host == '127.0.0.1' &&
+      url.port == port &&
+      url.path.startsWith('/image/');
+
+  /// 为 [requestId] 开一个取图客户端（同号的旧请求被顶掉、关掉）。
+  http.Client openImageClient(String requestId) {
+    final http.Client client = http.Client();
+    _imageClients[requestId]?.close();
+    _imageClients[requestId] = client;
+    return client;
+  }
+
+  /// 请求结束：登记的还是它就注销，然后关掉。
+  void releaseImageClient(String requestId, http.Client client) {
+    if (identical(_imageClients[requestId], client)) {
+      _imageClients.remove(requestId);
+    }
+    client.close();
+  }
+
+  void cancelImageRequests(Iterable<String> requestIds) {
+    for (final String requestId in requestIds) {
+      _imageClients.remove(requestId)?.close();
+    }
+  }
+
+  /// 收掉进程以外的一切（取图客户端、日志、代理策略服务）。幂等：进程退出回调与
+  /// [shutdown] 都会走到这里。
+  Future<void> closeResources() => _closing ??= _closeResources();
+
+  Future<void> _closeResources() async {
+    for (final http.Client client in _imageClients.values) {
+      client.close();
+    }
+    _imageClients.clear();
+    await log.close();
+    await proxyPolicy.close();
+  }
+
+  /// 结束这个进程并收掉它的一切。[graceful] 先请 sidecar 自己 `/stop`（dispose 用）；
+  /// 否则直接 kill（重启用）。只按保留的 [process] 身份结束，不扫端口 / PID。
+  Future<void> shutdown(http.Client http, {required bool graceful}) async {
+    if (graceful) {
+      try {
+        await http
+            .post(uri('/stop'), headers: headers)
+            .timeout(const Duration(milliseconds: 600));
+      } catch (_) {
+        // Process identity is retained below; a failed graceful stop never
+        // causes a port/PID scan or termination of unrelated processes.
+      }
+      try {
+        await process.exitCode.timeout(const Duration(milliseconds: 700));
+      } on TimeoutException {
+        process.kill();
+        try {
+          await process.exitCode.timeout(const Duration(milliseconds: 500));
+        } on TimeoutException {
+          // Closing the Windows Job Object afterwards is the final
+          // exact-process backstop. The app-level exit barrier must remain
+          // bounded.
+        }
+      }
+    } else {
+      process.kill();
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        // The retained Process object is the only identity we ever terminate.
+      }
+    }
+    await closeResources();
+    try {
+      // 进程已退出（或马上被 Job Object 收掉）时只剩几次删文件；仍设上限，
+      // 退出屏障不能被删不动的文件拖住（那种目录留给下次启动清扫）。
+      await tempDirRelease.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      // 见上。
+    }
+  }
+}
 
 class _CachedApk {
   const _CachedApk({

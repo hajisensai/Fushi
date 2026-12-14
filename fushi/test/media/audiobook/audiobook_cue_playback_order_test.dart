@@ -87,7 +87,7 @@ void main() {
 
     test('next: inside a cue of file 1 goes to the following cue', () {
       expect(
-        AudiobookPlayerController.nextCueIndexForTesting(
+        AudiobookCueIndex.nextCueIndex(
           cues: cues,
           currentCueIndex: -1,
           audioFileIndex: 1,
@@ -103,7 +103,7 @@ void main() {
       'next: in a gap of file 1 goes to the cue after the one just played',
       () {
         expect(
-          AudiobookPlayerController.nextCueIndexForTesting(
+          AudiobookCueIndex.nextCueIndex(
             cues: cues,
             currentCueIndex: -1,
             audioFileIndex: 1,
@@ -121,7 +121,7 @@ void main() {
         cue(1, 1000, 1500),
       ];
       expect(
-        AudiobookPlayerController.nextCueIndexForTesting(
+        AudiobookCueIndex.nextCueIndex(
           cues: lateStart,
           currentCueIndex: -1,
           audioFileIndex: 1,
@@ -133,7 +133,7 @@ void main() {
 
     test('next: in the trailing gap of file 1 crosses to file 2', () {
       expect(
-        AudiobookPlayerController.nextCueIndexForTesting(
+        AudiobookCueIndex.nextCueIndex(
           cues: cues,
           currentCueIndex: -1,
           audioFileIndex: 1,
@@ -145,7 +145,7 @@ void main() {
 
     test('next: a file after every cue is the chapter boundary', () {
       expect(
-        AudiobookPlayerController.nextCueIndexForTesting(
+        AudiobookCueIndex.nextCueIndex(
           cues: cues,
           currentCueIndex: -1,
           audioFileIndex: 5,
@@ -157,7 +157,7 @@ void main() {
 
     test('prev: in a gap of file 1 goes to the last cue started before it', () {
       expect(
-        AudiobookPlayerController.prevCueIndexForTesting(
+        AudiobookCueIndex.prevCueIndex(
           cues: cues,
           currentCueIndex: -1,
           currentCue: null,
@@ -172,7 +172,7 @@ void main() {
       'prev: before the first cue of file 1 goes to the last cue of file 0',
       () {
         expect(
-          AudiobookPlayerController.prevCueIndexForTesting(
+          AudiobookCueIndex.prevCueIndex(
             cues: cues,
             currentCueIndex: -1,
             currentCue: null,
@@ -186,7 +186,7 @@ void main() {
 
     test('prev: before the first cue of the first file stays at index 0', () {
       expect(
-        AudiobookPlayerController.prevCueIndexForTesting(
+        AudiobookCueIndex.prevCueIndex(
           cues: cues,
           currentCueIndex: -1,
           currentCue: null,
@@ -199,7 +199,7 @@ void main() {
 
     test('skipByCues anchor resolves inside the current file', () {
       expect(
-        AudiobookPlayerController.cueIndexAtFilePositionForTesting(
+        AudiobookCueIndex.cueIndexAtFilePosition(
           cues: cues,
           audioFileIndex: 1,
           positionMs: 1200,
@@ -207,7 +207,7 @@ void main() {
         3,
       );
       expect(
-        AudiobookPlayerController.cueIndexAtFilePositionForTesting(
+        AudiobookCueIndex.cueIndexAtFilePosition(
           cues: cues,
           audioFileIndex: 1,
           positionMs: 700,
@@ -215,7 +215,7 @@ void main() {
         2,
       );
       expect(
-        AudiobookPlayerController.cueIndexAtFilePositionForTesting(
+        AudiobookCueIndex.cueIndexAtFilePosition(
           cues: cues,
           audioFileIndex: 2,
           positionMs: 200,
@@ -223,7 +223,7 @@ void main() {
         4,
       );
       expect(
-        AudiobookPlayerController.cueIndexAtFilePositionForTesting(
+        AudiobookCueIndex.cueIndexAtFilePosition(
           cues: cues,
           audioFileIndex: 5,
           positionMs: 0,

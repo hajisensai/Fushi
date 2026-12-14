@@ -39,7 +39,8 @@ LIBS = ("libavcodec", "libavdevice", "libavfilter", "libavformat",
 ANDROID_ABIS = {"arm64-v8a", "armeabi-v7a", "x86_64"}
 
 COMMON_FLAGS = ("--enable-gpl", "--enable-libx264", "--enable-libvpx",
-                "--enable-libopus", "--enable-libdav1d", "--enable-libsvtav1",
+                "--enable-libopus", "--enable-libmp3lame", "--enable-libdav1d",
+                "--enable-libsvtav1",
                 "--enable-libwebp", "--enable-openssl", "--enable-libxml2")
 PLATFORM_FLAGS = {"android": ("--enable-mediacodec", "--enable-jni", "--enable-zlib"),
                   "ios": ("--enable-videotoolbox", "--enable-zlib")}
@@ -61,6 +62,17 @@ APPLE_ONLY_MARKERS = (
     ("libavformat", b"/System/Library/Frameworks/Security.framework/",
      "patch 0004: libavformat links Security.framework"),
 )
+# External-library proofs: a string only the external library itself carries,
+# so a wrapper name alone (configure "declared it") cannot pass (BUG-1057
+# discipline). LAME: run 47649066183 (KVaud-OVEf) promoted it from staged to the
+# floor on every platform.
+LIB_PROOFS = (
+    ("libavcodec", b"MAX_HEADER_BUF too small", "LAME (libmp3lame) linked into libavcodec"),
+)
+# Staged library proofs (with --require-staged): same discipline for a staged
+# capabilities.json entry; an entry moves to LIB_PROOFS once every platform's
+# artifact is re-vendored with it.
+STAGED_LIB_PROOFS: tuple[tuple[str, bytes, str], ...] = ()
 # capabilities.json key -> library that registers that component class.
 CAPABILITY_LIBS = {
     "encoders": "libavcodec", "decoders": "libavcodec", "bsfs": "libavcodec",
@@ -95,6 +107,9 @@ def check_capabilities(label: str, blobs: dict[str, bytes], failures: list[str])
     for flag in staged.get("configure", []):
         if flag not in conf:
             failures.append(f"{label}: staged configure flag {flag} missing")
+    for lib, marker, meaning in STAGED_LIB_PROOFS:
+        if marker not in blobs[lib]:
+            failures.append(f"{label}: staged: {meaning}: {marker!r} not in {lib}")
     # Dynamic link to the shared DVD libraries (ELF DT_NEEDED "libdvdnav.so" or
     # Mach-O "@rpath/libdvdnav.framework/libdvdnav"), never a private copy.
     for dvd in ("libdvdnav", "libdvdread"):
@@ -143,6 +158,9 @@ def check_lib_blobs(platform: str, label: str, blobs: dict[str, bytes], failures
     for lib, marker, meaning in markers:
         if marker not in blobs[lib]:
             failures.append(f"{label}: {meaning} missing from {lib}")
+    for lib, marker, meaning in LIB_PROOFS:
+        if marker not in blobs[lib]:
+            failures.append(f"{label}: {meaning}: {marker!r} not in {lib}")
     check_capabilities(label, blobs, failures)
 
 

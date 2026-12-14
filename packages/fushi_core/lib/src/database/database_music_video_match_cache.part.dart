@@ -4,13 +4,13 @@ part of 'database.dart';
 mixin _FushiDbMusicVideoMatchCache on _$FushiDatabase {
   /// 视频 [path] 的声纹缓存；文件大小 / 修改时刻对不上（文件换过）当没有。
   Future<Uint8List?> getMusicVideoPrint(
-    String path, {
+    StoredPath path, {
     required int fileSizeBytes,
     required int fileModifiedAt,
   }) async {
     final MusicVideoPrintRow? row =
         await (select(musicVideoPrints)
-              ..where(($MusicVideoPrintsTable t) => t.path.equals(path)))
+              ..where(($MusicVideoPrintsTable t) => t.path.equalsValue(path)))
             .getSingleOrNull();
     if (row == null ||
         row.fileSizeBytes != fileSizeBytes ||
@@ -22,7 +22,7 @@ mixin _FushiDbMusicVideoMatchCache on _$FushiDatabase {
 
   /// 写 / 覆盖视频 [path] 的声纹。
   Future<void> putMusicVideoPrint(
-    String path, {
+    StoredPath path, {
     required int fileSizeBytes,
     required int fileModifiedAt,
     required Uint8List print,
@@ -38,9 +38,9 @@ mixin _FushiDbMusicVideoMatchCache on _$FushiDatabase {
   );
 
   /// 全部「已对齐过」记录，按 `(track_uid, video_path)` 索引（后台匹配一次取齐）。
-  Future<Map<(String, String), MusicVideoMatchCheckRow>>
+  Future<Map<(String, StoredPath), MusicVideoMatchCheckRow>>
   allMusicVideoMatchChecks() async =>
-      <(String, String), MusicVideoMatchCheckRow>{
+      <(String, StoredPath), MusicVideoMatchCheckRow>{
         for (final MusicVideoMatchCheckRow row in await select(
           musicVideoMatchChecks,
         ).get())
@@ -50,7 +50,7 @@ mixin _FushiDbMusicVideoMatchCache on _$FushiDatabase {
   /// 记一次对齐（同一对覆盖）。
   Future<void> putMusicVideoMatchCheck({
     required String trackUid,
-    required String videoPath,
+    required StoredPath videoPath,
     required int fileSizeBytes,
     required int fileModifiedAt,
     required int checkedAt,

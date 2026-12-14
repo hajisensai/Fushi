@@ -40,9 +40,8 @@ Duration? ttsParseRetryAfter(String? raw, {DateTime? now}) {
   final int? seconds = int.tryParse(value);
   if (seconds != null) return seconds < 0 ? null : Duration(seconds: seconds);
   try {
-    final Duration d = HttpDate.parse(
-      value,
-    ).difference((now ?? DateTime.now()).toUtc());
+    final Duration d = HttpDate.parse(value)
+        .difference((now ?? DateTime.now()).toUtc());
     return d.isNegative ? Duration.zero : d;
   } on HttpException {
     return null;
@@ -51,37 +50,117 @@ Duration? ttsParseRetryAfter(String? raw, {DateTime? now}) {
   }
 }
 
-/// 非 2xx 状态 → 稳定错误码。[retryAfter] 只对 429 / 5xx 有意义（重试层据此等待）。
-TtsFailure ttsFailureForStatus(int status, {Duration? retryAfter}) =>
-    switch (status) {
-      401 || 403 => TtsFailure(TtsFailureCode.unauthorized, 'HTTP $status'),
-      402 => TtsFailure(TtsFailureCode.quotaExceeded, 'HTTP $status'),
-      429 => TtsFailure.withRetry(
-        TtsFailureCode.rateLimited,
-        detail: 'HTTP $status',
-        retryAfter: retryAfter,
-      ),
-      >= 500 => TtsFailure.withRetry(
-        TtsFailureCode.serverError,
-        detail: 'HTTP $status',
-        retryAfter: retryAfter,
-      ),
-      409 => TtsFailure(TtsFailureCode.busy, 'HTTP $status'),
-      400 || 404 || 422 => TtsFailure(TtsFailureCode.rejected, 'HTTP $status'),
-      _ => TtsFailure(TtsFailureCode.badResponse, 'HTTP $status'),
-    };
-
 /// 按错误响应的 JSON 正文细分失败（服务端用正文区分「额度用完」与「key 错」这类同一个
 /// HTTP 状态的情况，如 ElevenLabs 额度用完回 401）。返回 null = 按状态码归一
 /// （[ttsFailureForStatus]）。[body] 解析不了时为 null。正文只用来判类，不进日志。
-typedef TtsErrorClassifier =
-    TtsFailure? Function(int status, Object? body, Duration? retryAfter);
+typedef TtsErrorClassifier = TtsFailure? Function(
+  int status,
+  Object? body,
+  Duration? retryAfter,
+);
 
-/// 错误正文最多读这么多字节（只用来判类）。
-const int _kTtsErrorBodyMaxBytes = 16 * 1024;
+/// 非 2xx 错误正文摘要的读取上限（4 KB，只用来识别参数错误码，绝不留存正文）。
+const int kTtsErrorBodyCapBytes = 4096;
 
-/// 非 2xx 响应 → [TtsFailure]。没有 [classify] 时不读正文（直接丢弃）。
-Future<TtsFailure> _failureForResponse(
+final RegExp _kSafeParamName = RegExp(r'^[A-Za-z0-9_.-]{1,40}$');
+
+final RegExp _kUnsupportedParamMessage = RegExp(
+  r'\b(not supported|unsupported|unrecognized|unknown parameter|unknown field|extra inputs are not permitted|extra fields not permitted|unexpected keyword)\b',
+);
+
+String? _sanitizeTtsErrorParam(Object? raw) {
+  if (raw is! String) return null;
+  final String trimmed = raw.trim();
+  if (trimmed.isEmpty || trimmed == 'input') return null;
+  return _kSafeParamName.hasMatch(trimmed) ? trimmed : null;
+}
+
+/// 解析 400 / 422 JSON 错误响应体，判断是否属于「请求参数不被支持」
+/// （如 OpenAI / VPTTS 的 `unsupported_parameter` 或 FastAPI / Pydantic 的
+/// `extra_forbidden`）。文本被拒（`unsupported_text` / `param == "input"`）
+/// 与其它错误一律返回 `isUnsupported: false`。
+({bool isUnsupported, String? param}) ttsParseUnsupportedParameterError(
+  List<int> bodyBytes,
+) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(utf8.decode(bodyBytes, allowMalformed: true));
+  } on FormatException {
+    return (isUnsupported: false, param: null);
+  }
+  if (decoded is! Map) return (isUnsupported: false, param: null);
+
+  final Object? err = decoded['error'];
+  if (err is Map) {
+    final Object? rawCode = err['code'];
+    final String? code = rawCode is String
+        ? rawCode.trim().toLowerCase()
+        : null;
+    final Object? rawParam = err['param'];
+    final Object? rawMsg = err['message'];
+    final String? message = rawMsg is String
+        ? rawMsg.trim().toLowerCase()
+        : null;
+    if (code == 'unsupported_text' ||
+        (rawParam is String && rawParam.trim() == 'input')) {
+      return (isUnsupported: false, param: null);
+    }
+    final String? param = _sanitizeTtsErrorParam(rawParam);
+    if (code == 'unsupported_parameter' ||
+        code == 'unknown_parameter' ||
+        code == 'extra_forbidden') {
+      return (isUnsupported: true, param: param);
+    }
+    if (param != null &&
+        message != null &&
+        _kUnsupportedParamMessage.hasMatch(message)) {
+      return (isUnsupported: true, param: param);
+    }
+  }
+
+  final Object? detail = decoded['detail'];
+  if (detail is List) {
+    for (final Object? item in detail) {
+      if (item is! Map) continue;
+      final Object? rawType = item['type'];
+      final String? type = rawType is String
+          ? rawType.trim().toLowerCase()
+          : null;
+      if (type != 'extra_forbidden' && type != 'value_error.extra') continue;
+      final Object? loc = item['loc'];
+      if (loc is List && loc.isNotEmpty) {
+        final String? param = _sanitizeTtsErrorParam(loc.last);
+        if (param != null) return (isUnsupported: true, param: param);
+      }
+    }
+  }
+
+  return (isUnsupported: false, param: null);
+}
+
+Future<List<int>> _readErrorSnippet(HttpClientResponse response) async {
+  final BytesBuilder bytes = BytesBuilder(copy: false);
+  try {
+    await for (final List<int> chunk in response.timeout(
+      const Duration(seconds: 5),
+    )) {
+      final int remaining = kTtsErrorBodyCapBytes - bytes.length;
+      if (remaining <= 0) break;
+      if (chunk.length > remaining) {
+        bytes.add(chunk.sublist(0, remaining));
+        break;
+      }
+      bytes.add(chunk);
+    }
+  } catch (_) {
+    // 读错误摘要失败不影响按 HTTP 状态码归类。
+  }
+  return bytes.takeBytes();
+}
+
+/// 非 2xx 响应 → [TtsFailure] 的唯一路径：有上限地读一次错误正文（[kTtsErrorBodyCapBytes]）
+/// → provider 的 [classify]（如有）→ 通用「不支持的参数」识别 → 按状态码归一。
+Future<TtsFailure> _failureForErrorResponse(
   HttpClientResponse response,
   TtsErrorClassifier? classify,
 ) async {
@@ -89,28 +168,72 @@ Future<TtsFailure> _failureForResponse(
   final Duration? retryAfter = ttsParseRetryAfter(
     response.headers.value(HttpHeaders.retryAfterHeader),
   );
-  if (classify == null) {
+  final List<int>? errorBody =
+      (classify != null || status == 400 || status == 422)
+      ? await _readErrorSnippet(response)
+      : null;
+  if (errorBody == null) {
     await response.drain<void>().catchError((Object _) {});
-    return ttsFailureForStatus(status, retryAfter: retryAfter);
   }
-  Object? body;
-  try {
-    final BytesBuilder bytes = BytesBuilder(copy: false);
-    await for (final List<int> chunk in response.timeout(
-      const Duration(seconds: 10),
-    )) {
-      if (bytes.length + chunk.length > _kTtsErrorBodyMaxBytes) break;
-      bytes.add(chunk);
+  if (classify != null && errorBody != null) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(errorBody, allowMalformed: true));
+    } on FormatException {
+      decoded = null;
     }
-    body = jsonDecode(utf8.decode(bytes.takeBytes(), allowMalformed: true));
-  } on Object {
-    body = null;
+    final TtsFailure? classified = classify(status, decoded, retryAfter);
+    if (classified != null) return classified;
   }
-  return classify(status, body, retryAfter) ??
-      ttsFailureForStatus(status, retryAfter: retryAfter);
+  return ttsFailureForStatus(
+    status,
+    retryAfter: retryAfter,
+    errorBody: errorBody,
+  );
 }
 
-/// 发一个请求，把 2xx 响应体写进 [outputPath]；非 2xx 抛 [TtsFailure]（给了 [classifyError] 才读错误正文判类）。
+/// 非 2xx 状态 → 稳定错误码。[retryAfter] 只对 429 / 5xx 有意义（重试层据此等待）。
+/// 400 / 422 若给了 [errorBody]，会识别「不支持的请求参数」并映射为
+/// [TtsFailureCode.unsupportedParameter]。
+TtsFailure ttsFailureForStatus(
+  int status, {
+  Duration? retryAfter,
+  List<int>? errorBody,
+}) {
+  if ((status == 400 || status == 422) &&
+      errorBody != null &&
+      errorBody.isNotEmpty) {
+    final ({bool isUnsupported, String? param}) parsed =
+        ttsParseUnsupportedParameterError(errorBody);
+    if (parsed.isUnsupported) {
+      return TtsFailure.unsupportedParameter(
+        param: parsed.param,
+        detail: parsed.param == null
+            ? 'HTTP $status'
+            : 'HTTP $status (${parsed.param})',
+      );
+    }
+  }
+  return switch (status) {
+    401 || 403 => TtsFailure(TtsFailureCode.unauthorized, 'HTTP $status'),
+    402 => TtsFailure(TtsFailureCode.quotaExceeded, 'HTTP $status'),
+    429 => TtsFailure.withRetry(
+      TtsFailureCode.rateLimited,
+      detail: 'HTTP $status',
+      retryAfter: retryAfter,
+    ),
+    >= 500 => TtsFailure.withRetry(
+      TtsFailureCode.serverError,
+      detail: 'HTTP $status',
+      retryAfter: retryAfter,
+    ),
+    409 => TtsFailure(TtsFailureCode.busy, 'HTTP $status'),
+    400 || 404 || 422 => TtsFailure(TtsFailureCode.rejected, 'HTTP $status'),
+    _ => TtsFailure(TtsFailureCode.badResponse, 'HTTP $status'),
+  };
+}
+
+/// 发一个请求，把 2xx 响应体写进 [outputPath]；非 2xx 抛 [TtsFailure]（给了 [classifyError] 先按正文判类）。
 /// 返回写入的字节数。
 Future<int> ttsSendToFile({
   required HttpClient client,
@@ -141,7 +264,7 @@ Future<int> ttsSendToFile({
       kTtsRequestTimeout,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw await _failureForResponse(response, classifyError);
+      throw await _failureForErrorResponse(response, classifyError);
     }
     final IOSink sink = File(outputPath).openWrite();
     int written = 0;
@@ -202,7 +325,7 @@ Future<Object?> ttsGetJson({
       const Duration(seconds: 30),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw await _failureForResponse(response, classifyError);
+      throw await _failureForErrorResponse(response, classifyError);
     }
     token.throwIfCancelled();
     return await _readJsonBody(
@@ -281,7 +404,7 @@ Future<Object?> ttsSendForJson({
       kTtsRequestTimeout,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw await _failureForResponse(response, classifyError);
+      throw await _failureForErrorResponse(response, classifyError);
     }
     final Object? decoded = await _readJsonBody(
       response,

@@ -1,7 +1,7 @@
 """对拍 `buildAsrGreedyGraph`（Dart 运行时拼装的 RNN-T 贪心解码 Loop 图）与逐帧贪心参考。
 
 流程：
-1. `dart run fushi/tool/asr_build_greedy_graph.dart` 用真 decoder/joiner（int8 与 fp32 两套）
+1. `dart fushi/tool/asr_build_greedy_graph.dart` 用真 decoder/joiner（int8 与 fp32 两套）
    以及 `fushi/test/asr/fixtures/` 的极小合成夹具各拼一张图；
 2. `onnx.checker.check_model(full_check=True)`；
 3. kaldi-native-fbank（参数同 `asr_fbank.dart` 文件头 / `gen_fbank_golden.py`）→ int8 encoder →

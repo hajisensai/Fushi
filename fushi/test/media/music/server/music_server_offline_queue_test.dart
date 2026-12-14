@@ -20,6 +20,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/music_server_loudness.dart';
 
+import '../../../helpers/listenable_wait.dart';
+
 /// 能补记播放、能收藏、能报响度的服务器替身。
 class _Server extends Fake
     implements
@@ -296,10 +298,12 @@ void main() {
       addTearDown(favs.dispose);
       final MusicPlayItem k = item('k');
       expect(favs.isFavorite(k), isFalse);
-      for (int i = 0; i < 20 && !favs.isFavorite(k); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(favs.isFavorite(k), isTrue);
+      // 收藏态由离线队列 attach 后异步回放：等 favs 自己的变化信号，不按墙钟预算轮询。
+      await untilListenable(
+        favs,
+        () => favs.isFavorite(k),
+        what: '离线队列里记着的收藏回放到 favs',
+      );
     });
   });
 

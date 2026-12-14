@@ -25,14 +25,14 @@ void main() {
     for (final MediaImageRow row in await db.getMediaImagesForCollection(
       collectionId,
     ))
-      (row.kind, row.path),
+      (row.kind, (row.path as ExternalPath).absolute),
   ];
 
   MediaImagesCompanion scraped(MediaImageKind kind, String path) =>
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(collectionId),
         kind: kind.dbValue,
-        path: path,
+        path: StoredPath.external(path),
         sourceUrl: Value<String?>('https://images.example/$path'),
       );
 
@@ -40,12 +40,12 @@ void main() {
     await db.setCollectionDiscImage(
       collectionId,
       MediaImageKind.discArt,
-      'disc.jpg',
+      StoredPath.external('disc.jpg'),
     );
     await db.setCollectionDiscImage(
       collectionId,
       MediaImageKind.discCover,
-      'tall.jpg',
+      StoredPath.external('tall.jpg'),
     );
     await db
         .replaceMediaImagesForCollection(collectionId, <MediaImagesCompanion>[
@@ -70,12 +70,12 @@ void main() {
     await db.setCollectionDiscImage(
       collectionId,
       MediaImageKind.discArt,
-      'old.jpg',
+      StoredPath.external('old.jpg'),
     );
     await db.setCollectionDiscImage(
       collectionId,
       MediaImageKind.discArt,
-      'new.jpg',
+      StoredPath.external('new.jpg'),
     );
     expect(await images(), <(String, String)>[('disc_art', 'new.jpg')]);
     expect(

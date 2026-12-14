@@ -26,18 +26,8 @@ const path = require('path');
 const vm = require('vm');
 
 // --- Extract the verbatim fushiSelection source from the Dart raw string. ---
-const scriptsPath = path.resolve(
-  __dirname,
-  '../../lib/src/reader/reader_selection_scripts.dart',
-);
-const dart = fs.readFileSync(scriptsPath, 'utf8');
-const startMarker = 'static String source() => r"""';
-const startIdx = dart.indexOf(startMarker);
-assert.ok(startIdx >= 0, 'missing source() raw-string start marker');
-const bodyStart = startIdx + startMarker.length;
-const endIdx = dart.indexOf('""";', bodyStart);
-assert.ok(endIdx > bodyStart, 'missing source() raw-string end marker');
-const jsSource = dart.substring(bodyStart, endIdx);
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const jsSource = engineFile('selection');
 assert.ok(
   jsSource.includes('getSentenceContext: function'),
   'extracted source must contain getSentenceContext',

@@ -4,10 +4,11 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
-import 'package:fushi/src/sync/backup_path_rebase.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// TODO-1171: after importing a backup on another machine, single-word local
@@ -16,66 +17,12 @@ import 'temp_dir_cleanup.dart';
 /// (local_audio_dbs -> s:<json>, audio_source_configs -> j:<json>), but the old
 /// rebase json-decoded the whole tagged string and silently no-op'd. The fix
 /// (a) strips/re-applies the tag and (b) re-homes BOTH prefs by FILENAME.
+///
+/// 第 3 批 D2-backup 起两个偏好里的路径存逻辑路径，写入边界按 `PrefKey.pathShape` 换算，换设备
+/// 不改写就解析到本机；D2-app 起副本的落点是本机 support 根下的库目录
+/// （`EngineStorageArea.localAudioLibraries`，`fushi-root://support/local_audio/<文件名>`），恢复
+/// 直接解进库目录。用例按两台设备各自登记受管根，库用带 app 偏好登记表的上下文开。
 void main() {
-  group('pure path-normalization helpers', () {
-    test('normalizeLocalAudioDbsJson re-homes internal copies by filename', () {
-      final String body = jsonEncode(<Map<String, Object?>>[
-        <String, Object?>{
-          'path': r'C:\Users\A\support\local_audio_111.db',
-          'displayName': 'Forvo',
-          'enabled': true,
-        },
-        <String, Object?>{
-          'path': r'D:\my_dicts\external.db',
-          'displayName': 'External',
-          'enabled': true,
-        },
-      ]);
-      final List<dynamic> out =
-          jsonDecode(normalizeLocalAudioDbsJson(body, '/home/b/support'))
-              as List<dynamic>;
-      expect(
-        (out[0] as Map)['path'],
-        p.join('/home/b/support', 'local_audio_111.db'),
-      );
-      expect((out[1] as Map)['path'], r'D:\my_dicts\external.db');
-    });
-
-    test(
-      'normalizeAudioSourceConfigsJson only re-homes localAudio entries',
-      () {
-        final String body = jsonEncode(<Map<String, Object?>>[
-          <String, Object?>{'kind': 'fushiRemote', 'enabled': true},
-          <String, Object?>{
-            'kind': 'remoteAudio',
-            'enabled': true,
-            'url': 'http://localhost:8765/get?term={term}',
-          },
-          <String, Object?>{
-            'kind': 'localAudio',
-            'enabled': true,
-            'label': 'Forvo',
-            'path': r'C:\Users\A\support\local_audio_222.db',
-          },
-        ]);
-        final List<dynamic> out =
-            jsonDecode(normalizeAudioSourceConfigsJson(body, '/home/b/support'))
-                as List<dynamic>;
-        expect((out[0] as Map)['kind'], 'fushiRemote');
-        expect((out[1] as Map)['url'], 'http://localhost:8765/get?term={term}');
-        expect(
-          (out[2] as Map)['path'],
-          p.join('/home/b/support', 'local_audio_222.db'),
-        );
-      },
-    );
-
-    test('malformed bodies are returned verbatim', () {
-      expect(normalizeLocalAudioDbsJson('not json', '/x'), 'not json');
-      expect(normalizeAudioSourceConfigsJson('{oops', '/x'), '{oops');
-    });
-  });
-
   group('cross-machine import (production tagged prefs)', () {
     late Directory src;
     late Directory dst;
@@ -85,6 +32,7 @@ void main() {
       dst = await Directory.systemTemp.createTemp('la_port_dst_');
     });
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       for (final Directory d in <Directory>[src, dst]) {
         try {
           if (d.existsSync()) await cleanupTempDir(d);
@@ -104,12 +52,18 @@ void main() {
         'and stay PrefCodec-tagged', () async {
       final String srcDbDir = p.join(src.path, 'db');
       Directory(srcDbDir).createSync(recursive: true);
-      final String laPath = p.join(srcDbDir, 'local_audio_111.db');
+      final String laPath = p.join(
+        srcDbDir,
+        'local_audio',
+        'local_audio_111.db',
+      );
       await writeFile(laPath, 'FORVO');
       await writeFile('$laPath-wal', 'WAL');
+      registerTestStorageRoots(documents: src.path, support: srcDbDir);
 
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
+        hostContext: appPrefsTestHostContext(),
       );
       await db.setPref(
         'local_audio_dbs',
@@ -147,30 +101,49 @@ void main() {
 
       final String dstDbDir = p.join(dst.path, 'db');
       Directory(dstDbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: dst.path, support: dstDbDir);
       await BackupRestoreService.restoreBackup(
         dbDirectory: dstDbDir,
         zipPath: zip,
       );
 
-      expect(File(p.join(dstDbDir, 'local_audio_111.db')).existsSync(), isTrue);
+      final String dstCopy = p.join(
+        dstDbDir,
+        'local_audio',
+        'local_audio_111.db',
+      );
+      expect(File(dstCopy).existsSync(), isTrue);
+      expect(
+        File(p.join(dstDbDir, 'local_audio_111.db')).existsSync(),
+        isFalse,
+      );
 
-      final FushiDatabase restored = FushiDatabase(dstDbDir);
+      final FushiDatabase restored = FushiDatabase(
+        dstDbDir,
+        hostContext: appPrefsTestHostContext(),
+      );
       try {
-        final Map<String, String> prefs = await restored.getAllPrefs();
-        expect(prefs['local_audio_dbs']!, startsWith('s:'));
-        expect(prefs['audio_source_configs']!, startsWith('j:'));
+        // 低层读口交库内形态；读回的库用 app 偏好登记表开、经同一个读出换算按本机路径断言。
+        final PrefsCore prefs = restored.fixedPrefsCore(
+          await restored.getAllPrefs(),
+        );
+        expect(prefs.rawOf('local_audio_dbs')!, startsWith('s:'));
+        expect(prefs.rawOf('audio_source_configs')!, startsWith('j:'));
 
         final List<dynamic> dbs =
             jsonDecode(
-                  PrefCodec.decode<String>(prefs['local_audio_dbs']!, '[]'),
+                  PrefCodec.decode<String>(
+                    prefs.rawOf('local_audio_dbs')!,
+                    '[]',
+                  ),
                 )
                 as List<dynamic>;
         final String dbsPath = (dbs.single as Map)['path'] as String;
-        expect(dbsPath, startsWith(dstDbDir));
+        expect(p.equals(dbsPath, dstCopy), isTrue, reason: dbsPath);
         expect(File(dbsPath).existsSync(), isTrue);
 
         final List<dynamic> cfgs =
-            jsonDecode(prefs['audio_source_configs']!.substring(2))
+            jsonDecode(prefs.rawOf('audio_source_configs')!.substring(2))
                 as List<dynamic>;
         final Map<String, dynamic> local = cfgs
             .cast<Map<String, dynamic>>()
@@ -189,7 +162,11 @@ void main() {
         'the export (paths are personal) — a fresh import has none', () async {
       final String srcDbDir = p.join(src.path, 'db');
       Directory(srcDbDir).createSync(recursive: true);
-      final String laPath = p.join(srcDbDir, 'local_audio_333.db');
+      final String laPath = p.join(
+        srcDbDir,
+        'local_audio',
+        'local_audio_333.db',
+      );
       await writeFile(laPath, 'NHK');
 
       final FushiDatabase db = FushiDatabase.forTesting(

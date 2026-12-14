@@ -3,11 +3,12 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
+    show fushiPlayKeyStyle;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
-import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
-    show fushiPlayButtonBorder;
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show FushiJumpProgressMarks;
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
@@ -25,6 +26,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart'
     show FushiApplePlayPauseButton;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 有声书播放控制条（紧凑型，固定于阅读器底部）。
 ///
@@ -67,12 +69,14 @@ class AudiobookPlayBar extends StatelessWidget {
   final bool reversed;
 
   /// 跟随「反转底栏前进后退按钮」偏好（[ReaderSettings.invertAudiobookSkipDirection]）。
-  /// 为 true 时把 ⏮ / ⏭ 两键的**功能方向**整体互换——左键变下一句/快进、右键变
-  /// 上一句/快退，图标 + tooltip + onPressed 三者一起换以保持视觉与行为一致。
+  /// 为 true 时把 ⏮ / ⏭ 两键的**功能**互换——左键变下一句/快进、右键变上一句/快退
+  /// （onPressed + tooltip / 读屏标签一起换），**箭头图标不动**：左键永远指向左、
+  /// 右键永远指向右（#4543）。竖排日文从右往左读，指向左的键就是「往后读」，所以
+  /// 用户要的是「左箭头 = 下一句」，而不是把箭头也换过去变成 ⏭ ▶ ⏮。
   ///
   /// 与 [reversed] 严格正交：[reversed] 只镜像顶层控件的屏幕左右位置（barItems
-  /// 顺序），不碰任何 onPressed/图标；[invertSkip] 只换三联键内部功能 + 图标，
-  /// 不碰位置。两维度互不连带（BUG-021 契约的延伸）。
+  /// 顺序），不碰任何 onPressed/图标；[invertSkip] 只换三联键两侧的功能，不碰位置
+  /// 与图标。两维度互不连带（BUG-021 契约的延伸）。
   final bool invertSkip;
 
   /// 用户点 ⚙ 设置按钮后触发。由 reader 页面侧注入，因为设置面板要
@@ -111,27 +115,7 @@ class AudiobookPlayBar extends StatelessWidget {
     //
     // MD3 外形是统一的主播放键多边形（[fushiPlayButtonBorder]），固定形状、不再
     // 随按压形变；Apple 不变。
-    final bool glass = isGlassDesign(context);
-    final ButtonStyle? playStyle = fg == null
-        ? (glass
-              ? null
-              : ButtonStyle(
-                  shape: WidgetStatePropertyAll<OutlinedBorder>(
-                    fushiPlayButtonBorder(),
-                  ),
-                ))
-        : glass
-        ? ButtonStyle(
-            backgroundColor: WidgetStatePropertyAll<Color>(fg),
-            foregroundColor: WidgetStatePropertyAll<Color>(
-              appleOnAccent(fg.withValues(alpha: 1)),
-            ),
-          )
-        : IconButton.styleFrom(
-            backgroundColor: fg.withValues(alpha: 0.12),
-            foregroundColor: fg,
-            shape: fushiPlayButtonBorder(),
-          );
+    final ButtonStyle? playStyle = fushiPlayKeyStyle(context, fg);
     // 上一句/下一句、设置齿轮按旧版是无框原生 [IconButton]（仅图标），纸张主题
     // 前景色经 [IconButton.styleFrom] 的 foregroundColor 注入。
     final ButtonStyle? flatStyle = fg != null
@@ -140,51 +124,17 @@ class AudiobookPlayBar extends StatelessWidget {
     // ⏮⏯⏭ 是一个原子组：reversed 镜像整条 bar 时这组只换边、内部方向不动，
     // 否则快退/快进会左右颠倒（BUG-021）。用 min-size Row 包住三键。
     //
-    // [invertSkip] 是一个与 reversed 正交的功能维度：开时把左键（屏幕上仍在
-    // 左、id=audiobook_prev）的图标 + tooltip + onPressed 整体换成「下一句/快进」，
-    // 右键换成「上一句/快退」，三者一起换以免视觉与行为脱节。位置（左右）不变，
-    // 只是功能互换——这与 reversed（只换位置不换功能）互不连带。
-    //
-    // 把「后退」与「前进」两组语义抽成局部记录，再按 invertSkip 决定哪组喂左键、
-    // 哪组喂右键，消除内部的 if 分支特例。
-    final ({IconData icon, String tooltip, VoidCallback onPressed})
-    backwardKey = (
-      icon: skipActionSeconds == 0
-          ? FushiIcons.skipPrevious
-          : FushiIcons.fastRewind,
-      tooltip: skipActionSeconds == 0
-          ? t.prev_sentence
-          : '-${skipActionSeconds}s',
-      onPressed: () {
-        if (skipActionSeconds == 0) {
-          controller.skipToPrevCue();
-        } else {
-          controller.seekRelative(-skipActionSeconds);
-        }
-      },
-    );
-    final ({IconData icon, String tooltip, VoidCallback onPressed}) forwardKey =
-        (
-          icon: skipActionSeconds == 0
-              ? FushiIcons.skipNext
-              : FushiIcons.fastForward,
-          tooltip: skipActionSeconds == 0
-              ? t.next_sentence
-              : '+${skipActionSeconds}s',
-          onPressed: () {
-            if (skipActionSeconds == 0) {
-              controller.skipToNextCue();
-            } else {
-              controller.seekRelative(skipActionSeconds);
-            }
-          },
+    // [invertSkip] 是与 reversed 正交的功能维度：只换两键做什么（onPressed +
+    // tooltip / 读屏标签），箭头图标钉在屏幕左右不动（#4543），见
+    // [_audiobookSkipKeys]。
+    final ({_AudiobookSkipKey left, _AudiobookSkipKey right}) skipKeys =
+        _audiobookSkipKeys(
+          controller: controller,
+          skipActionSeconds: skipActionSeconds,
+          invertSkip: invertSkip,
         );
-    // 左键（屏幕左侧，id=audiobook_prev）：invertSkip 开时变前进键。
-    final ({IconData icon, String tooltip, VoidCallback onPressed}) leftKey =
-        invertSkip ? forwardKey : backwardKey;
-    // 右键（屏幕右侧，id=audiobook_next）：invertSkip 开时变后退键。
-    final ({IconData icon, String tooltip, VoidCallback onPressed}) rightKey =
-        invertSkip ? backwardKey : forwardKey;
+    final _AudiobookSkipKey leftKey = skipKeys.left;
+    final _AudiobookSkipKey rightKey = skipKeys.right;
     // 用户 2026-09-14：底栏不再挂 -10s / +10s 两颗跳秒键。三联键（上一句 / 播放 /
     // 下一句）是底栏的全部传输面；要按秒跳就把「跳转动作」设成 5/10/15/30 秒，
     // 左右两键本身就变成快退 / 快进（[skipActionSeconds] 分支），不必再多两颗。
@@ -507,6 +457,67 @@ class _FocusableBarButton extends StatelessWidget {
   }
 }
 
+/// ⏮⏯⏭ 三联键里的一颗跳转键：图标、tooltip（也是读屏标签）、动作。
+typedef _AudiobookSkipKey = ({
+  IconData icon,
+  String tooltip,
+  VoidCallback onPressed,
+});
+
+/// 三联键左右两颗跳转键的唯一实现（[AudiobookPlayBar] 与 [AudiobookMiniPlayer]
+/// 共用，两处不各写一份）。
+///
+/// 图标跟**屏幕位置**走：左键永远是指向左的 ⏮ / ⏪，右键永远是指向右的 ⏭ / ⏩，
+/// 与三联键「后退在左、前进在右」的排布一致（BUG-021）。功能跟设置走：
+/// [skipActionSeconds] 为 0 按句跳、否则按 N 秒跳；[invertSkip] 只把两键的动作
+/// 与 tooltip 互换，不碰图标（#4543）——竖排日文从右往左读，用户要的是指向左的键
+/// 去下一句，若图标也跟着换，屏幕上就变成 ⏭ ▶ ⏮，箭头与阅读方向反了。
+({_AudiobookSkipKey left, _AudiobookSkipKey right}) _audiobookSkipKeys({
+  required AudiobookPlayerController controller,
+  required int skipActionSeconds,
+  required bool invertSkip,
+}) {
+  final bool bySentence = skipActionSeconds == 0;
+  final ({String tooltip, VoidCallback onPressed}) backward = (
+    tooltip: bySentence ? t.prev_sentence : '-${skipActionSeconds}s',
+    onPressed: () {
+      if (bySentence) {
+        controller.skipToPrevCue();
+      } else {
+        controller.seekRelative(-skipActionSeconds);
+      }
+    },
+  );
+  final ({String tooltip, VoidCallback onPressed}) forward = (
+    tooltip: bySentence ? t.next_sentence : '+${skipActionSeconds}s',
+    onPressed: () {
+      if (bySentence) {
+        controller.skipToNextCue();
+      } else {
+        controller.seekRelative(skipActionSeconds);
+      }
+    },
+  );
+  final ({String tooltip, VoidCallback onPressed}) leftAction = invertSkip
+      ? forward
+      : backward;
+  final ({String tooltip, VoidCallback onPressed}) rightAction = invertSkip
+      ? backward
+      : forward;
+  return (
+    left: (
+      icon: bySentence ? FushiIcons.skipPrevious : FushiIcons.fastRewind,
+      tooltip: leftAction.tooltip,
+      onPressed: leftAction.onPressed,
+    ),
+    right: (
+      icon: bySentence ? FushiIcons.skipNext : FushiIcons.fastForward,
+      tooltip: rightAction.tooltip,
+      onPressed: rightAction.onPressed,
+    ),
+  );
+}
+
 /// M3 Expressive 悬浮迷你播放条（2026-10，工具栏样式 = 悬浮时阅读器底部用它取代
 /// 整宽 [AudiobookPlayBar]）。与 [FushiFloatingToolbar] 同一视觉：64 高全圆角胶囊 +
 /// 阴影，内容 `[上一句] [当前句 + 波浪进度] [下一句] [跟随]`；中间信息区可点
@@ -518,8 +529,8 @@ class _FocusableBarButton extends StatelessWidget {
 /// （[FushiWavyLinearProgress.waving]）。Apple 设计系统下胶囊是分组卡面 + 发丝描边，
 /// 进度是 3px 细线。
 ///
-/// 上一句 / 下一句与 [AudiobookPlayBar] 同一语义：跟随「跳转方式」（按句 / 按 N 秒）
-/// 与 [invertSkip] 功能互换（BUG-021 契约）。
+/// 上一句 / 下一句与 [AudiobookPlayBar] 同一实现（[_audiobookSkipKeys]）：跟随
+/// 「跳转方式」（按句 / 按 N 秒），[invertSkip] 只换功能、箭头图标不动（#4543）。
 class AudiobookMiniPlayer extends StatefulWidget {
   const AudiobookMiniPlayer({
     required this.controller,
@@ -562,7 +573,8 @@ class AudiobookMiniPlayer extends StatefulWidget {
   State<AudiobookMiniPlayer> createState() => _AudiobookMiniPlayerState();
 }
 
-class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
+class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
+    with StateResourceScope<AudiobookMiniPlayer> {
   Timer? _ticker;
 
   /// 所在子树的 [TickerMode]（被歌词覆盖层盖住 / 被别的路由盖住时为 false）。
@@ -571,7 +583,7 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onController);
+    listenTo(widget.controller, _onController, slot: #controller);
   }
 
   @override
@@ -587,15 +599,13 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   void didUpdateWidget(AudiobookMiniPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onController);
-      widget.controller.addListener(_onController);
+      listenTo(widget.controller, _onController, slot: #controller);
     }
     _syncTicker();
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onController);
     _ticker?.cancel();
     super.dispose();
   }
@@ -611,9 +621,12 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   void _syncTicker() {
     final bool run = widget.controller.isPlaying && _tickerModeEnabled;
     if (run && _ticker == null) {
-      _ticker = Timer.periodic(widget.tick, (_) {
-        if (mounted) setState(() {});
-      });
+      _ticker = ownTimer(
+        Timer.periodic(widget.tick, (_) {
+          if (mounted) setState(() {});
+        }),
+        slot: #ticker,
+      );
     } else if (!run) {
       _ticker?.cancel();
       _ticker = null;
@@ -645,36 +658,12 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
     );
   }
 
-  ({IconData icon, String tooltip, VoidCallback onPressed}) _key({
-    required bool forward,
-  }) {
-    final AudiobookPlayerController c = widget.controller;
-    final int skip = widget.skipActionSeconds;
-    if (forward) {
-      return (
-        icon: skip == 0 ? FushiIcons.skipNext : FushiIcons.fastForward,
-        tooltip: skip == 0 ? t.next_sentence : '+${skip}s',
-        onPressed: () {
-          if (skip == 0) {
-            c.skipToNextCue();
-          } else {
-            c.seekRelative(skip);
-          }
-        },
+  ({_AudiobookSkipKey left, _AudiobookSkipKey right}) _skipKeys() =>
+      _audiobookSkipKeys(
+        controller: widget.controller,
+        skipActionSeconds: widget.skipActionSeconds,
+        invertSkip: widget.invertSkip,
       );
-    }
-    return (
-      icon: skip == 0 ? FushiIcons.skipPrevious : FushiIcons.fastRewind,
-      tooltip: skip == 0 ? t.prev_sentence : '-${skip}s',
-      onPressed: () {
-        if (skip == 0) {
-          c.skipToPrevCue();
-        } else {
-          c.seekRelative(-skip);
-        }
-      },
-    );
-  }
 
   /// M3 Expressive 形态（Material 设计系统）：整条是饱和 primaryContainer 大圆角
   /// 胶囊——左端四瓣 cookie 裁切的封面，中间当前句 + 章名小字（可点 = 展开侧板），
@@ -688,14 +677,14 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
     final Color bg = cs.primaryContainer;
     final Color fg = cs.onPrimaryContainer;
     final ButtonStyle flat = IconButton.styleFrom(foregroundColor: fg);
-    final ({IconData icon, String tooltip, VoidCallback onPressed}) left = _key(
-      forward: widget.invertSkip,
-    );
-    final ({IconData icon, String tooltip, VoidCallback onPressed}) right =
-        _key(forward: !widget.invertSkip);
+    final ({_AudiobookSkipKey left, _AudiobookSkipKey right}) skipKeys =
+        _skipKeys();
+    final _AudiobookSkipKey left = skipKeys.left;
+    final _AudiobookSkipKey right = skipKeys.right;
     final int totalMs = c.totalDuration.inMilliseconds;
     final double fraction = totalMs > 0
-        ? (c.globalPosition.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        // 汇点：播放条进度显示。
+        ? (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0)
         : 0.0;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
@@ -860,13 +849,44 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!isGlassDesign(context) && !isEinkTheme(context)) {
-      return _buildExpressive(context);
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) =>
+        _buildCompact(context, progressBar: _appleProgress),
+    material: (BuildContext context) => isEinkTheme(context)
+        ? _buildCompact(context, progressBar: _einkProgress)
+        : _buildExpressive(context),
+  );
+
+  /// Apple：系统细进度条（[FushiLinearProgressIndicator] 的 Apple 分支，全圆角
+  /// 强调色细轨、值变化平滑过渡）。
+  Widget _appleProgress(BuildContext context, double fraction, Color fg) =>
+      FushiLinearProgressIndicator(
+        value: fraction,
+        minHeight: 3,
+        color: appleColorsOf(context).accent,
+        backgroundColor: fg.withValues(alpha: 0.16),
+      );
+
+  /// 墨水屏：无动画的 Material 细条。
+  Widget _einkProgress(BuildContext context, double fraction, Color fg) =>
+      ClipRRect(
+        borderRadius: const BorderRadius.all(Radius.circular(2)),
+        child: LinearProgressIndicator(
+          value: fraction,
+          minHeight: 3,
+          color: fg,
+          backgroundColor: fg.withValues(alpha: 0.16),
+        ),
+      );
+
+  /// Apple 与墨水屏共用的紧凑迷你播放条，只有进度条 [progressBar] 各取一套。
+  Widget _buildCompact(
+    BuildContext context, {
+    required Widget Function(BuildContext context, double fraction, Color fg)
+    progressBar,
+  }) {
     final AudiobookPlayerController c = widget.controller;
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final ({
       Color container,
       Color foreground,
@@ -876,46 +896,18 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer> {
     palette = fushiFloatingToolbarPalette(context, colors: widget.colors);
     final Color fg = palette.foreground;
     final ButtonStyle flat = IconButton.styleFrom(foregroundColor: fg);
-    final ({IconData icon, String tooltip, VoidCallback onPressed}) left = _key(
-      forward: widget.invertSkip,
-    );
-    final ({IconData icon, String tooltip, VoidCallback onPressed}) right =
-        _key(forward: !widget.invertSkip);
+    final ({_AudiobookSkipKey left, _AudiobookSkipKey right}) skipKeys =
+        _skipKeys();
+    final _AudiobookSkipKey left = skipKeys.left;
+    final _AudiobookSkipKey right = skipKeys.right;
     final int totalMs = c.totalDuration.inMilliseconds;
     final double fraction = totalMs > 0
-        ? (c.globalPosition.inMilliseconds / totalMs).clamp(0.0, 1.0)
+        // 汇点：播放条进度显示。
+        ? (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0)
         : 0.0;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
-    // Apple：系统细进度条（[FushiLinearProgressIndicator] 的 Apple 分支，全圆角
-    // 强调色细轨、值变化平滑过渡）；墨水屏：无动画的 Material 细条。
-    final Widget progress = _withJumpMarks(
-      glass
-          ? FushiLinearProgressIndicator(
-              value: fraction,
-              minHeight: 3,
-              color: appleColorsOf(context).accent,
-              backgroundColor: fg.withValues(alpha: 0.16),
-            )
-          : isEinkTheme(context)
-          ? ClipRRect(
-              borderRadius: const BorderRadius.all(Radius.circular(2)),
-              child: LinearProgressIndicator(
-                value: fraction,
-                minHeight: 3,
-                color: fg,
-                backgroundColor: fg.withValues(alpha: 0.16),
-              ),
-            )
-          : FushiWavyLinearProgress(
-              key: const ValueKey<String>('audiobook_mini_player_progress'),
-              value: fraction,
-              waving: c.isPlaying,
-              strokeWidth: 3,
-              color: theme.colorScheme.primary,
-              trackColor: fg.withValues(alpha: 0.16),
-            ),
-    );
+    final Widget progress = _withJumpMarks(progressBar(context, fraction, fg));
     final Widget info = Expanded(
       child: Semantics(
         button: widget.onOpenPanel != null,
@@ -1015,8 +1007,8 @@ class AudiobookPlayFab extends StatelessWidget {
       listenable: controller,
       builder: (BuildContext context, Widget? _) {
         final bool playing = controller.isPlaying;
-        if (isGlassDesign(context)) {
-          return FushiFocusTarget(
+        return FushiSkinSwitch(
+          apple: (BuildContext context) => FushiFocusTarget(
             id: const FushiFocusId('audiobook_play'),
             child: Semantics(
               identifier: 'fushi.reader.audiobook.play_fab',
@@ -1030,20 +1022,20 @@ class AudiobookPlayFab extends StatelessWidget {
                 onPressed: () => controller.togglePlayPause(),
               ),
             ),
-          );
-        }
-        return FushiFocusTarget(
-          id: const FushiFocusId('audiobook_play'),
-          child: FushiToolbarFab(
-            key: const ValueKey<String>('audiobook_play_fab'),
-            icon: playing ? FushiIcons.pause : FushiIcons.play,
-            tooltip: playing ? t.pause : t.play,
-            morphing: true,
-            playButton: true,
-            rounded: playing,
-            size: size,
-            semanticsId: 'fushi.reader.audiobook.play_fab',
-            onPressed: () => controller.togglePlayPause(),
+          ),
+          material: (BuildContext context) => FushiFocusTarget(
+            id: const FushiFocusId('audiobook_play'),
+            child: FushiToolbarFab(
+              key: const ValueKey<String>('audiobook_play_fab'),
+              icon: playing ? FushiIcons.pause : FushiIcons.play,
+              tooltip: playing ? t.pause : t.play,
+              morphing: true,
+              playButton: true,
+              rounded: playing,
+              size: size,
+              semanticsId: 'fushi.reader.audiobook.play_fab',
+              onPressed: () => controller.togglePlayPause(),
+            ),
           ),
         );
       },

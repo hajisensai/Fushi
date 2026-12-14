@@ -3,7 +3,7 @@ import 'dart:io';
 import 'test_flow/comprehensive_test_executor.dart';
 import 'test_flow/comprehensive_test_matrix.dart';
 import 'test_flow/comprehensive_test_reporter.dart';
-import 'test_flow/heavy_lease.dart' show locateCheckoutRoot;
+import 'test_flow/heavy_job.dart' show locateCheckoutRoot;
 import 'test_flow/host_native_libs.dart';
 
 Future<void> main(List<String> args) async {

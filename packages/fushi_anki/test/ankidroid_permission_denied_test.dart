@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // BUG-824：AnkiDroid 权限（READ_WRITE_DATABASE）未授予时制卡失败没有明显提醒。
 //
@@ -19,7 +20,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 //     provider 直接抛出的英文 "permission not granted" 原文）分类成
 //     `AnkiErrorCode.permissionDenied`，供主 app 映射本地化、可操作的提醒文案。
 
-const MethodChannel _channel = MethodChannel('app.fushi.reader/anki');
+const MethodChannel _channel = FushiChannels.anki;
 
 class _ConfiguredAnkiRepository extends AnkiRepository {
   _ConfiguredAnkiRepository(this.settings);

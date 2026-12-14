@@ -1,0 +1,14 @@
+## BUG-6031 · 调度器按 key 的实测预约远端批次，超过节点 room 时空节点也放不下，作业按「等内存」无限排队
+- **报告**：2026-12-10（PR #5083 的 local_gate 卡在 tests 项，调度器状态：`queued #1: dist_test fushi (test, 3 unit(s) pending) waiting 56 min -- remote memory: self-mac 0/9444 MB booked, needs 9984 MB; unavailable now: wight-mac`，3 个只能在 Mac 上跑的单元等了一个多小时）
+- **真实性**：✅ 真 bug（调度器的内存口径不一致）。
+  - 同一个远端批次在调度器里有两个数。可用性看 worker 的需求：`sched_daemon.dart` `_roomOf` → `_remoteMemory(j, n, units: 1).needMb`，按批次大小档取（BUG-5917 的 `schedBatchMeasuredMb`），1 个 suite 的批次远小于 room，所以节点判为可用。放置时策略看的却是预约：`sched_policy.dart` `_slotBar` → `SchedJob.memMbOn` → `sched_model.dart` `schedBookMbOn`。实测过的 key 直接返回各种大小批次合在一起的 p95+10%（self-mac `test` key 为 9984 MB），不按批次大小算，也不截到 room（截到 room 只用于未实测的先验）。预算是 `SchedNode.memRoomOrBudgetMb`，也就是 room 9444 MB。
+  - 结果是节点上什么都没预约时 `0 + 9984 > 9444`，`_slotBar` 判 `SchedWaitKind.memory`。`schedUnitOutlet` 只看 `_nodeBar(now)`（null），所以单元算 open（「等本调度器自己的活结束」），停滞时钟（`kSchedStalledFor` / `kSchedCongestedFor`）都不计时，于是无限等。
+  - 9984 不是批次合并的预约，也不是固定下限，是 `test` key 在 self-mac 上全部批次大小的实测（`node_peaks_v3.jsonl` 里有 units=1 的 9050 MB、units=234 的 12535 MB 等），p95(9050)+10% 后向上取整到 256 MB 的倍数，得 9984。
+  - 按拍板 `infra-sched-remote-limit-vs-admission`（a，#5050）：room 是节点的准入口径，「放得下吗」由 worker 的需求对 room 判，放不下就判暂时不可用（`_roomOf` → `memShortWhy` → stalled，有界）。预约这一面漏了，没有截到 room。
+- **[x] ① 已修复（机制）**，调度器代数 42 → 43（`sched_protocol.dart`，`sched_generation.json` 已重算）：
+  - `sched_model.dart` 新增 `schedRoomBookMb` / `SchedJob.bookMbOn`：批次对节点预算的预约 = `memMbOn` 截到节点 room（room 已知且 > 0 时）。策略的 `_slotBar`、`start` 和 `reservedFor` 都改用它。`_memoryLimitBar` 仍按没截的 `memMbOn` 对上限判「跑不了」。
+  - 由此得到一条不变式：节点对作业可用时，节点上没有别的预约就一定放得下，「等内存」只可能是在等别的活结束。批次放不进 room 的情况由 `_roomOf` 按 worker 的需求判为暂时不可用，交给有界的停滞时钟（`kSchedStalledFor`）处理，到时交回，local_gate 记为「没有公平运行」（infra），不判绿。room 未知时预算就是上限，超上限判 cannot，立即交回。
+- **[x] ② 已加自动化测试**：
+  - `fushi/test/tools/sched_policy_test.dart`「a booking never outgrows an empty node (BUG-6031)」：实测超过 room 时按 room 预约并放到空节点；第二批按「等内存」等第一批；room 未知时超上限判 never；对 room × 实测的整张矩阵断言「节点可用时从不出现内存等待」。
+  - `fushi/test/tools/sched_daemon_test.dart`「a job whose key measured past the room but whose batch fits it runs there ...」：照现场复现，key 9984 MB、room 9452 MB、1 suite 档 3328 MB，作业在远端跑完，worker 收到的需求是 3328，预约是 9452。
+- **备注**：key 级预约不分批次大小（只有 worker 的需求分），这个问题保留：预约只用来在本调度器自己的批次之间打包，截到 room 后最多是保守地少并发一批，不会再出现死等。

@@ -8,6 +8,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
+
 /// 一张列式表。[bytes] 必须从缓冲区起点 8 字节对齐（`TransferableTypedData.materialize()` 的结果与新分配的
 /// `Uint8List` 都是）。
 final class SrsColumns {
@@ -76,7 +78,7 @@ final class SrsColumns {
 
   T _col<T>(String name) {
     final Object? c = _cols[name];
-    if (c is! T) throw StateError('SrsColumns: no $T column "$name"');
+    if (c is! T) throw InvariantError('SrsColumns: no $T column "$name"');
     return c;
   }
 

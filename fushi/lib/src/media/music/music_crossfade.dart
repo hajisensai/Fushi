@@ -29,6 +29,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 
 /// 交叉淡入此刻能不能用。
 enum MusicCrossfadeAvailability {
@@ -210,6 +211,7 @@ abstract interface class MusicCrossfadeInstance implements MusicOutputBackend {
   set crossfadeFiltersEnabled(bool value);
 
   /// 作为交叉淡入的「下一首」预加载（暂停）：它加载时淡入 [fadeIn]（媒体时间）。
+  @startsPlayback
   Future<void> openIncoming(MusicPlayItem item, {required Duration fadeIn});
 
   /// 正在出声的曲目加载时装了交叉淡入滤镜。

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show FushiGlassMaterial, FushiGlassTheme;
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -462,4 +464,107 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  // 外壳动作组的「换组身份」与排版看的是同一份列表
+  // （[FushiShellHeaderActions.resolvedActions]）：Apple macOS 档的
+  // appleDesktopActions 增减（音乐库进出推荐分区时的「刷新」）要换 key、走整组
+  // 交叉切换、连同收纳回差状态一起重建；其余档这份动作不排出，签名也不受影响。
+  group('外壳动作组签名含 appleDesktopActions（只在 Apple macOS 档）', () {
+    Future<Set<Key>> pillKeys(
+      WidgetTester tester, {
+      required bool apple,
+      required FushiShellActionsSlot slot,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            platform: TargetPlatform.macOS,
+            extensions: <ThemeExtension<dynamic>>[
+              FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
+            ],
+          ),
+          themeAnimationDuration: Duration.zero,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topRight,
+              child: FushiFloatingActionsPill(slot: slot),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return keysNow(tester);
+    }
+
+    FushiShellHeaderActions actionsWith({required bool refresh}) =>
+        FushiShellHeaderActions(
+          appleDesktopActions: <Widget>[
+            if (refresh)
+              FushiIconButton(
+                key: const ValueKey<String>('desktop-refresh'),
+                tooltip: 'refresh',
+                icon: Icons.refresh,
+                onTap: () {},
+              ),
+          ],
+          actions: <Widget>[
+            FushiIconButton(
+              key: const ValueKey<String>('search'),
+              tooltip: 'search',
+              icon: Icons.search,
+              onTap: () {},
+            ),
+          ],
+        );
+
+    for (final bool apple in <bool>[true, false]) {
+      testWidgets(apple ? 'Apple macOS 档：增减即换组' : 'M3E：签名不变', (
+        WidgetTester tester,
+      ) async {
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final FushiShellActionsSlot slot = FushiShellActionsSlot();
+        addTearDown(slot.dispose);
+        final Object owner = Object();
+
+        slot.claim(owner, visible: true, actions: actionsWith(refresh: true));
+        final Set<Key> withRefresh = await pillKeys(
+          tester,
+          apple: apple,
+          slot: slot,
+        );
+        expect(withRefresh, hasLength(1));
+        expect(
+          find.byKey(const ValueKey<String>('desktop-refresh')),
+          apple ? findsOneWidget : findsNothing,
+        );
+
+        slot.claim(owner, visible: true, actions: actionsWith(refresh: false));
+        await tester.pumpAndSettle();
+        final Set<Key> without = keysNow(tester);
+        expect(without, hasLength(1));
+        if (apple) {
+          expect(without, isNot(equals(withRefresh)), reason: '刷新钮增减算换组');
+        } else {
+          expect(without, equals(withRefresh), reason: 'M3E 不排出 desktop 动作');
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
 }
+
+/// 悬浮动作组当前的换组 key：包住动作组本体（私有 `_FloatingActionsBody`）的
+/// `KeyedSubtree(key: ValueKey<Object>(签名))`。
+Set<Key> keysNow(WidgetTester tester) => <Key>{
+  for (final KeyedSubtree w in tester.widgetList<KeyedSubtree>(
+    find.descendant(
+      of: find.byType(FushiFloatingActionsPill),
+      matching: find.byType(KeyedSubtree),
+    ),
+  ))
+    if (w.key != null &&
+        w.child.runtimeType.toString() == '_FloatingActionsBody')
+      w.key!,
+};

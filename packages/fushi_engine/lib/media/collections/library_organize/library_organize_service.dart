@@ -142,6 +142,30 @@ class LibraryOrganizeService {
                 .get())
             .length;
 
+    // 运行记录收尾（成功、业务失败、上抛前都要写，不留停在 running 的记录）。
+    Future<void> finishRun() async {
+      await (db.update(
+        db.libraryOrganizeRuns,
+      )..where((t) => t.id.equals(runId))).write(
+        LibraryOrganizeRunsCompanion(
+          finishedAt: Value<int?>(_clock().millisecondsSinceEpoch),
+          // 只有每一块都处理完才是 done——自动整理的水位只认 done（见
+          // [lastCompletedAutoRunStartedAt]），中途被失败 / 取消截断的那批新条目
+          // 下一轮还会再看。
+          status: Value<String>(switch (status) {
+            LibraryOrganizeStatus.done => 'done',
+            LibraryOrganizeStatus.cancelled => 'cancelled',
+            LibraryOrganizeStatus.failed => 'failed',
+            LibraryOrganizeStatus.noProvider => 'skipped',
+          }),
+          requestCount: Value<int>(requests),
+          inputTokens: Value<int>(inputTokens),
+          outputTokens: Value<int>(outputTokens),
+          error: Value<String?>(error),
+        ),
+      );
+    }
+
     try {
       // ① 规则：刮到同一个作品的散条目成组（不花钱，没提供商也做）。
       LibraryOrganizeFacts facts = await _facts(domain, onlyEntryKeys);
@@ -246,33 +270,21 @@ class LibraryOrganizeService {
         ),
       );
       changes = await countChanges();
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('libraryOrganize.run', e, stack);
       status = LibraryOrganizeStatus.failed;
       error ??= 'internal_error';
       changes = await countChanges();
+    } on Error {
+      // 原生库加载失败（硬依赖）与程序错误原样上抛（BUG-5813），但运行记录先收尾成
+      // failed：不留一条永远停在 running 的记录。
+      status = LibraryOrganizeStatus.failed;
+      error ??= 'internal_error';
+      await finishRun();
+      rethrow;
     }
 
-    await (db.update(
-      db.libraryOrganizeRuns,
-    )..where((t) => t.id.equals(runId))).write(
-      LibraryOrganizeRunsCompanion(
-        finishedAt: Value<int?>(_clock().millisecondsSinceEpoch),
-        // 只有每一块都处理完才是 done——自动整理的水位只认 done（见
-        // [lastCompletedAutoRunStartedAt]），中途被失败 / 取消截断的那批新条目
-        // 下一轮还会再看。
-        status: Value<String>(switch (status) {
-          LibraryOrganizeStatus.done => 'done',
-          LibraryOrganizeStatus.cancelled => 'cancelled',
-          LibraryOrganizeStatus.failed => 'failed',
-          LibraryOrganizeStatus.noProvider => 'skipped',
-        }),
-        requestCount: Value<int>(requests),
-        inputTokens: Value<int>(inputTokens),
-        outputTokens: Value<int>(outputTokens),
-        error: Value<String?>(error),
-      ),
-    );
+    await finishRun();
     return LibraryOrganizeResult(
       status: status,
       runId: runId,

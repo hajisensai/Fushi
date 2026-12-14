@@ -193,7 +193,7 @@ Future<void> seedMusicLibrary(FushiDatabase db) async {
         .insert(
           MusicTracksCompanion.insert(
             trackUid: uid,
-            path: '/music/$uid.flac',
+            path: rootRegistry.toStored('/music/$uid.flac'),
             title: title,
             artistCredit: Value<String?>(artist),
             albumUid: Value<String?>(albumUid),

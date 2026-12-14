@@ -19,6 +19,9 @@ add_executable(${BINARY_NAME}
   "screen_ocr_overlay.cc"
   "deck_buttons.cc"
   "global_lookup_channel.cc"
+  "hang_watchdog.cc"
+  "subtitle_font_fallback.cc"
+  "subtitle_font_fallback_channel.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -33,6 +36,21 @@ target_compile_options(${BINARY_NAME} PRIVATE -Werror)
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
+# BUG-5961: libgcc_s must come before libflutter_linux_gtk.so in the
+# executable's DT_NEEDED list. The engine library exports part of LLVM
+# libunwind (_Unwind_RaiseException, _Unwind_Resume, _Unwind_GetGR, ... but not
+# _Unwind_GetIPInfo), and the dynamic linker resolves each symbol from the
+# first object in load order that defines it. With libflutter first, a C++
+# exception thrown by g++-built code (plugins, this runner) starts in LLVM's
+# unwinder while libstdc++'s personality routine queries libgcc's with LLVM's
+# context: no handler is ever found and every throw ends in std::terminate,
+# even inside a matching try/catch (gamepads_linux aborted the app at startup
+# when /dev/input is missing). Linking libgcc_s first (kept even under
+# --as-needed) makes the whole _Unwind_* ABI resolve to libgcc for everyone.
+# tool/linux/build_bundle.sh checks the resulting order.
+target_link_options(${BINARY_NAME} BEFORE PRIVATE
+  "LINKER:--push-state,--no-as-needed" "-lgcc_s" "LINKER:--pop-state")
+
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
@@ -42,6 +60,29 @@ target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::FONTCONFIG
   ${CMAKE_DL_LIBS})
+# Hang watchdog (hang_watchdog.cc): its side thread.
+find_package(Threads REQUIRED)
+target_link_libraries(${BINARY_NAME} PRIVATE Threads::Threads)
+
+# ASS missing-font fallback must replay libass's fontconfig get_fallback against
+# the real system fonts: sorted sans-serif fallback list, append-only face list
+# and libass weight matching inside the family (same gate as the Windows
+# DirectWrite one in windows/runner/CMakeLists.txt).
+add_executable(fushi_linux_subtitle_font_fallback_test
+  "tests/subtitle_font_fallback_test.cc"
+  "subtitle_font_fallback.cc"
+)
+apply_standard_settings(fushi_linux_subtitle_font_fallback_test)
+target_compile_features(fushi_linux_subtitle_font_fallback_test PRIVATE
+  cxx_std_20)
+target_link_libraries(fushi_linux_subtitle_font_fallback_test PRIVATE
+  PkgConfig::FONTCONFIG)
+add_custom_target(fushi_linux_subtitle_font_fallback_gate
+  COMMAND "$<TARGET_FILE:fushi_linux_subtitle_font_fallback_test>"
+  DEPENDS fushi_linux_subtitle_font_fallback_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_linux_subtitle_font_fallback_gate)
 
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

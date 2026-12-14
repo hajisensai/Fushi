@@ -1,51 +1,13 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
+import 'package:fushi/src/platform/deferred_link_queue.dart';
 
-/// 快捷方式 URL 的冷启动排队。
-///
-/// 冷启动时 URL 比 `initialise()` 先到，而 HomePage.initState 会把首页 tab 重置
-/// 成启动 tab，所以先存着，等 home 挂载后的首帧再落地；连点多次只落最后一条。
-class AppShortcutQueue {
-  AppShortcutQueue({required this.isActive, required this.run});
-
-  /// 宿主（根 widget）是否还挂着；帧回调跑到时已卸载就丢弃。
-  final bool Function() isActive;
-
-  /// 真正的落地动作（见 [runAppShortcut]）。
-  final Future<void> Function(AppShortcut shortcut) run;
-
-  AppShortcut? _pending;
-  bool _scheduled = false;
-
-  @visibleForTesting
-  AppShortcut? get pending => _pending;
-
-  /// URL 到达：先存下；[ready]（app 已初始化、首页即将渲染）时立刻排到下一帧。
-  /// 未就绪时由宿主在就绪后的 build 里调 [schedule]。
-  void enqueue(AppShortcut shortcut, {required bool ready}) {
-    _pending = shortcut;
-    if (ready) schedule();
-  }
-
-  /// 有排队的快捷方式就在下一帧落地。根 build 每次都会调，重复调用是 no-op。
-  void schedule() {
-    if (_scheduled || _pending == null) return;
-    _scheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scheduled = false;
-      final AppShortcut? shortcut = _pending;
-      _pending = null;
-      if (shortcut != null && isActive()) unawaited(run(shortcut));
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-}
+/// 长按图标快捷方式的冷启动排队（见 [DeferredLinkQueue]）。
+typedef AppShortcutQueue = DeferredLinkQueue<AppShortcut>;
 
 /// 落地一条长按图标快捷方式。
 ///

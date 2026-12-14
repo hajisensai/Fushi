@@ -1446,7 +1446,7 @@ class _Executor {
         final int? id = int.tryParse(k);
         return id != null && await db.getMediaCollectionById(id) != null;
       case MediaLinkKind.videoEpisode:
-        return await (db.select(db.videoBooks)
+        return await (db.select(db.videoBookEntries)
                   ..where((t) => t.bookUid.equals(k))
                   ..limit(1))
                 .getSingleOrNull() !=

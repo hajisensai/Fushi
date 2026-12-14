@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio_core.dart';
 
-import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
+import 'package:fushi_core/fushi_core.dart' show isPairedSrtBookRow;
 
 /// 给「没有用户 EPUB 正文」的字幕书补一本书籍文件时，书籍导入对话框需要的预填。
 ///
@@ -22,7 +22,9 @@ class SrtBookEpubAttachPrefill {
     required this.subtitlePath,
   });
 
-  /// 按 `AudioCue.audioFileIndex` 口径排好序、磁盘上真实存在的音频文件。
+  /// 按 `AudioCue.audioFileIndex` 口径排好序的音频文件；登记的文件缺了任何一个时
+  /// 为空（BUG-6019：抽掉缺的那个，后面的文件就挪到前一个下标上，对齐导入按这个
+  /// 顺序切字幕，整本错位）。用户在对话框里会看到音频行为空、需要自己再选。
   final List<String> audioPaths;
 
   /// 磁盘上真实存在的字幕文件；不存在（被清理 / 引用的原文件被挪走）时为 null，
@@ -32,24 +34,25 @@ class SrtBookEpubAttachPrefill {
 
 /// 这本字幕书能否「添加书籍文件」：正文**不是**用户自己的 EPUB 时才能。
 ///
-/// 判据与 `reimportSrtBook` 的负向闸门同源（uid 形态）：`srtbook_epub_<bookKey>`
-/// 是 EPUB 有声书的配对行，它已经有用户的 EPUB 正文，再「添加」就是重复导入。
-/// bookKey 为空的孤儿字幕书（首次导入没生成正文）同样可以补 EPUB。
+/// 判据与有声书身份派生同一条（[isPairedSrtBookRow]）：配对行是 EPUB / 漫画有声书的
+/// 一部分，它已经有用户的正文，再「添加」就是重复导入。bookKey 为空的孤儿字幕书（首次
+/// 导入没生成正文）同样可以补 EPUB。
 bool srtBookCanAttachEpub(SrtBook book) =>
-    book.uid != epubBackedSrtBookUid(book.bookKey);
+    !isPairedSrtBookRow(uid: book.uid, bookKey: book.bookKey);
 
 /// 解析 [book] 现有音频与字幕的真实路径，供书籍导入对话框预填。
 ///
-/// 音频读的是播放侧同一口径 [resolveAudiobookPlaybackFiles]（`audioPaths` 优先，
-/// 否则枚举 `audioRoot`），顺序就是 cue 的 `audioFileIndex` 含义——对齐导入会按
+/// 音频读的是播放侧同一口径 [resolveAudiobookPlaybackFiles]（存下来的
+/// `audioPaths`），顺序就是 cue 的 `audioFileIndex` 含义——对齐导入会按
 /// 这个顺序重新落库，顺序错了跳播全偏。
 Future<SrtBookEpubAttachPrefill> resolveSrtBookEpubAttachPrefill(
   SrtBook book,
 ) async {
-  final List<File> audio = await resolveAudiobookPlaybackFiles(
-    audioPaths: book.audioPaths,
-    audioRoot: book.audioRoot,
-  );
+  final List<File> audio =
+      (await resolveAudiobookPlaybackFiles(
+        audioPaths: book.audioPaths,
+      )).completeFiles ??
+      const <File>[];
   final String srtPath = book.srtPath;
   final bool hasSubtitle =
       srtPath.trim().isNotEmpty && await File(srtPath).exists();

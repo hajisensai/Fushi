@@ -112,7 +112,28 @@ function testDictMediaLoadedOnce() {
   assert.strictEqual(typeof context.constructDictCss, 'function');
 }
 
+// 拍板台 design-popup-svg-mono-tint：app 内 .svg 的 image:// 带 ink=<词条容器文字色>，
+// 宿主（Dart DictionaryMediaRequest.finish）据此把单色 SVG 重涂；位图不带。
+function testSvgMediaUrlsCarryInk() {
+  const context = {
+    console,
+    document: { addEventListener() {}, documentElement: {} },
+    window: {},
+    getComputedStyle: () => ({ color: 'rgb(255, 255, 255)' }),
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync(dictMediaPath, 'utf8'), context, {
+    filename: dictMediaPath,
+  });
+  assert.strictEqual(
+    context.rewriteDictionaryMediaPath('gaiji/a.svg', DICT),
+    `image://?dictionary=${DICT_ENC}&path=${encodeURIComponent('gaiji/a.svg')}&ink=ffffff`,
+  );
+  assert.ok(!context.rewriteDictionaryMediaPath('a.png', DICT).includes('ink='));
+}
+
 testPopupHtmlImagesUseDictionaryMediaScheme();
+testSvgMediaUrlsCarryInk();
 testDefinitionHtmlImagesUseDictionaryMediaScheme();
 testStructuredImagesNormalizeDictionaryMediaPath();
 testExternalHtmlImagesRemainExternal();

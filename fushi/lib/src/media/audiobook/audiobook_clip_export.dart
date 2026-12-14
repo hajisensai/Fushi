@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 // BUG-835：extractFfmpegFailureReason 的正准实现在 ffmpeg_backend.dart（与
@@ -8,8 +7,11 @@ import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/utils/misc/synchronized_video_exporter.dart'
     show missingMuxedVideoAndAudio;
+import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/epub/epub_book.dart' show EpubRubyAnnotation;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// TODO-945 M1：把「有声书查词选区 → 整句 cue 区间」的边界判定抽成纯函数，方便单测
 /// 覆盖所有兜底分支（空选区 / 纯外字 / 跨章 / 跨音频文件），并让弹窗入口只负责收集
@@ -194,17 +196,45 @@ List<AudiobookClipShareAttachment> audiobookClipMobileShareAttachments({
 // 时长**判上限（首句 head-padded start .. 末句 tail-padded end）。
 // ─────────────────────────────────────────────────────────────────────────
 
-/// 多句片段里的一句：文本 + 该句在音频文件内的起止 ms（用于逐句高亮/帧计划）。
+/// 多句片段里的一句：画面文本（含振假名）+ 该句在音频文件内的起止 ms（用于逐句
+/// 高亮 / 帧计划）。
 class AudiobookClipCueSpan {
   const AudiobookClipCueSpan({
     required this.text,
     required this.startMs,
     required this.endMs,
+    this.rubies = const <EpubRubyAnnotation>[],
   });
 
   final String text;
   final int startMs;
   final int endMs;
+
+  /// [text] 里的振假名（区间相对 [text]、互不重叠、按序）。画面文本取自 EPUB 正文
+  /// 时由 [withAudiobookClipBookText] 带上；字幕文本（无正文可查）为空。
+  final List<EpubRubyAnnotation> rubies;
+}
+
+/// 把画面文本换成 EPUB 正文（`LyricsCueTextResolver.resolveClipSegments` 的结果，
+/// 与 [spans] 同下标），起止 ms 不变。
+///
+/// 画面文本的单一真相源是**书里的正文**：cue.text 是对齐用的听写稿，没有 ruby、
+/// 标点常与原书不同，用户报「导出视频少了振假名」的根因就是画面直接排的 cue.text。
+/// [bookTexts] 为 null（解不出正文）或长度对不上时原样返回 [spans]。
+List<AudiobookClipCueSpan> withAudiobookClipBookText(
+  List<AudiobookClipCueSpan> spans,
+  List<LyricsCueText>? bookTexts,
+) {
+  if (bookTexts == null || bookTexts.length != spans.length) return spans;
+  return <AudiobookClipCueSpan>[
+    for (int i = 0; i < spans.length; i++)
+      AudiobookClipCueSpan(
+        text: bookTexts[i].text,
+        startMs: spans[i].startMs,
+        endMs: spans[i].endMs,
+        rubies: bookTexts[i].rubies,
+      ),
+  ];
 }
 
 /// 纯函数：把原始 cue span 转成导出用 [AudiobookClipCueSpan]，并应用 A/V 偏移
@@ -233,20 +263,111 @@ List<AudiobookClipCueSpan> clipCueSpansWithDelay({
       .toList(growable: false);
 }
 
-/// Dynamic cards render cue text segment by segment. Only use that path when
-/// the aligned cue text and the actual EPUB selection match after whitespace
-/// normalization; otherwise the caller must render the exact selection.
-bool audiobookClipCueTextMatchesSelection({
+// ─────────────────────────────────────────────────────────────────────────
+// 拍板 GQoBc2cIjq（选 b，取代 BUG-968「不一致绝不渲字幕文本」契约）：片段画面
+// 恒显示**覆盖这段音频的完整 cue 文本**并逐句高亮——音频按 cue 窗口裁，画面就必须
+// 是同一组 cue，音画才一致。旧契约在字幕措辞 / cue 宽于选区时降级成「只渲选区的
+// 静态卡」，于是出现「画面一句话不动、音轨却是好几句」。选区在画面里不再是全部
+// 文字时，用 [audiobookClipSelectionEmphasis] 求出它落在各句里的范围加强调。
+// ─────────────────────────────────────────────────────────────────────────
+
+/// 某一句（一个 cue 段）文本里要强调的半开区间 `[start, end)`，单位是该句原文的
+/// UTF-16 code unit 下标（与 `String.substring` 同一坐标）。
+class AudiobookClipEmphasisRange {
+  const AudiobookClipEmphasisRange({required this.start, required this.end})
+    : assert(start >= 0),
+      assert(end > start);
+
+  final int start;
+  final int end;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AudiobookClipEmphasisRange &&
+      other.start == start &&
+      other.end == end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
+
+  @override
+  String toString() => 'AudiobookClipEmphasisRange($start, $end)';
+}
+
+/// 片段卡片文本：覆盖整段音频窗的 cue 文本按序拼接。动态逐帧卡与动态失败后的静态
+/// 回退卡共用这一个真相源，保证任何一条路径画面上的字都与裁出的音频是同一组 cue。
+String audiobookClipCardText(List<AudiobookClipCueSpan> cueSpans) =>
+    cueSpans.map((AudiobookClipCueSpan span) => span.text).join();
+
+/// 把用户选区定位到各 cue 句文本里，返回与 [cueTexts] 同下标对齐的强调区间（null =
+/// 该句不强调）。
+///
+/// - cue 文本与选区（去空白后）完全一致：选区就是整张卡，强调没有信息量，全部 null。
+/// - 选区（去空白后）是 cue 拼接文本的子串（cue 宽于选区，粗对齐常见）：按第一次出现
+///   的位置映射回各句原文下标，跨句时每句各得一段。
+/// - 字幕措辞与选区对不上、找不到子串：全部 null——画面照样显示完整 cue 文本（与音频
+///   一致），只是不画强调，绝不按字符比例臆测位置。
+List<AudiobookClipEmphasisRange?> audiobookClipSelectionEmphasis({
   required String selectedText,
-  required List<AudiobookClipCueSpan> cueSpans,
+  required List<String> cueTexts,
 }) {
-  String normalize(String value) => value.replaceAll(RegExp(r'\s+'), '');
-  final String actual = normalize(selectedText);
-  if (actual.isEmpty || cueSpans.isEmpty) return false;
-  final String cueText = normalize(
-    cueSpans.map((AudiobookClipCueSpan span) => span.text).join(),
-  );
-  return actual == cueText;
+  final List<AudiobookClipEmphasisRange?> none =
+      List<AudiobookClipEmphasisRange?>.filled(cueTexts.length, null);
+  final RegExp whitespace = RegExp(r'\s');
+  final String selection = selectedText.replaceAll(RegExp(r'\s+'), '');
+  if (selection.isEmpty || cueTexts.isEmpty) return none;
+
+  // 去空白后的拼接文本，以及每个 code unit 回指的 (句下标, 句内原文下标)。
+  final StringBuffer joined = StringBuffer();
+  final List<int> segOf = <int>[];
+  final List<int> rawOf = <int>[];
+  for (int seg = 0; seg < cueTexts.length; seg++) {
+    final String text = cueTexts[seg];
+    for (int i = 0; i < text.length; i++) {
+      final String unit = text[i];
+      if (whitespace.hasMatch(unit)) continue;
+      joined.write(unit);
+      segOf.add(seg);
+      rawOf.add(i);
+    }
+  }
+  final String cueText = joined.toString();
+  if (cueText == selection) return none;
+  final int at = cueText.indexOf(selection);
+  if (at < 0) return none;
+
+  final List<int?> starts = List<int?>.filled(cueTexts.length, null);
+  final List<int?> ends = List<int?>.filled(cueTexts.length, null);
+  for (int k = at; k < at + selection.length; k++) {
+    final int seg = segOf[k];
+    starts[seg] ??= rawOf[k];
+    ends[seg] = rawOf[k] + 1;
+  }
+  return <AudiobookClipEmphasisRange?>[
+    for (int seg = 0; seg < cueTexts.length; seg++)
+      starts[seg] == null
+          ? null
+          : AudiobookClipEmphasisRange(start: starts[seg]!, end: ends[seg]!),
+  ];
+}
+
+/// 把一句文本按强调区间切成连续片段（渲染层共用：Flutter 横排 TextSpan 与 WebView
+/// 竖排 `<span>` 都从这里取，保证两套渲染强调的是同一段字）。[emphasis] 为 null 或
+/// 越界时整句一段、不强调。
+List<({String text, bool emphasized})> splitAudiobookClipEmphasis(
+  String text,
+  AudiobookClipEmphasisRange? emphasis,
+) {
+  if (emphasis == null || emphasis.end > text.length || text.isEmpty) {
+    return <({String text, bool emphasized})>[(text: text, emphasized: false)];
+  }
+  return <({String text, bool emphasized})>[
+    if (emphasis.start > 0)
+      (text: text.substring(0, emphasis.start), emphasized: false),
+    (text: text.substring(emphasis.start, emphasis.end), emphasized: true),
+    if (emphasis.end < text.length)
+      (text: text.substring(emphasis.end), emphasized: false),
+  ];
 }
 
 /// 多句片段导出的分类结果（纯数据）。
@@ -571,8 +692,8 @@ const List<String> _clipVideoCodecArgs = <String>[
   '+faststart',
 ];
 
-/// 纯函数：把 Flutter 离屏栅格化出的 **PNG** 字节（[renderAudiobookClipTextToPng]
-/// / [renderAudiobookClipFrames] 唯一支持的输出格式）重编码成 **JPEG** 字节，供
+/// 纯函数：把离屏 WebView 截出的 **PNG** 字节（`renderAudiobookClipFramesViaWebView`
+/// 的 `takeScreenshot` 输出格式）重编码成 **JPEG** 字节，供
 /// [buildFfmpegImageAudioToVideoArgs]（单图）或 [buildFfmpegImageSeqAudioToVideoArgs]
 /// （序列帧）的 image2 输入使用。
 ///
@@ -602,7 +723,7 @@ Future<Uint8List?> encodeClipTextFrameAsJpgAsync(
   Uint8List pngBytes, {
   int quality = 98,
 }) {
-  return Isolate.run<Uint8List?>(
+  return runIsolateWithRoots<Uint8List?>(
     () => encodeClipTextFrameAsJpg(pngBytes, quality: quality),
   );
 }

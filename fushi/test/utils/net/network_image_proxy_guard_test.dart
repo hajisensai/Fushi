@@ -1,9 +1,9 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/scan_scale.dart';
-import '../../helpers/source_guard.dart';
+import '../../helpers/source_corpus.dart';
 
 /// 远端图片必须走 `AppHttpImage` / `AppCachedHttpImage`——它们把请求接进全应用
 /// 代理装配；裸的 provider 会绕过代理，让「挑战出口 ≠ 请求出口」重新出现。
@@ -18,14 +18,11 @@ void main() {
       r'\b(?:Image\s*\.\s*network|NetworkImage|CachedNetworkImageProvider|CachedNetworkImage|FadeInImage\s*\.\s*(?:assetNetwork|memoryNetwork)|ExtendedImage\s*\.\s*network|SvgPicture\s*\.\s*network|SvgNetworkLoader|DefaultCacheManager)\s*\(',
     );
     int scanned = 0;
-    for (final File file in Directory(
-      'lib',
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!file.path.endsWith('.dart')) continue;
-      final String path = file.path.replaceAll(r'\', '/');
+    for (final SourceFile file in dartSourcesUnder('lib')) {
+      final String path = file.path;
       if (path.endsWith('/utils/net/app_http_image.dart')) continue;
       scanned++;
-      final String text = maskComments(file.readAsStringSync());
+      final String text = file.masked;
       if (rawImage.hasMatch(text)) violations.add(path);
       // Existing NetworkToFileImage calls are strictly local-file providers.
       if (RegExp(

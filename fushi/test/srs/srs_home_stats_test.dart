@@ -95,7 +95,6 @@ void main() {
         'sources': <Object?>[],
         'todayByDeck': todayByDeck,
         'learningDueAts': <int>[],
-        'reviewsNextDay': 0,
       },
       range: SrsStatsRange.month,
       nowMs: 0,

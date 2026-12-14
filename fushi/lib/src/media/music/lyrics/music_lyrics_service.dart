@@ -14,7 +14,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
@@ -107,7 +106,7 @@ buildMusicPluginLyrics(
     durationMs,
   );
   final String lang = tr.language ?? 'zh-Hans';
-  final LyricTimeline merged = await Isolate.run(
+  final LyricTimeline merged = await runIsolateWithRoots(
     () => FushiLyrics.mergeTranslation(primary, secondary, lang),
   );
   return (

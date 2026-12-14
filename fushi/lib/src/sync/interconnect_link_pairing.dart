@@ -1,6 +1,8 @@
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/sync/host_identity.dart'
+    show IssuedCredentialEvidence;
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
@@ -51,6 +53,10 @@ final class InterconnectLinkPairingFailed
 /// [deviceName] 是 host 自报的展示名（`/api/ping` 的 `deviceName`，链接里的设备名）。以前设置页那两条入口在
 /// 这里写死 null：手动地址配对的 host 没有名字，`peer ls` 不列名字、远程复习标题只剩 URL 主机名。
 ///
+/// [evidence]：配对时 host 证明了自己是这条地址旧凭据的签发者（[interconnectIssueEvidence]）；
+/// 有它，只有凭据作用域的老 host 的其余老地址一起换上新凭据、并进这台（拍板台
+/// `design-b5-host-repair-evidence`）。
+///
 /// 已为这条地址钉扎的指纹与 [fingerprint] 不符时抛 [FushiFingerprintMismatchException]，绝不覆盖（疑似 MITM）。
 ///
 /// [reassignOwner]：用户已确认把这条原属另一台 host 的地址改归新 host（V-A2）。此时这一行
@@ -66,6 +72,7 @@ Future<void> recordInterconnectPairing(
   String? deviceName,
   String? hostId,
   bool reassignOwner = false,
+  IssuedCredentialEvidence? evidence,
 }) async {
   final String? name = (deviceName?.trim().isNotEmpty ?? false)
       ? deviceName!.trim()
@@ -95,6 +102,7 @@ Future<void> recordInterconnectPairing(
     token,
     hostId: hostId,
     reassignOwner: reassignOwner,
+    evidence: evidence,
   );
   if (reassignOwner) {
     await repo.addFushiClientUrl(
@@ -104,6 +112,20 @@ Future<void> recordInterconnectPairing(
     );
   }
 }
+
+/// 配对前要向 host 取证的旧凭据（四个配对入口共用）：本机为 [baseUrl] 这条地址存着的
+/// 行内凭据。地址要改归另一台 host（[reassignOwner]，用户确认了是另一台设备）时不取证。
+Future<String?> interconnectPreviousCredential(
+  SyncRepository repo,
+  String baseUrl, {
+  required bool reassignOwner,
+}) async => reassignOwner ? null : await repo.getFushiClientCredential(baseUrl);
+
+/// 配对取证的结果：[previous] 被证明是这次签发者签发的（[proven]）时的证据，否则 null。
+IssuedCredentialEvidence? interconnectIssueEvidence(
+  String? previous, {
+  required bool proven,
+}) => (previous != null && proven) ? IssuedCredentialEvidence(previous) : null;
 
 /// 链接能否并入已有的同 hostId 组：组不存在 → 能；存在 → 双方都有证书指纹且
 /// 相等才能（指纹 = 那台 host 的私钥，冒名者给不出同一个）。
@@ -191,6 +213,11 @@ Future<InterconnectLinkPairingResult> pairWithInterconnectLink({
         expectedFingerprint: fp,
       ))(chosen.url, fingerprint ?? '');
   final String? secret = link.hasTicket ? link.ticketSecret : null;
+  final String? previous = await interconnectPreviousCredential(
+    repo,
+    chosen.url,
+    reassignOwner: owner != null,
+  );
   final FushiPairV2Outcome outcome = await client.pair(
     deviceName: localDeviceName,
     pinProvider: secret != null ? () async => secret : pinProvider,
@@ -198,11 +225,15 @@ Future<InterconnectLinkPairingResult> pairWithInterconnectLink({
     ticketId: link.hasTicket ? link.ticketId : null,
     // 设备钥匙照样证明：票据配对本身不授予「我的设备」，但 host 记下指纹后可手动标记。
     deviceKey: await repo.getOrCreateInterconnectDeviceKey(),
+    previousCredential: previous,
   );
   switch (outcome) {
     case FushiPairV2Failure(:final String reason):
       return InterconnectLinkPairingFailed(reason);
-    case FushiPairV2Success(:final String token):
+    case FushiPairV2Success(
+      :final String token,
+      :final bool previousCredentialProven,
+    ):
       // 53NT7G_tSO：新 token 同步到这台 host 的全部地址（重新配对作废了旧 token）。
       // 归组判据同下方 merge：指纹对不上就只改这一行。
       try {
@@ -214,6 +245,10 @@ Future<InterconnectLinkPairingResult> pairWithInterconnectLink({
           deviceName: link.deviceName,
           hostId: link.hostId,
           reassignOwner: owner != null,
+          evidence: interconnectIssueEvidence(
+            previous,
+            proven: previousCredentialProven,
+          ),
         );
       } on InterconnectAddressOwnerConflict catch (e) {
         // 确认与写入之间这条地址被并发改归了别的 host：如实报冲突，不写凭据。

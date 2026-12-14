@@ -1,6 +1,9 @@
 # Builds Fushi's patched Flutter Windows engine (HDR output inside the Flutter
 # compositor, hardened accessibility tree, ANGLE program binary disk cache)
-# and packages it for tool/engine_overlay.ps1.
+# and packages it for the Flutter SDK store (fushi/tool/flutter_sdk_store.dart
+# installs it into each Windows SDK entry from ci/patches/flutter-engine/<version>/
+# artifacts.json; a local stage directory is tried with
+# FUSHI_FLUTTER_ENGINE_ARTIFACT_DIR=<stage dir>, which makes an entry of its own).
 #
 # Steps (run any subset, in this order):
 #   sync   clone flutter/flutter at -FlutterVersion into <Root>\flutter and

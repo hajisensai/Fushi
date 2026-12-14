@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/official_links.dart';
@@ -32,8 +33,8 @@ class FreeSoftwareStatementPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool? given = showLocalNotice;
-    return AdaptiveSettingsScaffold(
-      title: Text(t.settings_system_free_software_statement),
+    return SettingsKitScaffold.list(
+      title: t.settings_system_free_software_statement,
       children: <Widget>[
         if (given != null)
           _StatementBody(showLocalNotice: given)

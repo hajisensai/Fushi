@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-1113 P3: keyboard/gamepad focus navigation should also support the
 /// mouse. On desktop, clicking a [FushiFocusTarget] carries directional-
@@ -225,6 +226,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final GamepadService service = GamepadService(
+        registry: defaultShortcutRegistry(),
         navigatorKey: GlobalKey<NavigatorState>(),
         focusNavigationEnabled: () => true,
       );
@@ -269,6 +271,7 @@ void main() {
       'with focus navigation OFF, a mouse DOWN drops the ring (old behaviour)',
       (WidgetTester tester) async {
         final GamepadService service = GamepadService(
+          registry: defaultShortcutRegistry(),
           navigatorKey: GlobalKey<NavigatorState>(),
           focusNavigationEnabled: () => false,
         );

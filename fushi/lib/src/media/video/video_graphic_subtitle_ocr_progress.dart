@@ -9,8 +9,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiAppleLinearProgress, FushiCircularProgressIndicator, FushiTooltip;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -27,6 +25,7 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiIconButtonControl, FushiTextButton;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 整轨转文字的阶段。
 enum GraphicSubtitleOcrJobPhase {
@@ -372,18 +371,18 @@ class _VideoGraphicSubtitleOcrProgressCardState
                     ),
                   ),
                   const SizedBox(height: 8),
-                  if (isGlassDesign(context))
-                    FushiAppleLinearProgress(
+                  FushiSkinSwitch(
+                    apple: (BuildContext _) => FushiAppleLinearProgress(
                       value: fraction,
                       semanticsLabel: state.statusText(),
-                    )
-                  else
-                    FushiWavyLinearProgress(
+                    ),
+                    material: (BuildContext _) => FushiWavyLinearProgress(
                       value: fraction,
                       color: scheme.primary,
                       trackColor: scheme.secondaryContainer,
                       semanticsLabel: state.statusText(),
                     ),
+                  ),
                   if (engine != null) ...<Widget>[
                     const SizedBox(height: 8),
                     Text(

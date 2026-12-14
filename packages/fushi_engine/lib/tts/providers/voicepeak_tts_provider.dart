@@ -35,8 +35,10 @@ import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:path/path.dart' as p;
 
 /// 起 VOICEPEAK 子进程（测试注入假进程）。
-typedef VoicepeakProcessStarter =
-    Future<Process> Function(String executable, List<String> arguments);
+typedef VoicepeakProcessStarter = Future<Process> Function(
+  String executable,
+  List<String> arguments,
+);
 
 /// 默认经 [HelperProcessRegistry] 起：app 退出时一并终止，不留孤儿。
 Future<Process> _registryStart(String executable, List<String> arguments) =>
@@ -728,10 +730,8 @@ class VoicepeakTtsProvider extends TtsProvider implements TtsDirectedSynthesis {
             : const TtsFailure(TtsFailureCode.timeout);
       }
       final int code = outcome as int;
-      await Future.wait(<Future<void>>[
-        outDone,
-        errDone,
-      ]).timeout(const Duration(seconds: 5), onTimeout: () => <void>[]);
+      await Future.wait(<Future<void>>[outDone, errDone])
+          .timeout(const Duration(seconds: 5), onTimeout: () => <void>[]);
       if (code != 0) _log?.call('VOICEPEAK exited with $code');
       return (
         exitCode: code,

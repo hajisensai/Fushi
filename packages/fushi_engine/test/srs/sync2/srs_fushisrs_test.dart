@@ -435,7 +435,7 @@ void main() {
     expect((await b.sync2Checkpoints()).length, checkpoints);
   });
   // 读 / 写包的重活（读整个文件、解压、摘要、解析事件、组 zip）不许回到调用方 isolate：调用方是 UI isolate，
-  // 大库导入 / 导出会卡帧。公开入口里只留碰数据库的几步，其余经 `_run*FushiSrs` → `Isolate.run`。
+  // 大库导入 / 导出会卡帧。公开入口里只留碰数据库的几步，其余经 `_run*FushiSrs` → `runIsolateWithRoots`。
   test('读包 / 写包的解压、解析、压缩都在后台 isolate，公开入口只碰数据库', () {
     final String src = File(
       'lib/srs/sync2/srs_fushisrs.dart',
@@ -474,11 +474,11 @@ void main() {
     expect(export, contains('_runWriteFushiSrs('));
     expect(
       topLevelBody('Future<_FushiSrsRead> _runReadFushiSrs('),
-      contains('Isolate.run('),
+      contains('runIsolateWithRoots('),
     );
     expect(
       topLevelBody('Future<List<String>> _runCopyFushiSrsMedia('),
-      contains('Isolate.run('),
+      contains('runIsolateWithRoots('),
     );
 
     // 复核（孤儿媒体）：用户拒绝合并时本机一点不能动。读包那一步不碰媒体目录；内核预检在还原点与补媒体之前。
@@ -497,7 +497,7 @@ void main() {
     );
     expect(
       topLevelBody('Future<SrsFushiSrsExport> _runWriteFushiSrs('),
-      contains('Isolate.run('),
+      contains('runIsolateWithRoots('),
     );
   });
 }

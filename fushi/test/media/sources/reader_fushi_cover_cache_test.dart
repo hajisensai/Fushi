@@ -149,7 +149,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: p.join(tempDir.path, '$key.epub'),
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         coverPath: const Value('cover.jpg'),
         chapterCount: 1,
         chaptersJson: '[]',

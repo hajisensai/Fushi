@@ -56,7 +56,6 @@ void main() {
                       onPressed: () => showVideoScrapeIdentifierWordsDialog(
                         SettingsContext(
                           context: inner,
-                          appModel: appModel,
                           ref: ref,
                           readerSource: ReaderFushiSource.instance,
                           refresh: () {},
@@ -76,11 +75,7 @@ void main() {
   }
 
   String storedWords() =>
-      appModel.prefsRepo.getPref(
-            kVideoMetadataIdentifierWordsPref,
-            defaultValue: '',
-          )
-          as String;
+      appModel.prefsRepo.prefOf<String>(kVideoMetadataIdentifierWordsPref, '');
 
   testWidgets('saving writes the word list through to preferences', (
     WidgetTester tester,

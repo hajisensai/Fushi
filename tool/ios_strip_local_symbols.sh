@@ -52,7 +52,7 @@ while IFS= read -r -d '' bin; do
   after_size="$(size_of "$bin")"
   if ! cmp -s "$work/before.txt" "$work/after.txt"; then
     echo "::error title=strip changed exported symbols::$rel（导出符号集合在 strip -x 前后不同）" >&2
-    diff "$work/before.txt" "$work/after.txt" | head -40 >&2 || true
+    diff "$work/before.txt" "$work/after.txt" | sed -n '1,40p' >&2 || true
     exit 1
   fi
   if [[ "$rel" == "Runner" ]]; then

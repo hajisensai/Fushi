@@ -707,9 +707,8 @@ void main() {
         'owned': true,
       });
       // Windows 上打开着的文件删不掉（杀软扫描 / 引擎残留进程的同类情形）。
-      final RandomAccessFile lock = File(
-        p.join(root, 'engine', 'run.exe'),
-      ).openSync(mode: FileMode.append);
+      final RandomAccessFile lock = File(p.join(root, 'engine', 'run.exe'))
+          .openSync(mode: FileMode.append);
       try {
         await expectLater(
           e.remove(deleteFiles: true),

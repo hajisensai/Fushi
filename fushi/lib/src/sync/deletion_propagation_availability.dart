@@ -9,6 +9,8 @@
 /// （云备份通道 + 已启用的互联通道），不在这里重抄一遍，否则两处迟早漂开。
 library;
 
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show loadInterconnectRoles;
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 
@@ -24,10 +26,15 @@ import 'package:fushi/src/sync/sync_repository.dart';
 /// `_runSyncChannel` 用的是同一个门），`hasStoredBackendConfig` 是 preferences 读。
 /// 这里**绝不能**调 `restoreAuth`——互联后端的 `restoreAuth` 会探测对端地址，而本函数
 /// 跑在删除确认弹窗弹出前的 UI 路径上。
+///
+/// 本机当互联主机、且有已配对到本机的设备时也算：对端会经 `/api/tombstones` 读走本机墓碑。
+/// 主机角色与通道枚举读同一个互联角色判据（`interconnect_role.dart`）：互联总开关关着时
+/// 旧的主机开关不算数。
 Future<bool> hasDeletionPropagationChannel(SyncRepository repo) async {
   for (final SyncChannel channel in await enabledSyncChannelBackends(repo)) {
     if (await repo.hasStoredBackendConfig(channel.type)) return true;
     if (await channel.backend.isAuthenticated) return true;
   }
-  return false;
+  return (await loadInterconnectRoles(repo)).hosting &&
+      await repo.hasPairedClientDevices();
 }

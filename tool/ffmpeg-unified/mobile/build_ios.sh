@@ -33,7 +33,7 @@ if ! FUSHI_DVD_ROOT="${DVD}" ./ios.sh "${KIT_COMMON_OPTIONS[@]}" "${KIT_IOS_OPTI
   exit 1
 fi
 
-bundle="$(find prebuilt -maxdepth 1 -type d -name 'bundle-apple-xcframework-ios*' | head -1)"
+bundle="$(find prebuilt -maxdepth 1 -type d -name 'bundle-apple-xcframework-ios*' | sed -n 1p)"
 [ -n "${bundle}" ] || { echo "build_ios: no xcframework bundle produced" >&2; exit 5; }
 (cd "${bundle}" && zip -qry "${OUT}/ffmpeg-kit-next-ios-xcframeworks.zip" ./*.xcframework)
 (cd "${WORK}/dvd-xcframeworks" && zip -qry "${OUT}/ffmpeg-kit-next-ios-xcframeworks.zip" ./libdvd*.xcframework)

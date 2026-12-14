@@ -12,6 +12,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/media/discovery/discovery_search_relevance.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
@@ -109,7 +110,7 @@ class MediaDiscoveryService {
     int maxConcurrent = 6,
   }) async {
     if (sourceId == null && !request.isSearch) {
-      throw ArgumentError(
+      throw ContractError(
         'browsing is source-local; aggregate mode only supports search, '
         'pass sourceId',
       );
@@ -119,7 +120,7 @@ class MediaDiscoveryService {
     if (sourceId != null) {
       final MediaDiscoverySource? source = sourceById(sourceId);
       if (source == null) {
-        throw ArgumentError.value(sourceId, 'sourceId', 'unknown source');
+        throw ContractError.value(sourceId, 'sourceId', 'unknown source');
       }
       candidates = <MediaDiscoverySource>[source];
     } else {

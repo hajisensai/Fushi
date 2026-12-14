@@ -83,7 +83,7 @@ Future<List<String>> videoWorkCompanionBookUids(
   final Set<String> deletingPathKeys = <String>{};
   for (final VideoBookRow row in library) {
     for (final String path in localVideoFileCandidates(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
     )) {
       final String key = platformPathKey(path);
@@ -97,7 +97,9 @@ Future<List<String>> videoWorkCompanionBookUids(
         .getAllVideoDownloadJobFilesByJob();
     for (final List<VideoDownloadJobFileRow> files in filesByJob.values) {
       String? keyOf(VideoDownloadJobFileRow file) {
-        final String path = file.finalAbsolutePath?.trim() ?? '';
+        final String path =
+            rootRegistry.tryResolveNullable(file.finalAbsolutePath)?.trim() ??
+            '';
         return path.isEmpty ? null : platformPathKey(path);
       }
 

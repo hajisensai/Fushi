@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/media/tracking/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

@@ -10,18 +10,16 @@ import 'package:path/path.dart' as p;
 /// Analyzes adjacent image-only EPUB chapters for spread pairing.
 ///
 /// Runs edge-pixel comparison in an isolate and caches results in the
-/// Drift preferences table so subsequent opens are instant.
+/// `epub_spread_cache` table so subsequent opens are instant.
 class EpubSpreadAnalyzer {
   EpubSpreadAnalyzer._();
-
-  static String _cacheKey(String bookId) => 'spread_match:$bookId';
 
   /// Load cached results. Returns `null` if no cache exists.
   static Future<Map<int, bool>?> loadCached(
     FushiDatabase db,
     String bookId,
   ) async {
-    final String? raw = await db.getPref(_cacheKey(bookId));
+    final String? raw = await db.getEpubSpreadCache(bookId);
     if (raw == null) return null;
     try {
       final Map<String, dynamic> decoded =
@@ -62,7 +60,7 @@ class EpubSpreadAnalyzer {
 
     if (pairs.isEmpty) return <int, bool>{};
 
-    return compute(_analyzeInIsolate, pairs);
+    return computeWithRoots(_analyzeInIsolate, pairs);
   }
 
   /// Save results to Drift preferences.
@@ -74,17 +72,18 @@ class EpubSpreadAnalyzer {
     final Map<String, bool> stringKeyed = results.map(
       (int k, bool v) => MapEntry<String, bool>(k.toString(), v),
     );
-    await db.setPref(_cacheKey(bookId), jsonEncode(stringKeyed));
+    await db.setEpubSpreadCache(bookId, jsonEncode(stringKeyed));
   }
 
   static String? _resolveImagePath(EpubBook book, int index) {
     final String? imgSrc = book.chapterImageSrc(index);
-    if (imgSrc == null || book.rootDirectory == null) return null;
-    final String chapterHref = book.chapters[index].href;
-    final String chapterDir = p.dirname(chapterHref);
-    final String resolved = p.normalize(p.join(chapterDir, imgSrc));
-    final String absPath = p.join(book.rootDirectory!, resolved);
-    return File(absPath).existsSync() ? absPath : null;
+    if (imgSrc == null) return null;
+    final String chapterDir = p.dirname(book.chapters[index].href);
+    // 书里的 src 是不可信数据：与资源服务同一个越界解析器，`../` 逃出解压根的不读。
+    final File? file = book.extractRoot
+        ?.resolve(p.join(chapterDir, imgSrc))
+        ?.file;
+    return file != null && file.existsSync() ? file.path : null;
   }
 }
 
@@ -108,6 +107,8 @@ Map<int, bool> _analyzeInIsolate(List<_EdgePair> pairs) {
       final Uint8List rightBytes = File(pair.rightPath).readAsBytesSync();
       final double score = EpubEdgeMatcher.compareEdges(leftBytes, rightBytes);
       results[pair.chapterIndex] = score >= EpubEdgeMatcher.spreadThreshold;
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (_) {
       results[pair.chapterIndex] = false;
     }

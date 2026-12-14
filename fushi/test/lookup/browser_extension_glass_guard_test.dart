@@ -9,18 +9,20 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 void main() {
   test('browserExtensionThemeColors 的 --fushi-glass 只看墨水屏，不再跟随设计系统', () {
-    final String src = File('lib/src/models/app_model.dart').readAsStringSync();
+    final String src =
+        (File('lib/src/models/app_model.dart').readAsStringSync() +
+        File('lib/src/models/browser_extension_host.dart').readAsStringSync());
     // 反馈 biLEesNqWb：theme 表由 App 当前设置与扩展所选配置的只读视图共用一个构建函数。
-    final int start = src.indexOf(
-      'Map<String, String> _browserExtensionThemeColorsFrom(',
-    );
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = src.substring(start, src.indexOf('\n  }\n', start));
+    final String body = DartSource.library(
+      'lib/src/models/browser_extension_host.dart',
+    ).declarationCode('_themeColorsFrom', owner: 'BrowserExtensionHost');
     expect(
       src,
-      contains('einkMode: einkMode,'),
+      contains('einkMode: themeNotifier.einkMode,'),
       reason: 'App 当前设置那一路的墨水屏输入必须是 einkMode',
     );
     expect(

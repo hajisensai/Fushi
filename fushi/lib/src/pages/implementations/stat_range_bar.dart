@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
+import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi/src/stats/stat_range.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -19,6 +20,8 @@ import 'package:fushi_engine/stats/stat_derive.dart' show StatDayTotal;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/stats/stat_window.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 统计中心的范围条（对齐 Niratan 统计面板的「Range」）：日 / 周 / 月 / 年 / 全部
 /// 粒度 + 上一段 / 下一段 + 当前区间文字。四个 tab 共用一份 [StatRangeSelection]
@@ -66,7 +69,7 @@ class StatRangeBar extends StatelessWidget {
   /// 「自定义」：弹 Material 日期区间选择器，初值 = 当前所选区间，可选到今日
   /// （统计日口径的今日——重置整点前的凌晨仍算昨天）为止；取消则范围不变。
   /// 选择器给的是日历日，按 [FushiDatabase.statCalendarDayKeyOf] 直接当统计日
-  /// key（统计日的标签就是它那一天的日历日），不再过 [FushiDatabase.statDateKeyOf]
+  /// key（统计日的标签就是它那一天的日历日），不再过 [StatCalendar.dateKeyOf]
   /// 前移重置整点。
   Future<void> _pickCustomRange(BuildContext context) async {
     final DateTime lastDate = FushiDatabase.statDateKeyToDay(range.todayKey);
@@ -165,20 +168,26 @@ class StatRangeBar extends StatelessWidget {
         ),
       ],
     );
-    if (isGlassDesign(context)) return row;
-    final bool eink = isEinkTheme(context);
-    return SizedBox(
-      height: _kStepperHeight,
-      child: DecoratedBox(
-        key: const ValueKey<String>('stat-range-stepper'),
-        decoration: ShapeDecoration(
-          color: eink ? Colors.transparent : scheme.surfaceContainerHigh,
-          shape: StadiumBorder(
-            side: eink ? BorderSide(color: scheme.outline) : BorderSide.none,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => row,
+      material: (BuildContext context) {
+        final bool eink = isEinkTheme(context);
+        return SizedBox(
+          height: _kStepperHeight,
+          child: DecoratedBox(
+            key: const ValueKey<String>('stat-range-stepper'),
+            decoration: ShapeDecoration(
+              color: eink ? Colors.transparent : scheme.surfaceContainerHigh,
+              shape: StadiumBorder(
+                side: eink
+                    ? BorderSide(color: scheme.outline)
+                    : BorderSide.none,
+              ),
+            ),
+            child: row,
           ),
-        ),
-        child: row,
-      ),
+        );
+      },
     );
   }
 
@@ -355,7 +364,7 @@ List<StatDayData> buildStatRangeChartData(
       final Map<String, StatDayData> buckets = <String, StatDayData>{};
       for (final String key in keys) {
         final String bucket = weekly
-            ? StatWindow.weekStartOf(key)
+            ? range.calendar.weekStartOf(key)
             : key.substring(0, 7);
         final StatDayData data = buckets.putIfAbsent(
           bucket,
@@ -560,15 +569,15 @@ double statWeekFlameSize(int tier) => switch (tier) {
 /// 学习时长（只有字数的日子如实算最浅一档）；点某天 → 范围切到那一天。
 ///
 /// 2026-10-09 统计中心精简：「连续天数」卡并进来——卡内上面一行是「过去一周」
-/// （[weekKeys] = 含今日的近 7 个统计日，升序）：左边一枚按活跃天数分三档大小的
+/// （[window] 含今日的近 7 个统计日，升序）：左边一枚按活跃天数分三档大小的
 /// 火苗 + 天数，右边 7 个日格（有记录 = 实心火苗，没有 = 淡色线框）；下面是日历。
 Widget buildStatRangeCalendarSection(
   BuildContext context, {
   required Map<String, StatDayData> byDay,
-  required DateTime now,
-  required List<String> weekKeys,
+  required StatWindow window,
   required ValueChanged<String> onDaySelected,
 }) {
+  final List<String> weekKeys = window.lastDayKeys(7);
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
   final Map<String, int> values = <String, int>{
     for (final MapEntry<String, StatDayData> e in byDay.entries)
@@ -591,7 +600,8 @@ Widget buildStatRangeCalendarSection(
         SizedBox(height: tokens.spacing.card),
         StatContributionHeatmap(
           valueByDateKey: values,
-          now: now,
+          now: window.now,
+          calendar: window.calendar,
           baseColor: tokens.surfaces.primary,
           emptyColor: statHeatmapEmptyColors(context).$1,
           emptyBorderColor: statHeatmapEmptyColors(context).$2,

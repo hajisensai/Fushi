@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+
 /// 守卫：EPUB 解压树换了（或 OPF 续了章）之后，目录必须和章节一起写回（UXtYShn4Yj）。
 ///
 /// `EpubImporter.rebuildExtractedInPlace` / `reparseExtractedBook` /
@@ -9,11 +12,9 @@
 /// `.tocJson`（把结果的目录写回行）。定义它们的 `epub_importer.dart` 本身除外。
 library;
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 const List<String> kRoots = <String>['lib', '../packages/fushi_engine/lib'];
 
@@ -27,18 +28,15 @@ void main() {
   test('换了解压树的调用方都把目录写回行', () {
     final List<String> callers = <String>[];
     final List<String> missing = <String>[];
-    for (final String root in kRoots) {
-      for (final FileSystemEntity e in Directory(
-        root,
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        final String path = e.path.replaceAll('\\', '/');
-        if (path.endsWith(kDefiningFile)) continue;
-        final String code = maskComments(e.readAsStringSync());
-        if (!kRebuildCall.hasMatch(code)) continue;
-        callers.add(path);
-        if (!code.contains('.tocJson')) missing.add(path);
-      }
+    for (final SourceFile e in <SourceFile>[
+      for (final String corpusRoot in kRoots) ...dartSourcesUnder(corpusRoot),
+    ]) {
+      final String path = e.path;
+      if (path.endsWith(kDefiningFile)) continue;
+      final String code = e.masked;
+      if (!kRebuildCall.hasMatch(code)) continue;
+      callers.add(path);
+      if (!code.contains('.tocJson')) missing.add(path);
     }
     expect(callers, isNotEmpty, reason: '扫不到任何调用方：守卫的路径或 API 名失效了');
     expect(

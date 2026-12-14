@@ -3,19 +3,17 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/external_video.dart';
-import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 
-import 'package:fushi/src/lookup/lookup_deep_link.dart';
-import 'package:fushi/src/platform/source_url_channel.dart';
+import 'package:fushi/src/platform/incoming_fushi_link.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 
 /// 关闭桌面控制通道的环境变量（值为 `off`）。
 const String kDesktopCtlDisableEnv = 'FUSHI_CTL';
 
 /// `fushi_cli open <target>` 的裁决：与 argv / 单实例转交（`main.dart` 的
-/// `_handleExternalVideoChannel`）认同一组候选，顺序也相同——卡片来源 URL →
-/// 配对深链 → 查词深链 → 视频文件。这里只判定，不执行；接受后由调用方交给那条
-/// 既有通道落地，CLI 不另开第二条打开路径。
+/// `_handleExternalVideoChannel`）认同一组候选，顺序也相同——app 认得的 `fushi://`
+/// 链接（统一分类 [FushiIncomingLink.classify]，不在这里按种类各认一遍）→ 视频文件。
+/// 这里只判定，不执行；接受后由调用方交给那条既有通道落地，CLI 不另开第二条打开路径。
 ///
 /// 与 argv 路径的区别只在「拒绝要说出来」：argv 遇到不认识的参数静默忽略，CLI
 /// 要把原因回给终端。
@@ -24,14 +22,14 @@ CtlOpenResult classifyCtlOpenTarget(
   required bool videoModuleEnabled,
   bool Function(String path)? fileExists,
 }) {
-  if (SourceUrlChannel.isSourceUrl(target)) {
-    return const CtlOpenResult.accepted(CtlOpenKind.sourceUrl);
-  }
-  if (FushiPairLink.tryParse(target) != null) {
-    return const CtlOpenResult.accepted(CtlOpenKind.pairLink);
-  }
-  if (lookupWordFromDeepLink(target) != null) {
-    return const CtlOpenResult.accepted(CtlOpenKind.lookup);
+  final FushiIncomingLink? link = FushiIncomingLink.classify(target);
+  if (link != null) {
+    return CtlOpenResult.accepted(switch (link.kind) {
+      FushiIncomingLinkKind.cardSource => CtlOpenKind.sourceUrl,
+      FushiIncomingLinkKind.pair => CtlOpenKind.pairLink,
+      FushiIncomingLinkKind.lookup => CtlOpenKind.lookup,
+      _ => CtlOpenKind.link,
+    });
   }
   if (isSupportedVideoFile(target)) {
     if (!videoModuleEnabled) return const CtlOpenResult.rejected('视频模块已关闭');

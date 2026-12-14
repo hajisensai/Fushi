@@ -1,238 +1,236 @@
-/// 歌词显示快切：翻译（双语 / 单语）、罗马音、注音三个副行开关。
+/// 歌词页快捷面板（设计稿 lyrics_settings.html B 节，用户 2026-12-10 拍板）。
 ///
-/// 渲染层（[KaraokeLyricsAppearance]）早就支持三者分开显示，这里补上入口：播放页顶栏
-/// 「歌词显示」打开，设置 › 音乐里也有同样三项。开关是设备本地观感偏好（[PreferencesRepository]
-/// `musicLyricsShow*`），改了歌词页 / MV 页即时生效。面板只依赖偏好仓库（叶子模块），
-/// 不 import AppModel，免得把这个文件拖进 lib/ 的大 import 环。当前这首歌词没有某一类数据（例如
-/// LRC 没翻译、源没带注音轨）时那一项置灰并说明原因——注音只来自歌词源自带的 ruby
-/// （QRC 注音轨 / ASS / TTML），不在这里现算。「当前这首」是订阅来的
-/// （[ValueListenable]<[MusicLyricsExtras]>，歌词页持有）：面板开着时切歌，置灰状态跟着
-/// 新歌词刷新，不是打开那一刻的快照。
+/// 两个面板，都是设置 › 音乐 › 歌词那一页的**投影**（settings_schema_music_lyrics.dart），
+/// 行对象就是设置页声明的那一份、经同一个设置渲染器画出来，不另写一套开关：
+/// - 「歌词显示」（歌词页顶栏）：翻译 / 罗马音 / 注音 / 字号 / 非当前行 / 背景，加上这首歌
+///   的整首偏移（原来在主控件下方那一排的「偏移 ±」挪到这里）和「全部歌词设置…」；
+/// - 「动画设置」（全屏歌词动画的悬停条）：「全屏动画」页签的全部分组 +「全部歌词设置…」。
+///
+/// 外壳是播放页的浮层（[showMusicFloatingPanel]）：横屏靠右浮动、遮罩很淡，改了直接看到
+/// 歌词变化；竖屏是底部半屏。当前这首有哪些副行（翻译 / 罗马音 / 注音）由
+/// [MusicLyricsExtrasScope] 交给那三行的说明，面板开着时切歌也跟着变。
 library;
 
 import 'dart:async';
 
-import 'package:fushi_music/fushi_music.dart'
-    show LyricLine, LyricSyllable, LyricTimeline;
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_extras.dart';
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_detail_page.dart';
+import 'package:fushi/src/settings/settings_renderer.dart';
+import 'package:fushi/src/settings/settings_schema_music_lyrics.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
-/// 一首歌词实际带了哪些副行数据（决定开关是否可用）。
-@immutable
-class MusicLyricsExtras {
-  const MusicLyricsExtras({
-    required this.translation,
-    required this.romanization,
-    required this.ruby,
-  });
+export 'package:fushi/src/pages/implementations/music/music_lyrics_extras.dart'
+    show MusicLyricsExtras;
 
-  /// 扫一遍时间轴：任一行有翻译 / 罗马音、任一音节有注音即算有。
-  factory MusicLyricsExtras.of(LyricTimeline? timeline) {
-    bool translation = false;
-    bool romanization = false;
-    bool ruby = false;
-    for (final LyricLine l in timeline?.lines ?? const <LyricLine>[]) {
-      translation |= (l.primaryTranslation ?? '').trim().isNotEmpty;
-      romanization |= (l.romanization ?? '').trim().isNotEmpty;
-      if (!ruby) {
-        ruby = l.syllables.any(
-          (LyricSyllable s) => (s.ruby ?? '').trim().isNotEmpty,
-        );
-      }
-      if (translation && romanization && ruby) break;
-    }
-    return MusicLyricsExtras(
-      translation: translation,
-      romanization: romanization,
-      ruby: ruby,
-    );
-  }
+/// 整首偏移的一档（毫秒）。
+const int kMusicLyricsOffsetStepMs = 100;
 
-  /// 还没有歌词（加载中 / 这首没歌词）：三项都不可用。
-  static const MusicLyricsExtras none = MusicLyricsExtras(
-    translation: false,
-    romanization: false,
-    ruby: false,
-  );
+/// 当前这首的整首偏移：歌词页持有值与写入（写库 + 循环区间跟随），面板只读写这个接口。
+class MusicLyricsOffsetControl {
+  const MusicLyricsOffsetControl({required this.offsetMs, required this.nudge});
 
-  final bool translation;
-  final bool romanization;
-  final bool ruby;
+  /// 当前偏移（正 = 歌词提前）。
+  final ValueListenable<int> offsetMs;
 
-  @override
-  bool operator ==(Object other) =>
-      other is MusicLyricsExtras &&
-      other.translation == translation &&
-      other.romanization == romanization &&
-      other.ruby == ruby;
-
-  @override
-  int get hashCode => Object.hash(translation, romanization, ruby);
+  /// 按 [deltaMs] 调整并落库。
+  final void Function(int deltaMs) nudge;
 }
 
-/// 打开歌词显示快切。[extras] 是歌词页持有的「当前这首有哪些副行」，切歌时会变。
+/// 快捷面板宽度上限（横屏靠右浮动时）。
+const double _kPanelMaxWidth = 380;
+
+/// 打开歌词显示快捷面板。[extras] 是歌词页持有的「当前这首有哪些副行」；[offset] 为
+/// null 时（没有同步歌词，偏移无意义）不出偏移行。
 Future<void> showMusicLyricsDisplaySheet(
   BuildContext context, {
-  required PreferencesRepository prefs,
   required ValueListenable<MusicLyricsExtras> extras,
-}) => showMusicFloatingPanel(
-  context: context,
-  maxWidth: 480,
-  builder: (BuildContext _) =>
-      MusicLyricsDisplaySheet(prefs: prefs, extras: extras),
+  MusicLyricsOffsetControl? offset,
+}) => _showQuickPanel(
+  context,
+  child: MusicLyricsExtrasScope(
+    extras: extras,
+    child: MusicLyricsQuickPanel(
+      key: const ValueKey<String>('music_lyrics_quick_panel'),
+      title: t.music_lyrics_display_title,
+      sections: () => <SettingsSection>[
+        SettingsSection(
+          items: <SettingsItem>[
+            ...musicLyricsQuickItems(kMusicLyricsQuickItemIds),
+            ?_offsetItem(offset),
+          ],
+        ),
+      ],
+      offset: offset,
+    ),
+  ),
 );
 
-/// 面板本体：监听 [prefs] 与 [extras]，开关值永远取偏好仓库的当前值（设置页同时改也会
-/// 跟上）、可用性永远取当前这首歌词，都不在 State 里另存一份。
-class MusicLyricsDisplaySheet extends StatelessWidget {
-  const MusicLyricsDisplaySheet({
-    required this.prefs,
-    required this.extras,
+/// 打开全屏歌词动画的快捷面板（「全屏动画」页签的投影）。
+Future<void> showMusicVisualizerQuickPanel(BuildContext context) =>
+    _showQuickPanel(
+      context,
+      child: MusicLyricsQuickPanel(
+        key: const ValueKey<String>('music_visualizer_quick_panel'),
+        title: t.music_visualizer_settings,
+        sections: () => musicLyricsTabSections(kMusicLyricsVisualizerTab),
+      ),
+    );
+
+Future<void> _showQuickPanel(BuildContext context, {required Widget child}) {
+  final double height = MediaQuery.sizeOf(context).height;
+  return showMusicFloatingPanel(
+    context: context,
+    maxWidth: _kPanelMaxWidth,
+    // 横屏靠右浮动，不挡住居中 / 偏左的歌词列。
+    alignment: AlignmentDirectional.centerEnd,
+    margin: const EdgeInsets.fromLTRB(24, 72, 16, 16),
+    builder: (BuildContext _) => musicFloatingPanelFloats(context)
+        ? child
+        // 竖屏：底部半屏。
+        : ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height * 0.55),
+            child: SingleChildScrollView(child: child),
+          ),
+  );
+}
+
+/// 偏移行：本面板自己的行（偏移是这首歌的页面状态，不是设置），与投影行同一个渲染器。
+SettingsItem? _offsetItem(MusicLyricsOffsetControl? offset) {
+  if (offset == null) return null;
+  return SettingsStepperItem(
+    id: 'music.lyrics_offset',
+    title: t.music_lyrics_offset_title,
+    subtitle: t.music_lyrics_offset_hint,
+    icon: FushiIcons.timer,
+    value: (SettingsContext _) => offset.offsetMs.value.toDouble(),
+    step: kMusicLyricsOffsetStepMs.toDouble(),
+    min: -600000,
+    max: 600000,
+    format: (double v) => '${v.round()} ms',
+    onChanged: (SettingsContext _, double v) =>
+        offset.nudge(v.round() - offset.offsetMs.value),
+  );
+}
+
+/// 面板本体：标题 + 投影分组 +「全部歌词设置…」。行值永远取偏好仓库的当前值（设置页
+/// 同时改也会跟上）。
+class MusicLyricsQuickPanel extends ConsumerStatefulWidget {
+  const MusicLyricsQuickPanel({
+    required this.title,
+    required this.sections,
+    this.offset,
     super.key,
   });
 
-  final PreferencesRepository prefs;
-  final ValueListenable<MusicLyricsExtras> extras;
+  final String title;
+
+  /// 投影出的分组（每次 build 现取：schema 行是缓存外的新实例，值闭包读当前偏好）。
+  final List<SettingsSection> Function() sections;
+  final MusicLyricsOffsetControl? offset;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge(<Listenable>[prefs, extras]),
-    builder: (BuildContext context, Widget? _) =>
-        _buildBody(context, extras.value),
-  );
+  ConsumerState<MusicLyricsQuickPanel> createState() =>
+      _MusicLyricsQuickPanelState();
+}
 
-  Widget _buildBody(BuildContext context, MusicLyricsExtras extras) {
-    final PreferencesRepository app = prefs;
-    final List<Widget> blocks = <Widget>[
-      Row(
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              t.music_lyrics_display_title,
-              style: context.fushiType.titleLarge.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
+class _MusicLyricsQuickPanelState extends ConsumerState<MusicLyricsQuickPanel>
+    with SettingsContextHost<MusicLyricsQuickPanel> {
+  @override
+  Widget build(BuildContext context) {
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable?>[
+        ref.watch(preferencesRepositoryProvider),
+        widget.offset?.offsetMs,
+      ]),
+      builder: (BuildContext context, Widget? _) =>
+          _build(context, settingsContext),
+    );
+  }
+
+  Widget _build(BuildContext context, SettingsContext settingsContext) {
+    final SettingsDestination page = SettingsDestination(
+      id: SettingsDestinationId.music,
+      title: widget.title,
+      icon: FushiIcons.lyrics,
+      sections: <SettingsSection>[
+        ...widget.sections(),
+        SettingsSection(
+          items: <SettingsItem>[
+            SettingsNavigationItem(
+              id: 'music.lyrics_all_settings',
+              title: t.music_lyrics_all_settings,
+              icon: FushiIcons.settings,
+              showIcon: true,
+              onTap: _openAllSettings,
             ),
-          ),
-          FushiIconButtonControl(
-            key: const ValueKey<String>('music_lyrics_display_close'),
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            icon: const FushiIcon(FushiIcons.close),
-            onPressed: () => unawaited(Navigator.of(context).maybePop()),
-          ),
-        ],
-      ),
-      _DisplayToggleRow(
-        key: const ValueKey<String>('music_lyrics_display_translation'),
-        icon: FushiIcons.language,
-        title: t.music_lyrics_show_translation_title,
-        hint: extras.translation
-            ? t.music_lyrics_show_translation_hint
-            : t.music_lyrics_show_translation_missing,
-        available: extras.translation,
-        value: app.musicLyricsShowTranslation,
-        onChanged: (bool v) => unawaited(app.setMusicLyricsShowTranslation(v)),
-      ),
-      _DisplayToggleRow(
-        key: const ValueKey<String>('music_lyrics_display_romanization'),
-        icon: FushiIcons.textFields,
-        title: t.music_lyrics_show_romanization_title,
-        hint: extras.romanization
-            ? t.music_lyrics_show_romanization_hint
-            : t.music_lyrics_show_romanization_missing,
-        available: extras.romanization,
-        value: app.musicLyricsShowRomanization,
-        onChanged: (bool v) => unawaited(app.setMusicLyricsShowRomanization(v)),
-      ),
-      _DisplayToggleRow(
-        key: const ValueKey<String>('music_lyrics_display_ruby'),
-        icon: FushiIcons.title,
-        title: t.music_lyrics_show_ruby_title,
-        hint: extras.ruby
-            ? t.music_lyrics_show_ruby_hint
-            : t.music_lyrics_show_ruby_missing,
-        available: extras.ruby,
-        value: app.musicLyricsShowRuby,
-        onChanged: (bool v) => unawaited(app.setMusicLyricsShowRuby(v)),
-      ),
-    ];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 16, 16, 20),
-      child: FushiEntranceScope(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 12,
-          children: <Widget>[
-            for (int i = 0; i < blocks.length; i++)
-              FushiStaggeredEntrance(index: i, child: blocks[i]),
           ],
         ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  widget.title,
+                  style: context.fushiType.titleLarge.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              FushiIconButtonControl(
+                key: const ValueKey<String>('music_lyrics_display_close'),
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                icon: const FushiIcon(FushiIcons.close),
+                onPressed: () => unawaited(Navigator.of(context).maybePop()),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: resolveSettingsRenderer(context).buildDetailContent(
+              settingsContext: settingsContext,
+              destination: page,
+              shrinkWrap: true,
+              insetHorizontally: false,
+            ),
+          ),
+        ],
       ),
     );
   }
-}
 
-/// 图标 + 标题 / 说明 + 开关。当前歌词没有这类数据时整行置灰、开关不可点。
-class _DisplayToggleRow extends StatelessWidget {
-  const _DisplayToggleRow({
-    required this.icon,
-    required this.title,
-    required this.hint,
-    required this.available,
-    required this.value,
-    required this.onChanged,
-    super.key,
-  });
-
-  final IconData icon;
-  final String title;
-  final String hint;
-  final bool available;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return Opacity(
-      opacity: available ? 1 : 0.55,
-      child: Row(
-        children: <Widget>[
-          FushiIcon(icon, color: tokens.surfaces.onVariant),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(title, style: context.fushiType.labelLarge),
-                Text(
-                  hint,
-                  style: context.fushiType.bodySmall.copyWith(
-                    color: tokens.surfaces.onVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          adaptiveSwitch(
-            context: context,
-            value: value,
-            onChanged: available ? onChanged : null,
-          ),
-        ],
+  /// 关掉面板，再推入完整的歌词设置页（同一个导航栈）。
+  void _openAllSettings(SettingsContext c) {
+    final NavigatorState navigator = Navigator.of(context);
+    navigator.pop();
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (BuildContext _) =>
+              const SettingsDetailPage.subPage(buildMusicLyricsDestination),
+        ),
       ),
     );
   }

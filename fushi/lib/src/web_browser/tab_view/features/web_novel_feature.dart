@@ -78,7 +78,7 @@ class WebNovelFeature extends WebBrowserFeature {
         controller: controller,
         pageUrl: url,
       );
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('WebNovelFeature.read', error, stack);
       FushiToast.show(
         msg: t.novel_web_extract_failed(error: '$error'),

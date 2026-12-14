@@ -35,14 +35,12 @@ class ServerPeerTorrentEngine implements HostTorrentEngine {
       return const TorrentEngineCapability(supported: false, backend: 'none');
     }
     // 只读：不为回答能力探测去拉起内置引擎（见 peerBackendTraits）。
-    final ({Set<String> features, bool? pause, bool? detail})? traits =
-        _downloads.peerBackendTraits();
+    final ({TorrentBackendCapabilities? capabilities})? traits = _downloads
+        .peerBackendTraits();
     return TorrentEngineCapability(
       supported: traits != null,
       backend: backend,
-      features: traits?.features ?? const <String>{},
-      pauseControlAvailable: traits?.pause,
-      detailAvailable: traits?.detail,
+      capabilities: traits?.capabilities,
       allowedRoots: (await paths()).roots,
     );
   }

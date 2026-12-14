@@ -112,17 +112,17 @@ void main() {
     await SyncRepository(appModel.database).setServerPort(38999);
     final FushiServerStartOutcome outcome = await _pumpUntil(
       tester,
-      appModel.syncServerController.start(),
+      appModel.syncHost.syncServerController.start(),
     );
     _log(
       'host start outcome=$outcome '
       '${outcome is FushiServerStartError ? outcome.message : ""}',
     );
     _log(
-      'host running=${appModel.syncServerController.isRunning} '
-      'clientSyncRoot=${appModel.syncServerController.clientSyncRoot}',
+      'host running=${appModel.syncHost.syncServerController.isRunning} '
+      'clientSyncRoot=${appModel.syncHost.syncServerController.clientSyncRoot}',
     );
-    if (appModel.syncServerController.clientSyncRoot == null) {
+    if (appModel.syncHost.syncServerController.clientSyncRoot == null) {
       _log('RESULT host did not start; original path not reproducible');
       return;
     }

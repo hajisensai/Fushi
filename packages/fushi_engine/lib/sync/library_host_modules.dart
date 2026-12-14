@@ -1,7 +1,7 @@
 /// 库服务的功能模块表（架构重构 A3，审计 interconnect-host 的「能力位即模块存在」）。
 ///
 /// 以前服务器对着一个 [FushiLibraryHostService] 做 `is` 探测：实现了哪个可选接口就算装了哪个功能。接口
-/// 实现了、装配期依赖却没给的（无头端没有 PDF 引擎），只能再加一个运行时 getter（`acceptsPdfBooks`）或者
+/// 实现了、装配期依赖却没给的（例如宿主没接 PDF 导入器），只能再加一个运行时 getter（`acceptsPdfBooks`）或者
 /// 到调用时抛 `UnsupportedError`。现在装配方交出一张 [LibraryHostModules]：每个可选模块一个 required 的
 /// [HostSlot]，**依赖不齐就不给模块**，服务器只读这张表（路由的门、能力位、handler 的二级分发读的是同一个
 /// 槽位），不再做类型探测。
@@ -29,6 +29,8 @@ final class LibraryHostModules {
     required this.manga,
     required this.mangaChapterProgress,
     required this.livePositionWrite,
+    required this.progressOnly,
+    required this.progressOnlyMangaChapters,
     required this.pdfBooks,
     required this.tombstones,
     required this.peerPushDeletionGate,
@@ -51,6 +53,7 @@ final class LibraryHostModules {
     required this.videoMetadataOrdering,
     required this.tags,
     required this.mediaLinks,
+    required this.bookFinishMarks,
     required this.manifestBodies,
     required this.streamVideos,
     required this.onlineItems,
@@ -78,6 +81,12 @@ final class LibraryHostModules {
 
   /// live 位置写入的结果回执与前置条件（BUG-4431）。
   final HostSlot<LivePositionWriteHost> livePositionWrite;
+
+  /// 替对端记住 host 库里没有的书 / 有声书 / 视频的进度（progress-only 记录）。
+  final HostSlot<ProgressOnlyHost> progressOnly;
+
+  /// 替对端记住 host 库里没有的在线源章节式漫画的每章状态（progress-only 章记录）。
+  final HostSlot<ProgressOnlyMangaChapterHost> progressOnlyMangaChapters;
 
   /// 收下对端推来的 PDF 书。
   final HostSlot<PdfBookImportHost> pdfBooks;
@@ -145,6 +154,9 @@ final class LibraryHostModules {
   /// 作品图谱清单。
   final HostSlot<MediaLinkSyncHost> mediaLinks;
 
+  /// 书的读完标记清单（BUG-5948）。
+  final HostSlot<BookFinishMarkSyncHost> bookFinishMarks;
+
   /// 清单体的引擎侧整包编码。
   final HostSlot<HostManifestBodyHost> manifestBodies;
 
@@ -154,12 +166,18 @@ final class LibraryHostModules {
   /// 在线书架清单。
   final HostSlot<OnlineLibrarySyncHost> onlineItems;
 
-  /// 全部可选模块（钩子表与守卫用；字段与这里一一对应，守卫见 `library_host_modules_test.dart`）。
+  /// 全部可选模块（钩子表与守卫用；字段与这里一一对应，守卫见
+  /// `packages/fushi_engine/test/sync/fushi_host_assembly_test.dart`）。
   List<HostSlotEntry> get slots => <HostSlotEntry>[
     HostSlotEntry('library.bookProgressBatch', bookProgressBatch),
     HostSlotEntry('library.manga', manga),
     HostSlotEntry('library.mangaChapterProgress', mangaChapterProgress),
     HostSlotEntry('library.livePositionWrite', livePositionWrite),
+    HostSlotEntry('library.progressOnly', progressOnly),
+    HostSlotEntry(
+      'library.progressOnlyMangaChapters',
+      progressOnlyMangaChapters,
+    ),
     HostSlotEntry('library.pdfBooks', pdfBooks),
     HostSlotEntry('library.tombstones', tombstones),
     HostSlotEntry('library.peerPushDeletionGate', peerPushDeletionGate),
@@ -182,6 +200,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.videoMetadataOrdering', videoMetadataOrdering),
     HostSlotEntry('library.tags', tags),
     HostSlotEntry('library.mediaLinks', mediaLinks),
+    HostSlotEntry('library.bookFinishMarks', bookFinishMarks),
     HostSlotEntry('library.manifestBodies', manifestBodies),
     HostSlotEntry('library.streamVideos', streamVideos),
     HostSlotEntry('library.onlineItems', onlineItems),

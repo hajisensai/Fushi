@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_search_synonyms.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// item 的可搜索标题：普通项就是 [SettingsItem.title]；[SettingsCustomItem]
 /// 的 title 通常为空（正文由 builder 自绘），可用
@@ -31,7 +32,7 @@ class SettingsSearchEntry {
     this.sectionTitle,
     this.isBodyEntry = false,
     this.hasRevealTarget = true,
-    this.subPagePath = const <SettingsNavigationItem>[],
+    this.subPagePath = const <SettingsItem>[],
     String? resolvedTitle,
     String? resolvedSubtitle,
     this.optionLabels = const <String>[],
@@ -73,7 +74,7 @@ class SettingsSearchEntry {
 
   /// 从顶层分类走到 [item] 所在页要依次推入的子页（[SettingsNavigationItem.child]
   /// 链）；空 = 行就在顶层分类里。
-  final List<SettingsNavigationItem> subPagePath;
+  final List<SettingsItem> subPagePath;
 
   /// 由自绘正文元数据合成。是否可精确定位由 hasRevealTarget 单独声明。
   final bool isBodyEntry;
@@ -159,7 +160,7 @@ List<SettingsSearchEntry> flattenVisibleSettings(
       root: destination,
       page: destination,
       context: context,
-      subPagePath: const <SettingsNavigationItem>[],
+      subPagePath: const <SettingsItem>[],
       pageTitle: null,
     );
   }
@@ -177,7 +178,7 @@ void _flattenPageInto(
   required SettingsDestination root,
   required SettingsDestination page,
   required SettingsContext context,
-  required List<SettingsNavigationItem> subPagePath,
+  required List<SettingsItem> subPagePath,
   required String? pageTitle,
 }) {
   // Body forms use the same recursive navigation path as schema controls.
@@ -216,8 +217,7 @@ void _flattenPageInto(
           ),
         );
       }
-      if (item is! SettingsNavigationItem) continue;
-      final SettingsDestination Function()? childBuilder = item.child;
+      final SettingsDestination Function()? childBuilder = item.subPage;
       if (childBuilder == null) continue;
       // 深度上限：`child` 是闭包，每次调用返回**新实例**，所以基于 identical 的
       // 环检测无效。A 的子页是 B、B 的子页又是 A 这种写法会让索引器在用户往搜索框
@@ -239,7 +239,7 @@ void _flattenPageInto(
         root: root,
         page: child,
         context: context,
-        subPagePath: <SettingsNavigationItem>[...subPagePath, item],
+        subPagePath: <SettingsItem>[...subPagePath, item],
         pageTitle: _joinBreadcrumb(pageTitle, child.title),
       );
     }
@@ -422,7 +422,8 @@ class SettingsRevealTarget extends StatefulWidget {
   State<SettingsRevealTarget> createState() => _SettingsRevealTargetState();
 }
 
-class _SettingsRevealTargetState extends State<SettingsRevealTarget> {
+class _SettingsRevealTargetState extends State<SettingsRevealTarget>
+    with StateResourceScope<SettingsRevealTarget> {
   double? _topInset;
   ScrollPosition? _position;
   bool _following = true;
@@ -438,9 +439,13 @@ class _SettingsRevealTargetState extends State<SettingsRevealTarget> {
     super.didChangeDependencies();
     final ScrollPosition? position = Scrollable.maybeOf(context)?.position;
     if (!identical(position, _position)) {
-      _position?.removeListener(_onScroll);
-      _position = _following ? position : null;
-      _position?.addListener(_onScroll);
+      final ScrollPosition? next = _following ? position : null;
+      _position = next;
+      if (next != null) {
+        listenTo(next, _onScroll, slot: #position);
+      } else {
+        onTeardown(() {}, slot: #position);
+      }
     }
     final double topInset = MediaQuery.paddingOf(context).top;
     final double? previous = _topInset;
@@ -463,7 +468,7 @@ class _SettingsRevealTargetState extends State<SettingsRevealTarget> {
   }
 
   void _scheduleReveal() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted || !_following) return;
       // eink 下滚动动画归零（连续重绘=残影），直接跳到目标位置。
       FushiFocusScroll.ensureVisible(
@@ -471,12 +476,6 @@ class _SettingsRevealTargetState extends State<SettingsRevealTarget> {
         duration: fushiMotionDuration(context, FushiMotion.medium),
       );
     });
-  }
-
-  @override
-  void dispose() {
-    _position?.removeListener(_onScroll);
-    super.dispose();
   }
 
   @override

@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/video/download/subscription_check_schedule.da
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
+import '../../../helpers/real_until.dart';
 
 /// 周三 15:00 UTC——历史发布点。
 final DateTime kRelease = DateTime.utc(2026, 9, 2, 15);
@@ -184,18 +185,15 @@ const SubscriptionCheckCadence kFastCadence = SubscriptionCheckCadence(
   minInterval: Duration(milliseconds: 20),
 );
 
-/// 轮询等待 [predicate] 成立，最多等 [timeout]；返回是否等到。
-Future<bool> _waitFor(
-  bool Function() predicate, {
-  Duration timeout = const Duration(seconds: 10),
-}) async {
-  final DateTime deadline = DateTime.now().add(timeout);
-  while (DateTime.now().isBefore(deadline)) {
-    if (predicate()) return true;
-    // 轮询间隔要够大：忙等会和同机并行的时间敏感用例抢 CPU。
-    await Future<void>.delayed(const Duration(milliseconds: 25));
-  }
-  return predicate();
+/// 等 [predicate] 成立（只看状态，时限是测试自己的超时）；成立即返回 true。
+Future<bool> _waitFor(bool Function() predicate) async {
+  // 轮询间隔要够大：忙等会和同机并行的时间敏感用例抢 CPU。
+  await untilReal(
+    predicate,
+    what: '订阅调度条件',
+    interval: const Duration(milliseconds: 25),
+  );
+  return true;
 }
 
 /// 断言取样这条路本身是通的，返回样本条数。

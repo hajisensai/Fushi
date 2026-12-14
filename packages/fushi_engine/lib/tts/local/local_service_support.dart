@@ -12,11 +12,10 @@ import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 
 /// 跑一个外部命令拿退出码与合并输出（测试注入）。
-typedef LocalCommandRunner =
-    Future<({int exitCode, String output})> Function(
-      String executable,
-      List<String> arguments,
-    );
+typedef LocalCommandRunner = Future<({int exitCode, String output})> Function(
+  String executable,
+  List<String> arguments,
+);
 
 Future<({int exitCode, String output})> runLocalCommand(
   String executable,

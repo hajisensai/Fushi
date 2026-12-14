@@ -1,7 +1,13 @@
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_stat_aggregates.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// v92：输入是统一事实面的视频事实；[uid] null/'' = legacy 无身份行。
 StatFact _fact(String title, String? uid, String dateKey, int chars, int ms) =>
@@ -31,7 +37,11 @@ void main() {
       _row('B', '2026-05-10', 30, 300), // within month only
       _row('B', '2026-01-01', 10, 100), // all only
     ];
-    final agg = computeVideoStats(stats: stats, completed: const [], now: now);
+    final agg = computeVideoStats(
+      stats: stats,
+      completed: const [],
+      window: StatWindow(now, _kCal),
+    );
     expect(agg.todayChars, 100);
     expect(agg.todayMs, 1000);
     expect(agg.weekChars, 150);
@@ -45,7 +55,11 @@ void main() {
       _row('A', '2026-06-06', 99, 1000),
       _row('B', '2026-06-06', 10, 5000),
     ];
-    final agg = computeVideoStats(stats: stats, completed: const [], now: now);
+    final agg = computeVideoStats(
+      stats: stats,
+      completed: const [],
+      window: StatWindow(now, _kCal),
+    );
     // 字数 A 多但观看时长 B 多 → B 排第一。
     expect(agg.byVideo.first.title, 'B');
     expect(agg.byVideo.length, 2);
@@ -55,7 +69,7 @@ void main() {
     final agg = computeVideoStats(
       stats: [_row('A', '2026-06-06', 5, 0)],
       completed: const [],
-      now: now,
+      window: StatWindow(now, _kCal),
     );
     expect(agg.daily.length, 30);
     expect(agg.daily.last.dateKey, '2026-06-06');
@@ -71,7 +85,7 @@ void main() {
         DateTime(2026, 5, 20),
         DateTime(2026, 1, 1),
       ],
-      now: now,
+      window: StatWindow(now, _kCal),
     );
     expect(agg.todayCompleted, 1);
     expect(agg.weekCompleted, 1);
@@ -83,7 +97,7 @@ void main() {
     final agg = computeVideoStats(
       stats: const [],
       completed: const [],
-      now: now,
+      window: StatWindow(now, _kCal),
     );
     expect(agg.allChars, 0);
     expect(agg.allCompleted, 0);
@@ -108,7 +122,7 @@ void main() {
           rowU('同名', 'uid-2', '2026-06-06', 20, 2000),
         ],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(agg.byVideo.length, 2);
       expect(agg.byVideo.map((v) => v.bookUid).toSet(), {'uid-1', 'uid-2'});
@@ -122,7 +136,7 @@ void main() {
           rowU('A', null, '2026-06-01', 5, 500), // v39 前遗留
         ],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(agg.byVideo.length, 1, reason: '一个视频跨新旧数据仍是单 tile');
       final v = agg.byVideo.single;
@@ -139,7 +153,7 @@ void main() {
           rowU('同名', null, '2026-06-01', 5, 500),
         ],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(agg.byVideo.length, 3);
       final orphan = agg.byVideo.singleWhere((v) => v.bookUid == null);
@@ -189,7 +203,7 @@ void main() {
         stats: [rowU('T', null, '2026-06-06', 10, 1000)],
         counters: [counterU('T', 'uid-1', 6, 2)],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       final tile = agg.byVideo.single;
       expect(tile.bookUid, 'uid-1', reason: '身份从 counter 宇宙解析回来');
@@ -210,7 +224,7 @@ void main() {
           counterU('同名', '', 9, 3), // 迁移歧义遗留，内含 A/B 混合旧计数
         ],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(agg.byVideo.length, 2);
       final a = agg.byVideo.singleWhere((v) => v.bookUid == 'uid-1');
@@ -236,7 +250,7 @@ void main() {
           favU('同名', 'uid-2', 3),
         ],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       final a = agg.byVideo.singleWhere((v) => v.bookUid == 'uid-1');
       final b = agg.byVideo.singleWhere((v) => v.bookUid == 'uid-2');
@@ -249,7 +263,7 @@ void main() {
         stats: [rowU('A', 'uid-1', '2026-06-06', 10, 1000)],
         counters: [counterU('B', 'uid-9', 5, 0)],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(
         agg.byVideo.single.bookUid,
@@ -268,7 +282,7 @@ void main() {
         ],
         counters: [counterU('同名', 'uid-a', 1, 0)],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
         ambiguousTitles: const <String>{'同名'},
       );
       expect(agg.byVideo, hasLength(1));
@@ -290,7 +304,7 @@ void main() {
           rowU('新名', null, '2026-06-02', 5, 500), // 新 title 的无身份遗留
         ],
         completed: const [],
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(
         agg.byVideo,

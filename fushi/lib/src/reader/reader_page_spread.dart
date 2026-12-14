@@ -17,6 +17,7 @@ library;
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// 单双页偏好。
 enum ReaderPageSpread {
@@ -100,12 +101,12 @@ class ReaderSpreadLayout {
 /// - [window]：阅读器所在窗口的逻辑尺寸（MediaQuery 坐标空间）。
 ReaderSpreadLayout resolveReaderSpreadLayout({
   required ReaderPageSpread preference,
-  required String viewMode,
+  required ReaderViewMode viewMode,
   required String writingMode,
   required bool hasFoldSpine,
   required Size window,
 }) {
-  if (viewMode == 'vn' || viewMode == 'continuous') {
+  if (viewMode != ReaderViewMode.paginated) {
     return ReaderSpreadLayout.single;
   }
   final bool vertical = writingMode.startsWith('vertical');

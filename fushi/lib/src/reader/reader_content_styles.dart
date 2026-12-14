@@ -330,7 +330,7 @@ html::after {
   /// BUG-2779：上面两截空白都由**字体度量**决定，`-0.2em` 只对 Hiragino 成立（它的
   /// 内容区几乎就是 em 盒）。换 Klee One（ascent+descent = 1.45em）后 iOS 模拟器实测
   /// 注音 em 盒离基字 em 盒 6.08px、贴上一列，用户真机同样。CSS 拿不到字体 ascent，
-  /// 所以由 `reader_ruby_metrics_script.dart` 在页面里量真实 ruby，把两截空白折成注音
+  /// 所以由 `assets/reader_engine/ruby_metrics.js` 在页面里量真实 ruby，把两截空白折成注音
   /// 字号的倍数写进 `--fushi-ruby-pull`，这里再多压 0.1em（注音 em 盒压进基字 em 盒
   /// 0.1em——假名墨迹不满 em 盒，视觉上正好紧贴；Hiragino 下与旧 `-0.2em` 相差 < 0.1px）。
   /// 变量缺省 0.1 即旧值，脚本没跑到之前行为不变。BUG-4936：WebKit 18（iOS 18）把上面的
@@ -888,6 +888,11 @@ svg.block-img.blurred {
         settings.isVnMode || settings.isContinuousMode
         ? ''
         : _webKitPaginatedScrollEndCss();
+    // BUG-6035：插图页只有翻页模式有（连续没有「页」，VN 自己把独立插图排成一屏）。
+    final String illustrationPageCss =
+        settings.isVnMode || settings.isContinuousMode
+        ? ''
+        : paginatedIllustrationPageCss;
     // 竖排对开：只在翻页 + 竖排下发（滚动 / VN 不经 multicol）。
     final bool spread =
         layout.verticalSpread &&
@@ -1029,6 +1034,7 @@ img.block-img {
      右键四个命中点，不必给每个调用点补坐标参数。 */
   pointer-events: none !important;
 }
+$illustrationPageCss
 img:not(.block-img) {
   max-width: 100% !important;
   max-height: var(--fushi-image-max-height, $imageMaxHeight) !important;
@@ -1080,7 +1086,7 @@ $furiganaCss
    collapses ~one base glyph DOWN the column: 貫(かん)禄(ろく) renders with かん
    between 貫/禄 and ろく floating to the base's right at the wrong height
    (measured dyRatio≈0.95 vs 0 correct). The reader style tag is injected LAST in
-   <head> (webview.part.dart `_buildSanitizedChapterHtmlBytes`), so these
+   <head> (webview.part.dart `_buildSanitizedChapterHtml`), so these
    !important rules win the cascade over the book stylesheet and re-assert the
    correct ruby structure (rt display is owned by _furiganaCss so `hide` mode's
    display:none still wins there). This is engine-agnostic and a no-op for books
@@ -1286,7 +1292,7 @@ ${einkMode ? _einkOverrideCss(einkDark: einkDark) : ''}
   /// Noto Sans JP、Klee One 这类日文字体约 1.45em，背景整盒铺满就比字宽出一截、蹭到旁边的
   /// 振假名（用户 10-13 反馈）。用户 2026-10-15 拍板「所有字体都要一个字高」：窄条固定 1em、
   /// 居中，正好是基字 em 盒——Apple 的注音规则（`--fushi-ruby-pull`，见
-  /// reader_ruby_metrics_script.dart）把注音 em 盒拉到基字 em 盒边上，条再宽就会擦到振假名。
+  /// assets/reader_engine/ruby_metrics.js）把注音 em 盒拉到基字 em 盒边上，条再宽就会擦到振假名。
   /// 字体本身比 1em 薄时按盒厚画，等于原样。这是 CJK 的厚度；西文（及其它非 CJK 文字）按字体真实
   /// 度量盖住上伸 / 下延字形（BUG-3435），有注音时条一律收到振假名墨迹之外。窄条由 JS 窄条层 `__fushiLanes`
   /// （reader_selection_scripts.dart）画，它的 `LANE_EM` 与本常量逐字相同（测试钉住）。
@@ -1526,6 +1532,52 @@ html::before {
   border-left-width: $marginLeftCss !important;
 }''';
   }
+
+  /// 翻页模式的「插图页」：块级插图（`.block-img-wrapper`，由引擎 `R.initImages` 按同一条
+  /// 判据归类——与 VN 的「独立插图独占一屏」是同一批节点）独占一页，并在页内两轴居中。
+  ///
+  /// 根因（反馈 9XCCWWj6qw / BUG-6035）：插图原本只是 multicol 流里的普通块，块向尺寸 = 图片
+  /// 自身尺寸——竖排（vertical-rl）的块轴是水平向右往左，`margin: auto` 不在块轴上居中，于是封面
+  /// 贴在页的右缘、左边空出一大片；装得下时下一张插图就并排挤进同一页（卷首彩页 + 目录图同页），
+  /// 往左翻一页目录图就和前一张一起被翻过去。横排双页时宽插图同样贴在栏顶。
+  ///
+  /// 修法：插图块前后强制分页（`break-before/after: column`，章首的强制分页按规范不产生空页），
+  /// 块向尺寸撑满一页（`--fushi-page-block-size`，分页 shell 的 `_resetImageMaxVars` 从与图片
+  /// 上限同一个 `_imageMaxBox` 算出：竖排 = content-box 宽 / 对开 = 一页的 column-height，横排 =
+  /// content-box 高），wrapper 本身是 flex 居中盒，图片随之落在页中央。插图外层的 `<p>` /
+  /// `<div>` 在插图一侧的块向外边距 / 内边距 / 边框与空 `<br>` 由引擎
+  /// `R.markIllustrationPageHosts` 标记、这里清零 / 隐藏（强制分页后的外边距按规范保留，
+  /// 不清就把撑满一页的插图挤出本页、多出空白页）。只在翻页模式发：连续滚动
+  /// 没有「页」，VN 自己把独立插图排成一屏（`_vnLayoutCss`）。
+  static const String paginatedIllustrationPageCss = '''
+/* 插图页（BUG-6035）：块级插图独占一页、页内居中，见 ReaderContentStyles.paginatedIllustrationPageCss。 */
+.block-img-wrapper {
+  break-before: column !important;
+  break-after: column !important;
+  -webkit-column-break-before: always !important;
+  -webkit-column-break-after: always !important;
+  block-size: var(--fushi-page-block-size, auto) !important;
+  box-sizing: border-box !important;
+  margin-block: 0 !important;
+}
+/* 插图所在祖先（R.markIllustrationPageHosts 标记）在插图一侧的块向偏移清零、空 <br> 隐藏：
+   否则强制分页后保留的段距 / 注音预留内边距把撑满一页的插图挤出本页，多出空白页。 */
+.fushi-illust-page-host-start {
+  margin-block-start: 0 !important;
+  padding-block-start: 0 !important;
+  border-block-start-width: 0 !important;
+}
+.fushi-illust-page-host-end {
+  margin-block-end: 0 !important;
+  padding-block-end: 0 !important;
+  border-block-end-width: 0 !important;
+}
+.fushi-illust-page-host-end::after {
+  margin-block-end: 0 !important;
+}
+.fushi-illust-page-filler {
+  display: none !important;
+}''';
 
   /// TODO-909: VN (Visual-Novel) stage layout. The chapter is detached by the
   /// VN JS and one Block/sentence screen is rendered onto `fushi-vn-stage` >

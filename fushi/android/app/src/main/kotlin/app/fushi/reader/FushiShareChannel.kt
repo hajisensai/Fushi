@@ -5,8 +5,6 @@ import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
-import app.fushi.reader.constants.ChannelNames
-import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -31,14 +29,13 @@ object FushiShareChannel {
     private const val METHOD_SHARE_FILES = "shareFiles"
 
     @JvmStatic
-    fun registerWith(engine: FlutterEngine, activity: Activity) {
-        MethodChannel(engine.dartExecutor.binaryMessenger, ChannelNames.SHARE)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    METHOD_SHARE_FILES -> shareFiles(activity, call, result)
-                    else -> result.notImplemented()
-                }
+    fun handler(activity: Activity): MethodChannel.MethodCallHandler {
+        return MethodChannel.MethodCallHandler { call, result ->
+            when (call.method) {
+                METHOD_SHARE_FILES -> shareFiles(activity, call, result)
+                else -> result.notImplemented()
             }
+        }
     }
 
     private fun shareFiles(activity: Activity, call: MethodCall, result: MethodChannel.Result) {

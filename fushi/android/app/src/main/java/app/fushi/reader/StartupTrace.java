@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Map;
 
 import app.fushi.reader.constants.ChannelNames;
-import io.flutter.plugin.common.BinaryMessenger;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -45,24 +44,23 @@ public final class StartupTrace {
     }
 
     /** 在主引擎上挂 {@code get}：返回 {@code {processStartMicros, marks: [[name, micros], …]}}。 */
-    public static void registerWith(@NonNull BinaryMessenger messenger) {
-        new MethodChannel(messenger, ChannelNames.STARTUP_TRACE)
-                .setMethodCallHandler(
-                        (call, result) -> {
-                            if (!"get".equals(call.method)) {
-                                result.notImplemented();
-                                return;
-                            }
-                            final List<Object> out = new ArrayList<>();
-                            synchronized (marks) {
-                                for (Object[] mark : marks) {
-                                    out.add(Arrays.asList(mark));
-                                }
-                            }
-                            final Map<String, Object> payload = new HashMap<>();
-                            payload.put("processStartMicros", processStartMicros());
-                            payload.put("marks", out);
-                            result.success(payload);
-                        });
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler() {
+        return (call, result) -> {
+            if (!"get".equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
+            final List<Object> out = new ArrayList<>();
+            synchronized (marks) {
+                for (Object[] mark : marks) {
+                    out.add(Arrays.asList(mark));
+                }
+            }
+            final Map<String, Object> payload = new HashMap<>();
+            payload.put("processStartMicros", processStartMicros());
+            payload.put("marks", out);
+            result.success(payload);
+        };
     }
 }

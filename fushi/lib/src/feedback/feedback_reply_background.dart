@@ -43,9 +43,9 @@ import 'package:fushi/src/leaderboard/leaderboard_service.dart'
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/updates/local_update_notifier.dart';
 import 'package:fushi/src/updates/update_notifier.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:workmanager/workmanager.dart';
 
 /// 通知标题的兜底（主 isolate 还没写过本地化文案时）。正常路径下主 isolate 每次同步

@@ -4,17 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 
-WebDavOps _ops(String baseUrl) =>
-    WebDavOps(baseUrl: baseUrl, username: 'u', password: 'p');
-
 void main() {
   group('WebDavOps.resolveHref cross-origin check includes the port', () {
     test('rejects an absolute href that drops the non-standard port', () {
       // Server on :8080 but PROPFIND returned a default-port (implicit :80)
       // absolute href — must NOT be accepted as same-origin (HBK-AUDIT-160).
-      final WebDavOps ops = _ops('http://nas.local:8080/dav');
       expect(
-        () => ops.resolveHref(
+        () => WebDavOps.resolveHref(
           'http://nas.local/dav/file',
           'http://nas.local:8080/dav',
         ),
@@ -23,9 +19,8 @@ void main() {
     });
 
     test('accepts an absolute href on the same host+scheme+port', () {
-      final WebDavOps ops = _ops('http://nas.local:8080/dav');
       expect(
-        ops.resolveHref(
+        WebDavOps.resolveHref(
           'http://nas.local:8080/dav/file',
           'http://nas.local:8080/dav',
         ),
@@ -34,9 +29,8 @@ void main() {
     });
 
     test('rejects a different host (existing behavior)', () {
-      final WebDavOps ops = _ops('http://nas.local:8080/dav');
       expect(
-        () => ops.resolveHref(
+        () => WebDavOps.resolveHref(
           'http://evil.example/dav/file',
           'http://nas.local:8080/dav',
         ),
@@ -45,9 +39,8 @@ void main() {
     });
 
     test('reconstructs a relative href preserving the non-standard port', () {
-      final WebDavOps ops = _ops('http://nas.local:8080/dav');
       expect(
-        ops.resolveHref('/dav/file', 'http://nas.local:8080/dav'),
+        WebDavOps.resolveHref('/dav/file', 'http://nas.local:8080/dav'),
         'http://nas.local:8080/dav/file',
       );
     });
@@ -60,8 +53,7 @@ void main() {
     const String base = 'https://[fd4d:ccc8:863b:4e38::3907]:38765';
 
     test('relative href on a non-default port stays parseable', () {
-      final WebDavOps ops = _ops(base);
-      final String url = ops.resolveHref(
+      final String url = WebDavOps.resolveHref(
         '/fushi-data/fushi-srs/',
         '$base/fushi-data/',
       );
@@ -73,17 +65,15 @@ void main() {
     });
 
     test('relative href on the default port omits the port', () {
-      final WebDavOps ops = _ops('https://[fd4d::1]/dav');
       expect(
-        ops.resolveHref('/dav/file', 'https://[fd4d::1]/dav'),
+        WebDavOps.resolveHref('/dav/file', 'https://[fd4d::1]/dav'),
         'https://[fd4d::1]/dav/file',
       );
     });
 
     test('absolute same-origin IPv6 href is accepted as-is', () {
-      final WebDavOps ops = _ops(base);
       expect(
-        ops.resolveHref('$base/fushi-data/x', '$base/fushi-data/'),
+        WebDavOps.resolveHref('$base/fushi-data/x', '$base/fushi-data/'),
         '$base/fushi-data/x',
       );
     });

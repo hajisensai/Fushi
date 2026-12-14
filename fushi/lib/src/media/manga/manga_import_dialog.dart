@@ -13,7 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/import/import_dialog_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/media/import/import_dialog_frame.dart';
@@ -88,7 +88,7 @@ class MangaImportDialog extends StatefulWidget {
   final List<String> initialPaths;
 
   /// 测试缝：注入远程 OCR runner（探测已配对 host 能力 + 代跑）。null = 生产路径，
-  /// 由 [MangaOcrWizardEngines.resolve] 按 [db] 构造 [InterconnectMangaOcrClient]。
+  /// 由 [resolveMangaOcrWizardEngines] 按 [db] 构造 [InterconnectMangaOcrClient]。
   final MangaOcrRemoteRunner? mangaOcrRemoteRunner;
 
   /// 测试缝：覆盖「是否桌面平台」判定。null = 用真实 [isDesktopPlatform]。

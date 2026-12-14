@@ -49,6 +49,7 @@ function loadTheme(opts) {
     document: { documentElement: { setAttribute: (k, v) => { rootAttrs[k] = v; }, removeAttribute: (k) => { delete rootAttrs[k]; } } },
   };
   sandbox.window = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(THEME_SRC, sandbox, { filename: 'theme.js' });
   return { theme: sandbox.fushiTheme, rootAttrs, set: (p) => sandbox.chrome.storage.local.set(p) };
@@ -125,6 +126,7 @@ test('background：显式明暗随查词请求带 colorScheme；auto 不带', as
   };
   sandbox.self = sandbox;
   sandbox.globalThis = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(BG_SRC, sandbox, { filename: 'background.js' });
   const ask = (msg) => new Promise((resolve) => { sandbox._onMessage(msg, { tab: { id: 1 } }, resolve); });
@@ -190,6 +192,7 @@ function loadStudy(opts) {
   // opts.noSubtitleApi 则完全不装这个出口（面板脚本没注入的页面）。
   const subtitle = { value: 'subtitle' in opts ? opts.subtitle : { showing: true, any: true } };
   if (!opts.noSubtitleApi) sandbox.window.fushiSubtitleStudyState = () => subtitle.value;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(STUDY_SRC, sandbox, { filename: 'study-tracker.js' });
   const makeVideo = (over) => {
@@ -556,6 +559,7 @@ function loadBackgroundForStudy(opts) {
   };
   sandbox.self = sandbox;
   sandbox.globalThis = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(BG_SRC, sandbox, { filename: 'background.js' });
   const ask = (msg, tabId) => new Promise((resolve) => {

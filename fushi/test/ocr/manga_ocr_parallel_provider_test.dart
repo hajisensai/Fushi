@@ -47,7 +47,7 @@ void main() {
     final PreferencesRepository preferences = PreferencesRepository(database);
     await preferences.loadFromDb();
     final AppModel appModel = _PreferencesReadyAppModel(preferences, root);
-    await appModel.setMangaOcrParallelTasks(1);
+    await appModel.prefsRepo.setMangaOcrParallelTasks(1);
     final ProviderContainer container = ProviderContainer(
       overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
     );
@@ -106,7 +106,7 @@ void main() {
 
     // 刻意不手动 refreshConcurrencyLimit / notifyListeners，也不先结束第一卷。
     // 去掉生产 provider 的 ref.listen 后，第二、三卷将一直等不到运行名额。
-    await appModel.setMangaOcrParallelTasks(3);
+    await appModel.prefsRepo.setMangaOcrParallelTasks(3);
     await Future.wait(
       started.skip(1).take(2),
     ).timeout(const Duration(seconds: 2));

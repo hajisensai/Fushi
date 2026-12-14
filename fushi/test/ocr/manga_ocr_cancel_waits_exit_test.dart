@@ -233,7 +233,7 @@ void main() {
   });
 
   // 注册表单测用的是假事件流；这里把真链路接起来——注册表 → asyncMap →
-  // mangaOcrLocalEvents（async*）→ MangaOcrServiceImpl.ocrFolder——钉住退出信号
+  // mangaOcrPerPageEvents（async*）→ MangaOcrServiceImpl.ocrFolder——钉住退出信号
   // 一路传得到名额释放那一层，中间任何一层把取消的 Future 丢掉都会变红。
   test('BUG-4800 端到端：暂停后 isolate 没退出前，下一本书拿不到名额', () async {
     final _LingeringRunner runner = _LingeringRunner();

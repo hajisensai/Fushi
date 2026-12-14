@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/sync/downloads/download_ops.dart'
+    show downloadJobTaskStatus;
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
@@ -90,32 +92,19 @@ Future<OpTaskStatus> opVideoJobTaskStatus(OpDescribeKit kit, String id) async {
   );
 }
 
-// ── 下载中心任务：GET /api/admin/downloads/:id ──────────────────────────────
+// ── 下载中心任务：downloads.job.get ─────────────────────────────────────────
 
-/// 本机种子流水线任务的 `lifecycle`（`VideoDownloadJobLifecycle`：active /
-/// needsAttention / completed / failed / cancelled）或直链任务（`direct:` 前缀，
-/// `DiscoveryDownloadStatus`：queued / running / waitingRetry / done / failed /
-/// cancelled）。`needsAttention` = 流水线停下等用户处理（不会自己再推进），对 AI
-/// 的轮询而言是终点：报告未成功并带上 `lastError`。
+/// 下载中心任务（本机种子任务或 `direct:` 直链任务）：判据与下载操作自己的长任务读数
+/// 同一份（engine [downloadJobTaskStatus]）。
 Future<OpTaskStatus> opDownloadJobTaskStatus(
   OpDescribeKit kit,
   String id,
 ) async {
-  final Object? raw = await kit.callRoute(
-    'GET',
-    '/api/admin/downloads/:id',
-    params: <String, String>{'id': id},
+  final Object? raw = await kit.invoke(
+    AppDownloadOps.getOne,
+    pathArgs: <String, String>{DownloadOps.id.name: id},
   );
-  return _statusOf(
-    raw,
-    field: 'lifecycle',
-    succeeded: const <String>{'completed', 'done'},
-    failed: const <String>{'needsAttention', 'failed', 'cancelled'},
-    label: 'download ${_text(_map(raw)['title']) ?? id}',
-    errorField: 'lastError',
-    successDetail: (Map<String, Object?> job) =>
-        _text(job['imported']) ?? _basename(job['filePath']),
-  );
+  return downloadJobTaskStatus(_map(raw), id);
 }
 
 // ── 有声书附着 / 重匹配：GET /api/admin/library/audiobook/tasks/:id ─────────

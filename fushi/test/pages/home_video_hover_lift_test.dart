@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -24,8 +26,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// BUG-2002：视频页所有卡都要有悬停抬升（[FushiHoverLift]，与书架/游戏库同壳）。
 ///
@@ -43,6 +48,8 @@ import '../helpers/shell_layout.dart';
 /// 验，首屏小卡另验悬停（被测小卡要先种一部更近播放的「主卡占位」
 /// [seedHeroDecoy]，才会落到小卡位）。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -192,21 +199,23 @@ void main() {
     );
   }
 
-  Future<void> seedInProgress(String uid, String title) => db.upsertVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
-      lastPositionMs: const Value<int>(60000),
-    ),
-  );
+  Future<void> seedInProgress(String uid, String title) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(title),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
+      ),
+    );
+    await seedVideoProgress(db, uid, positionMs: 60000);
+  }
 
   /// 刚导入、没播过的单片：进「最近添加」横滚行。
   Future<void> seedRecent(String uid, String title) => db.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
       importedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
     ),
   );
@@ -221,10 +230,16 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/hero-decoy'),
         title: const Value<String>('HeroDecoy Ep1'),
-        videoPath: const Value<String>('/abs/hero-decoy.mp4'),
-        lastPositionMs: const Value<int>(60000),
-        lastPlayedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/hero-decoy.mp4'),
+        ),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      'video/hero-decoy',
+      positionMs: 60000,
+      playedAt: DateTime.now().millisecondsSinceEpoch,
     );
     await db.addToCollection(cid, MediaKind.video, 'video/hero-decoy');
   }
@@ -322,7 +337,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => const RemoteVideoStreamUrls(streamUrl: 'http://x/stream');
 
   @override
@@ -331,7 +346,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     File dest, {
     int? embeddedStreamIndex,
     void Function(double progress)? onProgress,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   @override
@@ -346,7 +361,7 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -354,6 +369,6 @@ class _ListFakeRemoteVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

@@ -99,6 +99,6 @@ void main() {
     // 同上：toast 进不了 widget 树，不写恒真的 findsNothing。
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle();
-    expect(await repo.findByBookKey('bug-2266-book'), isNull);
+    expect(await repo.registrationForBook('bug-2266-book'), isNull);
   });
 }

@@ -95,6 +95,7 @@ void main() {
   }
 
   Iterable<AListDiscoverySource> userSites() => appModel
+      .discoveryHost
       .mediaDiscoveryService
       .sources
       .whereType<AListDiscoverySource>()
@@ -140,7 +141,7 @@ void main() {
     expect(added.single.capabilities.kinds, kDefaultAListSiteKinds);
     // 内置 erogame 站仍在、且不被当成自配。
     expect(
-      appModel.mediaDiscoveryService.sources
+      appModel.discoveryHost.mediaDiscoveryService.sources
           .whereType<AListDiscoverySource>()
           .where((AListDiscoverySource s) => !s.isUserConfigured),
       hasLength(1),

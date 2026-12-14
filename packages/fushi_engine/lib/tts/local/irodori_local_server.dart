@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/tts/local/local_service_process.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 
 /// 自起服务的 pid 记录文件名（放在服务源码目录，即启动的工作目录）。
 const String kIrodoriPidFileName = '.fushi_irodori.pid';
@@ -61,7 +62,7 @@ Future<String?> _getText(HttpClient client, Uri uri) async {
 Future<bool> irodoriDefaultProbe(int port) async {
   // 只打本机回环（本进程拉起的服务）：故意不走 app 代理，登记在
   // outbound_http_discipline_guard_test 的 kBareOutboundRegistry。
-  final HttpClient client = HttpClient()
+  final HttpClient client = createTrustedHttpClient()
     ..connectionTimeout = const Duration(seconds: 2)
     ..findProxy = (Uri _) => 'DIRECT';
   try {

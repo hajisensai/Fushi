@@ -10,51 +10,12 @@ name: Build Android APK
 on:
   pull_request:
     branches: ['main', 'develop']
-    # 路径清单 = 本 workflow 真正读到的东西，不多不少（2026-09-30 精简 CI）：
-    # * 只列**自己**的 workflow 文件和自己 `uses:` / `bash` 到的共享件。以前挂整个
-    #   `.github/workflows/**`，改任何一条别的 workflow 都会白跑这 ~90 分钟；workflow
-    #   与发布脚本的守卫测试改由轻量的 ci-config-gate.yml 专门跑。
-    # * 无头服务端 packages/fushi_server/** 不进 app：app 不依赖它，它的
-    #   analyze / 包测试 / `dart build cli` 冒烟由 server-gate.yml 负责。负向模式必须
-    #   排在 `packages/**` 之后才生效。
-    # * **故意不排除 `*.md`**：本 workflow 是 PR 上唯一跑 fushi/test 全量的门，而
-    #   fushi_rename_guard（扫 CLAUDE.md / docs/agent / native 下的 .md）、
-    #   onnxruntime_*_guard（读 third_party/flutter_onnxruntime/PATCHES.md）、
-    #   popup_mine_key_binding（读浏览器扩展 README）等守卫把 .md 当语料；排掉 .md
-    #   等于让只改 .md 的 PR 绕过这些守卫。docs/ 与仓库根的 .md 本就不在清单里。
-    paths:
-      - 'fushi/**'
-      - 'packages/**'
-      # C ABI bridge 源码：只改 native/ 的 PR 以前触发不了任何构建，
-      # 编译挂了要等下一个不相关改动才暴露。
-      - 'native/**'
-      - 'ci/**'
-      # 根 pubspec.yaml 的 dependency_overrides 把一批插件 path 指向 third_party/
-      # （ffmpeg_kit_next_flutter / flutter_inappwebview_android / media_kit_* /
-      # flutter_onnxruntime …），改它们直接改变 Android 构建产物，以前却不触发本门。
-      - 'third_party/**'
-      - 'tool/vendored_binaries.json'
-      - 'tool/vendored_binaries.py'
-      - '.github/actions/fetch-vendored-binaries/**'
-      # 统一 FFmpeg 配方（版本 / 补丁 / 能力清单）：播放器与制卡共用，守卫在 fushi/test。
-      - 'tool/ffmpeg-unified/**'
-      - 'tool/release_sequence.sh'
-      - '.github/workflows/main.yml'
-      - '.github/actions/provide-baked-secrets/**'
-      # strings.g.dart 不入库：analyze / test / build 前由它生成（生成器在 fushi/** 里）。
-      - '.github/actions/gen-i18n/**'
-      # shaderbundle 不入库：flutter analyze 前由它编出（pubspec 资源，analyze 不跑构建钩子）。
-      - '.github/actions/gen-shader-bundles/**'
-      - '.github/actions/pdfium-hook-cache/**'
-      - '.github/actions/host-test-libs/**'
-      - '.github/actions/android-native-libs/**'
-      # host-test-libs / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
-      - '.github/actions/native-store-names/names.sh'
-      - 'pubspec.yaml'
-      - 'pubspec.lock'
-      # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
-      - 'tool/native_crates.py'
-      - '!packages/fushi_server/**'
+    # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：下面的
+    # ci-required 汇总要每个 PR 都上报（develop ruleset 必过的 gate status 由它绿后
+    # 的 gate-status 写，本机门也能写；以后若把 ci-required 设为必过，被 paths 过滤掉的 workflow 根本不建 run，
+    # 必过检查永远停在「等待上报」，GitHub 对此零提示）。所以每个 PR 都触发本 workflow，「改动碰没碰本 workflow 的输入」
+    # 改由 plan job 的 relevant 一步按同一份清单（FUSHI_PATH_FILTER，GitHub paths 语义）判，
+    # 没碰就让各 job 跳过、ci-required 照样上报。
   workflow_dispatch:
 
 permissions:
@@ -94,12 +55,132 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      # 「Pick the suite timing table」按名字查本仓 develop run 的 suite-timings 产物。
+      actions: read
     outputs:
+      relevant: ${{ steps.relevant.outputs.relevant }}
       full: ${{ steps.decide.outputs.full }}
       packages: ${{ steps.decide.outputs.packages }}
       gpu: ${{ steps.gpu.outputs.run }}
+      suite_timings: ${{ steps.suite_timings.outputs.artifact }}
     steps:
+    # 本 workflow 的输入清单与「改动碰没碰它」的判定（原来是 workflow 级 `paths:`，挪进来的原因见
+    # 文件头 on: 处）。清单语义与 GitHub paths 过滤逐条相同：按顺序求值、后出现的匹配覆盖先出现的、
+    # `!` 取反、`**` 跨目录、`*` 不跨 `/`；只要有一个改动文件最终被放行就跑。守卫测试按
+    # FUSHI_PATH_FILTER 读这份清单（fushi/test/helpers/native_registry.dart 的 workflowPathFilters），
+    # 与以前读 paths: 一样。非 PR 事件、清单取不到 / 可能被截断、匹配脚本出错一律判相关（fail safe）。
+    # 路径清单 = 本 workflow 真正读到的东西，不多不少（2026-09-30 精简 CI）：
+    # * 只列**自己**的 workflow 文件和自己 `uses:` / `bash` 到的共享件。以前挂整个
+    #   `.github/workflows/**`，改任何一条别的 workflow 都会白跑这 ~90 分钟；workflow
+    #   与发布脚本的守卫测试改由轻量的 ci-config-gate.yml 专门跑。
+    # * 无头服务端 packages/fushi_server/** 不进 app：app 不依赖它，它的
+    #   analyze / 包测试 / `dart build cli` 冒烟由 server-gate.yml 负责。负向模式必须
+    #   排在 `packages/**` 之后才生效。
+    # * **故意不排除 `*.md`**：本 workflow 是 PR 上唯一跑 fushi/test 全量的门，而
+    #   fushi_rename_guard（扫 CLAUDE.md / docs/agent / native 下的 .md）、
+    #   onnxruntime_*_guard / onnx_desktop_ffi_backend_guard（读 third_party/flutter_onnxruntime/PATCHES.md）、
+    #   popup_mine_key_binding（读浏览器扩展 README）等守卫把 .md 当语料；排掉 .md
+    #   等于让只改 .md 的 PR 绕过这些守卫。docs/ 与仓库根的 .md 本就不在清单里。
+    - name: Decide whether this PR touches this workflow's inputs
+      id: relevant
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        FUSHI_PATH_FILTER: |
+          fushi/**
+          packages/**
+          # C ABI bridge 源码：只改 native/ 的 PR 以前触发不了任何构建，
+          # 编译挂了要等下一个不相关改动才暴露。
+          native/**
+          ci/**
+          # 根 pubspec.yaml 的 dependency_overrides 把一批插件 path 指向 third_party/
+          # （ffmpeg_kit_next_flutter / flutter_inappwebview_android / media_kit_* /
+          # flutter_onnxruntime …），改它们直接改变 Android 构建产物，以前却不触发本门。
+          third_party/**
+          # tools/：浏览器扩展真源（随包镜像、下面的 browser-extension job、fushi/test 里一批
+          # 按路径读扩展源码的守卫）、Decky 插件、音乐 / 追踪插件 SDK 都被本门读到。以前不在
+          # 清单里，只改扩展真源的 PR 一个门都不触发。不拆成只认 tools/browser-extension/** 的
+          # 轻量 workflow：tools/ 下其余每个子目录 / 脚本也都有 fushi/test 守卫按路径读
+          # （music_plugin_sdk_sync_guard / tracking_plugin_sdk_sync_guard /
+          # linux_gamescope_overlay_guard_static 读 decky-fushi-lens / magpie_bundled_install /
+          # native_license_registry_guard 读 build_magpie_slim.ps1、bundle_7za.ps1），拆了它们就漏跑。
+          tools/**
+          tool/vendored_binaries.json
+          tool/vendored_binaries.py
+          .github/actions/fetch-vendored-binaries/**
+          # 统一 FFmpeg 配方（版本 / 补丁 / 能力清单）：播放器与制卡共用，守卫在 fushi/test。
+          tool/ffmpeg-unified/**
+          tool/release_sequence.sh
+          .github/workflows/main.yml
+          .github/actions/provide-baked-secrets/**
+          # strings.g.dart 不入库：analyze / test / build 前由它生成（生成器在 fushi/** 里）。
+          .github/actions/gen-i18n/**
+          # shaderbundle 不入库：flutter analyze 前由它编出（pubspec 资源，analyze 不跑构建钩子）。
+          .github/actions/gen-shader-bundles/**
+          .github/actions/pdfium-hook-cache/**
+          .github/actions/host-test-libs/**
+          .github/actions/android-native-libs/**
+          # host-test-libs / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
+          .github/actions/native-store-names/names.sh
+          pubspec.yaml
+          pubspec.lock
+          # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
+          tool/native_crates.py
+          !packages/fushi_server/**
+      run: |
+        set -euo pipefail
+        relevant() {
+          echo "relevant=$1" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Inputs of this workflow::relevant=$1 ($2)"
+          exit 0
+        }
+        [ "$EVENT_NAME" = "pull_request" ] || relevant true "not a pull_request event ($EVENT_NAME)"
+        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename')"; then
+          relevant true "could not list the changed files of this PR"
+        fi
+        [ -n "$changed" ] || relevant true "empty changed-file list"
+        [ "$(wc -l <<< "$changed")" -lt 3000 ] || relevant true "changed-file list may be truncated"
+        # 退出码：0 = 有文件被放行（stdout 是第一个），1 = 一个都没有，其他 = 脚本自己出错。
+        rc=0
+        hit="$(python3 -c '
+        import os, re, sys
+        pats = [l.strip() for l in os.environ["FUSHI_PATH_FILTER"].splitlines()]
+        pats = [p for p in pats if p and not p.startswith("#")]
+        def rx(glob):
+            out = ""
+            i = 0
+            while i < len(glob):
+                if glob.startswith("**", i):
+                    out += ".*"
+                    i += 2
+                elif glob[i] == "*":
+                    out += "[^/]*"
+                    i += 1
+                else:
+                    out += re.escape(glob[i])
+                    i += 1
+            return re.compile(out + r"\Z")
+        compiled = [(p.startswith("!"), rx(p.lstrip("!"))) for p in pats]
+        for path in sys.stdin.read().splitlines():
+            included = False
+            for negate, r in compiled:
+                if r.match(path):
+                    included = not negate
+            if included:
+                print(path)
+                sys.exit(0)
+        sys.exit(1)
+        ' <<< "$changed")" || rc=$?
+        case "$rc" in
+          0) relevant true "changed $hit" ;;
+          1) relevant false "no changed file is an input of this workflow; every job skips and ci-required passes" ;;
+          *) relevant true "path matcher failed (exit $rc)" ;;
+        esac
+
     - name: Decide fast gate vs full suite
+      if: ${{ success() }}
       id: decide
       shell: bash
       env:
@@ -144,6 +225,7 @@ jobs:
     # 跑，省掉每次 apt 装 mesa 的开销与对外部软件源的依赖。非 PR 事件（workflow_dispatch = 在分支上
     # 跑全量）与清单取不到 / 可能截断时一律跑（fail safe）。
     - name: Decide whether the Flutter GPU tests run
+      if: ${{ success() }}
       id: gpu
       shell: bash
       env:
@@ -169,6 +251,27 @@ jobs:
         fi
         run false "no Flutter GPU rendering change"
 
+    # 单测分片按逐 suite 实测耗时表均衡（fushi/tool/test_flow/suite_timings.dart）。表不入库刷新就会
+    # 烂：2026-12-08 入库表 6656 个 suite 缺 2381 个、在册的也比实测慢 1.6 倍，预测一片 13.6 分钟、实际
+    # 34~44 分钟。现在表随 develop 的每次全量自动续：release.yml 的 suite-timings job 把「本轮用的表
+    # + 本轮事件日志」合成新表传成 suite-timings 产物；这里只在全量时**选一次**最新那份的 id，
+    # 交给每个分片按 id 下载同一份（产物不可变，各片分区一致）；一份都没有就全体用入库表兜底。
+    - name: Check out the suite timing script
+      if: ${{ success() && steps.decide.outputs.full == 'true' }}
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        sparse-checkout: fushi/tool/test_flow/suite_timings_ci.sh
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
+    - name: Pick the suite timing table of the shards
+      if: ${{ success() && steps.decide.outputs.full == 'true' }}
+      id: suite_timings
+      shell: bash
+      working-directory: fushi
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash tool/test_flow/suite_timings_ci.sh pick
+
   # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库与 C++ 的词典引擎。
   # Dart 侧没有第二份实现，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的测试 job 都要。
   # 只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。编哪些库、测试构建带
@@ -180,13 +283,48 @@ jobs:
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
     - name: Build the host test libraries (native/crates.json)
+      if: ${{ success() }}
       uses: ./.github/actions/host-test-libs
       with:
         upload-artifact: host-test-libs-linux-x64
         rust-cache: 'true'
 
+  # 浏览器扩展的零依赖检查：只要 Node，不等 plan / host-test-libs。
+  #
+  # 以前这两步挂在 build job 末尾，build `needs: [plan, host-test-libs]`：PR #4776 的尖端
+  # fa13195965 只改了镜像 fushi/assets/browser_extension/subtitle-panel.js（真源没改），
+  # 那次 run 的 host-test-libs 因无关原因红，build 整个 skipped，镜像检查一步都没跑，
+  # 漂移随批量合并进了 develop，到合并后的全量才由 Dart 字节守卫报红。毫秒级、零依赖的
+  # 检查不许排在几十分钟、会被别的失败跳过的 job 后面：单独成 job，每个 PR 都当场出结论。
+  browser-extension:
+    runs-on: ubuntu-latest
+    # 实测两步合计 < 1 分钟（171 个 node:test 用例 + 镜像字节比对），上限只兜卡死。
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
+
+    # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节
+    # 一致（vendor/ 四件套与上游 fushi/assets/popup 也比）。Dart 侧字节守卫按文件读、不在
+    # import 图里，PR 快门的「直接受影响的测试」选不中它们。改扩展只改真源，再跑
+    # `node tools/browser-extension/scripts/sync-mirrors.mjs` 同步，镜像不手改。
+    - name: Check browser-extension asset mirror is in sync
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      run: node tools/browser-extension/scripts/sync-mirrors.mjs --check
+
+    # 浏览器扩展的 JS 行为测试（node:test + vm，零依赖，真加载 content.js / popup.js
+    # 跑断言）：「隐藏字幕不得用 display:none」「IME 组字中不得制卡」这类真行为守卫。
+    # test/js 那步的 `node --test` 只跑那个目录下的 .test.mjs，这些 *.test.js 要在这里跑。
+    - name: Run browser-extension JS behavior tests
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      working-directory: tools/browser-extension
+      run: node --test *.test.js
+
   build:
     needs: [plan, host-test-libs]
+    if: needs.plan.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     # 2026-11-29 实测（最近 40 次 run）：带包测试的全量形态不含 Android 验证构建就要
     # 44～53 分钟（analyze 5 + fushi_lints 门 6 + 包测试 17～24 + 挂载点 analyze
@@ -197,6 +335,7 @@ jobs:
     timeout-minutes: 120
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
       with:
         # TODO-414: versionCode derives from the commit count, so the validation
         # builds below need the FULL history. A shallow checkout would make
@@ -209,11 +348,13 @@ jobs:
         fetch-depth: 0
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: android
 
     - name: Resolve shared release sequence
+      if: ${{ success() }}
       shell: bash
       run: |
         set -euo pipefail
@@ -227,21 +368,26 @@ jobs:
         echo "RELEASE_SEQUENCE=$RELEASE_SEQUENCE" >> "$GITHUB_ENV"
 
     - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      if: ${{ success() }}
       with:
         distribution: 'zulu'
         java-version: '21'
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      id: flutter
+      if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
     # runner; restore it so a release-asset hiccup cannot fail the build.
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() }}
       with:
         purpose: android
 
     - name: Remove local proxy from gradle.properties
+      if: ${{ success() }}
       working-directory: fushi/android
       run: |
         sed -i '/systemProp\.http\.proxyHost/d' gradle.properties
@@ -254,11 +400,10 @@ jobs:
     # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
     # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
     - name: Provide baked-in secret stubs
+      if: ${{ success() }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-        log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
         dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
         dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
         tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -272,6 +417,7 @@ jobs:
     # fushi/test/build/workflow_cache_quota_guard_test.dart。
     # 只读（2026-09-30）：只有 release.yml 的 push 写 Gradle 缓存，见 workflow_cache_quota_guard_test。
     - name: Cache Gradle caches
+      if: ${{ success() }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
@@ -283,16 +429,20 @@ jobs:
           ${{ runner.os }}-gradle-v2-
 
     - name: Remove aliyun mirrors from gradle files
+      if: ${{ success() }}
       working-directory: fushi/android
       run: |
         sed -i "/maven.*aliyun/d" build.gradle
         sed -i "/maven.*aliyun/d" settings.gradle
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() }}
+      id: pubget
       working-directory: fushi
       run: flutter pub get
     # Not a blank pub cache: flutter-action (cache: true) restores the one an earlier
@@ -302,16 +452,26 @@ jobs:
     # one (either is the bug fushi/tool/patched_pub.dart exists to prevent); stale
     # links fail too. A diagnostic of the host, so it runs here and not in flutter test.
     - name: Patched packages diagnostic (links current, pub cache untouched)
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
       run: dart fushi/tool/patched_pub.dart check
 
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
+      id: i18n
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/gen-i18n
     # build/shaderbundles/*.shaderbundle is hook output listed in pubspec assets; analyze runs no hook.
     - name: Generate Flutter GPU shader bundles
+      id: shaders
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/gen-shader-bundles
 
     - name: Run dart analyze
+      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
       working-directory: fushi
       run: flutter analyze
 
@@ -325,16 +485,29 @@ jobs:
     # ci_gate.sh（本 workflow 只有 pull_request 与手动触发，后者比 origin/develop）。
     # 说明见 packages/fushi_lints/CLAUDE.md。
     - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
+      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
+
+    # 不参加根 workspace 的包（packages/fushi_lints 本身、tool/barrel_imports、tool/symindex，
+    # 清单在 tool/pub_get_standalone.sh）：上面的 flutter analyze 只看 fushi/，下面的挂载点分析
+    # 不含插件包自己，它们的 analyze 红以前在 PR 上没有任何一步会报。快门每次都跑（不看
+    # packages/ 有没有改动），几十秒。对齐守卫 fushi/test/build/standalone_packages_guard_test.dart。
+    # 只要 Flutter SDK（取它的 dart）：这些包自己 pub get，上面 analyze / fushi_lints 门红了它照跑。
+    - name: Analyze the standalone packages (not workspace members)
+      if: ${{ !cancelled() && steps.flutter.outcome == 'success' }}
+      shell: bash
+      run: bash tool/analyze_standalone.sh
 
     # 主应用单测不在这个 job 里跑了：见下面的 unit-tests 矩阵（按文件分 4 片并行）。
 
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      id: hostlibs
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
@@ -346,17 +519,23 @@ jobs:
     # 同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh 一致），不另占配额；未命中时
     # fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
     - name: Restore RWKV weights cache
-      if: needs.plan.outputs.packages == 'true'
+      id: rwkv_cache
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: native/fushi_rwkv/model
         key: fushi-rwkv-model-749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec-87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54-d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e-24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771-19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
-      if: needs.plan.outputs.packages == 'true'
+      id: rwkv
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       run: bash native/fushi_rwkv/fetch_model.sh
 
     - name: Run package tests
-      if: needs.plan.outputs.packages == 'true'
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' }}
       run: |
         # 扫描面按磁盘枚举，不写死包清单：这里是 packages/*/test 的**唯一** runner，
         # 上一版把五个包名写成字面量，于是任何新加的自有包连同它的测试在 CI 里
@@ -392,24 +571,26 @@ jobs:
     # 改动就把其余挂载点各分析一遍。挂载点清单由门从各包 analysis_options.yaml 的
     # plugins 段读出来（规则作用域内的包没挂插件，门自己会红），这里不另抄一份。
     - name: Analyze packages that mount fushi_lints
-      if: needs.plan.outputs.packages == 'true'
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.pubget.outcome == 'success' }}
       shell: bash
       run: |
         set -euo pipefail
         mounts="$(dart run packages/fushi_lints/tool/gate.dart --list-mounts)"
-        analyzed=0
+        dirs=()
         while IFS= read -r dir; do
           # fushi/ 已由上面的 flutter analyze 覆盖。
           if [ -z "$dir" ] || [ "$dir" = "fushi" ]; then continue; fi
-          echo "::group::dart analyze $dir"
-          (cd "$dir" && dart analyze)
-          echo "::endgroup::"
-          analyzed=$((analyzed + 1))
+          dirs+=("$dir")
         done <<< "$mounts"
-        if [ "$analyzed" -lt 4 ]; then
-          echo "::error title=fushi_lints mount enumeration collapsed::只分析了 $analyzed 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
+        if [ "${#dirs[@]}" -lt 4 ]; then
+          echo "::error title=fushi_lints mount enumeration collapsed::只分析了 ${#dirs[@]} 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
           exit 1
         fi
+        # 一次 dart analyze 带上全部挂载点：每起一次分析服务都要重新加载整个 pub
+        # workspace 和 fushi_lints 插件（实测每包约 5 分钟），逐包起十几次会把 build
+        # job 拖过 120 分钟上限被取消（run 48164169543）。
+        echo "dart analyze ${dirs[*]}"
+        dart analyze "${dirs[@]}"
 
     # JS behavior tests (jsdom) for the reader/audiobook WebView bridge. The Dart
     # source-scan guards can't execute compareDocumentPosition semantics; this runs
@@ -417,20 +598,11 @@ jobs:
     # Node; jsdom is pinned exactly in test/js/package.json so `npm install` is
     # reproducible (package-lock is gitignored).
     - name: Run JS behavior tests (jsdom)
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       working-directory: test/js
       run: |
         npm install
         npm test
-
-    # 浏览器扩展的 JS 行为测试（node:test + vm，零依赖，真加载 content.js / popup.js
-    # 跑断言）。这些测试一直存在但**从来没有人执行过**：上面那步的 working-directory 是
-    # test/js，`node --test` 只会跑那个目录下的 .test.mjs，tools/browser-extension/*.test.js
-    # 全部落在门外。于是「隐藏字幕不得用 display:none」「IME 组字中不得制卡」这类真行为
-    # 守卫写了也白写，改坏了 CI 照样绿。接进来时本地实测 171 个用例全绿，故不会把既有
-    # PR 的 CI 变红。
-    - name: Run browser-extension JS behavior tests
-      working-directory: tools/browser-extension
-      run: node --test *.test.js
 
     # The release build (minify/R8/proguard + C++23 native) is the variant that
     # ships; without a keystore it was never exercised on PRs, so R8/keep-rule
@@ -458,13 +630,14 @@ jobs:
     # If the diff cannot be computed, the verify runs (fail safe).
     - name: Decide whether the Android release verify build is needed
       id: r8
-      if: github.event_name == 'pull_request'
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
-        if ! changed="$(git diff --name-only "$BASE_SHA"...HEAD)"; then
+        if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"...HEAD)"; then
           echo "needed=true" >> "$GITHUB_OUTPUT"
           echo "::warning title=R8 verify gate::could not diff against $BASE_SHA; running the verify build"
           exit 0
@@ -486,7 +659,7 @@ jobs:
     # merge<Variant>JniLibFolders 上，这一步不经过它，所以不需要先备 Android 库。
     # -Ptarget-platform=android-arm64 与下面的 arm64 验证构建同一口径。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
     - name: Android JVM unit tests (:app:testDebugUnitTest)
-      if: github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true'
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') }}
       working-directory: fushi
       run: |
         set -euo pipefail
@@ -499,13 +672,15 @@ jobs:
     # 本验证构建只出 arm64，备这一个 ABI。清单由 action 读登记表（这里不列库名）；工具链钉版与
     # host-test-libs 同源（native-store-names/names.sh）。
     - name: Build the required Android libraries (arm64-v8a)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true'
+      id: android_libs
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' }}
       uses: ./.github/actions/android-native-libs
       with:
         abis: arm64-v8a
 
     - name: Generate throwaway keystore (no signing secret present)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true'
+      id: throwaway_keystore
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true' }}
       working-directory: fushi/android
       run: |
         keytool -genkeypair -v -keystore fushi-release.jks \
@@ -519,10 +694,11 @@ jobs:
         storeFile=fushi-release.jks
         EOF
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Verify release build (minify/R8/proguard/native)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true'
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true' && steps.i18n.outcome == 'success' && steps.android_libs.outcome == 'success' && steps.throwaway_keystore.outcome == 'success' }}
       working-directory: fushi
       run: >-
         flutter build apk --release --target-platform android-arm64
@@ -531,14 +707,17 @@ jobs:
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Decode keystore
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true'
+      id: decode_keystore
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' }}
       run: |
         echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > fushi/android/fushi-release.jks
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Create key.properties
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true'
+      id: key_properties
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' && steps.decode_keystore.outcome == 'success' }}
       working-directory: fushi/android
       run: |
         cat > key.properties <<EOF
@@ -548,13 +727,14 @@ jobs:
         storeFile=fushi-release.jks
         EOF
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     # TODO-950: arm64-only + PR-only (see the keystore-gen comment above). This
     # is the keystore-present twin of "Verify release build"; on push it would
     # otherwise duplicate release.yml's published arm64 APK.
     - name: Verify release build (signed, minify/R8/proguard/native)
-      if: github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true'
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' && steps.i18n.outcome == 'success' && steps.android_libs.outcome == 'success' && steps.key_properties.outcome == 'success' }}
       working-directory: fushi
       run: >-
         flutter build apk --release --target-platform android-arm64
@@ -563,78 +743,188 @@ jobs:
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Check dependency health
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
       working-directory: fushi
       run: |
         flutter pub outdated || true
+
+  # 全量单测的「工作单元」与本机门分摊（2026-12-09，设计见 fushi/tool/test_flow/unit_status.dart）：
+  # 第 i 片 = 单元 i，PR 头提交上的 commit status `unit-tests/<i>-of-<n>`=success（描述带分区摘要 digest）
+  # 就算做完。托管分片开跑前先查、做完的跳过，自己跑绿了写 success；本机门 fushi/tool/local_gate.dart
+  # 在同一提交是全量时从最大的序号往下认领、跑绿了也写。两边只写 success、从不写 failure / pending
+  # （那会盖掉另一边的绿；红了归跑的一方，看它的 job / local-gate/tests）。digest 是整个分区（每片的
+  # 文件清单）的摘要，换了耗时表 / 片数 / 测试树的单元永远不会混算。
+  # 两边必须按同一张耗时表分片：本 job 把 plan 选的表钉成 `unit-tests/table`（已有钉的——本机门先到——
+  # 就沿用最早那一份），各分片按它下载。只有本仓 PR / 手动触发的 GITHUB_TOKEN 能写；fork PR 的 token
+  # 只读，照旧（不读不写、不跳过）。
+  unit-plan:
+    needs: [plan]
+    if: needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'
+    runs-on: ubuntu-latest
+    # 两三次 API 调用；上限只兜卡死。
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    outputs:
+      suite_timings: ${{ steps.pin.outputs.suite_timings }}
+      table: ${{ steps.pin.outputs.table }}
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
+        sparse-checkout: fushi/tool
+        persist-credentials: false
+    # 只用 dart:*，不需要 pub get / Flutter（与 history-guard.yml 同一版本）。
+    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        sdk: '3.12.0'
+    # 钉表是给分片与本机门读的 CI 状态（store），不是发布。
+    - name: Pin the timing table of this commit's units
+      if: ${{ success() }}
+      id: pin
+      env:
+        FUSHI_CI_EFFECT: store
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        PICKED: ${{ needs.plan.outputs.suite_timings }}
+        READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
+      run: dart fushi/tool/unit_status_ci.dart pin "--picked=$PICKED" $READ_ONLY
 
   # 主应用单测按**文件**分 4 片并行（2026-09-30）。原来它是 build job 里的一步，
   # 带 coverage 单机串行跑完 3.5k 个 suite，实测 130~175 分钟，平均一直占 6 个
   # runner，而 coverage 产物从没被任何步骤上传或读取；release.yml 同一套不带
   # coverage 的测试是 73 分钟。不用 flutter test 自带的 --total-shards：它交给
   # package:test 在**每个 suite 内部**切用例，每片仍要编译加载全部 suite，编译加载
-  # 正是大头。--file-shard 由 tool/flutter_test_failures.dart 按文件大小 LPT 分配，
+  # 正是大头。--file-shard 由 tool/flutter_test_failures.dart 按**实测 suite 耗时**
+  # LPT 分配（表由 plan 选定、各片下载同一份，见 plan 的「Pick the suite timing table」），
   # 各片只把自己的 suite 路径交给 flutter test，并集恰好是整个 test/（契约测试
-  # fushi/test/tools/test_file_shards_test.dart）。分片数改这里的 matrix 和下面
-  # 的 --file-shard 分母，两处一起改。
-  # 2026-10-21：试过分片内加 --experimental-faster-testing（全片 suite 合成一个 dill 只编译
-  # 一次、同一个 flutter_tester 进程里各起一个 isolate），已撤回：PR #2422 五轮 CI 里两次
-  # flutter_tester 随机 SIGSEGV（exit 245，一次在批次全部 suite 跑完、进程收尾时），根因未明，
-  # 单测门不能带随机原生崩溃上线。现在回到普通模式（每个 suite 独立进程、默认并发），
-  # 保留的提速是：Rust 测试库由 host-test-libs 只编一次、按实测 suite 耗时
-  # （tool/test_flow/suite_timings.json）均衡分片。重新启用前先拿到崩溃的原生栈定根因；
-  # 届时 --concurrency=1 与 --max-suites-per-run 的理由见 git 历史（PR #2422）。
+  # fushi/test/tools/test_file_shards_test.dart）。同一张表本地也能算出同一分区：
+  # `dart tool/test_file_shard.dart --file-shard=<i>/<n> --suite-timings=<表>`。分片数只改这里的
+  # matrix：job 名、--file-shard 的分母、单元数（unit-tests/<i>-of-<n>，本机门与 units-green 都从这个
+  # matrix 读，unit_status.dart parseUnitShardCount）都取 strategy.job-total。2026-12-09 由 4 片改 6 片：
+  # 4 片时每片实测 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
+  # 每片是一个工作单元（见上面的 unit-plan）：先查本单元在 PR 头提交上是否已绿（本机门跑过），绿了就
+  # 跳过准备与测试、本片直接过；自己跑绿了写 unit-tests/<i>-of-<n>。为此检出的是 PR **头提交**而不是
+  # 合并引用：status 挂在头提交上、本机门测的也是头提交，测合并结果却给头提交记绿等于把两棵树当一棵；
+  # 与最新 develop 合起来的回归由合并后 develop 上的全量兜住。fork PR 照旧测合并引用、不跳过不写。
   unit-tests:
-    needs: [plan, host-test-libs]
-    if: needs.plan.outputs.full == 'true'
+    needs: [plan, host-test-libs, unit-plan]
+    if: needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
-    name: unit-tests (${{ matrix.shard }}/4)
+        shard: [0, 1, 2, 3, 4, 5]
+    name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    permissions:
+      contents: read
+      # 「Fetch the suite timing table」按 id 下载 unit-plan 钉住的 suite-timings 产物。
+      actions: read
+      # 「Mark this unit green」写 unit-tests/<i>-of-<n>（只写 success）。检出不留凭据，token 只在点名它的
+      # 三步里（取表、查单元、写单元）。
+      statuses: write
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-    # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
+      env:
+        FUSHI_CI_EFFECT: none
+      id: checkout
+      with:
+        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
+        persist-credentials: false
+    # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json). Fetched before the
+    # unit check, unconditionally: nothing after checkout runs without them.
     - name: Fetch vendored binaries
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
+    # unit-plan 钉住的那一份耗时表（没有就是入库表），各片同一份 → 同一分区；下载失败就红，不各自兜底。
+    - name: Fetch the suite timing table
+      if: ${{ success() }}
+      id: timings
+      working-directory: fushi
+      env:
+        FUSHI_CI_EFFECT: read
+        GH_TOKEN: ${{ github.token }}
+        SUITE_TIMINGS: ${{ needs.unit-plan.outputs.suite_timings }}
+      run: bash tool/test_flow/suite_timings_ci.sh fetch "$SUITE_TIMINGS" "$RUNNER_TEMP/suite-timings/suite_timings.json"
 
     # 钉 commit（v2 = v2.23.0）：第三方 action 按 tag 引用时，tag 可被改指任意提交。
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
       with:
         flutter-version: '3.50.0'
         cache: true
+    # 本单元在 PR 头提交上已是 success（同一 digest）就不跑：run=false。setup=false 时连 pub get / i18n /
+    # 主机测试库等准备都省掉（第 0 片要跑 Flutter GPU 测试时照样准备）。只读 status，不需要 pub get。
+    - name: Is this unit already green on the commit
+      if: ${{ success() }}
+      id: unit
+      working-directory: fushi
+      env:
+        FUSHI_CI_EFFECT: read
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        TABLE: ${{ needs.unit-plan.outputs.table }}
+        GPU_HERE: ${{ matrix.shard == 0 && needs.plan.outputs.gpu == 'true' }}
+        READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
+      run: dart tool/unit_status_ci.dart check --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json" "--table=$TABLE" "--setup-anyway=$GPU_HERE" $READ_ONLY
     # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
     # runner; restore it so a release-asset hiccup cannot fail the build.
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() && steps.unit.outputs.setup == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       with:
         purpose: test
 
     - name: Provide baked-in secret stubs
+      if: ${{ success() && steps.unit.outputs.setup == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-        log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
         dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
         dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
         tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
         opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
+    # 无条件：后面任何解析依赖的命令（含单元已绿时第 0 片的 GPU 测试）都在它之后（守卫
+    # patched_pub_workflow_order_guard_test.dart 只认同条件或无条件的备补丁）。
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() && steps.unit.outputs.setup == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
+      if: ${{ success() && steps.unit.outputs.setup == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      id: i18n
       uses: ./.github/actions/gen-i18n
 
     # Golden image tests are gated to the reference platform (the dev host where
@@ -644,12 +934,19 @@ jobs:
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.unit.outputs.setup == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
     # flutter_tester 原生崩溃（SIGSEGV 等）时留 core dump，失败时由下面的 backtrace 步骤打
     # 全线程原生栈，看是哪个原生库。
     - name: Enable core dumps
+      if: ${{ success() && steps.unit.outputs.setup == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       run: sudo sysctl -w kernel.core_pattern=/tmp/core.%e.%p
     # --experimental-faster-testing：本片所有 suite 编成一个 dill、在同一个 flutter_tester
     # 里各起一个轻量 engine，省掉逐文件串行编译（每文件 1.4–2.3 s），单片 32–46 min → 14–17 min。
@@ -658,13 +955,21 @@ jobs:
     #   （守卫 fushi/test/build/ffi_typed_list_view_guard_test.dart）。
     # * --concurrency=1：轻量 engine 共用 flutter_tester 唯一的 UI 线程，并发只会让同步重活的
     #   suite 饿死邻居、撞 30 s 超时（默认并发 2 时 8 片里 5 片因此红），换不来并行。
-    # * --max-suites-per-run=400：一片拆成 3 个 flutter test 进程，泄漏的定时器 / 句柄不至于
-    #   在一个进程里累积到拖垮后半程。
-    - name: Run unit tests (main app, file shard ${{ matrix.shard }}/4)
+    # * --max-suites-per-run=400：一片拆成几个依次跑的 flutter test 进程，为的是隔离——原生崩溃
+    #   只带走一批，某个 suite 漏下的定时器 / 句柄随本批进程退出释放。**不是**因为进程内越跑越慢：
+    #   2026-12-08（run 48191363145）逐 suite 实测 / 表值之比每批都约 1.0，后两批 13 分钟、前两批
+    #   5.5 分钟只是当时按路径顺序切批，重的 test/srs、test/tools 全落在末尾；现在按耗时均衡切批
+    #   （test_file_shards.dart splitIntoBatches），日志打印每批预测分钟数，某批明显超预测才值得查。
+    # * --suite-timings：上一步取到的表；不给就用入库表。
+    - name: Run unit tests (main app, file shard ${{ matrix.shard }}/${{ strategy.job-total }})
+      if: ${{ !cancelled() && steps.unit.outputs.run == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.timings.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      id: tests
       working-directory: fushi
       run: |
         ulimit -c unlimited
-        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/4 --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400
+        dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
     # Flutter GPU 测试（标签 flutter-gpu）要 Impeller + Flutter GPU 开着的 flutter_tester：它在 Linux 上
     # 走 Vulkan，GitHub runner 没有 GPU，用 Mesa 的软件 Vulkan（lavapipe）。上面的分片不带这两个开关
     # （--enable-impeller 会把全部测试换成 Impeller 渲染），这些文件在那里自行跳过、在这里真跑；
@@ -672,18 +977,38 @@ jobs:
     # 决定（只在相关改动时跑，见 plan 的「Decide whether the Flutter GPU tests run」）；全量时在第 0 片
     # 跑一次，快门时在 affected-tests 跑，两边互斥。
     - name: Flutter GPU tests
-      if: matrix.shard == 0 && needs.plan.outputs.gpu == 'true'
+      if: ${{ !cancelled() && matrix.shard == 0 && needs.plan.outputs.gpu == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
       working-directory: fushi
       env:
+        FUSHI_CI_EFFECT: none
         FUSHI_REQUIRE_FLUTTER_GPU: '1'
       run: |
         set -euo pipefail
+        sudo apt-get update -qq > /dev/null
         sudo apt-get install -y -qq mesa-vulkan-drivers > /dev/null
         mapfile -t files < <(grep -rl --include='*_test.dart' "@Tags(<String>\['flutter-gpu'\])" test | sort)
         flutter test --no-pub --enable-impeller --enable-flutter-gpu "${files[@]}"
 
+    # 本片绿了 = 单元 i 做完：写 unit-tests/<i>-of-<n>=success（重算 digest，须与开跑前查的一致）。只写
+    # success；红了不写，留给跑的一方（本 job 红）。fork PR 的 token 写不了，跳过。排在本 job 全部检查
+    # （含第 0 片的 GPU 测试）之后：副作用不先于检查。它是给别的 run / 本机门读的 CI 状态（store），
+    # 不是发布。
+    - name: Mark this unit green on the commit
+      if: ${{ success() && steps.tests.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}
+      working-directory: fushi
+      env:
+        FUSHI_CI_EFFECT: store
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        TABLE: ${{ needs.unit-plan.outputs.table }}
+        DIGEST: ${{ steps.unit.outputs.digest }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: dart tool/unit_status_ci.dart post --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json" "--table=$TABLE" "--digest=$DIGEST" "--target-url=$RUN_URL"
+
     - name: Native backtrace of a crashed flutter_tester
       if: failure()
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: |
         set -euo pipefail
@@ -693,6 +1018,7 @@ jobs:
           echo "No core dump (the failure was not a native crash)."
           exit 0
         fi
+        sudo apt-get update -qq > /dev/null
         sudo apt-get install -y -qq gdb > /dev/null
         tester="$FLUTTER_ROOT/bin/cache/artifacts/engine/linux-x64/flutter_tester"
         for core in "${cores[@]}"; do
@@ -701,10 +1027,12 @@ jobs:
           echo "::endgroup::"
         done
 
-    # 逐 suite 耗时的唯一来源：tool/update_suite_timings.dart 读这些事件日志刷新
-    # tool/test_flow/suite_timings.json（--file-shard 按它均衡各片）。失败时也传，排障用。
+    # 逐 suite 耗时的来源：release.yml 的 suite-timings job 把 develop 全量的这些日志并进耗时表；
+    # 手动刷新入库兜底表用 tool/update_suite_timings.dart。失败时也传，排障用。
     - name: Upload test event log
       if: always()
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: unit-test-events-${{ matrix.shard }}
@@ -717,6 +1045,8 @@ jobs:
     # keeping the original test step's failure and avoiding another test run.
     - name: Show complete failed-test diagnostics
       if: failure()
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: |
         python3 - <<'PY'
@@ -770,7 +1100,7 @@ jobs:
   # 环境与 unit-tests 同一口径（同一批原生库 artifact、同一份密钥桩），改那边时这里一起改。
   affected-tests:
     needs: [plan, host-test-libs]
-    if: needs.plan.outputs.full != 'true'
+    if: needs.plan.outputs.full != 'true' && needs.plan.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -778,25 +1108,28 @@ jobs:
       pull-requests: read
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
     - name: Fetch vendored binaries
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() }}
       with:
         purpose: test
 
     - name: Provide baked-in secret stubs
+      if: ${{ success() }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-        log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
         dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
         dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
         tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -804,26 +1137,43 @@ jobs:
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() }}
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
     - name: Generate i18n
+      if: ${{ success() }}
+      id: i18n
       uses: ./.github/actions/gen-i18n
 
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
 
+    # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
+    # 列单独分析的包：fushi_lints 不在根 workspace 里（原因见 tool/pub_get_standalone.sh），
+    # 上面 fushi/ 下的 pub get 解析不到它，不先解析就 `Couldn't resolve the package
+    # 'fushi_lints'`，一条受影响测试都不跑。
+    - name: Resolve the standalone packages
+      if: ${{ success() }}
+      id: standalone
+      shell: bash
+      run: bash tool/pub_get_standalone.sh --enforce-lockfile
+
     # 改动清单取 PR 自己的 diff（与 plan 同一个接口），不取 merge commit 对 base 的 diff：
     # 后者在 base 前进后会把别人的合并算成「我的改动」。
     - name: Run affected tests (guards + direct importers of the changed files)
+      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.standalone.outcome == 'success' }}
       working-directory: fushi
       env:
         GH_TOKEN: ${{ github.token }}
@@ -836,21 +1186,171 @@ jobs:
     # 快门时的 Flutter GPU 测试：开关、软件 Vulkan 与「只在相关改动时跑」的理由见 unit-tests 的
     # 「Flutter GPU tests」一步与 plan 的 gpu 判定。
     - name: Flutter GPU tests (when GPU rendering changed)
-      if: needs.plan.outputs.gpu == 'true'
+      if: ${{ !cancelled() && needs.plan.outputs.gpu == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
       working-directory: fushi
       env:
         FUSHI_REQUIRE_FLUTTER_GPU: '1'
       run: |
         set -euo pipefail
+        sudo apt-get update -qq > /dev/null
         sudo apt-get install -y -qq mesa-vulkan-drivers > /dev/null
         mapfile -t files < <(grep -rl --include='*_test.dart' "@Tags(<String>\['flutter-gpu'\])" test | sort)
         flutter test --no-pub --enable-impeller --enable-flutter-gpu "${files[@]}"
 
     - name: Upload test event logs
       if: failure()
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: affected-test-events
         path: .codex-test/pre-push
         if-no-files-found: warn
         retention-days: 14
+
+  # 合并许可（拍板 infra-pr-merge-gate-prt-policy，与本机门 local_gate.dart 同一规则）：PR 作者在合并
+  # 白名单里（pr-merge-gate.yml 的 ALLOWED_AUTHORS，从 PR 的 base 分支读，不读 PR 自己的版本），或 PR
+  # 现在带 merge-approved 标签，才绿；否则红 -> ci-required 红 -> gate-status 不写 gate，ruleset 拦住
+  # 合并。白名单因此是合并前必然被检查的东西，不必另设必过项。单独成 job、只读 token：判定步骤
+  # 不持写凭据。非 PR 事件（workflow_dispatch）由有写权限的人对本仓分支触发，跳过。许可标签是
+  # push 之后才打的，重跑本 run 或跑本机门即可。
+  merge-permission:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    # 两次 API 调用；上限只兜卡死。
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+    - name: PR author is on the merge allowlist or the PR is approved
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+      run: |
+        set -euo pipefail
+        merge_gate="$(gh api -H 'Accept: application/vnd.github.raw' \
+          "repos/$GITHUB_REPOSITORY/contents/.github/workflows/pr-merge-gate.yml?ref=$BASE_REF")"
+        allowed_authors="$(printf '%s\n' "$merge_gate" | sed -n "s/^ *ALLOWED_AUTHORS: *'\([^']*\)'.*/\1/p")"
+        # 标签读现值而不是事件快照：许可可能在 push 之后才打。
+        pr_json="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+        author="$(printf '%s' "$pr_json" | jq -r '.user.login')"
+        approved="$(printf '%s' "$pr_json" | jq -r '[.labels[].name] | index("merge-approved") != null')"
+        author_lc="$(printf '%s' "$author" | tr '[:upper:]' '[:lower:]')"
+        for a in $allowed_authors; do
+          if [ "$author_lc" = "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" ]; then
+            echo "PR author '$author' is on the merge allowlist ($allowed_authors)."
+            exit 0
+          fi
+        done
+        if [ "$approved" = "true" ]; then
+          echo "PR author '$author' is not on the allowlist, but the 'merge-approved' label grants permission."
+          exit 0
+        fi
+        echo "::error title=Merge not permitted::PR author '$author' is not on the merge allowlist ($allowed_authors) and the PR has no 'merge-approved' label; gate is not set."
+        exit 1
+
+  # 全量时 `gate` 的前提之一：PR 头提交上每个 unit-tests/<i>-of-<n> 都对同一个 digest 是 success
+  # （本机门写 gate 前判同一条：fushi/tool/test_flow/unit_status.dart fullyGreenDigest）。分片可能因为
+  # 单元已被本机门做完而跳过，所以分片全绿还不够，这里按 status 核一遍。只读 token；fork PR 的单元
+  # 不记 status，跳过（fork 也拿不到托管的 gate）。unit-tests 没跑（快门）或红了时被跳过，红由
+  # ci-required 看 unit-tests 判。
+  units-green:
+    needs: [plan, unit-tests]
+    if: ${{ success() && github.event.pull_request.head.repo.fork != true }}
+    runs-on: ubuntu-latest
+    # 一两次 API 调用；上限只兜卡死。
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: read
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
+        sparse-checkout: |
+          fushi/tool
+          .github/workflows
+        persist-credentials: false
+    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      if: ${{ success() }}
+      with:
+        sdk: '3.12.0'
+    - name: Every unit of the full suite is green on this commit
+      if: ${{ success() }}
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: dart fushi/tool/unit_status_ci.dart gate --workflow=.github/workflows/main.yml
+
+  # 托管 CI 的汇总结论（2026-12-07，拍板 infra-develop-required-checks）。它绿了由下面的 gate-status 给
+  # PR 头提交挂 develop ruleset 必过的 gate（本机门 local_gate.dart 也能挂，谁先绿算谁）；
+  # 设计成可直接设为必过的形状——按 check 名字认：unit-tests 是矩阵（跑时叫 unit-tests (0/6)…，被 plan
+  # 跳过时叫字面量 unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})），affected-tests 与它互斥，改动不碰本
+  # workflow 时全都跳过——没有哪个名字每个 PR 都上报同一个结论。所以只认这一个汇总：
+  # 本 workflow 每个 job 不是 success 就是被 plan 有意跳过（skipped）才算过；failure / cancelled
+  # 一律红（被手动取消的 run 不许冒充通过）。always()：run 被取消时它也要跑出一个红结论，
+  # 不能是 skipped（skipped 在必过检查里算通过）。新加 job 必须加进 needs（守卫
+  # fushi/test/build/pr_tiered_gate_guard_test.dart）。
+  ci-required:
+    needs: [plan, host-test-libs, browser-extension, build, unit-plan, unit-tests, units-green, affected-tests, merge-permission]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    # 只读 needs 的结论，秒级；上限只兜卡死。
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+    - name: Every job of this workflow passed or was skipped by plan
+      env:
+        NEEDS_JSON: ${{ toJSON(needs) }}
+      run: |
+        set -euo pipefail
+        python3 -c '
+        import json, os, sys
+        needs = json.loads(os.environ["NEEDS_JSON"])
+        bad = []
+        for job, info in sorted(needs.items()):
+            result = info.get("result")
+            print(f"{job}: {result}")
+            if result not in ("success", "skipped"):
+                bad.append(f"{job}={result}")
+        if not needs or bad:
+            print("::error title=Required CI failed::" + (" ".join(bad) or "no needs results"))
+            sys.exit(1)
+        '
+
+  # develop ruleset 必过的 `gate`（2026-12-07，拍板 infra-develop-required-checks）：托管快门
+  # （ci-required）绿了就给 PR 头提交挂 gate=success（hosted），与本机门 fushi/tool/local_gate.dart
+  # 任选其一、谁先绿谁算（ruleset 表达不了「或」，两边写同一个 context）。只写 success，绝不写
+  # pending / failure：那会盖掉另一边先到的绿；红的细节看 ci-required 与各 job。fork PR 的
+  # GITHUB_TOKEN 只读、写不了 status，跳过：外部 PR 只能在许可后跑 local_gate。
+  # 全量时 ci-required 经 units-green 已要求每个单元同一 digest 全绿，这里不另判。
+  # `gate` 两边同一含义（2026-12-08）：这次改动不带进新红。本机门对 merge-base 比，只挡新红，
+  # 既有红须有开着的 BUG 文件登记；这里不做基线比较，要求托管快门全绿——全绿蕴含无新红，是同一
+  # 含义下更严的证明。develop 带着既有红时这里写不出 gate，走本机门。改语义两边一起改
+  # （local_gate.dart 文件头、docs/agent/rules-detail.md「合并走集成 PR」）。
+  gate-status:
+    needs: [ci-required]
+    # 不能用 success()：它看的是整条上游链，快门模式下 plan 按计划跳过的 job 会让它判假，
+    # ci-required 绿了这里照样被跳过、gate 永远写不上。只认直接上游 ci-required 的结论。
+    if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}
+    runs-on: ubuntu-latest
+    # 一次 API 调用；上限只兜卡死。
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+    - name: Mark the commit's gate green (hosted)
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: publish
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+          -f state=success -f context=gate \
+          -f "description=hosted: main.yml fast gate all green (ci-required), so no new red" \
+          -f "target_url=$RUN_URL"

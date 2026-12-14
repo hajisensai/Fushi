@@ -105,12 +105,18 @@ void main() {
 
     test('main.dart routes the link from every desktop / mobile entry', () {
       final String main = File('lib/main.dart').readAsStringSync();
-      // argv 冷启动 + 单实例转交（Win / Linux）直接解析；handleIncomingUrl（Android /
-      // iOS / macOS）按 FushiIncomingLink.classify 的分类落到 LeaderboardIncomingLink。
+      // 所有入口（argv 冷启动、单实例转交 Win / Linux、Android / iOS / macOS 的
+      // handleIncomingUrl）都只经 FushiIncomingLink.classify 认；排行榜链接由它分类成
+      // LeaderboardIncomingLink，main 不再自己解析。
       expect(
-        'LeaderboardDeepLink.tryParse('.allMatches(main).length,
-        2,
-        reason: 'argv and _handleExternalVideoChannel',
+        'FushiIncomingLink.classify('.allMatches(main).length,
+        greaterThanOrEqualTo(3),
+        reason: 'argv、_handleExternalVideoChannel、handleIncomingUrl 各一次',
+      );
+      expect(
+        main,
+        isNot(contains('LeaderboardDeepLink.tryParse(')),
+        reason: '分类只在 FushiIncomingLink 一处，main 不得绕过它另拆一遍',
       );
       expect(
         main,
@@ -194,9 +200,23 @@ void main() {
       await openLeaderboardDeepLink(
         const LeaderboardWorkLink('w1'),
         navigator: navigatorKey.currentState,
-        isLeaderboardActive: () async => throw StateError('no data root'),
+        isLeaderboardActive: () async =>
+            throw const FileSystemException('no data root'),
       );
       expect(pushedPage(), isA<LeaderboardPage>());
+
+      // 读账户时恢复签名身份要原生库：加载失败（Error）原样上抛，不当成「没开启」（BUG-5813 复审）。
+      observer.pushed.clear();
+      final UnsupportedError gone = UnsupportedError('native crypto gone');
+      await expectLater(
+        openLeaderboardDeepLink(
+          const LeaderboardWorkLink('w1'),
+          navigator: navigatorKey.currentState,
+          isLeaderboardActive: () async => throw gone,
+        ),
+        throwsA(same(gone)),
+      );
+      expect(observer.pushed, isEmpty);
     });
 
     testWidgets('no navigator yet: nothing happens', (

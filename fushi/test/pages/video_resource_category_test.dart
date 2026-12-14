@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_acquisition_dialogs.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
 
 class _Provider implements VideoResourceProvider {
   final List<VideoResourceSearchRequest> requests =
@@ -89,39 +90,43 @@ void main() {
       final VideoMediaReference original = _media();
       VideoDiscoveryDownloadSelection? submitted;
       await tester.pumpWidget(
-        TranslationProvider(
-          child: MaterialApp(
-            home: Scaffold(
-              body: VideoResourceSearchSurface(
-                pageMode: true,
-                initialItem: VideoDiscoveryItem(reference: original),
-                registry: VideoResourceRegistry(<VideoResourceProvider>[
-                  provider,
-                ]),
-                sources: const <MediaSourceRow>[
-                  MediaSourceRow(
-                    videoGroupingMode: 'series',
-                    isPrivate: false,
-                    autoScan: false,
-                    id: 1,
-                    label: 'Videos',
-                    mediaKind: 'video',
-                    transport: 'local',
-                    rootPath: 'D:/videos',
-                    mediaCount: 0,
-                    recursive: true,
-                    sortOrder: 0,
-                    createdAt: 1,
-                  ),
-                ],
-                onSubmit: subscription
-                    ? null
-                    : (selection) async {
-                        submitted = selection;
-                      },
-                onSubscriptionSubmit: subscription
-                    ? (selection) async {}
-                    : null,
+        await downloadNoticeDismissedScope(
+          tester,
+          TranslationProvider(
+            child: MaterialApp(
+              home: Scaffold(
+                body: VideoResourceSearchSurface(
+                  pageMode: true,
+                  initialItem: VideoDiscoveryItem(reference: original),
+                  registry: VideoResourceRegistry(<VideoResourceProvider>[
+                    provider,
+                  ]),
+                  sources: const <MediaSourceRow>[
+                    MediaSourceRow(
+                      videoGroupingMode: 'series',
+                      isPrivate: false,
+                      autoScan: false,
+                      lastScanId: 0,
+                      id: 1,
+                      label: 'Videos',
+                      mediaKind: 'video',
+                      transport: 'local',
+                      rootPath: 'D:/videos',
+                      mediaCount: 0,
+                      recursive: true,
+                      sortOrder: 0,
+                      createdAt: 1,
+                    ),
+                  ],
+                  onSubmit: subscription
+                      ? null
+                      : (selection) async {
+                          submitted = selection;
+                        },
+                  onSubscriptionSubmit: subscription
+                      ? (selection) async {}
+                      : null,
+                ),
               ),
             ),
           ),
@@ -185,16 +190,19 @@ void main() {
     final _Provider provider = _Provider()
       ..first = Completer<ProviderBatchResult<VideoResourceCandidate>>();
     await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: VideoResourceSearchSurface(
-              initialItem: VideoDiscoveryItem(reference: _media()),
-              registry: VideoResourceRegistry(<VideoResourceProvider>[
-                provider,
-              ]),
-              sources: const <MediaSourceRow>[],
-              onSubmit: (_) async {},
+      await downloadNoticeDismissedScope(
+        tester,
+        TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: VideoResourceSearchSurface(
+                initialItem: VideoDiscoveryItem(reference: _media()),
+                registry: VideoResourceRegistry(<VideoResourceProvider>[
+                  provider,
+                ]),
+                sources: const <MediaSourceRow>[],
+                onSubmit: (_) async {},
+              ),
             ),
           ),
         ),

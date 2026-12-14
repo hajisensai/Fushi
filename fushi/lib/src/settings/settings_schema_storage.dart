@@ -25,7 +25,7 @@ import 'package:fushi/i18n/strings.g.dart';
 ///
 /// 正文经 [SettingsDestination.body] 逃生口渲染 [StorageUsageView]；取数与所有
 /// 删除接线在 [StorageUsageActions]（书 `ReaderFushiSource.deleteBook`、词典
-/// `AppModel.deleteDictionary`…，控制通道 `storage.cli.*` 共用同一份），widget
+/// `DictionaryMaintenanceService.deleteDictionary`…，控制通道 `storage.cli.*` 共用同一份），widget
 /// 自身零裸磁盘删除。
 SettingsDestination buildStorageDestination() {
   return SettingsDestination(
@@ -118,8 +118,8 @@ SettingsDestination buildStorageDestination() {
         id: 'storage.shaders',
         title: t.storage_category_shaders,
         subtitle:
-            '${t.storage_modules_anime4k_title} · '
-            '${t.storage_shaders_delete_anime4k}',
+            '${t.storage_shaders_anime4k_title} · '
+            '${t.storage_entry_delete_anime4k_presets_confirm_body}',
       ),
       SettingsBodySearchEntry(
         id: 'storage.bundled',

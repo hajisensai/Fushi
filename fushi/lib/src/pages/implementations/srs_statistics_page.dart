@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -10,6 +11,8 @@ import 'package:fushi/src/pages/implementations/srs_stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_dashboard.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -87,7 +90,8 @@ const double kSrsStatsThreeColumnMinWidth = 1240;
 /// 记忆分布的四个视图。
 enum _MemoryView { interval, stability, difficulty, retrievability }
 
-class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
+class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
+    with StateResourceScope<SrsStatisticsTab> {
   SrsStatsLoad? _bundle;
 
   /// 当前范围 + 牌组的统计（内核 `stats_report`）；换范围 / 牌组时新的一份到之前照旧显示这份。
@@ -155,7 +159,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
         if (mounted) setState(() => _dateSymbolsReady = true);
       }),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_load()));
+    schedulePostFrame((_) => unawaited(_load()));
   }
 
   @override
@@ -235,7 +239,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
       });
       // 报告 = f(原料, 牌组的卡集)：重读后牌组可能被删（回落到全部）或卡换了牌组，按新的卡集重出。
       unawaited(_refreshCalibrationReport());
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       if (error is SrsStoreOpenBlocked ||
           error is SrsLegacyMainDatabasePending) {
         if (mounted) {
@@ -949,6 +953,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
           SrsCalendarHeatmap(
             countsByDay: data.countsByDay,
             today: data.today,
+            calendar: ref.watch(activeStatCalendarProvider),
             dayLabel: _ymd,
             monthLabel: _month,
           ),
@@ -1523,7 +1528,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
         _calibrationFingerprint = fingerprint;
         _calibration = null;
       });
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'SrsStatisticsTab.calibration',
         error,
@@ -1565,7 +1570,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab> {
         _calibration = report;
         _calibrationDeck = deck;
       });
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'SrsStatisticsTab.calibrationReport',
         error,

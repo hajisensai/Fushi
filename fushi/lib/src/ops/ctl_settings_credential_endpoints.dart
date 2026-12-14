@@ -2,6 +2,7 @@ import 'package:flutter/services.dart' show TextInputType;
 
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
+import 'package:fushi/src/ops/settings_flow_ops.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 
@@ -14,8 +15,8 @@ import 'package:fushi/src/settings/settings_schema.dart';
 /// 是同一类（`settings.ai.provider.update` 刻意不收 baseUrl）。
 ///
 /// 判据只看结构，不手列：
-/// - **同一配置** = 同一个面包屑（schema 的 section / 子页，或控制通道逃生口页面
-///   [CtlBodyPage]）。配置里只要有一项凭据（机密文本项、带机密参数的动作），该配置里
+/// - **同一配置** = 同一个面包屑（schema 的 section / 子页、某一行 / 分类的流程
+///   入口（`settings_flow_ops.dart`），或尚未迁完的逃生口页面 [CtlBodyPage]）。配置里只要有一项凭据（机密文本项、带机密参数的动作），该配置里
 ///   名字像地址的文本项（`…url` / `…host` / `…server` / `…endpoint` / `…address` /
 ///   `…proxy`）就是凭据地址；
 /// - **记录列表**（[SettingsCliList]）：字段里有机密字段、或所在配置有凭据（如
@@ -69,16 +70,26 @@ const int _kMaxDepth = 3;
 List<CtlSettingRow> ctlSettingRows() {
   final List<CtlSettingRow> rows = <CtlSettingRow>[];
   void walk(SettingsDestination page, String breadcrumb, int depth) {
+    if (depth == 0) {
+      for (final SettingsItem op in settingsPageFlowOps(page.id)) {
+        rows.add((breadcrumb: breadcrumb, item: op));
+      }
+    }
     for (final SettingsSection section in page.sections) {
       final String crumb = section.title == null || section.title!.isEmpty
           ? breadcrumb
           : '$breadcrumb › ${section.title}';
       for (final SettingsItem item in section.items) {
         rows.add((breadcrumb: crumb, item: item));
-        if (item is SettingsNavigationItem &&
-            item.child != null &&
-            depth < _kMaxDepth) {
-          final SettingsDestination child = item.child!();
+        for (final SettingsItem op in settingsRowFlowOps(item.id)) {
+          rows.add((
+            breadcrumb: '$crumb › ${settingsFlowOwnerLabel(item)}',
+            item: op,
+          ));
+        }
+        final SettingsDestination Function()? subPage = item.subPage;
+        if (subPage != null && depth < _kMaxDepth) {
+          final SettingsDestination child = subPage();
           walk(child, '$crumb › ${child.title}', depth + 1);
         }
       }

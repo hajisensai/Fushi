@@ -21,7 +21,7 @@ Future<MusicPluginBrowseSchema> _browseSchemaOf(
   final String key = '${manifest.id}@${manifest.version}';
   final MusicPluginBrowseSchema? cached = _browseSchemaCache[key];
   if (cached != null) return cached;
-  final MusicPluginBrowseSchema schema = await app.musicPluginManager
+  final MusicPluginBrowseSchema schema = await app.musicHost.musicPluginManager
       .source(manifest.id)
       .browseSchema();
   return _browseSchemaCache[key] = schema;
@@ -275,7 +275,7 @@ class _MusicPluginBrowseListPageState
   int _queryRevision = 0;
 
   MusicPluginSource get _source =>
-      ref.read(appProvider).musicPluginManager.source(widget.manifest.id);
+      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
 
   @override
   void initState() {
@@ -552,112 +552,111 @@ class _MusicPluginBrowseListPageState
           _maybeLoadMore(n);
           return false;
         },
-        child: isGlassDesign(context)
-            // Cupertino：作品 / 专辑 / 歌单是平封面网格，曲目是 Apple 曲目行。
-            ? AppleMusicCollectionView(
-                scrollKey: ValueKey<String>(
-                  'music-plugin-browse-${widget.manifest.id}-$_queryRevision',
-                ),
-                topInset: false,
-                itemCount: _items.length,
-                tileBuilder: covers
-                    ? (BuildContext context, int i) => _PluginGridCard(
-                        manifest: widget.manifest,
-                        item: _items[i],
-                      )
-                    : null,
-                rowBuilder: (BuildContext context, int i) =>
-                    musicPluginItemTile(
+        child: FushiSkinSwitch(
+          // Cupertino：作品 / 专辑 / 歌单是平封面网格，曲目是 Apple 曲目行。
+          apple: (BuildContext context) => AppleMusicCollectionView(
+            scrollKey: ValueKey<String>(
+              'music-plugin-browse-${widget.manifest.id}-$_queryRevision',
+            ),
+            topInset: false,
+            itemCount: _items.length,
+            tileBuilder: covers
+                ? (BuildContext context, int i) => _PluginGridCard(
+                    manifest: widget.manifest,
+                    item: _items[i],
+                  )
+                : null,
+            rowBuilder: (BuildContext context, int i) =>
+                musicPluginItemTile(context, ref, widget.manifest, _items, i),
+            footer: footer,
+          ),
+          material: (BuildContext context) => MusicStyledCollection(
+            scrollKey: ValueKey<String>(
+              'music-plugin-browse-${widget.manifest.id}-$_queryRevision',
+            ),
+            style: style,
+            itemCount: _items.length,
+            padding: withBottomSafeInset(
+              context,
+              EdgeInsets.fromLTRB(
+                tokens.spacing.page,
+                tokens.spacing.gap,
+                tokens.spacing.page,
+                tokens.spacing.section,
+              ),
+            ),
+            gridMaterial: covers ? ShelfCoverMaterial.glossyAlbum : null,
+            gridDelegate: covers ? musicAlbumGridDelegate : null,
+            gridCardBuilder: covers
+                ? (BuildContext context, int i) => _PluginGridCard(
+                    manifest: widget.manifest,
+                    item: _items[i],
+                  )
+                : null,
+            rowBuilder: (BuildContext context, int i) =>
+                musicPluginItemTile(context, ref, widget.manifest, _items, i),
+            blockBuilder:
+                (BuildContext context, int i, FushiCoverBlockSize size) =>
+                    musicPluginItemBlock(
                       context,
                       ref,
                       widget.manifest,
                       _items,
                       i,
+                      size,
                     ),
-                footer: footer,
-              )
-            : MusicStyledCollection(
-                scrollKey: ValueKey<String>(
-                  'music-plugin-browse-${widget.manifest.id}-$_queryRevision',
-                ),
-                style: style,
-                itemCount: _items.length,
-                padding: withBottomSafeInset(
-                  context,
-                  EdgeInsets.fromLTRB(
-                    tokens.spacing.page,
-                    tokens.spacing.gap,
-                    tokens.spacing.page,
-                    tokens.spacing.section,
-                  ),
-                ),
-                gridMaterial: covers ? ShelfCoverMaterial.glossyAlbum : null,
-                gridDelegate: covers ? musicAlbumGridDelegate : null,
-                gridCardBuilder: covers
-                    ? (BuildContext context, int i) => _PluginGridCard(
-                        manifest: widget.manifest,
-                        item: _items[i],
-                      )
-                    : null,
-                rowBuilder: (BuildContext context, int i) =>
-                    musicPluginItemTile(
-                      context,
-                      ref,
-                      widget.manifest,
-                      _items,
-                      i,
-                    ),
-                blockBuilder:
-                    (BuildContext context, int i, FushiCoverBlockSize size) =>
-                        musicPluginItemBlock(
-                          context,
-                          ref,
-                          widget.manifest,
-                          _items,
-                          i,
-                          size,
-                        ),
-                footer: footer,
-              ),
-      );
-    }
-    return musicBrowseScaffold(
-      context,
-      title: _title,
-      actions: <FushiToolbarItem>[
-        if (musicViewStyleSwitchable(context) && !isGlassDesign(context))
-          musicViewStyleToggle(viewKind, style),
-      ],
-      mastheadBottom: masthead ? header : null,
-      body: (BuildContext context) => Padding(
-        padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-        child: MediaQuery.removePadding(
-          context: context,
-          removeTop: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (!masthead)
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: tokens.spacing.page,
-                    vertical: tokens.spacing.gap,
-                  ),
-                  child: header,
-                ),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: fushiMotionDuration(context, FushiMotion.medium),
-                  child: KeyedSubtree(
-                    key: ValueKey<int>(_queryRevision),
-                    child: results,
-                  ),
-                ),
-              ),
-            ],
+            footer: footer,
           ),
         ),
-      ),
+      );
+    }
+    Widget scaffold(BuildContext context, List<FushiToolbarItem> actions) =>
+        musicBrowseScaffold(
+          context,
+          title: _title,
+          actions: actions,
+          mastheadBottom: masthead ? header : null,
+          body: (BuildContext context) => Padding(
+            padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (!masthead)
+                    Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: tokens.spacing.page,
+                        vertical: tokens.spacing.gap,
+                      ),
+                      child: header,
+                    ),
+                  Expanded(
+                    child: AnimatedSwitcher(
+                      duration: fushiMotionDuration(
+                        context,
+                        FushiMotion.medium,
+                      ),
+                      child: KeyedSubtree(
+                        key: ValueKey<int>(_queryRevision),
+                        child: results,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+    return FushiSkinSwitch(
+      // Apple 版结果（平封面网格 / Apple 曲目行）不切视图样式，顶栏不放切换。
+      apple: (BuildContext context) =>
+          scaffold(context, const <FushiToolbarItem>[]),
+      material: (BuildContext context) => scaffold(context, <FushiToolbarItem>[
+        if (musicViewStyleSwitchable(context))
+          musicViewStyleToggle(viewKind, style),
+      ]),
     );
   }
 }
@@ -735,7 +734,7 @@ class _MusicPluginCatalogPageState
     });
     try {
       final MusicPluginPage<MusicPluginCatalogEntry> p = await ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicPluginManager
           .source(widget.manifest.id)
           .browseCatalog(
@@ -815,86 +814,83 @@ class _MusicPluginCatalogPageState
           }
           return false;
         },
-        child: isGlassDesign(context)
-            // Cupertino：彩色渐变分类块网格（Apple Music「按类别浏览」）；挑条件
-            // 时点块即交回，角上是「添加」。
-            ? AppleMusicCategoryGrid(
-                key: ValueKey<String>(
-                  'music-plugin-catalog-${widget.facet.id}-$_filter',
+        child: FushiSkinSwitch(
+          // Cupertino：彩色渐变分类块网格（Apple Music「按类别浏览」）；挑条件
+          // 时点块即交回，角上是「添加」。
+          apple: (BuildContext context) => AppleMusicCategoryGrid(
+            key: ValueKey<String>(
+              'music-plugin-catalog-${widget.facet.id}-$_filter',
+            ),
+            topInset: false,
+            itemCount: _items.length,
+            footer: footer,
+            itemBuilder: (BuildContext context, int i) {
+              final MusicPluginCatalogEntry e = _items[i];
+              return AppleMusicCategoryTile(
+                key: ValueKey<String>('music-plugin-catalog-entry-${e.tag.id}'),
+                label: e.tag.name,
+                seed: e.tag.id,
+                subtitle: e.count == null
+                    ? null
+                    : t.music_plugin_browse_catalog_count(count: e.count!),
+                icon: widget.pick ? FushiIcons.add : FushiIcons.tag,
+                onTap: () => _open(e.tag),
+              );
+            },
+          ),
+          material: (BuildContext context) => FushiEntranceScope(
+            child: ListView.builder(
+              key: ValueKey<String>(
+                'music-plugin-catalog-${widget.facet.id}-$_filter',
+              ),
+              padding: withBottomSafeInset(
+                context,
+                EdgeInsets.fromLTRB(
+                  tokens.spacing.page,
+                  tokens.spacing.gap,
+                  tokens.spacing.page,
+                  tokens.spacing.section,
                 ),
-                topInset: false,
-                itemCount: _items.length,
-                footer: footer,
-                itemBuilder: (BuildContext context, int i) {
-                  final MusicPluginCatalogEntry e = _items[i];
-                  return AppleMusicCategoryTile(
+              ),
+              itemCount: _items.length + (footer == null ? 0 : 1),
+              itemBuilder: fushiStaggeredItemBuilder((
+                BuildContext context,
+                int i,
+              ) {
+                if (i >= _items.length) return footer!;
+                final MusicPluginCatalogEntry e = _items[i];
+                return FushiPressScale(
+                  child: FushiGroupedListItem(
                     key: ValueKey<String>(
                       'music-plugin-catalog-entry-${e.tag.id}',
                     ),
-                    label: e.tag.name,
-                    seed: e.tag.id,
-                    subtitle: e.count == null
-                        ? null
-                        : t.music_plugin_browse_catalog_count(count: e.count!),
-                    icon: widget.pick ? FushiIcons.add : FushiIcons.tag,
+                    index: i,
+                    count: _items.length,
                     onTap: () => _open(e.tag),
-                  );
-                },
-              )
-            : FushiEntranceScope(
-                child: ListView.builder(
-                  key: ValueKey<String>(
-                    'music-plugin-catalog-${widget.facet.id}-$_filter',
-                  ),
-                  padding: withBottomSafeInset(
-                    context,
-                    EdgeInsets.fromLTRB(
-                      tokens.spacing.page,
-                      tokens.spacing.gap,
-                      tokens.spacing.page,
-                      tokens.spacing.section,
+                    child: FushiListItem(
+                      leading: const FushiIcon(FushiIcons.tag),
+                      title: Text(
+                        e.tag.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: e.count == null
+                          ? null
+                          : Text(
+                              t.music_plugin_browse_catalog_count(
+                                count: e.count!,
+                              ),
+                            ),
+                      trailing: FushiIcon(
+                        widget.pick ? FushiIcons.add : FushiIcons.chevronRight,
+                      ),
                     ),
                   ),
-                  itemCount: _items.length + (footer == null ? 0 : 1),
-                  itemBuilder: fushiStaggeredItemBuilder((
-                    BuildContext context,
-                    int i,
-                  ) {
-                    if (i >= _items.length) return footer!;
-                    final MusicPluginCatalogEntry e = _items[i];
-                    return FushiPressScale(
-                      child: FushiGroupedListItem(
-                        key: ValueKey<String>(
-                          'music-plugin-catalog-entry-${e.tag.id}',
-                        ),
-                        index: i,
-                        count: _items.length,
-                        onTap: () => _open(e.tag),
-                        child: FushiListItem(
-                          leading: const FushiIcon(FushiIcons.tag),
-                          title: Text(
-                            e.tag.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: e.count == null
-                              ? null
-                              : Text(
-                                  t.music_plugin_browse_catalog_count(
-                                    count: e.count!,
-                                  ),
-                                ),
-                          trailing: FushiIcon(
-                            widget.pick
-                                ? FushiIcons.add
-                                : FushiIcons.chevronRight,
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
-                ),
-              ),
+                );
+              }),
+            ),
+          ),
+        ),
       );
     }
     return musicBrowseScaffold(

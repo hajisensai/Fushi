@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -24,6 +26,9 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/shortcut_scope.dart';
+import '../../helpers/pump_until_state.dart';
+import '../../helpers/real_until.dart';
 
 /// 作品页点章（设计稿 2026-09-12 §5 + 2026-09-26 补记：撤回「先下载再读」）：
 /// 点未下载的章 → 直接开读（阅读器在线直读）、不入队；点已下载的章 → 开读、不入队；
@@ -80,9 +85,8 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  OnlineMangaLibraryService onlineMangaLibraryService(
-    OnlineMangaRuntimeKind runtime,
-  ) => _library;
+  OnlineSourcesHost createOnlineSources() =>
+      _FixedLibraryOnlineSources(this, _library);
 
   /// 开阅读器的副作用（沉浸模式 / wakelock / audio handler）与本测试无关，只记
   /// 「被调了」。
@@ -133,8 +137,10 @@ Widget _harness(AppModel appModel, String bookKey) => ProviderScope(
     appProvider.overrideWith((ref) => appModel),
   ],
   child: TranslationProvider(
-    child: MaterialApp(
-      home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+    child: withShortcutScope(
+      MaterialApp(
+        home: MangaSeriesPage(target: ShelfMangaSeriesTarget(bookKey)),
+      ),
     ),
   ),
 );
@@ -204,13 +210,15 @@ Future<void> _writeDownloadedChapter(String bookDir, String chapterKey) async {
   );
 }
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+  () async {
+    if (finder.evaluate().isNotEmpty) return true;
     await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
-  }
-}
+    return finder.evaluate().isNotEmpty;
+  },
+  what: 'finder 出现',
+  interval: const Duration(milliseconds: 20),
+);
 
 void main() {
   late Directory root;
@@ -222,6 +230,7 @@ void main() {
     root = await Directory.systemTemp.createTemp('manga_series_dl_');
     EpubStorage.debugBaseDirectoryOverride = root.path;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
     library = OnlineMangaLibraryService(
       database: db,
@@ -258,10 +267,11 @@ void main() {
       );
 
       await tester.tap(find.text('Chapter 1'));
-      for (int i = 0; i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await pumpUntilState(
+        tester,
+        () async => appModel.opened.isNotEmpty,
+        what: '点章后开读',
+      );
     });
 
     expect(appModel.opened, hasLength(1), reason: '未下载也直接开读（在线直读）');
@@ -298,10 +308,30 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.text(t.manga_chapter_locked_download_anyway));
-      for (int i = 0; i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await pumpUntilState(
+        tester,
+        () async =>
+            await db.findMangaDownloadJob(
+              kind: MangaDownloadJobKind.chapter,
+              bookKey: bookKey,
+              chapterKey: '/chapter/3',
+            ) !=
+            null,
+        what: '锁章选下载后入队',
+      );
+      // 入队只是点章处理的一半：回归若去掉 `return`，开读发生在入队之后。等整个点章处理
+      // 结束（`_busy` 复位，「继续阅读」按钮重新可点）再断言 opened，才抓得到。
+      await pumpUntilState(
+        tester,
+        () async =>
+            tester
+                .widget<FushiFilledButton>(
+                  find.byKey(const ValueKey<String>('manga_series_continue')),
+                )
+                .onPressed !=
+            null,
+        what: '点章处理结束（_busy 复位）',
+      );
     });
 
     final MangaDownloadJobRow? job = await db.findMangaDownloadJob(
@@ -324,7 +354,10 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      await _writeDownloadedChapter(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,
@@ -336,10 +369,11 @@ void main() {
       );
 
       await tester.tap(find.text('Chapter 1'));
-      for (int i = 0; i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await pumpUntilState(
+        tester,
+        () async => appModel.opened.isNotEmpty,
+        what: '点章后开读',
+      );
     });
 
     expect(appModel.opened, hasLength(1), reason: '已下载 → 直接开读');
@@ -375,9 +409,14 @@ void main() {
         }
       }
 
+      // 先等首轮读任务表真的发生，再给在途的初始刷新一段落地的时间，之后的次数才是基线。
+      await pumpUntilState(
+        tester,
+        () async => downloads.jobsForBookCalls > 0,
+        what: '作品页首轮读任务表',
+      );
       await settle();
       final int baseline = downloads.jobsForBookCalls;
-      expect(baseline, greaterThan(0));
 
       final MangaDownloadJobRow otherJob = await downloads.enqueueChapter(
         entry: _otherEntry(),
@@ -418,4 +457,16 @@ void main() {
       downloads.dispose();
     });
   });
+}
+
+/// 在线源域替身：书架服务一律给测试那份。
+class _FixedLibraryOnlineSources extends OnlineSourcesHost {
+  _FixedLibraryOnlineSources(super.context, this._library);
+
+  final OnlineMangaLibraryService _library;
+
+  @override
+  OnlineMangaLibraryService onlineMangaLibraryService(
+    OnlineMangaRuntimeKind runtime,
+  ) => _library;
 }

@@ -7,6 +7,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
 import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
 Widget _buildHarness({
@@ -76,8 +77,8 @@ void main() {
     await tester.pumpWidget(
       _buildHarness(
         platform: TargetPlatform.android,
-        child: AdaptiveSettingsScaffold(
-          title: const Text('Reader settings'),
+        child: SettingsKitScaffold.list(
+          title: 'Reader settings',
           children: [
             AdaptiveSettingsSection(
               title: 'Behavior',
@@ -215,8 +216,8 @@ void main() {
     await tester.pumpWidget(
       _buildHarness(
         platform: TargetPlatform.android,
-        child: AdaptiveSettingsScaffold(
-          title: const Text('Reader settings'),
+        child: SettingsKitScaffold.list(
+          title: 'Reader settings',
           children: [
             AdaptiveSettingsSection(
               children: [
@@ -241,8 +242,8 @@ void main() {
     await tester.pumpWidget(
       _buildHarness(
         platform: TargetPlatform.android,
-        child: AdaptiveSettingsScaffold(
-          title: const Text('Reader settings'),
+        child: SettingsKitScaffold.list(
+          title: 'Reader settings',
           children: [
             AdaptiveSettingsSection(
               children: [
@@ -266,8 +267,8 @@ void main() {
     await tester.pumpWidget(
       _buildHarness(
         platform: TargetPlatform.android,
-        child: AdaptiveSettingsScaffold(
-          title: const Text('Reader settings'),
+        child: SettingsKitScaffold.list(
+          title: 'Reader settings',
           children: [
             AdaptiveSettingsSection(
               children: [
@@ -292,8 +293,8 @@ void main() {
     await tester.pumpWidget(
       _buildHarness(
         platform: TargetPlatform.android,
-        child: AdaptiveSettingsScaffold(
-          title: const Text('Reader settings'),
+        child: SettingsKitScaffold.list(
+          title: 'Reader settings',
           children: [
             AdaptiveSettingsSection(
               children: [
@@ -341,8 +342,8 @@ void main() {
     await tester.pumpWidget(
       _buildHarness(
         platform: TargetPlatform.android,
-        child: AdaptiveSettingsScaffold(
-          title: const Text('Reader settings'),
+        child: SettingsKitScaffold.list(
+          title: 'Reader settings',
           children: [
             AdaptiveSettingsSection(
               children: [
@@ -675,8 +676,8 @@ void main() {
     await tester.pumpWidget(
       _buildHarness(
         platform: TargetPlatform.windows,
-        child: AdaptiveSettingsScaffold(
-          title: const Text('Reader settings'),
+        child: SettingsKitScaffold.list(
+          title: 'Reader settings',
           children: [
             AdaptiveSettingsSection(
               children: [

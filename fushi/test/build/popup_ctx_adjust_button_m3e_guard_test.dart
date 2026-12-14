@@ -11,7 +11,7 @@ import '../helpers/source_guard.dart';
 /// 明显不是一套（用户「查词框的选择上下文按钮还不是 m3e」）。这里钉住：
 ///  1. MD3 基础样式是 tonal 图标按钮：主色淡染容器 + 主色图标、整圆、状态层
 ///     （hover / focus-visible / pressed）、按下形状变形 + 缩放、带过渡。
-///  2. Apple 设计系统挂 `html.fushi-glass-host.fushi-apple`：词条头动作按钮一律裸字形
+///  2. Apple 设计系统挂 `html.fushi-apple:not(.eink)`：词条头动作按钮一律裸字形
 ///     （无灰底、44 命中区、悬停 / 按下只浮半透明圆）、不做形状变形；且生成的
 ///     扩展 content.css 丢弃这段（扩展没有 Apple 设计系统）。
 ///  3. 墨水屏覆盖：描边 + 前景色，按下反色。
@@ -23,8 +23,9 @@ void main() {
   const String popupCssPath = 'assets/popup/popup.css';
   const String popupJsPath = 'assets/popup/popup.js';
   const String contentCssPath = 'assets/browser_extension/vendor/content.css';
+  // 设计系统 class 由设计系统层生成（O2：功能层的注入模板只拼接结果）。
   const String injectionPath =
-      'lib/src/pages/implementations/popup_settings_injection.dart';
+      'lib/src/utils/adaptive/popup_document_skin.dart';
 
   /// 取出选择器恰为 [selector] 的那条规则体（不含花括号）。
   String ruleBody(String css, String selector) {
@@ -93,7 +94,7 @@ void main() {
   });
 
   test('Apple：词条头动作按钮是裸字形按钮（无灰底、44 命中区、按下只浮圆）', () {
-    const String apple = 'html.fushi-glass-host.fushi-apple';
+    const String apple = 'html.fushi-apple:not(.eink)';
     // 分组选择器在 CSS 里每个一行。
     const String nl = '\n';
     final String base = ruleBody(
@@ -160,10 +161,10 @@ void main() {
     expect(
       content,
       contains(
-        ':where(#entries-container).fushi-glass-host.fushi-apple .ctx-adjust-button',
+        ':where(#entries-container).fushi-apple:not(.eink) .ctx-adjust-button',
       ),
     );
-    expect(content, isNot(contains('html.fushi-glass-host.fushi-apple')));
+    expect(content, isNot(contains('html.fushi-apple:not(.eink)')));
     expect(
       content,
       contains(':where(#entries-container).eink .ctx-adjust-button'),

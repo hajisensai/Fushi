@@ -28,6 +28,10 @@ on:
     paths:
       - 'native/fushi_p2p/**'
       - 'packages/fushi_p2p/**'
+      # verify_abi.sh 交 tool/native_crates.py abi-verify 核对：登记表与它的读取实现也是判定输入
+      # （nativeVerifyAbiInputs，native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
       - '.github/workflows/native-p2p-gate.yml'
 
 permissions:
@@ -45,25 +49,30 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # 工具链与缓存形态与 release.yml 的同名步骤逐字一致，PR 能复用 develop 存下的缓存。
       - name: Set up Rust (fushi_p2p, Android targets)
+        if: ${{ success() }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: '1.95.0'
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - name: Cache Rust build (fushi_p2p)
+        if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_p2p -> target
           key: fushi-p2p-android
       - name: Install cargo-ndk
+        if: ${{ success() }}
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-ndk@4.1.2
       - name: Build fushi_p2p Android .so (arm64-v8a, armeabi-v7a, x86_64)
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_p2p/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
       - name: Verify .so architecture and exported C ABI surface
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail

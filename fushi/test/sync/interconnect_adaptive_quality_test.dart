@@ -25,13 +25,18 @@ void main() {
   // BUG-2731：平板实测局域网原画直传，一次横滑 seek 缓冲 3～4 秒 → 被判「撑不住」降成
   // 转码并按 seek 前的旧位置重开，用户的滑动被抹掉。
   group('seek 引起的缓冲不算网况（BUG-2731）', () {
-    test('原画直传 seek 后连续缓冲 4 拍：不降档', () {
+    test('原画直传 seek 在途期间连续缓冲 4 拍：不降档', () {
       final AdaptiveQualityController c = AdaptiveQualityController();
       _runQuiet(c, kAdaptiveCooldownTicks, currentIndex: -1);
       c.noteSeek();
       for (int i = 0; i < 4; i++) {
         expect(
-          c.tick(currentIndex: -1, buffering: true, cacheSeconds: 0),
+          c.tick(
+            currentIndex: -1,
+            buffering: true,
+            cacheSeconds: 0,
+            seekInFlight: true,
+          ),
           isNull,
           reason: '第 ${i + 1} 拍：seek 的缓冲不该触发降档',
         );
@@ -39,7 +44,7 @@ void main() {
       expect(_runQuiet(c, 5, currentIndex: -1), -1);
     });
 
-    test('seek 之后一直缓冲超过宽限：照常降档（真卡不被 seek 掩盖）', () {
+    test('seek 在途缓冲超过预算：照常降档（真卡不被 seek 掩盖）', () {
       final AdaptiveQualityController c = AdaptiveQualityController();
       _runQuiet(c, kAdaptiveCooldownTicks, currentIndex: -1);
       c.noteSeek();
@@ -49,22 +54,31 @@ void main() {
         i < kAdaptiveSeekGraceTicks + kAdaptiveStallTicksToDrop;
         i++
       ) {
-        decision ??= c.tick(currentIndex: -1, buffering: true, cacheSeconds: 0);
+        decision ??= c.tick(
+          currentIndex: -1,
+          buffering: true,
+          cacheSeconds: 0,
+          seekInFlight: true,
+        );
       }
       expect(decision, isNotNull);
       expect(decision!.reason, AdaptiveQualityReason.stall);
     });
 
-    test('seek 落地起播后宽限立即结束，之后的卡顿照常计', () {
+    test('后端报 seek 落地：宽限立即结束，哪怕采样没采到起播（不靠「采到一拍不缓冲」去猜）', () {
       final AdaptiveQualityController c = AdaptiveQualityController();
       _runQuiet(c, kAdaptiveCooldownTicks, currentIndex: 1, cacheSeconds: 1);
       c.noteSeek();
-      expect(c.tick(currentIndex: 1, buffering: true, cacheSeconds: 0), isNull);
-      // 起播：宽限结束。
       expect(
-        c.tick(currentIndex: 1, buffering: false, cacheSeconds: 1),
+        c.tick(
+          currentIndex: 1,
+          buffering: true,
+          cacheSeconds: 0,
+          seekInFlight: true,
+        ),
         isNull,
       );
+      // 落地之后（两拍之间起播了零点几秒、采样没看到）仍在缓冲：这是网况。
       AdaptiveQualityDecision? decision;
       for (int i = 0; i < kAdaptiveStallTicksToDrop; i++) {
         decision ??= c.tick(currentIndex: 1, buffering: true, cacheSeconds: 0);
@@ -72,7 +86,7 @@ void main() {
       expect(decision?.targetIndex, 2);
     });
 
-    test('reset 清掉未用完的 seek 宽限', () {
+    test('reset 清掉 seek 的登记', () {
       final AdaptiveQualityController c = AdaptiveQualityController();
       c.noteSeek();
       c.reset();
@@ -94,11 +108,13 @@ void main() {
       final List<AdaptiveQualityDecision> decisions =
           <AdaptiveQualityDecision>[];
       int index = -1;
+      // seek 在途期间缓冲，落地即起播。
       void feed(bool buffering) {
         final AdaptiveQualityDecision? d = c.tick(
           currentIndex: index,
           buffering: buffering,
           cacheSeconds: buffering ? 0 : 5,
+          seekInFlight: buffering,
         );
         if (d != null) {
           decisions.add(d);
@@ -146,7 +162,12 @@ void main() {
       final List<AdaptiveQualityDecision?> decisions =
           <AdaptiveQualityDecision?>[];
       void feed(bool buffering) => decisions.add(
-        c.tick(currentIndex: -1, buffering: buffering, cacheSeconds: 0),
+        c.tick(
+          currentIndex: -1,
+          buffering: buffering,
+          cacheSeconds: 0,
+          seekInFlight: buffering,
+        ),
       );
       c.noteSeek();
       feed(true);
@@ -187,6 +208,7 @@ void main() {
           currentIndex: index,
           buffering: buffering,
           cacheSeconds: cacheSeconds,
+          seekInFlight: buffering,
         );
         if (d != null) {
           decisions.add(d);
@@ -248,6 +270,7 @@ void main() {
               currentIndex: -1,
               buffering: buffering,
               cacheSeconds: cacheSeconds,
+              seekInFlight: buffering,
             ),
           );
       // 往回 seek 落在后向缓冲里：不缓冲，前向深度超出预读上限，播放器按需停下载，
@@ -291,7 +314,12 @@ void main() {
         c.noteSeek();
         for (int i = 0; i < 4; i++) {
           decisions.add(
-            c.tick(currentIndex: -1, buffering: true, cacheSeconds: 0),
+            c.tick(
+              currentIndex: -1,
+              buffering: true,
+              cacheSeconds: 0,
+              seekInFlight: true,
+            ),
           );
         }
         for (final double cache in <double>[2.5, 1.5, 0.5]) {

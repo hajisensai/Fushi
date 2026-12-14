@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.d
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_library.dart';
+import '../../helpers/real_until.dart';
 
 /// 永不结束的转录端口：任务停在 running，测试只看排队与去重。
 class _HangingTranscriber implements AudiobookTranscriber {
@@ -466,9 +467,7 @@ void main() {
 
       final AudiobookTranscribeJob job = queue.jobs.single;
       await queue.cancel(job.id);
-      for (int i = 0; i < 200 && !job.isTerminal; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await untilReal(() => job.isTerminal, what: 'job.isTerminal');
       expect(job.status, AudiobookTranscribeJobStatus.cancelled);
 
       final BookAudiobookTranscribeResult again =

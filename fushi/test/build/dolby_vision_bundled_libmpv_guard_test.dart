@@ -53,7 +53,7 @@ void main() {
     expect(
       textureRendererReshapesDolbyVision(
         isWindows: true,
-        isApple: false,
+        isApplePlatform: false,
         isAndroid: false,
       ),
       isTrue,
@@ -80,7 +80,7 @@ void main() {
     expect(
       textureRendererReshapesDolbyVision(
         isWindows: false,
-        isApple: true,
+        isApplePlatform: true,
         isAndroid: false,
       ),
       isTrue,
@@ -106,7 +106,7 @@ void main() {
     expect(
       textureRendererReshapesDolbyVision(
         isWindows: false,
-        isApple: false,
+        isApplePlatform: false,
         isAndroid: true,
       ),
       isTrue,

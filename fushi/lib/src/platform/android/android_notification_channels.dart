@@ -8,7 +8,7 @@
 //
 // 两个由插件建的渠道另外在 Dart 侧直接传名字：
 // - `fushi_updates`：flutter_local_notifications 每次发通知都会用传入的名字重建渠道，所以
-//   `LocalUpdateNotifier` 也必须传同一个本地化名字（见 app_model 的 `systemNotifier`），
+//   `LocalUpdateNotifier` 也必须传同一个本地化名字（见 `AppUpdatesHost.systemNotifier`），
 //   否则每发一条更新提醒就被改回去；
 // - audio_service 的播放渠道：插件只在渠道不存在时用 `AudioServiceConfig` 里的名字建，
 //   之后的改名由这里的启动同步负责。
@@ -20,7 +20,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart' show AppLocale, t;
 import 'package:fushi/src/updates/local_update_notifier.dart'
     show kUpdateNotificationChannelId;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 原生 `NotificationIds.java` 里的渠道 id（**发布后不可改**，改了等于新建渠道、用户的
 /// 静音设置全部失联）。守卫测试逐个核对这里和 Java 常量一致。

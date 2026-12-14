@@ -288,9 +288,8 @@ void main() {
       expect(installer.extractedEntries, 3);
       // 解完删包。
       expect(
-        File(
-          p.join(gptSovitsPackageDir(dir.path), 'GPT-SoVITS-v9-20300101.7z'),
-        ).existsSync(),
+        File(p.join(gptSovitsPackageDir(dir.path), 'GPT-SoVITS-v9-20300101.7z'))
+            .existsSync(),
         isFalse,
       );
       expect(requested.last.path, endsWith('GPT-SoVITS-v9-20300101.7z'));
@@ -443,9 +442,8 @@ void main() {
         ..writeAsStringSync('keep me');
       final String packageDir = gptSovitsPackageDir(installDir);
       _makeLayout(p.join(packageDir, 'GPT-SoVITS-v2pro-20261006'));
-      File(
-        p.join(packageDir, 'GPT-SoVITS-v5-20261005.7z.part'),
-      ).writeAsStringSync('partial');
+      File(p.join(packageDir, 'GPT-SoVITS-v5-20261005.7z.part'))
+          .writeAsStringSync('partial');
       final GptSovitsLocalEngine engine = GptSovitsLocalEngine(
         prefs: prefsWith(GptSovitsLocalSettings(dir: packageDir, owned: true)),
         httpClientFactory: HttpClient.new,

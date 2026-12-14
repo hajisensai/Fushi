@@ -10,15 +10,16 @@
 /// 参数解析只有一处：[OpArgs.parse]。HTTP 直连（[CtlServer]）与进程内调用
 /// （[OpInvoker]：AI 助手、`/api/admin/ops/call`、MCP）都经它得到 [OpArgs]，handler
 /// 只用 [OpArgs] 的带类型取值，不再自己 `optString` / 判空 / 判枚举；转换与校验只有
-/// [coerceOpParam] 一份。所有调用面同一个口径：**进实现之前全部校验完**（未知参数、
-/// 必填、类型、枚举、下限、http(s) 地址），参数错误的 400 先于实现里的模块门 / 只读门。
+/// [coerceOpParam] 一份。所有调用面同一个口径：**进实现之前全部校验完**（必填、类型、
+/// 枚举、下限、http(s) 地址），参数错误的 400 先于实现里的模块门 / 只读门。未声明的
+/// 参数：进程内调用 400；经 HTTP 进来的告警不拒绝（[CtlCall.ignoredParams]，总方案 C1）。
 ///
 /// 表态参数（用户同意门）不由实现读：[OpSpec.bind] 时给每个表态参数一条 [OpGateRule]
 /// （何时需要、没表态回什么、表态后做什么），[FushiOp.run] 在调实现之前执行。
 library;
 
-import '../ctl_routes.dart';
-import 'fushi_op.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
 
 /// handler：拿按参数表解析的 [OpArgs]（带类型取值）。返回值必须可 JSON 编码；
 /// null 视为 `{"ok": true}`。
@@ -26,9 +27,11 @@ typedef OpHandler = Future<Object?> Function(OpArgs args);
 
 /// 一个操作的声明。const、纯数据，CLI 与 app 共用同一个对象。
 ///
-/// 构造期约束（[validateOpSpec]，在 [OpSpec.bind] / 组目录时执行，违反即抛
-/// [ArgumentError]）：
-/// - `inPath` 参数与 [pattern] 的 `:段` 一一对应；参数名不重复；
+/// 构造期约束（[validateOpSpec]，在每个登记入口——[OpSpec.bind] / [bindRoute] /
+/// [bindRaw] / 组目录——执行，违反即抛 [ArgumentError]；全部已声明的 OpSpec 由
+/// `test/ops/op_spec_declarations_guard_test.dart` 逐条过一遍）：
+/// - `inPath` 参数与 [pattern] 的 `:段` 一一对应；参数正式名 + 旧名
+///   （[OpParam.legacyNames]）在同一条声明里全局唯一（[opParamsByWireName]）；
 /// - 名字是地址类（[kAddressParamName]）的参数必须显式选语义角色（[OpParamRole]），
 ///   不许是 `plain`——默认拒绝；
 /// - id 是「装第三方代码」形状（[kCodeInstallOpId]）的操作必须声明 [installsCode]；
@@ -53,7 +56,31 @@ class OpSpec {
     this.installsCode = false,
     this.requiresReady = true,
     this.inProcessOnly = false,
-  });
+    this.exposeToAgent = true,
+    this.paths = CtlPathStyle.segments,
+  }) : raw = false;
+
+  /// 原始端点（上传原始字节、流式代理、文件下载）：处理器直接拿 shelf 请求、回 shelf
+  /// 响应（[bindRaw]）。它不进操作目录——模型给不了字节流、也收不了文件——所以没有
+  /// 风险级 / 撤销 / 表态参数。[pattern] 可以用 `*name` 收尾匹配剩下的整段路径；
+  /// [method] 可以是 [CtlRoute.anyMethod]。[params] 只作文档（query 里收什么）。
+  const OpSpec.raw({
+    required this.id,
+    required this.method,
+    required this.pattern,
+    required this.summary,
+    this.params = const <OpParam>[],
+    this.requiresReady = true,
+    this.paths = CtlPathStyle.segments,
+  }) : raw = true,
+       exposeToAgent = false,
+       risk = OpRisk.read,
+       longRunning = false,
+       needsUi = false,
+       confirm = false,
+       sensitiveResult = false,
+       installsCode = false,
+       inProcessOnly = false;
 
   /// 点分域名（`url.import`），稳定，持久化进操作记录。
   final String id;
@@ -91,6 +118,17 @@ class OpSpec {
   /// 只在进程内有意义（导航类）：不进 HTTP / CLI。
   final bool inProcessOnly;
 
+  /// 进不进给模型 / `op ls` 的操作目录。false = 这是一条只给宿主自己的界面与 CLI 用
+  /// 的端点（配对、凭据设置、监听地址……远端 AI 不该碰的）：只能 [bindRoute] 成路由，
+  /// [bind] 直接拒绝——「不进目录」写在声明上，不靠「没写描述」表达。
+  final bool exposeToAgent;
+
+  /// 原始端点，见 [OpSpec.raw]。
+  final bool raw;
+
+  /// [pattern] 怎么对路径、路径参数解不解码（[CtlPathStyle]）——端点自己的线上契约。
+  final CtlPathStyle paths;
+
   /// AI 执行前要不要用户点确认：不可逆，或声明了强制确认。
   bool get needsConfirmation => risk == OpRisk.irreversible || confirm;
 
@@ -120,6 +158,8 @@ class OpSpec {
   FushiOp bind({
     required OpHandler handler,
     OpAvailability Function()? availability,
+    OpAvailability Function()? listingAvailability,
+    CtlCallAvailability? availabilityFor,
     OpUndo? undo,
     Future<OpTaskStatus> Function(String taskId)? taskStatus,
     String? Function(Object? result)? taskIdOf,
@@ -129,19 +169,73 @@ class OpSpec {
     this,
     handler: handler,
     availability: availability,
+    listingAvailability: listingAvailability,
+    availabilityFor: availabilityFor,
     undo: undo,
     taskStatus: taskStatus,
     taskIdOf: taskIdOf,
     consentGranted: consentGranted,
     gates: gates,
   );
+
+  /// 只挂成一条 HTTP 路由（不产生 [FushiOp]、不进操作目录）。
+  ///
+  /// 处理器拿原始 [CtlCall]：参数怎么校验、错了回什么是这条端点**自己的线上契约**
+  /// （服务端 admin API 先于声明存在：多余的键忽略、400 的文案是各自的），分发层不
+  /// 替它用 [OpArgs.parse] 校验。要给模型用的操作另用 [bind]（参数经 [OpArgs.parse]
+  /// 全部校验）指向同一个实现；[exposeToAgent] 为 false 的声明只能走这里。
+  ///
+  /// app 的控制通道不用它：那边 HTTP 直连与进程内调用同一个口径（C1），由
+  /// `packages/fushi_cli/test/bind_route_scope_guard_test.dart` 卡住调用点范围。
+  CtlRoute bindRoute(CtlRouteHandler handler) {
+    if (raw) throw ArgumentError('$id：原始端点用 bindRaw');
+    validateOpSpec(this);
+    return CtlRoute(
+      method,
+      pattern,
+      handler,
+      requiresReady: requiresReady,
+      paths: paths,
+    );
+  }
+
+  /// 原始端点（[OpSpec.raw]）挂成原始路由。
+  CtlRoute bindRaw(CtlRawRouteHandler handler) {
+    if (!raw) {
+      throw ArgumentError(
+        '$id：只有 OpSpec.raw 声明的端点能 bindRaw（JSON 端点不许绕过分发层自己读写 shelf）',
+      );
+    }
+    validateOpSpec(this);
+    return CtlRoute.raw(
+      method,
+      pattern,
+      handler,
+      requiresReady: requiresReady,
+      paths: paths,
+    );
+  }
 }
 
 /// 一个表态参数（[OpParam.userGate]）的规则，[OpSpec.bind] 时声明，[FushiOp.run] 在
 /// 调实现之前执行（[OpArgs.enforceGates]）——实现拿不到表态参数的值，漏查这道门写不
 /// 出来。
 class OpGateRule {
-  const OpGateRule({required this.refusal, this.needed, this.onGranted});
+  const OpGateRule({
+    required this.refusal,
+    this.needed,
+    this.onGranted,
+    this.modelOnly = false,
+    this.neededFor,
+  });
+
+  /// 同 [needed]，但按这次调用的参数判（「链接里真带了地址才需要表态」）。两个都
+  /// 给了就都得说需要。
+  final bool Function(OpArgs args)? neededFor;
+
+  /// 只约束模型发起的调用（[CtlCall.fromModel]）：用户亲手调用时这道表态不查——
+  /// 表态防的是模型自作主张，用户自己给的参数就是用户的意图。
+  final bool modelOnly;
 
   /// 这次调用要不要用户表态；null = 每次都要。不需要时（比如已有长期同意）表态参数
   /// 给没给都不看。
@@ -179,13 +273,34 @@ const Set<OpParamType> _addressCapableTypes = <OpParamType>{
   OpParamType.objectList,
 };
 
+/// [spec] 的参数按「线上收的名字」索引：每个参数的正式名与旧名（[OpParam.legacyNames]）
+/// 都指向它自己。这是参数名唯一的**唯一**判据：同一条声明里正式名 + 旧名必须全局唯一
+/// （含 `inPath` 参数），撞名抛 [ArgumentError]——[validateOpSpec]（登记期）与
+/// [OpArgs.parse]（每次调用）都经这里建表，旧名盖掉别的参数的静默覆盖写不出来。
+Map<String, OpParam> opParamsByWireName(OpSpec spec) {
+  final Map<String, OpParam> byName = <String, OpParam>{};
+  for (final OpParam p in spec.params) {
+    for (final String name in <String>[p.name, ...p.legacyNames]) {
+      final OpParam? clash = byName[name];
+      if (clash == null) {
+        byName[name] = p;
+        continue;
+      }
+      if (name == p.name && clash.name == p.name) {
+        throw ArgumentError('${spec.id}：参数 ${p.name} 重复声明');
+      }
+      throw ArgumentError(
+        '${spec.id}：参数名 $name 撞名（${clash.name} 与 ${p.name} 的正式名 / 旧名）',
+      );
+    }
+  }
+  return byName;
+}
+
 /// [OpSpec] 的构造期约束（见 [OpSpec] 文档）。违反抛 [ArgumentError]。
 void validateOpSpec(OpSpec spec) {
-  final Set<String> names = <String>{};
+  opParamsByWireName(spec);
   for (final OpParam p in spec.params) {
-    if (!names.add(p.name)) {
-      throw ArgumentError('${spec.id}：参数 ${p.name} 重复声明');
-    }
     if (p.userGate && p.type != OpParamType.boolean) {
       throw ArgumentError('${spec.id}：表态参数 ${p.name} 必须是布尔');
     }
@@ -260,6 +375,7 @@ class OpArgs extends CtlCall {
     super.query,
     super.body,
     super.fromModel,
+    super.ignoredParams,
   }) : _spread = spread;
 
   /// 这次调用的操作声明。
@@ -272,7 +388,8 @@ class OpArgs extends CtlCall {
   final Map<String, Object> _coerced = <String, Object>{};
 
   /// 唯一的参数解析入口：按 [spec] 的参数表读 [call] 的路径参数、body（优先）、query，
-  /// **当场**校验全部参数——未声明的参数（400 `未知参数：x`）、必填、类型、枚举、下限、
+  /// **当场**校验全部参数——未声明的参数（进程内调用 400 `未知参数：x`；经 HTTP 进来的
+  /// 调用记进 [CtlCall.ignoredParams]、告警不拒绝）、必填、类型、枚举、下限、
   /// http(s) 地址。HTTP 直连与进程内调用同一个口径。错误一律 [CtlFailure.badRequest]。
   ///
   /// [typedHandler]：实现用 [OpArgs] 的带类型取值读参数（[OpSpec.bind] 来路）。这时
@@ -283,16 +400,32 @@ class OpArgs extends CtlCall {
   /// 带 `spread` 参数的操作按动态键名读 body，顶层的未声明键归进那个参数，不算未知。
   static OpArgs parse(OpSpec spec, CtlCall call, {required bool typedHandler}) {
     final Map<String, OpParam> declared = <String, OpParam>{
-      for (final OpParam p in spec.params)
-        if (!p.inPath) p.name: p,
+      for (final MapEntry<String, OpParam> e in opParamsByWireName(
+        spec,
+      ).entries)
+        if (!e.value.inPath) e.key: e.value,
     };
+    for (final OpParam p in spec.params) {
+      for (final String legacy in p.legacyNames) {
+        if (_given(call, p.name) && _given(call, legacy)) {
+          throw CtlFailure.badRequest(
+            'give either ${p.name} or $legacy (legacy alias), not both',
+          );
+        }
+      }
+    }
     final OpParam? spread = spec.params
         .where((OpParam p) => p.spread)
         .firstOrNull;
     final Map<String, Object?> spreadValues = <String, Object?>{};
     for (final String key in <String>{...call.body.keys, ...call.query.keys}) {
       if (declared.containsKey(key)) continue;
-      if (spread == null) throw CtlFailure.badRequest('未知参数：$key');
+      if (spread == null) {
+        final List<String>? ignored = call.ignoredParams;
+        if (ignored == null) throw CtlFailure.badRequest('未知参数：$key');
+        ignored.add(key);
+        continue;
+      }
       spreadValues[key] = call.body[key] ?? call.query[key];
     }
     final OpArgs args = OpArgs._(
@@ -304,6 +437,7 @@ class OpArgs extends CtlCall {
       query: call.query,
       body: call.body,
       fromModel: call.fromModel,
+      ignoredParams: call.ignoredParams,
     );
     for (final OpParam param in spec.params) {
       final Object? raw = args._raw(param);
@@ -311,6 +445,7 @@ class OpArgs extends CtlCall {
           raw != null &&
           !(typedHandler &&
               param.type == OpParamType.string &&
+              !param.blankIsValue &&
               '$raw'.trim().isEmpty);
       if (!given) {
         if (param.required) throw CtlFailure.badRequest('${param.name} 缺失');
@@ -318,8 +453,27 @@ class OpArgs extends CtlCall {
       }
       args._coerced[param.name] = coerceOpParam(param, raw);
     }
+    // 取值门排在全部参数的形状校验之后：参数写错的 400 先于「这个值模型不许给」。
+    if (call.fromModel) {
+      for (final OpParam param in spec.params) {
+        final Object? value = args._coerced[param.name];
+        final CtlFailure? refused = value is String
+            ? param.modelGuard?.call(value)
+            : null;
+        if (refused != null) throw refused;
+      }
+    }
     return args;
   }
+
+  /// 给了的非表态、非路径参数转换后的值，按名字。实现要把参数整份交给另一层
+  /// （服务端操作把调用交给 admin 端点的实现）时用它，而不是 [body]：[body] 里是调用方
+  /// 写的原始值（模型常把布尔 / 整数写成字符串），这里是按声明转换过的。
+  Map<String, Object?> get declaredValues => <String, Object?>{
+    for (final OpParam p in spec.params)
+      if (!p.userGate && !p.inPath && _coerced.containsKey(p.name))
+        p.name: _coerced[p.name],
+  };
 
   /// 进程内直接调另一个已迁到 [OpSpec] 的操作（撤销、组合操作）时拼原始调用：路径
   /// 参数代入 [OpSpec.pattern]，其余进 body，再走 [parse]（调用方是本仓代码，写错参数
@@ -339,12 +493,21 @@ class OpArgs extends CtlCall {
     typedHandler: true,
   );
 
-  /// [param] 的原始值：路径段、`spread` 收到的键值、body（优先）或 query。
-  Object? _raw(OpParam param) => param.inPath
-      ? params[param.name]
-      : param.spread
-      ? (_spread.isEmpty ? null : _spread)
-      : body[param.name] ?? query[param.name];
+  /// [param] 的原始值：路径段、`spread` 收到的键值、body（优先）或 query；没给
+  /// [OpParam.name] 时按旧名（[OpParam.legacyNames]）找。
+  Object? _raw(OpParam param) {
+    if (param.inPath) return params[param.name];
+    if (param.spread) return _spread.isEmpty ? null : _spread;
+    for (final String name in <String>[param.name, ...param.legacyNames]) {
+      final Object? value = body[name] ?? query[name];
+      if (value != null) return value;
+    }
+    return null;
+  }
+
+  /// [call] 的 body 或 query 里给了 [name]（值不为 null）。
+  static bool _given(CtlCall call, String name) =>
+      call.body[name] != null || call.query[name] != null;
 
   Object? _value(OpParam param, Set<OpParamType> types) {
     if (!spec.params.any((OpParam p) => identical(p, param))) {
@@ -403,7 +566,9 @@ class OpArgs extends CtlCall {
         throw StateError('${spec.id} 没有表态参数 ${param.name}');
       }
       final OpGateRule rule = entry.value;
+      if (rule.modelOnly && !fromModel) continue;
       if (!(rule.needed?.call() ?? true)) continue;
+      if (!(rule.neededFor?.call(this) ?? true)) continue;
       if (_coerced[param.name] != true) throw rule.refusal();
       await rule.onGranted?.call();
     }

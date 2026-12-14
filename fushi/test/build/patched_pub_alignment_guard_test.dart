@@ -1,3 +1,6 @@
+// tests-for-changes: ci/patches/git/**
+// tests-for-changes: ci/patches/hosted/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

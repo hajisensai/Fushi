@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -192,43 +194,51 @@ void main() {
   });
 
   group('DlsiteClient', () {
-    test('限速跨实例生效：两个实例并发打出的请求开始时刻也至少相隔一个间隔', () async {
-      DlsiteClient.resetRateLimitForTesting();
-      addTearDown(DlsiteClient.resetRateLimitForTesting);
-      const Duration interval = Duration(milliseconds: 120);
-      final List<DateTime> starts = <DateTime>[];
-      MockClient mock() => MockClient((http.Request req) async {
-        starts.add(DateTime.now());
-        return http.Response.bytes(
-          utf8.encode(_fixture('info_RJ01014447.json')),
-          200,
+    test('限速跨实例生效：两个实例并发打出的请求开始时刻恰好相隔一个间隔', () {
+      // 虚拟时间（fake_async + clock）：限速器的时刻与 `Future.delayed` 同一个时间源，
+      // 断言的是排出来的时刻本身。墙钟版在负载下会伪红——前一个请求的定时器晚醒、后一个
+      // 准点，真实时间差就低于间隔，与实现对错无关（gate 实测 93ms < 100ms）。
+      fakeAsync((FakeAsync async) {
+        DlsiteClient.resetRateLimitForTesting();
+        const Duration interval = Duration(milliseconds: 120);
+        final List<DateTime> starts = <DateTime>[];
+        MockClient mock() => MockClient((http.Request req) async {
+          starts.add(clock.now());
+          return http.Response.bytes(
+            utf8.encode(_fixture('info_RJ01014447.json')),
+            200,
+          );
+        });
+        final DlsiteClient a = DlsiteClient(
+          minRequestInterval: interval,
+          client: mock(),
         );
+        final DlsiteClient b = DlsiteClient(
+          minRequestInterval: interval,
+          client: mock(),
+        );
+        final DlsiteWorkId id = DlsiteWorkId.tryParse('RJ01014447')!;
+        bool done = false;
+        Future.wait(<Future<Object?>>[
+          a.fetchRating(id),
+          b.fetchRating(id),
+          a.fetchRating(id),
+          b.fetchRating(id),
+        ]).then((_) => done = true);
+        async.elapse(interval * 4);
+        expect(done, isTrue);
+        expect(starts, hasLength(4));
+        starts.sort();
+        for (int i = 1; i < starts.length; i++) {
+          // 旧实现两实例同刻放行，差值是 0。
+          expect(
+            starts[i].difference(starts[i - 1]),
+            interval,
+            reason: '第 $i 个请求与上一个的间隔',
+          );
+        }
+        DlsiteClient.resetRateLimitForTesting();
       });
-      final DlsiteClient a = DlsiteClient(
-        minRequestInterval: interval,
-        client: mock(),
-      );
-      final DlsiteClient b = DlsiteClient(
-        minRequestInterval: interval,
-        client: mock(),
-      );
-      final DlsiteWorkId id = DlsiteWorkId.tryParse('RJ01014447')!;
-      await Future.wait(<Future<Object?>>[
-        a.fetchRating(id),
-        b.fetchRating(id),
-        a.fetchRating(id),
-        b.fetchRating(id),
-      ]);
-      expect(starts, hasLength(4));
-      starts.sort();
-      for (int i = 1; i < starts.length; i++) {
-        expect(
-          starts[i].difference(starts[i - 1]),
-          // 计时器粒度（Windows ~15ms）留一点余量；旧实现两实例同刻放行，差值是 0。
-          greaterThanOrEqualTo(interval - const Duration(milliseconds: 20)),
-          reason: '第 $i 个请求与上一个间隔不足',
-        );
-      }
     });
 
     test('fetchWork 打 product.json（带 locale），withRating 再打评分端点', () async {

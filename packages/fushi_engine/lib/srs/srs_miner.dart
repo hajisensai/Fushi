@@ -179,6 +179,7 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
   SrsDbStore store,
   SrsMiningDestination stored, {
   String? requestedDeckName,
+  String? requestedNoteTypeName,
 }) async {
   final SrsMiningDestination destination =
       await srsCanonicalizeMiningDestination(
@@ -200,11 +201,26 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
 
   SrsNoteTypeView? noteType;
   bool noteTypeFellBack = false;
+  // 这一次的制卡方案点名的笔记类型（拍板台 b1JDe8McbS，按名字，与卡组覆盖同一纪律：
+  // 找不到 / 已删就照偏好走，不新建）。
+  final String requestedType = requestedNoteTypeName?.trim() ?? '';
+  String? requestedTypeId;
+  if (requestedType.isNotEmpty) {
+    for (final SrsNoteTypeView v in await store.noteTypes()) {
+      if (v.name == requestedType && v.deletedAt == null) {
+        requestedTypeId = v.id;
+        break;
+      }
+    }
+  }
   // 从没选过（空串）= 内置 Fushi 卡片（2026-10-16 起的默认）；用户明确选过的（含 Lapis）原样。
-  final bool chosen = destination.noteTypeId.isNotEmpty;
-  final String typeId = chosen
-      ? destination.noteTypeId
-      : store.fushiCardNoteTypeId;
+  final bool chosen =
+      requestedTypeId != null || destination.noteTypeId.isNotEmpty;
+  final String typeId =
+      requestedTypeId ??
+      (destination.noteTypeId.isNotEmpty
+          ? destination.noteTypeId
+          : store.fushiCardNoteTypeId);
   if (typeId != store.lapisNoteTypeId) {
     final SrsNoteTypeView? view = await store.noteType(typeId);
     if (view != null && view.deletedAt == null && view.fields.isNotEmpty) {
@@ -222,6 +238,71 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
     noteTypeFellBack: noteTypeFellBack,
     destination: destination,
   );
+}
+
+/// [type]（null / 与 [store] 的 Lapis 同 id = 内置 Lapis）制卡时实际用的字段映射（fieldId → 制卡
+/// 占位符）。内置类型（Lapis、Fushi 卡片）固定用各自的默认映射（按字段键定位，不受改名影响）；
+/// 其它类型用按类型存的映射，按 [canonical]（已换成规范 ID 的落点）的键查。制卡与制卡方案编辑器
+/// （[srsMiningSchemeFieldsFor]）共用这一处。
+Map<String, String> srsMiningMappingFor(
+  SrsDbStore store,
+  SrsNoteTypeView? type,
+  SrsMiningDestination canonical,
+) => type == null || type.id == store.lapisNoteTypeId
+    ? srsMiningFieldMappingsFor(
+        builtinKey: kSrsBuiltinLapisKey,
+        profileUid: store.profileUid,
+      )
+    : srsMiningFieldMappingsFor(
+        type: type,
+        builtinKey: type.builtinKey,
+        profileUid: store.profileUid,
+        stored: canonical.fieldMappingsByType[type.id],
+      );
+
+/// [type] 的 fieldId → 字段名，给共享渲染里**按字段名**判定的规则用（制卡位置落
+/// MiscInfo，[AnkiNoteComposer.charPositionTargetField]），也是制卡方案按字段名换模板
+/// （[MiningRequestOverrides.applyFieldTemplates]）的名字口径：SRS 的映射键是 fieldId，
+/// 不换回名字就永远匹配不上。内置类型（Lapis、Fushi 卡片）给字段键（`MiscInfo` /
+/// `Source`，与映射同源、不受用户改名影响）；其它类型给字段名。
+Map<String, String> srsMiningFieldNamesFor(
+  SrsDbStore store,
+  SrsNoteTypeView? type,
+) {
+  final bool lapis = type == null || type.id == store.lapisNoteTypeId;
+  final SrsBuiltinNoteTypeSpec? builtin = srsBuiltinNoteTypeSpec(
+    lapis ? kSrsBuiltinLapisKey : type.builtinKey,
+  );
+  if (builtin != null) {
+    return <String, String>{
+      for (final String fieldKey in builtin.defaultFieldMappings.keys)
+        srsBuiltinFieldId(store.profileUid, builtin.key, fieldKey): fieldKey,
+    };
+  }
+  return <String, String>{
+    for (final SrsFieldDef f in type!.fields) f.id: f.name,
+  };
+}
+
+/// 制卡方案编辑器（拍板台 b1JDe8McbS）列给 [type] 的字段：方案里按这个名字记模板，
+/// [template] 是不覆盖时制卡继承的模板。与制卡同一份名字 / 映射口径，按字段顺序。
+List<({String name, String template})> srsMiningSchemeFieldsFor(
+  SrsDbStore store,
+  SrsNoteTypeView? type,
+  SrsMiningDestination canonical,
+) {
+  final Map<String, String> mapping = srsMiningMappingFor(
+    store,
+    type,
+    canonical,
+  );
+  return <({String name, String template})>[
+    for (final MapEntry<String, String> e in srsMiningFieldNamesFor(
+      store,
+      type,
+    ).entries)
+      (name: e.value, template: mapping[e.key] ?? ''),
+  ];
 }
 
 /// 非 Lapis 笔记类型实际生效的字段映射（fieldId → 模板）：用户映射过的字段用用户的
@@ -262,127 +343,12 @@ Map<String, String> srsMiningFieldMappingsFor({
       : srsEffectiveFieldMappings(type, stored);
 }
 
-/// 字段名归一：小写、去掉空白与常见分隔符（`Expression Audio` = `expression_audio`）。
-String _normalizeFieldName(String name) =>
-    name.toLowerCase().replaceAll(RegExp(r'[\s_\-\.:/·・（）()\[\]【】「」]'), '');
-
-/// Lapis 字段按归一名索引；Fushi 卡片改名后的字段（`Term` / `Media` / `Source` …，
-/// [FushiCardFields]）一并收进来，导入的 Fushi 导出包（非内置）也能按名字认出。
-final Map<String, String> _lapisByNormalizedName = <String, String>{
-  for (final MapEntry<String, String> e
-      in FushiCardNoteType.defaultFieldMappings.entries)
-    _normalizeFieldName(e.key): e.value,
-  for (final MapEntry<String, String> e
-      in LapisNoteType.defaultFieldMappings.entries)
-    _normalizeFieldName(e.key): e.value,
-};
-
-/// 常见字段名（英 / 中 / 日，已归一）→ 制卡内容槽。只收语义明确的名字；拿不准的
-/// （如裸 `notes` / `extra`）不猜，宁可留「未映射」让用户自己选。
-const Map<String, String> _fieldNameSynonyms = <String, String>{
-  // 词形
-  'front': '{expression}',
-  'word': '{expression}',
-  'term': '{expression}',
-  'vocab': '{expression}',
-  'vocabulary': '{expression}',
-  'targetword': '{expression}',
-  'kanji': '{expression}',
-  '单词': '{expression}',
-  '生词': '{expression}',
-  '词语': '{expression}',
-  '词汇': '{expression}',
-  '正面': '{expression}',
-  '単語': '{expression}',
-  '語彙': '{expression}',
-  '表面': '{expression}',
-  '見出し語': '{expression}',
-  // 读音
-  'reading': '{reading}',
-  'kana': '{reading}',
-  'hiragana': '{reading}',
-  'wordreading': '{reading}',
-  '读音': '{reading}',
-  '读法': '{reading}',
-  '假名': '{reading}',
-  '読み': '{reading}',
-  '読み方': '{reading}',
-  'よみ': '{reading}',
-  // 注音
-  'furigana': '{furigana-plain}',
-  'wordfurigana': '{furigana-plain}',
-  '注音': '{furigana-plain}',
-  '振假名': '{furigana-plain}',
-  'ふりがな': '{furigana-plain}',
-  // 释义
-  'back': '{glossary-first}',
-  'meaning': '{glossary-first}',
-  'definition': '{glossary-first}',
-  'translation': '{glossary-first}',
-  'english': '{glossary-first}',
-  '释义': '{glossary-first}',
-  '意思': '{glossary-first}',
-  '词义': '{glossary-first}',
-  '翻译': '{glossary-first}',
-  '中文': '{glossary-first}',
-  '背面': '{glossary-first}',
-  '意味': '{glossary-first}',
-  '定義': '{glossary-first}',
-  '訳': '{glossary-first}',
-  '裏面': '{glossary-first}',
-  'definitions': '{glossary}',
-  'dictionary': '{glossary}',
-  '词典': '{glossary}',
-  '辞書': '{glossary}',
-  // 例句
-  'sentence': '{sentence}',
-  'example': '{sentence}',
-  'examplesentence': '{sentence}',
-  'context': '{sentence}',
-  '例句': '{sentence}',
-  '句子': '{sentence}',
-  '例文': '{sentence}',
-  '文': '{sentence}',
-  // 音频
-  'audio': '{audio}',
-  'sound': '{audio}',
-  'wordaudio': '{audio}',
-  'pronunciation': '{audio}',
-  '发音': '{audio}',
-  '音频': '{audio}',
-  '音声': '{audio}',
-  '発音': '{audio}',
-  'sentenceaudio': '{sentence-audio}',
-  'sentencesound': '{sentence-audio}',
-  '例句音频': '{sentence-audio}',
-  '例句发音': '{sentence-audio}',
-  '例文音声': '{sentence-audio}',
-  // 图片
-  'picture': '{card-image}',
-  'image': '{card-image}',
-  'screenshot': '{card-image}',
-  '图片': '{card-image}',
-  '截图': '{card-image}',
-  '图像': '{card-image}',
-  '画像': '{card-image}',
-  // 来源（MiscInfo 等价字段）：与 Anki 侧预设 / 通用默认映射共用同一个值——作品标题
-  // 回跳链接 + 片段时间窗（反馈 GNiu1BuCKw：视频卡要带文件名和时间点）。`source` /
-  // `miscinfo` 已经由上面的 Fushi 卡片 / Lapis 默认表命中，这里只补非英文写法。
-  '来源': FushiCardFields.sourceDefaultMapping,
-  '來源': FushiCardFields.sourceDefaultMapping,
-  '出典': FushiCardFields.sourceDefaultMapping,
-  '出处': FushiCardFields.sourceDefaultMapping,
-  '出處': FushiCardFields.sourceDefaultMapping,
-  '출처': FushiCardFields.sourceDefaultMapping,
-};
-
-/// 按字段名猜一个制卡内容槽：Lapis 同名字段（大小写 / 分隔符不敏感）→ Lapis 默认；
-/// 再查常见同义名表。猜不到返回 null。
-String? srsGuessFieldMapping(String fieldName) {
-  final String key = _normalizeFieldName(fieldName);
-  if (key.isEmpty) return null;
-  return _lapisByNormalizedName[key] ?? _fieldNameSynonyms[key];
-}
+/// 按字段名猜一个制卡内容槽：经唯一的字段角色启发表（[fieldRoleFor]，只认 [FieldRoleConsumer.reviewMiningGuess] 的范围：Lapis / Fushi 卡片同名
+/// 字段与常见同义名，大小写 / 分隔符不敏感）认出角色，取它的默认占位符。猜不到返回 null。
+String? srsGuessFieldMapping(String fieldName) => fieldRoleFor(
+  fieldName,
+  FieldRoleConsumer.reviewMiningGuess,
+)?.defaultMapping;
 
 /// 必须映射的字段：第一个字段（为空时制卡被拒，与 Anki 同规则）+ 任一卡片模板
 /// **正面**直接引用的字段（`{{字段}}` / `{{kanji:字段}}`；只出现在 `{{#字段}}`
@@ -571,36 +537,10 @@ class SrsMiner with AnkiNoteComposer {
   Map<String, String> _mappingFor(
     SrsNoteTypeView? type,
     SrsMiningDestination canonical,
-  ) => _isLapis(type)
-      ? srsMiningFieldMappingsFor(
-          builtinKey: kSrsBuiltinLapisKey,
-          profileUid: store.profileUid,
-        )
-      : srsMiningFieldMappingsFor(
-          type: type,
-          builtinKey: type!.builtinKey,
-          profileUid: store.profileUid,
-          stored: canonical.fieldMappingsByType[type.id],
-        );
+  ) => srsMiningMappingFor(store, type, canonical);
 
-  /// [type] 的 fieldId → 字段名，给共享渲染里**按字段名**判定的规则用（制卡位置落
-  /// MiscInfo，[AnkiNoteComposer.charPositionTargetField]）：SRS 的映射键是 fieldId，
-  /// 不换回名字就永远匹配不上。内置类型（Lapis、Fushi 卡片）给字段键（`MiscInfo` /
-  /// `Source`，与映射同源、不受用户改名影响）；其它类型给字段名。
-  Map<String, String> _fieldNamesFor(SrsNoteTypeView? type) {
-    final SrsBuiltinNoteTypeSpec? builtin = srsBuiltinNoteTypeSpec(
-      _isLapis(type) ? kSrsBuiltinLapisKey : type!.builtinKey,
-    );
-    if (builtin != null) {
-      return <String, String>{
-        for (final String fieldKey in builtin.defaultFieldMappings.keys)
-          srsBuiltinFieldId(store.profileUid, builtin.key, fieldKey): fieldKey,
-      };
-    }
-    return <String, String>{
-      for (final SrsFieldDef f in type!.fields) f.id: f.name,
-    };
-  }
+  Map<String, String> _fieldNamesFor(SrsNoteTypeView? type) =>
+      srsMiningFieldNamesFor(store, type);
 
   /// 同一套渲染（媒体存进 [media]，字段键 = fieldId）。标签、紧凑释义等其余设置
   /// 沿用用户的制卡设置。
@@ -613,7 +553,13 @@ class SrsMiner with AnkiNoteComposer {
     bool keepEmpty = false,
   }) => _render(
     settings: settings.copyWith(
-      fieldMappings: _mappingFor(noteType, canonical),
+      // 这一次的制卡方案按**字段名**换模板（拍板台 b1JDe8McbS）；本库映射键是 fieldId。
+      fieldMappings:
+          payload.overrides?.applyFieldTemplates(
+            _mappingFor(noteType, canonical),
+            fieldNameOf: _fieldNamesFor(noteType),
+          ) ??
+          _mappingFor(noteType, canonical),
       selectedNoteTypeName: _isLapis(noteType)
           ? LapisNoteType.modelName
           : noteType!.name,
@@ -679,7 +625,7 @@ class SrsMiner with AnkiNoteComposer {
   }) async {
     try {
       return await _mine(settings, rawPayloadJson, context);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       return MineOutcome.failure(
         'Fushi review: $e',
         error: e,
@@ -710,6 +656,7 @@ class SrsMiner with AnkiNoteComposer {
           store,
           destination,
           requestedDeckName: payload.overrides?.deckName,
+          requestedNoteTypeName: payload.overrides?.noteTypeName,
         );
     final SrsMiningDestination canonical =
         target.destination ?? await _canonicalDestination();
@@ -831,6 +778,10 @@ class SrsMiner with AnkiNoteComposer {
         deckName: await _landedDeckName(noteId, note.deckId),
         audioWarning: rendered.audioWarning,
       );
+    } on NativeLibraryUnavailableError {
+      // fushi_fsrs / fushi_compute（笔记的数字 id 走 SrsIds.ankiNumericId）都是硬依赖：加载不了是
+      // 部署缺陷，不换成「这张没制成」。
+      rethrow;
     } catch (e, stack) {
       return MineOutcome.failure(
         'Fushi review: $e',

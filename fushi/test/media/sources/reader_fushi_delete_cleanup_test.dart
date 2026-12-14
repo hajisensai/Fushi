@@ -18,15 +18,15 @@ import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show AudiobookStorage, SrtBook, SrtBookRepository;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart';
-import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart' show DeleteScope;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 
+import '../../helpers/dart_decl_ast.dart' show DartSource;
 import '../../helpers/test_platform_services.dart';
 import '../../support/app_host_test_assembly.dart';
 
@@ -86,6 +86,7 @@ void main() {
     db = FushiDatabase.forTesting(
       NativeDatabase.memory().interceptWith(recorder),
     );
+    await db.prefsCore.load();
     // 先打开并迁移，再开始记录。
     await db.customSelect('SELECT 1').get();
     recorder.customStatements.clear();
@@ -107,7 +108,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '/tmp/$key.epub',
-        extractDir: '${root.path}/extract/$key',
+        extractDir: rootRegistry.toStored('${root.path}/extract/$key'),
         chapterCount: 1,
         chaptersJson: '["ch1"]',
         importedAt: 1,
@@ -148,22 +149,20 @@ void main() {
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       // 与 AppModel 里的接线同一个调用。
-      cleanupBookOnDisk: (EpubBookRow row, String? pairedSrtUid) =>
+      cleanupBookOnDisk: (EpubBookRow row) =>
           ReaderFushiSource.instance.cleanupBookFilesForHostDelete(
-            db: db,
-            appModel: app,
+            thumbnailsDirectory: app.thumbnailsDirectory,
             row: row,
-            pairedSrtUid: pairedSrtUid,
           ),
     );
 
-    test('对端删书：有声书 / 配对字幕书持久目录与 override 封面都清掉，同名重导不复活', () async {
+    test('对端删书：override 封面清掉、同名重导不复活；持久目录不由删书路径删（归回收器，BUG-5825）', () async {
       await db.insertEpubBook(bookRow('Hosted'));
       await db.upsertSrtBook(
         SrtBooksCompanion.insert(
           uid: 'srt/hosted',
           title: 'Hosted',
-          srtPath: '/tmp/hosted.srt',
+          srtPath: rootRegistry.toStored('/tmp/hosted.srt'),
           importedAt: 0,
           bookKey: const Value<String>('Hosted'),
         ),
@@ -181,31 +180,11 @@ void main() {
       await hostFor().deleteBook('Hosted');
 
       expect(await db.getEpubBook('Hosted'), isNull);
-      expect(bookAudio.existsSync(), isFalse);
-      expect(srtAudio.existsSync(), isFalse);
+      expect(bookAudio.existsSync(), isTrue, reason: '持久目录只由回收器删');
+      expect(srtAudio.existsSync(), isTrue);
       expect(cover.existsSync(), isFalse);
       await db.insertEpubBook(bookRow('Hosted'));
       expect(resolvedCover('Hosted'), isNull);
-    });
-
-    test('持久目录清理抛错也照样删行、清封面', () async {
-      await db.insertEpubBook(bookRow('HostLocked'));
-      final File cover = writeOverrideCover('HostLocked');
-      final Future<Directory> Function()? savedResolver =
-          AudiobookStorage.documentsRootResolver;
-      AudiobookStorage.documentsRootResolver = () async =>
-          throw const FileSystemException('injected: dir in use');
-      addTearDown(() => AudiobookStorage.documentsRootResolver = savedResolver);
-      await ErrorLogService.instance.clear();
-
-      await hostFor().deleteBook('HostLocked');
-
-      expect(await db.getEpubBook('HostLocked'), isNull);
-      expect(
-        ErrorLogService.instance.entries.map((ErrorLogEntry e) => e.source),
-        contains('ReaderFushiSource.hostDeleteBook.cleanup'),
-      );
-      expect(cover.existsSync(), isFalse);
     });
 
     test('删行失败：书还在，有声书 / 配对字幕书持久目录与封面一样都不能先没了', () async {
@@ -214,7 +193,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt/kept',
           title: 'HostKept',
-          srtPath: '/tmp/kept.srt',
+          srtPath: rootRegistry.toStored('/tmp/kept.srt'),
           importedAt: 0,
           bookKey: const Value<String>('HostKept'),
         ),
@@ -242,37 +221,14 @@ void main() {
       expect(cover.existsSync(), isTrue, reason: '书还在，override 封面不能先清');
     });
 
-    test('对端删书后回收这本书不再被引用的条目附加图文件', () async {
-      final EnginePaths savedPaths = enginePaths;
-      enginePaths = FixedEnginePaths(
-        documents: root,
-        support: root,
-        temp: root,
-      );
-      addTearDown(() => enginePaths = savedPaths);
-      final Directory items = await VideoStorage.itemImagesDir();
-      items.createSync(recursive: true);
-      final File orphan = File('${items.path}/hosted_backdrop.jpg')
-        ..writeAsBytesSync(<int>[1]);
-      await db.insertEpubBook(bookRow('HostImages'));
-
-      await hostFor().deleteBook('HostImages');
-
-      expect(await db.getEpubBook('HostImages'), isNull);
-      expect(orphan.existsSync(), isFalse);
-    });
-
     test('AppModel 的 host 服务接了这条清理', () {
-      final String src = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
       // 宿主依赖在 AppLibraryHost 的 `LibraryHostDependencies(...)` 里给（库服务由 build 拿这一份装），
-      // 钩子表与库服务读的是同一份。
-      final int start = src.indexOf('dependencies: LibraryHostDependencies(');
-      expect(start, isNonNegative);
-      final int end = src.indexOf('build: (LibraryHostDependencies', start);
-      expect(end, greaterThan(start));
-      final String ctor = src.substring(start, end);
+      // 钩子表与库服务读的是同一份。按语法树取那个命名实参（BUG-5876）。
+      final DartSource assembly = DartSource.library(
+        'lib/src/sync/sync_host_assembly.dart',
+      );
+      final String ctor = assembly.code(assembly.namedArgument('dependencies'));
+      expect(ctor, startsWith('LibraryHostDependencies('));
       expect(
         ctor,
         contains('bookDiskCleanup: HostProvided<LibraryBookDiskCleanup>('),
@@ -289,7 +245,7 @@ void main() {
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'Kokoro',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
       expect(r.deleted, isTrue);
       expect(cover.existsSync(), isFalse);
@@ -299,33 +255,57 @@ void main() {
       expect(resolvedCover('Kokoro'), isNull);
     });
 
-    test('前面的磁盘尾活抛错（目录被占用等）也照样清封面', () async {
-      await db.insertEpubBook(bookRow('Locked'));
-      final File cover = writeOverrideCover('Locked');
-      // 让第一步磁盘尾活（有声书持久目录）确定性抛错，模拟 Windows 上解压目录 /
-      // 持久目录被占用（errno 32）。
-      final Future<Directory> Function()? savedResolver =
-          AudiobookStorage.documentsRootResolver;
-      AudiobookStorage.documentsRootResolver = () async =>
-          throw const FileSystemException('injected: dir in use');
-      addTearDown(() => AudiobookStorage.documentsRootResolver = savedResolver);
-      await ErrorLogService.instance.clear();
+    test('BUG-5825：删书不直接删有声书 / 字幕书持久目录，它们以这本书的受管文件交给回收器', () async {
+      await db.insertEpubBook(bookRow('Owned'));
+      await db.customStatement(
+        'INSERT INTO audiobooks (book_key, alignment_format, alignment_path) '
+        "VALUES ('Owned', 'srt', '')",
+      );
+      await db.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: 'srt/owned',
+          title: 'Owned',
+          srtPath: rootRegistry.toStored('/tmp/owned.srt'),
+          importedAt: 0,
+          bookKey: const Value<String>('Owned'),
+        ),
+      );
+      final Directory bookAudio = await AudiobookStorage.ensurePersistDir(
+        'Owned',
+      );
+      File('${bookAudio.path}/a.mp3').writeAsBytesSync(<int>[1]);
+      final Directory srtAudio = await AudiobookStorage.ensurePersistDir(
+        'srt/owned',
+      );
+      File('${srtAudio.path}/b.mp3').writeAsBytesSync(<int>[2]);
 
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
-        bookKey: 'Locked',
-        appModel: app,
+        bookKey: 'Owned',
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
+      expect(r.deleted, isTrue);
+      expect(bookAudio.existsSync(), isTrue, reason: '删书路径不是删除者');
+      expect(srtAudio.existsSync(), isTrue);
 
-      expect(r.deleted, isTrue, reason: '尾活失败不翻转删除结果');
-      expect(
-        ErrorLogService.instance.entries.map((ErrorLogEntry e) => e.source),
-        contains('ReaderFushiSource.deleteBook.cleanup'),
-        reason: '注入的尾活失败确实发生了',
+      // 账本跟随者排空写行时入队的书键：两个持久目录都登记在删掉的行名下、已待删，
+      // 由唯一回收器 ManagedFileKeeper 删（它的删除行为见 managed_file_keeper_test）。
+      final ManagedFileLedger ledger = ManagedFileLedger(
+        db,
+        kAppStorageAreas.managedAreas,
       );
-      expect(cover.existsSync(), isFalse, reason: '封面清理不能被前面的失败连带跳过');
-      await db.insertEpubBook(bookRow('Locked'));
-      expect(resolvedCover('Locked'), isNull);
+      await ledger.drainIntake();
+      for (final String key in <String>['Owned', 'srt/owned']) {
+        final ManagedFileRow? row =
+            await (db.select(db.managedFiles)..where(
+                  ($ManagedFilesTable t) => t.relPath.equals(
+                    'audiobooks/${audiobookPersistDirName(key)}',
+                  ),
+                ))
+                .getSingleOrNull();
+        expect(row?.state, 'pending_delete', reason: key);
+        expect(row?.isDir, isTrue, reason: key);
+      }
     });
 
     test('配对 EPUB 的字幕书卡删除（deleteSrtShelfBook）同样清封面', () async {
@@ -334,7 +314,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt/paired',
           title: 'Paired',
-          srtPath: '/tmp/paired.srt',
+          srtPath: rootRegistry.toStored('/tmp/paired.srt'),
           importedAt: 0,
           bookKey: const Value<String>('Paired'),
         ),
@@ -345,7 +325,11 @@ void main() {
       final File cover = writeOverrideCover('Paired');
 
       final DeleteBookResult r = await ReaderFushiSource.instance
-          .deleteSrtShelfBook(db: db, book: paired, appModel: app);
+          .deleteSrtShelfBook(
+            db: db,
+            book: paired,
+            thumbnailsDirectory: app.thumbnailsDirectory,
+          );
       expect(r.deleted, isTrue);
       expect(cover.existsSync(), isFalse);
     });
@@ -467,7 +451,7 @@ void main() {
       await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'One',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
       );
       expect(recorder.vacuumCount, 1);
     });
@@ -480,7 +464,7 @@ void main() {
         final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
           db: db,
           bookKey: k,
-          appModel: app,
+          thumbnailsDirectory: app.thumbnailsDirectory,
           compactDatabase: false,
         );
         expect(r.deleted, isTrue);
@@ -491,56 +475,9 @@ void main() {
       expect(recorder.vacuumCount, 1);
       expect(recorder.customStatements.last, 'PRAGMA wal_checkpoint(TRUNCATE)');
     });
-
-    test('#3722 c37 遗留：无引用附加图批删时逐本不扫目录，批末回收一次', () async {
-      final EnginePaths savedPaths = enginePaths;
-      enginePaths = FixedEnginePaths(
-        documents: root,
-        support: root,
-        temp: root,
-      );
-      addTearDown(() => enginePaths = savedPaths);
-      final Directory items = await VideoStorage.itemImagesDir();
-      items.createSync(recursive: true);
-      final File orphan = File('${items.path}/gone_backdrop.jpg')
-        ..writeAsBytesSync(<int>[1]);
-      for (final String k in <String>['A', 'B']) {
-        await db.insertEpubBook(bookRow(k));
-      }
-      for (final String k in <String>['A', 'B']) {
-        await ReaderFushiSource.instance.deleteBook(
-          db: db,
-          bookKey: k,
-          appModel: app,
-          compactDatabase: false,
-        );
-      }
-      expect(orphan.existsSync(), isTrue, reason: '逐本删不扫附加图目录');
-
-      await ReaderFushiSource.compactAfterBookDeleteBestEffort(db);
-      expect(orphan.existsSync(), isFalse, reason: '批末回收一次');
-    });
-
-    test('单删照旧当场回收无引用附加图', () async {
-      final EnginePaths savedPaths = enginePaths;
-      enginePaths = FixedEnginePaths(
-        documents: root,
-        support: root,
-        temp: root,
-      );
-      addTearDown(() => enginePaths = savedPaths);
-      final Directory items = await VideoStorage.itemImagesDir();
-      items.createSync(recursive: true);
-      final File orphan = File('${items.path}/gone_logo.png')
-        ..writeAsBytesSync(<int>[1]);
-      await db.insertEpubBook(bookRow('Solo'));
-      await ReaderFushiSource.instance.deleteBook(
-        db: db,
-        bookKey: 'Solo',
-        appModel: app,
-      );
-      expect(orphan.existsSync(), isFalse);
-    });
+    // 条目附加图文件不在删书路径里回收：`item_images.path` 带受管文件账本声明（第 3 批
+    // D3），行随删书事务删掉后由回收器 `ManagedFileKeeper` 删（见
+    // `packages/fushi_engine/test/foundation/managed_file_keeper_test.dart`）。
   });
 
   group('BUG-5011 同步删除墓碑写入失败留痕', () {
@@ -552,7 +489,7 @@ void main() {
       final DeleteBookResult r = await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: 'Synced',
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
         scope: DeleteScope.syncEverywhere,
       );
 

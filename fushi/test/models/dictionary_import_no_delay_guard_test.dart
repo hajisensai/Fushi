@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-082 source guards: batch dictionary import must not block ~3s per failed
 /// dictionary, and failures must be surfaced to the caller (rethrown) so the
 /// UI can collect them and show a single summary at the end.
@@ -37,13 +39,32 @@ void main() {
     });
 
     test('import failures are rethrown as a typed exception', () {
+      // The per-dictionary classification lives in one helper (7e17500cd8):
+      // it must build the typed exception, and both import entry points must
+      // throw what it returns.
       expect(
-        manager.contains('throw DictionaryImportException'),
-        isTrue,
-        reason:
-            'importFromFile/importFromDirectory must rethrow so the batch '
-            'caller can collect and summarize failures',
+        manager,
+        contains('static DictionaryImportException _oneDictionaryFailed('),
       );
+      expect(
+        methodBody(
+          manager,
+          'static DictionaryImportException _oneDictionaryFailed(',
+        ),
+        contains('return DictionaryImportException('),
+      );
+      for (final String entry in <String>[
+        'Future<void> importFromFile({',
+        'Future<void> importFromDirectory({',
+      ]) {
+        expect(
+          methodBody(manager, entry),
+          contains('throw _oneDictionaryFailed('),
+          reason:
+              '$entry must rethrow as DictionaryImportException so the batch '
+              'caller can collect and summarize failures',
+        );
+      }
     });
 
     test('a shared summary formatter exists for batch reporting', () {

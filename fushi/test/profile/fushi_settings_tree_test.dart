@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository, kFloatingLyricWindowRectPrefKey;
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -45,6 +47,7 @@ final Map<String, String> _profilePrefs = <String, String>{
   'srs_mining_note_type_id': 'u:2',
   'srs_mining_field_mappings': '{}',
   'home_layout_style': 'grid',
+  'popup_header_buttons': '{"order":[]}',
 };
 
 /// 设备本地 / 本安装状态键：绝不进组合。
@@ -116,6 +119,22 @@ void main() {
         ]);
       }
       expect(tree.leafOf(_p('home_layout_style')), FushiComboNode.other);
+    });
+
+    test('popup mining buttons are their own mining leaf, splittable at '
+        'every layer (b1JDe8McbS)', () {
+      expect(tree.claimingLeaves(_p(kPopupHeaderButtonsPrefKey)), <String>[
+        FushiComboNode.miningButtons,
+      ]);
+      expect(ProfileKeys.isExcludedPref(kPopupHeaderButtonsPrefKey), isFalse);
+      expect(
+        tree.node(FushiComboNode.miningButtons).splittableAt,
+        containsAll(ComboScope.bindingLayers),
+      );
+      expect(
+        tree.parentOf(FushiComboNode.miningButtons),
+        FushiComboNode.mining,
+      );
     });
 
     test('device-local keys and credentials are never combo-managed', () {
@@ -254,9 +273,13 @@ void main() {
         defaults: snapA,
         snapshot: snapB,
       );
+      // A 没有 Daijirin 那一行、B 有：B 对一个默认组合此刻没有的对象有自己的选择，算差异
+      // （组合阶段 3：服务器词典目录还没拉到时那一行不在默认组合里，丢掉就丢了 B 的选择，
+      // BUG-4693）。
       expect(diff.splitLeafIds, <String>{
         FushiComboNode.appearanceTheme,
         FushiComboNode.miningDeck,
+        FushiComboNode.dictionary,
       });
       // 反过来以较新的 B 为默认：A 缺 Daijirin 那一行 = 沿用，不能把 A 误判成「单独
       // 设置了词典」（BUG-1994：Profile 不拥有「装了哪些」）。
@@ -287,8 +310,13 @@ void main() {
       );
       expect(
         resolved.sourceOf(FushiComboNode.dictionary),
-        const ComboSource.defaults(),
+        const ComboSource(ComboScope.mediaType, 'B'),
       );
+      // 词典叶子逐行继承：B 的那份盖在 A 之上，A 有的行照样在。
+      for (final MapEntry<SettingKey, String> e in snapB.entries) {
+        if (tree.leafOf(e.key) != FushiComboNode.dictionary) continue;
+        expect(resolved.valueOf(e.key), e.value, reason: '$e');
+      }
     });
   });
 }

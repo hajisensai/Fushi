@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -37,6 +38,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 详情页标题下方可复制的拉丁字母标题：罗马音在前、英文名在后，与展示标题 /
 /// 原名重复的（忽略大小写）不再列出。
@@ -245,7 +247,8 @@ class VideoDiscoveryDetailPage extends StatefulWidget {
       _VideoDiscoveryDetailPageState();
 }
 
-class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage> {
+class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage>
+    with StateResourceScope<VideoDiscoveryDetailPage> {
   late Future<VideoDiscoveryDetailData> _detailsFuture;
   Stream<VideoDiscoveryAcquisitionState>? _statusStream;
   StreamSubscription<void>? _detailsUpdates;
@@ -299,12 +302,18 @@ class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage> {
   /// 保留上一份数据，页面不会闪回空态。
   void _listenDetailsUpdates() {
     unawaited(_detailsUpdates?.cancel());
-    _detailsUpdates = widget.actions.detailsUpdates?.listen((_) {
-      if (!mounted) return;
-      setState(() {
-        _detailsFuture = _loadDetails();
-      });
-    });
+    final Stream<void>? updates = widget.actions.detailsUpdates;
+    _detailsUpdates = updates == null
+        ? null
+        : ownSubscription(
+            updates.listen((_) {
+              if (!mounted) return;
+              setState(() {
+                _detailsFuture = _loadDetails();
+              });
+            }),
+            slot: #detailsUpdates,
+          );
   }
 
   @override
@@ -477,7 +486,7 @@ class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage> {
                           fallbackKey: item.reference.title,
                           child: MediaPosterDetailChrome(
                             title: item.reference.title,
-                            child: SelectionArea(
+                            child: FushiSelectionArea(
                               child: FushiEntranceScope(
                                 child: MediaPosterDetailLayout(
                                   key: const PageStorageKey<String>(
@@ -495,7 +504,7 @@ class _VideoDiscoveryDetailPageState extends State<VideoDiscoveryDetailPage> {
                       return Stack(
                         children: <Widget>[
                           Positioned.fill(
-                            child: SelectionArea(
+                            child: FushiSelectionArea(
                               child: FushiEntranceScope(
                                 child: MediaDetailLayout(
                                   key: const PageStorageKey<String>(

@@ -10,7 +10,7 @@
 //! 不定长 PES 留到下一个 PES 开始），重同步扫描对某个位置的判定只取决于该位置与其后第
 //! 188 字节——都与文件后来长出的部分无关；只需记住「主循环停在哪」或「重同步扫到哪」。
 
-use crate::{guard, status};
+use crate::{guard, guard_ptr, into_handle, status};
 
 const TS_PACKET: usize = 188;
 const TS_SYNC: u8 = 0x47;
@@ -290,13 +290,10 @@ fn psi_section(p: &[u8]) -> Option<&[u8]> {
     Some(&p[start..end])
 }
 
-/// 新建解复用器句柄（[ffc_ts_demux_free] 释放）。
+/// 新建解复用器句柄（[ffc_ts_demux_free] 释放）；失败（panic）返回 NULL，原因见 `ffc_last_error`。
 #[no_mangle]
 pub extern "C" fn ffc_ts_demux_new() -> *mut TsDemuxer {
-    match std::panic::catch_unwind(|| Box::into_raw(Box::<TsDemuxer>::default())) {
-        Ok(p) => p,
-        Err(_) => std::ptr::null_mut(),
-    }
+    guard_ptr(|| Ok(into_handle(TsDemuxer::default())))
 }
 
 /// 释放 [ffc_ts_demux_new] 的句柄（空指针无操作）。

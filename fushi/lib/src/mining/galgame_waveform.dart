@@ -21,7 +21,7 @@ const int kGalWaveformWindowMs = 20;
 /// 窗返回它），结果每帧 ∈ [silenceDb, 0]。
 ///
 /// 计算在 Rust（native/fushi_compute `ffc_signal_pcm_rms_db`，整段 PCM 一次调用；纯计算，
-/// 与 hook / helper 无关）。库不可用抛 `FushiComputeUnavailableError`。
+/// 与 hook / helper 无关）。库不可用抛 `NativeLibraryUnavailableError`。
 List<double> pcmToEnergyEnvelope(
   Uint8List pcm,
   PcmFormat format, {

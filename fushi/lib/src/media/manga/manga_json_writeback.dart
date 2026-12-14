@@ -30,12 +30,12 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 进程内 per-path 写锁（规范化路径 → 链尾 Future）。
 final Map<String, Future<void>> _mangaJsonWriteChains =
@@ -66,11 +66,11 @@ Future<T> runExclusiveOnMangaJson<T>(
 /// 整份 manga.json 的解析下放后台 isolate（几 MB 的 JSON 在 UI isolate 上解析是
 /// 一次可见的卡顿）。顶层函数：闭包只捕获 [source]，恒可发送。
 Future<MokuroPayload> parseMangaJsonOffUi(String source) =>
-    Isolate.run<MokuroPayload>(() => parseMangaJson(source));
+    runIsolateWithRoots<MokuroPayload>(() => parseMangaJson(source));
 
 /// [parseMangaJsonOffUi] 的 `.mokuro` 版（外部 mokuro CLI 的产物）。
 Future<MokuroPayload> parseMokuroOffUi(String source) =>
-    Isolate.run<MokuroPayload>(() => parseMokuro(source));
+    runIsolateWithRoots<MokuroPayload>(() => parseMokuro(source));
 
 /// 原子落盘：先写同目录 `.tmp` 再 rename 覆盖 [mangaJsonPath]。
 ///

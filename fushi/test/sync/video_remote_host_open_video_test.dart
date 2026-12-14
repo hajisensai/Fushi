@@ -9,6 +9,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 点播（`library` / `openVideo`）：电脑上没开视频时，手机也能从电脑视频库里
 /// 选片让电脑播放。
 void main() {
@@ -44,6 +46,7 @@ void main() {
     ];
     host = VideoRemoteHost(
       favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
       library: VideoRemoteLibrary(
         list: () async => library,
         open: (String bookUid) async {
@@ -209,6 +212,7 @@ void main() {
     final List<String> discs = <String>[];
     final VideoRemoteHost discHost = VideoRemoteHost(
       favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
       library: VideoRemoteLibrary(
         list: () async => library,
         open: (String bookUid) async => opened.add(bookUid),
@@ -243,6 +247,7 @@ void main() {
   test('a host without a library neither advertises nor answers', () async {
     final VideoRemoteHost bare = VideoRemoteHost(
       favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
     );
     addTearDown(bare.dispose);
     final Map<String, Object?> snapshot = await bare.handle(
@@ -277,20 +282,27 @@ void main() {
         int? playedAt,
         int? importedAt,
         int positionMs = 0,
-      }) => db.upsertVideoBook(
-        VideoBooksCompanion.insert(
-          bookUid: uid,
-          title: title,
-          videoPath: '/videos/$uid.mp4',
-          lastPlayedAt: Value<int?>(playedAt),
-          importedAt: Value<int?>(importedAt),
-          lastPositionMs: Value<int>(positionMs),
-        ),
-      );
+      }) async {
+        await db.upsertVideoBook(
+          VideoBooksCompanion.insert(
+            bookUid: uid,
+            title: title,
+            videoPath: rootRegistry.toStored('/videos/$uid.mp4'),
+            importedAt: Value<int?>(importedAt),
+          ),
+        );
+        await seedVideoProgress(
+          db,
+          uid,
+          positionMs: positionMs,
+          playedAt: playedAt,
+        );
+      }
+
       await insert('old', 'Old import', importedAt: 1);
       await insert('new', 'New import', importedAt: 5);
       await insert('played', 'Episode 3', playedAt: 100, positionMs: 4200);
-      await insert('earlier', 'Episode 1', playedAt: 50);
+      await insert('earlier', 'Episode 1', playedAt: 50, positionMs: 1000);
       final int collection = await db.createMediaCollection('Show');
       await db.addToCollection(collection, MediaKind.video, 'played');
 

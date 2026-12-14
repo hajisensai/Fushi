@@ -23,13 +23,12 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 漫画按钮的代表图标（编辑器 chip / 预览用，语义图标层 [FushiIcons]）。阅读器里的
 /// 按钮按运行态换字形（阅读模式、翻页方向、全屏……），这里只取代表形。
@@ -155,22 +154,12 @@ class MangaControlLayoutEditor extends StatelessWidget {
     BuildContext chipContext,
     MangaControlItem item,
   ) async {
-    final RenderObject? box = chipContext.findRenderObject();
-    final RenderObject? overlay = Overlay.of(
-      chipContext,
-    ).context.findRenderObject();
-    if (box is! RenderBox || overlay is! RenderBox) return;
-    final Offset topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
-    final RelativeRect position = RelativeRect.fromRect(
-      topLeft & box.size,
-      Offset.zero & overlay.size,
-    );
     final MangaControlSlot current = layout.core.slotOf(item);
     final List<MangaControlItem> siblings = _itemsIn(current);
     final int at = siblings.indexOf(item);
     final String? choice = await showFushiMenu<String>(
       context: chipContext,
-      position: position,
+      positionBuilder: fushiMenuAnchorPosition(chipContext),
       items: <PopupMenuEntry<String>>[
         if (current != MangaControlSlot.hidden && at > 0)
           PopupMenuItem<String>(
@@ -217,8 +206,6 @@ class MangaControlLayoutEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     Widget zone(MangaControlSlot slot, ReaderPanelCardTone tone) => _ZoneCard(
       title: _zoneLabel(slot),
       hint: _zoneHint(slot),
@@ -261,11 +248,7 @@ class MangaControlLayoutEditor extends StatelessWidget {
     // Wn1SZdlyhl：拖拽时外层设置列表收不到滚动手势，拖到视口边缘自动滚。
     return DragAutoScrollRegion(
       child: DefaultTextStyle.merge(
-        style: TextStyle(
-          color: glass
-              ? appleColorsOf(context).label
-              : theme.colorScheme.onSurface,
-        ),
+        style: TextStyle(color: FushiRoleColors.of(context).label),
         child: FushiEntranceScope(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -366,10 +349,7 @@ class _ZoneRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final Color accent = glass
-        ? appleColorsOf(context).accent
-        : theme.colorScheme.primary;
+    final Color accent = FushiRoleColors.of(context).accent;
     return DragTarget<MangaControlItem>(
       onWillAcceptWithDetails: (DragTargetDetails<MangaControlItem> d) =>
           d.data.canMoveToSlot(slot),
@@ -549,15 +529,11 @@ class _ChipFace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final ColorScheme cs = theme.colorScheme;
-    final Color bg = glass
-        ? appleColorsOf(context).tertiaryGroupedBackground
-        : cs.secondaryContainer;
-    final Color fg = glass
-        ? appleColorsOf(context).label
-        : cs.onSecondaryContainer;
-    final Color marker = glass ? appleColorsOf(context).accent : cs.primary;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color bg = roles.chipSurface;
+    final Color fg = roles.onChipSurface;
+    final Color marker = roles.accent;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -638,12 +614,8 @@ class _MangaToolbarPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final List<FushiToolbarItem> bottom = _items(MangaControlSlot.toolbar);
-    final Color paper = glass
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : theme.colorScheme.surfaceContainer;
+    final Color paper = FushiRoleColors.of(context).groupedSurface;
     final Widget page = ClipRRect(
       borderRadius: const BorderRadius.all(Radius.circular(20)),
       child: ColoredBox(

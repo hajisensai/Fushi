@@ -10,8 +10,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
-import 'package:fushi/src/ops/ctl_settings_body_fonts.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/settings_flow_ops_font_catalog.dart';
 import 'package:fushi/src/reader/custom_font_library.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
@@ -34,8 +33,7 @@ void main() {
   late Directory tempDir;
   late Directory fontsDir;
 
-  List<SettingsItem> items() =>
-      buildCtlFontsBodyPages().expand((CtlBodyPage p) => p.items).toList();
+  List<SettingsItem> items() => fontCatalogFlowOps();
 
   T itemOf<T extends SettingsItem>(String id) =>
       items().singleWhere((SettingsItem i) => i.id == id) as T;
@@ -103,12 +101,12 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

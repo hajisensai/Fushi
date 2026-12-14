@@ -21,7 +21,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 import '../helpers/test_platform_services.dart';
 
@@ -113,13 +112,10 @@ void main() {
   Future<void> addSession(AppModel appModel, String id, Duration ago) async {
     final DateTime end = DateTime.now().subtract(ago);
     await appModel.database.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: id,
-        startMs: end.millisecondsSinceEpoch - 600000,
-        endMs: end.millisecondsSinceEpoch,
-        durationSeconds: 600,
-        dateKey: FushiTimeFormat.dayKey(end),
-      ),
+      gameId: id,
+      startMs: end.millisecondsSinceEpoch - 600000,
+      endMs: end.millisecondsSinceEpoch,
+      durationSeconds: 600,
     );
   }
 
@@ -318,7 +314,7 @@ void main() {
     // 成人向条目是最近玩的：不隐藏时它会成为首块。
     await addSession(appModel, 'adult', Duration.zero);
     await addSession(appModel, 'safe', const Duration(hours: 2));
-    await appModel.setGalgameLibraryView(
+    await appModel.prefsRepo.setGalgameLibraryView(
       const GalgameLibraryView(hideNsfw: true).encode(),
     );
 

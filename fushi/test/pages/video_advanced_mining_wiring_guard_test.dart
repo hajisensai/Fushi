@@ -27,10 +27,36 @@ void main() {
   setUpAll(() => src = readVideoFushiSource());
 
   test('本机制卡 / 覆盖：覆盖项在首个 await 之前读取并落到最终区间', () {
-    for (final String signature in <String>[
-      'Future<MinePopupResult> _onMineEntryImpl(',
-      'Future<MinePopupResult> _onUpdateEntryImpl(',
-    ]) {
+    // 入口按画面来源分流（BUG-5839）：弹窗入口 → `_driver.<op>` → 本机播放器驱动 →
+    // `_<op>FromPlayerMedia`。整条链在入口的同步前缀里：入口在首个 await 之前就转给驱动，
+    // 驱动是表达式体直转（没有 await），覆盖项在实现的首个 await 之前读——三段都咬住，
+    // 「首个 await 之前」才对整条链成立。
+    for (final (String entry, String forward, String driverCall, String impl)
+        in <(String, String, String, String)>[
+          (
+            'Future<MinePopupResult> _onMineEntryImpl(',
+            '_driver.mineEntry(',
+            '=>_state._mineFromPlayerMedia(fields,awaitLocalLanding:awaitLocalLanding);',
+            'Future<MinePopupResult> _mineFromPlayerMedia(',
+          ),
+          (
+            'Future<MinePopupResult> _onUpdateEntryImpl(',
+            '_driver.updateEntry(',
+            '=>_state._updateFromPlayerMedia(noteId,fields);',
+            'Future<MinePopupResult> _updateFromPlayerMedia(',
+          ),
+        ]) {
+      _expectBeforeFirstAwait(
+        methodBody(src, entry),
+        forward,
+        '$entry：必须在首个 await 之前把字段交给驱动',
+      );
+      expect(
+        compactCode(maskComments(src)),
+        contains(driverCall),
+        reason: '本机播放器驱动必须直转（表达式体、无 await）到 $impl',
+      );
+      final String signature = impl;
       final String body = methodBody(src, signature);
       _expectBeforeFirstAwait(
         body,

@@ -16,6 +16,7 @@ import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 游戏统一刮削弹窗守卫：
 /// 1. 打开即按预填词自动首搜，候选带「源 · ID · 发行日」副行与每行「使用」按钮；
@@ -98,6 +99,24 @@ void main() {
     return () => result ?? Future<bool?>.value();
   }
 
+  /// 点「使用」后等弹窗以结果关闭：应用链含真实下载 / 写盘，用 runAsync 放行真实事件
+  /// 循环（[pumpRealUntil]），等的是「弹窗已 pop 出结果」这个状态；路由退场动画走 fake
+  /// 时钟，pop 之后交给 pumpAndSettle 收完。
+  ///
+  /// 不能拿「树里已没有弹窗」当等待条件：[pumpRealUntil] 默认 pump(Duration.zero)
+  /// 不推进 fake 时钟，退场动画永远播不完，弹窗 pop 了也一直在树里——旧版按轮数封顶
+  /// 的循环到顶后静默放行、再由 pumpAndSettle 收尾，把这个错位盖住了（b906b2a46b
+  /// 改成只看状态的等待后才露出来）。
+  Future<void> pumpUntilPopped(
+    WidgetTester tester,
+    Future<bool?> Function() result,
+  ) async {
+    bool popped = false;
+    unawaited(result().then((bool? _) => popped = true));
+    await pumpRealUntil(tester, () => popped, what: '刮削弹窗应用完成并 pop');
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('打开即自动首搜；点「使用」落库 primarySource 并以 true 关闭', (
     WidgetTester tester,
   ) async {
@@ -172,7 +191,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, GalgameEntry game) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
 
     final List<int> imageBytes = _fakePngBytes(2048);
     final _FakeCoverHttpClient http = _FakeCoverHttpClient(imageBytes);
@@ -205,21 +227,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(t.game_scrape_use));
     // 应用链含真实文件 IO（saveGameCoverBytes 异步写盘）——FakeAsync 区里
-    // 真实 IO 事件永不到达，pumpAndSettle 会挂死。用 runAsync 放行真实事件
-    // 循环让下载/写盘完成，再回 pump 收 UI 帧，直到弹窗关闭。上限给足 250
-    // 次（约 5s 真实时间）：批量套件并行抢磁盘时单次写盘可能明显变慢，上限
-    // 太紧会偶发超时（本测试首版 50 次在混跑下真踩过）。
-    for (
-      int i = 0;
-      i < 250 && find.byType(GalgameScrapeDialog).evaluate().isNotEmpty;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-    await tester.pumpAndSettle();
+    // 真实 IO 事件永不到达，pumpAndSettle 会挂死。见 [pumpUntilPopped]。
+    await pumpUntilPopped(tester, applied);
 
     expect(
       find.byType(GalgameScrapeDialog),
@@ -229,9 +238,11 @@ void main() {
     expect(http.requests, 1, reason: '显式「使用」必须发起封面下载——即使该游戏已有封面。');
     final String? coverPath = repo.byId('g1')!.coverPath;
     expect(coverPath, isNotNull);
+    // 亲手选的候选：来源记成用户定的（存储页只读）。
+    expect(repo.byId('g1')!.coverOrigin, GalgameCoverOrigin.scrapePicked);
     expect(
       coverPath,
-      isNot(oldCover.path),
+      isNot(canonicalExternalPath(oldCover.path)),
       reason: '显式刮削应用后 coverPath 必须指向新下载的封面。',
     );
     expect(File(coverPath!).readAsBytesSync(), imageBytes);
@@ -253,7 +264,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, _) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
 
     final List<int> imageBytes = _fakePngBytes(2048);
     final _FakeCoverHttpClient http = _FakeCoverHttpClient(imageBytes);
@@ -294,23 +308,14 @@ void main() {
     expect(bgm.searchedNames, <String>['alpha']);
 
     await tester.tap(find.text(t.game_scrape_use));
-    for (
-      int i = 0;
-      i < 250 && find.byType(GalgameScrapeDialog).evaluate().isNotEmpty;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-    await tester.pumpAndSettle();
+    await pumpUntilPopped(tester, applied);
 
     expect(find.byType(GalgameScrapeDialog), findsNothing);
     expect(await applied(), isTrue);
     expect(http.requests, 1, reason: '候选摘要没带图时取详情里的完整封面 URL 下载。');
     final GalgameEntry after = repo.byId('g1')!;
-    expect(after.coverPath, isNot(oldCover.path));
+    expect(after.coverPath, isNot(canonicalExternalPath(oldCover.path)));
+    expect(after.coverOrigin, GalgameCoverOrigin.scrapePicked);
     expect(File(after.coverPath!).readAsBytesSync(), imageBytes);
     // 只取图：不落源快照、不改显示名与主显示源。
     expect(await repo.sourcesOf('g1'), isEmpty);
@@ -327,7 +332,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, _) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
     final _FakeAdapter bgm = _FakeAdapter(GalgameMetadataSource.bgm)
       ..draft = const GalgameMetadataDraft(name: 'alpha', externalId: '4885');
     final _FakeCoverHttpClient http = _FakeCoverHttpClient(_fakePngBytes(2048));
@@ -348,7 +356,7 @@ void main() {
 
     expect(outcome, GalgameCandidateCoverOutcome.noCover);
     expect(http.requests, 0);
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1')!.coverPath, canonicalExternalPath(oldCover.path));
     expect(await repo.sourcesOf('g1'), isEmpty);
   });
 
@@ -363,7 +371,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, _) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
     final _FakeAdapter bgm = _FakeAdapter(GalgameMetadataSource.bgm)
       ..draft = const GalgameMetadataDraft(
         name: 'alpha',
@@ -385,7 +396,7 @@ void main() {
         );
 
     expect(outcome, GalgameCandidateCoverOutcome.failed);
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1')!.coverPath, canonicalExternalPath(oldCover.path));
     expect(oldCover.readAsBytesSync(), <int>[1, 2, 3]);
     expect(await repo.sourcesOf('g1'), isEmpty);
   });
@@ -398,7 +409,10 @@ void main() {
     final File oldCover = File('${oldDir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, _) = await buildRepo();
-    await repo.setCoverPath('g1', oldCover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: oldCover.path, origin: GalgameCoverOrigin.userFile),
+    );
 
     const String url = 'https://example.com/covers/alpha.png';
     final _FakeAdapter bgm = _FakeAdapter(GalgameMetadataSource.bgm)
@@ -428,7 +442,7 @@ void main() {
 
     expect(applied, isTrue);
     expect(await repo.sourcesOf('g1'), hasLength(1));
-    expect(repo.byId('g1')!.coverPath, oldCover.path);
+    expect(repo.byId('g1')!.coverPath, canonicalExternalPath(oldCover.path));
     expect(http.requests, 0);
   });
 
@@ -445,7 +459,10 @@ void main() {
     final File cover = File('${dir.path}/manual.png')
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final (GalgameRepository repo, GalgameEntry game) = await buildRepo();
-    await repo.setCoverPath('g1', cover.path);
+    await repo.replaceCover(
+      'g1',
+      () async => (path: cover.path, origin: GalgameCoverOrigin.userFile),
+    );
 
     const String url = 'https://example.invalid/unreachable.jpg';
     final _FakeAdapter bgm = _FakeAdapter(GalgameMetadataSource.bgm)
@@ -483,7 +500,11 @@ void main() {
       reason: '封面下载失败不得打断刮削流程（元数据已成功）。',
     );
     expect(await applied(), isTrue);
-    expect(repo.byId('g1')!.coverPath, cover.path, reason: '下载失败时旧封面必须原样保留。');
+    expect(
+      repo.byId('g1')!.coverPath,
+      canonicalExternalPath(cover.path),
+      reason: '下载失败时旧封面必须原样保留。',
+    );
     expect(cover.readAsBytesSync(), <int>[1, 2, 3]);
     await tester.pump(const Duration(seconds: 4)); // 放掉桌面 toast 计时器
   });

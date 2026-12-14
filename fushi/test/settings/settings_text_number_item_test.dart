@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 一等文本/数字项（阶段 A）：共享 SettingsSchemaItem 分发的渲染、写穿、
 /// secret 显隐切换、数字解析/夹取与重置行为。值全走闭包，无需 prefs-backed
@@ -117,7 +118,6 @@ void main() {
           builder: (BuildContext context, WidgetRef ref, _) {
             final SettingsContext settingsContext = SettingsContext(
               context: context,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

@@ -9,11 +9,11 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart'
     show jimakuLanguageLabel;
 import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -98,7 +98,8 @@ class LibrarySubtitleFillSheet extends StatefulWidget {
       _LibrarySubtitleFillSheetState();
 }
 
-class _LibrarySubtitleFillSheetState extends State<LibrarySubtitleFillSheet> {
+class _LibrarySubtitleFillSheetState extends State<LibrarySubtitleFillSheet>
+    with StateResourceScope<LibrarySubtitleFillSheet> {
   /// 逐集结果只显示最近这么多条（整库几百集，全列出来面板会很长）。
   static const int _recentLimit = 40;
 
@@ -119,17 +120,11 @@ class _LibrarySubtitleFillSheetState extends State<LibrarySubtitleFillSheet> {
     _attach(_controller.active);
   }
 
-  @override
-  void dispose() {
-    _job?.removeListener(_onJob);
-    super.dispose();
-  }
-
   void _attach(LibrarySubtitleFillJob? job) {
     if (identical(job, _job)) return;
-    _job?.removeListener(_onJob);
     _job = job;
     job?.addListener(_onJob);
+    onTeardown(() => job?.removeListener(_onJob), slot: #job);
     if (job != null) {
       _language = job.options.language;
       _ocr = job.options.allowOcr;

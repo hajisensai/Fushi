@@ -4,8 +4,10 @@ import 'dart:ui' show Offset, Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2508：macOS 阅读器 Shift 悬停查词无反应。
 ///
@@ -133,8 +135,7 @@ void main() {
     test('默认 false（JS 腿维持），序列化进 JS 配置', () {
       const ReaderEngineConfig config = ReaderEngineConfig(
         navigationGeneration: 1,
-        continuousMode: false,
-        vnMode: false,
+        viewMode: ReaderViewMode.paginated,
         vnClickAdvance: false,
         scanNonJapaneseText: false,
         hoverAutoLookup: false,
@@ -180,9 +181,12 @@ void main() {
 
   group('BUG-2508 接线守卫', () {
     final String src = readReaderPageSource();
-    final String js = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final String js = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged', 'selection'],
+    ).replaceAll('\r\n', '\n');
     final String lyrics = File(
       'lib/src/media/audiobook/lyrics_mode_html.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
@@ -238,7 +242,7 @@ void main() {
       expect(
         RegExp(
           r'void _handleWebViewHostHover\(PointerHoverEvent event\)[\s\S]*?'
-          r'_lastWebViewHoverLocal = local;\s*'
+          r'_selection\.noteHover\(local\);\s*'
           r'_hostHoverLookupAt\(\s*local,\s*hoverAutoLookup:',
         ).hasMatch(src),
         isTrue,
@@ -261,13 +265,22 @@ void main() {
         isTrue,
         reason: '正文 mousemove 腿必须在入口按 __fushiHostHoverLookup 让路',
       );
+      // 歌词页是独立文档：它装的是同一份页内悬停腿（selection.js 的
+      // __fushiInstallHoverLookup，正文 install.js 也装它），让路判据随之同一份。
       expect(
-        RegExp(
-          r"document\.addEventListener\('mousemove', function\(e\) \{\s*"
-          r'(?://[^\n]*\n\s*)*if \(window\.__fushiHostHoverLookup\) return;',
-        ).hasMatch(lyrics),
+        js.contains('window.__fushiInstallHoverLookup = function() {'),
         isTrue,
-        reason: '歌词页是独立文档，它的 mousemove 腿同样要让路',
+      );
+      expect(js.contains('window.__fushiInstallHoverLookup();'), isTrue);
+      expect(
+        lyrics.contains('window.__fushiInstallHoverLookup();'),
+        isTrue,
+        reason: '歌词页的 mousemove 腿必须是正文同一份（同样按宿主腿让路）',
+      );
+      expect(
+        lyrics.contains("document.addEventListener('mousemove'"),
+        isFalse,
+        reason: '歌词页不得另写一份悬停腿',
       );
       // 歌词页不经 setup 脚本：开关随 __hoverAutoLookup 一起 live 下发。
       expect(
@@ -285,7 +298,7 @@ void main() {
       expect(
         RegExp(
           r'void onDismissBarrierHover\(PointerHoverEvent event\)[\s\S]*?'
-          r'_lastWebViewHoverLocal = local;[\s\S]*?'
+          r'_selection\.noteHover\(local\);[\s\S]*?'
           r'_hostHoverLookupAt\(local, hoverAutoLookup: false\);',
         ).hasMatch(src),
         isTrue,
@@ -295,7 +308,7 @@ void main() {
       expect(
         RegExp(
           r'void _handleWebViewHostHover\(PointerHoverEvent event\)[\s\S]*?'
-          r'_lastWebViewHoverLocal = local;\s*_hostHoverLookupAt\(\s*local,\s*'
+          r'_selection\.noteHover\(local\);\s*_hostHoverLookupAt\(\s*local,\s*'
           r'hoverAutoLookup:\s*ReaderFushiSource\.instance\.hoverAutoLookup,\s*\);',
         ).hasMatch(src),
         isTrue,
@@ -304,7 +317,7 @@ void main() {
       expect(
         RegExp(
           r'void _hostHoverLookupAt\(\s*Offset local,\s*\{required bool hoverAutoLookup\}\s*\)'
-          r'[\s\S]*?_hostHoverGate\.shouldLookup\([\s\S]*?'
+          r'[\s\S]*?_selection\.shouldHostHoverLookup\([\s\S]*?'
           r'shiftPressed:\s*ReaderFushiSource\.instance\.hoverLookupModifier\s*'
           r'\.isPressed\(\)[\s\S]*?'
           r'hoverAutoLookup:\s*hoverAutoLookup[\s\S]*?'
@@ -335,9 +348,8 @@ void main() {
           r'void _triggerShiftLookupAtLastPointer\(\) \{\s*'
           r'if \(!hostOwnsWebViewHoverLookup\) return;\s*'
           r'if \(_focusNavEnabled && _caretActive\) return;\s*'
-          r'final Offset\? local = _lastWebViewHoverLocal;\s*'
+          r'final Offset\? local = _selection\.takeShiftLookupPoint\(\);\s*'
           r'if \(local == null\) return;\s*'
-          r'_hostHoverGate\.markLookedUp\(local\);\s*'
           r'_selectTextAt\(local\.dx, local\.dy, fromHover: true\);',
         ).hasMatch(src),
         isTrue,
@@ -347,6 +359,17 @@ void main() {
             '命中空白 clearSelection、命中别的词换词）；光标模式下 Shift+方向是键盘'
             '扩选，按下沿正是扩选起点。反查后必须推进节流锚，否则紧随的微小抖动会'
             '再查一次同一处',
+      );
+      expect(
+        RegExp(
+          r'Offset\? takeShiftLookupPoint\(\) \{\s*'
+          r'final Offset\? local = _lastHoverLocal;\s*'
+          r'if \(local == null\) return null;\s*'
+          r'_hoverGate\.markLookedUp\(local\);\s*'
+          r'return local;',
+        ).hasMatch(src),
+        isTrue,
+        reason: '取出反查位置的同时推进节流锚',
       );
     });
 
@@ -385,7 +408,15 @@ void main() {
         RegExp(
           r'void _handleWebViewHostHoverExit\(PointerExitEvent event\) \{\s*'
           r'if \(isDictionaryShown\) return;\s*'
-          r'_lastWebViewHoverLocal = null;\s*_hostHoverGate\.reset\(\);',
+          r'_selection\.clearHover\(\);',
+        ).hasMatch(src),
+        isTrue,
+      );
+      // 清位置与复位节流锚是同一个动作（下次进入即触发）。
+      expect(
+        RegExp(
+          r'void clearHover\(\) \{\s*'
+          r'_lastHoverLocal = null;\s*_hoverGate\.reset\(\);',
         ).hasMatch(src),
         isTrue,
       );

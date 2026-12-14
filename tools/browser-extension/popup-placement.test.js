@@ -66,6 +66,7 @@ function loadSandbox() {
     flutter_inappwebview: { callHandler: noop },
   };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   loadFushiDictMedia(sandbox);
   vm.runInContext(src, sandbox, { filename: 'content.js' });

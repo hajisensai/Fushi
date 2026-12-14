@@ -84,7 +84,7 @@ Future<void> registerMangaAudio(
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: kMangaAlignmentFormat,
-    path: manifestFile.absolute.path,
+    path: rootRegistry.toStored(manifestFile.absolute.path),
   );
   await repo.replaceAudio(
     bookKey: bookKey,
@@ -141,7 +141,7 @@ Future<bool> updateMangaAudioLines(
   if (indexes.isEmpty) return true;
   final AudiobookRepository repo = AudiobookRepository(db);
   final List<AudioCue> stored = await repo.cuesForBook(bookKey);
-  final Audiobook? audiobook = await repo.findByBookKey(bookKey);
+  final Audiobook? audiobook = await repo.registrationForBook(bookKey);
   final List<String>? paths = audiobook?.audioPaths;
   if (audiobook == null ||
       audiobook.alignmentFormat != kMangaAlignmentFormat ||
@@ -187,7 +187,9 @@ Future<MangaAudioRegistration?> loadMangaAudio(
 ) async {
   final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
   if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return null;
-  final File manifestFile = File(row.alignmentPath);
+  final File manifestFile = File(
+    rootRegistry.localPathOrEmpty(row.alignmentPath),
+  );
   final MangaRenderManifest? manifest = await MangaRenderManifest.load(
     manifestFile,
   );
@@ -274,7 +276,9 @@ Future<MangaAudioManifestCheck> checkMangaAudioManifest(
   int? volumePages;
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row != null) {
-    final File mangaJson = File(p.join(row.extractDir, row.epubPath));
+    final File mangaJson = File(
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
+    );
     if (await mangaJson.exists()) {
       MokuroPayload? payload;
       try {
@@ -335,9 +339,9 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
 
 /// [row] 是不是一份真的登记（`ensureAudiobookRow` 建出的空行不算）。
 bool audiobookRowHasRegistration(AudiobookRow row) =>
-    row.alignmentPath.isNotEmpty ||
+    rootRegistry.localPathOrEmpty(row.alignmentPath).isNotEmpty ||
     row.audioRoot != null ||
-    (row.audioPathsJson != null && row.audioPathsJson != '[]');
+    (row.audioPathsJson?.isNotEmpty ?? false);
 
 /// [bookKey] 当前有声登记的指纹（对齐格式 / 路径、音频列表、整组 cue）；没有行为 null。
 /// 导入的撤销据此判断导入之后有没有被别的操作（重新生成、单句补回、再导入）改过。
@@ -350,9 +354,12 @@ Future<String?> audiobookRegistrationRevision(
   final List<AudioCueRow> cues = await db.getCuesForBook(bookKey);
   final String canonical = jsonEncode(<Object?>[
     row.alignmentFormat,
-    row.alignmentPath,
-    row.audioRoot,
-    row.audioPathsJson,
+    // 指纹取库内文本：与本机挂载位置无关，数据根迁移前后不变。
+    row.alignmentPath?.encode(),
+    row.audioRoot?.encode(),
+    StoredPathListConverter.toJsonValues(
+      row.audioPathsJson ?? const <StoredPath>[],
+    ),
     for (final AudioCueRow c in cues)
       <Object?>[
         c.chapterHref,
@@ -370,6 +377,11 @@ Future<String?> audiobookRegistrationRevision(
 
 /// 导入会改的那部分登记的前态快照（可 JSON 往返，撤销载荷持久化进本机操作记录）：
 /// audiobooks 行的音频 / 对齐四列、整组 cue、播放断点。没有登记时 `exists` = false。
+///
+/// 路径列存库里的逻辑路径文本（`storedAudioRoot` / `storedAudioPaths` /
+/// `storedAlignmentPath`），撤销原样写回，不经本机路径绕一圈（本机解析不了的值照样放回，
+/// BUG-5812 同类）。v182 写进操作记录的旧载荷存的是本机路径（`audioRoot` /
+/// `audioPathsJson` / `alignmentPath`），[restoreAudiobookRegistration] 按写入边界换算读回。
 Future<Map<String, Object?>> captureAudiobookRegistration(
   FushiDatabase db,
   String bookKey,
@@ -381,10 +393,13 @@ Future<Map<String, Object?>> captureAudiobookRegistration(
   }
   return <String, Object?>{
     'exists': true,
-    'audioRoot': row.audioRoot,
-    'audioPathsJson': row.audioPathsJson,
+    'storedAudioRoot': row.audioRoot?.encode(),
+    'storedAudioPaths': StoredPathListConverter.toJsonValues(
+      row.audioPathsJson ?? const <StoredPath>[],
+    ),
+    'storedAudioPathsNull': row.audioPathsJson == null,
     'alignmentFormat': row.alignmentFormat,
-    'alignmentPath': row.alignmentPath,
+    'storedAlignmentPath': row.alignmentPath?.encode(),
     'cues': <Map<String, Object?>>[
       for (final AudioCueRow c in await db.getCuesForBook(bookKey))
         <String, Object?>{
@@ -400,6 +415,35 @@ Future<Map<String, Object?>> captureAudiobookRegistration(
     ],
     'positionMs': positionMs,
   };
+}
+
+/// 快照里的一条路径：新载荷读逻辑路径文本 [storedKey]，v182 旧载荷读本机路径 [legacyKey]
+/// 经写入边界换算。
+StoredPath? _snapshotPath(
+  Map<String, Object?> snapshot,
+  String storedKey,
+  String legacyKey,
+) {
+  if (snapshot.containsKey(storedKey)) {
+    final Object? stored = snapshot[storedKey];
+    return stored is String ? StoredPath.parse(stored) : null;
+  }
+  return rootRegistry.toStoredNullable(snapshot[legacyKey] as String?);
+}
+
+/// 快照里的音频清单（同 [_snapshotPath]：v182 旧载荷 `audioPathsJson` 是本机路径的 JSON）。
+List<StoredPathElement>? _snapshotAudioPaths(Map<String, Object?> snapshot) {
+  if (snapshot.containsKey('storedAudioPaths')) {
+    if (snapshot['storedAudioPathsNull'] == true) return null;
+    return StoredPathListConverter.fromJsonValues(
+      snapshot['storedAudioPaths']! as List<Object?>,
+    );
+  }
+  final String? legacy = snapshot['audioPathsJson'] as String?;
+  if (legacy == null || legacy.isEmpty) return null;
+  return rootRegistry.toStoredAll(
+    (jsonDecode(legacy) as List<Object?>).cast<String>(),
+  );
 }
 
 /// 把 [bookKey] 的登记放回 [snapshot]（[captureAudiobookRegistration] 抓的前态）。
@@ -435,10 +479,16 @@ Future<void> restoreAudiobookRegistration(
       await db.patchAudiobook(
         bookKey,
         AudiobooksCompanion(
-          audioRoot: Value<String?>(snapshot['audioRoot'] as String?),
-          audioPathsJson: Value<String?>(snapshot['audioPathsJson'] as String?),
+          audioRoot: Value<StoredPath?>(
+            _snapshotPath(snapshot, 'storedAudioRoot', 'audioRoot'),
+          ),
+          audioPathsJson: Value<List<StoredPathElement>?>(
+            _snapshotAudioPaths(snapshot),
+          ),
           alignmentFormat: Value<String>('${snapshot['alignmentFormat']}'),
-          alignmentPath: Value<String>('${snapshot['alignmentPath']}'),
+          alignmentPath: Value<StoredPath?>(
+            _snapshotPath(snapshot, 'storedAlignmentPath', 'alignmentPath'),
+          ),
         ),
       );
       await db.replaceCuesForBook(bookKey, cues);

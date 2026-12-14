@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_net_trust/fushi_net_trust.dart';
+
 /// /json/list 里的一个调试目标。
 class CdpTarget {
   /// 创建目标。
@@ -139,7 +141,7 @@ Future<List<CdpTarget>?> fetchCdpTargets(
   int port, {
   Duration requestTimeout = const Duration(seconds: 2),
 }) async {
-  final HttpClient client = HttpClient()
+  final HttpClient client = createTrustedHttpClient()
     ..connectionTimeout = requestTimeout
     // 回环地址，不走系统 / 环境变量里的代理。
     ..findProxy = ((Uri _) => 'DIRECT');

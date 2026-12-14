@@ -1,3 +1,4 @@
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,12 +51,14 @@ void main() {
     setUp(() {
       calls.clear();
       WindowsImeGuard.debugReset();
-      WindowsImeGuard.debugForceEnabled = true;
+      // 平台判定只认通道清单：钉成 Windows，与宿主机无关。
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('app.fushi/windows_ime_guard'),
+            FushiChannels.windowsImeGuard.debugMethodChannel,
             (MethodCall call) async {
-              if (call.method == 'setImeEnabled') {
+              if (call.method ==
+                  FushiWindowsImeGuardMethods.setImeEnabled.name) {
                 calls.add(call.arguments as bool);
               }
               return null;
@@ -64,11 +67,11 @@ void main() {
     });
 
     tearDown(() {
-      WindowsImeGuard.debugForceEnabled = false;
+      debugFushiChannelPlatformOverride = null;
       WindowsImeGuard.debugReset();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('app.fushi/windows_ime_guard'),
+            FushiChannels.windowsImeGuard.debugMethodChannel,
             null,
           );
     });
@@ -199,7 +202,7 @@ void main() {
 
     testWidgets('非 Windows 平台完全空转', (WidgetTester tester) async {
       WindowsImeGuard.debugReset();
-      WindowsImeGuard.debugForceEnabled = false;
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.android;
 
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: Text('x'))),

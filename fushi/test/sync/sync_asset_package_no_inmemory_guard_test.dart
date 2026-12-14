@@ -4,7 +4,7 @@ import 'package:test/test.dart';
 
 /// BUG-036 守卫：sync_asset_package_service.dart 不得回归到「整文件/整 zip 进内存」。
 /// OOM 根因正是 readAsBytes 整文件 + ZipEncoder().encode / ZipDecoder().decodeBytes
-/// 整 zip 在内存。打包必须走 archive_io 流式 + Isolate.run。
+/// 整 zip 在内存。打包必须走 archive_io 流式 + runIsolateWithRoots。
 void main() {
   test('package service stays streaming (no whole-file/zip in memory)', () {
     final String src = File(
@@ -28,7 +28,7 @@ void main() {
           '不得 ZipDecoder().decodeBytes 整包入内存，用 decodeBuffer(InputFileStream)',
     );
     expect(
-      src.contains('Isolate.run'),
+      src.contains('runIsolateWithRoots'),
       isTrue,
       reason: 'zip 编解码必须在后台 isolate，勿阻塞 UI isolate',
     );

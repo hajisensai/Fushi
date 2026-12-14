@@ -105,7 +105,7 @@ class WebComicFeature extends WebBrowserFeature {
         return;
       }
       await openWebComicScanInReader(context: context, ref: _ref, scan: scan);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('WebComicFeature.readChapter', error, stack);
       FushiToast.show(
         msg: t.manga_web_scan_failed,

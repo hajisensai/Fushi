@@ -1,4 +1,5 @@
-// 冲突中心「可能重复的笔记」一节（同步 v2，设计 §5.4）：同类型 + 同词形 + 同读音的两条笔记出现合并建议；
+// 冲突中心「可能重复的笔记」一节（同步 v2，设计 §5.4）：两台设备各自（并发）制的同类型 + 同词形 + 同读音的两条
+// 笔记出现合并建议（同一台设备上先后建的不算，BUG-6135）；
 // 点「合并」后只剩保留的那条（被吸收那条删除、复习历史并进保留卡），点「不是重复」后建议消失、两条都保留。
 // MD3 与 Apple 两套设计系统各 pump 一次；数据库读写一律放 tester.runAsync。
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -6,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_conflicts_page.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -20,6 +21,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/pump_real_until.dart';
 
 Future<T> _io<T>(WidgetTester tester, Future<T> Function() body) async =>
     (await tester.runAsync(body)) as T;
@@ -38,17 +40,14 @@ Future<void> _pumpUntilTrue(
   Future<bool> Function() done, {
   String reason = '',
 }) async {
-  for (int i = 0; i < 200; i++) {
-    if (await _io(tester, done)) {
-      await _settle(tester, rounds: 4);
-      return;
-    }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-  fail('timed out waiting: $reason');
+  await pumpRealUntilAsync(
+    tester,
+    () => _io(tester, done),
+    what: reason.isEmpty ? 'srs 条件' : reason,
+    realStep: const Duration(milliseconds: 20),
+    pumpStep: const Duration(milliseconds: 50),
+  );
+  await _settle(tester, rounds: 4);
 }
 
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) => _pumpUntilTrue(
@@ -117,9 +116,13 @@ void main() {
           tester,
           () async {
             final String keep = await _addNote(store, '雪', 'ゆき');
-            final String other = await _addNote(store, '雪', 'ゆき');
             // 不同读音不算重复。
             await _addNote(store, '雪', 'せつ');
+            // 另一台设备离线也制了「雪（ゆき）」：同步后才是合并建议针对的重复。
+            final String other = await srsOnPeerDevice(
+              store,
+              (SrsDbStore peer) => _addNote(peer, '雪', 'ゆき'),
+            );
             final String keepCard = (await store.cardsOfNote(keep)).first.id;
             final String otherCard = (await store.cardsOfNote(other)).first.id;
             // 复习多的那条排最前、默认保留。
@@ -177,7 +180,7 @@ void main() {
 
         final Map<String, SrsNoteView?> notes = await _io(
           tester,
-          () => store.notes(<String>[keep, other]),
+          () => store.notesForTesting(<String>[keep, other]),
         );
         expect(notes[keep]!.deletedAt, isNull, reason: '保留的那条还在');
         if (merge) {
@@ -219,9 +222,14 @@ void main() {
           String otherB,
         ) = await _io(tester, () async {
           final String keepA = await _addNote(store, '雪', 'ゆき');
-          final String otherA = await _addNote(store, '雪', 'ゆき');
           final String keepB = await _addNote(store, '赤', 'あか');
-          final String otherB = await _addNote(store, '赤', 'あか');
+          final (String otherA, String otherB) = await srsOnPeerDevice(
+            store,
+            (SrsDbStore peer) async => (
+              await _addNote(peer, '雪', 'ゆき'),
+              await _addNote(peer, '赤', 'あか'),
+            ),
+          );
           // 复习多的那条排最前、批量合并时保留它。
           for (final String n in <String>[keepA, keepB]) {
             await store.answer((await store.cardsOfNote(n)).first.id, 3);
@@ -264,7 +272,7 @@ void main() {
 
         final Map<String, SrsNoteView?> notes = await _io(
           tester,
-          () => store.notes(<String>[keepA, otherA, keepB, otherB]),
+          () => store.notesForTesting(<String>[keepA, otherA, keepB, otherB]),
         );
         for (final String keep in <String>[keepA, keepB]) {
           expect(notes[keep]!.deletedAt, isNull, reason: '复习多的那条保留');

@@ -1,11 +1,11 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
 import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 读 Anki 备份（`.colpkg` / `.apkg`）里每条笔记的**第一个字段**。
 ///
@@ -28,7 +28,7 @@ Future<Set<String>> readAnkiBackupFirstFields({
   required String backupPath,
   required String workDir,
 }) {
-  return Isolate.run(
+  return runIsolateWithRoots(
     () =>
         readAnkiBackupFirstFieldsSync(backupPath: backupPath, workDir: workDir),
   );

@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/audiobook_duration_probe.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_audiobook_export.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
@@ -630,17 +632,14 @@ void main() {
           '  Duration: 00:01:02.35, start: 0.000000, bitrate: 98 kb/s\n'
           '  Stream #0:0[0x1](und): Audio: aac (LC) (mp4a / 0x6134706D), '
           '44100 Hz, mono, fltp, 96 kb/s (default)\n';
-      final ({
-        int? durationMs,
-        String? codec,
-        int? sampleRate,
-        String? channels,
-      })
-      info = parseFfmpegInputInfo(out);
+      final ({int? durationMs, AudiobookAudioStreamParams? audio}) info =
+          parseFfmpegInputInfo(out);
       expect(info.durationMs, 62350);
-      expect(info.codec, 'aac');
-      expect(info.sampleRate, 44100);
-      expect(info.channels, 'mono');
+      expect(info.audio?.codec, 'aac');
+      expect(info.audio?.qualifier, 'LC');
+      expect(info.audio?.sampleRate, 44100);
+      expect(info.audio?.channelLayout, 'mono');
+      expect(info.audio?.sampleFormat, 'fltp');
       expect(parseFfmpegInputInfo('nothing').durationMs, isNull);
     });
 
@@ -1088,13 +1087,24 @@ void main() {
       // 补回未配音句与制作台试听都要按同一个键读写缓存：补回写进去的音频要被随后的
       // 制作任务命中，试听要播成品里那一句。
       for (final String path in <String>[
-        'lib/src/media/audiobook/tts/studio/tts_render_runner.dart',
+        // 制作流程与制作台的「各章是否最新」都经这里算键。
+        'lib/src/media/audiobook/tts/studio/tts_render_keying.dart',
         'lib/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart',
         'lib/src/media/audiobook/tts/studio/tts_studio_page.dart',
       ]) {
         final String src = File(path).readAsStringSync();
         expect(src, contains('ttsSentenceCacheKey('), reason: path);
         expect(src, contains('ttsSentenceDirection('), reason: path);
+      }
+      for (final String path in <String>[
+        'lib/src/media/audiobook/tts/studio/tts_render_runner.dart',
+        'lib/src/media/audiobook/tts/studio/tts_studio_chapter_audio.dart',
+      ]) {
+        expect(
+          File(path).readAsStringSync(),
+          contains('TtsRenderKeying.open('),
+          reason: path,
+        );
       }
     });
 

@@ -230,19 +230,3 @@ RemoteContinueEntry? pickRemoteContinueEntry(
 /// 毫秒 → `m:ss` / `h:mm:ss`（视频「已看至」外显）。委托 [FushiTimeFormat.clock]。
 String formatVideoPosition(int positionMs) =>
     FushiTimeFormat.clock(Duration(milliseconds: positionMs));
-
-/// `VideoWatchStatistics` 行投影（键 + lastModified 毫秒）→ 每键最近观看时间
-/// 映射。键 = bookUid（v39 新行）或 title（迁移遗留 NULL-uid 行的回退键），
-/// 页面各建一张再按 uid 优先合并。
-Map<String, DateTime> latestWatchAtByKey(
-  Iterable<(String, int)> keyAndLastModifiedMs,
-) {
-  final Map<String, DateTime> out = <String, DateTime>{};
-  for (final (String key, int ms) in keyAndLastModifiedMs) {
-    if (ms <= 0) continue;
-    final DateTime at = DateTime.fromMillisecondsSinceEpoch(ms);
-    final DateTime? prev = out[key];
-    if (prev == null || at.isAfter(prev)) out[key] = at;
-  }
-  return out;
-}

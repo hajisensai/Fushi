@@ -486,30 +486,37 @@ void main() {
     // （单测里的 _sup() 由完整 ffmpeg 封装，mkv 把起点归零：1s/1.5s/3s → 0/0.5/2s）。
     final UnifiedFfmpegForTests? unified =
         resolveBundledUnifiedFfmpegForTests();
-    test('随包统一 FFmpeg 能把 mkv 里的 PGS 轨抽成 .sup', () async {
-      final String out = p.join(dir.path, 'track.sup');
-      final List<String> failures = <String>[];
-      final bool ok = await extractGraphicSubtitleTrackToSup(
-        videoPath: 'test/fixtures/video/pgs_one_cue.mkv',
-        streamIndex: 0,
-        supPath: out,
-        onFailure: failures.add,
-        backend: _BinaryFfmpegBackend(unified!.ffmpeg, unified.ffprobe),
-      );
-      expect(ok, isTrue, reason: failures.join('\n'));
-      final List<PgsCue> cues = PgsSubtitleParser.parse(
-        File(out).readAsBytesSync(),
-      );
-      expect(cues, hasLength(1));
-      expect(cues.single.startMs, 0);
-      expect(cues.single.endMs, 2000);
-      expect(cues.single.bounds, (
-        left: 100,
-        top: 200,
-        right: 104,
-        bottom: 202,
-      ));
-    }, skip: unified != null ? false : '找不到随包统一 FFmpeg（ffmpeg + ffprobe）');
+    test(
+      '随包统一 FFmpeg 能把 mkv 里的 PGS 轨抽成 .sup',
+      () async {
+        final String out = p.join(dir.path, 'track.sup');
+        final List<String> failures = <String>[];
+        final bool ok = await extractGraphicSubtitleTrackToSup(
+          videoPath: 'test/fixtures/video/pgs_one_cue.mkv',
+          streamIndex: 0,
+          supPath: out,
+          onFailure: failures.add,
+          backend: _BinaryFfmpegBackend(unified!.ffmpeg, unified.ffprobe),
+        );
+        expect(ok, isTrue, reason: failures.join('\n'));
+        final List<PgsCue> cues = PgsSubtitleParser.parse(
+          File(out).readAsBytesSync(),
+        );
+        expect(cues, hasLength(1));
+        expect(cues.single.startMs, 0);
+        expect(cues.single.endMs, 2000);
+        expect(cues.single.bounds, (
+          left: 100,
+          top: 200,
+          right: 104,
+          bottom: 202,
+        ));
+      },
+      // 随包统一 FFmpeg 只有 Windows / macOS 有：写成 testOn 派发层才把文件排到这两处
+      // （dist_platform_gate_guard_test）；skip 只管本机没解出来的情形。
+      testOn: 'windows || mac-os',
+      skip: unified != null ? false : '找不到随包统一 FFmpeg（ffmpeg + ffprobe）',
+    );
   });
 
   group('buildGraphicSubtitleSrt', () {

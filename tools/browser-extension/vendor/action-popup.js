@@ -58,10 +58,15 @@ function fushiQueueItemContext(q) {
   return sent.length > 60 ? sent.slice(0, 60) + '…' : sent;
 }
 
+// 开关的缺省值只在 settings-manifest.js（与设置页同一份；页面先于本文件装入，Node 测试经
+// require 取），本文件读开关一律经它的 toggle，不写字面回落（架构重构 M3）。
+const FUSHI_AP_SETTINGS_MANIFEST = globalThis.FUSHI_SETTINGS_MANIFEST ||
+  (typeof require === 'function' ? require('../settings-manifest.js') : null);
+
 // 兼容既有 netflixSubtitlePanel 设置的严格读值函数。原生侧边栏入口会把它设为 true；
 // options.js 与字幕控制器继续用同一判据，避免历史字符串值误启用网页内能力。
 function fushiReadPanelEnabled(stored) {
-  return !!(stored && stored.netflixSubtitlePanel === true);
+  return FUSHI_AP_SETTINGS_MANIFEST.toggle(stored, 'netflixSubtitlePanel');
 }
 
 // TODO-1881：队列项能跳回的视频页 URL（Netflix 生成必须在 netflix.com 页面、YouTube 生成要有
@@ -159,12 +164,13 @@ function fushiUpdateNotice(stale) {
 // 「Fushi 字幕」开关的显示状态（纯函数，供 node 测试）。读 chrome.storage.local 的
 // subtitleOverlayEnabled——subtitle-panel.js 自绘覆盖层的总开关（外挂轨 / 替代原生 / 全轨覆盖层
 // 都经它出画），与 options 页「在视频上显示外挂字幕」同一个键。判据与
-// subtitle-panel.js applySubtitlePreferences 同型：只有显式 false 才算关，缺省 = 开。
+// subtitle-panel.js applySubtitlePreferences 同一判据（settings-manifest.js 的 toggle）：显式布尔优先，缺省取描述表。
 // BUG-3145：「开」还必须字幕能力总门 netflixSubtitlePanel 已开（fushiReadPanelEnabled）——
 // 总门关着时 subtitle-panel.js 整体 teardown，覆盖层一个字都不画；开关却显示「开」，用户导入
 // 字幕后什么都看不到，只能把开关拨关再拨开（那一下 fushiOverlayToggleWrite 顺带写开总门）。
 function fushiOverlayToggleState(stored) {
-  const on = !(stored && stored.subtitleOverlayEnabled === false) && fushiReadPanelEnabled(stored);
+  const on = FUSHI_AP_SETTINGS_MANIFEST.toggle(stored, 'subtitleOverlayEnabled') &&
+    fushiReadPanelEnabled(stored);
   return {
     on,
     state: fushiApT(on ? 'ap_toggle_on' : 'ap_toggle_off'),
@@ -182,14 +188,12 @@ function fushiOverlayToggleWrite(currentlyOn) {
 }
 
 // 工具栏菜单的其余快捷开关（只放最高频的几个；其余设置一律进设置页）：直接读写设置页同一把
-// 存储键，缺省值与 options.js settingDefaults 逐项一致（守卫 action-popup.test.js 交叉比对）。
-const FUSHI_AP_QUICK_DEFAULTS = Object.freeze({ subtitleHidden: false, shiftHoverLookup: true });
+// 存储键。
+const FUSHI_AP_QUICK_KEYS = Object.freeze(['subtitleHidden', 'shiftHoverLookup']);
 
 // 某个快捷开关当前是否开（纯函数）：只认显式布尔，缺省回落到设置页同一个默认值。
 function fushiQuickToggleOn(key, stored) {
-  const v = stored ? stored[key] : undefined;
-  if (typeof v === 'boolean') return v;
-  return FUSHI_AP_QUICK_DEFAULTS[key] === true;
+  return FUSHI_AP_SETTINGS_MANIFEST.toggle(stored, key);
 }
 
 // 词典字号步进（纯函数）：current = 存储里的覆盖（null/缺省 = 跟随 Fushi），delta = ±1。
@@ -209,7 +213,7 @@ if (typeof module !== 'undefined' && module.exports) {
     fushiFilterQueue, fushiSplitQueue, fushiQueueItemLabel, fushiQueueItemContext, fushiReadPanelEnabled,
     fushiQueueItemUrl, fushiTabSite, fushiGenButtonState, fushiUpdateNotice,
     fushiOverlayToggleState, fushiOverlayToggleWrite, fushiQuickToggleOn,
-    FUSHI_AP_QUICK_DEFAULTS, fushiFontSizeStep,
+    FUSHI_AP_QUICK_KEYS, fushiFontSizeStep,
   };
 }
 
@@ -229,19 +233,34 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   // BUG-1036：popup 生命周期很短，每次打开都要新探测；否则会把上次瞬时离线缓存继续显示成
   // “Fushi API 未开启”，直到用户进完整设置手动重检。
   // TODO-1881：探测抽成函数——连接状态行本身可点，点击即强制重检（原来重试只能进 options 页）。
+  // 探测结果存成状态、文案每次现算：语言包取到后要按新语言重画（见文末 fushiI18n.onChange）。
+  // 连接行三处文案（标题 / 说明 / title）只归这里写，HTML 上**不挂 data-i18n**：脚本在页面末尾、
+  // 文档还在 loading，applyToDocument 要到 DOMContentLoaded 才执行并订阅语言切换，比这里晚——
+  // 挂着 data-i18n 就会在探测回来之后把标题重写回「正在检测」（BUG-5906）。
+  let connection = null; // null = 探测中
+  function renderConnection() {
+    if (!connection) {
+      if (connEl) connEl.dataset.tone = 'loading';
+      if (connTitleEl) connTitleEl.textContent = fushiApT('ap_connection_checking');
+      if (connDetailEl) connDetailEl.textContent = fushiApT('ap_connection_detail');
+      if (connEl) connEl.title = fushiApT('ap_connection_recheck_title');
+      return;
+    }
+    const c = connection;
+    const copy = self.FUSHI_CONNECTION.copy(c.state, c.port, c.manual, c.reason);
+    if (connEl) connEl.dataset.tone = copy.tone;
+    if (connTitleEl) connTitleEl.textContent = copy.title;
+    if (connDetailEl) connDetailEl.textContent = copy.detail;
+    if (connEl) connEl.title = copy.detail + fushiApT('ap_connection_recheck_suffix');
+  }
   function refreshConnection() {
-    if (connEl) connEl.dataset.tone = 'loading';
-    if (connTitleEl) connTitleEl.textContent = fushiApT('ap_connection_checking');
-    if (connDetailEl) connDetailEl.textContent = fushiApT('ap_connection_detail');
+    connection = null;
+    renderConnection();
     try {
       chrome.runtime.sendMessage({ type: 'connectionStatus', force: true }, (resp) => {
         try { if (chrome.runtime.lastError) return; } catch (_) { return; }
-        const c = resp && resp.connection ? resp.connection : { state: 'offline', port: 19633 };
-        const copy = self.FUSHI_CONNECTION.copy(c.state, c.port, c.manual, c.reason);
-        if (connEl) connEl.dataset.tone = copy.tone;
-        if (connTitleEl) connTitleEl.textContent = copy.title;
-        if (connDetailEl) connDetailEl.textContent = copy.detail;
-        if (connEl) connEl.title = copy.detail + fushiApT('ap_connection_recheck_suffix');
+        connection = resp && resp.connection ? resp.connection : { state: 'offline', port: 19633 };
+        renderConnection();
       });
     } catch (_) {}
   }
@@ -254,7 +273,9 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   const updateEl = document.getElementById('hp-update');
   const updateTitleEl = document.getElementById('hp-update-title');
   const updateDetailEl = document.getElementById('hp-update-detail');
+  let updateStale = null;
   function renderUpdateNotice(stale) {
+    updateStale = stale;
     if (!updateEl) return;
     const notice = fushiUpdateNotice(stale);
     updateEl.hidden = !notice;
@@ -297,11 +318,19 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
     }
     profileSelectEl.value = view.value;
   }
+  let profileNotice = null;
   function renderProfileNotice(notice) {
+    profileNotice = notice;
     if (!profileApi || !profileNoticeEl) return;
     const text = profileApi.fushiProfileNoticeText(notice);
     profileNoticeEl.hidden = !text;
     if (profileNoticeTextEl) profileNoticeTextEl.textContent = text;
+  }
+  let profilesLoaded = false;
+  function renderProfileStatus() {
+    if (!profileStatusEl || !profilesLoaded) return;
+    profileStatusEl.hidden = !!profileList;
+    profileStatusEl.textContent = profileList ? '' : fushiApT('ap_profile_unavailable');
   }
   function loadProfiles() {
     if (!profileApi || !profileSelectEl) return;
@@ -312,10 +341,8 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
         profileList = resp && resp.ok
           ? { profiles: resp.profiles || [], activeProfileId: resp.activeProfileId }
           : null;
-        if (profileStatusEl) {
-          profileStatusEl.hidden = !!profileList;
-          profileStatusEl.textContent = profileList ? '' : fushiApT('ap_profile_unavailable');
-        }
+        profilesLoaded = true;
+        renderProfileStatus();
         renderProfileSelect();
       });
     } catch (_) {}
@@ -699,7 +726,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   function renderQuick(stored) {
     for (const el of quickEls) {
       const key = el.dataset.key;
-      if (!(key in FUSHI_AP_QUICK_DEFAULTS)) continue;
+      if (!FUSHI_AP_QUICK_KEYS.includes(key)) continue;
       if (stored && !(key in stored) && key in quickState) continue;
       const on = fushiQuickToggleOn(key, stored);
       quickState[key] = on;
@@ -709,12 +736,12 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   }
   if (quickEls.length) {
     try {
-      chrome.storage.local.get(Object.keys(FUSHI_AP_QUICK_DEFAULTS), (r) => renderQuick(r || {}));
+      chrome.storage.local.get([...FUSHI_AP_QUICK_KEYS], (r) => renderQuick(r || {}));
     } catch (_) { renderQuick({}); }
     for (const el of quickEls) {
       el.addEventListener('click', () => {
         const key = el.dataset.key;
-        if (!(key in FUSHI_AP_QUICK_DEFAULTS)) return;
+        if (!FUSHI_AP_QUICK_KEYS.includes(key)) return;
         const patch = { [key]: !quickState[key] };
         renderQuick(patch);
         try { chrome.storage.local.set(patch); } catch (_) {}
@@ -724,7 +751,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
         const patch = {};
-        for (const key of Object.keys(FUSHI_AP_QUICK_DEFAULTS)) {
+        for (const key of FUSHI_AP_QUICK_KEYS) {
           if (changes[key]) patch[key] = changes[key].newValue;
         }
         if (Object.keys(patch).length) renderQuick(patch);
@@ -760,5 +787,26 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
       genTabKnown = true;
       readQueue().then((q) => refreshGenButton(q));
     });
+  } catch (_) {}
+
+  // 语言包是异步取的（i18n.js loadLocale fetch locales/<tag>.json），面板打开时上面这些动态文案
+  // 多半已按内置英文画完：此前取到中文后只有 data-i18n 的静态节点被 applyToDocument 重写，
+  // 脚本画的队列标题 / 配置下拉 / 字号「跟随」停在英文（「Cards to generate」「Follow Fushi」）；
+  // 连接行的标题又带着 data-i18n，探测先回来时会被重写回「正在检测 Fushi…」并一直停在那里。
+  // 语言一变就把脚本画的部分按当前状态全部重画。这些节点都不挂 data-i18n，与 applyToDocument
+  // 谁先谁后无关。
+  try {
+    if (self.fushiI18n && typeof self.fushiI18n.onChange === 'function') {
+      self.fushiI18n.onChange(() => {
+        renderConnection();
+        renderUpdateNotice(updateStale);
+        renderOverlayToggle(overlayStored);
+        renderProfileStatus();
+        renderProfileSelect();
+        renderProfileNotice(profileNotice);
+        renderFont(fontPx);
+        readQueue().then(render);
+      });
+    }
   } catch (_) {}
 }

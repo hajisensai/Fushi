@@ -5,9 +5,10 @@ import 'package:fushi_engine/srs/srs_stats.dart';
 import 'package:fushi_engine/srs/srs_stats_loader.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
+
 import 'support/srs_stats_rows.dart';
 import 'support/srs_test_storage.dart';
-import 'package:fushi_engine/srs/srs_storage.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000000aa';
 const int kDayMs = 86400000;

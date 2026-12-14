@@ -1,3 +1,5 @@
+import 'package:fushi_core/fushi_core.dart' show ContractError;
+
 import '../audiobook/audiobook_model.dart';
 import 'epub_srt_matcher.dart';
 
@@ -79,7 +81,7 @@ class SubtitleRematchCodec {
     bool clearUnmatched = true,
   }) {
     if (cues.length != result.matches.length) {
-      throw ArgumentError(
+      throw ContractError(
         'cues.length (${cues.length}) != matches.length '
         '(${result.matches.length})',
       );

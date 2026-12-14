@@ -1,14 +1,13 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/main.dart' as app;
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -16,6 +15,7 @@ import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'test_helpers.dart';
@@ -107,7 +107,7 @@ void main() {
 
         // 开书**之前**切到 VN view-mode：view_mode 是单一 app 级偏好，per-book
         // ReaderSettings 首载时读它来选 shell（webview.part.dart 的 s.isVnMode）。
-        await ReaderFushiSource.instance.setReaderViewMode('vn');
+        await ReaderFushiSource.instance.setReaderViewMode(ReaderViewMode.vn);
         await tester.pump(const Duration(milliseconds: 500));
         expect(
           ReaderFushiSource.instance.readerViewMode,
@@ -270,7 +270,9 @@ void main() {
         await tester.pumpAndSettle();
 
         // 还原 view-mode，别把 VN 留给后续测试 / 本机偏好。
-        await ReaderFushiSource.instance.setReaderViewMode('paginated');
+        await ReaderFushiSource.instance.setReaderViewMode(
+          ReaderViewMode.paginated,
+        );
         await tester.pump(const Duration(milliseconds: 300));
 
         assertStrictErrors(errors);

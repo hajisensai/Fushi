@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_preview_bg"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="6dp">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="23" android:textSize="30sp" android:textColor="@android:color/system_neutral1_900" android:textStyle="bold" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:background="@drawable/widget_preview_chip"
+        android:paddingHorizontal="8dp" android:paddingVertical="2dp"
+        android:text="12m" android:textSize="11sp" android:textStyle="bold"
+        android:textColor="@android:color/system_accent1_0" />
+</LinearLayout>

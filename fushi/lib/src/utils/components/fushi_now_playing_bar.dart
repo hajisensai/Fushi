@@ -36,6 +36,7 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
@@ -633,7 +634,8 @@ class _CoverRing extends StatefulWidget {
   State<_CoverRing> createState() => _CoverRingState();
 }
 
-class _CoverRingState extends State<_CoverRing> {
+class _CoverRingState extends State<_CoverRing>
+    with StateResourceScope<_CoverRing> {
   Timer? _ticker;
   bool _tickerModeEnabled = true;
 
@@ -650,19 +652,16 @@ class _CoverRingState extends State<_CoverRing> {
     _sync();
   }
 
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    super.dispose();
-  }
-
   void _sync() {
     final bool run =
         widget.bar.isPlaying && widget.bar.clock != null && _tickerModeEnabled;
     if (run && _ticker == null) {
-      _ticker = Timer.periodic(kFushiNowPlayingProgressTick, (_) {
-        if (mounted) setState(() {});
-      });
+      _ticker = ownTimer(
+        Timer.periodic(kFushiNowPlayingProgressTick, (_) {
+          if (mounted) setState(() {});
+        }),
+        slot: #ticker,
+      );
     } else if (!run) {
       _ticker?.cancel();
       _ticker = null;
@@ -1048,4 +1047,49 @@ class _CollapsePeekState extends State<_CollapsePeek> {
     (_hostCollapsed ?? false) && !_peeking,
     () => setState(() => _peeking = true),
   );
+}
+
+/// 迷你播放条 [FushiNowPlayingBar.actions] 里的一枚动作钮，两套设计系统：
+///
+/// - Apple：裸字形钮（[FushiAppleGlyphButton]，迷你条字形尺寸
+///   [kFushiNowPlayingAppleGlyphExtent]），开关开着时实心 + label 色、关着
+///   secondaryLabel；[secondary] 为 false 时恒用 label 色；
+/// - M3E：[FushiIconButtonControl]，开关开着时选中态 + 实心字形。
+///
+/// [selected] 为 null 表示不是开关。
+class FushiNowPlayingAction extends StatelessWidget {
+  const FushiNowPlayingAction({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.selected,
+    this.secondary = true,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+  final bool? selected;
+  final bool secondary;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isGlassDesign(context)) {
+      return FushiAppleGlyphButton(
+        icon: icon,
+        tooltip: tooltip,
+        selected: selected,
+        secondary: secondary,
+        extent: kFushiNowPlayingAppleGlyphExtent,
+        onPressed: onPressed,
+      );
+    }
+    return FushiIconButtonControl(
+      isSelected: selected,
+      icon: FushiIcon(selected ?? false ? FushiIcons.filled(icon) : icon),
+      tooltip: tooltip,
+      onPressed: onPressed,
+    );
+  }
 }

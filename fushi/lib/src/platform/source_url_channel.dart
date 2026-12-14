@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import 'package:fushi/src/platform/incoming_fushi_link.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// macOS source links from Launch Services, including links queued during launch.
 ///
@@ -15,9 +16,7 @@ import 'package:fushi/src/platform/incoming_fushi_link.dart';
 class SourceUrlChannel {
   const SourceUrlChannel._();
 
-  static const EventChannel _events = EventChannel(
-    'app.fushi.reader/source_urls/stream',
-  );
+  static const EventChannel _events = FushiChannels.sourceUrls;
 
   static final Stream<String> _urls = _events
       .receiveBroadcastStream()

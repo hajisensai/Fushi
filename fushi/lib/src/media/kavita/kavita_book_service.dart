@@ -38,8 +38,13 @@ import 'package:drift/drift.dart'
         JoinedSelectStatement,
         ResultSetImplementation,
         StringExpressionOperators,
-        TypedResult,
-        Value;
+        TypedResult;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        LocalProgressWrite,
+        ReaderCharAnchor,
+        ReaderProgressOutcome,
+        ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart'
     show DuplicatePolicy;
@@ -49,6 +54,7 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/kavita/kavita_book_binding.dart';
+import 'package:fushi/src/media/kavita/kavita_book_binding_store.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart';
 import 'package:fushi/src/media/kavita/kavita_progress_sync.dart';
@@ -174,9 +180,15 @@ class KavitaBookService {
        _apiFor = apiFor,
        _cacheLimit = cacheLimit,
        _pushTimeout = pushTimeout,
-       _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
+       _nowMs = nowMs ?? _wallClockMs,
+       bindings = KavitaBookBindingStore(db: db, nowMs: nowMs ?? _wallClockMs);
+
+  static int _wallClockMs() => DateTime.now().millisecondsSinceEpoch;
 
   final FushiDatabase _db;
+
+  /// 书上的 Kavita 绑定读写（读绑定、记同步戳、固定 / 记使用的读-改-写）。
+  final KavitaBookBindingStore bindings;
 
   /// 下载临时目录；只有 [openOrImport] 需要（绑定读写不需要）。
   final Directory? _tempRoot;
@@ -223,7 +235,7 @@ class KavitaBookService {
       (String bookKey) async => (await ReaderFushiSource.instance.deleteBook(
         db: db,
         bookKey: bookKey,
-        appModel: app,
+        thumbnailsDirectory: app.thumbnailsDirectory,
         compactDatabase: false,
       )).deleted;
 
@@ -267,12 +279,6 @@ class KavitaBookService {
       }
     }
     return out;
-  }
-
-  /// 读某本书的绑定；不是 Kavita 书返回 null。
-  Future<KavitaBookBinding?> bindingFor(String bookKey) async {
-    final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    return KavitaBookBinding.tryParse(row?.sourceMetadata);
   }
 
   /// 打开（必要时下载并导入）一章 EPUB，返回 bookKey。新导入的是缓存副本；
@@ -329,7 +335,7 @@ class KavitaBookService {
         lastOpenedAt: _nowMs(),
       );
       await _serialized(() async {
-        await _writeBinding(bookKey, binding);
+        await bindings.write(bookKey, binding);
         _evictionEpoch++;
       });
       return bookKey;
@@ -351,35 +357,12 @@ class KavitaBookService {
       _serialized(() => _setCachedOnlyUnlocked(bookKey, true));
 
   Future<bool> _setCachedOnlyUnlocked(String bookKey, bool cachedOnly) async {
-    final bool changed = await _updateBinding(
+    final bool changed = await bindings.update(
       bookKey,
       (KavitaBookBinding b) => b.copyWith(cachedOnly: cachedOnly),
     );
     if (changed) _evictionEpoch++;
     return changed;
-  }
-
-  /// 记一次进度交换（推 / 拉）后的绑定戳。
-  ///
-  /// [page] 是这次交换后两侧一致的页号（推出去的页 / 采用的服务器页 / 拉取时两侧
-  /// 相同的页），推与拉都记；拉取后两侧仍不一致时传 null，保留旧基线。
-  Future<void> recordSync(
-    String bookKey, {
-    bool pushed = false,
-    bool pulled = false,
-    int? page,
-    String? bookScrollId,
-  }) async {
-    final int now = _nowMs();
-    await _updateBinding(
-      bookKey,
-      (KavitaBookBinding b) => b.copyWith(
-        lastPushedAt: pushed ? now : null,
-        lastPulledAt: pulled ? now : null,
-        lastPushedPage: page,
-        bookScrollId: bookScrollId,
-      ),
-    );
   }
 
   /// 后台对账（首页 / 书架）采用服务器进度：[remote] 是锁外刚拉到的服务器进度，
@@ -388,14 +371,11 @@ class KavitaBookService {
   /// 决策与写入都在 [_serialized] 里、基于**锁内重读**的绑定与本地位置：拉取期间
   /// 本地可能已被阅读器 / 互联对端 / 标记操作改写，用候选阶段的快照做决定会把那些
   /// 更新盖掉。阅读器正开着这本书（[KavitaOpenBooks.isOpen]）时整本跳过——位置归
-  /// 阅读器自己的同步会话管。阅读器存进度、互联落地不走这把锁，所以写入用
-  /// [FushiDatabase.upsertReaderPositionIfUnchanged]：「决策时读到的那一行」在写入
-  /// 时必须仍是现行值，否则放弃（下个窗口重判）。
+  /// 阅读器自己的同步会话管。阅读器存进度、互联落地不走这把锁，所以写入是进度仓的
+  /// 比较后写入（[kavitaServerProgressWrite]）：「决策时读到的那一行」在写入时必须仍是
+  /// 现行值，否则放弃（下个窗口重判）。
   ///
-  /// 时间戳用服务器的 `lastModifiedUtc`（那次进度真实发生的时刻），不是本机现在：
-  /// 用「现在」会把这本书顶到「最近阅读」最前，并在互联同步（按 updatedAt 后写者赢）
-  /// 里压过另一台设备在这之后真实读过的进度。服务器时刻不晚于本地行时取本地行 +1
-  /// ——只让新行严格新于旧行，排序位置不动。返回是否写入。
+  /// 时间戳规则见 [kavitaServerProgressWrite]。返回是否写入。
   Future<bool> adoptServerProgress({
     required String bookKey,
     required KavitaProgress remote,
@@ -420,22 +400,16 @@ class KavitaBookService {
     }
     final int lastSection = row.chapterCount > 0 ? row.chapterCount - 1 : 0;
     final int page = remote.pageNum.clamp(0, lastSection);
-    final int serverMs = serverAt.millisecondsSinceEpoch;
-    final int stamp = local == null || serverMs > local.updatedAt
-        ? serverMs
-        : local.updatedAt + 1;
-    final bool written = await _db.upsertReaderPositionIfUnchanged(
-      ReaderPositionsCompanion(
-        bookUid: Value<String>(row.uid),
-        sectionIndex: Value<int>(page),
-        normCharOffset: const Value<int>(0),
-        charOffset: const Value<int>(-1),
-        updatedAt: Value<int>(stamp),
+    final ReaderProgressOutcome outcome = await ReaderProgressStore(_db).commit(
+      kavitaServerProgressWrite(
+        bookUid: row.uid,
+        page: page,
+        serverAt: serverAt,
+        decidedAgainst: local,
       ),
-      expectedUpdatedAt: local?.updatedAt ?? 0,
     );
-    if (!written) return false;
-    await recordSync(bookKey, pulled: true, page: page);
+    if (!outcome.written) return false;
+    await bindings.recordSync(bookKey, pulled: true, page: page);
     return true;
   });
 
@@ -460,25 +434,19 @@ class KavitaBookService {
     if (row == null) return;
     final int page = read ? (totalPages > 0 ? totalPages - 1 : 0) : 0;
     if (row.uid.isNotEmpty) {
-      final ReaderPositionRow? existing = await _db.getReaderPosition(row.uid);
       // 标未读且本来没位置 = 已经是未读，不凭空造一行。
-      if (existing != null || read) {
-        final int now = _nowMs();
-        final int stamp = existing != null && existing.updatedAt >= now
-            ? existing.updatedAt + 1
-            : now;
-        await _db.upsertReaderPosition(
-          ReaderPositionsCompanion(
-            bookUid: Value<String>(row.uid),
-            sectionIndex: Value<int>(page),
-            normCharOffset: const Value<int>(0),
-            charOffset: const Value<int>(-1),
-            updatedAt: Value<int>(stamp),
-          ),
-        );
-      }
+      await ReaderProgressStore(_db).commit(
+        LocalProgressWrite(
+          bookUid: row.uid,
+          sectionIndex: page,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.none,
+          onlyIfPresent: !read,
+          atMs: _nowMs(),
+        ),
+      );
     }
-    await recordSync(bookKey, pulled: true, page: page);
+    await bindings.recordSync(bookKey, pulled: true, page: page);
   });
 
   /// 可被清理的缓存副本（未固定、且没有用户数据）的 bookKey 列表。设置页「清理缓存」
@@ -588,7 +556,7 @@ class KavitaBookService {
       case _GuardedRemoval.keptUnsynced:
       case _GuardedRemoval.changed:
         await _serialized(() async {
-          final KavitaBookBinding? now = await bindingFor(bookKey);
+          final KavitaBookBinding? now = await bindings.bindingFor(bookKey);
           if (now != null && !now.cachedOnly) {
             await _setCachedOnlyUnlocked(bookKey, true);
           }
@@ -715,17 +683,8 @@ class KavitaBookService {
     ];
   }
 
-  Future<Map<String, ReaderPositionRow>> _positionsOf(List<String> uids) async {
-    final Map<String, ReaderPositionRow> out = <String, ReaderPositionRow>{};
-    for (final List<String> chunk in _chunks(uids)) {
-      for (final ReaderPositionRow p in await (_db.select(
-        _db.readerPositions,
-      )..where((t) => t.bookUid.isIn(chunk))).get()) {
-        out[p.bookUid] = p;
-      }
-    }
-    return out;
-  }
+  Future<Map<String, ReaderPositionRow>> _positionsOf(List<String> uids) =>
+      _db.getReaderPositionsFor(uids);
 
   /// 这本书是否带着删书原语（`deleteEpubBook` + override 清理）会一并删掉、而服务器
   /// 上没有副本的用户数据。判据只在 [_bookKeysWithUserData] 写一次。
@@ -900,7 +859,11 @@ class KavitaBookService {
         onTimeout: () => false,
       );
       if (pushed) {
-        await recordSync(row.bookKey, pushed: true, page: local.sectionIndex);
+        await bindings.recordSync(
+          row.bookKey,
+          pushed: true,
+          page: local.sectionIndex,
+        );
         return true;
       }
       return serverNewer;
@@ -911,29 +874,12 @@ class KavitaBookService {
 
   /// 记一次经 Kavita 页打开（缓存淘汰按它排最近使用）。调用方须已持锁。
   Future<void> _touchUnlocked(String bookKey) async {
-    if (await _updateBinding(
+    if (await bindings.update(
       bookKey,
       (KavitaBookBinding b) => b.copyWith(lastOpenedAt: _nowMs()),
     )) {
       _evictionEpoch++;
     }
-  }
-
-  /// 读-改-写绑定放在一个事务里：进度同步（[recordSync]）与固定 / 记使用并发时，
-  /// 互不覆盖对方刚写的字段（否则 recordSync 可能把刚固定的书写回缓存副本）。
-  Future<bool> _updateBinding(
-    String bookKey,
-    KavitaBookBinding Function(KavitaBookBinding current) change,
-  ) => _db.transaction(() async {
-    final KavitaBookBinding? current = await bindingFor(bookKey);
-    if (current == null) return false;
-    await _writeBinding(bookKey, change(current));
-    return true;
-  });
-
-  Future<void> _writeBinding(String bookKey, KavitaBookBinding binding) async {
-    await (_db.update(_db.epubBooks)..where((t) => t.bookKey.equals(bookKey)))
-        .write(EpubBooksCompanion(sourceMetadata: Value(binding.encode())));
   }
 
   /// 服务器给的文件名可能带路径片段 / 缺失：取 basename，保证 `.epub` 结尾。

@@ -104,11 +104,14 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: '应存在 _topBarTitle() helper',
       );
-      final int titleEnd = src.indexOf('Widget _topBarTitleText(', titleStart);
+      final int titleEnd = src.indexOf(
+        'Widget _appleTopBarTitleText(',
+        titleStart,
+      );
       expect(
         titleEnd,
         greaterThan(titleStart),
-        reason: '_topBarTitle() 方法体应正常闭合在 _topBarTitleText 之前',
+        reason: '_topBarTitle() 方法体应正常闭合在 _appleTopBarTitleText 之前',
       );
       // 只看代码：方法体注释里必然复述 `Flexible(` / `Spacer()` 这些被禁写法的历史，
       // 带着注释扫会把「解释为什么禁用」误判成「还在用」。掩码走共享原语（块注释/行尾
@@ -176,7 +179,7 @@ void main() {
         reason: '标题所在槽应驱动它在顶栏里的位置',
       );
       // 标题截断兜底仍在（窄窗让位后靠 ellipsis 优雅收尾）。
-      final int textStart = src.indexOf('Widget _topBarTitleText(');
+      final int textStart = src.indexOf('Widget _appleTopBarTitleText(');
       expect(textStart, greaterThanOrEqualTo(0));
       final int textEnd = src.indexOf(
         'Widget _buildBottomSlotButton(',

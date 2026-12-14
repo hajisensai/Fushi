@@ -5,9 +5,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_server/src/backup/server_backup_service.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_identity.dart';
@@ -26,6 +28,7 @@ class AdminContext {
     required this.host,
     required this.startedAt,
     this.pruneOverride,
+    this.managedFiles,
     Map<String, String>? environment,
   }) : _config = config,
        _environment = environment;
@@ -43,11 +46,25 @@ class AdminContext {
   /// （启动扫描与 WebUI 触发的）都按它，优先于配置里的 `scan_prune`。
   final bool? pruneOverride;
 
+  /// 本进程的受管文件回收器（`ServerRuntime.managedFiles`）：存储占用的账本区域读它的账本
+  /// （BUG-5818）。null = 没有回收器的上下文（测试），账本区域整树测量。
+  final ManagedFileKeeper? managedFiles;
+
   /// 进程环境变量（`FUSHI_*` 凭据的先后判断用；测试注入）。
   final Map<String, String>? _environment;
   Map<String, String> get environment => _environment ?? Platform.environment;
 
   ServerConfig get config => _config;
+
+  /// 整机备份（手动 / 自动 / 更新前共用一把作业锁，见 server_backup_service.dart）：admin API、
+  /// serve 的计划任务与远程更新前的钩子用的是这同一份。
+  late final ServerBackupService backups = ServerBackupService.forServer(
+    db: db,
+    dataDir: _config.dataDir,
+    configFile: configFile,
+    settings: () => config.backup,
+    srs: () => host.srs,
+  );
 
   /// 改配置 = 改内存 + 写回文件 + 推给正在跑的 host。端口/TLS/绑定这类要重启才
   /// 生效，WebUI 会提示；公网地址 / P2P / 中继由 [HeadlessHost.applyConfig] 即时
@@ -59,7 +76,7 @@ class AdminContext {
     await next.save(configFile);
     _config = next;
     // 界面语言即时生效：之后的日志 / admin API 错误文案按新语言出。
-    serverLanguage = next.language;
+    outputLanguage = next.language;
     await host.applyConfig(next);
   }
 
@@ -97,7 +114,9 @@ class AdminContext {
   /// 识别过的作品，`scan_scrape: false` 时补刮器自己短路；已有批次在跑时本轮不发
   /// 批次，门空了由补刮器兑现。
   void _scrapeAfterScan() {
-    if (!config.libraries.any((LibraryRootConfig l) => l.kind == 'video')) {
+    if (!config.libraries.any(
+      (LibraryRootConfig l) => l.kind == SourceLibraryKind.video,
+    )) {
       return;
     }
     final ServerVideoScrape? scrape = host.videoScrape;

@@ -230,14 +230,10 @@ class RemoteLookupRoutes {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
 
-    final String expression = body['expression']?.toString() ?? '';
-    final String reading = body['reading']?.toString() ?? '';
-    if (expression.trim().isEmpty) return _audioMissResponse();
+    final WordAudioRequest wordAudio = WordAudioRequest.fromJson(body);
+    if (wordAudio.isEmpty) return _audioMissResponse();
 
-    final RemoteAudioLookup? found = await service.lookupAudio(
-      expression: expression,
-      reading: reading,
-    );
+    final RemoteAudioLookup? found = await service.lookupAudio(wordAudio);
     if (found == null) return _audioMissResponse();
 
     final String id = audioTokens.mint(
@@ -256,7 +252,7 @@ class RemoteLookupRoutes {
     });
   }
 
-  /// 单词音频「选择音频源」菜单：`POST /api/lookup/audio/list {expression, reading}`
+  /// 单词音频「选择音频源」菜单：`POST /api/lookup/audio/list`（请求体 = [WordAudioRequest]）
   /// → `{type:'audioSourceList', audioSources:[{name, variant, url}]}`，每项与
   /// [audioLookup] 一样签发免鉴权的短命取字节 URL。service 没实现
   /// [FushiRemoteAudioListService] 时回落成默认源单项（名字留空，弹窗按「默认」显示）。
@@ -269,21 +265,16 @@ class RemoteLookupRoutes {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
 
-    final String expression = body['expression']?.toString() ?? '';
-    final String reading = body['reading']?.toString() ?? '';
+    final WordAudioRequest wordAudio = WordAudioRequest.fromJson(body);
     final List<RemoteAudioChoice> choices;
-    if (expression.trim().isEmpty) {
+    if (wordAudio.isEmpty) {
       choices = const <RemoteAudioChoice>[];
     } else if (service is FushiRemoteAudioListService) {
       choices = await (service as FushiRemoteAudioListService).listAudio(
-        expression: expression,
-        reading: reading,
+        wordAudio,
       );
     } else {
-      final RemoteAudioLookup? found = await service.lookupAudio(
-        expression: expression,
-        reading: reading,
-      );
+      final RemoteAudioLookup? found = await service.lookupAudio(wordAudio);
       choices = found == null
           ? const <RemoteAudioChoice>[]
           : <RemoteAudioChoice>[
@@ -376,13 +367,12 @@ class RemoteLookupRoutes {
 
   /// BUG-2189：制卡时把 `fields.audio` 里本机签发的短命 token 换成自包含 `data:` URI
   /// （见 [resolveRemoteMineWordAudio]）。token 仍活 → 直接取字节；已被 prune（批量
-  /// 队列几十分钟后才生成）→ 按 expression/reading 重走同一条 [lookupAudio]。
+  /// 队列几十分钟后才生成）→ 按同一个 [WordAudioRequest] 重走 [FushiRemoteLookupService.lookupAudio]。
   /// 音频库没这个词 → null，调用方保留原引用让既有 404 诊断浮出。
   Future<String?> resolveMineWordAudio(
-    String tokenId, {
-    required String expression,
-    required String reading,
-  }) async {
+    String tokenId,
+    WordAudioRequest request,
+  ) async {
     final RemoteAudioToken? token = audioTokens.take(tokenId);
     if (token != null) {
       return remoteAudioLookupToDataUri(
@@ -390,11 +380,8 @@ class RemoteLookupRoutes {
       );
     }
     final FushiRemoteLookupService? service = lookup;
-    if (service == null || expression.trim().isEmpty) return null;
-    final RemoteAudioLookup? found = await service.lookupAudio(
-      expression: expression,
-      reading: reading,
-    );
+    if (service == null || request.isEmpty) return null;
+    final RemoteAudioLookup? found = await service.lookupAudio(request);
     return found == null ? null : remoteAudioLookupToDataUri(found);
   }
 

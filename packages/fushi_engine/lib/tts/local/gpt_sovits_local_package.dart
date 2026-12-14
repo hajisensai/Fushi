@@ -24,6 +24,8 @@ import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:path/path.dart' as p;
 
 export 'package:fushi_engine/tts/local/local_service_support.dart'
@@ -133,11 +135,10 @@ GptSovitsPackage? gptSovitsPackageFromFile({
   if (name.toLowerCase().contains('update')) return null;
   final RegExpMatch? m = _packageName.firstMatch(name);
   if (m == null || size <= 0) return null;
-  final String digest = (sha256 ?? '').trim().toLowerCase();
   return GptSovitsPackage(
     name: name,
     sizeBytes: size,
-    sha256: RegExp(r'^[0-9a-f]{64}$').hasMatch(digest) ? digest : null,
+    sha256: normalizeSha256Digest(sha256),
     date: m.group(1)!,
     variant: m.group(2)!.toLowerCase().contains('nvidia50')
         ? GptSovitsPackageVariant.nvidia50
@@ -255,9 +256,8 @@ class GptSovitsInstallLayout {
   static bool _looksLikeRoot(Directory dir) =>
       File(p.join(dir.path, 'runtime', 'python.exe')).existsSync() &&
       File(p.join(dir.path, 'api_v2.py')).existsSync() &&
-      File(
-        p.join(dir.path, 'GPT_SoVITS', 'configs', 'tts_infer.yaml'),
-      ).existsSync();
+      File(p.join(dir.path, 'GPT_SoVITS', 'configs', 'tts_infer.yaml'))
+          .existsSync();
 
   /// [dir] 本身或它的直接子目录里找整合包根（解压出来多一层顶层目录很常见）。
   static GptSovitsInstallLayout? find(String dir) {
@@ -330,11 +330,10 @@ Future<bool> systemTarSupports7z({GptSovitsCommandRunner? run}) async {
 }
 
 /// 发起一次 GET（下载与清单共用）。测试注入。
-typedef GptSovitsHttpOpen =
-    Future<ResumableDownloadResponse> Function(
-      Uri uri,
-      Map<String, String> headers,
-    );
+typedef GptSovitsHttpOpen = Future<ResumableDownloadResponse> Function(
+  Uri uri,
+  Map<String, String> headers,
+);
 
 /// 下载 → 解压 → 配置的一次安装。进度经 [EngineChangeNotifier] 通知。
 class GptSovitsInstaller extends EngineChangeNotifier {
@@ -493,7 +492,7 @@ class GptSovitsInstaller extends EngineChangeNotifier {
           return null;
         } on Object catch (e) {
           if (_cancelled) return _cancel();
-          detail = '$e';
+          detail = describeDownloadFailure(e);
           _set(GptSovitsInstallStep.failed, GptSovitsInstallFailure.network);
           return null;
         }
@@ -618,10 +617,8 @@ class GptSovitsInstaller extends EngineChangeNotifier {
         .asFuture<void>();
     final Future<void> out = tar.stdout.drain<void>();
     final int code = await tar.exitCode;
-    await Future.wait(<Future<void>>[
-      err,
-      out,
-    ]).catchError((Object _) => <void>[]);
+    await Future.wait(<Future<void>>[err, out])
+        .catchError((Object _) => <void>[]);
     _tar = null;
     if (code != 0) detail = errors.join('\n');
     return code == 0;

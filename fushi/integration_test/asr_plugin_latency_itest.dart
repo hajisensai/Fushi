@@ -1,6 +1,5 @@
-/// 插件往返延迟基准：小模型（silero-vad）连续 run 的平均耗时，用来量
-/// `flutter_onnxruntime` 工作线程化前后的每次调用开销（FLUTTER_ONNXRUNTIME_SYNC=1
-/// 时插件退回同步执行，可 A/B）。
+/// ONNX 后端往返延迟基准：小模型（silero-vad）连续 run 的平均耗时，量本平台后端
+/// （桌面 `fushi_asr_onnx_ffi`，移动端 `flutter_onnxruntime` 插件）的每次调用开销。
 ///
 ///   ASR_MODEL_SEED=<含 silero_vad.onnx 的目录>
 library;
@@ -13,7 +12,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_asr_core/asr_core.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
+import 'package:fushi/src/onnx/onnx_backend.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -21,7 +20,7 @@ void main() {
   testWidgets('插件往返延迟', (WidgetTester tester) async {
     final String seed = Platform.environment['ASR_MODEL_SEED'] ?? '';
     expect(seed, isNotEmpty);
-    final OrtOnnxSessionFactory factory = OrtOnnxSessionFactory();
+    final OnnxSessionFactory factory = buildAppOnnxSessionFactory();
     // ignore: avoid_print
     print(
       '[asr-latency] gpu budget=${await factory.deviceMemoryBudgetBytes()}',
@@ -57,7 +56,7 @@ void main() {
     sw.stop();
     // ignore: avoid_print
     print(
-      '[asr-latency] sync=${Platform.environment['FLUTTER_ONNXRUNTIME_SYNC'] ?? '0'} '
+      '[asr-latency] '
       'runs=$n avg=${(sw.elapsedMicroseconds / n / 1000).toStringAsFixed(2)}ms',
     );
     await vad.close();

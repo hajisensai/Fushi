@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/global_navigation.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// TODO-112 / BUG-196：键盘焦点导航开关关闭时，Tab/Shift+Tab 不应在控件间移动焦点。
 ///
@@ -31,6 +32,7 @@ void main() {
       MaterialApp(
         navigatorKey: navKey,
         home: wrapWithGlobalNavigation(
+          registry: defaultShortcutRegistry(),
           navigatorKey: navKey,
           focusNavigationEnabled: focusNavigationEnabled,
           child: Scaffold(

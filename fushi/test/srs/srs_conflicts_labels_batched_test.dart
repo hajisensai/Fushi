@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_conflicts_page.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/pump_real_until.dart';
 
 Future<T> _io<T>(WidgetTester tester, Future<T> Function() body) async =>
     (await tester.runAsync(body)) as T;
@@ -121,15 +122,16 @@ Future<int> _pageReads(WidgetTester tester, int n) async {
   expect(held, hasLength(n));
   final int before = srsDebugReadCommands;
   await _pump(tester, b);
-  for (int i = 0; i < 200; i++) {
-    if (find
+  await pumpRealUntil(
+    tester,
+    () => find
         .byKey(ValueKey<String>('srs-held-${held.last['id']}'))
         .evaluate()
-        .isNotEmpty) {
-      break;
-    }
-    await _settle(tester, rounds: 2);
-  }
+        .isNotEmpty,
+    what: 'last held deletion card rendered',
+    realStep: const Duration(milliseconds: 10),
+    pumpStep: const Duration(milliseconds: 60),
+  );
   final int reads = srsDebugReadCommands - before;
   for (final Map<String, Object?> c in held) {
     final Finder card = find.byKey(ValueKey<String>('srs-held-${c['id']}'));

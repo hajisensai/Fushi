@@ -24,3 +24,5 @@
 - **备注**：仅 detector 使用 DirectML；recognizer 继续走 CPU 是既定性能策略，
   因为自回归逐步解码在 DML 上会产生更高往返开销。真实 Windows GPU 推理
   尚待构建产物/设备复测，PR 不据此宣称真机已验证。
+
+- **2026-12 后续（BUG-5667 / 拍板台 design-arch-L3）**：桌面三端 ONNX 已切到 dart:ffi 后端 `fushi_asr_onnx_ffi`，vendored `flutter_onnxruntime` 的 Windows / Linux / macOS 原生树与对应 delta、本条引用的插件源码守卫 / 原生门已删；同一能力在上游 `packages/asr_onnx_ffi` 由等价单测覆盖，桌面后端不变式见 `fushi/test/onnx/onnx_desktop_ffi_backend_guard_test.dart`。

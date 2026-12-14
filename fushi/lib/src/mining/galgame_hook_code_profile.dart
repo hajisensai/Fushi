@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
@@ -26,8 +28,6 @@ const String _profileHeaderPrefix = 'exe_sha256\t';
 /// 最少列数。多出来的列（未来 v3）按 native 的做法忽略——v1/v2/v3 互为前缀子集，
 /// 这才是「不崩」的真正来源。
 const int _profileMinColumns = 6;
-
-final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
 
 /// BUG-1909：把用户**粘来的一串特殊码**归一成可入库的形式。
 ///
@@ -72,10 +72,7 @@ String normalizeGalHookCode(String raw) {
     // 全角空格单独处理（它不在 FF01..FF5E 区间里）。
     if (unit == 0x3000) continue;
     if (unit <= 0x20 || unit == 0x7f) continue; // 半角空白/控制字符
-    // 全角 ASCII（！..～）→ 半角，偏移恒为 0xFEE0。
-    buf.writeCharCode(
-      (unit >= 0xff01 && unit <= 0xff5e) ? unit - 0xfee0 : unit,
-    );
+    buf.writeCharCode(fullwidthAsciiToHalfwidth(unit)); // 全角 ASCII → 半角
   }
   return buf.toString();
 }
@@ -111,12 +108,11 @@ class LunaHookCodeProfile {
         'A profile needs an executable or module hash.',
       );
     }
-    if (executableSha256.isNotEmpty &&
-        !_sha256Pattern.hasMatch(executableSha256)) {
+    if (executableSha256.isNotEmpty && !isSha256Hex(executableSha256)) {
       throw const FormatException('Invalid executable SHA-256.');
     }
     if (moduleSha256.isNotEmpty &&
-        (!_sha256Pattern.hasMatch(moduleSha256) || moduleName.isEmpty)) {
+        (!isSha256Hex(moduleSha256) || moduleName.isEmpty)) {
       throw const FormatException('A module hash needs a valid hash and name.');
     }
     // v2 允许「只带 options、不带 hook code」的行（block=/prefer=/defer-ms= 这类

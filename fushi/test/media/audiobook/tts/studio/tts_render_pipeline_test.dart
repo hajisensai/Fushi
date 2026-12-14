@@ -103,7 +103,8 @@ void main() {
       expect(chapters.map((TtsRenderChapter c) => c.fileIndex), <int>[0, 1, 2]);
       expect(chapters[0].planIndices, <int>[0, 1]);
       expect(chapters[2].planIndices, <int>[3, 4]);
-      expect(chapters[2].stem, 'tts_002');
+      // 文件名按 spine 下标，不按任务内位置。
+      expect(chapters[2].stem, 'tts_s0004');
     });
 
     test('选章：只留选中的章，文件下标按成品重新编号、句下标仍是全书下标', () {
@@ -114,6 +115,8 @@ void main() {
       expect(chapters, hasLength(1));
       expect(chapters.single.fileIndex, 0);
       expect(chapters.single.planIndices, <int>[3, 4]);
+      // 同一章只做它自己时也落在同一个名字上（沿用 / 合并按章认）。
+      expect(chapters.single.stem, 'tts_s0004');
     });
 
     test('选中的章没有句子 → 空', () {
@@ -447,9 +450,9 @@ void main() {
     expect((duration! - 4500).abs(), lessThan(120));
     // 临时清单与半成品都已清理。
     expect(
-      Directory(
-        p.dirname(out),
-      ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
+      Directory(p.dirname(out))
+          .listSync()
+          .map((FileSystemEntity e) => p.basename(e.path)),
       <String>['tts_000.m4a'],
     );
   }, skip: ffmpeg == null || ffmpeg.isEmpty ? 'FUSHI_FFMPEG not set' : false);

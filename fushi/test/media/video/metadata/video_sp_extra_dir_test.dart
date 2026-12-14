@@ -72,7 +72,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('movie'),
         title: const Value<String>('One Cut of the Dead'),
-        videoPath: Value<String>(moviePath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(moviePath)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -82,14 +82,16 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('sp-$n'),
           title: Value<String>('SP $n'),
-          videoPath: Value<String>(
-            _nativePath(<String>[
-              'Movies',
-              _movieDir,
-              'SP',
-              '[DBD-Raws][One Cut of the Dead][SP][$n][1080P][BDRip]'
-                  '[HEVC-10bit][FLAC].mkv',
-            ]),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(
+              _nativePath(<String>[
+                'Movies',
+                _movieDir,
+                'SP',
+                '[DBD-Raws][One Cut of the Dead][SP][$n][1080P][BDRip]'
+                    '[HEVC-10bit][FLAC].mkv',
+              ]),
+            ),
           ),
           sourceId: Value<int?>(sourceId),
         ),

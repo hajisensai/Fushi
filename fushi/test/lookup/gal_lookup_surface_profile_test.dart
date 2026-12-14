@@ -53,16 +53,14 @@ void main() {
     expect(json['exePath'], r'c:\games\test\game.exe');
     expect(GalLookupSurfaceProfileV1.tryFromJson(json)?.toJson(), json);
     expect(
-      GalLookupSurfaceProfileV1.preferenceKeyForExePath(
-        r'C:/Games/Test/game.exe',
-      ),
-      r'gal_lookup_surface_v1::c:\games\test\game.exe',
+      GalLookupSurfaceProfileV1.storeKeyForExePath(r'C:/Games/Test/game.exe'),
+      r'c:\games\test\game.exe',
     );
     expect(
-      GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      GalLookupSurfaceProfileV1.storeKeyForExePath(
         r'\\Server//Share///Game.exe',
       ),
-      r'gal_lookup_surface_v1::\\server\share\game.exe',
+      r'\\server\share\game.exe',
     );
   });
 

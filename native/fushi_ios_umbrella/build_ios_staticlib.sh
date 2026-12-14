@@ -62,39 +62,35 @@ build_target() {
   [[ -f "target/$target/release/$LIB" ]] || { echo "missing target/$target/release/$LIB" >&2; exit 1; }
 }
 
-# 归档必须同时导出各 Dart 绑定 lookup 的全部符号（期望集取自绑定的字面量）。
-# 每项 = 前缀:规模哨兵下界:绑定文件或目录（目录递归扫其中所有 .dart，fushi_compute 各域分文件）。
-# 下界与各 crate 自己的 verify_abi.sh 保持一致。
+# 归档必须同时导出每个带 ABI 握手的成员 crate 的期望符号集。成员取自登记表（`ios-checks`：伞形库成员里
+# 有 abi_symbol 的），核对走 `tool/native_crates.py abi-verify <crate>`：期望集只在那里派生一次——与各 crate 的
+# verify_abi.sh、`native_crates.py check` 的源码层核对是同一个集合（含 NativeCalls 用插值查的
+# <p>_free_bytes / _free_string / _last_error 与登记的链入符号），求差也在那里按集合做；它自己判扫描塌缩
+# （缺 abi_symbol 就退 1）。这里只抽导出名，不 sort / comm（shell 的 sort 按 locale 排、期望集按码位排，
+# macOS en_US.UTF-8 上 comm 会把导出了的符号报成缺失）。
 verify_archive() {
-  local archive="$1" entry prefix rest min bindings expected exported missing excl
+  local archive="$1" py candidate crate abi count exported without
+  py=""
+  for candidate in python3 python; do
+    if "$candidate" -c '' 2>/dev/null; then py="$candidate"; break; fi
+  done
+  [[ -n "$py" ]] || { echo "::error::python3 not found (tool/native_crates.py abi-verify checks the archive against the expected symbol sets)" >&2; exit 1; }
   # nm 的退出码不作数：rustc 的 compiler_builtins 成员是 bitcode，Xcode 自带 nm 的 LLVM 比
   # rustc 的旧时读不了（"Unknown attribute kind"）、整体退出 1，pipefail 下脚本会静默挂掉。
-  # 那些成员里没有 fp2p_* / ffsrs_* / ffc_*；真正的门是下面的「期望符号一个不缺」。
-  exported="$({ nm -gU "$archive" 2>/dev/null || true; } | awk 'NF >= 2 { print $NF }' | sed 's/^_//' | sort -u)"
-  for entry in "fp2p:6:$SCRIPT_DIR/../../packages/fushi_p2p/lib/src/ffi/fushi_p2p_bindings.dart" \
-               "ffsrs:6:$SCRIPT_DIR/../../packages/fushi_srs/lib/src/ffi/fushi_fsrs_bindings.dart" \
-               "ffc:2:$SCRIPT_DIR/../../packages/fushi_compute/lib" \
-               "fwc:6:$SCRIPT_DIR/../../packages/fushi_web_core/lib/src/ffi/fushi_web_core_bindings.dart" \
-               "frwkv:2:$SCRIPT_DIR/../../packages/fushi_rwkv/lib" \
-               "ffm:7:$SCRIPT_DIR/../../packages/fushi_music/lib" \
-               "fcorp:12:$SCRIPT_DIR/../../packages/fushi_corpus/lib"; do
-    prefix="${entry%%:*}"
-    rest="${entry#*:}"
-    min="${rest%%:*}"
-    bindings="${rest#*:}"
-    # fushi_music 在伞形库里按 default-features = false 编（不带 plugin 特性：在线音源插件的
-    # JS 运行时，iOS 合规不上），期望集排除插件绑定目录 lib/src/plugin/（同 verify_abi.sh --no-plugin）。
-    excl=()
-    [[ "$prefix" == ffm ]] && excl=(--exclude-dir=plugin)
-    expected="$({ grep -rhoE --include='*.dart' ${excl[@]+"${excl[@]}"} "'${prefix}_[a-z0-9_]+'" "$bindings" || true; } | tr -d "'" | sort -u)"
-    [[ "$(echo "$expected" | grep -c .)" -ge "$min" ]] || { echo "::error::expected ${prefix}_* set collapsed (<$min)" >&2; exit 1; }
-    missing="$(comm -23 <(echo "$expected") <(echo "$exported"))"
-    if [[ -n "$missing" ]]; then
-      echo "::error title=iOS umbrella symbols missing::$archive 没有导出：$(echo "$missing" | tr '\n' ' ')" >&2
-      exit 1
-    fi
-    echo "OK: $archive exports all $(echo "$expected" | grep -c .) ${prefix}_* symbols"
-  done
+  # 那些成员里没有任何成员 crate 的导出；真正的门是下面的「期望符号一个不缺」。
+  exported="$({ nm -gU "$archive" 2>/dev/null || true; } | awk 'NF >= 2 { print $NF }' | sed 's/^_//')"
+  local members
+  members="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" ios-checks)"
+  [[ -n "$members" ]] || { echo "::error::tool/native_crates.py ios-checks listed no umbrella member" >&2; exit 1; }
+  while IFS=$'\t' read -r crate abi; do
+    # fushi_music 在伞形库里按 default-features = false 编（本 crate 的 Cargo.toml：不带 plugin 特性，
+    # 在线音源插件的 JS 运行时 iOS 合规不上），期望集不含插件绑定 lib/src/plugin/（同 verify_abi.sh --no-plugin）。
+    without=()
+    [[ "$crate" == fushi_music ]] && without=(--without src/plugin)
+    # 缺符号时 abi-verify 打 ::error（点名 crate 与缺的符号）并退 1，set -e 随之退出。
+    count="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify "$crate" ${without[@]+"${without[@]}"} --artifact "$archive" <<< "$exported")"
+    echo "OK: $archive exports all $count $crate symbols (abi_symbol $abi)"
+  done <<< "$members"
 }
 
 build_device() {

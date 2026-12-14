@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -39,11 +40,47 @@ void main() {
         isTrue,
         reason: '$root content.js next-episode hide must use display:none',
       );
-      // 缺省=隐藏（仅显式 false 才显示），content 与 options 判据一致。
+      // 缺省=隐藏（仅显式 false 才显示）。缺省值只写在 settings-manifest.js 一处
+      // （复审 PR #4724），content.js 读开关一律经 FUSHI_CS_SETTINGS.toggle /
+      // toggleDefault，不再自带 `=== false` 字面回落。这里只守两件事：
+      // ① 描述表里这一项的缺省值是 true（按 JSON 解析，不是找字符串）；
+      // ② content.js 里两种经描述表的读法（toggle 读存储值 / 变更值，toggleDefault
+      //    读不到存储时回落）都在，且没有 `===` / `!==` 比较的字面回落。
+      // 「每一处取值都经描述表」（含 `!!r.x`、`r.x ?? true` 之类写法）不在这里判，由
+      // tools/browser-extension/settings-manifest-runtime-reads.test.js 逐开关守，
+      // 那一步每个 PR 都跑。
+      final Map<String, Object?> toggles = _manifestToggles(root);
       expect(
-        content.contains('netflixHideNextEpisode === false'),
-        isTrue,
-        reason: '$root content.js default must be hide (only === false shows)',
+        toggles['netflixHideNextEpisode'],
+        isA<Map<String, Object?>>().having(
+          (Map<String, Object?> spec) => spec['default'],
+          'default',
+          isTrue,
+        ),
+        reason:
+            '$root settings-manifest.js: netflixHideNextEpisode default must '
+            'be true (hide unless the user explicitly turns it off)',
+      );
+      final Set<String> readers = RegExp(
+        r'FUSHI_CS_SETTINGS\.(toggle|toggleDefault)\(\s*(?:[^()]*?,\s*)?'
+        r"'netflixHideNextEpisode'",
+      ).allMatches(content).map((RegExpMatch m) => m.group(1)!).toSet();
+      expect(
+        readers,
+        <String>{'toggle', 'toggleDefault'},
+        reason:
+            '$root content.js must read netflixHideNextEpisode via the '
+            'settings manifest (toggle for stored / changed values, '
+            'toggleDefault when storage is unavailable)',
+      );
+      expect(
+        RegExp(
+          r'netflixHideNextEpisode\s*[!=]==|[!=]==\s*\S*netflixHideNextEpisode',
+        ).hasMatch(content),
+        isFalse,
+        reason:
+            '$root content.js must not hard-code a literal fallback for '
+            'netflixHideNextEpisode (the default lives in settings-manifest.js)',
       );
 
       final String html = File('$root/options.html').readAsStringSync();
@@ -120,4 +157,19 @@ void main() {
       );
     });
   });
+}
+
+/// `settings-manifest.js` 里 BEGIN / END 标记之间的纯 JSON（文件头约定，生成器同样按
+/// JSON 解析）中的 `toggles` 表。
+Map<String, Object?> _manifestToggles(String root) {
+  final String src = File('$root/settings-manifest.js').readAsStringSync();
+  const String begin = '/* FUSHI_SETTINGS_MANIFEST_BEGIN */';
+  const String end = '/* FUSHI_SETTINGS_MANIFEST_END */';
+  final int from = src.indexOf(begin);
+  final int to = src.indexOf(end);
+  expect(from, isNonNegative, reason: '$root settings-manifest.js: no BEGIN');
+  expect(to, greaterThan(from), reason: '$root settings-manifest.js: no END');
+  final Object? decoded = jsonDecode(src.substring(from + begin.length, to));
+  return ((decoded! as Map<String, Object?>)['toggles']!
+      as Map<String, Object?>);
 }

@@ -61,7 +61,7 @@ void main() {
     // 钉一个只属于弹窗那个 build 的标志物，避免哪天有人往文件顶部挪进一个 widget
     // 类之后守卫静默锚到别人身上、恒绿。
     expect(
-      build.contains('AlertDialog'),
+      build.contains('FushiDialogSurfaceFrame'),
       isTrue,
       reason: '锚点必须是 GalCaptureSetupDialog 的 build，不是同文件另一个 build',
     );

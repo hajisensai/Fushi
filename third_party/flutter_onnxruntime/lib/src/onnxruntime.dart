@@ -22,7 +22,8 @@ class OnnxRuntime {
   }
 
   /// Create an ONNX Runtime session with the given model path
-  Future<OrtSession> createSession(String modelPath, {OrtSessionOptions? options}) async {
+  Future<OrtSession> createSession(String modelPath,
+      {OrtSessionOptions? options}) async {
     final result = await FlutterOnnxruntimePlatform.instance.createSession(
       modelPath,
       sessionOptions: options?.toMap() ?? {},
@@ -33,7 +34,8 @@ class OnnxRuntime {
   /// Create an ONNX Runtime session from an asset model file
   ///
   /// This will extract the asset to a temporary file and use that path
-  Future<OrtSession> createSessionFromAsset(String assetKey, {OrtSessionOptions? options}) async {
+  Future<OrtSession> createSessionFromAsset(String assetKey,
+      {OrtSessionOptions? options}) async {
     if (kIsWeb) {
       // On web, we need to handle differently as path_provider is not available
       // Instead, pass the asset key directly to the web implementation
@@ -83,7 +85,8 @@ class OnnxRuntime {
   Future<void> _extractAsset(String assetKey, File destination) async {
     await destination.parent.create(recursive: true);
     final data = await rootBundle.load(assetKey);
-    final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    final bytes =
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
 
     final tempFile = File('${destination.path}.tmp');
     await tempFile.writeAsBytes(bytes, flush: true);
@@ -99,59 +102,6 @@ class OnnxRuntime {
     }
   }
 
-  /// Get the available providers
-  ///
-  /// Returns a list of the available providers
-  /// Fushi fork: DXGI video-memory budget (Windows only; null elsewhere or when
-  /// DXGI cannot answer).
-  ///
-  /// Without [deviceId] this is the adapter GPU sessions run on: the CUDA
-  /// device's adapter once the CUDA plugin EP is registered, DXGI adapter 0
-  /// otherwise. On hybrid-graphics laptops adapter 0 is usually the integrated
-  /// GPU, so a CUDA consumer must not ask for adapter 0 explicitly.
-  Future<OrtDeviceMemoryInfo?> getDeviceMemoryInfo({int? deviceId}) async {
-    final map = await FlutterOnnxruntimePlatform.instance.getDeviceMemoryInfo(deviceId: deviceId);
-    if (map == null) return null;
-    int asInt(Object? v) => v is int ? v : (v is num ? v.toInt() : 0);
-    return OrtDeviceMemoryInfo(
-      dedicatedVideoMemory: asInt(map['dedicatedVideoMemory']),
-      budget: asInt(map['budget']),
-      currentUsage: asInt(map['currentUsage']),
-      isSoftware: map['isSoftware'] == true,
-      adapterName: '${map['adapterName'] ?? ''}',
-      selection: '${map['selection'] ?? ''}',
-    );
-  }
-
-  /// Fushi fork: CUDA driver probe (Windows only; null elsewhere). See
-  /// [FlutterOnnxruntimePlatform.probeCuda] for the map shape.
-  Future<Map<String, dynamic>?> probeCuda() => FlutterOnnxruntimePlatform.instance.probeCuda();
-
-  /// Fushi fork: register the CUDA plugin execution provider from [dir]
-  /// (Windows only; null elsewhere). After `ok: true`, [getAvailableProviders]
-  /// includes [OrtProvider.CUDA] and sessions may request it. Idempotent for
-  /// the same [dir]. See [FlutterOnnxruntimePlatform.registerCudaRuntime].
-  Future<Map<String, dynamic>?> registerCudaRuntime(String dir) =>
-      FlutterOnnxruntimePlatform.instance.registerCudaRuntime(dir);
-
-  /// Fushi fork: give back what the CUDA plugin holds while idle (Windows
-  /// only; null elsewhere). Refused (`released: false`, `openCudaSessions > 0`)
-  /// while a CUDA session is open. The registration survives: CUDA stays in
-  /// [getAvailableProviders] and the next CUDA session reloads the library.
-  /// See [FlutterOnnxruntimePlatform.releaseCudaRuntime].
-  Future<Map<String, dynamic>?> releaseCudaRuntime({bool resetContext = false}) =>
-      FlutterOnnxruntimePlatform.instance.releaseCudaRuntime(resetContext: resetContext);
-
-  /// Fushi fork: use the onnxruntime.dll at [path] (downloaded DirectML core)
-  /// instead of the bundled one. Must run before anything else touches ONNX
-  /// Runtime. See [FlutterOnnxruntimePlatform.selectRuntime].
-  Future<Map<String, dynamic>?> selectRuntime(String path) =>
-      FlutterOnnxruntimePlatform.instance.selectRuntime(path);
-
-  /// Fushi fork: the core this process uses. See
-  /// [FlutterOnnxruntimePlatform.getRuntimeInfo].
-  Future<Map<String, dynamic>?> getRuntimeInfo() => FlutterOnnxruntimePlatform.instance.getRuntimeInfo();
-
   /// EPs compiled into this process's ONNX Runtime that can be requested
   /// through [OrtSessionOptions.providers].
   ///
@@ -161,7 +111,8 @@ class OnnxRuntime {
   /// whole list — upstream threw `ArgumentError` there, so the ORT 1.28.0 aar
   /// reporting `WEBGPU` broke every Android probe (feedback eEnV5gBn1K).
   Future<List<OrtProvider>> getAvailableProviders() async {
-    final List<String> names = await FlutterOnnxruntimePlatform.instance.getAvailableProviders();
+    final List<String> names =
+        await FlutterOnnxruntimePlatform.instance.getAvailableProviders();
     final List<OrtProvider> providers = <OrtProvider>[];
     final List<String> unnamed = <String>[];
     for (final String name in names) {
@@ -180,31 +131,4 @@ class OnnxRuntime {
     }
     return providers;
   }
-}
-
-/// Fushi fork: see [OnnxRuntime.getDeviceMemoryInfo].
-class OrtDeviceMemoryInfo {
-  const OrtDeviceMemoryInfo({
-    required this.dedicatedVideoMemory,
-    required this.budget,
-    required this.currentUsage,
-    required this.isSoftware,
-    this.adapterName = '',
-    this.selection = '',
-  });
-
-  final int dedicatedVideoMemory;
-
-  /// OS-provided budget for local video memory (bytes).
-  final int budget;
-  final int currentUsage;
-  final bool isSoftware;
-
-  /// DXGI description of the adapter that answered (for logs).
-  final String adapterName;
-
-  /// Which rule picked the adapter: `explicit` (a `deviceId` was passed),
-  /// `cuda-luid` (matched to the CUDA device by LUID), `cuda-vendor` (first
-  /// NVIDIA adapter, when the LUID lookup failed) or `default` (adapter 0).
-  final String selection;
 }

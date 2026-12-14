@@ -206,7 +206,8 @@ void main() {
     ) async {
       int pushes = 0;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => encodeAggregateWireJson(hostJson),
+        fetchRemote: () async =>
+            AggregateRemoteSnapshot(encodeAggregateWireJson(hostJson)),
         pushMerged: (Uint8List _) async => pushes++,
       );
       return pushes;
@@ -296,7 +297,7 @@ void main() {
         '<d:getetag></d:getetag></d:prop></d:propstat></d:response>'
         '</d:multistatus>';
 
-    final List<DavEntry> entries = ops.parsePropfindResponse(
+    final List<DavEntry> entries = WebDavOps.parsePropfindResponse(
       xml,
       'https://dav.example/root/',
     );

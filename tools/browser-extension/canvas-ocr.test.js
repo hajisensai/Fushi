@@ -358,6 +358,7 @@ function loadContentWorld(opts) {
     fushiSelection: selection,
   };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   for (const f of ['bridge-shim.js', 'subtitle-adapters.js', 'popup-size.js', 'vendor/dict-media.js',
     'subtitle-providers.js', 'canvas-ocr.js', 'content.js']) {

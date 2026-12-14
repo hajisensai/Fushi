@@ -282,7 +282,8 @@ Map<String, Object?> elevenLabsSpeechRequest({
 /// - 额度 / 余额：`insufficient_credits`、`quota_exceeded`（旧形状配 401）、
 ///   `daily_generation_limit_reached`（429，但等几分钟没用）；
 /// - 套餐不含：`subscription_required` / `feature_not_available`（如免费账户用声音库
-///   声音、付费档才有的输出格式）也按额度类报——换 key 没用，要升级套餐。
+///   声音、付费档才有的输出格式）报 [TtsFailureCode.planRequired]，不与额度用完混为一谈：
+///   额度没用完，换个声音 / 模型或升级套餐就能继续。
 TtsFailure? elevenLabsFailureFor(
   int status,
   Object? body,
@@ -294,10 +295,12 @@ TtsFailure? elevenLabsFailureFor(
   return switch (code) {
     'insufficient_credits' ||
     'quota_exceeded' ||
-    'daily_generation_limit_reached' ||
-    'subscription_required' ||
-    'feature_not_available' => TtsFailure(
+    'daily_generation_limit_reached' => TtsFailure(
       TtsFailureCode.quotaExceeded,
+      'HTTP $status $code',
+    ),
+    'subscription_required' || 'feature_not_available' => TtsFailure(
+      TtsFailureCode.planRequired,
       'HTTP $status $code',
     ),
     'voice_not_found' || 'model_not_found' => TtsFailure(

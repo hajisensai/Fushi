@@ -11,8 +11,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiModalSheetFrame;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi_asr_core/asr_core.dart'
-    show AsrAudioProfile, ModelDownloadEvent;
+import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
@@ -88,8 +88,8 @@ class _FakePrefs implements VideoSubtitleGeneratePrefs {
 
 /// 模型没下好、而另一处（之前那次弹层 / 设置页）正在下（kZZmXQBv7E）。
 class _DownloadingAsr implements VideoSubtitleAsrModelPort {
-  final StreamController<ModelDownloadEvent> running =
-      StreamController<ModelDownloadEvent>.broadcast();
+  final StreamController<ModelAssetProgress> running =
+      StreamController<ModelAssetProgress>.broadcast();
   int downloads = 0;
 
   @override
@@ -99,7 +99,7 @@ class _DownloadingAsr implements VideoSubtitleAsrModelPort {
   }) async => false;
 
   @override
-  Stream<ModelDownloadEvent> download({
+  Stream<ModelAssetProgress> download({
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
     AsrAudioProfile audioProfile = AsrAudioProfile.mixedAudio,
   }) {
@@ -108,7 +108,7 @@ class _DownloadingAsr implements VideoSubtitleAsrModelPort {
   }
 
   @override
-  Stream<ModelDownloadEvent>? resumeDownload({
+  Stream<ModelAssetProgress>? resumeDownload({
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
     AsrAudioProfile audioProfile = AsrAudioProfile.mixedAudio,
   }) => running.isClosed ? null : running.stream;
@@ -116,8 +116,8 @@ class _DownloadingAsr implements VideoSubtitleAsrModelPort {
 
 /// 按语言分开的识别模型：日语那包正在下（之前那次弹层发起的），普通话没下也没在下。
 class _PerLanguageAsr implements VideoSubtitleAsrModelPort {
-  final StreamController<ModelDownloadEvent> japanese =
-      StreamController<ModelDownloadEvent>.broadcast();
+  final StreamController<ModelAssetProgress> japanese =
+      StreamController<ModelAssetProgress>.broadcast();
 
   @override
   Future<bool> isReady({
@@ -126,15 +126,15 @@ class _PerLanguageAsr implements VideoSubtitleAsrModelPort {
   }) async => false;
 
   @override
-  Stream<ModelDownloadEvent> download({
+  Stream<ModelAssetProgress> download({
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
     AsrAudioProfile audioProfile = AsrAudioProfile.mixedAudio,
   }) => language == VideoSubtitleLanguage.japanese
       ? japanese.stream
-      : const Stream<ModelDownloadEvent>.empty();
+      : const Stream<ModelAssetProgress>.empty();
 
   @override
-  Stream<ModelDownloadEvent>? resumeDownload({
+  Stream<ModelAssetProgress>? resumeDownload({
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
     AsrAudioProfile audioProfile = AsrAudioProfile.mixedAudio,
   }) => language == VideoSubtitleLanguage.japanese && !japanese.isClosed
@@ -275,10 +275,11 @@ void main() {
       ),
     );
     asr.running.add(
-      const ModelDownloadEvent(
-        fileName: 'model.onnx_data',
+      const ModelAssetProgress(
         receivedBytes: 40,
         totalBytes: 100,
+        currentItem: 'model.onnx_data',
+        cancelling: false,
       ),
     );
     await tester.pump();
@@ -904,10 +905,11 @@ void main() {
     );
 
     asr.japanese.add(
-      const ModelDownloadEvent(
-        fileName: 'parakeet.onnx',
+      const ModelAssetProgress(
         receivedBytes: 40,
         totalBytes: 100,
+        currentItem: 'parakeet.onnx',
+        cancelling: false,
       ),
     );
     await tester.pump();

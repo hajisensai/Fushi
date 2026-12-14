@@ -1,4 +1,5 @@
 #include "system_transparency_channel.h"
+#include "fushi_channel_names.h"
 
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
@@ -46,7 +47,7 @@ void RegisterSystemTransparencyChannel(flutter::BinaryMessenger* messenger) {
   }
   g_last_reduce_transparency = fushi::ReadReduceTransparency();
   channel = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, "app.fushi/system_transparency",
+      messenger, fushi_channels::kSystemTransparency,
       &flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler(
       [](const flutter::MethodCall<flutter::EncodableValue>& call,

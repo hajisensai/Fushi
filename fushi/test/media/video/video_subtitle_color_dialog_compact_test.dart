@@ -9,6 +9,7 @@
 //    （旧实现关闭即 commit，会把粗细从 0 顶回 2px，描边关不掉）。
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/models/app_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -49,6 +50,9 @@ Future<void> _pumpRow(
 }) async {
   await tester.pumpWidget(
     ProviderScope(
+      overrides: <Override>[
+        appProvider.overrideWith((Ref ref) => harness.appModel),
+      ],
       child: _app(
         apple: apple,
         Scaffold(
@@ -57,7 +61,6 @@ Future<void> _pumpRow(
               return row(
                 SettingsContext(
                   context: context,
-                  appModel: harness.appModel,
                   ref: ref,
                   readerSource: ReaderFushiSource.instance,
                   refresh: () {},
@@ -212,7 +215,7 @@ void main() {
       final VideoSheetHarness harness = await VideoSheetHarness.create();
       addTearDown(harness.dispose);
       await tester.runAsync(
-        () => harness.appModel.setVideoSubtitleStyle(
+        () => harness.appModel.prefsRepo.setVideoSubtitleStyle(
           VideoSubtitleStyle.encode(
             VideoSubtitleStyle.defaults.copyWith(outlineThickness: 2),
           ),
@@ -225,7 +228,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         VideoSubtitleStyle.decode(
-          harness.appModel.videoSubtitleStyle,
+          harness.appModel.prefsRepo.videoSubtitleStyle,
         ).outlineThickness,
         0,
       );
