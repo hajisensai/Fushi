@@ -156,6 +156,25 @@ class _TestAppModelDict extends Fake implements DictionaryRepository {
 
   final _TestAppModel _app;
 
+  /// 元数据写队列（与真仓库同一语义：一段占队列一个位置，段内就地执行）。
+  Future<void> _queue = Future<void>.value();
+  bool _inside = false;
+
+  @override
+  Future<T> withMetadataWrite<T>(Future<T> Function() write) {
+    if (_inside) return write();
+    final Future<T> result = _queue.then((_) async {
+      _inside = true;
+      try {
+        return await write();
+      } finally {
+        _inside = false;
+      }
+    });
+    _queue = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
   @override
   List<Dictionary> get dictionaries => <Dictionary>[
     for (final Dictionary d in _app.stored) _app._copy(d),

@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/entity_write_gate.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -21,15 +20,45 @@ import 'package:fushi/src/utils/misc/lru_cache.dart';
 /// subscribed to it, so the reactive base was dead theatre. AppModel pokes its
 /// own ad-hoc notifiers after mutations instead (HBK-AUDIT-065).
 class DictionaryRepository {
-  // 排序会牵涉同分区的所有词典。一次复合修改与撤销均在同一元数据写队列内。
-  // 锁的作用域等于数据的作用域：每个仓库实例（一个库会话）一把，库会话结束随实例作废，
-  // 不跨会话继承——上一个会话没写完的元数据不会卡住新会话的装载。
-  final EntityWriteGate<String> _metadataGate = EntityWriteGate<String>();
+  /// 把 [write] 作为**一个**元数据写排进本仓库唯一的元数据写队列（[_metadataWrites]）。
+  ///
+  /// 控制通道的复合修改（排序会牵涉同分区的所有词典）与撤销的「比较 + 写回」用它：整段
+  /// 在队列里占一个位置，段内调用的仓库写入口按顺序就地执行（不再排到自己后面），所以
+  /// 段外的写不会插进比较与写入之间；[flushPendingWritesNow] / [reloadMetadataIfChangedInDb]
+  /// 排空队列时连这段一起等完。段内必须逐个 await 写入口，不并发发起。
+  ///
+  /// 队列是仓库实例的（一个库会话一份），不跨会话继承。
+  Future<T> withMetadataWrite<T>(Future<T> Function() write) {
+    final Object? active = Zone.current[_metadataScopeKey];
+    if (active is _MetadataWriteScope && active.open) return write();
+    return _enqueueMetadata<T>(() async {
+      final _MetadataWriteScope scope = _MetadataWriteScope();
+      try {
+        return await runZoned(
+          write,
+          zoneValues: <Object?, Object?>{_metadataScopeKey: scope},
+        );
+      } finally {
+        scope.open = false;
+      }
+    });
+  }
 
-  /// 在本仓库的元数据写锁内执行 [write]（可重入）。控制通道的复合修改与撤销经它与
-  /// 本仓库自己的元数据写串行。
-  Future<T> withMetadataWrite<T>(Future<T> Function() write) =>
-      _metadataGate.runReentrant('dictionaries', write);
+  /// 本实例的复合写作用域键（见 [withMetadataWrite]）。
+  final Object _metadataScopeKey = Object();
+
+  /// 排空元数据写队列（重建回调可能再排一笔，所以等到队尾稳定）。在复合写段内调用时
+  /// 段自己就占着队列：段内的写都已就地执行完，段后排的写要等段结束，这里不等（等就是
+  /// 自己等自己）。
+  Future<void> _drainMetadataWrites() async {
+    final Object? active = Zone.current[_metadataScopeKey];
+    if (active is _MetadataWriteScope && active.open) return;
+    Future<void> pending;
+    do {
+      pending = _metadataWrites;
+      await pending;
+    } while (!identical(pending, _metadataWrites));
+  }
 
   DictionaryRepository(
     this._db, {
@@ -809,12 +838,7 @@ class DictionaryRepository {
   /// 清查词缓存。先排空本进程自己在途的元数据写，免得把自己写到一半的状态当成外部
   /// 改动读回来。
   Future<bool> reloadMetadataIfChangedInDb() async {
-    await withMetadataWrite(() async {});
-    Future<void> pending;
-    do {
-      pending = _metadataWrites;
-      await pending;
-    } while (!identical(pending, _metadataWrites));
+    await _drainMetadataWrites();
     final List<DictionaryMetaRow> rows = await _db.getAllDictionaryMetadata();
     final List<DictionaryMetaRow> sorted = List<DictionaryMetaRow>.of(rows)
       ..sort(
@@ -922,12 +946,7 @@ class DictionaryRepository {
   /// A rebuild callback may enqueue a migration, so one captured tail is not
   /// sufficient. The stable-tail check includes those follow-up commits.
   Future<void> flushPendingWritesNow() async {
-    await withMetadataWrite(() async {});
-    Future<void> pending;
-    do {
-      pending = _metadataWrites;
-      await pending;
-    } while (!identical(pending, _metadataWrites));
+    await _drainMetadataWrites();
     await flushDictionaryHistoryNow();
   }
 
@@ -937,11 +956,24 @@ class DictionaryRepository {
         ..collapsedLanguages = List<String>.of(dictionary.collapsedLanguages)
         ..expandedLanguages = List<String>.of(dictionary.expandedLanguages);
 
-  Future<void> _writeMetadata(Future<void> Function() write) =>
-      withMetadataWrite(() => _enqueueMetadata(write));
+  /// 一次元数据写：在复合写（[withMetadataWrite]）段内、且段内没有别的写正在执行时就地
+  /// 执行；否则排进队列。写到一半触发的重建回调再发起的写（不被等待）照旧排在当前这段
+  /// 之后，不与它并发。
+  Future<void> _writeMetadata(Future<void> Function() write) async {
+    final Object? active = Zone.current[_metadataScopeKey];
+    if (active is! _MetadataWriteScope || !active.open || active.writing) {
+      return _enqueueMetadata(write);
+    }
+    active.writing = true;
+    try {
+      await write();
+    } finally {
+      active.writing = false;
+    }
+  }
 
-  Future<void> _enqueueMetadata(Future<void> Function() write) {
-    final Future<void> result = _metadataWrites.then((_) => write());
+  Future<T> _enqueueMetadata<T>(Future<T> Function() write) {
+    final Future<T> result = _metadataWrites.then((_) => write());
     // A failed operation is still returned to its caller, but must not poison
     // later writes. Rebuild callbacks may enqueue another write; never await
     // those callbacks' work from inside the current operation.
@@ -2231,4 +2263,13 @@ int estimateDictionarySearchResultBytes(DictionarySearchResult result) {
     overhead += _kObjectOverheadBytes;
   }
   return chars * 2 + overhead;
+}
+
+/// [DictionaryRepository.withMetadataWrite] 的复合写作用域：段结束后关闭，逃逸出去的异步
+/// 回调（继承了 Zone）不再算段内，照常排队。
+final class _MetadataWriteScope {
+  bool open = true;
+
+  /// 段内有一次写入口正在执行（见 `_writeMetadata`）。
+  bool writing = false;
 }
