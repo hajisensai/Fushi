@@ -529,7 +529,7 @@ void main() {
         );
         expect(
           front,
-          startsWith(RegExp(r'<!--fushi-visual:v1:[^>]*-->\n\{\{#例句\}\}')),
+          matches(RegExp(r'^<!--fushi-visual:v1:[^>]*-->\n\{\{#例句\}\}')),
         );
       });
 

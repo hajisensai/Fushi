@@ -1,6 +1,6 @@
-import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'dart:convert';
 
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';

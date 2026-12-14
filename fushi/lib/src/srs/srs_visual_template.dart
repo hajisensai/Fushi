@@ -487,11 +487,11 @@ String srsCompileVisualBody(
   SrsVisualCompileContext ctx,
 ) {
   // 挖空字段是这一面的出卡前提（[SrsVisualBlock.masked]）：整面包在它的条件段里。
-  final List<String> gates = <String>[
+  final Set<String> gates = <String>{
     for (final SrsVisualBlock b in blocks)
       if (b.kind == SrsVisualBlockKind.field && b.masked)
         ?ctx.fieldNameById[b.fieldId],
-  ].toSet().toList();
+  };
   final StringBuffer out = StringBuffer();
   for (final String g in gates) {
     out.write('{{#$g}}');
@@ -544,7 +544,7 @@ String srsCompileVisualBody(
     }
   }
   out.write('</div>');
-  for (final String g in gates.reversed) {
+  for (final String g in gates.toList().reversed) {
     out.write('{{/$g}}');
   }
   if (imageSizes.isNotEmpty || anyMasked) {
