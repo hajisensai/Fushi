@@ -156,6 +156,36 @@ std::string explicit_rules(std::string_view rules) {
   }
 }
 
+// 两行词性是否相容（BUG-6172，跟随重定向时核对目标行）：落在同一变形条件里
+// （rules_to_conditions 有交集，n 与 np 这类父子条件算相容），或带同一个词性标记（pron /
+// prep 这类变形表里没有的词性）。任一方是通配 "*" 恒相容。切分口径同 explicit_rules。
+bool rows_share_pos(const Deinflector& deinflector, std::string_view a, std::string_view b) {
+  const uint64_t ca = deinflector.rules_to_conditions(a);
+  const uint64_t cb = deinflector.rules_to_conditions(b);
+  if (ca == ~uint64_t{0} || cb == ~uint64_t{0} || (ca & cb) != 0) return true;
+  constexpr std::string_view kSpace = " \t\n\v\f\r";
+  auto contains_token = [&](std::string_view rules, std::string_view token) {
+    std::size_t pos = 0;
+    while (true) {
+      const std::size_t begin = rules.find_first_not_of(kSpace, pos);
+      if (begin == std::string_view::npos) return false;
+      std::size_t end = rules.find_first_of(kSpace, begin);
+      if (end == std::string_view::npos) end = rules.size();
+      if (rules.substr(begin, end - begin) == token) return true;
+      pos = end;
+    }
+  };
+  std::size_t pos = 0;
+  while (true) {
+    const std::size_t begin = a.find_first_not_of(kSpace, pos);
+    if (begin == std::string_view::npos) return false;
+    std::size_t end = a.find_first_of(kSpace, begin);
+    if (end == std::string_view::npos) end = a.size();
+    if (contains_token(b, a.substr(begin, end - begin))) return true;
+    pos = end;
+  }
+}
+
 // 扫描窗口内紧跟在候选 [candidate_bytes] 之后的码点；候选到窗口末尾时为 0。只看窗口内
 // 的文本，理由同 protected_structure_follows。已知限制：候选恰好到窗口末尾（窗口在片假名
 // 词中间截断）时取不到下一个字，片假名词边界保护对这个候选不生效；通常还有更短的候选
@@ -296,8 +326,37 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
         std::vector<TransformGroup> trace;
         int language;
         bool unlabeled;  // 重定向没带 rule 文本，trace 与源词条的相同（见 unlabeled_redirect）
+        std::string source_dict;   // 重定向行所在的词典
+        std::string source_rules;  // 重定向行自己的词性 rules（GlossaryEntry::rules）
       };
       std::vector<RedirectTarget> redirect_targets;
+
+      // 见下方跟随重定向处（BUG-6172）。
+      auto redirect_lands = [&](const std::vector<TermResult>& terms, const std::string& source_dict,
+                                const std::string& source_rules) {
+        const std::string source_pos = explicit_rules(source_rules);
+        bool any_row = false;          // 本词典收了目标
+        bool same_pos_row = false;     // 本词典对目标有词性相容的行
+        bool same_pos_lemma = false;   // ……且其中有正式释义
+        bool any_lemma = false;        // 本词典对目标有任何正式释义
+        for (const TermResult& term : terms) {
+          for (const GlossaryEntry& g : term.glossaries) {
+            if (g.dict_name != source_dict) continue;
+            const bool pos_match = !source_pos.empty() && rows_share_pos(deinflector_, source_pos, g.rules);
+            const bool is_redirect =
+                redirect_check_needed(g) &&
+                fushi::redirect_glossary::parse(
+                    DictionaryQuery::decompress_glossary(g.compressed_data, g.compressed_size, g.zstd_dict))
+                    .has_value();
+            any_row = true;
+            same_pos_row = same_pos_row || pos_match;
+            same_pos_lemma = same_pos_lemma || (pos_match && !is_redirect);
+            any_lemma = any_lemma || !is_redirect;
+          }
+        }
+        if (!any_row) return true;
+        return same_pos_row ? same_pos_lemma : any_lemma;
+      };
 
       // 把查库命中并入 result_map：纯重定向 glossary 摘掉（记下目标，跟随时 [follow]
       // 为真才记——Yomitan 只跟一层），摘空的词条不入结果。
@@ -345,7 +404,9 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
                   redirect_targets.push_back({.form_of = std::move(redirect.form_of),
                                               .trace = std::move(chained),
                                               .language = language,
-                                              .unlabeled = unlabeled});
+                                              .unlabeled = unlabeled,
+                                              .source_dict = term.glossaries[i].dict_name,
+                                              .source_rules = term.glossaries[i].rules});
                 }
               }
             }
@@ -480,8 +541,21 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
 
       // 词典重定向的目标不经词性过滤（Yomitan 给它的 deinflection 不带条件），
       // 也不再跟随第二层。匹配长度仍是本轮 search_str。
+      //
+      // BUG-6172：重定向行是**本词典内**的交叉引用。wty-en-en 的
+      // `["better", "", "non-lemma", "adv", 0, [["we'll", ["comparative"]]]]` 指的是这本词典里
+      // we'll 的**副词**义项，而 wty 的 we'll 副词行本身又只是「well 的异体 / 误拼」重定向，
+      // 正式释义只有一条无词性的缩约（we will）。按目标串整键去查，就把这个同形异义词
+      // 当成 better 的原形摆了出来（better → we'll〔comparative〕）。所以先核对引用能否在
+      // 发出它的那本词典里落地：那本词典对目标有与重定向行词性相容的行时，其中得有正式
+      // 释义（全是重定向 = 引用的那个义项本身又是非原形，再跟就是两层、且落到同形异义词
+      // 上）；没有词性相容的行时（LDOCE 的短语目标行不写词性），有任何正式释义即可；
+      // 本词典收了目标却全是重定向，同样是悬空引用（wty 的 our → are：are 只是 be 的
+      // 变形）。落了地照旧整键跟随、并入所有词典的同键词条（Yomitan 的行为）；本词典
+      // 根本没收目标（wty-ja-zh 的 此の → 此 跳到中文条目页）时无从核对，也照旧跟随。
       for (RedirectTarget& target : redirect_targets) {
         auto terms = query_.query_raw(target.form_of, scope_for(target.language));
+        if (!redirect_lands(terms, target.source_dict, target.source_rules)) continue;
         merge_terms(terms, target.form_of, target.trace, target.language, /*follow=*/false,
                     target.unlabeled ? 1 : 0);
       }

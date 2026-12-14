@@ -15,6 +15,9 @@
 // 的键在同一本词典里另有释义就不跟随」那条删掉，W1–W3 变红；把比较器里的
 // unlabeled_redirect 去掉，W6 变红。
 //
+// BUG-6172（W9–W11）：重定向的目标要在发出重定向的那本词典里有一行词性相容的正式释义才跟随
+// （wty 的 better → we'll）。把 lookup.cpp 跟随重定向处的 redirect_lands 判断去掉，W9 变红。
+//
 // Usage: redirect_row_rules_lookup_test <path/to/fushi/assets/transforms/en.json>
 #include <cstdio>
 #include <filesystem>
@@ -245,6 +248,70 @@ int main(int argc, char** argv) {
             fail("W8 only OtherDict's verb row may survive for ly; got a glossary from " + g.dict_name);
           }
         }
+      }
+    }
+  }
+
+  // W9–W11（BUG-6172）：重定向是本词典内的交叉引用，要在发出它的那本词典里落地才跟随。
+  // wty-en-en 原文：better 的 adv 行指向 we'll（比较级），而 we'll 的 adv 行本身只是 well 的
+  // 异体重定向，正式释义只有一条无词性的缩约。另一本无词性词典（MDX 形态）也收了 we'll。
+  {
+    const std::string wty2 = import_dict(
+        "redirect_row_rules_wty2", "WtyLike2",
+        {
+            redirect_row("better", "adj", "good", "\"comparative\""),
+            redirect_row("better", "adv", "well", "\"comparative\""),
+            redirect_row("better", "adv", "we'll", "\"comparative\""),
+            def_row("good", "adj"),
+            def_row("well", "adv"),
+            def_row("we'll", ""),  // 缩约 we will：无词性
+            redirect_row("we'll", "adv", "well", "\"alt-of\""),
+            // 重定向行没写词性：目标有正式释义就跟随，不看目标词性。
+            redirect_row("thru", "", "through", "\"alt-of\""),
+            def_row("through", "prep"),
+            // 不在变形表里的词性（pron）按词性标记比对。
+            redirect_row("thee", "pron", "thou", "\"objective\""),
+            def_row("thou", "pron"),
+        });
+    std::vector<SimpleEntry> simple_entries = {{"we'll", "we will"}, {"good", "not bad"}};
+    const std::string simple_out = fushi_test::temp_dir() + "/fushi_redirect_row_rules_simple_out";
+    std::filesystem::remove_all(simple_out);
+    ImportResult simple = dictionary_importer::write_simple_dict("SimpleLike", simple_entries, simple_out);
+    if (!simple.success) fail("W9 write_simple_dict failed");
+    if (!wty2.empty() && simple.success) {
+      DictionaryQuery q3;
+      q3.add_term_dict(wty2);
+      q3.add_term_dict(simple_out + "/" + simple.title);
+      Lookup lk3(q3, d);
+      auto results = lk3.lookup("better", 16);
+      if (find_expr(results, "we'll") != nullptr) {
+        fail("W9 better's adv redirect to we'll dangles in WtyLike2 (we'll has no adv definition there) and must "
+             "not pull we'll in from any dictionary; got " + dump(results));
+      }
+      const LookupResult* good = find_expr(results, "good");
+      if (good == nullptr) {
+        fail("W9 better -> good (adj row lands on good's adj definition) must still be followed; got " +
+             dump(results));
+      } else {
+        bool from_simple = false;
+        for (const LookupResult& r : results) {
+          if (r.term.expression != "good") continue;
+          for (const GlossaryEntry& g : r.term.glossaries) from_simple = from_simple || g.dict_name == "SimpleLike";
+        }
+        if (!from_simple) {
+          fail("W9 a landed redirect still merges the target from every dictionary (SimpleLike's good); got " +
+               dump(results));
+        }
+      }
+      if (find_expr(results, "well") == nullptr) {
+        fail("W9 better -> well (adv row lands on well's adv definition) must still be followed; got " +
+             dump(results));
+      }
+      if (find_expr(lk3.lookup("thru", 16), "through") == nullptr) {
+        fail("W10 a redirect row without part of speech lands on any definition of its target");
+      }
+      if (find_expr(lk3.lookup("thee", 16), "thou") == nullptr) {
+        fail("W11 a redirect row tagged pron lands on the target's pron definition (tag outside en.json)");
       }
     }
   }
