@@ -551,9 +551,9 @@ const __dictAssetCache = new Map();      // JSON.stringify([dict, path]) -> 源�
 
 function reportDictScriptError(dictName, label, error) {
     try {
-        const bridge = window.flutter_inappwebview;
-        if (bridge && typeof bridge.callHandler === 'function') {
-            bridge.callHandler('reportJsError', {
+        // 经 popup.js 的能力闸门发（window.__fushiPopupBridge）：宿主没声明的方法不发。
+        if (window.__fushiPopupBridge && typeof window.flutter_inappwebview?.callHandler === 'function') {
+            window.__fushiPopupBridge.callHandler('reportJsError', {
                 source: 'dictScript',
                 message: `[${dictName}] ${label}: ${error && error.message ? error.message : error}`,
                 stack: error && error.stack ? String(error.stack) : '',
@@ -570,9 +570,8 @@ async function fetchDictAsset(dictName, path) {
     if (__dictAssetCache.has(key)) return __dictAssetCache.get(key);
     let source = null;
     try {
-        const bridge = window.flutter_inappwebview;
-        if (bridge && typeof bridge.callHandler === 'function') {
-            const reply = await bridge.callHandler('getDictAsset', { dictionary: dictName, path });
+        if (window.__fushiPopupBridge && typeof window.flutter_inappwebview?.callHandler === 'function') {
+            const reply = await window.__fushiPopupBridge.callHandler('getDictAsset', { dictionary: dictName, path });
             if (typeof reply === 'string' && reply.length) source = reply;
         }
     } catch (_) {

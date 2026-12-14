@@ -144,14 +144,16 @@ void main() {
       expect(flutterWindow, isNot(contains('win->LookupOverlaySelection()')));
     });
 
-    test('host 导出 lookupSelection，经卡片 realm 的桥发 textSelected', () {
+    test('host 导出 lookupSelection，经卡片 realm 的能力闸门发 textSelected', () {
       final String hostJs = maskJsComments(
         readRaw('assets/popup/global_lookup_host.js'),
       );
       expect(hostJs, contains('lookupSelection: lookupSelection,'));
       expect(
         hostJs,
-        contains("bridge.callHandler('textSelected', text, rect)"),
+        contains(
+          "win.__fushiPopupBridge.callHandler('textSelected', text, rect)",
+        ),
       );
     });
   });

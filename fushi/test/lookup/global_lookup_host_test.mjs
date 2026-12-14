@@ -32,6 +32,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { createRequire } from 'node:module';
+const { installPopupBridgeGate } = createRequire(import.meta.url)('./popup_bridge_gate_fixture.js');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const hostSrc = readFileSync(
@@ -3680,6 +3682,8 @@ function flushTimers() {
         win.chrome.webview.postMessage({ handler: name, args });
       },
     };
+    // popup.js's real capability gate: the host only speaks through it.
+    installPopupBridgeGate(win);
     // selection.js: a stale click-scan record + the CSS-zoom rect transform.
     win.fushiSelection = {
       selection: { stale: true },

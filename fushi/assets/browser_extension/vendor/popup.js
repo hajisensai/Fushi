@@ -121,19 +121,24 @@ function __fushiWheelScroller(e){
 
 // 宿主按处理器名声明能力。旧宿主完全没有清单，保留原调用路径；有清单时只认
 // 显式的 true。复用同一 WebView 时回调可能变化，建按钮和真正派发时都读当前清单。
-// 只包本脚本的调用，避免改写平台桥或干扰原生桥锁、扩展的来源校验。
+// 不改写平台桥本身（原生桥锁、扩展的来源校验都挂在平台桥上），而是让弹窗 realm 里的
+// 每个业务调用都走 window.__fushiPopupBridge：本文件、dict-media.js、selection.js 与
+// 桌面浮窗宿主 global_lookup_host.js（代 iframe 发 textSelected）都只经它发起，
+// 唯一例外是 _fushiLockBridge 握手。tools/browser-extension/scripts/popup-bridge.mjs
+// 的 verifyBridges 拒绝其它写法，宿主声明 false 的方法就不会再从旁路被调用。
 function fushiHasBridge(name) {
     const caps = window.__fushiBridgeCaps;
     return caps === undefined || (caps !== null &&
         Object.prototype.hasOwnProperty.call(caps, name) && caps[name] === true);
 }
 
-const __fushiPopupBridge = {
+const __fushiPopupBridge = Object.freeze({
     callHandler(name, ...args) {
         if (!fushiHasBridge(name)) return Promise.resolve(null);
         return window.flutter_inappwebview.callHandler(name, ...args);
     },
-};
+});
+window.__fushiPopupBridge = __fushiPopupBridge;
 
 /* TODO-1392 观测性根治：查词弹窗 JS 渲染路径（renderPopup / __fushiContainer 等）抛异常，
    此前 caught 的只 console.error → onConsoleMessage → debugPrint（不进错误日志），uncaught
@@ -463,17 +468,17 @@ let srsStatusBatchQueue = [];
 let srsStatusBatchScheduled = false;
 let srsStatusBatchUnsupported = false;
 
-function fetchSrsTermStatusSingle(bridge, term) {
-    return bridge.callHandler('srsTermStatus', term);
+function fetchSrsTermStatusSingle(term) {
+    return __fushiPopupBridge.callHandler('srsTermStatus', term);
 }
 
-function fetchSrsTermStatusBatched(bridge, expression, reading) {
+function fetchSrsTermStatusBatched(expression, reading) {
     const term = { expression: expression || '', reading: reading || '' };
     if (srsStatusBatchUnsupported || !fushiHasBridge('srsTermStatusBatch')) {
-        return fetchSrsTermStatusSingle(bridge, term);
+        return fetchSrsTermStatusSingle(term);
     }
     return new Promise((resolve, reject) => {
-        srsStatusBatchQueue.push({ bridge, term, resolve, reject });
+        srsStatusBatchQueue.push({ term, resolve, reject });
         if (srsStatusBatchScheduled) return;
         srsStatusBatchScheduled = true;
         Promise.resolve().then(flushSrsStatusBatchQueue);
@@ -493,7 +498,7 @@ function settleSrsStatusSingles(items) {
     for (const item of items) {
         let pending;
         try {
-            pending = Promise.resolve(fetchSrsTermStatusSingle(item.bridge, item.term));
+            pending = Promise.resolve(fetchSrsTermStatusSingle(item.term));
         } catch (error) {
             pending = Promise.reject(error);
         }
@@ -508,7 +513,7 @@ async function runSrsStatusBatch(items) {
     }
     let reply = null;
     try {
-        reply = await items[0].bridge.callHandler('srsTermStatusBatch', {
+        reply = await __fushiPopupBridge.callHandler('srsTermStatusBatch', {
             terms: items.map((item) => item.term),
         });
     } catch (_) {
@@ -536,7 +541,6 @@ function createSrsStatusBadge(expression, reading) {
     if (!fushiHasBridge('srsTermStatus') && !fushiHasBridge('srsTermStatusBatch')) return null;
     if (!srsBadgeOwnsOpenWord() && !fushiHasBridge('srsOpenCard')) return null;
     if (typeof window.flutter_inappwebview?.callHandler !== 'function') return null;
-    const bridge = __fushiPopupBridge;
     const badge = el('button', {
         className: 'inline-action-button srs-status-badge srs-status-hidden',
         type: 'button',
@@ -556,7 +560,7 @@ function createSrsStatusBadge(expression, reading) {
                     return;
                 }
                 // 制卡目标 = Anki：↗ 去 Anki，徽标是唯一去复习的入口，按状态那张卡打开。
-                await bridge.callHandler('srsOpenCard', {
+                await __fushiPopupBridge.callHandler('srsOpenCard', {
                     cardId: status.cardId,
                     noteId: typeof status.noteId === 'string' ? status.noteId : '',
                 });
@@ -570,8 +574,8 @@ function createSrsStatusBadge(expression, reading) {
     setButtonIcon(badge, 'openInAnki');
     // 单条刷新（制卡 / 改卡后）优先走单条桥；只实现批量桥的宿主仍能刷新。
     const fetchStatus = () => fushiHasBridge('srsTermStatus')
-        ? fetchSrsTermStatusSingle(bridge, { expression: expression || '', reading: reading || '' })
-        : fetchSrsTermStatusBatched(bridge, expression, reading);
+        ? fetchSrsTermStatusSingle({ expression: expression || '', reading: reading || '' })
+        : fetchSrsTermStatusBatched(expression, reading);
     badge.__fushiRefreshSrsStatus = async () => {
         try {
             invalidateEntryStateCheck(badge);
@@ -584,7 +588,7 @@ function createSrsStatusBadge(expression, reading) {
     scheduleEntryStateCheck(
         badge,
         `srs\u0000${mineEntryKey(expression, reading)}`,
-        () => fetchSrsTermStatusBatched(bridge, expression, reading),
+        () => fetchSrsTermStatusBatched(expression, reading),
         (status) => applySrsStatusBadge(badge, status),
     );
     return badge;

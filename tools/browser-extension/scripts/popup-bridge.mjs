@@ -15,12 +15,12 @@ export function readBridges(source) {
   const body = source.split('enum PopupBridge {')[1]?.split(';')[0];
   if (!body) throw new Error('Missing PopupBridge enum');
   const rows = new Map();
-  const rest = body.replace(/(\w+)\(\s*'(\w+)',\s*PopupBridgeGroup\.(\w+),\s*'([^']+)',\s*'([^']+)',\s*PopupExtensionRoute\.(none|all|local|content|relay|modal),?\s*\)/g,
-    (_, id, name, group, args, result, route) => {
+  const rest = body.replace(/(\w+)\(\s*'(\w+)',\s*PopupBridgeGroup\.(\w+),\s*PopupExtensionRoute\.(none|all|local|content|relay|modal),?\s*\)/g,
+    (_, id, name, group, route) => {
       if (rows.has(name) || id !== name || name === '_fushiLockBridge') {
         throw new Error('Duplicate, reserved or mismatched bridge name ' + name);
       }
-      rows.set(name, { group, args, result, route });
+      rows.set(name, { group, route });
       return '';
     });
   if (!rows.size || rest.replace(/[,\s]/g, '')) throw new Error('Unparsed PopupBridge rows: ' + rest.slice(0, 160));
@@ -29,6 +29,25 @@ export function readBridges(source) {
 
 function matches(text, pattern) {
   return new Set(Array.from(text.matchAll(pattern), m => m[1]));
+}
+
+// 弹窗 realm 的业务调用一律经 popup.js 的能力闸门 window.__fushiPopupBridge 发起，
+// 宿主声明为 false 的方法才不会从 dict-media.js / selection.js / 浮窗宿主等旁路发出去。
+// popup.js 自己只允许两处直接碰平台桥：闸门本身（转发 name）和 _fushiLockBridge 握手。
+// 只跳过整行注释；行尾注释里写了调用会被当成违规，改注释写法即可（宁可误报不漏报）。
+export function ungatedCalls(text, { gate = false } = {}) {
+  const code = text.split('\n').filter(line => !/^\s*(\/\/|\/\*|\*)/.test(line)).join('\n');
+  const bad = [];
+  let forwards = 0;
+  for (const [, receiver, rawArg] of code.matchAll(/([\w$.]*)\.callHandler\(\s*([^,)]*)/g)) {
+    const arg = rawArg.trim();
+    if (/(^|\.)__fushiPopupBridge$/.test(receiver)) continue;
+    if (gate && arg === "'_fushiLockBridge'") continue;
+    if (gate && receiver === 'window.flutter_inappwebview' && arg === 'name' && ++forwards === 1) continue;
+    bad.push(receiver + '.callHandler(' + arg);
+  }
+  if (gate && forwards !== 1) bad.push('gate forwards ' + forwards + ' times');
+  return bad;
 }
 
 export function verifyBridges(entries, { shim, side, nested, popup, sources }) {
@@ -44,6 +63,8 @@ export function verifyBridges(entries, { shim, side, nested, popup, sources }) {
     for (const name of matches(text, /\.callHandler\(\s*['"](\w+)['"]/g)) calls.add(name);
   }
   for (const name of calls) if (!entries.has(name)) throw new Error('Unregistered popup handler: ' + name);
+  const ungated = [...ungatedCalls(popup, { gate: true }), ...sources.flatMap(text => ungatedCalls(text))];
+  if (ungated.length) throw new Error('Popup bridge call bypasses __fushiPopupBridge: ' + ungated.join('; '));
 }
 
 export function buildExtensionManifest(entries) {
@@ -73,7 +94,11 @@ export function syncPopupBridges({ repo, checkOnly, actions }) {
   verifyBridges(entries, {
     shim: read(ext, 'bridge-shim.js'), side: read(ext, 'side-panel.js'),
     nested: read(ext, 'nested-popup-host.js'), popup: read(assets, 'popup.js'),
-    sources: ['dict-media.js', 'selection.js', 'global_lookup_host.js'].map(name => read(assets, name)),
+    sources: [
+      ...['dict-media.js', 'selection.js', 'global_lookup_host.js'].map(name => read(assets, name)),
+      // 扩展分叉的 dict-media.js 不是字节镜像，单独查。
+      read(ext, 'vendor/dict-media.js'),
+    ],
   });
   const target = path.join(ext, 'popup-bridge.generated.js');
   const content = buildExtensionManifest(entries);

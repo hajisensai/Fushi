@@ -14,6 +14,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const zlib = require('node:zlib');
+const { popupBridgeSource } = require('./scripts/popup-source-fixture.js');
 
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, 'manifest.json'), 'utf8'));
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
@@ -226,6 +227,7 @@ input{top:200px;height:52px}
 <input id="p" type="password" value="ひみつ" style="top:280px">
 <pre id="out"></pre>
 <script>window.flutter_inappwebview={callHandler(){}};</script>
+<script src="popup-bridge-gate.js"></script>
 <script src="selection.js"></script>
 <script>
 const ctx=document.createElement('canvas').getContext('2d');ctx.font='20px monospace';
@@ -269,6 +271,8 @@ test('真 Chrome：textarea / input 里能取词（镜像 div），密码框不�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fushi-form-lookup-'));
   try {
     fs.copyFileSync(path.join(__dirname, 'vendor', 'selection.js'), path.join(dir, 'selection.js'));
+    // selection.js 的 textSelected 经 popup.js 的能力闸门发出（生产里 vendor/popup.js 同页加载）。
+    fs.writeFileSync(path.join(dir, 'popup-bridge-gate.js'), popupBridgeSource);
     fs.writeFileSync(path.join(dir, 'probe.html'), PROBE_HTML);
     const url = 'file:///' + path.join(dir, 'probe.html').replace(/\\/g, '/').replace(/^\//, '');
     const dom = execFileSync(chrome, [
@@ -355,6 +359,7 @@ textarea{position:absolute;left:40px;top:40px;width:420px;height:110px;font:24px
 <textarea id="t">ab日本語です。</textarea>
 <pre id="out"></pre>
 <script>window.flutter_inappwebview={callHandler(){}};</script>
+<script src="popup-bridge-gate.js"></script>
 <script src="selection.js"></script>
 <script>
 const out={};
@@ -395,6 +400,8 @@ test('真 Chrome 像素：输入框镜像选区有可见高亮，真字透得出
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fushi-form-highlight-'));
   try {
     fs.copyFileSync(path.join(__dirname, 'vendor', 'selection.js'), path.join(dir, 'selection.js'));
+    // selection.js 的 textSelected 经 popup.js 的能力闸门发出（生产里 vendor/popup.js 同页加载）。
+    fs.writeFileSync(path.join(dir, 'popup-bridge-gate.js'), popupBridgeSource);
     fs.writeFileSync(path.join(dir, 'probe.html'), HIGHLIGHT_HTML);
     const url = 'file:///' + path.join(dir, 'probe.html').replace(/\\/g, '/').replace(/^\//, '');
     const common = ['--headless=new', '--do-not-de-elevate', '--disable-gpu', '--no-first-run', '--no-sandbox', '--hide-scrollbars',
