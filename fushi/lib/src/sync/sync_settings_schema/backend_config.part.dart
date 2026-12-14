@@ -49,12 +49,18 @@ class _CredentialConfigWidget extends StatefulWidget {
     required this.save,
     required this.runTest,
     required this.saveLogTag,
+    required this.revision,
     this.switchTitle,
     this.testButtonChild,
   });
 
   final SettingsContext settingsContext;
   final List<_CredentialFieldSpec> fields;
+
+  /// 这套凭据真值的变更广播（`SyncRepository.<webDav|ftp|sftp>CredentialsRevision`）。
+  /// 表单监听它、在别处写过之后重读：CLI（`config run sync.*_config`）、后端登出清
+  /// 凭据都不经表单；不跟的话表单停在旧值，下一次键入还会把整份旧值存回去。
+  final Listenable revision;
 
   /// Reads the persisted values: one string per [fields] entry, plus the
   /// switch value (ignored when [switchTitle] is null).
@@ -93,11 +99,20 @@ class _CredentialConfigWidget extends StatefulWidget {
       _CredentialConfigWidgetState();
 }
 
-class _CredentialConfigWidgetState extends State<_CredentialConfigWidget> {
+class _CredentialConfigWidgetState extends State<_CredentialConfigWidget>
+    with StateResourceScope<_CredentialConfigWidget> {
   late final List<TextEditingController> _controllers;
   bool _switchValue = false;
   bool _isTesting = false;
   bool _loaded = false;
+
+  /// 本表单自己在飞的存盘数。存盘期间收到的变更广播就是这几次存盘自己发的
+  /// （表单的写只经 [widget.save] → 仓库写方法），不重读——重读会把还没存完的
+  /// 键入、以及存盘时规整掉的空白（用户正打到一半的尾随空格）从控件里抹掉。
+  int _pendingSaves = 0;
+
+  /// 用户编辑的代数：重读期间用户又改过，读回来的值就作废（以用户刚键入的为准）。
+  int _editGeneration = 0;
 
   @override
   void initState() {
@@ -106,7 +121,18 @@ class _CredentialConfigWidgetState extends State<_CredentialConfigWidget> {
       for (final _CredentialFieldSpec field in widget.fields)
         TextEditingController(text: field.initialText),
     ];
+    listenTo(widget.revision, _onStoredCredentialsChanged);
     _loadCredentials();
+  }
+
+  void _onStoredCredentialsChanged() {
+    if (_pendingSaves > 0) return;
+    unawaited(_loadCredentials());
+  }
+
+  void _onEdited() {
+    _editGeneration++;
+    unawaited(_saveCredentials());
   }
 
   @override
@@ -121,28 +147,34 @@ class _CredentialConfigWidgetState extends State<_CredentialConfigWidget> {
       .map((TextEditingController c) => c.text)
       .toList(growable: false);
 
+  /// 读真值进控件：首载，以及别处写过之后（[widget.revision]）。只改与真值不同的
+  /// 控件，光标不在被改的框里乱跳。
   Future<void> _loadCredentials() async {
+    final int generation = _editGeneration;
     final repo = SyncRepository(widget.settingsContext.appModel.database);
     final (List<String> texts, bool switchValue) = await widget.load(repo);
-    if (mounted) {
-      setState(() {
-        for (int i = 0; i < _controllers.length; i++) {
-          _controllers[i].text = texts[i];
-        }
-        _switchValue = switchValue;
-        _loaded = true;
-      });
-    }
+    if (!mounted || resourcesReleased) return;
+    if (generation != _editGeneration || _pendingSaves > 0) return;
+    setState(() {
+      for (int i = 0; i < _controllers.length; i++) {
+        if (_controllers[i].text != texts[i]) _controllers[i].text = texts[i];
+      }
+      _switchValue = switchValue;
+      _loaded = true;
+    });
   }
 
   Future<void> _saveCredentials() async {
     // Called fire-and-forget from onChanged; log write failures so they are
     // not silently dropped (HBK-AUDIT-162).
+    _pendingSaves++;
     try {
       final repo = SyncRepository(widget.settingsContext.appModel.database);
       await widget.save(repo, _texts, _switchValue);
     } catch (e, stack) {
       ErrorLogService.instance.log(widget.saveLogTag, e, stack);
+    } finally {
+      _pendingSaves--;
     }
   }
 
@@ -179,7 +211,7 @@ class _CredentialConfigWidgetState extends State<_CredentialConfigWidget> {
               obscureText: widget.fields[i].obscure,
               keyboardType: widget.fields[i].keyboardType,
               maxLines: widget.fields[i].maxLines,
-              onChanged: (_) => _saveCredentials(),
+              onChanged: (_) => _onEdited(),
             ),
           ],
           if (widget.switchTitle != null) ...<Widget>[
@@ -189,7 +221,7 @@ class _CredentialConfigWidgetState extends State<_CredentialConfigWidget> {
               value: _switchValue,
               onChanged: (bool v) {
                 setState(() => _switchValue = v);
-                _saveCredentials();
+                _onEdited();
               },
             ),
             const SizedBox(height: 8),
@@ -374,7 +406,8 @@ Future<Map<String, Object?>> _runCredentialConfigCli(
       'message': outcome.message,
     };
   }
-  if (changed) settings.refresh();
+  // 开着的表单经仓库的凭据广播（[_CredentialConfigWidget.revision]）自己重读，
+  // 这里不用 refresh 碰运气。
   return result;
 }
 
@@ -464,6 +497,7 @@ class _WebDavConfigWidget extends StatelessWidget {
     return _CredentialConfigWidget(
       settingsContext: settingsContext,
       saveLogTag: 'SyncConfig.saveWebDav',
+      revision: SyncRepository.webDavCredentialsRevision,
       fields: <_CredentialFieldSpec>[
         _CredentialFieldSpec(
           label: t.sync_webdav_url,
@@ -745,6 +779,7 @@ class _FtpConfigWidget extends StatelessWidget {
     return _CredentialConfigWidget(
       settingsContext: settingsContext,
       saveLogTag: 'SyncConfig.saveFtp',
+      revision: SyncRepository.ftpCredentialsRevision,
       fields: <_CredentialFieldSpec>[
         _CredentialFieldSpec(
           label: t.sync_host,
@@ -851,6 +886,7 @@ class _SftpConfigWidget extends StatelessWidget {
     return _CredentialConfigWidget(
       settingsContext: settingsContext,
       saveLogTag: 'SyncConfig.saveSftp',
+      revision: SyncRepository.sftpCredentialsRevision,
       fields: <_CredentialFieldSpec>[
         _CredentialFieldSpec(
           label: t.sync_host,

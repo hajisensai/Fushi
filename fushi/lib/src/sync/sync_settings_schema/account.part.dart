@@ -14,18 +14,27 @@ class _SyncAccountWidget extends StatefulWidget {
   State<_SyncAccountWidget> createState() => _SyncAccountWidgetState();
 }
 
-class _SyncAccountWidgetState extends State<_SyncAccountWidget> {
+class _SyncAccountWidgetState extends State<_SyncAccountWidget>
+    with StateResourceScope<_SyncAccountWidget> {
   bool _isAuthenticated = false;
   bool _isLoading = false;
   bool _initialCheckDone = false;
   String? _email;
   SyncRemote? _backend;
 
+  /// 登录状态查询的代数：并发的几次查询里只认最后发起的那次，先发后到的旧结果不覆盖。
+  int _checkGeneration = 0;
+
   @override
   void initState() {
     super.initState();
+    // 别处登出（`config run sync.account_status op=sign_out`、鉴权失效自动登出）或
+    // 换了云备份后端时重查，不停在 initState 那一刻的状态。
+    listenTo(SyncRepository.syncAccountRevision, _onAccountChanged);
     _checkAuth();
   }
+
+  void _onAccountChanged() => unawaited(_checkAuth());
 
   Future<SyncRemote> _resolveBackend() async {
     final repo = SyncRepository(widget.settingsContext.appModel.database);
@@ -37,12 +46,14 @@ class _SyncAccountWidgetState extends State<_SyncAccountWidget> {
   }
 
   Future<void> _checkAuth() async {
+    final int generation = ++_checkGeneration;
     try {
       final ({bool signedIn, String? email}) status = await _syncAccountStatus(
         widget.settingsContext.appModel,
         await _resolveBackend(),
       );
-      if (mounted) {
+      if (generation != _checkGeneration) return;
+      if (mounted && !resourcesReleased) {
         setState(() {
           _isAuthenticated = status.signedIn;
           _email = status.email;
@@ -235,8 +246,8 @@ final SettingsCliAction _syncAccountCliAction = SettingsCliAction(
       case '' || 'status':
         break;
       case 'sign_out' || 'signout' || 'logout':
+        // 开着的账号行经 SyncRepository.syncAccountRevision 自己重查。
         await _signOutSyncAccount(c.appModel, backend);
-        c.refresh();
       case 'sign_in' || 'signin' || 'login':
         throw StateError(
           '云盘登录要在浏览器里完成 OAuth 授权，CLI 代替不了：'

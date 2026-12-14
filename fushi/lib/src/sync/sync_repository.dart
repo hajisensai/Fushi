@@ -875,8 +875,16 @@ class SyncRepository implements InterconnectPairingSource {
           backendTypePrefKey: raw,
       };
 
-  Future<void> setBackendType(SyncBackendType type) =>
-      _setString(_keyBackendType, type.name);
+  /// 云盘账号状态的进程内「已变更」广播：换了云备份后端（[setBackendType]）、登出
+  /// （`signOutSyncBackend`：设置页按钮、`config run sync.account_status op=sign_out`、
+  /// 鉴权失效后的自动登出）都会 bump。账号行收到后重新查登录状态，不靠只在
+  /// initState 查一次的旧值。
+  static final ValueNotifier<int> syncAccountRevision = ValueNotifier<int>(0);
+
+  Future<void> setBackendType(SyncBackendType type) async {
+    await _setString(_keyBackendType, type.name);
+    syncAccountRevision.value++;
+  }
 
   /// 云备份通道总开关，与 [isInterconnectEnabled] 对称。默认 true：开关出现前云通道
   /// 「只要选了后端就恒尝试」，缺行时保持这一既有行为。
@@ -961,8 +969,9 @@ class SyncRepository implements InterconnectPairingSource {
         if (smbUrl != null) await _setString(_keyWebDavUrl, smbUrl);
         if (smbUser != null) await _setString(_keyWebDavUsername, smbUser);
         if (smbPass != null) await _setString(_keyWebDavPassword, smbPass);
+        webDavCredentialsRevision.value++;
       }
-      await _setString(_keyBackendType, SyncBackendType.webDav.name);
+      await setBackendType(SyncBackendType.webDav);
     }
 
     for (final String k in const <String>[
@@ -1239,38 +1248,67 @@ class SyncRepository implements InterconnectPairingSource {
   Future<void> setInterconnectServiceConfigSyncEnabled(bool v) =>
       _db.setPrefTyped<bool>(_keyInterconnectServiceConfigSync, v);
 
-  // ── WebDAV credentials ────────────────────────────────────────────
+  // ── WebDAV / FTP / SFTP credentials ───────────────────────────────
+
+  /// 三套服务器凭据各自的进程内「已变更」广播（与 [interconnectEnabledRevision]
+  /// 同一范式）。凭据的写入口不止设置页表单：`config run sync.<webdav|ftp|sftp>_config`、
+  /// 后端登出清凭据（FTP / SFTP 的 signOut）都会写；表单若只在 initState 读一次，
+  /// 开着页面时就一直显示旧值，用户再改任一字段还会把整份旧值存回去、覆盖刚写入的
+  /// 新值。bump 放在**每个写方法**里，谁写都不会漏发；消费方收到后重读真值。
+  static final ValueNotifier<int> webDavCredentialsRevision =
+      ValueNotifier<int>(0);
+
+  /// FTP 凭据（含端口与 TLS）的变更广播，见 [webDavCredentialsRevision]。
+  static final ValueNotifier<int> ftpCredentialsRevision = ValueNotifier<int>(
+    0,
+  );
+
+  /// SFTP 凭据（含端口与私钥）的变更广播，见 [webDavCredentialsRevision]。
+  static final ValueNotifier<int> sftpCredentialsRevision = ValueNotifier<int>(
+    0,
+  );
+
+  /// 写一格凭据并发 [revision] 广播：凭据写方法只经这里落盘。
+  static Future<void> _writeCredential(
+    ValueNotifier<int> revision,
+    Future<void> write,
+  ) async {
+    await write;
+    revision.value++;
+  }
+
+  /// 有值写、null 删的凭据格（机密按 [_encodeSecret] 编码后存）。
+  Future<void> _setCredential(
+    ValueNotifier<int> revision,
+    String key,
+    String? value, {
+    bool secret = false,
+  }) => _writeCredential(
+    revision,
+    value == null
+        ? _deleteKey(key)
+        : _setString(key, secret ? _encodeSecret(value) : value),
+  );
 
   Future<String?> getWebDavUrl() => _db.getPref(_keyWebDavUrl);
-  Future<void> setWebDavUrl(String? url) async {
-    if (url == null) {
-      await _deleteKey(_keyWebDavUrl);
-      return;
-    }
-    await _setString(_keyWebDavUrl, url);
-  }
+  Future<void> setWebDavUrl(String? url) =>
+      _setCredential(webDavCredentialsRevision, _keyWebDavUrl, url);
 
   Future<String?> getWebDavUsername() => _db.getPref(_keyWebDavUsername);
-  Future<void> setWebDavUsername(String? username) async {
-    if (username == null) {
-      await _deleteKey(_keyWebDavUsername);
-      return;
-    }
-    await _setString(_keyWebDavUsername, username);
-  }
+  Future<void> setWebDavUsername(String? username) =>
+      _setCredential(webDavCredentialsRevision, _keyWebDavUsername, username);
 
   Future<String?> getWebDavPassword() async {
     final encoded = await _db.getPref(_keyWebDavPassword);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
-  Future<void> setWebDavPassword(String? password) async {
-    if (password == null) {
-      await _deleteKey(_keyWebDavPassword);
-      return;
-    }
-    await _setString(_keyWebDavPassword, _encodeSecret(password));
-  }
+  Future<void> setWebDavPassword(String? password) => _setCredential(
+    webDavCredentialsRevision,
+    _keyWebDavPassword,
+    password,
+    secret: true,
+  );
 
   // ── Encoding ─────────────────────────────────────────────────────
 
@@ -1327,29 +1365,31 @@ class SyncRepository implements InterconnectPairingSource {
   static const _keyFtpUseTls = 'sync_ftp_use_tls';
 
   Future<String?> getFtpHost() => _db.getPref(_keyFtpHost);
-  Future<void> setFtpHost(String? v) => _setOrDelete(_keyFtpHost, v);
+  Future<void> setFtpHost(String? v) =>
+      _setCredential(ftpCredentialsRevision, _keyFtpHost, v);
   Future<int> getFtpPort() => _db.getPrefTyped<int>(_keyFtpPort, 21);
-  Future<void> setFtpPort(int v) => _db.setPrefTyped<int>(_keyFtpPort, v);
+  Future<void> setFtpPort(int v) => _writeCredential(
+    ftpCredentialsRevision,
+    _db.setPrefTyped<int>(_keyFtpPort, v),
+  );
   Future<String?> getFtpUsername() => _db.getPref(_keyFtpUsername);
-  Future<void> setFtpUsername(String? v) => _setOrDelete(_keyFtpUsername, v);
+  Future<void> setFtpUsername(String? v) =>
+      _setCredential(ftpCredentialsRevision, _keyFtpUsername, v);
 
   Future<String?> getFtpPassword() async {
     final encoded = await _db.getPref(_keyFtpPassword);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
-  Future<void> setFtpPassword(String? v) async {
-    if (v == null) {
-      await _deleteKey(_keyFtpPassword);
-      return;
-    }
-    await _setString(_keyFtpPassword, _encodeSecret(v));
-  }
+  Future<void> setFtpPassword(String? v) =>
+      _setCredential(ftpCredentialsRevision, _keyFtpPassword, v, secret: true);
 
   Future<bool> isFtpTlsEnabled() =>
       _db.getPrefTyped<bool>(_keyFtpUseTls, false);
-  Future<void> setFtpTlsEnabled(bool v) =>
-      _db.setPrefTyped<bool>(_keyFtpUseTls, v);
+  Future<void> setFtpTlsEnabled(bool v) => _writeCredential(
+    ftpCredentialsRevision,
+    _db.setPrefTyped<bool>(_keyFtpUseTls, v),
+  );
 
   // ── SFTP credentials ────────────────────────────────────────────
 
@@ -1360,37 +1400,40 @@ class SyncRepository implements InterconnectPairingSource {
   static const _keySftpPrivateKey = 'sync_sftp_private_key';
 
   Future<String?> getSftpHost() => _db.getPref(_keySftpHost);
-  Future<void> setSftpHost(String? v) => _setOrDelete(_keySftpHost, v);
+  Future<void> setSftpHost(String? v) =>
+      _setCredential(sftpCredentialsRevision, _keySftpHost, v);
   Future<int> getSftpPort() => _db.getPrefTyped<int>(_keySftpPort, 22);
-  Future<void> setSftpPort(int v) => _db.setPrefTyped<int>(_keySftpPort, v);
+  Future<void> setSftpPort(int v) => _writeCredential(
+    sftpCredentialsRevision,
+    _db.setPrefTyped<int>(_keySftpPort, v),
+  );
   Future<String?> getSftpUsername() => _db.getPref(_keySftpUsername);
-  Future<void> setSftpUsername(String? v) => _setOrDelete(_keySftpUsername, v);
+  Future<void> setSftpUsername(String? v) =>
+      _setCredential(sftpCredentialsRevision, _keySftpUsername, v);
 
   Future<String?> getSftpPassword() async {
     final encoded = await _db.getPref(_keySftpPassword);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
-  Future<void> setSftpPassword(String? v) async {
-    if (v == null) {
-      await _deleteKey(_keySftpPassword);
-      return;
-    }
-    await _setString(_keySftpPassword, _encodeSecret(v));
-  }
+  Future<void> setSftpPassword(String? v) => _setCredential(
+    sftpCredentialsRevision,
+    _keySftpPassword,
+    v,
+    secret: true,
+  );
 
   Future<String?> getSftpPrivateKey() async {
     final encoded = await _db.getPref(_keySftpPrivateKey);
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
-  Future<void> setSftpPrivateKey(String? v) async {
-    if (v == null) {
-      await _deleteKey(_keySftpPrivateKey);
-      return;
-    }
-    await _setString(_keySftpPrivateKey, _encodeSecret(v));
-  }
+  Future<void> setSftpPrivateKey(String? v) => _setCredential(
+    sftpCredentialsRevision,
+    _keySftpPrivateKey,
+    v,
+    secret: true,
+  );
 
   // ── Fushi Server config ─────────────────────────────────────────
 
