@@ -224,9 +224,6 @@ class InertProfileRepository implements ProfileRepository {
     ComboDocument document,
   ) async => false;
 
-  @override
-  Future<T> inProfileTransaction<T>(Future<T> Function() action) => action();
-
   /// 惰性仓库没有可还原的组合：一律按「冲突」返回 null，撤销方判 superseded。
   @override
   Future<bool?> restoreComboFields(
