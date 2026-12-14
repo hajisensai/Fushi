@@ -19,6 +19,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
+import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 
@@ -54,6 +55,7 @@ class TtsCastLine {
     this.evidence,
     this.voice,
     this.say,
+    this.nameRefs = const <String, String>{},
   });
 
   /// 角色名；[kTtsNarrator] = 旁白，[kTtsUnknown] = 说话人不明。
@@ -94,6 +96,9 @@ class TtsCastLine {
   /// 原文。与漫画演出稿同名字段。
   final String? say;
 
+  /// 这一句里各人名写法指的是谁（见 `cast_name_referents.dart`；与漫画演出稿同名字段）。
+  final CastNameReferents nameRefs;
+
   /// 实际类型：标了用标的；没标时旁白 = 叙述、其余 = 说出口。
   CastLineKind get effectiveKind =>
       kind ??
@@ -123,6 +128,7 @@ class TtsCastLine {
     int? seed,
     String? voice,
     String? say,
+    CastNameReferents? nameRefs,
     bool clearKind = false,
     bool clearSeed = false,
     bool clearVoice = false,
@@ -144,6 +150,7 @@ class TtsCastLine {
     evidence: clearAiFields ? null : evidence,
     voice: clearVoice ? null : voice ?? this.voice,
     say: clearSay ? null : say ?? this.say,
+    nameRefs: nameRefs ?? this.nameRefs,
   );
 
   /// 换上 [voice] / [say]（null 清掉），其余照旧。
@@ -181,6 +188,7 @@ class TtsCastLine {
     if (evidence != null) 'ev': evidence!.name,
     if (voice != null) 'voice': voice,
     if (say != null) 'say': say,
+    if (nameRefs.isNotEmpty) 'refs': nameRefs,
   };
 
   /// 宽松解析（旧文件照读）：演出字段按 [CastLineDirection.fromJson] 夹到范围；
@@ -215,6 +223,7 @@ class TtsCastLine {
       say: raw['say'] is String && (raw['say'] as String).trim().isNotEmpty
           ? raw['say'] as String
           : null,
+      nameRefs: castNameReferentsFromJson(raw['refs']),
     );
   }
 }
@@ -360,6 +369,27 @@ class TtsCast {
   String? sayFor(int section, int matchStart) =>
       lines[ttsLineKey(section, matchStart)]?.say;
 
+  /// 这一句里各人名写法指的是谁（没判定过为空）。
+  CastNameReferents nameRefsFor(int section, int matchStart) =>
+      lines[ttsLineKey(section, matchStart)]?.nameRefs ??
+      const <String, String>{};
+
+  /// 记下这一句里人名写法指的是谁（并进已有的）。没有标注行的句子按旁白建一行
+  /// （来源仍是 AI，之后的标注照常给它定说话人）。
+  void addLineNameRefs(int section, int matchStart, CastNameReferents refs) {
+    if (refs.isEmpty) return;
+    final String key = ttsLineKey(section, matchStart);
+    final TtsCastLine base =
+        lines[key] ??
+        const TtsCastLine(speaker: kTtsNarrator, source: TtsCastSource.llm);
+    lines[key] = base.copyWith(
+      nameRefs: Map<String, String>.unmodifiable(<String, String>{
+        ...base.nameRefs,
+        ...refs,
+      }),
+    );
+  }
+
   /// 给一句单独指定声音 / 念法（null 清掉）；没有标注行的句子按旁白建一行。
   void setLineOverrides(
     int section,
@@ -443,10 +473,19 @@ class TtsCast {
   /// 把一个角色改名 / 合并进另一个角色（LLM 常把同一人标成两个名字）。
   void renameSpeaker(String from, String to) {
     if (from == to) return;
-    lines.updateAll(
-      (String _, TtsCastLine line) =>
-          line.speaker == from ? line.copyWith(speaker: to) : line,
-    );
+    lines.updateAll((String _, TtsCastLine line) {
+      final CastNameReferents refs = renameCastNameReferents(
+        line.nameRefs,
+        from,
+        to,
+      );
+      return line.speaker == from || !identical(refs, line.nameRefs)
+          ? line.copyWith(
+              speaker: line.speaker == from ? to : null,
+              nameRefs: refs,
+            )
+          : line;
+    });
     final String? voice = voices.remove(from);
     if (voice != null) voices.putIfAbsent(to, () => voice);
     // 角色表：旧名成为新名的别名（下次标注时 LLM 会把它认作同一人）。

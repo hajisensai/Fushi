@@ -359,7 +359,8 @@ String mangaLineText(
 /// 一句的显示文字与实际念的文字。手动填写的念法（`say`）是用户写好的最终文字，两者
 /// 都是它、不过替换表；否则 OCR 拼出的原文：显示过普通替换，念的先把底本换成页面
 /// 印着的注音读音（[resolveMangaLineTexts]），同卷别处注过音、这里没注的词也按那个
-/// 读音（[MangaRubyReadings]，替换表里写了的词以替换表为准），再过替换表加人名读法。
+/// 读音（[MangaRubyReadings]，替换表里写了的词以替换表为准），再过替换表加人名读法
+/// （同一写法几个角色各有读法时按这句记下的指代 [MangaScriptLine.nameRefs] 挑）。
 ({String text, String spoken}) mangaLineTexts(
   MangaScriptLine line,
   List<List<MokuroBlock>> pageBlocks, {
@@ -367,22 +368,52 @@ String mangaLineText(
 }) {
   final String? say = line.say;
   if (say != null) return (text: say.trim(), spoken: say.trim());
+  final ({String text, String spoken}) raw = _mangaLineRawTexts(
+    line,
+    pageBlocks,
+    substitutions,
+  );
+  return (
+    text: applyCastSubstitutions(raw.text, substitutions),
+    spoken: applyCastSpokenSubstitutions(
+      raw.spoken,
+      substitutions,
+      referents: line.nameRefs,
+    ),
+  );
+}
+
+/// 一句过替换表之前念的文字（底本已换成页面注音读音）：判定人名指代时拿它找「几个
+/// 角色共用的写法」，与 [mangaLineTexts] 实际替换的是同一段文字。手填念法的句子不过
+/// 替换表，返回 null。
+String? mangaLineSpokenBeforeSubstitutions(
+  MangaScriptLine line,
+  List<List<MokuroBlock>> pageBlocks, {
+  List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
+}) => line.say != null
+    ? null
+    : _mangaLineRawTexts(line, pageBlocks, substitutions).spoken;
+
+({String text, String spoken}) _mangaLineRawTexts(
+  MangaScriptLine line,
+  List<List<MokuroBlock>> pageBlocks,
+  List<CastTextSubstitution> substitutions,
+) {
   final ({String text, String spoken}) raw = resolveMangaLineTexts(
     line,
     line.page < pageBlocks.length
         ? pageBlocks[line.page]
         : const <MokuroBlock>[],
   );
-  final String spoken = MangaRubyReadings.ofVolume(pageBlocks).apply(
-    raw.spoken.trim(),
-    skip: <String>{
-      for (final CastTextSubstitution s in substitutions)
-        if (s.enabled) s.source,
-    },
-  );
   return (
-    text: applyCastSubstitutions(raw.text.trim(), substitutions),
-    spoken: applyCastSpokenSubstitutions(spoken, substitutions),
+    text: raw.text.trim(),
+    spoken: MangaRubyReadings.ofVolume(pageBlocks).apply(
+      raw.spoken.trim(),
+      skip: <String>{
+        for (final CastTextSubstitution s in substitutions)
+          if (s.enabled) s.source,
+      },
+    ),
   );
 }
 

@@ -184,6 +184,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     final TtsBookPlan plan = ttsPlanWithSubstitutions(
       await buildStudioPlan(loaded.book, tts),
       bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+      cast: bundle.cast,
     );
     final List<TtsRenderChapter> chapters = groupTtsRenderChapters(
       plan.sentences,

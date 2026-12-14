@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -108,9 +109,12 @@ class SeriesCastProfile {
 
   bool get isEmpty => roster.isEmpty && voices.isEmpty && substitutions.isEmpty;
 
-  /// 生成时实际念的文字：按本系列替换表（含人名读法）改写 [text]。
-  String spokenText(String text) =>
-      applyCastSpokenSubstitutions(text, substitutions);
+  /// 生成时实际念的文字：按本系列替换表（含人名读法）改写 [text]；[referents] =
+  /// 这一句里各人名写法指的是谁。
+  String spokenText(
+    String text, {
+    CastNameReferents referents = const <String, String>{},
+  }) => applyCastSpokenSubstitutions(text, substitutions, referents: referents);
 
   /// 记住一卷里标注出的角色。
   void learnRoster(Iterable<TtsCastCharacter> found) =>
@@ -120,6 +124,13 @@ class SeriesCastProfile {
   void renameCharacter(String from, String to) {
     if (from == to) return;
     voices.renameCharacter(from, to);
+    // 人名条目按「写法 + 所属角色」认，所属角色跟着改名（各行记下的指代由选角表 /
+    // 演出稿自己改）。
+    for (int i = 0; i < substitutions.length; i++) {
+      if (substitutions[i].character == from) {
+        substitutions[i] = substitutions[i].withCharacter(to);
+      }
+    }
     final TtsCastCharacter? gone = roster.remove(from);
     if (gone != null && to != kTtsUnknown && to != kTtsNarrator) {
       mergeCastRoster(roster, <TtsCastCharacter>[

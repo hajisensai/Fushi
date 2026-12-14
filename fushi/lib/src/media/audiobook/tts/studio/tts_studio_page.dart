@@ -8,9 +8,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
+import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/providers/openai_compatible_tts_provider.dart';
@@ -28,6 +30,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/cast_substitutions_page.dart';
@@ -35,6 +38,7 @@ import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_lines_page.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_name_referents.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
@@ -179,7 +183,82 @@ class _TtsStudioPageState extends State<TtsStudioPage>
 
   /// 手改选角表 / 系列被锁住：本页在标注，或按系列跑正在跑（它会改盘上的选角表与
   /// 系列档案，跑完后重读）。
-  bool get _castLocked => _annotating || (_seriesRun?.running ?? false);
+  bool get _castLocked =>
+      _annotating || _resolvingReferents || (_seriesRun?.running ?? false);
+
+  /// 正在判定「几个角色共用的名字写法」指的是谁（见 `tts_cast_name_referents.dart`）。
+  bool _resolvingReferents = false;
+
+  // [_pendingNameReferents] 的缓存：按选角表 / 系列档案 / 计划对象认，换了才重算
+  // （整本书逐句过一遍匹配，不能每次 build 都算）。
+  TtsCast? _referentCountCast;
+  SeriesCastProfile? _referentCountSeries;
+  TtsBookPlan? _referentCountPlan;
+  int _referentCount = 0;
+
+  /// 还没判定指的是谁的句子数（系列替换表里没有共用写法时为 0）。
+  int get _pendingNameReferents {
+    final TtsBookPlan? plan = _plan;
+    final SeriesCastProfile? series = _series;
+    if (plan == null || series == null) return 0;
+    if (!identical(_referentCountCast, _cast) ||
+        !identical(_referentCountSeries, series) ||
+        !identical(_referentCountPlan, plan)) {
+      _referentCountCast = _cast;
+      _referentCountSeries = series;
+      _referentCountPlan = plan;
+      _referentCount = ttsPendingNameReferentCount(
+        cast: _cast,
+        plan: plan,
+        table: series.substitutions,
+      );
+    }
+    return _referentCount;
+  }
+
+  /// 让 AI 判定这些句子里的名字指的是谁，记进选角表；之后制作时按它挑读法（念的文字
+  /// 变了的章缓存键跟着变，下次生成重做）。
+  Future<void> _resolveNameReferents() async {
+    final TtsBookPlan? plan = _plan;
+    final SeriesCastProfile? series = _series;
+    if (plan == null || series == null || _castLocked) return;
+    final ({CastNameReferentAsk ask, void Function() close})? asker =
+        ttsCastNameReferentAsk(widget.appModel);
+    if (asker == null) {
+      FushiToast.show(msg: t.audiobook_studio_cast_no_ai);
+      return;
+    }
+    setState(() => _resolvingReferents = true);
+    String message;
+    try {
+      final CastNameReferentSummary done = await runTtsCastNameReferents(
+        cast: _cast,
+        plan: plan,
+        table: series.substitutions,
+        roster: series.roster.values,
+        ask: asker.ask,
+        save: _saveCast,
+      );
+      message = done.failure == null
+          ? t.tts_name_referents_done(
+              resolved: done.resolved,
+              asked: done.asked,
+            )
+          : t.tts_name_referents_failed(code: done.failure!);
+    } on AiChatFailure catch (e) {
+      message = t.tts_name_referents_failed(code: aiFailureText(e.message));
+    } finally {
+      asker.close();
+    }
+    if (!mounted) return;
+    setState(() {
+      _resolvingReferents = false;
+      _referentCountCast = null;
+    });
+    FushiToast.show(msg: message);
+    unawaited(_refreshAudioStates());
+  }
+
   bool _annotateCancelled = false;
   int _annotateDone = 0;
   int _annotateTotal = 0;
@@ -1825,6 +1904,21 @@ class _TtsStudioPageState extends State<TtsStudioPage>
                       : null,
                 ),
             ],
+            if (_resolvingReferents || _pendingNameReferents > 0)
+              AdaptiveSettingsRow(
+                key: const ValueKey<String>('tts-studio-cast-name-referents'),
+                icon: FushiIcons.person,
+                showIcon: true,
+                title: t.tts_name_referents_pending(n: _pendingNameReferents),
+                titleMaxLines: 3,
+                subtitle: _resolvingReferents
+                    ? t.tts_name_referents_running
+                    : t.tts_name_referents_hint,
+                subtitleMaxLines: 4,
+                onTap: _castLocked
+                    ? null
+                    : () => unawaited(_resolveNameReferents()),
+              ),
             if (reviewCount > 0)
               AdaptiveSettingsRow(
                 key: const ValueKey<String>('tts-studio-cast-review'),

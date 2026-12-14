@@ -8,6 +8,7 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
@@ -35,23 +36,33 @@ CastVoicingStore ttsVoicingStoreFor(AudioProductionHost appModel) =>
 /// 送去合成的文字可能已被读音词典改写过（ruby 底本换成读音、词典规则），所以对它单独
 /// 替换（原文写法被读音改掉的就不再命中）。人名读法条目只改送去合成的文字。
 /// 选角表的行键是 `(section, matchStart)`，与文字无关，所以替换不影响选角与账本。
+///
+/// 同一写法几个角色各有读法时，念哪个看 [cast] 里这一句记下的指代
+/// （`TtsCastLine.nameRefs`，见 `tts_cast_name_referents.dart`）。
 TtsBookPlan ttsPlanWithSubstitutions(
   TtsBookPlan plan,
-  List<CastTextSubstitution> table,
-) {
+  List<CastTextSubstitution> table, {
+  required TtsCast cast,
+}) {
   if (table.isEmpty) return plan;
   return TtsBookPlan(<TtsPlanSentence>[
-    for (final TtsPlanSentence s in plan.sentences) _substituted(s, table),
+    for (final TtsPlanSentence s in plan.sentences)
+      _substituted(s, table, cast.nameRefsFor(s.section, s.matchStart)),
   ]);
 }
 
 TtsPlanSentence _substituted(
   TtsPlanSentence s,
   List<CastTextSubstitution> table,
+  CastNameReferents referents,
 ) {
   // 显示文字（cue / 制卡）只过普通替换；念的文字再加人名读法（读法不进显示层）。
   final String text = applyCastSubstitutions(s.text, table);
-  final String spoken = applyCastSpokenSubstitutions(s.spokenText, table);
+  final String spoken = applyCastSpokenSubstitutions(
+    s.spokenText,
+    table,
+    referents: referents,
+  );
   if (identical(text, s.text) && identical(spoken, s.spokenText)) return s;
   return TtsPlanSentence(
     section: s.section,

@@ -878,15 +878,7 @@ Future<TtsCharacterEdit> editMangaCharacter(
   if (renameRaw != null) {
     final String to = ttsSpeakerFromWire(renameRaw);
     if (to == name) throw const CtlFailure.badRequest('新名字与原名相同');
-    for (int i = 0; i < script.lines.length; i++) {
-      if (script.lines[i].speaker == name) {
-        script.lines[i] = script.lines[i].copyWith(
-          speaker: to,
-          source: TtsCastSource.user,
-        );
-        renamed++;
-      }
-    }
+    renamed += script.renameLineCharacter(name, to);
     final TtsCastCharacter? gone = script.roster.remove(name) ?? roster[name];
     if (to != kTtsUnknown && to != kTtsNarrator) {
       mergeCastRoster(script.roster, <TtsCastCharacter>[
