@@ -17,6 +17,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -3185,6 +3186,21 @@ JSON.stringify((function(){
                 args.isNotEmpty ? args.first : null,
                 resources: mounted ? widget.resourceSource : null,
               ),
+            );
+          },
+        );
+
+        // 词典自带脚本的 localStorage（拍板台 c3n-b6Qmjg）：沙箱里的垫片经父页面把初值请求
+        // 与写入交到这里，[dictStorageBridgeReply] 按词典名分区落盘。应用外查词窗的同名桥
+        // （overlay_bridge_handlers）走同一个函数。
+        controller.addJavaScriptHandler(
+          handlerName: 'dictStorage',
+          callback: (args) {
+            return _guardJsBridge<Object?>(
+              'DictPopupWebview.dictStorage',
+              null,
+              ErrorLogService.instance,
+              () => dictStorageBridgeReply(args.isNotEmpty ? args.first : null),
             );
           },
         );

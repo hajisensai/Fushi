@@ -275,6 +275,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 词典自带脚本的 localStorage `<support>/dictionary_script_storage/<词典名的 SHA-256>.json`
+  /// （拍板台 c3n-b6Qmjg，`DictScriptStorage`）：用户在词典自带设置页（maldpeconfig /
+  /// oaldcfg 一类）选的选项。删词典时由词典删除链清掉对应的那一份，存储页不放开删除。
+  dictionaryScriptStorage(
+    id: 'dictionary_script_storage',
+    root: StorageRootId.support,
+    relativePath: 'dictionary_script_storage',
+    category: StorageCategoryId.dictionaries,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 视频剪辑导出 `<导出基目录>/video_clips`：交给用户的导出物，直连平台目录，
   /// 刻意不随数据根走（[StorageRootId.userExports]）。
   videoClips(

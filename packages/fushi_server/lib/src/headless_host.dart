@@ -1150,6 +1150,10 @@ class HeadlessHost {
       bookDiskCleanup: const HostNotApplicable<LibraryBookDiskCleanup>(
         '服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行',
       ),
+      dictionaryDeletedCleanup:
+          const HostNotApplicable<LibraryDictionaryDeletedCleanup>(
+            '服务端不跑词典自带脚本（没有弹窗沙箱与 dictStorage 桥），词典没有 DB 行与资源目录以外的附属数据',
+          ),
       onlineMangaReader: HostNotApplicable<OnlineMangaHostReader>(
         '服务端没有在线漫画源运行时：只供已下载的章',
       ),

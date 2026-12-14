@@ -9,14 +9,20 @@ final class LocalDictionaryLibraryHost extends _LibraryHostModule
     required LibraryHostContext context,
     required Directory dictionaryResourceRoot,
     required Future<void> Function() refreshDictionaryCache,
+    required HostSlot<LibraryDictionaryDeletedCleanup> deletedCleanup,
   }) : _dictionaryResourceRoot = dictionaryResourceRoot,
        _refreshDictionaryCache = refreshDictionaryCache,
+       _deletedCleanup = deletedCleanup,
        super(context);
 
   final Directory _dictionaryResourceRoot;
 
   /// 词典库变动后刷新内存词典缓存。
   final Future<void> Function() _refreshDictionaryCache;
+
+  /// 删词典后的附属数据清理（[LibraryHostDependencies.dictionaryDeletedCleanup]；没接时删词典只删
+  /// DB 行与资源目录）。app 接的与本机删词典调的是同一个实现。
+  final HostSlot<LibraryDictionaryDeletedCleanup> _deletedCleanup;
 
   /// host 当前实时词典清单（从 DictionaryMeta 表读，目录字段见
   /// [RemoteDictionaryInfo.fromMetadataRow]）。
@@ -74,7 +80,7 @@ final class LocalDictionaryLibraryHost extends _LibraryHostModule
     });
   }
 
-  /// 从 host 实时库删除名为 [name] 的词典（DB 元数据 + 资源目录）。
+  /// 从 host 实时库删除名为 [name] 的词典（DB 元数据 + 资源目录 + 宿主登记的附属数据）。
   /// 名称含路径穿越字符时抛 [ArgumentError]。
   @override
   Future<void> deleteDictionary(String name) async {
@@ -93,6 +99,8 @@ final class LocalDictionaryLibraryHost extends _LibraryHostModule
         Directory(p.join(_dictionaryResourceRoot.path, name)),
         reloadEngine: _refreshDictionaryCache,
       );
+      // 词典已经删掉之后才清附属数据（覆盖导入走 [importDictionary]，不经这里，附属数据留着）。
+      await _deletedCleanup.valueOrNull?.call(name);
     });
   }
 }

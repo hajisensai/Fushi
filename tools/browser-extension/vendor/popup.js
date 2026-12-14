@@ -5108,6 +5108,260 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   });
 })();`;
 
+// ── 词典脚本的 localStorage（拍板台 c3n-b6Qmjg）─────────────────────────────────────────
+// 沙箱 frame 没有 allow-same-origin，文档是不透明源：读 window.localStorage /
+// sessionStorage 直接抛 SecurityError。带设置页的 MDX 词典（韦氏高阶双解的 maldpeconfig、
+// OALDPEX 的 oaldcfg）开头就读 localStorage 里的选项，一抛错整段初始化脚本中止：选项点不动、
+// 默认该收起的块全部展开。给不了同源（那等于撤掉沙箱），所以存储由宿主代持：
+//   · 沙箱文档里先装一个 Storage 形状的对象顶替 window.localStorage（DICT_SANDBOX_STORAGE_JS，
+//     排在辅助脚本与全部词典脚本之前）。初值是宿主在生成文档时写进去的这本词典的快照，
+//     读是同步的；写入按微任务攒成一条 storage 消息交给父页面。
+//   · 父页面按 frame 所属词典把写入攒一小段时间（DICT_STORAGE_FLUSH_MS），经 dictStorage 桥
+//     交宿主落盘（app：Dart DictScriptStorage，一本词典一个文件；浏览器扩展：chrome.storage.local）。
+//   · 存储按词典名分区：一本词典读不到别的词典写的值；宿主自己的 localStorage / cookie 不经这里。
+//   · sessionStorage 只在这个 frame 里活着，不过桥。document.cookie 不垫（仍按不透明源抛错）。
+// 配额与浏览器的 localStorage 同构（超了抛 QuotaExceededError），三个数与 Dart
+// kDictScriptStorage*、dict-frame.js、bridge-shim.js 同值（dict_script_storage_test.dart 守着）。
+const DICT_STORAGE_MAX_KEY_LENGTH = 256;
+const DICT_STORAGE_MAX_ITEMS = 512;
+const DICT_STORAGE_MAX_SIZE = 262144;
+const DICT_STORAGE_FLUSH_MS = 150;
+
+// 以 (seed, limits) 调用的函数源码。seed 是 [[key, value], …]（不用对象字面量：键可以是
+// __proto__）。不含反斜杠与模板插值，原样拼进沙箱文档。
+const DICT_SANDBOX_STORAGE_JS = `function (seed, limits) {
+  var pending = [];
+  var pendingClear = false;
+  var scheduled = false;
+  function flush() {
+    scheduled = false;
+    var message = { __fushiDictSandbox: 1, type: 'storage', clear: pendingClear, changes: pending };
+    pending = [];
+    pendingClear = false;
+    try { parent.postMessage(message, '*'); } catch (e) {}
+  }
+  // key 为 null 表示 clear：它之前攒下的写入都被它盖掉。
+  function persist(key, value) {
+    if (key === null) {
+      pending = [];
+      pendingClear = true;
+    } else {
+      pending.push([key, value]);
+    }
+    if (scheduled) return;
+    scheduled = true;
+    Promise.resolve().then(flush);
+  }
+  function quota() {
+    try {
+      return new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    } catch (e) {
+      var error = new Error('The quota has been exceeded.');
+      error.name = 'QuotaExceededError';
+      return error;
+    }
+  }
+  function makeStorage(initial, write) {
+    var items = new Map();
+    var size = 0;
+    for (var i = 0; i < initial.length; i++) {
+      var pair = initial[i];
+      if (!pair || typeof pair[0] !== 'string' || typeof pair[1] !== 'string' || items.has(pair[0])) continue;
+      items.set(pair[0], pair[1]);
+      size += pair[0].length + pair[1].length;
+    }
+    var api = {};
+    function method(name, fn) {
+      Object.defineProperty(api, name, { configurable: true, writable: true, enumerable: false, value: fn });
+    }
+    method('getItem', function (key) {
+      key = String(key);
+      return items.has(key) ? items.get(key) : null;
+    });
+    method('setItem', function (key, value) {
+      key = String(key);
+      value = String(value);
+      var had = items.has(key);
+      var old = had ? items.get(key) : '';
+      if (had && old === value) return;
+      var next = had ? size - old.length + value.length : size + key.length + value.length;
+      if (key.length > limits.maxKeyLength || next > limits.maxSize ||
+          (!had && items.size >= limits.maxItems)) throw quota();
+      items.set(key, value);
+      size = next;
+      if (write) write(key, value);
+    });
+    method('removeItem', function (key) {
+      key = String(key);
+      if (!items.has(key)) return;
+      size -= key.length + items.get(key).length;
+      items.delete(key);
+      if (write) write(key, null);
+    });
+    method('clear', function () {
+      if (!items.size) return;
+      items.clear();
+      size = 0;
+      if (write) write(null, null);
+    });
+    method('key', function (index) {
+      var keys = Array.from(items.keys());
+      index = Math.trunc(Number(index)) || 0;
+      return index >= 0 && index < keys.length ? keys[index] : null;
+    });
+    Object.defineProperty(api, 'length', { configurable: true, enumerable: false, get: function () { return items.size; } });
+    // 具名属性访问（localStorage.foo / localStorage['foo'] = 1 / delete / in / Object.keys）
+    // 与 Storage 一致：方法名优先，其余落到条目上。
+    return new Proxy(api, {
+      get: function (target, prop) {
+        if (typeof prop === 'symbol' || prop in target) return target[prop];
+        return items.has(prop) ? items.get(prop) : undefined;
+      },
+      set: function (target, prop, value) {
+        if (typeof prop === 'symbol') {
+          target[prop] = value;
+          return true;
+        }
+        target.setItem(prop, value);
+        return true;
+      },
+      deleteProperty: function (target, prop) {
+        if (typeof prop !== 'symbol') target.removeItem(prop);
+        return true;
+      },
+      has: function (target, prop) {
+        return (typeof prop !== 'symbol' && items.has(prop)) || prop in target;
+      },
+      ownKeys: function () {
+        return Array.from(items.keys());
+      },
+      getOwnPropertyDescriptor: function (target, prop) {
+        if (typeof prop === 'symbol' || !items.has(prop)) return undefined;
+        return { value: items.get(prop), writable: true, enumerable: true, configurable: true };
+      },
+    });
+  }
+  function install(name, storage) {
+    try {
+      Object.defineProperty(window, name, { configurable: true, enumerable: true, get: function () { return storage; } });
+    } catch (e) {}
+  }
+  install('localStorage', makeStorage(seed, persist));
+  install('sessionStorage', makeStorage([], null));
+}`;
+
+// 沙箱文档里装存储的那段 <script>。[seed] 是 __dictStorageLoad 的结果。
+function __dictSandboxStorageScript(seed) {
+    const limits = {
+        maxKeyLength: DICT_STORAGE_MAX_KEY_LENGTH,
+        maxItems: DICT_STORAGE_MAX_ITEMS,
+        maxSize: DICT_STORAGE_MAX_SIZE,
+    };
+    // JSON 进 <script>：`<` 转义掉（值里的 </script> 不能收掉标签），U+2028 / U+2029 在旧引擎里
+    // 是脚本源码的行终止符。
+    const json = JSON.stringify(Array.isArray(seed) ? seed : [])
+        .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+    return `<script>(${DICT_SANDBOX_STORAGE_JS})(${json},${JSON.stringify(limits)});</script>`;
+}
+
+function __dictStorageBridge() {
+    const bridge = window.flutter_inappwebview;
+    return bridge && typeof bridge.callHandler === 'function' ? bridge : null;
+}
+
+// 词典名 → { clear, changes: Map<key, value | null> }：还没交给宿主的写入。同一个键只留最后
+// 一次；clear 盖掉它之前的全部写入。
+const __dictStoragePending = new Map();
+let __dictStorageTimer = null;
+let __dictStoragePagehide = false;
+
+// 沙箱发来的 storage 消息：逐条校验后并进待写队列。形状不对的整条丢弃（辅助脚本不会发出
+// 这种消息，只能是词典脚本伪造的）。不要求用户激活：设置页之外，词典脚本在加载时写默认值
+// 也是正常行为；写入只进这本词典自己的分区，不出本机。
+function __dictStorageQueue(dictName, data) {
+    if (!dictName || !Array.isArray(data.changes) ||
+        data.changes.length > DICT_STORAGE_MAX_ITEMS * 2) return;
+    const changes = [];
+    for (const change of data.changes) {
+        if (!Array.isArray(change) || change.length !== 2) return;
+        const key = change[0];
+        const value = change[1];
+        if (typeof key !== 'string' || key.length > DICT_STORAGE_MAX_KEY_LENGTH) return;
+        if (value !== null && (typeof value !== 'string' || value.length > DICT_STORAGE_MAX_SIZE)) return;
+        changes.push([key, value]);
+    }
+    const clear = data.clear === true;
+    if (!clear && !changes.length) return;
+    let entry = __dictStoragePending.get(dictName);
+    if (!entry) {
+        entry = { clear: false, changes: new Map() };
+        __dictStoragePending.set(dictName, entry);
+    }
+    if (clear) {
+        entry.clear = true;
+        entry.changes.clear();
+    }
+    for (const [key, value] of changes) {
+        entry.changes.delete(key);
+        entry.changes.set(key, value);
+    }
+    if (!__dictStoragePagehide) {
+        __dictStoragePagehide = true;
+        window.addEventListener('pagehide', () => { void __dictStorageFlush(); });
+    }
+    if (__dictStorageTimer === null) {
+        __dictStorageTimer = setTimeout(() => {
+            __dictStorageTimer = null;
+            void __dictStorageFlush();
+        }, DICT_STORAGE_FLUSH_MS);
+    }
+}
+
+// 把待写队列交给宿主（[only] 给了就只交这一本）。宿主回 false = 超配额被整批拒绝（沙箱里的
+// 垫片本该先抛 QuotaExceededError，走到这里说明消息是伪造的），记一条词典脚本错误；
+// 回 null = 这个宿主不存词典设置（样式预览等），设置只在当前 frame 里有效。
+function __dictStorageFlush(only = null) {
+    const bridge = __dictStorageBridge();
+    const sends = [];
+    for (const [dictName, entry] of [...__dictStoragePending]) {
+        if (only !== null && dictName !== only) continue;
+        __dictStoragePending.delete(dictName);
+        if (!bridge) continue;
+        const request = { op: 'apply', dictionary: dictName, clear: entry.clear, changes: [...entry.changes] };
+        sends.push(Promise.resolve()
+            .then(() => bridge.callHandler('dictStorage', request))
+            .then((ok) => {
+                if (ok === false) {
+                    reportDictScriptError(dictName, 'storage', { message: 'storage write rejected by the host' });
+                }
+            })
+            .catch((error) => reportDictScriptError(dictName, 'storage', error)));
+    }
+    return Promise.all(sends);
+}
+
+// 这本词典此刻的存储快照 [[key, value], …]，写进即将生成的沙箱文档。先把这本词典的待写队列
+// 交掉：同一页里刚在设置页改的选项，紧接着渲染的词条就要读到。桥调用失败只记错误、按空存储
+// 渲染——词条本身要照常显示，写入是逐键的增量，不会拿这份空快照去盖掉宿主里的值。
+async function __dictStorageLoad(dictName) {
+    const seed = [];
+    try {
+        await __dictStorageFlush(dictName);
+        const bridge = __dictStorageBridge();
+        const reply = bridge ? await bridge.callHandler('dictStorage', { op: 'load', dictionary: dictName }) : null;
+        if (Array.isArray(reply)) {
+            for (const pair of reply) {
+                if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+                    seed.push([pair[0], pair[1]]);
+                }
+            }
+        }
+    } catch (error) {
+        reportDictScriptError(dictName, 'storage', error);
+    }
+    return seed;
+}
+
 function __dictSandboxEnsureListener() {
     if (__dictSandboxListening) return;
     __dictSandboxListening = true;
@@ -5220,6 +5474,10 @@ function __dictSandboxHandleMessage(frame, data) {
     }
     if (data.type === 'asset') {
         void __dictSandboxServeAsset(frame, data, dictName);
+        return;
+    }
+    if (data.type === 'storage') {
+        __dictStorageQueue(dictName, data);
         return;
     }
     if (data.type !== 'link' && data.type !== 'select') return;
@@ -5414,7 +5672,8 @@ function __dictSandboxDictCss(dictName) {
 // [resourceBase]：词典资源根（dictResourceBaseUrl，BUG-6136），写成 <base href>，词典脚本运行时
 // 拼出的相对地址（动态 <script src>、<img src>）按它解析到同一本词典；浏览器扩展的沙箱页没有
 // 这个资源根，传 null。
-function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null) {
+// [storage]：这本词典的存储快照（__dictStorageLoad）。
+function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, storage = null) {
     const theme = __dictSandboxHostTheme(host);
     let color = '';
     let font = '';
@@ -5434,6 +5693,7 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null) {
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
         `<style>${escapeStyle(themedDictCss)}</style>` +
         __dictSandboxMatchMediaShim(theme) +
+        __dictSandboxStorageScript(storage) +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
 }
@@ -5469,8 +5729,10 @@ function __dictSandboxMountExtensionFrame(wrapper, html, dictName, frameUrl) {
         // 兑现成 blob:——那是 content script 所在源的 blob，不透明源的沙箱页加载不了；这里先在
         // 父侧把字节取回、内联成 data: / <style>，再整份交给沙箱。
         body = await fushiDictSandboxInlineMedia(body);
+        const storage = await __dictStorageLoad(dictName);
         if (!wrapper.isConnected) return;
-        const documentHtml = __dictSandboxDocument(body, __dictSandboxDictCss(dictName), wrapper);
+        const documentHtml =
+            __dictSandboxDocument(body, __dictSandboxDictCss(dictName), wrapper, null, storage);
         // 不用 new URL().origin：非特殊 scheme 在不少 URL 实现里算出 'null'，postMessage 就投不出去。
         const frameOrigin = /^chrome-extension:\/\/[^/]+/i.exec(frameUrl)[0];
         const frame = document.createElement('iframe');
@@ -5541,6 +5803,7 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         const budget = fushiDictInlineBudget();
         const dictCss = await fushiDictSandboxInlineCss(__dictSandboxDictCss(dictName), dictName, budget);
         body = await fushiDictSandboxInlineMedia(body, dictName, budget);
+        const storage = await __dictStorageLoad(dictName);
         if (!wrapper.isConnected) return;
         const frame = document.createElement('iframe');
         frame.setAttribute('sandbox', 'allow-scripts');
@@ -5559,7 +5822,8 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
             frame.remove();
             reportDictScriptError(dictName, 'sandbox', { message: 'sandbox navigated away; removed' });
         });
-        frame.srcdoc = __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName));
+        frame.srcdoc =
+            __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName), storage);
         __dictSandboxEnsureListener();
         __dictSandboxFrames.add(frame);
         __dictSandboxKeepStatic(frame, wrapper);

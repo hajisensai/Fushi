@@ -297,6 +297,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'dictionary_script_storage': (
+        StorageCategoryId.dictionaries,
+        StorageEntryDeletability.no,
+      ),
       'sync-data': (StorageCategoryId.database, StorageEntryDeletability.no),
       'backups': (StorageCategoryId.database, StorageEntryDeletability.no),
       'gpu_runtime': (StorageCategoryId.models, StorageEntryDeletability.no),

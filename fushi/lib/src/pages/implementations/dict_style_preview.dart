@@ -279,6 +279,8 @@ const List<String> kDictStylePreviewNoopHandlers = <String>[
   // 跨应用语音缓存「调整句子音频」：预览从不注入 __fushiCrossAppAudioHost，不会真发。
   'crossAppAudioAvailable',
   'crossAppAudioPreview',
+  // 词典自带脚本的 localStorage：预览不落盘，回 null → popup.js 按空存储渲染、写入不出 frame。
+  'dictStorage',
   'duplicateCheck',
   'favoriteCheck',
   'favoriteEntry',

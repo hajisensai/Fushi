@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
+
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
@@ -209,6 +210,12 @@ typedef LibraryPdfBookImporter =
 /// 不归这个钩子。
 typedef LibraryBookDiskCleanup = Future<void> Function(EpubBookRow row);
 
+/// 一本词典删掉之后，清它在 DB 行与资源目录以外、只有宿主知道放在哪的附属数据（app 的词典
+/// 脚本存储）。是「删词典」这件事本身的一部分：宿主本机删除与对端经互联删除调同一个实现，
+/// 不各写一份。覆盖导入 / 更新不是删除，不调它。
+typedef LibraryDictionaryDeletedCleanup =
+    Future<void> Function(String dictionaryName);
+
 /// 推送方随书带来的显示名 → 本机 override（LWW），返回是否采纳。
 typedef LibraryOverrideTitleAdopter =
     Future<bool> Function({
@@ -242,6 +249,7 @@ final class LibraryHostDependencies {
   const LibraryHostDependencies({
     required this.pdfBookImporter,
     required this.bookDiskCleanup,
+    required this.dictionaryDeletedCleanup,
     required this.onlineMangaReader,
     required this.onlineLibraryParticipant,
   });
@@ -251,6 +259,9 @@ final class LibraryHostDependencies {
 
   /// 删书后的磁盘清理；没接时删书只删 DB 行。
   final HostSlot<LibraryBookDiskCleanup> bookDiskCleanup;
+
+  /// 删词典后的附属数据清理；没接时删词典只删 DB 行与资源目录。
+  final HostSlot<LibraryDictionaryDeletedCleanup> dictionaryDeletedCleanup;
 
   /// 在线漫画现取；没接时只供 host 已下载的章。
   final HostSlot<OnlineMangaHostReader> onlineMangaReader;
@@ -266,9 +277,13 @@ final class LibraryHostDependencies {
     ...dependencySlots,
   ];
 
-  /// `library.deps.*` 三行（[LibraryHostModules.hostDependencies]）。
+  /// `library.deps.*` 各行（[LibraryHostModules.hostDependencies]）。
   List<HostSlotEntry> get dependencySlots => <HostSlotEntry>[
     HostSlotEntry('library.deps.bookDiskCleanup', bookDiskCleanup),
+    HostSlotEntry(
+      'library.deps.dictionaryDeletedCleanup',
+      dictionaryDeletedCleanup,
+    ),
     HostSlotEntry('library.deps.onlineMangaReader', onlineMangaReader),
     HostSlotEntry(
       'library.deps.onlineLibraryParticipant',
@@ -377,6 +392,7 @@ abstract class _LibraryHostModule {
 /// |---|---|
 /// | `pdfBookImporter` | 没有 `pdfBooks` 模块：能力位 `liveLibrary.pdfBooks=false`，推来的 PDF 被服务器拒收 |
 /// | `bookDiskCleanup` | 删书只删 DB 行 |
+/// | `dictionaryDeletedCleanup` | 删词典只删 DB 行与资源目录 |
 /// | `onlineMangaReader` | 只供 host 已下载的章 |
 /// | `onlineLibraryParticipant` | 在线书架只当信箱 |
 ///
@@ -418,6 +434,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
       context: context,
       dictionaryResourceRoot: dictionaryResourceRoot,
       refreshDictionaryCache: refreshDictionaryCache,
+      deletedCleanup: hostDependencies.dictionaryDeletedCleanup,
     );
     books = LocalBookLibraryHost(
       context: context,
