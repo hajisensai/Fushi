@@ -139,7 +139,7 @@ void main() {
         'DELETE',
         '/api/admin/library/contents/videos/video%2Fa.mkv',
       ),
-      <String>['jobs', 'rm', 'j1']: ('DELETE', '/api/admin/jobs/j1'),
+      <String>['jobs', 'rm', 'j1', '--yes']: ('DELETE', '/api/admin/jobs/j1'),
       <String>['tasks']: ('GET', '/api/admin/tasks'),
       <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
       <String>['downloads']: ('GET', '/api/admin/downloads'),
@@ -151,7 +151,10 @@ void main() {
         'POST',
         '/api/admin/downloads/d1/retry',
       ),
-      <String>['downloads', 'rm', 'd1']: ('DELETE', '/api/admin/downloads/d1'),
+      <String>['downloads', 'rm', 'd1', '--yes']: (
+        'DELETE',
+        '/api/admin/downloads/d1',
+      ),
       <String>['subscriptions', 'check']: (
         'POST',
         '/api/admin/subscriptions/check',
@@ -160,7 +163,7 @@ void main() {
         'POST',
         '/api/admin/subscriptions/s1/check',
       ),
-      <String>['subscriptions', 'rm', 's1']: (
+      <String>['subscriptions', 'rm', 's1', '--yes']: (
         'DELETE',
         '/api/admin/subscriptions/s1',
       ),
@@ -222,12 +225,27 @@ void main() {
       expect(admin.seen.single.query, <String, String>{'purge': 'true'});
     });
 
+    test('不可撤销的删除要 --yes，确认随声明的表态参数发出；没给就不发请求', () async {
+      for (final List<String> args in <List<String>>[
+        <String>['jobs', 'rm', 'j1'],
+        <String>['downloads', 'rm', 'd1'],
+        <String>['subscriptions', 'rm', 's1'],
+      ]) {
+        expect(await ctl(args), 64, reason: args.join(' '));
+        expect('$err', contains('--yes'));
+        expect(admin.seen, isEmpty);
+        expect(await ctl(<String>[...args, '--yes']), 0, reason: '$err');
+        expect(admin.seen.single.query, <String, String>{'confirm': 'true'});
+        admin.seen.clear();
+      }
+    });
+
     test('scan 的 prune 三态：不给就不发，给了按值发', () async {
       await ctl(<String>['scan']);
       await ctl(<String>['scan', '--no-prune']);
       await ctl(<String>['scan', '--prune']);
       expect(admin.seen.map((_Seen s) => s.body).toList(), <Object?>[
-        <String, Object?>{},
+        null,
         <String, Object?>{'prune': false},
         <String, Object?>{'prune': true},
       ]);
@@ -287,7 +305,7 @@ void main() {
 
     test('短别名与规范名走同一个接口', () async {
       await ctl(<String>['lib']);
-      await ctl(<String>['dl', 'rm', 'd1']);
+      await ctl(<String>['dl', 'rm', 'd1', '--yes']);
       await ctl(<String>['sub']);
       await ctl(<String>['pair', 'revoke', 'p1']);
       await ctl(<String>['indexers']);
@@ -387,7 +405,7 @@ void main() {
         },
         <String, Object?>{'defaultProfile': uid},
         <String, Object?>{'profiles': <Object?>[]},
-        <String, Object?>{},
+        null,
         <String, Object?>{'profile': uid},
         <String, Object?>{
           'ankiConnect': <String, Object?>{'enabled': true},
@@ -466,15 +484,23 @@ void main() {
         'field': 'Term',
         'profile': 'ja',
         'deck': 'JP',
-        'limit': '05',
+        // 两端同一套校验：整数选项先校验再规整后发出。
+        'limit': '5',
         'offset': '2',
         'mode': 'cards',
       });
+      // 查找串全空白是用法错误（与桌面端同一条校验），不发请求。
+      final int sent = admin.seen.length;
+      expect(
+        await ctl(<String>['srs', 'find-replace', ' ', '', '-q', 'tag:N5']),
+        64,
+      );
+      expect(admin.seen, hasLength(sent));
       expect(
         await ctl(<String>[
           'srs',
           'find-replace',
-          ' ',
+          ' a ',
           '',
           '-q',
           'tag:N5',
@@ -492,7 +518,7 @@ void main() {
       expect(admin.seen.last.body, <String, Object?>{
         'profile': 'ja',
         'q': 'tag:N5',
-        'find': ' ',
+        'find': ' a ',
         'replace': '',
         'targetField': 'Front',
         'regex': true,
@@ -1214,7 +1240,7 @@ void main() {
 
     test('jobs ls / rm 仍走 admin 自己的接口', () async {
       await ctl(<String>['jobs']);
-      await ctl(<String>['jobs', 'rm', 'j1']);
+      await ctl(<String>['jobs', 'rm', 'j1', '--yes']);
       expect(admin.seen.map((_Seen s) => s.path).toList(), <String>[
         '/api/admin/jobs',
         '/api/admin/jobs/j1',
@@ -1418,7 +1444,10 @@ void main() {
             'POST',
             '/api/downloads/d1/retry',
           ),
-          <String>['downloads', 'rm', 'd1']: ('DELETE', '/api/downloads/d1'),
+          <String>['downloads', 'rm', 'd1', '--yes']: (
+            'DELETE',
+            '/api/downloads/d1',
+          ),
           <String>['downloads', 'subtitles', 'd1']: (
             'GET',
             '/api/downloads/d1/subtitles',

@@ -116,13 +116,14 @@ abstract final class CliOutcome {
   };
 }
 
-/// 普通请求必须先解析位置参数、再建立连接。调用方负责关闭 [connect] 返回的传输。
+/// 先解析参数、再建立连接：普通请求先拼好请求再连；多请求动作拿到惰性的 [connect]，
+/// 自己校验完参数再连。调用方负责关闭 [connect] 返回的传输。
 /// 桌面启动流程、服务端配置与多请求命令的依赖都由入口注入。
 Future<ExitCode> runCtlCommand({
   required CtlCommandSpec spec,
   required CtlCommandContext context,
   required CommandIo io,
-  required Future<CtlTransport> Function() connect,
+  required CtlConnect connect,
   String? usage,
   Map<String, String> errorHints = const <String, String>{},
   Object? Function(Object?)? filter,
@@ -134,7 +135,7 @@ Future<ExitCode> runCtlCommand({
   try {
     final CtlAction? action = spec.run;
     if (action != null && (spec.runWhen?.call(context) ?? true)) {
-      return await action(context, await connect(), io);
+      return await action(context, connect, io);
     }
     request = spec.request(context);
     final CtlTransport transport = await connect();

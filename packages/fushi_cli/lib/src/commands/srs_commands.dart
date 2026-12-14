@@ -199,7 +199,7 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
 // server ctl 的参数表是平的，桌面端是按子命令挂选项。两边复用同一组选项注册。
 void addCtlSrsOptions(ArgParser parser) {
   parser.addOption(
-    'srs-profile',
+    CtlSurface.server.srsProfileOption!,
     help: tr(
       '要操作的复习库 profile uid（只提供一份时可省）',
       'SRS profile uid (optional when serving a single profile)',
@@ -208,7 +208,7 @@ void addCtlSrsOptions(ArgParser parser) {
   _configureNotes(parser, tr);
   _configureYes(parser, tr);
   _configureResolve(parser, tr);
-  _batchOptions(parser, tr, 'query');
+  _batchOptions(parser, tr, CtlSurface.server.srsQueryOption);
   _valueOption(parser, tr);
   _replaceOptions(parser, tr);
 }
@@ -316,8 +316,9 @@ void _replaceOptions(ArgParser parser, CtlTranslate tr) {
 }
 
 void _configureNoteBatch(ArgParser parser) {
-  _batchOptions(parser, _zh, 'q');
-  parser.addOption('q', help: '用搜索选笔记（Anki 搜索语法，同 srs notes）');
+  final String query = CtlSurface.desktop.srsQueryOption;
+  _batchOptions(parser, _zh, query);
+  parser.addOption(query, help: '用搜索选笔记（Anki 搜索语法，同 srs notes）');
   _filters(parser, _zh);
 }
 
@@ -331,29 +332,40 @@ void _configureFindReplace(ArgParser parser) {
   _replaceOptions(parser, _zh);
 }
 
-// 服务端同进程可持有多份复习库。只对指向某个 profile 的路由追加 profile，
-// retained 操作的是整个目录，不能带 profile。
+// 同进程可持有多份复习库的端（[CtlSurface.srsProfileOption]）给指向某个 profile 的
+// 路由追加 profile；retained 操作的是整个目录，不走这两个助手、不带 profile。
+String? _profile(CtlCommandContext c) => switch (c.surface.srsProfileOption) {
+  final String option => c.option(option),
+  null => null,
+};
+
 CtlRequestSpec _get(
   CtlCommandContext c,
   String path, [
   Map<String, String>? query,
-]) => CtlRequestSpec.get(
-  '$_root/$path',
-  query: c.server
-      ? <String, String>{...?query, 'profile': ?c.option('srs-profile')}
-      : query,
-);
+]) {
+  final String? profile = _profile(c);
+  return CtlRequestSpec.get(
+    '$_root/$path',
+    query: profile == null
+        ? query
+        : <String, String>{...?query, 'profile': profile},
+  );
+}
 
 CtlRequestSpec _post(
   CtlCommandContext c,
   String path, [
   Map<String, Object?>? body,
-]) => CtlRequestSpec.post(
-  '$_root/$path',
-  body: c.server
-      ? <String, Object?>{...?body, 'profile': ?c.option('srs-profile')}
-      : body,
-);
+]) {
+  final String? profile = _profile(c);
+  return CtlRequestSpec.post(
+    '$_root/$path',
+    body: profile == null
+        ? body
+        : <String, Object?>{...?body, 'profile': profile},
+  );
+}
 
 CtlRequestSpec _buildDecks(CtlCommandContext c) => _get(c, 'decks');
 
@@ -385,14 +397,16 @@ CtlRequestSpec _buildNotes(CtlCommandContext c) {
     'field': ?c.option('field'),
     'deck': ?c.option('deck'),
     'mode': c.flag('cards') ? 'cards' : 'notes',
-    if (limit != null) 'limit': c.server ? c.option('limit')! : '$limit',
-    if (offset != null) 'offset': c.server ? c.option('offset')! : '$offset',
+    if (limit != null) 'limit': '$limit',
+    if (offset != null) 'offset': '$offset',
   });
 }
 
 CtlRequestSpec _buildRetained(CtlCommandContext c) {
-  if (c.server && (c.optionalPositional(0) ?? 'status') != 'status') {
-    throw const CtlUsageError('srs retained [status] | delete --yes');
+  if ((c.optionalPositional(0) ?? 'status') != 'status') {
+    throw CtlUsageError(
+      c.text('srs retained 只接受 status', 'srs retained only accepts status'),
+    );
   }
   return const CtlRequestSpec.get('$_root/retained');
 }
@@ -565,7 +579,7 @@ Map<String, Object?> _noteBatchBody(CtlCommandContext c) {
     for (final String id in c.multiOption('note'))
       if (id.trim().isNotEmpty) id.trim(),
   ];
-  final String query = c.server ? 'query' : 'q';
+  final String query = c.surface.srsQueryOption;
   final String? q = c.option(query);
   final String? field = c.option('field');
   final String? deck = c.option('deck');
@@ -594,17 +608,18 @@ Map<String, Object?> _noteBatchBody(CtlCommandContext c) {
 /// 桌面端批量改笔记：真改经操作目录（`/api/admin/ops/call`，op id = `srs.notes.<wire>`）调，与 AI 助手同一条
 /// 执行路径——执行后撤销载荷记进操作记录（结果里带 [kCtlOpsUndoActionIdKey]），`fushi_cli ai undo <id>`
 /// 或 app 的操作记录页可撤销。预演不写入、不留记录，直接打 `notes/batch/<wire>` 路由。
-/// 服务端管理员直接打路由，不留撤销记录。
+/// 没有操作目录入口的端（[CtlSurface.opsCallPath] 为空，服务端）直接打路由，不留撤销记录。
 CtlRequestSpec _noteBatchCall(
   CtlCommandContext c,
   String wire,
   Map<String, Object?> args,
-) => c.server || args['dryRun'] == true
-    ? _post(c, 'notes/batch/$wire', args)
-    : CtlRequestSpec.post(
-        kCtlOpsCallPath,
-        body: <String, Object?>{'id': 'srs.notes.$wire', 'args': args},
-      );
+) => switch (c.surface.opsCallPath) {
+  final String ops when args['dryRun'] != true => CtlRequestSpec.post(
+    ops,
+    body: <String, Object?>{'id': 'srs.notes.$wire', 'args': args},
+  ),
+  _ => _post(c, 'notes/batch/$wire', args),
+};
 
 CtlRequestSpec _buildCardType(CtlCommandContext c) {
   final String type = c.positional(0, c.text('卡型', 'type'));
@@ -631,10 +646,8 @@ CtlRequestSpec _buildSetField(CtlCommandContext c) =>
     });
 
 CtlRequestSpec _buildFindReplace(CtlCommandContext c) {
-  // 服务端一直允许查找纯空白。两端都原样发送查找串与替换串。
-  final String find = c.server && c.rest.isNotEmpty && c.rest.first.isNotEmpty
-      ? c.rest.first
-      : c.positional(0, c.text('查找', 'find'));
+  // 查找串不能为空或全空白（两端同一条校验）；查找串与替换串都原样发送。
+  final String find = c.positional(0, c.text('查找', 'find'));
   if (c.rest.length < 2) {
     throw CtlUsageError(
       c.text(

@@ -89,7 +89,7 @@ void main() {
     spec: spec,
     context: CtlCommandContext(
       ArgParser().parse(args),
-      server: server,
+      surface: server ? CtlSurface.server : CtlSurface.desktop,
       err: err,
     ),
     io: CommandIo(json: json, out: out, err: err),
@@ -141,7 +141,10 @@ void main() {
   test('缺参在连接前失败，--json 仍输出统一失败文档', () async {
     final ExitCode code = await runCtlCommand(
       spec: _group.find('contents rm')!,
-      context: CtlCommandContext(ArgParser().parse(<String>[]), server: true),
+      context: CtlCommandContext(
+        ArgParser().parse(<String>[]),
+        surface: CtlSurface.server,
+      ),
       io: CommandIo(out: out, err: err, json: true),
       connect: () => fail('不得连接服务端'),
       usage: 'contents rm <id>',
@@ -205,15 +208,36 @@ void main() {
       summary: '日志',
       fixed: const CtlRequestSpec.get('/recent'),
       runWhen: (CtlCommandContext context) => context.rest.isNotEmpty,
-      run:
-          (CtlCommandContext context, CtlTransport client, CommandIo io) async {
-            await client.call('GET', '/follow');
-            return kExitOk;
-          },
+      run: (CtlCommandContext context, CtlConnect connect, CommandIo io) async {
+        await (await connect()).call('GET', '/follow');
+        return kExitOk;
+      },
     );
     expect(await execute(spec), kExitOk);
     transport.failure = const CtlException('unreachable');
     expect(await execute(spec, args: <String>['follow']), kExitUnavailable);
     expect(transport.calls, <String>['GET /recent', 'GET /follow']);
+  });
+
+  test('多请求动作先校验参数再连接：参数错不连接（桌面端不拉起 app）', () async {
+    final CtlCommandSpec spec = CtlCommandSpec(
+      name: 'upload',
+      summary: '上传',
+      run: (CtlCommandContext context, CtlConnect connect, CommandIo io) async {
+        context.positional(0, 'file');
+        await (await connect()).call('PUT', '/upload');
+        return kExitOk;
+      },
+    );
+    final ExitCode code = await runCtlCommand(
+      spec: spec,
+      context: CtlCommandContext(ArgParser().parse(<String>[]), err: err),
+      io: CommandIo(out: out, err: err),
+      connect: () => fail('参数错时不得连接'),
+    );
+    expect(code, kExitUsage);
+    expect('$err', contains('缺少参数 <file>'));
+    expect(await execute(spec, args: <String>['a.bin']), kExitOk);
+    expect(transport.calls, <String>['PUT /upload']);
   });
 }

@@ -1,19 +1,23 @@
 part of 'ctl_commands.dart';
 
-const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
-  CtlCommandGroup(
+/// 每条命令调的端点都引用 admin_endpoints.dart 里的 [OpSpec]（路径、method 只在声明里
+/// 写一次）。只有原始直调（`raw`）与多请求动作不经 op，守卫见 ctl_registry_test。
+/// 不是 `const`：`libraries add` 的声明（[ServerOps.libraryAdd]）运行期派生。
+final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
+  const CtlCommandGroup(
     name: 'status',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: '',
         summary: '运行状态',
         summaryEn: 'Run status',
-        fixed: CtlRequestSpec.get('$_api/status'),
+        op: ServerOps.status,
+        call: _noArgs,
         write: _renderStatus,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'logs',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
@@ -21,14 +25,15 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '最近日志（-f 持续跟随）',
         summaryEn: 'Recent logs (-f keeps following)',
         usage: '[-f|--follow]',
-        fixed: CtlRequestSpec.get('$_api/logs'),
+        op: AdminEndpoints.logs,
+        call: _noArgs,
         write: _renderLogs,
         runWhen: _wantsFollow,
         run: _followLogs,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'pairing',
     summary: '设备配对',
     summaryEn: 'Device pairing',
@@ -39,7 +44,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'ls',
         summary: '已配对设备与待确认 PIN',
         summaryEn: 'Paired devices and pending PINs',
-        fixed: CtlRequestSpec.get('$_api/pairing'),
+        op: AdminEndpoints.pairing,
+        call: _noArgs,
         write: _renderPairing,
       ),
       CtlCommandSpec(
@@ -47,7 +53,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '生成一次性链接（对端运行 fushi_cli peer pair <链接> --yes）',
         summaryEn:
             'Issue a one-time link (peer runs fushi_cli peer pair <link> --yes)',
-        fixed: CtlRequestSpec.post('$_api/pairing/link'),
+        op: AdminEndpoints.pairingLink,
+        call: _noArgs,
         write: _renderPairLink,
       ),
       CtlCommandSpec(
@@ -55,7 +62,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '撤销配对',
         summaryEn: 'Revoke pairing',
         usage: '<peerId>',
-        build: _pairRevoke,
+        op: AdminEndpoints.pairingPeerRevoke,
+        call: _pairRevoke,
       ),
       CtlCommandSpec(
         name: 'owner',
@@ -63,7 +71,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summaryEn:
             'Toggle owner status for automatic sign-in with the local leaderboard account',
         usage: '<peerId> on|off',
-        build: _pairOwner,
+        op: AdminEndpoints.pairingPeerOwner,
+        call: _pairOwner,
       ),
     ],
   ),
@@ -74,11 +83,12 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
     defaultCommand: 'ls',
     aliases: <String>['lib'],
     commands: <CtlCommandSpec>[
-      CtlCommandSpec(
+      const CtlCommandSpec(
         name: 'ls',
         summary: '列出库根',
         summaryEn: 'List library roots',
-        fixed: CtlRequestSpec.get('$_api/libraries'),
+        op: ServerOps.libraryList,
+        call: _noArgs,
         write: _renderLibraries,
       ),
       CtlCommandSpec(
@@ -86,37 +96,41 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '添加库根',
         summaryEn: 'Add a library root',
         usage: '<path> [--kind video|book|manga|audiobook] [--id x]',
-        build: _libraryAdd,
+        op: ServerOps.libraryAdd,
+        call: _libraryAdd,
         write: _renderLibraries,
       ),
-      CtlCommandSpec(
+      const CtlCommandSpec(
         name: 'rm',
         summary: '移除库根',
         summaryEn: 'Remove a library root',
         usage: '<id> [--purge]',
-        build: _libraryRemove,
+        op: ServerOps.libraryRemove,
+        call: _libraryRemove,
         write: _renderLibraries,
       ),
-      CtlCommandSpec(
+      const CtlCommandSpec(
         name: 'contents',
         summary: '列出向配对设备提供的内容（来自推送、扫描或下载）',
         summaryEn:
             'List content served to paired devices (pushed, scanned or downloaded)',
         usage: '[ls]',
-        build: _libraryContents,
+        op: ServerOps.libraryContents,
+        call: _libraryContents,
         write: _renderContents,
       ),
-      CtlCommandSpec(
+      const CtlCommandSpec(
         name: 'contents rm',
         summary: '删除设备推送的条目，配对设备下次同步时也会删除',
         summaryEn:
             'Delete a device upload, also removed on paired devices at next sync',
         usage: 'book|video <id>',
-        build: _libraryDelete,
+        op: AdminEndpoints.libraryContentBookDelete,
+        call: _libraryDelete,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'scan',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
@@ -124,11 +138,12 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '启动后台扫描，返回 taskId',
         summaryEn: 'Start a background library scan and return a taskId',
         usage: '[--prune|--no-prune]',
-        build: _scan,
+        op: ServerOps.scan,
+        call: _scan,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'tasks',
     summary: '后台任务',
     summaryEn: 'Background tasks',
@@ -139,7 +154,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '列出扫描、补刮、AI 识别和模型下载任务，重启后清空',
         summaryEn:
             'List scan, scrape, AI identification and model tasks, cleared on restart',
-        fixed: CtlRequestSpec.get('$_api/tasks'),
+        op: AdminEndpoints.taskList,
+        call: _noArgs,
         write: _renderTasks,
       ),
       CtlCommandSpec(
@@ -147,11 +163,12 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '查看任务状态',
         summaryEn: 'Get task status',
         usage: '<taskId>',
-        build: _task,
+        op: ServerOps.taskGet,
+        call: _task,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'jobs',
     summary: '通用任务',
     summaryEn: 'Generic jobs',
@@ -161,20 +178,22 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'ls',
         summary: '列出任务',
         summaryEn: 'List jobs',
-        fixed: CtlRequestSpec.get('$_api/jobs'),
+        op: ServerHostJobOps.list,
+        call: _noArgs,
         write: _renderJobs,
       ),
       CtlCommandSpec(
         name: 'rm',
         summary: '删除任务',
         summaryEn: 'Remove a job',
-        usage: '<id>',
-        build: _jobRemove,
+        usage: '<id> --yes',
+        op: ServerHostJobOps.delete,
+        call: _jobRemove,
       ),
       ..._hostJobs,
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'downloads',
     summary: '下载队列',
     summaryEn: 'Download queue',
@@ -185,7 +204,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'ls',
         summary: '列出下载',
         summaryEn: 'List downloads',
-        fixed: CtlRequestSpec.get('$_api/downloads'),
+        op: ServerDownloadOps.list,
+        call: _noArgs,
         write: _renderJobs,
       ),
       CtlCommandSpec(
@@ -204,33 +224,37 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '取消下载',
         summaryEn: 'Cancel a download',
         usage: '<id>',
-        build: _downloadCancel,
+        op: ServerDownloadOps.cancel,
+        call: _downloadCancel,
       ),
       CtlCommandSpec(
         name: 'retry',
         summary: '重试下载',
         summaryEn: 'Retry a download',
         usage: '<id>',
-        build: _downloadRetry,
+        op: ServerDownloadOps.retry,
+        call: _downloadRetry,
       ),
       CtlCommandSpec(
         name: 'rm',
         summary: '移除下载',
         summaryEn: 'Remove a download',
-        usage: '<id>',
-        build: _downloadRemove,
+        usage: '<id> --yes',
+        op: ServerDownloadOps.delete,
+        call: _downloadRemove,
       ),
       CtlCommandSpec(
         name: 'subtitles',
         summary: '查看下载的字幕',
         summaryEn: 'Show downloaded subtitles',
         usage: '<id>',
-        build: _downloadSubtitles,
+        op: ServerDownloadOps.subtitles,
+        call: _downloadSubtitles,
         write: _renderJobSubtitles,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'subscriptions',
     summary: '下载订阅',
     summaryEn: 'Download subscriptions',
@@ -241,7 +265,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'ls',
         summary: '列出订阅',
         summaryEn: 'List subscriptions',
-        fixed: CtlRequestSpec.get('$_api/subscriptions'),
+        op: ServerSubscriptionOps.list,
+        call: _noArgs,
         write: _renderSubscriptions,
       ),
       CtlCommandSpec(
@@ -249,39 +274,44 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '添加订阅',
         summaryEn: 'Add a subscription',
         usage: "'<json>'",
-        build: _subscriptionAdd,
+        op: ServerSubscriptionOps.create,
+        call: _subscriptionAdd,
       ),
       CtlCommandSpec(
         name: 'check',
         summary: '检查指定订阅或全部订阅',
         summaryEn: 'Check one or all subscriptions',
         usage: '[id]',
-        build: _subscriptionCheck,
+        op: ServerSubscriptionOps.check,
+        call: _subscriptionCheck,
       ),
       CtlCommandSpec(
         name: 'enable',
         summary: '启用订阅',
         summaryEn: 'Enable a subscription',
         usage: '<id>',
-        build: _subscriptionEnable,
+        op: ServerSubscriptionOps.setEnabled,
+        call: _subscriptionEnable,
       ),
       CtlCommandSpec(
         name: 'disable',
         summary: '停用订阅',
         summaryEn: 'Disable a subscription',
         usage: '<id>',
-        build: _subscriptionDisable,
+        op: ServerSubscriptionOps.setEnabled,
+        call: _subscriptionDisable,
       ),
       CtlCommandSpec(
         name: 'rm',
         summary: '删除订阅',
         summaryEn: 'Delete a subscription',
-        usage: '<id>',
-        build: _subscriptionRemove,
+        usage: '<id> --yes',
+        op: ServerSubscriptionOps.delete,
+        call: _subscriptionRemove,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'models',
     summary: '模型',
     summaryEn: 'Models',
@@ -291,7 +321,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'ls',
         summary: '查看模型状态',
         summaryEn: 'Show model status',
-        fixed: CtlRequestSpec.get('$_api/models'),
+        op: ServerOps.modelList,
+        call: _noArgs,
         write: _renderModels,
       ),
       CtlCommandSpec(
@@ -300,11 +331,12 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summaryEn: 'Download a model',
         usage: '<语言 tag|ocr|ocr:key>',
         usageEn: '<language tag|ocr|ocr:key>',
-        build: _modelPull,
+        op: ServerOps.modelPull,
+        call: _modelPull,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'settings',
     summary: '服务端设置',
     summaryEn: 'Server settings',
@@ -315,14 +347,16 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'get',
         summary: '查看设置',
         summaryEn: 'Show settings',
-        fixed: CtlRequestSpec.get('$_api/settings'),
+        op: ServerOps.settingsGet,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'set',
         summary: '修改设置',
         summaryEn: 'Update settings',
         usage: "'<json>'",
-        build: _settingsSet,
+        op: AdminEndpoints.settingsPut,
+        call: _settingsSet,
       ),
       CtlCommandSpec(
         name: 'subtitle-key',
@@ -330,7 +364,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summaryEn:
             'Store or clear a subtitle key from stdin or FUSHI_<SOURCE>_API_KEY, never argv or echoed output',
         usage: 'opensubtitles|subdl|jimaku [clear]',
-        build: _subtitleKey,
+        op: AdminEndpoints.settingsPut,
+        call: _subtitleKey,
         write: _renderSubtitleProviders,
       ),
       CtlCommandSpec(
@@ -338,12 +373,13 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '启用或停用字幕来源',
         summaryEn: 'Enable or disable a subtitle source',
         usage: 'opensubtitles|subdl|jimaku on|off',
-        build: _subtitleSource,
+        op: AdminEndpoints.settingsPut,
+        call: _subtitleSource,
         write: _renderSubtitleProviders,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'resource-indexers',
     summary: '资源索引器',
     summaryEn: 'Resource indexers',
@@ -354,18 +390,20 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'get',
         summary: '查看索引器',
         summaryEn: 'Show indexers',
-        fixed: CtlRequestSpec.get('$_api/resource-indexers'),
+        op: AdminEndpoints.resourceIndexers,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'set',
         summary: '修改索引器',
         summaryEn: 'Update indexers',
         usage: "'<json>'",
-        build: _indexersSet,
+        op: AdminEndpoints.resourceIndexersPut,
+        call: _indexersSet,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'anki',
     summary: 'Anki 同步',
     summaryEn: 'Anki sync',
@@ -375,45 +413,52 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'status',
         summary: '查看同步状态',
         summaryEn: 'Show sync status',
-        fixed: CtlRequestSpec.get('$_api/anki'),
+        op: ServerOps.ankiStatus,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'sync',
         summary: '立即同步',
         summaryEn: 'Sync now',
-        fixed: CtlRequestSpec.post('$_api/anki/sync'),
+        op: ServerOps.ankiSync,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'refresh',
         summary: '刷新状态',
         summaryEn: 'Refresh status',
-        fixed: CtlRequestSpec.post('$_api/anki/refresh'),
+        op: AdminEndpoints.ankiRefresh,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'run',
         summary: '立即执行',
         summaryEn: 'Run now',
-        fixed: CtlRequestSpec.post('$_api/anki/run'),
+        op: AdminEndpoints.ankiRun,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'retry',
         summary: '重试失败的任务',
         summaryEn: 'Retry failed tasks',
-        fixed: CtlRequestSpec.post('$_api/anki/retry'),
+        op: AdminEndpoints.ankiRetry,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'landing',
         summary: '切换落地开关',
         summaryEn: 'Toggle landing',
         usage: 'on|off',
-        build: _ankiLanding,
+        op: ServerOps.ankiLanding,
+        call: _ankiLanding,
       ),
       CtlCommandSpec(
         name: 'config',
         summary: '修改 Anki 设置',
         summaryEn: 'Update Anki settings',
         usage: "'<json>'",
-        build: _ankiConfig,
+        op: AdminEndpoints.ankiSettingsPut,
+        call: _ankiConfig,
       ),
       CtlCommandSpec(
         name: 'login',
@@ -421,18 +466,20 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summaryEn:
             'Sign in with the password from stdin or FUSHI_ANKI_PASSWORD',
         usage: '--user u [--endpoint e] [--accept-ankiweb]',
-        build: _ankiLogin,
+        op: AdminEndpoints.ankiLogin,
+        call: _ankiLogin,
       ),
       CtlCommandSpec(
         name: 'logout',
         summary: '退出登录',
         summaryEn: 'Sign out',
         usage: '[--discard-unsynced]',
-        build: _ankiLogout,
+        op: AdminEndpoints.ankiLogout,
+        call: _ankiLogout,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'srs',
     summary: '多份复习库用 --srs-profile <uid> 选择。批量写入无撤销记录，先 --dry-run 预演。',
     summaryEn:
@@ -443,13 +490,15 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'status',
         summary: '复习库状态',
         summaryEn: 'Review library status',
-        fixed: CtlRequestSpec.get('$_api/srs'),
+        op: ServerOps.srsStatus,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'profiles',
         summary: '列出同步目录里能选的 profile',
         summaryEn: 'List profiles in the sync directory',
-        fixed: CtlRequestSpec.get('$_api/srs/profiles'),
+        op: ServerOps.srsProfiles,
+        call: _noArgs,
         write: _renderProfiles,
       ),
       CtlCommandSpec(
@@ -457,55 +506,63 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '提供这份 profile',
         summaryEn: 'Serve this profile',
         usage: '<uid>',
-        build: _srsAdd,
+        op: AdminEndpoints.srsPut,
+        call: _srsAdd,
       ),
       CtlCommandSpec(
         name: 'remove',
         summary: '停止提供这份 profile',
         summaryEn: 'Stop serving this profile',
         usage: '<uid>',
-        build: _srsRemove,
+        op: AdminEndpoints.srsPut,
+        call: _srsRemove,
       ),
       CtlCommandSpec(
         name: 'default',
         summary: '选择默认 profile',
         summaryEn: 'Choose the default profile',
         usage: '<uid>',
-        build: _srsDefault,
+        op: AdminEndpoints.srsPut,
+        call: _srsDefault,
       ),
       CtlCommandSpec(
         name: 'off',
         summary: '停止提供所有 profile',
         summaryEn: 'Stop serving all profiles',
-        build: _srsOff,
+        op: AdminEndpoints.srsPut,
+        call: _srsOff,
       ),
       CtlCommandSpec(
         name: 'sync',
         summary: '立即同步',
         summaryEn: 'Sync now',
         usage: '[<uid>]',
-        build: _srsSync,
+        op: ServerOps.srsSync,
+        call: _srsSync,
       ),
       CtlCommandSpec(
         name: 'ankiconnect',
         summary: '切换 AnkiConnect 监听（默认关）',
         summaryEn: 'Toggle the AnkiConnect listener (off by default)',
         usage: 'on|off',
-        build: _srsAnki,
+        op: AdminEndpoints.srsPut,
+        call: _srsAnki,
       ),
       CtlCommandSpec(
         name: 'config',
         summary: '修改复习库配置',
         summaryEn: 'Update review library settings',
         usage: "'<json>'",
-        build: _srsConfig,
+        op: AdminEndpoints.srsPut,
+        call: _srsConfig,
       ),
       CtlCommandSpec(
         name: 'devices',
         summary: '列出未信任的设备及扣留的删除与清除',
         summaryEn: 'List untrusted devices and held deletes or purges',
         usage: '[<uid>]',
-        build: _srsDevices,
+        op: ServerOps.srsDevices,
+        call: _srsDevices,
         write: _renderSrsDevices,
       ),
       CtlCommandSpec(
@@ -513,7 +570,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '信任设备，扣留的操作立即生效',
         summaryEn: 'Trust a device and apply its held changes',
         usage: '<device> [<uid>]',
-        build: _srsTrust,
+        op: AdminEndpoints.srsDevicesTrust,
+        call: _srsTrust,
         write: _renderSrsDevices,
       ),
       CtlCommandSpec(
@@ -521,7 +579,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '拒绝设备，继续扣留操作',
         summaryEn: 'Reject a device and keep holding its changes',
         usage: '<device> [<uid>]',
-        build: _srsReject,
+        op: AdminEndpoints.srsDevicesTrust,
+        call: _srsReject,
         write: _renderSrsDevices,
       ),
       CtlCommandSpec(
@@ -529,27 +588,30 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '查看复习库换代状态与处置说明',
         summaryEn: 'Show migration status and advice',
         usage: '[status]',
-        build: _srsMigration,
+        op: ServerOps.srsMigration,
+        call: _srsMigration,
         write: _renderSrsMigration,
       ),
       CtlCommandSpec(
         name: 'migration start',
         summary: '开始或重跑换代',
         summaryEn: 'Start or rerun migration',
-        fixed: CtlRequestSpec.post('$_api/srs/migration/start'),
+        op: ServerOps.srsMigrationStart,
+        call: _noArgs,
         write: _renderSrsMigration,
       ),
       CtlCommandSpec(
         name: 'migration cancel',
         summary: '叫停换代',
         summaryEn: 'Cancel migration',
-        fixed: CtlRequestSpec.post('$_api/srs/migration/cancel'),
+        op: ServerOps.srsMigrationCancel,
+        call: _noArgs,
         write: _renderSrsMigration,
       ),
       ...serverSrsDataCommands,
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'profiles',
     summary: '用户档案',
     summaryEn: 'Profiles',
@@ -560,7 +622,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'ls',
         summary: '列出档案',
         summaryEn: 'List profiles',
-        fixed: CtlRequestSpec.get('$_api/profiles'),
+        op: AdminEndpoints.profiles,
+        call: _noArgs,
         write: _renderProfiles,
       ),
       CtlCommandSpec(
@@ -568,7 +631,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '共享档案',
         summaryEn: 'Share a profile',
         usage: '<id>',
-        build: _profileShare,
+        op: AdminEndpoints.profileShare,
+        call: _profileShare,
         write: _renderProfiles,
       ),
       CtlCommandSpec(
@@ -576,12 +640,13 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '删除档案',
         summaryEn: 'Remove a profile',
         usage: '<id>',
-        build: _profileRemove,
+        op: AdminEndpoints.profileDelete,
+        call: _profileRemove,
         write: _renderProfiles,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'progress-only',
     summary: '仅进度记录',
     summaryEn: 'Progress-only records',
@@ -591,7 +656,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'ls',
         summary: '列出配对设备上未入本机库的进度',
         summaryEn: 'List progress for items absent from this library',
-        fixed: CtlRequestSpec.get('$_api/progress-only'),
+        op: AdminEndpoints.progressOnlyList,
+        call: _noArgs,
         write: _renderProgressOnly,
       ),
       CtlCommandSpec(
@@ -600,11 +666,12 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summaryEn:
             'Delete a record, recreated at next sync if a device still has the item',
         usage: '<book|audiobook|video|manga_chapters> <key> --yes',
-        build: _progressRemove,
+        op: AdminEndpoints.progressOnlyDelete,
+        call: _progressRemove,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'backup',
     summary: '整机备份',
     summaryEn: 'Server backups',
@@ -616,7 +683,8 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '备份目录为 <data>/backups/，下载用 GET /api/admin/backups/<name>',
         summaryEn:
             'Stored in <data>/backups/, download via GET /api/admin/backups/<name>',
-        fixed: CtlRequestSpec.get('$_api/backups'),
+        op: AdminEndpoints.backups,
+        call: _noArgs,
         write: _renderBackups,
       ),
       CtlCommandSpec(
@@ -624,29 +692,32 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '创建备份',
         summaryEn: 'Create a backup',
         usage: '[--no-documents]',
-        build: _backupCreate,
+        op: AdminEndpoints.backupStart,
+        call: _backupCreate,
       ),
       CtlCommandSpec(
         name: 'rm',
         summary: '删除备份',
         summaryEn: 'Remove a backup',
         usage: '<name>',
-        build: _backupRemove,
+        op: AdminEndpoints.backupDelete,
+        call: _backupRemove,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'p2p',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: '',
         summary: 'P2P 隧道状态',
         summaryEn: 'P2P tunnel status',
-        fixed: CtlRequestSpec.get('$_api/p2p'),
+        op: AdminEndpoints.p2p,
+        call: _noArgs,
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'upload',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
@@ -659,7 +730,7 @@ const List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
     ],
   ),
-  CtlCommandGroup(
+  const CtlCommandGroup(
     name: 'raw',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
@@ -682,100 +753,117 @@ const Map<String, String> _kCtlSubtitleKeyEnv = <String, String>{
 
 bool _wantsFollow(CtlCommandContext ctx) => ctx.flag('follow');
 
-CtlRequestSpec _pairRevoke(CtlCommandContext ctx) =>
-    CtlRequestSpec.delete('$_api/pairing/peers/${_segment(ctx)}');
-CtlRequestSpec _pairOwner(CtlCommandContext ctx) => CtlRequestSpec.put(
-  '$_api/pairing/peers/${_segment(ctx)}/owner',
-  body: <String, Object?>{'owner': _onOff(ctx, 1)},
-);
+// argv → 端点声明的路径参数与参数值。路径段由声明代入并逐段编码，这里给原值。
+CtlOpCall _noArgs(CtlCommandContext ctx) => const CtlOpCall();
 
-CtlRequestSpec _libraryAdd(CtlCommandContext ctx) => CtlRequestSpec.post(
-  '$_api/libraries',
-  body: <String, Object?>{
-    'path': ctx.positional(0, 'path'),
-    'kind': ctx.args['kind'],
-    'id': ?ctx.args['id'],
-  },
-);
-CtlRequestSpec _libraryRemove(CtlCommandContext ctx) => CtlRequestSpec.delete(
-  '$_api/libraries/${_segment(ctx)}',
-  query: ctx.flag('purge') ? const <String, String>{'purge': 'true'} : null,
-);
-CtlRequestSpec _libraryContents(CtlCommandContext ctx) {
-  if (ctx.rest.isNotEmpty && ctx.rest.first != 'ls') {
-    throw CtlUsageError(tr('请指定 ls 或 rm', 'Expected ls or rm'));
-  }
-  return const CtlRequestSpec.get('$_api/library/contents');
-}
+Map<String, String> _idPath(CtlCommandContext ctx, [int index = 0]) =>
+    <String, String>{'id': ctx.positional(index, 'id')};
 
-CtlRequestSpec _libraryDelete(CtlCommandContext ctx) {
-  final String kind = ctx.positional(0, 'book|video');
-  if (kind != 'book' && kind != 'video') {
-    throw CtlUsageError(tr('只可删除 book 或 video', 'Expected book or video'));
+CtlOpCall _byId(CtlCommandContext ctx) => CtlOpCall(pathArgs: _idPath(ctx));
+
+/// 不可撤销的删除：声明带表态参数（[kServerOpConfirmGate]），命令行要 `--yes` 才发出。
+CtlOpCall _confirmedById(CtlCommandContext ctx, String zh, String en) {
+  final Map<String, String> path = _idPath(ctx);
+  if (!ctx.flag('yes')) {
+    throw CtlUsageError(
+      tr('$zh不可撤销，确认请加 --yes', '$en cannot be undone; add --yes to confirm'),
+    );
   }
-  return CtlRequestSpec.delete(
-    '$_api/library/contents/${kind}s/${_segment(ctx, 1)}',
+  return CtlOpCall(
+    pathArgs: path,
+    args: const <String, Object?>{kServerOpConfirmGate: true},
   );
 }
 
-CtlRequestSpec _scan(CtlCommandContext ctx) => CtlRequestSpec.post(
-  '$_api/scan',
-  body: <String, Object?>{'prune': ?ctx.explicitFlag('prune')},
+/// 用户给的 JSON 对象原样作为参数；值为 null 的键显式发 null（「清掉这一项」）。
+CtlOpCall _jsonArgs(Map<String, Object?> json) => CtlOpCall(
+  args: json,
+  nulls: <String>{
+    for (final MapEntry<String, Object?> e in json.entries)
+      if (e.value == null) e.key,
+  },
 );
 
-CtlRequestSpec _task(CtlCommandContext ctx) =>
-    CtlRequestSpec.get('$_api/tasks/${_segment(ctx)}');
-CtlRequestSpec _jobRemove(CtlCommandContext ctx) =>
-    CtlRequestSpec.delete('$_api/jobs/${_segment(ctx)}');
+CtlOpCall _pairRevoke(CtlCommandContext ctx) => _byId(ctx);
+CtlOpCall _pairOwner(CtlCommandContext ctx) => CtlOpCall(
+  pathArgs: _idPath(ctx),
+  args: <String, Object?>{'owner': _onOff(ctx, 1)},
+);
+
+CtlOpCall _libraryAdd(CtlCommandContext ctx) => CtlOpCall(
+  args: <String, Object?>{
+    'path': ctx.positional(0, 'path'),
+    'kind': ctx.args['kind'],
+    'id': ctx.args['id'],
+  },
+);
+CtlOpCall _libraryRemove(CtlCommandContext ctx) => CtlOpCall(
+  pathArgs: _idPath(ctx),
+  args: <String, Object?>{if (ctx.flag('purge')) 'purge': true},
+);
+CtlOpCall _libraryContents(CtlCommandContext ctx) {
+  if (ctx.rest.isNotEmpty && ctx.rest.first != 'ls') {
+    throw CtlUsageError(tr('请指定 ls 或 rm', 'Expected ls or rm'));
+  }
+  return const CtlOpCall();
+}
+
+CtlOpCall _libraryDelete(CtlCommandContext ctx) {
+  final String kind = ctx.positional(0, 'book|video');
+  final OpSpec op = switch (kind) {
+    'book' => AdminEndpoints.libraryContentBookDelete,
+    'video' => AdminEndpoints.libraryContentVideoDelete,
+    _ => throw CtlUsageError(tr('只可删除 book 或 video', 'Expected book or video')),
+  };
+  return CtlOpCall(op: op, pathArgs: _idPath(ctx, 1));
+}
+
+CtlOpCall _scan(CtlCommandContext ctx) =>
+    CtlOpCall(args: <String, Object?>{'prune': ctx.explicitFlag('prune')});
+
+CtlOpCall _task(CtlCommandContext ctx) => _byId(ctx);
+CtlOpCall _jobRemove(CtlCommandContext ctx) =>
+    _confirmedById(ctx, '删除任务', 'Removing a job');
 
 Future<ExitCode> _downloadAdd(
   CtlCommandContext ctx,
-  CtlTransport transport,
+  CtlConnect connect,
   CommandIo io,
 ) => runCtlDownloadAdd(
-  transport,
+  connect,
   ctx,
   io: io,
   fetch: (ctx as _ServerContext).fetchTorrent,
 );
-CtlRequestSpec _downloadCancel(CtlCommandContext ctx) =>
-    CtlRequestSpec.post('$_api/downloads/${_segment(ctx)}/cancel');
-CtlRequestSpec _downloadRetry(CtlCommandContext ctx) =>
-    CtlRequestSpec.post('$_api/downloads/${_segment(ctx)}/retry');
-CtlRequestSpec _downloadRemove(CtlCommandContext ctx) =>
-    CtlRequestSpec.delete('$_api/downloads/${_segment(ctx)}');
-CtlRequestSpec _downloadSubtitles(CtlCommandContext ctx) =>
-    CtlRequestSpec.get('$_api/downloads/${_segment(ctx)}/subtitles');
+CtlOpCall _downloadCancel(CtlCommandContext ctx) => _byId(ctx);
+CtlOpCall _downloadRetry(CtlCommandContext ctx) => _byId(ctx);
+CtlOpCall _downloadRemove(CtlCommandContext ctx) =>
+    _confirmedById(ctx, '移除下载', 'Removing a download');
+CtlOpCall _downloadSubtitles(CtlCommandContext ctx) => _byId(ctx);
 
 Map<String, Object?> _body(CtlCommandContext ctx) =>
     _jsonObject(ctx.positional(0, 'json'));
-CtlRequestSpec _subscriptionAdd(CtlCommandContext ctx) =>
-    CtlRequestSpec.post('$_api/subscriptions', body: _body(ctx));
-CtlRequestSpec _subscriptionCheck(CtlCommandContext ctx) => CtlRequestSpec.post(
-  ctx.rest.isEmpty
-      ? '$_api/subscriptions/check'
-      : '$_api/subscriptions/${_segment(ctx)}/check',
-);
-CtlRequestSpec _subscriptionEnable(CtlCommandContext ctx) =>
-    _setSubscription(ctx, true);
-CtlRequestSpec _subscriptionDisable(CtlCommandContext ctx) =>
-    _setSubscription(ctx, false);
-CtlRequestSpec _setSubscription(CtlCommandContext ctx, bool enabled) =>
-    CtlRequestSpec.post(
-      '$_api/subscriptions/${_segment(ctx)}/enable',
-      body: <String, Object?>{'enabled': enabled},
-    );
-CtlRequestSpec _subscriptionRemove(CtlCommandContext ctx) =>
-    CtlRequestSpec.delete('$_api/subscriptions/${_segment(ctx)}');
+CtlOpCall _subscriptionAdd(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 
-CtlRequestSpec _modelPull(CtlCommandContext ctx) => CtlRequestSpec.post(
-  '$_api/models/pull',
-  body: <String, Object?>{'model': ctx.positional(0, 'model')},
+/// 不给 id 时检查全部（改调 [ServerSubscriptionOps.checkAll]）。
+CtlOpCall _subscriptionCheck(CtlCommandContext ctx) => ctx.rest.isEmpty
+    ? const CtlOpCall(op: ServerSubscriptionOps.checkAll)
+    : _byId(ctx);
+CtlOpCall _subscriptionEnable(CtlCommandContext ctx) =>
+    _setSubscription(ctx, true);
+CtlOpCall _subscriptionDisable(CtlCommandContext ctx) =>
+    _setSubscription(ctx, false);
+CtlOpCall _setSubscription(CtlCommandContext ctx, bool enabled) => CtlOpCall(
+  pathArgs: _idPath(ctx),
+  args: <String, Object?>{'enabled': enabled},
 );
-CtlRequestSpec _settingsSet(CtlCommandContext ctx) =>
-    CtlRequestSpec.put('$_api/settings', body: _body(ctx));
-CtlRequestSpec _indexersSet(CtlCommandContext ctx) =>
-    CtlRequestSpec.put('$_api/resource-indexers', body: _body(ctx));
+CtlOpCall _subscriptionRemove(CtlCommandContext ctx) =>
+    _confirmedById(ctx, '删除订阅', 'Deleting a subscription');
+
+CtlOpCall _modelPull(CtlCommandContext ctx) =>
+    CtlOpCall(args: <String, Object?>{'model': ctx.positional(0, 'model')});
+CtlOpCall _settingsSet(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
+CtlOpCall _indexersSet(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
 
 String _subtitleProvider(CtlCommandContext ctx) {
   final String provider = ctx.positional(0, 'provider');
@@ -785,7 +873,7 @@ String _subtitleProvider(CtlCommandContext ctx) {
   return provider;
 }
 
-CtlRequestSpec _subtitleKey(CtlCommandContext ctx) {
+CtlOpCall _subtitleKey(CtlCommandContext ctx) {
   final String id = _subtitleProvider(ctx);
   if (ctx.rest.length > 1) {
     if (ctx.rest[1] != 'clear') {
@@ -811,29 +899,23 @@ CtlRequestSpec _subtitleKey(CtlCommandContext ctx) {
   return _subtitleChange(id, <String, Object?>{'apiKey': key});
 }
 
-CtlRequestSpec _subtitleSource(CtlCommandContext ctx) => _subtitleChange(
+CtlOpCall _subtitleSource(CtlCommandContext ctx) => _subtitleChange(
   _subtitleProvider(ctx),
   <String, Object?>{'enabled': _onOff(ctx, 1)},
 );
-CtlRequestSpec _subtitleChange(String id, Map<String, Object?> change) =>
-    CtlRequestSpec.put(
-      '$_api/settings',
-      body: <String, Object?>{
-        'subtitleProviders': <String, Object?>{id: change},
-      },
-    );
+CtlOpCall _subtitleChange(String id, Map<String, Object?> change) => CtlOpCall(
+  args: <String, Object?>{
+    'subtitleProviders': <String, Object?>{id: change},
+  },
+);
 
-CtlRequestSpec _ankiLanding(CtlCommandContext ctx) => CtlRequestSpec.post(
-  '$_api/anki/landing',
-  body: <String, Object?>{'enabled': _onOff(ctx)},
+CtlOpCall _ankiLanding(CtlCommandContext ctx) =>
+    CtlOpCall(args: <String, Object?>{'enabled': _onOff(ctx)});
+CtlOpCall _ankiConfig(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
+CtlOpCall _ankiLogout(CtlCommandContext ctx) => CtlOpCall(
+  args: <String, Object?>{'discardUnsynced': ctx.flag('discard-unsynced')},
 );
-CtlRequestSpec _ankiConfig(CtlCommandContext ctx) =>
-    CtlRequestSpec.put('$_api/anki/settings', body: _body(ctx));
-CtlRequestSpec _ankiLogout(CtlCommandContext ctx) => CtlRequestSpec.post(
-  '$_api/anki/logout',
-  body: <String, Object?>{'discardUnsynced': ctx.flag('discard-unsynced')},
-);
-CtlRequestSpec _ankiLogin(CtlCommandContext ctx) {
+CtlOpCall _ankiLogin(CtlCommandContext ctx) {
   final String? user = ctx.option('user');
   if (user == null) throw CtlUsageError(tr('缺少 --user', 'Missing --user'));
   final String? password = ctx.readSecret!('FUSHI_ANKI_PASSWORD');
@@ -845,67 +927,63 @@ CtlRequestSpec _ankiLogin(CtlCommandContext ctx) {
       ),
     );
   }
-  return CtlRequestSpec.post(
-    '$_api/anki/login',
-    body: <String, Object?>{
+  return CtlOpCall(
+    args: <String, Object?>{
       'username': user,
       'password': password,
-      'endpoint': ?ctx.args['endpoint'],
+      'endpoint': ctx.args['endpoint'],
       if (ctx.flag('accept-ankiweb')) 'acceptAnkiWeb': true,
     },
   );
 }
 
 // 仅服务端持有多份复习库。内容操作由共享的 serverSrsDataCommands 提供。
-CtlRequestSpec _srsSet(Map<String, Object?> data) =>
-    CtlRequestSpec.put('$_api/srs', body: data);
-CtlRequestSpec _srsAdd(CtlCommandContext ctx) => _srsSet(<String, Object?>{
-  'addProfiles': <String>[ctx.positional(0, 'uid')],
-});
-CtlRequestSpec _srsRemove(CtlCommandContext ctx) => _srsSet(<String, Object?>{
-  'removeProfiles': <String>[ctx.positional(0, 'uid')],
-});
-CtlRequestSpec _srsDefault(CtlCommandContext ctx) =>
-    _srsSet(<String, Object?>{'defaultProfile': ctx.positional(0, 'uid')});
-CtlRequestSpec _srsOff(CtlCommandContext ctx) =>
-    _srsSet(const <String, Object?>{'profiles': <String>[]});
-CtlRequestSpec _srsSync(CtlCommandContext ctx) => CtlRequestSpec.post(
-  '$_api/srs/sync',
-  body: <String, Object?>{'profile': ?ctx.optionalPositional(0)},
+CtlOpCall _srsAdd(CtlCommandContext ctx) => CtlOpCall(
+  args: <String, Object?>{
+    'addProfiles': <String>[ctx.positional(0, 'uid')],
+  },
 );
-CtlRequestSpec _srsAnki(CtlCommandContext ctx) => _srsSet(<String, Object?>{
-  'ankiConnect': <String, Object?>{'enabled': _onOff(ctx)},
-});
-CtlRequestSpec _srsConfig(CtlCommandContext ctx) => _srsSet(_body(ctx));
-CtlRequestSpec _srsDevices(CtlCommandContext ctx) => CtlRequestSpec.get(
-  '$_api/srs/devices',
-  query: ctx.rest.isEmpty ? null : <String, String>{'profile': ctx.rest.first},
+CtlOpCall _srsRemove(CtlCommandContext ctx) => CtlOpCall(
+  args: <String, Object?>{
+    'removeProfiles': <String>[ctx.positional(0, 'uid')],
+  },
 );
-CtlRequestSpec _srsTrust(CtlCommandContext ctx) => _srsDeviceTrust(ctx, true);
-CtlRequestSpec _srsReject(CtlCommandContext ctx) => _srsDeviceTrust(ctx, false);
-CtlRequestSpec _srsDeviceTrust(CtlCommandContext ctx, bool trust) =>
-    CtlRequestSpec.post(
-      '$_api/srs/devices/trust',
-      body: <String, Object?>{
-        'device': ctx.positional(0, 'device'),
-        'trust': trust,
-        'profile': ?ctx.optionalPositional(1),
-      },
-    );
-CtlRequestSpec _srsMigration(CtlCommandContext ctx) {
+CtlOpCall _srsDefault(CtlCommandContext ctx) => CtlOpCall(
+  args: <String, Object?>{'defaultProfile': ctx.positional(0, 'uid')},
+);
+CtlOpCall _srsOff(CtlCommandContext ctx) =>
+    const CtlOpCall(args: <String, Object?>{'profiles': <String>[]});
+CtlOpCall _srsSync(CtlCommandContext ctx) =>
+    CtlOpCall(args: <String, Object?>{'profile': ctx.optionalPositional(0)});
+CtlOpCall _srsAnki(CtlCommandContext ctx) => CtlOpCall(
+  args: <String, Object?>{
+    'ankiConnect': <String, Object?>{'enabled': _onOff(ctx)},
+  },
+);
+CtlOpCall _srsConfig(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
+CtlOpCall _srsDevices(CtlCommandContext ctx) =>
+    CtlOpCall(args: <String, Object?>{'profile': ctx.optionalPositional(0)});
+CtlOpCall _srsTrust(CtlCommandContext ctx) => _srsDeviceTrust(ctx, true);
+CtlOpCall _srsReject(CtlCommandContext ctx) => _srsDeviceTrust(ctx, false);
+CtlOpCall _srsDeviceTrust(CtlCommandContext ctx, bool trust) => CtlOpCall(
+  args: <String, Object?>{
+    'device': ctx.positional(0, 'device'),
+    'trust': trust,
+    'profile': ctx.optionalPositional(1),
+  },
+);
+CtlOpCall _srsMigration(CtlCommandContext ctx) {
   if (ctx.rest.isNotEmpty && ctx.rest.first != 'status') {
     throw CtlUsageError(
       tr('请指定 status、start 或 cancel', 'Expected status, start or cancel'),
     );
   }
-  return const CtlRequestSpec.get('$_api/srs/migration');
+  return const CtlOpCall();
 }
 
-CtlRequestSpec _profileShare(CtlCommandContext ctx) =>
-    CtlRequestSpec.post('$_api/profiles/${_segment(ctx)}/share');
-CtlRequestSpec _profileRemove(CtlCommandContext ctx) =>
-    CtlRequestSpec.delete('$_api/profiles/${_segment(ctx)}');
-CtlRequestSpec _progressRemove(CtlCommandContext ctx) {
+CtlOpCall _profileShare(CtlCommandContext ctx) => _byId(ctx);
+CtlOpCall _profileRemove(CtlCommandContext ctx) => _byId(ctx);
+CtlOpCall _progressRemove(CtlCommandContext ctx) {
   if (!ctx.flag('yes')) {
     throw CtlUsageError(
       tr(
@@ -914,17 +992,18 @@ CtlRequestSpec _progressRemove(CtlCommandContext ctx) {
       ),
     );
   }
-  return CtlRequestSpec.delete(
-    '$_api/progress-only/${_segment(ctx)}/${_segment(ctx, 1)}',
+  return CtlOpCall(
+    pathArgs: <String, String>{
+      'kind': ctx.positional(0, 'kind'),
+      'key': ctx.positional(1, 'key'),
+    },
   );
 }
 
-CtlRequestSpec _backupCreate(CtlCommandContext ctx) => CtlRequestSpec.post(
-  '$_api/backups',
-  body: <String, Object?>{'documents': ctx.flag('documents')},
-);
-CtlRequestSpec _backupRemove(CtlCommandContext ctx) =>
-    CtlRequestSpec.delete('$_api/backups/${_segment(ctx)}');
+CtlOpCall _backupCreate(CtlCommandContext ctx) =>
+    CtlOpCall(args: <String, Object?>{'documents': ctx.flag('documents')});
+CtlOpCall _backupRemove(CtlCommandContext ctx) =>
+    CtlOpCall(pathArgs: <String, String>{'name': ctx.positional(0, 'name')});
 
 void _renderLibraries(Object? data, StringSink out) =>
     _renderList('libraries', data, out);

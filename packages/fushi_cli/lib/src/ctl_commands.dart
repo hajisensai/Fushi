@@ -12,6 +12,7 @@ import 'package:fushi_cli/src/cli_output.dart'
     show CommandIo, ExitCode, formatJson, tr;
 import 'package:fushi_cli/src/ctl_transport.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/op_routes.dart' show kCtlOpsCallPath;
 import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 用法错误：CLI 打印 [message] 与该命令用法，退出码 64。
@@ -105,12 +106,52 @@ class CtlOpCall {
   final Set<String> nulls;
 }
 
+/// 同一份命令表挂在两种 CLI 上时，两端必须不同的地方。
+///
+/// 这里只放显式数据：命令实现读这些字段，不按「是不是服务端」在命令里写三元。两端的
+/// 校验与规范化（整数选项、必填参数）只有一套；这里的每一项都是协议或参数表本身的差异。
+class CtlSurface {
+  const CtlSurface({
+    required this.localized,
+    required this.srsQueryOption,
+    this.srsProfileOption,
+    this.opsCallPath,
+  });
+
+  /// 桌面端 `fushi_cli`。
+  static const CtlSurface desktop = CtlSurface(
+    localized: false,
+    srsQueryOption: 'q',
+    opsCallPath: kCtlOpsCallPath,
+  );
+
+  /// `fushi_server ctl`（admin 与互联两种通道）。
+  static const CtlSurface server = CtlSurface(
+    localized: true,
+    srsQueryOption: 'query',
+    srsProfileOption: 'srs-profile',
+  );
+
+  /// 帮助、用法错误与渲染跟随输出语言，失败信息带请求行（服务端）；否则一律中文。
+  final bool localized;
+
+  /// 批量改笔记时「按搜索选笔记」的选项名（wire 名都是 `q`）。服务端的平铺参数表里
+  /// `-q` 已归 `scrape search --query`。
+  final String srsQueryOption;
+
+  /// 选复习库 profile 的选项名：只有同进程持有多份复习库的端才有，值作 `profile` 发出。
+  final String? srsProfileOption;
+
+  /// 操作目录的调用入口。有它时写操作经它执行、留撤销记录；没有时直接打路由（不留）。
+  final String? opsCallPath;
+}
+
 /// 解析后的命令参数，带取值助手。
 class CtlCommandContext {
   CtlCommandContext(
     this.args, {
     List<String>? rest,
-    this.server = false,
+    this.surface = CtlSurface.desktop,
     StringSink? err,
     this.readSecret,
   }) : rest = rest ?? args.rest,
@@ -122,10 +163,15 @@ class CtlCommandContext {
   final List<String> rest;
   final StringSink err;
   final String? Function(String envName)? readSecret;
-  final bool server;
+
+  /// 这次调用挂在哪一端（见 [CtlSurface]）。
+  final CtlSurface surface;
+
+  /// 输出跟随语言、失败带请求行的那一端（`fushi_server ctl`）。
+  bool get server => surface.localized;
 
   /// 桌面端一直使用中文，服务端跟随当前输出语言。
-  String text(String zh, String en) => server ? tr(zh, en) : zh;
+  String text(String zh, String en) => surface.localized ? tr(zh, en) : zh;
 
   /// 第 [index] 个位置参数；缺失抛 [CtlUsageError]。
   String positional(int index, String name) {
@@ -219,10 +265,15 @@ class CtlFollowContext {
   final Future<void> Function() delay;
 }
 
+/// 建立连接。桌面端会拉起 app，所以只在参数校验通过之后调用。
+typedef CtlConnect = Future<CtlTransport> Function();
+
+/// 多请求命令。[connect] 是惰性的：动作先校验参数，通过后再连接，参数错不拉起 app、
+/// 不连服务端。
 typedef CtlAction =
     Future<ExitCode> Function(
       CtlCommandContext context,
-      CtlTransport transport,
+      CtlConnect connect,
       CommandIo io,
     );
 

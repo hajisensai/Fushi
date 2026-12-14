@@ -3,7 +3,7 @@
 ///
 /// .torrent 由 CLI 自己下载 + 解析（引擎的 [inspectTorrentMetainfo]，与 app「添加任务」
 /// 对话框同一个解析器），文件下标与下载后端同域；`--list-files` 只列清单不投递。
-/// 投递走 `POST /api/admin/downloads`（admin 模式）或互联 `POST /api/downloads`
+/// 投递走 [ServerDownloadOps.add]（admin 模式 `POST /api/admin/downloads`）或互联 `POST /api/downloads`
 /// （`--interconnect` 模式），两边是同一份请求解析（`HostDownloadAddRequest.fromJson`）。
 library;
 
@@ -21,9 +21,11 @@ import 'package:fushi_cli/fushi_cli.dart'
     show
         CliOutcome,
         CtlCommandContext,
+        CtlConnect,
         CtlException,
-        CtlTransport,
-        CtlUsageError;
+        CtlUsageError,
+        OpSpec,
+        ServerDownloadOps;
 
 /// 往 `ctl` 参数表里补 `downloads add` 用到的选项。
 void addCtlDownloadOptions(ArgParser parser) {
@@ -84,7 +86,7 @@ typedef CtlTorrentFetcher = Future<Uint8List> Function(Uri url);
 /// `ctl downloads add`。退出码：0 成功；64 用法错误；65 .torrent 解析失败；
 /// 66 本地文件不存在；69 下载 .torrent 失败；其余按 [CliOutcome.exitCodeFor]。
 Future<ExitCode> runCtlDownloadAdd(
-  CtlTransport client,
+  CtlConnect connect,
   CtlCommandContext ctx, {
   required CommandIo io,
   CtlTorrentFetcher? fetch,
@@ -218,9 +220,15 @@ Future<ExitCode> runCtlDownloadAdd(
         case final String policy)
       'subtitlePolicy': policy,
   };
+  // 只列文件、参数不对时都不连接；到这里参数已全部校验过。
+  const OpSpec add = ServerDownloadOps.add;
   final Object? response;
   try {
-    response = await client.call('POST', '/api/admin/downloads', body: body);
+    response = await (await connect()).call(
+      add.method,
+      add.fillPath(),
+      body: body,
+    );
   } on CtlException catch (ex) {
     return io.fail(
       CliOutcome.exitCodeFor(ex),

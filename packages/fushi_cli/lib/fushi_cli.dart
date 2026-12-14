@@ -18,6 +18,7 @@ export 'src/ctl_launcher.dart';
 export 'src/ctl_paths.dart';
 export 'src/ctl_protocol.dart';
 export 'src/ctl_routes.dart';
+export 'src/ctl_command_probe.dart';
 export 'src/ctl_command_registry.dart';
 export 'src/commands/library_commands.dart' show kLibrarySourceKinds;
 export 'src/commands/reader_commands.dart' show kOcrEngineKeys;

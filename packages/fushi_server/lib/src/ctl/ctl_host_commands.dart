@@ -191,21 +191,24 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         name: 'pending',
         summary: '列出待确认作品',
         summaryEn: 'List pending works',
-        fixed: CtlRequestSpec.get('$_api/scrape/pending'),
+        op: ServerOps.scrapePending,
+        call: _noArgs,
         write: _renderWorks,
       ),
       CtlCommandSpec(
         name: 'sweep',
         summary: '补刮从未识别的作品',
         summaryEn: 'Scrape previously unidentified works',
-        fixed: CtlRequestSpec.post('$_api/scrape/sweep'),
+        op: ServerOps.scrapeSweep,
+        call: _noArgs,
       ),
       CtlCommandSpec(
         name: 'ai-identify',
         summary: '用 AI 识别待确认作品',
         summaryEn: 'Use AI to identify a pending work',
         usage: '<pending id>',
-        build: _aiIdentify,
+        op: ServerOps.scrapeAiIdentify,
+        call: _aiIdentify,
       ),
     ],
   ),
@@ -651,10 +654,8 @@ CtlRequestSpec _episodeGroup(CtlCommandContext ctx) => CtlRequestSpec.post(
     'episodeGroupId': _requiredOption(ctx, 'episode-group'),
   },
 );
-CtlRequestSpec _aiIdentify(CtlCommandContext ctx) => CtlRequestSpec.post(
-  '$_api/scrape/ai-identify',
-  body: <String, Object?>{'id': ctx.positional(0, 'pending id')},
-);
+CtlOpCall _aiIdentify(CtlCommandContext ctx) =>
+    CtlOpCall(args: <String, Object?>{'id': ctx.positional(0, 'pending id')});
 
 const String _sessions = '$kHostProxy/assistant/sessions';
 CtlRequestSpec _assistantStart(CtlCommandContext ctx) => CtlRequestSpec.post(
@@ -680,33 +681,29 @@ CtlRequestSpec _assistantStop(CtlCommandContext ctx) =>
 
 Future<ExitCode> _getJob(
   CtlCommandContext ctx,
-  CtlTransport client,
+  CtlConnect connect,
   CommandIo io,
 ) async {
-  final Object? result = await client.call(
-    'GET',
-    '$kHostProxy/jobs/${_segment(ctx)}',
-  );
+  final String path = '$kHostProxy/jobs/${_segment(ctx)}';
+  final Object? result = await (await connect()).call('GET', path);
   io.writeJson(result);
   return kExitOk;
 }
 
 Future<ExitCode> _jobResult(
   CtlCommandContext ctx,
-  CtlTransport client,
+  CtlConnect connect,
   CommandIo io,
 ) async {
   final String name = ctx.rest.length > 1 ? '/${_segment(ctx, 1)}' : '';
-  final Object? result = await client.call(
-    'GET',
-    '$kHostProxy/jobs/${_segment(ctx)}/result$name',
-  );
+  final String path = '$kHostProxy/jobs/${_segment(ctx)}/result$name';
+  final Object? result = await (await connect()).call('GET', path);
   return _writeResult(result, ctx.args['out'] as String?, io);
 }
 
 Future<ExitCode> _submitAsr(
   CtlCommandContext ctx,
-  CtlTransport client,
+  CtlConnect connect,
   CommandIo io,
 ) async {
   final File audio = File(ctx.positional(0, 'audio'));
@@ -717,20 +714,21 @@ Future<ExitCode> _submitAsr(
     );
   }
   // 上传后的输入名固定为 audio，服务端不能从扩展名识别素材档位。
+  final Map<String, Object?> params = <String, Object?>{
+    'language': ctx.args['language'],
+    'input': 'audio',
+    'audioProfile': asrAudioProfileForJob(
+      explicit: ctx.args['profile'] as String?,
+      path: audio.path,
+    ).name,
+  };
   return _submitJob(
-    client as AdminClient,
+    await connect() as AdminClient,
     ctx,
     io,
     kind: 'asr',
     file: audio,
-    params: <String, Object?>{
-      'language': ctx.args['language'],
-      'input': 'audio',
-      'audioProfile': asrAudioProfileForJob(
-        explicit: ctx.args['profile'] as String?,
-        path: audio.path,
-      ).name,
-    },
+    params: params,
   );
 }
 
@@ -740,7 +738,7 @@ Future<ExitCode> _submitAsr(
 /// `--video-id` / `--collection-id` 处理 host 库里的视频。
 Future<ExitCode> _submitVideoSubtitleJob(
   CtlCommandContext ctx,
-  CtlTransport client,
+  CtlConnect connect,
   CommandIo io,
 ) async {
   final List<String> args = ctx.rest;
@@ -783,7 +781,7 @@ Future<ExitCode> _submitVideoSubtitleJob(
     return io.fail(kExitUsage, e.message);
   }
   return _submitJob(
-    client as AdminClient,
+    await connect() as AdminClient,
     ctx,
     io,
     kind: kVideoSubtitleJobKind,

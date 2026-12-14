@@ -6,8 +6,18 @@ Fushi 桌面客户端（Windows / macOS / Linux）的命令行。它不自己读
 桌面命令和 `fushi_server ctl` 共用编译期命令表与分发器。查看帮助无需启动应用或连接
 服务器。服务端保留中英文帮助和 `--srs-profile`，离线开库命令仍由服务端入口处理。
 
-维护命令时，在对应命令组声明动词、参数、别名和帮助。复习命令的共用部分在
-[`srs_commands.dart`](lib/src/commands/srs_commands.dart)。传输细节留在
+新操作先在 [`lib/src/ops/specs/<域>_ops.dart`](lib/src/ops/specs/) 声明 `OpSpec`
+（路径、method、带类型的参数表、风险），app 路由、服务端 admin 路由与操作目录都引用
+这一个声明；服务端 admin 端点的声明在
+[`admin_endpoints.dart`](../fushi_server/lib/src/admin/admin_endpoints.dart)。命令组
+只用 `CtlCommandSpec(op:, call:)` 引用声明，只管 CLI 自己的东西：动词拼写、别名、帮助、
+argv 到参数的转换与渲染，不写路径字面量。`build:` 自拼请求只留给还没迁到 `OpSpec` 的
+旧域（例如复习库的数据命令），只减不增：桌面端由
+`fushi/test/ops/op_catalog_ratchet_guard_test.dart` 记存量，服务端命令表由
+`fushi_server/test/ctl_registry_test.dart` 判红（请求命中已登记端点却没经 op）。两端
+必须不同的地方（选项名、有没有操作目录入口）写成 `CtlSurface` 上的数据，不在命令里按端
+写分支。复习命令的共用部分在 [`srs_commands.dart`](lib/src/commands/srs_commands.dart)。
+传输细节留在
 [`CtlTransport`](lib/src/ctl_transport.dart) 的桌面、管理端和互联实现中。
 [`CliOutcome`](lib/src/ctl_dispatch.dart) 统一将用法错误、无法连接、暂不可用或冲突、
 未授权映射为退出码 64、69、75、77。

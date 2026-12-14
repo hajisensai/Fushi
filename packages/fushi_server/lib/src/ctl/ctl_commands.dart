@@ -14,6 +14,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_h
     show VideoSubtitleJobParams, kVideoSubtitleJobKind;
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
+import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
@@ -23,7 +24,7 @@ part 'ctl_admin_commands.dart';
 part 'ctl_host_commands.dart';
 
 /// 服务端编译时命令表，无需配置、凭据或在线服务即可打印帮助。
-const List<CtlCommandGroup> kServerCtlGroups = <CtlCommandGroup>[
+final List<CtlCommandGroup> kServerCtlGroups = <CtlCommandGroup>[
   ..._adminCommands,
   ..._hostCommands,
 ];
@@ -387,7 +388,7 @@ class _ServerContext extends CtlCommandContext {
     required this.followInterval,
     required this.keepFollowing,
     required this.fetchTorrent,
-  }) : super(server: true);
+  }) : super(surface: CtlSurface.server);
 
   final int uploadChunkBytes;
   final Duration followInterval;
@@ -426,10 +427,9 @@ const int kCtlUploadChunkBytes = 8 * 1024 * 1024;
 /// `ctl upload`：按 README「上传协议」分块 PUT，先 GET 已收字节数实现断点续传。
 Future<ExitCode> _upload(
   CtlCommandContext ctx,
-  CtlTransport transport,
+  CtlConnect connect,
   CommandIo io,
 ) async {
-  final AdminClient client = transport as AdminClient;
   final int chunkBytes = (ctx as _ServerContext).uploadChunkBytes;
   final ArgResults command = ctx.args;
   final List<String> files = ctx.rest;
@@ -449,6 +449,9 @@ Future<ExitCode> _upload(
       );
     }
   }
+  final AdminClient client = await connect() as AdminClient;
+  final String statusPath = AdminEndpoints.uploadStatus.fillPath();
+  final String uploadPath = AdminEndpoints.upload.fillPath();
   final List<Map<String, Object?>> results = <Map<String, Object?>>[];
   for (final String local in files) {
     final File file = File(local);
@@ -460,14 +463,14 @@ Future<ExitCode> _upload(
     };
     try {
       final int size = await file.length();
-      final Object? status = await client.get('$_api/upload', query: query);
+      final Object? status = await client.get(statusPath, query: query);
       int offset = status is Map && status['received'] is int
           ? status['received'] as int
           : 0;
       if (size == 0) {
         await client.sendBytes(
-          'PUT',
-          '$_api/upload',
+          AdminEndpoints.upload.method,
+          uploadPath,
           query: query,
           bytes: const <int>[],
           headers: const <String, String>{'Content-Range': 'bytes 0-0/0'},
@@ -489,8 +492,8 @@ Future<ExitCode> _upload(
             await raf.setPosition(offset);
             final List<int> chunk = await raf.read(end - offset);
             final Object? r = await client.sendBytes(
-              'PUT',
-              '$_api/upload',
+              AdminEndpoints.upload.method,
+              uploadPath,
               query: query,
               bytes: chunk,
               headers: <String, String>{
@@ -540,19 +543,22 @@ Future<ExitCode> _upload(
 /// `ctl logs -f`：轮询 `/logs`，只打印新出现的行。
 Future<ExitCode> _followLogs(
   CtlCommandContext ctx,
-  CtlTransport transport,
+  CtlConnect connect,
   CommandIo io,
 ) async {
   final _ServerContext options = ctx as _ServerContext;
+  const OpSpec logs = AdminEndpoints.logs;
+  final String path = logs.fillPath();
+  final CtlTransport transport = await connect();
   List<String> previous = const <String>[];
   while (true) {
     final Object? response;
     try {
-      response = await transport.call('GET', '$_api/logs');
+      response = await transport.call(logs.method, path);
     } on AdminApiException catch (ex) {
       return io.fail(
         CliOutcome.exitCodeFor(ex),
-        tr('GET $_api/logs 失败: $ex', 'GET $_api/logs failed: $ex'),
+        tr('${logs.method} $path 失败: $ex', '${logs.method} $path failed: $ex'),
       );
     }
     final Object? raw = response is Map ? response['lines'] : null;
