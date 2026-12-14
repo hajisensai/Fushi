@@ -26,6 +26,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
@@ -1445,7 +1446,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
           remove: add ? const <String>[] : tags,
         );
       case SrsBrowseBatchAction.setCardType:
-        final SrsCardType? type = await _focusOwnership.guardOverlay(
+        final CardType? type = await _focusOwnership.guardOverlay(
           () => pickSrsCardType(context),
         );
         if (type == null || !mounted) return;

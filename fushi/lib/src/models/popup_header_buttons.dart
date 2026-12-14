@@ -1,6 +1,7 @@
 import 'dart:convert';
 
-import 'package:fushi_anki/fushi_anki.dart' show MiningRequestOverrides;
+import 'package:fushi_anki/fushi_anki.dart'
+    show CardType, MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart' show PrefKey, PrefKind, PrefPolicy;
 
 /// 查词弹窗词条头上的按钮（拍板台 b1JDe8McbS：「按钮可自定义与排序，含高级制卡、音频」）。
@@ -55,6 +56,7 @@ class PopupMiningScheme {
     this.deckName,
     this.noteTypeName,
     this.fieldTemplates = const <String, String>{},
+    this.cardType,
     this.omitAudio = false,
     this.omitImage = false,
   });
@@ -75,6 +77,10 @@ class PopupMiningScheme {
   /// 刻意让该字段留空（与「继承」不同）。
   final Map<String, String> fieldTemplates;
 
+  /// 这颗按钮制的卡型；null = 跟随设置（`AnkiSettings.cardType`，再没设就照笔记类型的映射）。
+  /// 优先于字段模板里写的开关字段；笔记类型没有这个卡型的开关时不生效。
+  final CardType? cardType;
+
   /// 不要句子音频。
   final bool omitAudio;
 
@@ -89,6 +95,7 @@ class PopupMiningScheme {
     deckName: deckName,
     noteTypeName: noteTypeName,
     fieldTemplates: fieldTemplates,
+    cardType: cardType,
     omitAudio: omitAudio,
     omitImage: omitImage,
   );
@@ -100,6 +107,8 @@ class PopupMiningScheme {
     String? noteTypeName,
     bool clearNoteTypeName = false,
     Map<String, String>? fieldTemplates,
+    CardType? cardType,
+    bool clearCardType = false,
     bool? omitAudio,
     bool? omitImage,
   }) => PopupMiningScheme(
@@ -110,6 +119,7 @@ class PopupMiningScheme {
         ? null
         : (noteTypeName ?? this.noteTypeName),
     fieldTemplates: fieldTemplates ?? this.fieldTemplates,
+    cardType: clearCardType ? null : (cardType ?? this.cardType),
     omitAudio: omitAudio ?? this.omitAudio,
     omitImage: omitImage ?? this.omitImage,
   );
@@ -120,6 +130,8 @@ class PopupMiningScheme {
     if (deckName != null) 'deck': deckName,
     if (noteTypeName != null) 'noteType': noteTypeName,
     if (fieldTemplates.isNotEmpty) 'fieldTemplates': fieldTemplates,
+    // 卡型 wire 名（`CardType.wire`，冻结）；不设 = 跟随设置。
+    if (cardType != null) 'cardType': cardType!.wire,
     if (omitAudio) 'omitAudio': true,
     if (omitImage) 'omitImage': true,
   };
@@ -133,6 +145,7 @@ class PopupMiningScheme {
     final Object? deck = raw['deck'];
     final Object? noteType = raw['noteType'];
     final Object? templates = raw['fieldTemplates'];
+    final Object? cardType = raw['cardType'];
     return PopupMiningScheme(
       id: id,
       label: label,
@@ -148,6 +161,8 @@ class PopupMiningScheme {
                   name: e.value! as String,
             })
           : const <String, String>{},
+      // 认不出的卡型（更新版本写的）= 跟随设置，不让整套方案作废。
+      cardType: CardType.tryParse(cardType is String ? cardType : null),
       omitAudio: raw['omitAudio'] == true,
       omitImage: raw['omitImage'] == true,
     );
@@ -160,6 +175,7 @@ class PopupMiningScheme {
       other.label == label &&
       other.deckName == deckName &&
       other.noteTypeName == noteTypeName &&
+      other.cardType == cardType &&
       other.omitAudio == omitAudio &&
       other.omitImage == omitImage &&
       _mapEquals(other.fieldTemplates, fieldTemplates);
@@ -170,6 +186,7 @@ class PopupMiningScheme {
     label,
     deckName,
     noteTypeName,
+    cardType,
     omitAudio,
     omitImage,
     Object.hashAllUnordered(

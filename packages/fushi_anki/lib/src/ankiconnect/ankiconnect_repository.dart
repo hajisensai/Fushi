@@ -540,6 +540,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           noteId: noteId,
           deckName: deck.name,
           audioWarning: audioWarning,
+          noteTypeFallback: loaded.noteTypeFallbackFor(payload.overrides),
         );
       } on AnkiConnectDuplicateException {
         await mediaTransaction.rollback();

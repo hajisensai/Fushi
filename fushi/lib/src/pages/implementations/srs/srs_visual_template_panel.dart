@@ -643,6 +643,13 @@ class _SrsVisualTemplatePanelState extends State<SrsVisualTemplatePanel> {
             value: b.hideWhenEmpty,
             onChanged: (bool v) => _replace(b.copyWith(hideWhenEmpty: v)),
           ),
+          AdaptiveSettingsSwitchRow(
+            key: ValueKey<String>('srs-visual-masked-${b.id}'),
+            title: t.srs_visual_prop_masked,
+            subtitle: t.srs_visual_prop_masked_hint,
+            value: b.masked,
+            onChanged: (bool v) => _replace(b.copyWith(masked: v)),
+          ),
           FushiTextField(
             key: ValueKey<String>('srs-visual-label-${b.id}-$_generation'),
             initialValue: b.label,

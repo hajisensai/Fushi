@@ -159,6 +159,7 @@
   "popup_mine_shortcut_hint": "制卡（${shortcut}）",
   "popup_mine_still_queued": "还在写入 Anki，稍后再试",
   "popup_mining_scheme_add": "添加制卡按钮",
+  "popup_mining_scheme_card_type": "卡型",
   "popup_mining_scheme_delete": "删除制卡按钮",
   "popup_mining_scheme_delete_confirm": "删除「${name}」制卡按钮？",
   "popup_mining_scheme_edit": "编辑制卡按钮",

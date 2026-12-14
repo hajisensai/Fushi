@@ -159,6 +159,7 @@
   "popup_mine_shortcut_hint": "สร้างการ์ด (${shortcut})",
   "popup_mine_still_queued": "ยังบันทึกลง Anki อยู่ ลองอีกครั้งในอีกสักครู่",
   "popup_mining_scheme_add": "Add mining button",
+  "popup_mining_scheme_card_type": "Card type",
   "popup_mining_scheme_delete": "Delete mining button",
   "popup_mining_scheme_delete_confirm": "Delete the \"${name}\" mining button?",
   "popup_mining_scheme_edit": "Edit mining button",

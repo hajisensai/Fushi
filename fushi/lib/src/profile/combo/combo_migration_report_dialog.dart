@@ -40,6 +40,7 @@ String comboLeafLabel(String leafId) => switch (leafId) {
   FushiComboNode.miningNoteType => t.profile_combo_leaf_mining_note_type,
   FushiComboNode.miningTagsDupes => t.profile_combo_leaf_mining_tags_dupes,
   FushiComboNode.miningCardContent => t.profile_combo_leaf_mining_card_content,
+  FushiComboNode.miningCardType => t.profile_combo_leaf_mining_card_type,
   FushiComboNode.miningButtons => t.profile_combo_leaf_mining_buttons,
   FushiComboNode.appearanceTheme => t.profile_combo_leaf_appearance_theme,
   FushiComboNode.appearanceFonts => t.profile_combo_leaf_appearance_fonts,

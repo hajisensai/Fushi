@@ -437,8 +437,9 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         if (outcome.deckName != null) 'deckName': outcome.deckName,
         if (view.message != null) 'message': view.message,
         if (view.detail != null) 'detail': view.detail,
-        // 随结果带回的提示（如「保存到」被主机退回默认，BUG-4287）。
-        'notice': ?outcome.notice,
+        // 随结果带回的提示（如「保存到」被主机退回默认 BUG-4287、按钮点名的笔记类型这里没有）。
+        'notice': ?mineOutcomeNoticeText(outcome),
+        'noteTypeFallback': ?outcome.noteTypeFallback,
         'expression': fields['expression'],
         'reading': fields['reading'],
         'glossaryFilled': (fields['glossary'] ?? '').isNotEmpty,

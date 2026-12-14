@@ -16933,7 +16933,7 @@
     "srs.notes.card-type": {
       "describe": {
         "id": "srs.notes.card-type",
-        "summary": "Batch-set the card type of Lapis / Fushi-card notes (the four Is*Card front switches): word (front shows the word only), sentence, word-and-sentence (word + example sentence, the default for new cards), click (tap to reveal the sentence) or audio. Notes whose type has no such switches are skipped. Targets: notes (ids) or a search (q / field / deck, same as srs.notes.search), max 5000 notes. Use dryRun first to preview. Undo writes the old values back.",
+        "summary": "Batch-set the card type of Lapis / Fushi-card notes (the Is*Card front switches): word (front shows the word only), sentence, word-and-sentence (word + example sentence, the default for new cards), click (tap to reveal the sentence), audio, or cloze (the sentence with the target word blanked out, no audio; Fushi-card notes only). Notes whose type has no such switch are skipped. Targets: notes (ids) or a search (q / field / deck, same as srs.notes.search), max 5000 notes. Use dryRun first to preview. Undo writes the old values back.",
         "method": "POST",
         "path": "/api/admin/srs/notes/batch/card-type",
         "risk": "write",
@@ -16949,7 +16949,8 @@
               "sentence",
               "word-and-sentence",
               "click",
-              "audio"
+              "audio",
+              "cloze"
             ]
           },
           {
@@ -16990,7 +16991,8 @@
               "sentence",
               "word-and-sentence",
               "click",
-              "audio"
+              "audio",
+              "cloze"
             ]
           },
           "notes": {

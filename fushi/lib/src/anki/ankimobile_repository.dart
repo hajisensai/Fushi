@@ -614,6 +614,7 @@ class AnkiMobileRepository extends BaseAnkiRepository {
       return MineOutcome.success(
         deckName: deck.name,
         audioWarning: rendered.audioWarning,
+        noteTypeFallback: loaded.noteTypeFallbackFor(payload.overrides),
       );
     } catch (_) {
       await closeMediaServerKeepAlive();

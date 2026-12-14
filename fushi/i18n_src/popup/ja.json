@@ -159,6 +159,7 @@
   "popup_mine_shortcut_hint": "カードを作成（${shortcut}）",
   "popup_mine_still_queued": "Anki に書き込み中です。少し後で再試行してください",
   "popup_mining_scheme_add": "カード作成ボタンを追加",
+  "popup_mining_scheme_card_type": "Card type",
   "popup_mining_scheme_delete": "カード作成ボタンを削除",
   "popup_mining_scheme_delete_confirm": "「${name}」カード作成ボタンを削除しますか？",
   "popup_mining_scheme_edit": "カード作成ボタンを編集",

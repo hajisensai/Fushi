@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
+import 'package:fushi_anki/fushi_anki.dart'
+    show CardType, MiningRequestOverrides;
 
 /// 拍板台 b1JDe8McbS：查词弹窗词条头按钮排布（顺序 / 隐藏 / 额外制卡按钮）的存储模型。
 void main() {
@@ -136,6 +138,43 @@ void main() {
       jsonEncode(raw),
     );
     expect(back.schemes.length, 1);
+  });
+
+  test('卡型：wire 名往返、随覆盖项走、清除回到跟随设置；认不出的卡型 = 跟随设置', () {
+    const PopupMiningScheme audio = PopupMiningScheme(
+      id: 'audio',
+      label: '听力',
+      cardType: CardType.wordAndSentence,
+    );
+    final Map<String, Object?> json = audio.toJson();
+    expect(json['cardType'], 'word-and-sentence');
+    final PopupMiningScheme? back = PopupMiningScheme.fromJson(
+      jsonDecode(jsonEncode(json)),
+    );
+    expect(back, audio);
+    expect(back!.cardType, CardType.wordAndSentence);
+    expect(audio.overrides.cardType, CardType.wordAndSentence);
+    // 覆盖项经弹窗 JSON 往返（popup.js 原样带回）后卡型还在。
+    expect(
+      MiningRequestOverrides.fromJson(
+        jsonDecode(jsonEncode(audio.overrides.toJson())),
+      ).cardType,
+      CardType.wordAndSentence,
+    );
+    expect(audio.copyWith(cardType: CardType.audio).cardType, CardType.audio);
+    expect(audio.copyWith(label: 'x').cardType, CardType.wordAndSentence);
+    final PopupMiningScheme cleared = audio.copyWith(clearCardType: true);
+    expect(cleared.cardType, isNull);
+    expect(cleared.toJson().containsKey('cardType'), isFalse);
+    expect(cleared == audio, isFalse);
+    expect(
+      PopupMiningScheme.fromJson(<String, Object?>{
+        'id': 'x',
+        'label': 'X',
+        'cardType': 'hologram',
+      })!.cardType,
+      isNull,
+    );
   });
 
   test('toPopupJson：方案按槽位给出按钮名与单次制卡覆盖项', () {

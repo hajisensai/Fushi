@@ -124,6 +124,10 @@ Block object keys:
 - "label": optional small caption above a field block (max $kAiSrsLabelMax chars)
 - "boxed": true/false, puts the block on a subtle tinted box
 - "hideWhenEmpty": true/false (default true)
+- "masked" (field blocks, FRONT SIDE ONLY): true blanks out the bold words of
+  the field (the mined target word, marked with <b>) as ［…］, e.g. a sentence
+  field for a fill-in-the-blank card. The front then only makes a card when
+  that field is not empty. Put the full field on the back.
 
 Rules:
 - The front must test recall: do not put the answer (meaning, reading) on the
@@ -182,6 +186,7 @@ List<Map<String, Object?>> _blocksForAi(List<SrsVisualBlock> blocks) =>
           if (x.filter != SrsVisualFilter.plain) 'filter': x.filter.name,
           if (x.boxed) 'boxed': true,
           if (!x.hideWhenEmpty) 'hideWhenEmpty': false,
+          if (x.masked) 'masked': true,
         },
     ];
 
@@ -265,6 +270,11 @@ List<SrsVisualBlock>? _parseSide(
         filter: filter,
         boxed: _bool(item['boxed']) ?? false,
         hideWhenEmpty: _bool(item['hideWhenEmpty']) ?? true,
+        // 挖空只在正面的字段块上有意义（背面挖空 = 答案永远看不到）。
+        masked:
+            !back &&
+            kind == SrsVisualBlockKind.field &&
+            (_bool(item['masked']) ?? false),
       ),
     );
   }

@@ -10,6 +10,8 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart'
+    show mineOutcomeNoticeText;
 
 /// 「看完再制卡」的暂存队列（在线视频，见 `VideoOnlineMiningMode.deferred`）。
 ///
@@ -210,7 +212,7 @@ class VideoMineQueue {
   }
 
   /// 写入一行（见 [_CommitResult]）：落地 / 失败（行已标 failed）/ 没送到（行仍是
-  /// 待办，原因已记下）。落地带回 [MineOutcome.notice]（如「保存到」被主机退回默认）。
+  /// 待办，原因已记下）。落地带回 [mineOutcomeNoticeText]（如「保存到」被主机退回默认）。
   Future<_CommitResult> _commitOne(
     WebMineQueueRow row, {
     required BaseAnkiRepository repo,
@@ -276,8 +278,7 @@ class VideoMineQueue {
     try {
       if (dir.existsSync()) await dir.delete(recursive: true);
     } catch (_) {}
-    final String? notice = outcome.notice;
-    return _Landed(notice == null || notice.isEmpty ? null : notice);
+    return _Landed(mineOutcomeNoticeText(outcome));
   }
 
   /// 与视频页即时制卡成功时同两笔账：制卡统计（按书）+ 制卡历史（可回跳）。
@@ -450,7 +451,7 @@ class VideoMineCommitSummary {
   /// 这一轮实际碰过的行数（成功 + 失败 + 没送到）。
   int get attempted => succeeded + failed + undelivered;
 
-  /// 写入的卡随结果带回的第一条提示（[MineOutcome.notice]，如「保存到」被主机退回默认）。
+  /// 写入的卡随结果带回的第一条提示（[mineOutcomeNoticeText]，如「保存到」被主机退回默认）。
   /// 批量写入没有逐张的结果提示，汇总提示必须带上它（BUG-4287）。
   final String? notice;
 }
