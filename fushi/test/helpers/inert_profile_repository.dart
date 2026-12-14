@@ -222,6 +222,27 @@ class InertProfileRepository implements ProfileRepository {
   ) async => false;
 
   @override
+  Future<T> inProfileTransaction<T>(Future<T> Function() action) => action();
+
+  /// 惰性仓库没有可还原的组合：一律按「冲突」返回 null，撤销方判 superseded。
+  @override
+  Future<bool?> restoreComboFields(
+    int id,
+    String node,
+    ComboDocument before,
+    ComboDocument expected,
+  ) async => null;
+
+  /// 惰性仓库没有作品级组合：一律按「冲突」返回 false。
+  @override
+  Future<bool> restoreWorkComboFields(
+    String book,
+    String node,
+    WorkComboSnapshot before,
+    WorkComboSnapshot expected,
+  ) async => false;
+
+  @override
   Future<WorkComboSnapshot> workComboSnapshotOf(String bookUid) async =>
       const WorkComboSnapshot.followDefault();
 
