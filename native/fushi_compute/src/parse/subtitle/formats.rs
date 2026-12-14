@@ -320,7 +320,7 @@ pub fn parse_vtt(content: &[u16]) -> DResult<Vec<Cue>> {
             continue;
         };
         let raw = join_text_lines(&lines, idx + 1);
-        let markup = parse_markup(&strip_html_tags(&raw), None, None, 0)?;
+        let markup = super::markup::parse_vtt_markup(&raw)?;
         if markup.plain_text.is_empty() {
             continue;
         }
@@ -792,6 +792,31 @@ mod tests {
         // 多行 cue 在原行边界处记硬换行（#2312），plain_text 仍以空格连接。
         assert_eq!(cues[1].markup.line_breaks, Some(vec![3]));
         assert_eq!(cues[0].markup.line_breaks, None);
+    }
+
+    #[test]
+    fn vtt_character_references_are_literal_text() {
+        let input = concat!(
+            "WEBVTT\n\n00:01.000 --> 00:03.000\n",
+            "<b>R&amp;D</b> &#x1F431;\n",
+            "&lt;i&gt; &amp;lt; &unknown; &#123;A&#125; &#92;N",
+        );
+        let cues = parse_vtt(&w(input)).unwrap();
+        assert_eq!(cues.len(), 1);
+        let markup = &cues[0].markup;
+        assert_eq!(markup.plain_text, w(r"R&D 🐱 <i> &lt; &unknown; {A} \N"));
+        assert_eq!(markup.line_breaks, Some(vec![5]));
+        assert!(markup.spans.is_empty());
+    }
+
+    #[test]
+    fn vtt_malformed_reference_keeps_the_rest_of_the_cue() {
+        let input = "WEBVTT\n\n00:00.000 --> 00:02.000\n&#9999999999999999999999; &amp; tea";
+        let cues = parse_vtt(&w(input)).unwrap();
+        assert_eq!(
+            cues[0].markup.plain_text,
+            w("&#9999999999999999999999; & tea")
+        );
     }
 
     #[test]
