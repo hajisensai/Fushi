@@ -37,12 +37,15 @@ void main() {
 
   test('lib 里没有第二份内容 RTL 判定', () {
     // 另写一份判定的几种写法：intl 的 Bidi、Unicode 脚本属性、RTL 码位区的
-    // 十六进制 / 转义边界、正则字面量里直接写希伯来 / 阿拉伯字符。
+    // 十六进制 / 转义边界、正则字面量里直接写希伯来 / 阿拉伯字符。只看有没有命中
+    // （group(0)），分组一律不捕获（regex_declaration_body_guard_test）。
     final List<RegExp> banned = <RegExp>[
       RegExp(r'\bBidi\s*\.'),
-      RegExp(r'Script(_Extensions)?=(Arabic|Hebrew|Syriac|Thaana|Nko|Adlam)'),
-      RegExp(r'\b0x0?(590|591|5[dD]0|600|8[fF]{2})\b'),
-      RegExp(r'\\u0?(590|591|5[dD]0|600|8[fF]{2})\b'),
+      RegExp(
+        r'Script(?:_Extensions)?=(?:Arabic|Hebrew|Syriac|Thaana|Nko|Adlam)',
+      ),
+      RegExp(r'\b0x0?(?:590|591|5[dD]0|600|8[fF]{2})\b'),
+      RegExp(r'\\u0?(?:590|591|5[dD]0|600|8[fF]{2})\b'),
       RegExp(r'RegExp\([^\n]*[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]'),
     ];
     final List<String> offenders = <String>[];
