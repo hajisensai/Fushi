@@ -32,6 +32,33 @@ void main() {
       expect(css, contains('Yu Gothic UI'));
     });
 
+    test('BUG-6181 默认内容语言是英语时根链先给拉丁 face，CJK 兜底随后（Windows）', () {
+      // Chromium 在 CJK 界面语言的 Windows 上把通用族解析成 CJK 字体，英文释义的
+      // ’ “ ” 会取全角字形；拉丁 face 排在 CJK 兜底之前，汉字假名仍落到 CJK 链。
+      final String css = dictionaryLanguageFontCss(
+        customFamilies: const <String>[],
+        dictionaries: noDictionaries,
+        platform: TargetPlatform.windows,
+        defaultLanguage: 'en',
+      );
+      final String root = css
+          .split('\n')
+          .firstWhere((String l) => l.startsWith('html, body'));
+      expect(root.indexOf('"Segoe UI"'), greaterThan(0));
+      expect(
+        root.indexOf('"Segoe UI"'),
+        lessThan(root.indexOf('Yu Gothic UI')),
+      );
+      // 日语默认语言不受影响。
+      final String ja = dictionaryLanguageFontCss(
+        customFamilies: const <String>[],
+        dictionaries: noDictionaries,
+        platform: TargetPlatform.windows,
+        defaultLanguage: 'ja',
+      );
+      expect(ja, isNot(contains('"Segoe UI"')));
+    });
+
     test('浏览器扩展弹窗的兜底链挂在 #entries-container（shadow root 里没有 html/body）', () {
       final String css = dictionaryLanguageFontCss(
         customFamilies: const <String>['Klee One'],

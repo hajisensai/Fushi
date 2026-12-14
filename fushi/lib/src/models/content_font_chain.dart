@@ -27,6 +27,18 @@
 /// 所以链首放一个 CJK face 等于把拉丁排版也交给它。对语言真的未知的内容，这是把
 /// 「少数汉字字形不对」换成「整段西文排版变样」——不划算。
 ///
+/// ## 语言已知、但不是 CJK 时（英文书、法文字幕……）
+///
+/// 不放 CJK face（同上：会把西文排版交给它），但 **WebView 的 CSS 形态**
+/// （[contentFontFamilyCss]）要在通用族前钉一个本平台的拉丁 face
+/// （[latinContentFontFamilies]）。原因是 Chromium 在 Windows 上给通用族
+/// `serif` / `sans-serif` / `system-ui` 取默认字体时，Latin / Common 文种用的是
+/// **按浏览器界面语言本地化的默认值**：CJK 语言的 Windows 上，`lang="en"` 的正文写
+/// `serif` 照样落到 CJK 明朝 / 宋体，拉丁字母是比例字形，可 ’ “ ” ‘ 这些东亚宽度
+/// 「模糊」的标点取的是 CJK 字体的全角字形——`don’t` 显示成「don’ t」（BUG-6181）。
+/// Flutter 侧的消费者（字幕覆盖层、复习卡）不经 CSS 通用族解析，不受影响，所以
+/// [contentFontFamilies] 默认不加。
+///
 /// 例外是 [fallbackWhenUnknown]：查词弹窗这类**已知一定是 CJK 内容**的表面可以
 /// 打开它，拿到一条按 app 内容分布排序（日文在前）的兜底链。这不是「假设内容恒为
 /// 日语」——不存在全局学习语言这回事——而是「在完全无信息时，选一个受控的 face
@@ -48,6 +60,37 @@ const List<CjkScript> _kFallbackScriptOrder = <CjkScript>[
   CjkScript.korean,
 ];
 
+/// 内容语言已知且不是 CJK（英文、法文、俄文……）。语言未知（null / `und`）为 false。
+bool isKnownNonCjkLanguage(String? tag) =>
+    cjkScriptForLanguageTag(tag) == null && _isKnownLanguageTag(tag);
+
+/// 语言标签是否**已知**（非空、不是 `und` / `mul` / `zxx` / `mis` 这类「未定」码）。
+bool _isKnownLanguageTag(String? tag) {
+  if (tag == null) return false;
+  final String base = tag.trim().toLowerCase().split(RegExp('[-_]')).first;
+  return base.isNotEmpty &&
+      !const <String>{'und', 'mul', 'zxx', 'mis'}.contains(base);
+}
+
+/// 已知非 CJK 内容在 WebView 里钉在通用族之前的拉丁 face（见 library 注释「语言
+/// 已知、但不是 CJK 时」）。
+///
+/// 只有 Windows 需要：Chromium 在那里按界面语言本地化 Latin 文种的通用族默认值。
+/// 取英文 Windows 上 Chromium 的同一组默认值（衬线 Times New Roman；无衬线取
+/// `system-ui` 在英文 Windows 上解析到的 Segoe UI），即英文读者在浏览器里看到的样子。
+/// Apple（WebKit）、Android（fonts.xml 按 lang）、Linux（fontconfig 按 lang）的通用族
+/// 对 `lang="en"` 已经给拉丁字体，返回空表、保持原样。
+List<String> latinContentFontFamilies(
+  TargetPlatform platform,
+  CjkFontStyle style,
+) => switch (platform) {
+  TargetPlatform.windows => switch (style) {
+    CjkFontStyle.serif => const <String>['Times New Roman'],
+    CjkFontStyle.sansSerif => const <String>['Segoe UI'],
+  },
+  _ => const <String>[],
+};
+
 /// 构造内容文字的字体家族名链。
 ///
 /// - [languageTag]：内容语言（BCP-47 风格，如 `ja` / `zh-Hant`）。null 或无法识别
@@ -58,12 +101,16 @@ const List<CjkScript> _kFallbackScriptOrder = <CjkScript>[
 /// - [customFamilies]：用户自定义字体（词典字体设置 / 阅读器字体），**按用户排序**
 ///   放在链首——用户的显式选择永远优先于系统字体。
 /// - [fallbackWhenUnknown]：语言未知时是否给兜底链。见 library 注释。
+/// - [latinFaceForNonCjk]：语言已知且不是 CJK 时，在自定义字体之后、CJK 兜底之前
+///   放本平台的拉丁 face（[latinContentFontFamilies]）。WebView 的 CSS 形态
+///   （[contentFontFamilyCss]）恒开，Flutter 侧默认关。
 List<String> contentFontFamilies({
   required String? languageTag,
   required TargetPlatform platform,
   CjkFontStyle style = CjkFontStyle.sansSerif,
   List<String> customFamilies = const <String>[],
   bool fallbackWhenUnknown = false,
+  bool latinFaceForNonCjk = false,
 }) {
   // 保序 + 去重：用户把某个系统字体名手动加进自定义列表时，不该在链里出现两次。
   final Set<String> chain = <String>{};
@@ -75,12 +122,20 @@ List<String> contentFontFamilies({
   final Map<CjkScript, List<String>> fonts = cjkFontsFor(platform, style);
   final CjkScript? script = cjkScriptForLanguageTag(languageTag);
 
+  final List<String> latin =
+      latinFaceForNonCjk && isKnownNonCjkLanguage(languageTag)
+      ? latinContentFontFamilies(platform, style)
+      : const <String>[];
+
   if (script != null) {
     chain.addAll(fonts[script]!);
   } else if (!fallbackWhenUnknown && chain.isEmpty) {
-    // 语言未知、用户也没指定字体 → 不接管，保持调用方原样（见 library 注释）。
-    return const <String>[];
+    // 用户没指定字体、语言又不是 CJK：不放 CJK face（见 library 注释）。语言已知时
+    // 只钉拉丁 face（多数平台为空 = 保持调用方原样），未知时什么都不写。
+    return List<String>.unmodifiable(latin);
   }
+  // 拉丁 face 在 CJK 兜底之前：西文标点不能先被 CJK face 认领。
+  chain.addAll(latin);
 
   // 缺字续接：内容里混进别的 CJK 语言（日中词典的中文释义、中文书里的日文引文）
   // 时，让它落到受控的 face 上，而不是引擎默认。
@@ -108,6 +163,7 @@ String contentFontFamilyCss({
     style: style,
     customFamilies: customFamilies,
     fallbackWhenUnknown: fallbackWhenUnknown,
+    latinFaceForNonCjk: true,
   );
   if (families.isEmpty) return '';
 

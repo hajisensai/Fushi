@@ -238,15 +238,22 @@ void main() {
               expect(chain, isNot(contains('"$face"')), reason: '$lang $p');
             }
           }
-          // 与正文 _bodyFontFamily 同口径：无主题落 serif。
-          expect(plain, 'serif');
-          expect(themed, 'system-ui, -apple-system, sans-serif');
+          // 与正文 _bodyFontFamily 同口径：无主题落 serif。语言已知的非 CJK 内容在
+          // Windows 上先钉拉丁 face（BUG-6181：Chromium 的通用族在 CJK 界面语言下
+          // 落到 CJK 字体，’ “ ” 变全角）。
+          if (lang != null && p == TargetPlatform.windows) {
+            expect(plain, '"Times New Roman", serif');
+            expect(themed, '"Segoe UI", sans-serif');
+          } else {
+            expect(plain, 'serif');
+            expect(themed, 'system-ui, -apple-system, sans-serif');
+          }
         }
       }
       // 用户正文字体照旧排链首，后接通用族。
       expect(
         bodyFont(_html(contentLanguage: 'en', fontFamilyCss: '"MyFont"')),
-        '"MyFont", system-ui, -apple-system, sans-serif',
+        '"MyFont", "Segoe UI", sans-serif',
       );
     });
 
