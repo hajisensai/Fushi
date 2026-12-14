@@ -412,7 +412,11 @@ const int kSchedProtocol = 1;
 /// unchanged. The class rides the delegate wire too (`submit` field
 /// `priority`, kSchedDelegateProtocol 2), so a gate job a private
 /// daemon's client hands the shared daemon keeps its class there.
-const int kSchedGeneration = 44;
+///
+/// 45: prefer feasible remote slots for all batches, including speculative
+/// copies. Standby workers follow primary workers. Skip new path sets
+/// where most measured siblings hit the memory limit. Wire unchanged.
+const int kSchedGeneration = 45;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

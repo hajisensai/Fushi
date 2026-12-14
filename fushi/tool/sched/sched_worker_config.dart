@@ -453,6 +453,7 @@ class DistWorkerConfig {
     this.nativePeer,
     this.slotIndex = 1,
     this.memBudgetShare = kHeavyBudgetShare,
+    this.standby = false,
   });
 
   /// The share of the machine's RAM its heavy work may book, its limit
@@ -468,6 +469,9 @@ class DistWorkerConfig {
   /// Not on a `kind: local` entry: this machine's budget is
   /// FUSHI_HEAVY_BUDGET_MB.
   final HeavyBudgetShare memBudgetShare;
+
+  /// Standby remotes take work after regular remotes, before this machine.
+  final bool standby;
 
   final String name;
   final DistWorkerKind kind;
@@ -544,6 +548,7 @@ class DistWorkerConfig {
     nativePeer: workdir,
     slotIndex: index,
     memBudgetShare: memBudgetShare,
+    standby: standby,
   );
 
   static final RegExp _name = RegExp(r'^[A-Za-z0-9_-]+$');
@@ -683,6 +688,13 @@ class DistWorkerConfig {
     if (concurrency != null && (concurrency is! int || concurrency < 1)) {
       throw DistConfigError('worker $name: concurrency must be >= 1');
     }
+    final Object? standby = json['standby'];
+    if (json.containsKey('standby') &&
+        (standby is! bool || kind == DistWorkerKind.local)) {
+      throw DistConfigError(
+        'worker $name: standby must be a boolean on a remote worker',
+      );
+    }
     final Object? slots = json['slots'];
     if (slots != null && (slots is! int || slots < 1 || slots > 8)) {
       throw DistConfigError('worker $name: slots must be 1..8');
@@ -731,6 +743,7 @@ class DistWorkerConfig {
       },
       slots: (slots as int?) ?? 1,
       memBudgetShare: share,
+      standby: standby == true,
     );
   }
 }

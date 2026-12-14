@@ -595,6 +595,9 @@ class SshSchedRemote implements SchedRemote {
   int get slots => config.slots;
 
   @override
+  bool get standby => config.standby;
+
+  @override
   HeavyBudgetShare get memBudgetShare => config.memBudgetShare;
 
   @override

@@ -19,7 +19,7 @@ import '../test_flow/dist_plan.dart'
 import '../test_flow/heavy_budget.dart'
     show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
 import '../test_flow/heavy_history.dart'
-    show heavyBookFromPeaks, kHeavyMeasuredMaxSamples;
+    show heavyBookFromPeaks, kHeavyMeasuredMaxSamples, kHeavyMeasuredMinSamples;
 import '../test_flow/heavy_worktree_key.dart';
 
 /// The name of this machine's node. Every other node is a dist worker slot
@@ -119,10 +119,17 @@ class SchedNode {
     this.busySlots = const <int>{},
     this.measuredMb = const <String, int>{},
     this.trialOnly = false,
+    this.standby = false,
+    this.analyzeHistory = const SchedAnalyzeHistory(),
   });
 
   final String name;
   bool get local => name == kSchedLocalNode;
+  final bool standby;
+  final SchedAnalyzeHistory analyzeHistory;
+
+  /// Compare finish estimates only within one tier.
+  int get tier => local ? 2 : (standby ? 1 : 0);
   final DistPlatform platform;
   final Set<String> capabilities;
 
@@ -284,6 +291,54 @@ bool schedMemKeyFixedShape(String key) => !<String>{
   SchedJobKind.test.name,
   SchedJobKind.itest.name,
 }.contains(key.split(':').first);
+
+/// BUG-6154: an analyze of a new path set has no exact measurement.
+/// Each distinct path set gets one vote per package in the node's existing
+/// peak window. A repeated cheap probe must not dilute unrelated cap hits.
+/// The median cap-hit outcome is a routing signal, never a memory booking.
+class SchedAnalyzeHistory {
+  const SchedAnalyzeHistory({
+    this.known = const <String>{},
+    this.constrained = const <String>{},
+  });
+
+  factory SchedAnalyzeHistory.fromPeaks(
+    Iterable<String> keys,
+    Map<String, int> pastCap,
+    int? limitMb,
+  ) {
+    if (limitMb == null || pastCap.isEmpty) return const SchedAnalyzeHistory();
+    final Set<String> known = <String>{};
+    final Map<String, int> counts = <String, int>{};
+    final Map<String, int> hits = <String, int>{};
+    for (final String key in keys) {
+      if (!key.startsWith('${SchedJobKind.analyze.name}:')) continue;
+      final String? package = distAnalyzeScopeParent(key);
+      if (package == null || !known.add(key)) continue;
+      counts[package] = (counts[package] ?? 0) + 1;
+      if ((pastCap[key] ?? 0) > limitMb) {
+        hits[package] = (hits[package] ?? 0) + 1;
+      }
+    }
+    return SchedAnalyzeHistory(
+      known: known,
+      constrained: <String>{
+        for (final MapEntry<String, int> e in counts.entries)
+          if (e.value >= kHeavyMeasuredMinSamples &&
+              (hits[e.key] ?? 0) * 2 > e.value)
+            e.key,
+      },
+    );
+  }
+
+  final Set<String> known;
+  final Set<String> constrained;
+
+  bool avoids(String key) =>
+      constrained.isNotEmpty &&
+      !known.contains(key) &&
+      constrained.contains(distAnalyzeScopeParent(key));
+}
 
 /// The memory keys a job of [kind] and [scope] books by, its own first and
 /// then each enclosing one ([schedMemKey]; dist_plan.dart

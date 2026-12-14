@@ -2403,6 +2403,31 @@ void main() {
       );
     });
 
+    test(
+      'standby workers follow primary workers even when listed first',
+      () async {
+        final _FakeRemote spare = _FakeRemote('a')..standby = true;
+        final _FakeRemote primary = _FakeRemote('z');
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[spare, primary],
+        );
+        final SchedClient c = await connect();
+        await _until(
+          () => d.debugWorld().nodes.every((SchedNode n) => n.healthy),
+        );
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(
+          () => primary.running.isNotEmpty || spare.running.isNotEmpty,
+        );
+        expect(spare.running, isEmpty);
+        primary.finish(primary.running.keys.single, exitCode: 0);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      },
+    );
+
     test('a worker config\'s memBudgetShare sets that node\'s limit and '
         'ceiling', () async {
       final _FakeRemote r1 = _FakeRemote('r1')
@@ -3858,6 +3883,9 @@ class _FakeRemote implements SchedRemote {
 
   @override
   HeavyBudgetShare memBudgetShare = kHeavyBudgetShare;
+
+  @override
+  bool standby = false;
 
   /// Set: the next run() comes back at once as the worker refusing it for
   /// the machine's memory (then cleared).

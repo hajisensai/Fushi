@@ -2153,6 +2153,12 @@ class SchedDaemon {
           memBudgetMb: n.memBudgetMb,
           memRoomMb: n.memRoomMbAt(now),
           measuredMb: _measuredOn(n.name),
+          standby: n.remote.standby,
+          analyzeHistory: SchedAnalyzeHistory.fromPeaks(
+            _peaks[n.name]?.keys ?? const <String>[],
+            _pastCap[n.name] ?? const <String, int>{},
+            n.memBudgetMb,
+          ),
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
