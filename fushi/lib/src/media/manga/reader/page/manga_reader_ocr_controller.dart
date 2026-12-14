@@ -89,10 +89,12 @@ abstract interface class MangaReaderOcrHost {
   /// 正文 payload 被识别结果替换（页面 `setState` 写回自己的 payload）。
   void ocrHostApplyPayload(MokuroPayload payload);
 
-  /// 只换 [pageIndex] 页的 OCR 覆盖层，不重建 WebView 文档。
+  /// [pageIndex] 页的识别结果变了：不重建 WebView 文档，只把这一页告诉正文文档。挂不挂
+  /// OCR 字符节点由窗口装载器按 OCR 窗口决定（`MangaWindowDocumentLoader
+  /// .replacePageOcrOverlay`）——本控制器对每一页变化都报，不自己筛。
   Future<void> ocrHostReplacePageOverlay(int pageIndex, MokuroImage page);
 
-  /// 当前 WebView 窗口文档里已挂上 OCR 框的页。
+  /// 当前窗口文档的 OCR 窗口（挂着 OCR 字符节点的页）。
   Set<int> ocrHostLoadedPageIndices();
 
   /// OCR 的可见状态（进度浮标 / 顶栏动作）变了，页面重建。
@@ -667,14 +669,20 @@ final class MangaReaderOcrController {
       // 补回的页改变了本卷 OCR：在播的成品对不上就停（不带错位下标高亮）。
       _host.ocrVolumeTextRecovered();
 
-      final Set<int> visiblePages = _host.ocrHostLoadedPageIndices();
       for (final int pageIndex in recovery.recoveredPageIndices) {
-        if (visiblePages.contains(pageIndex)) {
-          await _host.ocrHostReplacePageOverlay(
-            pageIndex,
-            recoveredPayload.images[pageIndex],
-          );
+        // 逐页等脚本期间可能换了章，或这一页又被整卷任务热替换过：报的是此刻正文里的页。
+        final MokuroPayload? latest = _host.ocrHostPayload;
+        if (!_host.ocrHostAlive ||
+            latest == null ||
+            pageIndex >= latest.images.length ||
+            _host.ocrHostBookRow?.extractDir !=
+                rootRegistry.toStoredNullable(managedDirectory)) {
+          return;
         }
+        await _host.ocrHostReplacePageOverlay(
+          pageIndex,
+          latest.images[pageIndex],
+        );
       }
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
