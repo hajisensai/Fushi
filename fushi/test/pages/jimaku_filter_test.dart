@@ -87,6 +87,32 @@ void main() {
     });
   });
 
+  group('missingPreferredSubtitleLanguage（BUG-6057）', () {
+    test('想要的语言没有、别的语言有 → 返回它', () {
+      expect(
+        missingPreferredSubtitleLanguage('ja', <JimakuCandidate>[
+          _cand('ep01.en.srt'),
+          _cand('ep01.zh.srt'),
+        ]),
+        'ja',
+      );
+    });
+
+    test('有想要的语言 / 没表态 / 一条结果都没有 → null', () {
+      final List<JimakuCandidate> mixed = <JimakuCandidate>[
+        _cand('ep01.ja.srt'),
+        _cand('ep01.en.srt'),
+      ];
+      expect(missingPreferredSubtitleLanguage('ja', mixed), isNull);
+      expect(missingPreferredSubtitleLanguage(null, mixed), isNull);
+      expect(
+        missingPreferredSubtitleLanguage('ja', const <JimakuCandidate>[]),
+        isNull,
+        reason: '零结果是「找不到」，不能说成语言问题',
+      );
+    });
+  });
+
   group('format filter（按字幕类型筛选，用户要「只看 ass 的」）', () {
     final List<JimakuCandidate> candidates = <JimakuCandidate>[
       _cand('ep01.ja.srt'),
