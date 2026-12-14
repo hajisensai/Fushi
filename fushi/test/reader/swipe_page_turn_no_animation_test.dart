@@ -172,16 +172,13 @@ void main() {
     final String continuousBranch = wheelBlock.substring(guardIdx, swipeIdx);
     expect(
       continuousBranch,
-      contains('window.scrollBy({left: 0, top: wheelDelta'),
+      contains(
+        'r.tryScrollAlongAxis(vertical ? wheelDelta * sign : wheelDelta)',
+      ),
       reason:
-          'horizontal continuous wheel does a real window.scrollBy along scrollTop',
-    );
-    expect(
-      continuousBranch,
-      contains('r.tryScrollAlongAxis(vertical ? wheelDelta * sign'),
-      reason:
-          'vertical continuous wheel projects deltaY to a real horizontal '
-          'window.scrollBy (browser will not map vertical wheel to the horizontal axis)',
+          'continuous wheel does a real try-scroll through the shared primitive: '
+          'horizontal along scrollTop, vertical projects deltaY to the horizontal '
+          'axis (browser will not map vertical wheel to the horizontal axis)',
     );
     expect(
       continuousBranch,

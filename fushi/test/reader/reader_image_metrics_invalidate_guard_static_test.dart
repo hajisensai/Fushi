@@ -83,16 +83,25 @@ void main() {
         // TODO-656：跨章「到边界」判据改为「真试滚」——真的 scrollBy 一步、读实际位移 moved；
         // 滚动了不跨章，真滚不动才跨章。权威、同步，不靠 scrollWidth/相邻拍推算。
         expect(
-          pageSource.contains('window.scrollBy({left: 0, top: wheelDelta'),
+          pageSource.contains(
+            'r.tryScrollAlongAxis(vertical ? wheelDelta * sign : wheelDelta)',
+          ),
           isTrue,
-          reason: '横排滚轮真试滚：window.scrollBy 纵向后读实际位移',
+          reason: '滚轮真试滚走共用原语：横排传 wheelDelta，竖排把 deltaY 投影到书写轴',
         );
         expect(
           pageSource.contains(
-            'r.tryScrollAlongAxis(vertical ? wheelDelta * sign',
+            "window.scrollBy({left: 0, top: step, behavior: 'auto'})",
           ),
           isTrue,
-          reason: '竖排滚轮真试滚：deltaY 投影到横向 window.scrollBy 后读实际位移',
+          reason: '横排试滚原语：window.scrollBy 纵向后读实际位移',
+        );
+        expect(
+          pageSource.contains(
+            "window.scrollBy({left: step, top: 0, behavior: 'auto'})",
+          ),
+          isTrue,
+          reason: '竖排试滚原语：沿横向 window.scrollBy 后读实际位移',
         );
         expect(
           pageSource.contains('var moved = tried.moved'),
