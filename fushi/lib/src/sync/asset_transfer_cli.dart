@@ -69,7 +69,7 @@ Future<Map<String, Object?>> runAssetTransferForCli(
   required bool wait,
 }) async {
   final BuildContext ui = await requireManualSyncRunnable(
-    settings.appModel,
+    appModel: () => settings.appModel,
     focusMainWindow: settings.focusMainWindow,
     onlyChannels: <SyncAssetChannelScope>{scope},
   );

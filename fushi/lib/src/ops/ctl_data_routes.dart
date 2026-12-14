@@ -875,12 +875,12 @@ List<CtlRoute> _syncRoutes(OpContext context) => <CtlRoute>[
           );
     // 模块门 / 在飞 / 通道启用 / 唤前台取主界面：与设置行「传输 ▾」的 config run
     // 同一组前置检查（[requireManualSyncRunnable]）。
-    final AppModel appModel = context.appModel;
     final BuildContext ui = await requireManualSyncRunnable(
-      appModel,
+      appModel: () => context.appModel,
       focusMainWindow: context.focusMainWindow,
       onlyChannels: only,
     );
+    final AppModel appModel = context.appModel;
     final Future<ManualSyncOutcome> run = runManualSyncWithFeedback(
       context: ui,
       appModel: appModel,

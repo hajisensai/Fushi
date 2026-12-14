@@ -40,14 +40,13 @@ const String _row = 'sync.local_audio_transfer';
 /// 的真实路由行为：索引里是可执行动作、参数先于 app 校验、开跑前与 `sync run`
 /// 同一组前置检查（[requireManualSyncRunnable]，同条件同状态码）。
 void main() {
-  late FushiDatabase db;
   late AppModel appModel;
   late OpContext ops;
   late List<CtlRoute> routes;
   int focusCalls = 0;
 
   setUp(() async {
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     final Directory tempDir = Directory.systemTemp.createTempSync(
@@ -67,7 +66,10 @@ void main() {
     });
   });
 
-  tearDown(() => db.close());
+  // 不在 tearDown 里关库：建设置索引会求同步页各行的可见性，那会起一次全局同步设置
+  // 状态的异步装载（`_syncSettings(ctx)..load()`，生命周期等于 app、没有可等的句柄），
+  // 它在用例结束后仍在读写这份内存库；关了它就以 DatabaseWorkCancelledException 收场。
+  // 内存库随用例对象回收，不落盘。
 
   Future<void> pumpApp(WidgetTester tester) async {
     await tester.pumpWidget(
@@ -226,7 +228,7 @@ void main() {
       BuildContext? ui;
       await tester.runAsync(() async {
         ui = await requireManualSyncRunnable(
-          appModel,
+          appModel: () => appModel,
           focusMainWindow: ops.focusMainWindow,
           onlyChannels: <SyncAssetChannelScope>{SyncAssetChannelScope.cloud},
         );
@@ -242,7 +244,7 @@ void main() {
       enableChannels(const <SyncBackendType>[]);
       await tester.runAsync(
         () => requireManualSyncRunnable(
-          appModel,
+          appModel: () => appModel,
           focusMainWindow: ops.focusMainWindow,
         ),
       );
