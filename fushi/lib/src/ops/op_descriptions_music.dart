@@ -256,8 +256,9 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         if (id is! int) return const OpUndoOutcome.superseded();
         final MediaSourceRow? source = await db.getMediaSourceById(id);
         if (source == null ||
-            source.mediaKind != 'music' ||
-            source.transport != 'local' ||
+            SourceLibraryKind.tryParse(source.mediaKind) !=
+                SourceLibraryKind.music ||
+            !isLocalSourceTransport(source.transport) ||
             musicSourceStamp(source) != payload['sourceStamp']) {
           return const OpUndoOutcome.superseded();
         }

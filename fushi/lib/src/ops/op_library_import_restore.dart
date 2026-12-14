@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:drift/drift.dart' show Expression, Insertable, Variable;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -20,20 +21,44 @@ import 'package:fushi/src/reader/reader_session_remote.dart';
 
 typedef _Data = Map<String, Object?>;
 
-String _fingerprint(Object row) => sha256
-    .convert(
-      utf8.encode(
-        jsonEncode(
-          row,
-          toEncodable: (Object? value) => switch (value) {
-            StoredPathElement p => p.jsonValue,
-            GalgameCoverOrigin origin => origin.wire,
-            _ => throw ArgumentError('导入行包含无法核验的字段'),
-          },
-        ),
-      ),
-    )
-    .toString();
+/// 行的 SQL 层取值（drift `toColumns`：类型转换器已应用）摘要。取值只落在 SQLite 的
+/// 存储类型（null / 布尔 / 整数 / 浮点 / 文本 / 大整数 / 时间 / 二进制）这一封闭集合里，
+/// 表以后加什么转换器类型的列都不影响；拿不到 SQL 层取值（非常量表达式）返回 null，
+/// 由调用方把凭据标成 unverified——记账永远不让导入的写事务失败。
+String? _fingerprint(Insertable<Object?> row) {
+  final Map<String, Expression<Object>> columns = row.toColumns(false);
+  final List<String> names = columns.keys.toList()..sort();
+  final List<Object?> encoded = <Object?>[];
+  for (final String name in names) {
+    final Expression<Object> column = columns[name]!;
+    if (column is! Variable<Object>) return null;
+    final Object? value = column.value;
+    final Object? sql;
+    if (value == null || value is bool || value is int || value is String) {
+      sql = value;
+    } else if (value is double) {
+      sql = 'double:$value';
+    } else if (value is BigInt) {
+      sql = 'bigint:$value';
+    } else if (value is DateTime) {
+      sql = 'datetime:${value.toUtc().microsecondsSinceEpoch}';
+    } else if (value is List<int>) {
+      sql = 'blob:${base64Encode(value)}';
+    } else {
+      return null;
+    }
+    encoded
+      ..add(name)
+      ..add(sql);
+  }
+  return sha256.convert(utf8.encode(jsonEncode(encoded))).toString();
+}
+
+/// [row] 此刻的摘要与凭据里记的 [digest] 一致（任一侧拿不到摘要都算不一致）。
+bool _sameRow(Insertable<Object?> row, Object? digest) {
+  final String? current = _fingerprint(row);
+  return current != null && current == digest;
+}
 
 List<_Data> _items(Object? rows) => <_Data>[
   if (rows is List)
@@ -49,15 +74,26 @@ final class _Inserts {
   final Map<String, _Data> entries = <String, _Data>{};
   final Map<int, MediaSourceRow> sources = <int, MediaSourceRow>{};
 
+  /// 有插入行拿不到摘要：整份凭据标 unverified（撤销拒绝，正向导入照常提交）。
+  bool _undigestable = false;
+
+  String? _digest(Insertable<Object?> row) {
+    final String? digest = _fingerprint(row);
+    if (digest == null) _undigestable = true;
+    return digest;
+  }
+
   Future<void> inserted(Object row) async {
     switch (row) {
       case EpubBookRow():
+        final String? digest = _digest(row);
+        if (digest == null) return;
         entries['book:${row.bookKey}'] = <String, Object?>{
           'key': 'book:${row.bookKey}',
           'uid': row.uid,
           'importedAt': row.importedAt,
           'sourceId': row.sourceId,
-          'digest': _fingerprint(row.toJson()),
+          'digest': digest,
         };
       case VideoBookRow():
         entries['video:${row.bookUid}'] = <String, Object?>{
@@ -66,14 +102,18 @@ final class _Inserts {
           ...await StreamVideoUrlImporter.videoCreationReceipt(db, row),
         };
       case SrtBookRow():
+        final String? digest = _digest(row);
+        if (digest == null) return;
         entries['srt:${row.uid}'] = <String, Object?>{
           'key': 'srt:${row.uid}',
-          'digest': _fingerprint(row.toJson()),
+          'digest': digest,
         };
       case GalgameRow():
+        final String? digest = _digest(row);
+        if (digest == null) return;
         entries['game:${row.id}'] = <String, Object?>{
           'key': 'game:${row.id}',
-          'digest': _fingerprint(row.toJson()),
+          'digest': digest,
         };
       case MediaSourceRow():
         sources[row.id] = row;
@@ -102,7 +142,7 @@ final class _Inserts {
       final MediaSourceRow? current = await db.getMediaSourceById(id);
       if (inserted == null ||
           current == null ||
-          current.transport != 'local' ||
+          !isLocalSourceTransport(current.transport) ||
           current.createdAt != inserted.createdAt ||
           current.label != inserted.label ||
           current.mediaKind != inserted.mediaKind ||
@@ -117,10 +157,9 @@ final class _Inserts {
           current.lastScanId > inserted.lastScanId + 1) {
         return const <String, Object?>{'unverified': true};
       }
-      created.add(<String, Object?>{
-        'id': id,
-        'digest': _fingerprint(current.toJson()),
-      });
+      final String? digest = _fingerprint(current);
+      if (digest == null) return const <String, Object?>{'unverified': true};
+      created.add(<String, Object?>{'id': id, 'digest': digest});
     }
     return <String, Object?>{
       'entries': <Object?>[
@@ -131,6 +170,7 @@ final class _Inserts {
       'sources': created,
       'jobs': _items(result['createdJobs']),
       'unverified':
+          _undigestable ||
           keys.any((String key) => !entries.containsKey(key)) ||
           results.any(
             (_Data row) =>
@@ -274,8 +314,8 @@ Future<OpUndoOutcome> _restoreRows(
     }
     final MediaSourceRow? source = await db.getMediaSourceById(id);
     if (source == null ||
-        source.transport != 'local' ||
-        _fingerprint(source.toJson()) != receipt['digest'] ||
+        !isLocalSourceTransport(source.transport) ||
+        !_sameRow(source, receipt['digest']) ||
         (await db.listAutoMusicSourcesOf(id)).isNotEmpty) {
       return const OpUndoOutcome.superseded();
     }
@@ -343,7 +383,7 @@ Future<bool> _removeIfCurrent(FushiDatabase db, _Data receipt) async {
           book.uid != receipt['uid'] ||
           book.importedAt != receipt['importedAt'] ||
           book.sourceId != receipt['sourceId'] ||
-          _fingerprint(book.toJson()) != receipt['digest'] ||
+          !_sameRow(book, receipt['digest']) ||
           ReaderFushiSource.instance.overrideTitleForBookKey(id) != null ||
           readerSessionRemotes.current.value?.snapshot()?.bookKey == id ||
           await _opened(db, ReaderFushiSource.mediaIdentifierFor(id)) ||
@@ -360,7 +400,7 @@ Future<bool> _removeIfCurrent(FushiDatabase db, _Data receipt) async {
       final AudiobookRepository audio = AudiobookRepository(db);
       if (row == null ||
           row.bookKey.isNotEmpty ||
-          _fingerprint(row.toJson()) != receipt['digest'] ||
+          !_sameRow(row, receipt['digest']) ||
           ReaderFushiSource.instance.overrideTitleForSrtUid(id) != null ||
           await db.getRemoteAudioBinding(id) != null ||
           (await db.getTagsForSrtBook(id)).isNotEmpty ||
@@ -384,7 +424,7 @@ Future<bool> _removeIfCurrent(FushiDatabase db, _Data receipt) async {
       if (row == null ||
           row.playStatus != 0 ||
           row.completedAt != null ||
-          _fingerprint(row.toJson()) != receipt['digest'] ||
+          !_sameRow(row, receipt['digest']) ||
           await db.hasGalgameSessionsForUndo(id) ||
           (await db.getGalgameSources(id)).isNotEmpty ||
           (await db.getTagsForGame(id)).isNotEmpty) {
