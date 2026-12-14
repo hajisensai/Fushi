@@ -5351,7 +5351,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
     const query = (target ? target.key : `${data.text || ''}`.trim()).slice(0, 128);
     // 词典翻阅：交原始 href（连同可见文字作退路）给宿主按键路由（spec §6.2）。
     if (__fushiArticleState() && href) {
-        bridge.callHandler('onEntryLink', href, query, rect);
+        bridge.callHandler('onEntryLink', href, `${data.text || ''}`.trim().slice(0, 128), rect);
         return;
     }
     if (!query) return;
@@ -12478,10 +12478,11 @@ function handleGlossaryAnchorClick(event, anchor) {
     }
     // 其余链接（相对 href 等）仍用可见基字文本，不取振假名（BUG-2456，见 linkVisibleBaseText）。
     const query = target ? target.key : linkVisibleBaseText(anchor);
-    // 词典翻阅：交原始 href（回查词作退路）给宿主按键路由（spec §6.2）。
+    // 词典翻阅：交原始 href（可见基字文本作退路：键在本词典里解不出时按它查词）给宿主
+    // 按键路由（spec §6.2）。
     if (__fushiArticleState() && href) {
         const linkRect = anchor.getBoundingClientRect();
-        window.flutter_inappwebview.callHandler('onEntryLink', href, query, {
+        window.flutter_inappwebview.callHandler('onEntryLink', href, linkVisibleBaseText(anchor), {
             x: linkRect.left,
             y: linkRect.top,
             width: linkRect.width,
