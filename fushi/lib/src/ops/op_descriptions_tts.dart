@@ -454,13 +454,14 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: const <OpParam>[
         _keyParam,
-        OpParam.object(
+        OpParam.readPath(
           'files',
+          type: OpParamType.object,
           description:
               'Line id (tts.manga.page) -> absolute path of the local audio '
               'file. Give this or mapping.',
         ),
-        OpParam.string(
+        OpParam.readPath(
           'mapping',
           description:
               'Absolute path of a JSON file holding the same object (relative '
@@ -603,7 +604,7 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: const <OpParam>[
         _keyParam,
-        OpParam.string(
+        OpParam.readPath(
           'manifest',
           description: 'Absolute path of the manifest.json.',
           required: true,
@@ -720,7 +721,7 @@ List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
           'volumes',
           description: 'With series: only these volumes (book:...).',
         ),
-        OpParam.string(
+        OpParam.writePath(
           'out',
           description:
               'Absolute path of the package file to write '
@@ -753,7 +754,7 @@ List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
       longRunning: true,
       taskStatus: packageStatus,
       params: const <OpParam>[
-        OpParam.string(
+        OpParam.readPath(
           'file',
           description: 'Absolute path of the .fushi-manga-audio file.',
           required: true,

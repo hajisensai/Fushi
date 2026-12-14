@@ -332,8 +332,9 @@ List<OpDescription> _describeItemOps(OpDescribeKit kit) => <OpDescription>[
         'Undo removes the imported entries (files on disk are kept).',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.stringList(
+      OpParam.readPath(
         'paths',
+        type: OpParamType.stringList,
         description: 'Absolute file or folder paths.',
         required: true,
       ),
@@ -778,7 +779,7 @@ List<OpDescription> _describeCollectionOps(
     risk: OpRisk.irreversible,
     params: <OpParam>[
       _collectionIdParam,
-      OpParam.string('path', description: 'Absolute local image path.'),
+      OpParam.readPath('path', description: 'Absolute local image path.'),
       OpParam.remoteUrl('url', description: 'http(s) image URL.'),
       OpParam.boolean('reset', description: 'Clear the own cover.'),
     ],
@@ -1091,7 +1092,7 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
         'Overwrites the target file.',
     risk: OpRisk.irreversible,
     params: <OpParam>[
-      OpParam.string(
+      OpParam.writePath(
         'path',
         description: 'Absolute output file path.',
         required: true,
@@ -1160,7 +1161,7 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
     risk: OpRisk.irreversible,
     params: <OpParam>[
       _keyParam,
-      OpParam.string('path', description: 'Absolute local image path.'),
+      OpParam.readPath('path', description: 'Absolute local image path.'),
       OpParam.remoteUrl('url', description: 'http(s) image URL.'),
       OpParam.boolean('reset', description: 'Books only: clear the override.'),
     ],
@@ -1294,7 +1295,7 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         'the source and the entries it imported (files on disk are kept).',
     risk: OpRisk.write,
     params: <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute folder path.',
         required: true,
@@ -1524,9 +1525,14 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       taskStatus: (String id) => opAudiobookTaskStatus(kit, id),
       params: const <OpParam>[
         _keyParam,
-        OpParam.stringList('audio', description: 'Absolute audio file paths.'),
-        OpParam.stringList(
+        OpParam.readPath(
+          'audio',
+          type: OpParamType.stringList,
+          description: 'Absolute audio file paths.',
+        ),
+        OpParam.readPath(
           'subtitle',
+          type: OpParamType.stringList,
           description:
               'One absolute subtitle file path (srt / vtt / ass / lrc…).',
         ),
@@ -1597,13 +1603,15 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       taskIdOf: opTaskIdFromId,
       taskStatus: (String id) => opAudiobookJobTaskStatus(kit, id),
       params: const <OpParam>[
-        OpParam.stringList(
+        OpParam.readPath(
           'audio',
+          type: OpParamType.stringList,
           description: 'Absolute audio file paths, in order.',
           required: true,
         ),
-        OpParam.stringList(
+        OpParam.readPath(
           'text',
+          type: OpParamType.stringList,
           description: 'One absolute text / EPUB file to align to.',
         ),
         OpParam.string(
