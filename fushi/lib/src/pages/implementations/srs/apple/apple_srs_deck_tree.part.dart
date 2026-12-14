@@ -432,7 +432,12 @@ extension _AppleDeckRowTile on _DeckRow {
                   if (compact)
                     nameText
                   else
-                    FushiTooltip(message: deck.fullName, child: nameText),
+                    // 完整路径气泡只给鼠标悬停：触摸的默认长按触发会抢走行的长按菜单。
+                    FushiTooltip(
+                      message: deck.fullName,
+                      triggerMode: TooltipTriggerMode.manual,
+                      child: nameText,
+                    ),
                   if (bar != null)
                     ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: 200 * s),

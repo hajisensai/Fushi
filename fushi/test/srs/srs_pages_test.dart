@@ -1538,7 +1538,7 @@ void main() {
         expect(detail(def), findsOneWidget);
         expect(detail(spark), findsNothing);
 
-        // 点计数区：同样选中（触摸上看详情的入口，宽屏长按是拖动排序）。
+        // 点计数区：同样选中（触摸上一下点到详情的入口）。
         await tester.tap(
           find.descendant(of: row(spark), matching: find.text('Spark')),
         );
