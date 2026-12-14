@@ -39,9 +39,9 @@ SettingsSection buildMangaOcrSection() {
         title: t.manga_import_auto_ocr,
         subtitle: t.manga_import_auto_ocr_subtitle,
         icon: FushiIcons.ocr,
-        value: (SettingsContext c) => c.appModel.prefsRepo.mangaImportAutoOcr,
+        value: (SettingsContext c) => c.prefs.mangaImportAutoOcr,
         onChanged: (SettingsContext c, bool value) =>
-            c.appModel.prefsRepo.setMangaImportAutoOcr(value),
+            c.prefs.setMangaImportAutoOcr(value),
         defaultValue: false,
       ),
     ],

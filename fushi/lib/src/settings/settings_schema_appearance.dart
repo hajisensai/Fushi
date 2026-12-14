@@ -1379,7 +1379,7 @@ PageTitleWeight _pageTitleWeightDefault(SettingsContext settingsContext) =>
 /// 越小上限越低），一档 10%。滑条（含两端加减按钮）、设置索引（CLI / AI）、副屏都经
 /// [SettingsSliderItem.resolveBounds] 取同一范围。
 SettingsSliderBounds _appUiScaleBounds(SettingsContext settingsContext) {
-  final double max = settingsContext.appModel.themeNotifier.appUiScaleCap;
+  final double max = settingsContext.theme.appUiScaleCap;
   return (
     min: FushiAppUiScale.minScale,
     max: max,
@@ -1390,7 +1390,7 @@ SettingsSliderBounds _appUiScaleBounds(SettingsContext settingsContext) {
 
 /// 界面大小的出厂值：首启按视口种子的自动值（不超过当前视口上限）。
 double _appUiScaleDefault(SettingsContext settingsContext) {
-  final ThemeNotifier notifier = settingsContext.appModel.themeNotifier;
+  final ThemeNotifier notifier = settingsContext.theme;
   return math.min(
     FushiAppUiScale.normalize(notifier.autoAppUiScale),
     notifier.appUiScaleCap,

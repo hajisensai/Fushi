@@ -632,10 +632,10 @@ SettingsSection _mangaSpreadPanelsSection() {
           ),
         ],
         selected: (SettingsContext c) => MangaMiningSentenceScope.fromKey(
-          c.appModel.prefsRepo.mangaMiningSentenceScope,
+          c.prefs.mangaMiningSentenceScope,
         ).key,
         onChanged: (SettingsContext c, String value) =>
-            c.appModel.prefsRepo.setMangaMiningSentenceScope(value),
+            c.prefs.setMangaMiningSentenceScope(value),
         defaultValue: kMangaMiningSentenceScopeDefault,
       ),
       SettingsNavigationItem(

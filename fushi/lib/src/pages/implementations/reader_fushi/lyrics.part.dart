@@ -1781,6 +1781,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     Rect? wordRect,
   ) async {
     if (!mounted) return;
+    // 在 await 之前取会话：覆盖窗查词期间阅读器可能已关掉 / 被换走。
+    final AudiobookSession session = ref
+        .read(audiobookHostProvider)
+        .audiobookSession;
     // TODO-872 — 覆盖窗接手即返回；false 时继续原「切主窗词典 tab」回落路由。
     if (await tryFloatingLyricGlobalLookup(
       appModel: appModel,
@@ -1790,7 +1794,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     )) {
       // 查词卡弹在阅读器之外，页内弹窗那套「查词时暂停」管不到它：交给会话按住，
       // 关卡信号也由会话自己接（阅读器这时关掉 / 被换走都不影响放手）。
-      appModel.audiobookHost.audiobookSession.noteFloatingLyricLookupShown();
+      session.noteFloatingLyricLookupShown();
       return;
     }
     if (!mounted) return;

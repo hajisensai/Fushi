@@ -405,9 +405,7 @@ SettingsDestination buildGameDestination() {
             subtitleBuilder: (SettingsContext settingsContext) {
               // 浮窗没启动（游戏模块启动后才打开 / 启动链失败）时方案簿照样从这里读写。
               GalHookTextOverlayController.instance
-                  .attachStylePresetPreferences(
-                    settingsContext.appModel.prefsRepo,
-                  );
+                  .attachStylePresetPreferences(settingsContext.prefs);
               return galHookStylePresetsSummary(
                 GalHookTextOverlayController.instance.stylePresetBook,
               );
@@ -416,16 +414,13 @@ SettingsDestination buildGameDestination() {
             showIcon: true,
             onTap: (SettingsContext settingsContext) async {
               GalHookTextOverlayController.instance
-                  .attachStylePresetPreferences(
-                    settingsContext.appModel.prefsRepo,
-                  );
+                  .attachStylePresetPreferences(settingsContext.prefs);
               await pushSettingsPage(
                 settingsContext,
                 (_) => GalHookTextStylePresetsPage(
                   controller: GalHookTextOverlayController.instance,
-                  liveStyle: () => GalHookTextStyle.readFrom(
-                    settingsContext.appModel.prefsRepo,
-                  ),
+                  liveStyle: () =>
+                      GalHookTextStyle.readFrom(settingsContext.prefs),
                 ),
               );
               settingsContext.refresh();
