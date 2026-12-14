@@ -128,6 +128,9 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
     // 上游 2026-10-05 起 paginate 会调几何重锚收口；漏掉它 harness 会在第一次翻页就
     // TypeError（this._settleGeometryReanchor is not a function）。
     '_settleGeometryReanchor', '_reanchorFrame']) reader[name] = fn('pagination', name);
+  // 连续 paginate 的试滚走唯一原语 tryScrollAlongAxis（与滚轮共用，after !== before）。
+  // #0 是 core 的 R.nonScrollingSemantics() 恒「未移动」桩（分页 / VN 用），#1 才是连续 mode 的实现。
+  reader.tryScrollAlongAxis = fn('pagination', 'tryScrollAlongAxis', 1);
   // BUG-4325 起 paginate 的 limit 分支先问 claimBoundaryTurn（无缝连章接管章界）。生产里
   // 它是对象字面量属性（默认恒 false，无缝连章时被覆盖），fn() 抽不出这种写法，这里照默认给。
   reader.claimBoundaryTurn = () => false;

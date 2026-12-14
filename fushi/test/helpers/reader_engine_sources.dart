@@ -5,9 +5,22 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
 
+import 'source_guard.dart';
+
 /// 引擎源码文件 `assets/reader_engine/<name>.js` 的内容（套件在
 /// `flutter_test_config.dart` 里已从磁盘装好 [ReaderEngineAssets]）。
 String readerEngineFile(String name) => ReaderEngineAssets.file(name);
+
+/// 连续模式「真试滚」唯一原语 `tryScrollAlongAxis` 的方法体（`mode_continuous.js`）。
+///
+/// 滚轮监听与 paginate 都调这一个原语（`r.tryScrollAlongAxis(` /
+/// `this.tryScrollAlongAxis(step)`），「真的 window.scrollBy 一步再读位移」只写在这里；
+/// 守卫断言调用点走原语，再用本函数断言原语本身真的 scrollBy，不在调用点找 scrollBy。
+String continuousTryScrollPrimitiveSource() => methodBody(
+  readerEngineFile('mode_continuous'),
+  'tryScrollAlongAxis: function(step) {',
+  lexicon: SourceLexicon.js,
+);
 
 /// 源码守卫要断言的那几份源码：[dart] 是相对 `fushi/` 的 Dart 文件（必须存在），
 /// [engine] 是 `assets/reader_engine/<name>.js`。按给出的顺序拼接、统一 LF。

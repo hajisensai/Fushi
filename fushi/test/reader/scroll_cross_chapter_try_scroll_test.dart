@@ -156,7 +156,15 @@ void main() {
         reason: '滚轮跨章须靠真试滚的实际位移判边界',
       );
       expect(
-        containsCodeLine(wheel, 'window.scrollBy'),
+        containsCodeLine(wheel, 'var tried = r.tryScrollAlongAxis('),
+        isTrue,
+        reason: '滚轮试滚走引擎唯一的试滚原语 tryScrollAlongAxis（与 paginate 共用）',
+      );
+      expect(
+        containsCodeLine(
+          continuousTryScrollPrimitiveSource(),
+          'window.scrollBy(',
+        ),
         isTrue,
         reason: '横排/竖排都真的 window.scrollBy 一步再读位移（已验证原语）',
       );
