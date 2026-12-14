@@ -1033,10 +1033,11 @@
     "backup.create": {
       "describe": {
         "id": "backup.create",
-        "summary": "Create a backup archive (same as Settings › Backup › Export). Never overwrites an existing file. Undo deletes the archive it created. With wait=false it packs in the background; poll backup.status.",
+        "summary": "Create a backup archive (same as Settings › Backup › Export). Never overwrites an existing file. Undo deletes the archive it created. With wait=false it packs in the background; poll backup.status. The archive holds library data and can land anywhere on this device, so the user confirms the output path first.",
         "method": "POST",
         "path": "/api/admin/backups",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -1113,7 +1114,7 @@
           "output"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "backup.info": {
       "describe": {
@@ -15211,10 +15212,11 @@
     "settings.model.download": {
       "describe": {
         "id": "settings.model.download",
-        "summary": "Start downloading / installing a model in the background; poll settings.model.get. Sizes: ASR packs and OCR models are hundreds of MB, Irodori-TTS several GB, GPT-SoVITS over 10 GB. Undo cancels the download and deletes the downloaded files.",
+        "summary": "Start downloading / installing a model in the background; poll settings.model.get. Sizes: ASR packs and OCR models are hundreds of MB, Irodori-TTS several GB, GPT-SoVITS over 10 GB. Undo cancels the download and deletes the downloaded files. dir lets the caller pick where the files are installed, so the user confirms first.",
         "method": "POST",
         "path": "/api/admin/models/:kind/:id/download",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -15307,7 +15309,7 @@
           "id"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "settings.model.get": {
       "describe": {
@@ -15784,10 +15786,11 @@
     "settings.profile.export": {
       "describe": {
         "id": "settings.profile.export",
-        "summary": "Export a profile to a JSON file (refuses to overwrite an existing file). Undo deletes the exported file.",
+        "summary": "Export a profile to a JSON file (refuses to overwrite an existing file). Undo deletes the exported file. The file can land anywhere on this device, so the user confirms the path first.",
         "method": "POST",
         "path": "/api/admin/profiles/:id/export",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -15822,7 +15825,7 @@
           "path"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "settings.profile.import": {
       "describe": {
@@ -17376,10 +17379,11 @@
     "stats.export": {
       "describe": {
         "id": "stats.export",
-        "summary": "Write the statistics diagnostic log to a file (same as Settings › Diagnostics). Refuses to overwrite. Undo deletes the file.",
+        "summary": "Write the statistics diagnostic log to a file (same as Settings › Diagnostics). Refuses to overwrite. Undo deletes the file. The file can land anywhere on this device, so the user confirms the path first.",
         "method": "POST",
         "path": "/api/admin/stats/export",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -17402,7 +17406,7 @@
           "path"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "stats.sessions": {
       "describe": {
