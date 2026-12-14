@@ -1,7 +1,8 @@
 /// 发现页下载物的解压原语：薄包装 [ArchiveUnpacker]（导入链路唯一的解包点）。
 ///
 /// zip / 7z（含加密包）由 Rust 胖核心 `fushi_compute` 解，五端都有；RAR 交 7-Zip 命令行
-/// （Windows 随包分发完整 `7z.exe + 7z.dll`，定位顺序见 [SevenZipLocator]），找不到 →
+/// （Windows 随包分发完整 `7z.exe + 7z.dll`，定位顺序见 [SevenZipLocator]；本机没有时
+/// app 经 `SevenZipProvisioning` 问用户后下载一份），仍没有 →
 /// [DiscoveryImportBlocker.archiveToolMissing]。加密包经 [ArchivePasswordProvider] 要口令，
 /// 拿不到口令 → [DiscoveryImportBlocker.archivePasswordRequired]。
 ///

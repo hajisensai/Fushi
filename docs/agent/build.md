@@ -821,6 +821,25 @@ gitignore，消费方（Windows CMake 的 MD5 校验、Gradle、podspec / Makefi
    被 `.gitignore` 精确排除且不被跟踪、`third_party/` 与 `native/**/third_party/` 下不得再跟踪 >1 MiB 的文件
    （白名单只有 `m_extension_server/upstream_src` 的上游字体），并钉住上面每个 CI job 的取回步骤。
 
+### app 运行期下载的 7-Zip（2026-12-14，拍板 sevenzip-auto-download）
+
+解 RAR / CBR 要 7-Zip 命令行。Windows 安装包随包带一份（`tools/bundle_7za.ps1`）；本机没有可用的
+（没装，或低于 24.03）时，桌面三端的 app 问用户后下载一份钉死版本到 `<数据根>/external_tools/7zip/`，
+导入接着跑（`ArchiveUnpacker` → `SevenZipProvisioning` → `fushi/lib/src/media/import/seven_zip_provisioner.dart`，
+通用下载器 `packages/fushi_engine/lib/utils/tools/pinned_tool.dart`）。无头服务端不下载（Docker 镜像自带 7-Zip）。
+
+- 钉死表 `kSevenZipTool`（`packages/fushi_engine/lib/utils/archive/seven_zip_tool.dart`）：每个平台一个归档的
+  URL、字节数、SHA-256；整包校验不过就不解、不用。macOS / Linux 用官方 release `ip7z/7zip` 的 `tar.xz`
+  （可执行文件 `7zz`）；Windows 官方只有安装器（要 7-Zip 才解得开），用本仓 `vendored-binaries` release 里
+  按内容寻址的 zip。
+- Windows zip 的来历：`tools/package_7zip_windows.py` 把随包脚本从官方安装器（SHA-256 钉死）取出的
+  `7z.exe` + `7z.dll` + `License.txt` 原样重打（只存不压、固定时间戳，可逐字节复现）。它不进
+  `tool/vendored_binaries.json`（那份清单是构建期要取回到工作树的文件）。
+- 升 7-Zip：改 `bundle_7za.ps1` 的 `$Version` / `$ExpectedSha256` → 照 `package_7zip_windows.py` 文件头
+  重打并 `gh release upload vendored-binaries` → 换 `kSevenZipTool` 的版本与四个包的 url / sizeBytes / sha256
+  （官方包的 sha256 取 `gh api repos/ip7z/7zip/releases/tags/<版本>` 的 `digest`，下载后自己再算一遍）。
+  版本对不齐由 `packages/fushi_engine/test/utils/archive/seven_zip_provisioning_test.dart` 判红。
+
 ### 发版构建不现场联网（2026-11-27）
 
 发版构建只依赖 GitHub（跑构建的平台本身）与 Apple（签名 / 公证 / TestFlight），其余第三方服务器不在构建路径上：

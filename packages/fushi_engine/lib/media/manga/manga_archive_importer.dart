@@ -267,7 +267,8 @@ const String _kYomitanIndexEntry = 'index.json';
 /// 漫画包的归档解包：RAR / CBR / CB7，以及**加密的** CBZ / ZIP。
 ///
 /// 交给导入链路唯一的解包点 [ArchiveUnpacker]：CB7 / 加密 zip 由 Rust 胖核心解（五端都有），
-/// RAR / CBR 交 7-Zip 命令行（Windows 随包，macOS / Linux 用 PATH 上的 `7z` / `7za`）；加密包
+/// RAR / CBR 交 7-Zip 命令行（定位与「本机没有就由宿主下载一份」见 [SevenZipLocator] /
+/// [ArchiveUnpacker]）；加密包
 /// 经 [ArchivePasswordProvider] 要口令（记住的 / 弹窗）。只解页图扩展名，解出总量按
 /// [mangaArchiveExpandedBudget] 限（RAR 解压前按清单预检、Rust 按实际写出量强制），解完再
 /// 逐个核对落盘页图（链接 / 超限 / 没页图）。

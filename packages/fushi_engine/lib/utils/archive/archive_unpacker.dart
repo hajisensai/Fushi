@@ -2,8 +2,10 @@
 ///
 /// - zip / 7z（含 ZipCrypto / WinZip AES / 7z AES-256、加密文件名）：Rust 胖核心
 ///   `fushi_compute` 的 `ffc_archive_*`，五端都有；探测与解包各放一次后台 isolate。
-/// - RAR / CBR：UnRAR 许可不能链进 GPL 本体，交随包（Windows）或 PATH 上的 7-Zip 命令行；
-///   找不到 7-Zip → [ArchiveUnpackFailure.toolMissing]。口令在 Windows 上经标准输入喂给 7-Zip
+/// - RAR / CBR：UnRAR 许可不能链进 GPL 本体，交随包（Windows）、宿主下载的或 PATH 上的
+///   7-Zip 命令行；都没有（或都太旧）且这次解包能和用户对话时，经 [SevenZipProvisioning]
+///   向宿主要一份（app 弹确认框后下载钉死版本），要不到 →
+///   [ArchiveUnpackFailure.toolMissing] / [ArchiveUnpackFailure.toolOutdated]。口令在 Windows 上经标准输入喂给 7-Zip
 ///   的口令提示（不进命令行，别的进程从进程列表看不到）；其它平台见 [ArchiveUnpacker]
 ///   的 `passwordViaStdin`。
 ///
@@ -20,6 +22,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/utils/archive/archive_passwords.dart';
+import 'package:fushi_engine/utils/archive/seven_zip_tool.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 export 'package:fushi_engine/utils/archive/archive_passwords.dart';
@@ -97,21 +100,33 @@ typedef ArchiveNativeExtractFn =
 const Set<String> kRarArchiveExtensions = <String>{'.rar', '.cbr'};
 
 /// 7-Zip 命令行定位：构造注入 > `FUSHI_7ZA` 环境变量 > 主程序旁 `7za/7z.exe`（构建期随包）
-/// > 旧版随包 `7za.exe` > PATH 上的 `7z` / `7za`。结果按实例缓存。
+/// > 旧版随包 `7za.exe` > 宿主下载的那份（[SevenZipProvisioner.installed]）> PATH 上的
+/// `7z` / `7za` / `7zz`。找到的结果按实例缓存；没找到时只记住「环境变量 / 随包 / PATH 都
+/// 没有」，宿主下载的那份每次都重新看一眼——它可能在这之后才装上（别的解包器实例触发的
+/// 下载也算）。
 ///
-/// 自动找到的候选（环境变量 / 随包 / PATH）都要过版本门：[kMinSevenZipVersion] 之前的 7-Zip
+/// 自动找到的候选（环境变量 / 随包 / 宿主下载 / PATH）都要过版本门：[kMinSevenZipVersion] 之前的 7-Zip
 /// 不认识 `-smemx` 内存上限开关，而我们对不可信压缩包恒带 `-smemx2g`，所以过旧的候选直接
 /// 跳过（不退而求其次去掉开关）。全部过旧时 [find] 返回 null、[rejectedVersion] 给出
 /// 被拒的版本说明。构造注入的 `sevenZipOverride` 是调用方明确的选择，不探测版本。
 class SevenZipLocator {
-  SevenZipLocator({ArchiveProcessRunner? runProcess, String? sevenZipOverride})
-    : _runProcess = runProcess ?? runArchiveProcess,
-      _override = sevenZipOverride;
+  SevenZipLocator({
+    ArchiveProcessRunner? runProcess,
+    String? sevenZipOverride,
+    SevenZipProvisioner? provisioner,
+  }) : _runProcess = runProcess ?? runArchiveProcess,
+       _override = sevenZipOverride,
+       _provisioner = provisioner;
 
   final ArchiveProcessRunner _runProcess;
   final String? _override;
+  final SevenZipProvisioner? _provisioner;
 
-  /// 已定位的路径缓存（空串 = 已找过且没有）。
+  /// 宿主的 7-Zip 来源：构造注入，缺省进程级 [SevenZipProvisioning.provider]。
+  SevenZipProvisioner? get provisioner =>
+      _provisioner ?? SevenZipProvisioning.provider;
+
+  /// 已定位的路径缓存（空串 = 环境变量 / 随包 / PATH 都找过且没有）。
   String? _cache;
 
   /// 找到了 7-Zip 但全部低于 [kMinSevenZipVersion] 时，最新被拒候选的版本说明
@@ -123,13 +138,22 @@ class SevenZipLocator {
     final String? override = _override;
     if (override != null) return override.isEmpty ? null : override;
     final String? cached = _cache;
-    if (cached != null) return cached.isEmpty ? null : cached;
-    final String? found = await _probe();
+    if (cached != null && cached.isNotEmpty) return cached;
+    final String? found =
+        (cached == null ? await _probeBundled() : null) ??
+        await _probeProvisioned() ??
+        (cached == null ? await _probeSystem() : null);
     _cache = found ?? '';
     return found;
   }
 
-  Future<String?> _probe() async {
+  Future<String?> _probeProvisioned() async {
+    final String? installed = await provisioner?.installed();
+    if (installed != null && await _accept(installed)) return installed;
+    return null;
+  }
+
+  Future<String?> _probeBundled() async {
     final String? env = Platform.environment['FUSHI_7ZA'];
     if (env != null && env.isNotEmpty && File(env).existsSync()) {
       if (await _accept(env)) return env;
@@ -145,7 +169,11 @@ class SevenZipLocator {
         return candidate;
       }
     }
-    for (final String name in <String>['7z', '7za']) {
+    return null;
+  }
+
+  Future<String?> _probeSystem() async {
+    for (final String name in <String>['7z', '7za', '7zz']) {
       try {
         final ProcessResult result = await _runProcess(
           Platform.isWindows ? 'where' : 'which',
@@ -254,6 +282,7 @@ class ArchiveUnpacker {
     ArchiveProbeFn? probe,
     ArchiveNativeExtractFn? nativeExtract,
     bool? passwordViaStdin,
+    SevenZipProvisioner? sevenZipProvisioner,
   }) : _passwords = passwords,
        _runProcess = runProcess ?? runSevenZipProcess,
        _passwordViaStdin = passwordViaStdin ?? Platform.isWindows,
@@ -262,6 +291,7 @@ class ArchiveUnpacker {
            SevenZipLocator(
              runProcess: runProcess,
              sevenZipOverride: sevenZipOverride,
+             provisioner: sevenZipProvisioner,
            ),
        _probe = probe ?? _probeInBackground,
        _nativeExtract = nativeExtract ?? _extractInBackground;
@@ -289,6 +319,47 @@ class ArchiveUnpacker {
       _passwordViaStdin ? '${password ?? ''}\n' : null;
 
   SevenZipLocator get sevenZipLocator => _locator;
+
+  /// 这个解包器的口令来源：构造注入，缺省进程级 [ArchivePasswords.provider]。
+  ArchivePasswordProvider? get _passwordProvider =>
+      _passwords ?? ArchivePasswords.provider;
+
+  /// 这次解包能不能和用户对话（问口令、问要不要下载 7-Zip）：无头服务端没装口令来源、
+  /// 后台扫描用 [StoredOnlyArchivePasswords]，都不能。
+  bool get _interactive {
+    final ArchivePasswordProvider? provider = _passwordProvider;
+    return provider != null && provider is! StoredOnlyArchivePasswords;
+  }
+
+  /// 解 RAR 用的 7-Zip：本机找得到就用；找不到且能和用户对话时向宿主要一份（宿主装好后
+  /// 仍由 [SevenZipLocator] 认它，照样过版本门）。要不到抛 `toolMissing` / `toolOutdated`。
+  Future<String> _requireSevenZip(String archivePath) async {
+    String? sevenZip = await _locator.find();
+    if (sevenZip != null) return sevenZip;
+    final SevenZipProvisioner? provisioner = _interactive
+        ? _locator.provisioner
+        : null;
+    if (provisioner != null &&
+        await provisioner.provision(
+              SevenZipProvisionRequest(
+                archivePath: archivePath,
+                rejectedVersion: _locator.rejectedVersion,
+              ),
+            ) !=
+            null) {
+      sevenZip = await _locator.find();
+      if (sevenZip != null) return sevenZip;
+    }
+    final String? tooOld = _locator.rejectedVersion;
+    if (tooOld != null) {
+      throw ArchiveUnpackException(
+        ArchiveUnpackFailure.toolOutdated,
+        archivePath,
+        '7-Zip 版本过旧（找到 $tooOld，需 ≥ $kMinSevenZipVersion）',
+      );
+    }
+    throw ArchiveUnpackException(ArchiveUnpackFailure.toolMissing, archivePath);
+  }
 
   /// 只探测（格式 / 是否加密 / 指纹），后台 isolate。条目表坏抛 [ArchiveUnpackException]。
   Future<FfcArchiveInfo> probe(String archivePath) async {
@@ -458,8 +529,7 @@ class ArchiveUnpacker {
       }
     }
 
-    final ArchivePasswordProvider? provider =
-        _passwords ?? ArchivePasswords.provider;
+    final ArchivePasswordProvider? provider = _passwordProvider;
     bool rememberedRejected = false;
     final String? saved = await provider?.remembered(fingerprint);
     if (saved != null) {
@@ -572,21 +642,7 @@ class ArchiveUnpacker {
     required int maxTotalBytes,
     required int maxEntries,
   }) async {
-    final String? sevenZip = await _locator.find();
-    if (sevenZip == null) {
-      final String? tooOld = _locator.rejectedVersion;
-      if (tooOld != null) {
-        throw ArchiveUnpackException(
-          ArchiveUnpackFailure.toolOutdated,
-          archivePath,
-          '7-Zip 版本过旧（找到 $tooOld，需 ≥ $kMinSevenZipVersion）',
-        );
-      }
-      throw ArchiveUnpackException(
-        ArchiveUnpackFailure.toolMissing,
-        archivePath,
-      );
-    }
+    final String sevenZip = await _requireSevenZip(archivePath);
     // 第一遍不带口令列目录：条目内容加密的包照样列得出（`Encrypted = +`），这份清单直接用来
     // 校验；条目表加密的包列不出，带口令后再列。
     _CliListing? listing = await _cliList(sevenZip, archivePath, null);
