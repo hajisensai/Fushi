@@ -27,6 +27,7 @@ import 'package:fushi_engine/media/torrent/remote_torrent_wire.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
@@ -59,6 +60,52 @@ class _FakeTorrent {
 
   /// 模拟私有种子：后端（真实环境是原生 ht_add_trackers）拒绝追加。
   bool isPrivate = false;
+}
+
+/// 把真实（新）host 的应答改写成不宣告 [TorrentEngineCapability.leaseOwnerByPeer] 的旧
+/// host 的 wire：能力位里没有该键、列表应答没有 `heldElsewhere`、逐种子路由的「有、但不
+/// 归你」也只是 [kUnknownRemoteTorrentError]。
+final class _OldHostWire extends http.BaseClient {
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final http.StreamedResponse response = await _inner.send(request);
+    final String path = request.url.path;
+    final bool capabilities = path == '/api/capabilities';
+    final bool torrentEngine = path.startsWith(kTorrentEngineRoutePrefix);
+    if (!capabilities && !torrentEngine) return response;
+    final List<int> bytes = await response.stream.toBytes();
+    Object? json;
+    try {
+      json = jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      json = null;
+    }
+    if (json is Map) {
+      final Object? engine = json[kTorrentEngineCapability];
+      if (capabilities && engine is Map) engine.remove('leaseOwnerByPeer');
+      json.remove(kTorrentListHeldElsewhereKey);
+      if (json['error'] == kRemoteTorrentHeldElsewhereError) {
+        json['error'] = kUnknownRemoteTorrentError;
+      }
+    }
+    final List<int> body = json is Map ? utf8.encode(jsonEncode(json)) : bytes;
+    return http.StreamedResponse(
+      Stream<List<int>>.value(body),
+      response.statusCode,
+      contentLength: body.length,
+      request: request,
+      headers: <String, String>{
+        ...response.headers,
+        'content-length': '${body.length}',
+      },
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+
+  @override
+  void close() => _inner.close();
 }
 
 class _FakeBackend
@@ -381,7 +428,10 @@ void main() {
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
-  Future<RemoteFushiTorrentBackend> client({String token = _peerToken}) async {
+  Future<RemoteFushiTorrentBackend> client({
+    String token = _peerToken,
+    http.Client? plainClient,
+  }) async {
     final String url = 'http://127.0.0.1:${server.port}';
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: url, deviceName: 'VM', hostId: _hostId, token: token),
@@ -389,6 +439,7 @@ void main() {
     final RemoteFushiTorrentBackend b = RemoteFushiTorrentBackend(
       repo: repo,
       host: InterconnectHostRef.persisted(hostId: _hostId, anchorUrl: url),
+      plainClient: plainClient,
     );
     addTearDown(b.close);
     return b;
@@ -483,9 +534,19 @@ void main() {
     expect(await leases.contains(_hashA), isTrue);
   });
 
-  test('host 自己的种子对远程不存在：读不到、删不掉、改不了', () async {
+  test('host 自己的种子远程读不到、删不掉、改不了（但如实答「有、不归你」）', () async {
     final RemoteFushiTorrentBackend b = await client();
-    expect(await b.listFiles(_hostOwnHash), isEmpty);
+    await expectLater(
+      b.listFiles(_hostOwnHash),
+      throwsA(
+        isA<TorrentBackendUnreachable>().having(
+          (TorrentBackendUnreachable e) => e.reason,
+          'reason',
+          contains(kRemoteTorrentHeldElsewhereError),
+        ),
+      ),
+      reason: '不归这台设备，也不能读成「种子里没文件」',
+    );
     expect(await b.removeTorrent(_hostOwnHash, deleteFiles: true), isFalse);
     expect(await b.pauseTorrent(_hostOwnHash), isFalse);
     final TorrentStorageResult moved = await b.moveStorage(
@@ -517,7 +578,11 @@ void main() {
       token: _otherPeerToken,
     );
     expect(await phone.listTorrents(), isEmpty);
-    expect(await phone.listFiles(_hashA), isEmpty);
+    await expectLater(
+      phone.listFiles(_hashA),
+      throwsA(isA<TorrentBackendUnreachable>()),
+    );
+    expect(await phone.torrentPresence(_hashA), TorrentPresence.heldElsewhere);
     expect(await phone.pauseTorrent(_hashA), isFalse);
     expect(
       (await phone.moveStorage(_hashA, p.join(allowedRoot, 'x'))).ok,
@@ -964,6 +1029,68 @@ void main() {
     });
   });
 
+  group('种子在不在（torrentPresence）：只有宣告了 leaseOwnerByPeer 的 host 的「没有」是确证', () {
+    test('新 host 宣告该特性：自己的 → present；引擎里没有 → absent；host 自己的 / '
+        '被别的已配对设备认领走的 → heldElsewhere', () async {
+      final RemoteFushiTorrentBackend pc = await client();
+      expect((await pc.refreshCapability())?.leaseOwnerByPeer, isTrue);
+      expect(await pc.addTorrent(magnet(_hashA), category: 'fushi'), isTrue);
+      expect(await pc.torrentPresence(_hashA), TorrentPresence.present);
+      expect(await pc.torrentPresence(_hashC), TorrentPresence.absent);
+      expect(
+        await pc.torrentPresence(_hostOwnHash),
+        TorrentPresence.heldElsewhere,
+      );
+
+      // 这颗归 phone（它交来的，或无主租约被它先点名认领走）：对 pc 是「有、不归你」，
+      // 不是「不在」。
+      final RemoteFushiTorrentBackend phone = await client(
+        token: _otherPeerToken,
+      );
+      expect(await phone.addTorrent(magnet(_hashD), category: 'fushi'), isTrue);
+      expect(await phone.torrentPresence(_hashD), TorrentPresence.present);
+      // client() 换的是本机登记的凭据：重建一次 pc 的连接再问。
+      final RemoteFushiTorrentBackend pcAgain = await client();
+      expect(
+        await pcAgain.torrentPresence(_hashD),
+        TorrentPresence.heldElsewhere,
+      );
+      expect(
+        (await pcAgain.listTorrents(hashes: <String>{_hashD})),
+        isEmpty,
+        reason: '列表照旧只含自己的租约',
+      );
+    });
+
+    test('新客户端 + 不宣告该特性的旧 host：列表里没有只能答 unconfirmed', () async {
+      final _OldHostWire oldHost = _OldHostWire();
+      addTearDown(oldHost.close);
+      final RemoteFushiTorrentBackend b = await client(plainClient: oldHost);
+      expect((await b.refreshCapability())?.leaseOwnerByPeer, isFalse);
+      expect(await b.addTorrent(magnet(_hashA), category: 'fushi'), isTrue);
+      expect(await b.torrentPresence(_hashA), TorrentPresence.present);
+      expect(
+        await b.torrentPresence(_hashC),
+        TorrentPresence.unconfirmed,
+        reason: '旧 host 的「没有」不能当确证',
+      );
+      expect(
+        await b.torrentPresence(_hostOwnHash),
+        TorrentPresence.unconfirmed,
+        reason: '旧 host 对引擎里有的别人的种子同样只答「列表里没有」',
+      );
+    });
+
+    test('host 列不出种子 → 抛，不是 absent', () async {
+      final RemoteFushiTorrentBackend b = await client();
+      backend.listFailure = const TorrentBackendUnreachable('qb offline');
+      await expectLater(
+        b.torrentPresence(_hashC),
+        throwsA(isA<TorrentBackendUnreachable>()),
+      );
+    });
+  });
+
   group('文件表列不出来是失败，不是「种子里没文件」', () {
     test('host 连不上 → 抛 TorrentBackendUnreachable', () async {
       final RemoteFushiTorrentBackend b = await client();
@@ -1005,10 +1132,13 @@ void main() {
       );
     });
 
-    test('不是这台设备的远程任务 → 空列表（连上了，对它来说没有这颗）', () async {
+    test('引擎里没有这颗 → 空列表（连上了，确实没有）；有、但不归这台设备 → 抛', () async {
       final RemoteFushiTorrentBackend b = await client();
-      expect(await b.listFiles(_hostOwnHash), isEmpty);
       expect(await b.listFiles(_hashC), isEmpty);
+      await expectLater(
+        b.listFiles(_hostOwnHash),
+        throwsA(isA<TorrentBackendUnreachable>()),
+      );
     });
   });
 

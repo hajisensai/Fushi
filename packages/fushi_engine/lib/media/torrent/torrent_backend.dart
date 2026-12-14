@@ -544,6 +544,15 @@ abstract interface class TorrentBackend {
   /// 对端报错）抛 [TorrentBackendUnreachable]，不折叠成空列表。
   Future<List<TorrentFileEntry>> listFiles(String torrentId);
 
+  /// [torrentId] 这颗种子此刻在不在这台后端的引擎里（见 [TorrentPresence]）。
+  ///
+  /// 「不在」要能当确证用：调用方据此绕过引擎直接动磁盘上的文件、或把摘除失败当成
+  /// 已摘。所以只有后端自己的「没有」就是事实时才答 [TorrentPresence.absent]（qB /
+  /// 内置引擎：列的就是引擎本身，[torrentPresenceFromList]）；对外只露出部分种子的后端
+  /// （远程 Fushi 引擎只列这台设备的租约）要分清「引擎里没有」与「有、但不归你」，分不
+  /// 清时答 [TorrentPresence.unconfirmed]。答不上来抛 [TorrentBackendUnreachable]。
+  Future<TorrentPresence> torrentPresence(String torrentId);
+
   /// TODO-1961-c：给种子内的一个文件改名（[newPath] 是种子内相对路径，可含
   /// 子目录，分隔符 `/`）。**必须走后端**而不是 `File.rename` —— 引擎按自己
   /// 记的路径读盘上传，绕过它改名 = 当场掐断做种。
@@ -667,6 +676,36 @@ Future<TorrentSnapshot?> findTorrentByHash(
   return null;
 }
 
+/// [TorrentBackend.torrentPresence] 的回答。
+enum TorrentPresence {
+  /// 在本后端的引擎里，归调用方（可以经后端操作它）。
+  present,
+
+  /// 确证不在：本后端的引擎里没有这颗，没有引擎在读它的文件。
+  absent,
+
+  /// 在本后端的引擎里，但不归调用方（远程引擎上属于别的已配对设备的租约，或 host
+  /// 自己的种子）：有引擎在读它的文件，调用方也不能经后端操作它。
+  heldElsewhere,
+
+  /// 列表里没有，但后端的「没有」不能当确证（不宣告确证语义的旧 host：只露出它
+  /// 认得的租约，别的一概不列）。
+  unconfirmed;
+
+  /// 种子确已不在任何引擎里：只有这一种回答允许绕过引擎直接动磁盘上的文件、或把
+  /// 摘除失败当成已摘。
+  bool get confirmedAbsent => this == TorrentPresence.absent;
+}
+
+/// 列的就是引擎本身的后端（qB / 内置引擎）的 [TorrentBackend.torrentPresence]：只问
+/// 这一颗，列表里有 = [TorrentPresence.present]，没有 = [TorrentPresence.absent]。
+Future<TorrentPresence> torrentPresenceFromList(
+  TorrentBackend backend,
+  String torrentId,
+) async => await findTorrentByHash(backend, torrentId) == null
+    ? TorrentPresence.absent
+    : TorrentPresence.present;
+
 /// 不具备任何可选能力的后端（只读 / 测试 fake）：[TorrentBackend.capabilities]
 /// 为 [TorrentBackendCapabilities.none]，各可选方法按契约返回失败值。真实后端
 /// 不混入它——编译器逼它们逐个实现。
@@ -674,6 +713,11 @@ mixin TorrentBackendWithoutOptionalOps implements TorrentBackend {
   @override
   TorrentBackendCapabilities get capabilities =>
       TorrentBackendCapabilities.none;
+
+  /// fake 的列表就是它的全部种子：列表里没有即确证不在。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) =>
+      torrentPresenceFromList(this, torrentId);
 
   @override
   Future<bool> addTorrentMetainfo(

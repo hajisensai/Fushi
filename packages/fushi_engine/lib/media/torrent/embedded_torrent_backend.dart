@@ -381,6 +381,11 @@ class EmbeddedTorrentBackend implements TorrentBackend {
         .toList(growable: false);
   }
 
+  /// 列的就是引擎本身：列表里没有即确证不在。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) =>
+      torrentPresenceFromList(this, torrentId);
+
   /// session 已关按 [TorrentBackend.listFiles] 的契约抛 [TorrentBackendUnreachable]；
   /// session 开着而 native 答不出文件表（没有这颗 / 元数据未就绪）是空列表。
   @override

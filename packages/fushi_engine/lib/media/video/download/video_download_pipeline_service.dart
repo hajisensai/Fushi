@@ -2707,8 +2707,11 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         if (!backend.capabilities.has(TorrentEngineFeature.removal)) continue;
         if (!await backend.removeTorrent(torrentId, deleteFiles: false)) {
           // 摘除返回 false 可能只是种子早已不在后端（被剪枝 / 用户在 qB 里删过）；
-          // 确认不在了同样算摘掉，否则保持原样下次再试。
-          if (await findTorrentByHash(backend, torrentId) != null) continue;
+          // 确证不在了同样算摘掉（与外挂件补搬「绕过引擎动磁盘」同一判据）。在、
+          // 有但不归本机、旧 host 的「没有」不能当确证的，保持原样下次再试。
+          if (!(await backend.torrentPresence(torrentId)).confirmedAbsent) {
+            continue;
+          }
         }
       } on Object catch (error, stack) {
         engineLog.log(

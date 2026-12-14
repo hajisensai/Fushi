@@ -147,6 +147,11 @@ class QbTorrentBackend implements TorrentBackend {
   Future<List<TorrentFileEntry>> listFiles(String torrentId) =>
       _client.fetchTorrentFiles(torrentId);
 
+  /// 列的就是引擎本身：列表里没有即确证不在。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) =>
+      torrentPresenceFromList(this, torrentId);
+
   @override
   Future<bool> removeTorrent(String torrentId, {bool deleteFiles = false}) =>
       _client.deleteTorrent(torrentId, deleteFiles: deleteFiles);

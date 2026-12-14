@@ -567,7 +567,7 @@ void main() {
       // 第 1 个外挂件上一轮已经搬到目标名、没来得及写库；第 2 个还在原位。
       await env.write(moved);
       await env.write(pendingOriginal);
-      env.backend.present = false;
+      env.backend.presence = TorrentPresence.absent;
       await env.insertJob('absent');
       await env.insertFile(
         'absent',
@@ -599,6 +599,54 @@ void main() {
       expect(File(env.abs(pendingOriginal)).existsSync(), isFalse);
       expect(File(env.abs(pendingTarget)).existsSync(), isTrue);
     });
+
+    for (final (TorrentPresence presence, String why)
+        in <(TorrentPresence, String)>[
+          (TorrentPresence.unconfirmed, '旧 host 不宣告确证语义，它列表里没有只是它不认这颗租约'),
+          (TorrentPresence.heldElsewhere, '引擎里有、被别的已配对设备认领走了'),
+        ]) {
+      test('后端答 ${presence.name}（$why）：不是确证不在，整条任务跳过，不在磁盘上搬', () async {
+        final _Env env = await _Env.create();
+        addTearDown(env.close);
+        const String videoTarget =
+            'Show (2026)/Season 01/Show (2026) - S01E01.mkv';
+        const String audio = 'R/Audio/ep01_Eng.mka';
+        await env.write(videoTarget);
+        await env.write(audio);
+        env.backend.presence = presence;
+        await env.insertJob('unproven');
+        await env.insertFile(
+          'unproven',
+          index: 0,
+          original: 'R/ep01.mkv',
+          current: videoTarget,
+          target: videoTarget,
+          kind: 'video',
+        );
+        await env.insertFile(
+          'unproven',
+          index: 1,
+          original: audio,
+          current: audio,
+        );
+        final _RecordingLog log = _RecordingLog();
+        final EngineLogSink previous = engineLog;
+        engineLog = log;
+        addTearDown(() => engineLog = previous);
+
+        expect(await env.service.relocateStrandedReleaseCompanions(), 0);
+        expect(env.backend.renameCalls, 0);
+        expect(env.backend.listFilesCalls, 0);
+        expect(File(env.abs(audio)).existsSync(), isTrue);
+        expect((await env.rows('unproven'))[1]!.currentRelativePath, audio);
+        final List<String> lines = log.lines
+            .where((String l) => l.startsWith('VideoDownloadCompanions'))
+            .toList();
+        expect(lines, hasLength(1));
+        expect(lines.single, contains('Skip job unproven'));
+        expect(lines.single, contains(presence.name));
+      });
+    }
 
     test('后端列不出文件表（抛 TorrentBackendUnreachable）：整条任务跳过、只记一条，'
         '不逐个文件报 <missing>，也不绕过引擎在磁盘上搬', () async {
@@ -874,8 +922,12 @@ class _RenamingBackend
   int renameCalls = 0;
   int listFilesCalls = 0;
 
-  /// 种子还在不在后端里（false = 连得上、但后端明确没有这颗）。
-  bool present = true;
+  /// 种子此刻在不在后端里（[TorrentBackend.torrentPresence] 照答；只有
+  /// [TorrentPresence.present] 时列表里有它）。
+  TorrentPresence presence = TorrentPresence.present;
+
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) async => presence;
 
   /// 非 null 时 [listFiles] 按契约抛它（后端此刻列不出文件表）。
   TorrentBackendUnreachable? listFilesFailure;
@@ -930,7 +982,7 @@ class _RenamingBackend
     String? category,
     Set<String>? hashes,
   }) async => <TorrentSnapshot>[
-    if (present)
+    if (presence == TorrentPresence.present)
       for (final String hash in hashes ?? const <String>{})
         TorrentSnapshot(
           hash: hash,

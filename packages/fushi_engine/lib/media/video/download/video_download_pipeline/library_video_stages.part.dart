@@ -1717,9 +1717,11 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
   ///
   /// 「不在」只有两种确证：任务行上的种子身份已清（做种已摘，
   /// [VideoDownloadPipelineService._releaseCompletedSeeds]），或任务自己绑定的那台后端
-  /// 连上了、明确答没有这颗（[findTorrentByHash]）。后端没配置 / 身份对不上 / 连不上都
-  /// 不是「不在」：照常抛（`_validateBackendBinding` / [TorrentBackendUnreachable]），
-  /// 调用方整条任务跳过——种子可能还在做种，不能绕过引擎在磁盘上动它的文件。
+  /// 连上了、确证没有这颗（[TorrentPresence.confirmedAbsent]，与摘种子同一判据）。后端
+  /// 没配置 / 身份对不上 / 连不上照常抛（`_validateBackendBinding` /
+  /// [TorrentBackendUnreachable]）；引擎里有、但不归本机（[TorrentPresence.heldElsewhere]），
+  /// 或后端的「没有」不能当确证（[TorrentPresence.unconfirmed]，旧 host）同样抛——调用方
+  /// 整条任务跳过：种子可能还在做种，不能绕过引擎在磁盘上动它的文件。
   Future<TorrentBackend?> _seedingBackendOf(
     VideoDownloadJobRow job,
     String torrentId,
@@ -1729,7 +1731,13 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
         ._resolveBackend(job);
     VideoDownloadPipelineService._validateBackendBinding(job, binding);
     final TorrentBackend backend = binding!.backend;
-    return await findTorrentByHash(backend, torrentId) == null ? null : backend;
+    final TorrentPresence presence = await backend.torrentPresence(torrentId);
+    if (presence == TorrentPresence.present) return backend;
+    if (presence.confirmedAbsent) return null;
+    throw StateError(
+      'the backend cannot confirm that torrent $torrentId is gone '
+      '(${presence.name}); its files may still be seeded',
+    );
   }
 
   @override

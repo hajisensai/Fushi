@@ -22,6 +22,15 @@ const String kTorrentEngineRoutePrefix = '/api/torrent-engine';
 /// 里没有这颗」；其余失败一律是「此刻答不上来」。
 const String kUnknownRemoteTorrentError = 'unknown_remote_torrent';
 
+/// 宣告了 [TorrentEngineCapability.leaseOwnerByPeer] 的 host 把「不是你的远程任务」再分出
+/// 一种：引擎里**有**这颗，但它属于别的已配对设备的租约或是 host 自己的种子（404 + 这个
+/// 码）。此时 [kUnknownRemoteTorrentError] 只剩「引擎里确实没有这颗」一个意思。
+const String kRemoteTorrentHeldElsewhereError = 'remote_torrent_held_elsewhere';
+
+/// 列表应答（`GET /torrents?hashes=`）里的键：点名的 hash 中「引擎里有、但不归这台设备」
+/// 的那几颗（只出现在宣告了 [TorrentEngineCapability.leaseOwnerByPeer] 的 host 上）。
+const String kTorrentListHeldElsewhereKey = 'heldElsewhere';
+
 /// host 宣告的引擎能力（`capabilities.torrentEngine`）。
 ///
 /// wire 形状只增不改：`features`（[TorrentEngineFeature] 名字列表）+ 旧对端认的
@@ -32,6 +41,7 @@ class TorrentEngineCapability {
     required this.backend,
     this.capabilities,
     this.allowedRoots = const <String>[],
+    this.leaseOwnerByPeer = false,
   });
 
   /// 解析能力位；不是 map / 没宣告 supported → null（= host 不提供）。
@@ -77,6 +87,7 @@ class TorrentEngineCapability {
       allowedRoots: roots is List
           ? <String>[for (final Object? r in roots) '$r']
           : const <String>[],
+      leaseOwnerByPeer: raw[_kLeaseOwnerByPeerKey] == true,
     );
   }
 
@@ -93,6 +104,27 @@ class TorrentEngineCapability {
   /// host 允许远程任务落盘的根目录（host 视角路径）。保存目录与移动目标必须在
   /// 其中之一下面；client 配路径映射时据此提示「对端那一侧的根」。
   final List<String> allowedRoots;
+
+  /// host 的远程任务租约按已配对设备的稳定身份（peerId）认主，且对点名的种子如实区分
+  /// 「引擎里没有」与「有、但不归你」：列表应答带 [kTorrentListHeldElsewhereKey]，逐种子
+  /// 路由的 404 分 [kUnknownRemoteTorrentError] / [kRemoteTorrentHeldElsewhereError]。
+  ///
+  /// 只有宣告了它的 host，「点名查询时列表里没有、也不在 heldElsewhere 里」才是「引擎里
+  /// 确实没有这颗」的确证（[TorrentPresence.absent]）。旧 host 只露出它认得的租约（重新
+  /// 配对后旧口令的租约一颗都不列，BUG-5589），它的「没有」什么也证明不了。与
+  /// [capabilities] 无关：这是 host 路由层的协议事实，不随后端引擎变，未知时也不乐观。
+  final bool leaseOwnerByPeer;
+
+  /// 由 host 路由层（`HostTorrentEngineInterconnectModule`）盖上
+  /// [leaseOwnerByPeer]：只有实现了那套应答的路由才宣告它。
+  TorrentEngineCapability declaringLeaseOwnerByPeer() =>
+      TorrentEngineCapability(
+        supported: supported,
+        backend: backend,
+        capabilities: capabilities,
+        allowedRoots: allowedRoots,
+        leaseOwnerByPeer: true,
+      );
 
   /// client 侧采用的能力：未知按全齐。
   TorrentBackendCapabilities get effectiveCapabilities =>
@@ -111,8 +143,13 @@ class TorrentEngineCapability {
     'pauseControlAvailable': capabilities?.has(TorrentEngineFeature.pause),
     'detailAvailable': capabilities?.has(TorrentEngineFeature.detail),
     'allowedRoots': allowedRoots,
+    // 只增不改：不宣告的 host 不出这个键（旧 host 本来就没有）。
+    if (leaseOwnerByPeer) _kLeaseOwnerByPeerKey: true,
   };
 }
+
+/// [TorrentEngineCapability.leaseOwnerByPeer] 的 wire 键。
+const String _kLeaseOwnerByPeerKey = 'leaseOwnerByPeer';
 
 bool? _optionalBool(Object? v) => v is bool ? v : null;
 

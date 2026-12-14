@@ -34,6 +34,8 @@ void resetRemoteTorrentEngineCapabilityCache() => _capabilityCache.clear();
 
 /// 对端明确答「这颗种子不是你的远程任务」（404 + [kUnknownRemoteTorrentError]）：连上了、
 /// 对这台设备来说后端里没有这颗。与「此刻答不上来」（[TorrentBackendUnreachable]）是两回事。
+/// 「有、但不归你」（[kRemoteTorrentHeldElsewhereError]）不在此列：这台设备动不了它、也
+/// 不能当它没有，按答不上来处理。
 final class _UnknownRemoteTorrent implements Exception {
   const _UnknownRemoteTorrent();
 }
@@ -346,6 +348,39 @@ class RemoteFushiTorrentBackend implements TorrentBackend {
       ))
         if (torrentHashSelected(hashes, s.hash)) s,
     ];
+  }
+
+  /// 点名问对端这一颗：`torrents` 里有 → [TorrentPresence.present]；`heldElsewhere` 里有
+  /// （引擎里有、但属于别的已配对设备 / host 自己）→ [TorrentPresence.heldElsewhere]；
+  /// 两处都没有时，只有 host 宣告了 [TorrentEngineCapability.leaseOwnerByPeer] 才是确证
+  /// 不在（[TorrentPresence.absent]），否则 [TorrentPresence.unconfirmed]——旧 host 只露出
+  /// 它认得的租约，重新配对后旧口令的租约它一颗都不列，可引擎还在做种（BUG-5589）。
+  ///
+  /// 宣告与否这一刻现问（[refreshCapability]），不用缓存里的旧值、也不按「未知 = 全齐」
+  /// 乐观：host 换版本后旧缓存会把「没有」误当确证。问不到能力也答 unconfirmed。列表本身
+  /// 答不上来按契约抛 [TorrentBackendUnreachable]。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) async {
+    final String id = torrentId.trim().toLowerCase();
+    final Map<String, dynamic> r = await _callOrThrow(
+      'GET',
+      '/torrents',
+      query: <String, String>{'hashes': id},
+    );
+    for (final TorrentSnapshot s in decodeTorrentWireList<TorrentSnapshot>(
+      r['torrents'],
+      torrentSnapshotFromWire,
+    )) {
+      if (s.hash.toLowerCase() == id) return TorrentPresence.present;
+    }
+    final Object? held = r[kTorrentListHeldElsewhereKey];
+    if (held is List && held.any((Object? h) => '$h'.toLowerCase() == id)) {
+      return TorrentPresence.heldElsewhere;
+    }
+    final TorrentEngineCapability? cap = await refreshCapability();
+    return cap != null && cap.leaseOwnerByPeer
+        ? TorrentPresence.absent
+        : TorrentPresence.unconfirmed;
   }
 
   /// 对端答「这颗种子不是你的远程任务」→ 空列表（连上了，对本机来说后端里没有这颗）；

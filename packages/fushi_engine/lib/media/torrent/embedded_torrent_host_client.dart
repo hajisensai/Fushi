@@ -507,6 +507,11 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
         (int v) => _listFiles(v, torrentId),
       );
 
+  /// 列的就是引擎本身：列表里没有即确证不在。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) =>
+      torrentPresenceFromList(this, torrentId);
+
   @override
   Future<bool> removeTorrent(String torrentId, {bool deleteFiles = false}) =>
       _onView<bool>(

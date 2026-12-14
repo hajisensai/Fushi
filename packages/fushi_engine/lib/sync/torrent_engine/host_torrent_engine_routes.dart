@@ -5,7 +5,10 @@
 /// ```
 /// GET    /api/torrent-engine/probe                     {version}
 /// POST   /api/torrent-engine/categories                {category} → {ok}
-/// GET    /api/torrent-engine/torrents[?category=]      {torrents: [...]}（只含远程租约）
+/// GET    /api/torrent-engine/torrents[?category=][&hashes=h1|h2]
+///                                                      {torrents: [...]（只含这台设备的租约）,
+///                                                       heldElsewhere: [h...]（点名了 hashes
+///                                                       时：引擎里有、但不归这台设备的）}
 /// POST   /api/torrent-engine/torrents                  {magnet | torrent(base64)+fileName,
 ///                                                       category, savePath?, sequential?,
 ///                                                       firstLastPiecePrio?, paused?}
@@ -23,8 +26,15 @@
 ///
 /// 与 [TorrentBackend] 同一契约：后端层面的失败回 200 + `ok:false` / `null`，
 /// 由 client 原样映射回 false / null；只有请求本身不合法（400）、种子不是这台设备的
-/// 远程任务（404 + `error: unknown_remote_torrent`，[kUnknownRemoteTorrentError]）、host
-/// 没有可用引擎 / 后端此刻答不上来（503）才用状态码。
+/// 远程任务（404：引擎里没有这颗是 `error: unknown_remote_torrent`
+/// [kUnknownRemoteTorrentError]，有、但属于别的设备或 host 自己是
+/// `error: remote_torrent_held_elsewhere` [kRemoteTorrentHeldElsewhereError]）、host 没有
+/// 可用引擎 / 后端此刻答不上来（503）才用状态码。
+///
+/// 「引擎里没有」与「有、但不归你」分开答，是 client 能把「没有」当确证的前提
+/// （[TorrentEngineCapability.leaseOwnerByPeer]，由 [HostTorrentEngineInterconnectModule]
+/// 宣告）：client 据此绕过引擎直接在磁盘上搬文件，搬的若是别人还在做种的文件，引擎续传 /
+/// 校验会把它们重新下回原处。
 library;
 
 import 'dart:convert';
@@ -56,12 +66,24 @@ shelf.Response _unavailable() => _json(const <String, Object?>{
   'error': 'no torrent engine is available on this host',
 }, status: 503);
 
-/// 「这颗种子不是这台设备的远程任务」（没有租约 / 租约属于别的设备 / 是 host 自己的
-/// 种子，三者对远程不可区分）的回包：404 + 这个错误码。client 只凭这个码把它读成
-/// 「后端里没有这颗」；别的 404（host 没借出引擎、路由不存在）不是这个意思。
-shelf.Response _unknownRemoteTorrent() => _json(const <String, Object?>{
-  'error': kUnknownRemoteTorrentError,
-}, status: 404);
+/// 「这颗种子不是这台设备的远程任务」的回包（404）。按引擎里有没有这颗分两个码：
+/// - 没有 → [kUnknownRemoteTorrentError]：client 只凭这个码把它读成「后端里没有这颗」；
+/// - 有（租约属于别的已配对设备 / 是 host 自己的种子）→ [kRemoteTorrentHeldElsewhereError]。
+/// 别的 404（host 没借出引擎、路由不存在）两者都不是。
+Future<shelf.Response> _notCallersTorrent(
+  HostTorrentEngine engine,
+  String hash,
+) async {
+  final bool? inEngine = await engine.withBackend<bool>(
+    (TorrentBackend b) async => await findTorrentByHash(b, hash) != null,
+  );
+  if (inEngine == null) return _unavailable();
+  return _json(<String, Object?>{
+    'error': inEngine
+        ? kRemoteTorrentHeldElsewhereError
+        : kUnknownRemoteTorrentError,
+  }, status: 404);
+}
 
 /// host 还没就绪（[HostTorrentEngine.leases] 交 null）：handler 统一回 503。
 class _HostNotReady implements Exception {
@@ -164,11 +186,12 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
           engine,
           peerIdsByCredentialFingerprint,
         );
-        // 租约归属是远程可见性的唯一判据：host 自己的种子、别的已配对设备交来
-        // 的种子，对这台设备都「不存在」（同一个回包，不泄露是否有人在下）。无主
-        // 租约（v1 文件里旧凭据的）由点名它的这台设备认领。
+        // 租约归属是远程可操作性的唯一判据：host 自己的种子、别的已配对设备交来
+        // 的种子，这台设备都动不了；但「引擎里有」要如实说（[_notCallersTorrent]），
+        // client 才不会把它当成已不在引擎里、绕过引擎去动它的文件。无主租约（v1
+        // 文件里旧凭据的）由点名它的这台设备认领。
         if (!await leases.ownedByOrClaim(hash, owner)) {
-          return _unknownRemoteTorrent();
+          return await _notCallersTorrent(engine, hash);
         }
         return await _onTorrent(
           engine,
@@ -212,29 +235,50 @@ Future<shelf.Response> _list(
   final String? rawHashes = request.url.queryParameters['hashes'];
   // 只向后端要这台设备租着的（对端点名了 `hashes` 就只要点名里它租着的，点名到
   // 无主租约即认领）：后端在自己那一侧过滤，不把 host 的全量种子搬过来再挑。
+  // 点名了却不归这台设备的（别的设备的租约 / host 自己的种子 / 引擎里根本没有）一并
+  // 问后端：引擎里有的进 `heldElsewhere`，让 client 分清「没有」与「有、但不归你」。
+  final bool named = rawHashes != null && rawHashes.isNotEmpty;
   final Set<String> wanted;
-  if (rawHashes == null || rawHashes.isEmpty) {
+  final Set<String> others = <String>{};
+  if (!named) {
     wanted = await leases.hashesOwnedBy(owner);
   } else {
     wanted = <String>{};
     for (final String raw in rawHashes.split('|')) {
       final String h = raw.trim().toLowerCase();
-      if (await leases.ownedByOrClaim(h, owner)) wanted.add(h);
+      if (h.isEmpty) continue;
+      if (await leases.ownedByOrClaim(h, owner)) {
+        wanted.add(h);
+      } else {
+        others.add(h);
+      }
     }
   }
-  final List<TorrentSnapshot>? all = await engine
-      .withBackend<List<TorrentSnapshot>>(
-        (TorrentBackend b) => b.listTorrents(
-          category: category == null || category.isEmpty ? null : category,
-          hashes: wanted,
+  final ({List<TorrentSnapshot> mine, List<TorrentSnapshot> held})?
+  found = await engine
+      .withBackend<({List<TorrentSnapshot> mine, List<TorrentSnapshot> held})>(
+        (TorrentBackend b) async => (
+          mine: await b.listTorrents(
+            category: category == null || category.isEmpty ? null : category,
+            hashes: wanted,
+          ),
+          // 「有没有」不看分类：别人的那颗在哪个分类下都是有。
+          held: others.isEmpty
+              ? const <TorrentSnapshot>[]
+              : await b.listTorrents(hashes: others),
         ),
       );
-  if (all == null) return _unavailable();
+  if (found == null) return _unavailable();
   return _json(<String, Object?>{
     'torrents': <Map<String, Object?>>[
-      for (final TorrentSnapshot s in all)
+      for (final TorrentSnapshot s in found.mine)
         if (wanted.contains(s.hash.toLowerCase())) torrentSnapshotToWire(s),
     ],
+    if (named)
+      kTorrentListHeldElsewhereKey: <String>[
+        for (final TorrentSnapshot s in found.held)
+          if (others.contains(s.hash.toLowerCase())) s.hash.toLowerCase(),
+      ]..sort(),
   });
 }
 
@@ -522,7 +566,11 @@ class HostTorrentEngineInterconnectModule extends InterconnectHostModule {
   ];
 
   /// 能力值；null = 本 host 此刻不提供（键不出现）。
-  Future<Object?> capability() async => (await engine?.capability())?.toJson();
+  ///
+  /// [TorrentEngineCapability.leaseOwnerByPeer] 在这里盖：租约按 peerId 认主、点名查询
+  /// 分清「没有」与「有、但不归你」的是本模块的路由，不是引擎。
+  Future<Object?> capability() async =>
+      (await engine?.capability())?.declaringLeaseOwnerByPeer().toJson();
 
   @override
   List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[

@@ -47,13 +47,15 @@ const String _peerToken = 'peer-token-1';
 /// progress-only 记录，外部 PR #4666）。
 /// `torrentEngine.features`：测试桩只给 supported、不给能力，能力单层化后「未知」
 /// 按全套宣告（真实 host 引擎未起时本来就宣告全套 + 两个 null 位，wire 不变）。
+/// `torrentEngine.leaseOwnerByPeer`：租约按 peerId 认主、点名查询分清「没有」与「有、但不归
+/// 你」（BUG-5589 / PR #5266），由 BT 引擎模块的路由层宣告，只增不改。
 const String _kLegacyCapabilitiesJson =
     '{"srsChangesV1":true,"mangaOcr":{"supported":false,"modelsReady":fal'
     'se},"jobs":{"kinds":[]},"downloads":{"supported":true,"backend":"emb'
     'edded","kinds":["video"],"deleteFilesParam":true},"torrentEngine":{"'
     'supported":true,"backend":"embedded","features":["bulkPriority","det'
     'ail","metainfo","pause","pausedMetainfo","removal","trackers"],"pauseControlAvai'
-    'lable":null,"detailAvailable":null,"allowedRoots":[]},"subscriptions'
+    'lable":null,"detailAvailable":null,"allowedRoots":[],"leaseOwnerByPeer":true},"subscriptions'
     '":{"supported":true,"providers":["nyaa"]},"assistant":{"available":t'
     'rue},"lookup":{"dictionary":false,"history":false},"mining":false,"g'
     'ameStream":false,"hostUpdate":false,"webdav":{"treeListingLevels":2}'
