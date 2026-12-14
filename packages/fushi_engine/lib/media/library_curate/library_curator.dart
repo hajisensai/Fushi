@@ -570,10 +570,11 @@ class LibraryCurator {
       run.finishedAt = _clock().millisecondsSinceEpoch;
       run.status = _overall(run);
       // 带着停用跑的一趟不改停用。开着 AI 跑的一趟给出新结论：撞墙了就记上 / 续上
-      // （之后的自动路径不再反复撞同一堵墙，到期再试）；整趟跑完没撞墙就清掉，搁下
-      // 的单元一并重新开放。没跑完整趟的（单条重试、被取消）没看过搁下的那批，
-      // 不能替它们清：AI 确实答了就只把停用标成到期，交下一趟自动跑接手。一个 AI
-      // 都没指派的一趟什么都没试，不算数。
+      // （之后的自动路径不再反复撞同一堵墙，到期再试）；整趟跑完没撞墙就清掉。
+      // 搁下的单元（aiWaiting）不在这里清：这一趟受单趟上限没轮到的还留在名单里，
+      // 由下一趟（`autoResume`）接着做。没跑完整趟的（单条重试、被取消）不留
+      // `autoResume`，停用清掉后就没有东西再开自动门：AI 确实答了就只把停用标成
+      // 到期，交下一趟自动跑接手。一个 AI 都没指派的一趟什么都没试，不算数。
       if (!blocked) {
         if (run.aiStopped case final String code) {
           state.blockAi(code, config: config, nowMs: run.finishedAt!);
@@ -1219,6 +1220,11 @@ class LibraryCurator {
     }
     final bool auto = ctx.run.trigger == LibraryCurateTrigger.auto;
     final Set<String> progress = ctx.progressOf(stage);
+    // 待确认列表是全量的：不在里面的作品（删了 / 已认领）不再欠着。
+    ctx.pruneHeld(stage, <String>{
+      for (final Map<String, Object?> w in _list(listed.data, 'works'))
+        '${w['id']}',
+    });
     final List<Map<String, Object?>> works = <Map<String, Object?>>[
       for (final Map<String, Object?> w in _list(listed.data, 'works'))
         if (!ctx.state.suppressed.contains('scrape:${w['id']}') &&
@@ -1690,7 +1696,8 @@ class LibraryCurator {
   /// [load]（按水位取的单元）再并上水位之前、上次没做成的单元
   /// （[LibraryCurateState.heldKeys]：退避中的、搁下等 AI 的）：阶段做完后水位越过了
   /// 它们，只按水位取就再也看不到。自动路径只并退避到期 / AI 已恢复的，手动并全部。
-  /// 没有这类单元时不多读一次。
+  /// 没有这类单元时不多读一次。全库那一次读顺手把已经不在库里的单元从名单里剪掉
+  /// （[LibraryCurateState.pruneHeld]）——名单不靠收尾整批清，陈旧键在这里收。
   Future<List<T>> _withDeferred<T>(
     _RunContext ctx,
     LibraryCurateStage stage, {
@@ -1707,10 +1714,12 @@ class LibraryCurator {
           k.substring(prefix.length),
     };
     if (retry.isEmpty) return fresh;
+    final List<T> all = await load(null);
+    ctx.pruneHeld(stage, <String>{for (final T u in all) keyOf(u)});
     final Set<String> have = <String>{for (final T u in fresh) keyOf(u)};
     return <T>[
       ...fresh,
-      for (final T u in await load(null))
+      for (final T u in all)
         if (retry.contains(keyOf(u)) && !have.contains(keyOf(u))) u,
     ];
   }
@@ -2720,10 +2729,16 @@ class _RunContext {
     if (target == null) state.defer(key, nowMs);
   }
 
-  /// [key] 做成了 / 留进待确认：清掉退避。
+  /// [key] 做成了 / 留进待确认：从欠账名单里移除（退避与搁下等 AI 的都清）。
   void settle(String key) {
     state.deferred.remove(key);
     state.aiWaiting.remove(key);
+  }
+
+  /// [stage] 此刻全部还要做的单元是 [live]：名单里不在其中的陈旧键移除
+  /// （[LibraryCurateState.pruneHeld]）。单条重试只看一个单元，不动名单。
+  void pruneHeld(LibraryCurateStage stage, Set<String> live) {
+    if (target == null) state.pruneHeld('${stage.wire}:', live);
   }
 
   /// 本趟有没有因为单趟条目上限（[LibraryCurateLimits]）少做了什么。

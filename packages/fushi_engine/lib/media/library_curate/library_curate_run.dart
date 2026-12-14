@@ -360,7 +360,14 @@ const int kLibraryCurateRunHistoryLimit = 30;
 ///
 /// [aiWaiting]：停用期间「规则认不了、要问 AI」而被搁下的单元（键与 [deferred]
 /// 同形）。停用生效时自动路径不重看它们（不为问不了的单元反复搜资料源）；它们不是
-/// 单元自己的失败，所以不进 [deferred]、不吃单元退避——停用一解除就全部重新开放。
+/// 单元自己的失败，所以不进 [deferred]、不吃单元退避——停用一解除（[aiBlock] 不再
+/// 生效）就全部重新开放。
+///
+/// [deferred] 与 [aiWaiting] 合起来是「还欠着没做的单元」名单（[heldKeys]）：阶段的
+/// 水位可能已经越过它们，只有这份名单还记得。所以键**只按单元逐个移除**——做成 /
+/// 留进待确认（`settle`）、或单元已经不在库里（[pruneHeld]）；解除停用、重新打开
+/// 自动开关都不整批清：自动路径有单趟条目 / 请求上限，开着 AI 的一趟没轮到的单元
+/// 要留给下一趟接着做，整批清掉它们就再也不会被自动路径看到。
 ///
 /// [autoStamp] / [autoResume]：上一趟自动跑开始时的库变化戳（[LibraryCurateFacts.
 /// changeStamp] + AI 指派），以及那一趟是否留了「下一趟接着做」的活（单趟请求 /
@@ -435,10 +442,22 @@ class LibraryCurateState {
     );
   }
 
-  /// AI 重新可用（一趟开着 AI 跑完没撞墙）：清掉停用，搁下的单元重新开放。
+  /// AI 重新可用（一趟开着 AI 跑完没撞墙）：清掉停用。搁下的单元（[aiWaiting]）
+  /// 随之重新开放，但键留着——那一趟受单趟上限没轮到的，由下一趟自动跑接着做，
+  /// 各自做完时才移除。
   void unblockAi() {
     aiBlock = null;
-    aiWaiting.clear();
+  }
+
+  /// [prefix]（`<阶段>:`）下、单元键不在 [live]（该阶段此刻全部还要做的单元）里的
+  /// 欠账移除：单元删了 / 已经不缺资料，名单里的键不会再被 `settle` 清到。
+  void pruneHeld(String prefix, Set<String> live) {
+    bool stale(String key) =>
+        key.startsWith(prefix) && !live.contains(key.substring(prefix.length));
+    deferred.removeWhere(
+      (String key, LibraryCurateDeferral deferral) => stale(key),
+    );
+    aiWaiting.removeWhere(stale);
   }
 
   /// 上次没做成、还等着再看的单元键：退避中的（[deferred]）与搁下等 AI 的
@@ -450,8 +469,10 @@ class LibraryCurateState {
       (deferred[key]?.untilMs ?? 0) > nowMs;
 
   /// 记下 [key] 这一次没做成：连续失败次数 +1，退避 = [kLibraryCurateDeferBase] ×
-  /// 2^(次数-1)，封顶 [kLibraryCurateDeferMax]。
+  /// 2^(次数-1)，封顶 [kLibraryCurateDeferMax]。这是单元自己的失败：原先搁下等 AI
+  /// 的（[aiWaiting]）转由退避管。
   void defer(String key, int nowMs) {
+    aiWaiting.remove(key);
     final int failures = (deferred[key]?.failures ?? 0) + 1;
     final int doublings = (failures - 1).clamp(0, 20);
     final int backoff =
@@ -465,11 +486,15 @@ class LibraryCurateState {
     );
   }
 
-  /// 用户明确要自动路径继续（重新打开自动开关）：解除 AI 停用、清掉退避，下一次
-  /// 触发照常跑一趟。
+  /// 用户明确要自动路径继续（重新打开自动开关）：解除 AI 停用、退避全部立即到期
+  /// （连续失败次数归零），下一次触发照常跑一趟。键不丢：水位之前的单元还得靠
+  /// [heldKeys] 捞回来。
   void resume() {
     unblockAi();
-    deferred.clear();
+    deferred.updateAll(
+      (String key, LibraryCurateDeferral previous) =>
+          const LibraryCurateDeferral(failures: 0, untilMs: 0),
+    );
     autoStamp = null;
   }
 
