@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "Episode ini",
   "video_subtitle_scope_locked_downloading": "Tunggu unduhan subtitle selesai sebelum beralih",
   "video_subtitle_search_open": "Cari subtitle daring",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "Sinkronisasi subtitle sekunder: ikuti primer",
   "video_subtitle_secondary_delay_osd": "Sinkronisasi subtitle sekunder: $ms md",
   "video_subtitle_source_label": "Sumber",

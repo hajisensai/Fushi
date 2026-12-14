@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "Эта серия",
   "video_subtitle_scope_locked_downloading": "Дождитесь окончания загрузки субтитров, прежде чем переключаться",
   "video_subtitle_search_open": "Искать субтитры онлайн",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "Синхронизация вторичных субтитров: следовать за основными",
   "video_subtitle_secondary_delay_osd": "Синхронизация вторичных субтитров: $ms мс",
   "video_subtitle_source_label": "Источник",

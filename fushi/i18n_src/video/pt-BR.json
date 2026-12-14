@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "Este episódio",
   "video_subtitle_scope_locked_downloading": "Aguarde o término do download da legenda antes de trocar",
   "video_subtitle_search_open": "Buscar legendas online",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "Sincronização de legenda secundária: seguir primário",
   "video_subtitle_secondary_delay_osd": "Sincronização de legenda secundária: $ms ms",
   "video_subtitle_source_label": "Fonte",

@@ -377,12 +377,16 @@ class SubdlClient implements VideoSubtitleProvider {
             <String, String>{...query, 'languages': preferred.join(',')},
           query,
         ];
-        // 首选语言与全部语言两次请求互不依赖，并行发：一档的等待约减半，额度不变。
+        // 首选语言与全部语言两次请求互不依赖，并行发：一档的等待约减半，额度相对改动前（每档 1 次）翻倍。
         final List<_SubdlSearchOutcome> outcomes = await Future.wait(
           attempts.map(_searchOutcome),
         );
         final List<VideoSubtitleCandidate> candidates =
             <VideoSubtitleCandidate>[];
+        // 本档内失败的那几次：同档另一次拿到了结果时也要随结果带出去，否则「首选
+        // 语言那次没问到」会被当成「没有该语言」。
+        final List<ExternalProviderFailure> sameTierFailures =
+            <ExternalProviderFailure>[];
         final Set<String> seen = <String>{};
         for (final _SubdlSearchOutcome outcome in outcomes) {
           final ExternalProviderFailure? failure = outcome.failure;
@@ -396,6 +400,7 @@ class SubdlClient implements VideoSubtitleProvider {
               );
             }
             tierFailure ??= failure;
+            sameTierFailures.add(failure);
             continue;
           }
           final SubdlSearchPage page = outcome.page!;
@@ -419,8 +424,12 @@ class SubdlClient implements VideoSubtitleProvider {
           }
         }
         if (candidates.isNotEmpty) {
-          return ProviderBatchResult<VideoSubtitleCandidate>.success(
-            candidates,
+          // 部分成功：结果与本档失败并存（[ProviderBatchResult] 本就支持），面板
+          // 据此说「没查全」，而不是把缺的那一半说成「没有」。
+          return ProviderBatchResult<VideoSubtitleCandidate>(
+            items: candidates,
+            failures: sameTierFailures,
+            successfulProviderCount: 1,
           );
         }
       }

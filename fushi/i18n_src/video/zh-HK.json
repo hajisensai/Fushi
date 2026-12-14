@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "本集",
   "video_subtitle_scope_locked_downloading": "字幕下載完成後才能切換",
   "video_subtitle_search_open": "線上搜尋字幕",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "副字幕同步：跟隨主字幕",
   "video_subtitle_secondary_delay_osd": "副字幕同步：$ms ms",
   "video_subtitle_source_label": "來源",

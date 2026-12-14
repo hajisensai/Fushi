@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "Diese Folge",
   "video_subtitle_scope_locked_downloading": "Warte, bis der Untertitel-Download abgeschlossen ist, bevor du wechselst",
   "video_subtitle_search_open": "Untertitel online suchen",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "Sekundäre Untertitelsynchronisation: folgt primärem",
   "video_subtitle_secondary_delay_osd": "Sekundäre Untertitelsynchronisation: $ms ms",
   "video_subtitle_source_label": "Quelle",

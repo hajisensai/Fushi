@@ -648,6 +648,10 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
   /// [missingPreferredSubtitleLanguage]。
   String? _missingLanguage;
 
+  /// 本次检索有结果、但某个来源的一次请求失败：结果可能没查全。与
+  /// [_missingLanguage] 互斥——没问到不能说成没有。
+  bool _partialFailure = false;
+
   @override
   void initState() {
     super.initState();
@@ -780,6 +784,7 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
       _searched = false;
       _error = null;
       _missingLanguage = null;
+      _partialFailure = false;
       _candidates = const <JimakuCandidate>[];
       // 勾选跟着结果走（BUG-4802）：上一轮的候选已经不在列表里，留着会让批量栏
       // 继续显示「已选 N」、点下载下的是看不见的文件。
@@ -925,6 +930,7 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
       _searching = true;
       _error = null;
       _missingLanguage = null;
+      _partialFailure = false;
       _candidates = const <JimakuCandidate>[];
       _selectedCandidates.clear();
       // 这一次是用户**自己点的**：后续同番名重搜直接在该系列内重列，零结果也不偷偷
@@ -945,6 +951,15 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
     }
   }
 
+  /// 用户想要的字幕语言（检索排序提示 + 缺失提示用）：当前选中 → 该系列记忆 →
+  /// 设置里的默认内容语言，与合集面板同走 [resolveSubtitleDownloadLanguage] 这一个
+  /// 解析入口。都没有 → null（不表态）。
+  String? _wantedLanguage() => resolveSubtitleDownloadLanguage(
+    explicitSubtitlePreference:
+        _selectedLanguage ?? widget.initialPreferredLanguage,
+    globalDefaultContentLanguage: widget.globalDefaultContentLanguage,
+  );
+
   /// 用给定 [anilistId]（null 时回退文本 [queryFallback]）向**统一字幕来源**
   /// （[VideoSubtitleRegistry]：Jimaku + OpenSubtitles）搜候选 → **排序**
   /// （[sortJimakuCandidates]，消除「集数乱序」）→ 落状态。
@@ -959,15 +974,6 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
   ///
   /// [generation] 是发起这次检索的那一轮（[_searchGeneration]）：每个 await 之后都
   /// 校验，已被新一轮顶掉就不再写状态。
-  /// 用户想要的字幕语言（检索排序提示 + 缺失提示用）：当前选中 → 该系列记忆 /
-  /// 设置默认 → 设置里的默认内容语言。都没有 → null（不表态）。
-  String? _wantedLanguage() =>
-      _selectedLanguage ??
-      widget.initialPreferredLanguage ??
-      resolveSubtitleDownloadLanguage(
-        globalDefaultContentLanguage: widget.globalDefaultContentLanguage,
-      );
-
   Future<void> _fetchCandidates({
     required int generation,
     required int? anilistId,
@@ -1061,10 +1067,10 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
         _searchedWithEpisode = episode != null;
         _selectedSeriesId = effectiveAnilistId;
         _probedGroupLanguages = <String, SubtitleContentLanguage>{};
-        _missingLanguage = missingPreferredSubtitleLanguage(
-          wantedLanguage,
-          sorted,
-        );
+        _partialFailure = sorted.isNotEmpty && result.failures.isNotEmpty;
+        _missingLanguage = _partialFailure
+            ? null
+            : missingPreferredSubtitleLanguage(wantedLanguage, sorted);
         if (failure != null) {
           _error = describeSubtitleFailure(
             t.video_jimaku_search_failed,
@@ -1687,6 +1693,22 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
         onRetry: null,
       );
     }
+    if (_seriesLookupFailed && !_searching) {
+      return _noticeBanner(
+        theme,
+        severity: FushiNoticeSeverity.warning,
+        message: jimakuSeriesLookupNotice(_seriesLookupKind),
+        onRetry: _search,
+      );
+    }
+    if (_partialFailure && !_searching) {
+      return _noticeBanner(
+        theme,
+        severity: FushiNoticeSeverity.warning,
+        message: t.video_subtitle_search_partial_failed,
+        onRetry: _search,
+      );
+    }
     final String? missing = _missingLanguage;
     if (missing != null && !_searching) {
       return _noticeBanner(
@@ -1696,14 +1718,6 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
           language: jimakuLanguageLabel(missing),
         ),
         onRetry: null,
-      );
-    }
-    if (_seriesLookupFailed && !_searching) {
-      return _noticeBanner(
-        theme,
-        severity: FushiNoticeSeverity.warning,
-        message: jimakuSeriesLookupNotice(_seriesLookupKind),
-        onRetry: _search,
       );
     }
     return null;

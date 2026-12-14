@@ -446,6 +446,32 @@ void main() {
       },
     );
 
+    test(
+      'preferred-language request failing while all-language succeeds is reported, not swallowed',
+      () async {
+        final SubdlClient client = SubdlClient(
+          apiKey: 'k',
+          client: MockClient((http.Request request) async {
+            if (request.url.queryParameters['languages'] == 'JA') {
+              return http.Response('{}', 500);
+            }
+            return http.Response(_searchBody, 200);
+          }),
+        );
+        final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+            .search(
+              VideoSubtitleSearchRequest(
+                media: _media(imdbId: 'tt0944947'),
+                episode: 1,
+                preferredLanguages: const <String>['ja'],
+              ),
+            );
+        expect(result.items, isNotEmpty);
+        expect(result.failures, hasLength(1));
+        expect(result.isPartial, isTrue);
+      },
+    );
+
     test('a transient network failure is retried once in place', () async {
       int calls = 0;
       final SubdlClient client = SubdlClient(

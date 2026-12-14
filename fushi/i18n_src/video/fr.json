@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "Cet épisode",
   "video_subtitle_scope_locked_downloading": "Attendez la fin du téléchargement du sous-titre avant de changer",
   "video_subtitle_search_open": "Rechercher des sous-titres en ligne",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "Sync sous-titre secondaire : suit le principal",
   "video_subtitle_secondary_delay_osd": "Sync sous-titre secondaire : $ms ms",
   "video_subtitle_source_label": "Source",

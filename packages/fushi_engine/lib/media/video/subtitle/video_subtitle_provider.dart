@@ -79,6 +79,10 @@ class VideoSubtitleSearchRequest {
   /// 返回时，单页有上限的来源（SubDL 每页 30 条混全部语言）据此另查一轮该语言并
   /// 并进结果，免得想要的语言被挤出第一页、面板的语言筛选里根本没有它。
   /// [languages] 非空时它已是硬过滤，本字段无意义。
+  ///
+  /// 各来源的处置（BUG-6057 盘点）：SubDL、OpenSubtitles 单页混全部语言、有页大小
+  /// 上限，消费本字段补查；Jimaku 按作品条目列出整套文件、没有分页截断，无需消费。
+  /// 补查失败必须随结果以 failures 并存返回（部分成功），不得吞掉。
   final List<String> preferredLanguages;
   final int? season;
   final int? episode;

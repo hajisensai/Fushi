@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "هذه الحلقة",
   "video_subtitle_scope_locked_downloading": "انتظر حتى ينتهي تنزيل الترجمة قبل التبديل",
   "video_subtitle_search_open": "البحث عن ترجمات عبر الإنترنت",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "مزامنة الترجمة الثانوية: تتبع الأساسية",
   "video_subtitle_secondary_delay_osd": "مزامنة الترجمة الثانوية: $ms مللي ثانية",
   "video_subtitle_source_label": "المصدر",

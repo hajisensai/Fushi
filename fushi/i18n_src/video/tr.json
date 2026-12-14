@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "Bu bölüm",
   "video_subtitle_scope_locked_downloading": "Geçiş yapmadan önce altyazı indirmesinin bitmesini bekleyin",
   "video_subtitle_search_open": "Çevrimiçi altyazı ara",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "İkincil altyazı senkronizasyonu: birincili takip ediyor",
   "video_subtitle_secondary_delay_osd": "İkincil altyazı senkronizasyonu: $ms ms",
   "video_subtitle_source_label": "Kaynak",

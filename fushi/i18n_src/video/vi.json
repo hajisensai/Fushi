@@ -1592,6 +1592,7 @@
   "video_subtitle_scope_episode": "Tập này",
   "video_subtitle_scope_locked_downloading": "Hãy chờ tải phụ đề xong rồi mới chuyển",
   "video_subtitle_search_open": "Tìm phụ đề trực tuyến",
+  "video_subtitle_search_partial_failed": "Some subtitle lookups failed; results may be incomplete",
   "video_subtitle_secondary_delay_follow_osd": "Đồng bộ phụ đề phụ: theo phụ đề chính",
   "video_subtitle_secondary_delay_osd": "Đồng bộ phụ đề phụ: $ms ms",
   "video_subtitle_source_label": "Nguồn",
