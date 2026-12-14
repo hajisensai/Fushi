@@ -393,20 +393,10 @@ Future<Object?> _listSettingItems(OpContext context, CtlCall call) async {
   };
 }
 
-final Expando<Map<String, Object?>> _itemReceipts =
-    Expando<Map<String, Object?>>();
-
 OpUndo settingItemCreationUndo(OpDescribeKit kit) => opCustomUndo(
   ownedFields: const <String>{'item'},
-  capture: (CtlCall call) async {
-    final Map<String, Object?> receipt = <String, Object?>{
-      'key': call.params['key'],
-    };
-    _itemReceipts[call] = receipt;
-    return <String, Object?>{'receipt': receipt};
-  },
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
-      before['receipt']! as Map<String, Object?>,
+      <String, Object?>{'key': call.params['key'], ...?call.undoReceipt?.data},
   describe: (Map<String, Object?> payload) =>
       '${payload['key']} #${payload['id']}',
   restore: ConditionalRestore((
@@ -474,7 +464,7 @@ Future<Object?> _addSettingItem(OpContext context, CtlCall call) async {
     throw CtlFailure.badRequest('「${target.entry.key}」不支持新增');
   }
   final Map<String, String> args = _cliArgs(call, target.list.fields);
-  final Map<String, Object?>? receipt = _itemReceipts[call];
+  final Map<String, Object?>? receipt = call.undoReceipt?.data;
   final SettingsListCreationUndo? custom = target.list.creationUndo;
   final Object? created;
   if (receipt == null) {
@@ -836,20 +826,13 @@ Future<Object?> _activateProfile(OpContext context, CtlCall call) async {
   return _profileResult(context, '已切换到', target.id);
 }
 
-/// 仅对启用 captureUndo 的单次调用挂载本机回执。快照在实际写操作的配置锁内填充，
+/// 快照在实际写操作的配置锁内填进这次调用的撤销回执（[CtlCall.undoReceipt]），
 /// 不进参数、HTTP 回包或模型可见结果。
-final Expando<Map<String, Object?>> _profileReceipts =
-    Expando<Map<String, Object?>>();
-
 OpUndo profileWriteUndo(OpContext context) => OpUndo(
-  capture: (CtlCall call) async {
-    final Map<String, Object?> receipt = <String, Object?>{};
-    _profileReceipts[call] = receipt;
-    return <String, Object?>{'receipt': receipt};
-  },
   record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Map<String, Object?> receipt =
-        before['receipt']! as Map<String, Object?>;
+    final Map<String, Object?> receipt = Map<String, Object?>.of(
+      call.undoReceipt!.data,
+    );
     return OpUndoRecord(payload: receipt, after: 'profile ${receipt['id']}');
   },
   ownedFields: const <String>{'profile', 'activeProfileId', 'settings'},
@@ -878,7 +861,7 @@ Future<Object?> _createProfile(OpContext context, CtlCall call) async {
   final ProfileViewModel viewModel = await _profileViewModel(context);
   final int id = await viewModel.writeNewProfile(
     name,
-    undo: _profileReceipts[call],
+    undo: call.undoReceipt?.data,
   );
   return _profileResult(context, '已新建并切换到', id);
 }
@@ -904,7 +887,7 @@ Future<Object?> _copyProfile(OpContext context, CtlCall call) async {
   final int id = await viewModel.writeNewProfile(
     name,
     copyFrom: source.id,
-    undo: _profileReceipts[call],
+    undo: call.undoReceipt?.data,
   );
   return _profileResult(context, '已复制为', id);
 }
@@ -957,11 +940,6 @@ String _requireAbsolutePath(CtlCall call) {
   return path;
 }
 
-final Expando<String> _exportDigests = Expando<String>();
-
-/// 只从这次写出的内容生成凭据，不重新读取可能已被用户替换的文件。
-String? settingsExportDigest(CtlCall call) => _exportDigests[call];
-
 /// 写出文件；目标已存在且没确认覆盖给 409。
 Future<Map<String, Object?>> _writeExport(
   CtlCall call,
@@ -979,7 +957,8 @@ Future<Map<String, Object?>> _writeExport(
   }
   final List<int> bytes = utf8.encode(content);
   await file.writeAsBytes(bytes);
-  _exportDigests[call] = sha256.convert(bytes).toString();
+  // 只从这次写出的内容生成凭据，不重新读取可能已被用户替换的文件。
+  call.undoReceipt?.data['digest'] = sha256.convert(bytes).toString();
   return <String, Object?>{'path': path, 'bytes': bytes.length};
 }
 
@@ -1025,7 +1004,7 @@ Future<Object?> _importProfile(OpContext context, CtlCall call) async {
           ? ProfileImportMode.createNew
           : ProfileImportMode.overwrite,
       targetProfileId: targetId,
-      undo: _profileReceipts[call],
+      undo: call.undoReceipt?.data,
     );
   } on ProfileImportException catch (e) {
     throw CtlFailure.badRequest('Profile 文件无效：${e.message}');

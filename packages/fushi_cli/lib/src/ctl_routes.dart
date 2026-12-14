@@ -82,6 +82,19 @@ enum CtlPathStyle {
   spanRaw,
 }
 
+/// 一次要记撤销凭据的调用随身带的回执（[CtlCall.undoReceipt]）。
+///
+/// 处理器在实际写入的那一刻才拿得到的凭据（导入前的旧内容、写出文件的摘要、写锁内抓到
+/// 的写版本……）写进 [data]；记账（[OpUndo.record]）从同一次调用的 [CtlCall.undoReceipt]
+/// 读。凭据不进回包——HTTP 调用方与模型都看不到。回执是调用的显式字段：由进程内调用器
+/// 在要撤销时创建（[OpInvoker.invoke] 的 `captureUndo`），整理调用（`prepare` /
+/// [OpArgs.parse]）必须原样带过去，丢了由路由入口当场报编程错误，不靠对象身份暗中关联。
+final class OpUndoReceipt {
+  /// 本次调用的撤销凭据。记账时由 [OpUndo.record] 整理成可持久化（可 JSON 编码）的
+  /// 载荷；记账前可以暂放写入方要用的进程内对象（如刮削的备份日志）。
+  final Map<String, Object?> data = <String, Object?>{};
+}
+
 /// 一次路由调用的输入：路径参数、query、JSON body，带几个取值助手。
 class CtlCall {
   const CtlCall({
@@ -92,7 +105,12 @@ class CtlCall {
     this.body = const <String, Object?>{},
     this.fromModel = false,
     this.ignoredParams,
+    this.undoReceipt,
   });
+
+  /// 调用方要这次写入的撤销凭据时给的回执（见 [OpUndoReceipt]）；null = 不记撤销
+  /// （HTTP 直连、撤销 / 组合的内部调用）。处理器据此决定要不要在写入时顺手抓凭据。
+  final OpUndoReceipt? undoReceipt;
 
   final String method;
   final String path;
@@ -466,6 +484,9 @@ class CtlRoute {
       throw StateError('$method $pattern 是原始路由，没有 JSON 处理器');
     }
     final CtlCall prepared = _prepare?.call(raw) ?? raw;
+    if (!identical(prepared.undoReceipt, raw.undoReceipt)) {
+      throw StateError('$method $pattern 的 prepare 丢了这次调用的撤销回执');
+    }
     // 直连面只求值 [availability]；[listingAvailability] 在这一面上不调（见它的文档）。
     if (face == CtlFace.direct) {
       final OpAvailability? now = _availability?.call();

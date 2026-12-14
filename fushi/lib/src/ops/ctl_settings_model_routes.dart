@@ -153,10 +153,6 @@ abstract final class CtlModelKind {
   static const List<String> all = <String>[asr, ocr, gptSovits, irodori];
 }
 
-/// 仅在记账时绑定到本次命令，模型和 HTTP 调用方拿不到本机写版本。
-final Expando<Map<String, Object?>> _modelReceipts =
-    Expando<Map<String, Object?>>();
-
 OpUndo settingsModelLinkUndo(OpDescribeKit kit) {
   GptSovitsLocalEngine engine() =>
       TtsServices.of(kit.context.appModel.prefsRepo).localGptSovits;
@@ -205,14 +201,10 @@ OpUndo _modelCommandUndo(
       : cancel
       ? const <String>{'download'}
       : const <String>{'download', 'installation'},
-  capture: (CtlCall call) async {
-    final Map<String, Object?> receipt = <String, Object?>{};
-    _modelReceipts[call] = receipt;
-    return <String, Object?>{'receipt': receipt};
-  },
+  // 本机写版本只进这次调用的撤销回执（[CtlCall.undoReceipt]），模型和 HTTP 调用方拿不到。
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
       <String, Object?>{
-        ...before['receipt']! as Map<String, Object?>,
+        ...call.undoReceipt!.data,
         'alreadyReady': result is Map && result['alreadyReady'] == true,
         if (server) 'running': result is Map && result['server'] == 'running',
         if (result is Map && result['installDir'] is String)
@@ -273,7 +265,7 @@ class _CtlModelState {
     Future<Object?> Function() run, {
     bool server = false,
   }) async {
-    final Map<String, Object?>? receipt = _modelReceipts[call];
+    final Map<String, Object?>? receipt = call.undoReceipt?.data;
     if (receipt == null) return run();
     final String kind = _requireKind(call.params['kind']!);
     final String ref = call.params['id']!;
@@ -485,7 +477,7 @@ class _CtlModelState {
         if (!engine.installer.isBusy) {
           throw const CtlFailure.conflict('本机 Irodori-TTS 没有进行中的安装');
         }
-        engine.installer.cancel();
+        await engine.installer.cancel();
         return _irodoriJson();
       default:
         _requireGptSovitsId(id);
@@ -493,7 +485,7 @@ class _CtlModelState {
         if (!engine.installer.isBusy) {
           throw const CtlFailure.conflict('本机 GPT-SoVITS 没有进行中的安装');
         }
-        engine.installer.cancel();
+        await engine.installer.cancel();
         return _gptSovitsJson();
     }
   }

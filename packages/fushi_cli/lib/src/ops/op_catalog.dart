@@ -170,6 +170,7 @@ class OpInvoker {
         args,
         caller: caller,
         grantedGates: grantedGates,
+        undoReceipt: undo == null ? null : OpUndoReceipt(),
       ),
       ready: _ready(),
       aroundHandler: undo == null ? null : withUndo,
@@ -192,6 +193,7 @@ class OpInvoker {
     Map<String, Object?> args, {
     OpCaller caller = OpCaller.user,
     Set<String> grantedGates = const <String>{},
+    OpUndoReceipt? undoReceipt,
   }) {
     final Map<String, OpParam> declared = <String, OpParam>{
       for (final OpParam p in op.params) p.name: p,
@@ -242,6 +244,7 @@ class OpInvoker {
         params: pathParams,
         body: body,
         fromModel: caller == OpCaller.model,
+        undoReceipt: undoReceipt,
       ),
     );
   }

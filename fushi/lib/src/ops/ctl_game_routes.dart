@@ -94,9 +94,13 @@ GameCtlHost gameCtlHost(OpContext context) =>
 void debugOverrideGameCtlHost(OpContext context, GameCtlHost host) =>
     _gameHosts[context] = host;
 
-/// 只给记录撤销的进程内调用附上凭据，不进 HTTP 参数或应答。
-final Expando<GalgameScrapeJournal> gameScrapeJournal =
-    Expando<GalgameScrapeJournal>();
+/// 刮削日志在这次调用撤销回执（[CtlCall.undoReceipt]）里的键：只有要撤销的进程内调用
+/// 才带，不进 HTTP 参数或应答。
+const String kGameScrapeJournalReceipt = 'gameScrapeJournal';
+
+/// 这次调用要记的刮削日志；没要撤销时为 null。
+GalgameScrapeJournal? gameScrapeJournalOf(CtlCall call) =>
+    call.undoReceipt?.data[kGameScrapeJournalReceipt] as GalgameScrapeJournal?;
 
 /// 已迁到 [OpSpec] 的 game 操作（声明在 `packages/fushi_cli/lib/src/ops/specs/game_ocr_ops.dart`），
 /// 路由由 [FushiOp.route] 派生，挂在 `buildDomainOpRoutes` 下。
@@ -2791,7 +2795,7 @@ class _GameCtl {
         game.id,
         candidate,
         replaceExistingCover: !(call.optBool('keepCover') ?? false),
-        journal: gameScrapeJournal[call],
+        journal: gameScrapeJournalOf(call),
       );
     } on GalgameMetadataException catch (e) {
       throw CtlFailure(502, 'upstream_failed', '资料源请求失败：${e.message}');

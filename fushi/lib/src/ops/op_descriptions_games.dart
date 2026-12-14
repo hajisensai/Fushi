@@ -947,11 +947,13 @@ Directory _scrapeBackupDirectory(OpDescribeKit kit) => Directory(
 OpUndo _scrapeApplyUndo(OpDescribeKit kit) => opCustomUndo(
   ownedFields: galgameScrapeFields,
   capture: (CtlCall call) async {
-    gameScrapeJournal[call] = GalgameScrapeJournal(_scrapeBackupDirectory(kit));
+    call.undoReceipt!.data[kGameScrapeJournalReceipt] = GalgameScrapeJournal(
+      _scrapeBackupDirectory(kit),
+    );
     return const <String, Object?>{};
   },
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
-      gameScrapeJournal[call]!.toJson(),
+      gameScrapeJournalOf(call)!.toJson(),
   describe: (Map<String, Object?> payload) => payload['skip'] == true
       ? null
       : _display(<String, Object?>{

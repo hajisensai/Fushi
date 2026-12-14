@@ -21,7 +21,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart'
     show AiWireProtocol, AiProviderConfig;
 
 import 'package:fushi/src/ops/ctl_settings_routes.dart'
-    show profileWriteUndo, settingsExportDigest, settingItemCreationUndo;
+    show profileWriteUndo, settingItemCreationUndo;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 设置域其余路由：Profile、统计、快捷键、模块排序、设置记录列表、AI 提供商、
@@ -471,7 +471,7 @@ OpUndo _exportedFileUndo() => OpUndo(
     return OpUndoRecord(
       payload: <String, Object?>{
         'path': path,
-        'digest': settingsExportDigest(call),
+        'digest': call.undoReceipt?.data['digest'],
       },
       after: path is String ? path : null,
     );

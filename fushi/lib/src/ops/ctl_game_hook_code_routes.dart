@@ -37,10 +37,6 @@ void debugOverrideGameHookCodeCtlDeps(
 Future<String> hookCodeStoreRevision(LunaHookCodeProfileStore store) =>
     store.revision();
 
-/// 仅在操作记录阶段读取，避免把旧配置暴露给调用者。
-final Expando<String> _beforeImport = Expando<String>();
-String? hookCodeBeforeImport(Object result) => _beforeImport[result];
-
 /// 路由根。
 const String kGameHookCodeCtlRoot = '/api/admin/game/hook-codes';
 
@@ -110,7 +106,8 @@ List<CtlRoute> buildGameHookCodeCtlRoutesFor(GameHookCodeCtlDeps deps) {
           'profiles': imported.count,
           'revision': imported.revision,
         };
-        _beforeImport[result] = imported.before;
+        // 导入前的整份配置只进撤销回执，不进回包（调用方看不到旧配置）。
+        call.undoReceipt?.data['before'] = imported.before;
         return result;
       } on FormatException catch (e) {
         throw CtlFailure.rejected('不是有效的 Hook Code 配置：${e.message}');

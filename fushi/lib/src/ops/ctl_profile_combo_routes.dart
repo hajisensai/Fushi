@@ -212,25 +212,20 @@ CtlFailure _workNotEditable(WorkComboTable table) => !table.comboFormat
 
 // ── 撤销 ────────────────────────────────────────────────────────────────────
 
-final Expando<Map<String, Object?>> _receipts = Expando<Map<String, Object?>>();
-
-Future<Map<String, Object?>> _capture(OpArgs args) async {
-  final Map<String, Object?> receipt = <String, Object?>{'node': _nodeOf(args)};
-  _receipts[args] = receipt;
-  return <String, Object?>{'receipt': receipt};
-}
+// 写入前后的拆分由仓库在配置事务内回调给这次调用的撤销回执（[CtlCall.undoReceipt]）；
+// 没要撤销的调用没有回执，仓库不回调。
 
 OpUndoRecord _record(
   OpArgs args,
   Map<String, Object?> before,
   Object? result,
 ) => OpUndoRecord(
-  payload: before['receipt']! as Map<String, Object?>,
+  payload: <String, Object?>{'node': _nodeOf(args), ...args.undoReceipt!.data},
   after: args.text(ProfileComboOps.node),
 );
 
 void Function(ComboDocument, ComboDocument)? _comboRecorder(OpArgs args) {
-  final Map<String, Object?>? receipt = _receipts[args];
+  final Map<String, Object?>? receipt = args.undoReceipt?.data;
   if (receipt == null) return null;
   return (ComboDocument before, ComboDocument after) {
     final Set<String> leaves = _changedLeaves(_nodeOf(args), before, after);
@@ -255,7 +250,7 @@ Set<String> _changedLeaves(
 void Function(WorkComboSnapshot, WorkComboSnapshot)? _workRecorder(
   OpArgs args,
 ) {
-  final Map<String, Object?>? receipt = _receipts[args];
+  final Map<String, Object?>? receipt = args.undoReceipt?.data;
   if (receipt == null) return null;
   return (WorkComboSnapshot before, WorkComboSnapshot after) {
     final Set<String> leaves = _changedLeaves(
@@ -273,7 +268,6 @@ void Function(WorkComboSnapshot, WorkComboSnapshot)? _workRecorder(
 
 OpUndo _comboUndo(Future<ProfileViewModel> Function() vm) => OpUndo(
   ownedFields: const <String>{'splits'},
-  capture: _capture,
   record: _record,
   restore: ConditionalRestore((
     Map<String, Object?> payload,
@@ -294,7 +288,6 @@ OpUndo _comboUndo(Future<ProfileViewModel> Function() vm) => OpUndo(
 
 OpUndo _workUndo(Future<ProfileViewModel> Function() vm) => OpUndo(
   ownedFields: const <String>{'workLocal', 'splits'},
-  capture: _capture,
   record: _record,
   restore: ConditionalRestore((
     Map<String, Object?> payload,

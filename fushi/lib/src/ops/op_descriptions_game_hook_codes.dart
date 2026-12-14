@@ -61,7 +61,7 @@ List<OpDescription> describeGameHookCodeOps(OpDescribeKit kit) {
         payloadOf:
             (CtlCall call, Map<String, Object?> before, Object? result) =>
                 <String, Object?>{
-                  if (result is Map) 'before': hookCodeBeforeImport(result),
+                  'before': call.undoReceipt?.data['before'],
                   if (result is Map) 'revision': result['revision'],
                   if (result is Map) 'path': result['path'],
                 },
