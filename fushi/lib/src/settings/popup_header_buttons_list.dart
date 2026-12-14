@@ -86,6 +86,10 @@ class PopupHeaderButtonsList extends StatefulWidget {
     label: t.popup_header_button_context,
     icon: FushiIcons.quote,
   ),
+  PopupHeaderButton.copySentence => (
+    label: t.popup_header_button_copy_sentence,
+    icon: FushiIcons.copy,
+  ),
   PopupHeaderButton.crossAppAudio => (
     label: t.popup_header_button_cross_app_audio,
     icon: FushiIcons.mic,

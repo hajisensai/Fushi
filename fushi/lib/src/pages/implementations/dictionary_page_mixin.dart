@@ -1156,6 +1156,11 @@ mixin DictionaryPageMixin {
     return repo.openWordInAnki(expression, reading);
   }
 
+  /// 「复制当前句」的车道入口（与 reader 车道 [BaseSourcePageState.onCopySentenceFromPopup]
+  /// 对称）：回传本表面宿主级查词语境 [favoriteLookupContext] 的那一句，没有就空串。
+  Future<String> onCopySentenceFromPopup() async =>
+      favoriteLookupContext?.sentence ?? '';
+
   /// 把一次成功制卡计入统计（按 [dictionarySourceType]）。
   ///
   /// 视频页等覆写 [onMineEntry]、绕过基类成功分支的页面，在自己的成功路径上
@@ -1695,6 +1700,7 @@ mixin DictionaryPageMixin {
           onQueueOverwrite: (Map<String, String> fields) =>
               onQueueOverwrite(miningFieldsForLayer(index, controller, fields)),
           onOpenInAnki: onOpenInAnki,
+          onCopySentence: onCopySentenceFromPopup,
           onFavoriteEntry: onFavoriteEntry,
           onFavoriteCheck: onFavoriteCheck,
           // TODO-270 E：支持草稿的表面（视频覆写 [onAppendSentenceToDraft] 返回非空）

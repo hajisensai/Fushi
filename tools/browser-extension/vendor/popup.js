@@ -1053,6 +1053,8 @@ const ICON_PATHS = {
     tune: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
     // Material Symbols「edit_note」：制卡前编辑例句（反馈 uEnwXmBIR0）。
     editNote: 'M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13.71-.71c.39-.39 1.02-.39 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z',
+    // content_copy（「复制当前句」词条头按钮，默认不显示，设置 → 制卡 → 查词弹窗按钮里打开）
+    copy: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z',
     // open_in_new（TODO-1360：已制卡的词旁「在 Anki 中打开卡片」按钮，直接跳去
     // Anki 定位该词的已存在卡；仅 data-mined 时显示）
     openInAnki: 'M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z',
@@ -1087,6 +1089,8 @@ const APPLE_ICON_PATHS = {
     tune: { viewBox: '-68 -22 568 568', d: 'M293 183Q256 183 244 149H17Q0 149 0 131Q0 114 17 114H244Q256 80 293 80Q329 80 341 114H415Q422 114 427.0 119.0Q432 124 432.0 131.0Q432 138 427.0 143.5Q422 149 415 149H341Q329 183 293 183ZM275.0 149.0Q282 156 293.0 156.0Q304 156 311.0 149.0Q318 142 318.0 131.0Q318 120 311.0 113.0Q304 106 293.0 106.0Q282 106 275.0 113.0Q268 120 268.0 131.0Q268 142 275.0 149.0ZM16 245H93Q105 211 141 211Q178 211 190 245H414Q432 245 432.0 262.0Q432 279 414 279H190Q178 314 141 314Q125 314 111.5 304.0Q98 294 93 279H16Q0 279 0.0 262.0Q0 245 16 245ZM123.0 279.5Q130 287 141.0 287.0Q152 287 159.0 279.5Q166 272 166.0 262.0Q166 252 159.0 244.5Q152 237 141.0 237.0Q130 237 123.0 244.5Q116 252 116.0 262.0Q116 272 123.0 279.5ZM293 444Q256 444 244 410H17Q0 410 0.0 393.0Q0 376 17 376H244Q256 342 293 342Q329 342 341 376H415Q422 376 427.0 381.0Q432 386 432.0 393.0Q432 400 427.0 405.0Q422 410 415 410H341Q329 444 293 444ZM275.0 411.0Q282 418 293.0 418.0Q304 418 311.0 411.0Q318 404 318.0 393.0Q318 382 311.0 375.0Q304 368 293.0 368.0Q282 368 275.0 375.0Q268 382 268.0 393.0Q268 404 275.0 411.0Z' },
     // square.and.pencil
     editNote: { viewBox: '-72 -21.4 568 568', d: 'M403 97 374 68 389 52Q402 39 414 51L418 56Q430 68 418 81ZM156 320Q153 321 150.5 318.5Q148 316 150 313L169 273L358 84L387 113L198 302ZM67 480Q0 480 0 413V166Q0 100 67 100H288L253 134H68Q34 134 34 168V411Q34 445 68 445H318Q330 445 337.5 436.0Q345 427 345 411V209L380 175V413Q380 480 319 480Z' },
+    // doc.on.doc（复制当前句；与 Material 同一语义，自绘轮廓）
+    copy: { viewBox: '0 0 24 24', d: 'M9 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM9 9.2c-.44 0-.8.36-.8.8v9c0 .44.36.8.8.8h9c.44 0 .8-.36.8-.8v-9c0-.44-.36-.8-.8-.8H9zM5 3h8a2 2 0 0 1 2 2v1h-1.2V5c0-.44-.36-.8-.8-.8H5c-.44 0-.8.36-.8.8v9c0 .44.36.8.8.8h1V16H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z' },
     // arrow.up.right.square
     openInAnki: { viewBox: '-86.5 -22 568 568', d: 'M67 459Q0 459 0 393V131Q0 65 67 65H327Q395 65 395 131V393Q395 459 327 459ZM68 425H327Q360 425 360 391V133Q360 99 327 99H68Q35 99 35 133V391Q35 425 68 425ZM265 315Q249 315 249 298V261L252 228L221 261L143 339Q138 344 130 344Q114 344 114 329Q114 323 120 317L199 238L232 207L200 210H161Q144 210 144 195Q144 179 161 179H262Q280 179 280 197V298Q280 315 265 315Z' },
     // search
@@ -3691,6 +3695,30 @@ function buildSentenceEditButton() {
     setButtonIcon(button, 'editNote');
     if (__fushiPopupReducedMotion()) button.classList.add('no-motion');
     setInlineButtonTip(button, window.i18nSentenceEdit || '');
+    return button;
+}
+
+// 「复制当前句」：宿主（window.__fushiCopySentenceHost 为真时）把本次查词所在的那一句写进
+// 系统剪贴板并给 toast。句子在宿主那一侧（popup 不知道当前句），这里只发信号；
+// 宿主没接这根桥的表面不会注入门控，按钮就不建。
+function buildCopySentenceButton() {
+    const button = el('button', {
+        className: 'inline-action-button ctx-adjust-button copy-sentence-button',
+        onclick: async () => {
+            if (button.dataset.busy === '1') return;
+            button.dataset.busy = '1';
+            try {
+                await window.flutter_inappwebview.callHandler('copySentence');
+            } catch (e) {
+                console.error('copySentence failed', e);
+            } finally {
+                button.dataset.busy = '';
+            }
+        },
+    });
+    setButtonIcon(button, 'copy');
+    if (__fushiPopupReducedMotion()) button.classList.add('no-motion');
+    setInlineButtonTip(button, window.i18nCopySentence || '');
     return button;
 }
 
@@ -8270,6 +8298,11 @@ function createEntryHeader(entry, idx) {
         refreshClearDraftButton(clearButton);
         contextNodes.push(clearButton);
         addHeaderSlot('context', ...contextNodes);
+    }
+
+    // 「复制当前句」：与制卡无关，制卡模块关着也能用；默认被排布里的 hidden 藏起来。
+    if (window.__fushiCopySentenceHost === true) {
+        addHeaderSlot('copySentence', buildCopySentenceButton());
     }
 
     // 「高级制卡」入口（原「调整上下文」按钮）：点开宿主的**原生**对话框，为这一张卡选

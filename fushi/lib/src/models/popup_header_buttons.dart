@@ -27,13 +27,21 @@ enum PopupHeaderButton {
   /// 句子上下文「上 N / 下 N」选择器与清空按钮（只在支持句子草稿的表面出现）。
   sentenceContext('context'),
 
+  /// 「复制当前句」：把本次查词所在的那一句写进系统剪贴板。默认不显示
+  /// （[defaultHidden]），用户在设置里打开；只有宿主接得出当前句的表面才渲染。
+  copySentence('copySentence', defaultHidden: true),
+
   /// 应用外查词卡的「调整句子音频」。
   crossAppAudio('crossAppAudio'),
 
   /// 高级制卡。
   advancedMining('advanced');
 
-  const PopupHeaderButton(this.wire);
+  const PopupHeaderButton(this.wire, {this.defaultHidden = false});
+
+  /// 出厂不显示：全新安装默认隐藏；老用户存下的排布里没有这颗时，
+  /// [PopupHeaderButtonsConfig.normalized] 补回它也按隐藏补，不凭空多出一颗按钮。
+  final bool defaultHidden;
 
   final String wire;
 
@@ -233,6 +241,10 @@ class PopupHeaderButtonsConfig {
     order: <String>[
       for (final PopupHeaderButton b in kDefaultPopupHeaderButtonOrder) b.wire,
     ],
+    hidden: <String>{
+      for (final PopupHeaderButton b in kDefaultPopupHeaderButtonOrder)
+        if (b.defaultHidden) b.wire,
+    },
   );
 
   /// 全部槽位（内置按钮 wire 名 + `scheme:<id>`）的显示顺序。
@@ -245,7 +257,10 @@ class PopupHeaderButtonsConfig {
   final List<PopupMiningScheme> schemes;
 
   bool get isDefault =>
-      hidden.isEmpty && schemes.isEmpty && _listEquals(order, defaults.order);
+      hidden.length == defaults.hidden.length &&
+      hidden.containsAll(defaults.hidden) &&
+      schemes.isEmpty &&
+      _listEquals(order, defaults.order);
 
   bool isHidden(String slot) => hidden.contains(slot);
 
@@ -276,6 +291,9 @@ class PopupHeaderButtonsConfig {
       if (known.contains(slot) && !out.contains(slot)) out.add(slot);
     }
     // 缺的内置按钮：插在出厂顺序里它前面那颗（已在 out 里的）之后；前面都没有就放最前。
+    // 出厂隐藏的按钮（[PopupHeaderButton.defaultHidden]）补回时一并记成隐藏：
+    // 它此前不在存下的排布里，用户从没见过也没选过，不能因升级凭空冒出来。
+    final Set<String> nextHidden = <String>{...hidden};
     for (int i = 0; i < kDefaultPopupHeaderButtonOrder.length; i++) {
       final String wire = kDefaultPopupHeaderButtonOrder[i].wire;
       if (out.contains(wire)) continue;
@@ -288,6 +306,9 @@ class PopupHeaderButtonsConfig {
         }
       }
       out.insert(insertAt, wire);
+      if (kDefaultPopupHeaderButtonOrder[i].defaultHidden) {
+        nextHidden.add(wire);
+      }
     }
     for (final PopupMiningScheme s in uniqueSchemes) {
       if (out.contains(s.slot)) continue;
@@ -295,7 +316,7 @@ class PopupHeaderButtonsConfig {
     }
     return PopupHeaderButtonsConfig(
       order: List<String>.unmodifiable(out),
-      hidden: Set<String>.unmodifiable(hidden.where(known.contains)),
+      hidden: Set<String>.unmodifiable(nextHidden.where(known.contains)),
       schemes: List<PopupMiningScheme>.unmodifiable(uniqueSchemes),
     );
   }
