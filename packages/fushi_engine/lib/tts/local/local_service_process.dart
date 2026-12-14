@@ -58,21 +58,20 @@ typedef LocalServiceProbe = Future<bool> Function(int port);
 
 /// [pid] 这个进程是不是以 [executable] 为映像在跑（用来认领上次崩溃留下的、本 app
 /// 安装目录里起的服务）。测试注入。
-typedef LocalServicePidOwnerCheck = Future<bool> Function(
-  int pid,
-  String executable,
-);
+typedef LocalServicePidOwnerCheck =
+    Future<bool> Function(int pid, String executable);
 
 /// 结束一个按 pid 认领的进程（测试注入）。
 typedef LocalServicePidKill = bool Function(int pid);
 
 /// 起子进程的入口（测试注入假进程）。
-typedef LocalServiceSpawn = Future<Process> Function(
-  String executable,
-  List<String> arguments, {
-  String? workingDirectory,
-  Map<String, String>? environment,
-});
+typedef LocalServiceSpawn =
+    Future<Process> Function(
+      String executable,
+      List<String> arguments, {
+      String? workingDirectory,
+      Map<String, String>? environment,
+    });
 
 Future<Process> _registrySpawn(
   String executable,

@@ -444,8 +444,9 @@ class MicrosoftTranslatorTtsProvider extends TtsProvider
           return parseMicrosoftVoiceList(
             await ttsGetJson(
               client: client,
-              uri: _speechBase(token.region)
-                  .replace(path: '/cognitiveservices/voices/list'),
+              uri: _speechBase(
+                token.region,
+              ).replace(path: '/cognitiveservices/voices/list'),
               headers: <String, String>{
                 HttpHeaders.authorizationHeader: 'Bearer ${token.bearer}',
                 HttpHeaders.userAgentHeader: 'Fushi',

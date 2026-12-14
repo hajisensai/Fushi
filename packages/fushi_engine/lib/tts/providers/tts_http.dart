@@ -40,8 +40,9 @@ Duration? ttsParseRetryAfter(String? raw, {DateTime? now}) {
   final int? seconds = int.tryParse(value);
   if (seconds != null) return seconds < 0 ? null : Duration(seconds: seconds);
   try {
-    final Duration d = HttpDate.parse(value)
-        .difference((now ?? DateTime.now()).toUtc());
+    final Duration d = HttpDate.parse(
+      value,
+    ).difference((now ?? DateTime.now()).toUtc());
     return d.isNegative ? Duration.zero : d;
   } on HttpException {
     return null;
@@ -53,11 +54,8 @@ Duration? ttsParseRetryAfter(String? raw, {DateTime? now}) {
 /// 按错误响应的 JSON 正文细分失败（服务端用正文区分「额度用完」与「key 错」这类同一个
 /// HTTP 状态的情况，如 ElevenLabs 额度用完回 401）。返回 null = 按状态码归一
 /// （[ttsFailureForStatus]）。[body] 解析不了时为 null。正文只用来判类，不进日志。
-typedef TtsErrorClassifier = TtsFailure? Function(
-  int status,
-  Object? body,
-  Duration? retryAfter,
-);
+typedef TtsErrorClassifier =
+    TtsFailure? Function(int status, Object? body, Duration? retryAfter);
 
 /// 非 2xx 错误正文摘要的读取上限（4 KB，只用来识别参数错误码，绝不留存正文）。
 const int kTtsErrorBodyCapBytes = 4096;

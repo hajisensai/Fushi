@@ -316,8 +316,9 @@ class _IrodoriVoicePackEditorState
 
   Widget _secondary(String text) => Text(
     text,
-    style: Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: fushiNeutralSecondaryForeground(context)),
+    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+      color: fushiNeutralSecondaryForeground(context),
+    ),
   );
 
   Future<void> _rename(IrodoriVoicePack pack) async {

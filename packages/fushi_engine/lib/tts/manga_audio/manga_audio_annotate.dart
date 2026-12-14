@@ -376,12 +376,11 @@ MangaPageAnnotation? parseMangaPageReply(
     rawLines: normalized,
     roster: roster.keys,
   );
-  final MangaPageDirective directive = MangaPageDirective.fromJson(
-    <String, Object?>{
-      if (json['hold'] != null) 'hold': json['hold'],
-      if (json['lead'] != null) 'lead': json['lead'],
-    },
-  );
+  final MangaPageDirective directive =
+      MangaPageDirective.fromJson(<String, Object?>{
+        if (json['hold'] != null) 'hold': json['hold'],
+        if (json['lead'] != null) 'lead': json['lead'],
+      });
   return MangaPageAnnotation(
     validation: validation,
     newCharacters: fresh,

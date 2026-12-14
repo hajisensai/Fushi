@@ -81,34 +81,37 @@ void main() {
       }
     });
 
-    test('page / review prompts ask for a per-line tone and line-to-line variation', () {
-      for (final String prompt in <String>[
-        kMangaPageSystemPrompt,
-        kMangaSceneReviewSystemPrompt,
-      ]) {
-        expect(prompt, contains('"tone"'));
-        expect(prompt, contains('sentence-final particles'));
-        expect(prompt, contains('own "e" / "ei" / "tone"'));
-      }
-      expect(
-        kMangaSceneReviewSystemPrompt,
-        contains('Smooth the emotion curve'),
-      );
-      // 示例 JSON 仍是合法 JSON，且带上了 tone。
-      for (final String prompt in <String>[
-        kMangaPageSystemPrompt,
-        kMangaSceneReviewSystemPrompt,
-      ]) {
-        final String example = prompt
-            .split('\n')
-            .firstWhere(
-              (String l) =>
-                  l.startsWith('{"lines"') || l.startsWith('{"edits"'),
-            );
-        final Object? decoded = jsonDecode(example);
-        expect(jsonEncode(decoded), contains('"tone"'));
-      }
-    });
+    test(
+      'page / review prompts ask for a per-line tone and line-to-line variation',
+      () {
+        for (final String prompt in <String>[
+          kMangaPageSystemPrompt,
+          kMangaSceneReviewSystemPrompt,
+        ]) {
+          expect(prompt, contains('"tone"'));
+          expect(prompt, contains('sentence-final particles'));
+          expect(prompt, contains('own "e" / "ei" / "tone"'));
+        }
+        expect(
+          kMangaSceneReviewSystemPrompt,
+          contains('Smooth the emotion curve'),
+        );
+        // 示例 JSON 仍是合法 JSON，且带上了 tone。
+        for (final String prompt in <String>[
+          kMangaPageSystemPrompt,
+          kMangaSceneReviewSystemPrompt,
+        ]) {
+          final String example = prompt
+              .split('\n')
+              .firstWhere(
+                (String l) =>
+                    l.startsWith('{"lines"') || l.startsWith('{"edits"'),
+              );
+          final Object? decoded = jsonDecode(example);
+          expect(jsonEncode(decoded), contains('"tone"'));
+        }
+      },
+    );
 
     test('roster prompt names attached images in order', () {
       final String prompt = buildMangaRosterUserPrompt(

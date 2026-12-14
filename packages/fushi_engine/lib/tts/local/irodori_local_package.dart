@@ -249,7 +249,8 @@ const IrodoriManifest kIrodoriManifest = IrodoriManifest(
         IrodoriPinnedFile(
           path: 'model.safetensors',
           size: 3064295596,
-          sha256: 'c85de88c01700cb53538e706f128ebcb1b8513ad21d7d0e75f58bc82cdbf89f6',
+          sha256:
+              'c85de88c01700cb53538e706f128ebcb1b8513ad21d7d0e75f58bc82cdbf89f6',
         ),
         _kTokenizerJson,
         _kTokenizerConfig,
@@ -262,7 +263,8 @@ const IrodoriManifest kIrodoriManifest = IrodoriManifest(
         IrodoriPinnedFile(
           path: 'model.safetensors',
           size: 3093131788,
-          sha256: 'a3f204b3ee06058f4e639a1af38408e7e3af5b6c75176897ecb8bfaaebb4fd54',
+          sha256:
+              'a3f204b3ee06058f4e639a1af38408e7e3af5b6c75176897ecb8bfaaebb4fd54',
         ),
         _kTokenizerJson,
         _kTokenizerConfig,
@@ -277,17 +279,20 @@ const IrodoriManifest kIrodoriManifest = IrodoriManifest(
         IrodoriPinnedFile(
           path: 'model.safetensors',
           size: 13152893348,
-          sha256: '0f3de3cdcb8cb82ac2d0089f2c051ab99e12eb7270625d06e3d1d303bad9e63c',
+          sha256:
+              '0f3de3cdcb8cb82ac2d0089f2c051ab99e12eb7270625d06e3d1d303bad9e63c',
         ),
         IrodoriPinnedFile(
           path: 'tokenizer/tokenizer.json',
           size: 33384387,
-          sha256: 'f5b325224482ec441ec5fbe2a5ac08c3758e0f9605f6e54368e31f736fcfb01d',
+          sha256:
+              'f5b325224482ec441ec5fbe2a5ac08c3758e0f9605f6e54368e31f736fcfb01d',
         ),
         IrodoriPinnedFile(
           path: 'tokenizer/tokenizer_config.json',
           size: 802,
-          sha256: '1007769ea58b3c60a23a2ec21d99625f3433a18913492b9a7ea525759e312713',
+          sha256:
+              '1007769ea58b3c60a23a2ec21d99625f3433a18913492b9a7ea525759e312713',
         ),
       ],
     ),
@@ -533,12 +538,13 @@ enum IrodoriInstallFailure {
 
 /// 起一个安装命令（测试注入假进程）。不继承父进程里 `UV_*` / `VIRTUAL_ENV` 之类会
 /// 改变 uv 行为的环境变量：[environment] 是完整环境。
-typedef IrodoriCommandSpawn = Future<Process> Function(
-  String executable,
-  List<String> arguments, {
-  required String workingDirectory,
-  required Map<String, String> environment,
-});
+typedef IrodoriCommandSpawn =
+    Future<Process> Function(
+      String executable,
+      List<String> arguments, {
+      required String workingDirectory,
+      required Map<String, String> environment,
+    });
 
 Future<Process> _registrySpawn(
   String executable,
@@ -830,9 +836,9 @@ class IrodoriInstaller extends EngineChangeNotifier {
 
   bool _sourceReady(IrodoriInstallLayout layout, IrodoriSourceArchive a) {
     try {
-      return File(_sourceMarker(layout.sourceDir(a)))
-              .readAsStringSync()
-              .trim() ==
+      return File(
+            _sourceMarker(layout.sourceDir(a)),
+          ).readAsStringSync().trim() ==
           a.commit;
     } on FileSystemException {
       return false;
@@ -920,8 +926,9 @@ class IrodoriInstaller extends EngineChangeNotifier {
         return _fail(IrodoriInstallFailure.corrupt, 'no $wanted in archive');
       }
       await Directory(layout.uvDir).create(recursive: true);
-      await File(layout.uvExecutable)
-          .writeAsBytes(entry.content as List<int>, flush: true);
+      await File(
+        layout.uvExecutable,
+      ).writeAsBytes(entry.content as List<int>, flush: true);
       if (!_windowsPaths) {
         final ProcessResult r = await Process.run('chmod', <String>[
           '755',

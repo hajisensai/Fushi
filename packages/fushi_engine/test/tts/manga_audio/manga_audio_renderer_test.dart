@@ -1279,8 +1279,9 @@ void main() {
         expect(out.manifest.lines[0].file, 'p0b0.m4a');
         expect(script.lineById('p0b0')!.audio, const MangaSynthesized());
         expect(
-          File(p.join(renderer.directory.path, 'p0b0.faaaaaaaaaaaaaaaa.m4a'))
-              .existsSync(),
+          File(
+            p.join(renderer.directory.path, 'p0b0.faaaaaaaaaaaaaaaa.m4a'),
+          ).existsSync(),
           isFalse,
         );
       });
@@ -1328,8 +1329,9 @@ void main() {
           bindings: <String, MangaLocalAudio>{'p2b0': b},
           cancel: TtsRenderCancelToken(),
         );
-        File(mangaLocalAudioSourcePath(renderer.directory.path, b))
-            .deleteSync();
+        File(
+          mangaLocalAudioSourcePath(renderer.directory.path, b),
+        ).deleteSync();
         backend.shapeVersion = 'shape-b';
         final MangaRenderOutcome rerun = await run(
           script,
@@ -1598,8 +1600,9 @@ void main() {
             .readAsString();
         backend.failVoices.clear();
         // 最后一句的目标挪不到备份名（那里是个目录）：发布在它这里失败。
-        Directory(p.join(renderer.directory.path, 'p2b0.prev.m4a'))
-            .createSync();
+        Directory(
+          p.join(renderer.directory.path, 'p2b0.prev.m4a'),
+        ).createSync();
 
         final MangaAudioScript reseeded = script0()..defaultSeed = 6;
         await expectLater(

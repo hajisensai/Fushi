@@ -261,9 +261,8 @@ Map<String, List<CastNameEvidence>>? parseMangaNameReadingReply(
 }
 
 /// 联网搜索：关键词 → 结果（失败返回空，不抛）。
-typedef MangaNameReadingSearch = Future<List<WebSearchHit>> Function(
-  String query,
-);
+typedef MangaNameReadingSearch =
+    Future<List<WebSearchHit>> Function(String query);
 
 /// 一次「查人名读法」的结果：写法 → 出处；[failure] 是 AI 那一步失败的脱敏短码
 /// （页面注音那一步的结果照样在 [evidence] 里）。

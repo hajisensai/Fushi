@@ -260,28 +260,34 @@ void main() {
       );
     });
 
-    test('mp4 封装器标准收下的编码全部直接拷贝（FLAC / Opus / PCM / AC-3 …），只有 AAC / ALAC / AC-3 进 ipod', () {
-      for (final String codec in kAudiobookM4bCopyCodecs) {
-        final AudiobookExportAudioPlan plan = planAudiobookExportAudio(
-          sources: <AudiobookAudioStreamParams>[
-            _params(codec, rate: 48000),
-            _params(codec, rate: 48000),
-          ],
-          canEncodeAac: false,
-        );
-        expect(plan, isA<AudiobookExportCopy>(), reason: codec);
+    test(
+      'mp4 封装器标准收下的编码全部直接拷贝（FLAC / Opus / PCM / AC-3 …），只有 AAC / ALAC / AC-3 进 ipod',
+      () {
+        for (final String codec in kAudiobookM4bCopyCodecs) {
+          final AudiobookExportAudioPlan plan = planAudiobookExportAudio(
+            sources: <AudiobookAudioStreamParams>[
+              _params(codec, rate: 48000),
+              _params(codec, rate: 48000),
+            ],
+            canEncodeAac: false,
+          );
+          expect(plan, isA<AudiobookExportCopy>(), reason: codec);
+          expect(
+            (plan as AudiobookExportCopy).ipodCompatible,
+            kAudiobookIpodCodecs.contains(codec),
+            reason: codec,
+          );
+        }
+        for (final String codec in <String>['flac', 'opus', 'pcm_s16le']) {
+          expect(kAudiobookM4bCopyCodecs, contains(codec));
+          expect(kAudiobookIpodCodecs, isNot(contains(codec)));
+        }
         expect(
-          (plan as AudiobookExportCopy).ipodCompatible,
-          kAudiobookIpodCodecs.contains(codec),
-          reason: codec,
+          kAudiobookIpodCodecs.difference(kAudiobookM4bCopyCodecs),
+          isEmpty,
         );
-      }
-      for (final String codec in <String>['flac', 'opus', 'pcm_s16le']) {
-        expect(kAudiobookM4bCopyCodecs, contains(codec));
-        expect(kAudiobookIpodCodecs, isNot(contains(codec)));
-      }
-      expect(kAudiobookIpodCodecs.difference(kAudiobookM4bCopyCodecs), isEmpty);
-    });
+      },
+    );
 
     test(
       'mp4 封装器装不下（Vorbis 非标准 / TrueHD 实验 / WMA 无标签 / 16 kHz 以下 MP3）才重新编码',
@@ -386,8 +392,9 @@ void main() {
         2,
       );
       expect(
-        target(<AudiobookAudioStreamParams>[_params('pcm_s16le', rate: 37800)])
-            .sampleRate,
+        target(<AudiobookAudioStreamParams>[
+          _params('pcm_s16le', rate: 37800),
+        ]).sampleRate,
         44100,
       );
     });
@@ -863,14 +870,16 @@ void main() {
       expect(info, contains('Invented Author'));
       // 章节起点 = 前面文件的实际时长之和 + 该章首句在文件内的起点（100 ms），
       // 误差在 AAC 帧粒度内。
-      final RegExpMatch second = RegExp(r'Chapter #0:1: start (\d+\.\d+)')
-          .firstMatch(info)!;
+      final RegExpMatch second = RegExp(
+        r'Chapter #0:1: start (\d+\.\d+)',
+      ).firstMatch(info)!;
       expect(
         (double.parse(second.group(1)!) * 1000 - 1600).abs(),
         lessThan(30),
       );
-      final RegExpMatch third = RegExp(r'Chapter #0:2: start (\d+\.\d+)')
-          .firstMatch(info)!;
+      final RegExpMatch third = RegExp(
+        r'Chapter #0:2: start (\d+\.\d+)',
+      ).firstMatch(info)!;
       expect((double.parse(third.group(1)!) * 1000 - 2300).abs(), lessThan(30));
       final int total = (await readMp4PresentationDurationMs(out))!;
       expect((total - 2700).abs(), lessThan(60));

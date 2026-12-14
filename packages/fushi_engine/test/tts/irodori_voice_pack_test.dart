@@ -211,8 +211,9 @@ void main() {
         lora.path,
         p.join(dir.path, 'gone.wav'),
       ]);
-      File(p.join(lora.path, 'adapter_model.safetensors'))
-          .writeAsStringSync('');
+      File(
+        p.join(lora.path, 'adapter_model.safetensors'),
+      ).writeAsStringSync('');
       expect(pack.missingFiles(), <String>[p.join(dir.path, 'gone.wav')]);
     });
   });

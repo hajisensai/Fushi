@@ -128,8 +128,9 @@ void main() {
     TtsCancelToken? cancel,
     Duration timeout = const Duration(minutes: 2),
   }) async {
-    final TtsProvider provider = descriptor(timeout: timeout)
-        .create(preset, const TtsHost());
+    final TtsProvider provider = descriptor(
+      timeout: timeout,
+    ).create(preset, const TtsHost());
     try {
       return await provider.synthesize(
         text,
@@ -579,16 +580,18 @@ void main() {
       String emotion = '',
       String speed = '',
       String pitch = '',
-    }) => descriptor().create(
-      preset(
-        extra: <String, String>{
-          'emotion': emotion,
-          'speed': speed,
-          'pitch': pitch,
-        },
-      ),
-      const TtsHost(),
-    ) as VoicepeakTtsProvider;
+    }) =>
+        descriptor().create(
+              preset(
+                extra: <String, String>{
+                  'emotion': emotion,
+                  'speed': speed,
+                  'pitch': pitch,
+                },
+              ),
+              const TtsHost(),
+            )
+            as VoicepeakTtsProvider;
 
     test('declares native emotion + rate only', () {
       final TtsDirectionSupport s = ttsDirectionSupportOf(provider());

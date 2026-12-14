@@ -662,8 +662,9 @@ Future<String?> exportAudiobookM4b({
   });
   final File output = File(outputPath);
   await output.parent.create(recursive: true);
-  final Directory work = await Directory(output.parent.path)
-      .createTemp('.export_');
+  final Directory work = await Directory(
+    output.parent.path,
+  ).createTemp('.export_');
   final String partPath = p.join(
     output.parent.path,
     '${p.basenameWithoutExtension(outputPath)}.part${p.extension(outputPath)}',
@@ -741,8 +742,9 @@ Future<String?> exportAudiobookM4b({
     String? subtitlePath;
     if (timeline.isNotEmpty) {
       subtitlePath = p.join(work.path, 'subtitles.srt');
-      await File(subtitlePath)
-          .writeAsString(serializeAudioCuesToSrt(timeline), flush: true);
+      await File(
+        subtitlePath,
+      ).writeAsString(serializeAudioCuesToSrt(timeline), flush: true);
     }
     // 封面取自书库或**原始**第一个音频文件（重新编码的中间文件不带封面）。
     final AudiobookExportCover? cover = pickAudiobookExportCover(

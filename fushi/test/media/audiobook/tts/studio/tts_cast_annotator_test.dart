@@ -761,24 +761,22 @@ void main() {
         _s(3, 9, '「い」'),
         _s(3, 14, '「う」'),
       ]);
-      final Map<String, TtsCastLine> lines = ttsCastLinesForChunk(
-        chunk,
-        const <TtsCastLabel>[
-          TtsCastLabel(
-            index: 1,
-            speaker: 'スバル',
-            kind: CastLineKind.mutter,
-            direction: CastLineDirection(
-              beatMs: 250,
-              emotion: CastEmotion.surprise,
-              intensity: 40,
+      final Map<String, TtsCastLine> lines =
+          ttsCastLinesForChunk(chunk, const <TtsCastLabel>[
+            TtsCastLabel(
+              index: 1,
+              speaker: 'スバル',
+              kind: CastLineKind.mutter,
+              direction: CastLineDirection(
+                beatMs: 250,
+                emotion: CastEmotion.surprise,
+                intensity: 40,
+              ),
+              confidence: 0.9,
+              evidence: TtsCastEvidence.explicit,
             ),
-            confidence: 0.9,
-            evidence: TtsCastEvidence.explicit,
-          ),
-          TtsCastLabel(index: 4, speaker: kTtsNarrator),
-        ],
-      );
+            TtsCastLabel(index: 4, speaker: kTtsNarrator),
+          ]);
       expect(lines.keys, <String>['3:0', '3:5', '3:9', '3:14']);
       expect(lines['3:0']!.speaker, 'スバル');
       expect(lines['3:0']!.kind, CastLineKind.mutter);

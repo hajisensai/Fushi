@@ -258,18 +258,21 @@ void main() {
       expect(f.code, TtsFailureCode.quotaExceeded);
     });
 
-    test('a classifier that declines falls through to unsupported-parameter detection', () async {
-      final HttpServer server = await serveError(
-        400,
-        '{"error":{"message":"x","param":"instructions","code":"unsupported_parameter"}}',
-      );
-      final TtsFailure f = await failureOf(
-        server,
-        classify: (int status, Object? body, Duration? retryAfter) => null,
-      );
-      expect(f.code, TtsFailureCode.unsupportedParameter);
-      expect(f.param, 'instructions');
-    });
+    test(
+      'a classifier that declines falls through to unsupported-parameter detection',
+      () async {
+        final HttpServer server = await serveError(
+          400,
+          '{"error":{"message":"x","param":"instructions","code":"unsupported_parameter"}}',
+        );
+        final TtsFailure f = await failureOf(
+          server,
+          classify: (int status, Object? body, Duration? retryAfter) => null,
+        );
+        expect(f.code, TtsFailureCode.unsupportedParameter);
+        expect(f.param, 'instructions');
+      },
+    );
 
     test('an unparsable error body falls back to the status code', () async {
       final HttpServer server = await serveError(401, 'not json');

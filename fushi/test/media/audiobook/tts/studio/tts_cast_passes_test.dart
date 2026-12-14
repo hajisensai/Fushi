@@ -340,8 +340,9 @@ void main() {
       }
       final TtsCastAnnotateFailure failure = error! as TtsCastAnnotateFailure;
       expect(failure.code, kTtsCastFailureOutputLimit);
-      final RegExpMatch m = RegExp(r'^lines, section 9: (\d+) sentences$')
-          .firstMatch(failure.detail!)!;
+      final RegExpMatch m = RegExp(
+        r'^lines, section 9: (\d+) sentences$',
+      ).firstMatch(failure.detail!)!;
       expect(
         int.parse(m.group(1)!),
         lessThanOrEqualTo(kTtsCastSplitMinSentences),

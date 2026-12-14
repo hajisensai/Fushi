@@ -455,87 +455,94 @@ void main() {
       );
     });
 
-    test('ttsPresetsNeedingDeliveryOff collects referenced and sibling OpenAI presets', () {
-      TtsVoicePreset openAi(
-        String id, {
-        String endpoint = 'http://127.0.0.1:8000/v1',
-        String delivery = OpenAiCompatibleTtsDescriptor.deliveryAuto,
-      }) => TtsVoicePreset(
-        id: id,
-        providerId: OpenAiCompatibleTtsDescriptor.providerId,
-        name: id,
-        params: <String, String>{
-          OpenAiCompatibleTtsDescriptor.endpointKey: endpoint,
-          OpenAiCompatibleTtsDescriptor.voiceKey: id,
-          OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey: delivery,
-        },
-      );
+    test(
+      'ttsPresetsNeedingDeliveryOff collects referenced and sibling OpenAI presets',
+      () {
+        TtsVoicePreset openAi(
+          String id, {
+          String endpoint = 'http://127.0.0.1:8000/v1',
+          String delivery = OpenAiCompatibleTtsDescriptor.deliveryAuto,
+        }) => TtsVoicePreset(
+          id: id,
+          providerId: OpenAiCompatibleTtsDescriptor.providerId,
+          name: id,
+          params: <String, String>{
+            OpenAiCompatibleTtsDescriptor.endpointKey: endpoint,
+            OpenAiCompatibleTtsDescriptor.voiceKey: id,
+            OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey: delivery,
+          },
+        );
 
-      final List<TtsVoicePreset> allPresets = <TtsVoicePreset>[
-        openAi('main'),
-        openAi(
-          'sibling_same_host',
-          endpoint: 'http://127.0.0.1:8000',
-          delivery: OpenAiCompatibleTtsDescriptor.deliveryOn,
-        ),
-        openAi(
-          'already_off',
-          endpoint: 'http://127.0.0.1:8000',
-          delivery: OpenAiCompatibleTtsDescriptor.deliveryOff,
-        ),
-        openAi('other_host', endpoint: 'http://127.0.0.1:9000/v1'),
-        openAi('cast_other_host', endpoint: 'http://127.0.0.1:9001/v1'),
-        const TtsVoicePreset(id: 'edge', providerId: 'edge_tts', name: 'edge'),
-      ];
-      final TtsCast cast = TtsCast(
-        voices: <String, String>{'Hero': 'cast_other_host'},
-      );
-      final SeriesCastProfile series = SeriesCastProfile(
-        seriesKey: 's1',
-        voices: CastVoiceAssignment(),
-      );
+        final List<TtsVoicePreset> allPresets = <TtsVoicePreset>[
+          openAi('main'),
+          openAi(
+            'sibling_same_host',
+            endpoint: 'http://127.0.0.1:8000',
+            delivery: OpenAiCompatibleTtsDescriptor.deliveryOn,
+          ),
+          openAi(
+            'already_off',
+            endpoint: 'http://127.0.0.1:8000',
+            delivery: OpenAiCompatibleTtsDescriptor.deliveryOff,
+          ),
+          openAi('other_host', endpoint: 'http://127.0.0.1:9000/v1'),
+          openAi('cast_other_host', endpoint: 'http://127.0.0.1:9001/v1'),
+          const TtsVoicePreset(
+            id: 'edge',
+            providerId: 'edge_tts',
+            name: 'edge',
+          ),
+        ];
+        final TtsCast cast = TtsCast(
+          voices: <String, String>{'Hero': 'cast_other_host'},
+        );
+        final SeriesCastProfile series = SeriesCastProfile(
+          seriesKey: 's1',
+          voices: CastVoiceAssignment(),
+        );
 
-      final List<TtsVoicePreset> targets = ttsPresetsNeedingDeliveryOff(
-        job: _job(
-          presetId: 'main',
-          status: TtsRenderJobStatus.failed,
-          error: 'tts_unsupportedParameter',
-          errorDetail: 'instructions',
-        ),
-        allPresets: allPresets,
-        cast: cast,
-        series: series,
-      );
-      expect(targets.map((TtsVoicePreset p) => p.id), <String>[
-        'main',
-        'sibling_same_host',
-        'cast_other_host',
-      ]);
-
-      // 非 instructions 参数报错或非 failed 状态，不显示关闭按钮。
-      expect(
-        ttsPresetsNeedingDeliveryOff(
+        final List<TtsVoicePreset> targets = ttsPresetsNeedingDeliveryOff(
           job: _job(
             presetId: 'main',
             status: TtsRenderJobStatus.failed,
             error: 'tts_unsupportedParameter',
-            errorDetail: 'voice',
+            errorDetail: 'instructions',
           ),
           allPresets: allPresets,
           cast: cast,
           series: series,
-        ),
-        isEmpty,
-      );
-      expect(
-        ttsPresetsNeedingDeliveryOff(
-          job: _job(presetId: 'main', status: TtsRenderJobStatus.done),
-          allPresets: allPresets,
-          cast: cast,
-          series: series,
-        ),
-        isEmpty,
-      );
-    });
+        );
+        expect(targets.map((TtsVoicePreset p) => p.id), <String>[
+          'main',
+          'sibling_same_host',
+          'cast_other_host',
+        ]);
+
+        // 非 instructions 参数报错或非 failed 状态，不显示关闭按钮。
+        expect(
+          ttsPresetsNeedingDeliveryOff(
+            job: _job(
+              presetId: 'main',
+              status: TtsRenderJobStatus.failed,
+              error: 'tts_unsupportedParameter',
+              errorDetail: 'voice',
+            ),
+            allPresets: allPresets,
+            cast: cast,
+            series: series,
+          ),
+          isEmpty,
+        );
+        expect(
+          ttsPresetsNeedingDeliveryOff(
+            job: _job(presetId: 'main', status: TtsRenderJobStatus.done),
+            allPresets: allPresets,
+            cast: cast,
+            series: series,
+          ),
+          isEmpty,
+        );
+      },
+    );
   });
 }

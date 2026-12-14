@@ -91,8 +91,9 @@ Future<SeriesCastProfile?> loadTtsSeriesProfile(
 ) async {
   final String? key = await resolveSeriesKey(appModel, bookKey);
   if (key == null) return null;
-  final SeriesCastProfile profile = await seriesCastStoreFor(appModel)
-      .load(key);
+  final SeriesCastProfile profile = await seriesCastStoreFor(
+    appModel,
+  ).load(key);
   if (profile.title.isEmpty) {
     profile.title = await ttsSeriesTitle(appModel, key);
   }

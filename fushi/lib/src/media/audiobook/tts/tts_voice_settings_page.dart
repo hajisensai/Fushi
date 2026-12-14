@@ -1407,8 +1407,9 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
           custom
               ? '$effective'
               : t.audiobook_tts_concurrency_default(n: fallback),
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: fushiNeutralSecondaryForeground(context)),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: fushiNeutralSecondaryForeground(context),
+          ),
         ),
       ),
     );
@@ -1463,8 +1464,9 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
                 spec.key,
                 _preset.param(spec.key, fallback: spec.defaultValue),
               ),
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: fushiNeutralSecondaryForeground(context)),
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: fushiNeutralSecondaryForeground(context),
+              ),
             ),
           ),
         );

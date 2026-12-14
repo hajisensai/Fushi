@@ -26,9 +26,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
 /// 发一次请求，回模型的原文；失败抛 [AiChatFailure]。
-typedef MangaAnnotateAsk = Future<String> Function(
-  List<AiChatMessage> messages,
-);
+typedef MangaAnnotateAsk =
+    Future<String> Function(List<AiChatMessage> messages);
 
 /// 取第 [page] 页（0 起）缩好的页图；读不出返回 null。
 typedef MangaAnnotateImageLoader = Future<AiChatImage?> Function(int page);

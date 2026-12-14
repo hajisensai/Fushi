@@ -105,9 +105,9 @@ void main() {
       encoded = s.encode();
       expect(jsonDecode(encoded), equals(jsonDecode(jsonEncode(s.toJson()))));
       expect(
-        MangaAudioScript.fromJson(jsonDecode(encoded))
-            .lineById('p2b1')!
-            .speaker,
+        MangaAudioScript.fromJson(
+          jsonDecode(encoded),
+        ).lineById('p2b1')!.speaker,
         'Z',
       );
     });

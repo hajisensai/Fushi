@@ -27,8 +27,9 @@ Future<void> showTtsLocalLogDialog(
         reverse: true,
         child: FushiSelectableText(
           lines.isEmpty ? t.audiobook_tts_local_log_empty : lines.join('\n'),
-          style: Theme.of(dialogContext).textTheme.bodySmall
-              ?.copyWith(fontFamily: 'monospace'),
+          style: Theme.of(
+            dialogContext,
+          ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
         ),
       ),
     ),

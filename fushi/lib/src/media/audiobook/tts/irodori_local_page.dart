@@ -407,8 +407,9 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
 
   Widget _secondary(String text) => Text(
     text,
-    style: Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: fushiNeutralSecondaryForeground(context)),
+    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+      color: fushiNeutralSecondaryForeground(context),
+    ),
   );
 
   /// 模型 / 端口两行（装前装后都能改）。

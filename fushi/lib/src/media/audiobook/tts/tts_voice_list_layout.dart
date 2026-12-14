@@ -225,8 +225,9 @@ class TtsVoiceListLayout extends StatelessWidget {
       selectedId: selectedId,
       activeId: activeId,
     );
-    final TextStyle? sectionStyle = Theme.of(context).textTheme.labelLarge
-        ?.copyWith(color: tokens.surfaces.onVariant);
+    final TextStyle? sectionStyle = Theme.of(
+      context,
+    ).textTheme.labelLarge?.copyWith(color: tokens.surfaces.onVariant);
     // 设置页壳把页头让位放在 padding.top 里（bodyConsumesTopPadding）：双栏不滚到
     // 页头底下，整体让开，两栏内部不再重复让位。
     return Padding(
@@ -292,8 +293,9 @@ class TtsVoiceListLayout extends StatelessWidget {
                 padding: EdgeInsets.all(tokens.spacing.card),
                 child: Text(
                   t.audiobook_tts_voice_empty,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: tokens.surfaces.onVariant),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: tokens.surfaces.onVariant,
+                  ),
                 ),
               ),
           ],
@@ -322,8 +324,9 @@ class TtsVoiceListLayout extends StatelessWidget {
                   child: Text(
                     t.audiobook_tts_voice_empty,
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyLarge
-                        ?.copyWith(color: tokens.surfaces.onVariant),
+                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      color: tokens.surfaces.onVariant,
+                    ),
                   ),
                 ),
               )

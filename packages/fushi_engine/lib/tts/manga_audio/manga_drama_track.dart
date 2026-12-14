@@ -491,10 +491,11 @@ List<MangaDramaSegment> _mergeSegments(List<MangaDramaSegment> raw) {
 
 /// 匹配口：section 正文 + cue 文本 → 与 cue 一一对应的 [CueMatch]。生产用
 /// [matchMangaDramaInBackground]（有声书匹配器，后台 isolate）。
-typedef MangaDramaMatcher = Future<List<CueMatch>> Function(
-  List<EpubSection> sections,
-  List<String> cueTexts,
-);
+typedef MangaDramaMatcher =
+    Future<List<CueMatch>> Function(
+      List<EpubSection> sections,
+      List<String> cueTexts,
+    );
 
 List<AudioCue> _matcherCues(List<String> cueTexts) => <AudioCue>[
   for (int i = 0; i < cueTexts.length; i++)
@@ -545,11 +546,12 @@ List<CueMatch> matchMangaDramaSync(
 /// 转录口：一个音频文件 → 它的 cue（[MangaDramaCue.fileIndex] = [fileIndex]）。生产是
 /// 应用层装配的设备端 ASR（`createAsrTranscriptionService`）；取消抛
 /// `TtsRenderCancelled`。
-typedef MangaDramaTranscriber = Future<List<MangaDramaCue>> Function(
-  String audioPath,
-  int fileIndex,
-  TtsRenderCancelToken cancel,
-);
+typedef MangaDramaTranscriber =
+    Future<List<MangaDramaCue>> Function(
+      String audioPath,
+      int fileIndex,
+      TtsRenderCancelToken cancel,
+    );
 
 /// 剪辑口：从 [sourcePath] 剪 `[startMs, endMs)`（[endMs] 为 null = 到末尾）写到
 /// [outputPath]，返回写出的时长（毫秒）。失败抛异常（整次失败：成品不能缺段）。
@@ -565,11 +567,8 @@ abstract interface class MangaDramaCutter {
 
 enum MangaDramaPhase { transcribing, matching, cutting }
 
-typedef MangaDramaProgress = void Function(
-  MangaDramaPhase phase,
-  int done,
-  int total,
-);
+typedef MangaDramaProgress =
+    void Function(MangaDramaPhase phase, int done, int total);
 
 /// 一次制作的结果。
 class MangaDramaOutcome {

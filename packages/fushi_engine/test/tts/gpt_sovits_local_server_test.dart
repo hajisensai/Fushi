@@ -129,12 +129,13 @@ void main() {
   test('进程在就绪前退出 → failed/exited，日志尾保留输出', () async {
     final _FakeProcess process = _FakeProcess();
     final GptSovitsLocalServer server = GptSovitsLocalServer(
-      spawn: (
-        String exe,
-        List<String> args, {
-        workingDirectory,
-        environment,
-      }) async => process,
+      spawn:
+          (
+            String exe,
+            List<String> args, {
+            workingDirectory,
+            environment,
+          }) async => process,
       probe: (int port) async => false,
       probeInterval: const Duration(milliseconds: 5),
     );
@@ -152,12 +153,13 @@ void main() {
   test('超时 → 杀进程并报 timeout', () async {
     final _FakeProcess process = _FakeProcess();
     final GptSovitsLocalServer server = GptSovitsLocalServer(
-      spawn: (
-        String exe,
-        List<String> args, {
-        workingDirectory,
-        environment,
-      }) async => process,
+      spawn:
+          (
+            String exe,
+            List<String> args, {
+            workingDirectory,
+            environment,
+          }) async => process,
       probe: (int port) async => false,
       readyTimeout: const Duration(milliseconds: 30),
       probeInterval: const Duration(milliseconds: 5),
@@ -221,12 +223,13 @@ void main() {
     );
     final List<int> killed = <int>[];
     final GptSovitsLocalServer server = GptSovitsLocalServer(
-      spawn: (
-        String exe,
-        List<String> args, {
-        workingDirectory,
-        environment,
-      }) async => throw StateError('must not spawn'),
+      spawn:
+          (
+            String exe,
+            List<String> args, {
+            workingDirectory,
+            environment,
+          }) async => throw StateError('must not spawn'),
       probe: (int port) async => true,
       pidOwnerCheck: (int pid, String exe) async =>
           pid == 777 && exe == spec.executable,
@@ -265,12 +268,13 @@ void main() {
   test('自起进程写 pid 文件、退出后删掉', () async {
     final _FakeProcess process = _FakeProcess();
     final GptSovitsLocalServer server = GptSovitsLocalServer(
-      spawn: (
-        String exe,
-        List<String> args, {
-        workingDirectory,
-        environment,
-      }) async => process,
+      spawn:
+          (
+            String exe,
+            List<String> args, {
+            workingDirectory,
+            environment,
+          }) async => process,
       probe: _probeAfter(1),
       probeInterval: Duration.zero,
     );

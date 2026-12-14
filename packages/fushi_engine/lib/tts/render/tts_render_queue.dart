@@ -385,11 +385,8 @@ class TtsRenderFailure implements Exception {
 }
 
 /// 进度回报：阶段 + 本阶段完成 / 总数。
-typedef TtsRenderProgress = void Function(
-  TtsRenderJobPhase phase,
-  int done,
-  int total,
-);
+typedef TtsRenderProgress =
+    void Function(TtsRenderJobPhase phase, int done, int total);
 
 /// 制作端口：跑完返回校对结果（没校对返回 null）。
 abstract interface class TtsRenderRunner {

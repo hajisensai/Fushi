@@ -649,11 +649,13 @@ void main() {
         'tts_s0003.tts-chapter.json',
       ]);
 
-      final Audiobook? row = await AudiobookRepository(db)
-          .registrationForBook(bookKey);
+      final Audiobook? row = await AudiobookRepository(
+        db,
+      ).registrationForBook(bookKey);
       expect(row!.audioPaths, landed);
-      final List<AudioCue> cues = await AudiobookRepository(db)
-          .cuesForBook(bookKey);
+      final List<AudioCue> cues = await AudiobookRepository(
+        db,
+      ).cuesForBook(bookKey);
       expect(
         <(String, int)>{
           for (final AudioCue c in cues) (c.chapterHref, c.audioFileIndex),
@@ -704,8 +706,9 @@ void main() {
         );
         expect(landed.map(p.basename), <String>['tts_s0002.m4a']);
         expect(imported.existsSync(), isFalse);
-        final List<AudioCue> cues = await AudiobookRepository(db)
-            .cuesForBook(bookKey);
+        final List<AudioCue> cues = await AudiobookRepository(
+          db,
+        ).cuesForBook(bookKey);
         expect(cues.every((AudioCue c) => c.chapterHref == 'c2.xhtml'), isTrue);
       },
     );

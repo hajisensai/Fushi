@@ -572,8 +572,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
 
   Future<int> _loadUnvoicedCount() async {
     try {
-      return (await ttsVoicingStoreFor(widget.appModel).load(widget.bookKey))
-          .length;
+      return (await ttsVoicingStoreFor(
+        widget.appModel,
+      ).load(widget.bookKey)).length;
     } catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.loadVoicing', e, stack);
       return 0;
@@ -589,8 +590,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     final SeriesCastProfile? series = _series;
     if (series == null) return;
     try {
-      final SeriesCastProfile fresh = await seriesCastStoreFor(widget.appModel)
-          .update(series.seriesKey, edit);
+      final SeriesCastProfile fresh = await seriesCastStoreFor(
+        widget.appModel,
+      ).update(series.seriesKey, edit);
       if (fresh.title.isEmpty) fresh.title = series.title;
       if (!mounted || _series?.seriesKey != fresh.seriesKey) return;
       setState(() {
@@ -808,8 +810,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     );
     if (picked == null || !mounted || _castLocked) return;
     try {
-      await seriesCastStoreFor(widget.appModel)
-          .link(widget.bookKey, picked == auto ? null : picked);
+      await seriesCastStoreFor(
+        widget.appModel,
+      ).link(widget.bookKey, picked == auto ? null : picked);
     } catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.linkSeries', e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
@@ -948,8 +951,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   // 未配音：列表页、补回。
 
   Future<List<TtsUnvoicedLineView>> _unvoicedViews() async {
-    final CastVoicingLedger ledger = await ttsVoicingStoreFor(widget.appModel)
-        .load(widget.bookKey);
+    final CastVoicingLedger ledger = await ttsVoicingStoreFor(
+      widget.appModel,
+    ).load(widget.bookKey);
     final TtsCastBundle bundle = await _loadCastBundle();
     if (mounted) {
       setState(() {
@@ -1343,9 +1347,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
                       header: _bookMissing
                           ? Padding(
                               padding: EdgeInsets.symmetric(
-                                horizontal: FushiDesignTokens.of(context)
-                                    .spacing
-                                    .page,
+                                horizontal: FushiDesignTokens.of(
+                                  context,
+                                ).spacing.page,
                               ),
                               child: _notice(
                                 'tts-studio-book-missing',
@@ -2241,8 +2245,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
               onTap: () => unawaited(_pickPause()),
               trailing: Text(
                 ttsPausePresetLabel(_pause),
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: fushiNeutralSecondaryForeground(context)),
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: fushiNeutralSecondaryForeground(context),
+                ),
               ),
             ),
             AdaptiveSettingsSwitchRow(
@@ -2467,8 +2472,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
               Text(
                 ttsRenderJobStatusText(job),
                 key: const ValueKey<String>('tts-studio-job-status'),
-                style: Theme.of(context).textTheme.bodyLarge
-                    ?.copyWith(color: statusColor),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyLarge?.copyWith(color: statusColor),
               ),
               if (!job.isTerminal) ...<Widget>[
                 const SizedBox(height: 10),

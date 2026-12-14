@@ -230,8 +230,9 @@ Future<TtsExistingAudiobook> readTtsExistingAudiobook({
   required Directory persistDir,
 }) async {
   // 「这本书现有的有声书」一律经身份登记（含只剩配对行的书，v183 I1）。
-  final Audiobook? audiobook = await AudiobookRepository(db)
-      .registrationForBook(bookKey);
+  final Audiobook? audiobook = await AudiobookRepository(
+    db,
+  ).registrationForBook(bookKey);
   return classifyTtsExistingAudiobook(
     audiobook: audiobook,
     stored: readTtsStoredChapters(

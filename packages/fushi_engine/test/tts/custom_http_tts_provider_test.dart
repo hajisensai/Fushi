@@ -44,36 +44,33 @@ void main() {
   });
 
   group('buildCustomHttpTtsRequest', () {
-    test(
-      'JSON body: placeholders substituted inside strings and re-encoded',
-      () {
-        const String text = 'He said "hi"\nback\\slash {lang}';
-        final CustomHttpTtsRequest r = buildCustomHttpTtsRequest(
-          const CustomHttpTtsConfig(
-            endpoint: 'http://127.0.0.1:8001/infer_single',
-            bodyTemplate:
-                '{"text": "{text}", "text_lang": "{lang}", "speed_facter": "{speed}",'
-                ' "label": "x{speed}x", "app_key": "{api_key}", "n": [1, "{lang}"]}',
-            lang: '日语',
-            speed: '1.25',
-            apiKey: 'k"1',
-          ),
-          text,
-        );
-        expect(r.method, 'POST');
-        expect(r.headers[HttpHeaders.contentTypeHeader], contains('json'));
-        final Object? decoded = jsonDecode(utf8.decode(r.body!));
-        expect(decoded, <String, Object?>{
-          // 文本里的 {lang} 是正文，不再被二次代入。
-          'text': text,
-          'text_lang': '日语',
-          'speed_facter': 1.25,
-          'label': 'x1.25x',
-          'app_key': 'k"1',
-          'n': <Object?>[1, '日语'],
-        });
-      },
-    );
+    test('JSON body: placeholders substituted inside strings and re-encoded', () {
+      const String text = 'He said "hi"\nback\\slash {lang}';
+      final CustomHttpTtsRequest r = buildCustomHttpTtsRequest(
+        const CustomHttpTtsConfig(
+          endpoint: 'http://127.0.0.1:8001/infer_single',
+          bodyTemplate:
+              '{"text": "{text}", "text_lang": "{lang}", "speed_facter": "{speed}",'
+              ' "label": "x{speed}x", "app_key": "{api_key}", "n": [1, "{lang}"]}',
+          lang: '日语',
+          speed: '1.25',
+          apiKey: 'k"1',
+        ),
+        text,
+      );
+      expect(r.method, 'POST');
+      expect(r.headers[HttpHeaders.contentTypeHeader], contains('json'));
+      final Object? decoded = jsonDecode(utf8.decode(r.body!));
+      expect(decoded, <String, Object?>{
+        // 文本里的 {lang} 是正文，不再被二次代入。
+        'text': text,
+        'text_lang': '日语',
+        'speed_facter': 1.25,
+        'label': 'x1.25x',
+        'app_key': 'k"1',
+        'n': <Object?>[1, '日语'],
+      });
+    });
 
     test('query template values are URL-encoded and appended', () {
       final CustomHttpTtsRequest r = buildCustomHttpTtsRequest(

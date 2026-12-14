@@ -538,8 +538,9 @@ void main() {
         await p.dispose();
         for (int i = 0; i < 10; i++) {
           expect(
-            File('${tmp.path}${Platform.pathSeparator}pool-$i.wav')
-                .existsSync(),
+            File(
+              '${tmp.path}${Platform.pathSeparator}pool-$i.wav',
+            ).existsSync(),
             isTrue,
           );
         }

@@ -116,8 +116,9 @@ String? voicevoxPlatformKey({String? os, String? arch}) {
 
 String _hostArch() {
   // Dart 没有直接给架构的 API：`Platform.version` 末尾形如 `on "windows_x64"`。
-  final RegExpMatch? m = RegExp(r'"[a-z]+_([a-z0-9]+)"')
-      .firstMatch(Platform.version);
+  final RegExpMatch? m = RegExp(
+    r'"[a-z]+_([a-z0-9]+)"',
+  ).firstMatch(Platform.version);
   return m?.group(1) ?? '';
 }
 
@@ -474,17 +475,16 @@ List<VoicevoxExtractCommand> voicevoxExtractCommands({
 }
 
 /// 起一个子进程（测试注入）。
-typedef VoicevoxSpawn = Future<Process> Function(
-  String executable,
-  List<String> arguments,
-);
+typedef VoicevoxSpawn =
+    Future<Process> Function(String executable, List<String> arguments);
 
 /// 发一次 GET（下载用；测试注入）。
-typedef VoicevoxHttpOpen = Future<ResumableDownloadResponse> Function(
-  HttpClient client,
-  Uri uri,
-  Map<String, String> headers,
-);
+typedef VoicevoxHttpOpen =
+    Future<ResumableDownloadResponse> Function(
+      HttpClient client,
+      Uri uri,
+      Map<String, String> headers,
+    );
 
 class VoicevoxInstaller extends EngineChangeNotifier {
   VoicevoxInstaller({
@@ -839,8 +839,10 @@ class VoicevoxInstaller extends EngineChangeNotifier {
           })
           .asFuture<void>();
       final int code = await process.exitCode;
-      await Future.wait(<Future<void>>[out, err])
-          .catchError((Object _) => <void>[]);
+      await Future.wait(<Future<void>>[
+        out,
+        err,
+      ]).catchError((Object _) => <void>[]);
       _extractor = null;
       if (code != 0) detail = 'extract exit $code';
       return code == 0;

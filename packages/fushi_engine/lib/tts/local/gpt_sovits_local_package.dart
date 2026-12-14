@@ -256,8 +256,9 @@ class GptSovitsInstallLayout {
   static bool _looksLikeRoot(Directory dir) =>
       File(p.join(dir.path, 'runtime', 'python.exe')).existsSync() &&
       File(p.join(dir.path, 'api_v2.py')).existsSync() &&
-      File(p.join(dir.path, 'GPT_SoVITS', 'configs', 'tts_infer.yaml'))
-          .existsSync();
+      File(
+        p.join(dir.path, 'GPT_SoVITS', 'configs', 'tts_infer.yaml'),
+      ).existsSync();
 
   /// [dir] 本身或它的直接子目录里找整合包根（解压出来多一层顶层目录很常见）。
   static GptSovitsInstallLayout? find(String dir) {
@@ -330,10 +331,11 @@ Future<bool> systemTarSupports7z({GptSovitsCommandRunner? run}) async {
 }
 
 /// 发起一次 GET（下载与清单共用）。测试注入。
-typedef GptSovitsHttpOpen = Future<ResumableDownloadResponse> Function(
-  Uri uri,
-  Map<String, String> headers,
-);
+typedef GptSovitsHttpOpen =
+    Future<ResumableDownloadResponse> Function(
+      Uri uri,
+      Map<String, String> headers,
+    );
 
 /// 下载 → 解压 → 配置的一次安装。进度经 [EngineChangeNotifier] 通知。
 class GptSovitsInstaller extends EngineChangeNotifier {
@@ -617,8 +619,10 @@ class GptSovitsInstaller extends EngineChangeNotifier {
         .asFuture<void>();
     final Future<void> out = tar.stdout.drain<void>();
     final int code = await tar.exitCode;
-    await Future.wait(<Future<void>>[err, out])
-        .catchError((Object _) => <void>[]);
+    await Future.wait(<Future<void>>[
+      err,
+      out,
+    ]).catchError((Object _) => <void>[]);
     _tar = null;
     if (code != 0) detail = errors.join('\n');
     return code == 0;

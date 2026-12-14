@@ -269,8 +269,9 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
 
   Widget _secondary(String text) => Text(
     text,
-    style: Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: fushiNeutralSecondaryForeground(context)),
+    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+      color: fushiNeutralSecondaryForeground(context),
+    ),
   );
 
   /// 角色使用条款：VOICEVOX 要求公开时标注「VOICEVOX:角色名」。

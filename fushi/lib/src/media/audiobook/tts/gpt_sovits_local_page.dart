@@ -273,8 +273,9 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
 
   Widget _secondary(String text) => Text(
     text,
-    style: Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(color: fushiNeutralSecondaryForeground(context)),
+    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+      color: fushiNeutralSecondaryForeground(context),
+    ),
   );
 
   List<Widget> _installSections() {

@@ -269,23 +269,25 @@ void main() {
     });
 
     test('请求行带全部字段（字段名与脚本一致）', () {
-      final Map<String, Object?> req = jsonDecode(
-        encodeIrodoriSynthesizeRequest(
-          IrodoriBatchJob(
-            id: 'j1',
-            items: <IrodoriBatchItem>[
-              const IrodoriBatchItem(
-                id: 'l',
-                text: 'うん',
-                refs: <String>['/r.wav'],
-                outputPath: '/o.wav',
-                seconds: 0.85,
-                seed: 3,
-              ),
-            ],
-          ),
-        ),
-      ) as Map<String, Object?>;
+      final Map<String, Object?> req =
+          jsonDecode(
+                encodeIrodoriSynthesizeRequest(
+                  IrodoriBatchJob(
+                    id: 'j1',
+                    items: <IrodoriBatchItem>[
+                      const IrodoriBatchItem(
+                        id: 'l',
+                        text: 'うん',
+                        refs: <String>['/r.wav'],
+                        outputPath: '/o.wav',
+                        seconds: 0.85,
+                        seed: 3,
+                      ),
+                    ],
+                  ),
+                ),
+              )
+              as Map<String, Object?>;
       expect(req['op'], 'synthesize');
       expect(req['job'], 'j1');
       final Map<String, Object?> item =

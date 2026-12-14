@@ -450,9 +450,9 @@ void main() {
     expect((duration! - 4500).abs(), lessThan(120));
     // 临时清单与半成品都已清理。
     expect(
-      Directory(p.dirname(out))
-          .listSync()
-          .map((FileSystemEntity e) => p.basename(e.path)),
+      Directory(
+        p.dirname(out),
+      ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
       <String>['tts_000.m4a'],
     );
   }, skip: ffmpeg == null || ffmpeg.isEmpty ? 'FUSHI_FFMPEG not set' : false);

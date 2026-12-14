@@ -240,8 +240,9 @@ void main() {
           loudnorm: false,
         );
         // 持久目录里：本章成品（入库时由 syncAudioFiles 拷入）+ 一个旧章的孤儿清单。
-        File(p.join(persist.path, '${chapter.stem}.m4a'))
-            .writeAsBytesSync(<int>[1, 2, 3]);
+        File(
+          p.join(persist.path, '${chapter.stem}.m4a'),
+        ).writeAsBytesSync(<int>[1, 2, 3]);
         final File stale = File(
           p.join(persist.path, 'tts_s0999$kTtsPersistedManifestSuffix'),
         )..writeAsStringSync('{}');
@@ -275,16 +276,17 @@ void main() {
     );
 
     test('no persisted audio means nothing to adopt', () async {
-      File(p.join(tmp.path, 'tts_s0004$kTtsPersistedManifestSuffix'))
-          .writeAsStringSync(
-            const TtsChapterManifest(
-              section: 4,
-              keys: <String>['a'],
-              durationsMs: <int>[100],
-              pausePreset: 'standard',
-              loudnorm: false,
-            ).encode(),
-          );
+      File(
+        p.join(tmp.path, 'tts_s0004$kTtsPersistedManifestSuffix'),
+      ).writeAsStringSync(
+        const TtsChapterManifest(
+          section: 4,
+          keys: <String>['a'],
+          durationsMs: <int>[100],
+          pausePreset: 'standard',
+          loudnorm: false,
+        ).encode(),
+      );
       expect(
         readTtsStoredChapters(tmp, manifestSuffix: kTtsPersistedManifestSuffix),
         isEmpty,

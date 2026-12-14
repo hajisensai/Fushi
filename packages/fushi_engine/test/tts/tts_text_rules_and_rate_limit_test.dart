@@ -63,10 +63,9 @@ void main() {
       expect(store.load(TtsTextRuleKind.pronunciation), isEmpty);
       // 另一个读者（同一偏好表）读到的也是这一份。
       expect(
-        TtsTextRulesStore(prefs)
-            .load(TtsTextRuleKind.postRecognition)
-            .single
-            .written,
+        TtsTextRulesStore(
+          prefs,
+        ).load(TtsTextRuleKind.postRecognition).single.written,
         'きょう',
       );
     });

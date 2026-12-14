@@ -361,8 +361,9 @@ void main() {
 
     test('叙述行未设时回落作品默认；全空返回 null（当前朗读声音）', () {
       expect(
-        CastVoiceAssignment(defaultVoice: 'def')
-            .resolve('A', CastLineKind.narration),
+        CastVoiceAssignment(
+          defaultVoice: 'def',
+        ).resolve('A', CastLineKind.narration),
         'def',
       );
       expect(CastVoiceAssignment().resolve('A', CastLineKind.spoken), isNull);
