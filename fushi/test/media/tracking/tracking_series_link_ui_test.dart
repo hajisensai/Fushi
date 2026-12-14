@@ -861,4 +861,51 @@ void main() {
       });
     });
   });
+
+  group('Track sheet of a volume link made before the format changed', () {
+    testWidgets('only removing is offered, not changing the volume number', (
+      WidgetTester tester,
+    ) async {
+      await open(tester);
+      await tester.runAsync(() async {
+        await insertBook('Ajin 01');
+        // The book is a manga now; its volume link is still a novel one.
+        await repository.saveMapping(
+          mediaType: TrackingMediaType.book,
+          mediaKey: 'Ajin 01',
+          mediaTitle: 'Ajin 01',
+          kind: TrackingKind.novel,
+          subjectId: 700,
+          subjectName: 'Ajin: Demi-Human',
+          progressMode: TrackingProgressMode.volume,
+          progressOffset: 1,
+          provider: _site,
+        );
+      });
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: BookTrackingDialog(
+            service: service,
+            bookKey: 'Ajin 01',
+            openSeriesCard: openCard,
+          ),
+        ),
+      );
+
+      expect(
+        find.byKey(const ValueKey<String>('book-tracking-format-relink-a')),
+        findsOneWidget,
+        reason: 'the link is stale',
+      );
+      Finder iconButton(String tooltip) => find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is FushiIconButton && widget.tooltip == tooltip,
+      );
+      expect(iconButton(t.media_tracking_track_unlink), findsOneWidget);
+      expect(iconButton(t.media_tracking_track_change_volume), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
 }

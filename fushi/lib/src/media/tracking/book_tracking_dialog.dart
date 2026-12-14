@@ -543,6 +543,7 @@ class _BookTrackingDialogState extends State<BookTrackingDialog>
           _LinkTile(
             link: link,
             busy: busy || !usable,
+            stale: site.linkFormatStale,
             onChangeVolume: () => unawaited(_changeVolume(link)),
             onUnlink: () => unawaited(_unlink(link)),
           ),
@@ -812,12 +813,17 @@ class _LinkTile extends StatelessWidget {
   const _LinkTile({
     required this.link,
     required this.busy,
+    required this.stale,
     required this.onChangeVolume,
     required this.onUnlink,
   });
 
   final MediaTrackingMappingRow link;
   final bool busy;
+
+  /// The link was made before the book's format changed: rewriting it under
+  /// its old kind is refused, so only removing (or linking again) is offered.
+  final bool stale;
   final VoidCallback onChangeVolume;
   final VoidCallback onUnlink;
 
@@ -860,7 +866,7 @@ class _LinkTile extends StatelessWidget {
                 ],
               ),
             ),
-            if (byVolume)
+            if (byVolume && !stale)
               FushiIconButton(
                 icon: FushiIcons.edit,
                 tooltip: t.media_tracking_track_change_volume,
