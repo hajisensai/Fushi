@@ -28,6 +28,9 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/source_library/source_library_scanner.dart'
+    show BookSourceRefresh, SourceLibraryScanner;
+import 'package:fushi_engine/media/source_library/book_source_condition.dart';
 import 'package:fushi/src/pages/base_history_page.dart';
 import 'package:fushi/src/pages/implementations/history_reader_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
@@ -746,7 +749,15 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
+  /// 书 [bookKey] 的「不可用 / 原件已变更」状况（整表由 [bookSourceConditionsProvider]
+  /// 在后台算好，这里只查表；还没算完 / 没有状况时 null）。
+  BookSourceCondition? _bookSourceCondition(String? bookKey) => bookKey == null
+      ? null
+      : ref.watch(bookSourceConditionsProvider).valueOrNull?[bookKey];
+
   void _refreshSrtBooks() {
+    // 用户刷新书架：来源盘重新挂上 / 掉线不写库，状况表要跟着重探一次。
+    ref.invalidate(bookSourceConditionsProvider);
     ref.invalidate(srtBooksProvider);
     _batchAudiobookInfoFuture = null;
     _batchAudiobookInfoResult = const {};
@@ -4563,6 +4574,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             ),
         audiobookDownloadFailed:
             bookKey != null && _failedLandedBookKeys.contains(bookKey),
+        condition: _bookSourceCondition(bookKey),
       ),
       tags: bookKey == null ? const <BookTagRow>[] : _bookTags(bookKey),
       // 这本书的下载任务还没跑完（导入收尾 / 有声书包）→ 本地卡接着画任务进度。

@@ -340,6 +340,11 @@ extension _ReaderHistoryCardWidgets on _ReaderFushiHistoryPageState {
 
   /// 本地书卡的副行：普通书 / 漫画只写阅读状态（不标类型）；有声书写「🎧 有声书 ·
   /// 46%」，对齐失败 / 部分对齐换错误 / 警示语气与原因。
+  ///
+  /// [condition]（[bookSourceConditionsProvider] 查出的这本书的状况）优先于其余各支：
+  /// 受管内容不在了的书整行换成错误语气的「不可用」（悬停给出原因与怎么恢复，拍板台
+  /// 1DaVBFXQEIc）——它打不开，进度 / 对齐状态此刻都不是用户要看的；原件在入库后变过的
+  /// 书在阅读状态前接警示语气的「原件已变更」（1DaVBFXQEIb）。
   _ShelfMetaSpec _localBookMeta({
     required double fraction,
     required bool completed,
@@ -347,9 +352,33 @@ extension _ReaderHistoryCardWidgets on _ReaderFushiHistoryPageState {
     HealthKind health = HealthKind.notApplicable,
     bool updateAvailable = false,
     bool audiobookDownloadFailed = false,
+    BookSourceCondition? condition,
   }) {
     final String status = _readProgressLabel(fraction, completed: completed);
     final bool done = completed || fraction >= 1;
+    final BookUnavailableReason? unavailable = condition?.unavailable;
+    if (unavailable != null) {
+      return _ShelfMetaSpec(
+        key: _kBookUnavailableMetaKey,
+        status: t.book_unavailable_meta,
+        icon: FushiIcons.error,
+        tone: ShelfMetaTone.error,
+        progress: fraction,
+        completed: done,
+        tooltip: bookUnavailableReasonText(unavailable),
+      );
+    }
+    if (condition?.sourceChanged ?? false) {
+      return _ShelfMetaSpec(
+        key: _kBookSourceChangedMetaKey,
+        status: '${t.book_source_changed_meta} · $status',
+        icon: FushiIcons.warning,
+        tone: ShelfMetaTone.warning,
+        progress: fraction,
+        completed: done,
+        tooltip: t.book_source_changed_tooltip,
+      );
+    }
     // 从对端下这本书时正文落地了、有声书包没下成：失败写在这本书自己的卡上（书照常
     // 可读，补拉入口在书卡菜单）。本机已经有有声书（例如之后由同步补齐）时不再提示。
     if (audiobookDownloadFailed && !audiobook) {
@@ -414,6 +443,26 @@ extension _ReaderHistoryCardWidgets on _ReaderFushiHistoryPageState {
     }
   }
 }
+
+/// 「不可用」副行的 key（widget 测试定位用）。
+const ValueKey<String> _kBookUnavailableMetaKey = ValueKey<String>(
+  'shelf_meta_book_unavailable',
+);
+
+/// 「原件已变更」副行的 key（widget 测试定位用）。
+const ValueKey<String> _kBookSourceChangedMetaKey = ValueKey<String>(
+  'shelf_meta_book_source_changed',
+);
+
+/// [reason] 给用户看的一句话：文件为什么不在、怎么恢复。
+String bookUnavailableReasonText(BookUnavailableReason reason) =>
+    switch (reason) {
+      BookUnavailableReason.sourceOffline => t.book_unavailable_source_offline,
+      BookUnavailableReason.originalMissing =>
+        t.book_unavailable_original_missing,
+      BookUnavailableReason.needsRescan => t.book_unavailable_needs_rescan,
+      BookUnavailableReason.needsReimport => t.book_unavailable_needs_reimport,
+    };
 
 /// 「有声书下载失败」副行的 key（widget 测试定位用）。
 const ValueKey<String> _kAudiobookDownloadFailedMetaKey = ValueKey<String>(

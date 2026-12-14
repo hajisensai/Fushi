@@ -185,6 +185,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         audiobook: true,
         health: _getAudiobookInfo(book.bookKey).healthKind,
         updateAvailable: updateAvailable,
+        condition: _bookSourceCondition(book.bookKey),
       );
       if (hasProgress) return meta;
       return _ShelfMetaSpec(
@@ -564,6 +565,24 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             onPressed: book == null
                 ? () => _openEpubDetail(item)
                 : () => _openSrtDetail(menu, book),
+          ),
+        ];
+      case BookMenuAction.refreshFromSource:
+        // 只标记、不自动刷新（拍板台 1DaVBFXQEIb）：扫描发现原件变了的书才有这一项。
+        final int? changedSourceId = ref
+            .read(bookSourceConditionsProvider)
+            .valueOrNull?[bookKey]
+            ?.changedSourceId;
+        if (changedSourceId == null) return const <DialogAction>[];
+        return <DialogAction>[
+          DialogListAction(
+            label: t.book_source_refresh_action,
+            icon: FushiIcons.refresh,
+            group: DialogActionGroup.content,
+            onPressed: () async {
+              Navigator.pop(menu);
+              await _refreshBookFromSource(bookKey, changedSourceId);
+            },
           ),
         ];
       case BookMenuAction.fileLocation:
@@ -1001,6 +1020,61 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       _srtMissingAudio.hasMissingAudio(book);
 
   /// 反馈 IHgBrvHizT：断链书卡的处置（不再提示 / 转纯字幕书）与各自撤销的唯一入口。
+  /// 「从原件刷新」（拍板台 1DaVBFXQEIb）：确认后由扫描引擎拿来源 [sourceId] 里变更后的
+  /// 原件按原条目重建这本书（书 ID / 进度 / 统计不动），结果用 toast 报出来——章节结构
+  /// 变了、挂着有声书时如实提示「位置 / 对齐可能对不上」，不静默。
+  Future<void> _refreshBookFromSource(String bookKey, int sourceId) async {
+    final bool confirmed = await showFushiConfirmDialog(
+      context: context,
+      title: t.book_source_refresh_action,
+      message: t.book_source_refresh_confirm,
+      confirmLabel: t.book_source_refresh_action,
+      icon: FushiIcons.refresh,
+    );
+    if (!confirmed || !mounted) return;
+    final FushiDatabase db = appModel.database;
+    try {
+      final EpubBookRow? book = await db.getEpubBook(bookKey);
+      final MediaSourceRow? source = await db.getMediaSourceById(sourceId);
+      final BookSourceRefresh? refreshed = book == null || source == null
+          ? null
+          : await SourceLibraryScanner(
+              db,
+              transcribeAudiobook: null,
+            ).refreshBookFromSource(source, book.uid);
+      if (refreshed == null) {
+        FushiToast.show(msg: t.book_source_refresh_not_needed);
+      } else {
+        final bool caveat =
+            refreshed.structureChanged || refreshed.hasAudiobook;
+        FushiToast.show(
+          msg: <String>[
+            t.book_source_refresh_done,
+            if (refreshed.structureChanged)
+              t.book_source_refresh_positions_hint,
+            if (refreshed.hasAudiobook) t.book_source_refresh_audiobook_hint,
+          ].join('\n'),
+          severity: caveat ? ToastSeverity.warning : ToastSeverity.success,
+        );
+      }
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log(
+        'ReaderShelf.refreshBookFromSource',
+        e,
+        stack,
+      );
+      FushiToast.show(
+        msg: t.book_source_refresh_failed(error: '$e'),
+        severity: ToastSeverity.error,
+      );
+    }
+    if (!mounted) return;
+    // 正文换了：书单（封面 / 章节数）与状况表一起重算。
+    ref.invalidate(bookSourceConditionsProvider);
+    ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+    _rebuild(() {});
+  }
+
   SrtBookMissingAudio get _srtMissingAudio =>
       SrtBookMissingAudio(repository: SrtBookRepository(appModel.database));
 
