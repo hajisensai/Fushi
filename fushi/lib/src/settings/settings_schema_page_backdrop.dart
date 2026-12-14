@@ -288,7 +288,7 @@ sealed class PageBackdropTier {
   /// 本层不单独设时实际生效的设置：模块继承全局，页面继承所属模块。
   PageBackdropSettings get inherited;
 
-  /// 写本层的预设；null = 恢复继承（连同本层的图片一起删）。
+  /// 写本层的预设；null = 恢复继承（只删预设，本层的图片留着）。
   Future<void> setPreset(ThemeNotifier theme, PageBackdropPreset? preset);
 
   Future<void> clearPortraitImage(ThemeNotifier theme);
@@ -633,15 +633,17 @@ int? pageBackdropCropMaxDimension(Size display) {
 const String kPageBackdropFollowCliValue = 'follow';
 
 /// 选 [preset] 前是否得先选图：「自定义图片」而这一层（[layer] 为 null = 全局）还没有图。
+/// 模块 / 页面层看图片表而不是 [PageBackdropTier.own]：恢复跟随后预设没了、图还在。
 /// 选择器据此改成弹选图，CLI 据此拒绝（先用 `config backdrop-image` 导入）。
 bool pageBackdropPresetNeedsImage(
+  ThemeNotifier theme,
   PageBackdropTier? layer,
   PageBackdropPreset? preset,
 ) {
   if (preset != PageBackdropPreset.custom) return false;
   return layer == null
       ? pageBackdropSettings.value.landscapeImagePath == null
-      : layer.own?.landscapeImagePath == null;
+      : !theme.pageBackdropScopedHasLandscapeImage(layer.wire);
 }
 
 /// 写一层的预设：选择器的格子与 CLI `config set` 共用这一个写入函数。
@@ -681,7 +683,7 @@ SettingsCliValue pageBackdropPresetCliValue(PageBackdropTier? layer) {
           : PageBackdropPreset.values.firstWhere(
               (PageBackdropPreset p) => p.wire == value,
             );
-      if (pageBackdropPresetNeedsImage(layer, preset)) {
+      if (pageBackdropPresetNeedsImage(_theme(c), layer, preset)) {
         final String scope = switch (layer) {
           null => '',
           PageBackdropModuleTier(:final String wire) => ' --module $wire',
@@ -837,6 +839,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
   /// 本选择器的格子：全局选择器是全部预设；模块 / 页面选择器先是「跟随全局 / 跟随模块」
   /// 再是全部预设。
   List<_PresetChoice> _choices() {
+    final ThemeNotifier theme = settingsContext.appModel.themeNotifier;
     final PageBackdropSettings global = pageBackdropSettings.value;
     final PageBackdropTier? layer = this.layer;
     if (layer == null) {
@@ -846,7 +849,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
             preset: preset,
             label: _presetLabel(preset),
             preview: global.copyWith(preset: preset),
-            needsImage: pageBackdropPresetNeedsImage(null, preset),
+            needsImage: pageBackdropPresetNeedsImage(theme, null, preset),
             selected: global.preset == preset,
           ),
       ];
@@ -873,7 +876,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
               portraitImagePath: override?.portraitImagePath,
             ),
           ),
-          needsImage: pageBackdropPresetNeedsImage(layer, preset),
+          needsImage: pageBackdropPresetNeedsImage(theme, layer, preset),
           selected: override?.preset == preset,
         ),
     ];

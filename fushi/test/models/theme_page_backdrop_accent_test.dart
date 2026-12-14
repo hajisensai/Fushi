@@ -631,7 +631,7 @@ void main() {
     expect(primary(), accent);
   });
 
-  test('复习答题页单独设图：与模块层同存一对键互不丢，恢复继承才删图（拍板台 xxbbL0j15l）', () async {
+  test('复习答题页单独设图：与模块层同存一对键互不丢，恢复继承只删预设、图留着（拍板台 xxbbL0j15l）', () async {
     notifier = build();
     await notifier.setPageBackdropModulePreset(
       HomeTab.srs,
@@ -685,17 +685,17 @@ void main() {
     );
     expect(File(review.landscapeImagePath!).existsSync(), isTrue);
 
-    // 恢复继承：连同本页的图一起删，回到模块（此时即全局）。
+    // 恢复继承：只删预设，图留着（回读式撤销能写回 custom），回到模块（此时即全局）。
     await notifier.setPageBackdropPagePreset(PageBackdropPage.srsReview, null);
     expect(pageBackdropPageOverrides.value, isEmpty);
-    expect(File(review.landscapeImagePath!).existsSync(), isFalse);
+    expect(File(review.landscapeImagePath!).existsSync(), isTrue);
     expect(
       pageBackdropSettingsFor(null, page: PageBackdropPage.srsReview),
       pageBackdropSettings.value,
     );
   });
 
-  test('模块单独设形状预设；恢复跟随全局连同模块图片一起删', () async {
+  test('模块单独设形状预设；恢复跟随全局只删预设、模块图片留着', () async {
     notifier = build();
     await notifier.setPageBackdropModulePreset(
       HomeTab.video,
@@ -733,7 +733,7 @@ void main() {
 
     await notifier.setPageBackdropModulePreset(HomeTab.video, null);
     expect(pageBackdropModuleOverrides.value, isEmpty);
-    expect(File(video.landscapeImagePath!).existsSync(), isFalse);
+    expect(File(video.landscapeImagePath!).existsSync(), isTrue);
     expect(pageBackdropSettingsFor(HomeTab.video), pageBackdropSettings.value);
   });
 

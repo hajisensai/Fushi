@@ -172,6 +172,42 @@ void main() {
     expect(cli.read(sc), kPageBackdropFollowCliValue);
   });
 
+  testWidgets('模块 custom 带图 follow 后图留着，回读式撤销（写回 custom）图与预设都回来', (
+    WidgetTester tester,
+  ) async {
+    await pumpContext(tester);
+    final SettingsCliValue cli = cliOf(
+      buildPageBackdropModuleDestination(HomeTab.books),
+      'appearance.page_backdrop.module.books.preset',
+    );
+    final File photo = File('${scratch.path}/photo.jpg')
+      ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+    await tester.runAsync(
+      () => theme.importPageBackdropModuleImage(
+        HomeTab.books,
+        photo,
+        portrait: false,
+      ),
+    );
+    final String? imagePath =
+        pageBackdropModuleOverrides.value[HomeTab.books]?.landscapeImagePath;
+    expect(imagePath, isNotNull);
+    expect(cli.read(sc), 'custom');
+
+    // settings.set 的撤销 = 执行前回读到的值再写一遍。
+    final String before = cli.read(sc);
+    await tester.runAsync(() => cli.write(sc, kPageBackdropFollowCliValue));
+    expect(pageBackdropModuleOverrides.value[HomeTab.books], isNull);
+    expect(File(imagePath!).existsSync(), isTrue);
+
+    await tester.runAsync(() => cli.write(sc, before));
+    expect(cli.read(sc), 'custom');
+    expect(
+      pageBackdropModuleOverrides.value[HomeTab.books]?.landscapeImagePath,
+      imagePath,
+    );
+  });
+
   testWidgets('复习答题页预设：plain 关掉这一页的背景，follow 回到跟随模块', (
     WidgetTester tester,
   ) async {
