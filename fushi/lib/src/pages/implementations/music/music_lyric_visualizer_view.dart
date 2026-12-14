@@ -604,6 +604,7 @@ Future<LyricVisualizerPick?> showLyricVisualizerPicker({
   required Future<void> Function(String mode, Map<String, Object?> values)
   onTuningsChanged,
   String? backgroundId,
+  LyricVisualizerTuningPreviewBuilder? tuningPreview,
 }) {
   return adaptiveModalSheet<LyricVisualizerPick>(
     context: context,
@@ -613,6 +614,7 @@ Future<LyricVisualizerPick?> showLyricVisualizerPicker({
       tunings: tunings,
       onTuningsChanged: onTuningsChanged,
       backgroundId: backgroundId,
+      tuningPreview: tuningPreview,
     ),
   );
 }
@@ -624,6 +626,7 @@ class _LyricVisualizerPicker extends StatefulWidget {
     required this.tunings,
     required this.onTuningsChanged,
     this.backgroundId,
+    this.tuningPreview,
   });
 
   final LyricVisualizerMode current;
@@ -632,6 +635,9 @@ class _LyricVisualizerPicker extends StatefulWidget {
   final Future<void> Function(String mode, Map<String, Object?> values)
   onTuningsChanged;
   final String? backgroundId;
+
+  /// 参数面板顶部的实时预览；null = 面板不带预览。
+  final LyricVisualizerTuningPreviewBuilder? tuningPreview;
 
   @override
   State<_LyricVisualizerPicker> createState() => _LyricVisualizerPickerState();
@@ -642,11 +648,27 @@ class _LyricVisualizerPickerState extends State<_LyricVisualizerPicker> {
   late final Map<String, Map<String, Object?>> _tunings =
       <String, Map<String, Object?>>{...widget.tunings};
 
+  /// 参数面板的预览：画 [mode] 这个样式，[tuningKey] 下的参数换成面板里正在改的值，
+  /// 其余沿用已落库的。
+  LyricVisualizerTuningPanelPreview? _previewFor(
+    LyricVisualizerMode mode,
+    String tuningKey,
+  ) {
+    final LyricVisualizerTuningPreviewBuilder? build = widget.tuningPreview;
+    if (build == null) return null;
+    return (BuildContext context, Map<String, Object?> values) => build(
+      context,
+      mode,
+      <String, Map<String, Object?>>{..._tunings, tuningKey: values},
+    );
+  }
+
   Future<void> _openTuning(LyricVisualizerEntry entry) async {
     final Map<String, Object?>? next = await showLyricVisualizerTuningSheet(
       context: context,
       entry: entry,
       stored: _tunings[entry.mode.prefValue] ?? const <String, Object?>{},
+      preview: _previewFor(entry.mode, entry.mode.prefValue),
     );
     if (next == null || !mounted) return;
     setState(() {
@@ -668,6 +690,7 @@ class _LyricVisualizerPickerState extends State<_LyricVisualizerPicker> {
           context: context,
           background: background,
           stored: _tunings[key] ?? const <String, Object?>{},
+          preview: _previewFor(widget.current, key),
         );
     if (next == null || !mounted) return;
     setState(() {
@@ -844,6 +867,9 @@ double lyricVisualizerStyleTileWidth(double gridWidth) {
   return math.max(0, usable - _kStyleGridSpacing * (columns - 1)) / columns;
 }
 
+/// 参数面板顶部预览的高度上限。
+const double _kTuningPreviewHeight = 180;
+
 const EdgeInsets _kStyleGridPadding = EdgeInsets.fromLTRB(16, 8, 16, 16);
 const double _kStyleGridMaxTileWidth = 220;
 const double _kStyleGridSpacing = 12;
@@ -935,11 +961,15 @@ Future<Map<String, Object?>?> showLyricVisualizerTuningSheet({
   required BuildContext context,
   required LyricVisualizerEntry entry,
   required Map<String, Object?> stored,
+  LyricVisualizerTuningPanelPreview? preview,
 }) {
   return adaptiveModalSheet<Map<String, Object?>>(
     context: context,
-    builder: (BuildContext context) =>
-        LyricVisualizerTuningPanel(entry: entry, stored: stored),
+    builder: (BuildContext context) => LyricVisualizerTuningPanel(
+      entry: entry,
+      stored: stored,
+      preview: preview,
+    ),
   );
 }
 
@@ -949,6 +979,7 @@ Future<Map<String, Object?>?> showLyricVisualizerBackgroundTuningSheet({
   required BuildContext context,
   required LyricVisualizerBackgroundEntry background,
   required Map<String, Object?> stored,
+  LyricVisualizerTuningPanelPreview? preview,
 }) {
   return adaptiveModalSheet<Map<String, Object?>>(
     context: context,
@@ -956,9 +987,22 @@ Future<Map<String, Object?>?> showLyricVisualizerBackgroundTuningSheet({
       title: background.label,
       specs: background.tunings,
       stored: stored,
+      preview: preview,
     ),
   );
 }
+
+/// 参数面板顶部的实时预览：[values] 是面板里此刻的工作值（还没确定、没落库）。
+typedef LyricVisualizerTuningPanelPreview =
+    Widget Function(BuildContext context, Map<String, Object?> values);
+
+/// 宿主给的预览工厂：画 [mode] 这个样式，[tunings] 是已把面板工作值并进去的全部参数。
+typedef LyricVisualizerTuningPreviewBuilder =
+    Widget Function(
+      BuildContext context,
+      LyricVisualizerMode mode,
+      Map<String, Map<String, Object?>> tunings,
+    );
 
 /// 参数面板本体（可单测）：滑杆 / 开关 / 单选 / 颜色 / 文本 / 素材包，条件显隐、分组折叠、预设。
 class LyricVisualizerTuningPanel extends StatefulWidget {
@@ -966,6 +1010,7 @@ class LyricVisualizerTuningPanel extends StatefulWidget {
     super.key,
     required LyricVisualizerEntry entry,
     required this.stored,
+    this.preview,
     this.assetStore = LyricVisualizerAssetStore.open,
     this.pickAssetFiles = pickLyricVisualizerAssetFiles,
   }) : title = entry.label,
@@ -977,6 +1022,7 @@ class LyricVisualizerTuningPanel extends StatefulWidget {
     required this.title,
     required this.specs,
     required this.stored,
+    this.preview,
     this.presets = const <LyricVisualizerTuningPreset>[],
     this.assetStore = LyricVisualizerAssetStore.open,
     this.pickAssetFiles = pickLyricVisualizerAssetFiles,
@@ -986,6 +1032,9 @@ class LyricVisualizerTuningPanel extends StatefulWidget {
   final List<LyricVisualizerTuningSpec> specs;
   final List<LyricVisualizerTuningPreset> presets;
   final Map<String, Object?> stored;
+
+  /// 顶部实时预览（任何一项参数一动就按工作值重画）；null = 不带预览。
+  final LyricVisualizerTuningPanelPreview? preview;
 
   /// 素材库（测试注入临时目录）。
   final Future<LyricVisualizerAssetStore> Function() assetStore;
@@ -1207,6 +1256,22 @@ class _LyricVisualizerTuningPanelState
             padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
             child: Text(widget.title(), style: theme.textTheme.titleLarge),
           ),
+          if (widget.preview
+              case final LyricVisualizerTuningPanelPreview preview)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: SizedBox(
+                key: const ValueKey<String>('music_visualizer_tuning_preview'),
+                height: math.min(
+                  _kTuningPreviewHeight,
+                  MediaQuery.sizeOf(context).height * 0.25,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: preview(context, _diff()),
+                ),
+              ),
+            ),
           if (widget.presets.isNotEmpty) _presets(),
           Flexible(
             child: ListView(
