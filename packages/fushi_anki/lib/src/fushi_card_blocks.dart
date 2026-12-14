@@ -12,6 +12,7 @@ import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
+import 'card_type.dart';
 import 'fushi_card_template_data.dart';
 import 'fushi_card_template_history.dart';
 import 'fushi_field_role.dart';
@@ -126,7 +127,8 @@ enum FushiCardFrontBlock {
   /// 词频序位角标（外观里开了「正面显示词频」才显示）。
   frequency,
 
-  /// 卡型决定的题面：单词 / 例句 / 单词 + 例句 / 点击 / 听力。
+  /// 卡型决定的题面：单词 / 例句 / 单词 + 例句 / 点击 / 听力 / 挖空。默认跟随笔记的卡型开关；
+  /// 选项 [kFushiOptCard] 可把这个模板的题面固定成某一种卡型（「添加卡片模板 › 挖空」）。
   prompt,
 
   /// 提示。
@@ -140,15 +142,26 @@ enum FushiCardOptionKind {
 
   /// 文字（空 = 用默认）。
   text,
+
+  /// 从固定清单里选一个（[FushiCardBlockOption.choices]；空 = 用默认）。清单外的值按默认处理。
+  choice,
 }
 
 /// 内置区块的一个选项。
 class FushiCardBlockOption {
-  const FushiCardBlockOption(this.name, this.kind, {this.defaultValue = ''});
+  const FushiCardBlockOption(
+    this.name,
+    this.kind, {
+    this.defaultValue = '',
+    this.choices = const <String>[],
+  });
 
   /// 选项名（模板属性 `data-fc-opt-<name>`）。
   final String name;
   final FushiCardOptionKind kind;
+
+  /// [FushiCardOptionKind.choice] 的可选值（不含默认的空值）。
+  final List<String> choices;
 
   /// 默认值：等于默认值的选项不写进模板。
   final String defaultValue;
@@ -179,6 +192,11 @@ const String kFushiOptLabel = 'label';
 /// Anki 同样生效（Anki 里没有宿主的外观开关）；app 里与外观「汉字笔顺」任一开着就画。
 const String kFushiOptStrokes = 'strokes';
 
+/// 题面：固定卡型（[CardType.wire]；空 = 跟随笔记的卡型开关）。固定后模板里的题面区块只剩那种
+/// 卡型的一段（不带 `{{#Is*Card}}` 条件），所以导出到 Anki 同样按固定卡型出题；原生卡面按
+/// [FushiCardBlockItem.fixedCardType] 覆盖笔记卡型。
+const String kFushiOptCard = 'card';
+
 /// 内置区块 [block]（[FushiCardBlock] 或 [FushiCardFrontBlock]）可调的选项。
 List<FushiCardBlockOption> fushiCardBlockOptions(Enum block) => switch (block) {
   FushiCardBlock.term => <FushiCardBlockOption>[
@@ -200,7 +218,14 @@ List<FushiCardBlockOption> fushiCardBlockOptions(Enum block) => switch (block) {
   FushiCardBlock.source => const <FushiCardBlockOption>[
     FushiCardBlockOption(kFushiOptLabel, FushiCardOptionKind.text),
   ],
-  FushiCardFrontBlock.prompt => <FushiCardBlockOption>[_toggle(kFushiOptPitch)],
+  FushiCardFrontBlock.prompt => <FushiCardBlockOption>[
+    _toggle(kFushiOptPitch),
+    FushiCardBlockOption(
+      kFushiOptCard,
+      FushiCardOptionKind.choice,
+      choices: <String>[for (final CardType t in CardType.values) t.wire],
+    ),
+  ],
   _ => const <FushiCardBlockOption>[],
 };
 
@@ -281,9 +306,12 @@ final class FushiCardBlockItem extends FushiCardItem {
     for (final FushiCardBlockOption o in fushiCardBlockOptions(block)) {
       final String? given = raw[o.name];
       if (given == null) continue;
-      final String v = o.kind == FushiCardOptionKind.text
-          ? _cleanText(given)
-          : (given == '1' ? '1' : '0');
+      final String v = switch (o.kind) {
+        FushiCardOptionKind.text => _cleanText(given),
+        FushiCardOptionKind.choice =>
+          o.choices.contains(given) ? given : o.defaultValue,
+        FushiCardOptionKind.toggle => given == '1' ? '1' : '0',
+      };
       if (v != o.defaultValue) out[o.name] = v;
     }
     return Map<String, String>.unmodifiable(out);
@@ -306,6 +334,11 @@ final class FushiCardBlockItem extends FushiCardItem {
 
   /// 文字选项 [name] 的当前值（空 = 默认）。
   String text(String name) => options[name] ?? '';
+
+  /// 题面区块固定的卡型（[kFushiOptCard]）；不是题面区块或跟随笔记卡型为 null。
+  CardType? get fixedCardType => block == FushiCardFrontBlock.prompt
+      ? CardType.tryParse(options[kFushiOptCard])
+      : null;
 
   /// 改一个选项后的新区块。
   FushiCardBlockItem withOption(String name, String value) =>
@@ -696,6 +729,10 @@ String fushiCardItemSnippet(FushiCardItem item) {
 /// 内置区块 [block] 以 [base]（某一版默认模板里这个区块的原文）为底、套上选项 [options] 后的原文。
 String _blockSnippetFrom(String base, Enum block, Map<String, String> options) {
   String s = base;
+  if (block == FushiCardFrontBlock.prompt) {
+    final CardType? fixed = CardType.tryParse(options[kFushiOptCard]);
+    if (fixed != null) s = _fixedPromptOf(s, fixed) ?? s;
+  }
   final String marker = 'data-fc-block="${block.name}"';
   final StringBuffer attrs = StringBuffer();
   for (final FushiCardBlockOption o in fushiCardBlockOptions(block)) {
@@ -711,6 +748,33 @@ String _blockSnippetFrom(String base, Enum block, Map<String, String> options) {
     }
   }
   return s.replaceFirst(marker, '$marker$attrs');
+}
+
+final RegExp _wordPromptSection = RegExp(
+  r'(?:\{\{\^Is\w+Card\}\}\s*)+([\s\S]*?)(?:\{\{/Is\w+Card\}\}\s*)+',
+);
+
+/// 题面区块原文 [base] 固定成卡型 [type] 后的原文：只留 [type] 那一段（去掉 `{{#Is*Card}}` /
+/// 单词卡的 `{{^Is*Card}}…` 条件），外层题面元素不变。[base]（某一版旧模板）里没有这种卡型的
+/// 一段时为 null。
+String? _fixedPromptOf(String base, CardType type) {
+  final int open = base.indexOf('data-fc-block="prompt"');
+  final int headEnd = open < 0 ? -1 : base.indexOf('>', open);
+  final int tail = base.lastIndexOf('</div>');
+  if (headEnd < 0 || tail <= headEnd) return null;
+  final String inner = base.substring(headEnd + 1, tail);
+  final FushiFieldRole? role = type.switchRole;
+  final String? section;
+  if (role == null) {
+    section = _wordPromptSection.firstMatch(inner)?.group(1);
+  } else {
+    final String f = RegExp.escape(role.fushiCardName);
+    section = RegExp(
+      '\\{\\{#$f\\}\\}([\\s\\S]*?)\\{\\{/$f\\}\\}',
+    ).firstMatch(inner)?.group(1);
+  }
+  if (section == null) return null;
+  return '${base.substring(0, headEnd + 1)}${section.trim()}${base.substring(tail)}';
 }
 
 /// 模板里一段区块 [s]（原文 [raw]）对应的布局项；内置区块在 [seen] 里已出现过的按 HTML 区块。

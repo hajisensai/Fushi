@@ -134,4 +134,120 @@ void main() {
       expect(p.mismatch, contains('fc-future'));
     });
   });
+
+  group('题面区块固定卡型（kFushiOptCard）', () {
+    FushiCardBlockItem prompt(String card) => FushiCardBlockItem(
+      FushiCardFrontBlock.prompt,
+      options: <String, String>{kFushiOptCard: card},
+    );
+
+    String frontWith(List<FushiCardItem> items) =>
+        fushiCardTemplateFor(FushiCardSide.front, items);
+
+    Map<String, String> fields(Map<String, String> extra) => <String, String>{
+      for (final String f in FushiCardNoteType.fields) f: '',
+      'Term': 'キャッチ',
+      'Sentence': 'アタシが<b>キャッチ</b>。',
+      'Hint': '受け止める',
+      ...extra,
+    };
+
+    String render(String front, Map<String, String> f) => renderAnkiCard(
+      questionTemplate: front,
+      answerTemplate: kFushiCardBackTemplate,
+      noteFields: f,
+      cardOrd: 0,
+      isCloze: false,
+    ).question.replaceAll(RegExp(r'<script>[\s\S]*?</script>'), '');
+
+    test('默认（跟随笔记卡型）不写进模板，选项清单是全部卡型 wire 名', () {
+      final FushiCardBlockOption o = fushiCardBlockOptions(
+        FushiCardFrontBlock.prompt,
+      ).firstWhere((FushiCardBlockOption o) => o.name == kFushiOptCard);
+      expect(o.kind, FushiCardOptionKind.choice);
+      expect(o.defaultValue, '');
+      expect(o.choices, <String>[
+        for (final CardType t in CardType.values) t.wire,
+      ]);
+      expect(prompt('').options, isEmpty);
+      expect(prompt('').fixedCardType, isNull);
+      expect(prompt('nonsense').options, isEmpty, reason: '清单外的值按默认');
+      expect(
+        frontWith(kFushiCardDefaultFrontItems),
+        isNot(contains('data-fc-opt-$kFushiOptCard')),
+      );
+      // 内置正面模板照旧读成默认布局（旧模板识别不受影响）。
+      expect(
+        fushiCardFrontLayoutOf(kFushiCardFrontTemplate),
+        kFushiCardDefaultFrontItems,
+      );
+    });
+
+    test('每种卡型都能往返：生成的模板读回同一个区块（带选项）', () {
+      for (final CardType type in CardType.values) {
+        final FushiCardBlockItem item = prompt(type.wire);
+        expect(item.fixedCardType, type);
+        final String t = frontWith(<FushiCardItem>[
+          item,
+          FushiCardBlockItem(FushiCardFrontBlock.hint),
+        ]);
+        expect(t, contains('data-fc-opt-$kFushiOptCard="${type.wire}"'));
+        expect(fushiCardFrontLayoutOf(t), <FushiCardItem>[
+          item,
+          FushiCardBlockItem(FushiCardFrontBlock.hint),
+        ], reason: type.wire);
+      }
+      // 与音调开关叠加。
+      final FushiCardBlockItem both = prompt(
+        CardType.word.wire,
+      ).withOption(kFushiOptPitch, '0');
+      expect(
+        fushiCardFrontLayoutOf(frontWith(<FushiCardItem>[both])),
+        <FushiCardItem>[both],
+      );
+      expect(fushiCardItemSnippet(both), isNot(contains('fc-front-pitch')));
+    });
+
+    test('固定挖空：题面只剩挖空那一段、不看笔记卡型开关（Anki 渲染路径）', () {
+      final String t = frontWith(<FushiCardItem>[
+        prompt(CardType.cloze.wire),
+        FushiCardBlockItem(FushiCardFrontBlock.hint),
+      ]);
+      final String snippet = fushiCardItemSnippet(prompt(CardType.cloze.wire));
+      expect(snippet, isNot(contains('{{#Is')));
+      expect(snippet, isNot(contains('{{^Is')));
+      expect(snippet, contains('fc-front-cloze'));
+      // 笔记本身是单词卡 / 听力卡：照样出挖空题面。
+      for (final Map<String, String> extra in <Map<String, String>>[
+        const <String, String>{},
+        const <String, String>{
+          'IsAudioCard': 'x',
+          'SentenceAudio': '[sound:s.mp3]',
+        },
+      ]) {
+        final String html = render(t, fields(extra));
+        expect(html, contains('fc-front-cloze'));
+        expect(html, contains('fc-front-sentence--masked'));
+        expect(html, isNot(contains('fc-front-term')));
+        expect(html, isNot(contains('[sound:')));
+        expect(
+          html.replaceAll(RegExp(r'<b>[^<]*</b>'), ''),
+          isNot(contains('キャッチ')),
+        );
+        expect(html, contains('fc-hint'));
+      }
+      // 脚本按 .fc-front-cloze 折叠提示：固定挖空的模板里同样在。
+      expect(t, contains('querySelector(".fc-front-cloze")'));
+    });
+
+    test('固定单词卡：挖空卡型的笔记也出单词题面', () {
+      final String t = frontWith(<FushiCardItem>[prompt(CardType.word.wire)]);
+      final String html = render(
+        t,
+        fields(const <String, String>{'IsClozeCard': 'x'}),
+      );
+      expect(html, contains('fc-front-term'));
+      expect(html, isNot(contains('fc-front-cloze')));
+    });
+  });
 }

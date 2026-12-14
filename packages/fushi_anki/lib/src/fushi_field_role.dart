@@ -423,8 +423,9 @@ enum FieldRoleConsumer {
     ]),
   ),
 
-  /// 复习「添加卡片模板」的起点预设找释义 / 单词音频字段（`srs_template_presets.dart`）：
-  /// 裸「意思 / 释义 / Back」按全部释义认。
+  /// 复习「添加卡片模板」的起点预设找释义 / 单词音频 / 例句 / 提示字段（`srs_template_presets.dart`）：
+  /// 裸「意思 / 释义 / Back」按全部释义认。例句 / 提示的同义名（`Example`、`例句`、`提示` …）是挖空
+  /// 预设加的，只影响这个消费方。
   templatePreset(
     FieldRolePreference(<FushiFieldRole>[FushiFieldRole.glossary]),
   ),
@@ -576,6 +577,7 @@ const Set<FieldRoleConsumer> _cM = <FieldRoleConsumer>{_m};
 const Set<FieldRoleConsumer> _cG = <FieldRoleConsumer>{_g};
 const Set<FieldRoleConsumer> _cL = <FieldRoleConsumer>{_l};
 const Set<FieldRoleConsumer> _cLG = <FieldRoleConsumer>{_l, _g};
+const Set<FieldRoleConsumer> _cLT = <FieldRoleConsumer>{_l, _t};
 const Set<FieldRoleConsumer> _cLGT = <FieldRoleConsumer>{_l, _g, _t};
 const Set<FieldRoleConsumer> _cMG = <FieldRoleConsumer>{_m, _g};
 const Set<FieldRoleConsumer> _cMGT = <FieldRoleConsumer>{_m, _g, _t};
@@ -710,12 +712,12 @@ const Map<String, FieldRoleAlias> _kFieldRoleAliases = <String, FieldRoleAlias>{
   'definitionimage': FieldRoleAlias(_definitionMedia, _cL),
   'primarydefinitionpicture': FieldRoleAlias(_definitionMedia, _cL),
   // 例句
-  'example': FieldRoleAlias(_sentence, _cMLG),
-  'examplesentence': FieldRoleAlias(_sentence, _cMLG),
+  'example': FieldRoleAlias(_sentence, _cMLGT),
+  'examplesentence': FieldRoleAlias(_sentence, _cMLGT),
   'context': FieldRoleAlias(_sentence, _cMLG),
-  '例句': FieldRoleAlias(_sentence, _cMLG),
-  '句子': FieldRoleAlias(_sentence, _cLG),
-  '例文': FieldRoleAlias(_sentence, _cMLG),
+  '例句': FieldRoleAlias(_sentence, _cMLGT),
+  '句子': FieldRoleAlias(_sentence, _cLGT),
+  '例文': FieldRoleAlias(_sentence, _cMLGT),
   '예문': FieldRoleAlias(_sentence, _cM),
   '문장': FieldRoleAlias(_sentence, _cM),
   '文': FieldRoleAlias(_sentence, _cG),
@@ -742,8 +744,8 @@ const Map<String, FieldRoleAlias> _kFieldRoleAliases = <String, FieldRoleAlias>{
   '词典': FieldRoleAlias(_glossary, _cLG),
   '辞書': FieldRoleAlias(_glossary, _cLG),
   // 提示
-  '提示': FieldRoleAlias(_hint, _cL),
-  'ヒント': FieldRoleAlias(_hint, _cL),
+  '提示': FieldRoleAlias(_hint, _cLT),
+  'ヒント': FieldRoleAlias(_hint, _cLT),
   // 音调
   'pitch': FieldRoleAlias(_pitch, _cL),
   'pitchaccent': FieldRoleAlias(_pitch, _cL),

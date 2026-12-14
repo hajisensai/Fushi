@@ -191,6 +191,34 @@ void main() {
       },
     );
   });
+
+  test('template-preset sentence / hint names (cloze preset)', () {
+    // 挖空预设找例句与提示字段：角色自己的名字 + 这几个同义名，再无其它。
+    const Set<FushiFieldRole> used = <FushiFieldRole>{
+      FushiFieldRole.sentence,
+      FushiFieldRole.hint,
+    };
+    expect(
+      projection(FieldRoleConsumer.templatePreset, (String n) {
+        final FushiFieldRole? r = fieldRoleFor(
+          n,
+          FieldRoleConsumer.templatePreset,
+        );
+        return used.contains(r) ? r!.name : null;
+      }),
+      <String, String>{
+        'sentence': FushiFieldRole.sentence.name,
+        'example': FushiFieldRole.sentence.name,
+        'examplesentence': FushiFieldRole.sentence.name,
+        '例句': FushiFieldRole.sentence.name,
+        '例文': FushiFieldRole.sentence.name,
+        '句子': FushiFieldRole.sentence.name,
+        'hint': FushiFieldRole.hint.name,
+        '提示': FushiFieldRole.hint.name,
+        'ヒント': FushiFieldRole.hint.name,
+      },
+    );
+  });
 }
 
 const Map<String, String> _legacyMappingAliases = <String, String>{
