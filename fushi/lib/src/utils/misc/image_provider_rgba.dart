@@ -23,8 +23,22 @@ class ImageRgba {
   final int height;
 }
 
+/// 图本身加载不出来：解码失败、文件不存在、网络错误（[cause] 是图片管线报的原
+/// 错误），或等了 [sampleImageProviderRgba] 的 `loadTimeout` 还没好（[cause] 是
+/// [TimeoutException]）。与「分析实现出错」分开的一种结局：坏图 / 断网是常态，
+/// 调用方（`ImageAnalysisCache`）记成「没有结果」而不当成 bug 上报。
+final class ImageLoadFailure implements Exception {
+  const ImageLoadFailure(this.cause, [this.stackTrace]);
+
+  final Object cause;
+  final StackTrace? stackTrace;
+
+  @override
+  String toString() => 'ImageLoadFailure: $cause';
+}
+
 /// 解析 [provider]，按比例缩到长边不超过 [maxSide]（小图不放大）后读出像素。
-/// 图本身是 0 尺寸或读不出像素时返回 null；加载失败抛出错误。
+/// 图本身是 0 尺寸或读不出像素时返回 null；加载失败 / 超时抛 [ImageLoadFailure]。
 ///
 /// [loadTimeout] 为 null 时不设超时：加载不完的请求一直挂着，不起定时器（组件
 /// 测试跑在 FakeAsync 里，真实图永远加载不完）。
@@ -43,7 +57,9 @@ Future<ImageRgba?> sampleImageProviderRgba(
     },
     onError: (Object error, StackTrace? stack) {
       stream.removeListener(listener);
-      if (!loaded.isCompleted) loaded.completeError(error, stack);
+      if (!loaded.isCompleted) {
+        loaded.completeError(ImageLoadFailure(error, stack));
+      }
     },
   );
   stream.addListener(listener);
@@ -52,9 +68,9 @@ Future<ImageRgba?> sampleImageProviderRgba(
     info = loadTimeout == null
         ? await loaded.future
         : await loaded.future.timeout(loadTimeout);
-  } on TimeoutException {
+  } on TimeoutException catch (timeout, stack) {
     stream.removeListener(listener);
-    rethrow;
+    throw ImageLoadFailure(timeout, stack);
   }
   final ui.Image scaled;
   final int w;

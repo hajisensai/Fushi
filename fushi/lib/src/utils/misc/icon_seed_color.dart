@@ -162,7 +162,7 @@ Future<List<int>> extractImageSeedCandidates(
 /// 取代 `ColorScheme.fromImageProvider` 做封面取色：那条路在 UI isolate 上同步跑
 /// Celebi 量化，且透明 / 全灰阶图会落到 [Score] 的谷歌蓝兜底（无封面占位是透明
 /// 1×1 图，整张卡会被染成蓝色）。这里透明像素不参与、灰阶图得到灰种子，没有可用
-/// 像素返回 null（调用方退回中性色）。图片加载失败抛出错误。
+/// 像素返回 null（调用方退回中性色）。图片加载失败 / 超时抛 [ImageLoadFailure]。
 ///
 /// [loadTimeout] 为 null 时不设超时：加载不完的请求一直挂着，不起定时器。
 Future<int?> extractImageProviderSeedArgb(

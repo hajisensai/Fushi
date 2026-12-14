@@ -771,6 +771,7 @@ final CoverColorSchemeCache coverColorSchemeCache = CoverColorSchemeCache();
 class CoverColorSchemeCache {
   CoverColorSchemeCache({int capacity = 256, this.extractSeed})
     : _seeds = ImageAnalysisCache<int>(
+        name: 'cover seed',
         capacity: capacity,
         analyze: (ImageProvider image, Duration? loadTimeout) =>
             extractSeed != null

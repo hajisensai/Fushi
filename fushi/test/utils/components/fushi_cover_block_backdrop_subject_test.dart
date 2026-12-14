@@ -13,7 +13,7 @@ import 'package:material_ui/material_ui.dart';
 // 时与原摆法逐像素相同。
 void main() {
   // 截图里首页拼贴首块的尺寸与 Horimiya 横幅的实测主体位置
-  // （backdropSubjectFromRgba 对原图的结果）。
+  // （主体内核 ffc_image_backdrop_subject 对原图的结果）。
   const double w = 823;
   const double h = 298;
   const double horimiyaAspect = 1915 / 645;

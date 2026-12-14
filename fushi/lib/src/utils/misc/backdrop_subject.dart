@@ -7,37 +7,15 @@
 /// 右半边只剩纯色底（2026-12-12 用户：Horimiya 横幅）。
 library;
 
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:fushi_compute/fushi_compute.dart' show FushiComputeImage;
 
 import 'package:fushi/src/utils/misc/image_analysis_cache.dart';
 import 'package:fushi/src/utils/misc/image_provider_rgba.dart';
 
 /// 主体分析的缩图长边：3:1 横幅约 160 × 54，够定位、量化开销可忽略。
 const int kBackdropSubjectSampleSide = 160;
-
-/// 与底色的 RGB 欧氏距离超过它的像素算前景（JPEG / WebP 压缩噪点与轻微渐变
-/// 都在它以内）。
-const int kBackdropSubjectTolerance = 40;
-
-/// 边缘像素至少这么多与底色一致才算「纯色 / 简单底上的主体」；低于它是满幅
-/// 照片，主体位置说不清，不挪。
-const double kBackdropSubjectMinBorderAgreement = 0.6;
-
-/// 一列里前景像素占比低于它视为零：滤掉版权行这类细文字（3:1 缩图里一行字
-/// 只占两三个像素高）。
-const double kBackdropSubjectMinColumnMass = 0.08;
-
-/// 前景总量占整图的下限 / 上限：太少是空图，太多说明边缘那圈只是暗角 / 边框、
-/// 前景铺满全图。
-const double kBackdropSubjectMinCoverage = 0.03;
-const double kBackdropSubjectMaxCoverage = 0.5;
-
-/// 主体（前景质量 5%～95% 分位）最宽占图宽的比例：再宽就是铺满的场景，按原样
-/// 靠右铺。
-const double kBackdropSubjectMaxSpan = 0.6;
 
 /// 主体在图里的水平位置（占图宽的比例，0 = 左缘，1 = 右缘）。
 @immutable
@@ -75,102 +53,12 @@ class BackdropSubject {
   String toString() => 'BackdropSubject($start–$end, center $center)';
 }
 
-/// 非预乘 RGBA 像素（[width] × [height]）→ 主体位置；没有清楚的主体返回 null。
+/// 缩图后交给 Rust 内核判主体（`FushiComputeImage.backdropSubject`，判据与阈值只在
+/// native/fushi_compute/src/image/backdrop.rs 一份）：[backdropSubjectCache] 的分析
+/// 实现。本文件只负责把 [ImageProvider] 变成像素（Flutter 图片管线）和承载结果。
+/// 160 像素长边、最多约 2.5 万像素，内核远低于 1 ms，就在调用方 isolate 上同步调。
 ///
-/// 底色取四条边像素逐通道的中位数；边缘与底色一致的比例不够
-/// （[kBackdropSubjectMinBorderAgreement]）就是满幅照片，返回 null。逐列数与底色
-/// 差得远的像素（半透明像素算底色），列质量过低的清零，按列质量求重心与
-/// 5% / 95% 分位。前景过少 / 过多、主体过宽同样返回 null。
-BackdropSubject? backdropSubjectFromRgba(
-  Uint8List rgba,
-  int width,
-  int height,
-) {
-  if (width < 8 || height < 4 || rgba.length < width * height * 4) {
-    return null;
-  }
-  final List<int> rs = <int>[];
-  final List<int> gs = <int>[];
-  final List<int> bs = <int>[];
-  void addBorder(int x, int y) {
-    final int i = (y * width + x) * 4;
-    if (rgba[i + 3] < 128) return;
-    rs.add(rgba[i]);
-    gs.add(rgba[i + 1]);
-    bs.add(rgba[i + 2]);
-  }
-
-  for (int x = 0; x < width; x++) {
-    addBorder(x, 0);
-    addBorder(x, height - 1);
-  }
-  for (int y = 1; y < height - 1; y++) {
-    addBorder(0, y);
-    addBorder(width - 1, y);
-  }
-  if (rs.isEmpty) return null;
-  int median(List<int> v) => (v..sort())[v.length ~/ 2];
-  final int br = median(rs);
-  final int bg = median(gs);
-  final int bb = median(bs);
-  const int tolerance2 = kBackdropSubjectTolerance * kBackdropSubjectTolerance;
-  bool foreground(int i) {
-    if (rgba[i + 3] < 128) return false;
-    final int dr = rgba[i] - br;
-    final int dg = rgba[i + 1] - bg;
-    final int db = rgba[i + 2] - bb;
-    return dr * dr + dg * dg + db * db > tolerance2;
-  }
-
-  int borderAgree = 0;
-  for (int k = 0; k < rs.length; k++) {
-    final int dr = rs[k] - br;
-    final int dg = gs[k] - bg;
-    final int db = bs[k] - bb;
-    if (dr * dr + dg * dg + db * db <= tolerance2) borderAgree++;
-  }
-  if (borderAgree / rs.length < kBackdropSubjectMinBorderAgreement) {
-    return null;
-  }
-
-  final List<double> mass = List<double>.filled(width, 0);
-  double total = 0;
-  for (int x = 0; x < width; x++) {
-    int n = 0;
-    for (int y = 0; y < height; y++) {
-      if (foreground((y * width + x) * 4)) n++;
-    }
-    final double m = n / height;
-    if (m < kBackdropSubjectMinColumnMass) continue;
-    mass[x] = m;
-    total += m;
-  }
-  final double coverage = total / width;
-  if (total == 0 ||
-      coverage < kBackdropSubjectMinCoverage ||
-      coverage > kBackdropSubjectMaxCoverage) {
-    return null;
-  }
-  double weighted = 0;
-  double acc = 0;
-  double? start;
-  double? end;
-  for (int x = 0; x < width; x++) {
-    weighted += (x + 0.5) * mass[x];
-    acc += mass[x];
-    if (start == null && acc >= total * 0.05) start = x / width;
-    if (end == null && acc >= total * 0.95) end = (x + 1) / width;
-  }
-  final double center = weighted / total / width;
-  final double s = math.min(start ?? 0, center);
-  final double e = math.max(end ?? 1, center);
-  if (e - s > kBackdropSubjectMaxSpan) return null;
-  return BackdropSubject(center: center, start: s, end: e);
-}
-
-/// 缩图后跑 [backdropSubjectFromRgba]：[backdropSubjectCache] 的分析实现。
-/// 160 像素长边、逐像素一次距离判断，最多约 2.5 万像素，在 UI isolate 上远低于
-/// 1 ms，不另起 isolate。
+/// 没有清楚的主体 / 图读不出像素返回 null；图加载失败抛 [ImageLoadFailure]。
 Future<BackdropSubject?> analyzeBackdropSubject(
   ImageProvider image,
   Duration? loadTimeout,
@@ -180,12 +68,23 @@ Future<BackdropSubject?> analyzeBackdropSubject(
     maxSide: kBackdropSubjectSampleSide,
     loadTimeout: loadTimeout,
   );
-  return sample == null
+  if (sample == null) return null;
+  final ({double center, double start, double end})? found = FushiComputeImage
+      .instance
+      .backdropSubject(sample.pixels, sample.width, sample.height);
+  return found == null
       ? null
-      : backdropSubjectFromRgba(sample.pixels, sample.width, sample.height);
+      : BackdropSubject(
+          center: found.center,
+          start: found.start,
+          end: found.end,
+        );
 }
 
 /// 背景图 → 主体位置的进程内缓存（同一张背景图在首页 / 库页来回切换不重算；
 /// 同路径换图后由 `evictLocalCoverCache` 清掉）。[FushiCoverBlock] 的背景图槽读它。
 final ImageAnalysisCache<BackdropSubject> backdropSubjectCache =
-    ImageAnalysisCache<BackdropSubject>(analyze: analyzeBackdropSubject);
+    ImageAnalysisCache<BackdropSubject>(
+      name: 'backdrop subject',
+      analyze: analyzeBackdropSubject,
+    );

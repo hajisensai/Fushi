@@ -1,5 +1,5 @@
 //! `ffc_image_*`：图像域（解码 / 缩放 / 归一化成模型输入 / 马赛克 / dHash / DB 后处理 / 位图字幕
-//! RLE 与合成 / EPUB 跨页边缘比较 / JPEG 编码）。
+//! RLE 与合成 / EPUB 跨页边缘比较 / JPEG 编码 / 背景图主体定位 `image/backdrop.rs`）。
 //!
 //! 这些操作只有这一份实现（Dart 侧经 `packages/fushi_compute` 绑定、
 //! `packages/fushi_engine/lib/media/image_kernels.dart` 适配，没有 Dart 回退）。它们逐条复刻
@@ -27,6 +27,7 @@
 use crate::{guard, status};
 
 mod avif;
+mod backdrop;
 mod composite;
 pub(crate) mod resample;
 
