@@ -42,7 +42,9 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
-    final int background = source.indexOf('_trackBackgroundMine(');
+    final int background = source.indexOf(
+      'final Future<MinePopupResult> landedMine = job.then',
+    );
     final int queuedReturn = source.indexOf(
       'return MinePopupResult.queuedLanding(landedMine);',
       background,
