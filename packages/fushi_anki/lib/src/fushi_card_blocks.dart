@@ -668,22 +668,11 @@ String fushiCardItemSnippet(FushiCardItem item) {
       :final Enum block,
       :final Map<String, String> options,
     ):
-      String s = _defaults(item.side).snippets[block]!;
-      final String marker = 'data-fc-block="${block.name}"';
-      final StringBuffer attrs = StringBuffer();
-      for (final FushiCardBlockOption o in fushiCardBlockOptions(block)) {
-        final String? v = options[o.name];
-        if (v == null) continue;
-        attrs.write(' data-fc-opt-${o.name}="${_escape(v)}"');
-        if (o.kind == FushiCardOptionKind.toggle && v == '0') {
-          final String? part = _optionalPart(block, o.name);
-          if (part != null) s = s.replaceAll(part, '');
-        }
-        if (o.name == kFushiOptLabel) {
-          s = s.replaceFirst(_labelElement(block, ''), _labelElement(block, v));
-        }
-      }
-      return s.replaceFirst(marker, '$marker$attrs');
+      return _blockSnippetFrom(
+        _defaults(item.side).snippets[block]!,
+        block,
+        options,
+      );
     case FushiCardFieldItem(
       :final String field,
       :final FushiCardFieldStyle style,
@@ -702,6 +691,26 @@ String fushiCardItemSnippet(FushiCardItem item) {
           ? '<div class="fc-html" data-fc-block="html">$html</div>'
           : html;
   }
+}
+
+/// 内置区块 [block] 以 [base]（某一版默认模板里这个区块的原文）为底、套上选项 [options] 后的原文。
+String _blockSnippetFrom(String base, Enum block, Map<String, String> options) {
+  String s = base;
+  final String marker = 'data-fc-block="${block.name}"';
+  final StringBuffer attrs = StringBuffer();
+  for (final FushiCardBlockOption o in fushiCardBlockOptions(block)) {
+    final String? v = options[o.name];
+    if (v == null) continue;
+    attrs.write(' data-fc-opt-${o.name}="${_escape(v)}"');
+    if (o.kind == FushiCardOptionKind.toggle && v == '0') {
+      final String? part = _optionalPart(block, o.name);
+      if (part != null) s = s.replaceAll(part, '');
+    }
+    if (o.name == kFushiOptLabel) {
+      s = s.replaceFirst(_labelElement(block, ''), _labelElement(block, v));
+    }
+  }
+  return s.replaceFirst(marker, '$marker$attrs');
 }
 
 /// 模板里一段区块 [s]（原文 [raw]）对应的布局项；内置区块在 [seen] 里已出现过的按 HTML 区块。
@@ -735,11 +744,57 @@ FushiCardItem _itemOf(_Span s, String raw, FushiCardSide side, Set<Enum> seen) {
       item = FushiCardBlockItem(block, options: opts);
     }
   }
-  if (item != null && _norm(fushiCardItemSnippet(item)) == _norm(raw)) {
+  if (item != null &&
+      (_norm(fushiCardItemSnippet(item)) == _norm(raw) ||
+          (item is FushiCardBlockItem && _isHistoricBlock(item, raw)))) {
     if (item is FushiCardBlockItem) seen.add(item.block);
     return item;
   }
   return FushiCardHtmlItem(raw, wrapped: false);
+}
+
+/// 内置区块 [item] 的原文 [raw] 是不是某一版**旧**内置模板里这个区块（套上同样的选项）。
+///
+/// 内置模板一有修改记录就冻成那一版全文（见 [kFushiCardTemplateHistory]），之后内置区块的内容
+/// 升级（例如题面区块加了挖空卡），冻住的旧区块与当前默认逐字比不上——不认的话就落成 HTML
+/// 区块、原生题面不再按卡型画。历史区块原文登记在 [kFushiCardHistoricBlockSnippets]。
+bool _isHistoricBlock(FushiCardBlockItem item, String raw) {
+  final List<String>? bases = _historicBlockBases[(item.side, item.block)];
+  if (bases == null) return false;
+  final String want = _norm(raw);
+  for (final String base in bases) {
+    if (_norm(_blockSnippetFrom(base, item.block, item.options)) == want) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// （面, 内置区块）→ 历史登记里这个区块的各版原文。
+final Map<(FushiCardSide, Enum), List<String>> _historicBlockBases = () {
+  final Map<(FushiCardSide, Enum), List<String>> out =
+      <(FushiCardSide, Enum), List<String>>{};
+  for (final FushiCardBlockSnippet x in kFushiCardHistoricBlockSnippets) {
+    final Enum? block = _blockNamed(x.side, x.block);
+    if (block == null) continue;
+    (out[(x.side, block)] ??= <String>[]).add(x.snippet);
+  }
+  return out;
+}();
+
+/// 带区块标记的模板 [template]（[side] 面）里**内置区块**的（区块名, 原文），按出现顺序；字段 /
+/// HTML 区块不算。结构坏了为 null。给历史登记的生成脚本用。
+List<(String, String)>? fushiCardBuiltinBlockSnippetsOf(
+  String template,
+  FushiCardSide side,
+) {
+  final List<_Span>? spans = _spansOf(template);
+  if (spans == null) return null;
+  return <(String, String)>[
+    for (final _Span s in spans)
+      if (_blockNamed(side, s.kind) != null)
+        (s.kind, template.substring(s.start, s.end)),
+  ];
 }
 
 /// 一面模板读区块布局的结果：[items] 非 null = 认得出；认不出时 [mismatch] 是骨架与当前内置
@@ -1038,6 +1093,19 @@ class FushiCardSideSpec {
 
   /// [FushiCardSideSpecKind.snippets] 的（区块名, 规范形片段），按默认显示顺序。
   final List<(String, String)> snippets;
+}
+
+/// 某一版内置 Fushi 卡片模板里一个内置区块的原文（[kFushiCardHistoricBlockSnippets]）。
+class FushiCardBlockSnippet {
+  const FushiCardBlockSnippet(this.side, this.block, this.snippet);
+
+  final FushiCardSide side;
+
+  /// 区块名（`data-fc-block` 的值，[FushiCardFrontBlock] / [FushiCardBlock] 的 name）。
+  final String block;
+
+  /// 那一版默认模板里这个区块的原文（未规范化，连同紧包着它的条件段）。
+  final String snippet;
 }
 
 /// 内置 Fushi 卡片模板的一个历史版本（[kFushiCardTemplateHistory]）。
