@@ -1021,7 +1021,9 @@ void main() {
   });
 
   // 第一人称小说的叙述者也是会说话的角色：不教模型这一点，「我」的台词全被标成
-  // unknown（实测八九寺片段 gpt-4o-mini 30% → 73%、Qwen3-14B 63% → 84%）。
+  // unknown。#4328 当时的实测（八九寺片段 gpt-4o-mini 30% → 73%、Qwen3-14B
+  // 63% → 84%）量的是旧提示词——自称写进 aliases、模型在 cast list 里看得到；
+  // 现在这份 pov / self 提示词还没有用真实模型量过，这组数字不描述它。
   // 自称是叙述视角的属性、不是名字：用操作上的 pov / self 报叙述者，记成「章 →
   // 叙述者」，不进别名（多视角的书各章的「我」不是同一个人）。
   group('第一人称叙述者', () {
@@ -1135,9 +1137,9 @@ void main() {
         TtsRosterOp(kind: TtsRosterOpKind.add, name: '我', pov: true),
         TtsRosterOp(
           kind: TtsRosterOpKind.add,
-          name: '本宫',
+          name: '在下',
           pov: true,
-          selfWords: <String>['本宫'],
+          selfWords: <String>['在下'],
         ),
         TtsRosterOp(kind: TtsRosterOpKind.merge, name: '我', into: '戰場原'),
         TtsRosterOp(kind: TtsRosterOpKind.merge, name: '戰場原', into: '我'),
@@ -1146,6 +1148,73 @@ void main() {
       expect(cast.roster['戰場原']!.aliases, isEmpty);
       expect(cast.narratorsOf(2), isEmpty);
       expect(cast.narratorsOf(1).single.name, '阿良良木');
+    });
+
+    // 用名字自称的叙述者（日文轻小说里常见），或小模型把名字也填进了 self：self
+    // 否决不了自己这条操作的名字——否则叙述者进不了表、这一章他的台词全是不明。
+    test('应用：self 里有这条操作自己的名字时角色照常入表并登记为叙述者', () {
+      final TtsCast cast = TtsCast();
+      applyTtsRosterOps(cast, const <TtsRosterOp>[
+        TtsRosterOp(
+          kind: TtsRosterOpKind.add,
+          name: 'ミサカ',
+          aliases: <String>['御坂妹'],
+          gender: 'female',
+          pov: true,
+          selfWords: <String>['ミサカ', ' ミサカ ', 'わっち'],
+        ),
+      ], section: 5);
+      expect(cast.roster.keys, <String>['ミサカ']);
+      expect(cast.roster['ミサカ']!.aliases, <String>['御坂妹']);
+      expect(cast.roster['ミサカ']!.gender, 'female');
+      expect(cast.narratorsOf(5).single.name, 'ミサカ');
+      // 名字不记成自称；其余的自称照记。
+      expect(cast.narratorsOf(5).single.words, <String>['わっち']);
+      final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(
+        cast.roster.values,
+        narrators: cast.narratorsOf(5),
+      );
+      expect(index.resolve('ミサカ'), 'ミサカ');
+      expect(index.resolve('わっち'), 'ミサカ');
+      expect(index.resolve('私'), 'ミサカ');
+    });
+
+    test('应用：经解析的整条回复，name 与 self 相同也入表（与已在表里时一致）', () {
+      const String reply =
+          '[{"op":"add","name":"ミサカ","pov":true,"self":["ミサカ"]}]';
+      final TtsCast fresh = TtsCast();
+      applyTtsRosterOps(fresh, parseTtsRosterReply(reply)!.ops, section: 1);
+      final TtsCast known = TtsCast(
+        roster: <String, TtsCastCharacter>{
+          'ミサカ': const TtsCastCharacter(name: 'ミサカ'),
+        },
+      );
+      applyTtsRosterOps(known, parseTtsRosterReply(reply)!.ops, section: 1);
+      for (final TtsCast cast in <TtsCast>[fresh, known]) {
+        expect(cast.roster.keys, <String>['ミサカ']);
+        expect(cast.narratorsOf(1).single.name, 'ミサカ');
+        expect(cast.narratorsOf(1).single.words, isEmpty);
+      }
+    });
+
+    test('应用：用表里的别名报叙述者、self 又填了这个别名时，记在规范名上', () {
+      final TtsCast cast = TtsCast(
+        roster: <String, TtsCastCharacter>{
+          '御坂妹': const TtsCastCharacter(name: '御坂妹', aliases: <String>['ミサカ']),
+        },
+      );
+      applyTtsRosterOps(cast, const <TtsRosterOp>[
+        TtsRosterOp(
+          kind: TtsRosterOpKind.update,
+          name: 'ミサカ',
+          pov: true,
+          selfWords: <String>['ミサカ', '御坂妹'],
+        ),
+      ], section: 2);
+      expect(cast.roster.keys, <String>['御坂妹']);
+      expect(cast.roster['御坂妹']!.aliases, <String>['ミサカ']);
+      expect(cast.narratorsOf(2).single.name, '御坂妹');
+      expect(cast.narratorsOf(2).single.words, isEmpty);
     });
 
     test('应用：用户自己把角色起名叫「我」时它是名字，照常更新', () {

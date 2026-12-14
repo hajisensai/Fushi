@@ -538,9 +538,13 @@ String? ttsRosterReplyFailureReason(TtsRosterParseResult? parsed) {
 /// - 别名若是另一个人的名字或别名就丢掉（那是 merge 的事，不能悄悄把两人并了）；
 /// - merge 走 [TtsCast.renameSpeaker]：台词、声音、角色表、叙述者指针一起并，旧名
 ///   成为别名。`into` 不在表里的 merge 忽略；
-/// - 第一人称自称（[isCastFirstPersonWord] 或这条操作自己报的 `self`）不是名字：
-///   当别名交来的丢掉，当名字交来的整条不收（表里已有角色恰好叫这个名字的除外），
-///   也不拿它去并人——否则各章的「我」会并成同一个角色；
+/// - 常见的第一人称自称（[isCastFirstPersonWord]）不是名字：当别名交来的丢掉，当
+///   名字交来的整条不收（表里已有角色恰好叫这个名字的除外），也不拿它去并人——
+///   否则各章的「我」会并成同一个角色；
+/// - 这条操作自己报的 `self` 与名字撞了时，先后与 [TtsCastSpeakerIndex.resolve]
+///   同一口径「名字 > 自称 > 别名」：`self` 里与这条操作的名字相同的词不算自称
+///   （用名字自称的叙述者；`self` 否决不了自己这条操作的名字），其余的 `self` 不
+///   当别名收；
 /// - 带 `pov` 的 add / update 把这个角色登记成 [section] 的第一人称叙述者
 ///   （[TtsCast.addNarrator]）。
 void applyTtsRosterOps(
@@ -550,12 +554,12 @@ void applyTtsRosterOps(
 }) {
   for (final TtsRosterOp op in ops) {
     final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(cast.roster.values);
-    bool isSelfWord(String name) =>
-        !index.isCanonicalName(name) &&
-        (isCastFirstPersonWord(name) ||
-            op.selfWords.any((String w) => _normName(w) == _normName(name)));
+    // 名字只由固定表否决：模型报的 self 是「这个角色怎么自称」，拿它反过来否决
+    // 同一条操作的名字，用名字自称的叙述者就整条进不了表。
+    bool isCommonSelfWord(String name) =>
+        !index.isCanonicalName(name) && isCastFirstPersonWord(name);
     if (op.kind == TtsRosterOpKind.merge) {
-      if (isSelfWord(op.name) || isSelfWord(op.into!)) continue;
+      if (isCommonSelfWord(op.name) || isCommonSelfWord(op.into!)) continue;
       final String? into = index.canonicalOf(op.into!);
       if (into == null) continue;
       final String? from = index.canonicalOf(op.name);
@@ -571,13 +575,20 @@ void applyTtsRosterOps(
       }
       continue;
     }
-    if (isSelfWord(op.name)) continue;
+    if (isCommonSelfWord(op.name)) continue;
     final String name = index.canonicalOf(op.name) ?? op.name;
+    final Set<String> ownNames = <String>{_normName(op.name), _normName(name)};
+    final List<String> selfWords = <String>[
+      for (final String w in op.selfWords)
+        if (!ownNames.contains(_normName(w))) w,
+    ];
+    final Set<String> selfKeys = selfWords.map(_normName).toSet();
     final List<String> aliases = <String>[
       if (name != op.name) op.name,
       for (final String a in op.aliases)
-        if (_normName(a) != _normName(name) &&
-            !isSelfWord(a) &&
+        if (!ownNames.contains(_normName(a)) &&
+            !isCommonSelfWord(a) &&
+            !selfKeys.contains(_normName(a)) &&
             (index.canonicalOf(a) == null || index.canonicalOf(a) == name))
           a,
     ];
@@ -590,7 +601,7 @@ void applyTtsRosterOps(
         description: op.description,
       ),
     ]);
-    if (op.pov) cast.addNarrator(section, name, words: op.selfWords);
+    if (op.pov) cast.addNarrator(section, name, words: selfWords);
   }
 }
 
