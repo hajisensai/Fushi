@@ -87,8 +87,16 @@ final class ReaderSanitizeNative implements Finalizable {
   static const int inputIsText = 0x100;
 
   /// 同一次调用里再从**输出的** HTML 生成 [ChapterTextMap]（与下发给 WebView 的 DOM 同源）。
-  /// 只由 [chapterHtml] 的 `withTextMap` 置上，调用方不直接传。
+  /// 只由 [chapterDocument] 置上，调用方不直接传。
   static const int _wantTextMap = 0x200;
+
+  /// 输入是**整章文档**：输出以 `<!DOCTYPE html>` 开头（排在一切注入内容与原文之前），
+  /// WebView 与映射表解析器都按标准模式建树（BUG-6162）。XHTML 按 XML 解析时没有怪异模式，
+  /// 当 text/html 下发后文档模式由第一个 DOCTYPE 决定，所以无条件前置、不看章节自带什么
+  /// 声明（缺声明、HTML 4.01 / XHTML 1.0 Transitional 等都一样）。只由 [chapterDocument]
+  /// 置上，调用方不直接传：映射表只能经整章入口拿到，所以「映射表的树」与「WebView 的树」
+  /// 不可能一个带 doctype、一个不带。
+  static const int _chapterDocument = 0x400;
 
   final NativeFn<_ChapterDart> _chapter;
   final NativeFn<_CssDart> _css;
@@ -138,20 +146,51 @@ final class ReaderSanitizeNative implements Finalizable {
 
   Pointer<Uint8> _reserve(int length) => _scratch.reserve(length);
 
-  /// 章节 HTML 链：按 [steps]（`step*` 位或，可另或上 [inputIsText]）依次处理 [input]。
-  /// [images] / [headStart] / [headEnd] 是已编码的 UTF-8 串。`</head>` 早于 `<head…>` 结束时
-  /// 抛 [FormatException]。四段输入一次拷进同一块暂存区再过界。
-  ///
-  /// [withTextMap] 为 true 时同一次调用里再从输出 HTML 建 [ChapterTextMap]（输出解析不了——
-  /// `package:html` 会抛异常的输入——时为 null）；为 false 时 `textMap` 恒为 null。
-  ({Uint8List html, ChapterTextMap? textMap}) chapterHtml(
+  /// **整章文档**入口（下发给 WebView 的那份，以及离线建映射表）：按 [steps]（`step*` 位或，
+  /// 可另或上 [inputIsText]）依次处理 [input]，输出以标准模式 doctype 开头（见
+  /// [_chapterDocument]），并在同一次调用里从输出 HTML 建 [ChapterTextMap]（输出解析不了——
+  /// `package:html` 会抛异常的输入——时为 null）。[images] / [headStart] / [headEnd] 是已编码
+  /// 的 UTF-8 串。`</head>` 早于 `<head…>` 结束时抛 [FormatException]。
+  ({Uint8List html, ChapterTextMap? textMap}) chapterDocument(
     Uint8List input, {
     required int steps,
     Uint8List? images,
     Uint8List? headStart,
     Uint8List? headEnd,
-    bool withTextMap = false,
+  }) => _run(
+    input,
+    flags: steps | _chapterDocument | _wantTextMap,
+    images: images,
+    headStart: headStart,
+    headEnd: headEnd,
+  );
+
+  /// **片段 / 单步**入口：按 [steps]（`step*` 位或，可另或上 [inputIsText]）依次处理 [input]，
+  /// 输出与旧 Dart 实现逐字节一致——不加 doctype、不建映射表（要映射表走 [chapterDocument]）。
+  /// 其余同 [chapterDocument]。
+  Uint8List chapterHtml(
+    Uint8List input, {
+    required int steps,
+    Uint8List? images,
+    Uint8List? headStart,
+    Uint8List? headEnd,
+  }) => _run(
+    input,
+    flags: steps,
+    images: images,
+    headStart: headStart,
+    headEnd: headEnd,
+  ).html;
+
+  /// 四段输入一次拷进同一块暂存区再过界。[flags] 原样传给原生侧。
+  ({Uint8List html, ChapterTextMap? textMap}) _run(
+    Uint8List input, {
+    required int flags,
+    Uint8List? images,
+    Uint8List? headStart,
+    Uint8List? headEnd,
   }) {
+    final bool withTextMap = flags & _wantTextMap != 0;
     final int imagesLen = images?.length ?? 0;
     final int headStartLen = headStart?.length ?? 0;
     final int headEndLen = headEnd?.length ?? 0;
@@ -170,7 +209,7 @@ final class ReaderSanitizeNative implements Finalizable {
       (f) => f(
         base,
         input.length,
-        withTextMap ? steps | _wantTextMap : steps,
+        flags,
         base + imagesAt,
         imagesLen,
         base + headStartAt,
@@ -209,17 +248,16 @@ final class ReaderSanitizeNative implements Finalizable {
 
   /// 一章的 [ChapterTextMap]，章节还没下发过时用（有声书跨章换算、TTS 朗读计划、后台
   /// 重定位、字幕书正文重建时的锚点迁移）。[chapterHtml] 是已解码的章节文本，走下发链里
-  /// 唯一会改变 body 文本的那一步（XHTML 自闭合展开）后建表：其余几步不产生文本节点，
-  /// 映射表与下发出去的那份逐项相同（Rust 侧 `text_map_comes_from_the_served_html` 钉住）。
+  /// 会改变建出来的树的那两步（XHTML 自闭合展开、[chapterDocument] 入口的标准模式 doctype——
+  /// 文档模式不同，`<p>` 里的 `<table>` 归属就不同）后建表：其余几步不产生文本节点，
+  /// 映射表与下发出去的那份逐项相同（Rust 侧 `text_map_comes_from_the_served_html` /
+  /// `chapter_document_is_always_standards_mode` 钉住）。
   /// 输出解析不了时返回 null。app 的 `ReaderResourceSanitizer.chapterTextMap` 委托这里，
   /// 引擎（无 Flutter）直接调本方法，口径只有这一份。
-  ChapterTextMap? chapterTextMapOfText(String chapterHtml) => this
-      .chapterHtml(
-        chapterHtml.isEmpty ? Uint8List(0) : utf8.encode(chapterHtml),
-        steps: stepXhtml | inputIsText,
-        withTextMap: true,
-      )
-      .textMap;
+  ChapterTextMap? chapterTextMapOfText(String chapterHtml) => chapterDocument(
+    chapterHtml.isEmpty ? Uint8List(0) : utf8.encode(chapterHtml),
+    steps: stepXhtml | inputIsText,
+  ).textMap;
 
   /// 书内 CSS 链：宽松解码后改写 `-epub-*` 前缀属性。[flags] 只认 [inputIsText]。
   Uint8List css(Uint8List input, {int flags = 0}) {

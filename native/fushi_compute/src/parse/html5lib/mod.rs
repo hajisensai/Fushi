@@ -76,3 +76,13 @@ pub(crate) type Res<T> = Result<T, ParseFailure>;
 pub fn parse_document(input: &str) -> Result<Dom, ParseFailure> {
     parser::Parser::new(input).parse()
 }
+
+#[cfg(test)]
+pub use parser::CompatMode;
+
+/// 这份文档当 `text/html` 解析时落进哪种文档模式（判据只有 `parser.rs` 的 `initial_doctype`
+/// 这一份，移植自 `package:html`、与 HTML 标准一致）。
+#[cfg(test)]
+pub fn document_compat_mode(input: &str) -> Result<CompatMode, ParseFailure> {
+    parser::Parser::new(input).parse_compat_mode()
+}
