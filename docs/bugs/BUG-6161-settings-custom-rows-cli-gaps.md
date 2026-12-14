@@ -11,3 +11,10 @@
   - 清单里另有 6 行纯展示、16 行已由独立命令覆盖（`module order`、`profile use`、`sync run`、`backup create/restore/auto-run`、`storage migrate`、`debug …`、视频播放命令、`card_creation.anki.cli.*`）；后者可再声明 `SettingsCliAction.unsupported('<命令>')` 让 `config ls` 直接指路，声明后从清单删掉。
 - **[x] ② 已加自动化测试** — `fushi/test/settings/settings_cli_action_coverage_test.dart`：①「没有控制通道入口的自绘行与点名清单相等」——按值 / 列表 / 动作 / 子页 / 恢复默认 / 虚拟键 / 流程入口判定，与 `_kCliLessCustomRows` 相等（新增无入口的自绘行、或补了入口没删清单都红，失败信息逐条列出差异）；②六行「传输 ▾」都有带 `direction` 参数的 `cliAction`；③自绘行的 `cliAction` 不得是 `.tap`（没有 onTap 可调）。
 - **备注**：另一会话「CLI 管不了发音来源」是误判：`fushi_cli profile use <English 配置>` 后 `audiosrc add --path <.db>` / `audiosrc set <id> --disable` 即可（音频来源随 Profile 走）。
+- **后续 PR（2026-12-14，均叠在本 PR #5189 上，合并时 `_kCliLessCustomRows` 按并集解冲突）**：
+  - #5196 云备份 10 行（`sync.mode`、WebDAV / FTP / SFTP、账号状态、自动备份 5 项）；顺带修了同步设置首次异步加载会把刚写的后端盖回旧值的 bug。不可做：云盘 OAuth 登录、移动端备份文件夹（系统选择器授权），已声明为 409 并指路。
+  - #5195 互联 8 行（切互联备份后端、host 更新、Profile 上传下载、来源共享开关、手动 host 地址 / 令牌、局域网扫描配对、host 模式参数）。限制：CLI 配对只支持免 PIN 的 host。
+  - #5191 页面背景 14 行（全局 / 11 个模块 / 复习页的预设与取色候选）。
+  - #5197 杂项 9 行（词条头按钮、AnkiDroid 包选择、学习目标、两个按钮布局编辑器、MOSS 模型、流画质、字幕延迟与对轴、AI 提示词变体）；另外：`SettingsCliAction.confirmWhen` 改为按参数决定是否要确认，`config items` 写入补上 userOnly 检查。
+  - #5192 已有独立命令的 16 行改为声明 `SettingsCliAction.unsupported('<指路>')`。
+  - 六个 PR 全部合入后清单只剩 6 行纯展示，① 可勾为已修复。
