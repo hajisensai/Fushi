@@ -24,16 +24,19 @@ import 'package:path/path.dart' as p;
 /// - `application/zip` / `application/octet-stream`：会把 Fushi 挂进所有压缩包、未知
 ///   文件的打开列表；
 /// - `.mokuro`：它只是一卷漫画的入口 json，图片在旁边的目录里，`content://` 只给得了
-///   这一个文件，复制过来也打不开；
-/// - `.cbr` / `.cb7`（`application/vnd.comicbook-rar` / `x-cbr` / `x-cb7`）：导入要靠外部
-///   7-Zip（`MangaSevenZipExtractor`），APK 里没有，登记进打开列表只会换来必然失败的入口。
-///   Android 接上 RAR / 7z 解包之后再加回来。
+///   这一个文件，复制过来也打不开。
+///
+/// `.cbr` / `.cb7` 收：RAR / 7z 由原生库 `fushi_compute` 解，APK 里就有。裸 `.rar` / `.7z`
+/// 的 MIME（`application/vnd.rar` / `x-7z-compressed`）不收，理由同 `application/zip`。
 const Map<String, String> kAndroidOpenWithBookMimeTypes = <String, String>{
   'application/epub+zip': '.epub',
   'application/pdf': '.pdf',
   'text/plain': '.txt',
   'application/vnd.comicbook+zip': '.cbz',
   'application/x-cbz': '.cbz',
+  'application/vnd.comicbook-rar': '.cbr',
+  'application/x-cbr': '.cbr',
+  'application/x-cb7': '.cb7',
 };
 
 /// 收得进来的扩展名（小写、带点）。
