@@ -38,17 +38,41 @@ void main() {
     expect(keys, isNonNegative);
     expect(keys, lessThan(firstAwait(edit)));
     expect(keys, lessThan(code.indexOf('showFushiTextInputDialog(')));
+    // 保存用的就是这份先取的键：方法体里 `keys:` 只有 `keys: keys` 这一处。
+    final FunctionBody editBody = functionBodyNamed(
+      parseDartUnit(source),
+      '_editCueText',
+    )!;
+    expect(invocationsNamed(editBody, '_saveCueOverride'), hasLength(1));
     expect(
-      compactCode(edit),
-      contains('await_saveCueTextOverride(cue,edited,keys);'),
+      RegExp(
+        r'keys:(\w+)',
+      ).allMatches(compactCode(code)).map((RegExpMatch m) => m.group(1)),
+      <String>['keys'],
     );
   });
 
+  test('改终点 / 还原：存储键在任何 await 之前取（同步读当前层）', () {
+    for (final String signature in <String>[
+      'Future<void> _setCueEndToPlayhead(AudioCue cue)',
+      'Future<void> _restoreCueEnd(AudioCue cue)',
+      'Future<void> _restoreCueText(AudioCue cue)',
+    ]) {
+      final String body = methodBody(source, signature);
+      final String code = maskComments(body);
+      final int keys = code.indexOf('keys: _subtitleTextOverrideKeys,');
+      expect(keys, isNonNegative, reason: signature);
+      // 这几条路径没有弹层：键作为保存调用的实参同步求值，之前不许有别的 await。
+      expect(
+        firstAwait(body),
+        code.indexOf('await _saveCueOverride('),
+        reason: signature,
+      );
+    }
+  });
+
   test('保存只用调用方给的键，不在写库时重新读「当前源」', () {
-    final String save = methodBody(
-      source,
-      'Future<void> _saveCueTextOverride(',
-    );
+    final String save = methodBody(source, 'Future<void> _saveCueOverride(');
     final String code = maskComments(save);
     expect(code, contains('final String videoKey = keys.videoKey;'));
     expect(code, contains('final String sourceKey = keys.sourceKey;'));
@@ -69,11 +93,11 @@ void main() {
     // 与 `if (!mounted) return;`——别的早退会让「保存成功、仍是当前层」时也不重读。
     final FunctionBody saveBody = functionBodyNamed(
       parseDartUnit(source),
-      '_saveCueTextOverride',
+      '_saveCueOverride',
     )!;
     final List<MethodInvocation> reloads = invocationsNamed(
       saveBody,
-      '_reloadSubtitleTextOverrides',
+      '_reloadSubtitleCueOverrides',
     );
     expect(reloads, hasLength(1), reason: '保存后的重读只有一处');
     final List<ControlDependence> deps = controlDependencesOf(
