@@ -52,11 +52,24 @@ void main() {
     FushiFieldRole.isAudioCard: 'IsAudioCard',
   };
 
+  /// Lapis 系模板（Lapis、Kiku）支持的卡型：挖空卡只有 Fushi 卡片有开关。
+  final List<CardType> lapisTypes = <CardType>[
+    for (final CardType t in CardType.values)
+      if (t != CardType.cloze) t,
+  ];
+
   group('CardType wire', () {
     test('wire names are frozen and parse back (also Dart names)', () {
       expect(
         <String>[for (final CardType t in CardType.values) t.wire],
-        <String>['word', 'sentence', 'word-and-sentence', 'click', 'audio'],
+        <String>[
+          'word',
+          'sentence',
+          'word-and-sentence',
+          'click',
+          'audio',
+          'cloze',
+        ],
       );
       for (final CardType t in CardType.values) {
         expect(CardType.tryParse(t.wire), t);
@@ -69,16 +82,22 @@ void main() {
   });
 
   group('CardTypeSwitches.of', () {
-    test('Lapis fields: all four switches', () {
+    test('Lapis fields: the four Lapis switches, no cloze', () {
       final CardTypeSwitches s = CardTypeSwitches.of(LapisNoteType.fields);
       expect(s.fieldOf, lapisSwitches);
-      expect(s.supported, CardType.values);
+      expect(s.supported, lapisTypes);
+      expect(s.supports(CardType.cloze), isFalse);
+      expect(s.valuesFor(CardType.cloze), isNull);
     });
 
-    test('Fushi card fields: all four switches', () {
+    test('Fushi card fields: the four Lapis switches + IsClozeCard', () {
       final CardTypeSwitches s = CardTypeSwitches.of(FushiCardNoteType.fields);
-      expect(s.fieldOf, lapisSwitches);
+      expect(s.fieldOf, <FushiFieldRole, String>{
+        ...lapisSwitches,
+        FushiFieldRole.isClozeCard: 'IsClozeCard',
+      });
       expect(s.supported, CardType.values);
+      expect(s.supports(CardType.cloze), isTrue);
     });
 
     test('Kiku (fixture template fields) uses the Lapis switch names', () {
@@ -86,7 +105,7 @@ void main() {
       expect(fields, contains('IsAudioCard'), reason: 'fixture read');
       final CardTypeSwitches s = CardTypeSwitches.of(fields);
       expect(s.fieldOf, lapisSwitches);
-      expect(s.supported, CardType.values);
+      expect(s.supported, lapisTypes);
     });
 
     test('Senren: sentence + audio only (no click, no word+sentence)', () {
@@ -102,6 +121,7 @@ void main() {
       ]);
       expect(s.supports(CardType.click), isFalse);
       expect(s.supports(CardType.wordAndSentence), isFalse);
+      expect(s.supports(CardType.cloze), isFalse);
     });
 
     test('Basic type: no switches, supports nothing (not even word)', () {
@@ -123,6 +143,9 @@ void main() {
   group('valuesFor / typeOf', () {
     final CardTypeSwitches lapis = CardTypeSwitches.of(LapisNoteType.fields);
     final CardTypeSwitches senren = CardTypeSwitches.of(senrenFields);
+    final CardTypeSwitches fushi = CardTypeSwitches.of(
+      FushiCardNoteType.fields,
+    );
 
     test('turns the chosen switch on and all others off', () {
       expect(lapis.valuesFor(CardType.audio), <String, String>{
@@ -142,10 +165,23 @@ void main() {
         'audioCard': 'x',
       });
       expect(senren.valuesFor(CardType.click), isNull);
+      expect(fushi.valuesFor(CardType.cloze), <String, String>{
+        'IsWordAndSentenceCard': '',
+        'IsClickCard': '',
+        'IsSentenceCard': '',
+        'IsAudioCard': '',
+        'IsClozeCard': 'x',
+      });
+      // 设成别的卡型时挖空开关也关掉。
+      expect(fushi.valuesFor(CardType.audio)!['IsClozeCard'], '');
     });
 
     test('typeOf round-trips valuesFor for every supported type', () {
-      for (final CardTypeSwitches s in <CardTypeSwitches>[lapis, senren]) {
+      for (final CardTypeSwitches s in <CardTypeSwitches>[
+        lapis,
+        senren,
+        fushi,
+      ]) {
         for (final CardType t in s.supported) {
           expect(s.typeOf(s.valuesFor(t)!), t, reason: t.name);
         }
@@ -172,6 +208,16 @@ void main() {
         CardType.word,
       );
       expect(lapis.typeOf(const <String, String>{}), CardType.word);
+      expect(
+        fushi.typeOf(<String, String>{'IsClozeCard': 'x'}),
+        CardType.cloze,
+      );
+      // 挖空排在 Lapis 的四个开关之后。
+      expect(
+        fushi.typeOf(<String, String>{'IsClozeCard': 'x', 'IsAudioCard': 'x'}),
+        CardType.audio,
+      );
+      expect(fushi.typeOf(<String, String>{'IsClozeCard': ' '}), CardType.word);
     });
   });
 

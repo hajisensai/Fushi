@@ -86,6 +86,7 @@
   "card_target_srs_hint": "ระบบทบทวนแบบเว้นระยะในตัว ไม่ต้องใช้ Anki",
   "card_type_audio": "การ์ดเสียง",
   "card_type_click": "การ์ดคลิก",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "การ์ดประโยค",
   "card_type_word": "การ์ดคำศัพท์",
   "card_type_word_and_sentence": "คำศัพท์ + ประโยค"

@@ -86,7 +86,7 @@ const List<CtlCommandGroup> srsCommandGroups = <CtlCommandGroup>[
       CtlCommandSpec(
         name: 'card-type',
         summary:
-            '批量设卡型（Lapis / Fushi 卡片正面开关）：word / sentence / word-and-sentence / click / audio',
+            '批量设卡型（Lapis / Fushi 卡片正面开关）：word / sentence / word-and-sentence / click / audio / cloze（只有 Fushi 卡片）',
         usage: '<卡型> (--note <id>... | --q <查询>) [--dry-run]',
         configure: _configureNoteBatch,
         build: _buildCardType,
@@ -154,6 +154,7 @@ const List<String> kSrsCardTypes = <String>[
   'word-and-sentence',
   'click',
   'audio',
+  'cloze',
 ];
 
 /// `conflict-resolve` 的实体类型（app 侧 `SrsEntityKind.wire`）。

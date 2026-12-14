@@ -86,6 +86,7 @@
   "card_target_srs_hint": "內置間隔複習，無需安裝 Anki",
   "card_type_audio": "聽音卡",
   "card_type_click": "點擊卡",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "例句卡",
   "card_type_word": "單詞卡",
   "card_type_word_and_sentence": "單詞 + 例句"

@@ -15,6 +15,7 @@ String cardTypeLabel(CardType type) => switch (type) {
   CardType.wordAndSentence => t.card_type_word_and_sentence,
   CardType.click => t.card_type_click,
   CardType.audio => t.card_type_audio,
+  CardType.cloze => t.card_type_cloze,
 };
 
 /// 卡型下拉的选项：null（「照笔记类型」/「跟随设置」，由调用方给文字）+ [fieldNames] 这个

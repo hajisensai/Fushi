@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Pengulangan berjarak bawaan, tanpa perlu Anki",
   "card_type_audio": "Kartu audio",
   "card_type_click": "Kartu klik",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Kartu kalimat",
   "card_type_word": "Kartu kata",
   "card_type_word_and_sentence": "Kata + kalimat"

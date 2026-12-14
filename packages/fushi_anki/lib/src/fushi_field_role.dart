@@ -89,8 +89,8 @@ final class FushiFieldDefault {
       isFlag ? 'x' : handlebars.map((AnkiHandlebar h) => h.wire).join(' ');
 }
 
-/// 卡片字段角色。**枚举顺序 = Lapis / Fushi 卡片的字段顺序**（Fushi 卡片在末尾多一个
-/// [sentenceTranslation]）。
+/// 卡片字段角色。**枚举顺序 = Lapis / Fushi 卡片的字段顺序**（Fushi 卡片在末尾多
+/// [sentenceTranslation] 与 [isClozeCard]；新字段只能追加在末尾）。
 enum FushiFieldRole {
   term(
     lapisName: 'Expression',
@@ -260,6 +260,16 @@ enum FushiFieldRole {
     kind: FushiFieldKind.text,
     backOrder: 4,
     fushiCardEditorPrimary: true,
+  ),
+
+  /// Fushi 卡片的扩展卡型开关：挖空卡（正面是挖掉目标词的例句，无音频，回忆目标词）。Lapis 没有
+  /// 这个开关，所以 Lapis / Kiku / Senren 不支持挖空卡（`CardTypeSwitches.supports` 为 false）。
+  /// 追加在末尾：内置字段只能追加（字段种子表见 native/fushi_fsrs/src/gen4_ids/builtins.rs），
+  /// 存量字段的 ord 与 Anki 里已导出的字段顺序都不动。
+  isClozeCard(
+    lapisName: null,
+    fushiCardName: 'IsClozeCard',
+    kind: FushiFieldKind.flag,
   );
 
   const FushiFieldRole({

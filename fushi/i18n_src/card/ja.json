@@ -86,6 +86,7 @@
   "card_target_srs_hint": "内蔵の間隔反復。Anki は不要です",
   "card_type_audio": "音声カード",
   "card_type_click": "クリックカード",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "例文カード",
   "card_type_word": "単語カード",
   "card_type_word_and_sentence": "単語 + 例文"

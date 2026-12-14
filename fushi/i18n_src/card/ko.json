@@ -86,6 +86,7 @@
   "card_target_srs_hint": "내장 간격 반복, Anki 불필요",
   "card_type_audio": "오디오 카드",
   "card_type_click": "클릭 카드",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "문장 카드",
   "card_type_word": "단어 카드",
   "card_type_word_and_sentence": "단어 + 문장"

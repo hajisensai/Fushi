@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Integrierte verteilte Wiederholung, kein Anki nötig",
   "card_type_audio": "Audiokarte",
   "card_type_click": "Klickkarte",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Satzkarte",
   "card_type_word": "Wortkarte",
   "card_type_word_and_sentence": "Wort + Satz"

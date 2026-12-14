@@ -86,6 +86,7 @@
   "card_target_srs_hint": "تكرار متباعد مدمج، دون الحاجة إلى Anki",
   "card_type_audio": "بطاقة صوت",
   "card_type_click": "بطاقة نقر",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "بطاقة جملة",
   "card_type_word": "بطاقة كلمة",
   "card_type_word_and_sentence": "كلمة + جملة"

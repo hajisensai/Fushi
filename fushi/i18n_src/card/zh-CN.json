@@ -86,6 +86,7 @@
   "card_target_srs_hint": "内置间隔复习，无需安装 Anki",
   "card_type_audio": "听音卡",
   "card_type_click": "点击卡",
+  "card_type_cloze": "挖空卡",
   "card_type_sentence": "例句卡",
   "card_type_word": "单词卡",
   "card_type_word_and_sentence": "单词 + 例句"

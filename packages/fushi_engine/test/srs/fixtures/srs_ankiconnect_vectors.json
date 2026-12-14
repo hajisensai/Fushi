@@ -2570,6 +2570,10 @@
      "SentenceTranslation": {
       "value": "",
       "order": 22
+     },
+     "IsClozeCard": {
+      "value": "",
+      "order": 23
      }
     },
     "modelName": "Fushi Card",
@@ -2673,6 +2677,10 @@
      "SentenceTranslation": {
       "value": "",
       "order": 22
+     },
+     "IsClozeCard": {
+      "value": "",
+      "order": 23
      }
     },
     "modelName": "Fushi Card",
@@ -3233,6 +3241,10 @@
      "SentenceTranslation": {
       "value": "",
       "order": 22
+     },
+     "IsClozeCard": {
+      "value": "",
+      "order": 23
      }
     },
     "modelName": "Fushi Card",
@@ -3336,6 +3348,10 @@
      "SentenceTranslation": {
       "value": "",
       "order": 22
+     },
+     "IsClozeCard": {
+      "value": "",
+      "order": 23
      }
     },
     "modelName": "Fushi Card",
@@ -4593,6 +4609,10 @@
      "SentenceTranslation": {
       "value": "",
       "order": 22
+     },
+     "IsClozeCard": {
+      "value": "",
+      "order": 23
      }
     },
     "fieldOrder": 0,
@@ -4708,6 +4728,10 @@
      "SentenceTranslation": {
       "value": "",
       "order": 22
+     },
+     "IsClozeCard": {
+      "value": "",
+      "order": 23
      }
     },
     "fieldOrder": 0,

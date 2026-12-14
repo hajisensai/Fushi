@@ -297,11 +297,12 @@ List<OpDescription> srsCtlOpDescriptions(
       method: 'POST',
       pattern: '$kSrsCtlRoot/notes/batch/card-type',
       summary:
-          'Batch-set the card type of Lapis / Fushi-card notes (the four '
+          'Batch-set the card type of Lapis / Fushi-card notes (the '
           'Is*Card front switches): word (front shows the word only), sentence, '
           'word-and-sentence (word + example sentence, the default for new '
-          'cards), click (tap to reveal the sentence) or audio. Notes whose type '
-          'has no such switches are skipped. Targets: notes (ids) or a search '
+          'cards), click (tap to reveal the sentence), audio, or cloze (the '
+          'sentence with the target word blanked out, no audio; Fushi-card '
+          'notes only). Notes whose type has no such switch are skipped. Targets: notes (ids) or a search '
           '(q / field / deck, same as ${op('srs.notes.search')}), max '
           '$kSrsCtlBatchNoteLimit '
           'notes. Use dryRun first to preview. Undo writes the old values back.',

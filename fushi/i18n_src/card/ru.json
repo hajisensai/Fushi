@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Встроенное интервальное повторение, Anki не нужен",
   "card_type_audio": "Аудиокарточка",
   "card_type_click": "Карточка по нажатию",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Карточка предложения",
   "card_type_word": "Карточка слова",
   "card_type_word_and_sentence": "Слово + предложение"

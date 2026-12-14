@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Yerleşik aralıklı tekrar, Anki gerekmez",
   "card_type_audio": "Ses kartı",
   "card_type_click": "Tıklama kartı",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Cümle kartı",
   "card_type_word": "Kelime kartı",
   "card_type_word_and_sentence": "Kelime + cümle"

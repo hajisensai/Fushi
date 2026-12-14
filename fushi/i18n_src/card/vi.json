@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Lặp lại ngắt quãng tích hợp, không cần Anki",
   "card_type_audio": "Thẻ âm thanh",
   "card_type_click": "Thẻ nhấn",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Thẻ câu",
   "card_type_word": "Thẻ từ",
   "card_type_word_and_sentence": "Từ + câu"

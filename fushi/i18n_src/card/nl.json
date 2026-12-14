@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Ingebouwde gespreide herhaling, geen Anki nodig",
   "card_type_audio": "Audiokaart",
   "card_type_click": "Klikkaart",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Zinskaart",
   "card_type_word": "Woordkaart",
   "card_type_word_and_sentence": "Woord + zin"

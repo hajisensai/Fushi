@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Repetição espaçada integrada, sem precisar do Anki",
   "card_type_audio": "Cartão de áudio",
   "card_type_click": "Cartão de clique",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Cartão de frase",
   "card_type_word": "Cartão de palavra",
   "card_type_word_and_sentence": "Palavra + frase"

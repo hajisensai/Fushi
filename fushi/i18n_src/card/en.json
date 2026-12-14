@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Built-in spaced repetition, no Anki needed",
   "card_type_audio": "Audio card",
   "card_type_click": "Click card",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Sentence card",
   "card_type_word": "Word card",
   "card_type_word_and_sentence": "Word + sentence"

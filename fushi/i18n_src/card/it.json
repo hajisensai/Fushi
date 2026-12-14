@@ -86,6 +86,7 @@
   "card_target_srs_hint": "Ripetizione dilazionata integrata, senza bisogno di Anki",
   "card_type_audio": "Carta audio",
   "card_type_click": "Carta a clic",
+  "card_type_cloze": "Cloze card",
   "card_type_sentence": "Carta frase",
   "card_type_word": "Carta parola",
   "card_type_word_and_sentence": "Parola + frase"

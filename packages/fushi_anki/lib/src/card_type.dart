@@ -1,4 +1,4 @@
-/// 卡型（单词卡 / 例句卡 / 单词 + 例句 / 点击卡 / 听力卡）的**唯一登记源**。
+/// 卡型（单词卡 / 例句卡 / 单词 + 例句 / 点击卡 / 听力卡 / 挖空卡）的**唯一登记源**。
 ///
 /// Lapis 系模板（Lapis、Fushi 卡片、Kiku）与 Senren 都用「开关字段」决定正面画什么：填任意字符
 /// 就开，全空 = 单词卡。以前同一组卡型在三处各写一遍——复习浏览的批量设卡型（只认 Lapis 字段名）、
@@ -35,7 +35,11 @@ enum CardType {
   click(FushiFieldRole.isClickCard),
 
   /// 正面播例句音频、例句里的目标词遮住。
-  audio(FushiFieldRole.isAudioCard);
+  audio(FushiFieldRole.isAudioCard),
+
+  /// 静默挖空：正面只有挖掉目标词（例句里全部 `<b>`）的例句，没有音频；提示默认折叠。只有 Fushi
+  /// 卡片有这个开关（`IsClozeCard`）。
+  cloze(FushiFieldRole.isClozeCard);
 
   const CardType(this.switchRole);
 
@@ -43,7 +47,7 @@ enum CardType {
   final FushiFieldRole? switchRole;
 
   /// wire 名（控制通道参数、CLI、设置与制卡方案的持久化值）：`word` / `sentence` /
-  /// `word-and-sentence` / `click` / `audio`。冻结，不改。
+  /// `word-and-sentence` / `click` / `audio` / `cloze`。冻结，不改。
   String get wire => switch (this) {
     CardType.wordAndSentence => 'word-and-sentence',
     _ => name,
@@ -59,12 +63,14 @@ enum CardType {
   }
 }
 
-/// 四个开关角色，顺序 = Lapis 系模板正面的判定优先级（见 [CardTypeSwitches.typeOf]）。
+/// 全部开关角色，顺序 = Lapis 系模板正面的判定优先级（见 [CardTypeSwitches.typeOf]）。挖空卡
+/// 是 Fushi 卡片的扩展开关，排在 Lapis 的四个之后。
 const List<FushiFieldRole> kCardTypeSwitchRoles = <FushiFieldRole>[
   FushiFieldRole.isSentenceCard,
   FushiFieldRole.isWordAndSentenceCard,
   FushiFieldRole.isClickCard,
   FushiFieldRole.isAudioCard,
+  FushiFieldRole.isClozeCard,
 ];
 
 /// 一个笔记类型上的卡型开关：开关角色 → 字段名（只含这个笔记类型真有的开关）。
@@ -115,7 +121,7 @@ class CardTypeSwitches {
   }
 
   /// 一条笔记（字段名 → 值）现在是哪种卡型：按 Lapis 系模板正面的优先级（例句 > 单词 + 例句 >
-  /// 点击 > 听力），都没开 = 单词卡。值只要有非空白内容就算开（与模板 `{{#字段}}` 同义）。
+  /// 点击 > 听力 > 挖空），都没开 = 单词卡。值只要有非空白内容就算开（与模板 `{{#字段}}` 同义）。
   CardType typeOf(Map<String, String> valuesByName) {
     for (final FushiFieldRole role in kCardTypeSwitchRoles) {
       final String? field = fieldOf[role];
