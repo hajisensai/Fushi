@@ -540,7 +540,7 @@ enum K {
     final String twice = insertIntoMember(
       source,
       '_readerResourcePayload',
-      "if (url.path.startsWith('/epub/')) return null;",
+      "if (url.path.startsWith('/fonts/')) return null;",
     );
     expect(
       reconcileRegistry(<String, String>{file: twice}, table).offenders,
@@ -638,8 +638,10 @@ const String _setMember = '集合成员查找（`Set` / `List` 的 `contains`，
 /// 形状照抄守卫报红时给出的 `` `shape` ``。
 const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   '../packages/fushi_engine/lib/epub/epub_book.dart': <String, _Use>{
-    'EpubBook.resolveInternalLink': _Use(<String>[
-      r"startsWith('/epub/')",
+    // BUG-6169：剥 `/epub/` 并解码的唯一实现，资源拦截器 / 图片查看器 / 防剧透 key /
+    // 内链都经它。
+    'epubPathOfResourceUrlPath': _Use(<String>[
+      r'startsWith(kReaderEpubPathPrefix)',
     ], _httpRoute),
     'normalizeHref': _Use(<String>[
       r"replaceFirst(RegExp('^/'))",
@@ -844,11 +846,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'replaceAll(_sound)',
     ], _textRewrite),
   },
-  'lib/src/pages/implementations/reader_fushi/chrome.part.dart': <String, _Use>{
-    '_ReaderChrome._readerImageFileForUrl': _Use(<String>[
-      r"startsWith('/epub/')",
-    ], _httpRoute),
-  },
   'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart':
       <String, _Use>{
         'readerControllerCompanionLookup': _Use(<String>[
@@ -870,7 +867,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       <String, _Use>{
         '_ReaderWebView._readerResourcePayload': _Use(<String>[
           r"startsWith('/fonts/')",
-          r"startsWith('/epub/')",
         ], _httpRoute),
       },
   'lib/src/pages/implementations/reader_history/books.part.dart':
@@ -893,11 +889,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'relative(a.path)',
       r'relative(b.path)',
     ], _relativeKey),
-  },
-  'lib/src/reader/image_reveal_key.dart': <String, _Use>{
-    'ImageRevealKey.normalize': _Use(<String>[
-      r'indexOf(_epubPrefix)',
-    ], _httpRoute),
   },
   'lib/src/reader/lyrics_cue_search.dart': <String, _Use>{
     '_matchRange': _Use(<String>[r'indexOf(needle)'], _textSearch),

@@ -1129,11 +1129,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
   }
 
-  String _resolveSpreadImageUrl(String chapterHref, String imgSrc) {
-    final String chapterDir = p.posix.dirname(chapterHref);
-    final String resolved = p.posix.normalize(p.posix.join(chapterDir, imgSrc));
-    return ReaderFushiSource.epubUrl(resolved);
-  }
+  String _resolveSpreadImageUrl(String chapterHref, String imgSrc) =>
+      ReaderFushiSource.epubUrl(resolveImageHref(chapterHref, imgSrc));
 
   bool _hasChapterTurnTarget(String direction) {
     final EpubBook? book = _session.book;

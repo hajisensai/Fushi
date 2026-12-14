@@ -1,0 +1,11 @@
+## BUG-6169 · EPUB 书内链接和目录跳到不同锚点，错误转义可中断解析
+- **报告**：2026-12-15（阅读器自查；外部 PR #5260，作者 shiaho777，内部接手修完）
+- **真实性**：✅ 真 bug。EPUB 书内引用（href / src / 阅读器 `/epub/` URL 的 path 与锚点）的 percent 解码散在各处、口径各不相同：
+  - 内链锚点取 `Uri.fragment` 不解码，目录锚点 `tocHrefFragment` 却解码，同一锚点两条路径给出不同 id（原 `packages/fushi_engine/lib/epub/epub_book.dart` `resolveInternalLink`）；
+  - 解析器 `_decodeHrefPath` 走 `Uri.decodeFull`，遇到字面非 ASCII 与转义混写（`第%201章.xhtml`）抛 ArgumentError 退回原文，`%FF` 这类非法 UTF-8 抛 FormatException 中断解析（原 `epub_parser.dart` `_decodeHrefPath`）；实测整本无可读章节；
+  - 阅读器回传侧 `ImageRevealKey.normalize`（`fushi/lib/src/reader/image_reveal_key.dart:42`）、资源拦截器（`reader_fushi/webview.part.dart:216`）、图片查看器（`reader_fushi/chrome.part.dart:168`）裸调 `Uri.decodeComponent`：`image%FF.jpg` 解析器侧得原文、阅读器侧抛错，两侧防剧透 key 对不上；
+  - `EpubBook.chapterIndexForHref` 对解析器已解码的目录 href 再解一次（契约含糊），文件名真含字面 `%20` 时指向别的章节；
+  - 插图 `src` 未解码就与已解码的章节目录拼接：`EpubImageRef.src` 是原文、`ReaderFushiSource.epubUrl` 再编码一次（`%20` → `%2520`），合并插图、双页拼合、预热、兄弟卷插图、EPUB→漫画都请求不存在的文件，漫画转化靠「原样 / 再解一次」两个候选兜底（`manga_archive_importer.dart` `_copyEpubPages` / `_moveEpubResource`）。
+- **[x] ① 已修复** — 9650894d（原作者）：解析器、内链与目录锚点共用 `decodeEpubHrefComponent`，混写先编码非 ASCII 段，坏转义退回原文。内部接手：书内引用的解码收成这一份实现并在边界上只做一次——阅读器 `/epub/` URL 一律经 `epubPathOfResourceUrlPath`（拦截器、图片查看器、`ImageRevealKey.normalize`、`resolveInternalLink`），插图 `src` 一律经 `resolveImageHref`（解码后再拼章节目录，删掉 `normalizeEpubImageKey` 的二次解码与漫画转化的双候选），`chapterIndexForHref` 契约定为「入参已解码」只按一种口径匹配；JS `__fushiImageRevealKey` 解不开时回传整条 URL 交 Dart 同口径解；插图索引缓存版本 +1（`src` 形态变了）。
+- **[x] ② 已加自动化测试** — `fushi/test/epub/epub_href_decode_single_source_guard_test.dart`（EPUB 模块里裸 `Uri.decode*` 只许在 `decodeEpubHrefComponent`）、`fushi/test/epub/epub_parser_test.dart`（锚点 / 混写 / 非法字节 / 字面转义章节）、`fushi/test/reader/image_reveal_key_test.dart`（`%FF`、混写两侧 key 相等）、`fushi/test/epub/epub_image_list_test.dart`（`resolveImageHref` 只解一次、`src` 为解码路径）、`fushi/test/epub/epub_book_utils_test.dart`（`chapterIndexForHref` 不二次解码）。
+- **备注**：未做真机 / 模拟器复测（paginated / continuous / vn 三种 view mode 的内链跳转、目录锚点、含转义文件名插图的显示与防剧透揭开），待补。

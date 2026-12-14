@@ -682,7 +682,7 @@ class EpubParser {
       if (fullPath != null && fullPath.isNotEmpty) {
         // Percent-decode to match the decoded manifest/chapter hrefs
         // (HBK-AUDIT-010).
-        return _decodeHrefPath(fullPath);
+        return decodeEpubHrefComponent(fullPath);
       }
     }
     return null;
@@ -701,7 +701,7 @@ class EpubParser {
       }
       result[id] = _ManifestItem(
         id: id,
-        href: _decodeHrefPath(href),
+        href: decodeEpubHrefComponent(href),
         mediaType: mediaType,
         properties: item.getAttribute('properties'),
       );
@@ -901,7 +901,7 @@ class EpubParser {
       final String content = meta.getAttribute('content')?.trim() ?? '';
       if (content.isEmpty) continue;
       final _ManifestItem? item = manifest[content];
-      addHref(item != null ? item.href : _decodeHrefPath(content));
+      addHref(item != null ? item.href : decodeEpubHrefComponent(content));
     }
     // EPUB 2: <guide><reference type="cover" href="cover.xhtml"/>
     for (final XmlElement ref in _elements(opf, 'reference')) {
@@ -910,7 +910,7 @@ class EpubParser {
           .split('#')
           .first
           .trim();
-      if (href.isNotEmpty) addHref(_decodeHrefPath(href));
+      if (href.isNotEmpty) addHref(decodeEpubHrefComponent(href));
     }
 
     final Set<String> tried = <String>{};
@@ -972,7 +972,7 @@ class EpubParser {
       final String base = ref.split('#').first.split('?').first;
       if (base.isEmpty) continue;
       final String? target = root
-          .resolve(_decodeHrefPath(base), from: pageDir)
+          .resolve(decodeEpubHrefComponent(base), from: pageDir)
           ?.path;
       if (target == null) continue;
       final String? image = _coverImageFrom(
@@ -1222,7 +1222,7 @@ class EpubParser {
     // Manifest/chapter hrefs are percent-decoded (_parseManifest), but TOC
     // src/href were not — a TOC pointing at %E7%AC%AC1.xhtml then never matched
     // the decoded chapter key. Decode the path part here too (HBK-AUDIT-010).
-    final String absPath = p.join(baseDir, _decodeHrefPath(base));
+    final String absPath = p.join(baseDir, decodeEpubHrefComponent(base));
     final String relPath = p
         .relative(absPath, from: root.directory)
         .replaceAll('\\', '/');
@@ -1280,17 +1280,6 @@ class EpubParser {
   /// TODO-296 lazy chapter read.
   static String _readText(File file) {
     return decodeEpubText(file.readAsBytesSync());
-  }
-
-  /// Percent-decodes an href/path, tolerating malformed sequences (a literal
-  /// '%' that is not valid percent-encoding) by returning the raw input rather
-  /// than throwing ArgumentError and aborting the parse.
-  static String _decodeHrefPath(String href) {
-    try {
-      return Uri.decodeFull(href);
-    } on ArgumentError {
-      return href;
-    }
   }
 }
 

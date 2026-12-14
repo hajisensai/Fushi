@@ -1,14 +1,15 @@
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderCustomFontCss;
 import 'package:fushi_engine/epub/epub_book.dart'
-    show foldEpubImageKey, normalizeEpubImageKey;
+    show epubPathOfResourceUrlPath, foldEpubImageKey;
 
 /// EPUB 图片防剧透遮罩「已揭开」状态的稳定归一化 key（BUG-898）。
 ///
 /// 阅读器 WebView 的 JS `__fushiImageRevealKey` 回传的是 `fushi.local` 虚拟域名下的
 /// 绝对资源 URL（`https://fushi.local/epub/OEBPS/images/foo%20bar.jpg`，macOS/iOS 为自定义
 /// scheme 变体）或解压根相对路径；图片库 [IllustrationsViewerPage] 与歌词插图用的是解析器
-/// 扫出来的 `EpubImageRef.revealKey`（[normalizeEpubImageKey]）。要让各端共享同一份持久化
-/// 揭开状态（Drift `revealed_images` 表），两边必须归一到**同一个 key**。
+/// 扫出来的 `EpubImageRef.revealKey`（`resolveImageHref` 解出的路径再 [foldEpubImageKey]）。
+/// 要让各端共享同一份持久化揭开状态（Drift `revealed_images` 表），两边必须归一到
+/// **同一个 key**。
 ///
 /// 统一 key = **extractDir 相对、percent-decode、正斜杠** 的路径
 /// （如 `OEBPS/images/foo bar.jpg`），与 `EpubParser` 全程使用的 relPath、以及资源拦截器
@@ -20,26 +21,24 @@ class ImageRevealKey {
   /// 资源虚拟域名（与 [ReaderCustomFontCss.kReaderResourceHost] 一致）。
   static const String host = ReaderCustomFontCss.kReaderResourceHost;
 
-  static const String _epubPrefix = '/epub/';
-
   /// 把阅读器侧回传的原始 key [raw] 归一到稳定 key。
   ///
-  /// - [raw] 是 `fushi.local` 资源绝对 URL（任意 scheme）→ 取 path、剥 `/epub/` 前缀
-  ///   （path 已 percent-decode）→ extractDir 相对路径。
+  /// - [raw] 是 `fushi.local` 资源绝对 URL（任意 scheme）→ 取 path、剥 `/epub/` 前缀并
+  ///   percent-decode（[epubPathOfResourceUrlPath]）→ extractDir 相对路径。
   /// - [raw] 已是 extractDir 相对路径（改造后的 JS 常态）→ 仅做正斜杠 / `.` / `..` 归一。
   ///
   /// 空串 / 越界 / 无法识别返回 `null`（调用方跳过，绝不写脏 key）。
   static String? normalize(String raw) {
     if (raw.isEmpty) return null;
     final Uri? uri = Uri.tryParse(raw);
-    // fushi.local 绝对 URL：uri.path 是 **未解码** 的（保留 %20 等），剥 `/epub/` 前缀后
-    // 必须 decodeComponent 才能与磁盘真实文件名（真实空格）对齐（与 JS 侧 decodeURIComponent
-    // 对称）。
+    // fushi.local 绝对 URL：uri.path 是 **未解码** 的（保留 %20 等），剥 `/epub/` 前缀并
+    // 解码（与磁盘真实文件名对齐）只经引擎的 [epubPathOfResourceUrlPath]，与解析器侧
+    // `resolveImageHref` 同一个解码函数：坏转义（`%FF`）两侧都退回原文，key 才对得上
+    // （BUG-6169；此前这里裸调 decodeComponent，`%FF` 直接抛错）。JS 侧
+    // decodeURIComponent 解不开时回传的就是整条 URL，落到这一支。
     if (uri != null && uri.host == host) {
-      final int i = uri.path.indexOf(_epubPrefix);
-      if (i < 0) return null;
-      final String encoded = uri.path.substring(i + _epubPrefix.length);
-      return foldEpubImageKey(Uri.decodeComponent(encoded));
+      final String? path = epubPathOfResourceUrlPath(uri.path);
+      return path == null ? null : foldEpubImageKey(path);
     }
     // 已是相对路径（Uri 解析出的 host 为空）。
     return foldEpubImageKey(raw);

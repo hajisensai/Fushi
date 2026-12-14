@@ -1325,17 +1325,9 @@ abstract final class MangaArchiveImporter {
           page += 1;
           continue;
         }
-        Uint8List? bytes = book.readResource(href);
-        if (bytes == null) {
-          try {
-            bytes = book.readResource(Uri.decodeComponent(href));
-          } on ArgumentError {
-            // Keep the original href; the missing-resource error below is more
-            // useful than an invalid percent-escape error.
-          } on FormatException {
-            // Same, for `%FF`-style escapes (valid syntax, invalid UTF-8).
-          }
-        }
+        // [resolveImageHref] 已把 src 里的转义解过一次（BUG-6169），这里不再按
+        // 「原样 / 再解一次」两个候选找：文件名真含字面 `%20` 时再解就指向别的文件。
+        final Uint8List? bytes = book.readResource(href);
         if (bytes == null) {
           throw MangaImportException('EPUB manga page not found: $href');
         }
@@ -1350,43 +1342,32 @@ abstract final class MangaArchiveImporter {
 
   /// 把 [href] 指向的解压树文件挪到 [output]（[moved]：已挪走的源 → 新位置）。找不到
   /// 对应的盘上文件时返回 false，由调用方走读字节的老路（报「page not found」）。
-  /// 查找口径与 [EpubBook.readResource] 一致：先原样，再 percent-decode 一次。
+  /// 查找口径与 [EpubBook.readResource] 一致：[href] 是 [resolveImageHref] 给出的已解码
+  /// 路径，原样查、不再解码（BUG-6169）。
   static Future<bool> _moveEpubResource(
     EpubBook book,
     String href,
     File output,
     Map<String, File> moved,
   ) async {
-    final List<String> candidates = <String>[href];
-    try {
-      final String decoded = Uri.decodeComponent(href);
-      if (decoded != href) candidates.add(decoded);
-    } on ArgumentError {
-      // 非法 percent 转义：只按原样找。
-    } on FormatException {
-      // `%FF` 这类语法合法、解不成 UTF-8 的转义：同上。
-    }
-    for (final String candidate in candidates) {
-      final String normalized = normalizeHref(candidate);
-      // 资源表的路径由解析器做过根内校验；表外的回退走 [EpubBook.rootFilePath]，
-      // `../别的书/page.jpg` 这类越出解压根的引用得 null，不挪（挪是破坏性的）。
-      final String? path =
-          book.resources[normalized]?.filePath ??
-          book.rootFilePath(normalized)?.path;
-      if (path == null) continue;
-      final String key = p.canonicalize(path);
-      final File? earlier = moved[key];
-      if (earlier != null) {
-        await earlier.copy(output.path);
-        return true;
-      }
-      final File source = File(path);
-      if (!source.existsSync()) continue;
-      await MangaImporter.movePageFile(source, output);
-      moved[key] = output;
+    final String normalized = normalizeHref(href);
+    // 资源表的路径由解析器做过根内校验；表外的回退走 [EpubBook.rootFilePath]，
+    // `../别的书/page.jpg` 这类越出解压根的引用得 null，不挪（挪是破坏性的）。
+    final String? path =
+        book.resources[normalized]?.filePath ??
+        book.rootFilePath(normalized)?.path;
+    if (path == null) return false;
+    final String key = p.canonicalize(path);
+    final File? earlier = moved[key];
+    if (earlier != null) {
+      await earlier.copy(output.path);
       return true;
     }
-    return false;
+    final File source = File(path);
+    if (!source.existsSync()) return false;
+    await MangaImporter.movePageFile(source, output);
+    moved[key] = output;
+    return true;
   }
 
   /// 以文件流打开 zip：只读中央目录，条目内容在首次访问 `.content` 时才按需
