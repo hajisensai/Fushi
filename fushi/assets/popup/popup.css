@@ -382,8 +382,9 @@ html {
    container-type：.expression-scroll 的 100cqw 按词头行自身宽度解析；词条宽度由弹窗 /
    网格列决定，不靠内容撑。 */
 .entry-header {
-    /* 词头字号的唯一来源（BUG-6138）：.expression 的 font-size 与 .expression-scroll 的下行部
-       留量都只读它；M3E / Apple 层在各自的 .entry-header 上改它，不另设字号。 */
+    /* 词头字号的唯一来源（BUG-6138）：.expression 的 font-size、.expression-scroll 的下行部
+       留量与元数据行的注音预留都只读它；M3E / Apple 层在各自的 .entry-header 上改它，
+       不另设字号（不另设第二个变量，也不在别处写字面字号）。 */
     --fushi-headword-size: 26px;
     display: flex;
     flex-wrap: wrap;
@@ -391,9 +392,6 @@ html {
     row-gap: 4px;
     padding-top: 4px;
     container-type: inline-size;
-    /* 词头字号的单一来源：.expression 的字号与元数据行的注音预留都读它，各设计系统层
-       只在自己的 .entry-header 上改这一个变量（不另设第二个变量，也不在别处写字面字号）。 */
-    --fushi-headword-size: 26px;
 }
 
 /* TODO-1325 #5 part1: 多词条焦点导航——当前词条(.entry-current)在其标题行左侧画一枚

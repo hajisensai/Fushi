@@ -1,4 +1,4 @@
-## BUG-6057 · subdl-tier-network-and-language-page
+## BUG-6164 · subdl-tier-network-and-language-page
 - **报告**：2026-12-14（用户：配置了 SubDL API，搜「Marvel's Agents of S.H.I.E.L.D.」搜不到）
 - **真实性**：✅ 真 bug（两处）。用用户的 key 实测 SubDL API：IMDb tt2364582 / TMDB 1403 / 片名三档都命中该剧，但 `languages=JA` / `ZH` / `ZH_BG` 均 0 条（对照权力的游戏 JA 15 条，语言码无误）——日/中字幕站上本就没有。排查中确认的 app 侧缺陷：
   1. `SubdlClient.search` 逐档查询（IMDb → TMDB → 片名）时任一档抛错就整次失败，后面几档不再尝试；本机到 api.subdl.com TLS 握手频繁失败，`HandshakeException` 不被 `IOClient` 包装，又被 `ExternalProviderFailure.fromException` 归成 `unknown`「provider request failed」，看不出是网络。

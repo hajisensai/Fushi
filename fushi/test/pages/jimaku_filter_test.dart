@@ -87,7 +87,7 @@ void main() {
     });
   });
 
-  group('missingPreferredSubtitleLanguage（BUG-6057）', () {
+  group('missingPreferredSubtitleLanguage（BUG-6164）', () {
     test('想要的语言没有、别的语言有 → 返回它', () {
       expect(
         missingPreferredSubtitleLanguage('ja', <JimakuCandidate>[

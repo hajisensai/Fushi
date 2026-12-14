@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 
 import '../../tool/gen_i18n.dart' show compactLocaleLiterals;
 import '../../tool/i18n_source.dart' show I18nSource;
+import '../helpers/ast_receiver.dart' show receiverOf;
 import '../helpers/dart_decl_ast.dart' show nodesOf;
 
 const String _source = r"""/// Locales: 2
@@ -197,7 +198,7 @@ void main() {
         }
       }
       for (final IndexExpression e in nodesOf<IndexExpression>(unit)) {
-        final Expression? target = e.target;
+        final Expression? target = receiverOf(e);
         if (target is SimpleIdentifier && target.name == '_literalTable') {
           slots.add((e.index as IntegerLiteral).value!);
         }
