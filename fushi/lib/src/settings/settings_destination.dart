@@ -524,6 +524,12 @@ sealed class SettingsItem {
   /// 拥有它的这一行上声明一次——选择器的回调与 [SettingsCliValue.write] 调同一个
   /// 写入函数，不另在操作层登记一份（架构重构 O3）。null = 本行没有可直接读写的值。
   SettingsCliValue? get cliValue => null;
+
+  /// 本行在控制通道上可执行的动作（`fushi_cli config run`）：动作行的
+  /// [SettingsActionItem.cli]，与行尾带按钮 / 菜单的自绘行的
+  /// [SettingsCustomItem.cliAction]。索引、`config run` 与覆盖守卫只经这一个入口读，
+  /// 不按行的形态分两套。null = 本行没有可执行的动作。
+  SettingsCliAction? get cliAction => null;
 }
 
 class SettingsNavigationItem extends SettingsItem {
@@ -643,6 +649,9 @@ class SettingsActionItem extends SettingsItem {
   /// 直接跑 onTap（无交互）、带参数的入口，或「只是打开界面，用别的命令」。
   /// 守卫：`test/settings/settings_cli_action_coverage_test.dart`。
   final SettingsCliAction? cli;
+
+  @override
+  SettingsCliAction? get cliAction => cli;
 }
 
 /// 控制通道动作 / 列表操作的一个参数（CLI：`--arg name=value`，单参数可用
@@ -1160,6 +1169,7 @@ class SettingsCustomItem extends SettingsItem {
     this.reset,
     this.cliValue,
     this.cliList,
+    this.cliAction,
     this.child,
     this.userOnly = false,
     super.subtitle,
@@ -1184,6 +1194,7 @@ class SettingsCustomItem extends SettingsItem {
     this.searchKeywords,
     this.cliValue,
     this.cliList,
+    this.cliAction,
     this.userOnly = false,
     super.subtitle,
     super.icon,
@@ -1226,6 +1237,13 @@ class SettingsCustomItem extends SettingsItem {
 
   /// 控制通道上的记录列表操作（见 [SettingsCliList]）。
   final SettingsCliList? cliList;
+
+  /// 行尾自绘按钮 / 菜单（「传输 ▾」这类）在控制通道上的执行入口，与
+  /// [SettingsActionItem.cli] 同一套 `config run`。自绘行没有 onTap，只能用
+  /// [SettingsCliAction.new]（带 run）或 [SettingsCliAction.unsupported]，不能用
+  /// [SettingsCliAction.tap]（守卫 `settings_cli_action_coverage_test.dart`）。
+  @override
+  final SettingsCliAction? cliAction;
 
   /// 自绘的子页入口行推入的子 schema 页（行要异步状态——「已配置 N 台服务器」
   /// 要读数据库——[SettingsNavigationItem] 画不了时用）。[builder] 负责画行并在

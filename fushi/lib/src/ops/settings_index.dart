@@ -272,6 +272,8 @@ class SettingsIndexEntry {
         isSecret ? CtlSettingType.secret : CtlSettingType.text,
       SettingsActionItem() => CtlSettingKind.action,
       SettingsStatusItem() => CtlSettingKind.status,
+      SettingsCustomItem(cliAction: final SettingsCliAction _) =>
+        CtlSettingKind.action,
       SettingsCustomItem(cliList: final SettingsCliList _) =>
         CtlSettingKind.list,
       SettingsCustomItem() => CtlSettingKind.custom,
@@ -284,6 +286,8 @@ class SettingsIndexEntry {
     SettingsActionItem() => CtlSettingKind.action,
     SettingsStatusItem() => CtlSettingKind.status,
     SettingsItem(cliValue: final SettingsCliValue _) => CtlSettingKind.value,
+    SettingsCustomItem(cliAction: final SettingsCliAction _) =>
+      CtlSettingKind.action,
     SettingsCustomItem(cliList: final SettingsCliList _) => CtlSettingKind.list,
     SettingsCustomItem() => CtlSettingKind.custom,
     _ => CtlSettingKind.value,
@@ -303,11 +307,7 @@ class SettingsIndexEntry {
   bool get offPage =>
       cliValue?.offPageWritable == true ||
       cliList?.offPageWritable == true ||
-      switch (item) {
-        SettingsActionItem(:final SettingsCliAction? cli) =>
-          cli?.offPageRunnable == true,
-        _ => false,
-      };
+      item?.cliAction?.offPageRunnable == true;
 }
 
 /// 设置项大类：可读写的值 / 可执行的动作 / 只读状态 / 记录列表 / 自绘行。
@@ -577,7 +577,7 @@ Map<String, Object?> settingsIndexEntryJson(
   if (item is SettingsCustomItem && item.cliValue == null && reset != null) {
     display = reset.currentLabel;
   }
-  final SettingsCliAction? cli = item is SettingsActionItem ? item.cli : null;
+  final SettingsCliAction? cli = item?.cliAction;
   final SettingsCliList? list = entry.cliList;
   return <String, Object?>{
     'key': entry.key,
@@ -599,8 +599,8 @@ Map<String, Object?> settingsIndexEntryJson(
     if (reset != null) 'modified': reset.modified,
     if (reset != null && reset.pinnedAtDefault) 'pinnedAtDefault': true,
     if (settingsIndexRunnable(entry)) 'runnable': true,
-    if (item is SettingsActionItem &&
-        (item.destructive || cli?.confirm == true))
+    if ((item is SettingsActionItem && item.destructive) ||
+        cli?.confirm == true)
       'destructive': true,
     if (entry.cliValue?.help != null) 'help': entry.cliValue!.help,
     if (cli?.unsupportedHint != null) 'hint': cli!.unsupportedHint,
@@ -637,9 +637,8 @@ Map<String, Object?> settingsCliParamJson(SettingsCliParam param) =>
 /// 能经 `config run` 执行：动作行，或带按钮的状态行。
 bool settingsIndexRunnable(SettingsIndexEntry entry) {
   final SettingsItem? item = entry.item;
-  return (item is SettingsActionItem &&
-          item.cli != null &&
-          item.cli!.unsupportedHint == null) ||
+  final SettingsCliAction? cli = item?.cliAction;
+  return (cli != null && cli.unsupportedHint == null) ||
       (item is SettingsStatusItem && item.onAction != null);
 }
 

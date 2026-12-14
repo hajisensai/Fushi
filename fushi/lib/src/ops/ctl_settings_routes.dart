@@ -522,7 +522,8 @@ Future<Object?> _resetSetting(OpContext context, CtlCall call) async {
   };
 }
 
-/// 执行动作行：只走它声明的控制通道入口（[SettingsActionItem.cli]）——
+/// 执行动作行：只走它声明的控制通道入口（[SettingsItem.cliAction]：动作行的
+/// [SettingsActionItem.cli]、行尾带按钮的自绘行的 [SettingsCustomItem.cliAction]）——
 /// 无交互的直接调 onTap；带对话框 / 选择器的走参数化入口，值由 CLI 参数给出、
 /// 确认由 confirm=true 给出，**不在主窗口上弹任何对话框**；只是打开界面的
 /// 动作返回 422 并指向对应命令。
@@ -537,15 +538,13 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
     call.params['key']!,
   );
   final SettingsItem? item = entry.item;
-  if (item is SettingsActionItem) {
-    final SettingsCliAction? cli = item.cli;
-    if (cli == null) {
-      throw CtlFailure.rejected('「${entry.title}」没有声明控制通道入口（只能在设置页里点）');
-    }
-    final String? hint = cli.unsupportedHint;
-    if (hint != null) {
-      throw CtlFailure.rejected('「${entry.title}」只是打开界面：$hint');
-    }
+  final SettingsCliAction? declared = item?.cliAction;
+  if (item is SettingsActionItem && declared == null) {
+    throw CtlFailure.rejected('「${entry.title}」没有声明控制通道入口（只能在设置页里点）');
+  }
+  final String? hint = declared?.unsupportedHint;
+  if (hint != null) {
+    throw CtlFailure.rejected('「${entry.title}」只是打开界面：$hint');
   }
   if (!settingsIndexRunnable(entry)) {
     throw CtlFailure.badRequest(
@@ -558,8 +557,8 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
   }
   Object? result;
   switch (item) {
-    case SettingsActionItem(cli: final SettingsCliAction cli):
-      if ((item.destructive || cli.confirm) &&
+    case SettingsItem(cliAction: final SettingsCliAction cli):
+      if (((item is SettingsActionItem && item.destructive) || cli.confirm) &&
           call.optBool('confirm') != true) {
         throw CtlFailure.badRequest('「${entry.title}」是破坏性动作，需要 confirm=true');
       }
@@ -567,7 +566,7 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
       final SettingsCliRun? run = cli.run;
       if (run != null) {
         result = await guardSettingsCliInput(() => run(settings, args));
-      } else {
+      } else if (item is SettingsActionItem) {
         await item.onTap(settings);
       }
     case SettingsStatusItem():

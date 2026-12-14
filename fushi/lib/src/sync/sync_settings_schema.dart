@@ -114,6 +114,8 @@ import 'package:fushi/src/sync/onedrive_sync_backend.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/lan_discovery_service.dart';
+import 'package:fushi/src/sync/asset_transfer_cli.dart'
+    show assetTransferCliAction;
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/pairing/fushi_ping_client.dart';
@@ -537,6 +539,10 @@ SettingsDestination buildSyncBackupDestination() {
           ),
           SettingsCustomItem(
             id: 'sync.dictionary_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.dictionary,
+              SyncAssetChannelScope.cloud,
+            ),
             searchTitle: t.sync_asset_dictionary,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType != SyncBackendType.fushiServer,
@@ -550,6 +556,10 @@ SettingsDestination buildSyncBackupDestination() {
           ),
           SettingsCustomItem(
             id: 'sync.local_audio_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.localAudio,
+              SyncAssetChannelScope.cloud,
+            ),
             searchTitle: t.sync_asset_local_audio,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType != SyncBackendType.fushiServer,
@@ -565,6 +575,10 @@ SettingsDestination buildSyncBackupDestination() {
           // 带字体（BUG-183），这一行补上同步通道：换一台设备点「下载」即得同一套字体。
           SettingsCustomItem(
             id: 'sync.fonts_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.fonts,
+              SyncAssetChannelScope.cloud,
+            ),
             searchTitle: t.sync_asset_fonts,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType != SyncBackendType.fushiServer,
@@ -1054,6 +1068,10 @@ SettingsDestination buildInterconnectDestination() {
           // union、文案却是「上传」；现在与云备份页同形——词典只由显式动作搬。
           SettingsCustomItem(
             id: 'interconnect.dictionary_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.dictionary,
+              SyncAssetChannelScope.interconnect,
+            ),
             searchTitle: t.sync_asset_dictionary,
             icon: FushiIcons.readingMode,
             builder: (SettingsContext ctx) => _AssetTransferMenuRow(
@@ -1068,6 +1086,10 @@ SettingsDestination buildInterconnectDestination() {
           // 早已支持（_syncLocalAudioLive），只是互联页缺这一行入口。
           SettingsCustomItem(
             id: 'interconnect.local_audio_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.localAudio,
+              SyncAssetChannelScope.interconnect,
+            ),
             searchTitle: t.sync_asset_local_audio,
             icon: FushiIcons.audio,
             builder: (SettingsContext ctx) => _AssetTransferMenuRow(
@@ -1080,6 +1102,10 @@ SettingsDestination buildInterconnectDestination() {
           ),
           SettingsCustomItem(
             id: 'interconnect.fonts_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.fonts,
+              SyncAssetChannelScope.interconnect,
+            ),
             searchTitle: t.sync_asset_fonts,
             icon: FushiIcons.font,
             builder: (SettingsContext ctx) => _AssetTransferMenuRow(
