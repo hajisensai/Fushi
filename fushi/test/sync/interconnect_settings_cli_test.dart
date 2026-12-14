@@ -2,6 +2,7 @@
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/interconnect_host_update_tile.dart';
@@ -71,6 +72,46 @@ class _UnusedController implements FushiSyncServerController {
       throw StateError('不该碰 controller：${invocation.memberName}');
 }
 
+/// 主机控制器替身：只实现 `sync.server_mode` 这条路径碰到的几个口子。
+class _FakeHostController implements FushiSyncServerController {
+  _FakeHostController({required this.running, required this.restartOutcome});
+
+  final bool running;
+  final FushiServerStartOutcome restartOutcome;
+  int restarts = 0;
+
+  @override
+  bool get isRunning => running;
+
+  @override
+  int? get boundPort => null;
+
+  @override
+  String? get p2pLastError => null;
+
+  @override
+  Future<FushiServerStartOutcome> restart() async {
+    restarts++;
+    return restartOutcome;
+  }
+
+  @override
+  Future<Set<String>> ownerDevicePeerIds() async => <String>{};
+
+  @override
+  Future<Set<String>> deviceKeyVerifiedPeerIds() async => <String>{};
+
+  @override
+  Future<List<FushiPairedPeerRow>> pairedPeers() async =>
+      <FushiPairedPeerRow>[];
+
+  @override
+  Future<void> setP2pEnabled(bool enabled) async {}
+
+  @override
+  Future<void> setP2pRelayUrls(List<String> urls) async {}
+}
+
 class _UnusedAppModel implements AppModel {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -105,6 +146,10 @@ DiscoveredPairingProbeResult _probe({
     hostId: hostId,
   ),
 );
+
+void _noPort(int _) {}
+
+void _noRunning(bool _) {}
 
 void main() {
   group('主机版本（interconnect.host_update）', () {
@@ -248,6 +293,87 @@ void main() {
       );
     });
 
+    test('set 先校验后写入：任何一项不合法都不留半截改动', () async {
+      await repo.updateFushiClientUrls(
+        (List<FushiClientUrl> _) => <FushiClientUrl>[
+          const FushiClientUrl(url: 'http://10.0.0.2:38765'),
+          const FushiClientUrl(url: 'http://10.0.0.3:38765'),
+        ],
+      );
+      final List<FushiClientUrl> before = await repo.getFushiClientUrls();
+
+      Future<void> expectUntouched(Future<Object?> call, Matcher thrown) async {
+        await expectLater(call, thrown);
+        expect(await repo.getFushiClientUrls(), before);
+      }
+
+      // url / enabled 都合法，但 lookup 不是 bool。
+      await expectUntouched(
+        updateInterconnectClientUrlForCli(
+          repo,
+          'http://10.0.0.2:38765',
+          <String, String>{
+            'url': 'http://10.0.0.9:38765',
+            'enabled': 'false',
+            'lookup': 'maybe',
+          },
+        ),
+        throwsArgumentError,
+      );
+      // 未配对的行设 lookup：url / enabled 也不能先落库。
+      await expectUntouched(
+        updateInterconnectClientUrlForCli(
+          repo,
+          'http://10.0.0.2:38765',
+          <String, String>{
+            'url': 'http://10.0.0.9:38765',
+            'enabled': 'false',
+            'lookup': 'true',
+          },
+        ),
+        throwsStateError,
+      );
+      // 新地址与别行重复。
+      await expectUntouched(
+        updateInterconnectClientUrlForCli(
+          repo,
+          'http://10.0.0.2:38765',
+          <String, String>{'enabled': 'false', 'url': 'http://10.0.0.3:38765'},
+        ),
+        throwsArgumentError,
+      );
+      // position 不合法 / 未知字段。
+      await expectUntouched(
+        updateInterconnectClientUrlForCli(
+          repo,
+          'http://10.0.0.2:38765',
+          <String, String>{'enabled': 'false', 'position': '-1'},
+        ),
+        throwsArgumentError,
+      );
+      await expectUntouched(
+        updateInterconnectClientUrlForCli(
+          repo,
+          'http://10.0.0.2:38765',
+          <String, String>{'enabled': 'false', 'nope': '1'},
+        ),
+        throwsArgumentError,
+      );
+      // 全部合法：一次落库。
+      final Map<String, Object?> ok = await updateInterconnectClientUrlForCli(
+        repo,
+        'http://10.0.0.2:38765',
+        <String, String>{
+          'url': 'http://10.0.0.9:38765',
+          'enabled': 'false',
+          'position': '1',
+        },
+      );
+      expect(ok['id'], 'http://10.0.0.9:38765');
+      expect(ok['enabled'], isFalse);
+      expect(ok['position'], 1);
+    });
+
     test('不带 scheme 的地址按探测结果落 https', () async {
       final Map<String, Object?> added = await addInterconnectClientUrlForCli(
         repo,
@@ -337,6 +463,57 @@ void main() {
         identical(editInterconnectClientUrl(rows, 'x', 'y'), rows),
         isTrue,
       );
+    });
+
+    test('testInterconnectClientUrl：逐行取凭据、带钉扎指纹，没凭据不发请求', () async {
+      final List<({String url, String token, String? fingerprint})> calls =
+          <({String url, String token, String? fingerprint})>[];
+      Future<void> probe({
+        required String url,
+        required String token,
+        String? fingerprint,
+      }) async {
+        calls.add((url: url, token: token, fingerprint: fingerprint));
+      }
+
+      final InterconnectUrlTestResult a = await testInterconnectClientUrl(
+        const FushiClientUrl(
+          url: 'https://a:1',
+          token: 'tok-a',
+          fingerprintSha256: 'FP-A',
+        ),
+        probe: probe,
+      );
+      final InterconnectUrlTestResult b = await testInterconnectClientUrl(
+        const FushiClientUrl(url: 'http://b:1', token: 'tok-b'),
+        probe: probe,
+      );
+      expect(a.ok, isTrue);
+      expect(b.ok, isTrue);
+      expect(calls, <({String url, String token, String? fingerprint})>[
+        (url: 'https://a:1', token: 'tok-a', fingerprint: 'FP-A'),
+        (url: 'http://b:1', token: 'tok-b', fingerprint: null),
+      ]);
+
+      final InterconnectUrlTestResult none = await testInterconnectClientUrl(
+        const FushiClientUrl(url: 'http://c:1'),
+        probe: probe,
+      );
+      expect(none.ok, isFalse);
+      expect(none.reason, isNotNull);
+      expect(calls, hasLength(2), reason: '没有凭据的行不发请求');
+
+      final InterconnectUrlTestResult failed = await testInterconnectClientUrl(
+        const FushiClientUrl(url: 'http://d:1', token: 'tok-d'),
+        probe:
+            ({
+              required String url,
+              required String token,
+              String? fingerprint,
+            }) => throw StateError('boom'),
+      );
+      expect(failed.ok, isFalse);
+      expect(failed.reason, isNotNull);
     });
 
     test('moveInterconnectUrlTo 按最终下标', () {
@@ -526,6 +703,89 @@ void main() {
         ),
         contains('token=***'),
       );
+    });
+
+    group('切 TLS 的提示', () {
+      late FushiDatabase db;
+      late SyncRepository repo;
+      const InterconnectHostCliHooks hooks = (
+        portChanged: _noPort,
+        runningChanged: _noRunning,
+      );
+
+      setUp(() async {
+        db = FushiDatabase.forTesting(NativeDatabase.memory());
+        repo = SyncRepository(db);
+        await repo.setServerTlsEnabled(false);
+      });
+      tearDown(() => db.close());
+
+      test('判据：没在跑 / 重启成功才提示重新配对，失败不提示（BUG-1563）', () {
+        expect(interconnectTlsRepairHintApplies(null), isTrue);
+        expect(
+          interconnectTlsRepairHintApplies(const FushiServerStarted()),
+          isTrue,
+        );
+        expect(
+          interconnectTlsRepairHintApplies(const FushiServerPortInUse(1)),
+          isFalse,
+        );
+        expect(
+          interconnectTlsRepairHintApplies(const FushiServerStartError('x')),
+          isFalse,
+        );
+      });
+
+      test('op=set tls：重启成功给提示，端口被占只报失败不叫人重新配对', () async {
+        final _FakeHostController ok = _FakeHostController(
+          running: true,
+          restartOutcome: const FushiServerStarted(),
+        );
+        final Map<String, Object?> done = await interconnectHostActionForCli(
+          repo,
+          ok,
+          const <String, String>{'op': 'set', 'tls': 'true'},
+          hooks: hooks,
+        );
+        expect(ok.restarts, 1);
+        expect(done['notes'], <String>[t.sync_server_tls_repair_hint]);
+
+        await repo.setServerTlsEnabled(false);
+        final _FakeHostController busy = _FakeHostController(
+          running: true,
+          restartOutcome: const FushiServerPortInUse(38765),
+        );
+        final Map<String, Object?> failed = await interconnectHostActionForCli(
+          repo,
+          busy,
+          const <String, String>{'op': 'set', 'tls': 'true'},
+          hooks: hooks,
+        );
+        final List<Object?> notes = failed['notes']! as List<Object?>;
+        expect(notes, hasLength(1));
+        expect(notes.single, contains('38765'));
+        expect(notes, isNot(contains(t.sync_server_tls_repair_hint)));
+      });
+
+      test('op=set 先校验后写入：tls 不合法时 port / public_urls 都不落库', () async {
+        final int port = await repo.getServerPort();
+        final _FakeHostController c = _FakeHostController(
+          running: false,
+          restartOutcome: const FushiServerStarted(),
+        );
+        await expectLater(
+          interconnectHostActionForCli(repo, c, const <String, String>{
+            'op': 'set',
+            'port': '1234',
+            'public_urls': 'https://example.com',
+            'tls': 'foo',
+          }, hooks: hooks),
+          throwsArgumentError,
+        );
+        expect(await repo.getServerPort(), port);
+        expect(await repo.getInterconnectPublicUrls(), isEmpty);
+        expect(await repo.getServerTlsEnabled(), isFalse);
+      });
     });
   });
 }

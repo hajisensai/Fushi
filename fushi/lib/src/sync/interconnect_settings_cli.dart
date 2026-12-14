@@ -231,9 +231,10 @@ Future<Map<String, Object?>> interconnectHostUpdateForCli(
     throw StateError(hostUpdateDenialText(e.denial));
   } on HostUpdateOtherHost {
     throw StateError('会话换到了另一台主机，没有发起更新；再跑一次确认');
-  } on StateError {
-    rethrow;
-  } catch (e) {
+  } on Exception catch (e) {
+    // 只接「运行期失败」（网络 / 同步 / 对端拒绝都是 Exception）。TypeError 一类的
+    // 编程错误是 Error，原样上抛成内部错误，不伪装成 409。本函数自己抛的 StateError
+    // 同样是 Error，不会被回头接住再包一层。
     throw StateError(interconnectCliErrorText(e));
   }
 }
@@ -306,7 +307,7 @@ SettingsCliAction interconnectProfileTransferCliAction({
       name = upload
           ? await uploadInterconnectProfile(c.appModel)
           : await downloadInterconnectProfile(c);
-    } catch (e) {
+    } on Exception catch (e) {
       throw StateError(
         '配置${upload ? '上传' : '下载'}失败：${interconnectCliErrorText(e)}',
       );
@@ -495,6 +496,13 @@ Future<Map<String, Object?>> addInterconnectClientUrlForCli(
 }) async {
   final String? raw = fields['url'];
   if (raw == null || raw.trim().isEmpty) throw ArgumentError('需要 url');
+  // 便宜的校验都排在探测（网络）与写库之前。
+  final bool? enabled = fields['enabled'] == null
+      ? null
+      : parseInterconnectCliBool(fields['enabled']!, 'enabled');
+  final int? position = fields['position'] == null
+      ? null
+      : _parsePosition(fields['position']!);
   final FushiInterconnectManualAddress address;
   try {
     address = parseFushiInterconnectManualAddress(raw);
@@ -510,12 +518,6 @@ Future<Map<String, Object?>> addInterconnectClientUrlForCli(
       await (probe ?? probeFushiPairingCandidates)(candidates),
     );
   }
-  final bool? enabled = fields['enabled'] == null
-      ? null
-      : parseInterconnectCliBool(fields['enabled']!, 'enabled');
-  final int? position = fields['position'] == null
-      ? null
-      : _parsePosition(fields['position']!);
   final List<FushiClientUrl> before = await repo.getFushiClientUrls();
   if (before.any((FushiClientUrl u) => u.url == url)) {
     throw ArgumentError('已有这条地址：$url');
@@ -545,8 +547,66 @@ Future<Map<String, Object?>> addInterconnectClientUrlForCli(
   };
 }
 
+/// 一次 `set` 解析出来的全部变更（先全部解析 / 校验，再一次写入）。
+typedef _ClientUrlChanges = ({
+  String? url,
+  bool? enabled,
+  bool? lookup,
+  int? position,
+});
+
+const Set<String> _kClientUrlSetFields = <String>{
+  'url',
+  'enabled',
+  'lookup',
+  'position',
+};
+
+/// 把 [changes] 依次（改址 → 启停 → 查词 → 排序）作用到 [rows] 里的 [id] 行。纯函数，
+/// 与设置页同一批变换；`lookup` 要求这行（改址后）认得出是哪台 host，认不出返回 null。
+List<FushiClientUrl>? _applyClientUrlChanges(
+  List<FushiClientUrl> rows,
+  String id,
+  _ClientUrlChanges changes,
+) {
+  List<FushiClientUrl> next = rows;
+  String current = id;
+  final String? newUrl = changes.url;
+  if (newUrl != null && newUrl != id) {
+    next = editInterconnectClientUrl(next, id, newUrl);
+    current = newUrl;
+  }
+  final bool? enabled = changes.enabled;
+  if (enabled != null) {
+    next = <FushiClientUrl>[
+      for (final FushiClientUrl u in next)
+        // copyWith 保留指纹 / 展示名（TODO-961 gap②）。
+        u.url == current ? u.copyWith(enabled: enabled) : u,
+    ];
+  }
+  final bool? lookup = changes.lookup;
+  if (lookup != null) {
+    final FushiClientUrl? row = next
+        .where((FushiClientUrl u) => u.url == current)
+        .firstOrNull;
+    final String? hostKey = row == null
+        ? null
+        : HostIdentityBook<FushiClientUrl>(next).identityOf(row)?.key;
+    if (hostKey == null) return null;
+    // 同一台 host 的全部地址一起改（与设置页开关同一变换）。
+    next = withInterconnectHostLookupEnabled(next, hostKey, lookup);
+  }
+  final int? position = changes.position;
+  if (position != null) next = moveInterconnectUrlTo(next, current, position);
+  return next;
+}
+
 /// `config items sync.fushi_server_config set <url> [url=] [enabled=] [lookup=]
 /// [position=]`：改地址 / 启停 / 这台 host 的「用它查词典」 / 排序。
+///
+/// 先把全部字段解析成一个变更集并在当前列表上试算（url 合法且不与别行重复、各 bool、
+/// position、lookup 要求配对），全部通过才**一次** [SyncRepository.updateFushiClientUrls]
+/// 落库——任何一项不合法都不会留下半截改动。
 Future<Map<String, Object?>> updateInterconnectClientUrlForCli(
   SyncRepository repo,
   String id,
@@ -555,68 +615,46 @@ Future<Map<String, Object?>> updateInterconnectClientUrlForCli(
   if (fields.isEmpty) {
     throw ArgumentError('至少给一个字段：url / enabled / lookup / position');
   }
-  List<FushiClientUrl> urls = await repo.getFushiClientUrls();
-  FushiClientUrl row = _requireClientUrl(urls, id);
-  String current = id;
-  final String? rawUrl = fields['url'];
-  if (rawUrl != null) {
-    final String next;
-    try {
-      next = parseFushiInterconnectManualAddress(rawUrl).url;
-    } catch (_) {
-      throw ArgumentError('不是有效的互联地址：「$rawUrl」');
-    }
-    if (next != current) {
-      if (urls.any((FushiClientUrl u) => u.url == next)) {
-        throw ArgumentError('已有这条地址：$next');
-      }
-      urls = await repo.updateFushiClientUrls(
-        (List<FushiClientUrl> rows) =>
-            editInterconnectClientUrl(rows, current, next),
-      );
-      current = next;
-      row = _requireClientUrl(urls, current);
-    }
-  }
-  final String? rawEnabled = fields['enabled'];
-  if (rawEnabled != null) {
-    final bool enabled = parseInterconnectCliBool(rawEnabled, 'enabled');
-    urls = await repo.updateFushiClientUrls(
-      (List<FushiClientUrl> rows) => <FushiClientUrl>[
-        for (final FushiClientUrl u in rows)
-          // copyWith 保留指纹 / 展示名（TODO-961 gap②）。
-          u.url == current ? u.copyWith(enabled: enabled) : u,
-      ],
-    );
-  }
-  final String? rawLookup = fields['lookup'];
-  if (rawLookup != null) {
-    final bool lookup = parseInterconnectCliBool(rawLookup, 'lookup');
-    final String? hostKey = HostIdentityBook<FushiClientUrl>(
-      urls,
-    ).identityOf(row)?.key;
-    if (hostKey == null) {
-      throw StateError('这条地址还没配对（认不出是哪台 host），不能设「用它查词典」');
-    }
-    // 同一台 host 的全部地址一起改（与设置页开关同一变换）。
-    urls = await repo.updateFushiClientUrls(
-      (List<FushiClientUrl> rows) =>
-          withInterconnectHostLookupEnabled(rows, hostKey, lookup),
-    );
-  }
-  final String? rawPosition = fields['position'];
-  if (rawPosition != null) {
-    final int position = _parsePosition(rawPosition);
-    urls = await repo.updateFushiClientUrls(
-      (List<FushiClientUrl> rows) =>
-          moveInterconnectUrlTo(rows, current, position),
-    );
-  }
   for (final String key in fields.keys) {
-    if (!const <String>{'url', 'enabled', 'lookup', 'position'}.contains(key)) {
+    if (!_kClientUrlSetFields.contains(key)) {
       throw ArgumentError('不认识的字段「$key」（url / enabled / lookup / position）');
     }
   }
+  final List<FushiClientUrl> before = await repo.getFushiClientUrls();
+  _requireClientUrl(before, id);
+  final String? rawUrl = fields['url'];
+  String? url;
+  if (rawUrl != null) {
+    try {
+      url = parseFushiInterconnectManualAddress(rawUrl).url;
+    } catch (_) {
+      throw ArgumentError('不是有效的互联地址：「$rawUrl」');
+    }
+    if (url != id && before.any((FushiClientUrl u) => u.url == url)) {
+      throw ArgumentError('已有这条地址：$url');
+    }
+  }
+  final String? rawEnabled = fields['enabled'];
+  final String? rawLookup = fields['lookup'];
+  final String? rawPosition = fields['position'];
+  final _ClientUrlChanges changes = (
+    url: url,
+    enabled: rawEnabled == null
+        ? null
+        : parseInterconnectCliBool(rawEnabled, 'enabled'),
+    lookup: rawLookup == null
+        ? null
+        : parseInterconnectCliBool(rawLookup, 'lookup'),
+    position: rawPosition == null ? null : _parsePosition(rawPosition),
+  );
+  if (_applyClientUrlChanges(before, id, changes) == null) {
+    throw StateError('这条地址还没配对（认不出是哪台 host），不能设「用它查词典」');
+  }
+  final String current = changes.url ?? id;
+  final List<FushiClientUrl> urls = await repo.updateFushiClientUrls(
+    (List<FushiClientUrl> rows) =>
+        _applyClientUrlChanges(rows, id, changes) ?? rows,
+  );
   final int index = urls.indexWhere((FushiClientUrl u) => u.url == current);
   if (index < 0) return <String, Object?>{'id': current, 'removed': true};
   return interconnectClientUrlRecord(
@@ -703,8 +741,9 @@ Future<Map<String, Object?>> interconnectClientConfigActionForCli(
     };
   }
   final List<FushiClientUrl> urls = await repo.getFushiClientUrls();
-  if (urls.isEmpty)
+  if (urls.isEmpty) {
     throw StateError('还没有任何地址（config items sync.fushi_server_config add）');
+  }
   // 只测启用的行：停用的行不参与任何真实同步，测它亮 ✓ 只会误导。
   final List<FushiClientUrl> targets = interconnectUrlsToTest(urls);
   if (targets.isEmpty) throw StateError('地址全部停用了，没有可测的');
@@ -997,12 +1036,18 @@ SettingsCliAction interconnectLanDevicesCliAction() => SettingsCliAction(
 
 // ── 主机服务（本机当 host）────────────────────────────────────────────
 
-/// 改 host 端口（下次启动生效，不弹跳正在跑的 host）。不合法抛 [ArgumentError]。
-Future<int> setInterconnectHostPort(SyncRepository repo, String raw) async {
+/// host 端口的文本 → 端口号（纯校验，不写库）。不合法抛 [ArgumentError]。
+int parseInterconnectHostPort(String raw) {
   final int? port = int.tryParse(raw.trim());
   if (port == null || port < 1 || port > 65535) {
     throw ArgumentError('port 取 1–65535，收到「$raw」');
   }
+  return port;
+}
+
+/// 改 host 端口（下次启动生效，不弹跳正在跑的 host）。不合法抛 [ArgumentError]。
+Future<int> setInterconnectHostPort(SyncRepository repo, String raw) async {
+  final int port = parseInterconnectHostPort(raw);
   await repo.setServerPort(port);
   return port;
 }
@@ -1017,6 +1062,13 @@ Future<FushiServerStartOutcome?> setInterconnectHostTls(
   await repo.setServerTlsEnabled(enabled);
   return controller.isRunning ? controller.restart() : null;
 }
+
+/// [setInterconnectHostTls] 之后要不要提示「已配对设备需重新配对」：只有切换真的生效才
+/// 提示——host 没在跑（[outcome] 为 null，下次启动即用新 scheme）或重启成功。重启失败
+/// （端口被占 / 证书生成失败）时 host 根本没在跑，只报失败原因，不叫人重新配对
+/// （BUG-1563）。设置页与 CLI 共用这一个判据。
+bool interconnectTlsRepairHintApplies(FushiServerStartOutcome? outcome) =>
+    outcome == null || outcome is FushiServerStarted;
 
 /// 重新生成 host 令牌（旧令牌即刻作废）；host 正在跑时重启让新令牌生效。
 Future<FushiServerStartOutcome?> regenerateInterconnectHostToken(
@@ -1132,35 +1184,50 @@ Future<Map<String, Object?>> interconnectHostActionForCli(
       if (!args.keys.any(keys.contains)) {
         throw ArgumentError('op=set 至少给一个：${keys.join(' / ')}');
       }
-      final String? port = args['port'];
+      // 先把全部参数解析 / 校验完，再开始写：任何一个不合法都不会留下半截改动。
+      final String? rawPort = args['port'];
+      final int? port = rawPort == null
+          ? null
+          : parseInterconnectHostPort(rawPort);
+      final String? rawPublicUrls = args['public_urls'];
+      final List<String>? publicUrls = rawPublicUrls == null
+          ? null
+          : splitInterconnectCliList(rawPublicUrls);
+      final String? rawTls = args['tls'];
+      final bool? tls = rawTls == null
+          ? null
+          : parseInterconnectCliBool(rawTls, 'tls');
+      final String? rawP2p = args['p2p'];
+      final bool? p2p = rawP2p == null
+          ? null
+          : parseInterconnectCliBool(rawP2p, 'p2p');
+      final String? rawRelays = args['relay_urls'];
+      final List<String>? relays = rawRelays == null
+          ? null
+          : splitInterconnectCliList(rawRelays);
+
       if (port != null) {
-        final int value = await setInterconnectHostPort(repo, port);
-        hooks.portChanged(value);
+        await repo.setServerPort(port);
+        hooks.portChanged(port);
         if (controller.isRunning) notes.add('端口下次启动 host 时生效');
       }
-      final String? publicUrls = args['public_urls'];
       if (publicUrls != null) {
         // 每次请求实时读，改完不必重启 host。
-        await repo.setInterconnectPublicUrls(
-          splitInterconnectCliList(publicUrls),
-        );
+        await repo.setInterconnectPublicUrls(publicUrls);
       }
-      final String? tls = args['tls'];
-      if (tls != null) {
-        final bool value = parseInterconnectCliBool(tls, 'tls');
-        if (value != await repo.getServerTlsEnabled()) {
-          consume(await setInterconnectHostTls(repo, controller, value));
+      if (tls != null && tls != await repo.getServerTlsEnabled()) {
+        final FushiServerStartOutcome? outcome = await setInterconnectHostTls(
+          repo,
+          controller,
+          tls,
+        );
+        consume(outcome);
+        if (interconnectTlsRepairHintApplies(outcome)) {
           notes.add(t.sync_server_tls_repair_hint);
         }
       }
-      final String? p2p = args['p2p'];
-      if (p2p != null) {
-        await controller.setP2pEnabled(parseInterconnectCliBool(p2p, 'p2p'));
-      }
-      final String? relays = args['relay_urls'];
-      if (relays != null) {
-        await controller.setP2pRelayUrls(splitInterconnectCliList(relays));
-      }
+      if (p2p != null) await controller.setP2pEnabled(p2p);
+      if (relays != null) await controller.setP2pRelayUrls(relays);
     case 'owner':
       final String? peer = args['peer'];
       final String? owner = args['owner'];

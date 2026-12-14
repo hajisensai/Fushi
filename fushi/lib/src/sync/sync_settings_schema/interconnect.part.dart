@@ -1799,7 +1799,8 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
     if (!mounted) return;
     // BUG-1563：开 TLS 要生成/加载自签证书再重新绑端口，是最容易失败的一次重启；
     // 失败改走 [_applyStartOutcome]：说清原因 + 开关回落真实状态，不再弹重新配对提示。
-    if (outcome != null && outcome is! FushiServerStarted) {
+    // 要不要提示由 CLI 共用的 [interconnectTlsRepairHintApplies] 判。
+    if (outcome != null && !interconnectTlsRepairHintApplies(outcome)) {
       _applyStartOutcome(outcome);
       return;
     }
