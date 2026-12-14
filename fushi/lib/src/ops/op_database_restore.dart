@@ -9,16 +9,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// 捕获后、正向写入前的手动编辑当成原始值丢掉。
 OpUndoAroundRun captureDatabaseWrites(OpDescribeKit kit) =>
     (Future<Object?> Function() run, Map<String, Object?> before) =>
-        _withWriteLock(kit.context.appModel.database, run);
-
-Future<T> _withWriteLock<T>(FushiDatabase db, Future<T> Function() run) =>
-    db.transaction(() async {
-      // WAL 的延迟事务在读后升级写锁可能碰到旧快照，先拿写锁且不改变任何行。
-      await db.customStatement(
-        'UPDATE ai_agent_actions SET created_at = created_at WHERE 0',
-      );
-      return run();
-    });
+        kit.context.appModel.database.writeLockedTransaction(run);
 
 /// 主库撤销的唯一事务边界。回调只碰传入的数据库，先比较本次操作拥有的字段，
 /// 然后更新这些字段。即便回调在最后一步才发现冲突，也回滚先前的写入。
@@ -39,7 +30,7 @@ ConditionalRestore databaseRestore(
   final FushiDatabase db = kit.context.appModel.database;
   final OpUndoOutcome result;
   try {
-    result = await _withWriteLock(db, () async {
+    result = await db.writeLockedTransaction(() async {
       final OpUndoOutcome outcome = await restore(db, payload, fields);
       if (outcome.status == OpUndoStatus.failed ||
           outcome.status == OpUndoStatus.superseded) {

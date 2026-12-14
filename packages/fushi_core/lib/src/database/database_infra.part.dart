@@ -4,6 +4,23 @@ part of 'database.dart';
 mixin _FushiDbInfra on _$FushiDatabase {
   static final RegExp _identifierRe = RegExp(r'^[a-zA-Z_]\w*$');
 
+  /// 在调用方的事务里先拿库的写锁，等价 `BEGIN IMMEDIATE`：一条不改任何行的写语句也
+  /// 会让 SQLite 开写事务。WAL 下延迟事务「先读后升级写锁」会撞上旧快照窗口——读到的
+  /// 值在升级前已被别的连接改掉；先拿锁再读，比较与写入之间别的连接写不进来。
+  ///
+  /// 写锁是整库的，借哪张表无关紧要；「先拿写锁」**只有这一个实现**（守卫
+  /// `write_lock_single_impl_guard_test.dart`），条件还原 / 回收核对等 CAS 入口一律用
+  /// 它或 [writeLockedTransaction]，不各写一条空 UPDATE。
+  Future<void> acquireWriteLock() =>
+      customStatement('UPDATE preferences SET value = value WHERE 0');
+
+  /// 开一个一开始就持写锁的事务（[acquireWriteLock] + [body]），见上。
+  Future<T> writeLockedTransaction<T>(Future<T> Function() body) =>
+      transaction<T>(() async {
+        await acquireWriteLock();
+        return body();
+      });
+
   Future<bool> _columnExists(String tableName, String columnName) async {
     if (!_identifierRe.hasMatch(tableName)) {
       throw ArgumentError.value(

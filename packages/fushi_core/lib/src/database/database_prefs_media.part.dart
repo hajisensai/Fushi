@@ -213,9 +213,7 @@ mixin _FushiDbPrefsMedia
       return null;
     }
     try {
-      return await transaction(() async {
-        // WAL 下读事务再升级有旧快照窗口。第一条语句先拿写锁，不改动任何行。
-        await customStatement('UPDATE preferences SET value = value WHERE 0');
+      return await writeLockedTransaction(() async {
         final Map<String, int?> revisions = await _preferenceRevisionsFor(
           expected.keys.toSet(),
           verifyCommitted: true,
