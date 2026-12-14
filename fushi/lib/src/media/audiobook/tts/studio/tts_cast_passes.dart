@@ -62,7 +62,8 @@ typedef TtsCastReply = ({String text, bool truncated});
 typedef TtsCastAsk = Future<TtsCastReply> Function(String system, String user);
 
 /// 对 [todo]（升序章号）跑两遍标注，结果并进 [cast]：
-/// 1. `roster`：逐章逐块抽角色表，每章并完调一次 [save]；
+/// 1. `roster`：逐章逐块抽角色表，并登记这一章的第一人称叙述者（`TtsCast.pov`），
+///    每章并完调一次 [save]；
 /// 2. `lines`：逐章逐块按角色表归属台词，一章标完并入 [cast] 后调一次 [save]。
 ///
 /// 回复不可用（缺 JSON 数组 / 复读 / 非空数组全废）抛 `bad_output`；模型回空数组
@@ -158,12 +159,14 @@ Future<void> runTtsCastPasses({
         reply.text,
       );
     }
-    applyTtsRosterOps(cast, parsed.ops);
+    applyTtsRosterOps(cast, parsed.ops, section: section);
   }
 
   onPhase?.call(kTtsCastPhaseRoster, 0, todo.length);
   for (int done = 0; done < todo.length; done++) {
     final int section = todo[done];
+    // 这一章的叙述者由这一遍重新登记（重标时不留上一次的）。
+    cast.clearNarrators(section);
     for (final TtsCastChunk chunk in chunkTtsRosterSection(
       bySection[section]!,
     )) {
@@ -177,7 +180,11 @@ Future<void> runTtsCastPasses({
   for (int done = 0; done < todo.length; done++) {
     final int section = todo[done];
     final List<TtsCastCharacter> roster = _orderedRoster(cast);
-    final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(roster);
+    // 自称按章解析：索引带上这一章的第一人称叙述者。
+    final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(
+      roster,
+      narrators: cast.narratorsOf(section),
+    );
     final CastPromptRoster promptRoster = CastPromptRoster(
       roster: roster,
       substitutions: substitutions,
@@ -198,6 +205,7 @@ Future<void> runTtsCastPasses({
           roster: roster,
           promptRoster: promptRoster,
           recent: recent,
+          narrators: index.narrators,
           substitutions: substitutions,
         ),
       );

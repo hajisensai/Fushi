@@ -8,6 +8,8 @@
 ///   （旁白声音）。
 /// - 每句的演出字段（类型 / 一拍 / 情绪 + 强度 / 种子，见 `cast_line_direction.dart`）
 ///   与漫画演出稿同名同口径；句间停顿见 `tts_cast_timing.dart`。
+/// - 第一人称的书：每章由谁叙述记在 [TtsCast.pov]（章 → 叙述者），自称「我 / 僕 / I」
+///   跟着这个指针按章解析，不进角色的别名（见 `cast_first_person.dart`）。
 /// - 每本书一个 JSON 文件，原子写。
 library;
 
@@ -17,6 +19,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/tts/cast/cast_first_person.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
@@ -272,11 +275,13 @@ class TtsCast {
     Map<String, String>? voices,
     Map<String, TtsCastCharacter>? roster,
     List<String>? retryVoices,
+    Map<int, List<TtsCastPov>>? pov,
     this.annotatedSections = const <int>{},
     this.defaultSeed = 0,
   }) : lines = lines ?? <String, TtsCastLine>{},
        voices = voices ?? <String, String>{},
        roster = roster ?? <String, TtsCastCharacter>{},
+       pov = pov ?? <int, List<TtsCastPov>>{},
        retryVoices = retryVoices ?? <String>[];
 
   /// 行键（[ttsLineKey]）→ 角色。
@@ -288,6 +293,12 @@ class TtsCast {
   /// 角色表：规范名 → 角色（别名 / 性别 / 年龄 / 人设）。LLM 第一遍按章增量抽取，
   /// 第二遍逐句归属只能从这里选（或 [kTtsUnknown]）。
   final Map<String, TtsCastCharacter> roster;
+
+  /// 章 → 这一章的第一人称叙述者（按出现顺序；一般只有一位，章内换视角时多位）。
+  /// LLM 第一遍按章登记，第二遍据此把叙述者的台词归到他名下。没有条目 = 这章不是
+  /// 第一人称叙述，或叙述者还没认出来。只经 [addNarrator] / [clearNarrators] /
+  /// [renameSpeaker] 改。
+  final Map<int, List<TtsCastPov>> pov;
 
   /// 本书自己的「切配置重试」候选声音（按顺序试，排在系列的候选前面）。书不属于
   /// 任何系列时只有这一份。
@@ -418,6 +429,71 @@ class TtsCast {
   void mergeRoster(Iterable<TtsCastCharacter> found) =>
       mergeCastRoster(roster, found);
 
+  /// [section] 这一章的第一人称叙述者（没有返回空表）。
+  List<TtsCastPov> narratorsOf(int section) =>
+      pov[section] ?? const <TtsCastPov>[];
+
+  /// 登记 [section] 的一位第一人称叙述者：[name] 必须是角色表里的规范名（不是的
+  /// 不登记，返回 false）。同一位再登记只补自称。
+  bool addNarrator(
+    int section,
+    String name, {
+    List<String> words = const <String>[],
+  }) {
+    if (!roster.containsKey(name)) return false;
+    final List<TtsCastPov> list = pov[section] ??= <TtsCastPov>[];
+    final int at = list.indexWhere((TtsCastPov p) => p.name == name);
+    if (at < 0) {
+      list.add(TtsCastPov(name: name, words: _distinctWords(words)));
+    } else {
+      list[at] = TtsCastPov(
+        name: name,
+        words: _distinctWords(<String>[...list[at].words, ...words]),
+      );
+    }
+    return true;
+  }
+
+  /// 清掉 [section] 的叙述者（这一章要重新跑第一遍时）。
+  void clearNarrators(int section) => pov.remove(section);
+
+  static List<String> _distinctWords(Iterable<String> words) {
+    final Set<String> seen = <String>{};
+    return <String>[
+      for (final String w in words)
+        if (w.trim().isNotEmpty && seen.add(w.trim().toLowerCase())) w.trim(),
+    ];
+  }
+
+  /// 叙述者指针跟着角色改名 / 合并：[from] 的指针改指 [to]（[to] 已是这章的叙述者
+  /// 就并成一条）；并进旁白 / 不明 = 这个人不再是角色，指针去掉。
+  void _renameNarrator(String from, String to) {
+    final bool gone = to == kTtsUnknown || to == kTtsNarrator;
+    for (final int section in pov.keys.toList()) {
+      final List<TtsCastPov> old = pov[section]!;
+      if (!old.any((TtsCastPov p) => p.name == from)) continue;
+      final List<TtsCastPov> next = <TtsCastPov>[];
+      for (final TtsCastPov p in old) {
+        final String name = p.name == from ? to : p.name;
+        if (p.name == from && gone) continue;
+        final int at = next.indexWhere((TtsCastPov q) => q.name == name);
+        if (at < 0) {
+          next.add(TtsCastPov(name: name, words: p.words));
+        } else {
+          next[at] = TtsCastPov(
+            name: name,
+            words: _distinctWords(<String>[...next[at].words, ...p.words]),
+          );
+        }
+      }
+      if (next.isEmpty) {
+        pov.remove(section);
+      } else {
+        pov[section] = next;
+      }
+    }
+  }
+
   /// 需要人工复核的行数（不明 / 低把握 / 无提示推断）。
   int get reviewCount =>
       lines.values.where((TtsCastLine l) => l.needsReview).length;
@@ -449,6 +525,7 @@ class TtsCast {
     );
     final String? voice = voices.remove(from);
     if (voice != null) voices.putIfAbsent(to, () => voice);
+    _renameNarrator(from, to);
     // 角色表：旧名成为新名的别名（下次标注时 LLM 会把它认作同一人）。
     final TtsCastCharacter? gone = roster.remove(from);
     if (gone != null && to != kTtsUnknown && to != kTtsNarrator) {
@@ -475,6 +552,11 @@ class TtsCast {
       for (final TtsCastCharacter c in roster.values) c.toJson(),
     ],
     'annotated': annotatedSections.toList()..sort(),
+    if (pov.isNotEmpty)
+      'pov': <String, Object?>{
+        for (final MapEntry<int, List<TtsCastPov>> e in pov.entries)
+          '${e.key}': <Object?>[for (final TtsCastPov p in e.value) p.toJson()],
+      },
     if (retryVoices.isNotEmpty) 'retry': retryVoices,
     if (defaultSeed != 0) 'seed': defaultSeed,
   };
@@ -487,7 +569,20 @@ class TtsCast {
     final Object? roster = raw['roster'];
     final Object? retry = raw['retry'];
     final Object? seed = raw['seed'];
+    final Object? pov = raw['pov'];
     return TtsCast(
+      pov: <int, List<TtsCastPov>>{
+        if (pov is Map)
+          for (final MapEntry<Object?, Object?> e in pov.entries)
+            if (e.key is String && e.value is List)
+              if (int.tryParse(e.key! as String) case final int section)
+                if (<TtsCastPov>[
+                      for (final Object? v in e.value! as List<Object?>)
+                        if (TtsCastPov.fromJson(v) case final TtsCastPov p) p,
+                    ]
+                    case final List<TtsCastPov> list when list.isNotEmpty)
+                  section: list,
+      },
       defaultSeed: seed is int ? seed.clamp(0, CastLineLimits.maxSeed) : 0,
       retryVoices: <String>[
         if (retry is List)
