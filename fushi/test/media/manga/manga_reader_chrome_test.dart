@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart'
     show mangaSelectionRectFromPayload;
@@ -969,6 +970,75 @@ void main() {
         reason: '胶囊右侧圆角整段落在屏幕外',
       );
       semantics.dispose();
+    });
+
+    testWidgets('贴边形态：点一下拉出完整胶囊，3 秒后收回；再点一下也收回', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        host(
+          const MangaOcrProgressBadge(
+            text: 'OCR 12/40 · DirectML',
+            shortText: '12/40',
+            progress: 0.3,
+            docked: true,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('12/40'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text('OCR 12/40 · DirectML'), findsOneWidget);
+      await tester.pump(kMangaOcrDockedPeekDuration);
+      await tester.pumpAndSettle();
+      expect(find.text('OCR 12/40 · DirectML'), findsNothing);
+      expect(find.text('12/40'), findsOneWidget);
+      await tester.tap(find.text('12/40'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await tester.tap(find.text('OCR 12/40 · DirectML'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text('OCR 12/40 · DirectML'), findsNothing);
+    });
+
+    testWidgets('贴边形态：鼠标悬停拉出，移开收回', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        host(
+          const MangaOcrProgressBadge(
+            text: 'OCR 12/40 · DirectML',
+            shortText: '12/40',
+            docked: true,
+          ),
+        ),
+      );
+      await tester.pump();
+      final TestGesture mouse = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.addPointer(location: const Offset(400, 300));
+      await mouse.moveTo(tester.getCenter(find.text('12/40')));
+      await tester.pumpAndSettle();
+      expect(find.text('OCR 12/40 · DirectML'), findsOneWidget);
+      await mouse.moveTo(const Offset(400, 300));
+      await tester.pumpAndSettle();
+      expect(find.text('OCR 12/40 · DirectML'), findsNothing);
+    });
+
+    testWidgets('完整形态不吃指针事件（点击穿透）', (WidgetTester tester) async {
+      int taps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => taps++,
+              child: const Align(
+                alignment: Alignment.topRight,
+                child: MangaOcrProgressBadge(text: 'OCR 1/2'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('OCR 1/2'));
+      expect(taps, 1);
     });
 
     testWidgets('贴边形态没有短读数：只画加载指示，不画完整读数', (WidgetTester tester) async {
